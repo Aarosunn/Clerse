@@ -178,7 +178,7 @@ fn turns(chat: &Entity<ThreadWindow>, cx: &VisualTestContext) -> (Vec<usize>, St
     chat.read_with(cx, |t, _| {
         let figures = t.figures.borrow();
         let figure = figures.shown.values().next().unwrap().figure();
-        let to = figure.turns().iter().map(|(_, turn)| turn.to).collect();
+        let to = figure.buttons().iter().filter_map(|b| b.1.to).collect();
         (to, format!("{:?}", figure.frame()))
     })
 }
@@ -192,15 +192,15 @@ fn a_walkthrough_is_turned_by_its_buttons_in_a_reply_and_on_a_card(cx: &mut Test
             let (row, place) = figures.shown.keys().next().unwrap();
             format!("{row}-{place}")
         });
-        let press = |cx: &mut VisualTestContext, to: usize| {
-            let button = format!("turn-{row}-0-{to}").leak();
+        let press = |cx: &mut VisualTestContext, side: &str| {
+            let button = format!("{side}-{row}-0").leak();
             let at = cx.debug_bounds(button).unwrap().center();
             cx.simulate_click(at, Default::default());
             frames_to_rest(cx);
         };
         let (tall, first) = (height(&shown, cx), turns(&shown, cx));
         assert_eq!(first.0, [1]);
-        press(cx, 1);
+        press(cx, "on");
         let second = turns(&shown, cx);
         assert_eq!(second.0, [0, 2]);
         assert_ne!(second.1, first.1);
@@ -210,7 +210,7 @@ fn a_walkthrough_is_turned_by_its_buttons_in_a_reply_and_on_a_card(cx: &mut Test
             frames_to_rest(cx);
             assert_eq!(turns(&shown, cx).0, [0, 2], "{width}");
         }
-        press(cx, 0);
+        press(cx, "back");
         assert_eq!(turns(&shown, cx), first);
     }
 }
@@ -290,10 +290,9 @@ fn source_of(reply: &str) -> &str {
 fn a_new_width_keeps_the_frame_also_without_motion() {
     for still in [true, false] {
         let mut shown = Shown::new(source_of(SEARCH), true, still, 640., &Rough);
-        let next = shown.figure().turns()[0].1;
-        shown.turn(next, &Rough);
+        shown.turn(0, true, &Rough);
         shown.fit(400., &Rough);
-        let to: Vec<_> = shown.figure().turns().iter().map(|t| t.1.to).collect();
+        let to: Vec<_> = (shown.figure().buttons().iter().filter_map(|b| b.1.to)).collect();
         assert_eq!(to, [0, 2], "{still}");
     }
 }

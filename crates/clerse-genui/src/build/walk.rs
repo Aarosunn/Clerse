@@ -3,7 +3,7 @@ use clerse_theme::tokens::*;
 use super::text::paragraph;
 use super::{Args, Cx, value};
 use crate::lang::Value;
-use crate::node::{Font, Node, Turn, centered};
+use crate::node::{Button, Font, Node, centered};
 
 const BUTTON: f32 = 26.;
 const COUNT: Font = Font::medium(12.5);
@@ -56,11 +56,10 @@ pub(super) fn build(cx: &Cx, a: &Args, ready: bool, w: f32, depth: usize) -> Opt
     let count = format!("{} / {}", now + 1, last + 1);
     let widest = format!("{} / {}", last + 1, last + 1);
     let count_w = cx.m.width(&widest, COUNT) + 16.;
-    let turn = |to: Option<usize>| to.filter(|_| cx.ended).map(|to| Turn { walk, to });
-    let back = turn(now.checked_sub(1));
-    let next = turn(Some(now + 1).filter(|to| *to <= last));
+    let to = |to: Option<usize>| to.filter(|to| cx.ended && *to <= last);
+    let button = |on: bool, to: Option<usize>| button(Button { walk, on, to });
     let middle = BUTTON + count_w / 2.;
-    g.push(button("back", back, false).at(0., y));
+    g.push(button(false, to(now.checked_sub(1))).at(0., y));
     let at = (middle, y + BUTTON / 2.);
     g.push(centered(
         cx.m,
@@ -71,7 +70,7 @@ pub(super) fn build(cx: &Cx, a: &Args, ready: bool, w: f32, depth: usize) -> Opt
         at.0,
         at.1,
     ));
-    g.push(button("next", next, true).at(BUTTON + count_w, y));
+    g.push(button(true, to(Some(now + 1))).at(BUTTON + count_w, y));
 
     let beside = 2. * BUTTON + count_w + 14.;
     let under = w - beside < LEAST_CAPTION;
@@ -93,12 +92,13 @@ pub(super) fn build(cx: &Cx, a: &Args, ready: bool, w: f32, depth: usize) -> Opt
     Some(g.size(w, low))
 }
 
-fn button(key: &str, turn: Option<Turn>, forward: bool) -> Node {
-    let ink = if turn.is_some() { TEXT } else { TEXT_FAINT };
+fn button(it: Button) -> Node {
+    let ink = if it.to.is_some() { TEXT } else { TEXT_FAINT };
+    let (key, wing) = if it.on { ("on", -2.) } else { ("back", 2.) };
     let mut b = Node::rect(key, PILL, 7.).size(BUTTON, BUTTON);
-    let (middle, wing) = (BUTTON / 2., if forward { -2. } else { 2. });
+    let middle = BUTTON / 2.;
     let arrow = [(wing, -4.), (-wing, 0.), (wing, 4.)].map(|p| (middle + p.0, middle + p.1));
     b.push(Node::line("arrow", arrow.to_vec(), ink, 1.6));
-    b.turn = turn;
+    b.button = Some(it);
     b
 }

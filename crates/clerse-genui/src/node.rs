@@ -115,9 +115,10 @@ pub struct Play {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Turn {
+pub struct Button {
     pub walk: usize,
-    pub to: usize,
+    pub on: bool,
+    pub to: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -134,7 +135,7 @@ pub struct Node {
     pub level: bool,
     pub cue: Option<Cue>,
     pub play: Option<Play>,
-    pub turn: Option<Turn>,
+    pub button: Option<Button>,
     pub children: Vec<Node>,
 }
 
@@ -153,7 +154,7 @@ impl Node {
             level: false,
             cue: None,
             play: None,
-            turn: None,
+            button: None,
             children: Vec::new(),
         }
     }

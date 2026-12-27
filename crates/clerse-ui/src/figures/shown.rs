@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use clerse_genui::figure::{Figure, waits};
-use clerse_genui::node::{Measure, Turn};
+use clerse_genui::node::Measure;
 
 const GROW: f32 = 11.;
 const LONGEST_STEP: f32 = 0.1;
@@ -84,8 +84,8 @@ impl Shown {
         }
     }
 
-    pub(super) fn turn(&mut self, turn: Turn, m: &dyn Measure) {
-        self.figure.turn(turn, m);
+    pub(super) fn turn(&mut self, walk: usize, on: bool, m: &dyn Measure) {
+        self.figure.turn(walk, on, m);
         (self.moving, self.at) = (!self.still, clerse_theme::motion::now());
         if self.still {
             self.height = self.figure.size().1;

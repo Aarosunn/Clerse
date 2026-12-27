@@ -3,7 +3,7 @@ use std::f32::consts::TAU;
 use crate::build::{Look, is_kind, reply};
 use crate::lang::{Block, Stmt, Value, parse, split};
 use crate::motion::{Drawn, Motion};
-use crate::node::{Font, Kind, Measure, Node, P, Turn};
+use crate::node::{Button, Font, Kind, Measure, Node, P};
 
 const BREATH: f32 = 1.4;
 pub const SEEN: f32 = 0.004;
@@ -20,7 +20,7 @@ pub struct Figure {
     clock: f32,
     draws: bool,
     turned: Vec<usize>,
-    turns: Vec<([f32; 4], Turn)>,
+    buttons: Vec<([f32; 4], Button)>,
 }
 
 impl Figure {
@@ -61,17 +61,21 @@ impl Figure {
         self.motion.finish();
     }
 
-    pub fn turn(&mut self, turn: Turn, m: &dyn Measure) {
-        if self.turned.len() <= turn.walk {
-            self.turned.resize(turn.walk + 1, 0);
+    pub fn turn(&mut self, walk: usize, on: bool, m: &dyn Measure) {
+        let pressed = |b: &&([f32; 4], Button)| (b.1.walk, b.1.on) == (walk, on);
+        let Some(to) = self.buttons.iter().find(pressed).and_then(|b| b.1.to) else {
+            return;
+        };
+        if self.turned.len() <= walk {
+            self.turned.resize(walk + 1, 0);
         }
-        self.turned[turn.walk] = turn.to;
+        self.turned[walk] = to;
         self.edited = true;
         self.aim(m);
     }
 
-    pub fn turns(&self) -> &[([f32; 4], Turn)] {
-        &self.turns
+    pub fn buttons(&self) -> &[([f32; 4], Button)] {
+        &self.buttons
     }
 
     pub fn is_turned(&self) -> bool {
@@ -112,8 +116,8 @@ impl Figure {
             Look::Drawn,
             &self.turned,
         );
-        self.turns.clear();
-        turns_in(&tree, (0., 0.), &mut self.turns);
+        self.buttons.clear();
+        buttons_in(&tree, (0., 0.), &mut self.buttons);
         self.draws = if self.ended {
             shows(&tree)
         } else {
@@ -151,12 +155,12 @@ pub fn name_of(source: &str) -> Option<String> {
     parse(source, true).stmts.iter().find_map(title)
 }
 
-fn turns_in(n: &Node, at: P, out: &mut Vec<([f32; 4], Turn)>) {
+fn buttons_in(n: &Node, at: P, out: &mut Vec<([f32; 4], Button)>) {
     let at = (at.0 + n.x, at.1 + n.y);
-    if let Some(turn) = n.turn {
-        out.push(([at.0, at.1, n.w, n.h], turn));
+    if let Some(button) = n.button {
+        out.push(([at.0, at.1, n.w, n.h], button));
     }
-    n.children.iter().for_each(|c| turns_in(c, at, out));
+    n.children.iter().for_each(|c| buttons_in(c, at, out));
 }
 
 fn shows(n: &Node) -> bool {

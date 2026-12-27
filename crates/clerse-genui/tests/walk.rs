@@ -1,5 +1,5 @@
 use clerse_genui::figure::{Figure, draws};
-use clerse_genui::node::{Font, Kind, Measure, Turn};
+use clerse_genui::node::{Button, Font, Kind, Measure};
 
 struct Rough;
 impl Measure for Rough {
@@ -33,12 +33,27 @@ fn has(f: &Figure, words: &[&str]) -> bool {
     words.iter().all(|w| all.iter().any(|t| t == w))
 }
 
+fn turns(f: &Figure) -> Vec<([f32; 4], usize, usize)> {
+    let live = |(at, b): &([f32; 4], Button)| Some((*at, b.walk, b.to?));
+    f.buttons().iter().filter_map(live).collect()
+}
+
 fn goes_to(f: &Figure) -> Vec<(usize, usize)> {
-    f.turns().iter().map(|t| (t.1.walk, t.1.to)).collect()
+    turns(f).iter().map(|t| (t.1, t.2)).collect()
 }
 
 fn turn(f: &mut Figure, walk: usize, to: usize) {
-    f.turn(Turn { walk, to }, &Rough);
+    while let Some(on) = towards(f, walk, to) {
+        f.turn(walk, on, &Rough);
+    }
+}
+
+fn towards(f: &Figure, walk: usize, to: usize) -> Option<bool> {
+    let mut of = f.buttons().iter().filter(|(_, b)| b.walk == walk);
+    let next = |b: &Button| {
+        b.to.is_some_and(|there| if b.on { there <= to } else { there >= to })
+    };
+    of.find(|(_, b)| next(b)).map(|(_, b)| b.on)
 }
 
 #[test]
@@ -49,7 +64,7 @@ fn one_frame_shows_and_the_buttons_lead_to_its_neighbours() {
     turn(&mut f, 0, 1);
     assert!(has(&f, &["2 / 3", "Go", "7"]) && !has(&f, &["Start"]));
     assert_eq!(goes_to(&f), [(0, 0), (0, 2)]);
-    let (back, next) = (f.turns()[0].0, f.turns()[1].0);
+    let (back, next) = (turns(&f)[0].0, turns(&f)[1].0);
     assert!(back[0] + back[2] < next[0] && back[1] == next[1]);
     turn(&mut f, 0, 2);
     assert!(has(&f, &["3 / 3", "Found"]) && !has(&f, &["9"]));
@@ -60,9 +75,9 @@ fn one_frame_shows_and_the_buttons_lead_to_its_neighbours() {
 fn the_buttons_stay_where_they_are() {
     for width in [180., 640.] {
         let mut f = figure(THREE, width);
-        let (next, size) = (f.turns()[0].0, f.size());
+        let (next, size) = (turns(&f)[0].0, f.size());
         turn(&mut f, 0, 1);
-        assert_eq!((f.turns()[1].0, f.size()), (next, size));
+        assert_eq!((turns(&f)[1].0, f.size()), (next, size));
         for d in f.frame() {
             assert!(d.x >= -0.5 && d.x + d.w <= width + 0.5, "{d:?}");
         }
@@ -73,7 +88,7 @@ fn the_buttons_stay_where_they_are() {
 fn a_figure_that_still_forms_cannot_be_turned() {
     let mut f = Figure::new(640., true);
     f.read(THREE, false, false, &Rough);
-    assert!(has(&f, &["Start"]) && f.turns().is_empty());
+    assert!(has(&f, &["Start"]) && turns(&f).is_empty());
     f.read(THREE, true, false, &Rough);
     assert_eq!(goes_to(&f), [(0, 1)]);
 }

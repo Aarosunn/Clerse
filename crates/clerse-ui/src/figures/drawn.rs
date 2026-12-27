@@ -1,4 +1,4 @@
-use clerse_genui::node::Turn;
+use clerse_genui::node::Button;
 use clerse_genui::paint::{Place, paint};
 use clerse_theme::components::KeepsPress as _;
 use clerse_theme::motion;
@@ -68,22 +68,22 @@ impl InPlace {
         .size_full()
     }
 
-    fn turns(&self, bounds: Bounds<Pixels>, view: EntityId) -> Vec<impl IntoElement + use<>> {
+    fn buttons(&self, bounds: Bounds<Pixels>, view: EntityId) -> Vec<impl IntoElement + use<>> {
         let shared = self.figures.borrow();
         let Some(shown) = shared.shown.get(&self.key) else {
             return vec![];
         };
         let figure = shown.figure();
         let scale = f32::from(bounds.size.width) / figure.width().max(1.);
-        let button = |(at, turn): &([f32; 4], Turn)| {
+        let button = |(at, button): &([f32; 4], Button)| {
+            let &Button { walk, on, to } = button;
+            let to = to?;
             let [x, y, w, h] = at.map(|v| px(v * scale));
-            let name = format!(
-                "turn-{}-{}-{}-{}",
-                self.key.0, self.key.1, turn.walk, turn.to
-            );
-            let (figures, key, turn) = (self.figures.clone(), self.key.clone(), *turn);
-            div()
-                .id(SharedString::from(name.clone()))
+            let side = if on { "on" } else { "back" };
+            let name = format!("{side}-{}-{}-{walk}", self.key.0, self.key.1);
+            let (figures, key) = (self.figures.clone(), self.key.clone());
+            let area = div()
+                .id(SharedString::from(format!("{name}-{to}")))
                 .debug_selector(|| name)
                 .absolute()
                 .left(x)
@@ -98,11 +98,12 @@ impl InPlace {
                 .keeps_press()
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
-                    figures.borrow_mut().turn(&key, turn, window);
+                    figures.borrow_mut().turn(&key, walk, on, window);
                     cx.notify(view);
-                })
+                });
+            Some(area)
         };
-        figure.turns().iter().map(button).collect()
+        figure.buttons().iter().filter_map(button).collect()
     }
 
     fn to_grab(&self, bounds: Bounds<Pixels>, window: &Window) -> Div {
@@ -231,7 +232,7 @@ impl Element for InPlace {
         let mut drawn = self
             .to_grab(bounds, window)
             .child(figure)
-            .children(self.turns(bounds, window.current_view()))
+            .children(self.buttons(bounds, window.current_view()))
             .into_any_element();
         let room = bounds.size.map(AvailableSpace::Definite);
         drawn.prepaint_as_root(bounds.origin, room, window, cx);

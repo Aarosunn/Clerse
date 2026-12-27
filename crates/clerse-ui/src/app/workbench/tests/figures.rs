@@ -142,7 +142,7 @@ fn a_closed_figure_is_back_in_its_reply_and_comes_out_as_the_same_card(cx: &mut 
 #[gpui::test]
 fn the_buttons_of_a_walkthrough_do_not_take_it_out(cx: &mut TestAppContext) {
     let (wb, cx) = open_with(SEARCH, false, cx);
-    let next = cx.debug_bounds("turn-4-1-0-0.1-0-1").expect("a way on");
+    let next = cx.debug_bounds("on-4-1-0-1-0").expect("a way on");
     drag_by(cx, next.center(), point(px(1500.), px(120.)));
     assert_eq!(sent(&wb, cx), []);
     assert!(!is_out(cx));
