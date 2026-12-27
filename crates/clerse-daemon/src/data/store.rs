@@ -14,6 +14,7 @@ mod asides;
 mod attachments;
 mod attempts;
 mod backup;
+mod canvas_chats;
 mod clear;
 mod collections;
 mod cost;
