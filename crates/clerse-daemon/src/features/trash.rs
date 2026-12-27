@@ -1,14 +1,14 @@
 use super::transcripts::{NoTranscript, checked_transcript};
 use jiff::Zoned;
 use std::collections::HashSet;
-use std::fs::{DirBuilder, File};
+use std::fs::{DirBuilder, File, Metadata};
 use std::io::{ErrorKind, Write as _};
-use std::os::unix::{ffi::OsStrExt, fs::DirBuilderExt};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 pub enum Trash {
-    /// <https://specifications.freedesktop.org/trash-spec/latest/>
     Freedesktop(PathBuf),
     MacOs(PathBuf),
 }
@@ -37,7 +37,7 @@ pub fn trash_session_file(
         Err(NoTranscript::Refused { why, .. }) => return Trashed::Stays(why),
     };
     match trash {
-        Some(trash) => trash.take(&file, session_id, now),
+        Some(trash) => trash.take(&file, session_id, now, |from, to| fs::rename(from, to)),
         None => Trashed::Stays("this system has no trash".into()),
     }
 }
@@ -52,19 +52,28 @@ impl Trash {
         })
     }
 
-    fn take(&self, file: &Path, session_id: &str, now: &Zoned) -> Trashed {
-        match self.move_in(file, session_id, now) {
-            Ok(()) => Trashed::Moved,
-            Err(_) if is_gone(file) => Trashed::WasGone,
-            Err(e) => {
+    fn take(
+        &self,
+        file: &Path,
+        session_id: &str,
+        now: &Zoned,
+        rename: impl Fn(&Path, &Path) -> io::Result<()>,
+    ) -> Trashed {
+        self.move_in(file, session_id, now, rename)
+            .unwrap_or_else(|e| {
                 let (Self::Freedesktop(trash) | Self::MacOs(trash)) = self;
                 let (file, trash) = (file.display(), trash.display());
                 Trashed::Stays(format!("could not move {file} to the trash {trash}: {e}"))
-            }
-        }
+            })
     }
 
-    fn move_in(&self, file: &Path, session_id: &str, now: &Zoned) -> io::Result<()> {
+    fn move_in(
+        &self,
+        file: &Path,
+        session_id: &str,
+        now: &Zoned,
+        rename: impl Fn(&Path, &Path) -> io::Result<()>,
+    ) -> io::Result<Trashed> {
         if let Self::Freedesktop(trash) = self {
             for folder in ["files", "info"] {
                 let mut only_the_users = DirBuilder::new();
@@ -74,44 +83,94 @@ impl Trash {
         }
         let mut name = format!("{session_id}.jsonl");
         let mut others = 1;
-        loop {
-            match self.move_in_as(&name, file, now) {
+        let (info, place) = loop {
+            match self.reserve(&name, file, now) {
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => {
                     others += 1;
                     name = format!("{session_id}.{others}.jsonl");
                 }
-                done => return done,
+                reserved => break reserved?,
             }
+        };
+        let Err(e) = rename(file, &place.path) else {
+            return Ok(Trashed::Moved);
+        };
+        let place_is_free = place.take_back();
+        if place_is_free && let Some(info) = info {
+            info.take_back();
+        }
+        match (is_gone(file), place_is_free) {
+            (false, _) => Err(e),
+            (true, true) => Ok(Trashed::WasGone),
+            (true, false) => Ok(Trashed::Moved),
         }
     }
 
-    fn move_in_as(&self, name: &str, file: &Path, now: &Zoned) -> io::Result<()> {
+    fn reserve(
+        &self,
+        name: &str,
+        file: &Path,
+        now: &Zoned,
+    ) -> io::Result<(Option<NewFile>, NewFile)> {
         match self {
             Self::Freedesktop(trash) => {
                 let info = trash.join("info").join(format!("{name}.trashinfo"));
-                let place = trash.join("files").join(name);
-                with_new_file(&info, &trash_info(file, now), || {
-                    rename_without_replacing(file, &place)
-                })
+                let info = NewFile::create(info, &trash_info(file, now))?;
+                match NewFile::create(trash.join("files").join(name), "") {
+                    Ok(place) => Ok((Some(info), place)),
+                    Err(e) => {
+                        info.take_back();
+                        Err(e)
+                    }
+                }
             }
-            Self::MacOs(trash) => rename_without_replacing(file, &trash.join(name)),
+            Self::MacOs(trash) => Ok((None, NewFile::create(trash.join(name), "")?)),
         }
     }
 }
 
-fn rename_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
-    with_new_file(to, "", || fs::rename(from, to))
+struct NewFile {
+    path: PathBuf,
+    created: Metadata,
+    text_len: usize,
 }
 
-fn with_new_file(path: &Path, text: &str, then: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
-    let mut new = File::create_new(path)?;
-    let done = new.write_all(text.as_bytes()).and_then(|()| then());
-    if done.is_err()
-        && let Err(e) = fs::remove_file(path)
-    {
-        eprintln!("clerse-daemon: could not remove {}: {e}", path.display());
+impl NewFile {
+    fn create(path: PathBuf, text: &str) -> io::Result<Self> {
+        let mut file = File::create_new(&path)?;
+        let new = Self {
+            path,
+            created: file.metadata()?,
+            text_len: text.len(),
+        };
+        if let Err(e) = file.write_all(text.as_bytes()) {
+            new.take_back();
+            return Err(e);
+        }
+        Ok(new)
     }
-    done
+
+    /// A failed rename may be done (rename(2), BUGS); NFS asks its server on open (nfs(5)).
+    fn take_back(&self) -> bool {
+        let removed = match File::open(&self.path).and_then(|there| there.metadata()) {
+            Ok(there) if self.is(&there) => fs::remove_file(&self.path),
+            Ok(_) => Err(io::Error::other("it holds something else now")),
+            Err(e) => Err(e),
+        };
+        match removed {
+            Ok(()) => true,
+            Err(e) if e.kind() == ErrorKind::NotFound => true,
+            Err(e) => {
+                eprintln!("clerse-daemon: kept {}: {e}", self.path.display());
+                false
+            }
+        }
+    }
+
+    fn is(&self, there: &Metadata) -> bool {
+        (there.dev(), there.ino()) == (self.created.dev(), self.created.ino())
+            && there.len() <= self.text_len as u64
+    }
 }
 
 fn is_gone(file: &Path) -> bool {
