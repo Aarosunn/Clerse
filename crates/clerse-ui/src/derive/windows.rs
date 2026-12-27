@@ -20,6 +20,7 @@ pub(super) fn view_window(
     Win {
         picked: ui.view_sel == Some(v.id),
         linked: v.linked_id.is_some(),
+        live_file: viewer::on_disk::live_file(model, v),
         ..Win::new(
             viewer::view_win(v.id),
             kind,

@@ -400,6 +400,8 @@ fn a_long_md_file_is_there_to_its_end_and_stays_where_it_was_scrolled(cx: &mut T
     wheel(cx, -45_000., 3);
     let middle = rows_without_blanks(cx);
     assert!(middle.len() > 5, "{middle:?}");
+    std::fs::write(&path, text("A new end")).unwrap();
+    wait(cx, SECOND);
     for _ in 0..30 {
         cx.next_frame();
     }
@@ -411,4 +413,24 @@ fn a_long_md_file_is_there_to_its_end_and_stays_where_it_was_scrolled(cx: &mut T
     assert_eq!(rows_without_blanks(cx).last().unwrap(), "Anotherend");
     wheel(cx, 900_000., 3);
     assert_eq!(rows_without_blanks(cx)[0], "Part0");
+}
+
+#[gpui::test]
+fn a_long_file_costs_a_frame_only_what_is_near_and_comes_to_rest(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.md");
+    let text: String = (0..1000).map(|i| format!("word {i}\n\n")).collect();
+    std::fs::write(&path, text).unwrap();
+    let (wb, cx) = open_read(&path, cx);
+    let draws = |cx: &mut VisualTestContext| {
+        cx.next_frame();
+        cx.update(|w, _| w.draw_counters().draws)
+    };
+    let rests = (0..40).any(|_| draws(cx) == draws(cx));
+    assert!(rests, "it asks for one frame after the other");
+    let card = wb.read_with(cx, |t, _| t.windows[&view_win(1)].clone());
+    card.update(cx, |_, cx| cx.notify());
+    draw(cx);
+    let built = card.read_with(cx, |t, _| t.blocks_built());
+    assert!((10..30).contains(&built), "{built} of 1000");
 }

@@ -352,6 +352,26 @@ fn a_file_card_is_numbered_code_in_its_languages_colours() {
 }
 
 #[test]
+fn a_relative_path_is_live_only_in_a_workspace_whose_folder_is_known() {
+    let mut m = model();
+    let live = |m: &Model, path: &str| {
+        let mut item = item_of_kind(ViewKind::File, None, None);
+        item.path = Some(path.into());
+        on_disk::live_file(m, &view(1, ViewState::Open, item))
+    };
+    m.projects.clear();
+    assert_eq!(live(&m, "docs/a.md"), None);
+    assert_eq!(live(&m, "/x/a.md"), Some("/x/a.md".into()));
+    m.projects.push(clerse_protocol::Project {
+        path: "/w".into(),
+        id: 1,
+        ..Default::default()
+    });
+    assert_eq!(live(&m, "docs/a.md"), Some("/w/docs/a.md".into()));
+    assert_eq!(live(&m, "/x/a.md"), Some("/x/a.md".into()));
+}
+
+#[test]
 fn closing_and_minimising_are_undoable() {
     let mut m = model();
     let a = item_for_tool(&m.nodes[1], 0).unwrap();

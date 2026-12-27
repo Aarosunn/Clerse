@@ -9,6 +9,7 @@ use clerse_protocol::{
 mod bodies;
 pub mod highlight;
 mod note;
+pub mod on_disk;
 pub mod panel;
 pub mod place;
 pub use bodies::Bodies;
