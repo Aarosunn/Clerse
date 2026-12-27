@@ -40,6 +40,17 @@ pub fn parse_with_checkboxes(text: &str) -> (Vec<Block>, Vec<usize>) {
     (b.finish_whole(text), bytes_of_checkboxes)
 }
 
+pub fn parse_file(text: &str) -> Vec<Block> {
+    let mut b = Builder {
+        soft_breaks_are_spaces: true,
+        ..Builder::default()
+    };
+    for ev in Parser::new_ext(text, options()) {
+        b.event(ev);
+    }
+    b.finish_whole(text)
+}
+
 pub fn written(text: &str) -> Vec<Block> {
     let text = text.trim_end().trim_start_matches(['\r', '\n']);
     // Geist has no glyph for `\r` and none for a tab.
@@ -237,6 +248,7 @@ struct Builder {
     tasks: Vec<Option<bool>>,
     inl: Vec<Inline>,
     in_heading: bool,
+    soft_breaks_are_spaces: bool,
     bold: u32,
     italic: u32,
     strike: u32,
@@ -362,7 +374,9 @@ impl Builder {
             Event::End(tag) => self.end(tag),
             Event::Text(t) | Event::Html(t) | Event::InlineHtml(t) => self.push_text(&t, false),
             Event::Code(t) => self.push_text(&t, true),
-            Event::SoftBreak if self.in_heading => self.push_text(" ", false),
+            Event::SoftBreak if self.in_heading || self.soft_breaks_are_spaces => {
+                self.push_text(" ", false);
+            }
             Event::SoftBreak | Event::HardBreak => self.push_text("\n", false),
             Event::Rule => {
                 self.flush();

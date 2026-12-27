@@ -605,6 +605,14 @@ fn shown_texts(source: &str) -> Vec<String> {
     texts(&blocks).iter().map(|runs| runs.concat()).collect()
 }
 
+#[test]
+fn a_line_break_in_a_file_is_a_space_and_only_a_hard_one_breaks_the_line() {
+    let source = "a\nb  \nc\n\n- d\n  e\n\n```\nf\ng\n```";
+    let shown = |blocks: &[Block]| texts(blocks).iter().map(|r| r.concat()).collect::<Vec<_>>();
+    assert_eq!(shown(&parse_file(source)), ["a b\nc", "d e", "f\ng\n"]);
+    assert_eq!(shown_texts(source), ["a\nb\nc", "d\ne", "f\ng\n"]);
+}
+
 fn levels(blocks: &[Block]) -> usize {
     let of = |b: &Block| match b {
         Block::Quote(inner) => 1 + levels(inner),
