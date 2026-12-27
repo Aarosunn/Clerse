@@ -196,7 +196,8 @@ fn percent_encoded(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use crate::features::transcripts::tests::all_in;
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
     const SESSION: &str = "517bc130-eb58-4bfa-9d11-feafcda18516";
     const NAME: &str = "517bc130-eb58-4bfa-9d11-feafcda18516.jsonl";
@@ -222,18 +223,36 @@ mod tests {
             file
         }
 
+        fn session_folder(&self, transcripts: &str, holds: &[u8]) -> PathBuf {
+            let folder = self.at(transcripts).join("-tmp-demo").join(SESSION);
+            fs::create_dir_all(folder.join("tool-results")).unwrap();
+            fs::write(folder.join("tool-results/b1.txt"), holds).unwrap();
+            folder
+        }
+
         fn at(&self, name: &str) -> PathBuf {
             self.dir.path().canonicalize().unwrap().join(name)
         }
 
         fn trash_from(&self, transcripts: &str) -> Trashed {
+            let TrashedSession { file, folder } = self.trash_both_from(transcripts);
+            assert_eq!(folder, Trashed::WasGone);
+            file
+        }
+
+        fn trash_both_from(&self, transcripts: &str) -> TrashedSession {
             let (root, needed) = (self.at(transcripts), HashSet::new());
             let trash = Some(&self.trash);
-            trash_session_file(trash, &root, "-tmp-demo", SESSION, &needed, &now())
+            trash_session(trash, &root, "-tmp-demo", SESSION, &needed, &now())
         }
 
         fn take(&self, file: &Path, rename: fn(&Path, &Path) -> io::Result<()>) -> Trashed {
-            self.trash.take(file, SESSION, &now(), rename)
+            (self.trash).take(file, SessionPart::File, SESSION, &now(), rename)
+        }
+
+        fn take_folder(&self, rename: fn(&Path, &Path) -> io::Result<()>) -> Trashed {
+            let folder = self.at("projects").join("-tmp-demo").join(SESSION);
+            (self.trash).take(&folder, SessionPart::Folder, SESSION, &now(), rename)
         }
 
         fn in_trash(&self, folder: &str) -> Vec<String> {
@@ -252,6 +271,13 @@ mod tests {
         utc.to_zoned(five_hours_behind)
     }
 
+    fn why_it_stays(trashed: Trashed) -> String {
+        match trashed {
+            Trashed::Stays(why) => why,
+            other => panic!("{other:?}"),
+        }
+    }
+
     fn set_mode(path: &Path, mode: u32) {
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
     }
@@ -260,11 +286,9 @@ mod tests {
     fn a_trashed_session_file_can_be_put_back_where_its_info_says_as_it_was() {
         let place = Place::new(Trash::Freedesktop);
         let file = place.session_file("My déjà 100%", SAID);
-        let results = file.with_extension("").join("tool-results");
-        fs::create_dir_all(&results).unwrap();
 
         assert_eq!(place.trash_from("My déjà 100%"), Trashed::Moved);
-        assert!(!file.exists() && results.is_dir());
+        assert!(!file.exists());
         assert_eq!(place.in_trash("files"), [NAME]);
         assert_eq!(place.in_trash("info"), [format!("{NAME}.trashinfo")]);
         let info = place.at("Trash/info").join(format!("{NAME}.trashinfo"));
@@ -359,14 +383,10 @@ mod tests {
     fn without_a_trash_the_session_file_stays() {
         let place = Place::new(Trash::MacOs);
         let file = place.session_file("projects", SAID);
-        let says = |trashed| match trashed {
-            Trashed::Stays(why) => why,
-            other => panic!("{other:?}"),
-        };
-        assert!(says(place.trash_from("projects")).contains("No such file"));
+        assert!(why_it_stays(place.trash_from("projects")).contains("No such file"));
         let (root, needed) = (place.at("projects"), HashSet::new());
-        let none = trash_session_file(None, &root, "-tmp-demo", SESSION, &needed, &now());
-        assert_eq!(says(none), "this system has no trash");
+        let none = trash_session(None, &root, "-tmp-demo", SESSION, &needed, &now());
+        assert_eq!(why_it_stays(none.file), "this system has no trash");
         assert_eq!(fs::read(file).unwrap(), SAID);
         assert!(!place.at("Trash").exists());
     }
@@ -479,6 +499,247 @@ mod tests {
         });
         assert!(matches!(trashed, Trashed::Stays(_)), "{trashed:?}");
         assert_eq!(fs::read(file).unwrap(), SAID);
+        assert!(place.in_trash("files").is_empty() && place.in_trash("info").is_empty());
+    }
+
+    const BOTH_MOVED: TrashedSession = TrashedSession {
+        file: Trashed::Moved,
+        folder: Trashed::Moved,
+    };
+
+    #[test]
+    fn a_session_and_its_folder_can_be_put_back_where_their_infos_say_as_they_were() {
+        let place = Place::new(Trash::Freedesktop);
+        let file = place.session_file("My déjà 100%", SAID);
+        let folder = place.session_folder("My déjà 100%", SAID);
+        fs::create_dir(folder.join("subagents")).unwrap();
+        let other = file.with_file_name("f656ea8c-2507-4500-b371-98df6017b6f2");
+        fs::create_dir(&other).unwrap();
+        let before = all_in(&place.at("My déjà 100%"));
+
+        assert_eq!(place.trash_both_from("My déjà 100%"), BOTH_MOVED);
+        let left: Vec<_> = all_in(file.parent().unwrap()).into_keys().collect();
+        assert_eq!(left, [other]);
+        assert_eq!(place.in_trash("files"), [SESSION, NAME]);
+        let infos = [SESSION, NAME].map(|name| format!("{name}.trashinfo"));
+        let mut names = infos.to_vec();
+        names.sort();
+        assert_eq!(place.in_trash("info"), names);
+        for (info, old_place) in infos.iter().zip([&folder, &file]) {
+            let says = fs::read_to_string(place.at("Trash/info").join(info)).unwrap();
+            let path = place.at("My%20d%C3%A9j%C3%A0%20100%25/-tmp-demo");
+            let path = path.join(old_place.file_name().unwrap());
+            let path = path.display();
+            assert_eq!(
+                says,
+                format!("[Trash Info]\nPath={path}\nDeletionDate=2026-12-27T22:04:05\n")
+            );
+        }
+
+        fs::rename(place.at("Trash/files").join(SESSION), &folder).unwrap();
+        fs::rename(place.at("Trash/files").join(NAME), &file).unwrap();
+        assert_eq!(all_in(&place.at("My déjà 100%")), before);
+    }
+
+    #[test]
+    fn a_folder_with_links_inside_is_moved_and_what_they_point_to_is_not_touched() {
+        let place = Place::new(Trash::Freedesktop);
+        let folder = place.session_folder("projects", SAID);
+        let outside = place.at("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("precious"), SAID).unwrap();
+        symlink(&outside, folder.join("to a folder")).unwrap();
+        symlink(outside.join("precious"), folder.join("to a file")).unwrap();
+        let before = all_in(&outside);
+
+        assert_eq!(place.trash_both_from("projects").folder, Trashed::Moved);
+        assert_eq!(all_in(&outside), before);
+        let moved = place.at("Trash/files").join(SESSION);
+        assert_eq!(fs::read_link(moved.join("to a folder")).unwrap(), outside);
+        assert_eq!(
+            fs::read_link(moved.join("to a file")).unwrap(),
+            outside.join("precious")
+        );
+    }
+
+    #[test]
+    fn a_link_or_a_file_in_the_place_of_the_folder_stays_and_the_session_file_goes() {
+        for (link_to, reason) in [
+            (Some("elsewhere/-tmp-demo"), "refused symlinked folder"),
+            (Some("nothing"), "refused symlinked folder"),
+            (None, "refused non-folder"),
+        ] {
+            let place = Place::new(Trash::Freedesktop);
+            let file = place.session_file("projects", SAID);
+            let at = file.with_extension("");
+            place.session_folder("elsewhere", SAID);
+            match link_to {
+                Some(target) => symlink(place.at(target), &at).unwrap(),
+                None => fs::write(&at, "keep").unwrap(),
+            }
+            let mut expected = all_in(place.dir.path());
+            expected.remove(&place.dir.path().join("projects/-tmp-demo").join(NAME));
+
+            let trashed = place.trash_both_from("projects");
+            assert_eq!(trashed.file, Trashed::Moved, "{reason}");
+            assert_eq!(
+                why_it_stays(trashed.folder),
+                format!("{reason} {}", at.display())
+            );
+            assert_eq!(place.in_trash("files"), [NAME]);
+            assert_eq!(place.in_trash("info"), [format!("{NAME}.trashinfo")]);
+            fs::remove_dir_all(place.at("Trash")).unwrap();
+            assert_eq!(all_in(place.dir.path()), expected, "{reason}");
+        }
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_moved_stays_and_the_session_file_goes() {
+        let place = Place::new(Trash::Freedesktop);
+        place.session_file("projects", SAID);
+        let folder = place.session_folder("projects", SAID);
+        let before = all_in(&folder);
+        set_mode(&folder, 0o500);
+        let trashed = place.trash_both_from("projects");
+        set_mode(&folder, 0o700);
+
+        assert_eq!(trashed.file, Trashed::Moved);
+        let why = format!(
+            "could not move {} to the trash {}: Permission denied (os error 13)",
+            folder.display(),
+            place.dir.path().join("Trash").display()
+        );
+        assert_eq!(why_it_stays(trashed.folder), why);
+        assert_eq!(all_in(&folder), before);
+        assert_eq!(place.in_trash("files"), [NAME]);
+        assert_eq!(place.in_trash("info"), [format!("{NAME}.trashinfo")]);
+    }
+
+    #[test]
+    fn a_folder_goes_to_the_trash_when_the_session_file_is_gone_or_stays() {
+        let place = Place::new(Trash::Freedesktop);
+        place.session_folder("projects", SAID);
+        let trashed = place.trash_both_from("projects");
+        let gone = TrashedSession {
+            file: Trashed::WasGone,
+            folder: Trashed::Moved,
+        };
+        assert_eq!(trashed, gone);
+        assert_eq!(place.in_trash("files"), [SESSION]);
+
+        let place = Place::new(Trash::Freedesktop);
+        let folder = place.session_folder("projects", SAID);
+        let no_file = folder.with_extension("jsonl");
+        fs::create_dir(&no_file).unwrap();
+        let trashed = place.trash_both_from("projects");
+        assert!(why_it_stays(trashed.file).contains("non-regular file"));
+        assert_eq!(trashed.folder, Trashed::Moved);
+        assert!(no_file.is_dir() && !folder.exists());
+        assert_eq!(place.in_trash("files"), [SESSION]);
+    }
+
+    #[test]
+    fn a_folder_gets_another_name_when_its_own_is_taken_in_the_trash() {
+        let second = format!("{SESSION}.2");
+        let put_a_file: fn(&Path) = |at| fs::write(at, "of somebody else").unwrap();
+        let cases: [(_, _, fn(&Path)); 3] = [
+            ("files", SESSION.to_owned(), |at| {
+                fs::create_dir(at).unwrap();
+            }),
+            ("files", SESSION.to_owned(), put_a_file),
+            ("info", format!("{SESSION}.trashinfo"), put_a_file),
+        ];
+        for (list, taken, put) in cases {
+            let place = Place::new(Trash::Freedesktop);
+            for made in ["files", "info"] {
+                fs::create_dir_all(place.at("Trash").join(made)).unwrap();
+            }
+            put(&place.at("Trash").join(list).join(taken));
+            let before = all_in(&place.at("Trash"));
+            let folder = place.session_folder("projects", SAID);
+
+            assert_eq!(place.trash_both_from("projects").folder, Trashed::Moved);
+            let moved = place.at("Trash/files").join(&second);
+            let info = place.at("Trash/info").join(format!("{second}.trashinfo"));
+            assert_eq!(fs::read(moved.join("tool-results/b1.txt")).unwrap(), SAID);
+            let old_place = format!("Path={}\n", folder.display());
+            assert!(fs::read_to_string(&info).unwrap().contains(&old_place));
+            fs::remove_dir_all(moved).unwrap();
+            fs::remove_file(info).unwrap();
+            assert_eq!(all_in(&place.at("Trash")), before, "{list}");
+        }
+    }
+
+    #[test]
+    fn the_trash_of_macos_gets_the_folder_without_an_info_file() {
+        let place = Place::new(Trash::MacOs);
+        fs::create_dir(place.at("Trash")).unwrap();
+        for account in ["first", "second"] {
+            place.session_file(account, SAID);
+            place.session_folder(account, account.as_bytes());
+            assert_eq!(place.trash_both_from(account), BOTH_MOVED);
+        }
+        let [second, second_file] = ["", ".jsonl"].map(|end| format!("{SESSION}.2{end}"));
+        let all = [SESSION, &second, &second_file, NAME];
+        assert_eq!(place.in_trash(""), all);
+        for (name, holds) in [(SESSION, "first"), (&second, "second")] {
+            let output = place.at("Trash").join(name).join("tool-results/b1.txt");
+            assert_eq!(fs::read_to_string(output).unwrap(), holds);
+        }
+    }
+
+    #[test]
+    fn without_a_trash_the_folder_stays() {
+        let place = Place::new(Trash::MacOs);
+        let folder = place.session_folder("projects", SAID);
+        let (root, needed) = (place.at("projects"), HashSet::new());
+        let none = trash_session(None, &root, "-tmp-demo", SESSION, &needed, &now());
+        assert_eq!(why_it_stays(none.folder), "this system has no trash");
+        assert!(folder.join("tool-results/b1.txt").exists());
+    }
+
+    #[test]
+    fn a_folder_moved_but_reported_as_failed_is_kept_with_its_info() {
+        for is_empty in [false, true] {
+            let place = Place::new(Trash::Freedesktop);
+            let folder = place.session_folder("projects", SAID);
+            if is_empty {
+                fs::remove_dir_all(folder.join("tool-results")).unwrap();
+            }
+            let trashed = place.take_folder(|from, to| {
+                fs::rename(from, to)?;
+                Err(ErrorKind::NotFound.into())
+            });
+            assert_eq!(trashed, Trashed::Moved, "empty: {is_empty}");
+            let output = place.at("Trash/files").join(SESSION).join("tool-results");
+            assert_eq!(output.exists(), !is_empty);
+            assert_eq!(place.in_trash("files"), [SESSION]);
+            assert_eq!(place.in_trash("info"), [format!("{SESSION}.trashinfo")]);
+        }
+    }
+
+    #[test]
+    fn after_a_failed_move_of_the_folder_only_our_own_empty_one_leaves_the_trash() {
+        let place = Place::new(Trash::Freedesktop);
+        let folder = place.session_folder("projects", SAID);
+        let trashed = place.take_folder(|_, to| {
+            fs::write(to.join("of somebody else"), SAID)?;
+            Err(ErrorKind::TimedOut.into())
+        });
+        assert!(matches!(trashed, Trashed::Stays(_)), "{trashed:?}");
+        let other = place
+            .at("Trash/files")
+            .join(SESSION)
+            .join("of somebody else");
+        assert_eq!(fs::read(other).unwrap(), SAID);
+        assert!(folder.join("tool-results/b1.txt").exists());
+    }
+
+    #[test]
+    fn a_folder_that_goes_after_the_checks_was_gone_and_leaves_nothing_in_the_trash() {
+        let place = Place::new(Trash::Freedesktop);
+        let trashed = place.take_folder(|from, to| fs::rename(from, to));
+        assert_eq!(trashed, Trashed::WasGone);
         assert!(place.in_trash("files").is_empty() && place.in_trash("info").is_empty());
     }
 
