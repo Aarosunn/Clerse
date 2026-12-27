@@ -202,8 +202,17 @@ fn when_unsure_it_stays_text() {
         "2 * 3 = 6",
         "**bold** _it_ *x*",
         "https://a.b/c_d?e=f",
+        "t_1_start",
+        "p_2_name",
+        "a_1()",
+        "c_12_chats() {",
     ];
     check(&same.map(|text| (text, text)));
+    check(&[
+        ("x_1", "\\(x_1\\)"),
+        ("x_12", "\\(x_{12}\\)"),
+        ("x_1^2", "\\(x_1^2\\)"),
+    ]);
 }
 
 #[test]
