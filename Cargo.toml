@@ -25,7 +25,7 @@ tempfile = "3"
 tokio = "1"
 image = { version = "0.25.10", default-features = false }
 
-# Formulas in replies. Young crates (MIT, fonts OFL), so each version is taken on purpose.
+# Formulas in replies: RaTeX (MIT, its fonts OFL), a young library, so pinned to one version.
 ratex-font = "=0.1.16"
 ratex-layout = { version = "=0.1.16", default-features = false }
 ratex-parser = { version = "=0.1.16", default-features = false }
