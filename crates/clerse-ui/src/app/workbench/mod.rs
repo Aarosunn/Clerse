@@ -322,7 +322,7 @@ impl Workbench {
             expanded: None,
         };
         let mut this = Self::build(empty, Source::Live(Box::new(l)), window, cx);
-        this.read_docked_files(window, cx);
+        this.work_for_docked_turns(window, cx);
         this.refresh(cx);
         this
     }

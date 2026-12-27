@@ -6,7 +6,8 @@ mod writer;
 use self::writer::{Limits, Writer};
 use crate::state::no_daemon::{Age, NoDaemon, Press, age_of};
 use clerse_protocol::{
-    Call, DaemonVersion, ErrorCode, Node, Outcome, Request, RpcError, ServerMsg, encode,
+    Call, DaemonVersion, ErrorCode, Node, Outcome, ProjectId, Request, RpcError, ServerMsg, View,
+    ViewId, ViewItem, encode,
 };
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use std::collections::{HashMap, HashSet};
@@ -38,6 +39,7 @@ pub struct Conn {
     next_id: u64,
     pending: HashMap<u64, Call>,
     lists: Lists,
+    socket: PathBuf,
 }
 
 pub struct Open {
@@ -76,6 +78,10 @@ impl Conn {
         let mut all: Vec<_> = self.pending.drain().map(open).collect();
         all.sort_by_key(|o| o.id);
         all
+    }
+
+    pub fn socket(&self) -> &Path {
+        &self.socket
     }
 
     pub fn finish(&self, patience: Duration) {
@@ -368,7 +374,46 @@ fn first_id() -> u64 {
     RandomState::new().build_hasher().finish() >> 12
 }
 
+const STORE_TRIES: usize = 3;
+
+// `view.list` counts as having read every card, and `view.restore` brings back a deleted one.
+pub(crate) fn store_text_on_its_own_connection(
+    socket: &Path,
+    project_id: ProjectId,
+    view_id: ViewId,
+    text: &str,
+) -> Result<(), String> {
+    let mut link = Link::open(socket).map_err(|e| cant_reach(socket, &e))?;
+    let key = link.key.clone().ok();
+    let said = |e: RpcError| e.message;
+    link.ask(Call::DaemonVersion {
+        key,
+        tells_user: false,
+    })?
+    .map_err(said)?;
+    for _ in 0..STORE_TRIES {
+        let views = link.ask(Call::ViewList { project_id })?.map_err(said)?;
+        let views: Vec<View> = serde_json::from_value(views).map_err(|e| e.to_string())?;
+        let Some(card) = views.into_iter().find(|v| v.id == view_id) else {
+            return Ok(());
+        };
+        let item = ViewItem {
+            text: Some(text.into()),
+            tool_use_id: None,
+            ..card.item
+        };
+        match link.ask(crate::viewer::item_call(view_id, item))? {
+            Ok(_) => return Ok(()),
+            Err(e) if e.code == ErrorCode::NotFound => return Ok(()),
+            Err(e) if e.code == ErrorCode::Conflict => {}
+            Err(e) => return Err(e.message),
+        }
+    }
+    Err("another window keeps changing a docked card".into())
+}
+
 struct Link {
+    socket: PathBuf,
     key: Result<String, String>,
     reader: BufReader<UnixStream>,
     writer: UnixStream,
@@ -384,6 +429,7 @@ impl Link {
         let path = clerse_protocol::key_path(socket);
         let key = clerse_protocol::read_key(&path).map_err(|e| format!("{}: {e}", path.display()));
         Ok(Link {
+            socket: socket.into(),
             key,
             reader: BufReader::new(writer.try_clone()?),
             writer,
@@ -497,6 +543,7 @@ impl Link {
             next_id: self.next_id,
             pending: HashMap::new(),
             lists,
+            socket: self.socket,
         };
         Ok((conn, rx))
     }
@@ -602,6 +649,7 @@ fn spawn_daemon(log: &Path, note: &Path) -> Result<Child, String> {
 pub(crate) fn pair() -> (Connection, UnixStream) {
     let (mine, daemon) = UnixStream::pair().unwrap();
     let link = Link {
+        socket: PathBuf::new(),
         key: Err(String::new()),
         reader: BufReader::new(mine.try_clone().unwrap()),
         writer: mine,

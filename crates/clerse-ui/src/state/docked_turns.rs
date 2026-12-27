@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use clerse_protocol::{Call, ErrorCode, Node, NodeId, ProjectId, RpcError, View, ViewId, ViewItem};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use serde_json::Value;
 
-use super::Model;
 use super::daemon::turn_from;
+use super::{Model, sentence};
 use crate::viewer::docked::Shows;
 use crate::viewer::on_disk::live_file;
 use crate::viewer::{is_docked, is_docked_on, item_call, path_up};
@@ -17,15 +18,21 @@ pub(crate) struct DockedTurns {
     released: Vec<Call>,
     last_id: u64,
     cards_left: Vec<View>,
-    to_read: UnboundedSender<ToRead>,
-    pub(crate) reads: Option<UnboundedReceiver<ToRead>>,
+    to_do: UnboundedSender<ToDo>,
+    pub(crate) work: Option<UnboundedReceiver<ToDo>>,
 }
 
 #[derive(Debug)]
-pub(crate) struct ToRead {
+pub(crate) struct ToDo {
     pub turn: u64,
     pub view: ViewId,
-    pub path: PathBuf,
+    pub what: Work,
+}
+
+#[derive(Debug)]
+pub(crate) enum Work {
+    Read(PathBuf),
+    StoreBeside(ProjectId, Arc<str>),
 }
 
 #[derive(Debug)]
@@ -41,19 +48,19 @@ struct Held {
 enum Step {
     Reads,
     Stores(Box<Call>, Shows),
-    ReadsCardAgain(Shows),
+    StoresBeside,
 }
 
 impl Default for DockedTurns {
     fn default() -> Self {
-        let (to_read, reads) = unbounded();
+        let (to_do, work) = unbounded();
         DockedTurns {
             held: vec![],
             released: vec![],
             last_id: 0,
             cards_left: vec![],
-            to_read,
-            reads: Some(reads),
+            to_do,
+            work: Some(work),
         }
     }
 }
@@ -102,9 +109,10 @@ impl Model {
         let mut calls = vec![];
         for (view, path) in cards {
             let shows = self.docked_files.drawn.of(view);
+            let what = Work::Read(path);
             let asked = shows == Shows::NothingYet
-                && (self.docked_turns.to_read)
-                    .unbounded_send(ToRead { turn, view, path })
+                && (self.docked_turns.to_do)
+                    .unbounded_send(ToDo { turn, view, what })
                     .is_ok();
             if !asked {
                 calls.extend(self.docked_file_read(turn, view, shows));
@@ -204,31 +212,24 @@ impl Model {
         std::iter::once(call).chain(behind).collect()
     }
 
-    fn docked_step_of(&self, call: &Call) -> Option<(usize, ViewId, Step)> {
-        let its = |view: ViewId, step: &Step| match (step, call) {
-            (Step::Stores(update, _), _) => **update == *call,
-            (Step::ReadsCardAgain(_), Call::ViewRestore { view_id }) => *view_id == view,
-            _ => false,
+    fn docked_store_of(&self, call: &Call) -> Option<(usize, ViewId, Shows)> {
+        let shows = |step: &Step| match step {
+            Step::Stores(update, shows) if **update == *call => Some(shows.clone()),
+            _ => None,
         };
-        self.docked_turns
-            .held
-            .iter()
-            .enumerate()
-            .find_map(|(i, h)| {
-                let (view, step) = h.cards.iter().find(|(v, step)| its(*v, step))?;
-                Some((i, *view, step.clone()))
-            })
+        let mut held = self.docked_turns.held.iter().enumerate();
+        held.find_map(|(i, h)| {
+            let mut cards = h.cards.iter();
+            cards.find_map(|(view, step)| Some((i, *view, shows(step)?)))
+        })
     }
 
     pub(super) fn is_for_a_docked_turn(&self, call: &Call) -> bool {
-        self.docked_step_of(call).is_some()
+        self.docked_store_of(call).is_some()
     }
 
     pub(super) fn docked_card_answered(&mut self, call: &Call) -> Vec<Call> {
-        match self.docked_step_of(call) {
-            Some((i, view, Step::ReadsCardAgain(shows))) => {
-                self.docked_file_read(self.docked_turns.held[i].id, view, shows)
-            }
+        match self.docked_store_of(call) {
             Some((i, view, _)) => self.docked_card_done(i, view),
             None => vec![],
         }
@@ -240,22 +241,51 @@ impl Model {
         result: &Result<Value, RpcError>,
     ) -> Option<Vec<Call>> {
         let e = result.as_ref().err()?;
-        let (i, view, step) = self.docked_step_of(call)?;
-        Some(match (e.code, step) {
-            (ErrorCode::Conflict, Step::Stores(_, shows)) => {
-                self.docked_step(i, view, Step::ReadsCardAgain(shows));
-                vec![Call::ViewRestore { view_id: view }]
-            }
-            (ErrorCode::NotFound, _) => self.docked_card_done(i, view),
-            _ => {
-                self.refused(call, e);
-                let Held { call, behind, .. } = self.docked_turns.held.remove(i);
-                let (turns, rest): (Vec<_>, Vec<_>) =
-                    (behind.into_iter()).partition(|c| turn_from(c).is_some());
-                self.give_back(std::iter::once(call).chain(turns).collect());
-                rest
-            }
+        let (i, view, shows) = self.docked_store_of(call)?;
+        Some(match e.code {
+            ErrorCode::Conflict => self.store_beside(i, view, &shows),
+            ErrorCode::NotFound => self.docked_card_done(i, view),
+            _ => self.docked_card_not_stored(i, &e.message),
         })
+    }
+
+    fn store_beside(&mut self, i: usize, view: ViewId, shows: &Shows) -> Vec<Call> {
+        let mut cards = self.views.iter().chain(&self.docked_turns.cards_left);
+        let project = cards.find(|v| v.id == view).map(|v| v.project_id);
+        let (Some(project), Some(text)) = (project, shows.text()) else {
+            return self.docked_card_done(i, view);
+        };
+        let turn = self.docked_turns.held[i].id;
+        let what = Work::StoreBeside(project, text.clone());
+        self.docked_step(i, view, Step::StoresBeside);
+        match (self.docked_turns.to_do).unbounded_send(ToDo { turn, view, what }) {
+            Ok(()) => vec![],
+            Err(e) => self.docked_card_not_stored(i, &e.to_string()),
+        }
+    }
+
+    pub(crate) fn docked_card_stored_beside(
+        &mut self,
+        turn: u64,
+        view: ViewId,
+        stored: Result<(), String>,
+    ) -> Vec<Call> {
+        let Some(i) = self.docked_turns.held.iter().position(|h| h.id == turn) else {
+            return vec![];
+        };
+        match stored {
+            Ok(()) => self.docked_card_done(i, view),
+            Err(why) => self.docked_card_not_stored(i, &why),
+        }
+    }
+
+    fn docked_card_not_stored(&mut self, i: usize, why: &str) -> Vec<Call> {
+        self.notice(sentence(why));
+        let Held { call, behind, .. } = self.docked_turns.held.remove(i);
+        let (turns, rest): (Vec<_>, Vec<_>) =
+            (behind.into_iter()).partition(|c| turn_from(c).is_some());
+        self.give_back(std::iter::once(call).chain(turns).collect());
+        rest
     }
 
     pub(super) fn docked_turns_lost(&mut self) {
