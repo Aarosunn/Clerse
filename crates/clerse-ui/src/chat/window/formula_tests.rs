@@ -135,7 +135,7 @@ fn in_a_bubble(
 ) -> (Bounds<Pixels>, Rc<ui::FormulaPage>) {
     let painted = Painted::default();
     let text = Watched {
-        text: ui::FormulaText::of("watched", text).unwrap(),
+        text: ui::FormulaText::of("watched", text).unwrap().readable(),
         painted: painted.clone(),
     };
     cx.draw(point(px(0.), px(0.)), room(chat), |_, _| {
@@ -192,9 +192,11 @@ fn end_of_ink(page: &ui::FormulaPage, cx: &mut VisualTestContext) -> f32 {
     signs.chain(words).fold(0., f32::max)
 }
 
+/// Code is set at 0.8 of the size of the signs around it.
 fn least_letter(page: &ui::FormulaPage) -> f32 {
     let letters = (page.page.inks.iter()).filter_map(|(_, placed)| match placed.ink {
-        Ink::Glyph { size, .. } | Ink::Code { size, .. } | Ink::Other { size, .. } => Some(size),
+        Ink::Glyph { size, .. } | Ink::Other { size, .. } => Some(size),
+        Ink::Code { size, .. } => Some(size / 0.8),
         Ink::Rule { .. } | Ink::Empty { .. } => None,
     });
     letters.fold(f32::MAX, f32::min)
@@ -220,7 +222,7 @@ fn a_formula_wider_than_a_narrow_bubble_is_inside_it_and_can_be_read(cx: &mut Te
             let width = f32::from(bounds.size.width);
             assert!(width < chat * 0.9, "{text}: {width} of {chat}");
             assert!(end <= width + 1., "{text} at {chat}: {end} of {width}");
-            assert!(letter >= 6., "{text} at {chat}: letters of {letter}");
+            assert!(letter >= 8., "{text} at {chat}: letters of {letter}");
         }
     }
 }

@@ -12,7 +12,7 @@ use gpui::{
 use super::*;
 
 const PAGES_KEPT: usize = 2;
-const LEAST_READABLE: f32 = 7.;
+const LEAST_READABLE: f32 = 8.;
 
 struct Kept {
     laid_out: Pixels,
@@ -30,6 +30,7 @@ impl Kept {
 #[derive(Clone)]
 pub struct Read {
     text: SharedString,
+    is_readable: bool,
     doc: Rc<Doc>,
     kept: Rc<RefCell<Vec<Kept>>>,
 }
@@ -37,6 +38,7 @@ pub struct Read {
 pub struct FormulaText {
     id: ElementId,
     text: SharedString,
+    is_readable: bool,
 }
 
 impl FormulaText {
@@ -44,7 +46,17 @@ impl FormulaText {
         text.contains("\\(").then(|| Self {
             id: id.into(),
             text: text.to_owned().into(),
+            is_readable: false,
         })
+    }
+
+    /// A formula that would have to be too small for its room is shown as it was typed. Not in a
+    /// text box, where the editor draws it small.
+    pub fn readable(self) -> Self {
+        Self {
+            is_readable: true,
+            ..self
+        }
     }
 }
 
@@ -59,7 +71,9 @@ pub fn words_with_formulas(
     };
     let [words] = &runs[..] else { return None };
     let is_plain = words.same_style(&Inline::default());
-    let drawn = FormulaText::of(id, &words.text).filter(|_| is_plain)?;
+    let drawn = FormulaText::of(id, &words.text)
+        .filter(|_| is_plain)?
+        .readable();
     let text = text(size, ink).line_height(gpui::relative(BUBBLE_LINE));
     let words = text.whitespace_normal().pr(u(3.)).child(drawn);
     Some(words.debug_selector(|| "formulas".into()))
@@ -73,10 +87,11 @@ impl IntoElement for FormulaText {
 }
 
 impl Read {
-    fn new(text: SharedString) -> Self {
+    fn new(text: SharedString, is_readable: bool) -> Self {
         Self {
             doc: Rc::new(Doc::load(&text)),
             text,
+            is_readable,
             kept: Rc::default(),
         }
     }
@@ -114,7 +129,6 @@ impl Read {
         kept.iter().rev().find(is_it).map(|k| k.page.clone())
     }
 
-    /// A formula that would have to be too small for this width is laid out as it was typed.
     fn lay_out(
         &self,
         look: &TextLook,
@@ -127,6 +141,9 @@ impl Read {
             FormulaPage::new(doc, &sizes, look.clone(), width, window, cx)
         };
         let page = set(&self.doc);
+        if !self.is_readable {
+            return page;
+        }
         let tiny = tiny_formulas(&self.doc, &page, look.px(LEAST_READABLE));
         if tiny.is_empty() {
             return page;
@@ -180,7 +197,7 @@ impl Element for FormulaText {
         let text = &self.text;
         let read = window.with_optional_element_state(id, |known: Option<Option<Read>>, _| {
             let known = known.flatten().filter(|read| read.text == *text);
-            let read = known.unwrap_or_else(|| Read::new(text.clone()));
+            let read = known.unwrap_or_else(|| Read::new(text.clone(), self.is_readable));
             (read.clone(), Some(read))
         });
         let (of, measured) = (look.clone(), read.clone());

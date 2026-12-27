@@ -718,7 +718,7 @@ impl Workbench {
                                 .debug_selector(|| "btw-question".into())
                                 .whitespace_normal()
                                 .child(match ui::FormulaText::of("btw-question", q) {
-                                    Some(formulas) => formulas.into_any_element(),
+                                    Some(formulas) => formulas.readable().into_any_element(),
                                     None => q.clone().into_any_element(),
                                 }),
                         )
