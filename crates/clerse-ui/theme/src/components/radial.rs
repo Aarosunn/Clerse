@@ -236,6 +236,7 @@ pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Sta
             offset: point(px(0.), px(8. * k)),
             blur_radius: px(16. * k),
             spread_radius: px(0.),
+            inset: false,
         }])
         .flex()
         .items_center()

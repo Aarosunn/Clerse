@@ -236,7 +236,7 @@ impl NoteParts {
 
 pub fn note_page(blocks: &Blocks, texts: &DrawnTexts, edition: usize, on_tick: ItemHandler) -> Div {
     let (x, y) = NOTE_PAD;
-    let page = (div().flex_grow().flex_shrink_0().px(u(x)).py(u(y))).cursor_text();
+    let page = (div().flex_grow_1().flex_shrink_0().px(u(x)).py(u(y))).cursor_text();
     if blocks.is_empty() {
         let hint = text(TYPE_BODY, NOTE_PLACEHOLDER).line_height(gpui::relative(NOTE_LINE));
         return page.child(hint.child(NOTE_HINT));

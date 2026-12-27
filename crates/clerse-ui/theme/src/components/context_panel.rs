@@ -1,7 +1,7 @@
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    App, Corner, ElementId, Entity, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
+    Anchor, App, ElementId, Entity, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
     prelude::FluentBuilder,
 };
@@ -284,7 +284,7 @@ impl RenderOnce for ContextPanel {
             .min_w(u(SEG_MIN * used.len() as f32))
             .children(
                 used.iter()
-                    .map(|(i, s)| segment(*i, of_used(s.frac)).flex_shrink()),
+                    .map(|(i, s)| segment(*i, of_used(s.frac)).flex_shrink_1()),
             );
         let bar = div()
             .debug_selector(|| "ctx-bar".into())
@@ -556,6 +556,7 @@ fn panel_shadow() -> Vec<gpui::BoxShadow> {
         offset: gpui::point(gpui::px(0.), gpui::px(18.)),
         blur_radius: gpui::px(40.),
         spread_radius: gpui::px(0.),
+        inset: false,
     }]
 }
 
@@ -650,9 +651,9 @@ impl RenderOnce for ContextPopup {
             let top = self.at.y - closed_h;
             let room = self.foot.min(screen_h) - top;
             let at = gpui::point(self.at.x, top);
-            (at, Corner::TopRight, room.max(closed_h))
+            (at, Anchor::TopRight, room.max(closed_h))
         } else {
-            (self.at, Corner::BottomRight, screen_h)
+            (self.at, Anchor::BottomRight, screen_h)
         };
         let mut panel = context_panel(self.id.clone(), self.data).popup(Popup { max_h, state });
         if let Some(f) = self.on_close.clone().filter(|_| self.open) {

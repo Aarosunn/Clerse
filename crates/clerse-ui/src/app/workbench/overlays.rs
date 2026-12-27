@@ -119,7 +119,7 @@ impl Workbench {
                         c.x <= x && x < c.x + c.w && c.y <= y && y < c.y + c.h
                     };
                     let wheel = this.clone();
-                    window.on_mouse_event(move |e: &ScrollWheelEvent, phase, _, cx| {
+                    window.on_mouse_event(move |e: &ScrollEvent, phase, _, cx| {
                         if phase != gpui::DispatchPhase::Capture || !inside(e.position) {
                             return;
                         }

@@ -252,7 +252,7 @@ fn a_tall_card_opens_at_what_it_asks(cx: &mut TestAppContext) {
     let yes = decision_of(&wb, cx, "r1", "y");
     let at = view(cx).center();
     let wheel = |cx: &mut VisualTestContext| {
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: at,
             delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-9000.))),
             ..Default::default()
@@ -533,7 +533,7 @@ fn a_waiting_entry_stays_selected_when_you_were_typing_in_another_chat(cx: &mut 
     for by_key in [true, false] {
         wb.update_in(cx, |t, w, cx| {
             t.click_window(3, None, cx);
-            w.focus(&t.input.read(cx).focus.clone());
+            w.focus(&t.input.read(cx).focus.clone(), cx);
         });
         draw(cx);
         wb.update(cx, |t, cx| {

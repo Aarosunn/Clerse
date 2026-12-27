@@ -1,5 +1,8 @@
 use super::*;
+use crate::features::trash::{Trash, Trashed, TrashedSession, trash_session};
 use clerse_protocol::{NodeContent, NodeStatus, Role};
+use std::collections::BTreeMap;
+use std::os::unix::fs::{PermissionsExt, symlink};
 
 struct Transcripts(tempfile::TempDir);
 
@@ -30,6 +33,12 @@ fn write_transcript(root: &Path, cwd: &str, sid: &str) -> PathBuf {
     let file = pdir.join(format!("{sid}.jsonl"));
     std::fs::write(&file, "{}\n").unwrap();
     file
+}
+
+fn write_session_folder(root: &Path, cwd: &str, sid: &str) {
+    let folder = root.join(cwd_key(cwd)).join(sid);
+    std::fs::create_dir_all(folder.join("tool-results")).unwrap();
+    std::fs::write(folder.join("tool-results/b1.txt"), "long output").unwrap();
 }
 
 #[test]
@@ -74,6 +83,26 @@ fn sweep_deletes_expired_regular_transcript_and_removes_row() {
         store.list_replaced_sessions().unwrap().is_empty(),
         "handled row must be removed"
     );
+}
+
+#[test]
+fn the_sweep_leaves_the_folder_beside_a_session_where_it_is() {
+    let guard = Transcripts::new();
+    let store_dir = tempfile::tempdir().unwrap();
+    let store = test_store(store_dir.path());
+    let cwd = "/tmp/clerse-fixture-proj";
+    let file = write_transcript(&guard.root(), cwd, UUID_A);
+    for session in [UUID_A, UUID_B] {
+        write_session_folder(&guard.root(), cwd, session);
+        (store.record_replaced_session(1, session, cwd, 1_000)).unwrap();
+    }
+    let mut expected = all_in(&guard.root());
+    expected.remove(&file);
+
+    let report = sweep_replaced_sessions(&store, &guard.root(), 1_000 + RETENTION_MS);
+    assert_eq!((report.deleted, report.already_gone), (1, 1));
+    assert_eq!(all_in(&guard.root()), expected);
+    assert!(store.list_replaced_sessions().unwrap().is_empty());
 }
 
 #[test]
@@ -131,7 +160,7 @@ fn deletion_refuses_wrong_file_name() {
     ] {
         let decoy_named = pdir.join(format!("{bad_sid}.jsonl"));
         let _ = std::fs::write(&decoy_named, "keep");
-        let out = delete_transcript_in(&root, &key, bad_sid);
+        let out = delete_transcript_in(&root, &key, bad_sid, &HashSet::new());
         assert_eq!(
             out,
             DeleteOutcome::Refused("invalid_uuid"),
@@ -161,7 +190,7 @@ fn deletion_refuses_wrong_parent_traversal() {
         "a/b",
         &format!("../{}", escape.file_name().unwrap().to_string_lossy()),
     ] {
-        let out = delete_transcript_in(&sub_root, bad_key, UUID_A);
+        let out = delete_transcript_in(&sub_root, bad_key, UUID_A, &HashSet::new());
         assert_eq!(
             out,
             DeleteOutcome::Refused("invalid_cwd_key"),
@@ -191,7 +220,7 @@ fn deletion_refuses_symlinked_file() {
     let link = pdir.join(format!("{UUID_A}.jsonl"));
     std::os::unix::fs::symlink(&real_target, &link).unwrap();
 
-    let out = delete_transcript_in(&root, &key, UUID_A);
+    let out = delete_transcript_in(&root, &key, UUID_A, &HashSet::new());
     assert_eq!(out, DeleteOutcome::Refused("symlinked_file"));
     assert!(
         std::fs::symlink_metadata(&link).is_ok(),
@@ -214,7 +243,7 @@ fn deletion_refuses_symlinked_parent_dir() {
     let link_dir = root.join(&key);
     std::os::unix::fs::symlink(outside.path(), &link_dir).unwrap();
 
-    let out = delete_transcript_in(&root, &key, UUID_A);
+    let out = delete_transcript_in(&root, &key, UUID_A, &HashSet::new());
     assert_eq!(out, DeleteOutcome::Refused("symlinked_parent"));
     assert!(victim.exists(), "file inside symlinked parent must be kept");
 }
@@ -227,7 +256,7 @@ fn deletion_refuses_directory_named_like_transcript() {
     let dir_target = root.join(&key).join(format!("{UUID_A}.jsonl"));
     std::fs::create_dir_all(&dir_target).unwrap();
 
-    let out = delete_transcript_in(&root, &key, UUID_A);
+    let out = delete_transcript_in(&root, &key, UUID_A, &HashSet::new());
     assert_eq!(out, DeleteOutcome::Refused("not_regular_file"));
     assert!(dir_target.is_dir(), "directory must never be deleted");
 }
@@ -423,13 +452,242 @@ fn delete_transcript_distinguishes_missing_parent_dir_from_missing_file() {
     let root = dir.path();
 
     assert_eq!(
-        delete_transcript_in(root, "-tmp-shortened-hash-mismatch", UUID_A),
+        delete_transcript_in(
+            root,
+            "-tmp-shortened-hash-mismatch",
+            UUID_A,
+            &HashSet::new()
+        ),
         DeleteOutcome::ParentMissing
     );
 
     std::fs::create_dir_all(root.join("-tmp-existing-dir")).unwrap();
     assert_eq!(
-        delete_transcript_in(root, "-tmp-existing-dir", UUID_A),
+        delete_transcript_in(root, "-tmp-existing-dir", UUID_A, &HashSet::new()),
         DeleteOutcome::AlreadyGone
     );
+}
+
+const KEY: &str = "-tmp-clerse-fixture-proj";
+
+pub(in crate::features) fn all_in(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        let (path, kind) = (entry.path(), entry.file_type().unwrap());
+        if kind.is_dir() {
+            found.extend(all_in(&path));
+        }
+        let holds = if kind.is_file() {
+            std::fs::read(&path).unwrap()
+        } else {
+            format!("{kind:?}").into()
+        };
+        found.insert(path, holds);
+    }
+    found
+}
+
+fn by_the_sweep_and_the_trash(
+    dir: &Path,
+    key: &str,
+    session: &str,
+    needed: &[&str],
+) -> (DeleteOutcome, TrashedSession) {
+    let root = dir.join("projects");
+    let needed = needed.iter().map(|&id| id.to_owned()).collect();
+    let trash = Trash::Freedesktop(dir.join("Trash"));
+    let now = jiff::Timestamp::UNIX_EPOCH.to_zoned(jiff::tz::TimeZone::UTC);
+    (
+        delete_transcript_in(&root, key, session, &needed),
+        trash_session(Some(&trash), &root, key, session, &needed, &now),
+    )
+}
+
+fn assert_stays(trashed: &Trashed, reason: &str, case: &str) {
+    assert!(
+        matches!(trashed, Trashed::Stays(why) if why.contains(reason)),
+        "{case}: {trashed:?}"
+    );
+}
+
+fn both_keep(
+    change: fn(&Path),
+    [key, session]: [&str; 2],
+    needed: &[&str],
+    sweep: &DeleteOutcome,
+    [file_reason, folder_reason]: [&str; 2],
+) {
+    let dir = tempfile::tempdir().unwrap();
+    write_transcript(&dir.path().join("projects"), KEY, UUID_A);
+    write_session_folder(&dir.path().join("projects"), KEY, UUID_A);
+    change(dir.path());
+    let before = all_in(dir.path());
+    let (swept, trashed) = by_the_sweep_and_the_trash(dir.path(), key, session, needed);
+    let case = format!("{key:?} {session:?}: {file_reason}");
+    assert_eq!(&swept, sweep, "{case}");
+    assert_stays(&trashed.file, file_reason, &case);
+    assert_stays(&trashed.folder, folder_reason, &case);
+    assert_eq!(all_in(dir.path()), before, "{case}");
+}
+
+#[test]
+fn the_sweep_and_the_trash_keep_what_has_a_wrong_name_or_is_still_needed() {
+    let upper = UUID_A.to_ascii_uppercase();
+    let outside = format!("../projects/{KEY}");
+    let no_uuid = (
+        DeleteOutcome::Refused("invalid_uuid"),
+        "not a canonical UUID",
+    );
+    let no_key = DeleteOutcome::Refused("invalid_cwd_key");
+    let needed = (DeleteOutcome::Needed, "a chat or a branch still needs it");
+    for (key, session, needed, (sweep, reason)) in [
+        (KEY, upper.as_str(), &[][..], no_uuid.clone()),
+        (KEY, "../projects", &[], no_uuid),
+        ("", UUID_A, &[], (no_key.clone(), "invalid cwd key")),
+        (&outside, UUID_A, &[], (no_key.clone(), "invalid cwd key")),
+        ("..", UUID_A, &[], (no_key, "non-normal cwd key")),
+        (KEY, UUID_A, &[UUID_B, UUID_A], needed.clone()),
+        (KEY, "not-a-uuid", &["not-a-uuid"], needed),
+    ] {
+        let also_in_capitals = |dir: &Path| {
+            let name = format!("{}.jsonl", UUID_A.to_ascii_uppercase());
+            std::fs::write(dir.join("projects").join(KEY).join(name), "keep").unwrap();
+            write_session_folder(&dir.join("projects"), KEY, &UUID_A.to_ascii_uppercase());
+        };
+        let reasons = [reason, reason];
+        both_keep(also_in_capitals, [key, session], needed, &sweep, reasons);
+    }
+}
+
+#[test]
+fn the_sweep_and_the_trash_keep_what_is_a_link_or_of_another_kind() {
+    fn turn_into_a_link(path: &Path) {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let real = path.with_file_name(format!("{name}.real"));
+        std::fs::rename(path, &real).unwrap();
+        symlink(real, path).unwrap();
+    }
+    fn turn_into_a_file(folder: &Path) {
+        std::fs::remove_dir_all(folder).unwrap();
+        std::fs::write(folder, "keep").unwrap();
+    }
+    fn folder(dir: &Path) -> PathBuf {
+        dir.join("projects").join(KEY)
+    }
+    fn file(dir: &Path) -> PathBuf {
+        folder(dir).join(format!("{UUID_A}.jsonl"))
+    }
+    fn beside(dir: &Path) -> PathBuf {
+        folder(dir).join(UUID_A)
+    }
+    let cases: [(fn(&Path), _, _); 6] = [
+        (
+            |dir| turn_into_a_link(&dir.join("projects")),
+            "root_not_dir",
+            ["not a regular directory"; 2],
+        ),
+        (
+            |dir| turn_into_a_file(&dir.join("projects")),
+            "root_not_dir",
+            ["not a regular directory"; 2],
+        ),
+        (
+            |dir| turn_into_a_link(&folder(dir)),
+            "symlinked_parent",
+            ["symlinked parent dir"; 2],
+        ),
+        (
+            |dir| turn_into_a_file(&folder(dir)),
+            "parent_not_dir",
+            ["non-directory parent"; 2],
+        ),
+        (
+            |dir| {
+                turn_into_a_link(&file(dir));
+                turn_into_a_link(&beside(dir));
+            },
+            "symlinked_file",
+            ["symlinked file", "symlinked folder"],
+        ),
+        (
+            |dir| {
+                std::fs::remove_file(file(dir)).unwrap();
+                std::fs::create_dir(file(dir)).unwrap();
+                turn_into_a_file(&beside(dir));
+            },
+            "not_regular_file",
+            ["non-regular file", "non-folder"],
+        ),
+    ];
+    for (change, code, reasons) in cases {
+        both_keep(
+            change,
+            [KEY, UUID_A],
+            &[],
+            &DeleteOutcome::Refused(code),
+            reasons,
+        );
+    }
+}
+
+#[test]
+fn the_sweep_and_the_trash_keep_what_they_cannot_look_at() {
+    for (shut, mode, code, reason) in [
+        ("", 0o000, "root_stat_failed", "could not stat root"),
+        (
+            "projects",
+            0o000,
+            "parent_stat_failed",
+            "could not stat parent",
+        ),
+        (
+            "projects/-tmp-clerse-fixture-proj",
+            0o600,
+            "file_stat_failed",
+            "could not stat ",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        write_transcript(&dir.path().join("projects"), KEY, UUID_A);
+        write_session_folder(&dir.path().join("projects"), KEY, UUID_A);
+        let before = all_in(dir.path());
+        let set = |mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(dir.path().join(shut), mode).unwrap();
+        };
+        set(mode);
+        let (swept, trashed) = by_the_sweep_and_the_trash(dir.path(), KEY, UUID_A, &[]);
+        set(0o700);
+        assert_eq!(swept, DeleteOutcome::Refused(code));
+        assert_stays(&trashed.file, reason, code);
+        assert_stays(&trashed.folder, reason, code);
+        assert_eq!(all_in(dir.path()), before, "{code}");
+    }
+}
+
+#[test]
+fn the_sweep_and_the_trash_find_nothing_where_the_file_its_folder_or_the_root_is_gone() {
+    for (gone, sweep) in [
+        ("projects", DeleteOutcome::AlreadyGone),
+        (
+            "projects/-tmp-clerse-fixture-proj",
+            DeleteOutcome::ParentMissing,
+        ),
+        (
+            "projects/-tmp-clerse-fixture-proj/517bc130-eb58-4bfa-9d11-feafcda18516.jsonl",
+            DeleteOutcome::AlreadyGone,
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("projects").join(KEY);
+        std::fs::create_dir_all(&folder).unwrap();
+        if folder.starts_with(dir.path().join(gone)) {
+            std::fs::remove_dir_all(dir.path().join(gone)).unwrap();
+        }
+        let both = by_the_sweep_and_the_trash(dir.path(), KEY, UUID_A, &[]);
+        let (file, folder) = (Trashed::WasGone, Trashed::WasGone);
+        assert_eq!(both, (sweep, TrashedSession { file, folder }), "{gone}");
+        assert!(!dir.path().join("Trash").exists(), "{gone}");
+    }
 }

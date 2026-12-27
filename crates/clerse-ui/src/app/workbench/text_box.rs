@@ -38,7 +38,7 @@ impl Workbench {
         self.leave_coming(cx);
         self.refresh(cx);
         let input = self.input.read(cx).focus.clone();
-        window.focus(&input);
+        window.focus(&input, cx);
         self.adopt_focus(window, cx);
     }
 

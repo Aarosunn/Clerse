@@ -122,6 +122,21 @@ fn server_messages_are_told_apart() {
 }
 
 #[test]
+fn an_event_names_the_agent_it_is_from_beside_its_own_fields() {
+    let fill = json!({"event": "context_fill", "node_id": 4, "tokens": 9});
+    let of_agent = json!({"event": "context_fill", "node_id": 4, "tokens": 9, "from_agent": 7});
+    let asks = json!({"event": "control_request", "request_id": "r", "project_id": 1, "node_id": 4,
+        "agent_id": 7, "tool_name": "Bash", "input": {}, "deadline_ms": 5});
+    for sent in [fill, of_agent, asks] {
+        let msg: ServerMsg = serde_json::from_value(sent.clone()).unwrap();
+        let back = serde_json::to_value(&msg).unwrap();
+        for key in ["event", "from_agent", "agent_id", "node_id", "tokens"] {
+            assert_eq!(back.get(key), sent.get(key), "{key} of {sent}");
+        }
+    }
+}
+
+#[test]
 fn error_codes_are_typed_and_an_unknown_one_reads() {
     let e: RpcError =
         serde_json::from_value(json!({"code": "not_found", "message": "no node 3"})).unwrap();
@@ -1114,14 +1129,6 @@ fn canvas_get_set_and_layout_round_trip() {
             zoom: 1.25,
         }),
         selected: Some(3),
-        windows: vec![WindowPlacement {
-            kind: WindowKind::View,
-            id: 7,
-            x: 1.0,
-            y: 2.0,
-            w: 300.0,
-            h: 200.0,
-        }],
         sections: vec![],
     };
     let r = parse(
@@ -1140,11 +1147,6 @@ fn canvas_get_set_and_layout_round_trip() {
         serde_json::from_value::<CanvasLayout>(json!({})).unwrap(),
         CanvasLayout::default()
     );
-    let w: WindowPlacement = serde_json::from_value(
-        json!({"kind": "terminal", "id": 1, "x": 0, "y": 0, "w": 1, "h": 1}),
-    )
-    .unwrap();
-    assert_eq!(w.kind, WindowKind::Unknown);
     let v = serde_json::to_value(&layout).unwrap();
     assert_eq!(serde_json::from_value::<CanvasLayout>(v).unwrap(), layout);
 }
@@ -2230,6 +2232,33 @@ fn chat_describe_request_and_response_round_trip() {
         json!({"description": "Debugging the Unix socket reconnect loop."})
     );
     assert_eq!(serde_json::from_value::<ChatDescribed>(v).unwrap(), out);
+}
+
+#[test]
+fn session_list_and_its_record_round_trip() {
+    let request = json!({"id": 5, "method": "session.list", "params": {"project_id": 7}});
+    let read = parse(request.clone());
+    assert_eq!(read.call, Call::SessionList { project_id: 7 });
+    assert_eq!(serde_json::to_value(&read).unwrap(), request);
+
+    let id = "11111111-1111-4111-8111-111111111111";
+    let named = json!({"session_id": id, "account_id": 2, "title": "The parser",
+        "last_used": 1_798_192_800_000_i64, "messages": 4});
+    let mut session = Session {
+        session_id: id.into(),
+        account_id: 2,
+        title: Some("The parser".into()),
+        last_used: 1_798_192_800_000,
+        messages: 4,
+    };
+    assert_eq!(serde_json::to_value(&session).unwrap(), named);
+    assert_eq!(serde_json::from_value::<Session>(named).unwrap(), session);
+
+    session.title = None;
+    let bare = json!({"session_id": id, "account_id": 2,
+        "last_used": 1_798_192_800_000_i64, "messages": 4});
+    assert_eq!(serde_json::to_value(&session).unwrap(), bare);
+    assert_eq!(serde_json::from_value::<Session>(bare).unwrap(), session);
 }
 
 #[test]

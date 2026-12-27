@@ -92,7 +92,7 @@ impl Outline {
         }
     }
 
-    pub fn to_path(&self, stroke: Option<Pixels>) -> Option<Path<Pixels>> {
+    pub fn to_path(&self, stroke: Option<Pixels>) -> Option<Path> {
         let mut b = match stroke {
             Some(w) => PathBuilder::stroke(w),
             None => PathBuilder::fill(),
@@ -260,7 +260,7 @@ thread_local! {
 const SAME: f32 = 0.002;
 
 impl Outline {
-    fn kept_path(&self, stroke: Option<Pixels>) -> Option<Path<Pixels>> {
+    fn kept_path(&self, stroke: Option<Pixels>) -> Option<Path> {
         let at = self.start;
         let shape = self.seen_from_start();
         OUTLINES.with_borrow_mut(|kept| {

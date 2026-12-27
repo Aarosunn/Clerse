@@ -861,6 +861,10 @@ async fn aside_left_to_agents(extra: &str) -> (Env, Client, i64, i64) {
     end(&env, "a1");
     let said = |e: &Event| matches!(e, Event::AsideDelta { text, .. } if text == "It is four.");
     c.wait_event(said).await;
+    until("the whole report is written", || {
+        env.log().contains("own turn finished")
+    })
+    .await;
     (env, c, pid, id)
 }
 

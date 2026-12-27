@@ -57,7 +57,7 @@ fn draw_orders(paths: &[String]) -> usize {
 #[gpui::test]
 fn the_mark_of_a_chat_has_the_colours_of_its_cli(cx: &mut TestAppContext) {
     let (claude, codex, agy) = (CREAM, MARK_CODEX_EYE, MARK_ANTIGRAVITY_EYE);
-    for (account, eye, paths, orders) in [(1, claude, 2, 2), (4, codex, 31, 1), (3, agy, 31, 1)] {
+    for (account, eye, paths, orders) in [(1, claude, 2, 1), (4, codex, 31, 1), (3, agy, 31, 1)] {
         let (_, cx) = app(cx, answered_by(account));
         let drawn = paths_of_mark(cx);
         let cost = (drawn.len(), draw_orders(&drawn));

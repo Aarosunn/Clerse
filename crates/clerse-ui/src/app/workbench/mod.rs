@@ -12,7 +12,7 @@ use clerse_theme::{
 use gpui::{
     AnyElement, App, Context, CursorStyle, Entity, FocusHandle, Focusable, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
-    ScrollWheelEvent, Task, Window, div, point, prelude::*, px,
+    ScrollEvent, Task, Window, div, point, prelude::*, px,
 };
 
 use super::chrome;
@@ -256,7 +256,11 @@ impl Workbench {
             connection::run_connection(window, cx),
             connection::run_ticker(window, cx),
         ];
-        this.keep_unsent_in(super::unsent::dir(), window, cx);
+        this.keep_unsent_with(
+            super::unsent::Keeper::start(super::unsent::dir()),
+            window,
+            cx,
+        );
         this.show_splash(cx);
         this
     }
@@ -393,7 +397,7 @@ impl Workbench {
         .detach();
         Self::hear_link_presses(cx);
         let focus = cx.focus_handle();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         Workbench {
             scene,
             focus,
@@ -802,14 +806,14 @@ impl Render for Workbench {
             .on_action(cx.listener(|t, _: &ToggleAttachment, _, cx| t.toggle_attachment(cx)))
             .on_action(cx.listener(|t, _: &PinFile, _, cx| t.pin_file(cx)))
             .on_key_down(cx.listener(Self::on_key))
-            .on_scroll_wheel(cx.listener(Self::on_wheel))
+            .on_scroll(cx.listener(Self::on_wheel))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|t, e: &MouseDownEvent, w, cx| {
                     t.key_pan.cancel();
                     t.drag = Some(e.position);
                     t.grabbed = false;
-                    w.focus(&t.focus);
+                    w.focus(&t.focus, cx);
                     if let Some(p) = t.stream_point(e.position, w) {
                         t.stream.splash(p, t.now_ms() / 1e3);
                         cx.notify();
@@ -845,7 +849,7 @@ impl Render for Workbench {
                     .as_ref()
                     .is_some_and(|f| !f.editor.read(cx).on_screen(w).contains(&e.position))
                 {
-                    w.focus(&t.focus);
+                    w.focus(&t.focus, cx);
                 }
             }))
             .capture_any_mouse_down(cx.listener(|t, e: &MouseDownEvent, w, cx| {

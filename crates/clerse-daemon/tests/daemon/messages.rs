@@ -317,7 +317,7 @@ async fn a_stop_right_behind_a_message_lets_nothing_run() {
             match c.read().await {
                 ServerMsg::Response(r) if r.id == 901 => break,
                 ServerMsg::Response(_) => {}
-                ServerMsg::Event(e) => c.events.push_back(*e),
+                ServerMsg::Event(e) => c.events.push_back(e.event),
             }
         }
         let left = inbox(&mut c, root).await;

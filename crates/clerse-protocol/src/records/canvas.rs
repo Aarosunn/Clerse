@@ -71,7 +71,7 @@ pub enum ViewKind {
     Unknown,
 }
 
-/// Written whole by the client; the daemon only checks and stores it. Entries for windows that no
+/// Written whole by the client; the daemon only checks and stores it. Sections of chats that no
 /// longer exist are kept as sent: the client skips them.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 #[serde(default)]
@@ -81,7 +81,6 @@ pub struct CanvasLayout {
     /// The first message of its window; kept as sent when that is gone.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected: Option<NodeId>,
-    pub windows: Vec<WindowPlacement>,
     /// One per chat whose section was arranged or moved; a chat without one gets the default.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sections: Vec<SectionLayout>,
@@ -281,27 +280,6 @@ pub struct Camera {
     pub x: f64,
     pub y: f64,
     pub zoom: f64,
-}
-
-/// `id`: the chat's root, the node a branch starts at, or the View.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
-pub struct WindowPlacement {
-    pub kind: WindowKind,
-    pub id: i64,
-    pub x: f64,
-    pub y: f64,
-    pub w: f64,
-    pub h: f64,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum WindowKind {
-    Chat,
-    Branch,
-    View,
-    #[serde(other)]
-    Unknown,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]

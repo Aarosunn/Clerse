@@ -2,7 +2,7 @@ use super::command::unlisted_tools;
 use super::parser::{AskLine, CliEvent, classify, parse_line};
 use super::process::Live;
 use super::translate::{Out, Translator};
-use crate::drivers::event::{AgentLine, CommandsLine, DriverEvent, End, Said, TurnEnd};
+use crate::drivers::event::{AgentLine, CommandsLine, Compacting, DriverEvent, End, Said, TurnEnd};
 use crate::execution::pool::Pool;
 use crate::execution::turn::per_turn_cost;
 use clerse_protocol::{Allow, EndReason, RuleSource, ToolKind};
@@ -545,6 +545,44 @@ fn resuming_in_place_keeps_the_session_id_and_remembers_across_turns() {
 }
 
 #[test]
+fn a_session_goes_on_after_a_stopped_and_after_a_killed_reply() {
+    let [stop, kill] = ["resume_after_stop", "resume_after_kill"];
+    let session = |name| inits(&raw(name), "session_id")[0].clone();
+    assert_eq!(session(stop), session(kill));
+    assert_eq!(result_text(&fixture(stop)), "PINEAPPLE\nforty-two");
+    let after_kill = fixture(kill);
+    let said = result_text(&after_kill);
+    assert!(
+        said.contains("PINEAPPLE") && said.contains("January 1990"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_recorded_compaction_has_its_place_and_both_sizes() {
+    let told = told_all("compact");
+    let is_end = |e: &&DriverEvent| matches!(e, DriverEvent::TurnEnd(_));
+    let compactions: Vec<(usize, Compacting)> = (told.iter().enumerate())
+        .filter_map(|(at, e)| match e {
+            DriverEvent::Compaction(now) => Some((told[..at].iter().filter(is_end).count(), *now)),
+            _ => None,
+        })
+        .collect();
+    let done = |before, after| Compacting::Done { before, after };
+    assert_eq!(
+        compactions,
+        [
+            (4, Compacting::Began),
+            (4, done(None, None)),
+            (4, done(Some(24_981), Some(7511))),
+        ]
+    );
+    let sessions = raw("compact");
+    let sessions = inits(&sessions, "session_id");
+    assert!(sessions.iter().all(|id| *id == sessions[0]), "{sessions:?}");
+}
+
+#[test]
 fn task_tools_are_never_asked_under_the_daemons_flags() {
     let chat = fixture("tasks_chat");
     assert_eq!(tool_uses(&chat), ["ToolSearch", "TaskCreate", "TaskUpdate"]);
@@ -811,7 +849,7 @@ fn in_short(evs: &[DriverEvent]) -> String {
     words.join(" ")
 }
 
-const TOLD: [(&str, &str); 49] = [
+const TOLD: [(&str, &str); 52] = [
     (
         "ask_rule",
         "opened model Bash ask done start text end completed opened model Bash ask done start text end \
@@ -852,6 +890,13 @@ const TOLD: [(&str, &str); 49] = [
     (
         "btw_tasks",
         "opened model TaskUpdate done start text end completed",
+    ),
+    (
+        "compact",
+        "opened model start text end completed opened model start text end completed \
+         opened model start text end completed opened model start text end completed \
+         compact opened model compact completed opened model thinking end start text end completed \
+         opened model start text end completed",
     ),
     (
         "deny",
@@ -923,6 +968,8 @@ const TOLD: [(&str, &str); 49] = [
          TaskUpdate done TaskUpdate done start text end completed",
     ),
     ("resume", "opened model start text end completed"),
+    ("resume_after_kill", "opened model start text end completed"),
+    ("resume_after_stop", "opened model start text end completed"),
     ("resume_in_place_1", "opened model start text end completed"),
     ("resume_in_place_2", "opened model start text end completed"),
     ("resume_in_place_3", "opened model start text end completed"),

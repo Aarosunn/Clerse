@@ -359,6 +359,7 @@ fn next_message(
                 }
             }
             own_turn(input, out, session_id, due);
+            (input.log)("own turn finished");
             continue;
         }
         let wait = input.shells.wait();

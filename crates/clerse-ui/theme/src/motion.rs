@@ -319,7 +319,7 @@ pub fn turning(icon: Icon, m: Motion, color: Hsla) -> Live {
                 ScaledPixels::from(0.) - center.x,
                 ScaledPixels::from(0.) - center.y,
             ));
-        (window.paint_svg(bounds, icon.path().into(), turn, color, cx)).ok();
+        (window.paint_svg(bounds, icon.path().into(), None, turn, color, cx)).ok();
     })
 }
 

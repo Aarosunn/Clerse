@@ -27,7 +27,7 @@ pub mod memory;
 mod program;
 
 use clerse_protocol::{
-    AgentStatus, ErrorCode, Event, NodeId, NodeStatus, ProjectId, RpcError, Work,
+    AgentStatus, ErrorCode, Event, EventMsg, NodeId, NodeStatus, ProjectId, RpcError, Work,
 };
 use std::io;
 use std::path::PathBuf;
@@ -41,11 +41,11 @@ pub use drivers::process::guard::{GUARD_ARG, guard_with, run as guard};
 pub use drivers::process::scrub_inherited_env as scrub_claude_env;
 pub use drivers::{acp::command::found as find_agy, codex::command::found as find_codex};
 pub use features::open_sessions::others_with_session_open;
-pub use features::session_files::{SessionFile, SessionFiles};
 pub use features::session_messages::{
     SessionMessage, SessionMessages, SessionRead, SessionReply, SessionSaid, read_session_messages,
 };
 pub use features::transcripts::transcripts_dir;
+pub use features::trash::{Trash, Trashed, TrashedSession, trash_session};
 
 pub type FindBin = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 
@@ -68,7 +68,7 @@ pub(crate) struct App {
     /// After `store`: fields drop in order, so the database is closed before the lock goes.
     _data_lock: Option<std::fs::File>,
     pub perms: control::permissions::Permissions,
-    pub events: broadcast::Sender<(ProjectId, Arc<Event>)>,
+    pub events: broadcast::Sender<(ProjectId, Arc<EventMsg>)>,
     workspace_changes: Mutex<()>,
     account_changes: Mutex<()>,
     commands_changes: Mutex<()>,
@@ -92,6 +92,7 @@ pub(crate) struct App {
     pub(crate) folder_files: features::folder::Known,
     pub(crate) changing: features::changed::Running,
     pub(crate) looking: in_time::Late,
+    pub(crate) session_files: Arc<tokio::sync::Mutex<features::session_files::SessionFiles>>,
     pub(crate) folder_answered: Notify,
     pub(crate) limits_asked: features::usage::Asked,
     pub(crate) models_asked: features::models::Asked,
@@ -177,7 +178,9 @@ impl Drop for TurnSlot {
 }
 
 impl App {
-    pub(crate) fn emit(&self, project_id: ProjectId, event: Event) {
+    pub(crate) fn emit(&self, project_id: ProjectId, msg: impl Into<EventMsg>) {
+        let msg = msg.into();
+        let event = &msg.event;
         // Text deltas are not logged (ADR 0021).
         if !matches!(
             event,
@@ -187,20 +190,20 @@ impl App {
                 | Event::ToolOutput { .. }
                 | Event::AsideDelta { .. }
         ) {
-            self.log_event(&event);
+            self.log_event(event);
             self.worked.notify_one();
         }
         let node_change = matches!(
             event,
             Event::NodeCreated { .. } | Event::NodeUpdated { .. } | Event::NodeDeleted { .. }
         );
-        let goes_on = match &event {
+        let goes_on = match event {
             Event::NodeUpdated { node } if node.status == NodeStatus::Streaming => {
                 Some(node.created_at)
             }
             _ => None,
         };
-        let _ = self.events.send((project_id, Arc::new(event)));
+        let _ = self.events.send((project_id, Arc::new(msg)));
         if node_change && project_id != NO_PROJECT {
             self.note_activity(project_id, goes_on);
         }
@@ -605,6 +608,7 @@ impl App {
             folder_files: Default::default(),
             changing: Default::default(),
             looking: Default::default(),
+            session_files: Default::default(),
             folder_answered: Notify::new(),
             limits_asked: Default::default(),
             models_asked: Default::default(),
@@ -908,7 +912,7 @@ mod tests {
         let mut heard = app.events.subscribe();
         let mut told = || {
             let events = std::iter::from_fn(|| heard.try_recv().ok());
-            let since = events.filter_map(|(_, e)| match *e {
+            let since = events.filter_map(|(_, e)| match e.event {
                 Event::ProjectActivity { running_since, .. } => Some(running_since),
                 _ => None,
             });
