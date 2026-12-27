@@ -18,7 +18,9 @@ impl Editor {
             at.checked_sub(back)
                 .and_then(|i| self.now.doc.node_at(&path, i))
         };
-        if node(1) != Some(&Node::Char('.')) {
+        let is_text = path.is_empty()
+            && (at.checked_sub(1)).is_some_and(|dot| self.now.doc.cells[dot].hold == Hold::Chosen);
+        if is_text || node(1) != Some(&Node::Char('.')) {
             return false;
         }
         let Some(before) = node(2) else { return false };

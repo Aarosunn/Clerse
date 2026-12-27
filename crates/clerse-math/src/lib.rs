@@ -1,6 +1,3 @@
-//! Math typed inside a text. In an open bracket of a formula every key belongs to the formula, words too,
-//! until the bracket is closed or a new line, a backtick or a dollar ends it; the switch gives the text back.
-
 pub mod cursor;
 pub mod doc;
 pub mod edit;
