@@ -1,4 +1,5 @@
 use crate::harness::*;
+use crate::spawned::until;
 use clerse_protocol::{
     AttachmentKind, ChatInbox, ChatMessage, EndReason, Event, MessageState, Node, NodeStatus,
     Pause, PermissionMode, Role, ServerMsg, Writer,
@@ -13,12 +14,12 @@ async fn post(c: &mut Client, node: i64, text: &str) -> ChatMessage {
     serde_json::from_value(said).unwrap()
 }
 
-async fn inbox(c: &mut Client, node: i64) -> ChatInbox {
+pub(crate) async fn inbox(c: &mut Client, node: i64) -> ChatInbox {
     let said = c.ask("message.inbox", json!({"node_id": node})).await;
     serde_json::from_value(said).unwrap()
 }
 
-async fn heard(c: &mut Client, is: impl Fn(&ChatInbox) -> bool) -> ChatInbox {
+pub(crate) async fn heard(c: &mut Client, is: impl Fn(&ChatInbox) -> bool) -> ChatInbox {
     let ours = |e: &Event| matches!(e, Event::ChatInboxUpdated { inbox } if is(inbox));
     match c.wait_event(ours).await {
         Event::ChatInboxUpdated { inbox } => inbox,
@@ -26,7 +27,7 @@ async fn heard(c: &mut Client, is: impl Fn(&ChatInbox) -> bool) -> ChatInbox {
     }
 }
 
-async fn sent_as(c: &mut Client, text: &str) -> Node {
+pub(crate) async fn sent_as(c: &mut Client, text: &str) -> Node {
     let is = |n: &Node| n.role == Role::User && n.content.text == text;
     let made = |e: &Event| match e {
         Event::NodeCreated { node } | Event::NodeUpdated { node } => {
@@ -40,7 +41,7 @@ async fn sent_as(c: &mut Client, text: &str) -> Node {
     }
 }
 
-async fn reply_to(c: &mut Client, message: i64) -> i64 {
+pub(crate) async fn reply_to(c: &mut Client, message: i64) -> i64 {
     let is = |n: &Node| n.parent_id == Some(message) && n.role == Role::Assistant;
     let e = (c.wait_event(|e| matches!(e, Event::NodeCreated { node } if is(node)))).await;
     let Event::NodeCreated { node } = e else {
@@ -50,7 +51,7 @@ async fn reply_to(c: &mut Client, message: i64) -> i64 {
     node.id
 }
 
-fn from_another_chat(env: &Env, to: i64, text: &str) {
+pub(crate) fn from_another_chat(env: &Env, to: i64, text: &str) {
     not_from_the_user(env, to, "chat", text);
 }
 
@@ -367,4 +368,53 @@ async fn a_message_to_a_chat_that_left_goes_when_its_canvas_has_room() {
     assert_eq!((waits.paused, waits.waiting.len()), (None, 1));
     c.call("settings.set", set(2)).await;
     assert_eq!(sent_as(&mut c, "are you there?").await.id, first);
+}
+
+fn typed_into_the_cli(env: &Env) -> String {
+    let line = last_stdin(env);
+    let line: Value = serde_json::from_str(line.strip_prefix("stdin ").unwrap()).unwrap();
+    let content = &line["message"]["content"];
+    let last = content.as_array().map(|blocks| &blocks[blocks.len() - 1]);
+    let text = last.map_or(content, |block| &block["text"]);
+    text.as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn a_command_that_another_chat_wrote_is_only_words() {
+    let env = Env::synthetic(&[init_line(), result_line("ok")]).await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.turn(root, "mine").await;
+    from_another_chat(&env, root, "/clear");
+    c.ask("message.go_on", json!({"node_id": root})).await;
+    let theirs = sent_as(&mut c, "/clear").await;
+    assert_eq!(theirs.content.text, "/clear", "kept as it was written");
+    reply_to(&mut c, theirs.id).await;
+    let only_words = "This message is not from the user:\n\n/clear";
+    assert_eq!(typed_into_the_cli(&env), only_words);
+    c.resent(json!({"node_id": theirs.id})).await;
+    assert!(typed_into_the_cli(&env).ends_with(only_words));
+    c.resent(json!({"node_id": theirs.id, "prompt": "/cost"}))
+        .await;
+    assert_eq!(typed_into_the_cli(&env), "/cost", "the user's own is one");
+}
+
+#[tokio::test]
+async fn nor_is_it_one_in_the_process_of_a_stopped_reply() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let reply = c.start(root, "mine").await.unwrap()["assistant_node"]["id"]
+        .as_i64()
+        .unwrap();
+    c.control_request().await;
+    c.call("turn.cancel", json!({"node_id": root})).await;
+    c.finished(reply).await;
+    from_another_chat(&env, root, "/compact");
+    c.ask("message.go_on", json!({"node_id": root})).await;
+    sent_as(&mut c, "/compact").await;
+    until("it is typed", || env.log().contains("/compact")).await;
+    let only_words = "This message is not from the user:\n\n/compact";
+    assert_eq!(typed_into_the_cli(&env), only_words);
+    assert_eq!(spawns(&env), 1);
 }

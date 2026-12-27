@@ -91,8 +91,10 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 | The user sends something in that chat, or presses "Go on" | open again, and the count starts anew |
 
 - **10 in a row** (`global/agent_messages_in_row`): counted per chat, over messages it took and messages it wrote that were not the user's, notes that start a reply included. Two chats that talk to each other stop after 10, a round of three after 15; no circle can go on for ever. A chat that has written 10 is told so instead of writing an eleventh.
+- **A text of another chat has at most 20,000 characters, and at most 20 of them wait in one inbox.** Every change of an inbox tells each connection all that waits there, and a paused chat reads nothing. More is refused, and the sender told. The user's own messages do not count.
 - **Receiving can be off per chat.** Then a new message from another chat is refused, and its sender told. The user's own and Clerse's notes still come.
 - **A message approves nothing.** The door it came through has no approvals. The model is told in a note beside it who wrote it and that it is not the user. A reply to another chat's message runs in Auto even if the chat is in Bypass: else a chat could borrow the rights of another. So does what Clerse itself sends there afterwards (a note, the end of a command), until the user speaks again. The app says so at that reply ("in Auto: written by another chat"), or it looks like a fault. Rules of "always allow" in the receiver's folder do hold.
+- **A command in it is only words.** `/clear`, `/compact` or a skill that another chat wrote is not run: a sentence that it is not from the user stands before the text in what the CLI gets, also when it is sent again. The stored text stays as it was written.
 - **In an archived chat or folder** the user's own messages go as ever; the others wait until it is back.
 - **The user's words are never changed.** What Clerse adds goes beside them as a note, marked as Clerse's.
 
@@ -159,9 +161,9 @@ All `global`, `null` = default, checked by `settings.set`.
 
 | Part | State |
 |---|---|
-| The two doors, `spawn_agent` and `agent_result` with the switch `agents_may_start` | built |
+| The two doors, `spawn_agent` and `agent_result` with the switch `agents_may_start`, `send_message` with `agents_may_write` | built |
 | Which chats stand on a canvas (`canvas.chats`, `canvas.show`, `canvas.pin`), who leaves when another comes, `max_canvas_chats`, and in the app the pin, the closed chats behind the chat's name, and the word why no chat can come | built |
-| The inbox: `message.*`, taking, pausing, 10 in a row, Auto for what another chat wrote. Nothing but the user writes into it yet, and the app does not show it | built |
+| The inbox: `message.*`, taking, pausing, 10 in a row, Auto for what another chat wrote. The user and other chats write into it; the app does not show it yet | built |
 | Everything else on this page | designed |
 
 Not planned here: remote control, messages into a running reply, questions answered by a copy of a chat.

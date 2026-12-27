@@ -1,14 +1,15 @@
 use crate::App;
 use crate::errors::internal;
-use crate::features::agent_tools::SPAWN;
+use crate::features::agent_tools::{SEND, SPAWN};
 use clerse_protocol::RpcError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Action {
     Start,
+    Write,
 }
 
-const TOOLS: [(&str, Action); 1] = [(SPAWN, Action::Start)];
+const TOOLS: [(&str, Action); 2] = [(SPAWN, Action::Start), (SEND, Action::Write)];
 
 impl Action {
     pub(crate) fn of(tool: &str) -> Option<Action> {
@@ -16,9 +17,17 @@ impl Action {
         TOOLS.iter().find_map(of)
     }
 
+    pub(crate) fn words(self) -> &'static str {
+        match self {
+            Action::Start => "start agents",
+            Action::Write => "write to other chats",
+        }
+    }
+
     fn switch(self) -> &'static str {
         match self {
             Action::Start => "agents_may_start",
+            Action::Write => "agents_may_write",
         }
     }
 
@@ -112,11 +121,14 @@ mod tests {
         };
         let call = async || {
             let input = json!({"name": "n", "task": "t"});
-            calls.made("t1", &input);
+            calls.made("t1", SPAWN, &input);
             offer.call(SPAWN, &input).await.unwrap_err()
         };
-        assert_eq!(names(offer.list()), [SPAWN, RESULT]);
-        assert_eq!(Action::all_allowed(&offer.app), [Action::Start]);
+        assert_eq!(names(offer.list()), [SPAWN, SEND, RESULT]);
+        assert_eq!(
+            Action::all_allowed(&offer.app),
+            [Action::Start, Action::Write]
+        );
         let set = |on: Value| {
             let store = &offer.app.store;
             store
@@ -124,16 +136,30 @@ mod tests {
                 .unwrap();
         };
         set(json!(false));
-        assert_eq!(names(offer.list()), [RESULT]);
+        assert_eq!(names(offer.list()), [SEND, RESULT]);
         assert!(call().await.contains("switched this off"));
         set(json!("broken"));
         assert_eq!(
             names(offer.list()),
-            [RESULT],
+            [SEND, RESULT],
             "not to be read is not allowed"
         );
         assert!(call().await.contains("agents_may_start cannot be read"));
-        assert_eq!(Action::all_allowed(&offer.app), []);
+        assert_eq!(Action::all_allowed(&offer.app), [Action::Write]);
+    }
+
+    #[tokio::test]
+    async fn with_writing_switched_off_nothing_can_be_sent() {
+        let (_dir, offer, calls) = chat();
+        calls.begin(7, &setup());
+        let store = &offer.app.store;
+        (store.set_setting("global", "agents_may_write", &json!(false))).unwrap();
+        let tools = offer.list();
+        assert!(!tools.to_string().contains(SEND), "{tools}");
+        let input = json!({"to": 1, "text": "t"});
+        calls.made("t1", SEND, &input);
+        let sent = offer.call(SEND, &input).await;
+        assert!(sent.unwrap_err().contains("switched this off"));
     }
 
     #[test]

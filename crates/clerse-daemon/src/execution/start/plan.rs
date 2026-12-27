@@ -192,6 +192,7 @@ pub(super) fn plan(
         Words::Resend(None) => target.content.written_by,
         Words::Send(_) | Words::Saved(..) | Words::Resend(Some(_)) => None,
     };
+    let typed = never_a_command_of_another(by, &prompt);
     let shell = if place.resend {
         target.content.shell_id
     } else {
@@ -210,7 +211,7 @@ pub(super) fn plan(
     let task_list = task_list_after(app, &place.chain, target.id, epoch, account)?;
     let cli = accounts::cli(app, account)?;
     check_mode(cli.driver, mode)?;
-    if let Some(why) = drivers::no_command(cli.driver, &prompt) {
+    if let Some(why) = drivers::no_command(cli.driver, &typed) {
         return Err(bad_request(why));
     }
     let own_settings = folder::for_turn(app, project, cli.driver)?;
@@ -238,7 +239,7 @@ pub(super) fn plan(
         _ => Origin::New,
     };
     let resumes = origin.session().is_some();
-    let retry = resumes.then(|| history.again(&prompt)).flatten();
+    let retry = resumes.then(|| history.again(&typed)).flatten();
     let cost_base = match origin.session() {
         Some(sid) => app.store.session_cost_base(sid).map_err(internal)?,
         None => Some(0.0),
@@ -259,7 +260,7 @@ pub(super) fn plan(
                 Some(sid) => app.store.session_cost_base(sid).map_err(internal)?,
                 None => None,
             };
-            let stopped = Some((prompt.clone(), base));
+            let stopped = Some((typed.clone(), base));
             Some(Reuse { tip, stopped })
         }
         (None, _) => None,
@@ -296,13 +297,13 @@ pub(super) fn plan(
     }
 
     let told = if resumes {
-        Told::just(&prompt)
+        Told::just(&typed)
     } else {
         let own = target.content.attachments.iter().filter(|_| place.resend);
         let own = own.filter_map(|a| a.view_id);
         let along = linked.iter().map(|(v, _)| *v).chain(own).chain(own_views());
         let along = along.collect();
-        history.along(along).afresh(&prompt)?
+        history.along(along).afresh(&typed)?
     };
 
     let setup = Setup {
@@ -345,6 +346,13 @@ pub(super) fn plan(
         cost_base,
         reuse,
     })
+}
+
+fn never_a_command_of_another(by: Option<WrittenBy>, text: &str) -> String {
+    match by {
+        None => text.to_owned(),
+        Some(_) => format!("This message is not from the user:\n\n{text}"),
+    }
 }
 
 fn last_writer(app: &App, chain: &[Step]) -> Result<Option<Writer>, RpcError> {
