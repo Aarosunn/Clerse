@@ -416,17 +416,6 @@ pub(super) fn places(calls: &[Call]) -> Vec<Option<clerse_protocol::ViewPlace>> 
         .collect()
 }
 
-pub(super) fn placements(calls: &[Call]) -> Vec<clerse_protocol::WindowPlacement> {
-    calls
-        .iter()
-        .filter_map(|c| match c {
-            Call::CanvasSet { layout, .. } => Some(layout.windows.clone()),
-            _ => None,
-        })
-        .flatten()
-        .collect()
-}
-
 #[gpui::test]
 fn a_views_corner_resizes_it_and_a_double_click_resets_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_view(cx);
@@ -609,7 +598,7 @@ fn a_title_drag_carries_the_chats_view_tile(cx: &mut TestAppContext) {
     let calls = sent(&wb, cx);
     assert_eq!(sections_saved(&calls).len(), 1, "saved once: {calls:?}");
     assert!(
-        placements(&calls).is_empty(),
+        places(&calls).is_empty(),
         "the View has no place of its own"
     );
     assert_eq!(rect_of(&wb, cx, view), v1);
@@ -642,7 +631,7 @@ fn a_press_on_a_head_button_does_not_drag(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(x + point(px(80.), px(60.)), MouseButton::Left, m);
     cx.run_until_parked();
     assert_eq!(rect_of(&wb, cx, id), before);
-    assert!(placements(&sent(&wb, cx)).is_empty());
+    assert!(sections_saved(&sent(&wb, cx)).is_empty());
 }
 
 #[gpui::test]
