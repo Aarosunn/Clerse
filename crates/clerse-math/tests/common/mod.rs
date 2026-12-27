@@ -17,7 +17,12 @@ pub(crate) enum Key {
 }
 
 const CHARS: &str = "xyab12 ^_/()[]+-*=<>!~.,$`{}\\%'|&# \n中éЯか\u{3099}";
-const WORDS: [&str; 28] = [
+const WORDS: [&str; 33] = [
+    "phi",
+    "Delta",
+    "epsilon",
+    "\\times ",
+    "\\(a \\times \\nu b\\)",
     "pi",
     "in",
     "sum",
