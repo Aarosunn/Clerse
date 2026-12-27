@@ -24,7 +24,7 @@ Research and proposal of 2026-12-21: what must change so that a chat can run on 
 | 4.5 | `/compact` | Claude: sent as text. Codex: its own call. Antigravity: not available |
 | 4.6 | Slash commands, skills | Claude's own list. Codex: only Clerse's commands and `/compact`; its skills are not listed |
 | 4.6 | Instruction files | No notice when a folder has only `CLAUDE.md` and the chat runs on Codex |
-| 4.6 | Clerse's own instructions | One: how to draw a figure (`features/figures.md`), while `global/figures` is not `false`. Claude `--append-system-prompt`, Codex `additionalContext` of the first turn, Antigravity a second text block beside the first message. Codex and Antigravity: not tried with the real CLI (T15) |
+| 4.6 | Clerse's own instructions | One: how to draw a figure (`features/figures.md`), while `global/figures` is not `false`. Claude `--append-system-prompt`, Codex `additionalContext` of the first turn and after a change of the setting, Antigravity a second text block beside the first message. Codex and Antigravity: not tried with the real CLI (T15) |
 | 4.6 | Attachments | Text and images on both |
 | 4.7 | Side question | Both, without approvals, on the account of the newest message; on Codex read-only and without MCP servers |
 | 4.7 | Agents, `spawn_agent` | Both (ADR 0026, 0031) |

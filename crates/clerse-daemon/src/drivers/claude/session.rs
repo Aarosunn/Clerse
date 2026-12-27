@@ -346,9 +346,13 @@ impl Session for ClaudeSession {
         self.live.close().await;
     }
 
-    /// All of it is fixed on the command line (ADR 0006).
+    /// Fixed on the command line (ADR 0006); of `figures` a conversation keeps what it began with.
     fn fits(was: &Setup, wanted: &Setup) -> bool {
-        was == wanted
+        let figures = was.figures;
+        *was == Setup {
+            figures,
+            ..wanted.clone()
+        }
     }
 
     fn pid(&self) -> Option<u32> {
