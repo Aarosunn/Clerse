@@ -1702,7 +1702,9 @@ impl Model {
                     self.turn_ended(node_id);
                 }
             }
-            Event::ContextUsage { .. } | Event::SavedPromptsUpdated { .. } => {}
+            Event::ContextUsage { .. }
+            | Event::SavedPromptsUpdated { .. }
+            | Event::ChatInboxUpdated { .. } => {}
             Event::CanvasChatsUpdated { canvas } => self.canvas_is(canvas),
             Event::PlanUpdated { node_id, tasks } => {
                 self.plans.insert(node_id, tasks);

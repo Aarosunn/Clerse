@@ -1,4 +1,4 @@
-use super::{DbResult, NewAttachment, Store, attachments, enum_from_row, is_hidden_db, now_ms};
+use super::{DbResult, NewAttachment, Store, attachments, is_hidden_db, now_ms};
 use clerse_protocol::{AttachmentRef, NodeId, ProjectId, SavedPrompt, SavedPromptId};
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -180,20 +180,11 @@ pub(super) fn delete_on(db: &Connection, id: SavedPromptId) -> DbResult<()> {
 }
 
 fn attached(db: &Connection, id: SavedPromptId) -> DbResult<Vec<AttachmentRef>> {
-    db.prepare_cached(
+    attachments::linked_on(
+        db,
         "SELECT a.id, a.kind, a.name, a.media_type, a.size
          FROM saved_prompt_attachments s JOIN attachments a ON a.id = s.attachment_id
          WHERE s.saved_prompt_id = ?1 ORDER BY a.id",
-    )?
-    .query_map([id], |r| {
-        Ok(AttachmentRef {
-            id: r.get(0)?,
-            kind: enum_from_row(r, 1)?,
-            name: r.get(2)?,
-            media_type: r.get(3)?,
-            size: r.get::<_, i64>(4)? as u64,
-            view_id: None,
-        })
-    })?
-    .collect()
+        id,
+    )
 }

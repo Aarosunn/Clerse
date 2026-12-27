@@ -2,8 +2,9 @@ use crate::accounts::Driver;
 use crate::events::Event;
 use crate::records::{
     AccountId, AgentId, AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasFull,
-    CanvasLayout, CollectionId, Decision, FolderChoice, ItemState, Node, NodeId, PermissionMode,
-    ProjectId, SavedPromptId, ShellId, TurnOptions, ViewId, ViewItem, ViewPlace, ViewState,
+    CanvasLayout, CollectionId, Decision, FolderChoice, ItemState, MessageId, Node, NodeId,
+    PermissionMode, ProjectId, SavedPromptId, ShellId, TurnOptions, ViewId, ViewItem, ViewPlace,
+    ViewState,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -283,6 +284,27 @@ pub enum Call {
         #[serde(flatten)]
         options: TurnOptions,
     },
+    #[serde(rename = "message.inbox")]
+    MessageInbox { node_id: NodeId },
+    #[serde(rename = "message.waiting")]
+    MessageWaiting {},
+    #[serde(rename = "message.sent")]
+    MessageSent { node_id: NodeId },
+    #[serde(rename = "message.post")]
+    MessagePost {
+        node_id: NodeId,
+        text: String,
+        #[serde(flatten)]
+        options: TurnOptions,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<AttachmentInput>,
+    },
+    #[serde(rename = "message.delete")]
+    MessageDelete { message_id: MessageId },
+    #[serde(rename = "message.go_on")]
+    MessageGoOn { node_id: NodeId },
+    #[serde(rename = "message.receive")]
+    MessageReceive { node_id: NodeId, on: bool },
     /// → `null`
     #[serde(rename = "permission.respond")]
     PermissionRespond {

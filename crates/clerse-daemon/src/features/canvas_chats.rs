@@ -4,8 +4,10 @@ use crate::features::agents::refuse_agents_chat;
 use crate::features::canvas::{OnCanvas, Room, make_room};
 use crate::features::chat::{ChatPatch, update_chat};
 use clerse_protocol::{
-    Author, CanvasChats, CanvasFull, ErrorCode, Event, ItemState, Node, NodeId, ProjectId, RpcError,
+    AgentStatus, Author, CanvasChats, CanvasFull, ErrorCode, Event, ItemState, Node, NodeId,
+    ProjectId, RpcError,
 };
+use rusqlite::OptionalExtension;
 use std::collections::HashSet;
 use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
@@ -18,18 +20,31 @@ const DEFAULT_MAX_CHATS: u64 = 5;
 pub(crate) struct LookedAt(Mutex<Vec<Weak<AtomicI64>>>);
 
 #[derive(Default)]
-pub(crate) struct Looks(Option<Arc<AtomicI64>>);
+pub(crate) struct Looks(Option<(Arc<App>, Arc<AtomicI64>)>);
 
-impl LookedAt {
-    fn look(&self, looks: &mut Looks, chat: NodeId) {
-        let own = looks.0.get_or_insert_with(|| {
+const NO_CHAT: NodeId = 0;
+
+impl Looks {
+    fn at(&mut self, app: &Arc<App>, chat: NodeId) {
+        let (_, own) = self.0.get_or_insert_with(|| {
             let own = Arc::new(AtomicI64::new(chat));
-            crate::in_time::lock(&self.0).push(Arc::downgrade(&own));
-            own
+            crate::in_time::lock(&app.looked_at.0).push(Arc::downgrade(&own));
+            (app.clone(), own)
         });
         own.store(chat, Relaxed);
     }
+}
 
+impl Drop for Looks {
+    fn drop(&mut self) {
+        if let Some((app, own)) = &self.0 {
+            own.store(NO_CHAT, Relaxed);
+            app.inbox_changed.notify_waiters();
+        }
+    }
+}
+
+impl LookedAt {
     fn chats(&self) -> HashSet<NodeId> {
         let mut all = crate::in_time::lock(&self.0);
         all.retain(|one| one.strong_count() > 0);
@@ -39,22 +54,34 @@ impl LookedAt {
 }
 
 fn working_chats(app: &App) -> Result<HashSet<NodeId>, RpcError> {
-    let chat = |node| app.store.agents_chat(node).map_err(internal);
-    app.working_nodes().into_iter().map(chat).collect()
+    let asked_in = app.perms.pending().into_iter().map(|r| r.node_id);
+    let nodes = app.working_nodes().into_iter().chain(asked_in);
+    nodes
+        .chain(app.live.at_work())
+        .filter_map(|node| app.store.agents_chat(node).optional().transpose())
+        .collect::<Result<_, _>>()
+        .map_err(internal)
+}
+
+fn agents_run(app: &App, chat: NodeId) -> Result<bool, RpcError> {
+    let agents = app.store.agents(chat).map_err(internal)?;
+    Ok(agents.iter().any(|a| a.status == AgentStatus::Running))
 }
 
 fn who_leaves(app: &App, canvas: ProjectId, comes: NodeId) -> Result<Vec<NodeId>, RpcError> {
     let most: Option<u64> = app.store.global("max_canvas_chats").map_err(internal)?;
     let most = most.unwrap_or(DEFAULT_MAX_CHATS).max(*MAX_CHATS.start()) as usize;
     let (looked_at, working) = (app.looked_at.chats(), working_chats(app)?);
-    let chats = list(app, canvas)?.chats.into_iter().map(|c| OnCanvas {
-        chat: c.chat_id,
-        used_at: c.used_at,
-        pinned: c.pinned,
-        busy: working.contains(&c.chat_id),
-        looked_at: looked_at.contains(&c.chat_id),
+    let chats = list(app, canvas)?.chats.into_iter().map(|c| {
+        Ok(OnCanvas {
+            chat: c.chat_id,
+            used_at: c.used_at,
+            pinned: c.pinned,
+            busy: working.contains(&c.chat_id) || agents_run(app, c.chat_id)?,
+            looked_at: looked_at.contains(&c.chat_id),
+        })
     });
-    match make_room(&chats.collect::<Vec<_>>(), comes, most) {
+    match make_room(&chats.collect::<Result<Vec<_>, RpcError>>()?, comes, most) {
         Room::Made { leave } => Ok(leave),
         Room::Full(full) => Err(RpcError::canvas_full(full, in_words(full))),
     }
@@ -90,19 +117,14 @@ pub(crate) fn with_room<T>(
     make: impl FnOnce() -> Result<T, RpcError>,
 ) -> Result<T, RpcError> {
     let _order = app.canvases_stored();
-    const NOT_THERE_YET: NodeId = 0;
-    let leave = who_leaves(app, project, NOT_THERE_YET)?;
+    let leave = who_leaves(app, project, NO_CHAT)?;
     let made = make()?;
     let_go(app, leave)?;
     announce(app, project)?;
     Ok(made)
 }
 
-pub(crate) fn restore(
-    app: &Arc<App>,
-    chat: NodeId,
-    mut patch: ChatPatch,
-) -> Result<Node, RpcError> {
+pub(crate) fn restore(app: &Arc<App>, chat: NodeId, patch: ChatPatch) -> Result<Node, RpcError> {
     let _order = app.canvases_stored();
     let id = app.store.first_attempt(chat).map_err(internal)?;
     let node = app.store.get_node(id).map_err(internal)?;
@@ -111,14 +133,9 @@ pub(crate) fn restore(
         return update_chat(app, chat, patch);
     }
     let canvas = app.store.canvas_of(id).map_err(internal)?;
-    let leave = match who_leaves(app, canvas, id) {
-        Err(e) if e.code == ErrorCode::CanvasFull => {
-            patch.off_canvas = Some(true);
-            vec![]
-        }
-        leave => leave?,
-    };
+    let leave = who_leaves(app, canvas, id)?;
     let node = update_chat(app, chat, patch)?;
+    app.store.use_on_canvas(id, canvas).map_err(internal)?;
     let_go(app, leave)?;
     announce(app, canvas)?;
     Ok(node)
@@ -143,8 +160,23 @@ pub(crate) fn turn_starts(app: &Arc<App>, chat: NodeId, by_shell: bool) -> Resul
 fn come(app: &Arc<App>, canvas: ProjectId, chat: NodeId) -> Result<Node, RpcError> {
     let leave = who_leaves(app, canvas, chat)?;
     let node = patch(app, chat, false)?;
+    app.store.use_on_canvas(chat, canvas).map_err(internal)?;
     let_go(app, leave)?;
     Ok(node)
+}
+
+pub(crate) fn may_come(app: &App, node: NodeId) -> Result<bool, RpcError> {
+    let _order = app.canvases_stored();
+    let chat = app.store.agents_chat(node).map_err(internal)?;
+    let node = app.store.get_node(chat).map_err(internal)?;
+    if !node.is_some_and(|n| n.content.off_canvas) {
+        return Ok(true);
+    }
+    let canvas = app.store.canvas_of(chat).map_err(internal)?;
+    match who_leaves(app, canvas, chat) {
+        Err(e) if e.code == ErrorCode::CanvasFull => Ok(false),
+        leave => leave.map(|_| true),
+    }
 }
 
 pub(crate) fn list(app: &App, project: ProjectId) -> Result<CanvasChats, RpcError> {
@@ -170,7 +202,7 @@ pub(crate) fn show(
     if node.content.off_canvas {
         patch(app, chat, false)?;
     }
-    app.looked_at.look(looks, chat);
+    looks.at(app, chat);
     let_go(app, leave)?;
     if from != project {
         announce(app, from)?;
@@ -239,6 +271,7 @@ fn announce(app: &App, project: ProjectId) -> Result<CanvasChats, RpcError> {
     let canvas = list(app, project)?;
     let told = canvas.clone();
     app.emit_to_all(Event::CanvasChatsUpdated { canvas: told });
+    app.inbox_changed.notify_waiters();
     Ok(canvas)
 }
 
@@ -382,11 +415,8 @@ mod tests {
         assert_eq!(set_off(&app, three, false).unwrap_err().code, refused.code);
     }
 
-    #[test]
-    fn a_chat_out_of_the_archive_comes_back_closed_when_none_can_leave() {
-        let (dir, app, [a, _]) = canvases();
-        let [one, two, ..] = five(&dir, &app, a);
-        let state = |state| ChatPatch {
+    fn state(state: ItemState) -> ChatPatch {
+        ChatPatch {
             title: None,
             tab_named: None,
             description: None,
@@ -394,15 +424,17 @@ mod tests {
             collection: None,
             state: Some(state),
             off_canvas: None,
-        };
+        }
+    }
+
+    #[test]
+    fn a_chat_out_of_the_archive_needs_room_or_stays_there() {
+        let (dir, app, [a, _]) = canvases();
+        let [one, two, ..] = five(&dir, &app, a);
         update_chat(&app, one, state(ItemState::Archived)).unwrap();
         let six = new_chat(&app, a).unwrap();
-        assert!(
-            !restore(&app, one, state(ItemState::Active))
-                .unwrap()
-                .content
-                .off_canvas
-        );
+        let back = restore(&app, one, state(ItemState::Active)).unwrap();
+        assert!(!back.content.off_canvas);
         assert!(!on(&app, a).contains(&two));
 
         update_chat(&app, one, state(ItemState::Archived)).unwrap();
@@ -411,12 +443,30 @@ mod tests {
             pin(&app, chat, true).unwrap();
         }
         assert!(on(&app, a).contains(&six));
-        assert!(
-            restore(&app, one, state(ItemState::Active))
-                .unwrap()
-                .content
-                .off_canvas
-        );
+        let before = app.store.get_node(one).unwrap();
+        let refused = restore(&app, one, state(ItemState::Active)).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::CanvasFull);
+        assert_eq!(refused.full.unwrap().pinned, 5);
+        assert_eq!(app.store.get_node(one).unwrap(), before);
+    }
+
+    #[test]
+    fn a_chat_that_was_just_opened_is_not_the_next_to_leave() {
+        let (dir, app, [a, _]) = canvases();
+        let old = [(); 3].map(|()| chat(&app, a));
+        for chat in &old[..2] {
+            set_off(&app, *chat, true).unwrap();
+        }
+        update_chat(&app, old[2], state(ItemState::Archived)).unwrap();
+        five(&dir, &app, a);
+        for chat in old {
+            made_at(&dir, chat, 0);
+        }
+        set_off(&app, old[0], false).unwrap();
+        set_off(&app, old[1], false).unwrap();
+        restore(&app, old[2], state(ItemState::Active)).unwrap();
+        let new = new_chat(&app, a).unwrap();
+        assert!(on(&app, a).is_superset(&[old[0], old[1], old[2], new].into()));
     }
 
     #[test]

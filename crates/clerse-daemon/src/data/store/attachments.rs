@@ -1,4 +1,4 @@
-use super::{DbResult, Store, enum_str, now_ms, to_json};
+use super::{DbResult, Store, enum_from_row, enum_str, now_ms, to_json};
 use clerse_protocol::{
     Attachment, AttachmentId, AttachmentInput, AttachmentRef, NodeId, ProjectId, ViewId,
 };
@@ -43,6 +43,21 @@ pub(super) fn insert_on(
         })
     };
     new.iter().map(insert).collect()
+}
+
+pub(super) fn linked_on(db: &Connection, select: &str, id: i64) -> DbResult<Vec<AttachmentRef>> {
+    db.prepare_cached(select)?
+        .query_map([id], |r| {
+            Ok(AttachmentRef {
+                id: r.get(0)?,
+                kind: enum_from_row(r, 1)?,
+                name: r.get(2)?,
+                media_type: r.get(3)?,
+                size: r.get::<_, i64>(4)? as u64,
+                view_id: None,
+            })
+        })?
+        .collect()
 }
 
 impl Store {
