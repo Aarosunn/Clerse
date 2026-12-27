@@ -5,8 +5,8 @@ use clerse_math::doc::Doc;
 use clerse_math::flow::Sizes;
 use gpui::{
     App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectorElementId,
-    InteractiveElement, IntoElement, LayoutId, ParentElement, Pixels, SharedString, Style, Styled,
-    Window, size,
+    InteractiveElement, IntoElement, LayoutId, ParentElement, Pixels, SharedString, Size, Style,
+    Styled, Window, size,
 };
 
 use super::*;
@@ -105,6 +105,15 @@ impl Read {
         });
         page
     }
+
+    fn measured(&self, look: &TextLook, box_size: Size<Pixels>) -> Option<Rc<FormulaPage>> {
+        let is_it = |k: &&Kept| {
+            let off = k.page.height() - box_size.height;
+            off.abs() <= px(1.) && k.fits(look, box_size.width, px(1.))
+        };
+        let kept = self.kept.borrow();
+        kept.iter().rev().find(is_it).map(|k| k.page.clone())
+    }
 }
 
 fn whole(width: Pixels, window: &Window) -> Pixels {
@@ -161,7 +170,9 @@ impl Element for FormulaText {
         window: &mut Window,
         cx: &mut App,
     ) -> Rc<FormulaPage> {
-        read.page(look, bounds.size.width, px(1.), window, cx)
+        let width = bounds.size.width;
+        (read.measured(look, bounds.size))
+            .unwrap_or_else(|| read.page(look, width, px(1.), window, cx))
     }
 
     fn paint(
