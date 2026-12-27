@@ -1,6 +1,7 @@
 use crate::doc::read_all;
 use crate::latex::{parse_latex, raw_command};
 use crate::node::{DEEPEST, Fence, Node, Row, pair, segment, typed_sym, without_group};
+use crate::rules::has_words;
 use unicode_segmentation::UnicodeSegmentation;
 
 pub const MATH_SIGNS: &str = "≤≥≠×÷−";
@@ -100,7 +101,19 @@ fn piece(node: &Node, is_end: bool) -> String {
 
 fn script(sign: char, row: Option<&Row>, is_end: bool) -> String {
     let is_bare = |typed: &str| is_bare_script(sign, typed);
-    row.map_or_default(|row| format!("{sign}{}", in_brackets(row, is_bare, is_end)))
+    row.map_or_default(|row| match is_before_a_remark(sign, row, is_end) {
+        true => format!("{sign}{}", spelled(row, is_end)),
+        false => format!("{sign}{}", in_brackets(row, is_bare, is_end)),
+    })
+}
+
+fn is_before_a_remark(sign: char, row: &[Node], is_end: bool) -> bool {
+    let Some((Node::Fence(last), before)) = row.split_last() else {
+        return false;
+    };
+    let is_remark = has_words(&last.body) || (is_end && last.close.is_none());
+    let is_plain = before.iter().all(|n| n.slots().is_empty());
+    is_remark && is_plain && is_bare_script(sign, &spelled(before, false))
 }
 
 fn term(row: &[Node], is_end: bool) -> String {
@@ -129,7 +142,19 @@ fn is_bare_script(sign: char, typed: &str) -> bool {
 fn is_bare_term(row: &[Node], typed: &str) -> bool {
     let is_group = matches!(row, [Node::Fence(_)]);
     let is_part = |n: &Node| n.is_operand() && !matches!(n, Node::Frac(..));
-    !row.is_empty() && !is_group && row.iter().all(is_part) && !typed.contains(' ')
+    !row.is_empty() && !is_group && row.iter().all(is_part) && !has_space_outside_brackets(typed)
+}
+
+fn has_space_outside_brackets(typed: &str) -> bool {
+    let mut depth = 0;
+    typed.chars().any(|c| {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            _ => {}
+        }
+        c == ' ' && depth <= 0
+    })
 }
 
 pub struct Parsed {
