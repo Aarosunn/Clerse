@@ -1078,6 +1078,7 @@ impl Model {
                     self.other_text_answered(call, (&v).into());
                     if let Call::ViewCreate { item, .. } = call {
                         self.reply_note_made(&v);
+                        self.figure_made(&v);
                         self.empty_view_made(item, &v);
                         self.views_made.push(v.id);
                         self.coming.note_is_there(call, v.id);

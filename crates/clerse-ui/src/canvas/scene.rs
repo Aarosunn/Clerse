@@ -248,6 +248,7 @@ pub enum WinKind {
     File,
     Pdf,
     Note,
+    Figure,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -425,6 +426,9 @@ pub enum Body {
     },
     Note {
         text: String,
+    },
+    Figure {
+        source: String,
     },
     Empty,
 }

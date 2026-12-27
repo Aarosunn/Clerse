@@ -124,7 +124,7 @@ pub(super) fn time_of(times: &[TurnTime], i: usize) -> Option<&TurnTime> {
     Some(&times[at])
 }
 
-fn items_of(win: &Win) -> &[Item] {
+pub(super) fn items_of(win: &Win) -> &[Item] {
     match &win.body {
         Body::Thread { items, .. } => items,
         _ => &[],

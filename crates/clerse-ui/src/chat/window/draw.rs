@@ -79,7 +79,19 @@ impl ThreadWindow {
             return;
         }
         self.hover.retain(self.rows.ids());
-        self.figures.borrow_mut().retain(self.rows.ids());
+        let said =
+            (self.rows.ids().iter().zip(rows::items_of(&self.win))).filter_map(|(row, it)| {
+                let Item::Assistant { blocks, .. } = it else {
+                    return None;
+                };
+                Some((*row, blocks))
+            });
+        let repeats = crate::figures::repeats(said);
+        let mut figures = self.figures.borrow_mut();
+        figures.retain(self.rows.ids());
+        figures.set_repeats(repeats);
+        drop(figures);
+        self.gives_figures();
         if self.rows.ids().is_empty()
             && let Some(s) = &mut self.settled
         {
