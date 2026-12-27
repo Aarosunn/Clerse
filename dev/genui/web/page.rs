@@ -141,7 +141,7 @@ pub extern "C" fn figure_free(id: usize) {
 #[unsafe(no_mangle)]
 pub extern "C" fn figure_text(id: usize, ended: bool, edited: bool) {
     let text = input();
-    figure(id, |f| f.write(text, ended, edited, &Page));
+    figure(id, |f| f.write(&text, ended, edited, &Page));
 }
 
 #[unsafe(no_mangle)]

@@ -821,6 +821,7 @@ dependencies = [
  "async-signal",
  "base64",
  "clerse-daemon",
+ "clerse-genui",
  "clerse-protocol",
  "clerse-tape",
  "clerse-theme",
