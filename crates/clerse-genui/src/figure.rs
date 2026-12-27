@@ -89,7 +89,7 @@ impl Figure {
         self.draws = if self.ended {
             shows(&tree)
         } else {
-            self.blocks.iter().any(may_draw)
+            !tree.children.is_empty() && self.blocks.iter().any(may_draw)
         };
         if self.edited {
             at_once(&mut tree);
