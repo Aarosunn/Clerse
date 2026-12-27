@@ -223,6 +223,18 @@ fn many(frames: usize, cells: usize) -> String {
 }
 
 #[test]
+fn a_hundred_frames_are_turned_to_the_last_with_the_buttons_in_place() {
+    let mut f = figure(&many(100, 9), 640.);
+    assert!(has(&f, &["1 / 100"]));
+    let (on, size) = (turns(&f)[0].0, f.size());
+    turn(&mut f, 0, 98);
+    assert_eq!((turns(&f)[1].0, f.size()), (on, size));
+    turn(&mut f, 0, 99);
+    assert!(has(&f, &["100 / 100", "f100"]));
+    assert_eq!(goes_to(&f), [(0, 98)]);
+}
+
+#[test]
 fn a_long_walk_is_never_shown_as_text_while_it_comes() {
     let text = many(110, 16);
     let mut f = Figure::new(640., true);
@@ -231,6 +243,21 @@ fn a_long_walk_is_never_shown_as_text_while_it_comes() {
         let said = says(&f);
         assert!(said.iter().any(|t| t == "1 / 110"), "at {end}: {said:?}");
     }
+}
+
+#[test]
+fn a_walk_within_a_frame_has_buttons_of_its_own() {
+    let nested = r#"root = Walkthrough("out", [Frame("one", inner), Frame("two", Array("", ["3"]))])
+inner = Walkthrough("in", [Frame("a", Array("", ["1"])), Frame("b", Array("", ["2"]))])"#;
+    let mut f = figure(nested, 640.);
+    let size = f.size();
+    assert_eq!(goes_to(&f), [(1, 1), (0, 1)]);
+    turn(&mut f, 1, 1);
+    assert!(has(&f, &["one", "b"]) && !has(&f, &["a"]));
+    turn(&mut f, 0, 1);
+    assert!(has(&f, &["two"]) && goes_to(&f) == [(0, 0)]);
+    turn(&mut f, 0, 0);
+    assert!(has(&f, &["one", "b"]) && f.size() == size);
 }
 
 #[test]

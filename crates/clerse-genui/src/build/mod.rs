@@ -14,6 +14,7 @@ use clerse_theme::tokens::*;
 use crate::lang::{Block, Doc, Value};
 use crate::node::{Cue, Enter, Font, Kind, Measure, Node};
 use crate::score;
+pub use walk::Turned;
 
 pub const SERIES: [u32; 4] = [0xD06A48, 0x4F8FC4, 0x9A9A35, 0xB06FBC];
 pub const PANEL: u32 = MENU_CARD;
@@ -80,7 +81,7 @@ pub struct Cx<'a> {
     room: Room,
     open: RefCell<Vec<&'a str>>,
     ended: bool,
-    turned: &'a [usize],
+    turned: Turned<'a>,
     walks: &'a Cell<usize>,
 }
 
@@ -147,7 +148,7 @@ pub fn reply(
     m: &dyn Measure,
     w: f32,
     look: Look,
-    turned: &[usize],
+    turned: Turned,
 ) -> Node {
     let walks = Cell::new(0);
     let mut root = Node::group("reply");

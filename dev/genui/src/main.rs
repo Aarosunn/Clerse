@@ -164,7 +164,7 @@ impl Player {
             ruler,
             self.width,
             self.look,
-            &[],
+            Default::default(),
         );
         self.motion.aim(&tree);
     }

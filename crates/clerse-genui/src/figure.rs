@@ -1,6 +1,6 @@
 use std::f32::consts::TAU;
 
-use crate::build::{Look, is_kind, reply};
+use crate::build::{Look, Turned, is_kind, reply};
 use crate::lang::{Block, Stmt, Value, parse, split};
 use crate::motion::{Drawn, Motion};
 use crate::node::{Button, Font, Kind, Measure, Node, P};
@@ -20,6 +20,7 @@ pub struct Figure {
     clock: f32,
     draws: bool,
     turned: Vec<usize>,
+    held: bool,
     buttons: Vec<([f32; 4], Button)>,
 }
 
@@ -31,6 +32,14 @@ impl Figure {
             width,
             motion,
             ..Self::default()
+        }
+    }
+
+    pub fn anew(self, width: f32, still: bool) -> Self {
+        Self {
+            turned: self.turned,
+            held: self.held,
+            ..Self::new(width, still)
         }
     }
 
@@ -74,6 +83,13 @@ impl Figure {
         self.aim(m);
     }
 
+    pub fn hold_buttons(&mut self, held: bool, m: &dyn Measure) {
+        let changed = std::mem::replace(&mut self.held, held) != held;
+        if changed && !self.buttons.is_empty() {
+            self.aim(m);
+        }
+    }
+
     pub fn buttons(&self) -> &[([f32; 4], Button)] {
         &self.buttons
     }
@@ -114,7 +130,10 @@ impl Figure {
             m,
             self.width,
             Look::Drawn,
-            &self.turned,
+            Turned {
+                to: &self.turned,
+                held: self.held,
+            },
         );
         self.buttons.clear();
         buttons_in(&tree, (0., 0.), &mut self.buttons);
@@ -163,7 +182,7 @@ fn buttons_in(n: &Node, at: P, out: &mut Vec<([f32; 4], Button)>) {
     n.children.iter().for_each(|c| buttons_in(c, at, out));
 }
 
-fn shows(n: &Node) -> bool {
+pub(crate) fn shows(n: &Node) -> bool {
     let frame = n.clip || matches!(n.kind, Kind::Group | Kind::Outline | Kind::Skeleton);
     let body = |c: &Node| c.key != "title" && shows(c);
     !n.key.ends_with('!') && (!frame || n.children.iter().any(body))
@@ -188,5 +207,8 @@ pub fn waits(frame: &[Drawn]) -> bool {
 fn at_once(n: &mut Node) {
     n.children.retain(|c| !c.cue.is_some_and(|c| c.out));
     n.cue = None;
+    if let Some(play) = &mut n.play {
+        play.secs = 0.;
+    }
     n.children.iter_mut().for_each(at_once);
 }
