@@ -941,4 +941,39 @@ mod turn_time_tests {
         assert_eq!(items.len(), 2);
         assert_eq!(tail_of(&items).0, "3.0s", "two lines");
     }
+
+    #[test]
+    fn a_finished_tool_says_the_same_time_in_its_row_its_groups_line_and_minimised() {
+        use ToolKind::{Command, Read};
+        for (ms, says) in [
+            (12_300, "12.3s"),
+            (59_949, "59.9s"),
+            (59_950, "1m 0s"),
+            (59_960, "1m 0s"),
+            (60_000, "1m 0s"),
+            (119_960, "1m 59s"),
+            (240_000, "4m 0s"),
+            (3_599_999, "59m 59s"),
+            (3_900_000, "1h 5m"),
+        ] {
+            let alone = items_of(&[(Command, 0, Some(ms))]);
+            let [Item::Tool(row)] = &alone[..] else {
+                panic!("{alone:?}");
+            };
+            let group = items_of(&[(Read, 0, Some(ms)), (Read, 0, Some(500))]);
+            let [Item::ToolGroup(g)] = &group[..] else {
+                panic!("{group:?}");
+            };
+            let said = [
+                row.note(),
+                summary_end(g).1,
+                tail_of(&alone).0,
+                tail_of(&group).0,
+            ];
+            assert_eq!(
+                said, [says; 4],
+                "{ms} ms: row, group's line, both minimised"
+            );
+        }
+    }
 }
