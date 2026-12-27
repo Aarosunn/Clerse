@@ -94,6 +94,9 @@ impl InPlace {
             .when(self.ended, |d| d.cursor_grab().child(outline))
             .when(self.held, |d| d.opacity(HELD_OPACITY))
             .on_mouse_down(MouseButton::Left, move |e, w, cx| {
+                if e.modifiers.control {
+                    return;
+                }
                 let at = e.position;
                 on_grab(row, FigureGrab { at, ..grab.clone() }, w, cx);
                 cx.stop_propagation();
