@@ -113,23 +113,22 @@ fn a_composition_is_left_alone() {
 }
 
 #[test]
-fn a_remark_behind_a_power_or_a_fraction_gets_no_brackets_of_ours() {
-    for keys in [
-        "x^2(see it)",
-        "x^2(see it) + 1",
-        "x_1^2(see it)",
-        "x^2 = 1/2(see it)",
-        "x^2(see it",
+fn only_an_exponent_gets_brackets_around_what_ends_in_words() {
+    for (keys, want) in [
+        ("x^2(see it)", "x^(2(see it))"),
+        ("x^2(see it) + 1", "x^(2(see it)) + 1"),
+        ("x^2 = 1/2(see it)", "x^2 = 1/2(see it)"),
+        ("x^(2(a+1))", "x^(2(a+1))"),
+        ("x^2 = 1/(2 + a(b))", "x^2 = 1/(2 + a(b))"),
+        ("x^(2 (a+1))", "x^(2 (a+1))"),
     ] {
         let mut editor = typed(keys);
-        assert!(editor.doc().has_math(), "{keys}");
-        editor.toggle();
-        assert_eq!(editor.text(), keys);
-    }
-    for keys in ["x^(2(a+1))", "x^2 = 1/(2 + a(b))", "x^(2 (a+1))"] {
-        let mut editor = typed(keys);
-        editor.toggle();
-        assert_eq!(editor.text(), keys);
+        let formula = editor.text();
+        for want in [want, &formula] {
+            editor.select_all();
+            editor.toggle();
+            assert_eq!(editor.text(), want);
+        }
     }
 }
 
