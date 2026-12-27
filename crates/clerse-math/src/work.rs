@@ -69,23 +69,38 @@ mod tests {
         grows_as_the_text(|n| of(|| drop(to_latex(&vec![Node::Char('a'); n]))));
     }
 
+    const NARROW: Look = Look {
+        width: 100.,
+        line: 22.,
+        text_up: 14.,
+        text_down: 4.,
+        text_size: 15.,
+        math_size: 16.,
+        least_size: 9.,
+    };
+
     #[test]
     fn marking_a_word_looks_only_at_its_own_row() {
-        let look = Look {
-            width: 100.,
-            line: 22.,
-            text_up: 14.,
-            text_down: 4.,
-            text_size: 15.,
-            math_size: 16.,
-            least_size: 9.,
-        };
         let work = |n: usize| {
             let doc = Doc::load(&"one two three four\n".repeat(n));
             let font = MathFont::new().unwrap();
-            let page = set(&doc, &font, &Even, &look, &Sizes::default());
+            let page = set(&doc, &font, &Even, &NARROW, &Sizes::default());
             of(|| assert_eq!(page.areas(&[], &(0..3)).len(), 1))
         };
         assert_eq!(work(10), work(200));
+    }
+
+    #[test]
+    fn the_dots_of_a_long_log_look_only_at_their_own_rows() {
+        let work = |rows: usize| {
+            let place = format!("{}(12/25)", "PASS one test of many\n".repeat(rows));
+            let editor = Editor::typed(&place.repeat(28));
+            let font = MathFont::new().unwrap();
+            let page = set(editor.doc(), &font, &Even, &NARROW, &Sizes::default());
+            let places = editor.unsure();
+            assert_eq!(places.len(), 28);
+            of(|| places.iter().for_each(|place| drop(page.areas(&[], place))))
+        };
+        assert_eq!(work(2), work(32));
     }
 }
