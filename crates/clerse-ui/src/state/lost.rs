@@ -454,6 +454,9 @@ impl Model {
 
     fn once(&self, call: &Call) -> Option<&'static str> {
         let own = |id| self.unsaved.contains_key(id);
+        if self.is_for_a_docked_turn(call) {
+            return None;
+        }
         Some(match call {
             Call::ProjectList {}
             | Call::CollectionList {}

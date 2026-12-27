@@ -573,3 +573,30 @@ fn sent_but_the_layout(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Ve
     calls.retain(|c| !matches!(c, Call::CanvasSet { .. }));
     calls
 }
+#[gpui::test]
+fn a_file_that_does_not_answer_holds_a_message_for_three_seconds_and_is_asked_once(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    let (wb, cx) = open_live(cx);
+    let card = clerse_protocol::View {
+        linked_id: Some(1),
+        state: ViewState::Minimised,
+        ..a_view(1, dropped("/w/a.md"))
+    };
+    view_answer(&wb, cx, card);
+    wb.update(cx, |t, _| {
+        t.read_docked_file = |_, executor| {
+            ASKED.fetch_add(1, Ordering::Relaxed);
+            executor.spawn(std::future::pending())
+        };
+    });
+    for time in 1..=2 {
+        assert_eq!(sent_from_the_reply(&wb, cx), [], "{time}: it waits");
+        wait(cx, 3 * SECOND);
+        let calls = sent_but_the_layout(&wb, cx);
+        assert!(matches!(calls[..], [Call::TurnSend { .. }]), "{calls:?}");
+    }
+    assert_eq!(ASKED.load(Ordering::Relaxed), 1);
+}

@@ -416,6 +416,33 @@ fn a_relative_path_is_live_only_in_a_workspace_whose_folder_is_known() {
 }
 
 #[test]
+fn a_docked_file_is_read_again_only_when_it_changed_and_no_other_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.md");
+    std::fs::write(&path, "one").unwrap();
+    let mut item = item_of_kind(ViewKind::File, Some("held"), None);
+    item.path = Some(path.display().to_string());
+    let mut m = model();
+    let (mut docked, free) = (view_of(5, item.clone()), view_of(6, item));
+    docked.linked_id = Some(1);
+    m.views = vec![docked, free];
+    let look = |m: &mut Model| {
+        let looks = m.docked_files_to_read();
+        let looked = looks.len();
+        let reads: Vec<_> = looks.into_iter().filter_map(docked::Look::read).collect();
+        (looked, reads.len(), m.docked_files_read(reads))
+    };
+    assert_eq!(look(&mut m), (1, 1, true));
+    assert_eq!(look(&mut m), (1, 0, false), "it is as it was");
+    std::fs::write(&path, "three").unwrap();
+    assert_eq!(look(&mut m), (1, 1, true));
+    m.views[0].linked_id = None;
+    assert_eq!(look(&mut m), (0, 0, false));
+    m.views[0].linked_id = Some(1);
+    assert_eq!(look(&mut m), (1, 1, true), "docked again");
+}
+
+#[test]
 fn closing_and_minimising_are_undoable() {
     let mut m = model();
     let a = item_for_tool(&m.nodes[1], 0).unwrap();

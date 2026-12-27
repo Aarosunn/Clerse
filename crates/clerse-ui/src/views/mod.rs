@@ -1,3 +1,4 @@
+pub(crate) mod docked;
 pub(crate) mod drag;
 pub(crate) mod window;
 

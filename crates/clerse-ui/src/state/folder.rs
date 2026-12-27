@@ -38,7 +38,7 @@ impl Model {
         Some(ask.read(project_id, driver))
     }
 
-    fn waits_at(&self, call: &Call) -> Option<NodeId> {
+    pub(super) fn waits_at(&self, call: &Call) -> Option<NodeId> {
         match call {
             Call::ShellTell { shell_id } => Some(self.shell(*shell_id)?.parent_node_id),
             Call::AsideBranch { aside_id } => {

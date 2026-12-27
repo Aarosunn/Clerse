@@ -997,6 +997,7 @@ impl Model {
     pub(super) fn upsert_view(&mut self, v: clerse_protocol::View) {
         let v = self.with_ours(v);
         if Some(v.project_id) != self.project {
+            self.card_left_changed(v);
             return;
         }
         self.views_rev += 1;

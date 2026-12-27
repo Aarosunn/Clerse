@@ -7,6 +7,7 @@ use clerse_protocol::{
 };
 
 mod bodies;
+pub mod docked;
 pub mod highlight;
 mod note;
 pub mod on_disk;
@@ -47,6 +48,14 @@ pub fn view_tokens(model: &Model, v: &View) -> u64 {
     if item.kind == ViewKind::Image {
         return if item.data.is_some() { 400 } else { 0 };
     }
+    let tokens = |bytes: usize| (bytes as u64).div_ceil(4) + 12;
+    if let Some(text) = model.docked_text(v.id) {
+        return if text.is_empty() {
+            0
+        } else {
+            tokens(text.len())
+        };
+    }
     let text = (item.text.clone())
         .or_else(|| match tool_of(model, item) {
             Some((n, t)) => n.content.tools[t].result.clone(),
@@ -59,7 +68,20 @@ pub fn view_tokens(model: &Model, v: &View) -> u64 {
     if item.kind == ViewKind::Note && text.trim().is_empty() {
         return 0;
     }
-    (text.len() as u64).div_ceil(4) + 12
+    tokens(text.len())
+}
+
+pub(crate) fn is_docked(v: &View) -> bool {
+    v.linked_id.is_some() && v.state != ViewState::Closed
+}
+
+pub(crate) fn is_docked_on(path: &[&Node], v: &View) -> bool {
+    let on = |id| (path.iter()).any(|n| n.id == id || n.content.resend_of == Some(id));
+    is_docked(v) && v.linked_id.is_some_and(on)
+}
+
+pub(crate) fn path_up<'a>(node: impl Fn(NodeId) -> Option<&'a Node>, tip: NodeId) -> Vec<&'a Node> {
+    std::iter::successors(node(tip), |n| node(n.parent_id?)).collect()
 }
 
 pub fn linked_tokens<'a>(
@@ -68,13 +90,10 @@ pub fn linked_tokens<'a>(
     head: NodeId,
     tip: NodeId,
 ) -> u64 {
-    let linked = |v: &&View| v.linked_id.is_some() && v.state != ViewState::Closed;
-    let views: Vec<&View> = model.views.iter().filter(linked).collect();
-    if views.is_empty() {
+    if !model.views.iter().any(is_docked) {
         return 0;
     }
-    let up = |n: &&'a Node| node(n.parent_id?);
-    let path: Vec<&Node> = std::iter::successors(node(tip), up).collect();
+    let path = path_up(&node, tip);
     let window = path.iter().position(|n| n.id == head).unwrap_or(0);
     let cleared = node(head).and_then(|n| n.content.window_session_epoch);
     let said = path.iter().position(|n| n.status != NodeStatus::Draft);
@@ -84,7 +103,6 @@ pub fn linked_tokens<'a>(
     let of_it = |n: &&&Node| Some(n.content.session_epoch) == epoch;
     let session = &session[..session.iter().take_while(of_it).count()];
 
-    let on_path = |id| (path.iter()).any(|n| n.id == id || n.content.resend_of == Some(id));
     let made_in = |of: &[&Node], id| of.iter().any(|n| n.id == id);
     let copy = |v: &View| {
         let asked = session
@@ -104,10 +122,10 @@ pub fn linked_tokens<'a>(
             || progress
                 && (by.or(v.node_id))
                     .is_some_and(|n| made_in(session, n) || made_in(&path[..=window], n))
-            || copy(v).is_some_and(|a| is_copy(a, v))
+            || copy(v).is_some_and(|a| is_copy(model, a, v))
     };
-    (views.into_iter())
-        .filter(|v| v.linked_id.is_some_and(on_path) && !has(v))
+    (model.views.iter())
+        .filter(|v| is_docked_on(&path, v) && !has(v))
         .map(|v| view_tokens(model, v))
         .sum()
 }
@@ -117,13 +135,17 @@ fn is_as_written(session: &[&Node], v: &View) -> bool {
     reply.is_some_and(|n| v.item.is_as_written(&n.content))
 }
 
-fn is_copy(a: &AttachmentRef, v: &View) -> bool {
+fn is_copy(model: &Model, a: &AttachmentRef, v: &View) -> bool {
     let title = &v.item.title;
     let named = if title.trim().is_empty() {
         a.name == format!("View {}", v.id)
     } else {
         a.name == *title
     };
+    let live = model.docked_text(v.id);
+    if live.is_some_and(|live| v.item.text.as_deref() != Some(live)) {
+        return false;
+    }
     let size = match (&v.item.data, &v.item.text) {
         (Some(data), _) if v.item.kind == ViewKind::Image => {
             Some(data.trim_end_matches('=').len() * 3 / 4)

@@ -120,6 +120,7 @@ impl Model {
             self.shell_ask = None;
         }
         self.first_message_back();
+        self.docked_turns_lost();
         self.modes_lost();
     }
 
@@ -486,7 +487,7 @@ impl Model {
             self.nodes.clear();
             self.nodes_of = None;
             self.asides.clear();
-            self.views.clear();
+            self.leave_docked_cards();
             let of_the_open =
                 |c: &Call| matches!(c, Call::ViewList { .. } | Call::AsideList { .. });
             self.listed.retain(|c| !of_the_open(c));
@@ -758,6 +759,9 @@ impl Model {
         result: Result<Value, RpcError>,
         carried: Option<crate::undo::Carried>,
     ) -> Vec<Call> {
+        if let Some(calls) = self.docked_card_refused(call, &result) {
+            return calls;
+        }
         let turn = self.turn_answered(call);
         let step = (carried.as_ref()).is_some_and(|k| k.kind == crate::undo::Kind::Step);
         let after_another = self.after_another_window(call, &result);
@@ -1133,7 +1137,7 @@ impl Model {
                     }
                     self.upsert_view(v);
                 }
-                vec![]
+                self.docked_card_answered(call)
             }
             Call::ViewDelete { view_id } => {
                 self.views.retain(|v| v.id != *view_id);

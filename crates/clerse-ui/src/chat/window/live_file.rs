@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::rc::Weak;
 use std::time::Duration;
 
 use clerse_theme::components::{BlockSpan, Blocks};
@@ -8,13 +9,17 @@ use super::heights::OVERDRAW;
 use super::list::redraw_after_jump;
 use super::page_rows::PageRows;
 use super::*;
+use crate::viewer::docked::{Shows, shown_by};
 use crate::viewer::on_disk::{self, Page};
+use crate::viewer::view_of_win;
 
 const LOOK_EVERY: Duration = Duration::from_millis(900);
 
 pub(super) struct LiveFile {
     path: PathBuf,
     page: Option<Page>,
+    text: Shows,
+    drawn: Weak<()>,
     looking: Option<Task<()>>,
     rows: PageRows,
     found: Rc<RefCell<Vec<(usize, f32)>>>,
@@ -28,6 +33,8 @@ impl LiveFile {
         LiveFile {
             path,
             page: None,
+            text: Shows::default(),
+            drawn: Weak::new(),
             looking: None,
             rows: PageRows::default(),
             found: Default::default(),
@@ -64,6 +71,7 @@ impl LiveFile {
 }
 
 struct Watch {
+    drawn: Rc<()>,
     _looks: Task<()>,
 }
 
@@ -74,7 +82,8 @@ impl Watch {
                 cx.background_executor().timer(LOOK_EVERY).await;
             }
         });
-        Watch { _looks }
+        let drawn = Rc::new(());
+        Watch { drawn, _looks }
     }
 }
 
@@ -87,16 +96,25 @@ impl ThreadWindow {
             f.path.clone(),
             f.page.as_ref().and_then(|p| p.stamp_if_read),
         );
-        let look =
-            (cx.background_executor()).spawn(async move { on_disk::page_if_changed(&path, seen) });
+        let look = cx.background_executor().spawn(async move {
+            let found = on_disk::text_if_changed(&path, seen)?;
+            Some((shown_by(&found), Page::from(found)))
+        });
         f.looking = Some(cx.spawn(async move |t, cx| {
-            let page = look.await;
+            let new = look.await;
             t.update(cx, |t, cx| {
                 let Some(f) = &mut t.file else { return };
                 if let Some(done) = f.looking.take() {
                     done.detach();
                 }
-                if page.is_some_and(|page| f.show(page)) {
+                let is_new = new.is_some_and(|(text, page)| {
+                    f.text = text;
+                    f.show(page)
+                });
+                if let Some(view) = view_of_win(t.win.id) {
+                    (t.drawn_files).show(view, f.drawn.clone(), f.text.clone());
+                }
+                if is_new {
                     t.follow_tail = false;
                     cx.notify();
                 }
@@ -109,11 +127,12 @@ impl ThreadWindow {
         if self.file.as_ref().map(|f| &f.path) != self.win.live_file.as_ref() {
             self.file = self.win.live_file.clone().map(LiveFile::new);
         }
-        let Some(f) = &self.file else { return };
+        let Some(f) = &mut self.file else { return };
         if !self.behind_hub {
             let key = SharedString::from(format!("live-file {}", f.path.display()));
             let card = cx.weak_entity();
-            window.use_keyed_state(key, cx, |_, cx| Watch::new(card, cx));
+            let watch = window.use_keyed_state(key, cx, |_, cx| Watch::new(card, cx));
+            f.drawn = Rc::downgrade(&watch.read(cx).drawn);
         }
         self.lay_page(window);
     }

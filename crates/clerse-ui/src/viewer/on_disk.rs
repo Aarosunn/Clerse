@@ -29,25 +29,36 @@ pub struct Stamp {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Page {
+pub struct Found<T> {
     pub stamp_if_read: Option<Stamp>,
-    pub shows: Result<Blocks, String>,
+    pub shows: Result<T, String>,
 }
 
-pub fn page_if_changed(path: &Path, seen: Option<Stamp>) -> Option<Page> {
+pub type Page = Found<Blocks>;
+
+impl From<Found<String>> for Page {
+    fn from(found: Found<String>) -> Page {
+        Page {
+            stamp_if_read: found.stamp_if_read,
+            shows: found.shows.map(|text| parse_file(&text).into()),
+        }
+    }
+}
+
+pub fn text_if_changed(path: &Path, seen: Option<Stamp>) -> Option<Found<String>> {
     read_if_new(path, seen).unwrap_or_else(|e| {
         let why = match e.kind() {
             ErrorKind::NotFound => "the file is gone".into(),
             _ => format!("the file could not be read: {e}"),
         };
-        Some(Page {
+        Some(Found {
             stamp_if_read: None,
             shows: Err(why),
         })
     })
 }
 
-fn read_if_new(path: &Path, seen: Option<Stamp>) -> io::Result<Option<Page>> {
+fn read_if_new(path: &Path, seen: Option<Stamp>) -> io::Result<Option<Found<String>>> {
     let meta = std::fs::metadata(path)?;
     let stamp = Stamp {
         len: meta.len(),
@@ -61,13 +72,10 @@ fn read_if_new(path: &Path, seen: Option<Stamp>) -> io::Result<Option<Page>> {
     } else {
         match read_up_to(MAX_BYTES, path)? {
             None => Err("the file is larger than 1 MiB".into()),
-            Some(bytes) => match String::from_utf8(bytes) {
-                Ok(text) => Ok(parse_file(&text).into()),
-                Err(_) => Err("the file is not text".into()),
-            },
+            Some(bytes) => String::from_utf8(bytes).map_err(|_| "the file is not text".into()),
         }
     };
-    Ok(Some(Page {
+    Ok(Some(Found {
         stamp_if_read: Some(stamp),
         shows,
     }))

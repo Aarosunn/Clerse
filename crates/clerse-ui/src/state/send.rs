@@ -167,7 +167,7 @@ impl Model {
             return Some((tip, Until::ReplyEnds));
         }
         let sent = (self.turns_out.iter()).any(|o| self.one_window(o.from, at));
-        sent.then_some((tip, Until::SendIsAnswered))
+        (sent || self.turn_reads_cards(at)).then_some((tip, Until::SendIsAnswered))
     }
 
     pub(crate) fn next_of(&self, held: &Held) -> Next {

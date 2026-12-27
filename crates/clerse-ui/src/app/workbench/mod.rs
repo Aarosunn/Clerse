@@ -172,7 +172,9 @@ pub struct Workbench {
     splash_first: bool,
     splash_redraw: motion::Redraw,
     splash_keys: Option<gpui::Subscription>,
-    _tasks: Vec<Task<()>>,
+    pub(crate) _tasks: Vec<Task<()>>,
+    pub(crate) looking_at_docked_files: Option<Task<()>>,
+    pub(crate) read_docked_file: crate::views::docked::ReadFile,
     pub(crate) note_saves: crate::viewer::NoteSaves,
     pub(crate) typed_when_cleared: Option<String>,
     card_grace_timer: bool,
@@ -252,10 +254,10 @@ impl Workbench {
         model.system_tz = true;
         model.tz = crate::hub::live::when::Tz::system();
         let mut this = Self::with_model(model, window, cx);
-        this._tasks = vec![
+        this._tasks.extend([
             connection::run_connection(window, cx),
             connection::run_ticker(window, cx),
-        ];
+        ]);
         this.keep_unsent_with(
             super::unsent::Keeper::start(super::unsent::dir()),
             window,
@@ -320,6 +322,7 @@ impl Workbench {
             expanded: None,
         };
         let mut this = Self::build(empty, Source::Live(Box::new(l)), window, cx);
+        this.read_docked_files(window, cx);
         this.refresh(cx);
         this
     }
@@ -484,6 +487,8 @@ impl Workbench {
             splash_redraw: motion::Redraw::default(),
             splash_keys: None,
             _tasks: vec![],
+            looking_at_docked_files: None,
+            read_docked_file: crate::views::docked::read_file,
             note_saves: Default::default(),
             typed_when_cleared: None,
             card_grace_timer: false,
