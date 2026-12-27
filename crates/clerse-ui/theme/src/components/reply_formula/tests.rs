@@ -1,0 +1,117 @@
+use super::*;
+
+const WHITE: u32 = 0xFFFFFF;
+
+fn drawn(source: &str, color: u32, em: f32) -> RenderImage {
+    let list = lay_out(source, color).unwrap_or_else(|| panic!("not read: {source}"));
+    picture(&list, em).unwrap_or_else(|| panic!("not drawn: {source}"))
+}
+
+fn colors(picture: &RenderImage) -> Vec<[u8; 3]> {
+    let (pixels, _) = picture.as_bytes(0).unwrap().as_chunks::<4>();
+    let full = pixels.iter().filter(|p| p[3] == 255);
+    let mut colors: Vec<_> = full.map(|&[b, g, r, _]| [r, g, b]).collect();
+    colors.sort_unstable();
+    colors.dedup();
+    colors
+}
+
+#[test]
+fn what_models_write_is_read() {
+    for source in [
+        "$$E = mc^2$$",
+        "\\[\n\\int_0^\\infty e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}\n\\]",
+        "$$\\begin{aligned} a &= b \\\\[2pt] &= c \\end{aligned}$$",
+        "$$\\begin{align*} a &= b \\\\ c &= d \\nonumber \\end{align*}$$",
+        "$$\\begin{bmatrix} 1 & 0 \\\\ 0 & 1 \\end{bmatrix}$$",
+        "$$f(x) = \\begin{cases} 1 & \\text{if } x > 0 \\\\ 0 & \\text{otherwise} \\end{cases}$$",
+        "$$\\operatorname*{arg\\,max}_\\theta \\mathbb{E}\\left[\\log p\\right] \\tag{1}$$",
+        "$$\\boxed{\\sum_{i=1}^{n} \\hat{y}_i \\cdot \\mathbf{w}^\\top} \\qquad \\alpha \\leq \\beta$$",
+        "$$a\\ b % why\n\\text{größe} → ∞$$",
+    ] {
+        let picture = drawn(source, WHITE, 20.);
+        assert!(!colors(&picture).is_empty(), "nothing in it: {source}");
+    }
+}
+
+#[test]
+fn what_cannot_be_read_or_has_no_letter_is_not_laid_out() {
+    for source in [
+        "$$\\frac{1$$",
+        "$$\\unknown x$$",
+        "$$\\begin{matrix} a$$",
+        "$${}$$",
+        "$$\\text{\u{4f60}\u{597d}}$$",
+        "$$\\def\\a{\\a\\a}\\a$$",
+    ] {
+        assert!(lay_out(source, WHITE).is_none(), "{source}");
+    }
+    let nested = |n| format!("$${}x{}$$", "\\sqrt{".repeat(n), "}".repeat(n));
+    assert!(lay_out(&nested(20), WHITE).is_some());
+    assert!(lay_out(&nested(500), WHITE).is_none());
+    let long = |n| format!("$$x{}$$", " ".repeat(n - 5));
+    assert!(lay_out(&long(LONGEST_SOURCE), WHITE).is_some());
+    assert!(lay_out(&long(LONGEST_SOURCE + 1), WHITE).is_none());
+}
+
+#[test]
+fn a_formula_too_large_to_be_drawn_sharply_is_not_laid_out() {
+    let wide = |n| format!("$${}$$", "a+".repeat(n));
+    let tall = |n| format!("$$\\begin{{matrix}}{}\\end{{matrix}}$$", "a\\\\".repeat(n));
+    assert!(lay_out(&wide(250), WHITE).is_some() && lay_out(&tall(300), WHITE).is_some());
+    assert!(lay_out(&wide(400), WHITE).is_none());
+    assert!(lay_out(&tall(600), WHITE).is_none());
+    for source in ["$$\\rule{99999999em}{1em}$$", "$$\\rule{1em}{99999999em}$$"] {
+        assert!(lay_out(source, WHITE).is_none(), "{source}");
+    }
+}
+
+#[test]
+fn a_picture_is_as_large_as_its_place() {
+    for em in [7.3, 20., 61.7] {
+        let sides = drawn("$$\\rule{3em}{2em}$$", WHITE, em).size(0);
+        let sides = (i32::from(sides.width), i32::from(sides.height));
+        assert_eq!(
+            sides,
+            ((3.4 * em).round() as i32, (2.4 * em).round() as i32)
+        );
+    }
+}
+
+#[test]
+fn a_formula_has_the_color_of_the_text_and_the_ones_it_names() {
+    let red = [0xFF, 0, 0];
+    assert_eq!(
+        colors(&drawn("$$\\rule{1em}{1em}$$", 0xDED8CF, 20.)),
+        [[0xDE, 0xD8, 0xCF]]
+    );
+    let two = drawn(
+        "$$\\rule{1em}{1em}\\textcolor{red}{\\rule{1em}{1em}}$$",
+        0x00FF00,
+        20.,
+    );
+    assert_eq!(colors(&two), [[0, 0xFF, 0], red]);
+}
+
+#[test]
+fn old_pictures_that_are_on_no_screen_make_room() {
+    let picture = || {
+        let pixels = RgbaImage::new(1024, 2048);
+        Arc::new(RenderImage::new(vec![Frame::new(pixels)]))
+    };
+    let look = |n: u32| Look {
+        source: "$$x$$".into(),
+        color: n,
+        em: 20.,
+    };
+    let mut pictures = Pictures::default();
+    let on_screen = picture();
+    assert!(pictures.put(look(0), on_screen.clone()).is_empty());
+    assert!(pictures.put(look(1), picture()).is_empty());
+    assert!(pictures.put(look(2), picture()).is_empty());
+    assert!(pictures.get(&look(1)).is_some());
+    let gone = pictures.put(look(3), picture());
+    assert_eq!(gone.len(), 1);
+    let kept: Vec<_> = pictures.kept.iter().map(|(look, _)| look.color).collect();
+    assert_eq!(kept, [0, 1, 3]);
+}

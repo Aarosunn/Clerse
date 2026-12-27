@@ -1,4 +1,4 @@
-use super::super::{Block, Cut, Inline, ListItem, parse, parse_on};
+use super::super::{Align, Block, Cut, Inline, ListItem, Table, parse, parse_on};
 
 fn words(text: &str) -> Block {
     Block::Paragraph(vec![Inline::plain(text)])
@@ -6,6 +6,13 @@ fn words(text: &str) -> Block {
 
 fn formula(source: &str) -> Block {
     Block::Formula(source.into())
+}
+
+fn heading(text: &str) -> Block {
+    Block::Heading {
+        level: 1,
+        inlines: vec![Inline::plain(text)],
+    }
 }
 
 fn list(blocks: Vec<Block>) -> Block {
@@ -22,6 +29,22 @@ fn code(text: &str) -> Block {
         lang: None,
         text: text.into(),
     }
+}
+
+fn tex(text: &str) -> Block {
+    Block::CodeBlock {
+        lang: Some("tex".into()),
+        text: text.into(),
+    }
+}
+
+fn table(head: &str, cell: &str) -> Block {
+    let row = |text| vec![vec![Inline::plain(text)]];
+    Block::Table(Box::new(Table {
+        align: vec![Align::Left],
+        header: row(head),
+        rows: vec![row(cell)],
+    }))
 }
 
 #[test]
@@ -50,6 +73,10 @@ fn a_formula_on_lines_of_its_own_is_one_block() {
         ),
         ("- $$a$$", vec![list(vec![formula("$$a$$")])]),
         (
+            "- # a\n  $$b$$",
+            vec![list(vec![heading("a"), formula("$$b$$")])],
+        ),
+        (
             "> \\[\n> a\n>   > b\n> \\]",
             vec![Block::Quote(vec![formula("\\[\na\n  > b\n\\]")])],
         ),
@@ -58,7 +85,7 @@ fn a_formula_on_lines_of_its_own_is_one_block() {
         ("\\[a \\\\]\n\\]", vec![formula("\\[a \\\\]\n\\]")]),
     ] {
         assert_eq!(parse(text, false), blocks, "{text}");
-        assert_eq!(parse(text, true), blocks, "{text}");
+        assert_eq!(parse(&format!("{text}\n"), true), blocks, "{text}");
     }
 }
 
@@ -74,7 +101,11 @@ fn what_is_no_formula_stays_as_it_was() {
         ("$$ $$", words("$$ $$")),
         ("$$x", words("$$x")),
         ("\\\\[2pt]", words("\\[2pt]")),
+        ("$$5 now, $$6 later", words("$$5 now, $$6 later")),
+        ("PID=$$\nkill $$", words("PID=$$\nkill $$")),
+        ("| $$x$$ |\n|---|\n| \\[y\\] |", table("$$x$$", "[y]")),
         ("```\n$$x$$\n```", code("$$x$$\n")),
+        ("~~~tex\n\\[\nx\n\\]\n~~~", tex("\\[\nx\n\\]\n")),
         ("    $$x$$", code("$$x$$")),
         (
             "`a\n$$x$$\nb`",
@@ -85,6 +116,8 @@ fn what_is_no_formula_stays_as_it_was() {
     ] {
         assert_eq!(parse(text, false), [shown], "{text}");
     }
+    let deep = parse("[a]: b\n    $$x$$", false);
+    assert_eq!(deep, [words("$$x$$")]);
     let apart = parse("$$\na\n\nb\n$$", false);
     assert_eq!(apart, [words("$$\na"), words("b\n$$")]);
 }
@@ -94,12 +127,24 @@ fn an_unfinished_formula_is_its_source_and_never_anything_between() {
     let source = "\\[\n\\frac{a_1}{b*} = *c_2\n\\]";
     let text = format!("So\n\n{source}\n\nend");
     let from = "So\n\n".len();
-    for to in from + 2..from + source.len() {
+    for to in from + 2..=from + source.len() {
         let shown = text[from..to].trim_end();
         assert_eq!(parse(&text[..to], true), [words("So"), words(shown)]);
     }
-    let whole = parse(&text[..from + source.len()], true);
+    let whole = parse(&text[..=from + source.len()], true);
     assert_eq!(whole, [words("So"), formula(source)]);
+}
+
+#[test]
+fn a_line_that_still_grows_is_no_formula_yet() {
+    for source in ["$$x_1$$", "\\[x_1\\]", "$$\nx_1\n$$  "] {
+        let shown = source.trim_end();
+        assert_eq!(parse(source, true), [words(shown)], "{source}");
+        assert_eq!(parse(source, false), [formula(shown)], "{source}");
+        let whole = format!("{source}\n");
+        assert_eq!(parse(&whole, true), [formula(shown)], "{source}");
+    }
+    assert_eq!(parse("$$x_1$$ is", true), [words("$$x_1$$ is")]);
 }
 
 #[test]

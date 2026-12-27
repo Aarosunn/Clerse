@@ -231,3 +231,6 @@ impl RenderOnce for ReplyFormula {
         sideways(id, frame, line.child(drawing)).into_any_element()
     }
 }
+
+#[cfg(test)]
+mod tests;
