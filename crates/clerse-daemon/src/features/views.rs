@@ -30,7 +30,7 @@ fn check_state(s: ViewState) -> Result<(), RpcError> {
     }
 }
 
-fn check_item(app: &App, project: ProjectId, t: &ViewItem) -> Result<(), RpcError> {
+fn check_item(t: &ViewItem) -> Result<(), RpcError> {
     if t.kind == ViewKind::Unknown {
         return Err(bad_request(
             "kind must be diff, file, output, note, image, progress, list or figure",
@@ -58,9 +58,6 @@ fn check_item(app: &App, project: ProjectId, t: &ViewItem) -> Result<(), RpcErro
     }
     if let Some(d) = &t.data {
         check_image_data(&t.title, t.media_type.as_deref(), d)?;
-    }
-    if let Some(n) = t.node_id {
-        check_node(app, project, n)?;
     }
     Ok(())
 }
@@ -127,6 +124,7 @@ pub(crate) fn create(
     linked_id: Option<NodeId>,
     state: ViewState,
     mut item: ViewItem,
+    seen: &mut Seen,
 ) -> Result<View, RpcError> {
     if app
         .store
@@ -140,9 +138,12 @@ pub(crate) fn create(
     for n in node_id.iter().chain(linked_id.iter()) {
         check_node(app, project_id, *n)?;
     }
-    check_item(app, project_id, &item)?;
+    check_item(&item)?;
+    if let Some(n) = item.node_id {
+        check_node(app, project_id, n)?;
+    }
     drop_oldest_versions(&mut item);
-    let _order = app.view_changes();
+    let mut written = app.view_changes();
     if let Some(mut v) = holder(app, project_id, node_id, &item)? {
         let newer = item.kind != ViewKind::Progress && v.item != item;
         if newer || v.state != state {
@@ -152,13 +153,17 @@ pub(crate) fn create(
             v.state = state;
             app.store.save_view(&mut v).map_err(internal)?;
             app.emit(project_id, Event::ViewUpdated { view: v.clone() });
+            *written.entry(v.id).or_default() += u64::from(newer);
         }
+        seen.insert(v.id, written.get(&v.id).copied().unwrap_or(0));
         return Ok(v);
     }
     let v = app
         .store
         .insert_view(project_id, node_id, linked_id, state, item)
         .map_err(internal)?;
+    written.insert(v.id, 0);
+    seen.insert(v.id, 0);
     app.emit(project_id, Event::ViewUpdated { view: v.clone() });
     Ok(v)
 }
@@ -188,29 +193,34 @@ pub(crate) fn update(
         return Err(bad_request("give place or tile, not both"));
     }
     let mut written = app.view_changes();
-    let times = written.get(&id).copied().unwrap_or(0);
+    let times = written.get(&id).copied();
+    let as_it_was_made = times == Some(0);
+    let times = times.unwrap_or(0);
     let item_changed = patch.item.is_some();
-    let is_stale = |item: &ViewItem| match seen.get(&id) {
-        Some(read) => *read != times,
-        None => item.kind == ViewKind::Figure && times > 0,
-    };
-    if patch.item.as_ref().is_some_and(is_stale) {
-        return Err(RpcError::new(
-            ErrorCode::Conflict,
-            "another window changed this View: read it again",
-        ));
-    }
     let mut v = app
         .store
         .get_view(id)
         .map_err(internal)?
         .ok_or_else(|| not_found(format!("no view {id}")))?;
+    let is_stale = match seen.get(&id) {
+        Some(read) => *read != times,
+        None => v.item.kind == ViewKind::Figure && !as_it_was_made,
+    };
+    if item_changed && is_stale {
+        return Err(RpcError::new(
+            ErrorCode::Conflict,
+            "another window changed this View: read it again",
+        ));
+    }
     if let Some(s) = patch.state {
         check_state(s)?;
         v.state = s;
     }
     if let Some(mut t) = patch.item {
-        check_item(app, v.project_id, &t)?;
+        check_item(&t)?;
+        if let Some(n) = t.node_id.filter(|_| t.node_id != v.item.node_id) {
+            check_node(app, v.project_id, n)?;
+        }
         drop_oldest_versions(&mut t);
         v.item = t;
     }
@@ -262,14 +272,15 @@ pub(crate) fn delete(app: &App, id: ViewId) -> Result<(), RpcError> {
     Ok(())
 }
 
-pub(crate) fn restore(app: &App, id: ViewId) -> Result<View, RpcError> {
-    let _order = app.view_changes();
+pub(crate) fn restore(app: &App, id: ViewId, seen: &mut Seen) -> Result<View, RpcError> {
+    let written = app.view_changes();
     let restored = app.store.restore_view(id).map_err(internal)?;
     let v = app
         .store
         .get_view(id)
         .map_err(internal)?
         .ok_or_else(|| not_found(format!("no view {id}")))?;
+    seen.insert(id, written.get(&id).copied().unwrap_or(0));
     if restored {
         app.emit(v.project_id, Event::ViewUpdated { view: v.clone() });
     }
@@ -355,8 +366,12 @@ pub(crate) fn linked_context(
         if last.is_none() && is_as_written(app, &v, chain)? {
             continue;
         }
+        let same = |sent: &AttachmentInput, now: &AttachmentInput| match v.item.kind {
+            ViewKind::Figure => sent.data == now.data,
+            _ => sent == now,
+        };
         if let Some(a) = render(app, &v, chain, recv_window)?
-            && last != Some(&a)
+            && !last.is_some_and(|sent| same(sent, &a))
         {
             out.push((v.id, a));
         }
@@ -421,11 +436,11 @@ fn name_of(v: &View) -> String {
 
 fn is_as_written(app: &App, v: &View, chain: &[Step]) -> Result<bool, RpcError> {
     let made_at = (v.item.node_id).filter(|n| chain.iter().any(|step| step.id == *n));
-    let (ViewKind::Figure, Some(made_at), Some(text)) = (v.item.kind, made_at, &v.item.text) else {
+    let Some(made_at) = made_at.filter(|_| v.item.kind == ViewKind::Figure) else {
         return Ok(false);
     };
     let reply = app.store.get_node(made_at).map_err(internal)?;
-    Ok(reply.is_some_and(|r| r.content.text.contains(text.trim())))
+    Ok(reply.is_some_and(|r| v.item.is_as_written(&r.content)))
 }
 
 fn render(

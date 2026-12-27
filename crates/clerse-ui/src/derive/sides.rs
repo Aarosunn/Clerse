@@ -358,7 +358,6 @@ fn record(ctx: &Ctx, a: &Agent, mark: SideMark) -> Vec<Item> {
             opens: false,
             also: None,
             background: None,
-            wraps: false,
         }));
     }
     if let Some(answer) = answer_of(model, a) {
@@ -445,7 +444,7 @@ fn off_box(via: String, going: bool, model: String) -> Composer {
         context_fill: 0.,
         context_base: None,
         model_id: None,
-        context: context_data(None, None, 0, CONTEXT_MAX as u64, &model).into(),
+        context: context_data(None, None, None, 0, CONTEXT_MAX as u64, &model).into(),
         model,
         effort: String::new(),
     }

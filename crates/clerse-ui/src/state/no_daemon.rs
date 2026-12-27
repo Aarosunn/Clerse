@@ -180,6 +180,7 @@ mod tests {
                 put_aside: None,
                 replaced: false,
                 locked: false,
+                pid: 0,
             }))
             .unwrap()
         };

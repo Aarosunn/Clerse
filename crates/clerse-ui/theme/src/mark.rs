@@ -32,14 +32,13 @@ pub struct MarkPose {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Carried {
     pub turn: f32,
-    pub lift: f32,
     pub ring: Pt,
 }
 
 impl Carried {
     pub(crate) fn round_the_ring(turn: f32, lift: f32) -> Self {
         let ring = [RING[0], RING[1] + lift];
-        Self { turn, lift, ring }
+        Self { turn, ring }
     }
 }
 
@@ -59,7 +58,6 @@ impl MarkPose {
             glow: 0.,
             colours: Carried {
                 turn: deg,
-                lift: 0.,
                 ring: place(RING, [0., 0.], deg, k, [0., 0.]),
             },
         }
@@ -866,7 +864,7 @@ impl Mark {
                         }
                     }
                     BodyFill::Sliced(look) => {
-                        for slice in sliced.slices(look, &p.body, p.colours, cut) {
+                        for slice in sliced.slices(look, &p.body, p.colours) {
                             let (path, colour) = slice.placed(c, k);
                             window.paint_path(path, colour.opacity(p.body_alpha));
                         }

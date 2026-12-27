@@ -98,7 +98,7 @@ pub(crate) async fn accept_loop<F: Future<Output = ()> + Send + 'static>(
 
 pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
     if let Some((rd, wr, first)) = door::enter(&app, stream).await {
-        serve_open(app, rd, wr, Some(first)).await;
+        serve_open(app, rd, wr, &first).await;
     }
 }
 
@@ -108,15 +108,13 @@ async fn serve_open(
     app: Arc<App>,
     mut rd: BufReader<OwnedReadHalf>,
     mut wr: OwnedWriteHalf,
-    first: Option<String>,
+    first: &str,
 ) {
     let mut buf = Vec::new();
     let mut rx = Some(app.events.subscribe());
     let (late_tx, mut late_rx) = mpsc::unbounded_channel::<Late>();
     let mut calls = Calls::new(app.clone(), late_tx);
-    if let Some(line) = first {
-        calls.take(&line);
-    }
+    calls.take(first);
     let mut end = None;
     loop {
         let (idle, project) = (calls.is_idle(), calls.project());
@@ -1195,12 +1193,15 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             linked_id,
             state,
             item,
-        } => {
-            let made =
-                crate::features::views::create(app, project_id, node_id, linked_id, state, item)?;
-            sub.views_seen.insert(made.id, 0);
-            to_value(made)
-        }
+        } => to_value(crate::features::views::create(
+            app,
+            project_id,
+            node_id,
+            linked_id,
+            state,
+            item,
+            &mut sub.views_seen,
+        )?),
         Call::ViewUpdate {
             view_id,
             state,
@@ -1226,7 +1227,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             crate::features::views::delete(app, view_id)?;
             Ok(Value::Null)
         }
-        Call::ViewRestore { view_id } => to_value(crate::features::views::restore(app, view_id)?),
+        Call::ViewRestore { view_id } => to_value(crate::features::views::restore(
+            app,
+            view_id,
+            &mut sub.views_seen,
+        )?),
         Call::AttachmentGet { id } => match store.get_attachment(id).map_err(internal)? {
             Some(a) => to_value(a),
             None => Err(not_found(format!("no attachment {id}"))),
@@ -1468,14 +1473,16 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         } => to_value(mode::set_mode(app, node_id, mode, account_id)?),
         Call::ChatGetMode { node_id } => to_value(mode::get_mode(app, node_id)?),
         Call::ChatClear { node_id } => to_value(clear::clear_window(app, node_id)?),
-        Call::DaemonVersion { .. } => to_value(DaemonVersion {
+        Call::DaemonVersion { tells_user, .. } => to_value(DaemonVersion {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             protocol: PROTOCOL,
             started_at: app.started_at,
             work: app.work(),
-            put_aside: (app.store.put_aside()).map(|p| p.display().to_string()),
+            put_aside: (tells_user.then(|| app.store.put_aside()).flatten())
+                .map(|p| p.display().to_string()),
             replaced: (app.program.as_ref()).is_some_and(super::super::program::Program::replaced),
             locked: false,
+            pid: std::process::id(),
         }),
         Call::DaemonStop { force } => {
             app.accept_stop(force)?;

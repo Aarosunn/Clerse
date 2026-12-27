@@ -1,3 +1,4 @@
+use super::clear::{cleared, later, tell};
 use super::composer::pick_model;
 use super::unsent::{app, chat};
 use super::*;
@@ -108,5 +109,61 @@ fn a_new_chat_shows_the_cli_that_is_picked_for_it(cx: &mut TestAppContext) {
         pick_model(&wb, cx, account, PickAt::Model(0));
         draw(cx);
         assert_eq!(with(&paths_of_mark(cx), colour), 1);
+    }
+}
+
+fn eyes(cx: &mut VisualTestContext) -> [usize; 2] {
+    draw(cx);
+    let paths = cx.scene().into_iter().filter(|l| l.contains(" path "));
+    let paths: Vec<_> = paths.collect();
+    [CREAM, MARK_CODEX_EYE].map(|eye| with(&paths, eye))
+}
+
+#[gpui::test]
+fn a_branch_with_nothing_sent_shows_the_cli_that_is_picked_for_it(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.select(Some(3));
+        l.dirty = true;
+    });
+    assert_eq!(eyes(cx), [2, 0]);
+    pick_model(&wb, cx, 3, PickAt::Model(0));
+    assert_eq!(eyes(cx), [1, 1], "the chat it left keeps its own");
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.nodes[2].status = NodeStatus::Done;
+        l.model.nodes[2].account_id = 4;
+        l.model.nodes.push(clerse_protocol::Node {
+            account_id: 4,
+            ..node(4, Some(3), Role::Assistant)
+        });
+        l.dirty = true;
+    });
+    assert_eq!(eyes(cx), [1, 1]);
+    pick_model(&wb, cx, 1, PickAt::Model(0));
+    assert_eq!(eyes(cx), [1, 1], "nothing was sent to it yet");
+}
+
+#[gpui::test]
+fn a_cleared_branch_shows_the_cli_that_is_picked_for_it(cx: &mut TestAppContext) {
+    for (is_cleared, picked) in [(false, [2, 0]), (true, [1, 1])] {
+        let mut nodes = chat(NodeStatus::Done);
+        nodes[2].status = NodeStatus::Done;
+        nodes.push(node(4, Some(3), Role::Assistant));
+        let (wb, cx) = app(cx, nodes);
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model.select(Some(3));
+            l.dirty = true;
+        });
+        draw(cx);
+        if is_cleared {
+            tell(&wb, cx, cleared(3));
+            later(cx, 2000);
+        }
+        assert_eq!(eyes(cx), [2, 0]);
+        pick_model(&wb, cx, 3, PickAt::Model(0));
+        assert_eq!(eyes(cx), picked, "cleared: {is_cleared}");
     }
 }
