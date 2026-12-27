@@ -287,3 +287,12 @@ fn cut_and_damaged_text_keeps_every_width_sound() {
         }
     }
 }
+
+#[test]
+fn a_figure_is_named_after_the_first_title_in_it() {
+    let of = clerse_genui::figure::name_of;
+    let two = "root = Col([a, b])\na = Stat(\"Build time\", \"42 s\")\nb = Stat(\"Crates\", 128)";
+    assert_eq!(of(two).as_deref(), Some("Build time"));
+    assert_eq!(of("root = Col([a])\na = Stat(\" \", 1)"), None);
+    assert_eq!(of(""), None);
+}
