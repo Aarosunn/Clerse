@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 mod checks;
 mod launch;
+mod message;
 mod own;
 mod plan;
 mod store;
@@ -20,6 +21,8 @@ pub(crate) use checks::check_model;
 use checks::{check_effort, check_mode};
 pub(crate) use checks::{check_options, check_prompt};
 use launch::{in_task, launch, new_turn, run};
+use message::Written;
+pub(crate) use message::start_message_turn;
 pub(crate) use own::{AgentTask, start_agent_turn};
 pub(in crate::execution) use own::{NoPlace, OwnPlace, own_place, start_own_turn};
 use plan::{DENY_NOTE, Plan, one_time_notes, plan, task_list_of};
@@ -240,6 +243,7 @@ enum Words {
     Send(String),
     Saved(String, ReadPrompt),
     Resend(Option<String>),
+    Message(String, Written),
 }
 
 struct Request {

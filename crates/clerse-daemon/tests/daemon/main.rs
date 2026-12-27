@@ -20,6 +20,7 @@ mod figures;
 mod folder;
 mod fresh;
 mod harness;
+mod messages;
 mod models;
 mod outputs;
 mod own_turns;

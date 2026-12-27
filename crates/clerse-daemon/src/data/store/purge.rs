@@ -81,6 +81,13 @@ fn delete_beside_messages(tx: &Connection, prompts_deleted_before: Option<i64>) 
          );
          DELETE FROM shells WHERE parent_node_id IN purge OR chat_id IN purge;",
     )?;
+    tx.execute_batch(
+        "DELETE FROM attachments WHERE id IN (
+             SELECT s.attachment_id FROM message_attachments s
+             JOIN messages m ON m.id = s.message_id WHERE m.window_head IN purge);
+         DELETE FROM messages WHERE window_head IN purge;
+         DELETE FROM inboxes WHERE window_head IN purge;",
+    )?;
     tx.execute(
         "DELETE FROM attachments WHERE id IN (
              SELECT s.attachment_id FROM saved_prompt_attachments s
@@ -119,6 +126,7 @@ const DELETE_EVENTS: &str = "DELETE FROM events
        OR payload_json ->> '$.agent.parent_node_id' IN purge
        OR payload_json ->> '$.shell.parent_node_id' IN purge
        OR payload_json ->> '$.view.node_id' IN purge
+       OR payload_json ->> '$.inbox.node_id' IN purge
        OR CAST(payload_json ->> '$.request_id' AS INTEGER) IN purge
        OR EXISTS (SELECT 1 FROM json_each(payload_json, '$.view.calls') shown
                   WHERE shown.value ->> '$.id' IN (
@@ -132,7 +140,8 @@ const DELETE_ATTACHMENTS: &str = "DELETE FROM attachments
       AND id NOT IN (SELECT a.value ->> '$.id'
                      FROM nodes n, json_each(n.content_json, '$.attachments') a
                      WHERE n.id NOT IN purge)
-      AND id NOT IN (SELECT attachment_id FROM saved_prompt_attachments)";
+      AND id NOT IN (SELECT attachment_id FROM saved_prompt_attachments)
+      AND id NOT IN (SELECT attachment_id FROM message_attachments)";
 
 const DELETE_FIGURES_ASKED_ABOUT: &str = "DELETE FROM attachments
     WHERE id IN (SELECT a.value ->> '$.id'
