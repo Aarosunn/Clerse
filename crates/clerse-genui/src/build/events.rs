@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use clerse_theme::tokens::*;
 
 use super::diagram::{Net, actor, outside};
@@ -143,41 +145,56 @@ pub(super) fn sequence(cx: &Cx, lines: &[Value]) -> Option<Node> {
     Some(g.size(at[at.len() - 1], y))
 }
 
+struct Event<'a> {
+    when: &'a str,
+    what: &'a str,
+    hot: bool,
+}
+
+fn event(line: &str) -> Option<Event<'_>> {
+    let (line, hot) = marked(line);
+    let alone = || line.strip_suffix(':').map(|when| (when, ""));
+    let (when, what) = line.split_once(": ").or_else(alone).unwrap_or(("", line));
+    (!line.is_empty()).then_some(Event { when, what, hot })
+}
+
 pub(super) fn timeline(m: &dyn Measure, lines: &[Value], w: f32) -> Option<Node> {
-    const WHEN: Font = Font::medium(12.5);
+    const WHEN: Font = Font::mono(12.);
     const WHAT: Font = Font::ui(13.5);
     const DOT: f32 = 9.;
     let lines = strings(lines);
-    let whens = lines.iter().map(|l| l.split_once(": ").map_or("", |x| x.0));
-    let column = whens.map(|t| m.width(t, WHEN)).fold(0., f32::max);
-    let column = column.ceil().min(w * 0.35);
+    let events: Vec<Event> = lines.iter().filter_map(|l| event(l)).collect();
+    let when = |e: &Event| paragraph(m, "when", e.when, w * 0.35, WHEN, TEXT_SECONDARY);
+    let whens: Vec<Node> = events.iter().map(when).collect();
+    let column = whens.iter().map(|t| t.w).fold(0., f32::max);
     let rail = if column > 0. { column + 14. } else { 0. } + DOT / 2.;
     let left = rail + DOT / 2. + 12.;
     let mut g = Node::group("timeline");
-    let (mut y, mut dots) = (0., Vec::new());
-    for (i, line) in lines.iter().enumerate() {
-        let (line, hot) = marked(line);
-        let (when, what) = line.split_once(": ").unwrap_or(("", line));
-        let mut e = Node::group(format!("e{i}"));
-        let when = paragraph(m, "when", when, column, WHEN, TEXT_SECONDARY).at(0., 1.);
-        let ink = if hot { TEXT } else { TEXT_PROSE };
-        let what = paragraph(m, "what", what, w - left, WHAT, ink).at(left, 0.);
+    let mut links = Vec::new();
+    let mut twins: HashMap<&str, usize> = HashMap::new();
+    let (mut y, mut above) = (0., None);
+    for (e, when) in events.iter().zip(whens) {
+        let name = if e.when.is_empty() { e.what } else { e.when };
+        let nth = twins.entry(name).or_default();
+        *nth += 1;
+        let key = format!("{name}#{nth}");
+        let ink = if e.hot { TEXT } else { TEXT_PROSE };
+        let what = paragraph(m, "what", e.what, w - left, WHAT, ink).at(left, 0.);
         let h = when.h.max(what.h);
-        let dot = Node::rect("dot", if hot { ACCENT_OUTLINE } else { WIRE }, DOT / 2.);
-        e.push(when);
-        e.push(what);
-        e.push(
-            dot.at(rail - DOT / 2., 10. - DOT / 2.)
-                .size(DOT, DOT)
-                .enter(Enter::Pop),
-        );
-        g.push(e.at(0., y).size(w, h));
-        dots.push(y + 10.);
+        let dot = if e.hot { ACCENT_OUTLINE } else { WIRE };
+        let dot = Node::rect("dot", dot, DOT / 2.)
+            .at(rail - DOT / 2., 10. - DOT / 2.)
+            .size(DOT, DOT)
+            .enter(Enter::Pop);
+        let mut row = Node::group(format!("e:{key}")).at(0., y).size(w, h);
+        row.children.extend([when.at(0., 1.), what, dot]);
+        g.push(row);
+        if let Some((key, from)) = above.replace((key, y + 18.)) {
+            let link = vec![(rail, from), (rail, y + 2.)];
+            links.push(Node::line(format!("l:{key}"), link, WINDOW_HAIRLINE, 1.5));
+        }
         y += h + 12.;
     }
-    for (i, d) in dots.windows(2).enumerate() {
-        let link = vec![(rail, d[0] + 8.), (rail, d[1] - 8.)];
-        g.push(Node::line(format!("l{i}"), link, WINDOW_HAIRLINE, 1.5));
-    }
-    (!dots.is_empty()).then(|| g.size(w, y - 12.))
+    g.children.extend(links);
+    (!events.is_empty()).then(|| g.size(w, y - 12.))
 }
