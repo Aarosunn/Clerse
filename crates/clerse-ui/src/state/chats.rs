@@ -918,18 +918,26 @@ impl Model {
     }
 
     pub fn chat_newest(&self, root: NodeId) -> Option<NodeId> {
+        self.nodes_of_chat(root).map(|n| n.id).max()
+    }
+
+    pub fn newest_reply_in_chat(&self, root: NodeId) -> Option<NodeId> {
+        let newest = self.nodes_of_chat(root);
+        let newest = newest.max_by_key(|n| (n.role == Role::Assistant, n.id));
+        newest.map(|n| n.id)
+    }
+
+    fn nodes_of_chat(&self, root: NodeId) -> impl Iterator<Item = &Node> {
         let roots = (self.nodes.iter().enumerate())
-            .filter(|(_, n)| n.parent_id.is_none() && self.root_of(n.id) == Some(root));
-        roots
-            .flat_map(|(start, _)| {
-                self.nodes[start..]
-                    .iter()
-                    .zip(&self.depth[start..])
-                    .enumerate()
-                    .take_while(|(i, (_, d))| *i == 0 || **d > 0)
-                    .map(|(_, (node, _))| node.id)
-            })
-            .max()
+            .filter(move |(_, n)| n.parent_id.is_none() && self.root_of(n.id) == Some(root));
+        roots.flat_map(|(start, _)| {
+            self.nodes[start..]
+                .iter()
+                .zip(&self.depth[start..])
+                .enumerate()
+                .take_while(|(i, (_, d))| *i == 0 || **d > 0)
+                .map(|(_, (node, _))| node)
+        })
     }
 
     pub fn plan_at(&self, mut id: NodeId) -> Option<&[PlanTask]> {
@@ -958,7 +966,8 @@ impl Model {
     }
 
     pub(super) fn plan_calls(&self) -> Vec<Call> {
-        let parents: BTreeSet<NodeId> = self.nodes.iter().filter_map(|n| n.parent_id).collect();
+        let sent = self.nodes.iter().filter(|n| n.status != NodeStatus::Draft);
+        let parents: BTreeSet<NodeId> = sent.filter_map(|n| n.parent_id).collect();
         let silent: Vec<_> = (self.accounts.iter())
             .filter(|a| a.driver != Driver::Claude && a.capabilities.plan)
             .map(|a| a.id)
