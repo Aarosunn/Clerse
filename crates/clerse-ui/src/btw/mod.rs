@@ -193,6 +193,7 @@ pub(crate) fn pin_item(a: &Aside) -> ViewItem {
         text: Some(format!("{}\n\n{}", a.question, a.content.text)),
         media_type: None,
         data: None,
+        versions: vec![],
     }
 }
 
@@ -436,6 +437,7 @@ impl Workbench {
             l.send_all(vec![Call::AsideAsk {
                 node_id: node,
                 prompt,
+                view_id: None,
             }]);
         });
         if let Some(p) = &mut self.btw.panel {
@@ -713,9 +715,12 @@ impl Workbench {
                         .child(
                             ui::text(14., TEXT)
                                 .font_weight(WEIGHT_SEMIBOLD)
+                                .debug_selector(|| "btw-question".into())
                                 .whitespace_normal()
                                 .child(match ui::FormulaText::of("btw-question", q) {
-                                    Some(formulas) => formulas.into_any_element(),
+                                    Some(formulas) => {
+                                        formulas.tiny_ones_as_typed().into_any_element()
+                                    }
                                     None => q.clone().into_any_element(),
                                 }),
                         )
@@ -742,24 +747,25 @@ fn history_el(
     empty: &'static str,
     on: ui::BtwHandler,
 ) -> AnyElement {
-    let rows = rows
-        .iter()
-        .map(|r| ui::BtwRow {
-            id: r.id,
-            question: as_typed(&r.question).into_owned().into(),
-            answer: answer_line(r).into(),
-            full: if open == Some(r.id) {
-                answer_blocks(&r.answer, r.failed, !r.done)
-            } else {
-                vec![]
-            },
-            age: r.age.clone().into(),
-            open: open == Some(r.id),
-            has_branch: r.has_branch,
-            done: r.done,
-        })
-        .collect();
-    ui::btw_history_list(rows, empty, on).into_any_element()
+    let rows = rows.iter().map(|r| history_row(r, open == Some(r.id)));
+    ui::btw_history_list(rows.collect(), empty, on).into_any_element()
+}
+
+fn history_row(r: &HistoryRow, is_open: bool) -> ui::BtwRow {
+    ui::BtwRow {
+        id: r.id,
+        question: as_typed(&r.question).into_owned().into(),
+        answer: answer_line(r).into(),
+        full: if is_open {
+            answer_blocks(&r.answer, r.failed, !r.done)
+        } else {
+            vec![]
+        },
+        age: r.age.clone().into(),
+        open: is_open,
+        has_branch: r.has_branch,
+        done: r.done,
+    }
 }
 
 fn place(
@@ -826,6 +832,7 @@ mod tests {
             created_at: 0,
             account_id: 1,
             branch_node_id: None,
+            view_id: None,
         }
     }
 
@@ -982,6 +989,15 @@ mod tests {
         assert_eq!(pick_node(&nodes, &win, Some(2), 1), Some(2));
         assert_eq!(pick_node(&nodes, &win, Some(99), 1), Some(4));
         assert_eq!(pick_node(&nodes, &win, None, 7), None);
+    }
+
+    #[test]
+    fn a_question_with_a_formula_is_named_and_listed_as_it_was_typed() {
+        let mut a = aside(5, 2);
+        a.question = "is \\(\\frac{1}{2} > x\\)?".into();
+        assert_eq!(pin_item(&a).title, "is 1/2 > x?");
+        let row = history_row(&history_rows(&[&a], 0)[0], false);
+        assert_eq!(row.question, "is 1/2 > x?");
     }
 
     #[test]

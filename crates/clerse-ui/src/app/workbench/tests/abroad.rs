@@ -57,7 +57,7 @@ fn asking_for_a_card_in_another_section_moves_the_camera_there(cx: &mut TestAppC
     let asks: [fn(&mut Workbench, &mut Context<Workbench>); 3] = [
         |t, cx| t.open_view(1, cx),
         |t, cx| t.open_tool(2, 0, cx),
-        |t, cx| t.toggle_message_views(2, Some(0), cx),
+        |t, cx| t.toggle_message_views(2, cx),
     ];
     for (i, ask) in asks.into_iter().enumerate() {
         wb.update(cx, |t, _| {

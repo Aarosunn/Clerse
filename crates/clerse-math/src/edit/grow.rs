@@ -108,9 +108,17 @@ impl Editor {
         let Some(last) = cells.iter().rposition(|c| c.text_char() != Some(' ')) else {
             return false;
         };
+        if self.is_ended_behind(last) {
+            return false;
+        }
         let cell = &cells[last];
         let is_operator = !cell.node.is_operand() || self.near(last).takes_next;
         cell.math.is_some() && (is_operator || (last + 1 == at && c == '('))
+    }
+
+    pub(super) fn is_ended_behind(&self, last: usize) -> bool {
+        let between = &self.now.doc.cells[last + 1..self.now.cursor.at];
+        between.iter().any(|c| c.hold == Hold::Chosen)
     }
 
     pub(super) fn regrow_here(&mut self) {
@@ -172,8 +180,9 @@ impl Editor {
             },
         };
         let left_id = left.and_then(|i| self.now.doc.cells[i].math);
-        if growth.joined
-            && let (Some(id), Some(_)) = (left_id, right_id)
+        if let (Some(left), Some(id), Some(_)) = (left, left_id, right_id)
+            && growth.joined
+            && !(start == at && self.is_beside_what_came(left, at))
         {
             let run = self.now.doc.run_of(at);
             for cell in &mut self.now.doc.cells[at..run.end] {
@@ -188,6 +197,11 @@ impl Editor {
         if let Some(id) = left_id {
             self.convert(start..start + growth.from_left, id);
         }
+    }
+
+    pub(super) fn is_beside_what_came(&self, left: usize, right: usize) -> bool {
+        let doc = &self.now.doc;
+        [left, right].map(|at| doc.is_as_read(&doc.run_of(at))) != [false, false]
     }
 
     pub(super) fn turn_to_letters(&mut self, at: usize) -> usize {

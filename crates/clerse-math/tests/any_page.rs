@@ -1,53 +1,29 @@
 mod common;
+mod look;
 
 use clerse_math::cursor::places;
 use clerse_math::doc::Doc;
 use clerse_math::edit::Editor;
-use clerse_math::flow::{Look, Sizes, set};
-use clerse_math::font::MathFont;
-use clerse_math::math::{Placed, Ruler};
-use clerse_math::page::Page;
+use clerse_math::flow::Look;
+use clerse_math::math::Placed;
 use common::{TEXTS, keys, press};
+use look::{LOOK, page};
 use proptest::prelude::*;
-
-struct Even;
-
-impl Ruler for Even {
-    fn text(&self, text: &str) -> Vec<f32> {
-        (0..=text.chars().count()).map(|n| n as f32 * 8.).collect()
-    }
-    fn breaks(&self, before: char, _: char) -> bool {
-        before == ' '
-    }
-    fn code(&self, text: &str, size: f32) -> f32 {
-        text.chars().count() as f32 * size * 0.6
-    }
-    fn other(&self, _: char, size: f32) -> f32 {
-        size
-    }
-}
-
-fn page(doc: &Doc, width: f32) -> Page {
-    let look = Look {
-        width,
-        line: 22.,
-        text_up: 14.,
-        text_down: 4.,
-        text_size: 15.,
-        math_size: 16.,
-        least_size: 9.,
-    };
-    set(
-        doc,
-        &MathFont::new().unwrap(),
-        &Even,
-        &look,
-        &Sizes::default(),
-    )
-}
 
 fn is_same((l, a): &(usize, Placed), (m, b): &(usize, Placed)) -> bool {
     l == m && a.ink == b.ink && (a.x - b.x).abs() < 0.01 && (a.y - b.y).abs() < 0.01
+}
+
+#[test]
+fn an_open_brace_is_drawn_as_it_is_read() {
+    let mut editor = Editor::typed("");
+    editor.type_text("x^{sum");
+    let (now, then) = (
+        page(editor.doc(), &LOOK),
+        page(&Doc::load(&editor.text()), &LOOK),
+    );
+    assert!(now.inks.len() > 2 && now.inks.len() == then.inks.len());
+    assert!(now.inks.iter().zip(&then.inks).all(|(a, b)| is_same(a, b)));
 }
 
 proptest! {
@@ -65,7 +41,7 @@ proptest! {
         if saved.contains('`') {
             return Ok(());
         }
-        let (now, then) = (page(editor.doc(), width), page(&Doc::load(&saved), width));
+        let (now, then) = (page(editor.doc(), &Look { width, ..LOOK }), page(&Doc::load(&saved), &Look { width, ..LOOK }));
         prop_assert_eq!(now.lines.len(), then.lines.len(), "{}", saved);
         prop_assert_eq!(now.inks.len(), then.inks.len(), "{}", saved);
         for (a, b) in now.inks.iter().zip(&then.inks) {
@@ -82,7 +58,7 @@ proptest! {
     ) {
         let mut editor = Editor::load(text);
         keys.iter().for_each(|key| press(&mut editor, key));
-        let page = page(editor.doc(), width);
+        let page = page(editor.doc(), &Look { width, ..LOOK });
         let stops = editor.stops();
         prop_assert!(page.spot(editor.cursor()).is_some(), "{:?}", editor.cursor());
         for stop in &stops {
@@ -92,7 +68,7 @@ proptest! {
             let hit = page.hit(&stops, x, y).unwrap();
             let step = |by| page.above_or_below(editor.doc(), &stops, &hit, by, x);
             for to in [Some(hit.clone()), step(1), step(-1)].into_iter().flatten() {
-                prop_assert!(places(editor.doc()).iter().any(|p| p.cursor == to), "{to:?}");
+                prop_assert!(places(editor.doc()).iter().any(|p| p.cursor == to.cursor), "{to:?}");
             }
         }
     }

@@ -1,4 +1,5 @@
 use clerse_math::edit::{Editor, Go};
+use clerse_math::node::DEEPEST;
 
 fn typed(keys: &str) -> Editor {
     let mut editor = Editor::default();
@@ -202,8 +203,17 @@ fn when_unsure_it_stays_text() {
         "2 * 3 = 6",
         "**bold** _it_ *x*",
         "https://a.b/c_d?e=f",
+        "t_1_start",
+        "p_2_name",
+        "a_1()",
+        "c_12_chats() {",
     ];
     check(&same.map(|text| (text, text)));
+    check(&[
+        ("x_1", "\\(x_1\\)"),
+        ("x_12", "\\(x_{12}\\)"),
+        ("x_1^2", "\\(x_1^2\\)"),
+    ]);
 }
 
 #[test]
@@ -230,7 +240,7 @@ fn a_dollar_is_never_math() {
         ("$x^2$", "$\\(x^2\\)$"),
         ("costs $5 + x^2", "costs $5 + \\(x^2\\)"),
         ("$$ x^2 $$", "$$ \\(x^2\\) $$"),
-        ("x^$ a", "\\(x^{\\$}\\) a"),
+        ("x^$ a", "x^$ a"),
     ]);
 }
 
@@ -371,7 +381,8 @@ fn copy_gives_the_marks_and_paste_gives_the_formula() {
 fn cut_takes_a_part_of_a_formula() {
     let mut editor = typed("y^2 = 1/(x + 1)");
     press(&mut editor, "←⇧⇧");
-    let cut = editor.cut().unwrap();
+    let cut = editor.copy().unwrap();
+    editor.backspace();
     assert_eq!(
         (cut.as_str(), editor.text().as_str()),
         ("\\( + 1\\)", "\\(y^2 = \\frac{1}{x}\\)")
@@ -418,7 +429,7 @@ fn a_selection_never_cuts_a_power_off_its_base() {
         let mut editor = Editor::load(text);
         editor.go(Go::End, false);
         press(&mut editor, keys);
-        editor.copy().unwrap_or_default()
+        editor.copy().expect("something is selected")
     };
     assert_eq!(copied("\\(x^2\\)", "⇧"), "\\(x^2\\)");
     assert_eq!(copied("\\(2x^2 + 1\\)", "←←←⇧⇧"), "\\(x^2\\)");
@@ -441,6 +452,14 @@ fn a_pasted_formula_joins_the_one_it_continues() {
     assert_eq!(pasted("y^2 + 3", "←"), "\\(y^2 +\\frac{1}{2} 3\\)");
     assert_eq!(pasted("y^2 ", ""), "\\(y^2\\) \\(\\frac{1}{2}\\)");
     assert_eq!(pasted("so ", ""), "so \\(\\frac{1}{2}\\)");
+}
+
+#[test]
+fn powers_as_deep_as_they_may_be_go_back_to_their_keys() {
+    let mut editor = typed(&format!("x{}", "^".repeat(DEEPEST)));
+    press(&mut editor, "⏼");
+    let brackets = ["^(".repeat(DEEPEST), ")".repeat(DEEPEST)];
+    assert_eq!(editor.text(), format!("x{}", brackets.concat()));
 }
 
 #[test]

@@ -757,13 +757,8 @@ async fn a_rule_of_codex_does_not_answer_an_agent_of_a_claude_chat() {
     let account = json!({ "driver": "codex", "name": "Codex", "bin": bin });
     assert_eq!(c.call("account.add", account).await["id"], 2);
     let (project, root) = c.setup(&env.proj()).await;
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
-    db.execute(
-        "INSERT INTO allow_rules (project_id, driver, tool, created_at, kind)
-         VALUES (?1, 'codex', 'any command outside the sandbox', 1, 'command')",
-        [project],
-    )
-    .unwrap();
+    let tool = "any command outside the sandbox";
+    env.db().allow_rule(project, "codex", tool, "command");
     let reply = spawned::calls(&mut c, root, "go", 1).await;
     let id = (Mcp::start(&env.argv(0)).await.spawn(&input).await).unwrap();
     let asked = c.control_request().await;
@@ -780,14 +775,9 @@ async fn a_rule_of_codex_does_not_answer_an_agent_of_a_claude_chat() {
 #[tokio::test]
 async fn a_rule_of_claude_does_not_answer_codex() {
     let mut chat = chat(&script(&[START, ASKS_AND_IS_DENIED])).await;
-    let db = rusqlite::Connection::open(chat.env.dir.path().join("data/clerse.db")).unwrap();
+    let db = chat.env.db();
     for tool in ["Bash", "shell", "any command outside the sandbox"] {
-        db.execute(
-            "INSERT INTO allow_rules (project_id, driver, tool, created_at, kind)
-             VALUES (?1, 'claude', ?2, 1, 'command')",
-            rusqlite::params![chat.project, tool],
-        )
-        .unwrap();
+        db.allow_rule(chat.project, "claude", tool, "command");
     }
     let rules = chat.c.call("allow_rule.list", json!({})).await;
     assert_eq!(rules.as_array().unwrap().len(), 3);
@@ -1067,14 +1057,16 @@ async fn keys_in_the_daemons_environment_do_not_reach_a_codex_chat() {
         "CODEX_ACCESS_TOKEN",
         "CLERSE_SOCKET",
     ];
-    if std::env::var_os(keys[0]).is_none_or(|v| v != "from-the-test") {
+    let kept = ["CODEX_CA_CERTIFICATE", "CODEX_SQLITE_HOME"];
+    let in_a_child = "CLERSE_TEST_WITH_KEYS";
+    if std::env::var_os(in_a_child).is_none() {
         let mut again = std::process::Command::new(std::env::current_exe().unwrap());
         again.args([
             "--exact",
             "codex_chats::keys_in_the_daemons_environment_do_not_reach_a_codex_chat",
         ]);
-        let output = again.envs(keys.map(|k| (k, "from-the-test"))).output();
-        let output = output.unwrap();
+        let set = keys.iter().chain(&kept).map(|k| (k, "from-the-test"));
+        let output = again.envs(set).env(in_a_child, "1").output().unwrap();
         let said = String::from_utf8_lossy(&output.stdout);
         assert!(
             output.status.success() && said.contains("1 passed"),
@@ -1088,7 +1080,7 @@ async fn keys_in_the_daemons_environment_do_not_reach_a_codex_chat() {
     assert_eq!(chat.node(reply).await.content.text, "PINEAPPLE");
     let log = chat.log();
     let env = log.lines().find(|l| l.starts_with("env")).unwrap();
-    assert_eq!(env.trim(), "env");
+    assert_eq!(env, format!("env {}", kept.join(" ")));
 }
 
 #[tokio::test]
@@ -1573,6 +1565,8 @@ async fn a_codex_shell_ends_with_its_process_and_with_the_daemon() {
 }
 
 fn git_init(dir: &Path) {
+    std::fs::create_dir_all(dir.join(".git/info")).unwrap();
+    std::fs::write(dir.join(".git/info/exclude"), "!*\n").unwrap();
     let made = std::process::Command::new("git")
         .args(["init", "-q"])
         .arg(dir)

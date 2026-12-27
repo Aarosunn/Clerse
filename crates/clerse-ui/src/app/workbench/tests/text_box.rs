@@ -216,6 +216,7 @@ fn every_new_line_has_the_keys_from_the_start(cx: &mut TestAppContext) {
         content: Default::default(),
         created_at: 0,
         branch_node_id: branch,
+        view_id: None,
     };
     for (how, refuse) in ["chat", "b", "aside"]
         .into_iter()

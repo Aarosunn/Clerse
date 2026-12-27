@@ -314,6 +314,45 @@ async fn a_side_question_after_a_switch_runs_on_the_new_account() {
 }
 
 #[tokio::test]
+async fn a_question_asked_again_on_another_account_tells_its_figure_once() {
+    let env = crate::figures::env_whose_side_questions_never_end("deny").await;
+    let mut c = env.client().await;
+    let (second, _) = second_account(&env, &mut c).await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let item = |text: &str| json!({"kind": "figure", "title": "f", "text": text});
+    let card = json!({"project_id": pid, "linked_id": root, "item": item("as it was")});
+    let card = c.call("view.create", card).await["id"].clone();
+    let first = json!({"node_id": root, "prompt": "the first"});
+    let a1 = c.call("turn.send", first).await["assistant_node"]["id"].clone();
+    let deny = |id: String| json!({"request_id": id, "decision": "deny"});
+    let ask = c.control_request().await;
+    assert!(last_stdin(&env).contains("as it was"));
+    c.call("permission.respond", deny(ask.request_id)).await;
+    c.finished(a1.as_i64().unwrap()).await;
+    let next = json!({"node_id": a1, "prompt": "the next", "account_id": second});
+    let a2 = c.call("turn.send", next).await["assistant_node"]["id"].clone();
+    let ask = c.control_request().await;
+    let aside = json!({"node_id": a2, "prompt": "bluer", "view_id": card});
+    let aside = c.call("aside.ask", aside).await["id"].clone();
+    c.call("aside.cancel", json!({"aside_id": aside})).await;
+    c.aside_done(aside.as_i64().unwrap()).await;
+    c.call("permission.respond", deny(ask.request_id)).await;
+    c.finished(a2.as_i64().unwrap()).await;
+    let edit = json!({"view_id": card, "item": item("as it is")});
+    c.call("view.update", edit).await;
+    c.call("aside.branch", json!({"aside_id": aside})).await;
+    c.control_request().await;
+    let told = last_stdin(&env);
+    assert!(told.contains("Earlier conversation"), "{told}");
+    assert!(!told.contains("as it was"), "{told}");
+    assert_eq!(
+        told.matches("as it is").count(),
+        1 + 1,
+        "with how to answer: {told}"
+    );
+}
+
+#[tokio::test]
 async fn a_moved_chat_tells_what_was_done_and_takes_no_model_along() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;

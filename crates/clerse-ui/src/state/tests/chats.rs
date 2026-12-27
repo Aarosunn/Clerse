@@ -78,6 +78,7 @@ fn view(id: clerse_protocol::ViewId) -> clerse_protocol::View {
             text: None,
             media_type: None,
             data: None,
+            versions: vec![],
         },
         place: None,
         calls: vec![],

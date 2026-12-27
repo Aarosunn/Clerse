@@ -1,5 +1,4 @@
-use clerse_theme::Icon;
-use clerse_theme::components::SideMark;
+use clerse_theme::components::{AgentLook, SideMark};
 
 use crate::canvas::scene::{PlanStep, WinId};
 use crate::state::side_windows::{SideId, SideKey, SideKind};
@@ -32,6 +31,7 @@ pub struct Head {
     pub tabs: Vec<Tab>,
     pub shown: SideId,
     pub facts: Facts,
+    pub agent: Option<AgentLook>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -77,7 +77,7 @@ pub struct Entry {
     pub depth: usize,
     pub name: String,
     pub mark: SideMark,
-    pub whose: Option<(Icon, String)>,
+    pub whose: Option<(AgentLook, String)>,
     pub now: String,
     pub nums: String,
     pub secs: i64,

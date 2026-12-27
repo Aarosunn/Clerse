@@ -1,6 +1,7 @@
 use std::ops::Range;
 
-use crate::node::{DEEPEST, Kind, SYMS, Sym, pair, typed_sym};
+use crate::node::{DEEPEST, Kind, Node, SYMS, Sym, char_of, pair, typed_sym};
+use crate::typed::MATH_SIGNS;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Sign {
@@ -216,6 +217,7 @@ fn token(signs: &[Sign], at: usize, c: char) -> (Kinds, usize) {
         ' ' => Kinds::Space,
         '+' | '-' => Kinds::Op(Op::Sign),
         '*' | '=' | '<' | '>' => Kinds::Op(Op::Other),
+        c if MATH_SIGNS.contains(c) => Kinds::Op(Op::Other),
         '/' => Kinds::Slash,
         '_' => Kinds::Under,
         '.' | ',' | ';' | ':' | '?' | '!' | '(' | ')' | '[' | ']' | '{' | '}' | '"' | '\''
@@ -412,7 +414,23 @@ pub fn is_name(index: &str, goes_on: bool) -> bool {
     let is_known = SYMS
         .iter()
         .any(|s| s.is_word() && s.typed.starts_with(index));
-    !is_number && (goes_on || index.chars().count() > LONGEST_INDEX && !is_known)
+    goes_on || !is_number && index.chars().count() > LONGEST_INDEX && !is_known
+}
+
+pub fn has_words(row: &[Node]) -> bool {
+    let is_part = |n: &Node| n.is_letter() || matches!(n, Node::Sym(s) if s.is_word());
+    let mut runs = row.chunk_by(|a, b| is_part(a) == is_part(b));
+    runs.any(|run| is_part(&run[0]) && is_normal_word(run))
+}
+
+fn is_normal_word(run: &[Node]) -> bool {
+    let letters: String = run.iter().filter_map(char_of).collect();
+    if letters.chars().count() == run.len() {
+        return matches!(word(&letters), Kinds::Word { good: false, .. });
+    }
+    let stands_alone =
+        |n: &Node| matches!(n, Node::Sym(s) if matches!(s.kind, Kind::Operator | Kind::Big));
+    letters.chars().count() > 1 || (run.len() > 1 && run.iter().any(stands_alone))
 }
 
 pub fn guess(signs: &[Sign]) -> Guess {
@@ -420,7 +438,10 @@ pub fn guess(signs: &[Sign]) -> Guess {
     let typed = text_of(signs);
     let has = |kind: Kinds| tokens.iter().any(|t| t.kind == kind);
     let binary = |t: usize| matches!(tokens[t].kind, Kinds::Op(_)) && !is_unary(&tokens, t);
-    let is_named = |t: &Token| t.sym().is_some_and(|s| s.kind == Kind::Letter);
+    let is_named = |t: &Token| {
+        t.sym()
+            .is_some_and(|s| s.kind == Kind::Letter && !s.typed.starts_with(char::is_uppercase))
+    };
     let is_limit_word = |t: &Token| t.sym().is_some_and(|s| matches!(s.typed, "min" | "max"));
     let is_applied = |t: usize| {
         let next = tokens.get(t + 1).map(|n| n.kind);

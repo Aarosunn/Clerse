@@ -1,6 +1,9 @@
+use crate::doc::read_all;
 use crate::latex::{parse_latex, raw_command};
 use crate::node::{DEEPEST, Fence, Node, Row, pair, segment, typed_sym, without_group};
+use unicode_segmentation::UnicodeSegmentation;
 
+pub const MATH_SIGNS: &str = "≤≥≠×÷−";
 const LONGEST_COMMAND: usize = 2000;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -14,16 +17,25 @@ pub fn els(text: &str) -> Vec<El> {
 }
 
 pub fn to_typed(row: &[Node]) -> String {
+    spelled(row, true)
+}
+
+fn spelled(row: &[Node], is_end: bool) -> String {
+    #[cfg(test)]
+    crate::work::add(1);
     let mut out = String::new();
     let mut at = 0;
     while at < row.len() {
         let before = at.checked_sub(1).map(|i| &row[i]);
         let is_word = |n: &Node| n.is_letter() || matches!(n, Node::Sym(s) if s.is_word());
         let word = row[at..].iter().take_while(|n| is_word(n)).count();
+        let is_last = is_end && at + 1 == row.len();
         let piece = if word > 0 {
-            letters(&row[at..at + word])
+            letters(&row[at..at + word], at == 0)
+        } else if is_powered_fraction(&row[at], row.get(at + 1)) {
+            format!("({})", piece(&row[at], false))
         } else {
-            piece(&row[at])
+            piece(&row[at], is_last)
         };
         if needs_space(before, &row[at], &out, &piece) {
             out.push(' ');
@@ -34,6 +46,10 @@ pub fn to_typed(row: &[Node]) -> String {
     out
 }
 
+fn is_powered_fraction(node: &Node, next: Option<&Node>) -> bool {
+    matches!((node, next), (Node::Frac(..), Some(Node::Script { .. })))
+}
+
 fn needs_space(before: Option<&Node>, node: &Node, out: &str, piece: &str) -> bool {
     let Some(before) = before else { return false };
     let (last, first) = (out.chars().last(), piece.chars().next());
@@ -42,58 +58,78 @@ fn needs_space(before: Option<&Node>, node: &Node, out: &str, piece: &str) -> bo
         (Node::Script { .. } | Node::Frac(..) | Node::Raw(_), node) => {
             node.is_operand() && !matches!(node, Node::Script { .. })
         }
+        (Node::Sym(sym), node) if sym.is_command() => {
+            node.is_operand() && !matches!(node, Node::Script { .. })
+        }
         (before, Node::Frac(..)) => before.is_operand(),
         _ => last.zip(first).is_some_and(|(a, b)| pair(a, b).is_some()),
     }
 }
 
-fn letters(run: &[Node]) -> String {
-    let typed: Vec<String> = run.iter().map(piece).collect();
+fn letters(run: &[Node], is_first: bool) -> String {
+    let typed: Vec<String> = run.iter().map(|n| piece(n, false)).collect();
     let joined = typed.concat();
     let chars: Vec<char> = joined.chars().collect();
-    if segment(&chars) == run {
+    if segment(&chars, is_first) == run {
         joined
     } else {
         typed.join(" ")
     }
 }
 
-fn piece(node: &Node) -> String {
+fn piece(node: &Node, is_end: bool) -> String {
     match node {
         Node::Char(c) => c.to_string(),
         Node::Sym(sym) => sym.typed.into(),
         Node::Script { sub, sup } => {
-            let slot = |sign: &str, row: &Option<Row>| {
-                (row.as_ref()).map_or_default(|row| format!("{sign}{}", exponent(row)))
-            };
-            slot("_", sub) + &slot("^", sup)
+            let is_last = is_end && sup.is_none();
+            script('_', sub.as_ref(), is_last) + &script('^', sup.as_ref(), is_end)
         }
-        Node::Frac(num, den) => format!("{}/{}", term(num), term(den)),
-        Node::Root(body) => format!("sqrt({})", to_typed(body)),
+        Node::Frac(num, den) if num.is_empty() && den.is_empty() => "/".into(),
+        Node::Frac(num, den) => format!("{}/{}", term(num, false), term(den, is_end)),
+        Node::Root(body) => format!("sqrt({})", spelled(body, false)),
         Node::Fence(fence) => {
             let close = fence.close.map_or_else(String::new, String::from);
-            format!("{}{}{close}", fence.open, to_typed(&fence.body))
+            let body = spelled(&fence.body, is_end && fence.close.is_none());
+            format!("{}{body}{close}", fence.open)
         }
+        Node::Group(body) => format!("({})", spelled(body, false)),
         Node::Raw(code) => code.clone(),
     }
 }
 
-fn exponent(row: &[Node]) -> String {
-    let typed = to_typed(row);
-    let is_bare = !typed.is_empty() && typed.chars().all(char::is_alphanumeric);
-    if is_bare { typed } else { format!("({typed})") }
+fn script(sign: char, row: Option<&Row>, is_end: bool) -> String {
+    let is_bare = |typed: &str| is_bare_script(sign, typed);
+    row.map_or_default(|row| format!("{sign}{}", in_brackets(row, is_bare, is_end)))
 }
 
-fn term(row: &[Node]) -> String {
-    let typed = to_typed(row);
+fn term(row: &[Node], is_end: bool) -> String {
+    in_brackets(row, |typed| is_bare_term(row, typed), is_end)
+}
+
+fn in_brackets(row: &[Node], is_bare: impl Fn(&str) -> bool, is_end: bool) -> String {
+    let is_unfinished = is_end && matches!(row, [Node::Fence(fence)] if fence.close.is_none());
+    let typed = spelled(row, is_unfinished);
+    if is_unfinished || is_bare(&typed) {
+        typed
+    } else {
+        format!("({typed})")
+    }
+}
+
+fn is_bare_script(sign: char, typed: &str) -> bool {
+    let body = typed.strip_prefix(['+', '-']).filter(|_| sign == '^');
+    let body = body.unwrap_or(typed);
+    let is_number = |part: &str| part.chars().all(|c| c.is_ascii_digit()) && !part.is_empty();
+    let is_decimal = (body.split_once('.')).is_some_and(|(a, b)| is_number(a) && is_number(b));
+    let is_word = !body.is_empty() && body.chars().all(char::is_alphanumeric);
+    is_word || is_decimal || matches!(typed, "*" | "+" | "-")
+}
+
+fn is_bare_term(row: &[Node], typed: &str) -> bool {
     let is_group = matches!(row, [Node::Fence(_)]);
-    let is_bare = !typed.is_empty()
-        && !is_group
-        && row
-            .iter()
-            .all(|n| n.is_operand() && !matches!(n, Node::Frac(..)))
-        && !typed.contains(' ');
-    if is_bare { typed } else { format!("({typed})") }
+    let is_part = |n: &Node| n.is_operand() && !matches!(n, Node::Frac(..));
+    !row.is_empty() && !is_group && row.iter().all(is_part) && !typed.contains(' ')
 }
 
 pub struct Parsed {
@@ -115,6 +151,7 @@ pub fn parse_typed(els: &[El], keep_apart: Option<usize>) -> Parsed {
 enum End {
     All,
     Bracket,
+    Brace,
     Term,
 }
 
@@ -126,10 +163,19 @@ struct Parser<'a> {
 }
 
 pub fn is_operator(c: char) -> bool {
-    matches!(
-        c,
-        '+' | '-' | '*' | '=' | '<' | '>' | '~' | '|' | ',' | ';' | ':'
-    )
+    "+-*=<>~|,;:".contains(c) || MATH_SIGNS.contains(c)
+}
+
+pub fn ends_term(c: char) -> bool {
+    match c.is_ascii() {
+        true => !c.is_ascii_alphanumeric() && !" !'()*+-/<=>[]^_`{|~".contains(c),
+        false => !is_letter(c) && !MATH_SIGNS.contains(c),
+    }
+}
+
+fn is_letter(c: char) -> bool {
+    let joins = || format!("a{c}").graphemes(true).count() == 1;
+    c.is_alphanumeric() || (!c.is_ascii() && joins())
 }
 
 impl Parser<'_> {
@@ -168,7 +214,9 @@ impl Parser<'_> {
             match end {
                 End::Term if matches!(c, ' ' | ')' | ']' | '/') => break,
                 End::Term if is_operator(c) && !is_sign => break,
+                End::Term if ends_term(c) && !self.is_in_decimal() => break,
                 End::Bracket if matches!(c, ')' | ']') => break,
+                End::Brace if c == '}' => break,
                 _ => {}
             }
             match c {
@@ -191,7 +239,8 @@ impl Parser<'_> {
                         .collect();
                     let len = raw_command(&code);
                     let command: String = code[..len].iter().collect();
-                    let known = parse_latex(&command).filter(|row| row.len() == 1);
+                    let known = parse_latex(&command)
+                        .filter(|row| row.len() == 1 && read_all(&command).is_some());
                     self.at += if known.is_some() { len } else { 1 };
                     let node = known.and_then(|mut row| row.pop());
                     out.push(from, node.unwrap_or(Node::Char('\\')));
@@ -210,6 +259,11 @@ impl Parser<'_> {
         out
     }
 
+    fn is_in_decimal(&self) -> bool {
+        let is_digit = |at: usize| self.char_at(at).is_some_and(|c| c.is_ascii_digit());
+        self.char_at(self.at) == Some('.') && is_digit(self.at + 1)
+    }
+
     fn letters(&mut self, out: &mut Parsed) {
         let from = self.at;
         let mut len = self.run(from, char::is_alphabetic);
@@ -222,7 +276,7 @@ impl Parser<'_> {
             len -= 4;
         }
         let mut at = from;
-        for node in segment(&word[..len]) {
+        for node in segment(&word[..len], out.row.is_empty()) {
             let typed = if let Node::Sym(sym) = &node {
                 sym.typed.len()
             } else {
@@ -242,7 +296,12 @@ impl Parser<'_> {
     fn bracket(&mut self, open: char) -> Fence {
         self.at += 1;
         self.depth += 1;
-        let body = self.row(End::Bracket).row;
+        let end = if open == '{' {
+            End::Brace
+        } else {
+            End::Bracket
+        };
+        let body = self.row(end).row;
         self.depth -= 1;
         let close = self.char_at(self.at);
         self.at += usize::from(close.is_some());
@@ -258,8 +317,15 @@ impl Parser<'_> {
             self.at += 1;
             out.push(Node::Char(sign));
         }
-        if out.is_empty() && self.depth <= DEEPEST && self.char_at(self.at) == Some('(') {
-            return self.bracket('(').body;
+        if out.is_empty()
+            && self.depth <= DEEPEST
+            && let Some(open @ ('(' | '{')) = self.char_at(self.at)
+        {
+            return without_group(vec![Node::Fence(self.bracket(open))]);
+        }
+        if out.is_empty() && self.char_at(self.at) == Some('*') {
+            self.at += 1;
+            return typed_sym("*").map(Node::Sym).into_iter().collect();
         }
         if out.is_empty()
             && let Some(El::Node(node)) = self.els.get(self.at)
@@ -267,7 +333,7 @@ impl Parser<'_> {
             self.at += 1;
             return without_group(vec![node.clone()]);
         }
-        let run = self.run(self.at, |c| c.is_alphanumeric() || c == '.');
+        let run = self.run(self.at, |c| is_letter(c) || c == '.');
         let part = &self.els[self.at..self.at + run];
         self.at += run;
         out.extend(parse_typed(part, None).row);
@@ -299,6 +365,7 @@ fn apart(node: Node) -> Row {
             let close = fence.close.map(Node::Char).into_iter().collect();
             [vec![Node::Char(fence.open)], fence.body, close].concat()
         }
+        Node::Group(body) => [signs("("), body, signs(")")].concat(),
         Node::Script { sub, sup } => {
             let slot = |sign: &str, row: Option<Row>| {
                 row.map_or(vec![], |row| [signs(sign), row].concat())

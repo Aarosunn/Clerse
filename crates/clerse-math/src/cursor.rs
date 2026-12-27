@@ -60,15 +60,15 @@ pub struct Place {
 pub fn places(doc: &Doc) -> Vec<Place> {
     let mut out = vec![];
     let whole = letters_whole(doc);
-    for at in 0..=doc.cells.len() {
+    for (at, is_whole) in whole.into_iter().enumerate() {
         let cursor = Cursor::top(at);
-        let behind_space = at > 0
-            && doc.cells[at - 1].math.is_some()
-            && doc.cells[at - 1].node.is_space()
-            && doc.cells.get(at).is_some_and(|c| c.math.is_some());
+        let is_followed = doc.cells.get(at).is_some_and(|c| c.math.is_some());
+        let before = at.checked_sub(1).map(|b| &doc.cells[b]);
+        let is_double =
+            is_followed && before.is_some_and(|c| c.math.is_some() && has_no_stop_after(&c.node));
         out.push(Place {
             cursor: cursor.clone(),
-            is_stop: whole[at] && !behind_space,
+            is_stop: is_whole && !is_double,
         });
         if let Some(cell) = doc.cells.get(at) {
             inside(&cell.node, &cursor, &mut out);
@@ -78,22 +78,29 @@ pub fn places(doc: &Doc) -> Vec<Place> {
 }
 
 fn inside(node: &Node, outer: &Cursor, out: &mut Vec<Place>) {
-    let hidden = matches!(node, Node::Fence(fence) if fence.hidden);
+    let (skips_start, skips_end) = match node {
+        Node::Fence(fence) => (fence.hidden, fence.hidden),
+        node => (matches!(node, Node::Group(_)), false),
+    };
     for &slot in node.slots() {
         let Some(row) = node.slot(slot) else { continue };
         for at in 0..=row.len() {
             let cursor = outer.enter(outer.at, slot, at);
-            let is_edge = at == 0 || at == row.len();
-            let behind_space = at > 0 && at < row.len() && row[at - 1].is_space();
+            let is_skipped = (at == 0 && skips_start) || (at == row.len() && skips_end);
+            let is_double = at > 0 && at < row.len() && has_no_stop_after(&row[at - 1]);
             out.push(Place {
                 cursor: cursor.clone(),
-                is_stop: !behind_space && !(hidden && is_edge),
+                is_stop: !is_double && !is_skipped,
             });
             if let Some(node) = row.get(at) {
                 inside(node, &cursor, out);
             }
         }
     }
+}
+
+fn has_no_stop_after(node: &Node) -> bool {
+    node.is_space() || matches!(node, Node::Group(_))
 }
 
 fn letters_whole(doc: &Doc) -> Vec<bool> {

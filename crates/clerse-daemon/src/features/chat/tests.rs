@@ -196,7 +196,7 @@ async fn archiving_ends_the_chats_process_and_none_of_a_chat_that_cannot_be_read
                     mode: Default::default(),
                 },
                 chat_key: String::new(),
-                agent_tools: false,
+                agent_tools: None,
                 own_settings: true,
             },
         };
@@ -265,6 +265,7 @@ async fn nothing_changes_a_branch_before_its_restore_was_told_in_full() {
         text: None,
         media_type: None,
         data: None,
+        versions: vec![],
     };
     let shown = clerse_protocol::ViewState::Open;
     (app.store)

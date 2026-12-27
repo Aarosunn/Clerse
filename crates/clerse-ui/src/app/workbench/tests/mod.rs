@@ -10,6 +10,7 @@ use gpui::{Modifiers, ScrollDelta, TestAppContext, TouchPhase, VisualTestContext
 use serde_json::json;
 
 mod abroad;
+mod agent_mark;
 mod antigravity;
 mod attempts;
 mod bystanders;
@@ -24,6 +25,7 @@ mod drawer;
 mod edges;
 mod edits;
 mod expand;
+mod figures;
 mod fold;
 mod folder;
 mod held;
@@ -277,6 +279,12 @@ fn show_splash(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     cx.next_frame();
 }
 
+fn drawn_at(line: &str) -> Option<([f32; 4], &str)> {
+    let (place, look) = line.split_once(" seen ")?;
+    let n: Vec<f32> = place.split([' ', 'x']).flat_map(str::parse).collect();
+    Some((n.try_into().ok()?, look))
+}
+
 fn draw(cx: &mut VisualTestContext) {
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
@@ -359,6 +367,10 @@ fn tool_ran(
     input: serde_json::Value,
 ) {
     tool_runs(wb, cx, id, name, input);
+    tool_ends(wb, cx, id);
+}
+
+fn tool_ends(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: &str) {
     let result = Event::ToolResult {
         files: vec![],
         node_id: 2,
@@ -414,6 +426,7 @@ fn open_with_viewer(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualT
         text: Some("one".into()),
         media_type: None,
         data: None,
+        versions: vec![],
     };
     view_answer(&wb, cx, a_view(1, item));
     windows::stand_free(&wb, cx, FILE_CARD, 1100., 124.);

@@ -15,7 +15,7 @@ fn first_prompt(mark: gpui::AnyElement, since_clear: Option<f32>) -> gpui::Div {
         .justify_center()
         .gap(u(FIRST_PROMPT_GAP))
         .pb(u(FIRST_PROMPT_BELOW))
-        .child(mark)
+        .child(div().debug_selector(|| "idle-mark".into()).child(mark))
         .child(
             ui::text(FIRST_PROMPT_TYPE, TEXT)
                 .line_height(gpui::relative(1.25))
@@ -108,6 +108,7 @@ impl ThreadWindow {
             context: ui::ContextMeter {
                 share: (!context_tokens.is_empty()).then_some(*context_fill),
                 inherited: *context_base,
+                limit: context.limit,
                 warn: context.warn,
                 label: context_tokens.clone().into(),
                 open: false,

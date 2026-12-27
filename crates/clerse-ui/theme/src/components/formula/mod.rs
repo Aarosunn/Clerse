@@ -9,7 +9,7 @@ use clerse_math::doc::Doc;
 use clerse_math::flow::{Look, Sizes, set};
 use clerse_math::font::Stroke;
 use clerse_math::math::{Ink, Placed};
-use clerse_math::page::{Area, Page};
+use clerse_math::page::{Area, Page, Stand};
 use gpui::{
     App, Bounds, Font, Hsla, PathBuilder, Pixels, Point, ShapedLine, Window, fill, point, px, size,
 };
@@ -56,6 +56,7 @@ pub struct FormulaPage {
     glyphs: Rc<MathGlyphs>,
     ascent: Pixels,
     descent: Pixels,
+    width: Pixels,
 }
 
 impl FormulaPage {
@@ -89,18 +90,19 @@ impl FormulaPage {
             },
             sizes,
         );
+        let width = px(width_without_hanging_space(&page, doc, f32::from(width)));
         Self {
             page,
             look,
             glyphs,
             ascent,
             descent,
+            width,
         }
     }
 
     pub fn width(&self) -> Pixels {
-        let xs = self.page.spots.iter().map(|(_, s)| s.x);
-        px(xs.fold(0., f32::max))
+        self.width
     }
 
     pub fn height(&self) -> Pixels {
@@ -132,10 +134,20 @@ impl FormulaPage {
         }
     }
 
-    pub fn caret(&self, cursor: &Cursor) -> Option<Bounds<Pixels>> {
-        let (line, spot) = self.page.spot(cursor)?;
+    pub fn stand(&self, cursor: &Cursor, row: Option<usize>) -> Option<Stand> {
+        let lowest = self.page.stand(cursor, row)?;
+        let upper = lowest.line.checked_sub(1).filter(|_| row.is_none());
+        upper.map_or(Some(lowest), |line| self.page.stand(cursor, Some(line)))
+    }
+
+    pub fn caret(&self, cursor: &Cursor, row: Option<usize>) -> Option<Bounds<Pixels>> {
+        let stand = self.stand(cursor, row)?;
+        let spot = self.page.spot_at(&stand)?;
         let (top, height) = match cursor.path.is_empty() {
-            true => (self.page.lines[*line].text_top, f32::from(self.look.line)),
+            true => (
+                self.page.lines[stand.line].text_top,
+                f32::from(self.look.line),
+            ),
             false => (spot.y - 0.85 * spot.size, 1.1 * spot.size),
         };
         let corner = point(px(spot.x), px(top));
@@ -146,13 +158,10 @@ impl FormulaPage {
         let areas = self.page.areas(&[], range).into_iter();
         let below = self.look.px(DOTS_BELOW);
         areas
-            .filter_map(|area| {
-                let line = self.page.lines.iter().find(|l| l.top == area.y)?;
-                Some(Area {
-                    y: line.base,
-                    h: 2. * below,
-                    ..area
-                })
+            .map(|area| Area {
+                y: self.page.lines[area.line].base,
+                h: 2. * below,
+                ..area
             })
             .collect()
     }
@@ -167,6 +176,16 @@ impl FormulaPage {
             }
         }
     }
+}
+
+fn width_without_hanging_space(page: &Page, doc: &Doc, room: f32) -> f32 {
+    let is_behind_a_space = |cursor: &Cursor| {
+        let before = cursor.at.checked_sub(1).and_then(|at| doc.cells.get(at));
+        cursor.path.is_empty() && before.is_some_and(|cell| cell.text_char() == Some(' '))
+    };
+    let spots = page.spots.iter().map(|(_, spot)| spot);
+    let inside = spots.filter(|spot| spot.x <= room || !is_behind_a_space(&spot.cursor));
+    inside.map(|spot| spot.x).fold(0., f32::max)
 }
 
 struct Brush<'a> {

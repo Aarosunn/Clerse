@@ -364,6 +364,7 @@ fn a_new_view_is_shown_with_its_chats_section(cx: &mut TestAppContext) {
         text: Some("x".into()),
         media_type: None,
         data: None,
+        versions: vec![],
     };
     let view = clerse_protocol::View {
         id: 5,
@@ -1024,4 +1025,20 @@ fn files_go_with_their_message_and_stay_with_their_chat(cx: &mut TestAppContext)
     super::unsent::select(&wb, cx, 2);
     assert_eq!(files(&wb, cx), ["b.rs"]);
     assert_eq!(wb.read_with(cx, |t, _| t.controls.chips.len()), 1);
+}
+
+#[gpui::test]
+fn a_message_taken_back_leaves_the_caret_in_the_formula(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    cx.simulate_input("x^2");
+    wb.update(cx, |t, cx| {
+        let message = crate::chat::queue::Message {
+            text: "first \\(y\\)".into(),
+            files: vec![],
+        };
+        t.return_to_box(1, message, cx);
+    });
+    cx.simulate_input("3");
+    let text = wb.read_with(cx, |t, cx| t.input.read(cx).text().to_string());
+    assert_eq!(text, "first \\(y\\)\n\n\\(x^{23}\\)");
 }

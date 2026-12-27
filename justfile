@@ -92,4 +92,4 @@ e2e-real *args:
 
 # Watch Claude draw its answers (dev/genui, recorded replies, free): just genui [sample.json...]
 genui *samples:
-    cargo run -p clerse-genui -- {{samples}}
+    cargo run -p genui -- {{samples}}

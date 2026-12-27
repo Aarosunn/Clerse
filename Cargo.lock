@@ -800,8 +800,10 @@ name = "clerse-protocol"
 version = "0.2.1"
 dependencies = [
  "directories",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -830,6 +832,7 @@ dependencies = [
  "async-signal",
  "base64",
  "clerse-daemon",
+ "clerse-genui",
  "clerse-math",
  "clerse-protocol",
  "clerse-tape",
@@ -1941,6 +1944,16 @@ checksum = "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a"
 dependencies = [
  "typenum",
  "version_check",
+]
+
+[[package]]
+name = "genui"
+version = "0.2.1"
+dependencies = [
+ "clerse-genui",
+ "clerse-theme",
+ "gpui",
+ "serde_json",
 ]
 
 [[package]]

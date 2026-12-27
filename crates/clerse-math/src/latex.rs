@@ -1,6 +1,7 @@
 use crate::node::{DEEPEST, Fence, Node, Row, latex_sym};
 
 const CALLS_PER_LEVEL: usize = 2;
+pub(crate) const TIE: char = '\u{a0}';
 
 pub fn to_latex(row: &[Node]) -> String {
     let mut out = String::new();
@@ -9,25 +10,43 @@ pub fn to_latex(row: &[Node]) -> String {
 }
 
 fn write_row(row: &[Node], out: &mut String) {
-    let mut after_script = false;
+    let (mut after_script, mut after_command) = (false, false);
     for (i, node) in row.iter().enumerate() {
         let piece = piece(node, after_script);
-        let begins_with_letter = piece.starts_with(|c: char| c.is_ascii_alphabetic());
-        if begins_with_letter && ends_in_command(out) {
+        let is_after_raw = i > 0 && matches!(row[i - 1], Node::Raw(_));
+        if is_after_raw && piece.starts_with(['{', '[']) {
             out.push(' ');
         }
-        out.push_str(&piece);
+        push_code(&piece, after_command, out);
+        after_command = ends_in_command(&piece);
         after_script = matches!(node, Node::Script { .. })
             || (after_script && node.is_space() && i + 1 < row.len());
     }
 }
 
-fn ends_in_command(out: &str) -> bool {
-    let name = out
-        .rsplit(|c: char| !c.is_ascii_alphabetic())
-        .next()
-        .unwrap_or("");
-    !name.is_empty() && out[..out.len() - name.len()].ends_with('\\')
+fn push_code(piece: &str, after_command: bool, out: &mut String) {
+    if after_command && piece.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        out.push(' ');
+    }
+    out.push_str(piece);
+}
+
+fn ends_in_command(code: &str) -> bool {
+    let before = code.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    #[cfg(test)]
+    crate::work::add(code.len() - before.len() + 1);
+    let slashes = before.len() - before.trim_end_matches('\\').len();
+    before.len() < code.len() && slashes % 2 == 1
+}
+
+pub(crate) fn joined<'a>(parts: impl Iterator<Item = &'a str>) -> String {
+    let mut out = String::new();
+    let mut after_command = false;
+    for part in parts {
+        push_code(part, after_command, &mut out);
+        after_command = ends_in_command(part);
+    }
+    out
 }
 
 fn piece(node: &Node, after_script: bool) -> String {
@@ -37,6 +56,7 @@ fn piece(node: &Node, after_script: bool) -> String {
             '^' => "\\^{}".into(),
             '~' => "\\sim".into(),
             '\\' => "\\backslash".into(),
+            &TIE => "~".into(),
             c => c.to_string(),
         },
         Node::Sym(sym) => sym.latex.into(),
@@ -54,15 +74,21 @@ fn piece(node: &Node, after_script: bool) -> String {
         Node::Root(body) => format!("\\sqrt{{{}}}", to_latex(body)),
         Node::Fence(fence) => {
             let body = to_latex(&fence.body);
+            let open = if fence.open == '{' {
+                "\\{".into()
+            } else {
+                fence.open.to_string()
+            };
             match fence.close {
                 _ if fence.hidden => body,
                 Some(close) if node.is_tall() => {
-                    format!("\\left{}{body}\\right{close}", fence.open)
+                    format!("\\left{open}{body}\\right{close}")
                 }
-                Some(close) => format!("{}{body}{close}", fence.open),
-                None => format!("{}{body}", fence.open),
+                Some(close) => format!("{open}{body}{close}"),
+                None => format!("{open}{body}"),
             }
         }
+        Node::Group(body) => format!("{{{}}}", to_latex(body)),
         Node::Raw(code) => code.clone(),
     }
 }
@@ -96,7 +122,7 @@ pub(crate) fn raw_command(chars: &[char]) -> usize {
         at: 0,
         depth: 0,
     };
-    let _ = parser.command();
+    parser.at = parser.command_end();
     parser.unknown(0);
     parser.at
 }
@@ -163,7 +189,7 @@ impl Parser {
         let mut separated = false;
         while let Some(c) = self.peek() {
             match c {
-                '}' => return (end != End::Code).then_some(out),
+                '}' => return matches!(end, End::Brace | End::Bracket).then_some(out),
                 ')' | ']' if end == End::Bracket => return Some(out),
                 '\\' if matches!(end, End::Right | End::Bracket) && self.is_right() => {
                     return Some(out);
@@ -174,18 +200,14 @@ impl Parser {
                     continue;
                 }
                 '{' => {
-                    let from = self.at;
                     let group = self.group()?;
-                    if group.len() > 1 && self.is_before_script() {
-                        let code = self.chars[from..self.at].iter().collect();
-                        out.push(Node::Raw(code));
-                        separated = false;
-                        continue;
-                    }
-                    if matches!(group.last(), Some(Node::Fence(f)) if f.close.is_none()) {
+                    if limits_a_command(&group) || (group.len() > 1 && self.is_before_script()) {
+                        out.push(Node::Group(group));
+                    } else if matches!(group.last(), Some(Node::Fence(f)) if f.close.is_none()) {
                         return None;
+                    } else {
+                        out.extend(group);
                     }
-                    out.extend(group);
                 }
                 '^' | '_' => {
                     self.at += 1;
@@ -199,7 +221,7 @@ impl Parser {
                 }
                 c => {
                     self.at += 1;
-                    out.push(Node::Char(c));
+                    out.push(sign(c));
                 }
             }
             separated = false;
@@ -236,7 +258,7 @@ impl Parser {
             }
             c => {
                 self.at += 1;
-                Some(vec![Node::Char(c)])
+                Some(vec![sign(c)])
             }
         }
     }
@@ -265,8 +287,8 @@ impl Parser {
             "\\{" | "\\}" | "\\$" | "\\%" | "\\#" | "\\&" | "\\_" => {
                 Node::Char(command.chars().nth(1)?)
             }
-            "\\^" => {
-                let _ = self.eat('{') && self.eat('}');
+            "\\^" if self.chars[self.at..].starts_with(&['{', '}']) => {
+                self.at += 2;
                 Node::Char('^')
             }
             "\\sim" => Node::Char('~'),
@@ -276,7 +298,11 @@ impl Parser {
                 None => self.unknown(from),
             },
         };
-        let is_name = !node.is_structure() && command.len() > 2;
+        let is_name = match &node {
+            Node::Raw(code) => ends_in_command(code),
+            Node::Sym(_) => true,
+            node => !node.is_structure() && command.len() > 2,
+        };
         out.push(node);
         if is_name {
             self.skip_name_end();
@@ -296,7 +322,7 @@ impl Parser {
         if let Some(open) = open {
             self.at += 1;
             let body = self.row(End::Right)?;
-            self.command();
+            self.at = self.command_end();
             if let Some(close) = self.peek().filter(|c| matches!(c, ')' | ']')) {
                 self.at += 1;
                 return Some(Node::Fence(Fence::closed(open, close, body)));
@@ -372,6 +398,14 @@ impl Parser {
         while self.peek() == Some('{') && self.skip_group() {}
         Node::Raw(self.chars[from..self.at].iter().collect())
     }
+}
+
+pub(crate) fn limits_a_command(group: &[Node]) -> bool {
+    group.iter().any(|node| matches!(node, Node::Raw(_)))
+}
+
+fn sign(c: char) -> Node {
+    Node::Char(if c == '~' { TIE } else { c })
 }
 
 fn attach(out: &mut Row, sign: char, row: Row, separated: bool) {

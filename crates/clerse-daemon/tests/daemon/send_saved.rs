@@ -268,7 +268,7 @@ async fn a_send_that_cannot_be_stored_leaves_the_prompt_and_no_message() {
     let params = json!({"node_id": root, "text": "kept",
         "attachments": [{"kind": "file", "name": "f", "data": "of it"}]});
     let prompt = c.ask("inbox.save", params).await;
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
+    let db = env.db();
     let failing_steps = [
         "INSERT ON nodes",
         "INSERT ON attachments",
@@ -283,13 +283,10 @@ async fn a_send_that_cannot_be_stored_leaves_the_prompt_and_no_message() {
         let nodes = c.nodes(pid).await;
         forget_events(&mut c).await;
         for step in failing_steps {
-            let fails = format!(
-                "CREATE TRIGGER fails BEFORE {step} BEGIN SELECT RAISE(ABORT, 'no room'); END"
-            );
-            db.execute_batch(&fails).unwrap();
+            db.refuse(step);
             let failed = c.try_ask("inbox.send", which(&prompt)).await;
             assert_eq!(failed.unwrap_err().0, "internal", "{step}");
-            db.execute_batch("DROP TRIGGER fails").unwrap();
+            db.stop_refusing();
             assert_eq!(
                 saved(&mut c, pid).await,
                 std::slice::from_ref(&prompt),
@@ -327,11 +324,8 @@ async fn a_saved_prompt_that_could_not_be_stored_leaves_the_chat_in_bypass() {
     let to_codex = with(&prompt, json!({"account_id": codex}));
     forget_events(&mut c).await;
 
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
-    db.execute_batch(
-        "CREATE TRIGGER fails BEFORE INSERT ON nodes BEGIN SELECT RAISE(ABORT, 'no room'); END",
-    )
-    .unwrap();
+    let db = env.db();
+    db.refuse("INSERT ON nodes");
     let failed = c.try_ask("inbox.send", to_codex.clone()).await;
     assert_eq!(failed.unwrap_err().0, "internal");
     let mode = json!({"node_id": root});
@@ -339,7 +333,7 @@ async fn a_saved_prompt_that_could_not_be_stored_leaves_the_chat_in_bypass() {
     let told = |e: &Event| matches!(e, Event::ChatModeUpdated { .. });
     assert!(!c.events.iter().any(told), "{:?}", c.events);
 
-    db.execute_batch("DROP TRIGGER fails").unwrap();
+    db.stop_refusing();
     c.ask("inbox.send", to_codex).await;
     assert_eq!(c.call("chat.get_mode", mode).await["mode"], "auto");
     c.wait_event(told).await;

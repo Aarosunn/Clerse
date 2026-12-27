@@ -55,7 +55,7 @@ impl Editor {
         let doc = &self.now.doc;
         let chars = || doc.cells[range.clone()].iter().map(Cell::text_char);
         let is_blank = chars().all(|c| c.is_some_and(char::is_whitespace));
-        !is_blank && !chars().any(|c| c == Some('\n')) && !touches(&doc.code(), range)
+        !is_blank && !chars().any(|c| matches!(c, Some('\n' | '`'))) && !touches(&doc.code(), range)
     }
 
     fn phrase(&self, at: usize) -> Option<Range<usize>> {
@@ -126,6 +126,7 @@ impl Editor {
         if range.len() == 1
             && let Node::Fence(fence) = &mut self.now.doc.cells[range.start].node
             && fence.close.is_some()
+            && !matches!(fence.body[..], [] | [Node::Char(_)])
         {
             fence.only_marks_math = true;
         }
@@ -159,6 +160,9 @@ impl Editor {
     }
 
     pub fn toggle_at(&mut self, range: Range<usize>) {
+        if self.keep_marked() && !self.unsure().contains(&range) {
+            return;
+        }
         self.edit(|e| {
             e.now.cursor = Cursor::top(range.end);
             e.toggle_range(range);

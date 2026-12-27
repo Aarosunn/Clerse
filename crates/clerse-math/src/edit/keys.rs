@@ -1,4 +1,5 @@
 use super::{Editor, State};
+use crate::cursor::Cursor;
 use crate::doc::{Cell, Hold};
 use crate::node::{Node, Slot};
 use crate::rules;
@@ -18,14 +19,18 @@ impl Editor {
 
     pub fn type_char(&mut self, c: char) {
         self.unmark();
+        let c = if c == '\r' { '\n' } else { c };
         let before = self.now.clone();
-        self.before_change = None;
         if self.delete_selection() {
             self.settle();
         }
         self.anchor = None;
-        self.key(c);
-        self.settle();
+        self.press(c);
+        if self.is_too_much(&before) {
+            self.now = before;
+            self.rest();
+            return;
+        }
         let maths = |s: &State| s.doc.cells.iter().filter(|c| c.math.is_some()).count();
         let is_word = c.is_alphanumeric()
             && self.now.cursor.path.is_empty()
@@ -43,12 +48,42 @@ impl Editor {
         self.typing_word = is_word;
     }
 
-    pub(super) fn key(&mut self, c: char) {
-        if c == '\n' || c == '\r' {
-            while let Some(outside) = self.now.cursor.after() {
-                self.now.cursor = outside;
+    fn press(&mut self, c: char) {
+        self.before_change = None;
+        if self.is_after_marks() {
+            self.insert_text(c, Hold::Chosen);
+        } else {
+            if c == '/' {
+                self.before_lines.push(self.now.clone());
             }
-            self.insert_text('\n');
+            self.key(c);
+            if self.now.cursor.path.is_empty() {
+                self.before_lines.clear();
+            }
+        }
+        self.settle();
+    }
+
+    pub(super) fn is_after_marks(&self) -> bool {
+        let Cursor { path, at } = &self.now.cursor;
+        let last = at.checked_sub(1).filter(|_| path.is_empty());
+        self.marked_by_hand.is_some()
+            && last.is_some_and(|last| self.now.doc.cells[last].math == self.marked_by_hand)
+    }
+
+    pub(super) fn key(&mut self, c: char) {
+        if !c.is_alphanumeric() {
+            self.words_below_line_to_text();
+        }
+        if matches!(c, ')' | ']' | '\n') {
+            self.empty_bracket_to_text();
+        }
+        if matches!(c, '@' | '#') {
+            self.address_to_text();
+        }
+        if c == '\n' {
+            self.leave_all();
+            self.insert_text('\n', Hold::Free);
         } else if self.now.cursor.path.is_empty() {
             self.key_in_text(c);
         } else {
@@ -56,25 +91,20 @@ impl Editor {
         }
     }
 
-    fn insert_text(&mut self, c: char) {
+    pub(super) fn insert_text(&mut self, c: char, hold: Hold) {
         let at = self.now.cursor.at;
-        self.now.doc.cells.insert(at, Cell::text(c, Hold::Free));
+        self.now.doc.cells.insert(at, Cell::text(c, hold));
         self.now.cursor.at += 1;
     }
 
     pub(super) fn is_code(&self, at: usize) -> bool {
-        let line = self.now.doc.line_of(at);
-        let ticks = self.now.doc.cells[line.start..at]
-            .iter()
-            .filter(|c| c.text_char() == Some('`'))
-            .count();
-        ticks % 2 == 1 || self.now.doc.is_code_at(at)
+        self.now.doc.is_code_at(at)
     }
 
     fn key_in_text(&mut self, c: char) {
         let at = self.now.cursor.at;
-        if self.is_code(at) {
-            self.insert_text(c);
+        if self.is_code(at) || self.now.doc.is_marked_at(at) {
+            self.insert_text(c, Hold::Free);
             return;
         }
         if matches!(c, '^' | '/') {
@@ -91,7 +121,7 @@ impl Editor {
                     e.script('^');
                     e.regrow_new();
                 }),
-                None => self.insert_text(c),
+                None => self.insert_text(c, Hold::Free),
             },
             '/' if after_operand => self.fraction(),
             '(' | '[' if self.goes_on(c) => self.start(c, |e| e.open(c)),
@@ -111,7 +141,7 @@ impl Editor {
     fn plain_key(&mut self, c: char) {
         let before = self.now.clone();
         let at = self.now.cursor.at;
-        self.insert_text(c);
+        self.insert_text(c, Hold::Free);
         let is_index = c.is_alphanumeric()
             && at > 0
             && self.now.doc.cells[at - 1].text_char() == Some('_')

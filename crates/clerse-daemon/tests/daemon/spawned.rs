@@ -396,6 +396,46 @@ async fn a_denied_call_starts_nothing_later_either() {
 }
 
 #[tokio::test]
+async fn a_yes_starts_nothing_once_the_user_has_switched_it_off() {
+    let input = json!({"name": "n", "task": "t"});
+    let lines = [
+        init_line(),
+        spawn_line("t1", input.clone()),
+        asks_line("t1", input.clone()),
+    ];
+    let env = chat(&lines, HOLD).await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.start(root, "go").await.unwrap();
+    let ask = c.control_request().await;
+    setting(&mut c, "agents_may_start", json!(false)).await;
+    let yes = json!({"request_id": ask.request_id, "decision": "allow"});
+    c.call("permission.respond", yes).await;
+    let why = Mcp::start(&env.argv(0)).await.spawn(&input).await;
+    assert!(why.unwrap_err().contains("switched this off"));
+    assert!(agents(&mut c, root).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_switch_reaches_a_chat_whose_process_waits() {
+    let env = Env::new("resume").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let mut last = c.turn(root, "one").await;
+    let steps = [(json!(false), 4), (Value::Null, 5)];
+    for (turn, (set, tools)) in steps.into_iter().enumerate() {
+        setting(&mut c, "agents_may_start", set).await;
+        last = c.turn(last, "next").await;
+        assert_eq!(spawns(&env), turn + 2, "its list is another one");
+        let mut mcp = Mcp::start(&env.argv(turn + 1)).await;
+        let list = mcp.ask("tools/list", json!({})).await.unwrap();
+        assert_eq!(list["tools"].as_array().unwrap().len(), tools);
+    }
+    c.turn(last, "and on").await;
+    assert_eq!(spawns(&env), 3, "nothing changed");
+}
+
+#[tokio::test]
 async fn every_start_is_asked_for_and_names_its_account() {
     let input = json!({"name": "n", "task": "t", "account": 2});
     let lines = [
@@ -407,13 +447,8 @@ async fn every_start_is_asked_for_and_names_its_account() {
     let mut c = env.client().await;
     second_account(&env, &mut c, &[init_line(), result_line("ok")], "").await;
     let (project, root) = c.setup(&env.proj()).await;
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
-    db.execute(
-        "INSERT INTO allow_rules (project_id, driver, tool, created_at, kind)
-         VALUES (?1, 'claude', 'mcp__clerse__spawn_agent', 1, 'other')",
-        [project],
-    )
-    .unwrap();
+    let tool = "mcp__clerse__spawn_agent";
+    env.db().allow_rule(project, "claude", tool, "other");
     setting(&mut c, "model", json!("sonnet")).await;
     c.start(root, "go").await.unwrap();
     let ask = c.control_request().await;
@@ -769,9 +804,16 @@ async fn a_btws_key_starts_nothing() {
     until("the btw starts", || spawns(&env) == 2).await;
     let mut mcp = Mcp::start(&env.argv(1)).await;
     let tools = mcp.ask("tools/list", json!({})).await.unwrap();
-    assert_eq!(tools["tools"].as_array().unwrap().len(), 2);
+    assert_eq!(tools["tools"].as_array().unwrap().len(), 5);
     let why = mcp.spawn(&input).await.unwrap_err();
     assert_eq!(why, "a side question cannot start agents");
+    let send = mcp
+        .call("send_message", json!({"to": root, "text": "t"}))
+        .await;
+    assert_eq!(
+        send.unwrap_err(),
+        "a side question cannot write to other chats"
+    );
     assert!(agents(&mut c, root).await.is_empty());
 }
 
@@ -780,12 +822,40 @@ async fn with_no_agents_allowed_no_chat_has_the_tools() {
     let env = Env::synthetic(&[init_line(), result_line("ok")]).await;
     let mut c = env.client().await;
     let (_, root) = c.setup(&env.proj()).await;
+    for action in ["write", "open", "branch"] {
+        setting(&mut c, &format!("agents_may_{action}"), json!(false)).await;
+    }
     let first = c.turn(root, "one").await;
     assert!(env.argv(0).contains("--mcp-config"));
     setting(&mut c, "max_agents", json!(0)).await;
-    c.turn(first, "two").await;
+    let second = c.turn(first, "two").await;
     assert_eq!(spawns(&env), 2, "the process that has them is not used");
     assert!(!env.argv(1).contains("--mcp-config"));
+    setting(&mut c, "max_agents", Value::Null).await;
+    setting(&mut c, "agents_may_start", json!(false)).await;
+    c.turn(second, "three").await;
+    let mut mcp = Mcp::start(&env.argv(2)).await;
+    let tools = mcp.ask("tools/list", json!({})).await.unwrap();
+    let tools = tools["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 1, "what was started before can be collected");
+    assert_eq!(tools[0]["name"], "agent_result");
+}
+
+#[tokio::test]
+async fn where_no_agent_may_run_a_chat_can_still_write() {
+    let env = Env::synthetic(&[init_line(), result_line("ok")]).await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    setting(&mut c, "max_agents", json!(0)).await;
+    c.turn(root, "one").await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let tools = mcp.ask("tools/list", json!({})).await.unwrap();
+    let names = tools["tools"].as_array().unwrap().iter();
+    let names: Vec<_> = names.map(|tool| tool["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        ["send_message", "open_chat", "branch_chat", "agent_result"]
+    );
 }
 
 const LATER: &str = "I've started a subagent and report when it is done.";

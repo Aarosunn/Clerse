@@ -162,17 +162,10 @@ async fn every_connection_hears_what_changed_in_a_window() {
     other.call("project.list", json!({})).await;
     assert!(!was_heard(&other), "nothing changed: {:?}", other.events);
 
-    let mut db_text = String::new();
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
-    let mut stmt = db
-        .prepare("SELECT payload_json FROM events WHERE kind = 'saved_prompts_updated'")
-        .unwrap();
-    for row in stmt.query_map([], |r| r.get::<_, String>(0)).unwrap() {
-        db_text.push_str(&row.unwrap());
-    }
+    let logged = env.db().events("saved_prompts_updated");
     assert!(
-        !db_text.is_empty() && !db_text.contains("text"),
-        "{db_text}"
+        !logged.is_empty() && !json!(logged).to_string().contains("text"),
+        "{logged:?}"
     );
 }
 
@@ -462,9 +455,7 @@ async fn a_branch_comes_back_also_when_its_saved_prompts_cannot_be_read() {
     let at = json!({"project_id": pid, "parent_id": reply});
     let head = c.call("branch.create", at).await["id"].clone();
     c.call("node.delete", json!({"node_id": head})).await;
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
-    db.execute_batch("ALTER TABLE saved_prompts RENAME TO broken")
-        .unwrap();
+    env.db().run("ALTER TABLE saved_prompts RENAME TO broken");
     let back = c.call("node.restore", json!({"node_id": head})).await;
     assert_eq!(back[0]["id"], head);
 }
@@ -499,11 +490,8 @@ async fn a_change_that_is_answered_with_an_error_was_not_made() {
     c.call("project.list", json!({})).await;
     c.events.clear();
 
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
-    let rename = |from: &str, to: &str| {
-        db.execute_batch(&format!("ALTER TABLE {from} RENAME TO {to}"))
-            .unwrap();
-    };
+    let db = env.db();
+    let rename = |from: &str, to: &str| db.run(&format!("ALTER TABLE {from} RENAME TO {to}"));
     rename("saved_prompt_attachments", "broken");
     for (method, params) in [
         ("inbox.save", json!({"node_id": root, "text": "again"})),
@@ -525,9 +513,7 @@ async fn a_branch_is_deleted_also_when_saved_prompts_cannot_be_read() {
     let reply = c.turn(root, "go").await;
     let at = json!({"project_id": pid, "parent_id": reply});
     let head = c.call("branch.create", at).await["id"].clone();
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
-    db.execute_batch("ALTER TABLE saved_prompts RENAME TO broken")
-        .unwrap();
+    env.db().run("ALTER TABLE saved_prompts RENAME TO broken");
     c.call("node.delete", json!({"node_id": head})).await;
     assert!(c.nodes(pid).await.iter().all(|n| head != n.id));
 }

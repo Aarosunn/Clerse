@@ -2,7 +2,9 @@
 //! docs/spec/DRIVERS.md §10.
 
 use serde_json::Value;
+use std::fs::File;
 use std::io::{Result, Write};
+use std::path::PathBuf;
 use std::process::{Command, exit};
 use std::time::Duration;
 
@@ -10,23 +12,40 @@ pub(crate) struct Damaged<W> {
     out: W,
     line: Vec<u8>,
     written: usize,
-    damage: Option<(usize, String)>,
+    damage: Option<Damage>,
     held: Option<Vec<u8>>,
+}
+
+struct Damage {
+    file: PathBuf,
+    _lock: File,
+    at: usize,
+    how: String,
+}
+
+impl Damage {
+    fn first_to_find() -> Option<Self> {
+        let file = PathBuf::from(std::env::var_os("FAKE_BREAK")?);
+        let lock = File::open(&file).ok()?;
+        lock.try_lock().ok()?;
+        let text = std::fs::read_to_string(&file).expect("read FAKE_BREAK");
+        let (at, how) = text.trim().split_once(' ').expect("<n> <how>");
+        Some(Self {
+            at: at.parse().expect("a number"),
+            how: how.to_owned(),
+            file,
+            _lock: lock,
+        })
+    }
 }
 
 impl<W: Write> Damaged<W> {
     pub(crate) fn new(out: W) -> Self {
-        let damage = std::env::var_os("FAKE_BREAK").and_then(|path| {
-            let text = std::fs::read_to_string(&path).ok()?;
-            std::fs::remove_file(path).ok()?;
-            let (at, how) = text.trim().split_once(' ').expect("<n> <how>");
-            Some((at.parse().expect("a number"), how.to_owned()))
-        });
         Self {
             out,
             line: Vec::new(),
             written: 0,
-            damage,
+            damage: Damage::first_to_find(),
             held: None,
         }
     }
@@ -34,23 +53,21 @@ impl<W: Write> Damaged<W> {
     fn print(&mut self, line: Vec<u8>) -> Result<()> {
         let at = self.written;
         self.written += 1;
-        let how = match &self.damage {
-            Some((n, how)) if *n == at => how.clone(),
-            _ => {
-                self.out.write_all(&line)?;
-                return match self.held.take() {
-                    Some(held) => self.out.write_all(&held),
-                    None => Ok(()),
-                };
-            }
+        let Some(damage) = self.damage.take_if(|damage| damage.at == at) else {
+            self.out.write_all(&line)?;
+            return match self.held.take() {
+                Some(held) => self.out.write_all(&held),
+                None => Ok(()),
+            };
         };
+        std::fs::remove_file(&damage.file).expect("remove FAKE_BREAK");
         let line = named_first(&line);
         let half = line.len() / 2;
         let die = |out: &mut W, code| -> ! {
             let _ = out.write_all(&line[..half]).and_then(|()| out.flush());
             exit(code)
         };
-        match how.as_str() {
+        match damage.how.as_str() {
             "cut" => self.out.write_all(&[&line[..half], b"\n"].concat()),
             "glue" => self.out.write_all(&line[..half]),
             "bytes" => {

@@ -1,4 +1,5 @@
 use crate::App;
+use crate::drivers::Origin;
 use crate::drivers::process::scrub_inherited_env;
 use crate::execution::start::setting_str;
 use crate::features::accounts::Cli;
@@ -79,8 +80,8 @@ const THINKING_DISPLAY: &str = "summarized";
 
 pub(crate) const CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
 
-/// The CLI keeps a task list per session id, and every spawn forks a new session: we name the list
-/// instead (recorded: `btw_tasks.ndjson`, `btw_fork_notasks.ndjson`).
+/// The CLI keeps a task list per session id, and a copy has a new one: we name the list instead
+/// (recorded: `btw_tasks.ndjson`, `btw_fork_notasks.ndjson`).
 pub(crate) const TASK_LIST_ENV: &str = "CLAUDE_CODE_TASK_LIST_ID";
 
 fn entrypoint_label(over: Option<std::ffi::OsString>) -> std::ffi::OsString {
@@ -134,8 +135,7 @@ pub(crate) fn command(
     model: Option<&str>,
     effort: Option<&str>,
     mode: PermissionMode,
-    resume: Option<&str>,
-    resume_at: Option<&str>,
+    origin: &Origin,
 ) -> Command {
     let mut cmd = start(cli);
     cmd.args([
@@ -162,7 +162,7 @@ pub(crate) fn command(
     if let Some(e) = effort {
         cmd.args(["--effort", e]);
     }
-    resume_args(&mut cmd, resume, resume_at);
+    resume_args(&mut cmd, origin);
     finish_command(cmd, cwd)
 }
 
@@ -195,16 +195,20 @@ pub(crate) fn give_agent_tools(cmd: &mut Command, given: &Given) {
     cmd.args(["--mcp-config", &config.to_string()]);
 }
 
-/// Always a fork: two branches would write into one transcript (ADR 0001). `resume_at` cuts the
-/// history at the node's last message: a session continued by a live process holds later turns too
-/// (recorded: `fork_at.ndjson`).
-fn resume_args(cmd: &mut Command, resume: Option<&str>, resume_at: Option<&str>) {
-    if let Some(sid) = resume {
-        cmd.args(["--resume", sid]);
-        if let Some(uuid) = resume_at {
-            cmd.args(["--resume-session-at", uuid]);
+/// A copy is cut: its session can hold later replies too (recorded: `fork_at.ndjson`).
+fn resume_args(cmd: &mut Command, origin: &Origin) {
+    match origin {
+        Origin::New => {}
+        Origin::Continue { session_id, .. } => {
+            cmd.args(["--resume", session_id]);
         }
-        cmd.arg("--fork-session");
+        Origin::Fork { session_id, at } => {
+            cmd.args(["--resume", session_id]);
+            if let Some(uuid) = at {
+                cmd.args(["--resume-session-at", uuid]);
+            }
+            cmd.arg("--fork-session");
+        }
     }
 }
 
@@ -215,8 +219,7 @@ pub(crate) fn aside_command(
     cwd: &Path,
     model: Option<&str>,
     effort: Option<&str>,
-    resume: Option<&str>,
-    resume_at: Option<&str>,
+    origin: &Origin,
 ) -> Command {
     build_aside_command(AsideCommandSpec {
         cli,
@@ -225,8 +228,7 @@ pub(crate) fn aside_command(
         persist_session: true,
         model,
         effort,
-        resume,
-        resume_at,
+        origin,
     })
 }
 
@@ -234,8 +236,7 @@ pub(crate) fn describe_command(
     cli: &Cli,
     cwd: &Path,
     model: Option<&str>,
-    resume: Option<&str>,
-    resume_at: Option<&str>,
+    origin: &Origin,
 ) -> Command {
     build_aside_command(AsideCommandSpec {
         cli,
@@ -244,8 +245,7 @@ pub(crate) fn describe_command(
         persist_session: false,
         model,
         effort: None,
-        resume,
-        resume_at,
+        origin,
     })
 }
 
@@ -256,8 +256,7 @@ pub(crate) fn question_command(
     cwd: &Path,
     model: Option<&str>,
     effort: Option<&str>,
-    resume: Option<&str>,
-    resume_at: Option<&str>,
+    origin: &Origin,
 ) -> Command {
     let mut cmd = build_aside_command(AsideCommandSpec {
         cli,
@@ -266,8 +265,7 @@ pub(crate) fn question_command(
         persist_session: false,
         model,
         effort,
-        resume,
-        resume_at,
+        origin,
     });
     let settings = json!({"disableAllHooks": true});
     cmd.args(["--settings", &settings.to_string()]);
@@ -281,8 +279,7 @@ struct AsideCommandSpec<'a> {
     persist_session: bool,
     model: Option<&'a str>,
     effort: Option<&'a str>,
-    resume: Option<&'a str>,
-    resume_at: Option<&'a str>,
+    origin: &'a Origin,
 }
 
 fn build_aside_command(spec: AsideCommandSpec<'_>) -> Command {
@@ -311,7 +308,7 @@ fn build_aside_command(spec: AsideCommandSpec<'_>) -> Command {
     if let Some(e) = spec.effort {
         cmd.args(["--effort", e]);
     }
-    resume_args(&mut cmd, spec.resume, spec.resume_at);
+    resume_args(&mut cmd, spec.origin);
     finish_command(cmd, spec.cwd)
 }
 

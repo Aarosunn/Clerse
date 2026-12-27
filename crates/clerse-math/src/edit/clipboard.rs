@@ -1,5 +1,6 @@
 use super::Editor;
-use crate::cursor::Cursor;
+use super::formula::ENDS_FORMULA;
+use crate::cursor::{Cursor, Step};
 use crate::doc::{Cell, Doc};
 use crate::latex::{parse_latex, to_latex};
 use crate::node::{Class, Node};
@@ -12,15 +13,6 @@ impl Editor {
             Some(row) => format!("\\({}\\)", to_latex(&row[range])),
             None => self.now.doc.text_of(range),
         })
-    }
-
-    pub fn cut(&mut self) -> Option<String> {
-        let copied = self.copy()?;
-        self.edit(|e| {
-            e.delete_selection();
-            e.settle();
-        });
-        Some(copied)
     }
 
     pub(super) fn delete_selection(&mut self) -> bool {
@@ -39,45 +31,58 @@ impl Editor {
     pub fn paste(&mut self, text: &str) {
         self.edit(|e| {
             e.delete_selection();
-            let at = e.now.cursor.at;
-            let is_top = e.now.cursor.path.is_empty();
-            let text = text.replace("\r\n", "\n");
-            if is_top && e.is_code(at) {
-                e.now.cursor.at += e.insert_literally(&text);
-                e.settle();
-                return;
-            }
-            let text = if is_top { text } else { on_one_line(&text) };
-            let mut pasted = Doc::load(&text);
-            if is_top {
-                let mut ids = std::collections::BTreeMap::new();
-                for cell in &mut pasted.cells {
-                    if let Some(id) = &mut cell.math {
-                        *id = *ids.entry(*id).or_insert_with(|| e.now.doc.new_id());
-                    }
-                }
-                let end = at + pasted.cells.len();
-                e.now.cursor.at = end;
-                e.now.doc.cells.splice(at..at, pasted.cells);
-                e.join_formulas(end);
-                e.join_formulas(at);
-            } else {
-                let row = if pasted.cells.iter().any(|c| c.math.is_some()) {
-                    let nodes = pasted.nodes(0..pasted.cells.len());
-                    parse_latex(&to_latex(&nodes)).unwrap_or(nodes)
-                } else {
-                    parse_typed(&els(&text), None).row
-                };
-                let path = e.now.cursor.path.clone();
-                e.now.cursor.at += row.len();
-                e.replace(&path, at..at, row);
+            e.put_text(&text.replace("\r\n", "\n"));
+            e.settle();
+        });
+    }
+
+    pub fn put_in_front(&mut self, text: &str) {
+        self.edit(|e| {
+            let front = Doc::load(text);
+            let len = front.cells.len();
+            e.now.doc.put_in(0, front);
+            match e.now.cursor.path.first_mut() {
+                Some(step) => step.node += len,
+                None => e.now.cursor.at += len,
             }
             e.settle();
         });
     }
 
+    fn put_text(&mut self, text: &str) {
+        let is_outside = |c: &Cell| c.text_char().is_some_and(|c| ENDS_FORMULA.contains(c));
+        if self.is_at_every_end() && Doc::load(text).cells.iter().any(is_outside) {
+            self.leave_all();
+        }
+        let Cursor { path, at } = self.now.cursor.clone();
+        if !path.is_empty() {
+            self.put_in_formula(&path, at, &on_one_line(text));
+        } else if self.is_code(at) {
+            self.now.cursor.at += self.insert_literally(text);
+        } else {
+            let pasted = Doc::load(text);
+            let end = at + pasted.cells.len();
+            self.now.cursor.at = end;
+            self.now.doc.put_in(at, pasted);
+            self.join_formulas(end);
+            self.join_formulas(at);
+        }
+    }
+
+    fn put_in_formula(&mut self, path: &[Step], at: usize, text: &str) {
+        let pasted = Doc::load(text);
+        let row = if pasted.cells.iter().any(|c| c.math.is_some()) {
+            let nodes = pasted.nodes(0..pasted.cells.len());
+            parse_latex(&to_latex(&nodes)).unwrap_or(nodes)
+        } else {
+            parse_typed(&els(text), None).row
+        };
+        self.now.cursor.at += row.len();
+        self.replace(path, at..at, row);
+    }
+
     fn join_formulas(&mut self, at: usize) {
-        let cells = &mut self.now.doc.cells;
+        let cells = &self.now.doc.cells;
         let is_space = |c: &Cell| c.text_char() == Some(' ');
         let Some(left) = cells[..at].iter().rposition(|c| !is_space(c)) else {
             return;
@@ -90,9 +95,11 @@ impl Editor {
             return;
         };
         let continues = joins(&cells[left].node) || joins(&cells[right].node);
-        if to == from || (right > left + 1 && !continues) {
+        let is_apart = right > left + 1 || self.is_beside_what_came(left, right);
+        if to == from || (is_apart && !continues) {
             return;
         }
+        let cells = &mut self.now.doc.cells;
         for cell in &mut cells[left + 1..right] {
             cell.math = Some(to);
         }

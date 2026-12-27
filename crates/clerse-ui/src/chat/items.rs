@@ -55,6 +55,7 @@ pub fn tool_view(
     on: Option<ToolHandler>,
     can_open: bool,
     lit: bool,
+    line_from: Option<impl Fn(usize) -> Vec<AnyElement>>,
 ) -> AnyElement {
     let dash = |id: String, finished: bool| -> Option<AnyElement> {
         let on = on.clone().filter(|_| finished)?;
@@ -135,7 +136,7 @@ pub fn tool_view(
     };
     match it {
         Item::Tool(r) if r.verb == "You chose:" => ui::text(size, TEXT_SECONDARY)
-            .when(r.wraps, Styled::whitespace_normal)
+            .whitespace_normal()
             .child(SharedString::from(format!("{} {}", r.verb, r.target)))
             .into_any_element(),
         Item::Tool(r) => one(r, Some(TEXT_HINT)),
@@ -196,7 +197,15 @@ pub fn tool_view(
                     .flex()
                     .flex_col()
                     .gap(u(1.))
-                    .children(g.rows.iter().map(|r| one(r, None)))
+                    .children(g.rows.iter().map(|r| {
+                        match &line_from {
+                            Some(from) => (div().relative().w_full())
+                                .child(one(r, None))
+                                .children(from(r.index))
+                                .into_any_element(),
+                            None => one(r, None),
+                        }
+                    }))
             });
             div().w_full().child(head).children(rows).into_any_element()
         }
@@ -597,6 +606,7 @@ pub fn full_composer(
     let Some(v) = view else {
         return ui::Composer::full(slot, state).on_hit(move |h, w, cx| hit(h, w, cx));
     };
+    let has_numbers = state.context.share.is_some();
     let mut c = ui::Composer::full(slot, state)
         .chips(v.chips.clone())
         .cue(v.cue.as_ref().map(|s| SharedString::from(s.clone())))
@@ -607,7 +617,9 @@ pub fn full_composer(
         c = c.suggest(list, at);
     }
     let mut context = context.clone();
-    context.model = v.model.clone();
+    if !has_numbers {
+        context.model = v.model.clone();
+    }
     c = c.context(context);
     match &v.menu {
         Some((Menu::Attach, rows, cursor)) => c.menu(
@@ -796,7 +808,6 @@ mod turn_time_tests {
             opens: true,
             also: None,
             background: None,
-            wraps: false,
         };
         let one = |time, state| Item::Tool(row(time, state, 0));
         assert_eq!(
@@ -847,7 +858,6 @@ mod turn_time_tests {
             opens: true,
             also: None,
             background: None,
-            wraps: false,
         };
         let edit = |time, state| row("Edit", "+2 \u{2212}1", time, state);
         assert_eq!(edit(says("running 3s"), T::Running).note(), "running 3s");

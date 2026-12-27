@@ -969,6 +969,214 @@
   };
   PREVIEWS.unshift({ id: "drop", name: "Dragging a window", sub: "where it lands: A or B", note: "Drag Branch, Views or Test runner by its tab. Switch between A and B above. The chat stays top left.", mount: mountDrop });
 
+  /* ---- Add a repo to a chat (idea 2026-12-27, not approved): a folder pill in the composer's tool row. All repos of a chat look equal (owner 2026-12-27).
+     The composer, the popup and the quiet line take v3's measured sizes and colours; the window frame is the Subagents preview's (.sg-*). Fake data. ---- */
+  const mountFolder = host => {
+    const { IC, CSS } = SG, DISK = ["projectexample", "api-server", "docs-site", "website", "mobile-app", "load-tests"];   /* what "Add folder" finds, in turn */
+    let repos = [], tOut = 0;
+    host.innerHTML = `<style>${CSS}
+      .fp { --bg: #221E1D; --bd: #3B3634; --comp: #2C2725; --tx: #F0EAE1; --mut: #7B7570; --sub: #ACA69F; --on: #35302E; --line: #3C3735; --brick: #B4473A; --cream: #F1E3C8; --mono: "Geist Mono", ui-monospace, monospace; }
+      .fp .sg-win { width: min(760px, 100%); height: min(560px, calc(100vh - 170px)); min-height: 340px; } .fp .sg-ctl { color: var(--mut); } .fp .sg-pm.dot::before { width: 6px; height: 6px; opacity: .8; }
+      .fp-msgs { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 20px; padding: 28px 38px 8px; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 28px); mask-image: linear-gradient(to bottom, transparent 0, #000 28px); }
+      .fp-msgs > * { flex: none; }
+      .fp-me { align-self: flex-end; max-width: 82%; padding: 10px 16px; border-radius: 18px; background: #2E2927; font-size: 15px; line-height: 1.45; }
+      .fp-re { margin: 0; color: #DED8CF; font: 16.5px/1.58 "Source Serif 4", Georgia, serif; }
+      .fp-line { display: flex; align-items: center; gap: 10px; min-height: 24px; color: var(--mut); font-size: 13px; line-height: normal; animation: fpLine .3s ease-out; } .fp-line::before, .fp-line::after { content: ""; flex: 1; min-width: 12px; height: 1px; background: var(--bd); }
+      .fp-comp { position: relative; flex: none; width: min(calc(100% - 32px), 712px); box-sizing: border-box; margin: 24px auto 16px; padding: 17px 18px 14px; display: flex; flex-direction: column; gap: 15px; background: var(--comp); border-radius: 0 14px 14px 14px; }
+      .fp-br { position: absolute; left: 0; top: -24px; height: 24px; box-sizing: border-box; padding: 0 6px 0 10px; display: flex; align-items: center; background: var(--comp); border-radius: 8px 0 0 0; font: 12px var(--mono); }
+      .fp-br svg { position: absolute; left: 100%; top: 0; width: 22px; height: 24px; margin-left: -1px; fill: var(--comp); }
+      .fp-comp textarea { all: unset; box-sizing: border-box; width: 100%; min-height: 21px; max-height: 110px; field-sizing: content; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.5 "DM Sans", system-ui, sans-serif; caret-color: #E0A08C; } .fp-comp textarea::placeholder { color: #908983; }
+      .fp-row { display: flex; align-items: center; gap: 12px; color: var(--sub); white-space: nowrap; } .fp-row > * { flex: none; }
+      .fp-n { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 5px; background: var(--on); font: 600 12px var(--mono); } .fp-plus { padding: 2px 4px; font-size: 18px; line-height: 1; }
+      .fp-ctx { margin-left: auto; display: flex; align-items: center; gap: 9px; color: var(--mut); font: 12px var(--mono); } .fp-ctx i { width: 46px; height: 11px; background: linear-gradient(var(--tx), var(--tx)) 0 0 / 5px 100% no-repeat, repeating-linear-gradient(90deg, #45403D 0 3px, transparent 3px 5.2px); }
+      .fp-model { margin-left: 4px; padding: 3px 6px; color: var(--tx); font-size: 13px; line-height: 19.5px; } .fp-model em { margin-left: 3px; font-style: normal; color: #8F8983; }
+      .fp-snd { width: 34px; height: 34px; margin-left: 6px; display: grid; place-items: center; border-radius: 11px; background: var(--brick); color: var(--cream); } .fp-snd svg { width: 17px; height: 17px; }
+      .fp-at { position: relative; } .fp-at button { all: unset; box-sizing: border-box; cursor: pointer; } .fp-at button:focus-visible { outline: 2px solid var(--cream); outline-offset: 2px; }
+      .fp-at .fp-pill { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 6px; color: var(--tx); font-size: 13px; line-height: 19.5px; } .fp-pill:hover, .fp-pill[aria-expanded="true"] { background: var(--on); } .fp-at .fp-pill.none { color: var(--sub); }
+      .fp-pill svg { width: 14px; height: 14px; margin-top: 1px; color: var(--sub); }
+      .fp-tip { position: absolute; left: 16px; bottom: calc(100% + 8px); z-index: 5; display: flex; flex-direction: column; gap: 3px; padding: 6px 10px; border-radius: 8px; background: #38322F; box-shadow: 0 6px 16px rgba(0, 0, 0, .45); color: var(--tx); font-size: 12.5px; line-height: 1.3; opacity: 0; pointer-events: none; transition: opacity .12s; }
+      .fp-tip:empty { display: none; } .fp-pill[aria-expanded="false"]:is(:hover, :focus-visible) + .fp-tip { opacity: 1; }
+      .fp-pop { position: absolute; left: -8px; bottom: calc(100% + 6px); z-index: 5; box-sizing: border-box; width: 215px; padding: 5px; display: flex; flex-direction: column; background: var(--comp); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 26px rgba(0, 0, 0, .55); font-size: 13px; line-height: 19.5px; color: var(--tx); animation: fpIn .3s cubic-bezier(.16, 1, .3, 1) backwards; }
+      .fp-pop[hidden] { display: none; } .fp-pop.out { animation: fpOut .16s ease-in both; pointer-events: none; }
+      .fp-in { flex: none; max-height: 167.5px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #45403D transparent; }
+      .fp-r, .fp-at .fp-pop > button { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; padding: 7px 10px; border-radius: 6px; } .fp-r { height: 33.5px; box-sizing: border-box; align-items: center; gap: 8px; padding: 0 5px 0 10px; }
+      .fp-at .fp-pop > button:hover { background: var(--on); } .fp-at .fp-pop > button:disabled { color: var(--mut); background: none; cursor: default; }
+      .fp-at .fp-x { flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 5px; color: #908983; font-size: 15px; } .fp-at .fp-x:hover { background: var(--on); color: var(--tx); }
+      .fp-pop hr { width: auto; margin: 5px 4px; border: 0; border-top: 1px solid var(--line); }
+      @keyframes fpIn { from { opacity: 0; clip-path: inset(0 0 100% 0 round 12px); transform: translateY(-4px); } 40% { opacity: 1; } to { clip-path: inset(0 0 0 0 round 12px); } }
+      @keyframes fpOut { from { clip-path: inset(0 0 0 0 round 12px); } to { opacity: 0; clip-path: inset(0 0 100% 0 round 12px); transform: translateY(-3px); } }
+      @keyframes fpLine { from { opacity: 0; } }
+      @media (prefers-reduced-motion: reduce) { .fp-pop, .fp-pop.out, .fp-line { animation: none; } .fp-tip { transition: none; } }
+    </style><div class="sg-wrap fp"><div class="sg-st">${["No repo", "One repo", "Two repos"].map((t, n) => `<button type="button" data-n="${n}">${t}</button>`).join("")}</div>
+      <div class="sg-win"><div class="sg-head"><div class="sg-tab"><i></i><b>Chat</b></div><div class="sg-ctl"><span class="sg-pm dot">auto</span>${IC.min}${IC.max}</div></div>
+        <div class="sg-body"><div class="fp-msgs"><div class="fp-me">I want people to stay signed in after they close the page.</div><p class="fp-re">Good idea. Give me the repo and I'll start there.</p>
+            <div class="sg-mark"><i></i><svg viewBox="38 38 436 436" aria-hidden="true"><path d="${MARK_PANE}"/></svg></div></div>
+          <div class="fp-comp"><div class="fp-br">main<svg viewBox="0 0 36 34" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0C8.4 0 11.2 7.3 14 17S20.8 34 30.4 34H36V34H0Z"/></svg></div>
+            <textarea rows="1" placeholder="Reply, or press / for commands" aria-label="Message"></textarea>
+            <div class="fp-row"><span class="fp-n">N</span><span class="fp-plus">+</span>
+              <div class="fp-at"><button type="button" class="fp-pill" aria-expanded="false" aria-describedby="fp-tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="M2 10h20"/></svg><span><span class="fp-name"></span> <span aria-hidden="true">&#8964;</span></span></button>
+                <div class="fp-tip" id="fp-tip" role="tooltip"></div><div class="fp-pop" role="group" aria-label="Repos of this chat" hidden></div></div>
+              <span class="fp-ctx"><i></i>11.8k</span><span class="fp-model">Opus 5.5<em>High</em> &#8964;</span><span class="fp-snd">${IC.send}</span></div></div></div></div></div>`;
+    const q = s => host.querySelector(s), msgs = q(".fp-msgs"), pill = q(".fp-pill"), pop = q(".fp-pop"), isOpen = () => pill.getAttribute("aria-expanded") === "true";
+    const folder = () => DISK.find(r => !repos.includes(r));
+    const drawPop = () => {
+      pop.innerHTML = (repos.length ? `<div class="fp-in">${repos.map(r => `<div class="fp-r"><span>${r}</span><button type="button" class="fp-x" data-rm="${r}" aria-label="Remove ${r}">&times;</button></div>`).join("")}</div><hr>` : "")
+        + `<button type="button" data-pick${folder() ? "" : " disabled"}>Add folder\u2026</button>`; };
+    const show = on => { if (on === isOpen()) return; clearTimeout(tOut); if (!on && pop.contains(document.activeElement)) pill.focus({ preventScroll: true });
+      pill.setAttribute("aria-expanded", String(on)); pop.classList.toggle("out", !on); if (on) { drawPop(); pop.hidden = false; } else tOut = setTimeout(() => { pop.hidden = true; }, 160); };
+    const set = to => { const came = to.filter(r => !repos.includes(r)), gone = repos.filter(r => !to.includes(r)); repos = to;
+      if (came.length || gone.length) { const l = document.createElement("div"); l.className = "fp-line"; l.textContent = came.length ? "Added " + came.join(" and ") : "Removed " + gone.join(" and "); msgs.insertBefore(l, msgs.lastElementChild); msgs.scrollTop = msgs.scrollHeight; }
+      pill.classList.toggle("none", !to.length); q(".fp-name").textContent = to.length > 1 ? to.length + " repos" : to[0] || "No repo"; q(".fp-tip").innerHTML = to.length > 1 ? to.map(r => `<span>${r}</span>`).join("") : "";
+      host.querySelectorAll("[data-n]").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.n === to.length))); if (isOpen()) drawPop(); };
+    const jump = n => { show(false); msgs.querySelectorAll(".fp-line").forEach(l => l.remove()); repos = []; set(DISK.slice(0, n)); };
+    host.addEventListener("click", e => { const b = e.target.closest("button"), d = b && b.dataset; if (!b) return;
+      if (b === pill) show(!isOpen()); else if (d.n) jump(+d.n); else if (d.rm) { set(repos.filter(r => r !== d.rm)); pop.querySelector("button").focus({ preventScroll: true }); }
+      else { show(false); set([...repos, folder()]); } });
+    const away = e => { if (!e.target.closest(".fp-at")) show(false); }; document.addEventListener("pointerdown", away);
+    jump(2);
+    return { key: k => { if (k === "Escape") show(false); else if (k === "r") return "reset"; }, stop: () => { clearTimeout(tOut); document.removeEventListener("pointerdown", away); } };
+  };
+  PREVIEWS.unshift({ id: "repo", name: "Add a repo to a chat", sub: "folder pill in the message box", note: "Click the folder pill to add or remove repos, and hover it to see all their names.", mount: mountFolder });
+
+  /* ---- Five chats on a canvas (idea 2026-12-27, not approved): numbers in the left bar, the chat in use in the middle, four around it.
+     The bar takes v3's measured sizes, its see-through clay as one solid colour. The hover popup is the collapsed Hub's (.cm-ext). Fake data. ---- */
+  const mountFive = host => {
+    const { CSS, esc } = SG, still = matchMedia("(prefers-reduced-motion: reduce)"), PLACES = [[0, 0], [0, -1], [1, 0], [0, 1], [-1, 0]];
+    const START = [["Stay signed in", "projectexample", ""], ["Faster search", "api-server", "working"], ["New landing page", "website", ""], ["Offline mode", "mobile-app", "waiting"], ["Fix the docs", "docs-site", ""]], USED = [5, 4, 2, 3, 1];
+    const MORE = ["load-tests", "design-kit", "billing", "status-page", "data-import", "job-runner"], WORDS = { working: "Working", waiting: "Waiting for you" };
+    const icon = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+    const mark = a => `<svg viewBox="38 38 436 436" aria-hidden="true" ${a}><path fill-rule="evenodd" d="${MARK_BODY}"/><path d="${MARK_PANE}"/></svg>`;
+    const lines = (...w) => `<div class="fv-re">${w.map(x => `<i style="width:${x}%"></i>`).join("")}</div>`, asked = w => `<i class="fv-ask" style="width:${w}%"></i>`;
+    const TALK = asked(44) + lines(94, 88, 61) + asked(30) + lines(90, 72) + asked(52) + lines(96, 91, 84, 38);
+    host.innerHTML = `<style>${CSS}
+      .fv { --bar: #231A17; --canvas: #161211; --grp: #3B2E29; --on: #544640; --tx: #F0EAE1; --sub: #ACA69F; --mut: #8A847E; --glide: cubic-bezier(.2, .9, .25, 1);
+        position: relative; width: 100%; height: calc(100vh - 126px); min-height: 424px; border-radius: 14px; overflow: clip; background: var(--bar); color: var(--tx); font: 14px/1.3 Geist, system-ui, sans-serif; container-type: size; }
+      .fv button { all: unset; box-sizing: border-box; cursor: pointer; } .fv button:focus-visible { outline: 1.5px solid #B0614C; outline-offset: 1px; } .fv [hidden] { display: none !important; }
+      .fv-rail { position: absolute; left: 0; top: 0; width: 64px; height: 100%; padding: 12px 0 8px; display: flex; flex-direction: column; align-items: center; color: var(--sub); }
+      .fv-rail > * { flex: none; } .fv-rail > svg { width: 24px; height: 30px; fill: currentColor; } .fv-word { margin-top: 18px; writing-mode: vertical-rl; font-weight: 600; font-size: 16.4px; line-height: 1; user-select: none; }
+      .fv-grp { margin-top: 8px; padding: 4px; display: flex; flex-direction: column; gap: 2px; border-radius: 14px; background: var(--grp); } .fv-word + .fv-grp { margin-top: 16px; } .fv-sp { flex: 1; }
+      .fv .fv-b { position: relative; width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; font-weight: 500; font-size: 15px; } .fv-b svg { width: 16px; height: 16px; } .fv-new:hover { background: #443631; }
+      .fv-n > span { transition: transform .22s var(--glide), color .15s; } .fv-n.hov > span { transform: scale(1.18); color: var(--tx); } .fv .fv-n[aria-current="true"] { background: var(--on); color: var(--tx); }
+      .fv-dot { width: 7px; height: 7px; border-radius: 50%; } .fv-n .fv-dot { position: absolute; top: 6px; right: 6px; }
+      .fv-dot.working { background: #F1E3C8; animation: fvBreath 1.4s ease-in-out infinite; } .fv-dot.waiting { background: #C9553F; animation: fvPing 1.6s ease-out infinite; }
+      @keyframes fvBreath { 50% { opacity: .35; transform: scale(.7); } } @keyframes fvPing { from { box-shadow: 0 0 0 0 rgba(201, 85, 63, .55); } 70%, 100% { box-shadow: 0 0 0 5px rgba(201, 85, 63, 0); } }
+      .fv-ext { position: absolute; z-index: 5; left: 64px; top: 0; height: 52px; background: var(--bar); white-space: nowrap; border-radius: 0 12px 12px 0; clip-path: inset(-12px 100% -12px 0); pointer-events: none; cursor: pointer; transition: clip-path .18s ease-in, transform .22s var(--glide), width .22s var(--glide); }
+      .fv-ext.show { clip-path: inset(-12px -2px -12px 0); pointer-events: auto; transition: clip-path .24s var(--glide), transform .22s var(--glide), width .22s var(--glide); } .fv-ext.nomove { transition: none; }
+      .fv-ext::before, .fv-ext::after { content: ""; position: absolute; left: 0; width: 12px; height: 12px; pointer-events: none; }
+      .fv-ext::before { top: -12px; background: radial-gradient(circle at 100% 0, transparent 11.5px, var(--bar) 12px); } .fv-ext::after { bottom: -12px; background: radial-gradient(circle at 100% 100%, transparent 11.5px, var(--bar) 12px); }
+      .fv-ext > div { box-sizing: border-box; width: 100%; height: 52px; padding: 0 18px 0 6px; display: flex; align-items: center; gap: 12px; overflow: hidden; } .fv-ext small { font-size: 12px; color: var(--mut); }
+      .fv-cv { position: absolute; left: 64px; top: 12px; right: 14px; bottom: 12px; border-radius: 24px; overflow: clip; background: var(--canvas); }
+      .fv-dots { position: absolute; left: 0; top: 0; transform-origin: 0 0; background: radial-gradient(#24201F calc(1.2px / var(--z)), transparent calc(1.3px / var(--z))) 0 0 / 24px 24px; }
+      .fv-sec { position: absolute; left: 0; top: 0; z-index: 1; width: var(--sw); height: var(--sh); transform-origin: 0 0; border-radius: 16px; background: #1C1614; box-shadow: inset 0 0 0 calc(1.5px / var(--z)) var(--edge); --edge: #54433C; }
+      .fv-sec.cur { z-index: 2; --edge: #6B554C; } .fv-sec.waiting { --edge: #8F3D33; } .fv-sec:not(.cur):has(.fv-go:is(:hover, :focus-visible)) { --edge: #A88A7E; } .fv-sec.gone { z-index: 0; pointer-events: none; }
+      .fv-pan :is(.fv-sec, .fv-dots) { will-change: transform; }
+      .fv-in { position: absolute; inset: 0; padding: 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; opacity: calc(1 - var(--far)); }
+      .fv-h { flex: none; display: flex; align-items: center; gap: 10px; white-space: nowrap; } .fv-h > span { flex: none; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 8px; background: var(--grp); color: var(--sub); font-weight: 500; }
+      .fv-h b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-size: 14.5px; } .fv-h small { flex: none; font-size: 12.5px; color: var(--mut); }
+      .fv-msgs { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; gap: 16px; -webkit-mask-image: linear-gradient(to bottom, transparent, #000 40px); mask-image: linear-gradient(to bottom, transparent, #000 40px); } .fv-msgs > * { flex: none; }
+      .fv-ask { align-self: flex-end; height: 32px; border-radius: 16px; background: #2A2321; } .fv-re { display: flex; flex-direction: column; gap: 10px; } .fv-re i { height: 9px; border-radius: 5px; background: #322A27; }
+      .fv-me { align-self: flex-end; max-width: 82%; box-sizing: border-box; padding: 7px 14px; border-radius: 16px; background: #2E2927; overflow-wrap: anywhere; }
+      .fv-st { flex: none; height: 18px; display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--sub); }
+      .fv-f { flex: none; display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 14px; border-radius: 12px; background: #2C2725; } .fv-f input { all: unset; flex: 1; min-width: 0; height: 32px; caret-color: #E0A08C; } .fv-f input::placeholder { color: #908983; }
+      .fv .fv-f button { height: 32px; padding: 0 14px; border-radius: 8px; background: #B4473A; color: #F1E3C8; font-weight: 600; font-size: 13px; } .fv .fv-f:has(:placeholder-shown) button { background: #3B3330; color: var(--sub); }
+      .fv .fv-go { position: absolute; inset: 0; border-radius: inherit; opacity: var(--far); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(3 * var(--u)); padding: calc(10 * var(--u)); text-align: center; outline: none; }
+      .fv-go > span { position: relative; font-size: calc(26 * var(--u)); font-weight: 500; line-height: 1.2; } .fv-go b { max-width: 100%; overflow-wrap: anywhere; text-wrap: balance; font-weight: 600; font-size: calc(14 * var(--u)); line-height: 1.2; } .fv-go small { font-size: calc(12 * var(--u)); color: var(--mut); }
+      .fv-go .fv-dot { position: absolute; left: calc(100% + 6 * var(--u)); top: 50%; margin-top: calc(-3.5 * var(--u)); width: calc(7 * var(--u)); height: calc(7 * var(--u)); }
+      .fv-map { position: absolute; z-index: 3; right: 14px; bottom: 12px; padding: 6px 10px 8px; border-radius: 16px 0 0 0; background: var(--bar); }
+      .fv-map::before, .fv-map::after { content: ""; position: absolute; width: 16px; height: 16px; background: radial-gradient(circle at 0 0, transparent 15.5px, var(--bar) 16px); } .fv-map::before { right: 0; bottom: 100%; } .fv-map::after { right: 100%; bottom: 0; }
+      .fv .fv-all { width: 100%; height: 26px; margin-bottom: 8px; border-radius: 8px; text-align: center; font-size: 13px; color: var(--sub); } .fv-all:hover { background: var(--grp); } .fv .fv-all[aria-pressed="true"] { background: var(--on); color: var(--tx); }
+      .fv-mb { position: relative; margin: 0 auto; } .fv .fv-mb > * { position: absolute; left: 0; top: 0; }
+      .fv .fv-pip { width: var(--pw); height: var(--ph); display: grid; place-items: center; border-radius: 4px; background: var(--grp); color: var(--sub); font-size: 11px; font-weight: 500; } .fv-pip:hover { color: var(--tx); } .fv .fv-pip.cur { background: var(--on); color: var(--tx); }
+      .fv-view { box-sizing: border-box; border: 1px solid #A09D97; border-radius: 4px; pointer-events: none; }
+      .fv-say { position: absolute; z-index: 4; left: 50%; top: 14px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); box-sizing: border-box; padding: 8px 14px; border-radius: 10px; background: #2C2725; color: var(--tx); font-size: 13px; text-align: center; opacity: 0; pointer-events: none; transition: opacity .2s; } .fv-say.on { opacity: 1; }
+      @container (max-height: 620px) { .fv-tall { display: none !important; } } @container (max-height: 505px) { .fv-mid { display: none !important; } .fv .fv-b { width: 34px; height: 34px; } .fv-n .fv-dot { top: 4px; right: 3px; } }
+      @media (prefers-reduced-motion: reduce) { .fv-ext, .fv-ext.show, .fv-n > span, .fv-say { transition: none; } .fv-dot { animation: none !important; } }
+    </style><div class="sg-wrap" style="max-width:none"><div class="sg-st"><button type="button" data-start="5">Five chats</button><button type="button" data-start="2">Two chats</button></div>
+      <div class="fv"><div class="fv-cv"><div class="fv-dots"></div><div class="fv-say" role="status"></div></div>
+        <nav class="fv-rail" aria-label="Chats">${mark("")}<div class="fv-word" aria-hidden="true">clerse</div>
+          <div class="fv-grp"><button type="button" class="fv-b fv-new" aria-label="New chat">${icon('<path d="M5 12h14"/><path d="M12 5v14"/>')}</button></div>
+          <div class="fv-grp">${[1, 2, 3, 4, 5].map(n => `<button type="button" class="fv-b fv-n" data-n="${n}"><span>${n}</span><i class="fv-dot"></i></button>`).join("")}</div><div class="fv-sp"></div>
+          <div class="fv-grp fv-tall" aria-hidden="true"><span class="fv-b">?</span></div><span class="fv-b fv-tall" style="margin:22px 0 3px" aria-hidden="true">${icon('<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>')}</span>
+          <div class="fv-grp" aria-hidden="true"><span class="fv-b fv-mid">${mark('fill="none" stroke="currentColor" stroke-width="30" stroke-linejoin="round"')}</span><span class="fv-b">${icon('<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>')}</span></div></nav>
+        <div class="fv-map"><button type="button" class="fv-all">See all</button><div class="fv-mb"><div class="fv-view"></div></div></div>
+        <div class="fv-ext"><div></div></div></div></div>`;
+    const q = s => host.querySelector(s), app = q(".fv"), cv = q(".fv-cv"), dots = q(".fv-dots"), map = q(".fv-mb"), eye = q(".fv-view"), pop = q(".fv-ext"), say = q(".fv-say"), put = (e, x, y, z) => { e.style.transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px)` + (z ? ` scale(${z})` : ""); };
+    let chats = [], left = [], cur = null, last = null, tick = 5, repoAt = 0, raf = 0, sayOut = 0, L = null; const cam = { x: 0, y: 0, far: 0 };   /* places and camera count in arms, -1 to 1; far goes from one chat (0) to all five (1) */
+
+    const layout = () => {
+      const W = cv.clientWidth, H = cv.clientHeight, sw = W - 2 * Math.max(128, Math.ceil((W - 680) / 2)), sh = H - 2 * Math.max(62, Math.ceil((H - 480) / 2)), dx = (W + sw) / 2 - Math.round(W * .03), dy = (H + sh) / 2 - Math.round(H * .03);
+      const w = 2 * dx + sw, h = 2 * dy + sh, all = Math.min((W - 40) / w, (H - 40) / h), m = Math.min((W < 800 ? 100 : 150) / w, 110 / h), ex = 24 * Math.ceil(Math.max(dx + W / 2, W / 2 / all) / 24 + 1), ey = 24 * Math.ceil(Math.max(dy + H / 2, H / 2 / all) / 24 + 1);
+      L = { W, H, sw, sh, dx, dy, all, m, mw: w * m, mh: h * m, ex, ey };
+      dots.style.width = 2 * ex + "px"; dots.style.height = 2 * ey + "px"; map.style.width = L.mw + "px"; map.style.height = L.mh + "px";
+      for (const [k, v] of [["--sw", sw + "px"], ["--sh", sh + "px"], ["--u", 1 / all + "px"], ["--pw", sw * m + "px"], ["--ph", sh * m + "px"]]) app.style.setProperty(k, v);
+      draw(); };
+    const draw = () => {
+      const { W, H, sw, sh, dx, dy, m, mw, mh } = L, z = Math.pow(L.all, cam.far), at = (x, y) => [W / 2 + (x - cam.x * dx) * z, H / 2 + (y - cam.y * dy) * z];
+      cv.style.setProperty("--z", z); cv.style.setProperty("--far", cam.far); put(dots, ...at(-L.ex, -L.ey), z);
+      for (const c of [...chats, ...left]) { put(c.el, ...at(c.x * dx - sw / 2, c.y * dy - sh / 2), z); put(c.pip, mw / 2 + (c.x * dx - sw / 2) * m, mh / 2 + (c.y * dy - sh / 2) * m); c.el.style.opacity = c.pip.style.opacity = c.o; }
+      const span = (size, mid, half) => { const a = Math.max(-4, size / 2 + (mid - half) * m); return [a, Math.min(size + 4, size / 2 + (mid + half) * m) - a]; }, [ex, ew] = span(mw, cam.x * dx, W / 2 / z), [ey, eh] = span(mh, cam.y * dy, H / 2 / z);   /* the view on the map, cut off just outside the five */
+      put(eye, ex, ey); eye.style.width = ew + "px"; eye.style.height = eh + "px"; };
+
+    /* One clock for the camera and every chat: a chat that moves together with the view keeps the same place on screen. */
+    const move = (x, y, far) => {
+      cancelAnimationFrame(raf); const t0 = performance.now(), len = still.matches ? 0 : 680, a = { ...cam }, from = [...chats, ...left].map(c => [c, c.x, c.y, c.o]), mix = (p, r, t) => p + (r - p) * t, part = t => Math.min(1, Math.max(0, t));
+      cv.classList.toggle("fv-pan", !!len && a.far === far);   /* only while the size stays: a layer kept through a zoom is drawn blurred */
+      const step = now => {
+        const t = len ? part((now - t0) / len) : 1, e = t < .5 ? 4 * t * t * t : 1 - Math.pow(2 - 2 * t, 3) / 2;
+        cam.x = mix(a.x, x, e); cam.y = mix(a.y, y, e); cam.far = mix(a.far, far, e);
+        for (const [c, cx, cy, o] of from) { const [px, py] = PLACES[c.place]; c.x = mix(cx, px, e); c.y = mix(cy, py, e); c.o = mix(o, c.gone ? 0 : 1, part(c.gone ? t / .45 : (t - .3) / .7)); }
+        draw(); if (t < 1) { raf = requestAnimationFrame(step); return; }
+        left.forEach(c => { c.el.remove(); c.pip.remove(); }); left = []; cv.classList.remove("fv-pan"); };
+      step(t0); };
+
+    const refresh = () => {
+      host.querySelectorAll(".fv-n").forEach(b => { const c = chats.find(c => c.n === +b.dataset.n); b.hidden = !c; if (!c) return; b.setAttribute("aria-label", [`Chat ${c.n}`, c.name, c.repo, WORDS[c.st]].filter(Boolean).join(", ")); b.setAttribute("aria-current", String(c === cur)); b.lastElementChild.className = "fv-dot " + c.st; });
+      for (const c of [...chats, ...left]) { const on = c === cur, e = c.el, t = (s, v) => e.querySelectorAll(s).forEach(x => { x.textContent = v; });
+        e.className = "fv-sec " + c.st + (on ? " cur" : "") + (c.gone ? " gone" : ""); e.inert = !!c.gone; e.querySelector(".fv-in").inert = !on; e.querySelector(".fv-go").inert = on; t("b", c.name); t("small", c.repo); e.setAttribute("aria-label", c.name); e.querySelector("input").setAttribute("aria-label", "Message to " + c.name); e.querySelector(".fv-go").setAttribute("aria-label", `Go to chat ${c.n}, ${c.name}`);
+        e.querySelector(".fv-go .fv-dot").className = "fv-dot " + c.st; e.querySelector(".fv-st").innerHTML = c.st ? `<i class="fv-dot ${c.st}"></i>${WORDS[c.st]}` : ""; c.pip.classList.toggle("cur", on); c.pip.inert = !!c.gone; c.pip.setAttribute("aria-label", `Go to chat ${c.n}, ${c.name}`); }
+      q(".fv-all").setAttribute("aria-pressed", String(!cur)); };
+    const make = (n, name, repo, st, used, place, talk) => {
+      const el = document.createElement("section"), pip = document.createElement("button"), c = { n, name, repo, st, used, place, x: PLACES[place][0], y: PLACES[place][1], o: 1, el, pip }; pip.type = "button"; pip.className = "fv-pip"; pip.textContent = n; pip.onclick = () => go(c);
+      el.innerHTML = `<div class="fv-in"><div class="fv-h"><span>${n}</span><b></b><small></small></div><div class="fv-msgs">${talk}</div><div class="fv-st"></div><form class="fv-f"><input placeholder="${talk ? "Reply" : "Write the first message"}" maxlength="200" autocomplete="off"><button type="submit">Send</button></form></div><button type="button" class="fv-go"><span>${n}<i class="fv-dot"></i></span><b></b><small></small></button>`;
+      el.querySelector(".fv-go").onclick = () => go(c); el.querySelector("form").onsubmit = e => { e.preventDefault(); send(c); };
+      cv.insertBefore(el, say); map.insertBefore(pip, eye); chats.push(c); return c; };
+
+    const go = c => { cur = last = c; refresh(); move(...PLACES[c.place], 0); c.el.querySelector("input").focus({ preventScroll: true }); };
+    const seeAll = () => { if (!cur) return go(last); cur = null; refresh(); move(0, 0, 1); };
+    const send = c => {
+      const box = c.el.querySelector("input"), text = box.value.trim(), msgs = c.el.querySelector(".fv-msgs"), me = document.createElement("div"); if (!text) return box.focus({ preventScroll: true });
+      box.value = ""; box.placeholder = "Reply"; me.className = "fv-me"; me.textContent = text; msgs.append(me); if (c.fresh) { c.fresh = false; c.name = text.length > 30 ? text.slice(0, 29).trim() + "\u2026" : text; }
+      const mid = chats.find(x => !x.place); if (mid !== c) { mid.place = c.place; c.place = 0; }
+      c.used = ++tick; c.st = "working"; clearTimeout(c.timer); c.timer = setTimeout(() => { c.st = ""; msgs.insertAdjacentHTML("beforeend", lines(92, 57)); refresh(); }, 12000); go(c); };
+    const add = () => {
+      const old = chats.length < 5 ? null : chats.filter(c => !c.st).sort((a, b) => a.used - b.used)[0];
+      if (old === undefined) { say.textContent = "No room for a new chat: all five are working or waiting for you."; say.classList.add("on"); clearTimeout(sayOut); sayOut = setTimeout(() => say.classList.remove("on"), 4000); return; }
+      if (old) { old.gone = true; left.push(old); chats = chats.filter(c => c !== old); }
+      const mid = chats.find(c => !c.place), n = [1, 2, 3, 4, 5].find(n => !chats.some(c => c.n === n)); if (mid) mid.place = [1, 2, 3, 4].find(p => !chats.some(c => c.place === p));
+      while (chats.some(c => c.repo === MORE[repoAt % MORE.length])) repoAt++;
+      const c = make(n, "New chat", MORE[repoAt++ % MORE.length], "", ++tick, 0, ""); c.fresh = true; c.o = 0; go(c); };
+    const start = k => { cancelAnimationFrame(raf); [...chats, ...left].forEach(c => { clearTimeout(c.timer); c.el.remove(); c.pip.remove(); }); chats = []; left = []; tick = 5; repoAt = 0; cv.classList.remove("fv-pan"); say.classList.remove("on"); Object.assign(cam, { x: 0, y: 0, far: 0 });
+      START.slice(0, k).forEach((s, i) => make(i + 1, ...s, USED[i], i, TALK)); cur = last = chats[0]; host.querySelectorAll("[data-start]").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.start === k))); refresh(); layout(); };
+
+    let hov = null, popOut = 0;   /* the Hub's own steps (extShow and extHide in v3's menu.js): open by growing out of the bar, then glide from number to number */
+    const popHide = () => { clearTimeout(popOut); popOut = setTimeout(() => { pop.classList.remove("show"); if (hov) hov.classList.remove("hov"); hov = null; }, 80); };
+    const popShow = b => {
+      clearTimeout(popOut); const was = pop.classList.contains("show"), inn = pop.firstElementChild, c = chats.find(c => c.n === +b.dataset.n); if (was && hov === b) return;
+      if (hov) hov.classList.remove("hov"); hov = b; b.classList.add("hov");
+      const y = Math.round(b.getBoundingClientRect().top - app.getBoundingClientRect().top + b.offsetHeight / 2 - 26), w0 = pop.offsetWidth; inn.innerHTML = `<span>${esc(c.name)}</span><small>${esc(c.repo)}</small>`; pop.style.width = "auto"; const w1 = pop.offsetWidth;
+      if (was && !still.matches) { pop.style.width = w0 + "px"; void pop.offsetWidth; put(pop, 0, y); pop.style.width = w1 + "px"; inn.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: "ease-out" }); }
+      else { pop.classList.add("nomove"); put(pop, 0, y); pop.style.width = w1 + "px"; void pop.offsetWidth; pop.classList.remove("nomove"); void pop.offsetWidth; pop.classList.add("show"); } };
+    app.addEventListener("mouseover", e => { const b = e.target.closest(".fv-n"); if (b) popShow(b); else if (e.target.closest(".fv-ext")) clearTimeout(popOut); else if (hov) popHide(); });
+    app.addEventListener("mouseleave", popHide); app.addEventListener("focusin", e => { if (e.target.matches(".fv-n:focus-visible")) popShow(e.target); }); app.addEventListener("focusout", e => { if (e.target === hov && !hov.matches(":hover")) popHide(); });
+    pop.addEventListener("click", () => { if (hov) hov.click(); });
+
+    q(".fv-new").onclick = add; q(".fv-all").onclick = seeAll; host.querySelectorAll(".fv-n").forEach(b => { b.onclick = () => go(chats.find(c => c.n === +b.dataset.n)); }); host.querySelectorAll("[data-start]").forEach(b => { b.onclick = () => start(+b.dataset.start); });
+    host.addEventListener("keydown", e => { if (e.target.matches("input")) e.stopPropagation(); });   /* the page takes every key outside a text box */
+    const size = new ResizeObserver(layout); start(5); size.observe(cv);
+    return { key: k => k === "r" ? "reset" : undefined, stop: () => { cancelAnimationFrame(raf); size.disconnect(); clearTimeout(sayOut); clearTimeout(popOut); chats.forEach(c => clearTimeout(c.timer)); } };
+  };
+  PREVIEWS.unshift({ id: "five", name: "Five chats on a canvas", sub: "numbers in the left bar", note: "Hover a number to see its name, click it to go there, and send a message to move that chat to the middle.", mount: mountFive });
+
   const items = document.getElementById("pv-items"), stage = document.getElementById("pv-stage");
   let live = null, curP = null;
   const pick = p => {
