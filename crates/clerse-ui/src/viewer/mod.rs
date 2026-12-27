@@ -437,14 +437,19 @@ const ZERO: Rect = Rect {
     h: 0.,
 };
 
-pub fn item_for_tool(n: &Node, t: usize) -> Option<ViewItem> {
-    let tc = n.content.tools.get(t)?;
+fn kind_and_path(tc: &ToolCall) -> Option<(ViewKind, Option<String>)> {
     let kind = match attach_kind(tc.kind)? {
         WinKind::Diff => ViewKind::Diff,
         WinKind::Terminal => ViewKind::Output,
         _ => ViewKind::File,
     };
     let path = Some(str_of(&tc.input, "file_path")).filter(|p| !p.is_empty());
+    Some((kind, path))
+}
+
+pub fn item_for_tool(n: &Node, t: usize) -> Option<ViewItem> {
+    let tc = n.content.tools.get(t)?;
+    let (kind, path) = kind_and_path(tc)?;
     let title = match kind {
         ViewKind::Output => shown(&str_of(&tc.input, "command")).into_owned(),
         _ => file_name(path.as_deref().unwrap_or(&tc.name)),
@@ -475,10 +480,14 @@ pub fn find_tool(model: &Model, node: NodeId, t: usize) -> Option<ViewId> {
 }
 
 pub fn holder<'a>(model: &'a Model, n: &Node, uses: &[usize]) -> Option<&'a View> {
+    let is_its = |item: &ViewItem, tc: &ToolCall| match &item.tool_use_id {
+        Some(id) => *id == tc.id,
+        None if item.kind != ViewKind::File || item.path.is_none() => false,
+        None => kind_and_path(tc) == Some((item.kind, item.path.clone())),
+    };
     let made_from = |v: &View| {
-        let id = v.item.tool_use_id.as_ref();
-        let mut ids = uses.iter().filter_map(|&t| n.content.tools.get(t));
-        v.item.node_id == Some(n.id) && ids.any(|t| Some(&t.id) == id)
+        let mut calls = uses.iter().filter_map(|&t| n.content.tools.get(t));
+        v.item.node_id == Some(n.id) && calls.any(|tc| is_its(&v.item, tc))
     };
     model.views.iter().rev().find(|v| made_from(v))
 }
@@ -850,7 +859,7 @@ pub fn plan_pin(model: &mut Model, paths: &[String], here: impl Fn(&View) -> boo
     for path in paths {
         let is_file = |v: &&View| {
             matches!(v.item.kind, ViewKind::File | ViewKind::Image)
-                && v.item.tool_use_id.is_none()
+                && v.item.node_id.is_none()
                 && v.item.path.as_ref() == Some(path)
         };
         let held = (model.views.iter())
