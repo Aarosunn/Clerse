@@ -149,7 +149,7 @@ impl Workbench {
         } else {
             let o = ui::left_popup_origin(ui::left_popup_rect(chat, top, 0.));
             let reach = ui::Reached::default();
-            beside.push(popup_beside(win, r, ui::Hang::Down(top), s.closing, &reach));
+            beside.push(popup_beside(win, r, ui::Hang::Down(top), &reach));
             (at.left(u(o.x)).top(u(o.y))).child(ui::left_popup(
                 reveal,
                 s.closing,

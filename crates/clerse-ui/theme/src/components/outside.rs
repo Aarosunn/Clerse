@@ -14,7 +14,7 @@ pub type Reached = Rc<Cell<Reach>>;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Hang {
     Down(f32),
-    Up(f32),
+    Up { top: f32, bottom: f32 },
     Around(f32),
 }
 
@@ -30,7 +30,10 @@ impl Outside {
         self.edge -= x;
         self.hang = match self.hang {
             Hang::Down(at) => Hang::Down(at - y),
-            Hang::Up(at) => Hang::Up(at - y),
+            Hang::Up { top, bottom } => Hang::Up {
+                top: top - y,
+                bottom: bottom - y,
+            },
             Hang::Around(at) => Hang::Around(at - y),
         };
         self
@@ -40,7 +43,10 @@ impl Outside {
         let Reach { out, height } = self.reach.get();
         let (top, radius) = match self.hang {
             Hang::Down(top) => (top, LEFT_POPUP_RADIUS + OUTLINE_PAD),
-            Hang::Up(bottom) => (bottom - height, LEFT_POPUP_RADIUS + OUTLINE_PAD),
+            Hang::Up { top, bottom } => {
+                let top = (bottom - height).max(top);
+                (top, LEFT_POPUP_RADIUS + OUTLINE_PAD)
+            }
             Hang::Around(middle) => (middle - height / 2., OUTLINE_FAN_RADIUS),
         };
         Bulge {
@@ -74,7 +80,9 @@ mod tests {
             (b.top, b.bottom, b.out, b.radius)
         };
         assert_eq!(of(Hang::Down(150.)), (86., 214., 296., 32.));
-        assert_eq!(of(Hang::Up(250.)), (86., 214., 296., 32.));
+        let up = |top, bottom| Hang::Up { top, bottom };
+        assert_eq!(of(up(60., 250.)), (86., 214., 296., 32.));
+        assert_eq!(of(up(180., 250.)), (116., 244., 296., 32.), "too tall");
         assert_eq!(of(Hang::Around(200.)), (86., 214., 296., 70.));
     }
 }

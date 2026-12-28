@@ -183,21 +183,19 @@ impl Shows {
             None => (title.into_any_element(), title_w),
         };
         let tab_w = TITLE_X + DOT + DOT_GAP + title_w + TAIL;
-        let line = if self.state == SectionState::Waiting {
-            SECTION_LINE_WAITING
-        } else {
-            SECTION_LINE
+        let line = match (self.state, self.plain, self.dim) {
+            (SectionState::Waiting, ..) => SECTION_LINE_WAITING,
+            (_, false, _) => SECTION_LINE,
+            (_, true, false) => SECTION_ALONE_LINE,
+            (_, true, true) => FRAME,
         };
-        let fill = if self.dim {
-            SECTION_BOX_DIM_A
-        } else {
-            SECTION_BOX_A
+        let fill = match (self.plain, self.dim) {
+            (false, false) => SECTION_BOX_A,
+            (false, true) => SECTION_BOX_DIM_A,
+            (true, false) => SECTION_ALONE_A,
+            (true, true) => SECTION_ALONE_DIM_A,
         };
         let shape = if self.plain {
-            let (fill, line) = match self.dim {
-                true => (SECTION_ALONE_DIM_A, FRAME),
-                false => (SECTION_ALONE_A, SECTION_ALONE_LINE),
-            };
             let paint = move |b, (), window: &mut Window, _: &mut App| {
                 let k = f32::from(window.rem_size()) / 16.;
                 let (fill, line) = (color_a(fill), color(line));

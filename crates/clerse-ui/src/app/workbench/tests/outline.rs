@@ -403,7 +403,9 @@ fn margins(wb: &Entity<Workbench>, cx: &mut VisualTestContext, popup: &'static s
     let (_, above, below) = clerse_theme::components::LEFT_POPUP_ROOM;
     let shown = cx.debug_bounds(popup).expect("it is open");
     let (pan, bulge) = wb.read_with(cx, |t, _| {
-        let holder = t.room.holder.as_ref().expect("it needs room");
+        let [holder] = &t.room.holders[..] else {
+            panic!("it needs room")
+        };
         (t.drawn_camera().pan.y, holder.outside.bulge())
     });
     let top = f32::from(shown.top()) + above - pan;
