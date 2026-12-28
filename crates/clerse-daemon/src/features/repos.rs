@@ -54,8 +54,7 @@ impl Look {
         Ok(())
     }
 
-    /// `None`: a folder came since that was not looked at.
-    pub(crate) fn seen(&self, app: &App) -> Result<Option<Vec<ChatRepos>>, RpcError> {
+    pub(crate) fn if_all_seen(&self, app: &App) -> Result<Option<Vec<ChatRepos>>, RpcError> {
         let repo = |path: String| {
             let there = *self.there.get(&path)?;
             Some(Repo { path, there })
@@ -136,7 +135,7 @@ pub(crate) async fn tell(app: &App, changed: Changed) -> Result<Look, RpcError> 
     while !is_told {
         look.at_new_ones(app).await?;
         let _order = app.clear_changes();
-        for chat in look.seen(app)?.into_iter().flatten() {
+        for chat in look.if_all_seen(app)?.into_iter().flatten() {
             app.emit(changed.project, Event::ChatReposUpdated { chat });
             is_told = true;
         }

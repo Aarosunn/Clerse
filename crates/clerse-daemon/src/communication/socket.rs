@@ -845,7 +845,7 @@ fn say_repos(
     app.spawn(async move {
         let looked = look.at_new_ones(&app_c).await;
         answer.send_or_go_on(move |answer| {
-            match looked.and_then(|()| look.seen(&app_c)) {
+            match looked.and_then(|()| look.if_all_seen(&app_c)) {
                 Ok(Some(chats)) => return Some(said(chats)),
                 Ok(None) => say_repos(&app_c, answer(), look, said),
                 Err(e) => return Some(Err(e)),
