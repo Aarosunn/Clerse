@@ -183,6 +183,8 @@ fn a_cleared_branch_shows_the_cli_that_is_picked_for_it(cx: &mut TestAppContext)
     }
 }
 
+const PATH_EDGE: f32 = 0.5;
+
 fn bar_of(cx: &mut VisualTestContext, tab: &'static str) -> String {
     later(cx, 2000);
     let tab = cx.debug_bounds(tab).expect("the window has a bar");
@@ -191,6 +193,7 @@ fn bar_of(cx: &mut VisualTestContext, tab: &'static str) -> String {
     let scene = cx.scene();
     let fills = scene.iter().filter_map(|line| {
         let ([x, y, _, h], look) = drawn_at(line)?;
+        let h = h - 2. * PATH_EDGE;
         let is_bar = near(x, tab.left()) && near(y, tab.top()) && near(h, tab.size.height);
         look.split_once(" path ").filter(|_| is_bar)
     });
@@ -263,9 +266,11 @@ fn fill_and_line_of_section(cx: &mut VisualTestContext, chat: i64) -> [String; 2
     let shapes = scene.iter().filter_map(|line| {
         let ([x, y, w, h], look) = drawn_at(line)?;
         let ends = near(x, left) && near(w, width) && near(y + h, top + height);
-        ends.then(|| colours_in(look))
+        ends.then(|| (w, colours_in(look)))
     });
-    let colours: Vec<_> = shapes.flatten().collect();
+    let mut fill_then_line: Vec<_> = shapes.collect();
+    fill_then_line.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+    let colours: Vec<_> = fill_then_line.into_iter().flat_map(|(_, c)| c).collect();
     colours.try_into().expect("a section is a fill and a line")
 }
 
@@ -537,9 +542,10 @@ fn the_window_its_box_and_the_messages_have_the_greys_of_its_cli_picked_or_not(
                 let shapes = shapes_of_window(cx, name);
                 let [_, _, width, height] = place_of(cx, name);
                 let is_body = |[_, _, w, h]: [f32; 4]| w > width - 4. && h > height / 2.;
-                let body = shapes.iter().find(|(at, _)| is_body(*at));
-                let body = colours_in(&body.expect("a window has a body").1);
-                assert_eq!(body[0], of_window(fill), "{agent:?}, {picked}, {name}");
+                let bodies = shapes.iter().filter(|(at, _)| is_body(*at));
+                let fills = bodies.map(|(_, look)| colours_in(look).swap_remove(0));
+                let seen: Vec<_> = fills.filter(|fill| numbers_of(fill)[3] > 0.).collect();
+                assert_eq!(seen, [of_window(fill)], "{agent:?}, {picked}, {name}");
                 let drawn: HashSet<_> = shapes.iter().flat_map(|s| colours_in(&s.1)).collect();
                 for of in [line, CHAT_BOX] {
                     let grey = of_window(of);
