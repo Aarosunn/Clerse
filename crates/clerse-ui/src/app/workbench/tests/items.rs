@@ -607,10 +607,10 @@ fn editing_a_reply_in_pieces_edits_the_whole_reply(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_long_status_ends_in_an_ellipsis(cx: &mut TestAppContext) {
-    use clerse_theme::components::{composer_status, status_words};
+    use clerse_theme::components::composer_status;
     let (_wb, cx) = open_live(cx);
-    let mut drawn = |status: &str, error| {
-        let words = status_words(status, error);
+    let mut drawn = |status: &str| {
+        let words = gpui::StyledText::new(status.to_string());
         let layout = words.layout().clone();
         cx.draw(
             gpui::point(px(0.), px(0.)),
@@ -619,13 +619,10 @@ fn a_long_status_ends_in_an_ellipsis(cx: &mut TestAppContext) {
         );
         layout.text()
     };
-    assert_eq!(drawn("btw: short", false), "btw: short");
+    assert_eq!(drawn("btw: short"), "btw: short");
     let long = "word ".repeat(60);
-    for error in [false, true] {
-        let got = drawn(&long, error);
-        assert!(got.ends_with('\u{2026}') && got.len() < long.len(), "{got}");
-        assert_eq!(got.starts_with("error"), error);
-    }
+    let got = drawn(&long);
+    assert!(got.ends_with('\u{2026}') && got.len() < long.len(), "{got}");
 }
 
 fn chosen_height(

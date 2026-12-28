@@ -510,7 +510,7 @@ impl Workbench {
         }
         self.input_win = box_at.filter(|_| coming.is_none());
         let status = self.status_at(box_at);
-        let error = matches!(status, Some((_, Tone::Failed)));
+        let error = matches!(status, Some((_, Tone::Failed { .. })));
         let refused = self.draw_refused_drop(box_at.filter(|_| !error), cx);
         let status = refused.or(status);
         let for_coming = self.typed_for_coming(cx);
@@ -838,7 +838,9 @@ impl Workbench {
         let scope = l.model.status_scope();
         let here = scope.is_none_or(|n| l.win_of_node.get(&n).copied() == win);
         let tone = match l.model.status_is_error() {
-            true => Tone::Failed,
+            true => Tone::Failed {
+                folder: l.model.folder_in_status().map(str::to_owned),
+            },
             false => Tone::Said,
         };
         (here && !l.model.status.is_empty()).then(|| (l.model.status.clone(), tone))

@@ -1,3 +1,4 @@
+use super::error_words::ErrorWords;
 use super::folders::{FolderHandler, ICON_ONLY_W};
 use super::model_picker::LONG_NAME;
 use super::*;
@@ -10,17 +11,6 @@ use gpui::{
 };
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
-pub fn status_words(status: &str, error: bool) -> StyledText {
-    let lead = if error { "error  " } else { "" };
-    StyledText::new(format!("{lead}{status}")).with_highlights([(
-        0..lead.len(),
-        HighlightStyle {
-            color: Some(color(DANGER)),
-            ..Default::default()
-        },
-    )])
-}
-
 fn refused_words(words: &str, key: Option<&str>) -> StyledText {
     let lighter = HighlightStyle {
         color: Some(color(TEXT)),
@@ -32,10 +22,10 @@ fn refused_words(words: &str, key: Option<&str>) -> StyledText {
 }
 
 fn status_line(said: &ComposerStatus) -> impl IntoElement + use<> {
-    let status = match said.tone {
-        Tone::Said => composer_status(status_words(&said.words, false)),
-        Tone::Failed => wrapped_status(status_words(&said.words, true)),
-        Tone::Refused { key } => composer_status(refused_words(&said.words, key)),
+    let status = match &said.tone {
+        Tone::Said => composer_status(StyledText::new(said.words.clone())),
+        Tone::Failed { folder } => error_status(&said.words, folder.as_deref()),
+        Tone::Refused { key } => composer_status(refused_words(&said.words, *key)),
     };
     status
         .id("composer-status-tip")
@@ -62,25 +52,17 @@ pub fn composer_status(words: StyledText) -> Div {
         )
 }
 
-fn wrapped_status(words: StyledText) -> Div {
+fn error_status(words: &str, folder: Option<&str>) -> Div {
     div()
         .debug_selector(|| "composer-status".into())
         .flex_1()
         .min_w_0()
-        .flex()
-        .justify_end()
         .pl(u(STATUS_PAD_LEFT))
         .pr(u(STATUS_PAD_RIGHT))
-        .child(
-            status_text(words)
-                .min_w_0()
-                .whitespace_normal()
-                .text_ellipsis()
-                .line_clamp(WRAPPED_STATUS_LINES),
-        )
+        .child(status_text(ErrorWords::new(words, folder)))
 }
 
-fn status_text(words: StyledText) -> Div {
+fn status_text(words: impl IntoElement) -> Div {
     text(TYPE_LABEL, TEXT_SECONDARY)
         .line_height(gpui::relative(STATUS_LINE))
         .child(words)
@@ -91,8 +73,6 @@ const STATUS_LINE: f32 = 1.25;
 const STATUS_PAD_LEFT: f32 = 12.;
 
 const STATUS_PAD_RIGHT: f32 = 4.;
-
-const WRAPPED_STATUS_LINES: usize = 3;
 
 const PILL_GIVES_WAY: f32 = 1000.;
 
@@ -161,10 +141,10 @@ pub struct ComposerStatus {
     pub tone: Tone,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Tone {
     Said,
-    Failed,
+    Failed { folder: Option<String> },
     Refused { key: Option<&'static str> },
 }
 
