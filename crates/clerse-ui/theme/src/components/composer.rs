@@ -31,12 +31,12 @@ fn refused_words(words: &str, key: Option<&str>) -> StyledText {
 }
 
 fn status_line(said: &ComposerStatus) -> impl IntoElement + use<> {
-    let words = match said.tone {
-        Tone::Said => status_words(&said.words, false),
-        Tone::Failed => status_words(&said.words, true),
-        Tone::Refused { key } => refused_words(&said.words, key),
+    let status = match said.tone {
+        Tone::Said => composer_status(status_words(&said.words, false)),
+        Tone::Failed => wrapped_status(status_words(&said.words, true)),
+        Tone::Refused { key } => composer_status(refused_words(&said.words, key)),
     };
-    composer_status(words)
+    status
         .id("composer-status-tip")
         .when(said.words.chars().count() > LONG_STATUS, |d| {
             d.tooltip(text_tip(said.words.clone()))
@@ -51,19 +51,47 @@ pub fn composer_status(words: StyledText) -> Div {
         .min_w_0()
         .h(u(TYPE_LABEL * STATUS_LINE))
         .child(
-            text(TYPE_LABEL, TEXT_SECONDARY)
+            status_text(words)
                 .absolute()
                 .top_0()
-                .left(u(12.))
-                .right(u(4.))
-                .line_height(gpui::relative(STATUS_LINE))
+                .left(u(STATUS_PAD_LEFT))
+                .right(u(STATUS_PAD_RIGHT))
                 .truncate()
-                .text_right()
-                .child(words),
+                .text_right(),
         )
 }
 
+fn wrapped_status(words: StyledText) -> Div {
+    div()
+        .debug_selector(|| "composer-status".into())
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .justify_end()
+        .pl(u(STATUS_PAD_LEFT))
+        .pr(u(STATUS_PAD_RIGHT))
+        .child(
+            status_text(words)
+                .min_w_0()
+                .whitespace_normal()
+                .text_ellipsis()
+                .line_clamp(WRAPPED_STATUS_LINES),
+        )
+}
+
+fn status_text(words: StyledText) -> Div {
+    text(TYPE_LABEL, TEXT_SECONDARY)
+        .line_height(gpui::relative(STATUS_LINE))
+        .child(words)
+}
+
 const STATUS_LINE: f32 = 1.25;
+
+const STATUS_PAD_LEFT: f32 = 12.;
+
+const STATUS_PAD_RIGHT: f32 = 4.;
+
+const WRAPPED_STATUS_LINES: usize = 3;
 
 const ROOMY_NAME: usize = 12;
 
@@ -649,13 +677,17 @@ fn head(shows: &Head, _: &mut Window, _: &mut App) -> AnyElement {
                 .truncate()
                 .child(shows.branch.clone()),
         );
-    let status = shows.status.as_ref();
+    let beside_tab = (COMPOSER_TAB_H - TYPE_LABEL * STATUS_LINE) / 2.;
+    let status = |said| {
+        let line = div().flex_1().min_w_0().flex().py(u(beside_tab));
+        line.child(status_line(said))
+    };
     div()
         .flex()
-        .items_center()
-        .when(status.is_some(), |d| d.bg(color(shows.fill)))
+        .items_end()
+        .when(shows.status.is_some(), |d| d.bg(color(shows.fill)))
         .child(tab)
-        .children(status.map(status_line))
+        .children(shows.status.as_ref().map(status))
         .into_any_element()
 }
 
