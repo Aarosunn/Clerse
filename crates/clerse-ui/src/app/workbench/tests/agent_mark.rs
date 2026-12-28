@@ -8,10 +8,10 @@ use clerse_theme::components::{AgentLook, PickAt};
 use clerse_theme::tokens::{
     ACCENT, ANTIGRAVITY_COLOURS, BRANCH_WINDOW, BRICK, BUBBLE_FILL, CANVAS_DOT, CHAT_BOX,
     CHAT_CONTROL, CHAT_LINE, CHAT_METER, CHAT_PILL, CHAT_RAISED, CHAT_WINDOW, CHECKBOX_BORDER,
-    CLAUDE_COLOURS, CLAY_HAIRLINE, CODEX_COLOURS, CREAM, FIGURE_PANEL, Grey, MARK_ANTIGRAVITY_EYE,
-    MARK_CODEX_EYE, PERM_CARD_LINE, PILL_FOCUS, POPOUT_LINE, POPOUT_LINE_FOCUS, QUOTE_LINE,
-    SECTION_BOX_DIM_A, SECTION_LINE, SECTION_LINE_WAITING, SEGMENT_SELECTED, SEND_QUIET,
-    TAB_UNSELECTED_FILL, color_a,
+    CLAUDE_COLOURS, CLAY_HAIRLINE, CODEX_COLOURS, CREAM, FIGURE_PANEL, FORMULA_UNREAD, Grey,
+    MARK_ANTIGRAVITY_EYE, MARK_CODEX_EYE, PERM_CARD_LINE, PILL_FOCUS, POPOUT_LINE,
+    POPOUT_LINE_FOCUS, QUOTE_LINE, SECTION_BOX_DIM_A, SECTION_LINE, SECTION_LINE_WAITING,
+    SEGMENT_SELECTED, SEND_QUIET, TAB_UNSELECTED_FILL, color_a,
 };
 
 fn paths_of_mark(cx: &mut VisualTestContext) -> Vec<String> {
@@ -1403,5 +1403,32 @@ fn the_round_buttons_at_the_left_of_a_chat_have_its_greys(cx: &mut TestAppContex
                 assert!(browns.is_empty(), "{agent:?}, {name}: {browns:#?}");
             }
         }
+    }
+}
+
+#[gpui::test]
+fn the_formulas_and_the_math_button_of_a_btw_have_the_greys_of_its_cli(cx: &mut TestAppContext) {
+    for (account, agent) in OF_EVERY_AGENT {
+        let (wb, cx) = with_left_popups(cx, account);
+        cx.update(|w, _| w.activate_window());
+        press_left_popup(&wb, cx, "btw question");
+        later(cx, 2000);
+        click_on(cx, "btw-box");
+        cx.simulate_input(UNREAD);
+        later(cx, 2000);
+        let unread = said_as(agent.grey(FORMULA_UNREAD));
+        let typed = colours_inside(cx, "btw-box");
+        assert!(typed.contains(&unread), "{agent:?}, typed: {typed:?}");
+        selects_all_of_it(cx);
+        let button = [CHAT_RAISED, CHAT_LINE].map(|of| said_as(agent.grey(of)));
+        assert_eq!(
+            fill_and_line_of_button(cx),
+            HashSet::from(button),
+            "{agent:?}"
+        );
+        cx.simulate_keystrokes("enter");
+        later(cx, 2000);
+        let asked = colours_inside(cx, "btw-question");
+        assert!(asked.contains(&unread), "{agent:?}, asked: {asked:?}");
     }
 }
