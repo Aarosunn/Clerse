@@ -16,10 +16,12 @@ pub fn popout_glyph(
     i: Icon,
     tip: &'static str,
     lit: bool,
+    agent: AgentLook,
     on_click: RingHandler,
 ) -> impl IntoElement {
     let id: SharedString = id.into();
     let sel = id.clone();
+    let hover = color(agent.grey(LEFT_POPUP_X_HOVER));
     div()
         .id(ElementId::Name(id))
         .debug_selector(move || sel.to_string())
@@ -30,8 +32,8 @@ pub fn popout_glyph(
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .when(lit, |d| d.bg(color(LEFT_POPUP_X_HOVER)))
-        .hover(|st| st.bg(color(LEFT_POPUP_X_HOVER)))
+        .when(lit, |d| d.bg(hover))
+        .hover(move |st| st.bg(hover))
         .on_click(move |_: &ClickEvent, w, cx| {
             cx.stop_propagation();
             on_click(w, cx);
@@ -194,12 +196,18 @@ pub fn fan_button_live(p: f32, closing: bool) -> Option<bool> {
     (p > 0.).then_some(!closing)
 }
 
-pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Stateful<Div> {
+pub fn round_button(
+    b: RoundButton,
+    agent: AgentLook,
+    scale: f32,
+    live: bool,
+    k: f32,
+) -> gpui::Stateful<Div> {
     let s = FAN_BUTTON * scale;
     let badge = b.badge.map(|b| {
         let (fill, ink) = match b.hot {
             true => (BRICK, CREAM),
-            false => (RADIAL_BADGE, RADIAL_BADGE_TEXT),
+            false => (agent.grey(RADIAL_BADGE), RADIAL_BADGE_TEXT),
         };
         let says = b.text.clone();
         div()
@@ -245,7 +253,7 @@ pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Sta
         .debug_selector(move || sel.to_string())
         .size(u(s))
         .rounded_full()
-        .bg(color(fill))
+        .bg(color(agent.grey(fill)))
         .shadow(vec![gpui::BoxShadow {
             color: color_a(FAN_BUTTON_SHADOW_A),
             offset: point(px(0.), px(8. * k)),
@@ -259,7 +267,9 @@ pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Sta
         .when(live, |d| {
             d.cursor_pointer()
                 .tooltip(text_tip(b.tip.clone()))
-                .when(!b.lit, |d| d.hover(|st| st.bg(color(FAN_BUTTON_HOVER))))
+                .when(!b.lit, |d| {
+                    d.hover(move |st| st.bg(color(agent.grey(FAN_BUTTON_HOVER))))
+                })
                 .keeps_press()
                 .on_click(move |_: &ClickEvent, w, cx| {
                     cx.stop_propagation();
@@ -267,12 +277,13 @@ pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Sta
                 })
         })
         .child(icon(b.icon, u(FAN_GLYPH * scale), color(TEXT)))
-        .child(edge.border_color(color(line)))
+        .child(edge.border_color(color(agent.grey(line))))
         .children(badge)
 }
 
 pub fn arc_fan(
     buttons: Vec<RoundButton>,
+    agent: AgentLook,
     edge_line: u32,
     closing: bool,
     key: impl Into<ElementId>,
@@ -284,7 +295,7 @@ pub fn arc_fan(
     let base = div().absolute().left_0().top_0().size_0();
     motion::timeline(base, key, total, move |d, ms| {
         let (hub, items) = fan_progress(ms, n, closing);
-        let d = d.child(fan_hub(edge_line, hub));
+        let d = d.child(fan_hub(agent.grey(CHAT_WINDOW), edge_line, hub));
         let centres = fan_item_centres(point(0., 0.), n);
         reached.set(if closing {
             fan_reach(hub, &items)
@@ -305,7 +316,7 @@ pub fn arc_fan(
                     let scale = 0.3 + 0.7 * p;
                     let half = FAN_BUTTON * scale / 2.;
                     Some(
-                        round_button(b.clone(), scale, live, k)
+                        round_button(b.clone(), agent, scale, live, k)
                             .absolute()
                             .left(u(c.x * p - half))
                             .top(u(c.y * p - half))
@@ -316,7 +327,7 @@ pub fn arc_fan(
     })
 }
 
-fn fan_hub(edge_line: u32, reveal: f32) -> Div {
+fn fan_hub(fill: u32, edge_line: u32, reveal: f32) -> Div {
     let inside = 3.;
     let half_h = shapes::arc_bump_half_h(1.);
     let shape = canvas(
@@ -331,12 +342,12 @@ fn fan_hub(edge_line: u32, reveal: f32) -> Div {
                     point(px(a.x), px(a.y - cover_h)),
                     size(px(3. * k), px(2. * cover_h)),
                 ),
-                color(POPOUT_BG),
+                color(fill),
             ));
             shapes::paint_popout(
                 window,
                 o,
-                color(POPOUT_BG),
+                color(fill),
                 color(edge_line),
                 px(POPOUT_LINE_W * k),
             );

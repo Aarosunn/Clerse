@@ -154,7 +154,7 @@ fn the_chip_opens_the_list_and_a_row_a_tab(cx: &mut TestAppContext) {
         let fill = format!(
             "{:?}",
             gpui::Background::from(clerse_theme::tokens::color(
-                clerse_theme::tokens::SIDE_ROW_ON
+                clerse_theme::tokens::SIDE_ROW_ON.claude
             ))
         );
         cx.scene()

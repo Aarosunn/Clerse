@@ -60,8 +60,14 @@ fn a_fan_is_hidden_on_a_folded_window_and_under_its_own_left_popup() {
 
 #[test]
 fn the_bump_edge_takes_the_windows_border_colour() {
-    assert_eq!(edge_line(false), WINDOW_HAIRLINE);
-    assert_eq!(edge_line(true), WAITING);
+    for (agent, line) in [
+        (AgentLook::Claude, WINDOW_HAIRLINE),
+        (AgentLook::Codex, CHAT_LINE.codex),
+        (AgentLook::Antigravity, CHAT_LINE.antigravity),
+    ] {
+        assert_eq!(edge_line(false, agent), line);
+        assert_eq!(edge_line(true, agent), WAITING);
+    }
 }
 
 use crate::state::Model;

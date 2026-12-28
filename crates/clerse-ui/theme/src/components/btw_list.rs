@@ -30,6 +30,7 @@ pub type BtwHandler = Rc<dyn Fn(usize, BtwAction, &mut Window, &mut App)>;
 pub fn btw_history_list(
     rows: Vec<BtwRow>,
     empty: &'static str,
+    agent: AgentLook,
     on: BtwHandler,
 ) -> impl IntoElement {
     let none = rows.is_empty();
@@ -41,7 +42,11 @@ pub fn btw_history_list(
         .min_h_0()
         .min_w_0()
         .overflow_y_scroll()
-        .children(rows.into_iter().enumerate().map(|(i, r)| row(i, r, &on)))
+        .children(
+            rows.into_iter()
+                .enumerate()
+                .map(|(i, r)| row(i, r, agent, &on)),
+        )
         .when(none, |d| {
             d.child(
                 text(TYPE_LABEL, TEXT_PLACEHOLDER)
@@ -54,7 +59,7 @@ pub fn btw_history_list(
     scroll_list("btw-history-thumb", div(), list)
 }
 
-fn row(i: usize, r: BtwRow, on: &BtwHandler) -> AnyElement {
+fn row(i: usize, r: BtwRow, agent: AgentLook, on: &BtwHandler) -> AnyElement {
     let id = r.id;
     let send = |a: BtwAction| {
         let on = on.clone();
@@ -87,7 +92,7 @@ fn row(i: usize, r: BtwRow, on: &BtwHandler) -> AnyElement {
         .gap(u(6.))
         .rounded(u(8.))
         .cursor_pointer()
-        .hover(|s| s.bg(color(HISTORY_ROW_HOVER)))
+        .hover(move |s| s.bg(color(agent.grey(HISTORY_ROW_HOVER))))
         .id(ElementId::NamedInteger("btw-row".into(), id as u64))
         .debug_selector(move || format!("btw-row-{id}"))
         .on_click(send(BtwAction::Toggle))
@@ -132,9 +137,9 @@ fn row(i: usize, r: BtwRow, on: &BtwHandler) -> AnyElement {
             .px(u(10.))
             .py(u(4.))
             .rounded(u(7.))
-            .bg(color(WINDOW_RAISED))
+            .bg(color(agent.grey(CHAT_RAISED)))
             .cursor_pointer()
-            .hover(|s| s.bg(color(HISTORY_ACTION_HOVER)))
+            .hover(move |s| s.bg(color(agent.grey(HISTORY_ACTION_HOVER))))
             .on_click(send(a))
             .child(label)
         };
@@ -145,6 +150,7 @@ fn row(i: usize, r: BtwRow, on: &BtwHandler) -> AnyElement {
             .child(
                 div().mb(u(8.)).child(
                     markdown(&r.full, VIEWS_ROW_TEXT)
+                        .agent(agent)
                         .color(BTW_ANSWER)
                         .line(1.5)
                         .id(ElementId::NamedInteger("btw-full".into(), id as u64)),
@@ -170,7 +176,7 @@ fn row(i: usize, r: BtwRow, on: &BtwHandler) -> AnyElement {
     div()
         .min_w_0()
         .rounded(u(8.))
-        .when(r.open, |d| d.bg(color(HISTORY_ROW_OPEN)))
+        .when(r.open, |d| d.bg(color(agent.grey(HISTORY_ROW_OPEN))))
         .child(head)
         .children(detail)
         .into_any_element()
