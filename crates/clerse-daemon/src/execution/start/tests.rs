@@ -4,6 +4,7 @@ use crate::drivers::Origin;
 use crate::features::attachments::new_attachment;
 use clerse_protocol::{Driver, ErrorCode, NodeContent, SavedPrompt};
 use serde_json::Value;
+use std::path::Path;
 
 fn chat() -> (tempfile::TempDir, Arc<App>, [NodeId; 4]) {
     let dir = tempfile::tempdir().unwrap();
@@ -51,6 +52,11 @@ async fn a_reply_that_ended_just_before_the_claim_is_not_being_written() {
     send(Some(&reply)).unwrap();
 }
 
+fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, RpcError> {
+    let folders = Folders::of(app, &place.project, None);
+    super::plan(app, place, epoch, asked, folders)
+}
+
 fn send_from(node_id: NodeId) -> Request {
     Request {
         node_id,
@@ -94,6 +100,28 @@ async fn nothing_starts_past_a_limit_that_cannot_be_read() {
     set(Value::Null);
     send().unwrap();
     assert_eq!(max_agents(&app).unwrap() as u64, MAX_AGENTS);
+}
+
+#[tokio::test]
+async fn a_message_names_the_repos_its_cli_gets_though_the_list_changed_meanwhile() {
+    let (_dir, app, [chat, .., last]) = chat();
+    let repos = tempfile::tempdir().unwrap();
+    let [a, b] = ["a", "b"].map(|name| {
+        let repo = repos.path().canonicalize().unwrap().join(name);
+        std::fs::create_dir(&repo).unwrap();
+        repo.to_str().unwrap().to_owned()
+    });
+    app.store.add_repo(chat, &a).unwrap();
+    let asked = send_from(last);
+    let (mut place, wrong) = find(&app, &asked).unwrap();
+    let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+    let folders = Folders::now(&app, &place.project, last).unwrap();
+    let mut plan = super::plan(&app, &place, epoch, &asked, folders).unwrap();
+    app.store.add_repo(chat, &b).unwrap();
+    app.store.remove_repo(chat, &a).unwrap();
+    let stored = store_planned(&app, &mut place, &mut plan, asked, &slot).unwrap();
+    assert_eq!(plan.setup.cwd(), Path::new(&a));
+    assert_eq!(stored.user.content.repos, Some(vec![a]));
 }
 
 #[tokio::test]

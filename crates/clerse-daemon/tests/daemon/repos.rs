@@ -674,6 +674,35 @@ async fn what_is_asked_beside_a_chat_runs_where_its_last_reply_ran() {
     }
 }
 
+#[tokio::test]
+async fn a_branch_of_a_side_question_goes_on_from_the_folder_the_question_ran_in() {
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let [a, b] = folders(&env, ["a", "b"]);
+    note_folders(&env);
+    let mut c = env.client().await;
+    let project = blank(&mut c).await;
+    let chat = made(&mut c, project, json!([a])).await;
+    let one = c.turn(chat, "one").await;
+    c.ask("repo.add", named(chat, &b)).await;
+    c.ask("repo.remove", named(chat, &a)).await;
+    let why = json!({"node_id": one, "prompt": "why?"});
+    let aside = c.ask("aside.ask", why).await["id"].as_i64().unwrap();
+    c.aside_done(aside).await;
+    let branch = c.ask("aside.branch", json!({"aside_id": aside})).await;
+    let branch = branch["branch_node_id"].as_i64();
+    let nodes = c.nodes(project).await;
+    let answer = nodes.iter().find(|n| n.parent_id == branch).unwrap();
+    let asked = nodes.iter().find(|n| Some(n.id) == branch).unwrap();
+    assert_eq!(asked.content.repos, Some(texts(&[&a])));
+    let session = sid_of(&nodes, answer.id);
+    let two = c.turn(answer.id, "two").await;
+    let (folder, argv) = last_start(&env);
+    assert_eq!(folder, b);
+    assert!(argv.contains(&format!("--resume {session} ")), "{argv}");
+    assert!(argv.contains("--fork-session"), "{argv}");
+    assert_eq!(sent_with(&mut c, project, two).await, texts(&[&b]));
+}
+
 fn without_ids(argv: &str) -> String {
     let argv = argv.split(" --mcp-config ").next().unwrap();
     let is_id = |word: &&str| word.starts_with("fake-") || word.starts_with("u-fake-");

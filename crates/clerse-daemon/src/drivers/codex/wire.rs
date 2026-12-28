@@ -940,13 +940,14 @@ pub(crate) enum Open {
         thread_id: String,
         last_turn_id: Option<String>,
         ephemeral: bool,
+        moves: bool,
     },
 }
 
 impl Open {
-    /// A new thread is always opened read-only: with more, `thread/start` marks the folder as
-    /// trusted in the user's own Codex config, and the folder's Codex settings apply at once (ADR
-    /// 0029). [`Self::widen`] comes next.
+    /// A thread that is new to its folder is always opened read-only: with more, `thread/start` marks
+    /// the folder as trusted in the user's own Codex config, and the folder's Codex settings apply at
+    /// once (ADR 0029). [`Self::widen`] comes next.
     pub(super) fn request(&self, options: &ThreadOptions) -> (&'static str, Value) {
         let mut config = options.config.clone();
         config.insert(
@@ -958,9 +959,9 @@ impl Open {
         }
         let mut params = json!({
             "cwd": path_text(&options.cwd),
-            "sandbox": match self {
-                Self::New { .. } => Access::Aside.sandbox(),
-                Self::Fork { .. } => options.access.sandbox(),
+            "sandbox": match self.is_new_to_its_folder() {
+                true => Access::Aside.sandbox(),
+                false => options.access.sandbox(),
             },
             "approvalPolicy": options.access.approval(),
             "approvalsReviewer": REVIEWER,
@@ -978,6 +979,7 @@ impl Open {
                 thread_id,
                 last_turn_id,
                 ephemeral,
+                ..
             } => {
                 params["threadId"] = json!(thread_id);
                 params["ephemeral"] = json!(ephemeral);
@@ -995,8 +997,12 @@ impl Open {
 }
 
 impl Open {
+    pub(super) fn is_new_to_its_folder(&self) -> bool {
+        matches!(self, Self::New { .. } | Self::Fork { moves: true, .. })
+    }
+
     pub(super) fn widen(&self, access: Access, thread_id: &str) -> Option<Value> {
-        let needed = matches!(self, Self::New { .. }) && access != Access::Aside;
+        let needed = self.is_new_to_its_folder() && access != Access::Aside;
         needed.then(|| json!({ "threadId": thread_id, "sandboxPolicy": access.policy() }))
     }
 }

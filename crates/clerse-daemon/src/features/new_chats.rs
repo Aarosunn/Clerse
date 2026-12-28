@@ -75,6 +75,7 @@ pub(crate) fn open(app: &Arc<App>, made: &Made) -> Result<Value, String> {
         );
     }
     let Place { project, repos, .. } = place;
+    let repos = FirstRepos::These(repos);
     let new = || chat::create_chat(app, project, options(made), repos);
     begin(app, made, || {
         canvas_chats::with_room(app, project, || write_first(app, made, new))
@@ -146,7 +147,7 @@ fn before(app: &App, reply: NodeId) -> Result<(ProjectId, NodeId), String> {
 pub(crate) struct Place {
     project: ProjectId,
     starts_in: String,
-    repos: FirstRepos,
+    repos: Vec<String>,
 }
 
 pub(crate) fn place(app: &App, reply: NodeId, input: &Value) -> Result<Place, String> {
@@ -162,13 +163,17 @@ pub(crate) fn place(app: &App, reply: NodeId, input: &Value) -> Result<Place, St
     let unknown = |path| format!("Clerse has no folder {path}: only the user can add one");
     let is_open = |p: &&Project| p.state == ItemState::Active;
     let own = Some(own).filter(is_open).ok_or_else(|| unknown(&own.path));
-    let here = |project: &Project, repos| Place {
-        project: project.id,
-        starts_in: project.path.clone(),
-        repos,
+    let here = |project: &Project, repos: Vec<String>| {
+        let starts_in = repos.first().or(project.home.as_ref()).cloned();
+        Place {
+            project: project.id,
+            starts_in: starts_in.unwrap_or_else(|| "a new folder of Clerse".into()),
+            repos,
+        }
     };
     let Some(asked) = asked else {
-        return Ok(here(own?, FirstRepos::Like(reply)));
+        let (own, repos) = (own?, app.store.repos(reply));
+        return Ok(here(own, repos.map_err(|e| internal(e).message)?.1));
     };
     let chats = match &own {
         Ok(own) => (app.store.repos_in(own.id)).map_err(|e| internal(e).message)?,
@@ -176,7 +181,7 @@ pub(crate) fn place(app: &App, reply: NodeId, input: &Value) -> Result<Place, St
     };
     let find = |path: &str| {
         let is_it = |known: &str| Path::new(known) == Path::new(path);
-        let these = |repo: Option<&String>| FirstRepos::These(repo.cloned().into_iter().collect());
+        let these = |repo: Option<&String>| repo.cloned().into_iter().collect();
         let mut workspaces = known.iter().filter(is_open);
         if let Some(workspace) = workspaces.find(|p| is_it(&p.path)) {
             let repo = Some(&workspace.path).filter(|path| workspace.home.as_ref() != Some(path));
@@ -197,15 +202,13 @@ pub(crate) fn place(app: &App, reply: NodeId, input: &Value) -> Result<Place, St
 
 pub(crate) fn opens(app: &App, by: &Setup, place: &Result<Place, String>) -> String {
     let what = match place {
-        Ok(Place {
-            starts_in,
-            repos: FirstRepos::These(repos),
-            ..
-        }) if repos.iter().any(|repo| repo != starts_in) => {
-            let repos = repos.join(", ");
-            format!("a new chat in {starts_in}, with the repo {repos},")
-        }
-        Ok(place) => format!("a new chat in {}", place.starts_in),
+        Ok(place) => match &place.repos[..] {
+            [first, others @ ..] if !others.is_empty() => {
+                let others = others.join(", ");
+                format!("a new chat in {first}, with the repo {others},")
+            }
+            _ => format!("a new chat in {}", place.starts_in),
+        },
         Err(why) => return format!("nothing will open: {why}"),
     };
     starts_working(app, by, &what)
@@ -300,19 +303,23 @@ mod tests {
             let place = place(&app, reply, &input)?;
             Ok::<_, String>((place.project, place.starts_in, place.repos))
         };
-        let these = |paths: &[&str]| {
-            FirstRepos::These(paths.iter().map(|path| (*path).to_owned()).collect())
-        };
+        let these =
+            |paths: &[&str]| (paths.iter().map(|path| (*path).to_owned())).collect::<Vec<_>>();
         for (path, project, starts_in, repos) in [
             ("/open", open, "/open", these(&["/open"])),
-            ("/repo", own, "/own", these(&["/repo"])),
-            ("/away", own, "/own", these(&["/away"])),
+            ("/repo", own, "/repo", these(&["/repo"])),
+            ("/away", own, "/away", these(&["/away"])),
             ("/blank", blank, "/blank", these(&[])),
         ] {
             let want = (project, starts_in.to_owned(), repos);
             assert_eq!(found(json!({"folder": path})), Ok(want));
         }
-        let want = (own, "/own".to_owned(), FirstRepos::Like(reply));
+        let want = (own, "a new folder of Clerse".to_owned(), these(&[]));
+        assert_eq!(found(json!({})), Ok(want));
+        for repo in ["/a", "/b"] {
+            app.store.add_repo(reply, repo).unwrap();
+        }
+        let want = (own, "/a".to_owned(), these(&["/a", "/b"]));
         assert_eq!(found(json!({})), Ok(want));
         let unknown = |path| format!("Clerse has no folder {path}: only the user can add one");
         assert_eq!(found(json!({"folder": "/theirs"})), Err(unknown("/theirs")));

@@ -515,7 +515,6 @@ impl Session for CodexSession {
         let default_again =
             |was: &Option<String>, now: &Option<String>| was.is_some() && now.is_none();
         was.cli == wanted.cli
-            && was.cwd == wanted.cwd
             && was.purpose == wanted.purpose
             && was.agent_tools == wanted.agent_tools
             && !default_again(&was.model, &wanted.model)

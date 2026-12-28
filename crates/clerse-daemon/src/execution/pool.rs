@@ -696,11 +696,11 @@ async fn watch(
                     if let AgentLine::ToolResult(l) = &line {
                         asks.call_over(&l.tool_use_id);
                     }
-                    agents.on_event(&app, line, &whose.setup.cwd, None);
+                    agents.on_event(&app, line, whose.setup.cwd(), None);
                 }
                 Ok(DriverEvent::Ask(ask)) if ends_by.is_some() && ask.agent.is_none() => {}
                 Ok(DriverEvent::Ask(mut ask)) => {
-                    paths::look(&app.looking, &mut ask, &whose.setup.cwd);
+                    paths::look(&app.looking, &mut ask, whose.setup.cwd());
                     if let Some(tool) = &ask.tool_id {
                         agents.ask_tool(&app, tool);
                     }

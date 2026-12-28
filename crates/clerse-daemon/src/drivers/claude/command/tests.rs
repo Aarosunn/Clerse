@@ -171,6 +171,7 @@ fn copy() -> Origin {
     Origin::Fork {
         session_id: "S".into(),
         at: Some("U".into()),
+        moves: false,
     }
 }
 

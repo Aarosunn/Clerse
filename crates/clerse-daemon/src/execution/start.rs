@@ -1,4 +1,5 @@
 use crate::data::store::{NewAttachment, NewBranch, Step};
+use crate::drivers::Folders;
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::agents;
 use crate::features::attachments::checked;
@@ -261,7 +262,8 @@ struct Request {
 fn begin_turn(app: &Arc<App>, asked: Request) -> Result<TurnStarted, RpcError> {
     let (mut place, wrong) = find(app, &asked)?;
     let (slot, epoch) = claim(app, &mut place, wrong)?;
-    let mut plan = plan(app, &place, epoch, &asked)?;
+    let folders = Folders::now(app, &place.project, place.target.id)?;
+    let mut plan = plan(app, &place, epoch, &asked, folders)?;
     canvas_chats::turn_starts(app, place.root, asked.shell.is_some())?;
     let stored = store_planned(app, &mut place, &mut plan, asked, &slot)?;
     Ok(launch(app, place, plan, stored, slot))
@@ -279,7 +281,7 @@ fn store_planned(
     if let Some(reply) = plan.uses_up()
         && (app.store.resume_point(reply).map_err(internal)?).is_none()
     {
-        *plan = self::plan(app, place, plan.epoch, &asked)?;
+        *plan = self::plan(app, place, plan.epoch, &asked, plan.setup.folders.clone())?;
     }
     store(app, place, plan, asked.attachments, slot)
 }

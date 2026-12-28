@@ -4,6 +4,7 @@
 use crate::App;
 use crate::data::store::now_ms;
 use crate::drivers::Setup;
+use crate::errors::internal;
 use crate::execution::held::Held;
 use crate::execution::start::{AgentTask, start_agent_turn};
 use crate::features::accounts::Cli;
@@ -12,12 +13,11 @@ use crate::features::agents::{
     MAX_RECENT_TOOLS, format_tool_label, in_short, last_said, last_said_since,
 };
 use crate::features::context::setting_scope;
-use crate::features::folder::{self, Folder};
 use crate::features::new_chats::Place;
-use crate::features::{accounts, mode, plan};
+use crate::features::{accounts, folder, mode, plan, repos};
 use clerse_protocol::{
     AccountId, Agent, AgentId, AgentStatus, EndReason, Event, Node, NodeContent, NodeId,
-    NodeStatus, PlanTask, Role, ToolCall, ToolKind,
+    NodeStatus, PlanTask, Role, RpcError, ToolCall, ToolKind,
 };
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -323,7 +323,7 @@ pub(crate) fn start_says(app: &App, by: &Setup, input: &Value) -> Vec<String> {
     }
     says.extend(folder::start_says(
         app,
-        &Folder::of(app, &by.cwd),
+        &by.folders.again(app),
         account.driver,
     ));
     says
@@ -539,17 +539,21 @@ pub(crate) fn settle(app: &App, reply: &Node) {
     let Some(id) = reply.content.agent_id else {
         return;
     };
-    let stored = (app.store.agent(id))
-        .and_then(|agent| Ok((agent, app.store.get_project(reply.project_id)?)));
-    match stored {
-        Ok((Some(agent), Some(project))) => {
+    let read = || {
+        let agent = app.store.agent(id).map_err(internal)?;
+        let project = app.store.get_project(reply.project_id).map_err(internal)?;
+        let folder = project.map(|project| repos::ran_in(app, &project, reply));
+        Ok::<_, RpcError>((agent, folder.transpose()?))
+    };
+    match read() {
+        Ok((Some(agent), Some(folder))) => {
             let steps = agent.steps.clone();
             let mut spawned = Spawned::new(agent, false);
             spawned.set_steps(steps);
-            spawned.follow(app, reply, Path::new(&project.path));
+            spawned.follow(app, reply, folder.as_ref());
         }
         Ok(_) => {}
-        Err(e) => eprintln!("clerse-daemon: could not read agent {id}: {e}"),
+        Err(e) => eprintln!("clerse-daemon: could not read agent {id}: {}", e.message),
     }
 }
 
@@ -601,8 +605,9 @@ fn stuck(tools: &[ToolCall]) -> Option<String> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::drivers::Purpose;
+    use crate::drivers::{Folders, Purpose};
     use crate::features::agent_tools::{Caller, Offer, SEND, SPAWN, Tools};
+    use crate::features::folder::Folder;
 
     pub(crate) fn setup() -> Setup {
         Setup {
@@ -612,8 +617,7 @@ pub(crate) mod tests {
                 bin: "claude".into(),
                 config_dir: None,
             },
-            cwd: "/p".into(),
-            folder: Default::default(),
+            folders: Folders::unread("/p".as_ref()),
             model: None,
             effort: None,
             purpose: Purpose::Chat {
@@ -653,6 +657,35 @@ pub(crate) mod tests {
         app.store.hide_table("agents", false);
         let kept = app.store.agent(agent.id).unwrap().unwrap();
         assert_eq!(kept.status, AgentStatus::Done);
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_a_crash_ended_shows_its_files_as_seen_from_its_repo() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("t.db")).unwrap();
+        let project = store.add_project("/p", "p").unwrap().id;
+        let (content, done) = (NodeContent::default, NodeStatus::Done);
+        let sent = NodeContent {
+            repos: Some(vec!["/repo".into()]),
+            ..content()
+        };
+        let message = store.insert_node(project, None, Role::User, done, sent);
+        let message = Some(message.unwrap().id);
+        let parent = store.insert_node(project, message, Role::Assistant, done, content());
+        let agent = Agent::started(project, parent.unwrap().id, "a", 1);
+        let read = json!({"id": "t", "name": "Read", "kind": "read",
+            "input": {"file_path": "/repo/src/a.rs"}});
+        let ran = NodeContent {
+            tools: vec![serde_json::from_value(read).unwrap()],
+            ..content()
+        };
+        let (agent, _, mut reply) = store.insert_agent(&agent, content(), ran).unwrap();
+        let app = App::for_test(store);
+        reply.status = NodeStatus::Error;
+        settle(&app, &reply);
+        let kept = app.store.agent(agent.id).unwrap().unwrap();
+        assert_eq!(kept.status, AgentStatus::Failed);
+        assert_eq!(kept.recent_tools, ["Read src/a.rs"]);
     }
 
     #[tokio::test(start_paused = true)]
@@ -960,7 +993,7 @@ pub(crate) mod tests {
             .unwrap()
             .id;
         let by = Setup {
-            cwd: path,
+            folders: Folders::unread(&path),
             ..setup()
         };
         let says = start_says(&app, &by, &json!({"model": "m", "account": account})).join("; ");
@@ -981,7 +1014,7 @@ pub(crate) mod tests {
         let app = App::for_test(store);
         let folder = Folder::of(&app, &path);
         let by = Setup {
-            cwd: path.clone(),
+            folders: Folders::unread(&path),
             ..setup()
         };
         let says = || start_says(&app, &by, &json!({"model": "opus"}));

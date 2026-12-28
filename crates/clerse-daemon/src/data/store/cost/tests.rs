@@ -844,7 +844,7 @@ fn a_branch_at_the_first_message_counts_to_its_chat_until_a_clear_cuts_it_loose(
         (chats, canvas.chats, canvas.branches, canvas.usd)
     };
     assert_eq!(report(), (vec![(chat, "chat".into(), 2, 15.0)], 1, 2, 15.0));
-    store.clear_window(chat, 1, "", &[], &[branch], 0).unwrap();
+    store.clear_window(chat, 1, &[], &[branch], 0).unwrap();
     let chats = vec![
         (branch, "branch".into(), 1, 14.0),
         (chat, "chat".into(), 0, 1.0),

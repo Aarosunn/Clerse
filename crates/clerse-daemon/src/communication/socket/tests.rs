@@ -483,8 +483,7 @@ fn with_agent(app: &Arc<App>, project: ProjectId, tip: NodeId) -> crate::drivers
             bin: "claude".into(),
             config_dir: None,
         },
-        cwd: "/p".into(),
-        folder: Default::default(),
+        folders: crate::drivers::Folders::unread("/p".as_ref()),
         model: None,
         effort: None,
         purpose: crate::drivers::Purpose::Chat {
@@ -941,7 +940,8 @@ fn a_chat_that_is_made_during_a_slow_look_is_looked_at_too() {
             chat.unwrap().id
         };
         let guest = guest(Starts::Chat(FirstRepos::These(vec![gone.clone()])));
-        let (empty, repos) = (Default::default(), FirstRepos::Like(guest));
+        let its = app.store.repos(guest).unwrap().1;
+        let (empty, repos) = (Default::default(), FirstRepos::These(its));
         let new = (app.store).insert_draft(None, project, None, empty, Starts::Chat(repos));
         let new = new.unwrap().id;
         drop(go_on);

@@ -9,17 +9,17 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
 impl Connection {
-    /// [`Error::OtherRights`] if Codex does not give exactly the access asked for, or if a new
-    /// thread marks a folder as trusted: that would let the folder's own settings change later
-    /// chats (ADR 0029).
+    /// [`Error::OtherRights`] if Codex does not give exactly the access asked for, or if a
+    /// thread that is new to its folder marks one as trusted: that would let the folder's own
+    /// settings change later chats (ADR 0029).
     pub(crate) async fn open_thread(
         &self,
         open: &Open,
         options: &ThreadOptions,
     ) -> Result<(Opened, ThreadEvents), Error> {
-        let trusted = match open {
-            Open::New { .. } => self.trusted_folders(options).await?,
-            Open::Fork { .. } => None,
+        let trusted = match open.is_new_to_its_folder() {
+            true => self.trusted_folders(options).await?,
+            false => None,
         };
         let mut asked = options.clone();
         if options.access == Access::Aside {

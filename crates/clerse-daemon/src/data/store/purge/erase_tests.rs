@@ -331,7 +331,7 @@ fn hidden_chat() -> Chat {
     c.session(&mut says, "session-of-the-branch".into(), "its-point");
     c.answered = [asks, says.id];
     (c.store())
-        .clear_window(c.head, 1, "/p", &[], &[c.unsent, asks], 1)
+        .clear_window(c.head, 1, &[], &[c.unsent, asks], 1)
         .unwrap();
 
     let repo = c.word("repo");
@@ -692,7 +692,7 @@ fn a_branch_keeps_the_old_session_until_it_has_a_finished_reply() {
         if let Some(status) = reply {
             add(Some(branch), Role::Assistant, status, Some("own"));
         }
-        s.clear_window(head, 1, "/p", &[], &[branch], 1).unwrap();
+        s.clear_window(head, 1, &[], &[branch], 1).unwrap();
         s.soft_delete_node(head).unwrap();
         assert!(s.erase_chat(head).unwrap());
         let session = s.get_node(old).unwrap().unwrap().claude_session_id;
@@ -863,7 +863,7 @@ fn an_erased_plan_stays_only_while_a_card_shows_it() {
         let progress = from_json(json!({"kind": "progress", "title": "p"}));
         s.insert_view(p, Some(branch), None, ViewState::Open, progress)
             .unwrap();
-        s.clear_window(head, 1, "/p", &[], &[branch], 1).unwrap();
+        s.clear_window(head, 1, &[], &[branch], 1).unwrap();
         if newer_plan_is_deleted {
             s.soft_delete_node(asks).unwrap();
         }
@@ -944,9 +944,7 @@ impl Family {
     }
 
     fn cut_loose(&self, chat: NodeId, branch: NodeId) {
-        (self.s)
-            .clear_window(chat, 1, "/p", &[], &[branch], 1)
-            .unwrap();
+        (self.s).clear_window(chat, 1, &[], &[branch], 1).unwrap();
     }
 
     fn wipe(&self, chat: NodeId) {

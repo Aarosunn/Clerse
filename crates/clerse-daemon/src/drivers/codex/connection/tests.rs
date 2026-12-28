@@ -831,6 +831,7 @@ async fn a_thread_that_opens_after_its_chat_gave_up_is_unloaded() {
         thread_id: "old".into(),
         last_turn_id: None,
         ephemeral: false,
+        moves: false,
     };
     let new = Open::New { ephemeral: false };
     for (open, method) in [(new, "thread/start"), (fork, "thread/fork")] {

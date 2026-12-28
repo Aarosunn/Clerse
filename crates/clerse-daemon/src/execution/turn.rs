@@ -9,7 +9,7 @@ use crate::execution::pool::{self, Live, Parked};
 use crate::execution::reply;
 use crate::features::agents::TurnAgents;
 use crate::features::attachments::check_attachments;
-use crate::features::folder::{self, Folder};
+use crate::features::folder;
 use crate::features::plan::PlanNote;
 use crate::features::shells::Running;
 use crate::features::spawned::{Calls, Spawned};
@@ -117,10 +117,10 @@ impl Turn {
         loop {
             let mut answered = std::pin::pin!(app.folder_answered.notified());
             answered.as_mut().enable();
-            let folder = Folder::of(&app, &self.setup.cwd);
-            match folder::for_agent(&app, &folder, self.setup.cli.driver) {
+            let folders = self.setup.folders.again(&app);
+            match folder::for_agent(&app, &folders, self.setup.cli.driver) {
                 Ok(Some(own)) => {
-                    (self.setup.folder, self.setup.own_settings) = (folder, own);
+                    (self.setup.folders, self.setup.own_settings) = (folders, own);
                     if let Some(agent) = &mut self.spawned {
                         agent.folder_answered(&app);
                     }
@@ -192,7 +192,7 @@ impl Turn {
                 });
             }
         }
-        self.changes = changed::Watch::begin(&self.app, &self.setup.cwd);
+        self.changes = changed::Watch::begin(&self.app, self.setup.cwd());
         self.run_once(idle, &origin, &prompt).await;
         if self.resume_miss
             && let Some(retry) = self.retry.take()
@@ -267,7 +267,7 @@ impl Turn {
 
     pub(in crate::execution) async fn go_on(mut self, live: Live) {
         let session = self.take_over(live);
-        self.changes = changed::Watch::begin(&self.app, &self.setup.cwd);
+        self.changes = changed::Watch::begin(&self.app, self.setup.cwd());
         self.attend(session, "is the CLI's own").await;
         self.tell_changes().await;
     }
@@ -456,7 +456,7 @@ impl Turn {
                         ev = DriverEvent::TurnEnd(end);
                     }
                     if let DriverEvent::Ask(ask) = &mut ev {
-                        paths::look(&self.app.looking, ask, &self.setup.cwd);
+                        paths::look(&self.app.looking, ask, self.setup.cwd());
                     }
                     match self.handle(ev) {
                         Then::Read => {}
@@ -513,7 +513,7 @@ impl Turn {
             let failed = self.node.status == NodeStatus::Error && !stopped;
             // The process has the folder's files from before the user's answer (ADR 0032).
             let old_files = (session.files_since())
-                .is_some_and(|at| folder::answered_since(&self.app, &self.setup.folder, at));
+                .is_some_and(|at| folder::answered_since(&self.app, &self.setup.folders, at));
             let id = self.park(session, woken);
             if !still_current_epoch || failed || old_files {
                 self.app.live.expire(id);

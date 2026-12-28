@@ -52,6 +52,7 @@ fn main() {
 
     let terminals = RefCell::new(BTreeMap::new());
     let mut started: HashMap<String, Value> = HashMap::new();
+    let mut opened = started.clone();
     let mut out = damage::Damaged::new(std::io::stdout().lock());
     let mut write = |message: &Value| {
         note_terminals(message, &mut terminals.borrow_mut());
@@ -127,7 +128,7 @@ fn main() {
                 "thread/settings/update" => {
                     write(&json!({ "id": id, "result": {} }));
                     let thread = message["params"]["threadId"].as_str().unwrap_or_default();
-                    write(&settings(&started[thread], &message["params"]));
+                    write(&settings(&opened[thread], &message["params"]));
                 }
                 _ if id.is_null() => {}
                 _ => write(&json!({ "id": id, "error": {
@@ -138,10 +139,11 @@ fn main() {
         let step = steps.remove(at);
         let recorded = &step.sent["id"];
         for received in &step.received {
-            if let ("thread/start", Some(thread)) =
-                (method, received["result"]["thread"]["id"].as_str())
-            {
-                started.insert(thread.to_owned(), message["params"].clone());
+            if let Some(thread) = received["result"]["thread"]["id"].as_str() {
+                opened.insert(thread.to_owned(), message["params"].clone());
+                if method == "thread/start" {
+                    started.insert(thread.to_owned(), message["params"].clone());
+                }
             }
             let is_reply = received.get("method").is_none();
             if is_reply && received["id"] == *recorded {

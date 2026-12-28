@@ -25,6 +25,12 @@ pub(crate) struct ReplacedSession {
     pub replaced_at: i64,
 }
 
+pub(crate) struct Replaced {
+    pub account: AccountId,
+    pub session: String,
+    pub cwd: String,
+}
+
 const REPLACE_SESSION: &str =
     "INSERT INTO replaced_sessions (session_id, cwd, replaced_at, account_id, config_dir)
      VALUES (?1, ?2, ?3, ?4, (SELECT config_dir FROM accounts WHERE id = ?4))
@@ -37,8 +43,7 @@ impl Store {
         &self,
         head: NodeId,
         new_epoch: u32,
-        cwd: &str,
-        sessions: &[(AccountId, String)],
+        sessions: &[Replaced],
         branches: &[NodeId],
         cleared_at: i64,
     ) -> DbResult<Vec<Node>> {
@@ -52,8 +57,11 @@ impl Store {
                  cleared_at = excluded.cleared_at",
             params![head, new_epoch as i64, cleared_at],
         )?;
-        for (account, sid) in sessions {
-            tx.execute(REPLACE_SESSION, params![sid, cwd, cleared_at, account])?;
+        for old in sessions {
+            tx.execute(
+                REPLACE_SESSION,
+                params![old.session, old.cwd, cleared_at, old.account],
+            )?;
         }
         let mut changed = vec![];
         for &branch in branches {

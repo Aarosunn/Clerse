@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::data::store::now_ms;
-use crate::drivers::Setup;
+use crate::drivers::{Folders, Setup};
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::projects;
 use crate::in_time::in_place;
@@ -34,6 +34,7 @@ fn whats_asked(driver: Driver) -> &'static str {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Folder {
+    named: PathBuf,
     real: PathBuf,
     is_resolved: bool,
 }
@@ -50,6 +51,7 @@ impl Folder {
             Some(real)
         });
         Self {
+            named: path.to_owned(),
             is_resolved: found.is_some(),
             real: found.map_or_else(|| path.to_owned(), Into::into),
         }
@@ -63,6 +65,26 @@ impl Folder {
             path if path.is_absolute() => Ok(Self::of(app, path)),
             _ => Err(bad_request("path must be absolute")),
         }
+    }
+
+    pub(crate) fn unread(path: &Path) -> Self {
+        Self {
+            named: path.to_owned(),
+            real: path.to_owned(),
+            is_resolved: false,
+        }
+    }
+
+    pub(crate) fn named(&self) -> &Path {
+        &self.named
+    }
+
+    pub(crate) fn is_there(&self) -> bool {
+        self.is_resolved
+    }
+
+    fn is(&self, other: &Folder) -> bool {
+        (&self.real, self.is_resolved) == (&other.real, other.is_resolved)
     }
 
     fn path(&self) -> Result<&str, RpcError> {
@@ -218,7 +240,10 @@ pub(crate) fn answer(
         (now, seen)
     });
     let all = folders(app)?.into_iter();
-    let its: Vec<ProjectId> = all.filter(|(_, f)| f == folder).map(|(id, _)| id).collect();
+    let its: Vec<ProjectId> = all
+        .filter(|(_, f)| f.is(folder))
+        .map(|(id, _)| id)
+        .collect();
     {
         let _order = app.workspace_changes();
         let same = now.filter(|(now, seen)| now.shown() == seen.shown);
@@ -258,7 +283,7 @@ pub(crate) fn answer(
             .set_folder_answer(path, driver, &value)
             .map_err(internal)?;
         for (idle, _, setup) in app.live.list() {
-            if setup.cli.driver == driver && setup.folder == *folder {
+            if setup.cli.driver == driver && setup.folders.all().any(|f| f.is(folder)) {
                 app.live.expire(idle);
             }
         }
@@ -335,8 +360,9 @@ pub(crate) fn list(app: &App) -> Result<Vec<FolderAnswered>, RpcError> {
     Ok(all)
 }
 
-pub(crate) fn for_turn(app: &App, folder: &Folder, driver: Driver) -> Result<bool, RpcError> {
-    let why = match decided(app, folder, driver)? {
+pub(crate) fn for_turn(app: &App, folders: &Folders, driver: Driver) -> Result<bool, RpcError> {
+    let (stands, folder) = all_decided(app, folders, driver, false)?;
+    let why = match stands {
         Stands::Use => return Ok(true),
         Stands::LeaveOut => return Ok(false),
         Stands::Ask(changed) if changed.is_empty() => String::new(),
@@ -346,7 +372,8 @@ pub(crate) fn for_turn(app: &App, folder: &Folder, driver: Driver) -> Result<boo
         driver,
         folder.path()?,
         format!(
-            "this folder has {}{why}: say first whether to {}",
+            "{} has {}{why}: say first whether to {}",
+            called(folder, folders),
             whats_asked(driver),
             match driver {
                 Driver::Antigravity => "start",
@@ -356,65 +383,105 @@ pub(crate) fn for_turn(app: &App, folder: &Folder, driver: Driver) -> Result<boo
     ))
 }
 
-pub(crate) fn for_side_run(app: &App, folder: &Folder, driver: Driver) -> Result<bool, RpcError> {
-    Ok(decided(app, folder, driver)? == Stands::Use)
+fn called(folder: &Folder, among: &Folders) -> String {
+    match *folder == among.works_in {
+        true => "this folder".into(),
+        false => folder.named.display().to_string(),
+    }
+}
+
+pub(crate) fn for_side_run(app: &App, folders: &Folders, driver: Driver) -> Result<bool, RpcError> {
+    Ok(all_decided(app, folders, driver, false)?.0 == Stands::Use)
 }
 
 pub(crate) fn for_agent(
     app: &App,
-    folder: &Folder,
+    folders: &Folders,
     driver: Driver,
 ) -> Result<Option<bool>, RpcError> {
-    Ok(match decided(app, folder, driver)? {
+    Ok(match all_decided(app, folders, driver, false)?.0 {
         Stands::Use => Some(true),
         Stands::LeaveOut => Some(false),
         Stands::Ask(_) => None,
     })
 }
 
-pub(crate) fn still_used(app: &App, folder: &Folder, driver: Driver) -> bool {
-    decided_by(app, folder, driver, true) == Ok(Stands::Use)
+pub(crate) fn still_used(app: &App, folders: &Folders, driver: Driver) -> bool {
+    all_decided(app, folders, driver, true).is_ok_and(|(stands, _)| stands == Stands::Use)
 }
 
 pub(crate) fn settings_held(app: &Arc<App>, setup: &Setup) -> impl Fn() -> bool + Send + use<> {
-    let (app, cwd, folder) = (app.clone(), setup.cwd.clone(), setup.folder.clone());
+    let (app, folders) = (app.clone(), setup.folders.clone());
     let now = {
-        let (app, cwd) = (app.clone(), cwd.clone());
-        move || files::look(&app.folder_files, &cwd, Driver::Claude).settings_prints()
+        let (app, folders) = (app.clone(), folders.clone());
+        let look = move |folder: &Folder| {
+            files::look(&app.folder_files, &folder.named, Driver::Claude).settings_prints()
+        };
+        move || folders.all().map(&look).collect::<Vec<_>>()
     };
     let before = now();
-    move || now() == before && Folder::of(&app, &cwd) == folder
+    move || now() == before && folders.again(&app) == folders
 }
 
-pub(crate) fn is_no(app: &App, folder: &Folder) -> Result<bool, RpcError> {
-    let answer = stored(app, folder, Driver::Claude)?;
-    Ok(answer.is_some_and(|a| a.claude == FolderChoice::No))
+pub(crate) fn is_no(app: &App, folders: &Folders) -> Result<bool, RpcError> {
+    for folder in folders.all() {
+        let answer = stored(app, folder, Driver::Claude)?;
+        if answer.is_some_and(|a| a.claude == FolderChoice::No) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
-pub(crate) fn answered_since(app: &App, folder: &Folder, since: i64) -> bool {
-    !matches!(stored(app, folder, Driver::Claude), Ok(answer) if answer.as_ref().is_none_or(|a| a.at < since))
+pub(crate) fn answered_since(app: &App, folders: &Folders, since: i64) -> bool {
+    let is_older = |folder| {
+        let answer = stored(app, folder, Driver::Claude);
+        answer.is_ok_and(|answer| answer.is_none_or(|a| a.at < since))
+    };
+    !folders.all().all(is_older)
 }
 
-pub(crate) fn start_says(app: &App, folder: &Folder, driver: Driver) -> Vec<String> {
-    match decided(app, folder, driver) {
-        Ok(Stands::Ask(changed)) if changed.is_empty() => vec![format!(
-            "this folder has {}: you are asked about them before the agent runs",
+pub(crate) fn start_says(app: &App, folders: &Folders, driver: Driver) -> Vec<String> {
+    let Ok((stands, folder)) = all_decided(app, folders, driver, false) else {
+        return vec![];
+    };
+    let its = called(folder, folders);
+    match stands {
+        Stands::Ask(changed) if changed.is_empty() => vec![format!(
+            "{its} has {}: you are asked about them before the agent runs",
             whats_asked(driver)
         )],
-        Ok(Stands::Ask(changed)) => {
+        Stands::Ask(changed) => {
             let allowed = match driver {
                 Driver::Antigravity => "files for Antigravity",
                 Driver::Claude | Driver::Codex | Driver::Unknown => "Claude settings",
             };
             let again = format!(
-                "since you allowed this folder's {allowed}: you are asked again before the agent runs"
+                "since you allowed {its}'s {allowed}: you are asked again before the agent runs"
             );
             (lines(&changed).iter())
                 .map(|c| format!("{c} {again}"))
                 .collect()
         }
-        Ok(_) | Err(_) => vec![],
+        Stands::Use | Stands::LeaveOut => vec![],
     }
+}
+
+fn all_decided<'a>(
+    app: &App,
+    folders: &'a Folders,
+    driver: Driver,
+    anew: bool,
+) -> Result<(Stands, &'a Folder), RpcError> {
+    let mut asks = None;
+    for folder in folders.all() {
+        match decided_by(app, folder, driver, anew)? {
+            Stands::Use => {}
+            Stands::LeaveOut => return Ok((Stands::LeaveOut, folder)),
+            ask @ Stands::Ask(_) => asks = asks.or(Some((ask, folder))),
+        }
+    }
+    Ok(asks.unwrap_or((Stands::Use, &folders.works_in)))
 }
 
 fn decided(app: &App, folder: &Folder, driver: Driver) -> Result<Stands, RpcError> {
@@ -1074,6 +1141,22 @@ mod tests {
         folder: Folder,
     }
 
+    fn for_turn(app: &App, folder: &Folder, driver: Driver) -> Result<bool, RpcError> {
+        super::for_turn(app, &Folders::just(folder.clone()), driver)
+    }
+
+    fn for_agent(app: &App, folder: &Folder, driver: Driver) -> Result<Option<bool>, RpcError> {
+        super::for_agent(app, &Folders::just(folder.clone()), driver)
+    }
+
+    fn still_used(app: &App, folder: &Folder, driver: Driver) -> bool {
+        super::still_used(app, &Folders::just(folder.clone()), driver)
+    }
+
+    fn is_no(app: &App, folder: &Folder) -> Result<bool, RpcError> {
+        super::is_no(app, &Folders::just(folder.clone()))
+    }
+
     fn start_in(app: &App, cwd: &Path, driver: Driver, purpose: Purpose) -> Setup {
         Setup {
             cli: accounts::Cli {
@@ -1082,8 +1165,7 @@ mod tests {
                 bin: "true".into(),
                 config_dir: None,
             },
-            cwd: cwd.into(),
-            folder: Folder::of(app, cwd),
+            folders: Folders::just(Folder::of(app, cwd)),
             model: None,
             effort: None,
             purpose,
@@ -1718,6 +1800,19 @@ mod tests {
         assert_eq!(after.named, [files::FOLDER], "with its files");
         assert_eq!(yes(&after).answer, Some(FolderChoice::Yes));
         assert_eq!(turn(), Ok(true));
+    }
+
+    #[test]
+    fn the_empty_rules_of_a_new_project_are_asked_about_once_they_say_something() {
+        let dir = folder(&[("CLAUDE.md", "")]);
+        std::os::unix::fs::symlink("CLAUDE.md", dir.path().join("AGENTS.md")).unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("x.db")).unwrap();
+        let app = App::for_test(store);
+        let its = Folder::of(&app, dir.path());
+        assert_eq!(for_turn(&app, &its, Driver::Antigravity), Ok(true));
+        std::fs::write(dir.path().join("CLAUDE.md"), "be kind").unwrap();
+        let asks = for_turn(&app, &its, Driver::Antigravity).unwrap_err();
+        assert_eq!(asks.code, ErrorCode::FolderQuestion);
     }
 
     #[test]

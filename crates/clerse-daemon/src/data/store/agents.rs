@@ -466,8 +466,7 @@ mod tests {
             .collect();
         assert_eq!(by_chat, [(chat, 3.0)]);
 
-        s.clear_window(chat, 1, "", &[], &[branch.unwrap()], 0)
-            .unwrap();
+        s.clear_window(chat, 1, &[], &[branch.unwrap()], 0).unwrap();
         let starters: Vec<_> = (s.agents(branch.unwrap()).unwrap().iter())
             .map(|a| a.parent_agent_id)
             .collect();
@@ -550,7 +549,7 @@ mod tests {
         )
         .unwrap();
 
-        s.clear_window(chat, 1, "", &[], &[head], 0).unwrap();
+        s.clear_window(chat, 1, &[], &[head], 0).unwrap();
         let calls = |chat| -> Vec<_> {
             (s.agents(chat).unwrap().into_iter())
                 .map(|a| a.tool_call_id)
@@ -563,7 +562,7 @@ mod tests {
                 vec!["goes".to_owned()]
             )
         );
-        s.clear_window(chat, 2, "", &[], &[at_first], 0).unwrap();
+        s.clear_window(chat, 2, &[], &[at_first], 0).unwrap();
         assert_eq!(calls(chat), ["stays"]);
         assert_eq!(calls(at_first), ["nested"]);
     }

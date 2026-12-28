@@ -188,7 +188,7 @@ impl Turn {
         if let Some(watch) = self.changes.take() {
             let tools = || self.node.content.tools.iter().chain(self.agents.tools());
             if tools().any(changed::may_write_unnamed) {
-                self.found = Some(watch.end(changed::edited(tools(), &self.setup.cwd)));
+                self.found = Some(watch.end(changed::edited(tools(), self.setup.cwd())));
             }
         }
         self.app.store.to_disk().notify_one();

@@ -4,7 +4,7 @@
 use crate::App;
 use crate::data::store::{NewAttachment, NewBranch, Step, now_ms, without_words};
 use crate::drivers::event::{DriverEvent, End, ToolEnd, ToolStart, TurnEnd};
-use crate::drivers::{self, AnySession, Gone, NotOpen, Origin, Prompt, Purpose, Setup};
+use crate::drivers::{self, AnySession, Folders, Gone, NotOpen, Origin, Prompt, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::held::Held;
 use crate::execution::history::{Replay, Retry};
@@ -12,8 +12,8 @@ use crate::execution::start::{check_model, check_prompt, task_list_id};
 use crate::execution::turn::per_turn_cost;
 use crate::features::agents::refuse_agents_chat;
 use crate::features::attachments::{input_of, new_attachment, text_block};
-use crate::features::folder::{self, Folder};
-use crate::features::{accounts, agent_tools, figures, mode, usage};
+use crate::features::repos::{message_beside, sent_with};
+use crate::features::{accounts, agent_tools, figures, folder, mode, usage};
 use crate::in_time::InOrder;
 use clerse_protocol::{
     AccountId, Aside, AsideId, AttachmentInput, AttachmentKind, Driver, EndReason, ErrorCode,
@@ -21,7 +21,6 @@ use clerse_protocol::{
     TurnOptions, TurnUsage, ViewId, ViewKind,
 };
 use std::collections::HashSet;
-use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -101,8 +100,8 @@ pub(crate) fn ask(
     let fork = resolve_fork(app, epoch_chain)?;
     let cli = accounts::cli(app, fork.account)?;
     check_driver(cli.driver)?;
-    let folder = Folder::of(app, project.path.as_ref());
-    let own_settings = folder::for_side_run(app, &folder, cli.driver)?;
+    let folders = Folders::beside(app, &project, node_id, epoch_chain, fork.fork_idx)?;
+    let own_settings = folder::for_side_run(app, &folders, cli.driver)?;
     let figure = view_id
         .map(|v| of_the_figure(app, project.id, v))
         .transpose()?;
@@ -117,7 +116,7 @@ pub(crate) fn ask(
         ask_prompt.push_str(crate::features::plan::BTW_HINT);
     }
     let (text, fallback) = {
-        let history = Replay::load(app, Path::new(&project.path), epoch_chain, fork.account)?;
+        let history = Replay::load(app, folders.works_in.named(), epoch_chain, fork.account)?;
         compose_prompt(&history, fork.fork_idx, &ask_prompt)?
     };
 
@@ -160,8 +159,7 @@ pub(crate) fn ask(
 
     let setup = Setup {
         cli,
-        cwd: project.path.into(),
-        folder,
+        folders,
         model: fork.model,
         effort: fork.effort,
         purpose: Purpose::Aside,
@@ -272,6 +270,13 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
             a.account_id,
         )?
     };
+    let asked_beside = match own_fork_point(chain, a.account_id) {
+        Some(own) => message_beside(chain, Some(own)),
+        None => {
+            let asked = (a.node_id.map(|n| app.store.context(n))).transpose();
+            message_beside(&asked.map_err(internal)?.unwrap_or_default(), None)
+        }
+    };
     let options = TurnOptions {
         account_id: Some(a.account_id),
         model,
@@ -307,6 +312,10 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                 title,
                 described_by: about.is_some().then_some(agent),
                 description: about,
+                repos: match asked_beside {
+                    Some(message) => sent_with(app, message)?,
+                    None => None,
+                },
                 ..Default::default()
             };
             // Its cost was the btw's. Its session counts from 0 again: the btw's process is killed right after
@@ -375,6 +384,10 @@ pub(crate) fn fork_point(chain: &[Step]) -> Option<usize> {
     chain.iter().rposition(can_be_forked)
 }
 
+fn own_fork_point(chain: &[Step], account: AccountId) -> Option<usize> {
+    (chain.iter()).rposition(|n| can_be_forked(n) && n.account_id == account)
+}
+
 fn can_be_forked(n: &Step) -> bool {
     n.role == Role::Assistant && n.status == NodeStatus::Done && n.has_session
 }
@@ -411,7 +424,7 @@ pub(crate) struct ForkContext {
 
 pub(crate) fn resolve_fork(app: &Arc<App>, chain: &[Step]) -> Result<ForkContext, RpcError> {
     let account = chain.last().map_or(FIRST_ACCOUNT, |n| n.account_id);
-    let fork_idx = (chain.iter()).rposition(|n| can_be_forked(n) && n.account_id == account);
+    let fork_idx = own_fork_point(chain, account);
     let forked = (fork_idx.map(|i| app.store.get_node(chain[i].id)))
         .transpose()
         .map_err(internal)?
@@ -980,8 +993,7 @@ mod tests {
         };
         let setup = Setup {
             cli,
-            cwd: "/tmp/btw".into(),
-            folder: Default::default(),
+            folders: Folders::unread("/tmp/btw".as_ref()),
             model: None,
             effort: None,
             purpose: Purpose::Aside,
@@ -1222,8 +1234,7 @@ read -r more
                 bin,
                 config_dir: None,
             },
-            cwd: dir.path().into(),
-            folder: Default::default(),
+            folders: Folders::unread(dir.path()),
             model: None,
             effort: None,
             purpose: Purpose::Aside,
@@ -1293,12 +1304,19 @@ read -r more
         assert!(events.try_recv().is_err(), "nothing has happened");
     }
 
+    fn blank_project(app: &App) -> ProjectId {
+        let folder = "/tmp/btw";
+        let project = app.store.add_project(folder, "demo").unwrap().id;
+        let home = (app.store).update_project(project, None, None, None, Some(folder));
+        home.unwrap().unwrap().0.id
+    }
+
     #[tokio::test]
     async fn a_question_that_cannot_be_linked_to_its_branch_is_not_asked_again() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("btw.db");
         let app = App::for_test(crate::data::store::Store::open(&path).unwrap());
-        let p = app.store.add_project("/tmp/btw", "demo").unwrap().id;
+        let p = blank_project(&app);
         let node = |parent, role| {
             let content = NodeContent::default();
             (app.store
@@ -1339,7 +1357,7 @@ read -r more
         let codex = codex.unwrap().id;
         for status in [NodeStatus::Done, NodeStatus::Error] {
             for (picked, kept) in [(codex, Auto), (FIRST_ACCOUNT, Bypass)] {
-                let p = app.store.add_project("/tmp/btw", "demo").unwrap().id;
+                let p = blank_project(&app);
                 let node = |account, parent, role, status| {
                     let content = NodeContent::default();
                     (app.store)
