@@ -661,10 +661,6 @@ pub enum RowTime {
     Ran { from: i64, to: i64 },
 }
 
-pub(crate) fn tenths(ms: i64) -> String {
-    format!("{:.1}s", ms as f64 / 1000.)
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolRow {
     pub verb: String,
@@ -689,7 +685,7 @@ impl ToolRow {
             RowTime::Ran { from, to } if self.background.is_some() => {
                 crate::derive::run_time((to - from) / 1000)
             }
-            RowTime::Ran { from, to } => tenths(to - from),
+            RowTime::Ran { from, to } => crate::derive::tool_run_time(to - from),
         })
     }
 
