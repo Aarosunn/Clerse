@@ -303,6 +303,7 @@ mod tests {
                     ..Default::default()
                 })
                 .collect(),
+            result: Some("ok".into()),
             ..Default::default()
         };
         let command = ToolCall {
