@@ -1,5 +1,6 @@
 mod commands;
 pub use commands::*;
+pub mod sessions;
 
 use std::collections::HashMap;
 use std::ops::Range;

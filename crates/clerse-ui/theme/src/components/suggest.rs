@@ -3,9 +3,9 @@ use crate::motion;
 use crate::shapes::{self, Outline};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Bounds, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Point, RenderOnce, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
-    canvas, div, point, px, size,
+    AnyElement, App, Bounds, Div, ElementId, HighlightStyle, InteractiveElement, IntoElement,
+    ParentElement, Pixels, Point, RenderOnce, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, StyledText, Window, canvas, div, point, px, size,
 };
 use std::cell::Cell;
 use std::ops::Range;
@@ -21,11 +21,12 @@ pub struct SuggestRow {
     pub kind: SuggestKind,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SuggestKind {
     Choice,
     Dimmed,
     Note,
+    Session { messages: SharedString },
 }
 
 pub fn suggest_text_color(on: bool, dimmed: bool) -> u32 {
@@ -172,6 +173,7 @@ pub fn suggest_list(
 ) -> AnyElement {
     let range = suggest_visible_range(&g, scroll.at());
     let top = range.start as f32 * (g.row_h + SUGGEST_ROW_GAP);
+    let messages_w = messages_w(rows);
     let drawn = div()
         .absolute()
         .left_0()
@@ -182,7 +184,7 @@ pub fn suggest_list(
         .gap(u(SUGGEST_ROW_GAP))
         .children(range.filter_map(|i| {
             rows.get(i)
-                .map(|r| suggest_row(i, r, i == cursor, g.row_h, on_pick.clone()))
+                .map(|r| suggest_row(i, r, i == cursor, g.row_h, messages_w, on_pick.clone()))
         }));
     SuggestList {
         g,
@@ -250,11 +252,26 @@ impl RenderOnce for SuggestList {
     }
 }
 
+fn mono_w(text: &str, size: f32) -> f32 {
+    text.chars().count() as f32 * size * 0.6
+}
+
+fn messages_w(rows: &[SuggestRow]) -> f32 {
+    let width = |r: &SuggestRow| match &r.kind {
+        SuggestKind::Session { messages } => mono_w(messages, SUGGEST_NOTE_SIZE),
+        _ => 0.,
+    };
+    rows.iter().map(width).fold(SUGGEST_MESSAGES_W, f32::max)
+}
+
 pub fn suggest_content_w(rows: &[SuggestRow]) -> f32 {
-    let mono_w = |t: &str, size: f32| t.chars().count() as f32 * size * 0.6;
     let (_, pr, _, pl) = SUGGEST_PAD;
     let row = |r: &SuggestRow| {
-        let note = r.note.as_ref().map_or(0., |n| 14. + mono_w(n, 11.));
+        if matches!(r.kind, SuggestKind::Session { .. }) {
+            return SUGGEST_SESSIONS_W - pl - pr;
+        }
+        let note = |n: &SharedString| 14. + mono_w(n, SUGGEST_NOTE_SIZE);
+        let note = r.note.as_ref().map_or(0., note);
         mono_w(&r.label, 12.5) + note + 2. * SUGGEST_ROW_PAD.1
     };
     rows.iter().map(row).fold(0., f32::max) + pl + pr
@@ -353,7 +370,35 @@ fn bulge(
         .into_any_element()
 }
 
-fn suggest_row(i: usize, r: &SuggestRow, on: bool, row_h: f32, on_pick: PickHandler) -> AnyElement {
+fn session_title(r: &SuggestRow, on: bool) -> Div {
+    let lit = HighlightStyle {
+        color: Some(color(ACCENT_TEXT)),
+        font_weight: Some(WEIGHT_MEDIUM),
+        ..Default::default()
+    };
+    let matched = match_in(&r.matched, r.label.len());
+    text(SUGGEST_TITLE_SIZE, suggest_text_color(on, false))
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .child(StyledText::new(r.label.clone()).with_highlights([(matched, lit)]))
+}
+
+fn session_column(width: f32) -> Div {
+    mono(SUGGEST_NOTE_SIZE, TEXT_HINT)
+        .flex_none()
+        .w(u(width))
+        .text_right()
+}
+
+fn suggest_row(
+    i: usize,
+    r: &SuggestRow,
+    on: bool,
+    row_h: f32,
+    messages_w: f32,
+    on_pick: PickHandler,
+) -> AnyElement {
     let (py, px_) = SUGGEST_ROW_PAD;
     let line = div()
         .id(ElementId::NamedInteger("suggest-row".into(), i as u64))
@@ -373,29 +418,48 @@ fn suggest_row(i: usize, r: &SuggestRow, on: bool, row_h: f32, on_pick: PickHand
             .child(r.label.clone())
             .into_any_element();
     }
-    let label = div()
-        .debug_selector(move || format!("suggest-label-{i}"))
-        .flex()
-        .min_w_0()
-        .child(super::path_text::PathText {
-            text: r.label.clone(),
-            size: 12.5,
-            ink: color(suggest_text_color(on, r.kind == SuggestKind::Dimmed)),
-            lit: match_in(&r.matched, r.label.len()),
-            lit_ink: color(ACCENT_TEXT),
-        });
-    line.rounded(u(SUGGEST_ROW_RADIUS))
+    let line = line
+        .rounded(u(SUGGEST_ROW_RADIUS))
         .cursor_pointer()
         .when(on, |d| d.bg(color(SUGGEST_ROW_ON)))
         .hover(|st| st.bg(color(SUGGEST_ROW_ON)))
         .on_click(move |_, w, cx| {
             cx.stop_propagation();
             on_pick(i, w, cx);
-        })
-        .child(label)
+        });
+    let label_name = move || format!("suggest-label-{i}");
+    let note_name = move || format!("suggest-note-{i}");
+    if let SuggestKind::Session { messages } = &r.kind {
+        return line
+            .child(session_title(r, on).debug_selector(label_name))
+            .child(
+                session_column(SUGGEST_USED_W)
+                    .debug_selector(note_name)
+                    .children(r.note.clone()),
+            )
+            .child(
+                session_column(messages_w)
+                    .debug_selector(move || format!("suggest-messages-{i}"))
+                    .child(messages.clone()),
+            )
+            .into_any_element();
+    }
+    let label =
+        div()
+            .debug_selector(label_name)
+            .flex()
+            .min_w_0()
+            .child(super::path_text::PathText {
+                text: r.label.clone(),
+                size: 12.5,
+                ink: color(suggest_text_color(on, r.kind == SuggestKind::Dimmed)),
+                lit: match_in(&r.matched, r.label.len()),
+                lit_ink: color(ACCENT_TEXT),
+            });
+    line.child(label)
         .children(r.note.as_ref().map(|n| {
-            mono(11., TEXT_HINT)
-                .debug_selector(move || format!("suggest-note-{i}"))
+            mono(SUGGEST_NOTE_SIZE, TEXT_HINT)
+                .debug_selector(note_name)
                 .flex_1()
                 .min_w_0()
                 .text_right()
@@ -527,6 +591,50 @@ mod tests {
         let w = suggest_content_w(&rows);
         assert!((w - (37.5 + 14. + 118.8 + 18. + 12.)).abs() < 0.01, "{w}");
         assert_eq!(suggest_content_w(&[]), 12.);
+    }
+
+    fn session(messages: &str) -> SuggestRow {
+        SuggestRow {
+            label: "Fix the parser".into(),
+            matched: 0..0,
+            note: Some("5 min ago".into()),
+            kind: SuggestKind::Session {
+                messages: messages.to_string().into(),
+            },
+        }
+    }
+
+    #[test]
+    fn a_list_of_sessions_is_480_wide_and_never_wider_than_the_text_box_allows() {
+        let mut long = session("4294967295 messages");
+        long.label = "a very long title ".repeat(20).into();
+        let w = |rows: &[SuggestRow], composer_w: f32| {
+            let c = Bounds::new(point(0., 0.), size(composer_w, 100.));
+            let content_w = suggest_content_w(rows);
+            suggest_geom(c, content_w, rows.len(), 27., 6)
+                .body
+                .size
+                .width
+        };
+        for rows in [
+            vec![session("1 message")],
+            vec![session("2 messages"), long],
+        ] {
+            assert_eq!(w(&rows, 760.), 480.);
+            assert_eq!(w(&rows, 590.), 480.);
+            assert_eq!(w(&rows, 589.), 479.);
+            assert_eq!(w(&rows, 380.), 300.);
+        }
+    }
+
+    #[test]
+    fn the_column_of_the_messages_grows_with_a_number_that_needs_more() {
+        assert_eq!(
+            messages_w(&[session("1 message"), session("12 messages")]),
+            76.
+        );
+        let w = messages_w(&[session("1 message"), session("1234 messages")]);
+        assert!((w - 85.8).abs() < 0.01, "{w}");
     }
 
     #[test]
