@@ -77,6 +77,14 @@ fn a_click_shows_the_address_and_only_open_opens_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_click_on_a_plain_address_shows_it_first(cx: &mut TestAppContext) {
+    let (wb, cx) = open("See https://a.example/__init__.py.", cx);
+    click(cx, LINK);
+    assert_eq!(shown(&wb, cx).unwrap(), "https://a.example/__init__.py");
+    assert_eq!(cx.opened_url(), None);
+}
+
+#[gpui::test]
 fn a_relative_link_can_only_be_copied(cx: &mut TestAppContext) {
     let (wb, cx) = open("In [the file](src/main.rs)", cx);
     click(cx, LINK);

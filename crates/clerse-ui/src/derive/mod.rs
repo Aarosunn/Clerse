@@ -218,6 +218,7 @@ pub(crate) struct Work {
     pub rows: usize,
     pub read: usize,
     pub parsed: usize,
+    pub searched_for_address: usize,
 }
 
 #[cfg(test)]
