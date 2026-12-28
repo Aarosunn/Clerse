@@ -974,4 +974,30 @@ mod tests {
         change(second, NodeStatus::Done);
         assert_eq!(told(), [None]);
     }
+
+    #[test]
+    fn an_event_that_carries_a_node_names_the_agent_of_the_node() {
+        use clerse_protocol::{NodeContent, Role};
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::for_test(data::store::Store::open(&dir.path().join("e.db")).unwrap());
+        let project = app.store.add_project("/p", "p").unwrap().id;
+        let (role, content) = (Role::Assistant, NodeContent::default());
+        let mut node = (app.store)
+            .insert_node(project, None, role, NodeStatus::Done, content)
+            .unwrap();
+        let mut events = app.events.subscribe();
+        for agent in [Some(5), None] {
+            node.content.agent_id = agent;
+            let (created, updated) = (node.clone(), node.clone());
+            for event in [
+                Event::NodeCreated { node: created },
+                Event::NodeUpdated { node: updated },
+            ] {
+                app.emit(project, event.clone());
+                let (to, told) = events.try_recv().unwrap();
+                assert_eq!((to, &told.event), (project, &event));
+                assert_eq!(told.from_agent, agent, "{event:?}");
+            }
+        }
+    }
 }
