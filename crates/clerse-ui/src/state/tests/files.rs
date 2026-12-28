@@ -72,10 +72,10 @@ fn what_is_typed_while_a_file_is_saved_is_typed_on_what_was_sent() {
     assert_eq!(m.begin_save_unless_one_runs(5).unwrap().text, "sent");
     assert_eq!(m.begin_save_unless_one_runs(5), None);
     type_in(&mut m, "/w/a.md", "sent and more");
-    m.file_has(5, "sent".into());
+    m.file_has(5, Path::new("/w/a.md"), "sent".into());
     assert_eq!(unsaved(&m), one("/w/a.md", "sent", "sent and more"));
     assert!(m.begin_save_unless_one_runs(5).is_some());
-    m.file_has(5, "sent and more".into());
+    m.file_has(5, Path::new("/w/a.md"), "sent and more".into());
     assert_eq!(unsaved(&m), []);
 }
 
@@ -85,10 +85,10 @@ fn what_is_typed_while_the_same_lines_change_is_in_the_note_too() {
     type_in(&mut m, "/w/a.md", "sent");
     m.begin_save_unless_one_runs(5);
     type_in(&mut m, "/w/a.md", "sent and more");
-    assert_eq!(m.same_lines_in_file(5, "sent"), []);
+    assert_eq!(m.same_lines_in_file(5, Path::new("/w/a.md"), "sent"), []);
     assert_eq!(unsaved(&m), one("/w/a.md", "was", "sent and more"));
     assert!(m.begin_save_unless_one_runs(5).is_some());
-    let calls = m.same_lines_in_file(5, "sent and more");
+    let calls = m.same_lines_in_file(5, Path::new("/w/a.md"), "sent and more");
     assert_eq!(notes(&calls), [(Some(2), "sent and more".into())]);
     assert_eq!(unsaved(&m), []);
 }
@@ -99,7 +99,7 @@ fn a_note_of_typed_text_waits_until_the_cards_are_read() {
     type_in(&mut m, "/w/a.md", "typed");
     m.begin_save_unless_one_runs(5);
     m.on_disconnected("gone");
-    assert_eq!(m.same_lines_in_file(5, "typed"), []);
+    assert_eq!(m.same_lines_in_file(5, Path::new("/w/a.md"), "typed"), []);
     assert_eq!(unsaved(&m), one("/w/a.md", "was", "typed"));
 }
 
@@ -125,4 +125,51 @@ fn of_two_texts_kept_for_one_card_the_second_goes_into_a_note() {
     let calls = m.type_in_file_again(kept("second"));
     assert_eq!(notes(&calls), [(Some(2), "second".into())]);
     assert_eq!(unsaved(&m), one("/w/a.md", "was", "first"));
+}
+
+fn leaves_what_is_typed_in_another_file(answer: impl Fn(&mut Model, &Path) -> Vec<Call>) {
+    let b = "/w/b.md";
+    for text in ["sent", "of b"] {
+        for (is_being_saved, not_saved) in [(false, None), (true, None), (false, Some("full"))] {
+            let case = format!("{text}, {is_being_saved}, {not_saved:?}");
+            let mut m = with_card();
+            type_in(&mut m, "/w/a.md", "sent");
+            m.begin_save_unless_one_runs(5);
+            let calls = type_in(&mut m, b, text);
+            assert_eq!(notes(&calls), [(Some(2), "sent".into())], "{case}");
+            if is_being_saved {
+                assert!(m.begin_save_unless_one_runs(5).is_some(), "{case}");
+            }
+            if let Some(why) = not_saved {
+                m.file_not_saved(5, Path::new(b), why.into());
+            }
+            assert_eq!(answer(&mut m, Path::new("/w/a.md")), [], "{case}");
+            assert_eq!(unsaved(&m), one(b, "was", text), "{case}");
+            let typed = m.typed_in_file(5).unwrap();
+            assert_eq!(typed.not_saved.as_deref(), not_saved, "{case}");
+            let next = m.begin_save_unless_one_runs(5);
+            assert_eq!(next.is_none(), is_being_saved, "{case}");
+        }
+    }
+}
+
+#[test]
+fn a_file_that_has_its_text_leaves_what_is_typed_in_another_file() {
+    leaves_what_is_typed_in_another_file(|m, a| {
+        m.file_has(5, a, "sent".into());
+        vec![]
+    });
+}
+
+#[test]
+fn a_file_that_is_not_saved_leaves_what_is_typed_in_another_file() {
+    leaves_what_is_typed_in_another_file(|m, a| {
+        m.file_not_saved(5, a, "read only".into());
+        vec![]
+    });
+}
+
+#[test]
+fn a_file_changed_in_the_same_lines_leaves_what_is_typed_in_another_file() {
+    leaves_what_is_typed_in_another_file(|m, a| m.same_lines_in_file(5, a, "sent"));
 }

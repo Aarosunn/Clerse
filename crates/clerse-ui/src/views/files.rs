@@ -48,15 +48,15 @@ impl Workbench {
             return;
         };
         match saved {
-            Err(why) => l.model.file_not_saved(card, why),
+            Err(why) => l.model.file_not_saved(card, &sent.path, why),
             Ok(saved) if saved.is_typed_in_it => {
-                l.model.file_has(card, sent.text.clone());
+                l.model.file_has(card, &sent.path, sent.text.clone());
                 if let Some(w) = window {
                     w.update(cx, |w, cx| w.file_has(sent, saved, cx));
                 }
             }
             Ok(saved) => {
-                let calls = l.model.same_lines_in_file(card, &sent.text);
+                let calls = l.model.same_lines_in_file(card, &sent.path, &sent.text);
                 l.send_all(calls);
                 if l.model.typed_in_file(card).is_none()
                     && let Some(w) = window

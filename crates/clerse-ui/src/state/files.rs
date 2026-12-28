@@ -96,8 +96,13 @@ impl Model {
         Some(file)
     }
 
-    pub(crate) fn file_has(&mut self, card: ViewId, sent: String) {
-        let Some(typed) = self.typed_in_files.get_mut(&card) else {
+    fn typed_in(&mut self, card: ViewId, path: &Path) -> Option<&mut Typed> {
+        let typed = self.typed_in_files.get_mut(&card);
+        typed.filter(|t| t.file.path == path)
+    }
+
+    pub(crate) fn file_has(&mut self, card: ViewId, path: &Path, sent: String) {
+        let Some(typed) = self.typed_in(card, path) else {
             return;
         };
         if typed.file.text == sent {
@@ -109,24 +114,30 @@ impl Model {
         typed.file.base = sent;
     }
 
-    pub(crate) fn file_not_saved(&mut self, card: ViewId, why: String) {
-        if let Some(typed) = self.typed_in_files.get_mut(&card) {
+    pub(crate) fn file_not_saved(&mut self, card: ViewId, path: &Path, why: String) {
+        if let Some(typed) = self.typed_in(card, path) {
             typed.is_being_saved = false;
             typed.not_saved = Some(why);
         }
     }
 
-    pub(crate) fn same_lines_in_file(&mut self, card: ViewId, sent: &str) -> Vec<Call> {
+    pub(crate) fn same_lines_in_file(
+        &mut self,
+        card: ViewId,
+        path: &Path,
+        sent: &str,
+    ) -> Vec<Call> {
         let has_cards_of = self.project.filter(|_| self.views_read());
-        let Some(mut typed) = self.typed_in_files.remove(&card) else {
+        let Some(typed) = self.typed_in(card, path) else {
             return vec![];
         };
-        if typed.file.text == sent && has_cards_of == Some(typed.project) {
+        typed.is_being_saved = false;
+        typed.not_saved = None;
+        if typed.file.text == sent
+            && has_cards_of == Some(typed.project)
+            && let Some(typed) = self.typed_in_files.remove(&card)
+        {
             self.keep_in_notes(typed.project, &typed.file);
-        } else {
-            typed.is_being_saved = false;
-            typed.not_saved = None;
-            self.typed_in_files.insert(card, typed);
         }
         std::mem::take(&mut self.view_calls)
     }
