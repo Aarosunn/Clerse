@@ -1,4 +1,5 @@
-use super::transcripts::{NoSessionPath, SessionPart, checked_session_path};
+use super::session_files::{FileStamp, Written, stamp, who_wrote};
+use super::transcripts::{NoSessionPath, SessionPart, unused_session_path};
 use jiff::Zoned;
 use std::collections::HashSet;
 use std::fs::{DirBuilder, File, Metadata};
@@ -13,11 +14,13 @@ pub enum Trash {
     MacOs(PathBuf),
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trashed {
     Moved,
     WasGone,
+    ProjectFolderNotFound(PathBuf),
     Stays(String),
+    StaysForGood(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -26,33 +29,84 @@ pub struct TrashedSession {
     pub folder: Trashed,
 }
 
+pub struct WipedSession<'a> {
+    pub transcripts_dir: &'a Path,
+    pub cwd_key: &'a str,
+    pub session_id: &'a str,
+    pub wiped_at: i64,
+}
+
+pub struct SeenSession<'a> {
+    session: WipedSession<'a>,
+    file: Result<FileStamp, Trashed>,
+}
+
+pub fn look_at_session<'a>(session: WipedSession<'a>, needed: &HashSet<String>) -> SeenSession<'a> {
+    let read = |path: PathBuf| match who_wrote(&path, Some(session.wiped_at)) {
+        Ok(Written::OnlyByUs(stamp)) => Ok(stamp),
+        Ok(Written::ByAnotherProgram) => Err(Trashed::StaysForGood(
+            "another program went on with it after the wipe".into(),
+        )),
+        Err(e) => {
+            let why = format!("could not read {}: {e}", path.display());
+            Err(Trashed::Stays(why))
+        }
+    };
+    let file = (session.unused_path(SessionPart::File, needed)).and_then(read);
+    SeenSession { session, file }
+}
+
+/// Call it inside `Store::while_current_sessions_stay` with its set, after the look (ADR 0015).
 pub fn trash_session(
+    seen: SeenSession<'_>,
     trash: Option<&Trash>,
-    transcripts_dir: &Path,
-    cwd_key: &str,
-    session_id: &str,
     needed: &HashSet<String>,
     now: &Zoned,
 ) -> TrashedSession {
-    let move_part = |part| {
-        let path = match checked_session_path(transcripts_dir, cwd_key, session_id, part, needed) {
+    let SeenSession { session, file } = seen;
+    let move_part = |part, rename: &dyn Fn(&Path, &Path) -> io::Result<()>| {
+        let path = match session.unused_path(part, needed) {
             Ok(path) => path,
-            Err(NoSessionPath::Gone | NoSessionPath::ParentMissing) => return Trashed::WasGone,
-            Err(NoSessionPath::Needed) => {
-                return Trashed::Stays("a chat or a branch still needs it".into());
-            }
-            Err(NoSessionPath::Refused { why, .. }) => return Trashed::Stays(why),
+            Err(no_path) => return no_path,
         };
         match trash {
-            Some(trash) => trash.take(&path, part, session_id, now, |from, to| {
-                fs::rename(from, to)
-            }),
+            Some(trash) => trash.take(&path, part, session.session_id, now, rename),
             None => Trashed::Stays("this system has no trash".into()),
         }
     };
-    TrashedSession {
-        file: move_part(SessionPart::File),
-        folder: move_part(SessionPart::Folder),
+    let move_unchanged = |seen: Option<FileStamp>| {
+        move_part(SessionPart::File, &|from, to| {
+            if Some(stamp(&fs::symlink_metadata(from)?)?) != seen {
+                return Err(io::Error::other("it changed after it was looked at"));
+            }
+            fs::rename(from, to)
+        })
+    };
+    let file = match file {
+        Ok(seen) => move_unchanged(Some(seen)),
+        Err(Trashed::WasGone) => move_unchanged(None),
+        Err(stays) => stays,
+    };
+    let folder = match &file {
+        Trashed::Moved | Trashed::WasGone => {
+            move_part(SessionPart::Folder, &|from, to| fs::rename(from, to))
+        }
+        stays => stays.clone(),
+    };
+    TrashedSession { file, folder }
+}
+
+impl WipedSession<'_> {
+    fn unused_path(&self, part: SessionPart, needed: &HashSet<String>) -> Result<PathBuf, Trashed> {
+        let (root, key) = (self.transcripts_dir, self.cwd_key);
+        let path = unused_session_path(root, key, self.session_id, part, needed);
+        path.map_err(|no_path| match no_path {
+            NoSessionPath::Gone => Trashed::WasGone,
+            NoSessionPath::ParentMissing => Trashed::ProjectFolderNotFound(root.join(key)),
+            NoSessionPath::Needed => Trashed::Stays("a chat or a branch still needs it".into()),
+            NoSessionPath::InUse => Trashed::Stays("another program has it open".into()),
+            NoSessionPath::Refused { why, .. } => Trashed::Stays(why),
+        })
     }
 }
 

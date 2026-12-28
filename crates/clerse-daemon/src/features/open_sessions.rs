@@ -47,11 +47,20 @@ pub fn others_with_session_open(
 fn read(file: &DirEntry) -> io::Result<Option<RunningClaude>> {
     let name = file.file_name();
     let pid = name.to_str().and_then(|name| name.strip_suffix(".json"));
-    let is_pid = pid.is_some_and(|pid| pid.parse::<u32>().is_ok());
-    if !is_pid || !file.file_type()?.is_file() {
+    let Some(pid) = pid.and_then(|pid| pid.parse().ok()) else {
+        return Ok(None);
+    };
+    if !file.file_type()?.is_file() {
         return Ok(None);
     }
-    let file = match open_regular(&file.path()) {
+    match read_entry(&file.path()) {
+        Err(_) if process::has_ended(pid) => Ok(None),
+        read => read,
+    }
+}
+
+fn read_entry(path: &Path) -> io::Result<Option<RunningClaude>> {
+    let file = match open_regular(path) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         file => file?,
     };

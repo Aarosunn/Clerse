@@ -370,12 +370,17 @@ pub(super) enum Written {
     ByAnotherProgram,
 }
 
-pub(super) fn who_wrote(path: &Path) -> io::Result<Written> {
+pub(super) fn who_wrote(path: &Path, after: Option<i64>) -> io::Result<Written> {
     let file = open_regular(path)?;
     let before = stamp(&file.metadata()?)?;
+    let last_change = system_time_ms(before.modified);
+    let counts = |row: &RowOrigin| {
+        let written = || timestamp_ms(&row.timestamp).unwrap_or(last_change);
+        is_message_of_another_program(row) && after.is_none_or(|after| written() > after)
+    };
     let (mut file, mut line) = (BufReader::new(file), vec![]);
     while file.read_until(b'\n', &mut line)? > 0 {
-        if row_origins(&line).iter().any(is_message_of_another_program) {
+        if row_origins(&line).iter().any(counts) {
             return Ok(Written::ByAnotherProgram);
         }
         line.clear();
