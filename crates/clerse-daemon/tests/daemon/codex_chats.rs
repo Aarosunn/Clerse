@@ -2092,3 +2092,363 @@ async fn a_compact_to_claude_carries_the_denials() {
     let (message, _) = chat.c.turn_with(reply, "/compact", json!({})).await;
     assert_eq!(chat.notes(message).await, [DENIALS]);
 }
+
+fn another_thread(turn: RangeInclusive<usize>, id: &str) -> Vec<Value> {
+    let thread = Value::Array(script(&[STARTS_A_THREAD, turn])).to_string();
+    let thread = thread.replace("000000000001", &format!("0000000000{id}"));
+    serde_json::from_str(&thread).unwrap()
+}
+
+fn compacts_by_itself(turn: RangeInclusive<usize>, told: &str) -> Vec<Value> {
+    let mut turn = recorded("approvals-edit", turn);
+    let is_text = |e: &Value| e["msg"]["params"]["item"]["type"] == "agentMessage";
+    let mut line = turn.iter().rfind(|e| is_text(e)).unwrap().clone();
+    line["msg"]["method"] = json!(told);
+    line["msg"]["params"]["item"] = json!({ "type": "contextCompaction", "id": "z" });
+    turn.insert(turn.len() - 1, line);
+    turn
+}
+
+impl Chat {
+    fn home(&self) -> PathBuf {
+        self.env.clerse_home().join("proj")
+    }
+
+    fn rules(&self, text: &str) -> String {
+        std::fs::write(self.home().join("CLAUDE.md"), format!("{text}\n")).unwrap();
+        self.with_line(&format!("{text}\n\n"))
+    }
+
+    fn with_line(&self, rules: &str) -> String {
+        let home = self.home().display().to_string();
+        format!(
+            "{rules}This project's own files (CLAUDE.md, .claude, notes, rules) live in {home}, \
+             never in the repository: write lasting rules to {home}/CLAUDE.md."
+        )
+    }
+
+    fn heard(&self) -> Vec<String> {
+        let lines = self.log();
+        let lines = lines.lines().filter_map(|l| l.strip_prefix("stdin "));
+        let messages = lines.filter_map(|l| serde_json::from_str::<Value>(l).ok());
+        let heard = messages.filter_map(|m| match m["method"].as_str()? {
+            "turn/start" => Some("a message".to_owned()),
+            "thread/compact/start" => Some("/compact".to_owned()),
+            "thread/inject_items" => {
+                let item = &m["params"]["items"][0];
+                let text = item["content"][0]["text"].as_str().unwrap();
+                let content = json!([{ "type": "input_text", "text": text }]);
+                let whole = json!([{ "type": "message", "role": "developer", "content": content }]);
+                assert_eq!(m["params"]["items"], whole);
+                Some(text.to_owned())
+            }
+            _ => None,
+        });
+        heard.collect()
+    }
+
+    async fn bypass(&mut self, node: i64) {
+        let bypass = json!({ "node_id": node, "mode": "bypass" });
+        self.c.call("chat.set_mode", bypass).await;
+    }
+
+    async fn retried(&mut self, reply: i64) -> i64 {
+        let message = self.node(reply).await.parent_id;
+        self.c.resent(json!({ "node_id": message })).await.1
+    }
+
+    async fn is_done(&mut self, reply: i64) {
+        let node = self.node(reply).await;
+        assert_eq!(node.status, NodeStatus::Done, "{:?}", node.content.error);
+        assert!(!node.content.resume_fallback);
+    }
+}
+
+#[tokio::test]
+async fn codex_may_write_in_the_clerse_folder_and_the_other_repos_and_nowhere_else() {
+    let mut all = script(&[START, SAYS_PINEAPPLE]);
+    all.extend(fork("dangerFullAccess", "never"));
+    let mut chat = chat(&all).await;
+    let [b, c] = folders(&chat.env, ["b", "c"]);
+    for repo in [&b, &c] {
+        chat.c.ask("repo.add", named(chat.root, repo)).await;
+    }
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    chat.is_done(first).await;
+    let expected = json!([b, c, chat.home()]);
+    let start = &chat.sent("thread/start")[0];
+    assert_eq!(start["sandbox"], "read-only", "or the folder is marked");
+    let pins = |roots: &Value| json!({ "network_access": false, "writable_roots": roots });
+    assert_eq!(start["config"]["sandbox_workspace_write"], pins(&expected));
+    let widened = &chat.sent("thread/settings/update")[0]["sandboxPolicy"];
+    assert_eq!(widened["type"], "workspaceWrite");
+    assert_eq!(widened["writableRoots"], expected);
+
+    chat.bypass(first).await;
+    let second = chat.c.turn(first, "again").await;
+    chat.is_done(second).await;
+    let copy = &chat.sent("thread/fork")[0];
+    assert_eq!(copy["sandbox"], "danger-full-access");
+    let config = &copy["config"]["sandbox_workspace_write"];
+    assert_eq!(*config, pins(&json!([])));
+}
+
+#[tokio::test]
+async fn a_copy_in_the_same_folder_gets_the_other_folders_and_a_chat_from_before_what_it_got() {
+    for is_from_before in [false, true] {
+        let mut all = script(&[START, SAYS_PINEAPPLE]);
+        all.extend(fork("workspaceWrite", "on-request"));
+        let mut chat = chat(&all).await;
+        let mut expected = json!([chat.home()]);
+        let mut told = vec![chat.rules("be kind"), "a message".into()];
+        if is_from_before {
+            let old = "UPDATE projects SET home = NULL, rules_go = 'repo'";
+            chat.env.db().run(old);
+            expected = json!([]);
+            told.remove(0);
+        }
+        let first = chat.start().await;
+        chat.c.finished(first).await;
+        chat.restart().await;
+        let second = chat.c.turn(first, "again").await;
+        chat.is_done(second).await;
+        let widened = &chat.sent("thread/settings/update")[0]["sandboxPolicy"];
+        assert_eq!(widened["writableRoots"], expected);
+        for open in ["thread/start", "thread/fork"] {
+            let config = &chat.sent(open)[0]["config"]["sandbox_workspace_write"];
+            assert_eq!(config["writable_roots"], expected, "{open}");
+        }
+        assert_eq!(chat.heard(), [told.clone(), told].concat());
+    }
+}
+
+#[tokio::test]
+async fn a_codex_that_works_in_other_folders_than_the_chats_gets_no_message() {
+    for (roots, runtime, says) in [
+        (&["b", "home"][..], &["proj", "home", "b"][..], None),
+        (&["home", "b"], &["proj"], None),
+        (&["b", "home", "x"], &["proj"], Some("it also works in X")),
+        (&["b", "home"], &["proj", "x"], Some("it also works in X")),
+        (&["b"], &["proj", "home"], Some("it does not work in HOME")),
+        (
+            &["b", "x"],
+            &["proj"],
+            Some("it does not work in HOME, it also works in X"),
+        ),
+    ] {
+        let env = Env::new("allow").await;
+        let dir = env.dir.path().canonicalize().unwrap();
+        let path = |name: &&str| match *name {
+            "home" => json!(env.clerse_home().join("proj")),
+            name => json!(dir.join(name)),
+        };
+        let paths = |names: &[&str]| names.iter().map(path).collect::<Vec<_>>();
+        let mut script = script(&[START]);
+        let thread = script[4]["msg"]["result"]["thread"]["id"].clone();
+        let settings = json!({
+            "cwd": path(&"proj"),
+            "environments": [{ "cwd": path(&"proj"), "runtimeWorkspaceRoots": paths(runtime) }],
+            "approvalPolicy": "on-request",
+            "approvalsReviewer": "user",
+            "sandboxPolicy": { "type": "workspaceWrite", "writableRoots": paths(roots) },
+        });
+        let updated = json!({ "threadId": thread, "threadSettings": settings });
+        let method = "thread/settings/update";
+        script.extend([
+            json!({ "dir": "send", "msg": { "id": 90, "method": method } }),
+            json!({ "dir": "recv", "msg": { "id": 90, "result": {} } }),
+            json!({ "dir": "recv", "msg": { "method": "thread/settings/updated",
+                "params": updated } }),
+        ]);
+        script.extend(self::script(&[SAYS_PINEAPPLE]));
+        let says = says.map(|says| {
+            let says = says.replace('X', &path(&"x").to_string());
+            says.replace("HOME", &path(&"home").to_string())
+        });
+        let mut chat = with_codex(env, &script, "").await;
+        let [b] = folders(&chat.env, ["b"]);
+        chat.c.ask("repo.add", named(chat.root, &b)).await;
+        let reply = chat.start().await;
+        chat.c.finished(reply).await;
+        let content = chat.node(reply).await.content;
+        let why = says.map(|says| {
+            format!(
+                "Codex opened this chat with other rights than asked for ({says}); nothing was sent"
+            )
+        });
+        assert_eq!(content.error, why, "{roots:?} {runtime:?}");
+        assert_eq!(chat.sent("turn/start").is_empty(), why.is_some());
+    }
+}
+
+#[tokio::test]
+async fn codex_is_told_the_projects_rules_once_and_again_when_they_change_or_may_be_lost() {
+    let all = [
+        script(&[START, SAYS_PINEAPPLE, LISTS_FILES]),
+        compacts_by_itself(EDITS_A_FILE, "item/started"),
+        compacts_by_itself(SAYS_PINEAPPLE, "item/completed"),
+        script(&[SAYS_PINEAPPLE]),
+        compacts(SAYS_PINEAPPLE),
+        script(&[SAYS_PINEAPPLE]),
+        another_thread(SAYS_PINEAPPLE, "a1"),
+    ];
+    let mut chat = chat(&all.concat()).await;
+    let kind = chat.rules("be kind");
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    let mut last = chat.c.turn(first, "the same rules").await;
+    let kinder = chat.rules("be very kind");
+    let message = || "a message".to_owned();
+    let mut heard = vec![kind, message(), message()];
+    for after in ["a change", "one it began", "one it ended"] {
+        last = chat.c.turn(last, after).await;
+        heard.extend([kinder.clone(), message()]);
+        assert_eq!(chat.heard(), heard, "after {after}");
+    }
+    last = chat.c.turn(last, "/compact").await;
+    heard.push("/compact".into());
+    last = chat.c.turn(last, "after ours").await;
+    heard.extend([kinder.clone(), message()]);
+    assert_eq!(chat.heard(), heard);
+    chat.c.call("chat.clear", json!({ "node_id": last })).await;
+    last = chat.c.turn(last, "after a clear").await;
+    heard.extend([kinder, message()]);
+    assert_eq!(chat.heard(), heard);
+    chat.is_done(last).await;
+    let threads = chat.sent("thread/start").len();
+    assert_eq!((threads, chat.sent("thread/fork").len()), (2, 0));
+}
+
+#[tokio::test]
+async fn codex_is_told_only_the_rules_that_are_not_in_the_folder_it_works_in() {
+    let ids = ["a1", "a2", "a3", "a4", "a5", "a6"];
+    let threads = ids.map(|id| another_thread(SAYS_PINEAPPLE, id));
+    let begin = recorded("approvals-edit", 0..=2);
+    let mut chat = chat(&[begin, threads.concat()].concat()).await;
+    let line = chat.with_line("");
+    let both = chat.with_line("be kind\n\n");
+    let proj = chat.env.proj().canonicalize().unwrap();
+    let mut heard = vec![];
+    for (go, text, in_clerse, told) in [
+        ("clerse", "be kind\n", false, Some(&both)),
+        ("clerse", "", false, Some(&line)),
+        ("linked", "be kind", false, Some(&both)),
+        ("repo", "be kind", false, Some(&"be kind".to_owned())),
+        ("repo", " \n", false, None),
+        ("clerse", "be kind", true, None),
+    ] {
+        let go = json!({ "project_id": chat.project, "rules_go": go });
+        chat.c.ask("project.update", go).await;
+        std::fs::write(chat.home().join("CLAUDE.md"), text).unwrap();
+        let root = chat.c.new_chat(chat.project).await;
+        if in_clerse {
+            chat.c.ask("repo.remove", named(root, &proj)).await;
+        }
+        let reply = chat.start_in(root).await;
+        chat.c.finished(reply).await;
+        chat.is_done(reply).await;
+        heard.extend(told.cloned());
+        heard.push("a message".into());
+        assert_eq!(chat.heard(), heard);
+    }
+}
+
+#[tokio::test]
+async fn a_copy_is_told_the_rules_only_if_its_history_lacks_them() {
+    let message = || "a message".to_owned();
+    let with_copy = |parts: &[RangeInclusive<usize>], sandbox: &str, approval: &str| {
+        [script(parts), fork(sandbox, approval)].concat()
+    };
+
+    let bypass = with_copy(&[START, SAYS_PINEAPPLE], "dangerFullAccess", "never");
+    let mut chat = chat(&bypass).await;
+    let kind = chat.rules("be kind");
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    chat.bypass(first).await;
+    let second = chat.c.turn(first, "again").await;
+    chat.is_done(second).await;
+    assert_eq!(chat.sent("thread/fork").len(), 1);
+    assert_eq!(chat.heard(), [kind, message(), message()]);
+
+    let both = [START, SAYS_PINEAPPLE, LISTS_FILES];
+    let retried = with_copy(&both, "workspaceWrite", "on-request");
+    for changes in [false, true] {
+        let mut chat = self::chat(&retried).await;
+        let mut heard = vec![chat.rules("be kind"), message(), message(), message()];
+        let first = chat.start().await;
+        chat.c.finished(first).await;
+        if changes {
+            let kinder = chat.rules("be very kind");
+            heard.insert(2, kinder.clone());
+            heard.insert(4, kinder);
+        }
+        let second = chat.c.turn(first, "list them").await;
+        let again = chat.retried(second).await;
+        chat.is_done(again).await;
+        assert_eq!(chat.sent("thread/fork").len(), 1);
+        assert_eq!(
+            chat.heard(),
+            heard,
+            "the copy ends before the second message"
+        );
+    }
+
+    let moved = with_copy(&[START, SAYS_PINEAPPLE], "readOnly", "on-request");
+    let mut chat = self::chat(&moved).await;
+    let kind = chat.rules("be kind");
+    let proj = chat.env.proj().canonicalize().unwrap();
+    chat.c.ask("repo.remove", named(chat.root, &proj)).await;
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    chat.c.ask("repo.add", named(first, &proj)).await;
+    let second = chat.c.turn(first, "again").await;
+    chat.is_done(second).await;
+    assert_eq!(chat.heard(), [message(), kind, message()]);
+    let session = chat.node(second).await.claude_session_id;
+    let told = &chat.sent("thread/inject_items")[0];
+    assert_eq!(told["threadId"], json!(session));
+}
+
+#[tokio::test]
+async fn a_message_does_not_go_without_the_rules_and_the_next_one_brings_them() {
+    let refusal = json!({ "code": -32600, "message": "not now" });
+    let method = "thread/inject_items";
+    let refuses = [
+        json!({ "dir": "send", "msg": { "id": 90, "method": method } }),
+        json!({ "dir": "recv", "msg": { "id": 90, "error": refusal } }),
+    ];
+    let takes = script(&[START, SAYS_PINEAPPLE]);
+    let mut chat = chat(&[&takes[..], &refuses].concat()).await;
+    let kind = chat.rules("be kind");
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    let why = chat.node(first).await.content.error.unwrap();
+    let says = "Codex did not take the project's rules, so nothing was sent: \
+        Codex refused thread/inject_items: not now (-32600)";
+    assert_eq!(why, says);
+    assert_eq!(chat.heard(), std::slice::from_ref(&kind));
+
+    let rules = chat.home().join("AGENTS.md");
+    std::fs::remove_file(&rules).unwrap();
+    std::fs::create_dir(&rules).unwrap();
+    let unread = chat.c.start(first, "again").await.unwrap();
+    let unread = unread["assistant_node"]["id"].as_i64().unwrap();
+    chat.c.finished(unread).await;
+    let why = chat.node(unread).await.content.error.unwrap();
+    let says = format!(
+        "The project's rules in {} cannot be read: it is not a file. Nothing was sent.",
+        rules.display()
+    );
+    assert_eq!(why, says);
+    assert_eq!(chat.heard(), std::slice::from_ref(&kind));
+
+    std::fs::remove_dir(&rules).unwrap();
+    std::os::unix::fs::symlink("CLAUDE.md", &rules).unwrap();
+    codex_bin(&chat.env, &takes, "");
+    let last = chat.c.turn(unread, "once more").await;
+    chat.is_done(last).await;
+    let heard = [kind.clone(), kind, "a message".into()];
+    assert_eq!(chat.heard(), heard);
+}
