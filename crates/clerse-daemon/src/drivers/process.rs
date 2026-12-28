@@ -367,8 +367,26 @@ fn rows() -> Vec<Row> {
 
 #[cfg(target_os = "linux")]
 fn row(pid: i32) -> Option<Row> {
-    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
-    parse_stat(pid, &String::from_utf8_lossy(&stat))
+    parse_stat(pid, &stat(pid).ok()?)
+}
+
+#[cfg(target_os = "linux")]
+fn stat(pid: i32) -> std::io::Result<String> {
+    let stat = std::fs::read(format!("/proc/{pid}/stat"))?;
+    Ok(String::from_utf8_lossy(&stat).into_owned())
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn has_ended(pid: u32) -> bool {
+    match stat(pid as i32) {
+        Ok(stat) => parse_stat(pid as i32, &stat).is_some_and(|row| row.ended),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound && pid_namespace().is_some(),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn has_ended(_pid: u32) -> bool {
+    false
 }
 
 /// proc_pid_stat(5): the name can hold anything, `)` too; the start is field 22.

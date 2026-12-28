@@ -61,20 +61,38 @@ pub fn left_popup_seam(popup: Bounds<f32>, k: f32) -> Bounds<f32> {
 
 pub type Pad = (f32, f32, f32, f32);
 
+pub struct LeftPopupLook {
+    pub reveal: ElementId,
+    pub closing: bool,
+    pub lit: bool,
+    pub pad: Pad,
+    pub agent: AgentLook,
+}
+
+impl LeftPopupLook {
+    fn fill(&self) -> gpui::Hsla {
+        color(self.agent.grey(CHAT_WINDOW))
+    }
+
+    fn line(&self) -> gpui::Hsla {
+        color(self.agent.grey(match self.lit {
+            true => LEFT_POPUP_LINE_FOCUS,
+            false => LEFT_POPUP_LINE,
+        }))
+    }
+}
+
 pub fn left_popup(
-    reveal: impl Into<ElementId>,
-    closing: bool,
-    lit: bool,
-    max_h: Option<f32>,
-    pad: Pad,
+    look: LeftPopupLook,
+    max_h: f32,
     reached: &Reached,
     body: impl IntoElement,
 ) -> AnyElement {
     let (room_l, room_t, room_b) = LEFT_POPUP_ROOM;
     let full = LEFT_POPUP_W + room_l;
-    let reveal = reveal.into();
+    let (bg, line) = (look.fill(), look.line());
+    let reveal = look.reveal;
     let (shrinks, tall) = (ElementId::from((reveal.clone(), "height")), reached.clone());
-    let line = if lit { POPOUT_LINE_FOCUS } else { POPOUT_LINE };
     let shape = canvas(
         move |b: Bounds<Pixels>, window, cx| {
             let k = f32::from(window.rem_size()) / 16.;
@@ -112,13 +130,13 @@ pub fn left_popup(
                     point(px(seam.origin.x), px(seam.origin.y)),
                     size(px(seam.size.width), px(seam.size.height)),
                 ),
-                color(LEFT_POPUP_BG),
+                bg,
             ));
             shapes::paint_popout(
                 window,
                 left_popup_outline(popup, k),
-                color(LEFT_POPUP_BG),
-                color(line),
+                bg,
+                line,
                 px(POPOUT_LINE_W * k),
             );
         },
@@ -128,7 +146,7 @@ pub fn left_popup(
     .right_0()
     .top(u(-LEFT_POPUP_JOIN))
     .bottom(u(-LEFT_POPUP_JOIN));
-    let (pt, pr, pb, pl) = pad;
+    let (pt, pr, pb, pl) = look.pad;
     let content = div()
         .relative()
         .flex()
@@ -142,10 +160,11 @@ pub fn left_popup(
         .pb(u(pb))
         .pl(u(pl))
         .child(body);
-    let mut panel = div()
+    let panel = div()
         .relative()
         .flex_none()
         .w(u(LEFT_POPUP_W))
+        .max_h(u(max_h))
         .flex()
         .flex_col()
         .rounded_tl(u(LEFT_POPUP_RADIUS))
@@ -154,9 +173,6 @@ pub fn left_popup(
         .keeps_press()
         .child(shape)
         .child(content);
-    if let Some(h) = max_h {
-        panel = panel.max_h(u(h));
-    }
     let inner = div()
         .flex_none()
         .w(u(full))
@@ -171,7 +187,7 @@ pub fn left_popup(
         .justify_end()
         .child(inner);
     let out = reached.clone();
-    let clip = wipe(clip, reveal, closing, move |d, share| {
+    let clip = wipe(clip, reveal, look.closing, move |d, share| {
         let w = full * share;
         out.set(Reach {
             out: w.min(LEFT_POPUP_W) - LEFT_POPUP_OVERLAP,
@@ -217,27 +233,21 @@ pub fn popup_shadow(k: f32) -> [BoxShadow; 1] {
 
 pub const LEFT_POPUP_INSIDE_INSET: f32 = 14.;
 
-pub fn left_popup_inside(
-    reveal: impl Into<ElementId>,
-    closing: bool,
-    lit: bool,
-    max_h: Option<f32>,
-    pad: Pad,
-    body: impl IntoElement,
-) -> AnyElement {
-    let (pt, pr, pb, pl) = pad;
-    let mut panel = div()
+pub fn left_popup_inside(look: LeftPopupLook, max_h: f32, body: impl IntoElement) -> AnyElement {
+    let (pt, pr, pb, pl) = look.pad;
+    let panel = div()
         .relative()
         .flex_none()
         .w(u(LEFT_POPUP_W))
+        .max_h(u(max_h))
         .flex()
         .flex_col()
         .min_h_0()
         .overflow_hidden()
         .rounded(u(LEFT_POPUP_RADIUS))
-        .bg(color(LEFT_POPUP_BG))
+        .bg(look.fill())
         .border(u(POPOUT_LINE_W))
-        .border_color(color(if lit { POPOUT_LINE_FOCUS } else { POPOUT_LINE }))
+        .border_color(look.line())
         .occlude()
         .keeps_press()
         .child(
@@ -252,9 +262,6 @@ pub fn left_popup_inside(
                 .pl(u(pl))
                 .child(body),
         );
-    if let Some(h) = max_h {
-        panel = panel.max_h(u(h));
-    }
     let clip = div()
         .flex_none()
         .overflow_hidden()
@@ -262,7 +269,7 @@ pub fn left_popup_inside(
         .justify_end()
         .min_h_0()
         .child(panel);
-    let clip = wipe(clip, reveal.into(), closing, |d, share| {
+    let clip = wipe(clip, look.reveal, look.closing, |d, share| {
         d.w(u(LEFT_POPUP_W * share))
     });
     div()

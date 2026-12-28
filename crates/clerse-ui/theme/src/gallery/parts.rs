@@ -45,23 +45,6 @@ fn section_demo(r: R) -> Div {
         .child(at((r.0 + r.2 / 2., r.1 + 12., r.2 / 2. - 14., r.3 - 26.)).child(landing_box()))
 }
 
-fn alone_demo(r: R) -> Div {
-    at(r)
-        .child(
-            section_frame("Parser", SectionState::Working, (r.2, r.3))
-                .plain(true)
-                .pinned(Some(true)),
-        )
-        .child(
-            at((14., 36., r.2 - 28., r.3 - 50.)).child(
-                window_frame(true, "Parser")
-                    .pill(Pill::Live)
-                    .meta("writing")
-                    .time("6s"),
-            ),
-        )
-}
-
 fn views_stack_demo() -> impl IntoElement {
     let tab = |id, label: &'static str, shown, own| RowTab {
         id,
@@ -150,7 +133,7 @@ fn side_list_demo() -> Div {
         empty: "",
         all: Some("Open all"),
     };
-    side_list(words, rows, |_, _, _| {})
+    side_list(words, rows, AgentLook::Claude, |_, _, _| {})
 }
 
 fn side_chips_demo() -> Div {
@@ -218,11 +201,14 @@ fn left_popup_demo(chat: R) -> Div {
         .child(row("Plan", "2 of 5", false));
     div().absolute().size_full().child(mock_window(chat)).child(
         div().absolute().left(u(o.x)).top(u(o.y)).child(left_popup(
-            "gallery-left-popup",
-            false,
-            false,
-            Some(max_h),
-            LEFT_POPUP_PAD,
+            LeftPopupLook {
+                reveal: "gallery-left-popup".into(),
+                closing: false,
+                lit: false,
+                pad: LEFT_POPUP_PAD,
+                agent: AgentLook::Claude,
+            },
+            max_h,
             &Reached::default(),
             body,
         )),
@@ -263,6 +249,7 @@ fn btw_list_demo(chat: R) -> Div {
     let list = btw_history_list(
         rows,
         "No btw yet in this chat.",
+        AgentLook::Claude,
         std::rc::Rc::new(|_, _, _, _| {}),
     );
     let body = div()
@@ -273,11 +260,14 @@ fn btw_list_demo(chat: R) -> Div {
         .child(list);
     div().absolute().size_full().child(mock_window(chat)).child(
         div().absolute().left(u(o.x)).top(u(o.y)).child(left_popup(
-            "gallery-btw-list",
-            false,
-            true,
-            Some(max_h),
-            LEFT_POPUP_PAD,
+            LeftPopupLook {
+                reveal: "gallery-btw-list".into(),
+                closing: false,
+                lit: true,
+                pad: LEFT_POPUP_PAD,
+                agent: AgentLook::Claude,
+            },
+            max_h,
             &Reached::default(),
             body,
         )),
@@ -319,16 +309,20 @@ fn tools_panel_demo(chat: R) -> Div {
     let body = tools_list(
         rows(),
         Some(1),
+        AgentLook::Claude,
         std::rc::Rc::new(|_, _, _| {}),
         std::rc::Rc::new(|_, _| {}),
     );
     div().absolute().size_full().child(mock_window(chat)).child(
         div().absolute().left(u(o.x)).top(u(o.y)).child(left_popup(
-            "gallery-tools-panel",
-            false,
-            true,
-            Some(max_h),
-            LEFT_POPUP_BARE,
+            LeftPopupLook {
+                reveal: "gallery-tools-panel".into(),
+                closing: false,
+                lit: true,
+                pad: LEFT_POPUP_BARE,
+                agent: AgentLook::Claude,
+            },
+            max_h,
             &Reached::default(),
             body,
         )),
@@ -348,6 +342,7 @@ fn tools_panel_inside_demo(chat: R) -> Div {
             open: false,
         }],
         None,
+        AgentLook::Claude,
         std::rc::Rc::new(|_, _, _| {}),
         std::rc::Rc::new(|_, _| {}),
     );
@@ -357,11 +352,14 @@ fn tools_panel_inside_demo(chat: R) -> Div {
             .left(u(chat.0 + LEFT_POPUP_INSIDE_INSET))
             .top(u(top))
             .child(left_popup_inside(
-                "gallery-tools-inside",
-                false,
-                true,
-                Some(max_h),
-                LEFT_POPUP_BARE,
+                LeftPopupLook {
+                    reveal: "gallery-tools-inside".into(),
+                    closing: false,
+                    lit: true,
+                    pad: LEFT_POPUP_BARE,
+                    agent: AgentLook::Claude,
+                },
+                max_h,
                 body,
             )),
     )
@@ -384,6 +382,7 @@ fn fan_demo(chat: R) -> Div {
     div().absolute().size_full().child(mock_window(chat)).child(
         div().absolute().left(u(chat.0)).top(u(mid)).child(arc_fan(
             buttons,
+            AgentLook::Claude,
             WINDOW_HAIRLINE,
             false,
             "gallery-fan",
@@ -865,8 +864,6 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((1446., 800., 60., 70.)).child(landing_box()))
         .child(at((40., 1180., 260., 16.)).child(caption("Views windows in one place; symbols")))
         .child(at((40., 1206., 400., 110.)).child(views_stack_demo()))
-        .child(at((600., 1150., 300., 16.)).child(caption("section: a chat alone in it")))
-        .child(alone_demo((600., 1206., 410., 126.)))
         .child(at((40., 1336., 400., 16.)).child(caption("agents window: a tab each, in a window's head")))
         .child(at((40., 1362., 640., 100.)).child(tab_row_demo(false)))
         .child(at((700., 1362., 300., 100.)).child(tab_row_demo(true)))

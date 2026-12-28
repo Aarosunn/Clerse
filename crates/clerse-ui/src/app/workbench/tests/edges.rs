@@ -248,7 +248,8 @@ fn two_chats_one_under_the_other(
     draw(cx);
     let zoom = 0.3;
     let above = rect_of(wb, cx, 1);
-    let closest = above.y + above.h + crate::canvas::relax::GAP;
+    let (foot, tab, head) = (14., clerse_theme::tokens::SECTION_TAB, 12.);
+    let closest = above.y + above.h + foot + tab + head;
     let too_far = rect_of(wb, cx, 4).y - closest;
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();

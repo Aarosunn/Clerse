@@ -1139,3 +1139,21 @@ fn the_history_of_a_card_whose_chat_is_gone_says_so_and_stays(cx: &mut TestAppCo
     let typed = Some((view_win(9), ASKED.to_string()));
     assert_eq!(panel(&wb, cx), (history, typed));
 }
+
+#[gpui::test]
+fn the_btw_of_a_card_keeps_the_colour_of_the_card_in_a_chat_of_another_cli(
+    cx: &mut TestAppContext,
+) {
+    use super::agent_mark::{frame_of_popup, said_as};
+    let (wb, cx) = with_card(cx);
+    model(&wb, cx, |m| {
+        m.nodes.iter_mut().for_each(|n| n.account_id = 4);
+    });
+    open_btw(&wb, cx);
+    let [seam, line, body] = &frame_of_popup(cx, "btw-panel")[..] else {
+        panic!("a seam, a line and a body")
+    };
+    use clerse_theme::tokens::{CHAT_WINDOW, POPOUT_LINE_FOCUS};
+    let [card, lit] = [CHAT_WINDOW.claude, POPOUT_LINE_FOCUS].map(said_as);
+    assert_eq!([seam, line, body], [&card, &lit, &card]);
+}

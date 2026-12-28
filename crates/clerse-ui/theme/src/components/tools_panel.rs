@@ -23,6 +23,7 @@ type PanelHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 pub fn tools_list(
     rows: Vec<ToolsRow>,
     selected: Option<usize>,
+    agent: AgentLook,
     on_row: RowHandler,
     on_close: PanelHandler,
 ) -> Div {
@@ -46,7 +47,7 @@ pub fn tools_list(
                 .rounded(u(5.))
                 .cursor_pointer()
                 .group("tools-close")
-                .hover(|s| s.bg(color(LEFT_POPUP_X_HOVER)))
+                .hover(move |s| s.bg(color(agent.grey(LEFT_POPUP_X_HOVER))))
                 .child(close_x(TEXT_PLACEHOLDER, "tools-close"))
                 .tooltip(text_tip("Close all (Esc)"))
                 .on_click(move |_, w, cx| on_close(w, cx)),
@@ -65,8 +66,10 @@ pub fn tools_list(
             .rounded(u(6.))
             .cursor_pointer()
             .group("tools-row")
-            .when(lit, |d| d.bg(color(TOOLS_ROW_PICKED)))
-            .when(!lit, |d| d.hover(|s| s.bg(color(TOOLS_ROW_HOVER))))
+            .when(lit, |d| d.bg(color(agent.grey(TOOLS_ROW_PICKED))))
+            .when(!lit, |d| {
+                d.hover(move |s| s.bg(color(agent.grey(TOOLS_ROW_HOVER))))
+            })
             .child(
                 div()
                     .flex()

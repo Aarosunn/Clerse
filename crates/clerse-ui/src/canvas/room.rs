@@ -11,7 +11,7 @@ use gpui::{Context, MouseButton, Window};
 use crate::app::workbench::{Source, Workbench};
 use crate::canvas::relax::GAP;
 use crate::canvas::scene::{Rect, SectionId, WinId};
-use crate::canvas::section::{self, Drawn};
+use crate::canvas::section::Drawn;
 
 const CLEAR: f32 = 24.;
 
@@ -96,14 +96,9 @@ fn wanted(outside: &Outside, own: NodeId, sections: &[Drawn]) -> HashMap<NodeId,
     };
     let with_tab = |d: &Drawn| {
         let f = d.frame();
-        let tab = if section::alone(&d.layout) {
-            0.
-        } else {
-            SECTION_TAB
-        };
         Rect {
-            y: f.y - tab,
-            h: f.h + tab,
+            y: f.y - SECTION_TAB,
+            h: f.h + SECTION_TAB,
             ..f
         }
     };
@@ -114,7 +109,6 @@ fn wanted(outside: &Outside, own: NodeId, sections: &[Drawn]) -> HashMap<NodeId,
     left.sort_by(|(_, a), (_, b)| (b.x + b.w).total_cmp(&(a.x + a.w)));
     let mut moved: Vec<Rect> = vec![];
     for (d, f) in left {
-        let foot = d.footprint();
         let gives = |right: f32, to: &Rect, gap: f32| {
             if to.y - gap < f.y + f.h && f.y < to.y + to.h + gap {
                 to.x - gap - right
@@ -123,14 +117,11 @@ fn wanted(outside: &Outside, own: NodeId, sections: &[Drawn]) -> HashMap<NodeId,
             }
         };
         let by = (moved.iter())
-            .map(|m| gives(foot.x + foot.w, m, GAP))
+            .map(|m| gives(f.x + f.w, m, GAP))
             .fold(gives(f.x + f.w, &popup, CLEAR), f32::min);
         if by < -0.5 {
             out.insert(d.layout.root, by);
-            moved.push(Rect {
-                x: foot.x + by,
-                ..f
-            });
+            moved.push(Rect { x: f.x + by, ..f });
         }
     }
     out
@@ -250,15 +241,15 @@ mod tests {
     #[test]
     fn a_row_gives_way_by_what_each_neighbour_needs() {
         let own = chat(1, 0., 0.);
-        let edge = own.footprint().x;
+        let edge = own.frame().x + 14.;
         let line = edge - 310.;
         let near = chat(2, -480., 0.);
         let f = near.frame();
         let by = line - 24. - (f.x + f.w);
         let all = |third: f64| [chat(3, third, 0.), near.clone(), own.clone()];
-        let got = wanted(&popup(edge, 100.), 1, &all(-960.));
+        let got = wanted(&popup(edge, 100.), 1, &all(-988.));
         assert_eq!(got, HashMap::from([(2, by), (3, by)]), "80 px between them");
-        let got = wanted(&popup(edge, 100.), 1, &all(-1000.));
+        let got = wanted(&popup(edge, 100.), 1, &all(-1028.));
         assert_eq!(got, HashMap::from([(2, by), (3, by + 40.)]));
         let got = wanted(&popup(edge, 100.), 1, &all(-3000.));
         assert_eq!(got, HashMap::from([(2, by)]), "far enough already");
@@ -267,7 +258,7 @@ mod tests {
     #[test]
     fn a_section_that_is_not_in_the_way_stays() {
         let own = chat(1, 0., 0.);
-        let edge = own.footprint().x;
+        let edge = own.frame().x + 14.;
         let (below, right) = (chat(2, -480., 700.), chat(3, 480., 0.));
         let all = [own, below, right];
         assert_eq!(wanted(&popup(edge, 100.), 1, &all), HashMap::new());

@@ -610,6 +610,11 @@ impl Workbench {
                 self.refresh(cx);
                 self.composer_hit(h, window, cx);
             }
+            WinEvent::Repos(id, hit) => {
+                self.leave_coming(cx);
+                self.refresh(cx);
+                self.repo_hit(id, hit, window, cx);
+            }
             WinEvent::Mode(id, by) => {
                 self.leave_coming(cx);
                 self.step_mode(id, &by, window, cx);

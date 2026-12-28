@@ -15,7 +15,7 @@ use clerse_protocol::{
 };
 use serde_json::Value;
 
-use clerse_theme::tokens::{FOLD_STRIP, TAB_SELECTED, TILE_TAB};
+use clerse_theme::tokens::{FOLD_STRIP, TILE_TAB};
 
 use crate::canvas::scene::*;
 use crate::canvas::section::{self, Drawn, Home, Open};
@@ -609,17 +609,14 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         }
         let mut chat = solved.chat;
         let mut frame = solved.frame;
-        let alone = section::alone(&drawn.layout);
         if main.folded {
-            let head = if alone { TAB_SELECTED } else { TILE_TAB };
-            chat.h = head + FOLD_STRIP;
-            if alone {
-                frame = section::around(chat);
+            let hidden = chat.h - (TILE_TAB + FOLD_STRIP);
+            chat.h -= hidden;
+            if solved.tiles.is_empty() {
+                frame.h -= hidden;
             }
         }
-        let foot = section::footprint(&drawn.layout);
-        let below = foot.y + foot.h - drawn.layout.y as f32;
-        top = section::top_under(top + below) as f32;
+        top = section::top_under(top + drawn.layout.h as f32) as f32;
         d.scene.sections.push(Section {
             id,
             label: main.title.clone().into(),
@@ -627,7 +624,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
             rect: frame,
             tiled: Some(Tiled {
                 chat: *root,
-                alone: alone.then_some(chat),
                 state: section_state(&main, &bw),
                 pinned: model.pinned(*root),
                 gutters: solved.gutters.clone(),

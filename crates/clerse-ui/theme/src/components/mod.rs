@@ -13,6 +13,7 @@ mod context_panel;
 mod controls;
 mod diff;
 mod drawn_texts;
+mod error_words;
 mod figure_block;
 mod folders;
 mod formula;

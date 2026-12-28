@@ -47,11 +47,20 @@ pub fn others_with_session_open(
 fn read(file: &DirEntry) -> io::Result<Option<RunningClaude>> {
     let name = file.file_name();
     let pid = name.to_str().and_then(|name| name.strip_suffix(".json"));
-    let is_pid = pid.is_some_and(|pid| pid.parse::<u32>().is_ok());
-    if !is_pid || !file.file_type()?.is_file() {
+    let Some(pid) = pid.and_then(|pid| pid.parse().ok()) else {
+        return Ok(None);
+    };
+    if !file.file_type()?.is_file() {
         return Ok(None);
     }
-    let file = match open_regular(&file.path()) {
+    match read_entry(&file.path()) {
+        Err(_) if process::has_ended(pid) => Ok(None),
+        read => read,
+    }
+}
+
+fn read_entry(path: &Path) -> io::Result<Option<RunningClaude>> {
+    let file = match open_regular(path) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         file => file?,
     };
@@ -251,6 +260,26 @@ mod tests {
         login.write("2.json", "");
         std::fs::create_dir(login.0.path().join("sessions/3.json")).unwrap();
         assert_eq!(login.others(&[]), [process.pid()]);
+    }
+
+    #[tokio::test]
+    async fn an_entry_that_cannot_be_read_counts_only_while_its_process_runs() {
+        use std::os::unix::fs::PermissionsExt;
+
+        for (text, mode) in [("", 0o600), ("{\"pid\": 7, \"sess", 0o600), ("{}", 0o200)] {
+            let (mut ends, mut runs) = (StandIn::start(), StandIn::start());
+            let login = Login::new();
+            for process in [&ends, &runs] {
+                let entry = login.write(&format!("{}.json", process.pid()), text);
+                std::fs::set_permissions(entry, PermissionsExt::from_mode(mode)).unwrap();
+            }
+            let is_known = || others_with_session_open(login.0.path(), SESSION, &[]).is_ok();
+            assert!(!is_known(), "{text:?}: both run");
+            ends.end_without_reaping().await;
+            assert!(!is_known(), "{text:?}: one runs");
+            runs.end();
+            assert!(login.others(&[]).is_empty(), "{text:?}: none runs");
+        }
     }
 
     #[test]

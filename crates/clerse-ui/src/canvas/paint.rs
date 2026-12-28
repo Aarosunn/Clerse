@@ -386,6 +386,14 @@ fn in_hand(
     })
 }
 
+pub(crate) fn shown_agent(
+    windows: &HashMap<WinId, Entity<ThreadWindow>>,
+    win: WinId,
+    cx: &App,
+) -> ui::AgentLook {
+    (windows.get(&win)).map_or(ui::AgentLook::Claude, |w| w.read(cx).shown_agent())
+}
+
 pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
     let World {
         scene,
@@ -426,7 +434,7 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
             return ui::AgentLook::Claude;
         }
         let id = (picked.filter(|w| w.section == Some(s))).map_or(chat as WinId, |w| w.id);
-        (windows.get(&id)).map_or(ui::AgentLook::Claude, |w| w.read(cx).shown_agent())
+        shown_agent(windows, id, cx)
     };
     let title_of = |s: &crate::canvas::scene::Section, chat| -> gpui::SharedString {
         (held_titles.get(&chat).cloned()).unwrap_or_else(|| s.label.clone())
@@ -467,7 +475,6 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
                             .id(("section", s.id as u64))
                             .agent(agent_of(s.id, chat))
                             .dim(!accent)
-                            .plain(t.alone.is_some())
                             .pinned(t.pinned)
                             .outside(
                                 (beside_of(s.id))

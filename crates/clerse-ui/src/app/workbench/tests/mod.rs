@@ -56,6 +56,7 @@ mod reconnect;
 mod refused;
 mod rename;
 mod reopened;
+mod repo_pill;
 mod requests;
 mod rest;
 mod scroll;
@@ -693,10 +694,7 @@ fn fits_section(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId) {
         let vp = t.last_canvas.unwrap();
         (
             t.target_camera(),
-            camera::cam_fit(
-                camera::chat_fit_box(s.tiled.as_ref().and_then(|t| t.alone).unwrap_or(s.rect)),
-                vp,
-            ),
+            camera::cam_fit(camera::chat_fit_box(s.rect), vp),
         )
     });
     let ((x, y), zoom) = want;

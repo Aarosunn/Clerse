@@ -60,8 +60,14 @@ fn a_fan_is_hidden_on_a_folded_window_and_under_its_own_left_popup() {
 
 #[test]
 fn the_bump_edge_takes_the_windows_border_colour() {
-    assert_eq!(edge_line(false), WINDOW_HAIRLINE);
-    assert_eq!(edge_line(true), WAITING);
+    for (agent, line) in [
+        (AgentLook::Claude, WINDOW_HAIRLINE),
+        (AgentLook::Codex, CHAT_LINE.codex),
+        (AgentLook::Antigravity, CHAT_LINE.antigravity),
+    ] {
+        assert_eq!(edge_line(false, agent), line);
+        assert_eq!(edge_line(true, agent), WAITING);
+    }
 }
 
 use crate::state::Model;
@@ -267,7 +273,7 @@ fn a_chat_beside_the_rail_keeps_its_fans_on_its_own_edges(cx: &mut TestAppContex
     redraw(cx);
     let r = chat_rect(&wb, cx);
     let f = wb.read_with(cx, |t, _| t.ring_windows()[0].1);
-    let tab = clerse_theme::tokens::TAB_SELECTED;
+    let tab = clerse_theme::tokens::TILE_TAB;
     assert_eq!((f.x, f.y, f.w, f.h), (r.x, r.y + tab, r.w, r.h - tab));
     assert!(zone_rect(f).x + RADIAL_ZONE <= r.x, "left zone outside");
 }

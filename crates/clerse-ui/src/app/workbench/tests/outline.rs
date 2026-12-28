@@ -1,16 +1,17 @@
 use super::*;
+use crate::canvas::paint::intersects;
 use crate::canvas::section::Home;
 use crate::popups::radial::tests::open_left;
 use crate::state::side_windows::{SideKey, SideKind};
 use clerse_protocol::{
     CanvasLayout, SectionLayout, SectionTile, SplitDir, TileSplit, TileTree, TileWidth,
 };
-use clerse_theme::tokens::{
-    POPOUT_LINE, POPOUT_LINE_FOCUS, SECTION_ALONE_LINE, SECTION_LINE, SECTION_LINE_WAITING,
-};
+use clerse_theme::tokens::{POPOUT_LINE, POPOUT_LINE_FOCUS, SECTION_LINE, SECTION_LINE_WAITING};
 
 const CLEAR: f32 = 14.;
 const HALF_LINE: f32 = 0.75;
+const HEAD: f32 = 12.;
+const TAB: f32 = 32.;
 
 fn stored(root: NodeId, x: f64) -> SectionLayout {
     Home::new((400., 600.), false).layout(root, (x, 0.))
@@ -32,7 +33,7 @@ fn row_of_chats(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestC
         }
         l.ui.new_chat_size = Some((400., 600.));
         l.model.layout = Some(CanvasLayout {
-            sections: vec![stored(1, 0.), stored(10, -494.), stored(20, -974.)],
+            sections: vec![stored(1, 0.), stored(10, -494.), stored(20, -1002.)],
             ..Default::default()
         });
         l.model.select(Some(2));
@@ -84,9 +85,20 @@ fn outlines(cx: &mut VisualTestContext, colours: &[u32]) -> Vec<([f32; 4], [f32;
 }
 
 fn line(cx: &mut VisualTestContext) -> [f32; 4] {
-    let lines = outlines(cx, &[SECTION_LINE, SECTION_LINE_WAITING]);
-    assert_eq!(lines.len(), 1, "one section has a tab: {lines:?}");
-    lines[0].0
+    line_of(cx, 1)
+}
+
+fn line_of(cx: &mut VisualTestContext, root: NodeId) -> [f32; 4] {
+    let own = mark(cx, root);
+    let (right, bottom) = (f32::from(own.right()), f32::from(own.bottom()));
+    let lines: Vec<_> = (outlines(cx, &[SECTION_LINE, SECTION_LINE_WAITING]).iter())
+        .map(|l| l.0)
+        .filter(|[x, y, w, h]| (x + w - right).abs() < 2. && (y + h - bottom).abs() < 2.)
+        .collect();
+    let [line] = lines[..] else {
+        panic!("one line with a tab round section {root}: {lines:?}")
+    };
+    line
 }
 
 fn popup_edge(cx: &mut VisualTestContext) -> Option<f32> {
@@ -122,6 +134,30 @@ fn left_of(b: gpui::Bounds<Pixels>) -> f32 {
     f32::from(b.left())
 }
 
+pub(super) const LEFT_POPUPS: [&str; 6] = [
+    "views",
+    "btw question",
+    "btw history",
+    "agents",
+    "shells",
+    "tools",
+];
+
+pub(super) fn press_left_popup(wb: &Entity<Workbench>, cx: &mut VisualTestContext, popup: &str) {
+    let side = |t: &mut Workbench, kind, cx: &mut Context<Workbench>| {
+        t.toggle_side_list(SideKey { kind, owner: 1 }, cx);
+    };
+    wb.update_in(cx, |t, w, cx| match popup {
+        "views" => t.with_live(w, cx, |l| l.model.toggle_collection()),
+        "btw question" if t.btw.panel.is_some() => t.close_btw(w, cx),
+        "btw question" => t.open_panel(1, crate::state::BtwMode::Ask, w, cx),
+        "btw history" => t.toggle_btw_history(1, w, cx),
+        "agents" => side(t, SideKind::Agents, cx),
+        "shells" => side(t, SideKind::Shells, cx),
+        _ => t.click_group(1, 2, 0, cx),
+    });
+}
+
 #[gpui::test]
 fn the_line_goes_round_each_left_popup_and_back(cx: &mut TestAppContext) {
     let (wb, cx) = row_of_chats(cx);
@@ -129,31 +165,10 @@ fn the_line_goes_round_each_left_popup_and_back(cx: &mut TestAppContext) {
         tool_ran(&wb, cx, id, name, json!({"file_path": "a.rs"}));
     }
     with_branch(&wb, cx);
-    for popup in [
-        "views",
-        "btw question",
-        "btw history",
-        "agents",
-        "shells",
-        "tools",
-    ] {
+    for popup in LEFT_POPUPS {
         let (closed, section) = (line(cx), mark(cx, 1));
         assert!(near(closed[0], left_of(section) - HALF_LINE), "{closed:?}");
-        let side = |t: &mut Workbench, kind, cx: &mut Context<Workbench>| {
-            t.toggle_side_list(SideKey { kind, owner: 1 }, cx);
-        };
-        let press = |cx: &mut VisualTestContext| {
-            wb.update_in(cx, |t, w, cx| match popup {
-                "views" => t.with_live(w, cx, |l| l.model.toggle_collection()),
-                "btw question" if t.btw.panel.is_some() => t.close_btw(w, cx),
-                "btw question" => t.open_panel(1, crate::state::BtwMode::Ask, w, cx),
-                "btw history" => t.toggle_btw_history(1, w, cx),
-                "agents" => side(t, SideKind::Agents, cx),
-                "shells" => side(t, SideKind::Shells, cx),
-                _ => t.click_group(1, 2, 0, cx),
-            });
-        };
-        press(cx);
+        press_left_popup(&wb, cx, popup);
         frames(cx, 40);
         let edge = popup_edge(cx).unwrap_or_else(|| panic!("{popup} is open"));
         let round = line(cx);
@@ -167,7 +182,7 @@ fn the_line_goes_round_each_left_popup_and_back(cx: &mut TestAppContext) {
             near(round[0] + round[2], f32::from(now.right()) + HALF_LINE),
             "{popup}: the other sides stay: {round:?} {now:?}"
         );
-        press(cx);
+        press_left_popup(&wb, cx, popup);
         frames(cx, 40);
         assert_eq!(popup_edge(cx), None, "{popup} is shut");
         let (after, now) = (line(cx), mark(cx, 1));
@@ -207,40 +222,107 @@ fn the_line_keeps_its_margin_while_a_popup_opens_and_closes(cx: &mut TestAppCont
 fn the_plain_frame_of_a_chat_alone_goes_round_its_popup(cx: &mut TestAppContext) {
     let (wb, cx) = row_of_chats(cx);
     at_full_size(&wb, cx);
-    assert_eq!(outlines(cx, &[SECTION_ALONE_LINE]), [], "a plain box");
+    let closed = line(cx);
     toggle_list(&wb, cx);
     frames(cx, 40);
     let edge = popup_edge(cx).expect("the list is open");
-    let lines = outlines(cx, &[SECTION_ALONE_LINE]);
-    let [(round, _)] = lines[..] else {
-        panic!("one line goes round: {lines:?}")
-    };
-    let own = mark(cx, 1);
+    let (round, own) = (line(cx), mark(cx, 1));
     assert!(near(edge - round[0], CLEAR + HALF_LINE), "{edge} {round:?}");
     assert!(
         near(round[0] + round[2], f32::from(own.right()) + HALF_LINE)
-            && near(round[1], f32::from(own.top()) - HALF_LINE)
+            && near(round[1], f32::from(own.top()) - TAB - HALF_LINE)
             && near(round[1] + round[3], f32::from(own.bottom()) + HALF_LINE),
-        "the other sides are the box's: {round:?} {own:?}"
+        "the other sides are the section's: {round:?} {own:?}"
     );
     toggle_list(&wb, cx);
     frames(cx, 40);
-    assert_eq!(outlines(cx, &[SECTION_ALONE_LINE]), [], "the box again");
+    assert_eq!(line(cx)[2..], closed[2..], "the line as it was");
+}
+
+#[gpui::test]
+fn a_chat_alone_has_the_line_the_tab_and_the_pin_of_every_section(cx: &mut TestAppContext) {
+    let (wb, cx) = row_of_chats(cx);
+    super::canvas_full::titled(&wb, cx, "A name of many words");
+    super::canvas_full::canvas_says(&wb, cx, false);
+    at_full_size(&wb, cx);
+    for zoom in [0.2, 1., 2.] {
+        wb.update(cx, |t, _| {
+            t.camera.zoom = zoom;
+            t.camera.pan = point(300., 200.);
+        });
+        draw(cx);
+        let [left, top, right, bottom] = chat_seen(&wb, cx);
+        let side = CLEAR * zoom;
+        let want = [left - side, top - HEAD * zoom, right + side, bottom + side];
+        let got = alone_line(cx, zoom);
+        assert!(same_place(got, want), "{zoom}: {got:?}, not {want:?}");
+
+        let mut place = |name| cx.debug_bounds(name).unwrap_or_else(|| panic!("{name}"));
+        let (title, pin) = (place("section-title"), place("section-pin-off"));
+        let middle = want[1] - TAB * zoom / 2.;
+        for at in [title.center().y, pin.center().y] {
+            assert!(near(f32::from(at), middle), "{zoom}: in the tab, {at:?}");
+        }
+        assert!(pin.left() > title.right() && f32::from(pin.right()) < want[2]);
+        let (bar, word) = (place("win-head-frame-1"), place("win-title"));
+        assert!(near(f32::from(bar.size.height), 26. * zoom), "{bar:?}");
+        assert!(
+            word.size.width < title.size.width / 2.,
+            "{zoom}: the bar says Chat, the tab the name: {word:?} {title:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn an_old_canvas_opens_with_each_chat_in_its_place_and_no_section_over_another(
+    cx: &mut TestAppContext,
+) {
+    const CLOSEST_OF_TWO_CHATS: f64 = 80.;
+    let (wb, cx) = row_of_chats(cx);
+    let beside = stored(10, -(400. + CLOSEST_OF_TWO_CHATS));
+    let mut below = stored(20, 0.);
+    below.y = 600. + CLOSEST_OF_TWO_CHATS;
+    let old = CanvasLayout {
+        sections: vec![stored(1, 0.), beside, below],
+        ..Default::default()
+    };
+    let mut model = live_model();
+    model.nodes = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.nodes.clone());
+    model.layout = Some(old.clone());
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(model, w, cx));
+    draw(cx);
+    let mut taken: Vec<Rect> = vec![];
+    for s in &old.sections {
+        let chat = rect_of(&wb, cx, s.root as WinId);
+        let (x, y) = (s.x as f32 + 14., s.y as f32 + 12.);
+        assert_eq!([chat.x, chat.y, chat.w, chat.h], [x, y, 400., 600.]);
+        let line = wb.read_with(cx, |t, _| {
+            let own = (t.scene.sections.iter())
+                .find(|o| o.tiled.as_ref().is_some_and(|t| t.chat == s.root));
+            own.expect("it has its section").rect
+        });
+        assert_eq!(
+            [line.x, line.y, line.w, line.h],
+            [x - 14., y - 12., 428., 626.]
+        );
+        let with_tab = Rect {
+            y: line.y - 32.,
+            h: line.h + 32.,
+            ..line
+        };
+        for other in &taken {
+            assert!(!intersects(with_tab, *other), "{with_tab:?} {other:?}");
+        }
+        taken.push(with_tab);
+    }
+    let moved = sections_saved(&sent(&wb, cx));
+    assert!(moved.iter().flatten().all(|s| old.sections.contains(s)));
 }
 
 fn alone_line(cx: &mut VisualTestContext, zoom: f32) -> [f32; 4] {
     let half = (2. * HALF_LINE * zoom).max(1.) / 2.;
-    let border = format!(" {:?} ", color(SECTION_ALONE_LINE));
-    let k = cx.update(|w, _| w.scale_factor());
-    let mut lines: Vec<[f32; 4]> = (cx.scene().iter())
-        .filter(|l| l.contains(" quad ") && l.contains(&border))
-        .filter_map(|l| Some(drawn_at(l)?.0.map(|n| n / k)))
-        .collect();
-    lines.extend(outlines(cx, &[SECTION_ALONE_LINE]).iter().map(|l| l.0));
-    let [[x, y, w, h]] = lines[..] else {
-        panic!("one line round the chat: {lines:?}")
-    };
-    [x + half, y + half, x + w - half, y + h - half]
+    let [x, y, w, h] = line(cx);
+    [x + half, y + half + TAB * zoom, x + w - half, y + h - half]
 }
 
 fn chat_seen(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> [f32; 4] {
@@ -264,7 +346,7 @@ fn the_line_of_a_chat_alone_is_14_px_away_and_36_above_at_every_zoom(cx: &mut Te
         wb.update(cx, |t, _| t.camera.zoom = zoom);
         draw(cx);
         let [left, top, right, bottom] = chat_seen(&wb, cx);
-        let (side, above) = (CLEAR * zoom, 36. * zoom);
+        let (side, above) = (CLEAR * zoom, HEAD * zoom);
         let want = [left - side, top - above, right + side, bottom + side];
         let got = alone_line(cx, zoom);
         assert!(same_place(got, want), "{zoom}: {got:?}, not {want:?}");
@@ -283,7 +365,7 @@ fn a_chat_alone_and_its_popup_have_the_same_margin_in_every_frame(cx: &mut TestA
             let [left, top, right, bottom] = chat_seen(&wb, cx);
             let edge = popup_edge(cx).map_or(left, |edge| edge.min(left));
             past_the_box += usize::from(edge < left - CLEAR);
-            let want = [edge - CLEAR, top - 36., right + CLEAR, bottom + CLEAR];
+            let want = [edge - CLEAR, top - HEAD, right + CLEAR, bottom + CLEAR];
             let got = alone_line(cx, 1.);
             assert!(
                 same_place(got, want),
@@ -654,7 +736,7 @@ fn the_line_of_a_waiting_chat_alone_is_lit_all_the_way_round(cx: &mut TestAppCon
         panic!("one lit line: {lines:?}")
     };
     assert!(near(edge - round[0], CLEAR + HALF_LINE), "{edge} {round:?}");
-    assert_eq!(outlines(cx, &[SECTION_ALONE_LINE]), []);
+    assert_eq!(line(cx), round, "and no quiet one under it");
 }
 
 #[gpui::test]

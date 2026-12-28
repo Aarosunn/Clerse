@@ -500,7 +500,7 @@ mod tests {
     #[test]
     fn a_grown_section_pushes_its_neighbour() {
         let a = drawn(0, 1, &[], 0., 0.);
-        let b = drawn(1, 20, &[], a.layout.w + 80. - 28., 0.);
+        let b = drawn(1, 20, &[], a.layout.w + 80., 0.);
         let far = drawn(2, 30, &[], 0., 5000.);
         let grown = section::drag_edges(&a.layout, (100., 0.));
         let mover = Mover {

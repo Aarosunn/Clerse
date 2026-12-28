@@ -68,9 +68,6 @@ pub const SECTION_LINE: u32 = 0x6B554C;
 pub const SECTION_LINE_WAITING: u32 = 0x8F3D33;
 pub const SECTION_TITLE: u32 = 0xD9C2B4;
 pub const SECTION_BOX_DIM_A: u32 = 0x2F221E50;
-pub const SECTION_ALONE_A: u32 = 0x2F221E42;
-pub const SECTION_ALONE_LINE: u32 = 0x6A4538;
-pub const SECTION_ALONE_DIM_A: u32 = 0x2F221E1F;
 pub const SECTION_DOT_IDLE: u32 = 0x5A5450;
 pub const SECTION_DOT_WAITING: u32 = 0xD8A657;
 pub const GUTTER_BAR: u32 = 0x7A655B;
@@ -396,32 +393,33 @@ pub const SWITCHER_ROW_ON: u32 = 0x3D302B;
 pub const SWITCHER_SHADOW_A: u32 = 0x00000059;
 pub const SWITCHER_TOP: f32 = 46.;
 
-pub const POPOUT_BG: u32 = 0x221E1D;
 pub const POPOUT_LINE: u32 = 0x3B3634;
 pub const POPOUT_LINE_FOCUS: u32 = 0x5C5652;
+pub const LEFT_POPUP_LINE: Grey = CHAT_LINE.with_claude(POPOUT_LINE);
+pub const LEFT_POPUP_LINE_FOCUS: Grey = QUOTE_LINE.with_claude(POPOUT_LINE_FOCUS);
 pub const FIGURE_LINE_HOVER: Grey = QUOTE_LINE.with_claude(POPOUT_LINE_FOCUS);
 pub const FIGURE_PANEL: Grey = Grey::new(MENU_CARD, 0x1A1A1E, 0x191B1E);
 pub const FIGURE_CELL_LINE: Grey = CHECKBOX_BORDER.with_claude(MINIMAP_TILE_IN_VIEW);
 pub const FIGURE_MARKED: Grey = CHAT_METER.with_claude(FOCUS_PILL);
 pub const POPOUT_LINE_W: f32 = 2.;
-pub const RADIAL_BADGE: u32 = 0x3A3533;
+pub const RADIAL_BADGE: Grey = CHAT_LIFTED.with_claude(0x3A3533);
 pub const RADIAL_BADGE_TEXT: u32 = 0xCCC6BE;
 pub const RADIAL_ZONE: f32 = 28.;
 pub const RADIAL_ZONE_GAP: f32 = 6.;
-pub const BTW_INPUT: u32 = 0x2C2725;
-pub const BTW_INPUT_FOCUS: u32 = 0x302B29;
+pub const BTW_INPUT: Grey = CHAT_RAISED;
+pub const BTW_INPUT_FOCUS: Grey = PILL_FOCUS;
 pub const BTW_PIN: u32 = 0xB4473A;
 pub const BTW_PIN_TEXT: u32 = 0xF1E3C8;
 pub const BTW_ANSWER: u32 = 0xDED8CF;
 pub const BTW_NOTE: u32 = 0x908983;
 pub const BTW_LIFT: f32 = 130.;
-pub const HISTORY_ROW_HOVER: u32 = 0x2E2927;
-pub const HISTORY_ROW_OPEN: u32 = 0x1D1918;
+pub const HISTORY_ROW_HOVER: Grey = CHAT_BOX.with_claude(0x2E2927);
+pub const HISTORY_ROW_OPEN: Grey = FIGURE_PANEL;
 pub const HISTORY_ANSWER: u32 = 0xA8A19A;
 pub const HISTORY_TAG: u32 = 0x7F8F72;
 pub const HISTORY_TAG_TEXT: u32 = 0x1B1716;
 pub const HISTORY_TAG_FONT: f32 = 11.5;
-pub const HISTORY_ACTION_HOVER: u32 = 0x373230;
+pub const HISTORY_ACTION_HOVER: Grey = CHAT_CONTROL.with_claude(0x373230);
 pub const TYPE_BTW_ACTION: f32 = 12.5;
 pub const HISTORY_DELETE: u32 = 0xE0A08C;
 
@@ -429,10 +427,10 @@ pub const VIEW_TAB: u32 = 0x3A3533;
 pub const VIEW_TAB_PICKED: u32 = 0x4A4542;
 pub const VIEW_CODE: u32 = 0x1F1D1C;
 pub const VIEWS_DOT_OPEN: u32 = 0xACA69F;
-pub const VIEWS_DOT_IDLE: u32 = 0x5A5450;
+pub const VIEWS_DOT_IDLE: Grey = QUOTE_LINE;
 pub const VIEWS_ROW_TEXT: f32 = 13.5;
 pub const TYPE_CLOSE_X: f32 = 15.;
-pub const LEFT_POPUP_X_HOVER: u32 = 0x2E2927;
+pub const LEFT_POPUP_X_HOVER: Grey = CHAT_BOX.with_claude(0x2E2927);
 pub const TYPE_LEFT_POPUP_TAG: f32 = 15.;
 pub const TYPE_TOOL_PANEL: f32 = 12.5;
 pub const VIEW_DIFF_STACK_W: f32 = 480.;
@@ -495,8 +493,6 @@ pub struct AgentColours {
     pub send_hover: u32,
     pub section_a: u32,
     pub section_line: u32,
-    pub alone_a: u32,
-    pub alone_line: u32,
 }
 pub const CLAUDE_COLOURS: AgentColours = AgentColours {
     bar: BRICK,
@@ -508,8 +504,6 @@ pub const CLAUDE_COLOURS: AgentColours = AgentColours {
     send_hover: SEND_HOVER,
     section_a: SECTION_BOX_A,
     section_line: SECTION_LINE,
-    alone_a: SECTION_ALONE_A,
-    alone_line: SECTION_ALONE_LINE,
 };
 pub const CODEX_COLOURS: AgentColours = AgentColours {
     bar: 0x5350B4,
@@ -521,8 +515,6 @@ pub const CODEX_COLOURS: AgentColours = AgentColours {
     send_hover: 0xFFFFFF,
     section_a: 0x1E1A2C42,
     section_line: 0x2E2B52,
-    alone_a: 0x1E1A2C42,
-    alone_line: 0x2E2B52,
 };
 pub const ANTIGRAVITY_COLOURS: AgentColours = AgentColours {
     bar: 0x3B78D8,
@@ -534,8 +526,6 @@ pub const ANTIGRAVITY_COLOURS: AgentColours = AgentColours {
     send_hover: 0x4784E6,
     section_a: 0x1A213042,
     section_line: 0x253B61,
-    alone_a: 0x1A213042,
-    alone_line: 0x253B61,
 };
 
 pub const MARK_CODEX: [u32; 6] = [0xDCD6FF, 0x8F8AF2, 0x5552E2, 0x8C9CF4, 0x4A4FE6, 0x2A26C8];
@@ -604,7 +594,6 @@ pub const WAIT_ROW_H: f32 = 48.;
 pub const WAIT_CODE_LINE: f32 = 20.;
 pub const TYPE_WAIT_REASON: f32 = 13.5;
 
-pub const LEFT_POPUP_BG: u32 = 0x221E1D;
 pub const LEFT_POPUP_SHADOW_A: u32 = 0x00000059;
 pub const LEFT_POPUP_W: f32 = 300.;
 pub const LEFT_POPUP_OVERLAP: f32 = 4.;
@@ -613,11 +602,11 @@ pub const LEFT_POPUP_JOIN: f32 = 20.;
 pub const LEFT_POPUP_PAD: (f32, f32, f32, f32) = (12., 12., 12., 14.);
 pub const LEFT_POPUP_GAP: f32 = 8.;
 
-pub const FAN_BUTTON_FILL: u32 = 0x2C2725;
-pub const FAN_BUTTON_LINE: u32 = 0x3B3634;
-pub const FAN_BUTTON_HOVER: u32 = 0x373230;
-pub const FAN_BUTTON_ON: u32 = 0x3C3735;
-pub const FAN_BUTTON_ON_LINE: u32 = 0x5C5652;
+pub const FAN_BUTTON_FILL: Grey = CHAT_RAISED;
+pub const FAN_BUTTON_LINE: Grey = CHAT_LINE;
+pub const FAN_BUTTON_HOVER: Grey = CHAT_CONTROL.with_claude(0x373230);
+pub const FAN_BUTTON_ON: Grey = CHAT_LIFTED;
+pub const FAN_BUTTON_ON_LINE: Grey = LEFT_POPUP_LINE_FOCUS;
 pub const FAN_BUTTON_SHADOW_A: u32 = 0x00000059;
 pub const FAN_BADGE_LINE: u32 = 0x161211;
 pub const FAN_BUMP_DISC: f32 = 40.;
@@ -799,8 +788,8 @@ pub const SIDE_CHIP_EYE: f32 = 7.;
 pub const SIDE_CHIP_EYE_RADIUS: f32 = 2.;
 pub const SIDE_CHIP_EYE_REST: u32 = 0x6F6C68;
 pub const SIDE_NOTE: u32 = 0xA5A29D;
-pub const SIDE_ROW_HOVER: u32 = 0x2B2A29;
-pub const SIDE_ROW_ON: u32 = 0x1C1A19;
+pub const SIDE_ROW_HOVER: Grey = CHAT_BOX.with_claude(0x2B2A29);
+pub const SIDE_ROW_ON: Grey = FIGURE_PANEL.with_claude(0x1C1A19);
 pub const TYPE_SIDE_FACTS: f32 = 12.5;
 pub const SIDE_FACTS_LINE: Grey = CHAT_LINE.with_claude(0x3B302B);
 pub const SIDE_STEP_TODO: u32 = 0x7B7570;
@@ -901,8 +890,8 @@ pub const QUESTION_SHEET_W: f32 = 440.;
 pub const CODE_PAD_Y: f32 = 12.;
 pub const BLANK_DROP_BG: u32 = 0x25211F;
 pub const LEFT_POPUP_BARE: (f32, f32, f32, f32) = (0., 0., 0., 0.);
-pub const TOOLS_ROW_HOVER: u32 = 0x292423;
-pub const TOOLS_ROW_PICKED: u32 = 0x2E2927;
+pub const TOOLS_ROW_HOVER: Grey = CHAT_PILL;
+pub const TOOLS_ROW_PICKED: Grey = CHAT_BOX.with_claude(0x2E2927);
 pub const HISTORY_TAG_HOVER: u32 = 0x8C9D7D;
 pub const BTW_EYE: f32 = 9.;
 pub const BTW_EYE_RADIUS: f32 = 2.5;

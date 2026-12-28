@@ -18,7 +18,7 @@ const PILL_H: f32 = 25.5;
 const PILL_PAD: f32 = 6.;
 const PILL_GAP: f32 = 6.;
 const ICON: f32 = 14.;
-const ICON_ONLY_W: f32 = ICON + 2. * PILL_PAD;
+pub(super) const ICON_ONLY_W: f32 = ICON + 2. * PILL_PAD;
 const NAMED_MIN_W: f32 = 72.;
 const SNAP: Pixels = px(1.);
 const ARROW: f32 = 12.;
@@ -50,7 +50,7 @@ pub enum FolderHit {
     Add,
 }
 
-type FolderHandler = Rc<dyn Fn(FolderHit, &mut Window, &mut App)>;
+pub(super) type FolderHandler = Rc<dyn Fn(FolderHit, &mut Window, &mut App)>;
 
 fn names(folders: &[Folder]) -> Vec<SharedString> {
     let paths: Vec<Vec<_>> = (folders.iter())

@@ -8,7 +8,7 @@ use clerse_math::doc::as_typed;
 use clerse_protocol::{
     Aside, AsideId, Call, Node, NodeId, NodeStatus, Role, ViewId, ViewItem, ViewKind, ViewState,
 };
-use clerse_theme::components::{self as ui, BtwAction, RingHandler};
+use clerse_theme::components::{self as ui, AgentLook, BtwAction, LeftPopupLook, RingHandler};
 use clerse_theme::motion::FLASH_MS;
 use clerse_theme::tokens::*;
 use gpui::{
@@ -17,6 +17,7 @@ use gpui::{
 };
 
 use crate::app::workbench::{FlashAt, Workbench};
+use crate::canvas::paint::shown_agent;
 use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, WinId, WinKind};
 use crate::chat::input::Submitted;
@@ -420,6 +421,8 @@ impl Workbench {
             return;
         };
         p.mode = mode.unwrap_or(p.mode);
+        let agent = shown_agent(&self.windows, p.win, cx);
+        p.input.update(cx, |i, cx| i.follow_agent(agent, cx));
         let gone = !self.scene.windows.iter().any(|w| w.id == p.win);
         if gone
             && self.btw_mode().is_some()
@@ -670,9 +673,10 @@ impl Workbench {
         let focused = p.input.read(cx).focus.is_focused(window);
         let this = cx.entity().downgrade();
         let lit = matches!(mode, BtwMode::History { .. });
-        let head = self.head_el(lit, view_of_win(p.win), Some(&this));
+        let agent = shown_agent(&self.windows, p.win, cx);
+        let head = self.head_el(lit, view_of_win(p.win), agent, Some(&this));
         let body = match mode {
-            BtwMode::Ask => self.ask_el(p, focused, &this, cx),
+            BtwMode::Ask => self.ask_el(p, focused, agent, &this, cx),
             BtwMode::History { open } => {
                 let (rows, empty) = self.history_of(p.win);
                 let ids: Vec<AsideId> = rows.iter().map(|r| r.id).collect();
@@ -682,19 +686,18 @@ impl Workbench {
                         this.update(cx, |t, cx| t.history_action(id, a, w, cx)).ok();
                     },
                 );
-                history_el(&rows, open, empty, on)
+                history_el(&rows, open, empty, agent, on)
             }
         };
         let inside = self.scene.expanded.is_some_and(|e| e.win == p.win);
-        place(
-            p.win,
-            r,
-            ("btw-panel", p.serial),
+        let look = LeftPopupLook {
+            reveal: ("btw-panel", p.serial).into(),
             closing,
-            focused,
-            inside,
-            [head, body],
-        )
+            lit: focused,
+            pad: LEFT_POPUP_BARE,
+            agent,
+        };
+        place(p.win, r, look, inside, [head, body])
     }
 
     fn fixture_el(
@@ -706,22 +709,24 @@ impl Workbench {
     ) -> (AnyElement, Option<Beside>) {
         let on = Rc::new(|_: usize, _: BtwAction, _: &mut Window, _: &mut App| {});
         let this = cx.entity().downgrade();
-        let body = history_el(&f.rows, f.open, empty_text(false), on);
-        place(
-            win,
-            r,
-            ("btw-panel", 0),
-            false,
-            false,
-            false,
-            [self.head_el(true, None, Some(&this)), body],
-        )
+        let agent = shown_agent(&self.windows, win, cx);
+        let head = self.head_el(true, None, agent, Some(&this));
+        let body = history_el(&f.rows, f.open, empty_text(false), agent, on);
+        let look = LeftPopupLook {
+            reveal: ("btw-panel", 0_usize).into(),
+            closing: false,
+            lit: false,
+            pad: LEFT_POPUP_BARE,
+            agent,
+        };
+        place(win, r, look, false, [head, body])
     }
 
     fn head_el(
         &self,
         history: bool,
         figure: Option<ViewId>,
+        agent: AgentLook,
         this: Option<&gpui::WeakEntity<Workbench>>,
     ) -> AnyElement {
         let hint = match figure {
@@ -753,6 +758,7 @@ impl Workbench {
                         clerse_theme::Icon::History,
                         hint,
                         history,
+                        agent,
                         go(super::app::workbench::Workbench::toggle_btw_mode),
                     )))
                     .child(ui::popout_glyph(
@@ -760,6 +766,7 @@ impl Workbench {
                         clerse_theme::Icon::X,
                         "Close btw",
                         false,
+                        agent,
                         go(super::app::workbench::Workbench::close_btw),
                     )),
             )
@@ -775,6 +782,7 @@ impl Workbench {
         &self,
         p: &Panel,
         focused: bool,
+        agent: AgentLook,
         this: &gpui::WeakEntity<Workbench>,
         cx: &App,
     ) -> AnyElement {
@@ -795,7 +803,10 @@ impl Workbench {
                         .px(u(13.))
                         .py(u(11.))
                         .rounded(u(12.))
-                        .bg(color(if focused { BTW_INPUT_FOCUS } else { BTW_INPUT }))
+                        .bg(color(agent.grey(match focused {
+                            true => BTW_INPUT_FOCUS,
+                            false => BTW_INPUT,
+                        })))
                         .font_family(ui_font())
                         .text_size(u(14.))
                         .text_color(color(TEXT))
@@ -822,6 +833,7 @@ impl Workbench {
                         ui::btw_loader().into_any_element()
                     }
                     Some(a) => ui::markdown(&shown(a), 14.)
+                        .agent(agent)
                         .color(BTW_ANSWER)
                         .line(1.6)
                         .id("btw-answer")
@@ -842,18 +854,12 @@ impl Workbench {
                                 .font_weight(WEIGHT_SEMIBOLD)
                                 .debug_selector(|| "btw-question".into())
                                 .whitespace_normal()
-                                .child(
-                                    match ui::FormulaText::of(
-                                        "btw-question",
-                                        q,
-                                        ui::AgentLook::Claude,
-                                    ) {
-                                        Some(formulas) => {
-                                            formulas.tiny_ones_as_typed().into_any_element()
-                                        }
-                                        None => q.clone().into_any_element(),
-                                    },
-                                ),
+                                .child(match ui::FormulaText::of("btw-question", q, agent) {
+                                    Some(formulas) => {
+                                        formulas.tiny_ones_as_typed().into_any_element()
+                                    }
+                                    None => q.clone().into_any_element(),
+                                }),
                         )
                         .child(answer)
                         .children(a.and_then(|a| self.figure_said(a))),
@@ -880,10 +886,11 @@ fn history_el(
     rows: &[HistoryRow],
     open: Option<AsideId>,
     empty: &'static str,
+    agent: AgentLook,
     on: ui::BtwHandler,
 ) -> AnyElement {
     let rows = rows.iter().map(|r| history_row(r, open == Some(r.id)));
-    ui::btw_history_list(rows.collect(), empty, on).into_any_element()
+    ui::btw_history_list(rows.collect(), empty, agent, on).into_any_element()
 }
 
 fn history_row(r: &HistoryRow, is_open: bool) -> ui::BtwRow {
@@ -906,9 +913,7 @@ fn history_row(r: &HistoryRow, is_open: bool) -> ui::BtwRow {
 fn place(
     win: WinId,
     r: Rect,
-    reveal: (&'static str, usize),
-    closing: bool,
-    lit: bool,
+    look: LeftPopupLook,
     inside: bool,
     parts: impl IntoIterator<Item = AnyElement>,
 ) -> (AnyElement, Option<Beside>) {
@@ -930,17 +935,9 @@ fn place(
     let shell = div()
         .debug_selector(|| "btw-panel".into())
         .child(if inside {
-            ui::left_popup_inside(reveal, closing, lit, Some(max_h), LEFT_POPUP_BARE, body)
+            ui::left_popup_inside(look, max_h, body)
         } else {
-            ui::left_popup(
-                reveal,
-                closing,
-                lit,
-                Some(max_h),
-                LEFT_POPUP_BARE,
-                &reach,
-                body,
-            )
+            ui::left_popup(look, max_h, &reach, body)
         });
     if inside {
         let panel = at(r.x + ui::LEFT_POPUP_INSIDE_INSET, top)

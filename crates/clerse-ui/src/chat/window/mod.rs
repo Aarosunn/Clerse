@@ -108,6 +108,7 @@ pub enum WinEvent {
     Side(WinId, SideHit),
     Expand(WinId),
     Composer(ComposerHit),
+    Repos(WinId, ui::FolderHit),
     Decide(WinId, String, &'static str),
     AskMore(WinId, String),
     Folder(

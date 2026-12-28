@@ -60,12 +60,8 @@ fn codex_and_antigravity_have_the_settled_colours() {
         assert_eq!([own.bar, own.title], bar, "{agent:?}: the bar");
         let button = [own.send, own.send_ink, own.send_hover];
         assert_eq!(button, send, "{agent:?}: the Send button");
-        for (fill, line) in [
-            (own.section_a, own.section_line),
-            (own.alone_a, own.alone_line),
-        ] {
-            assert_eq!([over_canvas(fill), line], area, "{agent:?}: the area");
-        }
+        let section = [over_canvas(own.section_a), own.section_line];
+        assert_eq!(section, area, "{agent:?}: the area");
         let window = [CHAT_WINDOW, BRANCH_WINDOW].map(|of| agent.grey(of));
         assert_eq!(window, [greys[0]; 2], "{agent:?}: the window");
         let line = [CHAT_LINE, CLAY_HAIRLINE].map(|of| agent.grey(of));
@@ -82,14 +78,8 @@ fn a_claude_chat_keeps_its_colours() {
     let bar_and_button = [own.bar, own.title, own.send, own.send_ink, own.send_hover];
     assert_eq!(bar_and_button, [BRICK, CREAM, BRICK, CREAM, SEND_HOVER]);
     assert_eq!([own.key, own.key_ink], [ACCENT, MODE_INSERT_TEXT]);
-    let section = [own.section_a, own.section_line, own.alone_a, own.alone_line];
-    let was = [
-        SECTION_BOX_A,
-        SECTION_LINE,
-        SECTION_ALONE_A,
-        SECTION_ALONE_LINE,
-    ];
-    assert_eq!(section, was);
+    let section = [own.section_a, own.section_line];
+    assert_eq!(section, [SECTION_BOX_A, SECTION_LINE]);
     let greys = [
         (CHAT_WINDOW, 0x221E1D),
         (BRANCH_WINDOW, 0x221D1C),
@@ -114,6 +104,25 @@ fn a_claude_chat_keeps_its_colours() {
         (FIGURE_CELL_LINE, 0x514B48),
         (FIGURE_MARKED, 0x453833),
         (FIGURE_LINE_HOVER, 0x5C5652),
+        (LEFT_POPUP_LINE, 0x3B3634),
+        (LEFT_POPUP_LINE_FOCUS, 0x5C5652),
+        (LEFT_POPUP_X_HOVER, 0x2E2927),
+        (VIEWS_DOT_IDLE, 0x5A5450),
+        (TOOLS_ROW_HOVER, 0x292423),
+        (TOOLS_ROW_PICKED, 0x2E2927),
+        (SIDE_ROW_HOVER, 0x2B2A29),
+        (SIDE_ROW_ON, 0x1C1A19),
+        (BTW_INPUT, 0x2C2725),
+        (BTW_INPUT_FOCUS, 0x302B29),
+        (HISTORY_ROW_HOVER, 0x2E2927),
+        (HISTORY_ROW_OPEN, 0x1D1918),
+        (HISTORY_ACTION_HOVER, 0x373230),
+        (RADIAL_BADGE, 0x3A3533),
+        (FAN_BUTTON_FILL, 0x2C2725),
+        (FAN_BUTTON_LINE, 0x3B3634),
+        (FAN_BUTTON_HOVER, 0x373230),
+        (FAN_BUTTON_ON, 0x3C3735),
+        (FAN_BUTTON_ON_LINE, 0x5C5652),
         (PERM_CARD_BG, 0x272221),
         (WAIT_KBD, 0x45403D),
         (PERM_DIFF_BG, 0x1C1817),

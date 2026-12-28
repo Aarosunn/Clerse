@@ -631,6 +631,7 @@ pub fn full_composer(
             *cursor,
         ),
         Some((Menu::Context, ..)) => c.menu(ui::ComposerMenu::Context, vec![], None),
+        Some((Menu::Folders, ..)) => c.menu(ui::ComposerMenu::Folders, vec![], None),
         Some((Menu::Model, ..)) | None => c,
     }
 }

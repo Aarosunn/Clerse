@@ -101,7 +101,6 @@ pub(crate) fn parse_canonical_uuid(s: &str) -> Option<String> {
 pub(crate) enum DeleteOutcome {
     Deleted,
     AlreadyGone,
-    /// Gone already, or a CLI that shortens long keys with a hash (ADR 0015).
     ParentMissing,
     Needed,
     InUse,
@@ -223,10 +222,30 @@ pub(crate) enum NoSessionPath {
     Gone,
     ParentMissing,
     Needed,
+    InUse,
     Refused { code: &'static str, why: String },
 }
 
-pub(crate) fn checked_session_path(
+pub(crate) fn unused_session_path(
+    root: &Path,
+    key: &str,
+    session_id: &str,
+    part: SessionPart,
+    needed: &HashSet<String>,
+) -> Result<PathBuf, NoSessionPath> {
+    let path = checked_session_path(root, key, session_id, part, needed)?;
+    let login_folder = root.parent().unwrap_or(root);
+    match others_with_session_open(login_folder, session_id, &[]) {
+        Ok(others) if others.is_empty() => Ok(path),
+        Ok(_) => Err(NoSessionPath::InUse),
+        Err(e) => Err(NoSessionPath::Refused {
+            code: "open_check_failed",
+            why: format!("could not see whether it is open: {e}"),
+        }),
+    }
+}
+
+fn checked_session_path(
     root: &Path,
     key: &str,
     session_id: &str,
@@ -289,32 +308,24 @@ fn unused_transcript(
     session_id: &str,
     needed: &HashSet<String>,
 ) -> Result<PathBuf, DeleteOutcome> {
-    let transcript = match checked_session_path(root, key, session_id, SessionPart::File, needed) {
-        Ok(path) => path,
-        Err(NoSessionPath::Gone) => return Err(DeleteOutcome::AlreadyGone),
-        Err(NoSessionPath::ParentMissing) => {
+    let transcript = unused_session_path(root, key, session_id, SessionPart::File, needed);
+    transcript.map_err(|no_path| match no_path {
+        NoSessionPath::Gone => DeleteOutcome::AlreadyGone,
+        NoSessionPath::ParentMissing => {
             eprintln!(
                 "clerse-daemon: transcript sweep parent dir missing for {session_id}: {} \
                  (already gone or cwd_key mismatch/shortened hash suffix); dropping row",
                 root.join(key).display()
             );
-            return Err(DeleteOutcome::ParentMissing);
+            DeleteOutcome::ParentMissing
         }
-        Err(NoSessionPath::Needed) => {
+        NoSessionPath::Needed => {
             eprintln!("clerse-daemon: transcript sweep kept current window session {session_id}");
-            return Err(DeleteOutcome::Needed);
+            DeleteOutcome::Needed
         }
-        Err(NoSessionPath::Refused { code, why }) => return Err(kept(session_id, code, why)),
-    };
-    let login_folder = root.parent().unwrap_or(root);
-    match others_with_session_open(login_folder, session_id, &[]) {
-        Ok(others) if others.is_empty() => Ok(transcript),
-        Ok(_) => Err(DeleteOutcome::InUse),
-        Err(e) => {
-            let why = format!("could not see whether it is open: {e}");
-            Err(kept(session_id, "open_check_failed", why))
-        }
-    }
+        NoSessionPath::InUse => DeleteOutcome::InUse,
+        NoSessionPath::Refused { code, why } => kept(session_id, code, why),
+    })
 }
 
 fn only_our_transcript(
@@ -324,7 +335,7 @@ fn only_our_transcript(
     needed: &HashSet<String>,
 ) -> Result<FileStamp, DeleteOutcome> {
     let transcript = unused_transcript(root, key, session_id, needed)?;
-    match who_wrote(&transcript) {
+    match who_wrote(&transcript, None) {
         Ok(Written::OnlyByUs(seen)) => Ok(seen),
         Ok(Written::ByAnotherProgram) => Err(DeleteOutcome::WrittenByAnotherProgram),
         Err(e) => {

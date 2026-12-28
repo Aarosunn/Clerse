@@ -106,6 +106,7 @@ pub struct SideWords {
 pub fn side_list(
     words: SideWords,
     rows: Vec<SideRow>,
+    agent: AgentLook,
     on: impl Fn(SideListHit, &mut Window, &mut App) + 'static,
 ) -> Div {
     let on = Rc::new(on);
@@ -130,7 +131,10 @@ pub fn side_list(
             .items_center()
             .gap(u(6.))
             .cursor_pointer()
-            .hover(|s| s.bg(color(SIDE_ROW_HOVER)).text_color(color(TEXT)))
+            .hover(move |s| {
+                s.bg(color(agent.grey(SIDE_ROW_HOVER)))
+                    .text_color(color(TEXT))
+            })
             .tooltip(text_tip(tip))
             .on_click(move |_, w, cx| open(w, cx))
             .child(
@@ -152,7 +156,7 @@ pub fn side_list(
     });
     let list = (rows.into_iter().enumerate()).map(|(i, r)| {
         let (open, stop) = (hit(SideListHit::Row(i)), hit(SideListHit::Stop(i)));
-        list_row(i, r, open, stop)
+        list_row(i, r, agent, open, stop)
     });
     div()
         .flex()
@@ -164,6 +168,7 @@ pub fn side_list(
                     words.title,
                     "side-close",
                     "Close the list",
+                    agent,
                     Rc::new(close),
                 ))
                 .children(top),
@@ -181,6 +186,7 @@ const ROW_GAP: f32 = 7.;
 fn list_row(
     i: usize,
     r: SideRow,
+    agent: AgentLook,
     open: impl Fn(&mut Window, &mut App) + 'static,
     stop: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
@@ -208,18 +214,13 @@ fn list_row(
         false => text_w(VIEWS_ROW_TEXT, ink, WEIGHT_SEMIBOLD),
     };
     let stop = r.stop.then(|| {
-        quiet_button(
-            format!("side-stop-{}", r.id),
-            "Stop",
-            SIDE_NOTE,
-            AgentLook::Claude,
-        )
-        .mt(u(-2.))
-        .mr(u(-4.))
-        .on_click(move |_, w, cx| {
-            cx.stop_propagation();
-            stop(w, cx);
-        })
+        quiet_button(format!("side-stop-{}", r.id), "Stop", SIDE_NOTE, agent)
+            .mt(u(-2.))
+            .mr(u(-4.))
+            .on_click(move |_, w, cx| {
+                cx.stop_propagation();
+                stop(w, cx);
+            })
     });
     let lines = div().flex_1().min_w_0().flex().flex_col().gap(u(2.));
     div()
@@ -234,8 +235,10 @@ fn list_row(
         .py(u(7.))
         .rounded(u(8.))
         .cursor_pointer()
-        .when(r.on, |d| d.bg(color(SIDE_ROW_ON)))
-        .when(!r.on, |d| d.hover(|s| s.bg(color(SIDE_ROW_HOVER))))
+        .when(r.on, |d| d.bg(color(agent.grey(SIDE_ROW_ON))))
+        .when(!r.on, |d| {
+            d.hover(move |s| s.bg(color(agent.grey(SIDE_ROW_HOVER))))
+        })
         .on_click(move |_, w, cx| open(w, cx))
         .child(
             lines

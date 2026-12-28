@@ -193,6 +193,7 @@ impl Model {
             | Event::Result { node_id, .. }
             | Event::PlanUpdated { node_id, .. } => Some(of(*node_id)),
             Event::ChatModeUpdated { node_id, .. } => Some(vec![*node_id]),
+            Event::ChatReposUpdated { chat } => Some(vec![chat.chat_id]),
             Event::Error { node_id, .. } => Some(node_id.map_or(vec![], of)),
             Event::ControlRequest(req) => {
                 let mut shown = self.permissions.iter();
@@ -223,7 +224,6 @@ impl Model {
             | Event::ChatCommandsUpdated { .. }
             | Event::SavedPromptsUpdated { .. }
             | Event::ChatInboxUpdated { .. }
-            | Event::ChatReposUpdated { .. }
             | Event::CanvasChatsUpdated { .. } => Some(vec![]),
             Event::NodeDeleted { .. }
             | Event::ChatCleared { .. }

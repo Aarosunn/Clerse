@@ -1,6 +1,6 @@
 use super::*;
-use clerse_protocol::{AccountId, Agent, Shell};
-use clerse_theme::components::{self as ui, Attempts};
+use clerse_protocol::{AccountId, Agent, Repo, Shell};
+use clerse_theme::components::{self as ui, Attempts, Folder};
 use gpui::SharedString;
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -916,6 +916,19 @@ fn composer(
         model_id,
         effort: (sent.effort.as_deref()).map_or_else(String::new, super::effort_label),
         agents: agents_a_stop_ends(model, nodes),
+        repos: repos_shown(model, line as NodeId),
+    }
+}
+
+fn repos_shown(model: &Model, chat: NodeId) -> Option<std::rc::Rc<[Folder]>> {
+    let folder = |r: &Repo| Folder {
+        path: r.path.clone().into(),
+        there: r.there,
+    };
+    let shown = |repos: &[Repo]| repos.iter().map(folder).collect();
+    match chat {
+        NO_CHAT => model.first_repos().map(|repos| shown(&repos)),
+        chat => model.repos_of(chat).map(shown),
     }
 }
 

@@ -1914,3 +1914,101 @@ fn a_canvas_that_moves_up_does_not_scroll_the_list(cx: &mut TestAppContext) {
     next_frame(cx);
     assert_eq!(b(cx, "ws-row-0").top(), top);
 }
+
+fn letters_before_the_caret(
+    cx: &mut gpui::VisualTestContext,
+    field: &'static str,
+    caret: u32,
+    typed: &str,
+) -> Vec<gpui::DrawnGlyph> {
+    let row = cx.debug_bounds(field).expect(field);
+    let (scale, all) = cx.update(|w, _| {
+        let run = gpui::TextRun {
+            len: typed.len(),
+            font: gpui::font(ui_font()),
+            color: color(caret),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let text = SharedString::from(typed.to_string());
+        let line = (w.text_system()).shape_line(text, px(TYPE_BODY), &[run], None);
+        let glyphs = line.runs.iter().flat_map(|r| &r.glyphs);
+        let inked = glyphs.filter(|g| !typed[g.index..].starts_with(' '));
+        (w.scale_factor(), inked.map(|g| g.id).collect::<Vec<_>>())
+    });
+    let inside = |g: &gpui::DrawnGlyph| {
+        let of_the_field = g.size == TYPE_BODY * scale;
+        g.whole && of_the_field && row.contains(&g.at.map(|v| px(v / scale)))
+    };
+    let mut letters: Vec<_> = cx.glyphs().into_iter().filter(inside).collect();
+    letters.sort_by(|a, b| a.at.x.total_cmp(&b.at.x));
+    let shown: Vec<_> = letters.iter().map(|g| g.glyph.1).collect();
+    assert!(!shown.is_empty() && all.ends_with(&shown), "{typed:?}");
+
+    let fill = format!("{:?}", gpui::Background::from(color(caret)));
+    let scene = cx.scene();
+    let mut carets = scene
+        .iter()
+        .filter(|l| l.contains(" quad ") && l.contains(&fill));
+    let words: Vec<_> = carets.next().expect("a caret").split(' ').collect();
+    assert_eq!(carets.next(), None, "one caret");
+    assert_eq!(words[..3], words[4..7], "{typed:?}: the caret is whole");
+    let behind = words[0].parse::<f32>().unwrap() - letters.last().unwrap().at.x;
+    assert!(
+        (0. ..TYPE_BODY * scale).contains(&behind),
+        "{typed:?}: {behind}"
+    );
+    letters
+}
+
+fn with_fonts(cx: &mut TestAppContext) {
+    cx.use_text_system(gpui_platform::headless().text_system());
+    cx.update(clerse_theme::fonts::register);
+}
+
+#[gpui::test]
+fn a_long_name_in_the_sidebar_shows_its_end_and_the_caret(cx: &mut TestAppContext) {
+    with_fonts(cx);
+    let (_wb, cx) = open_menu(cx);
+    let (short, rest) = ("My plan", " and first thing with a löng name for it");
+    for button in ["menu-new", "menu-add-collection"] {
+        click_on(cx, button);
+        cx.simulate_input(short);
+        later(cx, 1000);
+        let shown = |cx: &mut _, typed: &str| {
+            letters_before_the_caret(cx, "menu-name-field", ACCENT_TEXT, typed)
+        };
+        let whole = shown(cx, short);
+        assert_eq!(whole.len(), "Myplan".len(), "{button}");
+        cx.simulate_input(rest);
+        let end = shown(cx, &format!("{short}{rest}"));
+        assert!(end.len() > 15, "{button}: the field is full");
+        for _ in rest.chars() {
+            cx.simulate_keystrokes("backspace");
+        }
+        assert_eq!(shown(cx, short), whole, "{button}: back at the left");
+        cx.simulate_keystrokes("escape");
+        later(cx, 1000);
+    }
+}
+
+#[gpui::test]
+fn a_long_filter_shows_its_end_and_the_caret(cx: &mut TestAppContext) {
+    with_fonts(cx);
+    let (_wb, cx) = open_menu(cx);
+    click_on(cx, "menu-search");
+    cx.simulate_input("alpha");
+    later(cx, 1000);
+    let shown =
+        |cx: &mut _, typed: &str| letters_before_the_caret(cx, "menu-search", SEARCH_CARET, typed);
+    let whole = shown(cx, "alpha");
+    assert_eq!(whole.len(), 5);
+    let rest = " and every other canvas about the move to the new office".repeat(2);
+    cx.simulate_input(&rest);
+    assert!(shown(cx, &format!("alpha{rest}")).len() > 40, "it is full");
+    for _ in rest.chars() {
+        cx.simulate_keystrokes("backspace");
+    }
+    assert_eq!(shown(cx, "alpha"), whole, "back at the left");
+}

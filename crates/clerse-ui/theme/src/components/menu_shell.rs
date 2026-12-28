@@ -247,18 +247,16 @@ fn search_bar(d: Div) -> Div {
 
 pub fn top_filter(typed: &str, typing: bool) -> Div {
     let sh = |s: &str| SharedString::from(s.to_string());
-    let field = div()
-        .flex_1()
-        .min_w_0()
-        .overflow_hidden()
+    let line = div()
         .flex()
         .items_center()
+        .pr(u(CARET_W))
         .children((!typed.is_empty()).then(|| text(TYPE_BODY, TEXT).child(sh(typed))))
         .children(typing.then(|| {
             div()
                 .w(u(0.))
                 .flex_none()
-                .child(div().w(u(1.5)).h(u(17.)).bg(color(SEARCH_CARET)))
+                .child(div().w(u(CARET_W)).h(u(17.)).bg(color(SEARCH_CARET)))
         }))
         .children(
             typed
@@ -274,7 +272,7 @@ pub fn top_filter(typed: &str, typing: bool) -> Div {
             .bg(color(PILL))
             .border_1()
             .child(icon(Icon::Search, u(15.), color(TEXT_HINT)))
-            .child(field),
+            .child(end_in_sight(line)),
     )
 }
 
@@ -580,10 +578,7 @@ pub fn menu_status_line(
 }
 
 pub fn menu_name_field(typed: &str, placeholder: &str) -> Div {
-    let body = typed_line(TYPE_BODY, typed, placeholder, true)
-        .flex_1()
-        .min_w_0()
-        .overflow_hidden();
+    let line = typed_line(TYPE_BODY, typed, placeholder, true);
     div().w_full().h(u(38.)).flex().items_center().child(
         div()
             .w_full()
@@ -598,7 +593,7 @@ pub fn menu_name_field(typed: &str, placeholder: &str) -> Div {
             .border_1()
             .border_color(color(KEYCAP_BORDER))
             .child(icon(Icon::FolderClosed, u(15.), color(TEXT_HINT)))
-            .child(body),
+            .child(end_in_sight(line)),
     )
 }
 
