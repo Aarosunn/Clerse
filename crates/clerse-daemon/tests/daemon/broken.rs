@@ -261,10 +261,22 @@ const LINES: usize = 44;
 const ASK: usize = 33;
 const END: usize = LINES - 1;
 const SOME: [usize; 9] = [0, 1, 6, 20, ASK - 1, ASK, ASK + 1, END - 1, END];
-const CODEX_ASK: usize = 13;
-const CODEX_END: usize = 27;
+const CODEX_TAKES_THE_RULES: usize = 6;
+const CODEX_ASK: usize = 14;
+const CODEX_END: usize = 28;
 const CODEX_OPENS: [usize; 5] = [0, 1, 2, 3, 4];
-const CODEX_SOME: [usize; 9] = [0, 2, 4, 9, 12, CODEX_ASK, 14, 26, CODEX_END];
+const CODEX_SOME: [usize; 10] = [
+    0,
+    2,
+    4,
+    CODEX_TAKES_THE_RULES,
+    10,
+    CODEX_ASK - 1,
+    CODEX_ASK,
+    CODEX_ASK + 1,
+    CODEX_END - 1,
+    CODEX_END,
+];
 
 const DEATHS: [&str; 4] = ["dies", "quiet", "leaves", "killed"];
 
@@ -305,7 +317,7 @@ fn a_damaged_line_of_codex_does_not_hold_the_turn() {
         at_each("bytes", 0..=CODEX_END, &[]),
         at_each("twice", 0..=CODEX_END, &[]),
         at_each("cut", 0..=CODEX_END, &[4]),
-        at_each("long", [4, 6, CODEX_ASK, CODEX_END], &[4]),
+        at_each("long", [4, 6, 7, CODEX_ASK, CODEX_END], &[4]),
         at_each("type", 0..=CODEX_END, &[4, CODEX_END]),
     ];
     breaks(Cli::Codex, &cases);
@@ -313,18 +325,24 @@ fn a_damaged_line_of_codex_does_not_hold_the_turn() {
 
 #[test]
 fn a_lost_line_of_codex_costs_no_more_than_the_line() {
-    let needed = [&CODEX_OPENS[..], &[CODEX_ASK, CODEX_END]].concat();
+    let of_the_turn = [CODEX_TAKES_THE_RULES, CODEX_ASK, CODEX_END];
+    let needed = [&CODEX_OPENS[..], &of_the_turn].concat();
+    let joined = [0, 1, 2, 4, 5, CODEX_TAKES_THE_RULES, CODEX_ASK, CODEX_END];
     let cases = [
         at_each("drop", 0..=CODEX_END, &needed),
-        at_each("swap", 0..CODEX_END, &[0, 1, 2, 4, CODEX_ASK]),
-        at_each("glue", 0..=CODEX_END, &[0, 1, 2, 4, CODEX_ASK, CODEX_END]),
+        at_each(
+            "swap",
+            0..CODEX_END,
+            &[0, 1, 2, 4, CODEX_TAKES_THE_RULES, CODEX_ASK],
+        ),
+        at_each("glue", 0..=CODEX_END, &joined),
     ];
     breaks(Cli::Codex, &cases);
 }
 
 #[test]
 fn codex_may_die_or_go_silent_at_any_point() {
-    let lines = [0, 1, 4, CODEX_ASK, CODEX_END];
+    let lines = [0, 1, 4, CODEX_TAKES_THE_RULES, CODEX_ASK, CODEX_END];
     let mut cases = DEATHS.map(|how| at_each(how, CODEX_SOME, &[])).to_vec();
     cases.push(at_each("orphan", [CODEX_ASK], &[]));
     cases.push(at_each("mute", lines, &lines));

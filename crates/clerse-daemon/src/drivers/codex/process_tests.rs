@@ -77,6 +77,7 @@ impl Fake {
 fn options() -> ThreadOptions {
     ThreadOptions {
         cwd: PathBuf::from("/tmp"),
+        also_in: vec![],
         model: Some("gpt-6-luna".into()),
         effort: Some("low".into()),
         access: Access::Auto,

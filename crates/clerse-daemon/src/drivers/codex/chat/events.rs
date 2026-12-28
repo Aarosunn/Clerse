@@ -110,7 +110,14 @@ impl CodexSession {
             )),
             Event::Warning(_) => DriverEvent::Warning("Codex warned".into()),
             Event::Retrying(kind) => DriverEvent::Warning(format!("Codex tries again: {kind:?}")),
-            Event::ResumeAt(turn) => DriverEvent::ResumeAt(turn),
+            Event::ResumeAt(turn) => {
+                if let Some(rules) = self.thread.as_ref().and_then(|t| t.knows_rules.clone()) {
+                    self.app
+                        .codex
+                        .keep_rules_known(&self.thread_id, &turn, rules);
+                }
+                DriverEvent::ResumeAt(turn)
+            }
             Event::TurnEnd { end, tokens, .. } => {
                 return self.turn_end(end, tokens.map_or_default(usage));
             }

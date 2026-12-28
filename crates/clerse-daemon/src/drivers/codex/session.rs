@@ -1,6 +1,6 @@
 use super::connection::{AskNumber, Connection, Error, Message, ThreadEnd, ThreadEvents};
 use super::translate::{Event, Translator};
-use super::wire::{Answer, Granted, Open, Opened, ThreadEvent, ThreadOptions};
+use super::wire::{Answer, Granted, Item, Open, Opened, ThreadEvent, ThreadOptions};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -9,6 +9,7 @@ pub(super) struct Session {
     granted: Granted,
     translator: Translator,
     ready: VecDeque<Event>,
+    pub(super) knows_rules: Option<Arc<str>>,
 }
 
 impl Session {
@@ -27,6 +28,7 @@ impl Session {
             messages,
             granted,
             ready: VecDeque::new(),
+            knows_rules: None,
         }
     }
 
@@ -66,6 +68,9 @@ impl Session {
                 return Ok(event);
             }
             let message = self.messages.next().await?;
+            if message.thread_id == self.thread_id() && is_compaction(&message.message) {
+                self.knows_rules = None;
+            }
             if let Message::Event(ThreadEvent::Settings(settings)) = &message.message {
                 let by_agent = message.thread_id != self.thread_id();
                 let differs = self.granted.differs(settings, by_agent);
@@ -77,4 +82,14 @@ impl Session {
             self.translator.push(message, &mut self.ready);
         }
     }
+}
+
+fn is_compaction(message: &Message) -> bool {
+    matches!(
+        message,
+        Message::Event(
+            ThreadEvent::ItemStarted(Item::ContextCompaction { .. })
+                | ThreadEvent::ItemCompleted(Item::ContextCompaction { .. })
+        )
+    )
 }

@@ -207,6 +207,7 @@ impl Played {
     ) -> (Result<ThreadEvents, Error>, Vec<Value>) {
         let options = ThreadOptions {
             cwd: "/p".into(),
+            also_in: vec![],
             model: None,
             effort: None,
             access,
@@ -653,6 +654,7 @@ async fn an_edit_that_was_not_shown_cannot_be_allowed() {
         let granted = Granted {
             access: Access::Auto,
             cwd: json!("/p"),
+            also_in: vec![],
         };
         let mut chat = Session::new(codex.opens("t").await, granted);
         if let Some(diff) = &diff {
@@ -822,6 +824,7 @@ async fn a_reopened_chat_gets_the_asks_of_its_old_subagents() {
 async fn a_thread_that_opens_after_its_chat_gave_up_is_unloaded() {
     let options = ThreadOptions {
         cwd: "/p".into(),
+        also_in: vec![],
         model: None,
         effort: None,
         access: Access::Auto,
@@ -1023,6 +1026,7 @@ async fn a_new_thread_gets_its_access_after_it_is_open() {
 async fn a_thread_that_opens_in_another_folder_gets_no_rights_there() {
     let options = ThreadOptions {
         cwd: "/p".into(),
+        also_in: vec![],
         model: None,
         effort: None,
         access: Access::Auto,
@@ -1254,6 +1258,7 @@ async fn a_codex_that_cannot_say_which_folders_it_trusts_is_logged() {
     let opening = tokio::spawn(async move {
         let options = ThreadOptions {
             cwd: "/p".into(),
+            also_in: vec![],
             model: None,
             effort: None,
             access: Access::Auto,

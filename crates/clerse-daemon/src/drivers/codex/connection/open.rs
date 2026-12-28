@@ -34,7 +34,7 @@ impl Connection {
             shared: self.shared.clone(),
         };
         let shared = self.shared.clone();
-        let narrow = open.widen(options.access, "").is_some();
+        let narrow = open.widen(options, "").is_some();
         let opens = move |result: &Value| {
             if let Some(thread_id) = thread_of(result) {
                 if narrow {
@@ -53,7 +53,7 @@ impl Connection {
             return Err(Error::OtherRights(vec![elsewhere]));
         }
         let settings;
-        let rights = match open.widen(options.access, &opened.thread_id) {
+        let rights = match open.widen(options, &opened.thread_id) {
             Some(params) => {
                 settings = self.shared.change(&opened.thread_id, params).await?;
                 Rights::settings(&settings)

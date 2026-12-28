@@ -3,14 +3,15 @@ use super::super::connection::{Connection, Error, Limits};
 use super::super::images::Images;
 use super::super::keep_limits;
 use super::super::session::Session as Thread;
-use super::super::wire::{Open, ThreadOptions};
+use super::super::wire::{Access, Open, ThreadOptions};
 use super::{CodexSession, Done, Phase, access};
 use crate::App;
-use crate::drivers::{Gone, NotOpen, Origin, Purpose, Setup};
+use crate::drivers::{Folders, Gone, NotOpen, Origin, Purpose, Setup, folder_is_there};
 use crate::features::accounts::Cli;
 use crate::features::agent_tools;
 use crate::features::agent_tools::Given;
-use clerse_protocol::EndReason;
+use crate::features::folder::Folder;
+use clerse_protocol::{Driver, EndReason};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -39,11 +40,16 @@ impl CodexSession {
         let agent_tools = (!ephemeral)
             .then(|| agent_tools::give(app, setup))
             .flatten();
+        let access = access(&setup.purpose);
         let options = ThreadOptions {
             cwd: setup.folders.works_in.real().into(),
+            also_in: match access {
+                Access::Auto => also_in(&setup.folders)?,
+                Access::Bypass | Access::Aside => vec![],
+            },
             model: setup.model.clone(),
             effort: setup.effort.clone(),
-            access: access(&setup.purpose),
+            access,
             config: agent_tools.as_ref().map_or_default(tools_config),
         };
         let connection = (app.codex.get(&launch, Limits::default()).await)
@@ -76,13 +82,15 @@ impl CodexSession {
             let why = "it is not known where in the Codex conversation this chat goes on";
             return Err(NotOpen::SessionGone(why.into()));
         }
-        let (opened, thread) = match Thread::open(&connection, open, options).await {
+        let (opened, mut thread) = match Thread::open(&connection, open, options).await {
             Ok(open) => open,
             Err(e) if refused_fork(&e) => {
                 return Err(NotOpen::SessionGone(app.codex.explain(&cli.bin, &e)));
             }
             Err(e) => return Err(failed(e)),
         };
+        let copied = origin.session().zip(origin.at());
+        thread.knows_rules = copied.and_then(|(from, turn)| app.codex.rules_known(from, turn));
         Ok(Self::new(app, setup, connection, thread, opened.model))
     }
 
@@ -134,6 +142,18 @@ fn tools_config(given: &Given) -> Map<String, Value> {
     server["tool_timeout_sec"] = (agent_tools::MAX_WAIT_SECS + 20).into();
     let servers = json!({ agent_tools::SERVER: server });
     Map::from_iter([("mcp_servers".to_owned(), servers)])
+}
+
+pub(super) fn also_in(folders: &Folders) -> Result<Vec<String>, Gone> {
+    let mut all = vec![];
+    for folder in folders.added().map(Folder::real) {
+        folder_is_there(folder, Driver::Codex)?;
+        let path = path_text(folder);
+        if folder != folders.works_in.real() && !all.contains(&path) {
+            all.push(path);
+        }
+    }
+    Ok(all)
 }
 
 fn refused_fork(e: &Error) -> bool {

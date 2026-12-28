@@ -783,11 +783,11 @@ impl Access {
         }
     }
 
-    fn policy(self) -> Value {
+    fn policy(self, also_in: &[String]) -> Value {
         match self {
             Self::Auto => json!({
                 "type": "workspaceWrite",
-                "writableRoots": [],
+                "writableRoots": also_in,
                 "networkAccess": false,
                 "excludeTmpdirEnvVar": false,
                 "excludeSlashTmp": false,
@@ -805,14 +805,18 @@ impl Access {
     }
 
     fn of(now: &Rights) -> Option<Self> {
-        (Self::ALL.into_iter()).find(|a| a.differs(now).is_empty())
+        (Self::ALL.into_iter()).find(|a| a.differs(now, &[]).is_empty())
     }
 
-    pub(super) fn differs(self, now: &Rights) -> Vec<String> {
+    pub(super) fn differs(self, now: &Rights, also_in: &[String]) -> Vec<String> {
         let mut differs = Vec::new();
         let sandbox = &now.sandbox["type"];
-        if *sandbox != self.policy()["type"] {
+        if *sandbox != self.policy(also_in)["type"] {
             differs.push(format!("its sandbox is {sandbox}"));
+        } else if self == Self::Auto {
+            let writes_in = list(&now.sandbox["writableRoots"]).unwrap_or_default();
+            let less = also_in.iter().filter(|a| !writes_in.contains(&&json!(a)));
+            differs.extend(less.map(|a| format!("it does not work in {}", json!(a))));
         }
         if self != Self::Bypass {
             let network = &now.sandbox["networkAccess"];
@@ -821,7 +825,8 @@ impl Access {
             }
             match now.other_folders() {
                 Some(folders) => {
-                    differs.extend(folders.iter().map(|f| format!("it also works in {f}")));
+                    let more = folders.iter().filter(|f| !also_in.iter().any(|a| **f == a));
+                    differs.extend(more.map(|f| format!("it also works in {f}")));
                 }
                 None => differs.push("it does not say which folders it works in".into()),
             }
@@ -845,6 +850,7 @@ impl Access {
 pub(super) struct Granted {
     pub access: Access,
     pub cwd: Value,
+    pub also_in: Vec<String>,
 }
 
 impl Granted {
@@ -852,19 +858,20 @@ impl Granted {
         Self {
             access: asked.access,
             cwd: path_text(&asked.cwd).into(),
+            also_in: asked.also_in.clone(),
         }
     }
 
     pub(super) fn differs(&self, settings: &Value, by_agent: bool) -> Vec<String> {
         let now = Rights::settings(settings);
-        if by_agent && Access::Aside.differs(&now).is_empty() {
+        if by_agent && Access::Aside.differs(&now, &self.also_in).is_empty() {
             return Vec::new();
         }
         self.lacks(&now)
     }
 
     pub(super) fn lacks(&self, now: &Rights) -> Vec<String> {
-        let mut differs = self.access.differs(now);
+        let mut differs = self.access.differs(now, &self.also_in);
         differs.extend(self.is_elsewhere(now));
         differs
     }
@@ -936,6 +943,7 @@ const REVIEWER: &str = "user";
 #[derive(Debug, Clone)]
 pub(crate) struct ThreadOptions {
     pub cwd: PathBuf,
+    pub also_in: Vec<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub access: Access,
@@ -963,7 +971,7 @@ impl Open {
         let mut config = options.config.clone();
         config.insert(
             "sandbox_workspace_write".into(),
-            json!({ "network_access": false, "writable_roots": [] }),
+            json!({ "network_access": false, "writable_roots": options.also_in }),
         );
         if let Some(effort) = &options.effort {
             config.insert("model_reasoning_effort".into(), json!(effort));
@@ -1012,9 +1020,10 @@ impl Open {
         matches!(self, Self::New { .. } | Self::Fork { moves: true, .. })
     }
 
-    pub(super) fn widen(&self, access: Access, thread_id: &str) -> Option<Value> {
-        let needed = self.is_new_to_its_folder() && access != Access::Aside;
-        needed.then(|| json!({ "threadId": thread_id, "sandboxPolicy": access.policy() }))
+    pub(super) fn widen(&self, options: &ThreadOptions, thread_id: &str) -> Option<Value> {
+        let needed = self.is_new_to_its_folder() && options.access != Access::Aside;
+        let policy = options.access.policy(&options.also_in);
+        needed.then(|| json!({ "threadId": thread_id, "sandboxPolicy": policy }))
     }
 }
 
