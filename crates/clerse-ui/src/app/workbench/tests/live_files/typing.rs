@@ -479,9 +479,43 @@ fn a_file_that_is_not_markdown_is_only_read(cx: &mut TestAppContext) {
     assert_eq!(on_disk(&path), OLD);
 }
 
+#[gpui::test]
+fn a_card_goes_on_following_its_file_after_what_was_typed_is_taken_back(cx: &mut TestAppContext) {
+    for since_the_last_look in [0, 300, 600] {
+        let text = "**Quick** word\n\none\n";
+        let (_dir, path) = file_with(text);
+        let (wb, cx) = open_typable(&path, cx);
+        pass(&wb, cx, SECOND * 2);
+        sent(&wb, cx);
+        edit_at(cx, 'Q');
+        pass(&wb, cx, Duration::from_millis(since_the_last_look));
+        cx.simulate_input("Z");
+        cx.simulate_keystrokes("backspace");
+        let theirs = "**Quick** word\n\none\nnew\n";
+        replaced(&path, theirs);
+        pass(&wb, cx, Duration::from_millis(499));
+        pass(&wb, cx, Duration::from_millis(1));
+        pass(&wb, cx, SECOND);
+        assert_eq!(on_disk(&path), theirs);
+        assert_eq!(rows_without_blanks(cx), ["**Quick**word", "one", "new"]);
+
+        replaced(&path, text);
+        cx.simulate_input("Z");
+        pass(&wb, cx, HALF_A_SECOND);
+        assert_eq!(on_disk(&path), "**QZuick** word\n\none\n");
+        assert_eq!(rows_without_blanks(cx), ["**QZuick**word", "one"]);
+        assert_eq!(notes_made(&sent(&wb, cx)), [""; 0]);
+
+        replaced(&path, theirs);
+        pass(&wb, cx, SECOND);
+        assert_eq!(rows_without_blanks(cx), ["**Quick**word", "one", "new"]);
+    }
+}
+
 #[derive(Debug, Clone)]
 enum Step {
     Type { row: usize, new_line: bool },
+    TypeAndTakeBack { row: usize },
     Pass(u64),
     Leave,
     Change { row: usize, how: How },
@@ -500,6 +534,7 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
     let how = prop::sample::select(vec![How::Replace, How::Insert, How::Remove]);
     let step = prop_oneof![
         5 => (0..6usize, any::<bool>()).prop_map(|(row, new_line)| Step::Type { row, new_line }),
+        2 => (0..6usize).prop_map(|row| Step::TypeAndTakeBack { row }),
         3 => prop::sample::select(vec![50, 500, 950, 5100]).prop_map(Step::Pass),
         1 => Just(Step::Leave),
         4 => (0..6usize, how).prop_map(|(row, how)| Step::Change { row, how }),
@@ -507,6 +542,14 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         1 => Just(Step::Restart),
     ];
     prop::collection::vec(step, 1..16)
+}
+
+fn caret_to_the_end_of(row: usize, wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    if !cx.update(|w, app| wb.read(app).note_focused(w, app)) {
+        click_on(cx, TURN);
+    }
+    let to_its_end = [vec!["ctrl-home"], vec!["down"; row], vec!["end"]];
+    cx.simulate_keystrokes(&to_its_end.concat().join(" "));
 }
 
 #[gpui::test]
@@ -522,6 +565,7 @@ fn no_order_of_typing_saving_and_changes_from_outside_loses_a_text(cx: &mut Test
         let mut kept = vec![];
         let (mut typed, mut theirs, mut notes): (Vec<String>, Vec<String>, String) =
             Default::default();
+        let mut removed: Vec<String> = vec![];
         let mut steps = steps.into_iter().enumerate();
         loop {
             let (wb, cx) = open_typable(&path, &mut app);
@@ -531,17 +575,17 @@ fn no_order_of_typing_saving_and_changes_from_outside_loses_a_text(cx: &mut Test
             for (n, step) in steps.by_ref() {
                 match step {
                     Step::Type { row, new_line } => {
-                        if !cx.update(|w, app| wb.read(app).note_focused(w, app)) {
-                            click_on(cx, TURN);
-                        }
-                        let to_its_end = [vec!["ctrl-home"], vec!["down"; row], vec!["end"]];
-                        let to_its_end = to_its_end.concat();
-                        cx.simulate_keystrokes(&to_its_end.join(" "));
+                        caret_to_the_end_of(row, &wb, cx);
                         if new_line {
                             cx.simulate_keystrokes("enter");
                         }
                         cx.simulate_input(&format!("t{n}b"));
                         typed.push(format!("t{n}b"));
+                    }
+                    Step::TypeAndTakeBack { row } => {
+                        caret_to_the_end_of(row, &wb, cx);
+                        cx.simulate_input("z");
+                        cx.simulate_keystrokes("backspace");
                     }
                     Step::Pass(ms) => pass(&wb, cx, Duration::from_millis(ms)),
                     Step::Leave => cx.simulate_keystrokes("escape"),
@@ -561,6 +605,7 @@ fn no_order_of_typing_saving_and_changes_from_outside_loses_a_text(cx: &mut Test
                         };
                         typed.retain(|t| !gone.contains(&**t));
                         theirs.retain(|t| !gone.contains(&**t));
+                        removed.extend(Some(gone).filter(|line| !line.is_empty()));
                         if !matches!(how, How::Remove) {
                             theirs.push(new);
                         }
@@ -599,6 +644,10 @@ fn no_order_of_typing_saving_and_changes_from_outside_loses_a_text(cx: &mut Test
             }
             for t in &theirs {
                 prop_assert!(file.contains(&**t), "{t} was written over: {file}");
+            }
+            for line in &removed {
+                let is_back = file.split('\n').any(|l| l == line);
+                prop_assert!(!is_back, "{line} was written back: {file}");
             }
             let mut unsaved = left(&wb, cx);
             unsaved.retain(|u| !matches!(u.what, What::OtherText(_)));

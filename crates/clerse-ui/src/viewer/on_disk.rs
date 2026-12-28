@@ -227,4 +227,61 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"\xff\n");
         assert_eq!(save(dir.path(), "", "a").unwrap_err(), "it is not a file");
     }
+    const ACL: &str = "system.posix_acl_access";
+    const ACL_OF_NEW_FILES: &str = "system.posix_acl_default";
+
+    fn only_owner_and(user: u32) -> Vec<u8> {
+        const NOBODY: u32 = u32::MAX;
+        const VERSION: u32 = 2;
+        let [owner, named, group, mask, other] = [1u16, 2, 4, 16, 32];
+        let entries = [
+            (owner, 6u16, NOBODY),
+            (named, 6, user),
+            (group, 0, NOBODY),
+            (mask, 6, NOBODY),
+            (other, 0, NOBODY),
+        ];
+        let mut acl = VERSION.to_le_bytes().to_vec();
+        for (tag, may, id) in entries {
+            acl.extend(tag.to_le_bytes());
+            acl.extend(may.to_le_bytes());
+            acl.extend(id.to_le_bytes());
+        }
+        acl
+    }
+
+    fn set_acl(path: &Path, name: &str, acl: &[u8]) {
+        rustix::fs::setxattr(path, name, acl, rustix::fs::XattrFlags::empty()).unwrap();
+    }
+
+    fn mode_and_acl(path: &Path) -> (u32, Option<Vec<u8>>) {
+        let mut acl = vec![0; 1024];
+        let acl = match rustix::fs::getxattr(path, ACL, &mut acl[..]) {
+            Ok(len) => Some(acl[..len].to_vec()),
+            Err(rustix::io::Errno::NODATA) => None,
+            Err(e) => panic!("{e}"),
+        };
+        (std::fs::metadata(path).unwrap().mode() & 0o7777, acl)
+    }
+
+    #[test]
+    fn a_saved_file_is_open_to_the_same_users_as_before() {
+        use std::os::unix::fs::PermissionsExt;
+        for (named, named_by_folder) in [(true, false), (false, true), (true, true)] {
+            let (dir, path) = a_file("one");
+            let mode = std::fs::Permissions::from_mode(0o660);
+            std::fs::set_permissions(&path, mode).unwrap();
+            let acl = named.then(|| only_owner_and(1234));
+            if let Some(acl) = &acl {
+                set_acl(&path, ACL, acl);
+            }
+            if named_by_folder {
+                set_acl(dir.path(), ACL_OF_NEW_FILES, &only_owner_and(77));
+            }
+            assert_eq!(mode_and_acl(&path), (0o660, acl.clone()));
+            assert!(save(&path, "one", "two").unwrap().is_typed_in_it);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "two");
+            assert_eq!(mode_and_acl(&path), (0o660, acl), "{named_by_folder}");
+        }
+    }
 }
