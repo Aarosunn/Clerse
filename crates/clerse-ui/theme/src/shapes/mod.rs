@@ -394,9 +394,6 @@ mod tests {
     fn bx(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
         Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
     }
-    fn pts(v: &[(f32, f32)]) -> Vec<Point<Pixels>> {
-        v.iter().map(|&(x, y)| point(px(x), px(y))).collect()
-    }
     fn near(a: P, b: P) -> bool {
         (a.x - b.x).abs() < 1e-3 && (a.y - b.y).abs() < 1e-3
     }

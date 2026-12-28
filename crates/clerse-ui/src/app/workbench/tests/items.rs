@@ -1003,11 +1003,6 @@ pub(super) fn card_outside(wb: &Entity<Workbench>, cx: &mut VisualTestContext, t
     view_answer(wb, cx, card);
 }
 
-fn fold_ends(cx: &mut VisualTestContext) {
-    let folds = std::time::Duration::from_millis(clerse_theme::motion::TOOL_FOLD.ms + 20);
-    cx.executor().advance_clock(folds);
-}
-
 #[gpui::test]
 fn the_text_of_a_narrow_chat_has_the_same_room_on_both_sides(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);

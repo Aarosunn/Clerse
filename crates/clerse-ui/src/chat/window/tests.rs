@@ -613,7 +613,6 @@ fn a_clear_holds_the_old_thread_until_its_fade_has_played() {
     };
     let mut t = ThreadWindow::new(
         win(vec![Item::user(vec![]), Item::user(vec![])]),
-        Default::default(),
         Rc::new(|_, _, _| {}),
     );
     let apply = |t: &mut ThreadWindow, items| {
@@ -671,13 +670,7 @@ fn a_clear_hold_drops_no_event_and_ends_without_a_draw(cx: &mut gpui::TestAppCon
     let log = got.clone();
     let first = win(vec![Item::user(vec![]), Item::user(vec![])]);
     let (_, cx) = cx.add_window_view(|_, _| gpui::EmptyView);
-    let t = cx.new(|_| {
-        ThreadWindow::new(
-            first,
-            Default::default(),
-            Rc::new(move |e, _, _| log.borrow_mut().push(e)),
-        )
-    });
+    let t = cx.new(|_| ThreadWindow::new(first, Rc::new(move |e, _, _| log.borrow_mut().push(e))));
     let cleared = win(vec![]);
     let id = cleared.id;
     t.update(cx, |t, cx| {

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::canvas::scene::{Body, Composer, LinkKind, PermOption, Rect, Scene, Win, WinId};
+use crate::canvas::scene::{Body, Composer, PermOption, Rect, Scene, Win, WinId};
 
 pub fn message_order(scene: &Scene, hidden: &HashSet<WinId>) -> Vec<(WinId, usize)> {
     scene

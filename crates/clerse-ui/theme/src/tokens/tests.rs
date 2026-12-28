@@ -3,7 +3,7 @@ use crate::components::AgentLook;
 
 #[test]
 fn colours_match_handoff_table() {
-    let table: [(&str, u32, u32); 20] = [
+    let table: [(&str, u32, u32); 19] = [
         ("FRAME", FRAME, 0x2F221E),
         ("FRAME_A", FRAME_A, 0x2F221E80),
         ("CANVAS", CANVAS, 0x161211),
