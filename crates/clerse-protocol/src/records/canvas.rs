@@ -103,6 +103,28 @@ impl CanvasLayout {
             taken.extend(s.windows.iter().flat_map(|w| w.cards.iter().copied()));
         }
     }
+
+    pub fn swap(&mut self, a: NodeId, b: NodeId) {
+        let CanvasLayout {
+            camera: _,
+            selected,
+            sections,
+        } = self;
+        if let Some(id) = selected {
+            swap_id(id, a, b);
+        }
+        for section in sections {
+            section.swap(a, b);
+        }
+    }
+}
+
+fn swap_id(id: &mut NodeId, a: NodeId, b: NodeId) {
+    *id = match *id {
+        id if id == a => b,
+        id if id == b => a,
+        id => id,
+    };
 }
 
 /// The box that tiles one chat with its windows (ADR 0028), in canvas units: the left column with the
@@ -131,6 +153,41 @@ pub struct SectionLayout {
     pub windows: Vec<ViewsWindow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stacks: Vec<ViewsStack>,
+}
+
+impl SectionLayout {
+    fn swap(&mut self, a: NodeId, b: NodeId) {
+        let SectionLayout {
+            root,
+            x: _,
+            y: _,
+            w: _,
+            h: _,
+            chat_w: _,
+            col,
+            tree,
+            widths,
+            away,
+            windows: _,
+            stacks: _,
+        } = self;
+        swap_id(root, a, b);
+        let mut tiles = col.leaves_mut();
+        tiles.extend(tree.iter_mut().flat_map(TileTree::leaves_mut));
+        tiles.extend(widths.iter_mut().map(|width| &mut width.tile));
+        for left in away {
+            tiles.push(&mut left.tile);
+            tiles.extend(&mut left.beside);
+        }
+        for tile in tiles {
+            match tile {
+                SectionTile::Branch(id) | SectionTile::Agents(id) | SectionTile::Shells(id) => {
+                    swap_id(id, a, b);
+                }
+                SectionTile::Chat | SectionTile::Views(_) => {}
+            }
+        }
+    }
 }
 
 fn chat_alone() -> TileTree<SectionTile> {
@@ -259,6 +316,17 @@ impl<T> TileTree<T> {
             TileTree::Split(s) => {
                 let mut out = s.a.leaves();
                 out.extend(s.b.leaves());
+                out
+            }
+        }
+    }
+
+    fn leaves_mut(&mut self) -> Vec<&mut T> {
+        match self {
+            TileTree::Leaf(t) => vec![t],
+            TileTree::Split(s) => {
+                let mut out = s.a.leaves_mut();
+                out.extend(s.b.leaves_mut());
                 out
             }
         }
