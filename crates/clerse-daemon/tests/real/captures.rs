@@ -2,14 +2,18 @@
 //! `CLERSE_REAL=1 cargo test -p clerse-daemon --test real <name> -- --ignored --nocapture`.
 //! A capture prints the facts it was made for and asserts only what makes its fixture usable.
 
-use crate::client::run_daemon;
+use crate::client::{Client, run_daemon};
 use crate::record::{self, Direct, DirectTurn, chat_args};
 use crate::run::RealRun;
 use clerse_protocol::NodeStatus;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use std::fs::File;
+use std::hash::{BuildHasher, RandomState};
+use std::io::{ErrorKind, Read, Seek, SeekFrom};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 const LONG_TURN: Duration = Duration::from_secs(300);
 const TURN: Duration = Duration::from_secs(180);
@@ -1153,4 +1157,401 @@ async fn real_capture_task_tools() {
     );
     assert_eq!(reply.status, NodeStatus::Done, "{reply:?}");
     assert_eq!(aside.status, NodeStatus::Done, "{aside:?}");
+}
+
+const STORES: [&str; 5] = ["projects", "tasks", "file-history", "paste-cache", "debug"];
+
+struct Traces<'a> {
+    run: &'a RealRun,
+    login: PathBuf,
+    temp: PathBuf,
+    began: SystemTime,
+    history_before: u64,
+    words: [(char, String); 5],
+    task_lists: Vec<String>,
+}
+
+struct Trace {
+    path: PathBuf,
+    words: Result<String, ErrorKind>,
+}
+
+fn rare_word() -> String {
+    let mut rest = RandomState::new().hash_one("a word nobody uses");
+    let mut letter = |of: &[u8]| {
+        let at = rest % of.len() as u64;
+        rest /= of.len() as u64;
+        char::from(of[at as usize])
+    };
+    (0..6)
+        .flat_map(|_| [letter(b"bdfgklmnprstvz"), letter(b"aeiou")])
+        .collect()
+}
+
+fn entries(dir: &Path) -> Vec<PathBuf> {
+    let all = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut all: Vec<PathBuf> = all.map(|entry| entry.path()).collect();
+    all.sort();
+    all
+}
+
+fn is_real_dir(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
+}
+
+fn files_under(path: PathBuf) -> Vec<PathBuf> {
+    if is_real_dir(&path) {
+        entries(&path).into_iter().flat_map(files_under).collect()
+    } else {
+        vec![path]
+    }
+}
+
+fn is_uuid(id: &str) -> bool {
+    let groups = id.split('-').map(|group| {
+        let hex = group.bytes().all(|b| b.is_ascii_hexdigit());
+        if hex { group.len() } else { 0 }
+    });
+    groups.eq([8, 4, 4, 4, 12])
+}
+
+impl<'a> Traces<'a> {
+    fn start(run: &'a RealRun) -> Traces<'a> {
+        let projects = transcripts_dir(run.dir());
+        let login = projects.ancestors().nth(2).expect("the login folder");
+        let uid = run.dir().metadata().expect("the run's folder").uid();
+        let history = login.join("history.jsonl");
+        Traces {
+            run,
+            login: login.to_owned(),
+            temp: PathBuf::from(format!("/tmp/claude-{uid}")),
+            began: SystemTime::now(),
+            history_before: history.metadata().map_or(0, |m| m.len()),
+            words: ['A', 'B', 'C', 'D', 'E'].map(|name| (name, rare_word())),
+            task_lists: Vec::new(),
+        }
+    }
+
+    fn word(&self, name: char) -> &str {
+        let found = self.words.iter().find(|(n, _)| *n == name);
+        &found.expect("one of the five words").1
+    }
+
+    fn sessions(&self) -> Vec<String> {
+        let mut ids: Vec<String> = Vec::new();
+        for n in 1..=processes(self.run) {
+            let out = self.run.dir().join(format!("claude-{n}.ndjson"));
+            let Ok(out) = std::fs::read(&out) else {
+                fact("no stdout of process", n);
+                continue;
+            };
+            for init in inits(&String::from_utf8_lossy(&out)) {
+                let id = init["session_id"].as_str().filter(|id| is_uuid(id));
+                ids.extend(
+                    id.filter(|id| ids.iter().all(|i| i != id))
+                        .map(str::to_owned),
+                );
+            }
+        }
+        ids
+    }
+
+    fn ids(&self) -> Vec<(String, String)> {
+        let key = transcripts_dir(self.run.dir());
+        let key = key.file_name().expect("the key of the run's folder");
+        let sessions = self.sessions().into_iter().enumerate();
+        let lists = self.task_lists.iter().cloned().enumerate();
+        std::iter::once((key.to_string_lossy().into_owned(), "<run>".to_owned()))
+            .chain(sessions.map(|(n, id)| (id, format!("<session {}>", n + 1))))
+            .chain(lists.map(|(n, id)| (id, format!("<task list {}>", n + 1))))
+            .collect()
+    }
+
+    fn stores(&self) -> Vec<PathBuf> {
+        let in_login = STORES.iter().map(|store| self.login.join(store));
+        in_login.chain([self.temp.clone()]).collect()
+    }
+
+    fn words_in(&self, path: &Path, from: u64) -> Result<String, ErrorKind> {
+        if !(std::fs::symlink_metadata(path).map_err(|e| e.kind())?).is_file() {
+            return Err(ErrorKind::Unsupported);
+        }
+        let mut bytes = Vec::new();
+        File::open(path)
+            .and_then(|mut file| {
+                file.seek(SeekFrom::Start(from))?;
+                file.read_to_end(&mut bytes)
+            })
+            .map_err(|e| e.kind())?;
+        let holds = |word: &str| {
+            bytes
+                .windows(word.len())
+                .any(|part| part == word.as_bytes())
+        };
+        let held = self.words.iter().filter(|(_, word)| holds(word));
+        Ok(held.map(|(name, _)| *name).collect())
+    }
+
+    fn look(&self, when: &str) -> Vec<Trace> {
+        let ids = self.ids();
+        let ours = |path: &Path| {
+            let path = path.to_string_lossy();
+            ids.iter().any(|(id, _)| path.contains(id))
+        };
+        let label = |path: &Path| {
+            let short = path.strip_prefix(&self.login).unwrap_or(path);
+            let whole = short.to_string_lossy().into_owned();
+            (ids.iter()).fold(whole, |text, (id, name)| text.replace(id, name))
+        };
+        let mut traces = Vec::new();
+        for store in self.stores() {
+            let (before, mut unread) = (traces.len(), 0);
+            let tops = entries(&store).into_iter();
+            let tops = tops.filter(|top| !store.ends_with("projects") || ours(top));
+            for path in tops.flat_map(files_under) {
+                let named = ours(&path);
+                let modified = std::fs::symlink_metadata(&path).and_then(|m| m.modified());
+                if !named && modified.is_ok_and(|at| at < self.began) {
+                    continue;
+                }
+                let words = self.words_in(&path, 0);
+                if !named && !words.as_ref().is_ok_and(|held| !held.is_empty()) {
+                    unread += usize::from(words.is_err());
+                    continue;
+                }
+                fact(&format!("{when}: {}", label(&path)), &words);
+                traces.push(Trace { path, words });
+            }
+            fact(
+                &format!(
+                    "{when}: {}: exists, files of ours, others not read",
+                    label(&store)
+                ),
+                (store.exists(), traces.len() - before, unread),
+            );
+        }
+        let history = self.login.join("history.jsonl");
+        fact(
+            &format!("{when}: the new rows of history.jsonl"),
+            self.words_in(&history, self.history_before),
+        );
+        traces
+    }
+
+    fn move_sessions_into(&self, proj: &Path, kept: &Path) {
+        std::fs::create_dir(kept).expect("the folder for the moved session");
+        for id in self.sessions() {
+            for (what, name) in [("file", format!("{id}.jsonl")), ("folder", id)] {
+                let from = transcripts_dir(proj).join(name);
+                fact(&format!("the session has a {what}"), from.exists());
+                if from.exists() {
+                    let mut mv = std::process::Command::new("mv");
+                    let moved = mv.arg("--").arg(&from).arg(kept).status();
+                    assert!(moved.is_ok_and(|s| s.success()), "the {what} is moved");
+                }
+            }
+        }
+    }
+
+    fn remove(&self) {
+        let ids = self.ids();
+        let told = |what: &str, done: std::io::Result<()>| match done {
+            Err(e) if e.kind() != ErrorKind::NotFound => fact(what, e.kind()),
+            _ => {}
+        };
+        for top in self.stores().iter().flat_map(|store| entries(store)) {
+            let name = top.file_name().unwrap_or_default().to_string_lossy();
+            if is_real_dir(&top) && ids.iter().any(|(id, _)| name.contains(id)) {
+                told("not removed: a folder", std::fs::remove_dir_all(&top));
+            }
+        }
+        for trace in self.look("clean-up") {
+            told("not removed: a file", std::fs::remove_file(&trace.path));
+        }
+        for id in self.sessions() {
+            let env = self.login.join("session-env").join(id);
+            told("not removed: session-env", std::fs::remove_dir(env));
+        }
+    }
+}
+
+impl Drop for Traces<'_> {
+    fn drop(&mut self) {
+        self.remove();
+    }
+}
+
+async fn step(c: &mut Client, proj: &Path, node: i64, what: &str, prompt: &str) -> i64 {
+    let reply = c.send(node, prompt).await;
+    let reply = c.ended(reply, TURN).await.expect("the step's turn ends");
+    none_works_in(proj).await;
+    let tools: Vec<_> = reply.content.tools.iter().map(|t| &t.name).collect();
+    fact(&format!("{what}: status, tools"), (&reply.status, tools));
+    assert_eq!(reply.status, NodeStatus::Done, "{what}");
+    reply.id
+}
+
+fn shortened(key: &str, path: &str) -> String {
+    let add = |hash: i32, unit: u16| hash.wrapping_mul(31).wrapping_add(i32::from(unit));
+    let mut rest = path.encode_utf16().fold(0, add).unsigned_abs();
+    let mut digits = Vec::new();
+    while rest > 0 {
+        digits.extend(char::from_digit(rest % 36, 36));
+        rest /= 36;
+    }
+    let hash: String = digits.into_iter().rev().collect();
+    format!("{}-{hash}", &key[..200])
+}
+
+fn name_of(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+
+async fn long_folder(run: &RealRun, length: usize) {
+    let start = run.dir().join(format!("p{length}"));
+    let rest = length - start.as_os_str().len() - 1;
+    let cwd = start.join("x".repeat(rest));
+    std::fs::create_dir_all(&cwd).expect("the long folder");
+    let whole = cwd.to_string_lossy();
+    let (key, start) = (transcripts_dir(&cwd), transcripts_dir(&start));
+    let projects = key.parent().expect("the folder of all projects");
+    let (key, start) = (name_of(&key), name_of(&start));
+    let folders = || {
+        let names = entries(projects).into_iter().map(|path| name_of(&path));
+        let names = names.filter(|name| name.starts_with(&start));
+        names.collect::<Vec<_>>()
+    };
+
+    for time in 1..=2 {
+        let mut p = Direct::spawn(run, &cwd, &chat_args("auto", run.model()));
+        p.send("Reply with exactly OK.").await;
+        let turn = p.turn(TURN).await;
+        p.close().await;
+        none_works_in(&cwd).await;
+        assert!(turn.ended, "a turn in the long folder ends");
+        let out = run.dir().join(format!("claude-{}.ndjson", processes(run)));
+        let init = inits(&std::fs::read_to_string(out).expect("its stdout")).pop();
+        let memory = &init.expect("an init")["memory_paths"]["auto"];
+        let memory = Path::new(memory.as_str().unwrap_or_default());
+        let named = memory.parent().map(name_of);
+        fact(
+            &format!("{length}, start {time}: folders, memory_paths names the only one"),
+            (folders().len(), folders().into_iter().eq(named)),
+        );
+    }
+    for name in folders() {
+        let same = name.bytes().zip(key.bytes()).take_while(|(a, b)| a == b);
+        let same = same.count();
+        fact(
+            &format!("{length}: letters of cwd_key, of the folder, equal from the start, the rest"),
+            (key.len(), name.len(), same, &name[same..]),
+        );
+        fact(
+            &format!("{length}: it is 200 letters of cwd_key and the hash of the path"),
+            name == shortened(&key, &whole),
+        );
+        let files = entries(&projects.join(name)).into_iter();
+        for file in files.filter(|p| p.extension().is_some_and(|e| e == "jsonl")) {
+            let text = std::fs::read_to_string(&file).expect("a session of the long folder");
+            let rows = text
+                .lines()
+                .map(|l| serde_json::from_str::<Value>(l).expect("a row"));
+            let cwds: Vec<Value> = rows.map(|row| row["cwd"].clone()).collect();
+            let full = cwds.iter().filter(|cwd| **cwd == *whole).count();
+            let without = cwds.iter().filter(|cwd| cwd.is_null()).count();
+            fact(
+                &format!("{length}: rows, with the whole path as cwd, without a cwd"),
+                (cwds.len(), full, without),
+            );
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
+async fn real_capture_where_words_stay() {
+    const FILLER: &str = "The river runs on past the old mill and under the new bridge. ";
+    let Some(run) = RealRun::start("real_capture_where_words_stay", 12) else {
+        return;
+    };
+    let mut traces = Traces::start(&run);
+    let device = |path: &Path| path.metadata().map(|m| m.dev());
+    let proj = record::project(&run);
+    let (daemon, mut c) = run_daemon(&run).await;
+    let keep_none = json!({"scope": "global", "key": "live_memory_mb", "value": 0});
+    c.call("settings.set", keep_none).await;
+    let (project, root) = c.new_chat(&proj).await;
+    let nodes = c.call("node.list", json!({"project_id": project})).await;
+    let list_of = |node: &Value| format!("clerse-{}-{}", node["id"], node["created_at"]);
+    let head = nodes
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|n| n["id"] == root);
+    traces
+        .task_lists
+        .push(list_of(head.expect("the chat's first node")));
+
+    let half = FILLER.repeat(6000 / FILLER.len());
+    let long = format!(
+        "Remember the code word {}. Reply with exactly OK. All that follows is filler.\n\n{half}{} {half}",
+        traces.word('A'),
+        traces.word('B'),
+    );
+    let last = step(&mut c, &proj, root, "A and B", &long).await;
+    let write = format!(
+        "Use Write to create the file note.txt with this one line: {}\nUse no other tool. Then \
+         reply with exactly DONE.",
+        traces.word('C')
+    );
+    let last = step(&mut c, &proj, last, "C, written", &write).await;
+    let edit = "Use Read on note.txt, then use Edit to put the word \"edited\" and a space before \
+                the word in it. Use no other tool. Then reply with exactly DONE.";
+    let last = step(&mut c, &proj, last, "C, edited", edit).await;
+    let print = format!(
+        "Use Bash once, with run_in_background true, for this command: echo {}\nUse no other \
+         tool. Then reply with exactly DONE.",
+        traces.word('D')
+    );
+    let last = step(&mut c, &proj, last, "D", &print).await;
+    let plan = format!(
+        "Make a plan with one step: use TaskCreate once (load it with ToolSearch first) with the \
+         subject \"Look at {}\". Do not begin the step and use no other tool. Then reply with \
+         exactly DONE.",
+        traces.word('E')
+    );
+    step(&mut c, &proj, last, "E", &plan).await;
+
+    let whole = traces.look("look 1, the processes are gone");
+    fact(
+        "the temp folder is on the login folder's disk",
+        (device(&traces.temp).ok()).map(|temp| Some(temp) == device(&traces.login).ok()),
+    );
+    traces.move_sessions_into(&proj, &run.dir().join("kept"));
+    traces.look("look 2, the session is moved away");
+
+    let next = c
+        .call("branch.create", json!({"project_id": project}))
+        .await;
+    traces.task_lists.push(list_of(&next));
+    let next = next["id"].as_i64().expect("the new chat's id");
+    step(&mut c, &proj, next, "a new chat", "Reply with exactly OK.").await;
+    traces.look("look 3, after a new chat");
+    daemon.shutdown().await;
+
+    long_folder(&run, 210).await;
+    long_folder(&run, 270).await;
+    fact("sessions", traces.sessions().len());
+    drop(traces);
+    run.record();
+
+    let in_session: BTreeSet<char> = (whole.iter())
+        .filter(|trace| trace.path.extension().is_some_and(|e| e == "jsonl"))
+        .flat_map(|trace| trace.words.iter().flat_map(|held| held.chars()))
+        .collect();
+    assert!(
+        in_session.iter().eq(&['A', 'B', 'C', 'D', 'E']),
+        "the session file holds {in_session:?} before it is moved"
+    );
 }
