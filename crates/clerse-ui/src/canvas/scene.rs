@@ -812,6 +812,7 @@ pub enum Composer {
         model_id: Option<String>,
         effort: String,
         agents: usize,
+        repos: Option<std::rc::Rc<[clerse_theme::components::Folder]>>,
     },
     Compact {
         placeholder: String,
