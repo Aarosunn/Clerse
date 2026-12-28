@@ -166,6 +166,11 @@ fn a_bracket_put_before_a_brace_takes_the_end_typed_behind_it() {
         editor.type_char('b');
         assert_eq!(editor.text(), format!("\\(x^{{{bracket}b}}\\)"));
     }
+    let mut low = typed(&[Key::Word("x^{"), Key::Go(Go::Left, false), Key::Char('(')]);
+    low.go(Go::Right, false);
+    low.type_text("a)b");
+    assert_eq!(low.text(), "\\(x^{(\\{a)b}\\)");
+    assert_drawn_as_read_back(&low, LOOK.width);
 }
 
 #[test]
