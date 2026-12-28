@@ -2242,10 +2242,16 @@ fn agent_call_event_and_record_round_trip() {
     let stuck = Agent {
         stuck: Some("asked twice, no answer".into()),
         asks_folder: true,
+        asks_about: Some(FolderAsked {
+            driver: Driver::Antigravity,
+            path: "/repo".into(),
+        }),
         ..running.clone()
     };
     let v = serde_json::to_value(&stuck).unwrap();
     assert_eq!(v["stuck"], "asked twice, no answer");
+    let about = json!({"driver": "antigravity", "path": "/repo"});
+    assert_eq!(v["asks_about"], about);
     assert_eq!(serde_json::from_value::<Agent>(v).unwrap(), stuck);
 
     let ev = Event::AgentUpdated {

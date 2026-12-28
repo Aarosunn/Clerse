@@ -39,10 +39,9 @@ impl Book {
         self.chats.values().flatten().filter(waits)
     }
 
-    pub fn folder_answered(&mut self, project: ProjectId) {
-        let all = self.chats.values_mut().flatten();
-        for a in all.filter(|a| a.project_id == project) {
-            a.asks_folder = false;
+    pub fn folder_answered(&mut self, waits: impl Fn(&Agent) -> bool) {
+        for a in self.chats.values_mut().flatten() {
+            a.asks_folder &= !waits(a);
         }
     }
 
@@ -114,6 +113,7 @@ pub(crate) mod tests {
             status,
             stuck: None,
             asks_folder: false,
+            asks_about: None,
             tool_call_count: 0,
             recent_tools: vec![],
             steps: vec![],

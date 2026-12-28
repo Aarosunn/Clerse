@@ -1014,7 +1014,7 @@ pub use context::context_data;
 pub(crate) use docked::Stretch;
 pub(crate) use docked::branch_name;
 pub use docked::{Dock, can_dock, pull_out};
-pub(crate) use folder::{FOLDER_NOTE, FOLDER_TITLE, FOLDERS_LINE, folder_card};
+pub(crate) use folder::{FOLDER_NOTE, FOLDERS_LINE, folder_card, folder_title};
 pub use format::*;
 pub(crate) use items::*;
 pub use items::{CUT_TIP, branch_point};

@@ -205,8 +205,9 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
         model: asked.model.clone(),
         account_id: Some(cli.account),
         effort: asked.effort.clone(),
-        stuck: own_settings.is_none().then(|| spawned::ASKS_FOLDER.into()),
-        asks_folder: own_settings.is_none(),
+        stuck: own_settings.is_err().then(|| spawned::ASKS_FOLDER.into()),
+        asks_folder: own_settings.is_err(),
+        asks_about: own_settings.clone().err(),
         ..Agent::started(parent.project_id, parent.id, asked.call, now_ms())
     };
     let task = NodeContent {
@@ -240,7 +241,7 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
         chat_key: task_list_of(task.id, task.created_at, 0),
         agent_tools: None,
         figures: false,
-        own_settings: own_settings == Some(true),
+        own_settings: own_settings == Ok(true),
     };
     let turn = Turn {
         spawned: Some(Spawned::new(agent.clone(), other_cli)),

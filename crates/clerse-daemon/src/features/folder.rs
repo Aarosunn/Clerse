@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::thread::ScopedJoinHandle;
 
 use clerse_protocol::{
-    Driver, Event, FolderAnswered, FolderChoice, FolderItem, FolderItemKind, FolderSettings,
-    Project, ProjectId, RpcError,
+    Driver, Event, FolderAnswered, FolderAsked, FolderChoice, FolderItem, FolderItemKind,
+    FolderSettings, Project, ProjectId, RpcError,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -405,11 +405,15 @@ pub(crate) fn for_agent(
     app: &App,
     folders: &Folders,
     driver: Driver,
-) -> Result<Option<bool>, RpcError> {
-    Ok(match all_decided(app, folders, driver, false)?.0 {
-        Stands::Use => Some(true),
-        Stands::LeaveOut => Some(false),
-        Stands::Ask(_) => None,
+) -> Result<Result<bool, FolderAsked>, RpcError> {
+    let (stands, folder) = all_decided(app, folders, driver, false)?;
+    Ok(match stands {
+        Stands::Use => Ok(true),
+        Stands::LeaveOut => Ok(false),
+        Stands::Ask(_) => Err(FolderAsked {
+            driver,
+            path: folder.path()?.to_owned(),
+        }),
     })
 }
 
@@ -1153,7 +1157,7 @@ pub(crate) mod tests {
     }
 
     fn for_agent(app: &App, folder: &Folder, driver: Driver) -> Result<Option<bool>, RpcError> {
-        super::for_agent(app, &Folders::just(folder.clone()), driver)
+        Ok(super::for_agent(app, &Folders::just(folder.clone()), driver)?.ok())
     }
 
     fn still_used(app: &App, folder: &Folder, driver: Driver) -> bool {

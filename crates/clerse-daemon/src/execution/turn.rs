@@ -119,19 +119,18 @@ impl Turn {
             answered.as_mut().enable();
             let folders = self.setup.folders.again(&app);
             match folder::for_agent(&app, &folders, self.setup.cli.driver) {
-                Ok(Some(own)) => {
+                Ok(Ok(own)) => {
                     (self.setup.folders, self.setup.own_settings) = (folders, own);
                     if let Some(agent) = &mut self.spawned {
                         agent.folder_answered(&app);
                     }
                     return true;
                 }
-                Ok(None) if had_answer => {
-                    if let Some(agent) = &self.spawned {
-                        agent.asks_folder_again(&app);
+                Ok(Err(folder)) => {
+                    if let Some(agent) = &mut self.spawned {
+                        agent.asks_about(&app, folder, had_answer);
                     }
                 }
-                Ok(None) => {}
                 Err(e) => {
                     self.fail(EndReason::Internal, e.message);
                     return false;

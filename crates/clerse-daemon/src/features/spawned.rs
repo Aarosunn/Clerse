@@ -16,8 +16,8 @@ use crate::features::context::setting_scope;
 use crate::features::new_chats::Place;
 use crate::features::{accounts, folder, mode, plan, repos};
 use clerse_protocol::{
-    AccountId, Agent, AgentId, AgentStatus, EndReason, Event, Node, NodeContent, NodeId,
-    NodeStatus, PlanTask, Role, RpcError, ToolCall, ToolKind,
+    AccountId, Agent, AgentId, AgentStatus, EndReason, Event, FolderAsked, Node, NodeContent,
+    NodeId, NodeStatus, PlanTask, Role, RpcError, ToolCall, ToolKind,
 };
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -485,11 +485,16 @@ impl Spawned {
 
     pub(crate) fn folder_answered(&mut self, app: &App) {
         (self.agent.asks_folder, self.agent.stuck) = (false, None);
+        self.agent.asks_about = None;
         tell(app, &self.agent, Told::Everyone);
     }
 
-    pub(crate) fn asks_folder_again(&self, app: &App) {
-        tell(app, &self.agent, Told::Everyone);
+    pub(crate) fn asks_about(&mut self, app: &App, folder: FolderAsked, again: bool) {
+        let folder = Some(folder);
+        if again || self.agent.asks_about != folder {
+            self.agent.asks_about = folder;
+            tell(app, &self.agent, Told::Everyone);
+        }
     }
 
     pub(crate) fn started_by(&self) -> NodeId {
@@ -582,6 +587,7 @@ fn record(agent: &Agent, steps: &[PlanTask], reply: &Node, from: usize, folder: 
         }
         .filter(|_| runs),
         asks_folder: agent.asks_folder && runs,
+        asks_about: agent.asks_about.clone().filter(|_| runs),
         answer: in_short(status, answer(c, from), c.error.as_deref()),
         ended_at: (!runs).then(|| c.finished_at.unwrap_or(0).max(agent.started_at)),
         ..agent.clone()
@@ -657,6 +663,43 @@ pub(crate) mod tests {
         app.store.hide_table("agents", false);
         let kept = app.store.agent(agent.id).unwrap().unwrap();
         assert_eq!(kept.status, AgentStatus::Done);
+    }
+
+    #[tokio::test]
+    async fn an_agent_tells_which_folder_it_asks_about_when_that_changes_or_is_answered() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("t.db")).unwrap();
+        let project = store.add_project("/p", "p").unwrap().id;
+        let content = clerse_protocol::NodeContent::default;
+        let parent = store.insert_node(project, None, Role::Assistant, NodeStatus::Done, content());
+        let asked = |path: &str| FolderAsked {
+            driver: clerse_protocol::Driver::Antigravity,
+            path: path.into(),
+        };
+        let agent = Agent {
+            asks_folder: true,
+            asks_about: Some(asked("/a")),
+            ..Agent::started(project, parent.unwrap().id, "a", 1)
+        };
+        let (agent, _, mut reply) = store.insert_agent(&agent, content(), content()).unwrap();
+        let app = App::for_test(store);
+        let mut events = app.events.subscribe();
+        let mut spawned = Spawned::new(agent, false);
+        for (path, had_answer, is_told) in [
+            ("/a", false, false),
+            ("/b", false, true),
+            ("/b", false, false),
+            ("/b", true, true),
+        ] {
+            spawned.asks_about(&app, asked(path), had_answer);
+            assert_eq!(events.try_recv().is_ok(), is_told, "{path} {had_answer}");
+            let kept = app.store.agents_that_wait().unwrap();
+            assert_eq!(kept[0].asks_about, Some(asked(path)));
+        }
+        reply.status = NodeStatus::Done;
+        spawned.follow(&app, &reply, Path::new("/p"));
+        let kept = app.store.agent(spawned.id()).unwrap().unwrap();
+        assert_eq!((kept.asks_folder, kept.asks_about), (false, None));
     }
 
     #[tokio::test]

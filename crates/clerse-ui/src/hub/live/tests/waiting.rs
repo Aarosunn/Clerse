@@ -915,7 +915,10 @@ fn a_folder_that_agents_wait_for_is_one_row_that_leads_to_its_chat() {
     };
     let rows = texts(&l, &st);
     assert_eq!(rows.len(), 4);
-    let at = rows.iter().position(|t| t == FOLDER_TITLE).unwrap();
+    let at = rows
+        .iter()
+        .position(|t| t == folder_title(Driver::Claude))
+        .unwrap();
     select(&mut st, &l, at);
     let w = waiting_of(&l, &st);
     let (i, open) = open_row(&w);
@@ -924,7 +927,7 @@ fn a_folder_that_agents_wait_for_is_one_row_that_leads_to_its_chat() {
     assert_eq!(names.collect::<Vec<_>>(), ["task 1", "task 2"]);
     let why = open.reason.unwrap();
     assert!(
-        why.contains(FOLDER_TITLE) && why.contains("These agents wait"),
+        why.contains(folder_title(Driver::Claude)) && why.contains("These agents wait"),
         "{why}"
     );
     let shown: Vec<KeyBtn> = open.buttons.iter().map(|b| b.key).collect();
@@ -942,6 +945,16 @@ fn a_folder_that_agents_wait_for_is_one_row_that_leads_to_its_chat() {
     let ws = workspaces(&l);
     let there = ws.iter().find(|w| w.p.id == 2).unwrap();
     assert_eq!(there.busy, Some(Busy::Waiting { deadline_ms: None }));
+    l.folder_waits.to_mut()[0].asks_about = Some(clerse_protocol::FolderAsked {
+        driver: Driver::Antigravity,
+        path: "/there".into(),
+    });
+    let title = folder_title(Driver::Antigravity);
+    assert_eq!(texts(&l, &st), [title]);
+    let w = waiting_of(&l, &st);
+    let (_, open) = open_row(&w);
+    assert_eq!(open.agent, "Antigravity");
+    assert!(open.reason.unwrap().starts_with(title));
     l.folder_waits.to_mut().clear();
     assert!(texts(&l, &st).is_empty());
 }

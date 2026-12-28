@@ -2,7 +2,8 @@ use super::{
     DbResult, NODE_SELECT, Store, chat_of, enum_str, insert_node_on, node_from_row, repos, to_json,
 };
 use clerse_protocol::{
-    AccountId, Agent, AgentId, AgentStatus, Node, NodeContent, NodeId, NodeStatus, PlanTask, Role,
+    AccountId, Agent, AgentId, AgentStatus, FolderAsked, Node, NodeContent, NodeId, NodeStatus,
+    PlanTask, Role,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,7 @@ struct Info {
     effort: Option<String>,
     stuck: Option<String>,
     asks_folder: bool,
+    asks_about: Option<FolderAsked>,
     tool_call_count: u32,
     recent_tools: Vec<String>,
     steps: Vec<PlanTask>,
@@ -50,6 +52,7 @@ fn from_row(r: &Row) -> DbResult<Agent> {
         status: serde_json::from_value(Value::String(status)).unwrap_or(AgentStatus::Unknown),
         stuck: info.stuck,
         asks_folder: info.asks_folder,
+        asks_about: info.asks_about,
         tool_call_count: info.tool_call_count,
         recent_tools: info.recent_tools,
         steps: info.steps,
@@ -68,6 +71,7 @@ fn info(a: &Agent) -> String {
         effort: a.effort.clone(),
         stuck: a.stuck.clone(),
         asks_folder: a.asks_folder,
+        asks_about: a.asks_about.clone(),
         tool_call_count: a.tool_call_count,
         recent_tools: a.recent_tools.clone(),
         steps: a.steps.clone(),

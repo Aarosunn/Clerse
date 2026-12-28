@@ -780,6 +780,12 @@ pub enum AgentStatus {
     Unknown,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct FolderAsked {
+    pub driver: Driver,
+    pub path: String,
+}
+
 /// A child chat: an agent that a tool call of a reply started (ADR 0026).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Agent {
@@ -820,6 +826,8 @@ pub struct Agent {
     /// It waits for the user's answer about the folder's settings; its CLI is not started yet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub asks_folder: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks_about: Option<FolderAsked>,
     #[serde(default)]
     pub tool_call_count: u32,
     /// Up to the last 3 tool calls, newest first, each a short line (`"Read a.txt"`).
@@ -861,6 +869,7 @@ impl Agent {
             status: AgentStatus::Running,
             stuck: None,
             asks_folder: false,
+            asks_about: None,
             tool_call_count: 0,
             recent_tools: vec![],
             steps: vec![],
