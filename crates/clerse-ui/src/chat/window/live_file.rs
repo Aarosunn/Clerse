@@ -190,8 +190,7 @@ impl ThreadWindow {
         let was = self.file.as_ref().and_then(|f| f.blocks().cloned());
         let was = was.filter(|_| self.is_scrolled() && next.shows.is_ok());
         let seen = was.map(|was| {
-            let top = f64::from(-f32::from(self.scroll.offset().y) / self.laid_out_zoom);
-            let texts = self.texts_near(top - f64::from(ui::NOTE_PAD.1), &was, window, cx);
+            let texts = self.texts_near(self.top_of_view(), &was, window, cx);
             (was, texts)
         });
         let Some(f) = &mut self.file else { return };
@@ -205,13 +204,32 @@ impl ThreadWindow {
             return;
         };
         let block = block_of_text(&now, line.place.text);
-        let Some(top) = self.file.as_ref().map(|f| f.rows.top(block)) else {
+        let texts = self.texts_near(self.top_of(block), &now, window, cx);
+        let Some(middle) = texts.middle_of_line(line.place) else {
             return;
         };
-        let texts = self.texts_near(top, &now, window, cx);
-        if let Some(middle) = texts.middle_of_line(line.place) {
-            self.scroll_back_to(&line, middle);
+        let top = self.top_of(block);
+        loop {
+            let lower = (self.top_of(block) - top) as f32 * self.laid_out_zoom;
+            self.scroll_back_to(&line, middle + px(lower));
+            if self.is_laid_near(self.top_of_view()) {
+                return;
+            }
+            self.texts_near(self.top_of_view(), &now, window, cx);
         }
+    }
+
+    fn top_of(&self, block: usize) -> f64 {
+        self.file.as_ref().map_or(0., |f| f.rows.top(block))
+    }
+
+    fn top_of_view(&self) -> f64 {
+        f64::from(-f32::from(self.scroll.offset().y) / self.laid_out_zoom - ui::NOTE_PAD.1)
+    }
+
+    fn is_laid_near(&self, top: f64) -> bool {
+        let near = self.near(top);
+        (self.file.as_ref()).is_none_or(|f| f.rows.are_laid(&f.rows.span(near).shown))
     }
 
     fn texts_near(
@@ -250,8 +268,7 @@ impl ThreadWindow {
     }
 
     fn lay_page(&mut self, window: &Window) {
-        let offset = f32::from(self.scroll.offset().y);
-        let near = self.near(f64::from(-offset / self.laid_out_zoom - ui::NOTE_PAD.1));
+        let near = self.near(self.top_of_view());
         let Some(f) = &mut self.file else { return };
         if f.blocks().is_none() {
             f.span = None;

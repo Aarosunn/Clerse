@@ -50,6 +50,10 @@ impl PageRows {
         height - was.height
     }
 
+    pub(super) fn are_laid(&self, blocks: &Range<usize>) -> bool {
+        self.rows[blocks.clone()].iter().all(|r| r.laid)
+    }
+
     pub(super) fn top(&self, i: usize) -> f64 {
         self.rows[..i].iter().map(Row::step).sum()
     }
