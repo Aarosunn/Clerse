@@ -30,7 +30,7 @@ One new migration per job, always the next free number.
 |---|---|
 | `projects.home TEXT NULL`, unique | the Clerse folder. `path` stays what it was: the folder the project was opened for. A blank project has both the same |
 | `chat_repos (chat_id, path, position)` | the list of a chat, one for all its branches **[C]**. Filled for every chat there is with its project's folder |
-| `NodeContent.repos: Option<Vec<String>>`, on the user's message | the list this message ran with. Absent: from before, so the project's folder |
+| `NodeContent.repos: Option<Vec<String>>`, on the user's message | the list this message ran with. Absent: from before, so the project's folder; migration 0012 takes it from the messages of the builds that kept the list but still ran in the project's folder. A side question keeps its own |
 | `folder_answers (path, driver, answer_json, unresolved)` | the answers about a folder's own settings, by path and CLI **[C]**. They stood in `settings` per project before and are copied. `unresolved` marks a copy until its path's links are resolved, which SQL cannot do: at the next start, or when its drive is back. If two then meet at one folder, a no stays |
 | `projects.rules_go TEXT` | where new rules and skills go: `clerse`, `linked` or `repo` |
 
