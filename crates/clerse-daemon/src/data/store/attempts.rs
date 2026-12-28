@@ -165,7 +165,6 @@ impl Store {
         f(&mut message);
         let new = attachments::insert_on(&tx, message.project_id, along.attach)?;
         message.content.attachments.extend(new);
-        message.content.repos = repos::now_on(&tx, id)?;
         save_node_on(&tx, &message)?;
         along.store_on(&tx, id)?;
         let reply = reply_on(&tx, &message, reply)?;

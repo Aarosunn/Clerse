@@ -1702,6 +1702,10 @@ fn folder_calls_the_record_and_the_event_round_trip() {
         serde_json::to_value(codes).unwrap(),
         json!(["folder_question", "conflict", "went_on", "not_allowed"])
     );
+    let gone = RpcError::repo_missing("/repo", "gone");
+    let wire = json!({"code": "repo_missing", "message": "gone", "path": "/repo"});
+    assert_eq!(serde_json::to_value(&gone).unwrap(), wire);
+    assert_eq!(serde_json::from_value::<RpcError>(wire).unwrap(), gone);
     let asks = RpcError::folder_question(Driver::Antigravity, "/repo", "ask");
     let wire = json!({"code": "folder_question", "message": "ask", "driver": "antigravity",
         "path": "/repo"});
@@ -2238,10 +2242,16 @@ fn agent_call_event_and_record_round_trip() {
     let stuck = Agent {
         stuck: Some("asked twice, no answer".into()),
         asks_folder: true,
+        asks_about: Some(FolderAsked {
+            driver: Driver::Antigravity,
+            path: "/repo".into(),
+        }),
         ..running.clone()
     };
     let v = serde_json::to_value(&stuck).unwrap();
     assert_eq!(v["stuck"], "asked twice, no answer");
+    let about = json!({"driver": "antigravity", "path": "/repo"});
+    assert_eq!(v["asks_about"], about);
     assert_eq!(serde_json::from_value::<Agent>(v).unwrap(), stuck);
 
     let ev = Event::AgentUpdated {

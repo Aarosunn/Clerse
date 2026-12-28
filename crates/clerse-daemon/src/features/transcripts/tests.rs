@@ -336,8 +336,13 @@ fn sweep_protects_current_session_of_any_window() {
         "current window session must never be deleted"
     );
 
+    let ran = crate::data::store::Replaced {
+        account: 1,
+        session: UUID_A.into(),
+        cwd: cwd.into(),
+    };
     store
-        .clear_window(r.id, 1, cwd, &[(1, UUID_A.into())], &[], replaced_at)
+        .clear_window(r.id, 1, &[ran], &[], replaced_at)
         .unwrap();
     let draft = store
         .insert_node(

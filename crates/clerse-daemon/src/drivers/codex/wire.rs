@@ -848,16 +848,29 @@ pub(super) struct Granted {
 }
 
 impl Granted {
+    pub(super) fn of(asked: &ThreadOptions) -> Self {
+        Self {
+            access: asked.access,
+            cwd: path_text(&asked.cwd).into(),
+        }
+    }
+
     pub(super) fn differs(&self, settings: &Value, by_agent: bool) -> Vec<String> {
         let now = Rights::settings(settings);
         if by_agent && Access::Aside.differs(&now).is_empty() {
             return Vec::new();
         }
-        let mut differs = self.access.differs(&now);
-        if *now.cwd != self.cwd {
-            differs.push(format!("it works in {}", now.cwd));
-        }
+        self.lacks(&now)
+    }
+
+    pub(super) fn lacks(&self, now: &Rights) -> Vec<String> {
+        let mut differs = self.access.differs(now);
+        differs.extend(self.is_elsewhere(now));
         differs
+    }
+
+    pub(super) fn is_elsewhere(&self, now: &Rights) -> Option<String> {
+        (*now.cwd != self.cwd).then(|| format!("it works in {}", now.cwd))
     }
 }
 
@@ -866,7 +879,7 @@ pub(super) struct Rights<'a> {
     approval: &'a Value,
     reviewer: &'a Value,
     profile: &'a Value,
-    pub(super) cwd: &'a Value,
+    cwd: &'a Value,
     folders: Option<Vec<&'a Value>>,
 }
 
@@ -938,13 +951,14 @@ pub(crate) enum Open {
         thread_id: String,
         last_turn_id: Option<String>,
         ephemeral: bool,
+        moves: bool,
     },
 }
 
 impl Open {
-    /// A new thread is always opened read-only: with more, `thread/start` marks the folder as
-    /// trusted in the user's own Codex config, and the folder's Codex settings apply at once (ADR
-    /// 0029). [`Self::widen`] comes next.
+    /// A thread that is new to its folder is always opened read-only: with more, `thread/start` marks
+    /// the folder as trusted in the user's own Codex config, and the folder's Codex settings apply at
+    /// once (ADR 0029). [`Self::widen`] comes next.
     pub(super) fn request(&self, options: &ThreadOptions) -> (&'static str, Value) {
         let mut config = options.config.clone();
         config.insert(
@@ -956,9 +970,9 @@ impl Open {
         }
         let mut params = json!({
             "cwd": path_text(&options.cwd),
-            "sandbox": match self {
-                Self::New { .. } => Access::Aside.sandbox(),
-                Self::Fork { .. } => options.access.sandbox(),
+            "sandbox": match self.is_new_to_its_folder() {
+                true => Access::Aside.sandbox(),
+                false => options.access.sandbox(),
             },
             "approvalPolicy": options.access.approval(),
             "approvalsReviewer": REVIEWER,
@@ -976,6 +990,7 @@ impl Open {
                 thread_id,
                 last_turn_id,
                 ephemeral,
+                ..
             } => {
                 params["threadId"] = json!(thread_id);
                 params["ephemeral"] = json!(ephemeral);
@@ -993,8 +1008,12 @@ impl Open {
 }
 
 impl Open {
+    pub(super) fn is_new_to_its_folder(&self) -> bool {
+        matches!(self, Self::New { .. } | Self::Fork { moves: true, .. })
+    }
+
     pub(super) fn widen(&self, access: Access, thread_id: &str) -> Option<Value> {
-        let needed = matches!(self, Self::New { .. }) && access != Access::Aside;
+        let needed = self.is_new_to_its_folder() && access != Access::Aside;
         needed.then(|| json!({ "threadId": thread_id, "sandboxPolicy": access.policy() }))
     }
 }
@@ -1005,7 +1024,6 @@ pub(crate) struct Opened {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub access: Option<Access>,
-    pub cwd: Value,
 }
 
 impl Opened {
@@ -1016,7 +1034,6 @@ impl Opened {
             model: text(&result["model"]),
             effort: text(&result["reasoningEffort"]),
             access: Access::of(&Rights::opened(result)),
-            cwd: result["cwd"].clone(),
         })
     }
 }

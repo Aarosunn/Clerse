@@ -206,6 +206,7 @@ fn send_draft(
         n.content.attachments = attached.to_vec();
         n.content.model = plan.options.model.clone();
         n.content.effort = plan.options.effort.clone();
+        n.content.repos = Some(plan.setup.folders.repos());
         n.account_id = plan.account;
         n.content.permission_mode = Some(plan.mode);
         n.content.send_id = plan.send_id;
@@ -242,6 +243,7 @@ fn store_message(
         shell_id: plan.shell,
         send_id: plan.send_id,
         written_by: plan.by,
+        repos: Some(plan.setup.folders.repos()),
         ..Default::default()
     };
     if starts_window && let Some(p) = parent {

@@ -30,7 +30,7 @@ One new migration per job, always the next free number.
 |---|---|
 | `projects.home TEXT NULL`, unique | the Clerse folder. `path` stays what it was: the folder the project was opened for. A blank project has both the same |
 | `chat_repos (chat_id, path, position)` | the list of a chat, one for all its branches **[C]**. Filled for every chat there is with its project's folder |
-| `NodeContent.repos: Option<Vec<String>>`, on the user's message | the list this message ran with. Absent: from before, so the project's folder |
+| `NodeContent.repos: Option<Vec<String>>`, on the user's message | the list this message ran with. Absent: from before, so the project's folder; migration 0012 takes it from the messages of the builds that kept the list but still ran in the project's folder. A side question keeps its own |
 | `folder_answers (path, driver, answer_json, unresolved)` | the answers about a folder's own settings, by path and CLI **[C]**. They stood in `settings` per project before and are copied. `unresolved` marks a copy until its path's links are resolved, which SQL cannot do: at the next start, or when its drive is back. If two then meet at one folder, a no stays |
 | `projects.rules_go TEXT` | where new rules and skills go: `clerse`, `linked` or `repo` |
 
@@ -108,5 +108,6 @@ Tried on 2026-12-27 with Claude Code 2.1.358, Codex 0.180.0-alpha.5.1 and Antigr
 |---|---|
 | The answers about a folder's own settings go by its path: `folder_answers`, `path` in `folder.get`, `folder.answer` and their records | built |
 | `~/.clerse`: `clerse_home`, `projects.home`, `projects.rules_go`, `project.create`. No agent is told of it yet | built |
-| The list of a chat: `chat_repos`, `repo.list`, `repo.add`, `repo.remove`, `chat_repos_updated`, `repos` in `branch.create`, `NodeContent.repos`, and `open_chat` in one of the repos. No CLI follows it yet, and no window shows it. Because a CLI still starts in its project's folder, `open_chat` with the folder of another workspace makes the chat in that workspace, as before | built |
+| The list of a chat: `chat_repos`, `repo.list`, `repo.add`, `repo.remove`, `chat_repos_updated`, `repos` in `branch.create`, `NodeContent.repos`, and `open_chat` in one of the repos. No window shows it yet. `open_chat` with the folder of another workspace makes the chat in that workspace, as before | built |
+| Every start works in the first repo, or in the Clerse folder: the type `Folders`, the move, `repo_missing`, the question about each folder, and old session files deleted where they ran. Without a copy: a move with Antigravity, and one after a stopped reply, go as text | built |
 | Everything else on this page | designed |

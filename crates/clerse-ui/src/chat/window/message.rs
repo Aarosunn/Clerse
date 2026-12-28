@@ -315,16 +315,24 @@ impl ThreadWindow {
                     FolderChoice::{No, Yes},
                 };
                 let later_answer = ("Not now", "later", None);
-                let (title, answers, note) = match f.driver {
+                let title = crate::derive::folder_title(f.driver);
+                let (answers, note) = match f.driver {
                     Driver::Antigravity => (
-                        "This folder has files that Antigravity reads by itself",
                         vec![("Start anyway", "yes", Some(Yes)), later_answer],
-                        "What you sent waits for the answer. Not now sends nothing and puts it back in \
-                         its text box. Asked again only when one of these files is new or changed; an \
-                         AGENTS.md or GEMINI.md, only when it is new.",
+                        match later {
+                            true => {
+                                "What you sent waits for the answer. Not now sends nothing and puts it \
+                                 back in its text box. Asked again only when one of these files is new \
+                                 or changed; an AGENTS.md or GEMINI.md, only when it is new."
+                            }
+                            false => {
+                                "The agent waits for the answer. Asked again only when one of these \
+                                 files is new or changed; an AGENTS.md or GEMINI.md, only when it is \
+                                 new."
+                            }
+                        },
                     ),
                     _ => (
-                        crate::derive::FOLDER_TITLE,
                         vec![
                             ("Yes, use them", "yes", Some(Yes)),
                             ("No, leave them out", "no", Some(No)),

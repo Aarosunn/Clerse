@@ -41,10 +41,10 @@ mod shells;
 mod views;
 pub(crate) use accounts::{AccountRow, ModelList, ModelsSaid};
 use asides::save_aside_on;
-pub(crate) use asides::without_words;
+pub(crate) use asides::{NewAside, without_words};
 pub(crate) use attachments::NewAttachment;
 pub(crate) use attempts::{Along, NewBranch};
-pub(crate) use clear::ReplacedSession;
+pub(crate) use clear::{Replaced, ReplacedSession};
 pub(crate) use collections::{Outcome, Refusal};
 use live::{Coming, Late, LiveText, Unsaved, overlaid, why_unsaved};
 pub(crate) use messages::{NewMessage, Taken};
@@ -63,7 +63,7 @@ use settings::mark_head_on;
 pub(crate) use shells::ShellEnd;
 use tokio::sync::Notify;
 
-const SCHEMA_WHOSE_LOG_QUOTES_NO_CHAT: usize = 11;
+const SCHEMA_WHOSE_LOG_QUOTES_NO_CHAT: usize = 12;
 
 pub(crate) type DbResult<T> = rusqlite::Result<T>;
 

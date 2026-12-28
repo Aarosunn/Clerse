@@ -6,7 +6,7 @@ use super::translate::{Event, TurnEnd};
 use super::wire::{Access, Answer, Input, Open, ThreadOptions, TurnStart};
 use crate::App;
 use crate::data::store::Store;
-use crate::drivers::{Origin, Purpose, Question, Setup, ask_once};
+use crate::drivers::{Folders, Origin, Purpose, Question, Setup, ask_once};
 use crate::features::accounts::Cli;
 use clerse_protocol::{Driver, ToolKind};
 use serde_json::{Value, json};
@@ -626,6 +626,7 @@ async fn models_limits_forks_and_refusals() {
         thread_id: "00000000-0000-0000-0000-000000000001".into(),
         last_turn_id: Some("00000000-0000-0000-0000-000000000002".into()),
         ephemeral: true,
+        moves: false,
     };
     let aside = ThreadOptions {
         access: Access::Aside,
@@ -749,8 +750,7 @@ async fn a_codex_that_ends_is_logged_without_its_last_words() {
     };
     let setup = Setup {
         cli: cli.clone(),
-        cwd: dir.path().into(),
-        folder: Default::default(),
+        folders: Folders::unread(dir.path()),
         model: None,
         effort: None,
         purpose: Purpose::Question,

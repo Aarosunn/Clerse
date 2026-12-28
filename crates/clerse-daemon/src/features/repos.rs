@@ -1,12 +1,17 @@
 use crate::App;
-use crate::data::store::{DbResult, FirstRepos, Store};
+use crate::data::store::{DbResult, FirstRepos, Step, Store};
+use crate::drivers::Folders;
 use crate::errors::{bad_request, internal};
 use crate::execution::start::not_hidden;
 use crate::features::agents::refuse_agents_chat;
 use crate::features::chat::not_found;
-use crate::features::projects::folder_at;
-use clerse_protocol::{ChatRepos, Event, Node, NodeId, ProjectId, Repo, RpcError};
+use crate::features::folder::Folder;
+use crate::features::projects::{folder_at, with_home};
+use clerse_protocol::{
+    ChatRepos, ErrorCode, Event, Node, NodeId, NodeStatus, Project, ProjectId, Repo, Role, RpcError,
+};
 use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Of {
@@ -143,10 +148,203 @@ pub(crate) async fn tell(app: &App, changed: Changed) -> Result<Look, RpcError> 
     Ok(look)
 }
 
+pub(crate) fn works_in<'a>(project: &'a Project, repos: Option<&'a [String]>) -> &'a Path {
+    let own = match repos {
+        Some([first, ..]) => first,
+        Some([]) => project.home.as_ref().unwrap_or(&project.path),
+        None => &project.path,
+    };
+    Path::new(own)
+}
+
+pub(crate) fn sent_with(app: &App, message: NodeId) -> Result<Option<Vec<String>>, RpcError> {
+    let message = app.store.get_node(message).map_err(internal)?;
+    Ok(message.and_then(|message| message.content.repos))
+}
+
+pub(crate) fn ran_in(app: &App, project: &Project, reply: &Node) -> Result<String, RpcError> {
+    let repos = match reply.parent_id {
+        Some(message) => sent_with(app, message)?,
+        None => None,
+    };
+    let folder = works_in(project, repos.as_deref());
+    Ok(folder.display().to_string())
+}
+
+pub(crate) fn message_beside(chain: &[Step], starts_from: Option<usize>) -> Option<NodeId> {
+    let sent = |s: &&Step| s.role == Role::User && s.status != NodeStatus::Draft;
+    let before = &chain[..starts_from.unwrap_or(chain.len())];
+    before.iter().rfind(sent).map(|s| s.id)
+}
+
+fn missing(repo: &str, why: &RpcError) -> RpcError {
+    let why = format!(
+        "a repo of this chat is not there ({}). Put it back, or remove it from the chat, then send \
+         again",
+        why.message
+    );
+    RpcError::repo_missing(repo, why)
+}
+
+impl Folders {
+    pub(crate) fn now(app: &App, project: &Project, node: NodeId) -> Result<Self, RpcError> {
+        let (_, repos) = app.store.repos(node).map_err(internal)?;
+        let found = |path: &String| {
+            Folder::found(app, path.as_ref()).map_err(|e| match e.code {
+                ErrorCode::Internal => e,
+                _ => missing(path, &e),
+            })
+        };
+        let mut found = (repos.iter().map(found).collect::<Result<Vec<_>, _>>()?).into_iter();
+        if let Some(first) = found.next() {
+            return Ok(Self::in_folders(app, project, first, found.collect()));
+        }
+        if project.home.is_none() {
+            return Ok(Self::of(app, &with_home(app, project)?, Some(&[])));
+        }
+        Ok(Self::of(app, project, Some(&[])))
+    }
+
+    pub(crate) fn of_message(
+        app: &App,
+        project: &Project,
+        message: NodeId,
+    ) -> Result<Self, RpcError> {
+        let repos = sent_with(app, message)?;
+        let mut folders = Self::of(app, project, repos.as_deref());
+        folders.others.retain(Folder::is_there);
+        Ok(folders)
+    }
+
+    pub(crate) fn beside(
+        app: &App,
+        project: &Project,
+        node: NodeId,
+        chain: &[Step],
+        starts_from: Option<usize>,
+    ) -> Result<Self, RpcError> {
+        match message_beside(chain, starts_from) {
+            Some(message) => Self::of_message(app, project, message),
+            None => Self::now(app, project, node),
+        }
+    }
+
+    pub(crate) fn of(app: &App, project: &Project, repos: Option<&[String]>) -> Self {
+        let works_in = Folder::of(app, works_in(project, repos));
+        let others = repos.and_then(|repos| repos.get(1..)).into_iter().flatten();
+        let others = others.map(|path| Folder::of(app, path.as_ref())).collect();
+        Self::in_folders(app, project, works_in, others)
+    }
+
+    fn in_folders(app: &App, project: &Project, works_in: Folder, others: Vec<Folder>) -> Self {
+        let clerse = project.home.as_ref();
+        Self {
+            works_in,
+            others,
+            clerse: clerse.map(|home| Folder::of(app, home.as_ref())),
+            rules_go: project.rules_go,
+        }
+        .without_a_deleted_clerse_folder()
+    }
+
+    pub(crate) fn again(&self, app: &App) -> Self {
+        let folder = |was: &Folder| Folder::of(app, was.named());
+        Self {
+            works_in: folder(&self.works_in),
+            others: self.others.iter().map(folder).collect(),
+            clerse: self.clerse.as_ref().map(folder),
+            rules_go: self.rules_go,
+        }
+        .without_a_deleted_clerse_folder()
+    }
+
+    fn without_a_deleted_clerse_folder(mut self) -> Self {
+        if !self.works_in_clerse() {
+            self.clerse = self.clerse.filter(Folder::is_there);
+        }
+        self
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clerse_protocol::{Agent, ErrorCode, NodeContent, NodeStatus, Role};
+    use crate::features::folder::tests::hang;
+    use clerse_protocol::{Agent, NodeContent};
+
+    #[test]
+    fn a_side_run_has_the_folders_of_a_message_that_are_still_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("a.db")).unwrap();
+        let [works_in, gone, other, home] = ["works_in", "gone", "other", "home"].map(|name| {
+            let folder = dir.path().canonicalize().unwrap().join(name);
+            std::fs::create_dir(&folder).unwrap();
+            folder.to_str().unwrap().to_owned()
+        });
+        let project = store.add_project("/p", "p").unwrap().id;
+        let home = store.update_project(project, None, None, None, Some(&home));
+        let (project, _) = home.unwrap().unwrap();
+        let message = |repos| {
+            let sent = NodeContent {
+                repos,
+                ..Default::default()
+            };
+            let node = store.insert_node(project.id, None, Role::User, NodeStatus::Done, sent);
+            node.unwrap().id
+        };
+        let all = vec![works_in.clone(), gone.clone(), other.clone()];
+        let [with, without, old] = [Some(all), Some(vec![]), None].map(message);
+        let app = App::for_test(store);
+        std::fs::remove_dir(&gone).unwrap();
+        let of = |message| Folders::of_message(&app, &project, message).unwrap();
+        let named = |folders: &Folders| -> Vec<String> {
+            let all = folders.all().map(Folder::named);
+            all.map(|folder| folder.display().to_string()).collect()
+        };
+        let home = project.home.as_deref().unwrap();
+        let [works_in, other] = [&works_in, &other].map(String::as_str);
+        let folders = of(with);
+        assert_eq!(folders.repos(), [works_in, other]);
+        assert_eq!(named(&folders), [works_in, other, home]);
+        assert_eq!(of(without).repos(), [""; 0]);
+        assert_eq!(named(&of(without)), [home]);
+        assert_eq!(named(&of(old)), ["/p", home]);
+
+        std::fs::remove_dir(home).unwrap();
+        assert_eq!(named(&of(with)), [works_in, other]);
+        assert_eq!(folders.again(&app), of(with));
+        assert_eq!(named(&of(without)), [home], "there is no other folder");
+        std::fs::remove_dir(works_in).unwrap();
+        assert_eq!(named(&of(with)), [works_in, other], "the start fails");
+    }
+
+    #[test]
+    fn a_repo_that_goes_while_the_others_are_looked_at_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let repos = ["one", "two", "three"].map(|name| {
+            let repo = dir.path().canonicalize().unwrap().join(name);
+            std::fs::create_dir(&repo).unwrap();
+            repo.to_str().unwrap().to_owned()
+        });
+        for gone in &repos {
+            let store = Store::open(&dir.path().join("a.db")).unwrap();
+            let project = store.add_project("/p", "p").unwrap();
+            let empty = NodeContent::default();
+            let chat = store.insert_node(project.id, None, Role::User, NodeStatus::Draft, empty);
+            let chat = chat.unwrap().id;
+            for repo in &repos {
+                store.add_repo(chat, repo).unwrap();
+            }
+            let app = App::for_test(store);
+            let folders = Folders::now(&app, &project, chat).unwrap();
+            assert_eq!(folders.repos(), repos);
+            let _ends = hang(&app.folder_paths, gone.as_ref());
+            let why = Folders::now(&app, &project, chat).err();
+            let why = why.map(|e| (e.code, e.path));
+            let missing = (ErrorCode::RepoMissing, Some(gone.clone()));
+            assert_eq!(why, Some(missing));
+        }
+    }
 
     #[test]
     fn neither_an_agents_chat_nor_a_deleted_branch_changes_its_repos() {

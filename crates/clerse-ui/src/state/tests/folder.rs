@@ -275,6 +275,71 @@ fn agents_that_wait_for_the_folder_ask_once() {
 }
 
 #[test]
+fn the_card_of_a_waiting_agent_is_about_the_folder_and_the_cli_it_names() {
+    use clerse_protocol::Driver::{Antigravity, Claude};
+    let mut m = model();
+    m.connected = true;
+    let waits = |id: i64, at: NodeId, driver: Value, path: &str| Event::AgentUpdated {
+        agent: serde_json::from_value(json!({"id": id, "project_id": 1, "chat_id": 1,
+            "parent_node_id": at, "tool_call_id": format!("t{id}"), "description": "d",
+            "status": "running", "asks_folder": true, "started_at": id,
+            "asks_about": {"driver": driver, "path": path}}))
+        .unwrap(),
+    };
+    m.apply(waits(1, 2, json!("claude"), "/a"));
+    m.apply(waits(2, 4, json!("antigravity"), "/a"));
+    m.apply(waits(3, 2, json!("claude"), "/b"));
+    let mut read = vec![];
+    while let Some(call) = m.folder_request(0) {
+        let Call::FolderGet { driver, path, .. } = &call else {
+            panic!("{call:?}");
+        };
+        read.push((path.clone().unwrap(), *driver));
+        let mut its = record();
+        (its["driver"], its["path"]) = (json!(driver), json!(path));
+        m.on_response(&call, Ok(its));
+    }
+    read.sort_by_key(|(path, driver)| (path.clone(), *driver == Antigravity));
+    let all = [("/a", Claude), ("/a", Antigravity), ("/b", Claude)];
+    assert_eq!(read, all.map(|(path, cli)| (path.to_owned(), cli)));
+    let shown = |m: &Model, at| {
+        let (from, card, later) = m.folder_card(|n| n == at)?;
+        assert_eq!((from, later), (at, false));
+        Some((card.path.to_string(), card.driver))
+    };
+    assert_eq!(shown(&m, 2), Some(("/a".into(), Claude)));
+    assert_eq!(shown(&m, 4), Some(("/a".into(), Antigravity)));
+
+    let sent = m.folder_request(50);
+    assert_eq!(sent, None, "each is read once");
+    let yes = |m: &mut Model, about| m.answer_folder(about, FolderChoice::Yes, 50 + MODAL_GRACE_MS);
+    let answer = yes(&mut m, claudes("/a")).remove(0);
+    let Call::FolderAnswer { path, driver, .. } = &answer else {
+        panic!("{answer:?}");
+    };
+    assert_eq!((path.as_deref(), *driver), (Some("/a"), Claude));
+    let mut done = taken("yes");
+    done["path"] = json!("/a");
+    m.on_response(&answer, Ok(done));
+    let left = |m: &Model| -> Vec<i64> { m.folder_waits.iter().map(|a| a.id).collect() };
+    assert_eq!(left(&m), [2, 3]);
+    assert_eq!(shown(&m, 2), Some(("/b".into(), Claude)));
+    assert_eq!(shown(&m, 4), Some(("/a".into(), Antigravity)));
+
+    m.apply(waits(1, 2, json!("claude"), "/b"));
+    assert_eq!(left(&m), [1, 2, 3], "it asks about its next folder");
+    assert_eq!(m.folder_request(60), None, "that card is there");
+    m.folder_answered(FolderAnswered {
+        project_id: 1,
+        path: Some("/b".into()),
+        driver: Claude,
+        answer: FolderChoice::No,
+    });
+    assert_eq!(left(&m), [2]);
+    assert_eq!(shown(&m, 2), None);
+}
+
+#[test]
 fn an_answer_about_claude_sends_nothing_that_waits_for_antigravity() {
     use clerse_protocol::Driver;
     let mut m = asked();

@@ -10,9 +10,8 @@ use crate::execution::pool::{Live, Parked};
 use crate::execution::reply;
 use crate::execution::turn::Turn;
 use crate::features::accounts::Cli;
-use crate::features::folder::{self, Folder};
 use crate::features::spawned::Spawned;
-use crate::features::{agents, mode, spawned};
+use crate::features::{agents, folder, mode, spawned};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     Agent, Driver, ErrorCode, Event, NodeContent, NodeId, PermissionMode, RpcError,
@@ -50,7 +49,7 @@ pub(in crate::execution) fn own_place(
     let setup = &whose.setup;
     let _clear_order = app.clear_changes();
     if setup.cli.driver == Driver::Claude && setup.own_settings {
-        let no = folder::is_no(app, &setup.folder);
+        let no = folder::is_no(app, &setup.folders);
         if no.inspect_err(not_known).unwrap_or(true) {
             return Err(NoPlace::Never);
         }
@@ -197,8 +196,8 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
     let parent = (app.store.get_node(asked.reply).map_err(internal)?)
         .ok_or_else(|| not_found("the reply that asked for it is gone"))?;
     agents::refuse_agents_chat(&parent)?;
-    let folder = Folder::of(app, &asked.by.cwd);
-    let own_settings = folder::for_agent(app, &folder, cli.driver)?;
+    let folders = asked.by.folders.again(app);
+    let own_settings = folder::for_agent(app, &folders, cli.driver)?;
     let slot = app.claim_agent(parent.id, max_agents(app)?)?;
 
     let agent = Agent {
@@ -206,8 +205,9 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
         model: asked.model.clone(),
         account_id: Some(cli.account),
         effort: asked.effort.clone(),
-        stuck: own_settings.is_none().then(|| spawned::ASKS_FOLDER.into()),
-        asks_folder: own_settings.is_none(),
+        stuck: own_settings.is_err().then(|| spawned::ASKS_FOLDER.into()),
+        asks_folder: own_settings.is_err(),
+        asks_about: own_settings.clone().err(),
         ..Agent::started(parent.project_id, parent.id, asked.call, now_ms())
     };
     let task = NodeContent {
@@ -234,15 +234,14 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
     let other_cli = cli.driver != asked.by.cli.driver;
     let setup = Setup {
         cli,
-        cwd: asked.by.cwd,
-        folder,
+        folders,
         model: asked.model,
         effort: asked.effort,
         purpose: Purpose::Chat { mode: AGENT_MODE },
         chat_key: task_list_of(task.id, task.created_at, 0),
         agent_tools: None,
         figures: false,
-        own_settings: own_settings == Some(true),
+        own_settings: own_settings == Ok(true),
     };
     let turn = Turn {
         spawned: Some(Spawned::new(agent.clone(), other_cli)),

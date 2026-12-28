@@ -465,13 +465,15 @@ fn folder_row(cx: &Ctx, first: &Agent, open: bool) -> WaitRow {
             name => vec![tok(name, Tone::Plain)],
         })
         .collect();
+    let driver = (first.asks_about.as_ref()).map_or(Driver::Claude, |asked| asked.driver);
+    let title = folder_title(driver);
     let who = match names.len() {
         1 => "This agent waits",
         _ => "These agents wait",
     };
     WaitRow {
         glyph: Glyph::Folder,
-        text: s(FOLDER_TITLE),
+        text: s(title),
         tag: None,
         place: place(cx, wait),
         since: Some(when::since(first.started_at, cx.live.now_ms, &cx.live.tz)),
@@ -480,11 +482,9 @@ fn folder_row(cx: &Ctx, first: &Agent, open: bool) -> WaitRow {
         open: open.then(|| WaitOpen {
             request: wait.id(),
             bar: None,
-            agent: agent_name(Driver::Claude),
+            agent: agent_name(driver),
             details: vec![],
-            reason: Some(format!(
-                "{FOLDER_TITLE}. {who} for your answer, in the thread."
-            )),
+            reason: Some(format!("{title}. {who} for your answer, in the thread.")),
             code: Code {
                 lines: names,
                 numbered: false,

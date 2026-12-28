@@ -2,6 +2,7 @@
 //! start of `agy acp`, its one recorded turn, and turns made after the protocol.
 
 use crate::harness::*;
+use crate::repos::{folders, named};
 use clerse_protocol::{
     Account, Allow, Driver, EndReason, Event, FileChange, Node, NodeStatus, PermissionMode,
     PermissionOutcome, ToolKind,
@@ -1041,6 +1042,33 @@ async fn not_installed_and_signed_out_say_so() {
 
 fn send_new() -> Value {
     send(json!({ "id": 2, "method": "session/new", "params": {} }))
+}
+
+#[tokio::test]
+async fn a_chat_with_agy_goes_to_another_folder_as_text() {
+    const TWO: &str = "00000000-0000-0000-0000-000000000002";
+    let script = [
+        start(),
+        turn(ONE, 3, "one"),
+        opens("session/new", TWO),
+        turn(TWO, 51, "two"),
+    ];
+    let mut chat = chat(&script.concat()).await;
+    let first = chat.start().await;
+    assert_eq!(chat.reply(first).await.content.text, "one");
+    let [there] = folders(&chat.env, ["there"]);
+    let proj = chat.env.proj().canonicalize().unwrap();
+    chat.c.ask("repo.add", named(first, &there)).await;
+    chat.c.ask("repo.remove", named(first, &proj)).await;
+    let second = chat.says(first, chat.account, "on").await;
+    let second = chat.reply(second).await;
+    assert_eq!(second.content.text, "two", "{:?}", second.content.error);
+    assert!(!second.content.resume_fallback);
+    let opened = chat.sent("session/new").pop().unwrap();
+    assert_eq!(opened["cwd"], json!(there));
+    assert_eq!(chat.sent("session/resume"), [Value::Null; 0]);
+    let told = chat.prompts().pop().unwrap();
+    assert!(told.contains("Assistant: one"), "{told}");
 }
 
 #[tokio::test]

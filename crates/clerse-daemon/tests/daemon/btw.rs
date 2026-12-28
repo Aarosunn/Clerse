@@ -196,6 +196,8 @@ async fn a_missed_aside_is_rerun_once(resumed: &str) {
     let done = c.aside_done(a["id"].as_i64().unwrap()).await;
     assert_eq!(done["status"], "done", "{done}");
     assert!(done["content"].get("error").is_none());
+    let ran_in = env.proj().canonicalize().unwrap();
+    assert_eq!(done["content"]["repos"], json!([ran_in]));
     let (first, second) = (env.argv(1), env.argv(2));
     assert!(first.contains("--resume"), "{first}");
     assert!(!second.contains("--resume"), "{second}");

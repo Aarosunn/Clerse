@@ -11,12 +11,12 @@ use crate::features::agent_tools;
 use crate::features::folder::{self, Folder};
 use crate::features::spawned::Calls;
 use clerse_protocol::{
-    AttachmentInput, Capabilities, Driver, EndReason, NodeId, PermissionMode, UsageWindow,
+    AttachmentInput, Capabilities, Driver, EndReason, NodeId, PermissionMode, RulesGo, UsageWindow,
 };
 use event::{AskId, BackgroundLine, ContextNow, DriverEvent};
 use process::Life;
 use std::convert::Infallible;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -143,10 +143,52 @@ pub(crate) enum Stop {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Folders {
+    pub works_in: Folder,
+    pub others: Vec<Folder>,
+    pub clerse: Option<Folder>,
+    pub rules_go: RulesGo,
+}
+
+impl Folders {
+    pub(crate) fn unread(works_in: &Path) -> Self {
+        Self::just(Folder::unread(works_in))
+    }
+
+    pub(crate) fn just(folder: Folder) -> Self {
+        Self {
+            works_in: folder,
+            others: vec![],
+            clerse: None,
+            rules_go: RulesGo::default(),
+        }
+    }
+
+    pub(crate) fn works_in_clerse(&self) -> bool {
+        (self.clerse.as_ref()).is_some_and(|clerse| clerse.named() == self.works_in.named())
+    }
+
+    pub(crate) fn all(&self) -> impl Iterator<Item = &Folder> {
+        let beside = self.clerse.iter().filter(|_| !self.works_in_clerse());
+        [&self.works_in]
+            .into_iter()
+            .chain(&self.others)
+            .chain(beside)
+    }
+
+    pub(crate) fn repos(&self) -> Vec<String> {
+        let all = [&self.works_in].into_iter().chain(&self.others);
+        let repos = all.filter(|_| !self.works_in_clerse());
+        repos
+            .map(|repo| repo.named().display().to_string())
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Setup {
     pub cli: Cli,
-    pub cwd: PathBuf,
-    pub folder: Folder,
+    pub folders: Folders,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub purpose: Purpose,
@@ -154,6 +196,12 @@ pub(crate) struct Setup {
     pub agent_tools: Option<Vec<Action>>,
     pub figures: bool,
     pub own_settings: bool,
+}
+
+impl Setup {
+    pub(crate) fn cwd(&self) -> &Path {
+        self.folders.works_in.named()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -178,17 +226,22 @@ pub(crate) enum Origin {
         at: Option<String>,
         after: NodeId,
     },
-    /// A copy, up to `at` if that is known.
+    /// A copy, up to `at` if that is known. `moves`: it goes on in another folder (ADR 0047).
     Fork {
         session_id: String,
         at: Option<String>,
+        moves: bool,
     },
 }
 
 impl Origin {
     pub(crate) fn from(session_id: Option<String>, at: Option<String>) -> Self {
         match session_id {
-            Some(session_id) => Origin::Fork { session_id, at },
+            Some(session_id) => Origin::Fork {
+                session_id,
+                at,
+                moves: false,
+            },
             None => Origin::New,
         }
     }
@@ -275,7 +328,7 @@ impl From<Gone> for NotOpen {
 }
 
 pub(crate) fn fits(was: &Setup, wanted: &Setup) -> bool {
-    if was.folder != wanted.folder {
+    if was.folders != wanted.folders {
         return false;
     }
     match was.cli.driver {
@@ -379,10 +432,10 @@ impl AnySession {
         setup: &Setup,
         origin: &Origin,
     ) -> Result<AnySession, NotOpen> {
-        folder_is_there(&setup.cwd, setup.cli.driver)?;
+        folder_is_there(setup.cwd(), setup.cli.driver)?;
         let is_used = || {
-            folder::still_used(app, &setup.folder, setup.cli.driver)
-                && Folder::of(app, &setup.cwd) == setup.folder
+            folder::still_used(app, &setup.folders, setup.cli.driver)
+                && setup.folders.again(app) == setup.folders
         };
         match setup.cli.driver {
             Driver::Claude => {
@@ -399,7 +452,7 @@ impl AnySession {
                     }
                     eprintln!(
                         "clerse-daemon: warn: {}: its Claude settings changed before this start: left out",
-                        now.cwd.display()
+                        now.cwd().display()
                     );
                     now.own_settings = false;
                 }

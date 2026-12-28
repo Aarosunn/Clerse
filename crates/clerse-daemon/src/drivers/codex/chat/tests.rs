@@ -5,7 +5,7 @@ use super::super::wire::{Open, ThreadOptions};
 use super::*;
 use crate::control::permissions::AWAY;
 use crate::data::store::Store;
-use crate::drivers::{NotOpen, Origin};
+use crate::drivers::{Folders, NotOpen, Origin};
 use clerse_protocol::{Allow, AttachmentInput, Driver};
 use clerse_protocol::{ShellStatus, TaskStatus, ToolKind, ToolStop};
 use serde_json::json;
@@ -19,8 +19,7 @@ fn setup(mode: PermissionMode) -> Setup {
             bin: "codex".into(),
             config_dir: None,
         },
-        cwd: "/p".into(),
-        folder: Default::default(),
+        folders: Folders::unread("/p".as_ref()),
         model: None,
         effort: None,
         purpose: Purpose::Chat { mode },
@@ -543,7 +542,7 @@ fn a_thread_takes_only_turns_of_its_login_folder_and_mode() {
     let but = |change: fn(&mut Setup)| {
         let mut wanted = auto.clone();
         change(&mut wanted);
-        CodexSession::fits(&auto, &wanted)
+        crate::drivers::fits(&auto, &wanted)
     };
     assert!(but(|_| {}));
     assert!(
@@ -553,7 +552,7 @@ fn a_thread_takes_only_turns_of_its_login_folder_and_mode() {
     assert!(but(|s| s.effort = Some("low".into())));
     assert!(!but(|s| s.purpose = setup(PermissionMode::Bypass).purpose));
     assert!(!but(|s| s.purpose = Purpose::Aside));
-    assert!(!but(|s| s.cwd = "/q".into()));
+    assert!(!but(|s| s.folders = Folders::unread("/q".as_ref())));
     assert!(!but(|s| s.cli.config_dir = Some("/other".into())));
     assert!(!but(|s| s.cli.account = 3));
     assert!(!but(|s| s.agent_tools = Some(vec![])));
@@ -1430,11 +1429,13 @@ async fn a_fork_that_does_not_know_where_it_goes_on_opens_nothing_and_says_the_s
     let origin = Origin::Fork {
         session_id: "x".into(),
         at: None,
+        moves: false,
     };
     let fork = Open::Fork {
         thread_id: "x".into(),
         last_turn_id: None,
         ephemeral: false,
+        moves: false,
     };
     let opened = CodexSession::open_in(&app, &chat.setup, &origin, connection, &fork, &options);
     match opened.await {

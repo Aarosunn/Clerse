@@ -1,5 +1,6 @@
 use super::*;
 use crate::data::store::Store;
+use crate::drivers::Folders;
 use crate::drivers::event::{Ask, AskId, BackgroundLine, End, TurnEnd};
 use crate::drivers::script::{self, Script};
 use crate::features::accounts::Cli;
@@ -17,8 +18,7 @@ fn setup(mode: PermissionMode) -> Setup {
             bin: "claude".into(),
             config_dir: None,
         },
-        cwd: "/p".into(),
-        folder: Default::default(),
+        folders: Folders::unread("/p".as_ref()),
         model: None,
         effort: None,
         purpose: Purpose::Chat { mode },
@@ -1014,7 +1014,7 @@ async fn after_a_no_to_the_folder_a_busy_process_starts_no_turn_of_its_own() {
         let (_, tip) = chat(&app);
         let folder = Folder::of(&app, dir.path());
         let its = Setup {
-            folder: folder.clone(),
+            folders: Folders::just(folder.clone()),
             ..setup(PermissionMode::Auto)
         };
         let mut script = parked_with(&app, tip, 1, its);
@@ -1290,8 +1290,7 @@ fn an_answer_ends_the_processes_of_its_folder_before_anybody_hears_it() {
     let mut scripts = vec![];
     for (tip, cwd) in [(5, &hangs), (6, &other), (7, &link)] {
         let its = Setup {
-            cwd: cwd.clone(),
-            folder: Folder::of(&app, cwd),
+            folders: Folders::just(Folder::of(&app, cwd)),
             ..setup(PermissionMode::Auto)
         };
         scripts.push(parked_with(&app, tip, 1, its));

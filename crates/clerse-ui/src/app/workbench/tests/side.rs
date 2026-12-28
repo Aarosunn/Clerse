@@ -29,6 +29,7 @@ pub(super) fn agent(id: i64, parent: i64, name: &str) -> Agent {
         status: AgentStatus::Running,
         stuck: None,
         asks_folder: false,
+        asks_about: None,
         tool_call_count: 3,
         recent_tools: vec!["Read a.txt".into()],
         steps: vec![],
