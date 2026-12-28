@@ -420,6 +420,8 @@ impl Workbench {
             return;
         };
         p.mode = mode.unwrap_or(p.mode);
+        let agent = shown_agent(&self.windows, p.win, cx);
+        p.input.update(cx, |i, cx| i.follow_agent(agent, cx));
         let gone = !self.scene.windows.iter().any(|w| w.id == p.win);
         if gone
             && self.btw_mode().is_some()
@@ -849,18 +851,12 @@ impl Workbench {
                                 .font_weight(WEIGHT_SEMIBOLD)
                                 .debug_selector(|| "btw-question".into())
                                 .whitespace_normal()
-                                .child(
-                                    match ui::FormulaText::of(
-                                        "btw-question",
-                                        q,
-                                        ui::AgentLook::Claude,
-                                    ) {
-                                        Some(formulas) => {
-                                            formulas.tiny_ones_as_typed().into_any_element()
-                                        }
-                                        None => q.clone().into_any_element(),
-                                    },
-                                ),
+                                .child(match ui::FormulaText::of("btw-question", q, agent) {
+                                    Some(formulas) => {
+                                        formulas.tiny_ones_as_typed().into_any_element()
+                                    }
+                                    None => q.clone().into_any_element(),
+                                }),
                         )
                         .child(answer)
                         .children(a.and_then(|a| self.figure_said(a))),
