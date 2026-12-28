@@ -142,7 +142,7 @@ impl AcpSession {
             cli: cli.clone(),
             launch: launch.clone(),
             access,
-            cwd: setup.cwd.clone(),
+            cwd: setup.cwd().into(),
             conversation: None,
             session_id: String::new(),
             settings: Settings::default(),
@@ -722,7 +722,7 @@ impl Session for AcpSession {
     }
 
     fn fits(was: &Setup, wanted: &Setup) -> bool {
-        was.cli == wanted.cli && was.cwd == wanted.cwd && was.purpose == wanted.purpose
+        was.cli == wanted.cli && was.purpose == wanted.purpose
     }
 
     fn pid(&self) -> Option<u32> {

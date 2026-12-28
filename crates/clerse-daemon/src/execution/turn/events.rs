@@ -60,7 +60,7 @@ impl Turn {
                     }
                     _ => None,
                 };
-                (self.agents).on_event(&self.app, line, &self.setup.cwd, asked);
+                (self.agents).on_event(&self.app, line, self.setup.cwd(), asked);
             }
             DriverEvent::Commands(_) if self.spawned.is_some() => {}
             DriverEvent::Commands(line) => {
@@ -137,7 +137,7 @@ impl Turn {
 
     pub(super) fn follow(&mut self) {
         if let Some(agent) = &mut self.spawned {
-            agent.follow(&self.app, &self.node, &self.setup.cwd);
+            agent.follow(&self.app, &self.node, self.setup.cwd());
         }
     }
 

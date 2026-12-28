@@ -1688,6 +1688,7 @@ fn requests_match_the_pinned_schema() {
         thread_id: thread_id(),
         last_turn_id: Some("x".into()),
         ephemeral: true,
+        moves: false,
     };
     let turn = TurnStart {
         thread_id: thread_id(),
@@ -1748,6 +1749,7 @@ fn every_open_pins_network_and_roots() {
             thread_id: thread_id(),
             last_turn_id: None,
             ephemeral: false,
+            moves: false,
         },
     ];
     let pins = json!({ "network_access": false, "writable_roots": [] });
@@ -1783,6 +1785,36 @@ fn every_open_pins_network_and_roots() {
                 assert_eq!(policy["writableRoots"], json!([]));
             }
         }
+    }
+}
+
+#[test]
+fn a_fork_into_another_folder_gets_its_rights_only_once_it_is_there() {
+    let moved = |ephemeral| Open::Fork {
+        thread_id: "t".into(),
+        last_turn_id: None,
+        ephemeral,
+        moves: true,
+    };
+    for (access, policy) in [
+        (Access::Auto, Some("workspaceWrite")),
+        (Access::Bypass, Some("dangerFullAccess")),
+        (Access::Aside, None),
+    ] {
+        let options = ThreadOptions {
+            cwd: "/p".into(),
+            model: None,
+            effort: None,
+            access,
+            config: Map::new(),
+        };
+        let open = moved(policy.is_none());
+        let (method, params) = open.request(&options);
+        assert_eq!((method, &params["threadId"]), ("thread/fork", &json!("t")));
+        assert_eq!(params["sandbox"], "read-only");
+        let widened = open.widen(access, "new");
+        let to = widened.as_ref().map(|w| w["sandboxPolicy"]["type"].clone());
+        assert_eq!(to, policy.map(|policy| json!(policy)));
     }
 }
 

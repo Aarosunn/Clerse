@@ -3,7 +3,7 @@ use clerse_protocol::{Account, EndReason, Event, PermissionMode, Replayed};
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
 
-async fn second_account(env: &Env, c: &mut Client) -> (i64, String) {
+pub(crate) async fn second_account(env: &Env, c: &mut Client) -> (i64, String) {
     let d = env.dir.path();
     let folder = d.join("claude-2").to_string_lossy().into_owned();
     let bin = d.join("second.sh");

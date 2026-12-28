@@ -6,7 +6,14 @@ use clerse_protocol::{Driver, FolderItem, FolderItemKind, FolderSettings};
 use super::items::{plain_line, plain_text};
 use crate::canvas::scene::{FolderCard, FolderPart};
 
-pub(crate) const FOLDER_TITLE: &str = "This folder has its own Claude settings";
+const FOLDER_TITLE: &str = "This folder has its own Claude settings";
+
+pub(crate) fn folder_title(driver: Driver) -> &'static str {
+    match driver {
+        Driver::Antigravity => "This folder has files that Antigravity reads by itself",
+        Driver::Claude | Driver::Codex | Driver::Unknown => FOLDER_TITLE,
+    }
+}
 
 pub(crate) const FOLDER_NOTE: &str = "What you sent, or the agent, waits for the answer. No keeps \
     CLAUDE.md, and leaves out the folder's hooks, MCP servers, permission rules (allow, ask, deny), \

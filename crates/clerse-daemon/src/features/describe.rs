@@ -4,17 +4,15 @@
 use super::chat::{MAX_DESCRIPTION, MAX_TITLE, not_found};
 use crate::App;
 use crate::data::store::Step;
-use crate::drivers::{Origin, Purpose, Setup};
+use crate::drivers::{Folders, Origin, Purpose, Setup};
 use crate::errors::{bad_request, internal};
 use crate::execution::history::Replay;
 use crate::features::agents::refuse_agents_chat;
-use crate::features::folder::{self, Folder};
-use crate::features::{accounts, btw};
+use crate::features::{accounts, btw, folder};
 use clerse_math::doc::{FORMULA, as_typed, without_formulas};
 use clerse_protocol::{
     Author, ChatDescribed, EndReason, ErrorCode, Event, Node, NodeId, NodeStatus, Role, RpcError,
 };
-use std::path::Path;
 use std::sync::Arc;
 
 pub(crate) const MAX_BRANCH_AUTO_TITLE: usize = 32;
@@ -82,18 +80,17 @@ pub(crate) async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDesc
     }
     let _slot = DescribeSlot(app.clone(), chat_id);
 
+    let folders = Folders::beside(app, &project, node_id, &chain, fork.fork_idx)?;
     let (text, fallback) = {
-        let history = Replay::load(app, Path::new(&project.path), &chain, fork.account)?;
+        let history = Replay::load(app, folders.works_in.named(), &chain, fork.account)?;
         btw::compose_prompt(&history, fork.fork_idx, DESCRIBE_PROMPT)?
     };
     let cli = accounts::cli(app, fork.account)?;
     btw::check_driver(cli.driver)?;
-    let folder = Folder::of(app, project.path.as_ref());
-    let own_settings = folder::for_side_run(app, &folder, cli.driver)?;
+    let own_settings = folder::for_side_run(app, &folders, cli.driver)?;
     let setup = Setup {
         cli,
-        cwd: project.path.into(),
-        folder,
+        folders,
         model: fork.model,
         effort: None,
         purpose: Purpose::Describe,

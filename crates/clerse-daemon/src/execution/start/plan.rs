@@ -1,21 +1,20 @@
 use super::{Place, Request, Words, check_effort, check_mode, check_model, check_prompt};
 use crate::data::store::{Step, Taken};
-use crate::drivers::{GoesOn, Origin, Purpose, Setup};
+use crate::drivers::{Folders, GoesOn, Origin, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::history::{Replay, Retry, Told, other_agents_last, was_cut_short};
 use crate::execution::turn::{Reuse, has_begun};
 use crate::features::attachments::check_attachments;
-use crate::features::folder::{self, Folder};
 use crate::features::plan::PlanNote;
 use crate::features::saved_prompts::ReadPrompt;
-use crate::features::{accounts, agent_tools, clear, figures, mode};
+use crate::features::{accounts, agent_tools, clear, figures, folder, mode, repos};
 use crate::{App, drivers};
 use clerse_protocol::{
     AccountId, AsideId, AttachmentInput, AttachmentKind, Driver, EndReason, ErrorCode, Node,
     NodeContent, NodeId, NodeStatus, PermissionMode, Role, RpcError, ShellId, TurnOptions, ViewId,
     Writer, WrittenBy,
 };
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub(super) const DENY_NOTE: &str =
     "Earlier tool denials came from side-question mode; tools now go through normal approval.";
@@ -116,8 +115,10 @@ fn origin(
     driver: Driver,
     last: &Node,
     session_id: String,
+    works_in: &Path,
 ) -> Result<Origin, RpcError> {
     let cut_short = was_cut_short(last);
+    let moves = works_in != Path::new(&repos::ran_in(app, &place.project, last)?);
     let at = match cut_short {
         true => None,
         false => app.store.resume_point(last.id).map_err(internal)?,
@@ -131,13 +132,17 @@ fn origin(
         GoesOn::Once => at.is_some() && !place.resend,
     };
     Ok(match at {
-        at if itself => Origin::Continue {
+        at if itself && !moves => Origin::Continue {
             session_id,
             at,
             after: last.id,
         },
         _ if cut_short || goes_on == GoesOn::Once => Origin::New,
-        at => Origin::Fork { session_id, at },
+        at => Origin::Fork {
+            session_id,
+            at,
+            moves,
+        },
     })
 }
 
@@ -154,6 +159,7 @@ pub(super) fn plan(
     place: &Place,
     epoch: u32,
     asked: &Request,
+    folders: Folders,
 ) -> Result<Plan, RpcError> {
     let Place {
         target, project, ..
@@ -225,8 +231,8 @@ pub(super) fn plan(
     if let Some(why) = drivers::no_command(cli.driver, &typed, attached) {
         return Err(bad_request(why));
     }
-    let folder = Folder::of(app, project.path.as_ref());
-    let own_settings = folder::for_turn(app, &folder, cli.driver)?;
+    let works_in = folders.works_in.named().to_owned();
+    let own_settings = folder::for_turn(app, &folders, cli.driver)?;
     let model = match &options.model {
         Some(m) => Some(m.clone()),
         None => accounts::default_model(app, account)?,
@@ -242,7 +248,7 @@ pub(super) fn plan(
 
     let epoch_chain = clear::epoch_suffix(&place.chain, epoch);
     let last = epoch_chain.last().map(|n| n.id);
-    let history = Replay::load(app, Path::new(&project.path), epoch_chain, account)?;
+    let history = Replay::load(app, &works_in, epoch_chain, account)?;
     let tip = (last.map(|id| app.store.get_node(id)).transpose())
         .map_err(internal)?
         .flatten();
@@ -252,7 +258,7 @@ pub(super) fn plan(
         None => Some(0.0),
     };
     let origin = match (session, &tip) {
-        (Some(session), Some(last)) => origin(app, place, cli.driver, last, session)?,
+        (Some(session), Some(last)) => origin(app, place, cli.driver, last, session, &works_in)?,
         _ => Origin::New,
     };
     let resumes = origin.session().is_some();
@@ -319,8 +325,7 @@ pub(super) fn plan(
 
     let setup = Setup {
         cli,
-        cwd: PathBuf::from(&project.path),
-        folder,
+        folders,
         model,
         effort: options.effort.clone(),
         purpose: Purpose::Chat { mode },

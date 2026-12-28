@@ -648,13 +648,13 @@ impl Updated {
             .unwrap()
     }
 
-    async fn gives_up(&self, stderr: Stdio) -> String {
+    async fn gives_up(&self, stderr: Stdio, reached: i64) -> String {
         let ended = self.start(stderr).wait_with_output();
         let ended = timeout(Duration::from_secs(30), ended).await;
         let ended = ended.expect("it gives up").unwrap();
         assert_eq!(ended.status.code(), Some(1));
         let version: i64 = self.db.value("PRAGMA user_version", []);
-        assert_eq!(version, 10, "all but the last migration went in");
+        assert_eq!(version, reached);
         String::from_utf8(ended.stderr).unwrap()
     }
 
@@ -692,7 +692,7 @@ async fn an_update_that_breaks_off_leaves_the_log_until_it_works() {
     let updated = Updated::from_v0_2_1();
     updated.db.run("CREATE TABLE chat_repos (in_the_way)");
     updated
-        .gives_up(updated.appends_to("data/daemon.log"))
+        .gives_up(updated.appends_to("data/daemon.log"), 10)
         .await;
     let log = updated.log();
     assert!(
@@ -730,7 +730,7 @@ async fn an_update_that_cannot_empty_the_log_waits_until_it_can() {
         std::fs::set_permissions(&log, std::fs::Permissions::from_mode(mode)).unwrap();
     };
     may(0o400);
-    let said = updated.gives_up(Stdio::piped()).await;
+    let said = updated.gives_up(Stdio::piped(), 11).await;
     assert!(said.contains(log.to_str().unwrap()), "{said}");
     assert!(said.contains("Permission denied"), "{said}");
     assert_eq!(updated.log(), QUOTES);

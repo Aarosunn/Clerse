@@ -8,7 +8,7 @@ use crate::App;
 use crate::control::permissions::{No, Say, Verdict};
 use crate::data::store::Store;
 use crate::drivers::event::DriverEvent;
-use crate::drivers::{Origin, Prompt, Purpose, Session as _, Setup};
+use crate::drivers::{Folders, Origin, Prompt, Purpose, Session as _, Setup};
 use crate::features::accounts::Cli;
 use clerse_protocol::{Driver, PermissionMode};
 use serde_json::{Value, json};
@@ -377,8 +377,7 @@ async fn an_earlier_message_that_failed_is_warned_of_without_the_words_of_agy() 
             dir,
             &format!("FAKE_ACP_FIXTURE='{script}' exec '{agy}' \"$@\""),
         ),
-        cwd: dir.into(),
-        folder: Default::default(),
+        folders: Folders::unread(dir),
         model: None,
         effort: None,
         purpose: Purpose::Chat {

@@ -9,7 +9,7 @@ use clerse_protocol::{
     Account, Driver, EndReason, ErrorCode, Event, Node, NodeStatus, Outcome, Response, Role,
 };
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
 #[tokio::test]
 async fn turn_streams_deltas_and_persists_done_node() {
@@ -167,10 +167,25 @@ async fn a_message_in_a_folder_that_was_moved_away_names_the_folder() {
         drivers,
         [Driver::Antigravity, Driver::Claude, Driver::Codex]
     );
+    let blank = c.ask("project.create", json!({})).await;
+    let home = PathBuf::from(blank["home"].as_str().unwrap());
+    let blank = blank["id"].as_i64().unwrap();
+    c.ask("events.subscribe", json!({ "project_id": blank }))
+        .await;
+    std::fs::rename(&home, home.with_extension("moved")).unwrap();
     for account in accounts {
         let root = c.new_chat(project).await;
-        let send = json!({ "node_id": root, "prompt": "hi", "account_id": account.id });
-        let sent = c.call("turn.send", send).await;
+        let before = c.nodes(project).await;
+        let send = |node| json!({ "node_id": node, "prompt": "hi", "account_id": account.id });
+        let refused = c.try_ask("turn.send", send(root)).await;
+        let (code, message) = refused.unwrap_err();
+        assert_eq!(code, "repo_missing", "{:?}", account.driver);
+        let folder = env.proj().display().to_string();
+        assert!(message.contains(&folder), "{:?}: {message}", account.driver);
+        assert_eq!(c.nodes(project).await, before, "nothing is stored");
+
+        let root = c.new_chat(blank).await;
+        let sent = c.call("turn.send", send(root)).await;
         let reply = sent["assistant_node"]["id"].as_i64().unwrap();
         let says = c.wait_event(|e| matches!(e, Event::Error { .. })).await;
         let Event::Error {
@@ -186,7 +201,7 @@ async fn a_message_in_a_folder_that_was_moved_away_names_the_folder() {
             (node_id, reason),
             (Some(reply), Some(EndReason::SpawnFailed))
         );
-        let names = format!("The folder {} is not there", env.proj().display());
+        let names = format!("The folder {} is not there", home.display());
         assert!(
             message.starts_with(&names),
             "{:?}: {message}",

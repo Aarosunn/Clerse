@@ -2,11 +2,11 @@
 //! transcript goes later (`transcripts`).
 
 use crate::App;
-use crate::data::store::{Step, now_ms};
+use crate::data::store::{Replaced, Step, now_ms};
 use crate::errors::{internal, not_found};
 use crate::execution::start::not_hidden;
 use crate::features::agents::refuse_agents_chat;
-use crate::features::{canvas_chats, mode};
+use crate::features::{canvas_chats, mode, repos};
 use clerse_protocol::{ChatCleared, ErrorCode, Event, Node, NodeId, NodeStatus, RpcError};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -70,12 +70,16 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
 
     let new_epoch = current_epoch + 1;
     let mut seen = HashSet::new();
-    let mut replaced_sids = Vec::new();
+    let mut replaced = Vec::new();
     for n in &epoch_nodes {
         if let Some(sid) = n.claude_session_id.as_ref()
             && seen.insert((n.account_id, sid.clone()))
         {
-            replaced_sids.push((n.account_id, sid.clone()));
+            replaced.push(Replaced {
+                account: n.account_id,
+                session: sid.clone(),
+                cwd: repos::ran_in(app, &project, n)?,
+            });
         }
     }
     // Branches of the cleared messages become chats of their own (ADR 0015, `detached_from`).
@@ -97,14 +101,7 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
         .collect();
     let changed = app
         .store
-        .clear_window(
-            head,
-            new_epoch,
-            &project.path,
-            &replaced_sids,
-            &branch_heads,
-            now_ms(),
-        )
+        .clear_window(head, new_epoch, &replaced, &branch_heads, now_ms())
         .map_err(internal)?;
     for node in changed {
         app.emit(node.project_id, Event::NodeUpdated { node });

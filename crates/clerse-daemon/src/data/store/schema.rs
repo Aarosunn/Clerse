@@ -14,6 +14,7 @@ pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0009_folder_answers.sql"),
     include_str!("../../../migrations/0010_project_home.sql"),
     include_str!("../../../migrations/0011_chat_repos.sql"),
+    include_str!("../../../migrations/0012_ran_in.sql"),
 ];
 
 const APPLICATION_ID: i64 = 0x436C_7273;
@@ -103,7 +104,7 @@ pub(super) fn migrate(conn: &Connection, migrations: &[&str]) -> DbResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Store;
+    use super::super::{NewAside, Store};
     use super::*;
     use clerse_protocol::{NodeContent, NodeStatus, Role};
 
@@ -393,6 +394,34 @@ mod tests {
     }
 
     #[test]
+    fn a_message_from_before_the_chats_ran_in_their_repos_names_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("canvas.db");
+        let old = Store::open_with(&path, &MIGRATIONS[..11]).unwrap();
+        let project = old.add_project_to_old("/p").unwrap();
+        let sent = |repos: Option<&[&str]>| {
+            let content = NodeContent {
+                text: "1.50 of it".into(),
+                cost_usd: Some(1.5),
+                repos: repos.map(|all| all.iter().map(|&repo| repo.into()).collect()),
+                ..Default::default()
+            };
+            let node = old.insert_node(project, None, Role::User, NodeStatus::Done, content);
+            node.unwrap()
+        };
+        let before = [Some(&["/a", "/b"][..]), Some(&[]), None].map(sent);
+        old.add_repo(before[0].id, "/a").unwrap();
+        drop(old);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.put_aside(), None);
+        for mut node in before {
+            node.content.repos = None;
+            assert_eq!(store.get_node(node.id).unwrap(), Some(node));
+        }
+        assert_eq!(store.repos(1).unwrap().1, ["/a"], "the chat keeps its own");
+    }
+
+    #[test]
     fn a_database_from_before_figures_keeps_its_side_questions_and_takes_new_ones() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("canvas.db");
@@ -458,7 +487,17 @@ mod tests {
         let card = store.get_view(4).unwrap().unwrap();
         assert_eq!(card.item.text.as_deref(), Some("t"));
         assert!(card.item.versions.is_empty());
-        let new = store.insert_aside_as(None, 1, None, None, "bluer", Some((4, &[])));
+        let new = store.insert_aside_as(
+            None,
+            1,
+            None,
+            None,
+            NewAside {
+                question: "bluer",
+                figure: Some((4, &[])),
+                ..Default::default()
+            },
+        );
         let new = new.unwrap();
         assert_eq!(store.get_aside(new.id).unwrap().unwrap(), new);
         assert_eq!(new.view_id, Some(4));

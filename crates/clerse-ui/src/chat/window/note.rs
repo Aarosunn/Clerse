@@ -94,6 +94,7 @@ impl Rendered {
 struct Line {
     byte: usize,
     under_top: Pixels,
+    gives_way_to_text_above: bool,
 }
 
 pub(super) struct Opening {
@@ -161,6 +162,7 @@ impl NoteSlot {
         self.stays = middle.map(|y| Line {
             byte,
             under_top: y - card_top,
+            gives_way_to_text_above: false,
         });
         self.show(to, cx);
     }
@@ -200,6 +202,7 @@ impl NoteSlot {
                 self.stays = middle.map(|y| Line {
                     byte: caret,
                     under_top: y - card_top,
+                    gives_way_to_text_above: false,
                 });
             }
             self.editor.update(cx, |e, cx| {
@@ -342,7 +345,11 @@ impl ThreadWindow {
         match self.note_shown() {
             Some(TextShown::Rendered) => {
                 let first_in_sight = self.scroll.bounds().origin;
+                let is_at_top = !self.is_scrolled();
                 self.edit_note(first_in_sight, window, cx);
+                if let Some(line) = self.note.as_mut().and_then(|s| s.stays.as_mut()) {
+                    line.gives_way_to_text_above = is_at_top;
+                }
             }
             Some(TextShown::Source) => self.read_note(cx),
             None => {}
@@ -474,7 +481,10 @@ impl ThreadWindow {
             return;
         };
         let card = self.scroll.bounds();
-        let lower = middle - card.top() - line.under_top;
+        let mut lower = middle - card.top() - line.under_top;
+        if line.gives_way_to_text_above {
+            lower = lower.min(px(0.));
+        }
         let scrolled = lower.max(px(0.));
         let k = scale_of(window);
         editor.update(cx, |e, _| {

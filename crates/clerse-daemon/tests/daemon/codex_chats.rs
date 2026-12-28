@@ -1,4 +1,5 @@
 use crate::harness::*;
+use crate::repos::{folders, named};
 use crate::spawned::{self, HOLD, Mcp, spawn_line};
 use clerse_protocol::{
     Account, AgentStatus, Allow, AllowRule, ChangedFiles, Driver, EndReason, Event, Node,
@@ -1308,6 +1309,66 @@ async fn after_a_restart_the_chat_goes_on_by_a_fork() {
         json!([{ "type": "text", "text": "again" }])
     );
     assert!(chat.sent("thread/resume").is_empty());
+}
+
+#[tokio::test]
+async fn a_codex_chat_goes_to_another_folder_by_a_fork_that_can_write_only_once_it_is_there() {
+    let mut all = script(&[START, SAYS_PINEAPPLE]);
+    all.extend(fork("readOnly", "on-request"));
+    for id in 90..94 {
+        let (method, result) = ("config/read", json!({ "config": {} }));
+        all.push(json!({ "dir": "send", "msg": { "id": id, "method": method } }));
+        all.push(json!({ "dir": "recv", "msg": { "id": id, "result": result } }));
+    }
+    let mut chat = chat(&all).await;
+    let [there] = folders(&chat.env, ["there"]);
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    let proj = chat.env.proj().canonicalize().unwrap();
+    chat.c.ask("repo.add", named(first, &there)).await;
+    chat.c.ask("repo.remove", named(first, &proj)).await;
+    let looked = chat.sent("config/read").len();
+    let second = chat.c.turn(first, "again").await;
+    let node = chat.node(second).await;
+    assert_eq!(node.status, NodeStatus::Done, "{:?}", node.content.error);
+    assert!(!node.content.resume_fallback);
+    let forks = chat.sent("thread/fork");
+    assert_eq!((forks.len(), chat.sent("thread/start").len()), (1, 1));
+    assert_eq!(forks[0]["cwd"], json!(there));
+    assert_eq!(forks[0]["sandbox"], "read-only");
+    let first = chat.node(first).await;
+    assert_eq!(json!(first.claude_session_id), forks[0]["threadId"]);
+    let widened = chat.sent("thread/settings/update").pop().unwrap();
+    assert_eq!(widened["threadId"], json!(node.claude_session_id));
+    assert_eq!(widened["sandboxPolicy"]["type"], "workspaceWrite");
+    let looks = chat.sent("config/read").split_off(looked);
+    let trusts = json!({ "cwd": there });
+    assert_eq!(looks, [trusts.clone(), trusts], "before and after");
+}
+
+#[tokio::test]
+async fn a_codex_copy_that_stays_in_the_old_folder_gets_no_rights_and_no_message() {
+    let mut all = script(&[START, SAYS_PINEAPPLE]);
+    all.extend(fork("readOnly", "on-request"));
+    let mut chat = chat_with(&all, "FAKE_CODEX_FORKS_STAY=1").await;
+    let [there] = folders(&chat.env, ["there"]);
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    let proj = chat.env.proj().canonicalize().unwrap();
+    chat.c.ask("repo.add", named(first, &there)).await;
+    chat.c.ask("repo.remove", named(first, &proj)).await;
+    let widened = chat.sent("thread/settings/update").len();
+    let sent = chat.c.start(first, "again").await.unwrap();
+    let second = sent["assistant_node"]["id"].as_i64().unwrap();
+    chat.c.finished(second).await;
+    let node = chat.node(second).await;
+    assert_eq!(node.status, NodeStatus::Error);
+    let why = node.content.error.unwrap();
+    let says = format!("it works in {}", json!(proj));
+    assert!(why.contains(&says), "{why}");
+    assert_eq!(chat.sent("thread/fork").len(), 1);
+    assert_eq!(chat.sent("thread/settings/update").len(), widened);
+    assert_eq!(chat.sent("turn/start").len(), 1, "of the first message");
 }
 
 #[tokio::test]

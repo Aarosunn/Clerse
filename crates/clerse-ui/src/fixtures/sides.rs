@@ -65,6 +65,7 @@ pub fn model() -> Model {
         status,
         stuck: None,
         asks_folder: false,
+        asks_about: None,
         tool_call_count: 8,
         recent_tools: vec![
             "Edit crates/clerse-daemon/src/permissions.rs".into(),

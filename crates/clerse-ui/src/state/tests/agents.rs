@@ -19,6 +19,7 @@ fn agent(id: &str, status: AgentStatus) -> Agent {
         status,
         stuck: None,
         asks_folder: false,
+        asks_about: None,
         tool_call_count: 0,
         recent_tools: vec![],
         steps: vec![],

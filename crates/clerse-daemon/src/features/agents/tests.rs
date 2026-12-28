@@ -514,7 +514,7 @@ fn agents_follow_a_branch_that_becomes_a_chat_while_its_turn_runs() {
     let before = c.on_spawn("before", &json!({}), 1000);
     c.publish(&app, before);
 
-    (app.store.clear_window(chat, 1, "", &[], &[head], 0)).unwrap();
+    (app.store.clear_window(chat, 1, &[], &[head], 0)).unwrap();
     let mut told = app.events.subscribe();
     let after = c.on_spawn("after", &json!({}), 1100);
     c.publish(&app, after);

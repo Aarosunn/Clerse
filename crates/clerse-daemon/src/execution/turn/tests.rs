@@ -1,15 +1,16 @@
 use super::*;
 use crate::control::permissions;
 use crate::data::store::{Starts, now_ms};
-use crate::drivers::Purpose;
 use crate::drivers::event::{AgentLine, ToolEnd, ToolStart};
 use crate::drivers::event::{Ask, TurnEnd};
 use crate::drivers::event::{AskId, BackgroundLine, SubagentToolUseLine};
 use crate::drivers::script;
+use crate::drivers::{Folders, Purpose};
 use crate::execution::start::{own_place, start_own_turn};
 use crate::features::accounts::Cli;
 use crate::features::agent_tools;
 use crate::features::chat::{ChatPatch, update_chat};
+use crate::features::folder::Folder;
 use clerse_protocol::{Allow, Decision, Driver, NodeContent, Role, ShellStatus, ToolStop};
 use clerse_protocol::{Author, ItemState};
 use clerse_protocol::{PermissionOutcome, ToolKind};
@@ -65,8 +66,7 @@ fn new_turn() -> (tempfile::TempDir, Arc<App>, Turn) {
                 bin: PathBuf::from("claude"),
                 config_dir: None,
             },
-            cwd: PathBuf::from(&proj.path),
-            folder: Folder::of(&app, proj.path.as_ref()),
+            folders: Folders::just(Folder::of(&app, proj.path.as_ref())),
             model: None,
             effort: None,
             purpose: Purpose::Chat {
@@ -603,7 +603,7 @@ async fn a_process_from_before_an_answer_about_the_folder_takes_no_next_turn() {
         let other = elsewhere.path().to_str().unwrap();
         let other = app.store.add_project(other, "other").unwrap().id;
         let (project, folder) = match answered {
-            true => (other, turn.setup.cwd.as_path()),
+            true => (other, turn.setup.cwd()),
             false => (turn.project_id, elsewhere.path()),
         };
         let folder = Folder::of(&app, folder);
@@ -884,6 +884,9 @@ async fn a_new_process_waits_until_the_old_one_of_its_session_has_ended() {
     let (bin, started) = (dir.path().join("claude.sh"), dir.path().join("started"));
     let named = bin.to_str().unwrap().into();
     (app.store.set_setting("global", "claude_bin", &named)).unwrap();
+    let project = app.store.get_project(turn.project_id).unwrap().unwrap();
+    let home = (app.store).update_project(project.id, None, None, None, Some(&project.path));
+    home.unwrap().unwrap();
 
     let (mut session, old) = script::session(1);
     let (end, ends) = tokio::sync::oneshot::channel();
@@ -1053,7 +1056,8 @@ async fn a_new_session_hears_the_history_when_the_one_of_a_stopped_reply_is_gone
     );
     std::fs::write(&bin, cli).unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-    (turn.setup.cli.bin, turn.setup.cwd) = (bin, dir.path().into());
+    turn.setup.cli.bin = bin;
+    turn.setup.folders = Folders::just(Folder::of(&app, dir.path()));
     let folder = dir.path().to_str().unwrap();
     app.store.add_project(folder, "of this test").unwrap();
 

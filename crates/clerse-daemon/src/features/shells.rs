@@ -877,6 +877,9 @@ mod tests {
         let mut running = Running::new(&app, 1);
         start(&mut running, "b1", reply);
         let id = list(&app, reply).unwrap()[0].id;
+        let project = app.store.list_projects().unwrap().remove(0);
+        let home = (app.store).update_project(project.id, None, None, None, Some(&project.path));
+        home.unwrap().unwrap();
         app.store.end_shell(id, &finished()).unwrap();
         app.store.tell_shell(id).unwrap().expect("it can be told");
         start_turn(&app, id).unwrap();
