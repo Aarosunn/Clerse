@@ -286,14 +286,16 @@ pub(crate) async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Nod
     }
     app.windows_changed();
     let attempts = app.store.attempts(node_id).map_err(internal)?;
-    let under: HashSet<NodeId> = (nodes_under(app, &attempts)?.iter())
-        .map(|n| n.id)
-        .collect();
-    let nodes = (app.store.list_visible_nodes(node.project_id)).map_err(internal)?;
+    let nodes = nodes_under(app, &attempts)?;
+    let mut visible = HashSet::new();
+    for &a in &attempts {
+        visible.extend(app.store.visible_under(a).map_err(internal)?);
+    }
     let back: Vec<Node> = (preorder(&nodes).into_iter())
         .map(|(i, _)| nodes[i].clone())
-        .filter(|n| under.contains(&n.id))
+        .filter(|n| visible.contains(&n.id))
         .collect();
+    let under: HashSet<NodeId> = nodes.iter().map(|n| n.id).collect();
     for n in &back {
         app.emit(node.project_id, Event::NodeCreated { node: n.clone() });
     }

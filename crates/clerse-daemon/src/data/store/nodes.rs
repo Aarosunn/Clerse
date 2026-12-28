@@ -1,3 +1,4 @@
+use super::erased_plans::ROOT_BRANCHES;
 use super::views::keep_newest_for_cards_under;
 use super::{
     DbResult, FirstRepos, LiveText, Snapshot, Store, Unsaved, attempts, enum_from_row, enum_str,
@@ -192,6 +193,7 @@ impl Store {
         Ok(self.overlay(n))
     }
 
+    #[cfg(test)]
     pub(crate) fn list_visible_nodes(&self, project_id: ProjectId) -> DbResult<Vec<Node>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!(
@@ -257,6 +259,23 @@ impl Store {
             .collect()
     }
 
+    pub(crate) fn visible_under(&self, id: NodeId) -> DbResult<Vec<NodeId>> {
+        let db = self.db();
+        if is_hidden_db(&db, id)? {
+            return Ok(vec![]);
+        }
+        db.prepare_cached(VISIBLE_UNDER)?
+            .query_map([id], |r| r.get(0))?
+            .collect()
+    }
+
+    pub(crate) fn made_at(&self, messages: &[NodeId]) -> DbResult<Vec<NodeId>> {
+        self.db()
+            .prepare_cached(&format!("WITH {ROOT_BRANCHES}, {MADE_AT}"))?
+            .query_map([to_json(&messages)], |r| r.get(0))?
+            .collect()
+    }
+
     pub(crate) fn is_hidden(&self, id: NodeId) -> DbResult<bool> {
         is_hidden_db(&self.db(), id)
     }
@@ -312,6 +331,23 @@ pub(super) const NODE_SELECT: &str = "SELECT id, project_id, parent_id, role, st
 const GONE: &str = "WITH RECURSIVE gone(id) AS (
     SELECT id FROM nodes WHERE project_id = ?1 AND deleted_at IS NOT NULL
     UNION SELECT n.id FROM nodes n JOIN gone g ON n.parent_id = g.id)";
+
+const VISIBLE_UNDER: &str = "WITH RECURSIVE sub(id) AS (
+    SELECT ?1 UNION ALL SELECT n.id FROM sub JOIN nodes n ON n.parent_id = sub.id
+                        WHERE n.deleted_at IS NULL)
+    SELECT id FROM sub";
+
+const MADE_AT: &str = "messages(id) AS (SELECT value FROM json_each(?1)),
+    below(id) AS (
+        SELECT n.id FROM messages m JOIN nodes n ON n.parent_id = m.id WHERE n.resend_of IS NULL),
+    beside(id) AS (
+        SELECT n.id FROM messages JOIN nodes m ON m.id = messages.id
+                         JOIN nodes n ON n.parent_id = coalesce(m.parent_id, m.made_from)
+        WHERE n.resend_of IS NULL AND n.content_json ->> '$.branch_of' = m.id)
+    SELECT id FROM below
+    UNION SELECT id FROM root_branches WHERE made_at IN messages
+    UNION SELECT id FROM beside
+    ORDER BY id";
 
 pub(super) fn resume_point_on(db: &Connection, id: NodeId) -> DbResult<Option<String>> {
     let point = "SELECT last_message_uuid FROM nodes WHERE id = ?1";
