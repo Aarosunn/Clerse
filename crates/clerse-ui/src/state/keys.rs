@@ -270,10 +270,6 @@ impl Model {
                 self.open_path_field();
                 vec![]
             }
-            Action::PickFolder => {
-                self.pick_folder = true;
-                vec![]
-            }
             Action::RestartDaemon(press) => {
                 if let Some(no) = &mut self.unreachable
                     && no.offers() == Some(press)
@@ -324,7 +320,7 @@ impl Model {
                     vec![call]
                 }
                 Call::ProjectUpdate { .. } => vec![call],
-                Call::CollectionAdd { .. } => vec![call],
+                Call::CollectionAdd { .. } | Call::ProjectCreate { .. } => vec![call],
                 Call::AccountUpdate { .. } | Call::AccountAdd { .. } => vec![call],
                 Call::ChatUpdate {
                     by: clerse_protocol::Author::Owner,
@@ -347,7 +343,6 @@ impl Model {
                 | Call::ChatCanvas { .. }
                 | Call::ReplyUpdate { .. }
                 | Call::ProjectAdd { .. }
-                | Call::ProjectCreate { .. }
                 | Call::NodeList { .. }
                 | Call::NodeDelete { .. }
                 | Call::NodeRestore { .. }

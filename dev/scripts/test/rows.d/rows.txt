@@ -183,14 +183,14 @@ S15	Row status pill waiting / writing with timers.
 S16	Agent mark leads each row; selected row shows the others.
 S17	Click selects, click again opens.
 S18	/ or search filters the list.
-S19	Empty states: "No canvases yet / Open a folder to start your first chat.", "Nothing archived", "No canvases in X / Select canvases in Recent with space and move them here.", "No canvases match".
+S19	Empty states: "No canvases yet / Name one to start your first chat.", "Nothing archived", "No canvases in X / Select canvases in Recent with space and move them here.", "No canvases match".
 S20	j k, Enter, space mark, v range, x cut, p paste, Esc clears.
 S21	d d archives; a running chat refuses "Chat is running, can't archive".
 S22	Hub undo u / ctrl+r, 60 steps, with toast.
 S23	On a collection: p paste, d d delete (canvases to Inbox), << >> reorder.
 S24	Drag rows onto a collection.
 S25	Toast 2.2 s and status line "loc · n of m · marked/cut".
-S26	+ New opens the system folder picker; a folder already open says "Already a canvas in X, opening it".
+S26	Ctrl+O in the Hub opens the system folder picker; a folder already open says "Already a canvas in X, opening it".
 S27	Waiting sheet: list, selected request open in place (0.38 s), shows "canvas / chat", countdown (red under 60) with drain bar.
 S28	Request kinds cmd / path / url / script with shell highlighting; e shows all lines (cap 160 px), c copies.
 S29	y allow once, a always allow tool here, n deny, N deny with reason, Enter open thread, j k.

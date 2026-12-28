@@ -320,13 +320,21 @@ fn the_model_keeps_the_hub_stack_and_shows_what_it_undid() {
 fn new_workspace_is_the_folder_picker() {
     let l = live(vec![]);
     let mut st = MenuState::default();
-    let a = click(&mut st, &l, Click::New).unwrap();
-    assert_eq!(a, Action::PickFolder);
+    assert_eq!(click(&mut st, &l, Click::New), None);
+    assert_eq!(st.editing, Editing::Project, "a blank one needs no folder");
     let mut m = crate::state::Model::new("/home/me");
     m.on_connected();
     m.view = crate::state::View::Menu;
-    assert!(m.perform(a).is_empty());
-    assert!(m.pick_folder);
+    assert!(m.can_pick_folder());
+    m.menu_click(Click::New);
+    assert!(!m.can_pick_folder(), "not over the name being typed");
+    m.menu_click(Click::FieldAway);
+    assert!(m.can_pick_folder());
+    let add = Call::ProjectAdd {
+        path: "/home/me/a".into(),
+        collection_id: None,
+    };
+    assert_eq!(m.add_folder("/home/me/a".into()), [add]);
     assert_eq!(m.view, crate::state::View::Menu);
 }
 

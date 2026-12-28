@@ -330,6 +330,7 @@ pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
             match field {
                 Editing::Filter => None,
                 Editing::Why => deny_why(st, live),
+                Editing::Project => Some(added::begin_create(st, live)),
                 Editing::Collection => add(st, live),
                 Editing::Account(id) => rename_account(st, live, id),
                 Editing::NewAccount(on) => {

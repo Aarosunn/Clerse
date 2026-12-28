@@ -1,5 +1,5 @@
 use super::*;
-use crate::hub::live::{Click, OPEN_DELAY_MS};
+use crate::hub::live::OPEN_DELAY_MS;
 use std::time::Duration;
 
 #[gpui::test]
@@ -13,7 +13,7 @@ fn new_picks_a_folder_adds_it_and_an_existing_canvas_opens_after_the_toast(
     });
     cx.run_until_parked();
     sent(&wb, cx);
-    wb.update_in(cx, |t, w, cx| t.menu_click(Click::New, w, cx));
+    cx.simulate_keystrokes("ctrl-o");
     cx.run_until_parked();
     let add = Call::ProjectAdd {
         path: "/w".into(),

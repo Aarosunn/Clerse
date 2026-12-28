@@ -862,7 +862,7 @@ fn the_name_field_slides_back_up_when_it_closes(cx: &mut TestAppContext) {
         let c = v.field_closing.as_ref().unwrap();
         (c.0.clone(), c.2.is_some())
     });
-    assert_eq!((typed.as_str(), drawn), ("x", true));
+    assert_eq!((typed.typed.as_str(), drawn), ("x", true));
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(450));
     assert_eq!(view.read_with(cx, |v, _| v.closing()), None, "slid away");

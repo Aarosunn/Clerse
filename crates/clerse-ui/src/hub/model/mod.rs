@@ -68,6 +68,12 @@ pub enum SideItem {
     Daemon,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideField {
+    pub under: SideItem,
+    pub typed: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sidebar {
     pub new_label: String,
@@ -75,7 +81,7 @@ pub struct Sidebar {
     pub collections_header: String,
     pub collections: Vec<NavRow>,
     pub add_collection: String,
-    pub name_field: Option<String>,
+    pub name_field: Option<SideField>,
     pub waiting: NavRow,
     pub canvas_label: String,
     pub canvas_off: bool,
