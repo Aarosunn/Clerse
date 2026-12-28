@@ -1337,7 +1337,7 @@ fn an_answer_ends_the_processes_of_its_folder_before_anybody_hears_it() {
 
 #[tokio::test]
 async fn a_warning_after_a_reply_names_it_in_the_log() {
-    let (_dir, app) = app(&[]);
+    let (_dir, app, _sizes) = sized(&[], &[(1, GB)]);
     let script = parked(&app, 7, 1);
     crate::log::take_said();
     let warned = DriverEvent::Warning("Codex warned".into());
