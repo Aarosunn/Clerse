@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use clerse_theme::tokens::TEXT;
+use clerse_theme::tokens::{Grey, TEXT};
 
 use crate::build::PANEL;
 use crate::motion::{along, cut, length, length_in_common, smooth};
@@ -40,9 +40,10 @@ pub fn cues(fig: &mut Node, name: &str) -> Play {
     play(g)
 }
 
-fn weight(c: u32) -> f32 {
+fn weight(c: Grey) -> f32 {
     let light = |c: u32| ((c >> 16 & 255) + (c >> 8 & 255) + (c & 255)) as f32;
-    ((light(c) - light(PANEL)).abs() / (light(TEXT) - light(PANEL))).min(1.)
+    let panel = light(PANEL.claude);
+    ((light(c.claude) - panel).abs() / (light(TEXT) - panel)).min(1.)
 }
 
 fn inks(n: &Node, out: &mut Vec<(f32, f32, f32, bool)>) {

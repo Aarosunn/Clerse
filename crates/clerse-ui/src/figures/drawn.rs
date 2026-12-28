@@ -1,6 +1,6 @@
 use clerse_genui::node::Button;
 use clerse_genui::paint::{Place, paint};
-use clerse_theme::components::KeepsPress as _;
+use clerse_theme::components::{AgentLook, KeepsPress as _};
 use clerse_theme::motion;
 use clerse_theme::tokens::{FIGURE_LINE_HOVER, TYPE_BODY, color, u};
 use gpui::prelude::FluentBuilder as _;
@@ -25,6 +25,7 @@ pub(super) struct InPlace {
     pub ended: bool,
     pub goes_on: bool,
     pub size: f32,
+    pub agent: AgentLook,
     pub on_grab: Option<OnGrab>,
     pub held: bool,
     pub code: Option<AnyElement>,
@@ -37,12 +38,12 @@ impl InPlace {
     }
 
     fn at_rest(&self) -> impl IntoElement + use<> {
-        let (figures, key) = (self.figures.clone(), self.key.clone());
+        let (figures, key, agent) = (self.figures.clone(), self.key.clone(), self.agent);
         canvas(
             |_, _, _| (),
             move |bounds, (), window, cx| {
                 if let Some(shown) = figures.borrow().shown.get(&key) {
-                    draw(shown, bounds, window, cx);
+                    draw(shown, agent, bounds, window, cx);
                 }
             },
         )
@@ -50,7 +51,7 @@ impl InPlace {
     }
 
     fn moving(&self, window: &Window) -> impl IntoElement + use<> {
-        let (figures, key) = (self.figures.clone(), self.key.clone());
+        let (figures, key, agent) = (self.figures.clone(), self.key.clone(), self.agent);
         let (view, laid_out) = (window.current_view(), self.height());
         gpui::live(move |bounds, window, cx| {
             let mut figures = figures.borrow_mut();
@@ -58,7 +59,7 @@ impl InPlace {
                 return;
             };
             shown.advance(motion::now());
-            draw(shown, bounds, window, cx);
+            draw(shown, agent, bounds, window, cx);
             if shown.moving() {
                 window.request_animation_frame();
             }
@@ -76,6 +77,7 @@ impl InPlace {
         };
         let figure = shown.figure();
         let scale = f32::from(bounds.size.width) / figure.width().max(1.);
+        let line = color(self.agent.grey(FIGURE_LINE_HOVER));
         let button = |(at, button): &([f32; 4], Button)| {
             let &Button { walk, on, to } = button;
             let [x, y, w, h] = at.map(|v| px(v * scale));
@@ -98,7 +100,7 @@ impl InPlace {
                 .cursor_pointer()
                 .border_1()
                 .border_color(gpui::transparent_black())
-                .hover(|s| s.border_color(color(FIGURE_LINE_HOVER)))
+                .hover(move |s| s.border_color(line))
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     figures.borrow_mut().turn(&key, walk, on, window);
@@ -124,13 +126,14 @@ impl InPlace {
             size: (bounds.size.width.into(), bounds.size.height.into()),
             at: bounds.origin,
         };
+        let line = color(self.agent.grey(FIGURE_LINE_HOVER));
         let outline = div()
             .absolute()
             .inset(u(-AROUND))
             .rounded(u(16.))
             .border_1()
             .border_color(gpui::transparent_black())
-            .group_hover(group.clone(), |s| s.border_color(color(FIGURE_LINE_HOVER)));
+            .group_hover(group.clone(), move |s| s.border_color(line));
         whole
             .group(group)
             .debug_selector(|| name)
@@ -152,13 +155,20 @@ impl InPlace {
     }
 }
 
-fn draw(shown: &Shown, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+fn draw(
+    shown: &Shown,
+    agent: AgentLook,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let figure = shown.figure();
     let place = Place {
         at: (bounds.left().into(), bounds.top().into()),
         scale: f32::from(bounds.size.width) / figure.width().max(1.),
     };
-    paint(&figure.frame(), place, bounds, figure.pulse(), window, cx);
+    let look = (figure.pulse(), agent);
+    paint(&figure.frame(), place, bounds, look, window, cx);
 }
 
 impl Element for InPlace {

@@ -130,9 +130,13 @@ fn buttons(cx: &Cx, g: &mut Node, (walk, now, last): (usize, usize, usize), y: f
 }
 
 fn button(it: Button) -> Node {
-    let ink = if it.to.is_some() { TEXT } else { TEXT_FAINT };
+    let ink = if it.to.is_some() {
+        TEXT.into()
+    } else {
+        QUOTE_LINE
+    };
     let (key, wing) = if it.on { ("on", -2.) } else { ("back", 2.) };
-    let mut b = Node::rect(key, PILL, 7.).size(BUTTON, BUTTON);
+    let mut b = Node::rect(key, CHAT_BOX, 7.).size(BUTTON, BUTTON);
     let middle = BUTTON / 2.;
     let arrow = [(wing, -4.), (-wing, 0.), (wing, 4.)].map(|p| (middle + p.0, middle + p.1));
     b.push(Node::line("arrow", arrow.to_vec(), ink, 1.6));

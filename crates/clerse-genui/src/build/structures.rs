@@ -28,12 +28,12 @@ pub(super) fn build(m: &dyn Measure, name: &str, a: &Args, w: f32) -> Option<Nod
 
 fn cell(m: &dyn Measure, key: &str, s: &str, w: f32) -> Node {
     let (s, hot) = marked(s);
-    let mut n = Node::rect(key, if hot { HOT } else { PILL }, 7.)
+    let mut n = Node::rect(key, if hot { HOT } else { CHAT_BOX }, 7.)
         .stroke(
             if hot {
-                ACCENT_OUTLINE
+                ACCENT_OUTLINE.into()
             } else {
-                MINIMAP_TILE_IN_VIEW
+                FIGURE_CELL_LINE
             },
             1.,
         )
@@ -130,13 +130,13 @@ fn linked(m: &dyn Measure, items: &[String], w: f32) -> Node {
         if let Kind::Rect { fill, stroke, .. } = &mut c.kind
             && hot
         {
-            (*fill, *stroke) = (Some(HOT), Some((ACCENT_OUTLINE, 1.)));
+            (*fill, *stroke) = (Some(HOT), Some((ACCENT_OUTLINE.into(), 1.)));
         }
         c.push(centered(m, "v", s, CELL, TEXT, (cw - 20.) / 2., H / 2.));
         c.push(Node::line(
             "cut",
             vec![(cw - 20., 1.), (cw - 20., H - 1.)],
-            MINIMAP_TILE_IN_VIEW,
+            FIGURE_CELL_LINE,
             1.,
         ));
         c.push(
@@ -263,7 +263,7 @@ fn table(m: &dyn Measure, items: &[String]) -> Node {
         let y = i as f32 * (H + 6.);
         let mut c = cell(m, &format!("k{i}"), k, kw).at(0., y);
         if let Kind::Rect { fill, .. } = &mut c.kind {
-            *fill = Some(WINDOW);
+            *fill = Some(CHAT_WINDOW);
         }
         g.push(c);
         let mut x = kw;

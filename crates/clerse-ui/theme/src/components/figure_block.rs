@@ -1,4 +1,4 @@
-use super::Block;
+use super::{AgentLook, Block};
 use gpui::AnyElement;
 use std::rc::Rc;
 
@@ -7,6 +7,7 @@ pub struct FigureBlock<'a> {
     pub source: &'a str,
     pub ended: bool,
     pub size: f32,
+    pub agent: AgentLook,
     pub code: AnyElement,
 }
 

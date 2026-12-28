@@ -115,7 +115,7 @@ pub fn tool_view(
     };
     let one = |r: &ToolRow, wrench: Option<u32>| {
         let row = ui::tool_row_warned(
-            size,
+            (size, agent),
             wrench,
             ui::ToolText {
                 lead: &r.verb,
@@ -143,7 +143,7 @@ pub fn tool_view(
         Item::Changed(c) => {
             let r = &c.row;
             ui::tool_row_warned(
-                size,
+                (size, agent),
                 Some(TEXT_HINT),
                 ui::ToolText {
                     lead: &r.verb,
@@ -171,7 +171,7 @@ pub fn tool_view(
             });
             let (counts, note) = summary_end(g);
             let head = ui::tool_row_warned(
-                size,
+                (size, agent),
                 Some(if lit { ACCENT_TEXT } else { TEXT_HINT }),
                 ui::ToolText {
                     lead: &g.lead,
@@ -438,7 +438,10 @@ pub fn tools_tail(
         None => unfold.into_any_element(),
     };
     let w = ui::tool_tail_w(&time, k);
-    (ui::tool_tail(k, &time, mark, unfold).into_any_element(), w)
+    (
+        ui::tool_tail((k, agent), &time, mark, unfold).into_any_element(),
+        w,
+    )
 }
 
 pub fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>, plain: u32) -> Vec<ui::CodeRun> {

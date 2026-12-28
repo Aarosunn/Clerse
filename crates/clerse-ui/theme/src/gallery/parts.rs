@@ -609,7 +609,12 @@ fn model_picker_demo() -> impl IntoElement {
         cursor: PickAt::Level(1),
         by_key: false,
     };
-    model_picker(text(TYPE_LABEL, TEXT).child("Opus 5.5"), Some(view), None)
+    model_picker(
+        text(TYPE_LABEL, TEXT).child("Opus 5.5"),
+        Some(view),
+        AgentLook::Claude,
+        None,
+    )
 }
 
 fn mode_pills_demo() -> Div {

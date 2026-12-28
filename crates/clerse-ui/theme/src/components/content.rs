@@ -563,7 +563,7 @@ pub fn status_glyph(size: f32, k: f32, mark: ToolMark) -> Div {
         .child(glyph)
 }
 
-pub(super) fn tool_spinner(k: f32) -> Div {
+pub(super) fn tool_spinner(k: f32, agent: AgentLook) -> Div {
     let d = TOOL_SPIN * k;
     div()
         .relative()
@@ -575,7 +575,7 @@ pub(super) fn tool_spinner(k: f32) -> Div {
                 .size_full()
                 .rounded_full()
                 .border(u(1.5 * k))
-                .border_color(color(TOOL_SPIN_TRACK)),
+                .border_color(color(agent.grey(TOOL_SPIN_TRACK))),
         )
         .child(
             crate::motion::turning(Icon::SpinArc, crate::motion::SPINNER, color(ACCENT_TEXT))
@@ -644,7 +644,7 @@ fn after_counts(note: &str) -> (&str, &str) {
 pub const ASKED: &str = "Asked:";
 
 pub fn tool_row_warned(
-    size: f32,
+    (size, agent): (f32, AgentLook),
     wrench: Option<u32>,
     text: ToolText,
     dash: Option<AnyElement>,
@@ -665,7 +665,7 @@ pub fn tool_row_warned(
     let k = size / TOOL_ROW_TYPE;
     let failed = mark == ToolMark::Failed;
     let mark: AnyElement = match mark {
-        ToolMark::Running => tool_spinner(k).into_any_element(),
+        ToolMark::Running => tool_spinner(k, agent).into_any_element(),
         m => status_glyph(size, k, m).into_any_element(),
     };
     let (lead_c, rest_c) = if failed {

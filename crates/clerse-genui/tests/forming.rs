@@ -5,6 +5,7 @@ use clerse_genui::lang::{Block, split};
 use clerse_genui::motion::{Motion, along, length};
 use clerse_genui::node::{Font, Kind, Measure, Node, P};
 use clerse_genui::pace::{LAG, Pace};
+use clerse_theme::tokens::{Grey, TEXT};
 
 fn reply(blocks: &[Block], ended: bool, m: &dyn Measure, w: f32, look: Look) -> Node {
     build::reply(blocks, ended, m, w, look, Turned::default())
@@ -637,9 +638,9 @@ fn logic_is_drawn_from_left_to_right() {
 
 fn ink(m: &Motion) -> f32 {
     let light = |c: u32| ((c >> 16 & 255) + (c >> 8 & 255) + (c & 255)) as f32;
-    let weight = |c: u32| {
-        let ground = light(clerse_genui::build::PANEL);
-        ((light(c) - ground).abs() / (light(clerse_theme::tokens::TEXT) - ground)).min(1.)
+    let weight = |c: Grey| {
+        let ground = light(clerse_genui::build::PANEL.claude);
+        ((light(c.claude) - ground).abs() / (light(TEXT) - ground)).min(1.)
     };
     m.frame()
         .iter()

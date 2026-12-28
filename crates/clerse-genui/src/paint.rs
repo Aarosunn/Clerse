@@ -2,8 +2,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use clerse_theme::components::AgentLook;
 use clerse_theme::fonts::{MONO_FAMILY, UI_FAMILY};
-use clerse_theme::tokens::color;
+use clerse_theme::tokens::{CHAT_BOX, CHAT_LINE, FIGURE_PANEL, Grey, color};
 use gpui::{
     App, BorderStyle, Bounds, ContentMask, FontWeight, Hsla, PathBuilder, Pixels, Point,
     SharedString, TextAlign, TextRun, Window, WindowTextSystem, point, px, quad, size,
@@ -106,7 +107,7 @@ pub fn paint(
     frame: &[Drawn],
     place: Place,
     view: Bounds<Pixels>,
-    pulse: f32,
+    (pulse, agent): (f32, AgentLook),
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -120,11 +121,18 @@ pub fn paint(
         let mask = d.clip.map(|c| ContentMask {
             bounds: place.bounds(c[0], c[1], c[2], c[3]),
         });
-        window.with_content_mask(mask, |window| one(d, place, pulse, window, cx));
+        window.with_content_mask(mask, |window| one(d, place, (pulse, agent), window, cx));
     }
 }
 
-fn one(d: &Drawn, place: Place, pulse: f32, window: &mut Window, cx: &mut App) {
+fn one(
+    d: &Drawn,
+    place: Place,
+    (pulse, agent): (f32, AgentLook),
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let fade = |of: Grey, alpha: f32| fade(agent.grey(of), alpha);
     let (x, y) = (d.x, d.y);
     match &d.kind {
         Kind::Group => {}
@@ -149,10 +157,7 @@ fn one(d: &Drawn, place: Place, pulse: f32, window: &mut Window, cx: &mut App) {
         Kind::Skeleton => window.paint_quad(quad(
             place.bounds(x, y, d.w, d.h),
             place.len(12.),
-            fade(
-                clerse_theme::tokens::MENU_CARD,
-                d.alpha * (0.45 + 0.4 * pulse),
-            ),
+            fade(FIGURE_PANEL, d.alpha * (0.45 + 0.4 * pulse)),
             px(0.),
             transparent_black(),
             BorderStyle::Solid,
@@ -162,9 +167,9 @@ fn one(d: &Drawn, place: Place, pulse: f32, window: &mut Window, cx: &mut App) {
             window.paint_quad(quad(
                 place.bounds(x, y, d.w, d.h),
                 place.len(12f32.min(d.h / 2.)),
-                fade(clerse_theme::tokens::PILL, a * 0.6),
+                fade(CHAT_BOX, a * 0.6),
                 place.len(1.),
-                fade(clerse_theme::tokens::WINDOW_HAIRLINE, a),
+                fade(CHAT_LINE, a),
                 BorderStyle::Solid,
             ));
         }

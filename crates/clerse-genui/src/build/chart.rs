@@ -216,7 +216,7 @@ fn grid(m: &dyn Measure, g: &mut Node, lo: f64, hi: f64, step: f64, w: f32, unit
         let ink = if v.abs() < step * 1e-6 {
             CTX_HATCH
         } else {
-            ROW_DIVIDER
+            CHAT_RULE
         };
         g.push(Node::line(
             format!("g{i}"),

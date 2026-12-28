@@ -122,7 +122,12 @@ pub fn tool_wrenches_w(n: usize, k: f32) -> f32 {
     n as f32 * (TOOL_WRENCH_W + TOOL_WRENCH_GAP) * k
 }
 
-pub fn tool_tail(k: f32, time: &str, mark: ToolMark, unfold: AnyElement) -> Div {
+pub fn tool_tail(
+    (k, agent): (f32, AgentLook),
+    time: &str,
+    mark: ToolMark,
+    unfold: AnyElement,
+) -> Div {
     div()
         .flex()
         .items_center()
@@ -136,7 +141,7 @@ pub fn tool_tail(k: f32, time: &str, mark: ToolMark, unfold: AnyElement) -> Div 
         .child(match mark {
             ToolMark::Running => (div().flex().justify_center())
                 .w(u(TOOL_TAIL_MARK_W * k))
-                .child(super::content::tool_spinner(k)),
+                .child(super::content::tool_spinner(k, agent)),
             m => status_glyph(TOOL_TAIL_TYPE * k, k, m),
         })
 }

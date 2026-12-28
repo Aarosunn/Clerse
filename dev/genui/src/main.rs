@@ -6,6 +6,7 @@ use clerse_genui::lang::split;
 use clerse_genui::motion::{Motion, Spring};
 use clerse_genui::pace::Pace;
 use clerse_genui::paint::{Place, Ruler, paint};
+use clerse_theme::components::AgentLook;
 use clerse_theme::motion::breath;
 use clerse_theme::tokens::*;
 use gpui::{
@@ -296,7 +297,9 @@ impl Render for Player {
                         at: (x, y),
                         scale: 1.,
                     };
-                    window.with_content_mask(Some(mask), |w| paint(&frame, place, b, pulse, w, cx));
+                    window.with_content_mask(Some(mask), |w| {
+                        paint(&frame, place, b, (pulse, AgentLook::Claude), w, cx);
+                    });
                     let ms = start.elapsed().as_secs_f32() * 1000.;
                     me.update(cx, |p, _| p.stats.paint.push(ms));
                 },

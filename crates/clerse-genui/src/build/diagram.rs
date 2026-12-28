@@ -10,9 +10,9 @@ use crate::node::{Enter, Font, Kind, Measure, Node, P, centered};
 
 type Named = (String, String, bool);
 
-const BOX: u32 = PILL;
+const BOX: Grey = CHAT_BOX;
 const NAME: Font = Font::medium(13.5);
-pub(super) const HOT: u32 = FOCUS_PILL;
+pub(super) const HOT: Grey = FIGURE_MARKED;
 
 #[derive(Default)]
 pub(super) struct Net {
@@ -156,9 +156,9 @@ pub(super) fn actor(m: &dyn Measure, (id, label, hot): &Named, widest: f32) -> N
     let mut b = Node::rect(format!("n:{id}"), if *hot { HOT } else { BOX }, 9.)
         .stroke(
             if *hot {
-                ACCENT_OUTLINE
+                ACCENT_OUTLINE.into()
             } else {
-                WINDOW_HAIRLINE
+                CHAT_LINE
             },
             1.,
         )
@@ -352,9 +352,9 @@ pub(super) fn disc(m: &dyn Measure, key: &str, label: &str, hot: bool, w: f32, a
     let mut n = Node::rect(key, if hot { HOT } else { BOX }, 19.)
         .stroke(
             if hot {
-                ACCENT_OUTLINE
+                ACCENT_OUTLINE.into()
             } else {
-                MINIMAP_TILE_IN_VIEW
+                FIGURE_CELL_LINE
             },
             1.5,
         )

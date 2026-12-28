@@ -563,6 +563,9 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
     let dim = |s: SectionId| (scene.windows.iter()).all(|w| w.section != Some(s) || w.clay);
     let picked = (scene.windows.iter()).find(|w| Some(w.id) == scene.selected);
     let agent_of = |s: SectionId, chat: clerse_protocol::NodeId| {
+        if scene.views_lit {
+            return ui::AgentLook::Claude;
+        }
         let id = (picked.filter(|w| w.section == Some(s))).map_or(chat as WinId, |w| w.id);
         (windows.get(&id)).map_or(ui::AgentLook::Claude, |w| w.read(cx).shown_agent())
     };

@@ -36,6 +36,12 @@ impl Grey {
     }
 }
 
+impl From<u32> for Grey {
+    fn from(same: u32) -> Self {
+        Self::new(same, same, same)
+    }
+}
+
 pub const CHAT_WINDOW: Grey = Grey::new(WINDOW, 0x1F1F23, 0x1E2023);
 pub const CHAT_LINE: Grey = Grey::new(WINDOW_HAIRLINE, 0x36363B, 0x34373B);
 pub const CHAT_BOX: Grey = Grey::new(PILL, 0x292A2E, 0x282A2E);
@@ -44,7 +50,8 @@ pub const CHAT_CONTROL: Grey = Grey::new(CONTROL_FILL, 0x34353B, 0x32363B);
 pub const CHAT_LIFTED: Grey = Grey::new(0x3C3735, 0x3B3C42, 0x393C42);
 pub const CHAT_METER: Grey = Grey::new(METER_TRACK, 0x404148, 0x3D4148);
 pub const CHAT_PILL: Grey = Grey::new(MODE_PILL_BG, 0x252529, 0x232529);
-pub const CHAT_PILL_HOVER: Grey = PILL_FOCUS.with_claude(MODE_PILL_HOVER);
+pub const CHAT_PILL_HOVER: Grey = Grey::new(MODE_PILL_HOVER, 0x2C2D31, 0x2B2D31);
+pub const CHAT_RULE: Grey = CHAT_WINDOW.with_claude(ROW_DIVIDER);
 
 pub const FRAME: u32 = 0x2F221E;
 pub const FRAME_A: u32 = 0x2F221E80;
@@ -117,9 +124,10 @@ pub const NEW_HOVER: u32 = 0x9A5545;
 pub const NEW_PRESS: u32 = 0x7F4132;
 pub const PILL_ROW_WAITING_CURSOR: u32 = 0xC9553F;
 pub const TOOL_OK: u32 = 0x9DB38C;
-pub const RAISED_CARD: u32 = 0x2A2523;
+pub const RAISED_CARD: Grey = CHAT_BOX.with_claude(0x2A2523);
+pub const RAISED_CARD_OPEN: Grey = CHAT_PILL_HOVER.with_claude(WINDOW_RAISED);
 pub const PILL: u32 = 0x2D2826;
-pub const PILL_FOCUS: Grey = Grey::new(0x302B29, 0x2C2D31, 0x2B2D31);
+pub const PILL_FOCUS: Grey = CHAT_BOX.with_claude(0x302B29);
 pub const COMPOSER_EMPTY_SHADOW_A: u32 = 0x00000059;
 pub const DROP_OVERLAY_BG_A: u32 = 0x201F1EDB;
 pub const DROP_OVERLAY_TEXT: u32 = 0xE9C9BC;
@@ -131,15 +139,16 @@ pub const CTX_MEMORY: u32 = 0xC79BC0;
 pub const CTX_MCP: u32 = 0x7FB8A8;
 pub const CTX_AGENTS: u32 = 0xA9A7A2;
 pub const CTX_PANEL_W: f32 = 340.;
-pub const CTX_PANEL_BG: u32 = CHOICE_MENU;
+pub const CTX_PANEL_BG: Grey = CHAT_PILL.with_claude(CHOICE_MENU);
 pub const CTX_PANEL_SHADOW_A: u32 = 0x00000080;
-pub const CTX_PANEL_BORDER: u32 = CONTROL_BORDER;
-pub const CTX_TRACK: u32 = WINDOW;
-pub const CTX_HATCH: u32 = 0x4A4542;
-pub const CTX_SWATCH_BORDER: u32 = 0x45423F;
+pub const CTX_PANEL_BORDER: Grey = MENU_LINE;
+pub const CTX_TRACK: Grey = CHAT_WINDOW;
+pub const CTX_HATCH: Grey = CHECKBOX_BORDER.with_claude(0x4A4542);
+pub const CTX_SWATCH_BORDER: Grey = CHAT_METER.with_claude(0x45423F);
 pub const SEND_HOVER: u32 = 0xC6523F;
 pub const CONTROL_FILL: u32 = 0x35302E;
 pub const CONTROL_BORDER: u32 = 0x35302E;
+pub const MENU_LINE: Grey = CHAT_CONTROL.with_claude(CONTROL_BORDER);
 pub const KEYCAP_BORDER: u32 = 0x3B3634;
 pub const SEGMENT_TRACK: u32 = 0x24201F;
 pub const SEGMENT_SELECTED: u32 = 0x393532;
@@ -290,7 +299,7 @@ pub const TYPE_TOOL_LINE: f32 = 9.4;
 pub const TYPE_TOOL_ROW: f32 = 13.0;
 pub const TOOL_ROW_TYPE: f32 = 13.0;
 pub const TOOL_SPIN: f32 = 9.0;
-pub const TOOL_SPIN_TRACK: u32 = 0x4C4643;
+pub const TOOL_SPIN_TRACK: Grey = CHECKBOX_BORDER.with_claude(0x4C4643);
 pub const TOOL_BAD: u32 = 0xE07A5F;
 pub const TOOL_FAILED_TEXT: u32 = 0xE9B4A4;
 pub const TOOL_SAID: u32 = 0xC4BDB5;
@@ -342,7 +351,7 @@ pub const PLAN_FLOAT_W: f32 = 300.;
 pub const PLAN_FLOAT_BG: Grey = Grey::new(0x292423F0, 0x252529F0, 0x232529F0);
 pub const PLAN_FLOAT_LINE: Grey = CHAT_LINE.with_claude(0x3A3533);
 pub const PLAN_FLOAT_SHADOW: u32 = 0x00000059;
-pub const PLAN_RING_TRACK: u32 = 0x403A38;
+pub const PLAN_RING_TRACK: Grey = CHAT_METER.with_claude(0x403A38);
 pub const PLAN_DONE: u32 = 0x8FBF7F;
 pub const PLAN_MUTED: u32 = 0x908983;
 pub const PLAN_BUTTON: Grey = CHAT_CONTROL.with_claude(0x312C2A);
@@ -393,7 +402,10 @@ pub const SWITCHER_TOP: f32 = 46.;
 pub const POPOUT_BG: u32 = 0x221E1D;
 pub const POPOUT_LINE: u32 = 0x3B3634;
 pub const POPOUT_LINE_FOCUS: u32 = 0x5C5652;
-pub const FIGURE_LINE_HOVER: u32 = POPOUT_LINE_FOCUS;
+pub const FIGURE_LINE_HOVER: Grey = QUOTE_LINE.with_claude(POPOUT_LINE_FOCUS);
+pub const FIGURE_PANEL: Grey = Grey::new(MENU_CARD, 0x1A1A1E, 0x191B1E);
+pub const FIGURE_CELL_LINE: Grey = CHECKBOX_BORDER.with_claude(MINIMAP_TILE_IN_VIEW);
+pub const FIGURE_MARKED: Grey = CHAT_METER.with_claude(FOCUS_PILL);
 pub const POPOUT_LINE_W: f32 = 2.;
 pub const RADIAL_BADGE: u32 = 0x3A3533;
 pub const RADIAL_BADGE_TEXT: u32 = 0xCCC6BE;
@@ -480,6 +492,8 @@ pub const ANTIGRAVITY_RED: u32 = 0xEA4335;
 pub struct AgentColours {
     pub bar: u32,
     pub title: u32,
+    pub key: u32,
+    pub key_ink: u32,
     pub send: u32,
     pub send_ink: u32,
     pub send_hover: u32,
@@ -491,6 +505,8 @@ pub struct AgentColours {
 pub const CLAUDE_COLOURS: AgentColours = AgentColours {
     bar: BRICK,
     title: CREAM,
+    key: ACCENT,
+    key_ink: MODE_INSERT_TEXT,
     send: BRICK,
     send_ink: CREAM,
     send_hover: SEND_HOVER,
@@ -502,6 +518,8 @@ pub const CLAUDE_COLOURS: AgentColours = AgentColours {
 pub const CODEX_COLOURS: AgentColours = AgentColours {
     bar: 0x5350B4,
     title: 0xF0F1FA,
+    key: 0x5350B4,
+    key_ink: 0xF0F1FA,
     send: 0xF2F2F2,
     send_ink: CANVAS,
     send_hover: 0xFFFFFF,
@@ -513,6 +531,8 @@ pub const CODEX_COLOURS: AgentColours = AgentColours {
 pub const ANTIGRAVITY_COLOURS: AgentColours = AgentColours {
     bar: 0x3B78D8,
     title: 0xEDF2FA,
+    key: 0x3B78D8,
+    key_ink: 0xEDF2FA,
     send: 0x3B78D8,
     send_ink: 0xEDF2FA,
     send_hover: 0x4784E6,

@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use clerse_genui::figure::Figure;
 use clerse_genui::motion::Drawn;
 use clerse_genui::node::{Font, Kind, Measure, P};
+use clerse_theme::tokens::Grey;
 
 struct Rough;
 impl Measure for Rough {
@@ -46,7 +47,7 @@ fn word<'a>(frame: &'a [Drawn], word: &str) -> &'a Drawn {
     one
 }
 
-fn arrows(frame: &[Drawn]) -> Vec<(Vec<P>, u32)> {
+fn arrows(frame: &[Drawn]) -> Vec<(Vec<P>, Grey)> {
     let arrow = |d: &Drawn| match &d.kind {
         Kind::Line {
             pts,
@@ -138,8 +139,8 @@ fn events_stand_beside_their_time_and_long_ones_wrap() {
         assert!((time.y - noon.y).abs() < 3. && noon.y > c.y);
         assert_eq!(us.y > noon.y + 10., width < 200.);
         let ink = |d: &Drawn| match &d.kind {
-            Kind::Text { color, .. } => *color,
-            _ => 0,
+            Kind::Text { color, .. } => Some(*color),
+            _ => None,
         };
         assert_ne!(ink(noon), ink(c), "the marked one stands out");
         let end = word(&f, "end");

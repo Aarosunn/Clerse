@@ -589,7 +589,7 @@ fn send_button(size: f32, icon_size: f32, radius: f32) -> Div {
 
 fn mode_tag(mode: &str, agent: AgentLook) -> Div {
     let (letter, fill, fg) = match mode {
-        "insert" | "add-project" => ("I", ACCENT, MODE_INSERT_TEXT),
+        "insert" | "add-project" => ("I", agent.colours().key, agent.colours().key_ink),
         "request" => ("R", MODE_REQUEST, MODE_REQUEST_TEXT),
         _ => ("N", agent.grey(CHAT_CONTROL), TEXT_SECONDARY),
     };
@@ -816,10 +816,11 @@ fn controls(
             .into_any_element(),
         None => send,
     };
-    let model = model_picker(model, picker, on.clone());
+    let model = model_picker(model, picker, agent, on.clone());
     let plus = match attach {
         Some((rows, cursor)) => {
             let mut p = popover("composer-attach-menu", plus, rows, cursor)
+                .agent(agent)
                 .width(ATTACH_MENU_W)
                 .nudge(ATTACH_MENU_NUDGE.0, ATTACH_MENU_NUDGE.1);
             if let Some(h) = &on {
@@ -1011,6 +1012,7 @@ impl RenderOnce for Composer {
                     .children(self.context.filter(|_| ctx_open).map(|data| {
                         let mut popup =
                             context_popup("composer-context-menu", data, ctx_open, ctx_at)
+                                .agent(st.agent)
                                 .foot(ctx_foot);
                         if let Some(h) = &on {
                             let h = h.clone();

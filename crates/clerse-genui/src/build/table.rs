@@ -88,7 +88,7 @@ pub(super) fn grid(m: &dyn Measure, cols: &[String], rows: &[Value], done: bool,
         x += widths[c];
     }
     let mut y = 26.;
-    g.push(Node::line("rule", vec![(0., y), (w, y)], CONTROL_FILL, 1.));
+    g.push(Node::line("rule", vec![(0., y), (w, y)], CHAT_CONTROL, 1.));
     for (r, row) in cells.iter().enumerate() {
         let mut line = Node::group(format!("r{r}"));
         let mut h = 20f32;
@@ -127,7 +127,7 @@ pub(super) fn grid(m: &dyn Measure, cols: &[String], rows: &[Value], done: bool,
             g.push(Node::line(
                 format!("l{r}"),
                 vec![(0., y), (w, y)],
-                ROW_DIVIDER,
+                CHAT_RULE,
                 1.,
             ));
         }

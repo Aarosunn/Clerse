@@ -70,8 +70,9 @@ fn codex_and_antigravity_have_the_settled_colours() {
         assert_eq!(window, [greys[0]; 2], "{agent:?}: the window");
         let line = [CHAT_LINE, CLAY_HAIRLINE].map(|of| agent.grey(of));
         assert_eq!(line, [greys[1]; 2], "{agent:?}: its line, picked or not");
-        let boxes = [CHAT_BOX, BUBBLE_FILL].map(|of| agent.grey(of));
-        assert_eq!(boxes, [greys[2]; 2], "{agent:?}: the box and a message");
+        let boxes = [CHAT_BOX, PILL_FOCUS, BUBBLE_FILL].map(|of| agent.grey(of));
+        assert_eq!(boxes, [greys[2]; 3], "{agent:?}: the box and a message");
+        assert_eq!([own.key, own.key_ink], bar, "{agent:?}: the key cap");
     }
 }
 
@@ -80,6 +81,7 @@ fn a_claude_chat_keeps_its_colours() {
     let own = CLAUDE_COLOURS;
     let bar_and_button = [own.bar, own.title, own.send, own.send_ink, own.send_hover];
     assert_eq!(bar_and_button, [BRICK, CREAM, BRICK, CREAM, SEND_HOVER]);
+    assert_eq!([own.key, own.key_ink], [ACCENT, MODE_INSERT_TEXT]);
     let section = [own.section_a, own.section_line, own.alone_a, own.alone_line];
     let was = [
         SECTION_BOX_A,
@@ -96,6 +98,22 @@ fn a_claude_chat_keeps_its_colours() {
         (CHAT_BOX, 0x2D2826),
         (PILL_FOCUS, 0x302B29),
         (BUBBLE_FILL, 0x2E2927),
+        (CHAT_PILL_HOVER, MODE_PILL_HOVER),
+        (RAISED_CARD, 0x2A2523),
+        (RAISED_CARD_OPEN, 0x2C2725),
+        (MENU_LINE, 0x35302E),
+        (CTX_PANEL_BG, 0x272221),
+        (CTX_PANEL_BORDER, 0x35302E),
+        (CTX_TRACK, 0x221E1D),
+        (CTX_HATCH, 0x4A4542),
+        (CTX_SWATCH_BORDER, 0x45423F),
+        (CHAT_RULE, 0x24201F),
+        (TOOL_SPIN_TRACK, 0x4C4643),
+        (PLAN_RING_TRACK, 0x403A38),
+        (FIGURE_PANEL, 0x1D1918),
+        (FIGURE_CELL_LINE, 0x514B48),
+        (FIGURE_MARKED, 0x453833),
+        (FIGURE_LINE_HOVER, 0x5C5652),
     ];
     for (grey, was) in greys {
         assert_eq!(AgentLook::Claude.grey(grey), was);

@@ -729,6 +729,7 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
                     source: text,
                     ended: !cx.growing,
                     size: cx.size,
+                    agent: cx.agent,
                     code,
                 }),
                 None => code,

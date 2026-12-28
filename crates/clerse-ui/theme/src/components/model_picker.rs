@@ -74,15 +74,15 @@ impl PickerView {
         matches!(self.cursor, PickAt::Effort | PickAt::Level(_))
     }
 
-    fn fill(&self, at: PickAt) -> Option<u32> {
+    fn fill(&self, at: PickAt) -> Option<Grey> {
         let open = match at {
             PickAt::Account(i) => i == self.shown,
             PickAt::Effort => matches!(self.cursor, PickAt::Level(_)),
             _ => false,
         };
         (at == self.cursor)
-            .then_some(CONTROL_FILL)
-            .or(open.then_some(WINDOW_RAISED))
+            .then_some(CHAT_CONTROL)
+            .or(open.then_some(RAISED_CARD_OPEN))
     }
 }
 
@@ -90,17 +90,20 @@ impl PickerView {
 pub struct ModelPicker {
     anchor: AnyElement,
     view: Option<PickerView>,
+    agent: AgentLook,
     on_hit: Option<HitHandler>,
 }
 
 pub fn model_picker(
     anchor: impl IntoElement,
     view: Option<PickerView>,
+    agent: AgentLook,
     on_hit: Option<HitHandler>,
 ) -> ModelPicker {
     ModelPicker {
         anchor: anchor.into_any_element(),
         view,
+        agent,
         on_hit,
     }
 }
@@ -123,15 +126,16 @@ impl RenderOnce for ModelPicker {
         let Some(view) = view else {
             return self.anchor;
         };
+        let agent = self.agent;
         let on = self.on_hit.filter(|_| open);
         let to = if view.levels_lit() { 1. } else { DIM };
         let light = motion::glide("composer-model-levels", to, motion::EFFORT_FADE, window, cx);
         let columns = [
-            accounts(&view, &on),
-            models(&view, &on),
-            levels(&view, &on).opacity(light),
+            accounts(&view, agent, &on),
+            models(&view, agent, &on),
+            levels(&view, agent, &on).opacity(light),
         ];
-        let panel = panel_box(id, open)
+        let panel = panel_box(id, open, agent)
             .debug_selector(|| "picker-panel".into())
             .children(columns);
         let panel = unroll(panel, view.rows.height(), fade);
@@ -184,7 +188,7 @@ fn listed(
         .into_any_element()
 }
 
-fn accounts(view: &PickerView, on: &Option<HitHandler>) -> Div {
+fn accounts(view: &PickerView, agent: AgentLook, on: &Option<HitHandler>) -> Div {
     let rows = view.rows.accounts.iter().enumerate().map(|(i, a)| {
         let name = div()
             .flex()
@@ -197,21 +201,21 @@ fn accounts(view: &PickerView, on: &Option<HitHandler>) -> Div {
                     .overflow_hidden()
                     .text_ellipsis(),
             );
-        row(PickAt::Account(i), view, on)
+        row(PickAt::Account(i), view, agent, on)
             .when(a.name.chars().count() > LONG_NAME, |d| {
                 d.tooltip(text_tip(a.name.clone()))
             })
-            .hover(|s| s.bg(color(CONTROL_FILL)))
+            .hover(move |s| s.bg(color(agent.grey(CHAT_CONTROL))))
             .child(name)
             .children((view.rows.account == Some(i)).then(check))
     });
     column(SIDE_W)
         .border_r_1()
-        .border_color(color(CONTROL_BORDER))
+        .border_color(color(agent.grey(MENU_LINE)))
         .children(rows)
 }
 
-fn models(view: &PickerView, on: &Option<HitHandler>) -> Div {
+fn models(view: &PickerView, agent: AgentLook, on: &Option<HitHandler>) -> Div {
     let all = &view.rows;
     let shown = all
         .accounts
@@ -219,7 +223,7 @@ fn models(view: &PickerView, on: &Option<HitHandler>) -> Div {
         .map_or(&[][..], |a| a.models.as_slice());
     let own = all.model.filter(|_| all.account == Some(view.shown));
     let rows = shown.iter().enumerate().map(|(i, name)| {
-        row(PickAt::Model(i), view, on)
+        row(PickAt::Model(i), view, agent, on)
             .child(label(name.clone()))
             .children((own == Some(i)).then(check))
     });
@@ -227,7 +231,7 @@ fn models(view: &PickerView, on: &Option<HitHandler>) -> Div {
         PickAt::Model(i) if view.by_key => Some(i),
         _ => None,
     };
-    let effort = row(PickAt::Effort, view, on)
+    let effort = row(PickAt::Effort, view, agent, on)
         .child(label("Effort".into()))
         .child(
             div()
@@ -246,8 +250,11 @@ fn models(view: &PickerView, on: &Option<HitHandler>) -> Div {
             .child(div().flex_none().w(u(MARK)))
     });
     let rule = div().h(u(RULE_H)).flex_none().py(u(5.)).px(u(4.)).child(
-        (div().h(gpui::px(1.)).w_full().bg(color(CONTROL_BORDER)))
-            .debug_selector(|| "picker-rule".into()),
+        (div()
+            .h(gpui::px(1.))
+            .w_full()
+            .bg(color(agent.grey(MENU_LINE))))
+        .debug_selector(|| "picker-rule".into()),
     );
     column(MODELS_W)
         .child(listed(
@@ -262,9 +269,9 @@ fn models(view: &PickerView, on: &Option<HitHandler>) -> Div {
         .child(div().flex_none().h_0().overflow_hidden().children(widths))
 }
 
-fn levels(view: &PickerView, on: &Option<HitHandler>) -> Div {
+fn levels(view: &PickerView, agent: AgentLook, on: &Option<HitHandler>) -> Div {
     let rows = view.rows.levels.iter().enumerate().map(|(i, name)| {
-        row(PickAt::Level(i), view, on)
+        row(PickAt::Level(i), view, agent, on)
             .child(label(name.clone()))
             .children((view.rows.level == Some(i)).then(check))
     });
@@ -275,11 +282,11 @@ fn levels(view: &PickerView, on: &Option<HitHandler>) -> Div {
     let room = (view.rows.inside() / ROW_H) as usize;
     column(SIDE_W)
         .border_l_1()
-        .border_color(color(CONTROL_BORDER))
+        .border_color(color(agent.grey(MENU_LINE)))
         .child(listed("picker-levels", rows.collect(), room, cursor))
 }
 
-fn row(at: PickAt, view: &PickerView, on: &Option<HitHandler>) -> Stateful<Div> {
+fn row(at: PickAt, view: &PickerView, agent: AgentLook, on: &Option<HitHandler>) -> Stateful<Div> {
     let (part, i) = match at {
         PickAt::Account(i) => ("picker-account", i),
         PickAt::Model(i) => ("picker-model", i),
@@ -298,7 +305,7 @@ fn row(at: PickAt, view: &PickerView, on: &Option<HitHandler>) -> Stateful<Div> 
         .px(u(11.))
         .rounded(u(7.))
         .cursor_pointer()
-        .when_some(view.fill(at), |d, fill| d.bg(color(fill)))
+        .when_some(view.fill(at), |d, fill| d.bg(color(agent.grey(fill))))
         .when_some(on.clone(), |d, f| {
             let hover = f.clone();
             d.on_click(move |_, w, cx| f(ComposerHit::Picker(at), w, cx))
@@ -355,16 +362,16 @@ mod tests {
             by_key: false,
         };
         let v = at(PickAt::Model(0));
-        assert_eq!(v.fill(PickAt::Model(0)), Some(CONTROL_FILL));
-        assert_eq!(v.fill(PickAt::Account(1)), Some(WINDOW_RAISED));
+        assert_eq!(v.fill(PickAt::Model(0)), Some(CHAT_CONTROL));
+        assert_eq!(v.fill(PickAt::Account(1)), Some(RAISED_CARD_OPEN));
         assert_eq!(v.fill(PickAt::Account(0)), None);
         assert_eq!((v.fill(PickAt::Effort), v.levels_lit()), (None, false));
         let v = at(PickAt::Level(2));
-        assert_eq!(v.fill(PickAt::Effort), Some(WINDOW_RAISED));
+        assert_eq!(v.fill(PickAt::Effort), Some(RAISED_CARD_OPEN));
         assert!(v.levels_lit());
         assert_eq!(
             at(PickAt::Account(1)).fill(PickAt::Account(1)),
-            Some(CONTROL_FILL)
+            Some(CHAT_CONTROL)
         );
     }
 }

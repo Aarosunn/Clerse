@@ -12,7 +12,7 @@ use std::rc::{Rc, Weak};
 
 use clerse_genui::paint::Ruler;
 use clerse_protocol::NodeId;
-use clerse_theme::components::{DrawFigure, FigureBlock};
+use clerse_theme::components::{AgentLook, DrawFigure, FigureBlock};
 use clerse_theme::motion;
 use gpui::{AnyElement, App, Bounds, IntoElement as _, Pixels, Point, Window};
 
@@ -97,6 +97,7 @@ fn in_place_of(
         ended: block.ended,
         goes_on,
         size: block.size,
+        agent: block.agent,
         on_grab,
         held,
         code: Some(block.code),
@@ -114,6 +115,7 @@ pub(crate) fn on_card(figures: &Shared, source: &str, size: f32, code: AnyElemen
         ended: true,
         goes_on: false,
         size,
+        agent: AgentLook::Claude,
         on_grab: None,
         held: false,
         code: Some(code),

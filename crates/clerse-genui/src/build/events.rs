@@ -185,7 +185,7 @@ pub(super) fn sequence(cx: &Cx, lines: &[Value], w: f32) -> Option<Node> {
         let (left, top) = (x - h.w / 2., (head_h - h.h) / 2.);
         let life = vec![(*x, top + h.h), (*x, y)];
         let key = format!("life:{id}");
-        g.push(Node::line(key, life, MINIMAP_TILE_IN_VIEW, 1.));
+        g.push(Node::line(key, life, FIGURE_CELL_LINE, 1.));
         boxes.push(h.at(left, top));
     }
     g.children.extend(arrows);
@@ -240,7 +240,7 @@ pub(super) fn timeline(m: &dyn Measure, lines: &[Value], w: f32) -> Option<Node>
         g.push(row);
         if let Some((key, from)) = above.replace((key, y + 18.)) {
             let link = vec![(rail, from), (rail, y + 2.)];
-            links.push(Node::line(format!("l:{key}"), link, WINDOW_HAIRLINE, 1.5));
+            links.push(Node::line(format!("l:{key}"), link, CHAT_LINE, 1.5));
         }
         y += h + 12.;
     }

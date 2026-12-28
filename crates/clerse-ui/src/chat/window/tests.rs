@@ -40,7 +40,7 @@ impl gpui::Render for Row {
             .flex()
             .flex_col()
             .child(ui::tool_row_warned(
-                13.,
+                (13., ui::AgentLook::Claude),
                 Some(TEXT_HINT),
                 ui::ToolText {
                     lead: "Write",
@@ -237,7 +237,7 @@ impl gpui::Render for Line {
             .flex()
             .flex_col()
             .child(ui::tool_row_warned(
-                13.,
+                (13., ui::AgentLook::Claude),
                 None,
                 self.0,
                 None,

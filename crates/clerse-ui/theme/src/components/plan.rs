@@ -12,7 +12,7 @@ pub enum PlanMark {
     Done,
 }
 
-pub(super) fn progress_mark(mark: PlanMark) -> AnyElement {
+pub(super) fn progress_mark(mark: PlanMark, agent: AgentLook) -> AnyElement {
     let inner: AnyElement = match mark {
         PlanMark::Done => icon(Icon::Check, u(12.), color(TOOL_OK)).into_any_element(),
         PlanMark::Doing => {
@@ -24,7 +24,7 @@ pub(super) fn progress_mark(mark: PlanMark) -> AnyElement {
             .size(u(9.))
             .rounded_full()
             .border(u(1.5))
-            .border_color(color(TEXT_FAINT))
+            .border_color(color(agent.grey(QUOTE_LINE)))
             .into_any_element(),
     };
     div()
@@ -74,7 +74,7 @@ pub fn progress_list(
             .gap(u(9.))
             .px(u(10.))
             .py(u(4.))
-            .child(progress_mark(m))
+            .child(progress_mark(m, AgentLook::Claude))
             .child(row_text(t, m))
             .into_any_element()
     });
@@ -90,7 +90,7 @@ pub fn progress_list(
             .px(u(10.))
             .py(u(4.))
             .cursor_pointer()
-            .child(progress_mark(mark))
+            .child(progress_mark(mark, AgentLook::Claude))
             .child(row_text(t, mark))
             .on_click(move |_, w, cx| on(i, w, cx))
             .into_any_element()
@@ -178,7 +178,7 @@ pub fn plan_float(id: impl Into<ElementId>, p: PlanFloat) -> AnyElement {
                 .size(u(14.))
                 .child(crate::shapes::progress_ring(
                     frac,
-                    color(PLAN_RING_TRACK),
+                    grey(PLAN_RING_TRACK),
                     color(PLAN_DONE),
                 )),
         )
@@ -221,7 +221,7 @@ pub fn plan_float(id: impl Into<ElementId>, p: PlanFloat) -> AnyElement {
                 .items_start()
                 .gap(u(9.))
                 .py(u(4.))
-                .child(progress_mark(m))
+                .child(progress_mark(m, p.agent))
                 .child(if m == PlanMark::Done {
                     t.line_through()
                 } else {

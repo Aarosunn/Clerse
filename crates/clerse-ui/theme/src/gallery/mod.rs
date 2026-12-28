@@ -116,7 +116,7 @@ fn selected_body() -> Div {
                         ))),
                 )
                 .child(div().absolute().right_0().bottom_0().child(tool_tail(
-                    1.,
+                    (1., AgentLook::Claude),
                     "3.1s",
                     ToolMark::Done,
                     tool_unfold(1., AgentLook::Claude).into_any_element(),
@@ -324,10 +324,10 @@ fn canvas_page() -> impl IntoElement {
                             .inlines(&said("control_request already carries the tool name, so each pending entry can look up its own deadline. I'd keep one default and let a few tools override it.")),
                     )
                     .into_any_element(),
-                tool_row_warned(TYPE_TOOL_LINE, Some(TEXT_HINT), ToolText { lead: "Edit", rest: "src/settings.rs", note: "+22 \u{2212}4", ..Default::default() }, None, ToolMark::Done, None)
+                tool_row_warned((TYPE_TOOL_LINE, AgentLook::Claude), Some(TEXT_HINT), ToolText { lead: "Edit", rest: "src/settings.rs", note: "+22 \u{2212}4", ..Default::default() }, None, ToolMark::Done, None)
                     .into_any_element(),
                 tool_row_warned(
-                    TYPE_TOOL_LINE,
+                    (TYPE_TOOL_LINE, AgentLook::Claude),
                     Some(TEXT_HINT),
                     ToolText { lead: "Edit", rest: "views/input.rs", note: "+2 \u{2212}4", ..Default::default() },
                     None,
@@ -336,7 +336,7 @@ fn canvas_page() -> impl IntoElement {
                 )
                 .into_any_element(),
                 tool_row_warned(
-                    TYPE_TOOL_LINE,
+                    (TYPE_TOOL_LINE, AgentLook::Claude),
                     Some(ACCENT_TEXT),
                     ToolText { lead: "Edited 2 files", counts: "+24 \u{2212}8", note: "3.1s", ..Default::default() },
                     None,
