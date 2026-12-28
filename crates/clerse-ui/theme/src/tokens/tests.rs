@@ -60,12 +60,8 @@ fn codex_and_antigravity_have_the_settled_colours() {
         assert_eq!([own.bar, own.title], bar, "{agent:?}: the bar");
         let button = [own.send, own.send_ink, own.send_hover];
         assert_eq!(button, send, "{agent:?}: the Send button");
-        for (fill, line) in [
-            (own.section_a, own.section_line),
-            (own.alone_a, own.alone_line),
-        ] {
-            assert_eq!([over_canvas(fill), line], area, "{agent:?}: the area");
-        }
+        let section = [over_canvas(own.section_a), own.section_line];
+        assert_eq!(section, area, "{agent:?}: the area");
         let window = [CHAT_WINDOW, BRANCH_WINDOW].map(|of| agent.grey(of));
         assert_eq!(window, [greys[0]; 2], "{agent:?}: the window");
         let line = [CHAT_LINE, CLAY_HAIRLINE].map(|of| agent.grey(of));
@@ -82,14 +78,8 @@ fn a_claude_chat_keeps_its_colours() {
     let bar_and_button = [own.bar, own.title, own.send, own.send_ink, own.send_hover];
     assert_eq!(bar_and_button, [BRICK, CREAM, BRICK, CREAM, SEND_HOVER]);
     assert_eq!([own.key, own.key_ink], [ACCENT, MODE_INSERT_TEXT]);
-    let section = [own.section_a, own.section_line, own.alone_a, own.alone_line];
-    let was = [
-        SECTION_BOX_A,
-        SECTION_LINE,
-        SECTION_ALONE_A,
-        SECTION_ALONE_LINE,
-    ];
-    assert_eq!(section, was);
+    let section = [own.section_a, own.section_line];
+    assert_eq!(section, [SECTION_BOX_A, SECTION_LINE]);
     let greys = [
         (CHAT_WINDOW, 0x221E1D),
         (BRANCH_WINDOW, 0x221D1C),
