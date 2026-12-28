@@ -33,7 +33,7 @@ pub(super) fn first_attempt(db: &Connection, id: NodeId) -> DbResult<NodeId> {
     Ok(first.unwrap_or(id))
 }
 
-pub(super) fn stand_on(db: &Connection, id: NodeId) -> DbResult<()> {
+fn stand_on(db: &Connection, id: NodeId) -> DbResult<()> {
     replace_all(db, first_attempt(db, id)?)?;
     db.execute(
         "UPDATE nodes SET replaced = 0, updated_at = ?2 WHERE id = ?1",

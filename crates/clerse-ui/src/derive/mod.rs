@@ -11,7 +11,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use clerse_protocol::{
     AgentStatus, Author, Driver, EndReason, FIRST_ACCOUNT, FileChange, FilePatch, Node, NodeId,
     NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, ProjectId, Role, RuleSource,
-    SectionLayout, SectionTile, TaskStatus, ToolCall, ToolKind, ToolStop, WindowKind,
+    SectionLayout, SectionTile, TaskStatus, ToolCall, ToolKind, ToolStop,
 };
 use serde_json::Value;
 
@@ -134,9 +134,26 @@ impl UiState {
             if s.root == NO_CHAT || stored(s.root) {
                 self.laid.remove(&s.root);
             } else {
-                self.laid.insert(s.root, s.clone());
+                self.laid.entry(s.root).or_insert_with(|| s.clone());
             }
         }
+    }
+
+    pub fn changed_since_laid(&self, drawn: &[Drawn]) -> Vec<SectionLayout> {
+        let changed = |now: &&SectionLayout| {
+            self.laid.get(&now.root).is_some_and(|was| {
+                let there = SectionLayout {
+                    x: now.x,
+                    y: now.y,
+                    ..was.clone()
+                };
+                there != **now
+            })
+        };
+        (drawn.iter().map(|s| &s.layout))
+            .filter(changed)
+            .cloned()
+            .collect()
     }
 
     pub fn retain_nodes(&mut self, nodes: &[Node]) {
@@ -201,6 +218,7 @@ pub(crate) struct Work {
     pub rows: usize,
     pub read: usize,
     pub parsed: usize,
+    pub searched_for_address: usize,
 }
 
 #[cfg(test)]
@@ -520,7 +538,9 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         let home = (ui.homes.get(root).copied())
             .unwrap_or_else(|| Home::new(ui.new_chat_size(), !open.views.is_empty()));
         let at = (f64::from(flow.0), f64::from(flow.1));
-        let mut base = stored_section(model, ui, *root)
+        let stored = stored_section(model, ui, *root);
+        let flows = stored.is_none();
+        let mut base = stored
             .or_else(|| {
                 let was = ui.laid.get(root)?.clone();
                 Some(SectionLayout {
@@ -533,9 +553,18 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         for (_, tab) in ui.peeked.iter().filter(|(chat, _)| chat == root) {
             views_window::show(&mut base, *tab);
         }
+        let mut layout = section::settle(&base, &home, &open);
+        if flows {
+            let saved = model.layout.iter().flat_map(|l| &l.sections);
+            let others: Vec<_> = saved
+                .filter(|s| chat_of.contains_key(&(s.root as WinId)))
+                .collect();
+            section::go_below(&mut layout, &others);
+            top = layout.y as f32;
+        }
         let drawn = Drawn {
             id,
-            layout: section::settle(&base, &home, &open),
+            layout,
             home,
             open,
             views: own
@@ -874,17 +903,7 @@ fn stored_section(model: &Model, ui: &UiState, root: NodeId) -> Option<SectionLa
         NO_CHAT => ui.new_chat_boxes.get(&model.project?),
         _ => saved?.sections.iter().find(|s| s.root == root),
     };
-    if let Some(s) = held.or_else(stored) {
-        return Some(s.clone());
-    }
-    let p = (saved?.windows.iter()).find(|p| p.kind == WindowKind::Chat && p.id == root)?;
-    let size = if p.w > 0. && p.h > 0. {
-        (p.w as f32, p.h as f32)
-    } else {
-        ui.new_chat_size()
-    };
-    let at = (p.x - section::PAD, p.y - section::HEAD);
-    Some(Home::new(size, false).layout(root, at))
+    held.or_else(stored).cloned()
 }
 
 fn section_state(main: &Win, branches: &[Win]) -> clerse_theme::components::SectionState {

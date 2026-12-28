@@ -206,7 +206,7 @@ fn empty_project(
     };
     let nodes = (Call::NodeList { project_id: 1 }, json!([]));
     let camera = json!({"x": 900., "y": 900., "zoom": 0.4});
-    let layout = json!({"windows": [], "camera": camera});
+    let layout = json!({"camera": camera});
     let layout = (Call::CanvasGet { project_id: 1 }, layout);
     let mut answers = vec![nodes, layout];
     if layout_first {

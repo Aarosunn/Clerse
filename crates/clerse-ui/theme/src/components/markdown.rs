@@ -176,7 +176,7 @@ static NOTE: Measures = Measures {
     headings: [19. / TYPE_BODY, 16. / TYPE_BODY, 1.],
     heading_line: Some(1.35),
     heading_top: 8. / TYPE_BODY,
-    block_gap: 10. / TYPE_BODY,
+    block_gap: NOTE_BLOCK_GAP / TYPE_BODY,
     item_gap: 4. / TYPE_BODY,
     in_item_gap: 4. / TYPE_BODY,
     marker: 18. / TYPE_BODY,
@@ -188,6 +188,7 @@ static NOTE: Measures = Measures {
 };
 
 pub const NOTE_LINE: f32 = 1.6;
+pub const NOTE_BLOCK_GAP: f32 = 10.;
 pub const NOTE_PAD: (f32, f32) = (16., 14.);
 pub const NOTE_HINT: &str = "Write a note";
 
@@ -234,6 +235,12 @@ impl NoteParts {
     }
 }
 
+pub fn note_words(blocks: &Blocks) -> Markdown {
+    let mut words = markdown_shared(blocks.clone(), TYPE_BODY).line(NOTE_LINE);
+    words.cx.measures = &NOTE;
+    words
+}
+
 pub fn note_page(blocks: &Blocks, texts: &DrawnTexts, edition: usize, on_tick: ItemHandler) -> Div {
     let (x, y) = NOTE_PAD;
     let page = (div().flex_grow_1().flex_shrink_0().px(u(x)).py(u(y))).cursor_text();
@@ -241,8 +248,7 @@ pub fn note_page(blocks: &Blocks, texts: &DrawnTexts, edition: usize, on_tick: I
         let hint = text(TYPE_BODY, NOTE_PLACEHOLDER).line_height(gpui::relative(NOTE_LINE));
         return page.child(hint.child(NOTE_HINT));
     }
-    let mut words = markdown_shared(blocks.clone(), TYPE_BODY).line(NOTE_LINE);
-    words.cx.measures = &NOTE;
+    let mut words = note_words(blocks);
     words.note = Some(NoteParts {
         texts: texts.clone(),
         checkboxes: Cell::new(0),

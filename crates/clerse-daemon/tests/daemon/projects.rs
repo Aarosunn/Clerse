@@ -311,13 +311,12 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
         .await["id"]
         .as_i64()
         .unwrap();
-    let empty = json!({"windows": []});
+    let empty = json!({});
     assert_eq!(
         c.call("canvas.get", json!({"project_id": pid})).await,
         empty
     );
     let layout = json!({"camera": {"x": -5.0, "y": 3.0, "zoom": 0.5},
-        "windows": [{"kind": "view", "id": 1, "x": 10.0, "y": 20.0, "w": 640.0, "h": 480.0}],
         "sections": [{"root": 1, "x": -4.0, "y": 8.5, "w": 1800.0, "h": 900.0, "chat_w": 777.0,
             "col": {"split": {"dir": "column", "share": 0.7,
                 "a": {"leaf": "chat"}, "b": {"leaf": {"shells": 1}}}},
@@ -337,7 +336,6 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
         .call("canvas.set", json!({"project_id": pid, "layout": layout}))
         .await;
     assert_eq!(r, json!(null));
-    let win = |k: &str, w: f64| json!({"kind": k, "id": 1, "x": 0.0, "y": 0.0, "w": w, "h": 1.0});
     let sections = |n: usize, with: Value| {
         let mut s = json!({"root": 1, "x": 0.0, "y": 0.0, "w": 900.0, "h": 600.0, "chat_w": 400.0});
         s.as_object_mut()
@@ -421,14 +419,6 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
             json!({"project_id": pid, "layout": {"camera": {"x": 0.0, "y": 0.0, "zoom": 0.0}}}),
             "bad_request",
         ),
-        (
-            json!({"project_id": pid, "layout": {"windows": [win("terminal", 1.0)]}}),
-            "bad_request",
-        ),
-        (
-            json!({"project_id": pid, "layout": {"windows": [win("view", -1.0)]}}),
-            "bad_request",
-        ),
     ] {
         let e = c.try_call("canvas.set", p.clone()).await.unwrap_err();
         assert_eq!(e.0, code, "{p}: {e:?}");
@@ -452,7 +442,7 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
     c.call(
         "settings.set",
         json!({"scope": format!("project:{pid2}"), "key": "canvas_layout",
-            "value": {"camera": {"x": 0.0, "y": 0.0, "zoom": 0.0}, "windows": []}}),
+            "value": {"camera": {"x": 0.0, "y": 0.0, "zoom": 0.0}}}),
     )
     .await;
     assert_eq!(
@@ -477,6 +467,38 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
 }
 
 #[tokio::test]
+async fn a_canvas_with_the_old_window_list_still_opens() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let scope = format!("project:{pid}");
+    let layout = json!({"camera": {"x": -5.0, "y": 3.0, "zoom": 0.5},
+        "sections": [{"root": root, "x": 5.0, "y": 0.0, "w": 900.0, "h": 700.0,
+            "chat_w": 872.0, "col": {"leaf": "chat"}}]});
+    let mut old = layout.clone();
+    old["windows"] = json!([
+        {"kind": "terminal", "id": 1, "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0},
+        {"kind": "view", "id": 2, "x": 0.0, "y": 0.0, "w": -1.0, "h": 1.0}]);
+    let stored = json!({"scope": scope, "key": "canvas_layout", "value": old});
+    c.call("settings.set", stored).await;
+    let get = json!({"project_id": pid});
+    assert_eq!(c.call("canvas.get", get.clone()).await, layout);
+    let unread: i64 = env.db().value(
+        "SELECT count(*) FROM settings WHERE scope = ?1 AND key LIKE 'canvas_layout_unread:%'",
+        [&scope],
+    );
+    assert_eq!(unread, 0, "it was not set aside");
+
+    let set = json!({"project_id": pid, "layout": old});
+    assert_eq!(c.call("canvas.set", set).await, json!(null));
+    let kept: String = env.db().value(
+        "SELECT value_json FROM settings WHERE scope = ?1 AND key = 'canvas_layout'",
+        [&scope],
+    );
+    assert_eq!(serde_json::from_str::<Value>(&kept).unwrap(), layout);
+}
+
+#[tokio::test]
 async fn a_canvas_made_from_an_older_one_is_refused() {
     let env = Env::new("allow").await;
     let (mut a, mut b) = (env.client().await, env.client().await);
@@ -484,7 +506,7 @@ async fn a_canvas_made_from_an_older_one_is_refused() {
     let get = json!({"project_id": pid});
     a.call("canvas.get", get.clone()).await;
     let mut old = b.call("canvas.get", get.clone()).await;
-    let section = json!({"windows": [], "sections": [{"root": root, "x": 5.0, "y": 0.0,
+    let section = json!({"sections": [{"root": root, "x": 5.0, "y": 0.0,
         "w": 900.0, "h": 700.0, "chat_w": 900.0}]});
     let set = |layout: &Value| json!({"project_id": pid, "layout": layout});
     a.call("canvas.set", set(&section)).await;

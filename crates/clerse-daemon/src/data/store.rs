@@ -18,6 +18,7 @@ mod canvas_chats;
 mod clear;
 mod collections;
 mod cost;
+mod erased_plans;
 mod events;
 mod live;
 mod messages;
@@ -31,6 +32,8 @@ mod purge;
 mod reports;
 mod saved_prompts;
 mod schema;
+#[cfg(test)]
+mod sessions;
 mod settings;
 mod shape;
 mod shells;

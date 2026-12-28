@@ -227,7 +227,7 @@ fn long_reply(it: &Item) -> Option<&Blocks> {
     }
 }
 
-fn redraw_after_jump(
+pub(super) fn redraw_after_jump(
     scroll: ScrollHandle,
     planned: Pixels,
     margin: Pixels,

@@ -4,7 +4,7 @@ use crate::execution::reply;
 use crate::execution::start::check_options;
 use crate::features::agents::refuse_agents_chat;
 use crate::features::describe::shorten;
-use crate::features::{mode, saved_prompts, views};
+use crate::features::{mode, plan, saved_prompts, views};
 use crate::{App, STOP_WAIT};
 use clerse_protocol::FIRST_ACCOUNT;
 use clerse_protocol::{
@@ -297,6 +297,7 @@ pub(crate) async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Nod
     for n in &back {
         app.emit(node.project_id, Event::NodeCreated { node: n.clone() });
     }
+    plan::announce_restored(app, &back);
     views::announce_calls(app, node.project_id, &under);
     saved_prompts::announce_restored(app, node.project_id, &under);
     app.inbox_changed.notify_waiters();

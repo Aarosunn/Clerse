@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use clerse_math::doc::as_typed;
 use clerse_protocol::{
-    Aside, AsideId, Call, Node, NodeId, NodeStatus, Role, ViewItem, ViewKind, ViewState,
+    Aside, AsideId, Call, Node, NodeId, NodeStatus, Role, ViewId, ViewItem, ViewKind, ViewState,
 };
 use clerse_theme::components::{self as ui, BtwAction, RingHandler};
 use clerse_theme::motion::FLASH_MS;
@@ -19,7 +19,7 @@ use gpui::{
 use crate::app::workbench::{FlashAt, Workbench};
 use crate::canvas::scene::{Rect, WinId, WinKind};
 use crate::chat::input::Submitted;
-use crate::chat::live::unix_ms;
+use crate::chat::live::{Live, unix_ms};
 use crate::chat::note_editor::{NoteEditor, btw_box};
 use crate::chat::queue::Message;
 use crate::figures::Change;
@@ -304,18 +304,21 @@ impl Workbench {
     }
 
     fn refuses_btw(&mut self, win: WinId, cx: &mut Context<Self>) -> bool {
-        let node = self.btw_node(win);
-        let Some(l) = self.live_mut() else {
-            return false;
+        let Some(node) = self.btw_node(win) else {
+            return self.figure_lost_its_chat(win, cx);
         };
-        let why = node.and_then(|n| l.model.lacks(n, crate::derive::Lack::Asides));
-        let refuses = why.is_some();
-        if let Some(why) = why {
+        let lacks = |l: &Live| l.model.lacks(node, crate::derive::Lack::Asides);
+        let why = self.live_ref().and_then(lacks);
+        why.is_some_and(|why| self.refuse_btw(why, cx))
+    }
+
+    fn refuse_btw(&mut self, why: String, cx: &mut Context<Self>) -> bool {
+        if let Some(l) = self.live_mut() {
             l.model.notice(why);
             l.dirty = true;
-            cx.notify();
         }
-        refuses
+        cx.notify();
+        true
     }
 
     pub(crate) fn toggle_btw_history(
@@ -505,6 +508,7 @@ impl Workbench {
             return self.fill_btw(q, cx);
         }
         let Some(node) = self.btw_node(win) else {
+            self.figure_lost_its_chat(win, cx);
             return self.fill_btw(q, cx);
         };
         let prompt = q.clone();
@@ -657,7 +661,7 @@ impl Workbench {
         let focused = p.input.read(cx).focus.is_focused(window);
         let this = cx.entity().downgrade();
         let lit = matches!(mode, BtwMode::History { .. });
-        let head = self.head_el(lit, Some(&this));
+        let head = self.head_el(lit, view_of_win(p.win), Some(&this));
         let body = match mode {
             BtwMode::Ask => self.ask_el(p, focused, &this, cx),
             BtwMode::History { open } => {
@@ -693,11 +697,20 @@ impl Workbench {
             false,
             false,
             false,
-            [self.head_el(true, Some(&this)), body],
+            [self.head_el(true, None, Some(&this)), body],
         )
     }
 
-    fn head_el(&self, history: bool, this: Option<&gpui::WeakEntity<Workbench>>) -> AnyElement {
+    fn head_el(
+        &self,
+        history: bool,
+        figure: Option<ViewId>,
+        this: Option<&gpui::WeakEntity<Workbench>>,
+    ) -> AnyElement {
+        let hint = match figure {
+            Some(_) => "btw history: past side questions about this figure",
+            None => "btw history: past side questions of this chat",
+        };
         let go = |f: fn(&mut Workbench, &mut Window, &mut Context<Workbench>)| -> RingHandler {
             match this {
                 Some(this) => handler(this.clone(), f),
@@ -721,7 +734,7 @@ impl Workbench {
                     .child(div().mr(u(-4.)).child(ui::popout_glyph(
                         "btw-history",
                         clerse_theme::Icon::History,
-                        "btw history: past side questions of this chat",
+                        hint,
                         history,
                         go(super::app::workbench::Workbench::toggle_btw_mode),
                     )))

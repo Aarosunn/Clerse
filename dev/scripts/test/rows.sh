@@ -533,7 +533,7 @@ s_S31() { opens_and_closes click_on rail-Settings; }
 reset_view() {
   [ -z "${only_b:-}" ] || return 0
   live_stop_ui
-  q canvas.set '{"project_id":1,"layout":{"camera":{"x":-102.4444580078125,"y":-11.333333015441896,"zoom":0.8999999761581421},"windows":[]}}' >/dev/null
+  q canvas.set '{"project_id":1,"layout":{"camera":{"x":-102.4444580078125,"y":-11.333333015441896,"zoom":0.8999999761581421}}}' >/dev/null
   live_launch_ui || return 1
   click_on ws-row-0
   until_ok 10 live_canvas_ready || echo "rows: the canvas did not come back after reset_view" >&2

@@ -297,6 +297,7 @@ fn undo_of_a_branch_takes_every_attempt_of_its_first_message(cx: &mut TestAppCon
         m.nodes.iter().map(|n| n.id).collect::<Vec<_>>()
     });
     assert_eq!(left, [1, 2]);
+    sent(&wb, cx);
     cx.simulate_keystrokes("ctrl-r");
     assert_eq!(sent(&wb, cx), [Call::NodeRestore { node_id: 3 }]);
 }
@@ -413,17 +414,6 @@ pub(super) fn places(calls: &[Call]) -> Vec<Option<clerse_protocol::ViewPlace>> 
             Call::ViewUpdate { place, .. } => Some(*place),
             _ => None,
         })
-        .collect()
-}
-
-pub(super) fn placements(calls: &[Call]) -> Vec<clerse_protocol::WindowPlacement> {
-    calls
-        .iter()
-        .filter_map(|c| match c {
-            Call::CanvasSet { layout, .. } => Some(layout.windows.clone()),
-            _ => None,
-        })
-        .flatten()
         .collect()
 }
 
@@ -609,7 +599,7 @@ fn a_title_drag_carries_the_chats_view_tile(cx: &mut TestAppContext) {
     let calls = sent(&wb, cx);
     assert_eq!(sections_saved(&calls).len(), 1, "saved once: {calls:?}");
     assert!(
-        placements(&calls).is_empty(),
+        places(&calls).is_empty(),
         "the View has no place of its own"
     );
     assert_eq!(rect_of(&wb, cx, view), v1);
@@ -642,7 +632,7 @@ fn a_press_on_a_head_button_does_not_drag(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(x + point(px(80.), px(60.)), MouseButton::Left, m);
     cx.run_until_parked();
     assert_eq!(rect_of(&wb, cx, id), before);
-    assert!(placements(&sent(&wb, cx)).is_empty());
+    assert!(sections_saved(&sent(&wb, cx)).is_empty());
 }
 
 #[gpui::test]

@@ -445,9 +445,10 @@ impl SessionReply {
 
 #[cfg(test)]
 mod tests {
+    use crate::features::session_files::SessionFiles;
     use crate::features::transcripts::cwd_key;
     use crate::{
-        SessionFiles, SessionMessage, SessionMessages, SessionRead, SessionReply, SessionSaid,
+        SessionMessage, SessionMessages, SessionRead, SessionReply, SessionSaid,
         read_session_messages,
     };
     use clerse_protocol::{
@@ -486,7 +487,7 @@ mod tests {
         }
 
         fn listed(&self) -> usize {
-            let listed = SessionFiles::new()
+            let listed = SessionFiles::default()
                 .list(&self.root, Path::new(PROJECT))
                 .unwrap();
             listed.first().map_or(0, |s| s.messages as usize)

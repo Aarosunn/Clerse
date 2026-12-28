@@ -1,5 +1,6 @@
 use super::*;
 use proptest::prelude::*;
+use proptest::test_runner::RngSeed;
 
 fn p(inl: Vec<Inline>) -> Block {
     Block::Paragraph(inl)
@@ -399,6 +400,670 @@ fn a_link_on_its_way_shows_its_text_and_not_its_address() {
     }
 }
 
+fn links_of(blocks: &[Block]) -> Vec<(String, String)> {
+    fn of_runs(runs: &[Inline], out: &mut Vec<(String, String)>) {
+        let linked = runs
+            .iter()
+            .filter_map(|r| Some((r.text.clone(), r.link.clone()?)));
+        out.extend(linked);
+    }
+    let mut out = vec![];
+    for b in blocks {
+        match b {
+            Block::Paragraph(v) | Block::Heading { inlines: v, .. } => of_runs(v, &mut out),
+            Block::List { items, .. } => {
+                items.iter().for_each(|i| out.extend(links_of(&i.blocks)));
+            }
+            Block::Quote(inner) => out.extend(links_of(inner)),
+            Block::Table(t) => {
+                let cells = t.header.iter().chain(t.rows.iter().flatten());
+                cells.for_each(|c| of_runs(c, &mut out));
+            }
+            Block::CodeBlock { .. } | Block::Rule | Block::Formula(_) => {}
+        }
+    }
+    out
+}
+
+#[test]
+fn a_plain_https_address_is_a_link_to_itself() {
+    let table: &[(&str, &[&str])] = &[
+        ("https://a.b", &["https://a.b"]),
+        (
+            "see https://a.b/x?y=1&z=%20#c now",
+            &["https://a.b/x?y=1&z=%20#c"],
+        ),
+        (
+            "https://a.b/x\nhttps://c.d/",
+            &["https://a.b/x", "https://c.d/"],
+        ),
+        ("Read https://a.b/x.", &["https://a.b/x"]),
+        ("https://a.b/x.html, then", &["https://a.b/x.html"]),
+        ("Is it https://a.b/x?!", &["https://a.b/x"]),
+        ("(https://a.b/x)", &["https://a.b/x"]),
+        ("(see https://a.b/x).", &["https://a.b/x"]),
+        ("[https://a.b/x]", &["https://a.b/x"]),
+        ("(https://a.b/x_(y))", &["https://a.b/x_(y)"]),
+        (
+            "\"https://a.b/x\", '\u{201c}https://c.d\u{201d}'",
+            &["https://a.b/x", "https://c.d"],
+        ),
+        (
+            "**https://a.b/x**: *https://c.d*.",
+            &["https://a.b/x", "https://c.d"],
+        ),
+        ("https://a.b/__init__.py", &["https://a.b/__init__.py"]),
+        (
+            "https://a.b/_x_/*y*/~~z~~/",
+            &["https://a.b/_x_/*y*/~~z~~/"],
+        ),
+        ("https://a.b/***x***/", &["https://a.b/***x***/"]),
+        ("**https://a.b/_x_**", &["https://a.b/_x_"]),
+        ("https://a.b/x\\_y", &["https://a.b/x_y"]),
+        ("# https://a.b/x", &["https://a.b/x"]),
+        (
+            "- https://a.b/x\n  > https://c.d",
+            &["https://a.b/x", "https://c.d"],
+        ),
+        (
+            "|https://a.b|c|\n|-|-|\n|d|https://c.d/_x_|",
+            &["https://a.b", "https://c.d/_x_"],
+        ),
+        ("<p>https://a.b</p>", &["https://a.b"]),
+        (
+            "> > > > > > > > > > > - https://a.b/__init__.py.",
+            &["https://a.b/__init__.py"],
+        ),
+        ("https://a.b/https://c.d", &["https://a.b/https://c.d"]),
+        ("\u{8bf7}\u{770b}https://a.b/x", &["https://a.b/x"]),
+        (
+            "caf\u{e9} https://\u{e9}.b/\u{e9}.",
+            &["https://\u{e9}.b/\u{e9}"],
+        ),
+    ];
+    for streaming in [false, true] {
+        for (text, addresses) in table {
+            let want: Vec<_> = addresses
+                .iter()
+                .map(|a| (a.to_string(), a.to_string()))
+                .collect();
+            assert_eq!(
+                links_of(&parse(text, streaming)),
+                want,
+                "{text:?}, {streaming}"
+            );
+        }
+    }
+}
+
+#[test]
+fn bold_text_beside_an_address_stays_bold() {
+    let link = |address: &str| t(address).link(address);
+    let x = || link("https://a.b/x");
+    let table = [
+        (
+            "**https://a.b/x**\u{2014}**the docs**",
+            vec![x().bold(), t("\u{2014}"), t("the docs").bold()],
+        ),
+        (
+            "**https://a.b/x**/**https://c.d**",
+            vec![x().bold(), t("/"), link("https://c.d").bold()],
+        ),
+        (
+            "**https://a.b/x**(*beta*)",
+            vec![x().bold(), t("("), t("beta").italic(), t(")")],
+        ),
+        (
+            "https://a.b/x.**Note** it",
+            vec![x(), t("."), t("Note").bold(), t(" it")],
+        ),
+        (
+            "https://a.b/x**Note**, ~~old~~",
+            vec![x(), t("Note").bold(), t(", "), t("old").strike()],
+        ),
+        (
+            "https://a.b/x\u{2014}**not** it",
+            vec![x(), t("\u{2014}"), t("not").bold(), t(" it")],
+        ),
+        (
+            "https://a.b/x\u{3002}**\u{6ce8}\u{610f}**\u{ff1a}",
+            vec![
+                x(),
+                t("\u{3002}"),
+                t("\u{6ce8}\u{610f}").bold(),
+                t("\u{ff1a}"),
+            ],
+        ),
+        (
+            "**https://a.b/x**: https://a.b/x#y.__init__",
+            vec![x().bold(), t(": "), link("https://a.b/x#y.__init__")],
+        ),
+    ];
+    for streaming in [false, true] {
+        for (text, want) in &table {
+            assert_eq!(
+                parse(text, streaming),
+                vec![p(want.clone())],
+                "{text:?}, {streaming}"
+            );
+        }
+    }
+    for on_its_way in ["**https://a.b/x**\u{2014}**the do", "https://a.b/x.**No"] {
+        let closed = format!("{on_its_way}**");
+        assert_eq!(parse(on_its_way, true), parse(&closed, false));
+    }
+}
+
+#[test]
+fn an_address_ends_at_punctuation_of_any_script_but_not_at_its_letters() {
+    let table = [
+        ("https://a.b/x\u{2014}see the rest", "https://a.b/x"),
+        ("https://a.b\u{2014}not c.d", "https://a.b"),
+        ("https://a.b/x\u{2026}and", "https://a.b/x"),
+        ("\u{201c}https://a.b/x\u{201d}and", "https://a.b/x"),
+        ("https://a.b\u{2019}s docs", "https://a.b"),
+        (
+            "\u{ff08}\u{89c1}https://a.b/x\u{ff09}\u{7136}",
+            "https://a.b/x",
+        ),
+        ("https://a.b/x\u{3002}\u{7136}", "https://a.b/x"),
+        ("https://a.b/x\u{ff0c}\u{7136}", "https://a.b/x"),
+        ("\u{300c}https://a.b/x\u{300d}\u{7136}", "https://a.b/x"),
+        (
+            "https://a.b/\u{4e2d}\u{6587}/\u{fc}.",
+            "https://a.b/\u{4e2d}\u{6587}/\u{fc}",
+        ),
+        (
+            "https://a.b/\u{30b8}\u{30fb}\u{30ec} x",
+            "https://a.b/\u{30b8}\u{30fb}\u{30ec}",
+        ),
+        ("https://a.b/\u{928}\u{94d} x", "https://a.b/\u{928}\u{94d}"),
+    ];
+    for streaming in [false, true] {
+        for (text, address) in table {
+            let want = vec![(address.to_string(), address.to_string())];
+            assert_eq!(
+                links_of(&parse(text, streaming)),
+                want,
+                "{text:?}, {streaming}"
+            );
+        }
+    }
+}
+
+#[test]
+fn code_and_what_is_no_whole_address_get_no_link() {
+    for text in [
+        "`https://a.b`",
+        "`` git clone https://a.b/x ``",
+        "```\nhttps://a.b\n```",
+        "    https://a.b",
+        "https://",
+        "https://...",
+        "https://<host>/x",
+        "git+https://a.b",
+        "xhttps://a.b",
+        "[https://a.b]()",
+    ] {
+        for streaming in [false, true] {
+            assert_eq!(
+                links_of(&parse(text, streaming)),
+                [],
+                "{text:?}, {streaming}"
+            );
+        }
+    }
+    let to = |text: &str, address: &str| vec![(text.to_string(), address.to_string())];
+    let written = parse("[https://a.b](https://c.d/x)", false);
+    assert_eq!(links_of(&written), to("https://a.b", "https://c.d/x"));
+}
+
+#[test]
+fn a_plain_address_on_its_way_is_never_more_than_what_was_written() {
+    for (before, address, after) in [
+        ("See ", "https://a.b/__init__.py", ". Then"),
+        ("**See (", "https://a.b/_x/~~y~~/*z", ").** Then"),
+        ("_See ", "https://a.b/_x/y", " now"),
+        ("- one\n- *two* ", "https://a.b/x_(y)", ", three"),
+    ] {
+        let whole = format!("{before}{address}{after}");
+        let first = before.len() + "https://".len() + 1;
+        for at in first..=whole.len() {
+            let drawn = parse(&whole[..at], true);
+            let [(text, link)] = &links_of(&drawn)[..] else {
+                panic!("{:?}: {drawn:?}", &whole[..at])
+            };
+            assert_eq!(text, link);
+            assert!(
+                address.starts_with(link.as_str()),
+                "{link} in {:?}",
+                &whole[..at]
+            );
+            if at >= before.len() + address.len() {
+                assert_eq!(link, address, "{:?}", &whole[..at]);
+            }
+            assert_eq!(text_of(&drawn).matches("https://").count(), 1);
+        }
+    }
+}
+
+#[test]
+fn italic_text_around_an_address_stays_italic_while_it_is_written() {
+    for (written, shown) in [
+        (
+            "_Source: https://a.b/x/__init__.py_",
+            "Source: https://a.b/x/__init__.py",
+        ),
+        ("_See https://a.b/_x_/y now_", "See https://a.b/_x_/y now"),
+        ("_See **https://a.b/_x** now_", "See https://a.b/_x now"),
+        (
+            "*See https://a.b/*x*/y, _z_ now*",
+            "See https://a.b/*x*/y, z now",
+        ),
+    ] {
+        for at in 2..=written.len() {
+            let drawn = parse(&written[..at], true);
+            let [Block::Paragraph(runs)] = &drawn[..] else {
+                panic!("{:?}: {drawn:?}", &written[..at])
+            };
+            assert!(
+                runs.iter().all(|r| r.italic),
+                "{:?}: {runs:?}",
+                &written[..at]
+            );
+            let text = text_of(&drawn);
+            assert!(shown.starts_with(&text), "{:?}: {text:?}", &written[..at]);
+        }
+    }
+    let items = "- _one\n- https://a.b/_x/y";
+    assert_eq!(text_of(&parse(items, true)), "_onehttps://a.b/_x/y");
+}
+
+#[test]
+fn italic_text_ends_behind_an_address_and_not_inside_it() {
+    let link = |address: &str| t(address).link(address);
+    let table = [
+        (
+            "_Source: https://a.b/_next/data.js_",
+            vec![
+                t("Source: ").italic(),
+                link("https://a.b/_next/data.js").italic(),
+            ],
+        ),
+        (
+            "_Source: https://a.b/_index.md_.",
+            vec![
+                t("Source: ").italic(),
+                link("https://a.b/_index.md").italic(),
+                t("."),
+            ],
+        ),
+        (
+            "_See https://a.b/_next/x for more_",
+            vec![
+                t("See ").italic(),
+                link("https://a.b/_next/x").italic(),
+                t(" for more").italic(),
+            ],
+        ),
+        (
+            "_Source: https://a.b/Rust_(language)_",
+            vec![
+                t("Source: ").italic(),
+                link("https://a.b/Rust_(language)").italic(),
+            ],
+        ),
+        (
+            "_See https://a.b/_x_ now_",
+            vec![
+                t("See ").italic(),
+                link("https://a.b/_x_").italic(),
+                t(" now").italic(),
+            ],
+        ),
+        (
+            "_See https://a.b/__init___",
+            vec![t("See ").italic(), link("https://a.b/__init__").italic()],
+        ),
+        (
+            "*See https://a.b/*x*",
+            vec![t("See ").italic(), link("https://a.b/*x").italic()],
+        ),
+        (
+            "_https://a.b/_x_, _https://c.d/_y_",
+            vec![
+                link("https://a.b/_x").italic(),
+                t(", "),
+                link("https://c.d/_y").italic(),
+            ],
+        ),
+        (
+            "https://a.b/_x_ and _b_",
+            vec![link("https://a.b/_x_"), t(" and "), t("b").italic()],
+        ),
+        (
+            "[https://a.b/_x_](https://c.d/_y_)",
+            vec![t("https://a.b/_x_").link("https://c.d/_y_")],
+        ),
+        ("<https://a.b/_x_>", vec![link("https://a.b/_x_")]),
+        ("`https://a.b/_x_`", vec![t("https://a.b/_x_").code()]),
+    ];
+    for streaming in [false, true] {
+        for (text, want) in &table {
+            assert_eq!(
+                parse(text, streaming),
+                vec![p(want.clone())],
+                "{text:?}, {streaming}"
+            );
+        }
+    }
+    assert_eq!(
+        parse("`https://a.b/_x", true),
+        parse("`https://a.b/_x`", false)
+    );
+}
+
+fn assert_drawn_finished_and_on_its_way(table: &[(&str, Vec<Inline>)]) {
+    for streaming in [false, true] {
+        for (text, want) in table {
+            assert_eq!(
+                parse(text, streaming),
+                vec![p(want.clone())],
+                "{text:?}, {streaming}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_mark_around_an_address_with_shorter_marks_closes_behind_it() {
+    let link = |address: &str| t(address).link(address);
+    assert_drawn_finished_and_on_its_way(&[
+        (
+            "~~https://a.b/~user~~",
+            vec![link("https://a.b/~user").strike()],
+        ),
+        (
+            "**~~See https://a.b/~user/x~~**",
+            vec![
+                t("See ").bold().strike(),
+                link("https://a.b/~user/x").bold().strike(),
+            ],
+        ),
+        (
+            "__Source: https://a.b/_next/data.js__",
+            vec![
+                t("Source: ").bold(),
+                link("https://a.b/_next/data.js").bold(),
+            ],
+        ),
+        (
+            "__See https://a.b/_next/x__ y",
+            vec![
+                t("See ").bold(),
+                link("https://a.b/_next/x").bold(),
+                t(" y"),
+            ],
+        ),
+        (
+            "_See https://a.b/__init___",
+            vec![t("See ").italic(), link("https://a.b/__init__").italic()],
+        ),
+        (
+            "_Source: https://a.b/x/__init__.py_",
+            vec![
+                t("Source: ").italic(),
+                link("https://a.b/x/__init__.py").italic(),
+            ],
+        ),
+    ]);
+    for streaming in [false, true] {
+        let drawn = parse("- ~~Old page: https://a.b/~user/notes.html~~", streaming);
+        let [Block::List { items, .. }] = &drawn[..] else {
+            panic!("{drawn:?}")
+        };
+        let address = link("https://a.b/~user/notes.html");
+        let want = p(vec![t("Old page: ").strike(), address.strike()]);
+        assert_eq!(items[0].blocks, [want], "{streaming}");
+    }
+}
+
+#[test]
+fn a_star_behind_a_slash_or_an_equals_sign_is_in_the_address_when_more_of_it_follows() {
+    let link = |address: &str| t(address).link(address);
+    assert_drawn_finished_and_on_its_way(&[
+        (
+            "See https://a.b/*.rs and https://a.b/*.md",
+            vec![
+                t("See "),
+                link("https://a.b/*.rs"),
+                t(" and "),
+                link("https://a.b/*.md"),
+            ],
+        ),
+        (
+            "*See https://a.b/*.rs now*",
+            vec![
+                t("See ").italic(),
+                link("https://a.b/*.rs").italic(),
+                t(" now").italic(),
+            ],
+        ),
+        (
+            "**https://a.b/** now",
+            vec![link("https://a.b/").bold(), t(" now")],
+        ),
+        (
+            "https://a.b/s?q=*.rs and https://a.b/s?q=*.md",
+            vec![
+                link("https://a.b/s?q=*.rs"),
+                t(" and "),
+                link("https://a.b/s?q=*.md"),
+            ],
+        ),
+        (
+            "See https://a.b/s?q=*.rs now",
+            vec![t("See "), link("https://a.b/s?q=*.rs"), t(" now")],
+        ),
+        (
+            "*See https://a.b/s?q=*.rs now*",
+            vec![
+                t("See ").italic(),
+                link("https://a.b/s?q=*.rs").italic(),
+                t(" now").italic(),
+            ],
+        ),
+        (
+            "**https://a.b/s?q=** now",
+            vec![link("https://a.b/s?q=").bold(), t(" now")],
+        ),
+    ]);
+}
+
+#[test]
+fn an_en_dash_is_in_an_address_but_not_at_its_end() {
+    let link = |address: &str| t(address).link(address);
+    let league = "https://en.wikipedia.org/wiki/2010\u{2013}11_Premier_League";
+    let condensate = "https://en.wikipedia.org/wiki/Bose\u{2013}Einstein_condensate";
+    let read = format!("Read {condensate}.");
+    assert_drawn_finished_and_on_its_way(&[
+        (league, vec![link(league)]),
+        (&read, vec![t("Read "), link(condensate), t(".")]),
+        (
+            "https://a.b/x\u{2013} and",
+            vec![link("https://a.b/x"), t("\u{2013} and")],
+        ),
+        (
+            "_https://a.b/_x_\u{2013} and",
+            vec![link("https://a.b/_x").italic(), t("\u{2013} and")],
+        ),
+        (
+            "https://a.b/x\u{2014}and",
+            vec![link("https://a.b/x"), t("\u{2014}and")],
+        ),
+    ]);
+}
+
+#[test]
+fn a_lone_mark_inside_closed_text_stays_while_it_is_written() {
+    assert_drawn_finished_and_on_its_way(&[
+        ("*one _two*", vec![t("one _two").italic()]),
+        ("**one _two**", vec![t("one _two").bold()]),
+    ]);
+}
+
+#[test]
+fn an_address_is_a_link_in_a_note_and_below_a_formula_too() {
+    let address = "https://a.b/_x_/y";
+    let link = || t(address).link(address);
+    let note = format!("- [ ] {address} and _b_");
+    let (drawn, bytes_of_checkboxes) = parse_with_checkboxes(&note);
+    let runs = vec![link(), t(" and "), t("b").italic()];
+    let items = vec![ListItem {
+        task: Some(false),
+        blocks: vec![p(runs)],
+    }];
+    let list = Block::List {
+        ordered: false,
+        start: 1,
+        items,
+    };
+    assert_eq!((drawn, bytes_of_checkboxes), (vec![list], vec![3]));
+    for streaming in [false, true] {
+        let drawn = parse(&format!("$$x_1$$\n\n{address}"), streaming);
+        let want = vec![Block::Formula("$$x_1$$".into()), p(vec![link()])];
+        assert_eq!(drawn, want, "{streaming}");
+    }
+}
+
+#[test]
+fn a_mark_left_open_above_a_list_is_drawn_the_same_while_it_is_written() {
+    for text in ["*first\n- second", "**first\n- second"] {
+        assert_eq!(parse(text, true), parse(text, false), "{text:?}");
+    }
+}
+
+#[test]
+fn a_mark_closed_behind_an_address_is_not_open_for_the_next_one() {
+    let text = "__https://a.b/_x___ _and https://a.b/__init__";
+    for streaming in [false, true] {
+        let links = links_of(&parse(text, streaming));
+        assert_eq!(links[1].1, "https://a.b/__init__", "{streaming}");
+    }
+}
+
+#[test]
+fn a_star_of_an_address_in_code_closes_nothing_while_it_is_written() {
+    let text = "Use the ` key:\n- *See `https://a.b/*.rs` now";
+    assert_eq!(parse(text, true), parse(text, false));
+}
+
+#[test]
+fn an_address_beside_a_lone_backtick_is_never_cut_short_while_it_is_written() {
+    for (before, address, after) in [
+        ("Type \\` or `", "https://a.b/_next/x", "`"),
+        ("Use the ` key:\n- `", "https://a.b/*x*/y", "`"),
+    ] {
+        let whole = format!("{before}{address}{after}");
+        for at in before.len()..=whole.len() {
+            let on_its_way = &whole[before.len()..at.min(before.len() + address.len())];
+            for (text, link) in links_of(&parse(&whole[..at], true)) {
+                assert_eq!(text, link);
+                assert!(address.starts_with(&link), "{link}");
+                let ends = ['*', '_', '.'];
+                assert_eq!(
+                    link.trim_end_matches(ends),
+                    on_its_way.trim_end_matches(ends),
+                    "{:?}",
+                    &whole[..at]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn stars_and_tildes_in_an_address_change_nothing_behind_it() {
+    for address in [
+        "https://a.b/*x*/y",
+        "https://a.b/~~x~~/y",
+        "https://a.b/_x_/y",
+    ] {
+        for behind in ["foo*", "a*b", "x~~gone", "x~~", "*b", "_b", "**b*", "b_"] {
+            let rest = |address: &str| {
+                let drawn = parse(&format!("See {address} and {behind}"), true);
+                let [Block::Paragraph(runs)] = &drawn[..] else {
+                    panic!("{drawn:?}")
+                };
+                assert_eq!(runs[1], t(address).link(address), "{behind:?}");
+                runs[2..].to_vec()
+            };
+            assert_eq!(rest(address), rest("https://a.b/y"), "{address} {behind:?}");
+        }
+    }
+}
+
+const AROUND_AN_ADDRESS: &[&str] = &[
+    " ", " ", "_", "*", "**", "__", "~~", "`", "a ", "_b_ ", "**b** ", " c_", " d*", "\n", "\n\n",
+    "- ", "> ", "(", ")", ".", ", ", "\u{2014}", "\u{3002}", "|", "&amp;", "\\", "ADDRESS",
+    "ADDRESS", "ADDRESS ",
+];
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 3000, rng_seed: RngSeed::Fixed(12), failure_persistence: None, ..Default::default() })]
+
+    #[test]
+    fn marks_in_an_address_change_nothing_around_it(
+        pieces in prop::collection::vec(prop::sample::select(AROUND_AN_ADDRESS), 1..16),
+        path in prop::sample::select(&["_x_/y", "__init__.py", "a_b/(c_d)/y", "*x*/y", "~~x~~/y", "***x***/y", "x_(y)/y"][..]),
+    ) {
+        let plain = "https://a.b/y/y";
+        let marked = format!("https://a.b/{path}");
+        let text = pieces.concat();
+        for streaming in [false, true] {
+            let drawn = |address: &str| {
+                let blocks = parse(&text.replace("ADDRESS", address), streaming);
+                format!("{blocks:?}").replace(address, plain)
+            };
+            prop_assert_eq!(drawn(&marked), drawn(plain), "{:?} with {}, {}", text, marked, streaming);
+        }
+    }
+}
+
+#[test]
+fn more_addresses_cost_only_their_own_share_of_searching() {
+    let searched = |text: &str, streaming| {
+        let count = || crate::derive::WORK.get().searched_for_address;
+        let before = count();
+        assert!(!links_of(&parse(text, streaming)).is_empty());
+        count() - before
+    };
+    for (address, streaming) in [
+        ("- https://a.b/pkg/__init__.py\n", true),
+        ("- https://a.b/_next/x\n", true),
+        ("https://a.b/pkg/__init__.py ", true),
+        ("https://a.b/pkg/__init__.py ", false),
+    ] {
+        let [few, many] = [10, 100].map(|n| searched(&address.repeat(n), streaming));
+        assert!(
+            0 < few && many <= 11 * few,
+            "{address:?}: {few}, then {many}"
+        );
+    }
+}
+
+#[test]
+fn the_text_of_a_link_on_its_way_is_not_taken_for_its_address() {
+    let whole = "[https://good.example](https://evil.example/x) now";
+    let from = whole.find("](").unwrap() + 2;
+    let end = whole.find(" now").unwrap();
+    for at in from..end {
+        assert_eq!(links_of(&parse(&whole[..at], true)), [], "{}", &whole[..at]);
+    }
+    let links = links_of(&parse(&whole[..end], true));
+    assert_eq!(links[0].1, "https://evil.example/x");
+}
+
 struct Lcg(u64);
 impl Lcg {
     fn next(&mut self, n: usize) -> usize {
@@ -603,6 +1268,14 @@ fn a_text_that_would_show_nothing_stands_as_written() {
 fn shown_texts(source: &str) -> Vec<String> {
     let (blocks, _) = parse_with_checkboxes(source);
     texts(&blocks).iter().map(|runs| runs.concat()).collect()
+}
+
+#[test]
+fn a_line_break_in_a_file_is_a_space_and_only_a_hard_one_breaks_the_line() {
+    let source = "a\nb  \nc\n\n- d\n  e\n\n```\nf\ng\n```";
+    let shown = |blocks: &[Block]| texts(blocks).iter().map(|r| r.concat()).collect::<Vec<_>>();
+    assert_eq!(shown(&parse_file(source)), ["a b\nc", "d e", "f\ng\n"]);
+    assert_eq!(shown_texts(source), ["a\nb\nc", "d\ne", "f\ng\n"]);
 }
 
 fn levels(blocks: &[Block]) -> usize {
@@ -836,7 +1509,19 @@ fn is_written_at(c: char, source: &str, byte: usize) -> bool {
 fn written_pieces(more: &[&'static str]) -> impl Strategy<Value = String> + use<> {
     let entities = ENTITIES.map(|(written, _)| written);
     let new = [
-        "\\*", "\\|", "\\\n", "  \n", "|", "ü", "    >", ">\t", "-\t", "12.  ", "\u{b}", "\u{c}",
+        "\\*",
+        "\\|",
+        "\\\n",
+        "  \n",
+        "|",
+        "ü",
+        "    >",
+        ">\t",
+        "-\t",
+        "12.  ",
+        "\u{b}",
+        "\u{c}",
+        "https://x.y/",
     ];
     let all = [PIECES, &entities, &new, more].concat();
     prop::collection::vec(prop::sample::select(all), 1..40).prop_map(|p| p.concat())

@@ -86,7 +86,6 @@ Worst first. "Job n" means that part 3 has the fix as a job.
     - Ctrl+A does not select the text in the "Add a workspace" path field, so a typed path is added to the old one.
     - `/btw …` typed into the box goes to Claude, which does not know it.
     - "A turn is running: stop it first" stays after the turn has ended.
-    - After a finished `/compact` the next message starts a new `claude` process; the old one stays for up to an hour (about 185 MB). Cause not known.
 30. **From the notes, Views:** undo of a deleted chat does not bring back a card that stood open in it. In a very narrow section the round symbols can cover the title, and opening a diff can push the open file panel partly under the rail (both seen on 21 December, not checked again).
 31. **A window whose graphics chip is lost for good stays dead.** It tries again with each frame, without end, if the chip's Vulkan never comes back. Rare; found by reading. `crates/vendor/gpui-0.3/gpui_platform_linux/src/linux/wayland/window.rs:2087`. Fix: after several failures start the app again on every driver, or fall back.
 

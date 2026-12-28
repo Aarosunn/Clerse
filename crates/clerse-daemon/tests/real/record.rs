@@ -99,6 +99,11 @@ pub(crate) fn chat_args(mode: &str, model: &str) -> Vec<String> {
     .to_vec()
 }
 
+pub(crate) fn words(line: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    Some(v["event"]["delta"]["text"].as_str()?.to_owned())
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct DirectTurn {
     pub ended: bool,
@@ -190,6 +195,22 @@ impl Direct {
         })
         .await;
         seen
+    }
+
+    pub(crate) async fn wrote(&mut self, bytes: usize, wait: Duration) -> bool {
+        let mut seen = 0;
+        let enough = async {
+            while seen < bytes
+                && let Ok(Some(line)) = self.lines.next_line().await
+            {
+                seen += words(&line).map_or(0, |text| text.len());
+            }
+        };
+        tokio::time::timeout(wait, enough).await.is_ok() && seen >= bytes
+    }
+
+    pub(crate) async fn kill(mut self) {
+        self.child.kill().await.expect("kill the run's claude");
     }
 
     pub(crate) async fn close(mut self) {
