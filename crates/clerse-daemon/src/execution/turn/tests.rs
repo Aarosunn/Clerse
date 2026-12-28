@@ -703,7 +703,7 @@ fn answers_after(app: &App, turn: &mut Turn, after: NodeId) {
 fn planned_after(after: NodeId) -> Origin {
     Origin::Continue {
         session_id: "s".into(),
-        at: "u".into(),
+        at: Some("u".into()),
         after,
     }
 }
@@ -779,6 +779,25 @@ async fn a_message_gets_a_copy_when_its_session_went_on_while_the_old_process_en
     tokio::join!(turn.run_once(None, &planned, &said), goes_on);
     let argv = std::fs::read_to_string(started).unwrap();
     assert!(argv.contains("--fork-session"), "{argv}");
+}
+
+#[tokio::test]
+async fn a_message_after_a_stop_goes_as_text_when_its_session_went_on_elsewhere() {
+    let (dir, app, mut turn) = new_turn();
+    let started;
+    (turn.setup.cli.bin, started) = cli_that_notes_its_start(dir.path());
+    let after = answered_in_s(&app, turn.project_id, None);
+    answers_after(&app, &mut turn, after);
+    answered_in_s(&app, turn.project_id, Some(after));
+    let planned = Origin::Continue {
+        session_id: "s".into(),
+        at: None,
+        after,
+    };
+    turn.retry = Some(Retry::Text(Told::just("all that was said, and: go on")));
+    turn.run(planned, prompt()).await;
+    let argv = std::fs::read_to_string(started).unwrap();
+    assert!(!argv.contains("--resume"), "{argv}");
 }
 
 #[tokio::test]
@@ -1042,7 +1061,7 @@ async fn a_new_session_hears_the_history_when_the_one_of_a_stopped_reply_is_gone
     pool::park(&app, whose, parked(&turn, session));
     turn.reuse = Some(Reuse {
         tip: 7,
-        stopped: Some(("go on".into(), Some(0.5))),
+        stopped: Some("go on".into()),
     });
     let id = turn.node.id;
     let replayed = Some(clerse_protocol::Replayed {
@@ -1092,7 +1111,7 @@ async fn a_reply_that_cannot_be_saved_ends_with_the_reason() {
         assert!(why.contains(&*dir.path().to_string_lossy()), "{why}");
         assert_eq!(app.store.running_since(turn.project_id).unwrap(), None);
         let told = std::iter::from_fn(|| events.try_recv().ok())
-            .any(|(_, e)| matches!(&*e, Event::Error { message, .. } if *message == why));
+            .any(|(_, e)| matches!(&e.event, Event::Error { message, .. } if *message == why));
         assert!(told);
 
         app.store.fill_disk(false);
@@ -1183,7 +1202,7 @@ async fn a_call_that_a_stop_cuts_off_is_stored_as_stopped() {
     assert_eq!(stored.content.tools[0].stopped, Some(ToolStop::DuringRun));
     let told = std::iter::from_fn(|| events.try_recv().ok()).any(|(_, e)| {
         let during = Some(ToolStop::DuringRun);
-        matches!(&*e, Event::ToolResult { stopped, .. } if *stopped == during)
+        matches!(&e.event, Event::ToolResult { stopped, .. } if *stopped == during)
     });
     assert!(told);
 }
@@ -1206,7 +1225,7 @@ async fn the_model_of_a_reply_is_told_while_it_runs() {
     })
     .await;
     let told = std::iter::from_fn(|| events.try_recv().ok()).filter(|(_, e)| {
-        matches!(&**e, Event::NodeUpdated { node } if node.status == NodeStatus::Streaming
+        matches!(&e.event, Event::NodeUpdated { node } if node.status == NodeStatus::Streaming
             && node.content.model.as_deref() == Some("m") && node.content.text == "half")
     });
     assert_eq!(told.count(), 1);
@@ -1242,7 +1261,7 @@ async fn a_stop_lets_the_cli_end_the_turn_and_keeps_what_it_said_and_cost() {
     assert_eq!(turn.node.status, NodeStatus::Error);
     let mut said = vec![];
     while let Ok((_, ev)) = events.try_recv() {
-        match &*ev {
+        match &ev.event {
             Event::Error { reason, .. } => said.push(*reason),
             Event::Result { .. } => panic!("a stopped turn has no result"),
             _ => {}
@@ -1457,7 +1476,7 @@ async fn what_comes_late_for_a_deleted_reply_is_saved_and_brings_it_back_in_no_c
     let mut events = app.events.subscribe();
     let mut updated = || {
         std::iter::from_fn(|| events.try_recv().ok())
-            .any(|(_, e)| matches!(&*e, Event::NodeUpdated { node } if node.id == id))
+            .any(|(_, e)| matches!(&e.event, Event::NodeUpdated { node } if node.id == id))
     };
     let no = PermUpdate {
         tool_use_id: "t1".into(),
@@ -1513,6 +1532,17 @@ async fn a_stopped_session_is_kept_if_it_had_begun_or_something_runs_in_it() {
 fn opened() -> DriverEvent {
     let session_id = "s".into();
     DriverEvent::Opened { session_id }
+}
+
+#[tokio::test]
+async fn the_session_of_a_reply_is_stored_as_soon_as_its_cli_names_it() {
+    let (_dir, app, mut turn) = new_turn();
+    turn.node.content.model = Some("m".into());
+    turn.handle(opened());
+    turn.handle(DriverEvent::Model("m".into()));
+    let stored = app.store.get_node(turn.node.id).unwrap().unwrap();
+    assert_eq!(stored.status, NodeStatus::Streaming);
+    assert_eq!(stored.claude_session_id.as_deref(), Some("s"));
 }
 
 fn started(task: &str) -> DriverEvent {
@@ -1673,7 +1703,7 @@ async fn the_views_of_an_agents_calls_are_told_anew_when_its_reply_ends() {
         turn.handle(ended(End::Completed));
         let mut told = 0;
         while let Ok((_, e)) = events.try_recv() {
-            told += usize::from(matches!(&*e, Event::ViewUpdated { .. }));
+            told += usize::from(matches!(&e.event, Event::ViewUpdated { .. }));
         }
         assert_eq!(told, usize::from(agent.is_some()));
     }

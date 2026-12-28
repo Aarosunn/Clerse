@@ -546,7 +546,7 @@ fn record(agent: &Agent, steps: &[PlanTask], reply: &Node, from: usize, folder: 
         _ => AgentStatus::Failed,
     };
     let runs = status == AgentStatus::Running;
-    let label = |t: &ToolCall| format_tool_label(&t.name, &t.input, Some(folder));
+    let label = |t: &ToolCall| format_tool_label(&t.name, t.kind, &t.input, Some(folder));
     Agent {
         status,
         model: c.model.clone().or_else(|| agent.model.clone()),
@@ -629,7 +629,7 @@ pub(crate) mod tests {
         reply.status = done;
         Spawned::new(agent.clone(), false).follow(&app, &reply, Path::new("/p"));
         let (_, event) = events.try_recv().expect("it is told");
-        let Event::AgentUpdated { agent: told } = &*event else {
+        let Event::AgentUpdated { agent: told } = &event.event else {
             panic!("{event:?}");
         };
         assert_eq!((told.id, told.status), (agent.id, AgentStatus::Done));
@@ -1035,6 +1035,75 @@ pub(crate) mod tests {
             (false, vec![make(), failed("ls", "no rule"), make()], "two"),
         ] {
             assert_eq!(stuck(&tools).is_some(), want, "{why}");
+        }
+    }
+
+    #[test]
+    fn a_row_of_codex_is_worded_by_what_the_tool_does() {
+        let row = |name: &str, kind, input: Value| {
+            let tool = ToolCall {
+                name: name.into(),
+                kind,
+                input,
+                ..Default::default()
+            };
+            let reply = Node {
+                id: 2,
+                project_id: 1,
+                parent_id: Some(1),
+                role: Role::Assistant,
+                status: NodeStatus::Streaming,
+                content: NodeContent {
+                    tools: vec![tool],
+                    ..Default::default()
+                },
+                account_id: 1,
+                claude_session_id: None,
+                created_at: 0,
+            };
+            let agent = Agent::started(1, 1, "a", 1);
+            record(&agent, &[], &reply, 0, Path::new("/p")).recent_tools
+        };
+        let lines = "\n  cargo test\necho done";
+        for (name, kind, input, want) in [
+            (
+                "shell",
+                ToolKind::Command,
+                json!({"command": "cargo test\necho done", "raw": "bash -lc x", "cwd": "/p"}),
+                "shell cargo test",
+            ),
+            (
+                "shell",
+                ToolKind::Command,
+                json!({"command": lines}),
+                "shell cargo test",
+            ),
+            (
+                "shell",
+                ToolKind::Read,
+                json!({"command": "cat src/a.rs", "cwd": "/p", "file_path": "/p/src/a.rs"}),
+                "shell src/a.rs",
+            ),
+            (
+                "shell",
+                ToolKind::Search,
+                json!({"command": "rg pending", "cwd": "/p", "pattern": "pending"}),
+                "shell \"pending\"",
+            ),
+            (
+                "edit",
+                ToolKind::Edit,
+                json!({"file_path": "/p/b.rs", "files": ["/p/b.rs"]}),
+                "edit b.rs",
+            ),
+            (
+                "web_search",
+                ToolKind::Web,
+                json!({"query": "", "url": "https://a.b/c"}),
+                "web_search https://a.b/c",
+            ),
+        ] {
+            assert_eq!(row(name, kind, input), [want]);
         }
     }
 

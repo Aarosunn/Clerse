@@ -1034,6 +1034,7 @@ dependencies = [
  "proptest",
  "pulldown-cmark",
  "rustc-hash 2.1.3",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

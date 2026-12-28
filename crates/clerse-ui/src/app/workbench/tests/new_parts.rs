@@ -45,7 +45,7 @@ fn lights(cx: &mut VisualTestContext) -> Vec<Light> {
     lights
 }
 
-fn lit_rows(card: &'static str, cx: &mut VisualTestContext) -> Vec<String> {
+pub(super) fn lit_rows(card: &'static str, cx: &mut VisualTestContext) -> Vec<String> {
     let lights = lights(cx);
     let rows = rows_with_places(card, cx).into_iter();
     rows.filter(|(y, _)| lights.iter().any(|l| l.y.contains(y)))

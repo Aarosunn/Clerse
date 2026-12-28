@@ -1,5 +1,5 @@
 use super::md_table::md_table;
-use super::new_parts::{Light, NewSince, NextLight};
+use super::new_parts::{Light, NextLight};
 use super::reply_formula::ReplyFormula;
 use super::*;
 use crate::icons::{Icon, icon};
@@ -193,7 +193,15 @@ pub const NOTE_BLOCK_GAP: f32 = 10.;
 pub const NOTE_PAD: (f32, f32) = (16., 14.);
 pub const NOTE_HINT: &str = "Write a note";
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PartsBefore {
+    pub texts: usize,
+    pub checkboxes: usize,
+}
+
 struct NoteParts {
+    texts: DrawnTexts,
+    before: PartsBefore,
     checkboxes: Cell<usize>,
     edition: usize,
     on_tick: ItemHandler,
@@ -241,25 +249,13 @@ pub fn note_words(blocks: &Blocks) -> Markdown {
     words
 }
 
-pub fn note_page(
-    blocks: &Blocks,
-    new: &NewParts,
-    texts: &DrawnTexts,
-    edition: usize,
-    on_tick: ItemHandler,
-) -> Div {
+pub fn note_page(words: Markdown, hint: SharedString) -> Div {
     let (x, y) = NOTE_PAD;
     let page = (div().flex_grow_1().flex_shrink_0().px(u(x)).py(u(y))).cursor_text();
-    if blocks.is_empty() {
-        let hint = text(TYPE_BODY, NOTE_PLACEHOLDER).line_height(gpui::relative(NOTE_LINE));
-        return page.child(hint.child(NOTE_HINT));
+    if words.blocks.is_empty() {
+        let words = text(TYPE_BODY, NOTE_PLACEHOLDER).line_height(gpui::relative(NOTE_LINE));
+        return page.child(words.child(hint));
     }
-    let mut words = note_words(blocks).new_parts(new).texts(texts);
-    words.note = Some(NoteParts {
-        checkboxes: Cell::new(0),
-        edition,
-        on_tick,
-    });
     page.child(words)
 }
 
@@ -271,7 +267,6 @@ struct Ctx<'a> {
     growing: bool,
     measures: &'static Measures,
     note: Option<&'a NoteParts>,
-    texts: Option<&'a DrawnTexts>,
     figures: Option<&'a DrawFigure>,
     lights: Option<&'a NextLight>,
     marker_room: f32,
@@ -287,7 +282,6 @@ impl Ctx<'static> {
             growing,
             measures,
             note: _,
-            texts: _,
             figures: _,
             lights: _,
             marker_room: _,
@@ -325,7 +319,6 @@ pub struct Markdown {
     blocks: Blocks,
     cx: Ctx<'static>,
     note: Option<NoteParts>,
-    texts: Option<DrawnTexts>,
     new: NewParts,
     fade: Option<Fade>,
     id: ElementId,
@@ -348,14 +341,12 @@ struct BlockShows {
     cx: Ctx<'static>,
     path: SharedString,
     figures: Option<DrawFigure>,
-    new_since: Option<NewSince>,
 }
 
 impl PartialEq for BlockShows {
     fn eq(&self, other: &Self) -> bool {
         (self.i, self.cx.look(), &self.path) == (other.i, other.cx.look(), &other.path)
             && same_figures(self.figures.as_ref(), other.figures.as_ref())
-            && self.new_since == other.new_since
             && same_block(&self.blocks[self.i], &other.blocks[self.i])
     }
 }
@@ -374,14 +365,12 @@ pub fn markdown_shared(blocks: Blocks, size: f32) -> Markdown {
             growing: false,
             measures: &REPLY,
             note: None,
-            texts: None,
             figures: None,
             lights: None,
             marker_room: 0.,
             lit_above: LIT_AROUND,
         },
         note: None,
-        texts: None,
         new: NewParts::default(),
         fade: None,
         id: "md".into(),
@@ -414,16 +403,28 @@ impl Markdown {
         self.span = span;
         self
     }
+    pub fn editable(
+        mut self,
+        texts: &DrawnTexts,
+        before: PartsBefore,
+        edition: usize,
+        on_tick: ItemHandler,
+    ) -> Self {
+        self.note = Some(NoteParts {
+            texts: texts.clone(),
+            before,
+            checkboxes: Cell::default(),
+            edition,
+            on_tick,
+        });
+        self
+    }
     pub fn on_block_height(mut self, f: BlockSeen) -> Self {
         self.seen = Some(f);
         self
     }
     pub fn kept(mut self, within: f32, growing: bool) -> Self {
         self.kept = Some(Kept { within, growing });
-        self
-    }
-    pub fn texts(mut self, texts: &DrawnTexts) -> Self {
-        self.texts = Some(texts.clone());
         self
     }
     pub fn new_parts(mut self, new: &NewParts) -> Self {
@@ -447,8 +448,7 @@ impl RenderOnce for Markdown {
         let changing = self.fade.is_some() || self.trail.is_some();
         let base = path.clone();
         let place = |i: usize, shown: bool, draw: Draw| {
-            let new_since = self.new.that_shine(i);
-            let lights = new_since.clone().map(NextLight::new);
+            let lights = self.new.that_shine(i);
             if self.kept.is_none() && self.seen.is_none() {
                 return draw(lights.as_ref());
             }
@@ -458,7 +458,6 @@ impl RenderOnce for Markdown {
                 cx: self.cx,
                 path: base.clone(),
                 figures: self.figures.clone(),
-                new_since,
             };
             let within = self.kept.map_or(0., |kept| kept.within);
             let within = u(within).to_pixels(rem);
@@ -476,12 +475,12 @@ impl RenderOnce for Markdown {
         let cx = Ctx {
             growing: self.fade.is_some() || self.kept.is_some_and(|kept| kept.growing),
             note: self.note.as_ref(),
-            texts: self.texts.as_ref(),
             figures: self.figures.as_ref(),
             ..self.cx
         };
-        if let Some(texts) = &self.texts {
-            texts.clear();
+        if let Some(note) = &self.note {
+            note.texts.start_at(note.before.texts);
+            note.checkboxes.set(note.before.checkboxes);
         }
         let column = if self.span.is_none() && self.seen.is_none() {
             blocks_gap(
@@ -515,10 +514,8 @@ type Place<'a> = &'a dyn Fn(usize, bool, Draw) -> AnyElement;
 fn kept_block(shows: &BlockShows, _: &mut Window, _: &mut App) -> AnyElement {
     let path = format!("{}.{}", shows.path, shows.i);
     let b = &shows.blocks[shows.i];
-    let lights = shows.new_since.clone().map(NextLight::new);
     let cx = Ctx {
         figures: shows.figures.as_ref(),
-        lights: lights.as_ref(),
         ..shows.cx
     };
     block(b, cx, None, shows.i == 0, &path, None)
@@ -542,10 +539,10 @@ fn spanned(
     let last = bs.len().saturating_sub(1);
     let shown = span.shown.start.min(bs.len())..span.shown.end.min(bs.len());
     let blank = |h: f64| (div().flex_none().h(gpui::px(h as f32))).into_any_element();
-    let mut build = |i: usize, lights: Option<&NextLight>| {
+    let mut build = |i: usize, cx: Ctx| {
         block(
             &bs[i],
-            Ctx { lights, ..cx }.at_end(i == last),
+            cx.at_end(i == last),
             fade.filter(|_| i == last),
             i == 0,
             &format!("{path}.{i}"),
@@ -553,10 +550,11 @@ fn spanned(
         )
     };
     let built: Vec<_> = (shown.clone())
-        .map(|i| place(i, true, &mut |lights| build(i, lights)))
+        .map(|i| place(i, true, &mut |lights| build(i, Ctx { lights, ..cx })))
         .collect();
+    let unseen = Ctx { note: None, ..cx };
     let beside: Vec<_> = (span.beside.start..span.beside.end.min(bs.len()))
-        .map(|i| place(i, false, &mut |lights| build(i, lights)))
+        .map(|i| place(i, false, &mut |lights| build(i, Ctx { lights, ..unseen })))
         .collect();
     div()
         .relative()
@@ -621,7 +619,7 @@ fn prose_of(inlines: &[Inline], cx: Ctx, size: f32) -> Prose {
         .line(cx.line)
         .flush()
         .inlines(inlines)
-        .noted(cx.texts.map(DrawnTexts::next))
+        .noted(cx.note.map(|note| note.texts.next()))
 }
 
 const LIT_AROUND: f32 = 4.;
@@ -872,8 +870,8 @@ fn code_block(
             .child(SharedString::from(l.to_string()))
     });
     let code = StyledText::new(text.trim_end_matches('\n').to_string());
-    if let Some(texts) = cx.texts {
-        let slot = texts.next();
+    if let Some(note) = cx.note {
+        let slot = note.texts.next();
         slot.fill(code.layout(), TextAlign::Left, vec![], vec![]);
     }
     let body = mono(cx.size * cx.measures.code, TEXT_PROSE)

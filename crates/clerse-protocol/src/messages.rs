@@ -1,5 +1,5 @@
 use crate::accounts::Driver;
-use crate::events::Event;
+use crate::events::EventMsg;
 use crate::records::{
     AccountId, AgentId, AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasFull,
     CanvasLayout, CollectionId, Decision, FolderChoice, ItemState, MessageId, Node, NodeId,
@@ -486,6 +486,8 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
     },
+    #[serde(rename = "session.list")]
+    SessionList { project_id: ProjectId },
 }
 
 fn default_cost_days() -> u32 {
@@ -620,12 +622,12 @@ pub enum ErrorCode {
 #[serde(untagged)]
 pub enum ServerMsg {
     Response(Response),
-    Event(Box<Event>),
+    Event(Box<EventMsg>),
 }
 
 impl ServerMsg {
-    pub fn event(e: Event) -> Self {
-        ServerMsg::Event(Box::new(e))
+    pub fn event(e: impl Into<EventMsg>) -> Self {
+        ServerMsg::Event(Box::new(e.into()))
     }
 }
 

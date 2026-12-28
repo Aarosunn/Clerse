@@ -60,8 +60,6 @@ const MAY_RUN: &str = "Codex did not confirm the Stop: this turn may still run a
 
 const GONE: &str = "Codex no longer asked this";
 
-const COMPACT: &str = "/compact";
-
 #[derive(Debug, PartialEq)]
 enum Phase {
     Idle,
@@ -375,7 +373,7 @@ impl Session for CodexSession {
         self.sent += 1;
         self.phase = Phase::Starting;
         let (n, connection) = (self.sent, self.connection.clone());
-        if prompt.text.trim() == COMPACT && prompt.attachments.is_empty() {
+        if super::is_compact(&prompt.text) && prompt.attachments.is_empty() {
             let thread = self.thread_id.clone();
             self.work.spawn(async move {
                 let reply = connection.compact(&thread).await.map(|()| None);

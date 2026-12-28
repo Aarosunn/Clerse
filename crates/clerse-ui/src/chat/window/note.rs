@@ -6,66 +6,137 @@ use gpui::{
     div, point, prelude::*, px,
 };
 
-use super::in_sight::redraw_when_out;
+use super::in_sight::{Stays, redraw_when_out};
 use super::{ThreadWindow, WinEvent};
 use crate::canvas::{paint::scale_of, scene::Body};
 use crate::chat::note_editor::{NoteEditor, NoteEvent, Room};
-use crate::markdown::{Places, parse_with_checkboxes};
+use crate::markdown::{Parse, Parsed, Place, Places, parse_file, parse_with_checkboxes};
+use crate::viewer::lines::place_after;
 
 pub(super) struct NoteSlot {
     editor: Entity<NoteEditor>,
     agreed: String,
     shows: TextShown,
     rendered: Rendered,
+    theirs: Option<Parsed>,
+    hint: &'static str,
     stays: Option<Line>,
     _sub: Subscription,
 }
 
-#[derive(Default)]
 struct Rendered {
-    source: String,
-    blocks: ui::Blocks,
+    parse: Parse,
+    page: Parsed,
     new: ui::NewParts,
-    bytes_of_checkboxes: Vec<usize>,
     marks_before_a_click: HashMap<usize, String>,
     texts: ui::DrawnTexts,
     edition: usize,
 }
 
 impl Rendered {
-    fn follow(&mut self, source: &str) {
-        if self.source != source {
-            *self = Rendered {
-                edition: self.edition + 1,
-                ..Rendered::default()
-            };
-            self.read(source);
+    fn new(parse: Parse, page: Parsed) -> Self {
+        Rendered {
+            parse,
+            page,
+            new: ui::NewParts::default(),
+            marks_before_a_click: HashMap::new(),
+            texts: ui::DrawnTexts::default(),
+            edition: 0,
         }
     }
 
-    fn read(&mut self, source: &str) {
-        let (blocks, bytes_of_checkboxes) = parse_with_checkboxes(source);
-        self.source = source.into();
-        self.blocks = blocks.into();
-        self.bytes_of_checkboxes = bytes_of_checkboxes;
+    fn follow(&mut self, source: &str) {
+        if self.page.source != source {
+            self.show(self.read(source));
+        }
+    }
+
+    fn show(&mut self, page: Parsed) {
+        *self = Rendered {
+            edition: self.edition + 1,
+            ..Rendered::new(self.parse, page)
+        };
+    }
+
+    fn show_theirs(&mut self, page: Parsed) {
+        let new = self.new.after(&self.page.blocks, &page.blocks);
+        self.show(page);
+        self.new = new;
+    }
+
+    fn read(&self, source: &str) -> Parsed {
+        Parsed::of(source.into(), self.parse)
     }
 
     fn mark_after_a_click(&mut self, byte: usize) -> String {
-        let mark = &self.source[byte..=byte];
+        let mark = &self.page.source[byte..=byte];
         let opposite = if matches!(mark, "x" | "X") { " " } else { "x" };
         let before = self.marks_before_a_click.insert(byte, mark.into());
         before.unwrap_or_else(|| opposite.into())
     }
 
+    fn place(&self, byte: usize) -> Option<Place> {
+        Places::read(&self.page.source).place(byte)
+    }
+
     fn middle_of_line(&self, byte: usize) -> Option<Pixels> {
-        let place = Places::read(&self.source).place(byte)?;
-        self.texts.middle_of_line(place)
+        self.texts.middle_of_line(self.place(byte)?)
+    }
+
+    fn block_of(&self, place: Place) -> Option<usize> {
+        let before_each = &self.page.before_each;
+        before_each
+            .partition_point(|before| before.texts <= place.text)
+            .checked_sub(1)
     }
 }
 
 struct Line {
     byte: usize,
     under_top: Pixels,
+}
+
+pub(super) struct Opening {
+    agreed: String,
+    text: String,
+    rendered: Rendered,
+    hint: &'static str,
+}
+
+impl Opening {
+    fn of_note(text: &str) -> Opening {
+        Opening {
+            agreed: text.into(),
+            text: text.into(),
+            rendered: Rendered::new(parse_with_checkboxes, Parsed::default()),
+            hint: ui::NOTE_HINT,
+        }
+    }
+
+    pub(super) fn of_file(page: Parsed, new: ui::NewParts) -> Opening {
+        Opening {
+            agreed: page.source.clone(),
+            text: page.source.clone(),
+            rendered: Rendered {
+                new,
+                ..Rendered::new(parse_file, page)
+            },
+            hint: "",
+        }
+    }
+
+    pub(super) fn of_typed(base: &str, text: &str) -> Opening {
+        Opening {
+            agreed: base.into(),
+            text: text.into(),
+            rendered: Rendered::new(parse_file, Parsed::default()),
+            hint: "",
+        }
+    }
+
+    pub(super) fn is_unsaved(&self) -> bool {
+        self.agreed != self.text
+    }
 }
 
 impl NoteSlot {
@@ -78,6 +149,7 @@ impl NoteSlot {
 
     fn show(&mut self, to: TextShown, cx: &mut gpui::App) {
         self.shows = to;
+        self.theirs = None;
         if to == TextShown::Rendered {
             self.rendered.follow(self.editor.read(cx).text());
         }
@@ -92,6 +164,57 @@ impl NoteSlot {
         });
         self.show(to, cx);
     }
+
+    pub(super) fn page(&self) -> Option<&ui::Blocks> {
+        (self.shows == TextShown::Rendered).then_some(&self.rendered.page.blocks)
+    }
+
+    pub(super) fn blocks_and_new(self) -> (ui::Blocks, ui::NewParts) {
+        (self.rendered.page.blocks, self.rendered.new)
+    }
+
+    pub(super) fn is_unsaved(&self, cx: &gpui::App) -> bool {
+        self.editor.read(cx).text() != self.agreed
+    }
+
+    pub(super) fn says(&self, text: &str, cx: &gpui::App) -> bool {
+        self.editor.read(cx).text() == text
+    }
+
+    pub(super) fn agrees_on(&mut self, base: &str) {
+        self.agreed = base.into();
+    }
+
+    pub(super) fn type_again(&mut self, base: &str, text: &str, cx: &mut gpui::App) {
+        self.agreed = base.into();
+        self.editor.update(cx, |e, cx| e.set_text(text, cx));
+    }
+
+    pub(super) fn follow_file(&mut self, page: Parsed, card_top: Pixels, cx: &mut gpui::App) {
+        let e = self.editor.read(cx);
+        if e.text() != page.source {
+            let was = e.caret();
+            let caret = place_after(was, e.text(), &page.source);
+            let middle = e.middle_of_line(was);
+            if self.shows == TextShown::Source {
+                self.stays = middle.map(|y| Line {
+                    byte: caret,
+                    under_top: y - card_top,
+                });
+            }
+            self.editor.update(cx, |e, cx| {
+                e.set_text(&page.source, cx);
+                e.put_caret(caret, cx);
+            });
+        }
+        self.agreed.clone_from(&page.source);
+        let is_news = self.rendered.page.source != page.source;
+        match self.shows {
+            TextShown::Rendered => self.theirs = is_news.then_some(page),
+            TextShown::Source if is_news => self.rendered.show(page),
+            TextShown::Source => {}
+        }
+    }
 }
 
 impl ThreadWindow {
@@ -105,7 +228,7 @@ impl ThreadWindow {
     }
 
     pub(crate) fn follow_note(&mut self, text: &str, cx: &mut Context<Self>) {
-        let Some(s) = &mut self.note else {
+        let Some(s) = self.note.as_mut().filter(|_| self.file.is_none()) else {
             return;
         };
         let shown = s.editor.read(cx).text();
@@ -117,6 +240,8 @@ impl ThreadWindow {
         }
         s.agreed = text.into();
         s.editor.update(cx, |e, cx| e.set_text(text, cx));
+        let is_news = s.shows == TextShown::Rendered && s.rendered.page.source != text;
+        s.theirs = is_news.then(|| s.rendered.read(text));
         cx.notify();
     }
 
@@ -155,41 +280,54 @@ impl ThreadWindow {
     }
 
     pub(super) fn ensure_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Body::Note { text } = &self.win.body else {
+        if self.note.is_some() {
+            return;
+        }
+        let opening = match (&mut self.file, &self.win.body) {
+            (Some(f), _) => f.opens_with.take(),
+            (None, Body::Note { text }) => Some(Opening::of_note(text)),
+            _ => None,
+        };
+        let Some(Opening {
+            agreed,
+            text,
+            rendered,
+            hint,
+        }) = opening
+        else {
             return;
         };
-        let text = text.clone();
         let win = self.win.id;
         let on = self.on_event.clone();
-        if self.note.is_none() {
-            let on = on.clone();
-            window.defer(cx, move |w, cx| on(WinEvent::NoteMade(win), w, cx));
-        }
+        let made = on.clone();
+        window.defer(cx, move |w, cx| made(WinEvent::NoteMade(win), w, cx));
         let scroll = self.scroll.clone();
-        self.note.get_or_insert_with(|| {
-            let editor = cx.new(|cx| NoteEditor::new(&text, Some(scroll), window, cx));
-            let _sub = cx.subscribe_in(&editor, window, move |_, _, ev, w, cx| {
-                let event = match ev {
-                    NoteEvent::Edited => WinEvent::NoteEdited(win),
-                    NoteEvent::Blurred => WinEvent::NoteBlurred(win),
-                    NoteEvent::Submitted | NoteEvent::Cancelled => return,
-                };
-                let on = on.clone();
-                w.defer(cx, move |w, cx| on(event, w, cx));
-            });
-            let mut rendered = Rendered::default();
-            rendered.follow(&text);
-            NoteSlot {
-                editor,
-                shows: match text.is_empty() {
-                    true => TextShown::Source,
-                    false => TextShown::Rendered,
-                },
-                rendered,
-                agreed: text,
-                stays: None,
-                _sub,
-            }
+        let editor = cx.new(|cx| {
+            let mut e = NoteEditor::new(&text, Some(scroll), window, cx);
+            e.placeholder = hint.into();
+            e
+        });
+        let _sub = cx.subscribe_in(&editor, window, move |_, _, ev, w, cx| {
+            let event = match ev {
+                NoteEvent::Edited => WinEvent::NoteEdited(win),
+                NoteEvent::Blurred => WinEvent::NoteBlurred(win),
+                NoteEvent::Submitted | NoteEvent::Cancelled => return,
+            };
+            let on = on.clone();
+            w.defer(cx, move |w, cx| on(event, w, cx));
+        });
+        self.note = Some(NoteSlot {
+            editor,
+            shows: match text.is_empty() && self.file.is_none() {
+                true => TextShown::Source,
+                false => TextShown::Rendered,
+            },
+            rendered,
+            theirs: None,
+            hint,
+            agreed,
+            stays: None,
+            _sub,
         });
     }
 
@@ -226,7 +364,7 @@ impl ThreadWindow {
             return;
         }
         let r = &s.rendered;
-        let byte = (r.texts.nearest(at)).map_or(0, |p| Places::read(&r.source).byte(p));
+        let byte = (r.texts.nearest(at)).map_or(0, |p| Places::read(&r.page.source).byte(p));
         s.turn(TextShown::Source, byte, top, cx);
         s.editor.update(cx, |e, cx| e.put_caret(byte, cx));
         let focus = s.editor.read(cx).focus.clone();
@@ -239,16 +377,16 @@ impl ThreadWindow {
             return;
         };
         let (editor, r) = (&s.editor, &mut s.rendered);
-        let is_outdated = r.source != editor.read(cx).text();
+        let is_outdated = r.page.source != editor.read(cx).text();
         if is_outdated || s.shows == TextShown::Source {
             return;
         }
-        let Some(&at) = r.bytes_of_checkboxes.get(nth) else {
+        let Some(&at) = r.page.bytes_of_checkboxes.get(nth) else {
             return;
         };
         let mark = r.mark_after_a_click(at);
         editor.update(cx, |e, cx| e.replace(at..at + 1, &mark, cx));
-        r.read(editor.read(cx).text());
+        r.page = r.read(editor.read(cx).text());
         cx.notify();
     }
 
@@ -259,45 +397,62 @@ impl ThreadWindow {
         if s.editor.read(cx).focus.is_focused(window) && s.shows == TextShown::Rendered {
             s.show(TextShown::Source, cx);
         }
+        let text = s.editor.read(cx).text();
+        let theirs = s.theirs.take().filter(|page| page.source == text);
+        if s.shows == TextShown::Rendered && theirs.is_none() {
+            s.rendered.follow(text);
+        }
         if let Some(line) = s.stays.take() {
             self.keep_line(&line, window, cx);
         }
-        self.follow_theirs(window, cx);
+        if let Some(theirs) = theirs {
+            self.turn_to_theirs(theirs, window, cx);
+        }
     }
 
-    fn follow_theirs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rendered = |s: &&NoteSlot| s.shows == TextShown::Rendered;
-        let Some(s) = self.note.as_ref().filter(rendered) else {
-            return;
-        };
-        let theirs = s.editor.read(cx).text();
-        if s.rendered.source == theirs {
-            return;
-        }
-        let theirs = theirs.to_string();
+    fn turn_to_theirs(&mut self, theirs: Parsed, window: &mut Window, cx: &mut Context<Self>) {
         let is_scrolled = self.is_scrolled();
         if is_scrolled {
-            self.laid_out(self.note_page(), |_| (), window, cx);
+            self.settle_heights();
+            self.show_only_near(self.top_of_view());
+            self.lay_out_note_page(|_| (), window, cx);
         }
-        let Some(s) = &mut self.note else {
+        let Some(r) = self.note.as_mut().map(|s| &mut s.rendered) else {
             return;
         };
-        let (was, texts) = (s.rendered.blocks.clone(), s.rendered.texts.clone());
-        let new = s.rendered.new.clone();
-        s.rendered.follow(&theirs);
-        let now = s.rendered.blocks.clone();
-        s.rendered.new = new.after(&was, &now);
-        redraw_when_out(&s.rendered.new, cx);
-        if !is_scrolled {
-            return;
+        let (was, texts) = (r.page.blocks.clone(), r.texts.clone());
+        r.show_theirs(theirs);
+        let now = r.page.blocks.clone();
+        redraw_when_out(&r.new, cx);
+        if is_scrolled
+            && let Some(line) = self.line_that_stays(&was, &now, |p| texts.middle_of_line(p))
+        {
+            self.keep_in_sight(&line, window, cx);
         }
-        let texts_now = s.rendered.texts.clone();
-        let Some(line) = self.line_that_stays(&was, &now, |p| texts.middle_of_line(p)) else {
+    }
+
+    fn keep_in_sight(&mut self, line: &Stays, window: &mut Window, cx: &mut Context<Self>) {
+        self.settle_heights();
+        let Some(r) = self.note.as_ref().map(|s| &s.rendered) else {
             return;
         };
-        let middle = |_: &gpui::App| texts_now.middle_of_line(line.place);
-        if let Some(middle) = self.laid_out(self.note_page(), middle, window, cx) {
-            self.scroll_back_to(&line, middle);
+        let (Some(block), texts) = (r.block_of(line.place), r.texts.clone()) else {
+            return;
+        };
+        self.show_only_near(self.top_of(block));
+        let middle = |_: &gpui::App| texts.middle_of_line(line.place);
+        let Some(middle) = self.lay_out_note_page(middle, window, cx) else {
+            return;
+        };
+        let top = self.top_of(block);
+        loop {
+            let lower = (self.top_of(block) - top) as f32 * self.laid_out_zoom;
+            self.scroll_back_to(line, middle + px(lower));
+            self.show_only_near(self.top_of_view());
+            if !self.shows_a_guess() {
+                return;
+            }
+            self.lay_out_note_page(|_| (), window, cx);
         }
     }
 
@@ -305,31 +460,35 @@ impl ThreadWindow {
         let Some(s) = &self.note else {
             return;
         };
-        let card = self.scroll.bounds();
-        let middle = |cx: &gpui::App| s.middle_of_line(line.byte, cx);
-        let Some(middle) = self.laid_out(self.note_page(), middle, window, cx) else {
+        if s.shows == TextShown::Rendered {
+            if let Some(place) = s.rendered.place(line.byte) {
+                let under_top = line.under_top;
+                self.keep_in_sight(&Stays { place, under_top }, window, cx);
+            }
+            return;
+        }
+        let editor = s.editor.clone();
+        let middle = |cx: &gpui::App| editor.read(cx).middle_of_line(line.byte);
+        let Some(middle) = self.lay_out_note_page(middle, window, cx) else {
             return;
         };
+        let card = self.scroll.bounds();
         let lower = middle - card.top() - line.under_top;
         let scrolled = lower.max(px(0.));
-        if s.shows == TextShown::Source {
-            let k = scale_of(window);
-            s.editor.update(cx, |e, _| {
-                e.room = Room {
-                    above: f32::from(scrolled - lower) / k,
-                    height: f32::from(card.size.height + scrolled) / k,
-                };
-            });
-        }
+        let k = scale_of(window);
+        editor.update(cx, |e, _| {
+            e.room = Room {
+                above: f32::from(scrolled - lower) / k,
+                height: f32::from(card.size.height + scrolled) / k,
+            };
+        });
         self.scroll.set_offset(point(px(0.), -scrolled));
     }
 
-    fn note_page(&self) -> AnyElement {
-        let Some(s) = &self.note else {
-            return div().into_any_element();
-        };
+    pub(super) fn note_page(&self) -> Option<AnyElement> {
+        let s = self.note.as_ref()?;
         if s.shows == TextShown::Source {
-            return s.editor.clone().into_any_element();
+            return Some(s.editor.clone().into_any_element());
         }
         let r = &s.rendered;
         let (me, texts) = (self.me.clone(), r.texts.clone());
@@ -339,7 +498,24 @@ impl ThreadWindow {
                 note.update(cx, |t, cx| t.tick_note(nth, cx));
             }
         });
-        let page = ui::note_page(&r.blocks, &r.new, &r.texts, r.edition, on_tick);
+        let Parsed {
+            blocks,
+            before_each,
+            ..
+        } = &r.page;
+        let span = self
+            .file
+            .as_ref()
+            .and_then(|f| f.span_at(self.laid_out_zoom));
+        let first = span.as_ref().map_or(0, |span| span.shown.start);
+        let before = before_each.get(first).copied().unwrap_or_default();
+        let mut words = ui::note_words(blocks).editable(&r.texts, before, r.edition, on_tick);
+        words = words.new_parts(&r.new);
+        if let Some(f) = &self.file {
+            let seen = f.heights_at(self.laid_out_zoom);
+            words = words.span(span).on_block_height(seen);
+        }
+        let page = ui::note_page(words, s.hint.into());
         let page = page.on_mouse_down(MouseButton::Left, move |e, window, cx| {
             if e.click_count == 2
                 && !texts.is_link(e.position)
@@ -349,18 +525,23 @@ impl ThreadWindow {
                 cx.stop_propagation();
             }
         });
-        page.into_any_element()
+        Some(page.into_any_element())
     }
 
     pub(super) fn note_body(&self) -> AnyElement {
-        div()
+        let body = div()
             .id(("note", self.win.id as usize))
             .size_full()
             .flex()
             .flex_col()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .child(self.note_page())
-            .into_any_element()
+            .children(self.note_page());
+        match &self.file {
+            Some(f) => (div().relative().size_full().child(body))
+                .child(f.redraw_after_jump(&self.scroll))
+                .into_any_element(),
+            None => body.into_any_element(),
+        }
     }
 }

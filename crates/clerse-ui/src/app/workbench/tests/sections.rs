@@ -65,10 +65,7 @@ fn a_new_branch_joins_the_section_and_the_camera_fits_it(cx: &mut TestAppContext
         (now.x, now.y, now.w, now.h),
         (before.x, before.y, before.w + GAP as f32 + chat.w, before.h)
     );
-    assert_eq!(
-        sections_saved(&sent(&wb, cx)),
-        Vec::<Vec<SectionLayout>>::new()
-    );
+    assert_eq!(sections_saved(&sent(&wb, cx)), [[laid(&wb, cx, 0)]]);
     let undo = wb.update(cx, |t, _| t.live_mut().unwrap().model.undo());
     let whole = [Call::NodeDelete { node_id: 3 }];
     assert_eq!(undo, whole, "the step is the branch, its tile is none");
@@ -286,6 +283,7 @@ fn a_gutter_drag_shares_the_room_and_a_double_click_resets(cx: &mut TestAppConte
         t.camera.pan = point(0., 0.);
     });
     let (chat, branch) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
+    sent(&wb, cx);
     let gutter = bounds(cx, "gutter-0").center();
     drag_by(cx, gutter, point(px(-8.), px(0.)));
     let (c2, b2) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
@@ -315,6 +313,7 @@ fn a_double_click_on_a_hub_row_does_nothing_to_the_canvas_it_opens(cx: &mut Test
     draw(cx);
     wb.update(cx, |t, _| t.glide = None);
     draw(cx);
+    sent(&wb, cx);
     let gutter = bounds(cx, "gutter-0").center();
     drag_by(cx, gutter, point(px(-30.), px(0.)));
     draw(cx);
@@ -552,6 +551,7 @@ pub(super) fn with_branches(
         t.camera.pan = point(0., 100.);
     });
     draw(cx);
+    sent(wb, cx);
 }
 
 pub(super) fn screen(

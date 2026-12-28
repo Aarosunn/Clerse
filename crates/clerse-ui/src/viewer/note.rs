@@ -78,6 +78,11 @@ impl NoteSaves {
         self.edited.insert(key, (text, now));
     }
 
+    pub(crate) fn try_later(&mut self, key: ViewId, text: String, due_at: u64) {
+        let edited_at = due_at.saturating_sub(SAVE_AFTER_MS);
+        self.edited.entry(key).or_insert((text, edited_at));
+    }
+
     pub fn take(&mut self, key: ViewId) -> Option<String> {
         self.edited.remove(&key).map(|(text, _)| text)
     }
@@ -107,7 +112,7 @@ impl NoteSaves {
     pub fn next_wait_ms(&self, now: u64) -> Option<u64> {
         self.edited
             .values()
-            .map(|(_, at)| SAVE_AFTER_MS.saturating_sub(now.saturating_sub(*at)))
+            .map(|(_, at)| (at + SAVE_AFTER_MS).saturating_sub(now))
             .min()
     }
 

@@ -8,14 +8,15 @@ use futures::channel::mpsc;
 use futures::{SinkExt, StreamExt};
 use gpui::{App, Context, KeyDownEvent, Window};
 
-use super::attach;
+use super::attach::{self, DropSays, NotAttached, Refusal};
 use super::live::Live;
 use super::mode::{Modes, Runs};
 use super::queue::Message;
+use super::refused::RefusedDrop;
 use super::slash::{self, Native, Outcome};
 use crate::app::picker::Own;
 use crate::app::ui_state::{AttachRow, Hit, Menu, UiAction, popover_key};
-use crate::app::workbench::{BoxAt, Workbench};
+use crate::app::workbench::{BoxAt, Dropped, Workbench};
 use crate::canvas::scene::{Body, Composer, WinId};
 use crate::chat::window::PillClick;
 use crate::derive::{EMPTY_WIN, Lack, lacks};
@@ -641,7 +642,7 @@ impl Workbench {
         match row {
             AttachRow::File => self.pick_attachments(false, window, cx),
             AttachRow::Image => match self.no_images(self.composer_win) {
-                Some(why) => self.attach_note(why, window, cx),
+                Some(why) => self.attach_at_once(Err(Refusal::NoImages(why).into()), window, cx),
                 None => self.pick_attachments(true, window, cx),
             },
             AttachRow::Note => {
@@ -711,53 +712,60 @@ impl Workbench {
             }
             None => self.no_images(to.line),
         };
-        let picked: Vec<_> = (paths.iter())
-            .map(|p| attach::may_attach(p, images_only, no_images.as_deref()).map(|()| p.clone()))
-            .collect();
+        let paths = paths.to_vec();
         let (mut read, files) = mpsc::channel(0);
         cx.background_executor()
             .spawn(async move {
-                for path in picked {
-                    let file = path.and_then(|p| attach::read_for_message(&p));
+                for path in paths {
+                    let file = attach::read_for_message(&path, images_only, no_images.as_deref());
                     if read.send(file).await.is_err() {
                         return;
                     }
                 }
             })
             .detach();
-        let begun = self.read_begins(to, files);
+        let nth = self.newer_drop();
+        let begun = self.read_begins(to, Dropped { nth, files });
         self.with_live(window, cx, |l| l.model.status.clear());
         let Some(reading) = begun else {
             return;
         };
         cx.spawn_in(window, async move |this, cx| {
-            while let Some(mut files) = reading.next_files() {
-                let mut refused = vec![];
-                while let Some(file) = files.next().await {
+            while let Some(mut dropped) = reading.next_drop() {
+                let mut missed = vec![];
+                while let Some(file) = dropped.files.next().await {
                     let done =
                         this.update_in(cx, |t, w, cx| t.attach_read(reading.to(), file, w, cx))?;
-                    refused.extend(done.err());
+                    missed.extend(done.err());
                 }
-                this.update_in(cx, |t, w, cx| t.say_refused(&refused, w, cx))?;
+                this.update_in(cx, |t, w, cx| {
+                    t.say_missed(dropped.nth, reading.to(), missed, w, cx);
+                })?;
             }
             this.update(cx, |t, _| t.read_ends(&reading))
         })
         .detach();
     }
 
+    fn newer_drop(&mut self) -> u64 {
+        self.refused_drop = None;
+        self.newest_drop += 1;
+        self.newest_drop
+    }
+
     fn attach_read(
         &mut self,
         to: BoxAt,
-        file: Result<AttachmentInput, String>,
+        file: Result<AttachmentInput, NotAttached>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), NotAttached> {
         let file = file?;
         let name = file.name.clone();
         let Some(files) = self.files_at(to) else {
             return Ok(());
         };
-        let new = attach::push(files, file)?;
+        let new = attach::add(files, file)?;
         self.kept.changed = true;
         self.with_live(window, cx, |l| {
             if !new {
@@ -767,13 +775,34 @@ impl Workbench {
         Ok(())
     }
 
-    fn say_refused(&mut self, refused: &[String], window: &mut Window, cx: &mut Context<Self>) {
-        let why = match refused {
-            [] => return,
-            [why] => why.clone(),
-            [why, more @ ..] => format!("{why} (and {} more not attached)", more.len()),
-        };
-        self.attach_note(why, window, cx);
+    fn say_missed(
+        &mut self,
+        nth: u64,
+        at: BoxAt,
+        missed: Vec<NotAttached>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match DropSays::of(missed) {
+            Some(DropSays::Failure(why)) => self.attach_note(why, window, cx),
+            Some(DropSays::Refused { words, key }) if nth == self.newest_drop => {
+                self.refused_drop = Some(RefusedDrop::new(at, words, key));
+                self.sync(cx);
+            }
+            Some(DropSays::Refused { .. }) | None => {}
+        }
+    }
+
+    fn attach_at_once(
+        &mut self,
+        file: Result<AttachmentInput, NotAttached>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (nth, at) = (self.newer_drop(), self.box_now());
+        self.with_live(window, cx, |l| l.model.status.clear());
+        let missed = self.attach_read(at, file, window, cx).err();
+        self.say_missed(nth, at, Vec::from_iter(missed), window, cx);
     }
 
     pub(crate) fn paste_attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -783,7 +812,7 @@ impl Workbench {
             return self.attach_paths(files, false, window, cx);
         }
         if let Some(why) = self.no_images(self.composer_win) {
-            return self.attach_note(why, window, cx);
+            return self.attach_at_once(Err(Refusal::NoImages(why).into()), window, cx);
         }
         let img = held.and_then(|c| {
             c.entries().iter().find_map(|e| match e {
@@ -804,10 +833,8 @@ impl Workbench {
             }
         };
         let name = format!("pasted.{ext}");
-        match attach::image_input(&name, mt, &img.bytes) {
-            Ok(a) => self.with_live(window, cx, |l| l.model.attach(a)),
-            Err(e) => self.attach_note(e, window, cx),
-        }
+        let picture = attach::image_input(&name, mt, &img.bytes);
+        self.attach_at_once(picture.map_err(NotAttached::from), window, cx);
     }
 
     pub(crate) fn popover_key(

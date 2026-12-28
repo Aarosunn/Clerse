@@ -233,9 +233,9 @@ Switching back later can resume the old native session, but it lacks the turns m
 
 **/clear.** *Today:* ours: a new session and a new epoch (`features/clear.rs`, ADR 0015). *Change:* nothing for the chat. The 7-day cleanup only knows Claude's default transcript folder, so it must use the account's folder. For the others, Codex has `thread/delete` and agy has `agy conversations clean`; skip both at first.
 
-**/compact.** *Today:* sent as text. *Codex:* `thread/compact/start`. *agy:* it lists a command of that name, but nobody has seen it work over ACP, so it is not offered and the daemon refuses it. *Change:* the driver decides.
+**/compact.** *Today:* sent as text. *Codex:* `thread/compact/start`, which takes no words: with words or an attachment the daemon refuses it. *agy:* it lists a command of that name, but nobody has seen it work over ACP, so it is not offered and the daemon refuses it. *Change:* the driver decides.
 
-**Resuming without a copy (Claude CLI 2.1.358, 2026-12-25, Haiku).** Tested with `real_capture_resume_in_place` (`dev/fixtures/claude/resume_in_place_{1..4}.ndjson`): four sequential processes in one project, each ended before the next started. `--resume <id>` without `--fork-session` keeps the session id, appends to the same `<id>.jsonl` file with `parentUuid` chained to the previous last uuid, keeps cumulative `total_cost_usd` while `model_usage_since_last_result` holds only that turn's cost, and remembers every turn across both sides. The recorder (`record::Direct`) does not set `CLAUDE_CODE_ENTRYPOINT`, so all four steps show `sdk-cli`; the daemon sets it to `clerse` (`finish_command` in `crates/clerse-daemon/src/drivers/claude/command.rs`), and what the rows of a chat started by the daemon hold was not tested. The daemon goes on this way at the end of a chat's line (ADR 0045). A terminal with a person at the keyboard was not tested (step 3 used `-p` stream-json with `--verbose`, `--model`, and `--resume`).
+**Resuming without a copy (Claude CLI 2.1.358, 2026-12-25, Haiku).** Tested with `real_capture_resume_in_place` (`dev/fixtures/claude/resume_in_place_{1..4}.ndjson`): four sequential processes in one project, each ended before the next started. `--resume <id>` without `--fork-session` keeps the session id, appends to the same `<id>.jsonl` file with `parentUuid` chained to the previous last uuid, keeps cumulative `total_cost_usd` while `model_usage_since_last_result` holds only that turn's cost, and remembers every turn across both sides. The recorder (`record::Direct`) does not set `CLAUDE_CODE_ENTRYPOINT`, so all four steps show `sdk-cli`; the daemon sets it to `clerse` (`finish_command` in `crates/clerse-daemon/src/drivers/claude/command.rs`), and the rows of a chat started by the daemon hold that (step 1 of the next table). The daemon goes on this way at the end of a chat's line (ADR 0045). A terminal with a person at the keyboard was not tested (step 3 used `-p` stream-json with `--verbose`, `--model`, and `--resume`).
 
 | Step | Args | `init` id | Files after | `parentUuid` = prev last | `total_cost_usd` / `since_last` | `entrypoint` | Name rows (`custom-title` / `agent-name`) | Answer |
 |---|---|---|---|---|---|---|---|---|
@@ -243,6 +243,39 @@ Switching back later can resume the old native session, but it lacks the turns m
 | 2 | Clerse + `--resume <id> --name "br-First name"` | same | same (+17 lines) | yes | 0.004674 / 0.000238 | `sdk-cli` | `br-First name` (changed) | OK |
 | 3 | Minimal (`-p`, stream-json, `--verbose`, model, `--resume <id>`) | same | same (+21 lines) | yes | 0.006051 / 0.001377 | `sdk-cli` | `br-First name` (kept) | BANANA PINEAPPLE OK |
 | 4 | Clerse + `--resume <id>` | same | same (+14 lines) | yes | 0.006415 / 0.000364 | `sdk-cli` | none added | PINEAPPLE BANANA CHERRY |
+
+**After a stopped or killed reply (Claude CLI 2.1.358, 2026-12-27, Haiku).** One run of `real_capture_resume_after_a_stop`: six processes in one project, each ended before the next started, no process kept (`global/live_memory_mb` 0). Steps 1 to 3 go through the daemon, one process for each message; 4 to 6 use `record::Direct`. **The rows of a daemon chat hold `entrypoint: "clerse"`, and `--resume <id>` without `--fork-session` goes on in the same session after a stop and after a SIGKILL.** Not tested: a kill after a whole block of the reply, a stop in a tool call, a terminal with a person at the keyboard.
+
+| Step | Session | `entrypoint` of the new rows | First new `parentUuid` = last uuid before | What the file or the answer shows |
+|---|---|---|---|---|
+| 1 Daemon: remember PINEAPPLE | new, S | `clerse` | n/a (first) | 17 rows with a `uuid`, all with the mark. Rows without a `uuid` have no `entrypoint` (`session-owner`, `queue-operation`, `last-prompt`, ...) |
+| 2 Daemon: numbers in words, `turn.cancel` | S, no copy (ADR 0045) | `clerse` | yes | The question is there, all 387 bytes written so far, and a `user` row that begins with `[Request interrupted`. Our reply holds the same 387 bytes, no more |
+| 3 Daemon: a branch at the reply of step 1 | a copy, its own file | `clerse` | n/a (copy) | The 16 rows up to the cut keep `uuid`, `parentUuid` and `entrypoint`; the row after the cut is not copied |
+| 4 `--resume S` | S | `sdk-cli` | yes | First a `<synthetic>` assistant row, then the question. Claude knows the word and the last whole number it wrote |
+| 5 `--resume S`, months, SIGKILL | S | `sdk-cli` | yes | The question is there. Of the 314 bytes streamed none is, and no row marks the stop |
+| 6 `--resume S` | S | `sdk-cli` | yes | First a `<synthetic>` assistant row, then the question. Claude knows the word and what it was asked in step 5 |
+
+So one file holds rows of both marks, and after a kill it has none of the words of that reply. `total_cost_usd` began anew in step 4 (0.001717, its own turn): the CLI writes the row that carries the total (`cost-state`) only when a process ends by itself, and those of steps 1 and 2 were ended by the daemon.
+
+**What `/compact` leaves (Claude CLI 2.1.358, 2026-12-27, Haiku).** One run of `real_capture_compact`: a chat of four short exchanges, `/compact`, two more messages, all in one process; then copies and a resume. **A copy can be cut right after the compaction, at the `uuid` of the last `user` line that `/compact` prints** (`<local-command-stdout>Compacted`, `isReplay: true`). Not tested: a compaction the CLI starts by itself, in the middle of a reply.
+
+| Question | Answer |
+|---|---|
+| Lines on stdout | `system:status` (`compacting`), `system:status` (`compact_result: "success"`), `system:init`, `system:compact_boundary` (24981 tokens before, 7511 after), `user` (the summary), `user` (`Compacted`), `result` with an empty text. Each has a `uuid`; no `assistant` line comes, so the reply of `/compact` stores the `uuid` of `Compacted` as its cut point (`CompactDone` in `drivers/claude/translate.rs`, only after a `compact_boundary` of the same turn) |
+| New rows in the file | In a chain: `system:compact_boundary` (`parentUuid` null, `logicalParentUuid` = the last reply), `user` with `isCompactSummary`, `user` with `isMeta`, `user` (the command), `user` (`Compacted`), 7 `attachment`. The boundary, the summary and `Compacted` have the same `uuid` as on stdout. The last reply before the compaction is kept word for word (`preserved_segment`) |
+| Session id | the same before, during and after |
+| The same process goes on | yes, same session; it knows the word from before and the one from after |
+| `--resume <id>` without `--fork-session` | goes on in the same session; knows both words |
+
+`--resume <id> --fork-session --resume-session-at <uuid>`, two messages after `/compact`:
+
+| Cut at | Accepted | The copy knows |
+|---|---|---|
+| `Compacted` (stdout and file) | yes | the summary and the last reply before it, nothing from later |
+| the `isMeta` row, the command, each of the 7 `attachment` rows (file only) | yes | the same |
+| the summary (stdout and file) | yes | the summary, but the last reply before it is missing |
+| `compact_boundary` (stdout and file) | yes, without an error | nothing: the summary comes after it |
+| `status`, `init`, `result` (stdout only) | no: `No message found with message.uuid of: <uuid>` | |
 
 ### 4.6 Input: commands, skills, MCP, instructions, files
 

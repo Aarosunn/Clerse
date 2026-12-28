@@ -76,7 +76,7 @@ fn same_lines(was: &[Line], now: &[Line]) -> Vec<(usize, usize)> {
 
 pub(super) struct Stays {
     pub(super) place: Place,
-    under_top: Pixels,
+    pub(super) under_top: Pixels,
 }
 
 impl ThreadWindow {
@@ -118,22 +118,22 @@ impl ThreadWindow {
         self.scroll.set_offset(point(px(0.), -scrolled.max(px(0.))));
     }
 
-    pub(super) fn laid_out<R>(
-        &self,
-        page: impl IntoElement,
+    pub(super) fn lay_out_note_page<R>(
+        &mut self,
         read: impl FnOnce(&App) -> R,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> R {
         let card = self.scroll.bounds();
         let mut page = (div().w(card.size.width).flex().flex_col())
-            .child(page)
+            .children(self.note_page())
             .into_any_element();
         let space = card.size.map(AvailableSpace::Definite);
         let Err(found) = window.transact(|window| {
             page.prepaint_as_root(card.origin, space, window, cx);
             Err::<Infallible, _>(read(cx))
         });
+        self.take_heights();
         found
     }
 }

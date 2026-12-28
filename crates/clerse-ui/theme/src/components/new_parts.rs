@@ -74,7 +74,7 @@ fn parts_of(b: &Block) -> Vec<DeepPart<'_>> {
     found
 }
 
-pub(super) type NewSince = Rc<[Option<Instant>]>;
+type NewSince = Rc<[Option<Instant>]>;
 
 fn shines(since: Instant) -> bool {
     motion::new_part_light(motion::since(since)) > 0.
@@ -127,13 +127,13 @@ impl NewParts {
         self.by_block.is_empty()
     }
 
-    pub(super) fn that_shine(&self, block: usize) -> Option<NewSince> {
+    pub(super) fn that_shine(&self, block: usize) -> Option<NextLight> {
         let since = self.by_block.get(&block)?;
-        since
-            .iter()
-            .flatten()
-            .any(|at| shines(*at))
-            .then(|| since.clone())
+        let is_lit = since.iter().flatten().any(|at| shines(*at));
+        is_lit.then(|| NextLight {
+            since: since.clone(),
+            next: Cell::new(0),
+        })
     }
 }
 
@@ -143,13 +143,6 @@ pub(super) struct NextLight {
 }
 
 impl NextLight {
-    pub(super) fn new(since: NewSince) -> Self {
-        NextLight {
-            since,
-            next: Cell::new(0),
-        }
-    }
-
     pub(super) fn take(&self) -> Option<Light> {
         let nth = self.next.replace(self.next.get() + 1);
         let since = self.since.get(nth)?.filter(|at| shines(*at))?;

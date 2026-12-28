@@ -41,11 +41,16 @@ pub(crate) fn capabilities(driver: Driver) -> Capabilities {
     }
 }
 
-pub(crate) fn no_command(driver: Driver, prompt: &str) -> Option<String> {
+pub(crate) fn no_command(driver: Driver, prompt: &str, attached: bool) -> Option<String> {
     match driver {
         Driver::Antigravity => acp::no_command(prompt),
-        Driver::Claude | Driver::Codex | Driver::Unknown => None,
+        Driver::Codex => codex::no_command(prompt, attached),
+        Driver::Claude | Driver::Unknown => None,
     }
+}
+
+pub(crate) fn takes_views(driver: Driver, prompt: &str) -> bool {
+    driver != Driver::Codex || !codex::is_compact(prompt)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -165,10 +170,10 @@ pub(crate) enum Purpose {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Origin {
     New,
-    /// The session itself, which ends with the message `at` of our reply `after` (ADR 0045).
+    /// The session itself. It ends with our reply `after`; `at`: where a copy is cut (ADR 0045).
     Continue {
         session_id: String,
-        at: String,
+        at: Option<String>,
         after: NodeId,
     },
     /// A copy, up to `at` if that is known.
@@ -186,14 +191,18 @@ impl Origin {
         }
     }
 
-    pub(crate) fn copied(self) -> Self {
+    pub(crate) fn copied(self) -> Option<Self> {
         match self {
-            Origin::Continue { session_id, at, .. } => Origin::Fork {
-                session_id,
-                at: Some(at),
-            },
-            Origin::New | Origin::Fork { .. } => self,
+            Origin::Continue { session_id, at, .. } => {
+                at.map(|at| Origin::from(Some(session_id), Some(at)))
+            }
+            Origin::New | Origin::Fork { .. } => Some(self),
         }
+    }
+
+    /// After a stopped or cut-off reply the CLI's total began anew (measured: DRIVERS §4.5).
+    pub(crate) fn costs_from_zero(&self) -> bool {
+        matches!(self, Origin::New | Origin::Continue { at: None, .. })
     }
 
     pub(crate) fn session(&self) -> Option<&str> {
@@ -208,8 +217,7 @@ impl Origin {
     pub(crate) fn at(&self) -> Option<&str> {
         match self {
             Origin::New => None,
-            Origin::Continue { at, .. } => Some(at),
-            Origin::Fork { at, .. } => at.as_deref(),
+            Origin::Continue { at, .. } | Origin::Fork { at, .. } => at.as_deref(),
         }
     }
 }

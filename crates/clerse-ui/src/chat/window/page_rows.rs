@@ -55,7 +55,7 @@ impl PageRows {
     }
 
     pub(super) fn top(&self, i: usize) -> f64 {
-        self.rows[..i].iter().map(Row::step).sum()
+        self.rows.iter().take(i).map(Row::step).sum()
     }
 
     pub(super) fn span(&self, seen: Range<f64>) -> BlockSpan {

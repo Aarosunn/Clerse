@@ -203,14 +203,17 @@ fn a_compaction_says_that_it_runs_and_what_came_of_it() {
     let boundary = r#"{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":67590,"post_tokens":17679,"duration_ms":13397}}"#;
     assert_eq!(
         parse_line(boundary),
-        told(Compacting::Done {
+        [CliEvent::CompactBoundary {
             before: Some(67_590),
             after: Some(17_679),
-        })
+        }]
     );
     assert_eq!(
         parse_line(r#"{"type":"system","subtype":"compact_boundary"}"#),
-        told(unsized_done)
+        [CliEvent::CompactBoundary {
+            before: None,
+            after: None,
+        }]
     );
 }
 

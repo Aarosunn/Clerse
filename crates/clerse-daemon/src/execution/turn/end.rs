@@ -217,6 +217,6 @@ impl Turn {
     }
 
     pub(super) fn emit(&self, ev: Event) {
-        self.app.emit(self.project_id, ev);
+        reply::tell(&self.app, &self.node, ev);
     }
 }

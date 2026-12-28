@@ -6,13 +6,14 @@ use crate::execution::start;
 use crate::execution::start::{MAX_AGENTS, MAX_TURNS};
 use crate::features::{
     accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, describe,
-    files, folder, inbox, mode, projects, saved_prompts, shells, usage,
+    files, folder, inbox, mode, projects, saved_prompts, session_files, shells, usage,
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
 use clerse_protocol::{
-    AwayTile, Call, CanvasLayout, DaemonVersion, ErrorCode, Event, Node, NodeId, Outcome, PROTOCOL,
-    ProjectId, Request, Response, RpcError, SectionLayout, SectionTile, ShellId, TileTree, encode,
+    AwayTile, Call, CanvasLayout, DaemonVersion, ErrorCode, Event, EventMsg, Node, NodeId, Outcome,
+    PROTOCOL, ProjectId, Request, Response, RpcError, SectionLayout, SectionTile, ShellId,
+    TileTree, encode,
 };
 use jiff::Timestamp;
 use jiff::tz::{Offset, TimeZone};
@@ -241,7 +242,7 @@ pub(super) async fn read_line(
     }
 }
 
-type Events = broadcast::Receiver<(ProjectId, Arc<Event>)>;
+type Events = broadcast::Receiver<(ProjectId, Arc<EventMsg>)>;
 
 #[derive(Default)]
 struct Sub {
@@ -324,7 +325,8 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ShellOutput { .. }
         | Call::ToolOutput { .. }
         | Call::ChatGetMode { .. }
-        | Call::ProjectFiles { .. } => true,
+        | Call::ProjectFiles { .. }
+        | Call::SessionList { .. } => true,
         Call::ProjectAdd { .. }
         | Call::ProjectUpdate { .. }
         | Call::ProjectUpdateMany { .. }
@@ -573,7 +575,7 @@ fn forwards(want: Option<ProjectId>, pid: ProjectId, ev: &Event) -> bool {
 }
 
 enum Next {
-    Event(Arc<Event>),
+    Event(Arc<EventMsg>),
     Missed(u64),
     Closed,
 }
@@ -584,7 +586,7 @@ async fn next_event(rx: &mut Option<Events>, project: Option<ProjectId>) -> Next
     };
     loop {
         match rx.recv().await {
-            Ok((pid, ev)) if forwards(project, pid, &ev) => return Next::Event(ev),
+            Ok((pid, ev)) if forwards(project, pid, &ev.event) => return Next::Event(ev),
             Ok(_) => continue,
             Err(broadcast::error::RecvError::Lagged(n)) => return Next::Missed(n),
             Err(broadcast::error::RecvError::Closed) => return Next::Closed,
@@ -748,6 +750,13 @@ fn answer(
             });
             None
         }
+        Call::SessionList { project_id } => {
+            let find = async move { session_files::find(&app_c, project_id).await };
+            spawn_late(app, id, late, find, |app, found| {
+                to_value(found.unknown_to(&app.store).map_err(internal)?)
+            });
+            None
+        }
         Call::ShellStop { shell_id } => {
             spawn_async_response(app, id, late, async move {
                 shells::stop(&app_c, shell_id).await.and_then(to_value)
@@ -779,21 +788,13 @@ fn answer(
 
 fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {
     let bad = |m: &str| Err(bad_request(m));
-    if l.windows.len() > 4096 || l.sections.len() > 4096 {
-        return bad("at most 4096 windows and 4096 sections");
+    if l.sections.len() > 4096 {
+        return bad("at most 4096 sections");
     }
     if let Some(c) = l.camera
         && !(c.x.is_finite() && c.y.is_finite() && c.zoom.is_finite() && c.zoom > 0.0)
     {
         return bad("camera needs finite x, y and a zoom > 0");
-    }
-    for w in &l.windows {
-        if w.kind == clerse_protocol::WindowKind::Unknown {
-            return bad("window kind must be chat, branch or view");
-        }
-        if ![w.x, w.y, w.w, w.h].iter().all(|n| n.is_finite()) || w.w < 0.0 || w.h < 0.0 {
-            return bad("window needs finite x, y and a size >= 0");
-        }
     }
     let mut roots = std::collections::HashSet::new();
     for s in &l.sections {
@@ -1569,6 +1570,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         Call::NodeList { .. }
         | Call::ChatDescribe { .. }
         | Call::ProjectFiles { .. }
+        | Call::SessionList { .. }
         | Call::ShellStop { .. }
         | Call::NodeDelete { .. }
         | Call::NodeRestore { .. }

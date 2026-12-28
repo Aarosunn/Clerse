@@ -74,7 +74,7 @@ pub(crate) fn spawn_error(bin: &Path, e: &std::io::Error) -> String {
 /// 5-hour limit about 2.5 times faster than the interactive CLI (measured 2026-12-11). Never `cli`:
 /// SPEC, "Client identity spoofing".
 const ENTRYPOINT_ENV: &str = "CLAUDE_CODE_ENTRYPOINT";
-const ENTRYPOINT: &str = "clerse";
+pub(crate) const ENTRYPOINT: &str = "clerse";
 const ENTRYPOINT_OVERRIDE_ENV: &str = "CLERSE_CLAUDE_ENTRYPOINT";
 
 const THINKING_DISPLAY: &str = "summarized";

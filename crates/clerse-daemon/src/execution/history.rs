@@ -3,9 +3,9 @@ use crate::data::store::Step;
 use crate::errors::internal;
 use crate::features::clear::epoch_suffix;
 use clerse_protocol::{
-    AccountId, AttachmentId, AttachmentKind, AttachmentRef, FileChange, FilePatch, Node, NodeId,
-    NodeStatus, PermissionOutcome, PlanTask, Replayed, Role, RpcError, TaskStatus, ToolCall,
-    ToolKind, ToolStop, ViewId,
+    AccountId, AttachmentId, AttachmentKind, AttachmentRef, EndReason, FileChange, FilePatch, Node,
+    NodeId, NodeStatus, PermissionOutcome, PlanTask, Replayed, Role, RpcError, TaskStatus,
+    ToolCall, ToolKind, ToolStop, ViewId,
 };
 use serde_json::Value;
 use std::borrow::Cow;
@@ -21,6 +21,7 @@ const MAX_LINE_CHARS: usize = 200;
 const FIRST_CALLS: usize = 10;
 const LAST_CALLS: usize = 49;
 const MAX_TASKS: usize = 100;
+const CUT_OFF: &str = "[Your last reply was cut off";
 const END: &str = "[End of earlier conversation]";
 
 pub(crate) struct Replay<'a> {
@@ -52,6 +53,11 @@ impl Said for &App {
         let plan = self.store.plan_at(at).map_err(internal)?;
         Ok(plan.map_or_else(Vec::new, |(tasks, _)| tasks))
     }
+}
+
+pub(crate) fn was_cut_short(reply: &Node) -> bool {
+    let end = reply.content.end;
+    matches!(end, Some(EndReason::Cancelled | EndReason::DaemonRestarted))
 }
 
 pub(crate) struct Told {
@@ -132,7 +138,8 @@ impl<'a> Replay<'a> {
 
     pub(crate) fn session(&self, parent: Option<&Node>) -> Option<String> {
         parent
-            .filter(|p| p.role == Role::Assistant && p.status == NodeStatus::Done)
+            .filter(|p| p.role == Role::Assistant)
+            .filter(|p| p.status == NodeStatus::Done || was_cut_short(p))
             .filter(|p| p.account_id == self.account)?
             .claude_session_id
             .clone()
@@ -216,6 +223,17 @@ left them. Do not write such lines yourself.]\n\n{said}{plan}{END}\n\n{prompt}"
         Ok(format!(
             "[The main chat has continued since your last reply. Lines starting with \"[tool]\" \
 say what was done there. Do not write such lines yourself.]\n\n{said}{END}\n\n{prompt}"
+        ))
+    }
+
+    pub(crate) fn cut_off(&self, reply: NodeId, prompt: &str) -> Result<String, RpcError> {
+        let Some(said) = self.message(reply)? else {
+            return Ok(prompt.to_owned());
+        };
+        Ok(format!(
+            "{CUT_OFF}, and this session may not have what you had written. The user saw it as \
+follows. Lines starting with \"[tool]\" say what was done. Do not write such lines yourself.]\n\n\
+{said}{END}\n\n{prompt}"
         ))
     }
 
@@ -472,7 +490,7 @@ fn guarded(text: &str) -> Cow<'_, str> {
 }
 
 fn reads_like_ours(line: &str) -> bool {
-    const OURS: [&str; 13] = [
+    const OURS: [&str; 14] = [
         "User:",
         "Assistant:",
         "Assistant (",
@@ -485,6 +503,7 @@ fn reads_like_ours(line: &str) -> bool {
         "[Side question from the user",
         "[This chat's task list is shared",
         "[Written by Clerse",
+        CUT_OFF,
         END,
     ];
     let left_out = || {

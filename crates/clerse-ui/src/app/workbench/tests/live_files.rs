@@ -4,6 +4,8 @@ use clerse_protocol::{ToolCall, ViewItem, ViewKind, ViewState};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
+mod typing;
+
 pub(super) const CARD: &str = "win-1152921504606846977";
 pub(super) const SECOND: Duration = Duration::from_secs(1);
 const OLD: &str = "**Quick** words";

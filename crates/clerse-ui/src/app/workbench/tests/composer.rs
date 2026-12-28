@@ -1084,7 +1084,7 @@ fn copied_files_are_pasted_as_chips(cx: &mut TestAppContext) {
     let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
     assert_eq!(
         status,
-        "src: folders cannot be attached, type @ to name a file (and 1 more not attached)"
+        "gone.txt: No such file or directory (os error 2) (and 1 more not attached)"
     );
 }
 
@@ -1112,8 +1112,8 @@ fn an_attached_file_twice_is_one_chip_and_add_an_image_takes_only_images(cx: &mu
         ["a.txt", "p.png"],
         "the text file was refused"
     );
-    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
-    assert!(status.contains("b.txt: not an image"), "{status}");
+    let told = super::refused::told(&wb, cx);
+    assert_eq!(told.as_deref(), Some("b.txt is not an image"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -2659,8 +2659,24 @@ fn the_context_window_marks_where_claude_shortens_the_chat(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn the_words_about_the_limit_are_centered_in_the_whole_bar(cx: &mut TestAppContext) {
+    super::zoom_places::with_fonts(cx);
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    told_context(&wb, cx, 100_000, None);
+    click_on(cx, "composer-context");
+    for limit in [1, 367_000, 500_000, 967_000, 1_000_000] {
+        told_context(&wb, cx, 100_000, Some(limit));
+        let [words, bar] = ["ctx-limit-words", "ctx-bar"].map(|sel| cx.debug_bounds(sel).unwrap());
+        let off = (words.center().x - bar.center().x).abs();
+        assert!(off <= px(1.), "{limit}: {words:?} {bar:?}");
+        assert!(words.size.width < bar.size.width / 2., "the words alone");
+    }
+}
+
+#[gpui::test]
 fn near_the_limit_only_the_number_of_the_context_meter_turns_amber(cx: &mut TestAppContext) {
-    use clerse_theme::tokens::{CTX_MSG, TEXT, WARN_AMBER};
+    use clerse_theme::tokens::{CTX_MSG, TEXT, TEXT_SECONDARY, WARN_AMBER};
     super::zoom_places::with_fonts(cx);
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
@@ -2681,20 +2697,23 @@ fn near_the_limit_only_the_number_of_the_context_meter_turns_amber(cx: &mut Test
             ..usage_of(276_000, Some(367_000))
         };
         told_usage(&wb, cx, near);
-        for sel in ["composer-context", "ctx-panel"] {
-            assert_eq!(drawn(cx, sel, WARN_AMBER), words, "{sel}: the number");
-        }
+        let amber = ["composer-context", "ctx-panel"].map(|sel| drawn(cx, sel, WARN_AMBER));
+        assert_eq!(
+            amber,
+            [words, nothing],
+            "the meter's number, not the window"
+        );
         assert_eq!(drawn(cx, "composer-context", TEXT), bars, "still white");
         let messages = drawn_in(cx, "ctx-panel", " quad ", CTX_MSG).len();
         let part_and_row = if has_rows { 2 } else { 0 };
         assert_eq!(messages, part_and_row, "Messages keeps its colour");
         let bar = cx.debug_bounds("ctx-bar").unwrap();
         let scale = cx.update(|w, _| w.scale_factor());
-        for [x, y, _, h] in drawn_in(cx, "ctx-panel", " sprite ", WARN_AMBER) {
-            let at = point(px(x / scale), px((y + h) / scale));
-            let is_share = at.x > bar.center().x && at.y < bar.top();
-            assert!(is_share, "only \"28% used\" is amber: {at:?} {bar:?}");
-        }
+        let quiet = drawn_in(cx, "ctx-panel", " sprite ", TEXT_SECONDARY);
+        let share = quiet.iter().filter(|[x, y, _, h]| {
+            x / scale > f32::from(bar.center().x) && (y + h) / scale < f32::from(bar.top())
+        });
+        assert_eq!(share.count(), "28%used".len(), "\"28% used\" is quiet");
     }
 }
 

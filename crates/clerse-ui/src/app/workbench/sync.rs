@@ -7,6 +7,7 @@ use crate::derive::{Scope, derive_changed};
 use crate::state::IdMap;
 use crate::state::side_windows::SideKind;
 use clerse_protocol::SectionLayout;
+use clerse_theme::components::Tone;
 
 fn follow_target(l: &Live, win: WinId, rect: Rect, section: Option<Rect>) -> Target {
     Target {
@@ -199,8 +200,15 @@ impl Workbench {
             }
         }
         let held = l.ui.section_hold.is_some() || !l.ui.peeked.is_empty();
+        if l.model.layout.is_some() && !held {
+            l.ui.keep_laid(&l.model, &d);
+            let changed = l.ui.changed_since_laid(&d.sections);
+            let calls = l.model.restore_sections(changed);
+            l.send_all(calls);
+        }
         if l.canvas_shown && !held {
             let changed: Vec<SectionLayout> = (d.sections.iter())
+                .filter(|s| !l.ui.laid.contains_key(&s.layout.root))
                 .filter(|s| {
                     let was = l.sections.iter().find(|w| w.layout.root == s.layout.root);
                     was.is_some_and(|w| w.open != s.open && w.layout != s.layout)
@@ -215,7 +223,6 @@ impl Workbench {
             if !calls.is_empty() {
                 l.send_all(calls);
             }
-            l.ui.keep_laid(&l.model, &d);
         }
         l.canvas_shown = l.model.layout.is_some();
         let tiles_changed = (d.sections.iter()).any(|s| {
@@ -505,16 +512,10 @@ impl Workbench {
             self.controls.apply(UiAction::Close);
         }
         self.input_win = box_at.filter(|_| coming.is_none());
-        let (status, status_win) = match &self.source {
-            Source::Live(l) => (
-                (!l.model.status.is_empty())
-                    .then(|| (l.model.status.clone(), l.model.status_is_error())),
-                l.model
-                    .status_scope()
-                    .map(|n| l.win_of_node.get(&n).copied()),
-            ),
-            Source::Fixture { .. } => (None, None),
-        };
+        let status = self.status_at(box_at);
+        let error = matches!(status, Some((_, Tone::Failed)));
+        let refused = self.draw_refused_drop(box_at.filter(|_| !error), cx);
+        let status = refused.or(status);
         let for_coming = self.typed_for_coming(cx);
         let shown = self.cursor_shown;
         self.sync_chips(cx);
@@ -580,11 +581,7 @@ impl Workbench {
                 .as_ref()
                 .filter(|r| r.win == id)
                 .map(|r| r.input.clone());
-            let status = if full && status_win.is_none_or(|w| w == Some(id)) {
-                status.clone()
-            } else {
-                None
-            };
+            let status = status.clone().filter(|_| full);
             if (full || self.controls.follows(line))
                 && let Source::Live(l) = &self.source
             {
@@ -837,6 +834,17 @@ impl Workbench {
 }
 
 impl Workbench {
+    fn status_at(&self, win: Option<WinId>) -> Option<(String, Tone)> {
+        let l = self.live_ref()?;
+        let scope = l.model.status_scope();
+        let here = scope.is_none_or(|n| l.win_of_node.get(&n).copied() == win);
+        let tone = match l.model.status_is_error() {
+            true => Tone::Failed,
+            false => Tone::Said,
+        };
+        (here && !l.model.status.is_empty()).then(|| (l.model.status.clone(), tone))
+    }
+
     pub(crate) fn crumb_title(
         &self,
         window: &mut Window,

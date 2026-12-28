@@ -985,6 +985,52 @@ fn a_message_sent_in_a_told_turn_waits_for_its_end_and_has_all_of_it() {
 }
 
 #[test]
+fn a_message_has_no_session_while_the_clis_own_turn_runs_before_it() {
+    fn sent_as_it_runs(c: &mut Chat) {
+        c.ends("a");
+        c.says(init());
+        c.says(says("mine"));
+        c.send("two");
+    }
+    fn sent_before_it_runs(c: &mut Chat) {
+        c.ends("a");
+        c.send("two");
+        c.says(init());
+    }
+    fn crosses(c: &mut Chat) {
+        c.send("two");
+        c.ends("a");
+        c.says(init());
+    }
+    fn comes_too_late(c: &mut Chat) {
+        c.ends("a");
+        c.send("two");
+        assert!(c.wake());
+        c.says(init());
+    }
+    type Order = fn(&mut Chat);
+    let orders: [(&str, Order); 4] = [
+        ("sent as it runs", sent_as_it_runs),
+        ("sent before it runs", sent_before_it_runs),
+        ("crosses", crosses),
+        ("comes too late", comes_too_late),
+    ];
+    for (order, happens) in orders {
+        let mut c = Chat::new(&[]);
+        c.says(started("a"));
+        c.told();
+        happens(&mut c);
+        c.says(says("mine"));
+        let opened = |e: &DriverEvent| matches!(e, DriverEvent::Opened { .. });
+        assert!(!c.told().iter().any(opened), "{order}");
+        c.says(own_result("a"));
+        c.says(init());
+        assert!(c.told().iter().any(opened), "{order}: its own turn");
+        assert_eq!(c.wrote(), ["user"], "{order}");
+    }
+}
+
+#[test]
 fn a_told_turn_that_is_over_does_not_end_the_message_sent_after_it() {
     let mut c = Chat::new(&["shell"]);
     c.says(started("a"));
