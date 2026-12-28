@@ -1651,6 +1651,33 @@ async fn a_file_a_command_wrote_is_named_with_its_turn_and_one_an_edit_names_is_
 }
 
 #[tokio::test]
+async fn a_file_whose_edit_was_not_made_is_named_when_a_command_then_writes_it() {
+    let is = |e: &Value, kind: &str| e["msg"]["params"]["item"]["type"] == kind;
+    for (status, made) in [("completed", true), ("failed", false), ("declined", false)] {
+        let mut turn = script(&[START, EDITS_A_FILE]);
+        let ended = turn.iter().rposition(|e| is(e, "fileChange")).unwrap();
+        turn[ended]["msg"]["params"]["item"]["status"] = json!(status);
+        let id = turn[ended]["msg"]["params"]["turnId"].clone();
+        let mut command = script(&[LISTS_FILES]);
+        command.retain(|e| is(e, "commandExecution"));
+        for e in &mut command {
+            e["msg"]["params"]["turnId"] = id.clone();
+        }
+        turn.splice(ended + 1..ended + 1, command);
+
+        let mut chat = chat_writing(&turn, "notes.txt,x.txt", true).await;
+        let reply = chat.start().await;
+        chat.c.finished(reply).await;
+        let found = chat.changed(&[reply]).await;
+        let (notes, x) = (chat.file("notes.txt"), chat.file("x.txt"));
+        let want = if made { vec![x] } else { vec![notes, x] };
+        assert_eq!(found[0].paths, want, "{status}");
+        let edit = &chat.node(reply).await.content.tools[0];
+        assert_eq!((edit.kind, edit.applied()), (ToolKind::Edit, made));
+    }
+}
+
+#[tokio::test]
 async fn a_reply_that_ran_nothing_names_no_file_that_changed_meanwhile() {
     let parts = [START, SAYS_PINEAPPLE, LISTS_FILES];
     let mut chat = chat_writing(&script(&parts), "mine.txt;x.txt", true).await;
