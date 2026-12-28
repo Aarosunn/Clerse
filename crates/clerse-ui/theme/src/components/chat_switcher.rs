@@ -141,6 +141,7 @@ impl RenderOnce for ChatSwitcher {
                 offset: gpui::point(gpui::px(0.), gpui::px(10.)),
                 blur_radius: gpui::px(30.),
                 spread_radius: gpui::px(0.),
+                inset: false,
             }])
             .child(group_title("CHATS".into()).pt(u(6.)))
             .child(scroll_list("switcher-thumb", div(), list).in_view(in_view));

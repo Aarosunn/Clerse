@@ -7,8 +7,9 @@ use crate::control::permissions::Verdict;
 use crate::data::store::ModelList;
 use crate::features::accounts::Cli;
 use crate::features::actions::Action;
+use crate::features::agent_tools;
+use crate::features::folder::{self, Folder};
 use crate::features::spawned::Calls;
-use crate::features::{agent_tools, folder};
 use clerse_protocol::{
     AttachmentInput, Capabilities, Driver, EndReason, NodeId, PermissionMode, UsageWindow,
 };
@@ -41,11 +42,16 @@ pub(crate) fn capabilities(driver: Driver) -> Capabilities {
     }
 }
 
-pub(crate) fn no_command(driver: Driver, prompt: &str) -> Option<String> {
+pub(crate) fn no_command(driver: Driver, prompt: &str, attached: bool) -> Option<String> {
     match driver {
         Driver::Antigravity => acp::no_command(prompt),
-        Driver::Claude | Driver::Codex | Driver::Unknown => None,
+        Driver::Codex => codex::no_command(prompt, attached),
+        Driver::Claude | Driver::Unknown => None,
     }
+}
+
+pub(crate) fn takes_views(driver: Driver, prompt: &str) -> bool {
+    driver != Driver::Codex || !codex::is_compact(prompt)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -140,11 +146,13 @@ pub(crate) enum Stop {
 pub(crate) struct Setup {
     pub cli: Cli,
     pub cwd: PathBuf,
+    pub folder: Folder,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub purpose: Purpose,
     pub chat_key: String,
     pub agent_tools: Option<Vec<Action>>,
+    pub figures: bool,
     pub own_settings: bool,
 }
 
@@ -164,10 +172,10 @@ pub(crate) enum Purpose {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Origin {
     New,
-    /// The session itself, which ends with the message `at` of our reply `after` (ADR 0045).
+    /// The session itself. It ends with our reply `after`; `at`: where a copy is cut (ADR 0045).
     Continue {
         session_id: String,
-        at: String,
+        at: Option<String>,
         after: NodeId,
     },
     /// A copy, up to `at` if that is known.
@@ -185,14 +193,18 @@ impl Origin {
         }
     }
 
-    pub(crate) fn copied(self) -> Self {
+    pub(crate) fn copied(self) -> Option<Self> {
         match self {
-            Origin::Continue { session_id, at, .. } => Origin::Fork {
-                session_id,
-                at: Some(at),
-            },
-            Origin::New | Origin::Fork { .. } => self,
+            Origin::Continue { session_id, at, .. } => {
+                at.map(|at| Origin::from(Some(session_id), Some(at)))
+            }
+            Origin::New | Origin::Fork { .. } => Some(self),
         }
+    }
+
+    /// After a stopped or cut-off reply the CLI's total began anew (measured: DRIVERS §4.5).
+    pub(crate) fn costs_from_zero(&self) -> bool {
+        matches!(self, Origin::New | Origin::Continue { at: None, .. })
     }
 
     pub(crate) fn session(&self) -> Option<&str> {
@@ -207,8 +219,7 @@ impl Origin {
     pub(crate) fn at(&self) -> Option<&str> {
         match self {
             Origin::New => None,
-            Origin::Continue { at, .. } => Some(at),
-            Origin::Fork { at, .. } => at.as_deref(),
+            Origin::Continue { at, .. } | Origin::Fork { at, .. } => at.as_deref(),
         }
     }
 }
@@ -249,6 +260,9 @@ impl From<Gone> for NotOpen {
 }
 
 pub(crate) fn fits(was: &Setup, wanted: &Setup) -> bool {
+    if was.folder != wanted.folder {
+        return false;
+    }
     match was.cli.driver {
         Driver::Claude => claude::ClaudeSession::fits(was, wanted),
         Driver::Codex => codex::CodexSession::fits(was, wanted),
@@ -347,12 +361,16 @@ impl AnySession {
         origin: &Origin,
     ) -> Result<AnySession, NotOpen> {
         folder_is_there(&setup.cwd, setup.cli.driver)?;
+        let is_used = || {
+            folder::still_used(app, &setup.folder, setup.cli.driver)
+                && Folder::of(app, &setup.cwd) == setup.folder
+        };
         match setup.cli.driver {
             Driver::Claude => {
                 let tools = agent_tools::give(app, setup);
                 let mut now = setup.clone();
-                let held = (now.own_settings).then(|| folder::settings_held(app, &now.cwd));
-                if now.own_settings && !folder::still_used(app, &now.cwd, Driver::Claude) {
+                let held = (now.own_settings).then(|| folder::settings_held(app, &now));
+                if now.own_settings && !is_used() {
                     if matches!(now.purpose, Purpose::Chat { .. }) {
                         return Err(NotOpen::Failed(Gone {
                             reason: EndReason::CliError,
@@ -373,15 +391,13 @@ impl AnySession {
             }
             Driver::Codex => (codex::CodexSession::open(app, setup, origin).await)
                 .map(|s| AnySession::Codex(Box::new(s))),
-            Driver::Antigravity if !folder::still_used(app, &setup.cwd, Driver::Antigravity) => {
-                Err(NotOpen::Failed(Gone {
-                    reason: EndReason::CliError,
-                    message:
-                        "What Antigravity reads from this folder changed while it was starting, so \
-                              nothing was sent. Send again: you are asked about it first."
-                            .into(),
-                }))
-            }
+            Driver::Antigravity if !is_used() => Err(NotOpen::Failed(Gone {
+                reason: EndReason::CliError,
+                message:
+                    "What Antigravity reads from this folder changed while it was starting, so \
+                          nothing was sent. Send again: you are asked about it first."
+                        .into(),
+            })),
             Driver::Antigravity => (acp::AcpSession::open(app, setup, origin).await)
                 .map(|s| AnySession::Acp(Box::new(s))),
             Driver::Unknown => Err(NotOpen::Failed(Gone {

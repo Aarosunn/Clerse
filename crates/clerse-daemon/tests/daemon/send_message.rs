@@ -6,16 +6,20 @@ use serde_json::{Value, json};
 
 const TO: i64 = 2;
 
-fn call_line(id: &str, input: &Value) -> String {
+pub(crate) fn call_of(tool: &str, id: &str, input: &Value) -> String {
     json!({"type": "assistant", "parent_tool_use_id": null, "message": {
         "model": "claude-haiku-5-5", "content": [{"type": "tool_use", "id": id,
-            "name": "mcp__clerse__send_message", "input": input}]}})
+            "name": format!("mcp__clerse__{tool}"), "input": input}]}})
     .to_string()
 }
 
-fn asks_line(id: &str, input: &Value) -> String {
+fn call_line(id: &str, input: &Value) -> String {
+    call_of("send_message", id, input)
+}
+
+pub(crate) fn asks_of(tool: &str, id: &str, input: &Value) -> String {
     json!({"type": "control_request", "request_id": id, "request": {
-        "subtype": "can_use_tool", "tool_name": "mcp__clerse__send_message",
+        "subtype": "can_use_tool", "tool_name": format!("mcp__clerse__{tool}"),
         "tool_use_id": id, "input": input}})
     .to_string()
 }
@@ -100,7 +104,11 @@ async fn only_what_the_running_reply_called_is_sent_and_only_where_it_may() {
 #[tokio::test]
 async fn the_card_names_the_chat_and_a_no_sends_nothing() {
     let asks = words(TO, "secret plan");
-    let lines = [init_line(), call_line("t1", &asks), asks_line("t1", &asks)];
+    let lines = [
+        init_line(),
+        call_line("t1", &asks),
+        asks_of("send_message", "t1", &asks),
+    ];
     let (env, mut c, from) = two_chats(&lines).await;
     c.start(from, "go").await.unwrap();
     let ask = c.control_request().await;

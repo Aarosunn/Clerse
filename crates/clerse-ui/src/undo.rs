@@ -4,10 +4,11 @@
 
 use clerse_protocol::{
     AsideId, Call, CanvasLayout, CollectionId, NodeId, ProjectId, SectionLayout, ViewId, ViewItem,
-    WindowKind, WindowPlacement,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
+
+use crate::viewer::item_call;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Surface {
@@ -133,33 +134,27 @@ impl Local {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Placements {
     pub project_id: ProjectId,
-    windows: Vec<Change<(WindowKind, i64), WindowPlacement>>,
-    sections: Vec<Change<NodeId, SectionLayout>>,
+    sections: Vec<Change>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct Change<K, T> {
-    key: K,
-    before: Option<T>,
-    after: Option<T>,
+struct Change {
+    root: NodeId,
+    before: Option<SectionLayout>,
+    after: Option<SectionLayout>,
 }
 
-fn changes<K: PartialEq, T: PartialEq + Clone>(
-    before: &[T],
-    after: &[T],
-    key: impl Fn(&T) -> K,
-) -> Vec<Change<K, T>> {
-    let find = |l: &[T], k: &K| l.iter().find(|t| key(t) == *k).cloned();
-    let mut out: Vec<Change<K, T>> = vec![];
-    for t in before.iter().chain(after) {
-        let k = key(t);
-        if out.iter().any(|c| c.key == k) {
+fn changes(before: &[SectionLayout], after: &[SectionLayout]) -> Vec<Change> {
+    let find = |l: &[SectionLayout], root| l.iter().find(|s| s.root == root).cloned();
+    let mut out: Vec<Change> = vec![];
+    for s in before.iter().chain(after) {
+        if out.iter().any(|c| c.root == s.root) {
             continue;
         }
-        let (b, a) = (find(before, &k), find(after, &k));
+        let (b, a) = (find(before, s.root), find(after, s.root));
         if b != a {
             out.push(Change {
-                key: k,
+                root: s.root,
                 before: b,
                 after: a,
             });
@@ -168,26 +163,21 @@ fn changes<K: PartialEq, T: PartialEq + Clone>(
     out
 }
 
-fn apply_changes<K: PartialEq, T: Clone>(
-    list: &mut Vec<T>,
-    cs: &[Change<K, T>],
-    back: bool,
-    key: impl Fn(&T) -> K,
-    merge: impl Fn(&T, &T, &T) -> T,
-) {
+fn apply_changes(list: &mut Vec<SectionLayout>, cs: &[Change], back: bool) {
     for c in cs {
         let (from, to) = if back {
             (&c.after, &c.before)
         } else {
             (&c.before, &c.after)
         };
-        let i = list.iter().position(|t| key(t) == c.key);
+        let i = list.iter().position(|s| s.root == c.root);
         match (i, to) {
             (Some(i), None) => {
                 list.remove(i);
             }
             (Some(i), Some(t)) => {
-                list[i] = (from.as_ref()).map_or_else(|| t.clone(), |f| merge(&list[i], f, t));
+                list[i] =
+                    (from.as_ref()).map_or_else(|| t.clone(), |f| merge_section(&list[i], f, t));
             }
             (None, Some(t)) => list.push(t.clone()),
             (None, None) => {}
@@ -213,14 +203,15 @@ pub(crate) fn merge_item(now: &ViewItem, from: &ViewItem, to: &ViewItem) -> View
     }
 }
 
-fn merge_window(n: &WindowPlacement, f: &WindowPlacement, t: &WindowPlacement) -> WindowPlacement {
-    WindowPlacement {
-        x: pick(&n.x, &f.x, &t.x),
-        y: pick(&n.y, &f.y, &t.y),
-        w: pick(&n.w, &f.w, &t.w),
-        h: pick(&n.h, &f.h, &t.h),
-        ..*n
-    }
+fn item_in(calls: &mut [Call], card: ViewId) -> Option<&mut ViewItem> {
+    calls.iter_mut().find_map(|c| match c {
+        Call::ViewUpdate {
+            view_id,
+            item: Some(item),
+            ..
+        } if *view_id == card => Some(item),
+        _ => None,
+    })
 }
 
 fn merge_section(n: &SectionLayout, f: &SectionLayout, t: &SectionLayout) -> SectionLayout {
@@ -280,23 +271,14 @@ impl Placements {
     pub fn between(project_id: ProjectId, before: &CanvasLayout, after: &CanvasLayout) -> Self {
         Placements {
             project_id,
-            windows: changes(&before.windows, &after.windows, |p| (p.kind, p.id)),
-            sections: changes(&before.sections, &after.sections, |s| s.root),
+            sections: changes(&before.sections, &after.sections),
         }
     }
 
     pub fn applied(&self, now: &CanvasLayout, back: bool) -> CanvasLayout {
         let mut out = now.clone();
-        let (windows, sections) = (&mut out.windows, &mut out.sections);
-        apply_changes(
-            windows,
-            &self.windows,
-            back,
-            |p| (p.kind, p.id),
-            merge_window,
-        );
-        apply_changes(sections, &self.sections, back, |s| s.root, merge_section);
-        let changed: Vec<_> = self.sections.iter().map(|c| c.key).collect();
+        apply_changes(&mut out.sections, &self.sections, back);
+        let changed: Vec<_> = self.sections.iter().map(|c| c.root).collect();
         out.one_place(&changed);
         out
     }
@@ -307,6 +289,7 @@ const CAP: usize = 60;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     Action,
+    ActionAgain,
     Step,
 }
 
@@ -485,12 +468,16 @@ impl Undo {
 
     fn settle(&mut self, k: Carried, refused: bool) -> Carried {
         if refused {
-            if k.kind == Kind::Step {
-                self.refused = self.step_name(k.entry);
-            }
-            self.drop_entry(k.entry);
+            self.refuse(&k);
         }
         k
+    }
+
+    pub fn refuse(&mut self, k: &Carried) {
+        if k.kind == Kind::Step {
+            self.refused = self.step_name(k.entry);
+        }
+        self.drop_entry(k.entry);
     }
 
     fn step_name(&self, id: u64) -> Option<String> {
@@ -670,6 +657,30 @@ impl Undo {
                 e.undo = undo;
                 return;
             }
+        }
+    }
+
+    pub fn change_card_again(&mut self, card: ViewId, since: u64, mut now: ViewItem) -> Vec<Call> {
+        let mut again = vec![];
+        for e in self.stacks.values_mut().flat_map(|st| &mut st.done) {
+            if e.id >= since
+                && let Some(from) = item_in(&mut e.undo, card)
+                && let Some(to) = item_in(&mut e.redo, card)
+            {
+                *to = merge_item(&now, from, to);
+                *from = std::mem::replace(&mut now, to.clone());
+                again.push((e.id, item_call(card, now.clone())));
+            }
+        }
+        for (entry, call) in &again {
+            self.hand_out(*entry, Kind::ActionAgain, None, std::slice::from_ref(call));
+        }
+        again.into_iter().map(|(_, call)| call).collect()
+    }
+
+    pub fn drop_card_changes(&mut self, card: ViewId, since: u64) {
+        for st in self.stacks.values_mut() {
+            (st.done).retain_mut(|e| e.id < since || item_in(&mut e.redo, card).is_none());
         }
     }
 

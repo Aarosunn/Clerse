@@ -63,6 +63,16 @@ pub struct DaemonVersion {
     pub pid: u32,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Session {
+    pub session_id: String,
+    pub account_id: AccountId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub last_used: i64,
+    pub messages: u32,
+}
+
 /// What a stop would cut off, in every workspace. While there is any, `daemon.stop` is `busy`.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(default)]
@@ -591,19 +601,28 @@ pub enum FolderChoice {
     No,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+fn no_workspace_has_it(id: &ProjectId) -> bool {
+    *id == 0
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct FolderAnswered {
+    #[serde(default, skip_serializing_if = "no_workspace_has_it")]
     pub project_id: ProjectId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Driver::is_claude")]
     pub driver: Driver,
     #[serde(alias = "claude")]
     pub answer: FolderChoice,
 }
 
-/// What a workspace's folder brings along for a CLI, as it is now. Which files: ADR 0032, 0035.
+/// What a folder brings along for a CLI, as it is now. Which files: ADR 0032, 0035.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct FolderSettings {
     pub project_id: ProjectId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Driver::is_claude")]
     pub driver: Driver,
     /// The answer that counts for the files as they are now. `None`: there is something to ask.

@@ -8,7 +8,9 @@ use crate::drivers::{Origin, Purpose, Setup};
 use crate::errors::{bad_request, internal};
 use crate::execution::history::Replay;
 use crate::features::agents::refuse_agents_chat;
-use crate::features::{accounts, btw, folder};
+use crate::features::folder::{self, Folder};
+use crate::features::{accounts, btw};
+use clerse_math::doc::{FORMULA, as_typed, without_formulas};
 use clerse_protocol::{
     Author, ChatDescribed, EndReason, ErrorCode, Event, Node, NodeId, NodeStatus, Role, RpcError,
 };
@@ -86,15 +88,18 @@ pub(crate) async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDesc
     };
     let cli = accounts::cli(app, fork.account)?;
     btw::check_driver(cli.driver)?;
-    let own_settings = folder::for_side_run(app, &project, cli.driver)?;
+    let folder = Folder::of(app, project.path.as_ref());
+    let own_settings = folder::for_side_run(app, &folder, cli.driver)?;
     let setup = Setup {
         cli,
         cwd: project.path.into(),
+        folder,
         model: fork.model,
         effort: None,
         purpose: Purpose::Describe,
         chat_key: String::new(),
         agent_tools: None,
+        figures: false,
         own_settings,
     };
     let origin = Origin::from(fork.resume, fork.resume_at);
@@ -235,19 +240,20 @@ pub(crate) fn shorten(s: &str, max: usize) -> String {
 }
 
 pub(crate) fn auto_chat_initial_title(prompt: &str) -> Option<String> {
-    clean_description(prompt, MAX_TITLE)
+    clean_description(&as_typed(prompt), MAX_TITLE)
 }
 
 pub(crate) fn auto_branch_title(prompt: &str) -> Option<String> {
-    clean_description(prompt, MAX_BRANCH_AUTO_TITLE)
+    clean_description(&as_typed(prompt), MAX_BRANCH_AUTO_TITLE)
 }
 
 pub(crate) fn auto_branch_description(prompt: &str) -> Option<String> {
-    clean_description(prompt, MAX_DESCRIPTION)
+    clean_description(&as_typed(prompt), MAX_DESCRIPTION)
 }
 
 pub(crate) fn nice_title(prompt: &str) -> Option<String> {
-    let collapsed = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (words, formulas) = without_formulas(prompt);
+    let collapsed = words.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.is_empty() {
         return None;
     }
@@ -297,6 +303,9 @@ pub(crate) fn nice_title(prompt: &str) -> Option<String> {
     let mut titled = String::with_capacity(trimmed.len());
     titled.extend(first.to_uppercase());
     titled.push_str(chars.as_str());
+    for formula in &formulas {
+        titled = titled.replacen(FORMULA, formula, 1);
+    }
     clean_description(&titled, MAX_AUTO_CHAT_TITLE)
 }
 

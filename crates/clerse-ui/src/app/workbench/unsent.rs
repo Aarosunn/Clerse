@@ -1,16 +1,17 @@
 //! ADR 0036: what is typed or queued and not sent is collected here, and what an earlier app left
 //! goes back.
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use clerse_protocol::{AttachmentKind, Call, Node, NodeStatus, ProjectId, Role, TurnOptions};
 use clerse_theme::components::EditMode;
 use futures::StreamExt;
+use futures::channel::mpsc::UnboundedReceiver;
 
 use super::rename::save_typed;
 use super::*;
 use crate::app::unsent::{Keeper, Said};
+use crate::btw::AskOn;
 use crate::chat::attach;
 use crate::chat::queue::{Held, Message, Until};
 use crate::state::BtwMode;
@@ -50,8 +51,12 @@ struct Late {
 }
 
 impl Workbench {
-    pub(crate) fn keep_unsent_in(&mut self, dir: PathBuf, window: &Window, cx: &mut Context<Self>) {
-        let (keeper, mut said) = Keeper::start(dir);
+    pub(crate) fn keep_unsent_with(
+        &mut self,
+        (keeper, mut said): (Keeper, UnboundedReceiver<Said>),
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         self.kept.keeper = Some(keeper);
         let task = cx.spawn(async move |this, cx| {
             while let Some(said) = said.next().await {
@@ -160,8 +165,9 @@ impl Workbench {
     }
 
     fn keep_last(&mut self, cx: &App) -> Result<(), String> {
-        let notes = self.note_saves.take_all();
+        let edits = self.note_saves.take_all();
         if let Some(l) = self.live_mut() {
+            let (_, notes) = l.model.files_and_notes(edits);
             let calls = crate::viewer::apply_note_edits(&mut l.model, notes);
             l.send_all(calls);
             if let Some(conn) = &l.conn {
@@ -335,7 +341,8 @@ impl Workbench {
                 });
             }
         };
-        for (project, what) in m.notes_unsaved().chain(m.other_texts_unsaved()) {
+        let of_cards = m.notes_unsaved().chain(m.other_texts_unsaved());
+        for (project, what) in of_cards.chain(m.files_unsaved()) {
             on_card(Some(project), what, &mut all);
         }
         for (&win, w) in &self.windows {
@@ -374,11 +381,23 @@ impl Workbench {
                 }),
             }
         }
-        if let Some((win, text)) = self.btw.typed(cx) {
-            at(win as NodeId, What::Question { text, open: true }, &mut all);
-        }
-        for (&win, text) in &self.btw.unsent {
-            at(win as NodeId, asked(text.clone()), &mut all);
+        let typed = self.btw.typed_on(cx).map(|(on, text)| (on, text, true));
+        let put_away = self.btw.unsent.iter();
+        let put_away = put_away.map(|(&on, text)| (on, text.clone(), false));
+        let refused = m.refused_asks.iter().map(|(node, card, text)| {
+            let on = card.map_or(AskOn::Chat(*node as WinId), AskOn::Card);
+            (on, text.clone(), false)
+        });
+        for (on, text, open) in typed.into_iter().chain(put_away).chain(refused) {
+            let question = |view| What::Question { text, open, view };
+            match on {
+                AskOn::Chat(win) => at(win as NodeId, question(None), &mut all),
+                AskOn::Card(card) => all.push(Unsent {
+                    project: Some(card.project),
+                    node: None,
+                    what: question(Some(card.view)),
+                }),
+            }
         }
         for (node, what) in m.sent_unanswered(wire()) {
             at(node, what, &mut all);
@@ -487,7 +506,23 @@ impl Workbench {
                     let calls = m.other_text_again(text);
                     l.send_all(calls);
                 }
+                What::File(file) => {
+                    let card = file.card.id;
+                    let calls = m.type_in_file_again(file);
+                    l.send_all(calls);
+                    self.follow_notes(cx);
+                    self.save_file(card, cx);
+                }
                 What::Step { .. } => self.kept.steps.push(u),
+                What::Question {
+                    text,
+                    open,
+                    view: Some(view),
+                } if m.card(view).is_some() => {
+                    if let Some(card) = m.figure_card(view.id) {
+                        self.question_back(AskOn::Card(card), &text, open);
+                    }
+                }
                 What::Name { of, text } => save_typed(l, None, of, &text),
                 _ => {}
             }
@@ -568,10 +603,8 @@ impl Workbench {
             }
             What::Edit { .. } => self.kept.edits.push(u),
             What::AboutInBox { .. } => self.kept.abouts.push(u),
-            What::Question { text, open } => {
-                let unsent = self.btw.unsent.entry(line).or_default();
-                *unsent = Message::in_front(&text, unsent);
-                self.kept.btw = open.then_some(line).or(self.kept.btw);
+            What::Question { text, open, .. } => {
+                self.question_back(AskOn::Chat(line), &text, open);
             }
             What::About { text } => {
                 let calls = m.save_description(node.id, &text);
@@ -580,6 +613,7 @@ impl Workbench {
             What::Name { of, text } => save_typed(l, Some(node.id), of, &text),
             What::Note { .. }
             | What::OtherText(_)
+            | What::File(_)
             | What::Step { .. }
             | What::Again { .. }
             | What::Pick { .. } => {}
@@ -588,6 +622,7 @@ impl Workbench {
                 request,
                 stood,
                 newest,
+                card,
             } => {
                 let mut late = None;
                 if let Call::TurnSend {
@@ -604,7 +639,7 @@ impl Workbench {
                         request: Some(request),
                     });
                 }
-                m.sent_before(call, request, stood, newest);
+                m.sent_before(call, request, stood, newest, card);
                 self.kept.late.extend(late);
                 self.take_returned(cx);
             }
@@ -620,6 +655,11 @@ impl Workbench {
                 self.take_returned(cx);
             }
         }
+    }
+
+    fn question_back(&mut self, on: AskOn, text: &str, open: bool) {
+        self.btw.put_back(on, text);
+        self.kept.btw = open.then(|| on.win()).or(self.kept.btw);
     }
 
     fn late_messages(&mut self, cx: &mut Context<Self>) {
@@ -719,7 +759,7 @@ impl Workbench {
             let keys = window.focused(cx);
             self.open_panel(win, BtwMode::Ask, window, cx);
             if let Some(keys) = keys {
-                window.focus(&keys);
+                window.focus(&keys, cx);
             }
         }
     }
@@ -858,8 +898,4 @@ fn edited(text: String) -> What {
 
 fn about_in_box(text: String) -> What {
     What::AboutInBox { text }
-}
-
-fn asked(text: String) -> What {
-    What::Question { text, open: false }
 }

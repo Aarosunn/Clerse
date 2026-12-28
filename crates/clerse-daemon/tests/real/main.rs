@@ -117,7 +117,9 @@ async fn a_turn_through_the_capped_wrapper_is_recorded_from_its_capture() {
 #[tokio::test]
 async fn the_recorders_argv_is_the_daemons() {
     let FakeTurn { argv, .. } = fake_turn().await;
-    let mirror = record::chat_args("auto", "haiku").join(" ");
+    let mirror = record::chat_args("auto", "haiku")
+        .join(" ")
+        .replace('\n', "\\n");
     assert_eq!(argv, format!("argv --max-budget-usd 1.000000 {mirror}"));
 }
 

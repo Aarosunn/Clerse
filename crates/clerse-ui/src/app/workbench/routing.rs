@@ -343,7 +343,7 @@ impl Workbench {
         let mut elsewhere = window.focused(cx).is_some_and(|f| !ours.contains(&&f));
         let mut away = self.left.values().filter_map(|l| l.edit.as_ref());
         if away.any(|e| e.focused(window, cx)) {
-            window.focus(&canvas);
+            window.focus(&canvas, cx);
             elsewhere = false;
         }
         let popover = self.controls.open.is_some();
@@ -372,17 +372,17 @@ impl Workbench {
         let in_path = path_input.read(cx).focus.is_focused(window);
         match l.model.mode {
             _ if popover || elsewhere => {}
-            Mode::Insert if !in_input => window.focus(&input.read(cx).focus.clone()),
+            Mode::Insert if !in_input => window.focus(&input.read(cx).focus.clone(), cx),
             Mode::AddProject if !in_path => {
                 let text = l.model.path_input.text.clone();
                 path_input.update(cx, |i, cx| {
                     i.set_text(text);
                     cx.notify();
                 });
-                window.focus(&path_input.read(cx).focus.clone());
+                window.focus(&path_input.read(cx).focus.clone(), cx);
             }
-            Mode::Normal if in_input || in_path => window.focus(&canvas),
-            Mode::Modal if in_path => window.focus(&canvas),
+            Mode::Normal if in_input || in_path => window.focus(&canvas, cx),
+            Mode::Modal if in_path => window.focus(&canvas, cx),
             _ => {}
         }
         let open_later = crate::hub::live::open_timer(&mut l.model.menu);
@@ -413,7 +413,7 @@ impl Workbench {
             return;
         }
         let f = self.input.read(cx).focus.clone();
-        window.focus(&f);
+        window.focus(&f, cx);
     }
 
     pub(crate) fn focus_canvas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -424,14 +424,14 @@ impl Workbench {
             if let Some(l) = self.live_mut() {
                 l.model.help = false;
             }
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
             cx.notify();
             return;
         }
         let focused = |w: &&Entity<ThreadWindow>| w.read(cx).note_focused(window, cx);
         if let Some(note) = self.windows.values().find(focused).cloned() {
             note.update(cx, ThreadWindow::read_note);
-            return window.focus(&self.focus);
+            return window.focus(&self.focus, cx);
         }
         if self.perm_reply.is_some() {
             return self.cancel_perm_reply(window, cx);
@@ -458,7 +458,7 @@ impl Workbench {
             return;
         }
         if self.model_key("escape", false, window, cx) {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         }
     }
 
@@ -693,12 +693,7 @@ impl Workbench {
         .detach();
     }
 
-    pub(crate) fn on_wheel(
-        &mut self,
-        e: &ScrollWheelEvent,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn on_wheel(&mut self, e: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.key_pan.cancel();
         if self.in_hand() {
             return;
@@ -707,7 +702,7 @@ impl Workbench {
         self.pan_by(d.x.into(), d.y.into(), cx);
     }
 
-    pub(crate) fn wheel_zoom(&mut self, e: &ScrollWheelEvent, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn wheel_zoom(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) -> bool {
         if !(e.modifiers.control || e.modifiers.platform) || !self.on_canvas() {
             return false;
         }

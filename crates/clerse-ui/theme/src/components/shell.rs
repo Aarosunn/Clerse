@@ -1,7 +1,8 @@
 use super::*;
 use gpui::{
     AnyElement, App, Bounds, BoxShadow, InteractiveElement, IntoElement, ParentElement, Pixels,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, live, point, px,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, TextAlign, Window, div, live,
+    point, px,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -56,7 +57,7 @@ fn run_clock(secs: Rc<dyn Fn() -> i64>, say: fn(i64) -> String) -> AnyElement {
             }
             if let Some((_, _, line)) = &*kept {
                 let at = point(b.right() - line.width, b.top());
-                let _ = line.paint(at, b.size.height, window, cx);
+                let _ = line.paint(at, b.size.height, TextAlign::Left, None, window, cx);
             }
         },
     )
@@ -144,6 +145,7 @@ pub fn to_end_button(label: impl Into<SharedString>) -> Stateful<Div> {
             offset: point(px(0.), px(4.)),
             blur_radius: px(12.),
             spread_radius: px(0.),
+            inset: false,
         }])
         .hover(|s| s.bg(color(QUIET_BUTTON_HOVER)))
         .keeps_press()

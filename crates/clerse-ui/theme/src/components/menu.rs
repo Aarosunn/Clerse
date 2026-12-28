@@ -116,6 +116,7 @@ pub fn sheet_shadow() -> Vec<gpui::BoxShadow> {
         offset: gpui::point(gpui::px(0.), gpui::px(8.)),
         blur_radius: gpui::px(30.),
         spread_radius: gpui::px(0.),
+        inset: false,
     }]
 }
 
@@ -173,7 +174,7 @@ impl KeysGrid {
     };
     pub const CANVAS: KeysGrid = KeysGrid {
         rows: 5,
-        key_w: 104.,
+        key_w: 126.,
     };
 }
 
@@ -234,6 +235,7 @@ pub fn keys_panel_in(
             offset: gpui::point(gpui::px(0.), gpui::px(16.)),
             blur_radius: gpui::px(40.),
             spread_radius: gpui::px(-8.),
+            inset: false,
         }])
         .child(
             div()

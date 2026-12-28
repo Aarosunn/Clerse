@@ -116,9 +116,9 @@ impl ThreadWindow {
             model: model.clone().into(),
             effort: effort.to_string().into(),
             quiet: !self.selected || self.muted || !typable,
-            status: (self.status.clone()).map(|(words, error)| ui::ComposerStatus {
+            status: (self.status.clone()).map(|(words, tone)| ui::ComposerStatus {
                 words: words.into(),
-                error,
+                tone,
             }),
         };
         let on = self.on_event.clone();
@@ -302,13 +302,6 @@ struct FromFoot {
     left: f32,
     growth: f32,
     child: AnyElement,
-}
-
-impl IntoElement for FromFoot {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl gpui::Element for FromFoot {

@@ -10,6 +10,11 @@ impl Store {
         Ok(plan_at(&self.db(), node, None)?.map(|(_, tasks, note)| (tasks, note)))
     }
 
+    pub(crate) fn plan_changed_at(&self, node: NodeId) -> DbResult<bool> {
+        let sql = "SELECT EXISTS(SELECT 1 FROM plans WHERE node_id = ?1)";
+        self.db().query_row(sql, [node], |r| r.get(0))
+    }
+
     pub(crate) fn own_plan_at(
         &self,
         node: NodeId,
@@ -76,7 +81,7 @@ impl Store {
     }
 }
 
-type PlanRow = (NodeId, Vec<PlanTask>, Option<String>);
+pub(super) type PlanRow = (NodeId, Vec<PlanTask>, Option<String>);
 
 pub(super) fn plan_at(
     db: &Connection,

@@ -112,7 +112,7 @@ pub enum WinEvent {
     AskMore(WinId, String),
     Folder(
         WinId,
-        clerse_protocol::Driver,
+        crate::state::AskedFolder,
         Option<clerse_protocol::FolderChoice>,
     ),
     EditEnd(WinId, clerse_theme::components::EditEnd),
@@ -137,6 +137,7 @@ pub enum WinEvent {
     NoteBlurred(WinId),
     TurnNote(WinId),
     ReplaceImage(WinId),
+    FigureBtw(WinId),
     DropFiles(WinId, Vec<std::path::PathBuf>),
     PermReplyBack(WinId),
     PermReplySend(WinId),
@@ -158,6 +159,7 @@ pub enum RowHit {
     Attempt(usize, clerse_theme::components::AttemptsHit),
     VersionGrab(usize, gpui::Point<gpui::Pixels>),
     Grab(gpui::Point<gpui::Pixels>),
+    Figure(crate::figures::FigureGrab),
     Tool(ToolClick),
 }
 
@@ -220,12 +222,12 @@ pub struct ThreadWindow {
     swapped: Option<f64>,
     unfold: clerse_theme::motion::Tween,
     open_h: f32,
-    pub status: Option<(String, bool)>,
+    pub status: Option<(String, clerse_theme::components::Tone)>,
     pub composer_ui: Option<ComposerView>,
     pub turn_times: Vec<TurnTime>,
     pub queue: Vec<String>,
     pub queue_stays: bool,
-    on_event: EventHandler,
+    pub(crate) on_event: EventHandler,
     pub scroll: ScrollHandle,
     stops: ui::Stops,
     bars: bar::Bars,
@@ -244,6 +246,7 @@ pub struct ThreadWindow {
     scroll_to: Cell<Option<usize>>,
     at_tail: Cell<bool>,
     picture: Option<picture::Shown>,
+    file: Option<live_file::LiveFile>,
     note: Option<note::NoteSlot>,
     step_input: Option<StepSlot>,
     pub nodes: Vec<Option<clerse_protocol::NodeId>>,
@@ -285,6 +288,7 @@ pub struct ThreadWindow {
     now: f64,
     pub(crate) figures: crate::figures::Shared,
     pub draws_figures: bool,
+    pub(crate) behind_hub: bool,
 }
 
 pub type EventHandler = Rc<dyn Fn(WinEvent, &mut Window, &mut App)>;
@@ -327,6 +331,19 @@ impl ThreadWindow {
         self.expanded.unwrap_or(self.win.rect)
     }
 
+    pub(super) fn gives_figures(&self) {
+        let (id, on) = (self.win.id, &self.on_event);
+        let gives = self.look().is_some_and(|l| l.gives_messages);
+        let on_grab = gives.then(|| {
+            let on = on.clone();
+            Rc::new(move |row, grab, w: &mut Window, cx: &mut App| {
+                on(WinEvent::Row(id, row, RowHit::Press), w, cx);
+                on(WinEvent::Row(id, row, RowHit::Figure(grab)), w, cx);
+            }) as crate::figures::OnGrab
+        });
+        self.figures.borrow_mut().set_on_grab(on_grab);
+    }
+
     fn emit_click(&self, ev: WinEvent) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let on = self.on_event.clone();
         move |_, w, cx| on(ev.clone(), w, cx)
@@ -346,7 +363,7 @@ impl ThreadWindow {
         }
     }
     pub(crate) fn user_scrolled(&mut self, up: bool) {
-        let (y, max) = (self.scroll.offset().y, self.scroll.max_offset().height);
+        let (y, max) = (self.scroll.offset().y, self.scroll.max_offset().y);
         let slack = if up { px(0.) } else { self.follow_slack() };
         self.follow_tail = near_end(y, max, slack);
         self.card_first = false;
@@ -420,6 +437,7 @@ impl ThreadWindow {
             nodes: vec![],
             figures: Default::default(),
             draws_figures: true,
+            behind_hub: false,
             rows: Default::default(),
             settled: None,
             win: Rc::new(win),
@@ -470,6 +488,7 @@ impl ThreadWindow {
             scroll_to: Cell::new(None),
             at_tail: Cell::new(false),
             picture: None,
+            file: None,
             note: None,
             step_input: None,
             dropping: false,
@@ -774,6 +793,7 @@ fn kind_icon(k: WinKind) -> Option<Icon> {
         WinKind::File => Some(Icon::FolderTree),
         WinKind::Pdf => Some(Icon::File),
         WinKind::Note => Some(Icon::StickyNote),
+        WinKind::Figure => Some(Icon::Image),
     }
 }
 
@@ -869,8 +889,10 @@ mod draw;
 mod heights;
 mod hold;
 mod list;
+mod live_file;
 mod message;
 mod note;
+mod page_rows;
 mod picture;
 mod rows;
 mod side;
@@ -881,5 +903,7 @@ pub use about::{ABOUT_CONTEXT, about_field};
 pub use actions::{HoverPart, message_field};
 pub use draw::PillClick;
 
+#[cfg(test)]
+mod formula_tests;
 #[cfg(test)]
 mod tests;

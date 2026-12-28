@@ -177,9 +177,11 @@ fn a_side_question_and_an_image_say_why_not_and_send_nothing(cx: &mut TestAppCon
     let both = [text, image];
     wb.update_in(cx, |t, w, cx| t.attach_paths(&both, false, w, cx));
     assert_eq!(chip_names(&wb, cx), ["a.txt"], "a text still goes along");
-    assert_eq!(status(&wb, cx), "Antigravity takes no images here");
+    let told = super::refused::told(&wb, cx);
+    assert_eq!(told.as_deref(), Some("Antigravity takes no images here"));
     wb.update_in(cx, super::super::Workbench::paste_attach);
-    assert_eq!(status(&wb, cx), "Antigravity takes no images here");
+    let told = super::refused::told(&wb, cx);
+    assert_eq!(told.as_deref(), Some("Antigravity takes no images here"));
 
     let described = wb.update_in(cx, |t, _, _| t.live_mut().unwrap().model.describe(1));
     assert_eq!(described, []);
@@ -201,7 +203,11 @@ fn an_image_is_refused_by_the_chat_it_was_dropped_on_in_another_workspace_too(
         t.drafts.values().map(|d| d.files.len()).sum::<usize>()
     });
     assert_eq!(kept, 0);
-    assert_eq!(status(&wb, cx), "Antigravity takes no images here");
+    assert_eq!(super::refused::told(&wb, cx), None, "not of this workspace");
+    let chat = [node(1, None, Role::User), node(2, Some(1), Role::Assistant)];
+    open_workspace(&wb, cx, 1, &chat);
+    let told = super::refused::told(&wb, cx);
+    assert_eq!(told.as_deref(), Some("Antigravity takes no images here"));
 }
 
 #[gpui::test]
@@ -258,6 +264,7 @@ fn the_folder_card_offers_to_start_anyway_or_not_now(cx: &mut TestAppContext) {
     };
     let get = Call::FolderGet {
         project_id: 1,
+        path: Some("/w".into()),
         driver: Driver::Antigravity,
     };
     let record = json!({"project_id": 1, "driver": "antigravity", "seen": "ab",
@@ -266,7 +273,8 @@ fn the_folder_card_offers_to_start_anyway_or_not_now(cx: &mut TestAppContext) {
     let asked = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         wb.update_in(cx, |t, w, cx| {
             t.with_live(w, cx, |l| {
-                let why = clerse_protocol::RpcError::folder_question(Driver::Antigravity, "ask");
+                let why =
+                    clerse_protocol::RpcError::folder_question(Driver::Antigravity, "/w", "ask");
                 let next = l.model.on_response(&send, Err(why));
                 assert_eq!(next, std::slice::from_ref(&get), "about its own files");
                 l.model.on_response(&get, Ok(record.clone()));
@@ -287,6 +295,7 @@ fn the_folder_card_offers_to_start_anyway_or_not_now(cx: &mut TestAppContext) {
     click_on(cx, "folder-yes-1");
     let yes = Call::FolderAnswer {
         project_id: 1,
+        path: Some("/w".into()),
         driver: Driver::Antigravity,
         answer: clerse_protocol::FolderChoice::Yes,
         seen: Some("ab".into()),

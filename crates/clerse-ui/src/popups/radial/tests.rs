@@ -166,6 +166,7 @@ fn a_view(id: i64, node: NodeId) -> clerse_protocol::View {
         },
         place: None,
         calls: vec![],
+        plan: vec![],
         created_at: 0,
         updated_at: 0,
     }
@@ -680,6 +681,33 @@ fn b_opens_the_btw_panel_whose_box_asks_and_esc_hides_it(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn a_btw_question_with_a_formula_is_drawn_above_its_answer(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    let mut asked = |typed: &str| {
+        cx.simulate_keystrokes("B");
+        redraw(cx);
+        cx.simulate_input(typed);
+        cx.simulate_keystrokes("enter");
+        settle_popup(cx);
+        let height = cx.debug_bounds("btw-question").expect("asked").size.height;
+        cx.simulate_keystrokes("escape");
+        redraw(cx);
+        (height, sent(&wb, cx))
+    };
+    let (of_words, _) = asked("why");
+    let (height, calls) = asked("x^2 + alpha + beta + delta + lambda + omega");
+    let code = "\\(x^2 + \\alpha + \\beta + \\delta + \\lambda + \\omega\\)";
+    assert!(
+        matches!(&calls[..], [Call::AsideAsk { prompt, .. }] if prompt == code),
+        "{calls:?}"
+    );
+    assert!(
+        height < of_words * 1.6,
+        "one line of signs, not two of code"
+    );
+}
+
+#[gpui::test]
 fn the_clock_in_the_panel_head_switches_between_the_box_and_the_history(cx: &mut TestAppContext) {
     let (wb, cx) = open(cx);
     wb.update(cx, |t, _| t.live_mut().unwrap().model.asides.push(aside(7)));
@@ -745,7 +773,7 @@ fn a_click_anywhere_in_the_btw_box_types_there(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("B");
     settle_popup(cx);
     for i in 0..3 {
-        wb.update_in(cx, |t, w, _| w.focus(&t.focus));
+        wb.update_in(cx, |t, w, cx| w.focus(&t.focus, cx));
         redraw(cx);
         assert!(!wb.update_in(cx, |t, w, cx| t.btw_focused(w, cx)));
         let at = cx.debug_bounds("btw-box").expect("the box");

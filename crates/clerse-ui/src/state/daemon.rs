@@ -30,6 +30,10 @@ impl Model {
                 key: "model".into(),
             },
             Call::AccountList {},
+            Call::SettingsGet {
+                scope: "global".into(),
+                key: FIGURES.into(),
+            },
             Call::AgentWaiting {},
         ];
         calls.extend(self.start_call());
@@ -89,8 +93,7 @@ impl Model {
         self.on_stuck(false);
         self.lost_said.clear();
         if let (Some(own), Some(stored)) = (&self.layout, &self.layout_stored) {
-            self.layout_refused |=
-                (&own.windows, &own.sections) != (&stored.windows, &stored.sections);
+            self.layout_refused |= own.sections != stored.sections;
         }
         self.layout_old = self.layout.is_some();
         self.describing.clear();
@@ -169,9 +172,14 @@ impl Model {
     pub fn batch_tokens(&mut self, calls: &[Call]) -> Vec<Option<Token>> {
         self.sending(calls);
         for c in calls {
-            if let Call::AsideAsk { node_id, .. } = c {
+            if let Call::AsideAsk {
+                node_id, view_id, ..
+            } = c
+            {
                 self.asks_out.push(TurnOut {
                     from: *node_id,
+                    view: *view_id,
+                    card: view_id.and_then(|v| self.figure_card(v)),
                     stood: None,
                     newest: self.asides.iter().map(|a| a.id).max().unwrap_or(0),
                     request: 0,
@@ -182,6 +190,8 @@ impl Model {
             let newest = self.nodes.iter().map(|n| n.id).max().unwrap_or(from);
             self.turns_out.push(TurnOut {
                 from,
+                view: None,
+                card: None,
                 stood,
                 newest,
                 request: 0,
@@ -195,11 +205,13 @@ impl Model {
     }
 
     fn turn_answered(&mut self, call: &Call) -> Option<TurnOut> {
-        let (out, from) = match call {
-            Call::AsideAsk { node_id, .. } => (&mut self.asks_out, *node_id),
-            _ => (&mut self.turns_out, turn_from(call)?),
+        let (out, from, view) = match call {
+            Call::AsideAsk {
+                node_id, view_id, ..
+            } => (&mut self.asks_out, *node_id, *view_id),
+            _ => (&mut self.turns_out, turn_from(call)?, None),
         };
-        let i = out.iter().position(|o| o.from == from)?;
+        let i = (out.iter()).position(|o| o.from == from && o.view == view)?;
         Some(out.remove(i))
     }
 
@@ -219,7 +231,9 @@ impl Model {
             return self.set_again(call, entry);
         }
         self.undo.lost(req);
-        self.lost_click(call, true);
+        if !self.figure_not_stored(call) {
+            self.lost_click(call, true);
+        }
         self.other_text_lost(call);
         self.path_back(call);
         match self.turn_answered(call) {
@@ -244,10 +258,12 @@ impl Model {
         self.undo.never_written(req);
         self.other_text_never_sent(call);
         self.refused.push(call.clone());
-        self.turn_answered(call);
+        let out = self.turn_answered(call);
         self.path_back(call);
-        self.on_send_failed(call);
-        self.lost_click(call, false);
+        self.send_failed(call, out);
+        if !self.figure_not_stored(call) {
+            self.lost_click(call, false);
+        }
     }
 
     pub(super) fn settle_lost_sends(&mut self, project: ProjectId) {
@@ -291,18 +307,23 @@ impl Model {
                 self.lost_sends.push((out, call));
                 continue;
             };
-            if self.index_of(*node_id).is_none() {
+            let not_placed = view_id.is_some() && out.card.is_none() && !self.views_read();
+            if self.index_of(*node_id).is_none() || not_placed {
                 self.lost_sends.push((out, call));
                 continue;
             }
-            let there = self.asides.iter().any(|a| {
+            let there = self.asides.iter().find(|a| {
                 a.id > out.newest
                     && a.node_id == Some(*node_id)
                     && a.view_id == *view_id
                     && a.question.trim() == prompt.trim()
             });
-            if !there {
-                self.on_send_failed(&call);
+            match there.map(|a| a.id) {
+                None => self.send_failed(&call, Some(out)),
+                Some(id) if view_id.is_some() && !self.figure_answers.contains_key(&id) => {
+                    self.figure_asks.entry(id).or_default();
+                }
+                Some(_) => {}
             }
         }
     }
@@ -320,13 +341,18 @@ impl Model {
             self.undo.unwritten(t);
         }
         self.other_text_never_sent(call);
-        self.turn_answered(call);
+        let out = self.turn_answered(call);
         self.path_back(call);
-        self.on_send_failed(call);
+        self.send_failed(call, out);
+        self.figure_not_stored(call);
         false
     }
 
     pub fn on_send_failed(&mut self, call: &Call) {
+        self.send_failed(call, None);
+    }
+
+    fn send_failed(&mut self, call: &Call, out: Option<TurnOut>) {
         match call {
             Call::TurnSend {
                 node_id, prompt, ..
@@ -344,9 +370,13 @@ impl Model {
                 },
             )),
             Call::AsideAsk {
-                node_id, prompt, ..
+                node_id,
+                prompt,
+                view_id,
             } => {
-                self.refused_asks.push((*node_id, prompt.clone()));
+                let card = out.and_then(|o| o.card);
+                let card = card.or_else(|| self.figure_card((*view_id)?));
+                self.refused_asks.push((*node_id, card, prompt.clone()));
             }
             Call::TurnResend {
                 node_id,
@@ -388,10 +418,10 @@ impl Model {
             }
             Call::ChatSetMode { node_id, .. } => self.mode_not_set(*node_id),
             Call::ChatClear { node_id } => self.returned.push((*node_id, CLEAR.into())),
-            Call::FolderGet { project_id, driver } => self.drop_folder_ask(*project_id, *driver),
-            Call::FolderAnswer {
-                project_id, driver, ..
-            } => self.folder_answer_failed(*project_id, *driver),
+            Call::FolderGet { path, driver, .. } => self.drop_folder_ask(path.as_deref(), *driver),
+            Call::FolderAnswer { path, driver, .. } => {
+                self.folder_answer_failed(path.as_deref(), *driver);
+            }
             Call::PermissionRespond {
                 request_id,
                 message,
@@ -528,7 +558,7 @@ impl Model {
         let result = readable(call, result);
         let refused = result.is_err()
             && !self.after_another_window(call, &result)
-            && !self.after_another_card(call, &result);
+            && super::notes::card_changed(call, &result).is_none();
         let carried = self.undo.answered(req, refused);
         let ok = result.is_ok();
         let next = self.respond(call, result, carried);
@@ -545,11 +575,23 @@ impl Model {
         }
         if ok {
             self.settle_lost_steps(call);
+            self.settle_asks_after_cards(call);
             self.tell_lost_clicks(call);
             self.settle_lost_answers();
         }
         next.append(&mut self.view_calls);
         next
+    }
+
+    fn settle_asks_after_cards(&mut self, call: &Call) {
+        if let Call::ViewList { project_id } = call
+            && let list = (Call::AsideList {
+                project_id: *project_id,
+            })
+            && self.listed.contains(&list)
+        {
+            self.settle_lost_asks();
+        }
     }
 
     fn settle_lost_steps(&mut self, call: &Call) {
@@ -607,7 +649,7 @@ impl Model {
         let result = readable(call, result);
         let refused = result.is_err()
             && !self.after_another_window(call, &result)
-            && !self.after_another_card(call, &result);
+            && super::notes::card_changed(call, &result).is_none();
         let carried = self.undo.answered_unsent(call, refused);
         let ok = result.is_ok();
         let next = self.respond(call, result, carried);
@@ -721,13 +763,10 @@ impl Model {
         if after_another {
             return self.read_layout_again();
         }
-        if self.after_another_card(call, &result) {
-            return self.read_cards_again(call);
-        }
-        let refused = self.undo.take_refused();
-        if let Some(calls) = self.card_refused(call, &result, refused.as_deref()) {
+        if let Some(calls) = self.card_refused(call, &result, carried.as_ref()) {
             return calls;
         }
+        let refused = self.undo.take_refused();
         if step && matches!(&result, Err(e) if e.code == ErrorCode::NotFound) {
             if let Some(what) = refused {
                 self.status = format!("cannot {what}: it is gone");
@@ -797,7 +836,7 @@ impl Model {
             }
             Err(e)
                 if e.code == ErrorCode::FolderQuestion
-                    && let Some(calls) = self.keep_for_folder(call, e.driver) =>
+                    && let Some(calls) = self.keep_for_folder(call, &e) =>
             {
                 self.new_refused(call);
                 return calls;
@@ -825,7 +864,8 @@ impl Model {
                 self.hub_refused(call);
                 self.set_refused(call);
                 self.other_text_refused(call);
-                self.on_send_failed(call);
+                self.figure_refused(call);
+                self.send_failed(call, turn);
                 match call {
                     Call::NodeList { .. }
                     | Call::ViewList { .. }
@@ -1021,6 +1061,9 @@ impl Model {
             }
             Call::AsideAsk { .. } => {
                 if let Some(a) = parse::<Aside>(value) {
+                    if a.view_id.is_some() {
+                        self.figure_asks.entry(a.id).or_default();
+                    }
                     self.upsert_aside(a);
                     self.status.clear();
                 }
@@ -1081,10 +1124,12 @@ impl Model {
                 vec![]
             }
             Call::ViewCreate { .. } | Call::ViewUpdate { .. } | Call::ViewRestore { .. } => {
+                self.figure_stored(call);
                 if let Some(v) = parse::<clerse_protocol::View>(value) {
                     self.other_text_answered(call, (&v).into());
                     if let Call::ViewCreate { item, .. } = call {
                         self.reply_note_made(&v);
+                        self.figure_made(&v);
                         self.empty_view_made(item, &v);
                         self.views_made.push(v.id);
                         self.coming.note_is_there(call, v.id);
@@ -1291,6 +1336,7 @@ impl Model {
             Call::AgentList { node_id } if self.nodes.iter().any(|n| n.id == *node_id) => {
                 if let Some(list) = parse::<Vec<clerse_protocol::Agent>>(value) {
                     self.agents.replace(*node_id, list);
+                    self.hear_known_agents();
                 }
                 vec![]
             }
@@ -1353,6 +1399,10 @@ impl Model {
                 self.on_timeout = value.as_str().map(str::to_string);
                 vec![]
             }
+            Call::SettingsGet { scope, key } if scope == "global" && key == FIGURES => {
+                self.figures = value.as_bool();
+                vec![]
+            }
             Call::SettingsGet { scope, key } if scope == "global" && key == QUESTIONS_WAIT => {
                 self.questions_wait = value.as_bool();
                 vec![]
@@ -1387,33 +1437,36 @@ impl Model {
                     "permission_timeout_secs" => self.timeout_secs = value.as_u64(),
                     "model" => self.model_name = value.as_str().map(str::to_string),
                     ON_TIMEOUT => self.on_timeout = value.as_str().map(str::to_string),
+                    FIGURES => self.figures = value.as_bool(),
                     QUESTIONS_WAIT => self.questions_wait = value.as_bool(),
                     _ => {}
                 }
                 vec![]
             }
-            Call::FolderGet { project_id, driver } => match parse(value) {
-                Some(record) => self.folder_read(&record),
+            Call::FolderGet {
+                project_id,
+                path,
+                driver,
+            } => match parse(value) {
+                Some(record) => self.folder_read(*project_id, path.as_deref(), &record),
                 None => {
                     self.unread(call);
-                    self.drop_folder_ask(*project_id, *driver);
+                    self.drop_folder_ask(path.as_deref(), *driver);
                     vec![]
                 }
             },
             Call::FolderAnswer {
                 project_id,
+                path,
                 driver,
-                answer,
                 ..
             } => match parse(value) {
-                Some(record @ clerse_protocol::FolderSettings { answer: None, .. }) => {
-                    self.folder_read(&record)
+                Some(record) => self.folder_read(*project_id, path.as_deref(), &record),
+                None => {
+                    self.unread(call);
+                    self.folder_answer_failed(path.as_deref(), *driver);
+                    vec![]
                 }
-                _ => self.folder_answered(FolderAnswered {
-                    project_id: *project_id,
-                    driver: *driver,
-                    answer: *answer,
-                }),
             },
             Call::FolderList {} => {
                 match parse(value) {
@@ -1777,6 +1830,7 @@ impl Model {
                 self.folder_wait(&agent);
                 if self.nodes.iter().any(|n| n.id == agent.chat_id) {
                     self.agents.update(agent);
+                    self.hear_known_agents();
                 }
             }
             Event::ShellUpdated { shell } => {

@@ -1,9 +1,10 @@
 use crate::data::store::DbResult;
 use crate::errors::{bad_request, internal};
+use crate::execution::reply;
 use crate::execution::start::check_options;
 use crate::features::agents::refuse_agents_chat;
 use crate::features::describe::shorten;
-use crate::features::{mode, saved_prompts, views};
+use crate::features::{mode, plan, saved_prompts, views};
 use crate::{App, STOP_WAIT};
 use clerse_protocol::FIRST_ACCOUNT;
 use clerse_protocol::{
@@ -191,7 +192,7 @@ pub(crate) fn update_reply(
         .map_err(internal)?
         .ok_or_else(|| not_found("node", node_id))??;
     if changed {
-        app.emit(node.project_id, Event::NodeUpdated { node: node.clone() });
+        reply::tell(app, &node, Event::NodeUpdated { node: node.clone() });
     }
     Ok(node)
 }
@@ -296,6 +297,7 @@ pub(crate) async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Nod
     for n in &back {
         app.emit(node.project_id, Event::NodeCreated { node: n.clone() });
     }
+    plan::announce_restored(app, &back);
     views::announce_calls(app, node.project_id, &under);
     saved_prompts::announce_restored(app, node.project_id, &under);
     app.inbox_changed.notify_waiters();
@@ -308,6 +310,7 @@ pub(crate) fn create_branch(
     parent_id: Option<NodeId>,
     message_id: Option<NodeId>,
     options: TurnOptions,
+    mode: Option<clerse_protocol::PermissionMode>,
 ) -> Result<Node, RpcError> {
     check_options(app, &options)?;
     let visible = |id: NodeId| {
@@ -345,7 +348,10 @@ pub(crate) fn create_branch(
     };
     let account = (options.account_id.or(account)).or(parent.as_ref().map(|p| p.account_id));
     let mode = (parent_id.or(message_id))
-        .map(|id| mode::for_account(&app.store, id, account.unwrap_or(FIRST_ACCOUNT)))
+        .map(|id| match mode {
+            Some(mode) => Ok(mode),
+            None => mode::for_account(&app.store, id, account.unwrap_or(FIRST_ACCOUNT)),
+        })
         .transpose()?;
     let content = NodeContent {
         session_epoch: epoch,

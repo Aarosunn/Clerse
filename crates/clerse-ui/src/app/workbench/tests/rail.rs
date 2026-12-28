@@ -115,6 +115,7 @@ fn the_canvas_keys_are_the_artifacts_table() {
                 ("shift ↵", "New line"),
                 ("/", "Commands"),
                 ("↑ ↓", "Earlier messages, or edit the queued one"),
+                ("ctrl shift m", "Text to math, or back"),
             ],
         ),
         (

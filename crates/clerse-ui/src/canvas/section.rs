@@ -9,6 +9,7 @@ use clerse_protocol::{
 };
 
 use crate::canvas::layout;
+use crate::canvas::paint::intersects;
 use crate::canvas::relax::{self, ChatSection, Mover};
 use crate::canvas::scene::{Rect, SectionId, WinId};
 use crate::canvas::split_tree::{
@@ -716,6 +717,13 @@ pub fn below(new: &SectionLayout, others: &[SectionLayout]) -> Option<SectionLay
         y: top_under(bottom),
         ..new.clone()
     })
+}
+
+pub fn go_below(s: &mut SectionLayout, others: &[&SectionLayout]) {
+    while let Some(r) = (others.iter().map(|o| footprint(o))).find(|r| intersects(*r, footprint(s)))
+    {
+        s.y = top_under(r.y + r.h);
+    }
 }
 
 pub fn top_under(bottom: f32) -> f64 {

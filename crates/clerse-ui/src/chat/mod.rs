@@ -23,5 +23,7 @@ pub mod window;
 pub mod work;
 
 mod composer;
+mod refused;
 pub(crate) use composer::SlashRowsKey;
 pub use composer::{BYPASS_OFF_CUE, CACHE_RESET_CUE, NO_BYPASS_CUE, SentHistory};
+pub(crate) use refused::RefusedDrop;

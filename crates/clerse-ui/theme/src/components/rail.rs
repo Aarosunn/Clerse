@@ -245,7 +245,7 @@ fn drawer_element(d: AddDrawer, window: &Window) -> AnyElement {
         .children(backdrop)
         .child(
             marker.child(
-                deferred(anchored().anchor(gpui::Corner::TopLeft).child(clip)).with_priority(2),
+                deferred(anchored().anchor(gpui::Anchor::TopLeft).child(clip)).with_priority(2),
             ),
         )
         .into_any_element()

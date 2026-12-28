@@ -1,4 +1,5 @@
 use super::md_table::md_table;
+use super::reply_formula::ReplyFormula;
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
@@ -86,6 +87,7 @@ pub enum Block {
     Quote(Vec<Block>),
     Rule,
     Table(Box<Table>),
+    Formula(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -109,7 +111,7 @@ pub fn block_text(b: &Block) -> String {
     match b {
         Block::Paragraph(v) | Block::Heading { inlines: v, .. } => words(v),
         Block::List { items, .. } => (items.first()).map_or(String::new(), |i| first(&i.blocks)),
-        Block::CodeBlock { text, .. } => text.clone(),
+        Block::CodeBlock { text, .. } | Block::Formula(text) => text.clone(),
         Block::Quote(inner) => first(inner),
         Block::Rule => String::new(),
         Block::Table(t) => {
@@ -127,7 +129,7 @@ pub fn block_bytes(b: &Block) -> usize {
     match b {
         Block::Paragraph(v) | Block::Heading { inlines: v, .. } => inlines_bytes(v),
         Block::List { items, .. } => items.iter().map(|i| text_bytes(&i.blocks)).sum(),
-        Block::CodeBlock { text, .. } => text.len(),
+        Block::CodeBlock { text, .. } | Block::Formula(text) => text.len(),
         Block::Quote(inner) => text_bytes(inner),
         Block::Rule => 0,
         Block::Table(t) => {
@@ -174,7 +176,7 @@ static NOTE: Measures = Measures {
     headings: [19. / TYPE_BODY, 16. / TYPE_BODY, 1.],
     heading_line: Some(1.35),
     heading_top: 8. / TYPE_BODY,
-    block_gap: 10. / TYPE_BODY,
+    block_gap: NOTE_BLOCK_GAP / TYPE_BODY,
     item_gap: 4. / TYPE_BODY,
     in_item_gap: 4. / TYPE_BODY,
     marker: 18. / TYPE_BODY,
@@ -186,11 +188,19 @@ static NOTE: Measures = Measures {
 };
 
 pub const NOTE_LINE: f32 = 1.6;
+pub const NOTE_BLOCK_GAP: f32 = 10.;
 pub const NOTE_PAD: (f32, f32) = (16., 14.);
 pub const NOTE_HINT: &str = "Write a note";
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PartsBefore {
+    pub texts: usize,
+    pub checkboxes: usize,
+}
+
 struct NoteParts {
     texts: DrawnTexts,
+    before: PartsBefore,
     checkboxes: Cell<usize>,
     edition: usize,
     on_tick: ItemHandler,
@@ -232,21 +242,19 @@ impl NoteParts {
     }
 }
 
-pub fn note_page(blocks: &Blocks, texts: &DrawnTexts, edition: usize, on_tick: ItemHandler) -> Div {
-    let (x, y) = NOTE_PAD;
-    let page = (div().flex_grow().flex_shrink_0().px(u(x)).py(u(y))).cursor_text();
-    if blocks.is_empty() {
-        let hint = text(TYPE_BODY, NOTE_PLACEHOLDER).line_height(gpui::relative(NOTE_LINE));
-        return page.child(hint.child(NOTE_HINT));
-    }
+pub fn note_words(blocks: &Blocks) -> Markdown {
     let mut words = markdown_shared(blocks.clone(), TYPE_BODY).line(NOTE_LINE);
     words.cx.measures = &NOTE;
-    words.note = Some(NoteParts {
-        texts: texts.clone(),
-        checkboxes: Cell::new(0),
-        edition,
-        on_tick,
-    });
+    words
+}
+
+pub fn note_page(words: Markdown, hint: SharedString) -> Div {
+    let (x, y) = NOTE_PAD;
+    let page = (div().flex_grow_1().flex_shrink_0().px(u(x)).py(u(y))).cursor_text();
+    if words.blocks.is_empty() {
+        let words = text(TYPE_BODY, NOTE_PLACEHOLDER).line_height(gpui::relative(NOTE_LINE));
+        return page.child(words.child(hint));
+    }
     page.child(words)
 }
 
@@ -379,6 +387,22 @@ impl Markdown {
         self.span = span;
         self
     }
+    pub fn editable(
+        mut self,
+        texts: &DrawnTexts,
+        before: PartsBefore,
+        edition: usize,
+        on_tick: ItemHandler,
+    ) -> Self {
+        self.note = Some(NoteParts {
+            texts: texts.clone(),
+            before,
+            checkboxes: Cell::default(),
+            edition,
+            on_tick,
+        });
+        self
+    }
     pub fn on_block_height(mut self, f: BlockSeen) -> Self {
         self.seen = Some(f);
         self
@@ -434,7 +458,8 @@ impl RenderOnce for Markdown {
             ..self.cx
         };
         if let Some(note) = &self.note {
-            note.texts.clear();
+            note.texts.start_at(note.before.texts);
+            note.checkboxes.set(note.before.checkboxes);
         }
         let column = if self.span.is_none() && self.seen.is_none() {
             blocks_gap(
@@ -492,7 +517,7 @@ fn spanned(
     let last = bs.len().saturating_sub(1);
     let shown = span.shown.start.min(bs.len())..span.shown.end.min(bs.len());
     let blank = |h: f64| (div().flex_none().h(gpui::px(h as f32))).into_any_element();
-    let mut build = |i: usize| {
+    let mut build = |i: usize, cx: Ctx| {
         block(
             &bs[i],
             cx.at_end(i == last),
@@ -503,10 +528,11 @@ fn spanned(
         )
     };
     let built: Vec<_> = (shown.clone())
-        .map(|i| place(i, true, &mut || build(i)))
+        .map(|i| place(i, true, &mut || build(i, cx)))
         .collect();
+    let unseen = Ctx { note: None, ..cx };
     let beside: Vec<_> = (span.beside.start..span.beside.end.min(bs.len()))
-        .map(|i| place(i, false, &mut || build(i)))
+        .map(|i| place(i, false, &mut || build(i, unseen)))
         .collect();
     div()
         .relative()
@@ -675,6 +701,14 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
             let prose = |inlines: &[Inline], size| prose_of(inlines, cx, size);
             md_table(id, t, cx.size, cx.growing, prose).into_any_element()
         }
+        Block::Formula(source) => ReplyFormula {
+            source: source.clone().into(),
+            size: cx.size,
+            color: cx.color,
+            id: path.to_string().into(),
+            or_code: code_block(None, source, cx, path),
+        }
+        .into_any_element(),
     }
 }
 

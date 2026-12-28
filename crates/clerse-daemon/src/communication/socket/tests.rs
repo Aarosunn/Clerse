@@ -162,6 +162,47 @@ async fn a_late_answer_says_what_is_so_when_it_is_written() {
 }
 
 #[tokio::test]
+async fn a_slow_list_of_sessions_holds_up_no_call_and_leaves_out_a_chat_begun_meanwhile() {
+    const OURS: &str = "11111111-1111-4111-8111-111111111111";
+    const THEIRS: &str = "22222222-2222-4222-8222-222222222222";
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+    let projects = dir.path().canonicalize().unwrap().join("projects");
+    let app = Arc::new(App {
+        transcripts_dir: projects.clone(),
+        ..App::idle(store)
+    });
+    let (project, _, reply) = chat_in(&app);
+    std::fs::create_dir_all(projects.join("-p")).unwrap();
+    let row = json!({"type": "user", "timestamp": "2026-12-25T10:00:00.000Z",
+        "message": {"role": "user", "content": "Hello"}});
+    for id in [OURS, THEIRS] {
+        let file = projects.join("-p").join(format!("{id}.jsonl"));
+        std::fs::write(file, format!("{row}\n")).unwrap();
+    }
+
+    let reading = app.session_files.lock().await;
+    let mut client = Client::of(&app).await;
+    let of = json!({"project_id": project});
+    client.ask(1, "session.list", of).await;
+    client.ask(2, "project.list", json!({})).await;
+    assert_eq!(client.next().await, "2", "while the list is read");
+    let mut reply = app.store.get_node(reply).unwrap().unwrap();
+    reply.claude_session_id = Some(OURS.into());
+    app.store.save_node(&reply).unwrap();
+    drop(reading);
+
+    let line = tokio::time::timeout(LONG, client.lines.next_line()).await;
+    let line = line.expect("in time").unwrap().expect("it is served");
+    let theirs = json!([{"session_id": THEIRS, "account_id": 1, "title": "Hello",
+        "last_used": 1_798_192_800_000_i64, "messages": 1}]);
+    assert_eq!(
+        serde_json::from_str::<Value>(&line).unwrap(),
+        json!({"id": 1, "result": theirs})
+    );
+}
+
+#[tokio::test]
 async fn panicking_async_request_still_answers_with_internal_error() {
     let dir = tempfile::tempdir().unwrap();
     let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
@@ -441,6 +482,7 @@ fn with_agent(app: &Arc<App>, project: ProjectId, tip: NodeId) -> crate::drivers
             config_dir: None,
         },
         cwd: "/p".into(),
+        folder: Default::default(),
         model: None,
         effort: None,
         purpose: crate::drivers::Purpose::Chat {
@@ -448,6 +490,7 @@ fn with_agent(app: &Arc<App>, project: ProjectId, tip: NodeId) -> crate::drivers
         },
         chat_key: String::new(),
         agent_tools: None,
+        figures: false,
         own_settings: true,
     };
     let whose = pool::Parked {
@@ -657,7 +700,7 @@ async fn report_begins(app: &App, script: &crate::drivers::script::Script) -> No
     let begun = async {
         let mut told = false;
         loop {
-            if let Event::NodeCreated { node } = &*events.recv().await.unwrap().1 {
+            if let Event::NodeCreated { node } = &events.recv().await.unwrap().1.event {
                 if told {
                     return node.id;
                 }
@@ -673,7 +716,7 @@ fn end_of(app: &App, report: NodeId) -> impl Future<Output = Option<EndReason>> 
     let mut events = app.events.subscribe();
     let end = async move {
         loop {
-            match &*events.recv().await.unwrap().1 {
+            match &events.recv().await.unwrap().1.event {
                 Event::Result {
                     node_id, reason, ..
                 } if *node_id == report => return *reason,

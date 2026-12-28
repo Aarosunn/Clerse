@@ -78,7 +78,7 @@ fn a_figure_waits_only_while_its_text_is_on_the_way() {
     assert!(!waits(&f.frame()));
 }
 
-const EACH: [&str; 24] = [
+const EACH: [&str; 27] = [
     r#"Col([Text("a")])"#,
     r#"Column([Text("a")])"#,
     r#"Stack([Text("a")])"#,
@@ -96,6 +96,8 @@ const EACH: [&str; 24] = [
     r#"Flow("a", ["b -> c"])"#,
     r#"Graph("a", ["b -> c"])"#,
     r#"Logic("a", ["S = XOR(A, B)"])"#,
+    r#"Sequence("a", ["b -> c: d", "c -> c", "c -->> b*: e"])"#,
+    r#"Timeline("a", ["1969: b", "c*"])"#,
     r#"Tree("a", ["8", "3", "9"])"#,
     r#"Heap("a", ["9", "7"])"#,
     r#"Array("a", ["1", "2"])"#,
@@ -103,6 +105,7 @@ const EACH: [&str; 24] = [
     r#"Queue("a", ["1", "2"])"#,
     r#"HashTable("a", ["0: b", "1:"])"#,
     r#"Circuit("a", [Down([V("b", "5 V")]), R("c", "1 k"), Down([C("d", "1 F")])])"#,
+    r#"Walkthrough("a", [Frame("b", Array("", ["1"])), Frame("c", Tree("", ["8", "3"]))])"#,
 ];
 
 #[test]
@@ -286,4 +289,13 @@ fn cut_and_damaged_text_keeps_every_width_sound() {
             }
         }
     }
+}
+
+#[test]
+fn a_figure_is_named_after_the_first_title_in_it() {
+    let of = clerse_genui::figure::name_of;
+    let two = "root = Col([a, b])\na = Stat(\"Build time\", \"42 s\")\nb = Stat(\"Crates\", 128)";
+    assert_eq!(of(two).as_deref(), Some("Build time"));
+    assert_eq!(of("root = Col([a])\na = Stat(\" \", 1)"), None);
+    assert_eq!(of(""), None);
 }

@@ -2,6 +2,7 @@
 //! chat prints the call; the test is that CLI's MCP client: it starts the relay from the chat's own
 //! command line, as Claude does.
 
+use crate::agents::{line_where, told_of_agents};
 use crate::harness::*;
 use crate::own_turns::{agent_says, call, end, end_as, started};
 use crate::rough::ended as process_ended;
@@ -190,6 +191,42 @@ pub(crate) fn bash_line() -> String {
         "model": "claude-opus-5-5",
         "content": [{"type": "tool_use", "id": "b", "name": "Bash", "input": {"command": "ls"}}]}})
     .to_string()
+}
+
+#[tokio::test]
+async fn every_event_of_an_agent_the_daemon_runs_names_the_agent() {
+    let input = count_files(2);
+    let env = chat(&[init_line(), spawn_line("t1", input.clone())], HOLD).await;
+    let mut c = env.client().await;
+    let child = [
+        init_line(),
+        assistant_text_line("Let me look."),
+        bash_line(),
+        started("s1", "b", "local_bash"),
+        tool_result_line("b"),
+        cost_line("Three files.", 0.25),
+    ];
+    second_account(&env, &mut c, &child, "").await;
+    let (_, root) = c.setup(&env.proj()).await;
+    calls(&mut c, root, "go", 1).await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let id = mcp.spawn(&input).await.unwrap();
+    let told = told_of_agents(&mut c).await;
+    let kinds: Vec<_> = told[&id].iter().map(String::as_str).collect();
+    let want = [
+        "assistant_delta",
+        "node_created",
+        "node_updated",
+        "result",
+        "shell_updated",
+        "tool_result",
+        "tool_use",
+    ];
+    assert_eq!((told.len(), &kinds[..]), (1, &want[..]));
+    let over = |v: &Value| v["event"] == "shell_updated" && v["shell"]["status"] != "running";
+    let over = line_where(&mut c, over).await;
+    assert_eq!(over["shell"]["status"], "stopped", "it ran on: {over}");
+    assert_eq!(over["from_agent"].as_i64(), Some(id), "{over}");
 }
 
 #[tokio::test]
@@ -422,7 +459,7 @@ async fn a_switch_reaches_a_chat_whose_process_waits() {
     let mut c = env.client().await;
     let (_, root) = c.setup(&env.proj()).await;
     let mut last = c.turn(root, "one").await;
-    let steps = [(json!(false), 2), (Value::Null, 3)];
+    let steps = [(json!(false), 4), (Value::Null, 5)];
     for (turn, (set, tools)) in steps.into_iter().enumerate() {
         setting(&mut c, "agents_may_start", set).await;
         last = c.turn(last, "next").await;
@@ -804,7 +841,7 @@ async fn a_btws_key_starts_nothing() {
     until("the btw starts", || spawns(&env) == 2).await;
     let mut mcp = Mcp::start(&env.argv(1)).await;
     let tools = mcp.ask("tools/list", json!({})).await.unwrap();
-    assert_eq!(tools["tools"].as_array().unwrap().len(), 3);
+    assert_eq!(tools["tools"].as_array().unwrap().len(), 5);
     let why = mcp.spawn(&input).await.unwrap_err();
     assert_eq!(why, "a side question cannot start agents");
     let send = mcp
@@ -822,7 +859,9 @@ async fn with_no_agents_allowed_no_chat_has_the_tools() {
     let env = Env::synthetic(&[init_line(), result_line("ok")]).await;
     let mut c = env.client().await;
     let (_, root) = c.setup(&env.proj()).await;
-    setting(&mut c, "agents_may_write", json!(false)).await;
+    for action in ["write", "open", "branch"] {
+        setting(&mut c, &format!("agents_may_{action}"), json!(false)).await;
+    }
     let first = c.turn(root, "one").await;
     assert!(env.argv(0).contains("--mcp-config"));
     setting(&mut c, "max_agents", json!(0)).await;
@@ -850,7 +889,10 @@ async fn where_no_agent_may_run_a_chat_can_still_write() {
     let tools = mcp.ask("tools/list", json!({})).await.unwrap();
     let names = tools["tools"].as_array().unwrap().iter();
     let names: Vec<_> = names.map(|tool| tool["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["send_message", "agent_result"]);
+    assert_eq!(
+        names,
+        ["send_message", "open_chat", "branch_chat", "agent_result"]
+    );
 }
 
 const LATER: &str = "I've started a subagent and report when it is done.";

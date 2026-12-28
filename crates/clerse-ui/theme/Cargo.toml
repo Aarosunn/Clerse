@@ -12,9 +12,20 @@ workspace = true
 test-support = []
 
 [dependencies]
+clerse-math.workspace = true
 gpui.workspace = true
 futures.workspace = true
+image.workspace = true
+ratex-font.workspace = true
+ratex-layout.workspace = true
+ratex-parser.workspace = true
+ratex-svg.workspace = true
+ratex-types.workspace = true
+resvg.workspace = true
 
 # The desktop's reduced-motion setting. The version gpui itself is built with.
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
 ashpd = { version = "0.11", default-features = false, features = ["async-std"] }
+
+[dev-dependencies]
+lyon_tessellation = "1"

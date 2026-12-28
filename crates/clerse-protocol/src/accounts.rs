@@ -11,7 +11,9 @@ pub fn first_account() -> AccountId {
 }
 
 /// A value of a newer side reads as `Unknown`: shown by the account's name, never sent to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Driver {
     #[default]

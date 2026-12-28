@@ -40,35 +40,52 @@ fn state(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Mode, u32, Stri
 
 #[gpui::test]
 fn a_request_without_a_card_leaves_the_canvas_its_keys(cx: &mut TestAppContext) {
-    for clear in [true, false] {
-        for asked_before in [true, false] {
-            let (wb, cx) = open_live(cx);
-            cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
-            let moves_on = |cx: &mut VisualTestContext| match clear {
-                true => tell(&wb, cx, super::clear::cleared(1)),
-                false => sent_again(&wb, cx),
-            };
-            if asked_before {
-                tell(&wb, cx, by_agent("a"));
-                assert_eq!(state(&wb, cx).0, Mode::Modal, "it has its card");
-                moves_on(cx);
-            } else {
-                moves_on(cx);
-                tell(&wb, cx, by_agent("a"));
-            }
-            pause(&wb, cx);
-            let what = format!("clear {clear}, asked before {asked_before}");
-            let (mode, waiting, said) = state(&wb, cx);
-            assert_eq!((mode, waiting), (Mode::Normal, 1), "{what}");
-            assert!(said.contains("Waiting"), "where it is answered: {said}");
-            sent(&wb, cx);
-            cx.simulate_keystrokes("y");
-            cx.simulate_keystrokes("enter");
-            cx.simulate_input("on we go");
-            let text = wb.read_with(cx, |t, cx| t.input.read(cx).text().to_string());
-            assert_eq!(text, "on we go", "{what}");
-            assert_eq!(responses(&sent(&wb, cx)), [], "{what}");
+    for asked_before in [true, false] {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        if asked_before {
+            tell(&wb, cx, by_agent("a"));
+            assert_eq!(state(&wb, cx).0, Mode::Modal, "it has its card");
+            sent_again(&wb, cx);
+        } else {
+            sent_again(&wb, cx);
+            tell(&wb, cx, by_agent("a"));
         }
+        pause(&wb, cx);
+        let what = format!("asked before {asked_before}");
+        let (mode, waiting, said) = state(&wb, cx);
+        assert_eq!((mode, waiting), (Mode::Normal, 1), "{what}");
+        assert!(said.contains("Waiting"), "where it is answered: {said}");
+        sent(&wb, cx);
+        cx.simulate_keystrokes("y");
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("on we go");
+        let text = wb.read_with(cx, |t, cx| t.input.read(cx).text().to_string());
+        assert_eq!(text, "on we go", "{what}");
+        assert_eq!(responses(&sent(&wb, cx)), [], "{what}");
+    }
+}
+
+#[gpui::test]
+fn a_request_of_before_a_clear_has_its_card_and_its_keys(cx: &mut TestAppContext) {
+    for asked_before in [true, false] {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        let clear = super::clear::cleared(1);
+        let (first, then) = match asked_before {
+            true => (by_agent("a"), clear),
+            false => (clear, by_agent("a")),
+        };
+        tell(&wb, cx, first);
+        tell(&wb, cx, then);
+        pause(&wb, cx);
+        let what = format!("asked before {asked_before}");
+        let (mode, waiting, _) = state(&wb, cx);
+        assert_eq!((mode, waiting), (Mode::Modal, 1), "{what}");
+        sent(&wb, cx);
+        cx.simulate_keystrokes("y");
+        let answers = responses(&sent(&wb, cx));
+        assert_eq!(answers, [("a".to_string(), Decision::Allow)], "{what}");
     }
 }
 

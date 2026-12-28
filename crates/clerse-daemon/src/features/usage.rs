@@ -222,11 +222,13 @@ pub(crate) fn question_setup(app: &App, cli: &Cli) -> Setup {
     Setup {
         cli: cli.clone(),
         cwd: app.data_dir.clone(),
+        folder: Default::default(),
         model: None,
         effort: None,
         purpose: Purpose::Question,
         chat_key: String::new(),
         agent_tools: None,
+        figures: false,
         own_settings: false,
     }
 }

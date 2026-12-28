@@ -73,7 +73,7 @@ impl RenderOnce for ThinScroll {
         redraw.after(left, window, cx);
         let span = thumb_span(
             f32::from(self.handle.bounds().size.height),
-            f32::from(self.handle.max_offset().height),
+            f32::from(self.handle.max_offset().y),
             scrolled,
         );
         self.wrap.children(span.map(|(top, h)| {

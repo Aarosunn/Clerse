@@ -438,6 +438,52 @@ async fn daemon_startup_sweep_deletes_expired_replaced_transcript() {
     h2.shutdown().await;
 }
 
+#[test]
+fn the_daemon_answers_while_the_startup_sweep_reads() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = || config(dir.path(), "run/clerse.sock", "data/clerse.db");
+    let project = cfg().transcripts_dir.join("-tmp-proj");
+    let sid = "517bc130-eb58-4bfa-9d11-feafcda18516";
+    let transcript = project.join(format!("{sid}.jsonl"));
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(&transcript, "{}\n").unwrap();
+    let only_one_thread_reads = (tokio::runtime::Builder::new_current_thread())
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    only_one_thread_reads.block_on(async {
+        start(cfg()).await.unwrap().shutdown().await;
+        Db::open(&cfg().db_path).insert(
+            "INSERT INTO replaced_sessions (session_id, cwd, replaced_at) VALUES (?1, ?2, ?3)",
+            (sid, "/tmp/proj", 1_000),
+        );
+        let (go_on, held) = std::sync::mpsc::channel::<()>();
+        tokio::task::spawn_blocking(move || held.recv());
+
+        let starting = tokio::spawn(start(cfg()));
+        let mut daemon = loop {
+            match tokio::net::UnixStream::connect(cfg().socket).await {
+                Ok(daemon) => break daemon,
+                Err(_) => tokio::task::yield_now().await,
+            }
+        };
+        let ask = b"{\"id\":1,\"method\":\"daemon.version\",\"params\":{}}\n";
+        daemon.write_all(ask).await.unwrap();
+        let mut answer = String::new();
+        (BufReader::new(daemon).read_line(&mut answer).await).unwrap();
+        assert!(answer.contains("\"id\":1"), "{answer}");
+        assert!(transcript.exists(), "it answered only after the sweep");
+
+        go_on.send(()).unwrap();
+        let daemon = starting.await.unwrap().unwrap();
+        assert!(!transcript.exists());
+        daemon.shutdown().await;
+    });
+}
+
 #[tokio::test]
 async fn chat_clear_detaches_branches_as_own_roots_resets_title_and_keeps_views() {
     let mut env = Env::new("resume").await;

@@ -1,9 +1,9 @@
 use std::f32::consts::TAU;
 
-use crate::build::{Look, is_kind, reply};
+use crate::build::{Look, Turned, is_kind, reply};
 use crate::lang::{Block, Stmt, Value, parse, split};
 use crate::motion::{Drawn, Motion};
-use crate::node::{Kind, Measure, Node, P};
+use crate::node::{Button, Font, Kind, Measure, Node, P};
 
 const BREATH: f32 = 1.4;
 pub const SEEN: f32 = 0.004;
@@ -19,6 +19,9 @@ pub struct Figure {
     motion: Motion,
     clock: f32,
     draws: bool,
+    turned: Vec<usize>,
+    held: bool,
+    buttons: Vec<([f32; 4], Button)>,
 }
 
 impl Figure {
@@ -29,6 +32,14 @@ impl Figure {
             width,
             motion,
             ..Self::default()
+        }
+    }
+
+    pub fn anew(self, width: f32, still: bool) -> Self {
+        Self {
+            turned: self.turned,
+            held: self.held,
+            ..Self::new(width, still)
         }
     }
 
@@ -59,6 +70,34 @@ impl Figure {
         self.motion.finish();
     }
 
+    pub fn turn(&mut self, walk: usize, on: bool, m: &dyn Measure) {
+        let pressed = |b: &&([f32; 4], Button)| (b.1.walk, b.1.on) == (walk, on);
+        let Some(to) = self.buttons.iter().find(pressed).and_then(|b| b.1.to) else {
+            return;
+        };
+        if self.turned.len() <= walk {
+            self.turned.resize(walk + 1, 0);
+        }
+        self.turned[walk] = to;
+        self.edited = true;
+        self.aim(m);
+    }
+
+    pub fn hold_buttons(&mut self, held: bool, m: &dyn Measure) {
+        let changed = std::mem::replace(&mut self.held, held) != held;
+        if changed && !self.buttons.is_empty() {
+            self.aim(m);
+        }
+    }
+
+    pub fn buttons(&self) -> &[([f32; 4], Button)] {
+        &self.buttons
+    }
+
+    pub fn is_turned(&self) -> bool {
+        !self.turned.is_empty()
+    }
+
     pub fn draws(&self) -> bool {
         self.draws
     }
@@ -85,7 +124,19 @@ impl Figure {
     }
 
     fn aim(&mut self, m: &dyn Measure) {
-        let mut tree = reply(&self.blocks, self.ended, m, self.width, Look::Drawn);
+        let mut tree = reply(
+            &self.blocks,
+            self.ended,
+            m,
+            self.width,
+            Look::Drawn,
+            Turned {
+                to: &self.turned,
+                held: self.held,
+            },
+        );
+        self.buttons.clear();
+        buttons_in(&tree, (0., 0.), &mut self.buttons);
         self.draws = if self.ended {
             shows(&tree)
         } else {
@@ -98,7 +149,40 @@ impl Figure {
     }
 }
 
-fn shows(n: &Node) -> bool {
+struct Plain;
+
+impl Measure for Plain {
+    fn width(&self, text: &str, f: Font) -> f32 {
+        text.chars().count() as f32 * f.size * 0.5
+    }
+}
+
+pub fn draws(source: &str) -> bool {
+    let mut figure = Figure::new(640., true);
+    figure.read(source, true, false, &Plain);
+    figure.draws()
+}
+
+pub fn name_of(source: &str) -> Option<String> {
+    let title = |s: &Stmt| match &s.value {
+        Value::Call { name, args, .. } if is_kind(name) => {
+            let title = args.first().and_then(Value::str)?.trim();
+            (!title.is_empty()).then(|| title.to_string())
+        }
+        _ => None,
+    };
+    parse(source, true).stmts.iter().find_map(title)
+}
+
+fn buttons_in(n: &Node, at: P, out: &mut Vec<([f32; 4], Button)>) {
+    let at = (at.0 + n.x, at.1 + n.y);
+    if let Some(button) = n.button {
+        out.push(([at.0, at.1, n.w, n.h], button));
+    }
+    n.children.iter().for_each(|c| buttons_in(c, at, out));
+}
+
+pub(crate) fn shows(n: &Node) -> bool {
     let frame = n.clip || matches!(n.kind, Kind::Group | Kind::Outline | Kind::Skeleton);
     let body = |c: &Node| c.key != "title" && shows(c);
     !n.key.ends_with('!') && (!frame || n.children.iter().any(body))
@@ -123,5 +207,8 @@ pub fn waits(frame: &[Drawn]) -> bool {
 fn at_once(n: &mut Node) {
     n.children.retain(|c| !c.cue.is_some_and(|c| c.out));
     n.cue = None;
+    if let Some(play) = &mut n.play {
+        play.secs = 0.;
+    }
     n.children.iter_mut().for_each(at_once);
 }

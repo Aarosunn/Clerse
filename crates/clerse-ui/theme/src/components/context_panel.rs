@@ -1,7 +1,7 @@
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    App, Corner, ElementId, Entity, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
+    Anchor, App, ElementId, Entity, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
     prelude::FluentBuilder,
 };
@@ -73,7 +73,7 @@ pub fn bar_tip(d: &ContextData, kind: CtxBarKind) -> Option<String> {
 
 fn limit_words(d: &ContextData) -> Option<String> {
     d.limit
-        .map(|limit| format!("Shortens at {}%", (limit * 100.).round()))
+        .map(|limit| format!("Autocompacts at {}%", (limit * 100.).round()))
 }
 
 const BAR_H: f32 = 10.;
@@ -164,7 +164,6 @@ impl RenderOnce for ContextPanel {
                 });
             }
         };
-        let accent = if d.warn { WARN_AMBER } else { TEXT_SECONDARY };
 
         let close = {
             let on = self.on_close.clone();
@@ -242,7 +241,9 @@ impl RenderOnce for ContextPanel {
                             .child(SharedString::from(format!("· {}", d.age)))
                     })),
             )
-            .child(text(TYPE_BTW_ACTION, accent).child(SharedString::from(d.verdict.clone())));
+            .child(
+                text(TYPE_BTW_ACTION, TEXT_SECONDARY).child(SharedString::from(d.verdict.clone())),
+            );
 
         let row_color = |i: usize| d.rows.get(i).map_or(CTX_TRACK, |r| r.color);
         let segment = |si: usize, share: f32| {
@@ -283,7 +284,7 @@ impl RenderOnce for ContextPanel {
             .min_w(u(SEG_MIN * used.len() as f32))
             .children(
                 used.iter()
-                    .map(|(i, s)| segment(*i, of_used(s.frac)).flex_shrink()),
+                    .map(|(i, s)| segment(*i, of_used(s.frac)).flex_shrink_1()),
             );
         let bar = div()
             .debug_selector(|| "ctx-bar".into())
@@ -301,7 +302,7 @@ impl RenderOnce for ContextPanel {
             .mb(u(10.))
             .child(bar)
             .children(d.limit.map(limit_mark))
-            .children(d.limit.zip(limit_words(&d)).map(limit_label));
+            .children(limit_words(&d).map(limit_label));
 
         let biggest = d.rows.iter().map(|r| r.share).fold(0., f32::max).max(0.001);
         let rows =
@@ -541,18 +542,12 @@ fn limit_mark(limit: f32) -> Div {
         .bg(color(TEXT_SECONDARY))
 }
 
-fn limit_label((limit, words): (f32, String)) -> Div {
-    let up_to_the_mark = div().flex_basis(gpui::relative(limit)).flex_shrink();
-    div()
-        .flex()
-        .mt(u(6.))
-        .child(up_to_the_mark.min_w_0())
-        .child(
-            text(TYPE_BTW_ACTION, TEXT_SECONDARY)
-                .debug_selector(|| "ctx-limit-words".into())
-                .flex_none()
-                .child(SharedString::from(words)),
-        )
+fn limit_label(words: String) -> Div {
+    div().flex().justify_center().mt(u(6.)).child(
+        text(TYPE_BTW_ACTION, TEXT_SECONDARY)
+            .debug_selector(|| "ctx-limit-words".into())
+            .child(SharedString::from(words)),
+    )
 }
 
 fn panel_shadow() -> Vec<gpui::BoxShadow> {
@@ -561,6 +556,7 @@ fn panel_shadow() -> Vec<gpui::BoxShadow> {
         offset: gpui::point(gpui::px(0.), gpui::px(18.)),
         blur_radius: gpui::px(40.),
         spread_radius: gpui::px(0.),
+        inset: false,
     }]
 }
 
@@ -655,9 +651,9 @@ impl RenderOnce for ContextPopup {
             let top = self.at.y - closed_h;
             let room = self.foot.min(screen_h) - top;
             let at = gpui::point(self.at.x, top);
-            (at, Corner::TopRight, room.max(closed_h))
+            (at, Anchor::TopRight, room.max(closed_h))
         } else {
-            (self.at, Corner::BottomRight, screen_h)
+            (self.at, Anchor::BottomRight, screen_h)
         };
         let mut panel = context_panel(self.id.clone(), self.data).popup(Popup { max_h, state });
         if let Some(f) = self.on_close.clone().filter(|_| self.open) {
@@ -702,8 +698,8 @@ mod tests {
                 ..Default::default()
             })
         };
-        assert_eq!(words(Some(0.367)).as_deref(), Some("Shortens at 37%"));
-        assert_eq!(words(Some(0.967)).as_deref(), Some("Shortens at 97%"));
+        assert_eq!(words(Some(0.367)).as_deref(), Some("Autocompacts at 37%"));
+        assert_eq!(words(Some(0.967)).as_deref(), Some("Autocompacts at 97%"));
         assert_eq!(words(None), None);
     }
 

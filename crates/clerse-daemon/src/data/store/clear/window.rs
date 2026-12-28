@@ -160,6 +160,31 @@ pub(in crate::data::store) fn line_tip(db: &Connection, id: NodeId) -> DbResult<
     Ok(None)
 }
 
+pub(in crate::data::store) fn window_head(
+    db: &Connection,
+    node_id: NodeId,
+) -> DbResult<Option<NodeId>> {
+    Ok(window_path(db, node_id)?.map(|p| p.head))
+}
+
+pub(in crate::data::store) fn window_epoch(db: &Connection, head: NodeId) -> DbResult<u32> {
+    let line = window_line_ids(db, head)?;
+    let epoch_of = |id: Option<&NodeId>| -> DbResult<u32> {
+        let epoch = "SELECT session_epoch FROM nodes WHERE id = ?1";
+        Ok(db
+            .query_row(epoch, [id], |r| r.get(0))
+            .optional()?
+            .unwrap_or(0))
+    };
+    let cleared = "SELECT session_epoch FROM window_epochs WHERE window_head = ?1";
+    let cleared = db.query_row(cleared, [head], |r| r.get(0)).optional()?;
+    Ok(line_epoch(
+        cleared,
+        epoch_of(line.first())?,
+        epoch_of(line.last())?,
+    ))
+}
+
 impl Store {
     pub(crate) fn is_marked_window_head(&self, id: NodeId) -> DbResult<bool> {
         Ok(self
@@ -185,7 +210,7 @@ impl Store {
     }
 
     pub(crate) fn window_head(&self, node_id: NodeId) -> DbResult<Option<NodeId>> {
-        Ok(self.window_path(node_id)?.map(|p| p.head))
+        window_head(&self.db(), node_id)
     }
 
     pub(crate) fn window_line(&self, head: NodeId) -> DbResult<Vec<Node>> {
@@ -215,23 +240,6 @@ impl Store {
     }
 
     pub(crate) fn window_epoch(&self, head: NodeId) -> DbResult<u32> {
-        let line = self.window_line_ids(head)?;
-        let epoch_of = |id: Option<&NodeId>| -> DbResult<u32> {
-            let node = id.map(|id| self.get_node(*id)).transpose()?.flatten();
-            Ok(node.map_or(0, |n| n.content.session_epoch))
-        };
-        let cleared: Option<u32> = (self.db())
-            .query_row(
-                "SELECT session_epoch FROM window_epochs WHERE window_head = ?1",
-                [head],
-                |r| r.get::<_, i64>(0),
-            )
-            .optional()?
-            .map(|e| e as u32);
-        Ok(line_epoch(
-            cleared,
-            epoch_of(line.first())?,
-            epoch_of(line.last())?,
-        ))
+        window_epoch(&self.db(), head)
     }
 }

@@ -93,6 +93,7 @@ fn a_box_stays_as_it_is_when_another_window_is_picked(cx: &mut TestAppContext) {
         "one\ntwo\nthree".into(),
         "some words that go on for a while. ".repeat(9),
         "a line\n".repeat(14) + "the end",
+        format!("so \\(\\frac{{{}1}}{{2}}\\) is", "x + ".repeat(90)),
     ];
     let mut wrong = vec![];
     for (win, other) in [(NEW_CHAT, 1), (1, NEW_CHAT), (BRANCH, 1)] {

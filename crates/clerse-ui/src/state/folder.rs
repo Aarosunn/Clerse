@@ -13,29 +13,61 @@ use crate::canvas::scene::FolderCard;
 
 const ASKED: [Driver; 2] = [Driver::Claude, Driver::Antigravity];
 
-#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) type AskedFolder = (Driver, String);
+
+#[derive(Debug, Clone, PartialEq)]
 pub(super) struct FolderAsk {
-    kept: Vec<Call>,
+    project_id: ProjectId,
+    real_path: Option<String>,
+    kept: Vec<Kept>,
     reading: bool,
     card: Option<Arc<FolderCard>>,
-    shown_ms: Option<u64>,
+    shown: Option<Shown>,
     seen: Option<String>,
     answering: bool,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct Kept {
+    project_id: ProjectId,
+    call: Call,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Shown {
+    project_id: ProjectId,
+    since_ms: u64,
+}
+
 impl Model {
-    pub(super) fn keep_for_folder(
-        &mut self,
-        call: &Call,
-        cli: Option<Driver>,
-    ) -> Option<Vec<Call>> {
-        let driver = cli.filter(|cli| ASKED.contains(cli))?;
+    pub(super) fn keep_for_folder(&mut self, call: &Call, why: &RpcError) -> Option<Vec<Call>> {
+        let driver = why.driver.filter(|cli| ASKED.contains(cli))?;
         let from = self.waits_at(call)?;
         let project_id = self.any_node(from)?.project_id;
+        let path = (why.path.clone()).or_else(|| self.path_of(project_id))?;
         self.status.clear();
-        let ask = self.folder_asks.entry((project_id, driver)).or_default();
-        ask.keep(call.clone());
-        Some(ask.read(project_id, driver))
+        let about = (driver, path);
+        let ask = self.folder_asks.entry(about.clone());
+        let ask = ask.or_insert_with(|| FolderAsk::new(project_id));
+        ask.keep(project_id, call.clone());
+        Some(ask.read(about))
+    }
+
+    fn path_of(&self, project: ProjectId) -> Option<String> {
+        let project = self.projects.iter().find(|p| p.id == project)?;
+        Some(project.path.clone())
+    }
+
+    fn asks_about(
+        &mut self,
+        path: Option<&str>,
+        driver: Driver,
+    ) -> impl Iterator<Item = (&String, &mut FolderAsk)> {
+        let its = move |at: &str| Some(at) == path;
+        (self.folder_asks.iter_mut())
+            .filter(move |((cli, _), _)| *cli == driver)
+            .filter(move |((_, at), ask)| its(at) || ask.real_path.as_deref().is_some_and(its))
+            .map(|((_, at), ask)| (at, ask))
     }
 
     fn waits_at(&self, call: &Call) -> Option<NodeId> {
@@ -49,31 +81,33 @@ impl Model {
     }
 
     pub fn folder_request(&mut self, now_ms: u64) -> Option<Call> {
-        let open = self.project;
-        for (_, ask) in self
-            .folder_asks
-            .iter_mut()
-            .filter(|(k, _)| Some(k.0) == open)
-        {
-            if ask.card.is_some() {
-                ask.shown_ms.get_or_insert(now_ms);
+        let open = self.project?;
+        let agents_wait = self.agents.ask_folder(open).next().is_some();
+        if self.folder_asks.is_empty() && !agents_wait {
+            return None;
+        }
+        let of_agents = self.path_of(open).filter(|_| agents_wait);
+        let of_agents = of_agents.map(|path| (Driver::Claude, path));
+        for (about, ask) in &mut self.folder_asks {
+            let is_shown = ask.waits_in(open) || Some(about) == of_agents.as_ref();
+            if is_shown && ask.card.is_some() && ask.shown.is_none_or(|s| s.project_id != open) {
+                ask.shown = Some(Shown {
+                    project_id: open,
+                    since_ms: now_ms,
+                });
             }
         }
-        let project_id = self.project.filter(|_| self.connected)?;
-        let key = (project_id, Driver::Claude);
-        let waits = self.agents.ask_folder(project_id).next().is_some();
-        if waits {
-            let is_new = !self.folder_asks.contains_key(&key);
-            let ask = self.folder_asks.entry(key).or_default();
-            return is_new
-                .then(|| ask.read(project_id, Driver::Claude))
-                .and_then(|mut c| c.pop());
+        if !self.connected {
+            return None;
         }
-        let over = |ask: &FolderAsk| ask.kept.is_empty() && !ask.answering;
-        if self.folder_asks.get(&key).is_some_and(over) {
-            self.folder_asks.remove(&key);
-        }
-        None
+        self.folder_asks.retain(|about, ask| {
+            !ask.kept.is_empty() || ask.answering || Some(about) == of_agents.as_ref()
+        });
+        let about = of_agents.filter(|about| !self.folder_asks.contains_key(about))?;
+        let mut ask = FolderAsk::new(open);
+        let read = ask.read(about.clone()).pop();
+        self.folder_asks.insert(about, ask);
+        read
     }
 
     pub(super) fn folder_wait(&mut self, agent: &clerse_protocol::Agent) {
@@ -98,102 +132,128 @@ impl Model {
         &self,
         shows: impl Fn(NodeId) -> bool,
     ) -> Option<(NodeId, &Arc<FolderCard>, bool)> {
-        let project_id = self.project?;
-        let ask = |driver| self.folder_asks.get(&(project_id, driver));
-        for ask in ASKED.into_iter().filter_map(ask) {
-            let kept = ask.kept.iter().filter_map(|c| self.waits_at(c));
-            if let (Some(card), Some(from)) = (&ask.card, kept.into_iter().find(|&n| shows(n))) {
+        let open = self.project?;
+        if self.folder_asks.is_empty() {
+            return None;
+        }
+        for ask in self.folder_asks.values() {
+            let kept = ask.kept.iter().filter(|k| k.project_id == open);
+            let mut from = kept.filter_map(|k| self.waits_at(&k.call));
+            if let (Some(card), Some(from)) = (&ask.card, from.find(|&n| shows(n))) {
                 return Some((from, card, true));
             }
         }
-        let card = ask(Driver::Claude)?.card.as_ref()?;
-        let mut agents = self.agents.ask_folder(project_id);
+        let about = (Driver::Claude, self.path_of(open)?);
+        let card = self.folder_asks.get(&about)?.card.as_ref()?;
+        let mut agents = self.agents.ask_folder(open);
         let from = agents.find(|a| shows(a.parent_node_id))?.parent_node_id;
         Some((from, card, false))
     }
 
-    pub(super) fn folder_read(&mut self, record: &FolderSettings) -> Vec<Call> {
-        if let Some(claude) = record.answer {
-            return self.folder_answered(FolderAnswered {
-                project_id: record.project_id,
-                driver: record.driver,
-                answer: claude,
-            });
-        }
-        if let Some(ask) = self
-            .folder_asks
-            .get_mut(&(record.project_id, record.driver))
-        {
-            ask.card = Some(Arc::new(crate::derive::folder_card(record)));
+    pub(super) fn folder_read(
+        &mut self,
+        project_id: ProjectId,
+        path: Option<&str>,
+        record: &FolderSettings,
+    ) -> Vec<Call> {
+        let driver = record.driver;
+        let real = (record.path.clone()).or_else(|| path.map(str::to_owned));
+        for (at, ask) in self.asks_about(path, driver) {
+            ask.card = Some(Arc::new(crate::derive::folder_card(at, record)));
             ask.seen = Some(record.seen.clone());
-            ask.shown_ms = None;
+            ask.real_path.clone_from(&real);
+            ask.shown = None;
             (ask.reading, ask.answering) = (false, false);
         }
-        vec![]
+        let Some(answer) = record.answer else {
+            return vec![];
+        };
+        let its_own = path.is_none() || path == self.path_of(project_id).as_deref();
+        self.folder_answered(FolderAnswered {
+            project_id: if its_own { project_id } else { 0 },
+            path: real,
+            driver,
+            answer,
+        })
     }
 
     pub fn answer_folder(
         &mut self,
-        driver: Driver,
-        claude: FolderChoice,
+        about: AskedFolder,
+        answer: FolderChoice,
         now_ms: u64,
     ) -> Vec<Call> {
         let Some(project_id) = self.project else {
             return vec![];
         };
         let is_read = |ask: &&mut FolderAsk| {
-            let since = ask.shown_ms.map(|at| now_ms.saturating_sub(at));
+            let shown = ask.shown.filter(|s| s.project_id == project_id);
+            let since = shown.map(|s| now_ms.saturating_sub(s.since_ms));
             !ask.answering && since.is_some_and(|ms| ms >= MODAL_GRACE_MS)
         };
-        let Some(ask) = (self.folder_asks.get_mut(&(project_id, driver))).filter(is_read) else {
+        let Some(ask) = self.folder_asks.get_mut(&about).filter(is_read) else {
             return vec![];
         };
         ask.answering = true;
         let seen = ask.seen.clone();
+        let (driver, path) = about;
+        let path = ask.real_path.clone().unwrap_or(path);
         vec![Call::FolderAnswer {
             project_id,
+            path: Some(path),
             driver,
-            answer: claude,
+            answer,
             seen,
         }]
     }
 
     pub fn folder_answered(&mut self, a: FolderAnswered) -> Vec<Call> {
-        match self
-            .folders
-            .iter_mut()
-            .find(|f| (f.project_id, f.driver) == (a.project_id, a.driver))
-        {
-            Some(f) => *f = a,
-            None => self.folders.push(a),
+        let project = self.projects.iter().find(|p| p.id == a.project_id);
+        let its_path = project.map(|p| p.path.clone());
+        if a.project_id != 0 {
+            if a.driver == Driver::Claude {
+                self.agents.folder_answered(a.project_id);
+                self.folder_waits.retain(|w| w.project_id != a.project_id);
+            }
+            let its =
+                |f: &&mut FolderAnswered| (f.project_id, f.driver) == (a.project_id, a.driver);
+            match self.folders.iter_mut().find(its) {
+                Some(f) => *f = a.clone(),
+                None => self.folders.push(a.clone()),
+            }
+            self.folders.sort_by_key(|f| f.project_id);
         }
-        self.folders.sort_by_key(|f| f.project_id);
-        if a.driver == Driver::Claude {
-            self.agents.folder_answered(a.project_id);
-            self.folder_waits.retain(|w| w.project_id != a.project_id);
-        }
-        let ask = self.folder_asks.remove(&(a.project_id, a.driver));
-        let kept = ask.map_or(vec![], |ask| ask.kept);
-        kept.into_iter().flat_map(|c| self.turn(c)).collect()
+        let mut kept = vec![];
+        self.folder_asks.retain(|(driver, path), ask| {
+            let its = |at: &String| [&its_path, &a.path].iter().any(|p| p.as_ref() == Some(at));
+            let is_answered =
+                *driver == a.driver && (its(path) || ask.real_path.as_ref().is_some_and(its));
+            if is_answered {
+                kept.append(&mut ask.kept);
+            }
+            !is_answered
+        });
+        kept.into_iter().flat_map(|k| self.turn(k.call)).collect()
     }
 
-    pub(super) fn folder_answer_failed(&mut self, project_id: ProjectId, driver: Driver) {
-        if let Some(ask) = self.folder_asks.get_mut(&(project_id, driver)) {
+    pub(super) fn folder_answer_failed(&mut self, path: Option<&str>, driver: Driver) {
+        for (_, ask) in self.asks_about(path, driver) {
             ask.answering = false;
         }
     }
 
     pub(super) fn folder_kept(&self) -> impl Iterator<Item = &Call> {
-        self.folder_asks.values().flat_map(|ask| &ask.kept)
+        let kept = self.folder_asks.values().flat_map(|ask| &ask.kept);
+        kept.map(|k| &k.call)
     }
 
     pub fn folder_waits(&self, shows: impl Fn(NodeId) -> bool) -> Vec<String> {
-        let Some(project_id) = self.project else {
+        let Some(open) = self.project else {
             return vec![];
         };
-        let asks = ASKED.map(|driver| self.folder_asks.get(&(project_id, driver)));
-        (asks.into_iter().flatten().flat_map(|ask| &ask.kept))
-            .filter_map(|call| match call {
+        (self.folder_asks.values().flat_map(|ask| &ask.kept))
+            .filter(|k| k.project_id == open)
+            .filter_map(|k| match &k.call {
                 Call::TurnSend {
                     node_id, prompt, ..
                 }
@@ -210,55 +270,61 @@ impl Model {
     }
 
     pub fn folder_not_now(&mut self, shows: impl Fn(NodeId) -> bool) -> bool {
-        let Some(project_id) = self.project else {
+        let Some(open) = self.project else {
             return false;
         };
+        let asks: Vec<AskedFolder> = self.folder_asks.keys().cloned().collect();
         let mut any = false;
-        for driver in ASKED {
-            any |= self.not_now_for((project_id, driver), &shows);
+        for about in asks {
+            any |= self.not_now_for(open, &about, &shows);
         }
         any
     }
 
-    fn not_now_for(&mut self, key: (ProjectId, Driver), shows: &impl Fn(NodeId) -> bool) -> bool {
-        let Some(ask) = self.folder_asks.get_mut(&key) else {
+    fn not_now_for(
+        &mut self,
+        open: ProjectId,
+        about: &AskedFolder,
+        shows: &impl Fn(NodeId) -> bool,
+    ) -> bool {
+        let Some(ask) = self.folder_asks.get_mut(about).filter(|a| !a.answering) else {
             return false;
         };
-        if ask.answering {
-            return false;
-        }
         let all = std::mem::take(&mut ask.kept);
-        let here = |c: &Call| self.waits_at(c).is_some_and(shows);
+        let here = |k: &Kept| k.project_id == open && self.waits_at(&k.call).is_some_and(shows);
         let (back, kept): (Vec<_>, Vec<_>) = all.into_iter().partition(here);
-        let agents = key.1 == Driver::Claude && self.agents.ask_folder(key.0).next().is_some();
-        if kept.is_empty() && !agents {
-            self.folder_asks.remove(&key);
-        } else if let Some(ask) = self.folder_asks.get_mut(&key) {
+        let any = !back.is_empty();
+        let agents = about.0 == Driver::Claude
+            && self.path_of(open).as_ref() == Some(&about.1)
+            && self.agents.ask_folder(open).next().is_some();
+        if any && kept.is_empty() && !agents {
+            self.folder_asks.remove(about);
+        } else if let Some(ask) = self.folder_asks.get_mut(about) {
             ask.kept = kept;
         }
-        let any = !back.is_empty();
-        self.give_back(back);
+        self.give_back(back.into_iter().map(|k| k.call).collect());
         any
     }
 
-    pub(super) fn drop_folder_ask(&mut self, project_id: ProjectId, driver: Driver) {
-        if let Some(ask) = self.folder_asks.get_mut(&(project_id, driver)) {
+    pub(super) fn drop_folder_ask(&mut self, path: Option<&str>, driver: Driver) {
+        let mut back = vec![];
+        for (_, ask) in self.asks_about(path, driver) {
             ask.reading = false;
-            let kept = std::mem::take(&mut ask.kept);
-            self.give_back(kept);
+            back.append(&mut ask.kept);
         }
+        self.give_back(back.into_iter().map(|k| k.call).collect());
     }
 
     pub(super) fn folder_asks_again(&self) -> Vec<Call> {
         (self.folder_asks.iter())
             .filter(|(_, ask)| ask.card.is_some())
-            .map(|(&(project_id, driver), _)| Call::FolderGet { project_id, driver })
+            .map(|(about, ask)| ask.get(about.clone()))
             .collect()
     }
 
     pub(super) fn drop_folder_asks(&mut self) {
         for (_, ask) in std::mem::take(&mut self.folder_asks) {
-            self.give_back(ask.kept);
+            self.give_back(ask.kept.into_iter().map(|k| k.call).collect());
         }
     }
 
@@ -270,17 +336,40 @@ impl Model {
 }
 
 impl FolderAsk {
-    fn read(&mut self, project_id: ProjectId, driver: Driver) -> Vec<Call> {
+    fn new(project_id: ProjectId) -> Self {
+        Self {
+            project_id,
+            real_path: None,
+            kept: vec![],
+            reading: false,
+            card: None,
+            shown: None,
+            seen: None,
+            answering: false,
+        }
+    }
+
+    fn waits_in(&self, project: ProjectId) -> bool {
+        self.kept.iter().any(|k| k.project_id == project)
+    }
+
+    fn get(&self, (driver, path): AskedFolder) -> Call {
+        Call::FolderGet {
+            project_id: self.project_id,
+            path: Some(path),
+            driver,
+        }
+    }
+
+    fn read(&mut self, about: AskedFolder) -> Vec<Call> {
         if self.card.is_some() || std::mem::replace(&mut self.reading, true) {
             return vec![];
         }
-        vec![Call::FolderGet { project_id, driver }]
+        vec![self.get(about)]
     }
 
-    fn keep(&mut self, call: Call) {
-        let waits = self
-            .kept
-            .iter_mut()
+    fn keep(&mut self, project_id: ProjectId, call: Call) {
+        let waits = (self.kept.iter_mut().map(|k| &mut k.call))
             .find(|c| matches!(c, Call::TurnSend { .. }) && turn_from(c) == turn_from(&call));
         match (waits, call) {
             (
@@ -298,7 +387,7 @@ impl FolderAsk {
                 *prompt = format!("{prompt}\n\n{more}");
                 attachments.extend(files);
             }
-            (_, call) => self.kept.push(call),
+            (_, call) => self.kept.push(Kept { project_id, call }),
         }
     }
 }

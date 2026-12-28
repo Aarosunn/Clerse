@@ -686,8 +686,8 @@ pub fn tool_row_warned(
         )
         .child(
             div()
-                .flex_grow()
-                .flex_shrink()
+                .flex_grow_1()
+                .flex_shrink_1()
                 .min_w_0()
                 .when(!gives_way, |d| d.flex_basis(u(0.)))
                 .flex()

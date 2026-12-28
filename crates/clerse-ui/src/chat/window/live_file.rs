@@ -1,0 +1,337 @@
+use std::path::PathBuf;
+use std::time::Duration;
+
+use clerse_theme::components::{BlockSeen, BlockSpan, Blocks};
+use gpui::Task;
+
+use super::heights::OVERDRAW;
+use super::list::redraw_after_jump;
+use super::note::Opening;
+use super::page_rows::PageRows;
+use super::*;
+use crate::markdown::Parsed;
+use crate::state::files::Typed;
+use crate::state::unsent::TypedInFile;
+use crate::viewer::on_disk::{self, Page, Saved, Stamp};
+
+const LOOK_EVERY: Duration = Duration::from_millis(900);
+
+#[derive(PartialEq)]
+enum Save {
+    Done,
+    Waits,
+    Failed(String),
+}
+
+impl Save {
+    fn of(typed: Option<&Typed>) -> Save {
+        match typed.map(|t| &t.not_saved) {
+            None => Save::Done,
+            Some(None) => Save::Waits,
+            Some(Some(why)) => Save::Failed(why.clone()),
+        }
+    }
+}
+
+pub(super) struct LiveFile {
+    path: PathBuf,
+    seen: Option<Stamp>,
+    not_live: Option<String>,
+    save: Save,
+    pub(super) opens_with: Option<Opening>,
+    looking: Option<Task<()>>,
+    laid: Blocks,
+    rows: PageRows,
+    found: Rc<RefCell<Vec<(usize, f32)>>>,
+    span: Option<BlockSpan>,
+    taller_above: f32,
+    jumped: Rc<Cell<Option<(Pixels, Pixels)>>>,
+}
+
+impl LiveFile {
+    fn new(path: PathBuf) -> Self {
+        LiveFile {
+            path,
+            seen: None,
+            not_live: None,
+            save: Save::Done,
+            opens_with: None,
+            looking: None,
+            laid: Blocks::default(),
+            rows: PageRows::default(),
+            found: Default::default(),
+            span: None,
+            taller_above: 0.,
+            jumped: Default::default(),
+        }
+    }
+
+    fn harvest(&mut self) {
+        let first = self.span.as_ref().map_or(0, |s| s.shown.start);
+        for (i, height) in self.found.borrow_mut().drain(..) {
+            let by = self.rows.laid(i, height);
+            self.taller_above += if i < first { by } else { 0. };
+        }
+    }
+
+    fn lay(&mut self, blocks: &Blocks, width: f32) {
+        self.harvest();
+        self.rows.wrap_at(width);
+        if !self.laid.same(blocks) {
+            self.rows.follow(&self.laid, blocks);
+            self.laid = blocks.clone();
+        }
+    }
+
+    fn says(&self) -> Option<String> {
+        match (&self.save, &self.not_live) {
+            (Save::Failed(why), _) => Some(format!("Not saved: {why}")),
+            (_, Some(why)) => Some(format!("Not live: {why}")),
+            (_, None) => None,
+        }
+    }
+
+    pub(super) fn span_at(&self, k: f32) -> Option<BlockSpan> {
+        let span = self.span.clone()?;
+        Some(BlockSpan {
+            above: span.above * f64::from(k),
+            below: span.below * f64::from(k),
+            ..span
+        })
+    }
+
+    pub(super) fn heights_at(&self, k: f32) -> BlockSeen {
+        let found = self.found.clone();
+        Rc::new(move |i, h| found.borrow_mut().push((i, f32::from(h) / k)))
+    }
+
+    pub(super) fn redraw_after_jump(&self, scroll: &ScrollHandle) -> AnyElement {
+        let margin = scroll.bounds().size.height * OVERDRAW;
+        redraw_after_jump(
+            scroll.clone(),
+            scroll.offset().y,
+            margin,
+            self.jumped.clone(),
+        )
+    }
+}
+
+struct Watch {
+    _looks: Task<()>,
+}
+
+impl Watch {
+    fn new(card: gpui::WeakEntity<ThreadWindow>, cx: &mut Context<Self>) -> Self {
+        let _looks = cx.spawn(async move |_, cx| {
+            while card.update(cx, ThreadWindow::look_at_file).is_ok() {
+                cx.background_executor().timer(LOOK_EVERY).await;
+            }
+        });
+        Watch { _looks }
+    }
+}
+
+impl ThreadWindow {
+    fn may_show_newer_file(&self, cx: &App) -> bool {
+        self.file.as_ref().is_some_and(|f| f.save == Save::Done) && !self.has_unsaved_text(cx)
+    }
+
+    fn has_unsaved_text(&self, cx: &App) -> bool {
+        let opens_with = self.file.as_ref().and_then(|f| f.opens_with.as_ref());
+        self.note.as_ref().is_some_and(|s| s.is_unsaved(cx))
+            || opens_with.is_some_and(Opening::is_unsaved)
+    }
+
+    fn look_at_file(&mut self, cx: &mut Context<Self>) {
+        if !self.may_show_newer_file(cx) {
+            return;
+        }
+        let Some(f) = self.file.as_mut().filter(|f| f.looking.is_none()) else {
+            return;
+        };
+        let (path, seen) = (f.path.clone(), f.seen);
+        let look =
+            (cx.background_executor()).spawn(async move { on_disk::page_if_changed(&path, seen) });
+        f.looking = Some(cx.spawn(async move |t, cx| {
+            let page = look.await;
+            t.update(cx, |t, cx| {
+                let Some(f) = &mut t.file else { return };
+                if let Some(done) = f.looking.take() {
+                    done.detach();
+                }
+                if let Some(page) = page
+                    && t.may_show_newer_file(cx)
+                {
+                    t.show_page(page, cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        let Some(f) = &mut self.file else { return };
+        f.seen = page.stamp_if_read;
+        let why = page.shows.as_ref().err().cloned();
+        let mut changed = f.not_live != why;
+        f.not_live = why;
+        match page.shows {
+            Ok(page) => {
+                let is_known = self.note.as_ref().is_some_and(|s| s.says(&page.source, cx));
+                changed |= !is_known;
+                self.take_page(page, cx);
+            }
+            Err(_) => {
+                f.opens_with = None;
+                changed |= self.note.take_if(|s| s.page().is_some()).is_some();
+            }
+        }
+        if changed {
+            self.follow_tail = false;
+            cx.notify();
+        }
+    }
+
+    fn take_page(&mut self, page: Parsed, cx: &mut Context<Self>) {
+        let top = self.scroll.bounds().top();
+        match (&mut self.note, &mut self.file) {
+            (Some(s), _) => s.follow_file(page, top, cx),
+            (None, Some(f)) => f.opens_with = Some(Opening::of_file(page)),
+            (None, None) => {}
+        }
+    }
+
+    fn saved_as(&mut self, sent: &TypedInFile, stamp: Stamp) -> bool {
+        let Some(f) = self.file.as_mut().filter(|f| f.path == sent.path) else {
+            return false;
+        };
+        f.looking = None;
+        f.seen = Some(stamp);
+        f.not_live = None;
+        true
+    }
+
+    pub(crate) fn file_has(&mut self, sent: &TypedInFile, saved: Saved, cx: &mut Context<Self>) {
+        if !self.saved_as(sent, saved.stamp) {
+            return;
+        }
+        match self.note.as_mut().filter(|s| !s.says(&sent.text, cx)) {
+            Some(s) => s.agrees_on(&sent.text),
+            None => self.take_page(saved.text, cx),
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn file_is(&mut self, sent: &TypedInFile, saved: Saved, cx: &mut Context<Self>) {
+        if self.saved_as(sent, saved.stamp) {
+            self.take_page(saved.text, cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn follow_typed(&mut self, typed: Option<&Typed>, cx: &mut Context<Self>) {
+        self.hold_file();
+        let Some(f) = &mut self.file else { return };
+        let typed = typed.filter(|t| t.file.path == f.path);
+        let save = Save::of(typed);
+        if f.save != save {
+            f.save = save;
+            cx.notify();
+        }
+        let Some(TypedInFile { base, text, .. }) = typed.map(|t| &t.file) else {
+            return;
+        };
+        if self.has_unsaved_text(cx) {
+            return;
+        }
+        match (&mut self.note, &mut self.file) {
+            (Some(s), _) => s.type_again(base, text, cx),
+            (None, Some(f)) => f.opens_with = Some(Opening::of_typed(base, text)),
+            (None, None) => {}
+        }
+    }
+
+    fn hold_file(&mut self) {
+        if self.file.as_ref().map(|f| &f.path) != self.win.live_file.as_ref() {
+            self.file = self.win.live_file.clone().map(LiveFile::new);
+            self.note = None;
+        }
+    }
+
+    pub(super) fn follow_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hold_file();
+        let Some(f) = &self.file else { return };
+        if !self.behind_hub {
+            let key = SharedString::from(format!("live-file {}", f.path.display()));
+            let card = cx.weak_entity();
+            window.use_keyed_state(key, cx, |_, cx| Watch::new(card, cx));
+        }
+        self.lay_page(window);
+    }
+
+    pub(super) fn lay_page_from(&mut self, block: usize, window: &Window) {
+        let (k, width) = (self.laid_out_zoom, self.page_width());
+        let page = self.note.as_ref().and_then(note::NoteSlot::page);
+        if let (Some(f), Some(blocks)) = (&mut self.file, page) {
+            f.lay(blocks, width);
+            let top = f.rows.top(block) as f32 + ui::NOTE_PAD.1;
+            f.taller_above = 0.;
+            self.scroll.set_offset(point(px(0.), px(-top * k)));
+            self.lay_page(window);
+        }
+    }
+
+    fn page_width(&self) -> f32 {
+        self.body_width() - 2. * ui::NOTE_PAD.0
+    }
+
+    fn lay_page(&mut self, window: &Window) {
+        let (k, width, pad_y) = (self.laid_out_zoom, self.page_width(), ui::NOTE_PAD.1);
+        let page = self.note.as_ref().and_then(note::NoteSlot::page);
+        let (Some(f), Some(blocks)) = (&mut self.file, page) else {
+            return;
+        };
+        f.lay(blocks, width);
+        let moved = std::mem::take(&mut f.taller_above) * k;
+        let mut offset = self.scroll.offset();
+        if moved != 0. && !self.follow_tail {
+            offset.y -= px(moved);
+            self.scroll.set_offset(offset);
+        }
+        let laid_out = f32::from(self.scroll.bounds().size.height);
+        let view = if laid_out > 0. {
+            laid_out
+        } else {
+            self.window_h
+        };
+        let top = f64::from(-f32::from(offset.y) / k - pad_y);
+        let (view, margin) = (f64::from(view / k), f64::from(view / k * OVERDRAW));
+        let mut span = f.rows.span(top - margin..top + view + margin);
+        if !self.zoom_rests {
+            span.beside = 0..0;
+        }
+        if !span.beside.is_empty() {
+            window.request_animation_frame();
+        }
+        f.span = Some(span);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn blocks_built(&self) -> usize {
+        self.file.as_ref().map_or(0, |f| f.found.borrow().len())
+    }
+
+    pub(super) fn card_body(&self) -> AnyElement {
+        let body = match (&self.file, &self.note) {
+            (Some(_), Some(_)) => self.note_body(),
+            _ => self.stored_body(),
+        };
+        match self.file.as_ref().and_then(LiveFile::says) {
+            Some(why) => (div().size_full().flex().flex_col())
+                .child(ui::diff_banner(&why, false))
+                .child(div().flex_1().min_h_0().child(body))
+                .into_any_element(),
+            None => body,
+        }
+    }
+}

@@ -1,15 +1,22 @@
 use crate::App;
 use crate::errors::internal;
-use crate::features::agent_tools::{SEND, SPAWN};
+use crate::features::agent_tools::{BRANCH, OPEN, SEND, SPAWN};
 use clerse_protocol::RpcError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Action {
     Start,
     Write,
+    Open,
+    Branch,
 }
 
-const TOOLS: [(&str, Action); 2] = [(SPAWN, Action::Start), (SEND, Action::Write)];
+const TOOLS: [(&str, Action); 4] = [
+    (SPAWN, Action::Start),
+    (SEND, Action::Write),
+    (OPEN, Action::Open),
+    (BRANCH, Action::Branch),
+];
 
 impl Action {
     pub(crate) fn of(tool: &str) -> Option<Action> {
@@ -21,6 +28,8 @@ impl Action {
         match self {
             Action::Start => "start agents",
             Action::Write => "write to other chats",
+            Action::Open => "open chats",
+            Action::Branch => "branch a chat",
         }
     }
 
@@ -28,6 +37,8 @@ impl Action {
         match self {
             Action::Start => "agents_may_start",
             Action::Write => "agents_may_write",
+            Action::Open => "agents_may_open",
+            Action::Branch => "agents_may_branch",
         }
     }
 
@@ -124,10 +135,10 @@ mod tests {
             calls.made("t1", SPAWN, &input);
             offer.call(SPAWN, &input).await.unwrap_err()
         };
-        assert_eq!(names(offer.list()), [SPAWN, SEND, RESULT]);
+        assert_eq!(names(offer.list()), [SPAWN, SEND, OPEN, BRANCH, RESULT]);
         assert_eq!(
             Action::all_allowed(&offer.app),
-            [Action::Start, Action::Write]
+            [Action::Start, Action::Write, Action::Open, Action::Branch]
         );
         let set = |on: Value| {
             let store = &offer.app.store;
@@ -136,30 +147,43 @@ mod tests {
                 .unwrap();
         };
         set(json!(false));
-        assert_eq!(names(offer.list()), [SEND, RESULT]);
+        assert_eq!(names(offer.list()), [SEND, OPEN, BRANCH, RESULT]);
         assert!(call().await.contains("switched this off"));
         set(json!("broken"));
         assert_eq!(
             names(offer.list()),
-            [SEND, RESULT],
+            [SEND, OPEN, BRANCH, RESULT],
             "not to be read is not allowed"
         );
         assert!(call().await.contains("agents_may_start cannot be read"));
-        assert_eq!(Action::all_allowed(&offer.app), [Action::Write]);
+        assert_eq!(
+            Action::all_allowed(&offer.app),
+            [Action::Write, Action::Open, Action::Branch]
+        );
     }
 
     #[tokio::test]
-    async fn with_writing_switched_off_nothing_can_be_sent() {
-        let (_dir, offer, calls) = chat();
-        calls.begin(7, &setup());
-        let store = &offer.app.store;
-        (store.set_setting("global", "agents_may_write", &json!(false))).unwrap();
-        let tools = offer.list();
-        assert!(!tools.to_string().contains(SEND), "{tools}");
-        let input = json!({"to": 1, "text": "t"});
-        calls.made("t1", SEND, &input);
-        let sent = offer.call(SEND, &input).await;
-        assert!(sent.unwrap_err().contains("switched this off"));
+    async fn a_switch_takes_its_own_tool_away_and_refuses_the_call() {
+        for (key, tool) in [
+            ("agents_may_write", SEND),
+            ("agents_may_open", OPEN),
+            ("agents_may_branch", BRANCH),
+        ] {
+            let (_dir, offer, calls) = chat();
+            calls.begin(7, &setup());
+            let all = offer.list().as_array().unwrap().len();
+            (offer.app.store.set_setting("global", key, &json!(false))).unwrap();
+            let tools = offer.list();
+            assert!(
+                !tools.to_string().contains(&format!("\"{tool}\"")),
+                "{tools}"
+            );
+            assert_eq!(tools.as_array().unwrap().len(), all - 1);
+            let input = json!({"to": 1, "text": "t"});
+            calls.made("t1", tool, &input);
+            let sent = offer.call(tool, &input).await;
+            assert!(sent.unwrap_err().contains("switched this off"), "{tool}");
+        }
     }
 
     #[test]

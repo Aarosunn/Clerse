@@ -293,7 +293,7 @@ fn a_message_behind_one_that_asks_about_the_folder_waits_with_it(cx: &mut TestAp
     let one = on_its_way(&wb, cx, "one");
     cx.simulate_input("two");
     cx.simulate_keystrokes("enter");
-    let why = clerse_protocol::RpcError::folder_question(clerse_protocol::Driver::Claude, "");
+    let why = clerse_protocol::RpcError::folder_question(clerse_protocol::Driver::Claude, "/w", "");
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             l.model.on_response(&one, Err(why));
@@ -375,6 +375,7 @@ fn a_new_view_is_shown_with_its_chats_section(cx: &mut TestAppContext) {
         item: item.clone(),
         place: None,
         calls: vec![],
+        plan: vec![],
         created_at: 0,
         updated_at: 0,
     };
@@ -1025,4 +1026,20 @@ fn files_go_with_their_message_and_stay_with_their_chat(cx: &mut TestAppContext)
     super::unsent::select(&wb, cx, 2);
     assert_eq!(files(&wb, cx), ["b.rs"]);
     assert_eq!(wb.read_with(cx, |t, _| t.controls.chips.len()), 1);
+}
+
+#[gpui::test]
+fn a_message_taken_back_leaves_the_caret_in_the_formula(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    cx.simulate_input("x^2");
+    wb.update(cx, |t, cx| {
+        let message = crate::chat::queue::Message {
+            text: "first \\(y\\)".into(),
+            files: vec![],
+        };
+        t.return_to_box(1, message, cx);
+    });
+    cx.simulate_input("3");
+    let text = wb.read_with(cx, |t, cx| t.input.read(cx).text().to_string());
+    assert_eq!(text, "first \\(y\\)\n\n\\(x^{23}\\)");
 }

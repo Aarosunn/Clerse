@@ -18,6 +18,7 @@ mod canvas_chats;
 mod clear;
 mod collections;
 mod cost;
+mod erased_plans;
 mod events;
 mod live;
 mod messages;
@@ -31,6 +32,8 @@ mod purge;
 mod reports;
 mod saved_prompts;
 mod schema;
+#[cfg(test)]
+mod sessions;
 mod settings;
 mod shape;
 mod shells;
@@ -44,7 +47,9 @@ pub(crate) use clear::ReplacedSession;
 pub(crate) use collections::{Outcome, Refusal};
 use live::{Coming, Late, LiveText, Unsaved, overlaid, why_unsaved};
 pub(crate) use messages::{NewMessage, Taken};
-use nodes::{NODE_SELECT, account_of, insert_node_on, is_hidden_db, node_from_row, save_node_on};
+use nodes::{
+    NODE_SELECT, account_of, agent_of, insert_node_on, is_hidden_db, node_from_row, save_node_on,
+};
 pub(crate) use nodes::{cancel_pending, end_thinking};
 pub(crate) use path::Step;
 use path::chat_of;
@@ -87,6 +92,11 @@ pub(crate) fn now_ms() -> i64 {
 impl Store {
     pub(crate) fn open(path: &Path) -> DbResult<Store> {
         Self::open_with(path, MIGRATIONS)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_old(path: &Path, version: usize) -> DbResult<Store> {
+        Self::open_with(path, &MIGRATIONS[..version])
     }
 
     fn open_with(path: &Path, migrations: &[&str]) -> DbResult<Store> {

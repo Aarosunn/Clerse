@@ -710,9 +710,9 @@ fn a_clear_hold_drops_no_event_and_ends_without_a_draw(cx: &mut gpui::TestAppCon
     });
 }
 
-type Told = Rc<RefCell<Vec<WinEvent>>>;
+pub(super) type Told = Rc<RefCell<Vec<WinEvent>>>;
 
-fn draw_alone(
+pub(super) fn draw_alone(
     win: Win,
     cx: &mut gpui::TestAppContext,
 ) -> (Told, Entity<ThreadWindow>, &mut gpui::VisualTestContext) {
@@ -730,11 +730,11 @@ fn draw_alone(
     (told, t, cx)
 }
 
-fn found(cx: &mut gpui::VisualTestContext, sel: String) -> Option<Bounds<Pixels>> {
+pub(super) fn found(cx: &mut gpui::VisualTestContext, sel: String) -> Option<Bounds<Pixels>> {
     cx.debug_bounds(Box::leak(sel.into_boxed_str()))
 }
 
-fn one_turn(kind: WindowKind) -> Win {
+pub(super) fn one_turn(kind: WindowKind) -> Win {
     let mut windows = crate::fixtures::load("canvas-1")
         .unwrap()
         .windows
@@ -837,8 +837,7 @@ fn a_shell_is_lines_of_output_and_nothing_else(cx: &mut gpui::TestAppContext) {
         assert!(matches!(t.work, crate::chat::work::Work::Still));
         let line = clerse_theme::tokens::CODE_SIZE * clerse_theme::tokens::CODE_LINE;
         let want = 2. * SHELL_PAD_Y + lines as f32 * line;
-        let drawn =
-            f32::from(t.scroll.max_offset().height) + f32::from(t.scroll.bounds().size.height);
+        let drawn = f32::from(t.scroll.max_offset().y) + f32::from(t.scroll.bounds().size.height);
         assert!((drawn - want).abs() < 1., "{drawn} {want}");
     });
 }
@@ -1197,7 +1196,7 @@ fn rows_out_of_view_take_their_own_room(cx: &mut gpui::TestAppContext) {
                     cx.scene()
                 });
                 let drawn: Vec<_> = drawn.collect();
-                (f32::from(scroll.max_offset().height), drawn)
+                (f32::from(scroll.max_offset().y), drawn)
             };
             let end = draw(true, &[0.]).0 - 2.;
             let down = [0., 333., 1000.5, end];

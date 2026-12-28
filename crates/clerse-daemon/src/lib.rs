@@ -27,7 +27,7 @@ pub mod memory;
 mod program;
 
 use clerse_protocol::{
-    AgentStatus, ErrorCode, Event, NodeId, NodeStatus, ProjectId, RpcError, Work,
+    AgentStatus, ErrorCode, Event, EventMsg, NodeId, NodeStatus, ProjectId, RpcError, Work,
 };
 use std::io;
 use std::path::PathBuf;
@@ -41,11 +41,11 @@ pub use drivers::process::guard::{GUARD_ARG, guard_with, run as guard};
 pub use drivers::process::scrub_inherited_env as scrub_claude_env;
 pub use drivers::{acp::command::found as find_agy, codex::command::found as find_codex};
 pub use features::open_sessions::others_with_session_open;
-pub use features::session_files::{SessionFile, SessionFiles};
 pub use features::session_messages::{
     SessionMessage, SessionMessages, SessionRead, SessionReply, SessionSaid, read_session_messages,
 };
 pub use features::transcripts::transcripts_dir;
+pub use features::trash::{Trash, Trashed, TrashedSession, trash_session};
 
 pub type FindBin = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 
@@ -68,7 +68,7 @@ pub(crate) struct App {
     /// After `store`: fields drop in order, so the database is closed before the lock goes.
     _data_lock: Option<std::fs::File>,
     pub perms: control::permissions::Permissions,
-    pub events: broadcast::Sender<(ProjectId, Arc<Event>)>,
+    pub events: broadcast::Sender<(ProjectId, Arc<EventMsg>)>,
     workspace_changes: Mutex<()>,
     account_changes: Mutex<()>,
     commands_changes: Mutex<()>,
@@ -90,8 +90,10 @@ pub(crate) struct App {
     pub(crate) shells: features::shells::Shells,
     pub(crate) agents_running: Arc<AtomicU32>,
     pub(crate) folder_files: features::folder::Known,
+    pub(crate) folder_paths: in_time::Late,
     pub(crate) changing: features::changed::Running,
     pub(crate) looking: in_time::Late,
+    pub(crate) session_files: Arc<tokio::sync::Mutex<features::session_files::SessionFiles>>,
     pub(crate) folder_answered: Notify,
     pub(crate) limits_asked: features::usage::Asked,
     pub(crate) models_asked: features::models::Asked,
@@ -177,7 +179,9 @@ impl Drop for TurnSlot {
 }
 
 impl App {
-    pub(crate) fn emit(&self, project_id: ProjectId, event: Event) {
+    pub(crate) fn emit(&self, project_id: ProjectId, msg: impl Into<EventMsg>) {
+        let msg = msg.into();
+        let event = &msg.event;
         // Text deltas are not logged (ADR 0021).
         if !matches!(
             event,
@@ -187,20 +191,20 @@ impl App {
                 | Event::ToolOutput { .. }
                 | Event::AsideDelta { .. }
         ) {
-            self.log_event(&event);
+            self.log_event(event);
             self.worked.notify_one();
         }
         let node_change = matches!(
             event,
             Event::NodeCreated { .. } | Event::NodeUpdated { .. } | Event::NodeDeleted { .. }
         );
-        let goes_on = match &event {
+        let goes_on = match event {
             Event::NodeUpdated { node } if node.status == NodeStatus::Streaming => {
                 Some(node.created_at)
             }
             _ => None,
         };
-        let _ = self.events.send((project_id, Arc::new(event)));
+        let _ = self.events.send((project_id, Arc::new(msg)));
         if node_change && project_id != NO_PROJECT {
             self.note_activity(project_id, goes_on);
         }
@@ -603,8 +607,10 @@ impl App {
             shells: Default::default(),
             agents_running: Default::default(),
             folder_files: Default::default(),
+            folder_paths: Default::default(),
             changing: Default::default(),
             looking: Default::default(),
+            session_files: Default::default(),
             folder_answered: Notify::new(),
             limits_asked: Default::default(),
             models_asked: Default::default(),
@@ -705,7 +711,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         data_dir,
         ..App::idle(store)
     });
-    features::transcripts::sweep_now(&app);
+    features::folder::resolve_old_answers(&app).map_err(|e| io::Error::other(e.message))?;
     features::transcripts::spawn_hourly_sweep(&app);
     app.spawn(memory::give_back(app.clone()));
     app.spawn(execution::reply::save_running(app.clone()));
@@ -731,6 +737,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
             serve,
         )));
     }
+    features::transcripts::sweep(app.clone()).await;
     Ok(Handle {
         app,
         accept,
@@ -804,9 +811,9 @@ pub(crate) fn private(path: &std::path::Path, mode: u32) -> io::Result<()> {
 
 pub async fn run(config: Config) -> io::Result<()> {
     let socket = config.socket.clone();
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let handle = start(config).await?;
     eprintln!("clerse-daemon: listening on {}", socket.display());
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
         _ = term.recv() => {}
@@ -817,17 +824,19 @@ pub async fn run(config: Config) -> io::Result<()> {
     Ok(())
 }
 
-const STORED_ELSEWHERE: [(&str, &str); 10] = [
+const STORED_ELSEWHERE: [(&str, &str); 12] = [
     ("/inbox", "waiting"),
     ("/node", "content"),
     ("/aside", "content"),
     ("/view", "item"),
     ("/view", "call"),
+    ("/view", "plan"),
     ("", "text"),
     ("", "input"),
     ("", "content"),
     ("", "files"),
     ("", "prompts"),
+    ("", "tasks"),
 ];
 
 #[cfg(test)]
@@ -898,6 +907,24 @@ mod tests {
     }
 
     #[test]
+    fn the_log_does_not_repeat_the_steps_of_a_plan() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = data::store::Store::open(&dir.path().join("e.db")).unwrap();
+        let app = App::for_test(store);
+        let mut events = app.events.subscribe();
+        let plan = serde_json::json!({
+            "event": "plan_updated",
+            "node_id": 7,
+            "tasks": [{"id": "1", "subject": "a step", "status": "pending"}],
+        });
+        app.emit(1, serde_json::from_value::<Event>(plan.clone()).unwrap());
+        let (_, told) = events.try_recv().unwrap();
+        assert_eq!(serde_json::to_value(&told.event).unwrap(), plan);
+        let logged = app.store.logged("plan_updated").unwrap();
+        assert_eq!(logged, [r#"{"event":"plan_updated","node_id":7}"#]);
+    }
+
+    #[test]
     fn a_workspace_runs_since_its_oldest_running_reply() {
         use clerse_protocol::{NodeContent, Role};
         let dir = tempfile::tempdir().unwrap();
@@ -908,7 +935,7 @@ mod tests {
         let mut heard = app.events.subscribe();
         let mut told = || {
             let events = std::iter::from_fn(|| heard.try_recv().ok());
-            let since = events.filter_map(|(_, e)| match *e {
+            let since = events.filter_map(|(_, e)| match e.event {
                 Event::ProjectActivity { running_since, .. } => Some(running_since),
                 _ => None,
             });

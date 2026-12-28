@@ -1,66 +1,162 @@
+mod card;
+mod change;
+mod drawn;
+mod name;
 mod shown;
 #[cfg(test)]
 mod tests;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 
-use clerse_genui::paint::{Place, Ruler, paint};
+use clerse_genui::paint::Ruler;
+use clerse_protocol::NodeId;
 use clerse_theme::components::{DrawFigure, FigureBlock};
 use clerse_theme::motion;
-use clerse_theme::tokens::TYPE_BODY;
-use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, Pixels, Style, Styled as _, Window, canvas, px,
-    relative, size,
-};
+use gpui::{AnyElement, App, Bounds, IntoElement as _, Pixels, Point, Window};
 
-use crate::chat::window::RowId;
+use crate::chat::window::{RowId, RowKind};
+pub(crate) use card::{card_size, out, title};
+pub(crate) use change::{Ask, Change, has_been};
+use drawn::InPlace;
+pub(crate) use name::repeats;
+use name::{Repeats, name};
 use shown::Shown;
 
 const MOST_AT_REST: usize = 48;
 const FIRST_WIDTH: f32 = 640.;
+const CARD: RowId = RowId::new(0, RowKind::Other, 0);
 
 type Key = (RowId, String);
+
+pub(crate) type Out = HashSet<(NodeId, String)>;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FigureGrab {
+    pub block: String,
+    pub source: String,
+    pub ended: bool,
+    pub seen: Bounds<Pixels>,
+    pub size: (f32, f32),
+    pub at: Point<Pixels>,
+}
+
+pub(crate) type OnGrab = Rc<dyn Fn(RowId, FigureGrab, &mut Window, &mut App)>;
 
 #[derive(Default)]
 pub(crate) struct Figures {
     shown: HashMap<Key, Shown>,
-    of_row: HashMap<RowId, DrawFigure>,
+    of_row: HashMap<RowId, (bool, DrawFigure)>,
     ruler: Option<Rc<Ruler>>,
+    width: Option<f32>,
+    repeats: Repeats,
+    out: Rc<Out>,
+    held: Option<(NodeId, String)>,
+    on_grab: Option<OnGrab>,
 }
 
 pub(crate) type Shared = Rc<RefCell<Figures>>;
 
-pub(crate) fn of_row(figures: &Shared, row: RowId) -> DrawFigure {
-    if let Some(draw) = figures.borrow().of_row.get(&row) {
+pub(crate) fn of_row(figures: &Shared, row: RowId, goes_on: bool) -> DrawFigure {
+    if let Some((_, draw)) = (figures.borrow().of_row.get(&row)).filter(|of| of.0 == goes_on) {
         return draw.clone();
     }
     let shared = Rc::downgrade(figures);
-    let draw: DrawFigure = Rc::new(move |block| in_place_of(&shared, row, block));
-    figures.borrow_mut().of_row.insert(row, draw.clone());
+    let draw: DrawFigure = Rc::new(move |block| in_place_of(&shared, row, goes_on, block));
+    (figures.borrow_mut().of_row).insert(row, (goes_on, draw.clone()));
     draw
 }
 
-fn in_place_of(figures: &Weak<RefCell<Figures>>, row: RowId, block: FigureBlock) -> AnyElement {
+fn in_place_of(
+    figures: &Weak<RefCell<Figures>>,
+    row: RowId,
+    goes_on: bool,
+    block: FigureBlock,
+) -> AnyElement {
     let Some(figures) = figures.upgrade() else {
         return block.code;
     };
     let within = block.path.split_once('.').map_or(block.path, |p| p.1);
-    InReply {
+    let key = (row, within.to_string());
+    let (of, out, held, on_grab) = {
+        let f = figures.borrow();
+        let nth = f.repeats.get(&key).copied().unwrap_or(0);
+        let of = (row.node, name(block.source, nth));
+        let (out, held) = (f.out.contains(&of), f.held.as_ref() == Some(&of));
+        (of, out, held, f.on_grab.clone())
+    };
+    if out {
+        return gpui::div().into_any_element();
+    }
+    InPlace {
         figures,
-        key: (row, within.to_string()),
+        key,
+        name: of.1,
         source: block.source.to_string(),
         ended: block.ended,
+        goes_on,
         size: block.size,
+        on_grab,
+        held,
         code: Some(block.code),
         drawn: None,
     }
     .into_any_element()
 }
 
+pub(crate) fn on_card(figures: &Shared, source: &str, size: f32, code: AnyElement) -> AnyElement {
+    InPlace {
+        figures: figures.clone(),
+        key: (CARD, String::new()),
+        name: String::new(),
+        source: source.to_string(),
+        ended: true,
+        goes_on: false,
+        size,
+        on_grab: None,
+        held: false,
+        code: Some(code),
+        drawn: None,
+    }
+    .into_any_element()
+}
+
 impl Figures {
+    pub(crate) fn set_out(&mut self, out: &Rc<Out>) -> bool {
+        if self.out == *out {
+            return false;
+        }
+        let was = std::mem::replace(&mut self.out, out.clone());
+        let changed: HashSet<NodeId> = was.symmetric_difference(out).map(|o| o.0).collect();
+        self.of_row.retain(|row, _| !changed.contains(&row.node));
+        true
+    }
+
+    pub(crate) fn set_repeats(&mut self, repeats: Repeats) {
+        let was = std::mem::replace(&mut self.repeats, repeats);
+        let now = &self.repeats;
+        let keys = was.keys().chain(now.keys());
+        let changed: HashSet<RowId> = (keys.filter(|k| was.get(k) != now.get(k)))
+            .map(|k| k.0)
+            .collect();
+        self.of_row.retain(|row, _| !changed.contains(row));
+    }
+
+    pub(crate) fn set_held(&mut self, held: Option<(NodeId, String)>) {
+        let was = std::mem::replace(&mut self.held, held.clone());
+        let changed = [was, held].map(|h| h.map(|(node, _)| node));
+        self.of_row
+            .retain(|row, _| !changed.contains(&Some(row.node)));
+    }
+
+    pub(crate) fn set_on_grab(&mut self, on_grab: Option<OnGrab>) {
+        if self.on_grab.is_some() != on_grab.is_some() {
+            self.of_row.clear();
+            self.on_grab = on_grab;
+        }
+    }
+
     pub(crate) fn retain(&mut self, rows: &[RowId]) {
         if self.of_row.len() > rows.len() {
             self.of_row.retain(|row, _| rows.contains(row));
@@ -84,10 +180,24 @@ impl Figures {
             return shown.figure().draws();
         }
         self.make_room();
-        let shown = Shown::new(source, ended, still, FIRST_WIDTH, ruler);
+        let width = self.width.unwrap_or(FIRST_WIDTH);
+        let shown = Shown::new(source, ended, still, width, ruler);
         let draws = shown.figure().draws();
         self.shown.insert(key.clone(), shown);
         draws
+    }
+
+    fn hold_buttons(&mut self, key: &Key, held: bool, ruler: &Ruler) {
+        if let Some(shown) = self.shown.get_mut(key) {
+            shown.hold_buttons(held, ruler);
+        }
+    }
+
+    fn turn(&mut self, key: &Key, walk: usize, on: bool, window: &Window) {
+        let ruler = self.ruler(window);
+        if let Some(shown) = self.shown.get_mut(key) {
+            shown.turn(walk, on, &*ruler);
+        }
     }
 
     fn make_room(&mut self) {
@@ -95,7 +205,7 @@ impl Figures {
             return;
         }
         let at_rest = self.shown.iter().filter(|(_, s)| s.rests());
-        if let Some((key, _)) = at_rest.min_by_key(|(_, s)| s.at) {
+        if let Some((key, _)) = at_rest.min_by_key(|(_, s)| (s.figure().is_turned(), s.at)) {
             let key = key.clone();
             self.shown.remove(&key);
         }
@@ -105,161 +215,9 @@ impl Figures {
         let Some(shown) = self.shown.get_mut(key) else {
             return 0.;
         };
-        shown.fit(width.max(1.), ruler);
+        let width = width.max(1.);
+        shown.fit(width, ruler);
+        self.width = Some(width);
         shown.height()
-    }
-}
-
-struct InReply {
-    figures: Shared,
-    key: Key,
-    source: String,
-    ended: bool,
-    size: f32,
-    code: Option<AnyElement>,
-    drawn: Option<AnyElement>,
-}
-
-impl InReply {
-    fn scale(&self, window: &Window) -> f32 {
-        f32::from(window.rem_size()) / 16. * self.size / TYPE_BODY
-    }
-
-    fn at_rest(&self) -> impl IntoElement + use<> {
-        let (figures, key) = (self.figures.clone(), self.key.clone());
-        canvas(
-            |_, _, _| (),
-            move |bounds, (), window, cx| {
-                if let Some(shown) = figures.borrow().shown.get(&key) {
-                    draw(shown, bounds, window, cx);
-                }
-            },
-        )
-        .size_full()
-    }
-
-    fn moving(&self, window: &Window) -> impl IntoElement + use<> {
-        let (figures, key) = (self.figures.clone(), self.key.clone());
-        let (view, laid_out) = (window.current_view(), self.height());
-        gpui::live(move |bounds, window, cx| {
-            let mut figures = figures.borrow_mut();
-            let Some(shown) = figures.shown.get_mut(&key) else {
-                return;
-            };
-            shown.advance(motion::now());
-            draw(shown, bounds, window, cx);
-            if shown.moving() {
-                window.request_animation_frame();
-            }
-            if !shown.moving() || shown.height() != laid_out {
-                cx.defer(move |cx| cx.notify(view));
-            }
-        })
-        .size_full()
-    }
-
-    fn height(&self) -> f32 {
-        let figures = self.figures.borrow();
-        figures.shown.get(&self.key).map_or(0., Shown::height)
-    }
-}
-
-fn draw(shown: &Shown, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-    let figure = shown.figure();
-    let place = Place {
-        at: (bounds.left().into(), bounds.top().into()),
-        scale: f32::from(bounds.size.width) / figure.width().max(1.),
-    };
-    paint(&figure.frame(), place, bounds, figure.pulse(), window, cx);
-}
-
-impl IntoElement for InReply {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
-impl Element for InReply {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        let ruler = self.figures.borrow_mut().ruler(window);
-        let draws = (self.figures.borrow_mut()).show(&self.key, &self.source, self.ended, &ruler);
-        if !draws && let Some(code) = &mut self.code {
-            return (code.request_layout(window, cx), ());
-        }
-        self.code = None;
-        let mut style = Style::default();
-        style.size.width = relative(1.).into();
-        style.flex_shrink = 0.;
-        let (figures, key, scale) = (self.figures.clone(), self.key.clone(), self.scale(window));
-        let id = window.request_measured_layout(style, move |known, room, _, _| {
-            let room = match room.width {
-                AvailableSpace::Definite(w) => Some(w),
-                _ => None,
-            };
-            let Some(width) = known.width.or(room) else {
-                return size(px(0.), px(0.));
-            };
-            let units = f32::from(width) / scale;
-            let height = figures.borrow_mut().fit(&key, units, &ruler);
-            size(width, px(height * scale))
-        });
-        (id, ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        if let Some(code) = &mut self.code {
-            code.prepaint(window, cx);
-            return;
-        }
-        let moving = (self.figures.borrow().shown.get(&self.key)).is_some_and(Shown::moving);
-        let mut drawn = match moving {
-            true => self.moving(window).into_any_element(),
-            false => self.at_rest().into_any_element(),
-        };
-        let room = bounds.size.map(AvailableSpace::Definite);
-        drawn.prepaint_as_root(bounds.origin, room, window, cx);
-        self.drawn = Some(drawn);
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        if let Some(el) = self.code.as_mut().or(self.drawn.as_mut()) {
-            el.paint(window, cx);
-        }
     }
 }

@@ -73,7 +73,7 @@ mod tests {
     #[test]
     fn bundled_fonts_are_not_copied() {
         let font = include_bytes!("../../theme/assets/fonts/Geist-Regular.ttf");
-        let text = gpui::Application::headless().text_system();
+        let text = gpui_platform::headless().text_system();
         let (added, bytes) = held(|| text.add_fonts(vec![font.as_slice().into()]));
         added.unwrap();
         assert!(bytes < font.len() as isize / 4, "{bytes} of {}", font.len());
@@ -82,10 +82,11 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn shaped_lines_are_forgotten() {
-        let text = gpui::WindowTextSystem::new(gpui::Application::headless().text_system());
+        let text = gpui_platform::headless().text_system();
         let font = include_bytes!("../../theme/assets/fonts/Geist-Regular.ttf");
         text.add_fonts(vec![font.as_slice().into()]).unwrap();
         let shape = |from: usize| {
+            let window = gpui::WindowTextSystem::new(text.clone());
             for i in from..from + 500 {
                 let line = format!("line number {i} of a long chat");
                 let run = gpui::TextRun {
@@ -96,12 +97,14 @@ mod tests {
                     underline: None,
                     strikethrough: None,
                 };
-                text.shape_line(line.into(), gpui::px(14.), &[run], None);
+                window.shape_line(line.into(), gpui::px(14.), &[run], None);
             }
+            window
         };
-        shape(0);
-        let (_, all) = held(|| shape(500));
-        let (_, freed) = held(|| text.forget_shaped());
-        assert!(-freed > all, "{all} for 500 lines, {freed} for 1000");
+        drop(shape(0));
+        let (window, all) = held(|| shape(500));
+        let (_, freed) = held(|| drop(window));
+        assert!(all > 100_000, "{all} for 500 lines");
+        assert!((all + freed).abs() < all / 100, "{freed} freed of {all}");
     }
 }

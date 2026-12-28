@@ -114,6 +114,13 @@ pub struct Play {
     pub clock: Arc<[f32]>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Button {
+    pub walk: usize,
+    pub on: bool,
+    pub to: Option<usize>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {
     pub key: String,
@@ -125,8 +132,10 @@ pub struct Node {
     pub enter: Enter,
     pub clip: bool,
     pub snap: bool,
+    pub level: bool,
     pub cue: Option<Cue>,
     pub play: Option<Play>,
+    pub button: Option<Button>,
     pub children: Vec<Node>,
 }
 
@@ -142,8 +151,10 @@ impl Node {
             enter: Enter::Fade,
             clip: false,
             snap: false,
+            level: false,
             cue: None,
             play: None,
+            button: None,
             children: Vec::new(),
         }
     }
@@ -202,6 +213,10 @@ impl Node {
         if let Kind::Rect { stroke, .. } = &mut self.kind {
             *stroke = Some((color, width));
         }
+        self
+    }
+    pub fn level(mut self) -> Self {
+        self.level = true;
         self
     }
     pub fn cue(mut self, at: f32, dur: f32) -> Self {

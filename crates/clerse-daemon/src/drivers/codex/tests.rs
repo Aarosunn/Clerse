@@ -1697,6 +1697,7 @@ fn requests_match_the_pinned_schema() {
         ],
         model: Some("m".into()),
         effort: Some("low".into()),
+        context: None,
     };
     for (schema, params) in [
         ("ThreadStartParams", new.request(&options).1),

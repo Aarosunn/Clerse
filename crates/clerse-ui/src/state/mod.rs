@@ -10,11 +10,11 @@ use clerse_protocol::{
     Call, CanvasLayout, Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event,
     FolderAnswered, Inbox, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
     PlanTask, Project, ProjectId, Role, RpcError, SectionLayout, Thinking, ToolCall, ToolKind,
-    ToolPermission, TurnOptions, TurnStarted, preorder,
+    ToolPermission, TurnOptions, TurnStarted, ViewId, preorder,
 };
 use serde_json::{Map, Value};
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::chat::queue::Message;
 use crate::chat::text_pos::{ceil_boundary, next_boundary, prev_boundary};
@@ -321,7 +321,7 @@ pub struct Model {
     commands_asked: BTreeSet<(NodeId, AccountId)>,
     commands_rev: u64,
     heard: heard::Heard,
-    listed: Vec<Call>,
+    pub(crate) listed: Vec<Call>,
     lists_again: Vec<Call>,
     lists_failed: Vec<Call>,
     agents: crate::chat::agents::Book,
@@ -333,8 +333,10 @@ pub struct Model {
     pub asides: Vec<Aside>,
     pub views: Vec<clerse_protocol::View>,
     unsaved: std::collections::BTreeMap<clerse_protocol::ViewId, notes::Unsaved>,
+    cards_again: std::collections::BTreeMap<clerse_protocol::ViewId, u64>,
     other_texts: Vec<notes::Promised>,
     other_notes: Vec<unsent::Made>,
+    typed_in_files: std::collections::BTreeMap<ViewId, files::Typed>,
     pub(crate) view_calls: Vec<Call>,
     again: Vec<lost::Again>,
     lost_clicks: Vec<lost::LostClick>,
@@ -357,7 +359,10 @@ pub struct Model {
     pub left_popup: Option<LeftPopup>,
     pub undo: Undo,
     pub local_steps: Vec<crate::undo::Local>,
-    pub refused_asks: Vec<(NodeId, String)>,
+    pub refused_asks: Vec<(NodeId, Option<unsent::Card>, String)>,
+    pub(crate) figure_asks: HashMap<AsideId, crate::figures::Ask>,
+    pub(crate) figure_answers: HashMap<AsideId, crate::figures::Change>,
+    pub(crate) figures_caught_up: HashSet<ProjectId>,
     lost_reasons: HashMap<String, Words>,
     sent_words: HashMap<String, Words>,
     lost_answers: HashMap<String, lost_answers::LostAnswer>,
@@ -383,7 +388,7 @@ pub struct Model {
     pub resend: Option<NodeId>,
     pub in_place: HashMap<NodeId, NodeId>,
     turns_out: Vec<TurnOut>,
-    asks_out: Vec<TurnOut>,
+    pub(crate) asks_out: Vec<TurnOut>,
     lost_sends: Vec<(TurnOut, Call)>,
     pub(crate) keys_to_box: bool,
     pub(crate) coming: coming::AllComing,
@@ -420,11 +425,12 @@ pub struct Model {
     pub activity: HashMap<ProjectId, Option<i64>>,
     pub allow_rules: Vec<AllowRule>,
     pub folders: Vec<FolderAnswered>,
-    folder_asks: HashMap<(ProjectId, Driver), folder::FolderAsk>,
+    folder_asks: BTreeMap<folder::AskedFolder, folder::FolderAsk>,
     folder_waits: Vec<clerse_protocol::Agent>,
     pub returned: Vec<(NodeId, Message)>,
     pub(crate) went_on: Vec<(NodeId, Message)>,
     pub questions_wait: Option<bool>,
+    pub figures: Option<bool>,
     pub on_timeout: Option<String>,
     pub accounts: Vec<Account>,
     pub usage: Vec<AccountUsage>,
@@ -435,11 +441,14 @@ const ON_TIMEOUT: &str = "permission_on_timeout";
 
 const QUESTIONS_WAIT: &str = "questions_wait";
 
-const MENU_SETTINGS: [&str; 4] = [
+const FIGURES: &str = "figures";
+
+const MENU_SETTINGS: [&str; 5] = [
     "permission_timeout_secs",
     "model",
     ON_TIMEOUT,
     QUESTIONS_WAIT,
+    FIGURES,
 ];
 
 impl Model {
@@ -498,8 +507,10 @@ impl Model {
             asides: vec![],
             views: vec![],
             unsaved: Default::default(),
+            cards_again: Default::default(),
             other_texts: vec![],
             other_notes: vec![],
+            typed_in_files: Default::default(),
             view_calls: vec![],
             abouts: Default::default(),
             views_rev: 0,
@@ -516,6 +527,9 @@ impl Model {
             undo: Undo::default(),
             local_steps: Vec::new(),
             refused_asks: vec![],
+            figure_asks: Default::default(),
+            figure_answers: Default::default(),
+            figures_caught_up: Default::default(),
             lost_reasons: HashMap::new(),
             sent_words: HashMap::new(),
             lost_answers: HashMap::new(),
@@ -583,11 +597,12 @@ impl Model {
             activity: HashMap::new(),
             allow_rules: vec![],
             folders: vec![],
-            folder_asks: HashMap::new(),
+            folder_asks: BTreeMap::new(),
             folder_waits: vec![],
             returned: vec![],
             went_on: vec![],
             questions_wait: None,
+            figures: None,
             on_timeout: None,
             accounts: vec![],
             usage: vec![],
@@ -893,8 +908,10 @@ impl Model {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct TurnOut {
+pub(crate) struct TurnOut {
     from: NodeId,
+    pub(crate) view: Option<ViewId>,
+    card: Option<unsent::Card>,
     stood: Option<NodeId>,
     newest: NodeId,
     request: u64,
@@ -944,7 +961,9 @@ mod chats;
 pub(crate) use chats::ADD_VIEWS_WINDOW;
 pub(crate) mod coming;
 mod daemon;
+pub(crate) mod files;
 mod folder;
+pub(crate) use folder::AskedFolder;
 mod heard;
 mod keys;
 pub mod looks;

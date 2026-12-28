@@ -606,3 +606,83 @@ fn claudes_plan_card_stays_where_it_was() {
     let d = run(&m, &UiState::default());
     assert!(!items(&d, 1).iter().any(|i| i.plan_card().is_some()));
 }
+
+#[test]
+fn only_an_edit_that_was_applied_is_also_edited_in_the_other_window() {
+    use PermissionOutcome::{Allowed, Cancelled, Deferred, Denied, Pending, TimedOut};
+    let write = |result: Option<&str>, is_error, asked: Option<PermissionOutcome>| ToolCall {
+        permission: asked.map(|outcome| ToolPermission {
+            outcome,
+            requested_at: 0,
+            resolved_at: None,
+            message: None,
+        }),
+        ..tool(
+            "Write",
+            json!({"file_path": "note.txt", "content": "x"}),
+            result,
+            is_error,
+        )
+    };
+    let marks = |chat: Vec<ToolCall>, branch: ToolCall| {
+        let mut nodes = chain();
+        nodes[3].content.tools = chat;
+        nodes[3].status = NodeStatus::Streaming;
+        let mut reply = a(6, 5);
+        reply.content.tools = vec![branch];
+        reply.status = NodeStatus::Streaming;
+        nodes.extend([b(5, Some(2)), reply]);
+        let d = run(&model(nodes), &UiState::default());
+        let of = |id| {
+            let mut warns = vec![];
+            let mut rows = vec![];
+            for it in items(&d, id) {
+                match it {
+                    Item::Tool(r) => rows.push(r.also.as_ref().map(|a| a.win)),
+                    Item::ToolGroup(g) => {
+                        rows.extend(g.rows.iter().map(|r| r.also.as_ref().map(|a| a.win)));
+                        warns.push(g.warn.is_some());
+                    }
+                    _ => {}
+                }
+            }
+            (rows, warns)
+        };
+        (of(1), of(5))
+    };
+    let applied = || write(Some("ok"), false, Some(Allowed));
+    let one = |also: Option<WinId>| (vec![also], vec![]);
+    let both = (one(Some(5)), one(Some(1)));
+    assert_eq!(marks(vec![applied()], applied()), both);
+    assert_eq!(marks(vec![applied()], write(Some("ok"), false, None)), both);
+
+    let stopped = ToolCall {
+        stopped: Some(clerse_protocol::ToolStop::BeforeRun),
+        ..write(Some(""), true, None)
+    };
+    for (case, never) in [
+        ("denied", write(Some("denied"), true, Some(Denied))),
+        ("denied, no error", write(Some("no"), false, Some(Denied))),
+        ("deferred", write(Some("later"), true, Some(Deferred))),
+        ("timed out", write(Some("late"), true, Some(TimedOut))),
+        ("did not apply", write(Some("no such file"), true, None)),
+        ("waiting", write(None, false, Some(Pending))),
+        ("running", write(None, false, None)),
+        ("cancelled", write(Some(""), true, Some(Cancelled))),
+        ("not run", stopped),
+    ] {
+        let none = (one(None), one(None));
+        let twice = marks(vec![never.clone()], never.clone());
+        assert_eq!(twice, none, "{case} in both");
+        let here = marks(vec![never.clone()], applied());
+        assert_eq!(here, none, "{case} in the chat");
+        let there = marks(vec![applied()], never.clone());
+        assert_eq!(there, none, "{case} in the branch");
+        let again = marks(vec![never.clone(), applied()], applied());
+        let grouped = (vec![None, Some(5)], vec![true]);
+        assert_eq!(again, (grouped, one(Some(1))), "{case}, then applied");
+        let group = marks(vec![never.clone(), never], applied());
+        let unmarked = (vec![None, None], vec![false]);
+        assert_eq!(group, (unmarked, one(None)), "{case}, a group");
+    }
+}

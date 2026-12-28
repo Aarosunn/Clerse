@@ -2,6 +2,7 @@ use super::chat::not_found;
 use crate::App;
 use crate::errors::{bad_request, internal};
 use crate::features::collections;
+use crate::in_time::Late;
 use clerse_protocol::{CollectionId, Event, ItemState, Project, ProjectId, ProjectPatch, RpcError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -34,9 +35,9 @@ pub(crate) fn update_project(
 
 const FOLDER_WAIT: Duration = Duration::from_secs(3);
 
-pub(crate) fn folder_at(app: &App, path: &str) -> Result<(String, String), RpcError> {
+pub(crate) fn folder_at(looking: &Late, path: &str) -> Result<(String, String), RpcError> {
     let named = PathBuf::from(path);
-    let looked = app.looking.run(Path::new(path), FOLDER_WAIT, move |_| {
+    let looked = looking.run(Path::new(path), FOLDER_WAIT, move |_| {
         let real = std::fs::canonicalize(named)?;
         let is_dir = real.is_dir();
         Ok::<_, std::io::Error>((real, is_dir))

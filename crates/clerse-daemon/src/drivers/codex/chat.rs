@@ -16,9 +16,10 @@ use crate::drivers::{Gone, NotSent, Prompt, Purpose, Session, Setup, Stop, Users
 use crate::features::accounts::{self, Cli};
 use crate::features::agent_tools::Given;
 use crate::features::attachments::text_block;
+use crate::features::figures::HOW_TO_DRAW;
 use crate::features::spawned::Calls;
 use clerse_protocol::{AttachmentKind, EndReason, PermissionMode};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::pin::pin;
 use std::sync::Arc;
@@ -58,8 +59,6 @@ const MAY_RUN: &str = "Codex did not confirm the Stop: this turn may still run a
     Clerse goes on asking it to stop";
 
 const GONE: &str = "Codex no longer asked this";
-
-const COMPACT: &str = "/compact";
 
 #[derive(Debug, PartialEq)]
 enum Phase {
@@ -115,6 +114,7 @@ pub(crate) struct CodexSession {
     /// Codex said that the turn runs. Before that it refuses a Stop, although its reply to the
     /// message has named the turn already (ADR 0029).
     begun: bool,
+    told_figures: Option<bool>,
     stop_wanted: bool,
     stopping: bool,
     deaf: bool,
@@ -162,6 +162,9 @@ impl CodexSession {
     }
 
     fn replied(&mut self, reply: Result<Option<String>, Error>) {
+        if reply.is_err() {
+            self.told_figures = None;
+        }
         match reply {
             Ok(Some(turn_id)) => self.started(turn_id),
             Ok(None) => {}
@@ -370,7 +373,7 @@ impl Session for CodexSession {
         self.sent += 1;
         self.phase = Phase::Starting;
         let (n, connection) = (self.sent, self.connection.clone());
-        if prompt.text.trim() == COMPACT && prompt.attachments.is_empty() {
+        if super::is_compact(&prompt.text) && prompt.attachments.is_empty() {
             let thread = self.thread_id.clone();
             self.work.spawn(async move {
                 let reply = connection.compact(&thread).await.map(|()| None);
@@ -381,11 +384,13 @@ impl Session for CodexSession {
         if setup.model.is_some() {
             self.model = setup.model.clone();
         }
+        let was_told = self.told_figures.replace(setup.figures) == Some(setup.figures);
         let turn = TurnStart {
             thread_id: self.thread_id.clone(),
             input: input(prompt, &self.images),
             model: setup.model.clone(),
             effort: setup.effort.clone(),
+            context: (!was_told).then(|| context(setup.figures)),
         };
         self.work.spawn(async move {
             Done::Started {
@@ -527,6 +532,13 @@ impl Session for CodexSession {
 
     fn agent_calls(&self) -> Option<&Arc<Calls>> {
         self.agent_tools.as_ref()?.calls.as_ref()
+    }
+}
+
+fn context(figures: bool) -> Value {
+    match figures {
+        true => json!({ "clerse_figures": { "kind": "application", "value": HOW_TO_DRAW } }),
+        false => json!({}),
     }
 }
 

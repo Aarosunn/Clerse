@@ -4,6 +4,7 @@ use crate::drivers::process::scrub_inherited_env;
 use crate::execution::start::setting_str;
 use crate::features::accounts::Cli;
 use crate::features::agent_tools::{self, Given, SERVER};
+use crate::features::figures::HOW_TO_DRAW;
 use clerse_protocol::{PermissionMode, RpcError};
 use serde_json::json;
 use std::ffi::OsStr;
@@ -73,7 +74,7 @@ pub(crate) fn spawn_error(bin: &Path, e: &std::io::Error) -> String {
 /// 5-hour limit about 2.5 times faster than the interactive CLI (measured 2026-12-11). Never `cli`:
 /// SPEC, "Client identity spoofing".
 const ENTRYPOINT_ENV: &str = "CLAUDE_CODE_ENTRYPOINT";
-const ENTRYPOINT: &str = "clerse";
+pub(crate) const ENTRYPOINT: &str = "clerse";
 const ENTRYPOINT_OVERRIDE_ENV: &str = "CLERSE_CLAUDE_ENTRYPOINT";
 
 const THINKING_DISPLAY: &str = "summarized";
@@ -193,6 +194,10 @@ pub(crate) fn give_agent_tools(cmd: &mut Command, given: &Given) {
     server["alwaysLoad"] = true.into();
     let config = json!({"mcpServers": {SERVER: server}});
     cmd.args(["--mcp-config", &config.to_string()]);
+}
+
+pub(crate) fn tell_of_figures(cmd: &mut Command) {
+    cmd.args(["--append-system-prompt", HOW_TO_DRAW]);
 }
 
 /// A copy is cut: its session can hold later replies too (recorded: `fork_at.ndjson`).
