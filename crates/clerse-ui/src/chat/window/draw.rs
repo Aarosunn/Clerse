@@ -423,7 +423,7 @@ impl ThreadWindow {
             frame = frame.time(t.clone());
         }
         if let Some(l) = look {
-            frame = frame.fill(l.fill);
+            frame = frame.fill(self.shown_agent().grey(l.fill));
         }
         let body = if look.is_some() {
             body

@@ -307,7 +307,7 @@ impl gpui::Render for ItemAt {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
         let row = crate::chat::items::tool_view(
             &self.0,
-            13.,
+            (13., ui::AgentLook::Claude),
             "row",
             None,
             false,
@@ -1238,7 +1238,7 @@ fn quiet_lines_wrap_in_a_narrow_window(cx: &mut gpui::TestAppContext) {
                 .w(px(w))
                 .flex()
                 .flex_col()
-                .child(ui::account_line(1., line))
+                .child(ui::account_line(1., line, ui::AgentLook::Claude))
                 .child(ui::composer_cue(cue.join(" \u{b7} ")))
                 .child(ui::failed_row(13., line, None))
                 .into_any_element()
@@ -1278,7 +1278,8 @@ fn a_message_of_yours_keeps_its_line_breaks(cx: &mut gpui::TestAppContext) {
         let said = crate::markdown::written(text);
         let [b] = drawn_at(cx, 800., ["said"], || {
             let md = ui::markdown(&said, 15.).line(clerse_theme::tokens::BUBBLE_LINE);
-            (ui::bubble_fit(md, 15., None).debug_selector(|| "said".into())).into_any_element()
+            (ui::bubble_fit(md, 15., None, ui::AgentLook::Claude).debug_selector(|| "said".into()))
+                .into_any_element()
         });
         (b, text_rows(&Item::user(said), 40))
     };
@@ -1326,7 +1327,13 @@ fn the_note_of_an_edit_stays_in_its_form(cx: &mut gpui::TestAppContext) {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let field = gpui::div().into_any_element();
             let end = std::rc::Rc::new(|_, _: &mut _, _: &mut _| {});
-            let form = ui::message_edit_form_mode(field, 15., ui::EditMode::Ask, end);
+            let form = ui::message_edit_form_mode(
+                field,
+                15.,
+                ui::EditMode::Ask,
+                ui::AgentLook::Claude,
+                end,
+            );
             gpui::div().w(px(self.0)).flex().child(form)
         }
     }

@@ -5,7 +5,7 @@
 use clerse_theme::Icon;
 use clerse_theme::components::{MessageMark, MsgAction, ReplyAction};
 use clerse_theme::motion::Entry;
-use clerse_theme::tokens::{BRANCH_WINDOW, WINDOW};
+use clerse_theme::tokens::{BRANCH_WINDOW, CHAT_WINDOW, Grey};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WindowKind {
@@ -46,7 +46,7 @@ pub struct Look {
     pub mode_pill: bool,
     pub renames: bool,
     pub tab_moves: bool,
-    pub fill: u32,
+    pub fill: Grey,
     pub rows: Rows,
     pub text_box: TextBox,
     pub asks_first: bool,
@@ -67,7 +67,7 @@ static CHAT: Look = Look {
     mode_pill: true,
     renames: true,
     tab_moves: true,
-    fill: WINDOW,
+    fill: CHAT_WINDOW,
     rows: Rows::Messages,
     text_box: TextBox::On,
     asks_first: true,

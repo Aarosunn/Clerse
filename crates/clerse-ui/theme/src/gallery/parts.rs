@@ -33,7 +33,7 @@ fn section_demo(r: R) -> Div {
             at((r.0 + 14., r.1 + 12., r.2 - 28., r.3 - 26.)).child(
                 window_frame(false, "Chat")
                     .tile(true)
-                    .fill(BRANCH_WINDOW)
+                    .fill(BRANCH_WINDOW.claude)
                     .child(div()),
             ),
         )
@@ -155,7 +155,7 @@ fn side_chips_demo() -> Div {
             running,
             open,
         };
-        side_chip(c, std::rc::Rc::new(|_, _| {}))
+        side_chip(c, AgentLook::Claude, std::rc::Rc::new(|_, _| {}))
     };
     div()
         .flex()
@@ -167,18 +167,21 @@ fn side_chips_demo() -> Div {
 }
 
 fn side_facts_demo() -> Div {
-    side_facts(SideFacts {
-        task: s("Draft timeout tests"),
-        mark: SideMark::Running,
-        state: s("Running"),
-        steps: vec![
-            (s("Read existing tests"), PlanMark::Done),
-            (s("Add a fake clock"), PlanMark::Doing),
-            (s("Run the suite"), PlanMark::Todo),
-        ],
-        nums: s("4 tools \u{b7} 2m \u{b7} Haiku 5.5"),
-        why: None,
-    })
+    side_facts(
+        SideFacts {
+            task: s("Draft timeout tests"),
+            mark: SideMark::Running,
+            state: s("Running"),
+            steps: vec![
+                (s("Read existing tests"), PlanMark::Done),
+                (s("Add a fake clock"), PlanMark::Doing),
+                (s("Run the suite"), PlanMark::Todo),
+            ],
+            nums: s("4 tools \u{b7} 2m \u{b7} Haiku 5.5"),
+            why: None,
+        },
+        AgentLook::Claude,
+    )
 }
 
 fn left_popup_demo(chat: R) -> Div {
@@ -410,13 +413,13 @@ fn suggest_demo(comp: R) -> Div {
     div()
         .absolute()
         .size_full()
-        .child(at(comp).bg(color(SUGGEST_BG)).rounded(u(12.)))
+        .child(at(comp).bg(color(SUGGEST_BG.claude)).rounded(u(12.)))
         .child(at((o.x, o.y, 0., 0.)).child(suggest_list(
             g,
             &rows,
             cursor,
             &scroll,
-            false,
+            (false, AgentLook::Claude),
             "gallery-suggest",
             std::rc::Rc::new(|_, _, _| {}),
         )))
@@ -430,8 +433,14 @@ fn suggest_message_demo(comp: R) -> Div {
     div()
         .absolute()
         .size_full()
-        .child(at(comp).bg(color(SUGGEST_BG)).rounded(u(12.)))
-        .child(at((o.x, o.y, 0., 0.)).child(suggest_message(g, text, false, "gallery-suggest-msg")))
+        .child(at(comp).bg(color(SUGGEST_BG.claude)).rounded(u(12.)))
+        .child(at((o.x, o.y, 0., 0.)).child(suggest_message(
+            g,
+            text,
+            false,
+            "gallery-suggest-msg",
+            AgentLook::Claude,
+        )))
 }
 
 fn attempts_demo() -> Div {
@@ -442,9 +451,14 @@ fn attempts_demo() -> Div {
             names: ["Table", "Env"].map(Into::into).to_vec(),
         };
         let on = std::rc::Rc::new(|_, _: &mut _, _: &mut _| {});
-        (div().flex().justify_end()).child(attempts_pill(s(id), &a, on, grab))
+        (div().flex().justify_end()).child(attempts_pill(s(id), &a, AgentLook::Claude, on, grab))
     };
-    let unsent = bubble_fit(text(14., UNSENT_TEXT).child("Another way"), 14., None);
+    let unsent = bubble_fit(
+        text(14., UNSENT_TEXT).child("Another way"),
+        14.,
+        None,
+        AgentLook::Claude,
+    );
     div()
         .flex()
         .flex_col()
@@ -452,16 +466,16 @@ fn attempts_demo() -> Div {
         .child(pill("att-a", 0, 2, None))
         .child(pill("att-b", 1, 3, None))
         .child(pill("att-c", 2, 3, Some(std::rc::Rc::new(|_, _, _| {}))))
-        .child((div().flex().justify_end()).child(bubble_unsent(unsent)))
+        .child((div().flex().justify_end()).child(bubble_unsent(unsent, AgentLook::Claude)))
 }
 
 fn sent_files_demo() -> Div {
     let files = [
-        sent_picture(s("shot.png"), None, (120., 72.)).into_any_element(),
-        sent_file(s("notes.md"), Icon::File).into_any_element(),
+        sent_picture(s("shot.png"), None, (120., 72.), AgentLook::Claude).into_any_element(),
+        sent_file(s("notes.md"), Icon::File, AgentLook::Claude).into_any_element(),
     ];
     let said = (div().child(sent_files(files))).child(text(14., TEXT).child("What is wrong here?"));
-    bubble_fit(said, 14., None)
+    bubble_fit(said, 14., None, AgentLook::Claude)
 }
 
 fn message_actions_demo() -> Div {
@@ -469,6 +483,7 @@ fn message_actions_demo() -> Div {
         text(14., TEXT).child("Add retries to the client"),
         14.,
         None,
+        AgentLook::Claude,
     );
     let editor = text(14., TEXT)
         .child("Add retries with backoff to the client")
@@ -482,18 +497,21 @@ fn message_actions_demo() -> Div {
             s("gallery"),
             true,
             &MsgAction::ALL,
+            AgentLook::Claude,
             std::rc::Rc::new(|_, _, _| {}),
         )))
         .child(div().flex().justify_start().child(reply_actions(
             s("gallery"),
             false,
             &ReplyAction::ALL,
+            AgentLook::Claude,
             std::rc::Rc::new(|_, _, _| {}),
         )))
         .child(message_edit_form_mode(
             editor,
             14.,
             EditMode::Ask,
+            AgentLook::Claude,
             std::rc::Rc::new(|_, _, _| {}),
         ))
 }
@@ -535,7 +553,7 @@ fn mode_pills_demo() -> Div {
         mode_pill(
             s(&format!("pill-{m}")),
             m,
-            tone,
+            (tone, AgentLook::Claude),
             None,
             std::rc::Rc::new(|_, _| {}),
         )
@@ -563,14 +581,24 @@ fn about_demo() -> impl IntoElement {
             field.into_any_element(),
             "Enter saves, Shift+Enter newline, Esc cancels",
             "Let Claude write it",
+            AgentLook::Claude,
             std::rc::Rc::new(|_, _| {}),
         ))
 }
 
 fn shells_demo() -> impl IntoElement {
     let facts = |mark, state, time, stop: bool| {
-        let stop = stop.then(|| quiet_button("gallery-stop", "Stop", SIDE_NOTE).into_any_element());
-        shell_facts(s("$ npm run dev"), mark, s(state), time, stop)
+        let stop = stop.then(|| {
+            quiet_button("gallery-stop", "Stop", SIDE_NOTE, AgentLook::Claude).into_any_element()
+        });
+        shell_facts(
+            s("$ npm run dev"),
+            mark,
+            s(state),
+            time,
+            stop,
+            AgentLook::Claude,
+        )
     };
     let going = RunTime::Going(std::rc::Rc::new(|| 63), |secs| format!("{secs}s"));
     let answers = vec![question_answer("gallery-answer", "Keep the branch").into_any_element()];
@@ -588,7 +616,7 @@ fn shells_demo() -> impl IntoElement {
         .child(shell_news(
             1.,
             "npm test finished, exit 0",
-            quiet_button("gallery-tell", "Tell Claude", SHELL_TELL),
+            quiet_button("gallery-tell", "Tell Claude", SHELL_TELL, AgentLook::Claude),
         ))
         .child(shell_news(
             1.,
@@ -598,12 +626,13 @@ fn shells_demo() -> impl IntoElement {
         .child(account_line(
             1.,
             "now on Codex \u{b7} 12 older messages left out",
+            AgentLook::Claude,
         ))
         .child(
             div()
                 .relative()
                 .h(u(40.))
-                .child(to_end_button("\u{2193} 3 new lines")),
+                .child(to_end_button("\u{2193} 3 new lines", AgentLook::Claude)),
         )
         .child(question_sheet(
             "2 commands still run in this branch.",

@@ -6,8 +6,9 @@ use gpui::{
     StatefulInteractiveElement, img, linear_color_stop, linear_gradient,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AgentLook {
+    #[default]
     Claude,
     Codex,
     Antigravity,
@@ -61,6 +62,14 @@ impl AgentLook {
             AgentLook::Codex => CODEX_COLOURS,
             AgentLook::Antigravity => ANTIGRAVITY_COLOURS,
             AgentLook::Claude | AgentLook::Other => CLAUDE_COLOURS,
+        }
+    }
+
+    pub fn grey(self, grey: Grey) -> u32 {
+        match self {
+            AgentLook::Codex => grey.codex,
+            AgentLook::Antigravity => grey.antigravity,
+            AgentLook::Claude | AgentLook::Other => grey.claude,
         }
     }
 

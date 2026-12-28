@@ -16,7 +16,7 @@ fn k(window: &Window) -> f32 {
 
 fn tab_style(selected: bool, agent: AgentLook, k: f32) -> TabStyle {
     if selected {
-        TabStyle::selected(color(agent.colours().solid), k)
+        TabStyle::selected(color(agent.colours().bar), k)
     } else {
         TabStyle::unselected(k)
     }
@@ -143,7 +143,7 @@ impl RenderOnce for FolderTab {
             let mut style = tab_style(selected, agent, k);
             if plain {
                 style = TabStyle {
-                    fill: color(PILL),
+                    fill: color(agent.grey(CHAT_BOX)),
                     shade: None,
                     outline: None,
                     outline_width: px(1.),

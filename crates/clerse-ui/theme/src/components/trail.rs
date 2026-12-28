@@ -107,7 +107,7 @@ impl Element for TrailAt {
     }
 }
 
-pub fn tool_wrench(k: f32) -> Div {
+pub fn tool_wrench(k: f32, agent: AgentLook) -> Div {
     div()
         .flex_none()
         .ml(u(TOOL_WRENCH_GAP * k))
@@ -118,7 +118,7 @@ pub fn tool_wrench(k: f32) -> Div {
         .items_center()
         .justify_center()
         .group("twr")
-        .hover(|s| s.bg(color(TOOL_WRENCH_HOVER)))
+        .hover(move |s| s.bg(color(agent.grey(TOOL_WRENCH_HOVER))))
         .child(
             icon(Icon::Wrench, u(13. * k), color(TEXT_PLACEHOLDER))
                 .group_hover("twr", |s| s.text_color(color(ACCENT_TEXT))),
@@ -148,7 +148,7 @@ pub fn tool_tail(k: f32, time: &str, mark: ToolMark, unfold: AnyElement) -> Div 
         })
 }
 
-pub fn tool_unfold(k: f32) -> Div {
+pub fn tool_unfold(k: f32, agent: AgentLook) -> Div {
     div()
         .flex_none()
         .size(u(18. * k))
@@ -159,7 +159,7 @@ pub fn tool_unfold(k: f32) -> Div {
         .opacity(0.)
         .group_hover("ttail", |s| s.opacity(1.))
         .group("tunfold")
-        .hover(|s| s.bg(color(TOOL_FOLD_HOVER)))
+        .hover(move |s| s.bg(color(agent.grey(TOOL_FOLD_HOVER))))
         .child(
             mono(TOOL_TAIL_TYPE * k, TEXT_PLACEHOLDER)
                 .group_hover("tunfold", |s| s.text_color(color(TEXT)))

@@ -79,7 +79,7 @@ impl ThreadWindow {
         let size = if big { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE };
         let k = size / TOOL_ROW_TYPE;
         let key = format!("{id}-{i}");
-        let row = self.row(i);
+        let (row, agent) = (self.row(i), self.shown_agent());
         let on = self.on_event.clone();
         let handler: ToolHandler =
             Rc::new(move |c, w, cx| on(WinEvent::Row(id, row, RowHit::Tool(c)), w, cx));
@@ -92,7 +92,7 @@ impl ThreadWindow {
                     .id(SharedString::from(format!("plan-note-{key}")))
                     .debug_selector(|| "plan-note".to_string())
                     .cursor_pointer()
-                    .hover(|s| s.bg(color(TOOL_WRENCH_HOVER)))
+                    .hover(move |s| s.bg(color(agent.grey(TOOL_WRENCH_HOVER))))
                     .on_click(move |_, w, cx| on(ToolClick::Plan, w, cx))
                     .into_any_element(),
             );
@@ -106,6 +106,7 @@ impl ThreadWindow {
                     .child(ui::reply_edit_mark(
                         i,
                         !meta.showing_original,
+                        agent,
                         move |w, cx| on(WinEvent::Row(id, row, RowHit::ReplyToggleOriginal), w, cx),
                     ))
                     .into_any_element(),
@@ -113,7 +114,13 @@ impl ThreadWindow {
             w += RMARK_GAP + 20.;
         }
         if !after.tools.is_empty() {
-            let (wrenches, ww) = wrenches(&after.tools, size, &key, Some(handler.clone()), true);
+            let (wrenches, ww) = wrenches(
+                &after.tools,
+                (size, agent),
+                &key,
+                Some(handler.clone()),
+                true,
+            );
             parts.push(wrenches);
             w += ww;
         }
@@ -123,7 +130,7 @@ impl ThreadWindow {
         if after.tools.is_empty() {
             return md.into_any_element();
         }
-        let (tail, tw) = tools_tail(&after.tools, size, &key, Some(handler));
+        let (tail, tw) = tools_tail(&after.tools, (size, agent), &key, Some(handler));
         div()
             .relative()
             .pr(u(tw + TOOL_TAIL_ROOM * k))
@@ -143,7 +150,7 @@ impl ThreadWindow {
     ) -> AnyElement {
         let it = &items[i];
         let after_reply = i > 0 && matches!(items[i - 1], Item::Assistant { .. });
-        let (id, row_key) = (self.win.id, self.row(i));
+        let (id, row_key, agent) = (self.win.id, self.row(i), self.shown_agent());
         let size = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
         let content: AnyElement = match it {
             Item::User {
@@ -160,6 +167,7 @@ impl ThreadWindow {
                     let md = formulas.map_or_else(
                         || {
                             (ui::markdown_shared(blocks.clone(), bsize).color(ink))
+                                .agent(agent)
                                 .line(BUBBLE_LINE)
                                 .id(("md", i))
                                 .into_any_element()
@@ -170,7 +178,8 @@ impl ThreadWindow {
                         true => md,
                         false => {
                             let pictures = self.pictures.as_ref();
-                            let files = crate::chat::pictures::sent_files(files, pictures, drawn);
+                            let files =
+                                crate::chat::pictures::sent_files(files, pictures, agent, drawn);
                             div().child(files).child(md).into_any_element()
                         }
                     };
@@ -179,13 +188,14 @@ impl ThreadWindow {
                             said,
                             bsize,
                             self.mark(i),
+                            agent,
                             (c - ATTEMPTS_ROOM).max(40.),
                         ),
-                        _ => ui::bubble_fit(said, bsize, self.mark(i)),
+                        _ => ui::bubble_fit(said, bsize, self.mark(i), agent),
                     }
                     .child(self.drawn_probe(i));
                     let bubble = match unsent {
-                        true => ui::bubble_unsent(fit).into_any_element(),
+                        true => ui::bubble_unsent(fit, agent).into_any_element(),
                         false => fit.into_any_element(),
                     };
                     match (&pill, column) {
@@ -218,7 +228,7 @@ impl ThreadWindow {
                 if meta.hidden {
                     let on = self.on_event.clone();
                     let after_bubble = i > 0 && matches!(items[i - 1], Item::User { .. });
-                    return ui::hidden_reply_line(i, after_bubble, move |w, cx| {
+                    return ui::hidden_reply_line(i, after_bubble, agent, move |w, cx| {
                         on(WinEvent::Row(id, row_key, RowHit::ReplyUnhide), w, cx);
                     })
                     .when_some(column, |d, c| d.w(u(c)))
@@ -233,6 +243,7 @@ impl ThreadWindow {
                 } else {
                     let mut md_el =
                         ui::markdown_shared(blocks.clone(), size)
+                            .agent(agent)
                             .fade(self.fade_of(i))
                             .kept(column.unwrap_or(self.body_width()), *streaming)
                             .figures((self.draws_figures).then(|| {
@@ -274,7 +285,7 @@ impl ThreadWindow {
                 let line_from = of_call.then_some(|call| self.line_probes(i, Some(call)).collect());
                 tool_view(
                     it,
-                    if whole { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE },
+                    (if whole { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE }, agent),
                     &format!("{id}-{i}"),
                     handler,
                     true,
@@ -561,7 +572,7 @@ impl ThreadWindow {
             })
             .when(self.pulled == Some(i), |d| d.opacity(PULLED_OPACITY))
             .when(self.flash == Some(i), |d| {
-                d.bg(color(MESSAGE_FLASH)).rounded(u(8.))
+                d.bg(color(agent.grey(MESSAGE_FLASH))).rounded(u(8.))
             })
             .child(main);
         if matches!(it, Item::User { .. }) {

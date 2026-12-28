@@ -25,10 +25,10 @@ pub fn side_chip_width(text: &str) -> f32 {
         + text.chars().count() as f32 * TYPE_MONO_SMALL * 0.6
 }
 
-pub fn side_chip(c: SideChip, on_click: RingHandler) -> AnyElement {
+pub fn side_chip(c: SideChip, agent: AgentLook, on_click: RingHandler) -> AnyElement {
     let (bg, ink) = match (c.hot, c.open) {
         (true, _) => (BRICK, CREAM),
-        (_, true) => (SIDE_CHIP_ON, TEXT),
+        (_, true) => (agent.grey(SIDE_CHIP_ON), TEXT),
         _ => (SIDE_CHIP_BG, SIDE_CHIP_TEXT),
     };
     let eye = if c.running {
@@ -55,7 +55,7 @@ pub fn side_chip(c: SideChip, on_click: RingHandler) -> AnyElement {
         .gap(u(MODE_PILL_GAP))
         .bg(color(bg))
         .cursor_pointer()
-        .when(!hot, |d| d.hover(|s| s.bg(color(SIDE_CHIP_ON))))
+        .when(!hot, |d| d.hover(|s| s.bg(color(agent.grey(SIDE_CHIP_ON)))))
         .tooltip(text_tip(c.tip))
         .keeps_press()
         .on_click(move |_, w, cx| {
@@ -208,13 +208,18 @@ fn list_row(
         false => text_w(VIEWS_ROW_TEXT, ink, WEIGHT_SEMIBOLD),
     };
     let stop = r.stop.then(|| {
-        quiet_button(format!("side-stop-{}", r.id), "Stop", SIDE_NOTE)
-            .mt(u(-2.))
-            .mr(u(-4.))
-            .on_click(move |_, w, cx| {
-                cx.stop_propagation();
-                stop(w, cx);
-            })
+        quiet_button(
+            format!("side-stop-{}", r.id),
+            "Stop",
+            SIDE_NOTE,
+            AgentLook::Claude,
+        )
+        .mt(u(-2.))
+        .mr(u(-4.))
+        .on_click(move |_, w, cx| {
+            cx.stop_propagation();
+            stop(w, cx);
+        })
     });
     let lines = div().flex_1().min_w_0().flex().flex_col().gap(u(2.));
     div()
@@ -274,7 +279,7 @@ pub struct SideFacts {
     pub why: Option<SharedString>,
 }
 
-pub fn side_facts(f: SideFacts) -> Div {
+pub fn side_facts(f: SideFacts, agent: AgentLook) -> Div {
     let line = |ink: u32| text(TYPE_SIDE_FACTS, ink).line_height(gpui::relative(1.45));
     let steps = f.steps.into_iter().map(|(name, m)| {
         let (ink, dot) = match m {
@@ -317,7 +322,7 @@ pub fn side_facts(f: SideFacts) -> Div {
         .px(u(20.))
         .pb(u(10.))
         .border_b_1()
-        .border_color(color(SIDE_FACTS_LINE))
+        .border_color(color(agent.grey(SIDE_FACTS_LINE)))
         .child(
             line(TEXT_PLACEHOLDER)
                 .w_full()

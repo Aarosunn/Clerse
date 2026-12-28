@@ -31,6 +31,7 @@ impl ThreadWindow {
                         true => format!("Let {} write it", about.agent),
                         false => format!("{} can't write it", about.agent),
                     },
+                    self.shown_agent(),
                     Rc::new(self.emit_ring(WinEvent::AboutHand(id))),
                 )
                 .into_any_element(),

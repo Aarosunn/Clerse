@@ -87,6 +87,7 @@ pub(super) const fn close_tip(view: bool) -> &'static str {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct HeadButtons {
+    pub agent: AgentLook,
     pub fold: bool,
     pub folded: bool,
     pub arrows: bool,
@@ -103,6 +104,7 @@ pub(super) fn controls<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
     shown: HeadButtons,
 ) -> Div {
     let HeadButtons {
+        agent,
         fold,
         folded,
         arrows,
@@ -123,7 +125,7 @@ pub(super) fn controls<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
         } else {
             isz
         };
-        let b = ctl_box(look)
+        let b = ctl_box(look, agent)
             .child(icon(i, u(size), color(ink)).group_hover(name, |s| s.text_color(color(TEXT))));
         match (id, h) {
             (Some(win), Some(h)) => {
@@ -156,7 +158,7 @@ pub(super) fn controls<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
         .children(arrows.then(|| btn(Icon::Maximize2, "win-max", max_tip, max)))
 }
 
-pub(super) fn ctl_box(look: HeadLook) -> Div {
+pub(super) fn ctl_box(look: HeadLook, agent: AgentLook) -> Div {
     if let Some(size) = look.hit {
         return div()
             .size(u(size))
@@ -170,7 +172,7 @@ pub(super) fn ctl_box(look: HeadLook) -> Div {
         .flex_none()
         .p(u(look.btn_pad))
         .rounded(u(look.btn_radius))
-        .hover(|s| s.bg(color(WIN_CTL_HOVER)))
+        .hover(move |s| s.bg(color(agent.grey(WIN_CTL_HOVER))))
 }
 
 #[derive(IntoElement)]
@@ -522,7 +524,6 @@ pub(super) fn window_body(fill: u32, k: f32) -> Div {
         .shadow(body_shadow(k))
         .flex_1()
         .bg(color(fill))
-        .border_color(color(WINDOW_HAIRLINE))
         .rounded_tr(u(WINDOW_RADIUS))
         .rounded_br(u(WINDOW_RADIUS))
         .rounded_bl(u(WINDOW_RADIUS))
@@ -542,8 +543,12 @@ impl RenderOnce for WindowFrame {
         let th = look.tab;
         let waiting = self.waiting || self.pill == Some(Pill::Waiting);
         let fill = (self.fill).unwrap_or(if card { VIEWER_SURFACE } else { WINDOW });
+        let line = match self.clay && !card {
+            true => CLAY_HAIRLINE,
+            false => CHAT_LINE,
+        };
         let body = window_body(fill, k)
-            .when(self.clay && !card, |d| d.border_color(color(CLAY_HAIRLINE)))
+            .border_color(color(self.agent.grey(line)))
             .when(self.body_in < 1., |d| d.opacity(self.body_in))
             .when(self.folded, |d| {
                 d.shadow(fold_shadow(k))
@@ -615,6 +620,7 @@ impl RenderOnce for WindowFrame {
             close,
             close_says: (self.head_tips).map_or(close_tip(view), |t| t.1),
             shown: HeadButtons {
+                agent: self.agent,
                 fold,
                 folded: self.folded,
                 arrows,

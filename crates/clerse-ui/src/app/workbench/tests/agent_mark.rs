@@ -3,9 +3,10 @@ use super::composer::pick_model;
 use super::unsent::{app, chat};
 use super::*;
 use clerse_protocol::NodeStatus;
-use clerse_theme::components::PickAt;
+use clerse_theme::components::{AgentLook, PickAt};
 use clerse_theme::tokens::{
-    ANTIGRAVITY_COLOURS, BRICK, CANVAS_DOT, CLAUDE_COLOURS, CODEX_COLOURS, CREAM, FRAME,
+    ANTIGRAVITY_COLOURS, BRANCH_WINDOW, BRICK, BUBBLE_FILL, CANVAS_DOT, CHAT_BOX, CHAT_LINE,
+    CHAT_WINDOW, CLAUDE_COLOURS, CLAY_HAIRLINE, CODEX_COLOURS, CREAM, FRAME, Grey,
     MARK_ANTIGRAVITY_EYE, MARK_CODEX_EYE, SECTION_ALONE_DIM_A, SECTION_LINE_WAITING, SEND_QUIET,
     TAB_UNSELECTED_FILL, color_a,
 };
@@ -116,7 +117,7 @@ fn a_new_chat_shows_the_cli_that_is_picked_for_it(cx: &mut TestAppContext) {
         pick_model(&wb, cx, account, PickAt::Model(0));
         draw(cx);
         assert_eq!(with(&paths_of_mark(cx), colour), 1);
-        assert_eq!(fill_of_send(cx), format!("{:?}", color(own.solid)));
+        assert_eq!(fill_of_send(cx), format!("{:?}", color(own.send)));
         let tint = [color_a(own.alone_a), color(own.alone_line)].map(|c| format!("{c:?}"));
         assert_eq!(fill_and_line_of_section(cx, crate::derive::NO_CHAT), tint);
     }
@@ -208,7 +209,7 @@ fn the_bar_of_the_picked_chat_has_the_colour_of_its_cli(cx: &mut TestAppContext)
         bar_of(cx, "win-tab-frame-1")
     });
     let own = [CLAUDE_COLOURS, CODEX_COLOURS, ANTIGRAVITY_COLOURS];
-    let own = own.map(|of| format!("{:?}", color(of.solid)));
+    let own = own.map(|of| format!("{:?}", color(of.bar)));
     assert_eq!([claude, codex, agy], own);
 }
 
@@ -218,9 +219,9 @@ fn the_bar_of_a_branch_with_nothing_sent_has_the_colour_of_the_picked_cli(cx: &m
     super::unsent::select(&wb, cx, 3);
     later(cx, 2000);
     let (marks, bar) = (2, 1);
-    assert_eq!(all_with(cx, [BRICK, CODEX_COLOURS.solid]), [marks + bar, 0]);
+    assert_eq!(all_with(cx, [BRICK, CODEX_COLOURS.bar]), [marks + bar, 0]);
     pick_model(&wb, cx, 3, PickAt::Model(0));
-    assert_eq!(all_with(cx, [BRICK, CODEX_COLOURS.solid]), [marks - 1, bar]);
+    assert_eq!(all_with(cx, [BRICK, CODEX_COLOURS.bar]), [marks - 1, bar]);
 }
 
 fn colours_in(look: &str) -> Vec<String> {
@@ -268,12 +269,61 @@ fn fill_and_line_of_section(cx: &mut VisualTestContext, chat: i64) -> [String; 2
     colours.try_into().expect("a section is a fill and a line")
 }
 
+fn drawn_in(cx: &mut VisualTestContext, name: &'static str) -> Vec<([f32; 4], String)> {
+    let [left, top, width, height] = place_of(cx, name);
+    let scale = cx.update(|w, _| w.scale_factor());
+    let scene = cx.scene();
+    let drawn = scene.iter().filter_map(|line| {
+        let (at, look) = drawn_at(line)?;
+        let [x, y, w, h] = at.map(|n| n / scale);
+        let across = x >= left - 2. && x + w <= left + width + 2.;
+        let down = y >= top - 2. && y + h <= top + height + 2.;
+        (across && down).then(|| ([x, y, w, h], look.to_string()))
+    });
+    drawn.collect()
+}
+
+fn inks_of(cx: &mut VisualTestContext, name: &'static str) -> HashSet<String> {
+    let drawn = drawn_in(cx, name).into_iter();
+    let inks = drawn.filter(|(_, look)| look.contains(" sprite "));
+    inks.flat_map(|(_, look)| colours_in(&look)).collect()
+}
+
+fn said_as(colour: u32) -> String {
+    format!("{:?}", color(colour))
+}
+
 #[gpui::test]
-fn the_send_button_of_the_picked_chat_has_the_colour_of_its_bar(cx: &mut TestAppContext) {
-    for account in [1, 4, 3] {
+fn the_send_button_and_the_title_of_the_picked_chat_have_the_colours_of_its_cli(
+    cx: &mut TestAppContext,
+) {
+    super::zoom_places::with_fonts(cx);
+    let own = [CLAUDE_COLOURS, CODEX_COLOURS, ANTIGRAVITY_COLOURS];
+    for (account, own) in [1, 4, 3].into_iter().zip(own) {
         let (_, cx) = app(cx, answered_by(account));
-        let bar = bar_of(cx, "win-tab-frame-1");
-        assert_eq!(fill_of_send(cx), bar, "account {account}");
+        let [send, title] = [own.send, own.title].map(said_as);
+        assert_eq!(fill_of_send(cx), send, "account {account}");
+        let title = HashSet::from([title]);
+        assert_eq!(inks_of(cx, "win-title"), title, "account {account}");
+    }
+}
+
+#[gpui::test]
+fn the_message_box_and_its_branch_tab_have_the_grey_of_its_cli(cx: &mut TestAppContext) {
+    for (account, grey) in [
+        (1, CHAT_BOX.claude),
+        (4, CHAT_BOX.codex),
+        (3, CHAT_BOX.antigravity),
+    ] {
+        let (_, cx) = app(cx, answered_by(account));
+        later(cx, 2000);
+        for name in ["composer-box", "composer-branch"] {
+            let fills = fills_under(cx, name);
+            assert!(
+                fills.contains(&said_as(grey)),
+                "{account}, {name}: {fills:?}"
+            );
+        }
     }
 }
 
@@ -285,7 +335,7 @@ fn the_send_button_under_the_pointer_is_a_lighter_one_of_its_own_colour(cx: &mut
         later(cx, 2000);
         let at = cx.debug_bounds("composer-send").unwrap().center();
         cx.simulate_mouse_move(at, None, Modifiers::default());
-        let hover = format!("{:?}", color(own.solid_hover));
+        let hover = format!("{:?}", color(own.send_hover));
         assert_eq!(fill_of_send(cx), hover, "account {account}");
     }
 }
@@ -341,24 +391,6 @@ fn the_section_of_a_chat_that_is_not_picked_has_no_tint_of_its_cli(cx: &mut Test
     assert_eq!(fill_and_line_of_section(cx, 1), neutral);
 }
 
-fn drawn_in(cx: &mut VisualTestContext, name: &'static str) -> Vec<([f32; 4], String)> {
-    let [left, top, width, height] = place_of(cx, name);
-    let scale = cx.update(|w, _| w.scale_factor());
-    let scene = cx.scene();
-    let drawn = scene.iter().filter_map(|line| {
-        let (at, look) = drawn_at(line)?;
-        let [x, y, w, h] = at.map(|n| n / scale);
-        let across = x >= left - 2. && x + w <= left + width + 2.;
-        let down = y >= top - 2. && y + h <= top + height + 2.;
-        (across && down).then(|| ([x, y, w, h], look.to_string()))
-    });
-    drawn.collect()
-}
-
-fn said_as(colour: u32) -> String {
-    format!("{:?}", color(colour))
-}
-
 fn numbers_of(colour: &str) -> [f32; 4] {
     let words = colour.split([' ', ',', '}']);
     let numbers: Vec<_> = words.filter_map(|w| w.parse().ok()).collect();
@@ -377,6 +409,21 @@ fn shapes_of_window(cx: &mut VisualTestContext, name: &'static str) -> Vec<([f32
     let shapes: Vec<_> = shapes.collect();
     assert!(shapes.len() > 10, "the window is drawn: {shapes:#?}");
     shapes
+}
+
+fn fills_under(cx: &mut VisualTestContext, name: &'static str) -> Vec<String> {
+    let [left, top, width, height] = place_of(cx, name);
+    let (at_x, at_y) = (left + width / 2., top + height / 2.);
+    let scale = cx.update(|w, _| w.scale_factor());
+    let scene = cx.scene();
+    let fills = scene.iter().filter_map(|line| {
+        let (at, look) = drawn_at(line)?;
+        let [x, y, w, h] = at.map(|n| n / scale);
+        let is_under = x < at_x && at_x < x + w && y < at_y && at_y < y + h;
+        let is_shape = look.contains(" quad ") || look.contains(" path ");
+        (is_under && is_shape).then(|| colours_in(look).swap_remove(0))
+    });
+    fills.collect()
 }
 
 fn browns_of_window(cx: &mut VisualTestContext, name: &'static str) -> Vec<String> {
@@ -464,6 +511,48 @@ fn nothing_turns_brown_under_the_pointer_in_a_window_of_another_cli(cx: &mut Tes
             assert_ne!(point_at(name), before, "{name} answers the pointer");
             let browns = browns_of_window(cx, "win-1");
             assert!(browns.is_empty(), "account {account}, {name}: {browns:#?}");
+        }
+    }
+}
+
+#[gpui::test]
+fn the_window_its_box_and_the_messages_have_the_greys_of_its_cli_picked_or_not(
+    cx: &mut TestAppContext,
+) {
+    for (account, agent) in [
+        (1, AgentLook::Claude),
+        (4, AgentLook::Codex),
+        (3, AgentLook::Antigravity),
+    ] {
+        let mut nodes = with_every_kind(account);
+        for (id, parent, role) in [(10, None, Role::User), (11, Some(10), Role::Assistant)] {
+            nodes.push(node(id, parent, role));
+        }
+        let (wb, cx) = app(cx, nodes);
+        for (picked, line) in [(11, CLAY_HAIRLINE), (2, CHAT_LINE), (3, CHAT_LINE)] {
+            super::unsent::select(&wb, cx, picked);
+            later(cx, 2000);
+            let of_window = |of: Grey| said_as(agent.grey(of));
+            for (name, fill) in [("win-1", CHAT_WINDOW), ("win-3", BRANCH_WINDOW)] {
+                let shapes = shapes_of_window(cx, name);
+                let [_, _, width, height] = place_of(cx, name);
+                let is_body = |[_, _, w, h]: [f32; 4]| w > width - 4. && h > height / 2.;
+                let body = shapes.iter().find(|(at, _)| is_body(*at));
+                let body = colours_in(&body.expect("a window has a body").1);
+                assert_eq!(body[0], of_window(fill), "{agent:?}, {picked}, {name}");
+                let drawn: HashSet<_> = shapes.iter().flat_map(|s| colours_in(&s.1)).collect();
+                for of in [line, CHAT_BOX] {
+                    let grey = of_window(of);
+                    assert!(drawn.contains(&grey), "{agent:?}, {picked}, {name}: {grey}");
+                }
+            }
+            if picked != 11 {
+                let message = drawn_in(cx, "msg-1-0").into_iter();
+                let mut message = message.filter(|(_, look)| look.contains(" quad "));
+                let (_, bubble) = message.next().expect("a message has a bubble");
+                let bubble = &colours_in(&bubble)[0];
+                assert_eq!(*bubble, of_window(BUBBLE_FILL), "{agent:?}, {picked}");
+            }
         }
     }
 }

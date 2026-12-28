@@ -45,6 +45,7 @@ impl ThreadWindow {
                 };
                 let c = ui::compact_composer(
                     ui::text(size, TEXT_HINT).child(SharedString::from(placeholder.clone())),
+                    self.shown_agent(),
                 );
                 let c = if big { c.large() } else { c };
                 let el = div()
@@ -56,6 +57,11 @@ impl ThreadWindow {
             }
             Composer::Absent => (None, 0.),
         }
+    }
+
+    fn fill(&self) -> u32 {
+        let fill = self.look().map_or(CHAT_WINDOW, |l| l.fill);
+        self.shown_agent().grey(fill)
     }
 
     fn full_foot(&self, composer: &Composer, new_chat: bool) -> Option<AnyElement> {
@@ -99,7 +105,7 @@ impl ThreadWindow {
             None => (model, effort.as_str()),
         };
         let state = FullComposer {
-            fill: self.look().map_or(WINDOW, |l| l.fill),
+            fill: self.fill(),
             agent: self.shown_agent(),
             busy: typable && (turn || *agents > 0 && self.box_empty),
             turn,
@@ -112,7 +118,7 @@ impl ThreadWindow {
                 limit: context.limit,
                 warn: context.warn,
                 label: context_tokens.clone().into(),
-                open: false,
+                ..Default::default()
             },
             model: model.clone().into(),
             effort: effort.to_string().into(),
@@ -205,6 +211,7 @@ impl ThreadWindow {
             let card = ui::plan_float(
                 ("plan-float", self.win.id as usize),
                 ui::PlanFloat {
+                    agent: self.shown_agent(),
                     steps: steps
                         .iter()
                         .map(|s| (s.text.clone(), s.state.into()))
@@ -261,7 +268,6 @@ impl ThreadWindow {
                 .into_any_element();
         }
         let column = (full && messages).then(|| self.reading().column);
-        let fill = self.look().map_or(WINDOW, |l| l.fill);
         div()
             .size_full()
             .flex()
@@ -276,7 +282,7 @@ impl ThreadWindow {
                     .min_h_0()
                     .when(full, |d| d.mb(u(-COMPOSER_TAB_H)))
                     .child(self.thread_list(items, full, column).size_full())
-                    .when(messages, |d| d.child(ui::list_fade(fill)))
+                    .when(messages, |d| d.child(ui::list_fade(self.fill())))
                     .when(!messages, |d| d.bg(color(SHELL_SURFACE)))
                     .children(self.to_end())
                     .children(full.then(|| self.plan_overlay(items)).flatten())

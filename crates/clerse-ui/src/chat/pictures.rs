@@ -193,6 +193,7 @@ impl Workbench {
 pub(super) fn sent_files(
     files: &[AttachmentRef],
     pictures: Option<&Entity<SentPictures>>,
+    agent: ui::AgentLook,
     drawn: bool,
 ) -> impl IntoElement {
     ui::sent_files(files.iter().map(|f| {
@@ -202,11 +203,14 @@ pub(super) fn sent_files(
                 id: f.id,
                 name,
                 pictures: p.clone(),
+                agent,
                 drawn,
             }
             .into_any_element(),
-            (AttachmentKind::Image, None) => ui::sent_file(name, Icon::Image).into_any_element(),
-            _ => ui::sent_file(name, Icon::File).into_any_element(),
+            (AttachmentKind::Image, None) => {
+                ui::sent_file(name, Icon::Image, agent).into_any_element()
+            }
+            _ => ui::sent_file(name, Icon::File, agent).into_any_element(),
         }
     }))
 }
@@ -216,6 +220,7 @@ struct SentPicture {
     id: AttachmentId,
     name: gpui::SharedString,
     pictures: Entity<SentPictures>,
+    agent: ui::AgentLook,
     drawn: bool,
 }
 
@@ -228,8 +233,8 @@ impl RenderOnce for SentPicture {
             });
         }
         match pictures.read(cx).get(id) {
-            (picture, Some(size)) => ui::sent_picture(self.name, picture, size),
-            (_, None) => ui::sent_file(self.name, Icon::Image),
+            (picture, Some(size)) => ui::sent_picture(self.name, picture, size, self.agent),
+            (_, None) => ui::sent_file(self.name, Icon::Image, self.agent),
         }
         .debug_selector(move || format!("sent-picture-{id}"))
     }

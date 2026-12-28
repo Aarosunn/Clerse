@@ -140,7 +140,7 @@ fn in_a_bubble(
         painted: painted.clone(),
     };
     cx.draw(point(px(0.), px(0.)), room(chat), |_, _| {
-        let bubble = ui::bubble_fit(text, TYPE_BUBBLE, None);
+        let bubble = ui::bubble_fit(text, TYPE_BUBBLE, None, ui::AgentLook::Claude);
         gpui::div().w_full().flex().justify_end().child(bubble)
     });
     painted.take().unwrap()

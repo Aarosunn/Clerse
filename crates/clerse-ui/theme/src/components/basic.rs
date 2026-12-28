@@ -229,6 +229,7 @@ pub fn slider(fraction: f32, width: f32) -> Div {
 
 #[derive(IntoElement, Clone, Debug, Default, PartialEq)]
 pub struct ContextMeter {
+    pub agent: AgentLook,
     pub share: Option<f32>,
     pub inherited: Option<f32>,
     pub limit: Option<f32>,
@@ -258,6 +259,7 @@ impl RenderOnce for ContextMeter {
         let now = motion::glide("context-meter", to, motion::CONTEXT_METER, window, cx);
         let base = self.inherited.map(|s| s.clamp(0., 1.));
         let limit = self.limit;
+        let track = self.agent.grey(CHAT_METER);
         let (number, hovered) = (self.number_ink(false), self.number_ink(true));
         let bars = canvas(
             |_, _, _| {},
@@ -276,7 +278,7 @@ impl RenderOnce for ContextMeter {
                 for i in 0..(METER_W / METER_STEP).ceil() as usize {
                     let x = whole(i as f32 * METER_STEP);
                     if filled.is_none_or(|filled| x + wide > filled) {
-                        bar(x, wide.min(METER_W - x), METER_TRACK);
+                        bar(x, wide.min(METER_W - x), track);
                     }
                 }
                 if let Some(filled) = filled {

@@ -66,6 +66,7 @@ struct Cell {
 pub(super) struct MdTable {
     id: SharedString,
     size: f32,
+    agent: AgentLook,
     align: Vec<Align>,
     rows: Vec<Vec<Cell>>,
     growing: bool,
@@ -75,6 +76,7 @@ pub(super) fn md_table(
     id: SharedString,
     table: &Table,
     body_size: f32,
+    agent: AgentLook,
     growing: bool,
     prose: impl Fn(&[Inline], f32) -> Prose,
 ) -> MdTable {
@@ -105,6 +107,7 @@ pub(super) fn md_table(
     MdTable {
         id,
         size,
+        agent,
         align: align.clone(),
         rows: std::iter::once(row(header, true))
             .chain(rows.iter().map(|r| row(r, false)))
@@ -134,6 +137,8 @@ impl RenderOnce for MdTable {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let columns = self.columns(window, cx);
         let em = |n: f32| u(n * self.size);
+        let line = color(self.agent.grey(CHAT_LINE));
+        let raised = color(self.agent.grey(CHAT_RAISED));
         let least: f32 = columns.iter().map(|c| c.least + 2. * PAD_X).sum();
         let last = self.rows.len() - 1;
         let rows = self.rows.into_iter().enumerate().map(|(r, cells)| {
@@ -156,10 +161,10 @@ impl RenderOnce for MdTable {
             }));
             let row = match r == last {
                 true => row,
-                false => row.border_b_1().border_color(color(WINDOW_HAIRLINE)),
+                false => row.border_b_1().border_color(line),
             };
             match r == 0 {
-                true => row.bg(color(WINDOW_RAISED)),
+                true => row.bg(raised),
                 false => row,
             }
         });
@@ -170,7 +175,7 @@ impl RenderOnce for MdTable {
             .overflow_hidden()
             .rounded(u(8.))
             .border_1()
-            .border_color(color(WINDOW_HAIRLINE));
+            .border_color(line);
         sideways(self.id, frame, table)
     }
 }

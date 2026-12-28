@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::AgentLook;
 
 #[test]
 fn colours_match_handoff_table() {
@@ -29,22 +30,77 @@ fn colours_match_handoff_table() {
     }
 }
 
+fn over_canvas(clear: u32) -> u32 {
+    let part = |c: u32, shift: u32| ((c >> shift) & 0xFF) as f32;
+    let a = part(clear, 0) / 255.;
+    let mixed = |shift: u32| part(clear >> 8, shift) * a + part(CANVAS, shift) * (1. - a);
+    let channels = [16, 8, 0].map(|shift| (mixed(shift).round() as u32) << shift);
+    channels.into_iter().sum()
+}
+
 #[test]
-fn codex_is_purple_and_antigravity_is_blue_in_every_colour() {
-    let hues = |of: AgentColours| {
-        let plain = [of.solid, of.solid_hover, of.section_line, of.alone_line].map(color);
-        let clear = [of.section_a, of.alone_a].map(color_a);
-        [&plain[..], &clear[..]]
-            .concat()
-            .into_iter()
-            .map(|c| (c.h * 360.).round())
-    };
-    let codex: Vec<_> = hues(CODEX_COLOURS).collect();
-    let is_purple = |hue: &f32| (262. ..=285.).contains(hue);
-    assert!(codex.iter().all(is_purple), "{codex:?}");
-    let antigravity: Vec<_> = hues(ANTIGRAVITY_COLOURS).collect();
-    let is_blue = |hue: &f32| (200. ..=225.).contains(hue);
-    assert!(antigravity.iter().all(is_blue), "{antigravity:?}");
+fn codex_and_antigravity_have_the_settled_colours() {
+    let table = [
+        (
+            (CODEX_COLOURS, AgentLook::Codex),
+            [0x5350B4, 0xF0F1FA],
+            [0xF2F2F2, 0x161211, 0xFFFFFF],
+            [0x181418, 0x2E2B52],
+            [0x1F1F23, 0x36363B, 0x292A2E],
+        ),
+        (
+            (ANTIGRAVITY_COLOURS, AgentLook::Antigravity),
+            [0x3B78D8, 0xEDF2FA],
+            [0x3B78D8, 0xEDF2FA, 0x4784E6],
+            [0x171619, 0x253B61],
+            [0x1E2023, 0x34373B, 0x282A2E],
+        ),
+    ];
+    for ((own, agent), bar, send, area, greys) in table {
+        assert_eq!([own.bar, own.title], bar, "{agent:?}: the bar");
+        let button = [own.send, own.send_ink, own.send_hover];
+        assert_eq!(button, send, "{agent:?}: the Send button");
+        for (fill, line) in [
+            (own.section_a, own.section_line),
+            (own.alone_a, own.alone_line),
+        ] {
+            assert_eq!([over_canvas(fill), line], area, "{agent:?}: the area");
+        }
+        let window = [CHAT_WINDOW, BRANCH_WINDOW].map(|of| agent.grey(of));
+        assert_eq!(window, [greys[0]; 2], "{agent:?}: the window");
+        let line = [CHAT_LINE, CLAY_HAIRLINE].map(|of| agent.grey(of));
+        assert_eq!(line, [greys[1]; 2], "{agent:?}: its line, picked or not");
+        let boxes = [CHAT_BOX, BUBBLE_FILL].map(|of| agent.grey(of));
+        assert_eq!(boxes, [greys[2]; 2], "{agent:?}: the box and a message");
+    }
+}
+
+#[test]
+fn a_claude_chat_keeps_its_colours() {
+    let own = CLAUDE_COLOURS;
+    let bar_and_button = [own.bar, own.title, own.send, own.send_ink, own.send_hover];
+    assert_eq!(bar_and_button, [BRICK, CREAM, BRICK, CREAM, SEND_HOVER]);
+    let section = [own.section_a, own.section_line, own.alone_a, own.alone_line];
+    let was = [
+        SECTION_BOX_A,
+        SECTION_LINE,
+        SECTION_ALONE_A,
+        SECTION_ALONE_LINE,
+    ];
+    assert_eq!(section, was);
+    let greys = [
+        (CHAT_WINDOW, 0x221E1D),
+        (BRANCH_WINDOW, 0x221D1C),
+        (CHAT_LINE, 0x3B3634),
+        (CLAY_HAIRLINE, 0x2F2824),
+        (CHAT_BOX, 0x2D2826),
+        (PILL_FOCUS, 0x302B29),
+        (BUBBLE_FILL, 0x2E2927),
+    ];
+    for (grey, was) in greys {
+        assert_eq!(AgentLook::Claude.grey(grey), was);
+        assert_eq!(AgentLook::Other.grey(grey), was);
+    }
 }
 
 #[test]

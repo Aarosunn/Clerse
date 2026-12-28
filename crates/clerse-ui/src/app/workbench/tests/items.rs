@@ -1,4 +1,5 @@
 use super::*;
+use clerse_theme::components::AgentLook;
 
 #[gpui::test]
 fn the_copy_button_under_a_message_of_yours_copies_its_text(cx: &mut TestAppContext) {
@@ -663,7 +664,15 @@ fn chosen_height(
     });
     height_in_chat(cx, || {
         let none = None::<fn(usize) -> Vec<gpui::AnyElement>>;
-        crate::chat::items::tool_view(&row, 14., "0", None, false, false, none)
+        crate::chat::items::tool_view(
+            &row,
+            (14., AgentLook::Claude),
+            "0",
+            None,
+            false,
+            false,
+            none,
+        )
     })
 }
 
