@@ -2,10 +2,11 @@ use clerse_theme::components::{self as ui, TextShown};
 use std::{collections::HashMap, rc::Rc};
 
 use gpui::{
-    AnyElement, AvailableSpace, Context, Entity, IntoElement, MouseButton, Pixels, Point,
-    Subscription, Window, div, point, prelude::*, px,
+    AnyElement, Context, Entity, IntoElement, MouseButton, Pixels, Point, Subscription, Window,
+    div, point, prelude::*, px,
 };
 
+use super::in_sight::{Stays, redraw_when_out};
 use super::{ThreadWindow, WinEvent};
 use crate::canvas::{paint::scale_of, scene::Body};
 use crate::chat::note_editor::{NoteEditor, NoteEvent, Room};
@@ -17,6 +18,7 @@ pub(super) struct NoteSlot {
     agreed: String,
     shows: TextShown,
     rendered: Rendered,
+    theirs: Option<Parsed>,
     hint: &'static str,
     stays: Option<Line>,
     _sub: Subscription,
@@ -25,6 +27,7 @@ pub(super) struct NoteSlot {
 struct Rendered {
     parse: Parse,
     page: Parsed,
+    new: ui::NewParts,
     marks_before_a_click: HashMap<usize, String>,
     texts: ui::DrawnTexts,
     edition: usize,
@@ -35,6 +38,7 @@ impl Rendered {
         Rendered {
             parse,
             page,
+            new: ui::NewParts::default(),
             marks_before_a_click: HashMap::new(),
             texts: ui::DrawnTexts::default(),
             edition: 0,
@@ -54,6 +58,12 @@ impl Rendered {
         };
     }
 
+    fn show_theirs(&mut self, page: Parsed) {
+        let new = self.new.after(&self.page.blocks, &page.blocks);
+        self.show(page);
+        self.new = new;
+    }
+
     fn read(&self, source: &str) -> Parsed {
         Parsed::of(source.into(), self.parse)
     }
@@ -71,6 +81,13 @@ impl Rendered {
 
     fn middle_of_line(&self, byte: usize) -> Option<Pixels> {
         self.texts.middle_of_line(self.place(byte)?)
+    }
+
+    fn block_of(&self, place: Place) -> Option<usize> {
+        let before_each = &self.page.before_each;
+        before_each
+            .partition_point(|before| before.texts <= place.text)
+            .checked_sub(1)
     }
 }
 
@@ -96,11 +113,14 @@ impl Opening {
         }
     }
 
-    pub(super) fn of_file(page: Parsed) -> Opening {
+    pub(super) fn of_file(page: Parsed, new: ui::NewParts) -> Opening {
         Opening {
             agreed: page.source.clone(),
             text: page.source.clone(),
-            rendered: Rendered::new(parse_file, page),
+            rendered: Rendered {
+                new,
+                ..Rendered::new(parse_file, page)
+            },
             hint: "",
         }
     }
@@ -129,6 +149,10 @@ impl NoteSlot {
 
     fn show(&mut self, to: TextShown, cx: &mut gpui::App) {
         self.shows = to;
+        self.theirs = None;
+        if to == TextShown::Rendered {
+            self.rendered.follow(self.editor.read(cx).text());
+        }
         self.editor.update(cx, |e, _| e.room = Room::default());
     }
 
@@ -145,12 +169,8 @@ impl NoteSlot {
         (self.shows == TextShown::Rendered).then_some(&self.rendered.page.blocks)
     }
 
-    fn block_on_page(&self, byte: usize) -> Option<usize> {
-        let place = self.page().and(self.rendered.place(byte))?;
-        let before_each = &self.rendered.page.before_each;
-        before_each
-            .partition_point(|before| before.texts <= place.text)
-            .checked_sub(1)
+    pub(super) fn blocks_and_new(self) -> (ui::Blocks, ui::NewParts) {
+        (self.rendered.page.blocks, self.rendered.new)
     }
 
     pub(super) fn is_unsaved(&self, cx: &gpui::App) -> bool {
@@ -188,8 +208,11 @@ impl NoteSlot {
             });
         }
         self.agreed.clone_from(&page.source);
-        if self.rendered.page.source != page.source {
-            self.rendered.show(page);
+        let is_news = self.rendered.page.source != page.source;
+        match self.shows {
+            TextShown::Rendered => self.theirs = is_news.then_some(page),
+            TextShown::Source if is_news => self.rendered.show(page),
+            TextShown::Source => {}
         }
     }
 }
@@ -212,11 +235,16 @@ impl ThreadWindow {
         if s.agreed == text || (shown != text && shown != s.agreed) {
             return;
         }
+        if shown != text {
+            self.follow_tail = false;
+        }
         if shown.is_empty() {
             s.show(TextShown::Rendered, cx);
         }
         s.agreed = text.into();
         s.editor.update(cx, |e, cx| e.set_text(text, cx));
+        let is_news = s.shows == TextShown::Rendered && s.rendered.page.source != text;
+        s.theirs = is_news.then(|| s.rendered.read(text));
         cx.notify();
     }
 
@@ -298,6 +326,7 @@ impl ThreadWindow {
                 false => TextShown::Rendered,
             },
             rendered,
+            theirs: None,
             hint,
             agreed,
             stays: None,
@@ -371,49 +400,93 @@ impl ThreadWindow {
         if s.editor.read(cx).focus.is_focused(window) && s.shows == TextShown::Rendered {
             s.show(TextShown::Source, cx);
         }
-        if s.shows == TextShown::Rendered {
-            s.rendered.follow(s.editor.read(cx).text());
+        let text = s.editor.read(cx).text();
+        let theirs = s.theirs.take().filter(|page| page.source == text);
+        if s.shows == TextShown::Rendered && theirs.is_none() {
+            s.rendered.follow(text);
         }
         if let Some(line) = s.stays.take() {
             self.keep_line(&line, window, cx);
         }
+        if let Some(theirs) = theirs {
+            self.turn_to_theirs(theirs, window, cx);
+        }
+    }
+
+    fn turn_to_theirs(&mut self, theirs: Parsed, window: &mut Window, cx: &mut Context<Self>) {
+        let is_scrolled = self.is_scrolled();
+        if is_scrolled {
+            self.settle_heights();
+            self.show_only_near(self.top_of_view());
+            self.lay_out_note_page(|_| (), window, cx);
+        }
+        let Some(r) = self.note.as_mut().map(|s| &mut s.rendered) else {
+            return;
+        };
+        let (was, texts) = (r.page.blocks.clone(), r.texts.clone());
+        r.show_theirs(theirs);
+        let now = r.page.blocks.clone();
+        redraw_when_out(&r.new, cx);
+        if is_scrolled && let Some(line) = self.line_that_stays(&was, &now, |p| texts.row_of(p)) {
+            self.keep_in_sight(&line, window, cx);
+        }
+    }
+
+    fn keep_in_sight(&mut self, line: &Stays, window: &mut Window, cx: &mut Context<Self>) {
+        self.settle_heights();
+        let Some(r) = self.note.as_ref().map(|s| &s.rendered) else {
+            return;
+        };
+        let (Some(block), texts) = (r.block_of(line.place), r.texts.clone()) else {
+            return;
+        };
+        self.show_only_near(self.top_of(block));
+        let middle = |_: &gpui::App| texts.middle_of_line(line.place);
+        let Some(middle) = self.lay_out_note_page(middle, window, cx) else {
+            return;
+        };
+        let top = self.top_of(block);
+        loop {
+            let lower = (self.top_of(block) - top) as f32 * self.laid_out_zoom;
+            self.scroll_back_to(line, middle + px(lower));
+            self.show_only_near(self.top_of_view());
+            if !self.shows_a_guess() {
+                return;
+            }
+            self.lay_out_note_page(|_| (), window, cx);
+        }
     }
 
     fn keep_line(&mut self, line: &Line, window: &mut Window, cx: &mut Context<Self>) {
-        let of_file = self.note.as_ref().filter(|_| self.file.is_some());
-        if let Some(block) = of_file.and_then(|s| s.block_on_page(line.byte)) {
-            self.lay_page_from(block, window);
-        }
         let Some(s) = &self.note else {
             return;
         };
-        let card = self.scroll.bounds();
-        let mut page = (div().w(card.size.width).flex().flex_col())
-            .children(self.note_page())
-            .into_any_element();
-        let space = card.size.map(AvailableSpace::Definite);
-        let middle = window.transact(|window| {
-            page.prepaint_as_root(card.origin, space, window, cx);
-            Err::<(), _>(s.middle_of_line(line.byte, cx))
-        });
-        let Err(Some(middle)) = middle else {
+        if s.shows == TextShown::Rendered {
+            if let Some(place) = s.rendered.place(line.byte) {
+                let under_top = line.under_top;
+                self.keep_in_sight(&Stays { place, under_top }, window, cx);
+            }
+            return;
+        }
+        let editor = s.editor.clone();
+        let middle = |cx: &gpui::App| editor.read(cx).middle_of_line(line.byte);
+        let Some(middle) = self.lay_out_note_page(middle, window, cx) else {
             return;
         };
+        let card = self.scroll.bounds();
         let lower = middle - card.top() - line.under_top;
         let scrolled = lower.max(px(0.));
-        if s.shows == TextShown::Source {
-            let k = scale_of(window);
-            s.editor.update(cx, |e, _| {
-                e.room = Room {
-                    above: f32::from(scrolled - lower) / k,
-                    height: f32::from(card.size.height + scrolled) / k,
-                };
-            });
-        }
+        let k = scale_of(window);
+        editor.update(cx, |e, _| {
+            e.room = Room {
+                above: f32::from(scrolled - lower) / k,
+                height: f32::from(card.size.height + scrolled) / k,
+            };
+        });
         self.scroll.set_offset(point(px(0.), -scrolled));
     }
 
-    fn note_page(&self) -> Option<AnyElement> {
+    pub(super) fn note_page(&self) -> Option<AnyElement> {
         let s = self.note.as_ref()?;
         if s.shows == TextShown::Source {
             return Some(s.editor.clone().into_any_element());
@@ -438,6 +511,7 @@ impl ThreadWindow {
         let first = span.as_ref().map_or(0, |span| span.shown.start);
         let before = before_each.get(first).copied().unwrap_or_default();
         let mut words = ui::note_words(blocks).editable(&r.texts, before, r.edition, on_tick);
+        words = words.new_parts(&r.new);
         if let Some(f) = &self.file {
             let seen = f.heights_at(self.laid_out_zoom);
             words = words.span(span).on_block_height(seen);

@@ -888,6 +888,7 @@ mod card;
 mod draw;
 mod heights;
 mod hold;
+mod in_sight;
 mod list;
 mod live_file;
 mod message;
