@@ -138,7 +138,7 @@ pub(super) fn sent_with(
 mod tests {
     use super::super::{Along, Starts, now_ms};
     use super::*;
-    use clerse_protocol::{Agent, FIRST_ACCOUNT, NodeStatus, PermissionMode};
+    use clerse_protocol::{Agent, FIRST_ACCOUNT, NodeStatus, PermissionMode, Writer, WrittenBy};
 
     fn store() -> (tempfile::TempDir, Store, ProjectId) {
         let dir = tempfile::tempdir().unwrap();
@@ -162,7 +162,10 @@ mod tests {
     }
 
     fn send(s: &Store, draft: NodeId) -> NodeId {
-        let sent = |n: &mut clerse_protocol::Node| n.status = NodeStatus::Done;
+        let sent = |n: &mut clerse_protocol::Node| {
+            n.status = NodeStatus::Done;
+            n.content.permission_mode = Some(PermissionMode::Auto);
+        };
         let turn = s.send_draft(draft, sent, NodeContent::default(), Along::default());
         turn.unwrap().unwrap().1.id
     }
@@ -236,6 +239,54 @@ mod tests {
         });
         closed.unwrap().unwrap().unwrap();
         assert_eq!(like_the_last(), ["/guest"], "the first is closed");
+    }
+
+    #[test]
+    fn what_the_user_did_not_send_makes_no_chat_the_one_sent_in_last() {
+        let (_dir, s, project) = store();
+        let [other, users] = [&["/other"], &["/users"]].map(|r| new_chat(&s, project, with(r)));
+        let old = send(&s, other);
+        send(&s, users);
+        let like_the_last = || {
+            let new = new_chat(&s, project, FirstRepos::LastUsed);
+            repos(&s, new)
+        };
+        let ran = || NodeContent {
+            permission_mode: Some(PermissionMode::Auto),
+            ..Default::default()
+        };
+        let by = |writer| {
+            let (chat, reply) = (None, None);
+            Some(WrittenBy {
+                writer,
+                chat,
+                reply,
+            })
+        };
+        let mut last = old;
+        for not_the_users in [
+            NodeContent {
+                woken: true,
+                ..ran()
+            },
+            NodeContent {
+                shell_id: Some(1),
+                ..ran()
+            },
+            NodeContent {
+                written_by: by(Writer::Chat),
+                ..ran()
+            },
+            NodeContent {
+                written_by: by(Writer::Clerse),
+                ..ran()
+            },
+        ] {
+            [_, last] = goes_on(&s, last, not_the_users.clone());
+            assert_eq!(like_the_last(), ["/users"], "{not_the_users:?}");
+        }
+        goes_on(&s, last, ran());
+        assert_eq!(like_the_last(), ["/other"], "the user sent there");
     }
 
     #[test]

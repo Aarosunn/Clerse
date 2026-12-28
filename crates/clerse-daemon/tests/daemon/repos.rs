@@ -1,6 +1,6 @@
 use crate::harness::*;
 use crate::send_message::{asks_of, call_of};
-use crate::spawned::{HOLD, Mcp, calls, chat};
+use crate::spawned::{HOLD, Mcp, calls, chat, until};
 use clerse_protocol::Event;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -325,23 +325,71 @@ async fn the_card_names_the_repo_a_chat_opens_with() {
         asks_of("open_chat", "t", &input),
     ];
     std::fs::write(env.dir.path().join("fixture.ndjson"), lines.join("\n")).unwrap();
+    note_folders(&env);
     let mut c = env.client().await;
     let (project, _) = c.setup(&env.proj()).await;
     let from = made(&mut c, project, json!([a])).await;
     c.start(from, "go").await.unwrap();
-    let details = c.control_request().await.details.join("; ");
-    let says = format!("a new chat in {} opens", a.display());
+    let asked = c.control_request().await;
+    let details = asked.details.join("; ");
+    let yes = json!({"request_id": asked.request_id, "decision": "allow"});
+    c.ask("permission.respond", yes).await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    mcp.call("open_chat", input).await.unwrap();
+    until("both work", || noted_folders(&env).len() == 2).await;
+    let starts_in = noted_folders(&env)[1].display().to_string();
+    let says = format!(
+        "a new chat in {starts_in}, with the repo {}, opens",
+        a.display()
+    );
     assert!(details.contains(&says), "{details}");
+}
+
+#[tokio::test]
+async fn an_agent_may_name_a_repo_by_the_link_the_user_added_it_by() {
+    let env = chat(&[init_line()], HOLD).await;
+    let [a, b] = folders(&env, ["a", "b"]);
+    let [to_a, to_b] = ["to a", "to b"].map(|name| env.dir.path().join(name));
+    std::os::unix::fs::symlink(&a, &to_a).unwrap();
+    std::os::unix::fs::symlink(&b, &to_b).unwrap();
+    let [known, unknown] = [&to_a, &to_b].map(|link| json!({"text": link, "folder": link}));
+    let lines = [
+        init_line(),
+        call_of("open_chat", "known", &known),
+        call_of("open_chat", "unknown", &unknown),
+    ];
+    std::fs::write(env.dir.path().join("fixture.ndjson"), lines.join("\n")).unwrap();
+    let mut c = env.client().await;
+    let (project, from) = c.setup(&env.proj()).await;
+    c.ask("repo.add", named(from, &to_a)).await;
+    calls(&mut c, from, "go", 2).await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let new = mcp.call("open_chat", known).await.unwrap()["chat"].clone();
+    let new = new.as_i64().unwrap();
+    let its = repos_of(&mut c, project, new).await;
+    assert_eq!(its, chat_with(new, &[&a]));
+    let why = mcp.call("open_chat", unknown).await.unwrap_err();
+    let as_asked = format!("Clerse has no folder {}", to_b.display());
+    assert!(why.contains(&as_asked), "{why}");
+}
+
+fn note_folders(env: &Env) {
+    let cli = env.dir.path().join("claude.sh");
+    let script = std::fs::read_to_string(&cli).unwrap();
+    let notes = "#!/bin/sh\npwd >> \"$0.folders\"\n";
+    std::fs::write(&cli, script.replacen("#!/bin/sh\n", notes, 1)).unwrap();
+}
+
+fn noted_folders(env: &Env) -> Vec<PathBuf> {
+    let noted = std::fs::read_to_string(env.dir.path().join("claude.sh.folders"));
+    noted.unwrap().lines().map(PathBuf::from).collect()
 }
 
 #[tokio::test]
 async fn no_cli_is_started_with_anything_else_because_of_the_repos() {
     let env = Env::new("allow").await;
     let [a, b] = folders(&env, ["a", "b"]);
-    let cli = env.dir.path().join("claude.sh");
-    let script = std::fs::read_to_string(&cli).unwrap();
-    let notes = "#!/bin/sh\npwd >> \"$0.folders\"\n";
-    std::fs::write(&cli, script.replacen("#!/bin/sh\n", notes, 1)).unwrap();
+    note_folders(&env);
     let mut c = env.client().await;
     let (project, chat) = c.setup(&env.proj()).await;
     c.turn(chat, "hi").await;
@@ -371,10 +419,8 @@ async fn no_cli_is_started_with_anything_else_because_of_the_repos() {
     ];
     assert_eq!(flags, before_there_were_repos);
     assert_eq!(started[1..], [started[0].clone(), started[0].clone()]);
-    let folders = std::fs::read_to_string(format!("{}.folders", cli.display())).unwrap();
     let folder = env.proj().canonicalize().unwrap();
-    let folders: Vec<_> = folders.lines().map(Path::new).collect();
-    assert_eq!(folders, [folder.as_path(); 3]);
+    assert_eq!(noted_folders(&env), vec![folder; 3]);
 }
 
 #[tokio::test]

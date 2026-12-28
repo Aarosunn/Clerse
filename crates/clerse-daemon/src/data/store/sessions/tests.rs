@@ -1,5 +1,5 @@
 use super::{Added, Opened, SessionEnd};
-use crate::data::store::{AccountRow, Starts, Store};
+use crate::data::store::{AccountRow, Along, FirstRepos, Starts, Store};
 use crate::features::clear::clear_window;
 use crate::features::describe::on_turn_completed;
 use crate::features::transcripts::cwd_key;
@@ -388,6 +388,27 @@ fn the_repo_of_an_opened_session_is_the_folder_of_its_project() {
         project.unwrap().unwrap();
         assert_eq!(c.store().repos(c.open()).unwrap().1, repos);
     }
+}
+
+#[test]
+fn a_session_that_is_opened_is_not_the_chat_sent_in_last() {
+    let c = Canvas::with(&[("one", "1")]);
+    let draft = |repos| {
+        let (empty, starts) = (NodeContent::default(), Starts::Chat(repos));
+        let chat = (c.store()).insert_draft(None, c.project, None, empty, starts);
+        chat.unwrap().id
+    };
+    let sent_in = draft(FirstRepos::These(vec!["/repo".into()]));
+    let sent = |n: &mut Node| {
+        n.status = NodeStatus::Done;
+        n.content.permission_mode = Some(PermissionMode::Auto);
+    };
+    (c.store())
+        .send_draft(sent_in, sent, NodeContent::default(), Along::default())
+        .unwrap();
+    assert!(c.open() > sent_in);
+    let new = draft(FirstRepos::LastUsed);
+    assert_eq!(c.store().repos(new).unwrap().1, ["/repo"]);
 }
 
 #[test]

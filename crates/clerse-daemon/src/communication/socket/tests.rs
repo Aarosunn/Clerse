@@ -1,4 +1,5 @@
 use super::*;
+use crate::data::store::{FirstRepos, Starts};
 use crate::execution::pool;
 use clerse_protocol::EndReason;
 use std::time::Duration;
@@ -860,13 +861,15 @@ async fn saving_a_prompt_and_editing_one_each_ask_once_for_the_disk() {
     assert!(asked(), "an edit");
 }
 
+fn one_look_at_a_time() -> tokio::runtime::Runtime {
+    let mut runtime = tokio::runtime::Builder::new_current_thread();
+    let runtime = runtime.enable_all().max_blocking_threads(1).build();
+    runtime.unwrap()
+}
+
 #[test]
 fn a_slow_look_at_a_chats_repos_holds_up_no_call_and_a_change_is_told_though_its_window_left() {
-    let one_look_at_a_time = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .max_blocking_threads(1)
-        .build()
-        .unwrap();
+    let one_look_at_a_time = one_look_at_a_time();
     one_look_at_a_time.block_on(async {
         let dir = tempfile::tempdir().unwrap();
         let (app, project, chat, reply) = with_chat(&dir);
@@ -910,5 +913,44 @@ fn a_slow_look_at_a_chats_repos_holds_up_no_call_and_a_change_is_told_though_its
             let at = want.iter().position(|w| *w == line);
             want.remove(at.unwrap_or_else(|| panic!("{line}")));
         }
+    });
+}
+
+#[test]
+fn a_chat_that_is_made_during_a_slow_look_is_looked_at_too() {
+    one_look_at_a_time().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, project, chat, _) = with_chat(&dir);
+        let [here, gone] = ["", "gone"].map(|name| {
+            let folder = dir.path().canonicalize().unwrap().join(name);
+            folder.to_str().unwrap().trim_end_matches('/').to_owned()
+        });
+        app.store.add_repo(chat, &here).unwrap();
+        let (go_on, waits) = std::sync::mpsc::channel::<()>();
+        tokio::task::spawn_blocking(move || waits.recv());
+        let mut asks = Client::of(&app).await;
+        let of = json!({"project_id": project});
+        asks.ask(1, "repo.list", of).await;
+        asks.ask(2, "project.list", json!({})).await;
+        assert_eq!(asks.next().await, "2");
+
+        let elsewhere = app.store.add_project("/guest", "guest").unwrap().id;
+        let guest = |starts| {
+            let chat = (app.store).insert_draft(None, elsewhere, None, Default::default(), starts);
+            chat.unwrap().id
+        };
+        let guest = guest(Starts::Chat(FirstRepos::These(vec![gone.clone()])));
+        let (empty, repos) = (Default::default(), FirstRepos::Like(guest));
+        let new = (app.store).insert_draft(None, project, None, empty, Starts::Chat(repos));
+        let new = new.unwrap().id;
+        drop(go_on);
+        let line = tokio::time::timeout(LONG, asks.lines.next_line()).await;
+        let line = line.expect("in time").unwrap().expect("it is served");
+        let said: Value = serde_json::from_str(&line).unwrap();
+        let want = json!([
+            {"chat_id": chat, "repos": [{"path": here, "there": true}]},
+            {"chat_id": new, "repos": [{"path": gone, "there": false}]},
+        ]);
+        assert_eq!(said, json!({"id": 1, "result": want}));
     });
 }
