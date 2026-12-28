@@ -295,7 +295,6 @@ fn the_fan_is_gone_round_and_moves_no_section(cx: &mut TestAppContext) {
         "radial-agents",
         "radial-shells",
         "radial-history",
-        "radial-pin",
     ];
     let buttons = ids.into_iter().filter_map(|b| cx.debug_bounds(b));
     let edge = buttons.map(left_of).fold(f32::INFINITY, f32::min);
@@ -530,9 +529,8 @@ fn the_line_holds_every_button_of_a_fan_that_closes(cx: &mut TestAppContext) {
         "radial-agents",
         "radial-shells",
         "radial-history",
-        "radial-pin",
     ];
-    let open = left_of(cx.debug_bounds("radial-shells").expect("five buttons"));
+    let open = left_of(cx.debug_bounds("radial-shells").expect("four buttons"));
     let (mut late, mut seen) = (0, vec![]);
     for _ in 0..60 {
         cx.next_frame();

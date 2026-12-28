@@ -194,7 +194,11 @@ impl gpui::Render for Section {
             rect: (20., 40., 300., 200.),
             gutters: vec![],
             tiles: vec![],
-            head: Some(("Work".into(), false)),
+            head: ui::SectionHead {
+                name: ui::SectionName::Title("Work".into()),
+                dim: false,
+                has_pin: false,
+            },
         };
         let name = |chat| format!("section-{chat}");
         ui::section_grips(

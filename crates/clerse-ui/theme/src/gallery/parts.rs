@@ -23,12 +23,16 @@ fn section_demo(r: R) -> Div {
     div()
         .absolute()
         .size_full()
-        .child(at(r).child(
-            section_frame("Fix the parser", SectionState::Waiting, (r.2, r.3)).title_field(
-                name_field("Fix the parser", "Fix the parser"),
-                r.2 - SECTION_NAME_KEEP,
+        .child(
+            at(r).child(
+                section_frame("Fix the parser", SectionState::Waiting, (r.2, r.3))
+                    .pinned(Some(false))
+                    .title_field(
+                        name_field("Fix the parser", "Fix the parser"),
+                        r.2 - SECTION_NAME_KEEP,
+                    ),
             ),
-        ))
+        )
         .child(
             at((r.0 + 14., r.1 + 12., r.2 - 28., r.3 - 26.)).child(
                 window_frame(false, "Chat")
@@ -43,7 +47,11 @@ fn section_demo(r: R) -> Div {
 
 fn alone_demo(r: R) -> Div {
     at(r)
-        .child(section_frame("Parser", SectionState::Working, (r.2, r.3)).plain(true))
+        .child(
+            section_frame("Parser", SectionState::Working, (r.2, r.3))
+                .plain(true)
+                .pinned(Some(true)),
+        )
         .child(
             at((28., 50., r.2 - 56., r.3 - 78.)).child(
                 window_frame(true, "Parser")

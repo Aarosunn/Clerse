@@ -82,6 +82,7 @@ pub struct Tiled {
     pub chat: clerse_protocol::NodeId,
     pub alone: Option<Rect>,
     pub state: clerse_theme::components::SectionState,
+    pub pinned: Option<bool>,
     pub gutters: Vec<crate::canvas::section::Gutter>,
     pub views: Vec<crate::canvas::views_window::ViewsWin>,
     pub symbols: Vec<crate::canvas::views_window::Symbol>,

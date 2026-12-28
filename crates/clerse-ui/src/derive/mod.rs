@@ -627,6 +627,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
                 chat: *root,
                 alone: alone.then_some(chat),
                 state: section_state(&main, &bw),
+                pinned: model.pinned(*root),
                 gutters: solved.gutters.clone(),
                 views: views_wins,
                 symbols: views_window::symbols(&drawn.layout, &drawn.open),

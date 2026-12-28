@@ -427,21 +427,6 @@ impl Workbench {
             badge: badges[1].and_then(Badge::count),
             on_click: act(super::super::app::workbench::Workbench::toggle_btw_history),
         });
-        if let Some(pinned) = l.model.pinned(id as NodeId) {
-            out.push(RoundButton {
-                id: "radial-pin".into(),
-                tip: if pinned {
-                    "Unpin"
-                } else {
-                    "Keep on the canvas"
-                }
-                .into(),
-                icon: Icon::Pin,
-                lit: pinned,
-                badge: None,
-                on_click: act(Workbench::toggle_pin),
-            });
-        }
         out
     }
 }

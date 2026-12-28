@@ -1,3 +1,4 @@
+use super::sections::open_small;
 use super::*;
 use clerse_protocol::{ErrorCode, RpcError};
 
@@ -85,10 +86,8 @@ fn a_new_chat_without_room_leaves_the_view_and_says_why_in_the_box(cx: &mut Test
     assert_eq!(box_text(&wb, cx), "keep these words");
 }
 
-#[gpui::test]
-fn the_pin_in_the_round_menu_pins_its_chat_and_u_takes_it_back(cx: &mut TestAppContext) {
-    let (wb, cx) = two_chats(cx);
-    let canvas = |pinned| clerse_protocol::CanvasChats {
+fn canvas_says(wb: &Entity<Workbench>, cx: &mut VisualTestContext, pinned: bool) {
+    let canvas = clerse_protocol::CanvasChats {
         project_id: 1,
         chats: vec![clerse_protocol::CanvasChat {
             chat_id: 1,
@@ -97,27 +96,168 @@ fn the_pin_in_the_round_menu_pins_its_chat_and_u_takes_it_back(cx: &mut TestAppC
             used_at: 0,
         }],
     };
-    let lit = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
-        wb.update(cx, |t, cx| {
-            let l = t.live_ref().unwrap();
-            let buttons = t.fan_buttons(l, 1, cx);
-            let pin = buttons.into_iter().find(|b| b.id == "radial-pin");
-            pin.map(|b| (b.lit, b.tip.to_string()))
-        })
-    };
-    assert_eq!(lit(&wb, cx), None, "the canvas is not read yet");
-    for (pinned, tip) in [(false, "Keep on the canvas"), (true, "Unpin")] {
-        let canvas = canvas(pinned);
-        let now = ServerMsg::event(Event::CanvasChatsUpdated { canvas });
-        incoming(&wb, cx, Incoming::msg(now));
-        assert_eq!(lit(&wb, cx), Some((pinned, tip.into())));
+    let now = ServerMsg::event(Event::CanvasChatsUpdated { canvas });
+    incoming(wb, cx, Incoming::msg(now));
+    draw(cx);
+}
+
+fn one_chat(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = open_small(cx);
+    canvas_says(&wb, cx, false);
+    (wb, cx)
+}
+
+fn to_pin(node_id: NodeId, pinned: bool) -> Call {
+    Call::CanvasPin { node_id, pinned }
+}
+
+fn place(cx: &mut VisualTestContext, selector: &'static str) -> gpui::Bounds<Pixels> {
+    let at = cx.debug_bounds(selector);
+    at.unwrap_or_else(|| panic!("{selector} is drawn"))
+}
+
+fn titled(wb: &Entity<Workbench>, cx: &mut VisualTestContext, title: &str) {
+    let mut root = node(1, None, Role::User);
+    root.content.title = Some(title.into());
+    heard(wb, cx, root);
+}
+
+#[gpui::test]
+fn the_pin_in_the_round_menu_pins_its_chat_and_u_takes_it_back(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    assert!(
+        cx.debug_bounds("section-pin").is_none(),
+        "the canvas is not read yet"
+    );
+    for pinned in [false, true] {
+        canvas_says(&wb, cx, pinned);
         crate::popups::radial::tests::open_left(&wb, cx);
-        click_on(cx, "radial-pin");
-        let pin = |pinned| Call::CanvasPin { node_id: 1, pinned };
-        assert_eq!(sent(&wb, cx), [pin(!pinned)]);
+        assert!(cx.debug_bounds("radial-history").is_some());
+        assert!(
+            cx.debug_bounds("radial-pin").is_none(),
+            "it left the round menu for the section's tab"
+        );
+        camera_saved(&wb, cx);
+        click_on(cx, "section-pin");
+        assert_eq!(sent(&wb, cx), [to_pin(1, !pinned)]);
         cx.simulate_keystrokes("escape u");
-        assert_eq!(sent(&wb, cx), [pin(pinned)]);
+        assert_eq!(sent(&wb, cx), [to_pin(1, pinned)]);
     }
+}
+
+#[gpui::test]
+fn the_pin_stands_right_of_the_title_in_the_middle_of_the_tab(cx: &mut TestAppContext) {
+    let (wb, cx) = one_chat(cx);
+    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    let (title, section) = (place(cx, "section-title"), place(cx, "chat-section-1"));
+    let pin = place(cx, "section-pin-off");
+    let gap = f32::from(pin.left() - title.right()) / zoom;
+    assert!((5. ..10.).contains(&gap), "{gap}");
+    let middle = section.top() - px(clerse_theme::tokens::SECTION_TAB / 2. * zoom);
+    assert!((pin.center().y - middle).abs() < px(0.6), "{pin:?}");
+    let height = f32::from(pin.size.height) / zoom;
+    assert!((10. ..=14.).contains(&height), "as the letters: {height}");
+}
+
+#[gpui::test]
+fn the_pin_says_what_a_click_does_and_shows_at_once_that_it_is_pinned(cx: &mut TestAppContext) {
+    let (wb, cx) = one_chat(cx);
+    let at = place(cx, "section-pin").center();
+    let points_at_it = |cx: &mut VisualTestContext, tip| {
+        cx.simulate_mouse_move(point(px(1500.), px(900.)), None, Modifiers::default());
+        draw(cx);
+        assert!(cx.debug_bounds(tip).is_none(), "{tip} is not drawn yet");
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        assert_eq!(cx.cursor_style(), gpui::CursorStyle::PointingHand);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(600));
+        draw(cx);
+        assert!(cx.debug_bounds(tip).is_some(), "{tip}");
+    };
+    points_at_it(cx, "text-tip: Keep on the canvas");
+    assert!(cx.debug_bounds("section-pin-on").is_none());
+    canvas_says(&wb, cx, true);
+    let on = place(cx, "section-pin-on").center();
+    assert!((on - at).magnitude() < 1., "{on:?} {at:?}");
+    points_at_it(cx, "text-tip: Unpin");
+}
+
+#[gpui::test]
+fn a_press_on_the_pin_neither_drags_nor_renames_nor_resets_its_section(cx: &mut TestAppContext) {
+    let (wb, cx) = one_chat(cx);
+    let edge = place(cx, "section-Right").center();
+    drag_by(cx, edge, point(px(20.), px(0.)));
+    draw(cx);
+    let layout = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().sections[0].layout.clone())
+    };
+    let widened = layout(cx);
+    sent(&wb, cx);
+    let at = place(cx, "section-pin").center();
+    drag_by(cx, at, point(px(40.), px(30.)));
+    draw(cx);
+    assert_eq!(sent(&wb, cx), [to_pin(1, true)]);
+    double_click(cx, at);
+    draw(cx);
+    assert_eq!(sent(&wb, cx), [to_pin(1, true), to_pin(1, true)]);
+    assert_eq!(layout(cx), widened);
+    assert!(wb.read_with(cx, |t, _| t.renaming.is_none()));
+}
+
+#[gpui::test]
+fn the_pin_of_another_chat_pins_that_chat_and_leaves_the_selection(cx: &mut TestAppContext) {
+    let (wb, cx) = two_chats(cx);
+    canvas_says(&wb, cx, false);
+    wb.update(cx, |t, _| {
+        (t.glide, t.camera_auto, t.camera.zoom) = (None, false, 0.4);
+        t.camera.pan = point(200., 100.);
+    });
+    draw(cx);
+    camera_saved(&wb, cx);
+    let (pin, section) = (place(cx, "section-pin"), place(cx, "chat-section-20"));
+    assert!(pin.bottom() <= section.top() + px(1.) && pin.left() > section.left());
+    click(cx, pin.center());
+    assert_eq!(sent(&wb, cx), [to_pin(20, true)]);
+    let selected = |t: &Workbench| t.live_ref().unwrap().model.live_selected();
+    assert_eq!(wb.read_with(cx, |t, _| selected(t)), Some(2));
+}
+
+#[gpui::test]
+fn a_long_title_is_cut_and_its_pin_is_whole(cx: &mut TestAppContext) {
+    let (wb, cx) = one_chat(cx);
+    titled(&wb, cx, "Short");
+    let (short, short_pin) = (place(cx, "section-title"), place(cx, "section-pin-off"));
+    titled(&wb, cx, &"A long title ".repeat(30));
+    let (title, pin) = (place(cx, "section-title"), place(cx, "section-pin-off"));
+    assert!(title.size.width > short.size.width);
+    let gaps = [(short, short_pin), (title, pin)].map(|(title, pin)| pin.left() - title.right());
+    assert!((gaps[0] - gaps[1]).abs() < px(0.6), "{gaps:?}");
+    assert!((pin.size.width - short_pin.size.width).abs() < px(0.6));
+    assert!((pin.size.height - short_pin.size.height).abs() < px(0.6));
+    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    let room = f32::from(place(cx, "chat-section-1").right() - pin.right());
+    let slope = 56. + clerse_theme::tokens::SECTION_RADIUS;
+    assert!(room / zoom > slope - 1., "the tab ends in its box: {room}");
+    click_on(cx, "section-pin");
+    assert_eq!(sent(&wb, cx), [to_pin(1, true)]);
+}
+
+#[gpui::test]
+fn the_pin_stays_beside_the_field_while_the_title_is_edited(cx: &mut TestAppContext) {
+    let (wb, cx) = one_chat(cx);
+    let title = place(cx, "section-title").center();
+    double_click(cx, title);
+    for typed in ["A", " name with quite a few more letters"] {
+        cx.simulate_input(typed);
+        draw(cx);
+        let (field, pin) = (place(cx, "section-rename"), place(cx, "section-pin-off"));
+        let gap = pin.left() - field.right();
+        assert!(gap > px(2.) && gap < px(9.), "{gap:?} after {typed:?}");
+    }
+    sent(&wb, cx);
+    click_on(cx, "section-pin");
+    let calls = sent(&wb, cx);
+    assert!(calls.contains(&to_pin(1, true)), "{calls:?}");
 }
 
 #[gpui::test]
