@@ -81,7 +81,7 @@ fn piece(node: &Node, after_script: bool) -> String {
             };
             match fence.close {
                 _ if fence.hidden => body,
-                Some(close) if node.is_tall() => {
+                Some(close) if fence.is_left_right() => {
                     format!("\\left{open}{body}\\right{close}")
                 }
                 Some(close) => format!("{open}{body}{close}"),

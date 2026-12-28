@@ -171,7 +171,7 @@ impl Editor {
                 };
                 let inner = fence.body.last();
                 let is_open = matches!(inner, Some(Node::Fence(f)) if f.close.is_none());
-                is_open && fence.close.is_some() && !node.is_tall()
+                is_open && fence.close.is_some() && !fence.is_left_right()
             })
         };
         self.fences().into_iter().find(ends_open)
@@ -191,7 +191,7 @@ impl Editor {
             let Node::Fence(fence) = node else {
                 return None;
             };
-            if fence.close.is_some() && node.is_tall() {
+            if fence.is_left_right() {
                 return None;
             }
             let is_end = |n: &Node| matches!(n, Node::Char(')' | ']'));

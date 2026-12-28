@@ -39,6 +39,10 @@ impl Fence {
             ..Self::open(open, body)
         }
     }
+
+    pub(crate) fn is_left_right(&self) -> bool {
+        self.open != '{' && self.close.is_some() && self.body.iter().any(Node::is_tall)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -305,7 +309,7 @@ impl Node {
         }
     }
 
-    pub fn is_tall(&self) -> bool {
+    fn is_tall(&self) -> bool {
         match self {
             Node::Frac(..) => true,
             Node::Sym(sym) => matches!(sym.typed, "sum" | "int"),
