@@ -13,6 +13,7 @@ use crate::features::agents::{
 };
 use crate::features::context::setting_scope;
 use crate::features::folder::{self, Folder};
+use crate::features::new_chats::Place;
 use crate::features::{accounts, mode, plan};
 use clerse_protocol::{
     AccountId, Agent, AgentId, AgentStatus, EndReason, Event, Node, NodeContent, NodeId,
@@ -52,6 +53,7 @@ struct Now {
 struct Card {
     shown: Value,
     starts: Option<Starts>,
+    opens: Option<Place>,
     allowed: Option<bool>,
 }
 
@@ -71,6 +73,7 @@ pub(crate) struct Made {
     call: String,
     pub(crate) input: Value,
     shown: Option<Option<Starts>>,
+    pub(crate) shown_place: Option<Option<Place>>,
 }
 
 impl Calls {
@@ -114,9 +117,16 @@ impl Calls {
             let card = Card {
                 shown,
                 starts,
+                opens: None,
                 allowed: None,
             };
             now.cards.insert(id.to_owned(), card);
+        }
+    }
+
+    pub(crate) fn asked_to_open(&self, id: &str, place: Option<Place>) {
+        if let Some(card) = self.now().as_mut().and_then(|now| now.cards.get_mut(id)) {
+            card.opens = place;
         }
     }
 
@@ -203,6 +213,7 @@ impl Calls {
             reply: now.reply,
             by: now.setup.clone(),
             shown: card.map(|card| card.starts.clone()),
+            shown_place: card.map(|card| card.opens.clone()),
             call,
             input,
         }))

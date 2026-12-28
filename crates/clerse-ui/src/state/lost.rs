@@ -466,6 +466,7 @@ impl Model {
             | Call::AsideList { .. }
             | Call::CanvasGet { .. }
             | Call::CanvasChats { .. }
+            | Call::RepoList { .. }
             | Call::MessageInbox { .. }
             | Call::MessageWaiting {}
             | Call::MessageSent { .. }
@@ -527,6 +528,8 @@ impl Model {
             Call::BranchDock { .. } => "minimise or open a branch",
             Call::CanvasShow { .. } => "put a chat on a canvas",
             Call::CanvasPin { .. } => "pin a chat",
+            Call::RepoAdd { .. } => "add a folder",
+            Call::RepoRemove { .. } => "remove a folder",
             Call::MessagePost { .. } => "keep a message for later",
             Call::MessageDelete { .. } => "remove a waiting message",
             Call::MessageGoOn { .. } => "go on with the waiting messages",

@@ -51,6 +51,7 @@ fn b_branches_from_the_selected_node_and_enters_insert() {
             parent_id: Some(3),
             message_id: None,
             options: picked,
+            repos: None,
         }]
     );
     let mut draft = node(9, Some(3), Role::User);
@@ -212,6 +213,7 @@ fn prompt_in_empty_project_creates_a_root_then_sends() {
             parent_id: None,
             message_id: None,
             options: Default::default(),
+            repos: None,
         }]
     );
     let next = m.on_response(&calls[0], Ok(json!(node(1, None, Role::User))));

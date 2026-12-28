@@ -324,6 +324,7 @@ fn turn_restore_and_a_branch_beside_a_message_round_trip() {
                 model: Some("opus".into()),
                 effort: Some("high".into()),
             },
+            repos: None,
         }
     );
     assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);

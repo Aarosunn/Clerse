@@ -121,10 +121,18 @@ pub enum Call {
         message_id: Option<NodeId>,
         #[serde(flatten)]
         options: TurnOptions,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repos: Option<Vec<String>>,
     },
     /// → the branch head `Node`, docked onto its parent message's version switcher or not.
     #[serde(rename = "branch.dock")]
     BranchDock { node_id: NodeId, docked: bool },
+    #[serde(rename = "repo.list")]
+    RepoList { project_id: ProjectId },
+    #[serde(rename = "repo.add")]
+    RepoAdd { node_id: NodeId, path: String },
+    #[serde(rename = "repo.remove")]
+    RepoRemove { node_id: NodeId, path: String },
     #[serde(rename = "canvas.chats")]
     CanvasChats { project_id: ProjectId },
     #[serde(rename = "canvas.show")]

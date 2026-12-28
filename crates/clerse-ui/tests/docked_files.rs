@@ -237,6 +237,7 @@ impl Desk {
                 parent_id,
                 message_id: None,
                 options: Default::default(),
+                repos: None,
             },
         );
         w.model(|m| m.nodes.iter().map(|n| n.id).max().unwrap())

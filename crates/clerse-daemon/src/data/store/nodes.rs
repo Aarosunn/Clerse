@@ -1,7 +1,7 @@
 use super::views::keep_newest_for_cards_under;
 use super::{
-    DbResult, LiveText, Snapshot, Store, Unsaved, attempts, enum_from_row, enum_str, mark_head_on,
-    now_ms, overlaid, to_json, why_unsaved,
+    DbResult, FirstRepos, LiveText, Snapshot, Store, Unsaved, attempts, enum_from_row, enum_str,
+    mark_head_on, now_ms, overlaid, repos, to_json, why_unsaved,
 };
 use clerse_protocol::{
     AccountId, AgentId, FIRST_ACCOUNT, Node, NodeContent, NodeId, NodeStatus, PermissionMode,
@@ -21,6 +21,11 @@ const ENDS_SESSION: &str = "SELECT
                     WHERE message.parent_id = ?1 AND answer.role = 'assistant'
                       AND answer.claude_session_id IS NULL AND answer.id IS NOT ?3
                       AND answer.account_id = (SELECT account_id FROM nodes WHERE id = ?1))";
+
+pub(crate) enum Starts {
+    Branch(PermissionMode),
+    Chat(FirstRepos),
+}
 
 impl Store {
     #[cfg(test)]
@@ -58,14 +63,15 @@ impl Store {
         project_id: ProjectId,
         parent_id: Option<NodeId>,
         content: NodeContent,
-        starts: Option<PermissionMode>,
+        starts: Starts,
     ) -> DbResult<Node> {
         let mut db = self.db();
         let tx = db.transaction()?;
         let (user, draft) = (Role::User, NodeStatus::Draft);
         let node = insert_node_on(&tx, account, project_id, parent_id, user, draft, content)?;
-        if let Some(mode) = starts {
-            mark_head_on(&tx, node.id, mode)?;
+        match starts {
+            Starts::Branch(mode) => mark_head_on(&tx, node.id, mode)?,
+            Starts::Chat(first) => repos::begin_on(&tx, project_id, node.id, &first)?,
         }
         tx.commit()?;
         Ok(node)

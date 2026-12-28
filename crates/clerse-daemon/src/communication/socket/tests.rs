@@ -1,4 +1,5 @@
 use super::*;
+use crate::data::store::{FirstRepos, Starts};
 use crate::execution::pool;
 use clerse_protocol::EndReason;
 use std::time::Duration;
@@ -140,8 +141,9 @@ async fn a_late_answer_says_what_is_so_when_it_is_written() {
         drop(before);
         rx.recv().await.unwrap()
     };
-    let result =
-        |late: Late| -> Value { serde_json::from_str::<Value>(&late()).unwrap()["result"].take() };
+    let result = |late: Late| -> Value {
+        serde_json::from_str::<Value>(&late().unwrap()).unwrap()["result"].take()
+    };
     let restored = late("turn.restore").await;
     assert_eq!(result(restored)["id"], asked);
 
@@ -213,7 +215,7 @@ async fn panicking_async_request_still_answers_with_internal_error() {
         panic!("simulated handler panic");
     });
 
-    let line = rx.recv().await.expect("must answer panicking request")();
+    let line = rx.recv().await.expect("must answer panicking request")().unwrap();
     let resp: Response = serde_json::from_str(&line).unwrap();
     assert_eq!(resp.id, 99);
     match resp.outcome {
@@ -858,4 +860,98 @@ async fn saving_a_prompt_and_editing_one_each_ask_once_for_the_disk() {
     let edit = json!({"saved_prompt_id": saved["id"], "version": saved["version"], "text": "new"});
     assert_eq!(ask("inbox.update", edit)["text"], "new");
     assert!(asked(), "an edit");
+}
+
+fn one_look_at_a_time() -> tokio::runtime::Runtime {
+    let mut runtime = tokio::runtime::Builder::new_current_thread();
+    let runtime = runtime.enable_all().max_blocking_threads(1).build();
+    runtime.unwrap()
+}
+
+#[test]
+fn a_slow_look_at_a_chats_repos_holds_up_no_call_and_a_change_is_told_though_its_window_left() {
+    let one_look_at_a_time = one_look_at_a_time();
+    one_look_at_a_time.block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, project, chat, reply) = with_chat(&dir);
+        let [a, b] = ["a", "b"].map(|name| {
+            let folder = dir.path().canonicalize().unwrap().join(name);
+            std::fs::create_dir(&folder).unwrap();
+            folder
+        });
+        let (go_on, waits) = std::sync::mpsc::channel::<()>();
+        tokio::task::spawn_blocking(move || waits.recv());
+
+        let mut stays = Client::of(&app).await;
+        let of = json!({"project_id": project});
+        stays.ask(1, "events.subscribe", of.clone()).await;
+        assert_eq!(stays.next().await, "1");
+        let mut leaves = Client::of(&app).await;
+        let add = |path| json!({"node_id": reply, "path": path});
+        leaves.ask(1, "repo.add", add(&a)).await;
+        leaves.ask(2, "project.list", json!({})).await;
+        assert_eq!(leaves.next().await, "2");
+        drop(leaves);
+        stays.ask(2, "repo.add", add(&b)).await;
+        stays.ask(3, "repo.list", of).await;
+        stays.ask(4, "project.list", json!({})).await;
+        assert_eq!(stays.next().await, "4");
+
+        drop(go_on);
+        let there = [a, b].map(|path| json!({"path": path, "there": true}));
+        let now = json!({"chat_id": chat, "repos": there});
+        let told = json!({"event": "chat_repos_updated", "chat": now});
+        let mut want = vec![
+            told.clone(),
+            told,
+            json!({"id": 2, "result": now}),
+            json!({"id": 3, "result": [now]}),
+        ];
+        while !want.is_empty() {
+            let line = tokio::time::timeout(LONG, stays.lines.next_line()).await;
+            let line = line.expect("in time").unwrap().expect("it is served");
+            let line: Value = serde_json::from_str(&line).unwrap();
+            let at = want.iter().position(|w| *w == line);
+            want.remove(at.unwrap_or_else(|| panic!("{line}")));
+        }
+    });
+}
+
+#[test]
+fn a_chat_that_is_made_during_a_slow_look_is_looked_at_too() {
+    one_look_at_a_time().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, project, chat, _) = with_chat(&dir);
+        let [here, gone] = ["", "gone"].map(|name| {
+            let folder = dir.path().canonicalize().unwrap().join(name);
+            folder.to_str().unwrap().trim_end_matches('/').to_owned()
+        });
+        app.store.add_repo(chat, &here).unwrap();
+        let (go_on, waits) = std::sync::mpsc::channel::<()>();
+        tokio::task::spawn_blocking(move || waits.recv());
+        let mut asks = Client::of(&app).await;
+        let of = json!({"project_id": project});
+        asks.ask(1, "repo.list", of).await;
+        asks.ask(2, "project.list", json!({})).await;
+        assert_eq!(asks.next().await, "2");
+
+        let elsewhere = app.store.add_project("/guest", "guest").unwrap().id;
+        let guest = |starts| {
+            let chat = (app.store).insert_draft(None, elsewhere, None, Default::default(), starts);
+            chat.unwrap().id
+        };
+        let guest = guest(Starts::Chat(FirstRepos::These(vec![gone.clone()])));
+        let (empty, repos) = (Default::default(), FirstRepos::Like(guest));
+        let new = (app.store).insert_draft(None, project, None, empty, Starts::Chat(repos));
+        let new = new.unwrap().id;
+        drop(go_on);
+        let line = tokio::time::timeout(LONG, asks.lines.next_line()).await;
+        let line = line.expect("in time").unwrap().expect("it is served");
+        let said: Value = serde_json::from_str(&line).unwrap();
+        let want = json!([
+            {"chat_id": chat, "repos": [{"path": here, "there": true}]},
+            {"chat_id": new, "repos": [{"path": gone, "there": false}]},
+        ]);
+        assert_eq!(said, json!({"id": 1, "result": want}));
+    });
 }

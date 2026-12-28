@@ -1,5 +1,5 @@
 use super::{Added, Opened, SessionEnd};
-use crate::data::store::{AccountRow, Store};
+use crate::data::store::{AccountRow, Along, FirstRepos, Starts, Store};
 use crate::features::clear::clear_window;
 use crate::features::describe::on_turn_completed;
 use crate::features::transcripts::cwd_key;
@@ -381,6 +381,37 @@ fn opening_gives_messages_whole_outputs_a_picture_and_the_times_of_the_file() {
 }
 
 #[test]
+fn the_repo_of_an_opened_session_is_the_folder_of_its_project() {
+    for (home, repos) in [(None, &[PROJECT][..]), (Some(PROJECT), &[])] {
+        let c = Canvas::with(&[("one", "1")]);
+        let project = (c.store()).update_project(c.project, None, None, None, home);
+        project.unwrap().unwrap();
+        assert_eq!(c.store().repos(c.open()).unwrap().1, repos);
+    }
+}
+
+#[test]
+fn a_session_that_is_opened_is_not_the_chat_sent_in_last() {
+    let c = Canvas::with(&[("one", "1")]);
+    let draft = |repos| {
+        let (empty, starts) = (NodeContent::default(), Starts::Chat(repos));
+        let chat = (c.store()).insert_draft(None, c.project, None, empty, starts);
+        chat.unwrap().id
+    };
+    let sent_in = draft(FirstRepos::These(vec!["/repo".into()]));
+    let sent = |n: &mut Node| {
+        n.status = NodeStatus::Done;
+        n.content.permission_mode = Some(PermissionMode::Auto);
+    };
+    (c.store())
+        .send_draft(sent_in, sent, NodeContent::default(), Along::default())
+        .unwrap();
+    assert!(c.open() > sent_in);
+    let new = draft(FirstRepos::LastUsed);
+    assert_eq!(c.store().repos(new).unwrap().1, ["/repo"]);
+}
+
+#[test]
 fn a_session_opened_twice_is_one_chat() {
     let c = Canvas::with(&[("one", "1"), ("two", "2")]);
     let head = c.open();
@@ -479,7 +510,7 @@ fn a_session_of_a_branch_or_an_agent_is_in_the_window_that_shows_it() {
         branch_head: true,
         ..Default::default()
     };
-    let auto = Some(PermissionMode::Auto);
+    let auto = Starts::Branch(PermissionMode::Auto);
     let branch = (c.store())
         .insert_draft(None, c.project, Some(main), branch, auto)
         .unwrap();
@@ -990,7 +1021,7 @@ fn a_branch_at_the_old_end_stays_where_it_was_made() {
     let mut c = Canvas::with(&[("one", "1")]);
     let head = c.open();
     let old = c.tip(head);
-    let auto = Some(PermissionMode::Auto);
+    let auto = Starts::Branch(PermissionMode::Auto);
     let content = NodeContent {
         text: "branch".into(),
         branch_head: true,

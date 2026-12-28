@@ -62,7 +62,7 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 |---|---|---|
 | list | `list_chats` | `agents_may_list` |
 | read | `read_chat` | `agents_may_read` |
-| open | `open_chat {text, folder?}`: a new chat with a first message, in a folder that Clerse knows already | `agents_may_open` |
+| open | `open_chat {text, folder?}`: a new chat with a first message, in the workspace that has this folder, or in this project with a repo that one of its chats has (links are followed); without `folder`, with the repos of this chat. The card names the folder its CLI starts in, and the repo if that is another. If the call would open somewhere else by the time it comes (a link was turned), nothing opens | `agents_may_open` |
 | branch | `branch_chat {text}`: a branch with a first message; it knows what was said before the user's last message | `agents_may_branch` |
 | write | `send_message` | `agents_may_write` |
 | start | `spawn_agent`, `agent_result` | `agents_may_start` |
