@@ -149,7 +149,7 @@ impl Model {
                     parent_id: None,
                     message_id: None,
                     options,
-                    repos: None,
+                    repos: self.picked_paths(),
                 }]
             }
         }
@@ -322,7 +322,7 @@ impl Model {
             parent_id: None,
             message_id: None,
             options: Default::default(),
-            repos: None,
+            repos: self.picked_paths(),
         };
         self.go_to_new(call, String::new())
     }
@@ -349,7 +349,7 @@ impl Model {
             parent_id: sel,
             message_id: None,
             options: sel.map_or_default(|_| self.turn_options.clone()),
-            repos: None,
+            repos: self.picked_paths().filter(|_| sel.is_none()),
         };
         self.go_to_new(call, String::new())
     }
