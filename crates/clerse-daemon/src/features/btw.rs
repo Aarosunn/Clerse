@@ -12,7 +12,8 @@ use crate::execution::start::{check_model, check_prompt, task_list_id};
 use crate::execution::turn::per_turn_cost;
 use crate::features::agents::refuse_agents_chat;
 use crate::features::attachments::{input_of, new_attachment, text_block};
-use crate::features::{accounts, agent_tools, figures, folder, mode, usage};
+use crate::features::folder::{self, Folder};
+use crate::features::{accounts, agent_tools, figures, mode, usage};
 use crate::in_time::InOrder;
 use clerse_protocol::{
     AccountId, Aside, AsideId, AttachmentInput, AttachmentKind, Driver, EndReason, ErrorCode,
@@ -100,7 +101,8 @@ pub(crate) fn ask(
     let fork = resolve_fork(app, epoch_chain)?;
     let cli = accounts::cli(app, fork.account)?;
     check_driver(cli.driver)?;
-    let own_settings = folder::for_side_run(app, &project, cli.driver)?;
+    let folder = Folder::of(app, project.path.as_ref());
+    let own_settings = folder::for_side_run(app, &folder, cli.driver)?;
     let figure = view_id
         .map(|v| of_the_figure(app, project.id, v))
         .transpose()?;
@@ -159,6 +161,7 @@ pub(crate) fn ask(
     let setup = Setup {
         cli,
         cwd: project.path.into(),
+        folder,
         model: fork.model,
         effort: fork.effort,
         purpose: Purpose::Aside,
@@ -978,6 +981,7 @@ mod tests {
         let setup = Setup {
             cli,
             cwd: "/tmp/btw".into(),
+            folder: Default::default(),
             model: None,
             effort: None,
             purpose: Purpose::Aside,
@@ -1022,7 +1026,7 @@ mod tests {
         };
         say(&mut run, "the ");
         let (_, told) = events.try_recv().unwrap();
-        assert!(matches!(&*told, Event::AsideDelta { text, .. } if text == "the "));
+        assert!(matches!(&told.event, Event::AsideDelta { text, .. } if text == "the "));
         assert!(app.store.erase_chat(head).unwrap());
         say(&mut run, "answer");
         assert!(events.try_recv().is_err());
@@ -1032,7 +1036,7 @@ mod tests {
         run.aside.content.cost_usd = Some(0.5);
         run.finish(EndReason::CliError, Some("could not say the answer".into()));
         let (_, told) = events.try_recv().unwrap();
-        let Event::AsideUpdated { aside } = &*told else {
+        let Event::AsideUpdated { aside } = &told.event else {
             panic!("{told:?}")
         };
         assert_eq!((&*aside.question, &*aside.content.text), ("", ""));
@@ -1076,7 +1080,7 @@ mod tests {
         let mut events = app.events.subscribe();
         run.finish(EndReason::Completed, None);
         let (_, told) = events.try_recv().unwrap();
-        let Event::AsideUpdated { aside } = &*told else {
+        let Event::AsideUpdated { aside } = &told.event else {
             panic!("{told:?}")
         };
         let kept = app.store.get_aside(run.aside.id).unwrap().unwrap();
@@ -1219,6 +1223,7 @@ read -r more
                 config_dir: None,
             },
             cwd: dir.path().into(),
+            folder: Default::default(),
             model: None,
             effort: None,
             purpose: Purpose::Aside,

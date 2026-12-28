@@ -4,15 +4,19 @@ use crate::errors::{bad_request, internal, not_found};
 use crate::execution::pool::Pool;
 use crate::execution::start;
 use crate::execution::start::{MAX_AGENTS, MAX_TURNS};
+use crate::features::chat::BranchAt;
+use crate::features::folder::{self, Folder};
+use crate::features::repos::Look;
 use crate::features::{
     accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, describe,
-    files, folder, inbox, mode, projects, saved_prompts, shells, usage,
+    files, inbox, mode, projects, repos, saved_prompts, session_files, shells, usage,
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
 use clerse_protocol::{
-    AwayTile, Call, CanvasLayout, DaemonVersion, ErrorCode, Event, Node, NodeId, Outcome, PROTOCOL,
-    ProjectId, Request, Response, RpcError, SectionLayout, SectionTile, ShellId, TileTree, encode,
+    AwayTile, Call, CanvasLayout, ChatRepos, DaemonVersion, ErrorCode, Event, EventMsg, Node,
+    NodeId, Outcome, PROTOCOL, ProjectId, Request, Response, RpcError, SectionLayout, SectionTile,
+    ShellId, TileTree, encode,
 };
 use jiff::Timestamp;
 use jiff::tz::{Offset, TimeZone};
@@ -241,7 +245,7 @@ pub(super) async fn read_line(
     }
 }
 
-type Events = broadcast::Receiver<(ProjectId, Arc<Event>)>;
+type Events = broadcast::Receiver<(ProjectId, Arc<EventMsg>)>;
 
 #[derive(Default)]
 struct Sub {
@@ -298,6 +302,7 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::AsideList { .. }
         | Call::CanvasGet { .. }
         | Call::CanvasChats { .. }
+        | Call::RepoList { .. }
         | Call::ViewList { .. }
         | Call::AttachmentGet { .. }
         | Call::ContextUsage { .. }
@@ -324,8 +329,10 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ShellOutput { .. }
         | Call::ToolOutput { .. }
         | Call::ChatGetMode { .. }
-        | Call::ProjectFiles { .. } => true,
+        | Call::ProjectFiles { .. }
+        | Call::SessionList { .. } => true,
         Call::ProjectAdd { .. }
+        | Call::ProjectCreate { .. }
         | Call::ProjectUpdate { .. }
         | Call::ProjectUpdateMany { .. }
         | Call::CollectionAdd { .. }
@@ -351,6 +358,8 @@ fn changes_no_answer(call: &Call) -> bool {
         Call::NodeDelete { .. }
         | Call::NodeRestore { .. }
         | Call::BranchCreate { .. }
+        | Call::RepoAdd { .. }
+        | Call::RepoRemove { .. }
         | Call::TurnSend { .. }
         | Call::InboxSend { .. }
         | Call::MessagePost { .. }
@@ -517,7 +526,7 @@ impl Calls {
                     let outcome = outcome(at_once.and(since).map(|()| Value::Null));
                     Some(encode(&Response { id, outcome }))
                 }
-                Job::Late(late) => Some(late()),
+                Job::Late(late) => late(),
                 Job::Refuse(no) => Some(encode(&no)),
             };
             (sub, out)
@@ -573,7 +582,7 @@ fn forwards(want: Option<ProjectId>, pid: ProjectId, ev: &Event) -> bool {
 }
 
 enum Next {
-    Event(Arc<Event>),
+    Event(Arc<EventMsg>),
     Missed(u64),
     Closed,
 }
@@ -584,7 +593,7 @@ async fn next_event(rx: &mut Option<Events>, project: Option<ProjectId>) -> Next
     };
     loop {
         match rx.recv().await {
-            Ok((pid, ev)) if forwards(project, pid, &ev) => return Next::Event(ev),
+            Ok((pid, ev)) if forwards(project, pid, &ev.event) => return Next::Event(ev),
             Ok(_) => continue,
             Err(broadcast::error::RecvError::Lagged(n)) => return Next::Missed(n),
             Err(broadcast::error::RecvError::Closed) => return Next::Closed,
@@ -607,7 +616,7 @@ async fn missed(rx: Option<&Events>) -> u64 {
     }
 }
 
-type Late = Box<dyn FnOnce() -> String + Send>;
+type Late = Box<dyn FnOnce() -> Option<String> + Send>;
 
 fn spawn_async_response<F>(app: &Arc<App>, id: u64, resp_tx: &mpsc::UnboundedSender<Late>, fut: F)
 where
@@ -623,10 +632,7 @@ fn spawn_late<T: Send + 'static>(
     fut: impl Future<Output = Result<T, RpcError>> + Send + 'static,
     now: impl FnOnce(&App, T) -> Result<Value, RpcError> + Send + 'static,
 ) {
-    let mut answer = Answer {
-        id,
-        tx: Some(resp_tx.clone()),
-    };
+    let mut answer = Answer::to(id, resp_tx);
     let app_c = app.clone();
     app.spawn(async move {
         let res = fut.await;
@@ -680,14 +686,24 @@ struct Answer {
 }
 
 impl Answer {
+    fn to(id: u64, tx: &mpsc::UnboundedSender<Late>) -> Self {
+        let tx = Some(tx.clone());
+        Self { id, tx }
+    }
+
     fn send(&mut self, res: impl FnOnce() -> Result<Value, RpcError> + Send + 'static) {
+        self.send_or_go_on(|_| Some(res()));
+    }
+
+    fn send_or_go_on(
+        &mut self,
+        res: impl FnOnce(&dyn Fn() -> Answer) -> Option<Result<Value, RpcError>> + Send + 'static,
+    ) {
         let Some(tx) = self.tx.take() else { return };
-        let id = self.id;
+        let (id, later) = (self.id, tx.clone());
         let _ = tx.send(Box::new(move || {
-            encode(&Response {
-                id,
-                outcome: outcome(res()),
-            })
+            let outcome = outcome(res(&|| Answer::to(id, &later))?);
+            Some(encode(&Response { id, outcome }))
         }));
     }
 }
@@ -748,6 +764,24 @@ fn answer(
             });
             None
         }
+        Call::SessionList { project_id } => {
+            let find = async move { session_files::find(&app_c, project_id).await };
+            spawn_late(app, id, late, find, |app, found| {
+                to_value(found.unknown_to(&app.store).map_err(internal)?)
+            });
+            None
+        }
+        Call::RepoList { project_id } => {
+            let look = Look::new(repos::Of::Project(project_id));
+            say_repos(app, Answer::to(id, late), look, to_value);
+            None
+        }
+        Call::RepoAdd { node_id, path } => {
+            repos_changed(app, id, late, repos::add(app, node_id, &path))
+        }
+        Call::RepoRemove { node_id, path } => {
+            repos_changed(app, id, late, repos::remove(app, node_id, &path))
+        }
         Call::ShellStop { shell_id } => {
             spawn_async_response(app, id, late, async move {
                 shells::stop(&app_c, shell_id).await.and_then(to_value)
@@ -777,23 +811,59 @@ fn answer(
     resp.map(|r| encode(&r))
 }
 
+fn repos_changed(
+    app: &Arc<App>,
+    id: u64,
+    late: &mpsc::UnboundedSender<Late>,
+    changed: Result<repos::Changed, RpcError>,
+) -> Option<Response> {
+    match changed {
+        Ok(changed) => {
+            let (app_c, mut answer) = (app.clone(), Answer::to(id, late));
+            app.spawn(async move {
+                match repos::tell(&app_c, changed).await {
+                    Ok(look) => say_repos(&app_c, answer, look, |mut chats| to_value(chats.pop())),
+                    Err(e) => answer.send(|| Err(e)),
+                }
+            });
+            None
+        }
+        Err(e) => Some(Response {
+            id,
+            outcome: Outcome::Error(e),
+        }),
+    }
+}
+
+fn say_repos(
+    app: &Arc<App>,
+    mut answer: Answer,
+    mut look: Look,
+    said: fn(Vec<ChatRepos>) -> Result<Value, RpcError>,
+) {
+    let app_c = app.clone();
+    app.spawn(async move {
+        let looked = look.at_new_ones(&app_c).await;
+        answer.send_or_go_on(move |answer| {
+            match looked.and_then(|()| look.if_all_seen(&app_c)) {
+                Ok(Some(chats)) => return Some(said(chats)),
+                Ok(None) => say_repos(&app_c, answer(), look, said),
+                Err(e) => return Some(Err(e)),
+            }
+            None
+        });
+    });
+}
+
 fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {
     let bad = |m: &str| Err(bad_request(m));
-    if l.windows.len() > 4096 || l.sections.len() > 4096 {
-        return bad("at most 4096 windows and 4096 sections");
+    if l.sections.len() > 4096 {
+        return bad("at most 4096 sections");
     }
     if let Some(c) = l.camera
         && !(c.x.is_finite() && c.y.is_finite() && c.zoom.is_finite() && c.zoom > 0.0)
     {
         return bad("camera needs finite x, y and a zoom > 0");
-    }
-    for w in &l.windows {
-        if w.kind == clerse_protocol::WindowKind::Unknown {
-            return bad("window kind must be chat, branch or view");
-        }
-        if ![w.x, w.y, w.w, w.h].iter().all(|n| n.is_finite()) || w.w < 0.0 || w.h < 0.0 {
-            return bad("window needs finite x, y and a size >= 0");
-        }
     }
     let mut roots = std::collections::HashSet::new();
     for s in &l.sections {
@@ -1075,11 +1145,13 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             project_id,
             collection_id,
             state,
+            rules_go,
         } => to_value(projects::update_project(
             app,
             project_id,
             collection_id,
             state,
+            rules_go,
         )?),
         Call::ProjectUpdateMany { updates } => to_value(projects::update_projects(app, &updates)?),
         Call::CollectionList {} => to_value(collections::list(app)?),
@@ -1146,9 +1218,17 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             path,
             collection_id,
         } => {
-            let (path, name) = projects::folder_at(app, &path)?;
+            let (path, name) = projects::folder_at(&app.looking, &path)?;
             to_value(projects::add_project(app, &path, &name, collection_id)?)
         }
+        Call::ProjectCreate {
+            name,
+            collection_id,
+        } => to_value(projects::create_project(
+            app,
+            name.as_deref(),
+            collection_id,
+        )?),
         Call::PlanGet { node_id } => {
             store
                 .get_node(node_id)
@@ -1162,14 +1242,25 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             parent_id,
             message_id,
             options,
+            repos,
         } => {
             project_exists(project_id)?;
-            let make =
-                || chat::create_branch(app, project_id, parent_id, message_id, options, None);
-            to_value(match (parent_id, message_id) {
-                (None, None) => canvas_chats::with_room(app, project_id, make)?,
-                _ => make()?,
-            })
+            let at = match (parent_id, message_id) {
+                (Some(_), Some(_)) => {
+                    return Err(bad_request("give parent_id or message_id, not both"));
+                }
+                (Some(reply), None) => BranchAt::Reply(reply),
+                (None, Some(message)) => BranchAt::Message(message),
+                (None, None) => {
+                    let first = repos::first(app, project_id, repos)?;
+                    let make = || chat::create_chat(app, project_id, options, first);
+                    return to_value(canvas_chats::with_room(app, project_id, make)?);
+                }
+            };
+            if repos.is_some() {
+                return Err(bad_request("a branch has the repos of its chat"));
+            }
+            to_value(chat::create_branch(app, project_id, at, options, None)?)
         }
         Call::BranchDock { node_id, docked } => to_value(chat::dock_branch(app, node_id, docked)?),
         Call::TurnSend {
@@ -1375,19 +1466,27 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         }
         Call::UsageLimits {} => to_value(app.store.usage_limits().map_err(internal)?),
         Call::UsageRefresh { account_id } => to_value(usage::refresh(app, account_id)?),
-        Call::FolderGet { project_id, driver } => to_value(folder::get(app, project_id, driver)?),
+        Call::FolderGet {
+            project_id,
+            path,
+            driver,
+        } => {
+            let folder = Folder::asked(app, project_id, path)?;
+            to_value(folder::get(app, project_id, &folder, driver)?)
+        }
         Call::FolderAnswer {
             project_id,
+            path,
             driver,
             answer,
             seen,
-        } => to_value(folder::answer(
-            app,
-            project_id,
-            driver,
-            answer,
-            seen.as_deref(),
-        )?),
+        } => {
+            let folder = Folder::asked(app, project_id, path)?;
+            let seen = seen.as_deref();
+            to_value(folder::answer(
+                app, project_id, &folder, driver, answer, seen,
+            )?)
+        }
         Call::FolderList {} => to_value(folder::list(app)?),
         Call::AllowRuleList {} => to_value(permissions::allow_rules(app)?),
         Call::AllowRuleDelete { rule_id } => {
@@ -1569,6 +1668,10 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         Call::NodeList { .. }
         | Call::ChatDescribe { .. }
         | Call::ProjectFiles { .. }
+        | Call::RepoList { .. }
+        | Call::RepoAdd { .. }
+        | Call::RepoRemove { .. }
+        | Call::SessionList { .. }
         | Call::ShellStop { .. }
         | Call::NodeDelete { .. }
         | Call::NodeRestore { .. }

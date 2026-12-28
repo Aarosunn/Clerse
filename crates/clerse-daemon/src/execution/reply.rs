@@ -4,8 +4,8 @@ use crate::data::store::{end_thinking, now_ms};
 use crate::drivers::event::{Compacting, ToolEnd, ToolStart};
 use crate::execution::first_part::{first_part, rest_is_lost};
 use clerse_protocol::{
-    Compaction, Event, Node, NodeId, PermissionOutcome, ProjectId, RpcError, Thinking, ToolCall,
-    ToolKind, ToolOutput, ToolPermission,
+    Compaction, Event, EventMsg, Node, NodeId, PermissionOutcome, ProjectId, RpcError, Thinking,
+    ToolCall, ToolKind, ToolOutput, ToolPermission,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,6 +14,11 @@ pub(crate) fn save(app: &App, node: &Node) {
     if let Err(e) = app.store.save_node(node) {
         eprintln!("clerse-daemon: could not save node {}: {e}", node.id);
     }
+}
+
+pub(crate) fn tell(app: &App, node: &Node, event: Event) {
+    let from_agent = node.content.agent_id;
+    app.emit(node.project_id, EventMsg { from_agent, event });
 }
 
 pub(crate) fn thought_over(node: &mut Node) {
@@ -61,8 +66,9 @@ pub(crate) fn push_text(app: &App, node: &mut Node, t: String) {
     let offset = u32::try_from(node.content.text.len()).ok();
     node.content.text.push_str(&t);
     app.store.append_live_text(node.id, &t, &node.content.text);
-    app.emit(
-        node.project_id,
+    tell(
+        app,
+        node,
         Event::AssistantDelta {
             node_id: node.id,
             text: t,
@@ -88,8 +94,9 @@ pub(crate) fn push_thinking(app: &App, node: &mut Node, t: String) {
     open.text.push_str(&t);
     let started_at = new.then_some(open.started_at);
     app.store.append_live_thinking(node.id, index, &t, open);
-    app.emit(
-        node.project_id,
+    tell(
+        app,
+        node,
         Event::ThinkingDelta {
             node_id: node.id,
             index: u32::try_from(index).unwrap_or(u32::MAX),
@@ -143,7 +150,7 @@ pub(crate) fn compact(app: &App, node: &mut Node, now: Compacting) {
         c.context_tokens = None;
     }
     save(app, node);
-    app.emit(node.project_id, event);
+    tell(app, node, event);
 }
 
 pub(crate) fn end_block(app: &App, node: &mut Node) {
@@ -174,8 +181,9 @@ pub(crate) fn coming(app: &App, node: &mut Node, tool: Option<ToolStart>) {
     });
     node.content.coming.clone_from(&call);
     app.store.set_coming(node.id, call.clone());
-    app.emit(
-        node.project_id,
+    tell(
+        app,
+        node,
         Event::ToolComing {
             node_id: node.id,
             call,
@@ -209,8 +217,9 @@ pub(crate) fn start_tool(
         ..Default::default()
     });
     save(app, node);
-    app.emit(
-        node.project_id,
+    tell(
+        app,
+        node,
         Event::ToolUse {
             node_id: node.id,
             id: tool.id,
@@ -254,8 +263,9 @@ pub(crate) fn end_tool(app: &App, node: &mut Node, tool: ToolEnd) {
         t.finished_at = finished_at;
     }
     save(app, node);
-    app.emit(
-        node.project_id,
+    tell(
+        app,
+        node,
         Event::ToolResult {
             node_id: node.id,
             tool_use_id: tool.id,

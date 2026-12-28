@@ -194,7 +194,11 @@ impl gpui::Render for Section {
             rect: (20., 40., 300., 200.),
             gutters: vec![],
             tiles: vec![],
-            head: Some(("Work".into(), false)),
+            head: ui::SectionHead {
+                name: ui::SectionName::Title("Work".into()),
+                dim: false,
+                has_pin: false,
+            },
         };
         let name = |chat| format!("section-{chat}");
         ui::section_grips(
@@ -837,8 +841,7 @@ fn a_shell_is_lines_of_output_and_nothing_else(cx: &mut gpui::TestAppContext) {
         assert!(matches!(t.work, crate::chat::work::Work::Still));
         let line = clerse_theme::tokens::CODE_SIZE * clerse_theme::tokens::CODE_LINE;
         let want = 2. * SHELL_PAD_Y + lines as f32 * line;
-        let drawn =
-            f32::from(t.scroll.max_offset().height) + f32::from(t.scroll.bounds().size.height);
+        let drawn = f32::from(t.scroll.max_offset().y) + f32::from(t.scroll.bounds().size.height);
         assert!((drawn - want).abs() < 1., "{drawn} {want}");
     });
 }
@@ -1197,7 +1200,7 @@ fn rows_out_of_view_take_their_own_room(cx: &mut gpui::TestAppContext) {
                     cx.scene()
                 });
                 let drawn: Vec<_> = drawn.collect();
-                (f32::from(scroll.max_offset().height), drawn)
+                (f32::from(scroll.max_offset().y), drawn)
             };
             let end = draw(true, &[0.]).0 - 2.;
             let down = [0., 333., 1000.5, end];

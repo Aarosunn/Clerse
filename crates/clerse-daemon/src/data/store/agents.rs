@@ -1,5 +1,5 @@
 use super::{
-    DbResult, NODE_SELECT, Store, chat_of, enum_str, insert_node_on, node_from_row, to_json,
+    DbResult, NODE_SELECT, Store, chat_of, enum_str, insert_node_on, node_from_row, repos, to_json,
 };
 use clerse_protocol::{
     AccountId, Agent, AgentId, AgentStatus, Node, NodeContent, NodeId, NodeStatus, PlanTask, Role,
@@ -190,11 +190,12 @@ impl Store {
     pub(crate) fn insert_agent(
         &self,
         a: &Agent,
-        task: NodeContent,
+        mut task: NodeContent,
         reply: NodeContent,
     ) -> DbResult<(Agent, Node, Node)> {
         let mut db = self.db();
         let tx = db.transaction()?;
+        task.repos = repos::asked_with(&tx, a.parent_node_id)?;
         let mut agent = save_agent_on(&tx, a, None)?;
         let node = |parent, role, status, content| {
             let content = NodeContent {

@@ -12,6 +12,7 @@ use gpui::{
 use crate::app::route::{LinkSpec, Point as RPoint, exits_left, route};
 use crate::canvas::branches::elbow;
 use crate::canvas::camera::{ZOOM_MAX, ZOOM_MIN};
+use crate::canvas::room::Beside;
 use crate::canvas::scene::{LinkKind, Rect, Scene, SectionId, WinId};
 use crate::chat::stream::Lit;
 use crate::chat::window::{Anchor, Anchors, ThreadWindow};
@@ -122,7 +123,7 @@ pub fn section_reach(s: &crate::canvas::scene::Section, rect: Rect) -> Rect {
 }
 
 /// The size of the glyph pictures over the `drawn` zoom's (`with_glyph_zoom`,
-/// `crates/vendor/gpui/CLERSE.md`). One scaled to under half loses parts of its strokes. `glide`:
+/// `crates/vendor/gpui-0.3/gpui/src/layer.rs`). One scaled to under half loses parts of its strokes. `glide`:
 /// its ends. At rest: 1.
 pub(crate) fn picture_zoom(drawn: f32, glide: Option<(f32, f32)>, by_hand: bool) -> f32 {
     let pictures = match glide {
@@ -170,13 +171,6 @@ impl ZoomScope {
             nested_zoom(around * outer * self.scale) / nested_zoom(around * self.scale)
         });
         window.with_glyph_zoom(zoom, f)
-    }
-}
-
-impl IntoElement for ZoomScope {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
     }
 }
 
@@ -389,6 +383,7 @@ pub struct World<'a> {
     pub renamed_in: Option<WinId>,
     pub glyphs: f32,
     pub held_titles: HashMap<clerse_protocol::NodeId, gpui::SharedString>,
+    pub beside: &'a [Beside],
 }
 
 pub type SectionPress =
@@ -521,9 +516,7 @@ fn in_hand(
     })
     .debug_selector(|| "in-hand".into())
     .when(h.pose.opacity < 1., |d| d.opacity(h.pose.opacity))
-    .when(!h.small, |d| {
-        d.on_scroll_wheel(|_, _, cx| cx.stop_propagation())
-    })
+    .when(!h.small, |d| d.on_scroll(|_, _, cx| cx.stop_propagation()))
     .child(ZoomScope {
         scale: s,
         glyphs: None,
@@ -553,6 +546,7 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
         renamed_in,
         glyphs,
         held_titles,
+        beside,
     } = world;
     let visible = camera.visible(screen);
     let lifted = |id: WinId| (hand.iter()).any(|h| h.windows.iter().any(|(w, _)| *w == id));
@@ -575,12 +569,28 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
     let title_of = |s: &crate::canvas::scene::Section, chat| -> gpui::SharedString {
         (held_titles.get(&chat).cloned()).unwrap_or_else(|| s.label.clone())
     };
-    let renaming = views.section_field.as_ref().map(|(chat, ..)| *chat);
+    let typed = (views.section_field.as_ref())
+        .map(|(chat, field, room)| (*chat, field.text().clone(), *room));
+    let beside_of = |id: SectionId| {
+        let own = move |b: &&Beside| {
+            (scene.windows.iter()).any(|w| w.id == b.win && w.section == Some(id))
+        };
+        beside.iter().filter(own)
+    };
     let sections = (scene.sections.iter())
         .filter(|s| {
             let rect = frames.get(&s.id).copied().unwrap_or(s.rect);
             let renamed = (s.tiled.as_ref()).is_some_and(|t| renamed_in == Some(t.chat as WinId));
-            renamed || intersects(section_reach(s, rect), visible)
+            let reach = section_reach(s, rect);
+            let reach = match beside_of(s.id).next() {
+                Some(_) => Rect {
+                    x: reach.x - LEFT_POPUP_W,
+                    w: reach.w + LEFT_POPUP_W,
+                    ..reach
+                },
+                None => reach,
+            };
+            renamed || intersects(reach, visible)
         })
         .map(|s| match &s.tiled {
             Some(t) => {
@@ -596,6 +606,12 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
                             .agent(agent_of(s.id, chat))
                             .dim(!accent)
                             .plain(t.alone.is_some())
+                            .pinned(t.pinned)
+                            .outside(
+                                (beside_of(s.id))
+                                    .map(|b| b.outside.clone().seen_from((rect.x, rect.y)))
+                                    .collect(),
+                            )
                             .map(|f| {
                                 let renamed =
                                     (views.section_field).take_if(|(chat, ..)| *chat == t.chat);
@@ -665,7 +681,18 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
                 .filter(|w| w.section == Some(s.id) && rect == s.rect)
                 .map(|w| (w.rect.x - rect.x, w.rect.y - rect.y, w.rect.w, w.rect.h))
                 .collect();
-            let head = (renaming != Some(t.chat)).then(|| (title_of(s, t.chat), dim(s.id)));
+            let name = match &typed {
+                Some((chat, text, room)) if *chat == t.chat => ui::SectionName::Typed {
+                    text: text.clone(),
+                    room: *room,
+                },
+                _ => ui::SectionName::Title(title_of(s, t.chat)),
+            };
+            let head = ui::SectionHead {
+                name,
+                dim: dim(s.id),
+                has_pin: t.pinned.is_some(),
+            };
             let grips = ui::SectionGrips {
                 chat: t.chat,
                 rect: (rect.x, rect.y, rect.w, rect.h),

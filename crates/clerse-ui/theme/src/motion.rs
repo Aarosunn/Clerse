@@ -73,10 +73,24 @@ pub fn count_bump(t: f32) -> f32 {
     }
 }
 
-pub fn branch_flash(ms: f64) -> f32 {
+fn hold_then_fade(m: Motion, ms: f64) -> f32 {
     const HOLD: f32 = 0.35;
-    let t = (ms / BRANCH_FLASH.ms as f64) as f32;
-    1. - (BRANCH_FLASH.ease)((t - HOLD) / (1. - HOLD))
+    let t = (ms / m.ms as f64) as f32;
+    1. - (m.ease)((t - HOLD) / (1. - HOLD))
+}
+
+pub fn branch_flash(ms: f64) -> f32 {
+    hold_then_fade(BRANCH_FLASH, ms)
+}
+
+pub fn new_part_light(age: Duration) -> f32 {
+    if age >= Duration::from_millis(NEW_PART.ms) {
+        0.
+    } else if disabled() {
+        1.
+    } else {
+        hold_then_fade(NEW_PART, age.as_secs_f64() * 1000.)
+    }
 }
 
 pub fn card_flash(ms: f64, hold_ms: u64) -> f32 {
@@ -88,6 +102,17 @@ pub const WINDOW_FADE: Motion = Motion {
     delay_ms: 0,
     ease: ease_out_quint,
 };
+pub const OUTLINE_SHRINKS: Motion = Motion {
+    ms: 200,
+    delay_ms: 0,
+    ease: ease_out_quint,
+};
+pub const MAKE_ROOM: Motion = Motion {
+    ms: 200,
+    delay_ms: 0,
+    ease: ease_out_quint,
+};
+pub const REFUSED_STAYS_MS: u64 = 6000;
 pub const CAMERA_REVEAL_MS: u64 = 180;
 pub const CAMERA_FOLLOW_MS: u64 = 180;
 pub const CAMERA_FIT_MS: u64 = 260;
@@ -319,7 +344,7 @@ pub fn turning(icon: Icon, m: Motion, color: Hsla) -> Live {
                 ScaledPixels::from(0.) - center.x,
                 ScaledPixels::from(0.) - center.y,
             ));
-        (window.paint_svg(bounds, icon.path().into(), turn, color, cx)).ok();
+        (window.paint_svg(bounds, icon.path().into(), None, turn, color, cx)).ok();
     })
 }
 

@@ -192,7 +192,7 @@ fn a_caret_move_mid_composition_commits_the_preedit(cx: &mut TestAppContext) {
 fn a_blur_mid_composition_keeps_and_saves_the_preedit(cx: &mut TestAppContext) {
     let (e, cx) = drawn("hi", cx);
     cx.update(|w, _| w.activate_window());
-    e.update_in(cx, |e, w, _| e.focus.focus(w));
+    e.update_in(cx, |e, w, cx| e.focus.focus(w, cx));
     cx.run_until_parked();
     let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let seen = events.clone();
@@ -209,7 +209,7 @@ fn a_blur_mid_composition_keeps_and_saves_the_preedit(cx: &mut TestAppContext) {
     e.update_in(cx, |e, w, cx| {
         e.replace_and_mark_text_in_range(None, "ka", None, w, cx);
     });
-    cx.update(|w, _| w.blur());
+    cx.update(gpui::Window::blur);
     cx.run_until_parked();
     assert_eq!(*events.borrow(), ["edited", "blurred"]);
     e.read_with(cx, |e, _| {
@@ -273,7 +273,16 @@ fn shift_enter_inserts_a_newline_and_sends_nothing(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_box_is_21_px_for_one_row_63_for_three_and_stops_at_110(cx: &mut TestAppContext) {
-    let (e, cx) = composer_drawn("", cx);
+    struct Holder(Entity<NoteEditor>);
+    impl Render for Holder {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            gpui::div().child(self.0.clone())
+        }
+    }
+    let (holder, cx) = cx.add_window_view(|w, cx| {
+        Holder(cx.new(|cx| NoteEditor::composer("Ask", chat_box(), w, cx)))
+    });
+    let e = holder.read_with(cx, |holder, _| holder.0.clone());
     for (rows, want) in [(1, 21.), (3, 63.), (10, 110.)] {
         let text = vec!["x"; rows].join("\n");
         e.update(cx, |e, _| e.fill(text));
@@ -324,7 +333,7 @@ fn a_paste_keeps_newlines_and_without_text_asks_for_an_image(cx: &mut TestAppCon
         vec!["/w/a.txt".into()].into(),
     ))];
     entries.extend(name.clone().into_entries());
-    cx.write_to_clipboard(ClipboardItem::from(entries));
+    cx.write_to_clipboard(ClipboardItem { entries });
     let said = heard(&e, cx, |e, w, cx| e.paste(&Paste, w, cx));
     assert_eq!(said, ["files"]);
     e.read_with(cx, |e, _| assert_eq!(e.text(), "a\nb\nc"));
@@ -361,7 +370,7 @@ fn long_text_in_a_page(cx: &mut TestAppContext) -> (Entity<Page>, &mut gpui::Vis
     });
     cx.update(|w, _| w.activate_window());
     let e = page.read_with(cx, |p, _| p.editor.clone());
-    e.update_in(cx, |e, w, _| e.focus.focus(w));
+    e.update_in(cx, |e, w, cx| e.focus.focus(w, cx));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     e.update_in(cx, |e, w, cx| {

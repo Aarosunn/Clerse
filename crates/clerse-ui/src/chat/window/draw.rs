@@ -141,6 +141,9 @@ impl ThreadWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        let zoom = scale_of(window);
+        let k = zoom * self.win.scale;
+        self.laid_out_zoom = k;
         self.ensure_note(window, cx);
         self.settle_note(window, cx);
         self.ensure_about(cx);
@@ -156,10 +159,7 @@ impl ThreadWindow {
             self.me = Some(cx.entity().downgrade());
         }
         self.ensure_step_input(window, cx);
-        let zoom = scale_of(window);
         let id = self.win.id;
-        let k = zoom * self.win.scale;
-        self.laid_out_zoom = k;
         self.scale_factor = window.scale_factor();
         self.zoom_rests = window.glyph_zoom() == 1.;
         self.window_h = window.viewport_size().height.into();
@@ -178,6 +178,7 @@ impl ThreadWindow {
         if self.follow_tail && self.first_card().is_none() {
             self.scroll.scroll_to_bottom();
         }
+        self.follow_file(window, cx);
         self.read_output();
         if !cx.has_active_drag() && self.dropping {
             self.dropping = false;
@@ -211,7 +212,7 @@ impl ThreadWindow {
             })
             // gpui's scroll `div` does not stop propagation (`paint_scroll_listener`), and has
             // scrolled by now.
-            .on_scroll_wheel(cx.listener(|t, e, w, cx| {
+            .on_scroll(cx.listener(|t, e, w, cx| {
                 if t.carried {
                     return;
                 }

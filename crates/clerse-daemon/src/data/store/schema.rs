@@ -11,6 +11,9 @@ pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0006_figure_asides.sql"),
     include_str!("../../../migrations/0007_canvas_chats.sql"),
     include_str!("../../../migrations/0008_messages.sql"),
+    include_str!("../../../migrations/0009_folder_answers.sql"),
+    include_str!("../../../migrations/0010_project_home.sql"),
+    include_str!("../../../migrations/0011_chat_repos.sql"),
 ];
 
 const APPLICATION_ID: i64 = 0x436C_7273;
@@ -267,6 +270,129 @@ mod tests {
     }
 
     #[test]
+    fn the_answers_about_a_folder_move_to_its_path_as_they_were() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("canvas.db");
+        let conn = Connection::open(&path).unwrap();
+        migrate(&conn, &MIGRATIONS[..8]).unwrap();
+        let object = r#"{"claude":"yes",  "seen":{".mcp.json":"ab"},"at":5,"later":[1.50]}"#;
+        conn.execute_batch(
+            "INSERT INTO projects (id, path, name, created_at)
+                 VALUES (1, '/a', 'a', 1), (2, '/b', 'b', 1), (12, '/c', 'c', 1);
+             INSERT INTO settings VALUES ('project:1', 'folder_antigravity', '\"yes\"'),
+                 ('project:2', 'folder_claude', '\"no\"'), ('project:2', 'other', '\"no\"'),
+                 ('project:99', 'folder_claude', '\"yes\"'), ('global', 'model', '\"m\"');",
+        )
+        .unwrap();
+        let add = "INSERT INTO settings VALUES (?1, 'folder_claude', ?2)";
+        for project in ["project:1", "project:12"] {
+            conn.execute(add, [project, object]).unwrap();
+        }
+        drop(conn);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.put_aside(), None);
+        let rows = |sql: &str| -> Vec<[String; 3]> {
+            let db = store.db();
+            let mut stmt = db.prepare(sql).unwrap();
+            let row = |r: &rusqlite::Row| Ok([r.get(0)?, r.get(1)?, r.get(2)?]);
+            let all = stmt.query_map([], row).unwrap();
+            all.map(Result::unwrap).collect()
+        };
+        let answers = "SELECT path, driver, answer_json FROM folder_answers ORDER BY 1, 2";
+        let want = [
+            ["/a", "antigravity", r#""yes""#],
+            ["/a", "claude", object],
+            ["/b", "claude", r#""no""#],
+            ["/c", "claude", object],
+        ];
+        assert_eq!(rows(answers), want);
+        let kept = [
+            ["global", "model", r#""m""#],
+            ["project:2", "other", r#""no""#],
+        ];
+        assert_eq!(rows("SELECT * FROM settings ORDER BY 1"), kept);
+    }
+
+    #[test]
+    fn the_projects_of_before_keep_their_rules_in_the_repo_and_have_no_folder_of_clerse() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("canvas.db");
+        let conn = Connection::open(&path).unwrap();
+        migrate(&conn, &MIGRATIONS[..9]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, path, name, created_at, state)
+                 VALUES (1, '/a', 'a', 1, 'active'), (2, '/b', 'b', 1, 'archived');",
+        )
+        .unwrap();
+        drop(conn);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.put_aside(), None);
+        let db = store.db();
+        let mut stmt = db
+            .prepare("SELECT path, home, rules_go FROM projects ORDER BY id")
+            .unwrap();
+        let rows: Vec<(String, Option<String>, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let row = |path: &str| (path.to_owned(), None, "repo".to_owned());
+        assert_eq!(rows, [row("/a"), row("/b")]);
+        for wrong in [
+            "UPDATE projects SET rules_go = 'clerse' WHERE id = 1",
+            "UPDATE projects SET home = '/h'",
+        ] {
+            assert!(db.execute(wrong, []).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn each_chat_of_before_has_its_projects_folder_and_no_other_node_has_a_repo() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("canvas.db");
+        let conn = Connection::open(&path).unwrap();
+        migrate(&conn, &MIGRATIONS[..10]).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO projects (id, path, name, created_at, home) VALUES (1, '/a', 'a', 1, NULL),
+                   (2, '/b', 'b', 1, '/home/b'), (3, '/home/blank', 'blank', 1, '/home/blank');
+             INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, created_at,
+                                updated_at, deleted_at, deleted_seq)
+                 VALUES (1, 1, NULL, 'user', 'done', '{"text":"a chat"}', 1, 1, NULL, NULL),
+                        (2, 1, 1, 'assistant', 'done', '{"text":"a reply"}', 1, 1, NULL, NULL),
+                        (3, 1, 2, 'user', 'done', '{"branch_head":true}', 1, 1, NULL, NULL),
+                        (4, 1, NULL, 'user', 'done', '{"branch_head":true,"branch_of":1}', 1, 1,
+                         NULL, NULL),
+                        (5, 1, NULL, 'user', 'done', '{"branch_head":true,"detached_from":1}', 1, 1,
+                         NULL, NULL),
+                        (6, 2, NULL, 'user', 'draft', '{}', 1, 1, NULL, NULL),
+                        (7, 2, NULL, 'user', 'done', '{"state":"archived"}', 1, 1, 9, 9),
+                        (8, 3, NULL, 'user', 'done', '{"text":"in a blank project"}', 1, 1, NULL,
+                         NULL);
+             INSERT INTO agents (id, project_id, chat_id, parent_node_id, tool_call_id, status,
+                                 info_json, started_at)
+                 VALUES (1, 1, 1, 2, 't', 'done', '{}', 1);
+             INSERT INTO nodes (id, project_id, resend_of, agent_id, role, status, content_json,
+                                created_at, updated_at)
+                 VALUES (9, 1, NULL, 1, 'user', 'done', '{"text":"a helper"}', 1, 1);
+             UPDATE nodes SET replaced = 1 WHERE id = 1;
+             INSERT INTO nodes (id, project_id, resend_of, role, status, content_json, created_at,
+                                updated_at)
+                 VALUES (10, 1, 1, 'user', 'done', '{"text":"a retry"}', 1, 1);"#,
+        )
+        .unwrap();
+        drop(conn);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.put_aside(), None);
+        let db = store.db();
+        let all = "SELECT chat_id, path, position FROM chat_repos ORDER BY chat_id, position";
+        let mut stmt = db.prepare(all).unwrap();
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)));
+        let rows: Vec<(i64, String, i64)> = rows.unwrap().map(Result::unwrap).collect();
+        let want = [(1, "/a"), (5, "/a"), (6, "/b"), (7, "/b")];
+        assert_eq!(rows, want.map(|(chat, path)| (chat, path.to_owned(), 0)));
+    }
+
+    #[test]
     fn a_database_from_before_figures_keeps_its_side_questions_and_takes_new_ones() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("canvas.db");
@@ -311,12 +437,17 @@ mod tests {
                 let all = "SELECT sql FROM sqlite_schema WHERE type = 'index' AND sql NOT NULL";
                 texts(db, &format!("{all} AND tbl_name = '{table}' ORDER BY name"))
             };
-            old_tables.iter().flat_map(of).collect()
+            let mut all: Vec<_> = old_tables.iter().flat_map(of).collect();
+            all.sort();
+            all
         };
-        let before = (rows(&conn), indexes(&conn));
+        let mut before = (rows(&conn), indexes(&conn));
         assert_eq!(before.0.len(), 6);
         assert!(before.1.len() > 3, "{:?}", before.1);
         drop(conn);
+        let new = "CREATE UNIQUE INDEX projects_by_home ON projects(home)";
+        before.1.push(new.into());
+        before.1.sort();
         let store = Store::open(&path).unwrap();
         assert_eq!(store.put_aside(), None);
         let after = |db: &Connection| (rows(db), indexes(db));

@@ -725,6 +725,7 @@ mod blank_note {
             item,
             place: None,
             calls: vec![],
+            plan: vec![],
             created_at: 0,
             updated_at: 0,
         }
@@ -970,11 +971,298 @@ fn a_view_of_an_agents_call_brings_the_call() {
     crate::features::agents::settle(&f.app, starts.id, clerse_protocol::AgentStatus::Done);
     let mut told = vec![];
     while let Ok((_, e)) = events.try_recv() {
-        if let Event::ViewUpdated { view } = &*e {
+        if let Event::ViewUpdated { view } = &e.event {
             told.push(view.calls[0].result.clone());
         }
     }
     assert_eq!(told, [Some("two files".to_owned())]);
+}
+
+impl Fixture {
+    fn turn(&self, parent: Option<NodeId>, content: NodeContent) -> [NodeId; 2] {
+        let asks = self.node(parent, Role::User, content).id;
+        let says = self.node(Some(asks), Role::Assistant, NodeContent::default());
+        [asks, says.id]
+    }
+
+    fn plans(&self, node: NodeId, step: &str) {
+        let task = json!({"id": "1", "subject": step, "status": "pending"});
+        let set = self.app.store.update_plan(node, |tasks, _| {
+            *tasks = vec![serde_json::from_value(task).unwrap()];
+            true
+        });
+        set.unwrap();
+    }
+
+    fn deleted_at(&self, node: NodeId, at: i64) {
+        assert!(self.app.store.soft_delete_node(node).unwrap());
+        let sql = "UPDATE nodes SET deleted_at = ?2 WHERE COALESCE(resend_of, id) = ?1";
+        let db = rusqlite::Connection::open(self._dir.path().join("clerse.db")).unwrap();
+        let changed = db.execute(sql, [node, at]).unwrap();
+        assert!(changed > 0);
+    }
+
+    fn progress(
+        &self,
+        node: NodeId,
+        shows: Option<NodeId>,
+        linked: Option<NodeId>,
+        mine: &str,
+    ) -> ViewId {
+        let item = json!({"kind": "progress", "title": "p", "node_id": shows, "text": mine});
+        let item = serde_json::from_value(item).unwrap();
+        (self.app.store)
+            .insert_view(self.pid, Some(node), linked, ViewState::Open, item)
+            .unwrap()
+            .id
+    }
+
+    fn steps_told(&self, card: ViewId) -> Vec<String> {
+        let views = self.app.store.list_views(self.pid).unwrap();
+        let view = json!(views.iter().find(|v| v.id == card).unwrap());
+        let one = json!(self.app.store.get_view(card).unwrap().unwrap());
+        assert_eq!(view, one, "listed and read alone");
+        let steps = view["plan"].as_array().cloned().unwrap_or_default();
+        steps
+            .iter()
+            .map(|t| t["subject"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn sent_to(&self, chat: NodeId) -> Vec<String> {
+        let linked = linked_context(&self.app, self.pid, &[chat], &[]).unwrap();
+        linked.into_iter().map(|(_, a)| a.data).collect()
+    }
+}
+
+fn branch_at(message: NodeId) -> NodeContent {
+    NodeContent {
+        branch_head: true,
+        branch_of: Some(message),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_progress_card_handed_to_another_chat_shows_the_plan_of_its_own_message() {
+    for (old_plan, told, sent) in [
+        (true, vec!["old"], "- [ ] #1 old\n- [ ] mine"),
+        (false, vec![], "- [ ] mine"),
+    ] {
+        let f = Fixture::new();
+        let [old, says] = f.turn(None, NodeContent::default());
+        if old_plan {
+            f.plans(says, "old");
+        }
+        let [_, newer] = f.turn(Some(says), NodeContent::default());
+        f.plans(newer, "newer");
+        let [new, answer] = f.turn(None, NodeContent::default());
+        f.plans(answer, "new");
+        let card = f.progress(new, Some(says), Some(new), "- [ ] mine\n");
+        for when in ["visible", "hidden", "erased"] {
+            match when {
+                "hidden" => f.deleted_at(old, 1),
+                "erased" => assert!(f.app.store.erase_chat(old).unwrap()),
+                _ => {}
+            }
+            assert_eq!(f.steps_told(card), told, "{when}");
+            assert_eq!(f.sent_to(new), [sent], "{when}");
+        }
+    }
+}
+
+#[test]
+fn a_chat_gets_its_own_progress_card_beside_one_that_shows_another_plan() {
+    let f = Fixture::new();
+    let [old, says] = f.turn(None, NodeContent::default());
+    let [new, _] = f.turn(None, NodeContent::default());
+    let [gone, _] = f.turn(Some(new), NodeContent::default());
+    let handed = f.progress(new, Some(says), None, "");
+    let of_a_deleted_message = f.progress(gone, None, None, "");
+    f.deleted_at(gone, 1);
+    f.deleted_at(old, 2);
+    let open = || {
+        let item = json!({"kind": "progress", "title": "p"});
+        let item = serde_json::from_value(item).unwrap();
+        create(&f.app, f.pid, Some(new), None, ViewState::Open, item)
+            .unwrap()
+            .id
+    };
+    let own = open();
+    assert!(![handed, of_a_deleted_message].contains(&own));
+    assert_eq!(open(), own, "the same card again");
+}
+
+#[test]
+fn a_progress_card_keeps_the_plan_it_showed_last_when_its_branch_or_chat_goes() {
+    let f = Fixture::new();
+    let [head, first] = f.turn(None, NodeContent::default());
+    f.plans(first, "first");
+    let [branch, _] = f.turn(Some(first), NodeContent::default());
+    let [other, _] = f.turn(None, NodeContent::default());
+    let card = f.progress(branch, None, Some(other), "");
+    let [_, shown] = f.turn(Some(first), NodeContent::default());
+    f.plans(shown, "shown");
+    let [deleted_before, says] = f.turn(Some(first), NodeContent::default());
+    f.plans(says, "deleted before");
+    assert_eq!(f.steps_told(card), [""; 0], "`plan.get` has it");
+
+    f.deleted_at(deleted_before, 1);
+    f.deleted_at(branch, 2);
+    let now = || (f.steps_told(card), f.sent_to(other));
+    let as_shown = (vec!["shown".to_owned()], vec!["- [ ] #1 shown".to_owned()]);
+    assert_eq!(now(), as_shown, "its branch is deleted");
+    let [_, newer] = f.turn(Some(shown), NodeContent::default());
+    f.plans(newer, "newer");
+    assert_eq!(now(), as_shown, "the chat went on");
+    f.deleted_at(head, 3);
+    assert_eq!(now(), as_shown, "its chat is hidden");
+    assert!(f.app.store.erase_chat(head).unwrap());
+    assert_eq!(now(), as_shown, "its chat is erased");
+}
+
+#[test]
+fn a_hidden_progress_card_keeps_its_plan_when_a_branch_deleted_before_it_comes_back() {
+    let f = Fixture::new();
+    let [head, first] = f.turn(None, NodeContent::default());
+    f.plans(first, "first");
+    let [branch, shown] = f.turn(Some(first), NodeContent::default());
+    f.plans(shown, "shown");
+    let [newest, says] = f.turn(Some(first), NodeContent::default());
+    f.plans(says, "newest");
+    let card = f.progress(branch, None, None, "");
+    let [below, away] = [(); 2].map(|()| f.progress(shown, None, None, ""));
+    let s = &f.app.store;
+    s.soft_delete_node(newest).unwrap();
+    s.soft_delete_view(away).unwrap();
+    s.soft_delete_node(branch).unwrap();
+    s.restore_node(newest).unwrap();
+    assert_eq!(f.steps_told(card), ["shown"], "the other branch is back");
+    s.restore_view(away).unwrap();
+    assert_eq!(f.steps_told(away), ["shown"], "deleted before its branch");
+    s.soft_delete_node(shown).unwrap();
+    assert_eq!(f.steps_told(below), ["shown"], "deleted once more");
+    s.soft_delete_node(head).unwrap();
+    assert_eq!(f.steps_told(card), ["shown"], "its chat is hidden");
+    assert!(s.erase_chat(head).unwrap());
+    assert_eq!(f.steps_told(card), ["shown"], "its chat is erased");
+
+    let [_, first] = f.turn(None, NodeContent::default());
+    let [branch, says] = f.turn(Some(first), NodeContent::default());
+    f.plans(says, "once");
+    let card = f.progress(branch, None, None, "");
+    s.soft_delete_node(branch).unwrap();
+    s.restore_node(branch).unwrap();
+    let [_, says] = f.turn(Some(says), NodeContent::default());
+    f.plans(says, "then");
+    s.soft_delete_node(branch).unwrap();
+    assert_eq!(f.steps_told(card), ["then"], "deleted a second time");
+}
+
+#[test]
+fn a_linked_progress_card_sends_the_newest_plan_of_its_whole_chat() {
+    let f = Fixture::new();
+    let [head, first] = f.turn(None, NodeContent::default());
+    let [_, main] = f.turn(Some(first), NodeContent::default());
+    f.plans(main, "main");
+    let [other, _] = f.turn(None, NodeContent::default());
+    f.progress(head, None, Some(other), "");
+    assert_eq!(f.sent_to(other), ["- [ ] #1 main"]);
+    let [_, in_branch] = f.turn(Some(first), NodeContent::default());
+    f.plans(in_branch, "branch");
+    assert_eq!(f.sent_to(other), ["- [ ] #1 branch"]);
+    let [at_first, says] = f.turn(None, branch_at(head));
+    f.plans(says, "at the first message");
+    assert_eq!(f.sent_to(other), ["- [ ] #1 at the first message"]);
+    f.app.store.soft_delete_node(at_first).unwrap();
+    f.node(Some(first), Role::User, NodeContent::default());
+    assert_eq!(f.sent_to(other), ["- [ ] #1 branch"], "no reply yet");
+}
+
+#[test]
+fn a_changed_plan_is_told_with_the_cards_that_bring_it() {
+    let f = Fixture::new();
+    let [_, says] = f.turn(None, NodeContent::default());
+    f.plans(says, "old");
+    let [gone, _] = f.turn(Some(says), NodeContent::default());
+    let [new, answer] = f.turn(None, NodeContent::default());
+    f.plans(answer, "new");
+    let pinned = f.progress(new, Some(says), None, "");
+    let below = f.progress(new, Some(gone), None, "");
+    let hidden = f.progress(gone, None, None, "");
+    f.progress(new, Some(answer), None, "");
+    f.progress(says, None, None, "");
+    let deleted = f.progress(new, Some(says), None, "");
+    f.app.store.soft_delete_view(deleted).unwrap();
+    f.deleted_at(gone, 1);
+    let mut events = f.app.events.subscribe();
+    let step = |text: &str| crate::drivers::event::PlanStep {
+        text: text.into(),
+        status: TaskStatus::Completed,
+    };
+    crate::features::plan::replace(&f.app, f.pid, says, vec![step("done")]);
+    let told = std::iter::from_fn(|| events.try_recv().ok()).filter_map(|(_, e)| {
+        let event = json!(e.event);
+        let view = &event["view"];
+        Some((view["id"].as_i64()?, view["plan"][0]["subject"].clone()))
+    });
+    let told: Vec<_> = told.collect();
+    assert_eq!(told, [pinned, below, hidden].map(|id| (id, json!("done"))));
+}
+
+#[test]
+fn a_chat_is_sent_the_card_of_its_own_message_once_that_is_deleted() {
+    let f = Fixture::new();
+    let [head, says] = f.turn(None, NodeContent::default());
+    let [gone, reply] = f.turn(Some(says), NodeContent::default());
+    f.plans(reply, "gone");
+    f.progress(gone, None, Some(head), "");
+    assert_eq!(f.sent_to(head), [""; 0], "it knows its own plan");
+    f.deleted_at(gone, 1);
+    assert_eq!(f.sent_to(head), ["- [ ] #1 gone"]);
+}
+
+#[test]
+fn the_last_plan_of_a_hidden_chat_counts_its_retries_and_branches_at_the_first_message() {
+    let f = Fixture::new();
+    let [head, _] = f.turn(None, NodeContent::default());
+    let retry = NodeContent {
+        resend_of: Some(head),
+        ..Default::default()
+    };
+    let card = f.progress(head, None, None, "");
+    let [_, retried] = f.turn(None, retry);
+    f.plans(retried, "retried");
+    f.deleted_at(head, 1);
+    assert_eq!(f.steps_told(card), ["retried"]);
+
+    let [head, _] = f.turn(None, NodeContent::default());
+    let [gone, _] = f.turn(None, branch_at(head));
+    let [nested, says] = f.turn(None, branch_at(gone));
+    f.plans(says, "nested");
+    let [_, newest] = f.turn(None, branch_at(head));
+    f.plans(newest, "newest");
+    let of_gone = f.progress(gone, None, None, "");
+    let of_nested = f.progress(nested, None, None, "");
+    f.deleted_at(gone, 2);
+    f.deleted_at(nested, 3);
+    assert_eq!(f.steps_told(of_gone), ["newest"], "it was in the chat");
+    assert_eq!(f.steps_told(of_nested), ["nested"], "it stood alone");
+}
+
+#[test]
+fn a_hidden_progress_card_has_no_plan_from_before_a_clear() {
+    let f = Fixture::new();
+    let [head, says] = f.turn(None, NodeContent::default());
+    f.plans(says, "before");
+    let card = f.progress(head, None, None, "");
+    let cleared = NodeContent {
+        session_epoch: 1,
+        ..Default::default()
+    };
+    f.turn(Some(says), cleared);
+    f.deleted_at(head, 1);
+    assert_eq!(f.steps_told(card), [""; 0]);
 }
 
 #[test]
@@ -1005,7 +1293,7 @@ fn the_last_word_on_a_deleted_view_is_its_delete() {
     let mut last = HashMap::new();
     loop {
         match events.try_recv().map(|(_, event)| event) {
-            Ok(event) => match &*event {
+            Ok(event) => match &event.event {
                 Event::ViewDeleted { view_id } => drop(last.insert(*view_id, false)),
                 Event::ViewUpdated { view } => drop(last.insert(view.id, true)),
                 _ => {}

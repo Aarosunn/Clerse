@@ -1,4 +1,5 @@
 use super::md_table::md_table;
+use super::new_parts::{Light, NextLight};
 use super::reply_formula::ReplyFormula;
 use super::*;
 use crate::icons::{Icon, icon};
@@ -70,6 +71,7 @@ pub enum Align {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Block {
+    FileHead(Vec<Inline>),
     Paragraph(Vec<Inline>),
     Heading {
         level: u8,
@@ -109,7 +111,7 @@ pub fn block_text(b: &Block) -> String {
             .unwrap_or_default()
     };
     match b {
-        Block::Paragraph(v) | Block::Heading { inlines: v, .. } => words(v),
+        Block::FileHead(v) | Block::Paragraph(v) | Block::Heading { inlines: v, .. } => words(v),
         Block::List { items, .. } => (items.first()).map_or(String::new(), |i| first(&i.blocks)),
         Block::CodeBlock { text, .. } | Block::Formula(text) => text.clone(),
         Block::Quote(inner) => first(inner),
@@ -127,7 +129,9 @@ pub fn inlines_bytes(v: &[Inline]) -> usize {
 
 pub fn block_bytes(b: &Block) -> usize {
     match b {
-        Block::Paragraph(v) | Block::Heading { inlines: v, .. } => inlines_bytes(v),
+        Block::FileHead(v) | Block::Paragraph(v) | Block::Heading { inlines: v, .. } => {
+            inlines_bytes(v)
+        }
         Block::List { items, .. } => items.iter().map(|i| text_bytes(&i.blocks)).sum(),
         Block::CodeBlock { text, .. } | Block::Formula(text) => text.len(),
         Block::Quote(inner) => text_bytes(inner),
@@ -176,7 +180,7 @@ static NOTE: Measures = Measures {
     headings: [19. / TYPE_BODY, 16. / TYPE_BODY, 1.],
     heading_line: Some(1.35),
     heading_top: 8. / TYPE_BODY,
-    block_gap: 10. / TYPE_BODY,
+    block_gap: NOTE_BLOCK_GAP / TYPE_BODY,
     item_gap: 4. / TYPE_BODY,
     in_item_gap: 4. / TYPE_BODY,
     marker: 18. / TYPE_BODY,
@@ -188,11 +192,19 @@ static NOTE: Measures = Measures {
 };
 
 pub const NOTE_LINE: f32 = 1.6;
+pub const NOTE_BLOCK_GAP: f32 = 10.;
 pub const NOTE_PAD: (f32, f32) = (16., 14.);
 pub const NOTE_HINT: &str = "Write a note";
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PartsBefore {
+    pub texts: usize,
+    pub checkboxes: usize,
+}
+
 struct NoteParts {
     texts: DrawnTexts,
+    before: PartsBefore,
     checkboxes: Cell<usize>,
     edition: usize,
     on_tick: ItemHandler,
@@ -234,21 +246,19 @@ impl NoteParts {
     }
 }
 
-pub fn note_page(blocks: &Blocks, texts: &DrawnTexts, edition: usize, on_tick: ItemHandler) -> Div {
-    let (x, y) = NOTE_PAD;
-    let page = (div().flex_grow().flex_shrink_0().px(u(x)).py(u(y))).cursor_text();
-    if blocks.is_empty() {
-        let hint = text(TYPE_BODY, NOTE_PLACEHOLDER).line_height(gpui::relative(NOTE_LINE));
-        return page.child(hint.child(NOTE_HINT));
-    }
+pub fn note_words(blocks: &Blocks) -> Markdown {
     let mut words = markdown_shared(blocks.clone(), TYPE_BODY).line(NOTE_LINE);
     words.cx.measures = &NOTE;
-    words.note = Some(NoteParts {
-        texts: texts.clone(),
-        checkboxes: Cell::new(0),
-        edition,
-        on_tick,
-    });
+    words
+}
+
+pub fn note_page(words: Markdown, hint: SharedString) -> Div {
+    let (x, y) = NOTE_PAD;
+    let page = (div().flex_grow_1().flex_shrink_0().px(u(x)).py(u(y))).cursor_text();
+    if words.blocks.is_empty() {
+        let words = text(TYPE_BODY, NOTE_PLACEHOLDER).line_height(gpui::relative(NOTE_LINE));
+        return page.child(words.child(hint));
+    }
     page.child(words)
 }
 
@@ -262,6 +272,9 @@ struct Ctx<'a> {
     measures: &'static Measures,
     note: Option<&'a NoteParts>,
     figures: Option<&'a DrawFigure>,
+    lights: Option<&'a NextLight>,
+    marker_room: f32,
+    lit_above: f32,
 }
 
 impl Ctx<'static> {
@@ -275,12 +288,19 @@ impl Ctx<'static> {
             measures,
             note: _,
             figures: _,
+            lights: _,
+            marker_room: _,
+            lit_above: _,
         } = self;
         (size, color, agent, line, growing, measures)
     }
 }
 
 impl Ctx<'_> {
+    fn next_light(self) -> Option<Light> {
+        self.lights.and_then(NextLight::take)
+    }
+
     fn at_end(self, last: bool) -> Self {
         Ctx {
             growing: self.growing && last,
@@ -304,6 +324,7 @@ pub struct Markdown {
     blocks: Blocks,
     cx: Ctx<'static>,
     note: Option<NoteParts>,
+    new: NewParts,
     fade: Option<Fade>,
     id: ElementId,
     span: Option<BlockSpan>,
@@ -351,8 +372,12 @@ pub fn markdown_shared(blocks: Blocks, size: f32) -> Markdown {
             measures: &REPLY,
             note: None,
             figures: None,
+            lights: None,
+            marker_room: 0.,
+            lit_above: LIT_AROUND,
         },
         note: None,
+        new: NewParts::default(),
         fade: None,
         id: "md".into(),
         span: None,
@@ -388,12 +413,32 @@ impl Markdown {
         self.span = span;
         self
     }
+    pub fn editable(
+        mut self,
+        texts: &DrawnTexts,
+        before: PartsBefore,
+        edition: usize,
+        on_tick: ItemHandler,
+    ) -> Self {
+        self.note = Some(NoteParts {
+            texts: texts.clone(),
+            before,
+            checkboxes: Cell::default(),
+            edition,
+            on_tick,
+        });
+        self
+    }
     pub fn on_block_height(mut self, f: BlockSeen) -> Self {
         self.seen = Some(f);
         self
     }
     pub fn kept(mut self, within: f32, growing: bool) -> Self {
         self.kept = Some(Kept { within, growing });
+        self
+    }
+    pub fn new_parts(mut self, new: &NewParts) -> Self {
+        self.new = new.clone();
         self
     }
     pub fn figures(mut self, draw: Option<DrawFigure>) -> Self {
@@ -412,9 +457,10 @@ impl RenderOnce for Markdown {
         let (blocks, rem) = (self.blocks.clone(), window.rem_size());
         let changing = self.fade.is_some() || self.trail.is_some();
         let base = path.clone();
-        let place = |i: usize, shown: bool, draw: &mut dyn FnMut() -> AnyElement| {
+        let place = |i: usize, shown: bool, draw: Draw| {
+            let lights = self.new.that_shine(i);
             if self.kept.is_none() && self.seen.is_none() {
-                return draw();
+                return draw(lights.as_ref());
             }
             let shows = BlockShows {
                 blocks: blocks.clone(),
@@ -429,7 +475,7 @@ impl RenderOnce for Markdown {
             let last = i + 1 == blocks.len();
             let keeps = (self.kept).is_some_and(|kept| !last || !(kept.growing || changing));
             if !keeps || !shown {
-                el = el.instead(draw());
+                el = el.instead(draw(lights.as_ref()));
             }
             if let Some(seen) = self.seen.clone() {
                 el = el.on_height(move |h| seen(i, h));
@@ -443,7 +489,8 @@ impl RenderOnce for Markdown {
             ..self.cx
         };
         if let Some(note) = &self.note {
-            note.texts.clear();
+            note.texts.start_at(note.before.texts);
+            note.checkboxes.set(note.before.checkboxes);
         }
         let column = if self.span.is_none() && self.seen.is_none() {
             blocks_gap(
@@ -471,7 +518,8 @@ impl RenderOnce for Markdown {
     }
 }
 
-type Place<'a> = &'a dyn Fn(usize, bool, &mut dyn FnMut() -> AnyElement) -> AnyElement;
+type Draw<'a> = &'a mut dyn FnMut(Option<&NextLight>) -> AnyElement;
+type Place<'a> = &'a dyn Fn(usize, bool, Draw) -> AnyElement;
 
 fn kept_block(shows: &BlockShows, _: &mut Window, _: &mut App) -> AnyElement {
     let path = format!("{}.{}", shows.path, shows.i);
@@ -501,7 +549,7 @@ fn spanned(
     let last = bs.len().saturating_sub(1);
     let shown = span.shown.start.min(bs.len())..span.shown.end.min(bs.len());
     let blank = |h: f64| (div().flex_none().h(gpui::px(h as f32))).into_any_element();
-    let mut build = |i: usize| {
+    let mut build = |i: usize, cx: Ctx| {
         block(
             &bs[i],
             cx.at_end(i == last),
@@ -512,10 +560,11 @@ fn spanned(
         )
     };
     let built: Vec<_> = (shown.clone())
-        .map(|i| place(i, true, &mut || build(i)))
+        .map(|i| place(i, true, &mut |lights| build(i, Ctx { lights, ..cx })))
         .collect();
+    let unseen = Ctx { note: None, ..cx };
     let beside: Vec<_> = (span.beside.start..span.beside.end.min(bs.len()))
-        .map(|i| place(i, false, &mut || build(i)))
+        .map(|i| place(i, false, &mut |lights| build(i, Ctx { lights, ..unseen })))
         .collect();
     div()
         .relative()
@@ -542,7 +591,7 @@ fn spanned(
 
 fn blocks(bs: &[Block], cx: Ctx, fade: Option<Fade>, path: &str) -> Div {
     let bs = (bs.len(), bs.iter());
-    blocks_gap(bs, cx, fade, path, None, &|_, _, draw| draw())
+    blocks_gap(bs, cx, fade, path, None, &|_, _, draw| draw(cx.lights))
 }
 
 fn blocks_gap<'a>(
@@ -561,10 +610,10 @@ fn blocks_gap<'a>(
         .flex_col()
         .gap(u(cx.size * cx.measures.block_gap))
         .children(bs.enumerate().map(|(i, b)| {
-            place(i, true, &mut || {
+            place(i, true, &mut |lights| {
                 block(
                     b,
-                    cx.at_end(i == last),
+                    Ctx { lights, ..cx }.at_end(i == last),
                     fade.filter(|_| i == last),
                     i == 0,
                     &format!("{path}.{i}"),
@@ -584,6 +633,26 @@ fn prose_of(inlines: &[Inline], cx: Ctx, size: f32) -> Prose {
         .noted(cx.note.map(|note| note.texts.next()))
 }
 
+const LIT_AROUND: f32 = 4.;
+const LIT_ABOVE_IN_LIST: f32 = 1.;
+const LIT_RADIUS: f32 = 5.;
+
+fn lit(el: impl IntoElement, cx: Ctx, marker_room: f32) -> AnyElement {
+    let Some(light) = cx.next_light() else {
+        return el.into_any_element();
+    };
+    let behind = (div().absolute())
+        .top(u(-cx.lit_above))
+        .bottom(u(-cx.lit_above))
+        .left(u(-LIT_AROUND - marker_room))
+        .right(u(-LIT_AROUND))
+        .child(light.rounded(LIT_RADIUS));
+    (div().relative().w_full())
+        .child(behind)
+        .child(el)
+        .into_any_element()
+}
+
 fn block(
     b: &Block,
     cx: Ctx,
@@ -593,10 +662,9 @@ fn block(
     trail: Option<Trail>,
 ) -> AnyElement {
     if let Block::Paragraph(inl) = b {
-        return prose_of(inl, cx, cx.size)
-            .fade(fade)
-            .trail(trail)
-            .into_any_element();
+        let words = prose_of(inl, cx, cx.size).fade(fade).trail(trail);
+        let marker_room = if first { cx.marker_room } else { 0. };
+        return lit(words, cx, marker_room);
     }
     let el = block_of(b, cx, fade, first, path);
     match trail {
@@ -619,6 +687,13 @@ fn block(
 
 fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> AnyElement {
     match b {
+        Block::FileHead(inl) => {
+            let quiet = Ctx {
+                color: TEXT_SECONDARY,
+                ..cx
+            };
+            lit(prose_of(inl, quiet, cx.size).fade(fade), cx, 0.)
+        }
         Block::Paragraph(inl) => prose_of(inl, cx, cx.size).fade(fade).into_any_element(),
         Block::Heading { level, inlines } => {
             let nth = usize::from(*level).saturating_sub(1);
@@ -633,13 +708,12 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
                 line: cx.measures.heading_line.unwrap_or(cx.line),
                 ..cx
             };
+            let words = prose_of(inlines, cx, cx.size * k)
+                .weight(WEIGHT_SEMIBOLD)
+                .fade(fade);
             div()
                 .pt(u(top))
-                .child(
-                    prose_of(inlines, cx, cx.size * k)
-                        .weight(WEIGHT_SEMIBOLD)
-                        .fade(fade),
-                )
+                .child(lit(words, cx, 0.))
                 .into_any_element()
         }
         Block::List {
@@ -648,7 +722,7 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
             items,
         } => list(*ordered, *start, items, cx, fade, path).into_any_element(),
         Block::CodeBlock { lang, text } => {
-            let code = code_block(lang.as_deref(), text, cx, path);
+            let code = code_block(lang.as_deref(), text, cx, path, cx.next_light());
             match (cx.figures).filter(|_| is_figure(lang.as_deref())) {
                 Some(draw) => draw(FigureBlock {
                     path,
@@ -668,31 +742,39 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
                 inner,
                 Ctx {
                     color: TEXT_SECONDARY,
+                    marker_room: 0.,
                     ..cx
                 },
                 fade,
                 path,
             ))
             .into_any_element(),
-        Block::Rule => div()
-            .w_full()
-            .h(u(cx.size * 0.6 + 1.))
-            .pt(u(cx.size * 0.3))
-            .child(div().h(gpui::px(1.)).bg(color(cx.agent.grey(CHAT_LINE))))
-            .into_any_element(),
+        Block::Rule => {
+            let rule = div()
+                .w_full()
+                .h(u(cx.size * 0.6 + 1.))
+                .pt(u(cx.size * 0.3))
+                .child(div().h(gpui::px(1.)).bg(color(cx.agent.grey(CHAT_LINE))));
+            lit(rule, cx, 0.)
+        }
         Block::Table(t) => {
             let id = SharedString::from(format!("table{path}"));
             let prose = |inlines: &[Inline], size| prose_of(inlines, cx, size);
-            md_table(id, t, cx.size, cx.agent, cx.growing, prose).into_any_element()
+            md_table(id, t, cx.size, cx.agent, cx.growing, prose, || {
+                cx.next_light()
+            })
+            .into_any_element()
         }
-        Block::Formula(source) => ReplyFormula {
-            source: source.clone().into(),
-            size: cx.size,
-            color: cx.color,
-            id: path.to_string().into(),
-            or_code: code_block(None, source, cx, path),
+        Block::Formula(source) => {
+            let formula = ReplyFormula {
+                source: source.clone().into(),
+                size: cx.size,
+                color: cx.color,
+                id: path.to_string().into(),
+                or_code: code_block(None, source, cx, path, None),
+            };
+            lit(formula, cx, 0.)
         }
-        .into_any_element(),
     }
 }
 
@@ -758,19 +840,25 @@ fn list(
                         .bg(color(TEXT_HINT))
                 }
             };
-            let cx = cx.at_end(i + 1 == items.len());
+            let cx = Ctx {
+                marker_room: marker_w + cx.size * cx.measures.marker_gap,
+                lit_above: LIT_ABOVE_IN_LIST,
+                ..cx.at_end(i + 1 == items.len())
+            };
             let words = blocks(&it.blocks, cx, fade, &format!("{path}.{i}"))
                 .gap(u(cx.size * cx.measures.in_item_gap));
             div()
                 .w_full()
                 .flex()
+                .flex_row_reverse()
                 .gap(u(cx.size * cx.measures.marker_gap))
-                .child(mark)
                 .child(words.flex_1())
+                .child(mark)
         }))
 }
 
 const TASK_BOX: f32 = 0.95;
+const CODE_RADIUS: f32 = 8.;
 
 pub(super) fn task_box(done: bool, size: f32, agent: AgentLook) -> Div {
     let b = div()
@@ -789,7 +877,13 @@ pub(super) fn task_box(done: bool, size: f32, agent: AgentLook) -> Div {
     }
 }
 
-fn code_block(lang: Option<&str>, text: &str, cx: Ctx, path: &str) -> AnyElement {
+fn code_block(
+    lang: Option<&str>,
+    text: &str,
+    cx: Ctx,
+    path: &str,
+    light: Option<Light>,
+) -> AnyElement {
     let pad = cx.size * 0.85;
     let label = lang.filter(|l| !l.is_empty()).map(|l| {
         mono(TYPE_MONO_TINY, TEXT_HINT)
@@ -814,10 +908,12 @@ fn code_block(lang: Option<&str>, text: &str, cx: Ctx, path: &str) -> AnyElement
         .w_full()
         .min_w_0()
         .overflow_hidden()
-        .rounded(u(8.))
+        .rounded(u(CODE_RADIUS))
         .bg(color(cx.agent.grey(CHAT_RAISED)))
+        .relative()
         .flex()
         .flex_col()
+        .children(light.map(|light| light.rounded(CODE_RADIUS)))
         .children(label);
     sideways(SharedString::from(format!("code{path}")), frame, body).into_any_element()
 }

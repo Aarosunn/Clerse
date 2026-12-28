@@ -158,7 +158,7 @@ send_msg() {
   keys -M ctrl a -m ctrl -k BackSpace -s 200 "'$1'" -k Return
 }
 cvs() { q canvas.get '{"project_id":1}'; }
-secpos() { cvs | jq -c '[[(.sections // [])[] | [.x, .y]], [(.windows // [])[] | [.x, .y]]]'; }
+secpos() { cvs | jq -c '[(.sections // [])[] | [.x, .y]]'; }
 window_seen() { look_for_tab; [ -n "$TX" ]; }
 relaunch_ui() {
   live_stop_ui; live_launch_ui
@@ -170,7 +170,7 @@ ensure_window() {
   window_seen && return 0
   undo_all
   window_seen && return 0
-  q canvas.set '{"project_id":1,"layout":{"camera":{"x":-102.4444,"y":-11.3333,"zoom":0.9},"windows":[]}}' >/dev/null
+  q canvas.set '{"project_id":1,"layout":{"camera":{"x":-102.4444,"y":-11.3333,"zoom":0.9}}}' >/dev/null
   relaunch_ui
 }
 pending_gt0() { [ "$(pending_n)" != 0 ]; }
@@ -318,7 +318,7 @@ c_drag_20x() {
   b=$(secpos)
   detail="20 drags out and back, each seen to land: section $a -> $b"
   [ "$a" = "$b" ] || { fail "the card did not come back to its place: $a -> $b"; undo_all; return 1; }
-  [ "$a" != "[[],[]]" ] || { fail "the control drag saved nothing: this case proved nothing"; return 1; }
+  [ "$a" != "[]" ] || { fail "the control drag saved nothing: this case proved nothing"; return 1; }
 }
 c_resize_during_drag() {
   profile default

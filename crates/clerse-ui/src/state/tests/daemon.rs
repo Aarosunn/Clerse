@@ -498,6 +498,7 @@ fn a_new_chat_takes_the_keys_from_a_waiting_request() {
             parent_id: parent,
             message_id: None,
             options: Default::default(),
+            repos: None,
         };
         let mut draft = node(9, parent, Role::User);
         draft.status = NodeStatus::Draft;
@@ -549,6 +550,7 @@ fn a_new_branch_and_a_new_chat_are_selected_without_a_word() {
         parent_id: None,
         message_id: None,
         options: Default::default(),
+        repos: None,
     };
     m.on_response(&made, Ok(json!(node(20, None, Role::User))));
     assert_eq!((m.selected, m.status.as_str()), (Some(20), ""));

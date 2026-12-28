@@ -35,12 +35,48 @@ pub fn drops(from_win: &Rect, to_win: &Rect) -> bool {
 pub const DROP_OUT: f32 = 18.;
 const DROP_INSET: f32 = 26.;
 
-fn drop_path(l: &LinkSpec) -> Vec<Point> {
-    let t = &l.to_win;
-    let x = (l.from.x + DROP_OUT)
-        .max(t.x + DROP_INSET)
-        .min(t.x + t.w - DROP_INSET);
-    simplify(vec![l.from, Point { x, y: l.from.y }, Point { x, y: t.y }])
+fn drop_path(l: &LinkSpec, windows: &[Rect]) -> Vec<Point> {
+    let (chat, card) = (&l.from_win, &l.to_win);
+    let down = (l.from.x + DROP_OUT)
+        .max(card.x + DROP_INSET)
+        .min(card.x + card.w - DROP_INSET);
+    if down <= chat.x + chat.w && card.y > chat.y + chat.h {
+        return path_around_chat(l, down, windows);
+    }
+    let at = |x, y| Point { x, y };
+    simplify(vec![l.from, at(down, l.from.y), at(down, card.y)])
+}
+
+fn path_around_chat(l: &LinkSpec, down: f32, windows: &[Rect]) -> Vec<Point> {
+    let (chat, card) = (&l.from_win, &l.to_win);
+    let edge = chat.x + chat.w;
+    let room = windows
+        .iter()
+        .filter(|w| w.x >= edge && w.y < card.y && w.y + w.h > l.from.y)
+        .map(|w| w.x - edge)
+        .fold(f32::INFINITY, f32::min);
+    let out = edge + DROP_OUT.min(room / 2.);
+
+    let in_the_way = || windows.iter().filter(|w| w.x < out && w.x + w.w > down);
+    let gap_top = in_the_way()
+        .map(|w| w.y + w.h)
+        .filter(|&bottom| bottom <= card.y)
+        .fold(chat.y + chat.h, f32::max);
+    let gap_bottom = in_the_way()
+        .map(|w| w.y)
+        .filter(|&top| top > gap_top)
+        .fold(card.y, f32::min);
+    let across = (gap_top + gap_bottom) / 2.;
+
+    let at = |x, y| Point { x, y };
+    let mut path = vec![l.from, at(out, l.from.y), at(out, across)];
+    let widest_turn = (out - edge) + (across - gap_top);
+    let turn_end = out - 2. * widest_turn;
+    if turn_end > down {
+        path.push(at(turn_end, across));
+    }
+    path.extend([at(down, across), at(down, card.y)]);
+    path
 }
 
 pub fn entry(to_win: &Rect) -> Point {
@@ -59,7 +95,7 @@ pub fn route(links: &[LinkSpec], windows: &[Rect]) -> Vec<Vec<Point>> {
     let mut rest: Vec<usize> = vec![];
     for (i, l) in links.iter().enumerate() {
         if drops(&l.from_win, &l.to_win) {
-            out[i] = drop_path(l);
+            out[i] = drop_path(l, windows);
         } else {
             rest.push(i);
         }
@@ -467,6 +503,152 @@ mod tests {
         let p = &route(&[link], &[chat, viewer, wide])[0];
         assert_eq!(*p.last().unwrap(), entry(&viewer));
         assert!(p.iter().all(|q| q.x >= 893. && q.y < 1000.), "{p:?}");
+    }
+
+    fn right(w: &Rect) -> f32 {
+        w.x + w.w
+    }
+
+    fn bottom(w: &Rect) -> f32 {
+        w.y + w.h
+    }
+
+    fn line_from(chat: Rect, y: f32, card: Rect) -> LinkSpec {
+        LinkSpec {
+            from: Point { x: right(&chat), y },
+            from_win: chat,
+            to_win: card,
+        }
+    }
+
+    fn crosses(path: &[Point], win: &Rect) -> bool {
+        path.windows(2).any(|p| {
+            let (a, b) = (p[0], p[1]);
+            a.x.min(b.x) < right(win)
+                && a.x.max(b.x) > win.x
+                && a.y.min(b.y) < bottom(win)
+                && a.y.max(b.y) > win.y
+        })
+    }
+
+    fn as_drawn(path: &[Point]) -> Vec<Point> {
+        let pts: Vec<_> = (path.iter())
+            .map(|p| gpui::point(gpui::px(p.x), gpui::px(p.y)))
+            .collect();
+        let radius = gpui::px(clerse_theme::tokens::VIEWER_LINK_RADIUS);
+        let line = clerse_theme::shapes::boxy_line(&pts, radius).unwrap();
+        (line.flatten().iter())
+            .map(|p| Point { x: p.x, y: p.y })
+            .collect()
+    }
+
+    fn check_drop(link: &LinkSpec, path: &[Point]) {
+        let (chat, card) = (&link.from_win, &link.to_win);
+        assert_eq!(path[0], link.from);
+        let end = path.last().unwrap();
+        assert_eq!(end.y, card.y, "ends on the top of {card:?}: {path:?}");
+        assert!(card.x < end.x && end.x < right(card), "{card:?}: {path:?}");
+        for p in path.windows(2) {
+            assert!(p[0].x == p[1].x || p[0].y == p[1].y, "diagonal: {path:?}");
+        }
+        assert!(path[1].x > right(chat), "on the edge, {card:?}: {path:?}");
+        assert!(!crosses(path, chat), "inside the chat, {card:?}: {path:?}");
+        assert!(!crosses(path, card), "inside the card, {card:?}: {path:?}");
+        let drawn = as_drawn(path);
+        assert!(!crosses(&drawn, chat), "a round corner, {card:?}: {path:?}");
+    }
+
+    const TALL_CHAT: Rect = Rect {
+        x: 0.,
+        y: 0.,
+        w: 872.,
+        h: 873.,
+    };
+
+    #[test]
+    fn a_line_to_a_card_below_goes_around_its_chat() {
+        let card = r(412., 954., 324., 600.);
+        let link = line_from(TALL_CHAT, 56., card);
+        let path = &route(&[link], &[TALL_CHAT, card])[0];
+        check_drop(&link, path);
+        let corners = simplify(path.clone());
+        let at = |x, y| Point { x, y };
+        let (out, down, between) = (872. + DROP_OUT, 736. - DROP_INSET, (873. + 954.) / 2.);
+        assert_eq!(
+            corners,
+            [
+                link.from,
+                at(out, 56.),
+                at(out, between),
+                at(down, between),
+                at(down, 954.)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_to_a_card_below_stays_outside_its_chat_wherever_the_card_stands() {
+        for gap in [1., 7., 14., 40., 81., 400.] {
+            for w in [120., 324., 600.] {
+                for x in [1., 100., 272., 412., 540., 574., 700., 771., 871.] {
+                    for y in [4., 436., 869.] {
+                        let card = r(x, 873. + gap, w, 300.);
+                        let link = line_from(TALL_CHAT, y, card);
+                        check_drop(&link, &route(&[link], &[TALL_CHAT, card])[0]);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_line_around_its_chat_keeps_clear_of_a_close_neighbour() {
+        let card = r(412., 954., 324., 600.);
+        for (room, out) in [(1., 0.5), (14., 7.), (36., 18.), (80., 18.)] {
+            let neighbour = r(872. + room, 0., 500., 1600.);
+            let link = line_from(TALL_CHAT, 56., card);
+            let path = &route(&[link], &[TALL_CHAT, card, neighbour])[0];
+            check_drop(&link, path);
+            assert_eq!(path[1].x, 872. + out, "{room} px of room");
+            assert!(!crosses(path, &neighbour), "{path:?}");
+        }
+        for (y, h) in [(-600., 640.), (1000., 600.)] {
+            let elsewhere = r(873., y, 500., h);
+            let link = line_from(TALL_CHAT, 56., card);
+            let path = &route(&[link], &[TALL_CHAT, card, elsewhere])[0];
+            assert_eq!(path[1].x, 872. + DROP_OUT, "not beside the line: {y}");
+        }
+    }
+
+    #[test]
+    fn lines_to_two_cards_below_one_chat_cross_neither_card() {
+        let beside = [r(60., 954., 324., 600.), r(412., 900., 324., 600.)];
+        let stacked = [r(412., 954., 324., 200.), r(380., 1200., 324., 200.)];
+        for cards in [beside, stacked] {
+            let links = cards.map(|card| line_from(TALL_CHAT, 56., card));
+            let paths = route(&links, &[TALL_CHAT, cards[0], cards[1]]);
+            for (link, path) in links.iter().zip(&paths) {
+                check_drop(link, path);
+                for card in &cards {
+                    assert!(!crosses(&as_drawn(path), card), "{card:?}: {path:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_card_that_overlaps_its_chat_keeps_the_straight_way_down() {
+        let card = r(412., 800., 324., 600.);
+        let link = line_from(TALL_CHAT, 56., card);
+        let down = 736. - DROP_INSET;
+        assert_eq!(
+            route(&[link], &[TALL_CHAT, card])[0],
+            [
+                link.from,
+                Point { x: down, y: 56. },
+                Point { x: down, y: 800. }
+            ]
+        );
     }
 
     #[test]

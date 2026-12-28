@@ -11,7 +11,8 @@ use clerse_math::font::Stroke;
 use clerse_math::math::{Ink, Placed};
 use clerse_math::page::{Area, Page, Stand};
 use gpui::{
-    App, Bounds, Font, Hsla, PathBuilder, Pixels, Point, ShapedLine, Window, fill, point, px, size,
+    App, Bounds, Font, Hsla, PathBuilder, Pixels, Point, ShapedLine, TextAlign, Window, fill,
+    point, px, size,
 };
 
 use super::*;
@@ -205,14 +206,28 @@ impl Brush<'_> {
     }
 
     fn words(&mut self, line: &ShapedLine, top: Point<Pixels>, cx: &mut App) {
-        if let Err(e) = line.paint(top, self.of.look.line, self.window, cx) {
+        if let Err(e) = line.paint(
+            top,
+            self.of.look.line,
+            TextAlign::Left,
+            None,
+            self.window,
+            cx,
+        ) {
             eprintln!("clerse-theme: a line with a formula was not drawn: {e}");
         }
     }
 
     fn small(&mut self, line: &ShapedLine, base: Point<Pixels>, cx: &mut App) {
         let top = base - point(px(0.), line.ascent);
-        if let Err(e) = line.paint(top, line.ascent + line.descent, self.window, cx) {
+        if let Err(e) = line.paint(
+            top,
+            line.ascent + line.descent,
+            TextAlign::Left,
+            None,
+            self.window,
+            cx,
+        ) {
             eprintln!("clerse-theme: a part of a formula was not drawn: {e}");
         }
     }
@@ -231,7 +246,7 @@ impl Brush<'_> {
             return base + px(away);
         }
         let scale = self.window.scale_factor();
-        let pixels = (f32::from(base) * scale).floor() + (away * scale).round();
+        let pixels = (f32::from(base) * scale - 0.5).ceil() + (away * scale).round();
         px((pixels + INSIDE_A_PIXEL) / scale)
     }
 

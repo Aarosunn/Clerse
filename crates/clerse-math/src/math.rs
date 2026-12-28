@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use ttf_parser::math::Constants;
@@ -12,6 +13,7 @@ const EMPTY_WIDTH: f32 = 0.5;
 const EMPTY_UP: f32 = 0.62;
 const EMPTY_DOWN: f32 = 0.06;
 const BRACKET_COVERS: f32 = 0.88;
+const NOT_DRAWN: char = ' ';
 const CODE_SCALE: f32 = 0.8;
 
 pub trait Ruler {
@@ -79,8 +81,43 @@ pub struct Setter<'a> {
 }
 
 pub struct Nodes<'a> {
-    pub nodes: Vec<&'a Node>,
-    pub outer: Cursor,
+    nodes: Vec<Cow<'a, Node>>,
+    places: Vec<Cursor>,
+}
+
+impl<'a> Nodes<'a> {
+    pub fn new(row: impl IntoIterator<Item = &'a Node>, start: Cursor) -> Self {
+        let mut all = Self {
+            nodes: vec![],
+            places: vec![],
+        };
+        let end = all.push(row, start);
+        all.places.push(end);
+        all
+    }
+
+    fn push(&mut self, row: impl IntoIterator<Item = &'a Node>, mut here: Cursor) -> Cursor {
+        for node in row {
+            match node {
+                Node::Fence(fence) if fence.open == '{' => self.push_brace(fence, &here),
+                node => self.put(Cow::Borrowed(node), here.clone()),
+            }
+            here.at += 1;
+        }
+        here
+    }
+
+    fn push_brace(&mut self, fence: &'a Fence, here: &Cursor) {
+        self.put(Cow::Owned(Node::Char(fence.open)), here.clone());
+        let end = self.push(&fence.body, here.enter(here.at, Slot::Fence, 0));
+        let close = fence.close.unwrap_or(NOT_DRAWN);
+        self.put(Cow::Owned(Node::Char(close)), end);
+    }
+
+    fn put(&mut self, node: Cow<'a, Node>, before: Cursor) {
+        self.nodes.push(node);
+        self.places.push(before);
+    }
 }
 
 impl Setter<'_> {
@@ -98,11 +135,8 @@ impl Setter<'_> {
         if row.is_empty() {
             return self.empty(inside, style);
         }
-        let nodes = Nodes {
-            nodes: row.iter().collect(),
-            outer: inside,
-        };
-        self.pieces(&nodes, style, false).remove(0)
+        self.pieces(&Nodes::new(row, inside), style, false)
+            .remove(0)
     }
 
     fn empty(&self, cursor: Cursor, style: Style) -> Piece {
@@ -176,10 +210,7 @@ impl Setter<'_> {
                 piece.w = x;
                 let last = piece.spots.last().cloned();
                 piece.spots.extend(last.map(|spot| Spot {
-                    cursor: Cursor {
-                        at: row.outer.at + next_first,
-                        ..spot.cursor
-                    },
+                    cursor: row.places[next_first].clone(),
                     x,
                     ..spot
                 }));
@@ -213,10 +244,7 @@ impl Setter<'_> {
                 Some(before) => ends[before],
             };
             piece.spots.push(Spot {
-                cursor: Cursor {
-                    path: row.outer.path.clone(),
-                    at: row.outer.at + at,
-                },
+                cursor: row.places[at].clone(),
                 x,
                 y: 0.,
                 size,
@@ -229,12 +257,9 @@ impl Setter<'_> {
     fn atoms(&self, row: &Nodes, style: Style) -> Vec<Atom> {
         let mut out: Vec<Atom> = vec![];
         for (at, node) in row.nodes.iter().enumerate() {
-            let here = Cursor {
-                path: row.outer.path.clone(),
-                at: row.outer.at + at,
-            };
-            match node {
-                Node::Char(' ') => {}
+            let here = &row.places[at];
+            match &**node {
+                Node::Char(NOT_DRAWN) => {}
                 Node::Script { sub, sup } => {
                     let is_free = out.last().is_none_or(|a| a.class == Class::Punct);
                     if is_free {
@@ -246,7 +271,7 @@ impl Setter<'_> {
                         if edges.is_empty() {
                             edges.push((base.first, base.piece.w));
                         }
-                        let atom = self.scripts(base, slots, &here, style);
+                        let atom = self.scripts(base, slots, here, style);
                         edges.iter_mut().for_each(|(_, x)| *x += atom.base_x);
                         edges.push((at, atom.piece.w));
                         out.push(Atom { edges, ..atom });
@@ -265,17 +290,17 @@ impl Setter<'_> {
                 Node::Char(c) => out.push(self.letter(*c, at, style)),
                 Node::Sym(sym) => out.push(self.sym(sym, at, style)),
                 Node::Frac(num, den) => out.push(Atom {
-                    piece: self.fraction(num, den, &here, style),
+                    piece: self.fraction(num, den, here, style),
                     class: Class::Inner,
                     ..self.nothing(at)
                 }),
                 Node::Root(body) => out.push(Atom {
-                    piece: self.root(body, &here, style),
+                    piece: self.root(body, here, style),
                     ..self.nothing(at)
                 }),
-                Node::Fence(fence) => out.push(self.fence(fence, &here, at, style)),
+                Node::Fence(fence) => out.push(self.fence(fence, here, at, style)),
                 Node::Group(body) => out.push(Atom {
-                    piece: self.row(body, &here, Slot::Group, style),
+                    piece: self.row(body, here, Slot::Group, style),
                     ..self.nothing(at)
                 }),
                 Node::Raw(code) => out.push(Atom {
@@ -652,12 +677,7 @@ impl Setter<'_> {
         if fence.hidden {
             piece = body;
         } else {
-            let around = if fence.open == '{' {
-                &Piece::default()
-            } else {
-                &body
-            };
-            let open = self.bracket(fence.open, around, size);
+            let open = self.bracket(fence.open, &body, size);
             let close = fence.close.map(|c| self.bracket(c, &body, size));
             let x = open.w;
             piece.add(open, 0., 0.);
@@ -703,8 +723,8 @@ impl Setter<'_> {
     }
 }
 
-fn is_digit(node: Option<&&Node>) -> bool {
-    matches!(node, Some(Node::Char(c)) if c.is_ascii_digit())
+fn is_digit(node: Option<&Cow<Node>>) -> bool {
+    matches!(node.map(|n| &**n), Some(Node::Char(c)) if c.is_ascii_digit())
 }
 
 fn drawn_letter(c: char) -> char {

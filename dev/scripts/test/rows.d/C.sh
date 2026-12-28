@@ -246,7 +246,7 @@ c_sec_reset() {
   c_world_sec || return 1
   local lay
   lay=$(cat <<EOF
-{"camera":{"x":-60,"y":-120,"zoom":0.6},"windows":[],"sections":[{"root":$C_CHAT,"x":80,"y":120,"w":2400,"h":760,"chat_w":760,"tree":{"split":{"dir":"row","share":0.66,"a":{"split":{"dir":"row","share":0.5,"a":{"leaf":{"branch":$C_BR1}},"b":{"leaf":{"branch":$C_BR2}}}},"b":{"leaf":{"views":1}}}},"windows":[{"id":1,"empty":true,"tree":{"leaf":$C_VIEW}}]}]}
+{"camera":{"x":-60,"y":-120,"zoom":0.6},"sections":[{"root":$C_CHAT,"x":80,"y":120,"w":2400,"h":760,"chat_w":760,"tree":{"split":{"dir":"row","share":0.66,"a":{"split":{"dir":"row","share":0.5,"a":{"leaf":{"branch":$C_BR1}},"b":{"leaf":{"branch":$C_BR2}}}},"b":{"leaf":{"views":1}}}},"windows":[{"id":1,"empty":true,"tree":{"leaf":$C_VIEW}}]}]}
 EOF
   )
   live_stop_ui
@@ -473,7 +473,7 @@ row_C24() {
   q view.update "{\"view_id\":$C_VIEW,\"state\":\"closed\"}" >/dev/null
   sleep 1.2; c_settle
   live_stop_ui
-  q canvas.set '{"project_id":1,"layout":{"camera":{"x":100,"y":0,"zoom":1.0},"windows":[],"sections":[]}}' >/dev/null
+  q canvas.set '{"project_id":1,"layout":{"camera":{"x":100,"y":0,"zoom":1.0},"sections":[]}}' >/dev/null
   live_launch_ui || return 1; sleep 1
   c_open_canvas || return 1
   c24_check; local rc=$? b
@@ -512,7 +512,7 @@ row_C8() {
 }
 c8_fit() {
   live_stop_ui
-  q canvas.set '{"project_id":1,"layout":{"camera":{"x":9000,"y":9000,"zoom":0.3},"windows":[],"sections":[]}}' >/dev/null
+  q canvas.set '{"project_id":1,"layout":{"camera":{"x":9000,"y":9000,"zoom":0.3},"sections":[]}}' >/dev/null
   live_launch_ui || return 1
   click_on ws-row-0 && wait_ui '.view == "Canvas" and (.moving | not)' 10 || { fail "the canvas did not open"; return 1; }
   local tenths
@@ -556,7 +556,7 @@ c_two_reset() {
   c_world_two || return 1
   local lay
   lay=$(cat <<EOF
-{"camera":{"x":-500,"y":0,"zoom":0.55},"windows":[],"sections":[{"root":$C_CH1,"x":100,"y":100,"w":888,"h":626,"chat_w":860,"windows":[]},{"root":$C_CH2,"x":100,"y":846,"w":888,"h":626,"chat_w":860,"windows":[]}]}
+{"camera":{"x":-500,"y":0,"zoom":0.55},"sections":[{"root":$C_CH1,"x":100,"y":100,"w":888,"h":626,"chat_w":860,"windows":[]},{"root":$C_CH2,"x":100,"y":846,"w":888,"h":626,"chat_w":860,"windows":[]}]}
 EOF
   )
   live_stop_ui
@@ -607,7 +607,7 @@ row_C9() {
 row_C15() {
   c_world_two || return 1
   local lay
-  lay="{\"camera\":{\"x\":-500,\"y\":0,\"zoom\":0.55},\"windows\":[],\"sections\":[{\"root\":$C_CH1,\"x\":100,\"y\":112,\"w\":888,\"h\":626,\"chat_w\":860,\"windows\":[]}]}"
+  lay="{\"camera\":{\"x\":-500,\"y\":0,\"zoom\":0.55},\"sections\":[{\"root\":$C_CH1,\"x\":100,\"y\":112,\"w\":888,\"h\":626,\"chat_w\":860,\"windows\":[]}]}"
   live_stop_ui
   q canvas.set "{\"project_id\":1,\"layout\":$lay}" >/dev/null
   live_launch_ui || return 1; sleep 1
@@ -784,7 +784,7 @@ c_views_reset() {
   local vt=${1:-null}
   local lay
   lay=$(cat <<EOF
-{"camera":{"x":-20,"y":-40,"zoom":0.85},"windows":[],"sections":[{"root":$CV_CHAT,"x":80,"y":100,"w":1500,"h":760,"chat_w":760,"tree":{"leaf":{"views":1}},"windows":[{"id":1,"empty":true,"tree":$vt}]}]}
+{"camera":{"x":-20,"y":-40,"zoom":0.85},"sections":[{"root":$CV_CHAT,"x":80,"y":100,"w":1500,"h":760,"chat_w":760,"tree":{"leaf":{"views":1}},"windows":[{"id":1,"empty":true,"tree":$vt}]}]}
 EOF
   )
   live_stop_ui
@@ -937,7 +937,7 @@ c_loose_card() {
   c_views_clear
   loose=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"$1\",\"text\":\"hi\"}}" | jq .id)
   q view.update "{\"view_id\":$loose,\"place\":{\"x\":1620,\"y\":160,\"w\":420,\"h\":300}}" >/dev/null
-  lay="{\"camera\":{\"x\":-20,\"y\":-40,\"zoom\":0.65},\"windows\":[],\"sections\":[{\"root\":$CV_CHAT,\"x\":80,\"y\":100,\"w\":1500,\"h\":760,\"chat_w\":760,\"tree\":{\"leaf\":{\"views\":1}},\"windows\":[{\"id\":1,\"empty\":true}]}]}"
+  lay="{\"camera\":{\"x\":-20,\"y\":-40,\"zoom\":0.65},\"sections\":[{\"root\":$CV_CHAT,\"x\":80,\"y\":100,\"w\":1500,\"h\":760,\"chat_w\":760,\"tree\":{\"leaf\":{\"views\":1}},\"windows\":[{\"id\":1,\"empty\":true}]}]}"
   live_stop_ui
   q canvas.set "{\"project_id\":1,\"layout\":$lay}" >/dev/null
   live_launch_ui || return 1; sleep 1

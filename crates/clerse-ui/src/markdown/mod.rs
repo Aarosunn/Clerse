@@ -5,9 +5,16 @@ use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::ops::Range;
 
-pub use clerse_theme::components::{Align, Block, Blocks, Inline, ListItem, Place, Table};
+pub use clerse_theme::components::{
+    Align, Block, Blocks, Inline, ListItem, PartsBefore, Place, Table,
+};
 pub use places::{Places, texts};
 
+use addresses::{
+    InCode, ends_in_address, events_with_address_marks, hide_address_marks, link_addresses,
+};
+
+mod addresses;
 mod containers;
 mod formulas;
 mod places;
@@ -21,29 +28,138 @@ pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
         formulas,
         ..Builder::default()
     };
-    for ev in Parser::new_ext(&masked, options()) {
+    let for_parser = hide_address_marks(&masked, masked.len(), InCode::Keep);
+    let parser = Parser::new_ext(&for_parser, options());
+    for (ev, _) in events_with_address_marks(&masked, &for_parser, parser) {
         b.event(ev);
     }
     b.finish_whole(text)
 }
 
 pub fn parse_with_checkboxes(text: &str) -> (Vec<Block>, Vec<usize>) {
-    let mut b = Builder::default();
+    whole_with_checkboxes(text, Builder::default(), 0)
+}
+
+pub fn parse_file(text: &str) -> (Vec<Block>, Vec<usize>) {
+    let mut b = Builder {
+        soft_breaks_are_spaces: true,
+        ..Builder::default()
+    };
+    let head = head_of_file(text);
+    if let Some(head) = &head {
+        b.push_block(head.block(text));
+    }
+    whole_with_checkboxes(text, b, head.map_or(0, |head| head.end))
+}
+
+struct Head {
+    lines: Range<usize>,
+    end: usize,
+}
+
+impl Head {
+    fn block(&self, text: &str) -> Block {
+        Block::FileHead(vec![Inline::plain(&text[self.lines.clone()])])
+    }
+}
+
+fn head_of_file(text: &str) -> Option<Head> {
+    let is_edge = |line: &str| line.trim_ascii_end() == "---";
+    let mut lines = text.split_inclusive('\n');
+    let start = lines.next().filter(|first| is_edge(first))?.len();
+    let mut at = start;
+    for line in lines {
+        if is_edge(line) {
+            return (at > start).then(|| Head {
+                lines: start..at - "\n".len(),
+                end: at + line.len(),
+            });
+        }
+        if at == start && line.trim_ascii().is_empty() {
+            return None;
+        }
+        at += line.len();
+    }
+    None
+}
+
+fn whole_with_checkboxes(text: &str, mut b: Builder, body_at: usize) -> (Vec<Block>, Vec<usize>) {
+    let body = &text[body_at..];
     let mut bytes_of_checkboxes = vec![];
-    for (ev, range) in Parser::new_ext(text, options()).into_offset_iter() {
+    let for_parser = hide_address_marks(body, body.len(), InCode::Keep);
+    let parser = Parser::new_ext(&for_parser, options());
+    for (ev, range) in events_with_address_marks(body, &for_parser, parser) {
         if matches!(ev, Event::TaskListMarker(_)) && b.mark_to_write(&ev).is_none() {
-            let bracket = text[range.clone()].find('[');
-            bytes_of_checkboxes.extend(bracket.map(|at| range.start + at + 1));
+            let bracket = body[range.clone()].find('[');
+            bytes_of_checkboxes.extend(bracket.map(|at| body_at + range.start + at + 1));
         }
         b.event(ev);
     }
     (b.finish_whole(text), bytes_of_checkboxes)
 }
 
+pub type Parse = fn(&str) -> (Vec<Block>, Vec<usize>);
+
+#[derive(Debug, Default)]
+pub struct Parsed {
+    pub source: String,
+    pub blocks: Blocks,
+    pub bytes_of_checkboxes: Vec<usize>,
+    pub before_each: Vec<PartsBefore>,
+}
+
+impl Parsed {
+    pub fn of(source: String, parse: Parse) -> Parsed {
+        let (blocks, bytes_of_checkboxes) = parse(&source);
+        Parsed {
+            source,
+            before_each: parts_before_each(&blocks),
+            blocks: blocks.into(),
+            bytes_of_checkboxes,
+        }
+    }
+
+    pub fn places(&self) -> Places<'_> {
+        match self.blocks.iter().next() {
+            Some(Block::FileHead(_)) => Places::read_file(&self.source),
+            _ => Places::read(&self.source),
+        }
+    }
+}
+
+fn parts_before_each(blocks: &[Block]) -> Vec<PartsBefore> {
+    fn checkboxes(b: &Block) -> usize {
+        match b {
+            Block::List { items, .. } => (items.iter())
+                .map(|i| {
+                    usize::from(i.task.is_some()) + i.blocks.iter().map(checkboxes).sum::<usize>()
+                })
+                .sum(),
+            Block::Quote(inner) => inner.iter().map(checkboxes).sum(),
+            _ => 0,
+        }
+    }
+    let mut before = PartsBefore::default();
+    let all = blocks.iter().map(|b| PartsBefore {
+        texts: texts(std::slice::from_ref(b)).len(),
+        checkboxes: checkboxes(b),
+    });
+    all.map(|own| {
+        let here = before;
+        before.texts += own.texts;
+        before.checkboxes += own.checkboxes;
+        here
+    })
+    .collect()
+}
+
 pub fn written(text: &str) -> Vec<Block> {
     let text = text.trim_end().trim_start_matches(['\r', '\n']);
     // Geist has no glyph for `\r` and none for a tab.
-    let text = text.replace("\r\n", "\n").replace('\t', "    ");
+    plain_paragraph(text.replace("\r\n", "\n").replace('\t', "    "))
+}
+
+fn plain_paragraph(text: String) -> Vec<Block> {
     paragraph(match text.is_empty() {
         true => vec![],
         false => vec![Inline::plain(text)],
@@ -52,6 +168,14 @@ pub fn written(text: &str) -> Vec<Block> {
 
 fn options() -> Options {
     Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS
+}
+
+fn add_run(runs: &mut Vec<Inline>, run: Inline) {
+    match runs.last_mut() {
+        _ if run.text.is_empty() => {}
+        Some(last) if last.same_style(&run) => last.text.push_str(&run.text),
+        _ => runs.push(run),
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -77,8 +201,13 @@ pub fn parse_on(text: &str, before: Option<(&Blocks, Cut)>) -> (Blocks, Cut) {
 
 fn read(text: &str) -> (Vec<Block>, Cut, bool) {
     let (text, formulas) = formulas::headings_for_formulas(text, true);
-    let (closed, fresh) = close(&text);
-    let parser = Parser::new_ext(&closed, options());
+    let Closed {
+        text: closed,
+        written_len,
+        fresh,
+    } = close(&text);
+    let for_parser = hide_address_marks(&closed, written_len, InCode::Keep);
+    let parser = Parser::new_ext(&for_parser, options());
     let defines = parser.reference_definitions().iter().next().is_some();
     let mut b = Builder {
         formulas,
@@ -88,7 +217,7 @@ fn read(text: &str) -> (Vec<Block>, Cut, bool) {
     let mut cut = Cut::default();
     // CommonMark: the next line can still make this one part of the block above it.
     let whole = text.rfind('\n').unwrap_or(0);
-    for (ev, range) in parser.into_offset_iter() {
+    for (ev, range) in events_with_address_marks(&closed[..written_len], &for_parser, parser) {
         if depth == 0 && matches!(ev, Event::Start(_) | Event::Rule) {
             let at = closed[..range.start].rfind('\n').map_or(0, |i| i + 1);
             if at < whole && !defines && fresh.binary_search(&at).is_ok() {
@@ -116,7 +245,7 @@ fn fit(blocks: &mut Vec<Block>) {
     blocks.shrink_to_fit();
     for b in blocks {
         match b {
-            Block::Paragraph(v) | Block::Heading { inlines: v, .. } => runs(v),
+            Block::FileHead(v) | Block::Paragraph(v) | Block::Heading { inlines: v, .. } => runs(v),
             Block::List { items, .. } => {
                 items.shrink_to_fit();
                 items.iter_mut().for_each(|i| fit(&mut i.blocks));
@@ -136,20 +265,23 @@ fn fit(blocks: &mut Vec<Block>) {
     }
 }
 
-fn without_codes(blocks: &mut [Block]) {
+fn clean_and_link(blocks: &mut [Block]) {
     fn clean(text: &mut String) {
         if let Cow::Owned(shown) = shown(text) {
             *text = shown;
         }
     }
-    let runs = |v: &mut Vec<Inline>| v.iter_mut().for_each(|i| clean(&mut i.text));
+    let runs = |v: &mut Vec<Inline>| {
+        v.iter_mut().for_each(|i| clean(&mut i.text));
+        link_addresses(v);
+    };
     for b in blocks {
         match b {
-            Block::Paragraph(v) | Block::Heading { inlines: v, .. } => runs(v),
+            Block::FileHead(v) | Block::Paragraph(v) | Block::Heading { inlines: v, .. } => runs(v),
             Block::List { items, .. } => {
-                items.iter_mut().for_each(|i| without_codes(&mut i.blocks));
+                items.iter_mut().for_each(|i| clean_and_link(&mut i.blocks));
             }
-            Block::Quote(inner) => without_codes(inner),
+            Block::Quote(inner) => clean_and_link(inner),
             Block::CodeBlock { text, .. } | Block::Formula(text) => clean(text),
             Block::Table(t) => {
                 (t.rows.iter_mut().flatten().chain(&mut t.header)).for_each(runs);
@@ -168,7 +300,11 @@ fn shows_something(block: &Block) -> bool {
             (items.iter()).any(|i| i.task.is_some() || i.blocks.iter().any(shows_something))
         }
         Block::Quote(inner) => inner.iter().any(shows_something),
-        Block::CodeBlock { .. } | Block::Rule | Block::Table { .. } | Block::Formula(_) => true,
+        Block::FileHead(_)
+        | Block::CodeBlock { .. }
+        | Block::Rule
+        | Block::Table { .. }
+        | Block::Formula(_) => true,
     }
 }
 
@@ -186,7 +322,9 @@ fn flatten<'a>(blocks: impl IntoIterator<Item = &'a Block>, out: &mut Vec<Inline
     }
     for b in blocks {
         match b {
-            Block::Paragraph(v) | Block::Heading { inlines: v, .. } => push(out, v),
+            Block::FileHead(v) | Block::Paragraph(v) | Block::Heading { inlines: v, .. } => {
+                push(out, v);
+            }
             Block::List { items, .. } => items.iter().for_each(|i| flatten(&i.blocks, out)),
             Block::Quote(inner) => flatten(inner, out),
             Block::CodeBlock { .. } | Block::Rule | Block::Table(_) | Block::Formula(_) => {}
@@ -237,6 +375,7 @@ struct Builder {
     tasks: Vec<Option<bool>>,
     inl: Vec<Inline>,
     in_heading: bool,
+    soft_breaks_are_spaces: bool,
     bold: u32,
     italic: u32,
     strike: u32,
@@ -301,18 +440,15 @@ impl Builder {
             return;
         }
         self.ends_in_marks = false;
-        let i = Inline {
+        let run = Inline {
             text: text.to_string(),
             bold: self.bold > 0,
             italic: self.italic > 0,
             strike: self.strike > 0,
             code,
-            link: self.link.last().filter(|l| !l.is_empty()).cloned(),
+            link: self.link.last().cloned(),
         };
-        match self.inl.last_mut() {
-            Some(last) if last.same_style(&i) => last.text.push_str(&i.text),
-            _ => self.inl.push(i),
-        }
+        add_run(&mut self.inl, run);
     }
 
     fn open_text_is_empty(&self) -> bool {
@@ -362,7 +498,9 @@ impl Builder {
             Event::End(tag) => self.end(tag),
             Event::Text(t) | Event::Html(t) | Event::InlineHtml(t) => self.push_text(&t, false),
             Event::Code(t) => self.push_text(&t, true),
-            Event::SoftBreak if self.in_heading => self.push_text(" ", false),
+            Event::SoftBreak if self.in_heading || self.soft_breaks_are_spaces => {
+                self.push_text(" ", false);
+            }
             Event::SoftBreak | Event::HardBreak => self.push_text("\n", false),
             Event::Rule => {
                 self.flush();
@@ -545,15 +683,17 @@ impl Builder {
     }
 
     fn finish_whole(mut self, source: &str) -> Vec<Block> {
-        self.show_source_if_blank(source);
-        let mut blocks = self.finish();
+        let mut blocks = match self.show_source_if_blank(source) {
+            Some(from) => plain_paragraph(shown(&source[from]).into()),
+            None => self.finish(),
+        };
         fit(&mut blocks);
         blocks
     }
 
     fn finish(self) -> Vec<Block> {
         let mut blocks = self.close();
-        without_codes(&mut blocks);
+        clean_and_link(&mut blocks);
         blocks
     }
 
@@ -566,10 +706,16 @@ impl Builder {
 
 #[cfg(test)]
 fn close_open(text: &str) -> String {
-    close(text).0
+    close(text).text
 }
 
-fn close(text: &str) -> (String, Vec<usize>) {
+struct Closed {
+    text: String,
+    written_len: usize,
+    fresh: Vec<usize>,
+}
+
+fn close(text: &str) -> Closed {
     let mut fresh = vec![0];
     let mut fence: Option<(char, usize)> = None;
     let mut tail = 0;
@@ -605,11 +751,25 @@ fn close(text: &str) -> (String, Vec<usize>) {
             s.push('\n');
         }
         s.extend(std::iter::repeat_n(c, n));
-        return (s, fresh);
+        return Closed {
+            written_len: s.len(),
+            text: s,
+            fresh,
+        };
     }
     let (head, para) = text.split_at(tail.min(text.len()));
     let para = without_open_link(para);
-    (format!("{head}{}", close_inline(&para)), fresh)
+    let mut text = format!("{head}{para}");
+    let hidden = hide_address_marks(&text, text.len(), InCode::Hide);
+    let (kept, closing) = close_inline(&hidden[head.len()..], ends_in_address(&text));
+    let written_len = head.len() + kept;
+    text.truncate(written_len);
+    text.push_str(&closing);
+    Closed {
+        text,
+        written_len,
+        fresh,
+    }
 }
 
 fn without_open_link(p: &str) -> Cow<'_, str> {
@@ -737,7 +897,7 @@ fn open_fence(line: &str) -> Option<(char, usize)> {
     (n >= 3 && !(c == '`' && t[n..].contains('`'))).then_some((c, n))
 }
 
-fn close_inline(p: &str) -> String {
+fn close_inline(p: &str, ends_in_address: bool) -> (usize, String) {
     let cs: Vec<char> = p.chars().collect();
     let n = cs.len();
     let mut stack: Vec<(char, usize)> = vec![];
@@ -800,28 +960,33 @@ fn close_inline(p: &str) -> String {
                     }
                 }
             }
+            let is_open = || match ends_in_address {
+                true => stack.iter().any(|s| s.0 == c),
+                false => stack.last().is_some_and(|s| s.0 == c),
+            };
             if !closed_any {
                 if can_open {
                     stack.extend(widths.iter().map(|w| (c, *w)));
-                } else if at_end && (!can_close || stack.last().is_some_and(|s| s.0 == c)) {
+                } else if at_end && (!can_close || is_open()) {
                     cut = i;
                 }
             }
         }
         i = j;
     }
-    let mut out: String = cs[..cut].iter().collect();
+    let mut written: String = cs[..cut].iter().collect();
     let open = code.is_some() || !stack.is_empty();
     if open {
-        out.truncate(out.trim_end().len());
+        written.truncate(written.trim_end().len());
     }
+    let mut closing = String::new();
     if let Some(w) = code {
-        out.extend(std::iter::repeat_n('`', w));
+        closing.extend(std::iter::repeat_n('`', w));
     }
     for (c, w) in stack.iter().rev() {
-        out.extend(std::iter::repeat_n(*c, *w));
+        closing.extend(std::iter::repeat_n(*c, *w));
     }
-    out
+    (written.len(), closing)
 }
 
 #[cfg(test)]

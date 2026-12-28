@@ -26,6 +26,7 @@ export CLERSE_TRANSCRIPTS_DIR="$work/transcripts"
 export CLERSE_CLAUDE_BIN="$fake_claude"
 export CLERSE_CODEX_BIN=none
 export CLERSE_AGY_BIN=none
+unset CLERSE_HOME
 unset CLERSE_NO_MOTION || true
 
 checks=
@@ -195,7 +196,7 @@ case "$scenario" in
       node=$(q branch.create '{"project_id":1}' | jq .id)
       reply_done "$(q turn.send "{\"node_id\":$node,\"prompt\":\"Chat $i of the drag benchmark\"}" | jq .assistant_node.id)"
     done
-    q canvas.set '{"project_id":1,"layout":{"windows":[],"camera":{"x":0,"y":0,"zoom":0.35}}}' >/dev/null
+    q canvas.set '{"project_id":1,"layout":{"camera":{"x":0,"y":0,"zoom":0.35}}}' >/dev/null
     launch_ui --home
     sleep 0.5
     keys -k space

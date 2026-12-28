@@ -71,13 +71,6 @@ struct TellsWhatItPaints {
     painted: Painted,
 }
 
-impl IntoElement for TellsWhatItPaints {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for TellsWhatItPaints {
     type RequestLayoutState = <ui::FormulaText as Element>::RequestLayoutState;
     type PrepaintState = Rc<ui::FormulaPage>;
@@ -366,4 +359,35 @@ fn only_a_message_with_formulas_is_drawn_by_the_engine() {
     assert!(!drawn(written("so x^2 costs $5").into()));
     assert!(!drawn(written("").into()));
     assert!(!drawn(parse("# \\\\(x\\\\)\n\n- a", false).into()));
+}
+
+struct At(f32);
+
+impl Render for At {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let text = ui::FormulaText::of("formula", "no \\(x = 1\\) no").unwrap();
+        gpui::div().pt(px(self.0)).child(text)
+    }
+}
+
+#[gpui::test]
+fn words_and_signs_stand_on_one_line_wherever_it_is(cx: &mut TestAppContext) {
+    cx.use_text_system(gpui_platform::headless().text_system());
+    cx.update(clerse_theme::fonts::register);
+    let (page, cx) = cx.add_window_view(|_, _| At(0.));
+    for scale in [1., 1.25, 1.5, 2.] {
+        cx.simulate_scale(scale);
+        for step in 0..32 {
+            let top = 10. + step as f32 / 32.;
+            page.update(cx, |page, cx| {
+                page.0 = top;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let lines: Vec<_> = cx.glyphs().iter().map(|g| g.at.y).collect();
+            assert_eq!(lines.len(), 7, "two words, three signs");
+            let same = lines.iter().all(|y| *y == lines[0]);
+            assert!(same, "at {top}, scale {scale}: {lines:?}");
+        }
+    }
 }

@@ -1,10 +1,10 @@
 use crate::accounts::Driver;
-use crate::events::Event;
+use crate::events::EventMsg;
 use crate::records::{
     AccountId, AgentId, AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasFull,
     CanvasLayout, CollectionId, Decision, FolderChoice, ItemState, MessageId, Node, NodeId,
-    PermissionMode, ProjectId, SavedPromptId, ShellId, TurnOptions, ViewId, ViewItem, ViewPlace,
-    ViewState,
+    PermissionMode, ProjectId, RulesGo, SavedPromptId, ShellId, TurnOptions, ViewId, ViewItem,
+    ViewPlace, ViewState,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -31,6 +31,8 @@ pub enum Call {
         collection_id: Option<CollectionId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         state: Option<ItemState>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rules_go: Option<RulesGo>,
     },
     /// → `Project[]`, one per update in the order given.
     #[serde(rename = "project.update_many")]
@@ -92,6 +94,13 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         collection_id: Option<CollectionId>,
     },
+    #[serde(rename = "project.create")]
+    ProjectCreate {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        collection_id: Option<CollectionId>,
+    },
     /// → `Node[]` in tree preorder ([`preorder`](crate::preorder)), without deleted branches.
     #[serde(rename = "node.list")]
     NodeList { project_id: ProjectId },
@@ -112,10 +121,18 @@ pub enum Call {
         message_id: Option<NodeId>,
         #[serde(flatten)]
         options: TurnOptions,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repos: Option<Vec<String>>,
     },
     /// → the branch head `Node`, docked onto its parent message's version switcher or not.
     #[serde(rename = "branch.dock")]
     BranchDock { node_id: NodeId, docked: bool },
+    #[serde(rename = "repo.list")]
+    RepoList { project_id: ProjectId },
+    #[serde(rename = "repo.add")]
+    RepoAdd { node_id: NodeId, path: String },
+    #[serde(rename = "repo.remove")]
+    RepoRemove { node_id: NodeId, path: String },
     #[serde(rename = "canvas.chats")]
     CanvasChats { project_id: ProjectId },
     #[serde(rename = "canvas.show")]
@@ -328,6 +345,8 @@ pub enum Call {
     #[serde(rename = "folder.get")]
     FolderGet {
         project_id: ProjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
         #[serde(default, skip_serializing_if = "Driver::is_claude")]
         driver: Driver,
     },
@@ -335,6 +354,8 @@ pub enum Call {
     #[serde(rename = "folder.answer")]
     FolderAnswer {
         project_id: ProjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
         #[serde(default, skip_serializing_if = "Driver::is_claude")]
         driver: Driver,
         #[serde(alias = "claude")]
@@ -486,6 +507,8 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
     },
+    #[serde(rename = "session.list")]
+    SessionList { project_id: ProjectId },
 }
 
 fn default_cost_days() -> u32 {
@@ -558,9 +581,11 @@ pub struct RpcError {
     pub code: ErrorCode,
     /// Display text only: clients branch on `code`.
     pub message: String,
-    /// With `folder_question`: the CLI that the turn would start, whose files the question is about.
+    /// With `folder_question`: the CLI that the turn would start, and in `path` the folder with its files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub driver: Option<Driver>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full: Option<CanvasFull>,
 }
@@ -571,6 +596,7 @@ impl RpcError {
             code,
             message: message.into(),
             driver: None,
+            path: None,
             full: None,
         }
     }
@@ -582,9 +608,14 @@ impl RpcError {
         }
     }
 
-    pub fn folder_question(driver: Driver, message: impl Into<String>) -> RpcError {
+    pub fn folder_question(
+        driver: Driver,
+        path: impl Into<String>,
+        message: impl Into<String>,
+    ) -> RpcError {
         RpcError {
             driver: Some(driver),
+            path: Some(path.into()),
             ..RpcError::new(ErrorCode::FolderQuestion, message)
         }
     }
@@ -605,7 +636,7 @@ pub enum ErrorCode {
     AlreadyExists,
     /// The folder has files that the chat's CLI takes settings from, and the user has not said whether to
     /// start with them: nothing was started or stored. `folder.get` and `folder.answer` with the error's
-    /// `driver`, then send again.
+    /// `driver` and `path`, then send again.
     FolderQuestion,
     /// What was changed is not the newest any more: nothing was stored. Read it again first.
     Conflict,
@@ -620,12 +651,12 @@ pub enum ErrorCode {
 #[serde(untagged)]
 pub enum ServerMsg {
     Response(Response),
-    Event(Box<Event>),
+    Event(Box<EventMsg>),
 }
 
 impl ServerMsg {
-    pub fn event(e: Event) -> Self {
-        ServerMsg::Event(Box::new(e))
+    pub fn event(e: impl Into<EventMsg>) -> Self {
+        ServerMsg::Event(Box::new(e.into()))
     }
 }
 

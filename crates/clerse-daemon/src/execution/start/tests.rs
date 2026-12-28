@@ -1,4 +1,5 @@
 use super::*;
+use crate::data::store::Starts;
 use crate::drivers::Origin;
 use crate::features::attachments::new_attachment;
 use clerse_protocol::{Driver, ErrorCode, NodeContent, SavedPrompt};
@@ -105,7 +106,7 @@ async fn a_draft_is_sent_once() {
         project,
         Some(reply),
         content(),
-        Some(PermissionMode::Auto),
+        Starts::Branch(PermissionMode::Auto),
     );
     let draft = draft.unwrap().id;
     let second = send_from(draft);
@@ -374,7 +375,7 @@ async fn a_message_that_is_not_stored_leaves_no_attachment_behind() {
         project,
         Some(reply),
         Default::default(),
-        Some(PermissionMode::Auto),
+        Starts::Branch(PermissionMode::Auto),
     );
     let draft = draft.unwrap();
     app.store.refuse_replies();
@@ -450,7 +451,7 @@ async fn a_retry_goes_with_the_branch_that_a_clear_cut_loose() {
         project,
         Some(reply),
         content(),
-        Some(PermissionMode::Auto),
+        Starts::Branch(PermissionMode::Auto),
     );
     let branch = draft.unwrap().id;
     let sent = |n: &mut Node| n.status = NodeStatus::Done;
@@ -564,17 +565,65 @@ async fn a_reply_whose_task_died_ends_once_it_can_be_read() {
     let mut events = app.events.subscribe();
     app.store.hide_table("nodes", true);
     let turn = async { panic!("on purpose") };
-    in_task(&app, node.project_id, reply, turn);
+    in_task(&app, node, turn);
     tokio::time::sleep(std::time::Duration::from_secs(60)).await;
     let mut told = 0;
     while let Ok((_, e)) = events.try_recv() {
-        told += usize::from(matches!(&*e, Event::Error { node_id, .. } if *node_id == Some(reply)));
+        told += usize::from(
+            matches!(&e.event, Event::Error { node_id, .. } if *node_id == Some(reply)),
+        );
     }
     assert_eq!(told, 1);
     app.store.hide_table("nodes", false);
     tokio::time::sleep(std::time::Duration::from_secs(10)).await;
     let node = app.store.get_node(reply).unwrap().unwrap();
     assert_eq!(node.status, NodeStatus::Error);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agents_reply_whose_task_died_names_the_agent() {
+    for unreadable in [true, false] {
+        let (_dir, app, [.., parent]) = chat();
+        let mut known = agents::TurnAgents::new(1, parent);
+        let agent = known.on_spawn("a", &serde_json::json!({"description": "x"}), 1);
+        known.publish(&app, agent);
+        let agent = agents::list(&app, parent).unwrap()[0].id;
+        let content = NodeContent {
+            agent_id: Some(agent),
+            ..Default::default()
+        };
+        let reply = (app.store)
+            .insert_node(1, None, Role::Assistant, NodeStatus::Streaming, content)
+            .unwrap();
+        let id = reply.id;
+        let mut events = app.events.subscribe();
+        if unreadable {
+            app.store.hide_table("nodes", true);
+        }
+        in_task(&app, reply, async { panic!("on purpose") });
+        let mut told = vec![];
+        let both = async {
+            while told.len() < 2 {
+                let (_, e) = events.recv().await.unwrap();
+                match &e.event {
+                    Event::Error { node_id, .. } if *node_id == Some(id) => {
+                        told.push(("error", e.from_agent));
+                        if unreadable {
+                            app.store.hide_table("nodes", false);
+                        }
+                    }
+                    Event::NodeUpdated { node } if node.id == id => {
+                        told.push(("node_updated", e.from_agent));
+                    }
+                    _ => {}
+                }
+            }
+        };
+        let both = tokio::time::timeout(std::time::Duration::from_secs(60), both).await;
+        both.expect("its error and its end are told");
+        let want = [("error", Some(agent)), ("node_updated", Some(agent))];
+        assert_eq!(told, want, "unreadable: {unreadable}");
+    }
 }
 
 #[test]
@@ -596,9 +645,7 @@ async fn a_call_that_was_being_written_goes_with_a_turn_that_panics() {
     app.store.set_coming(reply.id, Some(Default::default()));
     let read = || app.store.get_node(reply.id).unwrap().unwrap();
     assert!(read().content.coming.is_some());
-    in_task(&app, reply.project_id, reply.id, async {
-        panic!("a fault")
-    });
+    in_task(&app, reply.clone(), async { panic!("a fault") });
     let failed = async {
         while read().status != NodeStatus::Error {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;

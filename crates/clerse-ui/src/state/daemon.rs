@@ -93,13 +93,13 @@ impl Model {
         self.on_stuck(false);
         self.lost_said.clear();
         if let (Some(own), Some(stored)) = (&self.layout, &self.layout_stored) {
-            self.layout_refused |=
-                (&own.windows, &own.sections) != (&stored.windows, &stored.sections);
+            self.layout_refused |= own.sections != stored.sections;
         }
         self.layout_old = self.layout.is_some();
         self.describing.clear();
         self.menu_list_pending = false;
         self.modes_asked.clear();
+        self.canvas.forget_asked();
         self.commands_asked.clear();
         self.agents.forget_asked();
         self.shells.forget_asked();
@@ -120,6 +120,7 @@ impl Model {
             self.shell_ask = None;
         }
         self.first_message_back();
+        self.docked_turns_lost();
         self.modes_lost();
     }
 
@@ -418,10 +419,10 @@ impl Model {
             }
             Call::ChatSetMode { node_id, .. } => self.mode_not_set(*node_id),
             Call::ChatClear { node_id } => self.returned.push((*node_id, CLEAR.into())),
-            Call::FolderGet { project_id, driver } => self.drop_folder_ask(*project_id, *driver),
-            Call::FolderAnswer {
-                project_id, driver, ..
-            } => self.folder_answer_failed(*project_id, *driver),
+            Call::FolderGet { path, driver, .. } => self.drop_folder_ask(path.as_deref(), *driver),
+            Call::FolderAnswer { path, driver, .. } => {
+                self.folder_answer_failed(path.as_deref(), *driver);
+            }
             Call::PermissionRespond {
                 request_id,
                 message,
@@ -486,7 +487,7 @@ impl Model {
             self.nodes.clear();
             self.nodes_of = None;
             self.asides.clear();
-            self.views.clear();
+            self.leave_docked_cards();
             let of_the_open =
                 |c: &Call| matches!(c, Call::ViewList { .. } | Call::AsideList { .. });
             self.listed.retain(|c| !of_the_open(c));
@@ -514,6 +515,7 @@ impl Model {
             self.heard.clear();
             self.modes_asked.clear();
         }
+        self.canvas.forget_asked();
         self.select_after_load = None;
         self.opened_at_chat = false;
         self.project = Some(id);
@@ -557,7 +559,7 @@ impl Model {
         let result = readable(call, result);
         let refused = result.is_err()
             && !self.after_another_window(call, &result)
-            && !self.after_another_card(call, &result);
+            && super::notes::card_changed(call, &result).is_none();
         let carried = self.undo.answered(req, refused);
         let ok = result.is_ok();
         let next = self.respond(call, result, carried);
@@ -648,7 +650,7 @@ impl Model {
         let result = readable(call, result);
         let refused = result.is_err()
             && !self.after_another_window(call, &result)
-            && !self.after_another_card(call, &result);
+            && super::notes::card_changed(call, &result).is_none();
         let carried = self.undo.answered_unsent(call, refused);
         let ok = result.is_ok();
         let next = self.respond(call, result, carried);
@@ -707,14 +709,8 @@ impl Model {
             self.show_front();
         }
         if self.selected_index().is_none() {
-            let shown: Vec<NodeId> = self.shown().iter().map(|&i| self.nodes[i].id).collect();
-            let left = (self.project.and_then(|p| self.left_selection.get(&p)))
-                .copied()
-                .filter(|id| shown.contains(id));
-            self.select(left.or(shown.iter().copied().max()));
-            if left.is_none() {
-                self.opened_on = start::OpenedOn::Newest;
-            }
+            let left = self.project.and_then(|p| self.left_selection.get(&p));
+            self.select_shown(left.copied());
         }
         calls.extend(self.plan_calls());
         calls.extend(self.abouts_again());
@@ -758,6 +754,9 @@ impl Model {
         result: Result<Value, RpcError>,
         carried: Option<crate::undo::Carried>,
     ) -> Vec<Call> {
+        if let Some(calls) = self.docked_card_refused(call, &result) {
+            return calls;
+        }
         let turn = self.turn_answered(call);
         let step = (carried.as_ref()).is_some_and(|k| k.kind == crate::undo::Kind::Step);
         let after_another = self.after_another_window(call, &result);
@@ -768,13 +767,10 @@ impl Model {
         if after_another {
             return self.read_layout_again();
         }
-        if self.after_another_card(call, &result) {
-            return self.read_cards_again(call);
-        }
-        let refused = self.undo.take_refused();
-        if let Some(calls) = self.card_refused(call, &result, refused.as_deref()) {
+        if let Some(calls) = self.card_refused(call, &result, carried.as_ref()) {
             return calls;
         }
+        let refused = self.undo.take_refused();
         if step && matches!(&result, Err(e) if e.code == ErrorCode::NotFound) {
             if let Some(what) = refused {
                 self.status = format!("cannot {what}: it is gone");
@@ -844,11 +840,16 @@ impl Model {
             }
             Err(e)
                 if e.code == ErrorCode::FolderQuestion
-                    && let Some(calls) = self.keep_for_folder(call, e.driver) =>
+                    && let Some(calls) = self.keep_for_folder(call, &e) =>
             {
                 self.new_refused(call);
                 return calls;
             }
+            Err(e) if e.code == ErrorCode::CanvasFull => {
+                self.canvas_full(call, &e.message);
+                return vec![];
+            }
+            Err(_) if matches!(call, Call::CanvasShow { .. }) => return vec![],
             Err(e) => {
                 if let Call::CanvasGet { project_id } = call {
                     self.start_loaded(*project_id);
@@ -1100,6 +1101,12 @@ impl Model {
                 }
                 vec![]
             }
+            Call::CanvasChats { .. } => {
+                if let Some(canvas) = parse(value) {
+                    self.canvas_read(canvas);
+                }
+                vec![]
+            }
             Call::ChatCanvas { .. } => {
                 if let Some(node) = parse::<Node>(value)
                     && Some(node.project_id) == self.project
@@ -1133,7 +1140,7 @@ impl Model {
                     }
                     self.upsert_view(v);
                 }
-                vec![]
+                self.docked_card_answered(call)
             }
             Call::ViewDelete { view_id } => {
                 self.views.retain(|v| v.id != *view_id);
@@ -1333,6 +1340,7 @@ impl Model {
             Call::AgentList { node_id } if self.nodes.iter().any(|n| n.id == *node_id) => {
                 if let Some(list) = parse::<Vec<clerse_protocol::Agent>>(value) {
                     self.agents.replace(*node_id, list);
+                    self.hear_known_agents();
                 }
                 vec![]
             }
@@ -1439,28 +1447,30 @@ impl Model {
                 }
                 vec![]
             }
-            Call::FolderGet { project_id, driver } => match parse(value) {
-                Some(record) => self.folder_read(&record),
+            Call::FolderGet {
+                project_id,
+                path,
+                driver,
+            } => match parse(value) {
+                Some(record) => self.folder_read(*project_id, path.as_deref(), &record),
                 None => {
                     self.unread(call);
-                    self.drop_folder_ask(*project_id, *driver);
+                    self.drop_folder_ask(path.as_deref(), *driver);
                     vec![]
                 }
             },
             Call::FolderAnswer {
                 project_id,
+                path,
                 driver,
-                answer,
                 ..
             } => match parse(value) {
-                Some(record @ clerse_protocol::FolderSettings { answer: None, .. }) => {
-                    self.folder_read(&record)
+                Some(record) => self.folder_read(*project_id, path.as_deref(), &record),
+                None => {
+                    self.unread(call);
+                    self.folder_answer_failed(path.as_deref(), *driver);
+                    vec![]
                 }
-                _ => self.folder_answered(FolderAnswered {
-                    project_id: *project_id,
-                    driver: *driver,
-                    answer: *answer,
-                }),
             },
             Call::FolderList {} => {
                 match parse(value) {
@@ -1746,7 +1756,8 @@ impl Model {
             Event::ContextUsage { .. }
             | Event::SavedPromptsUpdated { .. }
             | Event::ChatInboxUpdated { .. }
-            | Event::CanvasChatsUpdated { .. } => {}
+            | Event::ChatReposUpdated { .. } => {}
+            Event::CanvasChatsUpdated { canvas } => self.canvas_is(canvas),
             Event::PlanUpdated { node_id, tasks } => {
                 self.plans.insert(node_id, tasks);
             }
@@ -1824,6 +1835,7 @@ impl Model {
                 self.folder_wait(&agent);
                 if self.nodes.iter().any(|n| n.id == agent.chat_id) {
                     self.agents.update(agent);
+                    self.hear_known_agents();
                 }
             }
             Event::ShellUpdated { shell } => {

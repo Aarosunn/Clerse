@@ -2,7 +2,10 @@ use super::*;
 use crate::canvas::scene::Rect;
 use crate::viewer::view_win;
 
-fn open_two(over: bool, cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+pub(super) fn open_two(
+    over: bool,
+    cx: &mut TestAppContext,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_with_views(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     wb.update(cx, |t, _| {

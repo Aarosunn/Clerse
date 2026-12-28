@@ -75,6 +75,8 @@ impl Workbench {
         let views = self.views_parts(cx);
         let (hand, mark) = self.carry_frame(&shown, window, cx);
         self.tab_places.borrow_mut().clear();
+        let (side_layer, beside) = self.side_layer(c, &shown.rects, window, cx);
+        self.stands_beside(&beside, window);
         let cam = self.drawn_camera();
         let scene = self.world_scene();
         let moving = self.glide.is_some()
@@ -106,6 +108,7 @@ impl Workbench {
                 renamed_in: self.renamed_in(),
                 glyphs: self.picture_zoom(),
                 held_titles: self.held_titles(cx),
+                beside: &beside,
             },
             cam,
             cx,
@@ -120,7 +123,7 @@ impl Workbench {
                         c.x <= x && x < c.x + c.w && c.y <= y && y < c.y + c.h
                     };
                     let wheel = this.clone();
-                    window.on_mouse_event(move |e: &ScrollWheelEvent, phase, _, cx| {
+                    window.on_mouse_event(move |e: &ScrollEvent, phase, _, cx| {
                         if phase != gpui::DispatchPhase::Capture || !inside(e.position) {
                             return;
                         }
@@ -156,7 +159,7 @@ impl Workbench {
             )
             .on_canvas(world)
             .on_canvas(zoom_capture)
-            .on_canvas(self.side_layer(c, &shown.rects, window, cx));
+            .on_canvas(side_layer);
         let live = self.live_ref().is_some();
         let drawer = match (self.add_open, self.add_leaving) {
             (true, _) => chrome::Drawer::Open,

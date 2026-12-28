@@ -509,6 +509,7 @@ fn the_plan_card_pins_to_a_progress_view_and_its_note_shows_it(cx: &mut TestAppC
         item: item.clone(),
         place: None,
         calls: vec![],
+        plan: vec![],
         created_at: 0,
         updated_at: 0,
     };
@@ -945,9 +946,10 @@ fn the_folder_is_asked_about_the_cli_that_a_retry_goes_to(cx: &mut TestAppContex
         };
         let get = Call::FolderGet {
             project_id: 1,
+            path: Some("/w".into()),
             driver,
         };
-        let why = RpcError::folder_question(driver, "ask");
+        let why = RpcError::folder_question(driver, "/w", "ask");
         assert_eq!(
             answered(again, Err(why)),
             std::slice::from_ref(&get),
@@ -965,6 +967,7 @@ fn the_folder_is_asked_about_the_cli_that_a_retry_goes_to(cx: &mut TestAppContex
         click_on(cx, "folder-yes-1");
         let yes = Call::FolderAnswer {
             project_id: 1,
+            path: Some("/w".into()),
             driver,
             answer: FolderChoice::Yes,
             seen: Some("ab".into()),

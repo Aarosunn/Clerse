@@ -251,11 +251,12 @@ fn the_context_panel_ends_at_its_chats_foot_and_scrolls(cx: &mut TestAppContext)
         "{grown:?} {foot:?}"
     );
     assert!(cx.debug_bounds("ctx-dim").unwrap().top() > grown.bottom());
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: grown.center(),
         delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
         modifiers: Modifiers::default(),
         touch_phase: TouchPhase::Moved,
+        source: Default::default(),
     });
     cx.run_until_parked();
     let free = cx.debug_bounds("ctx-dim").unwrap();
@@ -1083,7 +1084,7 @@ fn copied_files_are_pasted_as_chips(cx: &mut TestAppContext) {
     let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
     assert_eq!(
         status,
-        "src: folders cannot be attached, type @ to name a file (and 1 more not attached)"
+        "gone.txt: No such file or directory (os error 2) (and 1 more not attached)"
     );
 }
 
@@ -1111,8 +1112,8 @@ fn an_attached_file_twice_is_one_chip_and_add_an_image_takes_only_images(cx: &mu
         ["a.txt", "p.png"],
         "the text file was refused"
     );
-    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
-    assert!(status.contains("b.txt: not an image"), "{status}");
+    let told = super::refused::told(&wb, cx);
+    assert_eq!(told.as_deref(), Some("b.txt is not an image"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -2519,7 +2520,12 @@ fn told_usage(
     draw(cx);
 }
 
-fn drawn_in(cx: &mut VisualTestContext, sel: &'static str, kind: &str, ink: u32) -> Vec<[f32; 4]> {
+pub(super) fn drawn_in(
+    cx: &mut VisualTestContext,
+    sel: &'static str,
+    kind: &str,
+    ink: u32,
+) -> Vec<[f32; 4]> {
     let scale = cx.update(|w, _| w.scale_factor());
     let within = cx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel}"));
     let within = within.map(|v| f32::from(v) * scale);
@@ -2555,20 +2561,24 @@ fn names_after_picks(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
     picks: [usize; 2],
-) -> [[Vec<String>; 2]; 2] {
-    picks.map(|model| {
+) -> ([[Vec<String>; 2]; 2], [[bool; 2]; 2]) {
+    let mut heads = picks.map(|_| [false; 2]);
+    let mut seen = heads.iter_mut();
+    let names = picks.map(|model| {
         pick_model(wb, cx, 0, PickAt::Model(model));
         click_on(cx, "composer-context");
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(1));
         draw(cx);
         let drawn = ["ctx-panel", "composer-model-name"].map(|sel| glyphs_in(cx, sel));
+        *seen.next().unwrap() = HEADS.map(|sel| cx.debug_bounds(sel).is_some());
         click_on(cx, "composer-context");
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(1));
         draw(cx);
         drawn
-    })
+    });
+    (names, heads)
 }
 
 const HEADS: [&str; 2] = [
@@ -2587,9 +2597,13 @@ fn the_context_window_names_the_model_of_its_numbers(cx: &mut TestAppContext) {
         nodes[1].content.model = Some("claude-haiku-5-5".into());
     });
     told_context(&wb, cx, 100_000, Some(367_000));
-    let [[of_haiku, haiku], [window, button]] = names_after_picks(&wb, cx, [haiku_row, sonnet_row]);
-    let heads = HEADS.map(|sel| cx.debug_bounds(sel).is_some());
-    assert_eq!(heads, [true, false], "Haiku heads the window, never Sonnet");
+    let ([[of_haiku, haiku], [window, button]], heads) =
+        names_after_picks(&wb, cx, [haiku_row, sonnet_row]);
+    assert_eq!(
+        heads,
+        [[true, false]; 2],
+        "Haiku heads the window, never Sonnet"
+    );
     let picked = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).composer_ui.clone());
     assert_eq!(picked.unwrap().model, "Sonnet 5.5");
     assert_ne!(button, haiku, "the button names the pick");
@@ -2602,9 +2616,9 @@ fn the_context_window_names_the_model_of_its_numbers(cx: &mut TestAppContext) {
         ..usage_of(100_000, Some(367_000))
     };
     told_usage(&wb, cx, sonnet);
-    let [[of_sonnet, _], _] = names_after_picks(&wb, cx, [haiku_row, sonnet_row]);
+    let ([[of_sonnet, _], _], heads) = names_after_picks(&wb, cx, [haiku_row, sonnet_row]);
     assert_ne!(of_sonnet, of_haiku, "the drawn name is the report's");
-    assert!(cx.debug_bounds(HEADS[1]).is_some(), "Sonnet heads its own");
+    assert_eq!(heads, [[false, true]; 2], "Sonnet heads its own");
 }
 
 #[gpui::test]
@@ -2619,7 +2633,7 @@ fn the_context_window_of_a_new_chat_names_the_picked_model(cx: &mut TestAppConte
             accounts: crate::fixtures::accounts(),
         })),
     );
-    let [[one, _], [other, _]] = names_after_picks(&wb, cx, [2, 3]);
+    let ([[one, _], [other, _]], _) = names_after_picks(&wb, cx, [2, 3]);
     assert_ne!(one, other, "no numbers: the window follows the pick");
 }
 
@@ -2650,8 +2664,24 @@ fn the_context_window_marks_where_claude_shortens_the_chat(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn the_words_about_the_limit_are_centered_in_the_whole_bar(cx: &mut TestAppContext) {
+    super::zoom_places::with_fonts(cx);
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    told_context(&wb, cx, 100_000, None);
+    click_on(cx, "composer-context");
+    for limit in [1, 367_000, 500_000, 967_000, 1_000_000] {
+        told_context(&wb, cx, 100_000, Some(limit));
+        let [words, bar] = ["ctx-limit-words", "ctx-bar"].map(|sel| cx.debug_bounds(sel).unwrap());
+        let off = (words.center().x - bar.center().x).abs();
+        assert!(off <= px(1.), "{limit}: {words:?} {bar:?}");
+        assert!(words.size.width < bar.size.width / 2., "the words alone");
+    }
+}
+
+#[gpui::test]
 fn near_the_limit_only_the_number_of_the_context_meter_turns_amber(cx: &mut TestAppContext) {
-    use clerse_theme::tokens::{CTX_MSG, TEXT, WARN_AMBER};
+    use clerse_theme::tokens::{CTX_MSG, TEXT, TEXT_SECONDARY, WARN_AMBER};
     super::zoom_places::with_fonts(cx);
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
@@ -2672,20 +2702,23 @@ fn near_the_limit_only_the_number_of_the_context_meter_turns_amber(cx: &mut Test
             ..usage_of(276_000, Some(367_000))
         };
         told_usage(&wb, cx, near);
-        for sel in ["composer-context", "ctx-panel"] {
-            assert_eq!(drawn(cx, sel, WARN_AMBER), words, "{sel}: the number");
-        }
+        let amber = ["composer-context", "ctx-panel"].map(|sel| drawn(cx, sel, WARN_AMBER));
+        assert_eq!(
+            amber,
+            [words, nothing],
+            "the meter's number, not the window"
+        );
         assert_eq!(drawn(cx, "composer-context", TEXT), bars, "still white");
         let messages = drawn_in(cx, "ctx-panel", " quad ", CTX_MSG).len();
         let part_and_row = if has_rows { 2 } else { 0 };
         assert_eq!(messages, part_and_row, "Messages keeps its colour");
         let bar = cx.debug_bounds("ctx-bar").unwrap();
         let scale = cx.update(|w, _| w.scale_factor());
-        for [x, y, _, h] in drawn_in(cx, "ctx-panel", " sprite ", WARN_AMBER) {
-            let at = point(px(x / scale), px((y + h) / scale));
-            let is_share = at.x > bar.center().x && at.y < bar.top();
-            assert!(is_share, "only \"28% used\" is amber: {at:?} {bar:?}");
-        }
+        let quiet = drawn_in(cx, "ctx-panel", " sprite ", TEXT_SECONDARY);
+        let share = quiet.iter().filter(|[x, y, _, h]| {
+            x / scale > f32::from(bar.center().x) && (y + h) / scale < f32::from(bar.top())
+        });
+        assert_eq!(share.count(), "28%used".len(), "\"28% used\" is quiet");
     }
 }
 

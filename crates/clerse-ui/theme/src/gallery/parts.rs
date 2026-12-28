@@ -23,12 +23,16 @@ fn section_demo(r: R) -> Div {
     div()
         .absolute()
         .size_full()
-        .child(at(r).child(
-            section_frame("Fix the parser", SectionState::Waiting, (r.2, r.3)).title_field(
-                name_field("Fix the parser", "Fix the parser"),
-                r.2 - SECTION_NAME_KEEP,
+        .child(
+            at(r).child(
+                section_frame("Fix the parser", SectionState::Waiting, (r.2, r.3))
+                    .pinned(Some(false))
+                    .title_field(
+                        name_field("Fix the parser", "Fix the parser"),
+                        r.2 - SECTION_NAME_KEEP,
+                    ),
             ),
-        ))
+        )
         .child(
             at((r.0 + 14., r.1 + 12., r.2 - 28., r.3 - 26.)).child(
                 window_frame(false, "Chat")
@@ -43,7 +47,11 @@ fn section_demo(r: R) -> Div {
 
 fn alone_demo(r: R) -> Div {
     at(r)
-        .child(section_frame("Parser", SectionState::Working, (r.2, r.3)).plain(true))
+        .child(
+            section_frame("Parser", SectionState::Working, (r.2, r.3))
+                .plain(true)
+                .pinned(Some(true)),
+        )
         .child(
             at((28., 50., r.2 - 56., r.3 - 78.)).child(
                 window_frame(true, "Parser")
@@ -215,6 +223,7 @@ fn left_popup_demo(chat: R) -> Div {
             false,
             Some(max_h),
             LEFT_POPUP_PAD,
+            &Reached::default(),
             body,
         )),
     )
@@ -269,6 +278,7 @@ fn btw_list_demo(chat: R) -> Div {
             true,
             Some(max_h),
             LEFT_POPUP_PAD,
+            &Reached::default(),
             body,
         )),
     )
@@ -319,6 +329,7 @@ fn tools_panel_demo(chat: R) -> Div {
             true,
             Some(max_h),
             LEFT_POPUP_BARE,
+            &Reached::default(),
             body,
         )),
     )
@@ -377,6 +388,7 @@ fn fan_demo(chat: R) -> Div {
             false,
             "gallery-fan",
             1.,
+            &Reached::default(),
         )),
     )
 }
@@ -421,6 +433,58 @@ fn suggest_demo(comp: R) -> Div {
             &scroll,
             (false, AgentLook::Claude),
             "gallery-suggest",
+            std::rc::Rc::new(|_, _, _| {}),
+        )))
+}
+
+fn suggest_sessions_demo(comp: R) -> Div {
+    let c = Bounds::new(point(comp.0, comp.1), size(comp.2, comp.3));
+    let sessions = [
+        ("Fix the parser", 0..3, "just now", "12 messages"),
+        (
+            "Why the tape replay drops its last lines when the daemon restarts, and a fix for it",
+            73..76,
+            "5 min ago",
+            "48 messages",
+        ),
+        ("Prefix every log line", 3..6, "59 min ago", "1234 messages"),
+        ("Untitled session", 0..0, "3 h ago", "1 message"),
+        (
+            "Men\u{fc}s: fix the hover",
+            8..11,
+            "yesterday",
+            "7 messages",
+        ),
+        ("Fix the release notes", 0..3, "Dec 24", "230 messages"),
+        ("Fixtures for Codex", 0..3, "Nov 30", "95 messages"),
+    ];
+    let rows = sessions.map(|(title, matched, used, messages)| SuggestRow {
+        label: s(title),
+        matched,
+        note: Some(s(used)),
+        kind: SuggestKind::Session {
+            messages: s(messages),
+        },
+    });
+    let g = suggest_geom(
+        c,
+        suggest_content_w(&rows),
+        rows.len(),
+        SUGGEST_ROW_H,
+        SUGGEST_MAX_ROWS,
+    );
+    let o = g.origin();
+    div()
+        .absolute()
+        .size_full()
+        .child(at(comp).bg(color(SUGGEST_BG.claude)).rounded(u(12.)))
+        .child(at((o.x, o.y, 0., 0.)).child(suggest_list(
+            g,
+            &rows,
+            1,
+            &SuggestScroll::default(),
+            (false, AgentLook::Claude),
+            "gallery-suggest-sessions",
             std::rc::Rc::new(|_, _, _| {}),
         )))
 }
@@ -660,6 +724,8 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(suggest_demo((1092., 360., 456., 92.)))
         .child(at((220., 520., 400., 16.)).child(caption("suggestion list: a message (/vim)")))
         .child(suggest_message_demo((220., 600., 400., 40.)))
+        .child(at((40., 1800., 400., 16.)).child(caption("suggestion list: sessions (/resume)")))
+        .child(suggest_sessions_demo((40., 2030., 620., 40.)))
         .child(at((640., 440., 400., 16.)).child(caption(
             "chat description row: empty, by Claude, rewriting, and its field",
         )))
@@ -704,6 +770,7 @@ pub(super) fn parts_page() -> impl IntoElement {
                 ("Tidy tree", "no branches", "idle", SectionState::Idle, false),
             ]
             .map(|(t, b, st, state, current)| SwitcherRow {
+                group: None,
                 title: t.into(),
                 branches: b.into(),
                 status: st.into(),

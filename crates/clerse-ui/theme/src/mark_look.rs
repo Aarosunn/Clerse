@@ -2,7 +2,7 @@
 
 use std::cell::OnceCell;
 
-use gpui::{FillOptions, Hsla, Path, PathBuilder, PathStyle, Pixels, Point, Rgba, point, px, rgb};
+use gpui::{Hsla, Path, PathBuilder, Pixels, Point, Rgba, point, px, rgb};
 
 use crate::components::AgentLook;
 use crate::mark::{CUT_AT, Carried, Pt};
@@ -15,7 +15,6 @@ const CODEX_AT: [f32; 6] = [0., 0.22, 0.42, 0.56, 0.74, 1.];
 const ANTIGRAVITY_DEG: [f32; 6] = [149., 158., 179., 196., 226., 271.];
 const PER_PAIR: usize = 6;
 const SLICES: usize = 5 * PER_PAIR;
-const FINE: FillOptions = FillOptions::DEFAULT.with_tolerance(0.01);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum BodyFill {
@@ -40,15 +39,15 @@ impl BodyFill {
     }
 }
 
-/// Of one colour: gpui's gradient follows the part in sight. In one draw order no line shows between.
+/// Of one colour. Its borders with the next slices are marked in the path, so no line shows between.
 #[derive(Clone, Debug)]
 pub(crate) struct Slice {
-    path: Path<Pixels>,
+    path: Path,
     colour: Hsla,
 }
 
 impl Slice {
-    pub(crate) fn placed(&self, centre: Point<Pixels>, half: f32) -> (Path<Pixels>, Hsla) {
+    pub(crate) fn placed(&self, centre: Point<Pixels>, half: f32) -> (Path, Hsla) {
         let path = self.path.resized(half / CUT_AT).moved(centre);
         (path, self.colour)
     }
@@ -82,6 +81,10 @@ impl Cut {
     fn how_far_ahead(self, p: Point<Pixels>) -> f32 {
         let d = (p - self.through).map(f32::from);
         d.x * self.ahead.x + d.y * self.ahead.y
+    }
+
+    fn holds(self, a: Point<Pixels>, b: Point<Pixels>) -> bool {
+        [a, b].iter().all(|p| self.how_far_ahead(*p).abs() < 1e-3)
     }
 }
 
@@ -144,11 +147,13 @@ impl Sliced {
             if part.is_empty() {
                 return None;
             }
-            let mut path = PathBuilder::fill().with_style(PathStyle::Fill(FINE));
+            let mut path = PathBuilder::fill();
             path.add_polygon(&part, true);
+            let borders = [cuts[i], cuts[i + 1]];
+            let parts = |a, b| borders.iter().flatten().any(|cut| cut.holds(a, b));
             let (pair, share) = (i / PER_PAIR, share_of_pair(i) + 0.5 / PER_PAIR as f32);
             Some(Slice {
-                path: path.build().ok()?,
+                path: path.build().ok()?.parted_at(parts),
                 colour: mixed(colours[pair], colours[pair + 1], share),
             })
         };
@@ -208,8 +213,14 @@ fn kept_side(
 mod tests {
     use super::*;
     use crate::mark::{
-        BACK_SECS, MarkPose, back_pose, body, idle_pose, launch_pose, work_end, work_pose,
+        BACK_SECS, MarkPose, back_pose, filled, idle_pose, launch_pose, work_end, work_pose,
     };
+    use lyon_tessellation::math::point as at_point;
+    use lyon_tessellation::path::Path as Outline;
+    use lyon_tessellation::{
+        BuffersBuilder, FillOptions, FillTessellator, FillVertex, VertexBuffers,
+    };
+
     type Corners = [Point<Pixels>; 3];
 
     const LOOKS: [Sliced; 2] = [Sliced::Bands, Sliced::Sweep];
@@ -226,8 +237,36 @@ mod tests {
         }
     }
 
-    fn body_of(pose: &MarkPose) -> Path<Pixels> {
-        body(&pose.body, CUT_AT, Point::default(), &mut None).unwrap()
+    fn body_of(pose: &MarkPose) -> Path {
+        filled(&[&pose.body], CUT_AT, Point::default()).unwrap()
+    }
+
+    fn triangles(path: &Path) -> Vec<Corners> {
+        let ends: Vec<_> = path.corners().collect();
+        let mut outline = Outline::builder();
+        let mut last = None;
+        for &[from, to] in ends.as_chunks().0 {
+            if last != Some(from) {
+                if last.is_some() {
+                    outline.end(true);
+                }
+                outline.begin(at_point(from.x.into(), from.y.into()));
+            }
+            outline.line_to(at_point(to.x.into(), to.y.into()));
+            last = Some(to);
+        }
+        outline.end(true);
+        let mut filled: VertexBuffers<Point<Pixels>, u16> = VertexBuffers::new();
+        let corner = |v: FillVertex| point(px(v.position().x), px(v.position().y));
+        FillTessellator::new()
+            .tessellate_path(
+                &outline.build(),
+                &FillOptions::tolerance(0.01),
+                &mut BuffersBuilder::new(&mut filled, corner),
+            )
+            .unwrap();
+        let of = |three: &[u16; 3]| three.map(|i| filled.vertices[usize::from(i)]);
+        filled.indices.as_chunks().0.iter().map(of).collect()
     }
 
     fn twice(&[a, b, c]: &Corners) -> f32 {
@@ -241,18 +280,14 @@ mod tests {
         by.into_iter().fold(0f32, |most, d| most.max(d.abs())) * 255.
     }
 
-    fn size<'a>(paths: impl IntoIterator<Item = &'a Path<Pixels>>) -> f32 {
-        let of = |path: &Path<Pixels>| {
-            let corners: Vec<_> = path.corners().collect();
-            corners.as_chunks().0.iter().map(twice).sum::<f32>() / 2.
-        };
+    fn size<'a>(paths: impl IntoIterator<Item = &'a Path>) -> f32 {
+        let of = |path: &Path| triangles(path).iter().map(twice).sum::<f32>() / 2.;
         paths.into_iter().map(of).sum()
     }
 
-    fn middles(path: &Path<Pixels>) -> Vec<Point<Pixels>> {
-        let corners: Vec<_> = path.corners().collect();
+    fn middles(path: &Path) -> Vec<Point<Pixels>> {
         let middle = |[a, b, c]: &Corners| *a + (*b - *a + (*c - *a)) * (1. / 3.);
-        corners.as_chunks().0.iter().map(middle).collect()
+        triangles(path).iter().map(middle).collect()
     }
 
     #[test]
@@ -359,8 +394,8 @@ mod tests {
         }
     }
 
-    fn corners<'a>(paths: impl IntoIterator<Item = &'a Path<Pixels>>) -> f32 {
-        let of = |path: &Path<Pixels>| path.corners().count() as f32;
+    fn corners<'a>(paths: impl IntoIterator<Item = &'a Path>) -> f32 {
+        let of = |path: &Path| 3. * triangles(path).len() as f32;
         paths.into_iter().map(of).sum()
     }
 
@@ -423,8 +458,7 @@ mod tests {
         let is_blue = |c: Hsla| (0.55..0.75).contains(&c.h);
         let slices = Sliced::Sweep.slices(&BODY, Carried::round_the_ring(0., 0.));
         for s in &slices {
-            let corners: Vec<_> = s.path.corners().collect();
-            for t in corners.as_chunks::<3>().0 {
+            for t in &triangles(&s.path) {
                 let middle = t[0] + (t[1] - t[0] + (t[2] - t[0])) * (1. / 3.);
                 let deg = Sliced::Sweep.place_of(middle, Carried::round_the_ring(0., 0.));
                 let page = sweep_of_the_page(deg);

@@ -1177,6 +1177,116 @@
   };
   PREVIEWS.unshift({ id: "five", name: "Five chats on a canvas", sub: "numbers in the left bar", note: "Hover a number to see its name, click it to go there, and send a message to move that chat to the middle.", mount: mountFive });
 
+  /* ---- Agent colours (2026-12-27, not approved): a picked chat of each agent as the app draws it today. The sets are starting points, the sliders finish one.
+     Colours are kept as OKLCH, so "strength" and "lightness" mean the same for every hue. ---- */
+  const mountColours = host => {
+    const rad = Math.PI / 180, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+    const lin = ([L, C, h]) => { const a = C * Math.cos(h * rad), b = C * Math.sin(h * rad), l = (L + .3963377774 * a + .2158037573 * b) ** 3, m = (L - .1055613458 * a - .0638541728 * b) ** 3, s = (L - .0894841775 * a - 1.291485548 * b) ** 3;
+      return [4.0767416621 * l - 3.3077115913 * m + .2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - .3413193965 * s, -.0041960863 * l - .7034186147 * m + 1.707614701 * s]; };
+    const hex = ([L, C, h]) => { let c = lin([L, C, h]); while (C > 0 && c.some(v => v < -.001 || v > 1.001)) { C = Math.max(0, C - .002); c = lin([L, C, h]); }   /* too strong for a screen: a little weaker, same hue */
+      return "#" + c.map(v => { v = clamp(v, 0, 1); v = v <= .0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - .055; return Math.round(v * 255).toString(16).padStart(2, "0"); }).join("").toUpperCase(); };
+    const rgb = x => [1, 3, 5].map(i => parseInt(x.slice(i, i + 2), 16));
+    const lch = x => { const [r, g, b] = rgb(x).map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+      const l = Math.cbrt(.4122214708 * r + .5363325363 * g + .0514459929 * b), m = Math.cbrt(.2119034982 * r + .6806995451 * g + .1073969566 * b), s = Math.cbrt(.0883024619 * r + .2817188376 * g + .6299787005 * b);
+      const A = 1.9779984951 * l - 2.428592205 * m + .4505937099 * s, B = .0259040371 * l + .7827717662 * m - .808675766 * s; return [.2104542553 * l + .793617785 * m - .0040720468 * s, Math.hypot(A, B), (Math.atan2(B, A) / rad + 360) % 360]; };
+    const mix = (a, b, t) => "#" + rgb(a).map((v, i) => Math.round(v + (rgb(b)[i] - v) * t).toString(16).padStart(2, "0")).join("").toUpperCase();
+
+    const CANVAS = "#161211", BRICK = "#B4473A", CREAM = "#F1E3C8";
+    /* bar: its colour. send: bar, white or brick. title: the bar is filled, or only its title is coloured. tint: the area round the chat, 0-100. grey: warm like Claude's, or leaning to the agent's hue. */
+    const SETS = [
+      { name: "Your mockup", codex: { bar: "#5350B4", send: "white", title: 0, tint: 20, grey: 1 }, agy: { bar: "#3B78D8", send: "bar", title: 0, tint: 20, grey: 1 } },
+      { name: "Matches brick", codex: { bar: hex([.5, .135, 305]), send: "bar", title: 0, tint: 30, grey: 0 }, agy: { bar: hex([.5, .115, 250]), send: "bar", title: 0, tint: 30, grey: 0 } },
+      { name: "Deep", codex: { bar: hex([.36, .115, 300]), send: "bar", title: 0, tint: 25, grey: 1 }, agy: { bar: hex([.36, .09, 255]), send: "bar", title: 0, tint: 25, grey: 1 } },
+      { name: "Only the title", codex: { bar: hex([.74, .125, 303]), send: "bar", title: 1, tint: 0, grey: 0 }, agy: { bar: hex([.76, .1, 250]), send: "bar", title: 1, tint: 0, grey: 0 } },
+      { name: "Dock's version", codex: { bar: "#6E32A8", send: "bar", title: 0, tint: 45, grey: 0 }, agy: { bar: "#1860AD", send: "bar", title: 0, tint: 45, grey: 0 } },
+    ];
+    const NAMES = { claude: "Claude", codex: "Codex", agy: "Antigravity" }, MODEL = { claude: "Opus 5.6", codex: "GPT-5.6 Sol", agy: "Gemini 4" };
+    const MARK = { claude: BRICK, codex: "linear-gradient(#DCD6FF, #8F8AF2 22%, #5552E2 42%, #8C9CF4 56%, #4A4FE6 74%, #2A26C8)",
+      agy: "conic-gradient(from 90deg at 59.6% 49%, #4189F7 0 132deg, #009CDE 152deg, #5BBD8F 168deg, #AEBF56 195deg, #ED8E27 219deg, #EF6149 245deg 330deg, #4189F7)" }, EYE = { claude: CREAM, codex: "#F5F4FF", agy: "#EEF4FF" };
+    const body = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="38 38 436 436"><path d="${MARK_BODY}"/></svg>`)}") center / 100% 100% no-repeat`;
+    const claude = { L: lch(BRICK), send: "bar", title: 0, tint: null, grey: 0, exact: BRICK };
+
+    const load = p => ({ ...p, L: lch(p.bar), exact: p.bar });
+    const st = { codex: load(SETS[0].codex), agy: load(SETS[0].agy) }, from = { codex: 0, agy: 0 };
+    const colours = s => {
+      const bar = s.exact || hex(s.L), h = s.L[2], grey = (L, C, warm) => s.grey ? hex([L, C, h]) : warm;
+      const send = s.send === "white" ? "#F2F2F2" : s.send === "brick" ? BRICK : bar, light = lch(send)[0] > .66;
+      const ink = s.grey ? hex([.96, .012, h]) : CREAM;
+      return { bar, send, arrow: light ? "#161211" : ink, fill: s.title ? grey(.285, .008, "#2C2725") : bar, title: s.title ? bar : ink,
+        area: s.tint === null ? "#1C1615" : mix(CANVAS, bar, s.tint / 100 * .2), line: s.tint === null ? "#624034" : mix(CANVAS, bar, .3 + s.tint / 100 * .5),
+        win: grey(.242, .006, "#221E1D"), edge: grey(.335, .009, "#3B3634"), box: grey(.285, .008, "#2C2725"), key: grey(.33, .01, "#38322F") };
+    };
+
+    const stroke = (d, w = 2.2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+    const chat = k => `<div class="ac-area" data-chat="${k}">
+        <div class="ac-head"><div class="ac-tab"><svg viewBox="0 0 250 35" preserveAspectRatio="none" aria-hidden="true"><path d="M0 35V12Q0 0 12 0H203C216 0 220 8 225 18S236 35 250 35Z"/></svg><b>Permission timeouts</b></div>
+          <div class="ac-ctl"><span>auto</span>${stroke('<path d="M5 12h14"/>')}${stroke('<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>')}</div></div>
+        <div class="ac-win"><div class="ac-me">Should Bash get a different timeout from Edit?</div>
+          <p>Probably: a command can be judged in seconds, a diff needs reading. I'd try that on a branch.</p>
+          <div class="ac-mark" style="--m:${MARK[k]};--eye:${EYE[k]}"><i></i><svg viewBox="38 38 436 436" aria-hidden="true"><path d="${MARK_PANE}"/></svg></div>
+          <div class="ac-box"><span class="ac-lab">main</span><div class="ac-ph">Reply, or press / for commands</div><div class="ac-row"><kbd>N</kbd><span>+</span><span class="sp"></span><span class="ac-model">${MODEL[k]}</span><span class="ac-send">${stroke('<path d="M12 19.5V6.5M5.2 12.2 12 5l6.8 7.2"/>', 3.2)}</span></div></div></div></div>`;
+    const seg = (k, key, name, opts) => `<div class="ac-opt"><span>${name}</span><div class="ac-seg" role="group" aria-label="${NAMES[k]}: ${name}">${opts.map(([v, t]) => `<button type="button" data-k="${k}" data-key="${key}" data-v="${v}">${t}</button>`).join("")}</div></div>`;
+    const slide = (k, key, name, max, step) => `<label class="ac-opt"><span>${name}</span><input type="range" min="0" max="${max}" step="${step}" data-k="${k}" data-key="${key}"></label>`;
+    const panel = k => `<div class="ac-panel"><div class="ac-pt"><b>${NAMES[k]}</b><code data-hex="${k}"></code></div>
+        ${seg(k, "set", "Start from", SETS.map((s, i) => [i, i + 1]))}${slide(k, "h", "Colour", 360, 1)}${slide(k, "c", "Strength", 100, 1)}${slide(k, "l", "Lightness", 100, 1)}${slide(k, "tint", "Tint around", 100, 1)}
+        ${seg(k, "title", "Top bar", [[0, "Filled"], [1, "Only the title"]])}${seg(k, "send", "Send button", [["bar", "Same colour"], ["white", "White"], ["brick", "Brick"]])}${seg(k, "grey", "Window greys", [[0, "Warm"], [1, "Agent's"]])}</div>`;
+    host.innerHTML = `<style>
+      .ac { width: 100%; height: calc(100vh - 100px); overflow-y: auto; scrollbar-width: none; color: #F0EAE1; font: 14px/1.5 Geist, system-ui, sans-serif; container-type: inline-size; }
+      .ac button { all: unset; box-sizing: border-box; cursor: pointer; } .ac button:focus-visible, .ac input:focus-visible { outline: 2px solid #E0A08C; outline-offset: 1px; }
+      .ac-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; margin-bottom: 14px; }
+      .ac-seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: 9px; background: #1F1A18; } .ac .ac-seg button { padding: 4px 11px; border-radius: 7px; color: #ACA69F; font-size: 12.5px; white-space: nowrap; } .ac .ac-seg button:hover { color: #F0EAE1; } .ac .ac-seg button[aria-pressed="true"] { background: #3B3230; color: #F0EAE1; }
+      .ac .ac-copy { padding: 6px 14px; border-radius: 9px; background: #F0EAE1; color: #161211; font-size: 12.5px; font-weight: 500; }
+      .ac-canvas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 16px; border-radius: 14px; background: radial-gradient(circle, #24201F 1.2px, transparent 1.6px) 0 0 / 18px 18px, ${CANVAS}; }
+      .ac-area { border: 1.5px solid var(--line); border-radius: 22px; padding: 30px 18px 18px; background: var(--area); min-width: 0; }
+      .ac-head { display: flex; align-items: flex-end; height: 35px; } .ac-tab { position: relative; flex: 0 1 236px; min-width: 0; height: 35px; padding: 0 38px 0 14px; display: flex; align-items: center; color: var(--title); }
+      .ac-tab svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: var(--fill); } .ac-tab b { position: relative; font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .ac-ctl { margin-left: auto; display: flex; align-items: center; gap: 10px; padding: 0 6px 8px 8px; color: #7B7570; font: 11px "Geist Mono", monospace; } .ac-ctl svg { width: 13px; height: 13px; }
+      .ac-win { display: flex; flex-direction: column; gap: 16px; padding: 20px 14px 14px; background: var(--win); border: 1.5px solid var(--edge); border-radius: 0 10px 10px 10px; }
+      .ac-me { align-self: flex-end; max-width: 86%; padding: 8px 13px; border-radius: 12px; background: var(--box); } .ac-win p { margin: 0 8px; color: #DED8CF; }
+      .ac-mark { position: relative; width: 26px; height: 26px; margin-left: 8px; } .ac-mark i { position: absolute; inset: 0; background: var(--m); -webkit-mask: ${body}; mask: ${body}; } .ac-mark svg { position: absolute; inset: 0; fill: var(--eye); }
+      .ac-box { position: relative; margin-top: 26px; padding: 12px 13px 11px; border-radius: 0 10px 10px 10px; background: var(--box); } .ac-lab { position: absolute; left: 0; top: -20px; height: 20px; padding: 0 10px; border-radius: 8px 8px 0 0; background: var(--box); font: 11px/22px "Geist Mono", monospace; } .ac-ph { color: #908983; }
+      .ac-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 12.5px; white-space: nowrap; } .ac-row .sp { flex: 1; } .ac-model { overflow: hidden; text-overflow: ellipsis; } .ac-row kbd { flex: none; width: 19px; height: 19px; display: grid; place-items: center; border-radius: 5px; background: var(--key); color: #ACA69F; font: 11px "Geist Mono", monospace; }
+      .ac-send { flex: none; width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--send); color: var(--arrow); } .ac-send svg { width: 14px; height: 14px; }
+      .ac-panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; } .ac-panel { padding: 12px 16px 14px; border-radius: 14px; background: #1A1615; display: flex; flex-direction: column; gap: 7px; }
+      .ac-pt { display: flex; align-items: baseline; justify-content: space-between; } .ac-pt b { font-weight: 600; } .ac-pt code { color: #ACA69F; font: 12px "Geist Mono", monospace; }
+      .ac-opt { display: flex; align-items: center; gap: 12px; min-height: 26px; } .ac-opt > span { flex: none; width: 92px; color: #ACA69F; font-size: 12.5px; } .ac-opt input { flex: 1; min-width: 0; height: 18px; accent-color: #ACA69F; cursor: pointer; }
+      .ac-said { min-height: 18px; margin-top: 10px; text-align: center; color: #ACA69F; font: 12px/1.5 "Geist Mono", monospace; user-select: text; overflow-wrap: anywhere; }
+      @container (max-width: 900px) { .ac-canvas { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ac-area[data-chat="claude"] { grid-column: 1 / -1; order: 1; } }
+      @container (max-width: 620px) { .ac-canvas, .ac-panels { grid-template-columns: minmax(0, 1fr); } .ac-opt { flex-wrap: wrap; } }
+    </style><div class="ac"><div class="ac-top"><div class="ac-seg" role="group" aria-label="Colour set for both">${SETS.map((s, i) => `<button type="button" data-all="${i}">${i + 1}&ensp;${s.name}</button>`).join("")}</div><button type="button" class="ac-copy">Copy my colours</button></div>
+      <div class="ac-canvas">${["codex", "agy", "claude"].map(chat).join("")}</div><div class="ac-panels">${panel("codex")}${panel("agy")}</div><div class="ac-said" aria-live="polite"></div></div>`;
+
+    const root = host.querySelector(".ac"), said = root.querySelector(".ac-said"), MAXC = .22;
+    const paint = (k, s) => { const c = colours(s), a = root.querySelector(`[data-chat="${k}"]`); for (const n in c) a.style.setProperty("--" + n, c[n]); return c; };
+    const show = () => {
+      for (const k of ["codex", "agy"]) {
+        const s = st[k], c = paint(k, s), at = { h: s.L[2], c: s.L[1] / MAXC * 100, l: (s.L[0] - .2) / .65 * 100, tint: s.tint };
+        root.querySelector(`[data-hex="${k}"]`).textContent = c.bar;
+        root.querySelectorAll(`input[data-k="${k}"]`).forEach(i => { i.value = at[i.dataset.key]; });
+        root.querySelectorAll(`button[data-k="${k}"]`).forEach(b => b.setAttribute("aria-pressed", String(b.dataset.key === "set" ? from[k] : s[b.dataset.key]) === b.dataset.v));
+      }
+      root.querySelectorAll("[data-all]").forEach(b => b.setAttribute("aria-pressed", ["codex", "agy"].every(k => String(from[k]) === b.dataset.all)));
+    };
+    const start = (k, i) => { st[k] = load(SETS[i][k]); from[k] = i; };
+    const both = i => { start("codex", i); start("agy", i); said.textContent = ""; show(); };
+    const text = () => ["codex", "agy"].map(k => { const s = st[k], c = colours(s); return `${NAMES[k]}: bar ${c.fill}, title ${c.title}, send ${c.send}, arrow ${c.arrow}, area ${c.area}, line ${c.line}, window ${c.win}, edge ${c.edge}, box ${c.box}`; }).join(" | ");
+    root.addEventListener("click", e => {
+      const b = e.target.closest("button"); if (!b) return;
+      if (b.dataset.all) return both(+b.dataset.all);
+      if (b.matches(".ac-copy")) { const t = text(); said.textContent = t; navigator.clipboard?.writeText(t).then(() => { b.textContent = "Copied"; setTimeout(() => { b.textContent = "Copy my colours"; }, 1500); }, () => {}); return; }
+      const { k, key, v } = b.dataset; if (key === "set") start(k, +v); else { st[k][key] = key === "send" ? v : +v; from[k] = -1; } said.textContent = ""; show();
+    });
+    root.addEventListener("input", e => {
+      const { k, key } = e.target.dataset, v = +e.target.value, s = st[k]; if (!s) return;
+      if (key === "tint") s.tint = v; else { s.L = [...s.L]; if (key === "h") s.L[2] = v; if (key === "c") s.L[1] = v / 100 * MAXC; if (key === "l") s.L[0] = .2 + v / 100 * .65; s.exact = null; }
+      from[k] = -1; said.textContent = ""; show();
+    });
+    root.addEventListener("keydown", e => { if (e.target.matches("input")) e.stopPropagation(); });   /* the page takes every key outside a text box */
+    paint("claude", claude); show();
+    return { key: k => { if (SETS[k - 1]) both(k - 1); return k === "r" ? "reset" : undefined; }, stop: () => {} };
+  };
+  PREVIEWS.unshift({ id: "colours", name: "Agent colours", sub: "Codex and Antigravity chats", note: "Pick a set with 1 to 5, then move the sliders. Claude's chat is only there to compare.", mount: mountColours });
+
   const items = document.getElementById("pv-items"), stage = document.getElementById("pv-stage");
   let live = null, curP = null;
   const pick = p => {

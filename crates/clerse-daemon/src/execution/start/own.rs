@@ -7,10 +7,12 @@ use crate::drivers::event::Woke;
 use crate::drivers::{Origin, Prompt, Purpose, Setup};
 use crate::errors::{internal, not_found};
 use crate::execution::pool::{Live, Parked};
+use crate::execution::reply;
 use crate::execution::turn::Turn;
 use crate::features::accounts::Cli;
+use crate::features::folder::{self, Folder};
 use crate::features::spawned::Spawned;
-use crate::features::{agents, folder, mode, spawned};
+use crate::features::{agents, mode, spawned};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     Agent, Driver, ErrorCode, Event, NodeContent, NodeId, PermissionMode, RpcError,
@@ -45,10 +47,10 @@ pub(in crate::execution) fn own_place(
         }
     };
     let store = &app.store;
-    let _clear_order = app.clear_changes();
     let setup = &whose.setup;
+    let _clear_order = app.clear_changes();
     if setup.cli.driver == Driver::Claude && setup.own_settings {
-        let no = folder::is_no(app, whose.project_id);
+        let no = folder::is_no(app, &setup.folder);
         if no.inspect_err(not_known).unwrap_or(true) {
             return Err(NoPlace::Never);
         }
@@ -106,7 +108,7 @@ pub(in crate::execution) fn start_own_turn(
         Ok(turn) => turn,
         Err(e) => return Err(Box::new((e, whose, live))),
     };
-    in_task(app, turn.project_id, turn.node.id, turn.go_on(live));
+    in_task(app, turn.node.clone(), turn.go_on(live));
     Ok(())
 }
 
@@ -118,7 +120,7 @@ fn own_turn(
 ) -> Result<Turn, RpcError> {
     let OwnPlace { slot, head, epoch } = place;
     let (project, mode) = (whose.project_id, whose.mode());
-    let text = woke_words(woke);
+    let text = woke.words();
     let mut content = NodeContent {
         text: text.clone(),
         woken: true,
@@ -171,21 +173,6 @@ fn own_turn(
     })
 }
 
-fn woke_words(woke: &Woke) -> String {
-    match woke {
-        Woke::Task {
-            shell,
-            title,
-            failed,
-        } => {
-            let what = if *shell { "Command" } else { "Agent" };
-            let end = if *failed { "failed" } else { "finished" };
-            format!("{what} \u{201c}{title}\u{201d} {end}")
-        }
-        Woke::Unknown => "Claude went on by itself".into(),
-    }
-}
-
 pub(crate) struct AgentTask {
     pub reply: NodeId,
     pub by: Setup,
@@ -210,9 +197,8 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
     let parent = (app.store.get_node(asked.reply).map_err(internal)?)
         .ok_or_else(|| not_found("the reply that asked for it is gone"))?;
     agents::refuse_agents_chat(&parent)?;
-    let project = (app.store.get_project(parent.project_id).map_err(internal)?)
-        .ok_or_else(|| not_found("the workspace is gone"))?;
-    let own_settings = folder::for_agent(app, &project, cli.driver)?;
+    let folder = Folder::of(app, &asked.by.cwd);
+    let own_settings = folder::for_agent(app, &folder, cli.driver)?;
     let slot = app.claim_agent(parent.id, max_agents(app)?)?;
 
     let agent = Agent {
@@ -235,7 +221,7 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
         (app.store.insert_agent(&agent, task, NodeContent::default())).map_err(internal)?;
     slot.writes(reply.id);
     for node in [&task, &reply] {
-        app.emit(node.project_id, Event::NodeCreated { node: node.clone() });
+        reply::tell(app, node, Event::NodeCreated { node: node.clone() });
     }
     let started = Event::AgentUpdated {
         agent: agent.clone(),
@@ -249,6 +235,7 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
     let setup = Setup {
         cli,
         cwd: asked.by.cwd,
+        folder,
         model: asked.model,
         effort: asked.effort,
         purpose: Purpose::Chat { mode: AGENT_MODE },

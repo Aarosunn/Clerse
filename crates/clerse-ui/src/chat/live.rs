@@ -237,6 +237,7 @@ impl Live {
     }
 
     pub fn ask(&mut self, calls: Vec<Call>) {
+        let calls = self.model.hold_for_docked_files(calls);
         let outbox = cfg!(test) && self.conn.is_none() && self.model.connected;
         let tokens = if outbox {
             vec![None; calls.len()]
@@ -277,8 +278,10 @@ impl Live {
         let mut touched = None;
         match msg {
             Incoming::Msg(m) => match *m {
-                ServerMsg::Event(ev) => {
-                    let ev = *ev;
+                ServerMsg::Event(msg) => {
+                    touched = self.model.touches(&msg);
+                    self.model.hear(&msg, now_ms);
+                    let ev = msg.event;
                     if let Some(s) = &mut self.stats {
                         s.event(
                             matches!(ev, Event::AssistantDelta { .. }),
@@ -310,8 +313,6 @@ impl Live {
                         }
                         _ => None,
                     };
-                    touched = self.model.touches(&ev);
-                    self.model.hear(&ev, now_ms);
                     if let Event::FolderAnswered(a) = ev {
                         let waited = self.model.folder_answered(a);
                         self.send_all(waited);
@@ -390,13 +391,17 @@ impl Live {
     }
 
     pub fn turn_times(&self) -> HashMap<WinId, Vec<TurnTime>> {
-        let mut last: IdMap<(WinId, NodeId), usize> = IdMap::default();
-        for (&(w, item), &node) in &self.node_of_item {
-            let e = last.entry((w, node)).or_insert(item);
-            *e = (*e).max(item);
+        let mut last: IdMap<(WinId, NodeId), (usize, bool)> = IdMap::default();
+        for (at, &node) in &self.node_of_item {
+            let (item, only_cards) = last.entry((at.0, node)).or_insert((at.1, true));
+            *item = (*item).max(at.1);
+            *only_cards &= self.request_of_item.contains_key(at);
         }
         let mut out: HashMap<WinId, Vec<TurnTime>> = HashMap::new();
-        for ((w, node), item) in last {
+        for ((w, node), (item, only_cards)) in last {
+            if only_cards {
+                continue;
+            }
             let n = (self.model.message(node)).filter(|n| !crate::derive::was_cancelled(n));
             let Some(n) = n else {
                 continue;
@@ -550,6 +555,18 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_that_shows_only_the_card_of_its_request_has_no_time() {
+        let mut l = live_with_streaming_reply(1_000);
+        l.model.apply(result(2));
+        l.model.nodes[1].content.finished_at = Some(5_200);
+        l.node_of_item = [((1, 1), 2)].into_iter().collect();
+        l.request_of_item = [((1, 1), "r".to_string())].into_iter().collect();
+        assert!(turn_times(&l, 1).is_empty());
+        l.node_of_item.insert((1, 0), 2);
+        assert_eq!(turn_times(&l, 1)[0].item, 1, "under the card, as ever");
+    }
+
+    #[test]
     fn a_command_that_fails_opens_nothing_until_it_is_clicked() {
         let mut l = live_with_streaming_reply(1_000);
         for ev in [
@@ -573,7 +590,7 @@ mod tests {
                 files: vec![],
             },
         ] {
-            l.on_incoming(Incoming::Msg(Box::new(ServerMsg::Event(Box::new(ev)))));
+            l.on_incoming(Incoming::msg(ServerMsg::event(ev)));
         }
         assert_eq!(l.outbox, []);
         let tools = &l.model.nodes[1].content.tools;

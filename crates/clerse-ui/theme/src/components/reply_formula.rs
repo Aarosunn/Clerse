@@ -23,7 +23,6 @@ const LARGEST_PICTURE: f32 = 8. * 1024. * 1024.;
 const LONGEST_TEXTURE_SIDE: f32 = 8192.;
 const SMALLEST_READABLE_EM: f32 = 16.;
 const POINTS_PER_INCH: f32 = 72.;
-const KEEPS_A_WHOLE_SIDE_FROM_ROUNDING_UP: f32 = 0.99999;
 const KEPT_BYTES: usize = 24 * 1024 * 1024;
 
 fn caught<T>(work: impl FnOnce() -> Option<T>) -> Option<T> {
@@ -204,9 +203,10 @@ fn picture(list: &DisplayList, em: f32) -> Option<RenderImage> {
 }
 
 fn paint(at: Point<Pixels>, scale: f32, picture: Arc<RenderImage>, window: &mut Window) {
-    let side = scale * KEEPS_A_WHOLE_SIDE_FROM_ROUNDING_UP / window.scale_factor();
+    let side = scale / window.scale_factor();
     let drawn = picture.size(0).map(|n| px(i32::from(n) as f32 * side));
-    let painted = window.paint_image(Bounds::new(at, drawn), px(0.).into(), picture, 0, false);
+    let place = Bounds::new(at, drawn);
+    let painted = window.paint_image(place, place, px(0.).into(), picture, 0, false);
     debug_assert!(painted.is_ok(), "{painted:?}");
 }
 

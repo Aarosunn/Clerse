@@ -1,7 +1,7 @@
 use super::{DbResult, Store};
 use clerse_protocol::{NodeId, ToolOutput};
 use rusqlite::Error::FromSqlConversionFailure;
-use rusqlite::{OptionalExtension, params, types::Type};
+use rusqlite::{Connection, OptionalExtension, params, types::Type};
 
 impl Store {
     pub(crate) fn keep_output(
@@ -10,13 +10,7 @@ impl Store {
         call: &str,
         output: &ToolOutput,
     ) -> DbResult<()> {
-        let files = (!output.files.is_empty()).then(|| serde_json::json!(output.files));
-        self.db().execute(
-            "INSERT OR REPLACE INTO tool_outputs (node_id, tool_call_id, output, files_json)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![node, call, output.text, files.map(|f| f.to_string())],
-        )?;
-        Ok(())
+        keep_output_on(&self.db(), node, call, output)
     }
 
     pub(crate) fn output(&self, node: NodeId, call: &str) -> DbResult<Option<ToolOutput>> {
@@ -37,6 +31,21 @@ impl Store {
             )
             .optional()
     }
+}
+
+pub(super) fn keep_output_on(
+    db: &Connection,
+    node: NodeId,
+    call: &str,
+    output: &ToolOutput,
+) -> DbResult<()> {
+    let files = (!output.files.is_empty()).then(|| serde_json::json!(output.files));
+    db.execute(
+        "INSERT OR REPLACE INTO tool_outputs (node_id, tool_call_id, output, files_json)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![node, call, output.text, files.map(|f| f.to_string())],
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -94,9 +103,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("t.db");
         let old = Store::open_with(&path, &MIGRATIONS[..2]).unwrap();
-        let p = old.add_project("/x", "x").unwrap();
+        let p = old.add_project_to_old("/x").unwrap();
         let content = cut_call(false);
-        let reply = old.insert_node(p.id, None, Role::Assistant, NodeStatus::Done, content);
+        let reply = old.insert_node(p, None, Role::Assistant, NodeStatus::Done, content);
         let reply = reply.unwrap();
         drop(old);
         let s = Store::open(&path).unwrap();

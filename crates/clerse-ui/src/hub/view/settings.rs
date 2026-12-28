@@ -349,10 +349,7 @@ fn folders(rows: &[FolderRow], tx: &Tx) -> Div {
                 .mt(u(12.))
                 .line_height(relative(1.5))
                 .whitespace_normal()
-                .child(
-                    "Hooks, MCP servers, allow rules, variables, skills and commands a folder \
-                     brings along. Counts from the next message on.",
-                ),
+                .child(crate::derive::FOLDERS_LINE),
         )
 }
 

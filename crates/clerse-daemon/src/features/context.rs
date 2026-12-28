@@ -6,11 +6,13 @@ use crate::data::store::now_ms;
 use crate::drivers::event::ContextNow;
 use crate::drivers::{self, Origin, Purpose, Question, Setup};
 use crate::errors::{internal, not_found};
+use crate::execution::reply;
+use crate::features::folder::{self, Folder};
 use crate::features::usage::{IDLE_LIMIT, START_LIMIT};
-use crate::features::{accounts, btw, figures, folder};
+use crate::features::{accounts, btw, figures};
 use clerse_protocol::{
     ContextCategory, ContextItem, ContextKind, ContextUsage, Driver, Event, Node, NodeId,
-    NodeStatus, ProjectId, Role, RpcError,
+    NodeStatus, Role, RpcError,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -136,13 +138,8 @@ pub(crate) fn answer_wait(completed: bool) -> Duration {
     Duration::from_secs(if completed { 3 } else { 1 })
 }
 
-pub(crate) fn keep(
-    app: &App,
-    project_id: ProjectId,
-    node_id: NodeId,
-    now: ContextNow,
-    resumed: Option<Value>,
-) {
+pub(crate) fn keep(app: &App, node: &Node, now: ContextNow, resumed: Option<Value>) {
+    let node_id = node.id;
     let mut stored = raw_to_store(now.raw, now_ms());
     if let Some(resumed) = resumed {
         stored[RESUMED] = resumed;
@@ -156,7 +153,7 @@ pub(crate) fn keep(
         total_tokens: now.used,
         max_tokens: now.max,
     };
-    app.emit(project_id, event);
+    reply::tell(app, node, event);
 }
 
 fn node(app: &App, id: NodeId) -> Result<Node, RpcError> {
@@ -183,7 +180,7 @@ pub(crate) fn refresh(app: &Arc<App>, node_id: NodeId) -> Result<Option<ContextU
     let asking = Asking(app.clone(), node_id);
     app.spawn(async move {
         if let Some((now, resumed)) = ask(&asking.0, &node).await {
-            keep(&asking.0, node.project_id, node.id, now, resumed);
+            keep(&asking.0, &node, now, resumed);
         }
     });
     Ok(stored)
@@ -266,10 +263,12 @@ fn resumed(app: &Arc<App>, node: &Node) -> Result<Option<(Setup, Origin)>, RpcEr
     let project = (app.store.get_project(node.project_id).map_err(internal)?)
         .ok_or_else(|| internal("the chat's project is missing"))?;
     let cli = accounts::cli(app, fork.account)?;
-    let own_settings = folder::for_side_run(app, &project, cli.driver)?;
+    let folder = Folder::of(app, project.path.as_ref());
+    let own_settings = folder::for_side_run(app, &folder, cli.driver)?;
     let setup = Setup {
         cli,
         cwd: project.path.into(),
+        folder,
         model: fork.model,
         effort: fork.effort,
         purpose: Purpose::Question,

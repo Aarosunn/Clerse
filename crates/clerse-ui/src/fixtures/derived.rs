@@ -72,6 +72,7 @@ pub(super) fn note(id: ViewId, node_id: NodeId, title: &str, text: &str) -> View
         },
         place: None,
         calls: vec![],
+        plan: vec![],
         created_at: 0,
         updated_at: 0,
     }

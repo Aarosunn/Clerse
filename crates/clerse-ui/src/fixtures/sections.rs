@@ -143,7 +143,8 @@ fn ask_about_folder(m: &mut crate::state::Model, node_id: NodeId) {
         attachments: vec![],
         goes_on: true,
     };
-    let why = RpcError::folder_question(clerse_protocol::Driver::Claude, "");
+    let path = "/srv/shared/clerse";
+    let why = RpcError::folder_question(clerse_protocol::Driver::Claude, path, "");
     m.on_response(&send, Err(why));
     let hook = |name: &str, text: &str| {
         json!({
@@ -173,6 +174,7 @@ fn ask_about_folder(m: &mut crate::state::Model, node_id: NodeId) {
     m.on_response(
         &Call::FolderGet {
             project_id: 1,
+            path: Some(path.into()),
             driver: Driver::Claude,
         },
         Ok(record),

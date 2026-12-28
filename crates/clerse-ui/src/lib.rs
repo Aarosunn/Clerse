@@ -21,6 +21,9 @@ extern crate self as clerse_ui;
 #[path = "../tests/derive_scene/mod.rs"]
 mod derive_scene_tests;
 #[cfg(test)]
+#[path = "../tests/docked_files.rs"]
+mod docked_files_tests;
+#[cfg(test)]
 #[path = "../tests/folder_settings.rs"]
 mod folder_settings_tests;
 #[cfg(test)]
@@ -38,6 +41,9 @@ mod route_props_tests;
 #[cfg(test)]
 #[path = "../tests/section_restart.rs"]
 mod section_restart_tests;
+#[cfg(test)]
+#[path = "../tests/two_windows.rs"]
+mod two_windows_tests;
 
 #[cfg(test)]
 #[test]

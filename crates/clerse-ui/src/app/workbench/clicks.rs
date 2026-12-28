@@ -51,7 +51,7 @@ impl Workbench {
     }
 
     pub(crate) fn leave_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         if let Some(l) = self.live_mut() {
             l.model.leave_box();
         }
@@ -529,7 +529,7 @@ impl Workbench {
             }
         }
         if selected || btw {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
             self.adopt_focus(window, cx);
         }
     }
@@ -617,8 +617,8 @@ impl Workbench {
                 self.click_decision(id, &request, key, window, cx);
             }
             WinEvent::AskMore(id, request) => self.show_all_of_ask(id, request, cx),
-            WinEvent::Folder(id, driver, choice) => {
-                self.click_folder(id, driver, choice, window, cx);
+            WinEvent::Folder(id, about, choice) => {
+                self.click_folder(id, about, choice, window, cx);
             }
             WinEvent::EditEnd(_, end) => self.finish_msg_edit(end, window, cx),
             WinEvent::BranchPoint(id) => self.jump_to_branch_point(id, window, cx),
@@ -656,7 +656,7 @@ impl Workbench {
                     cx.notify();
                 }
             }
-            WinEvent::NoteEdited(win) => self.note_edited(win, window, cx),
+            WinEvent::NoteEdited(win) => self.note_edited(win, cx),
             WinEvent::NoteMade(win) => self.note_made(win, window, cx),
             WinEvent::NoteBlurred(win) => self.note_blurred(win, cx),
             WinEvent::TurnNote(win) => self.turn_note(win, window, cx),
@@ -863,7 +863,7 @@ impl Workbench {
                 l.model.answer_in_words(&r.request_id, at, &text);
                 l.dirty = true;
             }
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         }
         if !self.note_saves.is_empty() {
             self.flush_note_saves(cx);
@@ -899,7 +899,7 @@ impl Workbench {
     fn click_folder(
         &mut self,
         win: WinId,
-        driver: clerse_protocol::Driver,
+        about: crate::state::AskedFolder,
         choice: Option<clerse_protocol::FolderChoice>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -909,7 +909,7 @@ impl Workbench {
             return;
         };
         self.with_live(window, cx, |l| {
-            let calls = l.model.answer_folder(driver, choice, l.now_ms());
+            let calls = l.model.answer_folder(about, choice, l.now_ms());
             l.send_all(calls);
         });
     }
@@ -1012,7 +1012,7 @@ impl Workbench {
             input,
             _sub,
         });
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.sync(cx);
     }
 
@@ -1114,7 +1114,7 @@ impl Workbench {
             l.send_all(calls);
             l.restart_guard();
         });
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         self.sync(cx);
     }
 
@@ -1149,7 +1149,7 @@ impl Workbench {
                 l.model.keep_words(&r.request_id, words);
             }
             if typing {
-                window.focus(&self.focus);
+                window.focus(&self.focus, cx);
             }
         } else if typing && on_screen {
             self.type_in(win, window, cx);
@@ -1163,7 +1163,7 @@ impl Workbench {
 
     pub(crate) fn cancel_perm_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.perm_reply.take().is_some() {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
             self.sync(cx);
         }
     }

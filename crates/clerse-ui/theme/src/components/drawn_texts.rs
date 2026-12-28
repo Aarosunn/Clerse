@@ -64,8 +64,14 @@ impl DrawnText {
     }
 }
 
+#[derive(Default)]
+struct Drawn {
+    first: usize,
+    texts: Vec<DrawnText>,
+}
+
 #[derive(Clone, Default)]
-pub struct DrawnTexts(Rc<RefCell<Vec<DrawnText>>>);
+pub struct DrawnTexts(Rc<RefCell<Drawn>>);
 
 pub(super) struct TextSlot {
     texts: DrawnTexts,
@@ -80,7 +86,7 @@ impl TextSlot {
         code_edges: Vec<usize>,
         links: Vec<Range<usize>>,
     ) {
-        self.texts.0.borrow_mut()[self.nth] = DrawnText {
+        self.texts.0.borrow_mut().texts[self.nth] = DrawnText {
             layout: layout.clone(),
             align,
             code_edges,
@@ -90,12 +96,14 @@ impl TextSlot {
 }
 
 impl DrawnTexts {
-    pub(super) fn clear(&self) {
-        self.0.borrow_mut().clear();
+    pub(super) fn start_at(&self, first: usize) {
+        let mut drawn = self.0.borrow_mut();
+        drawn.first = first;
+        drawn.texts.clear();
     }
 
     pub(super) fn next(&self) -> TextSlot {
-        let mut texts = self.0.borrow_mut();
+        let texts = &mut self.0.borrow_mut().texts;
         texts.push(DrawnText::default());
         TextSlot {
             texts: self.clone(),
@@ -104,7 +112,7 @@ impl DrawnTexts {
     }
 
     pub fn is_link(&self, p: Point<Pixels>) -> bool {
-        self.0.borrow().iter().any(|t| {
+        self.0.borrow().texts.iter().any(|t| {
             let at = t.layout.index_for_position(t.if_left_aligned(p));
             t.layout.bounds().contains(&p)
                 && at.is_ok_and(|at| t.links.iter().any(|l| l.contains(&at)))
@@ -112,16 +120,23 @@ impl DrawnTexts {
     }
 
     pub fn nearest(&self, p: Point<Pixels>) -> Option<Place> {
-        let texts = self.0.borrow();
-        let (text, t) = texts.iter().enumerate().min_by_key(|(_, t)| t.off(p))?;
-        let at = t.written(t.nearer_side(p));
-        Some(Place { text, at })
+        let drawn = self.0.borrow();
+        let texts = drawn.texts.iter().enumerate();
+        let (nth, t) = texts.min_by_key(|(_, t)| t.off(p))?;
+        Some(Place {
+            text: drawn.first + nth,
+            at: t.written(t.nearer_side(p)),
+        })
+    }
+
+    pub fn row_of(&self, place: Place) -> Option<Range<Pixels>> {
+        let drawn = self.0.borrow();
+        let t = drawn.texts.get(place.text.checked_sub(drawn.first)?)?;
+        let top = t.layout.position_for_index(t.drawn(place.at))?.y;
+        Some(top..top + t.layout.line_height())
     }
 
     pub fn middle_of_line(&self, place: Place) -> Option<Pixels> {
-        let texts = self.0.borrow();
-        let t = texts.get(place.text)?;
-        let at = t.layout.position_for_index(t.drawn(place.at))?;
-        Some(at.y + t.layout.line_height() / 2.)
+        self.row_of(place).map(|row| (row.start + row.end) / 2.)
     }
 }

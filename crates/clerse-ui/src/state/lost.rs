@@ -107,6 +107,7 @@ fn sets(call: &Call) -> Vec<(Of, Value)> {
             project_id,
             collection_id,
             state,
+            ..
         } => canvas(*project_id, collection_id, state),
         Call::ProjectUpdateMany { updates } => (updates.iter())
             .flat_map(|u| canvas(u.project_id, &u.collection_id, &u.state))
@@ -164,6 +165,7 @@ fn calls(of: &Of, value: &Value) -> Vec<Call> {
             project_id: *project_id,
             collection_id: value.as_i64().filter(|_| *field == CanvasField::Collection),
             state: parse(value.clone()).filter(|_| *field == CanvasField::State),
+            rules_go: None,
         }],
         Of::Setting(key) => vec![Call::SettingsSet {
             scope: "global".into(),
@@ -454,6 +456,9 @@ impl Model {
 
     fn once(&self, call: &Call) -> Option<&'static str> {
         let own = |id| self.unsaved.contains_key(id);
+        if self.is_for_a_docked_turn(call) {
+            return None;
+        }
         Some(match call {
             Call::ProjectList {}
             | Call::CollectionList {}
@@ -461,6 +466,7 @@ impl Model {
             | Call::AsideList { .. }
             | Call::CanvasGet { .. }
             | Call::CanvasChats { .. }
+            | Call::RepoList { .. }
             | Call::MessageInbox { .. }
             | Call::MessageWaiting {}
             | Call::MessageSent { .. }
@@ -491,7 +497,8 @@ impl Model {
             | Call::ShellOutput { .. }
             | Call::ToolOutput { .. }
             | Call::ChatGetMode { .. }
-            | Call::ProjectFiles { .. } => return None,
+            | Call::ProjectFiles { .. }
+            | Call::SessionList { .. } => return None,
             Call::TurnSend { .. }
             | Call::TurnResend { .. }
             | Call::AsideAsk { .. }
@@ -521,6 +528,8 @@ impl Model {
             Call::BranchDock { .. } => "minimise or open a branch",
             Call::CanvasShow { .. } => "put a chat on a canvas",
             Call::CanvasPin { .. } => "pin a chat",
+            Call::RepoAdd { .. } => "add a folder",
+            Call::RepoRemove { .. } => "remove a folder",
             Call::MessagePost { .. } => "keep a message for later",
             Call::MessageDelete { .. } => "remove a waiting message",
             Call::MessageGoOn { .. } => "go on with the waiting messages",
@@ -557,7 +566,7 @@ impl Model {
             Call::InboxDelete { .. } => "remove a saved prompt",
             Call::InboxRestore { .. } => "bring back a saved prompt",
             Call::InboxSend { .. } => "send a saved prompt",
-            Call::ProjectAdd { .. } => "add a canvas",
+            Call::ProjectAdd { .. } | Call::ProjectCreate { .. } => "add a canvas",
             Call::CollectionMove { .. } => "move a collection",
             Call::CollectionDelete { .. } => "delete a collection",
             Call::CollectionRestore { .. } => "bring back a collection",

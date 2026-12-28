@@ -3,7 +3,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 
 use clerse_daemon::{Config, Handle, start};
-use clerse_protocol::{Call, Outcome, Request, SectionTile, ServerMsg};
+use clerse_protocol::{Call, Outcome, Request, RpcError, SectionTile, ServerMsg};
 use serde_json::{Value, json};
 
 use crate::canvas::section::Drawn;
@@ -15,6 +15,7 @@ pub(crate) fn config(dir: &Path) -> Config {
         agent_tools: None,
         socket: dir.join("run/clerse.sock"),
         db_path: dir.join("data/clerse.db"),
+        clerse_home: dir.join("clerse-home"),
         claude_bin: dir.join("no-claude"),
         codex_bin: None,
         find_agy: std::sync::Arc::new(|| None),
@@ -48,6 +49,10 @@ impl Client {
     }
 
     pub(crate) fn call(&mut self, call: Call) -> Value {
+        self.ask(call).unwrap_or_else(|e| panic!("{e:?}"))
+    }
+
+    pub(crate) fn ask(&mut self, call: Call) -> Result<Value, RpcError> {
         let id = self.next;
         self.next += 1;
         let mut line = serde_json::to_string(&Request { id, call }).unwrap();
@@ -63,14 +68,14 @@ impl Client {
                 && r.id == id
             {
                 return match r.outcome {
-                    Outcome::Result(v) => v,
-                    Outcome::Error(e) => panic!("{e:?}"),
+                    Outcome::Result(v) => Ok(v),
+                    Outcome::Error(e) => Err(e),
                 };
             }
         }
     }
 
-    fn model(&mut self, pid: i64) -> Model {
+    pub(crate) fn model(&mut self, pid: i64) -> Model {
         let mut m = Model::new("/w");
         m.on_connected();
         let projects = self.call(Call::ProjectList {});

@@ -14,6 +14,7 @@ mod agent_mark;
 mod antigravity;
 mod attempts;
 mod bystanders;
+mod canvas_full;
 mod canvas_input;
 mod cards;
 mod changing;
@@ -35,9 +36,12 @@ mod hub_tapes;
 mod items;
 mod jump;
 mod keys_at;
+mod live_files;
 mod motion_off;
 mod new_canvas;
+mod new_parts;
 mod notes;
+mod outline;
 mod outputs;
 mod panels;
 mod partial;
@@ -46,7 +50,9 @@ mod pictures;
 mod questions;
 mod rail;
 mod reconnect;
+mod refused;
 mod rename;
+mod reopened;
 mod requests;
 mod rest;
 mod scroll;
@@ -259,8 +265,16 @@ fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
                 | Call::ShellList { .. }
                 | Call::UsageRefresh { .. }
                 | Call::AccountModels { .. }
+                | Call::CanvasChats { .. }
+                | Call::CanvasShow { .. }
         )
     });
+    calls
+}
+
+fn goes_out(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
+    let mut calls = sent(wb, cx);
+    calls.retain(|c| !matches!(c, Call::CanvasSet { .. }));
     calls
 }
 
@@ -326,6 +340,7 @@ fn branch_3_made(m: &mut Model) {
         parent_id: Some(2),
         message_id: None,
         options: Default::default(),
+        repos: None,
     };
     let head = heads_branch(node(3, Some(2), Role::User));
     m.on_response(&made, Ok(json!(head)));
@@ -483,6 +498,7 @@ fn a_view(id: i64, item: clerse_protocol::ViewItem) -> clerse_protocol::View {
         item,
         place: None,
         calls: vec![],
+        plan: vec![],
         created_at: 0,
         updated_at: 0,
     }
@@ -577,7 +593,7 @@ fn play_tape_drawn(
             }
             let msg: ServerMsg = serde_json::from_value(v["msg"].clone()).unwrap();
             t.with_live(w, cx, |l| match msg {
-                ServerMsg::Event(e) => l.model.apply(*e),
+                ServerMsg::Event(e) => l.model.apply(e.event),
                 ServerMsg::Response(r) => {
                     let res = match r.outcome {
                         clerse_protocol::Outcome::Result(v) => Ok(v),

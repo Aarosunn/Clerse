@@ -309,6 +309,12 @@ pub fn fade_runs(whole: &str, runs: Vec<TextRun>, f: Fade) -> Vec<TextRun> {
             if let Some(bg) = part.background_color.as_mut() {
                 bg.a *= piece.1;
             }
+            if let Some(line) = part.underline.as_mut().and_then(|u| u.color.as_mut()) {
+                line.a *= piece.1;
+            }
+            if let Some(line) = part.strikethrough.as_mut().and_then(|s| s.color.as_mut()) {
+                line.a *= piece.1;
+            }
             out.push(part);
             pos = to;
         }
@@ -706,8 +712,8 @@ pub fn tool_row_warned(
         )
         .child(
             div()
-                .flex_grow()
-                .flex_shrink()
+                .flex_grow_1()
+                .flex_shrink_1()
                 .min_w_0()
                 .when(!gives_way, |d| d.flex_basis(u(0.)))
                 .flex()
@@ -947,5 +953,58 @@ mod tests {
             assert!(whole.is_char_boundary(at), "{at}");
         }
         assert_eq!(at, whole.len());
+    }
+
+    #[test]
+    fn the_lines_of_a_run_fade_with_its_words() {
+        let underline = gpui::UnderlineStyle {
+            thickness: gpui::px(1.),
+            color: Some(color(ACCENT)),
+            wavy: false,
+        };
+        let strikethrough = gpui::StrikethroughStyle {
+            thickness: gpui::px(1.),
+            color: Some(color(TEXT)),
+        };
+        let whole = "see https://example.com";
+        let lined = TextRun {
+            underline: Some(underline),
+            strikethrough: Some(strikethrough),
+            ..run(whole.len())
+        };
+        let f = Fade::new([(5, 0.8), (5, 0.25)].into_iter());
+        let faded = |len, strength| TextRun {
+            len,
+            color: color(TEXT).opacity(strength),
+            underline: Some(gpui::UnderlineStyle {
+                color: Some(color(ACCENT).opacity(strength)),
+                ..underline
+            }),
+            strikethrough: Some(gpui::StrikethroughStyle {
+                color: Some(color(TEXT).opacity(strength)),
+                ..strikethrough
+            }),
+            ..run(len)
+        };
+        assert_eq!(
+            fade_runs(whole, vec![lined], f),
+            [faded(13, 1.), faded(5, 0.8), faded(5, 0.25)]
+        );
+
+        let follows_the_text = TextRun {
+            underline: Some(gpui::UnderlineStyle {
+                color: None,
+                ..underline
+            }),
+            strikethrough: Some(gpui::StrikethroughStyle {
+                color: None,
+                ..strikethrough
+            }),
+            ..run(whole.len())
+        };
+        for part in fade_runs(whole, vec![follows_the_text.clone()], f) {
+            assert_eq!(part.underline, follows_the_text.underline);
+            assert_eq!(part.strikethrough, follows_the_text.strikethrough);
+        }
     }
 }

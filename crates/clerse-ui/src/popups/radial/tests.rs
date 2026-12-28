@@ -166,6 +166,7 @@ fn a_view(id: i64, node: NodeId) -> clerse_protocol::View {
         },
         place: None,
         calls: vec![],
+        plan: vec![],
         created_at: 0,
         updated_at: 0,
     }
@@ -293,7 +294,7 @@ fn a_zone_under_the_rail_opens_no_fan(cx: &mut TestAppContext) {
     assert_eq!(shown(&wb, cx), None, "no fan opened under the rail");
 }
 
-fn open_left(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+pub(crate) fn open_left(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     rest_in_zone(wb, cx);
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(FAN_OPEN_DELAY_MS + 10));
@@ -772,7 +773,7 @@ fn a_click_anywhere_in_the_btw_box_types_there(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("B");
     settle_popup(cx);
     for i in 0..3 {
-        wb.update_in(cx, |t, w, _| w.focus(&t.focus));
+        wb.update_in(cx, |t, w, cx| w.focus(&t.focus, cx));
         redraw(cx);
         assert!(!wb.update_in(cx, |t, w, cx| t.btw_focused(w, cx)));
         let at = cx.debug_bounds("btw-box").expect("the box");
@@ -910,6 +911,7 @@ fn hiding_and_showing_children_are_undo_steps(cx: &mut TestAppContext) {
             parent_id: Some(2),
             message_id: None,
             options: Default::default(),
+            repos: None,
         };
         l.model
             .on_response(&made, Ok(json!(heads_branch(node(3, Some(2), Role::User)))));

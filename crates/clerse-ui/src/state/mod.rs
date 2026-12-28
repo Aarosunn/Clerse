@@ -14,7 +14,7 @@ use clerse_protocol::{
 };
 use serde_json::{Map, Value};
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::chat::queue::Message;
 use crate::chat::text_pos::{ceil_boundary, next_boundary, prev_boundary};
@@ -332,9 +332,13 @@ pub struct Model {
     outputs: outputs::Outputs,
     pub asides: Vec<Aside>,
     pub views: Vec<clerse_protocol::View>,
+    pub(crate) docked_files: crate::viewer::docked::DockedFiles,
+    pub(crate) docked_turns: docked_turns::DockedTurns,
     unsaved: std::collections::BTreeMap<clerse_protocol::ViewId, notes::Unsaved>,
+    cards_again: std::collections::BTreeMap<clerse_protocol::ViewId, u64>,
     other_texts: Vec<notes::Promised>,
     other_notes: Vec<unsent::Made>,
+    typed_in_files: std::collections::BTreeMap<ViewId, files::Typed>,
     pub(crate) view_calls: Vec<Call>,
     again: Vec<lost::Again>,
     lost_clicks: Vec<lost::LostClick>,
@@ -390,6 +394,7 @@ pub struct Model {
     lost_sends: Vec<(TurnOut, Call)>,
     pub(crate) keys_to_box: bool,
     pub(crate) coming: coming::AllComing,
+    pub(crate) canvas: canvas::Canvas,
     shown_edits_out: Vec<(NodeId, String)>,
     pub(crate) shown_edits_back: Vec<(NodeId, String)>,
     cwd: String,
@@ -422,7 +427,7 @@ pub struct Model {
     pub activity: HashMap<ProjectId, Option<i64>>,
     pub allow_rules: Vec<AllowRule>,
     pub folders: Vec<FolderAnswered>,
-    folder_asks: HashMap<(ProjectId, Driver), folder::FolderAsk>,
+    folder_asks: BTreeMap<folder::AskedFolder, folder::FolderAsk>,
     folder_waits: Vec<clerse_protocol::Agent>,
     pub returned: Vec<(NodeId, Message)>,
     pub(crate) went_on: Vec<(NodeId, Message)>,
@@ -503,9 +508,13 @@ impl Model {
             outputs: Default::default(),
             asides: vec![],
             views: vec![],
+            docked_files: Default::default(),
+            docked_turns: Default::default(),
             unsaved: Default::default(),
+            cards_again: Default::default(),
             other_texts: vec![],
             other_notes: vec![],
+            typed_in_files: Default::default(),
             view_calls: vec![],
             abouts: Default::default(),
             views_rev: 0,
@@ -567,6 +576,7 @@ impl Model {
             lost_sends: Vec::new(),
             keys_to_box: false,
             coming: Default::default(),
+            canvas: Default::default(),
             shown_edits_out: vec![],
             shown_edits_back: vec![],
             menu: MenuState::default(),
@@ -591,7 +601,7 @@ impl Model {
             activity: HashMap::new(),
             allow_rules: vec![],
             folders: vec![],
-            folder_asks: HashMap::new(),
+            folder_asks: BTreeMap::new(),
             folder_waits: vec![],
             returned: vec![],
             went_on: vec![],
@@ -948,12 +958,17 @@ fn method_name(call: &Call) -> String {
 mod about;
 mod agents;
 mod answer;
+pub(crate) mod away;
 pub use about::DESCRIPTION_MAX;
+pub(crate) mod canvas;
 mod chats;
 pub(crate) use chats::ADD_VIEWS_WINDOW;
 pub(crate) mod coming;
 mod daemon;
+pub(crate) mod docked_turns;
+pub(crate) mod files;
 mod folder;
+pub(crate) use folder::AskedFolder;
 mod heard;
 mod keys;
 pub mod looks;

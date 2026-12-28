@@ -1651,6 +1651,33 @@ async fn a_file_a_command_wrote_is_named_with_its_turn_and_one_an_edit_names_is_
 }
 
 #[tokio::test]
+async fn a_file_whose_edit_was_not_made_is_named_when_a_command_then_writes_it() {
+    let is = |e: &Value, kind: &str| e["msg"]["params"]["item"]["type"] == kind;
+    for (status, made) in [("completed", true), ("failed", false), ("declined", false)] {
+        let mut turn = script(&[START, EDITS_A_FILE]);
+        let ended = turn.iter().rposition(|e| is(e, "fileChange")).unwrap();
+        turn[ended]["msg"]["params"]["item"]["status"] = json!(status);
+        let id = turn[ended]["msg"]["params"]["turnId"].clone();
+        let mut command = script(&[LISTS_FILES]);
+        command.retain(|e| is(e, "commandExecution"));
+        for e in &mut command {
+            e["msg"]["params"]["turnId"] = id.clone();
+        }
+        turn.splice(ended + 1..ended + 1, command);
+
+        let mut chat = chat_writing(&turn, "notes.txt,x.txt", true).await;
+        let reply = chat.start().await;
+        chat.c.finished(reply).await;
+        let found = chat.changed(&[reply]).await;
+        let (notes, x) = (chat.file("notes.txt"), chat.file("x.txt"));
+        let want = if made { vec![x] } else { vec![notes, x] };
+        assert_eq!(found[0].paths, want, "{status}");
+        let edit = &chat.node(reply).await.content.tools[0];
+        assert_eq!((edit.kind, edit.applied()), (ToolKind::Edit, made));
+    }
+}
+
+#[tokio::test]
 async fn a_reply_that_ran_nothing_names_no_file_that_changed_meanwhile() {
     let parts = [START, SAYS_PINEAPPLE, LISTS_FILES];
     let mut chat = chat_writing(&script(&parts), "mine.txt;x.txt", true).await;
@@ -1746,4 +1773,76 @@ async fn a_codex_chat_hears_at_its_next_message_that_figures_were_switched() {
     assert!(how.as_str().is_some_and(|h| h.contains("`root` first")));
     assert_eq!(sent[2]["additionalContext"], json!({}));
     assert_eq!(chat.sent("thread/fork").len(), 0, "the same conversation");
+}
+
+fn compacts(turn: RangeInclusive<usize>) -> Vec<Value> {
+    let mut turn = recorded("approvals-edit", turn);
+    turn[0]["msg"]["method"] = json!("thread/compact/start");
+    turn
+}
+
+#[tokio::test]
+async fn compact_with_words_or_a_file_is_refused_before_anything_is_stored_or_sent() {
+    let mut chat = chat(&script(&[START, SAYS_PINEAPPLE])).await;
+    let file = json!([{ "kind": "file", "name": "a.txt", "data": "what it says" }]);
+    let (root, codex) = (chat.root, chat.account);
+    let with = json!({ "account_id": codex, "attachments": file });
+    let (asked, id) = chat.c.turn_with(root, "hi", with).await;
+    let before = chat.c.nodes(chat.project).await;
+    let words = "Codex takes /compact only without words behind it";
+    let attached = "Codex takes /compact only without attachments";
+    for (method, params, says) in [
+        (
+            "turn.send",
+            json!({ "node_id": id, "prompt": "/compact keep the tests" }),
+            words,
+        ),
+        (
+            "turn.send",
+            json!({ "node_id": id, "prompt": " /compact\nnow" }),
+            words,
+        ),
+        (
+            "turn.resend",
+            json!({ "node_id": asked, "prompt": "/compact keep the tests" }),
+            words,
+        ),
+        (
+            "turn.send",
+            json!({ "node_id": id, "prompt": "/compact", "attachments": file }),
+            attached,
+        ),
+        (
+            "turn.resend",
+            json!({ "node_id": asked, "prompt": "/compact" }),
+            attached,
+        ),
+    ] {
+        let (_, why) = chat.c.try_call(method, params).await.unwrap_err();
+        assert_eq!(why, says);
+    }
+    assert_eq!(chat.c.nodes(chat.project).await, before);
+    assert_eq!(chat.sent("turn/start").len(), 1);
+    assert_eq!(chat.sent("thread/compact/start"), [] as [Value; 0]);
+}
+
+#[tokio::test]
+async fn a_linked_view_waits_until_after_a_compact() {
+    let mut script = script(&[START, SAYS_PINEAPPLE]);
+    script.extend(compacts(SAYS_PINEAPPLE));
+    script.extend(recorded("approvals-edit", LISTS_FILES));
+    let mut chat = chat(&script).await;
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    let note = json!({ "kind": "note", "title": "idea", "text": "try x" });
+    let note = json!({ "project_id": chat.project, "linked_id": chat.root, "item": note });
+    chat.c.call("view.create", note).await;
+    let with = json!({ "account_id": chat.account });
+    let (asked, compacted) = chat.c.turn_with(first, " /compact ", with.clone()).await;
+    assert_eq!(chat.sent("thread/compact/start").len(), 1);
+    assert_eq!(chat.sent("turn/start").len(), 1, "it is no message");
+    assert_eq!(chat.node(asked).await.content.attachments, []);
+    chat.c.turn_with(compacted, "go on", with).await;
+    let sent = chat.sent("turn/start")[1]["input"].to_string();
+    assert!(sent.contains("go on") && sent.contains("try x"), "{sent}");
 }

@@ -609,8 +609,8 @@ pub fn branch_point(windows: &[Win], links: &[Link], win: WinId) -> Option<(WinI
     Some((link.from_win, link.from_item, BRANCH_POINT_TIP.to_string()))
 }
 
-fn edits_file(r: &ToolRow) -> bool {
-    matches!(r.verb.as_str(), "Edit" | "Write")
+fn edited_file(r: &ToolRow) -> bool {
+    r.state == ToolState::Done && matches!(r.verb.as_str(), "Edit" | "Write")
 }
 
 pub(crate) const CHANGED_BY_COMMANDS: &str = "Changed by commands";
@@ -658,14 +658,14 @@ pub(super) fn mark_shared_edits(windows: &mut [Win]) {
                 let mut paths = BTreeSet::new();
                 for it in items {
                     match it {
-                        Item::Tool(r) if edits_file(r) => {
+                        Item::Tool(r) if edited_file(r) => {
                             paths.insert(r.target.clone());
                         }
                         Item::Changed(c) => paths.extend(c.paths.iter().cloned()),
                         Item::ToolGroup(g) => paths.extend(
                             g.rows
                                 .iter()
-                                .filter(|r| edits_file(r))
+                                .filter(|r| edited_file(r))
                                 .map(|r| r.target.clone()),
                         ),
                         _ => {}
@@ -685,7 +685,7 @@ pub(super) fn mark_shared_edits(windows: &mut [Win]) {
             continue;
         };
         let mark = |r: &mut ToolRow| {
-            if edits_file(r) {
+            if edited_file(r) {
                 r.also = also_edited_by(&edits, id, &r.target);
             }
         };

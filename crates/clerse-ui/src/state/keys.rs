@@ -347,6 +347,7 @@ impl Model {
                 | Call::ChatCanvas { .. }
                 | Call::ReplyUpdate { .. }
                 | Call::ProjectAdd { .. }
+                | Call::ProjectCreate { .. }
                 | Call::NodeList { .. }
                 | Call::NodeDelete { .. }
                 | Call::NodeRestore { .. }
@@ -355,6 +356,9 @@ impl Model {
                 | Call::CanvasChats { .. }
                 | Call::CanvasShow { .. }
                 | Call::CanvasPin { .. }
+                | Call::RepoList { .. }
+                | Call::RepoAdd { .. }
+                | Call::RepoRemove { .. }
                 | Call::MessageInbox { .. }
                 | Call::MessageWaiting {}
                 | Call::MessageSent { .. }
@@ -419,7 +423,8 @@ impl Model {
                 | Call::ChatSetMode { .. }
                 | Call::ChatGetMode { .. }
                 | Call::ChatClear { .. }
-                | Call::ProjectFiles { .. } => {
+                | Call::ProjectFiles { .. }
+                | Call::SessionList { .. } => {
                     self.menu.say(format!("Not sent: {}", method_name(&call)));
                     vec![]
                 }

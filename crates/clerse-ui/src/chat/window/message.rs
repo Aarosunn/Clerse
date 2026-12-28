@@ -341,19 +341,16 @@ impl ThreadWindow {
                             ("No, leave them out", "no", Some(No)),
                             later_answer,
                         ],
-                        "What you sent, or the agent, waits for the answer. No keeps CLAUDE.md, and \
-                         leaves out the folder's hooks, MCP servers, allow rules, skills and commands, \
-                         CLAUDE.local.md and the CLAUDE.md of folders above. After a yes it is asked \
-                         again only when one of these files is new or changed. The answer can be changed in Settings.",
+                        crate::derive::FOLDER_NOTE,
                     ),
                 };
-                let driver = f.driver;
+                let about = (f.driver, f.path.to_string());
                 let given = answers.into_iter().filter(|a| *later || a.2.is_some());
                 let buttons = given.map(|(label, name, choice)| {
                     ui::perm_button(label, choice == Some(Yes))
                         .id(("folder", name.len()))
                         .debug_selector(move || format!("folder-{name}-{id}"))
-                        .on_click(self.emit_click(WinEvent::Folder(id, driver, choice)))
+                        .on_click(self.emit_click(WinEvent::Folder(id, about.clone(), choice)))
                         .into_any_element()
                 });
                 let parts = f.parts.iter().map(|p| (p.label.clone(), p.texts.clone()));
@@ -481,7 +478,7 @@ impl ThreadWindow {
                 div().id(asked).child(content).into_any_element()
             }
             Item::Folder(f, _) => {
-                let asked = ElementId::Name(format!("{:?} {}", f.driver, f.seen).into());
+                let asked = ElementId::Name(format!("{:?} {} {}", f.driver, f.path, f.seen).into());
                 div().id(asked).child(content).into_any_element()
             }
             _ => content,

@@ -13,6 +13,14 @@ impl Workbench {
         crate::btw::root_of(&l.model, win as NodeId) as WinId
     }
 
+    pub(crate) fn toggle_pin(&mut self, chat: NodeId, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_live(window, cx, |l| {
+            let calls = l.model.toggle_pin(chat);
+            l.send_all(calls);
+        });
+        cx.notify();
+    }
+
     pub(crate) fn close_window(&mut self, id: WinId, window: &mut Window, cx: &mut Context<Self>) {
         self.with_live(window, cx, |l| {
             let node = id as NodeId;
@@ -37,6 +45,7 @@ use gpui::{AnyElement, IntoElement, div};
 
 use crate::app::switcher;
 use crate::canvas::scene::Rect;
+use crate::state::away::MOST_AWAY;
 use clerse_theme::tokens::SWITCHER_TOP;
 
 const DOUBLE_CLICK_MS: f64 = 400.;
@@ -48,7 +57,7 @@ impl Workbench {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        w.focus(&self.focus);
+        w.focus(&self.focus, cx);
         if clicks >= 2 {
             self.rename_chat(w, cx);
         } else {
@@ -72,6 +81,7 @@ impl Workbench {
         self.switcher_opened_at = self.now_ms();
         self.switcher_keyed = false;
         let rows = switcher::rows(&self.scene);
+        self.switcher_closed = self.live_ref().map_or_default(|l| l.model.closed_here());
         self.switcher = match self.switcher {
             Some(_) => None,
             None if rows.is_empty() || !self.on_canvas() => None,
@@ -87,7 +97,8 @@ impl Workbench {
         let (a, b) = (cx.entity().downgrade(), cx.entity().downgrade());
         switcher::list(
             &rows,
-            (self.switcher_keyed).then(|| cursor.min(rows.len().saturating_sub(1))),
+            &self.switcher_closed,
+            (self.switcher_keyed).then(|| cursor.min(self.switcher_len().saturating_sub(1))),
             Rect {
                 y: c.y + SWITCHER_TOP,
                 h: c.h - 2. * SWITCHER_TOP,
@@ -109,11 +120,15 @@ impl Workbench {
         )
     }
 
+    fn switcher_len(&self) -> usize {
+        switcher::rows(&self.scene).len() + self.switcher_closed.len().min(MOST_AWAY)
+    }
+
     pub(crate) fn switcher_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(cursor) = self.switcher else {
             return;
         };
-        let n = switcher::rows(&self.scene).len();
+        let n = self.switcher_len();
         match (key, switcher::step(cursor, n, key)) {
             (_, Some(next)) => {
                 self.switcher = Some(next);
@@ -127,7 +142,14 @@ impl Workbench {
 
     fn switcher_pick(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.switcher = None;
-        let Some(row) = switcher::rows(&self.scene).get(i).cloned() else {
+        let rows = switcher::rows(&self.scene);
+        let Some(row) = rows.get(i).cloned() else {
+            if let Some(chat) = self.switcher_closed.get(i - rows.len()).map(|c| c.chat) {
+                self.with_live(window, cx, |l| {
+                    let calls = l.model.open_node(chat);
+                    l.send_all(calls);
+                });
+            }
             return cx.notify();
         };
         self.with_live(window, cx, |l| {

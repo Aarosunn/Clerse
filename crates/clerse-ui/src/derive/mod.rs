@@ -11,7 +11,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use clerse_protocol::{
     AgentStatus, Author, Driver, EndReason, FIRST_ACCOUNT, FileChange, FilePatch, Node, NodeId,
     NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, ProjectId, Role, RuleSource,
-    SectionLayout, SectionTile, TaskStatus, ToolCall, ToolKind, ToolStop, WindowKind,
+    SectionLayout, SectionTile, TaskStatus, ToolCall, ToolKind, ToolStop,
 };
 use serde_json::Value;
 
@@ -45,6 +45,7 @@ pub struct UiState {
     pub win_size: HashMap<WinId, (f32, f32)>,
     pub new_chat_boxes: HashMap<ProjectId, SectionLayout>,
     pub section_hold: Option<SectionLayout>,
+    pub slid: crate::canvas::room::Slid,
     pub peeked: Vec<(NodeId, clerse_protocol::ViewsWindowId)>,
     pub view_sel: Option<clerse_protocol::ViewId>,
     pub new_chat_size: Option<(f32, f32)>,
@@ -134,9 +135,26 @@ impl UiState {
             if s.root == NO_CHAT || stored(s.root) {
                 self.laid.remove(&s.root);
             } else {
-                self.laid.insert(s.root, s.clone());
+                self.laid.entry(s.root).or_insert_with(|| s.clone());
             }
         }
+    }
+
+    pub fn changed_since_laid(&self, drawn: &[Drawn]) -> Vec<SectionLayout> {
+        let changed = |now: &&SectionLayout| {
+            self.laid.get(&now.root).is_some_and(|was| {
+                let there = SectionLayout {
+                    x: now.x,
+                    y: now.y,
+                    ..was.clone()
+                };
+                there != **now
+            })
+        };
+        (drawn.iter().map(|s| &s.layout))
+            .filter(changed)
+            .cloned()
+            .collect()
     }
 
     pub fn retain_nodes(&mut self, nodes: &[Node]) {
@@ -201,6 +219,7 @@ pub(crate) struct Work {
     pub rows: usize,
     pub read: usize,
     pub parsed: usize,
+    pub searched_for_address: usize,
 }
 
 #[cfg(test)]
@@ -326,7 +345,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
     }
     let mut lines: HashMap<NodeId, Vec<Stretch>> = HashMap::new();
     for t in map.list.iter().filter(|t| !owner_of.contains_key(&t.head)) {
-        let seen = |t: &Thread| seen_of(model, &index, t);
+        let seen = |t: &Thread| seen_and_cleared(model, &index, t);
         let line = docked::line(&docks, &map.list, &ui.dock_pick, t.head, seen);
         if let [above @ .., last] = &line[..]
             && !above.is_empty()
@@ -444,7 +463,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         .collect();
     making.done();
 
-    d.sides = sides::lists(&ctx, &d, chats.iter().map(|c| c.0));
+    d.sides = sides::lists(&ctx, chats.iter().map(|c| c.0));
     for w in (chat_w.iter_mut()).flat_map(|(m, b)| std::iter::once(m).chain(b)) {
         w.side.chips = sides::chips(&ctx, &d.sides, w.id);
     }
@@ -520,7 +539,9 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         let home = (ui.homes.get(root).copied())
             .unwrap_or_else(|| Home::new(ui.new_chat_size(), !open.views.is_empty()));
         let at = (f64::from(flow.0), f64::from(flow.1));
-        let mut base = stored_section(model, ui, *root)
+        let stored = stored_section(model, ui, *root);
+        let flows = stored.is_none();
+        let mut base = stored
             .or_else(|| {
                 let was = ui.laid.get(root)?.clone();
                 Some(SectionLayout {
@@ -533,9 +554,18 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         for (_, tab) in ui.peeked.iter().filter(|(chat, _)| chat == root) {
             views_window::show(&mut base, *tab);
         }
+        let mut layout = section::settle(&base, &home, &open);
+        if flows {
+            let saved = model.layout.iter().flat_map(|l| &l.sections);
+            let others: Vec<_> = saved
+                .filter(|s| chat_of.contains_key(&(s.root as WinId)))
+                .collect();
+            section::go_below(&mut layout, &others);
+            top = layout.y as f32;
+        }
         let drawn = Drawn {
             id,
-            layout: section::settle(&base, &home, &open),
+            layout,
             home,
             open,
             views: own
@@ -543,7 +573,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
                 .map(|&i| viewer::view_win(views[i].0.id))
                 .collect(),
         };
-        let solved = section::solve(&drawn.layout);
+        let solved = section::solve(&ui.slid.drawn(&drawn).layout);
         let mut views_wins = views_window::drawn(&drawn.layout, &drawn.open, &solved);
         let sel = match ui.lit_over(selected_win) {
             Some(LitOn::Views(chat, id)) if chat == *root => {
@@ -597,6 +627,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
                 chat: *root,
                 alone: alone.then_some(chat),
                 state: section_state(&main, &bw),
+                pinned: model.pinned(*root),
                 gutters: solved.gutters.clone(),
                 views: views_wins,
                 symbols: views_window::symbols(&drawn.layout, &drawn.open),
@@ -874,17 +905,7 @@ fn stored_section(model: &Model, ui: &UiState, root: NodeId) -> Option<SectionLa
         NO_CHAT => ui.new_chat_boxes.get(&model.project?),
         _ => saved?.sections.iter().find(|s| s.root == root),
     };
-    if let Some(s) = held.or_else(stored) {
-        return Some(s.clone());
-    }
-    let p = (saved?.windows.iter()).find(|p| p.kind == WindowKind::Chat && p.id == root)?;
-    let size = if p.w > 0. && p.h > 0. {
-        (p.w as f32, p.h as f32)
-    } else {
-        ui.new_chat_size()
-    };
-    let at = (p.x - section::PAD, p.y - section::HEAD);
-    Some(Home::new(size, false).layout(root, at))
+    held.or_else(stored).cloned()
 }
 
 fn section_state(main: &Win, branches: &[Win]) -> clerse_theme::components::SectionState {
@@ -967,6 +988,8 @@ mod ask;
 mod attachment;
 mod attempts;
 #[cfg(test)]
+mod cleared_tests;
+#[cfg(test)]
 mod compacted_tests;
 mod context;
 mod docked;
@@ -993,7 +1016,7 @@ pub use context::context_data;
 pub(crate) use docked::Stretch;
 pub(crate) use docked::branch_name;
 pub use docked::{Dock, can_dock, pull_out};
-pub(crate) use folder::{FOLDER_TITLE, folder_card};
+pub(crate) use folder::{FOLDER_NOTE, FOLDER_TITLE, FOLDERS_LINE, folder_card};
 pub use format::*;
 pub(crate) use items::*;
 pub use items::{CUT_TIP, branch_point};
@@ -1004,7 +1027,7 @@ pub use kept::{Scope, Windows};
 pub use lacks::{Lack, lacks, not_with};
 use parse_cache::{parsed, sweep_parsed, written_by_you};
 pub use shells::command_line;
-pub(crate) use shells::{run_time, shell_ran, shell_word};
+pub(crate) use shells::{run_time, shell_ran, shell_word, tool_run_time};
 pub use sides::Sides;
 pub(crate) use sides::agent_text;
 use tested::{sweep_test_counts, test_counts};

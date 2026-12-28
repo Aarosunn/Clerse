@@ -3,8 +3,8 @@ use crate::state::Model;
 use crate::state::tests::node;
 use clerse_protocol::{Aside, Call, NodeContent, NodeStatus, Project, Role};
 use gpui::{
-    Bounds, Entity, Modifiers, ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext,
-    point, px,
+    Bounds, Entity, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point,
+    px,
 };
 use serde_json::json;
 
@@ -77,6 +77,14 @@ fn a_click_shows_the_address_and_only_open_opens_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_click_on_a_plain_address_shows_it_first(cx: &mut TestAppContext) {
+    let (wb, cx) = open("See https://a.example/__init__.py.", cx);
+    click(cx, LINK);
+    assert_eq!(shown(&wb, cx).unwrap(), "https://a.example/__init__.py");
+    assert_eq!(cx.opened_url(), None);
+}
+
+#[gpui::test]
 fn a_relative_link_can_only_be_copied(cx: &mut TestAppContext) {
     let (wb, cx) = open("In [the file](src/main.rs)", cx);
     click(cx, LINK);
@@ -92,7 +100,7 @@ fn a_relative_link_can_only_be_copied(cx: &mut TestAppContext) {
 fn esc_a_click_elsewhere_and_scrolling_close_it(cx: &mut TestAppContext) {
     let (wb, cx) = open("See [this](https://a.example)", cx);
     let elsewhere = point(px(1500.), px(900.));
-    let wheel = |modifiers| ScrollWheelEvent {
+    let wheel = |modifiers| ScrollEvent {
         position: elsewhere,
         delta: ScrollDelta::Pixels(point(px(0.), px(-30.))),
         modifiers,
@@ -180,7 +188,7 @@ fn a_very_long_address_scrolls_in_the_popup(cx: &mut TestAppContext) {
         "{text:?} in {room:?}"
     );
     assert!(text.size.width <= room.size.width, "wrapped");
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position: room.center(),
         delta: ScrollDelta::Pixels(point(px(0.), px(-50.))),
         ..Default::default()

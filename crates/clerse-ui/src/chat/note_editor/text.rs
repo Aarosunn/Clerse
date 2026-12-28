@@ -2,13 +2,6 @@ use super::*;
 
 pub(super) struct NoteText(pub(super) Entity<NoteEditor>);
 
-impl IntoElement for NoteText {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 pub(super) struct Shaping {
     font: gpui::Font,
     font_size: Pixels,
@@ -161,12 +154,16 @@ impl Element for NoteText {
                 ));
             }
         }
+        let in_sight = window.content_mask().bounds;
         let mut top = px(0.);
         for (_, line) in &layout.lines {
             let origin = bounds.origin + point(px(0.), top);
-            line.paint(origin, lh, TextAlign::Left, Some(bounds), window, cx)
-                .ok();
-            top += line.size(lh).height;
+            let height = line.size(lh).height;
+            if origin.y < in_sight.bottom() && origin.y + height > in_sight.top() {
+                line.paint(origin, lh, TextAlign::Left, Some(bounds), window, cx)
+                    .ok();
+            }
+            top += height;
         }
         if let Some(m) = marked
             && !m.is_empty()

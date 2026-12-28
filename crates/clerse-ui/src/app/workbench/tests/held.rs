@@ -293,7 +293,7 @@ fn a_message_behind_one_that_asks_about_the_folder_waits_with_it(cx: &mut TestAp
     let one = on_its_way(&wb, cx, "one");
     cx.simulate_input("two");
     cx.simulate_keystrokes("enter");
-    let why = clerse_protocol::RpcError::folder_question(clerse_protocol::Driver::Claude, "");
+    let why = clerse_protocol::RpcError::folder_question(clerse_protocol::Driver::Claude, "/w", "");
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             l.model.on_response(&one, Err(why));
@@ -375,6 +375,7 @@ fn a_new_view_is_shown_with_its_chats_section(cx: &mut TestAppContext) {
         item: item.clone(),
         place: None,
         calls: vec![],
+        plan: vec![],
         created_at: 0,
         updated_at: 0,
     };

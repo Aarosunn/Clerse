@@ -78,7 +78,7 @@ pub fn tools_list(
                             if r.open { ACCENT_TEXT } else { TEXT_PROSE },
                         )
                         .font_weight(WEIGHT_SEMIBOLD)
-                        .flex_grow()
+                        .flex_grow_1()
                         .flex_shrink_0()
                         .child(r.kind),
                     )

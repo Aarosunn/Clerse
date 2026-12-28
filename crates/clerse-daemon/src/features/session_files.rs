@@ -1,7 +1,14 @@
 use super::describe::auto_chat_initial_title;
 use super::transcripts::{self, NoProjectDir};
-use crate::drivers::claude::{RowRead, SessionRow, is_refused, session_rows};
+use crate::App;
+use crate::data::store::{DbResult, Store};
+use crate::drivers::claude::{
+    ENTRYPOINT, RowOrigin, RowRead, SessionRow, is_refused, row_origins, session_rows,
+};
+use crate::errors::{internal, not_found};
+use clerse_protocol::{AccountId, Driver, ProjectId, RpcError, Session};
 use serde_json::Value;
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
@@ -44,18 +51,19 @@ const CLI_TAGS_WITH_ATTRIBUTE: &[&str] = &[
 
 const FILLER_WHEN_A_SESSION_GOES_ON: &str = "No response requested.";
 const INTERRUPTION: &str = "[Request interrupted by user";
+const PROGRAM_OF_A_SCRIPT: &str = "sdk-cli";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionFile {
-    pub id: String,
-    pub title: Option<String>,
-    pub last_used: i64,
-    pub messages: u32,
-    pub entrypoint: Option<String>,
+pub(crate) struct SessionFile {
+    id: String,
+    title: Option<String>,
+    last_used: i64,
+    pub(super) messages: u32,
+    entrypoint: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct FileStamp {
+pub(super) struct FileStamp {
     size: u64,
     modified: SystemTime,
 }
@@ -66,16 +74,12 @@ struct CachedFile {
 }
 
 #[derive(Default)]
-pub struct SessionFiles {
+pub(crate) struct SessionFiles {
     projects: HashMap<PathBuf, HashMap<String, CachedFile>>,
 }
 
 impl SessionFiles {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn list(
+    pub(super) fn list(
         &mut self,
         transcripts_dir: &Path,
         project_dir: &Path,
@@ -104,6 +108,69 @@ impl SessionFiles {
         sessions.sort_by(|a, b| (b.last_used.cmp(&a.last_used)).then_with(|| a.id.cmp(&b.id)));
         Ok(sessions)
     }
+}
+
+pub(crate) struct Found(Vec<Session>);
+
+impl Found {
+    pub(crate) fn unknown_to(self, store: &Store) -> DbResult<Vec<Session>> {
+        let known = store.known_sessions()?;
+        let mut sessions = self.0;
+        sessions.retain(|s| !known.contains(&s.session_id));
+        Ok(sessions)
+    }
+}
+
+struct Login {
+    account: AccountId,
+    projects: PathBuf,
+}
+
+pub(crate) async fn find(app: &App, project_id: ProjectId) -> Result<Found, RpcError> {
+    let project = (app.store.get_project(project_id).map_err(internal)?)
+        .ok_or_else(|| not_found(format!("no project {project_id}")))?;
+    let accounts = app.store.accounts().map_err(internal)?.into_iter();
+    let logins: Vec<_> = accounts
+        .filter(|a| a.driver == Driver::Claude)
+        .map(|a| Login {
+            account: a.id,
+            projects: transcripts::projects_dir(&app.transcripts_dir, a.config_dir.as_deref()),
+        })
+        .collect();
+    let mut files = app.session_files.clone().lock_owned().await;
+    tokio::task::spawn_blocking(move || find_in(&mut files, &logins, Path::new(&project.path)))
+        .await
+        .map_err(internal)?
+        .map_err(|e| internal(format!("the sessions could not be listed: {e}")))
+}
+
+fn find_in(files: &mut SessionFiles, logins: &[Login], project_dir: &Path) -> io::Result<Found> {
+    let (mut found, mut is_one_read, mut refused) = (vec![], false, None);
+    for Login { account, projects } in logins {
+        match files.list(projects, project_dir) {
+            Ok(sessions) => {
+                is_one_read = true;
+                let typed = (sessions.into_iter())
+                    .filter(|s| s.entrypoint.as_deref() != Some(PROGRAM_OF_A_SCRIPT));
+                found.extend(typed.map(|s| Session {
+                    session_id: s.id,
+                    account_id: *account,
+                    title: s.title,
+                    last_used: s.last_used,
+                    messages: s.messages,
+                }));
+            }
+            Err(e) => {
+                eprintln!("clerse-daemon: could not list the sessions of account {account}: {e}");
+                refused = Some(e);
+            }
+        }
+    }
+    if let Some(e) = refused.filter(|_| !is_one_read) {
+        return Err(e);
+    }
+    found.sort_by_key(|s| Reverse(s.last_used));
+    Ok(Found(found))
 }
 
 fn sessions_dir(transcripts_dir: &Path, project_dir: &Path) -> io::Result<Option<PathBuf>> {
@@ -159,7 +226,7 @@ fn read_if_changed(
     Ok(Some(CachedFile { stamp, session }))
 }
 
-fn stamp(meta: &std::fs::Metadata) -> io::Result<FileStamp> {
+pub(super) fn stamp(meta: &std::fs::Metadata) -> io::Result<FileStamp> {
     Ok(FileStamp {
         size: meta.len(),
         modified: meta.modified()?,
@@ -249,7 +316,7 @@ impl Rows {
     fn add(&mut self, row: SessionRow) {
         self.last_used = self.last_used.max(timestamp_ms(&row.timestamp));
         if self.entrypoint.is_none() {
-            self.entrypoint = row.entrypoint.as_str().map(str::to_owned);
+            self.entrypoint = entrypoint(&row);
         }
         match row.kind.as_str() {
             Some("custom-title") => replace(&mut self.custom_title, &row.custom_title),
@@ -292,6 +359,40 @@ fn replace(title: &mut Option<String>, new: &Value) {
     if let Some(new) = new.as_str().and_then(auto_chat_initial_title) {
         *title = Some(new);
     }
+}
+
+pub(super) fn entrypoint(row: &SessionRow) -> Option<String> {
+    row.entrypoint.as_str().map(str::to_owned)
+}
+
+pub(super) enum Written {
+    OnlyByUs(FileStamp),
+    ByAnotherProgram,
+}
+
+pub(super) fn who_wrote(path: &Path) -> io::Result<Written> {
+    let file = open_regular(path)?;
+    let before = stamp(&file.metadata()?)?;
+    let (mut file, mut line) = (BufReader::new(file), vec![]);
+    while file.read_until(b'\n', &mut line)? > 0 {
+        if row_origins(&line).iter().any(is_message_of_another_program) {
+            return Ok(Written::ByAnotherProgram);
+        }
+        line.clear();
+    }
+    Ok(Written::OnlyByUs(before))
+}
+
+fn is_message_of_another_program(row: &RowOrigin) -> bool {
+    let is_another = (row.entrypoint.as_str()).is_some_and(|program| program != ENTRYPOINT);
+    let may_be_message = match row.kind.as_str() {
+        Some("user" | "assistant") => true,
+        Some("attachment") if row.is_broken && row.attachment.is_null() => true,
+        Some("attachment") => is_typed_into_reply(&row.attachment),
+        Some(_) => false,
+        None => row.is_broken,
+    };
+    is_another && may_be_message && row.is_sidechain != true
 }
 
 pub(super) fn timestamp_ms(v: &Value) -> Option<i64> {
@@ -816,8 +917,8 @@ impl<T: Clone> Thread<T> {
 
 #[cfg(test)]
 mod tests {
+    use super::{SessionFile, SessionFiles};
     use crate::features::transcripts::cwd_key;
-    use crate::{SessionFile, SessionFiles};
     use proptest::prelude::*;
     use std::fs::OpenOptions;
     use std::io::Write;
@@ -898,7 +999,7 @@ mod tests {
         .to_string();
         write_jsonl(&pdir, UUID_LO, &[&long_row]);
 
-        let mut cache = SessionFiles::new();
+        let mut cache = SessionFiles::default();
         let got = cache.list(&root, Path::new(PROJECT)).unwrap();
 
         assert_eq!(got.len(), 4);
@@ -954,7 +1055,7 @@ mod tests {
             .unwrap()
             .as_millis() as i64;
 
-        let mut cache = SessionFiles::new();
+        let mut cache = SessionFiles::default();
         let got = cache.list(&root, Path::new(PROJECT)).unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].messages, 1);
@@ -985,7 +1086,7 @@ mod tests {
             ],
         );
 
-        let mut cache = SessionFiles::new();
+        let mut cache = SessionFiles::default();
         let got = cache.list(&root, Path::new(PROJECT)).unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].messages, 4);
@@ -1016,7 +1117,9 @@ mod tests {
             ],
         );
 
-        let got = SessionFiles::new().list(&root, Path::new(PROJECT)).unwrap();
+        let got = SessionFiles::default()
+            .list(&root, Path::new(PROJECT))
+            .unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].messages, 4);
         assert_eq!(got[0].title.as_deref(), Some("Fix the parser"));
@@ -1040,7 +1143,9 @@ mod tests {
             ],
         );
 
-        let got = SessionFiles::new().list(&root, Path::new(PROJECT)).unwrap();
+        let got = SessionFiles::default()
+            .list(&root, Path::new(PROJECT))
+            .unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].messages, 4);
         assert_eq!(got[0].title.as_deref(), Some("Fix the parser"));
@@ -1061,7 +1166,9 @@ mod tests {
             ],
         );
 
-        let got = SessionFiles::new().list(&root, Path::new(PROJECT)).unwrap();
+        let got = SessionFiles::default()
+            .list(&root, Path::new(PROJECT))
+            .unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].messages, 3);
         assert_eq!(got[0].title.as_deref(), Some("Start"));
@@ -1099,7 +1206,9 @@ mod tests {
             ],
         );
 
-        let got = SessionFiles::new().list(&root, Path::new(PROJECT)).unwrap();
+        let got = SessionFiles::default()
+            .list(&root, Path::new(PROJECT))
+            .unwrap();
         let seen: Vec<_> = (got.iter())
             .map(|s| (s.id.as_str(), s.messages, s.title.as_deref()))
             .collect();
@@ -1126,7 +1235,9 @@ mod tests {
             ],
         );
 
-        let got = SessionFiles::new().list(&root, Path::new(PROJECT)).unwrap();
+        let got = SessionFiles::default()
+            .list(&root, Path::new(PROJECT))
+            .unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].messages, 3);
         assert_eq!(
@@ -1168,7 +1279,9 @@ mod tests {
             ],
         );
 
-        let got = SessionFiles::new().list(&root, Path::new(PROJECT)).unwrap();
+        let got = SessionFiles::default()
+            .list(&root, Path::new(PROJECT))
+            .unwrap();
         let seen: Vec<_> = (got.iter())
             .map(|s| (s.id.as_str(), s.messages, s.title.as_deref()))
             .collect();
@@ -1210,7 +1323,7 @@ mod tests {
             ],
         );
 
-        let mut cache = SessionFiles::new();
+        let mut cache = SessionFiles::default();
         let got = cache.list(&root, Path::new(PROJECT)).unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].id, UUID_1);
@@ -1236,7 +1349,7 @@ mod tests {
             ],
         );
 
-        let mut cache = SessionFiles::new();
+        let mut cache = SessionFiles::default();
         let got = cache.list(&root, Path::new(PROJECT)).unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].messages, 2);
@@ -1264,7 +1377,7 @@ mod tests {
         );
         std::fs::write(&path, raw).unwrap();
 
-        let mut cache = SessionFiles::new();
+        let mut cache = SessionFiles::default();
         let got = cache.list(&root, Path::new(PROJECT)).unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].messages, 2);
@@ -1293,7 +1406,7 @@ mod tests {
             ],
         );
 
-        let mut cache = SessionFiles::new();
+        let mut cache = SessionFiles::default();
         let got = cache.list(&root, Path::new(PROJECT)).unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].id, UUID_3);
@@ -1340,7 +1453,7 @@ mod tests {
             ],
         );
 
-        let mut cache = SessionFiles::new();
+        let mut cache = SessionFiles::default();
         let got = cache.list(&root, Path::new(PROJECT)).unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].id, UUID_1);
@@ -1362,7 +1475,7 @@ mod tests {
     #[test]
     fn a_missing_folder_has_no_sessions() {
         let (_guard, root, _pdir) = setup_dir();
-        let mut cache = SessionFiles::new();
+        let mut cache = SessionFiles::default();
         let elsewhere = Path::new("/tmp/does-not-exist-proj");
         assert_eq!(cache.list(&root, elsewhere).unwrap(), []);
         assert_eq!(cache.list(&root.join("gone"), elsewhere).unwrap(), []);
@@ -1376,7 +1489,7 @@ mod tests {
         let (_guard, root, pdir) = setup_dir();
         let link = root.join("linked-projects");
         std::os::unix::fs::symlink(&root, &link).unwrap();
-        let mut cache = SessionFiles::new();
+        let mut cache = SessionFiles::default();
         let linked = cache.list(&link, Path::new(PROJECT)).unwrap_err();
         assert!(linked.to_string().contains("linked-projects"), "{linked}");
 
@@ -1421,7 +1534,7 @@ mod tests {
         std::fs::set_permissions(&mid, std::fs::Permissions::from_mode(0o000)).unwrap();
         assert!(std::fs::File::open(&mid).is_err());
 
-        let mut cache = SessionFiles::new();
+        let mut cache = SessionFiles::default();
         let got = cache.list(&root, Path::new(PROJECT)).unwrap();
         let ids: Vec<&str> = got.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(ids, vec![UUID_HI, UUID_LO]);
@@ -1442,7 +1555,7 @@ mod tests {
             ],
         );
 
-        let mut cache = SessionFiles::new();
+        let mut cache = SessionFiles::default();
         let first = cache.list(&root, Path::new(PROJECT)).unwrap();
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].messages, 2);
@@ -1499,7 +1612,7 @@ mod tests {
             mixed.extend_from_slice(&valid[..cut]);
             mixed.extend_from_slice(&suffix);
             std::fs::write(pdir.join(format!("{UUID_1}.jsonl")), &mixed).unwrap();
-            let mut cache = SessionFiles::new();
+            let mut cache = SessionFiles::default();
             prop_assert!(cache.list(&root, Path::new(PROJECT)).is_ok());
         }
     }

@@ -3,7 +3,7 @@ use crate::drivers::process;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::fs::DirEntry;
-use std::io::BufReader;
+use std::io::{self, BufReader, ErrorKind};
 use std::path::Path;
 
 #[derive(Deserialize)]
@@ -19,45 +19,63 @@ pub fn others_with_session_open(
     login_folder: &Path,
     session_id: &str,
     our_pids: &[u32],
-) -> BTreeSet<u32> {
-    let Some(namespace) = process::pid_namespace() else {
-        return BTreeSet::new();
+) -> io::Result<BTreeSet<u32>> {
+    let files = match std::fs::read_dir(login_folder.join("sessions")) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(BTreeSet::new()),
+        files => files?,
     };
-    let Ok(files) = std::fs::read_dir(login_folder.join("sessions")) else {
-        return BTreeSet::new();
-    };
-    (files.flatten())
-        .filter_map(|file| read(&file))
-        .filter(|claude| {
-            claude.session_id == session_id
-                && !our_pids.contains(&claude.pid)
-                && claude.pid_domain.ends_with(&namespace)
-                && claude.runs()
-        })
-        .map(|claude| claude.pid)
-        .collect()
+    let (mut others, mut unknown) = (BTreeSet::new(), None);
+    for file in files {
+        let pid = file.and_then(|file| read(&file)).and_then(|claude| {
+            let other = claude.filter(|c| c.session_id == session_id && !our_pids.contains(&c.pid));
+            match other {
+                Some(claude) => claude.running_pid(process::pid_namespace()),
+                None => Ok(None),
+            }
+        });
+        match pid {
+            Ok(pid) => others.extend(pid),
+            Err(e) => unknown = Some(e),
+        }
+    }
+    match unknown {
+        Some(e) if others.is_empty() => Err(e),
+        _ => Ok(others),
+    }
 }
 
-fn read(file: &DirEntry) -> Option<RunningClaude> {
+fn read(file: &DirEntry) -> io::Result<Option<RunningClaude>> {
     let name = file.file_name();
-    let is_pid = (name.to_str()?.strip_suffix(".json")?)
-        .parse::<u32>()
-        .is_ok();
-    if !is_pid {
-        return None;
+    let pid = name.to_str().and_then(|name| name.strip_suffix(".json"));
+    let is_pid = pid.is_some_and(|pid| pid.parse::<u32>().is_ok());
+    if !is_pid || !file.file_type()?.is_file() {
+        return Ok(None);
     }
-    let file = open_regular(&file.path()).ok()?;
-    serde_json::from_reader(BufReader::new(file)).ok()
+    let file = match open_regular(&file.path()) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        file => file?,
+    };
+    match serde_json::from_reader(BufReader::new(file)) {
+        Ok(claude) => Ok(Some(claude)),
+        Err(e) if e.is_data() => Ok(None),
+        Err(_) => Err(io::Error::other("an open session's file is not whole")),
+    }
 }
 
 impl RunningClaude {
-    fn runs(&self) -> bool {
-        (self.proc_start.parse()).is_ok_and(|started| process::runs_since(self.pid, started))
+    fn running_pid(&self, namespace: Option<String>) -> io::Result<Option<u32>> {
+        let namespace = namespace
+            .ok_or_else(|| io::Error::other("the system does not name our pid namespace"))?;
+        let runs = self.pid_domain.ends_with(&namespace)
+            && (self.proc_start.parse())
+                .is_ok_and(|started| process::runs_since(self.pid, started));
+        Ok(runs.then_some(self.pid))
     }
 }
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use super::RunningClaude;
     use crate::others_with_session_open;
     use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
     use serde_json::{Value, json};
@@ -145,7 +163,7 @@ mod tests {
         }
 
         fn others(&self, ours: &[u32]) -> Vec<u32> {
-            let others = others_with_session_open(self.0.path(), SESSION, ours);
+            let others = others_with_session_open(self.0.path(), SESSION, ours).unwrap();
             others.into_iter().collect()
         }
     }
@@ -175,7 +193,7 @@ mod tests {
         let mut process = StandIn::start();
         let login = Login::with(&process, &process.row());
         assert_eq!(login.others(&[]), [process.pid()]);
-        let other = others_with_session_open(login.0.path(), OTHER_SESSION, &[]);
+        let other = others_with_session_open(login.0.path(), OTHER_SESSION, &[]).unwrap();
         assert!(other.is_empty());
         process.end_without_reaping().await;
         assert!(login.others(&[]).is_empty());
@@ -247,11 +265,28 @@ mod tests {
     }
 
     #[test]
+    fn without_a_name_for_our_pids_nobody_can_say_whether_it_is_open() {
+        let process = StandIn::start();
+        let claude: RunningClaude = serde_json::from_value(process.row()).unwrap();
+        assert!(claude.running_pid(None).is_err());
+        let ours = crate::drivers::process::pid_namespace();
+        assert_eq!(claude.running_pid(ours).unwrap(), Some(process.pid()));
+    }
+
+    #[test]
     fn no_folder_means_not_open() {
         let login = tempfile::tempdir().unwrap();
-        assert!(others_with_session_open(login.path(), SESSION, &[]).is_empty());
+        assert!(
+            others_with_session_open(login.path(), SESSION, &[])
+                .unwrap()
+                .is_empty()
+        );
         let missing = login.path().join("missing");
-        assert!(others_with_session_open(&missing, SESSION, &[]).is_empty());
+        assert!(
+            others_with_session_open(&missing, SESSION, &[])
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

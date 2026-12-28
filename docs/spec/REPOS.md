@@ -1,6 +1,6 @@
 # Repos of a chat
 
-Design of 2026-12-27. The decision is ADR 0047. Nothing of this page is built yet; the table at the end says what is.
+Design of 2026-12-27. The decision is ADR 0047. The table at the end says what is built.
 
 **[C]** marks a choice by Claude. Everything else the owner decided on 2026-12-27. Looks: entry `repo`, "Add a repo to a chat", in `docs/artifact/preview/previews.html`; the owner approved it.
 
@@ -31,12 +31,12 @@ One new migration per job, always the next free number.
 | `projects.home TEXT NULL`, unique | the Clerse folder. `path` stays what it was: the folder the project was opened for. A blank project has both the same |
 | `chat_repos (chat_id, path, position)` | the list of a chat, one for all its branches **[C]**. Filled for every chat there is with its project's folder |
 | `NodeContent.repos: Option<Vec<String>>`, on the user's message | the list this message ran with. Absent: from before, so the project's folder |
-| `folder_answers (path, driver, answer_json)` | the answers about a folder's own settings, by path and CLI **[C]**. They stand in `settings` per project today and are copied |
+| `folder_answers (path, driver, answer_json, unresolved)` | the answers about a folder's own settings, by path and CLI **[C]**. They stood in `settings` per project before and are copied. `unresolved` marks a copy until its path's links are resolved, which SQL cannot do: at the next start, or when its drive is back. If two then meet at one folder, a no stays |
 | `projects.rules_go TEXT` | where new rules and skills go: `clerse`, `linked` or `repo` |
 
 `NodeContent.repos` is the one record of where a session ran: the quiet lines, the move and the deleting of old session files all follow from it. An addition that is taken back before a message leaves no line **[C]**.
 
-`clerse_protocol::clerse_home()` (new, beside `data_dir`) gives `~/.clerse`; `CLERSE_HOME` replaces it, and if only `CLERSE_DATA_DIR` is set it is `projects/` in there, so no test ever reaches the real one **[C]**. The database stays where it is **[C]**. A folder's name is the project's name with other characters as `-`, and `-2` if it is taken. It never changes later.
+`clerse_protocol::clerse_home()` (new, beside `data_dir`) gives `~/.clerse`; `CLERSE_HOME` replaces it, and if only `CLERSE_DATA_DIR` is set it is `projects/` in there, so no test ever reaches the real one **[C]**. The database stays where it is **[C]**. A folder's name is the project's name with other characters as `-`, and `-2` if it is taken. It never changes later. An added folder in which `clerse_home()` itself lies gets none until the user picks where rules go, so nothing is written into it **[C]**.
 
 ## Protocol
 
@@ -106,4 +106,7 @@ Tried on 2026-12-27 with Claude Code 2.1.358, Codex 0.180.0-alpha.5.1 and Antigr
 
 | Part | State |
 |---|---|
-| Everything on this page | designed |
+| The answers about a folder's own settings go by its path: `folder_answers`, `path` in `folder.get`, `folder.answer` and their records | built |
+| `~/.clerse`: `clerse_home`, `projects.home`, `projects.rules_go`, `project.create`. No agent is told of it yet | built |
+| The list of a chat: `chat_repos`, `repo.list`, `repo.add`, `repo.remove`, `chat_repos_updated`, `repos` in `branch.create`, `NodeContent.repos`, and `open_chat` in one of the repos. No CLI follows it yet, and no window shows it. Because a CLI still starts in its project's folder, `open_chat` with the folder of another workspace makes the chat in that workspace, as before | built |
+| Everything else on this page | designed |

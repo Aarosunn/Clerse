@@ -82,6 +82,7 @@ pub struct Tiled {
     pub chat: clerse_protocol::NodeId,
     pub alone: Option<Rect>,
     pub state: clerse_theme::components::SectionState,
+    pub pinned: Option<bool>,
     pub gutters: Vec<crate::canvas::section::Gutter>,
     pub views: Vec<crate::canvas::views_window::ViewsWin>,
     pub symbols: Vec<crate::canvas::views_window::Symbol>,
@@ -126,6 +127,7 @@ pub struct Win {
     pub body: Body,
     pub about: Option<About>,
     pub side: crate::chat::side::Side,
+    pub live_file: Option<std::path::PathBuf>,
 }
 
 impl Win {
@@ -154,6 +156,7 @@ impl Win {
             body,
             about: None,
             side: Default::default(),
+            live_file: None,
         }
     }
 
@@ -182,6 +185,7 @@ impl Win {
             body,
             about,
             side,
+            live_file,
         } = self;
         *id == other.id
             && *section == other.section
@@ -206,6 +210,7 @@ impl Win {
             && *body == other.body
             && *about == other.about
             && *side == other.side
+            && *live_file == other.live_file
     }
 
     pub fn agent(&self) -> AgentLook {
@@ -657,10 +662,6 @@ pub enum RowTime {
     Ran { from: i64, to: i64 },
 }
 
-pub(crate) fn tenths(ms: i64) -> String {
-    format!("{:.1}s", ms as f64 / 1000.)
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolRow {
     pub verb: String,
@@ -685,7 +686,7 @@ impl ToolRow {
             RowTime::Ran { from, to } if self.background.is_some() => {
                 crate::derive::run_time((to - from) / 1000)
             }
-            RowTime::Ran { from, to } => tenths(to - from),
+            RowTime::Ran { from, to } => crate::derive::tool_run_time(to - from),
         })
     }
 
@@ -741,6 +742,7 @@ pub struct Attachment {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FolderCard {
     pub driver: clerse_protocol::Driver,
+    pub path: gpui::SharedString,
     pub parts: Vec<FolderPart>,
     pub question: gpui::SharedString,
     pub seen: gpui::SharedString,

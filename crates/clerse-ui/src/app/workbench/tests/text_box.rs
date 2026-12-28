@@ -112,7 +112,7 @@ fn enter_before_the_branch_is_there_sends_in_the_branch(cx: &mut TestAppContext)
     let ev = Event::NodeCreated { node: head.clone() };
     incoming(&wb, cx, Incoming::msg(ServerMsg::event(ev)));
     cx.simulate_input("!");
-    assert_eq!(sent(&wb, cx), []);
+    assert_eq!(goes_out(&wb, cx), []);
     answer(&wb, cx, &made, Ok(json!(head)));
     let calls = sent(&wb, cx);
     assert_eq!(turns(&calls), [(5, format!("{ASKED} now\n\nand"))]);
@@ -522,11 +522,13 @@ fn picked_files_are_for_the_chat_that_asked(cx: &mut TestAppContext) {
     picked(cx, &["a.txt", "b.txt"], false);
     assert_eq!(files_of(&wb, cx, 1), ["a.txt", "b.txt"], "each once");
     picked(cx, &["c.txt"], true);
-    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
-    assert!(status.contains("c.txt: not an image"), "{status}");
+    assert_eq!(super::refused::told(&wb, cx), None, "it is for chat 1");
     assert_eq!(files_of(&wb, cx, 1), ["a.txt", "b.txt"]);
     assert_eq!(files_of(&wb, cx, 4), [""; 0]);
     assert_eq!(boxed(&wb, cx), (Some(4), "other".into(), 5));
+    wb.update_in(cx, |t, w, cx| t.type_in(1, w, cx));
+    let told = super::refused::told(&wb, cx);
+    assert_eq!(told.as_deref(), Some("c.txt is not an image"));
 }
 
 #[gpui::test]
@@ -600,7 +602,7 @@ fn a_message_sent_early_is_the_same_as_one_sent_in_the_branch(cx: &mut TestAppCo
     assert_eq!(send(false, true), at_once);
 }
 
-fn press(cx: &mut VisualTestContext, keys: &str) {
+fn press(cx: &mut VisualTestContext, keys: &'static str) {
     for key in keys.split(' ') {
         let key = gpui::Keystroke::parse(key).unwrap();
         cx.update(|w, cx| w.dispatch_keystroke(key, cx));

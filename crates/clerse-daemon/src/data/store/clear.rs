@@ -2,7 +2,7 @@
 
 use super::accounts::driver;
 use super::attempts::ATTEMPTS;
-use super::{DbResult, Store, canvas_chats, chat_of, is_hidden_db, save_node_on};
+use super::{DbResult, Store, canvas_chats, chat_of, is_hidden_db, repos, save_node_on};
 use clerse_protocol::{AccountId, Driver, Node, NodeId, NodeStatus, Role};
 use rusqlite::{Connection, params};
 use serde_json::Value;
@@ -11,7 +11,9 @@ use std::collections::{HashMap, HashSet};
 mod window;
 use window::{Child, continuation, forked_off, is_window_boundary, line_epoch};
 #[cfg(test)]
-pub(super) use window::{WINDOW_CHILDREN, WINDOW_DOWN, WINDOW_UP, line_tip};
+pub(super) use window::{
+    WINDOW_CHILDREN, WINDOW_DOWN, WINDOW_UP, line_tip, window_epoch, window_head,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReplacedSession {
@@ -101,6 +103,7 @@ impl Store {
             [id, cleared],
         )?;
         canvas_chats::stays_beside(tx, id, left)?;
+        repos::copy_on(tx, left, id)?;
         for table in ["agents", "shells"] {
             let replies: Vec<NodeId> = tx
                 .prepare(&format!(
@@ -181,7 +184,6 @@ impl Store {
         Ok(then(&current))
     }
 
-    #[cfg(test)]
     pub(crate) fn current_window_sessions(&self) -> DbResult<HashSet<String>> {
         self.while_current_sessions_stay(HashSet::clone)
     }

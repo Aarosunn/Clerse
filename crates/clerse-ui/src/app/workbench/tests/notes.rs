@@ -1,4 +1,4 @@
-use super::unsent::{app, chat, finds, left, opens, opens_with};
+use super::unsent::{Heard, app, chat, finds, left, opens, opens_with};
 use super::*;
 use crate::state::unsent::Unsent;
 use clerse_protocol::{NodeStatus, ViewItem, ViewKind, ViewState};
@@ -285,14 +285,14 @@ fn the_last_words_in_a_note_are_there_in_the_next_app(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("unsent");
     let (wb, cx) = focused_note(cx);
-    wb.update_in(cx, |t, w, cx| t.keep_unsent_in(root.clone(), w, cx));
+    let _heard = Heard::keeping(&wb, cx, &root);
     cx.simulate_input("last words");
     drop(wb);
     cx.update(|w, _| w.remove_window());
     cx.run_until_parked();
 
     let (wb, cx) = open_live(cx);
-    wb.update_in(cx, |t, w, cx| t.keep_unsent_in(root.clone(), w, cx));
+    let mut heard = Heard::keeping(&wb, cx, &root);
     list_views(&wb, cx, vec![a_view(3, note_item(""))]);
     let text = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
@@ -303,6 +303,7 @@ fn the_last_words_in_a_note_are_there_in_the_next_app(cx: &mut TestAppContext) {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while text(cx).is_empty() && std::time::Instant::now() < until {
         std::thread::sleep(std::time::Duration::from_millis(10));
+        heard.pass_on(cx);
         draw(cx);
     }
     assert_eq!(text(cx), "last words");
@@ -317,7 +318,7 @@ fn a_saved_note_is_in_the_kept_file_at_once(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("unsent");
     let (wb, cx) = focused_note(cx);
-    wb.update_in(cx, |t, w, cx| t.keep_unsent_in(root.clone(), w, cx));
+    let _heard = Heard::keeping(&wb, cx, &root);
     cx.simulate_input("abcd");
     wb.update(cx, |t, _| t.frozen_ms = Some(1600.));
     cx.executor()
@@ -483,7 +484,7 @@ fn two_windows_write(
         t.flush_note_saves(cx);
         t.keep_unsent(cx);
     });
-    assert_eq!(sent(wb, cx), [our_text_goes_out(note.id)]);
+    assert_eq!(goes_out(wb, cx), [our_text_goes_out(note.id)]);
     let other = other_text_goes_out(note.node_id, note.linked_id);
     let view = clerse_protocol::View {
         item: note_item("theirs"),
@@ -491,7 +492,7 @@ fn two_windows_write(
     };
     let theirs = ServerMsg::event(Event::ViewUpdated { view });
     incoming(wb, cx, Incoming::msg(theirs));
-    assert_eq!(sent(wb, cx), [other]);
+    assert_eq!(goes_out(wb, cx), [other]);
 }
 
 fn two_windows_wrote(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
@@ -518,8 +519,9 @@ fn next_app_on_disk<'a>(
     views: Vec<clerse_protocol::View>,
 ) -> (Entity<Workbench>, &'a mut VisualTestContext) {
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
-    wb.update_in(cx, |t, w, cx| t.keep_unsent_in(root.into(), w, cx));
+    let mut heard = Heard::keeping(&wb, cx, root);
     assert!(cx.simulate_close(), "it has looked at what is on the disk");
+    heard.pass_on(cx);
     draw(cx);
     sent(&wb, cx);
     list_views(&wb, cx, views);
@@ -547,18 +549,18 @@ fn another_windows_text_gets_its_own_note_from_the_next_app(cx: &mut TestAppCont
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("unsent");
     let (wb, cx) = two_windows_wrote(cx);
-    wb.update_in(cx, |t, w, cx| t.keep_unsent_in(root.clone(), w, cx));
+    let _heard = Heard::keeping(&wb, cx, &root);
     incoming(&wb, cx, Incoming::Closed("it ended".into()));
     ends(wb, cx, &root);
 
     let on_disk = || vec![linked_note(3, "theirs")];
     let other = other_text_goes_out(Some(2), Some(1));
     let (wb, cx) = next_app_on_disk(cx, &root, on_disk());
-    assert_eq!(sent(&wb, cx), [our_text_goes_out(3), other.clone()]);
+    assert_eq!(goes_out(&wb, cx), [our_text_goes_out(3), other.clone()]);
     ends(wb, cx, &root);
 
     let (wb, cx) = next_app_on_disk(cx, &root, on_disk());
-    assert_eq!(sent(&wb, cx), [our_text_goes_out(3), other.clone()]);
+    assert_eq!(goes_out(&wb, cx), [our_text_goes_out(3), other.clone()]);
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             let made = json!(linked_note(4, "theirs"));
@@ -570,7 +572,7 @@ fn another_windows_text_gets_its_own_note_from_the_next_app(cx: &mut TestAppCont
     ends(wb, cx, &root);
 
     let (wb, cx) = next_app_on_disk(cx, &root, vec![linked_note(3, "ours")]);
-    assert_eq!(sent(&wb, cx), []);
+    assert_eq!(goes_out(&wb, cx), []);
 }
 
 #[gpui::test]
@@ -578,8 +580,8 @@ fn a_promised_note_is_written_and_taken_off_without_a_key(cx: &mut TestAppContex
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("unsent");
     let (wb, cx) = two_windows_wrote(cx);
+    let _heard = Heard::keeping(&wb, cx, &root);
     wb.update_in(cx, |t, w, cx| {
-        t.keep_unsent_in(root.clone(), w, cx);
         t._tasks.push(crate::chat::connection::run_ticker(w, cx));
     });
     let a_second_later = |cx: &mut VisualTestContext, promised: bool| {
@@ -616,11 +618,11 @@ fn another_windows_text_is_kept_though_ours_is_saved(cx: &mut TestAppContext) {
     assert_eq!(left(&wb, cx), all, "another workspace is open");
 
     let (wb, cx) = next_app(cx, chat(NodeStatus::Done), all.clone(), vec![saved()]);
-    assert_eq!(sent(&wb, cx), [other_text_goes_out(Some(2), Some(1))]);
+    assert_eq!(goes_out(&wb, cx), [other_text_goes_out(Some(2), Some(1))]);
 
     let there = vec![saved(), linked_note(4, "theirs")];
     let (wb, cx) = next_app(cx, chat(NodeStatus::Done), all, there);
-    assert_eq!(sent(&wb, cx), [], "only the answer was lost");
+    assert_eq!(goes_out(&wb, cx), [], "only the answer was lost");
     assert_eq!(left(&wb, cx), []);
 }
 
@@ -635,7 +637,7 @@ fn a_card_with_the_same_words_is_not_the_promised_note(cx: &mut TestAppContext) 
     let there = vec![older(), linked_note(3, "theirs"), file];
     let (wb, cx) = next_app(cx, chat(NodeStatus::Done), all, there);
     let other = other_text_goes_out(Some(2), Some(1));
-    assert_eq!(sent(&wb, cx), [our_text_goes_out(3), other]);
+    assert_eq!(goes_out(&wb, cx), [our_text_goes_out(3), other]);
 }
 
 #[gpui::test]
@@ -655,7 +657,7 @@ fn a_promise_made_before_the_cards_were_read_is_not_kept_by_an_older_note(cx: &m
 
     let there = vec![linked_note(3, "ours"), linked_note(4, "theirs")];
     let (wb, cx) = next_app(cx, chat(NodeStatus::Done), all, there);
-    assert_eq!(sent(&wb, cx), [other_text_goes_out(Some(2), Some(1))]);
+    assert_eq!(goes_out(&wb, cx), [other_text_goes_out(Some(2), Some(1))]);
 }
 
 #[gpui::test]
@@ -709,7 +711,7 @@ fn a_note_that_was_made_keeps_one_promise_and_not_two(cx: &mut TestAppContext) {
         linked_note(6, "theirs"),
     ];
     let (wb, cx) = next_app(cx, chat(NodeStatus::Done), all, there);
-    assert_eq!(sent(&wb, cx), [other]);
+    assert_eq!(goes_out(&wb, cx), [other]);
 }
 
 #[gpui::test]
@@ -730,7 +732,7 @@ fn another_windows_text_goes_to_a_chat_that_is_still_there(cx: &mut TestAppConte
             ..in_branch(linked)
         };
         let (wb, cx) = next_app(cx, without_branch, all, vec![ours]);
-        assert_eq!(sent(&wb, cx), [other_text_goes_out(Some(1), linked)]);
+        assert_eq!(goes_out(&wb, cx), [other_text_goes_out(Some(1), linked)]);
     }
 }
 
@@ -743,7 +745,7 @@ fn another_windows_text_goes_with_a_chat_that_is_gone(cx: &mut TestAppContext) {
     another_chat.created_at = 7;
     let ours = linked_note(3, "ours");
     let (wb, cx) = next_app(cx, vec![another_chat], all, vec![ours]);
-    assert_eq!(sent(&wb, cx), []);
+    assert_eq!(goes_out(&wb, cx), []);
     assert_eq!(left(&wb, cx), []);
 }
 
@@ -764,10 +766,10 @@ fn a_promised_note_keeps_its_chat_when_a_workspace_is_left_before_it_is_read(
     assert_eq!(left(&wb, cx), all);
 }
 
-const NOTE: &str = "win-1152921504606846979";
-const TURN: &str = "win-edit-frame-1152921504606846979";
+pub(super) const NOTE: &str = "win-1152921504606846979";
+pub(super) const TURN: &str = "win-edit-frame-1152921504606846979";
 
-fn note_with<'a>(
+pub(super) fn note_with<'a>(
     text: &str,
     cx: &'a mut TestAppContext,
 ) -> (Entity<Workbench>, &'a mut VisualTestContext) {
@@ -787,21 +789,25 @@ fn note_with<'a>(
         t.camera.pan = point(500. - r.x, 300. - r.y);
     });
     cx.update(|w, _| w.activate_window());
-    draw(cx);
+    opened(cx);
     sent(&wb, cx);
     (wb, cx)
 }
 
-struct Letter {
-    at: Point<Pixels>,
-    size: f32,
+pub(super) struct Letter {
+    pub(super) at: Point<Pixels>,
+    pub(super) size: f32,
 }
 
-fn letters(cx: &mut VisualTestContext, letter: char) -> Vec<Letter> {
+pub(super) fn letters(cx: &mut VisualTestContext, letter: char) -> Vec<Letter> {
     letters_in(NOTE, cx, letter)
 }
 
-fn letters_in(card: &'static str, cx: &mut VisualTestContext, letter: char) -> Vec<Letter> {
+pub(super) fn letters_in(
+    card: &'static str,
+    cx: &mut VisualTestContext,
+    letter: char,
+) -> Vec<Letter> {
     use clerse_theme::tokens::{mono_font, ui_font};
     draw(cx);
     let mut body = cx.debug_bounds(card).expect("the card is drawn");
@@ -853,7 +859,7 @@ fn inside_the_word(cx: &mut VisualTestContext, first_letter: char) -> Point<Pixe
     l.at + point(px(l.size * 0.75), px(-4.))
 }
 
-fn double_click_in(cx: &mut VisualTestContext, first_letter: char) {
+pub(super) fn double_click_in(cx: &mut VisualTestContext, first_letter: char) {
     let at = inside_the_word(cx, first_letter);
     double_click(cx, at);
 }
@@ -902,7 +908,7 @@ fn a_double_click_edits_a_note_at_that_place_and_its_line_stays(cx: &mut TestApp
     for (text, wheel) in table {
         let (wb, cx) = note_with(&text, cx);
         let middle = cx.debug_bounds(NOTE).unwrap().center();
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: middle,
             delta: ScrollDelta::Pixels(point(px(0.), px(wheel))),
             ..Default::default()
@@ -957,7 +963,7 @@ fn a_line_stays_when_a_note_is_shown_rendered_again(cx: &mut TestAppContext) {
     let (_wb, cx) = note_with(&text, cx);
     assert!(!shows_marks(cx));
     let middle = cx.debug_bounds(NOTE).unwrap().center();
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: middle,
         delta: ScrollDelta::Pixels(point(px(0.), px(-1050.))),
         ..Default::default()
@@ -1064,7 +1070,11 @@ fn a_note_that_renders_to_nothing_shows_its_text(cx: &mut TestAppContext) {
     }
 }
 
-fn another_window_writes(wb: &Entity<Workbench>, cx: &mut VisualTestContext, text: &str) {
+pub(super) fn another_window_writes(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    text: &str,
+) {
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             let mut view = l.model.views[0].clone();
@@ -1099,7 +1109,7 @@ fn the_editor_of_an_emptied_note_begins_where_the_page_does(cx: &mut TestAppCont
     assert!(moved.abs() < 1., "blank room of {moved} is left above");
 }
 
-fn checkbox_beside(l: &Letter) -> Point<Pixels> {
+pub(super) fn checkbox_beside(l: &Letter) -> Point<Pixels> {
     let scale = l.size / clerse_theme::tokens::TYPE_BODY;
     l.at + point(px(-15. * scale), px(-5. * scale))
 }
@@ -1302,7 +1312,7 @@ fn a_press_far_away_does_not_tick_what_scrolls_under_it(cx: &mut TestAppContext)
     let (second, none) = (boxes[1], Modifiers::default());
     cx.simulate_mouse_move(second, None, none);
     cx.simulate_mouse_down(second, MouseButton::Left, none);
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: second,
         delta: ScrollDelta::Pixels(point(px(0.), second.y - boxes[2].y)),
         ..Default::default()

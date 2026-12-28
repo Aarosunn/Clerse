@@ -1,15 +1,16 @@
-use super::section::{DOT, DOT_GAP, TITLE_X, fit_title};
+use super::section::{PIN_BOX, SectionHead, SectionName, TITLE_X};
 use super::*;
 use gpui::{
     App, Bounds, CursorStyle, DispatchPhase, Hitbox, HitboxBehavior, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, Point, RenderOnce, SharedString, Styled, Window,
-    canvas, fill, point, px, size,
+    MouseDownEvent, MouseMoveEvent, Pixels, Point, RenderOnce, Styled, Window, canvas, fill, point,
+    px, size,
 };
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SectionHit {
     Title,
+    Pin,
     Edge(HitZone),
     Gutter(usize),
 }
@@ -21,7 +22,7 @@ pub struct SectionGrips {
     pub rect: (f32, f32, f32, f32),
     pub gutters: Vec<GutterSpec>,
     pub tiles: Vec<(f32, f32, f32, f32)>,
-    pub head: Option<(SharedString, bool)>,
+    pub head: SectionHead,
 }
 
 type Thumbs = Box<dyn Fn(&App) -> Vec<Hitbox>>;
@@ -61,6 +62,7 @@ impl Grip {
     fn name(&self) -> String {
         match self.hit {
             SectionHit::Title => "section-head".into(),
+            SectionHit::Pin => "section-pin".into(),
             SectionHit::Edge(zone) => format!("section-{zone:?}"),
             SectionHit::Gutter(i) => format!("gutter-{i}"),
         }
@@ -119,14 +121,21 @@ impl SectionGrips {
         gutters.chain(edges)
     }
 
-    fn title(&self, k: f32, window: &Window, cx: &App) -> Option<Place> {
-        let (title, dim) = self.head.as_ref()?;
-        let (_, title_w) = fit_title(title, self.rect.2, *dim, window, cx);
-        let at = Bounds::new(
-            point(TITLE_X * k, -SECTION_TAB * k),
-            size((DOT + DOT_GAP + title_w) * k, SECTION_TAB * k),
-        );
-        Some((true, SectionHit::Title, HitZone::Head.cursor(), at))
+    fn tab(&self, k: f32, window: &Window, cx: &App) -> [Option<Place>; 2] {
+        let head = &self.head;
+        let name_end = head.name_end(self.rect.2, window, cx);
+        let from = |x: f32, w: f32| {
+            Bounds::new(point(x * k, -SECTION_TAB * k), size(w * k, SECTION_TAB * k))
+        };
+        let title = matches!(head.name, SectionName::Title(_)).then(|| {
+            let at = from(TITLE_X, name_end - TITLE_X);
+            (true, SectionHit::Title, HitZone::Head.cursor(), at)
+        });
+        let pin = head.has_pin.then(|| {
+            let at = from(name_end, PIN_BOX);
+            (true, SectionHit::Pin, CursorStyle::PointingHand, at)
+        });
+        [title, pin]
     }
 
     fn bounds(&self, k: f32, origin: Point<Pixels>) -> Bounds<Pixels> {
@@ -160,7 +169,7 @@ impl RenderOnce for Grips {
         let placed = sections.clone();
         let place = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
             let k = f32::from(window.rem_size()) / 16.;
-            let most = |s: &SectionGrips| s.gutters.len() + 3 * s.tiles.len() + 4;
+            let most = |s: &SectionGrips| s.gutters.len() + 3 * s.tiles.len() + 5;
             let mut grips = Vec::with_capacity(placed.iter().map(most).sum());
             let mut put = |section, (named, hit, cursor, at): Place, window: &mut Window| {
                 let s: &SectionGrips = &placed[section];
@@ -178,8 +187,8 @@ impl RenderOnce for Grips {
                 s.edges(k).for_each(|place| put(i, place, window));
             }
             for (i, s) in placed.iter().enumerate() {
-                if let Some(title) = s.title(k, window, cx) {
-                    put(i, title, window);
+                for place in s.tab(k, window, cx).into_iter().flatten() {
+                    put(i, place, window);
                 }
             }
             Placed {

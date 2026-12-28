@@ -1,8 +1,8 @@
 use super::{DbResult, Store, now_ms};
 use clerse_protocol::{CanvasChat, CanvasChats, NodeId, ProjectId};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
-const ON_CANVAS: &str = "
+const INSIDE: &str = "
     WITH RECURSIVE
     branches(id, made_at) AS MATERIALIZED (
         SELECT id, content_json ->> '$.branch_of' FROM nodes
@@ -20,7 +20,9 @@ const ON_CANVAS: &str = "
         SELECT id, id FROM here
         UNION SELECT i.chat, n.id FROM inside i JOIN nodes n ON n.parent_id = i.id
         UNION SELECT i.chat, n.id FROM inside i JOIN nodes n ON coalesce(n.resend_of, n.id) = +i.id
-        UNION SELECT i.chat, b.id FROM inside i JOIN branches b ON b.made_at = i.id),
+        UNION SELECT i.chat, b.id FROM inside i JOIN branches b ON b.made_at = i.id)";
+
+const LAST_USED_FIRST: &str = ",
     newest(chat, id) AS (SELECT chat, max(id) FROM inside GROUP BY chat)
     SELECT h.id, h.folder, h.pinned, max(h.shown_at, n.created_at) AS used_at
     FROM here h JOIN newest w ON w.chat = h.id JOIN nodes n ON n.id = w.id
@@ -30,7 +32,7 @@ impl Store {
     pub(crate) fn canvas_chats(&self, project_id: ProjectId) -> DbResult<CanvasChats> {
         let chats = self
             .db()
-            .prepare_cached(ON_CANVAS)?
+            .prepare_cached(&format!("{INSIDE}{LAST_USED_FIRST}"))?
             .query_map([project_id], |r| {
                 Ok(CanvasChat {
                     chat_id: r.get(0)?,
@@ -72,6 +74,20 @@ impl Store {
     }
 }
 
+pub(super) fn sent_in_last(db: &Connection, canvas: ProjectId) -> DbResult<Option<NodeId>> {
+    let last = "SELECT i.chat FROM inside i JOIN nodes message ON message.id = i.id
+             JOIN nodes reply ON reply.parent_id = message.id
+         WHERE message.role = 'user'
+           AND message.content_json ->> '$.permission_mode' IS NOT NULL
+           AND message.content_json ->> '$.written_by' IS NULL
+           AND message.content_json ->> '$.shell_id' IS NULL
+           AND NOT coalesce(message.content_json ->> '$.woken', 0)
+         ORDER BY reply.id DESC LIMIT 1";
+    db.prepare_cached(&format!("{INSIDE} {last}"))?
+        .query_row([canvas], |r| r.get(0))
+        .optional()
+}
+
 pub(super) fn stays_beside(db: &Connection, chat: NodeId, cut_from: NodeId) -> DbResult<()> {
     db.execute(
         "INSERT OR REPLACE INTO canvas_chats (chat_id, project_id)
@@ -91,7 +107,7 @@ mod tests {
         let store = Store::open(&dir.path().join("a.db")).unwrap();
         let db = store.db();
         let mut plan = db
-            .prepare(&format!("EXPLAIN QUERY PLAN {ON_CANVAS}"))
+            .prepare(&format!("EXPLAIN QUERY PLAN {INSIDE}{LAST_USED_FIRST}"))
             .unwrap();
         let steps = plan.query_map([1], |r| r.get::<_, String>(3)).unwrap();
         let steps: Vec<_> = steps.collect::<DbResult<_>>().unwrap();

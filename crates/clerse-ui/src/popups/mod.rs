@@ -17,7 +17,9 @@ pub(crate) use views_list::ViewsPopup;
 use gpui::Context;
 
 use crate::app::workbench::Workbench;
+use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, WinId};
+use clerse_theme::components::{Hang, Outside, Reached};
 use clerse_theme::tokens::{TAB_SELECTED, TILE_TAB};
 
 impl Workbench {
@@ -29,6 +31,18 @@ impl Workbench {
             h: (r.h - tab).max(0.),
             ..r
         }
+    }
+}
+
+pub(crate) fn popup_beside(win: WinId, r: Rect, hang: Hang, reach: &Reached) -> Beside {
+    Beside {
+        win,
+        holds_room: true,
+        outside: Outside {
+            edge: r.x,
+            hang,
+            reach: reach.clone(),
+        },
     }
 }
 

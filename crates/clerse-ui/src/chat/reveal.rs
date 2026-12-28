@@ -76,6 +76,7 @@ fn take_inlines(v: &[Inline], left: &mut usize) -> Vec<Inline> {
 
 fn take_block(b: &Block, left: &mut usize) -> Block {
     match b {
+        Block::FileHead(v) => Block::FileHead(take_inlines(v, left)),
         Block::Paragraph(v) => Block::Paragraph(take_inlines(v, left)),
         Block::Heading { level, inlines } => Block::Heading {
             level: *level,
@@ -235,7 +236,9 @@ impl Finder {
                 continue;
             }
             match b {
-                Block::Paragraph(v) | Block::Heading { inlines: v, .. } => self.inlines(v),
+                Block::FileHead(v) | Block::Paragraph(v) | Block::Heading { inlines: v, .. } => {
+                    self.inlines(v);
+                }
                 Block::List { items, .. } => {
                     for i in items {
                         self.blocks(&i.blocks);

@@ -2,7 +2,7 @@
 
 use super::{
     DbResult, NewAttachment, Store, asides, attachments, insert_node_on, mark_head_on, messages,
-    now_ms, reports, save_node_on, saved_prompts, shells,
+    now_ms, reports, repos, save_node_on, saved_prompts, shells,
 };
 use clerse_protocol::{
     AccountId, AgentId, AsideId, Node, NodeContent, NodeId, NodeStatus, PermissionMode, ProjectId,
@@ -33,7 +33,7 @@ pub(super) fn first_attempt(db: &Connection, id: NodeId) -> DbResult<NodeId> {
     Ok(first.unwrap_or(id))
 }
 
-pub(super) fn stand_on(db: &Connection, id: NodeId) -> DbResult<()> {
+fn stand_on(db: &Connection, id: NodeId) -> DbResult<()> {
     replace_all(db, first_attempt(db, id)?)?;
     db.execute(
         "UPDATE nodes SET replaced = 0, updated_at = ?2 WHERE id = ?1",
@@ -129,6 +129,7 @@ impl Store {
         let (user, done) = (Role::User, NodeStatus::Done);
         let new = attachments::insert_on(&tx, project_id, along.attach)?;
         message.attachments.extend(new);
+        message.repos = repos::sent_with(&tx, parent_id, &message)?;
         let message = insert_node_on(
             &tx,
             Some(account),
@@ -164,6 +165,7 @@ impl Store {
         f(&mut message);
         let new = attachments::insert_on(&tx, message.project_id, along.attach)?;
         message.content.attachments.extend(new);
+        message.content.repos = repos::now_on(&tx, id)?;
         save_node_on(&tx, &message)?;
         along.store_on(&tx, id)?;
         let reply = reply_on(&tx, &message, reply)?;

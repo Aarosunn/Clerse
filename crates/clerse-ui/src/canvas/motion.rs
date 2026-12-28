@@ -506,6 +506,7 @@ mod tests {
                 chat: 1,
                 alone: None,
                 state: SectionState::Idle,
+                pinned: None,
                 gutters: vec![],
                 views: vec![],
                 symbols: vec![],

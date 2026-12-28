@@ -12,7 +12,9 @@ use crate::features::agents::{
     MAX_RECENT_TOOLS, format_tool_label, in_short, last_said, last_said_since,
 };
 use crate::features::context::setting_scope;
-use crate::features::{accounts, folder, mode, plan};
+use crate::features::folder::{self, Folder};
+use crate::features::new_chats::Place;
+use crate::features::{accounts, mode, plan};
 use clerse_protocol::{
     AccountId, Agent, AgentId, AgentStatus, EndReason, Event, Node, NodeContent, NodeId,
     NodeStatus, PlanTask, Role, ToolCall, ToolKind,
@@ -51,6 +53,7 @@ struct Now {
 struct Card {
     shown: Value,
     starts: Option<Starts>,
+    opens: Option<Place>,
     allowed: Option<bool>,
 }
 
@@ -70,6 +73,7 @@ pub(crate) struct Made {
     call: String,
     pub(crate) input: Value,
     shown: Option<Option<Starts>>,
+    pub(crate) shown_place: Option<Option<Place>>,
 }
 
 impl Calls {
@@ -113,9 +117,16 @@ impl Calls {
             let card = Card {
                 shown,
                 starts,
+                opens: None,
                 allowed: None,
             };
             now.cards.insert(id.to_owned(), card);
+        }
+    }
+
+    pub(crate) fn asked_to_open(&self, id: &str, place: Option<Place>) {
+        if let Some(card) = self.now().as_mut().and_then(|now| now.cards.get_mut(id)) {
+            card.opens = place;
         }
     }
 
@@ -202,6 +213,7 @@ impl Calls {
             reply: now.reply,
             by: now.setup.clone(),
             shown: card.map(|card| card.starts.clone()),
+            shown_place: card.map(|card| card.opens.clone()),
             call,
             input,
         }))
@@ -309,7 +321,11 @@ pub(crate) fn start_says(app: &App, by: &Setup, input: &Value) -> Vec<String> {
         };
         says.push(format!("no model is named, so the agent gets {gets}"));
     }
-    says.extend(folder::start_says(app, &by.cwd, account.driver));
+    says.extend(folder::start_says(
+        app,
+        &Folder::of(app, &by.cwd),
+        account.driver,
+    ));
     says
 }
 
@@ -546,7 +562,7 @@ fn record(agent: &Agent, steps: &[PlanTask], reply: &Node, from: usize, folder: 
         _ => AgentStatus::Failed,
     };
     let runs = status == AgentStatus::Running;
-    let label = |t: &ToolCall| format_tool_label(&t.name, &t.input, Some(folder));
+    let label = |t: &ToolCall| format_tool_label(&t.name, t.kind, &t.input, Some(folder));
     Agent {
         status,
         model: c.model.clone().or_else(|| agent.model.clone()),
@@ -597,6 +613,7 @@ pub(crate) mod tests {
                 config_dir: None,
             },
             cwd: "/p".into(),
+            folder: Default::default(),
             model: None,
             effort: None,
             purpose: Purpose::Chat {
@@ -629,7 +646,7 @@ pub(crate) mod tests {
         reply.status = done;
         Spawned::new(agent.clone(), false).follow(&app, &reply, Path::new("/p"));
         let (_, event) = events.try_recv().expect("it is told");
-        let Event::AgentUpdated { agent: told } = &*event else {
+        let Event::AgentUpdated { agent: told } = &event.event else {
             panic!("{event:?}");
         };
         assert_eq!((told.id, told.status), (agent.id, AgentStatus::Done));
@@ -960,8 +977,9 @@ pub(crate) mod tests {
         let store = crate::data::store::Store::open(&dir.path().join("c.db")).unwrap();
         let path = dir.path().join("p");
         std::fs::create_dir(&path).unwrap();
-        let project = store.add_project(path.to_str().unwrap(), "p").unwrap().id;
+        let project = store.add_project("/elsewhere", "e").unwrap().id;
         let app = App::for_test(store);
+        let folder = Folder::of(&app, &path);
         let by = Setup {
             cwd: path.clone(),
             ..setup()
@@ -970,13 +988,14 @@ pub(crate) mod tests {
         assert_eq!(says().len(), 1, "no such file");
         std::fs::write(path.join(".mcp.json"), "{}").unwrap();
         assert!(says()[1].contains("you are asked about them before"));
-        let seen = folder::get(&app, project, clerse_protocol::Driver::Claude)
+        let seen = folder::get(&app, project, &folder, clerse_protocol::Driver::Claude)
             .unwrap()
             .seen;
         let yes = clerse_protocol::FolderChoice::Yes;
         folder::answer(
             &app,
             project,
+            &folder,
             clerse_protocol::Driver::Claude,
             yes,
             Some(&seen),
@@ -1035,6 +1054,75 @@ pub(crate) mod tests {
             (false, vec![make(), failed("ls", "no rule"), make()], "two"),
         ] {
             assert_eq!(stuck(&tools).is_some(), want, "{why}");
+        }
+    }
+
+    #[test]
+    fn a_row_of_codex_is_worded_by_what_the_tool_does() {
+        let row = |name: &str, kind, input: Value| {
+            let tool = ToolCall {
+                name: name.into(),
+                kind,
+                input,
+                ..Default::default()
+            };
+            let reply = Node {
+                id: 2,
+                project_id: 1,
+                parent_id: Some(1),
+                role: Role::Assistant,
+                status: NodeStatus::Streaming,
+                content: NodeContent {
+                    tools: vec![tool],
+                    ..Default::default()
+                },
+                account_id: 1,
+                claude_session_id: None,
+                created_at: 0,
+            };
+            let agent = Agent::started(1, 1, "a", 1);
+            record(&agent, &[], &reply, 0, Path::new("/p")).recent_tools
+        };
+        let lines = "\n  cargo test\necho done";
+        for (name, kind, input, want) in [
+            (
+                "shell",
+                ToolKind::Command,
+                json!({"command": "cargo test\necho done", "raw": "bash -lc x", "cwd": "/p"}),
+                "shell cargo test",
+            ),
+            (
+                "shell",
+                ToolKind::Command,
+                json!({"command": lines}),
+                "shell cargo test",
+            ),
+            (
+                "shell",
+                ToolKind::Read,
+                json!({"command": "cat src/a.rs", "cwd": "/p", "file_path": "/p/src/a.rs"}),
+                "shell src/a.rs",
+            ),
+            (
+                "shell",
+                ToolKind::Search,
+                json!({"command": "rg pending", "cwd": "/p", "pattern": "pending"}),
+                "shell \"pending\"",
+            ),
+            (
+                "edit",
+                ToolKind::Edit,
+                json!({"file_path": "/p/b.rs", "files": ["/p/b.rs"]}),
+                "edit b.rs",
+            ),
+            (
+                "web_search",
+                ToolKind::Web,
+                json!({"query": "", "url": "https://a.b/c"}),
+                "web_search https://a.b/c",
+            ),
+        ] {
+            assert_eq!(row(name, kind, input), [want]);
         }
     }
 
