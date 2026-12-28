@@ -1702,6 +1702,10 @@ fn folder_calls_the_record_and_the_event_round_trip() {
         serde_json::to_value(codes).unwrap(),
         json!(["folder_question", "conflict", "went_on", "not_allowed"])
     );
+    let gone = RpcError::repo_missing("/repo", "gone");
+    let wire = json!({"code": "repo_missing", "message": "gone", "path": "/repo"});
+    assert_eq!(serde_json::to_value(&gone).unwrap(), wire);
+    assert_eq!(serde_json::from_value::<RpcError>(wire).unwrap(), gone);
     let asks = RpcError::folder_question(Driver::Antigravity, "/repo", "ask");
     let wire = json!({"code": "folder_question", "message": "ask", "driver": "antigravity",
         "path": "/repo"});
