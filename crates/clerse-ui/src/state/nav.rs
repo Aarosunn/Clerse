@@ -43,10 +43,14 @@ impl Model {
             .filter(|&id| self.index_of(id).is_some() && !self.is_off_canvas(id))
     }
 
-    pub(super) fn open_node(&mut self, id: NodeId) -> Vec<Call> {
+    pub(crate) fn open_node(&mut self, id: NodeId) -> Vec<Call> {
+        let from = self.live_selected();
         self.select_named(id);
         match self.root_of(id) {
-            Some(root) if self.is_off_canvas(id) => self.reopen_chat(root),
+            Some(root) if self.is_off_canvas(id) => {
+                self.opens(root, from);
+                self.reopen_chat(root)
+            }
             _ => vec![],
         }
     }
@@ -65,6 +69,15 @@ impl Model {
             self.named = None;
             self.front_moved();
             self.left_new();
+        }
+    }
+
+    pub(super) fn select_shown(&mut self, wanted: Option<NodeId>) {
+        let shown: Vec<NodeId> = self.shown().iter().map(|&i| self.nodes[i].id).collect();
+        let wanted = wanted.filter(|id| shown.contains(id));
+        self.select(wanted.or(shown.iter().copied().max()));
+        if wanted.is_none() {
+            self.opened_on = start::OpenedOn::Newest;
         }
     }
 

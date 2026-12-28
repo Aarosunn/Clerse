@@ -92,6 +92,7 @@ icons! {
     AgentAntigravity => "agent-antigravity",
     ChatBubble => "chat-bubble",
     History => "history",
+    Pin => "pin",
     ViewsPanel => "views-panel",
     Eye => "eye",
     EyeOff => "eye-off",
