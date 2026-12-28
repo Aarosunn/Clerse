@@ -37,23 +37,24 @@ const GATHER: &str = "
     DELETE FROM shown_calls;
     DELETE FROM figures;";
 
+fn gather_sql(from: &str) -> String {
+    format!(
+        "WITH RECURSIVE {ROOT_BRANCHES},
+         sub(id) AS (
+             SELECT id FROM nodes WHERE {from}
+             UNION SELECT n.id FROM nodes n JOIN sub ON n.parent_id = sub.id
+             UNION SELECT n.id FROM nodes n JOIN sub ON COALESCE(n.resend_of, n.id) = +sub.id
+             UNION SELECT b.id FROM root_branches b JOIN sub ON b.made_at = sub.id
+                                    AND b.deleted_at IS NOT NULL
+             UNION SELECT n.id FROM sub JOIN agents a ON a.parent_node_id = sub.id
+                                    JOIN nodes n ON n.agent_id = a.id)
+         INSERT INTO purge SELECT id FROM sub"
+    )
+}
+
 fn gather(tx: &Connection, from: &str, value: i64) -> DbResult<()> {
     tx.execute_batch(GATHER)?;
-    tx.execute(
-        &format!(
-            "WITH RECURSIVE {ROOT_BRANCHES},
-             sub(id) AS (
-                 SELECT id FROM nodes WHERE {from}
-                 UNION SELECT n.id FROM nodes n JOIN sub ON n.parent_id = sub.id
-                 UNION SELECT n.id FROM nodes n JOIN sub ON COALESCE(n.resend_of, n.id) = sub.id
-                 UNION SELECT b.id FROM root_branches b JOIN sub ON b.made_at = sub.id
-                                        AND b.deleted_at IS NOT NULL
-                 UNION SELECT n.id FROM sub JOIN agents a ON a.parent_node_id = sub.id
-                                        JOIN nodes n ON n.agent_id = a.id)
-             INSERT INTO purge SELECT id FROM sub"
-        ),
-        [value],
-    )?;
+    tx.execute(&gather_sql(from), [value])?;
     Ok(())
 }
 
@@ -249,15 +250,26 @@ fn erase_asides(tx: &Connection) -> DbResult<Vec<AsideId>> {
     Ok(asides)
 }
 
+#[derive(Debug)]
+pub(crate) struct Erased {
+    pub rewritten_cards: Vec<ViewId>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Purged {
+    pub rows: usize,
+    pub rewritten_cards: Vec<ViewId>,
+}
+
 impl Store {
-    pub(crate) fn erase_chat(&self, head: NodeId) -> DbResult<bool> {
+    pub(crate) fn erase_chat(&self, head: NodeId) -> DbResult<Option<Erased>> {
         let mut view_changes = self.view_changes();
         let mut wiped = self.wiped_asides();
         let mut db = self.db();
         self.save_late(&db);
         let mut tx = db.transaction()?;
         if !self.is_hidden_chat(&tx, head)? {
-            return Ok(false);
+            return Ok(None);
         }
         gather(&tx, "id = ?1", head)?;
         tx.execute(GATHER_FIGURES, [])?;
@@ -268,7 +280,7 @@ impl Store {
         tx.execute(DELETE_DELETED_CARDS, [])?;
         forget_settings_of_gone_cards(&tx)?;
         let left = "SELECT id FROM figures WHERE id IN (SELECT id FROM views)";
-        let figures: Vec<ViewId> = ids(&tx, left)?;
+        let rewritten_cards: Vec<ViewId> = ids(&tx, left)?;
         let on_cards = calls_on_cards(&tx)?;
         let nodes: Vec<NodeId> = ids(&tx, "SELECT id FROM purge")?;
         for &id in &nodes {
@@ -296,12 +308,12 @@ impl Store {
         forget_plans_no_card_shows(&mut tx)?;
         tx.commit()?;
         self.forget_unsaved(&nodes, &asides);
-        for id in figures {
+        for &id in &rewritten_cards {
             *view_changes.entry(id).or_default() += 1;
         }
         wiped.extend(asides);
         empty_log(&db)?;
-        Ok(true)
+        Ok(Some(Erased { rewritten_cards }))
     }
 
     fn is_hidden_chat(&self, tx: &Connection, id: NodeId) -> DbResult<bool> {
@@ -325,7 +337,7 @@ impl Store {
         (late.agents).retain(|_, agent| !nodes.contains(&agent.parent_node_id));
     }
 
-    pub(crate) fn purge_deleted(&self, cutoff: i64) -> DbResult<usize> {
+    pub(crate) fn purge_deleted(&self, cutoff: i64) -> DbResult<Purged> {
         let mut view_changes = self.view_changes();
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -349,7 +361,7 @@ impl Store {
         delete_figures_asked_about(&tx, Some(cutoff))?;
         tx.execute("DELETE FROM views WHERE id IN figures", [])?;
         forget_settings_of_gone_cards(&tx)?;
-        let figures: Vec<ViewId> = ids(&tx, FORGET_REPLIES_OF_FIGURES)?;
+        let rewritten_cards: Vec<ViewId> = ids(&tx, FORGET_REPLIES_OF_FIGURES)?;
         tx.execute(
             "DELETE FROM deny_notes WHERE aside_id IN (
                  SELECT id FROM asides WHERE deleted_at < ?1 OR node_id IN purge)",
@@ -361,10 +373,13 @@ impl Store {
         )?;
         let nodes = tx.execute("DELETE FROM nodes WHERE id IN purge", [])?;
         tx.commit()?;
-        for id in figures {
+        for &id in &rewritten_cards {
             *view_changes.entry(id).or_default() += 1;
         }
-        Ok(nodes + asides)
+        Ok(Purged {
+            rows: nodes + asides,
+            rewritten_cards,
+        })
     }
 }
 
@@ -435,9 +450,9 @@ mod tests {
             .map(|n| n.id)
             .collect();
         assert_eq!(visible.len(), 3, "{visible:?}");
-        assert_eq!(s.purge_deleted(0).unwrap(), 0);
+        assert_eq!(s.purge_deleted(0).unwrap().rows, 0);
         s.soft_delete_node(b1).unwrap();
-        let n = s.purge_deleted(now_ms() + 1).unwrap();
+        let n = s.purge_deleted(now_ms() + 1).unwrap().rows;
         assert_eq!(
             n,
             4 + 1 + 1 + 1,
