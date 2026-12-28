@@ -36,6 +36,7 @@ mod hub_tapes;
 mod items;
 mod jump;
 mod keys_at;
+mod lines;
 mod live_files;
 mod motion_off;
 mod new_canvas;

@@ -994,7 +994,7 @@ fn retry_without_a_pick_runs_on_the_chats_own_account(cx: &mut TestAppContext) {
     assert_eq!(resent_on(&wb, cx).account_id, Some(1));
 }
 
-fn card_outside(wb: &Entity<Workbench>, cx: &mut VisualTestContext, tool: usize) {
+pub(super) fn card_outside(wb: &Entity<Workbench>, cx: &mut VisualTestContext, tool: usize) {
     let mut card = a_view(1, tool_item(wb, cx, tool));
     card.linked_id = Some(2);
     card.place = Some(clerse_protocol::ViewPlace {
