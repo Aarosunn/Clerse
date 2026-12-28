@@ -90,9 +90,6 @@ impl Workbench {
             World {
                 scene: &scene,
                 windows: &self.windows,
-                anchors: &self.anchors,
-                last: &self.last,
-                routes: &self.routes,
                 rects: &shown.rects,
                 look: &shown.look,
                 frames: &shown.frames,

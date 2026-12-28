@@ -1,6 +1,6 @@
 //! The view of the app (ADR 0004, "Who owns input"): a fixture's scene, or live from the model.
 
-use std::{cell::RefCell, collections::HashMap, collections::HashSet, rc::Rc};
+use std::{collections::HashMap, collections::HashSet, rc::Rc};
 
 use clerse_protocol::NodeId;
 use clerse_theme::{
@@ -23,7 +23,7 @@ use crate::args::Start;
 use crate::canvas::camera::{Glide, Target};
 use crate::canvas::drag::HoldEnd;
 use crate::canvas::fit;
-use crate::canvas::paint::{Camera, LastOffsets, RouteCache, World, canvas, size_f};
+use crate::canvas::paint::{Camera, World, canvas, size_f};
 use crate::canvas::scene::{Body, Composer, Item, Rect, Scene, WinId};
 use crate::canvas::select::{drawn_rects, message_order, select_window, window_views};
 use crate::chat::connection;
@@ -32,7 +32,7 @@ use crate::chat::live::{self, Live, unix_ms};
 use crate::chat::note_editor::{CopyNothing, NoteEditor, PasteFiles, chat_box};
 use crate::chat::splash::{Splash, SplashPhase};
 use crate::chat::stream::Stream;
-use crate::chat::window::{Anchor, Anchors, EventHandler, ThreadWindow, WinEvent};
+use crate::chat::window::{Anchors, EventHandler, ThreadWindow, WinEvent};
 use crate::derive::{EMPTY_WIN, derive};
 use crate::state::shells::ShellAnswer;
 use crate::state::{Mode, Model, View};
@@ -111,8 +111,6 @@ pub struct Workbench {
     pub path_input: Entity<TextInput>,
     pub(crate) input_win: Option<WinId>,
     pub(crate) anchors: Anchors,
-    pub(crate) last: LastOffsets,
-    pub(crate) routes: RouteCache,
     pub(crate) cut_lines: HashMap<WinId, f64>,
     pub(crate) drafts: HashMap<WinId, crate::chat::queue::Message>,
     pub(crate) composer_win: Option<WinId>,
@@ -423,8 +421,6 @@ impl Workbench {
             in_box: false,
             path_input,
             anchors: Rc::default(),
-            last: Rc::new(RefCell::new(HashMap::new())),
-            routes: Rc::default(),
             cut_lines: HashMap::new(),
             drafts: HashMap::new(),
             queue: Default::default(),

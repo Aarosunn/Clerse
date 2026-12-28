@@ -1,6 +1,6 @@
 //! The canvas layer (ADR 0002).
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{collections::HashMap, rc::Rc};
 
 use clerse_theme::{components as ui, shapes, tokens::*};
 use gpui::{
@@ -9,13 +9,11 @@ use gpui::{
     px,
 };
 
-use crate::app::route::{LinkSpec, Point as RPoint, exits_left, route};
-use crate::canvas::branches::elbow;
 use crate::canvas::camera::{ZOOM_MAX, ZOOM_MIN};
 use crate::canvas::room::Beside;
-use crate::canvas::scene::{LinkKind, Rect, Scene, SectionId, WinId};
+use crate::canvas::scene::{Rect, Scene, SectionId, WinId};
 use crate::chat::stream::Lit;
-use crate::chat::window::{Anchor, Anchors, ThreadWindow};
+use crate::chat::window::ThreadWindow;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Camera {
@@ -229,145 +227,9 @@ impl gpui::Element for ZoomScope {
     }
 }
 
-#[derive(Clone, Copy)]
-struct LineJob {
-    kind: LinkKind,
-    from_win: WinId,
-    to_win: WinId,
-    from_rect: Rect,
-    to_rect: Rect,
-    dim: bool,
-    tone: BranchTone,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum BranchTone {
-    Rest,
-    Selected,
-    Clay,
-}
-
-impl BranchTone {
-    fn colour(self) -> u32 {
-        match self {
-            BranchTone::Rest => LINE_BRANCH,
-            BranchTone::Selected => LINE_BRANCH_SELECTED,
-            BranchTone::Clay => FRAME,
-        }
-    }
-}
-
-pub type LastOffsets = Rc<RefCell<HashMap<Anchor, f32>>>;
-
-pub type RouteCache = Rc<RefCell<Option<(Vec<LinkSpec>, Vec<Rect>, Vec<Vec<RPoint>>)>>>;
-
-#[derive(Clone)]
-struct Probed {
-    anchors: Anchors,
-    last: LastOffsets,
-}
-
-fn paint_lines(
-    bounds: Bounds<Pixels>,
-    window: &mut Window,
-    jobs: &[LineJob],
-    obstacles: &[Rect],
-    probed: &Probed,
-    cache: &RouteCache,
-    stage: f32,
-) {
-    let z = scale_of(window);
-    let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
-    let a = probed.anchors.borrow();
-    let mut last = probed.last.borrow_mut();
-    let specs: Vec<LinkSpec> = jobs
-        .iter()
-        .map(|j| {
-            let key = Anchor::Line(j.from_win, j.to_win);
-            let left = exits_left(&j.from_rect, &j.to_rect);
-            let x = if left {
-                j.from_rect.x
-            } else {
-                j.from_rect.x + j.from_rect.w
-            };
-            let y = match a.get(&key) {
-                Some(b) => {
-                    // Not `clamp`: a body shorter than the margin would panic.
-                    let raw = match a.get(&Anchor::Body(j.from_win)) {
-                        Some(body) => b
-                            .center()
-                            .y
-                            .min(body.bottom() - px(4. * z))
-                            .max(body.top() + px(4. * z)),
-                        None => b.center().y,
-                    };
-                    let y = (f32::from(raw) - oy) / z;
-                    last.insert(key, y - j.from_rect.y);
-                    y
-                }
-                None => match last.get(&key) {
-                    Some(d) => j.from_rect.y + d,
-                    None => j.from_rect.y + j.from_rect.h / 2.,
-                },
-            };
-            LinkSpec {
-                from: RPoint { x, y },
-                from_win: j.from_rect,
-                to_win: j.to_rect,
-            }
-        })
-        .collect();
-    let routed: Vec<LinkSpec> = (specs.iter().zip(jobs))
-        .filter(|(_, j)| j.kind != LinkKind::Branch)
-        .map(|(s, _)| *s)
-        .collect();
-    let mut cache = cache.borrow_mut();
-    let mut routed = match &*cache {
-        Some((s, o, p)) if *s == routed && o == obstacles => p.clone(),
-        _ => {
-            let p = route(&routed, obstacles);
-            *cache = Some((routed, obstacles.to_vec(), p.clone()));
-            p
-        }
-    }
-    .into_iter();
-    let paths = specs.iter().zip(jobs).map(|(s, j)| match j.kind {
-        LinkKind::Branch => elbow(&j.from_rect, s.from.y, &j.to_rect),
-        _ => routed.next().unwrap_or_default(),
-    });
-    for (j, pts) in jobs.iter().zip(paths) {
-        let screen: Vec<Point<Pixels>> = pts
-            .iter()
-            .map(|p| point(px(ox + p.x * z), px(oy + p.y * z)))
-            .collect();
-        let branch = j.kind == LinkKind::Branch;
-        let (w, r, c) = if branch {
-            (LINE_BRANCH_WIDTH, LINE_BRANCH_RADIUS, j.tone.colour())
-        } else {
-            (VIEWER_LINK_WIDTH, VIEWER_LINK_RADIUS, VIEW_LINK_ON)
-        };
-        let c = if stage < 1. {
-            color(c).opacity(stage)
-        } else if j.dim {
-            color(c).opacity(STAGE_OPACITY)
-        } else {
-            color(c)
-        };
-        shapes::paint_boxy_line(window, &screen, px(r * z), px(w * z), c);
-        if !branch {
-            for end in [screen.first(), screen.last()].into_iter().flatten() {
-                shapes::paint_dot(window, *end, px((VIEWER_LINK_DOT * z).max(2.)), c);
-            }
-        }
-    }
-}
-
 pub struct World<'a> {
     pub scene: &'a Scene,
     pub windows: &'a HashMap<WinId, Entity<ThreadWindow>>,
-    pub anchors: &'a Anchors,
-    pub last: &'a LastOffsets,
-    pub routes: &'a RouteCache,
     pub rects: &'a [(WinId, Rect)],
     pub look: &'a HashMap<WinId, crate::canvas::motion::Look>,
     pub frames: &'a HashMap<SectionId, Rect>,
@@ -528,9 +390,6 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     let World {
         scene,
         windows,
-        anchors,
-        last,
-        routes,
         rects,
         look,
         frames,
@@ -736,72 +595,6 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
             .collect()
     };
 
-    let rect_of: HashMap<WinId, Rect> = rects.iter().copied().collect();
-    let dimmed = |id: WinId| scene.windows.iter().any(|w| w.id == id && w.dimmed);
-    let routed = |id: WinId| -> Option<Rect> {
-        let r = *rect_of.get(&id)?;
-        let folded = scene.windows.iter().any(|w| w.id == id && w.folded);
-        Some(if folded {
-            Rect {
-                y: r.y + (r.h - FOLD_STRIP).max(0.),
-                h: r.h.min(FOLD_STRIP),
-                ..r
-            }
-        } else {
-            r
-        })
-    };
-    let jobs: Vec<LineJob> = scene
-        .links
-        .iter()
-        .filter(|l| scene.line_drawn(l) && !lifted(l.from_win) && !lifted(l.to_win))
-        .filter_map(|l| {
-            Some(LineJob {
-                kind: l.kind,
-                from_win: l.from_win,
-                to_win: l.to_win,
-                from_rect: routed(l.from_win)?,
-                to_rect: routed(l.to_win)?,
-                dim: dimmed(l.from_win) || dimmed(l.to_win),
-                tone: if scene.windows.iter().any(|w| w.id == l.to_win && w.clay) {
-                    BranchTone::Clay
-                } else if scene.selected == Some(l.to_win) {
-                    BranchTone::Selected
-                } else {
-                    BranchTone::Rest
-                },
-            })
-        })
-        .collect();
-    let obstacles: Vec<Rect> = rects.iter().map(|(_, r)| *r).collect();
-    let (under, jobs): (Vec<LineJob>, Vec<LineJob>) =
-        jobs.into_iter().partition(|j| j.kind == LinkKind::Branch);
-    let probed = Probed {
-        anchors: anchors.clone(),
-        last: last.clone(),
-    };
-    let lines_under = {
-        let probed = probed.clone();
-        let cache: RouteCache = Rc::default();
-        paint_canvas(
-            |_, _, _| {},
-            move |b, _, w, _| paint_lines(b, w, &under, &[], &probed, &cache, stage),
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-    };
-    let routes = routes.clone();
-    let lines = paint_canvas(
-        |_, _, _| {},
-        move |b, _, w, _| paint_lines(b, w, &jobs, &obstacles, &probed, &routes, stage),
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full();
-
     let pan = camera.pan;
     let zoom = camera.zoom;
     let stream = (!stream.is_empty()).then(|| {
@@ -839,11 +632,9 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         .size_full()
         .children(sections)
         .children(flying)
-        .child(lines_under)
         .children(tiled)
         .children(grips)
         .children(loose)
-        .child(lines)
         .children(mark)
         .children(hand);
     let inner = div()
