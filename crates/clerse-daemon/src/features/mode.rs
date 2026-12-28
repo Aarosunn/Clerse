@@ -213,9 +213,9 @@ pub(crate) fn set_mode(
 
 pub(crate) fn idle_in(app: &App, head: NodeId) -> Result<Idle, RpcError> {
     let mut there = vec![];
-    for (id, tip, purpose) in app.live.list() {
+    for (id, tip, setup) in app.live.list() {
         if app.store.window_head(tip).map_err(internal)? == Some(head) {
-            there.push((id, purpose));
+            there.push((id, setup.purpose));
         }
     }
     Ok(there)

@@ -7,8 +7,9 @@ use crate::control::permissions::Verdict;
 use crate::data::store::ModelList;
 use crate::features::accounts::Cli;
 use crate::features::actions::Action;
+use crate::features::agent_tools;
+use crate::features::folder::{self, Folder};
 use crate::features::spawned::Calls;
-use crate::features::{agent_tools, folder};
 use clerse_protocol::{
     AttachmentInput, Capabilities, Driver, EndReason, NodeId, PermissionMode, UsageWindow,
 };
@@ -145,6 +146,7 @@ pub(crate) enum Stop {
 pub(crate) struct Setup {
     pub cli: Cli,
     pub cwd: PathBuf,
+    pub folder: Folder,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub purpose: Purpose,
@@ -258,6 +260,9 @@ impl From<Gone> for NotOpen {
 }
 
 pub(crate) fn fits(was: &Setup, wanted: &Setup) -> bool {
+    if was.folder != wanted.folder {
+        return false;
+    }
     match was.cli.driver {
         Driver::Claude => claude::ClaudeSession::fits(was, wanted),
         Driver::Codex => codex::CodexSession::fits(was, wanted),
@@ -356,12 +361,16 @@ impl AnySession {
         origin: &Origin,
     ) -> Result<AnySession, NotOpen> {
         folder_is_there(&setup.cwd, setup.cli.driver)?;
+        let is_used = || {
+            folder::still_used(app, &setup.folder, setup.cli.driver)
+                && Folder::of(app, &setup.cwd) == setup.folder
+        };
         match setup.cli.driver {
             Driver::Claude => {
                 let tools = agent_tools::give(app, setup);
                 let mut now = setup.clone();
-                let held = (now.own_settings).then(|| folder::settings_held(app, &now.cwd));
-                if now.own_settings && !folder::still_used(app, &now.cwd, Driver::Claude) {
+                let held = (now.own_settings).then(|| folder::settings_held(app, &now));
+                if now.own_settings && !is_used() {
                     if matches!(now.purpose, Purpose::Chat { .. }) {
                         return Err(NotOpen::Failed(Gone {
                             reason: EndReason::CliError,
@@ -382,15 +391,13 @@ impl AnySession {
             }
             Driver::Codex => (codex::CodexSession::open(app, setup, origin).await)
                 .map(|s| AnySession::Codex(Box::new(s))),
-            Driver::Antigravity if !folder::still_used(app, &setup.cwd, Driver::Antigravity) => {
-                Err(NotOpen::Failed(Gone {
-                    reason: EndReason::CliError,
-                    message:
-                        "What Antigravity reads from this folder changed while it was starting, so \
-                              nothing was sent. Send again: you are asked about it first."
-                            .into(),
-                }))
-            }
+            Driver::Antigravity if !is_used() => Err(NotOpen::Failed(Gone {
+                reason: EndReason::CliError,
+                message:
+                    "What Antigravity reads from this folder changed while it was starting, so \
+                          nothing was sent. Send again: you are asked about it first."
+                        .into(),
+            })),
             Driver::Antigravity => (acp::AcpSession::open(app, setup, origin).await)
                 .map(|s| AnySession::Acp(Box::new(s))),
             Driver::Unknown => Err(NotOpen::Failed(Gone {

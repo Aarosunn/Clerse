@@ -31,12 +31,13 @@ fn ask(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     });
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
-            let why = RpcError::folder_question(Driver::Claude, "ask");
+            let why = RpcError::folder_question(Driver::Claude, "/w", "ask");
             let next = l.model.on_response(call, Err(why));
             assert_eq!(
                 next,
                 [Call::FolderGet {
                     project_id: 1,
+                    path: Some("/w".into()),
                     driver: clerse_protocol::Driver::Claude
                 }]
             );
@@ -95,6 +96,7 @@ fn a_press_on_a_folders_card_never_ends_on_what_was_read_since(cx: &mut TestAppC
         t.with_live(w, cx, |l| {
             let read = Call::FolderGet {
                 project_id: 1,
+                path: Some("/w".into()),
                 driver: Driver::Claude,
             };
             let found = json!([{"kind": "hook", "file": ".claude/settings.json", "name": "Stop",
@@ -131,6 +133,7 @@ fn the_card_shows_the_hook_whole_and_only_a_click_answers(cx: &mut TestAppContex
     click(cx, "folder-no-1");
     let no = Call::FolderAnswer {
         project_id: 1,
+        path: Some("/w".into()),
         driver: clerse_protocol::Driver::Claude,
         answer: FolderChoice::No,
         seen: Some("ab".into()),
@@ -160,11 +163,12 @@ fn the_card_is_about_the_cli_of_an_account_added_elsewhere(cx: &mut TestAppConte
     let driver = Driver::Antigravity;
     let get = Call::FolderGet {
         project_id: 1,
+        path: Some("/w".into()),
         driver,
     };
     let mut record = json!({"project_id": 1, "driver": driver, "seen": "ab",
         "files": ["AGENTS.md"], "found": [], "problems": []});
-    let why = RpcError::folder_question(driver, "ask");
+    let why = RpcError::folder_question(driver, "/w", "ask");
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             assert_eq!(
@@ -180,6 +184,7 @@ fn the_card_is_about_the_cli_of_an_account_added_elsewhere(cx: &mut TestAppConte
     click(cx, "folder-yes-1");
     let yes = Call::FolderAnswer {
         project_id: 1,
+        path: Some("/w".into()),
         driver,
         answer: FolderChoice::Yes,
         seen: Some("ab".into()),
@@ -224,6 +229,7 @@ fn an_agent_that_waits_for_the_folder_shows_the_card_where_it_was_started(cx: &m
     let (wb, cx) = open_answered(Call::AgentList { node_id: 1 }, json!([waits]), cx);
     let get = Call::FolderGet {
         project_id: 1,
+        path: Some("/w".into()),
         driver: clerse_protocol::Driver::Claude,
     };
     let record = json!({"project_id": 1, "seen": "ab", "files": [".mcp.json"], "found": [],
@@ -241,6 +247,7 @@ fn an_agent_that_waits_for_the_folder_shows_the_card_where_it_was_started(cx: &m
     click(cx, "folder-yes-1");
     let yes = Call::FolderAnswer {
         project_id: 1,
+        path: Some("/w".into()),
         driver: clerse_protocol::Driver::Claude,
         answer: FolderChoice::Yes,
         seen: Some("ab".into()),
@@ -283,7 +290,7 @@ fn every_message_that_waits_for_the_answer_has_a_row(cx: &mut TestAppContext) {
     let more = sent(&wb, cx);
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
-            let why = RpcError::folder_question(Driver::Claude, "ask");
+            let why = RpcError::folder_question(Driver::Claude, "/w", "ask");
             assert_eq!(l.model.on_response(&more[0], Err(why)), []);
             l.dirty = true;
         });

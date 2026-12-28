@@ -66,6 +66,7 @@ fn new_turn() -> (tempfile::TempDir, Arc<App>, Turn) {
                 config_dir: None,
             },
             cwd: PathBuf::from(&proj.path),
+            folder: Folder::of(&app, proj.path.as_ref()),
             model: None,
             effort: None,
             purpose: Purpose::Chat {
@@ -598,11 +599,17 @@ async fn an_agents_task_and_the_end_of_its_reply_ask_for_the_disk() {
 async fn a_process_from_before_an_answer_about_the_folder_takes_no_next_turn() {
     for answered in [false, true] {
         let (_dir, app, mut turn) = new_turn();
-        if answered {
-            let yes = clerse_protocol::FolderChoice::Yes;
-            folder::answer(&app, turn.project_id, Driver::Claude, yes, None).unwrap();
-            turn.node.created_at = crate::data::store::now_ms() + 1000;
-        }
+        let elsewhere = tempfile::tempdir().unwrap();
+        let other = elsewhere.path().to_str().unwrap();
+        let other = app.store.add_project(other, "other").unwrap().id;
+        let (project, folder) = match answered {
+            true => (other, turn.setup.cwd.as_path()),
+            false => (turn.project_id, elsewhere.path()),
+        };
+        let folder = Folder::of(&app, folder);
+        let yes = clerse_protocol::FolderChoice::Yes;
+        folder::answer(&app, project, &folder, Driver::Claude, yes, None).unwrap();
+        turn.node.created_at = crate::data::store::now_ms() + 1000;
         let (session, script) = script::session(1);
         script.says.send(completed(false)).unwrap();
         let idle = Some(parked(&turn, session));

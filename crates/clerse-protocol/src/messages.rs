@@ -328,6 +328,8 @@ pub enum Call {
     #[serde(rename = "folder.get")]
     FolderGet {
         project_id: ProjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
         #[serde(default, skip_serializing_if = "Driver::is_claude")]
         driver: Driver,
     },
@@ -335,6 +337,8 @@ pub enum Call {
     #[serde(rename = "folder.answer")]
     FolderAnswer {
         project_id: ProjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
         #[serde(default, skip_serializing_if = "Driver::is_claude")]
         driver: Driver,
         #[serde(alias = "claude")]
@@ -560,9 +564,11 @@ pub struct RpcError {
     pub code: ErrorCode,
     /// Display text only: clients branch on `code`.
     pub message: String,
-    /// With `folder_question`: the CLI that the turn would start, whose files the question is about.
+    /// With `folder_question`: the CLI that the turn would start, and in `path` the folder with its files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub driver: Option<Driver>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full: Option<CanvasFull>,
 }
@@ -573,6 +579,7 @@ impl RpcError {
             code,
             message: message.into(),
             driver: None,
+            path: None,
             full: None,
         }
     }
@@ -584,9 +591,14 @@ impl RpcError {
         }
     }
 
-    pub fn folder_question(driver: Driver, message: impl Into<String>) -> RpcError {
+    pub fn folder_question(
+        driver: Driver,
+        path: impl Into<String>,
+        message: impl Into<String>,
+    ) -> RpcError {
         RpcError {
             driver: Some(driver),
+            path: Some(path.into()),
             ..RpcError::new(ErrorCode::FolderQuestion, message)
         }
     }
@@ -607,7 +619,7 @@ pub enum ErrorCode {
     AlreadyExists,
     /// The folder has files that the chat's CLI takes settings from, and the user has not said whether to
     /// start with them: nothing was started or stored. `folder.get` and `folder.answer` with the error's
-    /// `driver`, then send again.
+    /// `driver` and `path`, then send again.
     FolderQuestion,
     /// What was changed is not the newest any more: nothing was stored. Read it again first.
     Conflict,

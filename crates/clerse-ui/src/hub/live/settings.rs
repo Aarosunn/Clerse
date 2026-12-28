@@ -142,6 +142,7 @@ pub(super) fn turn_folder(live: &Live, project_id: ProjectId) -> Option<Action> 
     let seen = None;
     Some(Action::Send(Call::FolderAnswer {
         project_id,
+        path: now.path.clone(),
         driver: Driver::Claude,
         answer: claude,
         seen,

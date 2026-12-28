@@ -347,6 +347,7 @@ fn nothing_a_cli_may_do_is_sent_again() {
         Call::AllowRuleDelete { rule_id: 1 },
         Call::FolderAnswer {
             project_id: 1,
+            path: None,
             driver: Driver::Claude,
             answer: clerse_protocol::FolderChoice::Yes,
             seen: None,
