@@ -84,13 +84,13 @@ fn most(fitting: usize, all: usize, fits: impl Fn(usize) -> bool) -> usize {
 }
 
 #[derive(Clone)]
-pub(super) struct Type {
+pub(super) struct Lettering {
     style: TextStyle,
     size: Pixels,
     line_height: Pixels,
 }
 
-impl Type {
+impl Lettering {
     fn now(window: &Window) -> Self {
         let style = window.text_style();
         Self {
@@ -109,7 +109,6 @@ impl Type {
         red.color = color(DANGER);
         let runs = [red, self.style.to_run(words.len() - lead)];
         let words = SharedString::from(words.to_string());
-        // Not `shape_line`: a kept head ([`gpui::kept`]) keeps only what `shape_text` shaped.
         (window.text_system())
             .shape_text(words, self.size, &runs, Some(width), None)
             .unwrap_or_default()
@@ -127,7 +126,7 @@ fn rows(lines: &[WrappedLine]) -> usize {
 }
 
 impl Element for ErrorWords {
-    type RequestLayoutState = Type;
+    type RequestLayoutState = Lettering;
     type PrepaintState = Vec<WrappedLine>;
 
     fn id(&self) -> Option<ElementId> {
@@ -144,11 +143,11 @@ impl Element for ErrorWords {
         _: Option<&InspectorElementId>,
         window: &mut Window,
         _: &mut App,
-    ) -> (LayoutId, Type) {
-        let set = Type::now(window);
+    ) -> (LayoutId, Lettering) {
+        let lettering = Lettering::now(window);
         let mut style = Style::default();
         style.size.width = relative(1.).into();
-        let (error, measured) = (self.clone(), set.clone());
+        let (error, measured) = (self.clone(), lettering.clone());
         let layout = window.request_measured_layout(style, move |known, room, window, _| {
             let width = known.width.or(match room.width {
                 AvailableSpace::Definite(width) => Some(width),
@@ -160,7 +159,7 @@ impl Element for ErrorWords {
             let rows = rows(&measured.fitted(&error, width, window));
             size(width, measured.line_height * rows)
         });
-        (layout, set)
+        (layout, lettering)
     }
 
     fn prepaint(
@@ -168,11 +167,11 @@ impl Element for ErrorWords {
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        set: &mut Type,
+        lettering: &mut Lettering,
         window: &mut Window,
         _: &mut App,
     ) -> Vec<WrappedLine> {
-        set.fitted(self, bounds.size.width, window)
+        lettering.fitted(self, bounds.size.width, window)
     }
 
     fn paint(
@@ -180,7 +179,7 @@ impl Element for ErrorWords {
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        set: &mut Type,
+        lettering: &mut Lettering,
         lines: &mut Vec<WrappedLine>,
         window: &mut Window,
         cx: &mut App,
@@ -188,9 +187,9 @@ impl Element for ErrorWords {
         let widest = lines.iter().map(|l| l.width()).fold(px(0.), Pixels::max);
         let mut at = point(bounds.right() - widest, bounds.top());
         for line in lines {
-            line.paint(at, set.line_height, TextAlign::Left, None, window, cx)
+            line.paint(at, lettering.line_height, TextAlign::Left, None, window, cx)
                 .ok();
-            at.y += line.size(set.line_height).height;
+            at.y += line.size(lettering.line_height).height;
         }
     }
 }
