@@ -157,17 +157,24 @@ impl Model {
         record: &FolderSettings,
     ) -> Vec<Call> {
         let driver = record.driver;
-        if let Some(answer) = record.answer {
-            return self.folder_said(project_id, path, driver, answer);
-        }
-        for (path, ask) in self.asks_about(path, driver) {
-            ask.card = Some(Arc::new(crate::derive::folder_card(path, record)));
+        let real = (record.path.clone()).or_else(|| path.map(str::to_owned));
+        for (at, ask) in self.asks_about(path, driver) {
+            ask.card = Some(Arc::new(crate::derive::folder_card(at, record)));
             ask.seen = Some(record.seen.clone());
-            ask.real_path.clone_from(&record.path);
+            ask.real_path.clone_from(&real);
             ask.shown = None;
             (ask.reading, ask.answering) = (false, false);
         }
-        vec![]
+        let Some(answer) = record.answer else {
+            return vec![];
+        };
+        let its_own = path.is_none() || path == self.path_of(project_id).as_deref();
+        self.folder_answered(FolderAnswered {
+            project_id: if its_own { project_id } else { 0 },
+            path: real,
+            driver,
+            answer,
+        })
     }
 
     pub fn answer_folder(
@@ -227,22 +234,6 @@ impl Model {
             !is_answered
         });
         kept.into_iter().flat_map(|k| self.turn(k.call)).collect()
-    }
-
-    pub(super) fn folder_said(
-        &mut self,
-        project_id: ProjectId,
-        path: Option<&str>,
-        driver: Driver,
-        answer: FolderChoice,
-    ) -> Vec<Call> {
-        let its_own = path.is_none() || path == self.path_of(project_id).as_deref();
-        self.folder_answered(FolderAnswered {
-            project_id: if its_own { project_id } else { 0 },
-            path: path.map(str::to_owned),
-            driver,
-            answer,
-        })
     }
 
     pub(super) fn folder_answer_failed(&mut self, path: Option<&str>, driver: Driver) {

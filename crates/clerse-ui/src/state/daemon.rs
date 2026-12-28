@@ -1452,13 +1452,14 @@ impl Model {
                 project_id,
                 path,
                 driver,
-                answer,
                 ..
             } => match parse(value) {
-                Some(record @ clerse_protocol::FolderSettings { answer: None, .. }) => {
-                    self.folder_read(*project_id, path.as_deref(), &record)
+                Some(record) => self.folder_read(*project_id, path.as_deref(), &record),
+                None => {
+                    self.unread(call);
+                    self.folder_answer_failed(path.as_deref(), *driver);
+                    vec![]
                 }
-                _ => self.folder_said(*project_id, path.as_deref(), *driver, *answer),
             },
             Call::FolderList {} => {
                 match parse(value) {

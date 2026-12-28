@@ -460,6 +460,45 @@ fn an_answer_for_the_folder_behind_a_link_reaches_the_question_about_the_link() 
 }
 
 #[test]
+fn an_answer_read_through_a_link_counts_for_the_folder_behind_it() {
+    let mut m = asked();
+    refuse_at(&mut m, &send(4, "there"), "/moved");
+    m.on_response(&get_at("/moved"), Ok(record()));
+    let mut behind = taken("yes");
+    behind["path"] = json!("/moved");
+    let sent = m.on_response(&get(), Ok(behind));
+    assert_eq!(sent, [send(4, "there"), send(2, "go")]);
+    assert!(m.folder_card(|_| true).is_none());
+    assert_eq!(m.folders, [told(1, "/moved")]);
+}
+
+#[test]
+fn what_counts_after_an_answer_is_what_the_daemon_says() {
+    let mut m = model();
+    let click = Call::FolderAnswer {
+        project_id: 1,
+        path: Some("/tmp/a".into()),
+        driver: Driver::Claude,
+        answer: FolderChoice::No,
+        seen: None,
+    };
+    let mut behind = taken("yes");
+    behind["path"] = json!("/moved");
+    assert_eq!(m.on_response(&click, Ok(behind)), []);
+    assert_eq!(m.folders, [told(1, "/moved")]);
+}
+
+#[test]
+fn an_answer_that_nobody_can_read_leaves_the_card_to_be_clicked_again() {
+    let mut m = asked();
+    let first = click(&mut m, FolderChoice::Yes);
+    assert_eq!(click(&mut m, FolderChoice::Yes), [], "it is on its way");
+    assert_eq!(m.on_response(&first[0], Ok(json!("?"))), []);
+    assert_eq!(m.folders, []);
+    assert_eq!(click(&mut m, FolderChoice::Yes), first);
+}
+
+#[test]
 fn a_question_two_projects_share_is_seen_anew_in_the_other_one() {
     let mut m = asked();
     m.folder_request(50);
