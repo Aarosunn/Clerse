@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px,
+    AnyElement, App, Bounds, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px,
 };
 
 use super::name_field::{NAME_FIELD_PAD, text_width, typed_width};
@@ -294,18 +294,17 @@ impl Shows {
             (true, true) => SECTION_ALONE_DIM_A,
         };
         let shape = if self.plain {
-            let paint = move |b, (), window: &mut Window, _: &mut App| {
+            let paint = move |b: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
                 let k = f32::from(window.rem_size()) / 16.;
                 let (fill, line) = (color_a(fill), color(line));
                 let width = shapes::hairline(px(SECTION_LINE_WIDTH * k));
                 if outside.is_empty() {
-                    let none = Default::default();
-                    let r = px(SECTION_RADIUS * k);
+                    let (b, none) = (b.dilate(width / 2.), Default::default());
+                    let r = px(SECTION_RADIUS * k) + width / 2.;
                     window.paint_quad(gpui::quad(b, r, fill, width, line, none));
                     return;
                 }
-                let half = f32::from(width) / k / 2.;
-                let o = shapes::plain_outline(w, h, half).left_side_round(&bulges(&outside));
+                let o = shapes::plain_outline(w, h).left_side_round(&bulges(&outside));
                 shapes::paint_curves(window, b, &o, k, fill, Some((SECTION_LINE_WIDTH, line)));
             };
             canvas(|_, _, _| {}, paint)

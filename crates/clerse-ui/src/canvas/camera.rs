@@ -154,14 +154,15 @@ const HOME_TOP: f32 = 122.;
 const HOME_BOTTOM: f32 = 78.;
 const HEAD_ROOM: f32 = HOME_TOP - CRUMB_DEPTH / ZOOM_HOME;
 const FOOT_ROOM: f32 = HOME_BOTTOM - BAR_DEPTH / ZOOM_HOME;
+const SIDE_ROOM: f32 = 28.;
 
 fn between_bars(c: Rect) -> f32 {
     c.h - CRUMB_DEPTH - BAR_DEPTH
 }
 
 fn room_zoom(chat: Rect, c: Rect) -> f32 {
-    let (h, frame) = (between_bars(c), super::section::around(chat));
-    ((c.w - 2. * MARGIN) / frame.w)
+    let h = between_bars(c);
+    ((c.w - 2. * MARGIN) / (chat.w + 2. * SIDE_ROOM))
         .min(h / (HEAD_ROOM + chat.h + FOOT_ROOM))
         .min((h - MARGIN) / (HEAD_ROOM + chat.h))
         .max(ZOOM_MIN)

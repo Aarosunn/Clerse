@@ -218,9 +218,9 @@ fn the_plain_frame_of_a_chat_alone_goes_round_its_popup(cx: &mut TestAppContext)
     let own = mark(cx, 1);
     assert!(near(edge - round[0], CLEAR + HALF_LINE), "{edge} {round:?}");
     assert!(
-        near(round[0] + round[2], own.right().into())
-            && near(round[1], own.top().into())
-            && near(round[1] + round[3], own.bottom().into()),
+        near(round[0] + round[2], f32::from(own.right()) + HALF_LINE)
+            && near(round[1], f32::from(own.top()) - HALF_LINE)
+            && near(round[1] + round[3], f32::from(own.bottom()) + HALF_LINE),
         "the other sides are the box's: {round:?} {own:?}"
     );
     toggle_list(&wb, cx);
