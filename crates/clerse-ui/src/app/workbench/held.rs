@@ -232,6 +232,7 @@ impl Workbench {
                 l.model.status = "not sent: a file was still being read, press Enter again".into();
             });
         }
+        self.refused_drop = None;
         if !resending
             && let Some(win) = self.composer_win
             && let Some(waits) = self.next_waits_for(win)

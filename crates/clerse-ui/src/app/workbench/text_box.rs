@@ -8,15 +8,21 @@ use clerse_protocol::AttachmentInput;
 use futures::channel::mpsc::Receiver;
 
 use super::*;
+use crate::chat::attach::NotAttached;
 use crate::chat::queue::Message;
 use crate::state::MODAL_GRACE_MS;
 use crate::state::coming::Coming;
 
-type FilesRead = Receiver<Result<AttachmentInput, String>>;
+type FilesRead = Receiver<Result<AttachmentInput, NotAttached>>;
+
+pub(crate) struct Dropped {
+    pub(crate) nth: u64,
+    pub(crate) files: FilesRead,
+}
 
 pub(crate) struct Reading {
     to: Cell<BoxAt>,
-    files: RefCell<VecDeque<FilesRead>>,
+    drops: RefCell<VecDeque<Dropped>>,
 }
 
 impl Reading {
@@ -24,8 +30,8 @@ impl Reading {
         self.to.get()
     }
 
-    pub(crate) fn next_files(&self) -> Option<FilesRead> {
-        self.files.borrow_mut().pop_front()
+    pub(crate) fn next_drop(&self) -> Option<Dropped> {
+        self.drops.borrow_mut().pop_front()
     }
 }
 
@@ -104,14 +110,14 @@ impl Workbench {
         to.get()
     }
 
-    pub(crate) fn read_begins(&mut self, to: BoxAt, files: FilesRead) -> Option<Rc<Reading>> {
+    pub(crate) fn read_begins(&mut self, to: BoxAt, dropped: Dropped) -> Option<Rc<Reading>> {
         if let Some(reading) = self.files_in_reading.iter().find(|r| r.to() == to) {
-            reading.files.borrow_mut().push_back(files);
+            reading.drops.borrow_mut().push_back(dropped);
             return None;
         }
         let reading = Rc::new(Reading {
             to: Cell::new(to),
-            files: RefCell::new([files].into()),
+            drops: RefCell::new([dropped].into()),
         });
         self.files_in_reading.push(reading.clone());
         Some(reading)
@@ -121,7 +127,7 @@ impl Workbench {
         self.files_in_reading.retain(|r| !Rc::ptr_eq(r, reading));
     }
 
-    fn away_from_box(&self, to: BoxAt) -> Option<WinId> {
+    pub(crate) fn away_from_box(&self, to: BoxAt) -> Option<WinId> {
         to.line.filter(|_| to != self.box_now())
     }
 
@@ -148,7 +154,8 @@ impl Workbench {
         let line = Some(line);
         let picking = self.open_file_pickers.iter().map(|p| &**p);
         let reading = self.files_in_reading.iter().map(|r| &r.to);
-        for to in picking.chain(reading) {
+        let refused = self.refused_drop.iter().map(|r| &r.at);
+        for to in picking.chain(reading).chain(refused) {
             if to.get() == (BoxAt { line, project }) {
                 to.set(now);
             }

@@ -1084,7 +1084,7 @@ fn copied_files_are_pasted_as_chips(cx: &mut TestAppContext) {
     let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
     assert_eq!(
         status,
-        "src: folders cannot be attached, type @ to name a file (and 1 more not attached)"
+        "gone.txt: No such file or directory (os error 2) (and 1 more not attached)"
     );
 }
 
@@ -1112,8 +1112,8 @@ fn an_attached_file_twice_is_one_chip_and_add_an_image_takes_only_images(cx: &mu
         ["a.txt", "p.png"],
         "the text file was refused"
     );
-    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
-    assert!(status.contains("b.txt: not an image"), "{status}");
+    let told = super::refused::told(&wb, cx);
+    assert_eq!(told.as_deref(), Some("b.txt is not an image"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

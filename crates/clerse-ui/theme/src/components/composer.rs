@@ -20,15 +20,38 @@ pub fn status_words(status: &str, error: bool) -> StyledText {
     )])
 }
 
+fn refused_words(words: &str, key: Option<&str>) -> StyledText {
+    let lighter = HighlightStyle {
+        color: Some(color(TEXT)),
+        ..Default::default()
+    };
+    let key = key.and_then(|key| words.match_indices(key).next());
+    let lit = key.map(|(at, key)| (at..at + key.len(), lighter));
+    StyledText::new(words.to_string()).with_highlights(lit)
+}
+
+fn status_line(said: &ComposerStatus) -> impl IntoElement + use<> {
+    let words = match said.tone {
+        Tone::Said => status_words(&said.words, false),
+        Tone::Failed => status_words(&said.words, true),
+        Tone::Refused { key } => refused_words(&said.words, key),
+    };
+    composer_status(words)
+        .id("composer-status-tip")
+        .when(said.words.chars().count() > LONG_STATUS, |d| {
+            d.tooltip(text_tip(said.words.clone()))
+        })
+}
+
 pub fn composer_status(words: StyledText) -> Div {
     div()
         .debug_selector(|| "composer-status".into())
         .relative()
         .flex_1()
         .min_w_0()
-        .h(u(TYPE_META * STATUS_LINE))
+        .h(u(TYPE_LABEL * STATUS_LINE))
         .child(
-            text(TYPE_META, TEXT_HINT)
+            text(TYPE_LABEL, TEXT_SECONDARY)
                 .absolute()
                 .top_0()
                 .left(u(12.))
@@ -102,7 +125,14 @@ pub struct FullComposer {
 #[derive(Clone, PartialEq)]
 pub struct ComposerStatus {
     pub words: SharedString,
-    pub error: bool,
+    pub tone: Tone,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Said,
+    Failed,
+    Refused { key: Option<&'static str> },
 }
 
 #[derive(IntoElement)]
@@ -625,13 +655,7 @@ fn head(shows: &Head, _: &mut Window, _: &mut App) -> AnyElement {
         .items_center()
         .when(status.is_some(), |d| d.bg(color(shows.fill)))
         .child(tab)
-        .children(status.map(|s| {
-            composer_status(status_words(&s.words, s.error))
-                .id("composer-status-tip")
-                .when(s.words.chars().count() > LONG_STATUS, |d| {
-                    d.tooltip(text_tip(s.words.clone()))
-                })
-        }))
+        .children(status.map(status_line))
         .into_any_element()
 }
 
@@ -902,11 +926,11 @@ impl RenderOnce for Composer {
             branch: st.branch,
             status: st.status.filter(|_| !suggesting),
         };
-        let wrong = (head_shows.status.clone()).filter(|s| empty && s.error);
-        let wrong = wrong.map(|s| {
+        let below = (head_shows.status.as_ref()).filter(|s| empty && s.tone != Tone::Said);
+        let below = below.map(|s| {
             let line = div().absolute().top(gpui::relative(1.)).left_0().right_0();
             let line = line.pt(u(EMPTY_STATUS_GAP)).flex();
-            line.child(composer_status(status_words(&s.words, true)))
+            line.child(status_line(s))
         });
         div()
             .w_full()
@@ -947,7 +971,7 @@ impl RenderOnce for Composer {
                     .debug_selector(|| "composer-box".into())
                     .relative()
                     .child(probe(geo.boxed))
-                    .children(wrong)
+                    .children(below)
                     .children(
                         (!self.queue.is_empty())
                             .then(|| queue_tray(self.queue, self.queue_stays, &on)),
