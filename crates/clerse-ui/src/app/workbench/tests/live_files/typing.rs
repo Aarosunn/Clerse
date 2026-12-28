@@ -175,6 +175,53 @@ fn the_head_of_an_md_card_is_quiet_and_its_words_are_edited_where_they_stand(
 }
 
 #[gpui::test]
+fn the_pencil_opens_an_md_card_at_its_top_at_the_first_line_of_the_text(cx: &mut TestAppContext) {
+    let mut top_of_plain_text = None;
+    for (text, rows) in [
+        ("one\n\ntwo", vec!["one", "two"]),
+        (
+            "---\nname: Quick\n---\n\nlast",
+            vec!["---", "name:Quick", "---", "last"],
+        ),
+        ("```\nQuick\n```", vec!["```", "Quick", "```"]),
+        ("---\n\nQuick", vec!["---", "Quick"]),
+    ] {
+        let (_dir, path) = file_with(text);
+        let (_wb, cx) = open_typable(&path, cx);
+        for time in ["first", "second"] {
+            click_on(cx, TURN);
+            draw(cx);
+            let shown = rows_with_places(CARD, cx);
+            let words: Vec<_> = shown.iter().map(|(_, row)| row.as_str()).collect();
+            assert_eq!(words, rows, "{time} time");
+            let top = *top_of_plain_text.get_or_insert(shown[0].0);
+            let lower = shown[0].0 - top;
+            assert!(lower.abs() < 1., "{text:?}, {time} time: {lower} lower");
+            click_on(cx, TURN);
+            draw(cx);
+        }
+    }
+}
+
+#[gpui::test]
+fn the_pencil_keeps_the_first_line_in_sight_of_a_scrolled_md_card(cx: &mut TestAppContext) {
+    let some = |count| "Some words\n\n".repeat(count);
+    let (above, below) = (some(4), some(40));
+    let (_dir, path) = file_with(&format!("---\nname: x\n---\n\n{above}**Quick**\n\n{below}"));
+    let (_wb, cx) = open_typable(&path, cx);
+    let edge = cx.debug_bounds(CARD).unwrap().top() + px(clerse_theme::tokens::VIEW_CARD_TAB_H);
+    let row_top = first(cx, 'Q').y - px(16.);
+    wheel(cx, f32::from(edge - row_top), 3);
+    assert_eq!(rows_without_blanks(cx)[0], "Quick");
+    let y = first(cx, 'Q').y;
+    click_on(cx, TURN);
+    draw(cx);
+    assert_eq!(rows_without_blanks(cx)[0], "**Quick**");
+    let moved = first(cx, 'Q').y - y;
+    assert!(moved.abs() < px(1.), "moved by {moved}");
+}
+
+#[gpui::test]
 fn leaving_the_editor_of_an_md_card_saves_at_once(cx: &mut TestAppContext) {
     for leave in [
         "escape",
