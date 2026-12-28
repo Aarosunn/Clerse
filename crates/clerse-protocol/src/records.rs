@@ -6,6 +6,7 @@ mod canvas;
 mod canvas_chats;
 mod chat_inbox;
 mod permissions;
+mod repos;
 mod tools;
 mod usage;
 pub use canvas::*;
@@ -13,6 +14,7 @@ pub use canvas_chats::*;
 pub use chat_inbox::*;
 use permissions::some_mode;
 pub use permissions::*;
+pub use repos::*;
 pub use tools::*;
 pub use usage::*;
 
@@ -426,6 +428,8 @@ pub struct NodeContent {
     pub detached_from: Option<NodeId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_files: Option<ChangedFiles>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repos: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]

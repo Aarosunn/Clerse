@@ -30,6 +30,7 @@ mod projects;
 #[cfg(test)]
 mod purge;
 mod reports;
+mod repos;
 mod saved_prompts;
 mod schema;
 #[cfg(test)]
@@ -50,10 +51,11 @@ pub(crate) use messages::{NewMessage, Taken};
 use nodes::{
     NODE_SELECT, account_of, agent_of, insert_node_on, is_hidden_db, node_from_row, save_node_on,
 };
-pub(crate) use nodes::{cancel_pending, end_thinking};
+pub(crate) use nodes::{Starts, cancel_pending, end_thinking};
 pub(crate) use path::Step;
 use path::chat_of;
 use projects::{PROJECT_COLS, project_from_row};
+pub(crate) use repos::FirstRepos;
 #[cfg(test)]
 use schema::schema_version;
 use schema::{MIGRATIONS, migrate, refuse_foreign, refuse_newer};

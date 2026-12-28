@@ -237,6 +237,7 @@ fn branch_3_made(m: &mut Model) {
         parent_id: Some(2),
         message_id: None,
         options: Default::default(),
+        repos: None,
     };
     let mut head = m.nodes.iter().find(|n| n.id == 3).unwrap().clone();
     head.content.branch_head = true;
@@ -758,6 +759,7 @@ fn a_prompt_never_goes_into_a_closed_chat() {
             parent_id: None,
             message_id: None,
             options: Default::default(),
+            repos: None,
         }]
     );
     m.select(Some(2));
@@ -768,6 +770,7 @@ fn a_prompt_never_goes_into_a_closed_chat() {
             parent_id: None,
             message_id: None,
             options: Default::default(),
+            repos: None,
         }],
         "b does not branch inside the closed chat"
     );
@@ -846,6 +849,7 @@ fn answers_for_another_workspace_are_not_upserted() {
         parent_id: Some(2),
         message_id: None,
         options: Default::default(),
+        repos: None,
     };
     m.on_response(&made, Ok(json!(n)));
     assert!(m.index_of(9).is_none());

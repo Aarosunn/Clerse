@@ -149,6 +149,7 @@ impl Model {
                     parent_id: None,
                     message_id: None,
                     options,
+                    repos: None,
                 }]
             }
         }
@@ -296,6 +297,7 @@ impl Model {
             parent_id: None,
             message_id: Some(id),
             options,
+            repos: None,
         };
         self.go_to_new(call, text.unwrap_or_default())
     }
@@ -320,6 +322,7 @@ impl Model {
             parent_id: None,
             message_id: None,
             options: Default::default(),
+            repos: None,
         };
         self.go_to_new(call, String::new())
     }
@@ -346,6 +349,7 @@ impl Model {
             parent_id: sel,
             message_id: None,
             options: sel.map_or_default(|_| self.turn_options.clone()),
+            repos: None,
         };
         self.go_to_new(call, String::new())
     }

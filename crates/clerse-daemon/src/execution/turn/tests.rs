@@ -1,6 +1,6 @@
 use super::*;
 use crate::control::permissions;
-use crate::data::store::now_ms;
+use crate::data::store::{Starts, now_ms};
 use crate::drivers::Purpose;
 use crate::drivers::event::{AgentLine, ToolEnd, ToolStart};
 use crate::drivers::event::{Ask, TurnEnd};
@@ -1730,7 +1730,14 @@ async fn a_send_and_the_end_of_its_reply_each_ask_once_for_the_disk() {
         .insert_turn(1, project, parent, text(), text(), Default::default())
         .unwrap();
     assert!(asked(), "a new message");
-    let draft = (app.store.insert_draft(None, project, parent, text(), None)).unwrap();
+    let draft = (app.store.insert_draft(
+        None,
+        project,
+        parent,
+        text(),
+        Starts::Branch(Default::default()),
+    ))
+    .unwrap();
     assert!(!asked(), "nothing was sent");
     let sent = app.store.send_draft(
         draft.id,

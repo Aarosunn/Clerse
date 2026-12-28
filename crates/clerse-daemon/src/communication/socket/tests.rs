@@ -859,3 +859,56 @@ async fn saving_a_prompt_and_editing_one_each_ask_once_for_the_disk() {
     assert_eq!(ask("inbox.update", edit)["text"], "new");
     assert!(asked(), "an edit");
 }
+
+#[test]
+fn a_slow_look_at_a_chats_repos_holds_up_no_call_and_a_change_is_told_though_its_window_left() {
+    let one_look_at_a_time = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    one_look_at_a_time.block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, project, chat, reply) = with_chat(&dir);
+        let [a, b] = ["a", "b"].map(|name| {
+            let folder = dir.path().canonicalize().unwrap().join(name);
+            std::fs::create_dir(&folder).unwrap();
+            folder
+        });
+        let (go_on, waits) = std::sync::mpsc::channel::<()>();
+        tokio::task::spawn_blocking(move || waits.recv());
+
+        let mut stays = Client::of(&app).await;
+        let of = json!({"project_id": project});
+        stays.ask(1, "events.subscribe", of.clone()).await;
+        assert_eq!(stays.next().await, "1");
+        let mut leaves = Client::of(&app).await;
+        let add = |path| json!({"node_id": reply, "path": path});
+        leaves.ask(1, "repo.add", add(&a)).await;
+        leaves.ask(2, "project.list", json!({})).await;
+        assert_eq!(leaves.next().await, "2");
+        drop(leaves);
+        stays.ask(2, "repo.add", add(&b)).await;
+        stays.ask(3, "repo.list", of).await;
+        stays.ask(4, "project.list", json!({})).await;
+        assert_eq!(stays.next().await, "4");
+
+        drop(go_on);
+        let there = [a, b].map(|path| json!({"path": path, "there": true}));
+        let now = json!({"chat_id": chat, "repos": there});
+        let told = json!({"event": "chat_repos_updated", "chat": now});
+        let mut want = vec![
+            told.clone(),
+            told,
+            json!({"id": 2, "result": now}),
+            json!({"id": 3, "result": [now]}),
+        ];
+        while !want.is_empty() {
+            let line = tokio::time::timeout(LONG, stays.lines.next_line()).await;
+            let line = line.expect("in time").unwrap().expect("it is served");
+            let line: Value = serde_json::from_str(&line).unwrap();
+            let at = want.iter().position(|w| *w == line);
+            want.remove(at.unwrap_or_else(|| panic!("{line}")));
+        }
+    });
+}

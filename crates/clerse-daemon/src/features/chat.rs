@@ -1,4 +1,4 @@
-use crate::data::store::DbResult;
+use crate::data::store::{DbResult, FirstRepos, Starts};
 use crate::errors::{bad_request, internal};
 use crate::execution::reply;
 use crate::execution::start::check_options;
@@ -8,8 +8,8 @@ use crate::features::{mode, plan, saved_prompts, views};
 use crate::{App, STOP_WAIT};
 use clerse_protocol::FIRST_ACCOUNT;
 use clerse_protocol::{
-    Author, Event, ItemState, Node, NodeContent, NodeId, NodeStatus, ProjectId, Role, RpcError,
-    TurnOptions, preorder,
+    Author, Event, ItemState, Node, NodeContent, NodeId, NodeStatus, PermissionMode, ProjectId,
+    Role, RpcError, TurnOptions, preorder,
 };
 use rusqlite::OptionalExtension;
 use std::collections::HashSet;
@@ -304,13 +304,17 @@ pub(crate) async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Nod
     Ok(back)
 }
 
+pub(crate) enum BranchAt {
+    Reply(NodeId),
+    Message(NodeId),
+}
+
 pub(crate) fn create_branch(
     app: &App,
     project_id: ProjectId,
-    parent_id: Option<NodeId>,
-    message_id: Option<NodeId>,
+    at: BranchAt,
     options: TurnOptions,
-    mode: Option<clerse_protocol::PermissionMode>,
+    mode: Option<PermissionMode>,
 ) -> Result<Node, RpcError> {
     check_options(app, &options)?;
     let visible = |id: NodeId| {
@@ -322,11 +326,8 @@ pub(crate) fn create_branch(
         refuse_agents_chat(&node)?;
         Ok::<Node, RpcError>(node)
     };
-    let (parent, account, branch_of, epoch) = match (parent_id, message_id) {
-        (Some(_), Some(_)) => {
-            return Err(bad_request("give parent_id or message_id, not both"));
-        }
-        (None, Some(id)) => {
+    let (parent, account, branch_of, epoch) = match at {
+        BranchAt::Message(id) => {
             let m = visible(id)?;
             if m.role != Role::User || m.status == NodeStatus::Draft {
                 return Err(bad_request("a branch starts at a message that was sent"));
@@ -339,23 +340,21 @@ pub(crate) fn create_branch(
                 m.content.session_epoch,
             )
         }
-        (Some(id), None) => {
+        BranchAt::Reply(id) => {
             let p = visible(id)?;
             let epoch = p.content.session_epoch;
             (Some(p), None, next_message(app, id)?, epoch)
         }
-        (None, None) => (None, None, None, 0),
     };
     let account = (options.account_id.or(account)).or(parent.as_ref().map(|p| p.account_id));
-    let mode = (parent_id.or(message_id))
-        .map(|id| match mode {
-            Some(mode) => Ok(mode),
-            None => mode::for_account(&app.store, id, account.unwrap_or(FIRST_ACCOUNT)),
-        })
-        .transpose()?;
+    let (BranchAt::Reply(id) | BranchAt::Message(id)) = at;
+    let mode = match mode {
+        Some(mode) => mode,
+        None => mode::for_account(&app.store, id, account.unwrap_or(FIRST_ACCOUNT))?,
+    };
     let content = NodeContent {
         session_epoch: epoch,
-        branch_head: parent_id.is_some() || message_id.is_some(),
+        branch_head: true,
         branch_of,
         model: options.model,
         effort: options.effort,
@@ -364,11 +363,42 @@ pub(crate) fn create_branch(
     let parent_id = parent.map(|p| p.id);
     let node = app
         .store
-        .insert_draft(account, project_id, parent_id, content, mode)
+        .insert_draft(
+            account,
+            project_id,
+            parent_id,
+            content,
+            Starts::Branch(mode),
+        )
         .map_err(internal)?;
-    app.emit(project_id, Event::NodeCreated { node: node.clone() });
-    mode::announce(app, &node, mode.unwrap_or_default());
+    announce_new(app, &node, mode);
     Ok(node)
+}
+
+pub(crate) fn create_chat(
+    app: &App,
+    project_id: ProjectId,
+    options: TurnOptions,
+    repos: FirstRepos,
+) -> Result<Node, RpcError> {
+    check_options(app, &options)?;
+    let content = NodeContent {
+        model: options.model,
+        effort: options.effort,
+        ..Default::default()
+    };
+    let (account, starts) = (options.account_id, Starts::Chat(repos));
+    let node = app
+        .store
+        .insert_draft(account, project_id, None, content, starts)
+        .map_err(internal)?;
+    announce_new(app, &node, PermissionMode::default());
+    Ok(node)
+}
+
+fn announce_new(app: &App, head: &Node, mode: PermissionMode) {
+    app.emit(head.project_id, Event::NodeCreated { node: head.clone() });
+    mode::announce(app, head, mode);
 }
 
 pub(crate) fn next_message(app: &App, parent: NodeId) -> Result<Option<NodeId>, RpcError> {

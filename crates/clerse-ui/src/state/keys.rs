@@ -356,6 +356,9 @@ impl Model {
                 | Call::CanvasChats { .. }
                 | Call::CanvasShow { .. }
                 | Call::CanvasPin { .. }
+                | Call::RepoList { .. }
+                | Call::RepoAdd { .. }
+                | Call::RepoRemove { .. }
                 | Call::MessageInbox { .. }
                 | Call::MessageWaiting {}
                 | Call::MessageSent { .. }

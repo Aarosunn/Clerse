@@ -339,6 +339,7 @@ fn branch_3_made(m: &mut Model) {
         parent_id: Some(2),
         message_id: None,
         options: Default::default(),
+        repos: None,
     };
     let head = heads_branch(node(3, Some(2), Role::User));
     m.on_response(&made, Ok(json!(head)));

@@ -1,7 +1,9 @@
 use super::clear::{line_tip, window_epoch, window_head};
 use super::nodes::{ends_session_on, resume_point_on};
 use super::outputs::keep_output_on;
-use super::{DbResult, Store, attachments, insert_node_on, is_hidden_db, now_ms, save_node_on};
+use super::{
+    DbResult, Store, attachments, insert_node_on, is_hidden_db, now_ms, repos, save_node_on,
+};
 use crate::drivers::claude::ENTRYPOINT;
 use crate::drivers::event::Woke;
 use crate::features::attachments::new_attachment;
@@ -77,6 +79,7 @@ impl Store {
         let Some(&head) = line.write(messages)?.first() else {
             return Ok(Opened::Empty);
         };
+        repos::projects_folder_on(&tx, project, head)?;
         if title.is_some() {
             let mut node = self.node_on(&tx, head)?;
             node.content.title = title;

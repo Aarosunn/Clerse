@@ -911,6 +911,7 @@ fn hiding_and_showing_children_are_undo_steps(cx: &mut TestAppContext) {
             parent_id: Some(2),
             message_id: None,
             options: Default::default(),
+            repos: None,
         };
         l.model
             .on_response(&made, Ok(json!(heads_branch(node(3, Some(2), Role::User)))));

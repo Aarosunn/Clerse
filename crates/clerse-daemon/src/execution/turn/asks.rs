@@ -90,7 +90,13 @@ impl Turn {
             }
             Some((tool, input)) => {
                 a.without_rules();
-                (a.details).push(new_chats::says(&self.app, &self.setup, tool, &input));
+                (a.details).push(new_chats::says(
+                    &self.app,
+                    self.node.id,
+                    &self.setup,
+                    tool,
+                    &input,
+                ));
             }
             None => {}
         }

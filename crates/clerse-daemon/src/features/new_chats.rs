@@ -1,10 +1,14 @@
 use crate::App;
+use crate::data::store::FirstRepos;
 use crate::drivers::Setup;
 use crate::errors::internal;
 use crate::features::agent_tools::{BRANCH, OPEN};
+use crate::features::chat::BranchAt;
 use crate::features::spawned::Made;
 use crate::features::{accounts, canvas_chats, chat, inbox};
-use clerse_protocol::{ItemState, Node, NodeId, PermissionMode, Project, ProjectId, TurnOptions};
+use clerse_protocol::{
+    ChatMessage, ItemState, Node, NodeId, PermissionMode, Project, ProjectId, RpcError, TurnOptions,
+};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
@@ -61,20 +65,24 @@ pub(crate) fn branch_tool() -> Value {
 }
 
 pub(crate) fn open(app: &Arc<App>, made: &Made) -> Result<Value, String> {
-    let project = folder(app, &made.by, &made.input)?.id;
-    begin(app, made, project, None)
+    let Place { project, repos, .. } = place(app, made.reply, &made.input)?;
+    let new = || chat::create_chat(app, project, options(made), repos);
+    begin(app, made, || {
+        canvas_chats::with_room(app, project, || write_first(app, made, new))
+    })
 }
 
 pub(crate) fn branch(app: &Arc<App>, made: &Made) -> Result<Value, String> {
     let (project, before) = before(app, made.reply)?;
-    begin(app, made, project, Some(before))
+    let (at, auto) = (BranchAt::Reply(before), Some(PermissionMode::Auto));
+    let new = || chat::create_branch(app, project, at, options(made), auto);
+    begin(app, made, || write_first(app, made, new))
 }
 
 fn begin(
-    app: &Arc<App>,
+    app: &App,
     made: &Made,
-    project: ProjectId,
-    parent: Option<NodeId>,
+    write: impl FnOnce() -> Result<ChatMessage, RpcError>,
 ) -> Result<Value, String> {
     if !answers_the_user(app, made.reply)? {
         return Err(
@@ -83,23 +91,25 @@ fn begin(
                 .into(),
         );
     }
-    let options = TurnOptions {
+    let message = write().map_err(|e| e.message)?;
+    Ok(json!({"chat": message.node_id, "state": "waiting"}))
+}
+
+fn options(made: &Made) -> TurnOptions {
+    TurnOptions {
         account_id: Some(made.by.cli.account),
         model: made.by.model.clone(),
         effort: made.by.effort.clone(),
-    };
-    let new = || {
-        let auto = Some(PermissionMode::Auto);
-        chat::create_branch(app, project, parent, None, options, auto)
-    };
+    }
+}
+
+fn write_first(
+    app: &App,
+    made: &Made,
+    new: impl FnOnce() -> Result<Node, RpcError>,
+) -> Result<ChatMessage, RpcError> {
     let text = made.input["text"].as_str().unwrap_or_default();
-    let write = || inbox::write_to(app, made.reply, text, new);
-    let message = match parent {
-        None => canvas_chats::with_room(app, project, write),
-        Some(_) => write(),
-    };
-    let message = message.map_err(|e| e.message)?;
-    Ok(json!({"chat": message.node_id, "state": "waiting"}))
+    inbox::write_to(app, made.reply, text, new)
 }
 
 fn message_of(app: &App, reply: NodeId) -> Result<Node, String> {
@@ -123,25 +133,65 @@ fn before(app: &App, reply: NodeId) -> Result<(ProjectId, NodeId), String> {
     Ok((message.project_id, last.id))
 }
 
-fn folder(app: &App, by: &Setup, input: &Value) -> Result<Project, String> {
-    let path = match &input["folder"] {
-        Value::Null => by.cwd.as_path(),
-        Value::String(path) => Path::new(path),
+struct Place {
+    project: ProjectId,
+    folder: String,
+    repos: FirstRepos,
+}
+
+fn place(app: &App, reply: NodeId, input: &Value) -> Result<Place, String> {
+    let asked = match &input["folder"] {
+        Value::Null => None,
+        Value::String(path) => Some(Path::new(path)),
         other => return Err(format!("folder must be a path, not {other}")),
     };
+    let own = message_of(app, reply)?.project_id;
     let known = app.store.list_projects().map_err(|e| internal(e).message)?;
-    let known = known.into_iter().filter(|p| p.state == ItemState::Active);
-    let mut found = known.filter(|p| Path::new(&p.path) == path);
-    found.next().ok_or_else(|| {
+    let is_open = |p: &&Project| p.state == ItemState::Active;
+    let own = known.iter().find(|p| p.id == own);
+    let own = own.ok_or("the project of this chat is gone")?;
+    let unknown = |path: &Path| {
         let path = path.display();
         format!("Clerse has no folder {path}: only the user can add one")
+    };
+    let Some(asked) = asked else {
+        return match is_open(&own) {
+            true => Ok(Place {
+                project: own.id,
+                folder: own.path.clone(),
+                repos: FirstRepos::Like(reply),
+            }),
+            false => Err(unknown(Path::new(&own.path))),
+        };
+    };
+    let mut workspaces = known.iter().filter(is_open);
+    if let Some(workspace) = workspaces.find(|p| Path::new(&p.path) == asked) {
+        let folder = workspace.path.clone();
+        let is_repo = workspace.home.as_ref() != Some(&folder);
+        return Ok(Place {
+            project: workspace.id,
+            repos: FirstRepos::These(is_repo.then(|| folder.clone()).into_iter().collect()),
+            folder,
+        });
+    }
+    let chats = match is_open(&own) {
+        true => (app.store.repos_in(own.id)).map_err(|e| internal(e).message)?,
+        false => vec![],
+    };
+    let mut repos = chats.into_iter().flat_map(|(_, repos)| repos);
+    let repo = repos.find(|repo| Path::new(repo) == asked);
+    let repo = repo.ok_or_else(|| unknown(asked))?;
+    Ok(Place {
+        project: own.id,
+        folder: repo.clone(),
+        repos: FirstRepos::These(vec![repo]),
     })
 }
 
-pub(crate) fn says(app: &App, by: &Setup, tool: &str, input: &Value) -> String {
-    let what = match folder(app, by, input) {
+pub(crate) fn says(app: &App, reply: NodeId, by: &Setup, tool: &str, input: &Value) -> String {
+    let what = match place(app, reply, input) {
         _ if tool == BRANCH => "a branch of this chat".to_owned(),
-        Ok(folder) => format!("a new chat in {}", folder.path),
+        Ok(place) => format!("a new chat in {}", place.folder),
         Err(why) => return format!("nothing will open: {why}"),
     };
     let account = accounts::list(app).unwrap_or_default().into_iter();
@@ -197,5 +247,58 @@ mod tests {
             let reply = node(Some(said), Role::Assistant, NodeContent::default());
             assert_eq!(answers_the_user(&app, reply), Ok(opens), "{message:?}");
         }
+    }
+    #[test]
+    fn a_folder_is_an_open_workspace_or_a_repo_of_a_chat_in_this_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("a.db")).unwrap();
+        let project = |path| store.add_project(path, "p").unwrap().id;
+        let [own, open, away, blank] = ["/own", "/open", "/away", "/blank"].map(project);
+        let archive = |id| {
+            let archived = Some(ItemState::Archived);
+            let done = store.update_project(id, None, archived, None, None);
+            done.unwrap().unwrap();
+        };
+        archive(away);
+        let home = store.update_project(blank, None, None, None, Some("/blank"));
+        home.unwrap().unwrap();
+        let node = |project, parent, role| {
+            let empty = NodeContent::default();
+            let node = store.insert_node(project, parent, role, NodeStatus::Done, empty);
+            node.unwrap().id
+        };
+        let reply = node(own, Some(node(own, None, Role::User)), Role::Assistant);
+        let beside = node(own, None, Role::User);
+        let theirs = node(open, None, Role::User);
+        for (chat, repo) in [(beside, "/repo"), (beside, "/away"), (theirs, "/theirs")] {
+            store.add_repo(chat, repo).unwrap();
+        }
+        let app = App::for_test(store);
+        let found = |input| {
+            let place = place(&app, reply, &input)?;
+            Ok::<_, String>((place.project, place.folder, place.repos))
+        };
+        let these = |paths: &[&str]| {
+            FirstRepos::These(paths.iter().map(|path| (*path).to_owned()).collect())
+        };
+        for (path, project, repos) in [
+            ("/open", open, these(&["/open"])),
+            ("/repo", own, these(&["/repo"])),
+            ("/away", own, these(&["/away"])),
+            ("/blank", blank, these(&[])),
+        ] {
+            let want = (project, path.to_owned(), repos);
+            assert_eq!(found(json!({"folder": path})), Ok(want));
+        }
+        let want = (own, "/own".to_owned(), FirstRepos::Like(reply));
+        assert_eq!(found(json!({})), Ok(want));
+        let unknown = |path| format!("Clerse has no folder {path}: only the user can add one");
+        assert_eq!(found(json!({"folder": "/theirs"})), Err(unknown("/theirs")));
+
+        let archived = Some(ItemState::Archived);
+        let away = (app.store).update_project(own, None, archived, None, None);
+        away.unwrap().unwrap();
+        assert_eq!(found(json!({})), Err(unknown("/own")));
+        assert_eq!(found(json!({"folder": "/repo"})), Err(unknown("/repo")));
     }
 }

@@ -53,6 +53,7 @@ fn requests_parse_from_hand_written_json() {
             parent_id: None,
             message_id: None,
             options: TurnOptions::default(),
+            repos: None,
         }
     );
     let r = parse(json!({"id": 3, "method": "permission.respond",
@@ -2350,4 +2351,68 @@ fn the_attachment_limits_are_the_ones_protocol_md_names() {
         IMAGE_TYPES.map(|t| t.trim_start_matches("image/")),
         ["png", "jpeg", "gif", "webp"]
     );
+}
+
+#[test]
+fn the_repos_of_a_chat_round_trip() {
+    let of = json!({"node_id": 7, "path": "/a"});
+    let (node_id, path) = (7, "/a".to_owned());
+    let calls = [
+        (
+            json!({"id": 1, "method": "repo.list", "params": {"project_id": 2}}),
+            Call::RepoList { project_id: 2 },
+        ),
+        (
+            json!({"id": 1, "method": "repo.add", "params": of}),
+            Call::RepoAdd {
+                node_id,
+                path: path.clone(),
+            },
+        ),
+        (
+            json!({"id": 1, "method": "repo.remove", "params": of}),
+            Call::RepoRemove { node_id, path },
+        ),
+        (
+            json!({"id": 1, "method": "branch.create",
+                "params": {"project_id": 2, "parent_id": null, "repos": ["/a", "/b"]}}),
+            Call::BranchCreate {
+                project_id: 2,
+                parent_id: None,
+                message_id: None,
+                options: TurnOptions::default(),
+                repos: Some(vec!["/a".into(), "/b".into()]),
+            },
+        ),
+    ];
+    for (wire, call) in calls {
+        let req = parse(wire.clone());
+        assert_eq!(req.call, call);
+        assert_eq!(serde_json::to_value(&req).unwrap(), wire);
+    }
+    let wire = json!({"event": "chat_repos_updated", "chat": {"chat_id": 7, "repos": [
+        {"path": "/a", "there": true}, {"path": "/b", "there": false}]}});
+    let event: Event = serde_json::from_value(wire.clone()).unwrap();
+    let repo = |path: &str, there| Repo {
+        path: path.into(),
+        there,
+    };
+    let chat = ChatRepos {
+        chat_id: 7,
+        repos: vec![repo("/a", true), repo("/b", false)],
+    };
+    assert_eq!(event, Event::ChatReposUpdated { chat });
+    assert_eq!(serde_json::to_value(&event).unwrap(), wire);
+    for (wire, repos) in [
+        (json!({"text": "from before"}), None),
+        (json!({"text": "none", "repos": []}), Some(vec![])),
+        (
+            json!({"text": "one", "repos": ["/a"]}),
+            Some(vec!["/a".into()]),
+        ),
+    ] {
+        let content: NodeContent = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(content.repos, repos);
+        assert_eq!(serde_json::to_value(&content).unwrap(), wire);
+    }
 }

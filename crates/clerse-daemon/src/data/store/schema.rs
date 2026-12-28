@@ -13,6 +13,7 @@ pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0008_messages.sql"),
     include_str!("../../../migrations/0009_folder_answers.sql"),
     include_str!("../../../migrations/0010_project_home.sql"),
+    include_str!("../../../migrations/0011_chat_repos.sql"),
 ];
 
 const APPLICATION_ID: i64 = 0x436C_7273;

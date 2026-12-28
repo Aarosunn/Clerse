@@ -198,6 +198,7 @@ fn words_about_one_chat_show_only_in_its_own_window(cx: &mut TestAppContext) {
             parent_id: None,
             message_id: Some(1),
             options: Default::default(),
+            repos: None,
         };
         l.model
             .on_response(&made, Ok(json!(heads_branch(node(3, Some(2), Role::User)))));

@@ -3,9 +3,9 @@ use crate::chat::live::answer_touches;
 use crate::chat::shells::tests::shell;
 use crate::derive::{Scope, WORK, Work, assert_whole, derive_changed};
 use clerse_protocol::{
-    Agent, AgentStatus, AllowRule, Aside, CanvasChats, ChatInbox, Compaction, EndReason, EventMsg,
-    FolderAnswered, FolderChoice, Node, NodeStatus, PermissionMode, PermissionOutcome, PlanTask,
-    ShellStatus, TaskStatus, ToolCall, ToolKind,
+    Agent, AgentStatus, AllowRule, Aside, CanvasChats, ChatInbox, ChatRepos, Compaction, EndReason,
+    EventMsg, FolderAnswered, FolderChoice, Node, NodeStatus, PermissionMode, PermissionOutcome,
+    PlanTask, ShellStatus, TaskStatus, ToolCall, ToolKind,
 };
 use proptest::prelude::*;
 
@@ -213,7 +213,7 @@ fn linked_view(id: i64, (node_id, tool): (NodeId, &str), chat: NodeId) -> Event 
 const CHATS: i64 = 4;
 const AGENT: i64 = 10;
 const INNER: i64 = 900;
-const KINDS: usize = 36;
+const KINDS: usize = 37;
 
 fn chats() -> Live {
     let mut nodes = vec![];
@@ -504,6 +504,12 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) 
                 before_tokens: Some(9000),
                 after_tokens: (k > 5).then_some(2000),
                 ..Default::default()
+            },
+        },
+        35 => Event::ChatReposUpdated {
+            chat: ChatRepos {
+                chat_id: c * 100 + 1,
+                repos: vec![],
             },
         },
         34 => Event::ChatInboxUpdated {

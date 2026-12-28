@@ -1,6 +1,6 @@
 use super::{
     DbResult, NewAttachment, Store, account_of, attachments, enum_str, insert_node_on,
-    mark_head_on, now_ms, save_node_on, to_json,
+    mark_head_on, now_ms, repos, save_node_on, to_json,
 };
 use clerse_protocol::{
     AccountId, Aside, AsideId, FIRST_ACCOUNT, Node, NodeContent, NodeId, NodeStatus,
@@ -116,6 +116,7 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         message.attachments = attachments::insert_on(&tx, a.project_id, attachments)?;
+        message.repos = repos::asked_with(&tx, parent)?;
         let insert = |parent, role, content| {
             let done = NodeStatus::Done;
             let account = Some(a.account_id);

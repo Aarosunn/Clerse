@@ -171,6 +171,7 @@ fn the_branch_button_makes_a_branch_beside_the_message(cx: &mut TestAppContext) 
         parent_id: None,
         message_id: Some(1),
         options,
+        repos: None,
     };
     assert_eq!(sent(&wb, cx), std::slice::from_ref(&made));
     let mut head = heads_branch(node(5, None, Role::User));
@@ -499,6 +500,7 @@ fn a_new_chat_has_the_keys_though_an_editor_is_open(cx: &mut TestAppContext) {
         parent_id: None,
         message_id: None,
         options: Default::default(),
+        repos: None,
     };
     assert!(matches!(sent(&wb, cx)[..], [Call::BranchCreate { .. }]));
     let mut new = node(9, None, Role::User);
@@ -886,6 +888,7 @@ fn an_edited_first_message_keeps_the_chats_title_in_the_switcher_and_crumb(
                 parent_id: Some(4),
                 message_id: None,
                 options: Default::default(),
+                repos: None,
             };
             l.model
                 .on_response(&made, Ok(json!(heads_branch(node(5, Some(4), Role::User)))));

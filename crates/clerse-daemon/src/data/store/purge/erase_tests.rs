@@ -1,4 +1,4 @@
-use super::super::{NewAttachment, NewMessage, Store};
+use super::super::{NewAttachment, NewMessage, Starts, Store};
 use crate::App;
 use clerse_protocol::{
     Agent, Attachment, CostReport, Event, Node, NodeContent, NodeId, NodeStatus, Pause,
@@ -11,10 +11,11 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const ERASED: [&str; 15] = [
+const ERASED: [&str; 16] = [
     "agents",
     "asides",
     "attachments",
+    "chat_repos",
     "events",
     "inboxes",
     "message_attachments",
@@ -308,7 +309,7 @@ fn hidden_chat() -> Chat {
         .unwrap();
 
     let draft = NodeContent::default();
-    let auto = Some(PermissionMode::Auto);
+    let auto = Starts::Branch(PermissionMode::Auto);
     let unsent = (c.store()).insert_draft(None, project, Some(old.id), draft, auto);
     c.unsent = unsent.unwrap().id;
     let asks = NodeContent {
@@ -333,6 +334,11 @@ fn hidden_chat() -> Chat {
         .clear_window(c.head, 1, "/p", &[], &[c.unsent, asks], 1)
         .unwrap();
 
+    let repo = c.word("repo");
+    c.store().add_repo(c.head, &repo).unwrap();
+    let repos = json!({"chat_id": c.head, "repos": [{"path": repo, "there": true}]});
+    c.emit(json!({"event": "chat_repos_updated", "chat": repos}));
+
     let mut head = c.store().get_node(c.head).unwrap().unwrap();
     head.content.title = Some(c.word("title"));
     head.content.description = Some(c.word("description"));
@@ -345,6 +351,7 @@ fn hidden_chat() -> Chat {
     };
     let after = NodeContent {
         text: c.word("afterclear"),
+        repos: Some(vec![c.word("sentwith")]),
         ..epoch.clone()
     };
     let after = c.add(Some(old.id), Role::User, after).id;
@@ -806,6 +813,16 @@ fn deleted_branches_at_the_first_message_are_erased_and_a_living_one_stays() {
     assert!(s.erase_chat(head).unwrap());
     let left = ["living", "livingoutput", "livingreply"].map(str::to_owned);
     assert_eq!(words_in_the_files(&s), left.into());
+}
+
+#[test]
+fn a_living_branch_at_the_first_message_of_an_erased_chat_keeps_the_repos() {
+    let (_dir, s, head, _) = chat_with_branches_at_its_first_message();
+    s.add_repo(head, "/repo").unwrap();
+    assert!(s.erase_chat(head).unwrap());
+    let living = "SELECT id FROM nodes WHERE parent_id IS NULL AND deleted_at IS NULL";
+    let living = (s.db()).query_row(living, [], |r| r.get(0)).unwrap();
+    assert_eq!(s.repos(living).unwrap(), (head, vec!["/repo".to_owned()]));
 }
 
 #[test]

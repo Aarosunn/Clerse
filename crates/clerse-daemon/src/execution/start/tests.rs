@@ -1,4 +1,5 @@
 use super::*;
+use crate::data::store::Starts;
 use crate::drivers::Origin;
 use crate::features::attachments::new_attachment;
 use clerse_protocol::{Driver, ErrorCode, NodeContent, SavedPrompt};
@@ -105,7 +106,7 @@ async fn a_draft_is_sent_once() {
         project,
         Some(reply),
         content(),
-        Some(PermissionMode::Auto),
+        Starts::Branch(PermissionMode::Auto),
     );
     let draft = draft.unwrap().id;
     let second = send_from(draft);
@@ -374,7 +375,7 @@ async fn a_message_that_is_not_stored_leaves_no_attachment_behind() {
         project,
         Some(reply),
         Default::default(),
-        Some(PermissionMode::Auto),
+        Starts::Branch(PermissionMode::Auto),
     );
     let draft = draft.unwrap();
     app.store.refuse_replies();
@@ -450,7 +451,7 @@ async fn a_retry_goes_with_the_branch_that_a_clear_cut_loose() {
         project,
         Some(reply),
         content(),
-        Some(PermissionMode::Auto),
+        Starts::Branch(PermissionMode::Auto),
     );
     let branch = draft.unwrap().id;
     let sent = |n: &mut Node| n.status = NodeStatus::Done;

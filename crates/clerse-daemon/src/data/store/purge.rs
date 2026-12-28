@@ -166,6 +166,18 @@ const FORGET_SESSIONS: &str = "WITH RECURSIVE loose(head, id) AS (
       AND id NOT IN (SELECT n.made_from FROM loose JOIN nodes n ON n.id = loose.head
                      WHERE loose.head NOT IN goes_on_by_itself)";
 
+const LIVING_BRANCH: &str = "SELECT EXISTS (
+    SELECT 1 FROM root_branches WHERE made_at IN purge AND id NOT IN purge)";
+
+fn forget_repos(tx: &Connection, chat: NodeId) -> DbResult<()> {
+    let needs_them = format!("WITH {ROOT_BRANCHES} {LIVING_BRANCH}");
+    let needs_them: bool = tx.query_row(&needs_them, [], |r| r.get(0))?;
+    if !needs_them {
+        tx.execute("DELETE FROM chat_repos WHERE chat_id = ?1", [chat])?;
+    }
+    Ok(())
+}
+
 const MARK_ERASED: &str = "INSERT INTO settings (scope, key, value_json)
     VALUES ('node:' || ?1, 'erased', 'true')";
 
@@ -276,6 +288,7 @@ impl Store {
         let asides = erase_asides(&tx)?;
         tx.execute(ERASE_AGENTS, [])?;
         tx.execute(FORGET_SESSIONS, [])?;
+        forget_repos(&tx, head)?;
         delete_beside_messages(&tx, None)?;
         tx.execute(MARK_ERASED, [head])?;
         tx.execute("UPDATE plans SET note = NULL WHERE node_id IN purge", [])?;
