@@ -45,7 +45,9 @@ pub use features::session_messages::{
     SessionMessage, SessionMessages, SessionRead, SessionReply, SessionSaid, read_session_messages,
 };
 pub use features::transcripts::transcripts_dir;
-pub use features::trash::{Trash, Trashed, TrashedSession, trash_session};
+pub use features::trash::{
+    SeenSession, Trash, Trashed, TrashedSession, WipedSession, look_at_session, trash_session,
+};
 
 pub type FindBin = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 

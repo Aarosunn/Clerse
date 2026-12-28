@@ -222,6 +222,15 @@ Handled rows (deleted or already gone) are removed; a missing key directory (a n
 
 The database is free while the files are read. Then it is held, all gates are asked again, and only a file with the size and the time it had before the reading goes. For that last look the file is moved to `<uuid>.jsonl.swept`: a program that adds a line by the file's name then makes a new file, and a line that came just before is seen. A changed file gets its name back, never over a new one. The daemon answers its clients while the sweep at its start runs. `/wipe` has its own rule.
 
+**Amendment 2026-12-28: when the trash takes a wiped session** (owner, with the yes to `/wipe`). It replaces "one goes though the other stays" of 2026-12-26. The gates of section 3 but the 7 days hold, and:
+- Another program has the session open, or that cannot be told: it stays, and the caller tries again later.
+- A row of a person or of Claude from another program, written after the wipe: it stays for good, for the user goes on with it there. Older rows do not count: the user wiped that conversation, and the trash can give it back. A row whose time cannot be read counts as written when the file last changed.
+- The file changed after it was read (size or time, compared right before the rename): it stays for now. A line written between that look and the rename goes to the trash with the file, which gives it back.
+- The folder beside the file goes only when the file went or was already gone. Else it has the file's result.
+- The project's folder is not found: a result of its own, not "was gone", for a newer CLI may keep the file under a shortened name.
+
+An entry in Claude's `sessions/<pid>.json` that cannot be read counts as "cannot be told" only while a process with that number runs. This holds for the sweep after `/clear` too: before, one half-written entry of a dead process stopped every clean-up of its login.
+
 ## ADR 0016: Retry/edit attempts are one message with a `‹ n/N ›` switcher
 2026-12-09 · **superseded by ADR 0024** (2026-12-21). Every retry and edit was a window of its own in the daemon; the client drew one attempt, the newest unless flipped, with a pill counting them.
 

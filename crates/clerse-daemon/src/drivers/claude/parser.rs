@@ -368,6 +368,7 @@ pub(crate) struct RowOrigin {
     pub is_broken: bool,
     #[serde(rename = "type")]
     pub kind: Value,
+    pub timestamp: Value,
     pub entrypoint: Value,
     pub is_sidechain: Value,
     pub attachment: Value,
@@ -379,6 +380,7 @@ impl RowOrigin {
         Self {
             is_broken: true,
             kind: value("type"),
+            timestamp: value("timestamp"),
             entrypoint: value("entrypoint"),
             is_sidechain: value("isSidechain"),
             attachment: value("attachment"),
