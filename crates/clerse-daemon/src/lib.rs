@@ -182,7 +182,10 @@ impl Drop for TurnSlot {
 
 impl App {
     pub(crate) fn emit(&self, project_id: ProjectId, msg: impl Into<EventMsg>) {
-        let msg = msg.into();
+        let mut msg = msg.into();
+        if let Event::NodeCreated { node } | Event::NodeUpdated { node } = &msg.event {
+            msg.from_agent = node.content.agent_id;
+        }
         let event = &msg.event;
         // Text deltas are not logged (ADR 0021).
         if !matches!(

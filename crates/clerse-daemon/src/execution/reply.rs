@@ -340,11 +340,7 @@ pub(crate) fn change_late(app: &App, node_id: NodeId, change: impl FnOnce(&mut N
 pub(crate) fn tell_late(app: &App, node: Node) {
     let _order = app.clear_changes();
     match app.store.is_hidden(node.id) {
-        Ok(false) => {
-            let (project, from_agent) = (node.project_id, node.content.agent_id);
-            let event = Event::NodeUpdated { node };
-            app.emit(project, EventMsg { from_agent, event });
-        }
+        Ok(false) => app.emit(node.project_id, Event::NodeUpdated { node }),
         Ok(true) => {}
         Err(e) => eprintln!("clerse-daemon: could not read node {}: {e}", node.id),
     }
