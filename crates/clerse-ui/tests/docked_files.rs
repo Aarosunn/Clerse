@@ -6,7 +6,7 @@ use clerse_daemon::{Config, Handle, start};
 use clerse_protocol::{
     Aside, Call, Driver, ErrorCode, Event, FolderAnswered, FolderChoice, Node, NodeId, NodeStatus,
     Outcome, PermissionMode, ProjectId, Role, RpcError, ServerMsg, View, ViewId, ViewItem,
-    ViewKind,
+    ViewKind, ViewState,
 };
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -595,6 +595,21 @@ fn a_message_waits_until_its_text_is_stored_and_what_follows_stays_behind_it(
     assert_eq!(w.stored(&update), [message(other), mode]);
 }
 
+#[gpui::test]
+fn a_message_goes_without_a_card_whose_deletion_is_heard_before_the_refusal(
+    cx: &mut TestAppContext,
+) {
+    let desk = Desk::new();
+    let (mut w, other) = docked_and_changed(&desk, cx);
+    let update = asked_to_store(&mut w, message(other));
+    let view_id = w.model(|m| m.views[0].id);
+    w.hear(Incoming::msg(ServerMsg::event(Event::ViewDeleted {
+        view_id,
+    })));
+    let conflict = Err(RpcError::new(ErrorCode::Conflict, ""));
+    assert_eq!(w.answer(&update, conflict), [message(other)]);
+}
+
 fn typed(w: &mut Window) -> String {
     w.model(|m| m.never_sent().len().to_string()) + &box_text(w)
 }
@@ -665,4 +680,35 @@ fn a_message_the_folder_question_held_brings_the_newest_text_from_another_worksp
     stored.retain(|v| v.id == card);
     let stored = as_stored(&stored, &calls[0]);
     assert_eq!(w.answer(&calls[0], Ok(stored)), [message(other)]);
+}
+
+#[gpui::test]
+fn a_file_of_a_card_that_is_not_drawn_is_read_after_the_click(cx: &mut TestAppContext) {
+    let desk = Desk::new();
+    let (mut w, other) = docked_and_changed(&desk, cx);
+    w.model(|m| m.views[0].state = ViewState::Minimised);
+    w.with_live(|l| l.dirty = true);
+    let wb = w.wb.clone();
+    wb.update_in(&mut w.cx, |t, window, cx| {
+        t.with_live(window, cx, |l| l.send_all(vec![message(other)]));
+        desk.write("later");
+    });
+    w.cx.run_until_parked();
+    let calls = w.out();
+    assert_eq!(names(&calls), ["view.update"]);
+    assert_eq!(text_of(&calls[0]), "later", "the click itself read nothing");
+}
+
+#[gpui::test]
+fn a_card_that_is_closed_or_docked_in_another_chat_is_left_alone(cx: &mut TestAppContext) {
+    let desk = Desk::new();
+    let (mut w, other) = docked_and_changed(&desk, cx);
+    let first_chat = w.model(|m| m.views[0].node_id.unwrap());
+    w.send_all(vec![message(first_chat)]);
+    assert_eq!(names(&w.out()), ["turn.send"], "it is docked elsewhere");
+    w.model(|m| m.views[0].state = ViewState::Closed);
+    w.send_all(vec![message(other)]);
+    assert_eq!(names(&w.out()), ["turn.send"], "it is closed");
+    w.model(|m| m.views[0].state = ViewState::Minimised);
+    asked_to_store(&mut w, message(other));
 }
