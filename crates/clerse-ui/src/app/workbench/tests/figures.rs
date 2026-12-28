@@ -750,3 +750,24 @@ fn the_box_for_a_held_figures_own_place_covers_only_what_the_chat_shows(cx: &mut
         }
     }
 }
+
+#[gpui::test]
+fn the_box_for_a_held_replys_own_place_covers_only_what_the_chat_shows(cx: &mut TestAppContext) {
+    let around = "a line\n\n".repeat(60);
+    let (wb, cx) = open_with(&format!("{around}{ADDER}\n\n{around}"), false, cx);
+    scroll_chat(&wb, cx, |s| -s.max_offset().y / 2.);
+    let [figure, chat] = figure_in_chat(&wb, cx);
+    let m = Modifiers::control();
+    let at = figure.center();
+    cx.simulate_mouse_move(at, None, m);
+    cx.simulate_mouse_down(at, MouseButton::Left, m);
+    cx.simulate_mouse_move(at + point(px(12.), px(0.)), Some(MouseButton::Left), m);
+    super::sections::settle(&wb, cx);
+    let mark = cx.debug_bounds("landing-box").expect("its own place");
+    let near = |a: Pixels, b: Pixels| (a - b).abs() < px(1.);
+    assert!(
+        near(mark.top(), chat.top()) && near(mark.bottom(), chat.bottom()),
+        "{mark:?} in {chat:?}"
+    );
+    cx.simulate_mouse_up(at, MouseButton::Left, m);
+}

@@ -110,7 +110,7 @@ impl InPlace {
         figure.buttons().iter().map(button).collect()
     }
 
-    fn to_grab(&self, bounds: Bounds<Pixels>, window: &Window) -> Div {
+    fn to_grab(&self, bounds: Bounds<Pixels>) -> Div {
         let whole = div().size_full().relative();
         let Some(on_grab) = self.on_grab.clone() else {
             return whole;
@@ -122,8 +122,7 @@ impl InPlace {
             block: self.name.clone(),
             source: self.source.clone(),
             ended: self.ended,
-            seen: bounds.intersect(&window.content_mask().bounds),
-            size: (bounds.size.width.into(), bounds.size.height.into()),
+            bounds,
             at: bounds.origin,
         };
         let line = color(self.agent.grey(FIGURE_LINE_HOVER));
@@ -235,7 +234,7 @@ impl Element for InPlace {
             false => self.at_rest().into_any_element(),
         };
         let mut drawn = self
-            .to_grab(bounds, window)
+            .to_grab(bounds)
             .child(figure)
             .children(self.buttons(bounds, window.current_view()))
             .into_any_element();
