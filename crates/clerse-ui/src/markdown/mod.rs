@@ -37,25 +37,61 @@ pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
 }
 
 pub fn parse_with_checkboxes(text: &str) -> (Vec<Block>, Vec<usize>) {
-    whole_with_checkboxes(text, Builder::default())
+    whole_with_checkboxes(text, Builder::default(), 0)
 }
 
 pub fn parse_file(text: &str) -> (Vec<Block>, Vec<usize>) {
-    let b = Builder {
+    let mut b = Builder {
         soft_breaks_are_spaces: true,
         ..Builder::default()
     };
-    whole_with_checkboxes(text, b)
+    let head = head_of_file(text);
+    if let Some(head) = &head {
+        b.push_block(head.block(text));
+    }
+    whole_with_checkboxes(text, b, head.map_or(0, |head| head.end))
 }
 
-fn whole_with_checkboxes(text: &str, mut b: Builder) -> (Vec<Block>, Vec<usize>) {
+struct Head {
+    lines: Range<usize>,
+    end: usize,
+}
+
+impl Head {
+    fn block(&self, text: &str) -> Block {
+        Block::FileHead(vec![Inline::plain(&text[self.lines.clone()])])
+    }
+}
+
+fn head_of_file(text: &str) -> Option<Head> {
+    let is_edge = |line: &str| line.trim_ascii_end() == "---";
+    let mut lines = text.split_inclusive('\n');
+    let start = lines.next().filter(|first| is_edge(first))?.len();
+    let mut at = start;
+    for line in lines {
+        if is_edge(line) {
+            return (at > start).then(|| Head {
+                lines: start..at - "\n".len(),
+                end: at + line.len(),
+            });
+        }
+        if at == start && line.trim_ascii().is_empty() {
+            return None;
+        }
+        at += line.len();
+    }
+    None
+}
+
+fn whole_with_checkboxes(text: &str, mut b: Builder, body_at: usize) -> (Vec<Block>, Vec<usize>) {
+    let body = &text[body_at..];
     let mut bytes_of_checkboxes = vec![];
-    let for_parser = hide_address_marks(text, text.len(), InCode::Keep);
+    let for_parser = hide_address_marks(body, body.len(), InCode::Keep);
     let parser = Parser::new_ext(&for_parser, options());
-    for (ev, range) in events_with_address_marks(text, &for_parser, parser) {
+    for (ev, range) in events_with_address_marks(body, &for_parser, parser) {
         if matches!(ev, Event::TaskListMarker(_)) && b.mark_to_write(&ev).is_none() {
-            let bracket = text[range.clone()].find('[');
-            bytes_of_checkboxes.extend(bracket.map(|at| range.start + at + 1));
+            let bracket = body[range.clone()].find('[');
+            bytes_of_checkboxes.extend(bracket.map(|at| body_at + range.start + at + 1));
         }
         b.event(ev);
     }
@@ -80,6 +116,13 @@ impl Parsed {
             before_each: parts_before_each(&blocks),
             blocks: blocks.into(),
             bytes_of_checkboxes,
+        }
+    }
+
+    pub fn places(&self) -> Places<'_> {
+        match self.blocks.iter().next() {
+            Some(Block::FileHead(_)) => Places::read_file(&self.source),
+            _ => Places::read(&self.source),
         }
     }
 }
@@ -202,7 +245,7 @@ fn fit(blocks: &mut Vec<Block>) {
     blocks.shrink_to_fit();
     for b in blocks {
         match b {
-            Block::Paragraph(v) | Block::Heading { inlines: v, .. } => runs(v),
+            Block::FileHead(v) | Block::Paragraph(v) | Block::Heading { inlines: v, .. } => runs(v),
             Block::List { items, .. } => {
                 items.shrink_to_fit();
                 items.iter_mut().for_each(|i| fit(&mut i.blocks));
@@ -234,7 +277,7 @@ fn clean_and_link(blocks: &mut [Block]) {
     };
     for b in blocks {
         match b {
-            Block::Paragraph(v) | Block::Heading { inlines: v, .. } => runs(v),
+            Block::FileHead(v) | Block::Paragraph(v) | Block::Heading { inlines: v, .. } => runs(v),
             Block::List { items, .. } => {
                 items.iter_mut().for_each(|i| clean_and_link(&mut i.blocks));
             }
@@ -257,7 +300,11 @@ fn shows_something(block: &Block) -> bool {
             (items.iter()).any(|i| i.task.is_some() || i.blocks.iter().any(shows_something))
         }
         Block::Quote(inner) => inner.iter().any(shows_something),
-        Block::CodeBlock { .. } | Block::Rule | Block::Table { .. } | Block::Formula(_) => true,
+        Block::FileHead(_)
+        | Block::CodeBlock { .. }
+        | Block::Rule
+        | Block::Table { .. }
+        | Block::Formula(_) => true,
     }
 }
 
@@ -275,7 +322,9 @@ fn flatten<'a>(blocks: impl IntoIterator<Item = &'a Block>, out: &mut Vec<Inline
     }
     for b in blocks {
         match b {
-            Block::Paragraph(v) | Block::Heading { inlines: v, .. } => push(out, v),
+            Block::FileHead(v) | Block::Paragraph(v) | Block::Heading { inlines: v, .. } => {
+                push(out, v);
+            }
             Block::List { items, .. } => items.iter().for_each(|i| flatten(&i.blocks, out)),
             Block::Quote(inner) => flatten(inner, out),
             Block::CodeBlock { .. } | Block::Rule | Block::Table(_) | Block::Formula(_) => {}

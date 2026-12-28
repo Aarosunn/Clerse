@@ -1,6 +1,6 @@
 use super::addresses::{InCode, events_with_address_marks, hide_address_marks};
 use super::containers::{Container, marks_len};
-use super::{Block, Builder, Inline, Place, fence_len, options};
+use super::{Block, Builder, Head, Inline, Place, fence_len, head_of_file, options};
 use crate::terminal_text::each_shown;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::ops::Range;
@@ -10,7 +10,9 @@ pub fn texts(blocks: &[Block]) -> Vec<Vec<&str>> {
         let runs = |v: &'a Vec<Inline>| v.iter().map(|i| i.text.as_str()).collect();
         for b in blocks {
             match b {
-                Block::Paragraph(v) | Block::Heading { inlines: v, .. } => out.push(runs(v)),
+                Block::FileHead(v) | Block::Paragraph(v) | Block::Heading { inlines: v, .. } => {
+                    out.push(runs(v));
+                }
                 Block::List { items, .. } => items.iter().for_each(|i| walk(&i.blocks, out)),
                 Block::CodeBlock { text, .. } | Block::Formula(text) => out.push(vec![text]),
                 Block::Quote(inner) => walk(inner, out),
@@ -39,13 +41,29 @@ pub struct Places<'a> {
 
 impl<'a> Places<'a> {
     pub fn read(source: &'a str) -> Self {
+        Self::read_below(None, source)
+    }
+
+    pub(super) fn read_file(source: &'a str) -> Self {
+        Self::read_below(head_of_file(source), source)
+    }
+
+    fn read_below(head: Option<Head>, source: &'a str) -> Self {
         let mut b = Builder::default();
         let mut written = vec![];
+        let mut body_at = 0;
+        if let Some(head) = head {
+            b.push_block(head.block(source));
+            written = chars_without_marks(&source[head.lines.clone()], head.lines.start, &[]);
+            body_at = head.end;
+        }
+        let body = &source[body_at..];
         let mut empty_texts = vec![];
         let mut containers = vec![];
-        let for_parser = hide_address_marks(source, source.len(), InCode::Keep);
+        let for_parser = hide_address_marks(body, body.len(), InCode::Keep);
         let parser = Parser::new_ext(&for_parser, options());
-        for (ev, range) in events_with_address_marks(source, &for_parser, parser) {
+        for (ev, in_body) in events_with_address_marks(body, &for_parser, parser) {
+            let range = body_at + in_body.start..body_at + in_body.end;
             let from = range.start;
             let piece = &source[range.clone()];
             let mark = b.mark_to_write(&ev);

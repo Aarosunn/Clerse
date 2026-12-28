@@ -1,4 +1,6 @@
+use super::super::composer::drawn_in;
 use super::super::new_parts::lit_rows;
+use super::super::notes::letters_in;
 use super::super::unsent::{Heard, finds, left};
 use super::*;
 use crate::state::unsent::What;
@@ -137,6 +139,42 @@ fn what_is_typed_in_an_md_card_is_in_the_file_half_a_second_later(cx: &mut TestA
 }
 
 #[gpui::test]
+fn the_head_of_an_md_card_is_quiet_and_its_words_are_edited_where_they_stand(
+    cx: &mut TestAppContext,
+) {
+    use clerse_theme::tokens::{TEXT_SECONDARY, WINDOW_HAIRLINE};
+    let text = "---\nname: Quick\n\nmore: x\n---\n\nZebra **Judge**\n";
+    let (_dir, path) = file_with(text);
+    let (wb, cx) = open_typable(&path, cx);
+    let rows = ["name:Quick", "more:x", "ZebraJudge"];
+    assert_eq!(rows_without_blanks(cx), rows);
+    let sizes = ['Q', 'Z'].map(|c| letters_in(CARD, cx, c)[0].size.round());
+    assert_eq!(sizes, [14., 14.]);
+    let scale = cx.update(|w, _| w.scale_factor());
+    let card = cx.debug_bounds(CARD).unwrap().top() + px(clerse_theme::tokens::VIEW_CARD_TAB_H);
+    let below = first(cx, 'Z').y - px(14.);
+    let mut tops = |kind, ink| {
+        let drawn = drawn_in(cx, CARD, kind, ink).into_iter();
+        let tops = drawn.map(|[_, y, ..]| px(y / scale));
+        tops.filter(|y| *y > card).collect::<Vec<_>>()
+    };
+    let quiet = tops(" sprite ", TEXT_SECONDARY);
+    assert_eq!(quiet.len(), "name:Quickmore:x".len());
+    assert!(quiet.iter().all(|y| *y < below), "{quiet:?} {below}");
+    assert_eq!(tops(" quad ", WINDOW_HAIRLINE), [], "no line across");
+    for (letter, typed) in [('J', "**JZudge**"), ('Q', "name: QZuick")] {
+        edit_at(cx, letter);
+        cx.simulate_input("Z");
+        pass(&wb, cx, HALF_A_SECOND);
+        assert!(on_disk(&path).contains(typed), "{}", on_disk(&path));
+        cx.simulate_keystrokes("backspace escape");
+        pass(&wb, cx, SECOND);
+        assert_eq!(on_disk(&path), text);
+        assert_eq!(rows_without_blanks(cx), rows);
+    }
+}
+
+#[gpui::test]
 fn leaving_the_editor_of_an_md_card_saves_at_once(cx: &mut TestAppContext) {
     for leave in [
         "escape",
@@ -232,6 +270,15 @@ fn leaving_the_editor_keeps_the_line_though_a_list_above_it_grew(cx: &mut TestAp
         assert!((y - in_editor).abs() <= px(1.), "{when}: {in_editor} {y}");
         pass(&wb, cx, SECOND);
     }
+}
+
+#[gpui::test]
+fn a_new_line_of_others_lights_the_head_of_an_md_card(cx: &mut TestAppContext) {
+    let (_dir, path) = file_with("---\nname: x\n---\nlast\n");
+    let (wb, cx) = open_typable(&path, cx);
+    replaced(&path, "---\nname: x\nmore: y\n---\nlast\n");
+    pass(&wb, cx, SECOND);
+    assert_eq!(lit_rows(CARD, cx), ["name:x", "more:y"]);
 }
 
 #[gpui::test]

@@ -60,7 +60,8 @@ fn parts<'a>(b: &'a Block, depth: usize, out: &mut Vec<DeepPart<'a>>) {
             out.push(row(true, &t.header));
             out.extend(t.rows.iter().map(|cells| row(false, cells)));
         }
-        Block::Paragraph(_)
+        Block::FileHead(_)
+        | Block::Paragraph(_)
         | Block::Heading { .. }
         | Block::CodeBlock { .. }
         | Block::Rule

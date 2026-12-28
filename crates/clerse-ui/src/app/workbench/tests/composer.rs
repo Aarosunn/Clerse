@@ -2520,7 +2520,12 @@ fn told_usage(
     draw(cx);
 }
 
-fn drawn_in(cx: &mut VisualTestContext, sel: &'static str, kind: &str, ink: u32) -> Vec<[f32; 4]> {
+pub(super) fn drawn_in(
+    cx: &mut VisualTestContext,
+    sel: &'static str,
+    kind: &str,
+    ink: u32,
+) -> Vec<[f32; 4]> {
     let scale = cx.update(|w, _| w.scale_factor());
     let within = cx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel}"));
     let within = within.map(|v| f32::from(v) * scale);

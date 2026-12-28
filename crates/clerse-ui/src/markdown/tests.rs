@@ -17,7 +17,9 @@ fn text_of(bs: &[Block]) -> String {
     fn go(bs: &[Block], out: &mut String) {
         for b in bs {
             match b {
-                Block::Paragraph(v) | Block::Heading { inlines: v, .. } => inl(v, out),
+                Block::FileHead(v) | Block::Paragraph(v) | Block::Heading { inlines: v, .. } => {
+                    inl(v, out);
+                }
                 Block::List { items, .. } => items.iter().for_each(|i| go(&i.blocks, out)),
                 Block::CodeBlock { text, .. } | Block::Formula(text) => out.push_str(text),
                 Block::Quote(b) => go(b, out),
@@ -410,7 +412,9 @@ fn links_of(blocks: &[Block]) -> Vec<(String, String)> {
     let mut out = vec![];
     for b in blocks {
         match b {
-            Block::Paragraph(v) | Block::Heading { inlines: v, .. } => of_runs(v, &mut out),
+            Block::FileHead(v) | Block::Paragraph(v) | Block::Heading { inlines: v, .. } => {
+                of_runs(v, &mut out);
+            }
             Block::List { items, .. } => {
                 items.iter().for_each(|i| out.extend(links_of(&i.blocks)));
             }
@@ -1278,6 +1282,109 @@ fn a_line_break_in_a_file_is_a_space_and_only_a_hard_one_breaks_the_line() {
     assert_eq!(shown_texts(source), ["a\nb\nc", "d\ne", "f\ng\n"]);
 }
 
+fn shown_of_file(source: &str) -> Vec<String> {
+    let (blocks, _) = parse_file(source);
+    let is_plain = |b: &Block| !matches!(b, Block::Rule | Block::Heading { .. });
+    assert!(blocks.iter().all(is_plain), "{source:?}: {blocks:?}");
+    texts(&blocks).iter().map(|runs| runs.concat()).collect()
+}
+
+#[test]
+fn the_head_of_a_file_is_its_lines_as_written() {
+    let table = [
+        (
+            "---\nname: x\ndescription: y\n---\ntext\nmore",
+            &["name: x\ndescription: y", "text more"][..],
+        ),
+        ("---\nname: x\n---\n\n\ntext", &["name: x", "text"]),
+        ("---  \nname: ü\n---\t\ntext", &["name: ü", "text"]),
+        ("---\nname: x\n---", &["name: x"]),
+        ("---\nname: x\n---\n \n", &["name: x"]),
+        ("---\r\na: 1\r\nb: 2\r\n---\r\nc", &["a: 1\nb: 2", "c"]),
+        (
+            "---\na: 1\n\n  - b  \n# c\n...\n---\nd",
+            &["a: 1\n\n  - b  \n# c\n...", "d"],
+        ),
+        (
+            "---\na: *b* **c** `d` &amp; <e> \\* [f](g)\n---\nh",
+            &["a: *b* **c** `d` &amp; <e> \\* [f](g)", "h"],
+        ),
+        (
+            "---\na: https://x.y/*b*_c, *d\n---\n*e*",
+            &["a: https://x.y/*b*_c, *d", "e"],
+        ),
+        ("---\na: |\n  ```\n---\n*b*", &["a: |\n  ```", "b"]),
+        ("---\na: <!--\n---\n*b*", &["a: <!--", "b"]),
+    ];
+    for (source, shown) in table {
+        assert_eq!(shown_of_file(source), shown, "{source:?}");
+    }
+}
+
+#[test]
+fn an_address_in_the_head_of_a_file_is_a_link() {
+    let (blocks, _) = parse_file("---\nhome: https://x.y/a*b, *c*\n---\nd");
+    let runs = format!("{:?}", blocks[0]);
+    assert_eq!(runs.matches("link: Some(").count(), 1, "{runs}");
+    assert!(runs.contains("link: Some(\"https://x.y/a*b\")"), "{runs}");
+}
+
+#[test]
+fn only_checkboxes_below_the_head_of_a_file_are_ticked() {
+    let source = "---\nname: ü\n- [ ] no\n---\n- [x] yes\n\nwords\n\n- [ ] too";
+    let (blocks, bytes) = parse_file(source);
+    let mut drawn = vec![];
+    boxes_drawn(&blocks, &mut drawn);
+    assert_eq!(drawn, [true, false]);
+    let found: Vec<_> = bytes.iter().map(|at| &source[*at..]).collect();
+    assert_eq!(found, ["x] yes\n\nwords\n\n- [ ] too", " ] too"]);
+}
+
+#[test]
+fn dashes_that_make_no_head_are_shown_as_in_a_note() {
+    let table = [
+        "text\n\n---\nname: x\n---\nmore",
+        "\n---\nname: x\n---\nmore",
+        " ---\nname: x\n---\nmore",
+        "----\nname: x\n---\nmore",
+        "--- a\nname: x\n---\nmore",
+        "---\nname: x\n\nmore",
+        "---\nname: x\n ---\nmore",
+        "---\nname: x\n----\nmore",
+        "---\nname: x\n\n...\n\nmore",
+        "---\n---\nmore\n---",
+        "---\n\nname: x\n---\nmore",
+        "---\n",
+        "---",
+        "",
+    ];
+    for source in table {
+        assert_eq!(
+            parse_file(source),
+            parse_with_checkboxes(source),
+            "{source:?}"
+        );
+    }
+    let (blocks, _) = parse_file("---\na: b\n---\nc\n\n---\nd: e\n---\nf");
+    let is_rule = |b: &&Block| matches!(b, Block::Rule);
+    assert_eq!(blocks.iter().filter(is_rule).count(), 1, "{blocks:?}");
+}
+
+#[test]
+fn a_reply_and_a_note_have_no_head() {
+    let source = "---\nname: x\n---\n";
+    let as_heading = [
+        Block::Rule,
+        Block::Heading {
+            level: 2,
+            inlines: vec![t("name: x")],
+        },
+    ];
+    assert_eq!(parse(source, false), as_heading);
+    assert_eq!(parse(source, true), as_heading);
+    assert_eq!(parse_with_checkboxes(source).0, as_heading);
+}
+
 fn levels(blocks: &[Block]) -> usize {
     let of = |b: &Block| match b {
         Block::Quote(inner) => 1 + levels(inner),
@@ -1410,6 +1517,46 @@ fn a_place_in_rendered_text_is_found_in_its_source() {
         assert_eq!(&source[byte..], from, "{part:?} in {source:?}");
         assert_eq!(places.place(byte), Some(place), "{part:?} in {source:?}");
     }
+}
+
+#[test]
+fn a_place_in_and_below_the_head_of_a_file_is_found_in_its_source() {
+    let head = "---\nname: ü *x*\n\n- [ ] https://x.y/a*b*\n--- \n";
+    let source = format!("{head}\n# One\nÖ *two*\nmore\n- [ ] `a\n  b`\n\n#");
+    let page = Parsed::of(source.clone(), parse_file);
+    let places = page.places();
+    let blocks = parse_file(&source).0;
+    let shown: Vec<_> = texts(&blocks).iter().map(|runs| runs.concat()).collect();
+    let lines = "name: ü *x*\n\n- [ ] https://x.y/a*b*";
+    assert_eq!(shown, [lines, "One", "Ö two more", "a b", ""]);
+    let mut last = None;
+    for (text, shown) in shown.iter().enumerate() {
+        for (at, c) in shown.char_indices() {
+            let place = Place { text, at };
+            let byte = places.byte(place);
+            assert!(is_written_at(c, &source, byte), "{c:?} at {byte}");
+            assert!(last < Some(byte), "{c:?} at {byte}");
+            assert_eq!(places.place(byte), Some(place));
+            last = Some(byte);
+        }
+    }
+    let table = [
+        (0, "ü", "ü *x*"),
+        (0, "x.y", "x.y/a*b*\n--- "),
+        (1, "One", "One\nÖ"),
+        (2, "two", "two*\nmore"),
+        (3, "b", "b`\n\n#"),
+    ];
+    for (text, part, from) in table {
+        let at = shown[text].find(part).unwrap();
+        let byte = places.byte(Place { text, at });
+        assert!(source[byte..].starts_with(from), "{part}: {byte}");
+    }
+    let end_of_head = places.byte(Place { text: 0, at: 99 });
+    assert_eq!(&source[end_of_head..head.len()], "\n--- \n");
+    let empty = places.byte(Place { text: 4, at: 0 });
+    assert_eq!(empty, source.len());
+    assert_eq!(places.place(0), Some(Place { text: 0, at: 0 }));
 }
 
 #[test]

@@ -71,6 +71,7 @@ pub enum Align {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Block {
+    FileHead(Vec<Inline>),
     Paragraph(Vec<Inline>),
     Heading {
         level: u8,
@@ -110,7 +111,7 @@ pub fn block_text(b: &Block) -> String {
             .unwrap_or_default()
     };
     match b {
-        Block::Paragraph(v) | Block::Heading { inlines: v, .. } => words(v),
+        Block::FileHead(v) | Block::Paragraph(v) | Block::Heading { inlines: v, .. } => words(v),
         Block::List { items, .. } => (items.first()).map_or(String::new(), |i| first(&i.blocks)),
         Block::CodeBlock { text, .. } | Block::Formula(text) => text.clone(),
         Block::Quote(inner) => first(inner),
@@ -128,7 +129,9 @@ pub fn inlines_bytes(v: &[Inline]) -> usize {
 
 pub fn block_bytes(b: &Block) -> usize {
     match b {
-        Block::Paragraph(v) | Block::Heading { inlines: v, .. } => inlines_bytes(v),
+        Block::FileHead(v) | Block::Paragraph(v) | Block::Heading { inlines: v, .. } => {
+            inlines_bytes(v)
+        }
         Block::List { items, .. } => items.iter().map(|i| text_bytes(&i.blocks)).sum(),
         Block::CodeBlock { text, .. } | Block::Formula(text) => text.len(),
         Block::Quote(inner) => text_bytes(inner),
@@ -676,6 +679,13 @@ fn block(
 
 fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> AnyElement {
     match b {
+        Block::FileHead(inl) => {
+            let quiet = Ctx {
+                color: TEXT_SECONDARY,
+                ..cx
+            };
+            lit(prose_of(inl, quiet, cx.size).fade(fade), cx, 0.)
+        }
         Block::Paragraph(inl) => prose_of(inl, cx, cx.size).fade(fade).into_any_element(),
         Block::Heading { level, inlines } => {
             let nth = usize::from(*level).saturating_sub(1);

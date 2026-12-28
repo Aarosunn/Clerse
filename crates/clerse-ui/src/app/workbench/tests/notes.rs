@@ -796,7 +796,7 @@ pub(super) fn note_with<'a>(
 
 pub(super) struct Letter {
     pub(super) at: Point<Pixels>,
-    size: f32,
+    pub(super) size: f32,
 }
 
 pub(super) fn letters(cx: &mut VisualTestContext, letter: char) -> Vec<Letter> {
