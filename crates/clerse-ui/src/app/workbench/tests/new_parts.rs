@@ -420,6 +420,82 @@ fn what_changes_above_a_paragraph_cut_by_the_top_does_not_move_it(cx: &mut TestA
     }
 }
 
+fn cut_by_the_top_stays(
+    card: &'static str,
+    cx: &mut VisualTestContext,
+    what: &str,
+    write: impl FnOnce(&mut VisualTestContext),
+) {
+    let zebra = |cx: &mut VisualTestContext| {
+        let found = super::notes::letters_in(card, cx, 'Z');
+        found.first().map(|letter| f32::from(letter.at.y))
+    };
+    let at = zebra(cx).unwrap_or_else(|| panic!("{what}: the end of the paragraph is in sight"));
+    let start = super::notes::letters_in(card, cx, 'Q');
+    assert!(start.is_empty(), "{what}: the top cuts the paragraph");
+    write(cx);
+    for when in ["at once", "later"] {
+        let now = zebra(cx);
+        let is_there = now.is_some_and(|now| (now - at).abs() < 1.);
+        assert!(is_there, "{what}, {when}: from {at} to {now:?}");
+        (0..10).for_each(|_| cx.next_frame());
+    }
+}
+
+fn to_the_cut(card: &'static str, cx: &mut VisualTestContext, under_top: f32) -> f32 {
+    let head = px(clerse_theme::tokens::VIEW_CARD_TAB_H);
+    let top = cx.debug_bounds(card).unwrap().top() + head;
+    let end = super::notes::letters_in(card, cx, 'Z')[0].at.y;
+    f32::from(top - end) + under_top
+}
+
+#[gpui::test]
+fn what_changes_below_a_paragraph_cut_by_the_top_does_not_move_it(cx: &mut TestAppContext) {
+    let words = "many words ".repeat(20);
+    let text = |between: &str| {
+        let after = "more words\n\n".repeat(40);
+        format!("Top\n\nQuick {words}Zebra\n\n{between}# below\n\n{after}")
+    };
+    let list = "- item\n".repeat(8) + "\n";
+    let long = "after ".repeat(200) + "\n\n";
+    for (what, under_top, was, now) in [
+        ("a new list", 60., "", &*list),
+        (
+            "a longer paragraph, half a row in sight",
+            4.,
+            "after\n\n",
+            &long,
+        ),
+    ] {
+        let (_dir, path, cx) = file_of(&text(was), cx);
+        let by = to_the_cut(CARD, cx, under_top);
+        wheel(cx, by, 3);
+        cut_by_the_top_stays(CARD, cx, what, |cx| claude_writes(&path, cx, &text(now)));
+        let (wb, cx) = note_with(&text(was), cx);
+        let by = to_the_cut(NOTE, cx, under_top);
+        wheel_on_the_note(cx, by);
+        cut_by_the_top_stays(NOTE, cx, &format!("{what}, in a note"), |cx| {
+            another_window_writes(&wb, cx, &text(now));
+        });
+    }
+}
+
+#[gpui::test]
+fn a_note_scrolled_to_its_end_stays_when_another_window_writes(cx: &mut TestAppContext) {
+    let long = numbered(|i| format!("part{i}"), "\n\n").concat();
+    let more = "- new\n".repeat(12);
+    for (what, was, now, in_sight) in [
+        ("at its end", long.clone(), long.clone() + &more, "part119"),
+        ("short", "one\n\n".into(), format!("one\n\n{long}"), "one"),
+    ] {
+        let (wb, cx) = note_with(&was, cx);
+        wheel_on_the_note(cx, -100_000.);
+        does_not_move(NOTE, cx, (what, in_sight), |cx| {
+            another_window_writes(&wb, cx, &now);
+        });
+    }
+}
+
 #[gpui::test]
 fn a_card_at_its_top_stays_there_and_shows_the_new_line(cx: &mut TestAppContext) {
     let text = numbered(|i| format!("part{i}"), "\n\n").concat();

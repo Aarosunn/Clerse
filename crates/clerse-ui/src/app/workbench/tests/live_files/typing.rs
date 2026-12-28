@@ -264,6 +264,27 @@ fn only_what_others_wrote_in_an_md_card_is_lit(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn lines_of_others_that_come_with_a_save_do_not_scroll_a_card_at_its_end(cx: &mut TestAppContext) {
+    let long = "Some words\n\n".repeat(60);
+    let (_dir, path) = file_with(&format!("{long}**Quick** word\n"));
+    let (wb, cx) = open_typable(&path, cx);
+    wheel(cx, -100_000., 4);
+    edit_at(cx, 'Q');
+    cx.simulate_input("Z");
+    wheel(cx, -100_000., 4);
+    let y = first(cx, 'Q').y;
+    let theirs = "theirs\n\n".repeat(12);
+    replaced(&path, &format!("{long}**Quick** word\n\n{theirs}"));
+    pass(&wb, cx, HALF_A_SECOND);
+    assert!(on_disk(&path).contains("QZuick") && on_disk(&path).contains("theirs"));
+    for when in ["at once", "later"] {
+        let now = first(cx, 'Q').y;
+        assert!((now - y).abs() <= px(1.), "{when}: {y} {now}");
+        pass(&wb, cx, SECOND);
+    }
+}
+
+#[gpui::test]
 fn a_change_of_another_line_and_what_is_typed_both_stand(cx: &mut TestAppContext) {
     let (_dir, path) = file_with("one\n\ntwo\n\n**Quick** word\n\nlast\n");
     let (wb, cx) = open_typable(&path, cx);
