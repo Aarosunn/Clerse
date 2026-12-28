@@ -133,6 +133,7 @@ pub struct Workbench {
     pub(crate) clicked: bool,
     pub(crate) drag: Option<Point<Pixels>>,
     pub(crate) win_hold: Option<crate::canvas::drag::Hold>,
+    pub(crate) room: crate::canvas::room::Room,
     pub(crate) suppress_head_click: bool,
     from_hub: bool,
     pub(crate) cam_pending: Option<(f32, f32, f32)>,
@@ -444,6 +445,7 @@ impl Workbench {
             clicked: false,
             drag: None,
             win_hold: None,
+            room: Default::default(),
             suppress_head_click: false,
             from_hub: false,
             cam_pending: None,
@@ -653,6 +655,7 @@ impl Render for Workbench {
         let started = (self.live_ref().is_some_and(|l| l.stats.is_some())
             || self.fixture_stats.is_some())
         .then(std::time::Instant::now);
+        self.make_room(window);
         self.refresh(cx);
         if self.live_ref().is_some_and(|l| l.model.keys_to_box) {
             self.follow_model(window, cx);

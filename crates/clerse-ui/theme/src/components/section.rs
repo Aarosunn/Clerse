@@ -32,6 +32,7 @@ pub struct SectionFrame {
     shows: Shows,
     id: Option<ElementId>,
     field: Option<(NameField, f32)>,
+    outside: Vec<Outside>,
 }
 
 #[derive(PartialEq)]
@@ -58,6 +59,7 @@ pub fn section_frame(
         },
         id: None,
         field: None,
+        outside: vec![],
     }
 }
 
@@ -79,6 +81,11 @@ impl SectionFrame {
 
     pub fn title_field(mut self, field: NameField, room: f32) -> Self {
         self.field = Some((field, room));
+        self
+    }
+
+    pub fn outside(mut self, outside: Vec<Outside>) -> Self {
+        self.outside = outside;
         self
     }
 }
@@ -128,17 +135,24 @@ pub(super) fn fit_title(
     (cut, w)
 }
 
+fn bulges(outside: &[Outside]) -> Vec<shapes::Bulge> {
+    outside.iter().map(Outside::bulge).collect()
+}
+
 impl RenderOnce for SectionFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (shows, field) = (self.shows, self.field);
+        let (shows, field, outside) = (self.shows, self.field, self.outside);
         let Some(id) = self.id else {
-            return shows.draw(field, window, cx);
+            return shows.draw(field, outside, window, cx);
         };
         let within = px(shows.size.0);
-        let edited = (field.is_some()).then(|| shows.draw(field, window, cx));
-        let section = gpui::kept(id, within, shows, |shows, w, cx| shows.draw(None, w, cx));
-        match edited {
-            Some(edited) => section.instead(edited).into_any_element(),
+        let changing = field.is_some() || !outside.is_empty();
+        let changing = changing.then(|| shows.draw(field, outside, window, cx));
+        let section = gpui::kept(id, within, shows, |shows, w, cx| {
+            shows.draw(None, vec![], w, cx)
+        });
+        match changing {
+            Some(now) => section.instead(now).into_any_element(),
             None => section.into_any_element(),
         }
     }
@@ -148,6 +162,7 @@ impl Shows {
     fn draw(
         &self,
         field: Option<(NameField, f32)>,
+        outside: Vec<Outside>,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
@@ -168,50 +183,51 @@ impl Shows {
             None => (title.into_any_element(), title_w),
         };
         let tab_w = TITLE_X + DOT + DOT_GAP + title_w + TAIL;
-        let line = if self.state == SectionState::Waiting {
-            SECTION_LINE_WAITING
-        } else {
-            SECTION_LINE
+        let line = match (self.state, self.plain, self.dim) {
+            (SectionState::Waiting, ..) => SECTION_LINE_WAITING,
+            (_, false, _) => SECTION_LINE,
+            (_, true, false) => SECTION_ALONE_LINE,
+            (_, true, true) => FRAME,
         };
-        let fill = if self.dim {
-            SECTION_BOX_DIM_A
-        } else {
-            SECTION_BOX_A
+        let fill = match (self.plain, self.dim) {
+            (false, false) => SECTION_BOX_A,
+            (false, true) => SECTION_BOX_DIM_A,
+            (true, false) => SECTION_ALONE_A,
+            (true, true) => SECTION_ALONE_DIM_A,
         };
-        let shape = canvas(
-            |_, _, _| {},
-            move |b, _, window, _| {
-                let k = f32::from(window.rem_size()) / 16.;
-                let o = shapes::section_outline(w, h, tab_w.round());
-                let line = (SECTION_LINE_WIDTH, color(line));
-                shapes::paint_curves(window, b, &o, k, color_a(fill), Some(line));
-            },
-        )
-        .absolute()
-        .size_full()
-        .into_any_element();
         let shape = if self.plain {
-            let (fill, line) = match self.dim {
-                true => (SECTION_ALONE_DIM_A, FRAME),
-                false => (SECTION_ALONE_A, SECTION_ALONE_LINE),
-            };
             let paint = move |b, (), window: &mut Window, _: &mut App| {
                 let k = f32::from(window.rem_size()) / 16.;
-                window.paint_quad(gpui::quad(
-                    b,
-                    px(SECTION_RADIUS * k),
-                    color_a(fill),
-                    shapes::hairline(px(SECTION_LINE_WIDTH * k)),
-                    color(line),
-                    Default::default(),
-                ));
+                let (fill, line) = (color_a(fill), color(line));
+                let width = shapes::hairline(px(SECTION_LINE_WIDTH * k));
+                if outside.is_empty() {
+                    let none = Default::default();
+                    let r = px(SECTION_RADIUS * k);
+                    window.paint_quad(gpui::quad(b, r, fill, width, line, none));
+                    return;
+                }
+                let half = f32::from(width) / k / 2.;
+                let o = shapes::plain_outline(w, h, half).left_side_round(&bulges(&outside));
+                shapes::paint_curves(window, b, &o, k, fill, Some((SECTION_LINE_WIDTH, line)));
             };
             canvas(|_, _, _| {}, paint)
                 .absolute()
                 .size_full()
                 .into_any_element()
         } else {
-            shape
+            canvas(
+                |_, _, _| {},
+                move |b, _, window, _| {
+                    let k = f32::from(window.rem_size()) / 16.;
+                    let o = shapes::section_outline(w, h, tab_w.round())
+                        .left_side_round(&bulges(&outside));
+                    let line = (SECTION_LINE_WIDTH, color(line));
+                    shapes::paint_curves(window, b, &o, k, color_a(fill), Some(line));
+                },
+            )
+            .absolute()
+            .size_full()
+            .into_any_element()
         };
         let fill = color(self.state.dot());
         let dot = if self.state == SectionState::Working {

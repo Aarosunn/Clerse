@@ -136,6 +136,21 @@ pub fn fan_item_centres(anchor: Point<f32>, n: usize) -> Vec<Point<f32>> {
         .collect()
 }
 
+const HUB_OUT: f32 = 32.;
+
+fn fan_reach(hub: f32, items: &[f32]) -> Reach {
+    let centres = fan_item_centres(point(0., 0.), items.len());
+    let far = |least: f32, of: fn(&Point<f32>) -> f32| {
+        (centres.iter().zip(items))
+            .map(|(c, p)| (of(c) + FAN_BUTTON / 2.) * p)
+            .fold(least, f32::max)
+    };
+    Reach {
+        out: far(HUB_OUT * hub, |c| -c.x),
+        height: 2. * far(shapes::arc_bump_half_h(1.), |c| c.y.abs()),
+    }
+}
+
 pub fn fan_hit(anchor: Point<f32>, p: Point<f32>) -> bool {
     let dx = anchor.x - p.x;
     let dy = p.y - anchor.y;
@@ -262,14 +277,24 @@ pub fn arc_fan(
     closing: bool,
     key: impl Into<ElementId>,
     k: f32,
+    reached: &Reached,
 ) -> AnyElement {
-    let n = buttons.len();
+    let (n, reached) = (buttons.len(), reached.clone());
     let total = fan_duration_ms(n, closing);
     let base = div().absolute().left_0().top_0().size_0();
     motion::timeline(base, key, total, move |d, ms| {
         let (hub, items) = fan_progress(ms, n, closing);
         let d = d.child(fan_hub(edge_line, hub));
         let centres = fan_item_centres(point(0., 0.), n);
+        reached.set(if closing {
+            fan_reach(hub, &items)
+        } else {
+            let open = fan_reach(1., &vec![1.; n]);
+            Reach {
+                out: open.out * motion::LEFT_POPUP_IN.at(ms),
+                ..open
+            }
+        });
         d.children(
             buttons
                 .iter()
@@ -292,7 +317,7 @@ pub fn arc_fan(
 }
 
 fn fan_hub(edge_line: u32, reveal: f32) -> Div {
-    let (inside, out) = (3., 32.);
+    let inside = 3.;
     let half_h = shapes::arc_bump_half_h(1.);
     let shape = canvas(
         |_, _, _| {},
@@ -321,7 +346,7 @@ fn fan_hub(edge_line: u32, reveal: f32) -> Div {
     .top(u(half_h + 2.))
     .right(u(inside))
     .size_0();
-    let w = (inside + out + 4.) * reveal;
+    let w = (inside + HUB_OUT + 4.) * reveal;
     div()
         .absolute()
         .top(u(-half_h - 2.))

@@ -196,7 +196,8 @@ impl Carrying {
             .chain(others)
             .collect::<Vec<_>>()
         {
-            match self.place_in(d, tabs, p) {
+            let by = l.ui.slid.by(&d.layout);
+            match self.place_in(&l.ui.slid.drawn(d), by, tabs, p) {
                 Asked::Here(t, r) => return Some((Place::In(d.layout.root, t), r)),
                 Asked::Home => return None,
                 Asked::Next => {}
@@ -208,7 +209,7 @@ impl Carrying {
         Some((Place::Free, self.floats(p)))
     }
 
-    fn place_in(&mut self, d: &Drawn, tabs: &TabPlaces, p: Pt) -> Asked {
+    fn place_in(&mut self, d: &Drawn, aside: f32, tabs: &TabPlaces, p: Pt) -> Asked {
         let chat = d.layout.root;
         if chat != self.chat && !landing::over(d, p) {
             return Asked::Next;
@@ -231,7 +232,11 @@ impl Carrying {
                 .is_none_or(|(at, _)| *at != (chat, t))
             {
                 let got = landing::preview(d, self.held, t, &row);
-                self.last_asked = Some(((chat, t), got.and_then(|(s, r)| Some((s, r?)))));
+                let home = |s: SectionLayout| SectionLayout {
+                    x: s.x - f64::from(aside),
+                    ..s
+                };
+                self.last_asked = Some(((chat, t), got.and_then(|(s, r)| Some((home(s), r?)))));
             }
             let got = self.last_asked.as_ref().and_then(|(_, got)| got.as_ref());
             return got.map_or(Asked::Home, |(_, r)| Asked::Here(t, *r));

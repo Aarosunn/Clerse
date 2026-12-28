@@ -27,7 +27,8 @@ impl Workbench {
         let sel = self.scene.selected?;
         let id = (self.scene.windows.iter()).find(|w| w.id == sel)?.section?;
         let s = (self.scene.sections.iter()).find(|s| s.id == id)?;
-        Some(s.tiled.as_ref().and_then(|t| t.alone).unwrap_or(s.rect))
+        let r = s.tiled.as_ref().and_then(|t| t.alone).unwrap_or(s.rect);
+        Some(self.at_home(Some(id), r))
     }
 
     pub(crate) fn target_camera(&self) -> Camera {

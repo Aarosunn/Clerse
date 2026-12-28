@@ -212,6 +212,7 @@ fn left_popup_demo(chat: R) -> Div {
             false,
             Some(max_h),
             LEFT_POPUP_PAD,
+            &Reached::default(),
             body,
         )),
     )
@@ -266,6 +267,7 @@ fn btw_list_demo(chat: R) -> Div {
             true,
             Some(max_h),
             LEFT_POPUP_PAD,
+            &Reached::default(),
             body,
         )),
     )
@@ -316,6 +318,7 @@ fn tools_panel_demo(chat: R) -> Div {
             true,
             Some(max_h),
             LEFT_POPUP_BARE,
+            &Reached::default(),
             body,
         )),
     )
@@ -374,6 +377,7 @@ fn fan_demo(chat: R) -> Div {
             false,
             "gallery-fan",
             1.,
+            &Reached::default(),
         )),
     )
 }

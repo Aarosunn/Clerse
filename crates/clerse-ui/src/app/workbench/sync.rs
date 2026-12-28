@@ -367,9 +367,6 @@ impl Workbench {
 
     pub(crate) fn follow(&mut self, c: Rect) {
         let section = self.selected_section();
-        let Source::Live(l) = &mut self.source else {
-            return;
-        };
         let Some(sel) = self.scene.selected else {
             return;
         };
@@ -378,8 +375,11 @@ impl Workbench {
             .windows
             .iter()
             .find(|w| w.id == sel)
-            .map(|w| w.rect)
+            .map(|w| self.at_home(w.section, w.rect))
         else {
+            return;
+        };
+        let Source::Live(l) = &mut self.source else {
             return;
         };
         let t = follow_target(l, sel, r, section);

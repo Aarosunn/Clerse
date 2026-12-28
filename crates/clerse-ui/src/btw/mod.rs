@@ -17,6 +17,7 @@ use gpui::{
 };
 
 use crate::app::workbench::{FlashAt, Workbench};
+use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, WinId, WinKind};
 use crate::chat::input::Submitted;
 use crate::chat::live::{Live, unix_ms};
@@ -24,7 +25,7 @@ use crate::chat::note_editor::{NoteEditor, btw_box};
 use crate::chat::queue::Message;
 use crate::figures::Change;
 use crate::markdown::{Block, Inline};
-use crate::popups::after_close;
+use crate::popups::{after_close, popup_beside};
 use crate::state::BtwMode;
 use crate::state::unsent::Card;
 use crate::viewer::{view_of_win, view_win};
@@ -611,6 +612,7 @@ impl Workbench {
     pub(crate) fn btw_items(
         &self,
         rects: &[(WinId, Rect)],
+        beside: &mut Vec<Beside>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -625,12 +627,16 @@ impl Workbench {
         if let Some((p, mode, closing)) = shown
             && let Some(r) = rect(p.win)
         {
-            return vec![self.panel_el(p, mode, r, closing, window, cx)];
+            let (panel, by) = self.panel_el(p, mode, r, closing, window, cx);
+            beside.extend(by);
+            return vec![panel];
         }
         if let Some(f) = &self.btw.fixture
-            && let Some(r) = self.scene.selected.and_then(rect)
+            && let Some((win, r)) = self.scene.selected.and_then(|w| Some((w, rect(w)?)))
         {
-            return vec![self.fixture_el(f, r, cx)];
+            let (panel, by) = self.fixture_el(f, win, r, cx);
+            beside.extend(by);
+            return vec![panel];
         }
         vec![]
     }
@@ -657,7 +663,7 @@ impl Workbench {
         closing: bool,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> (AnyElement, Option<Beside>) {
         let focused = p.input.read(cx).focus.is_focused(window);
         let this = cx.entity().downgrade();
         let lit = matches!(mode, BtwMode::History { .. });
@@ -678,6 +684,7 @@ impl Workbench {
         };
         let inside = self.scene.expanded.is_some_and(|e| e.win == p.win);
         place(
+            p.win,
             r,
             ("btw-panel", p.serial),
             closing,
@@ -687,11 +694,18 @@ impl Workbench {
         )
     }
 
-    fn fixture_el(&self, f: &Fixture, r: Rect, cx: &mut Context<Self>) -> AnyElement {
+    fn fixture_el(
+        &self,
+        f: &Fixture,
+        win: WinId,
+        r: Rect,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, Option<Beside>) {
         let on = Rc::new(|_: usize, _: BtwAction, _: &mut Window, _: &mut App| {});
         let this = cx.entity().downgrade();
         let body = history_el(&f.rows, f.open, empty_text(false), on);
         place(
+            win,
             r,
             ("btw-panel", 0),
             false,
@@ -881,13 +895,14 @@ fn history_row(r: &HistoryRow, is_open: bool) -> ui::BtwRow {
 }
 
 fn place(
+    win: WinId,
     r: Rect,
     reveal: (&'static str, usize),
     closing: bool,
     lit: bool,
     inside: bool,
     parts: impl IntoIterator<Item = AnyElement>,
-) -> AnyElement {
+) -> (AnyElement, Option<Beside>) {
     let chat = gpui::Bounds::new(gpui::point(r.x, r.y), gpui::size(r.w, r.h));
     let (top, bottom, max_h) = ui::left_popup_bottom_place(chat, BTW_LIFT);
     let x = ui::left_popup_origin(ui::left_popup_rect(chat, top, 0.)).x;
@@ -902,29 +917,39 @@ fn place(
         .pl(u(18.))
         .pr(u(16.))
         .children(parts);
+    let reach = ui::Reached::default();
     let shell = div()
         .debug_selector(|| "btw-panel".into())
         .child(if inside {
             ui::left_popup_inside(reveal, closing, lit, Some(max_h), LEFT_POPUP_BARE, body)
         } else {
-            ui::left_popup(reveal, closing, lit, Some(max_h), LEFT_POPUP_BARE, body)
+            ui::left_popup(
+                reveal,
+                closing,
+                lit,
+                Some(max_h),
+                LEFT_POPUP_BARE,
+                &reach,
+                body,
+            )
         });
     if inside {
-        return at(r.x + ui::LEFT_POPUP_INSIDE_INSET, top)
+        let panel = at(r.x + ui::LEFT_POPUP_INSIDE_INSET, top)
             .flex()
             .flex_col()
             .justify_end()
             .min_h(u(bottom - top))
-            .child(shell)
-            .into_any_element();
+            .child(shell);
+        return (panel.into_any_element(), None);
     }
-    at(x, top - room_t)
+    let panel = at(x, top - room_t)
         .flex()
         .flex_col()
         .justify_end()
         .min_h(u(bottom - top + room_t + room_b))
-        .child(shell)
-        .into_any_element()
+        .child(shell);
+    let beside = popup_beside(win, r, ui::Hang::Up { top, bottom }, &reach);
+    (panel.into_any_element(), Some(beside))
 }
 
 #[cfg(test)]

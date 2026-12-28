@@ -41,6 +41,7 @@ mod motion_off;
 mod new_canvas;
 mod new_parts;
 mod notes;
+mod outline;
 mod outputs;
 mod panels;
 mod partial;
