@@ -24,7 +24,8 @@ Research and proposal of 2026-12-21: what must change so that a chat can run on 
 | 4.5 | `/compact` | Claude: sent as text. Codex: its own call. Antigravity: not available |
 | 4.6 | Slash commands, skills | Claude's own list. Codex: only Clerse's commands and `/compact`; its skills are not listed |
 | 4.6 | Instruction files | No notice when a folder has only `CLAUDE.md` and the chat runs on Codex |
-| 4.6 | Clerse's own instructions | One: how to draw a figure (`features/figures.md`), while `global/figures` is not `false`. Claude `--append-system-prompt`, Codex `additionalContext` of the first turn and after a change of the setting, Antigravity a second text block beside the first message. Codex and Antigravity: not tried with the real CLI (T15) |
+| 4.6 | Folders of a chat (ADR 0047) | Claude: see "The folders Claude gets" in §4.6. Codex and Antigravity get the first repo only |
+| 4.6 | Clerse's own instructions | How to draw a figure (`features/figures.md`), while `global/figures` is not `false`; Claude also where new rules go (§4.6). Claude `--append-system-prompt`, Codex `additionalContext` of the first turn and after a change of the setting, Antigravity a second text block beside the first message. Codex and Antigravity: not tried with the real CLI (T15) |
 | 4.6 | Attachments | Text and images on both |
 | 4.7 | Side question | Both, without approvals, on the account of the newest message; on Codex read-only and without MCP servers |
 | 4.7 | Agents, `spawn_agent` | Both (ADR 0026, 0031) |
@@ -309,6 +310,20 @@ The 6 characters are a hash of the whole path, not of `cwd_key`: `h = h * 31 + c
 **MCP servers.** Each CLI loads its own config, and that keeps working. *Change:* nothing, except for `spawn_agent` (§4.7).
 
 **Project instruction files.** Claude reads CLAUDE.md, and AGENTS.md only when there is no CLAUDE.md. Codex reads AGENTS.md; its `project_doc_fallback_filenames` setting can name CLAUDE.md; limit 32 KiB [V: [docs](https://learn.chatgpt.com/docs/agent-configuration/agents-md.md)]. agy reads AGENTS.md, GEMINI.md and `.agents/rules/` [V: [rules](https://antigravity.google/docs/rules)]. *Consequence:* **in a project with only CLAUDE.md, Codex and agy start without the project's rules.** *Change:* show a small notice in the chat. Best fix, by the user: put the rules in AGENTS.md and make CLAUDE.md import it.
+
+**The folders Claude gets** (built, ADR 0047; `give_settings`, `give_folders`, `tell` in `drivers/claude/command.rs`). It works in the chat's first repo, or in the Clerse folder when there is none. The chat, its side questions, descriptions, questions about the context and agents get the same:
+
+| Passed | When |
+|---|---|
+| `--add-dir <folder>`, once per folder: the other repos in their order, then the Clerse folder. With it `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` | there is such a folder. After a "no" to own settings (ADR 0032) the first repo is added too, before the others, and `--setting-sources user` follows |
+| the line of `REPOS.md`, in the one `--append-system-prompt`, after the text about figures | the chat has a repo, and the project's rules go to `clerse` or `linked` |
+| `autoMemoryDirectory`: `memory/` in the Clerse folder, in the one `--settings`, beside the `ConfigChange` hook or `disableAllHooks` | a blank project |
+
+- Tried by hand on 2026-12-27 with Claude Code 2.1.358 and Haiku: it reads `CLAUDE.md`, `.claude/rules` and skills of an added folder and may edit there. Imports with `@` out of an added folder are not followed, nor are links from its `.claude/rules` to outside.
+- Only the first repo's hooks run. That is how Claude works.
+- After a "no" each `CLAUDE.md` is still read, but the skills of the Clerse folder are off.
+- Not tried: two `--settings`, so there is never more than one.
+- Read in `claude --help` (2.1.358), not tried: `--system-prompt-snapshot` is on by default. A conversation keeps the system prompt of its first request until it is compacted, also when a later start passes another text. A line that comes or changes later may then reach an old chat only after that.
 
 **Attachments.** *Today:* `user_content` (`drivers/claude/lines.rs`) builds text, image and PDF blocks. *Codex:* image by URL or local path; no PDF type. *agy:* images, PDF, audio, video. *Change:* the driver converts. For a PDF on Codex, pass the file path as text and say so on the chip. Notes and chain links are text we add: nothing changes.
 
