@@ -1011,20 +1011,24 @@ fn fold_ends(cx: &mut VisualTestContext) {
     cx.executor().advance_clock(folds);
 }
 
-fn line_painted_at(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Pixels {
-    wb.update(cx, |t, cx| {
-        t.last.borrow_mut().clear();
-        cx.notify();
-    });
+fn line_starts(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Pixels> {
     draw(cx);
-    let chat = drawn(cx, "win-1".into()).expect("the chat");
-    wb.read_with(cx, |t, _| {
-        let last = t.last.borrow();
-        let [from_top] = last.values().copied().collect::<Vec<_>>()[..] else {
-            panic!("one line: {last:?}")
-        };
-        chat.top() + px(from_top * t.camera.zoom)
-    })
+    let mut starts: Vec<Pixels> = wb.read_with(cx, |t, _| {
+        (t.anchors.borrow().iter())
+            .filter(|(anchor, _)| matches!(anchor, Anchor::Line(..)))
+            .map(|(_, at)| at.center().y)
+            .collect()
+    });
+    starts.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    starts
+}
+
+fn line_starts_at(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Pixels {
+    let starts = line_starts(wb, cx);
+    let [start] = starts[..] else {
+        panic!("one line: {starts:?}")
+    };
+    start
 }
 
 #[gpui::test]
@@ -1173,7 +1177,7 @@ fn the_line_of_a_folded_call_starts_at_the_words_below_it(cx: &mut TestAppContex
     card_outside(&wb, cx, 1);
     draw(cx);
     fold_ends(cx);
-    let y = line_painted_at(&wb, cx);
+    let y = line_starts_at(&wb, cx);
     let words = drawn(cx, "reply-1-1".into()).expect("the words under the wrenches");
     assert!(words.top() < y && y < words.bottom(), "{y:?} in {words:?}");
 }
@@ -1206,22 +1210,8 @@ fn the_line_of_a_card_stays_at_its_own_row_while_the_rows_fold(cx: &mut TestAppC
         view_answer(&wb, cx, card);
     }
     super::clear::later(cx, 1000);
-    let lines = |cx: &mut VisualTestContext| {
-        wb.update(cx, |t, cx| {
-            t.last.borrow_mut().clear();
-            cx.notify();
-        });
-        draw(cx);
-        let chat = drawn(cx, "win-1".into()).expect("the chat");
-        let mut lines = wb.read_with(cx, |t, _| {
-            let at = |y: &f32| chat.top() + px(y * t.camera.zoom);
-            t.last.borrow().values().map(at).collect::<Vec<_>>()
-        });
-        lines.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        lines
-    };
     let own_rows = |when: &str, cx: &mut VisualTestContext| {
-        let lines = lines(cx);
+        let lines = line_starts(&wb, cx);
         let rows = ["tool-1-0-0", "tool-1-1-1"].map(|r| drawn(cx, r.into()).expect(r));
         assert_eq!(lines.len(), 2, "{when}: {lines:?}");
         for (y, row) in lines.iter().zip(rows) {
@@ -1242,7 +1232,7 @@ fn the_line_of_a_card_stays_at_its_own_row_while_the_rows_fold(cx: &mut TestAppC
     own_rows("while they fold", cx);
     super::clear::later(cx, 300);
     assert!(!folds(cx), "the fold is over");
-    let ys = lines(cx);
+    let ys = line_starts(&wb, cx);
     let words = drawn(cx, "reply-1-1".into()).expect("the words");
     let inside = |y: &Pixels| words.top() < *y && *y < words.bottom();
     assert!(!ys.is_empty() && ys.iter().all(inside), "{ys:?} {words:?}");
@@ -1259,7 +1249,7 @@ fn the_line_of_a_call_in_an_open_group_starts_at_its_own_row(cx: &mut TestAppCon
     tool_runs(&wb, cx, "t0", "Read", json!({"file_path": "a.rs"}));
     tool_ran(&wb, cx, "t1", "Read", json!({"file_path": "b.rs"}));
     card_outside(&wb, cx, 1);
-    let y = line_painted_at(&wb, cx);
+    let y = line_starts_at(&wb, cx);
     let row = drawn(cx, "tool-1-1-1".into()).expect("the row of b.rs");
     assert!(row.top() < y && y < row.bottom(), "{y:?} in {row:?}");
 }

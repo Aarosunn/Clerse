@@ -473,10 +473,6 @@ impl Workbench {
             self.queue_slide.retain(|&id, _| keep(id));
             self.controls.retain(keep);
         }
-        self.last.borrow_mut().retain(|a, _| match a {
-            Anchor::Line(w, to) => ids.contains(w) && ids.contains(to),
-            Anchor::Body(w) => ids.contains(w),
-        });
         let mut box_at = None;
         let mut placeholder = None;
         for w in &self.scene.windows {

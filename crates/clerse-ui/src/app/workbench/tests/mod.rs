@@ -2,6 +2,7 @@ use super::*;
 use crate::app::client::Incoming;
 use crate::canvas::camera::reveal;
 use crate::canvas::scene::{Composer, Span};
+use crate::chat::window::Anchor;
 use crate::fixtures;
 use crate::state::Model;
 use crate::state::tests::{heads_branch, node};
