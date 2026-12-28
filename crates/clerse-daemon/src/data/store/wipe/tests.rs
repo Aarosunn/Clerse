@@ -1153,7 +1153,7 @@ fn purge_deleted_passes_a_wipe() {
     let w = world();
     let of_branch = w.wipe(w.inner);
     let wipe = w.wipe(w.chat);
-    assert!(w.s.purge_deleted(AT + 1).unwrap() > 0);
+    assert!(w.s.purge_deleted(AT + 1).unwrap().rows > 0);
     assert_eq!(w.s.wipes().unwrap(), []);
     let left = "SELECT (SELECT count(*) FROM wipe_branches) + (SELECT count(*) FROM wipe_cards)";
     let left: i64 = w.s.db().query_row(left, [], |r| r.get(0)).unwrap();

@@ -136,7 +136,7 @@ fn an_old_fork_stays_in_ask_after_its_deleted_sibling_is_purged() {
     assert!(store.soft_delete_node(u2).unwrap());
     let late = user_or_reply(&store, proj, Some(a1), Role::User);
 
-    assert!(store.purge_deleted(i64::MAX).unwrap() > 0);
+    assert!(store.purge_deleted(i64::MAX).unwrap().rows > 0);
     assert!(store.get_node(u2).unwrap().is_none(), "u2 was purged");
     for (node, head) in [(fork, fork), (fork_reply, fork), (late, late)] {
         assert_eq!(store.window_head(node).unwrap(), Some(head), "node {node}");
