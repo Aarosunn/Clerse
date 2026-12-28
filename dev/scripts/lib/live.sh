@@ -42,6 +42,7 @@ live_init() {
   mkdir -p "$live_work/project" "$live_work/data" "$live_work/transcripts" "$live_work/tasks" || return
   export CLERSE_SOCKET=$live_work/clerse.sock
   export CLERSE_DATA_DIR=$live_work/data
+  unset CLERSE_HOME
   export CLERSE_TRANSCRIPTS_DIR=$live_work/transcripts
   export CLERSE_TASKS_DIR=$live_work/tasks
   export CLERSE_CODEX_BIN=none

@@ -895,6 +895,7 @@ fn the_menu_sends_project_and_owner_chat_updates_and_keeps_archived_ones() {
         project_id: 1,
         collection_id: Some(2),
         state: None,
+        rules_go: None,
     };
     assert_eq!(m.perform(Action::Send(up.clone())), vec![up]);
     let chat = |by| Call::ChatUpdate {

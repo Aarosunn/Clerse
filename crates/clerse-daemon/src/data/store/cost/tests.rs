@@ -225,7 +225,7 @@ fn cost_report_aggregates_per_turn_cost_tz_buckets_archived_canvases_and_tokens(
     let active = store.add_project("/p/clerse", "clerse").unwrap();
     let archived = store.add_project("/p/old", "old-lab").unwrap();
     store
-        .update_project(archived.id, None, Some(ItemState::Archived))
+        .update_project(archived.id, None, Some(ItemState::Archived), None, None)
         .unwrap()
         .unwrap();
 

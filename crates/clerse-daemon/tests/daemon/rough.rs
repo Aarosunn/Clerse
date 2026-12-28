@@ -74,6 +74,7 @@ impl Daemon {
         let child = Command::new(env!("CARGO_BIN_EXE_clerse-daemon"))
             .env("CLERSE_SOCKET", d.join("run/clerse.sock"))
             .env("CLERSE_DATA_DIR", d.join("data"))
+            .env_remove("CLERSE_HOME")
             .env("CLERSE_CLAUDE_BIN", d.join("claude.sh"))
             .env("CLERSE_CODEX_BIN", "none")
             .env("CLERSE_AGY_BIN", "none")

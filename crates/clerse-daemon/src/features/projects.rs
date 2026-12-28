@@ -1,9 +1,13 @@
 use super::chat::not_found;
+use super::clerse_folder::{are_all_in, with_folder};
 use crate::App;
 use crate::errors::{bad_request, internal};
 use crate::features::collections;
 use crate::in_time::Late;
-use clerse_protocol::{CollectionId, Event, ItemState, Project, ProjectId, ProjectPatch, RpcError};
+use clerse_protocol::{
+    CollectionId, Event, INBOX, ItemState, Project, ProjectId, ProjectPatch, RpcError, RulesGo,
+};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,16 +17,30 @@ pub(crate) fn update_project(
     id: ProjectId,
     collection_id: Option<CollectionId>,
     state: Option<ItemState>,
+    rules_go: Option<RulesGo>,
 ) -> Result<Project, RpcError> {
     if state == Some(ItemState::Unknown) {
         return Err(bad_request(super::chat::UNKNOWN_STATE));
     }
+    if rules_go == Some(RulesGo::Unknown) {
+        let known = "rules_go is \"clerse\", \"linked\" or \"repo\"";
+        return Err(bad_request(known));
+    }
     let _order = app.workspace_changes();
-    let (p, changed) = app
-        .store
-        .update_project(id, collection_id, state)
-        .map_err(internal)?
-        .map_err(collections::refused)?;
+    let update = |home: Option<&str>| {
+        (app.store)
+            .update_project(id, collection_id, state, rules_go, home)
+            .map_err(internal)?
+            .map_err(collections::refused)
+    };
+    let without_folder = match rules_go {
+        None | Some(RulesGo::Repo) => None,
+        Some(_) => (app.store.get_project(id).map_err(internal)?).filter(|p| p.home.is_none()),
+    };
+    let (p, changed) = match without_folder {
+        Some(p) => with_folder(app, &p.name, |home| update(Some(home)))?,
+        None => update(None)?,
+    };
     if changed {
         app.emit_to_all(Event::ProjectUpdated { project: p.clone() });
         app.inbox_changed.notify_waiters();
@@ -33,7 +51,7 @@ pub(crate) fn update_project(
     Ok(p)
 }
 
-const FOLDER_WAIT: Duration = Duration::from_secs(3);
+pub(super) const FOLDER_WAIT: Duration = Duration::from_secs(3);
 
 pub(crate) fn folder_at(looking: &Late, path: &str) -> Result<(String, String), RpcError> {
     let named = PathBuf::from(path);
@@ -67,24 +85,53 @@ pub(crate) fn add_project(
         let _order = app.workspace_changes();
         match app.store.project_at(path).map_err(internal)? {
             Some(p) => p,
-            None => {
-                let p = match collection_id {
-                    Some(c) => app
-                        .store
-                        .add_project_in(path, name, c)
-                        .map_err(internal)?
-                        .map_err(collections::refused)?,
-                    None => app.store.add_project(path, name).map_err(internal)?,
-                };
-                app.emit_to_all(Event::ProjectUpdated { project: p.clone() });
-                return Ok(p);
-            }
+            None => return add_row(app, Some(path), name, collection_id),
         }
     };
     if known.state == ItemState::Archived {
         return restore(app, known.id);
     }
     Ok(known)
+}
+
+pub(crate) fn create_project(
+    app: &Arc<App>,
+    name: Option<&str>,
+    collection_id: Option<CollectionId>,
+) -> Result<Project, RpcError> {
+    let _order = app.workspace_changes();
+    let given = name.map(str::trim).filter(|n| !n.is_empty());
+    let name = match given {
+        Some(name) => name.to_owned(),
+        None => {
+            let projects = app.store.list_projects().map_err(internal)?;
+            let taken: HashSet<String> = projects.into_iter().map(|p| p.name).collect();
+            let mut names = (1..).map(|n| format!("Project {n}"));
+            let free = names.find(|name| !taken.contains(name));
+            free.expect("numbers do not end")
+        }
+    };
+    add_row(app, None, &name, collection_id)
+}
+
+fn add_row(
+    app: &Arc<App>,
+    path: Option<&str>,
+    name: &str,
+    collection_id: Option<CollectionId>,
+) -> Result<Project, RpcError> {
+    let add = |path: &str, home: Option<&str>| {
+        (app.store)
+            .add_project_in(path, name, collection_id.unwrap_or(INBOX), home)
+            .map_err(internal)?
+            .map_err(collections::refused)
+    };
+    let p = match path {
+        Some(path) if are_all_in(app, path)? => add(path, None)?,
+        _ => with_folder(app, name, |home| add(path.unwrap_or(home), Some(home)))?,
+    };
+    app.emit_to_all(Event::ProjectUpdated { project: p.clone() });
+    Ok(p)
 }
 
 pub(crate) fn restore_on_send(app: &Arc<App>, project: &Project) -> Result<(), RpcError> {

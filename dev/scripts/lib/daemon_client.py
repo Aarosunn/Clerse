@@ -279,6 +279,7 @@ class DaemonHarness:
         env["CLERSE_AGY_BIN"] = "none"
         env["CLERSE_SOCKET"] = str(self.sock_path)
         env["CLERSE_DATA_DIR"] = str(self.data_dir)
+        env.pop("CLERSE_HOME", None)
         env["CLERSE_TRANSCRIPTS_DIR"] = str(self.transcripts_dir)
         env["CLERSE_TASKS_DIR"] = str(self.tasks_dir)
         env["RUST_LOG"] = env.get("RUST_LOG", "clerse_daemon=info")

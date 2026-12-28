@@ -1376,6 +1376,7 @@ fn chat_and_project_updates_round_trip_and_old_rows_read() {
             project_id: 1,
             collection_id: Some(3),
             state: None,
+            rules_go: None,
         }
     );
     let r = parse(json!({"id": 3, "method": "project.list",
@@ -1417,6 +1418,55 @@ fn chat_and_project_updates_round_trip_and_old_rows_read() {
     let v = serde_json::to_value(&restored).unwrap();
     assert_eq!(v["restored_at"], 9);
     assert_eq!(serde_json::from_value::<Project>(v).unwrap(), restored);
+}
+
+#[test]
+fn a_projects_folder_and_where_its_rules_go_are_optional() {
+    let blank = json!({"id": 1, "path": "/c/x", "name": "x", "created_at": 5, "home": "/c/x",
+        "rules_go": "clerse"});
+    let p: Project = serde_json::from_value(blank.clone()).unwrap();
+    assert_eq!(p.home.as_deref(), Some("/c/x"));
+    assert_eq!(p.rules_go, RulesGo::Clerse);
+    assert_eq!(serde_json::to_value(&p).unwrap(), blank);
+    let old = json!({"id": 1, "path": "/x", "name": "x", "created_at": 5});
+    let p: Project = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!((p.home.as_deref(), p.rules_go), (None, RulesGo::Repo));
+    assert_eq!(serde_json::to_value(&p).unwrap(), old);
+    let newer: RulesGo = serde_json::from_value(json!("elsewhere")).unwrap();
+    assert_eq!(newer, RulesGo::Unknown);
+    for (method, params, call) in [
+        (
+            "project.create",
+            json!({}),
+            Call::ProjectCreate {
+                name: None,
+                collection_id: None,
+            },
+        ),
+        (
+            "project.create",
+            json!({"name": "x", "collection_id": 3}),
+            Call::ProjectCreate {
+                name: Some("x".into()),
+                collection_id: Some(3),
+            },
+        ),
+        (
+            "project.update",
+            json!({"project_id": 1, "rules_go": "linked"}),
+            Call::ProjectUpdate {
+                project_id: 1,
+                collection_id: None,
+                state: None,
+                rules_go: Some(RulesGo::Linked),
+            },
+        ),
+    ] {
+        let v = json!({"id": 1, "method": method, "params": params});
+        let r = parse(v.clone());
+        assert_eq!(r.call, call);
+        assert_eq!(serde_json::to_value(&r).unwrap(), v);
+    }
 }
 
 #[test]

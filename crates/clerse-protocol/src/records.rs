@@ -118,6 +118,23 @@ impl ItemState {
     }
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RulesGo {
+    Clerse,
+    Linked,
+    #[default]
+    Repo,
+    #[serde(other)]
+    Unknown,
+}
+
+impl RulesGo {
+    fn is_repo(&self) -> bool {
+        *self == RulesGo::Repo
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Project {
     pub id: ProjectId,
@@ -134,6 +151,10 @@ pub struct Project {
     /// an archive does not count.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restored_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
+    #[serde(default, skip_serializing_if = "RulesGo::is_repo")]
+    pub rules_go: RulesGo,
 }
 
 impl Default for Project {
@@ -146,6 +167,8 @@ impl Default for Project {
             collection_id: INBOX,
             state: ItemState::Active,
             restored_at: None,
+            home: None,
+            rules_go: RulesGo::Repo,
         }
     }
 }

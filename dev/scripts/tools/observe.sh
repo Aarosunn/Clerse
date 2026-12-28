@@ -865,6 +865,7 @@ cmd_run() {
     local sb="$out_dir/sandbox"
     mkdir -p "$sb/data" "$sb/transcripts" "$sb/tasks"
     export CLERSE_DATA_DIR="$sb/data"
+    unset CLERSE_HOME
     export CLERSE_SOCKET="$sb/clerse.sock"
     export CLERSE_TRANSCRIPTS_DIR="$sb/transcripts"
     export CLERSE_TASKS_DIR="$sb/tasks"

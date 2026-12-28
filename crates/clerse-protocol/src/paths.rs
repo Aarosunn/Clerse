@@ -17,6 +17,19 @@ pub fn data_dir() -> PathBuf {
     project_dirs().data_dir().to_path_buf()
 }
 
+pub fn clerse_home() -> PathBuf {
+    if let Some(p) = std::env::var_os("CLERSE_HOME").filter(|p| !p.is_empty()) {
+        return p.into();
+    }
+    if std::env::var_os("CLERSE_DATA_DIR").is_some() {
+        return data_dir().join("projects");
+    }
+    directories::BaseDirs::new()
+        .expect("no home directory; set CLERSE_HOME")
+        .home_dir()
+        .join(".clerse")
+}
+
 fn project_dirs() -> directories::ProjectDirs {
     directories::ProjectDirs::from("dev", "clerse", "clerse")
         .expect("no home directory; set CLERSE_DATA_DIR and CLERSE_SOCKET")

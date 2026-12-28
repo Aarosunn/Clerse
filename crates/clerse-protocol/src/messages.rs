@@ -3,8 +3,8 @@ use crate::events::EventMsg;
 use crate::records::{
     AccountId, AgentId, AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasFull,
     CanvasLayout, CollectionId, Decision, FolderChoice, ItemState, MessageId, Node, NodeId,
-    PermissionMode, ProjectId, SavedPromptId, ShellId, TurnOptions, ViewId, ViewItem, ViewPlace,
-    ViewState,
+    PermissionMode, ProjectId, RulesGo, SavedPromptId, ShellId, TurnOptions, ViewId, ViewItem,
+    ViewPlace, ViewState,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -31,6 +31,8 @@ pub enum Call {
         collection_id: Option<CollectionId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         state: Option<ItemState>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rules_go: Option<RulesGo>,
     },
     /// → `Project[]`, one per update in the order given.
     #[serde(rename = "project.update_many")]
@@ -89,6 +91,13 @@ pub enum Call {
     #[serde(rename = "project.add")]
     ProjectAdd {
         path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        collection_id: Option<CollectionId>,
+    },
+    #[serde(rename = "project.create")]
+    ProjectCreate {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         collection_id: Option<CollectionId>,
     },

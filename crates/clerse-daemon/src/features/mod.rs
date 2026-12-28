@@ -9,6 +9,7 @@ pub(crate) mod canvas_chats;
 pub(crate) mod changed;
 pub(crate) mod chat;
 pub(crate) mod clear;
+pub(crate) mod clerse_folder;
 pub(crate) mod collections;
 pub(crate) mod commands;
 pub(crate) mod context;
