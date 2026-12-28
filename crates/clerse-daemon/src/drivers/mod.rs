@@ -51,7 +51,7 @@ pub(crate) fn no_command(driver: Driver, prompt: &str, attached: bool) -> Option
     }
 }
 
-pub(crate) fn takes_views(driver: Driver, prompt: &str) -> bool {
+pub(crate) fn takes_attachments(driver: Driver, prompt: &str) -> bool {
     driver != Driver::Codex || !codex::is_compact(prompt)
 }
 

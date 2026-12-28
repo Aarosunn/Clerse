@@ -1,6 +1,6 @@
 use super::message::WHO_WROTE_IT;
 use super::{DENY_NOTE, Place, Plan, not_hidden, one_time_notes, root_of, went_on};
-use crate::data::store::{Along, NewAttachment, NewBranch};
+use crate::data::store::{Along, NewAttachment, NewBranch, Step};
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::attachments::{input_of, new_attachment};
 use crate::features::plan::PlanNote;
@@ -8,7 +8,7 @@ use crate::features::{clear, inbox, mode, reports, saved_prompts};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentId, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Event, Node,
-    NodeContent, NodeStatus, RpcError,
+    NodeContent, NodeId, NodeStatus, RpcError,
 };
 
 pub(super) struct Stored {
@@ -58,13 +58,15 @@ pub(super) fn store(
     for a in new {
         with.add(a);
     }
+    let line = clear::epoch_suffix(&place.chain, plan.epoch);
     let (plan_note, deny_from) = match plan.last {
-        Some(p) => {
-            let goes_on = !place.resend && !place.is_draft && place.head.is_some();
-            let (note, deny) = one_time_notes(app, p, plan.account, goes_on)?;
-            (note, deny.then_some(p))
+        Some(p) if plan.takes_attachments => {
+            let goes_on = place.head.filter(|_| !place.is_draft);
+            let first = goes_on.and_then(|head| first_reply(line, head));
+            let (note, deny) = one_time_notes(app, p, plan.account, first)?;
+            (note, first.filter(|_| deny))
         }
-        None => (None, None),
+        _ => (None, None),
     };
     let plan_note = plan_note.map(|n| {
         let at = with.note("Plan changes from a side question", n.text());
@@ -74,8 +76,10 @@ pub(super) fn store(
         with.note("Side-question denials", DENY_NOTE.to_owned());
     }
     let resent = place.resend.then_some(place.target.id);
-    let line = clear::epoch_suffix(&place.chain, plan.epoch);
-    let reports = reports::owed(app, line, resent)?;
+    let reports = match plan.takes_attachments {
+        true => reports::owed(app, line, resent)?,
+        false => vec![],
+    };
     for report in &reports {
         if let Some((name, text)) = &report.note {
             with.note(name, text.clone());
@@ -139,6 +143,11 @@ pub(super) fn store(
         attachments: with.into_inputs(),
         plan_note,
     })
+}
+
+fn first_reply(line: &[Step], head: NodeId) -> Option<NodeId> {
+    let at = line.iter().position(|s| s.id == head)?;
+    line.get(at + 1).map(|s| s.id)
 }
 
 #[derive(Default)]
