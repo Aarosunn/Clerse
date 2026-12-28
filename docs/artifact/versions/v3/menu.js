@@ -123,7 +123,7 @@
   /* ---------- state ---------- */
   var S = { zone: 'list', sb: 0, L: { icons: false, mainW: 1000 }, overlay: null, cur: 0, showSb: lsGet('sidebar'), coll: null, list: 'recent', newColls: [], addColl: null, fdlg: null, search: null,
     pending: null, icur: 0,   /* pending is filled at the end of the script, once PENDING exists */
-    set: { sec: 0, zone: 'nav', timeout: 60, when: 0, wait: 0, urow: 0, ushut: [false, false, false, false], cby: 0, add: null, addErr: '', ren: null }, newRules: [], newFolders: [], daemon: null };
+    set: { sec: 0, zone: 'nav', timeout: 60, when: 0, wait: 0, reads: 0, urow: 0, ushut: [false, false, false, false], cby: 0, add: null, addErr: '', ren: null }, newRules: [], newFolders: [], daemon: null };
   var lastAgx = null, openedArch = null, root = null, DATA = 'filled', onOpenThread = null, sbSec = -1;   /* sbSec: the settings section the page scroll belongs to */
   function blank() { return DATA === 'blank'; }
   function empty(msg, sub, btnLabel) {
@@ -675,6 +675,8 @@ echo "pushed"`;
   var WHEN = [['Deny and keep going', 'The agent carries on without it.'], ['Deny and stop', "The turn stops until you're back; if agents work, only the request is denied."]];
   /* a question of the agent: it stays open, or it ends with the approval timeout */
   var ASKS = [['Wait until I answer', 'A question stays open however long it takes. Those of agents a chat started still time out.'], ["Don't wait", 'When the timeout passes, the agent decides and says what it assumed.']];
+  /* an agent that wants to read a terminal: it asks each time, or it cannot */
+  var READS = [['Ask', 'An agent asks each time and shows you the text first.'], ['Off', 'Agents cannot ask. You can still send them text.']];
   /* the answers to "This folder has its own Claude settings": [canvas, used]. A click changes one */
   var FOLDERS = [['clerse', true], ['dotfiles', false]];
   function foldersShown() { return blank() ? S.newFolders : FOLDERS; }
@@ -686,7 +688,7 @@ echo "pushed"`;
   var PM = null;
   function makePerms() {
     var el = document.createElement('div'); el.className = 'pm';
-    var row = 0, open = false, dcur = 0, list = rulesShown(), FIX = 3;   /* FIX: the rows above the always-allowed tools; the folders come after them */
+    var row = 0, open = false, dcur = 0, list = rulesShown(), FIX = 4;   /* FIX: the rows above the always-allowed tools; the folders come after them */
     function rows() { return FIX + list.length + foldersShown().length; }
     function on() { return S.set.zone === 'page'; }
     function draw() {
@@ -696,9 +698,11 @@ echo "pushed"`;
           '<div class="ctl"><div class="slider" data-act="slider"><i class="tr"><i style="width:' + f * 100 + '%"></i></i><i class="th" style="left:calc((100% - 16px) * ' + f + ')"></i></div><span class="cm-mono v">' + st.timeout + ' s</span></div></div>' +
         '<div class="srow" data-r="1"><div><div class="a">Questions</div><div class="b">' + ASKS[st.wait][1] + '</div></div>' +
           '<div class="cs-seg pm-ask">' + ASKS.map(function (w, i) { return '<span class="' + (i === st.wait ? 'on' : '') + '" data-pm="ask" data-i="' + i + '">' + w[0] + '</span>'; }).join('') + '</div></div>' +
-        '<div class="srow last" data-r="2"><div><div class="a">When the timeout passes</div><div class="b">' + WHEN[st.when][1] + '</div></div>' +
+        '<div class="srow" data-r="2"><div><div class="a">When the timeout passes</div><div class="b">' + WHEN[st.when][1] + '</div></div>' +
           '<div class="dd' + (open ? ' open' : '') + '"><span class="ddb" data-pm="dd">' + WHEN[st.when][0] + ic('chevron-down', 12) + '</span><div class="ddm">' + WHEN.map(function (w, i) {
-            return '<div class="' + (i === st.when ? 'on' : '') + (i === dcur ? ' cur' : '') + '" data-pm="w" data-i="' + i + '"><b>' + w[0] + '</b><span>' + w[1] + '</span></div>'; }).join('') + '</div></div></div></div>' +
+            return '<div class="' + (i === st.when ? 'on' : '') + (i === dcur ? ' cur' : '') + '" data-pm="w" data-i="' + i + '"><b>' + w[0] + '</b><span>' + w[1] + '</span></div>'; }).join('') + '</div></div></div>' +
+        '<div class="srow last" data-r="3"><div><div class="a">Reading terminals</div><div class="b">' + READS[st.reads][1] + '</div></div>' +
+          '<div class="cs-seg pm-ask">' + READS.map(function (w, i) { return '<span class="' + (i === st.reads ? 'on' : '') + '" data-pm="reads" data-i="' + i + '">' + w[0] + '</span>'; }).join('') + '</div></div></div>' +
         '<div class="lb">Always allowed <i>' + list.length + '</i><small>until you remove them</small></div>' +
         '<div class="cm-scard pm-rules">' + (list.length ? list.map(function (r, i) {
           return '<div class="srow rule' + (i === list.length - 1 ? ' last' : '') + '" data-r="' + (i + FIX) + '"><div class="a">' + ic(TOOL_IC[r[0]] || 'wrench', 15) + r[0] + '<span class="w">in ' + esc(r[1]) + '</span></div>' +
@@ -744,6 +748,7 @@ echo "pushed"`;
       else if (k === 'k' || k === 'ArrowUp') { row--; mark(); }
       else if ((k === 'h' || k === 'l' || k === 'ArrowLeft' || k === 'ArrowRight') && row === 0) { S.set.timeout = Math.max(10, Math.min(120, S.set.timeout + (k === 'h' || k === 'ArrowLeft' ? -5 : 5))); draw(); }
       else if (row === 1 && (k === 'h' || k === 'l' || k === 'ArrowLeft' || k === 'ArrowRight' || k === 'Enter')) { S.set.wait = k === 'Enter' ? 1 - S.set.wait : k === 'l' || k === 'ArrowRight' ? 1 : 0; draw(); }
+      else if (row === 3 && (k === 'h' || k === 'l' || k === 'ArrowLeft' || k === 'ArrowRight' || k === 'Enter')) { S.set.reads = k === 'Enter' ? 1 - S.set.reads : k === 'l' || k === 'ArrowRight' ? 1 : 0; draw(); }
       else if (k === 'Enter' && row === 2) { open = true; dcur = S.set.when; draw(); }
       else if (k === 'Enter' && row >= FIX + list.length) turnFolder(row - FIX - list.length);
       else if (k === 'd' && row >= FIX && row < FIX + list.length) { if (twice('dd', k)) remove(row - FIX); }
@@ -759,6 +764,7 @@ echo "pushed"`;
       if (t && t.dataset.pm === 'w') { S.set.when = +t.dataset.i; open = false; return draw(); }
       if (t && t.dataset.pm === 'dd') { open = !open; dcur = S.set.when; row = 2; return draw(); }
       if (t && t.dataset.pm === 'ask') { S.set.wait = +t.dataset.i; row = 1; return draw(); }
+      if (t && t.dataset.pm === 'reads') { S.set.reads = +t.dataset.i; row = 3; return draw(); }
       if (t && t.dataset.pm === 'fold') return turnFolder(+t.dataset.i);
       if (open) { open = false; return draw(); }
       mark();
@@ -1364,7 +1370,7 @@ echo "pushed"`;
   // window capture runs before any document capture listener, so the menu is modal for keys.
   window.addEventListener('keydown', onKey, true);
   window.ClerseMenu = { open: open, close: close, canvasKeys: canvasKeys,
-    set shells(f) { shellsOf = f; }, get daemon() { return S.daemon; }, folderAnswered: function (used) { var f = foldersShown()[0]; if (f) f[1] = used; S.pending = S.pending.filter(function (p) { return p.kind !== 'folder'; }); WT = null; S.icur = 0; emitPending(); }, get waits() { return S.set.wait === 0; },
+    set shells(f) { shellsOf = f; }, get daemon() { return S.daemon; }, folderAnswered: function (used) { var f = foldersShown()[0]; if (f) f[1] = used; S.pending = S.pending.filter(function (p) { return p.kind !== 'folder'; }); WT = null; S.icur = 0; emitPending(); }, get waits() { return S.set.wait === 0; }, get readsTerminals() { return S.set.reads === 0; },
     setData: function (d) { DATA = d === 'blank' ? 'blank' : 'filled'; WORKSPACES = DATA === 'blank' ? BLANK_WS : FILLED_WS; ARCHIVE = DATA === 'blank' ? BLANK_AR : FILLED_AR; S.cur = 0; S.icur = 0; emitPending(); if (root && root.parentNode) render(); },
     get pending() { return pendingCount(); },
     resetInbox: function () { S.pending = pendingFresh(); WT = null; S.icur = 0; emitPending(); if (root && root.parentNode) render(); },   /* the looks demos put the inbox back after deciding in it */

@@ -1601,7 +1601,7 @@
           </ul></section>
           <section><h3>Tools</h3><ul>
             <li>Send <kbd>demo read</kbd> <kbd>demo run</kbd> <kbd>demo fail</kbd> <kbd>demo ask</kbd> or <kbd>demo turn</kbd> (all); <kbd>demo subagents</kbd> or <kbd>demo subagents ask</kbd> (one needs permission); <kbd>demo shells</kbd> (one finishes: you tell Claude).</li>
-            <li>Terminal: <kbd>+</kbd> in the text box or on the rail.</li>
+            <li>Terminal: <kbd>+</kbd> in the text box or on the rail; <kbd>demo terminal</kbd>: Claude asks to read it.</li>
             <li>Drawings: <kbd>demo tree</kbd> <kbd>demo adder</kbd> <kbd>demo RC</kbd>.</li>
             <li>Ask card: <kbd>y</kbd> once &middot; <kbd>a</kbd> always &middot; <kbd>n</kbd> deny &middot; <kbd>d</kbd> defer &middot; <kbd>r</kbd> deny with reason. <kbd>demo ask rule</kbd>: a rule that asks every time &middot; <kbd>demo folder</kbd>: a folder's own settings.</li>
             <li><kbd>demo changed</kbd>: files a command changed &middot; <kbd>demo link</kbd>: a link shows its address first.</li>
@@ -4307,6 +4307,17 @@
       card.querySelector(".tperm-keys").addEventListener("click", ev => { const b = ev.target.closest("[data-k]"); if (b && pendingAsk) res({ k: b.dataset.k }); });
     }).then(a => a.k).finally(() => { clearInterval(countdown); pendingAsk = null; card.remove(); setMode("normal"); });
   };
+  /* v3: an agent asks to read a terminal. The card shows the very text it would get; yes or no, no "always", also in Bypass: what stands in a terminal may be a password. The setting off: it cannot ask, so it never reads */
+  const askTerm = async () => {
+    const sh = TW.lastOf(C), g = sh && sh.grab(true); await sayLine(sh ? "I'd like to see what your terminal says." : "There is no terminal open here."); if (!sh) return; if (window.ClerseMenu && !window.ClerseMenu.readsTerminals) { await sayLine("Reading terminals is off in your settings. If you want me to see it, use Send to chat on the terminal."); return; }
+    const el = document.createElement("div"); el.className = "tcmd"; el.innerHTML = `<button class="trow" type="button"><span class="ticon">${WRENCH}</span><span class="tk">Read terminal</span><span class="ta"></span><span class="tm">waiting</span><span class="tst off">\u2026</span></button><div class="tperm"><div class="tperm-q"><span>${who()} wants to read the terminal <code></code></span><span class="tperm-t"></span></div><pre class="tty-txt" tabindex="0" aria-label="The text it would get"></pre><div class="tperm-keys"><button type="button" data-k="y"><kbd>y</kbd>yes</button><button type="button" data-k="n"><kbd>n</kbd>no</button></div></div>`;
+    const row = el.firstChild, card = row.nextSibling, st = row.querySelector(".tst"), tm = row.querySelector(".tm"), tleft = card.querySelector(".tperm-t"), text = g ? g.text : "", LIMIT = 60, t0 = performance.now(); let countdown = 0; row.querySelector(".ta").textContent = card.querySelector("code").textContent = sh.label(); card.querySelector("pre").textContent = text || "(empty)";
+    dMsgs.insertBefore(el, dBox); toEnd(); dInput.blur(); setMode("request"); setStatus("waiting for you"); say("permission: y yes, n no");
+    const a = await new Promise((res, rej) => { const tick = () => { const left = Math.max(0, LIMIT - (performance.now() - t0) / 1000); tleft.textContent = `times out in ${Math.ceil(left)}s`; tleft.classList.toggle("soon", left <= 10); if (left <= 0) res({ k: "timeout" }); }; tick(); countdown = setInterval(tick, 250);
+      pendingAsk = { res, rej, replying: false, once: true, only: "yn" }; card.querySelector(".tperm-keys").addEventListener("click", ev => { const b = ev.target.closest("[data-k]"); if (b) res({ k: b.dataset.k }); }); }).finally(() => { clearInterval(countdown); pendingAsk = null; card.remove(); setMode("normal"); });
+    const yes = a.k === "y", said = yes ? `${text.split("\n").length} lines` : a.k === "n" ? "denied" : "timed out"; st.className = yes ? "tst ok" : "tst off"; st.textContent = yes ? "\u2713" : "\u2715"; tm.textContent = said;
+    el._items = [{ kind: "Read terminal", arg: sh.label(), meta: said, lines: yes ? text.split("\n") : [`Not read: ${said}.`] }]; finishTool(el, row, "Read terminal " + sh.label());
+    await sayLine(!yes ? "Okay, I'll go on without it." : /FAILED/.test(text) ? "One test fails: an_expired_request_is_logged_once finds two log lines where there should be one." : "Thanks, I can see it. Nothing in there needs a change from me."); };
   const READ_STEPS = [["Read", "crates/clerse-daemon/src/store.rs", 650, `${FILE_TEXT["crates/clerse-daemon/src/store.rs"].length} lines`],
                    ["Read", "crates/clerse-protocol/src/lib.rs", 480, `${FILE_TEXT["crates/clerse-protocol/src/lib.rs"].length} lines`],
                    ["Search", "\"parent_id\" in crates/, docs/", 700, `${SEARCH_HITS.length} hits`],
@@ -4399,7 +4410,7 @@
   docOn("keydown", ev => {
     if (!pendingAsk || asker() !== P || pendingAsk.replying || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     if (ev.target.matches?.("textarea, input")) return;   // typing somewhere else: the keys are text there
-    const k = ev.key.toLowerCase(); if (k.length !== 1 || !"yandr".includes(k) || k === "a" && pendingAsk.once) return;
+    const k = ev.key.toLowerCase(); if (k.length !== 1 || !(pendingAsk.only || "yandr").includes(k) || k === "a" && pendingAsk.once) return;
     ev.preventDefault(); ev.stopPropagation();
     if (k === "r") { if (pendingAsk.reply) pendingAsk.reply(); } else pendingAsk.res({ k });
   }, true);
@@ -4545,6 +4556,7 @@
   };
   const PLAN2 = ["Read how the store keeps the tree", "Run the daemon tests", "Update the composer test and the Enter handler", "Run the UI tests", "Sum up what changed"];
   const SCRIPTS = {
+    terminal: () => askTerm(),
     plan: async () => {
       await sayLine("This takes a few steps, so here is the plan.");
       planSet(["Read how the store keeps the tree", "Run the daemon tests", "Update the composer test and the Enter handler", "Run the UI tests", "Sum up what changed"]);
@@ -4881,7 +4893,7 @@
     const err = text.match(/\bdemo error( limit| login| start)?\b/i); if (err && nx("fail")) { runError(b, (err[1] || "").trim().toLowerCase()); return; }
     if (/^demo table$/i.test(text.trim())) { startTurnClock(); runScript("table", carry); return; }
     if (/^\/compact\b/.test(text.trim()) && cliNow() !== "antigravity") { startTurnClock(); runScript("compact", carry); return; }
-    const trig = text.match(new RegExp(`\\bdemo (subagents? ask|subagents?${nx("shells") ? "|shells" : ""}|read|live|run|fail|quiet|link|changed|ask rule|ask|turn${nx("edits") ? "|edit ask|edit fail|edit" : ""}${nx("question") ? "|question several|question" : ""}${nx("progress") ? "|plan start|plan 1|plan 2|plan finish|plan add|plan remove|plan" : ""})\\b`, "i"));   // tool-row demos (no clash with quick / medium / long)
+    const trig = text.match(new RegExp(`\\bdemo (terminal|subagents? ask|subagents?${nx("shells") ? "|shells" : ""}|read|live|run|fail|quiet|link|changed|ask rule|ask|turn${nx("edits") ? "|edit ask|edit fail|edit" : ""}${nx("question") ? "|question several|question" : ""}${nx("progress") ? "|plan start|plan 1|plan 2|plan finish|plan add|plan remove|plan" : ""})\\b`, "i"));   // tool-row demos (no clash with quick / medium / long)
     startTurnClock();
     const draws = !trig && GENUI.match(text); if (draws) { runScript("drawing", carry, () => runDraw(draws)); return; }
     if (trig) { runScript(trig[1].toLowerCase(), carry); return; }
