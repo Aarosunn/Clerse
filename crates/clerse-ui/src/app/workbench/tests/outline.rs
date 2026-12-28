@@ -6,12 +6,12 @@ use crate::state::side_windows::{SideKey, SideKind};
 use clerse_protocol::{
     CanvasLayout, SectionLayout, SectionTile, SplitDir, TileSplit, TileTree, TileWidth,
 };
-use clerse_theme::tokens::{
-    POPOUT_LINE, POPOUT_LINE_FOCUS, SECTION_ALONE_LINE, SECTION_LINE, SECTION_LINE_WAITING,
-};
+use clerse_theme::tokens::{POPOUT_LINE, POPOUT_LINE_FOCUS, SECTION_LINE, SECTION_LINE_WAITING};
 
 const CLEAR: f32 = 14.;
 const HALF_LINE: f32 = 0.75;
+const HEAD: f32 = 12.;
+const TAB: f32 = 32.;
 
 fn stored(root: NodeId, x: f64) -> SectionLayout {
     Home::new((400., 600.), false).layout(root, (x, 0.))
@@ -33,7 +33,7 @@ fn row_of_chats(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestC
         }
         l.ui.new_chat_size = Some((400., 600.));
         l.model.layout = Some(CanvasLayout {
-            sections: vec![stored(1, 0.), stored(10, -494.), stored(20, -974.)],
+            sections: vec![stored(1, 0.), stored(10, -494.), stored(20, -1002.)],
             ..Default::default()
         });
         l.model.select(Some(2));
@@ -219,25 +219,21 @@ fn the_line_keeps_its_margin_while_a_popup_opens_and_closes(cx: &mut TestAppCont
 fn the_plain_frame_of_a_chat_alone_goes_round_its_popup(cx: &mut TestAppContext) {
     let (wb, cx) = row_of_chats(cx);
     at_full_size(&wb, cx);
-    assert_eq!(outlines(cx, &[SECTION_ALONE_LINE]), [], "a plain box");
+    let closed = line(cx);
     toggle_list(&wb, cx);
     frames(cx, 40);
     let edge = popup_edge(cx).expect("the list is open");
-    let lines = outlines(cx, &[SECTION_ALONE_LINE]);
-    let [(round, _)] = lines[..] else {
-        panic!("one line goes round: {lines:?}")
-    };
-    let own = mark(cx, 1);
+    let (round, own) = (line(cx), mark(cx, 1));
     assert!(near(edge - round[0], CLEAR + HALF_LINE), "{edge} {round:?}");
     assert!(
         near(round[0] + round[2], f32::from(own.right()) + HALF_LINE)
-            && near(round[1], f32::from(own.top()) - HALF_LINE)
+            && near(round[1], f32::from(own.top()) - TAB - HALF_LINE)
             && near(round[1] + round[3], f32::from(own.bottom()) + HALF_LINE),
-        "the other sides are the box's: {round:?} {own:?}"
+        "the other sides are the section's: {round:?} {own:?}"
     );
     toggle_list(&wb, cx);
     frames(cx, 40);
-    assert_eq!(outlines(cx, &[SECTION_ALONE_LINE]), [], "the box again");
+    assert_eq!(line(cx)[2..], closed[2..], "the line as it was");
 }
 
 #[gpui::test]
@@ -253,21 +249,14 @@ fn a_chat_alone_has_the_line_the_tab_and_the_pin_of_every_section(cx: &mut TestA
         });
         draw(cx);
         let [left, top, right, bottom] = chat_seen(&wb, cx);
-        let half = (2. * HALF_LINE * zoom).max(1.) / 2.;
-        let [x, y, w, h] = line(cx);
-        let got = [x + half, y + half, x + w - half, y + h - half];
-        let (side, tab) = (14. * zoom, 32. * zoom);
-        let want = [
-            left - side,
-            top - 12. * zoom - tab,
-            right + side,
-            bottom + side,
-        ];
+        let side = CLEAR * zoom;
+        let want = [left - side, top - HEAD * zoom, right + side, bottom + side];
+        let got = alone_line(cx, zoom);
         assert!(same_place(got, want), "{zoom}: {got:?}, not {want:?}");
 
         let mut place = |name| cx.debug_bounds(name).unwrap_or_else(|| panic!("{name}"));
         let (title, pin) = (place("section-title"), place("section-pin-off"));
-        let middle = want[1] + tab / 2.;
+        let middle = want[1] - TAB * zoom / 2.;
         for at in [title.center().y, pin.center().y] {
             assert!(near(f32::from(at), middle), "{zoom}: in the tab, {at:?}");
         }
@@ -329,17 +318,8 @@ fn an_old_canvas_opens_with_each_chat_in_its_place_and_no_section_over_another(
 
 fn alone_line(cx: &mut VisualTestContext, zoom: f32) -> [f32; 4] {
     let half = (2. * HALF_LINE * zoom).max(1.) / 2.;
-    let border = format!(" {:?} ", color(SECTION_ALONE_LINE));
-    let k = cx.update(|w, _| w.scale_factor());
-    let mut lines: Vec<[f32; 4]> = (cx.scene().iter())
-        .filter(|l| l.contains(" quad ") && l.contains(&border))
-        .filter_map(|l| Some(drawn_at(l)?.0.map(|n| n / k)))
-        .collect();
-    lines.extend(outlines(cx, &[SECTION_ALONE_LINE]).iter().map(|l| l.0));
-    let [[x, y, w, h]] = lines[..] else {
-        panic!("one line round the chat: {lines:?}")
-    };
-    [x + half, y + half, x + w - half, y + h - half]
+    let [x, y, w, h] = line(cx);
+    [x + half, y + half + TAB * zoom, x + w - half, y + h - half]
 }
 
 fn chat_seen(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> [f32; 4] {
@@ -363,7 +343,7 @@ fn the_line_of_a_chat_alone_is_14_px_away_and_36_above_at_every_zoom(cx: &mut Te
         wb.update(cx, |t, _| t.camera.zoom = zoom);
         draw(cx);
         let [left, top, right, bottom] = chat_seen(&wb, cx);
-        let (side, above) = (CLEAR * zoom, 36. * zoom);
+        let (side, above) = (CLEAR * zoom, HEAD * zoom);
         let want = [left - side, top - above, right + side, bottom + side];
         let got = alone_line(cx, zoom);
         assert!(same_place(got, want), "{zoom}: {got:?}, not {want:?}");
@@ -382,7 +362,7 @@ fn a_chat_alone_and_its_popup_have_the_same_margin_in_every_frame(cx: &mut TestA
             let [left, top, right, bottom] = chat_seen(&wb, cx);
             let edge = popup_edge(cx).map_or(left, |edge| edge.min(left));
             past_the_box += usize::from(edge < left - CLEAR);
-            let want = [edge - CLEAR, top - 36., right + CLEAR, bottom + CLEAR];
+            let want = [edge - CLEAR, top - HEAD, right + CLEAR, bottom + CLEAR];
             let got = alone_line(cx, 1.);
             assert!(
                 same_place(got, want),
@@ -753,7 +733,7 @@ fn the_line_of_a_waiting_chat_alone_is_lit_all_the_way_round(cx: &mut TestAppCon
         panic!("one lit line: {lines:?}")
     };
     assert!(near(edge - round[0], CLEAR + HALF_LINE), "{edge} {round:?}");
-    assert_eq!(outlines(cx, &[SECTION_ALONE_LINE]), []);
+    assert_eq!(line(cx), round, "and no quiet one under it");
 }
 
 #[gpui::test]

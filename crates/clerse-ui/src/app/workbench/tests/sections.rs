@@ -1006,7 +1006,7 @@ fn the_views_tab_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppCon
 #[gpui::test]
 fn a_new_chat_is_placed_under_the_others_once_and_shown_at_the_held_zoom(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
-    let (first, chat) = (frame(&wb, cx), rect_of(&wb, cx, 1));
+    let first = frame(&wb, cx);
     wb.update(cx, |t, _| {
         t.glide = None;
         t.camera.zoom = 0.8;
@@ -1027,8 +1027,8 @@ fn a_new_chat_is_placed_under_the_others_once_and_shown_at_the_held_zoom(cx: &mu
     let new = new.expect("the new chat's place is stored");
     assert_eq!(
         (new.x as f32, new.y as f32),
-        (first.x, chat.y + chat.h + 120. - section::HEAD as f32),
-        "from chat to chat"
+        (first.x, first.y + first.h + 120. - section::HEAD as f32),
+        "from the section above to the chat"
     );
     assert_eq!(wb.read_with(cx, |t, _| t.target_camera().zoom), 0.8);
 }
@@ -1036,7 +1036,7 @@ fn a_new_chat_is_placed_under_the_others_once_and_shown_at_the_held_zoom(cx: &mu
 #[gpui::test]
 fn the_only_chat_closed_and_reopened_stores_no_place_and_is_shown(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
-    let chat = rect_of(&wb, cx, 1);
+    let section = wb.read_with(cx, |t, _| t.scene.sections[0].rect);
     let set_canvas = |cx: &mut VisualTestContext, off: bool| {
         wb.update(cx, |t, _| {
             let l = t.live_mut().unwrap();
@@ -1073,7 +1073,7 @@ fn the_only_chat_closed_and_reopened_stores_no_place_and_is_shown(cx: &mut TestA
         let vp = t.last_canvas.unwrap();
         (
             t.target_camera(),
-            camera::cam_fit(camera::chat_fit_box(chat), vp),
+            camera::cam_fit(camera::chat_fit_box(section), vp),
         )
     });
     let ((x, y), zoom) = want;

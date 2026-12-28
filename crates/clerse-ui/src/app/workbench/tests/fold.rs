@@ -1,7 +1,7 @@
 use super::requests::set_guard_clock;
 use super::views_windows::open_with_branch_card;
 use super::*;
-use clerse_theme::tokens::{FOLD_STRIP, TAB_SELECTED, TILE_TAB};
+use clerse_theme::tokens::{FOLD_STRIP, TILE_TAB};
 
 fn places(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<(WinId, Rect, bool)> {
     draw(cx);
@@ -44,7 +44,7 @@ fn the_section_of_a_folded_chat_alone_closes_round_it(cx: &mut TestAppContext) {
     let (open, round) = (rect_of(&wb, cx, 1), section(cx));
     wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Park(1), w, cx));
     draw(cx);
-    let h = TAB_SELECTED + FOLD_STRIP;
+    let h = TILE_TAB + FOLD_STRIP;
     assert_eq!(rect_of(&wb, cx, 1), Rect { h, ..open });
     let gone = open.h - h;
     let want = Rect {

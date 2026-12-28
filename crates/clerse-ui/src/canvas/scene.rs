@@ -36,7 +36,7 @@ impl Scene {
     }
 
     pub fn tiled(&self, w: &Win) -> bool {
-        let tiles = |s: &Section| s.tiled.as_ref().is_some_and(|t| t.alone.is_none());
+        let tiles = |s: &Section| s.tiled.is_some();
         w.kind == WinKind::Thread
             && (self.sections.iter()).any(|s| Some(s.id) == w.section && tiles(s))
     }
@@ -80,7 +80,6 @@ pub struct Section {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tiled {
     pub chat: clerse_protocol::NodeId,
-    pub alone: Option<Rect>,
     pub state: clerse_theme::components::SectionState,
     pub pinned: Option<bool>,
     pub gutters: Vec<crate::canvas::section::Gutter>,

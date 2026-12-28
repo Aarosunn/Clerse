@@ -74,7 +74,7 @@ impl Live {
             .chain(all.iter().map(|s| s.layout.clone()))
             .collect();
         let at = section::below(&new.layout, &others)?;
-        let frame = section::footprint(&at);
+        let frame = section::frame(&at);
         let calls = self.model.arrange(&[], &[at], None);
         self.send_all(calls);
         self.dirty = true;

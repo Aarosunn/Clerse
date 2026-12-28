@@ -182,15 +182,13 @@ fn a_chat_alone_stands_free_in_its_section_until_its_first_tile() {
     let one = settled(&open(&[], &[]));
     let r = solve(&one);
     assert_eq!(xywh(r.chat), [382., 124., 860., 900.]);
-    assert_eq!(xywh(r.frame), [368., 88., 888., 950.]);
-    assert_eq!(footprint(&one), r.chat);
+    assert_eq!(xywh(r.frame), [368., 112., 888., 926.]);
     assert!(r.tiles.is_empty() && r.gutters.is_empty());
 
     let two = settle(&one, &home(), &open(&[2], &[]));
     let r = solve(&two);
     assert_eq!(xywh(r.chat), [382., 124., 860., 900.]);
     assert_eq!(xywh(r.frame), [368., 112., 888. + 14. + 860., 926.]);
-    assert_eq!(footprint(&two), r.frame);
 
     let again = settle(&two, &home(), &open(&[], &[]));
     assert_eq!(xywh(solve(&again).frame), [368., 112., 888., 926.]);
@@ -497,8 +495,7 @@ fn is_a_tiling(d: &Drawn) {
         want.into_iter().collect()
     );
     let f = r.frame;
-    let (left, top) = if alone(s) { (14., 36.) } else { (14., 12.) };
-    assert_eq!((r.chat.x, r.chat.y), (f.x + left, f.y + top));
+    assert_eq!((r.chat.x, r.chat.y), (f.x + 14., f.y + 12.));
     for (i, (t, q)) in tiles.iter().enumerate() {
         let alone = *t == CHAT && s.col == leaf(CHAT);
         let h = if alone { INNER_MIN_H } else { (TILES.h)(t) } as f32;
@@ -621,12 +618,9 @@ fn a_chat_made_or_closed_is_shown_at_the_held_zoom_but_opening_a_canvas_is_not()
     let both = [a.clone(), b.clone()];
     let one = [a.clone()];
     let none = BTreeSet::new();
-    assert_eq!(
-        chats_changed(&one, &both, &b, &none, None),
-        Some(b.footprint())
-    );
+    assert_eq!(chats_changed(&one, &both, &b, &none, None), Some(b.frame()));
     let left = |root| chats_changed(&both, &one, &a, &none, root);
-    assert_eq!(left(Some(10)), Some(a.footprint()));
+    assert_eq!(left(Some(10)), Some(a.frame()));
     assert_eq!(left(None), None);
     assert_eq!(chats_changed(&both, &both, &a, &none, None), None);
     assert_eq!(chats_changed(&[], &one, &a, &none, None), None);
@@ -655,7 +649,7 @@ fn the_only_chat_reopened_from_the_new_chat_window_is_shown() {
             &closed,
             None
         ),
-        Some(a.footprint())
+        Some(a.frame())
     );
     assert_eq!(
         chats_changed(&[], std::slice::from_ref(&a), &a, &closed, None),
@@ -682,8 +676,9 @@ fn a_tiled_section_is_pushed_52_from_the_box_of_a_chat_alone() {
     };
     let moved = pushed(&[lone.clone(), tiled], &[], Some(mover));
     let top = frame(&moved[0]).y;
-    assert_eq!(top - (lone.footprint().y + lone.footprint().h), 80.);
-    assert_eq!(top - (lone.frame().y + lone.frame().h), 66.);
+    let chat = solve(&lone.layout).chat;
+    assert_eq!(top - (lone.frame().y + lone.frame().h), 80.);
+    assert_eq!(top - (chat.y + chat.h), 94.);
 }
 
 #[test]
@@ -697,8 +692,8 @@ fn a_new_chat_is_placed_120_under_the_lowest_one_at_the_left_edge() {
     let new = at(9, 0., 0.);
     let others = [at(1, 900., 500.), at(2, 300., 100.), new.clone()];
     let got = below(&new, &others).unwrap();
-    assert_eq!((got.x, got.y), (300., 900. - 14. + 120. - 12.));
-    assert_eq!(solve(&got).chat.y, footprint(&others[0]).y + 374. + 120.);
+    assert_eq!((got.x, got.y), (300., 900. + 120. - 12.));
+    assert_eq!(solve(&got).chat.y, 500. + 400. + 120.);
     assert_eq!(below(&new, std::slice::from_ref(&new)), None);
 }
 

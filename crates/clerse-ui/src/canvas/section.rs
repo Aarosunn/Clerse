@@ -23,7 +23,6 @@ use crate::viewer::panel::{self, CardLayout, CardTree};
 pub const GAP: f64 = 14.;
 pub const PAD: f64 = 14.;
 pub const HEAD: f64 = 12.;
-const ALONE_HEAD: f64 = 36.;
 pub const TAB: f64 = clerse_theme::tokens::TILE_TAB as f64;
 pub const CHAT_MIN_W: f64 = 390.;
 pub const CHAT_MIN_H: f64 = 300.;
@@ -663,10 +662,6 @@ impl Drawn {
         frame(&self.layout)
     }
 
-    pub fn footprint(&self) -> Rect {
-        footprint(&self.layout)
-    }
-
     pub fn same_tiles(&self, other: &Drawn) -> bool {
         let set = |d: &Drawn| -> HashSet<SectionTile> {
             let place = |t| match t {
@@ -686,7 +681,7 @@ impl Drawn {
 pub fn refitted(was: &[Drawn], now: &Drawn) -> Option<Rect> {
     let before = was.iter().find(|w| w.layout.root == now.layout.root)?;
     let wider = before.layout.w != now.layout.w;
-    (wider && !before.same_tiles(now)).then(|| now.footprint())
+    (wider && !before.same_tiles(now)).then(|| now.frame())
 }
 
 pub fn chats_changed(
@@ -705,12 +700,12 @@ pub fn chats_changed(
     let closed = left.is_some_and(|r| before.contains(&r) && !after.contains(&r));
     let opened = !before.contains(&now.layout.root);
     let reopened = !was.is_empty() && was_closed.contains(&now.layout.root);
-    ((!before.is_empty() && (closed || opened)) || reopened).then(|| now.footprint())
+    ((!before.is_empty() && (closed || opened)) || reopened).then(|| now.frame())
 }
 
 pub fn below(new: &SectionLayout, others: &[SectionLayout]) -> Option<SectionLayout> {
     let others = || others.iter().filter(|s| s.root != new.root);
-    let bottom = (others().map(footprint).map(|r| r.y + r.h)).reduce(f32::max)?;
+    let bottom = (others().map(frame).map(|r| r.y + r.h)).reduce(f32::max)?;
     Some(SectionLayout {
         x: others().map(|s| s.x).reduce(f64::min)?,
         y: top_under(bottom),
@@ -719,8 +714,7 @@ pub fn below(new: &SectionLayout, others: &[SectionLayout]) -> Option<SectionLay
 }
 
 pub fn go_below(s: &mut SectionLayout, others: &[&SectionLayout]) {
-    while let Some(r) = (others.iter().map(|o| footprint(o))).find(|r| intersects(*r, footprint(s)))
-    {
+    while let Some(r) = (others.iter().map(|o| frame(o))).find(|r| intersects(*r, frame(s))) {
         s.y = top_under(r.y + r.h);
     }
 }
@@ -729,40 +723,22 @@ pub fn top_under(bottom: f32) -> f64 {
     f64::from(layout::next_top(bottom)) - HEAD
 }
 
-pub fn alone(s: &SectionLayout) -> bool {
-    s.tree.is_none() && s.col.leaves().len() == 1 && s.away.is_empty() && s.windows.is_empty()
-}
-
-pub fn footprint(s: &SectionLayout) -> Rect {
-    match alone(s) {
-        true => areas(s).0.into(),
-        false => boxed(s),
-    }
-}
-
 pub fn frame(s: &SectionLayout) -> Rect {
-    match alone(s) {
-        true => around(footprint(s)),
-        false => boxed(s),
-    }
-}
-
-pub fn around(chat: Rect) -> Rect {
-    let (m, top) = (PAD as f32, ALONE_HEAD as f32);
-    Rect {
-        x: chat.x - m,
-        y: chat.y - top,
-        w: chat.w + 2. * m,
-        h: chat.h + top + m,
-    }
-}
-
-fn boxed(s: &SectionLayout) -> Rect {
     Rect {
         x: s.x as f32,
         y: s.y as f32,
         w: s.w as f32,
         h: s.h as f32,
+    }
+}
+
+pub fn inside(frame: Rect) -> Rect {
+    let (pad, head) = (PAD as f32, HEAD as f32);
+    Rect {
+        x: frame.x + pad,
+        y: frame.y + head,
+        w: frame.w - 2. * pad,
+        h: frame.h - head - pad,
     }
 }
 
@@ -778,7 +754,7 @@ pub fn pushed(
     let boxes: Vec<ChatSection> = (all.iter())
         .map(|d| ChatSection {
             id: d.id,
-            rects: vec![footprint(&now(d))],
+            rects: vec![frame(&now(d))],
         })
         .collect();
     let deltas = relax::relax(&boxes, mover);

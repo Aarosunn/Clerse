@@ -467,7 +467,6 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
                             .id(("section", s.id as u64))
                             .agent(agent_of(s.id, chat))
                             .dim(!accent)
-                            .plain(t.alone.is_some())
                             .pinned(t.pinned)
                             .outside(
                                 (beside_of(s.id))
