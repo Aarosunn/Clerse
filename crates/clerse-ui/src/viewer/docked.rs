@@ -7,7 +7,7 @@ use std::sync::Arc;
 use clerse_protocol::{View, ViewId};
 
 use super::is_docked;
-use super::on_disk::{self, Stamp, live_file, text_if_changed};
+use super::on_disk::{Read, Stamp, live_file, text_if_changed};
 use crate::state::Model;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -55,7 +55,7 @@ impl DockedFiles {
 }
 
 #[derive(Debug)]
-struct Known {
+pub struct Known {
     stamp: Option<Stamp>,
     shows: Shows,
 }
@@ -66,21 +66,14 @@ pub struct Look {
     seen: Option<Stamp>,
 }
 
-pub struct Read {
-    view: ViewId,
-    known: Known,
-}
-
 impl Look {
-    pub fn read(self) -> Option<Read> {
+    pub fn read(self) -> Option<(ViewId, Known)> {
         let found = text_if_changed(&self.path, self.seen)?;
-        Some(Read {
-            view: self.view,
-            known: Known {
-                stamp: found.stamp_if_read,
-                shows: shown_by(&found),
-            },
-        })
+        let known = Known {
+            stamp: found.stamp_if_read,
+            shows: shown_by(&found),
+        };
+        Some((self.view, known))
     }
 }
 
@@ -88,7 +81,7 @@ pub fn file_now(path: &Path) -> Shows {
     text_if_changed(path, None).map_or_default(|read| shown_by(&read))
 }
 
-fn shown_by(read: &on_disk::Read<String>) -> Shows {
+fn shown_by(read: &Read<String>) -> Shows {
     match &read.shows {
         Ok(text) => Shows::file(text),
         Err(_) => Shows::WhatItHeld,
@@ -113,8 +106,7 @@ impl Model {
         looks
     }
 
-    pub fn docked_files_read(&mut self, reads: Vec<Read>) -> bool {
-        let reads = reads.into_iter().map(|r| (r.view, r.known));
+    pub fn docked_files_read(&mut self, reads: Vec<(ViewId, Known)>) -> bool {
         self.docked_files.known.extend(reads);
         let docked = self.views.iter().filter(|v| is_docked(v));
         let texts: Vec<_> = docked.map(|v| (v.id, self.docked_text(v))).collect();

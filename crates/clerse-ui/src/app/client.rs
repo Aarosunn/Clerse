@@ -376,7 +376,6 @@ fn first_id() -> u64 {
 
 const STORE_TRIES: usize = 3;
 
-// `view.list` counts as having read every card, and `view.restore` brings back a deleted one.
 pub(crate) fn store_text_on_its_own_connection(
     socket: &Path,
     project_id: ProjectId,

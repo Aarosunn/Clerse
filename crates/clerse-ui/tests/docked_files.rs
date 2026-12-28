@@ -640,7 +640,8 @@ fn a_message_the_folder_question_held_brings_the_newest_text_from_another_worksp
     desk.until(&mut w, |l| l.model.projects.len() == 2);
     desk.answered(&mut w);
     w.off_the_wire();
-    let refused = Err(RpcError::folder_question(Driver::Claude, "ask"));
+    let folder = desk.dir.path().join("proj").display().to_string();
+    let refused = Err(RpcError::folder_question(Driver::Claude, folder, "ask"));
     w.answer(&message(other), refused);
 
     let second = second["id"].as_i64().unwrap();
@@ -652,6 +653,7 @@ fn a_message_the_folder_question_held_brings_the_newest_text_from_another_worksp
     w.hear(Incoming::msg(ServerMsg::event(Event::FolderAnswered(
         FolderAnswered {
             project_id: first,
+            path: None,
             driver: Driver::Claude,
             answer: FolderChoice::Yes,
         },
