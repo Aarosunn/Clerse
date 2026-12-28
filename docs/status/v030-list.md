@@ -2,7 +2,7 @@
 The one list of what is left. Ideas without a decision and longer design notes are in `docs/plans/ideas.md`.
 Written 2026-12-23, against main at 4544d5e0. Line numbers are from that commit; search for the name if a line has moved.
 Everything with a `path:line` was looked up in the code, by reading only. "From the notes" means: a tester saw it, the code was not checked.
-Remove an entry when it is done or decided, and never give its number to another one: other texts name "decision 30" or "job 43".
+Remove an entry when it is done or decided, and never give its number to another one: other texts refer to entries by number.
 "(tour: ...)" is the item's id in the Tour (Clerse Artifact > Workhub > Tour, data in `docs/artifact/tour/items.js`). There the owner can
 answer it; "Copy my answers" gives the ids back. An answered item goes out here and there.
 The folder `.runs/` is on the owner's machine only. "The daemon" is the background program that runs the CLIs; "the app" is the window.
@@ -57,33 +57,29 @@ branch" and pin (owner, 2026-12-05 and 2026-12-07); a side question may tick the
 Worst first. "Job n" means that part 3 has the fix as a job.
 
 1. **An answer from the Waiting list is lost** if you quit within 5 seconds. `crates/clerse-ui/src/hub/live/mod.rs:279`. Fix: send held answers in the closing step (`crates/clerse-ui/src/app/workbench/unsent.rs`). Waits for decision 1.
-6. **"Nothing from Claude for 5 min" can come late.** An event of an unknown agent counts for every chat that waits for agents. `crates/clerse-ui/src/state/heard.rs:60`. Job 18.
 7. **An agent sent to the background after its start may read as done.** `crates/clerse-daemon/src/features/agents.rs:808`. Fix: needs a real recording first.
 9. **A canvas layout that cannot be read** is put aside and the canvas starts fresh. Only the log says so. `crates/clerse-daemon/src/communication/socket.rs:957`. Fix: a notice in the app (protocol).
 15. **Queued messages do not show their files.** The tray lists text only. `crates/clerse-ui/theme/src/components/composer.rs:426`. Fix: a file count at the line's end; needs a look.
 16. **Two-finger scrolling may do nothing** after a mouse wheel was used, on compositors that do not name the source. Found by reading. `crates/vendor/gpui-0.3/gpui_platform_linux/src/linux/wayland/client.rs:2650`. Job 35.
 18. **A web address without link marks cannot be clicked.** `crates/clerse-ui/src/markdown/mod.rs:31`. Job 12.
-20. **"also edited in ..." can hold a whole first message** as the name. `crates/clerse-ui/src/derive/items.rs:684`. Fix: use the short window title; needs a look.
+20. **The tip of a group can show the whole name in "also edited in ...".** The line itself is cut to fit. `crates/clerse-ui/src/derive/items.rs:703`. Fix: use the short window title; needs a look.
 21. **Only the first of several files dropped on a View card is used.** The app says so. `crates/clerse-ui/src/app/workbench/clicks.rs:163`. Fix: one card for each file.
-23. **Claude's transcripts of very long folder paths are never deleted.** `crates/clerse-daemon/src/features/transcripts.rs:37`. Fix: needs a recording of how Claude shortens such names.
+23. **Claude's transcripts of very long folder paths are never deleted.** The `/resume` list is empty at 226 characters and fails at 306. `crates/clerse-daemon/src/features/transcripts.rs:43`. Claude's shortened folder names are recorded in `docs/spec/DRIVERS.md` §4.5.
 24. **From the notes, conversation:** a second message in a chat that does not exist yet stays in the text box; undo of a retry does not say that files stay as they are; the status line is wrong for a moment after clearing the queue and undoing it.
 25. **From the notes, windows:** an agent's window is gone after reopening Clerse; minimising some cards leaves no sign.
-26. **From the notes, seen once:** a message of 58 KB was drawn empty.
-27. **From the notes, not settled:** the cost of an empty Claude turn may count twice; an image from a linked View may be dropped for Antigravity when its session cannot be resumed; a slow call may hold up all windows.
+27. **From the notes, not settled:** a slow call may hold up other windows.
 28. **Found on 23 December with the real Claude** (seen, not looked up further):
     - After you refuse an agent's request in your own words, the chat above does not know it and offers to undo the agent's work.
     - "Stop" while `/compact` and a question wait puts both into the text box as one text; Enter then sends them as one. Fix: ask again as two turns.
-    - One agent alone cannot be stopped in the app: Ctrl+C in its window stops the reply and all agents (`crates/clerse-ui/src/state/keys.rs`, `stop_turn`). The daemon can stop one.
-    - Cards for Edit and Write have no "deny and tell why" (`crates/clerse-ui/src/derive/items.rs`). A command of 40 lines pushes the buttons out of sight. A question of a hook adds two lines "Clerse does not know this part".
-    - "Changed by commands" also names Python's cache files when a folder has no `.gitignore`; is missing when the daemon was killed during the reply; and with "Maybe" in front can name files of other chats (Codex test, F69 to F71).
+    - One agent alone cannot be stopped in the app: Ctrl+C in its window stops the reply and all agents (`crates/clerse-ui/src/state/keys.rs`, `stop_turn`). The daemon can stop an individual agent only if it runs that agent itself. Claude's own agents still have no individual Stop.
+    - Cards for Edit and Write have no "deny and tell why" (`crates/clerse-ui/src/derive/items.rs`). A command of 40 lines pushes the buttons out of sight.
+    - "Changed by commands" is missing when the daemon was killed during the reply and can name files of other chats when marked "Maybe" (Codex test, F69 to F71).
     - The line from a card to another chat runs over that chat's text and strikes a line through.
     - The row "Changed by commands" cannot be opened to see all files. A picture without text cannot be sent.
-    - The agents' chip counts stopped agents as done.
-    - With a folded branch shown through the `2/2` counter, the text box still names `main`, but the message goes to the branch (`crates/clerse-ui/src/derive/windows.rs`, where the box gets its name). Do this one first.
     - Ctrl+A does not select the text in the "Add a workspace" path field, so a typed path is added to the old one.
     - `/btw …` typed into the box goes to Claude, which does not know it.
     - "A turn is running: stop it first" stays after the turn has ended.
-30. **From the notes, Views:** undo of a deleted chat does not bring back a card that stood open in it. In a very narrow section the round symbols can cover the title, and opening a diff can push the open file panel partly under the rail (both seen on 21 December, not checked again).
+30. **From the notes, Views:** at the smallest chat width, the round symbols cover the title from 5 minimised windows on.
 31. **A window whose graphics chip is lost for good stays dead.** It tries again with each frame, without end, if the chip's Vulkan never comes back. Rare; found by reading. `crates/vendor/gpui-0.3/gpui_platform_linux/src/linux/wayland/window.rs:2087`. Fix: after several failures start the app again on every driver, or fall back.
 
 ## 3. Jobs an agent can do alone
@@ -91,21 +87,16 @@ Size S: up to two hours. Size M: one long sitting. Best value first. Before you 
 - Check that the fault is still there: write the failing test first. If it does not fail, say so and drop the job.
 - Use only the fake CLIs. No real quota, no real login. Never loosen a test or raise a limit, also not the one on comment lines.
 - One branch for each job. Run its proof below, and clippy and fmt for the crates you changed. No `just check`: see "Testing" in `CLAUDE.md`.
-- Jobs marked *protocol* change what app and daemon say to each other: type, test, `docs/spec/PROTOCOL.md`, then the owner reads it before the merge. Run these one after another (18, 33).
+- Jobs marked *protocol* change what app and daemon say to each other: type, test, `docs/spec/PROTOCOL.md`, then the owner reads it before the merge. Run these one after another.
 - "Apart from" names the jobs that touch the same files. Do not run them at the same time. No such line: the job stands alone.
 
 12. **Plain `https://` addresses become links** (M). `crates/clerse-ui/src/markdown/mod.rs`. Not inside code; leave a closing bracket or full stop out. The click still shows the address first. Proof: table test, also while a reply is still being written.
-18. **Events name their agent** (M, *protocol*). So that `crates/clerse-ui/src/state/heard.rs:60-98` counts an event only for the right chat. Proof: two chats wait for agents, one is silent: only that one says so.
-20. **Settle a saved failing case** (S). `.runs/keep/partial-regression.txt` lists the steps of a random test that once failed. Write them as a normal test in `crates/clerse-ui/src/app/workbench/tests/partial.rs`. Proof: it passes; if not, find the cause.
 23. **No fixed waits in the tests of shells and turns** (S). `crates/clerse-daemon/tests/daemon/shells.rs`, `turns.rs`. Wait for the thing itself; keep a pause only where "nothing happens" is the point. Proof: 50 runs under load without a failure.
-24. **The same for Codex, Antigravity and agents** (S). `crates/clerse-daemon/tests/daemon/codex_chats.rs`, `agy_chats.rs`, `agents.rs`. Proof as in 23.
 28. **One type for "what this session had cost before"** (M). `cost_base` is a bare number in nine daemon files (`git grep cost_base`). Proof: all cost tests unchanged.
-29. **Codex's rules for a turn's start and end in one place** (M). They stand in `crates/clerse-daemon/src/drivers/codex/connection/state.rs:370` and in `drivers/codex/translate.rs:219`. Proof: the Codex tests unchanged.
 30. **Claude's tool names stay in Claude's driver** (M). `crates/clerse-daemon/src/features/agents.rs:301` knows "Read", "Bash" and others by name. Proof: tests unchanged, and a Codex agent's rows read as before.
-31. **"No workspace" is no longer the number 0** (S). `crates/clerse-daemon/src/lib.rs:57`, `communication/socket.rs`. Use `Option`, Rust's type for "maybe a value". Proof: the compiler and the socket tests. Apart from 33, 34.
+31. **"No workspace" is no longer the number 0** (S). `crates/clerse-daemon/src/lib.rs:57`, `communication/socket.rs`. Use `Option`, Rust's type for "maybe a value". Proof: the compiler and the socket tests. Apart from 34.
 32. **Give the daemon's log macro its own name** (S). `crates/clerse-daemon/src/lib.rs:8` replaces Rust's `eprintln!` without saying so, in 57 files. Proof: the search finds no `eprintln!` in the daemon but the one it wraps. Run it alone, before or after all other daemon jobs.
-33. **Remove the old window list from the canvas layout** (S, *protocol*). `crates/clerse-protocol/src/records/canvas.rs:81`; sections replaced it. Check first that nothing writes it; the undo code (`crates/clerse-ui/src/undo.rs`) still reads it. Proof: a stored layout with the old field still opens. Apart from 31, 34.
-34. **The compiler checks that every call is answered** (M). `crates/clerse-daemon/src/communication/socket.rs:1418` would panic for calls answered elsewhere. Split them by type. Proof: no `unreachable!` left there. Apart from 31, 33.
+34. **The compiler checks that every call is answered** (M). `crates/clerse-daemon/src/communication/socket.rs:1418` would panic for calls answered elsewhere. Split them by type. Proof: no `unreachable!` left there. Apart from 31.
 35. **Scrolling without a named source works after a wheel** (S). `crates/vendor/gpui-0.3/gpui_platform_linux/src/linux/wayland/client.rs:2650`. Forget the source at the end of each scroll frame. Proof: move the rule into a small function with a test, run `dev/scripts/test/gpui.sh`, note it in `crates/vendor/gpui-0.3/CLERSE.md`.
 36. **A card can be renamed in a second window at the first try** (S). When another window changed the same View card, this window already shows the change, but its first rename or new file is refused and has to be done again. `crates/clerse-ui/src/state/notes.rs`, `card_refused`; the check is in `crates/clerse-daemon/src/features/views.rs`, `update`. After the Views are read again, send the change once more, laid over the fresh card with `undo::merge_item`. Proof: a test with two windows: both changes stand; a second refusal is told.
 39. **"Not now" gives back the whole queue** (S). A queued command meets the folder question, another window meanwhile sends in the same chat, then "Not now": the command comes back but the question behind it goes out. `crates/clerse-ui/src/chat/queue.rs` (`next_of`), `state/send.rs`. Give the rest back before following another reply.
@@ -113,14 +104,10 @@ Size S: up to two hours. Size M: one long sitting. Best value first. Before you 
 
 39 and 40 are from Codex's review of the last fixes (23 December, by reading the code, none seen in use).
 
-43. **The daemon unloads its program code during work too** (S, a trial; owner, 23 December). With five replies at once it holds 12.8 MB (v0.1.0: 9.8), of it 5.1 MB of its own code, and it touched only about 1 MB of that in 1.5 seconds. Today the code is unloaded only after 30 seconds without work: `crates/clerse-daemon/src/memory.rs` (`rest`, `QUIET`). Try it every 30 seconds during work as well. Expected, not tried: 8 to 9 MB. Keep it only if replies do not get slower: compare the time from a message to the first word, and the longest gap between pieces of text, with and without it (after an idle unload the first call took up to 17 ms once). Measure with a single daemon from its own copy of the program file; two daemons that share a file unload nothing.
-45. **Three checks of the design page fail** (S). `dev/scripts/test/ux-check.js` at 1600x1000, 104 of 107 on 21 December, not run since the script was changed on the 23rd: the Views tab leaves 42 px at its end (wanted about 16); the message buttons and the version switcher are never found, so these two checks may be out of date. Run it first. Proof: all pass, and a check that is changed still fails on a page made wrong on purpose. (tour: ux-checks)
-
 ## 4. Bigger work and new features
 Wished for or put off earlier. Each needs a short plan first. "Notes" = worked out in `docs/plans/ideas.md`, "Worked-out notes".
 
 - Select chat text with the mouse and copy it. Notes: "Selecting text".
-- Keep the full output of a command in its own storage and load it when opened (*protocol*).
 - Command rows with Claude's own description as the headline, and the command split into its parts. Notes: "Bash rows".
 - Send a message to an agent while it runs. How a message reaches a running agent is not known: find that out first.
 - Antigravity: agents, side questions, descriptions, background commands, pictures, `/compact`, typed answers, plan list, its command list (ADR 0035). First try cards and Stop with the real program; what else only a real run can show is in `docs/spec/DRIVERS.md` §9. It lists a command `/compact`, but what that does over `agy acp` was never seen, so Clerse refuses it.
@@ -131,7 +118,6 @@ Wished for or put off earlier. Each needs a short plan first. "Notes" = worked o
 - Remove an account in the app.
 - Tell the user about failures that only the log sees: descriptions, collections, warnings of idle sessions.
 - Search in chats, and import of old Claude chats.
-- Move to gpui 0.3.0, or decide to stay on our patched 0.2.2. Notes: "Trying gpui 0.3.0".
 - Start new chats from a warm base session to save tokens. Measure first; not tried yet. Notes: "Warm base session".
 - Figures drawn in answers, with one fixed style (notes: "Primer"); story mode; demos for the feature map.
 - Marks of the account on the Cost page. Needs three new fields (*protocol*).
