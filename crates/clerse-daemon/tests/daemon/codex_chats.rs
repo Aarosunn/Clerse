@@ -1,5 +1,7 @@
 use crate::harness::*;
+use crate::own_turns;
 use crate::repos::{folders, named};
+use crate::sessions::fake_pids;
 use crate::spawned::{self, HOLD, Mcp, spawn_line};
 use clerse_protocol::{
     Account, AgentStatus, Allow, AllowRule, ChangedFiles, Driver, EndReason, Event, Node,
@@ -72,7 +74,10 @@ async fn chat(script: &[Value]) -> Chat {
 }
 
 async fn chat_with(script: &[Value], extra: &str) -> Chat {
-    let env = Env::new("allow").await;
+    with_codex(Env::new("allow").await, script, extra).await
+}
+
+async fn with_codex(env: Env, script: &[Value], extra: &str) -> Chat {
     let bin = codex_bin(&env, script, extra);
     let mut c = env.client().await;
     let account = json!({ "driver": "codex", "name": "Codex", "bin": bin });
@@ -580,19 +585,7 @@ async fn beside_claude(script: &[Value]) -> Chat {
         assistant_text_line("Three."),
         result_line("Three."),
     ];
-    let env = Env::synthetic(&child).await;
-    let bin = codex_bin(&env, script, "");
-    let mut c = env.client().await;
-    let account = json!({ "driver": "codex", "name": "Codex", "bin": bin });
-    let account = c.call("account.add", account).await["id"].as_i64().unwrap();
-    let (project, root) = c.setup(&env.proj()).await;
-    Chat {
-        env,
-        c,
-        account,
-        project,
-        root,
-    }
+    with_codex(Env::synthetic(&child).await, script, "").await
 }
 
 fn agent_server(thread: &Value) -> Value {
@@ -1906,4 +1899,196 @@ async fn a_linked_view_waits_until_after_a_compact() {
     chat.c.turn_with(compacted, "go on", with).await;
     let sent = chat.sent("turn/start")[1]["input"].to_string();
     assert!(sent.contains("go on") && sent.contains("try x"), "{sent}");
+}
+
+impl Chat {
+    async fn says(&mut self, after: i64, prompt: &str) -> (i64, i64, Vec<String>) {
+        let with = json!({ "account_id": self.account });
+        let (message, reply) = self.c.turn_with(after, prompt, with).await;
+        (message, reply, self.notes(message).await)
+    }
+
+    async fn notes(&mut self, message: i64) -> Vec<String> {
+        let attached = self.node(message).await.content.attachments;
+        attached.into_iter().map(|a| a.name).collect()
+    }
+
+    async fn a_note_waits_for_a_compact(&mut self, last: i64, name: &str, text: &str) {
+        let turns = self.sent("turn/start").len();
+        let compacts = self.sent("thread/compact/start").len();
+        let (_, compacted, notes) = self.says(last, "/compact").await;
+        assert_eq!(notes, [""; 0]);
+        assert_eq!(self.sent("thread/compact/start").len(), compacts + 1);
+        assert_eq!(self.sent("turn/start").len(), turns, "it is no message");
+        let (_, next, notes) = self.says(compacted, "go on").await;
+        assert_eq!(notes, [name]);
+        let (_, _, notes) = self.says(next, "and on").await;
+        assert_eq!(notes, [""; 0]);
+        let sent = self.sent("turn/start").split_off(turns);
+        let heard: Vec<bool> = (sent.iter())
+            .map(|turn| turn["input"].to_string().contains(text))
+            .collect();
+        assert_eq!(heard, [true, false], "{sent:?}");
+    }
+
+    async fn agent_is(&mut self, call: &str, status: AgentStatus) {
+        let is = |e: &Event| matches!(e, Event::AgentUpdated { agent } if agent.tool_call_id == call && agent.status == status);
+        self.c.wait_event(is).await;
+    }
+
+    async fn branch_of_denied_question(&mut self) -> i64 {
+        let first = self.c.turn(self.root, "hi").await;
+        let aside = self.ask_aside(first).await;
+        let branch = json!({ "aside_id": aside["id"] });
+        let head = self.c.call("aside.branch", branch).await["branch_node_id"].as_i64();
+        let nodes = self.c.nodes(self.project).await;
+        nodes.iter().find(|n| n.parent_id == head).unwrap().id
+    }
+}
+
+const DENIALS: &str = "Side-question denials";
+const DENIALS_TEXT: &str = "Earlier tool denials came from side-question mode";
+
+#[tokio::test]
+async fn changes_of_the_plan_wait_until_after_a_compact() {
+    let env = Env::with_aside("plan_tasks", "btw_tasks", "").await;
+    let says = || script(&[SAYS_PINEAPPLE]);
+    let turns = [
+        script(&[START]),
+        says(),
+        compacts(SAYS_PINEAPPLE),
+        says(),
+        says(),
+    ];
+    let mut chat = with_codex(env, &turns.concat(), "").await;
+    let planned = chat.c.turn(chat.root, "plan it").await;
+    let draft = json!({ "project_id": chat.project, "parent_id": planned });
+    let draft = chat.c.call("branch.create", draft).await["id"]
+        .as_i64()
+        .unwrap();
+    chat.ask_aside(draft).await;
+    let (_, first, notes) = chat.says(draft, "hi").await;
+    assert_eq!(notes, [""; 0]);
+    let name = "Plan changes from a side question";
+    chat.a_note_waits_for_a_compact(first, name, "Task #3")
+        .await;
+}
+
+#[tokio::test]
+async fn the_report_of_an_agent_waits_until_after_a_compact() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut lines = vec![init_line()];
+    for (task, call) in [("a1", "toolu_a1"), ("a2", "toolu_a2")] {
+        let input = json!({ "description": format!("Job {task}"), "prompt": "work" });
+        lines.extend([
+            own_turns::call(call, "Agent", input),
+            own_turns::started(task, call, "local_agent"),
+            own_turns::agent_says(call, &format!("Found by {task}.")),
+            tool_result_line(call),
+        ]);
+    }
+    lines.push(result_line("started"));
+    let fixture = dir.path().join("first.ndjson");
+    std::fs::write(&fixture, lines.join("\n")).unwrap();
+    let extra = format!(
+        "FAKE_CLAUDE_SHELLS='{}' FAKE_CLAUDE_OWN_DELAY_MS=60000",
+        dir.path().display()
+    );
+    let env = Env::build(dir, fixture.to_str().unwrap(), &extra).await;
+    let says = || script(&[SAYS_PINEAPPLE]);
+    let turns = [
+        script(&[START]),
+        says(),
+        compacts(SAYS_PINEAPPLE),
+        says(),
+        says(),
+    ];
+    let mut chat = with_codex(env, &turns.concat(), "").await;
+    let started = chat.c.turn(chat.root, "start").await;
+    let (_, first, notes) = chat.says(started, "hi").await;
+    assert_eq!(notes, [""; 0]);
+    own_turns::end(&chat.env, "a1");
+    chat.agent_is("toolu_a1", AgentStatus::Done).await;
+    send_signal(fake_pids(&chat.env)[0] as i32, libc::SIGKILL);
+    chat.agent_is("toolu_a2", AgentStatus::Stopped).await;
+    let name = "Agent \u{201c}Job a1\u{201d} finished";
+    chat.a_note_waits_for_a_compact(first, name, "Found by a1.")
+        .await;
+}
+
+#[tokio::test]
+async fn denials_wait_in_their_branch_until_after_each_compact() {
+    let env = Env::with_aside("allow", "aside_deny", "").await;
+    let says = || script(&[SAYS_PINEAPPLE]);
+    let turns = [
+        script(&[START]),
+        says(),
+        compacts(SAYS_PINEAPPLE),
+        says(),
+        says(),
+    ];
+    let mut chat = with_codex(env, &turns.concat(), "").await;
+    let reply = chat.branch_of_denied_question().await;
+    let (_, compacted, notes) = chat.says(reply, "/compact").await;
+    assert_eq!(notes, [""; 0]);
+    let draft = json!({ "project_id": chat.project, "parent_id": compacted });
+    let draft = chat.c.call("branch.create", draft).await["id"]
+        .as_i64()
+        .unwrap();
+    let claude = json!({ "account_id": 1 });
+    let (message, _) = chat.c.turn_with(draft, "a plain branch", claude).await;
+    assert_eq!(chat.notes(message).await, [""; 0]);
+    chat.a_note_waits_for_a_compact(compacted, DENIALS, DENIALS_TEXT)
+        .await;
+}
+
+#[tokio::test]
+async fn a_compact_that_is_edited_into_a_message_carries_the_denials_that_waited() {
+    let env = Env::with_aside("allow", "aside_deny", "").await;
+    let turns = [script(&[START]), script(&[SAYS_PINEAPPLE])];
+    let mut chat = with_codex(env, &turns.concat(), "").await;
+    let reply = chat.branch_of_denied_question().await;
+    let (compact, _, notes) = chat.says(reply, "/compact").await;
+    assert_eq!(notes, [""; 0]);
+    let edit = json!({ "node_id": compact, "prompt": "go on", "account_id": 1 });
+    let (edited, answer) = chat.c.resent(edit).await;
+    assert_eq!(chat.notes(edited).await, [DENIALS]);
+    let (again, _) = chat.c.resent(json!({ "node_id": edited })).await;
+    assert_eq!(chat.notes(again).await, [DENIALS], "its own, once");
+    let nodes = chat.c.nodes(chat.project).await;
+    let last = nodes
+        .iter()
+        .find(|n| n.parent_id == Some(again))
+        .unwrap()
+        .id;
+    assert_ne!(last, answer);
+    let (next, _) = chat.c.turn_with(last, "and on", json!({})).await;
+    assert_eq!(chat.notes(next).await, [""; 0]);
+}
+
+#[tokio::test]
+async fn denials_that_waited_for_a_compact_do_not_outlive_a_clear() {
+    let env = Env::with_aside("allow", "aside_deny", "").await;
+    let turns = [script(&[START]), script(&[SAYS_PINEAPPLE])];
+    let mut chat = with_codex(env, &turns.concat(), "").await;
+    let reply = chat.branch_of_denied_question().await;
+    let (_, mut last, notes) = chat.says(reply, "/compact").await;
+    assert_eq!(notes, [""; 0]);
+    let clear = json!({ "node_id": last });
+    chat.c.call("chat.clear", clear).await;
+    for prompt in ["a new start", "go on"] {
+        let claude = json!({ "account_id": 1 });
+        let (message, reply) = chat.c.turn_with(last, prompt, claude).await;
+        assert_eq!(chat.notes(message).await, [""; 0], "{prompt}");
+        last = reply;
+    }
+}
+
+#[tokio::test]
+async fn a_compact_to_claude_carries_the_denials() {
+    let env = Env::with_aside("allow", "aside_deny", "").await;
+    let mut chat = with_codex(env, &[], "").await;
+    let reply = chat.branch_of_denied_question().await;
+    let (message, _) = chat.c.turn_with(reply, "/compact", json!({})).await;
+    assert_eq!(chat.notes(message).await, [DENIALS]);
 }

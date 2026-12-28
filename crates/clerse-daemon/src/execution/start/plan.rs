@@ -92,6 +92,7 @@ pub(super) struct Plan {
     pub(super) taken: Option<Taken>,
     pub(super) account: AccountId,
     pub(super) last: Option<NodeId>,
+    pub(super) takes_attachments: bool,
     pub(super) linked: Vec<(ViewId, AttachmentInput)>,
     pub(super) setup: Setup,
     pub(super) origin: Origin,
@@ -281,7 +282,8 @@ pub(super) fn plan(
     };
 
     let own_views = || asked.attachments.iter().filter_map(|a| a.view);
-    let mut linked = if place.resend || !drivers::takes_views(cli.driver, &typed) {
+    let takes_attachments = drivers::takes_attachments(cli.driver, &typed);
+    let mut linked = if place.resend || !takes_attachments {
         vec![]
     } else {
         let path = app.store.path(target.id).map_err(internal)?;
@@ -356,6 +358,7 @@ pub(super) fn plan(
         aside: asked.new_window.and_then(|branch| branch.aside),
         shell,
         last,
+        takes_attachments,
         linked,
         setup,
         origin,
@@ -402,9 +405,10 @@ pub(super) fn one_time_notes(
     app: &App,
     parent: NodeId,
     account: AccountId,
-    continues_window: bool,
+    first_reply: Option<NodeId>,
 ) -> Result<(Option<PlanNote>, bool), RpcError> {
     let plan = crate::features::plan::note_owed(app, parent, account);
-    let deny = continues_window && app.store.deny_note_owed(parent).map_err(internal)?;
+    let deny = first_reply.map(|reply| app.store.deny_note_owed(reply));
+    let deny = deny.transpose().map_err(internal)?.unwrap_or(false);
     Ok((plan, deny))
 }

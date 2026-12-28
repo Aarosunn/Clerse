@@ -539,12 +539,13 @@ fn a_btw_branch_turn_carries_both_one_time_notes_once_and_only_its_own_window_ta
             .unwrap();
     };
     plan_note(&app);
-    let notes = |continues| {
-        let (plan, deny) = one_time_notes(&app, btw_reply, 1, continues).unwrap();
+    let notes = |continues: bool| {
+        let (plan, deny) =
+            one_time_notes(&app, btw_reply, 1, continues.then_some(btw_reply)).unwrap();
         (plan.is_some(), deny)
     };
     let told = || {
-        let (plan, _) = one_time_notes(&app, btw_reply, 1, false).unwrap();
+        let (plan, _) = one_time_notes(&app, btw_reply, 1, None).unwrap();
         crate::features::plan::take_note(&app, &plan.unwrap());
     };
     assert_eq!(notes(false), (true, false));
