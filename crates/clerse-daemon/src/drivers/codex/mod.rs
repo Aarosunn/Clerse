@@ -37,7 +37,7 @@ pub(crate) async fn usage(app: &Arc<App>, cli: &Cli) -> Option<Vec<UsageWindow>>
         connection.read_limits().await
     };
     let windows = (asked.await)
-        .inspect_err(|e| eprintln!("clerse-daemon: {}", app.codex.explain(&cli.bin, e)))
+        .inspect_err(|e| eprintln!("clerse-daemon: {}", e.for_log("Codex")))
         .ok()?;
     Some(windows.into_iter().map(translate::usage_window).collect())
 }
@@ -58,7 +58,7 @@ pub(crate) async fn learn_models(app: &Arc<App>, cli: &Cli) {
     launch.home = cli.config_dir.clone();
     match app.codex.get(&launch, Default::default()).await {
         Ok(connection) => app.codex.learn_models(&launch, &connection).await,
-        Err(e) => eprintln!("clerse-daemon: {}", app.codex.explain(&cli.bin, &e)),
+        Err(e) => eprintln!("clerse-daemon: {}", e.for_log("Codex")),
     }
 }
 

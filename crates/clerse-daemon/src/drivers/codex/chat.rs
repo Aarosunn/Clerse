@@ -33,6 +33,7 @@ mod events;
 mod open;
 mod shells;
 use events::agent_started;
+use open::not_open;
 
 const STOP_LIMIT: Duration = Duration::from_secs(6);
 
@@ -146,7 +147,8 @@ impl CodexSession {
             }
             Done::Interrupted { n, reply: Err(e) } if n == self.sent => {
                 self.deaf |= matches!(e, Error::TimedOut { .. });
-                self.warn(format!("Codex did not take a Stop: {e}"));
+                let why = e.for_log("the agent");
+                self.warn(format!("Codex did not take a Stop: {why}"));
             }
             Done::EndAsked { id, reply } => self.end_asked(id, reply),
             Done::Looked {
@@ -184,6 +186,7 @@ impl CodexSession {
                 if let Some(thread) = &mut self.thread {
                     thread.not_sent();
                 }
+                eprintln!("clerse-daemon: warn: {}", e.for_log("Codex"));
                 let why = self.app.codex.explain(&self.cli.bin, &e);
                 self.fail(EndReason::CliError, why);
             }
@@ -276,21 +279,18 @@ impl CodexSession {
     }
 
     fn over(&mut self, end: ThreadEnd) {
-        let (reason, message) = match end {
-            ThreadEnd::Closed(exit) => {
-                let why = (self.app.codex).explain(&self.cli.bin, &Error::Closed(exit));
-                (EndReason::Crashed, why)
-            }
-            ThreadEnd::TooSlow => (
-                EndReason::Internal,
-                "Clerse read too slowly what Codex said".into(),
-            ),
-            ThreadEnd::Replaced => (
-                EndReason::Internal,
-                "this conversation was opened again elsewhere in Clerse".into(),
-            ),
+        let internal = |message: &str| Gone {
+            reason: EndReason::Internal,
+            message: message.into(),
+            log: None,
         };
-        self.end(Gone { reason, message });
+        self.end(match end {
+            ThreadEnd::Closed(exit) => not_open(&self.app, &self.cli, &Error::Closed(exit)),
+            ThreadEnd::TooSlow => internal("Clerse read too slowly what Codex said"),
+            ThreadEnd::Replaced => {
+                internal("this conversation was opened again elsewhere in Clerse")
+            }
+        });
     }
 
     fn end(&mut self, gone: Gone) {
@@ -504,6 +504,7 @@ impl Session for CodexSession {
         self.end(Gone {
             reason: EndReason::Crashed,
             message: "this Codex conversation was ended".into(),
+            log: None,
         });
     }
 

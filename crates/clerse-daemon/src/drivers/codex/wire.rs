@@ -96,7 +96,7 @@ pub(crate) enum ThreadEvent {
         will_retry: bool,
     },
     RequestResolved(RequestId),
-    Warning(String),
+    Warning,
     ModelRerouted {
         to: String,
     },
@@ -142,8 +142,6 @@ struct Params {
     will_retry: bool,
     #[serde(default, deserialize_with = "lenient")]
     request_id: Option<RequestId>,
-    #[serde(default, deserialize_with = "lenient")]
-    message: String,
     #[serde(default, deserialize_with = "lenient")]
     to_model: String,
 }
@@ -206,7 +204,7 @@ fn notification(method: &str, mut params: Value) -> Option<Incoming> {
             })
         },
         "serverRequest/resolved" => |p| Some(ThreadEvent::RequestResolved(p.request_id?)),
-        "warning" => |p| Some(ThreadEvent::Warning(p.message)),
+        "warning" => |_| Some(ThreadEvent::Warning),
         "model/rerouted" => |p| Some(ThreadEvent::ModelRerouted { to: p.to_model }),
         _ => return None,
     };

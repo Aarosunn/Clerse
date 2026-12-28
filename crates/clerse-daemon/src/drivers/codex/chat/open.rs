@@ -140,7 +140,7 @@ fn refused_fork(e: &Error) -> bool {
     matches!(e, Error::Refused { method, .. } if *method == "thread/fork")
 }
 
-fn not_open(app: &App, cli: &Cli, e: &Error) -> Gone {
+pub(super) fn not_open(app: &App, cli: &Cli, e: &Error) -> Gone {
     let reason = match e {
         Error::Spawn(_) => EndReason::SpawnFailed,
         Error::Closed(_) => EndReason::Crashed,
@@ -149,5 +149,6 @@ fn not_open(app: &App, cli: &Cli, e: &Error) -> Gone {
     Gone {
         reason,
         message: app.codex.explain(&cli.bin, e),
+        log: Some(e.for_log("Codex")),
     }
 }

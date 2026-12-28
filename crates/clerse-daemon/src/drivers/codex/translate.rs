@@ -205,13 +205,13 @@ impl Thread {
             ThreadEvent::Usage { turn_id, usage } => self.usage(&turn_id, usage, out),
             ThreadEvent::Error { error, will_retry } => {
                 if will_retry {
-                    out.push_back(Event::Retrying(failure(error)));
+                    out.push_back(Event::Retrying(failure_kind(&error.codex_error_info)));
                 }
             }
             ThreadEvent::TurnCompleted(_)
             | ThreadEvent::RequestResolved(_)
             | ThreadEvent::Settings(_) => {}
-            ThreadEvent::Warning(message) => out.push_back(Event::Warning(message)),
+            ThreadEvent::Warning => out.push_back(Event::Warning(None)),
             ThreadEvent::ModelRerouted { to } => out.push_back(Event::Model(to)),
         }
     }

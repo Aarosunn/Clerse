@@ -375,7 +375,7 @@ impl Translator {
         };
         if !last {
             if let TurnEnd::Failed(failure) = end {
-                out.push_back(Event::Warning(failure.message));
+                out.push_back(Event::Warning(Some(failure.kind)));
             }
             return;
         }

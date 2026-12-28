@@ -1939,3 +1939,72 @@ async fn a_call_of_a_helper_is_no_call_of_the_reply_to_the_user() {
     assert_eq!(calls.said("own"), Some((agent_tools::OPEN, input)));
     assert_eq!(calls.said("its"), None);
 }
+
+#[test]
+fn a_card_that_is_left_out_is_logged_without_its_title() {
+    let (_dir, app, turn) = new_turn();
+    let item = serde_json::json!({"kind": "image", "title": "Quittenbaum",
+        "media_type": "image/bmp", "data": "aGk="});
+    let item = serde_json::from_value(item).unwrap();
+    let (project, message) = (turn.project_id, turn.node.parent_id);
+    let state = clerse_protocol::ViewState::Open;
+    let card = (app.store.insert_view(project, None, message, state, item)).unwrap();
+    let mut prompt = prompt();
+    crate::log::take_said();
+    let (_, left_out) = turn.link_again(&mut prompt).unwrap();
+    assert_eq!(left_out[0].name, "Quittenbaum");
+    let (message, card) = (message.unwrap(), card.id);
+    let line = format!("clerse-daemon: node {message}: View {card} left out");
+    assert_eq!(crate::log::take_said(), [line]);
+}
+
+#[test]
+fn a_failed_reply_is_logged_with_its_reason_and_not_with_the_words_of_its_cli() {
+    for (reason, said) in [
+        (EndReason::Crashed, "Crashed"),
+        (EndReason::CliError, "CliError"),
+        (EndReason::SpawnFailed, "SpawnFailed: Quittenbaum"),
+        (EndReason::Internal, "Internal: Quittenbaum"),
+        (EndReason::NotSaved, "NotSaved: Quittenbaum"),
+    ] {
+        let (_dir, _app, mut turn) = new_turn();
+        crate::log::take_said();
+        turn.fail(reason, "Quittenbaum".into());
+        let line = format!(
+            "clerse-daemon: turn for node {} failed: {said}",
+            turn.node.id
+        );
+        assert_eq!(crate::log::take_said(), [line]);
+        assert_eq!(turn.node.content.error.as_deref(), Some("Quittenbaum"));
+    }
+}
+
+#[tokio::test]
+async fn a_warning_during_a_reply_names_it_in_the_log() {
+    let (_dir, _app, mut turn) = new_turn();
+    crate::log::take_said();
+    turn.handle(DriverEvent::Warning("Codex warned".into()));
+    let line = format!("clerse-daemon: warn: node {}: Codex warned", turn.node.id);
+    assert_eq!(crate::log::take_said(), [line]);
+}
+
+#[tokio::test]
+async fn a_reply_whose_cli_died_is_logged_with_its_signal_and_not_its_last_words() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, _app, mut turn) = new_turn();
+    let bin = dir.path().join("claude.sh");
+    std::fs::write(&bin, "#!/bin/sh\necho Quittenbaum >&2\nkill -9 $$\n").unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    turn.setup.cli.bin = bin;
+    crate::log::take_said();
+    turn.run_once(None, &Origin::New, &prompt()).await;
+    let error = turn.node.content.error.clone().unwrap();
+    assert!(error.contains("Quittenbaum"), "the chat shows it: {error}");
+    let line = format!(
+        "clerse-daemon: turn for node {} failed: Crashed: claude ended (signal: 9 (SIGKILL))",
+        turn.node.id
+    );
+    let said = crate::log::take_said();
+    assert!(said.contains(&line), "{said:?}");
+    assert!(!said.concat().contains("Quittenbaum"), "{said:?}");
+}

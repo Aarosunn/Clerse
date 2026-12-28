@@ -7,6 +7,7 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
@@ -596,4 +597,145 @@ async fn the_clerse_folders_are_where_the_variables_say() {
         let ended = timeout(Duration::from_secs(30), daemon.wait()).await;
         assert!(ended.expect("it stops").unwrap().success());
     }
+}
+
+const QUOTES: &str = "clerse-daemon: warn: a btw ran TaskCreate {\"subject\":\"Quittenbaum\"}\n";
+
+struct Updated {
+    dir: tempfile::TempDir,
+    db: Db,
+}
+
+impl Updated {
+    fn from_v0_2_1() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("data")).unwrap();
+        let db = Db::open(&dir.path().join("data/canvas.db"));
+        db.run("PRAGMA foreign_keys = OFF");
+        db.run(include_str!("../../migrations/0001_v0.2.0.sql"));
+        db.run(include_str!("../../migrations/0002_deny_notes.sql"));
+        db.run(include_str!("../../migrations/0003_tool_outputs.sql"));
+        db.run(include_str!("../../src/data/store/old/v0.2.1.sql"));
+        db.run("PRAGMA user_version = 3");
+        std::fs::write(dir.path().join("data/daemon.log"), QUOTES).unwrap();
+        Self { dir, db }
+    }
+
+    fn log(&self) -> String {
+        std::fs::read_to_string(self.dir.path().join("data/daemon.log")).unwrap()
+    }
+
+    fn appends_to(&self, file: &str) -> Stdio {
+        let mut log = std::fs::File::options();
+        let log = log.append(true).open(self.dir.path().join(file));
+        log.unwrap().into()
+    }
+
+    fn start(&self, stderr: Stdio) -> tokio::process::Child {
+        let d = self.dir.path();
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_clerse-daemon"))
+            .env("CLERSE_SOCKET", d.join("run/clerse.sock"))
+            .env("CLERSE_DATA_DIR", d.join("data"))
+            .env_remove("CLERSE_HOME")
+            .env("CLERSE_TRANSCRIPTS_DIR", d.join("transcripts"))
+            .env("CLERSE_TASKS_DIR", d.join("tasks"))
+            .env("CLERSE_CLAUDE_BIN", "none")
+            .env("CLERSE_CODEX_BIN", "none")
+            .env("CLERSE_AGY_BIN", "none")
+            .stderr(stderr)
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap()
+    }
+
+    async fn gives_up(&self, stderr: Stdio, reached: i64) -> String {
+        let ended = self.start(stderr).wait_with_output();
+        let ended = timeout(Duration::from_secs(30), ended).await;
+        let ended = ended.expect("it gives up").unwrap();
+        assert_eq!(ended.status.code(), Some(1));
+        let version: i64 = self.db.value("PRAGMA user_version", []);
+        assert_eq!(version, reached);
+        String::from_utf8(ended.stderr).unwrap()
+    }
+
+    async fn log_after_a_start(&self) -> String {
+        self.log_after_a_start_with(self.appends_to("data/daemon.log"))
+            .await
+    }
+
+    async fn log_after_a_start_with(&self, stderr: Stdio) -> String {
+        let mut daemon = self.start(stderr);
+        let socket = self.dir.path().join("run/clerse.sock");
+        until("it is up", || {
+            std::os::unix::net::UnixStream::connect(&socket).is_ok()
+        })
+        .await;
+        daemon.kill().await.unwrap();
+        self.log()
+    }
+}
+
+const ANEW: &str = "clerse-daemon: the log begins anew: older versions quoted chats in it\n";
+
+#[tokio::test]
+async fn an_update_empties_the_log_once() {
+    let updated = Updated::from_v0_2_1();
+    let first = updated.log_after_a_start().await;
+    assert!(first.starts_with(ANEW), "{first}");
+    let second = updated.log_after_a_start().await;
+    assert!(second.starts_with(&first), "{first}\n{second}");
+    assert_eq!(second.matches(ANEW).count(), 1, "{second}");
+}
+
+#[tokio::test]
+async fn an_update_that_breaks_off_leaves_the_log_until_it_works() {
+    let updated = Updated::from_v0_2_1();
+    updated.db.run("CREATE TABLE chat_repos (in_the_way)");
+    updated
+        .gives_up(updated.appends_to("data/daemon.log"), 10)
+        .await;
+    let log = updated.log();
+    assert!(
+        log.starts_with(QUOTES) && log.contains("chat_repos"),
+        "{log}"
+    );
+
+    updated.db.run("DROP TABLE chat_repos");
+    let log = updated.log_after_a_start().await;
+    assert!(log.starts_with(ANEW), "{log}");
+}
+
+#[tokio::test]
+async fn an_update_empties_the_log_of_clerse_wherever_its_messages_go() {
+    let updated = Updated::from_v0_2_1();
+    let log = updated.log_after_a_start_with(Stdio::null()).await;
+    assert_eq!(log, "");
+
+    let updated = Updated::from_v0_2_1();
+    let shared = updated.dir.path().join("shared.log");
+    std::fs::write(&shared, "of another program\n").unwrap();
+    let to_shared = updated.appends_to("shared.log");
+    let log = updated.log_after_a_start_with(to_shared).await;
+    assert_eq!(log, "");
+    let shared = std::fs::read_to_string(shared).unwrap();
+    let said = shared.strip_prefix("of another program\n");
+    assert!(said.is_some_and(|said| said.contains(ANEW)), "{shared}");
+}
+
+#[tokio::test]
+async fn an_update_that_cannot_empty_the_log_waits_until_it_can() {
+    let updated = Updated::from_v0_2_1();
+    let log = updated.dir.path().join("data/daemon.log");
+    let may = |mode| {
+        std::fs::set_permissions(&log, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    may(0o400);
+    let said = updated.gives_up(Stdio::piped(), 11).await;
+    assert!(said.contains(log.to_str().unwrap()), "{said}");
+    assert!(said.contains("Permission denied"), "{said}");
+    assert_eq!(updated.log(), QUOTES);
+
+    may(0o600);
+    let log = updated.log_after_a_start().await;
+    assert!(log.starts_with(ANEW), "{log}");
 }

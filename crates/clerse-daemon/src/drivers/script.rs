@@ -110,6 +110,7 @@ impl Session for ScriptSession {
             return Err(Gone {
                 reason: clerse_protocol::EndReason::Crashed,
                 message: "the script is over".into(),
+                log: None,
             });
         };
         self.asks += usize::from(matches!(said, DriverEvent::Ask(_)));

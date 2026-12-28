@@ -124,6 +124,7 @@ impl AcpSession {
             return Err(NotOpen::Failed(Gone {
                 reason: EndReason::CliError,
                 message: format!("{NAME} cannot be used for this: nothing was sent"),
+                log: None,
             }));
         };
         let launch = launch(app, cli);
@@ -135,6 +136,7 @@ impl AcpSession {
                 _ => EndReason::CliError,
             },
             message: explain(app, cli, &launch, &e),
+            log: Some(e.for_log(NAME)),
         };
         let connection = (app.agy.get(&launch).await).map_err(failed)?;
         let mut session = Self {
@@ -228,7 +230,7 @@ impl AcpSession {
 
     fn lost(&mut self, why: String) {
         self.finish(End::SessionGone, why.clone());
-        self.end(EndReason::CliError, why);
+        self.end(EndReason::CliError, why, None);
     }
 
     async fn read(&mut self) {
@@ -271,8 +273,10 @@ impl AcpSession {
                     true => EndReason::Auth,
                     false => EndReason::CliError,
                 };
+                let log = e.for_log(NAME);
+                eprintln!("clerse-daemon: warn: {log}");
                 self.fail(reason, why.clone());
-                self.end(reason, why);
+                self.end(reason, why, Some(log));
             }
             Done::Answered(Some(warning)) => self.warn(warning),
             Done::NotSaid { ask, told_no, why } => {
@@ -280,7 +284,7 @@ impl AcpSession {
             }
             Done::Interrupted { n, reply: Err(e) } if n == self.sent => {
                 self.deaf |= matches!(e, Error::TimedOut { .. });
-                self.warn(format!("{NAME} did not take a Stop: {}", e.text(NAME)));
+                self.warn(format!("{NAME} did not take a Stop: {}", e.for_log(NAME)));
             }
             Done::Answered(None) | Done::Interrupted { .. } => {}
         }
@@ -374,25 +378,32 @@ impl AcpSession {
     }
 
     fn over(&mut self, end: SessionEnd) {
-        let (reason, message) = match end {
-            SessionEnd::Closed(exit) => (
-                EndReason::Crashed,
-                self.app.agy.explain(&self.launch, &Error::Closed(exit)),
-            ),
+        let (reason, message, log) = match end {
+            SessionEnd::Closed(exit) => {
+                let e = Error::Closed(exit);
+                let why = self.app.agy.explain(&self.launch, &e);
+                (EndReason::Crashed, why, Some(e.for_log(NAME)))
+            }
             SessionEnd::TooSlow => (
                 EndReason::Internal,
                 format!("Clerse read too slowly what {NAME} said"),
+                None,
             ),
             SessionEnd::Replaced => (
                 EndReason::Internal,
                 "this conversation was opened again elsewhere in Clerse".into(),
+                None,
             ),
         };
-        self.end(reason, message);
+        self.end(reason, message, log);
     }
 
-    fn end(&mut self, reason: EndReason, message: String) {
-        self.gone.get_or_insert(Gone { reason, message });
+    fn end(&mut self, reason: EndReason, message: String, log: Option<String>) {
+        self.gone.get_or_insert(Gone {
+            reason,
+            message,
+            log,
+        });
         self.conversation = None;
         self.work = JoinSet::new();
         self.asks.clear();
@@ -466,9 +477,8 @@ impl AcpSession {
                 DriverEvent::Model(model)
             }
             Event::Mode(mode) => return self.mode(mode),
-            Event::Warning(text) => DriverEvent::Warning(text),
-            Event::Retrying(failure) => {
-                DriverEvent::Warning(format!("{NAME} tries again: {}", failure.message))
+            Event::Warning(Some(kind)) => {
+                DriverEvent::Warning(format!("{NAME}: an earlier message failed: {kind:?}"))
             }
             Event::ResumeAt(at) => {
                 self.resume_at = Some(at);
@@ -478,7 +488,9 @@ impl AcpSession {
                 self.worked |= tokens.is_some();
                 return self.turn_end(end, tokens.map_or_default(usage));
             }
-            Event::Plan(_)
+            Event::Warning(None)
+            | Event::Retrying(_)
+            | Event::Plan(_)
             | Event::Commands(_)
             | Event::Context { max: None, .. }
             | Event::OtherRights(_)
@@ -504,7 +516,7 @@ impl AcpSession {
         if self.phase != Phase::Idle {
             self.fail(EndReason::CliError, why.clone());
         }
-        self.end(EndReason::CliError, why);
+        self.end(EndReason::CliError, why, None);
     }
 
     fn ask(&mut self, ask: translate::Ask) {
@@ -581,11 +593,11 @@ impl AcpSession {
                 };
                 return Done::Answered(match (no.await, unheard) {
                     (Err(e), _) if !is_over(&e) => {
-                        Some(format!("{NAME} could not take a no: {}", e.text(NAME)))
+                        Some(format!("{NAME} could not take a no: {}", e.for_log(NAME)))
                     }
                     (Ok(()), Some(e)) => Some(format!(
                         "{NAME} did not hear why the user said no: {}",
-                        e.text(NAME)
+                        e.for_log(NAME)
                     )),
                     _ => None,
                 });
@@ -718,7 +730,7 @@ impl Session for AcpSession {
             return;
         }
         let why = format!("this {NAME} conversation was ended");
-        self.end(EndReason::Crashed, why);
+        self.end(EndReason::Crashed, why, None);
     }
 
     fn fits(was: &Setup, wanted: &Setup) -> bool {
@@ -734,14 +746,14 @@ impl Session for AcpSession {
     }
 }
 
-pub(super) fn explain(app: &App, cli: &Cli, launch: &Launch, error: &Error) -> String {
+fn explain(app: &App, cli: &Cli, launch: &Launch, error: &Error) -> String {
     match is_signed_out(error) {
         true => signed_out(app, cli),
         false => app.agy.explain(launch, error),
     }
 }
 
-fn signed_out(app: &App, cli: &Cli) -> String {
+pub(super) fn signed_out(app: &App, cli: &Cli) -> String {
     let run = accounts::sign_in_line(app, cli);
     format!("{NAME} is signed out. Run `{run}` in a terminal and sign in there")
 }

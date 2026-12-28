@@ -484,6 +484,7 @@ What the compiler does not check:
 - What the CLI does outside a turn is never text of the last turn. A driver that can end a turn the CLI started by itself, and keep what runs in the background, does so and says `DriverEvent::OwnTurn`; `DriverEvent::SelfTurn` costs the session.
 - All a CLI leaves running is told as `DriverEvent::Background`: a session with something running is not idle.
 - Killing a session kills all it started; in a shared process, its neighbours must hear of it.
+- The text of a `DriverEvent::Warning` goes into `daemon.log`: our own sentence, a kind or a code, never the CLI's words, which can quote the chat (`rpc::link::Error::for_log`).
 
 ## 9. What no recording proves
 

@@ -252,8 +252,8 @@ impl Turn {
                     along.push(view_id);
                     prompt.attachments.push(a);
                 }
-                Err(why) => {
-                    eprintln!("clerse-daemon: node {message}: View {view_id} left out: {why}");
+                Err(_) => {
+                    eprintln!("clerse-daemon: node {message}: View {view_id} left out");
                     left_out.push(LeftOutView {
                         view_id,
                         name: a.name,
@@ -309,6 +309,7 @@ impl Turn {
                 _ = cancel.notified() => Err(NotOpen::Failed(Gone {
                     reason: EndReason::Cancelled,
                     message: "cancelled".into(),
+                    log: None,
                 })),
                 s = async {
                     let elsewhere = || NotOpen::SessionGone("its session went on elsewhere".into());
@@ -325,8 +326,7 @@ impl Turn {
             Ok(session) => self.attend(session, "started").await,
             Err(NotOpen::SessionGone(_)) if self.retry.is_some() => self.resume_miss = true,
             Err(not) => {
-                let gone = not.into_gone();
-                self.fail(gone.reason, gone.message);
+                self.fail_gone(not.into_gone());
             }
         }
     }
@@ -498,7 +498,7 @@ impl Turn {
             self.fail(EndReason::NotSaved, why);
         } else if left == Left::Gone {
             let gone = self.ended(&mut session).await;
-            self.fail(gone.reason, gone.message);
+            self.fail_gone(gone);
         } else if left == Left::Free
             && self.spawned.is_none()
             && (self.node.status == NodeStatus::Done

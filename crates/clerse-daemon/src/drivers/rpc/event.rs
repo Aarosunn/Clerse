@@ -53,9 +53,9 @@ pub(crate) enum Event {
     OtherRights(Vec<String>),
     Commands(Vec<SlashCommand>),
     SelfTurn,
-    Warning(String),
+    Warning(Option<FailureKind>),
     OthersEnded(usize),
-    Retrying(Failure),
+    Retrying(FailureKind),
     Child {
         child_id: String,
         event: Box<Event>,
