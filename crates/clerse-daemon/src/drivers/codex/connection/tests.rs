@@ -225,7 +225,7 @@ impl Played {
             };
             let sent: Value = serde_json::from_str(&line).unwrap();
             let result = match sent["method"].as_str() {
-                Some("thread/start") => json!({ "thread": { "id": thread } }),
+                Some("thread/start") => json!({ "thread": { "id": thread }, "cwd": "/p" }),
                 _ => json!({}),
             };
             let mut lines = vec![json!({ "id": sent["id"], "result": result })];
@@ -1020,6 +1020,56 @@ async fn a_new_thread_gets_its_access_after_it_is_open() {
 }
 
 #[tokio::test]
+async fn a_thread_that_opens_in_another_folder_gets_no_rights_there() {
+    let options = ThreadOptions {
+        cwd: "/p".into(),
+        model: None,
+        effort: None,
+        access: Access::Auto,
+        config: Default::default(),
+    };
+    let fork = |moves| Open::Fork {
+        thread_id: "source".into(),
+        last_turn_id: None,
+        ephemeral: false,
+        moves,
+    };
+    let new = Open::New { ephemeral: false };
+    for (open, works_in) in [
+        (new, json!("/old")),
+        (fork(true), json!("/old")),
+        (fork(true), Value::Null),
+        (fork(false), json!("/old")),
+    ] {
+        let mut codex = play(Limits::default(), 8);
+        let connection = codex.connection.clone();
+        let mut opening = Box::pin(connection.open_thread(&open, &options));
+        let error = loop {
+            let sent = tokio::select! {
+                opened = &mut opening => break opened.map(drop).unwrap_err(),
+                sent = codex.sent() => sent,
+            };
+            let result = match sent["method"].as_str().unwrap() {
+                "config/read" => json!({}),
+                "thread/start" | "thread/fork" => {
+                    let mut reply = settings_of(Access::Auto);
+                    reply["sandbox"] = reply["sandboxPolicy"].take();
+                    reply["thread"] = json!({ "id": "t" });
+                    reply["cwd"] = works_in.clone();
+                    reply
+                }
+                _ => panic!("{sent}"),
+            };
+            codex
+                .says(json!({ "id": sent["id"], "result": result }))
+                .await;
+        };
+        let says = format!("it works in {works_in}");
+        assert!(error.to_string().contains(&says), "{open:?}: {error}");
+    }
+}
+
+#[tokio::test]
 async fn a_thread_with_other_rights_is_given_up_before_anything_is_sent() {
     let limits = Limits {
         request: Duration::from_millis(100),
@@ -1027,9 +1077,13 @@ async fn a_thread_with_other_rights_is_given_up_before_anything_is_sent() {
     };
     let still_closed = settings(json!({ "type": "readOnly" }));
     let open = settings(json!({ "type": "workspaceWrite", "networkAccess": true }));
+    let mut elsewhere = settings(json!({ "type": "workspaceWrite" }));
+    elsewhere["cwd"] = json!("/old");
+    elsewhere["environments"] = json!([{ "cwd": "/old" }]);
     for (settings, says) in [
         (still_closed, "sandbox"),
         (open, "network"),
+        (elsewhere, "it works in \"/old\""),
         (json!({}), "sandbox"),
         (Value::Null, "in time"),
     ] {

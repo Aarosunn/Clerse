@@ -393,6 +393,34 @@ mod tests {
     }
 
     #[test]
+    fn a_message_from_before_the_chats_ran_in_their_repos_names_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("canvas.db");
+        let old = Store::open_with(&path, &MIGRATIONS[..11]).unwrap();
+        let project = old.add_project_to_old("/p").unwrap();
+        let sent = |repos: Option<&[&str]>| {
+            let content = NodeContent {
+                text: "1.50 of it".into(),
+                cost_usd: Some(1.5),
+                repos: repos.map(|all| all.iter().map(|&repo| repo.into()).collect()),
+                ..Default::default()
+            };
+            let node = old.insert_node(project, None, Role::User, NodeStatus::Done, content);
+            node.unwrap()
+        };
+        let before = [Some(&["/a", "/b"][..]), Some(&[]), None].map(sent);
+        old.add_repo(before[0].id, "/a").unwrap();
+        drop(old);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.put_aside(), None);
+        for mut node in before {
+            node.content.repos = None;
+            assert_eq!(store.get_node(node.id).unwrap(), Some(node));
+        }
+        assert_eq!(store.repos(1).unwrap().1, ["/a"], "the chat keeps its own");
+    }
+
+    #[test]
     fn a_database_from_before_figures_keeps_its_side_questions_and_takes_new_ones() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("canvas.db");

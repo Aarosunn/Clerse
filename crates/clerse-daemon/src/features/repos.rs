@@ -305,6 +305,37 @@ mod tests {
     }
 
     #[test]
+    fn a_repo_that_goes_while_the_others_are_looked_at_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let repos = ["one", "two", "three"].map(|name| {
+            let repo = dir.path().canonicalize().unwrap().join(name);
+            std::fs::create_dir(&repo).unwrap();
+            repo.to_str().unwrap().to_owned()
+        });
+        for gone in &repos {
+            let store = Store::open(&dir.path().join("a.db")).unwrap();
+            let project = store.add_project("/p", "p").unwrap();
+            let empty = NodeContent::default();
+            let chat = store.insert_node(project.id, None, Role::User, NodeStatus::Draft, empty);
+            let chat = chat.unwrap().id;
+            for repo in &repos {
+                store.add_repo(chat, repo).unwrap();
+            }
+            let app = App::for_test(store);
+            let folders = Folders::now(&app, &project, chat).unwrap();
+            assert_eq!(folders.repos(), repos);
+            let (_ends, waits) = std::sync::mpsc::channel::<()>();
+            let looks = move |_| waits.recv().is_ok();
+            let late = (app.folder_paths).run(Path::new(gone), std::time::Duration::ZERO, looks);
+            assert_eq!(late, None);
+            let why = Folders::now(&app, &project, chat).err();
+            let why = why.map(|e| (e.code, e.path));
+            let missing = (ErrorCode::RepoMissing, Some(gone.clone()));
+            assert_eq!(why, Some(missing));
+        }
+    }
+
+    #[test]
     fn neither_an_agents_chat_nor_a_deleted_branch_changes_its_repos() {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().canonicalize().unwrap();
