@@ -662,3 +662,91 @@ fn a_figure_on_its_card_is_text_in_both_places_while_figures_are_off(cx: &mut Te
     }
     assert_eq!(sent(&wb, cx), [], "the card itself is not changed");
 }
+
+const AMID: &str = "figure-4-0.61";
+
+fn scroll_chat(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    to: impl Fn(&gpui::ScrollHandle) -> Pixels,
+) {
+    wb.update(cx, |t, cx| {
+        t.windows[&1].update(cx, |w, cx| {
+            w.follow_tail = false;
+            w.scroll.set_offset(point(px(0.), to(&w.scroll)));
+            cx.notify();
+        });
+    });
+    land_rows(wb, cx);
+}
+
+fn figure_in_chat(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> [gpui::Bounds<Pixels>; 2] {
+    let chat = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).scroll.bounds());
+    [cx.debug_bounds(AMID).expect("the figure is built"), chat]
+}
+
+#[gpui::test]
+fn the_box_for_a_held_figures_own_place_covers_only_what_the_chat_shows(cx: &mut TestAppContext) {
+    let around = "a line\n\n".repeat(60);
+    let (wb, cx) = open_with(&format!("{around}{ADDER}\n\n{around}"), false, cx);
+    let m = Modifiers::default();
+    for zoom in [1., 0.5] {
+        wb.update(cx, |t, cx| {
+            (t.glide, t.camera_auto) = (None, false);
+            let chat = t.scene.windows.iter().find(|w| w.id == 1).unwrap().rect;
+            t.camera.zoom = zoom;
+            t.camera.pan = point(200. - chat.x * zoom, 150. - chat.y * zoom);
+            cx.notify();
+        });
+        land_rows(&wb, cx);
+        scroll_chat(&wb, cx, |s| -s.max_offset().y / 2.);
+        let sliver = px(6. * zoom);
+        let least = px(24. * zoom);
+        for part in [
+            "all",
+            "its end",
+            "its start",
+            "a sliver above",
+            "a sliver below",
+        ] {
+            for _ in 0..3 {
+                let [figure, chat] = figure_in_chat(&wb, cx);
+                let by = match part {
+                    "all" => chat.center().y - figure.center().y,
+                    "its end" => chat.top() - figure.center().y,
+                    "its start" => chat.bottom() - figure.center().y,
+                    "a sliver above" => chat.top() + sliver - figure.bottom(),
+                    _ => chat.bottom() - sliver - figure.top(),
+                };
+                scroll_chat(&wb, cx, |s| s.offset().y + by);
+            }
+            let [figure, chat] = figure_in_chat(&wb, cx);
+            let (top, bottom) = match part {
+                "all" => (figure.top(), figure.bottom()),
+                "its end" => (chat.top(), figure.bottom()),
+                "its start" => (figure.top(), chat.bottom()),
+                "a sliver above" => (chat.top(), chat.top() + least),
+                _ => (chat.bottom() - least, chat.bottom()),
+            };
+            let seen = figure.intersect(&chat);
+            let at = point(seen.left() + seen.size.width * 0.75, seen.center().y);
+            let aside = at + point(px(12.), px(0.));
+            cx.simulate_mouse_move(at, None, m);
+            cx.simulate_mouse_down(at, MouseButton::Left, m);
+            cx.simulate_mouse_move(aside, Some(MouseButton::Left), m);
+            super::sections::settle(&wb, cx);
+            let mark = cx.debug_bounds("landing-box").expect("its own place");
+            let near = |a: Pixels, b: Pixels| (a - b).abs() < px(1.);
+            assert!(
+                near(mark.top(), top)
+                    && near(mark.bottom(), bottom)
+                    && near(mark.left(), figure.left())
+                    && near(mark.right(), figure.right()),
+                "{part} at {zoom}: {mark:?}, not {top:?} to {bottom:?} of {figure:?} in {chat:?}"
+            );
+            cx.simulate_mouse_up(aside, MouseButton::Left, m);
+            super::sections::settle(&wb, cx);
+            assert_eq!(creates(&sent(&wb, cx)).len(), 0, "{part}: it went home");
+        }
+    }
+}
