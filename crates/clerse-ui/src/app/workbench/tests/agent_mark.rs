@@ -5,8 +5,9 @@ use super::*;
 use clerse_protocol::NodeStatus;
 use clerse_theme::components::PickAt;
 use clerse_theme::tokens::{
-    ANTIGRAVITY_COLOURS, BRICK, CLAUDE_COLOURS, CODEX_COLOURS, CREAM, FRAME, MARK_ANTIGRAVITY_EYE,
-    MARK_CODEX_EYE, SECTION_ALONE_DIM_A, SECTION_LINE_WAITING, color_a,
+    ANTIGRAVITY_COLOURS, BRICK, CANVAS_DOT, CLAUDE_COLOURS, CODEX_COLOURS, CREAM, FRAME,
+    MARK_ANTIGRAVITY_EYE, MARK_CODEX_EYE, SECTION_ALONE_DIM_A, SECTION_LINE_WAITING, SEND_QUIET,
+    TAB_UNSELECTED_FILL, color_a,
 };
 
 fn paths_of_mark(cx: &mut VisualTestContext) -> Vec<String> {
@@ -338,4 +339,131 @@ fn the_section_of_a_chat_that_is_not_picked_has_no_tint_of_its_cli(cx: &mut Test
     super::unsent::select(&wb, cx, 11);
     let neutral = [color_a(SECTION_ALONE_DIM_A), color(FRAME)].map(|c| format!("{c:?}"));
     assert_eq!(fill_and_line_of_section(cx, 1), neutral);
+}
+
+fn drawn_in(cx: &mut VisualTestContext, name: &'static str) -> Vec<([f32; 4], String)> {
+    let [left, top, width, height] = place_of(cx, name);
+    let scale = cx.update(|w, _| w.scale_factor());
+    let scene = cx.scene();
+    let drawn = scene.iter().filter_map(|line| {
+        let (at, look) = drawn_at(line)?;
+        let [x, y, w, h] = at.map(|n| n / scale);
+        let across = x >= left - 2. && x + w <= left + width + 2.;
+        let down = y >= top - 2. && y + h <= top + height + 2.;
+        (across && down).then(|| ([x, y, w, h], look.to_string()))
+    });
+    drawn.collect()
+}
+
+fn said_as(colour: u32) -> String {
+    format!("{:?}", color(colour))
+}
+
+fn numbers_of(colour: &str) -> [f32; 4] {
+    let words = colour.split([' ', ',', '}']);
+    let numbers: Vec<_> = words.filter_map(|w| w.parse().ok()).collect();
+    numbers.try_into().expect("a colour has four numbers")
+}
+
+fn is_brown(colour: &str) -> bool {
+    let [h, s, l, a] = numbers_of(colour);
+    let is_warm = !(1. / 6. ..=11. / 12.).contains(&h);
+    is_warm && s > 0.02 && l < 0.35 && a > 0.
+}
+
+fn shapes_of_window(cx: &mut VisualTestContext, name: &'static str) -> Vec<([f32; 4], String)> {
+    let shapes = drawn_in(cx, name).into_iter();
+    let shapes = shapes.filter(|(_, look)| look.contains(" quad ") || look.contains(" path "));
+    let shapes: Vec<_> = shapes.collect();
+    assert!(shapes.len() > 10, "the window is drawn: {shapes:#?}");
+    shapes
+}
+
+fn browns_of_window(cx: &mut VisualTestContext, name: &'static str) -> Vec<String> {
+    let shapes = shapes_of_window(cx, name).into_iter();
+    let not_of_it = [CANVAS_DOT, TAB_UNSELECTED_FILL, SEND_QUIET].map(said_as);
+    let is_left = |colour: &String| is_brown(colour) && !not_of_it.contains(colour);
+    let browns = shapes.filter(|(_, look)| colours_in(look).iter().any(is_left));
+    browns.map(|shape| format!("{shape:?}")).collect()
+}
+
+const OF_EVERY_KIND: &str = "A `name` in a line.
+
+> A quote.
+
+```rust
+let a = 1;
+```
+
+| a | b |
+|---|---|
+| 1 | 2 |
+
+---
+
+- [ ] one";
+
+fn with_every_kind(account: i64) -> Vec<clerse_protocol::Node> {
+    let mut nodes = chat(NodeStatus::Done);
+    nodes.iter_mut().for_each(|n| n.account_id = account);
+    nodes[1].content.text = OF_EVERY_KIND.into();
+    nodes[1].content.tools = vec![clerse_protocol::ToolCall {
+        id: "t".into(),
+        name: "Bash".into(),
+        kind: clerse_protocol::ToolKind::Command,
+        input: json!({"command": "ls"}),
+        result: Some("a.rs".into()),
+        text_offset: Some(0),
+        ..Default::default()
+    }];
+    nodes
+}
+
+#[gpui::test]
+fn a_window_of_another_cli_has_no_brown_in_it_picked_or_not(cx: &mut TestAppContext) {
+    for account in [4, 3] {
+        let (wb, cx) = app(cx, with_every_kind(account));
+        for picked in [2, 3] {
+            super::unsent::select(&wb, cx, picked);
+            later(cx, 2000);
+            for name in ["win-1", "win-3"] {
+                let browns = browns_of_window(cx, name);
+                assert!(
+                    browns.is_empty(),
+                    "account {account}, {picked} is picked, {name}: {browns:#?}"
+                );
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn nothing_turns_brown_under_the_pointer_in_a_window_of_another_cli(cx: &mut TestAppContext) {
+    for account in [4, 3] {
+        let mut nodes = with_every_kind(account);
+        nodes.truncate(2);
+        let (_, cx) = app(cx, nodes);
+        later(cx, 2000);
+        for (row, name) in [
+            ("win-1", "win-mode-frame-1"),
+            ("win-1", "tool-1-1-0"),
+            ("tool-1-1-0", "tool-min-1-1-0"),
+            ("msg-1-0", "copy-1-0"),
+            ("reply-1-2", "rcopy-1-2"),
+            ("win-1", "composer-attach"),
+            ("win-1", "composer-model"),
+        ] {
+            let mut point_at = |name| {
+                let [x, y, w, h] = place_of(cx, name);
+                let at = gpui::point(px(x + w / 2.), px(y + h / 2.));
+                cx.simulate_mouse_move(at, None, Modifiers::default());
+                later(cx, 200);
+                format!("{:?}", shapes_of_window(cx, "win-1"))
+            };
+            let before = point_at(row);
+            assert_ne!(point_at(name), before, "{name} answers the pointer");
+            let browns = browns_of_window(cx, "win-1");
+            assert!(browns.is_empty(), "account {account}, {name}: {browns:#?}");
+        }
+    }
 }
