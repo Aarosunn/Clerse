@@ -9,8 +9,9 @@ use gpui::{
 };
 
 use crate::app::workbench::{FlashAt, Workbench};
+use crate::canvas::room::Beside;
 use crate::canvas::scene::{Body, Item, Rect, ToolGroup, ToolState, WinId};
-use crate::popups::after_close;
+use crate::popups::{after_close, popup_beside};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PanelRow {
@@ -203,6 +204,7 @@ impl Workbench {
     pub(crate) fn tools_items(
         &self,
         rects: &[(WinId, Rect)],
+        beside: &mut Vec<Beside>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let (p, closing) = match (&self.tools.panel, &self.tools.leaving) {
@@ -267,6 +269,8 @@ impl Workbench {
                 ))
         } else {
             let o = ui::left_popup_origin(ui::left_popup_rect(chat, top, 0.));
+            let reach = ui::Reached::default();
+            beside.push(popup_beside(p.win, r, ui::Hang::Down(top), closing, &reach));
             div()
                 .absolute()
                 .left(u(o.x))
@@ -277,6 +281,7 @@ impl Workbench {
                     true,
                     Some(max_h),
                     LEFT_POPUP_BARE,
+                    &reach,
                     body,
                 ))
         };

@@ -67,14 +67,25 @@ pub fn left_popup(
     lit: bool,
     max_h: Option<f32>,
     pad: Pad,
+    reached: &Reached,
     body: impl IntoElement,
 ) -> AnyElement {
     let (room_l, room_t, room_b) = LEFT_POPUP_ROOM;
     let full = LEFT_POPUP_W + room_l;
+    let reveal = reveal.into();
+    let (grows, tall) = (ElementId::from((reveal.clone(), "height")), reached.clone());
     let line = if lit { POPOUT_LINE_FOCUS } else { POPOUT_LINE };
     let shape = canvas(
-        |_, _, _| {},
-        move |b: Bounds<Pixels>, _, window, _| {
+        move |b: Bounds<Pixels>, window, cx| {
+            let k = f32::from(window.rem_size()) / 16.;
+            let height = f32::from(b.size.height) / k - 2. * LEFT_POPUP_JOIN;
+            let height = motion::glide(grows, height, motion::OUTLINE_GROWS, window, cx);
+            tall.set(Reach {
+                height,
+                ..tall.get()
+            });
+        },
+        move |b: Bounds<Pixels>, (), window, _| {
             let k = f32::from(window.rem_size()) / 16.;
             let j = LEFT_POPUP_JOIN * k;
             let popup = Bounds::new(
@@ -158,7 +169,15 @@ pub fn left_popup(
         .flex()
         .justify_end()
         .child(inner);
-    let clip = wipe(clip, reveal.into(), closing, full);
+    let out = reached.clone();
+    let clip = wipe(clip, reveal, closing, move |d, share| {
+        let w = full * share;
+        out.set(Reach {
+            out: w.min(LEFT_POPUP_W) - LEFT_POPUP_OVERLAP,
+            ..out.get()
+        });
+        d.w(u(w))
+    });
     div()
         .flex()
         .justify_end()
@@ -167,18 +186,21 @@ pub fn left_popup(
         .into_any_element()
 }
 
-fn wipe(clip: gpui::Div, reveal: ElementId, closing: bool, full: f32) -> AnyElement {
+fn wipe(
+    clip: gpui::Div,
+    reveal: ElementId,
+    closing: bool,
+    open: impl Fn(gpui::Div, f32) -> gpui::Div + 'static,
+) -> AnyElement {
     if closing {
         motion::play(
             clip,
             (reveal, "close"),
             motion::LEFT_POPUP_OUT,
-            move |d, t| d.w(u(full * (1. - t))),
+            move |d, t| open(d, 1. - t),
         )
     } else {
-        motion::play(clip, reveal, motion::LEFT_POPUP_IN, move |d, t| {
-            d.w(u(full * t))
-        })
+        motion::play(clip, reveal, motion::LEFT_POPUP_IN, open)
     }
 }
 
@@ -239,7 +261,9 @@ pub fn left_popup_inside(
         .justify_end()
         .min_h_0()
         .child(panel);
-    let clip = wipe(clip, reveal.into(), closing, LEFT_POPUP_W);
+    let clip = wipe(clip, reveal.into(), closing, |d, share| {
+        d.w(u(LEFT_POPUP_W * share))
+    });
     div()
         .flex()
         .justify_end()

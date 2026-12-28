@@ -7,8 +7,9 @@ use clerse_theme::tokens::{LEFT_POPUP_PAD, u};
 use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div};
 
 use crate::app::workbench::{FlashAt, Workbench};
+use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, WinId, WinKind};
-use crate::popups::after_close;
+use crate::popups::{after_close, popup_beside};
 use crate::viewer::{self, CollectionRow};
 
 #[derive(Clone, Copy)]
@@ -141,6 +142,7 @@ impl Workbench {
     pub(crate) fn collection_items(
         &self,
         rects: &[(WinId, Rect)],
+        beside: &mut Vec<Beside>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let Some(s) = self.views.shown else {
@@ -196,6 +198,14 @@ impl Workbench {
                 ))
         } else {
             let o = ui::left_popup_origin(ui::left_popup_rect(chat, top, 0.));
+            let reach = ui::Reached::default();
+            beside.push(popup_beside(
+                s.win,
+                r,
+                ui::Hang::Down(top),
+                s.closing,
+                &reach,
+            ));
             div()
                 .absolute()
                 .left(u(o.x))
@@ -206,6 +216,7 @@ impl Workbench {
                     false,
                     Some(max_h),
                     LEFT_POPUP_PAD,
+                    &reach,
                     body,
                 ))
         };

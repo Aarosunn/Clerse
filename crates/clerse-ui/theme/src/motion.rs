@@ -88,6 +88,16 @@ pub const WINDOW_FADE: Motion = Motion {
     delay_ms: 0,
     ease: ease_out_quint,
 };
+pub const OUTLINE_GROWS: Motion = Motion {
+    ms: 200,
+    delay_ms: 0,
+    ease: ease_out_quint,
+};
+pub const MAKE_ROOM: Motion = Motion {
+    ms: 280,
+    delay_ms: 0,
+    ease: ease_out_quart,
+};
 pub const REFUSED_STAYS_MS: u64 = 6000;
 pub const CAMERA_REVEAL_MS: u64 = 180;
 pub const CAMERA_FOLLOW_MS: u64 = 180;

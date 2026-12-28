@@ -87,7 +87,7 @@ impl Workbench {
         };
         let from = self.target_camera();
         let shown = self.last_canvas.map_or(from, |c| from.snapped(c));
-        let chat = shown.pan.x + r.rect.x * shown.zoom;
+        let chat = shown.pan.x + self.at_home(r.section, r.rect).x * shown.zoom;
         let under = room(chat, shown.zoom, crate::canvas::fit::canvas_rect(0., 0.).x);
         if under <= 0. {
             return;

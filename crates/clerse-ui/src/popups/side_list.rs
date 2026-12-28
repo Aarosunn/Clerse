@@ -3,9 +3,10 @@ use clerse_theme::tokens::{LEFT_POPUP_PAD, u};
 use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div};
 
 use crate::app::workbench::Workbench;
+use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, WinId};
 use crate::chat::side::{Entry, can_open_all, note, words};
-use crate::popups::after_close;
+use crate::popups::{after_close, popup_beside};
 use crate::state::side_windows::{SideKey, SideKind};
 
 #[derive(Clone, Copy)]
@@ -91,6 +92,7 @@ impl Workbench {
     pub(crate) fn side_list_items(
         &self,
         rects: &[(WinId, Rect)],
+        beside: &mut Vec<Beside>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let (Some(s), Some(l)) = (self.side_list.shown, self.live_ref()) else {
@@ -146,12 +148,15 @@ impl Workbench {
             )
         } else {
             let o = ui::left_popup_origin(ui::left_popup_rect(chat, top, 0.));
+            let reach = ui::Reached::default();
+            beside.push(popup_beside(win, r, ui::Hang::Down(top), s.closing, &reach));
             (at.left(u(o.x)).top(u(o.y))).child(ui::left_popup(
                 reveal,
                 s.closing,
                 false,
                 Some(max_h),
                 LEFT_POPUP_PAD,
+                &reach,
                 body,
             ))
         };

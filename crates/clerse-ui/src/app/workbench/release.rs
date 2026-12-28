@@ -88,7 +88,11 @@ pub(super) fn anywhere(cx: &mut Context<Workbench>) -> impl IntoElement + use<> 
             let pressed = this.clone();
             window.on_mouse_event(move |e: &MouseDownEvent, phase, _, cx| {
                 if phase == gpui::DispatchPhase::Capture {
-                    pressed.update(cx, |t, _| t.link.press_begins(e)).ok();
+                    let down = |t: &mut Workbench, cx: &mut Context<Workbench>| {
+                        t.button(true, cx);
+                        t.link.press_begins(e);
+                    };
+                    pressed.update(cx, down).ok();
                 }
             });
             let exited = this.clone();
@@ -101,6 +105,7 @@ pub(super) fn anywhere(cx: &mut Context<Workbench>) -> impl IntoElement + use<> 
             window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
                 if phase == gpui::DispatchPhase::Bubble {
                     let held = |t: &mut Workbench, cx: &mut Context<Workbench>| {
+                        t.button(e.pressed_button.is_some(), cx);
                         if t.pointer_holds() {
                             t.pointer_moved(e, window, cx);
                         }
@@ -112,6 +117,7 @@ pub(super) fn anywhere(cx: &mut Context<Workbench>) -> impl IntoElement + use<> 
                 if phase != gpui::DispatchPhase::Capture {
                     return;
                 }
+                this.update(cx, |t, cx| t.button(false, cx)).ok();
                 if e.button == MouseButton::Left {
                     this.update(cx, |t, cx| t.link_released(e.position, cx))
                         .ok();

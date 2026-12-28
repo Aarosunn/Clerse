@@ -136,6 +136,17 @@ pub fn fan_item_centres(anchor: Point<f32>, n: usize) -> Vec<Point<f32>> {
         .collect()
 }
 
+fn fan_reach(n: usize) -> Reach {
+    let far = |of: fn(&Point<f32>) -> f32| {
+        let centres = fan_item_centres(point(0., 0.), n);
+        centres.iter().map(of).fold(0., f32::max) + FAN_BUTTON / 2.
+    };
+    Reach {
+        out: far(|c| -c.x),
+        height: 2. * far(|c| c.y.abs()),
+    }
+}
+
 pub fn fan_hit(anchor: Point<f32>, p: Point<f32>) -> bool {
     let dx = anchor.x - p.x;
     let dy = p.y - anchor.y;
@@ -262,14 +273,25 @@ pub fn arc_fan(
     closing: bool,
     key: impl Into<ElementId>,
     k: f32,
+    reached: &Reached,
 ) -> AnyElement {
-    let n = buttons.len();
+    let (n, reached) = (buttons.len(), reached.clone());
+    let reach = fan_reach(n);
     let total = fan_duration_ms(n, closing);
     let base = div().absolute().left_0().top_0().size_0();
     motion::timeline(base, key, total, move |d, ms| {
         let (hub, items) = fan_progress(ms, n, closing);
         let d = d.child(fan_hub(edge_line, hub));
         let centres = fan_item_centres(point(0., 0.), n);
+        let open = if closing {
+            1. - motion::LEFT_POPUP_OUT.at(ms)
+        } else {
+            motion::LEFT_POPUP_IN.at(ms)
+        };
+        reached.set(Reach {
+            out: reach.out * open,
+            ..reach
+        });
         d.children(
             buttons
                 .iter()

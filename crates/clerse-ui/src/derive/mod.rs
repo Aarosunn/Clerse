@@ -45,6 +45,7 @@ pub struct UiState {
     pub win_size: HashMap<WinId, (f32, f32)>,
     pub new_chat_boxes: HashMap<ProjectId, SectionLayout>,
     pub section_hold: Option<SectionLayout>,
+    pub slid: crate::canvas::room::Slid,
     pub peeked: Vec<(NodeId, clerse_protocol::ViewsWindowId)>,
     pub view_sel: Option<clerse_protocol::ViewId>,
     pub new_chat_size: Option<(f32, f32)>,
@@ -572,7 +573,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
                 .map(|&i| viewer::view_win(views[i].0.id))
                 .collect(),
         };
-        let solved = section::solve(&drawn.layout);
+        let solved = section::solve(&ui.slid.drawn(&drawn).layout);
         let mut views_wins = views_window::drawn(&drawn.layout, &drawn.open, &solved);
         let sel = match ui.lit_over(selected_win) {
             Some(LitOn::Views(chat, id)) if chat == *root => {
