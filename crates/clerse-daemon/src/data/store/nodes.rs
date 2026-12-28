@@ -10,8 +10,9 @@ use clerse_protocol::{
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::collections::HashSet;
 
-const SESSION_COST_BASE: &str = "SELECT MAX(json_extract(content_json, '$.session_cost_usd'))
-     FROM nodes WHERE claude_session_id = ?1";
+const SESSION_COST_BASE: &str = "SELECT (
+    SELECT json_extract(content_json, '$.session_cost_usd') AS total
+    FROM nodes WHERE claude_session_id = ?1 AND total IS NOT NULL ORDER BY id DESC LIMIT 1)";
 
 const ENDS_SESSION: &str = "SELECT
     NOT EXISTS (SELECT 1 FROM nodes WHERE claude_session_id = ?2 AND id > ?1)
