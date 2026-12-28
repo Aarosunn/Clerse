@@ -1,3 +1,4 @@
+use super::path::newest_reply_in_chat;
 use super::{DbResult, Store, now_ms, to_json};
 use clerse_protocol::{AccountId, NodeId, PlanTask};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -110,4 +111,9 @@ pub(super) fn plan_at(
         },
     )
     .optional()
+}
+
+pub(super) fn plan_shown_in(db: &Connection, chat: NodeId) -> DbResult<Option<NodeId>> {
+    let plan = plan_at(db, newest_reply_in_chat(db, chat)?, None)?;
+    Ok(plan.map(|(stored_at, ..)| stored_at))
 }

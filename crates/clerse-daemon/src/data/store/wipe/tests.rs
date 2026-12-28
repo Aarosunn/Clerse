@@ -1,5 +1,5 @@
 use super::super::{
-    AccountRow, Along, FirstRepos, NewMessage, Starts, attempts, clear, nodes, path,
+    AccountRow, Along, FirstRepos, NewMessage, Starts, attempts, clear, nodes, path, views,
 };
 use super::*;
 use clerse_protocol::{
@@ -1361,6 +1361,7 @@ fn the_walks_of_a_wipe_use_an_index() {
     let own = [
         newest,
         nodes::made_at_sql(),
+        views::following_cards_sql(),
         nodes::HIDE.to_owned(),
         nodes::RESTORE.to_owned(),
         attempts::ATTEMPTS.to_owned(),

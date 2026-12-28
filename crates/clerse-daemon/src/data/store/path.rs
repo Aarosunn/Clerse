@@ -112,6 +112,12 @@ pub(super) fn newest_reply_in_chat(db: &Connection, node: NodeId) -> DbResult<No
 }
 
 pub(super) fn newest_reply_sql() -> String {
+    in_chat_sql(
+        "SELECT id FROM nodes WHERE id IN chat ORDER BY role = 'assistant' DESC, id DESC LIMIT 1",
+    )
+}
+
+pub(super) fn in_chat_sql(select: &str) -> String {
     format!(
         "WITH RECURSIVE {ROOT_BRANCHES},
          chat(id) AS (
@@ -122,7 +128,7 @@ pub(super) fn newest_reply_sql() -> String {
                                         AND +n.parent_id IS NULL AND n.deleted_at IS NULL
              UNION SELECT b.id FROM chat JOIN root_branches b ON b.made_at = chat.id
                                         AND b.deleted_at IS NULL)
-         SELECT id FROM nodes WHERE id IN chat ORDER BY role = 'assistant' DESC, id DESC LIMIT 1"
+         {select}"
     )
 }
 

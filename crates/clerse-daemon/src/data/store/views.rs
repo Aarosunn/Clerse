@@ -1,6 +1,6 @@
 use super::erased_plans::{empty_log, forget_plans_no_card_shows};
-use super::path::newest_reply_in_chat;
-use super::plans::{PlanRow, plan_at};
+use super::path::{in_chat_sql, newest_reply_in_chat};
+use super::plans::{PlanRow, plan_at, plan_shown_in};
 use super::settings::set_setting_on;
 use super::{DbResult, NODE_SELECT, Store, enum_str, is_hidden_db, node_from_row, now_ms, to_json};
 use clerse_protocol::{
@@ -211,6 +211,30 @@ pub(super) fn keep_newest_for_cards_under(db: &Connection, node: NodeId) -> DbRe
     for card in cards {
         set_setting_on(db, &format!("view:{card}"), NEWEST_WHEN_HIDDEN, &newest)?;
     }
+    Ok(())
+}
+
+pub(super) fn following_cards_sql() -> String {
+    in_chat_sql(
+        "SELECT id FROM views WHERE node_id IN chat AND item_json ->> '$.kind' = 'progress'
+                                AND item_json ->> '$.node_id' IS NULL",
+    )
+}
+
+pub(super) fn cards_without_steps(db: &Connection, chat: NodeId) -> DbResult<Vec<ViewId>> {
+    if plan_shown_in(db, chat)?.is_some() {
+        return Ok(vec![]);
+    }
+    db.prepare_cached(&following_cards_sql())?
+        .query_map([chat], |r| r.get(0))?
+        .collect()
+}
+
+pub(super) fn bind_to_plan(db: &Connection, card: ViewId, plan: NodeId) -> DbResult<()> {
+    db.execute(
+        "UPDATE views SET item_json = json_set(item_json, '$.node_id', ?2) WHERE id = ?1",
+        [card, plan],
+    )?;
     Ok(())
 }
 

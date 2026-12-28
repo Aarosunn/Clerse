@@ -1,8 +1,11 @@
-use super::clear::{refile_started_on, window_epoch, window_head, window_ids, window_line_ids};
+use super::clear::{
+    noted_at_its_first_wipe, refile_started_on, window_epoch, window_head, window_ids,
+    window_line_ids,
+};
 use super::nodes::{hide_on, made_at_on, restore_on};
-use super::path::newest_reply_in_chat;
-use super::plans::plan_at;
+use super::plans::plan_shown_in;
 use super::settings::set_setting_on;
+use super::views::{bind_to_plan, cards_without_steps};
 use super::{
     DbResult, Store, account_of, agent_of, chat_of, insert_node_on, is_hidden_db, to_json,
 };
@@ -147,11 +150,16 @@ const PIN_PROGRESS: [&str; 2] = [
      WHERE id IN (SELECT view_id FROM wipe_cards WHERE wipe_id = ?1 AND pinned_to = ?2)",
 ];
 
-const RETURN_CARDS: [&str; 3] = [
-    "UPDATE views SET item_json = json_remove(item_json, '$.node_id')
-     WHERE (id, item_json ->> '$.node_id') IN (
-         SELECT c.view_id, c.pinned_to FROM wipe_cards c JOIN wipes w ON w.id = c.wipe_id
-         WHERE w.heir_id = ?1)",
+const BIND_LOOSE: &str = "INSERT INTO wipe_cards (wipe_id, view_id, pinned_to) VALUES (?1, ?2, ?3)
+    ON CONFLICT (wipe_id, view_id) DO UPDATE SET pinned_to = excluded.pinned_to";
+
+const BOUND_CARDS: &str = "SELECT v.id, v.node_id, EXISTS (
+        SELECT 1 FROM wipe_cards o
+        WHERE o.view_id = v.id AND o.wipe_id <> c.wipe_id AND o.pinned_to = c.pinned_to)
+    FROM wipe_cards c JOIN views v ON v.id = c.view_id
+    WHERE c.wipe_id = ?1 AND v.item_json ->> '$.node_id' = c.pinned_to";
+
+const RETURN_CARDS: [&str; 2] = [
     "UPDATE views SET node_id = c.node_id FROM wipe_cards c JOIN wipes w ON w.id = c.wipe_id
      WHERE w.heir_id = ?1 AND c.view_id = views.id AND views.node_id = ?1",
     "UPDATE views SET linked_id = c.linked_id FROM wipe_cards c JOIN wipes w ON w.id = c.wipe_id
@@ -182,7 +190,7 @@ impl Store {
             params![chat, heir, at],
         )?;
         let id = tx.last_insert_rowid();
-        for branch in branches {
+        for &branch in &branches {
             tx.execute(KEEP_BRANCH, [id, branch])?;
             self.detach_on(&tx, branch, heir)?;
         }
@@ -194,11 +202,18 @@ impl Store {
         }
         take_window(&tx, chat, heir)?;
         hide_on(&tx, chat, at)?;
-        if let Some(plan) = plan
-            && plan_shown_in(&tx, heir)? != Some(plan)
-        {
-            for sql in PIN_PROGRESS {
-                tx.execute(sql, [id, plan])?;
+        if let Some(plan) = plan {
+            if plan_shown_in(&tx, heir)? != Some(plan) {
+                for sql in PIN_PROGRESS {
+                    tx.execute(sql, [id, plan])?;
+                }
+            }
+            for branch in branches {
+                for card in cards_without_steps(&tx, branch)? {
+                    tx.execute(BIND_LOOSE, [id, card, plan])?;
+                    noted_at_its_first_wipe(&tx, card, plan)?;
+                    bind_to_plan(&tx, card, plan)?;
+                }
             }
         }
         let wipe = wipe_on(&tx, id)?;
@@ -241,6 +256,7 @@ impl Store {
         for before in started_in {
             refile_started_on(&tx, before)?;
         }
+        unbind_cards(&tx, id)?;
         tx.execute("DELETE FROM settings WHERE scope = 'window:' || ?1", [heir])?;
         tx.execute("DELETE FROM nodes WHERE id = ?1", [heir])?;
         tx.commit()?;
@@ -282,9 +298,24 @@ fn branches_of(db: &Connection, window: &[NodeId]) -> DbResult<Vec<NodeId>> {
     Ok(branches)
 }
 
-fn plan_shown_in(db: &Connection, chat: NodeId) -> DbResult<Option<NodeId>> {
-    let plan = plan_at(db, newest_reply_in_chat(db, chat)?, None)?;
-    Ok(plan.map(|(stored_at, ..)| stored_at))
+fn unbind_cards(db: &Connection, wipe: WipeId) -> DbResult<()> {
+    let bound: Vec<(ViewId, Option<NodeId>, bool)> = db
+        .prepare(BOUND_CARDS)?
+        .query_map([wipe], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<DbResult<_>>()?;
+    for (card, owner, bound_by_another) in bound {
+        if let Some(owner) = owner
+            && bound_by_another
+            && plan_shown_in(db, owner)?.is_none()
+        {
+            continue;
+        }
+        db.execute(
+            "UPDATE views SET item_json = json_remove(item_json, '$.node_id') WHERE id = ?1",
+            [card],
+        )?;
+    }
+    Ok(())
 }
 
 fn insert_heir(db: &Connection, chat: NodeId) -> DbResult<NodeId> {
