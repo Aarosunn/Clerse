@@ -564,6 +564,11 @@ pub const SUGGEST_ROW_PAD: (f32, f32) = (5., 9.);
 pub const SUGGEST_MSG_PAD: (f32, f32) = (7., 10.);
 pub const SUGGEST_MSG_SIZE: f32 = 13.;
 pub const SUGGEST_MSG_LINE: f32 = 19.5;
+pub const SUGGEST_NOTE_SIZE: f32 = 11.;
+pub const SUGGEST_SESSIONS_W: f32 = 480.;
+pub const SUGGEST_TITLE_SIZE: f32 = 13.;
+pub const SUGGEST_USED_W: f32 = 74.;
+pub const SUGGEST_MESSAGES_W: f32 = 76.;
 pub const SUGGEST_CLOSE_MS: u64 = crate::motion::SUGGEST_OUT.ms;
 
 pub const ATTEMPTS_TEXT: u32 = 0x908983;

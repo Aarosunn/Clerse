@@ -1,3 +1,57 @@
+use super::*;
+use crate::derive::relative_time;
+use clerse_protocol::{AccountId, Session};
+
+const UNTITLED: &str = "Untitled session";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SessionRow {
+    pub session_id: String,
+    pub account_id: AccountId,
+    pub drawn: SuggestRow,
+}
+
+pub fn query(text: &str, caret: usize) -> Option<&str> {
+    let typed = text.get(..caret)?.strip_prefix("/resume ")?;
+    (!typed.contains('\n')).then(|| typed.trim())
+}
+
+pub fn rows(sessions: &[Session], words: &str, now_ms: i64) -> Vec<SessionRow> {
+    let words = words.to_ascii_lowercase();
+    (sessions.iter())
+        .filter_map(|session| row(session, &words, now_ms))
+        .collect()
+}
+
+fn row(session: &Session, words: &str, now_ms: i64) -> Option<SessionRow> {
+    let title = session.title.as_deref().map(on_one_line);
+    let matched = match words {
+        "" => 0..0,
+        _ => {
+            let at = title.as_ref()?.to_ascii_lowercase().find(words)?;
+            at..at + words.len()
+        }
+    };
+    let messages = match session.messages {
+        1 => "1 message".into(),
+        n => format!("{n} messages").into(),
+    };
+    Some(SessionRow {
+        session_id: session.session_id.clone(),
+        account_id: session.account_id,
+        drawn: SuggestRow {
+            label: title.map_or(UNTITLED.into(), SharedString::from),
+            matched,
+            note: Some(relative_time(session.last_used, now_ms).into()),
+            kind: SuggestKind::Session { messages },
+        },
+    })
+}
+
+fn on_one_line(title: &str) -> String {
+    title.replace("\r\n", " ").replace('\n', " ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
