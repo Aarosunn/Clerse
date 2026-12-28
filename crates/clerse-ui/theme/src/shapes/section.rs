@@ -44,19 +44,18 @@ pub fn section_outline(w: f32, h: f32, tab_w: f32) -> CurvePath {
     }
 }
 
-pub fn plain_outline(w: f32, h: f32, half_line: f32) -> CurvePath {
-    let (lo, r) = (point(half_line, half_line), SECTION_RADIUS);
-    let hi = point(w - half_line, h - half_line);
+pub fn plain_outline(w: f32, h: f32) -> CurvePath {
+    let r = SECTION_RADIUS;
     let mut curves = vec![];
     let mut to = |from: P, corner: P, end: P| {
         curves.extend([Curve::Line(from), quarter(from, corner, end)]);
     };
-    to(point(lo.x, r), lo, point(r, lo.y));
-    to(point(w - r, lo.y), point(hi.x, lo.y), point(hi.x, r));
-    to(point(hi.x, h - r), hi, point(w - r, hi.y));
-    to(point(r, hi.y), point(lo.x, hi.y), point(lo.x, h - r));
+    to(point(0., r), point(0., 0.), point(r, 0.));
+    to(point(w - r, 0.), point(w, 0.), point(w, r));
+    to(point(w, h - r), point(w, h), point(w - r, h));
+    to(point(r, h), point(0., h), point(0., h - r));
     CurvePath {
-        start: point(lo.x, h - r),
+        start: point(0., h - r),
         curves,
     }
 }
@@ -229,8 +228,7 @@ impl CurvePath {
             } else {
                 (above.radius, OUTLINE_JOIN)
             };
-            let x = |out: f32| if out > 0. { -out } else { foot.x };
-            points.extend([above.out, s.out].map(|out| point(x(out), s.top)));
+            points.extend([above.out, s.out].map(|out| point(-out, s.top)));
             radii.extend([near, far]);
             above = s;
         }
@@ -534,16 +532,16 @@ mod tests {
 
     #[test]
     fn a_plain_box_goes_round_the_same_way() {
-        let plain = plain_outline(600., 400., 0.75);
-        assert_eq!(plain.start, point(0.75, 378.));
-        assert_eq!(plain.curves[0], Curve::Line(point(0.75, 22.)));
+        let plain = plain_outline(600., 400.);
+        assert_eq!(plain.start, point(0., 378.));
+        assert_eq!(plain.curves[0], Curve::Line(point(0., 22.)));
         assert_eq!(plain.curves.len(), 8);
         let round = plain
             .clone()
             .left_side_round(&[bulge(46., 214., 296., 32.)]);
         assert_eq!(
             round.curves[1],
-            quarter(point(0.75, 232.), point(0.75, 214.), point(-17.25, 214.))
+            quarter(point(0., 232.), point(0., 214.), point(-18., 214.))
         );
         assert_eq!(round.curves[4], Curve::Line(point(-296., 78.)));
         assert_eq!(round.curves[9..], plain.curves[1..]);

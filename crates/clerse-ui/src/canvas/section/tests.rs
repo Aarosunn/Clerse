@@ -182,7 +182,7 @@ fn a_chat_alone_stands_free_in_its_section_until_its_first_tile() {
     let one = settled(&open(&[], &[]));
     let r = solve(&one);
     assert_eq!(xywh(r.chat), [382., 124., 860., 900.]);
-    assert_eq!(xywh(r.frame), [354., 74., 916., 978.]);
+    assert_eq!(xywh(r.frame), [368., 88., 888., 950.]);
     assert_eq!(footprint(&one), r.chat);
     assert!(r.tiles.is_empty() && r.gutters.is_empty());
 
@@ -497,7 +497,7 @@ fn is_a_tiling(d: &Drawn) {
         want.into_iter().collect()
     );
     let f = r.frame;
-    let (left, top) = if alone(s) { (28., 50.) } else { (14., 12.) };
+    let (left, top) = if alone(s) { (14., 36.) } else { (14., 12.) };
     assert_eq!((r.chat.x, r.chat.y), (f.x + left, f.y + top));
     for (i, (t, q)) in tiles.iter().enumerate() {
         let alone = *t == CHAT && s.col == leaf(CHAT);
@@ -683,7 +683,7 @@ fn a_tiled_section_is_pushed_52_from_the_box_of_a_chat_alone() {
     let moved = pushed(&[lone.clone(), tiled], &[], Some(mover));
     let top = frame(&moved[0]).y;
     assert_eq!(top - (lone.footprint().y + lone.footprint().h), 80.);
-    assert_eq!(top - (lone.frame().y + lone.frame().h), 52.);
+    assert_eq!(top - (lone.frame().y + lone.frame().h), 66.);
 }
 
 #[test]

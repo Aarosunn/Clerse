@@ -53,7 +53,7 @@ fn alone_demo(r: R) -> Div {
                 .pinned(Some(true)),
         )
         .child(
-            at((28., 50., r.2 - 56., r.3 - 78.)).child(
+            at((14., 36., r.2 - 28., r.3 - 50.)).child(
                 window_frame(true, "Parser")
                     .pill(Pill::Live)
                     .meta("writing")

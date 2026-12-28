@@ -23,8 +23,7 @@ use crate::viewer::panel::{self, CardLayout, CardTree};
 pub const GAP: f64 = 14.;
 pub const PAD: f64 = 14.;
 pub const HEAD: f64 = 12.;
-const ALONE_PAD: f64 = 28.;
-const ALONE_HEAD: f64 = 50.;
+const ALONE_HEAD: f64 = 36.;
 pub const TAB: f64 = clerse_theme::tokens::TILE_TAB as f64;
 pub const CHAT_MIN_W: f64 = 390.;
 pub const CHAT_MIN_H: f64 = 300.;
@@ -749,7 +748,7 @@ pub fn frame(s: &SectionLayout) -> Rect {
 }
 
 pub fn around(chat: Rect) -> Rect {
-    let (m, top) = (ALONE_PAD as f32, ALONE_HEAD as f32);
+    let (m, top) = (PAD as f32, ALONE_HEAD as f32);
     Rect {
         x: chat.x - m,
         y: chat.y - top,

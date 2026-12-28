@@ -247,8 +247,20 @@ fn two_chats_one_under_the_other(
     });
     draw(cx);
     let zoom = 0.3;
-    let (above, below) = (rect_of(wb, cx, 1), rect_of(wb, cx, 4));
-    assert!(below.y > above.y + above.h, "one under the other");
+    let above = rect_of(wb, cx, 1);
+    let closest = above.y + above.h + crate::canvas::relax::GAP;
+    let too_far = rect_of(wb, cx, 4).y - closest;
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let below = l.sections.iter().find(|d| d.layout.root == 4).unwrap();
+        let mut below = below.layout.clone();
+        below.y -= f64::from(too_far);
+        let all = l.model.layout.take().unwrap_or_default();
+        l.model.layout = Some(crate::canvas::section::store(&all, &[below]));
+        l.dirty = true;
+    });
+    draw(cx);
+    assert_eq!(rect_of(wb, cx, 4).y, closest, "one under the other");
     let middle = (above.x + above.w / 2., above.y + above.h);
     look_at(wb, cx, middle, zoom);
     (middle, zoom)
