@@ -97,6 +97,37 @@ fn says(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
     wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone())
 }
 
+const SAME_LINES: &str =
+    "the file was changed in the same lines: what you typed is in a note of its own";
+
+fn change(wb: &Entity<Workbench>, cx: &mut VisualTestContext, f: impl FnOnce(&mut Model)) {
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        f(&mut l.model);
+        l.dirty = true;
+    });
+    draw(cx);
+}
+
+fn another_chat_is_made(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    let node = node(4, None, Role::User);
+    let made = ServerMsg::event(Event::NodeCreated { node });
+    incoming(wb, cx, Incoming::msg(made));
+    draw(cx);
+}
+
+fn the_chat_of_the_card_is_deleted(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    change(wb, cx, |m| m.apply(Event::NodeDeleted { node_id: 1 }));
+}
+
+fn card_is(wb: &Entity<Workbench>, cx: &mut VisualTestContext, state: ViewState) {
+    change(wb, cx, |m| {
+        let mut view = m.views[0].clone();
+        view.state = state;
+        m.apply(Event::ViewUpdated { view });
+    });
+}
+
 fn read_only(path: &Path, on: bool) {
     let mode = if on { 0o444 } else { 0o644 };
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
@@ -421,11 +452,167 @@ fn a_change_of_the_same_line_stands_and_what_was_typed_is_in_a_note(cx: &mut Tes
     assert_eq!(on_disk(&path), theirs);
     assert_eq!(rows_without_blanks(cx), ["one", "**Slow**word"]);
     assert_eq!(notes_made(&sent(&wb, cx)), ["one\n\n**QZuick** word\n"]);
-    let what = "the file was changed in the same lines: what you typed is in a note of its own";
-    assert_eq!(says(&wb, cx), what);
+    assert_eq!(says(&wb, cx), SAME_LINES);
     pass(&wb, cx, SECOND);
     assert_eq!(on_disk(&path), theirs);
     assert_eq!(notes_made(&sent(&wb, cx)), [""; 0], "one note is enough");
+}
+
+#[gpui::test]
+fn what_is_typed_in_a_card_whose_chat_is_gone_is_in_a_note_of_another_chat(
+    cx: &mut TestAppContext,
+) {
+    let (_dir, path) = file_with("**Quick** word\n");
+    let (wb, cx) = open_typable(&path, cx);
+    cards_are_read(&wb, cx);
+    another_chat_is_made(&wb, cx);
+    edit_at(cx, 'Q');
+    cx.simulate_input("Z");
+    std::fs::write(&path, "**Slow** word\n").unwrap();
+    the_chat_of_the_card_is_deleted(&wb, cx);
+    pass(&wb, cx, HALF_A_SECOND);
+    assert_eq!(on_disk(&path), "**Slow** word\n");
+    assert_eq!(says(&wb, cx), SAME_LINES);
+    let in_chats = |calls: Vec<Call>| {
+        let of_note = |c: &Call| match c {
+            Call::ViewCreate { node_id, item, .. } => Some((*node_id, item.text.clone())),
+            _ => None,
+        };
+        calls.iter().filter_map(of_note).collect::<Vec<_>>()
+    };
+    let note = [(Some(4), Some("**QZuick** word\n".to_string()))];
+    assert_eq!(in_chats(sent(&wb, cx)), note);
+
+    let all = left(&wb, cx);
+    let mut app = cx.cx.clone();
+    let (wb, cx) = open_typable(&path, &mut app);
+    another_chat_is_made(&wb, cx);
+    the_chat_of_the_card_is_deleted(&wb, cx);
+    finds(&wb, cx, all);
+    cards_are_read(&wb, cx);
+    assert_eq!(in_chats(sent(&wb, cx)), note, "restarted");
+}
+
+#[gpui::test]
+fn typed_text_stays_kept_until_there_is_a_chat_for_its_note(cx: &mut TestAppContext) {
+    let (_dir, path) = file_with("**Quick** word\n");
+    let (wb, cx) = open_typable(&path, cx);
+    cards_are_read(&wb, cx);
+    edit_at(cx, 'Q');
+    cx.simulate_input("Z");
+    std::fs::write(&path, "**Slow** word\n").unwrap();
+    the_chat_of_the_card_is_deleted(&wb, cx);
+    pass(&wb, cx, HALF_A_SECOND);
+    assert_eq!(notes_made(&sent(&wb, cx)), [""; 0]);
+    let waits = "the file was changed in the same lines: what you typed is kept until there is a chat for its note";
+    assert_eq!(says(&wb, cx), waits);
+
+    let all = left(&wb, cx);
+    let mut app = cx.cx.clone();
+    let (wb, cx) = open_typable(&path, &mut app);
+    the_chat_of_the_card_is_deleted(&wb, cx);
+    finds(&wb, cx, all);
+    cards_are_read(&wb, cx);
+    assert_eq!(notes_made(&sent(&wb, cx)), [""; 0], "still no chat");
+    another_chat_is_made(&wb, cx);
+    assert_eq!(notes_made(&sent(&wb, cx)), ["**QZuick** word\n"]);
+}
+
+#[gpui::test]
+fn a_deletion_of_all_text_that_does_not_reach_the_file_is_told(cx: &mut TestAppContext) {
+    let (_dir, path) = file_with("one\n\n**Quick** word\n");
+    let (wb, cx) = open_typable(&path, cx);
+    cards_are_read(&wb, cx);
+    edit_at(cx, 'Q');
+    cx.simulate_keystrokes("ctrl-a backspace");
+    let theirs = "one\n\n**Slow** word\n";
+    std::fs::write(&path, theirs).unwrap();
+    pass(&wb, cx, HALF_A_SECOND);
+    assert_eq!(on_disk(&path), theirs);
+    assert_eq!(shown_in(&wb, cx, 1), theirs);
+    assert_eq!(
+        notes_made(&sent(&wb, cx)),
+        [""; 0],
+        "there is no text to keep"
+    );
+    let told = "a.md keeps its text: your change to it is not saved";
+    assert_eq!(says(&wb, cx), told);
+}
+
+#[gpui::test]
+fn what_is_typed_and_taken_back_in_a_deleted_file_is_not_unsaved(cx: &mut TestAppContext) {
+    for wait_ms in [0, 500, 5600] {
+        let (_dir, path) = file_with("one **Quick** word\n");
+        let (wb, cx) = open_typable(&path, cx);
+        edit_at(cx, 'Q');
+        std::fs::remove_file(&path).unwrap();
+        cx.simulate_input("Z");
+        pass(&wb, cx, Duration::from_millis(wait_ms));
+        let was_told = rows_without_blanks(cx)[0] == "Notsaved:thefileisgone";
+        assert_eq!(was_told, wait_ms > 0, "{wait_ms} ms");
+        cx.simulate_keystrokes("backspace");
+        pass(&wb, cx, HALF_A_SECOND);
+        pass(&wb, cx, SECOND);
+        let shown = ["Notlive:thefileisgone", "one**Quick**word"];
+        assert_eq!(rows_without_blanks(cx), shown, "{wait_ms} ms");
+        assert_eq!(left(&wb, cx), [], "{wait_ms} ms");
+        let tries = wb.read_with(cx, |t, _| !t.note_saves.is_empty());
+        assert!(!tries, "{wait_ms} ms: it is tried again");
+    }
+}
+
+#[gpui::test]
+fn what_is_taken_back_while_a_save_of_it_fails_is_not_unsaved(cx: &mut TestAppContext) {
+    let (_dir, path) = file_with("one");
+    let (wb, cx) = open_typable(&path, cx);
+    std::fs::remove_file(&path).unwrap();
+    wb.update(cx, |t, cx| {
+        write_in_card(t, 1, "ONE", cx);
+        t.flush_note_saves(cx);
+        write_in_card(t, 1, "one", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(left(&wb, cx), []);
+    assert!(wb.read_with(cx, |t, _| t.note_saves.is_empty()));
+}
+
+#[gpui::test]
+fn a_closed_card_says_once_that_its_file_cannot_be_written(cx: &mut TestAppContext) {
+    let (_dir, path) = file_with("one **Quick** word\n");
+    read_only(&path, true);
+    let (wb, cx) = open_typable(&path, cx);
+    let before = says(&wb, cx);
+    edit_at(cx, 'Q');
+    cx.simulate_input("Z");
+    pass(&wb, cx, SECOND * 6);
+    assert_eq!(says(&wb, cx), before, "the card says it itself");
+
+    let told =
+        "what you typed in a.md is not saved, it is tried again: Permission denied (os error 13)";
+    for time in ["first", "second"] {
+        wb.update(cx, |t, cx| t.close_view(view_win(1), cx));
+        card_is(&wb, cx, ViewState::Closed);
+        pass(&wb, cx, SECOND * 6);
+        assert_eq!(says(&wb, cx), told, "closed for the {time} time");
+        change(&wb, cx, |m| m.status = "another line".into());
+        for _ in 0..3 {
+            pass(&wb, cx, SECOND * 6);
+            assert_eq!(says(&wb, cx), "another line", "once is enough");
+        }
+        card_is(&wb, cx, ViewState::Open);
+        pass(&wb, cx, SECOND * 6);
+        assert_eq!(says(&wb, cx), "another line", "the card says it again");
+    }
+
+    std::fs::remove_file(&path).unwrap();
+    card_is(&wb, cx, ViewState::Closed);
+    pass(&wb, cx, SECOND * 6);
+    let gone = "what you typed in a.md is not saved, it is tried again: the file is gone";
+    assert_eq!(says(&wb, cx), gone);
+    std::fs::write(&path, "one **Quick** word\n").unwrap();
+    pass(&wb, cx, SECOND * 6);
+    assert_eq!(on_disk(&path), "one **QZuick** word\n");
+    assert_eq!(says(&wb, cx), "", "it is saved");
 }
 
 #[gpui::test]
@@ -720,11 +907,21 @@ fn a_card_goes_on_following_its_file_after_what_was_typed_is_taken_back(cx: &mut
 
 #[derive(Debug, Clone)]
 enum Step {
-    Type { row: usize, new_line: bool },
-    TypeAndTakeBack { row: usize },
+    Type {
+        row: usize,
+        new_line: bool,
+    },
+    TypeAndTakeBack {
+        row: usize,
+        after_ms: u64,
+        is_gone: bool,
+    },
     Pass(u64),
     Leave,
-    Change { row: usize, how: How },
+    Change {
+        row: usize,
+        how: How,
+    },
     Rights(bool),
     Restart,
 }
@@ -738,9 +935,18 @@ enum How {
 
 fn steps() -> impl Strategy<Value = Vec<Step>> {
     let how = prop::sample::select(vec![How::Replace, How::Insert, How::Remove]);
+    let taken_back = (
+        0..6usize,
+        prop::sample::select(vec![0, 500, 5100]),
+        any::<bool>(),
+    );
     let step = prop_oneof![
         5 => (0..6usize, any::<bool>()).prop_map(|(row, new_line)| Step::Type { row, new_line }),
-        2 => (0..6usize).prop_map(|row| Step::TypeAndTakeBack { row }),
+        2 => taken_back.prop_map(|(row, after_ms, is_gone)| Step::TypeAndTakeBack {
+            row,
+            after_ms,
+            is_gone
+        }),
         3 => prop::sample::select(vec![50, 500, 950, 5100]).prop_map(Step::Pass),
         1 => Just(Step::Leave),
         4 => (0..6usize, how).prop_map(|(row, how)| Step::Change { row, how }),
@@ -765,7 +971,7 @@ fn no_order_of_typing_saving_and_changes_from_outside_loses_a_text(cx: &mut Test
         ..Config::with_cases(16)
     };
     let shared = std::cell::RefCell::new(cx);
-    let outcome = TestRunner::new(config).run(&steps(), |steps| {
+    let outcome = TestRunner::new(config).run(&(steps(), any::<bool>()), |(steps, chat_ends)| {
         let (_dir, path) = file_with("w0a\nw1a\nw2a\nw3a\nw4a");
         let mut app = shared.borrow().clone();
         let mut kept = vec![];
@@ -775,6 +981,7 @@ fn no_order_of_typing_saving_and_changes_from_outside_loses_a_text(cx: &mut Test
         let mut steps = steps.into_iter().enumerate();
         loop {
             let (wb, cx) = open_typable(&path, &mut app);
+            another_chat_is_made(&wb, cx);
             finds(&wb, cx, std::mem::take(&mut kept));
             cards_are_read(&wb, cx);
             let mut restarts = false;
@@ -788,10 +995,26 @@ fn no_order_of_typing_saving_and_changes_from_outside_loses_a_text(cx: &mut Test
                         cx.simulate_input(&format!("t{n}b"));
                         typed.push(format!("t{n}b"));
                     }
-                    Step::TypeAndTakeBack { row } => {
+                    Step::TypeAndTakeBack {
+                        row,
+                        after_ms,
+                        is_gone,
+                    } => {
                         caret_to_the_end_of(row, &wb, cx);
+                        let away = path.with_extension("away");
+                        if is_gone {
+                            std::fs::rename(&path, &away).unwrap();
+                        }
                         cx.simulate_input("z");
-                        cx.simulate_keystrokes("backspace");
+                        pass(&wb, cx, Duration::from_millis(after_ms));
+                        if shown_in(&wb, cx, 1).contains('z') {
+                            cx.simulate_keystrokes("backspace");
+                        }
+                        if is_gone {
+                            pass(&wb, cx, HALF_A_SECOND);
+                            std::fs::rename(&away, &path).unwrap();
+                        }
+                        assert!(!shown_in(&wb, cx, 1).contains('z'), "it is taken back");
                     }
                     Step::Pass(ms) => pass(&wb, cx, Duration::from_millis(ms)),
                     Step::Leave => cx.simulate_keystrokes("escape"),
@@ -841,6 +1064,9 @@ fn no_order_of_typing_saving_and_changes_from_outside_loses_a_text(cx: &mut Test
                 continue;
             }
             read_only(&path, false);
+            if chat_ends {
+                the_chat_of_the_card_is_deleted(&wb, cx);
+            }
             cx.simulate_keystrokes("escape");
             pass(&wb, cx, SECOND * 6);
             notes += &notes_made(&sent(&wb, cx)).concat();
@@ -858,8 +1084,9 @@ fn no_order_of_typing_saving_and_changes_from_outside_loses_a_text(cx: &mut Test
             let mut unsaved = left(&wb, cx);
             unsaved.retain(|u| !matches!(u.what, What::OtherText(_)));
             prop_assert_eq!(unsaved, vec![]);
-            let shown = wb.read_with(cx, |t, cx| t.windows[&view_win(1)].read(cx).note_text(cx));
-            prop_assert_eq!(shown, Some(file));
+            if !chat_ends {
+                prop_assert_eq!(shown_in(&wb, cx, 1), file);
+            }
             cx.update(|w, _| w.remove_window());
             return Ok(());
         }

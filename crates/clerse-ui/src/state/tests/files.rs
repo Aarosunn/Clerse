@@ -104,6 +104,44 @@ fn a_note_of_typed_text_waits_until_the_cards_are_read() {
 }
 
 #[test]
+fn a_card_without_a_chat_gets_its_note_in_the_newest_chat_on_the_canvas() {
+    let mut m = with_card();
+    let mut closed = node(9, None, Role::User);
+    closed.content.off_canvas = true;
+    let reply = node(10, Some(4), Role::Assistant);
+    let chats = [node(8, None, Role::User), node(4, None, Role::User)];
+    let nodes = [&chats[..], &[closed, reply]].concat();
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    m.selected = None;
+    for text in ["typed", "typed later"] {
+        type_in(&mut m, "/w/a.md", text);
+        m.begin_save_unless_one_runs(5);
+        let calls = m.same_lines_in_file(5, Path::new("/w/a.md"), text);
+        assert_eq!(notes(&calls), [(Some(8), text.into())]);
+    }
+}
+
+#[test]
+fn all_texts_that_had_no_chat_get_their_notes_with_the_first_chat() {
+    let mut m = with_card();
+    m.apply(Event::NodeDeleted { node_id: 1 });
+    for text in ["typed", "typed later"] {
+        type_in(&mut m, "/w/a.md", text);
+        m.begin_save_unless_one_runs(5);
+        assert_eq!(m.same_lines_in_file(5, Path::new("/w/a.md"), text), []);
+    }
+    let chat = || Event::NodeCreated {
+        node: node(8, None, Role::User),
+    };
+    m.apply(chat());
+    let calls = std::mem::take(&mut m.view_calls);
+    let both = ["typed", "typed later"].map(|text| (Some(8), text.to_string()));
+    assert_eq!(notes(&calls), both);
+    m.apply(chat());
+    assert_eq!(m.view_calls, [], "each once");
+}
+
+#[test]
 fn text_typed_in_another_file_of_the_card_goes_into_a_note() {
     let mut m = with_card();
     type_in(&mut m, "/w/a.md", "of a");
