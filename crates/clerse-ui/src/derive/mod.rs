@@ -344,7 +344,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
     }
     let mut lines: HashMap<NodeId, Vec<Stretch>> = HashMap::new();
     for t in map.list.iter().filter(|t| !owner_of.contains_key(&t.head)) {
-        let seen = |t: &Thread| seen_of(model, &index, t);
+        let seen = |t: &Thread| seen_and_cleared(model, &index, t);
         let line = docked::line(&docks, &map.list, &ui.dock_pick, t.head, seen);
         if let [above @ .., last] = &line[..]
             && !above.is_empty()
@@ -462,7 +462,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         .collect();
     making.done();
 
-    d.sides = sides::lists(&ctx, &d, chats.iter().map(|c| c.0));
+    d.sides = sides::lists(&ctx, chats.iter().map(|c| c.0));
     for w in (chat_w.iter_mut()).flat_map(|(m, b)| std::iter::once(m).chain(b)) {
         w.side.chips = sides::chips(&ctx, &d.sides, w.id);
     }
@@ -985,6 +985,8 @@ pub(crate) fn attempts_of(nodes: &[Node], first: NodeId) -> Vec<NodeId> {
 mod ask;
 mod attachment;
 mod attempts;
+#[cfg(test)]
+mod cleared_tests;
 #[cfg(test)]
 mod compacted_tests;
 mod context;

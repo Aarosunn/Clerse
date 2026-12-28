@@ -265,10 +265,14 @@ fn daemon_head(model: &Model, t: &[usize]) -> Option<NodeId> {
     Some(known_or_guessed_head(model, &nodes, tip))
 }
 
-pub(super) fn seen_of(model: &Model, index: &IdMap<NodeId, usize>, t: &Thread) -> Vec<usize> {
+pub(super) fn seen_and_cleared(
+    model: &Model,
+    index: &IdMap<NodeId, usize>,
+    t: &Thread,
+) -> (Vec<usize>, Vec<usize>) {
     let epoch = daemon_head(model, &t.nodes).map_or(0, |h| epoch_of(model, index, h));
     let seen = |&i: &usize| model.nodes[i].content.session_epoch >= epoch;
-    t.nodes.iter().copied().filter(seen).collect()
+    t.nodes.iter().copied().partition(seen)
 }
 
 pub(crate) fn written(n: &Node) -> bool {
@@ -293,7 +297,7 @@ pub(super) fn branch_label(ctx: &Ctx, t: &Thread) -> String {
     if let Some(name) = head.and_then(tab_name) {
         return name.clone();
     }
-    let visible = seen_of(ctx.model, ctx.index, t);
+    let (visible, _) = seen_and_cleared(ctx.model, ctx.index, t);
     let visible: Vec<&Node> = visible.iter().map(|&i| &ctx.model.nodes[i]).collect();
     if let Some(msg) = first_message(&visible) {
         return slug(&msg);
@@ -473,17 +477,17 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
         });
     }
     let mut waiting = false;
-    let shown = |id: NodeId| visible_nodes.iter().any(|n| n.id == id);
-    let with_cleared = line.last().map_or(&[][..], chain);
-    let folder =
-        model.folder_card(|id| shown(id) || with_cleared.iter().any(|&i| model.nodes[i].id == id));
-    if let Some((from, card, later)) = folder {
+    let with_cleared = |id: NodeId| {
+        let mut nodes = line.iter().flat_map(|s| s.nodes.iter().chain(&s.cleared));
+        nodes.any(|&i| model.nodes[i].id == id)
+    };
+    if let Some((from, card, later)) = model.folder_card(with_cleared) {
         waiting = true;
         nodes_of.push(from);
         items.push(Item::Folder(card.clone(), later));
     }
     for req in &model.permissions {
-        if Some(req.project_id) != model.project || !shown(req.node_id) {
+        if Some(req.project_id) != model.project || !with_cleared(req.node_id) {
             continue;
         }
         waiting = true;
