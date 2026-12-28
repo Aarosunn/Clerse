@@ -342,9 +342,8 @@ mod tests {
             assert_eq!(folders.repos(), repos);
             let _ends = hang(&app.folder_paths, gone.as_ref());
             let why = Folders::now(&app, &project, chat).err();
-            let why = why.map(|e| (e.code, e.path));
-            let missing = (ErrorCode::RepoMissing, Some(gone.clone()));
-            assert_eq!(why, Some(missing));
+            let says = format!("The folder {gone} does not answer: is its drive connected?");
+            assert_eq!(why, Some(RpcError::repo_missing(gone, says)));
         }
     }
 
