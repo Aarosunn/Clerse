@@ -212,9 +212,12 @@ impl Model {
                 chats.push(shell.chat_id);
                 Some(chats)
             }
+            Event::AsideUpdated { aside } => Some(fixed_in(aside)),
+            Event::AsideDeleted { aside_id } => {
+                let gone = self.asides.iter().find(|a| a.id == *aside_id);
+                Some(gone.map_or(vec![], fixed_in))
+            }
             Event::AsideDelta { .. }
-            | Event::AsideUpdated { .. }
-            | Event::AsideDeleted { .. }
             | Event::ContextUsage { .. }
             | Event::UsageUpdated { .. }
             | Event::ProjectActivity { .. }
@@ -268,4 +271,9 @@ impl Model {
         let outer = |a: &&'a clerse_protocol::Agent| self.agents.find(a.parent_agent_id?);
         std::iter::successors(Some(agent), outer).take(AGENT_CHAIN_MAX)
     }
+}
+
+fn fixed_in(aside: &clerse_protocol::Aside) -> Vec<NodeId> {
+    let of_a_formula = aside.content.formula.is_some();
+    (aside.node_id.filter(|_| of_a_formula)).map_or(vec![], |id| vec![id])
 }

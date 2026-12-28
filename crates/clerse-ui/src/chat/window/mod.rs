@@ -161,6 +161,7 @@ pub enum RowHit {
     VersionGrab(usize, gpui::Point<gpui::Pixels>),
     Grab(gpui::Point<gpui::Pixels>),
     Figure(crate::figures::FigureGrab),
+    Formula(ui::BrokenFormula),
     Tool(ToolClick),
 }
 
@@ -289,6 +290,7 @@ pub struct ThreadWindow {
     now: f64,
     pub(crate) figures: crate::figures::Shared,
     pub draws_figures: bool,
+    formula_clicks: RefCell<HashMap<RowId, ui::OnFormula>>,
     pub(crate) behind_hub: bool,
     pub(crate) drawn_files: crate::viewer::docked::DrawnFiles,
 }
@@ -439,6 +441,7 @@ impl ThreadWindow {
             nodes: vec![],
             figures: Default::default(),
             draws_figures: true,
+            formula_clicks: Default::default(),
             behind_hub: false,
             drawn_files: Default::default(),
             rows: Default::default(),

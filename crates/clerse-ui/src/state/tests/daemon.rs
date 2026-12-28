@@ -1369,6 +1369,7 @@ fn a_side_question_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_
         node_id: 2,
         prompt: "why?".into(),
         view_id: None,
+        formula: None,
     };
     let asked = |id| {
         let mut a = aside(id, Some(2), NodeStatus::Streaming);

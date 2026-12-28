@@ -2,7 +2,7 @@ use super::*;
 use crate::tokens::{BRICK, TEXT};
 
 fn drawn(source: &str, color: u32, em: f32) -> RenderImage {
-    let list = lay_out(source, color).unwrap_or_else(|| panic!("not read: {source}"));
+    let list = lay_out(source, color).unwrap_or_else(|why| panic!("not read: {source}: {why}"));
     picture(&list, em).unwrap_or_else(|| panic!("not drawn: {source}"))
 }
 
@@ -43,25 +43,50 @@ fn what_cannot_be_read_or_has_no_letter_is_not_laid_out() {
         "$$\\text{\u{4f60}\u{597d}}$$",
         "$$\\def\\a{\\a\\a}\\a$$",
     ] {
-        assert!(lay_out(source, TEXT).is_none(), "{source}");
+        assert!(lay_out(source, TEXT).is_err(), "{source}");
     }
     let nested = |n| format!("$${}x{}$$", "\\sqrt{".repeat(n), "}".repeat(n));
-    assert!(lay_out(&nested(20), TEXT).is_some());
-    assert!(lay_out(&nested(500), TEXT).is_none());
+    assert!(lay_out(&nested(20), TEXT).is_ok());
+    assert!(lay_out(&nested(500), TEXT).is_err());
     let long = |n| format!("$$x{}$$", " ".repeat(n - 5));
-    assert!(lay_out(&long(LONGEST_SOURCE), TEXT).is_some());
-    assert!(lay_out(&long(LONGEST_SOURCE + 1), TEXT).is_none());
+    assert!(lay_out(&long(LONGEST_SOURCE), TEXT).is_ok());
+    assert!(lay_out(&long(LONGEST_SOURCE + 1), TEXT).is_err());
+}
+
+#[test]
+fn what_cannot_be_drawn_says_why_in_one_line() {
+    let why = |source: &str| read(source, TEXT).expect_err(source).to_string();
+    let long = format!("$$x{}$$", " ".repeat(LONGEST_SOURCE));
+    assert_eq!(why(&long), "it is too long: more than 4000 bytes");
+    let wide = format!("$${}$$", "a+".repeat(400));
+    assert_eq!(why(&wide), "it is too long: it takes too much room");
+    let strange = "$$\\text{\u{4f60}\u{597d}}$$";
+    assert_eq!(why(strange), "the fonts have no sign '\u{4f60}'");
+    let unknown = why("$$\\unknown x$$");
+    assert!(unknown.contains("\\unknown"), "{unknown}");
+    let lines = why(&format!("$$\\begin{{a{}}} x$$", "\nb".repeat(300)));
+    assert!(!lines.contains('\n'), "{lines}");
+    assert!(lines.chars().count() <= LONGEST_REASON, "{lines}");
+}
+
+#[test]
+fn only_a_formula_with_a_picture_counts_as_drawn() {
+    assert!(formula_is_drawn("$$\\frac{a}{b}$$"));
+    assert!(formula_is_drawn("\\[a\\]"));
+    for source in ["$$\\frac{a$$", "$$ $$", "a", ""] {
+        assert!(!formula_is_drawn(source), "{source}");
+    }
 }
 
 #[test]
 fn a_formula_too_large_to_be_drawn_sharply_is_not_laid_out() {
     let wide = |n| format!("$${}$$", "a+".repeat(n));
     let tall = |n| format!("$$\\begin{{matrix}}{}\\end{{matrix}}$$", "a\\\\".repeat(n));
-    assert!(lay_out(&wide(250), TEXT).is_some() && lay_out(&tall(300), TEXT).is_some());
-    assert!(lay_out(&wide(400), TEXT).is_none());
-    assert!(lay_out(&tall(600), TEXT).is_none());
+    assert!(lay_out(&wide(250), TEXT).is_ok() && lay_out(&tall(300), TEXT).is_ok());
+    assert!(lay_out(&wide(400), TEXT).is_err());
+    assert!(lay_out(&tall(600), TEXT).is_err());
     for source in ["$$\\rule{99999999em}{1em}$$", "$$\\rule{1em}{99999999em}$$"] {
-        assert!(lay_out(source, TEXT).is_none(), "{source}");
+        assert!(lay_out(source, TEXT).is_err(), "{source}");
     }
 }
 

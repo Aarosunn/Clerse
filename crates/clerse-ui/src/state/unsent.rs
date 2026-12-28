@@ -176,7 +176,11 @@ impl Unsent {
 
 pub(super) fn says_from(call: &Call) -> Option<NodeId> {
     match call {
-        Call::AsideAsk { node_id, .. }
+        Call::AsideAsk {
+            node_id,
+            formula: None,
+            ..
+        }
         | Call::TurnSend { node_id, .. }
         | Call::TurnResend {
             node_id,

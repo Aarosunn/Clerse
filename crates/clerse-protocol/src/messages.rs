@@ -161,6 +161,8 @@ pub enum Call {
         prompt: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         view_id: Option<ViewId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        formula: Option<FormulaAsk>,
     },
     /// → `Aside[]` of the project, newest first.
     #[serde(rename = "aside.list")]
@@ -513,6 +515,13 @@ pub enum Call {
 
 fn default_cost_days() -> u32 {
     30
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct FormulaAsk {
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// A field left out keeps its value.

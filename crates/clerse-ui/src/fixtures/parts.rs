@@ -100,6 +100,7 @@ pub(crate) fn asst(spans: Vec<Span>, attachments: Vec<Attachment>) -> Item {
         attachments,
         streaming: false,
         after: Default::default(),
+        fixes: None,
     }
 }
 
@@ -420,6 +421,7 @@ pub(crate) fn streaming(spans: Vec<Span>) -> Item {
         attachments: vec![],
         streaming: true,
         after: Default::default(),
+        fixes: None,
     }
 }
 

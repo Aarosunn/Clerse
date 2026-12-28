@@ -633,4 +633,35 @@ fn markdown_page() -> impl IntoElement {
                     .id("m-stream"),
             ),
         ))
+        .child(panel(
+            886.,
+            510.,
+            "a formula that cannot be drawn: Fix, fixing, failed, fixed, as written",
+            broken_formulas(),
+        ))
+}
+
+fn broken_formulas() -> Div {
+    let fixed = |as_written| FormulaFix::Fixed {
+        by: [s("$$\\frac{a}{b} + c$$")].into(),
+        as_written,
+    };
+    let looks = [
+        FormulaFix::Offer,
+        FormulaFix::Fixing,
+        FormulaFix::Failed,
+        fixed(false),
+        fixed(true),
+    ];
+    let source = |n: usize| format!("$$ \\frac{{a}}{{b + c_{n} $$");
+    let blocks: Vec<Block> = (0..looks.len())
+        .map(|n| Block::Formula(source(n)))
+        .collect();
+    let fixes = looks.into_iter().enumerate();
+    let buttons = FormulaButtons {
+        fixes: fixes.map(|(n, fix)| (source(n).into(), fix)).collect(),
+        on_click: std::rc::Rc::new(|_, _, _| {}),
+    };
+    let blocks = markdown(&blocks, TYPE_BODY).formulas(Some(buttons));
+    div().child(blocks.id("m-broken"))
 }

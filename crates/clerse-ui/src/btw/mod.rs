@@ -130,6 +130,7 @@ pub(crate) fn window_asides<'a>(
     }
     let mut v: Vec<&Aside> = asides
         .iter()
+        .filter(|a| a.content.formula.is_none())
         .filter(|a| {
             a.node_id
                 .is_some_and(|n| win_of_node.get(&n) == Some(&win) || inherited.contains(&n))
@@ -521,6 +522,7 @@ impl Workbench {
                 node_id: node,
                 prompt,
                 view_id: view_of_win(win),
+                formula: None,
             }]);
         });
         if let Some(p) = &mut self.btw.panel {
@@ -543,6 +545,7 @@ impl Workbench {
         l.model
             .asides
             .iter()
+            .filter(|a| a.content.formula.is_none())
             .find(|a| a.node_id == Some(*node) && a.view_id == view && &a.question == q)
     }
 

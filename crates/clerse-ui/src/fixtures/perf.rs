@@ -71,6 +71,7 @@ fn perf_long_chat() -> Scene {
             },
             streaming: false,
             after: Default::default(),
+            fixes: None,
         });
     }
 
@@ -158,6 +159,7 @@ fn perf_tiles_20() -> Scene {
                 },
                 streaming: false,
                 after: Default::default(),
+                fixes: None,
             },
             user("Looks good, run the targeted test."),
             tool(

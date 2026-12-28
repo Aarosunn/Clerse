@@ -16,8 +16,8 @@ use crate::features::{accounts, agent_tools, figures, folder, mode, usage};
 use crate::in_time::InOrder;
 use clerse_protocol::{
     AccountId, Aside, AsideId, AttachmentInput, AttachmentKind, Driver, EndReason, ErrorCode,
-    Event, FIRST_ACCOUNT, NodeContent, NodeId, NodeStatus, ProjectId, Role, RpcError, ToolCall,
-    TurnOptions, TurnUsage, ViewId, ViewKind,
+    Event, FIRST_ACCOUNT, FormulaAsk, NodeContent, NodeId, NodeStatus, ProjectId, Role, RpcError,
+    ToolCall, TurnOptions, TurnUsage, ViewId, ViewKind,
 };
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -46,6 +46,39 @@ now, of one figure that the user has on the canvas. If the user asks for a chang
 one `ui` block that holds the whole figure with the change, and at most one sentence beside it. \
 Otherwise answer in words.]";
 
+const ABOUT_THE_FORMULA: &str = "[\"The formula\" above is from a reply of yours, as you wrote it. \
+Clerse could not draw it: it draws LaTeX as KaTeX does, with the commands of KaTeX only. Answer only \
+with the same formula, corrected, in the same marks and on lines of its own: no other words and no \
+code block. Keep its meaning. If it was too long, answer with several formulas, one under the other. \
+No tool is needed.]";
+
+fn note(name: &str, data: String) -> AttachmentInput {
+    AttachmentInput {
+        kind: AttachmentKind::Note,
+        name: name.into(),
+        media_type: None,
+        data,
+    }
+}
+
+fn of_the_formula(formula: &FormulaAsk) -> Result<String, RpcError> {
+    check_prompt(&formula.source)?;
+    let why = formula.why.as_deref().filter(|why| !why.trim().is_empty());
+    if let Some(why) = why {
+        check_prompt(why)?;
+    }
+    let notes = [
+        Some(("The formula", formula.source.as_str())),
+        why.map(|why| ("Why it cannot be drawn", why)),
+        Some(("How to answer", ABOUT_THE_FORMULA)),
+    ];
+    let blocks = notes.into_iter().flatten();
+    let blocks: Vec<String> = blocks
+        .map(|(name, data)| text_block(&note(name, data.into())))
+        .collect();
+    Ok(blocks.join("\n\n"))
+}
+
 fn of_the_figure(
     app: &App,
     project: ProjectId,
@@ -58,19 +91,11 @@ fn of_the_figure(
     let (ViewKind::Figure, Some(text)) = (view.item.kind, view.item.text) else {
         return Err(bad_request(format!("view {view_id} is not a figure")));
     };
-    let note = |name: &str, data| {
-        let input = AttachmentInput {
-            kind: AttachmentKind::Note,
-            name: name.into(),
-            media_type: None,
-            data,
-        };
-        new_attachment(input, Some(view_id))
-    };
-    Ok([
+    let notes = [
         note("The figure", text),
         note("How to answer", ABOUT_THE_FIGURE.into()),
-    ])
+    ];
+    Ok(notes.map(|input| new_attachment(input, Some(view_id))))
 }
 
 pub(crate) fn ask(
@@ -78,8 +103,15 @@ pub(crate) fn ask(
     node_id: NodeId,
     prompt: String,
     view_id: Option<ViewId>,
+    formula: Option<FormulaAsk>,
 ) -> Result<Aside, RpcError> {
     check_prompt(&prompt)?;
+    if view_id.is_some() && formula.is_some() {
+        return Err(bad_request(
+            "a side question is about one figure or formula",
+        ));
+    }
+    let of_the_formula = formula.as_ref().map(of_the_formula).transpose()?;
     let node = app
         .store
         .get_node(node_id)
@@ -104,11 +136,12 @@ pub(crate) fn ask(
     let figure = view_id
         .map(|v| of_the_figure(app, project.id, v))
         .transpose()?;
-    let mut ask_prompt = match &figure {
-        Some(notes) => {
-            let [figure, how] = notes.each_ref().map(|n| text_block(&n.input));
-            format!("{FRAMING}\n\n{figure}\n\n{how}\n\n{prompt}")
-        }
+    let of_the_figure = figure.as_ref().map(|notes| {
+        let [figure, how] = notes.each_ref().map(|n| text_block(&n.input));
+        format!("{figure}\n\n{how}")
+    });
+    let mut ask_prompt = match of_the_figure.or(of_the_formula) {
+        Some(about) => format!("{FRAMING}\n\n{about}\n\n{prompt}"),
         None => format!("{FRAMING}\n\n{prompt}"),
     };
     if cli.driver == Driver::Claude && crate::features::plan::has_plan(app, node_id, fork.account) {
@@ -147,6 +180,7 @@ pub(crate) fn ask(
                 question: &prompt,
                 repos: Some(folders.repos()),
                 figure: view_id.zip(figure.as_ref().map(<[_; 2]>::as_slice)),
+                formula: formula.map(|f| f.source),
             },
         )
         .map_err(internal)?;
@@ -318,6 +352,7 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                 session_epoch: fork_epoch,
                 attachments: vec![],
                 repos: None,
+                formula: None,
                 ..a.content.clone()
             };
             let (user, reply) = (app.store)
@@ -908,6 +943,7 @@ impl Run {
             };
             self.aside.content = NodeContent {
                 repos: self.aside.content.repos.take(),
+                formula: self.aside.content.formula.take(),
                 ..Default::default()
             };
             self.cost_base = Some(0.0);

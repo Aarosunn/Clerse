@@ -651,7 +651,7 @@ fn b_opens_the_btw_panel_whose_box_asks_and_esc_hides_it(cx: &mut TestAppContext
     cx.simulate_keystrokes("enter");
     let calls = sent(&wb, cx);
     assert!(
-        matches!(&calls[..], [Call::AsideAsk { node_id: 2, prompt, view_id: None }] if prompt == "what is two plus two"),
+        matches!(&calls[..], [Call::AsideAsk { node_id: 2, prompt, view_id: None, formula: None }] if prompt == "what is two plus two"),
         "{calls:?}"
     );
     let composer = wb.read_with(cx, |t, _| t.input.clone());

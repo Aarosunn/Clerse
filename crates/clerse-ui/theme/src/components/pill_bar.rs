@@ -422,6 +422,7 @@ pub struct Sideways {
     id: ElementId,
     frame: Div,
     content: AnyElement,
+    fades: Option<(u32, f32)>,
 }
 
 pub fn sideways(id: impl Into<ElementId>, frame: Div, content: impl IntoElement) -> Sideways {
@@ -429,7 +430,33 @@ pub fn sideways(id: impl Into<ElementId>, frame: Div, content: impl IntoElement)
         id: id.into(),
         frame,
         content: content.into_any_element(),
+        fades: None,
     }
+}
+
+impl Sideways {
+    pub(super) fn fades(mut self, into: u32, over: f32) -> Self {
+        self.fades = Some((into, over));
+        self
+    }
+}
+
+const FADES_FROM: Pixels = px(2.);
+
+fn fade_at_the_end(scroll: ScrollHandle, (into, wide): (u32, f32)) -> impl IntoElement {
+    let paint = move |bounds, (), window: &mut Window, _: &mut App| {
+        if scroll.max_offset().x + scroll.offset().x > FADES_FROM {
+            let into = color(into);
+            let fades = gpui::linear_gradient(
+                90.,
+                gpui::linear_color_stop(into.alpha(0.), 0.),
+                gpui::linear_color_stop(into, 1.),
+            );
+            window.paint_quad(gpui::fill(bounds, fades));
+        }
+    };
+    let fade = gpui::canvas(|_, _, _| {}, paint).size_full();
+    (div().absolute().top_0().bottom_0().right_0().w(u(wide))).child(fade)
 }
 
 #[derive(Clone, Default)]
@@ -448,6 +475,7 @@ impl RenderOnce for Sideways {
             scroll.set_offset(scroll.offset() * (window.rem_size() / was));
         }
         let bar = pill_bar("sideways", ScrollAxis::Horizontal, &scroll, &pill).shown_over();
+        let fade = (self.fades).map(|fades| fade_at_the_end(scroll.clone(), fades));
         let mut scroller = div()
             .id("scrolled")
             .w_full()
@@ -468,6 +496,7 @@ impl RenderOnce for Sideways {
                 }
             })
             .child(scroller)
+            .children(fade)
             .child(bar)
     }
 }
