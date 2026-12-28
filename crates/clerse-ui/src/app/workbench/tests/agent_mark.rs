@@ -5,10 +5,10 @@ use super::*;
 use clerse_protocol::NodeStatus;
 use clerse_theme::components::{AgentLook, PickAt};
 use clerse_theme::tokens::{
-    ANTIGRAVITY_COLOURS, BRANCH_WINDOW, BRICK, BUBBLE_FILL, CANVAS_DOT, CHAT_BOX, CHAT_LINE,
-    CHAT_WINDOW, CLAUDE_COLOURS, CLAY_HAIRLINE, CODEX_COLOURS, CREAM, FRAME, Grey,
-    MARK_ANTIGRAVITY_EYE, MARK_CODEX_EYE, SECTION_ALONE_DIM_A, SECTION_LINE_WAITING, SEND_QUIET,
-    TAB_UNSELECTED_FILL, color_a,
+    ACCENT, ANTIGRAVITY_COLOURS, BRANCH_WINDOW, BRICK, BUBBLE_FILL, CANVAS_DOT, CHAT_BOX,
+    CHAT_LINE, CHAT_WINDOW, CLAUDE_COLOURS, CLAY_HAIRLINE, CODEX_COLOURS, CREAM, FRAME, Grey,
+    MARK_ANTIGRAVITY_EYE, MARK_CODEX_EYE, PILL_FOCUS, SECTION_ALONE_DIM_A, SECTION_LINE_WAITING,
+    SEND_QUIET, TAB_UNSELECTED_FILL, color_a,
 };
 
 fn paths_of_mark(cx: &mut VisualTestContext) -> Vec<String> {
@@ -560,5 +560,213 @@ fn the_window_its_box_and_the_messages_have_the_greys_of_its_cli_picked_or_not(
                 assert_eq!(*bubble, of_window(BUBBLE_FILL), "{agent:?}, {picked}");
             }
         }
+    }
+}
+
+fn browns_beside_stop(cx: &mut VisualTestContext) -> Vec<String> {
+    let mut browns = browns_of_window(cx, "win-1");
+    let of_stop = drawn_in(cx, "composer-stop");
+    let of_stop: Vec<_> = of_stop.iter().map(|shape| format!("{shape:?}")).collect();
+    browns.retain(|shape| !of_stop.contains(shape));
+    browns
+}
+
+const FIGURES: [&str; 7] = [
+    r#"root = Flow("", ["ui[Client] -> d[Daemon]: socket", "d* -> db[SQLite]"])"#,
+    r#"root = Col([a, h])
+a = Array("", ["2", "5*", "8"], ["1: mid"])
+h = HashTable("", [["ann: 1"], [], ["bob: 2", "cy: 3"]])"#,
+    r#"root = Tree("", ["8*", ["3", "1", "6"], "10"])"#,
+    r#"root = Circuit("", [Down([V("Vin", "1 V")]), R("R", "1 k"), Tap("Vout"), Down([C("C", "1 nF")])])"#,
+    r#"root = Logic("", ["X = XOR(A, B)", "S = NAND(X, C)"])"#,
+    r#"root = Col([t, b, s])
+t = Table("", ["A", "B"], [["0", "1"], ["1", "0"]])
+b = Bar("", ["x", "y"], [2, 1], "s")
+s = Steps("", [Step("One", "done", ""), Step("Two", "", "")])"#,
+    r#"root = Walkthrough("", [f, g])
+f = Frame("One.", Array("", ["2", "5*"], []))
+g = Frame("Two.", Array("", ["2*", "5"], []))"#,
+];
+
+#[gpui::test]
+fn a_figure_in_a_window_of_another_cli_has_no_brown_in_it(cx: &mut TestAppContext) {
+    for (account, figure) in [4, 3].iter().flat_map(|a| FIGURES.map(|f| (*a, f))) {
+        for is_whole in [true, false] {
+            let mut nodes = answered_by(account);
+            let end = if is_whole { "\n```" } else { "\nmore = Flow(" };
+            nodes[1].content.text = format!("```ui\n{figure}{end}");
+            if !is_whole {
+                nodes[1].status = NodeStatus::Streaming;
+            }
+            let (_, cx) = app(cx, nodes);
+            for ms in [50, 400, 4000] {
+                later(cx, ms);
+                let browns = match is_whole {
+                    true => browns_of_window(cx, "win-1"),
+                    false => browns_beside_stop(cx),
+                };
+                assert!(
+                    browns.is_empty(),
+                    "account {account}, whole: {is_whole}, after {ms} ms, {figure}: {browns:#?}"
+                );
+            }
+            let parts = drawn_in(cx, "figure-2-0.0").len();
+            let least = if is_whole { 4 } else { 1 };
+            assert!(parts >= least, "{figure}, whole: {is_whole}: {parts} parts");
+            for name in ["figure-2-0.0", "on-2-1-0-0-0"] {
+                let Some(at) = cx.debug_bounds(name).filter(|_| is_whole) else {
+                    continue;
+                };
+                cx.simulate_mouse_move(at.center(), None, Modifiers::default());
+                later(cx, 200);
+                let browns = browns_of_window(cx, "win-1");
+                assert!(browns.is_empty(), "{account}, over {name}: {browns:#?}");
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn a_picked_card_leaves_no_tint_of_the_cli_on_the_section_of_its_chat(cx: &mut TestAppContext) {
+    let tints = [1, 4, 3].map(|account| {
+        let (wb, cx) = open_with_views(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        wb.update(cx, |t, _| {
+            let model = &mut t.live_mut().unwrap().model;
+            model.nodes.iter_mut().for_each(|n| n.account_id = account);
+            model.select(Some(2));
+        });
+        [1, crate::viewer::view_win(1)].map(|window| {
+            wb.update_in(cx, |t, w, cx| {
+                t.win_event(crate::chat::window::WinEvent::Select(window), w, cx);
+            });
+            fill_and_line_of_section(cx, 1)
+        })
+    });
+    let [[claude, of_card], codex, agy] = tints;
+    assert!(claude != codex[0] && claude != agy[0], "the chat is picked");
+    assert_eq!([&codex[1], &agy[1]], [&of_card; 2], "its card is picked");
+}
+
+#[gpui::test]
+fn typing_in_a_chat_keeps_the_colours_of_its_cli(cx: &mut TestAppContext) {
+    for (account, key, field, tab) in [
+        (1, ACCENT, PILL_FOCUS.claude, CHAT_BOX.claude),
+        (4, CODEX_COLOURS.bar, CHAT_BOX.codex, CHAT_BOX.codex),
+        (
+            3,
+            ANTIGRAVITY_COLOURS.bar,
+            CHAT_BOX.antigravity,
+            CHAT_BOX.antigravity,
+        ),
+    ] {
+        let (wb, cx) = app(cx, answered_by(account));
+        wb.update_in(cx, Workbench::focus_composer);
+        later(cx, 2000);
+        for (name, colour) in [("composer-box", field), ("composer-branch", tab)] {
+            let fills = fills_under(cx, name);
+            let has = fills.contains(&said_as(colour));
+            assert!(has, "account {account}, {name}: {fills:?}");
+        }
+        let [left, top, width, height] = place_of(cx, "composer-attach");
+        let is_cap = |[x, y, w, _]: [f32; 4]| {
+            x + w < left && x > left - 2. * width && y > top - height && y < top + height
+        };
+        let caps = drawn_in(cx, "composer-box").into_iter();
+        let caps = caps.filter(|(at, look)| is_cap(*at) && look.contains(" quad "));
+        let caps: Vec<_> = caps.map(|(_, look)| colours_in(&look)[0].clone()).collect();
+        assert_eq!(caps, [said_as(key)], "account {account}: the key cap");
+        if account != 1 {
+            let browns = browns_of_window(cx, "win-1");
+            assert!(browns.is_empty(), "account {account}: {browns:#?}");
+        }
+    }
+}
+
+fn browns_in_sight(cx: &mut VisualTestContext) -> HashSet<String> {
+    later(cx, 2000);
+    let scene = cx.scene();
+    let shapes = scene.iter().filter_map(|line| drawn_at(line));
+    let shapes = shapes.filter(|(_, look)| look.contains(" quad ") || look.contains(" path "));
+    let browns = shapes.filter_map(|(at, look)| {
+        let mut colours = colours_in(look);
+        colours.retain(|c| is_brown(c));
+        (!colours.is_empty()).then(|| format!("{at:?} {colours:?}"))
+    });
+    browns.collect()
+}
+
+#[gpui::test]
+fn the_menus_of_the_message_box_of_another_cli_have_no_brown_in_them(cx: &mut TestAppContext) {
+    use super::composer::{categories_of, told_usage, usage_of};
+    for account in [4, 3] {
+        let (wb, cx) = app(cx, answered_by(account));
+        let categories = Some(categories_of(60_000));
+        let usage = clerse_protocol::ContextUsage {
+            categories,
+            ..usage_of(60_000, Some(900_000))
+        };
+        told_usage(&wb, cx, usage);
+        for (button, inside) in [
+            (
+                "composer-model",
+                &["picker-account-1", "picker-model-0"][..],
+            ),
+            ("composer-attach", &["popover-row-0", "popover-row-3"][..]),
+            ("composer-context", &["ctx-panel"][..]),
+        ] {
+            let shut = browns_in_sight(cx);
+            click_on(cx, button);
+            for row in inside {
+                later(cx, 500);
+                let at = cx.debug_bounds(row).unwrap_or_else(|| panic!("no {row}"));
+                cx.simulate_mouse_move(at.center(), None, Modifiers::default());
+                let open = browns_in_sight(cx);
+                let new: Vec<_> = open.difference(&shut).collect();
+                assert!(new.is_empty(), "account {account}, {row}: {new:#?}");
+            }
+            click_on(cx, button);
+        }
+    }
+}
+
+#[gpui::test]
+fn a_tool_that_runs_and_a_plan_have_no_brown_track_in_a_window_of_another_cli(
+    cx: &mut TestAppContext,
+) {
+    for account in [4, 3] {
+        let mut nodes = with_every_kind(account);
+        nodes.truncate(2);
+        nodes[1].status = NodeStatus::Streaming;
+        nodes[1].content.tools[0].result = None;
+        nodes[1].content.tools[0].text_offset = None;
+        let (wb, cx) = app(cx, nodes);
+        later(cx, 2000);
+        let browns = browns_beside_stop(cx);
+        assert!(browns.is_empty(), "account {account}, a tool: {browns:#?}");
+        super::items::add_plan(&wb, cx);
+        for _ in 0..2 {
+            later(cx, 2000);
+            let browns = browns_beside_stop(cx);
+            assert!(browns.is_empty(), "account {account}, a plan: {browns:#?}");
+            click_on(cx, "plan-pill");
+        }
+    }
+}
+
+#[gpui::test]
+fn the_stop_button_has_the_colours_of_the_send_button_of_its_cli(cx: &mut TestAppContext) {
+    let own = [CLAUDE_COLOURS, CODEX_COLOURS, ANTIGRAVITY_COLOURS];
+    for (account, own) in [1, 4, 3].into_iter().zip(own) {
+        let mut nodes = answered_by(account);
+        nodes[1].status = NodeStatus::Streaming;
+        let (_, cx) = app(cx, nodes);
+        later(cx, 2000);
+        let drawn = drawn_in(cx, "composer-stop").into_iter();
+        let shapes = drawn.filter(|(_, look)| look.contains(" quad "));
+        let fills: Vec<_> = shapes
+            .map(|(_, look)| colours_in(&look)[0].clone())
+            .collect();
+        assert_eq!(fills, [own.send, own.send_ink].map(said_as), "{account}");
     }
 }

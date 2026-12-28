@@ -324,7 +324,7 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
     draw(cx);
 }
 
-fn add_plan(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+pub(super) fn add_plan(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     tool_runs(wb, cx, "p", "TaskCreate", json!({"subject": "b"}));
     let task = |id: &str, status| clerse_protocol::PlanTask {
         id: id.into(),

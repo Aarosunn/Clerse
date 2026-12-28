@@ -2460,7 +2460,7 @@ fn told_context(
     told_usage(wb, cx, usage_of(total_tokens, auto_compact_threshold));
 }
 
-fn usage_of(
+pub(super) fn usage_of(
     total_tokens: u64,
     auto_compact_threshold: Option<u64>,
 ) -> clerse_protocol::ContextUsage {
@@ -2475,7 +2475,7 @@ fn usage_of(
     }
 }
 
-fn categories_of(total_tokens: u64) -> Vec<clerse_protocol::ContextCategory> {
+pub(super) fn categories_of(total_tokens: u64) -> Vec<clerse_protocol::ContextCategory> {
     use clerse_protocol::ContextKind::{Buffer, Deferred, Free, Used};
     [
         ("system_prompt", "System prompt", 3_500, Used),
@@ -2503,7 +2503,7 @@ fn categories_of(total_tokens: u64) -> Vec<clerse_protocol::ContextCategory> {
     .into()
 }
 
-fn told_usage(
+pub(super) fn told_usage(
     wb: &gpui::Entity<Workbench>,
     cx: &mut VisualTestContext,
     usage: clerse_protocol::ContextUsage,
