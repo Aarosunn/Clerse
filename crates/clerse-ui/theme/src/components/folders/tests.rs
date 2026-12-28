@@ -184,7 +184,7 @@ fn two_or_more_names_stand_over_the_pill_under_the_pointer(cx: &mut TestAppConte
     let tops = lines.map(|line| box_of(cx, line)[1] - y);
     near(&tops, &[6., 25.25, 44.5]);
     assert_eq!(inks(cx, "folder-tip"), ink(TEXT));
-    assert!(filled(cx, "folder-tip", 0x38322F));
+    assert!(filled(cx, "folder-tip", SIDE_CHIP_ON.claude));
 
     change(&page, cx, |p| p.open = true);
     assert!(cx.debug_bounds("folder-tip").is_none(), "the popup is open");
