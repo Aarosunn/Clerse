@@ -267,7 +267,7 @@ fn a_chat_beside_the_rail_keeps_its_fans_on_its_own_edges(cx: &mut TestAppContex
     redraw(cx);
     let r = chat_rect(&wb, cx);
     let f = wb.read_with(cx, |t, _| t.ring_windows()[0].1);
-    let tab = clerse_theme::tokens::TAB_SELECTED;
+    let tab = clerse_theme::tokens::TILE_TAB;
     assert_eq!((f.x, f.y, f.w, f.h), (r.x, r.y + tab, r.w, r.h - tab));
     assert!(zone_rect(f).x + RADIAL_ZONE <= r.x, "left zone outside");
 }

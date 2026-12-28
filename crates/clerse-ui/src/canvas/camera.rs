@@ -2,6 +2,7 @@ use clerse_protocol::{NodeId, ProjectId};
 
 use super::fit::{BAR_DEPTH, CRUMB_DEPTH, MapAsk, initial_camera, popout_start, popouts};
 use crate::canvas::scene::{Rect, WinId};
+use crate::canvas::section;
 
 pub(super) const MARGIN: f32 = 16.;
 
@@ -179,7 +180,8 @@ fn centred(chat: Rect, c: Rect, zoom: f32) -> ((f32, f32), f32) {
     (pan, zoom)
 }
 
-pub fn start_camera(chat: Rect, c: Rect, held_zoom: Option<f32>) -> ((f32, f32), f32) {
+pub fn start_camera(section: Rect, c: Rect, held_zoom: Option<f32>) -> ((f32, f32), f32) {
+    let chat = section::inside(section);
     let room = room_zoom(chat, c);
     let held = held_zoom.filter(|z| *z >= CAM_FIT_KEEP_MIN);
     if room < ZOOM_HOME - 1e-3 {
@@ -222,9 +224,9 @@ pub struct Follow {
 }
 
 impl Follow {
-    pub fn start(&mut self, chat: Rect, c: Rect, held_zoom: Option<f32>) -> ((f32, f32), f32) {
-        let camera = start_camera(chat, c, held_zoom);
-        let at = (chat.x, chat.y);
+    pub fn start(&mut self, section: Rect, c: Rect, held_zoom: Option<f32>) -> ((f32, f32), f32) {
+        let camera = start_camera(section, c, held_zoom);
+        let at = (section.x, section.y);
         self.start = Some(Start {
             camera,
             at,
@@ -233,9 +235,9 @@ impl Follow {
         camera
     }
 
-    pub fn found_at_start(&mut self, camera: ((f32, f32), f32), chat: Rect, c: Rect) {
-        if same_camera(camera, start_camera(chat, c, None)) {
-            self.start(chat, c, None);
+    pub fn found_at_start(&mut self, camera: ((f32, f32), f32), section: Rect, c: Rect) {
+        if same_camera(camera, start_camera(section, c, None)) {
+            self.start(section, c, None);
         }
     }
 
@@ -274,10 +276,13 @@ impl Follow {
             };
             moved = (pan, zoom) != (start, start_zoom);
         }
-        if t.fresh && (self.fitted || self.centred != t.project) {
+        if t.fresh
+            && let Some(section) = t.section
+            && (self.fitted || self.centred != t.project)
+        {
             self.centred = t.project;
             self.fitted = false;
-            (pan, zoom) = self.start(t.rect, c, None);
+            (pan, zoom) = self.start(section, c, None);
             moved = true;
         }
         let key = (t.node, t.win, t.requests);
@@ -572,25 +577,21 @@ mod tests {
     }
 
     fn new_chat() -> Rect {
-        let (w, h) = crate::canvas::layout::NEW_CHAT;
-        Rect {
-            x: 382.,
-            y: 124.,
-            w,
-            h,
-        }
+        let size = crate::canvas::layout::NEW_CHAT;
+        let home = section::Home::new(size, false);
+        section::frame(&home.layout(1, (368., 112.)))
     }
 
-    fn sees_new_chat(chat: Rect, (pan, zoom): ((f32, f32), f32), c: Rect) {
-        let frame = crate::canvas::section::around(chat);
+    fn sees_new_chat(frame: Rect, (pan, zoom): ((f32, f32), f32), c: Rect) {
         let (x0, y0) = (pan.0 + frame.x * zoom, pan.1 + frame.y * zoom);
         let (x1, y1) = (x0 + frame.w * zoom, y0 + frame.h * zoom);
-        let title = 24. * zoom;
+        let title = clerse_theme::tokens::SECTION_TAB * zoom;
         assert!(x0 >= c.x + MARGIN - 0.01, "left {x0}");
         assert!(x1 <= c.x + c.w - MARGIN + 0.01, "right {x1}");
         assert!(y0 - title >= c.y + CRUMB_DEPTH - 0.01, "top {y0}");
         assert!(y1 <= c.y + c.h - BAR_DEPTH + 0.01, "bottom {y1}");
         assert!((x0 + x1 - 2. * c.x - c.w).abs() < 0.01, "centred");
+        let chat = section::inside(frame);
         assert_eq!(reveal(chat, pan, zoom, c, false), (0., 0.));
     }
 
@@ -859,6 +860,7 @@ mod tests {
             node: None,
             win: 0,
             fresh: true,
+            section: Some(MAIN),
             ..target(0, MAIN)
         };
         let (pan, zoom) = f.step(t, (0., 0.), 0.5, C, true).unwrap();

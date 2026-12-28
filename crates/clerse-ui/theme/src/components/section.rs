@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, App, Bounds, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px,
+    AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px,
 };
 
 use super::name_field::{NAME_FIELD_PAD, text_width, typed_width};
@@ -43,7 +43,6 @@ struct Shows {
     size: (f32, f32),
     agent: AgentLook,
     dim: bool,
-    plain: bool,
     pinned: Option<bool>,
 }
 
@@ -59,7 +58,6 @@ pub fn section_frame(
             size,
             agent: AgentLook::Claude,
             dim: false,
-            plain: false,
             pinned: None,
         },
         id: None,
@@ -81,11 +79,6 @@ impl SectionFrame {
 
     pub fn dim(mut self, on: bool) -> Self {
         self.shows.dim = on;
-        self
-    }
-
-    pub fn plain(mut self, on: bool) -> Self {
-        self.shows.plain = on;
         self
     }
 
@@ -289,52 +282,28 @@ impl Shows {
         let name_end = NAME_X + title_w;
         let tab_w = tab_width(name_end, has_pin);
         let own = self.agent.colours();
-        let line = match (self.state, self.plain, self.dim) {
-            (SectionState::Waiting, ..) => SECTION_LINE_WAITING,
-            (_, false, false) => own.section_line,
-            (_, false, true) => SECTION_LINE,
-            (_, true, false) => own.alone_line,
-            (_, true, true) => FRAME,
+        let line = match (self.state, self.dim) {
+            (SectionState::Waiting, _) => SECTION_LINE_WAITING,
+            (_, false) => own.section_line,
+            (_, true) => SECTION_LINE,
         };
-        let fill = match (self.plain, self.dim) {
-            (false, false) => own.section_a,
-            (false, true) => SECTION_BOX_DIM_A,
-            (true, false) => own.alone_a,
-            (true, true) => SECTION_ALONE_DIM_A,
-        };
-        let shape = if self.plain {
-            let paint = move |b: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
-                let k = f32::from(window.rem_size()) / 16.;
-                let (fill, line) = (color_a(fill), color(line));
-                let width = shapes::hairline(px(SECTION_LINE_WIDTH * k));
-                if outside.is_empty() {
-                    let (b, none) = (b.dilate(width / 2.), Default::default());
-                    let r = px(SECTION_RADIUS * k) + width / 2.;
-                    window.paint_quad(gpui::quad(b, r, fill, width, line, none));
-                    return;
-                }
-                let o = shapes::plain_outline(w, h).left_side_round(&bulges(&outside));
-                shapes::paint_curves(window, b, &o, k, fill, Some((SECTION_LINE_WIDTH, line)));
-            };
-            canvas(|_, _, _| {}, paint)
-                .absolute()
-                .size_full()
-                .into_any_element()
+        let fill = if self.dim {
+            SECTION_BOX_DIM_A
         } else {
-            canvas(
-                |_, _, _| {},
-                move |b, _, window, _| {
-                    let k = f32::from(window.rem_size()) / 16.;
-                    let o = shapes::section_outline(w, h, tab_w.round())
-                        .left_side_round(&bulges(&outside));
-                    let line = (SECTION_LINE_WIDTH, color(line));
-                    shapes::paint_curves(window, b, &o, k, color_a(fill), Some(line));
-                },
-            )
-            .absolute()
-            .size_full()
-            .into_any_element()
+            own.section_a
         };
+        let shape = canvas(
+            |_, _, _| {},
+            move |b, _, window, _| {
+                let k = f32::from(window.rem_size()) / 16.;
+                let o =
+                    shapes::section_outline(w, h, tab_w.round()).left_side_round(&bulges(&outside));
+                let line = (SECTION_LINE_WIDTH, color(line));
+                shapes::paint_curves(window, b, &o, k, color_a(fill), Some(line));
+            },
+        )
+        .absolute()
+        .size_full();
         let fill = color(self.state.dot());
         let dot = if self.state == SectionState::Working {
             motion::pulse_live(motion::BREATH, move |b, t, window, _| {

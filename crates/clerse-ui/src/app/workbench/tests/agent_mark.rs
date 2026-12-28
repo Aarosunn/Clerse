@@ -7,10 +7,9 @@ use clerse_theme::components::{AgentLook, PickAt};
 use clerse_theme::tokens::{
     ACCENT, ANTIGRAVITY_COLOURS, BRANCH_WINDOW, BRICK, BUBBLE_FILL, CANVAS_DOT, CHAT_BOX,
     CHAT_CONTROL, CHAT_LINE, CHAT_METER, CHAT_PILL, CHAT_RAISED, CHAT_WINDOW, CHECKBOX_BORDER,
-    CLAUDE_COLOURS, CLAY_HAIRLINE, CODEX_COLOURS, CREAM, FIGURE_PANEL, FRAME, Grey,
-    MARK_ANTIGRAVITY_EYE, MARK_CODEX_EYE, PERM_CARD_LINE, PILL_FOCUS, QUOTE_LINE,
-    SECTION_ALONE_DIM_A, SECTION_LINE_WAITING, SEGMENT_SELECTED, SEND_QUIET, TAB_UNSELECTED_FILL,
-    color_a,
+    CLAUDE_COLOURS, CLAY_HAIRLINE, CODEX_COLOURS, CREAM, FIGURE_PANEL, Grey, MARK_ANTIGRAVITY_EYE,
+    MARK_CODEX_EYE, PERM_CARD_LINE, PILL_FOCUS, QUOTE_LINE, SECTION_BOX_DIM_A, SECTION_LINE,
+    SECTION_LINE_WAITING, SEGMENT_SELECTED, SEND_QUIET, TAB_UNSELECTED_FILL, color_a,
 };
 
 fn paths_of_mark(cx: &mut VisualTestContext) -> Vec<String> {
@@ -120,7 +119,7 @@ fn a_new_chat_shows_the_cli_that_is_picked_for_it(cx: &mut TestAppContext) {
         draw(cx);
         assert_eq!(with(&paths_of_mark(cx), colour), 1);
         assert_eq!(fill_of_send(cx), format!("{:?}", color(own.send)));
-        let tint = [color_a(own.alone_a), color(own.alone_line)].map(|c| format!("{c:?}"));
+        let tint = [color_a(own.section_a), color(own.section_line)].map(|c| format!("{c:?}"));
         assert_eq!(fill_and_line_of_section(cx, crate::derive::NO_CHAT), tint);
     }
 }
@@ -267,7 +266,7 @@ fn fill_and_line_of_section(cx: &mut VisualTestContext, chat: i64) -> [String; 2
     let scene = cx.scene();
     let shapes = scene.iter().filter_map(|line| {
         let ([x, y, w, h], look) = drawn_at(line)?;
-        let ends = near(x, left) && near(w, width) && near(y + h, top + height);
+        let ends = near(x, left) && near(x + w, left + width) && near(y + h, top + height);
         ends.then(|| (w, colours_in(look)))
     });
     let mut fill_then_line: Vec<_> = shapes.collect();
@@ -366,7 +365,7 @@ fn the_section_of_the_picked_chat_is_tinted_as_its_bar(cx: &mut TestAppContext) 
     let own = [CLAUDE_COLOURS, CODEX_COLOURS, ANTIGRAVITY_COLOURS];
     for (account, own) in [1, 4, 3].into_iter().zip(own) {
         let (_, cx) = app(cx, answered_by(account));
-        let tint = [color_a(own.alone_a), color(own.alone_line)].map(|c| format!("{c:?}"));
+        let tint = [color_a(own.section_a), color(own.section_line)].map(|c| format!("{c:?}"));
         assert_eq!(fill_and_line_of_section(cx, 1), tint, "account {account}");
     }
 }
@@ -408,7 +407,7 @@ fn the_section_of_a_chat_that_is_not_picked_has_no_tint_of_its_cli(cx: &mut Test
     }
     let (wb, cx) = app(cx, nodes);
     super::unsent::select(&wb, cx, 11);
-    let neutral = [color_a(SECTION_ALONE_DIM_A), color(FRAME)].map(|c| format!("{c:?}"));
+    let neutral = [color_a(SECTION_BOX_DIM_A), color(SECTION_LINE)].map(|c| format!("{c:?}"));
     assert_eq!(fill_and_line_of_section(cx, 1), neutral);
 }
 

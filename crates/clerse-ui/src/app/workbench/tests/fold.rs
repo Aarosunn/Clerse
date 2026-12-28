@@ -1,7 +1,7 @@
 use super::requests::set_guard_clock;
 use super::views_windows::open_with_branch_card;
 use super::*;
-use clerse_theme::tokens::{FOLD_STRIP, TAB_SELECTED, TILE_TAB};
+use clerse_theme::tokens::{FOLD_STRIP, TILE_TAB};
 
 fn places(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<(WinId, Rect, bool)> {
     draw(cx);
@@ -44,7 +44,7 @@ fn the_section_of_a_folded_chat_alone_closes_round_it(cx: &mut TestAppContext) {
     let (open, round) = (rect_of(&wb, cx, 1), section(cx));
     wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Park(1), w, cx));
     draw(cx);
-    let h = TAB_SELECTED + FOLD_STRIP;
+    let h = TILE_TAB + FOLD_STRIP;
     assert_eq!(rect_of(&wb, cx, 1), Rect { h, ..open });
     let gone = open.h - h;
     let want = Rect {
@@ -52,6 +52,37 @@ fn the_section_of_a_folded_chat_alone_closes_round_it(cx: &mut TestAppContext) {
         ..round
     };
     assert_eq!(section(cx), want);
+}
+
+#[gpui::test]
+fn a_folded_chat_whose_last_tile_goes_has_the_section_close_round_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let seen = |cx: &mut VisualTestContext| {
+        draw(cx);
+        let section = wb.read_with(cx, |t, _| t.scene.sections[0].rect);
+        (rect_of(&wb, cx, 1), section)
+    };
+    wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Park(1), w, cx));
+    let alone = seen(cx);
+    let set_branch = |cx: &mut VisualTestContext, there: bool| {
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            if there {
+                branch_3_made(&mut l.model);
+            } else {
+                l.model.apply(Event::NodeDeleted { node_id: 3 });
+            }
+            l.model.select(Some(2));
+            l.model.mode = Mode::Normal;
+            l.dirty = true;
+        });
+        seen(cx)
+    };
+    let (chat, section) = set_branch(cx, true);
+    assert_eq!(chat, alone.0);
+    let branch = rect_of(&wb, cx, 3);
+    assert_eq!(section.h, branch.h + 26., "as high as the branch needs");
+    assert_eq!(set_branch(cx, false), alone);
 }
 
 #[gpui::test]
