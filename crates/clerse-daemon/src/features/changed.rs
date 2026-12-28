@@ -117,7 +117,7 @@ pub(crate) fn edited<'a>(
     cwd: &Path,
 ) -> BTreeSet<PathBuf> {
     let mut paths = BTreeSet::new();
-    for t in tools.filter(|t| t.kind == ToolKind::Edit) {
+    for t in tools.filter(|t| t.kind == ToolKind::Edit && t.applied()) {
         let named = ["file_path", "notebook_path"].map(|k| t.input.get(k).and_then(|v| v.as_str()));
         let patched = t.files.iter().map(|f| Some(f.path.as_str()));
         paths.extend(
