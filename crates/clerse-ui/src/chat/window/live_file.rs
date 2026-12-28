@@ -201,7 +201,12 @@ impl ThreadWindow {
     fn take_page(&mut self, page: Parsed, cx: &mut Context<Self>) {
         let top = self.scroll.bounds().top();
         match (&mut self.note, &mut self.file) {
-            (Some(s), _) => s.follow_file(page, top, cx),
+            (Some(s), _) => {
+                if !s.says(&page.source, cx) {
+                    self.follow_tail = false;
+                }
+                s.follow_file(page, top, cx);
+            }
             (None, Some(f)) => {
                 let new = match &f.shown_before_it_was_gone {
                     Some((was, new)) => new.after(was, &page.blocks),

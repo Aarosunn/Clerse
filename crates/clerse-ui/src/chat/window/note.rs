@@ -235,6 +235,9 @@ impl ThreadWindow {
         if s.agreed == text || (shown != text && shown != s.agreed) {
             return;
         }
+        if shown != text {
+            self.follow_tail = false;
+        }
         if shown.is_empty() {
             s.show(TextShown::Rendered, cx);
         }
@@ -424,9 +427,7 @@ impl ThreadWindow {
         r.show_theirs(theirs);
         let now = r.page.blocks.clone();
         redraw_when_out(&r.new, cx);
-        if is_scrolled
-            && let Some(line) = self.line_that_stays(&was, &now, |p| texts.middle_of_line(p))
-        {
+        if is_scrolled && let Some(line) = self.line_that_stays(&was, &now, |p| texts.row_of(p)) {
             self.keep_in_sight(&line, window, cx);
         }
     }

@@ -88,17 +88,22 @@ impl ThreadWindow {
         &self,
         was: &Blocks,
         now: &Blocks,
-        middle: impl Fn(Place) -> Option<Pixels>,
+        row_of: impl Fn(Place) -> Option<Range<Pixels>>,
     ) -> Option<Stays> {
         let card = self.scroll.bounds();
         let top = card.top() - self.scroll.offset().y;
         let (was, now) = (lines(was), lines(now));
         let mut last_above = None;
         for (from, to) in same_lines(&was, &now) {
-            let Some(middle) = middle(was[from].place) else {
+            let Line { place, words } = &was[from];
+            let end = Place {
+                at: place.at + words.len(),
+                ..*place
+            };
+            let (Some(first_row), Some(last_row)) = (row_of(*place), row_of(end)) else {
                 continue;
             };
-            let under_top = middle - top;
+            let under_top = (first_row.start + first_row.end) / 2. - top;
             if under_top >= card.size.height {
                 break;
             }
@@ -106,7 +111,7 @@ impl ThreadWindow {
                 place: now[to].place,
                 under_top,
             });
-            if under_top >= px(0.) {
+            if last_row.end > top {
                 break;
             }
         }
