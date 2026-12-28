@@ -190,6 +190,7 @@ async fn archiving_ends_the_chats_process_and_none_of_a_chat_that_cannot_be_read
                     config_dir: None,
                 },
                 cwd: "/tmp/unread".into(),
+                folder: Default::default(),
                 model: None,
                 effort: None,
                 purpose: Purpose::Chat {

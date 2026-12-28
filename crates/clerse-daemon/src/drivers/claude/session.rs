@@ -393,6 +393,7 @@ mod tests {
                 config_dir: None,
             },
             cwd: dir.path().into(),
+            folder: Default::default(),
             model: None,
             effort: None,
             purpose: Purpose::Aside,

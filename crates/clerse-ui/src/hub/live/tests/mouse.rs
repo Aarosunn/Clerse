@@ -295,11 +295,13 @@ fn the_model_keeps_the_hub_stack_and_shows_what_it_undid() {
         project_id: 1,
         collection_id: None,
         state: Some(ItemState::Archived),
+        rules_go: None,
     }];
     let undo = vec![Call::ProjectUpdate {
         project_id: 1,
         collection_id: None,
         state: Some(ItemState::Active),
+        rules_go: None,
     }];
     let sent = m.perform(Action::Do {
         label: "archive alpha".into(),

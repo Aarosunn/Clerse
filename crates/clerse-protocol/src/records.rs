@@ -118,6 +118,23 @@ impl ItemState {
     }
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RulesGo {
+    Clerse,
+    Linked,
+    #[default]
+    Repo,
+    #[serde(other)]
+    Unknown,
+}
+
+impl RulesGo {
+    fn is_repo(&self) -> bool {
+        *self == RulesGo::Repo
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Project {
     pub id: ProjectId,
@@ -134,6 +151,10 @@ pub struct Project {
     /// an archive does not count.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restored_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
+    #[serde(default, skip_serializing_if = "RulesGo::is_repo")]
+    pub rules_go: RulesGo,
 }
 
 impl Default for Project {
@@ -146,6 +167,8 @@ impl Default for Project {
             collection_id: INBOX,
             state: ItemState::Active,
             restored_at: None,
+            home: None,
+            rules_go: RulesGo::Repo,
         }
     }
 }
@@ -601,19 +624,28 @@ pub enum FolderChoice {
     No,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+fn no_workspace_has_it(id: &ProjectId) -> bool {
+    *id == 0
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct FolderAnswered {
+    #[serde(default, skip_serializing_if = "no_workspace_has_it")]
     pub project_id: ProjectId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Driver::is_claude")]
     pub driver: Driver,
     #[serde(alias = "claude")]
     pub answer: FolderChoice,
 }
 
-/// What a workspace's folder brings along for a CLI, as it is now. Which files: ADR 0032, 0035.
+/// What a folder brings along for a CLI, as it is now. Which files: ADR 0032, 0035.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct FolderSettings {
     pub project_id: ProjectId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Driver::is_claude")]
     pub driver: Driver,
     /// The answer that counts for the files as they are now. `None`: there is something to ask.

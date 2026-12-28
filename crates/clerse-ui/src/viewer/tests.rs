@@ -490,6 +490,8 @@ fn an_image_card_reuses_cached_decoded_bytes_across_derives() {
         collection_id: 0,
         created_at: 0,
         restored_at: None,
+        home: None,
+        rules_go: clerse_protocol::RulesGo::Repo,
     });
     m.apply(Event::ViewUpdated {
         view: view(
@@ -583,6 +585,8 @@ fn a_card_keeps_its_lines_until_its_content_changes() {
         collection_id: 0,
         created_at: 0,
         restored_at: None,
+        home: None,
+        rules_go: clerse_protocol::RulesGo::Repo,
     });
     let long = "a line of a file\n".repeat(5_000);
     m.nodes[1].content.tools[1].result = Some(long.clone());
@@ -849,6 +853,8 @@ fn a_progress_card_merges_plan_and_own_items_and_names_itself_done_of_total() {
         collection_id: 0,
         state: clerse_protocol::ItemState::Active,
         restored_at: None,
+        home: None,
+        rules_go: clerse_protocol::RulesGo::Repo,
     });
     m.apply(Event::PlanUpdated {
         node_id: 2,
@@ -938,6 +944,8 @@ fn plan_card_hides_to_note_while_the_progress_card_is_pinned_and_returns_when_cl
         collection_id: 0,
         state: clerse_protocol::ItemState::Active,
         restored_at: None,
+        home: None,
+        rules_go: clerse_protocol::RulesGo::Repo,
     });
     m.nodes[1].content.tools.push(ToolCall {
         id: "tk1".into(),

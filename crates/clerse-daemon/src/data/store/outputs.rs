@@ -103,9 +103,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("t.db");
         let old = Store::open_with(&path, &MIGRATIONS[..2]).unwrap();
-        let p = old.add_project("/x", "x").unwrap();
+        let p = old.add_project_to_old("/x").unwrap();
         let content = cut_call(false);
-        let reply = old.insert_node(p.id, None, Role::Assistant, NodeStatus::Done, content);
+        let reply = old.insert_node(p, None, Role::Assistant, NodeStatus::Done, content);
         let reply = reply.unwrap();
         drop(old);
         let s = Store::open(&path).unwrap();

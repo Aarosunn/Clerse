@@ -14,7 +14,7 @@ use clerse_protocol::{
 };
 use serde_json::{Map, Value};
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::chat::queue::Message;
 use crate::chat::text_pos::{ceil_boundary, next_boundary, prev_boundary};
@@ -424,7 +424,7 @@ pub struct Model {
     pub activity: HashMap<ProjectId, Option<i64>>,
     pub allow_rules: Vec<AllowRule>,
     pub folders: Vec<FolderAnswered>,
-    folder_asks: HashMap<(ProjectId, Driver), folder::FolderAsk>,
+    folder_asks: BTreeMap<folder::AskedFolder, folder::FolderAsk>,
     folder_waits: Vec<clerse_protocol::Agent>,
     pub returned: Vec<(NodeId, Message)>,
     pub(crate) went_on: Vec<(NodeId, Message)>,
@@ -595,7 +595,7 @@ impl Model {
             activity: HashMap::new(),
             allow_rules: vec![],
             folders: vec![],
-            folder_asks: HashMap::new(),
+            folder_asks: BTreeMap::new(),
             folder_waits: vec![],
             returned: vec![],
             went_on: vec![],
@@ -959,6 +959,7 @@ pub(crate) mod coming;
 mod daemon;
 pub(crate) mod files;
 mod folder;
+pub(crate) use folder::AskedFolder;
 mod heard;
 mod keys;
 pub mod looks;

@@ -26,6 +26,7 @@ export CLERSE_TRANSCRIPTS_DIR="$work/transcripts"
 export CLERSE_CLAUDE_BIN="$fake_claude"
 export CLERSE_CODEX_BIN=none
 export CLERSE_AGY_BIN=none
+unset CLERSE_HOME
 unset CLERSE_NO_MOTION || true
 
 checks=

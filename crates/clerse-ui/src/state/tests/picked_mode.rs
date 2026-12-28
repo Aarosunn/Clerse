@@ -242,6 +242,7 @@ fn a_send_kept_for_the_folder_question_waits_for_the_pick_too() {
     let mut go = m.submit_to(2, "go");
     let asks = Err(RpcError::folder_question(
         clerse_protocol::Driver::Claude,
+        "/tmp/a",
         "ask",
     ));
     let get = m.on_response(&go.remove(0), asks);
@@ -249,12 +250,14 @@ fn a_send_kept_for_the_folder_question_waits_for_the_pick_too() {
         get,
         [Call::FolderGet {
             project_id: 1,
+            path: Some("/tmp/a".into()),
             driver: clerse_protocol::Driver::Claude
         }]
     );
     m.pick_mode(&click(), 2, P::Bypass, None);
     let yes = clerse_protocol::FolderAnswered {
         project_id: 1,
+        path: Some("/tmp/a".into()),
         driver: clerse_protocol::Driver::Claude,
         answer: clerse_protocol::FolderChoice::Yes,
     };

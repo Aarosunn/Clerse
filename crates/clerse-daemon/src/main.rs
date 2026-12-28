@@ -53,6 +53,7 @@ async fn daemon() -> ExitCode {
     let config = Config {
         socket: clerse_protocol::socket_path(),
         db_path: clerse_protocol::data_dir().join(DB_FILE),
+        clerse_home: clerse_protocol::clerse_home(),
         claude_bin: std::env::var_os("CLERSE_CLAUDE_BIN")
             .map_or_else(|| "claude".into(), PathBuf::from),
         codex_bin: clerse_daemon::find_codex(),
