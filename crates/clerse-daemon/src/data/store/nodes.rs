@@ -287,7 +287,14 @@ impl Store {
     }
 
     pub(crate) fn restore_node(&self, id: NodeId) -> DbResult<bool> {
-        restore_on(&self.db(), id)
+        let db = self.db();
+        let is_wiped = "SELECT EXISTS (SELECT 1 FROM wipes WHERE chat_id = ?1)";
+        let is_wiped: bool =
+            db.query_row(is_wiped, [attempts::first_attempt(&db, id)?], |r| r.get(0))?;
+        if is_wiped {
+            return Ok(false);
+        }
+        restore_on(&db, id)
     }
 
     pub(crate) fn fail_streaming_nodes(&self) -> DbResult<usize> {
