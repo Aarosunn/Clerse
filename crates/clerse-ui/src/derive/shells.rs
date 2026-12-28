@@ -40,6 +40,16 @@ pub(crate) fn run_time(secs: i64) -> String {
     }
 }
 
+const ROUNDS_TO_A_MINUTE_MS: i64 = 59_950;
+
+pub(crate) fn tool_run_time(ms: i64) -> String {
+    if ms < ROUNDS_TO_A_MINUTE_MS {
+        format!("{:.1}s", ms as f64 / 1000.)
+    } else {
+        run_time(ms.max(60_000) / 1000)
+    }
+}
+
 fn ended_at(s: &Shell) -> Option<i64> {
     match (s.ended_at, s.status) {
         (Some(end), _) => Some(end),

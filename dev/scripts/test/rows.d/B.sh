@@ -94,7 +94,7 @@ b_register P1 P2 P3 P4 P5 P6 P7 P8 P9 P10 P11 P12 P13 P14 P15 P17 P18 P19 P20 P2
 row_P1() {
   b_pw || return 1
   local lay got
-  lay='{"camera":{"x":-50,"y":-20,"zoom":0.7},"windows":[],"sections":[{"root":'$B_ROOT',"x":120,"y":80,"w":1250,"h":900,"chat_w":420,"col":{"split":{"dir":"column","share":0.4,"a":{"leaf":"chat"},"b":{"leaf":{"branch":99}}}},"tree":{"leaf":{"views":2}},"widths":[{"tile":"chat","w":420},{"tile":{"views":2},"w":620}],"windows":[{"id":1,"number":1,"name":"Notes","empty":false,"minimised":true,"used":1,"cards":[7],"tree":{"leaf":7}},{"id":2,"number":2,"name":"","empty":true,"minimised":false,"used":2}],"stacks":[{"tabs":[1,2],"shown":2}]}]}'
+  lay='{"camera":{"x":-50,"y":-20,"zoom":0.7},"sections":[{"root":'$B_ROOT',"x":120,"y":80,"w":1250,"h":900,"chat_w":420,"col":{"split":{"dir":"column","share":0.4,"a":{"leaf":"chat"},"b":{"leaf":{"branch":99}}}},"tree":{"leaf":{"views":2}},"widths":[{"tile":"chat","w":420},{"tile":{"views":2},"w":620}],"windows":[{"id":1,"number":1,"name":"Notes","empty":false,"minimised":true,"used":1,"cards":[7],"tree":{"leaf":7}},{"id":2,"number":2,"name":"","empty":true,"minimised":false,"used":2}],"stacks":[{"tabs":[1,2],"shown":2}]}]}'
   q canvas.set "{\"project_id\":1,\"layout\":$lay}" >/dev/null
   got=$(q canvas.get '{"project_id":1}')
   local norm='walk(if type == "number" then . + 0 else . end)'
@@ -130,7 +130,7 @@ row_P3() {
 }
 row_P4() {
   b_pw || return 1
-  q canvas.set '{"project_id":1,"layout":{"windows":[],"sections":[{"root":'$B_ROOT',"x":0,"y":0,"w":900,"h":700,"chat_w":450,"windows":[{"id":1,"empty":true}]}]}}' >/dev/null
+  q canvas.set '{"project_id":1,"layout":{"sections":[{"root":'$B_ROOT',"x":0,"y":0,"w":900,"h":700,"chat_w":450,"windows":[{"id":1,"empty":true}]}]}}' >/dev/null
   b_restart_daemon
   q canvas.get '{"project_id":1}' | jq -e '.sections[0].windows[0].empty == true' >/dev/null || { fail "the empty window was lost over a restart: $(q canvas.get '{"project_id":1}')"; return 1; }
   row_msg="an open, empty Views window persisted over a daemon restart; socket contract"
@@ -609,7 +609,7 @@ row_S24() {
 }
 
 b_register C1 C3 C6 C7 C10 C12 C13 C14 C18 C11 C19 C20 C32
-B_CAM='{"project_id":1,"layout":{"camera":{"x":-102.4444580078125,"y":-11.333333015441896,"zoom":0.8999999761581421},"windows":[]}}'
+B_CAM='{"project_id":1,"layout":{"camera":{"x":-102.4444580078125,"y":-11.333333015441896,"zoom":0.8999999761581421}}}'
 b_cw() {
   b_world cw || return 1
   pointer_start >/dev/null 2>&1 || true

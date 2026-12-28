@@ -205,6 +205,7 @@ fn the_progress_card_is_made_for_the_chat_and_its_items_tick_by_click(cx: &mut T
     let mut item = item.clone();
     item.text = Some("- [ ] write docs\n".into());
     view_answer(&wb, cx, a_view(3, item));
+    sent(&wb, cx);
     click_on(cx, "own-step-0");
     let calls = sent(&wb, cx);
     assert!(
@@ -227,6 +228,7 @@ fn typing_a_step_in_the_progress_card_adds_it_keeps_focus_and_clicking_ticks(
         panic!("{calls:?}")
     };
     view_answer(&wb, cx, a_view(3, item.clone()));
+    sent(&wb, cx);
     click_on(cx, "progress-step-input");
     cx.simulate_input("ship it");
     cx.simulate_keystrokes("enter");

@@ -1,7 +1,9 @@
 use super::figures::{made, open_with, pull_out, source};
+use super::tips::hover_shows;
 use super::unsent::{app, finds, left, opens, opens_with};
 use super::*;
 use crate::fixtures::figures::{SEARCH, TREE};
+use crate::state::BtwMode;
 use crate::state::unsent::{Unsent, What};
 use crate::viewer::view_win;
 use clerse_protocol::{Aside, NodeStatus, ViewItem};
@@ -11,12 +13,6 @@ const ASKED: &str = "insert 7 instead";
 
 fn seven() -> String {
     TREE.replace("Insert 5", "Insert 7").replace("5*", "7*")
-}
-
-fn goes_out(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
-    let mut calls = sent(wb, cx);
-    calls.retain(|c| !matches!(c, Call::CanvasSet { .. }));
-    calls
 }
 
 fn with_card(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
@@ -1051,4 +1047,91 @@ fn a_refused_question_is_kept_from_the_first_moment(cx: &mut TestAppContext) {
         });
         assert!(json!(all).to_string().contains(ASKED), "{view_id:?}");
     }
+}
+
+const OF_THE_FIGURE: &str = "text-tip: btw history: past side questions about this figure";
+const OF_THE_CHAT: &str = "text-tip: btw history: past side questions of this chat";
+
+#[gpui::test]
+fn the_history_button_says_whose_questions_it_lists(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(TREE, false, cx);
+    wb.update_in(cx, |t, w, cx| t.open_btw_on(1, w, cx));
+    settle(cx);
+    assert!(hover_shows(cx, "btw-history", OF_THE_CHAT));
+    assert!(cx.debug_bounds(OF_THE_FIGURE).is_none());
+
+    let (wb, cx) = with_card(cx);
+    open_btw(&wb, cx);
+    assert!(hover_shows(cx, "btw-history", OF_THE_FIGURE));
+    assert!(cx.debug_bounds(OF_THE_CHAT).is_none());
+}
+
+const CHAT_GONE: &str = "the chat of this figure is gone";
+
+fn with_card_of_a_branch(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let nodes = vec![
+        said(1, None, Role::User, "a question"),
+        said(2, Some(1), Role::Assistant, "an answer"),
+        heads_branch(said(3, Some(2), Role::User, "draw it")),
+        said(4, Some(3), Role::Assistant, TREE),
+    ];
+    let (wb, cx) = app(cx, nodes);
+    lists(&wb, cx, &[card_since(10)]);
+    goes_out(&wb, cx);
+    (wb, cx)
+}
+
+fn branch_goes(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    let ev = Event::NodeDeleted { node_id: 3 };
+    incoming(wb, cx, Incoming::msg(ServerMsg::event(ev)));
+    settle(cx);
+    let card = |t: &Workbench| t.scene.windows.iter().any(|w| w.id == view_win(9));
+    assert!(wb.read_with(cx, |t, _| card(t)), "the card stays");
+    assert_ne!(status(wb, cx), CHAT_GONE, "nobody asked yet");
+}
+
+fn panel(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+) -> (Option<BtwMode>, Option<(u64, String)>) {
+    wb.read_with(cx, |t, cx| (t.btw_mode(), t.btw.typed(cx)))
+}
+
+#[gpui::test]
+fn enter_on_a_card_whose_chat_is_gone_says_so_and_keeps_the_question(cx: &mut TestAppContext) {
+    let (wb, cx) = with_card_of_a_branch(cx);
+    open_btw(&wb, cx);
+    cx.simulate_input(ASKED);
+    branch_goes(&wb, cx);
+    let typed = Some((view_win(9), ASKED.to_string()));
+    for _ in 0..2 {
+        cx.simulate_keystrokes("enter");
+        assert_eq!(goes_out(&wb, cx), []);
+        assert_eq!(status(&wb, cx), CHAT_GONE);
+        assert_eq!(panel(&wb, cx), (Some(BtwMode::Ask), typed.clone()));
+    }
+}
+
+#[gpui::test]
+fn a_card_whose_chat_is_gone_says_so_instead_of_opening_the_box(cx: &mut TestAppContext) {
+    let (wb, cx) = with_card_of_a_branch(cx);
+    branch_goes(&wb, cx);
+    wb.update_in(cx, |t, w, cx| t.open_btw_on(view_win(9), w, cx));
+    assert_eq!(status(&wb, cx), CHAT_GONE);
+    assert_eq!(panel(&wb, cx), (None, None));
+}
+
+#[gpui::test]
+fn the_history_of_a_card_whose_chat_is_gone_says_so_and_stays(cx: &mut TestAppContext) {
+    let (wb, cx) = with_card_of_a_branch(cx);
+    open_btw(&wb, cx);
+    cx.simulate_input(ASKED);
+    click_on(cx, "btw-history");
+    settle(cx);
+    branch_goes(&wb, cx);
+    click_on(cx, "btw-history");
+    assert_eq!(status(&wb, cx), CHAT_GONE);
+    let history = Some(BtwMode::History { open: None });
+    let typed = Some((view_win(9), ASKED.to_string()));
+    assert_eq!(panel(&wb, cx), (history, typed));
 }

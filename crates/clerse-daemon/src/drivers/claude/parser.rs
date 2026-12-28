@@ -11,7 +11,8 @@ use clerse_protocol::{
     CUT_MARK, EndReason, FileChange, FilePatch, Model, PatchCut, PatchHunk, RuleSource,
     ShellStatus, ToolKind, ToolStop, UsageWindow,
 };
-use serde::{Deserialize, Deserializer, de::IgnoredAny};
+use serde::de::{DeserializeOwned, IgnoredAny};
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::path::PathBuf;
@@ -112,6 +113,13 @@ pub(crate) enum CliEvent {
     },
     Requesting,
     Compacting(Compacting),
+    CompactBoundary {
+        before: Option<u64>,
+        after: Option<u64>,
+    },
+    CompactDone {
+        uuid: String,
+    },
     Filled(u64),
     SubagentResult(SubagentResultLine),
     Result {
@@ -217,6 +225,8 @@ const HAND_BACK: &str = "SubagentHandback";
 
 /// The CLI gives no API status then (recorded: `not_logged_in.ndjson`).
 const NOT_LOGGED_IN: &str = "Not logged in";
+
+const COMPACT_IS_DONE: &str = "<local-command-stdout>Compacted";
 
 fn filled(usage: &Value) -> Option<CliEvent> {
     let n = |k: &str| usage[k].as_u64();
@@ -351,32 +361,64 @@ impl SessionRow {
     }
 }
 
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct RowOrigin {
+    #[serde(skip)]
+    pub is_broken: bool,
+    #[serde(rename = "type")]
+    pub kind: Value,
+    pub entrypoint: Value,
+    pub is_sidechain: Value,
+    pub attachment: Value,
+}
+
+impl RowOrigin {
+    fn of_broken(line: &[u8]) -> Self {
+        let value = |key| value_at::<Value>(line, &[key]).unwrap_or_default();
+        Self {
+            is_broken: true,
+            kind: value("type"),
+            entrypoint: value("entrypoint"),
+            is_sidechain: value("isSidechain"),
+            attachment: value("attachment"),
+        }
+    }
+}
+
+pub(crate) fn row_origins(line: &[u8]) -> Vec<RowOrigin> {
+    rows_of(line, RowOrigin::of_broken).0
+}
+
 pub(crate) fn session_rows(line: &[u8]) -> Vec<SessionRow> {
-    let mut rows = vec![];
-    let rest = whole_rows(line, &mut rows);
-    if rest.is_empty() {
-        return rows;
-    }
-    let begun = rows.len();
-    let mended = json::mend(rest);
-    let mut rest = whole_rows(mended.as_deref().map_or(rest, str::as_bytes), &mut rows);
-    while !rest.is_empty() {
-        let (part, behind) = rest.split_at(next_row(rest).unwrap_or(rest.len()));
-        rows.push(SessionRow::of_broken(part));
-        rest = whole_rows(behind, &mut rows);
-    }
-    if mended.is_some() {
-        for row in rows[begun..]
-            .iter_mut()
-            .filter(|row| row.read == RowRead::Whole)
-        {
+    let (mut rows, mended_from) = rows_of(line, SessionRow::of_broken);
+    for row in &mut rows[mended_from..] {
+        if row.read == RowRead::Whole {
             row.read = RowRead::Mended;
         }
     }
     rows
 }
 
-fn whole_rows<'a>(line: &'a [u8], rows: &mut Vec<SessionRow>) -> &'a [u8] {
+fn rows_of<R: DeserializeOwned>(line: &[u8], of_broken: fn(&[u8]) -> R) -> (Vec<R>, usize) {
+    let mut rows = vec![];
+    let rest = whole_rows(line, &mut rows);
+    let begun = rows.len();
+    if rest.is_empty() {
+        return (rows, begun);
+    }
+    let mended = json::mend(rest);
+    let mut rest = whole_rows(mended.as_deref().map_or(rest, str::as_bytes), &mut rows);
+    while !rest.is_empty() {
+        let (part, behind) = rest.split_at(next_row(rest).unwrap_or(rest.len()));
+        rows.push(of_broken(part));
+        rest = whole_rows(behind, &mut rows);
+    }
+    let mended_from = if mended.is_some() { begun } else { rows.len() };
+    (rows, mended_from)
+}
+
+fn whole_rows<'a, R: DeserializeOwned>(line: &'a [u8], rows: &mut Vec<R>) -> &'a [u8] {
     let mut stream = serde_json::Deserializer::from_slice(line).into_iter();
     rows.extend(stream.by_ref().map_while(Result::ok));
     line[stream.byte_offset()..].trim_ascii()
@@ -716,10 +758,10 @@ fn system_line(v: &Value) -> Vec<CliEvent> {
         },
         "compact_boundary" => {
             let sizes = &v["compact_metadata"];
-            out.push(CliEvent::Compacting(Compacting::Done {
+            out.push(CliEvent::CompactBoundary {
                 before: sizes["pre_tokens"].as_u64(),
                 after: sizes["post_tokens"].as_u64(),
-            }));
+            });
         }
         _ => {}
     }
@@ -823,7 +865,16 @@ fn user_line(v: &Value) -> Vec<CliEvent> {
         out.push(CliEvent::BackgroundOutput { task, path });
     }
     out.extend(parse_subagent_result(result, first_tool_use_id).map(CliEvent::SubagentResult));
+    out.extend(compact_done(v));
     out
+}
+
+fn compact_done(v: &Value) -> Option<CliEvent> {
+    let words = v["message"]["content"].as_str()?;
+    if v["isReplay"] != true || !words.starts_with(COMPACT_IS_DONE) {
+        return None;
+    }
+    s(&v["uuid"]).map(|uuid| CliEvent::CompactDone { uuid })
 }
 
 fn control_request(v: &Value) -> CliEvent {

@@ -4,8 +4,12 @@ use crate::App;
 use crate::data::store::{DbResult, Step};
 use crate::drivers::event::PlanStep;
 use crate::execution::history::other_agents_last;
-use clerse_protocol::{AccountId, Event, NodeId, PlanTask, ProjectId, TaskStatus, ToolCall};
+use crate::features::views;
+use clerse_protocol::{
+    AccountId, Event, Node, NodeId, NodeStatus, PlanTask, ProjectId, TaskStatus, ToolCall,
+};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 /// In the user message, not the system prompt: the cached prefix stays the chat's (ADR 0007).
 pub(crate) const BTW_HINT: &str = "\n\n[This chat's task list is shared with you. If the user says \
@@ -237,6 +241,25 @@ pub(crate) fn has_plan(app: &App, node: NodeId, account: AccountId) -> bool {
         .is_ok_and(|p| p.is_some_and(|(tasks, _)| !tasks.is_empty()))
 }
 
+pub(crate) fn announce_restored(app: &App, back: &[Node]) {
+    let sent = back.iter().filter(|n| n.status != NodeStatus::Draft);
+    let goes_on: HashSet<NodeId> = sent.filter_map(|n| n.parent_id).collect();
+    let plan_told_at = |node: NodeId| -> DbResult<Option<Vec<PlanTask>>> {
+        if goes_on.contains(&node) && !app.store.plan_changed_at(node)? {
+            return Ok(None);
+        }
+        Ok(app.store.plan_at(node)?.map(|(tasks, _)| tasks))
+    };
+    for n in back {
+        let node_id = n.id;
+        match plan_told_at(node_id) {
+            Ok(Some(tasks)) => app.emit(n.project_id, Event::PlanUpdated { node_id, tasks }),
+            Ok(None) => {}
+            Err(e) => eprintln!("clerse-daemon: could not read the plan of node {node_id}: {e}"),
+        }
+    }
+}
+
 fn save(
     app: &App,
     project_id: ProjectId,
@@ -244,13 +267,11 @@ fn save(
     f: impl FnOnce(&mut Vec<PlanTask>, &mut Option<String>) -> bool,
 ) {
     match app.store.update_plan(node, f) {
-        Ok(Some(tasks)) => app.emit(
-            project_id,
-            Event::PlanUpdated {
-                node_id: node,
-                tasks,
-            },
-        ),
+        Ok(Some(tasks)) => {
+            let node_id = node;
+            app.emit(project_id, Event::PlanUpdated { node_id, tasks });
+            views::announce_plan(app, project_id, node);
+        }
         Ok(None) => {}
         Err(e) => eprintln!("clerse-daemon: could not save the plan of node {node}: {e}"),
     }
@@ -272,7 +293,7 @@ mod tests {
 
     #[test]
     fn a_plan_replaces_the_last_one() {
-        use clerse_protocol::{NodeContent, NodeStatus, Role};
+        use clerse_protocol::{NodeContent, Role};
         let dir = tempfile::tempdir().unwrap();
         let store = crate::data::store::Store::open(&dir.path().join("p.db")).unwrap();
         let project = store.add_project("/p/demo", "demo").unwrap().id;
@@ -377,7 +398,7 @@ mod tests {
 
     #[test]
     fn a_tick_of_a_btw_from_before_a_clear_stays_there() {
-        use clerse_protocol::{NodeContent, NodeStatus, Role};
+        use clerse_protocol::{NodeContent, Role};
         let dir = tempfile::tempdir().unwrap();
         let store = crate::data::store::Store::open(&dir.path().join("p.db")).unwrap();
         let app = App::for_test(store);

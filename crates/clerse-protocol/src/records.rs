@@ -63,6 +63,16 @@ pub struct DaemonVersion {
     pub pid: u32,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Session {
+    pub session_id: String,
+    pub account_id: AccountId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub last_used: i64,
+    pub messages: u32,
+}
+
 /// What a stop would cut off, in every workspace. While there is any, `daemon.stop` is `busy`.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(default)]

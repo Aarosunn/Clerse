@@ -10,7 +10,12 @@ use clerse_protocol::{Event, NodeStatus, ToolKind};
 impl Turn {
     pub(super) fn handle(&mut self, ev: DriverEvent) -> Then {
         match ev {
-            DriverEvent::Opened { session_id } => self.node.claude_session_id = Some(session_id),
+            DriverEvent::Opened { session_id } => {
+                if self.node.claude_session_id.as_ref() != Some(&session_id) {
+                    self.node.claude_session_id = Some(session_id);
+                    self.save();
+                }
+            }
             DriverEvent::Model(m) => {
                 if self.node.content.model.as_ref() != Some(&m) {
                     self.node.content.model = Some(m);
@@ -77,7 +82,7 @@ impl Turn {
             }
             DriverEvent::Context(now) => {
                 if let Some(now) = now {
-                    context::keep(&self.app, self.project_id, self.node.id, now, None);
+                    context::keep(&self.app, &self.node, now, None);
                 }
                 if self.ctx_deadline.take().is_some() {
                     return Then::Leave;

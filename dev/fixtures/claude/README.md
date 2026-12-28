@@ -105,6 +105,24 @@ each ended before the next started): `--resume <id>` without `--fork-session` an
 | `resume_in_place_3` | 0.006051 (0.001377 its turn) | minimal args (`-p`, stream-json, `--verbose`, `--model haiku`, `--resume <id>`): same `session_id`, appends to `<id>.jsonl` chained to step 2's last uuid, recalls PINEAPPLE and BANANA, remembers CHERRY, keeps `br-First name` |
 | `resume_in_place_4` | 0.006415 (0.000364 its turn) | Clerse args + `--resume <id>`: same `session_id`, appends to `<id>.jsonl` chained to step 3's last uuid, recalls PINEAPPLE, BANANA and CHERRY |
 
+### CLI 2.1.358 (2026-12-27, Haiku)
+
+Made by the recorder above (`Direct`), one run each. What the session files held is in `docs/spec/DRIVERS.md`, section 4.5.
+
+`real_capture_resume_after_a_stop`: a chat of the daemon whose second reply was stopped, then three processes with the
+minimal args and `--resume <id>`, without `--fork-session`. The first and the third are kept.
+
+| fixture | cost | shows |
+|---|---|---|
+| `resume_after_stop` | 0.001717 | the first message after the stopped reply: same `session_id`, knows PINEAPPLE and "forty-two", the last whole number it wrote. The total has its own turn only |
+| `resume_after_kill` | 0.002079 (0.000362 its turn) | the first message after a process that was killed (SIGKILL) while it wrote: same `session_id`, knows PINEAPPLE and what it was asked before the kill |
+
+`real_capture_compact`: one process with the daemon's chat argv, seven turns. The copies and the resume after it are not kept.
+
+| fixture | cost | shows |
+|---|---|---|
+| `compact` | 0.007802 (0.000897 `/compact`) | four short exchanges, `/compact`, two messages, all in one session. `/compact`: `status` twice, an init, `compact_boundary` with both sizes and the ids of what was kept, the summary and "Compacted" as `user` lines, a result with an empty text; no `assistant` line. The next turn remembers WALNUT, the last one knows it and PINEAPPLE |
+
 ### CLI 2.1.356 (2026-12-23, Haiku)
 
 Recorded by a probe of the v0.2.0 run with the daemon's flags (`--permission-mode auto`), five messages in
