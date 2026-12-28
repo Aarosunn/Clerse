@@ -50,7 +50,7 @@ pub fn about_form(
         .rounded(u(8.))
         .bg(color(agent.grey(ABOUT_FIELD_BG)))
         .border_1()
-        .border_color(color(TEXT_FAINT))
+        .border_color(color(agent.grey(QUOTE_LINE)))
         .child(editor);
     let button = text_w(ABOUT_NOTE_SIZE, TEXT_SECONDARY, FontWeight::MEDIUM)
         .debug_selector(|| "about-hand".to_string())

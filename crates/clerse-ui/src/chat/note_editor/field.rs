@@ -50,11 +50,11 @@ impl Field {
     pub fn still(
         &self,
         words: SharedString,
-        ink: u32,
+        (ink, agent): (u32, ui::AgentLook),
         roomy: Option<f32>,
         scroll: &gpui::ScrollHandle,
     ) -> gpui::Stateful<gpui::Div> {
-        let drawn = match ui::FormulaText::of("still-words", &words).filter(|_| self.math) {
+        let drawn = match ui::FormulaText::of("still-words", &words, agent).filter(|_| self.math) {
             Some(formulas) => formulas.into_any_element(),
             None => words.into_any_element(),
         };

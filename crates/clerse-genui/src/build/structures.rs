@@ -197,7 +197,7 @@ fn stack(m: &dyn Measure, items: &[String]) -> Node {
     g.push(Node::line(
         "floor",
         vec![(50., h + 1.), (62. + cw, h + 1.)],
-        TEXT_FAINT,
+        QUOTE_LINE,
         2.,
     ));
     g.size(cw + 112., h + 3.)

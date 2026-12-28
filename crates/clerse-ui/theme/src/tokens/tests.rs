@@ -114,6 +114,15 @@ fn a_claude_chat_keeps_its_colours() {
         (FIGURE_CELL_LINE, 0x514B48),
         (FIGURE_MARKED, 0x453833),
         (FIGURE_LINE_HOVER, 0x5C5652),
+        (PERM_CARD_BG, 0x272221),
+        (WAIT_KBD, 0x45403D),
+        (PERM_DIFF_BG, 0x1C1817),
+        (PERM_DIFF_GAP, 0x201C1B),
+        (CHECKBOX_BORDER, 0x4D4744),
+        (FORMULA_UNREAD, 0x393532),
+        (QUOTE_LINE, 0x5A5450),
+        (CHAT_RAISED, 0x2C2725),
+        (CHAT_CONTROL, 0x35302E),
     ];
     for (grey, was) in greys {
         assert_eq!(AgentLook::Claude.grey(grey), was);

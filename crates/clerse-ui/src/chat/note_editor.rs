@@ -109,6 +109,7 @@ pub struct NoteEditor {
     pub room: Room,
     roomy: Option<f32>,
     field: Option<Field>,
+    agent: ui::AgentLook,
     pub placeholder: SharedString,
     _focus_watch: [Subscription; 2],
 }
@@ -224,6 +225,7 @@ impl NoteEditor {
             layout: None,
             room: Room::default(),
             field: None,
+            agent: ui::AgentLook::Claude,
             roomy: None,
             recalls: 0,
             placeholder: ui::NOTE_HINT.into(),
@@ -266,6 +268,13 @@ impl NoteEditor {
         self.scroll = Some(scroll.clone());
         if self.roomy != on && self.field.is_some_and(|f| f.enter == Enter::Send) {
             self.roomy = on;
+            cx.notify();
+        }
+    }
+
+    pub fn follow_agent(&mut self, agent: ui::AgentLook, cx: &mut Context<Self>) {
+        if self.agent != agent {
+            self.agent = agent;
             cx.notify();
         }
     }
