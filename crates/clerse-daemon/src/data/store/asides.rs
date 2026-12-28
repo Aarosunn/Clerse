@@ -20,6 +20,7 @@ pub(crate) struct NewAside<'a> {
     pub question: &'a str,
     pub repos: Option<Vec<String>>,
     pub figure: Option<(ViewId, &'a [NewAttachment])>,
+    pub formula: Option<String>,
 }
 
 impl Store {
@@ -66,6 +67,7 @@ impl Store {
             question,
             repos,
             figure,
+            formula,
         }: NewAside,
     ) -> DbResult<Aside> {
         let now = now_ms();
@@ -75,6 +77,7 @@ impl Store {
         let content = NodeContent {
             attachments: attachments::insert_on(&db, project_id, told.unwrap_or_default())?,
             repos,
+            formula,
             ..Default::default()
         };
         let account_id = match (account, fork_node_id.or(node_id)) {

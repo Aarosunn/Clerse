@@ -347,6 +347,7 @@ fn a_side_question_without_an_answer_is_there_or_back(cx: &mut TestAppContext) {
         node_id: 2,
         prompt: "why?".into(),
         view_id: None,
+        formula: None,
     };
     for arrived in [true, false] {
         let (wb, cx) = app(cx, chat(NodeStatus::Done));

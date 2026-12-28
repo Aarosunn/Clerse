@@ -868,6 +868,7 @@ fn aside_calls_and_events_round_trip() {
                 node_id: 3,
                 prompt: "why?".into(),
                 view_id: None,
+                formula: None,
             },
         ),
         (
@@ -877,6 +878,7 @@ fn aside_calls_and_events_round_trip() {
                 node_id: 3,
                 prompt: "blue".into(),
                 view_id: Some(8),
+                formula: None,
             },
         ),
         (

@@ -1020,6 +1020,7 @@ fn the_attach_menu_arms_a_side_question_that_goes_out_as_aside_ask(cx: &mut Test
             node_id: 2,
             prompt: "why?".into(),
             view_id: None,
+            formula: None,
         }]
     );
 }

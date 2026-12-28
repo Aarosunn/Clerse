@@ -1278,7 +1278,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             node_id,
             prompt,
             view_id,
-        } => to_value(crate::features::btw::ask(app, node_id, prompt, view_id)?),
+            formula,
+        } => {
+            let aside = crate::features::btw::ask(app, node_id, prompt, view_id, formula)?;
+            to_value(aside)
+        }
         Call::AsideList { project_id } => {
             project_exists(project_id)?;
             to_value(store.list_asides(project_id).map_err(internal)?)

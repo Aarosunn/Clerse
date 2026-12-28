@@ -165,6 +165,7 @@ fn a_change_asked_on_a_card_changes_the_card_and_nothing_else(cx: &mut TestAppCo
         node_id: 4,
         prompt: ASKED.into(),
         view_id: Some(9),
+        formula: None,
     };
     assert_eq!(call, expected);
     let half = &seven()[..200];
@@ -950,6 +951,7 @@ fn as_the_version_before_wrote_it() -> Vec<Unsent> {
         node_id: 4,
         prompt: ASKED.into(),
         view_id: Some(9),
+        formula: None,
     };
     let what = json!({"is": "sent", "call": ask, "request": 77, "stood": null, "newest": 0});
     let of_the_reply = json!({"id": 4, "at": 0});
@@ -1017,6 +1019,7 @@ fn questions_on_their_way_are_kept_each_with_its_own_card(cx: &mut TestAppContex
         node_id: 4,
         prompt: ASKED.into(),
         view_id,
+        formula: None,
     };
     let calls = [about(None), about(Some(9))];
     let kept = model(&wb, cx, |m| {
@@ -1035,6 +1038,7 @@ fn a_refused_question_is_kept_from_the_first_moment(cx: &mut TestAppContext) {
             node_id: 4,
             prompt: ASKED.into(),
             view_id,
+            formula: None,
         };
         let all = wb.update(cx, |t, cx| {
             let m = &mut t.live_mut().unwrap().model;

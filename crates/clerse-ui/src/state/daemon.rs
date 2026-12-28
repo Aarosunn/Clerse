@@ -304,6 +304,7 @@ impl Model {
                 node_id,
                 prompt,
                 view_id,
+                formula: _,
             } = &call
             else {
                 self.lost_sends.push((out, call));
@@ -376,6 +377,7 @@ impl Model {
                 node_id,
                 prompt,
                 view_id,
+                ..
             } => {
                 let card = out.and_then(|o| o.card);
                 let card = card.or_else(|| self.figure_card((*view_id)?));
