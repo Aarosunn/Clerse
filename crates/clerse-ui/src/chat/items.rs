@@ -474,6 +474,7 @@ pub fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>, plain: u32) -> Vec<
 pub fn perm_preview(
     p: &crate::canvas::scene::PermissionCard,
     key: &str,
+    agent: ui::AgentLook,
     on_more: Rc<impl Fn(&mut Window, &mut App) + 'static>,
 ) -> Option<AnyElement> {
     if p.files.is_empty() && p.details.is_empty() && !p.whole {
@@ -497,7 +498,7 @@ pub fn perm_preview(
                 lang: crate::canvas::scene::CodeLang::of_path(&f.path),
             };
             let id = SharedString::from(format!("ask-rows-{key}-{i}"));
-            ui::diff_preview(id, rows, more)
+            ui::diff_preview(id, rows, more, agent)
         });
         if p.files.len() == 1 && f.path == p.command {
             return diff.unwrap_or_else(gpui::div);

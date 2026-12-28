@@ -149,7 +149,7 @@ impl ThreadWindow {
         self.ensure_about(cx);
         self.hold_picture(cx);
         self.step_mark();
-        self.sync_new_chat_box(cx);
+        self.sync_editors(cx);
         self.composer_drawn = self.composer_view_drawn(cx);
         self.box_empty = match (&self.input, &self.draft) {
             (Some(i), _) => i.read(cx).text().trim().is_empty(),

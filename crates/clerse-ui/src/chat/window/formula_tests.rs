@@ -127,7 +127,7 @@ fn in_a_bubble(
 ) -> (Bounds<Pixels>, Rc<ui::FormulaPage>) {
     let painted = Painted::default();
     let text = TellsWhatItPaints {
-        text: ui::FormulaText::of("watched", text)
+        text: ui::FormulaText::of("watched", text, ui::AgentLook::Claude)
             .unwrap()
             .tiny_ones_as_typed(),
         painted: painted.clone(),
@@ -256,7 +256,7 @@ fn drawn(
     cx: &mut VisualTestContext,
 ) -> Rc<ui::FormulaPage> {
     let (_, page) = cx.draw(point(px(left), px(0.)), room, |_, _| {
-        ui::FormulaText::of("formula", text).unwrap()
+        ui::FormulaText::of("formula", text, ui::AgentLook::Claude).unwrap()
     });
     page
 }
@@ -287,7 +287,7 @@ fn other_words_and_other_letters_are_laid_out_anew(cx: &mut TestAppContext) {
     let blocks = written("so \\(x^2 = 4\\) is").into();
     let mut width_at = |letters: f32| {
         cx.draw(point(px(0.), px(0.)), free, |_, _| {
-            ui::words_with_formulas("sized", &blocks, letters, 0).unwrap()
+            ui::words_with_formulas("sized", &blocks, letters, 0, ui::AgentLook::Claude).unwrap()
         });
         f32::from(cx.debug_bounds("formulas").unwrap().size.width) - 3.
     };
@@ -328,7 +328,8 @@ fn a_short_message_has_the_room_of_the_one_line_it_is_drawn_in(cx: &mut TestAppC
             let alone = cx.add_empty_window();
             alone.update(|window, _| window.set_rem_size(px(rem)));
             alone.draw(point(px(0.), px(0.)), free, |_, _| {
-                ui::words_with_formulas("alone", &blocks, TYPE_BUBBLE, 0).unwrap()
+                ui::words_with_formulas("alone", &blocks, TYPE_BUBBLE, 0, ui::AgentLook::Claude)
+                    .unwrap()
             });
             let whole = found(alone, "formulas".into()).unwrap().size;
             let mut win = one_turn(WindowKind::Chat);
@@ -354,7 +355,8 @@ fn a_short_message_has_the_room_of_the_one_line_it_is_drawn_in(cx: &mut TestAppC
 
 #[test]
 fn only_a_message_with_formulas_is_drawn_by_the_engine() {
-    let drawn = |blocks| ui::words_with_formulas("f", &blocks, 15., 0).is_some();
+    let drawn =
+        |blocks| ui::words_with_formulas("f", &blocks, 15., 0, ui::AgentLook::Claude).is_some();
     assert!(drawn(written("so \\(x^2\\)").into()));
     assert!(!drawn(written("so x^2 costs $5").into()));
     assert!(!drawn(written("").into()));
@@ -365,7 +367,8 @@ struct At(f32);
 
 impl Render for At {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let text = ui::FormulaText::of("formula", "no \\(x = 1\\) no").unwrap();
+        let text =
+            ui::FormulaText::of("formula", "no \\(x = 1\\) no", ui::AgentLook::Claude).unwrap();
         gpui::div().pt(px(self.0)).child(text)
     }
 }

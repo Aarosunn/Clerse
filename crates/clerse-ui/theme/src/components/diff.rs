@@ -79,7 +79,7 @@ const PREVIEW_SIGN_W: f32 = 22.;
 const PREVIEW_PAD_R: f32 = 8.;
 const PREVIEW_LINE: f32 = 1.55;
 
-fn preview_row(l: DiffLine) -> Div {
+fn preview_row(l: DiffLine, agent: AgentLook) -> Div {
     let text = if l.runs.is_empty() {
         plain_text(&l.text).into_any_element()
     } else {
@@ -92,7 +92,7 @@ fn preview_row(l: DiffLine) -> Div {
             Some(color_a(PERM_DIFF_DEL_BG)),
         ),
         DiffKind::Context => (None, None),
-        DiffKind::Gap => (None, Some(color(DIFF_GAP_BG))),
+        DiffKind::Gap => (None, Some(color(agent.grey(PERM_DIFF_GAP)))),
     };
     let r = mono(TYPE_PERM_DIFF, PERM_CARD_TEXT)
         .relative()
@@ -120,16 +120,23 @@ fn plain_text(text: &str) -> SharedString {
     SharedString::from(text.replace(' ', "\u{a0}"))
 }
 
-pub fn preview_rows<L: DiffLines>(id: impl Into<ElementId>, lines: L) -> LongRows<Preview<L>> {
-    long_rows(id, Preview(lines))
+pub fn preview_rows<L: DiffLines>(
+    id: impl Into<ElementId>,
+    lines: L,
+    agent: AgentLook,
+) -> LongRows<Preview<L>> {
+    long_rows(id, Preview { lines, agent })
 }
 
-pub struct Preview<L>(L);
+pub struct Preview<L> {
+    lines: L,
+    agent: AgentLook,
+}
 
 impl<L: DiffLines> Preview<L> {
     fn drawn(&self, i: usize) -> std::borrow::Cow<'_, str> {
-        let text = self.0.text(i);
-        if self.0.kind(i) == DiffKind::Gap {
+        let text = self.lines.text(i);
+        if self.lines.kind(i) == DiffKind::Gap {
             return plain_text(text).to_string().into();
         }
         text.into()
@@ -138,10 +145,10 @@ impl<L: DiffLines> Preview<L> {
 
 impl<L: DiffLines> RowSource for Preview<L> {
     fn count(&self) -> usize {
-        self.0.count()
+        self.lines.count()
     }
     fn same(&self, was: &Self) -> bool {
-        self.0.same(&was.0)
+        self.agent == was.agent && self.lines.same(&was.lines)
     }
     fn height(&self, i: usize, width: f32, text: &mut RowText) -> f32 {
         let room = width - text.u(PREVIEW_SIGN_W) - text.u(PREVIEW_PAD_R);
@@ -149,7 +156,7 @@ impl<L: DiffLines> RowSource for Preview<L> {
         lines as f32 * text.u(TYPE_PERM_DIFF) * PREVIEW_LINE
     }
     fn row(&self, i: usize) -> AnyElement {
-        preview_row(line_of(&self.0, i)).into_any_element()
+        preview_row(line_of(&self.lines, i), self.agent).into_any_element()
     }
 }
 
@@ -157,6 +164,7 @@ pub fn diff_preview(
     id: impl Into<ElementId>,
     lines: impl DiffLines,
     more: Option<AnyElement>,
+    agent: AgentLook,
 ) -> Div {
     div()
         .w_full()
@@ -166,9 +174,9 @@ pub fn diff_preview(
         .mb(u(8.))
         .pb(u(6.))
         .rounded(u(8.))
-        .bg(color(PERM_DIFF_BG))
+        .bg(color(agent.grey(PERM_DIFF_BG)))
         .overflow_hidden()
-        .child(preview_rows(id, lines).pad_top(6.))
+        .child(preview_rows(id, lines, agent).pad_top(6.))
         .children(more)
 }
 

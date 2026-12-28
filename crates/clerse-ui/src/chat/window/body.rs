@@ -92,7 +92,12 @@ impl ThreadWindow {
                     None => (placeholder.clone(), SEND_QUIET_INK),
                 };
                 chat_box()
-                    .still(words, ink, self.roomy(new_chat), &self.box_scroll)
+                    .still(
+                        words,
+                        (ink, self.shown_agent()),
+                        self.roomy(new_chat),
+                        &self.box_scroll,
+                    )
                     .when(typable, |d| {
                         d.debug_selector(move || format!("box-{id}")).cursor_text()
                     })

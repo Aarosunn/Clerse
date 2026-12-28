@@ -60,7 +60,13 @@ fn sec(rect: R, name: &str, fill: Div) -> Div {
 
 fn perm_card(title: &str, command: &str, preview: Option<AnyElement>) -> Div {
     let key = |key: &'static str, label: &'static str, primary| {
-        perm_key_button(key, key, label, primary, false, |_, _, _| {}).into_any_element()
+        let cap = CardKey {
+            key: key.into(),
+            primary,
+            off: false,
+            agent: AgentLook::Claude,
+        };
+        perm_key_button(key, cap, label, |_, _, _| {}).into_any_element()
     };
     let buttons = vec![
         key("y", "allow once", true),
@@ -73,6 +79,7 @@ fn perm_card(title: &str, command: &str, preview: Option<AnyElement>) -> Div {
         time_left: "41 s left",
         soon: false,
         preview,
+        agent: AgentLook::Claude,
     };
     permission_card_with_soon(ask, buttons)
 }
@@ -157,6 +164,7 @@ fn selected_body() -> Div {
                 perm_button("No, leave them out", false).into_any_element(),
             ],
             "What you sent waits for the answer.",
+            AgentLook::Claude,
         ))
         .child(perm_card(
             "Codex wants to edit",
@@ -184,6 +192,7 @@ fn selected_body() -> Div {
                         diff_line(Some(1), "/// Seconds before denying.", DiffKind::Added),
                     ],
                     Some(diff_more("gallery-diff-more", 4, |_, _, _| {}).into_any_element()),
+                    AgentLook::Claude,
                 )
                 .into_any_element(),
             ),

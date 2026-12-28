@@ -856,7 +856,12 @@ impl gpui::Render for Ask {
     ) -> impl gpui::IntoElement {
         let clicked = self.2.clone();
         let on_more = Rc::new(move |_: &mut gpui::Window, _: &mut gpui::App| clicked.set(true));
-        let preview = crate::chat::items::perm_preview(&self.0, "0", on_more);
+        let preview = crate::chat::items::perm_preview(
+            &self.0,
+            "0",
+            clerse_theme::components::AgentLook::Claude,
+            on_more,
+        );
         gpui::div()
             .w(gpui::px(self.1))
             .child(clerse_theme::components::permission_card_with_soon(
@@ -866,6 +871,7 @@ impl gpui::Render for Ask {
                     time_left: "",
                     soon: false,
                     preview,
+                    agent: clerse_theme::components::AgentLook::Claude,
                 },
                 vec![],
             ))
@@ -1174,7 +1180,7 @@ fn rows_out_of_view_take_their_own_room(cx: &mut gpui::TestAppContext) {
     let kinds: [fn() -> Rows; 5] = [
         || rows(|| ui::diff_split("rows", rows_of_all_kinds())),
         || rows(|| ui::diff_stacked("rows", rows_of_all_kinds())),
-        || rows(|| ui::preview_rows("rows", rows_of_all_kinds())),
+        || rows(|| ui::preview_rows("rows", rows_of_all_kinds(), ui::AgentLook::Claude)),
         || rows(|| ui::output_rows("rows", rows_of_all_kinds())),
         || rows(|| ui::code_rows("rows", 1, rows_of_all_kinds())),
     ];
