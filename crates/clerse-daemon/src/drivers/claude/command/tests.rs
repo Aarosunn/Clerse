@@ -80,7 +80,8 @@ fn a_folders_own_settings_are_left_out_of_every_command_with_no_right_given() {
         };
         let before = args(&cmd);
         assert_eq!(env_of(&cmd, ADDED_DIRS_CLAUDE_MD_ENV), None);
-        leave_out_own_settings(&mut cmd, Path::new("/my repo"));
+        let folders = Folders::unread(Path::new("/my repo"));
+        give_folders(&mut cmd, &folders, false);
         let after = args(&cmd);
         assert_eq!(after[..before.len()], before);
         assert_eq!(
@@ -94,7 +95,18 @@ fn a_folders_own_settings_are_left_out_of_every_command_with_no_right_given() {
 #[test]
 fn settings_that_are_used_are_held_as_they_were_at_the_start() {
     let mut cmd = Command::new("claude");
-    keep_own_settings(&mut cmd);
+    let setup = Setup {
+        cli: claude(),
+        folders: Folders::unread(Path::new("/")),
+        model: None,
+        effort: None,
+        purpose: Purpose::Aside,
+        chat_key: String::new(),
+        agent_tools: None,
+        figures: false,
+        own_settings: true,
+    };
+    give_settings(&mut cmd, &setup);
     let args: Vec<_> = cmd.as_std().get_args().collect();
     assert_eq!(args[0], "--settings");
     let settings: serde_json::Value = serde_json::from_str(args[1].to_str().unwrap()).unwrap();

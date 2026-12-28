@@ -1,6 +1,6 @@
 use super::command::{
-    TASK_LIST_ENV, aside_command, command, describe_command, give_agent_tools, keep_own_settings,
-    leave_out_own_settings, question_command, spawn_error, tell_of_figures,
+    TASK_LIST_ENV, aside_command, command, describe_command, give_agent_tools, give_folders,
+    give_settings, question_command, spawn_error, tell,
 };
 use super::lines;
 use super::process::{Live, Printed};
@@ -64,14 +64,9 @@ impl ClaudeSession {
         if !matches!(setup.purpose, Purpose::Describe | Purpose::Question) {
             cmd.env(TASK_LIST_ENV, &setup.chat_key);
         }
-        match (setup.own_settings, &setup.purpose) {
-            (false, _) => leave_out_own_settings(&mut cmd, cwd),
-            (true, Purpose::Question) => {}
-            (true, _) => keep_own_settings(&mut cmd),
-        }
-        if setup.figures {
-            tell_of_figures(&mut cmd);
-        }
+        give_settings(&mut cmd, setup);
+        give_folders(&mut cmd, &setup.folders, setup.own_settings);
+        tell(&mut cmd, setup);
         if let Some(given) = &agent_tools {
             give_agent_tools(&mut cmd, given);
         }
@@ -532,7 +527,6 @@ exec sleep 60"#;
         reads_rules_of_added: Option<String>,
     }
 
-    /// What a started process has beyond the arguments its purpose alone gives it.
     async fn given(purpose: &Purpose, folders: &Folders, own: bool, figures: bool) -> Given {
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("claude.sh");

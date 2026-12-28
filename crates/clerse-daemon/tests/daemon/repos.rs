@@ -440,12 +440,14 @@ fn noted_folders(env: &Env) -> Vec<PathBuf> {
 #[tokio::test]
 async fn no_cli_is_started_with_anything_else_because_of_the_repos() {
     let env = Env::new("allow").await;
-    let [a, b] = folders(&env, ["a", "b"]);
+    let [a] = folders(&env, ["a"]);
     note_folders(&env);
     let mut c = env.client().await;
     let (project, chat) = c.setup(&env.proj()).await;
+    env.db()
+        .run("UPDATE projects SET home = NULL, rules_go = 'repo'");
     c.turn(chat, "hi").await;
-    for repos in [json!([a, b]), json!([])] {
+    for repos in [json!([a]), json!([])] {
         let chat = made(&mut c, project, repos).await;
         c.turn(chat, "hi").await;
     }
@@ -764,15 +766,16 @@ async fn in_a_repo_every_start_has_the_arguments_it_has_in_a_chat_from_before() 
     ];
     let beside = ["--tools", "--permission-mode", "--permission-prompts"];
     let copy = ["--resume", "--resume-session-at", "--fork-session"];
-    let (kept, figures) = (["--settings"], ["--append-system-prompt"]);
+    let kept = ["--settings", "--add-dir"];
+    let told = ["--append-system-prompt"];
     let unkept = ["--no-session-persistence"];
     let want: [Vec<&str>; 6] = [
-        [&start[..], &of_a_chat, &kept, &figures].concat(),
-        [&start[..], &of_a_chat, &["--resume"], &kept, &figures].concat(),
-        [&start[..], &of_a_chat, &copy, &kept, &figures].concat(),
-        [&start[..], &beside, &copy, &kept, &figures].concat(),
-        [&start[..], &beside, &unkept, &copy, &kept].concat(),
-        [&start[..], &beside, &unkept, &copy, &kept, &figures].concat(),
+        [&start[..], &of_a_chat, &kept, &told].concat(),
+        [&start[..], &of_a_chat, &["--resume"], &kept, &told].concat(),
+        [&start[..], &of_a_chat, &copy, &kept, &told].concat(),
+        [&start[..], &beside, &copy, &kept, &told].concat(),
+        [&start[..], &beside, &unkept, &copy, &kept, &told].concat(),
+        [&start[..], &beside, &unkept, &copy, &kept, &told].concat(),
     ];
     for (argv, want) in started[0].iter().zip(want) {
         assert_eq!(flags_of(argv), want);
@@ -839,8 +842,12 @@ async fn an_agent_works_where_the_reply_that_started_it_works() {
     }
     let all = noted_folders(&env);
     assert_eq!(all, [folder.clone(), folder, a.clone(), a]);
+    let home = home_of(&mut c, project).await.display().to_string();
+    let b = b.to_str().unwrap();
     let [of_old, of_new] = [1, 3].map(|n| env.argv(n));
-    assert_eq!(of_old, of_new);
+    assert_eq!(after(&of_old, "--add-dir"), [&home]);
+    assert_eq!(after(&of_new, "--add-dir"), [b, &home]);
+    assert_eq!(of_new.replacen(&format!(" --add-dir {b}"), "", 1), of_old);
 }
 
 async fn refused_whole(c: &mut Client, method: &str, params: Value) -> Value {

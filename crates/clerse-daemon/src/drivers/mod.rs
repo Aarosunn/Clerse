@@ -148,6 +148,7 @@ pub(crate) struct Folders {
     pub others: Vec<Folder>,
     pub clerse: Option<Folder>,
     pub rules_go: RulesGo,
+    pub is_blank_project: bool,
 }
 
 impl Folders {
@@ -161,6 +162,7 @@ impl Folders {
             others: vec![],
             clerse: None,
             rules_go: RulesGo::default(),
+            is_blank_project: false,
         }
     }
 
@@ -169,11 +171,30 @@ impl Folders {
     }
 
     pub(crate) fn all(&self) -> impl Iterator<Item = &Folder> {
-        let beside = self.clerse.iter().filter(|_| !self.works_in_clerse());
-        [&self.works_in]
-            .into_iter()
-            .chain(&self.others)
-            .chain(beside)
+        [&self.works_in].into_iter().chain(self.added())
+    }
+
+    pub(crate) fn added(&self) -> impl Iterator<Item = &Folder> {
+        let clerse = self.clerse.iter().filter(|_| !self.works_in_clerse());
+        self.others.iter().chain(clerse)
+    }
+
+    pub(crate) fn where_rules_go(&self) -> Option<String> {
+        if self.works_in_clerse() || !matches!(self.rules_go, RulesGo::Clerse | RulesGo::Linked) {
+            return None;
+        }
+        let home = self.clerse.as_ref()?.named().to_str()?;
+        let rules = Path::new(home).join("CLAUDE.md");
+        Some(format!(
+            "This project's own files (CLAUDE.md, .claude, notes, rules) live in {home}, never in \
+             the repository: write lasting rules to {}.",
+            rules.display()
+        ))
+    }
+
+    pub(crate) fn memory(&self) -> Option<String> {
+        let clerse = self.clerse.as_ref().filter(|_| self.is_blank_project)?;
+        Some(clerse.named().join("memory").to_str()?.to_owned())
     }
 
     pub(crate) fn repos(&self) -> Vec<String> {

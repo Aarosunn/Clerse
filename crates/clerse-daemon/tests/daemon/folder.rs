@@ -110,13 +110,16 @@ async fn a_send_waits_for_the_answer_and_leaves_no_trace() {
     let reply = c.turn(root, "go").await;
     let all = processes(&env);
     assert_eq!(all.len(), 1);
-    assert!(!all[0].contains("--setting-sources") && !all[0].contains("--add-dir"));
+    let home = c.call("project.list", json!({})).await[0]["home"].clone();
+    let home = format!("--add-dir {}", home.as_str().unwrap());
+    assert!(!all[0].contains("--setting-sources") && all[0].contains(&home));
+    assert_eq!(all[0].matches("--add-dir").count(), 1, "{}", all[0]);
 
     say(&mut c, pid, "no").await;
     c.turn(reply, "again").await;
     let all = processes(&env);
     assert_eq!(all.len(), 2, "the parked process has the old answer");
-    let folder = format!("--add-dir {} {NO_FLAGS}", env.proj().display());
+    let folder = format!("--add-dir {} {home} {NO_FLAGS}", env.proj().display());
     assert!(all[1].contains(&folder), "{}", all[1]);
 }
 
