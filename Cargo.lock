@@ -1002,6 +1002,7 @@ dependencies = [
  "clerse-math",
  "futures",
  "gpui",
+ "gpui_platform",
  "image",
  "lyon_tessellation",
  "ratex-font",

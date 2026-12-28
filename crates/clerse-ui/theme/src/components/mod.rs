@@ -14,6 +14,7 @@ mod controls;
 mod diff;
 mod drawn_texts;
 mod figure_block;
+mod folders;
 mod formula;
 mod frame;
 mod hit_zones;
