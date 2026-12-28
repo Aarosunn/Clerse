@@ -51,6 +51,8 @@ rustc-hash = "2.1"
 unicode-segmentation = "1.13"
 # SIGTERM ends the app like a closed window (`app/signals.rs`). gpui already builds it. MIT/Apache.
 async-signal = "0.2.14"
+# The access list of a file (`viewer/rights.rs`). gpui already builds it. MIT/Apache.
+rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 # `malloc_trim` (`app/memory.rs`). gpui already builds it. MIT/Apache.
@@ -66,5 +68,4 @@ clerse-theme = { workspace = true, features = ["test-support"] }
 # side talks to it only over the socket.
 clerse-daemon = { path = "../clerse-daemon" }
 tempfile.workspace = true
-rustix = { version = "1", features = ["fs"] }
 tokio = { workspace = true, features = ["rt-multi-thread"] }

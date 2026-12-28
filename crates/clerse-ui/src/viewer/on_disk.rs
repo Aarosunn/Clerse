@@ -1,6 +1,6 @@
 use std::fs::{File, Metadata, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, fchown};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
@@ -8,6 +8,7 @@ use std::time::SystemTime;
 use clerse_protocol::{View, ViewKind};
 
 use super::lines;
+use super::rights::Rights;
 use crate::canvas::scene::CodeLang;
 use crate::markdown::{Parsed, parse_file};
 use crate::state::Model;
@@ -40,6 +41,21 @@ impl Stamp {
         Ok(Stamp {
             len: meta.len(),
             modified: meta.modified()?,
+        })
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct Found {
+    stamp: Stamp,
+    rights: Rights,
+}
+
+impl Found {
+    fn of(file: &Path, meta: &Metadata) -> io::Result<Found> {
+        Ok(Found {
+            stamp: Stamp::of(meta)?,
+            rights: Rights::of(file, meta)?,
         })
     }
 }
@@ -112,7 +128,7 @@ fn try_save(path: &Path, base: &str, typed: &str) -> io::Result<Result<Saved, St
     let file = path.canonicalize()?;
     for _ in 0..TRIES {
         let meta = std::fs::metadata(&file)?;
-        let was = Stamp::of(&meta)?;
+        let was = Found::of(&file, &meta)?;
         let raw = match read(&file, &meta)? {
             Ok(raw) => raw,
             Err(why) => return Ok(Err(why)),
@@ -124,16 +140,16 @@ fn try_save(path: &Path, base: &str, typed: &str) -> io::Result<Result<Saved, St
             is_typed_in_it,
         };
         let Some(both) = lines::merge(base, typed, &theirs) else {
-            return Ok(Ok(saved(was, theirs, false)));
+            return Ok(Ok(saved(was.stamp, theirs, false)));
         };
         if both == theirs {
-            return Ok(Ok(saved(was, both, true)));
+            return Ok(Ok(saved(was.stamp, both, true)));
         }
         let new = lines::with_line_ends_of(&raw, &both);
         if new.len() as u64 > MAX_BYTES {
             return Ok(Err(WOULD_BE_TOO_LARGE.into()));
         }
-        if let Some(stamp) = replace(&file, &new, was)? {
+        if let Some(stamp) = replace(&file, &new, &was)? {
             return Ok(Ok(saved(stamp, both, true)));
         }
     }
@@ -157,22 +173,17 @@ impl Drop for Beside {
     }
 }
 
-fn replace(file: &Path, new: &str, was: Stamp) -> io::Result<Option<Stamp>> {
+fn replace(file: &Path, new: &str, was: &Found) -> io::Result<Option<Stamp>> {
     OpenOptions::new().write(true).open(file)?;
-    let old = std::fs::metadata(file)?;
     let beside = Beside::of(file);
     let mut made = (OpenOptions::new().write(true).create_new(true))
         .mode(0o600)
         .open(&beside.0)?;
     made.write_all(new.as_bytes())?;
-    let own = made.metadata()?;
-    if (own.uid(), own.gid()) != (old.uid(), old.gid()) {
-        fchown(&made, Some(old.uid()), Some(old.gid()))?;
-    }
-    made.set_permissions(old.permissions())?;
+    was.rights.give(&made)?;
     made.sync_all()?;
     let stamp = Stamp::of(&made.metadata()?)?;
-    if Stamp::of(&std::fs::metadata(file)?)? != was {
+    if Found::of(file, &std::fs::metadata(file)?)? != *was {
         return Ok(None);
     }
     std::fs::rename(&beside.0, file)?;
@@ -194,12 +205,16 @@ mod tests {
         std::fs::read_dir(dir.path()).unwrap().count()
     }
 
+    fn found(path: &Path) -> Found {
+        Found::of(path, &std::fs::metadata(path).unwrap()).unwrap()
+    }
+
     #[test]
     fn a_file_that_changed_after_it_was_read_is_not_replaced() {
         let (dir, path) = a_file("one");
-        let was = Stamp::of(&std::fs::metadata(&path).unwrap()).unwrap();
+        let was = found(&path);
         std::fs::write(&path, "by another").unwrap();
-        assert_eq!(replace(&path, "typed", was).unwrap(), None);
+        assert_eq!(replace(&path, "typed", &was).unwrap(), None);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "by another");
         assert_eq!(files_in(&dir), 1);
     }
@@ -250,11 +265,33 @@ mod tests {
         acl
     }
 
+    #[test]
+    fn rights_taken_away_while_a_file_is_saved_are_not_given_back() {
+        use std::os::unix::fs::PermissionsExt;
+        let by_mode: fn(&Path) = |path| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        };
+        let by_acl: fn(&Path) = |path| set_acl(path, ACL, &only_owner_and(77));
+        for take_away in [by_mode, by_acl] {
+            let (dir, path) = a_file("one");
+            set_acl(&path, ACL, &only_owner_and(1234));
+            let was = found(&path);
+            take_away(&path);
+            let now = mode_and_acl(&path);
+            assert_eq!(replace(&path, "typed", &was).unwrap(), None);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "one");
+            assert_eq!(files_in(&dir), 1);
+            assert!(save(&path, "one", "typed").unwrap().is_typed_in_it);
+            assert_eq!(mode_and_acl(&path), now);
+        }
+    }
+
     fn set_acl(path: &Path, name: &str, acl: &[u8]) {
         rustix::fs::setxattr(path, name, acl, rustix::fs::XattrFlags::empty()).unwrap();
     }
 
     fn mode_and_acl(path: &Path) -> (u32, Option<Vec<u8>>) {
+        use std::os::unix::fs::MetadataExt;
         let mut acl = vec![0; 1024];
         let acl = match rustix::fs::getxattr(path, ACL, &mut acl[..]) {
             Ok(len) => Some(acl[..len].to_vec()),
