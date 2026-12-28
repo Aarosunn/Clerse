@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use clerse_theme::components::same_ends;
+
 const LINE_END: &str = "\n";
 const LINE_END_WITH_RETURN: &str = "\r\n";
 
@@ -18,13 +20,9 @@ fn changes(was: &[&str], now: &[&str]) -> Vec<Change> {
     let mut found = vec![];
     let mut open = vec![(0..was.len(), 0..now.len())];
     while let Some((mut old, mut new)) = open.pop() {
-        let equal = |(a, b): &(&&str, &&str)| a == b;
-        let both = was[old.clone()].iter().zip(&now[new.clone()]);
-        let head = both.take_while(equal).count();
-        (old.start, new.start) = (old.start + head, new.start + head);
-        let both = (was[old.clone()].iter().rev()).zip(now[new.clone()].iter().rev());
-        let tail = both.take_while(equal).count();
-        (old.end, new.end) = (old.end - tail, new.end - tail);
+        let (head, tail) = same_ends(was[old.clone()].iter(), now[new.clone()].iter());
+        old = old.start + head..old.end - tail;
+        new = new.start + head..new.end - tail;
         if old.is_empty() && new.is_empty() {
             continue;
         }
@@ -43,6 +41,17 @@ fn changes(was: &[&str], now: &[&str]) -> Vec<Change> {
     }
     found.sort_by_key(|c| (c.old.start, c.new.start));
     found
+}
+
+pub(crate) fn unchanged(was: &[&str], now: &[&str]) -> Vec<(usize, usize)> {
+    let mut pairs = vec![];
+    let mut from = (0, 0);
+    for Change { old, new } in changes(was, now) {
+        pairs.extend((from.0..old.start).zip(from.1..new.start));
+        from = (old.end, new.end);
+    }
+    pairs.extend((from.0..was.len()).zip(from.1..now.len()));
+    pairs
 }
 
 #[derive(Default, Clone, Copy)]

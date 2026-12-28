@@ -21,7 +21,11 @@ fn hue(token: u32) -> String {
 }
 
 fn lights(cx: &mut VisualTestContext) -> Vec<Light> {
-    let hue = hue(LANDING_LINE_A);
+    quads_of(LANDING_LINE_A, cx)
+}
+
+fn quads_of(token: u32, cx: &mut VisualTestContext) -> Vec<Light> {
+    let hue = hue(token);
     let scale = cx.update(|w, _| w.scale_factor());
     let mut lights: Vec<_> = (cx.scene().iter())
         .filter(|l| l.contains(" quad "))
@@ -417,6 +421,37 @@ fn what_changes_above_a_paragraph_cut_by_the_top_does_not_move_it(cx: &mut TestA
         does_not_move(CARD, cx, (what, "below"), |cx| {
             claude_writes(&path, cx, &text(&now));
         });
+    }
+}
+
+#[gpui::test]
+fn equal_items_in_sight_stay_when_all_around_their_list_changes(cx: &mut TestAppContext) {
+    let mut items = vec!["- [ ] item\n"; 120];
+    items[45] = "- [x] item\n";
+    let items = items.concat();
+    let after = "after\n\n".repeat(5);
+    let was = format!("# Above\n\n{items}\n# Below\n\n{after}");
+    let many = "many new words ".repeat(60);
+    let now = format!("{many}\n\n# Above\n\n{many}\n\n{items}\n# Below\n\n{many}\n\n{after}");
+    let (_dir, path, cx) = file_of(&was, cx);
+    wheel(cx, -1200., 3);
+    let ticked = |cx: &mut VisualTestContext| {
+        let found = quads_of(CHECKBOX_FILL << 8 | 0xFF, cx);
+        assert_eq!(found.len(), 1, "the ticked item is in sight");
+        found[0].y.start
+    };
+    let only_items = |cx: &mut VisualTestContext| {
+        let rows = rows_with_places(CARD, cx);
+        assert!(rows.iter().all(|(_, text)| text == "item"), "{rows:?}");
+    };
+    only_items(cx);
+    let at = ticked(cx);
+    claude_writes(&path, cx, &now);
+    for when in ["at once", "later"] {
+        only_items(cx);
+        let moved = ticked(cx) - at;
+        assert!(moved.abs() < 1., "{when}: moved by {moved}");
+        (0..10).for_each(|_| cx.next_frame());
     }
 }
 
