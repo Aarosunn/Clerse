@@ -103,7 +103,7 @@ pub(super) fn migrate(conn: &Connection, migrations: &[&str]) -> DbResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Store;
+    use super::super::{NewAside, Store};
     use super::*;
     use clerse_protocol::{NodeContent, NodeStatus, Role};
 
@@ -486,7 +486,17 @@ mod tests {
         let card = store.get_view(4).unwrap().unwrap();
         assert_eq!(card.item.text.as_deref(), Some("t"));
         assert!(card.item.versions.is_empty());
-        let new = store.insert_aside_as(None, 1, None, None, "bluer", Some((4, &[])));
+        let new = store.insert_aside_as(
+            None,
+            1,
+            None,
+            None,
+            NewAside {
+                question: "bluer",
+                figure: Some((4, &[])),
+                ..Default::default()
+            },
+        );
         let new = new.unwrap();
         assert_eq!(store.get_aside(new.id).unwrap().unwrap(), new);
         assert_eq!(new.view_id, Some(4));

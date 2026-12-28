@@ -327,6 +327,7 @@ pub(super) fn why_unsaved(db: &Connection, e: &rusqlite::Error) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::NewAside;
     use super::*;
     use clerse_protocol::{AgentStatus, NodeStatus, Role};
 
@@ -386,7 +387,17 @@ mod tests {
                 size: 1,
                 view: Some(card),
             };
-            let btw = s.insert_aside_as(None, p, None, None, "why?", Some((card, &[told])));
+            let btw = s.insert_aside_as(
+                None,
+                p,
+                None,
+                None,
+                NewAside {
+                    question: "why?",
+                    figure: Some((card, &[told])),
+                    ..Default::default()
+                },
+            );
             let mut btw = btw.unwrap();
             let told = match purged {
                 true => vec![],

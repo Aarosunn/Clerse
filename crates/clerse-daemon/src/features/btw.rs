@@ -2,7 +2,7 @@
 //! finished one. It lives in the `asides` table and takes no turn slot.
 
 use crate::App;
-use crate::data::store::{NewAttachment, NewBranch, Step, now_ms, without_words};
+use crate::data::store::{NewAside, NewAttachment, NewBranch, Step, now_ms, without_words};
 use crate::drivers::event::{DriverEvent, End, ToolEnd, ToolStart, TurnEnd};
 use crate::drivers::{self, AnySession, Folders, Gone, NotOpen, Origin, Prompt, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
@@ -12,7 +12,6 @@ use crate::execution::start::{check_model, check_prompt, task_list_id};
 use crate::execution::turn::per_turn_cost;
 use crate::features::agents::refuse_agents_chat;
 use crate::features::attachments::{input_of, new_attachment, text_block};
-use crate::features::repos::{message_beside, sent_with};
 use crate::features::{accounts, agent_tools, figures, folder, mode, usage};
 use crate::in_time::InOrder;
 use clerse_protocol::{
@@ -144,8 +143,11 @@ pub(crate) fn ask(
             project.id,
             Some(node.id),
             under,
-            &prompt,
-            view_id.zip(figure.as_ref().map(<[_; 2]>::as_slice)),
+            NewAside {
+                question: &prompt,
+                repos: Some(folders.repos()),
+                figure: view_id.zip(figure.as_ref().map(<[_; 2]>::as_slice)),
+            },
         )
         .map_err(internal)?;
     running.insert(aside.id, cancel.clone());
@@ -270,13 +272,6 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
             a.account_id,
         )?
     };
-    let asked_beside = match own_fork_point(chain, a.account_id) {
-        Some(own) => message_beside(chain, Some(own)),
-        None => {
-            let asked = (a.node_id.map(|n| app.store.context(n))).transpose();
-            message_beside(&asked.map_err(internal)?.unwrap_or_default(), None)
-        }
-    };
     let options = TurnOptions {
         account_id: Some(a.account_id),
         model,
@@ -312,10 +307,7 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                 title,
                 described_by: about.is_some().then_some(agent),
                 description: about,
-                repos: match asked_beside {
-                    Some(message) => sent_with(app, message)?,
-                    None => None,
-                },
+                repos: a.content.repos.clone(),
                 ..Default::default()
             };
             // Its cost was the btw's. Its session counts from 0 again: the btw's process is killed right after
@@ -325,6 +317,7 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                 session_cost_usd: Some(0.0),
                 session_epoch: fork_epoch,
                 attachments: vec![],
+                repos: None,
                 ..a.content.clone()
             };
             let (user, reply) = (app.store)
@@ -911,7 +904,10 @@ impl Run {
                 self.finish(EndReason::CliError, Some(why.into()));
                 return;
             };
-            self.aside.content = Default::default();
+            self.aside.content = NodeContent {
+                repos: self.aside.content.repos.take(),
+                ..Default::default()
+            };
             self.cost_base = Some(0.0);
             self.attempt(Origin::New, told.text).await;
         }
@@ -1082,7 +1078,17 @@ mod tests {
     fn asked_about(app: &App, project: ProjectId, chat: Option<NodeId>, card: ViewId) -> Aside {
         let told = of_the_figure(app, project, card).unwrap();
         let about = Some((card, &told[..]));
-        let aside = (app.store).insert_aside_as(None, project, chat, None, "why?", about);
+        let aside = (app.store).insert_aside_as(
+            None,
+            project,
+            chat,
+            None,
+            NewAside {
+                question: "why?",
+                figure: about,
+                ..Default::default()
+            },
+        );
         let aside = aside.unwrap();
         assert_eq!(aside.content.attachments.len(), 2);
         aside
@@ -1377,8 +1383,10 @@ read -r more
                     p,
                     Some(runs),
                     Some(under.id),
-                    "why?",
-                    None,
+                    NewAside {
+                        question: "why?",
+                        ..Default::default()
+                    },
                 );
                 let a = Aside {
                     status,

@@ -373,7 +373,7 @@ mod erase_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::super::{NewAttachment, now_ms};
+    use super::super::{NewAside, NewAttachment, now_ms};
     use super::*;
     use clerse_protocol::{NodeContent, NodeStatus, Role, ViewItem, ViewState};
 
@@ -474,8 +474,18 @@ mod tests {
                 size: 1,
                 view: Some(view_id),
             };
-            s.insert_aside_as(None, p, None, None, "q", Some((view_id, &[told])))
-                .unwrap()
+            s.insert_aside_as(
+                None,
+                p,
+                None,
+                None,
+                NewAside {
+                    question: "q",
+                    figure: Some((view_id, &[told])),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
         };
         let (gone, stays) = (card(), card());
         let (about_gone, about_stays) = (ask(gone), ask(stays));

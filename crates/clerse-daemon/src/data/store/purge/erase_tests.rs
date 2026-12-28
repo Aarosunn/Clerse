@@ -1,4 +1,4 @@
-use super::super::{NewAttachment, NewMessage, Starts, Store};
+use super::super::{NewAside, NewAttachment, NewMessage, Starts, Store};
 use crate::App;
 use clerse_protocol::{
     Agent, Attachment, CostReport, Event, Node, NodeContent, NodeId, NodeStatus, Pause,
@@ -411,7 +411,17 @@ fn hidden_chat() -> Chat {
     let figure = c.card(None, figure(c.stays("figure"), c.word("olderfigure")));
     let ask = |at, question: &str, told| {
         let told = (figure.id, &[c.attach(told)][..]);
-        (c.store()).insert_aside_as(None, project, at, None, question, Some(told))
+        (c.store()).insert_aside_as(
+            None,
+            project,
+            at,
+            None,
+            NewAside {
+                question,
+                figure: Some(told),
+                ..Default::default()
+            },
+        )
     };
     ask(None, "asked elsewhere", "figureasked").unwrap();
     let mut btw = ask(Some(last.id), &c.word("question"), "figureaskedhere").unwrap();
@@ -1279,8 +1289,18 @@ fn an_erase_leaves_the_figures_of_other_chats_and_counts_as_a_change_of_its_own(
         figure(there, here, None),
     ];
     for id in others {
-        s.insert_aside_as(None, c.project, here, None, "bluer", Some((id, &[])))
-            .unwrap();
+        s.insert_aside_as(
+            None,
+            c.project,
+            here,
+            None,
+            NewAside {
+                question: "bluer",
+                figure: Some((id, &[])),
+                ..Default::default()
+            },
+        )
+        .unwrap();
     }
     let deleted = [figure(there, here, there), figure(here, None, None)];
     for id in deleted {
