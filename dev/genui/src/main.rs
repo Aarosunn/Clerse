@@ -207,7 +207,7 @@ impl Player {
             .text_size(px(12.5))
             .text_color(color(if on { TEXT } else { TEXT_SECONDARY }))
             .bg(color(if on { SEGMENT_SELECTED } else { WINDOW }))
-            .hover(|s| s.bg(color(WIN_CTL_HOVER)))
+            .hover(|s| s.bg(color(WIN_CTL_HOVER.claude)))
             .child(SharedString::from(label.to_string()))
             .on_click(cx.listener(move |p, _, _, cx| {
                 f(p);
@@ -354,7 +354,7 @@ impl Render for Player {
                         .px_4()
                         .py_2()
                         .rounded(px(BUBBLE_RADIUS))
-                        .bg(color(BUBBLE_FILL))
+                        .bg(color(BUBBLE_FILL.claude))
                         .text_color(color(TEXT))
                         .text_size(px(14.))
                         .child(SharedString::from(s.prompt.clone())),
