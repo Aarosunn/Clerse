@@ -121,9 +121,7 @@ fn wheel_over_a_window_scrolls_it_not_the_canvas(cx: &mut TestAppContext) {
         touch_phase: TouchPhase::Moved,
         source: Default::default(),
     };
-    let body = wb.read_with(cx, |t, _| {
-        t.anchors.borrow()[&crate::chat::window::Anchor::Body(1)]
-    });
+    let body = cx.debug_bounds("body-1").unwrap();
     let pan0 = wb.read_with(cx, |t, _| t.camera.pan);
     cx.simulate_event(wheel(body.center(), -60.));
     let off = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).scroll.offset());
@@ -291,7 +289,7 @@ fn middle_drag_pans_from_anywhere_left_drag_only_from_bare_canvas(cx: &mut TestA
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
     let pan = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.camera.pan);
     let none = Modifiers::default();
-    let body = wb.read_with(cx, |t, _| t.anchors.borrow()[&Anchor::Body(1)].center());
+    let body = cx.debug_bounds("body-1").unwrap().center();
     let to = body + point(px(40.), px(-25.));
     let pan0 = pan(cx);
     cx.simulate_mouse_down(body, MouseButton::Middle, none);
@@ -326,7 +324,7 @@ fn shift_left_drag_pans_from_anywhere_but_a_text_field(cx: &mut TestAppContext) 
         cx.simulate_mouse_move(from + by, MouseButton::Left, m);
         cx.simulate_mouse_up(from + by, MouseButton::Left, m);
     };
-    let body = wb.read_with(cx, |t, _| t.anchors.borrow()[&Anchor::Body(1)].center());
+    let body = cx.debug_bounds("body-1").unwrap().center();
     let pan0 = pan(cx);
     drag(cx, body, none);
     assert_eq!(pan(cx), pan0);
@@ -405,7 +403,7 @@ fn the_pointer_lights_grid_dots_on_bare_canvas_only(cx: &mut TestAppContext) {
     frame_at(cx, Duration::from_millis(30));
     assert!(lit(cx) > 0, "dots are lit");
 
-    let body = wb.read_with(cx, |t, _| t.anchors.borrow()[&Anchor::Body(1)].center());
+    let body = cx.debug_bounds("body-1").unwrap().center();
     cx.simulate_mouse_move(body, None, none);
     assert!(seen(cx, body).is_none(), "not over a window");
     assert!(
@@ -719,7 +717,7 @@ fn space_left_drag_pans_over_windows(cx: &mut TestAppContext) {
     let pan = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.camera.pan);
     let none = Modifiers::default();
     let by = point(px(40.), px(-25.));
-    let body = wb.read_with(cx, |t, _| t.anchors.borrow()[&Anchor::Body(1)].center());
+    let body = cx.debug_bounds("body-1").unwrap().center();
     let pan0 = pan(cx);
     cx.simulate_event(gpui::KeyDownEvent {
         keystroke: gpui::Keystroke::parse("space").unwrap(),
