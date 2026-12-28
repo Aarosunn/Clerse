@@ -79,6 +79,7 @@ impl ClaudeSession {
         let live = Live::spawn(&mut cmd).map_err(|e| Gone {
             reason: EndReason::SpawnFailed,
             message: spawn_error(&setup.cli.bin, &e),
+            log: None,
         })?;
         Ok(Self {
             live,
@@ -245,8 +246,12 @@ impl Session for ClaudeSession {
             return Ok(unsent);
         }
         let status = self.live.reap().await;
+        let log = match self.killed {
+            true => format!("claude was stopped ({status})"),
+            false => format!("claude ended ({status})"),
+        };
         let message = if self.killed {
-            format!("claude was stopped ({status})")
+            log.clone()
         } else {
             let end = format!("claude exited without a result ({status})");
             match self.live.stderr_tail().await.as_str() {
@@ -258,10 +263,12 @@ impl Session for ClaudeSession {
             Some(why) => Gone {
                 reason: EndReason::CliError,
                 message: why.into(),
+                log: Some(log),
             },
             None => Gone {
                 reason: EndReason::Crashed,
                 message,
+                log: Some(log),
             },
         };
         self.gone = Some(gone.clone());

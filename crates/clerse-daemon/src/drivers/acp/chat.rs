@@ -124,6 +124,7 @@ impl AcpSession {
             return Err(NotOpen::Failed(Gone {
                 reason: EndReason::CliError,
                 message: format!("{NAME} cannot be used for this: nothing was sent"),
+                log: None,
             }));
         };
         let launch = launch(app, cli);
@@ -135,6 +136,7 @@ impl AcpSession {
                 _ => EndReason::CliError,
             },
             message: explain(app, cli, &launch, &e),
+            log: Some(e.for_log(NAME)),
         };
         let connection = (app.agy.get(&launch).await).map_err(failed)?;
         let mut session = Self {
@@ -228,7 +230,7 @@ impl AcpSession {
 
     fn lost(&mut self, why: String) {
         self.finish(End::SessionGone, why.clone());
-        self.end(EndReason::CliError, why);
+        self.end(EndReason::CliError, why, None);
     }
 
     async fn read(&mut self) {
@@ -271,8 +273,10 @@ impl AcpSession {
                     true => EndReason::Auth,
                     false => EndReason::CliError,
                 };
+                let log = e.for_log(NAME);
+                eprintln!("clerse-daemon: warn: {log}");
                 self.fail(reason, why.clone());
-                self.end(reason, why);
+                self.end(reason, why, Some(log));
             }
             Done::Answered(Some(warning)) => self.warn(warning),
             Done::NotSaid { ask, told_no, why } => {
@@ -374,25 +378,32 @@ impl AcpSession {
     }
 
     fn over(&mut self, end: SessionEnd) {
-        let (reason, message) = match end {
-            SessionEnd::Closed(exit) => (
-                EndReason::Crashed,
-                self.app.agy.explain(&self.launch, &Error::Closed(exit)),
-            ),
+        let (reason, message, log) = match end {
+            SessionEnd::Closed(exit) => {
+                let e = Error::Closed(exit);
+                let why = self.app.agy.explain(&self.launch, &e);
+                (EndReason::Crashed, why, Some(e.for_log(NAME)))
+            }
             SessionEnd::TooSlow => (
                 EndReason::Internal,
                 format!("Clerse read too slowly what {NAME} said"),
+                None,
             ),
             SessionEnd::Replaced => (
                 EndReason::Internal,
                 "this conversation was opened again elsewhere in Clerse".into(),
+                None,
             ),
         };
-        self.end(reason, message);
+        self.end(reason, message, log);
     }
 
-    fn end(&mut self, reason: EndReason, message: String) {
-        self.gone.get_or_insert(Gone { reason, message });
+    fn end(&mut self, reason: EndReason, message: String, log: Option<String>) {
+        self.gone.get_or_insert(Gone {
+            reason,
+            message,
+            log,
+        });
         self.conversation = None;
         self.work = JoinSet::new();
         self.asks.clear();
@@ -505,7 +516,7 @@ impl AcpSession {
         if self.phase != Phase::Idle {
             self.fail(EndReason::CliError, why.clone());
         }
-        self.end(EndReason::CliError, why);
+        self.end(EndReason::CliError, why, None);
     }
 
     fn ask(&mut self, ask: translate::Ask) {
@@ -719,7 +730,7 @@ impl Session for AcpSession {
             return;
         }
         let why = format!("this {NAME} conversation was ended");
-        self.end(EndReason::Crashed, why);
+        self.end(EndReason::Crashed, why, None);
     }
 
     fn fits(was: &Setup, wanted: &Setup) -> bool {

@@ -130,6 +130,7 @@ impl CodexSession {
         self.end(Gone {
             reason: EndReason::CliError,
             message,
+            log: None,
         });
         self.leave_turn(Phase::Lost);
     }

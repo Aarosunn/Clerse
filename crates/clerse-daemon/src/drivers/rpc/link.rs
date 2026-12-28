@@ -121,6 +121,7 @@ impl Error {
                 let by = if exit.asked { " by Clerse" } else { "" };
                 format!("{agent} ended{by} ({})", exit.status)
             }
+            Self::WrongMode(_) => format!("{agent} runs in another mode than asked"),
             Self::Spawn(_)
             | Self::TimedOut { .. }
             | Self::BadReply { .. }
@@ -128,7 +129,6 @@ impl Error {
             | Self::AskGone
             | Self::WrongAnswer
             | Self::NotOpen
-            | Self::WrongMode(_)
             | Self::OtherRights(_) => self.text(agent),
         }
     }
@@ -687,6 +687,10 @@ mod tests {
             (
                 Error::TimedOut { method },
                 "agy did not answer turn/start in time",
+            ),
+            (
+                Error::WrongMode("Quittenbaum".into()),
+                "agy runs in another mode than asked",
             ),
         ] {
             assert_eq!(error.for_log("agy"), line);

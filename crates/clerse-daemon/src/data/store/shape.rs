@@ -1,4 +1,5 @@
-use super::{DbResult, migrate};
+use super::DbResult;
+use super::schema::migrate;
 use rusqlite::Connection;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};

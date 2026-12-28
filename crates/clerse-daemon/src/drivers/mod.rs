@@ -233,14 +233,19 @@ pub(crate) struct Prompt {
 pub(crate) struct Gone {
     pub reason: EndReason,
     pub message: String,
+    pub log: Option<String>,
 }
 
-pub(crate) fn for_log(reason: EndReason, message: &str) -> String {
-    match reason {
-        EndReason::SpawnFailed | EndReason::Internal | EndReason::NotSaved => {
-            format!("{reason:?}: {message}")
+impl Gone {
+    pub(crate) fn for_log(&self) -> String {
+        let reason = self.reason;
+        match (&self.log, reason) {
+            (Some(log), _) => format!("{reason:?}: {log}"),
+            (None, EndReason::SpawnFailed | EndReason::Internal | EndReason::NotSaved) => {
+                format!("{reason:?}: {}", self.message)
+            }
+            (None, _) => format!("{reason:?}"),
         }
-        _ => format!("{reason:?}"),
     }
 }
 
@@ -257,6 +262,7 @@ impl NotOpen {
             NotOpen::SessionGone(message) => Gone {
                 reason: EndReason::CliError,
                 message,
+                log: Some("its session is gone".into()),
             },
         }
     }
@@ -312,7 +318,7 @@ pub(crate) async fn ask_all<T>(
     let mut session = (AnySession::open(app, setup, origin).await)
         .map_err(NotOpen::into_gone)
         .inspect_err(|gone| {
-            let (driver, why) = (setup.cli.driver, for_log(gone.reason, &gone.message));
+            let (driver, why) = (setup.cli.driver, gone.for_log());
             eprintln!("clerse-daemon: nobody to ask: {driver:?}: {why}");
         })
         .ok()?;
@@ -351,6 +357,7 @@ fn folder_is_there(folder: &Path, driver: Driver) -> Result<(), Gone> {
     Err(Gone {
         reason: EndReason::SpawnFailed,
         message,
+        log: None,
     })
 }
 
@@ -387,6 +394,7 @@ impl AnySession {
                         return Err(NotOpen::Failed(Gone {
                             reason: EndReason::CliError,
                             message: claude::CHANGED_AT_START.into(),
+                            log: None,
                         }));
                     }
                     eprintln!(
@@ -409,12 +417,14 @@ impl AnySession {
                     "What Antigravity reads from this folder changed while it was starting, so \
                           nothing was sent. Send again: you are asked about it first."
                         .into(),
+                log: None,
             })),
             Driver::Antigravity => (acp::AcpSession::open(app, setup, origin).await)
                 .map(|s| AnySession::Acp(Box::new(s))),
             Driver::Unknown => Err(NotOpen::Failed(Gone {
                 reason: EndReason::SpawnFailed,
                 message: "this account's CLI cannot run a turn yet".into(),
+                log: None,
             })),
         }
     }

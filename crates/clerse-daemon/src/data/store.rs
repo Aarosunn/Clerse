@@ -58,12 +58,12 @@ use projects::{PROJECT_COLS, project_from_row};
 pub(crate) use repos::FirstRepos;
 #[cfg(test)]
 use schema::schema_version;
-use schema::{MIGRATIONS, migrate, refuse_foreign, refuse_newer};
+use schema::{MIGRATIONS, migrate_and, refuse_foreign, refuse_newer};
 use settings::mark_head_on;
 pub(crate) use shells::ShellEnd;
 use tokio::sync::Notify;
 
-const LOG_QUOTED_BEFORE: usize = 11;
+const SCHEMA_WHOSE_LOG_QUOTES_NO_CHAT: usize = 11;
 
 pub(crate) type DbResult<T> = rusqlite::Result<T>;
 
@@ -85,6 +85,19 @@ pub(crate) struct Store {
     #[cfg(test)]
     pub(crate) synced: Mutex<Vec<bool>>,
     put_aside: Mutex<Option<PathBuf>>,
+}
+
+fn empty_log(log: &Path) -> DbResult<()> {
+    crate::log::begin_anew(log).map_err(|e| {
+        rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
+            Some(format!(
+                "Clerse could not empty {}, where older versions quoted chats, so your canvases were \
+                 not upgraded: {e}. Delete that file, then try again.",
+                log.display()
+            )),
+        )
+    })
 }
 
 pub(crate) fn now_ms() -> i64 {
@@ -141,10 +154,12 @@ impl Store {
             backup::before_migration(&conn, path, version)?;
             crate::log::tell_starter("Upgrading your canvases");
         }
-        migrate(&conn, migrations)?;
-        if (1..LOG_QUOTED_BEFORE).contains(&version) {
-            crate::log::begin_anew();
-        }
+        migrate_and(&conn, migrations, |made| {
+            if version > 0 && made == SCHEMA_WHOSE_LOG_QUOTES_NO_CHAT {
+                empty_log(&path.with_file_name("daemon.log"))?;
+            }
+            Ok(())
+        })?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         Ok(Store {
             path: path.to_owned(),

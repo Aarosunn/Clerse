@@ -1,5 +1,5 @@
-use super::super::connection::Limits;
 use super::super::connection::tests::{Played, SOON, done, play, settings_of, turn};
+use super::super::connection::{Exit, Limits};
 use super::super::wire::Granted;
 use super::super::wire::{Open, ThreadOptions};
 use super::*;
@@ -1530,4 +1530,32 @@ async fn what_codex_refused_beside_a_chat_is_logged_without_its_words() {
     let line = "clerse-daemon: warn: codex: unloading a thread: codex refused \
         thread/unsubscribe (-32001)";
     assert_eq!(logged().await, [line]);
+}
+
+#[tokio::test]
+async fn a_message_that_codex_refused_is_logged_without_its_words() {
+    let mut chat = chat(Limits::default()).await;
+    chat.send("hi").unwrap();
+    chat.codex
+        .serves("turn/start", refuses("Quittenbaum"))
+        .await;
+    crate::log::take_said();
+    assert!(failed_because(&chat.ends().await).contains("Quittenbaum"));
+    let line = "clerse-daemon: warn: Codex refused turn/start (-32001)";
+    assert_eq!(crate::log::take_said(), [line]);
+}
+
+#[tokio::test]
+async fn a_codex_that_ends_in_a_chat_says_its_status_to_the_log() {
+    let mut chat = chat(Limits::default()).await;
+    chat.runs("x").await;
+    let exit = Exit {
+        status: "signal: 9 (SIGKILL)".into(),
+        stderr_tail: "Quittenbaum".into(),
+        asked: false,
+    };
+    chat.session.over(ThreadEnd::Closed(exit));
+    let gone = chat.session.gone.clone().unwrap();
+    assert!(gone.message.contains("Quittenbaum"), "{gone:?}");
+    assert_eq!(gone.for_log(), "Crashed: Codex ended (signal: 9 (SIGKILL))");
 }

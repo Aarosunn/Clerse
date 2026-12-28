@@ -2,7 +2,7 @@ use std::fmt::Arguments;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::os::fd::AsFd;
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::Path;
 
 const MAX: u64 = 1 << 20;
@@ -30,23 +30,25 @@ pub(crate) fn take_said() -> Vec<String> {
     SAID.take()
 }
 
-pub(crate) fn begin_anew() {
-    let log = (io::stderr().as_fd().try_clone_to_owned()).and_then(|log| empty(&File::from(log)));
-    match log {
-        Ok(true) => {
-            eprintln!("clerse-daemon: the log begins anew: older versions quoted chats in it");
+pub(crate) fn begin_anew(log: &Path) -> io::Result<()> {
+    match std::fs::symlink_metadata(log) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Ok(about) if !about.is_file() => {
+            let log = log.display();
+            eprintln!(
+                "clerse-daemon: warn: {log} is no plain file: left as it is, with what older versions \
+                 quoted from chats"
+            );
+            return Ok(());
         }
-        Ok(false) => {}
-        Err(e) => eprintln!("clerse-daemon: the log, which quotes chats, was not emptied: {e}"),
-    }
-}
-
-fn empty(log: &File) -> io::Result<bool> {
-    let is_file = log.metadata()?.is_file();
-    if is_file {
-        log.set_len(0)?;
-    }
-    Ok(is_file)
+        about => about?,
+    };
+    let mut open = OpenOptions::new();
+    open.write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    open.open(log)?.set_len(0)?;
+    eprintln!("clerse-daemon: the log begins anew: older versions quoted chats in it");
+    Ok(())
 }
 
 fn keep_newest(mut log: &File, max: u64, kept: u64) -> io::Result<()> {
@@ -100,17 +102,30 @@ mod tests {
     }
 
     #[test]
-    fn only_a_file_is_emptied() {
+    fn only_a_plain_file_is_emptied() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("daemon.log");
-        std::fs::write(&path, "old\n").unwrap();
-        assert!(empty(&File::open(&path).unwrap()).is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), b"old\n");
-        let log = OpenOptions::new().append(true).open(&path).unwrap();
-        assert!(empty(&log).unwrap());
-        assert_eq!(std::fs::read(&path).unwrap(), b"");
-        let (_reads, pipe) = io::pipe().unwrap();
-        assert!(!empty(&std::os::fd::OwnedFd::from(pipe).into()).unwrap());
+        let log = dir.path().join("daemon.log");
+        begin_anew(&log).unwrap();
+        assert!(!log.exists());
+        assert_eq!(take_said(), [""; 0]);
+
+        std::fs::create_dir(&log).unwrap();
+        begin_anew(&log).unwrap();
+        std::fs::remove_dir(&log).unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::write(&elsewhere, "of another program\n").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &log).unwrap();
+        begin_anew(&log).unwrap();
+        let text = std::fs::read_to_string(&elsewhere).unwrap();
+        assert_eq!(text, "of another program\n");
+        let said = take_said();
+        assert_eq!(said.len(), 2);
+        assert!(said.iter().all(|s| s.contains("left as it is")), "{said:?}");
+
+        std::fs::remove_file(&log).unwrap();
+        std::fs::write(&log, "old\n").unwrap();
+        begin_anew(&log).unwrap();
+        assert_eq!(std::fs::read(&log).unwrap(), b"");
     }
 
     #[test]

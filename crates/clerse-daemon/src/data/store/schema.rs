@@ -68,16 +68,24 @@ pub(super) fn refuse_newer(conn: &Connection, path: &Path, known: usize) -> DbRe
     ))
 }
 
-/// Foreign keys are off meanwhile: with them on SQLite refuses to add a `NOT NULL REFERENCES`
-/// column with a default (https://sqlite.org/lang_altertable.html), and inside a transaction the
-/// pragma does nothing (https://sqlite.org/pragma.html#pragma_foreign_keys).
 pub(super) fn migrate(conn: &Connection, migrations: &[&str]) -> DbResult<()> {
+    migrate_and(conn, migrations, |_| Ok(()))
+}
+
+pub(super) fn migrate_and(
+    conn: &Connection,
+    migrations: &[&str],
+    before_commit: impl Fn(usize) -> DbResult<()>,
+) -> DbResult<()> {
     type Dangling = std::collections::BTreeSet<(String, Option<i64>, String, i64)>;
     fn dangling(db: &Connection) -> DbResult<Dangling> {
         let mut stmt = db.prepare("PRAGMA foreign_key_check")?;
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .collect()
     }
+    // Foreign keys are off meanwhile: with them on SQLite refuses to add a `NOT NULL REFERENCES`
+    // column with a default (https://sqlite.org/lang_altertable.html), and inside a transaction the
+    // pragma does nothing (https://sqlite.org/pragma.html#pragma_foreign_keys).
     conn.pragma_update(None, "foreign_keys", "OFF")?;
     let version = schema_version(conn)?;
     for (i, sql) in migrations.iter().enumerate().skip(version as usize) {
@@ -96,6 +104,7 @@ pub(super) fn migrate(conn: &Connection, migrations: &[&str]) -> DbResult<()> {
             ));
         }
         tx.pragma_update(None, "user_version", i as i64 + 1)?;
+        before_commit(i + 1)?;
         tx.commit()?;
     }
     Ok(())

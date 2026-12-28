@@ -511,6 +511,7 @@ pub(crate) async fn run_one_shot(
         AttemptOutcome::ResumeMiss => AttemptData::failed(Gone {
             reason: EndReason::CliError,
             message: "session not found".into(),
+            log: None,
         }),
     };
     let content = NodeContent {
@@ -610,6 +611,7 @@ impl Attempt<'_> {
             Gone {
                 reason,
                 message: message.into(),
+                log: None,
             }
         };
         tokio::pin!(given_up);
