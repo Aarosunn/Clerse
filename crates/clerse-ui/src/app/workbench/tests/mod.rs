@@ -47,6 +47,7 @@ mod questions;
 mod rail;
 mod reconnect;
 mod rename;
+mod reopened;
 mod requests;
 mod rest;
 mod scroll;
@@ -261,6 +262,12 @@ fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
                 | Call::AccountModels { .. }
         )
     });
+    calls
+}
+
+fn goes_out(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
+    let mut calls = sent(wb, cx);
+    calls.retain(|c| !matches!(c, Call::CanvasSet { .. }));
     calls
 }
 

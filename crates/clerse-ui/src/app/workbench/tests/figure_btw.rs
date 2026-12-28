@@ -15,12 +15,6 @@ fn seven() -> String {
     TREE.replace("Insert 5", "Insert 7").replace("5*", "7*")
 }
 
-fn goes_out(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
-    let mut calls = sent(wb, cx);
-    calls.retain(|c| !matches!(c, Call::CanvasSet { .. }));
-    calls
-}
-
 fn with_card(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     with_card_of(TREE, cx)
 }

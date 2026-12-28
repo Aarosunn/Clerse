@@ -219,6 +219,7 @@ fn the_files_of_a_reply_are_pinned_as_views(cx: &mut TestAppContext) {
     draw(cx);
     sent(&wb, cx);
     let press = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        sent(wb, cx);
         cx.simulate_keystrokes("shift-p");
         sent(wb, cx)
     };
@@ -484,6 +485,7 @@ fn a_view_tiles_in_its_section_and_a_free_one_dropped_on_it_rejoins(cx: &mut Tes
             unlink: true,
             ..
         },
+        Call::CanvasSet { .. },
     ] = &calls[..]
     else {
         panic!("pulled out: {calls:?}")
