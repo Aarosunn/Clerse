@@ -571,7 +571,15 @@ impl gpui::Render for ListAbove {
         let g = suggest_geom(text_box, content_w, rows, SUGGEST_ROW_H, SUGGEST_MAX_ROWS);
         let nothing = std::rc::Rc::new(|_, _: &mut _, _: &mut _| {});
         let scroll = SuggestScroll::default();
-        let list = ui::suggest_list(g, &self.rows, 0, &scroll, false, "list", nothing);
+        let list = ui::suggest_list(
+            g,
+            &self.rows,
+            0,
+            &scroll,
+            (false, ui::AgentLook::Claude),
+            "list",
+            nothing,
+        );
         gpui::div()
             .absolute()
             .left(gpui::px(g.origin().x))

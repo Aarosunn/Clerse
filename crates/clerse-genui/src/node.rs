@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use clerse_theme::tokens::Grey;
+
 pub type P = (f32, f32);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -67,26 +69,26 @@ pub enum Enter {
 pub enum Kind {
     Group,
     Rect {
-        fill: Option<u32>,
-        stroke: Option<(u32, f32)>,
+        fill: Option<Grey>,
+        stroke: Option<(Grey, f32)>,
         radius: f32,
     },
     Text {
         text: String,
         font: Font,
-        color: u32,
+        color: Grey,
     },
     Num {
         value: f64,
         decimals: usize,
         unit: (String, String),
         font: Font,
-        color: u32,
+        color: Grey,
         center: bool,
     },
     Line {
         pts: Vec<P>,
-        color: u32,
+        color: Grey,
         width: f32,
         radius: f32,
         arrow: bool,
@@ -94,7 +96,7 @@ pub enum Kind {
     },
     Poly {
         pts: Vec<P>,
-        color: u32,
+        color: Grey,
         alpha: f32,
     },
     Skeleton,
@@ -161,34 +163,39 @@ impl Node {
     pub fn group(key: impl Into<String>) -> Self {
         Self::new(key, Kind::Group)
     }
-    pub fn rect(key: impl Into<String>, fill: u32, radius: f32) -> Self {
+    pub fn rect(key: impl Into<String>, fill: impl Into<Grey>, radius: f32) -> Self {
         Self::new(
             key,
             Kind::Rect {
-                fill: Some(fill),
+                fill: Some(fill.into()),
                 stroke: None,
                 radius,
             },
         )
     }
-    pub fn text(key: impl Into<String>, text: impl Into<String>, font: Font, color: u32) -> Self {
+    pub fn text(
+        key: impl Into<String>,
+        text: impl Into<String>,
+        font: Font,
+        color: impl Into<Grey>,
+    ) -> Self {
         let mut n = Self::new(
             key,
             Kind::Text {
                 text: text.into(),
                 font,
-                color,
+                color: color.into(),
             },
         );
         n.h = (font.size * 1.4).round();
         n
     }
-    pub fn line(key: impl Into<String>, pts: Vec<P>, color: u32, width: f32) -> Self {
+    pub fn line(key: impl Into<String>, pts: Vec<P>, color: impl Into<Grey>, width: f32) -> Self {
         Self::new(
             key,
             Kind::Line {
                 pts,
-                color,
+                color: color.into(),
                 width,
                 radius: 0.,
                 arrow: false,
@@ -209,9 +216,9 @@ impl Node {
         self.enter = e;
         self
     }
-    pub fn stroke(mut self, color: u32, width: f32) -> Self {
+    pub fn stroke(mut self, color: impl Into<Grey>, width: f32) -> Self {
         if let Kind::Rect { stroke, .. } = &mut self.kind {
-            *stroke = Some((color, width));
+            *stroke = Some((color.into(), width));
         }
         self
     }
@@ -254,7 +261,7 @@ pub fn centered(
     key: impl Into<String>,
     text: &str,
     font: Font,
-    color: u32,
+    color: impl Into<Grey>,
     cx: f32,
     cy: f32,
 ) -> Node {

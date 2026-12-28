@@ -296,6 +296,7 @@ impl ThreadWindow {
         let side = w.side.head.as_deref();
         let has_colour = (self.selected && !self.muted) || side.is_some_and(|h| h.lit);
         let mut frame = ui::window_frame(has_colour, title)
+            .agent(self.shown_agent())
             .lit(self.lit_strength(clerse_theme::components::now_ms()))
             .body_in(self.body_in(clerse_theme::components::now_ms()))
             .id(("frame", id as usize))
@@ -423,7 +424,7 @@ impl ThreadWindow {
             frame = frame.time(t.clone());
         }
         if let Some(l) = look {
-            frame = frame.fill(l.fill);
+            frame = frame.fill(self.shown_agent().grey(l.fill));
         }
         let body = if look.is_some() {
             body

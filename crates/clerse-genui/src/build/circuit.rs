@@ -361,7 +361,7 @@ impl Pen<'_> {
         let ring = |s: &mut Self, r: f32| {
             let c = p(0., 0.);
             s.g.push(
-                Node::rect(format!("{key}o"), PILL, r)
+                Node::rect(format!("{key}o"), CHAT_BOX, r)
                     .stroke(INK, W)
                     .at(c.0 - r, c.1 - r)
                     .size(2. * r, 2. * r)
@@ -408,9 +408,9 @@ impl Pen<'_> {
                     Kind::Poly {
                         pts,
                         color: if sym == Sym::Led {
-                            SECTION_DOT_WAITING
+                            SECTION_DOT_WAITING.into()
                         } else {
-                            INK
+                            INK.into()
                         },
                         alpha: 1.,
                     },
@@ -540,7 +540,7 @@ impl Pen<'_> {
                     (body, 16.)
                 };
                 self.g.push(
-                    Node::rect(format!("{key}o"), PILL, 4.)
+                    Node::rect(format!("{key}o"), CHAT_BOX, 4.)
                         .stroke(INK, W)
                         .at(c.0 - hw, c.1 - hh)
                         .size(2. * hw, 2. * hh)

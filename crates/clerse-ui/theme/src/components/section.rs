@@ -41,6 +41,7 @@ struct Shows {
     title: SharedString,
     state: SectionState,
     size: (f32, f32),
+    agent: AgentLook,
     dim: bool,
     plain: bool,
     pinned: Option<bool>,
@@ -56,6 +57,7 @@ pub fn section_frame(
             title: title.into(),
             state,
             size,
+            agent: AgentLook::Claude,
             dim: false,
             plain: false,
             pinned: None,
@@ -69,6 +71,11 @@ pub fn section_frame(
 impl SectionFrame {
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
+        self
+    }
+
+    pub fn agent(mut self, agent: AgentLook) -> Self {
+        self.shows.agent = agent;
         self
     }
 
@@ -281,16 +288,18 @@ impl Shows {
         };
         let name_end = NAME_X + title_w;
         let tab_w = tab_width(name_end, has_pin);
+        let own = self.agent.colours();
         let line = match (self.state, self.plain, self.dim) {
             (SectionState::Waiting, ..) => SECTION_LINE_WAITING,
-            (_, false, _) => SECTION_LINE,
-            (_, true, false) => SECTION_ALONE_LINE,
+            (_, false, false) => own.section_line,
+            (_, false, true) => SECTION_LINE,
+            (_, true, false) => own.alone_line,
             (_, true, true) => FRAME,
         };
         let fill = match (self.plain, self.dim) {
-            (false, false) => SECTION_BOX_A,
+            (false, false) => own.section_a,
             (false, true) => SECTION_BOX_DIM_A,
-            (true, false) => SECTION_ALONE_A,
+            (true, false) => own.alone_a,
             (true, true) => SECTION_ALONE_DIM_A,
         };
         let shape = if self.plain {

@@ -77,10 +77,12 @@ pub type CountGrab = Rc<dyn Fn(Point<gpui::Pixels>, &mut Window, &mut App)>;
 pub fn attempts_pill(
     id: impl Into<SharedString>,
     a: &Attempts,
+    agent: AgentLook,
     on_step: AttemptsHandler,
     on_grab: Option<CountGrab>,
 ) -> gpui::Div {
     let id: SharedString = id.into();
+    let hover = color(agent.grey(ATTEMPTS_HOVER));
     let arrow = |hit: AttemptsHit, glyph: &'static str, enabled: bool| {
         let on_step = on_step.clone();
         let el_id = format!(
@@ -110,7 +112,7 @@ pub fn attempts_pill(
             .when(!enabled, |d| d.opacity(ATTEMPTS_DISABLED_OPACITY))
             .when(enabled, |d| {
                 d.cursor_pointer()
-                    .hover(|st| st.bg(color(ATTEMPTS_HOVER)))
+                    .hover(|st| st.bg(hover))
                     .tooltip(text_tip(a.tip(hit)))
                     .keeps_press()
                     .on_click(move |_: &ClickEvent, w, cx| {
@@ -134,7 +136,7 @@ pub fn attempts_pill(
             d.cursor_grab()
                 .tooltip(text_tip(count_tip))
                 .rounded(u(6.))
-                .hover(|st| st.bg(color(ATTEMPTS_HOVER)).text_color(color(TEXT)))
+                .hover(|st| st.bg(hover).text_color(color(TEXT)))
                 .on_mouse_down(gpui::MouseButton::Left, move |e, w, cx| {
                     cx.stop_propagation();
                     grab(e.position, w, cx);

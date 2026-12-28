@@ -111,6 +111,7 @@ fn look(card: bool, full: bool, clay: bool) -> HeadLook {
 pub(super) struct Head {
     pub id: Option<ElementId>,
     pub selected: bool,
+    pub agent: AgentLook,
     pub card: bool,
     pub full: bool,
     pub picked: bool,
@@ -178,6 +179,7 @@ impl Head {
         let (full_tab, card, look) = (self.full, self.card, self.look());
         let big = !full_tab && (self.selected || !card);
         let tab = folder_tab(look.tab, self.selected)
+            .agent(self.agent)
             .waiting(self.waiting)
             .viewer(card)
             .picked(self.picked)
@@ -216,7 +218,11 @@ impl Head {
         if self.clay {
             label = label.text_color(color(CLAY_INK));
         } else if !card {
-            label = label.text_color(color(CREAM));
+            let ink = match self.selected {
+                true => self.agent.colours().title,
+                false => CREAM,
+            };
+            label = label.text_color(color(ink));
         }
         let editing = field.is_some();
         let title = match (field, self.id.is_some(), self.acts.click(|a| &a.title_dbl)) {
@@ -395,20 +401,24 @@ impl Buttons {
         let look = look(self.card, self.full, self.clay);
         let id = self.id.clone().unwrap_or("frame".into());
         let button = |name: &'static str, i: Icon, ink: u32, lit: bool| {
-            ctl_box(look).id(name).group(name).keeps_press().child(
-                icon(i, u(look.glyph), color(ink))
-                    .when(!lit, |i| i.group_hover(name, |s| s.text_color(color(TEXT)))),
-            )
+            ctl_box(look, self.shown.agent)
+                .id(name)
+                .group(name)
+                .keeps_press()
+                .child(
+                    icon(i, u(look.glyph), color(ink))
+                        .when(!lit, |i| i.group_hover(name, |s| s.text_color(color(TEXT)))),
+                )
         };
         let chips = self.chips.iter().enumerate().map(|(i, c)| {
             let act = self.acts.ring(move |a| a.chips.get(i).cloned());
-            side_chip(c.clone(), act)
+            side_chip(c.clone(), self.shown.agent, act)
         });
         let pill = self.pill.clone().map(|p| {
             mode_pill(
                 format!("win-mode-{id}"),
                 p.label,
-                p.tone,
+                (p.tone, self.shown.agent),
                 Some(p.tip),
                 self.acts.ring(|a| a.mode.clone()),
             )

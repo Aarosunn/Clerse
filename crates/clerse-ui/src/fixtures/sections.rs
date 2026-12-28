@@ -479,7 +479,7 @@ pub(super) fn canvas_codex() -> Scene {
     drawn(&m, &ui_of(size))
 }
 
-pub(super) fn canvas_three_clis() -> Scene {
+pub(super) fn canvas_three_clis(picked: NodeId) -> Scene {
     let mut nodes = [
         you(1, None, "Should Bash get a different timeout from Edit?"),
         agent(2, Some(1), "Probably: a diff needs reading."),
@@ -504,7 +504,7 @@ pub(super) fn canvas_three_clis() -> Scene {
         ..Default::default()
     };
     laid_out(&mut m, saved);
-    m.select(Some(2));
+    m.select(Some(picked));
     drawn(&m, &ui_of(size))
 }
 

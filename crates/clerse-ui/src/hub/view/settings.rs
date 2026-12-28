@@ -588,9 +588,14 @@ fn shells(of: &[RunningShell], tx: &Tx) -> Div {
                     .child(sh(&s.time)),
             )
             .child(
-                quiet_button(format!("settings-shell-stop-{id}"), "Stop", TEXT_SECONDARY)
-                    .mr(u(-8.))
-                    .on_click(tx.on(Click::StopShell(id))),
+                quiet_button(
+                    format!("settings-shell-stop-{id}"),
+                    "Stop",
+                    TEXT_SECONDARY,
+                    AgentLook::Claude,
+                )
+                .mr(u(-8.))
+                .on_click(tx.on(Click::StopShell(id))),
             );
         match i + 1 < n {
             true => row.border_b_1().border_color(color(ROW_DIVIDER)),

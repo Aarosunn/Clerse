@@ -11,6 +11,7 @@ pub fn quiet_button(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     ink: u32,
+    agent: AgentLook,
 ) -> Stateful<Div> {
     let id: SharedString = id.into();
     let sel = id.clone();
@@ -24,7 +25,10 @@ pub fn quiet_button(
         .flex()
         .items_center()
         .cursor_pointer()
-        .hover(|s| s.bg(color(QUIET_BUTTON_HOVER)).text_color(color(TEXT)))
+        .hover(move |s| {
+            s.bg(color(agent.grey(QUIET_BUTTON_HOVER)))
+                .text_color(color(TEXT))
+        })
         .keeps_press()
         .child(label.into())
 }
@@ -73,6 +77,7 @@ pub fn shell_facts(
     state: SharedString,
     time: RunTime,
     stop: Option<AnyElement>,
+    agent: AgentLook,
 ) -> Div {
     let line = |ink: u32| text(TYPE_SIDE_FACTS, ink).line_height(gpui::relative(1.45));
     let hot = mark.hot();
@@ -99,7 +104,7 @@ pub fn shell_facts(
         .px(u(20.))
         .pb(u(10.))
         .border_b_1()
-        .border_color(color(SIDE_FACTS_LINE))
+        .border_color(color(agent.grey(SIDE_FACTS_LINE)))
         .child(task)
         .child(
             div()
@@ -126,7 +131,7 @@ pub fn shell_facts(
         )
 }
 
-pub fn to_end_button(label: impl Into<SharedString>) -> Stateful<Div> {
+pub fn to_end_button(label: impl Into<SharedString>, agent: AgentLook) -> Stateful<Div> {
     text_w(TYPE_SIDE_FACTS, TEXT, WEIGHT_MEDIUM)
         .id("shell-end")
         .debug_selector(|| "shell-end".to_string())
@@ -139,7 +144,7 @@ pub fn to_end_button(label: impl Into<SharedString>) -> Stateful<Div> {
         .flex()
         .items_center()
         .cursor_pointer()
-        .bg(color(TO_END_BG))
+        .bg(color(agent.grey(TO_END_BG)))
         .shadow(vec![BoxShadow {
             color: color_a(TO_END_SHADOW_A),
             offset: point(px(0.), px(4.)),
@@ -147,7 +152,7 @@ pub fn to_end_button(label: impl Into<SharedString>) -> Stateful<Div> {
             spread_radius: px(0.),
             inset: false,
         }])
-        .hover(|s| s.bg(color(QUIET_BUTTON_HOVER)))
+        .hover(move |s| s.bg(color(agent.grey(QUIET_BUTTON_HOVER))))
         .keeps_press()
         .child(label.into())
 }
@@ -182,9 +187,9 @@ pub fn question_answer(id: &'static str, label: impl Into<SharedString>) -> Stat
         .px(u(12.))
         .py(u(8.))
         .rounded(u(8.))
-        .bg(color(TO_END_BG))
+        .bg(color(TO_END_BG.claude))
         .cursor_pointer()
-        .hover(|s| s.bg(color(QUIET_BUTTON_HOVER)))
+        .hover(|s| s.bg(color(QUIET_BUTTON_HOVER.claude)))
         .child(label.into())
 }
 

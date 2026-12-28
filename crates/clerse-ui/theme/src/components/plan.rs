@@ -12,7 +12,7 @@ pub enum PlanMark {
     Done,
 }
 
-pub(super) fn progress_mark(mark: PlanMark) -> AnyElement {
+pub(super) fn progress_mark(mark: PlanMark, agent: AgentLook) -> AnyElement {
     let inner: AnyElement = match mark {
         PlanMark::Done => icon(Icon::Check, u(12.), color(TOOL_OK)).into_any_element(),
         PlanMark::Doing => {
@@ -24,7 +24,7 @@ pub(super) fn progress_mark(mark: PlanMark) -> AnyElement {
             .size(u(9.))
             .rounded_full()
             .border(u(1.5))
-            .border_color(color(TEXT_FAINT))
+            .border_color(color(agent.grey(QUOTE_LINE)))
             .into_any_element(),
     };
     div()
@@ -74,7 +74,7 @@ pub fn progress_list(
             .gap(u(9.))
             .px(u(10.))
             .py(u(4.))
-            .child(progress_mark(m))
+            .child(progress_mark(m, AgentLook::Claude))
             .child(row_text(t, m))
             .into_any_element()
     });
@@ -90,7 +90,7 @@ pub fn progress_list(
             .px(u(10.))
             .py(u(4.))
             .cursor_pointer()
-            .child(progress_mark(mark))
+            .child(progress_mark(mark, AgentLook::Claude))
             .child(row_text(t, mark))
             .on_click(move |_, w, cx| on(i, w, cx))
             .into_any_element()
@@ -139,6 +139,7 @@ pub fn progress_list(
 const PLAN_PILL_DROP: f32 = 6.;
 
 pub struct PlanFloat {
+    pub agent: AgentLook,
     pub steps: Vec<(String, PlanMark)>,
     pub open: bool,
     pub on_toggle: PlanDismiss,
@@ -148,6 +149,7 @@ pub struct PlanFloat {
 
 pub fn plan_float(id: impl Into<ElementId>, p: PlanFloat) -> AnyElement {
     let id: ElementId = id.into();
+    let grey = move |grey| color(p.agent.grey(grey));
     let entry = (id.clone(), "in");
     let total = p.steps.len();
     let done = p.steps.iter().filter(|s| s.1 == PlanMark::Done).count();
@@ -176,7 +178,7 @@ pub fn plan_float(id: impl Into<ElementId>, p: PlanFloat) -> AnyElement {
                 .size(u(14.))
                 .child(crate::shapes::progress_ring(
                     frac,
-                    color(PLAN_RING_TRACK),
+                    grey(PLAN_RING_TRACK),
                     color(PLAN_DONE),
                 )),
         )
@@ -219,7 +221,7 @@ pub fn plan_float(id: impl Into<ElementId>, p: PlanFloat) -> AnyElement {
                 .items_start()
                 .gap(u(9.))
                 .py(u(4.))
-                .child(progress_mark(m))
+                .child(progress_mark(m, p.agent))
                 .child(if m == PlanMark::Done {
                     t.line_through()
                 } else {
@@ -249,8 +251,8 @@ pub fn plan_float(id: impl Into<ElementId>, p: PlanFloat) -> AnyElement {
                             .px(u(9.))
                             .py(u(4.))
                             .rounded(u(7.))
-                            .bg(color(PLAN_BUTTON))
-                            .hover(|s| s.bg(color(PLAN_BUTTON_HOVER)))
+                            .bg(grey(PLAN_BUTTON))
+                            .hover(move |s| s.bg(grey(PLAN_BUTTON_HOVER)))
                             .child(
                                 text_w(12., PLAN_NOTE_LEAD, WEIGHT_MEDIUM)
                                     .group_hover("plan-pin", |s| s.text_color(color(TEXT)))
@@ -267,7 +269,7 @@ pub fn plan_float(id: impl Into<ElementId>, p: PlanFloat) -> AnyElement {
                             .px(u(9.))
                             .py(u(4.))
                             .rounded(u(7.))
-                            .hover(|s| s.bg(color(PLAN_BUTTON_HOVER)))
+                            .hover(move |s| s.bg(grey(PLAN_BUTTON_HOVER)))
                             .child(
                                 text_w(12., PLAN_MUTED, WEIGHT_MEDIUM)
                                     .group_hover("plan-dismiss", |s| s.text_color(color(TEXT)))
@@ -286,9 +288,9 @@ pub fn plan_float(id: impl Into<ElementId>, p: PlanFloat) -> AnyElement {
         .flex()
         .flex_col()
         .rounded(u(12.))
-        .bg(color_a(PLAN_FLOAT_BG))
+        .bg(color_a(p.agent.grey(PLAN_FLOAT_BG)))
         .border_1()
-        .border_color(color(PLAN_FLOAT_LINE))
+        .border_color(grey(PLAN_FLOAT_LINE))
         .shadow(vec![gpui::BoxShadow {
             color: color_a(PLAN_FLOAT_SHADOW),
             offset: gpui::point(gpui::px(0.), gpui::px(8.)),

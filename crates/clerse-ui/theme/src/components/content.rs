@@ -13,6 +13,7 @@ use gpui::{
 pub struct Prose {
     size: f32,
     color: u32,
+    agent: AgentLook,
     fade: Option<Fade>,
     line: f32,
     weight: FontWeight,
@@ -35,6 +36,7 @@ pub fn prose(size: f32) -> Prose {
     Prose {
         size,
         color: TEXT_PROSE,
+        agent: AgentLook::Claude,
         fade: None,
         line: PROSE_LINE,
         weight: WEIGHT_REGULAR,
@@ -48,6 +50,10 @@ pub fn prose(size: f32) -> Prose {
 impl Prose {
     pub fn color(mut self, c: u32) -> Self {
         self.color = c;
+        self
+    }
+    pub fn agent(mut self, agent: AgentLook) -> Self {
+        self.agent = agent;
         self
     }
     pub fn line(mut self, l: f32) -> Self {
@@ -154,7 +160,7 @@ impl Prose {
                 len: t.len(),
                 font,
                 color: color(c),
-                background_color: part.code.then(|| color(WINDOW_RAISED)),
+                background_color: part.code.then(|| color(self.agent.grey(CHAT_RAISED))),
                 underline: part.link.is_some().then(|| gpui::UnderlineStyle {
                     thickness: gpui::px(1.),
                     color: Some(color(ACCENT_TEXT)),
@@ -325,6 +331,7 @@ pub const HIDDEN_REPLY_TIP: &str = "Hidden reply: click to open";
 pub fn hidden_reply_line(
     id: usize,
     after_bubble: bool,
+    agent: AgentLook,
     on_open: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui::Stateful<Div> {
     let [top, bottom] = hidden_reply_margins(after_bubble);
@@ -347,7 +354,7 @@ pub fn hidden_reply_line(
                 .w_full()
                 .h(u(2.))
                 .rounded(u(2.))
-                .bg(color(WINDOW_HAIRLINE))
+                .bg(color(agent.grey(CHAT_LINE)))
                 .group_hover("rfold", |s| s.bg(color(TEXT_PLACEHOLDER))),
         )
 }
@@ -355,6 +362,7 @@ pub fn hidden_reply_line(
 pub fn reply_edit_mark(
     id: usize,
     showing_edit: bool,
+    agent: AgentLook,
     on_toggle: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let label = if showing_edit {
@@ -373,8 +381,8 @@ pub fn reply_edit_mark(
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .when(showing_edit, |d| d.bg(color(RMARK_ON_FILL)))
-        .hover(|s| s.bg(color(RMARK_HOVER)))
+        .when(showing_edit, |d| d.bg(color(agent.grey(RMARK_ON_FILL))))
+        .hover(move |s| s.bg(color(agent.grey(RMARK_HOVER))))
         .tooltip(text_tip(label))
         .on_click(move |_, w, cx| on_toggle(w, cx))
         .child(
@@ -426,16 +434,27 @@ pub fn bubble_capped(
     content: impl IntoElement,
     size: f32,
     mark: Option<MessageMark>,
+    agent: AgentLook,
     max_w: f32,
 ) -> Div {
-    bubble_box(content, size, mark).max_w(u(max_w))
+    bubble_box(content, size, mark, agent).max_w(u(max_w))
 }
 
-pub fn bubble_fit(content: impl IntoElement, size: f32, mark: Option<MessageMark>) -> Div {
-    bubble_box(content, size, mark).max_w(gpui::relative(BUBBLE_MAX))
+pub fn bubble_fit(
+    content: impl IntoElement,
+    size: f32,
+    mark: Option<MessageMark>,
+    agent: AgentLook,
+) -> Div {
+    bubble_box(content, size, mark, agent).max_w(gpui::relative(BUBBLE_MAX))
 }
 
-fn bubble_box(content: impl IntoElement, size: f32, mark: Option<MessageMark>) -> Div {
+fn bubble_box(
+    content: impl IntoElement,
+    size: f32,
+    mark: Option<MessageMark>,
+    agent: AgentLook,
+) -> Div {
     let k = size / TYPE_BUBBLE;
     div()
         .relative()
@@ -443,7 +462,7 @@ fn bubble_box(content: impl IntoElement, size: f32, mark: Option<MessageMark>) -
         .px(u(BUBBLE_PAD_X * k))
         .py(u(BUBBLE_PAD_Y * k))
         .rounded(u(BUBBLE_RADIUS * k))
-        .bg(color(BUBBLE_FILL))
+        .bg(color(agent.grey(BUBBLE_FILL)))
         .font_family(ui_font())
         .text_size(u(size))
         .line_height(gpui::relative(BUBBLE_LINE))
@@ -461,7 +480,7 @@ pub fn sent_files(files: impl IntoIterator<Item = AnyElement>) -> Div {
         .children(files)
 }
 
-pub fn sent_file(name: SharedString, glyph: Icon) -> Div {
+pub fn sent_file(name: SharedString, glyph: Icon, agent: AgentLook) -> Div {
     div()
         .flex_none()
         .h(u(24.))
@@ -470,7 +489,7 @@ pub fn sent_file(name: SharedString, glyph: Icon) -> Div {
         .gap(u(6.))
         .px(u(8.))
         .rounded(u(6.))
-        .bg(color(SENT_FILE_FILL))
+        .bg(color(agent.grey(SENT_FILE_FILL)))
         .child(icon(glyph, u(11.), color(TEXT_PLACEHOLDER)))
         .child(sent_name(TYPE_META, TEXT, name))
 }
@@ -479,6 +498,7 @@ pub fn sent_picture(
     name: SharedString,
     picture: Option<std::sync::Arc<gpui::RenderImage>>,
     (w, h): (f32, f32),
+    agent: AgentLook,
 ) -> Div {
     let place = div().w(u(w)).h(u(h));
     div()
@@ -489,7 +509,7 @@ pub fn sent_picture(
         .gap(u(4.))
         .p(u(4.))
         .rounded(u(6.))
-        .bg(color(SENT_FILE_FILL))
+        .bg(color(agent.grey(SENT_FILE_FILL)))
         .child(match picture {
             Some(p) => place.child(gpui::img(p).w(u(w)).h(u(h)).rounded(u(SENT_PICTURE_RADIUS))),
             None => place,
@@ -507,11 +527,11 @@ fn sent_name(size: f32, c: u32, name: SharedString) -> Div {
 
 pub const UNSENT_TIP: &str = "Not sent yet: type the message below";
 
-pub fn bubble_unsent(bubble: Div) -> Stateful<Div> {
+pub fn bubble_unsent(bubble: Div, agent: AgentLook) -> Stateful<Div> {
     bubble
         .bg(gpui::transparent_black())
         .border_1()
-        .border_color(color(UNSENT_LINE))
+        .border_color(color(agent.grey(UNSENT_LINE)))
         .text_color(color(UNSENT_TEXT))
         .id("unsent")
         .debug_selector(|| "unsent".into())
@@ -543,7 +563,7 @@ pub fn status_glyph(size: f32, k: f32, mark: ToolMark) -> Div {
         .child(glyph)
 }
 
-pub(super) fn tool_spinner(k: f32) -> Div {
+pub(super) fn tool_spinner(k: f32, agent: AgentLook) -> Div {
     let d = TOOL_SPIN * k;
     div()
         .relative()
@@ -555,7 +575,7 @@ pub(super) fn tool_spinner(k: f32) -> Div {
                 .size_full()
                 .rounded_full()
                 .border(u(1.5 * k))
-                .border_color(color(TOOL_SPIN_TRACK)),
+                .border_color(color(agent.grey(TOOL_SPIN_TRACK))),
         )
         .child(
             crate::motion::turning(Icon::SpinArc, crate::motion::SPINNER, color(ACCENT_TEXT))
@@ -624,7 +644,7 @@ fn after_counts(note: &str) -> (&str, &str) {
 pub const ASKED: &str = "Asked:";
 
 pub fn tool_row_warned(
-    size: f32,
+    (size, agent): (f32, AgentLook),
     wrench: Option<u32>,
     text: ToolText,
     dash: Option<AnyElement>,
@@ -645,7 +665,7 @@ pub fn tool_row_warned(
     let k = size / TOOL_ROW_TYPE;
     let failed = mark == ToolMark::Failed;
     let mark: AnyElement = match mark {
-        ToolMark::Running => tool_spinner(k).into_any_element(),
+        ToolMark::Running => tool_spinner(k, agent).into_any_element(),
         m => status_glyph(size, k, m).into_any_element(),
     };
     let (lead_c, rest_c) = if failed {
@@ -802,7 +822,7 @@ pub fn failed_row(size: f32, why: &str, more: Option<(ElementId, String)>) -> Di
         })
 }
 
-pub fn failed_retry(size: f32) -> Div {
+pub fn failed_retry(size: f32, agent: AgentLook) -> Div {
     let k = size / TOOL_ROW_TYPE;
     div()
         .flex_none()
@@ -812,19 +832,19 @@ pub fn failed_retry(size: f32) -> Div {
         .py(u(2. * k))
         .rounded(u(6.))
         .border_1()
-        .border_color(color(FAILED_RETRY_LINE))
+        .border_color(color(agent.grey(FAILED_RETRY_LINE)))
         .cursor_pointer()
-        .hover(|s| s.bg(color(FAILED_RETRY_HOVER)))
+        .hover(move |s| s.bg(color(agent.grey(FAILED_RETRY_HOVER))))
         .child(mono(12. * k, TEXT_PROSE).child("Retry"))
 }
 
-pub fn account_line(k: f32, words: impl Into<SharedString>) -> Div {
+pub fn account_line(k: f32, words: impl Into<SharedString>, agent: AgentLook) -> Div {
     let rule = || {
         div()
             .flex_1()
             .min_w(u(12.))
             .h(gpui::px(1.))
-            .bg(color(WINDOW_HAIRLINE))
+            .bg(color(agent.grey(CHAT_LINE)))
     };
     div()
         .w_full()
@@ -864,7 +884,7 @@ pub type PlanDismiss = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub type ItemHandler = std::rc::Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-pub fn tool_dash(size: f32) -> Div {
+pub fn tool_dash(size: f32, agent: AgentLook) -> Div {
     let k = size / TOOL_ROW_TYPE;
     div()
         .flex_none()
@@ -876,7 +896,7 @@ pub fn tool_dash(size: f32) -> Div {
         .group_hover("tool-line", |s| s.opacity(1.))
         .rounded(u(4.))
         .group("tool-dash")
-        .hover(|s| s.bg(color(TOOL_FOLD_HOVER)))
+        .hover(move |s| s.bg(color(agent.grey(TOOL_FOLD_HOVER))))
         .child(
             icon(Icon::Minus, u(size), color(TEXT_PLACEHOLDER))
                 .group_hover("tool-dash", |s| s.text_color(color(TEXT))),

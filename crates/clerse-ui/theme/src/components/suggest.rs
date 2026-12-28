@@ -167,7 +167,7 @@ pub fn suggest_list(
     rows: &[SuggestRow],
     cursor: usize,
     scroll: &SuggestScroll,
-    closing: bool,
+    (closing, agent): (bool, AgentLook),
     key: impl Into<ElementId>,
     on_pick: PickHandler,
 ) -> AnyElement {
@@ -183,8 +183,17 @@ pub fn suggest_list(
         .flex_col()
         .gap(u(SUGGEST_ROW_GAP))
         .children(range.filter_map(|i| {
-            rows.get(i)
-                .map(|r| suggest_row(i, r, i == cursor, g.row_h, messages_w, on_pick.clone()))
+            rows.get(i).map(|r| {
+                suggest_row(
+                    i,
+                    r,
+                    i == cursor,
+                    g.row_h,
+                    messages_w,
+                    agent,
+                    on_pick.clone(),
+                )
+            })
         }));
     SuggestList {
         g,
@@ -192,6 +201,7 @@ pub fn suggest_list(
         scroll: scroll.clone(),
         closing,
         key: key.into(),
+        agent,
     }
     .into_any_element()
 }
@@ -203,6 +213,7 @@ struct SuggestList {
     scroll: SuggestScroll,
     closing: bool,
     key: ElementId,
+    agent: AgentLook,
 }
 
 impl RenderOnce for SuggestList {
@@ -213,6 +224,7 @@ impl RenderOnce for SuggestList {
             scroll,
             closing,
             key,
+            agent,
         } = self;
         let k = f32::from(window.rem_size()) / 16.;
         let at = scroll.at().clamp(0., g.max_scroll());
@@ -240,7 +252,7 @@ impl RenderOnce for SuggestList {
             .w(u(g.body.size.width))
             .h_full()
             .child(bar);
-        let list = bulge(g, rows.into_any_element(), closing, key);
+        let list = bulge(g, rows.into_any_element(), closing, key, agent);
         div()
             .relative()
             .on_scroll(move |_, _, cx| {
@@ -293,6 +305,7 @@ pub fn suggest_message(
     text: impl Into<SharedString>,
     closing: bool,
     key: impl Into<ElementId>,
+    agent: AgentLook,
 ) -> AnyElement {
     let (py, px_) = SUGGEST_MSG_PAD;
     let msg = div()
@@ -304,7 +317,7 @@ pub fn suggest_message(
         .line_height(u(SUGGEST_MSG_LINE))
         .text_color(color(TEXT_SECONDARY))
         .child(text.into());
-    bulge(g, msg.into_any_element(), closing, key)
+    bulge(g, msg.into_any_element(), closing, key, agent)
 }
 
 fn bulge(
@@ -312,6 +325,7 @@ fn bulge(
     inner: AnyElement,
     closing: bool,
     key: impl Into<ElementId>,
+    agent: AgentLook,
 ) -> AnyElement {
     let (w, h) = (g.body.size.width, g.body.size.height);
     let shape = canvas(
@@ -324,7 +338,7 @@ fn bulge(
                 size(f32::from(b.size.width) - 2. * j, f32::from(b.size.height)),
             );
             if let Some(path) = suggest_outline(body, k).to_path(None) {
-                window.paint_path(path, color(SUGGEST_BG));
+                window.paint_path(path, color(agent.grey(SUGGEST_BG)));
             }
         },
     )
@@ -397,8 +411,10 @@ fn suggest_row(
     on: bool,
     row_h: f32,
     messages_w: f32,
+    agent: AgentLook,
     on_pick: PickHandler,
 ) -> AnyElement {
+    let lit = color(agent.grey(SUGGEST_ROW_ON));
     let (py, px_) = SUGGEST_ROW_PAD;
     let line = div()
         .id(ElementId::NamedInteger("suggest-row".into(), i as u64))
@@ -421,8 +437,8 @@ fn suggest_row(
     let line = line
         .rounded(u(SUGGEST_ROW_RADIUS))
         .cursor_pointer()
-        .when(on, |d| d.bg(color(SUGGEST_ROW_ON)))
-        .hover(|st| st.bg(color(SUGGEST_ROW_ON)))
+        .when(on, |d| d.bg(lit))
+        .hover(|st| st.bg(lit))
         .on_click(move |_, w, cx| {
             cx.stop_propagation();
             on_pick(i, w, cx);

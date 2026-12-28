@@ -59,7 +59,7 @@ impl ThreadWindow {
             Facts::Shell(f) => {
                 let running = matches!(f.time, ShellTime::Since(_));
                 let stop = running.then(|| {
-                    ui::quiet_button("shell-stop", "Stop", SIDE_NOTE)
+                    ui::quiet_button("shell-stop", "Stop", SIDE_NOTE, self.shown_agent())
                         .on_click(self.emit_click(WinEvent::Side(self.win.id, SideHit::Stop)))
                         .into_any_element()
                 });
@@ -76,19 +76,23 @@ impl ThreadWindow {
                     f.state.clone().into(),
                     time,
                     stop,
+                    self.shown_agent(),
                 ));
             }
         };
-        Some(ui::side_facts(SideFacts {
-            task: f.task.clone().into(),
-            mark: f.mark,
-            state: state_word(f.mark).into(),
-            steps: (f.steps.iter())
-                .map(|s| (s.text.clone().into(), s.state.into()))
-                .collect(),
-            nums: f.nums.clone().into(),
-            why: f.why.clone().map(Into::into),
-        }))
+        Some(ui::side_facts(
+            SideFacts {
+                task: f.task.clone().into(),
+                mark: f.mark,
+                state: state_word(f.mark).into(),
+                steps: (f.steps.iter())
+                    .map(|s| (s.text.clone().into(), s.state.into()))
+                    .collect(),
+                nums: f.nums.clone().into(),
+                why: f.why.clone().map(Into::into),
+            },
+            self.shown_agent(),
+        ))
     }
 
     fn newest_line(&self) -> Option<u64> {
@@ -128,7 +132,11 @@ impl ThreadWindow {
                 });
             }
         };
-        Some(ui::to_end_button(label).on_click(go).into_any_element())
+        Some(
+            ui::to_end_button(label, self.shown_agent())
+                .on_click(go)
+                .into_any_element(),
+        )
     }
 
     pub(super) fn follow_slack(&self) -> Pixels {

@@ -50,7 +50,7 @@ fn tool_mark(s: crate::canvas::scene::ToolState) -> ui::ToolMark {
 
 pub fn tool_view(
     it: &Item,
-    size: f32,
+    (size, agent): (f32, ui::AgentLook),
     key: &str,
     on: Option<ToolHandler>,
     can_open: bool,
@@ -60,7 +60,7 @@ pub fn tool_view(
     let dash = |id: String, finished: bool| -> Option<AnyElement> {
         let on = on.clone().filter(|_| finished)?;
         Some(
-            ui::tool_dash(size)
+            ui::tool_dash(size, agent)
                 .debug_selector({
                     let sel = id.clone();
                     move || sel
@@ -87,7 +87,7 @@ pub fn tool_view(
         row.debug_selector(move || sel)
             .id(SharedString::from(id))
             .cursor_pointer()
-            .hover(|s| s.bg(color(WINDOW_RAISED)))
+            .hover(move |s| s.bg(color(agent.grey(CHAT_RAISED))))
             .on_click(move |_, w, cx| on(click, w, cx))
             .when_some(tip, |d, tip| d.tooltip(ui::text_tip(tip)))
             .into_any_element()
@@ -115,7 +115,7 @@ pub fn tool_view(
     };
     let one = |r: &ToolRow, wrench: Option<u32>| {
         let row = ui::tool_row_warned(
-            size,
+            (size, agent),
             wrench,
             ui::ToolText {
                 lead: &r.verb,
@@ -143,7 +143,7 @@ pub fn tool_view(
         Item::Changed(c) => {
             let r = &c.row;
             ui::tool_row_warned(
-                size,
+                (size, agent),
                 Some(TEXT_HINT),
                 ui::ToolText {
                     lead: &r.verb,
@@ -171,7 +171,7 @@ pub fn tool_view(
             });
             let (counts, note) = summary_end(g);
             let head = ui::tool_row_warned(
-                size,
+                (size, agent),
                 Some(if lit { ACCENT_TEXT } else { TEXT_HINT }),
                 ui::ToolText {
                     lead: &g.lead,
@@ -183,7 +183,7 @@ pub fn tool_view(
                 tool_mark(g.state),
                 mark,
             )
-            .when(lit, |d| d.bg(color(WINDOW_RAISED)));
+            .when(lit, |d| d.bg(color(agent.grey(CHAT_RAISED))));
             let head = line(
                 head,
                 format!("tools-{key}"),
@@ -210,7 +210,7 @@ pub fn tool_view(
             div().w_full().child(head).children(rows).into_any_element()
         }
         Item::Plan(_) | Item::PlanNote { .. } => {
-            plan_line(size, it.plan_note().unwrap_or_default(), key, on)
+            plan_line((size, agent), it.plan_note().unwrap_or_default(), key, on)
         }
         Item::Stopped(t) => ui::stopped_row(size, t.as_deref()).into_any_element(),
         Item::Quiet(text) => {
@@ -221,7 +221,7 @@ pub fn tool_view(
         }
         Item::Failed { why, more } => {
             let retry = on.map(|on| {
-                ui::failed_retry(size)
+                ui::failed_retry(size, agent)
                     .id(SharedString::from(format!("retry-{key}")))
                     .debug_selector(|| "retry".to_string())
                     .tooltip(ui::text_tip(RETRY_TIP))
@@ -237,16 +237,16 @@ pub fn tool_view(
         Item::Woken(text) => {
             ui::shell_news(size / TOOL_ROW_TYPE, text.clone(), div()).into_any_element()
         }
-        Item::NowOn(text) => ui::account_line(size / TOOL_ROW_TYPE, text.clone())
+        Item::NowOn(text) => ui::account_line(size / TOOL_ROW_TYPE, text.clone(), agent)
             .debug_selector(|| "now-on".to_string())
             .into_any_element(),
-        Item::Compacted(text) => ui::account_line(size / TOOL_ROW_TYPE, text.clone())
+        Item::Compacted(text) => ui::account_line(size / TOOL_ROW_TYPE, text.clone(), agent)
             .debug_selector(|| "compacted".to_string())
             .into_any_element(),
         Item::ShellRights { shell, text } => {
             let shell = *shell;
             let stop = on.map(|on| {
-                ui::quiet_button(format!("rights-stop-{shell}"), "Stop", SHELL_TELL)
+                ui::quiet_button(format!("rights-stop-{shell}"), "Stop", SHELL_TELL, agent)
                     .mr(u(-8.))
                     .on_click(move |_, w, cx| on(ToolClick::StopShell(shell), w, cx))
             });
@@ -259,7 +259,7 @@ pub fn tool_view(
                     0 | 1 => "Stop".to_owned(),
                     n => format!("Stop {n} agents"),
                 };
-                ui::quiet_button("agents-rights-stop", says, SHELL_TELL)
+                ui::quiet_button("agents-rights-stop", says, SHELL_TELL, agent)
                     .mr(u(-8.))
                     .on_click(move |_, w, cx| on(ToolClick::StopAgents(reply), w, cx))
             });
@@ -270,26 +270,29 @@ pub fn tool_view(
             shell,
             text,
             told,
-            agent,
+            agent: name,
         } => {
             let k = size / TOOL_ROW_TYPE;
             let shell = *shell;
             let end = match on.filter(|_| !told) {
-                Some(on) => {
-                    ui::quiet_button(format!("tell-{shell}"), format!("Tell {agent}"), SHELL_TELL)
-                        .mr(u(-8.))
-                        .on_click(move |_, w, cx| on(ToolClick::TellShell(shell), w, cx))
-                        .into_any_element()
-                }
-                None if *told => ui::shell_told(k, format!("told {agent}")).into_any_element(),
+                Some(on) => ui::quiet_button(
+                    format!("tell-{shell}"),
+                    format!("Tell {name}"),
+                    SHELL_TELL,
+                    agent,
+                )
+                .mr(u(-8.))
+                .on_click(move |_, w, cx| on(ToolClick::TellShell(shell), w, cx))
+                .into_any_element(),
+                None if *told => ui::shell_told(k, format!("told {name}")).into_any_element(),
                 None => div().into_any_element(),
             };
             ui::shell_news(k, text.clone(), end).into_any_element()
         }
         Item::ToolsFolded(tools) => {
             let k = size / TOOL_ROW_TYPE;
-            let (wrenches, _) = wrenches(tools, size, key, on.clone(), can_open);
-            let (tail, _) = tools_tail(tools, size, key, on);
+            let (wrenches, _) = wrenches(tools, (size, agent), key, on.clone(), can_open);
+            let (tail, _) = tools_tail(tools, (size, agent), key, on);
             div()
                 .relative()
                 .w_full()
@@ -376,7 +379,7 @@ pub fn tail_of(tools: &[Item]) -> (String, ui::ToolMark) {
 
 pub fn wrenches(
     tools: &[Item],
-    size: f32,
+    (size, agent): (f32, ui::AgentLook),
     key: &str,
     on: Option<ToolHandler>,
     can_open: bool,
@@ -399,7 +402,7 @@ pub fn wrenches(
             };
             let sel = format!("wrench-{key}-{n}");
             let label = tool_label(t);
-            let w = ui::tool_wrench(k)
+            let w = ui::tool_wrench(k, agent)
                 .id(SharedString::from(sel.clone()))
                 .debug_selector(move || sel);
             match (on.clone(), click) {
@@ -416,14 +419,14 @@ pub fn wrenches(
 
 pub fn tools_tail(
     tools: &[Item],
-    size: f32,
+    (size, agent): (f32, ui::AgentLook),
     key: &str,
     on: Option<ToolHandler>,
 ) -> (AnyElement, f32) {
     let k = size / TOOL_ROW_TYPE;
     let (time, mark) = tail_of(tools);
     let sel = format!("tools-unfold-{key}");
-    let unfold = ui::tool_unfold(k)
+    let unfold = ui::tool_unfold(k, agent)
         .id(SharedString::from(sel.clone()))
         .debug_selector(move || sel)
         .tooltip(ui::text_tip(UNFOLD_TIP));
@@ -435,7 +438,10 @@ pub fn tools_tail(
         None => unfold.into_any_element(),
     };
     let w = ui::tool_tail_w(&time, k);
-    (ui::tool_tail(k, &time, mark, unfold).into_any_element(), w)
+    (
+        ui::tool_tail((k, agent), &time, mark, unfold).into_any_element(),
+        w,
+    )
 }
 
 pub fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>, plain: u32) -> Vec<ui::CodeRun> {
@@ -602,14 +608,14 @@ pub fn full_composer(
     let Some(v) = view else {
         return ui::Composer::full(slot, state).on_hit(move |h, w, cx| hit(h, w, cx));
     };
-    let has_numbers = state.context.share.is_some();
+    let (agent, has_numbers) = (state.agent, state.context.share.is_some());
     let mut c = ui::Composer::full(slot, state)
         .chips(v.chips.clone())
         .cue(v.cue.as_ref().map(|s| SharedString::from(s.clone())))
         .picker(v.picker.clone())
         .on_hit(move |h, w, cx| hit(h, w, cx));
     if let Some(s) = &v.suggest {
-        let (list, at) = suggest_list(s, v.suggest_closing, composer_w, on_hit);
+        let (list, at) = suggest_list(s, v.suggest_closing, agent, composer_w, on_hit);
         c = c.suggest(list, at);
     }
     let mut context = context.clone();
@@ -631,6 +637,7 @@ pub fn full_composer(
 fn suggest_list(
     s: &SuggestView,
     closing: bool,
+    agent: ui::AgentLook,
     composer_w: f32,
     on_hit: ui::HitHandler,
 ) -> (AnyElement, gpui::Point<f32>) {
@@ -660,13 +667,13 @@ fn suggest_list(
             );
             let pick: ui::PickHandler =
                 Rc::new(move |i, w, cx| on_hit(ComposerHit::Suggest(i), w, cx));
-            let list = ui::suggest_list(g, rows, *cursor, scroll, closing, key, pick);
+            let list = ui::suggest_list(g, rows, *cursor, scroll, (closing, agent), key, pick);
             (list, g.origin())
         }
         SuggestBody::Message(text) => {
             let g = ui::suggest_message_geom(at_zero, text);
             (
-                ui::suggest_message(g, text.clone(), closing, key),
+                ui::suggest_message(g, text.clone(), closing, key, agent),
                 g.origin(),
             )
         }
@@ -719,7 +726,7 @@ pub fn turn_time_room(big: bool) -> (f32, f32) {
 }
 
 fn plan_line(
-    size: f32,
+    (size, agent): (f32, ui::AgentLook),
     (done, total): (usize, usize),
     key: &str,
     on: Option<ToolHandler>,
@@ -732,7 +739,7 @@ fn plan_line(
         .id(SharedString::from(format!("plan-note-{key}")))
         .debug_selector(|| "plan-note".to_string())
         .cursor_pointer()
-        .hover(|s| s.bg(color(ATTACH_OPEN)))
+        .hover(move |s| s.bg(color(agent.grey(PLAN_NOTE_HOVER))))
         .on_click(move |_, w, cx| on(ToolClick::Plan, w, cx));
     div().flex().child(note).into_any_element()
 }

@@ -6,6 +6,7 @@ use clerse_genui::lang::split;
 use clerse_genui::motion::{Motion, Spring};
 use clerse_genui::pace::Pace;
 use clerse_genui::paint::{Place, Ruler, paint};
+use clerse_theme::components::AgentLook;
 use clerse_theme::motion::breath;
 use clerse_theme::tokens::*;
 use gpui::{
@@ -207,7 +208,7 @@ impl Player {
             .text_size(px(12.5))
             .text_color(color(if on { TEXT } else { TEXT_SECONDARY }))
             .bg(color(if on { SEGMENT_SELECTED } else { WINDOW }))
-            .hover(|s| s.bg(color(WIN_CTL_HOVER)))
+            .hover(|s| s.bg(color(WIN_CTL_HOVER.claude)))
             .child(SharedString::from(label.to_string()))
             .on_click(cx.listener(move |p, _, _, cx| {
                 f(p);
@@ -296,7 +297,9 @@ impl Render for Player {
                         at: (x, y),
                         scale: 1.,
                     };
-                    window.with_content_mask(Some(mask), |w| paint(&frame, place, b, pulse, w, cx));
+                    window.with_content_mask(Some(mask), |w| {
+                        paint(&frame, place, b, (pulse, AgentLook::Claude), w, cx);
+                    });
                     let ms = start.elapsed().as_secs_f32() * 1000.;
                     me.update(cx, |p, _| p.stats.paint.push(ms));
                 },
@@ -354,7 +357,7 @@ impl Render for Player {
                         .px_4()
                         .py_2()
                         .rounded(px(BUBBLE_RADIUS))
-                        .bg(color(BUBBLE_FILL))
+                        .bg(color(BUBBLE_FILL.claude))
                         .text_color(color(TEXT))
                         .text_size(px(14.))
                         .child(SharedString::from(s.prompt.clone())),

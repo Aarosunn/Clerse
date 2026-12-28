@@ -266,6 +266,7 @@ pub fn note_page(words: Markdown, hint: SharedString) -> Div {
 struct Ctx<'a> {
     size: f32,
     color: u32,
+    agent: AgentLook,
     line: f32,
     growing: bool,
     measures: &'static Measures,
@@ -281,6 +282,7 @@ impl Ctx<'static> {
         let Ctx {
             size,
             color,
+            agent,
             line,
             growing,
             measures,
@@ -290,7 +292,7 @@ impl Ctx<'static> {
             marker_room: _,
             lit_above: _,
         } = self;
-        (size, color, line, growing, measures)
+        (size, color, agent, line, growing, measures)
     }
 }
 
@@ -364,6 +366,7 @@ pub fn markdown_shared(blocks: Blocks, size: f32) -> Markdown {
         cx: Ctx {
             size,
             color: TEXT_PROSE,
+            agent: AgentLook::Claude,
             line: PROSE_LINE,
             growing: false,
             measures: &REPLY,
@@ -388,6 +391,10 @@ pub fn markdown_shared(blocks: Blocks, size: f32) -> Markdown {
 impl Markdown {
     pub fn color(mut self, c: u32) -> Self {
         self.cx.color = c;
+        self
+    }
+    pub fn agent(mut self, agent: AgentLook) -> Self {
+        self.cx.agent = agent;
         self
     }
     pub fn line(mut self, l: f32) -> Self {
@@ -619,6 +626,7 @@ fn blocks_gap<'a>(
 fn prose_of(inlines: &[Inline], cx: Ctx, size: f32) -> Prose {
     prose(size)
         .color(cx.color)
+        .agent(cx.agent)
         .line(cx.line)
         .flush()
         .inlines(inlines)
@@ -721,6 +729,7 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
                     source: text,
                     ended: !cx.growing,
                     size: cx.size,
+                    agent: cx.agent,
                     code,
                 }),
                 None => code,
@@ -729,7 +738,7 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
         Block::Quote(inner) => div()
             .pl(u(cx.size * 0.9))
             .border_l(u(2.))
-            .border_color(color(TEXT_FAINT))
+            .border_color(color(cx.agent.grey(QUOTE_LINE)))
             .child(blocks(
                 inner,
                 Ctx {
@@ -746,13 +755,16 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
                 .w_full()
                 .h(u(cx.size * 0.6 + 1.))
                 .pt(u(cx.size * 0.3))
-                .child(div().h(gpui::px(1.)).bg(color(WINDOW_HAIRLINE)));
+                .child(div().h(gpui::px(1.)).bg(color(cx.agent.grey(CHAT_LINE))));
             lit(rule, cx, 0.)
         }
         Block::Table(t) => {
             let id = SharedString::from(format!("table{path}"));
             let prose = |inlines: &[Inline], size| prose_of(inlines, cx, size);
-            md_table(id, t, cx.size, cx.growing, prose, || cx.next_light()).into_any_element()
+            md_table(id, t, cx.size, cx.agent, cx.growing, prose, || {
+                cx.next_light()
+            })
+            .into_any_element()
         }
         Block::Formula(source) => {
             let formula = ReplyFormula {
@@ -802,7 +814,7 @@ fn list(
             };
             let mark = match (it.task, ordered) {
                 (Some(done), _) => {
-                    let drawn = task_box(done, cx.size * cx.measures.checkbox);
+                    let drawn = task_box(done, cx.size * cx.measures.checkbox, cx.agent);
                     mark().child(match cx.note {
                         Some(note) => {
                             let row_height = lh + cx.size * cx.measures.item_gap;
@@ -849,7 +861,7 @@ fn list(
 const TASK_BOX: f32 = 0.95;
 const CODE_RADIUS: f32 = 8.;
 
-pub(super) fn task_box(done: bool, size: f32) -> Div {
+pub(super) fn task_box(done: bool, size: f32, agent: AgentLook) -> Div {
     let b = div()
         .size(u(size * TASK_BOX))
         .flex_none()
@@ -861,7 +873,8 @@ pub(super) fn task_box(done: bool, size: f32) -> Div {
         b.bg(color(CHECKBOX_FILL))
             .child(icon(Icon::Check, u(size * 0.72), color(MENU_CARD)))
     } else {
-        b.border_1().border_color(color(CHECKBOX_BORDER))
+        b.border_1()
+            .border_color(color(agent.grey(CHECKBOX_BORDER)))
     }
 }
 
@@ -897,7 +910,7 @@ fn code_block(
         .min_w_0()
         .overflow_hidden()
         .rounded(u(CODE_RADIUS))
-        .bg(color(WINDOW_RAISED))
+        .bg(color(cx.agent.grey(CHAT_RAISED)))
         .relative()
         .flex()
         .flex_col()

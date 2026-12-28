@@ -17,7 +17,7 @@ use crate::score;
 pub use walk::Turned;
 
 pub const SERIES: [u32; 4] = [0xD06A48, 0x4F8FC4, 0x9A9A35, 0xB06FBC];
-pub const PANEL: u32 = MENU_CARD;
+pub const PANEL: Grey = FIGURE_PANEL;
 const WIRE: u32 = 0x8F8883;
 const PAD: f32 = 16.;
 const GAP: f32 = 12.;
@@ -508,7 +508,7 @@ fn stretch(n: &mut Node, h: f32) {
 
 fn panel_box(key: &str) -> Node {
     let mut n = Node::rect(key, PANEL, 12.)
-        .stroke(WINDOW_HAIRLINE, 1.)
+        .stroke(CHAT_LINE, 1.)
         .enter(Enter::Rise);
     n.clip = true;
     n
@@ -662,7 +662,7 @@ pub fn number(key: &str, v: f64, unit: &str, font: Font, color: u32) -> Node {
             decimals,
             unit: around(unit),
             font,
-            color,
+            color: color.into(),
             center: false,
         },
     );
@@ -702,11 +702,11 @@ fn steps(cx: &Cx, items: &[Value], w: f32) -> Node {
         let mut s = Node::group(format!("s{i}"));
         let cy = 10.;
         let ring = if active {
-            ACCENT_OUTLINE
+            Grey::from(ACCENT_OUTLINE)
         } else if blocked {
-            DANGER
+            Grey::from(DANGER)
         } else {
-            TEXT_FAINT
+            QUOTE_LINE
         };
         s.push(
             Node::rect("dot", PANEL, 9.)
@@ -753,7 +753,7 @@ fn steps(cx: &Cx, items: &[Value], w: f32) -> Node {
         g.push(Node::line(
             format!("l{i}"),
             vec![(10., d[0] + 12.), (10., d[1] - 12.)],
-            WINDOW_HAIRLINE,
+            CHAT_LINE,
             1.5,
         ));
     }
@@ -812,7 +812,7 @@ fn option(m: &dyn Measure, key: &str, a: &Args, w: f32) -> Node {
             *fill = None;
         }
         n.push(ring);
-        let mut p = Node::rect("tag", FOCUS_PILL, 10.)
+        let mut p = Node::rect("tag", FIGURE_MARKED, 10.)
             .at(w - PAD - tag_w, PAD)
             .size(tag_w, 20.)
             .enter(Enter::Pop);

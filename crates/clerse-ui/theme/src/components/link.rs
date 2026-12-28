@@ -163,7 +163,7 @@ pub fn link_panel(p: LinkPanel) -> gpui::Stateful<Div> {
     });
     let open = (p.on_open).map(|on| popout_button("link-open", "Open", true, on));
     let copy = popout_button("link-copy", "Copy", false, p.on_copy);
-    panel_box("link-panel".into(), true)
+    panel_box("link-panel".into(), true, AgentLook::Claude)
         .debug_selector(|| "link-panel".into())
         .w(u(CARD_W))
         .flex_col()

@@ -104,6 +104,7 @@ struct Popup {
 pub struct ContextPanel {
     id: ElementId,
     data: ContextData,
+    agent: AgentLook,
     on_close: Option<CloseFn>,
     popup: Option<Popup>,
 }
@@ -112,12 +113,18 @@ pub fn context_panel(id: impl Into<ElementId>, data: ContextData) -> ContextPane
     ContextPanel {
         id: id.into(),
         data,
+        agent: AgentLook::Claude,
         on_close: None,
         popup: None,
     }
 }
 
 impl ContextPanel {
+    fn agent(mut self, agent: AgentLook) -> Self {
+        self.agent = agent;
+        self
+    }
+
     fn popup(mut self, popup: Popup) -> Self {
         self.popup = Some(popup);
         self
@@ -141,6 +148,8 @@ fn items_h(n: usize) -> f32 {
 impl RenderOnce for ContextPanel {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let d = self.data;
+        let agent = self.agent;
+        let grey = move |of: Grey| color(agent.grey(of));
         let panel_id = self.id.clone();
         let max_h = self.popup.as_ref().map(|p| p.max_h);
         let state = match self.popup {
@@ -178,7 +187,7 @@ impl RenderOnce for ContextPanel {
                 .rounded(u(5.))
                 .cursor_pointer()
                 .group("ctx-close")
-                .hover(|s| s.bg(color(CONTROL_FILL)))
+                .hover(move |s| s.bg(grey(CHAT_CONTROL)))
                 .child(close_x(TEXT_PLACEHOLDER, "ctx-close"))
                 .on_click(move |_, w, cx| {
                     if let Some(f) = &on {
@@ -245,7 +254,7 @@ impl RenderOnce for ContextPanel {
                 text(TYPE_BTW_ACTION, TEXT_SECONDARY).child(SharedString::from(d.verdict.clone())),
             );
 
-        let row_color = |i: usize| d.rows.get(i).map_or(CTX_TRACK, |r| r.color);
+        let row_color = |i: usize| d.rows.get(i).map_or(agent.grey(CTX_TRACK), |r| r.color);
         let segment = |si: usize, share: f32| {
             let kind = d.bar[si].kind;
             let seg = div()
@@ -253,7 +262,7 @@ impl RenderOnce for ContextPanel {
                 .h_full()
                 .flex_basis(gpui::relative(share.max(0.)))
                 .min_w(u(SEG_MIN))
-                .when(si > 0, |s| s.border_l_1().border_color(color(CTX_PANEL_BG)))
+                .when(si > 0, |s| s.border_l_1().border_color(grey(CTX_PANEL_BG)))
                 .when_some(bar_tip(&d, kind), |s, tip| s.tooltip(text_tip(tip)));
             match kind {
                 CtxBarKind::Row(i) => {
@@ -267,7 +276,7 @@ impl RenderOnce for ContextPanel {
                 CtxBarKind::Free => seg.flex_none().min_w_0(),
                 CtxBarKind::Reserve => {
                     seg.flex_none()
-                        .bg(gpui::pattern_slash(color(CTX_HATCH), 2., 5.))
+                        .bg(gpui::pattern_slash(grey(CTX_HATCH), 2., 5.))
                 }
             }
         };
@@ -292,7 +301,7 @@ impl RenderOnce for ContextPanel {
             .h(u(BAR_H))
             .rounded(u(5.))
             .overflow_hidden()
-            .bg(color(CTX_TRACK))
+            .bg(grey(CTX_TRACK))
             .child(fill)
             .children(rest.iter().map(|(i, s)| segment(*i, s.frac)));
 
@@ -321,8 +330,8 @@ impl RenderOnce for ContextPanel {
                     .px(u(6.))
                     .py(u(5.))
                     .rounded(u(7.))
-                    .when(lit, |s| s.bg(color(CONTROL_FILL)))
-                    .hover(|s| s.bg(color(CONTROL_FILL)))
+                    .when(lit, move |s| s.bg(grey(CHAT_CONTROL)))
+                    .hover(move |s| s.bg(grey(CHAT_CONTROL)))
                     .on_hover(set_hover(i, &state))
                     .child(icon(r.icon, u(ROW_ICON), color(r.color)))
                     .child(
@@ -344,7 +353,7 @@ impl RenderOnce for ContextPanel {
                             .h(u(4.))
                             .flex_none()
                             .rounded(u(2.))
-                            .bg(color(CTX_TRACK))
+                            .bg(grey(CTX_TRACK))
                             .overflow_hidden()
                             .child(
                                 div()
@@ -422,7 +431,7 @@ impl RenderOnce for ContextPanel {
                 div().flex_none().child(head).children(items)
             });
 
-        let arrow = open.is_empty().then(arrow);
+        let arrow = open.is_empty().then(|| arrow(agent));
         let measure = open.is_empty().then(|| {
             gpui::canvas(move |b, _, _| closed_h.set(b.size.height), |_, _, _, _| {})
                 .absolute()
@@ -437,16 +446,16 @@ impl RenderOnce for ContextPanel {
                 .mt(u(6.))
                 .pt(u(6.))
                 .border_t_1()
-                .border_color(color(ROW_DIVIDER))
+                .border_color(grey(CHAT_RULE))
                 .children(d.dim.iter().map(|r| {
                     let swatch = div().w(u(12.)).h(u(8.)).flex_none().rounded(u(2.));
                     let swatch = match r.swatch {
-                        CtxSwatch::Free => swatch.border_1().border_color(color(CTX_SWATCH_BORDER)),
+                        CtxSwatch::Free => swatch.border_1().border_color(grey(CTX_SWATCH_BORDER)),
                         CtxSwatch::Reserve => swatch
                             .border_1()
-                            .border_color(color(CTX_SWATCH_BORDER))
-                            .bg(gpui::pattern_slash(color(CTX_HATCH), 2., 5.)),
-                        CtxSwatch::Deferred => swatch.bg(color(CTX_SWATCH_BORDER)),
+                            .border_color(grey(CTX_SWATCH_BORDER))
+                            .bg(gpui::pattern_slash(grey(CTX_HATCH), 2., 5.)),
+                        CtxSwatch::Deferred => swatch.bg(grey(CTX_SWATCH_BORDER)),
                     };
                     div()
                         .flex()
@@ -491,9 +500,9 @@ impl RenderOnce for ContextPanel {
             .px(u(14.))
             .pb(u(10.))
             .rounded(u(16.))
-            .bg(color(CTX_PANEL_BG))
+            .bg(grey(CTX_PANEL_BG))
             .border_1()
-            .border_color(color(CTX_PANEL_BORDER))
+            .border_color(grey(CTX_PANEL_BORDER))
             .shadow(panel_shadow())
             .child(head)
             .child(sum)
@@ -563,10 +572,10 @@ fn panel_shadow() -> Vec<gpui::BoxShadow> {
 const ARROW_FROM_RIGHT: f32 = 59.;
 const ARROW_HALF: f32 = 7.;
 
-fn arrow() -> gpui::Canvas<()> {
+fn arrow(agent: AgentLook) -> gpui::Canvas<()> {
     gpui::canvas(
         |_, _, _| (),
-        |b, _, window, _| {
+        move |b, _, window, _| {
             let right = b.right() - u(ARROW_FROM_RIGHT).to_pixels(window.rem_size());
             let half = u(ARROW_HALF).to_pixels(window.rem_size());
             let top = b.top();
@@ -577,14 +586,14 @@ fn arrow() -> gpui::Canvas<()> {
             fill.line_to(tri(Pixels::ZERO, half - gpui::px(1.)));
             fill.close();
             if let Ok(path) = fill.build() {
-                window.paint_path(path, color(CTX_PANEL_BG));
+                window.paint_path(path, color(agent.grey(CTX_PANEL_BG)));
             }
             let mut edge = gpui::PathBuilder::stroke(gpui::px(1.));
             edge.move_to(tri(-half, gpui::px(-1.)));
             edge.line_to(tri(Pixels::ZERO, half - gpui::px(1.)));
             edge.line_to(tri(half, gpui::px(-1.)));
             if let Ok(path) = edge.build() {
-                window.paint_path(path, color(CTX_PANEL_BORDER));
+                window.paint_path(path, color(agent.grey(CTX_PANEL_BORDER)));
             }
         },
     )
@@ -601,6 +610,7 @@ type CloseFn = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct ContextPopup {
     id: ElementId,
     data: ContextData,
+    agent: AgentLook,
     open: bool,
     at: Point<Pixels>,
     foot: Pixels,
@@ -616,6 +626,7 @@ pub fn context_popup(
     ContextPopup {
         id: id.into(),
         data,
+        agent: AgentLook::Claude,
         open,
         at,
         foot: Pixels::MAX,
@@ -624,6 +635,11 @@ pub fn context_popup(
 }
 
 impl ContextPopup {
+    pub fn agent(mut self, agent: AgentLook) -> Self {
+        self.agent = agent;
+        self
+    }
+
     pub fn foot(mut self, y: Pixels) -> Self {
         self.foot = y;
         self
@@ -655,7 +671,8 @@ impl RenderOnce for ContextPopup {
         } else {
             (self.at, Anchor::BottomRight, screen_h)
         };
-        let mut panel = context_panel(self.id.clone(), self.data).popup(Popup { max_h, state });
+        let mut panel = (context_panel(self.id.clone(), self.data).agent(self.agent))
+            .popup(Popup { max_h, state });
         if let Some(f) = self.on_close.clone().filter(|_| self.open) {
             panel = panel.on_close(move |w, cx| f(w, cx));
         }
@@ -709,7 +726,7 @@ mod tests {
             name: name.into(),
             tokens: tokens.into(),
             share: 1.,
-            color: CTX_TRACK,
+            color: CTX_MSG,
             icon: Icon::X,
             items: vec![],
         };

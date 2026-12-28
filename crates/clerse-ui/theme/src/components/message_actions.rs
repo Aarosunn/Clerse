@@ -98,12 +98,14 @@ pub fn message_actions_of(
     id: impl Into<SharedString>,
     copied: bool,
     actions: &[MsgAction],
+    agent: AgentLook,
     on: MsgActionHandler,
 ) -> Div {
     action_row(
         id.into(),
         actions,
         |a| (a.stem(), a.tip(), a.glyph(copied)),
+        agent,
         on,
     )
 }
@@ -112,12 +114,14 @@ pub fn reply_actions(
     id: impl Into<SharedString>,
     copied: bool,
     actions: &[ReplyAction],
+    agent: AgentLook,
     on: ReplyActionHandler,
 ) -> Div {
     action_row(
         id.into(),
         actions,
         |a| (a.stem(), a.tip(), a.glyph(copied)),
+        agent,
         on,
     )
 }
@@ -126,6 +130,7 @@ fn action_row<A: Copy + 'static>(
     id: SharedString,
     actions: &[A],
     of: impl Fn(A) -> (&'static str, &'static str, Icon),
+    agent: AgentLook,
     on: ActionHandler<A>,
 ) -> Div {
     let button = |a: A| {
@@ -144,7 +149,7 @@ fn action_row<A: Copy + 'static>(
             .justify_center()
             .rounded(u(6.))
             .cursor_pointer()
-            .hover(|s| s.bg(color(MSG_ACTION_HOVER)))
+            .hover(move |s| s.bg(color(agent.grey(MSG_ACTION_HOVER))))
             .tooltip(text_tip(tip))
             .child(
                 icon(glyph, u(MSG_ACTION_ICON), color(MSG_ACTION_TEXT))
@@ -184,6 +189,7 @@ pub fn message_edit_form_mode(
     editor: AnyElement,
     size: f32,
     mode: EditMode,
+    agent: AgentLook,
     on_end: EditEndHandler,
 ) -> Div {
     let (note, go_label) = match mode {
@@ -230,7 +236,9 @@ pub fn message_edit_form_mode(
                 d.bg(color(MSG_EDIT_SAVE))
                     .hover(|s| s.bg(color(MSG_EDIT_SAVE_HOVER)))
             })
-            .when(!go, |d| d.hover(|s| s.bg(color(MSG_EDIT_BUTTON_HOVER))))
+            .when(!go, |d| {
+                d.hover(move |s| s.bg(color(agent.grey(MSG_EDIT_BUTTON_HOVER))))
+            })
             .on_mouse_down(MouseButton::Left, move |_, w, cx| {
                 cx.stop_propagation();
                 on_end(end, w, cx);
@@ -270,7 +278,7 @@ pub fn message_edit_form_mode(
             .px(u(12.))
             .py(u(10.))
             .rounded(u(size * 1.2))
-            .bg(color(WINDOW_RAISED))
+            .bg(color(agent.grey(CHAT_RAISED)))
             .child(editor)
             .child(acts),
     )

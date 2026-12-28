@@ -31,6 +31,7 @@ fn at(r: R) -> Div {
 
 fn meter(share: f32, inherited: Option<f32>, label: &str) -> ContextMeter {
     ContextMeter {
+        agent: AgentLook::Claude,
         share: Some(share),
         inherited,
         limit: None,
@@ -86,7 +87,7 @@ fn said(text: &str) -> Vec<Inline> {
 }
 
 fn yours(text: &'static str, mark: Option<MessageMark>) -> Div {
-    let bubble = bubble_fit(text, TYPE_BODY, mark);
+    let bubble = bubble_fit(text, TYPE_BODY, mark, AgentLook::Claude);
     div().w_full().flex().justify_end().child(bubble)
 }
 
@@ -110,15 +111,15 @@ fn selected_body() -> Div {
                     prose(TYPE_BODY)
                         .inlines(&said("Each pending request now gets a deadline. If you haven't answered when it passes, the daemon writes a deny back to Claude and the turn carries on."))
                         .trail(Some(Trail::new(
-                            div().flex().child(tool_wrench(1.)),
+                            div().flex().child(tool_wrench(1., AgentLook::Claude)),
                             tool_wrenches_w(1, 1.),
                         ))),
                 )
                 .child(div().absolute().right_0().bottom_0().child(tool_tail(
-                    1.,
+                    (1., AgentLook::Claude),
                     "3.1s",
                     ToolMark::Done,
-                    tool_unfold(1.).into_any_element(),
+                    tool_unfold(1., AgentLook::Claude).into_any_element(),
                 ))),
         )
         .child(yours("Make the timeout configurable, up to 120 seconds.", Some(MessageMark::Bar)))
@@ -201,6 +202,7 @@ fn selected_body() -> Div {
             text(TYPE_BODY, TEXT_PLACEHOLDER).child("Reply, or press / for commands"),
             FullComposer {
                 fill: WINDOW,
+                agent: AgentLook::Claude,
                 quiet: false,
                 busy: false,
                 turn: false,
@@ -236,6 +238,7 @@ fn branch_body(content: Vec<AnyElement>, placeholder: &str) -> Div {
                 .bottom(u(9.))
                 .child(compact_composer(
                     text(TYPE_SMALL_WINDOW, TEXT_HINT).child(s(placeholder)),
+                    AgentLook::Claude,
                 )),
         )
 }
@@ -298,6 +301,7 @@ fn canvas_page() -> impl IntoElement {
                     "Is that worth doing for v0?",
                     TYPE_SMALL_WINDOW,
                     Some(MessageMark::Outline),
+                    AgentLook::Claude,
                 )
                     .into_any_element(),
                 prose(TYPE_SMALL_WINDOW)
@@ -320,10 +324,10 @@ fn canvas_page() -> impl IntoElement {
                             .inlines(&said("control_request already carries the tool name, so each pending entry can look up its own deadline. I'd keep one default and let a few tools override it.")),
                     )
                     .into_any_element(),
-                tool_row_warned(TYPE_TOOL_LINE, Some(TEXT_HINT), ToolText { lead: "Edit", rest: "src/settings.rs", note: "+22 \u{2212}4", ..Default::default() }, None, ToolMark::Done, None)
+                tool_row_warned((TYPE_TOOL_LINE, AgentLook::Claude), Some(TEXT_HINT), ToolText { lead: "Edit", rest: "src/settings.rs", note: "+22 \u{2212}4", ..Default::default() }, None, ToolMark::Done, None)
                     .into_any_element(),
                 tool_row_warned(
-                    TYPE_TOOL_LINE,
+                    (TYPE_TOOL_LINE, AgentLook::Claude),
                     Some(TEXT_HINT),
                     ToolText { lead: "Edit", rest: "views/input.rs", note: "+2 \u{2212}4", ..Default::default() },
                     None,
@@ -332,7 +336,7 @@ fn canvas_page() -> impl IntoElement {
                 )
                 .into_any_element(),
                 tool_row_warned(
-                    TYPE_TOOL_LINE,
+                    (TYPE_TOOL_LINE, AgentLook::Claude),
                     Some(ACCENT_TEXT),
                     ToolText { lead: "Edited 2 files", counts: "+24 \u{2212}8", note: "3.1s", ..Default::default() },
                     None,

@@ -108,6 +108,7 @@ impl Workbench {
                 beside: &beside,
             },
             cam,
+            cx,
         );
         let zoom_capture = {
             let this = cx.entity().downgrade();

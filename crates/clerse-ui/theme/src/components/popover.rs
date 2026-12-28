@@ -103,6 +103,7 @@ pub struct Popover {
     below: bool,
     width: f32,
     nudge: (f32, f32),
+    agent: AgentLook,
     on_pick: Option<PickFn>,
     on_dismiss: Option<DismissFn>,
 }
@@ -121,6 +122,7 @@ pub fn popover(
         below: false,
         width: 200.,
         nudge: (0., 0.),
+        agent: AgentLook::Claude,
         on_pick: None,
         on_dismiss: None,
     }
@@ -139,6 +141,10 @@ impl Popover {
         self.nudge = (dx, dy);
         self
     }
+    pub fn agent(mut self, agent: AgentLook) -> Self {
+        self.agent = agent;
+        self
+    }
     pub fn on_pick(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_pick = Some(Rc::new(f));
         self
@@ -152,7 +158,7 @@ impl Popover {
 pub fn hover_fill(base: u32) -> u32 {
     match base {
         WINDOW | SEGMENT_TRACK => WINDOW_RAISED,
-        WINDOW_RAISED | RAISED_CARD | PILL => CONTROL_FILL,
+        WINDOW_RAISED | PILL => CONTROL_FILL,
         CONTROL_FILL | SEGMENT_SELECTED => TAG_FILL,
         FRAME | RAIL_GROUP | RAIL_BUTTON => FRAME_DIVIDER,
         FOCUS_PILL => RAIL_SELECTED,
@@ -243,15 +249,15 @@ pub(super) fn under_popup(cover: gpui::Stateful<gpui::Div>) -> AnyElement {
         .into_any_element()
 }
 
-pub(super) fn panel_box(id: ElementId, open: bool) -> gpui::Stateful<gpui::Div> {
+pub(super) fn panel_box(id: ElementId, open: bool, agent: AgentLook) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .when(open, gpui::InteractiveElement::occlude)
         .flex()
         .rounded(u(10.))
-        .bg(color(RAISED_CARD))
+        .bg(color(agent.grey(RAISED_CARD)))
         .border_1()
-        .border_color(color(CONTROL_BORDER))
+        .border_color(color(agent.grey(MENU_LINE)))
         .shadow(window_shadow())
 }
 
@@ -259,6 +265,7 @@ impl RenderOnce for Popover {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let wrap = div().relative().flex_none().child(self.anchor);
         let cursor = self.cursor;
+        let lit = color(self.agent.grey(CHAT_CONTROL));
         let gutter = self.rows.iter().any(|r| r.selected);
         let full = panel_h(self.rows.len());
         let on_pick = self.on_pick;
@@ -266,12 +273,10 @@ impl RenderOnce for Popover {
             let disabled = r.disabled;
             let mut row = Self::list_row(i, r, gutter);
             if Some(i) == cursor {
-                row = row.bg(color(CONTROL_FILL));
+                row = row.bg(lit);
             }
             if !disabled {
-                row = row
-                    .cursor_pointer()
-                    .hover(|s| s.bg(color(hover_fill(RAISED_CARD))));
+                row = row.cursor_pointer().hover(move |s| s.bg(lit));
                 if let Some(f) = on_pick.clone() {
                     row = row.on_click(move |_, w, cx| f(i, w, cx));
                 }
@@ -279,7 +284,11 @@ impl RenderOnce for Popover {
             row
         });
         let column = (div().w(u(self.width)).p(u(5.)).flex().flex_col()).children(rows);
-        let panel = unroll(panel_box(self.id, true).child(column), full, None);
+        let panel = unroll(
+            panel_box(self.id, true, self.agent).child(column),
+            full,
+            None,
+        );
         let below = self.below;
         let backdrop = self
             .on_dismiss

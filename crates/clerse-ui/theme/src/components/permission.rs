@@ -118,7 +118,7 @@ pub fn question_option(
         .hover(|s| s.bg(color_a(PERM_HOVER)))
         .on_click(on_click)
         .child(perm_kbd(key.into(), primary, off))
-        .children(picked.map(|on| super::markdown::task_box(on, TYPE_PERM)))
+        .children(picked.map(|on| super::markdown::task_box(on, TYPE_PERM, AgentLook::Claude)))
         .child(
             text(TYPE_PERM, QUESTION_OPTION)
                 .min_w_0()
