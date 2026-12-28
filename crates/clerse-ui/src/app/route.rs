@@ -35,12 +35,48 @@ pub fn drops(from_win: &Rect, to_win: &Rect) -> bool {
 pub const DROP_OUT: f32 = 18.;
 const DROP_INSET: f32 = 26.;
 
-fn drop_path(l: &LinkSpec) -> Vec<Point> {
-    let t = &l.to_win;
-    let x = (l.from.x + DROP_OUT)
-        .max(t.x + DROP_INSET)
-        .min(t.x + t.w - DROP_INSET);
-    simplify(vec![l.from, Point { x, y: l.from.y }, Point { x, y: t.y }])
+fn drop_path(l: &LinkSpec, windows: &[Rect]) -> Vec<Point> {
+    let (chat, card) = (&l.from_win, &l.to_win);
+    let down = (l.from.x + DROP_OUT)
+        .max(card.x + DROP_INSET)
+        .min(card.x + card.w - DROP_INSET);
+    if down <= chat.x + chat.w && card.y > chat.y + chat.h {
+        return path_around_chat(l, down, windows);
+    }
+    let at = |x, y| Point { x, y };
+    simplify(vec![l.from, at(down, l.from.y), at(down, card.y)])
+}
+
+fn path_around_chat(l: &LinkSpec, down: f32, windows: &[Rect]) -> Vec<Point> {
+    let (chat, card) = (&l.from_win, &l.to_win);
+    let edge = chat.x + chat.w;
+    let room = windows
+        .iter()
+        .filter(|w| w.x >= edge && w.y < card.y && w.y + w.h > l.from.y)
+        .map(|w| w.x - edge)
+        .fold(f32::INFINITY, f32::min);
+    let out = edge + DROP_OUT.min(room / 2.);
+
+    let in_the_way = || windows.iter().filter(|w| w.x < out && w.x + w.w > down);
+    let gap_top = in_the_way()
+        .map(|w| w.y + w.h)
+        .filter(|&bottom| bottom <= card.y)
+        .fold(chat.y + chat.h, f32::max);
+    let gap_bottom = in_the_way()
+        .map(|w| w.y)
+        .filter(|&top| top > gap_top)
+        .fold(card.y, f32::min);
+    let across = (gap_top + gap_bottom) / 2.;
+
+    let at = |x, y| Point { x, y };
+    let mut path = vec![l.from, at(out, l.from.y), at(out, across)];
+    let widest_turn = (out - edge) + (across - gap_top);
+    let turn_end = out - 2. * widest_turn;
+    if turn_end > down {
+        path.push(at(turn_end, across));
+    }
+    path.extend([at(down, across), at(down, card.y)]);
+    path
 }
 
 pub fn entry(to_win: &Rect) -> Point {
@@ -59,7 +95,7 @@ pub fn route(links: &[LinkSpec], windows: &[Rect]) -> Vec<Vec<Point>> {
     let mut rest: Vec<usize> = vec![];
     for (i, l) in links.iter().enumerate() {
         if drops(&l.from_win, &l.to_win) {
-            out[i] = drop_path(l);
+            out[i] = drop_path(l, windows);
         } else {
             rest.push(i);
         }
