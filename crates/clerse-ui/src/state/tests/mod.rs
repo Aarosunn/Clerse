@@ -16,6 +16,7 @@ mod menu;
 mod moved_shell;
 mod notes;
 mod picked_mode;
+mod repos;
 mod start;
 
 pub(crate) fn node(id: NodeId, parent: Option<NodeId>, role: Role) -> Node {
@@ -64,6 +65,7 @@ pub(crate) fn model() -> Model {
             Call::AsideList { project_id: 1 },
             Call::ViewList { project_id: 1 },
             Call::CanvasGet { project_id: 1 },
+            Call::RepoList { project_id: 1 },
         ]
     );
     let nodes = vec![

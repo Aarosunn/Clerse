@@ -1,0 +1,356 @@
+use super::*;
+use clerse_protocol::{ChatRepos, ItemState, PermissionMode, Repo, Writer, WrittenBy};
+
+const LIST: Call = Call::RepoList { project_id: 1 };
+
+type Change = fn(&mut Node);
+
+fn repo(path: &str) -> Repo {
+    let there = true;
+    let path = path.into();
+    Repo { path, there }
+}
+
+fn gone(path: &str) -> Repo {
+    Repo {
+        there: false,
+        ..repo(path)
+    }
+}
+
+fn with(chat_id: NodeId, repos: &[Repo]) -> ChatRepos {
+    let repos = repos.to_vec();
+    ChatRepos { chat_id, repos }
+}
+
+fn changed(chat_id: NodeId, repos: &[Repo]) -> Event {
+    let chat = with(chat_id, repos);
+    Event::ChatReposUpdated { chat }
+}
+
+fn listed(chats: &[ChatRepos]) -> Model {
+    let mut m = model();
+    assert_eq!(m.on_response(&LIST, Ok(json!(chats))), []);
+    m
+}
+
+fn add(node_id: NodeId, path: &str) -> Call {
+    let path = path.into();
+    Call::RepoAdd { node_id, path }
+}
+
+fn remove(node_id: NodeId, path: &str) -> Call {
+    let path = path.into();
+    Call::RepoRemove { node_id, path }
+}
+
+fn new_chat(project_id: ProjectId, repos: Option<&[&str]>) -> Call {
+    Call::BranchCreate {
+        project_id,
+        parent_id: None,
+        message_id: None,
+        options: Default::default(),
+        repos: repos.map(|paths| paths.iter().map(|p| (*p).into()).collect()),
+    }
+}
+
+fn empty_canvases() -> Model {
+    let mut m = Model::new("/home/me");
+    m.on_connected();
+    let blank = Project {
+        home: Some("/tmp/b".into()),
+        ..project(2, "b")
+    };
+    m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a"), blank])));
+    open(&mut m, 1);
+    m
+}
+
+fn open(m: &mut Model, project_id: ProjectId) {
+    m.open_project(project_id);
+    for list in [Call::NodeList { project_id }, Call::RepoList { project_id }] {
+        m.on_response(&list, Ok(json!([])));
+    }
+}
+
+fn draft(id: NodeId) -> Node {
+    let mut n = node(id, None, Role::User);
+    n.status = NodeStatus::Draft;
+    n
+}
+
+#[test]
+fn the_list_comes_when_a_canvas_opens_and_all_branches_of_a_chat_have_it() {
+    let mut m = model();
+    assert_eq!(m.repos_of(1), None, "not read yet");
+    let mut beside = heads_branch(node(30, None, Role::User));
+    beside.content.branch_of = Some(1);
+    for n in [node(20, None, Role::User), beside] {
+        m.upsert(n);
+    }
+    let two = [repo("/a"), gone("/b")];
+    m.on_response(&LIST, Ok(json!([with(1, &two), with(20, &[])])));
+    for at in [1, 2, 3, 4, 30] {
+        assert_eq!(m.repos_of(at), Some(&two[..]), "message {at}");
+    }
+    assert_eq!(m.repos_of(20), Some(&[][..]), "a chat without a repo");
+    assert_eq!(m.repos_of(99), None);
+
+    m.apply(changed(1, &[repo("/b")]));
+    for at in [1, 4, 30] {
+        assert_eq!(m.repos_of(at), Some(&[repo("/b")][..]), "message {at}");
+    }
+    assert_eq!(m.repos_of(20), Some(&[][..]), "another chat");
+}
+
+#[test]
+fn a_late_list_of_the_canvas_before_changes_nothing() {
+    let mut m = listed(&[with(1, &[repo("/a")])]);
+    m.projects.push(project(7, "b"));
+    let calls = m.open_project(7);
+    assert!(calls.contains(&Call::RepoList { project_id: 7 }));
+    let mut n = node(8, None, Role::User);
+    n.project_id = 7;
+    m.on_response(&Call::NodeList { project_id: 7 }, Ok(json!([n])));
+    let of_7 = Call::RepoList { project_id: 7 };
+    m.on_response(&of_7, Ok(json!([with(8, &[repo("/c")])])));
+    m.on_response(&LIST, Ok(json!([with(1, &[repo("/a")])])));
+    assert_eq!(m.repos_of(8), Some(&[repo("/c")][..]));
+    m.open_project(1);
+    m.on_response(
+        &Call::NodeList { project_id: 1 },
+        Ok(json!([node(1, None, Role::User)])),
+    );
+    assert_eq!(m.repos_of(1), None, "read again");
+}
+
+#[test]
+fn a_repo_is_added_and_removed_by_a_call_and_stands_once_in_any_order() {
+    let mut m = listed(&[with(1, &[repo("/a")])]);
+    let both = [repo("/a"), repo("/b")];
+    assert_eq!(m.add_repo(4, "/b".into()), [add(4, "/b")]);
+    assert_eq!(m.repos_of(4), Some(&both[..1]), "the daemon decides");
+    m.apply(changed(1, &both));
+    assert_eq!(m.repos_of(4), Some(&both[..]));
+    m.on_response(&add(4, "/b"), Ok(json!(with(1, &both))));
+    assert_eq!(m.repos_of(4), Some(&both[..]), "the event came first");
+
+    assert_eq!(m.remove_repo(1, "/a".into()), [remove(1, "/a")]);
+    m.on_response(&remove(1, "/a"), Ok(json!(with(1, &both[1..]))));
+    assert_eq!(m.repos_of(1), Some(&both[1..]));
+    m.apply(changed(1, &both[1..]));
+    assert_eq!(m.repos_of(1), Some(&both[1..]), "the answer came first");
+}
+
+#[test]
+fn a_refused_change_is_told_and_changes_nothing() {
+    let mut m = listed(&[with(1, &[repo("/a")])]);
+    for call in [add(1, "/b"), remove(1, "/a")] {
+        m.status.clear();
+        let why = RpcError::new(ErrorCode::BadRequest, "no folder there");
+        assert_eq!(m.on_response(&call, Err(why)), []);
+        assert_eq!(m.status, "No folder there");
+        assert!(m.status_is_error());
+        assert_eq!(m.repos_of(1), Some(&[repo("/a")][..]));
+    }
+    for call in [LIST, add(1, "/b"), remove(1, "/a")] {
+        m.status.clear();
+        m.on_response(&call, Ok(json!("no list")));
+        assert_eq!(m.status, "Clerse could not read the daemon's answer");
+        assert_eq!(m.repos_of(1), Some(&[repo("/a")][..]));
+    }
+}
+
+#[test]
+fn the_list_is_asked_for_again_for_a_chat_and_after_a_lost_connection() {
+    let mut m = listed(&[with(1, &[repo("/a")])]);
+    assert_eq!(m.repos_request(4), Some(LIST));
+    assert_eq!(m.repos_request(99), None, "no such message");
+    m.on_disconnected("test");
+    assert_eq!(m.repos_request(4), None);
+    for calls in [m.add_repo(1, "/b".into()), m.remove_repo(1, "/a".into())] {
+        assert_eq!(calls, []);
+        assert_eq!(m.status, "not connected");
+    }
+    m.on_connected();
+    let calls = m.on_response(&Call::ProjectList {}, Ok(json!(m.projects)));
+    assert_eq!(calls.iter().filter(|c| **c == LIST).count(), 1);
+    m.on_response(&LIST, Ok(json!([with(1, &[gone("/c")])])));
+    assert_eq!(m.repos_of(1), Some(&[gone("/c")][..]));
+}
+
+#[test]
+fn a_chat_the_list_does_not_have_yet_is_asked_for() {
+    let mut m = listed(&[with(1, &[repo("/a")])]);
+    let mut asks = |event| {
+        m.apply(event);
+        std::mem::take(&mut m.view_calls)
+    };
+    let made = |node| Event::NodeCreated { node };
+    let mut again = node(21, None, Role::User);
+    again.content.resend_of = Some(1);
+    assert_eq!(asks(made(again)), [], "a retry of the first message");
+    assert_eq!(asks(made(node(22, Some(2), Role::User))), []);
+    let mut beside = heads_branch(node(23, None, Role::User));
+    beside.content.branch_of = Some(1);
+    assert_eq!(asks(made(beside.clone())), [], "a branch");
+    beside.content.detached_from = Some(1);
+    let cut_loose = Event::NodeUpdated { node: beside };
+    assert_eq!(asks(cut_loose), [LIST], "it has a copy of its own");
+    assert_eq!(asks(made(draft(24))), [LIST], "a new chat");
+    let sent = node(24, None, Role::User);
+    assert_eq!(asks(Event::NodeUpdated { node: sent }), []);
+    let mut m = model();
+    m.apply(made(draft(24)));
+    assert_eq!(m.view_calls, [], "the list on its way has it");
+}
+
+#[test]
+fn a_pick_in_the_empty_box_goes_along_with_the_new_chat_and_not_before() {
+    let mut m = empty_canvases();
+    assert_eq!(m.first_repos(), Some(vec![repo("/tmp/a")]));
+    m.pick_repo("/b".into());
+    m.pick_repo("/b".into());
+    assert_eq!(m.first_repos(), Some(vec![repo("/tmp/a"), repo("/b")]));
+    m.unpick_repo("/tmp/a");
+    m.pick_repo("/c".into());
+    let picked = Some(vec![repo("/b"), repo("/c")]);
+    assert_eq!(m.first_repos(), picked);
+    assert_eq!(std::mem::take(&mut m.view_calls), [], "nothing is sent");
+
+    open(&mut m, 2);
+    assert_eq!(m.first_repos(), Some(vec![]), "another canvas, a blank one");
+    assert_eq!(m.submit("there"), [new_chat(2, None)]);
+    open(&mut m, 1);
+    m.pick_repo("/d".into());
+    m.unpick_repo("/d");
+    let mut there = draft(8);
+    there.project_id = 2;
+    m.on_response(&new_chat(2, None), Ok(json!(there)));
+    assert_eq!(m.first_repos(), picked, "kept for its own canvas");
+
+    let create = new_chat(1, Some(&["/b", "/c"]));
+    assert_eq!(m.submit("hi"), std::slice::from_ref(&create));
+    m.pick_repo("/d".into());
+    m.unpick_repo("/b");
+    let why = "a new chat is on its way: change its folders when it is there";
+    assert_eq!(m.status, why);
+    assert_eq!(m.first_repos(), picked, "the chat is on its way with these");
+    m.on_response(&create, Err(rpc(ErrorCode::BadRequest)));
+    assert_eq!(m.first_repos(), picked, "it was refused");
+    m.unpick_repo("/b");
+    m.unpick_repo("/c");
+    let none = new_chat(1, Some(&[]));
+    assert_eq!(
+        m.submit("hi"),
+        std::slice::from_ref(&none),
+        "none is a pick too"
+    );
+    m.on_response(&none, Ok(json!(draft(5))));
+    m.apply(Event::NodeDeleted { node_id: 5 });
+    assert_eq!(m.first_repos(), Some(vec![repo("/tmp/a")]), "used up");
+}
+
+#[test]
+fn every_way_to_a_new_chat_takes_the_pick_while_the_box_is_there() {
+    let ways: [fn(&mut Model) -> Vec<Call>; 3] =
+        [|m| m.submit("hi"), Model::new_root_chat, Model::branch];
+    for way in ways {
+        let mut m = empty_canvases();
+        assert_eq!(way(&mut m), [new_chat(1, None)], "nobody picked");
+        let mut m = empty_canvases();
+        m.pick_repo("/b".into());
+        assert_eq!(way(&mut m), [new_chat(1, Some(&["/tmp/a", "/b"]))]);
+        m.unpick_repo("/b");
+        let on_its_way = Some(vec![repo("/tmp/a"), repo("/b")]);
+        assert_eq!(m.first_repos(), on_its_way);
+
+        let mut m = empty_canvases();
+        m.pick_repo("/b".into());
+        m.upsert(node(9, None, Role::User));
+        assert_eq!(way(&mut m), [new_chat(1, None)], "the box is gone");
+    }
+    let mut m = empty_canvases();
+    m.pick_repo("/b".into());
+    m.upsert(node(9, None, Role::User));
+    m.upsert(node(10, Some(9), Role::Assistant));
+    m.select(Some(10));
+    let calls = m.branch();
+    let branch = matches!(
+        calls[..],
+        [Call::BranchCreate {
+            parent_id: Some(10),
+            repos: None,
+            ..
+        }]
+    );
+    assert!(branch, "{calls:?}");
+}
+
+#[test]
+fn without_a_pick_the_box_shows_what_the_daemon_would_take() {
+    let turn = |id: NodeId, change: Change| {
+        let mut message = node(id, None, Role::User);
+        message.content.permission_mode = Some(PermissionMode::Auto);
+        change(&mut message);
+        [message, node(id + 1, Some(id), Role::Assistant)]
+    };
+    let first = |later: Option<[Node; 2]>| {
+        let mut m = empty_canvases();
+        for n in turn(10, |_| {})
+            .into_iter()
+            .chain(later.into_iter().flatten())
+        {
+            m.upsert(n);
+        }
+        let lists = [with(10, &[gone("/a")]), with(20, &[repo("/b"), repo("/c")])];
+        m.on_response(&LIST, Ok(json!(lists)));
+        m.first_repos()
+    };
+    let (one, other) = (vec![gone("/a")], vec![repo("/b"), repo("/c")]);
+    assert_eq!(first(None), Some(one.clone()));
+    assert_eq!(first(Some(turn(20, |_| {}))), Some(other), "sent in last");
+    let do_not_count: [(&str, Change); 7] = [
+        ("closed", |n| n.content.off_canvas = true),
+        ("archived", |n| n.content.state = ItemState::Archived),
+        ("woken", |n| n.content.woken = true),
+        ("a shell's end", |n| n.content.shell_id = Some(1)),
+        ("written by a chat", |n| {
+            n.content.written_by = Some(WrittenBy {
+                writer: Writer::Chat,
+                chat: Some(10),
+                reply: None,
+            });
+        }),
+        ("typed in a terminal", |n| n.content.permission_mode = None),
+        ("a branch, not a chat", |n| {
+            n.content.branch_head = true;
+            n.content.branch_of = Some(10);
+        }),
+    ];
+    for (why, change) in do_not_count {
+        assert_eq!(first(Some(turn(20, change))), Some(one.clone()), "{why}");
+    }
+    let mut in_the_older = turn(30, |_| {});
+    in_the_older[0].parent_id = Some(11);
+    let newer_chat = turn(20, |_| {});
+    let mut m = empty_canvases();
+    for n in [turn(10, |_| {}), newer_chat, in_the_older].concat() {
+        m.upsert(n);
+    }
+    m.on_response(&LIST, Ok(json!([with(10, &one), with(20, &[])])));
+    assert_eq!(m.first_repos(), Some(one.clone()), "a newer chat");
+    let mut unanswered = turn(20, |_| {});
+    unanswered[1].parent_id = Some(10);
+    assert_eq!(first(Some(unanswered)), Some(one), "no reply yet");
+}
+
+#[test]
+fn the_folder_of_the_project_is_gone_when_a_closed_chat_says_so() {
+    let mut m = empty_canvases();
+    let mut closed = node(10, None, Role::User);
+    closed.content.off_canvas = true;
+    m.upsert(closed);
+    m.on_response(&LIST, Ok(json!([with(10, &[gone("/tmp/a")])])));
+    assert_eq!(m.first_repos(), Some(vec![gone("/tmp/a")]));
+}
