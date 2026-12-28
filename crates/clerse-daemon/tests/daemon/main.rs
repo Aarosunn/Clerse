@@ -29,6 +29,7 @@ mod own_turns;
 mod permissions;
 mod plan;
 mod projects;
+mod repos;
 mod resend;
 mod rough;
 mod saved_prompts;

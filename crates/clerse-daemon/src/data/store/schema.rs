@@ -346,6 +346,52 @@ mod tests {
     }
 
     #[test]
+    fn each_chat_of_before_has_its_projects_folder_and_no_other_node_has_a_repo() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("canvas.db");
+        let conn = Connection::open(&path).unwrap();
+        migrate(&conn, &MIGRATIONS[..10]).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO projects (id, path, name, created_at, home) VALUES (1, '/a', 'a', 1, NULL),
+                   (2, '/b', 'b', 1, '/home/b'), (3, '/home/blank', 'blank', 1, '/home/blank');
+             INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, created_at,
+                                updated_at, deleted_at, deleted_seq)
+                 VALUES (1, 1, NULL, 'user', 'done', '{"text":"a chat"}', 1, 1, NULL, NULL),
+                        (2, 1, 1, 'assistant', 'done', '{"text":"a reply"}', 1, 1, NULL, NULL),
+                        (3, 1, 2, 'user', 'done', '{"branch_head":true}', 1, 1, NULL, NULL),
+                        (4, 1, NULL, 'user', 'done', '{"branch_head":true,"branch_of":1}', 1, 1,
+                         NULL, NULL),
+                        (5, 1, NULL, 'user', 'done', '{"branch_head":true,"detached_from":1}', 1, 1,
+                         NULL, NULL),
+                        (6, 2, NULL, 'user', 'draft', '{}', 1, 1, NULL, NULL),
+                        (7, 2, NULL, 'user', 'done', '{"state":"archived"}', 1, 1, 9, 9),
+                        (8, 3, NULL, 'user', 'done', '{"text":"in a blank project"}', 1, 1, NULL,
+                         NULL);
+             INSERT INTO agents (id, project_id, chat_id, parent_node_id, tool_call_id, status,
+                                 info_json, started_at)
+                 VALUES (1, 1, 1, 2, 't', 'done', '{}', 1);
+             INSERT INTO nodes (id, project_id, resend_of, agent_id, role, status, content_json,
+                                created_at, updated_at)
+                 VALUES (9, 1, NULL, 1, 'user', 'done', '{"text":"a helper"}', 1, 1);
+             UPDATE nodes SET replaced = 1 WHERE id = 1;
+             INSERT INTO nodes (id, project_id, resend_of, role, status, content_json, created_at,
+                                updated_at)
+                 VALUES (10, 1, 1, 'user', 'done', '{"text":"a retry"}', 1, 1);"#,
+        )
+        .unwrap();
+        drop(conn);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.put_aside(), None);
+        let db = store.db();
+        let all = "SELECT chat_id, path, position FROM chat_repos ORDER BY chat_id, position";
+        let mut stmt = db.prepare(all).unwrap();
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)));
+        let rows: Vec<(i64, String, i64)> = rows.unwrap().map(Result::unwrap).collect();
+        let want = [(1, "/a"), (5, "/a"), (6, "/b"), (7, "/b")];
+        assert_eq!(rows, want.map(|(chat, path)| (chat, path.to_owned(), 0)));
+    }
+
+    #[test]
     fn a_database_from_before_figures_keeps_its_side_questions_and_takes_new_ones() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("canvas.db");
