@@ -8,7 +8,7 @@ use crate::features::chat::not_found;
 use crate::features::folder::Folder;
 use crate::features::projects::{folder_at, with_home};
 use clerse_protocol::{
-    ChatRepos, Event, Node, NodeId, NodeStatus, Project, ProjectId, Repo, Role, RpcError,
+    ChatRepos, ErrorCode, Event, Node, NodeId, NodeStatus, Project, ProjectId, Repo, Role, RpcError,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -177,23 +177,32 @@ pub(crate) fn message_beside(chain: &[Step], starts_from: Option<usize>) -> Opti
     before.iter().rfind(sent).map(|s| s.id)
 }
 
+fn missing(repo: &str, why: &RpcError) -> RpcError {
+    let why = format!(
+        "a repo of this chat is not there ({}). Put it back, or remove it from the chat, then send \
+         again",
+        why.message
+    );
+    RpcError::repo_missing(repo, why)
+}
+
 impl Folders {
     pub(crate) fn now(app: &App, project: &Project, node: NodeId) -> Result<Self, RpcError> {
         let (_, repos) = app.store.repos(node).map_err(internal)?;
-        for path in &repos {
-            folder_at(&app.looking, path).map_err(|e| {
-                let why = format!(
-                    "a repo of this chat is not there ({}). Put it back, or remove it from the \
-                     chat, then send again",
-                    e.message
-                );
-                RpcError::repo_missing(path, why)
-            })?;
+        let found = |path: &String| {
+            Folder::found(app, path.as_ref()).map_err(|e| match e.code {
+                ErrorCode::Internal => e,
+                _ => missing(path, &e),
+            })
+        };
+        let mut found = (repos.iter().map(found).collect::<Result<Vec<_>, _>>()?).into_iter();
+        if let Some(first) = found.next() {
+            return Ok(Self::in_folders(app, project, first, found.collect()));
         }
-        if repos.is_empty() && project.home.is_none() {
-            return Ok(Self::of(app, &with_home(app, project)?, Some(&repos)));
+        if project.home.is_none() {
+            return Ok(Self::of(app, &with_home(app, project)?, Some(&[])));
         }
-        Ok(Self::of(app, project, Some(&repos)))
+        Ok(Self::of(app, project, Some(&[])))
     }
 
     pub(crate) fn of_message(
@@ -221,14 +230,18 @@ impl Folders {
     }
 
     pub(crate) fn of(app: &App, project: &Project, repos: Option<&[String]>) -> Self {
-        let works_in = works_in(project, repos);
-        let others = repos.and_then(|repos| repos.get(1..));
-        let others = others.into_iter().flatten().map(Path::new);
-        let folder = |path: &Path| Folder::of(app, path);
+        let works_in = Folder::of(app, works_in(project, repos));
+        let others = repos.and_then(|repos| repos.get(1..)).into_iter().flatten();
+        let others = others.map(|path| Folder::of(app, path.as_ref())).collect();
+        Self::in_folders(app, project, works_in, others)
+    }
+
+    fn in_folders(app: &App, project: &Project, works_in: Folder, others: Vec<Folder>) -> Self {
+        let clerse = project.home.as_ref();
         Self {
-            works_in: folder(works_in),
-            others: others.map(folder).collect(),
-            clerse: project.home.as_ref().map(|home| folder(home.as_ref())),
+            works_in,
+            others,
+            clerse: clerse.map(|home| Folder::of(app, home.as_ref())),
             rules_go: project.rules_go,
         }
         .without_a_deleted_clerse_folder()
@@ -256,7 +269,8 @@ impl Folders {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clerse_protocol::{Agent, ErrorCode, NodeContent, NodeStatus, Role};
+    use crate::features::folder::tests::hang;
+    use clerse_protocol::{Agent, NodeContent};
 
     #[test]
     fn a_side_run_has_the_folders_of_a_message_that_are_still_there() {
@@ -324,10 +338,7 @@ mod tests {
             let app = App::for_test(store);
             let folders = Folders::now(&app, &project, chat).unwrap();
             assert_eq!(folders.repos(), repos);
-            let (_ends, waits) = std::sync::mpsc::channel::<()>();
-            let looks = move |_| waits.recv().is_ok();
-            let late = (app.folder_paths).run(Path::new(gone), std::time::Duration::ZERO, looks);
-            assert_eq!(late, None);
+            let _ends = hang(&app.folder_paths, gone.as_ref());
             let why = Folders::now(&app, &project, chat).err();
             let why = why.map(|e| (e.code, e.path));
             let missing = (ErrorCode::RepoMissing, Some(gone.clone()));

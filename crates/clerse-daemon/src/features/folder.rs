@@ -41,20 +41,23 @@ pub(crate) struct Folder {
 
 impl Folder {
     pub(crate) fn of(app: &App, path: &Path) -> Self {
-        let found = path.to_str().and_then(|named| {
-            let (real, _) = projects::folder_at(&app.folder_paths, named).ok()?;
-            let kept = app.store.resolve_folder(named, &real);
-            kept.inspect_err(|e| {
-                eprintln!("clerse-daemon: the answers about {named} do not move: {e}");
-            })
-            .ok()?;
-            Some(real)
-        });
-        Self {
+        Self::found(app, path).unwrap_or_else(|_| Self::unread(path))
+    }
+
+    pub(crate) fn found(app: &App, path: &Path) -> Result<Self, RpcError> {
+        let named = path.to_str();
+        let named = named.ok_or_else(|| bad_request("path is not valid UTF-8"))?;
+        let (real, _) = projects::folder_at(&app.folder_paths, named)?;
+        let kept = app.store.resolve_folder(named, &real);
+        kept.map_err(|e| {
+            eprintln!("clerse-daemon: the answers about {named} do not move: {e}");
+            internal(e)
+        })?;
+        Ok(Self {
             named: path.to_owned(),
-            is_resolved: found.is_some(),
-            real: found.map_or_else(|| path.to_owned(), Into::into),
-        }
+            real: real.into(),
+            is_resolved: true,
+        })
     }
 
     pub(crate) fn asked(app: &App, id: ProjectId, path: Option<String>) -> Result<Self, RpcError> {
@@ -872,7 +875,7 @@ fn word(v: &Value) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::drivers::{AnySession, Origin, Purpose};
     use crate::features::accounts;
@@ -1176,7 +1179,7 @@ mod tests {
         }
     }
 
-    fn hang(looking: &crate::in_time::Late, path: &Path) -> std::sync::mpsc::Sender<()> {
+    pub(crate) fn hang(looking: &crate::in_time::Late, path: &Path) -> std::sync::mpsc::Sender<()> {
         use std::sync::mpsc::channel;
         loop {
             let ((ends, waits), (tell, begun)) = (channel(), channel());
