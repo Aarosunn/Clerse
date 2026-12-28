@@ -40,6 +40,7 @@ mod live_files;
 mod motion_off;
 mod new_canvas;
 mod notes;
+mod outline;
 mod outputs;
 mod panels;
 mod partial;
