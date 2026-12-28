@@ -1,5 +1,5 @@
 use super::*;
-use clerse_protocol::CanvasChats;
+use clerse_protocol::{CanvasChat, CanvasChats};
 
 #[derive(Default)]
 pub(crate) struct Canvas {
@@ -45,9 +45,14 @@ impl Model {
     }
 
     pub(super) fn canvas_is(&mut self, canvas: CanvasChats) {
-        if Some(canvas.project_id) == self.project {
-            self.canvas.chats = Some(canvas);
+        if Some(canvas.project_id) != self.project {
+            return;
         }
+        let before = self.canvas.chats.as_ref();
+        if self.says_no_room() && before.is_some_and(|b| opened_closed_or_unpinned(b, &canvas)) {
+            self.status.clear();
+        }
+        self.canvas.chats = Some(canvas);
     }
 
     pub(super) fn canvas_read(&mut self, canvas: CanvasChats) {
@@ -106,6 +111,13 @@ impl Model {
             self.menu.say(self.status.clone());
         }
     }
+}
+
+fn opened_closed_or_unpinned(before: &CanvasChats, now: &CanvasChats) -> bool {
+    let stays = |was: &CanvasChat| {
+        (now.chats.iter()).any(|c| c.chat_id == was.chat_id && (c.pinned || !was.pinned))
+    };
+    now.chats.len() != before.chats.len() || !before.chats.iter().all(stays)
 }
 
 #[cfg(test)]
