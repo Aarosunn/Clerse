@@ -586,6 +586,44 @@ fn text_typed_while_the_file_is_being_saved_is_saved_after_it(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn text_typed_in_another_file_of_the_card_while_the_first_is_saved_is_in_its_own_file(
+    cx: &mut TestAppContext,
+) {
+    for (a_at_the_save, typed_in_b) in [
+        ("one", "ONE"),
+        ("one", "TWO"),
+        ("theirs", "ONE"),
+        ("theirs", "TWO"),
+    ] {
+        let case = format!("a.md has {a_at_the_save}, {typed_in_b} is typed in b.md");
+        let (dir, a) = file_with("one");
+        let b = dir.path().join("b.md");
+        std::fs::write(&b, "two").unwrap();
+        let (wb, cx) = open_typable(&a, cx);
+        std::fs::write(&a, a_at_the_save).unwrap();
+        wb.update_in(cx, |t, w, cx| {
+            write_in_card(t, 1, "ONE", cx);
+            t.flush_note_saves(cx);
+            t.with_live(w, cx, |l| {
+                let mut view = l.model.views[0].clone();
+                view.item.path = Some(b.display().to_string());
+                l.model.apply(Event::ViewUpdated { view });
+                let calls = l.model.type_in_file(1, &b, "two", typed_in_b);
+                l.send_all(calls);
+            });
+        });
+        cx.run_until_parked();
+        pass(&wb, cx, SECOND * 6);
+        assert_eq!(on_disk(&b), typed_in_b, "{case}");
+        assert_eq!(shown_in(&wb, cx, 1), typed_in_b, "{case}");
+        assert_eq!(notes_made(&sent(&wb, cx)), ["ONE"], "{case}");
+        let mut unsaved = left(&wb, cx);
+        unsaved.retain(|u| !matches!(u.what, What::OtherText(_)));
+        assert_eq!(unsaved, [], "{case}");
+    }
+}
+
+#[gpui::test]
 fn two_cards_of_one_file_save_one_after_the_other(cx: &mut TestAppContext) {
     let (_dir, path) = file_with("one\ntwo\nthree");
     let (wb, cx) = open_typable(&path, cx);
