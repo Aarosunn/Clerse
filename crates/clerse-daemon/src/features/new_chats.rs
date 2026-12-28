@@ -66,7 +66,15 @@ pub(crate) fn branch_tool() -> Value {
 }
 
 pub(crate) fn open(app: &Arc<App>, made: &Made) -> Result<Value, String> {
-    let Place { project, repos, .. } = place(app, made.reply, &made.input)?;
+    let place = place(app, made.reply, &made.input)?;
+    if (made.shown_place.as_ref()).is_some_and(|shown| shown.as_ref() != Some(&place)) {
+        return Err(
+            "where this chat would open was changed after the user was asked: nothing was opened. \
+             Call again, and the user is asked about it as it is now"
+                .into(),
+        );
+    }
+    let Place { project, repos, .. } = place;
     let new = || chat::create_chat(app, project, options(made), repos);
     begin(app, made, || {
         canvas_chats::with_room(app, project, || write_first(app, made, new))
@@ -134,13 +142,14 @@ fn before(app: &App, reply: NodeId) -> Result<(ProjectId, NodeId), String> {
     Ok((message.project_id, last.id))
 }
 
-struct Place {
+#[derive(Clone, PartialEq)]
+pub(crate) struct Place {
     project: ProjectId,
     starts_in: String,
     repos: FirstRepos,
 }
 
-fn place(app: &App, reply: NodeId, input: &Value) -> Result<Place, String> {
+pub(crate) fn place(app: &App, reply: NodeId, input: &Value) -> Result<Place, String> {
     let asked = match &input["folder"] {
         Value::Null => None,
         Value::String(path) => Some(path),
@@ -186,20 +195,27 @@ fn place(app: &App, reply: NodeId, input: &Value) -> Result<Place, String> {
         .ok_or_else(|| unknown(asked))
 }
 
-pub(crate) fn says(app: &App, reply: NodeId, by: &Setup, tool: &str, input: &Value) -> String {
-    let what = match place(app, reply, input) {
-        _ if tool == BRANCH => "a branch of this chat".to_owned(),
+pub(crate) fn opens(app: &App, by: &Setup, place: &Result<Place, String>) -> String {
+    let what = match place {
         Ok(Place {
             starts_in,
             repos: FirstRepos::These(repos),
             ..
-        }) if repos.iter().any(|repo| *repo != starts_in) => {
+        }) if repos.iter().any(|repo| repo != starts_in) => {
             let repos = repos.join(", ");
             format!("a new chat in {starts_in}, with the repo {repos},")
         }
         Ok(place) => format!("a new chat in {}", place.starts_in),
         Err(why) => return format!("nothing will open: {why}"),
     };
+    starts_working(app, by, &what)
+}
+
+pub(crate) fn branches(app: &App, by: &Setup) -> String {
+    starts_working(app, by, "a branch of this chat")
+}
+
+fn starts_working(app: &App, by: &Setup, what: &str) -> String {
     let account = accounts::list(app).unwrap_or_default().into_iter();
     let account = account.into_iter().find(|a| a.id == by.cli.account);
     let name = account.map_or_default(|a| a.name);

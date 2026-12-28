@@ -3,7 +3,7 @@ use super::{DbResult, NODE_SELECT, Store, canvas_chats, chat_of, node_from_row};
 use clerse_protocol::{NodeContent, NodeId, ProjectId};
 use rusqlite::{Connection, OptionalExtension, params};
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum FirstRepos {
     These(Vec<String>),
     Like(NodeId),
