@@ -709,6 +709,54 @@ fn shells_demo() -> impl IntoElement {
         ))
 }
 
+fn repos(paths: &[&str], gone: &str) -> std::rc::Rc<[Folder]> {
+    let folder = |path: &&str| Folder {
+        path: s(path),
+        there: *path != gone,
+    };
+    paths.iter().map(folder).collect()
+}
+
+fn folder_pills_demo() -> Div {
+    let two = ["/w/projectexample", "/w/api-server"];
+    let three = repos(&[two[0], two[1], "/w/docs-site"], "");
+    let pill = |id: &'static str, folders: std::rc::Rc<[Folder]>, room: f32| {
+        let pill = folder_pill(id, folders, false, AgentLook::Claude);
+        div().flex().w(u(room)).child(pill)
+    };
+    div()
+        .flex()
+        .items_end()
+        .gap(u(8.))
+        .child(pill("folders-0", repos(&[], ""), 110.))
+        .child(pill("folders-1", repos(&two[..1], ""), 150.))
+        .child(pill("folders-3", three.clone(), 110.))
+        .child(pill("folders-cut", repos(&two[..1], ""), 90.))
+        .child(pill("folders-icon", repos(&two[..1], ""), 40.))
+        .child(folder_tip(&three, AgentLook::Claude))
+}
+
+fn folder_popups_demo() -> Div {
+    let seven = [
+        "/w/projectexample",
+        "/w/api-server",
+        "/w/website",
+        "/old/website",
+        "/w/mobile-app",
+        "/w/load-tests",
+        "/w/design-kit",
+    ];
+    let pill = |id: &'static str, folders| {
+        let pill = folder_pill(id, folders, true, AgentLook::Claude);
+        div().flex().w(u(240.)).child(pill)
+    };
+    div()
+        .flex()
+        .child(pill("folders-open-0", repos(&[], "")))
+        .child(pill("folders-open-2", repos(&seven[..2], "")))
+        .child(pill("folders-open-7", repos(&seven, "/old/website")))
+}
+
 pub(super) fn parts_page() -> impl IntoElement {
     div()
         .relative()
@@ -824,6 +872,9 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((700., 1362., 300., 100.)).child(tab_row_demo(true)))
         .child(at((600., 1484., 160., 16.)).child(caption("sent files")))
         .child(at((600., 1510., 300., 170.)).child(sent_files_demo()))
+        .child(at((700., 1910., 500., 16.)).child(caption("repos of a chat: none, one, three, cut, icon, tooltip")))
+        .child(at((700., 1940., 660., 70.)).child(folder_pills_demo()))
+        .child(at((708., 2280., 720., 26.)).child(folder_popups_demo()))
         .child(at((40., 1484., 300., 16.)).child(caption("model picker: accounts, models, levels")))
         .child(at((40., 1724., 100., 20.)).child(model_picker_demo()))
         .child(at((600., 1700., 420., 16.)).child(caption("link in an answer: its address first")))
