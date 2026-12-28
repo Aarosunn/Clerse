@@ -1,9 +1,11 @@
 use crate::data::store::{NewAttachment, NewBranch, Step};
+use crate::drivers::Folders;
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::agents;
 use crate::features::attachments::checked;
 use crate::features::canvas_chats;
 use crate::features::mode;
+use crate::features::projects;
 use crate::features::saved_prompts::{self, ReadPrompt, ToSend};
 use crate::{App, STOP_WAIT, TurnSlot};
 use clerse_protocol::{
@@ -260,8 +262,15 @@ struct Request {
 
 fn begin_turn(app: &Arc<App>, asked: Request) -> Result<TurnStarted, RpcError> {
     let (mut place, wrong) = find(app, &asked)?;
+    let folders = match &wrong {
+        Some(wrong) => Err(wrong.clone()),
+        None => Folders::now(app, &place.project, place.target.id),
+    };
+    if folders.is_ok() {
+        projects::restore_on_send(app, &place.project)?;
+    }
     let (slot, epoch) = claim(app, &mut place, wrong)?;
-    let mut plan = plan(app, &place, epoch, &asked)?;
+    let mut plan = plan(app, &place, epoch, &asked, folders?)?;
     canvas_chats::turn_starts(app, place.root, asked.shell.is_some())?;
     let stored = store_planned(app, &mut place, &mut plan, asked, &slot)?;
     Ok(launch(app, place, plan, stored, slot))
@@ -279,7 +288,7 @@ fn store_planned(
     if let Some(reply) = plan.uses_up()
         && (app.store.resume_point(reply).map_err(internal)?).is_none()
     {
-        *plan = self::plan(app, place, plan.epoch, &asked)?;
+        *plan = self::plan(app, place, plan.epoch, &asked, plan.setup.folders.clone())?;
     }
     store(app, place, plan, asked.attachments, slot)
 }
@@ -320,9 +329,6 @@ fn find(app: &Arc<App>, asked: &Request) -> Result<(Place, Option<RpcError>), Rp
         .map_err(internal)?
         .ok_or_else(|| internal("node's project is missing"))?;
     let wrong = wrong_target(&target, resend);
-    if wrong.is_none() {
-        crate::features::projects::restore_on_send(app, &project)?;
-    }
     let is_draft = !resend && target.role == Role::User && target.status == NodeStatus::Draft;
     let mut chain = app.store.context(target.id).map_err(internal)?;
     if resend || is_draft {

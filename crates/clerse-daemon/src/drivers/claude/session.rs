@@ -53,7 +53,7 @@ impl ClaudeSession {
         agent_tools: Option<Given>,
         held: Option<Held>,
     ) -> Result<Self, Gone> {
-        let (cli, cwd) = (&setup.cli, setup.cwd.as_path());
+        let (cli, cwd) = (&setup.cli, setup.cwd());
         let (model, effort) = (setup.model.as_deref(), setup.effort.as_deref());
         let mut cmd = match setup.purpose {
             Purpose::Chat { mode } => command(cli, cwd, model, effort, mode, origin),
@@ -372,6 +372,7 @@ impl Session for ClaudeSession {
 mod tests {
     use super::*;
     use crate::control::permissions::Say;
+    use crate::drivers::Folders;
     use crate::features::accounts::Cli;
     use crate::memory::counted;
     use std::os::unix::fs::PermissionsExt;
@@ -392,8 +393,7 @@ mod tests {
                 bin,
                 config_dir: None,
             },
-            cwd: dir.path().into(),
-            folder: Default::default(),
+            folders: Folders::unread(dir.path()),
             model: None,
             effort: None,
             purpose: Purpose::Aside,

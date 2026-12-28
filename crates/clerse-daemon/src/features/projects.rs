@@ -51,6 +51,26 @@ pub(crate) fn update_project(
     Ok(p)
 }
 
+pub(crate) fn with_home(app: &App, project: &Project) -> Result<Project, RpcError> {
+    let _order = app.workspace_changes();
+    let project = (app.store.get_project(project.id).map_err(internal)?)
+        .ok_or_else(|| not_found("project", project.id))?;
+    if project.home.is_some() {
+        return Ok(project);
+    }
+    let project = with_folder(app, &project.name, |home| {
+        let updated = app
+            .store
+            .update_project(project.id, None, None, None, Some(home));
+        let updated = updated.map_err(internal)?.map_err(collections::refused)?;
+        Ok(updated.0)
+    })?;
+    app.emit_to_all(Event::ProjectUpdated {
+        project: project.clone(),
+    });
+    Ok(project)
+}
+
 pub(super) const FOLDER_WAIT: Duration = Duration::from_secs(3);
 
 pub(crate) fn folder_at(looking: &Late, path: &str) -> Result<(String, String), RpcError> {

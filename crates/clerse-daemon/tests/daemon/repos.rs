@@ -1,11 +1,13 @@
+use crate::accounts::second_account;
+use crate::folder::{add_hook, say_about};
 use crate::harness::*;
 use crate::send_message::{asks_of, call_of};
-use crate::spawned::{HOLD, Mcp, calls, chat, until};
-use clerse_protocol::Event;
+use crate::spawned::{HOLD, Mcp, calls, chat, spawn_line, until};
+use clerse_protocol::{Event, NodeStatus, Outcome};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-fn folders<const N: usize>(env: &Env, names: [&str; N]) -> [PathBuf; N] {
+pub(crate) fn folders<const N: usize>(env: &Env, names: [&str; N]) -> [PathBuf; N] {
     let dir = env.dir.path().canonicalize().unwrap();
     names.map(|name| {
         let folder = dir.join(name);
@@ -21,7 +23,7 @@ fn chat_with(chat: i64, repos: &[&PathBuf]) -> Value {
     json!({"chat_id": chat, "repos": repos})
 }
 
-fn named(node: i64, path: &Path) -> Value {
+pub(crate) fn named(node: i64, path: &Path) -> Value {
     json!({"node_id": node, "path": path})
 }
 
@@ -337,11 +339,8 @@ async fn the_card_names_the_repo_a_chat_opens_with() {
     let mut mcp = Mcp::start(&env.argv(0)).await;
     mcp.call("open_chat", input).await.unwrap();
     until("both work", || noted_folders(&env).len() == 2).await;
-    let starts_in = noted_folders(&env)[1].display().to_string();
-    let says = format!(
-        "a new chat in {starts_in}, with the repo {}, opens",
-        a.display()
-    );
+    assert_eq!(noted_folders(&env)[1], a);
+    let says = format!("a new chat in {} opens", a.display());
     assert!(details.contains(&says), "{details}");
 }
 
@@ -381,10 +380,10 @@ async fn a_link_that_is_turned_while_the_card_waits_opens_nothing() {
         std::fs::rename(new, link).unwrap();
     };
     for (shown, turned, card_says) in [
-        ("repo", "workspace", "with the repo "),
+        ("repo", "workspace", "a new chat in "),
         ("workspace", "repo", "a new chat in "),
         ("unknown", "workspace", "nothing will open"),
-        ("repo", "repo", "with the repo "),
+        ("repo", "repo", "a new chat in "),
     ] {
         let env = chat(&[init_line()], HOLD).await;
         let [repo, workspace, _] = folders(&env, ["repo", "workspace", "unknown"]);
@@ -407,6 +406,8 @@ async fn a_link_that_is_turned_while_the_card_waits_opens_nothing() {
         let asked = c.control_request().await;
         let details = asked.details.join("; ");
         assert!(details.contains(card_says), "{details}");
+        let is_named = details.contains(&*repo.with_file_name(shown).to_string_lossy());
+        assert_eq!(is_named, shown != "unknown", "{details}");
 
         link_to(&repo.with_file_name(turned), &link);
         let yes = json!({"request_id": asked.request_id, "decision": "allow"});
@@ -471,7 +472,8 @@ async fn no_cli_is_started_with_anything_else_because_of_the_repos() {
     assert_eq!(flags, before_there_were_repos);
     assert_eq!(started[1..], [started[0].clone(), started[0].clone()]);
     let folder = env.proj().canonicalize().unwrap();
-    assert_eq!(noted_folders(&env), vec![folder; 3]);
+    let home = home_of(&mut c, project).await;
+    assert_eq!(noted_folders(&env), [folder, a, home]);
 }
 
 #[tokio::test]
@@ -491,4 +493,676 @@ async fn a_repo_that_is_added_by_a_window_that_leaves_is_told_to_the_others() {
     let told = |e: &Event| json!(e)["event"] == "chat_repos_updated";
     let told = json!(c.wait_event(told).await);
     assert_eq!(told["chat"], chat_with(chat, &[&a]));
+}
+
+async fn home_of(c: &mut Client, project: i64) -> PathBuf {
+    let all = c.ask("project.list", json!({})).await;
+    let its = all.as_array().unwrap().iter().find(|p| p["id"] == project);
+    PathBuf::from(its.unwrap()["home"].as_str().expect("a folder in Clerse"))
+}
+
+fn last_start(env: &Env) -> (PathBuf, String) {
+    let folders = noted_folders(env);
+    let last = folders.len() - 1;
+    (folders[last].clone(), env.argv(last))
+}
+
+async fn sent_with(c: &mut Client, project: i64, reply: i64) -> Vec<String> {
+    let nodes = c.nodes(project).await;
+    let reply = nodes.iter().find(|n| n.id == reply).unwrap();
+    assert_eq!(reply.status, NodeStatus::Done, "{:?}", reply.content.error);
+    assert!(!reply.content.resume_fallback);
+    let message = nodes.iter().find(|n| Some(n.id) == reply.parent_id);
+    let repos = message.unwrap().content.repos.clone();
+    repos.expect("a message names its repos")
+}
+
+fn texts(repos: &[&PathBuf]) -> Vec<String> {
+    repos.iter().map(|p| p.to_str().unwrap().into()).collect()
+}
+
+#[tokio::test]
+async fn a_chat_goes_to_its_first_repo_with_a_copy_and_on_from_there_in_that_session() {
+    let env = Env::new("allow").await;
+    let [a, b] = folders(&env, ["a", "b"]);
+    note_folders(&env);
+    let mut c = env.client().await;
+    let project = blank(&mut c).await;
+    let home = home_of(&mut c, project).await;
+    let chat = c.new_chat(project).await;
+    let mut reply = c.turn(chat, "one").await;
+    assert_eq!(last_start(&env).0, home);
+    let mut efforts = ["low", "high"].into_iter().cycle();
+    let mut effort = "medium";
+    for (n, (change, repos, works_in, is_copy)) in [
+        (Some(("repo.add", &a)), &[&a][..], &a, true),
+        (None, &[&a], &a, false),
+        (Some(("repo.add", &b)), &[&a, &b], &a, false),
+        (Some(("repo.remove", &a)), &[&b], &b, true),
+        (None, &[&b], &b, false),
+        (Some(("repo.remove", &b)), &[], &home, true),
+        (None, &[], &home, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let session = sid_of(&c.nodes(project).await, reply);
+        match change {
+            Some((method, repo)) => drop(c.ask(method, named(chat, repo)).await),
+            None => effort = efforts.next().unwrap(),
+        }
+        (_, reply) = c.turn_with(reply, "on", json!({"effort": effort})).await;
+        let (folder, argv) = last_start(&env);
+        assert_eq!(spawns(&env), n + 2, "a process of its own: {change:?}");
+        assert_eq!(&folder, works_in, "{change:?}");
+        assert!(argv.contains(&format!("--resume {session} ")), "{argv}");
+        assert_eq!(argv.contains("--fork-session"), is_copy, "{change:?}");
+        let its = sent_with(&mut c, project, reply).await;
+        assert_eq!(its, texts(repos), "{change:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_chat_from_before_that_loses_its_only_repo_goes_on_in_a_new_clerse_folder() {
+    let env = Env::new("allow").await;
+    note_folders(&env);
+    let mut c = env.client().await;
+    let (project, chat) = c.setup(&env.proj()).await;
+    env.db()
+        .run("UPDATE projects SET home = NULL, rules_go = 'repo'");
+    let folder = env.proj().canonicalize().unwrap();
+    let one = c.turn(chat, "one").await;
+    assert_eq!(last_start(&env).0, folder);
+    let project_now = c.ask("project.list", json!({})).await[0].clone();
+    assert!(project_now["home"].is_null(), "{project_now}");
+
+    c.ask("repo.remove", named(chat, &folder)).await;
+    let mut other = env.client().await;
+    let two = c.turn(one, "two").await;
+    let home = home_of(&mut c, project).await;
+    let (works_in, argv) = last_start(&env);
+    assert_eq!(works_in, home);
+    assert!(argv.contains("--fork-session"), "{argv}");
+    assert!(home.starts_with(env.clerse_home()) && home.is_dir());
+    assert_eq!(sent_with(&mut c, project, two).await, texts(&[]));
+    let told = |e: &Event| matches!(e, Event::ProjectUpdated { project: p } if p.home.is_some());
+    other.wait_event(told).await;
+    c.turn_with(two, "three", json!({"effort": "low"})).await;
+    let (works_in, argv) = last_start(&env);
+    assert_eq!(works_in, home);
+    assert!(!argv.contains("--fork-session"), "{argv}");
+    assert_eq!(home_of(&mut c, project).await, home, "one folder only");
+}
+
+#[tokio::test]
+async fn a_change_while_a_reply_is_written_counts_from_the_next_message() {
+    let env = Env::with_aside("deny", "aside_A", "").await;
+    let [a] = folders(&env, ["a"]);
+    note_folders(&env);
+    let mut c = env.client().await;
+    let project = blank(&mut c).await;
+    let home = home_of(&mut c, project).await;
+    let chat = c.new_chat(project).await;
+    async fn ends(c: &mut Client, request: &str, reply: i64) {
+        let no = json!({"request_id": request, "decision": "deny"});
+        c.ask("permission.respond", no).await;
+        c.finished(reply).await;
+    }
+    let reply = |sent: Value| sent["assistant_node"]["id"].as_i64().unwrap();
+    let one = reply(c.start(chat, "one").await.unwrap());
+    let request = c.control_request().await.request_id;
+    c.ask("repo.add", named(chat, &a)).await;
+    let why = json!({"node_id": one, "prompt": "why?"});
+    let aside = c.ask("aside.ask", why).await["id"].as_i64().unwrap();
+    c.aside_done(aside).await;
+    ends(&mut c, &request, one).await;
+    let asked_before_a_reply = noted_folders(&env);
+    assert_eq!(asked_before_a_reply, [home.clone(), home.clone()]);
+    assert_eq!(sent_with(&mut c, project, one).await, texts(&[]));
+
+    let session = sid_of(&c.nodes(project).await, one);
+    let two = reply(c.start(one, "two").await.unwrap());
+    let request = c.control_request().await.request_id;
+    ends(&mut c, &request, two).await;
+    let (folder, argv) = last_start(&env);
+    assert_eq!((folder, spawns(&env)), (a.clone(), 3));
+    let copy = format!("--resume {session} --resume-session-at ");
+    assert!(argv.contains(&copy), "{argv}");
+    assert_eq!(sent_with(&mut c, project, two).await, texts(&[&a]));
+}
+
+#[tokio::test]
+async fn what_is_asked_beside_a_chat_runs_where_its_last_reply_ran() {
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let [a, b] = folders(&env, ["a", "b"]);
+    note_folders(&env);
+    let mut c = env.client().await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
+    let project = blank(&mut c).await;
+    let chat = c.new_chat(project).await;
+    let one = c.turn(chat, "one").await;
+    c.ask("repo.add", named(chat, &a)).await;
+    let two = c.turn(one, "two").await;
+    c.ask("repo.add", named(chat, &b)).await;
+    c.ask("repo.remove", named(chat, &a)).await;
+    for (method, works_in) in [
+        ("aside.ask", &a),
+        ("chat.describe", &a),
+        ("context.refresh", &a),
+        ("turn.send", &b),
+        ("aside.ask", &b),
+    ] {
+        let last = match works_in == &a {
+            true => two,
+            false => c.nodes(project).await.last().unwrap().id,
+        };
+        let last_ran_in = sid_of(&c.nodes(project).await, last);
+        let before = spawns(&env);
+        let done = c.ask(method, json!({"node_id": last, "prompt": "why?"}));
+        let done = done.await;
+        if method == "aside.ask" {
+            c.aside_done(done["id"].as_i64().unwrap()).await;
+        } else if method == "turn.send" {
+            c.finished(done["assistant_node"]["id"].as_i64().unwrap())
+                .await;
+        }
+        until(method, || spawns(&env) == before + 1).await;
+        let (folder, argv) = last_start(&env);
+        assert_eq!(&folder, works_in, "{method}");
+        let from = format!("--resume {last_ran_in} ");
+        assert!(argv.contains(&from), "{method}: {argv}");
+    }
+}
+
+#[tokio::test]
+async fn a_branch_of_a_side_question_goes_on_from_the_folder_the_question_ran_in() {
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let [a, b] = folders(&env, ["a", "b"]);
+    note_folders(&env);
+    let mut c = env.client().await;
+    let project = blank(&mut c).await;
+    let chat = made(&mut c, project, json!([a])).await;
+    let one = c.turn(chat, "one").await;
+    c.ask("repo.add", named(chat, &b)).await;
+    c.ask("repo.remove", named(chat, &a)).await;
+    let why = json!({"node_id": one, "prompt": "why?"});
+    let aside = c.ask("aside.ask", why).await["id"].as_i64().unwrap();
+    c.aside_done(aside).await;
+    let branch = c.ask("aside.branch", json!({"aside_id": aside})).await;
+    let branch = branch["branch_node_id"].as_i64();
+    let nodes = c.nodes(project).await;
+    let answer = nodes.iter().find(|n| n.parent_id == branch).unwrap();
+    let asked = nodes.iter().find(|n| Some(n.id) == branch).unwrap();
+    assert_eq!(asked.content.repos, Some(texts(&[&a])));
+    let session = sid_of(&nodes, answer.id);
+    let two = c.turn(answer.id, "two").await;
+    let (folder, argv) = last_start(&env);
+    assert_eq!(folder, b);
+    assert!(argv.contains(&format!("--resume {session} ")), "{argv}");
+    assert!(argv.contains("--fork-session"), "{argv}");
+    assert_eq!(sent_with(&mut c, project, two).await, texts(&[&b]));
+}
+
+fn without_ids(argv: &str) -> String {
+    let argv = argv.split(" --mcp-config ").next().unwrap();
+    let is_id = |word: &&str| word.starts_with("fake-") || word.starts_with("u-fake-");
+    let words = argv.split(' ').map(|word| match is_id(&word) {
+        true => "ID",
+        false => word,
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
+
+fn flags_of(argv: &str) -> Vec<&str> {
+    let flags = argv.split(' ').filter(|word| word.starts_with("--"));
+    flags.collect()
+}
+
+#[tokio::test]
+async fn in_a_repo_every_start_has_the_arguments_it_has_in_a_chat_from_before() {
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let [a] = folders(&env, ["a"]);
+    note_folders(&env);
+    let mut c = env.client().await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
+    let (project, old) = c.setup(&env.proj()).await;
+    let new = made(&mut c, project, json!([a])).await;
+    let mut started = vec![];
+    for chat in [old, new] {
+        let from = spawns(&env);
+        let one = c.turn(chat, "one").await;
+        let two = c.turn(one, "two").await;
+        let nodes = c.nodes(project).await;
+        let message = nodes.iter().find(|n| n.id == two).unwrap().parent_id;
+        c.resent(json!({"node_id": message})).await;
+        let why = json!({"node_id": two, "prompt": "why?"});
+        let aside = c.ask("aside.ask", why).await["id"].as_i64().unwrap();
+        c.aside_done(aside).await;
+        c.ask("chat.describe", json!({"node_id": two})).await;
+        c.ask("context.refresh", json!({"node_id": two})).await;
+        until("it asks about the context", || spawns(&env) == from + 6).await;
+        let argv = (from..from + 6).map(|n| without_ids(&env.argv(n)));
+        started.push(argv.collect::<Vec<_>>());
+    }
+    assert_eq!(started[0], started[1]);
+    let folder = env.proj().canonicalize().unwrap();
+    let where_they_ran = [vec![folder; 6], vec![a; 6]].concat();
+    assert_eq!(noted_folders(&env), where_they_ran);
+
+    let start = [
+        "--input-format",
+        "--output-format",
+        "--verbose",
+        "--include-partial-messages",
+    ];
+    let of_a_chat = [
+        "--permission-prompt-tool",
+        "--thinking-display",
+        "--forward-subagent-text",
+        "--tools",
+        "--permission-mode",
+    ];
+    let beside = ["--tools", "--permission-mode", "--permission-prompts"];
+    let copy = ["--resume", "--resume-session-at", "--fork-session"];
+    let (kept, figures) = (["--settings"], ["--append-system-prompt"]);
+    let unkept = ["--no-session-persistence"];
+    let want: [Vec<&str>; 6] = [
+        [&start[..], &of_a_chat, &kept, &figures].concat(),
+        [&start[..], &of_a_chat, &["--resume"], &kept, &figures].concat(),
+        [&start[..], &of_a_chat, &copy, &kept, &figures].concat(),
+        [&start[..], &beside, &copy, &kept, &figures].concat(),
+        [&start[..], &beside, &unkept, &copy, &kept].concat(),
+        [&start[..], &beside, &unkept, &copy, &kept, &figures].concat(),
+    ];
+    for (argv, want) in started[0].iter().zip(want) {
+        assert_eq!(flags_of(argv), want);
+    }
+}
+
+#[tokio::test]
+async fn an_agent_works_where_the_reply_that_started_it_works() {
+    let task = json!({"name": "n", "task": "t"});
+    let env = chat(&[init_line(), spawn_line("c", task.clone())], HOLD).await;
+    let [a, b] = folders(&env, ["a", "b"]);
+    note_folders(&env);
+    let mut c = env.client().await;
+    let (project, old) = c.setup(&env.proj()).await;
+    let folder = env.proj().canonicalize().unwrap();
+    let new = made(&mut c, project, json!([a, b])).await;
+    for (n, (chat, works_in)) in [(old, &folder), (new, &a)].into_iter().enumerate() {
+        calls(&mut c, chat, "go", 1).await;
+        c.ask("repo.remove", named(chat, works_in)).await;
+        let mut mcp = Mcp::start(&env.argv(2 * n)).await;
+        mcp.spawn(&task).await.unwrap();
+        until("the agent runs", || spawns(&env) == 2 * n + 2).await;
+    }
+    let all = noted_folders(&env);
+    assert_eq!(all, [folder.clone(), folder, a.clone(), a]);
+    let [of_old, of_new] = [1, 3].map(|n| env.argv(n));
+    assert_eq!(of_old, of_new);
+}
+
+async fn refused_whole(c: &mut Client, method: &str, params: Value) -> Value {
+    let line = json!({"id": 77, "method": method, "params": params});
+    match c.raw(&format!("{line}\n")).await.outcome {
+        Outcome::Error(e) => json!(e),
+        Outcome::Result(done) => panic!("{method} was not refused: {done}"),
+    }
+}
+
+#[tokio::test]
+async fn a_message_to_a_chat_with_a_repo_that_is_gone_leaves_no_trace() {
+    let env = Env::new("allow").await;
+    let [a, b] = folders(&env, ["a", "b"]);
+    let mut c = env.client().await;
+    let project = blank(&mut c).await;
+    let chat = made(&mut c, project, json!([a, b])).await;
+    let one = c.turn(chat, "one").await;
+    let away = a.with_file_name("away");
+    let before = c.nodes(project).await;
+    for (gone, is_a_file) in [(&a, false), (&b, false), (&b, true)] {
+        std::fs::rename(gone, &away).unwrap();
+        if is_a_file {
+            std::fs::write(gone, "").unwrap();
+        }
+        for (method, params) in [
+            ("turn.send", json!({"node_id": one, "prompt": "two"})),
+            ("turn.resend", json!({"node_id": chat})),
+        ] {
+            let why = refused_whole(&mut c, method, params).await;
+            assert_eq!(why["code"], "repo_missing", "{why}");
+            assert_eq!(why["path"], json!(gone));
+            let says = why["message"].as_str().unwrap();
+            assert!(says.contains(gone.to_str().unwrap()), "{says}");
+        }
+        if is_a_file {
+            std::fs::remove_file(gone).unwrap();
+        }
+        assert_eq!(c.nodes(project).await, before, "nothing is stored");
+        assert_eq!(spawns(&env), 1, "nothing is started");
+        std::fs::rename(&away, gone).unwrap();
+    }
+    std::fs::rename(&b, &away).unwrap();
+    c.ask("repo.remove", named(chat, &b)).await;
+    let two = c.turn(one, "two").await;
+    assert_eq!(sent_with(&mut c, project, two).await, texts(&[&a]));
+}
+
+#[tokio::test]
+async fn a_week_after_clear_the_sessions_are_gone_from_every_folder_the_chat_ran_in() {
+    let mut env = Env::new("allow").await;
+    let [a] = folders(&env, ["a"]);
+    let mut c = env.client().await;
+    let project = blank(&mut c).await;
+    let home = home_of(&mut c, project).await;
+    let chat = c.new_chat(project).await;
+    let one = c.turn(chat, "one").await;
+    c.ask("repo.add", named(chat, &a)).await;
+    let two = c.turn(one, "two").await;
+    let ran = [
+        (one, &home, "517bc130-eb58-4bfa-9d11-feafcda18516"),
+        (two, &a, "617bc130-eb58-4bfa-9d11-feafcda18516"),
+    ];
+    let files = ran.map(|(reply, folder, session)| {
+        let named = "UPDATE nodes SET claude_session_id = ?1 WHERE id = ?2";
+        assert_eq!(env.db().change(named, (session, reply)), 1);
+        let key = (folder.to_str().unwrap().chars()).map(|c| match c.is_ascii_alphanumeric() {
+            true => c,
+            false => '-',
+        });
+        let dir = (env.dir.path().join("transcripts")).join(key.collect::<String>());
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(format!("{session}.jsonl"));
+        std::fs::write(&file, "{}\n").unwrap();
+        file
+    });
+    c.ask("chat.clear", json!({"node_id": two})).await;
+    let old = "UPDATE replaced_sessions SET replaced_at = 0";
+    assert_eq!(env.db().change(old, []), 2);
+    env.restart().await;
+    let left = || -> i64 {
+        let left = "SELECT count(*) FROM replaced_sessions";
+        env.db().value(left, [])
+    };
+    until("both are looked at", || left() == 0).await;
+    assert_eq!(files.map(|file| file.exists()), [false, false]);
+}
+
+#[tokio::test]
+async fn each_folder_of_a_chat_is_asked_about_and_one_no_counts_for_all() {
+    const LEFT_OUT: &str = "--setting-sources user";
+    let env = Env::new("allow").await;
+    let [a, b] = folders(&env, ["a", "b"]);
+    note_folders(&env);
+    let mut c = env.client().await;
+    let project = blank(&mut c).await;
+    let home = home_of(&mut c, project).await;
+    let all = [&a, &b, &home];
+    all.into_iter().for_each(|folder| add_hook(folder));
+    let chat = made(&mut c, project, json!([a, b])).await;
+    let before = c.nodes(project).await;
+    let send = |node: i64| json!({"node_id": node, "prompt": "go"});
+    let about = |folder: &PathBuf| json!({"project_id": project, "path": folder});
+    for folder in all {
+        let why = refused_whole(&mut c, "turn.send", send(chat)).await;
+        assert_eq!(why["code"], "folder_question", "{why}");
+        assert_eq!(why["path"], json!(folder));
+        assert_eq!(c.nodes(project).await, before, "nothing is stored");
+        say_about(&mut c, about(folder), "yes").await;
+    }
+    assert_eq!(spawns(&env), 0);
+    let mut reply = c.turn(chat, "go").await;
+    assert!(!env.argv(0).contains(LEFT_OUT));
+    for (n, folder) in all.into_iter().enumerate() {
+        say_about(&mut c, about(folder), "no").await;
+        reply = c.turn(reply, "go").await;
+        assert_eq!(spawns(&env), 2 * n + 2, "{folder:?}: it had the old answer");
+        assert!(env.argv(2 * n + 1).contains(LEFT_OUT), "{folder:?}");
+        say_about(&mut c, about(folder), "yes").await;
+        reply = c.turn(reply, "go").await;
+        assert!(!env.argv(2 * n + 2).contains(LEFT_OUT), "{folder:?}");
+    }
+
+    say_about(&mut c, about(&home), "no").await;
+    std::fs::remove_dir_all(&home).unwrap();
+    c.turn(reply, "go").await;
+    let (folder, argv) = last_start(&env);
+    assert_eq!(folder, a);
+    assert!(!argv.contains(LEFT_OUT), "its folder is gone: {argv}");
+    assert!(!home.exists(), "and is not made again");
+}
+
+#[tokio::test]
+async fn after_a_stop_a_chat_goes_to_another_folder_as_text() {
+    let env = Env::new("deny").await;
+    let [a] = folders(&env, ["a"]);
+    note_folders(&env);
+    let mut c = env.client().await;
+    let project = blank(&mut c).await;
+    let chat = c.new_chat(project).await;
+    let sent = c.start(chat, "count to ten").await.unwrap();
+    let reply = sent["assistant_node"]["id"].as_i64().unwrap();
+    c.control_request().await;
+    c.ask("turn.cancel", json!({"node_id": reply})).await;
+    c.finished(reply).await;
+    c.ask("repo.add", named(chat, &a)).await;
+    c.start(reply, "go on").await.unwrap();
+    c.control_request().await;
+    let (folder, argv) = last_start(&env);
+    assert_eq!((folder, spawns(&env)), (a, 2));
+    assert!(!argv.contains("--resume"), "{argv}");
+    let told = last_stdin(&env);
+    assert!(told.contains("Earlier conversation"), "{told}");
+    assert!(told.contains("count to ten"), "{told}");
+}
+
+#[tokio::test]
+async fn a_retry_and_a_branch_run_in_the_first_repo_of_now() {
+    let env = Env::new("allow").await;
+    let [a, b] = folders(&env, ["a", "b"]);
+    note_folders(&env);
+    let mut c = env.client().await;
+    let project = blank(&mut c).await;
+    let chat = made(&mut c, project, json!([a])).await;
+    let one = c.turn(chat, "one").await;
+    let two = c.turn(one, "two").await;
+    let nodes = c.nodes(project).await;
+    let session = sid_of(&nodes, one);
+    let message = nodes.iter().find(|n| n.id == two).unwrap().parent_id;
+    let branch = json!({"project_id": project, "parent_id": one});
+    let branch = c.ask("branch.create", branch).await["id"].as_i64().unwrap();
+    c.ask("repo.add", named(chat, &b)).await;
+    c.ask("repo.remove", named(chat, &a)).await;
+    let retry = c.resent(json!({"node_id": message})).await.1;
+    let in_a_branch = c.turn(branch, "else").await;
+    for (n, reply) in [(1, retry), (2, in_a_branch)] {
+        assert_eq!(noted_folders(&env)[n], b);
+        let argv = env.argv(n);
+        let copy = format!("--resume {session} --resume-session-at ");
+        assert!(argv.contains(&copy), "{argv}");
+        assert!(argv.contains("--fork-session"), "{argv}");
+        assert_eq!(sent_with(&mut c, project, reply).await, texts(&[&b]));
+    }
+    c.resent(json!({"node_id": chat})).await;
+    let (folder, argv) = last_start(&env);
+    assert_eq!(folder, b);
+    assert!(!argv.contains("--resume"), "the first message: {argv}");
+}
+
+#[tokio::test]
+async fn a_chat_opens_only_with_the_repos_its_card_named() {
+    for is_changed in [true, false] {
+        let env = chat(&[init_line()], HOLD).await;
+        let [a, b, d] = folders(&env, ["a", "b", "d"]);
+        let input = json!({"text": "look"});
+        let lines = [
+            init_line(),
+            call_of("open_chat", "t", &input),
+            asks_of("open_chat", "t", &input),
+        ];
+        std::fs::write(env.dir.path().join("fixture.ndjson"), lines.join("\n")).unwrap();
+        let mut c = env.client().await;
+        let project = blank(&mut c).await;
+        let from = made(&mut c, project, json!([a, b])).await;
+        c.start(from, "go").await.unwrap();
+        let asked = c.control_request().await;
+        let details = asked.details.join("; ");
+        let [a, b] = [a, b].map(|folder| folder.display().to_string());
+        let says = format!("a new chat in {a}, with the repo {b}, opens");
+        assert!(details.contains(&says), "{details}");
+        if is_changed {
+            c.ask("repo.add", named(from, &d)).await;
+        }
+        let before = listed(&mut c, project).await;
+        let yes = json!({"request_id": asked.request_id, "decision": "allow"});
+        c.ask("permission.respond", yes).await;
+        let mut mcp = Mcp::start(&env.argv(0)).await;
+        let opened = mcp.call("open_chat", input).await;
+        if !is_changed {
+            opened.unwrap();
+            continue;
+        }
+        let why = opened.unwrap_err();
+        assert!(why.contains("after the user was asked"), "{why}");
+        assert_eq!(listed(&mut c, project).await, before, "no new chat");
+    }
+}
+
+#[tokio::test]
+async fn a_repo_that_is_another_folder_while_the_card_waits_opens_nothing() {
+    for (names_it, is_gone) in [(false, false), (true, false), (true, true)] {
+        let env = chat(&[init_line()], HOLD).await;
+        let [first, repo, other] = folders(&env, ["first", "repo", "other"]);
+        let input = match names_it {
+            true => json!({"text": "look", "folder": repo}),
+            false => json!({"text": "look"}),
+        };
+        let lines = [
+            init_line(),
+            call_of("open_chat", "t", &input),
+            asks_of("open_chat", "t", &input),
+        ];
+        std::fs::write(env.dir.path().join("fixture.ndjson"), lines.join("\n")).unwrap();
+        let mut c = env.client().await;
+        let project = blank(&mut c).await;
+        let from = made(&mut c, project, json!([first, repo])).await;
+        let before = listed(&mut c, project).await;
+        c.start(from, "go").await.unwrap();
+        let asked = c.control_request().await;
+        let details = asked.details.join("; ");
+        assert!(details.contains(repo.to_str().unwrap()), "{details}");
+
+        std::fs::rename(&repo, repo.with_file_name("away")).unwrap();
+        if !is_gone {
+            std::os::unix::fs::symlink(&other, &repo).unwrap();
+        }
+        let yes = json!({"request_id": asked.request_id, "decision": "allow"});
+        c.ask("permission.respond", yes).await;
+        let mut mcp = Mcp::start(&env.argv(0)).await;
+        let why = mcp.call("open_chat", input).await.unwrap_err();
+        let says = match is_gone {
+            true => repo.to_str().unwrap(),
+            false => "after the user was asked",
+        };
+        assert!(why.contains(says), "{why}");
+        let mut now = listed(&mut c, project).await;
+        now[0]["repos"][1]["there"] = json!(true);
+        assert_eq!(now, before, "no new chat");
+    }
+}
+
+#[tokio::test]
+async fn an_agent_that_waits_names_the_folder_and_the_cli_it_asks_about() {
+    let task = json!({"name": "n", "task": "t"});
+    let env = chat(&[init_line(), spawn_line("c", task.clone())], HOLD).await;
+    let [a, b] = folders(&env, ["a", "b"]);
+    let mut c = env.client().await;
+    let (project, _) = c.setup(&env.proj()).await;
+    let from = made(&mut c, project, json!([a, b])).await;
+    calls(&mut c, from, "go", 1).await;
+    [&a, &b].into_iter().for_each(|folder| add_hook(folder));
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let id = mcp.spawn(&task).await.unwrap();
+    for folder in [&a, &b] {
+        let about = json!({"driver": "claude", "path": folder});
+        let asks = |e: &Event| {
+            let agent = &json!(e)["agent"];
+            agent["id"] == id && agent["asks_about"] == about
+        };
+        let told = c.wait_event(asks).await;
+        let waits = c.ask("agent.waiting", json!({})).await;
+        assert_eq!(waits, json!([json!(told)["agent"]]));
+        assert_eq!(spawns(&env), 1, "it does not run yet");
+        let answered = json!({"project_id": project, "path": folder});
+        say_about(&mut c, answered, "yes").await;
+    }
+    let goes = |e: &Event| matches!(e, Event::AgentUpdated { agent } if agent.id == id && !agent.asks_folder);
+    let told = json!(c.wait_event(goes).await);
+    assert_eq!(told["agent"].get("asks_about"), None);
+    until("it runs", || spawns(&env) == 2).await;
+}
+
+#[tokio::test]
+async fn a_side_question_keeps_its_folder_when_the_draft_it_was_asked_at_goes_elsewhere() {
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let [a, b] = folders(&env, ["a", "b"]);
+    note_folders(&env);
+    let mut c = env.client().await;
+    let (second, _) = second_account(&env, &mut c).await;
+    let project = blank(&mut c).await;
+    let chat = made(&mut c, project, json!([a])).await;
+    let of_the_second = json!({"account_id": second});
+    let (_, one) = c.turn_with(chat, "one", of_the_second).await;
+    let draft = json!({"project_id": project, "parent_id": one, "account_id": 1});
+    let draft = c.ask("branch.create", draft).await["id"].as_i64().unwrap();
+    let why = json!({"node_id": draft, "prompt": "why?"});
+    let aside = c.ask("aside.ask", why).await;
+    assert_eq!(aside["account_id"], 1);
+    let aside = aside["id"].as_i64().unwrap();
+    c.aside_done(aside).await;
+    assert_eq!(last_start(&env).0, a);
+    c.ask("repo.add", named(draft, &b)).await;
+    c.ask("repo.remove", named(draft, &a)).await;
+    let two = c.turn(draft, "two").await;
+    assert_eq!(sent_with(&mut c, project, two).await, texts(&[&b]));
+    let branch = c.ask("aside.branch", json!({"aside_id": aside})).await;
+    let nodes = c.nodes(project).await;
+    let asked = nodes.iter().find(|n| branch["branch_node_id"] == n.id);
+    let asked = asked.unwrap();
+    assert_eq!(asked.content.repos, Some(texts(&[&a])));
+    let answer = nodes.iter().find(|n| n.parent_id == Some(asked.id));
+    assert_eq!(answer.unwrap().content.repos, None);
+}
+
+#[tokio::test]
+async fn a_refused_message_leaves_an_archived_project_where_it_is() {
+    let env = Env::new("allow").await;
+    let [a] = folders(&env, ["a"]);
+    let mut c = env.client().await;
+    let project = blank(&mut c).await;
+    let chat = made(&mut c, project, json!([a])).await;
+    let archive = json!({"project_id": project, "state": "archived"});
+    let archived = c.ask("project.update", archive).await;
+    let away = a.with_file_name("away");
+    std::fs::rename(&a, &away).unwrap();
+    let mut other = env.client().await;
+    let send = json!({"node_id": chat, "prompt": "go"});
+    let why = refused_whole(&mut c, "turn.send", send).await;
+    assert_eq!(why["code"], "repo_missing", "{why}");
+    let listed = c.ask("project.list", json!({})).await;
+    assert_eq!(listed, json!([archived]));
+    end_mark(&mut c).await;
+    let next = |e: &Event| {
+        matches!(
+            e,
+            Event::ProjectUpdated { .. } | Event::CollectionsUpdated { .. }
+        )
+    };
+    let told = other.wait_event(next).await;
+    assert!(!matches!(told, Event::ProjectUpdated { .. }), "{told:?}");
+
+    std::fs::rename(&away, &a).unwrap();
+    c.turn(chat, "go").await;
+    let listed = c.ask("project.list", json!({})).await;
+    assert!(listed[0]["restored_at"].is_i64(), "{listed}");
 }

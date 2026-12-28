@@ -581,7 +581,7 @@ pub struct RpcError {
     pub code: ErrorCode,
     /// Display text only: clients branch on `code`.
     pub message: String,
-    /// With `folder_question`: the CLI that the turn would start, and in `path` the folder with its files.
+    /// With `folder_question`: the CLI of the turn, and in `path` its folder. With `repo_missing`: only `path`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub driver: Option<Driver>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -619,6 +619,13 @@ impl RpcError {
             ..RpcError::new(ErrorCode::FolderQuestion, message)
         }
     }
+
+    pub fn repo_missing(path: impl Into<String>, message: impl Into<String>) -> RpcError {
+        RpcError {
+            path: Some(path.into()),
+            ..RpcError::new(ErrorCode::RepoMissing, message)
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -638,6 +645,7 @@ pub enum ErrorCode {
     /// start with them: nothing was started or stored. `folder.get` and `folder.answer` with the error's
     /// `driver` and `path`, then send again.
     FolderQuestion,
+    RepoMissing,
     /// What was changed is not the newest any more: nothing was stored. Read it again first.
     Conflict,
     WentOn,

@@ -207,7 +207,7 @@ fn resume_args(cmd: &mut Command, origin: &Origin) {
         Origin::Continue { session_id, .. } => {
             cmd.args(["--resume", session_id]);
         }
-        Origin::Fork { session_id, at } => {
+        Origin::Fork { session_id, at, .. } => {
             cmd.args(["--resume", session_id]);
             if let Some(uuid) = at {
                 cmd.args(["--resume-session-at", uuid]);

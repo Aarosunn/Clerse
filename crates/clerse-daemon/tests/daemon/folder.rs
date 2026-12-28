@@ -443,7 +443,7 @@ async fn an_agent_that_waits_for_the_answer_is_told_to_every_client() {
     }
 }
 
-async fn say_about(c: &mut Client, mut whose: Value, answer: &str) -> Value {
+pub(crate) async fn say_about(c: &mut Client, mut whose: Value, answer: &str) -> Value {
     let shown = c.ask("folder.get", whose.clone()).await;
     whose["seen"] = shown["seen"].clone();
     whose["answer"] = json!(answer);

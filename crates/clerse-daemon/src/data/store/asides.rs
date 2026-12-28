@@ -1,6 +1,6 @@
 use super::{
     DbResult, NewAttachment, Store, account_of, attachments, enum_str, insert_node_on,
-    mark_head_on, now_ms, repos, save_node_on, to_json,
+    mark_head_on, now_ms, save_node_on, to_json,
 };
 use clerse_protocol::{
     AccountId, Aside, AsideId, FIRST_ACCOUNT, Node, NodeContent, NodeId, NodeStatus,
@@ -14,6 +14,13 @@ const NOT_ERASED: &str = "question <> ''";
 const DENY_NOTE_OWED: &str = "aside_id IN (
     SELECT a.id FROM asides a WHERE a.branch_node_id = (SELECT parent_id FROM nodes WHERE id = ?1))
     AND NOT EXISTS (SELECT 1 FROM nodes t WHERE t.id = taken_by AND t.deleted_at IS NULL)";
+
+#[derive(Default)]
+pub(crate) struct NewAside<'a> {
+    pub question: &'a str,
+    pub repos: Option<Vec<String>>,
+    pub figure: Option<(ViewId, &'a [NewAttachment])>,
+}
 
 impl Store {
     pub(crate) fn record_internal_aside_cost(
@@ -42,7 +49,11 @@ impl Store {
         fork_node_id: Option<NodeId>,
         question: &str,
     ) -> DbResult<Aside> {
-        self.insert_aside_as(None, project_id, node_id, fork_node_id, question, None)
+        let asked = NewAside {
+            question,
+            ..Default::default()
+        };
+        self.insert_aside_as(None, project_id, node_id, fork_node_id, asked)
     }
 
     pub(crate) fn insert_aside_as(
@@ -51,8 +62,11 @@ impl Store {
         project_id: ProjectId,
         node_id: Option<NodeId>,
         fork_node_id: Option<NodeId>,
-        question: &str,
-        figure: Option<(ViewId, &[NewAttachment])>,
+        NewAside {
+            question,
+            repos,
+            figure,
+        }: NewAside,
     ) -> DbResult<Aside> {
         let now = now_ms();
         let (view_id, told) = figure.unzip();
@@ -60,6 +74,7 @@ impl Store {
         let db = db.transaction()?;
         let content = NodeContent {
             attachments: attachments::insert_on(&db, project_id, told.unwrap_or_default())?,
+            repos,
             ..Default::default()
         };
         let account_id = match (account, fork_node_id.or(node_id)) {
@@ -116,7 +131,6 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         message.attachments = attachments::insert_on(&tx, a.project_id, attachments)?;
-        message.repos = repos::asked_with(&tx, parent)?;
         let insert = |parent, role, content| {
             let done = NodeStatus::Done;
             let account = Some(a.account_id);

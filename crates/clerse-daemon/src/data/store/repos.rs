@@ -6,7 +6,6 @@ use rusqlite::{Connection, OptionalExtension, params};
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum FirstRepos {
     These(Vec<String>),
-    Like(NodeId),
     LastUsed,
 }
 
@@ -100,16 +99,11 @@ pub(super) fn begin_on(
             }
             Ok(())
         }
-        FirstRepos::Like(node) => copy_on(db, chat_of(db, *node)?, chat),
         FirstRepos::LastUsed => match canvas_chats::sent_in_last(db, project)? {
             Some(last) => copy_on(db, last, chat),
             None => projects_folder_on(db, project, chat),
         },
     }
-}
-
-pub(super) fn now_on(db: &Connection, node: NodeId) -> DbResult<Option<Vec<String>>> {
-    repos_on(db, chat_of(db, node)?).map(Some)
 }
 
 pub(super) fn asked_with(db: &Connection, reply: NodeId) -> DbResult<Option<Vec<String>>> {
@@ -127,10 +121,9 @@ pub(super) fn sent_with(
         let starter = "SELECT parent_node_id FROM agents WHERE id = ?1";
         return asked_with(db, db.query_row(starter, [agent], |r| r.get(0))?);
     }
-    match (parent, message.resend_of) {
-        (Some(reply), _) if message.woken => asked_with(db, reply),
-        (Some(beside), _) | (None, Some(beside)) => now_on(db, beside),
-        (None, None) => Ok(None),
+    match parent.filter(|_| message.woken) {
+        Some(reply) => asked_with(db, reply),
+        None => Ok(message.repos.clone()),
     }
 }
 
@@ -162,8 +155,10 @@ mod tests {
     }
 
     fn send(s: &Store, draft: NodeId) -> NodeId {
+        let now = repos(s, draft);
         let sent = |n: &mut clerse_protocol::Node| {
             n.status = NodeStatus::Done;
+            n.content.repos = Some(now);
             n.content.permission_mode = Some(PermissionMode::Auto);
         };
         let turn = s.send_draft(draft, sent, NodeContent::default(), Along::default());
@@ -306,7 +301,11 @@ mod tests {
         };
         let [woken, _] = goes_on(&s, reply, woken);
         assert_eq!(sent_with(&s, woken), before);
-        let [written, last] = goes_on(&s, reply, NodeContent::default());
+        let written = NodeContent {
+            repos: now.clone(),
+            ..Default::default()
+        };
+        let [written, last] = goes_on(&s, reply, written);
         assert_eq!(sent_with(&s, written), now);
 
         let empty = NodeContent::default;
@@ -324,7 +323,11 @@ mod tests {
 
         s.remove_repo(chat, "/a").unwrap();
         let aside = s.insert_aside(project, Some(last), None, "why?").unwrap();
-        let (asks, auto) = ((empty(), &[][..]), PermissionMode::Auto);
+        let asks = NodeContent {
+            repos: now.clone(),
+            ..empty()
+        };
+        let (asks, auto) = ((asks, &[][..]), PermissionMode::Auto);
         let branch = s.insert_aside_branch(&aside, last, asks, empty(), "s".into(), auto);
         assert_eq!(sent_with(&s, branch.unwrap().0.id), now, "a side question");
     }

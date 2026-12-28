@@ -690,7 +690,8 @@ fn read(path: &Path, meta: &Metadata, kind: Kind) -> Got {
         };
     }
     if kind == Kind::Words {
-        (print, words) = ("words".into(), vec![]);
+        let is_empty = size == 0;
+        (print, words) = (if is_empty { "" } else { "words" }.into(), vec![]);
     }
     let shown = match kind {
         Kind::Script => Ok(0),

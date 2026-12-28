@@ -1,6 +1,6 @@
 use super::*;
 use crate::control::permissions::Asks;
-use crate::drivers::{AnySession, Purpose, Setup, script};
+use crate::drivers::{AnySession, Folders, Purpose, Setup, script};
 use crate::execution::pool::{Live, Parked, park};
 use crate::execution::start::restore_attempt;
 use crate::features::accounts::Cli;
@@ -189,8 +189,7 @@ async fn archiving_ends_the_chats_process_and_none_of_a_chat_that_cannot_be_read
                     bin: "claude".into(),
                     config_dir: None,
                 },
-                cwd: "/tmp/unread".into(),
-                folder: Default::default(),
+                folders: Folders::unread("/tmp/unread".as_ref()),
                 model: None,
                 effort: None,
                 purpose: Purpose::Chat {

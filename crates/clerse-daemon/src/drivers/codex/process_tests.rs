@@ -622,6 +622,7 @@ async fn models_limits_forks_and_refusals() {
         thread_id: "00000000-0000-0000-0000-000000000001".into(),
         last_turn_id: Some("00000000-0000-0000-0000-000000000002".into()),
         ephemeral: true,
+        moves: false,
     };
     let aside = ThreadOptions {
         access: Access::Aside,

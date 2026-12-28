@@ -118,6 +118,7 @@ fn a_chats_agents_take_no_room_until_their_window_opens() {
             status: AgentStatus::Running,
             stuck: None,
             asks_folder: false,
+            asks_about: None,
             tool_call_count: 0,
             recent_tools: vec![],
             steps: vec![],

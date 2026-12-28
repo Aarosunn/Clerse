@@ -4,12 +4,11 @@
 use crate::App;
 use crate::data::store::now_ms;
 use crate::drivers::event::ContextNow;
-use crate::drivers::{self, Origin, Purpose, Question, Setup};
+use crate::drivers::{self, Folders, Origin, Purpose, Question, Setup};
 use crate::errors::{internal, not_found};
 use crate::execution::reply;
-use crate::features::folder::{self, Folder};
 use crate::features::usage::{IDLE_LIMIT, START_LIMIT};
-use crate::features::{accounts, btw, figures};
+use crate::features::{accounts, btw, figures, folder};
 use clerse_protocol::{
     ContextCategory, ContextItem, ContextKind, ContextUsage, Driver, Event, Node, NodeId,
     NodeStatus, Role, RpcError,
@@ -263,12 +262,11 @@ fn resumed(app: &Arc<App>, node: &Node) -> Result<Option<(Setup, Origin)>, RpcEr
     let project = (app.store.get_project(node.project_id).map_err(internal)?)
         .ok_or_else(|| internal("the chat's project is missing"))?;
     let cli = accounts::cli(app, fork.account)?;
-    let folder = Folder::of(app, project.path.as_ref());
-    let own_settings = folder::for_side_run(app, &folder, cli.driver)?;
+    let folders = Folders::beside(app, &project, node.id, &chain, fork.fork_idx)?;
+    let own_settings = folder::for_side_run(app, &folders, cli.driver)?;
     let setup = Setup {
         cli,
-        cwd: project.path.into(),
-        folder,
+        folders,
         model: fork.model,
         effort: fork.effort,
         purpose: Purpose::Question,
