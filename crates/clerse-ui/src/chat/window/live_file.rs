@@ -16,11 +16,28 @@ use crate::viewer::on_disk::{self, Page, Saved, Stamp};
 
 const LOOK_EVERY: Duration = Duration::from_millis(900);
 
+#[derive(PartialEq)]
+enum Save {
+    Done,
+    Waits,
+    Failed(String),
+}
+
+impl Save {
+    fn of(typed: Option<&Typed>) -> Save {
+        match typed.map(|t| &t.not_saved) {
+            None => Save::Done,
+            Some(None) => Save::Waits,
+            Some(Some(why)) => Save::Failed(why.clone()),
+        }
+    }
+}
+
 pub(super) struct LiveFile {
     path: PathBuf,
     seen: Option<Stamp>,
     not_live: Option<String>,
-    not_saved: Option<String>,
+    save: Save,
     pub(super) opens_with: Option<Opening>,
     looking: Option<Task<()>>,
     laid: Blocks,
@@ -37,7 +54,7 @@ impl LiveFile {
             path,
             seen: None,
             not_live: None,
-            not_saved: None,
+            save: Save::Done,
             opens_with: None,
             looking: None,
             laid: Blocks::default(),
@@ -67,10 +84,11 @@ impl LiveFile {
     }
 
     fn says(&self) -> Option<String> {
-        let not_saved = self.not_saved.as_ref();
-        let not_live = self.not_live.as_ref();
-        (not_saved.map(|why| format!("Not saved: {why}")))
-            .or(not_live.map(|why| format!("Not live: {why}")))
+        match (&self.save, &self.not_live) {
+            (Save::Failed(why), _) => Some(format!("Not saved: {why}")),
+            (_, Some(why)) => Some(format!("Not live: {why}")),
+            (_, None) => None,
+        }
     }
 
     pub(super) fn span_at(&self, k: f32) -> Option<BlockSpan> {
@@ -114,14 +132,18 @@ impl Watch {
 }
 
 impl ThreadWindow {
-    fn is_file_unsaved(&self, cx: &App) -> bool {
+    fn may_show_newer_file(&self, cx: &App) -> bool {
+        self.file.as_ref().is_some_and(|f| f.save == Save::Done) && !self.has_unsaved_text(cx)
+    }
+
+    fn has_unsaved_text(&self, cx: &App) -> bool {
         let opens_with = self.file.as_ref().and_then(|f| f.opens_with.as_ref());
         self.note.as_ref().is_some_and(|s| s.is_unsaved(cx))
             || opens_with.is_some_and(Opening::is_unsaved)
     }
 
     fn look_at_file(&mut self, cx: &mut Context<Self>) {
-        if self.is_file_unsaved(cx) {
+        if !self.may_show_newer_file(cx) {
             return;
         }
         let Some(f) = self.file.as_mut().filter(|f| f.looking.is_none()) else {
@@ -138,7 +160,7 @@ impl ThreadWindow {
                     done.detach();
                 }
                 if let Some(page) = page
-                    && !t.is_file_unsaved(cx)
+                    && t.may_show_newer_file(cx)
                 {
                     t.show_page(page, cx);
                 }
@@ -211,15 +233,15 @@ impl ThreadWindow {
         self.hold_file();
         let Some(f) = &mut self.file else { return };
         let typed = typed.filter(|t| t.file.path == f.path);
-        let not_saved = typed.and_then(|t| t.not_saved.clone());
-        if f.not_saved != not_saved {
-            f.not_saved = not_saved;
+        let save = Save::of(typed);
+        if f.save != save {
+            f.save = save;
             cx.notify();
         }
         let Some(TypedInFile { base, text, .. }) = typed.map(|t| &t.file) else {
             return;
         };
-        if self.is_file_unsaved(cx) {
+        if self.has_unsaved_text(cx) {
             return;
         }
         match (&mut self.note, &mut self.file) {
