@@ -116,6 +116,64 @@ fn a_brace_with_a_bracket_on_a_narrow_page_is_drawn_as_it_is_read() {
 }
 
 #[test]
+fn a_brace_around_a_tall_part_is_drawn_as_it_is_read_back() {
+    for (tall, saved) in [
+        ("1/2", "\\frac{1}{2}"),
+        ("sum", "\\sum"),
+        ("int", "\\int"),
+        ("sqrt(1/2)", "\\sqrt{\\frac{1}{2}}"),
+    ] {
+        for close in [')', ']'] {
+            let keys = [
+                Key::Word("x^{"),
+                Key::Word(tall),
+                Key::Char(close),
+                Key::Backspace,
+            ];
+            let editor = typed(&keys);
+            assert_eq!(editor.text(), format!("\\(x^{{\\{{{saved}{close}}}\\)"));
+            assert_drawn_as_read_back(&editor, LOOK.width);
+        }
+    }
+}
+
+#[test]
+fn a_bracket_opened_again_in_a_tall_brace_takes_the_end_of_the_brace() {
+    let editor = typed(&[
+        Key::Word("x^{(sum))"),
+        Key::Backspace,
+        Key::Go(Go::Left, false),
+        Key::Backspace,
+    ]);
+    assert_eq!(editor.text(), "\\(x^{\\{\\left(\\sum\\right)}\\)");
+    assert_drawn_as_read_back(&editor, LOOK.width);
+}
+
+#[test]
+fn a_bracket_put_before_a_brace_takes_the_end_typed_behind_it() {
+    for close in [')', ']'] {
+        let mut editor = typed(&[
+            Key::Word("x^{"),
+            Key::Go(Go::Left, false),
+            Key::Char('('),
+            Key::Go(Go::Right, false),
+            Key::Word("1/2"),
+            Key::Char(close),
+        ]);
+        let bracket = format!("\\left(\\{{\\frac{{1}}{{2}}\\right{close}");
+        assert_eq!(editor.text(), format!("\\(x^{{{bracket}}}\\)"));
+        assert_drawn_as_read_back(&editor, LOOK.width);
+        editor.type_char('b');
+        assert_eq!(editor.text(), format!("\\(x^{{{bracket}b}}\\)"));
+    }
+    let mut low = typed(&[Key::Word("x^{"), Key::Go(Go::Left, false), Key::Char('(')]);
+    low.go(Go::Right, false);
+    low.type_text("a)b");
+    assert_eq!(low.text(), "\\(x^{(\\{a)b}\\)");
+    assert_drawn_as_read_back(&low, LOOK.width);
+}
+
+#[test]
 fn a_shrunk_formula_is_drawn_as_it_is_read() {
     let mut keys = vec![Key::Word("x^2")];
     keys.extend(['/', '{', 'a', '(', '.', 'x'].map(Key::Char));

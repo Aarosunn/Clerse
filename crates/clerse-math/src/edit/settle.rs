@@ -170,8 +170,9 @@ impl Editor {
                     return false;
                 };
                 let inner = fence.body.last();
-                let is_open = matches!(inner, Some(Node::Fence(f)) if f.close.is_none());
-                is_open && fence.close.is_some() && !node.is_tall()
+                let is_open =
+                    matches!(inner, Some(Node::Fence(f)) if f.close.is_none() && f.open != '{');
+                is_open && fence.close.is_some() && !fence.is_left_right()
             })
         };
         self.fences().into_iter().find(ends_open)
@@ -191,10 +192,16 @@ impl Editor {
             let Node::Fence(fence) = node else {
                 return None;
             };
-            if fence.close.is_some() && node.is_tall() {
+            if fence.is_left_right() {
                 return None;
             }
-            let is_end = |n: &Node| matches!(n, Node::Char(')' | ']'));
+            let is_end = |n: &Node| match n {
+                Node::Char(c) => matches!(c, ')' | ']'),
+                Node::Fence(inner) => {
+                    fence.open != '{' && inner.open == '{' && inner.close.is_some()
+                }
+                _ => false,
+            };
             let end = fence.body.iter().position(is_end)?;
             Some((path, at, end))
         })
@@ -206,7 +213,10 @@ impl Editor {
         };
         let mut rest = fence.body.split_off(end + 1);
         rest.extend(fence.close.map(Node::Char));
-        fence.close = fence.body.pop().as_ref().and_then(char_of);
+        fence.close = match fence.body.last_mut() {
+            Some(Node::Fence(brace)) => brace.close.take(),
+            _ => fence.body.pop().as_ref().and_then(char_of),
+        };
         let more = rest.len();
         if more > 0 {
             self.replace(path, at + 1..at + 1, rest);
