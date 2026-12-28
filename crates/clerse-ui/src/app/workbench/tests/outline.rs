@@ -295,7 +295,6 @@ fn the_fan_is_gone_round_and_moves_no_section(cx: &mut TestAppContext) {
         "radial-agents",
         "radial-shells",
         "radial-history",
-        "radial-pin",
     ];
     let buttons = ids.into_iter().filter_map(|b| cx.debug_bounds(b));
     let edge = buttons.map(left_of).fold(f32::INFINITY, f32::min);

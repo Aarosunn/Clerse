@@ -1,10 +1,11 @@
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, Styled, Window, canvas, div, px,
+    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px,
 };
 
-use super::name_field::{NAME_FIELD_PAD, text_width};
+use super::name_field::{NAME_FIELD_PAD, text_width, typed_width};
 use super::*;
+use crate::icons::{Icon, icon};
 use crate::motion;
 use crate::shapes;
 
@@ -42,6 +43,7 @@ struct Shows {
     size: (f32, f32),
     dim: bool,
     plain: bool,
+    pinned: Option<bool>,
 }
 
 pub fn section_frame(
@@ -56,6 +58,7 @@ pub fn section_frame(
             size,
             dim: false,
             plain: false,
+            pinned: None,
         },
         id: None,
         field: None,
@@ -79,6 +82,11 @@ impl SectionFrame {
         self
     }
 
+    pub fn pinned(mut self, pinned: Option<bool>) -> Self {
+        self.shows.pinned = pinned;
+        self
+    }
+
     pub fn title_field(mut self, field: NameField, room: f32) -> Self {
         self.field = Some((field, room));
         self
@@ -91,25 +99,116 @@ impl SectionFrame {
 }
 
 pub(super) const TITLE_X: f32 = 20.;
-pub(super) const DOT: f32 = 8.;
-pub(super) const DOT_GAP: f32 = 7.;
+const DOT: f32 = 8.;
+const HEAD_GAP: f32 = 7.;
+const NAME_X: f32 = TITLE_X + DOT + HEAD_GAP;
+const PIN: f32 = 12.;
+pub(super) const PIN_BOX: f32 = HEAD_GAP + PIN + HEAD_GAP;
 const TAIL: f32 = 56.;
 pub const SECTION_NAME_KEEP: f32 = 160.;
 
-pub(super) fn fit_title(
+pub struct SectionHead {
+    pub name: SectionName,
+    pub dim: bool,
+    pub has_pin: bool,
+}
+
+pub enum SectionName {
+    Title(SharedString),
+    Typed { text: SharedString, room: f32 },
+}
+
+impl SectionHead {
+    pub(super) fn name_end(&self, section_w: f32, window: &Window, cx: &App) -> f32 {
+        let name_w = match &self.name {
+            SectionName::Title(title) => {
+                fit_title(title, section_w, self.dim, self.has_pin, window, cx).1
+            }
+            SectionName::Typed { text, room } => {
+                typed_width(text, TYPE_SECTION, title_weight(self.dim), *room, window)
+            }
+        };
+        NAME_X + name_w
+    }
+}
+
+fn title_weight(dim: bool) -> gpui::FontWeight {
+    if dim { WEIGHT_MEDIUM } else { WEIGHT_SEMIBOLD }
+}
+
+fn title_ink(dim: bool) -> u32 {
+    if dim { CLAY_INK } else { SECTION_TITLE }
+}
+
+#[derive(Debug, PartialEq)]
+struct PinLook {
+    glyph: Icon,
+    ink: u32,
+    lit: u32,
+    tip: &'static str,
+}
+
+fn pin_look(pinned: bool, dim: bool) -> PinLook {
+    match pinned {
+        true => PinLook {
+            glyph: Icon::PinFilled,
+            ink: title_ink(dim),
+            lit: title_ink(dim),
+            tip: "Unpin",
+        },
+        false => PinLook {
+            glyph: Icon::Pin,
+            ink: TEXT_HINT,
+            lit: TEXT_SECONDARY,
+            tip: "Keep on the canvas",
+        },
+    }
+}
+
+fn pin(pinned: bool, name_end: f32, dim: bool) -> impl IntoElement {
+    const NAME: &str = "section-pin";
+    let look = pin_look(pinned, dim);
+    let glyph = icon(look.glyph, u(PIN), color(look.ink))
+        .group_hover(NAME, move |s| s.text_color(color(look.lit)))
+        .debug_selector(move || format!("{NAME}-{}", if pinned { "on" } else { "off" }));
+    div()
+        .id(NAME)
+        .group(NAME)
+        .absolute()
+        .left(u(name_end))
+        .top(u(-SECTION_TAB))
+        .w(u(PIN_BOX))
+        .h(u(SECTION_TAB))
+        .flex()
+        .items_center()
+        .justify_center()
+        .tooltip(text_tip(look.tip))
+        .child(glyph)
+}
+
+fn pin_room(has_pin: bool) -> f32 {
+    if has_pin { HEAD_GAP + PIN } else { 0. }
+}
+
+fn tab_width(name_end: f32, has_pin: bool) -> f32 {
+    name_end + pin_room(has_pin) + TAIL
+}
+
+fn fit_title(
     title: &SharedString,
     w: f32,
     dim: bool,
+    has_pin: bool,
     window: &Window,
     cx: &App,
 ) -> (SharedString, f32) {
     let k = f32::from(window.rem_size()) / 16.;
     let font = gpui::Font {
-        weight: if dim { WEIGHT_MEDIUM } else { WEIGHT_SEMIBOLD },
+        weight: title_weight(dim),
         ..gpui::font(ui_font())
     };
     let measure = |s: &SharedString| text_width(s, TYPE_SECTION, font.weight, window);
-    let room = w - SECTION_RADIUS - TITLE_X - DOT - DOT_GAP - TAIL;
+    let room = w - SECTION_RADIUS - tab_width(NAME_X, has_pin);
     let full = measure(title);
     if full <= room {
         return (title.clone(), full);
@@ -167,22 +266,21 @@ impl Shows {
         cx: &mut App,
     ) -> AnyElement {
         let (w, h) = self.size;
-        let (title, title_w) = fit_title(&self.title, w, self.dim, window, cx);
+        let has_pin = self.pinned.is_some();
         let (title, title_w) = match field {
             Some((field, room)) => {
-                let weight = if self.dim {
-                    WEIGHT_MEDIUM
-                } else {
-                    WEIGHT_SEMIBOLD
-                };
-                let field = (field.font(TYPE_SECTION, weight)).room(room);
+                let field = (field.font(TYPE_SECTION, title_weight(self.dim))).room(room);
                 let width = field.width(window);
                 let field = div().ml(u(-NAME_FIELD_PAD)).child(field);
                 (field.into_any_element(), width)
             }
-            None => (title.into_any_element(), title_w),
+            None => {
+                let (title, width) = fit_title(&self.title, w, self.dim, has_pin, window, cx);
+                (title.into_any_element(), width)
+            }
         };
-        let tab_w = TITLE_X + DOT + DOT_GAP + title_w + TAIL;
+        let name_end = NAME_X + title_w;
+        let tab_w = tab_width(name_end, has_pin);
         let line = if self.state == SectionState::Waiting {
             SECTION_LINE_WAITING
         } else {
@@ -245,24 +343,21 @@ impl Shows {
                 .bg(fill)
                 .into_any_element()
         };
-        let head = if self.dim {
-            text_w(TYPE_SECTION, CLAY_INK, WEIGHT_MEDIUM)
-        } else {
-            text_w(TYPE_SECTION, SECTION_TITLE, WEIGHT_SEMIBOLD)
-        }
-        .absolute()
-        .left(u(TITLE_X))
-        .top(u(-SECTION_TAB))
-        .h(u(SECTION_TAB))
-        .flex()
-        .items_center()
-        .gap(u(DOT_GAP))
-        .debug_selector(|| "section-title".into())
-        .child(dot)
-        .child(title);
+        let head = text_w(TYPE_SECTION, title_ink(self.dim), title_weight(self.dim))
+            .absolute()
+            .left(u(TITLE_X))
+            .top(u(-SECTION_TAB))
+            .h(u(SECTION_TAB))
+            .flex()
+            .items_center()
+            .gap(u(HEAD_GAP))
+            .debug_selector(|| "section-title".into())
+            .child(dot)
+            .child(title);
         (div().relative().w(u(w)).h(u(h)))
             .child(shape)
             .child(head)
+            .children(self.pinned.map(|on| pin(on, name_end, self.dim)))
             .into_any_element()
     }
 }
@@ -276,4 +371,29 @@ pub fn landing_box() -> gpui::Div {
         .bg(color_a(LANDING_FILL_A))
         .border(u(LANDING_LINE_W))
         .border_color(color_a(LANDING_LINE_A))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pin_is_quiet_and_lighter_under_the_pointer_and_full_in_the_titles_colour_when_pinned() {
+        let look = |pinned, dim| {
+            let look = pin_look(pinned, dim);
+            (look.glyph, look.ink, look.lit)
+        };
+        for dim in [false, true] {
+            assert_eq!(look(false, dim), (Icon::Pin, TEXT_HINT, TEXT_SECONDARY));
+        }
+        let full = |ink| (Icon::PinFilled, ink, ink);
+        assert_eq!(look(true, false), full(SECTION_TITLE));
+        assert_eq!(look(true, true), full(CLAY_INK));
+    }
+
+    #[test]
+    fn a_tab_grows_by_the_room_its_pin_needs() {
+        assert_eq!(tab_width(100., false), 100. + TAIL);
+        assert_eq!(tab_width(100., true), 100. + HEAD_GAP + PIN + TAIL);
+    }
 }

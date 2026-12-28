@@ -564,7 +564,8 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     let title_of = |s: &crate::canvas::scene::Section, chat| -> gpui::SharedString {
         (held_titles.get(&chat).cloned()).unwrap_or_else(|| s.label.clone())
     };
-    let renaming = views.section_field.as_ref().map(|(chat, ..)| *chat);
+    let typed = (views.section_field.as_ref())
+        .map(|(chat, field, room)| (*chat, field.text().clone(), *room));
     let beside_of = |id: SectionId| {
         let own = move |b: &&Beside| {
             (scene.windows.iter()).any(|w| w.id == b.win && w.section == Some(id))
@@ -599,6 +600,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                             .id(("section", s.id as u64))
                             .dim(!accent)
                             .plain(t.alone.is_some())
+                            .pinned(t.pinned)
                             .outside(
                                 (beside_of(s.id))
                                     .map(|b| b.outside.clone().seen_from((rect.x, rect.y)))
@@ -673,7 +675,18 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                 .filter(|w| w.section == Some(s.id) && rect == s.rect)
                 .map(|w| (w.rect.x - rect.x, w.rect.y - rect.y, w.rect.w, w.rect.h))
                 .collect();
-            let head = (renaming != Some(t.chat)).then(|| (title_of(s, t.chat), dim(s.id)));
+            let name = match &typed {
+                Some((chat, text, room)) if *chat == t.chat => ui::SectionName::Typed {
+                    text: text.clone(),
+                    room: *room,
+                },
+                _ => ui::SectionName::Title(title_of(s, t.chat)),
+            };
+            let head = ui::SectionHead {
+                name,
+                dim: dim(s.id),
+                has_pin: t.pinned.is_some(),
+            };
             let grips = ui::SectionGrips {
                 chat: t.chat,
                 rect: (rect.x, rect.y, rect.w, rect.h),

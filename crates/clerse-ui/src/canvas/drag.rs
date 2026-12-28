@@ -233,10 +233,13 @@ impl Workbench {
         let Some(s) = l.sections.iter().find(|s| s.id == id).cloned() else {
             return;
         };
-        self.motion.finish();
-        self.select_pressed(s.layout.root, cx);
+        if hit != SectionHit::Pin {
+            self.motion.finish();
+            self.select_pressed(s.layout.root, cx);
+        }
         let double = e.click_count == 2;
         let grip = match hit {
+            SectionHit::Pin => return self.toggle_pin(s.layout.root, window, cx),
             SectionHit::Title if double => {
                 let root = s.layout.root;
                 return self.start_chat_rename(root, FieldAt::Section(root), window, cx);
