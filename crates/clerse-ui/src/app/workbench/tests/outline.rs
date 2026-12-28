@@ -359,9 +359,9 @@ fn a_section_moved_meanwhile_stays_where_it_was_put(cx: &mut TestAppContext) {
         "where the hand let go: {aside:?} {put:?}"
     );
     let saved = sections_saved(&calls);
-    let own = (saved.iter().flatten().filter(|s| s.root == 10)).next_back();
+    let own = saved.iter().flatten().rfind(|s| s.root == 10);
     assert!(near(own.expect("it is saved").x as f32 + 14., put.x));
-    wb.update_in(cx, |t, w, cx| t.close_btw(w, cx));
+    wb.update_in(cx, Workbench::close_btw);
     frames(cx, 40);
     assert_eq!(rect_of(&wb, cx, 10), put, "and it stays there");
 }
