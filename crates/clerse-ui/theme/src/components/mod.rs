@@ -79,6 +79,7 @@ pub use controls::*;
 pub use diff::*;
 pub use drawn_texts::*;
 pub use figure_block::*;
+pub use folders::*;
 pub use formula::*;
 pub use frame::*;
 pub use hit_zones::*;
