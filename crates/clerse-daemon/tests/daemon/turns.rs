@@ -1542,3 +1542,284 @@ async fn thinking_streams_in_its_place_and_survives_a_restart() {
         "nothing thinks any more"
     );
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ending {
+    Stop,
+    StopThatTheCliIgnores,
+    EndOfTheDaemon,
+}
+
+const CUT_OFF: [Ending; 2] = [Ending::StopThatTheCliIgnores, Ending::EndOfTheDaemon];
+
+struct CutShort {
+    env: Env,
+    c: Client,
+    pid: i64,
+    session: String,
+    reply: i64,
+}
+
+fn whole_reply(text: &str) -> [String; 3] {
+    [init_line(), assistant_text_line(text), result_line(text)]
+}
+
+fn half_a_reply() -> [String; 3] {
+    [init_line(), text_start_line(), delta_line("one, two")]
+}
+
+fn next_process_plays(env: &Env, lines: &[String]) {
+    std::fs::write(env.dir.path().join("fixture.ndjson"), lines.join("\n")).unwrap();
+}
+
+async fn chat_whose_second_reply_is_cut_short(by: Ending, reply: &[String]) -> CutShort {
+    let deaf = match by {
+        Ending::StopThatTheCliIgnores => "FAKE_CLAUDE_DEAF=1",
+        Ending::Stop | Ending::EndOfTheDaemon => "",
+    };
+    let extra = format!("FAKE_CLAUDE_HOLD=1 {deaf}");
+    let mut env = crate::spawned::chat(&whole_reply("ready"), &extra).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
+    let first = c.turn(root, "begin").await;
+    let session = sid_of(&c.nodes(pid).await, first);
+    next_process_plays(&env, reply);
+    let started = c.start(first, "count").await.unwrap();
+    let id = started["assistant_node"]["id"].as_i64().unwrap();
+    let speaks = reply.iter().any(|line| line.contains("text_delta"));
+    c.wait_event(|e| match e {
+        Event::AssistantDelta { node_id, .. } => *node_id == id,
+        Event::NodeUpdated { node } => !speaks && node.id == id && node.content.model.is_some(),
+        _ => false,
+    })
+    .await;
+    if by == Ending::EndOfTheDaemon {
+        drop(c);
+        env.restart().await;
+        c = env.client().await;
+        c.call("events.subscribe", json!({"project_id": pid})).await;
+    } else {
+        c.call("turn.cancel", json!({"node_id": id})).await;
+        c.finished(id).await;
+    }
+    c.parked().await;
+    next_process_plays(&env, &whole_reply("three"));
+    let nodes = c.nodes(pid).await;
+    assert_eq!(sid_of(&nodes, id), session, "{by:?}");
+    CutShort {
+        env,
+        c,
+        pid,
+        session,
+        reply: id,
+    }
+}
+
+fn node_of(nodes: &[Node], id: i64) -> &Node {
+    nodes.iter().find(|n| n.id == id).unwrap()
+}
+
+fn is_told_as_text(env: &Env, process: usize) -> String {
+    let (argv, told) = (env.argv(process), last_stdin(env));
+    assert!(!argv.contains("--resume"), "{argv}");
+    assert!(told.contains("Earlier conversation"), "{told}");
+    told
+}
+
+#[tokio::test]
+async fn after_a_stop_a_new_process_goes_on_in_the_same_session() {
+    for reply in [&half_a_reply()[..], &half_a_reply()[..1]] {
+        let mut chat = chat_whose_second_reply_is_cut_short(Ending::Stop, reply).await;
+        let next = chat.c.turn(chat.reply, "go on").await;
+        assert_eq!(spawns(&chat.env), 3, "log:\n{}", chat.env.log());
+        goes_on_in(&chat.env.argv(2), &chat.session);
+        let told: Value =
+            serde_json::from_str(last_stdin(&chat.env).trim_start_matches("stdin ")).unwrap();
+        assert_eq!(told["message"]["content"], "go on", "Claude knows the rest");
+        let last = chat.c.turn(next, "and on").await;
+        goes_on_in(&chat.env.argv(3), &chat.session);
+        let nodes = chat.c.nodes(chat.pid).await;
+        for id in [next, last] {
+            let node = node_of(&nodes, id);
+            assert_eq!(node.claude_session_id.as_ref(), Some(&chat.session));
+            assert!(node.content.replayed.is_none() && !node.content.resume_fallback);
+        }
+    }
+}
+
+#[tokio::test]
+async fn after_a_cut_off_reply_the_next_message_goes_on_in_the_session_and_tells_its_words_once() {
+    for by in CUT_OFF {
+        let mut chat = chat_whose_second_reply_is_cut_short(by, &half_a_reply()).await;
+        let (message, next) = chat.c.turn_with(chat.reply, "go on", json!({})).await;
+        goes_on_in(&chat.env.argv(2), &chat.session);
+        let told = last_stdin(&chat.env);
+        assert_eq!(told.matches("one, two").count(), 1, "{by:?}: {told}");
+        assert!(told.contains("\\n\\ngo on\""), "{by:?}: {told}");
+        for known in ["begin", "ready", "count"] {
+            assert!(!told.contains(known), "{by:?}: Claude knows {known}");
+        }
+        let nodes = chat.c.nodes(chat.pid).await;
+        assert_eq!(sid_of(&nodes, next), chat.session, "{by:?}");
+        let sent = &node_of(&nodes, message).content;
+        assert_eq!((&*sent.text, sent.attachments.len()), ("go on", 0));
+
+        chat.c.turn(next, "and on").await;
+        goes_on_in(&chat.env.argv(3), &chat.session);
+        assert!(!last_stdin(&chat.env).contains("one, two"), "told once");
+    }
+}
+
+#[tokio::test]
+async fn after_a_reply_that_was_cut_off_before_its_first_word_nothing_is_told_of_it() {
+    for by in CUT_OFF {
+        let mut chat = chat_whose_second_reply_is_cut_short(by, &half_a_reply()[..1]).await;
+        chat.c.turn(chat.reply, "go on").await;
+        goes_on_in(&chat.env.argv(2), &chat.session);
+        let told = last_stdin(&chat.env);
+        assert!(told.contains(r#""content":"go on""#), "{by:?}: {told}");
+    }
+}
+
+#[tokio::test]
+async fn a_branch_at_a_stopped_reply_and_a_retry_after_it_go_as_text_without_what_came_later() {
+    for by in [Ending::Stop, Ending::EndOfTheDaemon] {
+        let mut chat = chat_whose_second_reply_is_cut_short(by, &half_a_reply()).await;
+        let (after, _) = chat
+            .c
+            .turn_with(chat.reply, "a later word", json!({}))
+            .await;
+        let retry = json!({"node_id": after, "prompt": "go on"});
+        let (message, _) = chat.c.resent(retry).await;
+        let retried = is_told_as_text(&chat.env, 3);
+        chat.c.turn(chat.reply, "another way").await;
+        let branched = is_told_as_text(&chat.env, 4);
+        chat.c
+            .call("node.delete", json!({"node_id": message}))
+            .await;
+        chat.c.turn(chat.reply, "after an undo").await;
+        let undone = is_told_as_text(&chat.env, 5);
+        for told in [retried, branched, undone] {
+            assert_eq!(told.matches("one, two").count(), 1, "{by:?}: {told}");
+            for later in ["a later word", "three"] {
+                assert!(!told.contains(later), "{by:?}: {later}: {told}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn when_the_session_of_a_stopped_reply_is_gone_the_chat_goes_as_text_once() {
+    for by in [Ending::Stop, Ending::EndOfTheDaemon] {
+        let mut chat = chat_whose_second_reply_is_cut_short(by, &half_a_reply()).await;
+        let cli = chat.env.dir.path().join("claude.sh");
+        let script = std::fs::read_to_string(&cli).unwrap();
+        let gone = format!(
+            "FAKE_CLAUDE_RESUMED_FIXTURE='{}/../../dev/fixtures/claude/gone.ndjson' exec",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        std::fs::write(&cli, script.replacen("exec", &gone, 1)).unwrap();
+        let next = chat.c.turn(chat.reply, "go on").await;
+        assert_eq!(spawns(&chat.env), 4, "log:\n{}", chat.env.log());
+        goes_on_in(&chat.env.argv(2), &chat.session);
+        let told = is_told_as_text(&chat.env, 3);
+        for once in ["begin", "count", "one, two", "go on"] {
+            assert_eq!(told.matches(once).count(), 1, "{by:?}: {once}: {told}");
+        }
+        let nodes = chat.c.nodes(chat.pid).await;
+        let node = node_of(&nodes, next);
+        assert_eq!(node.status, NodeStatus::Done, "{:?}", node.content.error);
+        assert!(node.content.resume_fallback);
+        assert_ne!(node.claude_session_id.as_ref(), Some(&chat.session));
+    }
+}
+
+#[tokio::test]
+async fn after_a_stop_another_account_gets_the_chat_as_text() {
+    let mut chat = chat_whose_second_reply_is_cut_short(Ending::Stop, &half_a_reply()).await;
+    let answer = whole_reply("three");
+    let second = crate::spawned::second_account(&chat.env, &mut chat.c, &answer, "").await;
+    let there = json!({"account_id": second});
+    chat.c.turn_with(chat.reply, "go on", there).await;
+    let log = std::fs::read_to_string(chat.env.dir.path().join("second.log")).unwrap();
+    assert!(!log.contains("--resume"), "{log}");
+    for said in ["Earlier conversation", "begin", "one, two", "go on"] {
+        assert!(log.contains(said), "{said}: {log}");
+    }
+}
+
+#[tokio::test]
+async fn after_a_message_that_claude_never_heard_the_chat_goes_as_text() {
+    let env = crate::spawned::chat(&whole_reply("ready"), "FAKE_CLAUDE_HOLD=1").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
+    let first = c.turn(root, "begin").await;
+    next_process_plays(&env, &[]);
+    let started = c.start(first, "count").await.unwrap();
+    let unheard = started["assistant_node"]["id"].as_i64().unwrap();
+    crate::spawned::until("it is sent", || env.log().contains("count")).await;
+    c.call("turn.cancel", json!({"node_id": unheard})).await;
+    c.finished(unheard).await;
+    c.parked().await;
+    let nodes = c.nodes(pid).await;
+    assert_eq!(node_of(&nodes, unheard).claude_session_id, None);
+    next_process_plays(&env, &whole_reply("three"));
+    c.turn(unheard, "go on").await;
+    let told = is_told_as_text(&env, 2);
+    assert!(told.contains("begin") && told.contains("count"), "{told}");
+}
+
+#[tokio::test]
+async fn after_a_stop_whose_process_still_runs_a_command_another_model_gets_the_chat_as_text() {
+    let [init, start, words] = half_a_reply();
+    let runs = json!({"type": "system", "subtype": "task_started", "task_id": "t",
+        "tool_use_id": "toolu_t", "description": "Wait", "is_backgrounded": true,
+        "task_type": "local_bash"});
+    let held = [init, runs.to_string(), start, words];
+    let mut chat = chat_whose_second_reply_is_cut_short(Ending::Stop, &held).await;
+    let opus = json!({"model": "opus"});
+    let (_, next) = chat.c.turn_with(chat.reply, "go on", opus).await;
+    let told = is_told_as_text(&chat.env, 2);
+    assert_eq!(told.matches("one, two").count(), 1, "{told}");
+    let nodes = chat.c.nodes(chat.pid).await;
+    assert_ne!(sid_of(&nodes, next), chat.session);
+}
+
+#[tokio::test]
+async fn after_a_stop_the_replies_of_the_session_cost_their_own_part() {
+    let total = |usd: f64| {
+        let mut result: Value = serde_json::from_str(&result_line("ready")).unwrap();
+        result["total_cost_usd"] = json!(usd);
+        [
+            init_line(),
+            assistant_text_line("ready"),
+            result.to_string(),
+        ]
+    };
+    for by in [Ending::Stop, Ending::EndOfTheDaemon] {
+        for anew in [0.001, 0.9] {
+            let mut chat = chat_whose_second_reply_is_cut_short(by, &half_a_reply()).await;
+            next_process_plays(&chat.env, &total(anew));
+            let cli = chat.env.dir.path().join("claude.sh");
+            let later = chat.env.dir.path().join("later.ndjson");
+            std::fs::write(&later, total(anew + 0.002).join("\n")).unwrap();
+            let script = std::fs::read_to_string(&cli).unwrap();
+            let later = format!("FAKE_CLAUDE_LATER_FIXTURE='{}' exec", later.display());
+            std::fs::write(&cli, script.replacen("exec", &later, 1)).unwrap();
+            setting(&mut chat.c, "live_memory_mb", json!(4096)).await;
+
+            let next = chat.c.turn(chat.reply, "go on").await;
+            let last = chat.c.turn(next, "and on").await;
+            assert_eq!(spawns(&chat.env), 3, "log:\n{}", chat.env.log());
+            goes_on_in(&chat.env.argv(2), &chat.session);
+            let nodes = chat.c.nodes(chat.pid).await;
+            for (reply, own) in [(next, anew), (last, 0.002)] {
+                let cost = node_of(&nodes, reply).content.cost_usd;
+                let cost = cost.expect("a known cost");
+                assert!((cost - own).abs() < 1e-9, "{by:?}: {cost}, not {own}");
+            }
+        }
+    }
+}
