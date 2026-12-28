@@ -211,6 +211,42 @@ async fn a_message_in_a_folder_that_was_moved_away_names_the_folder() {
 }
 
 #[tokio::test]
+async fn a_message_after_the_folder_moved_is_refused_in_the_words_of_a_side_question() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let folder = env.proj().canonicalize().unwrap();
+    let (_, root) = c.setup(&folder).await;
+    let reply = c.turn(root, "one").await;
+    std::fs::rename(&folder, folder.with_file_name("moved")).unwrap();
+    let shown = folder.display();
+    let gone = format!(
+        "The folder {shown} is not there: it was moved, renamed or deleted. Put it back, then send \
+         again."
+    );
+    let looped = format!(
+        "The folder {shown} cannot be opened: {}",
+        std::io::Error::from_raw_os_error(libc::ELOOP)
+    );
+    for (there_now, says) in [("nothing", &gone), ("a file", &gone), ("a loop", &looped)] {
+        match there_now {
+            "a file" => std::fs::write(&folder, "").unwrap(),
+            "a loop" => std::os::unix::fs::symlink(&folder, &folder).unwrap(),
+            _ => {}
+        }
+        let two = json!({"node_id": reply, "prompt": "two"});
+        let refused = c.try_ask("turn.send", two).await.unwrap_err();
+        assert_eq!(refused, ("repo_missing".into(), says.clone()));
+        let why = json!({"node_id": reply, "prompt": "why?"});
+        let aside = c.ask("aside.ask", why).await["id"].as_i64().unwrap();
+        let aside = c.aside_done(aside).await;
+        assert_eq!(aside["content"]["error"], json!(says), "{there_now}");
+        if there_now != "nothing" {
+            std::fs::remove_file(&folder).unwrap();
+        }
+    }
+}
+
+#[tokio::test]
 async fn spawn_failure_errors_node_and_next_turn_replays_history() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;

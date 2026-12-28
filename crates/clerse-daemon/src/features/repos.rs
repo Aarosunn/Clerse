@@ -8,7 +8,7 @@ use crate::features::chat::not_found;
 use crate::features::folder::Folder;
 use crate::features::projects::{folder_at, with_home};
 use clerse_protocol::{
-    ChatRepos, ErrorCode, Event, Node, NodeId, NodeStatus, Project, ProjectId, Repo, Role, RpcError,
+    ChatRepos, Event, Node, NodeId, NodeStatus, Project, ProjectId, Repo, Role, RpcError,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -177,24 +177,10 @@ pub(crate) fn message_beside(chain: &[Step], starts_from: Option<usize>) -> Opti
     before.iter().rfind(sent).map(|s| s.id)
 }
 
-fn missing(repo: &str, why: &RpcError) -> RpcError {
-    let why = format!(
-        "a repo of this chat is not there ({}). Put it back, or remove it from the chat, then send \
-         again",
-        why.message
-    );
-    RpcError::repo_missing(repo, why)
-}
-
 impl Folders {
     pub(crate) fn now(app: &App, project: &Project, node: NodeId) -> Result<Self, RpcError> {
         let (_, repos) = app.store.repos(node).map_err(internal)?;
-        let found = |path: &String| {
-            Folder::found(app, path.as_ref()).map_err(|e| match e.code {
-                ErrorCode::Internal => e,
-                _ => missing(path, &e),
-            })
-        };
+        let found = |path: &String| Folder::found(app, path.as_ref());
         let mut found = (repos.iter().map(found).collect::<Result<Vec<_>, _>>()?).into_iter();
         if let Some(first) = found.next() {
             return Ok(Self::in_folders(app, project, first, found.collect()));
@@ -272,7 +258,7 @@ impl Folders {
 mod tests {
     use super::*;
     use crate::features::folder::tests::hang;
-    use clerse_protocol::{Agent, NodeContent};
+    use clerse_protocol::{Agent, ErrorCode, NodeContent};
 
     #[test]
     fn a_side_run_has_the_folders_of_a_message_that_are_still_there() {
@@ -342,10 +328,25 @@ mod tests {
             assert_eq!(folders.repos(), repos);
             let _ends = hang(&app.folder_paths, gone.as_ref());
             let why = Folders::now(&app, &project, chat).err();
-            let why = why.map(|e| (e.code, e.path));
-            let missing = (ErrorCode::RepoMissing, Some(gone.clone()));
-            assert_eq!(why, Some(missing));
+            let says = format!("The folder {gone} does not answer: is its drive connected?");
+            assert_eq!(why, Some(RpcError::repo_missing(gone, says)));
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_repo_that_leads_to_a_folder_without_a_utf8_name_cannot_be_opened() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("repo");
+        let folder = dir.path().join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+        std::fs::create_dir(&folder).unwrap();
+        std::os::unix::fs::symlink(&folder, &link).unwrap();
+        let app = App::for_test(Store::open(&dir.path().join("a.db")).unwrap());
+        let link = link.to_str().unwrap();
+        let says = format!("The folder {link} cannot be opened: its path is not valid UTF-8");
+        let why = Folder::found(&app, link.as_ref()).err();
+        assert_eq!(why, Some(RpcError::repo_missing(link, says)));
     }
 
     #[test]

@@ -313,6 +313,45 @@ fn an_error_takes_the_place_of_the_line_in_its_own_words(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn an_error_longer_than_the_box_is_wide_is_told_to_its_end(cx: &mut TestAppContext) {
+    let gone = "The folder /home/anna/projects/website is not there: it was moved, renamed or \
+                deleted. Put it back, then send again.";
+    for empty in [false, true] {
+        let (wb, cx) = match empty {
+            true => new_chat(cx),
+            false => one_chat(cx),
+        };
+        let mut fails = |why: &str| {
+            wb.update(cx, |t, cx| {
+                t.live_mut().unwrap().model.set_error(why.into());
+                t.sync(cx);
+            });
+            assert_eq!(told(&wb, cx).as_deref(), Some(why));
+            let [line, boxed] = [LINE, "composer-box"].map(|sel| cx.debug_bounds(sel).unwrap());
+            let tab = cx.debug_bounds("composer-branch");
+            let above_box = tab.map(|tab| boxed.top() - tab.bottom());
+            let whole = letters(cx, &format!("error {why}"));
+            (line, boxed, above_box, inks(cx, LINE).len(), whole)
+        };
+        let (short_line, short_box, short_tab, ..) = fails("it broke");
+        let (line, boxed, tab, drawn, whole) = fails(gone);
+        assert_eq!(drawn, whole, "empty: {empty}");
+        assert!(line.size.height > short_line.size.height, "a second line");
+        assert_eq!(
+            (boxed, tab),
+            (short_box, short_tab),
+            "nothing below it moves"
+        );
+        assert!(!line.intersects(&boxed), "empty: {empty}");
+        let (longest, boxed, _, drawn, whole) = fails(&"word ".repeat(400));
+        assert!(drawn < whole);
+        assert_eq!(boxed, short_box);
+        let lines = longest.size.height / short_line.size.height;
+        assert_eq!(lines.round(), 3.);
+    }
+}
+
+#[gpui::test]
 fn a_notice_is_told_again_when_the_line_is_gone(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (wb, cx) = two_chats(cx);
