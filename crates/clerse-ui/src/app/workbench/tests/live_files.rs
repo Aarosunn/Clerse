@@ -6,8 +6,8 @@ use std::time::{Duration, SystemTime};
 
 mod typing;
 
-const CARD: &str = "win-1152921504606846977";
-const SECOND: Duration = Duration::from_secs(1);
+pub(super) const CARD: &str = "win-1152921504606846977";
+pub(super) const SECOND: Duration = Duration::from_secs(1);
 const OLD: &str = "**Quick** words";
 
 fn read_by_claude(m: &mut Model, path: &str) -> ViewItem {
@@ -65,7 +65,7 @@ fn open_card<'a>(
     (wb, cx)
 }
 
-fn open_read<'a>(
+pub(super) fn open_read<'a>(
     path: &Path,
     cx: &'a mut TestAppContext,
 ) -> (Entity<Workbench>, &'a mut VisualTestContext) {
@@ -74,8 +74,16 @@ fn open_read<'a>(
 }
 
 fn rows_without_blanks(cx: &mut VisualTestContext) -> Vec<String> {
+    let rows = rows_with_places(CARD, cx).into_iter();
+    rows.map(|(_, text)| text).collect()
+}
+
+pub(super) fn rows_with_places(
+    card: &'static str,
+    cx: &mut VisualTestContext,
+) -> Vec<(f32, String)> {
     use clerse_theme::tokens::{mono_font, ui_font};
-    let mut body = cx.debug_bounds(CARD).expect("the card is drawn");
+    let mut body = cx.debug_bounds(card).expect("the card is drawn");
     let head = px(clerse_theme::tokens::VIEW_CARD_TAB_H);
     body.origin.y += head;
     body.size.height -= head;
@@ -110,18 +118,18 @@ fn rows_without_blanks(cx: &mut VisualTestContext) -> Vec<String> {
     let mut found: Vec<_> = (cx.glyphs().iter())
         .map(|g| (g.at.map(|v| px(v / scale)), known.get(&g.glyph)))
         .filter(|(at, _)| body.contains(at))
-        .map(|(at, letter)| (f32::from(at.y).round() as i32, at.x, letter))
+        .map(|(at, letter)| (f32::from(at.y).round() as i32, at, letter))
         .collect();
-    found.sort_by(|a, b| (a.0, a.1).partial_cmp(&(b.0, b.1)).unwrap());
+    found.sort_by(|a, b| (a.0, a.1.x).partial_cmp(&(b.0, b.1.x)).unwrap());
     let rows = found.chunk_by(|a, b| a.0.abs_diff(b.0) <= 2);
-    let text = |row: &[(i32, Pixels, Option<&String>)]| {
+    let text = |row: &[(i32, Point<Pixels>, Option<&String>)]| {
         let letters = row.iter().map(|(.., letter)| letter.map_or("?", |l| l));
-        letters.collect()
+        (f32::from(row[0].1.y), letters.collect())
     };
     rows.map(text).collect()
 }
 
-fn wait(cx: &mut VisualTestContext, by: Duration) {
+pub(super) fn wait(cx: &mut VisualTestContext, by: Duration) {
     cx.executor().advance_clock(by);
     cx.run_until_parked();
 }
@@ -356,7 +364,7 @@ fn the_disk_is_looked_at_only_while_an_md_card_is_on_the_screen(cx: &mut TestApp
     assert_eq!(timers_in_ten_seconds(cx), 0, "only its tab is there");
 }
 
-fn wheel(cx: &mut VisualTestContext, by: f32, frames: usize) {
+pub(super) fn wheel(cx: &mut VisualTestContext, by: f32, frames: usize) {
     let position = cx.debug_bounds(CARD).unwrap().center();
     cx.simulate_event(gpui::ScrollEvent {
         position,

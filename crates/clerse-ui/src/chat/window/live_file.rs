@@ -1,10 +1,11 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use clerse_theme::components::{BlockSeen, BlockSpan, Blocks};
+use clerse_theme::components::{BlockSeen, BlockSpan, Blocks, NewParts};
 use gpui::Task;
 
 use super::heights::OVERDRAW;
+use super::in_sight::redraw_when_out;
 use super::list::redraw_after_jump;
 use super::note::Opening;
 use super::page_rows::PageRows;
@@ -39,6 +40,7 @@ pub(super) struct LiveFile {
     not_live: Option<String>,
     save: Save,
     pub(super) opens_with: Option<Opening>,
+    shown_before_it_was_gone: Option<(Blocks, NewParts)>,
     looking: Option<Task<()>>,
     laid: Blocks,
     rows: PageRows,
@@ -56,6 +58,7 @@ impl LiveFile {
             not_live: None,
             save: Save::Done,
             opens_with: None,
+            shown_before_it_was_gone: None,
             looking: None,
             laid: Blocks::default(),
             rows: PageRows::default(),
@@ -183,7 +186,10 @@ impl ThreadWindow {
             }
             Err(_) => {
                 f.opens_with = None;
-                changed |= self.note.take_if(|s| s.page().is_some()).is_some();
+                if let Some(gone) = self.note.take_if(|s| s.page().is_some()) {
+                    f.shown_before_it_was_gone = Some(gone.blocks_and_new());
+                    changed = true;
+                }
             }
         }
         if changed {
@@ -195,8 +201,20 @@ impl ThreadWindow {
     fn take_page(&mut self, page: Parsed, cx: &mut Context<Self>) {
         let top = self.scroll.bounds().top();
         match (&mut self.note, &mut self.file) {
-            (Some(s), _) => s.follow_file(page, top, cx),
-            (None, Some(f)) => f.opens_with = Some(Opening::of_file(page)),
+            (Some(s), _) => {
+                if !s.says(&page.source, cx) {
+                    self.follow_tail = false;
+                }
+                s.follow_file(page, top, cx);
+            }
+            (None, Some(f)) => {
+                let new = match &f.shown_before_it_was_gone {
+                    Some((was, new)) => new.after(was, &page.blocks),
+                    None => NewParts::default(),
+                };
+                redraw_when_out(&new, cx);
+                f.opens_with = Some(Opening::of_file(page, new));
+            }
             (None, None) => {}
         }
     }
@@ -269,15 +287,60 @@ impl ThreadWindow {
         self.lay_page(window);
     }
 
-    pub(super) fn lay_page_from(&mut self, block: usize, window: &Window) {
+    pub(super) fn settle_heights(&mut self) {
         let (k, width) = (self.laid_out_zoom, self.page_width());
         let page = self.note.as_ref().and_then(note::NoteSlot::page);
-        if let (Some(f), Some(blocks)) = (&mut self.file, page) {
-            f.lay(blocks, width);
-            let top = f.rows.top(block) as f32 + ui::NOTE_PAD.1;
-            f.taller_above = 0.;
-            self.scroll.set_offset(point(px(0.), px(-top * k)));
-            self.lay_page(window);
+        let (Some(f), Some(blocks)) = (&mut self.file, page) else {
+            return;
+        };
+        f.lay(blocks, width);
+        let moved = std::mem::take(&mut f.taller_above) * k;
+        if moved != 0. && !self.follow_tail {
+            let mut offset = self.scroll.offset();
+            offset.y -= px(moved);
+            self.scroll.set_offset(offset);
+        }
+    }
+
+    pub(super) fn top_of(&self, block: usize) -> f64 {
+        self.file.as_ref().map_or(0., |f| f.rows.top(block))
+    }
+
+    pub(super) fn top_of_view(&self) -> f64 {
+        f64::from(-f32::from(self.scroll.offset().y) / self.laid_out_zoom - ui::NOTE_PAD.1)
+    }
+
+    fn span_near(&self, top: f64) -> Option<BlockSpan> {
+        let laid_out = f32::from(self.scroll.bounds().size.height);
+        let view = if laid_out > 0. {
+            laid_out
+        } else {
+            self.window_h
+        };
+        let k = self.laid_out_zoom;
+        let (view, margin) = (f64::from(view / k), f64::from(view / k * OVERDRAW));
+        let f = self.file.as_ref()?;
+        Some(f.rows.span(top - margin..top + view + margin))
+    }
+
+    pub(super) fn show_only_near(&mut self, top: f64) {
+        let span = self.span_near(top);
+        if let Some(f) = &mut self.file {
+            f.span = span.map(|span| BlockSpan {
+                beside: 0..0,
+                ..span
+            });
+        }
+    }
+
+    pub(super) fn shows_a_guess(&self) -> bool {
+        let Some(f) = &self.file else { return false };
+        (f.span.as_ref()).is_some_and(|span| !f.rows.are_laid(&span.shown))
+    }
+
+    pub(super) fn take_heights(&mut self) {
+        if let Some(f) = &mut self.file {
+            f.harvest();
         }
     }
 
@@ -286,34 +349,22 @@ impl ThreadWindow {
     }
 
     fn lay_page(&mut self, window: &Window) {
-        let (k, width, pad_y) = (self.laid_out_zoom, self.page_width(), ui::NOTE_PAD.1);
-        let page = self.note.as_ref().and_then(note::NoteSlot::page);
-        let (Some(f), Some(blocks)) = (&mut self.file, page) else {
+        if self.note.as_ref().and_then(note::NoteSlot::page).is_none() {
+            return;
+        }
+        self.settle_heights();
+        let Some(mut span) = self.span_near(self.top_of_view()) else {
             return;
         };
-        f.lay(blocks, width);
-        let moved = std::mem::take(&mut f.taller_above) * k;
-        let mut offset = self.scroll.offset();
-        if moved != 0. && !self.follow_tail {
-            offset.y -= px(moved);
-            self.scroll.set_offset(offset);
-        }
-        let laid_out = f32::from(self.scroll.bounds().size.height);
-        let view = if laid_out > 0. {
-            laid_out
-        } else {
-            self.window_h
-        };
-        let top = f64::from(-f32::from(offset.y) / k - pad_y);
-        let (view, margin) = (f64::from(view / k), f64::from(view / k * OVERDRAW));
-        let mut span = f.rows.span(top - margin..top + view + margin);
         if !self.zoom_rests {
             span.beside = 0..0;
         }
         if !span.beside.is_empty() {
             window.request_animation_frame();
         }
-        f.span = Some(span);
+        if let Some(f) = &mut self.file {
+            f.span = Some(span);
+        }
     }
 
     #[cfg(test)]

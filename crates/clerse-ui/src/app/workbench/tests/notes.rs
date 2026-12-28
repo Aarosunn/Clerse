@@ -766,10 +766,10 @@ fn a_promised_note_keeps_its_chat_when_a_workspace_is_left_before_it_is_read(
     assert_eq!(left(&wb, cx), all);
 }
 
-const NOTE: &str = "win-1152921504606846979";
-const TURN: &str = "win-edit-frame-1152921504606846979";
+pub(super) const NOTE: &str = "win-1152921504606846979";
+pub(super) const TURN: &str = "win-edit-frame-1152921504606846979";
 
-fn note_with<'a>(
+pub(super) fn note_with<'a>(
     text: &str,
     cx: &'a mut TestAppContext,
 ) -> (Entity<Workbench>, &'a mut VisualTestContext) {
@@ -794,16 +794,20 @@ fn note_with<'a>(
     (wb, cx)
 }
 
-struct Letter {
-    at: Point<Pixels>,
+pub(super) struct Letter {
+    pub(super) at: Point<Pixels>,
     size: f32,
 }
 
-fn letters(cx: &mut VisualTestContext, letter: char) -> Vec<Letter> {
+pub(super) fn letters(cx: &mut VisualTestContext, letter: char) -> Vec<Letter> {
     letters_in(NOTE, cx, letter)
 }
 
-fn letters_in(card: &'static str, cx: &mut VisualTestContext, letter: char) -> Vec<Letter> {
+pub(super) fn letters_in(
+    card: &'static str,
+    cx: &mut VisualTestContext,
+    letter: char,
+) -> Vec<Letter> {
     use clerse_theme::tokens::{mono_font, ui_font};
     draw(cx);
     let mut body = cx.debug_bounds(card).expect("the card is drawn");
@@ -855,7 +859,7 @@ fn inside_the_word(cx: &mut VisualTestContext, first_letter: char) -> Point<Pixe
     l.at + point(px(l.size * 0.75), px(-4.))
 }
 
-fn double_click_in(cx: &mut VisualTestContext, first_letter: char) {
+pub(super) fn double_click_in(cx: &mut VisualTestContext, first_letter: char) {
     let at = inside_the_word(cx, first_letter);
     double_click(cx, at);
 }
@@ -1066,7 +1070,11 @@ fn a_note_that_renders_to_nothing_shows_its_text(cx: &mut TestAppContext) {
     }
 }
 
-fn another_window_writes(wb: &Entity<Workbench>, cx: &mut VisualTestContext, text: &str) {
+pub(super) fn another_window_writes(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    text: &str,
+) {
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             let mut view = l.model.views[0].clone();
@@ -1101,7 +1109,7 @@ fn the_editor_of_an_emptied_note_begins_where_the_page_does(cx: &mut TestAppCont
     assert!(moved.abs() < 1., "blank room of {moved} is left above");
 }
 
-fn checkbox_beside(l: &Letter) -> Point<Pixels> {
+pub(super) fn checkbox_beside(l: &Letter) -> Point<Pixels> {
     let scale = l.size / clerse_theme::tokens::TYPE_BODY;
     l.at + point(px(-15. * scale), px(-5. * scale))
 }

@@ -728,6 +728,7 @@ pub const VIEW_CARD_OWN_OWNER: u32 = 0xC9A79A;
 pub const TYPE_VIEW_CARD_OWNER: f32 = 11.;
 pub const SEND_QUIET: u32 = 0x3A3836;
 pub const SEND_QUIET_INK: u32 = 0xC9C7C2;
+pub const NEW_PART_A: u32 = 0xE0705A33;
 pub const FLASH_FILL: u32 = 0xB4473A29;
 pub const FLASH_RING: u32 = 0xB4473A4D;
 pub const FLASH_BODY_RING: u32 = 0xB4473A80;

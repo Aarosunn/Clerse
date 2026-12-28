@@ -129,10 +129,14 @@ impl DrawnTexts {
         })
     }
 
-    pub fn middle_of_line(&self, place: Place) -> Option<Pixels> {
+    pub fn row_of(&self, place: Place) -> Option<Range<Pixels>> {
         let drawn = self.0.borrow();
         let t = drawn.texts.get(place.text.checked_sub(drawn.first)?)?;
-        let at = t.layout.position_for_index(t.drawn(place.at))?;
-        Some(at.y + t.layout.line_height() / 2.)
+        let top = t.layout.position_for_index(t.drawn(place.at))?.y;
+        Some(top..top + t.layout.line_height())
+    }
+
+    pub fn middle_of_line(&self, place: Place) -> Option<Pixels> {
+        self.row_of(place).map(|row| (row.start + row.end) / 2.)
     }
 }
