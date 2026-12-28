@@ -5,7 +5,7 @@ use clerse_protocol::{NodeId, SectionLayout};
 use clerse_theme::components::Outside;
 use clerse_theme::motion::{MAKE_ROOM, Tween};
 use clerse_theme::shapes::Bulge;
-use clerse_theme::tokens::{LEFT_POPUP_OVERLAP, LEFT_POPUP_W, OUTLINE_PAD, SECTION_TAB};
+use clerse_theme::tokens::{OUTLINE_PAD, SECTION_TAB};
 use gpui::{Context, MouseButton, Window};
 
 use crate::app::workbench::{Source, Workbench};
@@ -18,13 +18,13 @@ const CLEAR: f32 = 24.;
 #[derive(Clone, Debug)]
 pub struct Beside {
     pub win: WinId,
-    pub holds_room: bool,
+    pub opens_to: f32,
     pub outside: Outside,
 }
 
 impl Beside {
     fn is(&self, other: &Beside) -> bool {
-        let at = |b: &Beside| (b.win, b.outside.edge, b.outside.hang);
+        let at = |b: &Beside| (b.win, b.opens_to, b.outside.edge, b.outside.hang);
         at(self) == at(other)
     }
 }
@@ -80,14 +80,14 @@ pub(crate) struct Room {
     slides: HashMap<NodeId, Tween>,
 }
 
-fn wanted(outside: &Outside, own: NodeId, sections: &[Drawn]) -> HashMap<NodeId, f32> {
+fn wanted(beside: &Beside, own: NodeId, sections: &[Drawn]) -> HashMap<NodeId, f32> {
     let mut out = HashMap::new();
-    let line = outside.edge - (LEFT_POPUP_W - LEFT_POPUP_OVERLAP) - OUTLINE_PAD;
+    let line = beside.outside.edge - beside.opens_to - OUTLINE_PAD;
     let own = sections.iter().find(|d| d.layout.root == own);
     let Some(own) = own.map(Drawn::frame).filter(|own| line < own.x) else {
         return out;
     };
-    let Bulge { top, bottom, .. } = outside.bulge();
+    let Bulge { top, bottom, .. } = beside.outside.bulge();
     let popup = Rect {
         x: line,
         y: top,
@@ -144,7 +144,7 @@ impl Workbench {
         }
         let mut all: HashMap<NodeId, f32> = HashMap::new();
         for b in &room.holders {
-            for (root, by) in wanted(&b.outside, l.section_of(b.win as NodeId), &l.sections) {
+            for (root, by) in wanted(b, l.section_of(b.win as NodeId), &l.sections) {
                 let most = all.entry(root).or_default();
                 *most = most.min(by);
             }
@@ -176,13 +176,12 @@ impl Workbench {
     }
 
     pub(crate) fn stands_beside(&mut self, beside: &[Beside], window: &Window) {
-        let holders: Vec<Beside> = (beside.iter().filter(|b| b.holds_room).cloned()).collect();
         let was = &self.room.holders;
-        if holders.len() != was.len() || !holders.iter().zip(was).all(|(now, was)| now.is(was)) {
+        if beside.len() != was.len() || !beside.iter().zip(was).all(|(now, was)| now.is(was)) {
             self.room.changed = Some(self.now_ms());
             window.request_animation_frame();
         }
-        self.room.holders = holders;
+        self.room.holders = beside.to_vec();
     }
 
     pub(crate) fn buttons(
@@ -226,15 +225,19 @@ mod tests {
         }
     }
 
-    fn popup(edge: f32, top: f32) -> Outside {
+    fn popup(edge: f32, top: f32) -> Beside {
         let reach = Reach {
             out: 0.,
             height: 200.,
         };
-        Outside {
-            edge,
-            hang: Hang::Down(top),
-            reach: Rc::new(Cell::new(reach)),
+        Beside {
+            win: 1,
+            opens_to: 296.,
+            outside: Outside {
+                edge,
+                hang: Hang::Down(top),
+                reach: Rc::new(Cell::new(reach)),
+            },
         }
     }
 

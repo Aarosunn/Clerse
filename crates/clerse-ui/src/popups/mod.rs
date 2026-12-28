@@ -20,7 +20,7 @@ use crate::app::workbench::Workbench;
 use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, WinId};
 use clerse_theme::components::{Hang, Outside, Reached};
-use clerse_theme::tokens::{TAB_SELECTED, TILE_TAB};
+use clerse_theme::tokens::{LEFT_POPUP_OVERLAP, LEFT_POPUP_W, TAB_SELECTED, TILE_TAB};
 
 impl Workbench {
     pub(crate) fn under_tab(&self, id: WinId, r: Rect) -> Rect {
@@ -37,7 +37,7 @@ impl Workbench {
 pub(crate) fn popup_beside(win: WinId, r: Rect, hang: Hang, reach: &Reached) -> Beside {
     Beside {
         win,
-        holds_room: true,
+        opens_to: LEFT_POPUP_W - LEFT_POPUP_OVERLAP,
         outside: Outside {
             edge: r.x,
             hang,

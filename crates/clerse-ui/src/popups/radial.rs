@@ -303,9 +303,10 @@ impl Workbench {
             let buttons = self.fan_buttons(l, id, cx);
             let at = fan_anchor(*r);
             let reach = ui::Reached::default();
+            let opens_to = ui::fan_open_reach(buttons.len()).out;
             beside.push(Beside {
                 win: id,
-                holds_room: false,
+                opens_to,
                 outside: ui::Outside {
                     edge: at.x,
                     hang: ui::Hang::Around(at.y),
