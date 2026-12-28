@@ -45,7 +45,8 @@ New migration (the next free number): `canvas_chats` gets `number INTEGER NULL` 
 | `canvas.show` of a chat that is there | it only says where the user is. `used_at` and places stay. This changes ADR 0043, where looking was using |
 | `canvas.show` of one that is not there, or a new chat by the user | it comes: middle, lowest free number, `used_at` now |
 | A chat opened by an agent (`open_chat`) | it comes to a free arm **[C]** |
-| A chat leaves, is archived, deleted or wiped | number and place are free. An empty middle stays empty until the next send **[C]** |
+| A chat leaves, is archived or deleted | number and place are free. An empty middle stays empty until the next send **[C]** |
+| `/wipe` | the window stays, so the new empty chat in it keeps both. Undo gives them back to the old chat (ADR 0049) |
 | Undo of a delete | the chat comes back if there is room, else it is off the canvas, in the list of chats. An undo is never refused **[C]** |
 | `/clear` | the chat keeps both. Branches cut loose are chats of their own now: each gets a place, or is off the canvas if there is none **[C]** |
 | First start after the upgrade | the five used last get places, in that order. Older ones leave the canvas and are in the list of chats **[C]**. ADR 0043 had said that nothing moves |
