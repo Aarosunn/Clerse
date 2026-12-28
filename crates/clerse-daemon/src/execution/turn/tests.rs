@@ -1983,3 +1983,24 @@ async fn a_warning_during_a_reply_names_it_in_the_log() {
     let line = format!("clerse-daemon: warn: node {}: Codex warned", turn.node.id);
     assert_eq!(crate::log::take_said(), [line]);
 }
+
+#[tokio::test]
+async fn a_reply_whose_cli_died_is_logged_with_its_signal_and_not_its_last_words() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, _app, mut turn) = new_turn();
+    let bin = dir.path().join("claude.sh");
+    std::fs::write(&bin, "#!/bin/sh\necho Quittenbaum >&2\nkill -9 $$\n").unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    turn.setup.cli.bin = bin;
+    crate::log::take_said();
+    turn.run_once(None, &Origin::New, &prompt()).await;
+    let error = turn.node.content.error.clone().unwrap();
+    assert!(error.contains("Quittenbaum"), "the chat shows it: {error}");
+    let line = format!(
+        "clerse-daemon: turn for node {} failed: Crashed: claude ended (signal: 9 (SIGKILL))",
+        turn.node.id
+    );
+    let said = crate::log::take_said();
+    assert!(said.contains(&line), "{said:?}");
+    assert!(!said.concat().contains("Quittenbaum"), "{said:?}");
+}

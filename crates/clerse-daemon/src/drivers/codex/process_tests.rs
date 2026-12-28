@@ -771,7 +771,7 @@ async fn a_codex_that_ends_is_logged_without_its_last_words() {
     logged("clerse-daemon: Codex ended (exit status: 1)");
     let models = ask_once(&app, &setup, &Origin::New, Question::Models).await;
     assert_eq!(models, None);
-    logged("clerse-daemon: nobody to ask: Codex: Crashed");
+    logged("clerse-daemon: nobody to ask: Codex: Crashed: Codex ended (exit status: 1)");
 
     let mut missing = setup;
     missing.cli.bin = dir.path().join("none");
