@@ -179,7 +179,10 @@ mod tests {
         assert_eq!(same("abcd", "xabycdz"), [(0, 1), (1, 2), (2, 4), (3, 5)]);
         assert_eq!(same("abcd", "xbcdaz"), [(1, 1), (2, 2), (3, 3)], "a moved");
         assert_eq!(same("a--b", "x--a-b"), [(0, 3), (2, 4), (3, 5)]);
-        assert_eq!(same("a-b-c", "x-a-b-cz"), [(0, 2), (2, 4), (4, 6)]);
+        let all_five = [(0, 2), (1, 3), (2, 4), (3, 5), (4, 6)];
+        assert_eq!(same("a-b-c", "x-a-b-cz"), all_five);
+        let between = [(0, 1), (1, 3), (2, 4), (3, 5), (4, 6)];
+        assert_eq!(same("a---b", "xay---bz"), between);
         assert_eq!(same("--", "---"), [(0, 0), (1, 1)]);
     }
 
