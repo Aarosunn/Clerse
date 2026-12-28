@@ -202,7 +202,7 @@ mod tests {
     }
 
     #[test]
-    fn window_views_mark_hidden_attachments_closed() {
+    fn window_views_mark_hidden_attachments_closed_and_anchor_sources() {
         let s = fixtures::load("canvas-1").unwrap();
         let v = window_views(&s);
         let main = v.iter().find(|w| w.win.id == 1).unwrap();
