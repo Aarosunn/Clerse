@@ -100,7 +100,8 @@ impl Talk {
                     | DriverEvent::Warning(_)
                     | DriverEvent::Notice(_)
             );
-            of_none || own && !matches!(e, DriverEvent::Context(_))
+            let of_the_own_turn = matches!(e, DriverEvent::Context(_) | DriverEvent::Opened { .. });
+            of_none || own && !of_the_own_turn
         });
         self.translator.hold(true);
         self.waiting = Some(message);

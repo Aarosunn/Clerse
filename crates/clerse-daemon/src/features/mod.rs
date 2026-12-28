@@ -31,5 +31,6 @@ pub(crate) mod session_messages;
 pub(crate) mod shells;
 pub(crate) mod spawned;
 pub(crate) mod transcripts;
+pub(crate) mod trash;
 pub(crate) mod usage;
 pub(crate) mod views;

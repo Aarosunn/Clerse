@@ -93,8 +93,7 @@ impl Model {
         self.on_stuck(false);
         self.lost_said.clear();
         if let (Some(own), Some(stored)) = (&self.layout, &self.layout_stored) {
-            self.layout_refused |=
-                (&own.windows, &own.sections) != (&stored.windows, &stored.sections);
+            self.layout_refused |= own.sections != stored.sections;
         }
         self.layout_old = self.layout.is_some();
         self.describing.clear();
@@ -558,7 +557,7 @@ impl Model {
         let result = readable(call, result);
         let refused = result.is_err()
             && !self.after_another_window(call, &result)
-            && !self.after_another_card(call, &result);
+            && super::notes::card_changed(call, &result).is_none();
         let carried = self.undo.answered(req, refused);
         let ok = result.is_ok();
         let next = self.respond(call, result, carried);
@@ -649,7 +648,7 @@ impl Model {
         let result = readable(call, result);
         let refused = result.is_err()
             && !self.after_another_window(call, &result)
-            && !self.after_another_card(call, &result);
+            && super::notes::card_changed(call, &result).is_none();
         let carried = self.undo.answered_unsent(call, refused);
         let ok = result.is_ok();
         let next = self.respond(call, result, carried);
@@ -772,13 +771,10 @@ impl Model {
         if after_another {
             return self.read_layout_again();
         }
-        if self.after_another_card(call, &result) {
-            return self.read_cards_again(call);
-        }
-        let refused = self.undo.take_refused();
-        if let Some(calls) = self.card_refused(call, &result, refused.as_deref()) {
+        if let Some(calls) = self.card_refused(call, &result, carried.as_ref()) {
             return calls;
         }
+        let refused = self.undo.take_refused();
         if step && matches!(&result, Err(e) if e.code == ErrorCode::NotFound) {
             if let Some(what) = refused {
                 self.status = format!("cannot {what}: it is gone");
@@ -1337,6 +1333,7 @@ impl Model {
             Call::AgentList { node_id } if self.nodes.iter().any(|n| n.id == *node_id) => {
                 if let Some(list) = parse::<Vec<clerse_protocol::Agent>>(value) {
                     self.agents.replace(*node_id, list);
+                    self.hear_known_agents();
                 }
                 vec![]
             }
@@ -1828,6 +1825,7 @@ impl Model {
                 self.folder_wait(&agent);
                 if self.nodes.iter().any(|n| n.id == agent.chat_id) {
                     self.agents.update(agent);
+                    self.hear_known_agents();
                 }
             }
             Event::ShellUpdated { shell } => {

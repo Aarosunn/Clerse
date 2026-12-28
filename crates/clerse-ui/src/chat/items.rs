@@ -9,7 +9,7 @@ use gpui::{AnyElement, App, IntoElement, MouseButton, SharedString, Window, div,
 use super::live::TurnTime;
 use super::slash::{SuggestBody, SuggestView};
 use crate::app::ui_state::{ComposerView, Hit, Menu, Row};
-use crate::canvas::scene::{Dot, Item, RowTime, ToolGroup, ToolRow, WinId, tenths};
+use crate::canvas::scene::{Dot, Item, RowTime, ToolGroup, ToolRow, WinId};
 use crate::derive::rows_shown;
 use crate::state::side_windows::SideKind;
 
@@ -343,11 +343,7 @@ fn time_passed<'a>(rows: impl Iterator<Item = &'a ToolRow>) -> String {
         passed += (to - from.max(counted_to)).max(0);
         counted_to = counted_to.max(to);
     }
-    if passed < 60_000 {
-        tenths(passed)
-    } else {
-        crate::derive::run_time(passed / 1000)
-    }
+    crate::derive::tool_run_time(passed)
 }
 
 fn summary_end(g: &ToolGroup) -> (&str, String) {
@@ -940,5 +936,40 @@ mod turn_time_tests {
         let items = items_of(&[(Command, 0, Some(2000)), (Read, 1000, Some(3000))]);
         assert_eq!(items.len(), 2);
         assert_eq!(tail_of(&items).0, "3.0s", "two lines");
+    }
+
+    #[test]
+    fn a_finished_tool_says_the_same_time_in_its_row_its_groups_line_and_minimised() {
+        use ToolKind::{Command, Read};
+        for (ms, says) in [
+            (12_300, "12.3s"),
+            (59_949, "59.9s"),
+            (59_950, "1m 0s"),
+            (59_960, "1m 0s"),
+            (60_000, "1m 0s"),
+            (119_960, "1m 59s"),
+            (240_000, "4m 0s"),
+            (3_599_999, "59m 59s"),
+            (3_900_000, "1h 5m"),
+        ] {
+            let alone = items_of(&[(Command, 0, Some(ms))]);
+            let [Item::Tool(row)] = &alone[..] else {
+                panic!("{alone:?}");
+            };
+            let group = items_of(&[(Read, 0, Some(ms)), (Read, 0, Some(500))]);
+            let [Item::ToolGroup(g)] = &group[..] else {
+                panic!("{group:?}");
+            };
+            let said = [
+                row.note(),
+                summary_end(g).1,
+                tail_of(&alone).0,
+                tail_of(&group).0,
+            ];
+            assert_eq!(
+                said, [says; 4],
+                "{ms} ms: row, group's line, both minimised"
+            );
+        }
     }
 }

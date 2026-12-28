@@ -4,6 +4,7 @@ use crate::harness::{
 };
 use clerse_protocol::{EndReason, ErrorCode, Event, Node, NodeStatus, PermissionOutcome};
 use serde_json::{Value, json};
+use std::path::Path;
 use std::time::Duration;
 
 #[tokio::test]
@@ -837,4 +838,207 @@ async fn chat_commands_are_captured_from_init_and_survive_reconnect_and_restart(
     let restarted: Vec<clerse_protocol::SlashCommand> =
         serde_json::from_value(c3.call("chat.commands", json!({"node_id": root})).await).unwrap();
     assert_eq!(restarted, cmds);
+}
+
+const FIRST: &str = "11111111-1111-4111-8111-111111111111";
+const SECOND: &str = "22222222-2222-4222-8222-222222222222";
+const THIRD: &str = "33333333-3333-4333-8333-333333333333";
+const FOURTH: &str = "44444444-4444-4444-8444-444444444444";
+const FIFTH: &str = "55555555-5555-4555-8555-555555555555";
+
+const TEN_O_CLOCK: i64 = 1_798_192_800_000;
+
+fn write_session(projects: &Path, folder: &Path, id: &str, text: &str) {
+    let folder = folder.canonicalize().unwrap();
+    let is_other = |c: char| !c.is_ascii_alphanumeric();
+    let dir = projects.join(folder.to_str().unwrap().replace(is_other, "-"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{id}.jsonl")), text).unwrap();
+}
+
+fn typed(program: &str, minute: u32, text: &str) -> String {
+    let at = format!("2026-12-25T10:{minute:02}:00.000Z");
+    let message = json!({"role": "user", "content": text});
+    let row = json!({"type": "user", "entrypoint": program, "timestamp": at, "message": message});
+    format!("{row}\n")
+}
+
+fn session(id: &str, account: i64, minute: i64, title: &str) -> Value {
+    json!({"session_id": id, "account_id": account, "title": title,
+        "last_used": TEN_O_CLOCK + minute * 60_000, "messages": 1})
+}
+
+async fn listed(c: &mut Client, pid: i64) -> Value {
+    c.ask("session.list", json!({"project_id": pid})).await
+}
+
+#[tokio::test]
+async fn the_sessions_of_a_folder_are_listed_newest_first_with_title_time_and_number() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    let projects = env.dir.path().join("transcripts");
+    let reply = json!({"type": "assistant", "timestamp": "2026-12-25T10:07:00.000Z",
+        "message": {"role": "assistant", "content": [{"type": "text", "text": "Done."}]}});
+    let named = json!({"type": "custom-title", "customTitle": "The parser"});
+    let long = format!("{}{reply}\n{named}\n", typed("cli", 1, "Fix it"));
+    let image = json!({"type": "user", "timestamp": "2026-12-25T10:03:00.000Z",
+        "message": {"role": "user", "content": [{"type": "image"}]}});
+    write_session(&projects, &env.proj(), FIRST, &typed("cli", 5, "Middle"));
+    write_session(&projects, &env.proj(), SECOND, &long);
+    write_session(&projects, &env.proj(), THIRD, &format!("{image}\n"));
+    let other = env.dir.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    write_session(&projects, &other, FOURTH, &typed("cli", 9, "Elsewhere"));
+
+    let expected = json!([
+        {"session_id": SECOND, "account_id": 1, "title": "The parser",
+            "last_used": TEN_O_CLOCK + 7 * 60_000, "messages": 2},
+        session(FIRST, 1, 5, "Middle"),
+        {"session_id": THIRD, "account_id": 1,
+            "last_used": TEN_O_CLOCK + 3 * 60_000, "messages": 1},
+    ]);
+    assert_eq!(listed(&mut c, pid).await, expected);
+
+    write_session(&projects, &env.proj(), FIRST, &typed("cli", 8, "Newer"));
+    let again = listed(&mut c, pid).await;
+    assert_eq!(again[0], session(FIRST, 1, 8, "Newer"), "read anew");
+}
+
+#[tokio::test]
+async fn only_a_session_that_a_script_started_is_left_out_for_its_program() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    let projects = env.dir.path().join("transcripts");
+    for (id, program, minute) in [
+        (FIRST, "sdk-cli", 3),
+        (SECOND, "clerse", 2),
+        (THIRD, "cli", 1),
+    ] {
+        let text = typed(program, minute, program);
+        write_session(&projects, &env.proj(), id, &text);
+    }
+    assert_eq!(
+        listed(&mut c, pid).await,
+        json!([session(SECOND, 1, 2, "clerse"), session(THIRD, 1, 1, "cli")])
+    );
+}
+
+#[tokio::test]
+async fn a_session_that_our_database_knows_is_not_listed() {
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let projects = env.dir.path().join("transcripts");
+    for (minute, id) in [FIRST, SECOND, THIRD, FOURTH, FIFTH].iter().enumerate() {
+        let text = typed("cli", minute as u32, "Hello");
+        write_session(&projects, &env.proj(), id, &text);
+    }
+    let chat = c.turn(root, "one").await;
+    let ask = json!({"node_id": chat, "prompt": "what is 2+2?"});
+    let aside = c.call("aside.ask", ask).await["id"].as_i64().unwrap();
+    c.aside_done(aside).await;
+    let draft = json!({"project_id": pid, "parent_id": chat});
+    let draft = c.call("branch.create", draft).await["id"].as_i64().unwrap();
+    let (branch, of_branch) = c.turn_with(draft, "two", json!({})).await;
+    let cleared = c.new_chat(pid).await;
+    let before_clear = c.turn(cleared, "three").await;
+    c.parked().await;
+    let all = listed(&mut c, pid).await;
+    assert_eq!(all.as_array().unwrap().len(), 5, "{all}");
+
+    let db = env.db();
+    for (table, row, id) in [
+        ("nodes", chat, FIRST),
+        ("asides", aside, SECOND),
+        ("nodes", of_branch, THIRD),
+        ("nodes", before_clear, FOURTH),
+    ] {
+        let set = format!("UPDATE {table} SET claude_session_id = ?1 WHERE id = ?2");
+        assert_eq!(db.change(&set, (id, row)), 1);
+    }
+    c.call("node.delete", json!({"node_id": branch})).await;
+    c.call("chat.clear", json!({"node_id": cleared})).await;
+    assert_eq!(
+        listed(&mut c, pid).await,
+        json!([session(FIFTH, 1, 4, "Hello")])
+    );
+}
+
+#[tokio::test]
+async fn each_claude_account_adds_the_sessions_of_its_own_folder() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    let (second, codex) = (env.dir.path().join("second"), env.dir.path().join("codex"));
+    let account = json!({"driver": "claude", "name": "Second", "config_dir": second});
+    let account = c.call("account.add", account).await["id"].as_i64().unwrap();
+    env.db().insert(
+        "INSERT INTO accounts (driver, name, config_dir) VALUES ('codex', 'Codex', ?1)",
+        [codex.to_str().unwrap()],
+    );
+    let default = env.dir.path().join("transcripts");
+    let (second, codex) = (second.join("projects"), codex.join("projects"));
+    for (projects, id, minute) in [
+        (&default, FIRST, 1),
+        (&second, SECOND, 2),
+        (&default, THIRD, 3),
+        (&codex, FOURTH, 4),
+    ] {
+        write_session(projects, &env.proj(), id, &typed("cli", minute, "Hello"));
+    }
+    assert_eq!(
+        listed(&mut c, pid).await,
+        json!([
+            session(THIRD, 1, 3, "Hello"),
+            session(SECOND, account, 2, "Hello"),
+            session(FIRST, 1, 1, "Hello"),
+        ])
+    );
+}
+
+#[tokio::test]
+async fn a_broken_file_and_a_refused_login_folder_hide_no_other_session() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    let default = env.dir.path().join("transcripts");
+    let second = env.dir.path().join("second");
+    let account = json!({"driver": "claude", "name": "Second", "config_dir": second});
+    c.call("account.add", account).await;
+    std::fs::create_dir_all(&second).unwrap();
+    std::fs::write(second.join("projects"), "no folder").unwrap();
+    write_session(&default, &env.proj(), FIRST, "{\"type\": \"user\", \u{0}");
+    write_session(&default, &env.proj(), SECOND, &typed("cli", 1, "Hello"));
+    assert_eq!(
+        listed(&mut c, pid).await,
+        json!([session(SECOND, 1, 1, "Hello")])
+    );
+
+    std::fs::remove_dir_all(&default).unwrap();
+    assert_eq!(listed(&mut c, pid).await, json!([]), "one is only missing");
+
+    std::fs::write(&default, "no folder").unwrap();
+    let none = c.try_ask("session.list", json!({"project_id": pid})).await;
+    let (code, why) = none.unwrap_err();
+    assert_eq!(code, wire_code(ErrorCode::Internal));
+    assert!(why.contains("not a regular directory"), "{why}");
+}
+
+#[tokio::test]
+async fn sessions_are_listed_for_a_known_workspace_on_an_open_connection() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    assert_eq!(listed(&mut c, pid).await, json!([]), "no Claude folder");
+    std::fs::create_dir(env.dir.path().join("transcripts")).unwrap();
+    assert_eq!(listed(&mut c, pid).await, json!([]), "none of this folder");
+    let unknown = json!({"project_id": pid + 1});
+    let answer = c.try_ask("session.list", unknown).await;
+    assert_eq!(answer.unwrap_err().0, wire_code(ErrorCode::NotFound));
+    let mut stranger = env.stranger().await;
+    let ask = json!({"project_id": pid});
+    let answer = stranger.try_ask("session.list", ask).await;
+    assert_eq!(answer.unwrap_err().0, wire_code(ErrorCode::NotAllowed));
 }

@@ -82,6 +82,7 @@ fn view(id: clerse_protocol::ViewId) -> clerse_protocol::View {
         },
         place: None,
         calls: vec![],
+        plan: vec![],
         created_at: 0,
         updated_at: 0,
     }
@@ -110,7 +111,6 @@ fn views_and_the_canvas_layout_load_and_follow_events() {
             y: 2.,
             zoom: 1.,
         }),
-        windows: vec![],
     };
     m.on_response(&Call::CanvasGet { project_id: 1 }, Ok(json!(layout)));
     assert_eq!(m.layout, Some(layout));
@@ -280,21 +280,17 @@ fn deletes_and_close_are_undone_and_redone_with_their_calls() {
     assert_eq!(m.delete_aside(5), vec![]);
 }
 
+fn placed(root: NodeId, x: f64) -> clerse_protocol::SectionLayout {
+    crate::canvas::section::Home::new((860., 900.), false).layout(root, (x, 0.))
+}
+
 #[test]
 fn a_labelled_layout_save_is_undoable_and_shows_at_once() {
     let mut m = model();
     let at = |x: f64| CanvasLayout {
         selected: None,
-        sections: vec![],
+        sections: vec![placed(1, x)],
         camera: None,
-        windows: vec![clerse_protocol::WindowPlacement {
-            kind: clerse_protocol::WindowKind::Chat,
-            id: 1,
-            x,
-            y: 0.,
-            w: 100.,
-            h: 100.,
-        }],
     };
     m.on_response(&Call::CanvasGet { project_id: 1 }, Ok(json!(at(0.))));
     let calls = m.set_layout(at(50.), Some("move chat"));
@@ -346,32 +342,24 @@ fn no_layout_is_saved_before_the_stored_one_is_in() {
 
 #[test]
 fn a_change_refused_after_another_windows_goes_on_top_of_it() {
-    let place = |id, x| clerse_protocol::WindowPlacement {
-        kind: clerse_protocol::WindowKind::Chat,
-        id,
-        x,
-        y: 0.,
-        w: 100.,
-        h: 100.,
-    };
-    let canvas = |windows: &[_], x| CanvasLayout {
+    let canvas = |sections: &[_], x| CanvasLayout {
         camera: Some(clerse_protocol::Camera { x, y: 0., zoom: 1. }),
-        windows: windows.to_vec(),
+        sections: sections.to_vec(),
         ..Default::default()
     };
     let get = Call::CanvasGet { project_id: 1 };
     let conflict = || Err(RpcError::new(ErrorCode::Conflict, ""));
     let mut m = model();
-    m.on_response(&get, Ok(json!(canvas(&[place(1, 0.), place(2, 0.)], 0.))));
-    let moved = m.set_layout(canvas(&[place(1, 50.), place(2, 0.)], 0.), Some("move"));
-    let panned = m.set_layout(canvas(&[place(1, 50.), place(2, 0.)], 9.), None);
+    m.on_response(&get, Ok(json!(canvas(&[placed(1, 0.), placed(2, 0.)], 0.))));
+    let moved = m.set_layout(canvas(&[placed(1, 50.), placed(2, 0.)], 0.), Some("move"));
+    let panned = m.set_layout(canvas(&[placed(1, 50.), placed(2, 0.)], 9.), None);
     let status = m.status.clone();
     assert_eq!(m.on_response(&moved[0], conflict()), vec![get.clone()]);
     assert_eq!(m.on_response(&panned[0], conflict()), vec![], "asked once");
     assert_eq!(m.status, status, "nothing to tell the user");
 
-    let theirs = canvas(&[place(1, 0.), place(2, 70.), place(3, 0.)], 4.);
-    let both = canvas(&[place(1, 50.), place(2, 70.), place(3, 0.)], 9.);
+    let theirs = canvas(&[placed(1, 0.), placed(2, 70.), placed(3, 0.)], 4.);
+    let both = canvas(&[placed(1, 50.), placed(2, 70.), placed(3, 0.)], 9.);
     let again = m.on_response(&get, Ok(json!(theirs)));
     let set = |layout: &CanvasLayout| Call::CanvasSet {
         project_id: 1,
@@ -381,7 +369,7 @@ fn a_change_refused_after_another_windows_goes_on_top_of_it() {
     assert_eq!(m.layout, Some(both));
     assert!(m.layout_came);
     m.on_response(&again[0], Ok(json!(null)));
-    let back = canvas(&[place(1, 0.), place(2, 70.), place(3, 0.)], 9.);
+    let back = canvas(&[placed(1, 0.), placed(2, 70.), placed(3, 0.)], 9.);
     assert_eq!(m.undo(), vec![set(&back)], "only this window's move");
     assert_eq!(m.on_response(&get, Ok(json!(theirs))), vec![]);
     assert_eq!(m.layout, Some(theirs));
@@ -441,21 +429,52 @@ fn a_window_nobody_touched_takes_nothing_back() {
 }
 
 #[test]
+fn a_first_save_that_was_refused_goes_again_unless_the_other_window_has_that_section() {
+    let canvas = |sections: &[_], x| CanvasLayout {
+        camera: Some(clerse_protocol::Camera { x, y: 0., zoom: 1. }),
+        sections: sections.to_vec(),
+        ..Default::default()
+    };
+    let get = Call::CanvasGet { project_id: 1 };
+    let conflict = || Err(RpcError::new(ErrorCode::Conflict, ""));
+    let (ours, theirs) = (placed(1, 50.), placed(1, 70.));
+    for (stored, again) in [
+        (
+            canvas(&[], 5.),
+            Some(canvas(std::slice::from_ref(&ours), 5.)),
+        ),
+        (canvas(std::slice::from_ref(&theirs), 5.), None),
+    ] {
+        let mut m = model();
+        m.on_response(&get, Ok(json!(canvas(&[], 0.))));
+        let own = m.restore_sections(vec![ours.clone()]);
+        assert_eq!(own.len(), 1);
+        for _ in 0..2 {
+            assert_eq!(m.on_response(&own[0], conflict()), vec![get.clone()]);
+            let sent = m.on_response(&get, Ok(json!(stored)));
+            let set = again.clone().map(|layout| Call::CanvasSet {
+                project_id: 1,
+                layout,
+            });
+            assert_eq!(sent, Vec::from_iter(set));
+            assert_eq!(m.layout.as_ref(), Some(again.as_ref().unwrap_or(&stored)));
+        }
+        let later = canvas(std::slice::from_ref(&theirs), 9.);
+        m.on_response(&own[0], conflict());
+        assert_eq!(m.on_response(&get, Ok(json!(later))), vec![]);
+        assert_eq!(m.layout, Some(later), "the other window's came first");
+    }
+}
+
+#[test]
 fn a_labelled_layout_save_offline_changes_nothing() {
     let mut m = model();
     let at = CanvasLayout::default();
     m.on_response(&Call::CanvasGet { project_id: 1 }, Ok(json!(at)));
     m.on_disconnected("test");
     let moved = CanvasLayout {
-        windows: vec![clerse_protocol::WindowPlacement {
-            kind: clerse_protocol::WindowKind::Chat,
-            id: 1,
-            x: 50.,
-            y: 0.,
-            w: 100.,
-            h: 100.,
-        }],
-        ..at.clone()
+        sections: vec![placed(1, 50.)],
+        ..at
     };
     assert_eq!(m.set_layout(moved, Some("move chat")), vec![]);
     assert_eq!((m.layout, m.status.as_str()), (Some(at), "not connected"));
@@ -1238,16 +1257,8 @@ fn a_move_waits_for_the_layout_before_it_is_undone() {
     m.on_response(&get, Ok(json!(CanvasLayout::default())));
     let moved = CanvasLayout {
         selected: None,
-        sections: vec![],
+        sections: vec![placed(1, 70.)],
         camera: None,
-        windows: vec![clerse_protocol::WindowPlacement {
-            kind: clerse_protocol::WindowKind::Chat,
-            id: 1,
-            x: 70.,
-            y: -20.,
-            w: 0.,
-            h: 0.,
-        }],
     };
     m.set_layout(moved.clone(), Some("move chat"));
     m.layout = None;
@@ -1328,7 +1339,6 @@ fn two_chats() -> Model {
     m.layout = Some(CanvasLayout {
         selected: None,
         camera: None,
-        windows: vec![],
         sections: vec![],
     });
     m

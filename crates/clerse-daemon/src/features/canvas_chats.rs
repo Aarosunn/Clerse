@@ -481,7 +481,7 @@ mod tests {
         assert_eq!(ids(&list(&app, a).unwrap()), [0; 0]);
         let mut told = vec![];
         while let Ok(sent) = events.try_recv() {
-            if let Event::CanvasChatsUpdated { canvas } = &*sent.1 {
+            if let Event::CanvasChatsUpdated { canvas } = &sent.1.event {
                 told.push((canvas.project_id, ids(canvas)));
             }
         }
@@ -529,7 +529,7 @@ mod tests {
         assert_eq!(ids(&list(&app, a).unwrap()), [0; 0]);
         let mut told = vec![];
         while let Ok(sent) = events.try_recv() {
-            if let Event::CanvasChatsUpdated { canvas } = &*sent.1 {
+            if let Event::CanvasChatsUpdated { canvas } = &sent.1.event {
                 told.push(canvas.clone());
             }
         }

@@ -278,8 +278,10 @@ impl Live {
         let mut touched = None;
         match msg {
             Incoming::Msg(m) => match *m {
-                ServerMsg::Event(ev) => {
-                    let ev = *ev;
+                ServerMsg::Event(msg) => {
+                    touched = self.model.touches(&msg);
+                    self.model.hear(&msg, now_ms);
+                    let ev = msg.event;
                     if let Some(s) = &mut self.stats {
                         s.event(
                             matches!(ev, Event::AssistantDelta { .. }),
@@ -311,8 +313,6 @@ impl Live {
                         }
                         _ => None,
                     };
-                    touched = self.model.touches(&ev);
-                    self.model.hear(&ev, now_ms);
                     if let Event::FolderAnswered(a) = ev {
                         let waited = self.model.folder_answered(a);
                         self.send_all(waited);
@@ -574,7 +574,7 @@ mod tests {
                 files: vec![],
             },
         ] {
-            l.on_incoming(Incoming::Msg(Box::new(ServerMsg::Event(Box::new(ev)))));
+            l.on_incoming(Incoming::msg(ServerMsg::event(ev)));
         }
         assert_eq!(l.outbox, []);
         let tools = &l.model.nodes[1].content.tools;

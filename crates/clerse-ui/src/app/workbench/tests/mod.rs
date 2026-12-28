@@ -47,7 +47,9 @@ mod pictures;
 mod questions;
 mod rail;
 mod reconnect;
+mod refused;
 mod rename;
+mod reopened;
 mod requests;
 mod rest;
 mod scroll;
@@ -262,6 +264,12 @@ fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
                 | Call::AccountModels { .. }
         )
     });
+    calls
+}
+
+fn goes_out(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
+    let mut calls = sent(wb, cx);
+    calls.retain(|c| !matches!(c, Call::CanvasSet { .. }));
     calls
 }
 
@@ -484,6 +492,7 @@ fn a_view(id: i64, item: clerse_protocol::ViewItem) -> clerse_protocol::View {
         item,
         place: None,
         calls: vec![],
+        plan: vec![],
         created_at: 0,
         updated_at: 0,
     }
@@ -578,7 +587,7 @@ fn play_tape_drawn(
             }
             let msg: ServerMsg = serde_json::from_value(v["msg"].clone()).unwrap();
             t.with_live(w, cx, |l| match msg {
-                ServerMsg::Event(e) => l.model.apply(*e),
+                ServerMsg::Event(e) => l.model.apply(e.event),
                 ServerMsg::Response(r) => {
                     let res = match r.outcome {
                         clerse_protocol::Outcome::Result(v) => Ok(v),

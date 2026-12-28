@@ -3,6 +3,7 @@
 
 use super::unsent::{Made, What};
 use super::*;
+use crate::undo::{Carried, Kind};
 use clerse_protocol::{View, ViewId, ViewItem, ViewKind, ViewState};
 use serde::{Deserialize, Serialize};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -61,7 +62,7 @@ const TWO_WINDOWS: &str =
 const CARD_CHANGED: &str =
     "not saved: this card was changed in another window in the meantime, please do it again";
 
-fn card_changed(call: &Call, result: &Result<Value, RpcError>) -> Option<ViewId> {
+pub(super) fn card_changed(call: &Call, result: &Result<Value, RpcError>) -> Option<ViewId> {
     match (call, result) {
         (
             Call::ViewUpdate {
@@ -128,28 +129,58 @@ impl Model {
         }
     }
 
-    pub(super) fn after_another_card(&self, call: &Call, result: &Result<Value, RpcError>) -> bool {
-        card_changed(call, result).is_some_and(|id| self.unsaved.contains_key(&id))
-    }
-
     pub(super) fn card_refused(
         &mut self,
         call: &Call,
         result: &Result<Value, RpcError>,
-        step: Option<&str>,
+        carried: Option<&Carried>,
     ) -> Option<Vec<Call>> {
-        card_changed(call, result)?;
-        if self.figure_not_stored(call) {
-            return Some(self.read_cards_again(call));
+        let id = card_changed(call, result)?;
+        let answer_of_figure = self.figure_not_stored(call);
+        match carried {
+            Some(k) if k.kind == Kind::Action && !answer_of_figure => {
+                self.cards_again.entry(id).or_insert(k.entry);
+            }
+            Some(Carried {
+                kind: Kind::Step, ..
+            })
+            | None
+                if self.unsaved.contains_key(&id) => {}
+            _ => {
+                if let Some(k) = carried {
+                    self.undo.refuse(k);
+                }
+                let step = self.undo.take_refused();
+                if !answer_of_figure {
+                    self.notice(match step {
+                        Some(what) => {
+                            format!("cannot {what}: this card was changed in another window")
+                        }
+                        None => CARD_CHANGED.into(),
+                    });
+                }
+            }
         }
-        self.notice(match step {
-            Some(what) => format!("cannot {what}: this card was changed in another window"),
-            None => CARD_CHANGED.into(),
-        });
         Some(self.read_cards_again(call))
     }
 
-    pub(super) fn read_cards_again(&mut self, call: &Call) -> Vec<Call> {
+    fn change_cards_again(&mut self) {
+        for (id, since) in std::mem::take(&mut self.cards_again) {
+            let Some(now) = (self.views.iter().find(|v| v.id == id)).map(|v| v.item.clone()) else {
+                self.undo.drop_card_changes(id, since);
+                self.notice(CARD_CHANGED.into());
+                continue;
+            };
+            let text = now.text.clone().unwrap_or_default();
+            let calls = self.undo.change_card_again(id, since, now);
+            if !calls.is_empty() {
+                self.saving(id, &text);
+            }
+            self.view_calls.extend(calls);
+        }
+    }
+
+    fn read_cards_again(&mut self, call: &Call) -> Vec<Call> {
         if let Call::ViewUpdate {
             view_id,
             item: Some(item),
@@ -297,6 +328,7 @@ impl Model {
         self.views_rev += 1;
         self.figures_read();
         self.make_other_texts();
+        self.change_cards_again();
     }
 
     fn make_other_texts(&mut self) {

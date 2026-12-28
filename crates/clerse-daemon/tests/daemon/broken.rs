@@ -158,7 +158,7 @@ impl Broken {
                         Some(read.await)
                     };
                     match read {
-                        Some(ServerMsg::Event(event)) => *event,
+                        Some(ServerMsg::Event(msg)) => msg.event,
                         Some(ServerMsg::Response(r)) => panic!("{r:?}"),
                         None => {
                             stops = false;

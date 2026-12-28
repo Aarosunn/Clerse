@@ -117,6 +117,11 @@ fn words(
             PillTone::Quiet,
             "safe actions are approved, risky ones ask",
         ),
+        (PermissionMode::Bypass, Driver::Claude) => (
+            "bypass",
+            PillTone::ApprovalsOff,
+            "no permission prompts, except for ask rules in Claude's settings",
+        ),
         (PermissionMode::Bypass, _) => (
             "bypass",
             PillTone::ApprovalsOff,
@@ -168,6 +173,35 @@ mod tests {
         assert_eq!(bypass.label.as_ref(), "bypass");
         assert_eq!(bypass.tone, PillTone::ApprovalsOff);
         assert!(bypass.tip.starts_with("bypass: no permission prompts"));
+    }
+
+    #[test]
+    fn only_claudes_bypass_names_the_ask_rules_and_the_running_reply_decides() {
+        let claude = "bypass: no permission prompts, except for ask rules in Claude's settings";
+        let codex = "bypass: no permission prompts at all";
+        let tip = |next: Driver, runs: Option<Driver>| {
+            let runs = runs.map(|driver| Runs {
+                mode: Bypass,
+                driver,
+                asks: false,
+            });
+            let of = Modes {
+                runs,
+                ..Modes::all(next)
+            };
+            pill(Bypass, of).tip
+        };
+        for (next, runs, says) in [
+            (Driver::Claude, None, claude),
+            (Driver::Codex, None, codex),
+            (Driver::Claude, Some(Driver::Codex), codex),
+            (Driver::Codex, Some(Driver::Claude), claude),
+        ] {
+            assert_eq!(
+                tip(next, runs).as_ref(),
+                format!("{says} \u{b7} click to change")
+            );
+        }
     }
 
     #[test]

@@ -166,6 +166,7 @@ fn a_view(id: i64, node: NodeId) -> clerse_protocol::View {
         },
         place: None,
         calls: vec![],
+        plan: vec![],
         created_at: 0,
         updated_at: 0,
     }

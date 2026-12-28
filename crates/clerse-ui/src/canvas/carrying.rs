@@ -582,9 +582,10 @@ impl Workbench {
                     c.go_home(now);
                 }
                 l.dirty = true;
-                let crossed = c.landing_kept() && matches!(to, Place::In(at, _) if at != c.chat);
-                let key = c.landed_in(to).filter(|_| crossed);
-                self.keep_camera = crossed;
+                let stays_in_section = matches!(to, Place::In(at, _) if at == c.chat);
+                let went_out = c.landing_kept() && !stays_in_section;
+                let key = c.landed_in(to).filter(|_| went_out);
+                self.keep_camera = went_out;
                 if let Some(key) = key {
                     self.select_landed(key, cx);
                 }

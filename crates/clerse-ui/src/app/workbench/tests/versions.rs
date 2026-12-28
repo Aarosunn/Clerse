@@ -661,11 +661,12 @@ fn a_refused_pull_does_not_place_what_another_window_does_later(cx: &mut TestApp
     });
     incoming(&wb, cx, Incoming::msg(ev));
     draw(cx);
-    assert_eq!(
-        saved(&sent(&wb, cx)),
-        0,
-        "the drop place went with the refusal"
+    let (chat, branch) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 5));
+    assert!(
+        branch.y == chat.y && branch.x > chat.x + chat.w,
+        "the drop place went with the refusal: {branch:?}, {chat:?}"
     );
+    assert_eq!(saved(&sent(&wb, cx)), 1, "it stands beside the chat");
 }
 
 fn saved(calls: &[Call]) -> usize {
@@ -768,7 +769,7 @@ fn ctrl_dragging_a_message_out_makes_a_branch_where_it_is_dropped(cx: &mut TestA
         cx.notify();
     });
     draw(cx);
-    assert_eq!(saved(&sent(&wb, cx)), 1, "its place is stored");
+    assert_eq!(saved(&sent(&wb, cx)), 2, "that it came, then its place");
     let (chat, new) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 9));
     assert!(new.y > chat.y && new.x < chat.x + chat.w, "under the chat");
     assert_eq!(
@@ -827,6 +828,7 @@ fn ctrl_dragging_a_reply_makes_a_note_view_and_hides_it_in_one_undo_step(cx: &mu
         item: item.clone(),
         place: None,
         calls: vec![],
+        plan: vec![],
         created_at: 0,
         updated_at: 0,
     };

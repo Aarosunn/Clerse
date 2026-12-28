@@ -222,7 +222,7 @@ pub struct ThreadWindow {
     swapped: Option<f64>,
     unfold: clerse_theme::motion::Tween,
     open_h: f32,
-    pub status: Option<(String, bool)>,
+    pub status: Option<(String, clerse_theme::components::Tone)>,
     pub composer_ui: Option<ComposerView>,
     pub turn_times: Vec<TurnTime>,
     pub queue: Vec<String>,
