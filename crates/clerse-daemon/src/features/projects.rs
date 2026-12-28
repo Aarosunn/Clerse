@@ -73,24 +73,59 @@ pub(crate) fn with_home(app: &App, project: &Project) -> Result<Project, RpcErro
 
 pub(super) const FOLDER_WAIT: Duration = Duration::from_secs(3);
 
+pub(crate) enum NoFolder {
+    Silent,
+    Unread(std::io::Error),
+    IsAFile,
+    NotUtf8,
+}
+
+impl NoFolder {
+    pub(crate) fn stops_a_message(&self, folder: &Path) -> String {
+        let shown = folder.display();
+        match self {
+            Self::Unread(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                format!("The folder {shown} cannot be opened: {e}")
+            }
+            Self::Unread(_) | Self::IsAFile => format!(
+                "The folder {shown} is not there: it was moved, renamed or deleted. Put it back, \
+                 then send again."
+            ),
+            Self::Silent => {
+                format!("The folder {shown} does not answer: is its drive connected?")
+            }
+            Self::NotUtf8 => {
+                format!("The folder {shown} cannot be opened: its path is not valid UTF-8")
+            }
+        }
+    }
+}
+
 pub(crate) fn folder_at(looking: &Late, path: &str) -> Result<(String, String), RpcError> {
+    look_at(looking, path).map_err(|no| {
+        bad_request(match no {
+            NoFolder::Silent => format!("{path} does not answer: is its drive connected?"),
+            NoFolder::Unread(e) => format!("{path}: {e}"),
+            NoFolder::IsAFile => format!("{path} is not a directory"),
+            NoFolder::NotUtf8 => "path is not valid UTF-8".into(),
+        })
+    })
+}
+
+pub(crate) fn look_at(looking: &Late, path: &str) -> Result<(String, String), NoFolder> {
     let named = PathBuf::from(path);
     let looked = looking.run(Path::new(path), FOLDER_WAIT, move |_| {
         let real = std::fs::canonicalize(named)?;
         let is_dir = real.is_dir();
         Ok::<_, std::io::Error>((real, is_dir))
     });
-    let (real, is_dir) = looked
-        .ok_or_else(|| bad_request(format!("{path} does not answer: is its drive connected?")))?
-        .map_err(|e| bad_request(format!("{path}: {e}")))?;
+    let (real, is_dir) = (looked.ok_or(NoFolder::Silent)?).map_err(NoFolder::Unread)?;
     if !is_dir {
-        return Err(bad_request(format!("{path} is not a directory")));
+        return Err(NoFolder::IsAFile);
     }
     let name = real.file_name().map(|n| n.to_string_lossy().into_owned());
-    let real = real
-        .into_os_string()
-        .into_string()
-        .map_err(|_| bad_request("path is not valid UTF-8"))?;
+    let real = real.into_os_string().into_string();
+    let real = real.map_err(|_| NoFolder::NotUtf8)?;
     let name = name.unwrap_or_else(|| real.clone());
     Ok((real, name))
 }

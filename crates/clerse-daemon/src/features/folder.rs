@@ -47,7 +47,8 @@ impl Folder {
     pub(crate) fn found(app: &App, path: &Path) -> Result<Self, RpcError> {
         let named = path.to_str();
         let named = named.ok_or_else(|| bad_request("path is not valid UTF-8"))?;
-        let (real, _) = projects::folder_at(&app.folder_paths, named)?;
+        let (real, _) = projects::look_at(&app.folder_paths, named)
+            .map_err(|no| RpcError::repo_missing(named, no.stops_a_message(path)))?;
         let kept = app.store.resolve_folder(named, &real);
         kept.map_err(|e| {
             eprintln!("clerse-daemon: the answers about {named} do not move: {e}");

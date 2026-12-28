@@ -9,6 +9,7 @@ use crate::features::accounts::Cli;
 use crate::features::actions::Action;
 use crate::features::agent_tools;
 use crate::features::folder::{self, Folder};
+use crate::features::projects::NoFolder;
 use crate::features::spawned::Calls;
 use clerse_protocol::{
     AttachmentInput, Capabilities, Driver, EndReason, NodeId, PermissionMode, RulesGo, UsageWindow,
@@ -394,21 +395,16 @@ pub(crate) async fn ask_all<T>(
 }
 
 fn folder_is_there(folder: &Path, driver: Driver) -> Result<(), Gone> {
-    let shown = folder.display();
     let speaks_json = matches!(driver, Driver::Codex | Driver::Antigravity);
     let message = match folder.metadata() {
         Ok(there) if there.is_dir() && speaks_json && folder.to_str().is_none() => format!(
-            "The name of the folder {shown} is not UTF-8, and {driver:?} is told its folder in JSON, \
-             which has no place for that. Rename the folder, then send again."
+            "The name of the folder {} is not UTF-8, and {driver:?} is told its folder in JSON, \
+             which has no place for that. Rename the folder, then send again.",
+            folder.display()
         ),
         Ok(there) if there.is_dir() => return Ok(()),
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            format!("The folder {shown} cannot be opened: {e}")
-        }
-        Ok(_) | Err(_) => format!(
-            "The folder {shown} is not there: it was moved, renamed or deleted. Put it back, then \
-             send again."
-        ),
+        Ok(_) => NoFolder::IsAFile.stops_a_message(folder),
+        Err(e) => NoFolder::Unread(e).stops_a_message(folder),
     };
     Err(Gone {
         reason: EndReason::SpawnFailed,
