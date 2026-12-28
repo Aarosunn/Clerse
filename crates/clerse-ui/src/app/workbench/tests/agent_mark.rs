@@ -1,14 +1,16 @@
 use super::clear::{cleared, later, tell};
 use super::composer::pick_model;
+use super::outline::{LEFT_POPUPS, press_left_popup};
 use super::unsent::{app, chat};
 use super::*;
 use clerse_protocol::NodeStatus;
 use clerse_theme::components::{AgentLook, PickAt};
 use clerse_theme::tokens::{
     ACCENT, ANTIGRAVITY_COLOURS, BRANCH_WINDOW, BRICK, BUBBLE_FILL, CANVAS_DOT, CHAT_BOX,
-    CHAT_LINE, CHAT_WINDOW, CLAUDE_COLOURS, CLAY_HAIRLINE, CODEX_COLOURS, CREAM, FRAME, Grey,
-    MARK_ANTIGRAVITY_EYE, MARK_CODEX_EYE, PILL_FOCUS, SECTION_ALONE_DIM_A, SECTION_LINE_WAITING,
-    SEND_QUIET, TAB_UNSELECTED_FILL, color_a,
+    CHAT_LINE, CHAT_RAISED, CHAT_WINDOW, CLAUDE_COLOURS, CLAY_HAIRLINE, CODEX_COLOURS, CREAM,
+    FRAME, Grey, MARK_ANTIGRAVITY_EYE, MARK_CODEX_EYE, PILL_FOCUS, POPOUT_LINE, POPOUT_LINE_FOCUS,
+    QUOTE_LINE, SECTION_ALONE_DIM_A, SECTION_LINE_WAITING, SEND_QUIET, TAB_UNSELECTED_FILL,
+    color_a,
 };
 
 fn paths_of_mark(cx: &mut VisualTestContext) -> Vec<String> {
@@ -294,7 +296,7 @@ fn inks_of(cx: &mut VisualTestContext, name: &'static str) -> HashSet<String> {
     inks.flat_map(|(_, look)| colours_in(&look)).collect()
 }
 
-fn said_as(colour: u32) -> String {
+pub(super) fn said_as(colour: u32) -> String {
     format!("{:?}", color(colour))
 }
 
@@ -432,10 +434,13 @@ fn fills_under(cx: &mut VisualTestContext, name: &'static str) -> Vec<String> {
 }
 
 fn browns_of_window(cx: &mut VisualTestContext, name: &'static str) -> Vec<String> {
-    let shapes = shapes_of_window(cx, name).into_iter();
+    browns_among(shapes_of_window(cx, name))
+}
+
+fn browns_among(shapes: Vec<([f32; 4], String)>) -> Vec<String> {
     let not_of_it = [CANVAS_DOT, TAB_UNSELECTED_FILL, SEND_QUIET].map(said_as);
     let is_left = |colour: &String| is_brown(colour) && !not_of_it.contains(colour);
-    let browns = shapes.filter(|(_, look)| colours_in(look).iter().any(is_left));
+    let browns = (shapes.into_iter()).filter(|(_, look)| colours_in(look).iter().any(is_left));
     browns.map(|shape| format!("{shape:?}")).collect()
 }
 
@@ -768,5 +773,243 @@ fn the_stop_button_has_the_colours_of_the_send_button_of_its_cli(cx: &mut TestAp
             .map(|(_, look)| colours_in(&look)[0].clone())
             .collect();
         assert_eq!(fills, [own.send, own.send_ink].map(said_as), "{account}");
+    }
+}
+
+fn with_left_popups(
+    cx: &mut TestAppContext,
+    account: i64,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = app(cx, answered_by(account));
+    cx.simulate_resize(gpui::size(px(2400.), px(1300.)));
+    for (id, name) in [("r", "Read"), ("g", "Grep")] {
+        tool_ran(&wb, cx, id, name, json!({"file_path": "a.rs"}));
+    }
+    let mut view = a_view(1, tool_item(&wb, cx, 0));
+    view.state = clerse_protocol::ViewState::Closed;
+    view_answer(&wb, cx, view);
+    let aside = |id: i64, branch: Option<i64>| {
+        json!({
+            "id": id, "project_id": 1, "node_id": 2, "question": "why?", "status": "done",
+            "content": {"text": OF_EVERY_KIND}, "created_at": id, "account_id": account,
+            "branch_node_id": branch,
+        })
+    };
+    let agents = [(10, "Reader"), (11, "Writer")].map(|(id, name)| side::agent(id, 2, name));
+    let shells = [crate::chat::shells::tests::shell(
+        3,
+        clerse_protocol::ShellStatus::Running,
+    )];
+    let answers = [
+        (Call::AgentList { node_id: 1 }, json!(agents)),
+        (Call::ShellList { node_id: 1 }, json!(shells)),
+        (
+            Call::AsideList { project_id: 1 },
+            json!([aside(5, None), aside(6, Some(3))]),
+        ),
+    ];
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.select(Some(2));
+        for (call, answer) in answers {
+            l.model.on_response(&call, Ok(answer));
+        }
+        l.dirty = true;
+    });
+    side::settle(&wb, cx);
+    (wb, cx)
+}
+
+fn panel_of(popup: &str) -> &'static str {
+    match popup {
+        "views" => "views-panel",
+        "btw question" | "btw history" => "btw-panel",
+        "tools" => "tools-panel",
+        _ => "side-panel",
+    }
+}
+
+fn shapes_in(cx: &mut VisualTestContext, name: &'static str) -> Vec<([f32; 4], String)> {
+    let mut shapes = drawn_in(cx, name);
+    shapes.retain(|(_, look)| look.contains(" quad ") || look.contains(" path "));
+    shapes
+}
+
+#[gpui::test]
+fn the_popups_at_the_left_of_a_chat_of_another_cli_have_no_brown_in_them(cx: &mut TestAppContext) {
+    for (account, popup) in [4, 3].iter().flat_map(|a| LEFT_POPUPS.map(|p| (*a, p))) {
+        let (wb, cx) = with_left_popups(cx, account);
+        if popup == "agents" {
+            let kind = crate::state::side_windows::SideKind::Agents;
+            let key = crate::state::side_windows::SideKey { kind, owner: 1 };
+            wb.update(cx, |t, cx| t.open_side(key, 10, cx));
+            side::settle(&wb, cx);
+        }
+        press_left_popup(&wb, cx, popup);
+        later(cx, 2000);
+        if popup == "btw history" {
+            click_on(cx, "btw-row-5");
+        }
+        let lit_by_pointer = match popup {
+            "views" => &["views-row-0", "views-close"][..],
+            "btw question" => &["btw-history", "btw-close"][..],
+            "btw history" => &["btw-row-6", "btw-pin-note", "btw-row-5", "btw-close"][..],
+            "agents" => &["side-row-1", "side-all", "side-close"][..],
+            "shells" => &["side-row-0", "side-stop-3"][..],
+            _ => &["tools-row-0", "tools-row-1", "tools-close"][..],
+        };
+        let is_clean = |cx: &mut VisualTestContext, at: &str| {
+            let shapes = shapes_in(cx, panel_of(popup));
+            let browns = browns_among(shapes.clone());
+            assert!(
+                browns.is_empty(),
+                "account {account}, {popup}, {at}: {browns:#?}"
+            );
+            shapes
+        };
+        let mut before = is_clean(cx, "at rest");
+        for name in lit_by_pointer {
+            let at = cx.debug_bounds(name).unwrap_or_else(|| panic!("no {name}"));
+            cx.simulate_mouse_move(at.center(), None, Modifiers::default());
+            later(cx, 200);
+            let now = is_clean(cx, name);
+            assert_ne!(now, before, "{popup}: {name} answers the pointer");
+            before = now;
+        }
+        if popup == "tools" {
+            click_on(cx, "tools-row-0");
+            later(cx, 200);
+            is_clean(cx, "a picked row");
+        }
+        if popup == "btw question" {
+            click_on(cx, "btw-box");
+            cx.simulate_input("why?");
+            cx.simulate_keystrokes("enter");
+            later(cx, 200);
+            assert!(cx.debug_bounds("btw-pin").is_some(), "it has its answer");
+            is_clean(cx, "answered");
+        }
+    }
+}
+
+pub(super) fn frame_of_popup(cx: &mut VisualTestContext, name: &'static str) -> Vec<String> {
+    let zoom = place_of(cx, name)[2] / 360.;
+    let shapes = shapes_in(cx, name).into_iter();
+    let frame = shapes.filter(|([_, _, w, h], _)| {
+        let is_body = *w > 290. * zoom && *h > 50. * zoom;
+        let is_seam = (w - 4. * zoom).abs() < 0.5 && *h > 50. * zoom;
+        is_body || is_seam
+    });
+    frame
+        .map(|(_, look)| colours_in(&look).swap_remove(0))
+        .collect()
+}
+
+const OF_EVERY_AGENT: [(i64, AgentLook); 3] = [
+    (1, AgentLook::Claude),
+    (4, AgentLook::Codex),
+    (3, AgentLook::Antigravity),
+];
+
+fn line_of_popup(agent: AgentLook, is_lit: bool) -> String {
+    let (claude, other) = match is_lit {
+        true => (POPOUT_LINE_FOCUS, QUOTE_LINE),
+        false => (POPOUT_LINE, CHAT_LINE),
+    };
+    said_as(match agent {
+        AgentLook::Claude => claude,
+        _ => agent.grey(other),
+    })
+}
+
+#[gpui::test]
+fn a_popup_at_the_left_is_one_piece_with_its_window(cx: &mut TestAppContext) {
+    for (account, agent) in OF_EVERY_AGENT {
+        let (wb, cx) = with_left_popups(cx, account);
+        let fill = said_as(agent.grey(CHAT_WINDOW));
+        for popup in LEFT_POPUPS {
+            press_left_popup(&wb, cx, popup);
+            later(cx, 2000);
+            let line = line_of_popup(agent, ["btw question", "tools"].contains(&popup));
+            let [seam, body] = [fill.clone(), fill.clone()];
+            let seen = frame_of_popup(cx, panel_of(popup));
+            assert_eq!(seen, [seam, line, body], "{agent:?}, {popup}");
+            press_left_popup(&wb, cx, popup);
+            later(cx, 2000);
+        }
+    }
+}
+
+#[gpui::test]
+fn a_popup_in_full_screen_has_the_colours_of_its_chat(cx: &mut TestAppContext) {
+    for (account, agent) in OF_EVERY_AGENT {
+        let (wb, cx) = with_left_popups(cx, account);
+        wb.update_in(cx, |t, w, cx| t.toggle_expand(1, w, cx));
+        later(cx, 2000);
+        press_left_popup(&wb, cx, "agents");
+        later(cx, 2000);
+        let [_, _, width, _] = place_of(cx, "side-panel");
+        let shapes = shapes_in(cx, "side-panel").into_iter();
+        let body = shapes.filter(|([_, _, w, _], _)| *w > width - 2.);
+        let colours = body.flat_map(|(_, look)| colours_in(&look));
+        let seen: HashSet<_> = colours.filter(|c| numbers_of(c)[3] > 0.).collect();
+        let fill = said_as(agent.grey(CHAT_WINDOW));
+        let own = HashSet::from([fill, line_of_popup(agent, false)]);
+        assert_eq!(seen, own, "{agent:?}");
+    }
+}
+
+#[gpui::test]
+fn a_popup_of_a_branch_with_nothing_sent_has_the_colours_of_the_picked_cli(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    super::unsent::select(&wb, cx, 3);
+    press_left_popup(&wb, cx, "views");
+    later(cx, 2000);
+    for (account, agent) in [(1, AgentLook::Claude), (3, AgentLook::Codex)] {
+        pick_model(&wb, cx, account, PickAt::Model(0));
+        later(cx, 2000);
+        let [seam, body] = [CHAT_WINDOW; 2].map(|of| said_as(agent.grey(of)));
+        let seen = frame_of_popup(cx, "views-panel");
+        assert_eq!(seen, [seam, line_of_popup(agent, false), body], "{agent:?}");
+    }
+}
+
+#[gpui::test]
+fn the_round_buttons_at_the_left_of_a_chat_have_its_greys(cx: &mut TestAppContext) {
+    use crate::popups::radial::tests::open_left;
+    for (account, agent) in OF_EVERY_AGENT {
+        let (wb, cx) = with_left_popups(cx, account);
+        open_left(&wb, cx);
+        let colours = |cx: &mut VisualTestContext, name| -> Vec<String> {
+            let shapes = shapes_in(cx, name).into_iter();
+            shapes.flat_map(|(_, look)| colours_in(&look)).collect()
+        };
+        let grey = |of: Grey| said_as(agent.grey(of));
+        let button = colours(cx, "radial-views");
+        for of in [CHAT_RAISED, CHAT_LINE] {
+            assert!(button.contains(&grey(of)), "{agent:?}: {button:?}");
+        }
+        let scene = cx.scene();
+        let paths = scene.iter().filter(|l| l.contains(" path "));
+        let line_then_fill = [CHAT_LINE, CHAT_WINDOW].map(grey);
+        let bump = paths.filter_map(|l| {
+            let colours = colours_in(drawn_at(l)?.1);
+            line_then_fill.iter().position(|g| colours == [g.clone()])
+        });
+        let bump: Vec<_> = bump.collect();
+        assert!(bump.ends_with(&[0, 1]), "{agent:?}: {bump:?}");
+        for name in ["radial-views", "radial-agents", "radial-history"] {
+            let before = colours(cx, name);
+            let at = cx.debug_bounds(name).unwrap_or_else(|| panic!("no {name}"));
+            cx.simulate_mouse_move(at.center(), None, Modifiers::default());
+            later(cx, 200);
+            assert_ne!(colours(cx, name), before, "{name} answers the pointer");
+            if agent != AgentLook::Claude {
+                let browns = browns_among(shapes_in(cx, name));
+                assert!(browns.is_empty(), "{agent:?}, {name}: {browns:#?}");
+            }
+        }
     }
 }

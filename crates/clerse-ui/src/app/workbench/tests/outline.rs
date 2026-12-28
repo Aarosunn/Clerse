@@ -122,6 +122,30 @@ fn left_of(b: gpui::Bounds<Pixels>) -> f32 {
     f32::from(b.left())
 }
 
+pub(super) const LEFT_POPUPS: [&str; 6] = [
+    "views",
+    "btw question",
+    "btw history",
+    "agents",
+    "shells",
+    "tools",
+];
+
+pub(super) fn press_left_popup(wb: &Entity<Workbench>, cx: &mut VisualTestContext, popup: &str) {
+    let side = |t: &mut Workbench, kind, cx: &mut Context<Workbench>| {
+        t.toggle_side_list(SideKey { kind, owner: 1 }, cx);
+    };
+    wb.update_in(cx, |t, w, cx| match popup {
+        "views" => t.with_live(w, cx, |l| l.model.toggle_collection()),
+        "btw question" if t.btw.panel.is_some() => t.close_btw(w, cx),
+        "btw question" => t.open_panel(1, crate::state::BtwMode::Ask, w, cx),
+        "btw history" => t.toggle_btw_history(1, w, cx),
+        "agents" => side(t, SideKind::Agents, cx),
+        "shells" => side(t, SideKind::Shells, cx),
+        _ => t.click_group(1, 2, 0, cx),
+    });
+}
+
 #[gpui::test]
 fn the_line_goes_round_each_left_popup_and_back(cx: &mut TestAppContext) {
     let (wb, cx) = row_of_chats(cx);
@@ -129,31 +153,10 @@ fn the_line_goes_round_each_left_popup_and_back(cx: &mut TestAppContext) {
         tool_ran(&wb, cx, id, name, json!({"file_path": "a.rs"}));
     }
     with_branch(&wb, cx);
-    for popup in [
-        "views",
-        "btw question",
-        "btw history",
-        "agents",
-        "shells",
-        "tools",
-    ] {
+    for popup in LEFT_POPUPS {
         let (closed, section) = (line(cx), mark(cx, 1));
         assert!(near(closed[0], left_of(section) - HALF_LINE), "{closed:?}");
-        let side = |t: &mut Workbench, kind, cx: &mut Context<Workbench>| {
-            t.toggle_side_list(SideKey { kind, owner: 1 }, cx);
-        };
-        let press = |cx: &mut VisualTestContext| {
-            wb.update_in(cx, |t, w, cx| match popup {
-                "views" => t.with_live(w, cx, |l| l.model.toggle_collection()),
-                "btw question" if t.btw.panel.is_some() => t.close_btw(w, cx),
-                "btw question" => t.open_panel(1, crate::state::BtwMode::Ask, w, cx),
-                "btw history" => t.toggle_btw_history(1, w, cx),
-                "agents" => side(t, SideKind::Agents, cx),
-                "shells" => side(t, SideKind::Shells, cx),
-                _ => t.click_group(1, 2, 0, cx),
-            });
-        };
-        press(cx);
+        press_left_popup(&wb, cx, popup);
         frames(cx, 40);
         let edge = popup_edge(cx).unwrap_or_else(|| panic!("{popup} is open"));
         let round = line(cx);
@@ -167,7 +170,7 @@ fn the_line_goes_round_each_left_popup_and_back(cx: &mut TestAppContext) {
             near(round[0] + round[2], f32::from(now.right()) + HALF_LINE),
             "{popup}: the other sides stay: {round:?} {now:?}"
         );
-        press(cx);
+        press_left_popup(&wb, cx, popup);
         frames(cx, 40);
         assert_eq!(popup_edge(cx), None, "{popup} is shut");
         let (after, now) = (line(cx), mark(cx, 1));
