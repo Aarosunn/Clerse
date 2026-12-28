@@ -918,4 +918,17 @@ mod tests {
         };
         assert!(line.contains("could not read the shells to tell"), "{line}");
     }
+
+    #[tokio::test]
+    async fn a_shell_that_was_not_ended_is_logged_without_what_its_cli_said() {
+        let (_dir, app, _root, reply) = chat();
+        let mut running = Running::new(&app, 1);
+        start(&mut running, "b1", reply);
+        let id = list(&app, reply).unwrap()[0].id;
+        crate::log::take_said();
+        let (task, why) = ("b1".to_owned(), "Quittenbaum".to_owned());
+        running.on_line(BackgroundLine::NotEnded { task, why }, reply, &[], true);
+        let line = format!("clerse-daemon: warn: shell Some({id}) was not ended");
+        assert_eq!(crate::log::take_said(), [line]);
+    }
 }

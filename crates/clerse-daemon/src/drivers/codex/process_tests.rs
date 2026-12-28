@@ -4,7 +4,11 @@ use super::session::Session;
 use super::shared::Connections;
 use super::translate::{Event, TurnEnd};
 use super::wire::{Access, Answer, Input, Open, ThreadOptions, TurnStart};
-use clerse_protocol::ToolKind;
+use crate::App;
+use crate::data::store::Store;
+use crate::drivers::{Origin, Purpose, Question, Setup, ask_once};
+use crate::features::accounts::Cli;
+use clerse_protocol::{Driver, ToolKind};
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -728,4 +732,44 @@ async fn an_error_names_a_version_we_have_not_tested() {
     let untested = failed(Launch::new(&bin, fake.dir.path())).await;
     let doubt = "Codex 0.181.0 was not tested with this Clerse (0.179)";
     assert!(untested.ends_with(doubt), "{untested}");
+}
+
+#[tokio::test]
+async fn a_codex_that_ends_is_logged_without_its_last_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::for_test(Store::open(&dir.path().join("c.db")).unwrap());
+    let bin = dir.path().join("codex");
+    std::fs::write(&bin, "#!/bin/sh\necho Quittenbaum >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let cli = Cli {
+        account: 2,
+        driver: Driver::Codex,
+        bin,
+        config_dir: None,
+    };
+    let setup = Setup {
+        cli: cli.clone(),
+        cwd: dir.path().into(),
+        folder: Default::default(),
+        model: None,
+        effort: None,
+        purpose: Purpose::Question,
+        chat_key: String::new(),
+        agent_tools: None,
+        figures: false,
+        own_settings: false,
+    };
+    let logged = |line: &str| {
+        let said = crate::log::take_said();
+        assert!(said.iter().any(|l| l == line), "{said:?}");
+        assert!(!said.concat().contains("Quittenbaum"), "{said:?}");
+    };
+    crate::log::take_said();
+    assert_eq!(super::usage(&app, &cli).await, None);
+    logged("clerse-daemon: Codex ended (exit status: 1)");
+    super::learn_models(&app, &cli).await;
+    logged("clerse-daemon: Codex ended (exit status: 1)");
+    let models = ask_once(&app, &setup, &Origin::New, Question::Models).await;
+    assert_eq!(models, None);
+    logged("clerse-daemon: nobody to ask: Codex: Crashed");
 }

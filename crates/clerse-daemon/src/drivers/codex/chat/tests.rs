@@ -1444,3 +1444,90 @@ async fn a_fork_that_does_not_know_where_it_goes_on_opens_nothing_and_says_the_s
     }
     chat.codex.is_quiet().await;
 }
+
+fn refuses(words: &str) -> Value {
+    json!({ "error": { "code": -32001, "message": words } })
+}
+
+#[tokio::test]
+async fn a_warning_says_its_kind_and_not_the_words_of_codex() {
+    let mut chat = chat(Limits::default()).await;
+    chat.runs("x").await;
+    let words = json!({ "message": "Quittenbaum" });
+    chat.codex.tells("warning", "t", words).await;
+    let warned = DriverEvent::Warning("Codex warned".into());
+    assert_eq!(chat.next().await, warned);
+    for (info, kind) in [("serverOverloaded", "Overloaded"), ("new", "Other")] {
+        let error = json!({ "message": "Quittenbaum", "additionalDetails": "Quittenbaum",
+            "codexErrorInfo": info });
+        let again = json!({ "willRetry": true, "error": error });
+        chat.codex.tells("error", "t", again).await;
+        let warned = DriverEvent::Warning(format!("Codex tries again: {kind}"));
+        assert_eq!(chat.next().await, warned);
+    }
+}
+
+#[tokio::test]
+async fn what_codex_refused_is_warned_of_without_its_words() {
+    let mut chat = chat(Limits::default()).await;
+    chat.runs("x").await;
+    chat.codex.asks(5, "t").await;
+    let ask = chat.ask().await;
+    chat.deny(ask.id, No::Because("no".into()));
+    assert_eq!(chat.codex.sent().await["id"], 5);
+    chat.codex
+        .serves("turn/steer", refuses("Quittenbaum"))
+        .await;
+    let warned = "Codex did not hear why the user said no: the agent refused turn/steer (-32001)";
+    assert_eq!(chat.next().await, DriverEvent::Warning(warned.into()));
+
+    chat.session.interrupt();
+    let refusal = refuses("Quittenbaum");
+    chat.codex.serves("turn/interrupt", refusal).await;
+    let warned = "Codex did not take a Stop: the agent refused turn/interrupt (-32001)";
+    assert_eq!(chat.next().await, DriverEvent::Warning(warned.into()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_of_commands_that_codex_refused_is_warned_of_without_its_words() {
+    let mut chat = chat(Limits::default()).await;
+    chat.leaves_one().await;
+    let served = chat.codex.serves(LIST, refuses("Quittenbaum"));
+    let (_, said) = tokio::join!(served, chat.session.next());
+    let warned = "Codex did not say which commands still run: the agent refused \
+        thread/backgroundTerminals/list (-32001)";
+    assert_eq!(said, Ok(DriverEvent::Warning(warned.into())));
+}
+
+async fn logged() -> Vec<String> {
+    let line = async {
+        loop {
+            let said = crate::log::take_said();
+            if !said.is_empty() {
+                return said;
+            }
+            tokio::task::yield_now().await;
+        }
+    };
+    timeout(SOON, line).await.expect("a line")
+}
+
+#[tokio::test]
+async fn what_codex_refused_beside_a_chat_is_logged_without_its_words() {
+    let mut chat = chat(Limits::default()).await;
+    crate::log::take_said();
+    let (app, connection) = (chat.session.app.clone(), chat.codex.connection.clone());
+    let launch = super::super::command::Launch::new("codex", &app.data_dir);
+    let served = chat.codex.serves("model/list", refuses("Quittenbaum"));
+    tokio::join!(app.codex.learn_models(&launch, &connection), served);
+    let line =
+        "clerse-daemon: the models of Codex are not known: Codex refused model/list (-32001)";
+    assert_eq!(logged().await, [line]);
+
+    drop(chat.session);
+    let refusal = refuses("Quittenbaum");
+    chat.codex.serves("thread/unsubscribe", refusal).await;
+    let line = "clerse-daemon: warn: codex: unloading a thread: codex refused \
+        thread/unsubscribe (-32001)";
+    assert_eq!(logged().await, [line]);
+}

@@ -535,6 +535,28 @@ mod tests {
     }
 
     #[test]
+    fn what_a_btw_may_not_do_to_the_plan_is_logged_without_its_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("p.db")).unwrap();
+        let app = App::for_test(store);
+        for (tool, input) in [
+            ("TaskCreate", json!({"subject": "Quittenbaum"})),
+            (
+                "TaskUpdate",
+                json!({"taskId": "1", "subject": "Quittenbaum"}),
+            ),
+        ] {
+            crate::log::take_said();
+            on_btw_result(&app, 1, 7, None, &call(tool, input, "ok"));
+            let line = format!(
+                "clerse-daemon: warn: a btw at node 7 ran {tool} on the chat's task list; only \
+                 status ticks are applied"
+            );
+            assert_eq!(crate::log::take_said(), [line]);
+        }
+    }
+
+    #[test]
     fn a_tick_whose_line_cannot_be_read_is_left_out_and_says_why() {
         let dir = tempfile::tempdir().unwrap();
         let store = crate::data::store::Store::open(&dir.path().join("p.db")).unwrap();

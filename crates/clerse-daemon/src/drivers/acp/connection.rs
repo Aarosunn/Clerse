@@ -1168,4 +1168,24 @@ pub(super) mod tests {
         feed(format!("{end}\n")).await;
         assert_eq!(end_of(&mut session).await, TurnEnd::Completed);
     }
+
+    #[tokio::test]
+    async fn a_refused_close_is_logged_without_the_words_of_agy() {
+        let mut agy = play(Limits::default());
+        drop(agy.opens("s").await);
+        crate::log::take_said();
+        let refusal = json!({ "error": { "code": -32603, "message": "Quittenbaum" } });
+        agy.serves("session/close", refusal).await;
+        let line = async {
+            loop {
+                if let Some(line) = crate::log::take_said().pop() {
+                    return line;
+                }
+                tokio::task::yield_now().await;
+            }
+        };
+        let line = timeout(SOON, line).await.expect("a line");
+        let refused = "closing a session: agy refused session/close (-32603)";
+        assert_eq!(line, format!("clerse-daemon: warn: agy: {refused}"));
+    }
 }
