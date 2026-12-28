@@ -243,15 +243,12 @@ fn pieces(doc: &Doc, run: &Range<usize>, setter: &Setter, style: Style) -> Vec<P
     let outer = Cursor::top(run.start);
     let nodes: Vec<&Node> = doc.cells[run.clone()].iter().map(|c| &c.node).collect();
     let [Node::Fence(fence)] = nodes[..] else {
-        return setter.pieces(&Nodes { nodes, outer }, style, true);
+        return setter.pieces(&Nodes::new(nodes, outer), style, true);
     };
     if !fence.hidden || fence.body.is_empty() {
-        return setter.pieces(&Nodes { nodes, outer }, style, true);
+        return setter.pieces(&Nodes::new(nodes, outer), style, true);
     }
-    let body = Nodes {
-        nodes: fence.body.iter().collect(),
-        outer: outer.enter(run.start, Slot::Fence, 0),
-    };
+    let body = Nodes::new(&fence.body, outer.enter(run.start, Slot::Fence, 0));
     let mut pieces = setter.pieces(&body, style, true);
     let edge = |piece: &mut Piece, inside: usize, at: usize| {
         let spot = piece
