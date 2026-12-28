@@ -87,6 +87,34 @@ fn a_new_branch_joins_the_section_and_the_camera_fits_it(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn a_views_window_that_comes_and_goes_moves_only_the_right_side_of_the_section(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = open_small(cx);
+    tool_ran(&wb, cx, "a", "Read", json!({"file_path": "/w/a.rs"}));
+    let mut view = a_view(1, tool_item(&wb, cx, 0));
+    let seen = |cx: &mut VisualTestContext| {
+        draw(cx);
+        let line = wb.read_with(cx, |t, _| t.scene.sections[0].rect);
+        (line, rect_of(&wb, cx, 1))
+    };
+    let alone = seen(cx);
+    let (line, chat) = alone;
+    assert_eq!((chat.x - line.x, chat.y - line.y), (14., 12.));
+    assert_eq!((line.w - chat.w, line.h - chat.h), (28., 26.));
+
+    view_answer(&wb, cx, view.clone());
+    let (wide, beside) = seen(cx);
+    assert!(wide.w >= line.w + GAP as f32 + section::VIEWS_MIN_W as f32);
+    assert_eq!((wide.x, wide.y, wide.h), (line.x, line.y, line.h));
+    assert_eq!(beside, chat);
+
+    view.state = clerse_protocol::ViewState::Closed;
+    view_answer(&wb, cx, view);
+    assert_eq!(seen(cx), alone);
+}
+
+#[gpui::test]
 fn a_dragged_chat_is_moved_and_no_window_is_drawn_again(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
     let (m, left) = (Modifiers::default(), MouseButton::Left);

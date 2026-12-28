@@ -1,4 +1,5 @@
 use super::*;
+use crate::canvas::paint::intersects;
 use crate::canvas::section::Home;
 use crate::popups::radial::tests::open_left;
 use crate::state::side_windows::{SideKey, SideKind};
@@ -84,9 +85,20 @@ fn outlines(cx: &mut VisualTestContext, colours: &[u32]) -> Vec<([f32; 4], [f32;
 }
 
 fn line(cx: &mut VisualTestContext) -> [f32; 4] {
-    let lines = outlines(cx, &[SECTION_LINE, SECTION_LINE_WAITING]);
-    assert_eq!(lines.len(), 1, "one section has a tab: {lines:?}");
-    lines[0].0
+    line_of(cx, 1)
+}
+
+fn line_of(cx: &mut VisualTestContext, root: NodeId) -> [f32; 4] {
+    let own = mark(cx, root);
+    let (right, bottom) = (f32::from(own.right()), f32::from(own.bottom()));
+    let lines: Vec<_> = (outlines(cx, &[SECTION_LINE, SECTION_LINE_WAITING]).iter())
+        .map(|l| l.0)
+        .filter(|[x, y, w, h]| (x + w - right).abs() < 2. && (y + h - bottom).abs() < 2.)
+        .collect();
+    let [line] = lines[..] else {
+        panic!("one line with a tab round section {root}: {lines:?}")
+    };
+    line
 }
 
 fn popup_edge(cx: &mut VisualTestContext) -> Option<f32> {
@@ -226,6 +238,93 @@ fn the_plain_frame_of_a_chat_alone_goes_round_its_popup(cx: &mut TestAppContext)
     toggle_list(&wb, cx);
     frames(cx, 40);
     assert_eq!(outlines(cx, &[SECTION_ALONE_LINE]), [], "the box again");
+}
+
+#[gpui::test]
+fn a_chat_alone_has_the_line_the_tab_and_the_pin_of_every_section(cx: &mut TestAppContext) {
+    let (wb, cx) = row_of_chats(cx);
+    super::canvas_full::titled(&wb, cx, "A name of many words");
+    super::canvas_full::canvas_says(&wb, cx, false);
+    at_full_size(&wb, cx);
+    for zoom in [0.2, 1., 2.] {
+        wb.update(cx, |t, _| {
+            t.camera.zoom = zoom;
+            t.camera.pan = point(300., 200.);
+        });
+        draw(cx);
+        let [left, top, right, bottom] = chat_seen(&wb, cx);
+        let half = (2. * HALF_LINE * zoom).max(1.) / 2.;
+        let [x, y, w, h] = line(cx);
+        let got = [x + half, y + half, x + w - half, y + h - half];
+        let (side, tab) = (14. * zoom, 32. * zoom);
+        let want = [
+            left - side,
+            top - 12. * zoom - tab,
+            right + side,
+            bottom + side,
+        ];
+        assert!(same_place(got, want), "{zoom}: {got:?}, not {want:?}");
+
+        let mut place = |name| cx.debug_bounds(name).unwrap_or_else(|| panic!("{name}"));
+        let (title, pin) = (place("section-title"), place("section-pin-off"));
+        let middle = want[1] + tab / 2.;
+        for at in [title.center().y, pin.center().y] {
+            assert!(near(f32::from(at), middle), "{zoom}: in the tab, {at:?}");
+        }
+        assert!(pin.left() > title.right() && f32::from(pin.right()) < want[2]);
+        let (bar, word) = (place("win-head-frame-1"), place("win-title"));
+        assert!(near(f32::from(bar.size.height), 26. * zoom), "{bar:?}");
+        assert!(
+            word.size.width < title.size.width / 2.,
+            "{zoom}: the bar says Chat, the tab the name: {word:?} {title:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn an_old_canvas_opens_with_each_chat_in_its_place_and_no_section_over_another(
+    cx: &mut TestAppContext,
+) {
+    const CLOSEST_OF_TWO_CHATS: f64 = 80.;
+    let (wb, cx) = row_of_chats(cx);
+    let beside = stored(10, -(400. + CLOSEST_OF_TWO_CHATS));
+    let mut below = stored(20, 0.);
+    below.y = 600. + CLOSEST_OF_TWO_CHATS;
+    let old = CanvasLayout {
+        sections: vec![stored(1, 0.), beside, below],
+        ..Default::default()
+    };
+    let mut model = live_model();
+    model.nodes = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.nodes.clone());
+    model.layout = Some(old.clone());
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(model, w, cx));
+    draw(cx);
+    let mut taken: Vec<Rect> = vec![];
+    for s in &old.sections {
+        let chat = rect_of(&wb, cx, s.root as WinId);
+        let (x, y) = (s.x as f32 + 14., s.y as f32 + 12.);
+        assert_eq!([chat.x, chat.y, chat.w, chat.h], [x, y, 400., 600.]);
+        let line = wb.read_with(cx, |t, _| {
+            let own = (t.scene.sections.iter())
+                .find(|o| o.tiled.as_ref().is_some_and(|t| t.chat == s.root));
+            own.expect("it has its section").rect
+        });
+        assert_eq!(
+            [line.x, line.y, line.w, line.h],
+            [x - 14., y - 12., 428., 626.]
+        );
+        let with_tab = Rect {
+            y: line.y - 32.,
+            h: line.h + 32.,
+            ..line
+        };
+        for other in &taken {
+            assert!(!intersects(with_tab, *other), "{with_tab:?} {other:?}");
+        }
+        taken.push(with_tab);
+    }
+    let moved = sections_saved(&sent(&wb, cx));
+    assert!(moved.iter().flatten().all(|s| old.sections.contains(s)));
 }
 
 fn alone_line(cx: &mut VisualTestContext, zoom: f32) -> [f32; 4] {

@@ -86,7 +86,7 @@ fn a_new_chat_without_room_leaves_the_view_and_says_why_in_the_box(cx: &mut Test
     assert_eq!(box_text(&wb, cx), "keep these words");
 }
 
-fn canvas_says(wb: &Entity<Workbench>, cx: &mut VisualTestContext, pinned: bool) {
+pub(super) fn canvas_says(wb: &Entity<Workbench>, cx: &mut VisualTestContext, pinned: bool) {
     let canvas = clerse_protocol::CanvasChats {
         project_id: 1,
         chats: vec![clerse_protocol::CanvasChat {
@@ -116,7 +116,7 @@ fn place(cx: &mut VisualTestContext, selector: &'static str) -> gpui::Bounds<Pix
     at.unwrap_or_else(|| panic!("{selector} is drawn"))
 }
 
-fn titled(wb: &Entity<Workbench>, cx: &mut VisualTestContext, title: &str) {
+pub(super) fn titled(wb: &Entity<Workbench>, cx: &mut VisualTestContext, title: &str) {
     let mut root = node(1, None, Role::User);
     root.content.title = Some(title.into());
     heard(wb, cx, root);
