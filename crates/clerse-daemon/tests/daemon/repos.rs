@@ -373,6 +373,57 @@ async fn an_agent_may_name_a_repo_by_the_link_the_user_added_it_by() {
     assert!(why.contains(&as_asked), "{why}");
 }
 
+#[tokio::test]
+async fn a_link_that_is_turned_while_the_card_waits_opens_nothing() {
+    let link_to = |to: &Path, link: &Path| {
+        let new = link.with_extension("new");
+        std::os::unix::fs::symlink(to, &new).unwrap();
+        std::fs::rename(new, link).unwrap();
+    };
+    for (shown, turned, card_says) in [
+        ("repo", "workspace", "with the repo "),
+        ("workspace", "repo", "a new chat in "),
+        ("unknown", "workspace", "nothing will open"),
+        ("repo", "repo", "with the repo "),
+    ] {
+        let env = chat(&[init_line()], HOLD).await;
+        let [repo, workspace, _] = folders(&env, ["repo", "workspace", "unknown"]);
+        let link = env.dir.path().join("link");
+        link_to(&repo.with_file_name(shown), &link);
+        let input = json!({"text": "look", "folder": link});
+        let lines = [
+            init_line(),
+            call_of("open_chat", "t", &input),
+            asks_of("open_chat", "t", &input),
+        ];
+        std::fs::write(env.dir.path().join("fixture.ndjson"), lines.join("\n")).unwrap();
+        let mut c = env.client().await;
+        let theirs = c.ask("project.add", json!({"path": workspace})).await["id"].clone();
+        let theirs = theirs.as_i64().unwrap();
+        let (project, _) = c.setup(&env.proj()).await;
+        let from = made(&mut c, project, json!([repo])).await;
+        let before = [listed(&mut c, project).await, listed(&mut c, theirs).await];
+        c.start(from, "go").await.unwrap();
+        let asked = c.control_request().await;
+        let details = asked.details.join("; ");
+        assert!(details.contains(card_says), "{details}");
+
+        link_to(&repo.with_file_name(turned), &link);
+        let yes = json!({"request_id": asked.request_id, "decision": "allow"});
+        c.ask("permission.respond", yes).await;
+        let mut mcp = Mcp::start(&env.argv(0)).await;
+        let opened = mcp.call("open_chat", input).await;
+        if shown == turned {
+            opened.unwrap();
+            continue;
+        }
+        let why = opened.unwrap_err();
+        assert!(why.contains("after the user was asked"), "{why}");
+        let now = [listed(&mut c, project).await, listed(&mut c, theirs).await];
+        assert_eq!(now, before, "no new chat");
+    }
+}
+
 fn note_folders(env: &Env) {
     let cli = env.dir.path().join("claude.sh");
     let script = std::fs::read_to_string(&cli).unwrap();
