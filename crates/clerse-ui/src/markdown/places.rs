@@ -1,3 +1,4 @@
+use super::addresses::{InCode, events_with_address_marks, hide_address_marks};
 use super::containers::{Container, marks_len};
 use super::{Block, Builder, Inline, Place, fence_len, options};
 use crate::terminal_text::each_shown;
@@ -42,7 +43,9 @@ impl<'a> Places<'a> {
         let mut written = vec![];
         let mut empty_texts = vec![];
         let mut containers = vec![];
-        for (ev, range) in Parser::new_ext(source, options()).into_offset_iter() {
+        let for_parser = hide_address_marks(source, source.len(), InCode::Keep);
+        let parser = Parser::new_ext(&for_parser, options());
+        for (ev, range) in events_with_address_marks(source, &for_parser, parser) {
             let from = range.start;
             let piece = &source[range.clone()];
             let mark = b.mark_to_write(&ev);

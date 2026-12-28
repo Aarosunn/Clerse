@@ -529,6 +529,15 @@ fn a_folded_branch_keeps_its_cards(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_card_outlives_its_branch_and_a_restart(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_branch_card(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let head = l.model.nodes.iter_mut().find(|n| n.id == 31).unwrap();
+        head.content.docked = true;
+        l.model.select(Some(2));
+        l.model.layout = Some(Default::default());
+        l.ui.laid.clear();
+        l.dirty = true;
+    });
     let stored = |cx: &mut VisualTestContext| {
         draw(cx);
         wb.read_with(cx, |t, _| {
@@ -536,7 +545,7 @@ fn a_card_outlives_its_branch_and_a_restart(cx: &mut TestAppContext) {
             layout.sections.iter().any(|s| s.root == 1)
         })
     };
-    assert!(!stored(cx), "the only chat, never arranged");
+    assert!(!stored(cx), "the only chat, as it was when it opened");
     delete_branch(&wb, cx);
     assert!(stored(cx));
     let set = |c: &Call| matches!(c, Call::CanvasSet { .. });

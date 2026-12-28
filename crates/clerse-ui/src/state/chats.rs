@@ -462,12 +462,14 @@ impl Model {
             self.notice("the saved canvas could not be read: changes to it are not saved".into());
         }
         let mut next = layout.clone();
-        let derived = std::mem::take(&mut self.layout_derived);
+        let mut derived = std::mem::take(&mut self.layout_derived);
         if std::mem::take(&mut self.layout_refused)
             && let Some(project) = self.project
             && let (Some(theirs), Some(before), Some(own)) =
                 (&layout, &self.layout_stored, &self.layout)
         {
+            let only_here = |root: &NodeId| theirs.sections.iter().all(|s| s.root != *root);
+            self.layout_derived = derived.extract_if(|root, _| only_here(root)).collect();
             let mut steps = own.clone();
             steps.sections.retain_mut(|s| {
                 if derived.get(&s.root) != Some(s) {
@@ -723,15 +725,9 @@ impl Model {
     }
 
     pub fn restore_sections(&mut self, new: Vec<SectionLayout>) -> Vec<Call> {
-        let stored: Vec<SectionLayout> = (new.into_iter())
-            .filter(|n| {
-                (self.layout.as_ref()).is_some_and(|l| l.sections.iter().any(|s| s.root == n.root))
-            })
-            .collect();
-        self.arrange_itself(&stored)
-    }
-
-    fn arrange_itself(&mut self, new: &[SectionLayout]) -> Vec<Call> {
+        if new.is_empty() {
+            return vec![];
+        }
         let of = |l: &Option<CanvasLayout>, root| {
             let sections = l.iter().flat_map(|l| &l.sections);
             sections.into_iter().find(|s| s.root == root).cloned()
@@ -744,7 +740,7 @@ impl Model {
             })
             .cloned()
             .collect();
-        let calls = self.arrange(&[], new, None);
+        let calls = self.arrange(&[], &new, None);
         if !calls.is_empty() {
             self.layout_derived
                 .extend(own.into_iter().map(|s| (s.root, s)));
@@ -776,7 +772,7 @@ impl Model {
             .filter(|s| saved.sections.iter().all(|o| o.root != s.root))
             .cloned()
             .collect();
-        self.arrange_itself(&new)
+        self.restore_sections(new)
     }
 
     fn act_placements(&mut self, label: &str, p: Placements, set: Vec<Call>) -> Vec<Call> {

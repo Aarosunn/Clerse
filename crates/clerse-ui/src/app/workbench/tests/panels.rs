@@ -117,6 +117,37 @@ fn the_line_of_a_running_group_lists_the_calls_that_have_ended(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn the_panel_of_a_group_says_long_times_in_minutes(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let took = [
+        (12_300, "12.3s"),
+        (59_960, "1m 0s"),
+        (240_000, "4m 0s"),
+        (3_900_000, "1h 5m"),
+    ];
+    let files = ["a.rs", "b.rs", "c.rs", "d.rs"];
+    ran(
+        &wb,
+        cx,
+        &files.map(|file| ("Read", json!({ "file_path": file }))),
+    );
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        for (tool, (ms, _)) in n.content.tools.iter_mut().zip(took) {
+            (tool.started_at, tool.finished_at) = (Some(0), Some(ms));
+        }
+        l.dirty = true;
+    });
+    draw(cx);
+    let line = group_line(&wb, cx);
+    click_on(cx, line);
+    let rows = wb.read_with(cx, |t, _| t.tools.panel.as_ref().unwrap().rows.clone());
+    let notes: Vec<_> = rows.iter().map(|r| r.note.as_deref()).collect();
+    assert_eq!(notes, took.map(|(_, says)| Some(says)));
+}
+
+#[gpui::test]
 fn an_open_list_counts_the_last_edit_of_its_only_file(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     reply_runs(&wb, cx);

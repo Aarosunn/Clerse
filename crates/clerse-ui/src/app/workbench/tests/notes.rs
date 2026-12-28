@@ -484,7 +484,7 @@ fn two_windows_write(
         t.flush_note_saves(cx);
         t.keep_unsent(cx);
     });
-    assert_eq!(sent(wb, cx), [our_text_goes_out(note.id)]);
+    assert_eq!(goes_out(wb, cx), [our_text_goes_out(note.id)]);
     let other = other_text_goes_out(note.node_id, note.linked_id);
     let view = clerse_protocol::View {
         item: note_item("theirs"),
@@ -492,7 +492,7 @@ fn two_windows_write(
     };
     let theirs = ServerMsg::event(Event::ViewUpdated { view });
     incoming(wb, cx, Incoming::msg(theirs));
-    assert_eq!(sent(wb, cx), [other]);
+    assert_eq!(goes_out(wb, cx), [other]);
 }
 
 fn two_windows_wrote(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
@@ -556,11 +556,11 @@ fn another_windows_text_gets_its_own_note_from_the_next_app(cx: &mut TestAppCont
     let on_disk = || vec![linked_note(3, "theirs")];
     let other = other_text_goes_out(Some(2), Some(1));
     let (wb, cx) = next_app_on_disk(cx, &root, on_disk());
-    assert_eq!(sent(&wb, cx), [our_text_goes_out(3), other.clone()]);
+    assert_eq!(goes_out(&wb, cx), [our_text_goes_out(3), other.clone()]);
     ends(wb, cx, &root);
 
     let (wb, cx) = next_app_on_disk(cx, &root, on_disk());
-    assert_eq!(sent(&wb, cx), [our_text_goes_out(3), other.clone()]);
+    assert_eq!(goes_out(&wb, cx), [our_text_goes_out(3), other.clone()]);
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             let made = json!(linked_note(4, "theirs"));
@@ -572,7 +572,7 @@ fn another_windows_text_gets_its_own_note_from_the_next_app(cx: &mut TestAppCont
     ends(wb, cx, &root);
 
     let (wb, cx) = next_app_on_disk(cx, &root, vec![linked_note(3, "ours")]);
-    assert_eq!(sent(&wb, cx), []);
+    assert_eq!(goes_out(&wb, cx), []);
 }
 
 #[gpui::test]
@@ -618,11 +618,11 @@ fn another_windows_text_is_kept_though_ours_is_saved(cx: &mut TestAppContext) {
     assert_eq!(left(&wb, cx), all, "another workspace is open");
 
     let (wb, cx) = next_app(cx, chat(NodeStatus::Done), all.clone(), vec![saved()]);
-    assert_eq!(sent(&wb, cx), [other_text_goes_out(Some(2), Some(1))]);
+    assert_eq!(goes_out(&wb, cx), [other_text_goes_out(Some(2), Some(1))]);
 
     let there = vec![saved(), linked_note(4, "theirs")];
     let (wb, cx) = next_app(cx, chat(NodeStatus::Done), all, there);
-    assert_eq!(sent(&wb, cx), [], "only the answer was lost");
+    assert_eq!(goes_out(&wb, cx), [], "only the answer was lost");
     assert_eq!(left(&wb, cx), []);
 }
 
@@ -637,7 +637,7 @@ fn a_card_with_the_same_words_is_not_the_promised_note(cx: &mut TestAppContext) 
     let there = vec![older(), linked_note(3, "theirs"), file];
     let (wb, cx) = next_app(cx, chat(NodeStatus::Done), all, there);
     let other = other_text_goes_out(Some(2), Some(1));
-    assert_eq!(sent(&wb, cx), [our_text_goes_out(3), other]);
+    assert_eq!(goes_out(&wb, cx), [our_text_goes_out(3), other]);
 }
 
 #[gpui::test]
@@ -657,7 +657,7 @@ fn a_promise_made_before_the_cards_were_read_is_not_kept_by_an_older_note(cx: &m
 
     let there = vec![linked_note(3, "ours"), linked_note(4, "theirs")];
     let (wb, cx) = next_app(cx, chat(NodeStatus::Done), all, there);
-    assert_eq!(sent(&wb, cx), [other_text_goes_out(Some(2), Some(1))]);
+    assert_eq!(goes_out(&wb, cx), [other_text_goes_out(Some(2), Some(1))]);
 }
 
 #[gpui::test]
@@ -711,7 +711,7 @@ fn a_note_that_was_made_keeps_one_promise_and_not_two(cx: &mut TestAppContext) {
         linked_note(6, "theirs"),
     ];
     let (wb, cx) = next_app(cx, chat(NodeStatus::Done), all, there);
-    assert_eq!(sent(&wb, cx), [other]);
+    assert_eq!(goes_out(&wb, cx), [other]);
 }
 
 #[gpui::test]
@@ -732,7 +732,7 @@ fn another_windows_text_goes_to_a_chat_that_is_still_there(cx: &mut TestAppConte
             ..in_branch(linked)
         };
         let (wb, cx) = next_app(cx, without_branch, all, vec![ours]);
-        assert_eq!(sent(&wb, cx), [other_text_goes_out(Some(1), linked)]);
+        assert_eq!(goes_out(&wb, cx), [other_text_goes_out(Some(1), linked)]);
     }
 }
 
@@ -745,7 +745,7 @@ fn another_windows_text_goes_with_a_chat_that_is_gone(cx: &mut TestAppContext) {
     another_chat.created_at = 7;
     let ours = linked_note(3, "ours");
     let (wb, cx) = next_app(cx, vec![another_chat], all, vec![ours]);
-    assert_eq!(sent(&wb, cx), []);
+    assert_eq!(goes_out(&wb, cx), []);
     assert_eq!(left(&wb, cx), []);
 }
 

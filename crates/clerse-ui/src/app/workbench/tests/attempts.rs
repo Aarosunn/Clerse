@@ -194,7 +194,8 @@ fn the_branch_button_makes_a_branch_beside_the_message(cx: &mut TestAppContext) 
     let text = "Make the timeout configurable";
     answer(cx, &made, json!(head));
     assert_eq!(boxed(cx), (Some(5), text.into(), text.len()));
-    assert_eq!(sent(&wb, cx), []);
+    let calls = sent(&wb, cx);
+    assert!(matches!(&calls[..], [Call::CanvasSet { .. }]), "{calls:?}");
     cx.simulate_input(" now");
     assert_eq!(boxed(cx).1, format!("{text} now"));
 
@@ -213,6 +214,7 @@ fn the_branch_button_makes_a_branch_beside_the_message(cx: &mut TestAppContext) 
     draw(cx);
     assert_eq!(boxed(cx).0, Some(1));
     assert_eq!(boxed(cx).1, "half a thought");
+    sent(&wb, cx);
     let back = Call::NodeRestore { node_id: 5 };
     assert_eq!(step(cx, false), std::slice::from_ref(&back));
     answer(cx, &back, json!([head]));
