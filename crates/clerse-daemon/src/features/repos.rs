@@ -243,6 +243,7 @@ impl Folders {
             others,
             clerse: clerse.map(|home| Folder::of(app, home.as_ref())),
             rules_go: project.rules_go,
+            is_blank_project: clerse == Some(&project.path),
         }
         .without_a_deleted_clerse_folder()
     }
@@ -254,6 +255,7 @@ impl Folders {
             others: self.others.iter().map(folder).collect(),
             clerse: self.clerse.as_ref().map(folder),
             rules_go: self.rules_go,
+            is_blank_project: self.is_blank_project,
         }
         .without_a_deleted_clerse_folder()
     }

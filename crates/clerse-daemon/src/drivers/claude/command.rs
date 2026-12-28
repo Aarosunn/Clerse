@@ -1,12 +1,12 @@
 use crate::App;
-use crate::drivers::Origin;
 use crate::drivers::process::scrub_inherited_env;
+use crate::drivers::{Folders, Origin, Purpose, Setup};
 use crate::execution::start::setting_str;
 use crate::features::accounts::Cli;
 use crate::features::agent_tools::{self, Given, SERVER};
 use crate::features::figures::HOW_TO_DRAW;
 use clerse_protocol::{PermissionMode, RpcError};
-use serde_json::json;
+use serde_json::{Map, Value, json};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -169,22 +169,37 @@ pub(crate) fn command(
 
 const ADDED_DIRS_CLAUDE_MD_ENV: &str = "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD";
 
-/// Leaves out the settings the folder brings along (ADR 0032). For every process of the chat alike:
-/// another prompt prefix loses the cache.
-pub(crate) fn leave_out_own_settings(cmd: &mut Command, cwd: &Path) {
-    cmd.arg("--add-dir").arg(cwd);
-    cmd.args(["--setting-sources", "user"]);
-    cmd.env(ADDED_DIRS_CLAUDE_MD_ENV, "1");
+/// The CLI asks the hook `ConfigChange` before it reads changed settings or skills, and exit code 2
+/// is the no: it keeps those of its start (ADR 0032). For every source: one change let through
+/// brings in the ones held before.
+pub(crate) fn give_settings(cmd: &mut Command, setup: &Setup) {
+    let mut settings = Map::new();
+    if setup.purpose == Purpose::Question {
+        settings.insert("disableAllHooks".into(), true.into());
+    } else if setup.own_settings {
+        let no = json!({"type": "command", "command": "exit 2"});
+        let hook = json!({"matcher": "*", "hooks": [no]});
+        settings.insert("hooks".into(), json!({"ConfigChange": [hook]}));
+    }
+    if let Some(memory) = setup.folders.memory() {
+        settings.insert("autoMemoryDirectory".into(), memory.into());
+    }
+    if !settings.is_empty() {
+        cmd.args(["--settings", &Value::Object(settings).to_string()]);
+    }
 }
 
-/// Holds all settings and skills as they are when the CLI starts (ADR 0032): it asks this hook
-/// before it reads changed ones, and exit code 2 is the no. For every source: one change let
-/// through brings in the ones held before.
-pub(crate) fn keep_own_settings(cmd: &mut Command) {
-    let no = json!({"type": "command", "command": "exit 2"});
-    let hook = json!({"matcher": "*", "hooks": [no]});
-    let settings = json!({"hooks": {"ConfigChange": [hook]}});
-    cmd.args(["--settings", &settings.to_string()]);
+/// For every process of the chat alike: another prompt prefix loses the cache. Without the folders'
+/// own settings (ADR 0032) the CLI reads the `CLAUDE.md` where it works only if that is added too.
+pub(crate) fn give_folders(cmd: &mut Command, folders: &Folders, own_settings: bool) {
+    let works_in = [&folders.works_in].into_iter().filter(|_| !own_settings);
+    for folder in works_in.chain(folders.added()) {
+        cmd.arg("--add-dir").arg(folder.named());
+        cmd.env(ADDED_DIRS_CLAUDE_MD_ENV, "1");
+    }
+    if !own_settings {
+        cmd.args(["--setting-sources", "user"]);
+    }
 }
 
 /// Our own MCP server, beside those of the user (ADR 0031). `alwaysLoad`: the model has the tools
@@ -196,8 +211,13 @@ pub(crate) fn give_agent_tools(cmd: &mut Command, given: &Given) {
     cmd.args(["--mcp-config", &config.to_string()]);
 }
 
-pub(crate) fn tell_of_figures(cmd: &mut Command) {
-    cmd.args(["--append-system-prompt", HOW_TO_DRAW]);
+pub(crate) fn tell(cmd: &mut Command, setup: &Setup) {
+    let figures = setup.figures.then(|| HOW_TO_DRAW.to_owned());
+    let told = [figures, setup.folders.where_rules_go()];
+    let told: Vec<_> = told.into_iter().flatten().collect();
+    if !told.is_empty() {
+        cmd.args(["--append-system-prompt", &told.join("\n\n")]);
+    }
 }
 
 /// A copy is cut: its session can hold later replies too (recorded: `fork_at.ndjson`).
@@ -263,7 +283,7 @@ pub(crate) fn question_command(
     effort: Option<&str>,
     origin: &Origin,
 ) -> Command {
-    let mut cmd = build_aside_command(AsideCommandSpec {
+    build_aside_command(AsideCommandSpec {
         cli,
         cwd,
         tools: TOOLS,
@@ -271,10 +291,7 @@ pub(crate) fn question_command(
         model,
         effort,
         origin,
-    });
-    let settings = json!({"disableAllHooks": true});
-    cmd.args(["--settings", &settings.to_string()]);
-    cmd
+    })
 }
 
 struct AsideCommandSpec<'a> {

@@ -75,9 +75,8 @@ async fn fake_turn() -> FakeTurn {
 
     let run = RealRun::open("fake_turn", 1, "haiku", &ledger, &fake).unwrap();
     let (daemon, mut c) = run_daemon(&run).await;
-    let proj = run.dir().join("proj");
-    std::fs::create_dir(&proj).unwrap();
-    let (_, root) = c.new_chat(&proj).await;
+    let gets_no_clerse_folder = run.dir();
+    let (_, root) = c.new_chat(gets_no_clerse_folder).await;
     let reply = c.send(root, "hello").await;
     let reply = c.ended(reply, Duration::from_secs(10)).await;
     daemon.shutdown().await;
