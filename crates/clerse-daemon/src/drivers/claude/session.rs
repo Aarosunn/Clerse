@@ -371,11 +371,20 @@ impl Session for ClaudeSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::App;
     use crate::control::permissions::Say;
+    use crate::data::store::Store;
     use crate::drivers::Folders;
     use crate::features::accounts::Cli;
+    use crate::features::figures::HOW_TO_DRAW;
+    use crate::features::folder::Folder;
     use crate::memory::counted;
+    use clerse_protocol::{PermissionMode, Project, RulesGo};
+    use serde_json::{Value, json};
+    use std::ffi::{OsStr, OsString};
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
     use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
 
     fn said_hi_to(script: &str) -> (tempfile::TempDir, ClaudeSession) {
         said_hi_to_with(script, None)
@@ -502,5 +511,290 @@ exec sleep 60"#;
             assert!(because.contains(why), "{because}");
         }
         assert!(session.next().await.is_err());
+    }
+
+    const EVERY_PURPOSE: [Purpose; 5] = [
+        Purpose::Chat {
+            mode: PermissionMode::Auto,
+        },
+        Purpose::Chat {
+            mode: PermissionMode::Bypass,
+        },
+        Purpose::Aside,
+        Purpose::Describe,
+        Purpose::Question,
+    ];
+
+    #[derive(Debug, PartialEq)]
+    struct Given {
+        settings: Option<Value>,
+        others: Vec<OsString>,
+        reads_rules_of_added: Option<String>,
+    }
+
+    /// What a started process has beyond the arguments its purpose alone gives it.
+    async fn given(purpose: &Purpose, folders: &Folders, own: bool, figures: bool) -> Given {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("claude.sh");
+        let script = r#"#!/bin/sh
+printf '%s' "${CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD-unset}" > "$0.variable"
+printf '%s\0' "$@" > "$0.args"
+"#;
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let setup = Setup {
+            cli: Cli {
+                account: 1,
+                driver: Default::default(),
+                bin,
+                config_dir: None,
+            },
+            folders: folders.clone(),
+            model: None,
+            effort: None,
+            purpose: purpose.clone(),
+            chat_key: String::new(),
+            agent_tools: None,
+            figures,
+            own_settings: own,
+        };
+        let mut session = ClaudeSession::open(&setup, &Origin::New, None, None).unwrap();
+        let ended = tokio::time::timeout(Duration::from_secs(8), session.next()).await;
+        assert!(ended.expect("it ends").is_err());
+
+        let noted = |what| std::fs::read(dir.path().join(what)).unwrap();
+        let args = noted("claude.sh.args");
+        let args = args.strip_suffix(&[0]).unwrap().split(|byte| *byte == 0);
+        let args: Vec<_> = args.map(OsStr::from_bytes).collect();
+        let of_folders = ["--settings", "--add-dir", "--setting-sources"];
+        let is_ours = |arg: &&OsStr| {
+            *arg == "--append-system-prompt" || of_folders.iter().any(|flag| arg == flag)
+        };
+        let from = args.iter().position(is_ours).unwrap_or(args.len());
+        let mut others: Vec<OsString> = args[from..].iter().map(Into::into).collect();
+        let settings = others.iter().position(|arg| arg == "--settings");
+        let settings = settings.map(|at| {
+            let json = others.drain(at..at + 2).nth(1).unwrap();
+            serde_json::from_str(json.to_str().unwrap()).unwrap()
+        });
+        let variable = String::from_utf8(noted("claude.sh.variable")).unwrap();
+        Given {
+            settings,
+            others,
+            reads_rules_of_added: Some(variable).filter(|set| set != "unset"),
+        }
+    }
+
+    fn settings(purpose: &Purpose, own: bool, memory: Option<&Path>) -> Option<Value> {
+        let no = json!({"type": "command", "command": "exit 2"});
+        let mut all = match (purpose, own) {
+            (Purpose::Question, _) => json!({"disableAllHooks": true}),
+            (_, true) => json!({"hooks": {"ConfigChange": [{"matcher": "*", "hooks": [no]}]}}),
+            (_, false) => json!({}),
+        };
+        if let Some(memory) = memory {
+            all["autoMemoryDirectory"] = json!(memory);
+        }
+        Some(all).filter(|all| *all != json!({}))
+    }
+
+    fn line(home: &str) -> String {
+        format!(
+            "This project's own files (CLAUDE.md, .claude, notes, rules) live in {home}, never in \
+             the repository: write lasting rules to {home}/CLAUDE.md."
+        )
+    }
+
+    fn others(added: &[&Path], own: bool, told: Option<&str>) -> Vec<OsString> {
+        let mut args: Vec<OsString> = vec![];
+        for folder in added {
+            args.extend(["--add-dir".into(), folder.into()]);
+        }
+        if !own {
+            args.extend(["--setting-sources", "user"].map(Into::into));
+        }
+        if let Some(told) = told {
+            args.extend(["--append-system-prompt", told].map(Into::into));
+        }
+        args
+    }
+
+    #[tokio::test]
+    async fn every_start_of_a_chat_is_given_the_same_folders_line_and_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let [a, b, home] = ["a", "b", r#"the "home" of é"#].map(|name| {
+            std::fs::create_dir(root.join(name)).unwrap();
+            root.join(name)
+        });
+        let gone = root.join("gone");
+        let app = App::for_test(Store::open(&root.join("a.db")).unwrap());
+        let text = |path: &PathBuf| path.to_str().unwrap().to_owned();
+        struct Case<'a> {
+            name: &'a str,
+            opened_for: &'a PathBuf,
+            home: Option<&'a PathBuf>,
+            rules_go: RulesGo,
+            repos: &'a [&'a PathBuf],
+            added: &'a [&'a Path],
+            is_told: bool,
+            keeps_memory: bool,
+        }
+        let one = Case {
+            name: "one repo",
+            opened_for: &a,
+            home: Some(&home),
+            rules_go: RulesGo::Clerse,
+            repos: &[&a],
+            added: &[&home],
+            is_told: true,
+            keeps_memory: false,
+        };
+        let cases = [
+            Case {
+                name: "two repos",
+                repos: &[&a, &b],
+                added: &[&b, &home],
+                ..one
+            },
+            Case {
+                name: "no repo",
+                repos: &[],
+                added: &[],
+                is_told: false,
+                ..one
+            },
+            Case {
+                name: "linked",
+                rules_go: RulesGo::Linked,
+                ..one
+            },
+            Case {
+                name: "rules in the repo, with a Clerse folder",
+                rules_go: RulesGo::Repo,
+                is_told: false,
+                ..one
+            },
+            Case {
+                name: "from before",
+                home: None,
+                rules_go: RulesGo::Repo,
+                added: &[],
+                is_told: false,
+                ..one
+            },
+            Case {
+                name: "from before, two repos",
+                home: None,
+                rules_go: RulesGo::Repo,
+                repos: &[&a, &b],
+                added: &[&b],
+                is_told: false,
+                ..one
+            },
+            Case {
+                name: "blank, no repo",
+                opened_for: &home,
+                repos: &[],
+                added: &[],
+                is_told: false,
+                keeps_memory: true,
+                ..one
+            },
+            Case {
+                name: "blank, two repos",
+                opened_for: &home,
+                repos: &[&b, &a],
+                added: &[&a, &home],
+                keeps_memory: true,
+                ..one
+            },
+            Case {
+                name: "blank, its folder is gone",
+                opened_for: &gone,
+                home: Some(&gone),
+                added: &[],
+                is_told: false,
+                ..one
+            },
+            one,
+        ];
+        let memory = home.join("memory");
+        let told = line(home.to_str().unwrap());
+        for case in &cases {
+            let project = Project {
+                path: text(case.opened_for),
+                home: case.home.map(text),
+                rules_go: case.rules_go,
+                ..Default::default()
+            };
+            let repos: Vec<_> = case.repos.iter().map(|repo| text(repo)).collect();
+            let folders = Folders::of(&app, &project, Some(&repos));
+            for (own, purpose) in [true, false]
+                .iter()
+                .flat_map(|own| EVERY_PURPOSE.iter().map(move |purpose| (*own, purpose)))
+            {
+                let works_in = folders.works_in.named();
+                let itself = [works_in].into_iter().filter(|_| !own);
+                let added: Vec<_> = itself.chain(case.added.iter().copied()).collect();
+                let told = case.is_told.then_some(told.as_str());
+                let memory = case.keeps_memory.then_some(memory.as_path());
+                let want = Given {
+                    settings: settings(purpose, own, memory),
+                    others: others(&added, own, told),
+                    reads_rules_of_added: (!added.is_empty()).then(|| "1".into()),
+                };
+                let is = given(purpose, &folders, own, false).await;
+                assert_eq!(is, want, "{}, {purpose:?}, own settings: {own}", case.name);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn how_to_draw_and_where_rules_go_are_told_in_one_text() {
+        let folders = |rules_go| Folders {
+            clerse: Some(Folder::unread("/c/x".as_ref())),
+            rules_go,
+            ..Folders::unread("/".as_ref())
+        };
+        let both = format!("{HOW_TO_DRAW}\n\n{}", line("/c/x"));
+        for (rules_go, figures, told) in [
+            (RulesGo::Clerse, true, Some(both.as_str())),
+            (RulesGo::Clerse, false, Some(line("/c/x").as_str())),
+            (RulesGo::Repo, true, Some(HOW_TO_DRAW)),
+            (RulesGo::Repo, false, None),
+        ] {
+            let is = given(&Purpose::Aside, &folders(rules_go), true, figures).await;
+            let want = others(&["/c/x".as_ref()], true, told);
+            assert_eq!(is.others, want, "{rules_go:?}, figures: {figures}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_folder_with_an_odd_name_is_one_whole_argument() {
+        let dir = tempfile::tempdir().unwrap();
+        let no_text = || OsString::from_vec(b"no \xff text".to_vec());
+        let works_in = dir.path().join(no_text());
+        std::fs::create_dir(&works_in).unwrap();
+        let odd = [
+            "two words".into(),
+            "-p".into(),
+            "--model x".into(),
+            no_text(),
+        ];
+        let odd = odd.map(|name| Path::new("/x").join(name));
+        for home in &odd {
+            let folders = Folders {
+                others: odd.iter().map(|path| Folder::unread(path)).collect(),
+                clerse: Some(Folder::unread(home)),
+                rules_go: RulesGo::Clerse,
+                ..Folders::unread(&works_in)
+            };
+            let told = home.to_str().map(line);
+            let all = [&works_in].into_iter().chain(&odd).chain([home]);
+            let all: Vec<_> = all.map(PathBuf::as_path).collect();
+            let is = given(&Purpose::Aside, &folders, false, false).await;
+            assert_eq!(is.others, others(&all, false, told.as_deref()));
+        }
     }
 }

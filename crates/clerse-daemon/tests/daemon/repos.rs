@@ -779,6 +779,47 @@ async fn in_a_repo_every_start_has_the_arguments_it_has_in_a_chat_from_before() 
     }
 }
 
+fn after<'a>(argv: &'a str, flag: &str) -> Vec<&'a str> {
+    let flag = format!(" {flag} ");
+    let parts = argv.split(flag.as_str()).skip(1);
+    parts
+        .map(|part| part.split(" --").next().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn what_runs_beside_a_chat_is_given_the_folders_line_and_memory_of_the_chat() {
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let [a, b] = folders(&env, ["a", "b"]);
+    let mut c = env.client().await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
+    let project = blank(&mut c).await;
+    let home = home_of(&mut c, project).await.display().to_string();
+    let chat = made(&mut c, project, json!([a, b])).await;
+    let reply = c.turn(chat, "one").await;
+    let why = json!({"node_id": reply, "prompt": "why?"});
+    let aside = c.ask("aside.ask", why).await["id"].as_i64().unwrap();
+    c.aside_done(aside).await;
+    c.ask("chat.describe", json!({"node_id": reply})).await;
+    c.ask("context.refresh", json!({"node_id": reply})).await;
+    until("it asks about the context", || spawns(&env) == 4).await;
+
+    let line = format!("live in {home}, never in the repository");
+    let memory = json!({"autoMemoryDirectory": format!("{home}/memory")}).to_string();
+    let memory = memory.trim_matches(['{', '}']);
+    for n in 0..4 {
+        let argv = env.argv(n);
+        assert_eq!(after(&argv, "--add-dir"), [b.to_str().unwrap(), &home]);
+        let settings = after(&argv, "--settings");
+        assert!(
+            settings.len() == 1 && settings[0].contains(memory),
+            "{argv}"
+        );
+        assert_eq!(argv.matches(" --append-system-prompt ").count(), 1);
+        assert!(argv.contains(&line), "{argv}");
+    }
+}
+
 #[tokio::test]
 async fn an_agent_works_where_the_reply_that_started_it_works() {
     let task = json!({"name": "n", "task": "t"});
