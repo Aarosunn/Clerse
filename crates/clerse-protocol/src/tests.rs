@@ -2370,6 +2370,15 @@ fn session_list_and_its_record_round_trip() {
 }
 
 #[test]
+fn the_calls_for_the_session_of_a_window_round_trip() {
+    for method in ["session.line", "session.elsewhere"] {
+        let request = json!({"id": 5, "method": method, "params": {"node_id": 7}});
+        let read = parse(request.clone());
+        assert_eq!(serde_json::to_value(&read).unwrap(), request);
+    }
+}
+
+#[test]
 fn the_attachment_limits_are_the_ones_protocol_md_names() {
     let doc = include_str!("../../../docs/spec/PROTOCOL.md");
     let mib = |b: u64| b / (1024 * 1024);
