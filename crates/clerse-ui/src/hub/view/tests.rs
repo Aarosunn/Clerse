@@ -868,6 +868,53 @@ fn the_name_field_slides_back_up_when_it_closes(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |v, _| v.closing()), None, "slid away");
 }
 
+fn later(cx: &mut gpui::VisualTestContext, ms: u64) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(ms));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+}
+
+fn slow_click(cx: &mut gpui::VisualTestContext, sel: &'static str) {
+    let at = center(cx, sel);
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, Modifiers::default());
+    later(cx, 100);
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, Modifiers::default());
+    later(cx, 1000);
+}
+
+#[gpui::test]
+fn a_slow_click_beside_the_open_name_field_closes_it_and_counts(cx: &mut TestAppContext) {
+    let (wb, cx) = open_menu(cx);
+    collections(&wb, cx, &["Inbox", "Work"]);
+    for (sel, location) in [
+        ("menu-nav-1", "Archive"),
+        ("menu-nav-0", "Recent"),
+        ("menu-collection-0", "Inbox"),
+        ("menu-collection-1", "Work"),
+    ] {
+        click_on(cx, "menu-new");
+        cx.simulate_keystrokes("x");
+        later(cx, 1000);
+        assert!(cx.debug_bounds("menu-name-field").is_some(), "{sel}");
+        slow_click(cx, sel);
+        let shell = menu_scene(&wb, cx).screen.unwrap().shell;
+        assert_eq!(shell.status.location, location);
+        assert_eq!(shell.sidebar.name_field, None, "{sel}");
+    }
+    click_on(cx, "menu-add-collection");
+    cx.simulate_keystrokes("x");
+    later(cx, 1000);
+    slow_click(cx, "menu-add-collection");
+    let field = menu_scene(&wb, cx).screen.unwrap().shell.sidebar.name_field;
+    let again = SideField {
+        under: SideItem::AddCollection,
+        typed: String::new(),
+    };
+    assert_eq!(field, Some(again), "the row under its own field counts too");
+    assert!(sent(&wb, cx).is_empty(), "no project and no collection");
+}
+
 #[gpui::test]
 fn a_click_on_archive_or_a_collection_changes_the_location(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
