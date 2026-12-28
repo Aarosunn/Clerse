@@ -1,7 +1,7 @@
 //! Persistence for `/clear` session epochs and replaced transcripts (ADR 0015).
 
 use super::accounts::driver;
-use super::attempts::ATTEMPTS;
+use super::attempts::attempts_on;
 use super::{DbResult, Store, canvas_chats, chat_of, is_hidden_db, repos, save_node_on};
 use clerse_protocol::{AccountId, Driver, Node, NodeId, NodeStatus, Role};
 use rusqlite::{Connection, params};
@@ -12,7 +12,8 @@ mod window;
 use window::{Child, continuation, forked_off, is_window_boundary, line_epoch};
 #[cfg(test)]
 pub(super) use window::{
-    WINDOW_CHILDREN, WINDOW_DOWN, WINDOW_UP, line_tip, window_epoch, window_head,
+    WINDOW_CHILDREN, WINDOW_DOWN, WINDOW_UP, line_tip, window_epoch, window_head, window_ids,
+    window_line_ids,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,13 +87,16 @@ impl Store {
         Ok(changed)
     }
 
-    fn detach_on(&self, tx: &Connection, id: NodeId, cleared: NodeId) -> DbResult<Vec<Node>> {
+    pub(super) fn detach_on(
+        &self,
+        tx: &Connection,
+        id: NodeId,
+        cleared: NodeId,
+    ) -> DbResult<Vec<Node>> {
         if is_hidden_db(tx, id)? {
             return Ok(vec![]);
         }
-        let attempts: Vec<NodeId> = (tx.prepare_cached(ATTEMPTS)?)
-            .query_map([id], |r| r.get(0))?
-            .collect::<DbResult<_>>()?;
+        let attempts = attempts_on(tx, id)?;
         let left = chat_of(tx, id)?;
         tx.execute(
             "UPDATE nodes SET made_from = parent_id WHERE id = ?1 AND parent_id IS NOT NULL",
@@ -112,22 +116,7 @@ impl Store {
         )?;
         canvas_chats::stays_beside(tx, id, left)?;
         repos::copy_on(tx, left, id)?;
-        for table in ["agents", "shells"] {
-            let replies: Vec<NodeId> = tx
-                .prepare(&format!(
-                    "SELECT DISTINCT parent_node_id FROM {table} WHERE chat_id = ?1"
-                ))?
-                .query_map([left], |r| r.get(0))?
-                .collect::<DbResult<_>>()?;
-            for reply in replies {
-                if chat_of(tx, reply)? == id {
-                    tx.execute(
-                        &format!("UPDATE {table} SET chat_id = ?1 WHERE parent_node_id = ?2"),
-                        [id, reply],
-                    )?;
-                }
-            }
-        }
+        refile_started_on(tx, left)?;
         (attempts.into_iter())
             .map(|a| self.node_on(tx, a))
             .collect()
@@ -382,6 +371,27 @@ impl Store {
         }
         Ok(active)
     }
+}
+
+pub(super) fn refile_started_on(db: &Connection, chat: NodeId) -> DbResult<()> {
+    for table in ["agents", "shells"] {
+        let replies: Vec<NodeId> = db
+            .prepare(&format!(
+                "SELECT DISTINCT parent_node_id FROM {table} WHERE chat_id = ?1"
+            ))?
+            .query_map([chat], |r| r.get(0))?
+            .collect::<DbResult<_>>()?;
+        for reply in replies {
+            let now = chat_of(db, reply)?;
+            if now != chat {
+                db.execute(
+                    &format!("UPDATE {table} SET chat_id = ?1 WHERE parent_node_id = ?2"),
+                    [now, reply],
+                )?;
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
