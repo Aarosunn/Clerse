@@ -34,6 +34,20 @@ impl Model {
         lists.get(&chat).map(Vec::as_slice)
     }
 
+    pub fn folder_in_status(&self) -> Option<&str> {
+        let project = self.current_project();
+        let own = project
+            .into_iter()
+            .flat_map(|p| [Some(&p.path), p.home.as_ref()]);
+        let picked = self.repos.picked.values();
+        let repos = (self.repos.of_chats.iter().flat_map(IdMap::values)).chain(picked);
+        let folders = (own.flatten()).chain(repos.flatten().map(|r| &r.path));
+        folders
+            .map(String::as_str)
+            .filter(|folder| self.status.contains(folder))
+            .max_by_key(|folder| folder.len())
+    }
+
     pub(super) fn ask_for_new_list(&mut self, chat: NodeId) {
         if self.repos.of_chats.is_some() && self.repos_of(chat).is_none() {
             let list = self.repos_request(chat);

@@ -351,6 +351,121 @@ fn an_error_longer_than_the_box_is_wide_is_told_to_its_end(cx: &mut TestAppConte
     }
 }
 
+fn read(cx: &mut VisualTestContext, sel: &'static str) -> Vec<String> {
+    let scale = cx.update(|w, _| w.scale_factor());
+    let within = cx.debug_bounds(sel).unwrap();
+    let style = gpui::TextStyle {
+        font_family: clerse_theme::fonts::UI_FAMILY.into(),
+        ..Default::default()
+    };
+    let system = cx.update(|w, _| w.text_system().clone());
+    let names: std::collections::HashMap<_, _> = (' '..='~')
+        .chain(['\u{2026}', '\u{fc}'])
+        .map(|c| {
+            let run = [style.to_run(c.len_utf8())];
+            let line = system.shape_line(c.to_string().into(), px(TYPE_LABEL), &run, None);
+            (line.runs[0].glyphs[0].id, c)
+        })
+        .collect();
+    let mut rows: std::collections::BTreeMap<i32, Vec<(f32, char)>> = Default::default();
+    for g in cx.glyphs() {
+        if within.contains(&g.at.map(|v| px(v / scale))) {
+            let row = rows.entry(g.at.y.round() as i32).or_default();
+            row.push((g.at.x, names[&g.glyph.1]));
+        }
+    }
+    (rows.into_values())
+        .map(|mut row| {
+            row.sort_by(|a, b| a.0.total_cmp(&b.0));
+            row.into_iter().map(|(_, c)| c).collect()
+        })
+        .collect()
+}
+
+fn no_spaces(words: &str) -> String {
+    words.replace(' ', "")
+}
+
+fn narrowest(wb: &Entity<Workbench>, cx: &mut VisualTestContext, branch: &str) {
+    let width = crate::canvas::layout::CHAT_MIN_W;
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let home = crate::canvas::section::Home::new((width, 300.), false);
+        l.model.layout = Some(clerse_protocol::CanvasLayout {
+            sections: vec![home.layout(1, (0., 0.))],
+            ..Default::default()
+        });
+        l.model.nodes[0].content.title = Some(branch.into());
+        l.model.nodes[0].content.tab_named = true;
+        l.dirty = true;
+    });
+    later(cx, ARRIVES_MS);
+    assert_eq!(wb.read_with(cx, |t, _| t.scene.windows[0].rect.w), width);
+}
+
+fn fails(wb: &Entity<Workbench>, cx: &mut VisualTestContext, why: &str) -> Vec<String> {
+    wb.update(cx, |t, cx| {
+        t.live_mut().unwrap().model.set_error(why.into());
+        t.sync(cx);
+    });
+    assert_eq!(told(wb, cx).as_deref(), Some(why));
+    read(cx, LINE)
+}
+
+#[gpui::test]
+fn a_long_folder_gives_way_to_the_reason_and_the_advice(cx: &mut TestAppContext) {
+    const AFTER: &str = " is not there: it was moved, renamed or deleted. Put it back, then send \
+                         again.";
+    let deep = "/tmp/x/Documents/university/semester-5/software-engineering-project/recipe-planner";
+    let spaced = "/home/anna/Clerse/B\u{fc}cher and all my notes for the course on software \
+                  engineering in the fifth semester at the university";
+    let whose = ["the project's", "Clerse's own", "a repo of the chat"];
+    for (whose, folder) in whose.iter().flat_map(|w| [(w, deep), (w, spaced)]) {
+        for branch in ["main", "a branch with a name longer than its tab"] {
+            let (wb, cx) = one_chat(cx);
+            wb.update(cx, |t, _| {
+                let m = &mut t.live_mut().unwrap().model;
+                match *whose {
+                    "the project's" => m.projects[0].path = folder.into(),
+                    "Clerse's own" => m.projects[0].home = Some(folder.into()),
+                    _ => {
+                        let list = json!([{
+                            "chat_id": 1,
+                            "repos": [{"path": folder, "there": false}],
+                        }]);
+                        m.on_response(&Call::RepoList { project_id: 1 }, Ok(list));
+                    }
+                }
+            });
+            narrowest(&wb, cx, branch);
+            let rows = fails(&wb, cx, &format!("The folder {folder}{AFTER}"));
+            let shown = rows.concat();
+            let at = format!("{whose}, {branch}: {rows:#?}");
+            let path = shown.strip_prefix("errorThefolder").expect(&at);
+            let path = path.strip_suffix(&no_spaces(AFTER)).expect(&at);
+            let (from, to) = path.split_once('\u{2026}').expect(&at);
+            let folder = no_spaces(folder);
+            assert!(from.len() > 2 && folder.starts_with(from), "{at}");
+            assert!(to.len() > 5 && folder.ends_with(to), "{at}");
+            assert!(rows.len() <= 3, "{at}");
+        }
+    }
+}
+
+#[gpui::test]
+fn an_error_that_is_cut_off_ends_in_dots(cx: &mut TestAppContext) {
+    let (wb, cx) = one_chat(cx);
+    narrowest(&wb, cx, "main");
+    for why in ["a-word-with-hyphens-", "one/two-three/", "word "].map(|w| w.repeat(40)) {
+        let rows = fails(&wb, cx, &why);
+        let shown = rows.concat();
+        let whole = format!("error{}", no_spaces(&why));
+        let begins = shown.strip_suffix('\u{2026}').expect(&shown);
+        assert!(whole.starts_with(begins), "{rows:#?}");
+        assert_eq!(rows.len(), 3, "{rows:#?}");
+    }
+}
+
 #[gpui::test]
 fn a_notice_is_told_again_when_the_line_is_gone(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();

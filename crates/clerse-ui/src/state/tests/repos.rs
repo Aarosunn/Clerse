@@ -162,6 +162,28 @@ fn a_refused_change_is_told_and_changes_nothing() {
 }
 
 #[test]
+fn an_error_knows_the_folder_it_names() {
+    let mut m = listed(&[with(1, &[repo("/tmp/a/web"), gone("/tmp/b")])]);
+    m.projects[0].path = "/tmp/a".into();
+    m.projects[0].home = Some("/tmp/home".into());
+    for (names, folder) in [
+        ("/tmp/a", Some("/tmp/a")),
+        ("/tmp/home", Some("/tmp/home")),
+        ("/tmp/a/web", Some("/tmp/a/web")),
+        ("/tmp/b", Some("/tmp/b")),
+        ("/tmp/other", None),
+    ] {
+        m.set_error(format!("The folder {names} is not there"));
+        assert_eq!(m.folder_in_status(), folder, "{names}");
+    }
+
+    let mut m = empty_canvases();
+    m.pick_repo("/tmp/picked".into());
+    m.set_error("The folder /tmp/picked is not there".into());
+    assert_eq!(m.folder_in_status(), Some("/tmp/picked"));
+}
+
+#[test]
 fn the_list_is_asked_for_again_for_a_chat_and_after_a_lost_connection() {
     let mut m = listed(&[with(1, &[repo("/a")])]);
     assert_eq!(m.repos_request(4), Some(LIST));
