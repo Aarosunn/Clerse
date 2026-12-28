@@ -115,9 +115,11 @@ impl Window {
     }
 
     fn out(&mut self) -> Vec<Call> {
-        self.wb.update(&mut self.cx, |t, _| {
+        let mut calls = self.wb.update(&mut self.cx, |t, _| {
             std::mem::take(&mut t.live_mut().unwrap().outbox)
-        })
+        });
+        calls.retain(|c| !matches!(c, Call::CanvasSet { .. }));
+        calls
     }
 
     fn answer(&mut self, call: &Call, result: Result<Value, RpcError>) -> Vec<Call> {
