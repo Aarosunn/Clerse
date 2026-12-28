@@ -686,7 +686,8 @@ fn a_chat_dropped_onto_another_pushes_it_and_one_undo_puts_both_back(cx: &mut Te
         (c1_1.y - (c1_0.y + dy_canvas)).abs() < 1.,
         "{c1_0:?} {c1_1:?}"
     );
-    let expected_c2_y = c1_1.y + c1_1.h + crate::canvas::relax::GAP;
+    let (foot, head) = (14., 12.);
+    let expected_c2_y = c1_1.y + c1_1.h + foot + crate::canvas::relax::GAP + head;
     assert!(
         (c2_1.y - expected_c2_y).abs() < 1. && (c2_1.x - c2_0.x).abs() < 1.,
         "chat 2 pushed down clear of chat 1: {c2_0:?} -> {c2_1:?} (expected y {expected_c2_y})"

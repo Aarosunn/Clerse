@@ -406,7 +406,7 @@ fn code_box(c: &Code, laid: &Laid, copied: bool, tx: &Tx) -> Div {
                         .items_center()
                         .justify_center()
                         .rounded(u(4.))
-                        .bg(color(WAIT_KBD))
+                        .bg(color(WAIT_KBD.claude))
                         .child("e"),
                 )
                 .child(
@@ -440,7 +440,7 @@ fn button(b: &Btn, tx: &Tx) -> AnyElement {
     let (cap_bg, cap_c) = if go {
         (MODE_REQUEST, MODE_REQUEST_TEXT)
     } else {
-        (WAIT_KBD, WAIT_REASON)
+        (WAIT_KBD.claude, WAIT_REASON)
     };
     let cap = mono(TYPE_KEYCAP, cap_c)
         .font_weight(WEIGHT_SEMIBOLD)

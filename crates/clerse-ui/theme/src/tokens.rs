@@ -68,9 +68,6 @@ pub const SECTION_LINE: u32 = 0x6B554C;
 pub const SECTION_LINE_WAITING: u32 = 0x8F3D33;
 pub const SECTION_TITLE: u32 = 0xD9C2B4;
 pub const SECTION_BOX_DIM_A: u32 = 0x2F221E50;
-pub const SECTION_ALONE_A: u32 = 0x2F221E42;
-pub const SECTION_ALONE_LINE: u32 = 0x6A4538;
-pub const SECTION_ALONE_DIM_A: u32 = 0x2F221E1F;
 pub const SECTION_DOT_IDLE: u32 = 0x5A5450;
 pub const SECTION_DOT_WAITING: u32 = 0xD8A657;
 pub const GUTTER_BAR: u32 = 0x7A655B;
@@ -148,6 +145,7 @@ pub const MENU_LINE: Grey = CHAT_CONTROL.with_claude(CONTROL_BORDER);
 pub const KEYCAP_BORDER: u32 = 0x3B3634;
 pub const SEGMENT_TRACK: u32 = 0x24201F;
 pub const SEGMENT_SELECTED: u32 = 0x393532;
+pub const FORMULA_UNREAD: Grey = CHAT_CONTROL.with_claude(SEGMENT_SELECTED);
 pub const SPLASH_BG: u32 = 0x141313;
 pub const METER_W: f32 = 46.;
 pub const METER_H: f32 = 11.;
@@ -319,7 +317,7 @@ pub const FAILED_WHY_LINE: f32 = 16.25;
 pub const FAILED_RETRY_HOVER: Grey = CHAT_BOX.with_claude(0x2E2927);
 pub const STOPPED_TEXT: u32 = 0xB3ADA5;
 pub const PLAN_NOTE_LEAD: u32 = 0xCCC6BE;
-pub const PERM_CARD_BG: u32 = 0x272221;
+pub const PERM_CARD_BG: Grey = CHAT_PILL.with_claude(0x272221);
 pub const PERM_CARD_LINE: u32 = 0x5A3A32;
 pub const PERM_CARD_TEXT: u32 = 0xE5DFD6;
 pub const PERM_CODE_BG: u32 = 0x00000040;
@@ -334,7 +332,8 @@ pub const PERM_TITLE_MIN: f32 = 150.;
 pub const TYPE_PERM_CODE: f32 = 12.5;
 pub const TYPE_PERM_KEY: f32 = 12.5;
 pub const QUESTION_OPTION: u32 = 0xD4CEC5;
-pub const PERM_DIFF_BG: u32 = 0x1C1817;
+pub const PERM_DIFF_BG: Grey = FIGURE_PANEL.with_claude(0x1C1817);
+pub const PERM_DIFF_GAP: Grey = CHAT_WINDOW.with_claude(DIFF_GAP_BG);
 pub const PERM_DIFF_ADD: u32 = 0x8FBF7F;
 pub const PERM_DIFF_DEL: u32 = 0xE07F72;
 pub const PERM_DIFF_MORE: u32 = 0x706A66;
@@ -494,8 +493,6 @@ pub struct AgentColours {
     pub send_hover: u32,
     pub section_a: u32,
     pub section_line: u32,
-    pub alone_a: u32,
-    pub alone_line: u32,
 }
 pub const CLAUDE_COLOURS: AgentColours = AgentColours {
     bar: BRICK,
@@ -507,8 +504,6 @@ pub const CLAUDE_COLOURS: AgentColours = AgentColours {
     send_hover: SEND_HOVER,
     section_a: SECTION_BOX_A,
     section_line: SECTION_LINE,
-    alone_a: SECTION_ALONE_A,
-    alone_line: SECTION_ALONE_LINE,
 };
 pub const CODEX_COLOURS: AgentColours = AgentColours {
     bar: 0x5350B4,
@@ -520,8 +515,6 @@ pub const CODEX_COLOURS: AgentColours = AgentColours {
     send_hover: 0xFFFFFF,
     section_a: 0x1E1A2C42,
     section_line: 0x2E2B52,
-    alone_a: 0x1E1A2C42,
-    alone_line: 0x2E2B52,
 };
 pub const ANTIGRAVITY_COLOURS: AgentColours = AgentColours {
     bar: 0x3B78D8,
@@ -533,8 +526,6 @@ pub const ANTIGRAVITY_COLOURS: AgentColours = AgentColours {
     send_hover: 0x4784E6,
     section_a: 0x1A213042,
     section_line: 0x253B61,
-    alone_a: 0x1A213042,
-    alone_line: 0x253B61,
 };
 
 pub const MARK_CODEX: [u32; 6] = [0xDCD6FF, 0x8F8AF2, 0x5552E2, 0x8C9CF4, 0x4A4FE6, 0x2A26C8];
@@ -587,7 +578,7 @@ pub const WAIT_MUTED: u32 = 0xB3ADA5;
 pub const WAIT_COUNTDOWN: u32 = 0xE07A5F;
 pub const WAIT_TRACK_A: u32 = 0x00000040;
 pub const WAIT_REASON: u32 = 0xE5DFD6;
-pub const WAIT_KBD: u32 = 0x45403D;
+pub const WAIT_KBD: Grey = CHAT_METER.with_claude(0x45403D);
 pub const WAIT_CODE: u32 = 0x191514;
 pub const WAIT_COPY: u32 = 0x25201F;
 pub const WAIT_COPY_HOVER: u32 = 0x2C2726;

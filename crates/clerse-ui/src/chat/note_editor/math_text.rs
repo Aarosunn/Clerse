@@ -113,7 +113,8 @@ impl Element for MathText {
             }
             Drawn::Page(page) => {
                 self.under(page, bounds, window, cx);
-                page.paint(bounds.origin, color(TEXT), window, cx);
+                let agent = self.0.read(cx).agent;
+                page.paint(bounds.origin, (color(TEXT), agent), window, cx);
                 None
             }
         };
@@ -127,7 +128,8 @@ impl Element for MathText {
 
 impl MathText {
     fn under(&self, page: &ui::FormulaPage, bounds: Bounds<Pixels>, window: &mut Window, cx: &App) {
-        let Some(field) = &self.0.read(cx).math else {
+        let editor = self.0.read(cx);
+        let Some(field) = &editor.math else {
             return;
         };
         if let Some((path, range)) = field.editor.selection() {
@@ -154,7 +156,7 @@ impl MathText {
             page.boxes(&areas, bounds.origin, color(TEXT), window);
         }
         for unsure in field.unsure() {
-            page.dots(unsure, bounds.origin, window);
+            page.dots(unsure, bounds.origin, editor.agent, window);
         }
     }
 }

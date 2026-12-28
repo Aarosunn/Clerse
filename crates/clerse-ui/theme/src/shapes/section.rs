@@ -44,22 +44,6 @@ pub fn section_outline(w: f32, h: f32, tab_w: f32) -> CurvePath {
     }
 }
 
-pub fn plain_outline(w: f32, h: f32) -> CurvePath {
-    let r = SECTION_RADIUS;
-    let mut curves = vec![];
-    let mut to = |from: P, corner: P, end: P| {
-        curves.extend([Curve::Line(from), quarter(from, corner, end)]);
-    };
-    to(point(0., r), point(0., 0.), point(r, 0.));
-    to(point(w - r, 0.), point(w, 0.), point(w, r));
-    to(point(w, h - r), point(w, h), point(w - r, h));
-    to(point(r, h), point(0., h), point(0., h - r));
-    CurvePath {
-        start: point(0., h - r),
-        curves,
-    }
-}
-
 fn quarter(from: P, corner: P, to: P) -> Curve {
     const KAPPA: f32 = 0.5523;
     let toward = |p: P| {
@@ -532,10 +516,7 @@ mod tests {
 
     #[test]
     fn a_plain_box_goes_round_the_same_way() {
-        let plain = plain_outline(600., 400.);
-        assert_eq!(plain.start, point(0., 378.));
-        assert_eq!(plain.curves[0], Curve::Line(point(0., 22.)));
-        assert_eq!(plain.curves.len(), 8);
+        let plain = section_outline(600., 400., 200.);
         let round = plain
             .clone()
             .left_side_round(&[bulge(46., 214., 296., 32.)]);

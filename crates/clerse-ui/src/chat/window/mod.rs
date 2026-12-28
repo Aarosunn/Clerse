@@ -662,7 +662,13 @@ impl ThreadWindow {
         mark.idling(self.idle.clone()).into_any_element()
     }
 
-    pub(super) fn sync_new_chat_box(&self, cx: &mut Context<Self>) {
+    pub(super) fn sync_editors(&self, cx: &mut Context<Self>) {
+        let agent = self.shown_agent();
+        let msg_edit = self.msg_edit.as_ref().map(|(_, editor, _)| editor);
+        let editors = self.input.iter().chain(msg_edit).chain(&self.about_edit);
+        for editor in editors {
+            editor.update(cx, |e, cx| e.follow_agent(agent, cx));
+        }
         let Some(input) = &self.input else {
             return;
         };

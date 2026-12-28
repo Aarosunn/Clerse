@@ -2767,6 +2767,7 @@ fn at_zoom(wb: &gpui::Entity<Workbench>, cx: &mut VisualTestContext, zoom: f32) 
         t.glide = None;
         t.camera_auto = false;
         t.camera.zoom = zoom;
+        t.camera.pan = point(100., -100.);
         cx.notify();
     });
     draw(cx);
