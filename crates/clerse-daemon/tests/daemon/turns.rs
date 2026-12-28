@@ -1823,3 +1823,32 @@ async fn after_a_stop_the_replies_of_the_session_cost_their_own_part() {
         }
     }
 }
+
+#[tokio::test]
+async fn after_a_stop_a_reply_of_the_same_process_costs_what_its_total_grew_by() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut result: Value = serde_json::from_str(&result_line("three")).unwrap();
+    result["total_cost_usd"] = json!(0.0051);
+    let later = dir.path().join("later.ndjson");
+    std::fs::write(&later, [init_line(), result.to_string()].join("\n")).unwrap();
+    let extra = format!(
+        "FAKE_CLAUDE_HOLD=1 FAKE_CLAUDE_LATER_FIXTURE='{}'",
+        later.display()
+    );
+    let env = crate::spawned::chat(&half_a_reply(), &extra).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let started = c.start(root, "count").await.unwrap();
+    let stopped = started["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::AssistantDelta { .. }))
+        .await;
+    c.call("turn.cancel", json!({"node_id": stopped})).await;
+    c.finished(stopped).await;
+    let next = c.turn(stopped, "go on").await;
+    assert_eq!(spawns(&env), 1, "log:\n{}", env.log());
+    let nodes = c.nodes(pid).await;
+    let costs = [stopped, next].map(|id| node_of(&nodes, id).content.cost_usd.unwrap());
+    for (cost, own) in costs.into_iter().zip([0.0031, 0.002]) {
+        assert!((cost - own).abs() < 1e-9, "{cost}, not {own}");
+    }
+}
