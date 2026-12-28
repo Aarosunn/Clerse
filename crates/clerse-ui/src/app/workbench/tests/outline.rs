@@ -228,6 +228,72 @@ fn the_plain_frame_of_a_chat_alone_goes_round_its_popup(cx: &mut TestAppContext)
     assert_eq!(outlines(cx, &[SECTION_ALONE_LINE]), [], "the box again");
 }
 
+fn alone_line(cx: &mut VisualTestContext, zoom: f32) -> [f32; 4] {
+    let half = (2. * HALF_LINE * zoom).max(1.) / 2.;
+    let border = format!(" {:?} ", color(SECTION_ALONE_LINE));
+    let k = cx.update(|w, _| w.scale_factor());
+    let mut lines: Vec<[f32; 4]> = (cx.scene().iter())
+        .filter(|l| l.contains(" quad ") && l.contains(&border))
+        .filter_map(|l| Some(drawn_at(l)?.0.map(|n| n / k)))
+        .collect();
+    lines.extend(outlines(cx, &[SECTION_ALONE_LINE]).iter().map(|l| l.0));
+    let [[x, y, w, h]] = lines[..] else {
+        panic!("one line round the chat: {lines:?}")
+    };
+    [x + half, y + half, x + w - half, y + h - half]
+}
+
+fn chat_seen(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> [f32; 4] {
+    let r = rect_of(wb, cx, 1);
+    wb.read_with(cx, |t, _| {
+        let c = t.drawn_camera();
+        let (x, y) = (c.pan.x + r.x * c.zoom, c.pan.y + r.y * c.zoom);
+        [x, y, x + r.w * c.zoom, y + r.h * c.zoom]
+    })
+}
+
+fn same_place(a: [f32; 4], b: [f32; 4]) -> bool {
+    a.iter().zip(b).all(|(a, b)| near(*a, b))
+}
+
+#[gpui::test]
+fn the_line_of_a_chat_alone_is_14_px_away_and_36_above_at_every_zoom(cx: &mut TestAppContext) {
+    let (wb, cx) = row_of_chats(cx);
+    at_full_size(&wb, cx);
+    for zoom in [0.2, 1., 2.] {
+        wb.update(cx, |t, _| t.camera.zoom = zoom);
+        draw(cx);
+        let [left, top, right, bottom] = chat_seen(&wb, cx);
+        let (side, above) = (CLEAR * zoom, 36. * zoom);
+        let want = [left - side, top - above, right + side, bottom + side];
+        let got = alone_line(cx, zoom);
+        assert!(same_place(got, want), "{zoom}: {got:?}, not {want:?}");
+    }
+}
+
+#[gpui::test]
+fn a_chat_alone_and_its_popup_have_the_same_margin_in_every_frame(cx: &mut TestAppContext) {
+    let (wb, cx) = row_of_chats(cx);
+    at_full_size(&wb, cx);
+    for what in ["opens", "closes"] {
+        toggle_list(&wb, cx);
+        let mut past_the_box = 0;
+        for frame in 0..40 {
+            cx.next_frame();
+            let [left, top, right, bottom] = chat_seen(&wb, cx);
+            let edge = popup_edge(cx).map_or(left, |edge| edge.min(left));
+            past_the_box += usize::from(edge < left - CLEAR);
+            let want = [edge - CLEAR, top - 36., right + CLEAR, bottom + CLEAR];
+            let got = alone_line(cx, 1.);
+            assert!(
+                same_place(got, want),
+                "{what}, frame {frame}: {got:?}, not {want:?}"
+            );
+        }
+        assert!(past_the_box >= 4, "{what}: {past_the_box} frames");
+    }
+}
+
 #[gpui::test]
 fn a_popup_of_a_branch_under_the_chat_is_gone_round_too(cx: &mut TestAppContext) {
     let (wb, cx) = row_of_chats(cx);
