@@ -1,14 +1,14 @@
-use std::collections::HashMap;
 use std::convert::Infallible;
 use std::ops::Range;
 use std::time::Duration;
 
-use clerse_theme::components::{Blocks, NewParts, Place, same_ends};
+use clerse_theme::components::{Blocks, NewParts, Place};
 use clerse_theme::motion;
 use gpui::AvailableSpace;
 
 use super::*;
 use crate::markdown::texts;
+use crate::viewer::lines::unchanged;
 
 struct Line {
     place: Place,
@@ -33,45 +33,8 @@ fn lines(blocks: &Blocks) -> Vec<Line> {
     found
 }
 
-fn those_there_once(lines: &[Line], within: Range<usize>) -> HashMap<&str, usize> {
-    let mut times: HashMap<&str, (usize, usize)> = HashMap::new();
-    for i in within {
-        times.entry(&lines[i].words).or_insert((i, 0)).1 += 1;
-    }
-    let once = times.into_iter().filter(|(_, (_, times))| *times == 1);
-    once.map(|(words, (i, _))| (words, i)).collect()
-}
-
-fn longest_rising(pairs: &[(usize, usize)]) -> Vec<(usize, usize)> {
-    let mut ends: Vec<usize> = vec![];
-    let mut before = vec![];
-    for (n, (_, to)) in pairs.iter().enumerate() {
-        let len = ends.partition_point(|end| pairs[*end].1 < *to);
-        before.push(len.checked_sub(1).map(|shorter| ends[shorter]));
-        match ends.get_mut(len) {
-            Some(end) => *end = n,
-            None => ends.push(n),
-        }
-    }
-    let run = std::iter::successors(ends.last().copied(), |n| before[*n]);
-    let mut run: Vec<_> = run.map(|n| pairs[n]).collect();
-    run.reverse();
-    run
-}
-
-fn same_lines(was: &[Line], now: &[Line]) -> Vec<(usize, usize)> {
-    let (head, tail) = same_ends(was.iter().map(|l| &l.words), now.iter().map(|l| &l.words));
-    let (was_tail, now_tail) = (was.len() - tail, now.len() - tail);
-    let there_now = those_there_once(now, head..now_tail);
-    let mut moved: Vec<_> = (those_there_once(was, head..was_tail).into_iter())
-        .filter_map(|(words, from)| Some((from, *there_now.get(words)?)))
-        .collect();
-    moved.sort_unstable();
-    (0..head)
-        .map(|i| (i, i))
-        .chain(longest_rising(&moved))
-        .chain((0..tail).map(|i| (was_tail + i, now_tail + i)))
-        .collect()
+fn words(lines: &[Line]) -> Vec<&str> {
+    lines.iter().map(|l| l.words.as_str()).collect()
 }
 
 pub(super) struct Stays {
@@ -94,7 +57,7 @@ impl ThreadWindow {
         let top = card.top() - self.scroll.offset().y;
         let (was, now) = (lines(was), lines(now));
         let mut last_above = None;
-        for (from, to) in same_lines(&was, &now) {
+        for (from, to) in unchanged(&words(&was), &words(&now)) {
             let Line { place, words } = &was[from];
             let end = Place {
                 at: place.at + words.len(),
@@ -167,7 +130,7 @@ mod tests {
             };
             text.chars().map(line).collect::<Vec<_>>()
         };
-        same_lines(&lines(was), &lines(now))
+        unchanged(&words(&lines(was)), &words(&lines(now)))
     }
 
     #[test]
