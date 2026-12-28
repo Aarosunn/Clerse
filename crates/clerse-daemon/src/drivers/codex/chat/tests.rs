@@ -20,6 +20,7 @@ fn setup(mode: PermissionMode) -> Setup {
             config_dir: None,
         },
         cwd: "/p".into(),
+        folder: Default::default(),
         model: None,
         effort: None,
         purpose: Purpose::Chat { mode },

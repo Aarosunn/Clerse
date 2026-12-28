@@ -16,7 +16,7 @@ pub(crate) const FOLDER_NOTE: &str = "What you sent, or the agent, waits for the
 pub(crate) const FOLDERS_LINE: &str = "Hooks, MCP servers, permission rules (allow, ask, deny), \
     variables, skills and commands a folder brings along. Counts from the next message on.";
 
-pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
+pub(crate) fn folder_card(path: &str, f: &FolderSettings) -> FolderCard {
     use FolderItemKind::*;
     let of = |kind: FolderItemKind| f.found.iter().filter(move |i| i.kind == kind);
     let part = |what: &str, i: &FolderItem| FolderPart {
@@ -90,6 +90,7 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
     };
     FolderCard {
         driver: f.driver,
+        path: path.to_owned().into(),
         parts,
         question: question.into(),
         seen: f.seen.clone().into(),
@@ -145,20 +146,24 @@ mod tests {
     }
 
     fn card(found: Vec<FolderItem>, problems: &[&str]) -> FolderCard {
-        folder_card(&FolderSettings {
-            project_id: 1,
-            driver: Driver::Claude,
-            answer: None,
-            changed: vec![],
-            seen: String::new(),
-            named: vec![],
-            files: vec![".claude/settings.json".into()],
-            found,
-            problems: problems
-                .iter()
-                .map(std::string::ToString::to_string)
-                .collect(),
-        })
+        folder_card(
+            "/r",
+            &FolderSettings {
+                project_id: 1,
+                path: None,
+                driver: Driver::Claude,
+                answer: None,
+                changed: vec![],
+                seen: String::new(),
+                named: vec![],
+                files: vec![".claude/settings.json".into()],
+                found,
+                problems: problems
+                    .iter()
+                    .map(std::string::ToString::to_string)
+                    .collect(),
+            },
+        )
     }
 
     #[test]
@@ -237,20 +242,24 @@ mod tests {
 
     #[test]
     fn a_card_that_asks_again_says_first_which_file_changed() {
-        let c = folder_card(&FolderSettings {
-            project_id: 1,
-            driver: Driver::Claude,
-            answer: None,
-            changed: vec![
-                "ci/x\u{202e}.sh changed".into(),
-                "/r/.mcp.json is new".into(),
-            ],
-            seen: String::new(),
-            files: vec!["/r/.mcp.json".into()],
-            named: vec!["ci/x.sh".into()],
-            found: vec![],
-            problems: vec![],
-        });
+        let c = folder_card(
+            "/r",
+            &FolderSettings {
+                project_id: 1,
+                path: None,
+                driver: Driver::Claude,
+                answer: None,
+                changed: vec![
+                    "ci/x\u{202e}.sh changed".into(),
+                    "/r/.mcp.json is new".into(),
+                ],
+                seen: String::new(),
+                files: vec!["/r/.mcp.json".into()],
+                named: vec!["ci/x.sh".into()],
+                found: vec![],
+                problems: vec![],
+            },
+        );
         let got: Vec<_> = c.parts.iter().map(|p| p.label.as_ref()).collect();
         assert_eq!(
             got,
@@ -282,17 +291,21 @@ mod tests {
                 file: odd.into(),
                 ..item(kind, "n", "t")
             });
-            let c = folder_card(&FolderSettings {
-                project_id: 1,
-                driver: Driver::Antigravity,
-                answer: None,
-                changed: vec![],
-                seen: String::new(),
-                named: vec![],
-                files: vec![odd.into()],
-                found: found.into_iter().collect(),
-                problems: vec![],
-            });
+            let c = folder_card(
+                "/r",
+                &FolderSettings {
+                    project_id: 1,
+                    path: None,
+                    driver: Driver::Antigravity,
+                    answer: None,
+                    changed: vec![],
+                    seen: String::new(),
+                    named: vec![],
+                    files: vec![odd.into()],
+                    found: found.into_iter().collect(),
+                    problems: vec![],
+                },
+            );
             let labels: Vec<_> = c.parts.iter().map(|p| p.label.as_ref()).collect();
             assert_eq!(labels.len(), 1, "{kind:?}");
             assert!(labels[0].contains(plain), "{kind:?}: {labels:?}");

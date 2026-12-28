@@ -94,6 +94,11 @@ impl Store {
         Self::open_with(path, MIGRATIONS)
     }
 
+    #[cfg(test)]
+    pub(crate) fn open_old(path: &Path, version: usize) -> DbResult<Store> {
+        Self::open_with(path, &MIGRATIONS[..version])
+    }
+
     fn open_with(path: &Path, migrations: &[&str]) -> DbResult<Store> {
         let conn = Connection::open(path)?;
         // SQLite moves a leftover `-wal` into the file when it is closed; a refused file keeps its bytes.

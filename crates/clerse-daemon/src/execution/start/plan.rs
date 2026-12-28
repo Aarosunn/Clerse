@@ -5,9 +5,10 @@ use crate::errors::{bad_request, internal, not_found};
 use crate::execution::history::{Replay, Retry, Told, other_agents_last, was_cut_short};
 use crate::execution::turn::{Reuse, has_begun};
 use crate::features::attachments::check_attachments;
+use crate::features::folder::{self, Folder};
 use crate::features::plan::PlanNote;
 use crate::features::saved_prompts::ReadPrompt;
-use crate::features::{accounts, agent_tools, clear, figures, folder, mode};
+use crate::features::{accounts, agent_tools, clear, figures, mode};
 use crate::{App, drivers};
 use clerse_protocol::{
     AccountId, AsideId, AttachmentInput, AttachmentKind, Driver, EndReason, ErrorCode, Node,
@@ -224,7 +225,8 @@ pub(super) fn plan(
     if let Some(why) = drivers::no_command(cli.driver, &typed, attached) {
         return Err(bad_request(why));
     }
-    let own_settings = folder::for_turn(app, project, cli.driver)?;
+    let folder = Folder::of(app, project.path.as_ref());
+    let own_settings = folder::for_turn(app, &folder, cli.driver)?;
     let model = match &options.model {
         Some(m) => Some(m.clone()),
         None => accounts::default_model(app, account)?,
@@ -318,6 +320,7 @@ pub(super) fn plan(
     let setup = Setup {
         cli,
         cwd: PathBuf::from(&project.path),
+        folder,
         model,
         effort: options.effort.clone(),
         purpose: Purpose::Chat { mode },

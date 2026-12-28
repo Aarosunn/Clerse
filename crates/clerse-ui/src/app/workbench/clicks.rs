@@ -617,8 +617,8 @@ impl Workbench {
                 self.click_decision(id, &request, key, window, cx);
             }
             WinEvent::AskMore(id, request) => self.show_all_of_ask(id, request, cx),
-            WinEvent::Folder(id, driver, choice) => {
-                self.click_folder(id, driver, choice, window, cx);
+            WinEvent::Folder(id, about, choice) => {
+                self.click_folder(id, about, choice, window, cx);
             }
             WinEvent::EditEnd(_, end) => self.finish_msg_edit(end, window, cx),
             WinEvent::BranchPoint(id) => self.jump_to_branch_point(id, window, cx),
@@ -899,7 +899,7 @@ impl Workbench {
     fn click_folder(
         &mut self,
         win: WinId,
-        driver: clerse_protocol::Driver,
+        about: crate::state::AskedFolder,
         choice: Option<clerse_protocol::FolderChoice>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -909,7 +909,7 @@ impl Workbench {
             return;
         };
         self.with_live(window, cx, |l| {
-            let calls = l.model.answer_folder(driver, choice, l.now_ms());
+            let calls = l.model.answer_folder(about, choice, l.now_ms());
             l.send_all(calls);
         });
     }

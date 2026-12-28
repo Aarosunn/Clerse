@@ -250,6 +250,7 @@ fn an_archived_canvas_a_setting_and_a_collection_wait_for_the_daemon() {
         project_id: 2,
         collection_id: None,
         state: Some(ItemState::Archived),
+        rules_go: None,
     };
     assert!(next.contains(&archived), "{next:?}");
     assert_eq!(m.projects[1].state, ItemState::Archived);
@@ -347,6 +348,7 @@ fn nothing_a_cli_may_do_is_sent_again() {
         Call::AllowRuleDelete { rule_id: 1 },
         Call::FolderAnswer {
             project_id: 1,
+            path: None,
             driver: Driver::Claude,
             answer: clerse_protocol::FolderChoice::Yes,
             seen: None,
@@ -441,6 +443,7 @@ fn a_step_that_does_more_than_set_values_does_not_go_again_in_part() {
         project_id: 1,
         collection_id: None,
         state: Some(ItemState::Archived),
+        rules_go: None,
     };
     let mixed = vec![update, Call::ViewDelete { view_id: 7 }];
     let calls = m.act("mixed", vec![], mixed);

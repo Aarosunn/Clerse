@@ -31,7 +31,8 @@ wait_gone "folder-yes-$chat0" || fail "Yes: the card stays"
 
 send second
 until_ok $patience answered second || fail "the next message did not go through"
-[ "$(q folder.list '{}' | jq -c .)" = '[{"project_id":1,"answer":"yes"}]' ] || fail "the answer is not kept"
+folder_path=$(realpath "$live_work/project")
+[ "$(q folder.list '{}' | jq -c .)" = "[{\"project_id\":1,\"path\":\"$folder_path\",\"answer\":\"yes\"}]" ] || fail "the answer is not kept"
 
 live_stop_ui
 live_stop_daemon term

@@ -741,6 +741,7 @@ pub struct Attachment {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FolderCard {
     pub driver: clerse_protocol::Driver,
+    pub path: gpui::SharedString,
     pub parts: Vec<FolderPart>,
     pub question: gpui::SharedString,
     pub seen: gpui::SharedString,

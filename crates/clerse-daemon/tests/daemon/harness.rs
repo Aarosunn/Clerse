@@ -103,6 +103,7 @@ impl Env {
         let config = Config {
             socket: d.join("run/clerse.sock"),
             db_path: self.db_path(),
+            clerse_home: self.clerse_home(),
             claude_bin: d.join("claude.sh"),
             codex_bin: self.codex_bin.clone(),
             find_agy: Arc::new(move || agy.clone().filter(|bin| bin.is_file())),
@@ -166,6 +167,10 @@ impl Env {
 
     pub(crate) fn proj(&self) -> PathBuf {
         self.dir.path().join("proj")
+    }
+
+    pub(crate) fn clerse_home(&self) -> PathBuf {
+        self.dir.path().canonicalize().unwrap().join("clerse-home")
     }
 
     pub(crate) fn log(&self) -> String {

@@ -4,9 +4,10 @@ use crate::errors::{bad_request, internal, not_found};
 use crate::execution::pool::Pool;
 use crate::execution::start;
 use crate::execution::start::{MAX_AGENTS, MAX_TURNS};
+use crate::features::folder::{self, Folder};
 use crate::features::{
     accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, describe,
-    files, folder, inbox, mode, projects, saved_prompts, session_files, shells, usage,
+    files, inbox, mode, projects, saved_prompts, session_files, shells, usage,
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
@@ -328,6 +329,7 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ProjectFiles { .. }
         | Call::SessionList { .. } => true,
         Call::ProjectAdd { .. }
+        | Call::ProjectCreate { .. }
         | Call::ProjectUpdate { .. }
         | Call::ProjectUpdateMany { .. }
         | Call::CollectionAdd { .. }
@@ -1076,11 +1078,13 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             project_id,
             collection_id,
             state,
+            rules_go,
         } => to_value(projects::update_project(
             app,
             project_id,
             collection_id,
             state,
+            rules_go,
         )?),
         Call::ProjectUpdateMany { updates } => to_value(projects::update_projects(app, &updates)?),
         Call::CollectionList {} => to_value(collections::list(app)?),
@@ -1147,9 +1151,17 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             path,
             collection_id,
         } => {
-            let (path, name) = projects::folder_at(app, &path)?;
+            let (path, name) = projects::folder_at(&app.looking, &path)?;
             to_value(projects::add_project(app, &path, &name, collection_id)?)
         }
+        Call::ProjectCreate {
+            name,
+            collection_id,
+        } => to_value(projects::create_project(
+            app,
+            name.as_deref(),
+            collection_id,
+        )?),
         Call::PlanGet { node_id } => {
             store
                 .get_node(node_id)
@@ -1376,19 +1388,27 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         }
         Call::UsageLimits {} => to_value(app.store.usage_limits().map_err(internal)?),
         Call::UsageRefresh { account_id } => to_value(usage::refresh(app, account_id)?),
-        Call::FolderGet { project_id, driver } => to_value(folder::get(app, project_id, driver)?),
+        Call::FolderGet {
+            project_id,
+            path,
+            driver,
+        } => {
+            let folder = Folder::asked(app, project_id, path)?;
+            to_value(folder::get(app, project_id, &folder, driver)?)
+        }
         Call::FolderAnswer {
             project_id,
+            path,
             driver,
             answer,
             seen,
-        } => to_value(folder::answer(
-            app,
-            project_id,
-            driver,
-            answer,
-            seen.as_deref(),
-        )?),
+        } => {
+            let folder = Folder::asked(app, project_id, path)?;
+            let seen = seen.as_deref();
+            to_value(folder::answer(
+                app, project_id, &folder, driver, answer, seen,
+            )?)
+        }
         Call::FolderList {} => to_value(folder::list(app)?),
         Call::AllowRuleList {} => to_value(permissions::allow_rules(app)?),
         Call::AllowRuleDelete { rule_id } => {

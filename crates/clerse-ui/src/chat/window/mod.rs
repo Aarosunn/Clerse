@@ -112,7 +112,7 @@ pub enum WinEvent {
     AskMore(WinId, String),
     Folder(
         WinId,
-        clerse_protocol::Driver,
+        crate::state::AskedFolder,
         Option<clerse_protocol::FolderChoice>,
     ),
     EditEnd(WinId, clerse_theme::components::EditEnd),

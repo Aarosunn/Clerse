@@ -66,10 +66,12 @@ fn a_click_on_a_folders_answer_counts_for_the_next_message() {
     };
     let shown = c.call(Call::FolderGet {
         project_id,
+        path: None,
         driver: Driver::Claude,
     });
     c.call(Call::FolderAnswer {
         project_id,
+        path: None,
         driver: Driver::Claude,
         answer: FolderChoice::Yes,
         seen: shown["seen"].as_str().map(str::to_string),

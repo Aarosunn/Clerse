@@ -107,6 +107,7 @@ fn sets(call: &Call) -> Vec<(Of, Value)> {
             project_id,
             collection_id,
             state,
+            ..
         } => canvas(*project_id, collection_id, state),
         Call::ProjectUpdateMany { updates } => (updates.iter())
             .flat_map(|u| canvas(u.project_id, &u.collection_id, &u.state))
@@ -164,6 +165,7 @@ fn calls(of: &Of, value: &Value) -> Vec<Call> {
             project_id: *project_id,
             collection_id: value.as_i64().filter(|_| *field == CanvasField::Collection),
             state: parse(value.clone()).filter(|_| *field == CanvasField::State),
+            rules_go: None,
         }],
         Of::Setting(key) => vec![Call::SettingsSet {
             scope: "global".into(),
@@ -561,7 +563,7 @@ impl Model {
             Call::InboxDelete { .. } => "remove a saved prompt",
             Call::InboxRestore { .. } => "bring back a saved prompt",
             Call::InboxSend { .. } => "send a saved prompt",
-            Call::ProjectAdd { .. } => "add a canvas",
+            Call::ProjectAdd { .. } | Call::ProjectCreate { .. } => "add a canvas",
             Call::CollectionMove { .. } => "move a collection",
             Call::CollectionDelete { .. } => "delete a collection",
             Call::CollectionRestore { .. } => "bring back a collection",

@@ -1,5 +1,5 @@
-use super::{DbResult, PROJECT_COLS, Store, now_ms, project_from_row};
-use clerse_protocol::{Collection, CollectionId, INBOX, Project, ProjectId};
+use super::{DbResult, PROJECT_COLS, Store, enum_str, now_ms, project_from_row};
+use clerse_protocol::{Collection, CollectionId, INBOX, Project, ProjectId, RulesGo};
 use rusqlite::{Connection, OptionalExtension, params};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,6 +170,7 @@ impl Store {
         path: &str,
         name: &str,
         id: CollectionId,
+        home: Option<&str>,
     ) -> Outcome<Project> {
         let db = self.db();
         let sql = format!("SELECT {PROJECT_COLS} FROM projects WHERE path = ?1");
@@ -179,9 +180,14 @@ impl Store {
         if !is_live(&db, id)? {
             return Ok(Err(Refusal::NoCollection(id)));
         }
+        let rules_go = match home {
+            Some(_) => RulesGo::Clerse,
+            None => RulesGo::Repo,
+        };
         db.execute(
-            "INSERT INTO projects (path, name, created_at, collection_id) VALUES (?1, ?2, ?3, ?4)",
-            params![path, name, now_ms(), id],
+            "INSERT INTO projects (path, name, created_at, collection_id, home, rules_go)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![path, name, now_ms(), id, home, enum_str(&rules_go)],
         )?;
         Ok(Ok(db.query_row(&sql, [path], project_from_row)?))
     }

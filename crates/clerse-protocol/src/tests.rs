@@ -1376,6 +1376,7 @@ fn chat_and_project_updates_round_trip_and_old_rows_read() {
             project_id: 1,
             collection_id: Some(3),
             state: None,
+            rules_go: None,
         }
     );
     let r = parse(json!({"id": 3, "method": "project.list",
@@ -1417,6 +1418,55 @@ fn chat_and_project_updates_round_trip_and_old_rows_read() {
     let v = serde_json::to_value(&restored).unwrap();
     assert_eq!(v["restored_at"], 9);
     assert_eq!(serde_json::from_value::<Project>(v).unwrap(), restored);
+}
+
+#[test]
+fn a_projects_folder_and_where_its_rules_go_are_optional() {
+    let blank = json!({"id": 1, "path": "/c/x", "name": "x", "created_at": 5, "home": "/c/x",
+        "rules_go": "clerse"});
+    let p: Project = serde_json::from_value(blank.clone()).unwrap();
+    assert_eq!(p.home.as_deref(), Some("/c/x"));
+    assert_eq!(p.rules_go, RulesGo::Clerse);
+    assert_eq!(serde_json::to_value(&p).unwrap(), blank);
+    let old = json!({"id": 1, "path": "/x", "name": "x", "created_at": 5});
+    let p: Project = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!((p.home.as_deref(), p.rules_go), (None, RulesGo::Repo));
+    assert_eq!(serde_json::to_value(&p).unwrap(), old);
+    let newer: RulesGo = serde_json::from_value(json!("elsewhere")).unwrap();
+    assert_eq!(newer, RulesGo::Unknown);
+    for (method, params, call) in [
+        (
+            "project.create",
+            json!({}),
+            Call::ProjectCreate {
+                name: None,
+                collection_id: None,
+            },
+        ),
+        (
+            "project.create",
+            json!({"name": "x", "collection_id": 3}),
+            Call::ProjectCreate {
+                name: Some("x".into()),
+                collection_id: Some(3),
+            },
+        ),
+        (
+            "project.update",
+            json!({"project_id": 1, "rules_go": "linked"}),
+            Call::ProjectUpdate {
+                project_id: 1,
+                collection_id: None,
+                state: None,
+                rules_go: Some(RulesGo::Linked),
+            },
+        ),
+    ] {
+        let v = json!({"id": 1, "method": method, "params": params});
+        let r = parse(v.clone());
+        assert_eq!(r.call, call);
+        assert_eq!(serde_json::to_value(&r).unwrap(), v);
+    }
 }
 
 #[test]
@@ -1551,6 +1601,15 @@ fn folder_calls_the_record_and_the_event_round_trip() {
             json!({"id": 1, "method": "folder.get", "params": {"project_id": 2}}),
             Call::FolderGet {
                 project_id: 2,
+                path: None,
+                driver: Driver::Claude,
+            },
+        ),
+        (
+            json!({"id": 1, "method": "folder.get", "params": {"project_id": 2, "path": "/repo"}}),
+            Call::FolderGet {
+                project_id: 2,
+                path: Some("/repo".into()),
                 driver: Driver::Claude,
             },
         ),
@@ -1559,6 +1618,7 @@ fn folder_calls_the_record_and_the_event_round_trip() {
                 "params": {"project_id": 2, "answer": "no"}}),
             Call::FolderAnswer {
                 project_id: 2,
+                path: None,
                 driver: Driver::Claude,
                 answer: FolderChoice::No,
                 seen: None,
@@ -1566,9 +1626,10 @@ fn folder_calls_the_record_and_the_event_round_trip() {
         ),
         (
             json!({"id": 1, "method": "folder.answer",
-                "params": {"project_id": 2, "driver": "antigravity", "answer": "yes"}}),
+                "params": {"project_id": 2, "path": "/repo", "driver": "antigravity", "answer": "yes"}}),
             Call::FolderAnswer {
                 project_id: 2,
+                path: Some("/repo".into()),
                 driver: Driver::Antigravity,
                 answer: FolderChoice::Yes,
                 seen: None,
@@ -1587,28 +1648,36 @@ fn folder_calls_the_record_and_the_event_round_trip() {
     let answer = json!({"id": 1, "method": "folder.answer",
         "params": {"project_id": 2, "answer": "yes", "seen": "ab"}});
     assert_eq!(serde_json::to_value(parse(answer.clone())).unwrap(), answer);
-    let v = json!({"project_id": 2, "answer": "yes", "seen": "ab", "files": [".mcp.json"],
+    let v = json!({"project_id": 2, "path": "/repo", "answer": "yes", "seen": "ab", "files": [".mcp.json"],
         "found": [{"kind": "server", "file": ".mcp.json", "name": "db", "text": "npx db"}],
         "problems": []});
     let record: FolderSettings = serde_json::from_value(v.clone()).unwrap();
     assert_eq!(record.answer, Some(FolderChoice::Yes));
+    assert_eq!(record.path.as_deref(), Some("/repo"));
     assert_eq!(serde_json::to_value(&record).unwrap(), v);
     let newer = json!({"kind": "gadget", "file": "f", "name": "", "text": ""});
     let newer: FolderItem = serde_json::from_value(newer).unwrap();
     assert_eq!(newer.kind, FolderItemKind::Other);
-    let ev = Event::FolderAnswered(FolderAnswered {
-        project_id: 2,
-        driver: Driver::Claude,
-        answer: FolderChoice::No,
-    });
+    let answered = |path: Option<&str>| {
+        Event::FolderAnswered(FolderAnswered {
+            project_id: 2,
+            path: path.map(str::to_owned),
+            driver: Driver::Claude,
+            answer: FolderChoice::No,
+        })
+    };
+    let ev = answered(Some("/repo"));
     let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
     assert_eq!(
         v,
-        json!({"event": "folder_answered", "project_id": 2, "answer": "no"})
+        json!({"event": "folder_answered", "project_id": 2, "path": "/repo", "answer": "no"})
     );
     assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
     let before_3 = json!({"event": "folder_answered", "project_id": 2, "claude": "no"});
-    assert_eq!(serde_json::from_value::<Event>(before_3).unwrap(), ev);
+    assert_eq!(
+        serde_json::from_value::<Event>(before_3).unwrap(),
+        answered(None)
+    );
     let before_3 =
         json!({"project_id": 2, "claude": "yes", "files": [], "found": [], "problems": []});
     let record: FolderSettings = serde_json::from_value(before_3).unwrap();
@@ -1632,8 +1701,9 @@ fn folder_calls_the_record_and_the_event_round_trip() {
         serde_json::to_value(codes).unwrap(),
         json!(["folder_question", "conflict", "went_on", "not_allowed"])
     );
-    let asks = RpcError::folder_question(Driver::Antigravity, "ask");
-    let wire = json!({"code": "folder_question", "message": "ask", "driver": "antigravity"});
+    let asks = RpcError::folder_question(Driver::Antigravity, "/repo", "ask");
+    let wire = json!({"code": "folder_question", "message": "ask", "driver": "antigravity",
+        "path": "/repo"});
     assert_eq!(serde_json::to_value(&asks).unwrap(), wire);
     assert_eq!(serde_json::from_value::<RpcError>(wire).unwrap(), asks);
     let other = serde_json::to_value(RpcError::new(ErrorCode::Busy, "no")).unwrap();

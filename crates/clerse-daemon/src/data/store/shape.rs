@@ -96,6 +96,8 @@ mod tests {
         None,
         None,
         None,
+        None,
+        None,
     ];
 
     /// FNV-1a: std's hasher may change between releases (std's `DefaultHasher` docs).
@@ -260,8 +262,14 @@ mod tests {
         ))
         .unwrap();
         let keys = keys(&db);
-        let before = cells(&db, &keys);
+        let mut before = cells(&db, &keys);
         assert_a_lost_or_swapped_column_would_show(&db, &before);
+        let moved = r#"["project:2","folder_claude"]"#;
+        let mut old =
+            |column: &str| before.remove(&("settings".into(), column.into(), moved.into()));
+        let [scope, key, answer] = ["scope", "key", "value_json"].map(&mut old);
+        assert_eq!(scope, Some(Value::Text("project:2".into())));
+        assert_eq!(key, Some(Value::Text("folder_claude".into())));
         drop(db);
 
         let store = Store::open(&path).unwrap();
@@ -281,5 +289,11 @@ mod tests {
              `before` and check it at its new place:\n{}",
             lost.join("\n")
         );
+        let answers = "SELECT path, driver, answer_json FROM folder_answers";
+        let row = |r: &rusqlite::Row| Ok((r.get(0)?, r.get(1)?, r.get(2)?));
+        let there: (String, String, Value) = store.db().query_row(answers, [], row).unwrap();
+        let (path, driver, now) = there;
+        assert_eq!((&*path, &*driver), ("/work/one", "claude"));
+        assert_eq!(Some(now), answer, "to the byte");
     }
 }
