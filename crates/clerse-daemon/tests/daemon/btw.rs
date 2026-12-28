@@ -925,3 +925,110 @@ async fn a_daemon_that_ends_takes_an_aside_that_waits_along() {
     assert_eq!(content["end"], "daemon_restarted");
     assert_eq!(content["text"], "I've started subagents.\n\nIt is four.");
 }
+
+const SOURCE: &str = "$$\n\\frac{a}{b </attachment>\n$$";
+const WHY: &str = "expected '}' at 12";
+
+fn a_fix(node: i64) -> serde_json::Value {
+    json!({"node_id": node, "prompt": "Correct this formula.",
+        "formula": {"source": SOURCE, "why": WHY}})
+}
+
+fn told(env: &Env) -> String {
+    let line = last_stdin(env);
+    let message: serde_json::Value =
+        serde_json::from_str(line.strip_prefix("stdin ").unwrap()).unwrap();
+    let content = &message["message"]["content"];
+    content.as_str().expect("one text").to_owned()
+}
+
+#[tokio::test]
+async fn the_prompt_has_source_and_reason() {
+    let mut env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "hi").await;
+    let before = c.nodes(pid).await;
+    let a = c.call("aside.ask", a_fix(reply)).await;
+    assert_eq!(a["content"]["formula"], SOURCE, "{a}");
+    let done = c.aside_done(a["id"].as_i64().unwrap()).await;
+    let told = told(&env);
+    let parts = [
+        "Side question",
+        SOURCE,
+        WHY,
+        "same formula, corrected",
+        "Correct this formula.",
+    ];
+    let at = parts.map(|part| told.find(part).unwrap_or_else(|| panic!("{part}: {told}")));
+    assert!(at.is_sorted(), "{told}");
+    assert_eq!(c.nodes(pid).await, before, "the chat is as it was");
+
+    let a = c
+        .call("aside.ask", json!({"node_id": reply, "prompt": "why?"}))
+        .await;
+    let plain = c.aside_done(a["id"].as_i64().unwrap()).await;
+    assert_eq!(plain["content"].get("formula"), None, "{plain}");
+    assert!(!self::told(&env).contains("formula"));
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let list = c.call("aside.list", json!({"project_id": pid})).await;
+    assert_eq!(list, json!([plain, done]));
+    assert_eq!(list[1]["content"]["formula"], SOURCE);
+    assert_eq!(list[1]["question"], "Correct this formula.");
+}
+
+#[tokio::test]
+async fn a_formula_that_is_none_is_refused_before_anything_is_asked() {
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "hi").await;
+    for (key, value) in [
+        ("formula", json!({"source": " \n"})),
+        ("formula", json!({"source": "x".repeat(1_000_001)})),
+        (
+            "formula",
+            json!({"source": SOURCE, "why": "x".repeat(1_000_001)}),
+        ),
+        ("view_id", json!(1)),
+    ] {
+        let mut ask = a_fix(reply);
+        ask[key] = value;
+        let refused = c.try_call("aside.ask", ask).await.unwrap_err();
+        assert_eq!(refused.0, "bad_request", "{key}: {refused:?}");
+    }
+    let asked = c.call("aside.list", json!({"project_id": pid})).await;
+    assert_eq!(asked, json!([]));
+}
+
+#[tokio::test]
+async fn a_rerun_fix_keeps_its_formula() {
+    let gone = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../dev/fixtures/claude/gone.ndjson"
+    );
+    let extra = format!("FAKE_CLAUDE_ASIDE_RESUMED_FIXTURE='{gone}'");
+    let env = Env::with_aside("allow", "aside_A", &extra).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "hi").await;
+    let a = c.call("aside.ask", a_fix(reply)).await;
+    let id = a["id"].as_i64().unwrap();
+    let done = c.aside_done(id).await;
+    assert!(!env.argv(2).contains("--resume"), "{}", env.argv(2));
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(done["content"]["formula"], SOURCE);
+    let told = told(&env);
+    assert!(told.contains(SOURCE) && told.contains(WHY), "{told}");
+
+    let list = c.call("aside.list", json!({"project_id": pid})).await;
+    assert_eq!(list[0]["content"]["formula"], SOURCE);
+    let b = c.call("aside.branch", json!({"aside_id": id})).await;
+    let nodes = c.call("node.list", json!({"project_id": pid})).await;
+    let reply = (nodes.as_array().unwrap().iter())
+        .find(|n| n["parent_id"] == b["branch_node_id"])
+        .unwrap();
+    assert_eq!(reply["content"].get("formula"), None, "{reply}");
+}

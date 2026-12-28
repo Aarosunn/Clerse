@@ -31,6 +31,7 @@ mod figure_btw;
 mod figures;
 mod fold;
 mod folder;
+mod formula_fix;
 mod formulas;
 mod held;
 mod hub_tapes;

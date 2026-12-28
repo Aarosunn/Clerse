@@ -948,6 +948,29 @@ fn aside_calls_and_events_round_trip() {
 }
 
 #[test]
+fn an_aside_without_formula_reads() {
+    let ask = |formula: Value| {
+        json!({"id": 1, "method": "aside.ask",
+            "params": {"node_id": 3, "prompt": "correct it", "formula": formula}})
+    };
+    for v in [
+        ask(json!({"source": "$$\\x{$$", "why": "expected '}'"})),
+        ask(json!({"source": "$$\\x{$$"})),
+    ] {
+        assert_eq!(serde_json::to_value(parse(v.clone())).unwrap(), v);
+    }
+    let mut stored = json!({"id": 1, "project_id": 1, "node_id": 3, "question": "q",
+        "status": "done", "content": {"text": "a"}, "created_at": 1, "account_id": 1});
+    let written = |v: &Value| {
+        let read: Aside = serde_json::from_value(v.clone()).unwrap();
+        serde_json::to_value(read).unwrap()
+    };
+    assert_eq!(written(&stored), stored);
+    stored["content"]["formula"] = json!("$$\\x{$$");
+    assert_eq!(written(&stored), stored);
+}
+
+#[test]
 fn a_figure_carries_its_older_texts_and_other_items_say_nothing_of_them() {
     let written = json!({"kind": "figure", "title": "f", "node_id": 3, "text": "c",
         "versions": ["a", "b"]});

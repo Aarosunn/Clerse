@@ -1243,6 +1243,23 @@ fn words_that_wait_in_memory_are_erased_too() {
 }
 
 #[test]
+fn an_erased_fix_has_no_source() {
+    let c = hidden_chat();
+    let s = c.store();
+    let on = Some(c.last_reply);
+    let mut btw = s.insert_aside(c.project, on, None, "correct it").unwrap();
+    let source = c.word("brokenformula");
+    btw.content = from_json(json!({"text": "", "formula": source}));
+    s.save_aside(&btw).unwrap();
+    s.flush_live_text().unwrap();
+    let before = words_in_the_files(s);
+    assert!(before.contains("brokenformula"), "it was stored");
+    assert!(s.erase_chat(c.head).unwrap());
+    s.flush_live_text().unwrap();
+    assert_eq!(c.words_in_the_files(), *c.shown.borrow());
+}
+
+#[test]
 fn a_session_told_after_the_erase_is_not_kept() {
     let c = hidden_chat();
     let s = c.store();
