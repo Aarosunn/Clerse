@@ -2,13 +2,14 @@ use super::clear::{cleared, later, tell};
 use super::composer::pick_model;
 use super::unsent::{app, chat};
 use super::*;
-use clerse_protocol::NodeStatus;
+use clerse_protocol::{Driver, NodeStatus};
 use clerse_theme::components::{AgentLook, PickAt};
 use clerse_theme::tokens::{
     ACCENT, ANTIGRAVITY_COLOURS, BRANCH_WINDOW, BRICK, BUBBLE_FILL, CANVAS_DOT, CHAT_BOX,
-    CHAT_LINE, CHAT_WINDOW, CLAUDE_COLOURS, CLAY_HAIRLINE, CODEX_COLOURS, CREAM, Grey,
-    MARK_ANTIGRAVITY_EYE, MARK_CODEX_EYE, PILL_FOCUS, SECTION_BOX_DIM_A, SECTION_LINE,
-    SECTION_LINE_WAITING, SEND_QUIET, TAB_UNSELECTED_FILL, color_a,
+    CHAT_CONTROL, CHAT_LINE, CHAT_METER, CHAT_PILL, CHAT_RAISED, CHAT_WINDOW, CHECKBOX_BORDER,
+    CLAUDE_COLOURS, CLAY_HAIRLINE, CODEX_COLOURS, CREAM, FIGURE_PANEL, Grey, MARK_ANTIGRAVITY_EYE,
+    MARK_CODEX_EYE, PERM_CARD_LINE, PILL_FOCUS, QUOTE_LINE, SECTION_BOX_DIM_A, SECTION_LINE,
+    SECTION_LINE_WAITING, SEGMENT_SELECTED, SEND_QUIET, TAB_UNSELECTED_FILL, color_a,
 };
 
 fn paths_of_mark(cx: &mut VisualTestContext) -> Vec<String> {
@@ -288,6 +289,20 @@ fn drawn_in(cx: &mut VisualTestContext, name: &'static str) -> Vec<([f32; 4], St
     drawn.collect()
 }
 
+fn colours_inside(cx: &mut VisualTestContext, name: &'static str) -> HashSet<String> {
+    let [left, top, width, height] = place_of(cx, name);
+    let scale = cx.update(|w, _| w.scale_factor());
+    let scene = cx.scene();
+    let inside = scene.iter().filter_map(|line| {
+        let (at, look) = drawn_at(line)?;
+        let [x, y, w, h] = at.map(|n| n / scale);
+        let (x, y) = (x + w / 2., y + h / 2.);
+        let is_inside = x > left && x < left + width && y > top && y < top + height;
+        is_inside.then(|| colours_in(look))
+    });
+    inside.flatten().collect()
+}
+
 fn inks_of(cx: &mut VisualTestContext, name: &'static str) -> HashSet<String> {
     let drawn = drawn_in(cx, name).into_iter();
     let inks = drawn.filter(|(_, look)| look.contains(" sprite "));
@@ -431,12 +446,23 @@ fn fills_under(cx: &mut VisualTestContext, name: &'static str) -> Vec<String> {
     fills.collect()
 }
 
+const NOT_OF_THE_WINDOW: [u32; 3] = [CANVAS_DOT, TAB_UNSELECTED_FILL, SEND_QUIET];
+
 fn browns_of_window(cx: &mut VisualTestContext, name: &'static str) -> Vec<String> {
+    let browns = browns_other_than(cx, name, &NOT_OF_THE_WINDOW);
+    browns.iter().map(|shape| format!("{shape:?}")).collect()
+}
+
+fn browns_other_than(
+    cx: &mut VisualTestContext,
+    name: &'static str,
+    let_through: &[u32],
+) -> Vec<([f32; 4], String)> {
     let shapes = shapes_of_window(cx, name).into_iter();
-    let not_of_it = [CANVAS_DOT, TAB_UNSELECTED_FILL, SEND_QUIET].map(said_as);
-    let is_left = |colour: &String| is_brown(colour) && !not_of_it.contains(colour);
+    let let_through: Vec<_> = let_through.iter().copied().map(said_as).collect();
+    let is_left = |colour: &String| is_brown(colour) && !let_through.contains(colour);
     let browns = shapes.filter(|(_, look)| colours_in(look).iter().any(is_left));
-    browns.map(|shape| format!("{shape:?}")).collect()
+    browns.collect()
 }
 
 const OF_EVERY_KIND: &str = "A `name` in a line.
@@ -571,7 +597,24 @@ fn browns_beside_stop(cx: &mut VisualTestContext) -> Vec<String> {
     browns
 }
 
-const FIGURES: [&str; 7] = [
+fn browns_beside_the_signs_of_waiting(cx: &mut VisualTestContext) -> Vec<String> {
+    let [dot, tab, send] = NOT_OF_THE_WINDOW;
+    let mut browns = browns_other_than(cx, "win-1", &[dot, tab, send, PERM_CARD_LINE]);
+    if cx.debug_bounds("composer-stop").is_some() {
+        let of_stop = drawn_in(cx, "composer-stop");
+        browns.retain(|shape| !of_stop.contains(shape));
+    }
+    let [_, tab_top, _, tab_height] = place_of(cx, "win-tab-frame-1");
+    browns.retain(|([_, y, _, h], _)| y + h / 2. > tab_top + tab_height);
+    let [_, _, width, height] = place_of(cx, "win-1");
+    let is_frame = |([_, _, w, h], look): &([f32; 4], String)| {
+        *w > width - 4. && *h > height / 2. && numbers_of(&colours_in(look)[0])[3] == 0.
+    };
+    browns.retain(|shape| !is_frame(shape));
+    browns.iter().map(|shape| format!("{shape:?}")).collect()
+}
+
+const FIGURES: [&str; 8] = [
     r#"root = Flow("", ["ui[Client] -> d[Daemon]: socket", "d* -> db[SQLite]"])"#,
     r#"root = Col([a, h])
 a = Array("", ["2", "5*", "8"], ["1: mid"])
@@ -586,6 +629,7 @@ s = Steps("", [Step("One", "done", ""), Step("Two", "", "")])"#,
     r#"root = Walkthrough("", [f, g])
 f = Frame("One.", Array("", ["2", "5*"], []))
 g = Frame("Two.", Array("", ["2*", "5"], []))"#,
+    r#"root = Stack("", ["main", "read*"])"#,
 ];
 
 #[gpui::test]
@@ -768,5 +812,353 @@ fn the_stop_button_has_the_colours_of_the_send_button_of_its_cli(cx: &mut TestAp
             .map(|(_, look)| colours_in(&look)[0].clone())
             .collect();
         assert_eq!(fills, [own.send, own.send_ink].map(said_as), "{account}");
+    }
+}
+
+fn driver_of(account: i64) -> Driver {
+    match account {
+        4 => Driver::Codex,
+        3 => Driver::Antigravity,
+        _ => Driver::Claude,
+    }
+}
+
+fn asks(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    account: i64,
+    change: impl FnOnce(&mut PermissionRequest),
+) {
+    wb.update(cx, |t, _| {
+        t.live_mut().unwrap().model.nodes[1].status = NodeStatus::Streaming;
+    });
+    let mut ask = permission("r", 1);
+    ask.driver = driver_of(account);
+    change(&mut ask);
+    tell(wb, cx, Event::ControlRequest(ask));
+    super::cards::pause(wb, cx);
+}
+
+fn asks_with(wb: &Entity<Workbench>, cx: &mut VisualTestContext, account: i64, several: bool) {
+    asks(wb, cx, account, |ask| {
+        ask.tool_name = "AskUserQuestion".into();
+        ask.kind = crate::fixtures::kind_of("AskUserQuestion");
+        ask.input = json!({"questions": [{"question": "Which?", "multiSelect": several, "typed": true,
+            "options": [{"label": "A"}, {"label": "B"}]}]});
+    });
+}
+
+fn asks_to_edit_far_below_line_one(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    account: i64,
+) {
+    asks(wb, cx, account, |ask| {
+        ask.tool_name = "Edit".into();
+        ask.kind = crate::fixtures::kind_of("Edit");
+        ask.input = json!({"file_path": "a.rs"});
+        ask.files = vec![clerse_protocol::FilePatch {
+            path: "a.rs".into(),
+            hunks: vec![clerse_protocol::PatchHunk {
+                old_start: 40,
+                new_start: 40,
+                lines: ["-let a = 1;", "+let a = 2;"].map(String::from).to_vec(),
+            }],
+            ..Default::default()
+        }];
+    });
+}
+
+fn asks_about_the_folder(wb: &Entity<Workbench>, cx: &mut VisualTestContext, account: i64) {
+    let has_a_folder_card = |cli: &Driver| *cli != Driver::Codex;
+    let driver = Some(driver_of(account)).filter(has_a_folder_card);
+    let driver = driver.unwrap_or(Driver::Claude);
+    let send = Call::TurnSend {
+        node_id: 2,
+        prompt: "go".into(),
+        options: Default::default(),
+        attachments: vec![],
+        goes_on: true,
+    };
+    let record = json!({"project_id": 1, "driver": driver, "seen": "ab", "files": ["AGENTS.md"],
+        "problems": [],
+        "found": [{"kind": "whole", "file": "AGENTS.md", "name": "", "text": "be kind"}]});
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let why = clerse_protocol::RpcError::folder_question(driver, "/w", "ask");
+            let next = l.model.on_response(&send, Err(why));
+            l.model.on_response(&next[0], Ok(record));
+        });
+    });
+    draw(cx);
+}
+
+const UNREAD: &str = r"so \(\unknown{x}\)";
+const EMPTY: &str = r"so \(\frac{}{2}\)";
+
+fn says(wb: &Entity<Workbench>, cx: &mut VisualTestContext, text: &str) {
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.nodes[0].content.text = text.into();
+        l.dirty = true;
+    });
+    draw(cx);
+}
+
+fn writes(wb: &Entity<Workbench>, cx: &mut VisualTestContext, text: &str) {
+    wb.update_in(cx, Workbench::focus_composer);
+    wb.update(cx, |t, cx| {
+        t.input.update(cx, |e, cx| {
+            e.fill(text.into());
+            cx.emit(crate::chat::note_editor::NoteEvent::Edited);
+            cx.notify();
+        });
+    });
+    draw(cx);
+}
+
+fn selects_all_of_it(cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes("ctrl-a");
+    draw(cx);
+}
+
+fn describes(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    wb.update_in(cx, |t, w, cx| t.start_about_edit(1, w, cx));
+    draw(cx);
+}
+
+type Reach = fn(&Entity<Workbench>, &mut VisualTestContext, i64);
+
+struct Seen {
+    what: &'static str,
+    reach: Reach,
+    part: &'static str,
+    greys: &'static [Grey],
+}
+
+const STATES: [Seen; 14] = [
+    Seen {
+        what: "a permission card with a command",
+        reach: |wb, cx, account| asks(wb, cx, account, |_| {}),
+        part: "perm-card",
+        greys: &[CHAT_PILL, CHAT_METER],
+    },
+    Seen {
+        what: "a permission card with a diff",
+        reach: asks_to_edit_far_below_line_one,
+        part: "perm-card",
+        greys: &[CHAT_PILL, CHAT_METER, FIGURE_PANEL, CHAT_WINDOW],
+    },
+    Seen {
+        what: "a permission card with its reply box",
+        reach: |wb, cx, account| {
+            asks(wb, cx, account, |_| {});
+            cx.simulate_keystrokes("r");
+            draw(cx);
+            assert!(cx.debug_bounds("perm-reply-box").is_some());
+        },
+        part: "perm-card",
+        greys: &[CHAT_PILL],
+    },
+    Seen {
+        what: "a question with one answer",
+        reach: |wb, cx, account| asks_with(wb, cx, account, false),
+        part: "perm-card",
+        greys: &[CHAT_PILL, CHAT_METER],
+    },
+    Seen {
+        what: "a question answered in own words",
+        reach: |wb, cx, account| {
+            asks_with(wb, cx, account, false);
+            cx.simulate_keystrokes("3");
+            draw(cx);
+            assert!(cx.debug_bounds("question-field").is_some());
+        },
+        part: "perm-card",
+        greys: &[CHAT_PILL, CHAT_METER],
+    },
+    Seen {
+        what: "a question with several answers",
+        reach: |wb, cx, account| {
+            asks_with(wb, cx, account, true);
+            cx.simulate_keystrokes("1");
+            draw(cx);
+        },
+        part: "perm-card",
+        greys: &[CHAT_PILL, CHAT_METER, CHECKBOX_BORDER],
+    },
+    Seen {
+        what: "a folder card",
+        reach: asks_about_the_folder,
+        part: "perm-card",
+        greys: &[CHAT_PILL],
+    },
+    Seen {
+        what: "a selected word in the message box",
+        reach: |wb, cx, _| {
+            writes(wb, cx, "word");
+            selects_all_of_it(cx);
+        },
+        part: "switch-math",
+        greys: &[CHAT_RAISED, CHAT_LINE],
+    },
+    Seen {
+        what: "a selected word in a sent message that is edited",
+        reach: |wb, cx, _| {
+            wb.update_in(cx, |t, w, cx| t.start_msg_edit(1, 0, w, cx));
+            draw(cx);
+            selects_all_of_it(cx);
+        },
+        part: "switch-math",
+        greys: &[CHAT_RAISED, CHAT_LINE],
+    },
+    Seen {
+        what: "a formula that cannot be read, sent and in the message box",
+        reach: |wb, cx, _| {
+            says(wb, cx, UNREAD);
+            writes(wb, cx, UNREAD);
+        },
+        part: "composer-box",
+        greys: &[CHAT_CONTROL],
+    },
+    Seen {
+        what: "a formula that cannot be read in a sent message",
+        reach: |wb, cx, _| says(wb, cx, UNREAD),
+        part: "formulas",
+        greys: &[CHAT_CONTROL],
+    },
+    Seen {
+        what: "a formula with an empty place in a sent message",
+        reach: |wb, cx, _| says(wb, cx, EMPTY),
+        part: "formulas",
+        greys: &[QUOTE_LINE],
+    },
+    Seen {
+        what: "dots under what may be math",
+        reach: |wb, cx, _| {
+            writes(wb, cx, "");
+            cx.simulate_input("x^2 (24/7)");
+            draw(cx);
+        },
+        part: "composer-box",
+        greys: &[QUOTE_LINE],
+    },
+    Seen {
+        what: "the open form of the description",
+        reach: |wb, cx, _| describes(wb, cx),
+        part: "about-form",
+        greys: &[QUOTE_LINE],
+    },
+];
+
+#[gpui::test]
+fn the_cards_and_the_math_button_of_another_cli_have_no_brown_in_them(cx: &mut TestAppContext) {
+    let mut faults = vec![];
+    for account in [4, 3] {
+        for state in &STATES {
+            let (wb, cx) = app(cx, answered_by(account));
+            cx.update(|w, _| w.activate_window());
+            (state.reach)(&wb, cx, account);
+            later(cx, 2000);
+            let what = format!("account {account}, {}", state.what);
+            let browns = match state.part {
+                "perm-card" => browns_beside_the_signs_of_waiting(cx),
+                _ => browns_of_window(cx, "win-1"),
+            };
+            faults.extend((!browns.is_empty()).then(|| format!("{what}: {browns:#?}")));
+            let drawn = colours_inside(cx, state.part);
+            let agent = crate::derive::agent_look(driver_of(account));
+            let mut greys = state.greys.iter().map(|of| said_as(agent.grey(*of)));
+            let missing = greys.find(|grey| !drawn.contains(grey));
+            faults.extend(missing.map(|grey| format!("{what}: no {grey}")));
+            cx.update(|w, _| w.remove_window());
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+#[gpui::test]
+fn the_math_words_of_a_box_without_the_caret_have_no_brown_in_them(cx: &mut TestAppContext) {
+    for account in [4, 3] {
+        let mut nodes = chat(NodeStatus::Done);
+        nodes.iter_mut().for_each(|n| n.account_id = account);
+        let (wb, cx) = app(cx, nodes);
+        super::unsent::select(&wb, cx, 2);
+        writes(&wb, cx, UNREAD);
+        super::unsent::select(&wb, cx, 3);
+        later(cx, 2000);
+        let agent = crate::derive::agent_look(driver_of(account));
+        let drawn = colours_inside(cx, "box-1");
+        let grey = said_as(agent.grey(CHAT_CONTROL));
+        assert!(
+            drawn.contains(&grey),
+            "account {account}: no {grey} in {drawn:?}"
+        );
+        let browns = browns_of_window(cx, "win-1");
+        assert!(browns.is_empty(), "account {account}: {browns:#?}");
+    }
+}
+
+fn fill_and_line_of_button(cx: &mut VisualTestContext) -> HashSet<String> {
+    later(cx, 2000);
+    let button = drawn_in(cx, "switch-math").into_iter();
+    let button = button.filter(|(_, look)| look.contains(" quad "));
+    let colours = button.flat_map(|(_, look)| colours_in(&look));
+    colours.filter(|c| numbers_of(c)[3] > 0.).collect()
+}
+
+fn button_and_formula(cx: &mut VisualTestContext) -> (HashSet<String>, bool, bool) {
+    let button = fill_and_line_of_button(cx);
+    let words = colours_inside(cx, "note-editor");
+    let has = |colour| words.contains(&said_as(colour));
+    (button, has(SEGMENT_SELECTED), has(CHAT_CONTROL.codex))
+}
+
+#[gpui::test]
+fn the_math_button_follows_the_chat_that_shows_the_box(cx: &mut TestAppContext) {
+    let of = |agent: AgentLook| {
+        let button = [CHAT_RAISED, CHAT_LINE].map(|of| said_as(agent.grey(of)));
+        let is_claude = agent == AgentLook::Claude;
+        (HashSet::from(button), is_claude, !is_claude)
+    };
+    let selected = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        writes(wb, cx, UNREAD);
+        selects_all_of_it(cx);
+        button_and_formula(cx)
+    };
+    let (wb, new) = app(cx, vec![]);
+    assert_eq!(selected(&wb, new), of(AgentLook::Claude));
+    pick_model(&wb, new, 3, PickAt::Model(0));
+    assert_eq!(selected(&wb, new), of(AgentLook::Codex), "nothing is sent");
+    pick_model(&wb, new, 1, PickAt::Model(0));
+    assert_eq!(selected(&wb, new), of(AgentLook::Claude), "picked back");
+    let mut nodes = answered_by(4);
+    for (id, parent, role) in [(10, None, Role::User), (11, Some(10), Role::Assistant)] {
+        nodes.push(node(id, parent, role));
+    }
+    let (wb, two) = app(cx, nodes);
+    for (picked, agent) in [
+        (2, AgentLook::Codex),
+        (11, AgentLook::Claude),
+        (2, AgentLook::Codex),
+    ] {
+        super::unsent::select(&wb, two, picked);
+        assert_eq!(selected(&wb, two), of(agent), "message {picked}");
+    }
+}
+
+#[gpui::test]
+fn the_math_button_under_the_pointer_has_a_grey_of_its_cli(cx: &mut TestAppContext) {
+    for account in [1, 4, 3] {
+        let (wb, cx) = app(cx, answered_by(account));
+        writes(&wb, cx, "word");
+        selects_all_of_it(cx);
+        later(cx, 2000);
+        let at = cx.debug_bounds("switch-math").unwrap().center();
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        let button = fill_and_line_of_button(cx);
+        let agent = crate::derive::agent_look(driver_of(account));
+        let own = [CHAT_CONTROL, CHAT_LINE].map(|of| said_as(agent.grey(of)));
+        assert_eq!(button, HashSet::from(own), "account {account}");
     }
 }

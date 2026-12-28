@@ -163,7 +163,8 @@ impl ThreadWindow {
                 let pill = self.attempts_beside(i, attempts);
                 let bubble = self.msg_editor(i, size).unwrap_or_else(|| {
                     let ink = if *unsent { UNSENT_TEXT } else { TEXT };
-                    let formulas = ui::words_with_formulas(("formulas", i), blocks, bsize, ink);
+                    let formulas =
+                        ui::words_with_formulas(("formulas", i), blocks, bsize, ink, agent);
                     let md = formulas.map_or_else(
                         || {
                             (ui::markdown_shared(blocks.clone(), bsize).color(ink))
@@ -308,17 +309,20 @@ impl ThreadWindow {
                             .debug_selector(move || format!("answer-{id}-{i}-{n}"))
                             .child(ui::question_option(
                                 ("answer", k),
-                                key,
+                                ui::CardKey {
+                                    key: key.into(),
+                                    primary: k == 0,
+                                    off: false,
+                                    agent,
+                                },
                                 label.clone(),
-                                k == 0,
-                                false,
                                 None,
                                 click,
                             ))
                             .into_any_element()
                     })
                     .collect();
-                ui::question_card(question, None, "", false, rows).into_any_element()
+                ui::question_card(question, None, "", false, rows, agent).into_any_element()
             }
             Item::Folder(f, later) => {
                 use clerse_protocol::{
@@ -362,7 +366,8 @@ impl ThreadWindow {
                         .into_any_element()
                 });
                 let parts = f.parts.iter().map(|p| (p.label.clone(), p.texts.clone()));
-                ui::folder_card(title, parts, f.question.clone(), buttons, note).into_any_element()
+                ui::folder_card(title, parts, f.question.clone(), buttons, note, agent)
+                    .into_any_element()
             }
             Item::Permission(p) if p.is_question() => {
                 let field = (self.perm_reply.as_ref()).filter(|_| p.active);
@@ -375,7 +380,8 @@ impl ThreadWindow {
                     .map(|(k, o)| {
                         if let Some(input) = field.filter(|_| Some(k) == other) {
                             let input = input.clone().into_any_element();
-                            return ui::question_field(o.key.clone(), input).into_any_element();
+                            return ui::question_field(o.key.clone(), input, agent)
+                                .into_any_element();
                         }
                         let primary = field.is_none() && option_role(o) == OptionRole::Primary;
                         let on = decision_key(p, o).map(|key| {
@@ -385,10 +391,13 @@ impl ThreadWindow {
                         let sel = on.as_ref().map(|(key, _)| format!("decide-{id}-{i}-{key}"));
                         let row = ui::question_option(
                             ("decide", k),
-                            o.key.clone(),
+                            ui::CardKey {
+                                key: o.key.clone().into(),
+                                primary,
+                                off: !p.active,
+                                agent,
+                            },
                             o.label.clone(),
-                            primary,
-                            !p.active,
                             o.picked,
                             move |e, w, cx| {
                                 if let Some((_, f)) = &on {
@@ -409,6 +418,7 @@ impl ThreadWindow {
                     &ui::perm_timeout_label(p.seconds_left, keys),
                     ui::perm_timeout_soon(p.seconds_left),
                     rows,
+                    agent,
                 )
                 .into_any_element()
             }
@@ -416,21 +426,24 @@ impl ThreadWindow {
                 let command = if p.whole { "" } else { &p.command };
                 let time_left = ui::perm_timeout_label(p.seconds_left, self.card_keys(p));
                 let on_more = Rc::new(self.emit_ring(WinEvent::AskMore(id, p.request_id.clone())));
-                let facts = perm_preview(p, &format!("{id}-{i}"), on_more);
+                let facts = perm_preview(p, &format!("{id}-{i}"), agent, on_more);
                 let room = self.row_width(big, column);
                 let buttons = p
                     .options
                     .iter()
                     .enumerate()
                     .map(|(k, o)| {
-                        let primary = option_role(o) == OptionRole::Primary;
+                        let cap = ui::CardKey {
+                            key: o.key.clone().into(),
+                            primary: option_role(o) == OptionRole::Primary,
+                            off: !p.active,
+                            agent,
+                        };
                         let Some(key) = decision_key(p, o) else {
                             return ui::perm_key_button(
                                 ("decide", k),
-                                o.key.clone(),
+                                cap,
                                 o.label.clone(),
-                                primary,
-                                !p.active,
                                 |_, _, _| {},
                             )
                             .into_any_element();
@@ -439,10 +452,8 @@ impl ThreadWindow {
                         let short = short.filter(|_| !ui::perm_key_fits(&o.label, room));
                         let button = ui::perm_key_button(
                             ("decide", k),
-                            o.key.clone(),
+                            cap,
                             short.unwrap_or(&o.label).clone(),
-                            primary,
-                            !p.active,
                             self.emit_click(WinEvent::Decide(id, p.request_id.clone(), key)),
                         )
                         .when_some(o.tip.as_ref().or(short.map(|_| &o.label)), |b, tip| {
@@ -461,6 +472,7 @@ impl ThreadWindow {
                     time_left: &time_left,
                     soon: ui::perm_timeout_soon(p.seconds_left),
                     preview: facts,
+                    agent,
                 };
                 if let Some(input) = &self.perm_reply
                     && p.active

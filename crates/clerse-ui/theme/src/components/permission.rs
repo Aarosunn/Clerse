@@ -29,11 +29,18 @@ pub enum CardKeys {
     Elsewhere,
 }
 
-fn perm_kbd(key: SharedString, primary: bool, off: bool) -> Div {
-    let (bg, fg) = if primary {
+pub struct CardKey {
+    pub key: SharedString,
+    pub primary: bool,
+    pub off: bool,
+    pub agent: AgentLook,
+}
+
+fn perm_kbd(of: CardKey) -> Div {
+    let (bg, fg) = if of.primary {
         (MODE_REQUEST, MODE_REQUEST_TEXT)
     } else {
-        (WAIT_KBD, PERM_CARD_TEXT)
+        (of.agent.grey(WAIT_KBD), PERM_CARD_TEXT)
     };
     div()
         .flex_none()
@@ -42,13 +49,13 @@ fn perm_kbd(key: SharedString, primary: bool, off: bool) -> Div {
         .px(u(4.))
         .rounded(u(5.))
         .bg(color(bg))
-        .when(off, |d| d.opacity(DIM_OPACITY))
+        .when(of.off, |d| d.opacity(DIM_OPACITY))
         .flex()
         .items_center()
         .justify_center()
-        .child(match key.as_ref() {
+        .child(match of.key.as_ref() {
             "enter" => icon(Icon::CornerDownLeft, u(11.), color(fg)).into_any_element(),
-            _ => (mono(12., fg).font_weight(WEIGHT_SEMIBOLD).child(key)).into_any_element(),
+            _ => (mono(12., fg).font_weight(WEIGHT_SEMIBOLD).child(of.key)).into_any_element(),
         })
 }
 
@@ -63,10 +70,8 @@ pub fn perm_key_fits(label: &str, column: f32) -> bool {
 
 pub fn perm_key_button(
     id: impl Into<ElementId>,
-    key: impl Into<SharedString>,
+    key: CardKey,
     label: impl Into<SharedString>,
-    primary: bool,
-    off: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     div()
@@ -84,7 +89,7 @@ pub fn perm_key_button(
         .cursor_pointer()
         .hover(|s| s.bg(color_a(PERM_HOVER)))
         .on_click(on_click)
-        .child(perm_kbd(key.into(), primary, off))
+        .child(perm_kbd(key))
         .child(
             text(TYPE_PERM_KEY, PERM_MUTED)
                 .min_w_0()
@@ -96,13 +101,12 @@ pub fn perm_key_button(
 
 pub fn question_option(
     id: impl Into<ElementId>,
-    key: impl Into<SharedString>,
+    key: CardKey,
     label: impl Into<SharedString>,
-    primary: bool,
-    off: bool,
     picked: Option<bool>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    let agent = key.agent;
     div()
         .id(id)
         .group("question-option")
@@ -117,8 +121,8 @@ pub fn question_option(
         .cursor_pointer()
         .hover(|s| s.bg(color_a(PERM_HOVER)))
         .on_click(on_click)
-        .child(perm_kbd(key.into(), primary, off))
-        .children(picked.map(|on| super::markdown::task_box(on, TYPE_PERM, AgentLook::Claude)))
+        .child(perm_kbd(key))
+        .children(picked.map(|on| super::markdown::task_box(on, TYPE_PERM, agent)))
         .child(
             text(TYPE_PERM, QUESTION_OPTION)
                 .min_w_0()
@@ -128,7 +132,13 @@ pub fn question_option(
         )
 }
 
-pub fn question_field(key: impl Into<SharedString>, input: AnyElement) -> Div {
+pub fn question_field(key: impl Into<SharedString>, input: AnyElement, agent: AgentLook) -> Div {
+    let key = CardKey {
+        key: key.into(),
+        primary: true,
+        off: false,
+        agent,
+    };
     div()
         .debug_selector(|| "question-field".into())
         .w_full()
@@ -136,7 +146,7 @@ pub fn question_field(key: impl Into<SharedString>, input: AnyElement) -> Div {
         .items_center()
         .gap(u(9.))
         .pl(u(5.))
-        .child(perm_kbd(key.into(), true, false))
+        .child(perm_kbd(key))
         .child(
             div()
                 .flex_1()
@@ -204,7 +214,7 @@ fn perm_header(title: &str, command: &str, time_left: &str, soon: bool) -> Div {
         })
 }
 
-fn perm_box() -> Div {
+fn perm_box(agent: AgentLook) -> Div {
     div()
         .debug_selector(|| "perm-card".into())
         .w_full()
@@ -214,7 +224,7 @@ fn perm_box() -> Div {
         .flex_col()
         .gap(u(9.))
         .rounded(u(9.))
-        .bg(color(PERM_CARD_BG))
+        .bg(color(agent.grey(PERM_CARD_BG)))
         .border_1()
         .border_color(color(PERM_CARD_LINE))
 }
@@ -230,7 +240,7 @@ fn perm_place(card: Div) -> Div {
 
 pub fn permission_card_with_soon(ask: PermAsk, buttons: Vec<AnyElement>) -> Div {
     perm_place(
-        perm_box()
+        perm_box(ask.agent)
             .child(perm_header(ask.title, ask.command, ask.time_left, ask.soon))
             .children(ask.preview)
             .child(
@@ -316,9 +326,10 @@ pub fn question_card(
     time_left: &str,
     soon: bool,
     rows: Vec<AnyElement>,
+    agent: AgentLook,
 ) -> Div {
     perm_place(
-        perm_box()
+        perm_box(agent)
             .child(
                 div()
                     .flex()
@@ -354,6 +365,7 @@ pub struct PermAsk<'a> {
     pub time_left: &'a str,
     pub soon: bool,
     pub preview: Option<AnyElement>,
+    pub agent: AgentLook,
 }
 
 pub fn permission_card_reply(
@@ -404,7 +416,7 @@ pub fn permission_card_reply(
                 ),
         );
     perm_place(
-        perm_box()
+        perm_box(ask.agent)
             .child(perm_header(ask.title, ask.command, ask.time_left, ask.soon))
             .children(ask.preview)
             .child(reply_box),
@@ -417,6 +429,7 @@ pub fn folder_card(
     question: SharedString,
     buttons: impl IntoIterator<Item = AnyElement>,
     note: &'static str,
+    agent: AgentLook,
 ) -> Div {
     let line = |ink, size, words: SharedString| {
         text(size, ink)
@@ -425,7 +438,7 @@ pub fn folder_card(
             .child(words)
     };
     perm_place(
-        perm_box()
+        perm_box(agent)
             .child(line(PERM_CARD_TEXT, TYPE_PERM, title.into()))
             .children(parts.map(|(label, texts)| {
                 div()

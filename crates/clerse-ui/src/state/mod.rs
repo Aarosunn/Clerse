@@ -395,6 +395,7 @@ pub struct Model {
     pub(crate) keys_to_box: bool,
     pub(crate) coming: coming::AllComing,
     pub(crate) canvas: canvas::Canvas,
+    repos: repos::Repos,
     shown_edits_out: Vec<(NodeId, String)>,
     pub(crate) shown_edits_back: Vec<(NodeId, String)>,
     cwd: String,
@@ -576,6 +577,7 @@ impl Model {
             keys_to_box: false,
             coming: Default::default(),
             canvas: Default::default(),
+            repos: Default::default(),
             shown_edits_out: vec![],
             shown_edits_back: vec![],
             menu: MenuState::default(),
@@ -977,6 +979,7 @@ pub mod no_daemon;
 mod notes;
 mod outputs;
 mod picked_mode;
+mod repos;
 mod send;
 pub(crate) use send::{Answered, inherited_options};
 pub mod shells;

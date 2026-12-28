@@ -39,14 +39,16 @@ pub struct FormulaText {
     id: ElementId,
     text: SharedString,
     tiny_as_typed: bool,
+    agent: AgentLook,
 }
 
 impl FormulaText {
-    pub fn of(id: impl Into<ElementId>, text: &str) -> Option<Self> {
+    pub fn of(id: impl Into<ElementId>, text: &str, agent: AgentLook) -> Option<Self> {
         text.contains("\\(").then(|| Self {
             id: id.into(),
             text: text.to_owned().into(),
             tiny_as_typed: false,
+            agent,
         })
     }
 
@@ -63,13 +65,14 @@ pub fn words_with_formulas(
     blocks: &Blocks,
     size: f32,
     ink: u32,
+    agent: AgentLook,
 ) -> Option<Div> {
     let Block::Paragraph(runs) = blocks.iter().next().filter(|_| blocks.len() == 1)? else {
         return None;
     };
     let [words] = &runs[..] else { return None };
     let is_plain = words.same_style(&Inline::default());
-    let drawn = FormulaText::of(id, &words.text)
+    let drawn = FormulaText::of(id, &words.text, agent)
         .filter(|_| is_plain)?
         .tiny_ones_as_typed();
     let text = text(size, ink).line_height(gpui::relative(BUBBLE_LINE));
@@ -230,6 +233,6 @@ impl Element for FormulaText {
         cx: &mut App,
     ) {
         let ink = window.text_style().color;
-        page.paint(bounds.origin, ink, window, cx);
+        page.paint(bounds.origin, (ink, self.agent), window, cx);
     }
 }

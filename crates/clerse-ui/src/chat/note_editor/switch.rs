@@ -70,7 +70,7 @@ impl NoteEditor {
             Kind::Text => "Text",
         };
         let press = cx.listener(|e, _: &ClickEvent, w, cx| e.switch_math(&SwitchMath, w, cx));
-        let button = ui::switch_button(name).on_click(press);
+        let button = ui::switch_button(name, self.agent).on_click(press);
         let editor = cx.entity();
         let place = move |_, window: &mut Window, cx: &mut App| {
             let rows = editor.read(cx).selected_rows()?;

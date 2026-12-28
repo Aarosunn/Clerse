@@ -110,11 +110,18 @@ impl FormulaPage {
         px(self.page.height())
     }
 
-    pub fn paint(&self, origin: Point<Pixels>, ink: Hsla, window: &mut Window, cx: &mut App) {
+    pub fn paint(
+        &self,
+        origin: Point<Pixels>,
+        (ink, agent): (Hsla, AgentLook),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let mut brush = Brush {
             of: self,
             origin,
             ink,
+            agent,
             window,
         };
         for words in &self.page.words {
@@ -167,13 +174,20 @@ impl FormulaPage {
             .collect()
     }
 
-    pub fn dots(&self, range: &Range<usize>, origin: Point<Pixels>, window: &mut Window) {
+    pub fn dots(
+        &self,
+        range: &Range<usize>,
+        origin: Point<Pixels>,
+        agent: AgentLook,
+        window: &mut Window,
+    ) {
+        let ink = color(agent.grey(QUOTE_LINE));
         let (every, dot) = (self.look.px(DOT_EVERY), px(self.look.px(DOT)));
         for area in self.under(range) {
             for n in 0..=(area.w / every).floor() as usize {
                 let at = point(px(area.x + n as f32 * every), px(area.y + area.h / 2.));
                 let bounds = Bounds::new(origin + at, size(dot, dot));
-                window.paint_quad(fill(bounds, color(TEXT_FAINT)).corner_radii(dot / 2.));
+                window.paint_quad(fill(bounds, ink).corner_radii(dot / 2.));
             }
         }
     }
@@ -193,6 +207,7 @@ struct Brush<'a> {
     of: &'a FormulaPage,
     origin: Point<Pixels>,
     ink: Hsla,
+    agent: AgentLook,
     window: &'a mut Window,
 }
 
@@ -269,8 +284,9 @@ impl Brush<'_> {
             }
             Ink::Empty { w, h } => {
                 let bounds = Bounds::new(at, size(px(*w), px(*h)));
-                let empty = fill(bounds, color(TEXT_FAINT)).corner_radii(px(self.of.look.px(2.)));
-                self.window.paint_quad(empty);
+                let empty = fill(bounds, color(self.agent.grey(QUOTE_LINE)));
+                let round = px(self.of.look.px(2.));
+                self.window.paint_quad(empty.corner_radii(round));
             }
             Ink::Code {
                 text,
@@ -280,7 +296,7 @@ impl Brush<'_> {
                 down,
             } => {
                 let bounds = Bounds::new(at - point(px(0.), px(*up)), size(px(*w), px(up + down)));
-                let back = fill(bounds, color(SEGMENT_SELECTED));
+                let back = fill(bounds, color(self.agent.grey(FORMULA_UNREAD)));
                 let round = px(self.of.look.px(4.));
                 self.window.paint_quad(back.corner_radii(round));
                 let line = self.shape(
