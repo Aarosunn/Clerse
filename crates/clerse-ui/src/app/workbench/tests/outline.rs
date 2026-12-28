@@ -43,6 +43,16 @@ fn row_of_chats(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestC
     (wb, cx)
 }
 
+fn standing_at(wb: &Entity<Workbench>, cx: &mut VisualTestContext, near: f64, far: f64) {
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.layout.as_mut().unwrap().sections =
+            vec![stored(1, 0.), stored(10, near), stored(20, far)];
+        l.dirty = true;
+    });
+    draw(cx);
+}
+
 fn with_branch(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
@@ -433,6 +443,7 @@ fn a_popup_of_a_branch_under_the_chat_is_gone_round_too(cx: &mut TestAppContext)
 #[gpui::test]
 fn the_fan_is_gone_round_and_moves_no_section(cx: &mut TestAppContext) {
     let (wb, cx) = row_of_chats(cx);
+    standing_at(&wb, cx, -548., -1056.);
     with_branch(&wb, cx);
     let other = mark(cx, 10);
     open_left(&wb, cx);
@@ -449,6 +460,78 @@ fn the_fan_is_gone_round_and_moves_no_section(cx: &mut TestAppContext) {
     assert!(round[0] < own - 60., "past the box: {round:?}");
     assert!(near(edge - round[0], CLEAR + HALF_LINE), "{edge} {round:?}");
     assert_eq!(mark(cx, 10), other, "a hover moves no section");
+}
+
+fn with_buttons(wb: &Entity<Workbench>, cx: &mut VisualTestContext, agents: bool, shells: bool) {
+    wb.update(cx, |t, cx| {
+        let l = t.live_mut().unwrap();
+        let can = &mut l.model.accounts[0].capabilities;
+        (can.agents, can.shells) = (agents, shells);
+        l.dirty = true;
+        cx.notify();
+    });
+}
+
+fn between_the_lines(cx: &mut VisualTestContext) -> f32 {
+    line(cx)[0] - (f32::from(mark(cx, 10).right()) + HALF_LINE)
+}
+
+#[gpui::test]
+fn the_closest_chat_stands_aside_until_the_fan_is_gone(cx: &mut TestAppContext) {
+    let (wb, cx) = row_of_chats(cx);
+    let step = 428. + f64::from(crate::canvas::relax::GAP);
+    standing_at(&wb, cx, -step, -2. * step);
+    with_branch(&wb, cx);
+    let places = |cx: &mut VisualTestContext| [10, 20].map(|id| rect_of(&wb, cx, id));
+    let home = places(cx);
+    sent(&wb, cx);
+    for (count, agents, shells) in [(2, false, false), (3, true, false), (4, true, true)] {
+        with_buttons(&wb, cx, agents, shells);
+        open_left(&wb, cx);
+        let mut gaps = vec![];
+        for _ in 0..40 {
+            gaps.push(between_the_lines(cx));
+            cx.next_frame();
+        }
+        let more = ["radial-agents", "radial-shells"].map(|b| cx.debug_bounds(b).is_some());
+        assert_eq!(more, [agents, shells], "{count} buttons");
+        let open = between_the_lines(cx);
+        assert!(near(open, 24. - 2. * HALF_LINE), "{count}: {open}");
+        let aside = places(cx);
+        assert!(aside[0].x < home[0].x, "{count}: {aside:?}");
+        assert!(
+            near(home[1].x - aside[1].x, home[0].x - aside[0].x),
+            "{count}: the next keeps its 80: {aside:?}"
+        );
+        cx.simulate_mouse_move(point(px(1500.), px(900.)), None, Modifiers::default());
+        for _ in 0..60 {
+            cx.next_frame();
+            gaps.push(between_the_lines(cx));
+        }
+        assert!(gaps.iter().all(|gap| *gap > 0.), "{count}: {gaps:?}");
+        assert_eq!(cx.debug_bounds("radial-fan"), None, "{count}: it is gone");
+        assert_eq!(places(cx), home, "{count}: back in its exact place");
+    }
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    draw(cx);
+    let saved = sections_saved(&sent(&wb, cx)).concat();
+    assert_eq!(saved, vec![], "only drawn");
+}
+
+#[gpui::test]
+fn a_fan_that_gets_more_buttons_gets_more_room(cx: &mut TestAppContext) {
+    let (wb, cx) = row_of_chats(cx);
+    with_buttons(&wb, cx, false, false);
+    with_branch(&wb, cx);
+    open_left(&wb, cx);
+    frames(cx, 40);
+    let two = rect_of(&wb, cx, 10);
+    with_buttons(&wb, cx, true, false);
+    frames(cx, 40);
+    let open = between_the_lines(cx);
+    assert!(near(open, 24. - 2. * HALF_LINE), "{open}");
+    assert!(rect_of(&wb, cx, 10).x < two.x - 10., "it went on: {two:?}");
 }
 
 #[gpui::test]

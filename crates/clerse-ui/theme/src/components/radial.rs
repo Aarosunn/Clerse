@@ -153,6 +153,10 @@ fn fan_reach(hub: f32, items: &[f32]) -> Reach {
     }
 }
 
+pub fn fan_open_reach(n: usize) -> Reach {
+    fan_reach(1., &vec![1.; n])
+}
+
 pub fn fan_hit(anchor: Point<f32>, p: Point<f32>) -> bool {
     let dx = anchor.x - p.x;
     let dy = p.y - anchor.y;
@@ -300,7 +304,7 @@ pub fn arc_fan(
         reached.set(if closing {
             fan_reach(hub, &items)
         } else {
-            let open = fan_reach(1., &vec![1.; n]);
+            let open = fan_open_reach(n);
             Reach {
                 out: open.out * motion::LEFT_POPUP_IN.at(ms),
                 ..open
