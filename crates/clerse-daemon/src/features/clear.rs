@@ -84,21 +84,13 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
     }
     // Branches of the cleared messages become chats of their own (ADR 0015, `detached_from`).
     let window_ids: HashSet<NodeId> = nodes.iter().map(|n| n.id).collect();
-    let epoch_ids: HashSet<NodeId> = epoch_nodes.iter().map(|n| n.id).collect();
-    let visible = app
-        .store
-        .list_visible_nodes(node.project_id)
-        .map_err(internal)?;
-    let branch_heads: Vec<NodeId> = visible
-        .iter()
-        .filter(|n| {
-            let made_at = n.content.branch_of.filter(|_| n.is_branch());
-            (n.parent_id.into_iter().chain(made_at)).any(|id| epoch_ids.contains(&id))
-                && !window_ids.contains(&n.id)
-                && n.content.resend_of.is_none()
-        })
-        .map(|n| n.id)
-        .collect();
+    let epoch_ids: Vec<NodeId> = epoch_nodes.iter().map(|n| n.id).collect();
+    let mut branch_heads = vec![];
+    for id in app.store.made_at(&epoch_ids).map_err(internal)? {
+        if !window_ids.contains(&id) && !app.store.is_hidden(id).map_err(internal)? {
+            branch_heads.push(id);
+        }
+    }
     let changed = app
         .store
         .clear_window(head, new_epoch, &replaced, &branch_heads, now_ms())
