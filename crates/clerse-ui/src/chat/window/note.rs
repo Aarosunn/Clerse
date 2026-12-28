@@ -10,7 +10,7 @@ use super::in_sight::{Stays, redraw_when_out};
 use super::{ThreadWindow, WinEvent};
 use crate::canvas::{paint::scale_of, scene::Body};
 use crate::chat::note_editor::{NoteEditor, NoteEvent, Room};
-use crate::markdown::{Parse, Parsed, Place, Places, parse_file, parse_with_checkboxes};
+use crate::markdown::{Parse, Parsed, Place, parse_file, parse_with_checkboxes};
 use crate::viewer::lines::place_after;
 
 pub(super) struct NoteSlot {
@@ -76,7 +76,7 @@ impl Rendered {
     }
 
     fn place(&self, byte: usize) -> Option<Place> {
-        Places::read(&self.page.source).place(byte)
+        self.page.places().place(byte)
     }
 
     fn middle_of_line(&self, byte: usize) -> Option<Pixels> {
@@ -367,7 +367,7 @@ impl ThreadWindow {
             return;
         }
         let r = &s.rendered;
-        let byte = (r.texts.nearest(at)).map_or(0, |p| Places::read(&r.page.source).byte(p));
+        let byte = (r.texts.nearest(at)).map_or(0, |p| r.page.places().byte(p));
         s.turn(TextShown::Source, byte, top, cx);
         s.editor.update(cx, |e, cx| e.put_caret(byte, cx));
         let focus = s.editor.read(cx).focus.clone();

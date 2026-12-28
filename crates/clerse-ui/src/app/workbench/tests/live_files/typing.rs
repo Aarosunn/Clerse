@@ -273,6 +273,15 @@ fn leaving_the_editor_keeps_the_line_though_a_list_above_it_grew(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn a_new_line_of_others_lights_the_head_of_an_md_card(cx: &mut TestAppContext) {
+    let (_dir, path) = file_with("---\nname: x\n---\nlast\n");
+    let (wb, cx) = open_typable(&path, cx);
+    replaced(&path, "---\nname: x\nmore: y\n---\nlast\n");
+    pass(&wb, cx, SECOND);
+    assert_eq!(lit_rows(CARD, cx), ["name:x", "more:y"]);
+}
+
+#[gpui::test]
 fn only_what_others_wrote_in_an_md_card_is_lit(cx: &mut TestAppContext) {
     let (_dir, path) = file_with("- [ ] Quick\n- [ ] two\n\nlast\n");
     let (wb, cx) = open_typable(&path, cx);

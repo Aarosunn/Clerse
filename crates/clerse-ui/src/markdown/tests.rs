@@ -17,7 +17,9 @@ fn text_of(bs: &[Block]) -> String {
     fn go(bs: &[Block], out: &mut String) {
         for b in bs {
             match b {
-                Block::Paragraph(v) | Block::Heading { inlines: v, .. } => inl(v, out),
+                Block::FileHead(v) | Block::Paragraph(v) | Block::Heading { inlines: v, .. } => {
+                    inl(v, out);
+                }
                 Block::List { items, .. } => items.iter().for_each(|i| go(&i.blocks, out)),
                 Block::CodeBlock { text, .. } | Block::Formula(text) => out.push_str(text),
                 Block::Quote(b) => go(b, out),
@@ -410,7 +412,9 @@ fn links_of(blocks: &[Block]) -> Vec<(String, String)> {
     let mut out = vec![];
     for b in blocks {
         match b {
-            Block::Paragraph(v) | Block::Heading { inlines: v, .. } => of_runs(v, &mut out),
+            Block::FileHead(v) | Block::Paragraph(v) | Block::Heading { inlines: v, .. } => {
+                of_runs(v, &mut out);
+            }
             Block::List { items, .. } => {
                 items.iter().for_each(|i| out.extend(links_of(&i.blocks)));
             }
@@ -1513,6 +1517,46 @@ fn a_place_in_rendered_text_is_found_in_its_source() {
         assert_eq!(&source[byte..], from, "{part:?} in {source:?}");
         assert_eq!(places.place(byte), Some(place), "{part:?} in {source:?}");
     }
+}
+
+#[test]
+fn a_place_in_and_below_the_head_of_a_file_is_found_in_its_source() {
+    let head = "---\nname: ü *x*\n\n- [ ] https://x.y/a*b*\n--- \n";
+    let source = format!("{head}\n# One\nÖ *two*\nmore\n- [ ] `a\n  b`\n\n#");
+    let page = Parsed::of(source.clone(), parse_file);
+    let places = page.places();
+    let blocks = parse_file(&source).0;
+    let shown: Vec<_> = texts(&blocks).iter().map(|runs| runs.concat()).collect();
+    let lines = "name: ü *x*\n\n- [ ] https://x.y/a*b*";
+    assert_eq!(shown, [lines, "One", "Ö two more", "a b", ""]);
+    let mut last = None;
+    for (text, shown) in shown.iter().enumerate() {
+        for (at, c) in shown.char_indices() {
+            let place = Place { text, at };
+            let byte = places.byte(place);
+            assert!(is_written_at(c, &source, byte), "{c:?} at {byte}");
+            assert!(last < Some(byte), "{c:?} at {byte}");
+            assert_eq!(places.place(byte), Some(place));
+            last = Some(byte);
+        }
+    }
+    let table = [
+        (0, "ü", "ü *x*"),
+        (0, "x.y", "x.y/a*b*\n--- "),
+        (1, "One", "One\nÖ"),
+        (2, "two", "two*\nmore"),
+        (3, "b", "b`\n\n#"),
+    ];
+    for (text, part, from) in table {
+        let at = shown[text].find(part).unwrap();
+        let byte = places.byte(Place { text, at });
+        assert!(source[byte..].starts_with(from), "{part}: {byte}");
+    }
+    let end_of_head = places.byte(Place { text: 0, at: 99 });
+    assert_eq!(&source[end_of_head..head.len()], "\n--- \n");
+    let empty = places.byte(Place { text: 4, at: 0 });
+    assert_eq!(empty, source.len());
+    assert_eq!(places.place(0), Some(Place { text: 0, at: 0 }));
 }
 
 #[test]
