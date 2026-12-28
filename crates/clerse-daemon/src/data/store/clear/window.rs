@@ -1,3 +1,4 @@
+use super::super::attempts::attempts_on;
 use super::super::{DbResult, Store};
 use clerse_protocol::{Node, NodeId};
 use rusqlite::{Connection, OptionalExtension};
@@ -133,7 +134,22 @@ fn window_path(db: &Connection, node_id: NodeId) -> DbResult<Option<WindowPath>>
     Ok(path)
 }
 
-fn window_line_ids(db: &Connection, head: NodeId) -> DbResult<Vec<NodeId>> {
+pub(in crate::data::store) fn window_ids(db: &Connection, head: NodeId) -> DbResult<Vec<NodeId>> {
+    let mut ids = Vec::new();
+    let mut messages = vec![head];
+    while let Some(first) = messages.pop() {
+        for id in attempts_on(db, first)? {
+            messages.extend(continuation(&children(db, id)?));
+            ids.push(id);
+        }
+    }
+    Ok(ids)
+}
+
+pub(in crate::data::store) fn window_line_ids(
+    db: &Connection,
+    head: NodeId,
+) -> DbResult<Vec<NodeId>> {
     let mut down = db.prepare_cached(WINDOW_DOWN)?;
     let mut line: Vec<NodeId> = Vec::new();
     let mut next = Some(head);
@@ -228,15 +244,10 @@ impl Store {
     }
 
     pub(crate) fn window_nodes(&self, head: NodeId) -> DbResult<Vec<Node>> {
-        let mut nodes = Vec::new();
-        let mut messages = vec![head];
-        while let Some(first) = messages.pop() {
-            for id in self.attempts(first)? {
-                messages.extend(self.window_continuation(id)?);
-                nodes.extend(self.get_node(id)?);
-            }
-        }
-        Ok(nodes)
+        let ids = window_ids(&self.db(), head)?;
+        (ids.into_iter())
+            .filter_map(|id| self.get_node(id).transpose())
+            .collect()
     }
 
     pub(crate) fn window_epoch(&self, head: NodeId) -> DbResult<u32> {

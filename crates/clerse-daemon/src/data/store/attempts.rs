@@ -16,6 +16,12 @@ pub(super) const ATTEMPTS: &str = "SELECT id FROM nodes
     WHERE COALESCE(resend_of, id) = (SELECT COALESCE(resend_of, id) FROM nodes WHERE id = ?1)
     ORDER BY id";
 
+pub(super) fn attempts_on(db: &Connection, id: NodeId) -> DbResult<Vec<NodeId>> {
+    db.prepare_cached(ATTEMPTS)?
+        .query_map([id], |r| r.get(0))?
+        .collect()
+}
+
 pub(super) const STANDING: &str = "SELECT id FROM nodes
     WHERE COALESCE(resend_of, id) = (SELECT COALESCE(resend_of, id) FROM nodes WHERE id = ?1)
       AND replaced = 0";
@@ -102,9 +108,7 @@ impl Store {
     }
 
     pub(crate) fn attempts(&self, id: NodeId) -> DbResult<Vec<NodeId>> {
-        let db = self.db();
-        let mut stmt = db.prepare_cached(ATTEMPTS)?;
-        stmt.query_map([id], |r| r.get(0))?.collect()
+        attempts_on(&self.db(), id)
     }
 
     pub(crate) fn standing(&self, id: NodeId) -> DbResult<NodeId> {

@@ -107,19 +107,29 @@ fn chat_head_while(
 
 pub(super) fn newest_reply_in_chat(db: &Connection, node: NodeId) -> DbResult<NodeId> {
     let head = chat_head_while(db, node, |above| Ok(!is_hidden_db(db, above)?))?.id;
-    db.prepare_cached(&format!(
+    db.prepare_cached(&newest_reply_sql())?
+        .query_row([head], |r| r.get(0))
+}
+
+pub(super) fn newest_reply_sql() -> String {
+    in_chat_sql(
+        "SELECT id FROM nodes WHERE id IN chat ORDER BY role = 'assistant' DESC, id DESC LIMIT 1",
+    )
+}
+
+pub(super) fn in_chat_sql(select: &str) -> String {
+    format!(
         "WITH RECURSIVE {ROOT_BRANCHES},
          chat(id) AS (
              SELECT ?1
              UNION SELECT n.id FROM chat JOIN nodes n ON n.parent_id = chat.id
                                         AND n.deleted_at IS NULL
              UNION SELECT n.id FROM chat JOIN nodes n ON COALESCE(n.resend_of, n.id) = chat.id
-                                        AND n.parent_id IS NULL AND n.deleted_at IS NULL
+                                        AND +n.parent_id IS NULL AND n.deleted_at IS NULL
              UNION SELECT b.id FROM chat JOIN root_branches b ON b.made_at = chat.id
                                         AND b.deleted_at IS NULL)
-         SELECT id FROM nodes WHERE id IN chat ORDER BY role = 'assistant' DESC, id DESC LIMIT 1"
-    ))?
-    .query_row([head], |r| r.get(0))
+         {select}"
+    )
 }
 
 const CHAT_TOP: &str = "WITH RECURSIVE up(id, next) AS (

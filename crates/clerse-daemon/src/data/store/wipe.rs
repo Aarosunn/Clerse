@@ -1,0 +1,382 @@
+use super::clear::{
+    noted_at_its_first_wipe, refile_started_on, window_epoch, window_head, window_ids,
+    window_line_ids,
+};
+use super::nodes::{hide_on, made_at_on, restore_on};
+use super::plans::plan_shown_in;
+use super::settings::set_setting_on;
+use super::views::{bind_to_plan, cards_without_steps};
+use super::{
+    DbResult, Store, account_of, agent_of, chat_of, insert_node_on, is_hidden_db, to_json,
+};
+use clerse_protocol::{CanvasLayout, NodeContent, NodeId, NodeStatus, Role, ViewId};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::HashSet;
+
+pub(crate) type WipeId = i64;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Wipe {
+    pub id: WipeId,
+    pub chat: NodeId,
+    pub heir: NodeId,
+    pub wiped_at: i64,
+    pub cards: Vec<ViewId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Used {
+    WipedAgain,
+    Message,
+    WaitingMessage,
+    Cleared,
+    Title,
+    Description,
+    SavedPrompt,
+    Card,
+    SideQuestion,
+    InADeletedChat,
+}
+
+const USES: [(Used, &str); 9] = [
+    (Used::WipedAgain, "SELECT 1 FROM wipes WHERE chat_id = ?1"),
+    (
+        Used::Message,
+        "SELECT 1 FROM nodes WHERE id = ?1 AND status <> 'draft'",
+    ),
+    (
+        Used::WaitingMessage,
+        "SELECT 1 FROM messages WHERE window_head = ?1 AND state = 'waiting'",
+    ),
+    (
+        Used::Cleared,
+        "SELECT 1 FROM window_epochs WHERE window_head = ?1",
+    ),
+    (
+        Used::Title,
+        "SELECT 1 FROM nodes WHERE id = ?1 AND content_json ->> '$.title' IS NOT NULL",
+    ),
+    (
+        Used::Description,
+        "SELECT 1 FROM nodes WHERE id = ?1 AND content_json ->> '$.description' IS NOT NULL",
+    ),
+    (
+        Used::SavedPrompt,
+        "SELECT 1 FROM saved_prompts WHERE window_head = ?1",
+    ),
+    (
+        Used::Card,
+        "SELECT 1 FROM views WHERE node_id = ?1 AND id NOT IN (
+             SELECT c.view_id FROM wipe_cards c JOIN wipes w ON w.id = c.wipe_id
+             WHERE w.heir_id = ?1 AND c.node_id IS NOT NULL)",
+    ),
+    (
+        Used::SideQuestion,
+        "SELECT 1 FROM asides WHERE node_id = ?1",
+    ),
+];
+
+const KEEP_BRANCH: &str = "INSERT INTO wipe_branches
+    (wipe_id, branch_id, parent_id, made_from, detached_from, docked, off_canvas, on_a_canvas)
+    SELECT ?1, id, parent_id, made_from, content_json ->> '$.detached_from',
+           coalesce(content_json ->> '$.docked', 0), coalesce(content_json ->> '$.off_canvas', 0),
+           EXISTS (SELECT 1 FROM canvas_chats WHERE chat_id = nodes.id)
+    FROM nodes WHERE id = ?2";
+
+const HANG_UNDER: &str = "UPDATE nodes SET parent_id = ?2 WHERE COALESCE(resend_of, id) = ?1";
+
+const REJOIN: &str = "UPDATE nodes SET (made_from, content_json) = (
+        SELECT b.made_from, json_patch(nodes.content_json, json_object(
+            'detached_from', b.detached_from,
+            'docked', json(iif(b.docked AND nodes.content_json ->> '$.off_canvas', 'true', NULL)),
+            'off_canvas', json(iif(b.off_canvas, 'true', NULL))))
+        FROM wipe_branches b WHERE b.wipe_id = ?1 AND b.branch_id = ?2)
+    WHERE id = ?2";
+
+const TAKE_WINDOW: [&str; 7] = [
+    "UPDATE nodes SET parent_id = (SELECT parent_id FROM nodes WHERE id = ?1)
+     WHERE COALESCE(resend_of, id) = ?2",
+    "UPDATE nodes SET (made_from, content_json) = (
+         SELECT f.made_from, json_patch(nodes.content_json, json_object(
+             'branch_head', f.content_json -> '$.branch_head',
+             'branch_of', f.content_json -> '$.branch_of',
+             'docked', f.content_json -> '$.docked',
+             'detached_from', f.content_json -> '$.detached_from',
+             'off_canvas', f.content_json -> '$.off_canvas',
+             'state', f.content_json -> '$.state',
+             'collection', f.content_json -> '$.collection'))
+         FROM nodes f WHERE f.id = ?1)
+     WHERE id = ?2",
+    "UPDATE nodes SET content_json = json_set(content_json, '$.detached_from', ?2)
+     WHERE parent_id IS NULL AND content_json ->> '$.detached_from' = ?1",
+    "UPDATE canvas_chats SET chat_id = ?2 WHERE chat_id = ?1",
+    "UPDATE chat_repos SET chat_id = ?2 WHERE chat_id = ?1",
+    "INSERT INTO inboxes (window_head, receives)
+     SELECT ?2, receives FROM inboxes WHERE window_head = ?1
+     ON CONFLICT (window_head) DO UPDATE SET receives = excluded.receives",
+    "UPDATE wipe_branches SET branch_id = ?2 WHERE branch_id = ?1",
+];
+
+const COPY_SETTINGS: [&str; 3] = [
+    "INSERT INTO settings (scope, key, value_json)
+     SELECT 'window:' || ?2, key, value_json FROM settings WHERE scope = 'window:' || ?1",
+    "INSERT OR IGNORE INTO settings (scope, key, value_json)
+     SELECT 'window:' || ?2, 'permission_mode', '\"auto\"'
+     FROM nodes WHERE id = ?1 AND parent_id IS NOT NULL",
+    "INSERT OR IGNORE INTO settings (scope, key, value_json)
+     SELECT 'window:' || ?2, 'bypass_cli', json_quote(a.driver)
+     FROM nodes n JOIN accounts a ON a.id = n.account_id
+     WHERE n.id = ?1 AND EXISTS (SELECT 1 FROM settings WHERE scope = 'window:' || ?1
+                                   AND key = 'permission_mode' AND value_json = '\"bypass\"')",
+];
+
+const TAKE_CARDS: [&str; 3] = [
+    "INSERT INTO wipe_cards (wipe_id, view_id, node_id, linked_id)
+     SELECT w.id, v.id, iif(v.node_id IN (SELECT value FROM json_each(?2)), v.node_id, NULL),
+            iif(v.linked_id IN (SELECT value FROM json_each(?2)), v.linked_id, NULL)
+     FROM wipes w JOIN views v ON v.node_id IN (SELECT value FROM json_each(?2))
+                               OR v.linked_id IN (SELECT value FROM json_each(?2))
+     WHERE w.heir_id = ?1",
+    "UPDATE views SET node_id = ?1 WHERE node_id IN (SELECT value FROM json_each(?2))",
+    "UPDATE views SET linked_id = ?1 WHERE linked_id IN (SELECT value FROM json_each(?2))",
+];
+
+const PIN_PROGRESS: [&str; 2] = [
+    "UPDATE wipe_cards SET pinned_to = ?2
+     WHERE wipe_id = ?1 AND node_id IS NOT NULL AND view_id IN (
+         SELECT id FROM views WHERE item_json ->> '$.kind' = 'progress'
+                                AND item_json ->> '$.node_id' IS NULL)",
+    "UPDATE views SET item_json = json_set(item_json, '$.node_id', ?2)
+     WHERE id IN (SELECT view_id FROM wipe_cards WHERE wipe_id = ?1 AND pinned_to = ?2)",
+];
+
+const BIND_LOOSE: &str = "INSERT INTO wipe_cards (wipe_id, view_id, pinned_to) VALUES (?1, ?2, ?3)
+    ON CONFLICT (wipe_id, view_id) DO UPDATE SET pinned_to = excluded.pinned_to";
+
+const BOUND_CARDS: &str = "SELECT v.id, v.node_id, EXISTS (
+        SELECT 1 FROM wipe_cards o
+        WHERE o.view_id = v.id AND o.wipe_id <> c.wipe_id AND o.pinned_to = c.pinned_to)
+    FROM wipe_cards c JOIN views v ON v.id = c.view_id
+    WHERE c.wipe_id = ?1 AND v.item_json ->> '$.node_id' = c.pinned_to";
+
+const RETURN_CARDS: [&str; 2] = [
+    "UPDATE views SET node_id = c.node_id FROM wipe_cards c JOIN wipes w ON w.id = c.wipe_id
+     WHERE w.heir_id = ?1 AND c.view_id = views.id AND views.node_id = ?1",
+    "UPDATE views SET linked_id = c.linked_id FROM wipe_cards c JOIN wipes w ON w.id = c.wipe_id
+     WHERE w.heir_id = ?1 AND c.view_id = views.id AND views.linked_id = ?1
+       AND c.linked_id IS NOT NULL",
+];
+
+const LINK_TO_THE_CHAT: &str = "UPDATE views SET linked_id = ?2 WHERE linked_id = ?1";
+
+impl Store {
+    pub(crate) fn wipe(&self, node: NodeId, at: i64) -> DbResult<Option<Wipe>> {
+        let mut db = self.db();
+        self.save_late(&db);
+        let tx = db.transaction()?;
+        let Some(chat) = window_head(&tx, node)? else {
+            return Ok(None);
+        };
+        if agent_of(&tx, chat)?.is_some() || is_hidden_db(&tx, node)? {
+            return Ok(None);
+        }
+        let window = window_ids(&tx, chat)?;
+        let branches = branches_of(&tx, &window)?;
+        let plan = plan_shown_in(&tx, chat)?;
+
+        let heir = insert_heir(&tx, chat)?;
+        tx.execute(
+            "INSERT INTO wipes (chat_id, heir_id, wiped_at) VALUES (?1, ?2, ?3)",
+            params![chat, heir, at],
+        )?;
+        let id = tx.last_insert_rowid();
+        for &branch in &branches {
+            tx.execute(KEEP_BRANCH, [id, branch])?;
+            self.detach_on(&tx, branch, heir)?;
+        }
+        for sql in TAKE_CARDS {
+            tx.execute(sql, params![heir, to_json(&window)])?;
+        }
+        for sql in COPY_SETTINGS {
+            tx.execute(sql, [chat, heir])?;
+        }
+        take_window(&tx, chat, heir)?;
+        hide_on(&tx, chat, at)?;
+        if let Some(plan) = plan {
+            if plan_shown_in(&tx, heir)? != Some(plan) {
+                for sql in PIN_PROGRESS {
+                    tx.execute(sql, [id, plan])?;
+                }
+            }
+            for branch in branches {
+                for card in cards_without_steps(&tx, branch)? {
+                    tx.execute(BIND_LOOSE, [id, card, plan])?;
+                    noted_at_its_first_wipe(&tx, card, plan)?;
+                    bind_to_plan(&tx, card, plan)?;
+                }
+            }
+        }
+        let wipe = wipe_on(&tx, id)?;
+        tx.commit()?;
+        Ok(wipe)
+    }
+
+    pub(crate) fn unwipe(&self, id: WipeId) -> DbResult<Option<Result<NodeId, Used>>> {
+        let mut db = self.db();
+        self.save_late(&db);
+        let tx = db.transaction()?;
+        let Some(Wipe { chat, heir, .. }) = wipe_on(&tx, id)? else {
+            return Ok(None);
+        };
+        if let Some(used) = self.used_on(&tx, heir)? {
+            return Ok(Some(Err(used)));
+        }
+        let mut started_in = vec![chat_of(&tx, chat)?];
+        let branches: Vec<(NodeId, Option<NodeId>)> = tx
+            .prepare("SELECT branch_id, parent_id FROM wipe_branches WHERE wipe_id = ?1")?
+            .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<DbResult<_>>()?;
+        for (branch, parent) in branches {
+            tx.execute(HANG_UNDER, params![branch, parent])?;
+            tx.execute(REJOIN, [id, branch])?;
+            tx.execute("DELETE FROM chat_repos WHERE chat_id = ?1", [branch])?;
+            tx.execute(
+                "DELETE FROM canvas_chats WHERE chat_id = ?2 AND NOT (
+                     SELECT on_a_canvas FROM wipe_branches WHERE wipe_id = ?1 AND branch_id = ?2)",
+                [id, branch],
+            )?;
+            started_in.push(branch);
+        }
+        for sql in RETURN_CARDS {
+            tx.execute(sql, [heir])?;
+        }
+        tx.execute(LINK_TO_THE_CHAT, [heir, chat])?;
+        take_window(&tx, heir, chat)?;
+        restore_on(&tx, chat)?;
+        for before in started_in {
+            refile_started_on(&tx, before)?;
+        }
+        unbind_cards(&tx, id)?;
+        tx.execute("DELETE FROM settings WHERE scope = 'window:' || ?1", [heir])?;
+        tx.execute("DELETE FROM nodes WHERE id = ?1", [heir])?;
+        tx.commit()?;
+        Ok(Some(Ok(chat)))
+    }
+
+    pub(crate) fn wipes(&self) -> DbResult<Vec<Wipe>> {
+        let db = self.db();
+        let ids: Vec<WipeId> = db
+            .prepare("SELECT id FROM wipes ORDER BY id")?
+            .query_map([], |r| r.get(0))?
+            .collect::<DbResult<_>>()?;
+        (ids.into_iter())
+            .filter_map(|id| wipe_on(&db, id).transpose())
+            .collect()
+    }
+
+    fn used_on(&self, db: &Connection, heir: NodeId) -> DbResult<Option<Used>> {
+        for (used, sql) in USES {
+            let is_used = format!("SELECT EXISTS ({sql})");
+            if db.query_row(&is_used, [heir], |r| r.get(0))? {
+                return Ok(Some(used));
+            }
+        }
+        let above = self.node_on(db, heir)?.toward_chat();
+        let in_a_deleted_chat = above.map_or(Ok(false), |above| is_hidden_db(db, above))?;
+        Ok(in_a_deleted_chat.then_some(Used::InADeletedChat))
+    }
+}
+
+fn branches_of(db: &Connection, window: &[NodeId]) -> DbResult<Vec<NodeId>> {
+    let inside: HashSet<NodeId> = window.iter().copied().collect();
+    let mut branches = vec![];
+    for id in made_at_on(db, window)? {
+        if !inside.contains(&id) && !is_hidden_db(db, id)? {
+            branches.push(id);
+        }
+    }
+    Ok(branches)
+}
+
+fn unbind_cards(db: &Connection, wipe: WipeId) -> DbResult<()> {
+    let bound: Vec<(ViewId, Option<NodeId>, bool)> = db
+        .prepare(BOUND_CARDS)?
+        .query_map([wipe], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<DbResult<_>>()?;
+    for (card, owner, bound_by_another) in bound {
+        if let Some(owner) = owner
+            && bound_by_another
+            && plan_shown_in(db, owner)?.is_none()
+        {
+            continue;
+        }
+        db.execute(
+            "UPDATE views SET item_json = json_remove(item_json, '$.node_id') WHERE id = ?1",
+            [card],
+        )?;
+    }
+    Ok(())
+}
+
+fn insert_heir(db: &Connection, chat: NodeId) -> DbResult<NodeId> {
+    let line = window_line_ids(db, chat)?;
+    let last = line.last().copied().unwrap_or(chat);
+    let project = "SELECT project_id FROM nodes WHERE id = ?1";
+    let content = NodeContent {
+        session_epoch: window_epoch(db, chat)? + 1,
+        ..Default::default()
+    };
+    let heir = insert_node_on(
+        db,
+        Some(account_of(db, last)?),
+        db.query_row(project, [chat], |r| r.get(0))?,
+        None,
+        Role::User,
+        NodeStatus::Draft,
+        content,
+    )?;
+    Ok(heir.id)
+}
+
+fn take_window(db: &Connection, from: NodeId, to: NodeId) -> DbResult<()> {
+    for sql in TAKE_WINDOW {
+        db.execute(sql, [from, to])?;
+    }
+    let layouts: Vec<(String, String)> = db
+        .prepare("SELECT scope, value_json FROM settings WHERE key = 'canvas_layout'")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<DbResult<_>>()?;
+    for (scope, stored) in layouts {
+        let Ok(before) = serde_json::from_str::<CanvasLayout>(&stored) else {
+            continue;
+        };
+        let mut layout = before.clone();
+        layout.swap(from, to);
+        if layout != before {
+            let layout = serde_json::json!(layout);
+            set_setting_on(db, &scope, "canvas_layout", &layout)?;
+        }
+    }
+    Ok(())
+}
+
+fn wipe_on(db: &Connection, id: WipeId) -> DbResult<Option<Wipe>> {
+    let cards = db
+        .prepare_cached("SELECT view_id FROM wipe_cards WHERE wipe_id = ?1 ORDER BY view_id")?
+        .query_map([id], |r| r.get(0))?
+        .collect::<DbResult<_>>()?;
+    db.prepare_cached("SELECT chat_id, heir_id, wiped_at FROM wipes WHERE id = ?1")?
+        .query_row([id], |r| {
+            Ok(Wipe {
+                id,
+                chat: r.get(0)?,
+                heir: r.get(1)?,
+                wiped_at: r.get(2)?,
+                cards,
+            })
+        })
+        .optional()
+}
+
+#[cfg(test)]
+mod tests;

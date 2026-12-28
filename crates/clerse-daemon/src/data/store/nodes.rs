@@ -270,10 +270,7 @@ impl Store {
     }
 
     pub(crate) fn made_at(&self, messages: &[NodeId]) -> DbResult<Vec<NodeId>> {
-        self.db()
-            .prepare_cached(&format!("WITH {ROOT_BRANCHES}, {MADE_AT}"))?
-            .query_map([to_json(&messages)], |r| r.get(0))?
-            .collect()
+        made_at_on(&self.db(), messages)
     }
 
     pub(crate) fn is_hidden(&self, id: NodeId) -> DbResult<bool> {
@@ -284,18 +281,20 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         keep_newest_for_cards_under(&tx, id)?;
-        let deleted = tx.execute(
-            "UPDATE nodes SET deleted_at = ?2, deleted_seq = (SELECT MAX(id) FROM nodes)
-             WHERE COALESCE(resend_of, id) = (SELECT COALESCE(resend_of, id) FROM nodes WHERE id = ?1)
-               AND deleted_at IS NULL",
-            params![id, now_ms()],
-        )?;
+        let deleted = hide_on(&tx, id, now_ms())?;
         tx.commit()?;
-        Ok(deleted > 0)
+        Ok(deleted)
     }
 
     pub(crate) fn restore_node(&self, id: NodeId) -> DbResult<bool> {
-        restore_on(&self.db(), id)
+        let db = self.db();
+        let is_wiped = "SELECT EXISTS (SELECT 1 FROM wipes WHERE chat_id = ?1)";
+        let is_wiped: bool =
+            db.query_row(is_wiped, [attempts::first_attempt(&db, id)?], |r| r.get(0))?;
+        if is_wiped {
+            return Ok(false);
+        }
+        restore_on(&db, id)
     }
 
     pub(crate) fn fail_streaming_nodes(&self) -> DbResult<usize> {
@@ -494,13 +493,31 @@ pub(super) fn account_of(db: &Connection, id: NodeId) -> DbResult<AccountId> {
 const RUNNING: &str = "SELECT id, created_at FROM nodes
      WHERE project_id = ?1 AND status = 'streaming' ORDER BY created_at";
 
+pub(super) fn made_at_sql() -> String {
+    format!("WITH {ROOT_BRANCHES}, {MADE_AT}")
+}
+
+pub(super) fn made_at_on(db: &Connection, messages: &[NodeId]) -> DbResult<Vec<NodeId>> {
+    db.prepare_cached(&made_at_sql())?
+        .query_map([to_json(&messages)], |r| r.get(0))?
+        .collect()
+}
+
+pub(super) const HIDE: &str = "UPDATE nodes
+    SET deleted_at = ?2, deleted_seq = (SELECT MAX(id) FROM nodes)
+    WHERE COALESCE(resend_of, id) = (SELECT COALESCE(resend_of, id) FROM nodes WHERE id = ?1)
+      AND deleted_at IS NULL";
+
+pub(super) fn hide_on(db: &Connection, id: NodeId, at: i64) -> DbResult<bool> {
+    Ok(db.execute(HIDE, params![id, at])? > 0)
+}
+
+pub(super) const RESTORE: &str = "UPDATE nodes SET deleted_at = NULL, deleted_seq = NULL
+    WHERE COALESCE(resend_of, id) = (SELECT COALESCE(resend_of, id) FROM nodes WHERE id = ?1)
+      AND deleted_at IS NOT NULL";
+
 pub(super) fn restore_on(db: &Connection, id: NodeId) -> DbResult<bool> {
-    Ok(db.execute(
-        "UPDATE nodes SET deleted_at = NULL, deleted_seq = NULL
-         WHERE COALESCE(resend_of, id) = (SELECT COALESCE(resend_of, id) FROM nodes WHERE id = ?1)
-           AND deleted_at IS NOT NULL",
-        [id],
-    )? > 0)
+    Ok(db.execute(RESTORE, [id])? > 0)
 }
 
 pub(super) fn is_hidden_db(db: &Connection, id: NodeId) -> DbResult<bool> {

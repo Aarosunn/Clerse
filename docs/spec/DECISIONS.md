@@ -714,3 +714,30 @@ Before, every new process copied the session. So the terminal listed old copies,
 **Open.**
 - The first run of the newest build on the chips, NVIDIA first. An older build hung the Intel chip on 25 December; 200 dragging runs with a later one went well, but the cause is not proven.
 - The owner's word on `gpu-guard.sh`, which takes every build with 0.3 as a new one.
+
+## ADR 0049: `/wipe` leaves its window to an heir, and can be undone
+2026-12-28 · accepted (owner: 24 hours to undo, only the user wipes). Built so far: the store's part (`store/wipe.rs`), which nothing calls yet. The message, the drawing, the command, the 24 hours and the erasing are later jobs.
+
+**Rule.** `/wipe` hides a chat, or a branch, and puts a new empty chat, the heir, in its window. For 24 hours Undo brings the old one back. Then it is erased for good. Only the user can wipe, never an agent.
+
+**Why an heir.** The window, its branches and its cards all name the chat by its first message. With the words that message goes too, so something else has to carry the name. Emptying the message instead would leave the old number on the sessions, plans and outputs that are to be erased, and Undo would have to write every word back.
+
+**What goes where.** The test `every_column_that_names_a_message_is_decided` holds the whole list and fails for a new column.
+- **To the heir:** the place (parent, branch marks, docked, closed, folder in the Hub), the place on the canvas and in its layout, the account, the window's settings, whether it takes messages, the repos, and all cards on the chat's messages or linked to them. Not the title, description, model or effort. The heir is one session epoch on, so a branch's heir does not get the talk above it.
+- **Cut loose, as `/clear` does it (ADR 0015):** the branches. They and the windows cut loose from this chat before stand beside the heir.
+- **Stays with the old chat:** its messages, plans, waiting messages, saved prompts, side questions, agents and shells.
+- **Progress cards keep their steps.** Such a card shows its chat's newest plan. A card of the wiped window is bound to the message the plan is stored at, if what it shows would change. So is a card in a branch that is cut loose, if it would show nothing: mostly one of a branch wiped before, whose heir is an epoch on and sees no plan above it. A branch with a plan of its own goes on with that, as after `/clear`, for a bound card follows its chat no longer. `/clear` binds the cards of wiped branches in the same way and no others.
+- A heir always has its own permission mode, else a branch nobody had marked would run on into the line above it. Bypass still counts only for the CLI it was picked for.
+
+**What is stored.** `wipes`: the old chat, the heir, the time. `wipe_branches` and `wipe_cards`: the values the wipe changed on each branch and card. No words and no copies of rows: the old chat stays where it is, deleted. `node.restore` does not bring it back; only Undo does.
+
+**Undo** changes a value back only if it is still the one the wipe set. A card moved since stays moved, a deleted one stays deleted, new messages in a branch stay. A window closed since comes back closed. A bound card follows its chat again, unless another wipe bound it too and it would show nothing. The heir goes, with the mode picked in it. Undo refuses, says why and changes nothing if the heir was used (a message, also a waiting one, a title, a description, a saved prompt, a card or a side question, also when deleted since), cleared or wiped again, or if the chat above a branch is deleted: the branch would come back where nobody sees it.
+
+**What later jobs must keep**
+- **Clients hear of the cards.** `view.update` replaces a card's whole item, so an app that has not heard of a wipe or an erased text would write the old one back. The job that erases sends `view_updated` for each card it changed, and deals with an edit already on its way. `Store::wipes` names each wipe's cards for this. The job that first calls a wipe sends it too, also for the cards a later `/clear` binds.
+- **The inbox rests.** Messages waiting in a wiped chat are not sent. They come back with Undo and are erased with the chat. Messages it sent to others stay with them.
+- **One task list per chat.** `task_list_after` (`execution/start/plan.rs`) must not follow `branch_of` into another epoch, else two wiped branches made at the same message share a task list.
+
+**Known limit.** A Progress card in a living chat can lose its steps when the chat later comes to a reply whose plan was inherited from an erased message.
+
+**Open, for the owner.** What Claude may still know of a wiped chat in its branches: their sessions are copies that hold the talk up to the point they were made. Nothing is decided.
