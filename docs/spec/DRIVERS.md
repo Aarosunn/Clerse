@@ -277,6 +277,29 @@ So one file holds rows of both marks, and after a kill it has none of the words 
 | `compact_boundary` (stdout and file) | yes, without an error | nothing: the summary comes after it |
 | `status`, `init`, `result` (stdout only) | no: `No message found with message.uuid of: <uuid>` | |
 
+**Where Claude keeps a chat's words (Claude CLI 2.1.358, 2026-12-28, Haiku).** Two runs of `real_capture_where_words_stay`, with the same result. One chat through the daemon, no process kept (`global/live_memory_mb` 0), with a rare word for each step: A in a message, B in the 12,000 characters after it, C written into a file that the next message has edited, D printed by a background command, E in the one step of a plan. **After the session file is gone, two places still hold words, and both have a path we can name.** Look 1: all processes are gone. Look 2: the session file was moved away. Look 3: after a message in a new chat of the same project; that start of Claude cleaned up nothing.
+
+| Place | Look 1 | Look 2 | Look 3 | Its name, from what our database knows |
+|---|---|---|---|---|
+| `projects/<cwd_key>/<session id>.jsonl` | A B C D E | moved | moved | project path and session id |
+| `projects/<cwd_key>/<session id>/` | not there | - | - | the same; no step here made one |
+| `tasks/<task list>/1.json` (beside it `.lock`, no words) | E | E | E | the list's name, `task_list_id` in `execution/start/plan.rs`: `clerse-<first node>-<its created_at>` |
+| `/tmp/claude-<uid>/<cwd_key>/<session id>/tasks/<id>.output` | D | D | D | the folder: project path and session id. The file's own name is Claude's |
+| `file-history`, `paste-cache`, `debug`, new rows of `history.jsonl` | none | none | none | - |
+
+- `/tmp` was a `tmpfs` there and the login folder on a disk of its own, so a rename from one to the other fails.
+- `file-history` was empty for our chats only. On the same machine sessions of `claude -p "<prompt>"` have a folder `file-history/<session id>/`, and 25 of 130 hold a file (seen from the names alone; why ours have none is not known). A chat that somebody goes on with outside Clerse may have one.
+- Not tested: subagents, images, long output of a tool, a task list after `/clear` or another account, `/tmp` of a long path, a terminal with a person at the keyboard. Only the places above were looked at.
+
+**The folder of a project with a long path (the same runs).** Two starts with one message each, `record::Direct`, in each folder.
+
+| Path | `cwd_key` | Folder in `projects/` | The same at the second start | `memory_paths.auto` in `system:init` names it | `cwd` of the rows |
+|---|---|---|---|---|---|
+| 210 characters | 210 | 207: the first 200 of `cwd_key`, `-`, 6 more | yes | yes, both times | the whole path in each row that has a `cwd` (17 of 37 to 41) |
+| 270 characters | 270 | 207: made the same way | yes | yes, both times | the same |
+
+The 6 characters are a hash of the whole path, not of `cwd_key`: `h = h * 31 + c` over its characters in signed 32 bits from 0, then the absolute value in base 36. All four folders of the two runs match it (`shortened` in the test). Not tested: from which length on Claude shortens, a path with letters outside ASCII, a folder inside a git repository.
+
 ### 4.6 Input: commands, skills, MCP, instructions, files
 
 **Slash commands.** *Today:* the list comes from Claude's init line (`features/commands.rs`); the UI has fixed "native" and "terminal only" lists (`crates/clerse-ui/src/chat/slash.rs`). *agy:* `available_commands_update`. *Codex:* no list. *Change:* the fixed lists move behind the driver. Our own commands (`/clear`, `/model`, `/effort`, `/context`, `/usage`) work everywhere. For Codex, show ours, `/compact` and its skills.
