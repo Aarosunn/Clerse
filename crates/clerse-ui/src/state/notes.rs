@@ -268,7 +268,7 @@ impl Model {
         card: Made,
         still_there: Option<&View>,
         item: ViewItem,
-    ) {
+    ) -> bool {
         let made = |id: NodeId| Some(self.made(id)?.1);
         let node = still_there.and_then(|v| v.node_id);
         let linked = still_there.and_then(|v| v.linked_id);
@@ -288,20 +288,44 @@ impl Model {
             making: Making::NotYet,
         });
         let i = self.other_texts.len() - 1;
-        self.ask_for_other_text(i);
+        let has_a_chat = self.ask_for_other_text(i);
         if self.views_read() {
             self.older_than_other_text(i);
+        }
+        has_a_chat
+    }
+
+    fn chat_for(&self, project: ProjectId, text: &OtherText) -> Option<NodeId> {
+        if !text.stands.is_empty() {
+            return Some(text.stands.iter().find(|m| self.has(**m))?.id);
+        }
+        let open = self.chat_roots().into_iter().map(|n| n.id);
+        open.max().filter(|_| self.project == Some(project))
+    }
+
+    pub(super) fn ask_for_texts_that_had_no_chat(&mut self) {
+        let waits = |p: &Promised| {
+            Some(p.project) == self.project
+                && p.text.stands.is_empty()
+                && matches!(p.making, Making::NotYet)
+        };
+        let first = self.other_texts.iter().position(waits);
+        if let Some(i) = first.filter(|_| self.views_read())
+            && self.ask_for_other_text(i)
+        {
+            self.older_than_other_text(self.other_texts.len() - 1);
+            self.ask_for_texts_that_had_no_chat();
         }
     }
 
     fn ask_for_other_text(&mut self, i: usize) -> bool {
         let Promised { project, text, .. } = &self.other_texts[i];
-        let Some(node) = text.stands.iter().find(|m| self.has(**m)) else {
+        let Some(node) = self.chat_for(*project, text) else {
             return false;
         };
         let linked = text.linked.filter(|m| self.has(*m));
         let asked = Asked {
-            node: Some(node.id),
+            node: Some(node),
             linked: linked.map(|m| m.id),
             newest_card_before: None,
             made_for_others: vec![],
@@ -466,7 +490,7 @@ impl Model {
 
     pub(crate) fn other_text_again(&mut self, mut text: OtherText) -> Vec<Call> {
         if let Some(project) = self.project
-            && text.stands.iter().any(|m| self.has(*m))
+            && (text.stands.is_empty() || self.chat_for(project, &text).is_some())
         {
             let asked = text.asked.iter_mut();
             for note in asked.flat_map(|a| std::mem::take(&mut a.made_for_others)) {

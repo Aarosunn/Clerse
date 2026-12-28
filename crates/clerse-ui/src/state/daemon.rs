@@ -1568,6 +1568,7 @@ impl Model {
                     self.upsert(node);
                     if may_have_a_new_list {
                         self.ask_for_new_list(id);
+                        self.ask_for_texts_that_had_no_chat();
                     }
                     self.settle_lost_answers();
                     self.first_mode_moves();

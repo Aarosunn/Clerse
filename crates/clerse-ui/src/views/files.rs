@@ -48,7 +48,10 @@ impl Workbench {
             return;
         };
         match saved {
-            Err(why) => l.model.file_not_saved(card, &sent.path, why),
+            Err(why) => {
+                l.model.file_not_saved(card, &sent.path, why);
+                (l.model).say_what_no_card_shows(card, window.is_some());
+            }
             Ok(saved) if saved.is_typed_in_it => {
                 l.model.file_has(card, &sent.path, sent.text.clone());
                 if let Some(w) = window {

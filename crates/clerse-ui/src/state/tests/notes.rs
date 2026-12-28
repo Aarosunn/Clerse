@@ -171,6 +171,33 @@ fn a_text_that_is_lost_while_another_workspace_is_open_waits_for_its_own() {
 }
 
 #[test]
+fn a_text_without_a_chat_does_not_go_to_a_chat_of_another_workspace() {
+    let mut m = with_note();
+    write(&mut m, "ours");
+    m.projects.push(project(2, "b"));
+    m.open_project(2);
+    let mut chat = node(20, None, Role::User);
+    chat.project_id = 2;
+    m.on_response(&Call::NodeList { project_id: 2 }, Ok(json!([chat])));
+    m.on_response(&Call::ViewList { project_id: 2 }, Ok(json!([])));
+    m.selected = None;
+    let theirs = View {
+        node_id: None,
+        linked_id: None,
+        ..card(5, ViewKind::Note, "theirs", "theirs")
+    };
+    m.apply(Event::ViewUpdated { view: theirs });
+    m.apply(Event::NodeCreated { node: chat });
+    assert_eq!(made_in(&std::mem::take(&mut m.view_calls)), []);
+
+    m.open_project(1);
+    let nodes = [node(4, None, Role::User)];
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    let calls = lists(&mut m, vec![card(5, ViewKind::Note, "ours", "ours")]);
+    assert_eq!(made_in(&calls), [(Some(4), None)]);
+}
+
+#[test]
 fn our_own_older_text_is_not_taken_for_another_windows() {
     let mut m = with_note();
     write(&mut m, "AB");
