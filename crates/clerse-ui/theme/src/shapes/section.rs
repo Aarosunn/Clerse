@@ -82,7 +82,6 @@ pub struct Bulge {
 
 const BULGE_MIN: f32 = 8.;
 
-/// Where bulges overlap the deepest counts, and a gap too small for two joins is filled.
 fn steps(bulges: &[Bulge], lo: f32, hi: f32) -> Vec<Bulge> {
     let mut all: Vec<Bulge> = (bulges.iter())
         .map(|b| Bulge {

@@ -1,6 +1,3 @@
-//! gpui lays everything out before it paints: a section's line, painted first, still hears how far a
-//! popup has come in the same frame.
-
 use std::{cell::Cell, rc::Rc};
 
 use super::*;
