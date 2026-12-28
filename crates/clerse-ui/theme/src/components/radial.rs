@@ -136,14 +136,18 @@ pub fn fan_item_centres(anchor: Point<f32>, n: usize) -> Vec<Point<f32>> {
         .collect()
 }
 
-fn fan_reach(n: usize) -> Reach {
-    let far = |of: fn(&Point<f32>) -> f32| {
-        let centres = fan_item_centres(point(0., 0.), n);
-        centres.iter().map(of).fold(0., f32::max) + FAN_BUTTON / 2.
+const HUB_OUT: f32 = 32.;
+
+fn fan_reach(hub: f32, items: &[f32]) -> Reach {
+    let centres = fan_item_centres(point(0., 0.), items.len());
+    let far = |least: f32, of: fn(&Point<f32>) -> f32| {
+        (centres.iter().zip(items))
+            .map(|(c, p)| (of(c) + FAN_BUTTON / 2.) * p)
+            .fold(least, f32::max)
     };
     Reach {
-        out: far(|c| -c.x),
-        height: 2. * far(|c| c.y.abs()),
+        out: far(HUB_OUT * hub, |c| -c.x),
+        height: 2. * far(shapes::arc_bump_half_h(1.), |c| c.y.abs()),
     }
 }
 
@@ -276,21 +280,20 @@ pub fn arc_fan(
     reached: &Reached,
 ) -> AnyElement {
     let (n, reached) = (buttons.len(), reached.clone());
-    let reach = fan_reach(n);
     let total = fan_duration_ms(n, closing);
     let base = div().absolute().left_0().top_0().size_0();
     motion::timeline(base, key, total, move |d, ms| {
         let (hub, items) = fan_progress(ms, n, closing);
         let d = d.child(fan_hub(edge_line, hub));
         let centres = fan_item_centres(point(0., 0.), n);
-        let open = if closing {
-            1. - motion::LEFT_POPUP_OUT.at(ms)
+        reached.set(if closing {
+            fan_reach(hub, &items)
         } else {
-            motion::LEFT_POPUP_IN.at(ms)
-        };
-        reached.set(Reach {
-            out: reach.out * open,
-            ..reach
+            let open = fan_reach(1., &vec![1.; n]);
+            Reach {
+                out: open.out * motion::LEFT_POPUP_IN.at(ms),
+                ..open
+            }
         });
         d.children(
             buttons
@@ -314,7 +317,7 @@ pub fn arc_fan(
 }
 
 fn fan_hub(edge_line: u32, reveal: f32) -> Div {
-    let (inside, out) = (3., 32.);
+    let inside = 3.;
     let half_h = shapes::arc_bump_half_h(1.);
     let shape = canvas(
         |_, _, _| {},
@@ -343,7 +346,7 @@ fn fan_hub(edge_line: u32, reveal: f32) -> Div {
     .top(u(half_h + 2.))
     .right(u(inside))
     .size_0();
-    let w = (inside + out + 4.) * reveal;
+    let w = (inside + HUB_OUT + 4.) * reveal;
     div()
         .absolute()
         .top(u(-half_h - 2.))

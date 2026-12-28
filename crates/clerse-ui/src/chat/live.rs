@@ -237,6 +237,7 @@ impl Live {
     }
 
     pub fn ask(&mut self, calls: Vec<Call>) {
+        let calls = self.model.hold_for_docked_files(calls);
         let outbox = cfg!(test) && self.conn.is_none() && self.model.connected;
         let tokens = if outbox {
             vec![None; calls.len()]

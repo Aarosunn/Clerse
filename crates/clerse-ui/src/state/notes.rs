@@ -331,6 +331,7 @@ impl Model {
 
     pub(super) fn list_views(&mut self, views: Vec<View>) {
         self.views = views;
+        self.docked_cards_listed();
         let ours: Vec<ViewId> = self.unsaved.keys().copied().collect();
         for id in ours {
             if let Some(i) = self.views.iter().position(|v| v.id == id) {

@@ -398,11 +398,25 @@ fn the_line_is_drawn_while_only_its_bulge_is_on_screen(cx: &mut TestAppContext) 
     assert!(near(edge - round[0], CLEAR + HALF_LINE), "{edge} {round:?}");
 }
 
+fn margins(wb: &Entity<Workbench>, cx: &mut VisualTestContext, popup: &'static str) -> (f32, f32) {
+    let (_, above, below) = clerse_theme::components::LEFT_POPUP_ROOM;
+    let shown = cx.debug_bounds(popup).expect("it is open");
+    let (pan, bulge) = wb.read_with(cx, |t, _| {
+        let [holder] = &t.room.holders[..] else {
+            panic!("it needs room")
+        };
+        (t.drawn_camera().pan.y, holder.outside.bulge())
+    });
+    let top = f32::from(shown.top()) + above - pan;
+    let bottom = f32::from(shown.bottom()) - below - pan;
+    assert!(bottom - top > 40., "{popup}: {shown:?}");
+    (top - bulge.top, bulge.bottom - bottom)
+}
+
 #[gpui::test]
 fn the_line_keeps_its_margin_above_and_below_a_popup(cx: &mut TestAppContext) {
     let (wb, cx) = row_of_chats(cx);
     with_branch(&wb, cx);
-    let (_, above, below) = clerse_theme::components::LEFT_POPUP_ROOM;
     for popup in ["views-panel", "btw-panel"] {
         let press = |cx: &mut VisualTestContext| match popup {
             "views-panel" => toggle_list(&wb, cx),
@@ -410,22 +424,171 @@ fn the_line_keeps_its_margin_above_and_below_a_popup(cx: &mut TestAppContext) {
         };
         press(cx);
         frames(cx, 40);
-        let shown = cx.debug_bounds(popup).expect("it is open");
-        let (pan, bulge) = wb.read_with(cx, |t, _| {
-            let holder = t.room.holder.as_ref().expect("it needs room");
-            (t.drawn_camera().pan.y, holder.outside.bulge())
-        });
-        let top = f32::from(shown.top()) + above - pan;
-        let bottom = f32::from(shown.bottom()) - below - pan;
-        assert!(bottom - top > 40., "{popup}: {shown:?}");
-        assert!(near(bulge.top, top - CLEAR), "{popup}: {bulge:?} {top}");
+        let (above, below) = margins(&wb, cx, popup);
         assert!(
-            near(bulge.bottom, bottom + CLEAR),
-            "{popup}: {bulge:?} {bottom}"
+            near(above, CLEAR) && near(below, CLEAR),
+            "{popup}: {above} {below}"
         );
         press(cx);
         frames(cx, 40);
     }
+}
+
+fn asides(wb: &Entity<Workbench>, cx: &mut VisualTestContext, ids: std::ops::Range<i64>) {
+    wb.update(cx, |t, cx| {
+        let l = t.live_mut().unwrap();
+        for id in ids {
+            let aside = clerse_protocol::Aside {
+                id,
+                project_id: 1,
+                node_id: Some(2),
+                question: format!("why {id}?"),
+                status: clerse_protocol::NodeStatus::Done,
+                content: clerse_protocol::NodeContent {
+                    text: "Because.".into(),
+                    ..Default::default()
+                },
+                created_at: id,
+                account_id: 1,
+                branch_node_id: None,
+                view_id: None,
+            };
+            l.model.apply(Event::AsideUpdated { aside });
+        }
+        l.dirty = true;
+        cx.notify();
+    });
+}
+
+#[gpui::test]
+fn the_line_goes_below_a_btw_history_too_tall_for_its_place(cx: &mut TestAppContext) {
+    let (wb, cx) = row_of_chats(cx);
+    with_branch(&wb, cx);
+    asides(&wb, cx, 5..35);
+    wb.update_in(cx, |t, w, cx| t.toggle_btw_history(1, w, cx));
+    frames(cx, 40);
+    let tall = cx.debug_bounds("btw-panel").unwrap().size.height;
+    assert!(f32::from(tall) > 500., "it fills its room: {tall:?}");
+    let (above, below) = margins(&wb, cx, "btw-panel");
+    assert!(near(above, CLEAR) && near(below, CLEAR), "{above} {below}");
+}
+
+#[gpui::test]
+fn a_popup_that_grows_never_stands_out_of_the_line(cx: &mut TestAppContext) {
+    let (wb, cx) = row_of_chats(cx);
+    with_branch(&wb, cx);
+    asides(&wb, cx, 5..7);
+    wb.update_in(cx, |t, w, cx| t.toggle_btw_history(1, w, cx));
+    frames(cx, 40);
+    let before = cx.debug_bounds("btw-panel").unwrap().size.height;
+    asides(&wb, cx, 7..12);
+    let mut seen = vec![];
+    for _ in 0..20 {
+        cx.next_frame();
+        seen.push(margins(&wb, cx, "btw-panel"));
+    }
+    let after = cx.debug_bounds("btw-panel").unwrap().size.height;
+    assert!(after > before + px(60.), "it grew: {before:?} {after:?}");
+    assert!(
+        (seen.iter()).all(|(above, below)| near(*above, CLEAR) && near(*below, CLEAR)),
+        "{seen:?}"
+    );
+}
+
+#[gpui::test]
+fn a_section_that_stands_aside_is_never_crossed_by_the_line(cx: &mut TestAppContext) {
+    let (wb, cx) = row_of_chats(cx);
+    with_branch(&wb, cx);
+    let home = rect_of(&wb, cx, 10);
+    for what in ["opens", "closes"] {
+        toggle_list(&wb, cx);
+        let mut gaps = vec![];
+        for _ in 0..40 {
+            cx.next_frame();
+            gaps.push((line(cx)[0] - f32::from(mark(cx, 10).right())).round());
+        }
+        assert!(gaps.iter().all(|gap| *gap >= 0.), "{what}: {gaps:?}");
+    }
+    assert_eq!(rect_of(&wb, cx, 10), home, "back in its place");
+}
+
+#[gpui::test]
+fn the_line_holds_every_button_of_a_fan_that_closes(cx: &mut TestAppContext) {
+    let (wb, cx) = row_of_chats(cx);
+    wb.update(cx, |t, _| {
+        let can = &mut t.live_mut().unwrap().model.accounts[0].capabilities;
+        (can.agents, can.shells) = (true, true);
+    });
+    with_branch(&wb, cx);
+    open_left(&wb, cx);
+    frames(cx, 40);
+    let (m, away) = (Modifiers::default(), point(px(1500.), px(900.)));
+    cx.simulate_mouse_move(away, None, m);
+    let ids = [
+        "radial-views",
+        "radial-agents",
+        "radial-shells",
+        "radial-history",
+    ];
+    let open = left_of(cx.debug_bounds("radial-shells").expect("four buttons"));
+    let (mut late, mut seen) = (0, vec![]);
+    for _ in 0..60 {
+        cx.next_frame();
+        let buttons = ids.into_iter().filter_map(|b| cx.debug_bounds(b));
+        let Some(edge) = buttons.map(left_of).reduce(f32::min) else {
+            break;
+        };
+        late += usize::from(edge > open + 1.);
+        seen.push((edge - line(cx)[0]).round());
+    }
+    assert!(late >= 8, "seen while it closes: {seen:?}");
+    assert!(seen.iter().all(|gap| *gap >= 5.), "{seen:?}");
+    frames(cx, 20);
+    let (round, own) = (line(cx), mark(cx, 1));
+    assert!(near(round[0], left_of(own) - HALF_LINE), "the box again");
+}
+
+#[gpui::test]
+fn a_slide_waits_until_the_last_button_is_up(cx: &mut TestAppContext) {
+    let (wb, cx) = row_of_chats(cx);
+    with_branch(&wb, cx);
+    let home = rect_of(&wb, cx, 10);
+    let (free, m) = (point(px(1500.), px(900.)), Modifiers::default());
+    cx.simulate_mouse_move(free, None, m);
+    toggle_list(&wb, cx);
+    frames(cx, 5);
+    cx.simulate_mouse_down(free, MouseButton::Left, m);
+    frames(cx, 1);
+    let held = rect_of(&wb, cx, 10);
+    assert!(held.x < home.x - 10., "on its way: {held:?}");
+    cx.simulate_mouse_down(free, MouseButton::Right, m);
+    cx.simulate_mouse_up(free, MouseButton::Right, m);
+    frames(cx, 20);
+    assert_eq!(rect_of(&wb, cx, 10), held, "the left button is down");
+    cx.simulate_mouse_up(free, MouseButton::Left, m);
+    frames(cx, 40);
+    assert!(rect_of(&wb, cx, 10).x < held.x - 10., "now it goes on");
+}
+
+#[gpui::test]
+fn the_line_of_a_waiting_chat_alone_is_lit_all_the_way_round(cx: &mut TestAppContext) {
+    let (wb, cx) = row_of_chats(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let ask = permission("q", 1);
+        l.model.apply(Event::ControlRequest(ask));
+        l.dirty = true;
+    });
+    at_full_size(&wb, cx);
+    toggle_list(&wb, cx);
+    frames(cx, 40);
+    let edge = popup_edge(cx).expect("the list is open");
+    let lines = outlines(cx, &[SECTION_LINE_WAITING]);
+    let [(round, _)] = lines[..] else {
+        panic!("one lit line: {lines:?}")
+    };
+    assert!(near(edge - round[0], CLEAR + HALF_LINE), "{edge} {round:?}");
+    assert_eq!(outlines(cx, &[SECTION_ALONE_LINE]), []);
 }
 
 #[gpui::test]

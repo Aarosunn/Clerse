@@ -1,5 +1,5 @@
 use std::fs::{File, Metadata, OpenOptions};
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, Read as _, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -36,6 +36,14 @@ pub struct Stamp {
     modified: SystemTime,
 }
 
+#[derive(Debug)]
+pub struct Read<T> {
+    pub stamp_if_read: Option<Stamp>,
+    pub shows: Result<T, String>,
+}
+
+pub type Page = Read<Parsed>;
+
 impl Stamp {
     fn of(meta: &Metadata) -> io::Result<Stamp> {
         Ok(Stamp {
@@ -60,19 +68,21 @@ impl Found {
     }
 }
 
-#[derive(Debug)]
-pub struct Page {
-    pub stamp_if_read: Option<Stamp>,
-    pub shows: Result<Parsed, String>,
+pub fn page_if_changed(path: &Path, seen: Option<Stamp>) -> Option<Page> {
+    let text = text_if_changed(path, seen)?;
+    Some(Page {
+        stamp_if_read: text.stamp_if_read,
+        shows: text.shows.map(|text| Parsed::of(text, parse_file)),
+    })
 }
 
-pub fn page_if_changed(path: &Path, seen: Option<Stamp>) -> Option<Page> {
+pub fn text_if_changed(path: &Path, seen: Option<Stamp>) -> Option<Read<String>> {
     read_if_new(path, seen).unwrap_or_else(|e| {
         let why = match e.kind() {
             ErrorKind::NotFound => why(&e),
             _ => format!("the file could not be read: {e}"),
         };
-        Some(Page {
+        Some(Read {
             stamp_if_read: None,
             shows: Err(why),
         })
@@ -86,16 +96,16 @@ fn why(e: &io::Error) -> String {
     }
 }
 
-fn read_if_new(path: &Path, seen: Option<Stamp>) -> io::Result<Option<Page>> {
+fn read_if_new(path: &Path, seen: Option<Stamp>) -> io::Result<Option<Read<String>>> {
     let meta = std::fs::metadata(path)?;
     let stamp = Stamp::of(&meta)?;
     if seen == Some(stamp) {
         return Ok(None);
     }
     let raw = read(path, &meta)?;
-    Ok(Some(Page {
+    Ok(Some(Read {
         stamp_if_read: Some(stamp),
-        shows: raw.map(|raw| Parsed::of(lines::without_returns(&raw), parse_file)),
+        shows: raw.map(|raw| lines::without_returns(&raw)),
     }))
 }
 

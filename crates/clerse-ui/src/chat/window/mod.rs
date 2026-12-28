@@ -289,6 +289,7 @@ pub struct ThreadWindow {
     pub(crate) figures: crate::figures::Shared,
     pub draws_figures: bool,
     pub(crate) behind_hub: bool,
+    pub(crate) drawn_files: crate::viewer::docked::DrawnFiles,
 }
 
 pub type EventHandler = Rc<dyn Fn(WinEvent, &mut Window, &mut App)>;
@@ -438,6 +439,7 @@ impl ThreadWindow {
             figures: Default::default(),
             draws_figures: true,
             behind_hub: false,
+            drawn_files: Default::default(),
             rows: Default::default(),
             settled: None,
             win: Rc::new(win),

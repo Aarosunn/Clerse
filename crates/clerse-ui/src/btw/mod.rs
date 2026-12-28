@@ -948,7 +948,7 @@ fn place(
         .justify_end()
         .min_h(u(bottom - top + room_t + room_b))
         .child(shell);
-    let beside = popup_beside(win, r, ui::Hang::Up(bottom), closing, &reach);
+    let beside = popup_beside(win, r, ui::Hang::Up { top, bottom }, &reach);
     (panel.into_any_element(), Some(beside))
 }
 

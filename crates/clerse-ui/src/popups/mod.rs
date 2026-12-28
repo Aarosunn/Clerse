@@ -34,16 +34,10 @@ impl Workbench {
     }
 }
 
-pub(crate) fn popup_beside(
-    win: WinId,
-    r: Rect,
-    hang: Hang,
-    closing: bool,
-    reach: &Reached,
-) -> Beside {
+pub(crate) fn popup_beside(win: WinId, r: Rect, hang: Hang, reach: &Reached) -> Beside {
     Beside {
         win,
-        holds_room: !closing,
+        holds_room: true,
         outside: Outside {
             edge: r.x,
             hang,

@@ -1,12 +1,12 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use clerse_protocol::{NodeId, SectionLayout};
 use clerse_theme::components::Outside;
 use clerse_theme::motion::{MAKE_ROOM, Tween};
 use clerse_theme::shapes::Bulge;
 use clerse_theme::tokens::{LEFT_POPUP_OVERLAP, LEFT_POPUP_W, OUTLINE_PAD, SECTION_TAB};
-use gpui::{Context, Window};
+use gpui::{Context, MouseButton, Window};
 
 use crate::app::workbench::{Source, Workbench};
 use crate::canvas::relax::GAP;
@@ -74,8 +74,9 @@ impl Slid {
 
 #[derive(Default)]
 pub(crate) struct Room {
-    pub(crate) holder: Option<Beside>,
-    pressed: bool,
+    pub(crate) holders: Vec<Beside>,
+    changed: Option<f64>,
+    pressed: HashSet<MouseButton>,
     slides: HashMap<NodeId, Tween>,
 }
 
@@ -142,26 +143,31 @@ impl Workbench {
             return;
         };
         let room = &mut self.room;
-        if room.holder.is_none() && l.ui.slid.0.is_empty() {
+        let began = room.changed.take().unwrap_or(now);
+        if room.holders.is_empty() && l.ui.slid.0.is_empty() {
             return;
         }
-        if room.pressed {
+        if !room.pressed.is_empty() {
             room.slides.clear();
             return;
         }
-        let wanted = room.holder.as_ref().map_or_else(HashMap::new, |b| {
-            wanted(&b.outside, l.section_of(b.win as NodeId), &l.sections)
-        });
+        let mut all: HashMap<NodeId, f32> = HashMap::new();
+        for b in &room.holders {
+            for (root, by) in wanted(&b.outside, l.section_of(b.win as NodeId), &l.sections) {
+                let most = all.entry(root).or_default();
+                *most = most.min(by);
+            }
+        }
         let (mut next, mut slides) = (HashMap::new(), HashMap::new());
         for d in &l.sections {
             let (root, own) = (d.layout.root, l.ui.slid.own(&d.layout));
-            let to = wanted.get(&root).copied().unwrap_or(0.);
+            let to = all.get(&root).copied().unwrap_or(0.);
             if to == 0. && own.is_none() {
                 continue;
             }
             let going = own.and(room.slides.get(&root)).copied();
             let mut slide = going.unwrap_or(Tween::at_rest(own.map_or(0., Shift::by)));
-            slide.go(to, now, MAKE_ROOM);
+            slide.go(to, began, MAKE_ROOM);
             let (home, by) = (d.layout.x, slide.value(now));
             if slide.running(now) {
                 window.request_animation_frame();
@@ -179,22 +185,25 @@ impl Workbench {
     }
 
     pub(crate) fn stands_beside(&mut self, beside: &[Beside], window: &Window) {
-        let holder = beside.iter().find(|b| b.holds_room).cloned();
-        let same = match (&holder, &self.room.holder) {
-            (Some(now), Some(was)) => now.is(was),
-            (now, was) => now.is_none() && was.is_none(),
-        };
-        if !same {
+        let holders: Vec<Beside> = (beside.iter().filter(|b| b.holds_room).cloned()).collect();
+        let was = &self.room.holders;
+        if holders.len() != was.len() || !holders.iter().zip(was).all(|(now, was)| now.is(was)) {
+            self.room.changed = Some(self.now_ms());
             window.request_animation_frame();
         }
-        self.room.holder = holder;
+        self.room.holders = holders;
     }
 
-    pub(crate) fn button(&mut self, down: bool, cx: &mut Context<Self>) {
-        let was = std::mem::replace(&mut self.room.pressed, down);
+    pub(crate) fn buttons(
+        &mut self,
+        change: impl FnOnce(&mut HashSet<MouseButton>),
+        cx: &mut Context<Self>,
+    ) {
+        let held = !self.room.pressed.is_empty();
+        change(&mut self.room.pressed);
         let slid = (self.live_ref()).is_some_and(|l| !l.ui.slid.0.is_empty());
-        let waits = self.room.holder.is_some() || slid;
-        if was && !down && waits {
+        let waits = !self.room.holders.is_empty() || slid;
+        if held && self.room.pressed.is_empty() && waits {
             cx.notify();
         }
     }

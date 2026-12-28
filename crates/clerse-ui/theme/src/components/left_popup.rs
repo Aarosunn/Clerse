@@ -73,13 +73,14 @@ pub fn left_popup(
     let (room_l, room_t, room_b) = LEFT_POPUP_ROOM;
     let full = LEFT_POPUP_W + room_l;
     let reveal = reveal.into();
-    let (grows, tall) = (ElementId::from((reveal.clone(), "height")), reached.clone());
+    let (shrinks, tall) = (ElementId::from((reveal.clone(), "height")), reached.clone());
     let line = if lit { POPOUT_LINE_FOCUS } else { POPOUT_LINE };
     let shape = canvas(
         move |b: Bounds<Pixels>, window, cx| {
             let k = f32::from(window.rem_size()) / 16.;
             let height = f32::from(b.size.height) / k - 2. * LEFT_POPUP_JOIN;
-            let height = motion::glide(grows, height, motion::OUTLINE_GROWS, window, cx);
+            let height =
+                motion::glide(shrinks, height, motion::OUTLINE_SHRINKS, window, cx).max(height);
             tall.set(Reach {
                 height,
                 ..tall.get()

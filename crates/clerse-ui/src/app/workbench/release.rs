@@ -2,6 +2,8 @@
 //! and Wayland keeps the pointer on its window while a button is down: a drag let go outside sends
 //! its release to a point no element is under. So [`anywhere`] listens on the window itself.
 
+use std::collections::HashSet;
+
 use super::*;
 
 impl Workbench {
@@ -89,7 +91,8 @@ pub(super) fn anywhere(cx: &mut Context<Workbench>) -> impl IntoElement + use<> 
             window.on_mouse_event(move |e: &MouseDownEvent, phase, _, cx| {
                 if phase == gpui::DispatchPhase::Capture {
                     let down = |t: &mut Workbench, cx: &mut Context<Workbench>| {
-                        t.button(true, cx);
+                        let press = |held: &mut HashSet<_>| held.extend([e.button]);
+                        t.buttons(press, cx);
                         t.link.press_begins(e);
                     };
                     pressed.update(cx, down).ok();
@@ -105,7 +108,11 @@ pub(super) fn anywhere(cx: &mut Context<Workbench>) -> impl IntoElement + use<> 
             window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
                 if phase == gpui::DispatchPhase::Bubble {
                     let held = |t: &mut Workbench, cx: &mut Context<Workbench>| {
-                        t.button(e.pressed_button.is_some(), cx);
+                        let still = |held: &mut HashSet<_>| match e.pressed_button {
+                            Some(button) => held.extend([button]),
+                            None => held.clear(),
+                        };
+                        t.buttons(still, cx);
                         if t.pointer_holds() {
                             t.pointer_moved(e, window, cx);
                         }
@@ -117,7 +124,8 @@ pub(super) fn anywhere(cx: &mut Context<Workbench>) -> impl IntoElement + use<> 
                 if phase != gpui::DispatchPhase::Capture {
                     return;
                 }
-                this.update(cx, |t, cx| t.button(false, cx)).ok();
+                let let_go = |held: &mut HashSet<_>| held.retain(|b| *b != e.button);
+                this.update(cx, |t, cx| t.buttons(let_go, cx)).ok();
                 if e.button == MouseButton::Left {
                     this.update(cx, |t, cx| t.link_released(e.position, cx))
                         .ok();
