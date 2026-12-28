@@ -1974,3 +1974,24 @@ fn a_failed_reply_is_logged_with_its_reason_and_not_with_the_words_of_its_cli() 
         assert_eq!(turn.node.content.error.as_deref(), Some("Quittenbaum"));
     }
 }
+
+#[tokio::test]
+async fn a_reply_whose_cli_died_is_logged_with_its_signal_and_not_its_last_words() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, _app, mut turn) = new_turn();
+    let bin = dir.path().join("claude.sh");
+    std::fs::write(&bin, "#!/bin/sh\necho Quittenbaum >&2\nkill -9 $$\n").unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    turn.setup.cli.bin = bin;
+    crate::log::take_said();
+    turn.run_once(None, &Origin::New, &prompt()).await;
+    let error = turn.node.content.error.clone().unwrap();
+    assert!(error.contains("Quittenbaum"), "the chat shows it: {error}");
+    let line = format!(
+        "clerse-daemon: turn for node {} failed: Crashed: claude ended (signal: 9 (SIGKILL))",
+        turn.node.id
+    );
+    let said = crate::log::take_said();
+    assert!(said.contains(&line), "{said:?}");
+    assert!(!said.concat().contains("Quittenbaum"), "{said:?}");
+}

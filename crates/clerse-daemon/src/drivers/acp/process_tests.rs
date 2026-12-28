@@ -423,3 +423,30 @@ async fn an_agy_that_ends_is_logged_without_its_last_words() {
         (exit status: 1)";
     assert_eq!(crate::log::take_said(), [line]);
 }
+
+#[tokio::test]
+async fn an_agy_in_another_mode_is_logged_without_the_name_it_gave() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::for_test(Store::open(&dir.path().join("c.db")).unwrap());
+    let agent = json!({ "protocolVersion": 1, "agentInfo": { "version": "1.6.0" },
+        "agentCapabilities": {} });
+    let mode = json!({ "id": "mode", "category": "mode", "currentValue": "Quittenbaum" });
+    let options = json!([mode]);
+    let settings = json!({ "sessionId": ONE, "configOptions": options });
+    let replies = [agent, settings.clone(), settings.clone(), settings];
+    let replies: String = (1..)
+        .zip(replies)
+        .map(|(id, result)| {
+            format!(
+                "read line; echo '{}'\n",
+                json!({ "id": id, "result": result })
+            )
+        })
+        .collect();
+    let cli = runs(dir.path(), &format!("{replies}cat"));
+    crate::log::take_said();
+    super::learn_models(&app, &cli).await;
+    let line = "clerse-daemon: the models of Antigravity are not known: Antigravity runs in \
+        another mode than asked";
+    assert_eq!(crate::log::take_said(), [line]);
+}
