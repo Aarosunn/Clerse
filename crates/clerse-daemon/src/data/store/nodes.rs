@@ -1,3 +1,4 @@
+use super::views::keep_newest_for_cards_under;
 use super::{
     DbResult, LiveText, Snapshot, Store, Unsaved, attempts, enum_from_row, enum_str, mark_head_on,
     now_ms, overlaid, to_json, why_unsaved,
@@ -9,8 +10,9 @@ use clerse_protocol::{
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::collections::HashSet;
 
-const SESSION_COST_BASE: &str = "SELECT MAX(json_extract(content_json, '$.session_cost_usd'))
-     FROM nodes WHERE claude_session_id = ?1";
+const SESSION_COST_BASE: &str = "SELECT (
+    SELECT json_extract(content_json, '$.session_cost_usd') AS total
+    FROM nodes WHERE claude_session_id = ?1 AND total IS NOT NULL ORDER BY id DESC LIMIT 1)";
 
 const ENDS_SESSION: &str = "SELECT
     NOT EXISTS (SELECT 1 FROM nodes WHERE claude_session_id = ?2 AND id > ?1)
@@ -254,12 +256,17 @@ impl Store {
     }
 
     pub(crate) fn soft_delete_node(&self, id: NodeId) -> DbResult<bool> {
-        Ok(self.db().execute(
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        keep_newest_for_cards_under(&tx, id)?;
+        let deleted = tx.execute(
             "UPDATE nodes SET deleted_at = ?2, deleted_seq = (SELECT MAX(id) FROM nodes)
              WHERE COALESCE(resend_of, id) = (SELECT COALESCE(resend_of, id) FROM nodes WHERE id = ?1)
                AND deleted_at IS NULL",
             params![id, now_ms()],
-        )? > 0)
+        )?;
+        tx.commit()?;
+        Ok(deleted > 0)
     }
 
     pub(crate) fn restore_node(&self, id: NodeId) -> DbResult<bool> {

@@ -1,11 +1,14 @@
 //! What is checked before a transcript is touched, and the sweep after `/clear` (ADR 0015).
 
+use super::open_sessions::others_with_session_open;
+use super::session_files::{FileStamp, Written, stamp, who_wrote};
 use crate::App;
 use crate::data::store::{ReplacedSession, Store, now_ms};
 use clerse_protocol::Driver;
 use std::collections::HashSet;
 use std::ffi::OsStr;
-use std::io::ErrorKind;
+use std::fmt::Display;
+use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -101,6 +104,8 @@ pub(crate) enum DeleteOutcome {
     /// Gone already, or a CLI that shortens long keys with a hash (ADR 0015).
     ParentMissing,
     Needed,
+    InUse,
+    WrittenByAnotherProgram,
     Refused(&'static str),
 }
 
@@ -273,41 +278,100 @@ pub(crate) fn checked_session_path(
     refused(code, format!("refused {what} {}", candidate.display()))
 }
 
-pub(crate) fn delete_transcript_in(
+fn kept(session_id: &str, code: &'static str, why: impl Display) -> DeleteOutcome {
+    eprintln!("clerse-daemon: transcript sweep of {session_id:?} {why}; kept");
+    DeleteOutcome::Refused(code)
+}
+
+fn unused_transcript(
     root: &Path,
     key: &str,
     session_id: &str,
     needed: &HashSet<String>,
-) -> DeleteOutcome {
-    let kept = |code, why| {
-        eprintln!("clerse-daemon: transcript sweep of {session_id:?} {why}; kept");
-        DeleteOutcome::Refused(code)
-    };
+) -> Result<PathBuf, DeleteOutcome> {
     let transcript = match checked_session_path(root, key, session_id, SessionPart::File, needed) {
         Ok(path) => path,
-        Err(NoSessionPath::Gone) => return DeleteOutcome::AlreadyGone,
+        Err(NoSessionPath::Gone) => return Err(DeleteOutcome::AlreadyGone),
         Err(NoSessionPath::ParentMissing) => {
             eprintln!(
                 "clerse-daemon: transcript sweep parent dir missing for {session_id}: {} \
                  (already gone or cwd_key mismatch/shortened hash suffix); dropping row",
                 root.join(key).display()
             );
-            return DeleteOutcome::ParentMissing;
+            return Err(DeleteOutcome::ParentMissing);
         }
         Err(NoSessionPath::Needed) => {
             eprintln!("clerse-daemon: transcript sweep kept current window session {session_id}");
-            return DeleteOutcome::Needed;
+            return Err(DeleteOutcome::Needed);
         }
-        Err(NoSessionPath::Refused { code, why }) => return kept(code, why),
+        Err(NoSessionPath::Refused { code, why }) => return Err(kept(session_id, code, why)),
     };
-    match std::fs::remove_file(&transcript) {
-        Ok(()) => DeleteOutcome::Deleted,
-        Err(e) if e.kind() == ErrorKind::NotFound => DeleteOutcome::AlreadyGone,
-        Err(e) => kept(
-            "unlink_failed",
-            format!("failed to remove {}: {e}", transcript.display()),
-        ),
+    let login_folder = root.parent().unwrap_or(root);
+    match others_with_session_open(login_folder, session_id, &[]) {
+        Ok(others) if others.is_empty() => Ok(transcript),
+        Ok(_) => Err(DeleteOutcome::InUse),
+        Err(e) => {
+            let why = format!("could not see whether it is open: {e}");
+            Err(kept(session_id, "open_check_failed", why))
+        }
     }
+}
+
+fn only_our_transcript(
+    root: &Path,
+    key: &str,
+    session_id: &str,
+    needed: &HashSet<String>,
+) -> Result<FileStamp, DeleteOutcome> {
+    let transcript = unused_transcript(root, key, session_id, needed)?;
+    match who_wrote(&transcript) {
+        Ok(Written::OnlyByUs(seen)) => Ok(seen),
+        Ok(Written::ByAnotherProgram) => Err(DeleteOutcome::WrittenByAnotherProgram),
+        Err(e) => {
+            let why = format!("could not read {}: {e}", transcript.display());
+            Err(kept(session_id, "unreadable", why))
+        }
+    }
+}
+
+fn delete_unchanged_transcript(
+    root: &Path,
+    key: &str,
+    session_id: &str,
+    needed: &HashSet<String>,
+    seen: FileStamp,
+) -> DeleteOutcome {
+    let transcript = match unused_transcript(root, key, session_id, needed) {
+        Ok(path) => path,
+        Err(outcome) => return outcome,
+    };
+    match remove_unless_changed(&transcript, seen) {
+        Ok(true) => DeleteOutcome::Deleted,
+        Ok(false) => DeleteOutcome::InUse,
+        Err(e) if e.kind() == ErrorKind::NotFound => DeleteOutcome::AlreadyGone,
+        Err(e) => {
+            let why = format!("failed to remove {}: {e}", transcript.display());
+            kept(session_id, "unlink_failed", why)
+        }
+    }
+}
+
+fn remove_unless_changed(path: &Path, seen: FileStamp) -> io::Result<bool> {
+    let aside = path.with_extension("jsonl.swept");
+    std::fs::rename(path, &aside)?;
+    if stamp(&std::fs::symlink_metadata(&aside)?)? == seen {
+        std::fs::remove_file(&aside)?;
+        return Ok(true);
+    }
+    put_back(&aside, path)?;
+    Ok(false)
+}
+
+fn put_back(aside: &Path, path: &Path) -> io::Result<()> {
+    std::fs::hard_link(aside, path).map_err(|e| {
+        io::Error::other(format!("it changed and stays as {}: {e}", aside.display()))
+    })?;
+    std::fs::remove_file(aside)
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -316,6 +380,8 @@ pub(crate) struct SweepReport {
     pub already_gone: usize,
     pub skipped_retention: usize,
     pub protected_current: usize,
+    pub in_use: usize,
+    pub written_by_another_program: usize,
     pub refused: usize,
 }
 
@@ -349,12 +415,26 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
     if expired.is_empty() {
         return report;
     }
-    let swept = store.while_current_sessions_stay(|current| {
-        let sweep = |row: &ReplacedSession| {
-            let root = projects_dir(root, row.config_dir.as_deref());
-            delete_transcript_in(&root, &cwd_key(&row.cwd), &row.session_id, current)
+    let place = |row: &ReplacedSession| {
+        let root = projects_dir(root, row.config_dir.as_deref());
+        (root, cwd_key(&row.cwd))
+    };
+    let swept = store.current_window_sessions().and_then(|current| {
+        let look = |row: &ReplacedSession| {
+            let (root, key) = place(row);
+            only_our_transcript(&root, &key, &row.session_id, &current)
         };
-        expired.iter().map(sweep).collect::<Vec<_>>()
+        let looked_at: Vec<_> = expired.iter().map(look).collect();
+        store.while_current_sessions_stay(|current| {
+            let delete = |(row, looked_at): (&ReplacedSession, Result<_, _>)| {
+                let (root, key) = place(row);
+                looked_at.map_or_else(
+                    |outcome| outcome,
+                    |seen| delete_unchanged_transcript(&root, &key, &row.session_id, current, seen),
+                )
+            };
+            (expired.iter().zip(looked_at).map(delete)).collect::<Vec<_>>()
+        })
     });
     let swept = match swept {
         Ok(swept) => swept,
@@ -366,6 +446,11 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
     for (row, outcome) in expired.iter().zip(swept) {
         match outcome {
             DeleteOutcome::Needed => report.protected_current += 1,
+            DeleteOutcome::InUse => report.in_use += 1,
+            DeleteOutcome::WrittenByAnotherProgram => {
+                remove(row);
+                report.written_by_another_program += 1;
+            }
             DeleteOutcome::Deleted => {
                 remove(row);
                 report.deleted += 1;
@@ -380,8 +465,11 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
     report
 }
 
-pub(crate) fn sweep_now(app: &App) -> SweepReport {
-    sweep_replaced_sessions(&app.store, &app.transcripts_dir, now_ms())
+pub(crate) async fn sweep(app: Arc<App>) {
+    let sweep = move || sweep_replaced_sessions(&app.store, &app.transcripts_dir, now_ms());
+    if let Err(e) = tokio::task::spawn_blocking(sweep).await {
+        eprintln!("clerse-daemon: the transcript sweep broke off: {e}");
+    }
 }
 
 pub(crate) fn spawn_hourly_sweep(app: &Arc<App>) {
@@ -392,7 +480,7 @@ pub(crate) fn spawn_hourly_sweep(app: &Arc<App>) {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tick.tick().await;
-            sweep_now(&app_c);
+            sweep(app_c.clone()).await;
         }
     });
 }

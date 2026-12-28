@@ -712,7 +712,6 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         ..App::idle(store)
     });
     features::folder::resolve_old_answers(&app).map_err(|e| io::Error::other(e.message))?;
-    features::transcripts::sweep_now(&app);
     features::transcripts::spawn_hourly_sweep(&app);
     app.spawn(memory::give_back(app.clone()));
     app.spawn(execution::reply::save_running(app.clone()));
@@ -738,6 +737,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
             serve,
         )));
     }
+    features::transcripts::sweep(app.clone()).await;
     Ok(Handle {
         app,
         accept,
@@ -811,9 +811,9 @@ pub(crate) fn private(path: &std::path::Path, mode: u32) -> io::Result<()> {
 
 pub async fn run(config: Config) -> io::Result<()> {
     let socket = config.socket.clone();
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let handle = start(config).await?;
     eprintln!("clerse-daemon: listening on {}", socket.display());
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
         _ = term.recv() => {}
@@ -824,17 +824,19 @@ pub async fn run(config: Config) -> io::Result<()> {
     Ok(())
 }
 
-const STORED_ELSEWHERE: [(&str, &str); 10] = [
+const STORED_ELSEWHERE: [(&str, &str); 12] = [
     ("/inbox", "waiting"),
     ("/node", "content"),
     ("/aside", "content"),
     ("/view", "item"),
     ("/view", "call"),
+    ("/view", "plan"),
     ("", "text"),
     ("", "input"),
     ("", "content"),
     ("", "files"),
     ("", "prompts"),
+    ("", "tasks"),
 ];
 
 #[cfg(test)]
@@ -902,6 +904,24 @@ mod tests {
             .unwrap();
         assert!(!logged.contains("long output"), "{logged}");
         assert!(logged.contains("t1"), "{logged}");
+    }
+
+    #[test]
+    fn the_log_does_not_repeat_the_steps_of_a_plan() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = data::store::Store::open(&dir.path().join("e.db")).unwrap();
+        let app = App::for_test(store);
+        let mut events = app.events.subscribe();
+        let plan = serde_json::json!({
+            "event": "plan_updated",
+            "node_id": 7,
+            "tasks": [{"id": "1", "subject": "a step", "status": "pending"}],
+        });
+        app.emit(1, serde_json::from_value::<Event>(plan.clone()).unwrap());
+        let (_, told) = events.try_recv().unwrap();
+        assert_eq!(serde_json::to_value(&told.event).unwrap(), plan);
+        let logged = app.store.logged("plan_updated").unwrap();
+        assert_eq!(logged, [r#"{"event":"plan_updated","node_id":7}"#]);
     }
 
     #[test]

@@ -375,6 +375,7 @@ fn a_new_view_is_shown_with_its_chats_section(cx: &mut TestAppContext) {
         item: item.clone(),
         place: None,
         calls: vec![],
+        plan: vec![],
         created_at: 0,
         updated_at: 0,
     };

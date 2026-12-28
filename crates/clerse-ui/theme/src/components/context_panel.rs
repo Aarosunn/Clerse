@@ -73,7 +73,7 @@ pub fn bar_tip(d: &ContextData, kind: CtxBarKind) -> Option<String> {
 
 fn limit_words(d: &ContextData) -> Option<String> {
     d.limit
-        .map(|limit| format!("Shortens at {}%", (limit * 100.).round()))
+        .map(|limit| format!("Autocompacts at {}%", (limit * 100.).round()))
 }
 
 const BAR_H: f32 = 10.;
@@ -164,7 +164,6 @@ impl RenderOnce for ContextPanel {
                 });
             }
         };
-        let accent = if d.warn { WARN_AMBER } else { TEXT_SECONDARY };
 
         let close = {
             let on = self.on_close.clone();
@@ -242,7 +241,9 @@ impl RenderOnce for ContextPanel {
                             .child(SharedString::from(format!("· {}", d.age)))
                     })),
             )
-            .child(text(TYPE_BTW_ACTION, accent).child(SharedString::from(d.verdict.clone())));
+            .child(
+                text(TYPE_BTW_ACTION, TEXT_SECONDARY).child(SharedString::from(d.verdict.clone())),
+            );
 
         let row_color = |i: usize| d.rows.get(i).map_or(CTX_TRACK, |r| r.color);
         let segment = |si: usize, share: f32| {
@@ -301,7 +302,7 @@ impl RenderOnce for ContextPanel {
             .mb(u(10.))
             .child(bar)
             .children(d.limit.map(limit_mark))
-            .children(d.limit.zip(limit_words(&d)).map(limit_label));
+            .children(limit_words(&d).map(limit_label));
 
         let biggest = d.rows.iter().map(|r| r.share).fold(0., f32::max).max(0.001);
         let rows =
@@ -541,18 +542,12 @@ fn limit_mark(limit: f32) -> Div {
         .bg(color(TEXT_SECONDARY))
 }
 
-fn limit_label((limit, words): (f32, String)) -> Div {
-    let up_to_the_mark = div().flex_basis(gpui::relative(limit)).flex_shrink_1();
-    div()
-        .flex()
-        .mt(u(6.))
-        .child(up_to_the_mark.min_w_0())
-        .child(
-            text(TYPE_BTW_ACTION, TEXT_SECONDARY)
-                .debug_selector(|| "ctx-limit-words".into())
-                .flex_none()
-                .child(SharedString::from(words)),
-        )
+fn limit_label(words: String) -> Div {
+    div().flex().justify_center().mt(u(6.)).child(
+        text(TYPE_BTW_ACTION, TEXT_SECONDARY)
+            .debug_selector(|| "ctx-limit-words".into())
+            .child(SharedString::from(words)),
+    )
 }
 
 fn panel_shadow() -> Vec<gpui::BoxShadow> {
@@ -703,8 +698,8 @@ mod tests {
                 ..Default::default()
             })
         };
-        assert_eq!(words(Some(0.367)).as_deref(), Some("Shortens at 37%"));
-        assert_eq!(words(Some(0.967)).as_deref(), Some("Shortens at 97%"));
+        assert_eq!(words(Some(0.367)).as_deref(), Some("Autocompacts at 37%"));
+        assert_eq!(words(Some(0.967)).as_deref(), Some("Autocompacts at 97%"));
         assert_eq!(words(None), None);
     }
 

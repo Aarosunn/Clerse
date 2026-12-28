@@ -183,7 +183,6 @@ impl Store {
         Ok(then(&current))
     }
 
-    #[cfg(test)]
     pub(crate) fn current_window_sessions(&self) -> DbResult<HashSet<String>> {
         self.while_current_sessions_stay(HashSet::clone)
     }

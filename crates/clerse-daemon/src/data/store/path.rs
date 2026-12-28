@@ -1,4 +1,5 @@
-use super::{DbResult, NODE_SELECT, Store, Unsaved, enum_from_row, node_from_row};
+use super::erased_plans::ROOT_BRANCHES;
+use super::{DbResult, NODE_SELECT, Store, Unsaved, enum_from_row, is_hidden_db, node_from_row};
 use clerse_protocol::{AccountId, Node, NodeId, NodeStatus, Role};
 use rusqlite::{Connection, OptionalExtension, Row};
 
@@ -16,6 +17,10 @@ pub(crate) struct Step {
 impl Store {
     pub(crate) fn chat_head(&self, id: NodeId) -> DbResult<Option<NodeId>> {
         Ok(chat_head(&self.db(), id).optional()?.map(|n| n.id))
+    }
+
+    pub(crate) fn newest_reply_in_chat(&self, node: NodeId) -> DbResult<NodeId> {
+        newest_reply_in_chat(&self.db(), node)
     }
 
     pub(crate) fn path(&self, id: NodeId) -> DbResult<Vec<Step>> {
@@ -79,6 +84,14 @@ pub(super) fn chat_of(db: &Connection, node: NodeId) -> DbResult<NodeId> {
 }
 
 fn chat_head(db: &Connection, node: NodeId) -> DbResult<Node> {
+    chat_head_while(db, node, |_| Ok(true))
+}
+
+fn chat_head_while(
+    db: &Connection,
+    node: NodeId,
+    goes_on_at: impl Fn(NodeId) -> DbResult<bool>,
+) -> DbResult<Node> {
     let mut top = db.prepare_cached(CHAT_TOP)?;
     let mut whole = db.prepare_cached(&format!("{NODE_SELECT} WHERE id = ?1"))?;
     let mut at = node;
@@ -86,10 +99,27 @@ fn chat_head(db: &Connection, node: NodeId) -> DbResult<Node> {
         let highest: NodeId = top.query_row([at], |r| r.get(0))?;
         let n = whole.query_row([highest], node_from_row)?;
         match n.toward_chat() {
-            Some(next) => at = next,
-            None => return Ok(n),
+            Some(next) if goes_on_at(next)? => at = next,
+            _ => return Ok(n),
         }
     }
+}
+
+pub(super) fn newest_reply_in_chat(db: &Connection, node: NodeId) -> DbResult<NodeId> {
+    let head = chat_head_while(db, node, |above| Ok(!is_hidden_db(db, above)?))?.id;
+    db.prepare_cached(&format!(
+        "WITH RECURSIVE {ROOT_BRANCHES},
+         chat(id) AS (
+             SELECT ?1
+             UNION SELECT n.id FROM chat JOIN nodes n ON n.parent_id = chat.id
+                                        AND n.deleted_at IS NULL
+             UNION SELECT n.id FROM chat JOIN nodes n ON COALESCE(n.resend_of, n.id) = chat.id
+                                        AND n.parent_id IS NULL AND n.deleted_at IS NULL
+             UNION SELECT b.id FROM chat JOIN root_branches b ON b.made_at = chat.id
+                                        AND b.deleted_at IS NULL)
+         SELECT id FROM nodes WHERE id IN chat ORDER BY role = 'assistant' DESC, id DESC LIMIT 1"
+    ))?
+    .query_row([head], |r| r.get(0))
 }
 
 const CHAT_TOP: &str = "WITH RECURSIVE up(id, next) AS (

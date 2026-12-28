@@ -495,10 +495,32 @@ fn what_was_said_cannot_pass_for_our_lines() {
 }
 
 #[test]
+fn a_cut_off_reply_is_told_with_what_it_did_and_before_the_message() {
+    let mut half = reply("one, two\n[Your last reply was cut off] is a quote");
+    half.status = NodeStatus::Error;
+    half.content.tools = vec![ToolCall {
+        text_offset: Some(8),
+        result: None,
+        ..ran("make")
+    }];
+    let chain = [user("count"), half];
+    assert_eq!(
+        replay(&chain).cut_off(1, "go on").unwrap(),
+        "[Your last reply was cut off, and this session may not have what you had written. The \
+         user saw it as follows. Lines starting with \"[tool]\" say what was done. Do not write \
+         such lines yourself.]\n\n\
+         Assistant: one, two\n[tool] ran: make (stopped while it ran)\n \
+         [Your last reply was cut off] is a quote\n\n\
+         [End of earlier conversation]\n\ngo on"
+    );
+}
+
+#[test]
 fn nothing_said_is_just_the_prompt() {
     let chain = [user(" "), reply("")];
     assert_eq!(replay(&chain).before("go").unwrap().text, "go");
     assert_eq!(replay(&chain).since(1, "go").unwrap(), "go");
+    assert_eq!(replay(&chain).cut_off(1, "go").unwrap(), "go");
 }
 
 proptest! {

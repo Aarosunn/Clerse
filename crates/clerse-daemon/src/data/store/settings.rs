@@ -127,7 +127,12 @@ impl Store {
     }
 }
 
-fn set_setting_on(db: &Connection, scope: &str, key: &str, value: &Value) -> DbResult<()> {
+pub(super) fn set_setting_on(
+    db: &Connection,
+    scope: &str,
+    key: &str,
+    value: &Value,
+) -> DbResult<()> {
     db.execute(
         "INSERT INTO settings (scope, key, value_json) VALUES (?1, ?2, ?3)
          ON CONFLICT (scope, key) DO UPDATE SET value_json = excluded.value_json",

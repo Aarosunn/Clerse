@@ -62,7 +62,7 @@ pub(crate) fn add_own_turn(app: &App, node: NodeId, cost: Option<f64>) {
 
 pub(in crate::execution) struct Reuse {
     pub(in crate::execution) tip: NodeId,
-    pub(in crate::execution) stopped: Option<(String, Option<f64>)>,
+    pub(in crate::execution) stopped: Option<String>,
 }
 
 pub(in crate::execution) struct Turn {
@@ -179,13 +179,12 @@ impl Turn {
             None => None,
         };
         if idle.is_some()
-            && let Some((text, cost_base)) = reuse.and_then(|r| r.stopped)
+            && let Some(text) = reuse.and_then(|r| r.stopped)
         {
             let replayed = self.node.content.replayed.take();
             let text = std::mem::replace(&mut prompt.text, text);
             let was_replayed = replayed.is_some();
-            self.retry = Some(Retry::Text(Told { text, replayed }));
-            self.cost_base = cost_base;
+            (self.retry).get_or_insert(Retry::Text(Told { text, replayed }));
             if was_replayed {
                 self.save();
                 self.emit(Event::NodeUpdated {
@@ -222,7 +221,6 @@ impl Turn {
                 );
                 return;
             };
-            self.cost_base = Some(0.0);
             self.node.content.resume_fallback = true;
             self.node.content.replayed = told.replayed;
             self.save();
@@ -302,6 +300,9 @@ impl Turn {
             }
         }
         let reused = goes_on.is_some();
+        if !reused && origin.costs_from_zero() {
+            self.cost_base = Some(0.0);
+        }
         let opened = match goes_on {
             Some(s) => Ok(s),
             None => tokio::select! {
@@ -311,7 +312,8 @@ impl Turn {
                     message: "cancelled".into(),
                 })),
                 s = async {
-                    let origin = self.as_it_stands(origin).await;
+                    let elsewhere = || NotOpen::SessionGone("its session went on elsewhere".into());
+                    let origin = self.as_it_stands(origin).await.ok_or_else(elsewhere)?;
                     AnySession::open(&self.app, &self.setup, &origin).await
                 } => s.map(|mut s| {
                     let _ = s.send(prompt, &self.setup);
@@ -330,7 +332,7 @@ impl Turn {
         }
     }
 
-    async fn as_it_stands(&self, origin: &Origin) -> Origin {
+    async fn as_it_stands(&self, origin: &Origin) -> Option<Origin> {
         let (
             Origin::Continue {
                 session_id, after, ..
@@ -338,7 +340,7 @@ impl Turn {
             GoesOn::AtItsEnd,
         ) = (origin, drivers::goes_on(self.setup.cli.driver))
         else {
-            return origin.clone();
+            return Some(origin.clone());
         };
         self.app.live.has_settled(*after).await;
         let store = &self.app.store;
@@ -348,11 +350,11 @@ impl Turn {
         };
         let stands = || {
             ends_line()
-                .inspect_err(|e| eprintln!("clerse-daemon: session {session_id} is copied: {e}"))
+                .inspect_err(|e| eprintln!("clerse-daemon: session {session_id} is left: {e}"))
                 .unwrap_or(false)
         };
         match stands() && self.app.live.alone(session_id, *after).await && stands() {
-            true => origin.clone(),
+            true => Some(origin.clone()),
             false => origin.clone().copied(),
         }
     }
