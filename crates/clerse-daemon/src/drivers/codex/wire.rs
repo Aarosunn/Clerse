@@ -850,16 +850,29 @@ pub(super) struct Granted {
 }
 
 impl Granted {
+    pub(super) fn of(asked: &ThreadOptions) -> Self {
+        Self {
+            access: asked.access,
+            cwd: path_text(&asked.cwd).into(),
+        }
+    }
+
     pub(super) fn differs(&self, settings: &Value, by_agent: bool) -> Vec<String> {
         let now = Rights::settings(settings);
         if by_agent && Access::Aside.differs(&now).is_empty() {
             return Vec::new();
         }
-        let mut differs = self.access.differs(&now);
-        if *now.cwd != self.cwd {
-            differs.push(format!("it works in {}", now.cwd));
-        }
+        self.lacks(&now)
+    }
+
+    pub(super) fn lacks(&self, now: &Rights) -> Vec<String> {
+        let mut differs = self.access.differs(now);
+        differs.extend(self.is_elsewhere(now));
         differs
+    }
+
+    pub(super) fn is_elsewhere(&self, now: &Rights) -> Option<String> {
+        (*now.cwd != self.cwd).then(|| format!("it works in {}", now.cwd))
     }
 }
 
@@ -868,7 +881,7 @@ pub(super) struct Rights<'a> {
     approval: &'a Value,
     reviewer: &'a Value,
     profile: &'a Value,
-    pub(super) cwd: &'a Value,
+    cwd: &'a Value,
     folders: Option<Vec<&'a Value>>,
 }
 
@@ -1013,7 +1026,6 @@ pub(crate) struct Opened {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub access: Option<Access>,
-    pub cwd: Value,
 }
 
 impl Opened {
@@ -1024,7 +1036,6 @@ impl Opened {
             model: text(&result["model"]),
             effort: text(&result["reasoningEffort"]),
             access: Access::of(&Rights::opened(result)),
-            cwd: result["cwd"].clone(),
         })
     }
 }

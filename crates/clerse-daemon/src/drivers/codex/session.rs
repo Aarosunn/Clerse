@@ -18,11 +18,7 @@ impl Session {
         options: &ThreadOptions,
     ) -> Result<(Opened, Self), Error> {
         let (opened, messages) = connection.open_thread(open, options).await?;
-        let granted = Granted {
-            access: options.access,
-            cwd: opened.cwd.clone(),
-        };
-        Ok((opened, Self::new(messages, granted)))
+        Ok((opened, Self::new(messages, Granted::of(options))))
     }
 
     pub(super) fn new(messages: ThreadEvents, granted: Granted) -> Self {

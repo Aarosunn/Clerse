@@ -40,7 +40,7 @@ impl CodexSession {
             .then(|| agent_tools::give(app, setup))
             .flatten();
         let options = ThreadOptions {
-            cwd: setup.cwd().into(),
+            cwd: setup.folders.works_in.real().into(),
             model: setup.model.clone(),
             effort: setup.effort.clone(),
             access: access(&setup.purpose),
@@ -97,7 +97,7 @@ impl CodexSession {
             app: app.clone(),
             cli: setup.cli.clone(),
             thread_id: thread.thread_id().to_owned(),
-            folder: path_text(setup.cwd()),
+            folder: path_text(setup.folders.works_in.real()),
             thread: Some(thread),
             model,
             phase: Phase::Idle,

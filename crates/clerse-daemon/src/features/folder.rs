@@ -82,6 +82,10 @@ impl Folder {
         &self.named
     }
 
+    pub(crate) fn real(&self) -> &Path {
+        &self.real
+    }
+
     pub(crate) fn is_there(&self) -> bool {
         self.is_resolved
     }

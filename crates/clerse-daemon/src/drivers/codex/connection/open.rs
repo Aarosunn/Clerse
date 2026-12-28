@@ -1,5 +1,5 @@
 use super::super::command::path_text;
-use super::super::wire::{Access, Open, Opened, Rights, ThreadOptions};
+use super::super::wire::{Access, Granted, Open, Opened, Rights, ThreadOptions};
 use super::receive::thread_of;
 use super::{Connection, STOPPED, ThreadEvents, take, warn};
 use crate::drivers::rpc::inbox::inbox;
@@ -9,8 +9,8 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
 impl Connection {
-    /// [`Error::OtherRights`] if Codex does not give exactly the access asked for, or if a
-    /// thread that is new to its folder marks one as trusted: that would let the folder's own
+    /// [`Error::OtherRights`] if Codex does not give exactly the access and folder asked for, or if
+    /// a thread that is new to its folder marks one as trusted: that would let the folder's own
     /// settings change later chats (ADR 0029).
     pub(crate) async fn open_thread(
         &self,
@@ -48,6 +48,10 @@ impl Connection {
             .await?;
         let mut opened = Opened::parse(&reply).ok_or(Error::BadReply { method })?;
         events.thread_id = opened.thread_id.clone();
+        let asked_for = Granted::of(options);
+        if let Some(elsewhere) = asked_for.is_elsewhere(&Rights::opened(&reply)) {
+            return Err(Error::OtherRights(vec![elsewhere]));
+        }
         let settings;
         let rights = match open.widen(options.access, &opened.thread_id) {
             Some(params) => {
@@ -56,8 +60,7 @@ impl Connection {
             }
             None => Rights::opened(&reply),
         };
-        let mut differs = options.access.differs(&rights);
-        opened.cwd = rights.cwd.clone();
+        let mut differs = asked_for.lacks(&rights);
         if let Some(before) = trusted {
             let now = self.trusted_folders(options).await?.unwrap_or_default();
             let marked = now.difference(&before);

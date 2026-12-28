@@ -530,6 +530,7 @@ It reads the prompt line (requests before it are answered, as the real CLI does)
 - `FAKE_CODEX_SILENT`: comma-separated methods that get no answer.
 - `FAKE_CODEX_REFUSE`: those that are always refused.
 - `FAKE_CODEX_EXIT_ON`: a method that makes it write to stderr and exit 7.
+- `FAKE_CODEX_FORKS_STAY`: set, a fork opens in the folder of the thread it copies, whatever `cwd` was asked for. Without it each thread opens in the asked folder, not in the recorded one.
 - `FAKE_CODEX_WRITES`: the files each `turn/start` on a thread of `thread/start` writes (a fork's, a side question's, writes nothing), as a command of that turn would: turns apart by `;`, files by `,`, relative to the thread's `cwd` (`a.txt;;b.txt,c.txt`: the first turn writes `a.txt`, the second nothing). It writes them 30 ms after the `turn/start` came, and each says which turn it was.
 - `FAKE_BREAK`: a file: one line comes damaged, or the process dies there ("`FAKE_BREAK`" below).
 
