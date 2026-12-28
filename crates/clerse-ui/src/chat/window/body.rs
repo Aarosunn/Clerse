@@ -76,6 +76,7 @@ impl ThreadWindow {
             context,
             model,
             effort,
+            repos,
             ..
         } = composer
         else {
@@ -166,6 +167,15 @@ impl ThreadWindow {
             composer
         };
         let composer = if typable { composer } else { composer.off() };
+        let composer = match repos {
+            Some(repos) => {
+                let on = self.on_event.clone();
+                composer.folders(repos.clone(), move |hit, w, cx| {
+                    on(WinEvent::Repos(id, hit), w, cx);
+                })
+            }
+            None => composer,
+        };
         let composer = composer.queue(self.queue.iter().map(String::as_str), self.queue_stays);
         let el = div()
             .flex()

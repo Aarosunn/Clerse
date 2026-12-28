@@ -55,6 +55,7 @@ mod reconnect;
 mod refused;
 mod rename;
 mod reopened;
+mod repo_pill;
 mod requests;
 mod rest;
 mod scroll;

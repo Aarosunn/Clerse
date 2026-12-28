@@ -1,6 +1,8 @@
 use super::*;
+use crate::app::ui_state::UiAction;
 use crate::chat::queue::Message;
 use crate::chat::window::shows_enough;
+use clerse_theme::components::FolderHit;
 
 const JUST_CAME: &str = "nothing answered: the card had only just come, press again";
 
@@ -634,6 +636,67 @@ impl Workbench {
     }
 
     pub(crate) fn pick_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick_folder(window, cx, |l, path| {
+            let calls = l.model.add_folder(path);
+            l.send_all(calls);
+        });
+    }
+
+    pub(crate) fn repo_hit(
+        &mut self,
+        win: WinId,
+        hit: FolderHit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let line = self.live_ref().map_or(win, |l| l.line_in(win));
+        match hit {
+            FolderHit::Pill => {
+                self.ui_action(UiAction::Toggle(Menu::Folders, line), window, cx);
+                if self.controls.open == Some((Menu::Folders, line))
+                    && let Some(l) = self.live_mut()
+                    && let Some(ask) = l.model.repos_request(line as NodeId)
+                {
+                    l.send_all(vec![ask]);
+                }
+            }
+            FolderHit::Dismiss => self.ui_action(UiAction::Close, window, cx),
+            FolderHit::Remove(path) => self.with_live(window, cx, |l| {
+                if line == EMPTY_WIN {
+                    l.model.unpick_repo(&path);
+                } else {
+                    let calls = l.model.remove_repo(line as NodeId, path.to_string());
+                    l.send_all(calls);
+                }
+            }),
+            FolderHit::Add => {
+                self.ui_action(UiAction::Close, window, cx);
+                self.add_repo(line, window, cx);
+            }
+        }
+    }
+
+    fn add_repo(&mut self, line: WinId, window: &mut Window, cx: &mut Context<Self>) {
+        let workspace = self.live_ref().and_then(|l| l.model.project);
+        self.pick_folder(window, cx, move |l, path| {
+            if line != EMPTY_WIN {
+                let calls = l.model.add_repo(line as NodeId, path);
+                l.send_all(calls);
+            } else if l.model.project == workspace && l.model.chat_roots().is_empty() {
+                l.model.pick_repo(path);
+            } else {
+                l.model
+                    .notice("the new chat box is gone: folder not added".into());
+            }
+        });
+    }
+
+    fn pick_folder(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Live, String) + 'static,
+    ) {
         self.flush_note_saves(cx);
         let picker = self.folder_picker;
         let yazi = cx.background_executor().spawn(async move { picker() });
@@ -673,13 +736,8 @@ impl Workbench {
                 }
             };
             if let Some(path) = path {
-                this.update_in(cx, |t, w, cx| {
-                    t.with_live(w, cx, |l| {
-                        let calls = l.model.add_folder(path);
-                        l.send_all(calls);
-                    });
-                })
-                .ok();
+                this.update_in(cx, |t, w, cx| t.with_live(w, cx, |l| then(l, path)))
+                    .ok();
             }
         })
         .detach();

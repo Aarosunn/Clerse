@@ -175,6 +175,7 @@ impl Workbench {
             Menu::Model => Hit::Model,
             Menu::Attach => Hit::Attach,
             Menu::Context => Hit::Context,
+            Menu::Folders => return self.ui_action(UiAction::Toggle(m, win), window, cx),
         };
         let a = self.controls.hit(h, win, own);
         self.ui_action(a, window, cx);

@@ -1,3 +1,4 @@
+use super::folders::{FolderHandler, ICON_ONLY_W};
 use super::model_picker::LONG_NAME;
 use super::*;
 use crate::icons::{Icon, icon};
@@ -93,6 +94,8 @@ const STATUS_PAD_RIGHT: f32 = 4.;
 
 const WRAPPED_STATUS_LINES: usize = 3;
 
+const PILL_GIVES_WAY: f32 = 1000.;
+
 const ROOMY_NAME: usize = 12;
 
 const LONG_STATUS: usize = 30;
@@ -120,6 +123,7 @@ pub enum ComposerHit {
 pub enum ComposerMenu {
     Attach,
     Context,
+    Folders,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -226,6 +230,7 @@ pub struct Composer {
     suggest: Option<(AnyElement, Point<f32>)>,
     empty: Option<f32>,
     off: bool,
+    folders: Option<(Rc<[Folder]>, FolderHandler)>,
 }
 
 pub fn composer_cue(words: impl Into<SharedString>) -> Div {
@@ -252,7 +257,16 @@ impl Composer {
             suggest: None,
             empty: None,
             off: false,
+            folders: None,
         }
+    }
+    pub fn folders(
+        mut self,
+        folders: Rc<[Folder]>,
+        on: impl Fn(FolderHit, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.folders = Some((folders, Rc::new(on)));
+        self
     }
     pub fn empty(mut self, grown: f32) -> Self {
         self.empty = Some(grown);
@@ -708,6 +722,8 @@ struct Controls {
     quiet: bool,
     off: bool,
     on: Option<HitHandler>,
+    folders: Option<Rc<[Folder]>>,
+    on_folder: Option<FolderHandler>,
     meter: Rc<Cell<Pixels>>,
 }
 
@@ -722,6 +738,7 @@ impl PartialEq for Controls {
             && self.context == other.context
             && self.model == other.model
             && self.effort == other.effort
+            && self.folders == other.folders
     }
 }
 
@@ -729,6 +746,7 @@ fn controls(
     st: &Controls,
     attach: Option<(Vec<PopoverRow>, Option<usize>)>,
     picker: Option<PickerView>,
+    folders_open: bool,
 ) -> Div {
     let gap = |w: f32| div().flex_basis(u(w)).flex_shrink_1().min_w_0();
     let (off, on) = (st.off, st.on.clone());
@@ -865,6 +883,19 @@ fn controls(
         }
         None => plus,
     };
+    let folders = st.folders.clone().map(|folders| {
+        let pill = folder_pill("composer-folders", folders, folders_open, agent);
+        let pill = match st.on_folder.clone() {
+            Some(f) => pill.on_hit(move |hit, w, cx| f(hit, w, cx)),
+            None => pill,
+        };
+        let mut gives_way = div().flex().min_w(u(ICON_ONLY_W)).child(pill);
+        gives_way.style().flex_shrink = Some(PILL_GIVES_WAY);
+        match &on {
+            Some(on) => on_press(gives_way, ComposerHit::Press, on),
+            None => gives_way,
+        }
+    });
     let mode = st.mode.clone();
     let mode_tip = match mode.as_ref() {
         "insert" | "add-project" => "insert",
@@ -886,6 +917,7 @@ fn controls(
         .child(mode)
         .child(gap(12.))
         .child(plus)
+        .children(folders.map(|pill| [gap(12.), pill]).into_iter().flatten())
         .child(div().flex_1().min_w(u(8.)))
         .child(
             div()
@@ -908,6 +940,7 @@ impl RenderOnce for Composer {
         let on = self.on_hit.filter(|_| !off);
         let typing = st.mode.as_ref() == "insert";
         let ctx_open = matches!(&self.menu, Some((ComposerMenu::Context, _, _)));
+        let folders_open = matches!(&self.menu, Some((ComposerMenu::Folders, _, _)));
         let geo = window
             .use_keyed_state("composer-geo", cx, |_, _| Geo::default())
             .read(cx)
@@ -930,7 +963,7 @@ impl RenderOnce for Composer {
         };
         let attach = match self.menu {
             Some((ComposerMenu::Attach, rows, cursor)) => Some((rows, cursor)),
-            Some((ComposerMenu::Context, ..)) | None => None,
+            Some((ComposerMenu::Context | ComposerMenu::Folders, ..)) | None => None,
         };
         let shows = Controls {
             mode: st.mode,
@@ -955,12 +988,22 @@ impl RenderOnce for Composer {
                 };
                 newest_handler("composer-controls-on".into(), on, through, window)
             }),
+            folders: self.folders.as_ref().map(|(folders, _)| folders.clone()),
+            on_folder: self.folders.filter(|_| !off).map(|(_, on)| {
+                let through = |cell: Rc<std::cell::RefCell<FolderHandler>>| -> FolderHandler {
+                    Rc::new(move |hit, w, cx| {
+                        let on = cell.borrow().clone();
+                        on(hit, w, cx);
+                    })
+                };
+                newest_handler("composer-folders-on".into(), on, through, window)
+            }),
             meter: geo.meter.clone(),
         };
-        let opened = (attach.is_some() || self.picker.is_some())
-            .then(|| controls(&shows, attach, self.picker).into_any_element());
+        let opened = (attach.is_some() || self.picker.is_some() || folders_open)
+            .then(|| controls(&shows, attach, self.picker, folders_open).into_any_element());
         let mut controls = gpui::kept("composer-controls", gpui::px(0.), shows, |shows, _, _| {
-            controls(shows, None, None).into_any_element()
+            controls(shows, None, None, false).into_any_element()
         });
         if let Some(opened) = opened {
             controls = controls.instead(opened);
