@@ -391,13 +391,17 @@ impl Live {
     }
 
     pub fn turn_times(&self) -> HashMap<WinId, Vec<TurnTime>> {
-        let mut last: IdMap<(WinId, NodeId), usize> = IdMap::default();
-        for (&(w, item), &node) in &self.node_of_item {
-            let e = last.entry((w, node)).or_insert(item);
-            *e = (*e).max(item);
+        let mut last: IdMap<(WinId, NodeId), (usize, bool)> = IdMap::default();
+        for (at, &node) in &self.node_of_item {
+            let (item, only_cards) = last.entry((at.0, node)).or_insert((at.1, true));
+            *item = (*item).max(at.1);
+            *only_cards &= self.request_of_item.contains_key(at);
         }
         let mut out: HashMap<WinId, Vec<TurnTime>> = HashMap::new();
-        for ((w, node), item) in last {
+        for ((w, node), (item, only_cards)) in last {
+            if only_cards {
+                continue;
+            }
             let n = (self.model.message(node)).filter(|n| !crate::derive::was_cancelled(n));
             let Some(n) = n else {
                 continue;
@@ -548,6 +552,18 @@ mod tests {
             }]
         );
         assert!(turn_times(&l, 3).is_empty());
+    }
+
+    #[test]
+    fn a_reply_that_shows_only_the_card_of_its_request_has_no_time() {
+        let mut l = live_with_streaming_reply(1_000);
+        l.model.apply(result(2));
+        l.model.nodes[1].content.finished_at = Some(5_200);
+        l.node_of_item = [((1, 1), 2)].into_iter().collect();
+        l.request_of_item = [((1, 1), "r".to_string())].into_iter().collect();
+        assert!(turn_times(&l, 1).is_empty());
+        l.node_of_item.insert((1, 0), 2);
+        assert_eq!(turn_times(&l, 1)[0].item, 1, "under the card, as ever");
     }
 
     #[test]

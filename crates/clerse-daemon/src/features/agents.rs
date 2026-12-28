@@ -4,6 +4,7 @@
 use crate::App;
 use crate::control::permissions::PermUpdate;
 use crate::data::store::{Along, DbResult, cancel_pending, now_ms};
+use crate::drivers::claude::task_change;
 use crate::drivers::event::{
     AgentLine, Said, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
     TaskNotificationLine, TaskProgressLine, TaskStartedLine, ToolEnd, ToolStart,
@@ -298,52 +299,46 @@ fn rel_path(raw: &str, project_root: Option<&Path>) -> String {
     raw.to_owned()
 }
 
-pub(crate) fn format_tool_label(name: &str, input: &Value, project_root: Option<&Path>) -> String {
-    let arg = match name {
-        "Read" | "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => str_field(input, "file_path")
+pub(crate) fn format_tool_label(
+    name: &str,
+    kind: ToolKind,
+    input: &Value,
+    project_root: Option<&Path>,
+) -> String {
+    let arg = match kind {
+        ToolKind::Edit | ToolKind::Read => str_field(input, "file_path")
             .or_else(|| str_field(input, "notebook_path"))
             .map(|p| rel_path(p, project_root)),
-        "Bash" => str_field(input, "command")
-            .and_then(|c| c.lines().map(str::trim).find(|l| !l.is_empty()))
+        ToolKind::Command => str_field(input, "command")
+            .and_then(|c| c.lines().next())
             .map(str::to_owned),
-        "Glob" => str_field(input, "pattern").map(str::to_owned),
-        "Grep" => str_field(input, "pattern").map(|pat| {
+        ToolKind::Search => str_field(input, "pattern").map(|pat| {
             if let Some(p) = str_field(input, "path") {
                 format!("\"{pat}\" in {}", rel_path(p, project_root))
             } else {
                 format!("\"{pat}\"")
             }
         }),
-        "ToolSearch" | "WebSearch" => str_field(input, "query").map(str::to_owned),
-        "WebFetch" => str_field(input, "url").map(str::to_owned),
-        "TaskCreate" => str_field(input, "subject").map(str::to_owned),
-        "TaskUpdate" => {
-            let id = input.get("taskId").and_then(|v| match v {
-                Value::String(s) => Some(s.clone()),
-                Value::Number(n) => Some(n.to_string()),
-                _ => None,
-            });
-            let st = str_field(input, "status");
-            match (id, st) {
-                (Some(id), Some(st)) => Some(format!("#{id} {st}")),
-                (Some(id), None) => Some(format!("#{id}")),
-                (None, Some(st)) => Some(st.to_owned()),
-                (None, None) => None,
-            }
+        ToolKind::Web => str_field(input, "query")
+            .or_else(|| str_field(input, "url"))
+            .map(str::to_owned),
+        ToolKind::Agent | ToolKind::Question | ToolKind::Other => {
+            task_change(name, input).or_else(|| {
+                [
+                    "file_path",
+                    "command",
+                    "path",
+                    "pattern",
+                    "query",
+                    "url",
+                    "subject",
+                    "description",
+                ]
+                .iter()
+                .find_map(|k| str_field(input, k))
+                .map(|s| rel_path(s, project_root))
+            })
         }
-        _ => [
-            "file_path",
-            "command",
-            "path",
-            "pattern",
-            "query",
-            "url",
-            "subject",
-            "description",
-        ]
-        .iter()
-        .find_map(|k| str_field(input, k))
-        .map(|s| rel_path(s, project_root)),
     };
     let raw = match arg {
         Some(a) if !a.is_empty() => format!("{name} {a}"),
@@ -735,7 +730,7 @@ impl TurnAgents {
             };
             e.agent.tool_call_count = count;
             if !line.name.is_empty() {
-                let label = format_tool_label(&line.name, &line.input, project_root);
+                let label = format_tool_label(&line.name, line.kind, &line.input, project_root);
                 e.agent.recent_tools.insert(0, label);
                 e.agent.recent_tools.truncate(MAX_RECENT_TOOLS);
             }

@@ -4,6 +4,8 @@ use clerse_protocol::{ToolCall, ViewItem, ViewKind, ViewState};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
+mod typing;
+
 const CARD: &str = "win-1152921504606846977";
 const SECOND: Duration = Duration::from_secs(1);
 const OLD: &str = "**Quick** words";
@@ -486,6 +488,7 @@ fn the_meter_counts_a_docked_md_file_as_it_is_on_the_disk(cx: &mut TestAppContex
     std::fs::write(&path, "tan").unwrap();
     let mut had = |text: &str| {
         wb.update(cx, |t, _| {
+            t.live_mut().unwrap().dirty = true;
             let m = &mut t.live_mut().unwrap().model;
             m.views[0].item.text = Some(text.into());
             m.nodes[0].content.attachments = vec![clerse_protocol::AttachmentRef {
@@ -573,6 +576,7 @@ fn sent_but_the_layout(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Ve
     calls.retain(|c| !matches!(c, Call::CanvasSet { .. }));
     calls
 }
+
 #[gpui::test]
 fn a_file_that_does_not_answer_holds_a_message_for_three_seconds_and_is_asked_once(
     cx: &mut TestAppContext,

@@ -104,11 +104,10 @@ impl Model {
             from,
             call,
             behind: vec![],
-            cards: cards.iter().map(|(v, _)| (*v, Step::Reads)).collect(),
+            cards: cards.iter().map(|(v, ..)| (*v, Step::Reads)).collect(),
         });
         let mut calls = vec![];
-        for (view, path) in cards {
-            let shows = self.docked_files.drawn.of(view);
+        for (view, path, shows) in cards {
             let what = Work::Read(path);
             let asked = shows == Shows::NothingYet
                 && (self.docked_turns.to_do)
@@ -128,7 +127,7 @@ impl Model {
         }
     }
 
-    fn docked_files_on(&self, from: NodeId) -> Vec<(ViewId, PathBuf)> {
+    fn docked_files_on(&self, from: NodeId) -> Vec<(ViewId, PathBuf, Shows)> {
         let Some(project) = self.any_node(from).map(|n| n.project_id) else {
             return vec![];
         };
@@ -138,7 +137,7 @@ impl Model {
         let path = path_up(node, from);
         self.cards_of(project)
             .filter(|v| is_docked_on(&path, v))
-            .filter_map(|v| Some((v.id, live_file(self, v)?)))
+            .filter_map(|v| Some((v.id, live_file(self, v)?, self.shown_on_card(v))))
             .collect()
     }
 
@@ -189,7 +188,9 @@ impl Model {
     }
 
     pub(crate) fn docked_file_late(&mut self, turn: u64, view: ViewId) -> Vec<Call> {
-        let last = self.docked_text(view).cloned();
+        let mut cards = self.views.iter().chain(&self.docked_turns.cards_left);
+        let card = cards.find(|v| v.id == view);
+        let last = card.and_then(|v| self.docked_text(v));
         let shows = last.map_or(Shows::WhatItHeld, Shows::File);
         self.docked_file_read(turn, view, shows)
     }

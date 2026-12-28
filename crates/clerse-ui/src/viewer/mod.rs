@@ -9,10 +9,12 @@ use clerse_protocol::{
 mod bodies;
 pub mod docked;
 pub mod highlight;
+pub(crate) mod lines;
 mod note;
 pub mod on_disk;
 pub mod panel;
 pub mod place;
+mod rights;
 pub use bodies::Bodies;
 pub use note::{NoteSaves, SAVE_AFTER_MS, apply_note_edits, note_name, note_name_after};
 
@@ -49,12 +51,8 @@ pub fn view_tokens(model: &Model, v: &View) -> u64 {
         return if item.data.is_some() { 400 } else { 0 };
     }
     let tokens = |bytes: usize| (bytes as u64).div_ceil(4) + 12;
-    if let Some(text) = model.docked_text(v.id) {
-        return if text.is_empty() {
-            0
-        } else {
-            tokens(text.len())
-        };
+    if let Some(t) = model.docked_files.counted(v.id) {
+        return if t.is_empty() { 0 } else { tokens(t.len()) };
     }
     let text = (item.text.clone())
         .or_else(|| match tool_of(model, item) {
@@ -142,8 +140,8 @@ fn is_copy(model: &Model, a: &AttachmentRef, v: &View) -> bool {
     } else {
         a.name == *title
     };
-    let live = model.docked_text(v.id);
-    if live.is_some_and(|live| v.item.text.as_deref() != Some(live)) {
+    let live = model.docked_files.counted(v.id);
+    if live.is_some_and(|live| v.item.text.as_deref() != Some(&**live)) {
         return false;
     }
     let size = match (&v.item.data, &v.item.text) {

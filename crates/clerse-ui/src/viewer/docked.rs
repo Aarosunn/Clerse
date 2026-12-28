@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
-use clerse_protocol::ViewId;
+use clerse_protocol::{View, ViewId};
 
 use super::is_docked;
-use super::on_disk::{Found, Stamp, live_file, text_if_changed};
+use super::on_disk::{self, Stamp, live_file, text_if_changed};
 use crate::state::Model;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -45,6 +45,13 @@ impl DrawnFiles {
 pub struct DockedFiles {
     pub drawn: DrawnFiles,
     known: HashMap<ViewId, Known>,
+    counted: Vec<(ViewId, Option<Arc<str>>)>,
+}
+
+impl DockedFiles {
+    pub(crate) fn counted(&self, view: ViewId) -> Option<&Arc<str>> {
+        (self.counted.iter().find(|(v, _)| *v == view)?.1).as_ref()
+    }
 }
 
 #[derive(Debug)]
@@ -78,24 +85,14 @@ impl Look {
 }
 
 pub fn file_now(path: &Path) -> Shows {
-    text_if_changed(path, None).map_or_default(|found| shown_by(&found))
+    text_if_changed(path, None).map_or_default(|read| shown_by(&read))
 }
 
-pub fn shown_by(found: &Found<String>) -> Shows {
-    match &found.shows {
-        Ok(text) => Shows::File(cut_as_the_daemon_does(text)),
+fn shown_by(read: &on_disk::Read<String>) -> Shows {
+    match &read.shows {
+        Ok(text) => Shows::file(text),
         Err(_) => Shows::WhatItHeld,
     }
-}
-
-fn cut_as_the_daemon_does(text: &str) -> Arc<str> {
-    let most = clerse_protocol::MAX_TEXT_BYTES as usize;
-    if text.len() <= most {
-        return text.into();
-    }
-    let mark = format!("\n{}", clerse_protocol::CUT_MARK);
-    let end = text.floor_char_boundary(most - mark.len());
-    format!("{}{mark}", &text[..end]).into()
 }
 
 impl Model {
@@ -117,20 +114,44 @@ impl Model {
     }
 
     pub fn docked_files_read(&mut self, reads: Vec<Read>) -> bool {
-        let mut changed = false;
-        for Read { view, known } in reads {
-            changed |= self.docked_text(view) != known.shows.text();
-            self.docked_files.known.insert(view, known);
-        }
+        let reads = reads.into_iter().map(|r| (r.view, r.known));
+        self.docked_files.known.extend(reads);
+        let docked = self.views.iter().filter(|v| is_docked(v));
+        let texts: Vec<_> = docked.map(|v| (v.id, self.docked_text(v))).collect();
+        let mut now = texts.iter();
+        let changed = now.any(|text| !self.docked_files.counted.contains(text));
+        self.docked_files.counted = texts;
         changed
     }
 
-    pub(crate) fn docked_text(&self, view: ViewId) -> Option<&Arc<str>> {
-        self.docked_files.known.get(&view)?.shows.text()
+    pub(crate) fn shown_on_card(&self, v: &View) -> Shows {
+        let typed = self.typed_in_file(v.id).map(|t| &t.file);
+        match typed.filter(|t| live_file(self, v).as_ref() == Some(&t.path)) {
+            Some(typed) => Shows::file(&typed.text),
+            None => self.docked_files.drawn.of(v.id),
+        }
+    }
+
+    pub(crate) fn docked_text(&self, v: &View) -> Option<Arc<str>> {
+        let known = || Some(self.docked_files.known.get(&v.id)?.shows.clone());
+        match self.shown_on_card(v) {
+            Shows::NothingYet => known()?.text().cloned(),
+            shows => shows.text().cloned(),
+        }
     }
 }
 
 impl Shows {
+    pub fn file(text: &str) -> Shows {
+        let most = clerse_protocol::MAX_TEXT_BYTES as usize;
+        if text.len() <= most {
+            return Shows::File(text.into());
+        }
+        let mark = format!("\n{}", clerse_protocol::CUT_MARK);
+        let end = text.floor_char_boundary(most - mark.len());
+        Shows::File(format!("{}{mark}", &text[..end]).into())
+    }
+
     pub fn text(&self) -> Option<&Arc<str>> {
         match self {
             Shows::File(text) => Some(text),

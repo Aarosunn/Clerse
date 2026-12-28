@@ -1,5 +1,6 @@
 pub(crate) mod docked;
 pub(crate) mod drag;
+mod files;
 pub(crate) mod window;
 
 use clerse_protocol::{Call, NodeId, ViewId, ViewState};
@@ -110,7 +111,7 @@ impl Workbench {
         }
     }
 
-    pub(crate) fn note_edited(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn note_edited(&mut self, win: WinId, cx: &mut Context<Self>) {
         let Some(view) = viewer::view_of_win(win) else {
             return;
         };
@@ -122,13 +123,20 @@ impl Workbench {
         };
         let now = self.now_ms() as u64;
         self.kept.changed = true;
+        let file = note.read(cx).win.live_file.clone();
         if let Some(l) = self.live_mut() {
-            let calls = l.model.wrote_over(view, &base, &text);
+            let calls = match &file {
+                Some(path) => l.model.type_in_file(view, path, &base, &text),
+                None => l.model.wrote_over(view, &base, &text),
+            };
             l.send_all(calls);
+            if file.is_some() && l.model.typed_in_file(view).is_none() {
+                return;
+            }
         }
         self.follow_notes(cx);
         self.note_saves.edit(view, text, now);
-        self.arm_note_timer(viewer::SAVE_AFTER_MS, window, cx);
+        self.arm_note_timer(viewer::SAVE_AFTER_MS, cx);
     }
 
     pub(crate) fn follow_notes(&self, cx: &mut Context<Self>) {
@@ -136,18 +144,24 @@ impl Workbench {
             return;
         };
         for (&win, w) in &self.windows {
-            if let Some(text) = viewer::view_of_win(win).and_then(|v| l.model.note_text(v)) {
+            let Some(card) = viewer::view_of_win(win) else {
+                continue;
+            };
+            if w.read(cx).win.live_file.is_some() {
+                let typed = l.model.typed_in_file(card);
+                w.update(cx, |w, cx| w.follow_typed(typed, cx));
+            } else if let Some(text) = l.model.note_text(card) {
                 w.update(cx, |w, cx| w.follow_note(text, cx));
             }
         }
     }
 
-    fn arm_note_timer(&mut self, wait_ms: u64, window: &mut Window, cx: &mut Context<Self>) {
-        self.note_timer = Some(cx.spawn_in(window, async move |this, cx| {
+    fn arm_note_timer(&mut self, wait_ms: u64, cx: &mut Context<Self>) {
+        self.note_timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(wait_ms))
                 .await;
-            this.update_in(cx, super::app::workbench::Workbench::save_due_notes)
+            this.update(cx, super::app::workbench::Workbench::save_due_notes)
                 .ok();
         }));
     }
@@ -166,14 +180,18 @@ impl Workbench {
         self.save_notes(all, cx);
     }
 
-    fn save_due_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn save_due_notes(&mut self, cx: &mut Context<Self>) {
         let now = self.now_ms() as u64;
         let due = self.note_saves.take_due(now);
         self.save_notes(due, cx);
-        if let Some(wait) = self.note_saves.next_wait_ms(now) {
-            self.arm_note_timer(wait.max(1), window, cx);
-        } else {
-            self.note_timer = None;
+        self.arm_for_next_save(cx);
+    }
+
+    fn arm_for_next_save(&mut self, cx: &mut Context<Self>) {
+        let now = self.now_ms() as u64;
+        match self.note_saves.next_wait_ms(now) {
+            Some(wait) => self.arm_note_timer(wait.max(1), cx),
+            None => self.note_timer = None,
         }
     }
 
@@ -182,11 +200,13 @@ impl Workbench {
             return;
         }
         if let Some(l) = self.live_mut() {
-            let calls = viewer::apply_note_edits(&mut l.model, edits);
+            let (files, notes) = l.model.files_and_notes(edits);
+            let calls = viewer::apply_note_edits(&mut l.model, notes);
             if !calls.is_empty() {
                 l.send_all(calls);
                 cx.notify();
             }
+            files.into_iter().for_each(|card| self.save_file(card, cx));
         }
         self.keep_now(cx);
     }
@@ -214,7 +234,7 @@ impl Workbench {
             }
             if !words.text.is_empty() {
                 note.update(cx, |w, cx| w.fill_note(words.text, cx));
-                self.note_edited(win, window, cx);
+                self.note_edited(win, cx);
             }
             self.files_back(&c, words.files, cx);
             cx.notify();

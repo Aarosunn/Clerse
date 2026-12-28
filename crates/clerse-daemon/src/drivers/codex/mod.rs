@@ -62,6 +62,21 @@ pub(crate) async fn learn_models(app: &Arc<App>, cli: &Cli) {
     }
 }
 
+const COMPACT: &str = "/compact";
+
+pub(crate) fn is_compact(prompt: &str) -> bool {
+    prompt.trim() == COMPACT
+}
+
+pub(crate) fn no_command(prompt: &str, attached: bool) -> Option<String> {
+    let with = match prompt.split_whitespace().next() {
+        Some(COMPACT) if !is_compact(prompt) => "words behind it",
+        Some(COMPACT) if attached => "attachments",
+        _ => return None,
+    };
+    Some(format!("Codex takes {COMPACT} only without {with}"))
+}
+
 pub(crate) fn capabilities() -> Capabilities {
     Capabilities {
         modes: vec![PermissionMode::Auto, PermissionMode::Bypass],
