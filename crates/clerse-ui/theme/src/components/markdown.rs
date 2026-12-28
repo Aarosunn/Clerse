@@ -1,6 +1,6 @@
 use super::md_table::md_table;
 use super::new_parts::{Light, NextLight};
-use super::reply_formula::ReplyFormula;
+use super::reply_formula::{FixButton, FormulaButtons, ReplyFormula, fix_of};
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
@@ -123,6 +123,21 @@ pub fn block_text(b: &Block) -> String {
     }
 }
 
+pub fn formulas_in<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> Vec<&'a str> {
+    let mut found = vec![];
+    for b in blocks {
+        match b {
+            Block::Formula(source) => found.push(source.as_str()),
+            Block::Quote(inner) => found.extend(formulas_in(inner)),
+            Block::List { items, .. } => {
+                found.extend(items.iter().flat_map(|i| formulas_in(&i.blocks)));
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
 pub fn inlines_bytes(v: &[Inline]) -> usize {
     v.iter().map(|i| i.text.len()).sum()
 }
@@ -171,8 +186,8 @@ static REPLY: Measures = Measures {
     marker: 0.9,
     marker_gap: 0.45,
     checkbox: 1.,
-    code: 0.9,
-    code_line: 1.55,
+    code: MD_CODE_TYPE,
+    code_line: MD_CODE_LINE,
     right: 3.,
 };
 
@@ -272,6 +287,8 @@ struct Ctx<'a> {
     measures: &'static Measures,
     note: Option<&'a NoteParts>,
     figures: Option<&'a DrawFigure>,
+    formulas: Option<&'a FormulaButtons>,
+    at_rest: bool,
     lights: Option<&'a NextLight>,
     marker_room: f32,
     lit_above: f32,
@@ -288,6 +305,8 @@ impl Ctx<'static> {
             measures,
             note: _,
             figures: _,
+            formulas: _,
+            at_rest: _,
             lights: _,
             marker_room: _,
             lit_above: _,
@@ -332,6 +351,7 @@ pub struct Markdown {
     trail: Option<Trail>,
     kept: Option<Kept>,
     figures: Option<DrawFigure>,
+    formulas: Option<FormulaButtons>,
 }
 
 #[derive(Clone, Copy)]
@@ -346,6 +366,7 @@ struct BlockShows {
     cx: Ctx<'static>,
     path: SharedString,
     figures: Option<DrawFigure>,
+    formulas: Option<FormulaButtons>,
 }
 
 impl PartialEq for BlockShows {
@@ -353,6 +374,7 @@ impl PartialEq for BlockShows {
         (self.i, self.cx.look(), &self.path) == (other.i, other.cx.look(), &other.path)
             && same_figures(self.figures.as_ref(), other.figures.as_ref())
             && same_block(&self.blocks[self.i], &other.blocks[self.i])
+            && (self.formulas == other.formulas || formulas_in([&self.blocks[self.i]]).is_empty())
     }
 }
 
@@ -372,6 +394,8 @@ pub fn markdown_shared(blocks: Blocks, size: f32) -> Markdown {
             measures: &REPLY,
             note: None,
             figures: None,
+            formulas: None,
+            at_rest: false,
             lights: None,
             marker_room: 0.,
             lit_above: LIT_AROUND,
@@ -385,6 +409,7 @@ pub fn markdown_shared(blocks: Blocks, size: f32) -> Markdown {
         trail: None,
         kept: None,
         figures: None,
+        formulas: None,
     }
 }
 
@@ -445,6 +470,10 @@ impl Markdown {
         self.figures = draw;
         self
     }
+    pub fn formulas(mut self, buttons: Option<FormulaButtons>) -> Self {
+        self.formulas = buttons;
+        self
+    }
     pub fn trail(mut self, t: Option<Trail>) -> Self {
         self.trail = t;
         self
@@ -468,6 +497,7 @@ impl RenderOnce for Markdown {
                 cx: self.cx,
                 path: base.clone(),
                 figures: self.figures.clone(),
+                formulas: self.formulas.clone(),
             };
             let within = self.kept.map_or(0., |kept| kept.within);
             let within = u(within).to_pixels(rem);
@@ -486,6 +516,7 @@ impl RenderOnce for Markdown {
             growing: self.fade.is_some() || self.kept.is_some_and(|kept| kept.growing),
             note: self.note.as_ref(),
             figures: self.figures.as_ref(),
+            formulas: self.formulas.as_ref(),
             ..self.cx
         };
         if let Some(note) = &self.note {
@@ -526,6 +557,7 @@ fn kept_block(shows: &BlockShows, _: &mut Window, _: &mut App) -> AnyElement {
     let b = &shows.blocks[shows.i];
     let cx = Ctx {
         figures: shows.figures.as_ref(),
+        formulas: shows.formulas.as_ref(),
         ..shows.cx
     };
     block(b, cx, None, shows.i == 0, &path, None)
@@ -562,7 +594,11 @@ fn spanned(
     let built: Vec<_> = (shown.clone())
         .map(|i| place(i, true, &mut |lights| build(i, Ctx { lights, ..cx })))
         .collect();
-    let unseen = Ctx { note: None, ..cx };
+    let unseen = Ctx {
+        note: None,
+        at_rest: true,
+        ..cx
+    };
     let beside: Vec<_> = (span.beside.start..span.beside.end.min(bs.len()))
         .map(|i| place(i, false, &mut |lights| build(i, Ctx { lights, ..unseen })))
         .collect();
@@ -767,12 +803,29 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
             .into_any_element()
         }
         Block::Formula(source) => {
+            let button = cx.formulas.map(|formulas| FixButton {
+                fix: fix_of(&formulas.fixes, source),
+                on_click: formulas.on_click.clone(),
+                agent: cx.agent,
+                at_rest: cx.at_rest,
+            });
+            let or_code = match button {
+                None => code_block(None, source, cx, path, None),
+                Some(_) => {
+                    let id = SharedString::from(format!("code{path}"));
+                    let into = cx.agent.grey(CHAT_RAISED);
+                    sideways(id, div().flex_1().min_w_0(), code_text(source, cx))
+                        .fades(into, MD_CODE_FADE * cx.size)
+                        .into_any_element()
+                }
+            };
             let formula = ReplyFormula {
                 source: source.clone().into(),
                 size: cx.size,
                 color: cx.color,
                 id: path.to_string().into(),
-                or_code: code_block(None, source, cx, path, None),
+                or_code,
+                button,
             };
             lit(formula, cx, 0.)
         }
@@ -859,7 +912,12 @@ fn list(
 }
 
 const TASK_BOX: f32 = 0.95;
-const CODE_RADIUS: f32 = 8.;
+pub(super) const MD_CODE_RADIUS: f32 = 8.;
+pub(super) const MD_CODE_PAD_X: f32 = 0.85;
+pub(super) const MD_CODE_PAD_Y: f32 = 0.7;
+pub(super) const MD_CODE_TYPE: f32 = 0.9;
+pub(super) const MD_CODE_LINE: f32 = 1.55;
+const MD_CODE_FADE: f32 = 24. / TYPE_BODY;
 
 pub(super) fn task_box(done: bool, size: f32, agent: AgentLook) -> Div {
     let b = div()
@@ -885,36 +943,40 @@ fn code_block(
     path: &str,
     light: Option<Light>,
 ) -> AnyElement {
-    let pad = cx.size * 0.85;
+    let pad = cx.size * MD_CODE_PAD_X;
     let label = lang.filter(|l| !l.is_empty()).map(|l| {
         mono(TYPE_MONO_TINY, TEXT_HINT)
             .px(u(pad))
             .pt(u(cx.size * 0.6))
             .child(SharedString::from(l.to_string()))
     });
+    let body = code_text(text, cx);
+    let frame = div()
+        .w_full()
+        .min_w_0()
+        .overflow_hidden()
+        .rounded(u(MD_CODE_RADIUS))
+        .bg(color(cx.agent.grey(CHAT_RAISED)))
+        .relative()
+        .flex()
+        .flex_col()
+        .children(light.map(|light| light.rounded(MD_CODE_RADIUS)))
+        .children(label);
+    sideways(SharedString::from(format!("code{path}")), frame, body).into_any_element()
+}
+
+fn code_text(text: &str, cx: Ctx) -> Div {
     let code = StyledText::new(text.trim_end_matches('\n').to_string());
     if let Some(note) = cx.note {
         let slot = note.texts.next();
         slot.fill(code.layout(), TextAlign::Left, vec![], vec![]);
     }
-    let body = mono(cx.size * cx.measures.code, TEXT_PROSE)
+    mono(cx.size * cx.measures.code, TEXT_PROSE)
         .line_height(gpui::relative(cx.measures.code_line))
         .flex_none()
         .min_w_full()
         .whitespace_nowrap()
-        .px(u(pad))
-        .py(u(cx.size * 0.7))
-        .child(code);
-    let frame = div()
-        .w_full()
-        .min_w_0()
-        .overflow_hidden()
-        .rounded(u(CODE_RADIUS))
-        .bg(color(cx.agent.grey(CHAT_RAISED)))
-        .relative()
-        .flex()
-        .flex_col()
-        .children(light.map(|light| light.rounded(CODE_RADIUS)))
-        .children(label);
-    sideways(SharedString::from(format!("code{path}")), frame, body).into_any_element()
+        .px(u(cx.size * MD_CODE_PAD_X))
+        .py(u(cx.size * MD_CODE_PAD_Y))
+        .child(code)
 }

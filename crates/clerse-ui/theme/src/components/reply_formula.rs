@@ -40,34 +40,61 @@ fn largest_em(list: &DisplayList) -> f32 {
     (LARGEST_PICTURE / 4. / width / height).sqrt().min(by_side)
 }
 
-fn lay_out(source: &str, color: u32) -> Option<DisplayList> {
+fn lay_out(source: &str, color: u32) -> Result<DisplayList, String> {
     if source.len() > LONGEST_SOURCE {
-        return None;
+        return Err(format!("it is too long: more than {LONGEST_SOURCE} bytes"));
     }
     let inner = |open, close| source.strip_prefix(open)?.strip_suffix(close);
-    let code = inner("$$", "$$").or_else(|| inner("\\[", "\\]"))?;
-    let nodes = ratex_parser::parse(code).ok()?;
+    let code = inner("$$", "$$").or_else(|| inner("\\[", "\\]"));
+    let code = code.ok_or("its marks are no pair")?;
+    let nodes = ratex_parser::parse(code).map_err(|e| e.to_string())?;
     let part = |shift: u32| ((color >> shift) & 0xff) as f32 / 255.;
     let options = LayoutOptions {
         color: Color::rgb(part(16), part(8), part(0)),
         ..LayoutOptions::default()
     };
     let laid = layout(&nodes, &options);
-    validate_layout(&laid).ok()?;
+    validate_layout(&laid).map_err(|e| format!("{e:?}"))?;
     let list = to_display_list(&laid);
-    let has_size = list.width > 0. && list.total_height() > 0.;
-    let is_sharp = largest_em(&list) >= SMALLEST_READABLE_EM;
-    (has_size && is_sharp && list.items.iter().all(has_letter)).then_some(list)
+    if list.width <= 0. || list.total_height() <= 0. {
+        return Err("nothing of it is seen".to_owned());
+    }
+    if largest_em(&list) < SMALLEST_READABLE_EM {
+        return Err("it is too long: it takes too much room".to_owned());
+    }
+    match list.items.iter().find_map(lacking) {
+        Some(sign) => Err(format!("the fonts have no sign {sign:?}")),
+        None => Ok(list),
+    }
 }
 
-fn has_letter(item: &DisplayItem) -> bool {
+fn lacking(item: &DisplayItem) -> Option<char> {
     let DisplayItem::GlyphPath {
         font, char_code, ..
     } = item
     else {
-        return true;
+        return None;
     };
-    FontId::parse(font).is_some_and(|font| get_char_metrics(font, *char_code).is_some())
+    let has = |font| get_char_metrics(font, *char_code).is_some();
+    let sign = char::from_u32(*char_code).unwrap_or(char::REPLACEMENT_CHARACTER);
+    (!FontId::parse(font).is_some_and(has)).then_some(sign)
+}
+
+const LONGEST_REASON: usize = 200;
+
+fn read(source: &str, color: u32) -> Result<DisplayList, SharedString> {
+    let read = caught(|| Some(lay_out(source, color)));
+    read.unwrap_or_else(|| Err("reading it failed".to_owned()))
+        .map_err(|why| {
+            let words: Vec<&str> = why.split_whitespace().collect();
+            let line: String = words.join(" ").chars().take(LONGEST_REASON).collect();
+            line.into()
+        })
+}
+
+pub fn formula_is_drawn(source: &str) -> bool {
+    let list = read(source, TEXT_PROSE).ok();
+    list.is_some_and(|list| caught(|| picture(&list, SMALLEST_READABLE_EM)).is_some())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -114,19 +141,21 @@ impl Pictures {
     }
 }
 
+type Laid = Result<Arc<DisplayList>, SharedString>;
+
 #[derive(Default)]
 struct Shown {
-    laid: Option<(SharedString, u32, Option<Arc<DisplayList>>)>,
+    laid: Option<(SharedString, u32, Laid)>,
     picture: Option<(Look, Arc<RenderImage>)>,
     making: Option<(Look, Task<()>)>,
 }
 
 impl Shown {
-    fn lay_out(&mut self, source: &SharedString, color: u32) -> Option<Arc<DisplayList>> {
+    fn lay_out(&mut self, source: &SharedString, color: u32) -> Laid {
         match &self.laid {
             Some((s, c, list)) if s == source && *c == color => list.clone(),
             _ => {
-                let list = caught(|| lay_out(source, color)).map(Arc::new);
+                let list = read(source, color).map(Arc::new);
                 *self = Shown {
                     laid: Some((source.clone(), color, list.clone())),
                     ..Shown::default()
@@ -171,7 +200,10 @@ impl Shown {
                     cx.defer(move |cx| cx.drop_image(gone, None));
                 }
             }
-            None => self.laid = Some((look.source, look.color, None)),
+            None => {
+                let why = Err("its picture could not be made".into());
+                self.laid = Some((look.source, look.color, why));
+            }
         }
         cx.notify();
     }
@@ -210,6 +242,48 @@ fn paint(at: Point<Pixels>, scale: f32, picture: Arc<RenderImage>, window: &mut 
     debug_assert!(painted.is_ok(), "{painted:?}");
 }
 
+fn drawing(
+    id: SharedString,
+    source: &SharedString,
+    (color, size): (u32, f32),
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<(Div, f32), SharedString> {
+    let shown = window.use_keyed_state(ElementId::from(id), cx, |_, _| Shown::default());
+    let list = shown.update(cx, |shown, _| shown.lay_out(source, color))?;
+    let em = size * KATEX_LETTERS_TO_TEXT;
+    let (width, height) = size_in_ems(&list);
+    let on_screen = f32::from(u(em).to_pixels(window.rem_size())) * window.scale_factor();
+    let look = Look {
+        source: source.clone(),
+        color,
+        em: on_screen.min(largest_em(&list)),
+    };
+    let is_zooming = window.glyph_zoom() != 1.;
+    let picture = shown.update(cx, |shown, cx| {
+        if !is_zooming || shown.picture.is_none() {
+            shown.want(look, &list, cx);
+        }
+        shown.picture.clone()
+    });
+    let drawing = canvas(
+        |_, _, _| {},
+        move |bounds: Bounds<Pixels>, (), window, _| {
+            if let Some((look, picture)) = picture {
+                paint(bounds.origin, on_screen / look.em, picture, window);
+            }
+        },
+    )
+    .size_full();
+    let formula = div()
+        .debug_selector(|| "formula".into())
+        .flex_none()
+        .w(u(width * em))
+        .h(u(height * em))
+        .child(drawing);
+    Ok((formula, height * em))
+}
+
 #[derive(IntoElement)]
 pub(super) struct ReplyFormula {
     pub(super) source: SharedString,
@@ -217,52 +291,50 @@ pub(super) struct ReplyFormula {
     pub(super) color: u32,
     pub(super) id: SharedString,
     pub(super) or_code: AnyElement,
+    pub(super) button: Option<FixButton>,
 }
 
 impl RenderOnce for ReplyFormula {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let id = ElementId::from(self.id.clone());
-        let shown = window.use_keyed_state(id, cx, |_, _| Shown::default());
-        let laid = shown.update(cx, |shown, _| shown.lay_out(&self.source, self.color));
-        let Some(list) = laid else {
+        let look = (self.color, self.size);
+        let why = match drawing(self.id.clone(), &self.source, look, window, cx) {
+            Ok((formula, _)) => {
+                let line = div().flex_none().min_w_full().flex().justify_center();
+                let frame = div().w_full().min_w_0();
+                let id = SharedString::from(format!("formula{}", self.id));
+                return sideways(id, frame, line.child(formula)).into_any_element();
+            }
+            Err(why) => why,
+        };
+        let id = SharedString::from(format!("seen{}", self.id));
+        let seen = window.use_keyed_state(id, cx, |_, _| Seen::default());
+        let fix = self.button.as_ref().map(|b| &b.fix);
+        let at_rest = self.button.as_ref().is_some_and(|b| b.at_rest);
+        let (changes, had_button) = seen.update(cx, |seen, _| seen.now(fix, at_rest));
+        let Some(button) = self.button else {
             return self.or_code;
         };
-        let em = self.size * KATEX_LETTERS_TO_TEXT;
-        let (width, height) = size_in_ems(&list);
-        let on_screen = f32::from(u(em).to_pixels(window.rem_size())) * window.scale_factor();
-        let look = Look {
-            source: self.source,
-            color: self.color,
-            em: on_screen.min(largest_em(&list)),
-        };
-        let is_zooming = window.glyph_zoom() != 1.;
-        let picture = shown.update(cx, |shown, cx| {
-            if !is_zooming || shown.picture.is_none() {
-                shown.want(look, &list, cx);
-            }
-            shown.picture.clone()
-        });
-        let drawing = canvas(
-            |_, _, _| {},
-            move |bounds: Bounds<Pixels>, (), window, _| {
-                if let Some((look, picture)) = picture {
-                    paint(bounds.origin, on_screen / look.em, picture, window);
-                }
+        let broken = Broken {
+            id: self.id,
+            of: BrokenFormula {
+                source: self.source,
+                why,
             },
-        )
-        .size_full();
-        let formula = div()
-            .debug_selector(|| "formula".into())
-            .flex_none()
-            .w(u(width * em))
-            .h(u(height * em))
-            .child(drawing);
-        let line = div().flex_none().min_w_full().flex().justify_center();
-        let frame = div().w_full().min_w_0();
-        let id = SharedString::from(format!("formula{}", self.id));
-        sideways(id, frame, line.child(formula)).into_any_element()
+            size: self.size,
+            color: self.color,
+            code: self.or_code,
+            button,
+            changes,
+            had_button,
+        };
+        broken.draw(window, cx)
     }
 }
+
+mod fix;
+pub(super) use fix::FixButton;
+use fix::{Broken, Seen};
+pub use fix::{BrokenFormula, FormulaButtons, FormulaFix, FormulaFixes, OnFormula, fix_of};
 
 #[cfg(test)]
 mod tests;
