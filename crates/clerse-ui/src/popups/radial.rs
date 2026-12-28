@@ -8,7 +8,7 @@ use crate::state::side_windows::{SideKey, SideKind};
 use crate::undo::Local;
 use clerse_protocol::NodeId;
 use clerse_theme::Icon;
-use clerse_theme::components::{self as ui, Badge, RoundButton};
+use clerse_theme::components::{self as ui, AgentLook, Badge, RoundButton};
 use clerse_theme::tokens::*;
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
@@ -18,6 +18,7 @@ use gpui::{
 use super::fan::{Fan, Sched, Target};
 use crate::app::workbench::Workbench;
 use crate::btw::{pick_node, root_of};
+use crate::canvas::paint::shown_agent;
 use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, Scene, TabStatus, WinId, WinKind};
 use crate::state::{Mode, Model};
@@ -81,8 +82,11 @@ pub(crate) fn fan_badges(
     [count(views), count(btws)]
 }
 
-pub(crate) fn edge_line(waiting: bool) -> u32 {
-    if waiting { WAITING } else { WINDOW_HAIRLINE }
+pub(crate) fn edge_line(waiting: bool, agent: AgentLook) -> u32 {
+    match waiting {
+        true => WAITING,
+        false => agent.grey(CHAT_LINE),
+    }
 }
 
 impl Workbench {
@@ -294,7 +298,8 @@ impl Workbench {
                 .windows
                 .iter()
                 .any(|w| w.id == id && w.status == TabStatus::Waiting);
-            let edge = edge_line(waiting);
+            let agent = shown_agent(&self.windows, id, cx);
+            let edge = edge_line(waiting, agent);
             let buttons = self.fan_buttons(l, id, cx);
             let at = fan_anchor(*r);
             let reach = ui::Reached::default();
@@ -317,6 +322,7 @@ impl Workbench {
                     .size_0()
                     .child(ui::arc_fan(
                         buttons,
+                        agent,
                         edge,
                         closing,
                         ("radial", key as usize),

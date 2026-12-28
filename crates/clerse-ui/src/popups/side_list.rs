@@ -3,6 +3,7 @@ use clerse_theme::tokens::{LEFT_POPUP_PAD, u};
 use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div};
 
 use crate::app::workbench::Workbench;
+use crate::canvas::paint::shown_agent;
 use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, WinId};
 use crate::chat::side::{Entry, can_open_all, note, words};
@@ -122,7 +123,8 @@ impl Workbench {
             .collect();
         let ids: Vec<_> = of.iter().map(|e| e.id).collect();
         let (this, key) = (cx.entity().downgrade(), s.key);
-        let body = ui::side_list(said, rows, move |hit, _, cx| {
+        let agent = shown_agent(&self.windows, win, cx);
+        let body = ui::side_list(said, rows, agent, move |hit, _, cx| {
             this.update(cx, |t, cx| match hit {
                 SideListHit::Row(i) => {
                     if let Some(&id) = ids.get(i) {
@@ -140,25 +142,22 @@ impl Workbench {
             .ok();
         });
         let (top, max_h) = ui::left_popup_place(chat);
-        let reveal = ("side-list", s.serial);
+        let look = ui::LeftPopupLook {
+            reveal: ("side-list", s.serial).into(),
+            closing: s.closing,
+            lit: false,
+            pad: LEFT_POPUP_PAD,
+            agent,
+        };
         let at = div().absolute();
         let shell = if self.expanded_win() == Some(win) {
-            (at.left(u(r.x + ui::LEFT_POPUP_INSIDE_INSET)).top(u(top))).child(
-                ui::left_popup_inside(reveal, s.closing, false, Some(max_h), LEFT_POPUP_PAD, body),
-            )
+            (at.left(u(r.x + ui::LEFT_POPUP_INSIDE_INSET)).top(u(top)))
+                .child(ui::left_popup_inside(look, max_h, body))
         } else {
             let o = ui::left_popup_origin(ui::left_popup_rect(chat, top, 0.));
             let reach = ui::Reached::default();
             beside.push(popup_beside(win, r, ui::Hang::Down(top), &reach));
-            (at.left(u(o.x)).top(u(o.y))).child(ui::left_popup(
-                reveal,
-                s.closing,
-                false,
-                Some(max_h),
-                LEFT_POPUP_PAD,
-                &reach,
-                body,
-            ))
+            (at.left(u(o.x)).top(u(o.y))).child(ui::left_popup(look, max_h, &reach, body))
         };
         vec![
             shell

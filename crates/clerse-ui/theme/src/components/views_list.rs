@@ -18,10 +18,17 @@ type PanelHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 pub fn views_list(
     rows: Vec<ViewsRow>,
     empty: &'static str,
+    agent: AgentLook,
     on_row: RowHandler,
     on_close: PanelHandler,
 ) -> Div {
-    let head = list_head("Views", "views-close", "Close the Views list", on_close);
+    let head = list_head(
+        "Views",
+        "views-close",
+        "Close the Views list",
+        agent,
+        on_close,
+    );
     let none = rows.is_empty();
     let list = rows.into_iter().enumerate().map(|(i, r)| {
         let on = on_row.clone();
@@ -35,7 +42,7 @@ pub fn views_list(
             .py(u(7.))
             .rounded(u(8.))
             .cursor_pointer()
-            .hover(|s| s.bg(color(WINDOW_RAISED)))
+            .hover(move |s| s.bg(color(agent.grey(CHAT_RAISED))))
             .child(
                 div()
                     .flex_none()
@@ -44,7 +51,7 @@ pub fn views_list(
                     .bg(color(if r.lit {
                         VIEWS_DOT_OPEN
                     } else {
-                        VIEWS_DOT_IDLE
+                        agent.grey(VIEWS_DOT_IDLE)
                     })),
             )
             .child(
@@ -99,6 +106,7 @@ pub(super) fn list_head(
     tag: &'static str,
     id: &'static str,
     tip: &'static str,
+    agent: AgentLook,
     on_close: PanelHandler,
 ) -> Div {
     div()
@@ -121,7 +129,7 @@ pub(super) fn list_head(
                 .rounded(u(5.))
                 .cursor_pointer()
                 .group(id)
-                .hover(|s| s.bg(color(LEFT_POPUP_X_HOVER)))
+                .hover(move |s| s.bg(color(agent.grey(LEFT_POPUP_X_HOVER))))
                 .child(close_x(TEXT_PLACEHOLDER, id))
                 .tooltip(text_tip(tip))
                 .on_click(move |_, w, cx| on_close(w, cx)),
