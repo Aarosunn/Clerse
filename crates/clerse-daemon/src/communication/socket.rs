@@ -6,6 +6,7 @@ use crate::execution::start;
 use crate::execution::start::{MAX_AGENTS, MAX_TURNS};
 use crate::features::chat::BranchAt;
 use crate::features::folder::{self, Folder};
+use crate::features::repos::Look;
 use crate::features::{
     accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, describe,
     files, inbox, mode, projects, repos, saved_prompts, session_files, shells, usage,
@@ -13,9 +14,9 @@ use crate::features::{
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
 use clerse_protocol::{
-    AwayTile, Call, CanvasLayout, DaemonVersion, ErrorCode, Event, EventMsg, Node, NodeId, Outcome,
-    PROTOCOL, ProjectId, Request, Response, RpcError, SectionLayout, SectionTile, ShellId,
-    TileTree, encode,
+    AwayTile, Call, CanvasLayout, ChatRepos, DaemonVersion, ErrorCode, Event, EventMsg, Node,
+    NodeId, Outcome, PROTOCOL, ProjectId, Request, Response, RpcError, SectionLayout, SectionTile,
+    ShellId, TileTree, encode,
 };
 use jiff::Timestamp;
 use jiff::tz::{Offset, TimeZone};
@@ -525,7 +526,7 @@ impl Calls {
                     let outcome = outcome(at_once.and(since).map(|()| Value::Null));
                     Some(encode(&Response { id, outcome }))
                 }
-                Job::Late(late) => Some(late()),
+                Job::Late(late) => late(),
                 Job::Refuse(no) => Some(encode(&no)),
             };
             (sub, out)
@@ -615,7 +616,7 @@ async fn missed(rx: Option<&Events>) -> u64 {
     }
 }
 
-type Late = Box<dyn FnOnce() -> String + Send>;
+type Late = Box<dyn FnOnce() -> Option<String> + Send>;
 
 fn spawn_async_response<F>(app: &Arc<App>, id: u64, resp_tx: &mpsc::UnboundedSender<Late>, fut: F)
 where
@@ -631,10 +632,7 @@ fn spawn_late<T: Send + 'static>(
     fut: impl Future<Output = Result<T, RpcError>> + Send + 'static,
     now: impl FnOnce(&App, T) -> Result<Value, RpcError> + Send + 'static,
 ) {
-    let mut answer = Answer {
-        id,
-        tx: Some(resp_tx.clone()),
-    };
+    let mut answer = Answer::to(id, resp_tx);
     let app_c = app.clone();
     app.spawn(async move {
         let res = fut.await;
@@ -688,14 +686,24 @@ struct Answer {
 }
 
 impl Answer {
+    fn to(id: u64, tx: &mpsc::UnboundedSender<Late>) -> Self {
+        let tx = Some(tx.clone());
+        Self { id, tx }
+    }
+
     fn send(&mut self, res: impl FnOnce() -> Result<Value, RpcError> + Send + 'static) {
+        self.send_or_go_on(|_| Some(res()));
+    }
+
+    fn send_or_go_on(
+        &mut self,
+        res: impl FnOnce(&dyn Fn() -> Answer) -> Option<Result<Value, RpcError>> + Send + 'static,
+    ) {
         let Some(tx) = self.tx.take() else { return };
-        let id = self.id;
+        let (id, later) = (self.id, tx.clone());
         let _ = tx.send(Box::new(move || {
-            encode(&Response {
-                id,
-                outcome: outcome(res()),
-            })
+            let outcome = outcome(res(&|| Answer::to(id, &later))?);
+            Some(encode(&Response { id, outcome }))
         }));
     }
 }
@@ -764,10 +772,8 @@ fn answer(
             None
         }
         Call::RepoList { project_id } => {
-            let look = async move { repos::look_in(&app_c, project_id).await };
-            spawn_late(app, id, late, look, move |app, looked| {
-                to_value(repos::list(app, project_id, &looked)?)
-            });
+            let look = Look::new(repos::Of::Project(project_id));
+            say_repos(app, Answer::to(id, late), look, to_value);
             None
         }
         Call::RepoAdd { node_id, path } => {
@@ -813,9 +819,12 @@ fn repos_changed(
 ) -> Option<Response> {
     match changed {
         Ok(changed) => {
-            let tell = repos::tell(app.clone(), changed);
-            spawn_late(app, id, late, tell, |app, (chat, looked)| {
-                to_value(repos::of_chat(app, chat, &looked)?)
+            let (app_c, mut answer) = (app.clone(), Answer::to(id, late));
+            app.spawn(async move {
+                match repos::tell(&app_c, changed).await {
+                    Ok(look) => say_repos(&app_c, answer, look, |mut chats| to_value(chats.pop())),
+                    Err(e) => answer.send(|| Err(e)),
+                }
             });
             None
         }
@@ -824,6 +833,26 @@ fn repos_changed(
             outcome: Outcome::Error(e),
         }),
     }
+}
+
+fn say_repos(
+    app: &Arc<App>,
+    mut answer: Answer,
+    mut look: Look,
+    said: fn(Vec<ChatRepos>) -> Result<Value, RpcError>,
+) {
+    let app_c = app.clone();
+    app.spawn(async move {
+        let looked = look.at_new_ones(&app_c).await;
+        answer.send_or_go_on(move |answer| {
+            match looked.and_then(|()| look.seen(&app_c)) {
+                Ok(Some(chats)) => return Some(said(chats)),
+                Ok(None) => say_repos(&app_c, answer(), look, said),
+                Err(e) => return Some(Err(e)),
+            }
+            None
+        });
+    });
 }
 
 fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {

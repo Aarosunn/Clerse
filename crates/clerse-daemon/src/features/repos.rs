@@ -7,56 +7,65 @@ use crate::features::chat::not_found;
 use crate::features::projects::folder_at;
 use clerse_protocol::{ChatRepos, Event, Node, NodeId, ProjectId, Repo, RpcError};
 use std::collections::{BTreeSet, HashMap};
-use std::sync::Arc;
 
-pub(crate) struct Looked(HashMap<String, bool>);
+#[derive(Clone, Copy)]
+pub(crate) enum Of {
+    Project(ProjectId),
+    Chat(NodeId),
+}
 
-impl Looked {
-    fn at(&self, chat_id: NodeId, paths: Vec<String>) -> ChatRepos {
-        let added_since = true;
-        let repo = |path: String| Repo {
-            there: self.0.get(&path).copied().unwrap_or(added_since),
-            path,
-        };
-        ChatRepos {
-            chat_id,
-            repos: paths.into_iter().map(repo).collect(),
+pub(crate) struct Look {
+    of: Of,
+    there: HashMap<String, bool>,
+}
+
+impl Look {
+    pub(crate) fn new(of: Of) -> Self {
+        let there = HashMap::new();
+        Self { of, there }
+    }
+
+    fn lists(&self, app: &App) -> Result<Vec<(NodeId, Vec<String>)>, RpcError> {
+        match self.of {
+            Of::Chat(chat) => app.store.repos(chat).map(|list| vec![list]),
+            Of::Project(project) => {
+                if app.store.get_project(project).map_err(internal)?.is_none() {
+                    return Err(not_found("project", project));
+                }
+                app.store.repos_in(project)
+            }
         }
+        .map_err(internal)
     }
-}
 
-async fn look(app: &Arc<App>, paths: impl IntoIterator<Item = String>) -> Looked {
-    let once: BTreeSet<String> = paths.into_iter().collect();
-    let looks: Vec<_> = (once.into_iter())
-        .map(|path| {
-            let (looking, at) = (app.looking.clone(), path.clone());
-            let look = move || folder_at(&looking, &at).is_ok();
-            (path, tokio::task::spawn_blocking(look))
-        })
-        .collect();
-    let mut there = HashMap::new();
-    for (path, look) in looks {
-        there.insert(path, look.await.unwrap_or(false));
+    pub(crate) async fn at_new_ones(&mut self, app: &App) -> Result<(), RpcError> {
+        let paths = self.lists(app)?.into_iter().flat_map(|(_, paths)| paths);
+        let new: BTreeSet<String> = paths.filter(|p| !self.there.contains_key(p)).collect();
+        let looks: Vec<_> = (new.into_iter())
+            .map(|path| {
+                let (looking, at) = (app.looking.clone(), path.clone());
+                let look = move || folder_at(&looking, &at).is_ok();
+                (path, tokio::task::spawn_blocking(look))
+            })
+            .collect();
+        for (path, look) in looks {
+            self.there.insert(path, look.await.unwrap_or(false));
+        }
+        Ok(())
     }
-    Looked(there)
-}
 
-pub(crate) async fn look_in(app: &Arc<App>, project: ProjectId) -> Result<Looked, RpcError> {
-    if app.store.get_project(project).map_err(internal)?.is_none() {
-        return Err(not_found("project", project));
+    /// `None`: a folder came since that was not looked at.
+    pub(crate) fn seen(&self, app: &App) -> Result<Option<Vec<ChatRepos>>, RpcError> {
+        let repo = |path: String| {
+            let there = *self.there.get(&path)?;
+            Some(Repo { path, there })
+        };
+        let chat = |(chat_id, paths): (_, Vec<_>)| {
+            let repos = paths.into_iter().map(repo).collect::<Option<_>>()?;
+            Some(ChatRepos { chat_id, repos })
+        };
+        Ok(self.lists(app)?.into_iter().map(chat).collect())
     }
-    let chats = app.store.repos_in(project).map_err(internal)?;
-    Ok(look(app, chats.into_iter().flat_map(|(_, paths)| paths)).await)
-}
-
-pub(crate) fn list(
-    app: &App,
-    project: ProjectId,
-    looked: &Looked,
-) -> Result<Vec<ChatRepos>, RpcError> {
-    let chats = app.store.repos_in(project).map_err(internal)?;
-    let chats = chats.into_iter();
-    Ok(chats.map(|(chat, paths)| looked.at(chat, paths)).collect())
 }
 
 fn repo_at(app: &App, project: ProjectId, path: &str) -> Result<String, RpcError> {
@@ -85,7 +94,6 @@ pub(crate) fn first(
 pub(crate) struct Changed {
     project: ProjectId,
     chat: NodeId,
-    paths: Vec<String>,
     is_news: bool,
 }
 
@@ -106,11 +114,10 @@ fn change(
     let _order = app.clear_changes();
     let project = in_a_chat(app, node)?.project_id;
     let is_news = make(&app.store).map_err(internal)?;
-    let (chat, paths) = app.store.repos(node).map_err(internal)?;
+    let (chat, _) = app.store.repos(node).map_err(internal)?;
     Ok(Changed {
         project,
         chat,
-        paths,
         is_news,
     })
 }
@@ -123,19 +130,18 @@ fn in_a_chat(app: &App, id: NodeId) -> Result<Node, RpcError> {
     Ok(node)
 }
 
-pub(crate) async fn tell(app: Arc<App>, changed: Changed) -> Result<(NodeId, Looked), RpcError> {
-    let looked = look(&app, changed.paths).await;
-    if changed.is_news {
+pub(crate) async fn tell(app: &App, changed: Changed) -> Result<Look, RpcError> {
+    let mut look = Look::new(Of::Chat(changed.chat));
+    let mut is_told = !changed.is_news;
+    while !is_told {
+        look.at_new_ones(app).await?;
         let _order = app.clear_changes();
-        let chat = of_chat(&app, changed.chat, &looked)?;
-        app.emit(changed.project, Event::ChatReposUpdated { chat });
+        for chat in look.seen(app)?.into_iter().flatten() {
+            app.emit(changed.project, Event::ChatReposUpdated { chat });
+            is_told = true;
+        }
     }
-    Ok((changed.chat, looked))
-}
-
-pub(crate) fn of_chat(app: &App, chat: NodeId, looked: &Looked) -> Result<ChatRepos, RpcError> {
-    let (chat, paths) = app.store.repos(chat).map_err(internal)?;
-    Ok(looked.at(chat, paths))
+    Ok(look)
 }
 
 #[cfg(test)]

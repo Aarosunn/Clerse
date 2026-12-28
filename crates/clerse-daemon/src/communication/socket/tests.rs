@@ -141,8 +141,9 @@ async fn a_late_answer_says_what_is_so_when_it_is_written() {
         drop(before);
         rx.recv().await.unwrap()
     };
-    let result =
-        |late: Late| -> Value { serde_json::from_str::<Value>(&late()).unwrap()["result"].take() };
+    let result = |late: Late| -> Value {
+        serde_json::from_str::<Value>(&late().unwrap()).unwrap()["result"].take()
+    };
     let restored = late("turn.restore").await;
     assert_eq!(result(restored)["id"], asked);
 
@@ -214,7 +215,7 @@ async fn panicking_async_request_still_answers_with_internal_error() {
         panic!("simulated handler panic");
     });
 
-    let line = rx.recv().await.expect("must answer panicking request")();
+    let line = rx.recv().await.expect("must answer panicking request")().unwrap();
     let resp: Response = serde_json::from_str(&line).unwrap();
     assert_eq!(resp.id, 99);
     match resp.outcome {

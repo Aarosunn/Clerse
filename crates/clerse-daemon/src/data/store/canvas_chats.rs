@@ -75,8 +75,14 @@ impl Store {
 }
 
 pub(super) fn sent_in_last(db: &Connection, canvas: ProjectId) -> DbResult<Option<NodeId>> {
-    let last = "SELECT i.chat FROM inside i JOIN nodes n ON n.id = i.id
-         WHERE n.status != 'draft' ORDER BY n.id DESC LIMIT 1";
+    let last = "SELECT i.chat FROM inside i JOIN nodes message ON message.id = i.id
+             JOIN nodes reply ON reply.parent_id = message.id
+         WHERE message.role = 'user'
+           AND message.content_json ->> '$.permission_mode' IS NOT NULL
+           AND message.content_json ->> '$.written_by' IS NULL
+           AND message.content_json ->> '$.shell_id' IS NULL
+           AND NOT coalesce(message.content_json ->> '$.woken', 0)
+         ORDER BY reply.id DESC LIMIT 1";
     db.prepare_cached(&format!("{INSIDE} {last}"))?
         .query_row([canvas], |r| r.get(0))
         .optional()
