@@ -1625,3 +1625,170 @@ fn a_rule_that_arrives_does_not_move_the_cursor() {
     let removed = press(&mut m, &["d", "d"]);
     assert_eq!(removed, [Call::AllowRuleDelete { rule_id: 1 }]);
 }
+
+fn blank(id: i64, name: &str, collection_id: i64) -> Project {
+    let mut p = project(id, name);
+    p.path = format!("/home/me/.clerse/{name}");
+    p.home = Some(p.path.clone());
+    p.collection_id = collection_id;
+    p
+}
+
+fn create(name: Option<&str>, collection_id: Option<i64>) -> Call {
+    Call::ProjectCreate {
+        name: name.map(str::to_string),
+        collection_id,
+    }
+}
+
+fn type_new(m: &mut Model, name: &[&str]) -> Vec<Call> {
+    assert!(m.menu_click(crate::hub::live::Click::New).is_empty());
+    press(m, name);
+    press(m, &["enter"])
+}
+
+#[test]
+fn a_new_project_without_a_name_leaves_it_to_the_daemon() {
+    for typed in [&[][..], &[" ", "space"], &["x", "backspace"]] {
+        let mut m = filed_model();
+        assert_eq!(type_new(&mut m, typed), [create(None, None)], "{typed:?}");
+        let made = blank(5, "Project 1", 1);
+        m.on_response(&create(None, None), Ok(json!(made)));
+        assert_eq!((m.view, m.project), (View::Canvas, Some(5)));
+    }
+}
+
+#[test]
+fn a_new_project_with_a_taken_name_is_a_second_one_without_a_path() {
+    let mut m = filed_model();
+    let taken = m.projects[0].name.clone();
+    let letters: Vec<String> = taken.chars().map(String::from).collect();
+    let letters: Vec<&str> = letters.iter().map(String::as_str).collect();
+    let sent = type_new(&mut m, &letters);
+    assert_eq!(sent, [create(Some(&taken), None)]);
+    m.on_response(&sent[0], Ok(json!(blank(5, &taken, 1))));
+    assert_eq!((m.view, m.project), (View::Canvas, Some(5)));
+    press(&mut m, &["tab"]);
+    let home = crate::hub::live::scene(&m.menu_live(0), &m.menu);
+    let screen = home.screen.unwrap();
+    let rows = screen.main.table.rows();
+    let same: Vec<i64> = rows.filter(|r| r.name == taken).map(|r| r.id).collect();
+    assert_eq!(same.len(), 2, "{same:?}");
+    assert!(same.contains(&1) && same.contains(&5), "{same:?}");
+    assert!(!format!("{screen:?}").contains(".clerse"), "{screen:?}");
+}
+
+#[test]
+fn a_new_project_lands_in_the_viewed_collection() {
+    use crate::hub::live::{Click, HomeView};
+    for (view, want) in [
+        (Click::Nav(0), None),
+        (Click::Nav(1), None),
+        (Click::Collection(1), Some(2)),
+    ] {
+        let mut m = filed_model();
+        m.menu_click(view);
+        assert_eq!(type_new(&mut m, &["n"]), [create(Some("n"), want)]);
+    }
+    let mut m = filed_model();
+    m.menu_click(Click::Collection(1));
+    let sent = type_new(&mut m, &["n"]);
+    m.on_response(&sent[0], Ok(json!(blank(5, "n", 2))));
+    assert_eq!((m.view, m.project), (View::Canvas, Some(5)));
+    press(&mut m, &["tab"]);
+    let home = crate::hub::live::scene(&m.menu_live(0), &m.menu);
+    let main = home.screen.unwrap().main;
+    let names: Vec<String> = main.table.rows().map(|r| r.name.clone()).collect();
+    assert_eq!(m.menu.home_view, HomeView::Collection(2));
+    assert_eq!(names, ["n"]);
+}
+
+#[test]
+fn a_new_project_does_not_open_over_what_the_user_does_meanwhile() {
+    use crate::hub::live::Click;
+    let meanwhile: [fn(&mut Model); 4] = [
+        |m| {
+            m.menu_click(Click::Settings);
+        },
+        |m| {
+            m.menu_click(Click::Search);
+        },
+        |m| {
+            m.menu_click(Click::New);
+        },
+        |m| {
+            press(m, &["tab"]);
+        },
+    ];
+    for (i, go) in meanwhile.into_iter().enumerate() {
+        let mut m = filed_model();
+        let sent = type_new(&mut m, &["n"]);
+        assert_eq!(sent, [create(Some("n"), None)]);
+        go(&mut m);
+        let at = (m.view, m.project, m.menu.layer, m.menu.editing);
+        assert!(
+            m.on_response(&sent[0], Ok(json!(blank(5, "n", 1))))
+                .is_empty()
+        );
+        let now = (m.view, m.project, m.menu.layer, m.menu.editing);
+        assert_eq!(now, at, "case {i}");
+        assert!(m.projects.iter().any(|p| p.id == 5), "case {i}: listed");
+    }
+}
+
+#[test]
+fn a_new_project_opens_instead_of_the_known_folder_that_waited() {
+    let mut m = filed_model();
+    let add = m.add_folder("/home/me/b".into()).remove(0);
+    m.on_response(&add, Ok(json!(project(2, "b"))));
+    let serial = crate::hub::live::open_timer(&mut m.menu).unwrap();
+    let sent = type_new(&mut m, &["n"]);
+    assert_eq!(sent, [create(Some("n"), None)]);
+    assert!(m.menu_open_due(serial).is_empty());
+    assert_eq!(m.view, View::Menu);
+    m.on_response(&sent[0], Ok(json!(blank(5, "n", 1))));
+    assert_eq!((m.view, m.project), (View::Canvas, Some(5)));
+}
+
+#[test]
+fn a_refused_new_project_has_its_name_in_the_field_of_new_again() {
+    use crate::hub::live::{Click, Editing};
+    use clerse_protocol::{ErrorCode, RpcError};
+    let mut m = filed_model();
+    let full = || RpcError::new(ErrorCode::Internal, "disk full");
+    let sent = type_new(&mut m, &["n", "e", "w"]);
+    m.on_response(&sent[0], Err(full()));
+    assert_eq!(m.menu.toast_text(), Some("Disk full"));
+    assert_eq!(m.menu.text, "new");
+    assert_eq!(press(&mut m, &["enter"]), sent);
+
+    press(&mut m, &["/"]);
+    m.on_response(&sent[0], Err(full()));
+    assert_eq!(
+        (m.menu.editing, m.menu.text.as_str()),
+        (Editing::Filter, "")
+    );
+    press(&mut m, &["escape"]);
+    m.menu_click(Click::AddCollection);
+    assert_eq!(m.menu.text, "", "the name was typed for a project");
+    m.menu_click(Click::FieldAway);
+    m.menu_click(Click::New);
+    assert_eq!(m.menu.text, "new");
+}
+
+#[test]
+fn a_click_away_or_esc_closes_the_field_of_new() {
+    use crate::hub::live::{Click, Editing};
+    for away in [true, false] {
+        let mut m = filed_model();
+        m.menu_click(Click::New);
+        press(&mut m, &["d", "u"]);
+        assert_eq!(m.menu.text, "du");
+        let sent = match away {
+            true => m.menu_click(Click::FieldAway),
+            false => press(&mut m, &["escape"]),
+        };
+        assert_eq!(sent, []);
+        assert_eq!((m.menu.editing, m.menu.text.as_str()), (Editing::None, ""));
+    }
+}
