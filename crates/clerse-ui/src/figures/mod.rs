@@ -37,8 +37,7 @@ pub struct FigureGrab {
     pub block: String,
     pub source: String,
     pub ended: bool,
-    pub seen: Bounds<Pixels>,
-    pub size: (f32, f32),
+    pub bounds: Bounds<Pixels>,
     pub at: Point<Pixels>,
 }
 

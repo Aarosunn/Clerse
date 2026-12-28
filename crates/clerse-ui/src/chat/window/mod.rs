@@ -586,13 +586,7 @@ impl ThreadWindow {
     }
 
     pub(crate) fn message_bounds(&self, row: RowId) -> Option<Bounds<Pixels>> {
-        let b = *self.drawn_at.borrow().get(&row)?;
-        let shown = b.intersect(&self.scroll.bounds());
-        Some(if shown.size.height > gpui::px(0.) {
-            shown
-        } else {
-            b
-        })
+        self.drawn_at.borrow().get(&row).copied()
     }
 
     fn clock(&self) -> f64 {
