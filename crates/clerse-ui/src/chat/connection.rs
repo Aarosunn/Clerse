@@ -193,6 +193,7 @@ pub fn run_ticker(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
                     }
                 }
                 v.tick_shells(cx);
+                v.look_at_docked_files(cx);
                 v.keep_unsent(cx);
             });
             if ok.is_err() {

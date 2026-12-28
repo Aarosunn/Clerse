@@ -676,6 +676,7 @@ impl Workbench {
             let anchors = self.anchors.clone();
             let on = on_event.clone();
             let pictures = self.pictures.clone();
+            let drawn_files = (self.live_ref()).map(|l| l.model.docked_files.drawn.clone());
             let stood =
                 (v.win.side.key().filter(|_| !self.windows.contains_key(&id))).is_some_and(|k| {
                     (self.windows.values()).any(|e| e.read(cx).win.side.key() == Some(k))
@@ -689,6 +690,7 @@ impl Workbench {
                     cx.new(|_| {
                         let mut t = ThreadWindow::new(v.win.clone(), anchors, on);
                         t.pictures = Some(pictures);
+                        t.drawn_files = drawn_files.unwrap_or_default();
                         t.tab_row = tab_row;
                         if stood {
                             t.stand();

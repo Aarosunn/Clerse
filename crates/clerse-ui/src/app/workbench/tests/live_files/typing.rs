@@ -736,3 +736,65 @@ fn no_order_of_typing_saving_and_changes_from_outside_loses_a_text(cx: &mut Test
         panic!("{e}");
     }
 }
+
+fn open_docked<'a>(path: &Path, cx: &'a mut TestAppContext) -> Card<'a> {
+    let (wb, cx) = open_typable(path, cx);
+    wb.update(cx, |t, _| {
+        let card = &mut t.live_mut().unwrap().model.views[0];
+        (card.linked_id, card.item.node_id) = (Some(1), None);
+    });
+    (wb, cx)
+}
+
+fn stored_with_a_message(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<String> {
+    let mut calls = sent_from_the_reply(wb, cx);
+    let mut stored = None;
+    if let Call::ViewUpdate { item, .. } = &calls[0] {
+        let mut now = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.views[0].clone());
+        now.item = item.clone().unwrap();
+        stored = now.item.text.clone();
+        view_made(wb, cx, &calls[0], now);
+        calls = sent_but_the_layout(wb, cx);
+    }
+    assert!(matches!(calls[..], [Call::TurnSend { .. }]), "{calls:?}");
+    stored
+}
+
+#[gpui::test]
+fn a_message_brings_what_is_typed_in_its_docked_card(cx: &mut TestAppContext) {
+    let (_dir, path) = file_with("one **Quick** word");
+    let (wb, cx) = open_docked(&path, cx);
+    wb.update_in(cx, |t, w, cx| {
+        t._tasks.push(crate::chat::connection::run_ticker(w, cx));
+    });
+    edit_at(cx, 'Q');
+    wait(cx, 2 * SECOND);
+    wb.update(cx, |t, _| t.live_mut().unwrap().derives = 0);
+    cx.simulate_input("Z");
+    wait(cx, SECOND);
+    wb.read_with(cx, |t, _| {
+        let l = t.live_ref().unwrap();
+        assert!(l.derives > 0, "the chat shows it");
+        let counted = crate::viewer::linked_tokens(&l.model, |id| l.model.message(id), 1, 2);
+        assert_eq!(counted, 19_u64.div_ceil(4) + 12, "the meter counts it");
+    });
+    let typed = Some("one **QZuick** word".into());
+    assert_eq!(stored_with_a_message(&wb, cx), typed, "not saved yet");
+    pass(&wb, cx, HALF_A_SECOND);
+    assert_eq!(Some(on_disk(&path)), typed);
+    assert_eq!(stored_with_a_message(&wb, cx), None, "the chat has it");
+}
+
+#[gpui::test]
+fn a_docked_file_with_windows_line_ends_goes_along_once_open_or_not(cx: &mut TestAppContext) {
+    let (_dir, path) = file_with("one\r\ntwo\r\n");
+    let (wb, cx) = open_docked(&path, cx);
+    assert_eq!(stored_with_a_message(&wb, cx).unwrap(), "one\ntwo\n");
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.views[0].state = ViewState::Minimised;
+        l.dirty = true;
+    });
+    pass(&wb, cx, SECOND);
+    assert_eq!(stored_with_a_message(&wb, cx), None, "nothing changed");
+}

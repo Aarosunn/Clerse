@@ -157,7 +157,8 @@ impl Model {
     }
 
     pub(super) fn turns_kept(&self) -> impl Iterator<Item = &Call> {
-        self.picked_mode.held.iter().map(|(_, call)| call)
+        let held = self.picked_mode.held.iter().map(|(_, call)| call);
+        held.chain(self.docked_turns_kept())
     }
 
     pub(crate) fn turn_waits(&self, node: NodeId) -> bool {

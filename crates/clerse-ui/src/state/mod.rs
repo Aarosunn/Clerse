@@ -332,6 +332,8 @@ pub struct Model {
     outputs: outputs::Outputs,
     pub asides: Vec<Aside>,
     pub views: Vec<clerse_protocol::View>,
+    pub(crate) docked_files: crate::viewer::docked::DockedFiles,
+    pub(crate) docked_turns: docked_turns::DockedTurns,
     unsaved: std::collections::BTreeMap<clerse_protocol::ViewId, notes::Unsaved>,
     cards_again: std::collections::BTreeMap<clerse_protocol::ViewId, u64>,
     other_texts: Vec<notes::Promised>,
@@ -506,6 +508,8 @@ impl Model {
             outputs: Default::default(),
             asides: vec![],
             views: vec![],
+            docked_files: Default::default(),
+            docked_turns: Default::default(),
             unsaved: Default::default(),
             cards_again: Default::default(),
             other_texts: vec![],
@@ -961,6 +965,7 @@ mod chats;
 pub(crate) use chats::ADD_VIEWS_WINDOW;
 pub(crate) mod coming;
 mod daemon;
+pub(crate) mod docked_turns;
 pub(crate) mod files;
 mod folder;
 pub(crate) use folder::AskedFolder;

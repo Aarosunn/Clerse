@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::rc::Weak;
 use std::time::Duration;
 
 use clerse_theme::components::{BlockSeen, BlockSpan, Blocks, NewParts};
@@ -13,7 +14,9 @@ use super::*;
 use crate::markdown::Parsed;
 use crate::state::files::Typed;
 use crate::state::unsent::TypedInFile;
+use crate::viewer::docked::Shows;
 use crate::viewer::on_disk::{self, Page, Saved, Stamp};
+use crate::viewer::view_of_win;
 
 const LOOK_EVERY: Duration = Duration::from_millis(900);
 
@@ -40,6 +43,8 @@ pub(super) struct LiveFile {
     not_live: Option<String>,
     save: Save,
     pub(super) opens_with: Option<Opening>,
+    on_disk: Shows,
+    drawn: Weak<()>,
     shown_before_it_was_gone: Option<(Blocks, NewParts)>,
     looking: Option<Task<()>>,
     laid: Blocks,
@@ -58,6 +63,8 @@ impl LiveFile {
             not_live: None,
             save: Save::Done,
             opens_with: None,
+            on_disk: Shows::default(),
+            drawn: Weak::new(),
             shown_before_it_was_gone: None,
             looking: None,
             laid: Blocks::default(),
@@ -120,6 +127,7 @@ impl LiveFile {
 }
 
 struct Watch {
+    drawn: Rc<()>,
     _looks: Task<()>,
 }
 
@@ -130,7 +138,8 @@ impl Watch {
                 cx.background_executor().timer(LOOK_EVERY).await;
             }
         });
-        Watch { _looks }
+        let drawn = Rc::new(());
+        Watch { drawn, _looks }
     }
 }
 
@@ -167,6 +176,7 @@ impl ThreadWindow {
                 {
                     t.show_page(page, cx);
                 }
+                t.tell_what_it_shows();
             })
             .ok();
         }));
@@ -190,6 +200,9 @@ impl ThreadWindow {
                     f.shown_before_it_was_gone = Some(gone.blocks_and_new());
                     changed = true;
                 }
+                if self.note.is_none() {
+                    f.on_disk = Shows::WhatItHeld;
+                }
             }
         }
         if changed {
@@ -200,6 +213,10 @@ impl ThreadWindow {
 
     fn take_page(&mut self, page: Parsed, cx: &mut Context<Self>) {
         let top = self.scroll.bounds().top();
+        if let Some(f) = &mut self.file {
+            f.on_disk = Shows::file(&page.source);
+        }
+        self.tell_what_it_shows();
         match (&mut self.note, &mut self.file) {
             (Some(s), _) => {
                 if !s.says(&page.source, cx) {
@@ -216,6 +233,12 @@ impl ThreadWindow {
                 f.opens_with = Some(Opening::of_file(page, new));
             }
             (None, None) => {}
+        }
+    }
+
+    fn tell_what_it_shows(&self) {
+        if let (Some(f), Some(view)) = (&self.file, view_of_win(self.win.id)) {
+            (self.drawn_files).show(view, f.drawn.clone(), f.on_disk.clone());
         }
     }
 
@@ -278,11 +301,12 @@ impl ThreadWindow {
 
     pub(super) fn follow_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.hold_file();
-        let Some(f) = &self.file else { return };
+        let Some(f) = &mut self.file else { return };
         if !self.behind_hub {
             let key = SharedString::from(format!("live-file {}", f.path.display()));
             let card = cx.weak_entity();
-            window.use_keyed_state(key, cx, |_, cx| Watch::new(card, cx));
+            let watch = window.use_keyed_state(key, cx, |_, cx| Watch::new(card, cx));
+            f.drawn = Rc::downgrade(&watch.read(cx).drawn);
         }
         self.lay_page(window);
     }
