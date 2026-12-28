@@ -235,6 +235,15 @@ pub(crate) struct Gone {
     pub message: String,
 }
 
+pub(crate) fn for_log(reason: EndReason, message: &str) -> String {
+    match reason {
+        EndReason::SpawnFailed | EndReason::Internal | EndReason::NotSaved => {
+            format!("{reason:?}: {message}")
+        }
+        _ => format!("{reason:?}"),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum NotOpen {
     Failed(Gone),
@@ -302,7 +311,10 @@ pub(crate) async fn ask_all<T>(
 ) -> Option<T> {
     let mut session = (AnySession::open(app, setup, origin).await)
         .map_err(NotOpen::into_gone)
-        .inspect_err(|gone| eprintln!("clerse-daemon: nobody to ask: {}", gone.message))
+        .inspect_err(|gone| {
+            let (driver, why) = (setup.cli.driver, for_log(gone.reason, &gone.message));
+            eprintln!("clerse-daemon: nobody to ask: {driver:?}: {why}");
+        })
         .ok()?;
     for question in questions {
         session.ask(question);

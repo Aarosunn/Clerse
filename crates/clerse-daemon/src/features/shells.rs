@@ -147,7 +147,7 @@ impl Running {
             }
             BackgroundLine::NotEnded { task, why } => {
                 let shell = self.tasks.get(&task).and_then(|t| t.shell);
-                eprintln!("clerse-daemon: warn: shell {shell:?} was not ended: {why}");
+                eprintln!("clerse-daemon: warn: shell {shell:?} was not ended");
                 let mut running = self.app.shells.running();
                 let ends = shell.and_then(|id| running.get_mut(&id));
                 for call in ends.map_or_default(|e| std::mem::take(&mut e.waiting)) {

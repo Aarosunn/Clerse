@@ -1938,7 +1938,7 @@ async fn a_call_of_a_helper_is_no_call_of_the_reply_to_the_user() {
 
 #[test]
 fn a_card_that_is_left_out_is_logged_without_its_title() {
-    let (_dir, app, mut turn) = new_turn();
+    let (_dir, app, turn) = new_turn();
     let item = serde_json::json!({"kind": "image", "title": "Quittenbaum",
         "media_type": "image/bmp", "data": "aGk="});
     let item = serde_json::from_value(item).unwrap();
@@ -1973,4 +1973,13 @@ fn a_failed_reply_is_logged_with_its_reason_and_not_with_the_words_of_its_cli() 
         assert_eq!(crate::log::take_said(), [line]);
         assert_eq!(turn.node.content.error.as_deref(), Some("Quittenbaum"));
     }
+}
+
+#[tokio::test]
+async fn a_warning_during_a_reply_names_it_in_the_log() {
+    let (_dir, _app, mut turn) = new_turn();
+    crate::log::take_said();
+    turn.handle(DriverEvent::Warning("Codex warned".into()));
+    let line = format!("clerse-daemon: warn: node {}: Codex warned", turn.node.id);
+    assert_eq!(crate::log::take_said(), [line]);
 }

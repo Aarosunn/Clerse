@@ -280,7 +280,7 @@ impl AcpSession {
             }
             Done::Interrupted { n, reply: Err(e) } if n == self.sent => {
                 self.deaf |= matches!(e, Error::TimedOut { .. });
-                self.warn(format!("{NAME} did not take a Stop: {}", e.text(NAME)));
+                self.warn(format!("{NAME} did not take a Stop: {}", e.for_log(NAME)));
             }
             Done::Answered(None) | Done::Interrupted { .. } => {}
         }
@@ -466,9 +466,8 @@ impl AcpSession {
                 DriverEvent::Model(model)
             }
             Event::Mode(mode) => return self.mode(mode),
-            Event::Warning(text) => DriverEvent::Warning(text),
-            Event::Retrying(failure) => {
-                DriverEvent::Warning(format!("{NAME} tries again: {}", failure.message))
+            Event::Warning(Some(kind)) => {
+                DriverEvent::Warning(format!("{NAME}: an earlier message failed: {kind:?}"))
             }
             Event::ResumeAt(at) => {
                 self.resume_at = Some(at);
@@ -478,7 +477,9 @@ impl AcpSession {
                 self.worked |= tokens.is_some();
                 return self.turn_end(end, tokens.map_or_default(usage));
             }
-            Event::Plan(_)
+            Event::Warning(None)
+            | Event::Retrying(_)
+            | Event::Plan(_)
             | Event::Commands(_)
             | Event::Context { max: None, .. }
             | Event::OtherRights(_)
@@ -581,11 +582,11 @@ impl AcpSession {
                 };
                 return Done::Answered(match (no.await, unheard) {
                     (Err(e), _) if !is_over(&e) => {
-                        Some(format!("{NAME} could not take a no: {}", e.text(NAME)))
+                        Some(format!("{NAME} could not take a no: {}", e.for_log(NAME)))
                     }
                     (Ok(()), Some(e)) => Some(format!(
                         "{NAME} did not hear why the user said no: {}",
-                        e.text(NAME)
+                        e.for_log(NAME)
                     )),
                     _ => None,
                 });
@@ -734,14 +735,14 @@ impl Session for AcpSession {
     }
 }
 
-pub(super) fn explain(app: &App, cli: &Cli, launch: &Launch, error: &Error) -> String {
+fn explain(app: &App, cli: &Cli, launch: &Launch, error: &Error) -> String {
     match is_signed_out(error) {
         true => signed_out(app, cli),
         false => app.agy.explain(launch, error),
     }
 }
 
-fn signed_out(app: &App, cli: &Cli) -> String {
+pub(super) fn signed_out(app: &App, cli: &Cli) -> String {
     let run = accounts::sign_in_line(app, cli);
     format!("{NAME} is signed out. Run `{run}` in a terminal and sign in there")
 }

@@ -330,7 +330,10 @@ fn take(reply: &mut Value, field: &str) -> Value {
 }
 
 fn warn(what: &str, error: &Error) {
-    eprintln!("clerse-daemon: warn: codex: {what}: {}", error.text(NAME));
+    eprintln!(
+        "clerse-daemon: warn: codex: {what}: {}",
+        error.for_log(NAME)
+    );
 }
 
 #[cfg(test)]

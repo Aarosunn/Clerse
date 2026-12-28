@@ -146,7 +146,8 @@ impl CodexSession {
             }
             Done::Interrupted { n, reply: Err(e) } if n == self.sent => {
                 self.deaf |= matches!(e, Error::TimedOut { .. });
-                self.warn(format!("Codex did not take a Stop: {e}"));
+                let why = e.for_log("the agent");
+                self.warn(format!("Codex did not take a Stop: {why}"));
             }
             Done::EndAsked { id, reply } => self.end_asked(id, reply),
             Done::Looked {

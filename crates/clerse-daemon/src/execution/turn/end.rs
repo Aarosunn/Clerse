@@ -1,5 +1,6 @@
 use super::{Then, Turn, per_turn_cost};
 use crate::data::store::now_ms;
+use crate::drivers;
 use crate::drivers::event::{End, TurnEnd};
 use crate::execution::{pool, reply};
 use crate::features::{accounts, changed, context};
@@ -158,8 +159,9 @@ impl Turn {
 
     pub(super) fn fail(&mut self, reason: EndReason, msg: String) {
         eprintln!(
-            "clerse-daemon: turn for node {} failed: {msg}",
-            self.node.id
+            "clerse-daemon: turn for node {} failed: {}",
+            self.node.id,
+            drivers::for_log(reason, &msg)
         );
         self.stop_agents();
         self.node.status = NodeStatus::Error;

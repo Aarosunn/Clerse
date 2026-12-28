@@ -772,4 +772,14 @@ async fn a_codex_that_ends_is_logged_without_its_last_words() {
     let models = ask_once(&app, &setup, &Origin::New, Question::Models).await;
     assert_eq!(models, None);
     logged("clerse-daemon: nobody to ask: Codex: Crashed");
+
+    let mut missing = setup;
+    missing.cli.bin = dir.path().join("none");
+    let models = ask_once(&app, &missing, &Origin::New, Question::Models).await;
+    assert_eq!(models, None);
+    let bin = missing.cli.bin.display();
+    logged(&format!(
+        "clerse-daemon: nobody to ask: Codex: SpawnFailed: cannot start Codex: {bin}: No such file \
+         or directory (os error 2)"
+    ));
 }

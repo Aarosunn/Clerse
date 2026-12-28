@@ -63,6 +63,8 @@ use settings::mark_head_on;
 pub(crate) use shells::ShellEnd;
 use tokio::sync::Notify;
 
+const LOG_QUOTED_BEFORE: usize = 11;
+
 pub(crate) type DbResult<T> = rusqlite::Result<T>;
 
 pub(crate) fn is_full(e: &rusqlite::Error) -> bool {
@@ -140,6 +142,9 @@ impl Store {
             crate::log::tell_starter("Upgrading your canvases");
         }
         migrate(&conn, migrations)?;
+        if (1..LOG_QUOTED_BEFORE).contains(&version) {
+            crate::log::begin_anew();
+        }
         conn.pragma_update(None, "foreign_keys", "ON")?;
         Ok(Store {
             path: path.to_owned(),

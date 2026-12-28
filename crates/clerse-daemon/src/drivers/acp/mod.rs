@@ -69,7 +69,10 @@ pub(crate) async fn learn_models(app: &Arc<App>, cli: &Cli) {
         Ok(())
     };
     if let Err(e) = asked.await {
-        let why = chat::explain(app, cli, &launch, &e);
+        let why = match wire::is_signed_out(&e) {
+            true => chat::signed_out(app, cli),
+            false => e.for_log(shared::NAME),
+        };
         eprintln!("clerse-daemon: the models of Antigravity are not known: {why}");
     }
 }

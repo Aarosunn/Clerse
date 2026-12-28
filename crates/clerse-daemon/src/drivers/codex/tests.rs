@@ -496,7 +496,7 @@ fn thinking_output_plan_and_retries() {
     assert!(matches!(&rest[2], Event::ToolEnd(t)
         if t.outcome == ToolOutcome::Failed && t.exit_code == Some(2) && t.output == "no"));
     assert!(matches!(&rest[3], Event::Plan(p) if p[0].status == Status::InProgress));
-    assert!(matches!(&rest[4], Event::Retrying(f) if f.kind == FailureKind::Connection));
+    assert!(matches!(&rest[4], Event::Retrying(FailureKind::Connection)));
 }
 
 #[test]

@@ -87,7 +87,7 @@ impl Connections {
             }
             Err(e) => eprintln!(
                 "clerse-daemon: the models of Codex are not known: {}",
-                e.text("Codex")
+                e.for_log("Codex")
             ),
         }
     }

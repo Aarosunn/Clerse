@@ -472,7 +472,7 @@ impl Shared {
             };
             match done {
                 Ok(()) | Err(Error::Closed(_)) => {}
-                Err(e) => eprintln!("clerse-daemon: warn: {NAME}: {what}: {}", e.text(NAME)),
+                Err(e) => eprintln!("clerse-daemon: warn: {NAME}: {what}: {}", e.for_log(NAME)),
             }
         });
     }

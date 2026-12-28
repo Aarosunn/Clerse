@@ -253,8 +253,8 @@ impl Turn {
                     along.push(view_id);
                     prompt.attachments.push(a);
                 }
-                Err(why) => {
-                    eprintln!("clerse-daemon: node {message}: View {view_id} left out: {why}");
+                Err(_) => {
+                    eprintln!("clerse-daemon: node {message}: View {view_id} left out");
                     left_out.push(LeftOutView {
                         view_id,
                         name: a.name,

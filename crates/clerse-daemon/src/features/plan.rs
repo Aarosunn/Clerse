@@ -109,7 +109,7 @@ pub(crate) fn tasks(steps: Vec<PlanStep>) -> Vec<PlanTask> {
     (1..).zip(steps).map(task).collect()
 }
 
-fn btw_tick(tool: &ToolCall) -> Option<ToolCall> {
+fn btw_tick(node: NodeId, tool: &ToolCall) -> Option<ToolCall> {
     let ignored = match tool.name.as_str() {
         "TaskCreate" => true,
         "TaskUpdate" => {
@@ -122,8 +122,9 @@ fn btw_tick(tool: &ToolCall) -> Option<ToolCall> {
     };
     if ignored && tool.result.is_some() && !tool.is_error {
         eprintln!(
-            "clerse-daemon: warn: a btw ran {} {} on the chat's task list; only status ticks are applied",
-            tool.name, tool.input
+            "clerse-daemon: warn: a btw at node {node} ran {} on the chat's task list; only status \
+             ticks are applied",
+            tool.name
         );
     }
     if tool.name != "TaskUpdate" || tool.input["status"] == "deleted" {
@@ -143,7 +144,7 @@ pub(crate) fn on_btw_result(
     forked: Option<NodeId>,
     tool: &ToolCall,
 ) {
-    let Some(status_only) = btw_tick(tool) else {
+    let Some(status_only) = btw_tick(node, tool) else {
         return;
     };
     let (epoch, mut path) = match line_of(app, node) {
@@ -451,22 +452,23 @@ mod tests {
     #[test]
     fn a_btw_only_ticks_statuses() {
         let upd = |input: Value| call("TaskUpdate", input, "Updated task #1 status");
-        let t = btw_tick(&upd(
-            json!({"taskId": "1", "status": "completed", "subject": "x"}),
-        ));
+        let t = btw_tick(
+            7,
+            &upd(json!({"taskId": "1", "status": "completed", "subject": "x"})),
+        );
         assert_eq!(
             t.unwrap().input,
             json!({"taskId": "1", "status": "completed"})
         );
-        assert!(btw_tick(&upd(json!({"taskId": "1", "status": "deleted"}))).is_none());
-        assert!(btw_tick(&upd(json!({"taskId": "1", "subject": "renamed"}))).is_none());
+        assert!(btw_tick(7, &upd(json!({"taskId": "1", "status": "deleted"}))).is_none());
+        assert!(btw_tick(7, &upd(json!({"taskId": "1", "subject": "renamed"}))).is_none());
         let create = call(
             "TaskCreate",
             json!({"subject": "new"}),
             "Task #4 created successfully: new",
         );
-        assert!(btw_tick(&create).is_none());
-        assert!(btw_tick(&call("Read", json!({}), "x")).is_none());
+        assert!(btw_tick(7, &create).is_none());
+        assert!(btw_tick(7, &call("Read", json!({}), "x")).is_none());
     }
 
     #[test]

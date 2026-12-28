@@ -30,6 +30,25 @@ pub(crate) fn take_said() -> Vec<String> {
     SAID.take()
 }
 
+pub(crate) fn begin_anew() {
+    let log = (io::stderr().as_fd().try_clone_to_owned()).and_then(|log| empty(&File::from(log)));
+    match log {
+        Ok(true) => {
+            eprintln!("clerse-daemon: the log begins anew: older versions quoted chats in it");
+        }
+        Ok(false) => {}
+        Err(e) => eprintln!("clerse-daemon: the log, which quotes chats, was not emptied: {e}"),
+    }
+}
+
+fn empty(log: &File) -> io::Result<bool> {
+    let is_file = log.metadata()?.is_file();
+    if is_file {
+        log.set_len(0)?;
+    }
+    Ok(is_file)
+}
+
 fn keep_newest(mut log: &File, max: u64, kept: u64) -> io::Result<()> {
     let about = log.metadata()?;
     if !about.is_file() || about.len() <= max {
@@ -78,6 +97,20 @@ mod tests {
         let before = std::fs::read(&path).unwrap();
         assert!(keep_newest(&open(false), 10, 5).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn only_a_file_is_emptied() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("daemon.log");
+        std::fs::write(&path, "old\n").unwrap();
+        assert!(empty(&File::open(&path).unwrap()).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"old\n");
+        let log = OpenOptions::new().append(true).open(&path).unwrap();
+        assert!(empty(&log).unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), b"");
+        let (_reads, pipe) = io::pipe().unwrap();
+        assert!(!empty(&std::os::fd::OwnedFd::from(pipe).into()).unwrap());
     }
 
     #[test]

@@ -423,3 +423,19 @@ async fn an_agy_that_ends_is_logged_without_its_last_words() {
         (exit status: 1)";
     assert_eq!(crate::log::take_said(), [line]);
 }
+
+#[tokio::test]
+async fn a_signed_out_agy_is_logged_with_the_command_that_helps() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::for_test(Store::open(&dir.path().join("c.db")).unwrap());
+    let refusal = r#"{"id":1,"error":{"code":-32000,"message":"Quittenbaum"}}"#;
+    let cli = runs(dir.path(), &format!("read line; echo '{refusal}'; cat"));
+    crate::log::take_said();
+    super::learn_models(&app, &cli).await;
+    let run = crate::features::accounts::sign_in_line(&app, &cli);
+    let line = format!(
+        "clerse-daemon: the models of Antigravity are not known: Antigravity is signed out. Run \
+         `{run}` in a terminal and sign in there"
+    );
+    assert_eq!(crate::log::take_said(), [line]);
+}
