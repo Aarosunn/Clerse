@@ -3,7 +3,7 @@ use crate::harness::{
     result_line, setting, sid_of, spawns, text_start_line, tool_result_line, tool_use_line,
     wire_code,
 };
-use crate::sessions::goes_on_in;
+use crate::sessions::{fake_pids, goes_on_in, is_dead};
 use crate::{agy_chats, codex_chats};
 use clerse_protocol::{
     Account, Driver, EndReason, ErrorCode, Event, Node, NodeStatus, Outcome, Response, Role,
@@ -1808,6 +1808,8 @@ async fn after_a_stop_the_replies_of_the_session_cost_their_own_part() {
             let script = std::fs::read_to_string(&cli).unwrap();
             let later = format!("FAKE_CLAUDE_LATER_FIXTURE='{}' exec", later.display());
             std::fs::write(&cli, script.replacen("exec", &later, 1)).unwrap();
+            let old = *fake_pids(&chat.env).last().unwrap();
+            crate::spawned::until("the old process is gone", || is_dead(old)).await;
             setting(&mut chat.c, "live_memory_mb", json!(4096)).await;
 
             let next = chat.c.turn(chat.reply, "go on").await;

@@ -986,33 +986,34 @@ fn a_message_sent_in_a_told_turn_waits_for_its_end_and_has_all_of_it() {
 
 #[test]
 fn a_message_has_no_session_while_the_clis_own_turn_runs_before_it() {
-    let sent_as_it_runs = |c: &mut Chat| {
+    fn sent_as_it_runs(c: &mut Chat) {
         c.ends("a");
         c.says(init());
         c.says(says("mine"));
         c.send("two");
-    };
-    let sent_before_it_runs = |c: &mut Chat| {
+    }
+    fn sent_before_it_runs(c: &mut Chat) {
         c.ends("a");
         c.send("two");
         c.says(init());
-    };
-    let crosses = |c: &mut Chat| {
+    }
+    fn crosses(c: &mut Chat) {
         c.send("two");
         c.ends("a");
         c.says(init());
-    };
-    let comes_too_late = |c: &mut Chat| {
+    }
+    fn comes_too_late(c: &mut Chat) {
         c.ends("a");
         c.send("two");
         assert!(c.wake());
         c.says(init());
-    };
-    let orders: [(&str, &dyn Fn(&mut Chat)); 4] = [
-        ("sent as it runs", &sent_as_it_runs),
-        ("sent before it runs", &sent_before_it_runs),
-        ("crosses", &crosses),
-        ("comes too late", &comes_too_late),
+    }
+    type Order = fn(&mut Chat);
+    let orders: [(&str, Order); 4] = [
+        ("sent as it runs", sent_as_it_runs),
+        ("sent before it runs", sent_before_it_runs),
+        ("crosses", crosses),
+        ("comes too late", comes_too_late),
     ];
     for (order, happens) in orders {
         let mut c = Chat::new(&[]);

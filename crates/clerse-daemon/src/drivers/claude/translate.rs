@@ -82,6 +82,7 @@ pub(crate) struct Translator {
     background: HashMap<String, Task>,
     agents: HashSet<String>,
     owed: Vec<Owed>,
+    own_turn_may_be_late: bool,
     quiet: bool,
     held: bool,
 }
@@ -117,6 +118,7 @@ impl Translator {
             background: std::mem::take(&mut self.background),
             agents: std::mem::take(&mut self.agents),
             owed: std::mem::take(&mut self.owed),
+            own_turn_may_be_late: self.own_turn_may_be_late,
             agent_calls: std::mem::take(&mut self.agent_calls),
             asks: std::mem::take(&mut self.asks),
             yeses: std::mem::take(&mut self.yeses),
@@ -212,7 +214,15 @@ impl Translator {
     }
 
     pub(crate) fn forget_due(&mut self) {
+        self.own_turn_may_be_late = self.own_turn_due();
         self.owed.clear();
+    }
+
+    fn is_surely_heard(&self) -> bool {
+        match self.turn {
+            Turn::User { sure, .. } => sure || !(self.own_turn_due() || self.own_turn_may_be_late),
+            _ => !self.held,
+        }
     }
 
     /// Not before the CLI has begun: what an interrupt does then is not recorded. While it waits
@@ -388,6 +398,7 @@ impl Translator {
             },
             Turn::Idle | Turn::Woken | Turn::Own | Turn::Begun(_) => Turn::Idle,
         };
+        self.own_turn_may_be_late = false;
         self.had_its_turn(origin.as_ref(), says_nothing(result));
         let cost = *turn_cost_usd;
         out.events.push_back(DriverEvent::OwnTurn { cost });
@@ -413,7 +424,9 @@ impl Translator {
                 if let Turn::User { opened, .. } = &mut self.turn {
                     *opened = true;
                 }
-                out.events.push_back(DriverEvent::Opened { session_id });
+                if self.is_surely_heard() {
+                    out.events.push_back(DriverEvent::Opened { session_id });
+                }
                 if !self.model_answered {
                     self.model(model, out);
                 }
