@@ -398,3 +398,77 @@ fn the_line_is_drawn_while_only_its_bulge_is_on_screen(cx: &mut TestAppContext) 
     let round = line(cx);
     assert!(near(edge - round[0], CLEAR + HALF_LINE), "{edge} {round:?}");
 }
+
+#[gpui::test]
+fn the_line_keeps_its_margin_above_and_below_a_popup(cx: &mut TestAppContext) {
+    let (wb, cx) = row_of_chats(cx);
+    with_branch(&wb, cx);
+    let (_, above, below) = clerse_theme::components::LEFT_POPUP_ROOM;
+    for popup in ["views-panel", "btw-panel"] {
+        let press = |cx: &mut VisualTestContext| match popup {
+            "views-panel" => toggle_list(&wb, cx),
+            _ => wb.update_in(cx, |t, w, cx| t.toggle_btw_history(1, w, cx)),
+        };
+        press(cx);
+        frames(cx, 40);
+        let shown = cx.debug_bounds(popup).expect("it is open");
+        let (pan, bulge) = wb.read_with(cx, |t, _| {
+            let holder = t.room.holder.as_ref().expect("it needs room");
+            (t.drawn_camera().pan.y, holder.outside.bulge())
+        });
+        let top = f32::from(shown.top()) + above - pan;
+        let bottom = f32::from(shown.bottom()) - below - pan;
+        assert!(bottom - top > 40., "{popup}: {shown:?}");
+        assert!(near(bulge.top, top - CLEAR), "{popup}: {bulge:?} {top}");
+        assert!(
+            near(bulge.bottom, bottom + CLEAR),
+            "{popup}: {bulge:?} {bottom}"
+        );
+        press(cx);
+        frames(cx, 40);
+    }
+}
+
+#[gpui::test]
+fn a_card_dropped_on_a_section_that_stands_aside_keeps_its_place(cx: &mut TestAppContext) {
+    use crate::viewer::view_win;
+    let (wb, cx) = super::abroad::open_two(false, cx);
+    let home = wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let sections = &mut l.model.layout.as_mut().unwrap().sections;
+        let one = sections.iter().find(|s| s.root == 1).unwrap().clone();
+        let ten = sections.iter_mut().find(|s| s.root == 10).unwrap();
+        (ten.x, ten.y) = (one.x - ten.w - 94., one.y);
+        let x = ten.x;
+        l.model.select(Some(2));
+        l.dirty = true;
+        x
+    });
+    toggle_list(&wb, cx);
+    frames(cx, 40);
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera_auto = false;
+        t.camera.zoom = 0.3;
+        t.camera.pan = point(700., 100.);
+    });
+    draw(cx);
+    sent(&wb, cx);
+    let (m, left) = (Modifiers::default(), Some(MouseButton::Left));
+    let chat = rect_of(&wb, cx, 10);
+    assert!(f64::from(chat.x) < home - 100., "it stands aside: {chat:?}");
+    let grab = super::windows::head_of(cx, view_win(2)).center();
+    let to = (chat.x + chat.w / 2., chat.y + chat.h / 2.);
+    let to = super::sections::screen(&wb, cx, to);
+    cx.simulate_mouse_move(grab, None, m);
+    cx.simulate_mouse_down(grab, MouseButton::Left, m);
+    cx.simulate_mouse_move(to, left, m);
+    super::sections::settle(&wb, cx);
+    cx.simulate_mouse_up(to, MouseButton::Left, m);
+    super::sections::settle(&wb, cx);
+    let saved = sections_saved(&sent(&wb, cx));
+    let ten = saved.iter().flatten().find(|s| s.root == 10);
+    let ten = ten.expect("the card came in");
+    assert!(ten.windows.iter().any(|w| w.cards.contains(&2)), "{ten:?}");
+    assert_eq!(ten.x, home, "its own place is saved");
+}
