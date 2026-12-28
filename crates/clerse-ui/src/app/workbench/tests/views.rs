@@ -547,6 +547,49 @@ fn a_view_tiles_in_its_section_and_a_free_one_dropped_on_it_rejoins(cx: &mut Tes
     assert_eq!(rect_of(&wb, cx, v), r);
 }
 
+#[gpui::test]
+fn a_card_pulled_out_of_its_section_stays_in_sight_under_a_still_camera(cx: &mut TestAppContext) {
+    use super::sections::{screen, settle};
+    let (wb, cx) = open_with_view(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let v = crate::viewer::view_win(1);
+    let section = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| t.selected_section().unwrap())
+    };
+    settle(&wb, cx);
+    let f = section(&wb, cx);
+    let zoom = 0.4;
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera.zoom = zoom;
+        t.camera.pan = point(80. - f.x * zoom, 80. - f.y * zoom);
+    });
+    draw(cx);
+    sent(&wb, cx);
+    let camera = wb.read_with(cx, |t, _| t.target_camera());
+    let card = rect_of(&wb, cx, v);
+    let grab = super::windows::head_of(cx, v).center();
+    let to = grab + point(px((f.x + f.w + 80. - card.x) * zoom), px(0.));
+    let (m, left) = (Modifiers::default(), Some(MouseButton::Left));
+    cx.simulate_mouse_move(grab, None, m);
+    cx.simulate_mouse_down(grab, MouseButton::Left, m);
+    cx.simulate_mouse_move(to, left, m);
+    settle(&wb, cx);
+    cx.simulate_mouse_up(to, MouseButton::Left, m);
+    settle(&wb, cx);
+    let calls = sent(&wb, cx);
+    super::windows::answer_updates(&wb, cx, &calls);
+
+    assert!(section(&wb, cx).w < f.w, "the Views window is gone");
+    assert_eq!(wb.read_with(cx, |t, _| t.target_camera()), camera);
+    let free = rect_of(&wb, cx, v);
+    assert_eq!((free.x, free.y), (f.x + f.w + 80., card.y));
+    let from = screen(&wb, cx, (free.x, free.y));
+    let end = screen(&wb, cx, (free.x + free.w, free.y + free.h));
+    assert!(from.x > px(0.) && from.y > px(0.), "{from:?}");
+    assert!(end.x < px(1600.) && end.y < px(1000.), "{end:?}");
+}
+
 fn drop_loose_card(
     cx: &mut TestAppContext,
     gone: bool,
