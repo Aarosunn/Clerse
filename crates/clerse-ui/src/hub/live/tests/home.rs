@@ -275,7 +275,7 @@ fn an_empty_list_says_why() {
         empty_of(&live(vec![]), &MenuState::default()),
         says(
             "No canvases yet",
-            Some("Open a folder to start your first chat."),
+            Some("Name one to start your first chat."),
             Some("New canvas")
         )
     );

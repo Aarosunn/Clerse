@@ -261,6 +261,7 @@ impl Model {
         self.refused.push(call.clone());
         let out = self.turn_answered(call);
         self.path_back(call);
+        self.project_name_back(call);
         self.send_failed(call, out);
         if !self.figure_not_stored(call) {
             self.lost_click(call, false);
@@ -344,6 +345,7 @@ impl Model {
         self.other_text_never_sent(call);
         let out = self.turn_answered(call);
         self.path_back(call);
+        self.project_name_back(call);
         self.send_failed(call, out);
         self.figure_not_stored(call);
         false
@@ -432,7 +434,7 @@ impl Model {
                 self.not_answered(request_id, message.as_deref());
             }
             Call::AttachmentGet { id } => self.fetched.push((*id, Fetched::Lost)),
-            Call::ProjectAdd { .. } => {
+            Call::ProjectAdd { .. } | Call::ProjectCreate { .. } => {
                 menu_live::add_answered(&mut self.menu, call);
             }
             Call::AccountAdd { .. } => {
@@ -543,6 +545,13 @@ impl Model {
             .filter(|&id| Some(id) != cur)
             .map(|id| Call::NodeList { project_id: id })
             .collect()
+    }
+
+    fn put_project(&mut self, project: &Project) {
+        match self.projects.iter_mut().find(|p| p.id == project.id) {
+            Some(p) => *p = project.clone(),
+            None => self.projects.push(project.clone()),
+        }
     }
 
     fn hub_add(&mut self, call: &Call) -> Option<menu_live::Adding> {
@@ -902,7 +911,11 @@ impl Model {
                     }
                     Call::CollectionAdd { name } => {
                         let shows = self.view == View::Menu;
-                        menu_live::name_refused(&mut self.menu, name, shows);
+                        menu_live::name_refused(&mut self.menu, Editing::Collection, name, shows);
+                    }
+                    Call::ProjectCreate { .. } => {
+                        menu_live::add_answered(&mut self.menu, call);
+                        self.project_name_back(call);
                     }
                     Call::ChatUpdate {
                         node_id,
@@ -1035,10 +1048,7 @@ impl Model {
                     return vec![];
                 };
                 if let Some(before) = hub {
-                    match self.projects.iter_mut().find(|p| p.id == project.id) {
-                        Some(p) => *p = project.clone(),
-                        None => self.projects.push(project.clone()),
-                    }
+                    self.put_project(&project);
                     self.with_menu(|menu, live| menu_live::added(menu, live, &project, before));
                     return vec![];
                 }
@@ -1054,6 +1064,21 @@ impl Model {
                 self.status = status;
                 self.write_in_new(id);
                 calls
+            }
+            Call::ProjectCreate { .. } => {
+                menu_live::add_answered(&mut self.menu, call);
+                let Some(project) = parse::<Project>(value) else {
+                    self.unread(call);
+                    return vec![];
+                };
+                self.put_project(&project);
+                if self.view != View::Menu || !menu_live::can_add(&self.menu) {
+                    return vec![];
+                }
+                self.perform(Action::Open {
+                    project: project.id,
+                    node: None,
+                })
             }
             Call::NodeList { project_id } => {
                 self.list_nodes(*project_id, parse(value).unwrap_or_default())

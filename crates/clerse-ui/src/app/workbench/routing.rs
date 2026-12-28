@@ -262,14 +262,10 @@ impl Workbench {
             l.send_all(refresh);
         }
         l.sync_guard();
-        let pick = std::mem::take(&mut l.model.pick_folder);
         if let Some(node) = stopped {
             self.turn_stopped(node, cx);
         }
         self.after_model(window, cx);
-        if pick {
-            self.pick_project(window, cx);
-        }
     }
 
     pub(crate) fn menu_click(
@@ -294,11 +290,7 @@ impl Workbench {
         let calls = l.model.menu_click(click);
         l.send_all(calls);
         l.sync_guard();
-        let pick = std::mem::take(&mut l.model.pick_folder);
         self.after_model(window, cx);
-        if pick {
-            self.pick_project(window, cx);
-        }
         cx.notify();
     }
 

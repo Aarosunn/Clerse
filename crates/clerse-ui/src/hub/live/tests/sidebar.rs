@@ -186,11 +186,17 @@ fn the_toggle_opens_the_sidebar_in_a_narrow_window_too() {
     );
 }
 
+fn typed_under(sb: &Sidebar, item: SideItem) -> Option<String> {
+    let field = sb.name_field.clone()?;
+    assert_eq!(field.under, item);
+    Some(field.typed)
+}
+
 #[test]
 fn new_collection_opens_the_name_field_enter_adds_and_esc_or_a_click_away_cancels() {
     let l = filed();
     let mut st = MenuState::default();
-    let field = |st: &MenuState| sidebar_of(&l, st).name_field;
+    let field = |st: &MenuState| typed_under(&sidebar_of(&l, st), SideItem::AddCollection);
     assert_eq!(click(&mut st, &l, Click::AddCollection), None);
     assert_eq!(field(&st).as_deref(), Some(""));
     keys(
@@ -235,13 +241,14 @@ fn new_collection_opens_the_name_field_enter_adds_and_esc_or_a_click_away_cancel
 #[test]
 fn new_collection_on_the_icon_sidebar_opens_it_first() {
     let l = filed();
+    let typed = |sb: &Sidebar| typed_under(sb, SideItem::AddCollection);
     let mut st = MenuState {
         sidebar_collapsed: true,
         ..MenuState::default()
     };
     click(&mut st, &l, Click::AddCollection);
     let sb = sidebar_of(&l, &st);
-    assert_eq!((sb.collapsed, sb.name_field.as_deref()), (false, Some("")));
+    assert_eq!((sb.collapsed, typed(&sb).as_deref()), (false, Some("")));
     let mut st = MenuState {
         narrow: true,
         ..MenuState::default()
@@ -249,7 +256,7 @@ fn new_collection_on_the_icon_sidebar_opens_it_first() {
     click(&mut st, &l, Click::AddCollection);
     let sb = sidebar_of(&l, &st);
     assert_eq!(
-        (sb.collapsed, sb.wide_anyway, sb.name_field.as_deref()),
+        (sb.collapsed, sb.wide_anyway, typed(&sb).as_deref()),
         (false, true, Some(""))
     );
 }
@@ -323,7 +330,8 @@ fn enter_on_a_sidebar_item_clicks_it_and_hands_the_keys_to_the_list() {
         (HomeView::Collection(3), Zone::List)
     );
     let mut st = focused(&l, SideItem::New);
-    assert_eq!(key(&mut st, &l, "enter"), Some(Action::PickFolder));
+    assert_eq!(key(&mut st, &l, "enter"), None);
+    assert_eq!((st.editing, st.zone), (Editing::Project, Zone::List));
     let mut st = focused(&l, SideItem::AddCollection);
     key(&mut st, &l, "enter");
     assert_eq!(st.editing, Editing::Collection);

@@ -8,8 +8,9 @@ use clerse_theme::components::*;
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon, motion};
 use gpui::{
-    AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, relative,
+    AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    RenderOnce, Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
+    relative,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -21,7 +22,6 @@ const ICONS_DROP: f32 = 9.;
 const DAEMON_DROP: f32 = 8.5;
 const DIVIDER_H: f32 = 25.;
 const NEW_PRESSED: f32 = 0.97;
-const FIELD_HINT: &str = "Collection name";
 const LONG_LABEL: usize = 18;
 
 fn name(i: SideItem) -> String {
@@ -124,6 +124,7 @@ pub fn sidebar(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
                 .flex_col()
                 .when(icons, gpui::Styled::items_center)
                 .child(new_button(s, icons, tx))
+                .children(field_under(SideItem::New, s, tx))
                 .child(if icons {
                     icon_rows(s, tx).into_any_element()
                 } else {
@@ -227,11 +228,7 @@ fn label_rows(s: &Sidebar, tx: &Tx) -> Stateful<Div> {
                 .enumerate()
                 .map(|(i, r)| nav_row(SideItem::Collection(i), r)),
         )
-        .children(match (&s.name_field, &tx.closing) {
-            (Some(t), _) => Some(name_field(t, tx)),
-            (None, Some((t, n))) => Some(closing_field(t, *n)),
-            _ => None,
-        })
+        .children(field_under(SideItem::AddCollection, s, tx))
         .child(row(SideItem::AddCollection, tx).child(menu_side_row(
             Icon::Plus,
             &s.add_collection,
@@ -242,16 +239,39 @@ fn label_rows(s: &Sidebar, tx: &Tx) -> Stateful<Div> {
         )))
 }
 
-fn name_field(typed: &str, tx: &Tx) -> AnyElement {
-    let away = tx.clone();
+fn field_under(item: SideItem, s: &Sidebar, tx: &Tx) -> Option<AnyElement> {
+    match (&s.name_field, &tx.closing) {
+        (Some(f), _) => (f.under == item).then(|| name_field(f, tx)),
+        (None, Some((f, n))) => (f.under == item).then(|| closing_field(f, *n)),
+        (None, None) => None,
+    }
+}
+
+fn typed_field(f: &SideField) -> Div {
+    let hint = match f.under {
+        SideItem::New => "Project name",
+        _ => "Collection name",
+    };
+    menu_name_field(&f.typed, hint)
+}
+
+fn name_field(f: &SideField, tx: &Tx) -> AnyElement {
+    let (inside, beside, release) = (tx.clone(), tx.clone(), tx.clone());
     let field = div()
         .id("menu-name-field")
         .debug_selector(|| "menu-name-field".into())
         .w_full()
         .flex_none()
         .overflow_hidden()
-        .on_mouse_down_out(move |_, w, cx| away.send(Click::FieldAway, w, cx))
-        .child(menu_name_field(typed, FIELD_HINT));
+        .on_any_mouse_down(move |_, _, cx| inside.field_press(false, cx))
+        .on_mouse_down_out(move |e, w, cx| match e.button {
+            MouseButton::Left => beside.field_press(true, cx),
+            _ => beside.send(Click::FieldAway, w, cx),
+        })
+        .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+            release.field_release_beside(cx);
+        })
+        .child(typed_field(f));
     clerse_theme::motion::play(
         div().w_full().flex_none().child(field),
         ("menu-name-field", 0usize),
@@ -260,13 +280,13 @@ fn name_field(typed: &str, tx: &Tx) -> AnyElement {
     )
 }
 
-fn closing_field(typed: &str, n: u64) -> AnyElement {
+fn closing_field(f: &SideField, n: u64) -> AnyElement {
     let field = div()
         .debug_selector(|| "menu-name-field-closing".into())
         .w_full()
         .flex_none()
         .overflow_hidden()
-        .child(menu_name_field(typed, FIELD_HINT));
+        .child(typed_field(f));
     clerse_theme::motion::play(
         div().w_full().flex_none().child(field),
         ("menu-name-field-closing", n as usize),

@@ -439,9 +439,9 @@ b_register S2 S5 S6 S8 S9 S11 S12 S17 S18 S19 S20 S21 S23 S24
 row_S8() {
   b_ew || return 1
   screen_has "No canvases yet" "$H_EMPTY" || { fail "the empty Recent list does not say \"No canvases yet\": $(screen_text)"; return 1; }
-  screen_has "Open a folder to start" "$H_EMPTY" || { fail "the hint line is missing: $(screen_text)"; return 1; }
+  screen_has "Name one to start" "$H_EMPTY" || { fail "the hint line is missing: $(screen_text)"; return 1; }
   hclick 77 929 toast_says "No canvas yet" || { fail "the Canvas row said nothing: $(ocr "$live_work/toast.png" "$H_TOAST")"; return 1; }
-  row_msg="empty Hub: \"No canvases yet / Open a folder to start your first chat\"; the Canvas row says \"No canvas yet\""
+  row_msg="empty Hub: \"No canvases yet / Name one to start your first chat\"; the Canvas row says \"No canvas yet\""
 }
 row_S19() {
   b_ew || return 1

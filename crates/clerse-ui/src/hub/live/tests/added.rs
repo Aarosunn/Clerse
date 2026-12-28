@@ -286,6 +286,7 @@ fn new_is_ignored_while_a_sheet_or_a_field_is_open() {
         st.layer = layer;
         assert!(!can_add(&st));
         assert_eq!(click(&mut st, &l, Click::New), None, "{layer:?}");
+        assert_eq!(st.editing, Editing::None, "{layer:?}");
     }
     let mut st = MenuState {
         keys: true,
@@ -300,10 +301,12 @@ fn new_is_ignored_while_a_sheet_or_a_field_is_open() {
         };
         assert!(!can_add(&st));
         assert_eq!(click(&mut st, &l, Click::New), None, "{e:?}");
+        assert_eq!(st.editing, e);
     }
     let mut st = MenuState::default();
     keys(&mut st, &l, &["/", "a"]);
-    assert_eq!(click(&mut st, &l, Click::New), Some(Action::PickFolder));
+    assert_eq!(click(&mut st, &l, Click::New), None);
+    assert_eq!(st.editing, Editing::Project);
 }
 
 #[test]

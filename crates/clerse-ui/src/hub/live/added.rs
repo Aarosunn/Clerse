@@ -8,6 +8,13 @@ pub struct Adding {
     archived: BTreeSet<ProjectId>,
 }
 
+impl Adding {
+    pub fn made(&self, p: &Project, name: Option<&str>) -> bool {
+        let is_blank = p.home.as_ref() == Some(&p.path);
+        is_blank && !self.known.contains(&p.id) && name.is_none_or(|n| n == p.name)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Opening {
     pub project: ProjectId,
@@ -24,16 +31,28 @@ pub fn can_add(st: &MenuState) -> bool {
 }
 
 pub fn begin_add(st: &mut MenuState, live: &Live, path: String) -> Call {
+    begin(st, live, |collection_id| Call::ProjectAdd {
+        path,
+        collection_id,
+    })
+}
+
+pub(super) fn begin_create(st: &mut MenuState, live: &Live) -> Action {
+    let name = std::mem::take(&mut st.text).trim().to_string();
+    Action::Send(begin(st, live, |collection_id| Call::ProjectCreate {
+        name: Some(name).filter(|n| !n.is_empty()),
+        collection_id,
+    }))
+}
+
+fn begin(st: &mut MenuState, live: &Live, call: impl FnOnce(Option<CollectionId>) -> Call) -> Call {
     marks::end_range(st, live);
     st.opening = None;
     let collection_id = match location(live, st) {
         HomeView::Collection(c) if st.layer == Layer::None => Some(c),
         _ => None,
     };
-    let call = Call::ProjectAdd {
-        path,
-        collection_id,
-    };
+    let call = call(collection_id);
     let before = Adding {
         known: live.projects.iter().map(|p| p.id).collect(),
         archived: (live.projects.iter())

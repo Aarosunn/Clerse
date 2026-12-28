@@ -56,6 +56,7 @@ pub(super) struct LostClick {
     what: &'static str,
     told_by: Option<Call>,
     arrived: bool,
+    adding: Option<menu_live::Adding>,
 }
 
 fn name(text: &str, by: Author) -> Value {
@@ -607,7 +608,7 @@ impl Model {
                 Some(Call::AllowRuleList {})
             }
             Call::FolderAnswer { .. } => Some(Call::FolderList {}),
-            Call::ProjectAdd { .. } => Some(Call::ProjectList {}),
+            Call::ProjectAdd { .. } | Call::ProjectCreate { .. } => Some(Call::ProjectList {}),
             Call::SettingsSet { scope, key, .. }
                 if [ON_TIMEOUT, QUESTIONS_WAIT, FIGURES].contains(&&**key) =>
             {
@@ -629,7 +630,8 @@ impl Model {
         }
     }
 
-    fn was_done(&self, call: &Call) -> bool {
+    fn was_done(&self, lost: &LostClick) -> bool {
+        let call = &lost.call;
         if let Some((thing, after)) = Listed::after(call) {
             return self.holds(thing) == after;
         }
@@ -698,6 +700,12 @@ impl Model {
             Call::ProjectAdd { path, .. } => {
                 (self.projects.iter()).any(|p| p.path == path.trim_end_matches('/'))
             }
+            Call::ProjectCreate { name, .. } => {
+                let made = |a: &menu_live::Adding| {
+                    (self.projects.iter()).any(|p| a.made(p, name.as_deref()))
+                };
+                lost.adding.as_ref().is_some_and(made)
+            }
             Call::SettingsSet { key, value, .. } if key == QUESTIONS_WAIT => {
                 json!(self.questions_wait) == *value
             }
@@ -714,6 +722,7 @@ impl Model {
                 what,
                 told_by: self.told_by(call),
                 arrived,
+                adding: menu_live::add_answered(&mut self.menu, call),
             });
         }
     }
@@ -728,9 +737,12 @@ impl Model {
                 None if matches!(call, Call::ProjectList {}) => self.not_done(c.what, !c.arrived),
                 Some(by) if by == call => {
                     let unsure = matches!(c.call, Call::PermissionRespond { .. });
-                    let done = self.was_done(&c.call);
+                    let done = self.was_done(&c);
                     if !done || unsure {
                         self.not_done(c.what, !done);
+                    }
+                    if !done {
+                        self.project_name_back(&c.call);
                     }
                 }
                 _ => self.lost_clicks.push(c),
@@ -790,6 +802,14 @@ impl Model {
             }
         }
         out
+    }
+
+    pub(super) fn project_name_back(&mut self, call: &Call) {
+        if let Call::ProjectCreate { name, .. } = call {
+            let name = name.as_deref().unwrap_or_default();
+            let shows = self.view == View::Menu;
+            menu_live::name_refused(&mut self.menu, Editing::Project, name, shows);
+        }
     }
 
     pub(super) fn path_back(&mut self, call: &Call) {

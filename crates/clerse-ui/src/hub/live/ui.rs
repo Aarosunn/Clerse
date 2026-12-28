@@ -95,7 +95,7 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
     }
     if c == Click::FieldAway {
         match st.editing {
-            Editing::Collection => st.text.clear(),
+            Editing::Project | Editing::Collection => st.text.clear(),
             Editing::Account(id) => {
                 st.editing = Editing::None;
                 return rename_account(st, live, id);
@@ -142,7 +142,8 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             None
         }
         Click::RestartDaemon(press) => Some(Action::RestartDaemon(press)),
-        Click::New => can_add(st).then_some(Action::PickFolder),
+        Click::New if !can_add(st) => None,
+        Click::New => activate(st, live, SideFocus::New),
         Click::Nav(_)
         | Click::Collection(_)
         | Click::AddCollection

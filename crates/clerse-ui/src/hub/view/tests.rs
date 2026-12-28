@@ -862,10 +862,97 @@ fn the_name_field_slides_back_up_when_it_closes(cx: &mut TestAppContext) {
         let c = v.field_closing.as_ref().unwrap();
         (c.0.clone(), c.2.is_some())
     });
-    assert_eq!((typed.as_str(), drawn), ("x", true));
+    assert_eq!((typed.typed.as_str(), drawn), ("x", true));
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(450));
     assert_eq!(view.read_with(cx, |v, _| v.closing()), None, "slid away");
+}
+
+fn later(cx: &mut gpui::VisualTestContext, ms: u64) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(ms));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+}
+
+fn slow_click(cx: &mut gpui::VisualTestContext, sel: &'static str) {
+    let at = center(cx, sel);
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, Modifiers::default());
+    later(cx, 100);
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, Modifiers::default());
+    later(cx, 1000);
+}
+
+#[gpui::test]
+fn a_slow_click_beside_the_open_name_field_closes_it_and_counts(cx: &mut TestAppContext) {
+    let (wb, cx) = open_menu(cx);
+    collections(&wb, cx, &["Inbox", "Work"]);
+    for (sel, location) in [
+        ("menu-nav-1", "Archive"),
+        ("menu-nav-0", "Recent"),
+        ("menu-collection-0", "Inbox"),
+        ("menu-collection-1", "Work"),
+    ] {
+        click_on(cx, "menu-new");
+        cx.simulate_keystrokes("x");
+        later(cx, 1000);
+        assert!(cx.debug_bounds("menu-name-field").is_some(), "{sel}");
+        slow_click(cx, sel);
+        let shell = menu_scene(&wb, cx).screen.unwrap().shell;
+        assert_eq!(shell.status.location, location);
+        assert_eq!(shell.sidebar.name_field, None, "{sel}");
+    }
+    click_on(cx, "menu-add-collection");
+    cx.simulate_keystrokes("x");
+    later(cx, 1000);
+    slow_click(cx, "menu-add-collection");
+    let field = menu_scene(&wb, cx).screen.unwrap().shell.sidebar.name_field;
+    let again = SideField {
+        under: SideItem::AddCollection,
+        typed: String::new(),
+    };
+    assert_eq!(field, Some(again), "the row under its own field counts too");
+    assert!(sent(&wb, cx).is_empty(), "no project and no collection");
+}
+
+#[gpui::test]
+fn only_a_press_beside_the_name_field_closes_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_menu(cx);
+    collections(&wb, cx, &["Inbox", "Work"]);
+    let typed = |wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext| {
+        let sidebar = menu_scene(wb, cx).screen.unwrap().shell.sidebar;
+        sidebar.name_field.map(|f| f.typed)
+    };
+    let open = |cx: &mut gpui::VisualTestContext| {
+        click_on(cx, "menu-new");
+        cx.simulate_keystrokes("x");
+        later(cx, 1000);
+        ["menu-name-field", "menu-nav-1", "menu-main-card"].map(|sel| center(cx, sel))
+    };
+    let (left, right) = (gpui::MouseButton::Left, gpui::MouseButton::Right);
+    let [field, archive, card] = open(cx);
+
+    cx.simulate_mouse_down(archive, left, Modifiers::default());
+    cx.simulate_mouse_up(field, left, Modifiers::default());
+    assert_eq!(typed(&wb, cx).as_deref(), Some("x"), "let go in the field");
+    cx.simulate_mouse_down(field, left, Modifiers::default());
+    cx.simulate_mouse_up(archive, left, Modifiers::default());
+    assert_eq!(typed(&wb, cx).as_deref(), Some("x"), "slipped out of it");
+    cx.simulate_mouse_down(archive, left, Modifiers::default());
+    cx.simulate_mouse_up(card, left, Modifiers::default());
+    assert_eq!(typed(&wb, cx), None);
+    let location = menu_scene(&wb, cx).screen.unwrap().shell.status.location;
+    assert_eq!(location, "Recent", "no row was clicked");
+
+    let [_, _, card] = open(cx);
+    cx.simulate_mouse_down(card, right, Modifiers::default());
+    assert_eq!(typed(&wb, cx), None, "another button closes it at once");
+
+    open(cx);
+    drag(cx, "ws-row-0", "menu-collection-1", true);
+    assert_eq!(typed(&wb, cx), None);
+    let moved = sent(&wb, cx);
+    assert_eq!(moved.len(), 1, "the dragged canvas is filed: {moved:?}");
 }
 
 #[gpui::test]

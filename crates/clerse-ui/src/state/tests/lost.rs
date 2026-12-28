@@ -544,3 +544,95 @@ fn a_daemon_that_does_not_read_is_said_until_it_does() {
     connect_again(&mut m);
     assert_ne!(m.status, said);
 }
+
+fn new_project(m: &mut Model) -> Vec<Call> {
+    m.menu_click(Click::New);
+    let sent = press(m, &["w", "e", "b", "enter"]);
+    let create = Call::ProjectCreate {
+        name: Some("web".into()),
+        collection_id: None,
+    };
+    assert_eq!(sent, [create]);
+    sent
+}
+
+fn blank(id: i64, name: &str) -> Project {
+    let mut p = project(id, name);
+    p.home = Some(p.path.clone());
+    p
+}
+
+fn creates(calls: &[Call]) -> bool {
+    (calls.iter()).any(|c| matches!(c, Call::ProjectCreate { .. }))
+}
+
+#[test]
+fn a_new_project_that_was_made_as_the_connection_broke_is_there_once() {
+    for told_before in [false, true] {
+        let mut m = hub();
+        let sent = new_project(&mut m);
+        go_out(&mut m, 1, &sent);
+        let made = blank(3, "web");
+        if told_before {
+            m.apply(Event::ProjectUpdated {
+                project: made.clone(),
+            });
+        }
+        breaks(&mut m, 1, &sent);
+        assert!(!creates(&m.on_connected()));
+        let list = json!([project(1, "a"), project(2, "b"), made]);
+        assert!(!creates(&m.on_response(&Call::ProjectList {}, Ok(list))));
+        let named = m.projects.iter().filter(|p| p.name == "web").count();
+        assert_eq!(named, 1);
+        assert_eq!((toast(&m), m.menu.text.as_str()), ("", ""));
+    }
+}
+
+#[test]
+fn a_new_project_that_was_not_made_is_said_and_its_name_is_in_the_field_again() {
+    let same_name = [
+        blank(2, "web"),
+        project(3, "web"),
+        blank(3, "something else"),
+    ];
+    for other in same_name {
+        let mut m = hub();
+        m.projects = vec![project(1, "a"), blank(2, "web")];
+        let sent = new_project(&mut m);
+        go_out(&mut m, 1, &sent);
+        breaks(&mut m, 1, &sent);
+        assert_eq!(m.menu.text, "", "nobody knows yet");
+        assert!(!creates(&m.on_connected()));
+        let mut list = vec![project(1, "a"), blank(2, "web")];
+        list.retain(|p| p.id != other.id);
+        list.push(other);
+        assert!(!creates(
+            &m.on_response(&Call::ProjectList {}, Ok(json!(list)))
+        ));
+        assert_eq!(toast(&m), "connection lost — not done: add a canvas");
+        assert_eq!(m.menu.text, "web");
+        assert_eq!(press(&mut m, &["enter"]), sent);
+    }
+}
+
+#[test]
+fn a_new_project_without_a_daemon_keeps_its_name_in_the_field() {
+    let mut m = hub();
+    m.on_disconnected("gone");
+    let sent = new_project(&mut m);
+    assert_eq!(not_sent(&mut m, &sent), [false]);
+    assert_eq!((toast(&m), m.menu.text.as_str()), ("not connected", "web"));
+    assert!(!creates(&m.on_connected()));
+
+    let mut m = hub();
+    let sent = new_project(&mut m);
+    go_out(&mut m, 1, &sent);
+    m.on_never_written(1, &sent[0]);
+    m.on_closed("gone");
+    assert_eq!(m.menu.text, "web");
+    assert!(!creates(&m.on_connected()));
+    let list = json!([project(1, "a"), project(2, "b")]);
+    m.on_response(&Call::ProjectList {}, Ok(list));
+    assert_eq!(toast(&m), "connection lost — not done: add a canvas");
+    assert_eq!(press(&mut m, &["enter"]), sent);
+}

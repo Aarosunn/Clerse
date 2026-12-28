@@ -197,7 +197,7 @@ fn empty(cx: &Ctx, collection: Option<&Collection>) -> Empty {
             new_canvas: Some(s("New canvas")),
             ..says(
                 s("No canvases yet"),
-                Some("Open a folder to start your first chat."),
+                Some("Name one to start your first chat."),
             )
         };
     }
