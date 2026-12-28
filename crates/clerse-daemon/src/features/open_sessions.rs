@@ -253,6 +253,26 @@ mod tests {
         assert_eq!(login.others(&[]), [process.pid()]);
     }
 
+    #[tokio::test]
+    async fn an_entry_that_cannot_be_read_counts_only_while_its_process_runs() {
+        use std::os::unix::fs::PermissionsExt;
+
+        for (text, mode) in [("", 0o600), ("{\"pid\": 7, \"sess", 0o600), ("{}", 0o200)] {
+            let (mut ends, mut runs) = (StandIn::start(), StandIn::start());
+            let login = Login::new();
+            for process in [&ends, &runs] {
+                let entry = login.write(&format!("{}.json", process.pid()), text);
+                std::fs::set_permissions(entry, PermissionsExt::from_mode(mode)).unwrap();
+            }
+            let is_known = || others_with_session_open(login.0.path(), SESSION, &[]).is_ok();
+            assert!(!is_known(), "{text:?}: both run");
+            ends.end_without_reaping().await;
+            assert!(!is_known(), "{text:?}: one runs");
+            runs.end();
+            assert!(login.others(&[]).is_empty(), "{text:?}: none runs");
+        }
+    }
+
     #[test]
     fn a_missing_field_means_not_open() {
         let process = StandIn::start();

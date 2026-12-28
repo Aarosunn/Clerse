@@ -1,5 +1,7 @@
 use super::*;
-use crate::features::trash::{Trash, Trashed, TrashedSession, trash_session};
+use crate::features::trash::{
+    Trash, Trashed, TrashedSession, WipedSession, look_at_session, trash_session,
+};
 use clerse_protocol::{NodeContent, NodeStatus, Role};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -516,10 +518,15 @@ fn by_the_sweep_and_the_trash(
     let needed = needed.iter().map(|&id| id.to_owned()).collect();
     let trash = Trash::Freedesktop(dir.join("Trash"));
     let now = jiff::Timestamp::UNIX_EPOCH.to_zoned(jiff::tz::TimeZone::UTC);
-    (
-        delete_transcript_in(&root, key, session, &needed),
-        trash_session(Some(&trash), &root, key, session, &needed, &now),
-    )
+    let swept = delete_transcript_in(&root, key, session, &needed);
+    let wiped = WipedSession {
+        transcripts_dir: &root,
+        cwd_key: key,
+        session_id: session,
+        wiped_at: 0,
+    };
+    let seen = look_at_session(wiped, &needed);
+    (swept, trash_session(seen, Some(&trash), &needed, &now))
 }
 
 fn assert_stays(trashed: &Trashed, reason: &str, case: &str) {
@@ -626,7 +633,7 @@ fn the_sweep_and_the_trash_keep_what_is_a_link_or_of_another_kind() {
                 turn_into_a_link(&beside(dir));
             },
             "symlinked_file",
-            ["symlinked file", "symlinked folder"],
+            ["symlinked file"; 2],
         ),
         (
             |dir| {
@@ -635,7 +642,7 @@ fn the_sweep_and_the_trash_keep_what_is_a_link_or_of_another_kind() {
                 turn_into_a_file(&beside(dir));
             },
             "not_regular_file",
-            ["non-regular file", "non-folder"],
+            ["non-regular file"; 2],
         ),
     ];
     for (change, code, reasons) in cases {
@@ -704,7 +711,12 @@ fn the_sweep_and_the_trash_find_nothing_where_the_file_its_folder_or_the_root_is
             std::fs::remove_dir_all(dir.path().join(gone)).unwrap();
         }
         let both = by_the_sweep_and_the_trash(dir.path(), KEY, UUID_A, &[]);
-        let (file, folder) = (Trashed::WasGone, Trashed::WasGone);
+        let trashed = if sweep == DeleteOutcome::ParentMissing {
+            Trashed::ProjectFolderNotFound(folder)
+        } else {
+            Trashed::WasGone
+        };
+        let (file, folder) = (trashed.clone(), trashed);
         assert_eq!(both, (sweep, TrashedSession { file, folder }), "{gone}");
         assert!(!dir.path().join("Trash").exists(), "{gone}");
     }
@@ -713,7 +725,7 @@ fn the_sweep_and_the_trash_find_nothing_where_the_file_its_folder_or_the_root_is
 const CWD: &str = "/tmp/clerse-fixture-proj";
 const EIGHT_DAYS_LATER: i64 = 1_000 + 8 * 24 * 60 * 60 * 1000;
 
-fn said_by(program: &str, kind: &str, text: &str) -> Value {
+pub(in crate::features) fn said_by(program: &str, kind: &str, text: &str) -> Value {
     json!({
         "type": kind,
         "uuid": text,
@@ -723,7 +735,7 @@ fn said_by(program: &str, kind: &str, text: &str) -> Value {
     })
 }
 
-fn with(mut row: Value, key: &str, value: Value) -> Value {
+pub(in crate::features) fn with(mut row: Value, key: &str, value: Value) -> Value {
     row[key] = value;
     row
 }
@@ -733,7 +745,7 @@ fn without_program(mut row: Value) -> Value {
     row
 }
 
-fn lines(rows: &[Value]) -> String {
+pub(in crate::features) fn lines(rows: &[Value]) -> String {
     rows.iter().map(|row| format!("{row}\n")).collect()
 }
 
@@ -925,7 +937,7 @@ fn the_sweep_leaves_a_session_it_cannot_read_for_a_later_round() {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
     }
     fn entry(login: &Path) -> PathBuf {
-        login.join("sessions/7.json")
+        login.join(format!("sessions/{}.json", std::process::id()))
     }
     type Change = fn(&Path);
     let cases: [(&str, Change, Change); 4] = [
@@ -974,16 +986,16 @@ fn the_sweep_leaves_a_session_it_cannot_read_for_a_later_round() {
 }
 
 #[cfg(target_os = "linux")]
-struct OtherProgram(std::process::Child);
+pub(in crate::features) struct OtherProgram(std::process::Child);
 
 #[cfg(target_os = "linux")]
 impl OtherProgram {
-    fn start() -> Self {
+    pub(in crate::features) fn start() -> Self {
         let mut program = std::process::Command::new("sleep");
         Self(program.arg("600").spawn().unwrap())
     }
 
-    fn opens(&self, login_folder: &Path, session: &str) {
+    pub(in crate::features) fn opens(&self, login_folder: &Path, session: &str) {
         let pid = self.0.id();
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
         let (_, after_name) = stat.rsplit_once(')').unwrap();
@@ -999,7 +1011,7 @@ impl OtherProgram {
         std::fs::write(sessions.join(format!("{pid}.json")), row.to_string()).unwrap();
     }
 
-    fn end(&mut self) {
+    pub(in crate::features) fn end(&mut self) {
         self.0.kill().unwrap();
         self.0.wait().unwrap();
     }
@@ -1010,6 +1022,34 @@ impl Drop for OtherProgram {
     fn drop(&mut self) {
         self.end();
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_half_written_entry_holds_up_the_sweep_and_the_trash_only_while_its_process_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    write_transcript(&dir.path().join("projects"), KEY, UUID_A);
+    write_session_folder(&dir.path().join("projects"), KEY, UUID_A);
+    let mut program = OtherProgram::start();
+    std::fs::create_dir(dir.path().join("sessions")).unwrap();
+    let entry = format!("sessions/{}.json", program.0.id());
+    std::fs::write(dir.path().join(entry), "{\"pid\": 7, \"sess").unwrap();
+    let before = all_in(dir.path());
+
+    let (swept, trashed) = by_the_sweep_and_the_trash(dir.path(), KEY, UUID_A, &[]);
+    assert_eq!(swept, DeleteOutcome::Refused("open_check_failed"));
+    let stays = Trashed::Stays(
+        "could not see whether it is open: an open session's file is not whole".into(),
+    );
+    let (file, folder) = (stays.clone(), stays);
+    assert_eq!(trashed, TrashedSession { file, folder });
+    assert_eq!(all_in(dir.path()), before);
+
+    program.end();
+    let (swept, trashed) = by_the_sweep_and_the_trash(dir.path(), KEY, UUID_A, &[]);
+    assert_eq!(swept, DeleteOutcome::Deleted);
+    let (file, folder) = (Trashed::WasGone, Trashed::Moved);
+    assert_eq!(trashed, TrashedSession { file, folder });
 }
 
 #[cfg(target_os = "linux")]
