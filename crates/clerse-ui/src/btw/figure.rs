@@ -28,6 +28,7 @@ const NOT_SAVED: (&str, &str) = (
 );
 
 const OFF: &str = "figures are switched off in Settings";
+const CHAT_GONE: &str = "the chat of this figure is gone";
 pub(super) const EMPTY: &str = "No btw yet on this figure.";
 
 pub(super) fn is_drawing(b: &Block) -> bool {
@@ -56,8 +57,12 @@ impl Workbench {
         }
     }
 
+    pub(super) fn figure_lost_its_chat(&mut self, win: WinId, cx: &mut Context<Self>) -> bool {
+        view_of_win(win).is_some() && self.refuse_btw(CHAT_GONE.into(), cx)
+    }
+
     pub(super) fn figure_waits(&mut self, win: WinId, cx: &mut Context<Self>) -> bool {
-        let Some((view, l)) = view_of_win(win).zip(self.live_mut()) else {
+        let Some((view, l)) = view_of_win(win).zip(self.live_ref()) else {
             return false;
         };
         let why = match l.model.figure_is_asked(view) {
@@ -65,10 +70,7 @@ impl Workbench {
             false if l.model.figures == Some(false) => OFF,
             false => return false,
         };
-        l.model.notice(why.into());
-        l.dirty = true;
-        cx.notify();
-        true
+        self.refuse_btw(why.into(), cx)
     }
 
     pub(crate) fn change_figures(&mut self) {

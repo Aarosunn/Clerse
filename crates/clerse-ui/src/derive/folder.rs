@@ -8,6 +8,14 @@ use crate::canvas::scene::{FolderCard, FolderPart};
 
 pub(crate) const FOLDER_TITLE: &str = "This folder has its own Claude settings";
 
+pub(crate) const FOLDER_NOTE: &str = "What you sent, or the agent, waits for the answer. No keeps \
+    CLAUDE.md, and leaves out the folder's hooks, MCP servers, permission rules (allow, ask, deny), \
+    skills and commands, CLAUDE.local.md and the CLAUDE.md of folders above. After a yes it is asked \
+    again only when one of these files is new or changed. The answer can be changed in Settings.";
+
+pub(crate) const FOLDERS_LINE: &str = "Hooks, MCP servers, permission rules (allow, ask, deny), \
+    variables, skills and commands a folder brings along. Counts from the next message on.";
+
 pub(crate) fn folder_card(path: &str, f: &FolderSettings) -> FolderCard {
     use FolderItemKind::*;
     let of = |kind: FolderItemKind| f.found.iter().filter(move |i| i.kind == kind);
@@ -301,6 +309,16 @@ mod tests {
             let labels: Vec<_> = c.parts.iter().map(|p| p.label.as_ref()).collect();
             assert_eq!(labels.len(), 1, "{kind:?}");
             assert!(labels[0].contains(plain), "{kind:?}: {labels:?}");
+        }
+    }
+
+    #[test]
+    fn the_texts_about_a_folders_settings_name_all_three_kinds_of_permission_rules() {
+        for text in [FOLDER_NOTE, FOLDERS_LINE] {
+            assert!(
+                text.contains("MCP servers, permission rules (allow, ask, deny), "),
+                "{text}"
+            );
         }
     }
 

@@ -246,6 +246,7 @@ pub struct ThreadWindow {
     scroll_to: Cell<Option<usize>>,
     at_tail: Cell<bool>,
     picture: Option<picture::Shown>,
+    file: Option<live_file::LiveFile>,
     note: Option<note::NoteSlot>,
     step_input: Option<StepSlot>,
     pub nodes: Vec<Option<clerse_protocol::NodeId>>,
@@ -287,6 +288,7 @@ pub struct ThreadWindow {
     now: f64,
     pub(crate) figures: crate::figures::Shared,
     pub draws_figures: bool,
+    pub(crate) behind_hub: bool,
 }
 
 pub type EventHandler = Rc<dyn Fn(WinEvent, &mut Window, &mut App)>;
@@ -435,6 +437,7 @@ impl ThreadWindow {
             nodes: vec![],
             figures: Default::default(),
             draws_figures: true,
+            behind_hub: false,
             rows: Default::default(),
             settled: None,
             win: Rc::new(win),
@@ -485,6 +488,7 @@ impl ThreadWindow {
             scroll_to: Cell::new(None),
             at_tail: Cell::new(false),
             picture: None,
+            file: None,
             note: None,
             step_input: None,
             dropping: false,
@@ -885,8 +889,10 @@ mod draw;
 mod heights;
 mod hold;
 mod list;
+mod live_file;
 mod message;
 mod note;
+mod page_rows;
 mod picture;
 mod rows;
 mod side;

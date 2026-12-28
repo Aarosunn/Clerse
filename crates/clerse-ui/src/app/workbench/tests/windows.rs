@@ -297,6 +297,7 @@ fn undo_of_a_branch_takes_every_attempt_of_its_first_message(cx: &mut TestAppCon
         m.nodes.iter().map(|n| n.id).collect::<Vec<_>>()
     });
     assert_eq!(left, [1, 2]);
+    sent(&wb, cx);
     cx.simulate_keystrokes("ctrl-r");
     assert_eq!(sent(&wb, cx), [Call::NodeRestore { node_id: 3 }]);
 }

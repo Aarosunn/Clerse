@@ -143,7 +143,7 @@ impl ThreadWindow {
         }
     }
 
-    pub(super) fn card_body(&self) -> AnyElement {
+    pub(super) fn stored_body(&self) -> AnyElement {
         match &self.win.body {
             Body::Unified {
                 path,

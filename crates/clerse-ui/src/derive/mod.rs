@@ -134,9 +134,26 @@ impl UiState {
             if s.root == NO_CHAT || stored(s.root) {
                 self.laid.remove(&s.root);
             } else {
-                self.laid.insert(s.root, s.clone());
+                self.laid.entry(s.root).or_insert_with(|| s.clone());
             }
         }
+    }
+
+    pub fn changed_since_laid(&self, drawn: &[Drawn]) -> Vec<SectionLayout> {
+        let changed = |now: &&SectionLayout| {
+            self.laid.get(&now.root).is_some_and(|was| {
+                let there = SectionLayout {
+                    x: now.x,
+                    y: now.y,
+                    ..was.clone()
+                };
+                there != **now
+            })
+        };
+        (drawn.iter().map(|s| &s.layout))
+            .filter(changed)
+            .cloned()
+            .collect()
     }
 
     pub fn retain_nodes(&mut self, nodes: &[Node]) {
@@ -201,6 +218,7 @@ pub(crate) struct Work {
     pub rows: usize,
     pub read: usize,
     pub parsed: usize,
+    pub searched_for_address: usize,
 }
 
 #[cfg(test)]
@@ -520,7 +538,9 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         let home = (ui.homes.get(root).copied())
             .unwrap_or_else(|| Home::new(ui.new_chat_size(), !open.views.is_empty()));
         let at = (f64::from(flow.0), f64::from(flow.1));
-        let mut base = stored_section(model, ui, *root)
+        let stored = stored_section(model, ui, *root);
+        let flows = stored.is_none();
+        let mut base = stored
             .or_else(|| {
                 let was = ui.laid.get(root)?.clone();
                 Some(SectionLayout {
@@ -533,9 +553,18 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         for (_, tab) in ui.peeked.iter().filter(|(chat, _)| chat == root) {
             views_window::show(&mut base, *tab);
         }
+        let mut layout = section::settle(&base, &home, &open);
+        if flows {
+            let saved = model.layout.iter().flat_map(|l| &l.sections);
+            let others: Vec<_> = saved
+                .filter(|s| chat_of.contains_key(&(s.root as WinId)))
+                .collect();
+            section::go_below(&mut layout, &others);
+            top = layout.y as f32;
+        }
         let drawn = Drawn {
             id,
-            layout: section::settle(&base, &home, &open),
+            layout,
             home,
             open,
             views: own
@@ -983,7 +1012,7 @@ pub use context::context_data;
 pub(crate) use docked::Stretch;
 pub(crate) use docked::branch_name;
 pub use docked::{Dock, can_dock, pull_out};
-pub(crate) use folder::{FOLDER_TITLE, folder_card};
+pub(crate) use folder::{FOLDER_NOTE, FOLDER_TITLE, FOLDERS_LINE, folder_card};
 pub use format::*;
 pub(crate) use items::*;
 pub use items::{CUT_TIP, branch_point};
@@ -994,7 +1023,7 @@ pub use kept::{Scope, Windows};
 pub use lacks::{Lack, lacks, not_with};
 use parse_cache::{parsed, sweep_parsed, written_by_you};
 pub use shells::command_line;
-pub(crate) use shells::{run_time, shell_ran, shell_word};
+pub(crate) use shells::{run_time, shell_ran, shell_word, tool_run_time};
 pub use sides::Sides;
 pub(crate) use sides::agent_text;
 use tested::{sweep_test_counts, test_counts};

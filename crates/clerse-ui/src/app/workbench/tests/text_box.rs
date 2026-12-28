@@ -112,7 +112,7 @@ fn enter_before_the_branch_is_there_sends_in_the_branch(cx: &mut TestAppContext)
     let ev = Event::NodeCreated { node: head.clone() };
     incoming(&wb, cx, Incoming::msg(ServerMsg::event(ev)));
     cx.simulate_input("!");
-    assert_eq!(sent(&wb, cx), []);
+    assert_eq!(goes_out(&wb, cx), []);
     answer(&wb, cx, &made, Ok(json!(head)));
     let calls = sent(&wb, cx);
     assert_eq!(turns(&calls), [(5, format!("{ASKED} now\n\nand"))]);

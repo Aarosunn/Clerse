@@ -301,7 +301,7 @@ fn after_a_restart_the_card_and_the_empty_place_are_there(cx: &mut TestAppContex
         let card = crate::viewer::view_win(9);
         let stands = |t: &Workbench, _: &_| t.scene.windows.iter().any(|w| w.id == card);
         assert_eq!((is_out(cx), wb.read_with(cx, stands)), (out, out));
-        assert_eq!(sent(&wb, cx), [], "nothing opens by itself");
+        assert_eq!(goes_out(&wb, cx), [], "nothing opens by itself");
     }
 }
 
