@@ -129,3 +129,79 @@ fn a_chat_of_another_workspace_that_finds_no_room_leaves_the_user_in_one_of_its_
         assert_eq!(m.status, "The canvas is full");
     }
 }
+
+const FULL: &str = "The canvas is full: 1 works, 1 is pinned";
+
+fn refused_by_a_full_canvas() -> Model {
+    let mut m = two_chats();
+    m.on_response(
+        &Call::CanvasChats { project_id: 1 },
+        Ok(json!(canvas(&[(1, true), (20, false)]))),
+    );
+    let open = Call::ChatCanvas {
+        node_id: 30,
+        off_canvas: false,
+    };
+    let full = RpcError::new(ErrorCode::CanvasFull, FULL);
+    m.on_response(&open, Err(full));
+    assert_eq!(m.status, FULL);
+    m
+}
+
+#[test]
+fn a_chat_that_opens_closes_or_is_unpinned_takes_only_the_line_of_a_full_canvas() {
+    for (what, now) in [
+        ("unpinned", &[(1, false), (20, false)][..]),
+        ("the pinned one closed", &[(20, false)]),
+        ("the other one closed", &[(1, true)]),
+        ("one opened for another", &[(30, false), (1, true)]),
+        ("one opened beside", &[(30, false), (1, true), (20, false)]),
+    ] {
+        for (said, left) in [(FULL, ""), ("message copied", "message copied")] {
+            let mut m = refused_by_a_full_canvas();
+            m.status = said.into();
+            let canvas = canvas(now);
+            m.apply(Event::CanvasChatsUpdated { canvas });
+            assert_eq!(m.status, left, "{what}");
+        }
+    }
+}
+
+#[test]
+fn a_full_canvas_is_said_through_every_other_change_until_a_chat_closes() {
+    let mut elsewhere = canvas(&[]);
+    elsewhere.project_id = 2;
+    let mut used = canvas(&[(20, false), (1, true)]);
+    used.chats[0].used_at = 9;
+    for (what, canvas) in [
+        ("another one was used", used),
+        ("one more is pinned", canvas(&[(1, true), (20, true)])),
+        ("another workspace", elsewhere),
+    ] {
+        let mut m = refused_by_a_full_canvas();
+        m.apply(Event::CanvasChatsUpdated { canvas });
+        assert_eq!(m.status, FULL, "{what}");
+        let canvas = self::canvas(&[(1, true)]);
+        m.apply(Event::CanvasChatsUpdated { canvas });
+        assert_eq!(m.status, "", "{what}, then one closed");
+    }
+}
+
+#[test]
+fn a_canvas_read_after_the_refusal_leaves_the_line_and_the_next_change_takes_it() {
+    let mut m = two_chats();
+    let open = Call::ChatCanvas {
+        node_id: 30,
+        off_canvas: false,
+    };
+    m.on_response(&open, Err(RpcError::new(ErrorCode::CanvasFull, FULL)));
+    m.on_response(
+        &Call::CanvasChats { project_id: 1 },
+        Ok(json!(canvas(&[(1, true), (20, false)]))),
+    );
+    assert_eq!(m.status, FULL);
+    m.apply(Event::CanvasChatsUpdated {
+        canvas: canvas(&[(1, true)]),
+    });
+    assert_eq!(m.status, "");
+}

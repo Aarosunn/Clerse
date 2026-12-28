@@ -306,3 +306,37 @@ fn a_chat_that_left_is_found_behind_the_chats_name_and_opens_with_a_click(cx: &m
     assert!(sent(&wb, cx).contains(&opened(20)));
     assert_eq!(wb.read_with(cx, |t, _| t.switcher), None);
 }
+
+#[gpui::test]
+fn the_line_of_a_full_canvas_leaves_the_box_when_another_chat_closes(cx: &mut TestAppContext) {
+    let (wb, cx) = two_chats(cx);
+    let on_canvas = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, chats: &[NodeId]| {
+        let chat = |&chat_id: &NodeId| clerse_protocol::CanvasChat {
+            chat_id,
+            folder_id: 1,
+            pinned: true,
+            used_at: 0,
+        };
+        let canvas = clerse_protocol::CanvasChats {
+            project_id: 1,
+            chats: chats.iter().map(chat).collect(),
+        };
+        let now = ServerMsg::event(Event::CanvasChatsUpdated { canvas });
+        incoming(wb, cx, Incoming::msg(now));
+        draw(cx);
+    };
+    let line = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, cx| t.windows[&1].read(cx).status.clone())
+    };
+    on_canvas(&wb, cx, &[1, 20]);
+    let open = Call::ChatCanvas {
+        node_id: 30,
+        off_canvas: false,
+    };
+    refuse(&wb, cx, &open);
+    let full = "The canvas is full: 5 work".to_string();
+    let said = clerse_theme::components::Tone::Said;
+    assert_eq!(line(&wb, cx), Some((full, said)));
+    on_canvas(&wb, cx, &[1]);
+    assert_eq!(line(&wb, cx), None);
+}
