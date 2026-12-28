@@ -1,3 +1,4 @@
+use super::super::new_parts::lit_rows;
 use super::super::unsent::{Heard, finds, left};
 use super::*;
 use crate::state::unsent::What;
@@ -208,6 +209,79 @@ fn a_line_deep_in_an_md_card_stays_where_it_is_when_it_is_edited_and_left(cx: &m
     assert_eq!(has_quick(cx).as_deref(), Some("Quickword"));
     let left_at = first(cx, 'Q').y;
     assert!((left_at - y).abs() <= px(1.), "{y} {left_at}");
+}
+
+#[gpui::test]
+fn leaving_the_editor_keeps_the_line_though_a_list_above_it_grew(cx: &mut TestAppContext) {
+    let long = "many words ".repeat(60);
+    let text = |items: usize| {
+        let list = "- item\n".repeat(items);
+        format!("Top\n\n{list}\nZebra {long}\n\n**Quick** word\n\n{long}\n\n{long}\n")
+    };
+    let (_dir, path) = file_with(&text(1));
+    let (wb, cx) = open_typable(&path, cx);
+    let [top, cut] = ['T', 'Z'].map(|letter| first(cx, letter).y);
+    wheel(cx, f32::from(top - cut) - 60., 3);
+    edit_at(cx, 'Q');
+    replaced(&path, &text(8));
+    pass(&wb, cx, SECOND);
+    let in_editor = first(cx, 'Q').y;
+    cx.simulate_keystrokes("escape");
+    for when in ["at once", "later"] {
+        let y = first(cx, 'Q').y;
+        assert!((y - in_editor).abs() <= px(1.), "{when}: {in_editor} {y}");
+        pass(&wb, cx, SECOND);
+    }
+}
+
+#[gpui::test]
+fn only_what_others_wrote_in_an_md_card_is_lit(cx: &mut TestAppContext) {
+    let (_dir, path) = file_with("- [ ] Quick\n- [ ] two\n\nlast\n");
+    let (wb, cx) = open_typable(&path, cx);
+    let none = [""; 0];
+    let quick = checkbox_of(cx, 'Q');
+    click(cx, quick);
+    pass(&wb, cx, SECOND);
+    assert_eq!(on_disk(&path), "- [x] Quick\n- [ ] two\n\nlast\n");
+    assert_eq!(lit_rows(CARD, cx), none, "ticked");
+
+    edit_at(cx, 'Q');
+    cx.simulate_input("Z");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(lit_rows(CARD, cx), none, "typed");
+    pass(&wb, cx, SECOND);
+    assert_eq!(on_disk(&path), "- [x] QZuick\n- [ ] two\n\nlast\n");
+    assert_eq!(lit_rows(CARD, cx), none, "saved");
+
+    edit_at(cx, 'Q');
+    cx.simulate_input("Y");
+    replaced(&path, "- [x] QZuick\n- [ ] two\n\ntheirs\n");
+    cx.simulate_keystrokes("escape");
+    pass(&wb, cx, HALF_A_SECOND);
+    let both = "- [x] QYZuick\n- [ ] two\n\ntheirs\n";
+    assert_eq!(on_disk(&path), both);
+    assert_eq!(lit_rows(CARD, cx), ["theirs"], "put together with ours");
+}
+
+#[gpui::test]
+fn lines_of_others_that_come_with_a_save_do_not_scroll_a_card_at_its_end(cx: &mut TestAppContext) {
+    let long = "Some words\n\n".repeat(60);
+    let (_dir, path) = file_with(&format!("{long}**Quick** word\n"));
+    let (wb, cx) = open_typable(&path, cx);
+    wheel(cx, -100_000., 4);
+    edit_at(cx, 'Q');
+    cx.simulate_input("Z");
+    wheel(cx, -100_000., 4);
+    let y = first(cx, 'Q').y;
+    let theirs = "theirs\n\n".repeat(12);
+    replaced(&path, &format!("{long}**Quick** word\n\n{theirs}"));
+    pass(&wb, cx, HALF_A_SECOND);
+    assert!(on_disk(&path).contains("QZuick") && on_disk(&path).contains("theirs"));
+    for when in ["at once", "later"] {
+        let now = first(cx, 'Q').y;
+        assert!((now - y).abs() <= px(1.), "{when}: {y} {now}");
+        pass(&wb, cx, SECOND);
+    }
 }
 
 #[gpui::test]

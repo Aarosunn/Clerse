@@ -48,6 +48,7 @@ pub struct WaitRow {
 }
 
 const PAGE: &str = "index.html";
+const NEWEST_PAGE: &str = "../v3/index.html";
 const MENU: &str = "menu.css";
 const MENU_JS: &str = "menu.js";
 
@@ -117,6 +118,7 @@ motions! {
     WINDOW_FOLD_FADE: 180, ease_css, PAGE, ".play .cwin-body > * { transition: opacity .18s; }";
     MESSAGE_PULL: 200, ease_land, PAGE, "dEase((now - t0) / 200) … /* cubic-bezier(.2, .8, .25, 1) */";
     BRANCH_FLASH: 1300, ease_out, PAGE, "animation: bFlash 1.3s ease-out";
+    NEW_PART: 2600, ease_out, NEWEST_PAGE, "animation: mdNew 2.6s ease-out";
 
     EYE_TURN: 1100, ease_look, PAGE, "animation: agEye 1.1s cubic-bezier(.5, .1, .5, .9) infinite";
     LEFT_POPUP_IN: 280, ease_lift, PAGE, "animation: libIn .28s cubic-bezier(.2, .8, .3, 1) both";
