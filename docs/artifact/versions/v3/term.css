@@ -1,0 +1,46 @@
+/* Terminals (v3): the screen of term.js. Its window is a Views window (.vpanel, .vptab), its rows of buttons and colours are those of the shells' output (.sh-q, .sh-out).
+   No <span> in here: a section's CSS places every span in it as its name tab. */
+.play .psection .vpanel.tw { background: #121110; transition: border-color .12s; }
+.play .psection .vpanel.tw:has(.tty.on) { border-color: #6A625C; }   /* the shell has the keys: also the tab is brick and the cursor full */
+.play .tw-free { z-index: 3; }
+.play .tw-free > .vpanel { inset: 26px 0 0 0; }
+.play .tw-free.fold > .vpanel { bottom: auto; height: 0; border-width: 2px 0 0; border-radius: 0; }
+.play .tw-free.fold :is(.tty, .shd) { display: none; }
+.play .psection .vpanel.tw .vptab.run:not(.stk) > span::before, .play .ag-tabs .tf-t.run > span::before, .play .psection .ag-tabs .tf-t.run > span::before { content: ""; position: static; display: inline-block; width: 7px; height: 7px; margin: 0 7px 0 1px; border-radius: 2px; background: var(--cream); opacity: 1; animation: agEye 1.1s cubic-bezier(.5, .1, .5, .9) infinite; }
+.play .psection .vsym.run::after { content: ""; position: absolute; right: -1px; top: -1px; width: 7px; height: 7px; border-radius: 2px; background: var(--cream); box-shadow: 0 0 0 2px #171514; }
+
+.play .tty { position: absolute; inset: 0; display: flex; flex-direction: column; border-radius: 0 10px 10px 10px; overflow: hidden; pointer-events: auto; background: #121110; color: #C9C7C2; font: 13px/20px var(--mono); font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0; cursor: text; }
+.play .tty i, .play .tty u { font-style: normal; text-decoration: none; }
+.play .tty-scr { flex: 1 1 0; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: 10px 14px; box-sizing: border-box; scrollbar-width: none; }   /* its bar is the floating one, as for every window (floatBar) */
+.play .tty.full .tty-scr { overflow: hidden; }
+.play .tty-pad { position: relative; min-height: 100%; }
+.play .tty-rows > div > div, .play .tty-live > div > div, .play .tty.still .tty-pad > div > div { height: 20px; white-space: pre; user-select: none; }
+.play .tty u { display: inline-block; width: 1ch; height: 20px; vertical-align: top; text-align: center; overflow: visible; }
+.play .tty .t-g { color: #9DB38C; } .play .tty .t-r { color: #E07A5F; } .play .tty .t-y { color: #D7A65F; } .play .tty .t-b { color: #8FA7BC; } .play .tty .t-m { color: #D99A73; } .play .tty .t-d { color: #8D8A85; } .play .tty .t-w { color: #ECEBE7; }
+.play .tty-sel { position: absolute; inset: 0; pointer-events: none; }
+.play .tty-sel div { position: absolute; height: 20px; background: rgba(241, 227, 200, .22); }
+.play .tty-cur { position: absolute; height: 20px; box-sizing: border-box; border: 1px solid #8D8A85; color: transparent; white-space: pre; pointer-events: none; }
+.play .tty.on .tty-cur { border: 0; background: var(--cream); color: #121110; animation: ttyBlink 1.1s step-end infinite; }
+.play .tty.on .tty-cur.bar { width: 2px !important; color: transparent; }
+@keyframes ttyBlink { 50% { opacity: 0; } }
+.play .tty-in { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; outline: 0; opacity: 0; resize: none; pointer-events: none; }
+.play .tty-probe { position: absolute; visibility: hidden; white-space: pre; }
+.play .tty > .sh-end { bottom: 46px; }
+.play .tty-bar, .play .tty-ask { flex: none; box-sizing: border-box; height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 14px; border-top: 1px solid #262422; cursor: default; font: 12.5px/1 var(--ui); color: #8D8A85; }
+.play .tty-ask { position: absolute; left: 0; right: 0; bottom: 0; background: #1C1A19; color: #ECEBE7; }
+.play .tty-ask[hidden] { display: none; }
+.play .tty-bar > i, .play .tty-ask > i { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 20px; }
+.play .tty-bar > i { font: 12px/20px var(--mono); }
+.play .tty-send { flex: 0 1 auto; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.play .tty-send:disabled { opacity: .45; pointer-events: none; }
+.play .tty-ask button { all: unset; box-sizing: border-box; height: 24px; padding: 0 11px; display: flex; align-items: center; border-radius: 6px; color: #B8ABA5; font: 500 12.5px var(--ui); cursor: pointer; }
+.play .tty-ask button:hover { background: #2B2A29; color: #F1E3C8; }
+.play .tty-ask .tty-yes, .play .tty-ask .tty-yes:hover { background: #D7754F; color: #1E1D1C; }
+.play .tty-ask button:focus-visible { box-shadow: 0 0 0 1.5px var(--cream); }
+.play .vmini > .tty.still .tty-scr { overflow: hidden; }
+
+/* the text of a terminal in the message box: the chip opens to show exactly what goes along */
+.play :is(.cchip, .bfile).txt { cursor: pointer; } .play :is(.cchip, .bfile).txt > span { max-width: 280px; }
+.play .tty-txt { box-sizing: border-box; width: 100%; max-height: 200px; overflow: auto; overscroll-behavior: contain; margin: 0; padding: 8px 10px; border-radius: 6px; background: #1A1918; color: #C9C7C2; font: 12px/1.6 var(--mono); white-space: pre; }
+.play .tperm .tty-txt { max-height: 260px; background: rgba(0, 0, 0, .28); }
+@media (prefers-reduced-motion: reduce) { .play .psection .vpanel.tw { transition: none; } .play .vptab.run > span::before, .play .tf-t.run > span::before { animation: none !important; } }
