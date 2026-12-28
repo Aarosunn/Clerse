@@ -516,6 +516,7 @@ impl Model {
             self.agent_chats = Default::default();
             self.heard.clear();
             self.modes_asked.clear();
+            self.repos.leave_canvas();
         }
         self.canvas.forget_asked();
         self.select_after_load = None;
@@ -534,6 +535,7 @@ impl Model {
             Call::AsideList { project_id: id },
             Call::ViewList { project_id: id },
             Call::CanvasGet { project_id: id },
+            Call::RepoList { project_id: id },
         ]
     }
 
@@ -1132,6 +1134,20 @@ impl Model {
                 }
                 vec![]
             }
+            Call::RepoList { project_id } if Some(*project_id) == self.project => {
+                match parse(value) {
+                    Some(chats) => self.repos.listed(chats),
+                    None => self.unread(call),
+                }
+                vec![]
+            }
+            Call::RepoAdd { .. } | Call::RepoRemove { .. } => {
+                match parse(value) {
+                    Some(chat) => self.repos.changed(chat),
+                    None => self.unread(call),
+                }
+                vec![]
+            }
             Call::ChatCanvas { .. } => {
                 if let Some(node) = parse::<Node>(value)
                     && Some(node.project_id) == self.project
@@ -1233,6 +1249,7 @@ impl Model {
                 let Some(node) = parse::<Node>(value) else {
                     return vec![];
                 };
+                self.repos.pick_used(node.project_id);
                 if node.is_branch() {
                     self.branch_made(&node);
                 }
@@ -1547,7 +1564,11 @@ impl Model {
                         self.mode_not_due(id);
                     }
                     self.keep_plan(&node);
+                    let may_have_a_new_list = node.is_chat() && (made || cut_from.is_some());
                     self.upsert(node);
+                    if may_have_a_new_list {
+                        self.ask_for_new_list(id);
+                    }
                     self.settle_lost_answers();
                     self.first_mode_moves();
                     if let Some(tip) = cut_from.and_then(|w| self.own_line(w)).map(|l| l.tip)
@@ -1780,8 +1801,8 @@ impl Model {
             }
             Event::ContextUsage { .. }
             | Event::SavedPromptsUpdated { .. }
-            | Event::ChatInboxUpdated { .. }
-            | Event::ChatReposUpdated { .. } => {}
+            | Event::ChatInboxUpdated { .. } => {}
+            Event::ChatReposUpdated { chat } => self.repos.changed(chat),
             Event::CanvasChatsUpdated { canvas } => self.canvas_is(canvas),
             Event::PlanUpdated { node_id, tasks } => {
                 self.plans.insert(node_id, tasks);
