@@ -330,10 +330,7 @@ impl ThreadWindow {
                             ("No, leave them out", "no", Some(No)),
                             later_answer,
                         ],
-                        "What you sent, or the agent, waits for the answer. No keeps CLAUDE.md, and \
-                         leaves out the folder's hooks, MCP servers, allow rules, skills and commands, \
-                         CLAUDE.local.md and the CLAUDE.md of folders above. After a yes it is asked \
-                         again only when one of these files is new or changed. The answer can be changed in Settings.",
+                        crate::derive::FOLDER_NOTE,
                     ),
                 };
                 let driver = f.driver;
