@@ -1,13 +1,10 @@
 use super::asides::without_words;
-use super::attempts::stand_on;
-use super::clear::line_tip;
-use super::nodes::restore_on;
-use super::plans::plan_at;
+use super::erased_plans::{ROOT_BRANCHES, empty_log, forget_plans_no_card_shows};
 use super::views::calls_shown;
-use super::{DbResult, Store, chat_of, is_hidden_db, save_node_on, to_json};
+use super::{DbResult, Store, is_hidden_db, save_node_on, to_json};
 use clerse_protocol::{AsideId, NodeContent, NodeId, ToolCall, ViewId};
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
-use std::collections::{BTreeSet, HashMap};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::HashMap;
 
 const MARK_FORKED_OFF_HEADS: &str = r#"INSERT OR IGNORE INTO settings (scope, key, value_json)
     SELECT 'window:' || n.id, 'permission_mode', '"auto"'
@@ -31,21 +28,14 @@ const MARK_FORKED_OFF_HEADS: &str = r#"INSERT OR IGNORE INTO settings (scope, ke
 
 const GATHER: &str = "
     CREATE TEMP TABLE IF NOT EXISTS purge(id INTEGER PRIMARY KEY);
-    CREATE TEMP TABLE IF NOT EXISTS shown_plans(node_id INTEGER PRIMARY KEY);
     CREATE TEMP TABLE IF NOT EXISTS shown_calls(node_id INTEGER, tool_call_id TEXT);
     CREATE TEMP TABLE IF NOT EXISTS figures(id INTEGER PRIMARY KEY);
     CREATE TEMP VIEW IF NOT EXISTS erased_chats(id) AS
         SELECT CAST(substr(scope, length('node:') + 1) AS INTEGER) FROM settings
         WHERE key = 'erased';
     DELETE FROM purge;
-    DELETE FROM shown_plans;
     DELETE FROM shown_calls;
     DELETE FROM figures;";
-
-const ROOT_BRANCHES: &str = "root_branches(id, made_at, deleted_at, replaced) AS MATERIALIZED (
-    SELECT id, content_json ->> '$.branch_of', deleted_at, replaced FROM nodes
-    WHERE parent_id IS NULL AND resend_of IS NULL AND content_json ->> '$.branch_head'
-      AND content_json ->> '$.detached_from' IS NULL)";
 
 fn gather(tx: &Connection, from: &str, value: i64) -> DbResult<()> {
     tx.execute_batch(GATHER)?;
@@ -69,8 +59,7 @@ fn gather(tx: &Connection, from: &str, value: i64) -> DbResult<()> {
 
 fn delete_beside_messages(tx: &Connection, prompts_deleted_before: Option<i64>) -> DbResult<()> {
     tx.execute_batch(
-        "DELETE FROM plans WHERE node_id IN purge AND node_id NOT IN shown_plans;
-         DELETE FROM tool_outputs WHERE node_id IN purge AND (node_id, tool_call_id) NOT IN (
+        "DELETE FROM tool_outputs WHERE node_id IN purge AND (node_id, tool_call_id) NOT IN (
              SELECT node_id, tool_call_id FROM shown_calls);
          DELETE FROM settings WHERE scope IN (
              SELECT 'window:' || id FROM purge
@@ -180,107 +169,17 @@ const FORGET_SESSIONS: &str = "WITH RECURSIVE loose(head, id) AS (
 const MARK_ERASED: &str = "INSERT INTO settings (scope, key, value_json)
     VALUES ('node:' || ?1, 'erased', 'true')";
 
+const MARK_ERASED_PLANS: &str = "INSERT INTO settings (scope, key, value_json)
+    SELECT 'node:' || node_id, 'erased_plan', 'true' FROM plans WHERE node_id IN purge";
+
 fn ids(tx: &Connection, sql: &str) -> DbResult<Vec<i64>> {
     tx.prepare(sql)?.query_map([], |r| r.get(0))?.collect()
 }
 
-struct Message {
-    id: NodeId,
-    hidden: bool,
-    undos_that_show_it: Vec<NodeId>,
-}
-
-fn messages_of_chat(tx: &Connection, head: NodeId) -> DbResult<Vec<Message>> {
-    let mut stmt = tx.prepare_cached(&format!(
-        "WITH RECURSIVE {ROOT_BRANCHES},
-         chat(id, hidden, undos) AS (
-             SELECT id, deleted_at IS NOT NULL,
-                    IIF(deleted_at IS NOT NULL OR replaced, id || '/', '') FROM nodes
-             WHERE id = ?1 AND id NOT IN purge
-             UNION SELECT n.id, chat.hidden OR n.deleted_at IS NOT NULL,
-                    chat.undos || IIF(n.deleted_at IS NOT NULL OR n.replaced, n.id || '/', '')
-             FROM chat JOIN nodes n ON n.parent_id = chat.id
-             UNION SELECT n.id, chat.hidden, chat.undos || n.id || '/'
-             FROM chat JOIN nodes n ON COALESCE(n.resend_of, n.id) = chat.id
-                                          AND n.id <> chat.id AND n.parent_id IS NULL
-             UNION SELECT b.id, chat.hidden OR b.deleted_at IS NOT NULL,
-                    chat.undos || IIF(b.deleted_at IS NOT NULL OR b.replaced, b.id || '/', '')
-             FROM chat JOIN root_branches b ON b.made_at = chat.id)
-         SELECT id, hidden, undos FROM chat"
-    ))?;
-    stmt.query_map([head], |r| {
-        let undos = r.get_ref(2)?.as_str()?.split_terminator('/');
-        Ok(Message {
-            id: r.get(0)?,
-            hidden: r.get(1)?,
-            undos_that_show_it: undos.map(|id| id.parse().expect("an id")).collect(),
-        })
-    })?
-    .collect()
-}
-
-fn card_needs_plan(
-    tx: &mut Transaction,
-    card: NodeId,
-    head: NodeId,
-    plan: NodeId,
-) -> DbResult<bool> {
-    let chat = messages_of_chat(tx, head)?;
-    let Some(card_at) = chat.iter().find(|m| m.id == card) else {
-        return Ok(false);
-    };
-    let undos: BTreeSet<_> = chat.iter().map(|m| &m.undos_that_show_it).collect();
-    for undone in undos {
-        let after_undo = tx.savepoint()?;
-        for &id in &card_at.undos_that_show_it {
-            restore_on(&after_undo, id)?;
-        }
-        for &id in undone {
-            restore_on(&after_undo, id)?;
-            stand_on(&after_undo, id)?;
-        }
-        let seen = messages_of_chat(&after_undo, head)?;
-        let shown_at = seen.iter().filter(|m| !m.hidden).map(|m| m.id).max();
-        let sent_at = line_tip(&after_undo, card)?.unwrap_or(card);
-        let mut needed = false;
-        for at in shown_at.into_iter().chain([sent_at]) {
-            needed |= plan_at(&after_undo, at, None)?.is_some_and(|(owner, ..)| owner == plan);
-        }
-        after_undo.finish()?;
-        if needed {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-fn keep_plans_of_cards(tx: &mut Transaction) -> DbResult<()> {
-    let plans = ids(tx, "SELECT node_id FROM plans WHERE node_id IN purge")?;
-    if plans.is_empty() {
-        return Ok(());
-    }
-    let progress_cards = "SELECT n.id FROM views v
-        JOIN nodes n ON n.id = COALESCE(v.item_json ->> '$.node_id', v.node_id)
-        WHERE v.deleted_at IS NULL AND v.item_json ->> '$.kind' = 'progress' AND n.id NOT IN purge
-          AND v.project_id IN (SELECT project_id FROM nodes WHERE id IN purge)";
-    let erased = ids(tx, "SELECT id FROM erased_chats")?;
-    for card in ids(tx, progress_cards)? {
-        let head = chat_of(tx, card)?;
-        if erased.contains(&head) {
-            continue;
-        }
-        if let Some((from_above, ..)) = plan_at(tx, head, None)?
-            && plans.contains(&from_above)
-            && card_needs_plan(tx, card, head, from_above)?
-        {
-            tx.execute(
-                "INSERT OR IGNORE INTO shown_plans VALUES (?1)",
-                [from_above],
-            )?;
-        }
-    }
-    tx.execute(
-        "UPDATE plans SET note = NULL WHERE node_id IN purge AND node_id IN shown_plans",
+fn forget_settings_of_gone_cards(db: &Connection) -> DbResult<()> {
+    db.execute(
+        "DELETE FROM settings WHERE scope LIKE 'view:%'
+           AND CAST(substr(scope, length('view:') + 1) AS INTEGER) NOT IN (SELECT id FROM views)",
         [],
     )?;
     Ok(())
@@ -338,21 +237,6 @@ fn erase_asides(tx: &Connection) -> DbResult<Vec<AsideId>> {
     Ok(asides)
 }
 
-fn empty_log(db: &Connection) -> DbResult<()> {
-    let busy: bool = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
-    if !busy {
-        return Ok(());
-    }
-    Err(rusqlite::Error::SqliteFailure(
-        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
-        Some(
-            "the chat is erased, but its words are still in the database's log file: another \
-             program is reading the database. Erase the chat again."
-                .into(),
-        ),
-    ))
-}
-
 impl Store {
     pub(crate) fn erase_chat(&self, head: NodeId) -> DbResult<bool> {
         let mut view_changes = self.view_changes();
@@ -370,9 +254,9 @@ impl Store {
         delete_figures_asked_about(&tx, None)?;
         tx.execute(DELETE_ATTACHMENTS, [])?;
         tx.execute(DELETE_DELETED_CARDS, [])?;
+        forget_settings_of_gone_cards(&tx)?;
         let left = "SELECT id FROM figures WHERE id IN (SELECT id FROM views)";
         let figures: Vec<ViewId> = ids(&tx, left)?;
-        keep_plans_of_cards(&mut tx)?;
         let on_cards = calls_on_cards(&tx)?;
         let nodes: Vec<NodeId> = ids(&tx, "SELECT id FROM purge")?;
         for &id in &nodes {
@@ -394,6 +278,9 @@ impl Store {
         tx.execute(FORGET_SESSIONS, [])?;
         delete_beside_messages(&tx, None)?;
         tx.execute(MARK_ERASED, [head])?;
+        tx.execute("UPDATE plans SET note = NULL WHERE node_id IN purge", [])?;
+        tx.execute(MARK_ERASED_PLANS, [])?;
+        forget_plans_no_card_shows(&mut tx)?;
         tx.commit()?;
         self.forget_unsaved(&nodes, &asides);
         for id in figures {
@@ -433,7 +320,8 @@ impl Store {
         gather(&tx, "deleted_at < ?1", cutoff)?;
         delete_beside_messages(&tx, Some(cutoff))?;
         tx.execute_batch(
-            "DELETE FROM window_epochs WHERE window_head IN purge;
+            "DELETE FROM plans WHERE node_id IN purge;
+             DELETE FROM window_epochs WHERE window_head IN purge;
              UPDATE asides SET branch_node_id = NULL WHERE branch_node_id IN purge;
              UPDATE deny_notes SET taken_by = NULL WHERE taken_by IN purge;
              UPDATE views SET node_id = NULL WHERE node_id IN purge;
@@ -447,6 +335,7 @@ impl Store {
         tx.execute(cards, [cutoff])?;
         delete_figures_asked_about(&tx, Some(cutoff))?;
         tx.execute("DELETE FROM views WHERE id IN figures", [])?;
+        forget_settings_of_gone_cards(&tx)?;
         let figures: Vec<ViewId> = ids(&tx, FORGET_REPLIES_OF_FIGURES)?;
         tx.execute(
             "DELETE FROM deny_notes WHERE aside_id IN (

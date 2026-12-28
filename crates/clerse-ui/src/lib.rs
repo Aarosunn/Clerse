@@ -38,6 +38,9 @@ mod route_props_tests;
 #[cfg(test)]
 #[path = "../tests/section_restart.rs"]
 mod section_restart_tests;
+#[cfg(test)]
+#[path = "../tests/two_windows.rs"]
+mod two_windows_tests;
 
 #[cfg(test)]
 #[test]

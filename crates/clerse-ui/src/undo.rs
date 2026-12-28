@@ -8,6 +8,8 @@ use clerse_protocol::{
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
+use crate::viewer::item_call;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Surface {
     Canvas(ProjectId),
@@ -201,6 +203,17 @@ pub(crate) fn merge_item(now: &ViewItem, from: &ViewItem, to: &ViewItem) -> View
     }
 }
 
+fn item_in(calls: &mut [Call], card: ViewId) -> Option<&mut ViewItem> {
+    calls.iter_mut().find_map(|c| match c {
+        Call::ViewUpdate {
+            view_id,
+            item: Some(item),
+            ..
+        } if *view_id == card => Some(item),
+        _ => None,
+    })
+}
+
 fn merge_section(n: &SectionLayout, f: &SectionLayout, t: &SectionLayout) -> SectionLayout {
     let name = |s: &SectionLayout, id| {
         (s.windows.iter().find(|w| w.id == id)).map_or(String::new(), |w| w.name.clone())
@@ -276,6 +289,7 @@ const CAP: usize = 60;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     Action,
+    ActionAgain,
     Step,
 }
 
@@ -454,12 +468,16 @@ impl Undo {
 
     fn settle(&mut self, k: Carried, refused: bool) -> Carried {
         if refused {
-            if k.kind == Kind::Step {
-                self.refused = self.step_name(k.entry);
-            }
-            self.drop_entry(k.entry);
+            self.refuse(&k);
         }
         k
+    }
+
+    pub fn refuse(&mut self, k: &Carried) {
+        if k.kind == Kind::Step {
+            self.refused = self.step_name(k.entry);
+        }
+        self.drop_entry(k.entry);
     }
 
     fn step_name(&self, id: u64) -> Option<String> {
@@ -639,6 +657,30 @@ impl Undo {
                 e.undo = undo;
                 return;
             }
+        }
+    }
+
+    pub fn change_card_again(&mut self, card: ViewId, since: u64, mut now: ViewItem) -> Vec<Call> {
+        let mut again = vec![];
+        for e in self.stacks.values_mut().flat_map(|st| &mut st.done) {
+            if e.id >= since
+                && let Some(from) = item_in(&mut e.undo, card)
+                && let Some(to) = item_in(&mut e.redo, card)
+            {
+                *to = merge_item(&now, from, to);
+                *from = std::mem::replace(&mut now, to.clone());
+                again.push((e.id, item_call(card, now.clone())));
+            }
+        }
+        for (entry, call) in &again {
+            self.hand_out(*entry, Kind::ActionAgain, None, std::slice::from_ref(call));
+        }
+        again.into_iter().map(|(_, call)| call).collect()
+    }
+
+    pub fn drop_card_changes(&mut self, card: ViewId, since: u64) {
+        for st in self.stacks.values_mut() {
+            (st.done).retain_mut(|e| e.id < since || item_in(&mut e.redo, card).is_none());
         }
     }
 

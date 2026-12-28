@@ -19,6 +19,9 @@ pub struct View {
     /// branch's, an agent's): the card keeps its content. Read from the DAG each time, never stored.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub calls: Vec<ToolCall>,
+    /// What a `progress` item shows while no chat in `node.list` tells it. Never stored either.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plan: Vec<PlanTask>,
     pub created_at: i64,
     pub updated_at: i64,
 }

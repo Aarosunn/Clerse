@@ -26,6 +26,12 @@ const KNOWN_UUID_KEYS: &[&str] = &[
     "parent_uuid",
     "user_message_uuid",
     "report_message_uuids",
+    "logical_parent_uuid",
+    "anchor_uuid",
+    "head_uuid",
+    "tail_uuid",
+    "uuids",
+    "all_uuids",
 ];
 const RESETS_AT: &[(&str, i64)] = &[("five_hour", 1_800_000_000), ("seven_day", 1_800_604_800)];
 const RESETS_SAID: &str = "resets 8am (UTC)";

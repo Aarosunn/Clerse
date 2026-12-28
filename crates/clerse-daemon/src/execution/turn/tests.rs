@@ -703,7 +703,7 @@ fn answers_after(app: &App, turn: &mut Turn, after: NodeId) {
 fn planned_after(after: NodeId) -> Origin {
     Origin::Continue {
         session_id: "s".into(),
-        at: "u".into(),
+        at: Some("u".into()),
         after,
     }
 }
@@ -779,6 +779,25 @@ async fn a_message_gets_a_copy_when_its_session_went_on_while_the_old_process_en
     tokio::join!(turn.run_once(None, &planned, &said), goes_on);
     let argv = std::fs::read_to_string(started).unwrap();
     assert!(argv.contains("--fork-session"), "{argv}");
+}
+
+#[tokio::test]
+async fn a_message_after_a_stop_goes_as_text_when_its_session_went_on_elsewhere() {
+    let (dir, app, mut turn) = new_turn();
+    let started;
+    (turn.setup.cli.bin, started) = cli_that_notes_its_start(dir.path());
+    let after = answered_in_s(&app, turn.project_id, None);
+    answers_after(&app, &mut turn, after);
+    answered_in_s(&app, turn.project_id, Some(after));
+    let planned = Origin::Continue {
+        session_id: "s".into(),
+        at: None,
+        after,
+    };
+    turn.retry = Some(Retry::Text(Told::just("all that was said, and: go on")));
+    turn.run(planned, prompt()).await;
+    let argv = std::fs::read_to_string(started).unwrap();
+    assert!(!argv.contains("--resume"), "{argv}");
 }
 
 #[tokio::test]
@@ -1042,7 +1061,7 @@ async fn a_new_session_hears_the_history_when_the_one_of_a_stopped_reply_is_gone
     pool::park(&app, whose, parked(&turn, session));
     turn.reuse = Some(Reuse {
         tip: 7,
-        stopped: Some(("go on".into(), Some(0.5))),
+        stopped: Some("go on".into()),
     });
     let id = turn.node.id;
     let replayed = Some(clerse_protocol::Replayed {
@@ -1513,6 +1532,17 @@ async fn a_stopped_session_is_kept_if_it_had_begun_or_something_runs_in_it() {
 fn opened() -> DriverEvent {
     let session_id = "s".into();
     DriverEvent::Opened { session_id }
+}
+
+#[tokio::test]
+async fn the_session_of_a_reply_is_stored_as_soon_as_its_cli_names_it() {
+    let (_dir, app, mut turn) = new_turn();
+    turn.node.content.model = Some("m".into());
+    turn.handle(opened());
+    turn.handle(DriverEvent::Model("m".into()));
+    let stored = app.store.get_node(turn.node.id).unwrap().unwrap();
+    assert_eq!(stored.status, NodeStatus::Streaming);
+    assert_eq!(stored.claude_session_id.as_deref(), Some("s"));
 }
 
 fn started(task: &str) -> DriverEvent {

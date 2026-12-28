@@ -2,7 +2,7 @@ use super::{Place, Request, Words, check_effort, check_mode, check_model, check_
 use crate::data::store::{Step, Taken};
 use crate::drivers::{GoesOn, Origin, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
-use crate::execution::history::{Replay, Retry, Told, other_agents_last};
+use crate::execution::history::{Replay, Retry, Told, other_agents_last, was_cut_short};
 use crate::execution::turn::{Reuse, has_begun};
 use crate::features::attachments::check_attachments;
 use crate::features::plan::PlanNote;
@@ -10,9 +10,9 @@ use crate::features::saved_prompts::ReadPrompt;
 use crate::features::{accounts, agent_tools, clear, figures, folder, mode};
 use crate::{App, drivers};
 use clerse_protocol::{
-    AccountId, AsideId, AttachmentInput, AttachmentKind, Driver, EndReason, ErrorCode, NodeContent,
-    NodeId, NodeStatus, PermissionMode, Role, RpcError, ShellId, TurnOptions, ViewId, Writer,
-    WrittenBy,
+    AccountId, AsideId, AttachmentInput, AttachmentKind, Driver, EndReason, ErrorCode, Node,
+    NodeContent, NodeId, NodeStatus, PermissionMode, Role, RpcError, ShellId, TurnOptions, ViewId,
+    Writer, WrittenBy,
 };
 use std::path::{Path, PathBuf};
 
@@ -113,23 +113,29 @@ fn origin(
     app: &App,
     place: &Place,
     driver: Driver,
-    last: NodeId,
+    last: &Node,
     session_id: String,
 ) -> Result<Origin, RpcError> {
-    let at = app.store.resume_point(last).map_err(internal)?;
+    let cut_short = was_cut_short(last);
+    let at = match cut_short {
+        true => None,
+        false => app.store.resume_point(last.id).map_err(internal)?,
+    };
     let goes_on = drivers::goes_on(driver);
     let itself = match goes_on {
-        GoesOn::AtItsEnd => at.is_some() && ends_its_line(app, place, last, &session_id)?,
+        GoesOn::AtItsEnd => {
+            (at.is_some() || cut_short) && ends_its_line(app, place, last.id, &session_id)?
+        }
         GoesOn::InACopy => false,
-        GoesOn::Once => !place.resend,
+        GoesOn::Once => at.is_some() && !place.resend,
     };
     Ok(match at {
-        Some(at) if itself => Origin::Continue {
+        at if itself => Origin::Continue {
             session_id,
             at,
-            after: last,
+            after: last.id,
         },
-        _ if goes_on == GoesOn::Once => Origin::New,
+        _ if cut_short || goes_on == GoesOn::Once => Origin::New,
         at => Origin::Fork { session_id, at },
     })
 }
@@ -238,18 +244,18 @@ pub(super) fn plan(
     let tip = (last.map(|id| app.store.get_node(id)).transpose())
         .map_err(internal)?
         .flatten();
-    let origin = match (history.session(tip.as_ref()), last) {
+    let session = history.session(tip.as_ref());
+    let cost_base = match &session {
+        Some(sid) => app.store.session_cost_base(sid).map_err(internal)?,
+        None => Some(0.0),
+    };
+    let origin = match (session, &tip) {
         (Some(session), Some(last)) => origin(app, place, cli.driver, last, session)?,
         _ => Origin::New,
     };
     let resumes = origin.session().is_some();
     let retry = resumes.then(|| history.again(&typed)).flatten();
-    let cost_base = match origin.session() {
-        Some(sid) => app.store.session_cost_base(sid).map_err(internal)?,
-        None => Some(0.0),
-    };
-    // An idle process that wrote the parent is written to (ADR 0009). After a stopped reply only
-    // that process knows the chat; without it the history goes as text.
+    // An idle process that wrote the parent is written to (ADR 0009).
     let stopped = tip.as_ref().filter(|n| {
         n.account_id == account && n.content.end == Some(EndReason::Cancelled) && has_begun(n)
     });
@@ -259,14 +265,10 @@ pub(super) fn plan(
             .at()
             .is_some()
             .then_some(Reuse { tip, stopped: None }),
-        (Some(tip), Some(n)) => {
-            let base = match n.claude_session_id.as_deref() {
-                Some(sid) => app.store.session_cost_base(sid).map_err(internal)?,
-                None => None,
-            };
-            let stopped = Some((typed.clone(), base));
-            Some(Reuse { tip, stopped })
-        }
+        (Some(tip), Some(_)) => Some(Reuse {
+            tip,
+            stopped: Some(typed.clone()),
+        }),
         (None, _) => None,
     };
 
@@ -300,7 +302,10 @@ pub(super) fn plan(
         ));
     }
 
-    let told = if resumes {
+    let unfinished = tip.filter(|n| was_cut_short(n) && n.content.session_cost_usd.is_none());
+    let told = if let (true, Some(reply)) = (resumes, unfinished) {
+        Told::just(&history.cut_off(reply.id, &typed)?)
+    } else if resumes {
         Told::just(&typed)
     } else {
         let own = target.content.attachments.iter().filter(|_| place.resend);
