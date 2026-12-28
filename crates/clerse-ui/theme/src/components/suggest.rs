@@ -529,6 +529,50 @@ mod tests {
         assert_eq!(suggest_content_w(&[]), 12.);
     }
 
+    fn session(messages: &str) -> SuggestRow {
+        SuggestRow {
+            label: "Fix the parser".into(),
+            matched: 0..0,
+            note: Some("5 min ago".into()),
+            kind: SuggestKind::Session {
+                messages: messages.to_string().into(),
+            },
+        }
+    }
+
+    #[test]
+    fn a_list_of_sessions_is_480_wide_and_never_wider_than_the_text_box_allows() {
+        let mut long = session("4294967295 messages");
+        long.label = "a very long title ".repeat(20).into();
+        let w = |rows: &[SuggestRow], composer_w: f32| {
+            let c = Bounds::new(point(0., 0.), size(composer_w, 100.));
+            let content_w = suggest_content_w(rows);
+            suggest_geom(c, content_w, rows.len(), 27., 6)
+                .body
+                .size
+                .width
+        };
+        for rows in [
+            vec![session("1 message")],
+            vec![session("2 messages"), long],
+        ] {
+            assert_eq!(w(&rows, 760.), 480.);
+            assert_eq!(w(&rows, 590.), 480.);
+            assert_eq!(w(&rows, 589.), 479.);
+            assert_eq!(w(&rows, 380.), 300.);
+        }
+    }
+
+    #[test]
+    fn the_column_of_the_messages_grows_with_a_number_that_needs_more() {
+        assert_eq!(
+            messages_w(&[session("1 message"), session("12 messages")]),
+            76.
+        );
+        let w = messages_w(&[session("1 message"), session("1234 messages")]);
+        assert!((w - 85.8).abs() < 0.01, "{w}");
+    }
+
     #[test]
     fn a_message_box_is_one_line_when_it_fits_and_wraps_taller_when_not() {
         let text = "/vim is not supported in Clerse (it only works in the terminal)";
