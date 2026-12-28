@@ -293,3 +293,104 @@ async fn nothing_changes_a_branch_before_its_restore_was_told_in_full() {
     assert_eq!(restore.join().unwrap().unwrap().len(), 1);
     assert!(is_held, "its Views and saved prompts were not told yet");
 }
+
+#[tokio::test]
+async fn an_undo_reads_no_message_of_another_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("clerse.db");
+    let store = crate::data::store::Store::open(&path).unwrap();
+    let project = store.add_project("/tmp/others", "demo").unwrap().id;
+    let app = App::for_test(store);
+    let node = |parent, role, content| {
+        let n = (app.store).insert_node(project, parent, role, NodeStatus::Done, content);
+        n.unwrap().id
+    };
+    let plain = NodeContent::default;
+    let chat = node(None, Role::User, plain());
+    let reply = node(Some(chat), Role::Assistant, plain());
+    let head = NodeContent {
+        branch_head: true,
+        ..plain()
+    };
+    let branch = node(Some(reply), Role::User, head);
+    mode::mark_window_head(&app.store, branch, Default::default()).unwrap();
+    let other = node(None, Role::User, plain());
+    let answer = node(Some(other), Role::Assistant, plain());
+    delete_branch(&app, branch).await.unwrap();
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE nodes SET content_json = '1' WHERE id IN (?1, ?2)",
+            [other, answer],
+        )
+        .unwrap();
+    assert!(app.store.get_node(answer).is_err(), "cannot be read");
+
+    let back = restore_branch(&app, branch).await.unwrap();
+    assert_eq!(back.iter().map(|n| n.id).collect::<Vec<_>>(), [branch]);
+}
+
+#[tokio::test]
+async fn an_undo_brings_back_only_what_is_visible() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+    let project = store.add_project("/tmp/visible", "demo").unwrap().id;
+    let app = App::for_test(store);
+    let node = |parent, role, content| {
+        let n = (app.store).insert_node(project, parent, role, NodeStatus::Done, content);
+        n.unwrap().id
+    };
+    let plain = NodeContent::default;
+    let head = || NodeContent {
+        branch_head: true,
+        ..plain()
+    };
+    let chat = node(None, Role::User, plain());
+    let reply = node(Some(chat), Role::Assistant, plain());
+    let branch = node(Some(reply), Role::User, head());
+    let answer = node(Some(branch), Role::Assistant, plain());
+    let inner = node(Some(answer), Role::User, head());
+    node(Some(inner), Role::Assistant, plain());
+    let again = NodeContent {
+        resend_of: Some(branch),
+        ..head()
+    };
+    let retry = node(Some(reply), Role::User, again);
+    let retried = node(Some(retry), Role::Assistant, plain());
+    let last = node(Some(answer), Role::User, plain());
+    for head in [branch, inner] {
+        mode::mark_window_head(&app.store, head, Default::default()).unwrap();
+    }
+    let output = serde_json::from_value(serde_json::json!({
+        "kind": "output", "title": "ls", "node_id": inner, "tool_use_id": "toolu_1"
+    }));
+    let open = clerse_protocol::ViewState::Open;
+    (app.store)
+        .insert_view(project, Some(chat), None, open, output.unwrap())
+        .unwrap();
+    let ids = |back: Vec<Node>| back.iter().map(|n| n.id).collect::<Vec<_>>();
+
+    delete_branch(&app, inner).await.unwrap();
+    delete_branch(&app, branch).await.unwrap();
+    let mut heard = app.events.subscribe();
+    let mut created_and_views = || {
+        let (mut created, mut views) = (vec![], 0);
+        while let Ok((_, sent)) = heard.try_recv() {
+            match &sent.event {
+                Event::NodeCreated { node } => created.push(node.id),
+                Event::ViewUpdated { .. } => views += 1,
+                _ => {}
+            }
+        }
+        (created, views)
+    };
+    let back = ids(restore_branch(&app, branch).await.unwrap());
+    assert_eq!(back, [branch, answer, last, retry, retried]);
+    assert_eq!(created_and_views(), (back, 1));
+
+    delete_branch(&app, branch).await.unwrap();
+    created_and_views();
+    let hidden = ids(restore_branch(&app, inner).await.unwrap());
+    assert!(hidden.is_empty(), "the message above it is deleted");
+    assert_eq!(created_and_views(), (vec![], 1));
+}

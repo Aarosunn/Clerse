@@ -1,6 +1,7 @@
 use super::*;
+use crate::features::chat::{BranchAt, create_branch};
 use crate::features::transcripts::tests::test_store;
-use clerse_protocol::{NodeContent, Role};
+use clerse_protocol::{NodeContent, ProjectId, Role};
 
 #[test]
 fn a_clear_that_cannot_be_stored_whole_changes_nothing() {
@@ -29,6 +30,131 @@ fn a_clear_that_cannot_be_stored_whole_changes_nothing() {
     assert_eq!(app.store.window_epoch(root).unwrap(), 0);
     assert_eq!(app.store.list_visible_nodes(p).unwrap(), before);
     assert!(events.try_recv().is_err(), "nothing has happened");
+}
+
+fn done(
+    app: &App,
+    project: ProjectId,
+    parent: Option<NodeId>,
+    role: Role,
+    content: NodeContent,
+) -> NodeId {
+    (app.store)
+        .insert_node(project, parent, role, NodeStatus::Done, content)
+        .unwrap()
+        .id
+}
+
+#[test]
+fn a_clear_reads_no_message_of_another_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::for_test(test_store(dir.path()));
+    let p = app.store.add_project("/tmp/others", "demo").unwrap().id;
+    let plain = NodeContent::default;
+    let root = done(&app, p, None, Role::User, plain());
+    let reply = done(&app, p, Some(root), Role::Assistant, plain());
+    let head = NodeContent {
+        branch_head: true,
+        ..plain()
+    };
+    let branch = done(&app, p, Some(reply), Role::User, head);
+    mode::mark_window_head(&app.store, branch, Default::default()).unwrap();
+    let other = done(&app, p, None, Role::User, plain());
+    let answer = done(&app, p, Some(other), Role::Assistant, plain());
+    rusqlite::Connection::open(dir.path().join("sweep.db"))
+        .unwrap()
+        .execute(
+            "UPDATE nodes SET content_json = '1' WHERE id IN (?1, ?2)",
+            [other, answer],
+        )
+        .unwrap();
+    assert!(app.store.get_node(answer).is_err(), "cannot be read");
+
+    assert_eq!(clear_window(&app, root).unwrap().session_epoch, 1);
+    let branch = app.store.get_node(branch).unwrap().unwrap();
+    assert_eq!(branch.content.detached_from, Some(root));
+}
+
+#[test]
+fn a_clear_cuts_loose_every_branch_at_its_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::for_test(test_store(dir.path()));
+    let p = app.store.add_project("/tmp/loose", "demo").unwrap().id;
+    let plain = NodeContent::default;
+    let branch_at = |message| {
+        let at = BranchAt::Message(message);
+        let made = create_branch(&app, p, at, Default::default(), None).unwrap();
+        assert_eq!(made.content.branch_of, Some(message));
+        made.id
+    };
+    let cut_from = |branch| {
+        let branch = app.store.get_node(branch).unwrap().unwrap();
+        assert_eq!(branch.parent_id, None);
+        branch.content.detached_from
+    };
+
+    let root = done(&app, p, None, Role::User, plain());
+    let reply = done(&app, p, Some(root), Role::Assistant, plain());
+    let at_first = branch_at(root);
+    clear_window(&app, root).unwrap();
+    assert_eq!(cut_from(at_first), Some(root), "at a chat's first message");
+
+    let afresh = NodeContent {
+        session_epoch: 1,
+        ..plain()
+    };
+    let next = done(&app, p, Some(reply), Role::User, afresh);
+    let after_clear = branch_at(next);
+    clear_window(&app, root).unwrap();
+    let cut = cut_from(after_clear);
+    assert_eq!(cut, Some(root), "at the first message after a clear");
+
+    for cut_loose_alone in [false, true] {
+        let chat = done(&app, p, None, Role::User, plain());
+        let answer = done(&app, p, Some(chat), Role::Assistant, plain());
+        let head = NodeContent {
+            branch_head: true,
+            ..plain()
+        };
+        let branch = done(&app, p, Some(answer), Role::User, head);
+        mode::mark_window_head(&app.store, branch, Default::default()).unwrap();
+        let beside = branch_at(branch);
+        if cut_loose_alone {
+            app.store.soft_delete_node(beside).unwrap();
+            clear_window(&app, chat).unwrap();
+            app.store.restore_node(beside).unwrap();
+            assert_eq!(cut_from(branch), Some(chat));
+        }
+        clear_window(&app, branch).unwrap();
+        let cut = cut_from(beside);
+        assert_eq!(cut, Some(branch), "cut loose alone: {cut_loose_alone}");
+    }
+}
+
+#[test]
+fn a_clear_leaves_a_deleted_branch() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::for_test(test_store(dir.path()));
+    let p = app.store.add_project("/tmp/deleted", "demo").unwrap().id;
+    let plain = NodeContent::default;
+    let root = done(&app, p, None, Role::User, plain());
+    let reply = done(&app, p, Some(root), Role::Assistant, plain());
+    let head = NodeContent {
+        branch_head: true,
+        ..plain()
+    };
+    let branch = done(&app, p, Some(reply), Role::User, head);
+    mode::mark_window_head(&app.store, branch, Default::default()).unwrap();
+    app.store.soft_delete_node(branch).unwrap();
+
+    let mut events = app.events.subscribe();
+    clear_window(&app, root).unwrap();
+    let told: Vec<Event> = std::iter::from_fn(|| events.try_recv().ok())
+        .map(|(_, sent)| sent.event.clone())
+        .collect();
+    assert!(matches!(told[..], [Event::ChatCleared { .. }]), "{told:?}");
+    let branch = app.store.get_node(branch).unwrap().unwrap();
+    assert_eq!(branch.parent_id, Some(reply));
 }
 
 #[test]
