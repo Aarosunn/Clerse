@@ -545,6 +545,7 @@ impl Workbench {
             Source::Fixture { turn_times, .. } => turn_times.clone(),
         };
         let draws_figures = self.draws_figures();
+        let behind_hub = !self.on_canvas();
         let figures_out =
             Rc::new((self.live_ref()).map_or_default(|l| crate::figures::out(&l.model)));
         for v in window_views(&self.scene) {
@@ -743,6 +744,7 @@ impl Workbench {
                 let mut changed = t.apply(v, selected, cursor);
                 changed |= t.figures.borrow_mut().set_out(&figures_out);
                 changed |= std::mem::replace(&mut t.draws_figures, draws_figures) != draws_figures;
+                changed |= std::mem::replace(&mut t.behind_hub, behind_hub) != behind_hub;
                 let muted = selected && self.scene.views_lit;
                 if t.muted != muted {
                     t.muted = muted;
