@@ -316,6 +316,20 @@ fn undo_takes_the_fix_away(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_fix_that_is_over_before_its_click_is_answered_stays_and_can_be_undone(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = reply(cx, BROKEN);
+    let call = fix(&wb, cx);
+    told(&wb, cx, &aside(5, BROKEN, "done", GOOD));
+    taken(&wb, cx, &call, 5);
+    advance_chats(cx, 1.);
+    assert_eq!(seen(cx), ["formula-fixed"]);
+    let gone = Call::AsideDelete { aside_id: 5 };
+    assert_eq!(model(&wb, cx, Model::undo), [gone]);
+}
+
+#[gpui::test]
 fn another_window_shows_the_fix_and_has_nothing_to_undo(cx: &mut TestAppContext) {
     let (wb, cx) = reply(cx, BROKEN);
     told(&wb, cx, &aside(5, BROKEN, "streaming", ""));
