@@ -916,6 +916,46 @@ fn a_slow_click_beside_the_open_name_field_closes_it_and_counts(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn only_a_press_beside_the_name_field_closes_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_menu(cx);
+    collections(&wb, cx, &["Inbox", "Work"]);
+    let typed = |wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext| {
+        let sidebar = menu_scene(wb, cx).screen.unwrap().shell.sidebar;
+        sidebar.name_field.map(|f| f.typed)
+    };
+    let open = |cx: &mut gpui::VisualTestContext| {
+        click_on(cx, "menu-new");
+        cx.simulate_keystrokes("x");
+        later(cx, 1000);
+        ["menu-name-field", "menu-nav-1", "menu-main-card"].map(|sel| center(cx, sel))
+    };
+    let (left, right) = (gpui::MouseButton::Left, gpui::MouseButton::Right);
+    let [field, archive, card] = open(cx);
+
+    cx.simulate_mouse_down(archive, left, Modifiers::default());
+    cx.simulate_mouse_up(field, left, Modifiers::default());
+    assert_eq!(typed(&wb, cx).as_deref(), Some("x"), "let go in the field");
+    cx.simulate_mouse_down(field, left, Modifiers::default());
+    cx.simulate_mouse_up(archive, left, Modifiers::default());
+    assert_eq!(typed(&wb, cx).as_deref(), Some("x"), "slipped out of it");
+    cx.simulate_mouse_down(archive, left, Modifiers::default());
+    cx.simulate_mouse_up(card, left, Modifiers::default());
+    assert_eq!(typed(&wb, cx), None);
+    let location = menu_scene(&wb, cx).screen.unwrap().shell.status.location;
+    assert_eq!(location, "Recent", "no row was clicked");
+
+    let [_, _, card] = open(cx);
+    cx.simulate_mouse_down(card, right, Modifiers::default());
+    assert_eq!(typed(&wb, cx), None, "another button closes it at once");
+
+    open(cx);
+    drag(cx, "ws-row-0", "menu-collection-1", true);
+    assert_eq!(typed(&wb, cx), None);
+    let moved = sent(&wb, cx);
+    assert_eq!(moved.len(), 1, "the dragged canvas is filed: {moved:?}");
+}
+
+#[gpui::test]
 fn a_click_on_archive_or_a_collection_changes_the_location(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
     collections(&wb, cx, &["Inbox", "Work"]);

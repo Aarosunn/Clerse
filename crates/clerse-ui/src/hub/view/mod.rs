@@ -39,6 +39,7 @@ pub struct MenuView {
     copied_at: Option<(u64, Instant)>,
     pointer: Option<Point<Pixels>>,
     field_closing: Option<(SideField, u64, Option<Instant>)>,
+    pressed_beside_field: bool,
     wait_opening: Option<(String, u64, Instant)>,
     wait_leaving: Option<(waiting::WaitLeaving, Option<Instant>)>,
     wait_laid: waiting::Kept,
@@ -140,6 +141,22 @@ impl Tx {
         self.me.update(cx, |_, cx| cx.emit(c)).ok();
     }
 
+    pub fn field_press(&self, beside: bool, cx: &mut App) {
+        self.me
+            .update(cx, |v, _| v.pressed_beside_field = beside)
+            .ok();
+    }
+
+    pub fn field_release_beside(&self, cx: &mut App) {
+        self.me
+            .update(cx, |v, cx| {
+                if v.pressed_beside_field {
+                    cx.emit(Click::FieldAway);
+                }
+            })
+            .ok();
+    }
+
     pub fn row_fx(&self, item: SideItem) -> RowFx {
         let bump = self.bumps.iter().find(|(i, _)| *i == item);
         RowFx {
@@ -238,6 +255,7 @@ impl MenuView {
             copied_at: None,
             pointer: None,
             field_closing: None,
+            pressed_beside_field: false,
             wait_opening: None,
             wait_leaving: None,
             wait_laid: Default::default(),

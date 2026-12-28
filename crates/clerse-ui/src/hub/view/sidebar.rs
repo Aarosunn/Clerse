@@ -8,8 +8,9 @@ use clerse_theme::components::*;
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon, motion};
 use gpui::{
-    AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, relative,
+    AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    RenderOnce, Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
+    relative,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -255,14 +256,21 @@ fn typed_field(f: &SideField) -> Div {
 }
 
 fn name_field(f: &SideField, tx: &Tx) -> AnyElement {
-    let away = tx.clone();
+    let (inside, beside, release) = (tx.clone(), tx.clone(), tx.clone());
     let field = div()
         .id("menu-name-field")
         .debug_selector(|| "menu-name-field".into())
         .w_full()
         .flex_none()
         .overflow_hidden()
-        .on_mouse_down_out(move |_, w, cx| away.send(Click::FieldAway, w, cx))
+        .on_any_mouse_down(move |_, _, cx| inside.field_press(false, cx))
+        .on_mouse_down_out(move |e, w, cx| match e.button {
+            MouseButton::Left => beside.field_press(true, cx),
+            _ => beside.send(Click::FieldAway, w, cx),
+        })
+        .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+            release.field_release_beside(cx);
+        })
         .child(typed_field(f));
     clerse_theme::motion::play(
         div().w_full().flex_none().child(field),
