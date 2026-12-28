@@ -22,19 +22,6 @@ pub struct Scene {
 }
 
 impl Scene {
-    pub fn line_drawn(&self, l: &Link) -> bool {
-        if l.kind == LinkKind::Attachment {
-            return false;
-        }
-        let tiled = |id: WinId| {
-            let s = self.windows.iter().find(|w| w.id == id)?.section?;
-            (self.sections.iter()).find(|x| x.id == s && x.tiled.is_some())?;
-            Some(s)
-        };
-        let from = tiled(l.from_win);
-        from.is_none() || from != tiled(l.to_win)
-    }
-
     pub fn tiled(&self, w: &Win) -> bool {
         let tiles = |s: &Section| s.tiled.is_some();
         w.kind == WinKind::Thread
@@ -834,7 +821,6 @@ pub struct Link {
     pub from_win: WinId,
     pub from_item: usize,
     pub from_attachment: Option<usize>,
-    pub from_call: Option<usize>,
     pub to_win: WinId,
 }
 
@@ -922,17 +908,6 @@ impl Scene {
 mod tests {
     use super::About;
     use crate::fixtures;
-
-    #[test]
-    fn only_a_linked_view_outside_its_section_has_a_line() {
-        use super::LinkKind;
-        let scene = fixtures::load("canvas-1").unwrap();
-        let made = |l: &&super::Link| l.kind == LinkKind::Attachment;
-        let mut line = scene.links.iter().find(made).unwrap().clone();
-        assert!(!scene.line_drawn(&line));
-        line.kind = LinkKind::ViewLinked;
-        assert!(scene.line_drawn(&line));
-    }
 
     #[test]
     fn a_window_that_only_moved_looks_the_same_and_a_resized_one_does_not() {

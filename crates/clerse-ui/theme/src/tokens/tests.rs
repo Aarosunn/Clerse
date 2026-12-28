@@ -22,7 +22,6 @@ fn colours_match_handoff_table() {
         ("ACCENT_TEXT", ACCENT_TEXT, 0xE0A08C),
         ("SUCCESS", SUCCESS, 0x8DB592),
         ("DANGER", DANGER, 0xDA8A7E),
-        ("LINE_BRANCH", LINE_BRANCH, 0x8C4A3E),
         ("WINDOW_HAIRLINE", WINDOW_HAIRLINE, 0x3B3634),
     ];
     for (name, got, want) in table {

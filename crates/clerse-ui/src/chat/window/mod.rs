@@ -17,21 +17,13 @@ use gpui::{
 use crate::app::ui_state::ComposerView;
 use crate::canvas::paint::{ZoomScope, scale_of};
 use crate::canvas::scene::{Body, Composer, Item, TabStatus, Want, Win, WinId, WinKind};
-use crate::canvas::select::{LineStart, OptionRole, WinView, option_role};
+use crate::canvas::select::{OptionRole, WinView, option_role};
 use crate::chat::input::{Submitted, TextInput};
 use crate::chat::items::*;
 use crate::chat::live::TurnTime;
 use crate::chat::note_editor::{NoteEditor, chat_box};
 use crate::chat::pane::{Arrows, Look, Rows, WindowKind};
 use crate::markdown::text_len;
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Anchor {
-    Line(WinId, WinId),
-    Body(WinId),
-}
-
-pub type Anchors = Rc<RefCell<HashMap<Anchor, Bounds<Pixels>>>>;
 
 const READ_MAX: f32 = 680.;
 const READ_PAD: f32 = 30.;
@@ -73,20 +65,6 @@ fn empty_composer_width(w: f32) -> f32 {
 
 const COMPOSER_MAX: f32 = 712.;
 const EMPTY_COMPOSER_MAX: f32 = 540.;
-
-fn probe(anchors: &Anchors, key: Anchor) -> impl IntoElement {
-    let anchors = anchors.clone();
-    canvas(
-        move |b, _, _| {
-            anchors.borrow_mut().insert(key, b);
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
-}
 
 pub(crate) fn shows_enough(seen: f32, len: f32, room: f32, spare: f32) -> bool {
     let need = match len + spare <= room {
@@ -214,7 +192,6 @@ pub struct ThreadWindow {
     copied: Option<RowId>,
     copied_seq: u64,
     me: Option<gpui::WeakEntity<ThreadWindow>>,
-    pub anchored: Vec<LineStart>,
     pub expanded: Option<crate::canvas::scene::Rect>,
     pub carried: bool,
     pub tile: bool,
@@ -234,7 +211,6 @@ pub struct ThreadWindow {
     stops: ui::Stops,
     bars: bar::Bars,
     pub(crate) plan_open: bool,
-    anchors: Anchors,
     pub follow_tail: bool,
     pub(crate) draft: Option<SharedString>,
     pub(crate) box_scroll: ScrollHandle,
@@ -301,14 +277,6 @@ impl ThreadWindow {
     pub fn apply(&mut self, v: WinView, selected: bool, cursor: Option<usize>) -> bool {
         let mut changed = false;
         changed |= self.show_win(v.win);
-        let anchored = match &mut self.hold {
-            Some(h) => &mut h.anchored,
-            None => &mut self.anchored,
-        };
-        if *anchored != v.anchored {
-            *anchored = v.anchored;
-            changed = true;
-        }
         if self.expanded != v.expanded {
             self.expanded = v.expanded;
             changed = true;
@@ -434,7 +402,7 @@ impl ThreadWindow {
 }
 
 impl ThreadWindow {
-    pub fn new(win: Win, anchors: Anchors, on_event: EventHandler) -> Self {
+    pub fn new(win: Win, on_event: EventHandler) -> Self {
         let follow_tail = streaming(&win.body) || win.scroll_end;
         let scroll = ScrollHandle::new();
         ThreadWindow {
@@ -459,7 +427,6 @@ impl ThreadWindow {
             copied: None,
             copied_seq: 0,
             me: None,
-            anchored: vec![],
             pictures: None,
             expanded: None,
             carried: false,
@@ -480,7 +447,6 @@ impl ThreadWindow {
             scroll,
             bars: Default::default(),
             plan_open: false,
-            anchors,
             follow_tail,
             draft: None,
             box_scroll: ScrollHandle::new(),
@@ -531,12 +497,6 @@ impl ThreadWindow {
             idle: Default::default(),
             now: 0.,
         }
-    }
-
-    fn line_probes(&self, i: usize, call: Option<usize>) -> impl Iterator<Item = AnyElement> {
-        (self.anchored.iter())
-            .filter(move |l| (l.item, l.call) == (i, call))
-            .map(|l| probe(&self.anchors, Anchor::Line(self.win.id, l.to)).into_any_element())
     }
 
     fn drawn_probe(&self, i: usize) -> impl IntoElement + use<> {

@@ -543,7 +543,6 @@ fn two_hundred_nodes_twenty_forks_derive_fast() {
     d.scene.validate().unwrap();
     assert_eq!(threads(&d).len(), 21);
     assert!(took.as_millis() < 50, "{took:?}");
-    assert!(!d.scene.links.iter().any(|l| d.scene.line_drawn(l)));
     let targets: Vec<f32> = d
         .scene
         .links

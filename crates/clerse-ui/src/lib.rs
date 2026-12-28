@@ -36,9 +36,6 @@ mod layout_work_tests;
 #[path = "../tests/picture_formats.rs"]
 mod picture_formats_tests;
 #[cfg(test)]
-#[path = "../tests/route_props.rs"]
-mod route_props_tests;
-#[cfg(test)]
 #[path = "../tests/section_restart.rs"]
 mod section_restart_tests;
 #[cfg(test)]

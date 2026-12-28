@@ -99,8 +99,6 @@ pub const SUCCESS: u32 = 0x8DB592;
 pub const DANGER: u32 = 0xDA8A7E;
 
 pub const VIEWER_SURFACE: u32 = VIEW_CODE;
-pub const VIEWER_LINK_RADIUS: f32 = 80.0;
-pub const LINE_BRANCH: u32 = 0x8C4A3E;
 
 pub const WINDOW_HAIRLINE: u32 = 0x3B3634;
 pub const DIFF_NUM_W: f32 = 40.0;

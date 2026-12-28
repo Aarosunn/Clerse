@@ -316,7 +316,6 @@ impl gpui::Render for ItemAt {
             None,
             false,
             false,
-            None::<fn(usize) -> Vec<gpui::AnyElement>>,
         );
         div().w(px(self.1)).flex().flex_col().child(row)
     }
@@ -436,7 +435,7 @@ fn each_send_after_the_first_pushes_the_composer() {
         pane: Some(crate::chat::pane::WindowKind::Chat),
         ..base.clone()
     };
-    let mut t = ThreadWindow::new(win(0), Default::default(), Rc::new(|_, _, _| {}));
+    let mut t = ThreadWindow::new(win(0), Rc::new(|_, _, _| {}));
     assert_eq!(t.sends, (0, None));
     t.swap_win(&win(1));
     assert_eq!(t.sends, (1, Some(SendMove::Glide)));
@@ -471,13 +470,12 @@ fn a_new_permission_card_refollows() {
         body: thread(items),
         ..base.clone()
     };
-    let mut t = ThreadWindow::new(win(vec![]), Default::default(), Rc::new(|_, _, _| {}));
+    let mut t = ThreadWindow::new(win(vec![]), Rc::new(|_, _, _| {}));
     t.follow_tail = false;
     let apply = |t: &mut ThreadWindow, items| {
         let w = win(items);
         let v = WinView {
             win: &w,
-            anchored: vec![],
             expanded: None,
             tile: false,
             staged: false,
@@ -516,12 +514,11 @@ fn text_after_a_tool_does_not_refollow() {
         body: thread(items),
         ..base.clone()
     };
-    let mut t = ThreadWindow::new(win(vec![]), Default::default(), Rc::new(|_, _, _| {}));
+    let mut t = ThreadWindow::new(win(vec![]), Rc::new(|_, _, _| {}));
     let apply = |t: &mut ThreadWindow, items| {
         let w = win(items);
         let v = WinView {
             win: &w,
-            anchored: vec![],
             expanded: None,
             tile: false,
             staged: false,
@@ -584,7 +581,7 @@ fn the_message_buttons_outlast_the_pointer_until_their_timer_runs_out() {
 fn a_dimmed_window_all_but_vanishes_only_in_the_focus_stage() {
     let mut win = crate::fixtures::load("canvas-1").unwrap().windows[0].clone();
     win.dimmed = true;
-    let mut t = ThreadWindow::new(win, Default::default(), Rc::new(|_, _, _| {}));
+    let mut t = ThreadWindow::new(win, Rc::new(|_, _, _| {}));
     assert_eq!(t.rest_opacity(), 0.55, "a chat held by its tab");
     t.staged = true;
     assert_eq!(t.rest_opacity(), 0.18, "outside the focused window");
@@ -623,7 +620,6 @@ fn a_clear_holds_the_old_thread_until_its_fade_has_played() {
         let w = win(items);
         let v = WinView {
             win: &w,
-            anchored: vec![],
             expanded: None,
             tile: false,
             staged: false,
@@ -687,7 +683,6 @@ fn a_clear_hold_drops_no_event_and_ends_without_a_draw(cx: &mut gpui::TestAppCon
     t.update(cx, |t, cx| {
         let v = WinView {
             win: &cleared,
-            anchored: vec![],
             expanded: None,
             tile: false,
             staged: false,
@@ -723,11 +718,7 @@ pub(super) fn draw_alone(
     let told: Told = Default::default();
     let log = told.clone();
     let (t, cx) = cx.add_window_view(|_, _| {
-        ThreadWindow::new(
-            win,
-            Default::default(),
-            Rc::new(move |e, _, _| log.borrow_mut().push(e)),
-        )
+        ThreadWindow::new(win, Rc::new(move |e, _, _| log.borrow_mut().push(e)))
     });
     cx.simulate_resize(gpui::size(px(900.), px(900.)));
     cx.run_until_parked();

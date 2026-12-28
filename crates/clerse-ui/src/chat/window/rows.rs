@@ -67,7 +67,6 @@ pub(super) struct Beside<'a> {
     pub nodes: &'a [Option<clerse_protocol::NodeId>],
     pub metas: &'a [ReplyMeta],
     pub times: &'a [TurnTime],
-    pub anchored: &'a [LineStart],
 }
 
 struct Source {
@@ -75,7 +74,6 @@ struct Source {
     nodes: Vec<Option<clerse_protocol::NodeId>>,
     metas: Vec<ReplyMeta>,
     times: Vec<TurnTime>,
-    anchored: Vec<LineStart>,
 }
 
 impl Source {
@@ -84,7 +82,6 @@ impl Source {
             nodes: &self.nodes,
             metas: &self.metas,
             times: &self.times,
-            anchored: &self.anchored,
         }
     }
 
@@ -93,7 +90,6 @@ impl Source {
             && self.nodes == b.nodes
             && self.metas == b.metas
             && self.times == b.times
-            && self.anchored == b.anchored
     }
 }
 
@@ -103,7 +99,6 @@ struct Content<'a> {
     before: Option<std::mem::Discriminant<Item>>,
     meta: ReplyMeta,
     time: Option<&'a TurnTime>,
-    lines: Vec<(Option<usize>, WinId)>,
 }
 
 fn content<'a>(items: &'a [Item], i: usize, b: Beside<'a>) -> Content<'a> {
@@ -113,9 +108,6 @@ fn content<'a>(items: &'a [Item], i: usize, b: Beside<'a>) -> Content<'a> {
         before: i.checked_sub(1).map(|p| std::mem::discriminant(&items[p])),
         meta: b.metas.get(i).copied().unwrap_or_default(),
         time: time_of(b.times, i),
-        lines: (b.anchored.iter().filter(|l| l.item == i))
-            .map(|l| (l.call, l.to))
-            .collect(),
     }
 }
 
@@ -177,7 +169,6 @@ impl RowList {
             nodes: b.nodes.to_vec(),
             metas: b.metas.to_vec(),
             times: b.times.to_vec(),
-            anchored: b.anchored.to_vec(),
         });
         true
     }
@@ -216,7 +207,6 @@ mod tests {
         nodes: &[],
         metas: &[],
         times: &[],
-        anchored: &[],
     };
 
     #[test]
@@ -317,16 +307,6 @@ mod tests {
         let b = Beside { times: &times, ..b };
         l.update(&w, b);
         only_the_reply(&l, "its turn time");
-        let b = Beside {
-            anchored: &[LineStart {
-                item: 1,
-                call: None,
-                to: 2,
-            }],
-            ..b
-        };
-        l.update(&w, b);
-        only_the_reply(&l, "a branch line leaves from it");
         let more = win(vec![
             Item::user(say("hi")),
             Item::reply(say("hello"), vec![], false),

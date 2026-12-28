@@ -416,7 +416,7 @@ impl ThreadWindow {
             .pt(px(pads.top * self.laid_out_zoom + part));
         div()
             .relative()
-            .child(probe(&self.anchors, Anchor::Body(id)))
+            .debug_selector(move || format!("body-{id}"))
             .child(list.children(children))
     }
 

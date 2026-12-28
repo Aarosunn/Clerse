@@ -670,7 +670,6 @@ impl Workbench {
             let queue_stays = held.is_empty();
             queue.extend(held);
             let queue_slide = self.queue_slide.get(&line).copied().unwrap_or(0);
-            let anchors = self.anchors.clone();
             let on = on_event.clone();
             let pictures = self.pictures.clone();
             let drawn_files = (self.live_ref()).map(|l| l.model.docked_files.drawn.clone());
@@ -685,7 +684,7 @@ impl Workbench {
                 .entry(id)
                 .or_insert_with(|| {
                     cx.new(|_| {
-                        let mut t = ThreadWindow::new(v.win.clone(), anchors, on);
+                        let mut t = ThreadWindow::new(v.win.clone(), on);
                         t.pictures = Some(pictures);
                         t.drawn_files = drawn_files.unwrap_or_default();
                         t.tab_row = tab_row;

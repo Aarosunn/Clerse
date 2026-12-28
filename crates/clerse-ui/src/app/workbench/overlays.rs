@@ -8,7 +8,6 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.anchors.borrow_mut().clear();
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
         self.fit_camera(c, cx);
