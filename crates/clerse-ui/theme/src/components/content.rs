@@ -303,6 +303,12 @@ pub fn fade_runs(whole: &str, runs: Vec<TextRun>, f: Fade) -> Vec<TextRun> {
             if let Some(bg) = part.background_color.as_mut() {
                 bg.a *= piece.1;
             }
+            if let Some(line) = part.underline.as_mut().and_then(|u| u.color.as_mut()) {
+                line.a *= piece.1;
+            }
+            if let Some(line) = part.strikethrough.as_mut().and_then(|s| s.color.as_mut()) {
+                line.a *= piece.1;
+            }
             out.push(part);
             pos = to;
         }
