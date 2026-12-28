@@ -3,7 +3,7 @@
 use super::*;
 use crate::chat::note_editor::{NoteEditor, NoteEvent};
 use crate::chat::window::message_field;
-use clerse_theme::components::{AttemptsHit, EditEnd, EditMode};
+use clerse_theme::components::{AttemptsHit, BrokenFormula, EditEnd, EditMode, FormulaFix};
 
 pub(crate) struct MsgEdit {
     win: WinId,
@@ -341,6 +341,33 @@ impl Workbench {
         };
         if !l.ui.reply_show_orig.remove(&node) {
             l.ui.reply_show_orig.insert(node);
+        }
+        l.dirty = true;
+        cx.notify();
+    }
+
+    pub(crate) fn click_formula(
+        &mut self,
+        win: WinId,
+        item: usize,
+        broken: &BrokenFormula,
+        cx: &mut Context<Self>,
+    ) {
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        let Some(&node) = l.node_of_item.get(&(win, item)) else {
+            return;
+        };
+        let of = (node, broken.source.to_string());
+        let was_written = l.ui.formulas_as_written.remove(&of);
+        if let Some(FormulaFix::Fixed { .. }) = l.model.formula_fix(node, &broken.source) {
+            if !was_written {
+                l.ui.formulas_as_written.insert(of);
+            }
+        } else {
+            let calls = l.model.ask_formula_fix(node, broken);
+            l.send_all(calls);
         }
         l.dirty = true;
         cx.notify();

@@ -844,6 +844,7 @@ mod tests {
                 blocks,
                 attachments: vec![],
                 streaming: false,
+                fixes: None,
                 after: crate::canvas::scene::After {
                     tools,
                     ..Default::default()

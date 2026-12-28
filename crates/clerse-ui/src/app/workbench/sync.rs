@@ -132,6 +132,7 @@ impl Workbench {
         l.hand_over_new_chat_box();
         let t = std::time::Instant::now();
         let now = unix_ms();
+        l.model.read_formula_fixes();
         let mut d = derive_changed(&l.model, &l.ui, now, &scope);
         #[cfg(test)]
         if scope != Scope::All {

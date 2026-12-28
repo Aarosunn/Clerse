@@ -55,6 +55,7 @@ pub struct UiState {
     pub card_bodies: viewer::Bodies,
     pub windows: Windows,
     pub reply_show_orig: BTreeSet<NodeId>,
+    pub formulas_as_written: BTreeSet<(NodeId, String)>,
     pub reply_editing: Option<NodeId>,
     pub context_open: Option<WinId>,
     pub lit: Option<Lit>,
@@ -167,6 +168,7 @@ impl UiState {
         self.dock_pick.retain(|id, _| live.contains(id));
         self.unsent.retain(|id, _| live.contains(id));
         self.reply_show_orig.retain(|id| live.contains(id));
+        (self.formulas_as_written).retain(|(id, _)| live.contains(id));
         self.sides.retain_owners(|id| live.contains(&id));
     }
 }

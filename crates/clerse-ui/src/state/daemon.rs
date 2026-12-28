@@ -174,7 +174,10 @@ impl Model {
         self.sending(calls);
         for c in calls {
             if let Call::AsideAsk {
-                node_id, view_id, ..
+                node_id,
+                view_id,
+                formula: None,
+                ..
             } = c
             {
                 self.asks_out.push(TurnOut {
@@ -208,6 +211,9 @@ impl Model {
     fn turn_answered(&mut self, call: &Call) -> Option<TurnOut> {
         let (out, from, view) = match call {
             Call::AsideAsk {
+                formula: Some(_), ..
+            } => return None,
+            Call::AsideAsk {
                 node_id, view_id, ..
             } => (&mut self.asks_out, *node_id, *view_id),
             _ => (&mut self.turns_out, turn_from(call)?, None),
@@ -236,6 +242,7 @@ impl Model {
             self.lost_click(call, true);
         }
         self.other_text_lost(call);
+        self.formula_lost(call);
         self.path_back(call);
         match self.turn_answered(call) {
             Some(out) => (self.lost_sends).push((
@@ -259,6 +266,7 @@ impl Model {
         self.undo.never_written(req);
         self.other_text_never_sent(call);
         self.refused.push(call.clone());
+        self.formula_lost(call);
         let out = self.turn_answered(call);
         self.path_back(call);
         self.project_name_back(call);
@@ -344,6 +352,7 @@ impl Model {
             self.undo.unwritten(t);
         }
         self.other_text_never_sent(call);
+        self.formula_answered(call);
         let out = self.turn_answered(call);
         self.path_back(call);
         self.project_name_back(call);
@@ -373,6 +382,9 @@ impl Model {
                     files: attachments.clone(),
                 },
             )),
+            Call::AsideAsk {
+                formula: Some(_), ..
+            } => {}
             Call::AsideAsk {
                 node_id,
                 prompt,
@@ -491,6 +503,7 @@ impl Model {
             self.nodes.clear();
             self.nodes_of = None;
             self.asides.clear();
+            self.fixes.leave_canvas();
             self.leave_docked_cards();
             let of_the_open =
                 |c: &Call| matches!(c, Call::ViewList { .. } | Call::AsideList { .. });
@@ -771,6 +784,7 @@ impl Model {
             return calls;
         }
         let turn = self.turn_answered(call);
+        self.formula_answered(call);
         let step = (carried.as_ref()).is_some_and(|k| k.kind == crate::undo::Kind::Step);
         let after_another = self.after_another_window(call, &result);
         if result.is_ok() || after_another {
@@ -1090,6 +1104,16 @@ impl Model {
             Call::AsideList { project_id } if Some(*project_id) == self.project => {
                 self.asides = parse(value).unwrap_or_default();
                 self.settle_lost_asks();
+                self.formula_fixes_listed(*project_id);
+                vec![]
+            }
+            Call::AsideAsk {
+                formula: Some(_), ..
+            } => {
+                match parse::<Aside>(value) {
+                    Some(a) => self.formula_taken(a),
+                    None => self.unread(call),
+                }
                 vec![]
             }
             Call::AsideAsk { .. } => {
@@ -1815,7 +1839,10 @@ impl Model {
                         .asides
                         .iter()
                         .any(|a| a.id == aside.id && a.status == NodeStatus::Streaming);
-                    if was_streaming && aside.status != NodeStatus::Streaming {
+                    let ended = was_streaming && aside.status != NodeStatus::Streaming;
+                    if ended && aside.content.formula.is_some() {
+                        self.formula_ended(&aside);
+                    } else if ended {
                         self.status = match (&aside.status, &aside.content.error) {
                             (NodeStatus::Error, Some(e)) => format!("side question failed: {e}"),
                             _ => {

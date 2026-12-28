@@ -392,6 +392,7 @@ pub struct Model {
     turns_out: Vec<TurnOut>,
     pub(crate) asks_out: Vec<TurnOut>,
     lost_sends: Vec<(TurnOut, Call)>,
+    fixes: fixes::Fixes,
     pub(crate) keys_to_box: bool,
     pub(crate) coming: coming::AllComing,
     pub(crate) canvas: canvas::Canvas,
@@ -574,6 +575,7 @@ impl Model {
             turns_out: Vec::new(),
             asks_out: Vec::new(),
             lost_sends: Vec::new(),
+            fixes: Default::default(),
             keys_to_box: false,
             coming: Default::default(),
             canvas: Default::default(),
@@ -639,7 +641,8 @@ impl Model {
     fn refused(&mut self, call: &Call, e: &RpcError) {
         eprintln!("clerse: {}: {}", method_name(call), e.message);
         self.notice(sentence(&e.message));
-        let from = unsent::says_from(call).filter(|id| self.own_line(*id).is_some());
+        let formula = fixes::formula_asked(call).map(|(node, _)| node);
+        let from = (unsent::says_from(call).or(formula)).filter(|id| self.own_line(*id).is_some());
         self.scope_status(from);
     }
 
@@ -967,6 +970,7 @@ pub(crate) mod coming;
 mod daemon;
 pub(crate) mod docked_turns;
 pub(crate) mod files;
+mod fixes;
 mod folder;
 pub(crate) use folder::AskedFolder;
 mod heard;

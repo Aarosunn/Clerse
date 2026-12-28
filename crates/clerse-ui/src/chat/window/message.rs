@@ -139,6 +139,24 @@ impl ThreadWindow {
             .into_any_element()
     }
 
+    fn formula_buttons(
+        &self,
+        row: RowId,
+        fixes: Option<&ui::FormulaFixes>,
+    ) -> Option<ui::FormulaButtons> {
+        let mut clicks = self.formula_clicks.borrow_mut();
+        let on_click = clicks.entry(row).or_insert_with(|| {
+            let (id, on) = (self.win.id, self.on_event.clone());
+            Rc::new(move |broken, w, cx| {
+                on(WinEvent::Row(id, row, RowHit::Formula(broken)), w, cx);
+            })
+        });
+        Some(ui::FormulaButtons {
+            fixes: fixes?.clone(),
+            on_click: on_click.clone(),
+        })
+    }
+
     pub(super) fn item(
         &self,
         items: &[Item],
@@ -223,6 +241,7 @@ impl ThreadWindow {
                 blocks,
                 after,
                 streaming,
+                fixes,
                 ..
             } => {
                 let meta = self.reply_meta.get(i).copied().unwrap_or_default();
@@ -250,6 +269,7 @@ impl ThreadWindow {
                             .figures((self.draws_figures).then(|| {
                                 crate::figures::of_row(&self.figures, row_key, *streaming)
                             }))
+                            .formulas(self.formula_buttons(row_key, fixes.as_ref()))
                             .id(("md", i));
                     if let Some(m) = md {
                         md_el = md_el.span(m.span).on_block_height(m.seen);

@@ -32,6 +32,7 @@ pub(super) fn reply(text: &str) -> Item {
         attachments: vec![],
         streaming: false,
         after: Default::default(),
+        fixes: None,
     }
 }
 

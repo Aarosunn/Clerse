@@ -577,6 +577,7 @@ impl Workbench {
             RowHit::VersionGrab(k, at) => self.grab_count(id, i, k, at, cx),
             RowHit::Grab(at) => self.grab_message(id, i, at, cx),
             RowHit::Figure(grab) => self.grab_figure(id, i, grab, cx),
+            RowHit::Formula(broken) => self.click_formula(id, i, &broken, cx),
             RowHit::Tool(c) => self.tool_click(id, i, c, cx),
         }
     }

@@ -420,13 +420,13 @@ fn the_btw_list_has_no_fix(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_fix_above_keeps_the_line(cx: &mut TestAppContext) {
-    let line = "a line of the reply\n\n".repeat(60);
+    let lines = |n| "a line of the reply\n\n".repeat(n);
     let tall = "$$\\begin{matrix}a\\\\b\\\\c\\\\d\\\\e\\\\f\\end{matrix}$$";
-    let end = format!("{GOOD}\n\n{line}");
+    let end = format!("{}{GOOD}\n\n{}", lines(3), lines(35));
     for (first, then) in [
-        (format!("So\n\n{BROKEN}\n\n{line}{end}"), None),
-        (BROKEN.to_owned(), Some(format!("{line}{end}"))),
-        (format!("{BROKEN}\n\n{line}"), Some(end)),
+        (format!("So\n\n{BROKEN}\n\n{end}"), None),
+        (BROKEN.to_owned(), Some(end.clone())),
+        (format!("{}{BROKEN}", lines(9)), Some(end)),
     ] {
         let (wb, cx) = reply(cx, &first);
         if let Some(text) = then {
@@ -438,6 +438,7 @@ fn a_fix_above_keeps_the_line(cx: &mut TestAppContext) {
         }
         told(&wb, cx, &aside(5, BROKEN, "streaming", ""));
         scrolls_up_to(&wb, cx, |cx| pictures(cx).len() == 1);
+        assert_eq!(seen(cx), ["formula-fixing"], "drawn, but above the view");
         let before = pictures(cx);
         heard(&wb, cx, &aside(5, BROKEN, "done", tall));
         assert_eq!(pictures(cx), before, "in the first frame");

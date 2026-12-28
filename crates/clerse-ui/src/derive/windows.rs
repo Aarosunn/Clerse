@@ -1,6 +1,7 @@
 use super::*;
 use clerse_protocol::{AccountId, Agent, Shell};
-use clerse_theme::components::Attempts;
+use clerse_theme::components::{self as ui, Attempts};
+use gpui::SharedString;
 use std::borrow::Cow;
 use std::cell::OnceCell;
 
@@ -658,10 +659,14 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
         .collect();
     let last = pieces.len() - 1;
     let untouched = ctx.untouched(n);
+    let fixes = model.formula_fixes(n);
     let mut said: Vec<(usize, Item)> = (pieces.into_iter().enumerate())
         .map(|(k, (at, text))| {
+            let blocks = parsed(n.id, k, text, streaming && k == last, untouched);
+            let fixes = fixes.filter(|_| !ui::formulas_in(blocks.iter()).is_empty());
             let it = Item::Assistant {
-                blocks: parsed(n.id, k, text, streaming && k == last, untouched),
+                fixes: fixes.map(|fixes| shown_fixes(ctx, n.id, fixes)),
+                blocks,
                 attachments: std::mem::take(&mut attachments),
                 streaming,
                 after: Default::default(),
@@ -694,6 +699,22 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
         shells,
         &ctx.clock,
     )
+}
+
+fn shown_fixes(
+    ctx: &Ctx,
+    node: NodeId,
+    fixes: &[(SharedString, ui::FormulaFix)],
+) -> ui::FormulaFixes {
+    let written = &ctx.ui.formulas_as_written;
+    (fixes.iter().cloned())
+        .map(|(source, mut fix)| {
+            if let ui::FormulaFix::Fixed { as_written, .. } = &mut fix {
+                *as_written = written.contains(&(node, source.to_string()));
+            }
+            (source, fix)
+        })
+        .collect()
 }
 
 fn put_compactions(said: &mut Vec<(usize, Item)>, n: &Node, runs: bool, who: &str) {

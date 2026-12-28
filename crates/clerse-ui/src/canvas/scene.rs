@@ -518,6 +518,7 @@ pub enum Item {
         attachments: Vec<Attachment>,
         streaming: bool,
         after: After,
+        fixes: Option<clerse_theme::components::FormulaFixes>,
     },
     Tool(ToolRow),
     ToolGroup(ToolGroup),
@@ -577,6 +578,7 @@ impl Item {
             attachments,
             streaming,
             after: After::default(),
+            fixes: None,
         }
     }
 
