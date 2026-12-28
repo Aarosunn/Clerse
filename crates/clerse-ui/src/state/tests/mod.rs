@@ -8,6 +8,7 @@ mod answer;
 mod attempts;
 mod chats;
 mod daemon;
+mod files;
 mod folder;
 mod keys;
 mod lost;

@@ -46,6 +46,13 @@ impl PageRows {
         height - was.height
     }
 
+    pub(super) fn top(&self, i: usize) -> f64 {
+        let above = self.rows.iter().take(i);
+        above
+            .map(|r| f64::from(r.height) + f64::from(NOTE_BLOCK_GAP))
+            .sum()
+    }
+
     pub(super) fn span(&self, seen: Range<f64>) -> BlockSpan {
         let gap = f64::from(NOTE_BLOCK_GAP);
         let step = |r: &Row| f64::from(r.height) + gap;

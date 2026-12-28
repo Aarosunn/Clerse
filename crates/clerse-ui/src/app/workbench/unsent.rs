@@ -165,8 +165,9 @@ impl Workbench {
     }
 
     fn keep_last(&mut self, cx: &App) -> Result<(), String> {
-        let notes = self.note_saves.take_all();
+        let edits = self.note_saves.take_all();
         if let Some(l) = self.live_mut() {
+            let (_, notes) = l.model.files_and_notes(edits);
             let calls = crate::viewer::apply_note_edits(&mut l.model, notes);
             l.send_all(calls);
             if let Some(conn) = &l.conn {
@@ -340,7 +341,8 @@ impl Workbench {
                 });
             }
         };
-        for (project, what) in m.notes_unsaved().chain(m.other_texts_unsaved()) {
+        let of_cards = m.notes_unsaved().chain(m.other_texts_unsaved());
+        for (project, what) in of_cards.chain(m.files_unsaved()) {
             on_card(Some(project), what, &mut all);
         }
         for (&win, w) in &self.windows {
@@ -504,6 +506,13 @@ impl Workbench {
                     let calls = m.other_text_again(text);
                     l.send_all(calls);
                 }
+                What::File(file) => {
+                    let card = file.card.id;
+                    let calls = m.type_in_file_again(file);
+                    l.send_all(calls);
+                    self.follow_notes(cx);
+                    self.save_file(card, cx);
+                }
                 What::Step { .. } => self.kept.steps.push(u),
                 What::Question {
                     text,
@@ -604,6 +613,7 @@ impl Workbench {
             What::Name { of, text } => save_typed(l, Some(node.id), of, &text),
             What::Note { .. }
             | What::OtherText(_)
+            | What::File(_)
             | What::Step { .. }
             | What::Again { .. }
             | What::Pick { .. } => {}

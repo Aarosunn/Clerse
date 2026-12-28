@@ -8,10 +8,12 @@ use clerse_protocol::{
 
 mod bodies;
 pub mod highlight;
+pub(crate) mod lines;
 mod note;
 pub mod on_disk;
 pub mod panel;
 pub mod place;
+mod rights;
 pub use bodies::Bodies;
 pub use note::{NoteSaves, SAVE_AFTER_MS, apply_note_edits, note_name, note_name_after};
 

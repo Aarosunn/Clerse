@@ -1,21 +1,46 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use clerse_theme::components::{BlockSpan, Blocks};
+use clerse_theme::components::{BlockSeen, BlockSpan, Blocks};
 use gpui::Task;
 
 use super::heights::OVERDRAW;
 use super::list::redraw_after_jump;
+use super::note::Opening;
 use super::page_rows::PageRows;
 use super::*;
-use crate::viewer::on_disk::{self, Page};
+use crate::markdown::Parsed;
+use crate::state::files::Typed;
+use crate::state::unsent::TypedInFile;
+use crate::viewer::on_disk::{self, Page, Saved, Stamp};
 
 const LOOK_EVERY: Duration = Duration::from_millis(900);
 
+#[derive(PartialEq)]
+enum Save {
+    Done,
+    Waits,
+    Failed(String),
+}
+
+impl Save {
+    fn of(typed: Option<&Typed>) -> Save {
+        match typed.map(|t| &t.not_saved) {
+            None => Save::Done,
+            Some(None) => Save::Waits,
+            Some(Some(why)) => Save::Failed(why.clone()),
+        }
+    }
+}
+
 pub(super) struct LiveFile {
     path: PathBuf,
-    page: Option<Page>,
+    seen: Option<Stamp>,
+    not_live: Option<String>,
+    save: Save,
+    pub(super) opens_with: Option<Opening>,
     looking: Option<Task<()>>,
+    laid: Blocks,
     rows: PageRows,
     found: Rc<RefCell<Vec<(usize, f32)>>>,
     span: Option<BlockSpan>,
@@ -27,18 +52,18 @@ impl LiveFile {
     fn new(path: PathBuf) -> Self {
         LiveFile {
             path,
-            page: None,
+            seen: None,
+            not_live: None,
+            save: Save::Done,
+            opens_with: None,
             looking: None,
+            laid: Blocks::default(),
             rows: PageRows::default(),
             found: Default::default(),
             span: None,
             taller_above: 0.,
             jumped: Default::default(),
         }
-    }
-
-    fn blocks(&self) -> Option<&Blocks> {
-        self.page.as_ref()?.shows.as_ref().ok()
     }
 
     fn harvest(&mut self) {
@@ -49,17 +74,45 @@ impl LiveFile {
         }
     }
 
-    fn show(&mut self, page: Page) -> bool {
-        if (self.page.as_ref()).is_some_and(|was| was.shows == page.shows) {
-            self.page = Some(page);
-            return false;
-        }
+    fn lay(&mut self, blocks: &Blocks, width: f32) {
         self.harvest();
-        let was = self.blocks().cloned().unwrap_or_default();
-        self.page = Some(page);
-        let now = self.blocks().cloned().unwrap_or_default();
-        self.rows.follow(&was, &now);
-        true
+        self.rows.wrap_at(width);
+        if !self.laid.same(blocks) {
+            self.rows.follow(&self.laid, blocks);
+            self.laid = blocks.clone();
+        }
+    }
+
+    fn says(&self) -> Option<String> {
+        match (&self.save, &self.not_live) {
+            (Save::Failed(why), _) => Some(format!("Not saved: {why}")),
+            (_, Some(why)) => Some(format!("Not live: {why}")),
+            (_, None) => None,
+        }
+    }
+
+    pub(super) fn span_at(&self, k: f32) -> Option<BlockSpan> {
+        let span = self.span.clone()?;
+        Some(BlockSpan {
+            above: span.above * f64::from(k),
+            below: span.below * f64::from(k),
+            ..span
+        })
+    }
+
+    pub(super) fn heights_at(&self, k: f32) -> BlockSeen {
+        let found = self.found.clone();
+        Rc::new(move |i, h| found.borrow_mut().push((i, f32::from(h) / k)))
+    }
+
+    pub(super) fn redraw_after_jump(&self, scroll: &ScrollHandle) -> AnyElement {
+        let margin = scroll.bounds().size.height * OVERDRAW;
+        redraw_after_jump(
+            scroll.clone(),
+            scroll.offset().y,
+            margin,
+            self.jumped.clone(),
+        )
     }
 }
 
@@ -79,14 +132,24 @@ impl Watch {
 }
 
 impl ThreadWindow {
+    fn may_show_newer_file(&self, cx: &App) -> bool {
+        self.file.as_ref().is_some_and(|f| f.save == Save::Done) && !self.has_unsaved_text(cx)
+    }
+
+    fn has_unsaved_text(&self, cx: &App) -> bool {
+        let opens_with = self.file.as_ref().and_then(|f| f.opens_with.as_ref());
+        self.note.as_ref().is_some_and(|s| s.is_unsaved(cx))
+            || opens_with.is_some_and(Opening::is_unsaved)
+    }
+
     fn look_at_file(&mut self, cx: &mut Context<Self>) {
+        if !self.may_show_newer_file(cx) {
+            return;
+        }
         let Some(f) = self.file.as_mut().filter(|f| f.looking.is_none()) else {
             return;
         };
-        let (path, seen) = (
-            f.path.clone(),
-            f.page.as_ref().and_then(|p| p.stamp_if_read),
-        );
+        let (path, seen) = (f.path.clone(), f.seen);
         let look =
             (cx.background_executor()).spawn(async move { on_disk::page_if_changed(&path, seen) });
         f.looking = Some(cx.spawn(async move |t, cx| {
@@ -96,19 +159,107 @@ impl ThreadWindow {
                 if let Some(done) = f.looking.take() {
                     done.detach();
                 }
-                if page.is_some_and(|page| f.show(page)) {
-                    t.follow_tail = false;
-                    cx.notify();
+                if let Some(page) = page
+                    && t.may_show_newer_file(cx)
+                {
+                    t.show_page(page, cx);
                 }
             })
             .ok();
         }));
     }
 
-    pub(super) fn follow_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        let Some(f) = &mut self.file else { return };
+        f.seen = page.stamp_if_read;
+        let why = page.shows.as_ref().err().cloned();
+        let mut changed = f.not_live != why;
+        f.not_live = why;
+        match page.shows {
+            Ok(page) => {
+                let is_known = self.note.as_ref().is_some_and(|s| s.says(&page.source, cx));
+                changed |= !is_known;
+                self.take_page(page, cx);
+            }
+            Err(_) => {
+                f.opens_with = None;
+                changed |= self.note.take_if(|s| s.page().is_some()).is_some();
+            }
+        }
+        if changed {
+            self.follow_tail = false;
+            cx.notify();
+        }
+    }
+
+    fn take_page(&mut self, page: Parsed, cx: &mut Context<Self>) {
+        let top = self.scroll.bounds().top();
+        match (&mut self.note, &mut self.file) {
+            (Some(s), _) => s.follow_file(page, top, cx),
+            (None, Some(f)) => f.opens_with = Some(Opening::of_file(page)),
+            (None, None) => {}
+        }
+    }
+
+    fn saved_as(&mut self, sent: &TypedInFile, stamp: Stamp) -> bool {
+        let Some(f) = self.file.as_mut().filter(|f| f.path == sent.path) else {
+            return false;
+        };
+        f.looking = None;
+        f.seen = Some(stamp);
+        f.not_live = None;
+        true
+    }
+
+    pub(crate) fn file_has(&mut self, sent: &TypedInFile, saved: Saved, cx: &mut Context<Self>) {
+        if !self.saved_as(sent, saved.stamp) {
+            return;
+        }
+        match self.note.as_mut().filter(|s| !s.says(&sent.text, cx)) {
+            Some(s) => s.agrees_on(&sent.text),
+            None => self.take_page(saved.text, cx),
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn file_is(&mut self, sent: &TypedInFile, saved: Saved, cx: &mut Context<Self>) {
+        if self.saved_as(sent, saved.stamp) {
+            self.take_page(saved.text, cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn follow_typed(&mut self, typed: Option<&Typed>, cx: &mut Context<Self>) {
+        self.hold_file();
+        let Some(f) = &mut self.file else { return };
+        let typed = typed.filter(|t| t.file.path == f.path);
+        let save = Save::of(typed);
+        if f.save != save {
+            f.save = save;
+            cx.notify();
+        }
+        let Some(TypedInFile { base, text, .. }) = typed.map(|t| &t.file) else {
+            return;
+        };
+        if self.has_unsaved_text(cx) {
+            return;
+        }
+        match (&mut self.note, &mut self.file) {
+            (Some(s), _) => s.type_again(base, text, cx),
+            (None, Some(f)) => f.opens_with = Some(Opening::of_typed(base, text)),
+            (None, None) => {}
+        }
+    }
+
+    fn hold_file(&mut self) {
         if self.file.as_ref().map(|f| &f.path) != self.win.live_file.as_ref() {
             self.file = self.win.live_file.clone().map(LiveFile::new);
+            self.note = None;
         }
+    }
+
+    pub(super) fn follow_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hold_file();
         let Some(f) = &self.file else { return };
         if !self.behind_hub {
             let key = SharedString::from(format!("live-file {}", f.path.display()));
@@ -118,17 +269,30 @@ impl ThreadWindow {
         self.lay_page(window);
     }
 
-    fn lay_page(&mut self, window: &Window) {
-        let (k, (pad_x, pad_y)) = (self.laid_out_zoom, ui::NOTE_PAD);
-        let width = self.body_width() - 2. * pad_x;
-        let Some(f) = &mut self.file else { return };
-        f.harvest();
-        let moved = std::mem::take(&mut f.taller_above) * k;
-        f.rows.wrap_at(width);
-        if f.blocks().is_none() {
-            f.span = None;
-            return;
+    pub(super) fn lay_page_from(&mut self, block: usize, window: &Window) {
+        let (k, width) = (self.laid_out_zoom, self.page_width());
+        let page = self.note.as_ref().and_then(note::NoteSlot::page);
+        if let (Some(f), Some(blocks)) = (&mut self.file, page) {
+            f.lay(blocks, width);
+            let top = f.rows.top(block) as f32 + ui::NOTE_PAD.1;
+            f.taller_above = 0.;
+            self.scroll.set_offset(point(px(0.), px(-top * k)));
+            self.lay_page(window);
         }
+    }
+
+    fn page_width(&self) -> f32 {
+        self.body_width() - 2. * ui::NOTE_PAD.0
+    }
+
+    fn lay_page(&mut self, window: &Window) {
+        let (k, width, pad_y) = (self.laid_out_zoom, self.page_width(), ui::NOTE_PAD.1);
+        let page = self.note.as_ref().and_then(note::NoteSlot::page);
+        let (Some(f), Some(blocks)) = (&mut self.file, page) else {
+            return;
+        };
+        f.lay(blocks, width);
+        let moved = std::mem::take(&mut f.taller_above) * k;
         let mut offset = self.scroll.offset();
         if moved != 0. && !self.follow_tail {
             offset.y -= px(moved);
@@ -158,46 +322,16 @@ impl ThreadWindow {
     }
 
     pub(super) fn card_body(&self) -> AnyElement {
-        let Some((f, page)) = (self.file.as_ref()).and_then(|f| Some((f, f.page.as_ref()?))) else {
-            return self.stored_body();
+        let body = match (&self.file, &self.note) {
+            (Some(_), Some(_)) => self.note_body(),
+            _ => self.stored_body(),
         };
-        match &page.shows {
-            Ok(blocks) => self.file_page(f, blocks),
-            Err(why) => (div().size_full().flex().flex_col())
-                .child(ui::diff_banner(&format!("Not live: {why}"), false))
-                .child(div().flex_1().min_h_0().child(self.stored_body()))
+        match self.file.as_ref().and_then(LiveFile::says) {
+            Some(why) => (div().size_full().flex().flex_col())
+                .child(ui::diff_banner(&why, false))
+                .child(div().flex_1().min_h_0().child(body))
                 .into_any_element(),
+            None => body,
         }
-    }
-
-    fn file_page(&self, f: &LiveFile, blocks: &Blocks) -> AnyElement {
-        let (k, (pad_x, pad_y)) = (self.laid_out_zoom, ui::NOTE_PAD);
-        let px_of = |s: &BlockSpan| BlockSpan {
-            above: s.above * f64::from(k),
-            below: s.below * f64::from(k),
-            ..s.clone()
-        };
-        let found = f.found.clone();
-        let words = ui::note_words(blocks)
-            .kept(self.body_width(), false)
-            .span(f.span.as_ref().map(px_of))
-            .on_block_height(Rc::new(move |i, h| {
-                found.borrow_mut().push((i, f32::from(h) / k));
-            }));
-        let margin = self.scroll.bounds().size.height * OVERDRAW;
-        let (scroll, planned) = (self.scroll.clone(), self.scroll.offset().y);
-        div()
-            .relative()
-            .size_full()
-            .child(
-                div()
-                    .id(("scroll", self.win.id as usize))
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .child(div().px(u(pad_x)).py(u(pad_y)).child(words)),
-            )
-            .child(redraw_after_jump(scroll, planned, margin, f.jumped.clone()))
-            .into_any_element()
     }
 }

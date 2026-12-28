@@ -4,6 +4,7 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 
+pub use super::files::TypedInFile;
 pub use super::lost::Of;
 pub use super::lost_answers::LostAnswer;
 pub use super::notes::OtherText;
@@ -95,6 +96,7 @@ pub enum What {
         known: Vec<u64>,
     },
     OtherText(OtherText),
+    File(TypedInFile),
     Step {
         view: Made,
         text: String,
@@ -149,6 +151,7 @@ impl Unsent {
             self.what,
             What::Note { .. }
                 | What::OtherText(_)
+                | What::File(_)
                 | What::Question { view: Some(_), .. }
                 | What::Step { .. }
                 | What::Name {

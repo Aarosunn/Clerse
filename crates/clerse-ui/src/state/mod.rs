@@ -336,6 +336,7 @@ pub struct Model {
     cards_again: std::collections::BTreeMap<clerse_protocol::ViewId, u64>,
     other_texts: Vec<notes::Promised>,
     other_notes: Vec<unsent::Made>,
+    typed_in_files: std::collections::BTreeMap<ViewId, files::Typed>,
     pub(crate) view_calls: Vec<Call>,
     again: Vec<lost::Again>,
     lost_clicks: Vec<lost::LostClick>,
@@ -508,6 +509,7 @@ impl Model {
             cards_again: Default::default(),
             other_texts: vec![],
             other_notes: vec![],
+            typed_in_files: Default::default(),
             view_calls: vec![],
             abouts: Default::default(),
             views_rev: 0,
@@ -955,6 +957,7 @@ mod chats;
 pub(crate) use chats::ADD_VIEWS_WINDOW;
 pub(crate) mod coming;
 mod daemon;
+pub(crate) mod files;
 mod folder;
 mod heard;
 mod keys;
