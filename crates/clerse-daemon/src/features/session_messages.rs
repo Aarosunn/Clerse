@@ -1046,6 +1046,28 @@ mod tests {
     }
 
     #[test]
+    fn the_rows_that_name_a_session_are_no_part_of_the_chat() {
+        let id = "6f1c1a52-0000-4000-8000-000000000001";
+        let title = json!({"type": "custom-title", "customTitle": "br-One", "sessionId": id});
+        let agent = json!({"type": "agent-name", "agentName": "br-One", "sessionId": id});
+        let [asked, said] = [typed("u1", None, "Hi"), says("a1", "u1", "m1", "Hello")];
+        let next = typed("u2", Some("a1"), "And now?");
+        let without = Session::of(&[asked.clone(), said.clone(), next.clone()]).read_whole();
+        let with = [
+            title.clone(),
+            asked,
+            title.clone(),
+            agent.clone(),
+            said,
+            title,
+            agent,
+            next,
+        ];
+        assert_eq!(Session::of(&with).read_whole(), without);
+        assert_eq!(without.len(), 3);
+    }
+
+    #[test]
     fn an_error_of_the_api_is_no_text_of_the_reply() {
         let mut failed = answered_by_the_cli("a1", "u1", "API Error: 529 Overloaded");
         failed["isApiErrorMessage"] = json!(true);

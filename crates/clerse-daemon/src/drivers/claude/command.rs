@@ -227,6 +227,10 @@ pub(crate) fn give_agent_tools(cmd: &mut Command, given: &Given) {
     cmd.args(["--mcp-config", &config.to_string()]);
 }
 
+pub(crate) fn give_name(cmd: &mut Command, name: &str) {
+    cmd.arg(format!("--name={name}"));
+}
+
 pub(crate) fn tell(cmd: &mut Command, setup: &Setup) {
     let figures = setup.figures.then(|| HOW_TO_DRAW.to_owned());
     let told = [figures, setup.folders.where_rules_go()];

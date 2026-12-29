@@ -1,6 +1,6 @@
 use super::command::{
     TASK_LIST_ENV, aside_command, command, describe_command, give_agent_tools, give_folders,
-    give_settings, question_command, spawn_error, tell,
+    give_name, give_settings, question_command, spawn_error, tell,
 };
 use super::lines;
 use super::process::{Live, Printed};
@@ -50,6 +50,7 @@ impl ClaudeSession {
     pub(crate) fn open(
         setup: &Setup,
         origin: &Origin,
+        name: Option<&str>,
         agent_tools: Option<Given>,
         held: Option<Held>,
     ) -> Result<Self, Gone> {
@@ -67,6 +68,9 @@ impl ClaudeSession {
         give_settings(&mut cmd, setup);
         give_folders(&mut cmd, &setup.folders, setup.own_settings);
         tell(&mut cmd, setup);
+        if let Some(name) = name {
+            give_name(&mut cmd, name);
+        }
         if let Some(given) = &agent_tools {
             give_agent_tools(&mut cmd, given);
         }
@@ -413,7 +417,7 @@ mod tests {
             figures: false,
             own_settings: true,
         };
-        let mut session = ClaudeSession::open(&setup, &Origin::New, None, held).unwrap();
+        let mut session = ClaudeSession::open(&setup, &Origin::New, None, None, held).unwrap();
         let prompt = Prompt {
             text: "hi".into(),
             attachments: vec![],
@@ -559,7 +563,7 @@ printf '%s\0' "$@" > "$0.args"
             figures,
             own_settings: own,
         };
-        let mut session = ClaudeSession::open(&setup, &Origin::New, None, None).unwrap();
+        let mut session = ClaudeSession::open(&setup, &Origin::New, None, None, None).unwrap();
         let ended = tokio::time::timeout(Duration::from_secs(8), session.next()).await;
         assert!(ended.expect("it ends").is_err());
 

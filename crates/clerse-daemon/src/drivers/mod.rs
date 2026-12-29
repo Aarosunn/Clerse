@@ -405,7 +405,7 @@ pub(crate) async fn ask_all<T>(
     questions: impl IntoIterator<Item = Question>,
     answers: impl Future<Output = T>,
 ) -> Option<T> {
-    let mut session = (AnySession::open(app, setup, origin).await)
+    let mut session = (AnySession::open(app, setup, origin, None).await)
         .map_err(NotOpen::into_gone)
         .inspect_err(|gone| {
             let (driver, why) = (setup.cli.driver, gone.for_log());
@@ -463,6 +463,7 @@ impl AnySession {
         app: &Arc<App>,
         setup: &Setup,
         origin: &Origin,
+        name: Option<&str>,
     ) -> Result<AnySession, NotOpen> {
         folder_is_there(setup.cwd(), setup.cli.driver)?;
         let is_used = || {
@@ -490,7 +491,7 @@ impl AnySession {
                 }
                 let held = held.filter(|_| now.own_settings);
                 let held = held.map(|held| Box::new(held) as claude::Held);
-                claude::ClaudeSession::open(&now, origin, tools, held)
+                claude::ClaudeSession::open(&now, origin, name, tools, held)
                     .map(|s| AnySession::Claude(Box::new(s)))
                     .map_err(NotOpen::Failed)
             }
