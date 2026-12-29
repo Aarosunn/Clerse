@@ -1286,3 +1286,139 @@ impl Error {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{ClipboardEntry, ClipboardString, ExternalPaths};
+    use std::io::{BufRead as _, BufReader};
+    use std::process::{Child, Command, Stdio};
+
+    struct XServer {
+        process: Child,
+        display: String,
+    }
+
+    impl XServer {
+        fn start() -> Self {
+            let mut process = Command::new("Xvfb")
+                .args(["-displayfd", "1", "-noreset", "-nolisten", "tcp"])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("this test needs Xvfb: install the package xvfb");
+            let mut number = String::new();
+            BufReader::new(process.stdout.take().unwrap())
+                .read_line(&mut number)
+                .unwrap();
+            let display = format!(":{}", number.trim());
+            Self { process, display }
+        }
+
+        /// What a paste gets after another program has copied `offered`: (type, bytes) of each format.
+        fn paste(&self, offered: &[(&str, &[u8])]) -> Vec<ClipboardEntry> {
+            let other_program = Arc::new(Inner::new(&self.display).unwrap());
+            let data = (offered.iter())
+                .map(|(name, bytes)| ClipboardData {
+                    bytes: bytes.to_vec(),
+                    format: (other_program.server.conn)
+                        .intern_atom(false, name.as_bytes())
+                        .unwrap()
+                        .reply()
+                        .unwrap()
+                        .atom,
+                })
+                .collect();
+            other_program
+                .write(data, ClipboardKind::Clipboard, WaitConfig::None)
+                .unwrap();
+            let serving = std::thread::spawn({
+                let other_program = Arc::clone(&other_program);
+                move || serve_requests(other_program).map_err(|error| error.to_string())
+            });
+
+            let app = Clipboard {
+                inner: Arc::new(Inner::new(&self.display).unwrap()),
+            };
+            let pasted = app.get_any(ClipboardKind::Clipboard);
+
+            let window = other_program.server.win_id;
+            other_program.server.conn.destroy_window(window).unwrap();
+            other_program.server.conn.flush().unwrap();
+            serving.join().unwrap().unwrap();
+            pasted.unwrap().into_entries().collect()
+        }
+    }
+
+    impl Drop for XServer {
+        fn drop(&mut self) {
+            self.process.kill().unwrap();
+            self.process.wait().unwrap();
+        }
+    }
+
+    fn files(paths: &[&str]) -> ClipboardEntry {
+        ClipboardEntry::ExternalPaths(ExternalPaths(paths.iter().map(Into::into).collect()))
+    }
+
+    fn text(text: &str) -> ClipboardEntry {
+        ClipboardEntry::String(ClipboardString::new(text.into()))
+    }
+
+    #[test]
+    fn copied_files_are_read_as_files_with_their_text_after_them() {
+        let x = XServer::start();
+        let two = b"file:///tmp/my%20notes.txt\r\nfile:///tmp/a%20folder\r\n";
+        let names = "/tmp/my notes.txt\n/tmp/a folder";
+        assert_eq!(
+            x.paste(&[("UTF8_STRING", names.as_bytes()), ("text/uri-list", two)]),
+            [files(&["/tmp/my notes.txt", "/tmp/a folder"]), text(names)]
+        );
+        assert_eq!(
+            x.paste(&[("text/uri-list", b"file:///tmp/notes.txt\r\n")]),
+            [files(&["/tmp/notes.txt"])],
+            "a program that offers nothing but the files"
+        );
+        assert_eq!(
+            x.paste(&[
+                ("image/png", b"a small preview"),
+                ("text/uri-list", b"file:///tmp/photo.png\r\n"),
+            ]),
+            [files(&["/tmp/photo.png"])],
+            "the file itself, not the preview of it"
+        );
+    }
+
+    #[test]
+    fn what_names_no_files_is_read_as_before() {
+        let x = XServer::start();
+        let link = "https://example.com/a";
+        assert_eq!(
+            x.paste(&[
+                ("text/uri-list", link.as_bytes()),
+                ("UTF8_STRING", link.as_bytes()),
+            ]),
+            [text(link)],
+            "a link"
+        );
+        assert_eq!(
+            x.paste(&[
+                ("text/uri-list", b"file:///tmp/\xff\r\n"),
+                ("UTF8_STRING", b"not UTF-8"),
+            ]),
+            [text("not UTF-8")],
+            "a broken list"
+        );
+        assert_eq!(x.paste(&[("STRING", b"caf\xe9")]), [text("café")]);
+        let picture = Image {
+            id: hash(&b"a picture".to_vec()),
+            format: ImageFormat::Png,
+            bytes: b"a picture".to_vec(),
+        };
+        assert_eq!(
+            x.paste(&[("UTF8_STRING", b"its name"), ("image/png", &picture.bytes)]),
+            [ClipboardEntry::Image(picture.clone())],
+            "a picture goes before its text"
+        );
+    }
+}
