@@ -1645,3 +1645,29 @@ async fn rules_that_codex_does_not_answer_for_send_nothing_and_are_told_again() 
     chat.ends().await;
     chat.runs("x").await;
 }
+
+#[tokio::test]
+async fn an_agent_that_compacts_its_own_thread_takes_no_rules_from_the_chat() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("AGENTS.md"), "be kind").unwrap();
+    let compaction = json!({ "item": { "type": "contextCompaction", "id": "z" } });
+    for (thread, next) in [("c", "turn/start"), ("t", "thread/inject_items")] {
+        let mut chat = chat(Limits::default()).await;
+        chat.setup.folders.clerse = Some(Folder::unread(home.path()));
+        chat.send("hi").unwrap();
+        chat.codex.serves("thread/inject_items", done()).await;
+        let reply = json!({ "result": { "turn": { "id": "x" } } });
+        chat.codex.serves("turn/start", reply).await;
+        chat.codex.tells("turn/started", "t", turn("x", "")).await;
+        let agent = json!({ "item": { "type": "subAgentActivity", "agentThreadId": "c",
+            "kind": "started" } });
+        chat.codex.tells("item/started", "t", agent).await;
+        let method = "item/completed";
+        chat.codex.tells(method, thread, compaction.clone()).await;
+        let end = turn("x", "completed");
+        chat.codex.tells("turn/completed", "t", end).await;
+        while !matches!(chat.next().await, DriverEvent::TurnEnd(_)) {}
+        chat.send("again").unwrap();
+        assert_eq!(chat.codex.sent().await["method"], next, "of {thread}");
+    }
+}

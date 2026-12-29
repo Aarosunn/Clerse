@@ -910,6 +910,8 @@ fn reads_only(fork: &Value) {
     let off: serde_json::Map<_, _> = off.map(|f| (f.into(), false.into())).into_iter().collect();
     assert_eq!(fork["config"]["features"], Value::Object(off));
     assert_eq!(fork["config"]["web_search"], "disabled");
+    let writes = &fork["config"]["sandbox_workspace_write"]["writable_roots"];
+    assert_eq!(*writes, json!([]));
 }
 
 impl Chat {
