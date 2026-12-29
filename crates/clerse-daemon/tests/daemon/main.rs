@@ -21,6 +21,7 @@ mod figures;
 mod folder;
 mod fresh;
 mod harness;
+mod links;
 mod messages;
 mod models;
 mod new_chats;
