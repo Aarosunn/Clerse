@@ -1,4 +1,4 @@
-use clerse_protocol::{Call, Replayed};
+use clerse_protocol::{Call, Event, Replayed, SessionNote};
 use serde_json::json;
 
 use super::*;
@@ -43,6 +43,85 @@ fn lines(m: &Model, id: WinId) -> Vec<(usize, String)> {
         }
     }
     out
+}
+
+#[test]
+fn session_notes_explain_the_reply_above_its_question() {
+    let mut m = chat([1; 3]);
+    for (note, says) in [
+        (None, None),
+        (Some(SessionNote::Unknown), None),
+        (
+            Some(SessionNote::Rewound),
+            Some("in a new session: the terminal went back to an earlier message"),
+        ),
+        (
+            Some(SessionNote::StillWorks),
+            Some("in a new session: the old one still works in the background"),
+        ),
+        (
+            Some(SessionNote::Unread),
+            Some("messages from the terminal may be missing here"),
+        ),
+    ] {
+        m.nodes[3].content.session_note = note;
+        let expected: Vec<_> = says.into_iter().map(|s| (2, s.to_string())).collect();
+        assert_eq!(lines(&m, 1), expected, "{note:?}");
+    }
+}
+
+#[test]
+fn session_notes_repeat_only_after_a_different_or_missing_note() {
+    let mut m = chat([1; 3]);
+    let unread = "messages from the terminal may be missing here";
+    let rewound = "in a new session: the terminal went back to an earlier message";
+    m.nodes[1].content.session_note = Some(SessionNote::Unread);
+    m.nodes[5].content.session_note = Some(SessionNote::Unread);
+
+    m.nodes[3].content.session_note = Some(SessionNote::Unread);
+    assert_eq!(lines(&m, 1), [(0, unread.to_string())]);
+
+    m.nodes[3].content.session_note = None;
+    assert_eq!(
+        lines(&m, 1),
+        [(0, unread.to_string()), (4, unread.to_string())]
+    );
+
+    m.nodes[3].content.session_note = Some(SessionNote::Rewound);
+    assert_eq!(
+        lines(&m, 1),
+        [
+            (0, unread.to_string()),
+            (2, rewound.to_string()),
+            (4, unread.to_string()),
+        ]
+    );
+}
+
+#[test]
+fn a_session_note_goes_between_the_account_and_messages_left_out() {
+    let mut m = chat([1, 4, 4]);
+    m.nodes[3].content.session_note = Some(SessionNote::Unread);
+    m.nodes[3].content.replayed = Some(Replayed {
+        left_out: 12,
+        ..Default::default()
+    });
+    let says = "now on Codex · messages from the terminal may be missing here · 12 older messages left out";
+    assert_eq!(lines(&m, 1), [(2, says.to_string())]);
+}
+
+#[test]
+fn a_session_note_on_a_running_reply_appears_after_an_update() {
+    let mut m = chat([1; 3]);
+    m.nodes[5].status = NodeStatus::Streaming;
+    assert_eq!(lines(&m, 1), []);
+
+    let mut node = m.nodes[5].clone();
+    node.content.session_note = Some(SessionNote::StillWorks);
+    m.apply(Event::NodeUpdated { node });
+
+    let says = "in a new session: the old one still works in the background";
+    assert_eq!(lines(&m, 1), [(4, says.to_string())]);
 }
 
 #[test]
