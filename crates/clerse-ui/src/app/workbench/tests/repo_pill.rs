@@ -3,6 +3,9 @@ use crate::state::tests::project;
 use clerse_protocol::{ChatRepos, Repo};
 use clerse_theme::motion::desktop_asks;
 
+mod lines;
+mod missing;
+
 const PILL: &str = "folder-pill";
 const ADD: &str = "folder-add";
 const POPUP: &str = "folder-popup";
