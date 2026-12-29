@@ -150,7 +150,6 @@ impl Model {
         (self.answers_kept).retain(|id, _| self.lost_answers.contains_key(id));
         self.activity.clear();
         self.leave_modal();
-        self.menu.sheet.rules_sent.clear();
         self.shell_ask = None;
         self.drop_folder_asks();
         self.folder_waits.clear();
@@ -461,6 +460,11 @@ impl Model {
             Call::ProjectAdd { .. } | Call::ProjectCreate { .. } => {
                 menu_live::add_answered(&mut self.menu, call);
             }
+            Call::ProjectUpdate {
+                project_id,
+                rules_go: Some(_),
+                ..
+            } => menu_live::rules_answered(&mut self.menu, *project_id),
             Call::AccountAdd { .. } => {
                 let why = "No answer from the daemon. Try again.".to_string();
                 menu_live::account_answered(&mut self.menu, call, Some(why));

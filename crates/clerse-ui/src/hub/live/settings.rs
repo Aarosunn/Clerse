@@ -107,9 +107,7 @@ pub(super) fn pick_rules(
     if project.rules_go == rules_go && !refused {
         return None;
     }
-    if live.connected {
-        st.sheet.rules_sent.insert(project_id, rules_go);
-    }
+    st.sheet.rules_sent.insert(project_id, rules_go);
     Some(Action::Send(Call::ProjectUpdate {
         project_id,
         collection_id: None,
