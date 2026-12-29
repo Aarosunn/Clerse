@@ -466,14 +466,14 @@ fn folder_row(cx: &Ctx, first: &Agent, open: bool) -> WaitRow {
         })
         .collect();
     let driver = (first.asks_about.as_ref()).map_or(Driver::Claude, |asked| asked.driver);
-    let title = folder_title(driver);
+    let title = folder_title("This folder", driver);
     let who = match names.len() {
         1 => "This agent waits",
         _ => "These agents wait",
     };
     WaitRow {
         glyph: Glyph::Folder,
-        text: s(title),
+        text: title.clone(),
         tag: None,
         place: place(cx, wait),
         since: Some(when::since(first.started_at, cx.live.now_ms, &cx.live.tz)),

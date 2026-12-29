@@ -368,13 +368,13 @@ impl ThreadWindow {
                         .on_click(self.emit_click(WinEvent::Folder(id, about.clone(), choice)))
                         .into_any_element()
                 });
-                let title = crate::derive::folder_title(card.driver);
                 let parts = card
                     .parts
                     .iter()
                     .map(|p| (p.label.clone(), p.texts.clone()));
                 ui::folder_card(
-                    title,
+                    card.title.clone(),
+                    card.shown_path.clone(),
                     parts,
                     card.question.clone(),
                     buttons,

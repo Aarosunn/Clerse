@@ -153,7 +153,8 @@ fn selected_body() -> Div {
             )
         }))
         .child(folder_card(
-                "This folder has its own Claude settings",
+            "api has its own Claude settings",
+            "~/code/api",
             [
                 ("Hook Stop \u{b7} .claude/settings.json".into(), vec!["make lint".into()]),
                 ("Sets variables \u{b7} .claude/settings.json".into(), vec!["RUST_LOG=debug".into(), "PORT=8080".into()]),
