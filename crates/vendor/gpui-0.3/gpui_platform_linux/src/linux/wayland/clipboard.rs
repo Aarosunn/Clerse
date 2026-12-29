@@ -255,3 +255,31 @@ impl Clipboard {
             .unwrap();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::files_in;
+    use std::path::PathBuf;
+
+    #[test]
+    fn files_in_parses_file_uris_and_rejects_other_schemes() {
+        let two =
+            files_in("# comment\r\nfile:///tmp/my%20file.txt\r\n\r\nfile:///tmp/f%C3%BCr.txt\r\n")
+                .unwrap();
+        assert_eq!(
+            two.paths(),
+            &[
+                PathBuf::from("/tmp/my file.txt"),
+                PathBuf::from("/tmp/für.txt"),
+            ]
+        );
+
+        assert_eq!(files_in(""), None);
+        assert_eq!(files_in("# comment\r\n\r\n"), None);
+        assert_eq!(
+            files_in("file:///tmp/one.txt\r\nhttps://example.com\r\n"),
+            None
+        );
+        assert_eq!(files_in("https://example.com\r\n"), None);
+    }
+}
