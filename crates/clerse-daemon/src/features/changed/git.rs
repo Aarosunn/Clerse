@@ -6,6 +6,12 @@ use std::process::Stdio;
 use tokio::process::Command;
 
 const NAMES_PROGRAMS: &str = r"^(filter|lfs\.extension)\.";
+const NAMES_ANOTHER_REPOSITORY: [&str; 4] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+];
 
 pub(super) async fn status(root: &Path) -> Option<Vec<u8>> {
     let config = git(root)
@@ -28,11 +34,14 @@ pub(super) async fn status(root: &Path) -> Option<Vec<u8>> {
     out.status.success().then_some(out.stdout)
 }
 
-fn git(root: &Path) -> Command {
+pub(in crate::features) fn git(root: &Path) -> Command {
     let mut git = Command::new("git");
     git.arg("-C").arg(root);
     git.args(["--no-optional-locks", "-c", "core.fsmonitor=false"]);
     git.env("GIT_NO_LAZY_FETCH", "1");
+    for elsewhere in NAMES_ANOTHER_REPOSITORY {
+        git.env_remove(elsewhere);
+    }
     git.stdin(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true);
@@ -76,12 +85,17 @@ mod tests {
     const IN_A_CHILD: &str = "CLERSE_TEST_WITHOUT_USER_SETTINGS";
 
     fn passes_without_the_users_settings(test: &str) {
+        passes_with(test, &[]);
+    }
+
+    fn passes_with(test: &str, more: &[(&str, &str)]) {
         let (_crate, test) = test.split_once("::").unwrap();
         let mut again = std::process::Command::new(std::env::current_exe().unwrap());
         again.args(["--exact", test]).env_clear();
         let kept = ["PATH", "TMPDIR"].into_iter();
         again.envs(kept.filter_map(|name| Some((name, std::env::var_os(name)?))));
         again.envs(["GIT_CONFIG_NOSYSTEM", "GIT_ATTR_NOSYSTEM", IN_A_CHILD].map(|k| (k, "1")));
+        again.envs(more.iter().copied());
         let output = again.output().unwrap();
         let said = String::from_utf8_lossy(&output.stdout);
         let passed = output.status.success() && said.contains("1 passed");
@@ -266,6 +280,22 @@ mod tests {
             let listed = status(&repo.root).await.unwrap();
             assert_eq!(listed, b" D gone\0 M kept\0?? dir/new\0");
         }
+    }
+
+    #[tokio::test]
+    async fn a_repository_that_the_environment_names_is_not_the_one_looked_at() {
+        if std::env::var_os(IN_A_CHILD).is_none() {
+            let name = "a_repository_that_the_environment_names_is_not_the_one_looked_at";
+            let named = NAMES_ANOTHER_REPOSITORY.map(|name| (name, "/nowhere"));
+            return passes_with(&format!("{}::{name}", module_path!()), &named);
+        }
+        let repo = tempfile::tempdir().unwrap();
+        for args in [&["init", "-q"][..], &["add", "."]] {
+            let done = git(repo.path()).args(args).status().await;
+            assert!(done.unwrap().success(), "{args:?}");
+        }
+        std::fs::write(repo.path().join("new"), "new").unwrap();
+        assert_eq!(status(repo.path()).await.unwrap(), b"?? new\0");
     }
 
     #[test]
