@@ -614,6 +614,39 @@ async fn a_yes_can_be_taken_back_while_its_folder_is_away() {
 }
 
 #[tokio::test]
+async fn a_no_reaches_an_answer_that_moved_on_with_its_link_and_a_yes_does_not() {
+    for has_moved_before in [false, true] {
+        let env = Env::new("allow").await;
+        let mut c = env.client().await;
+        add_hook(&env.proj());
+        let (pid, _) = c.setup(&env.proj()).await;
+        let link = env.proj().canonicalize().unwrap();
+        let real = link.with_file_name("real");
+        let of_link = json!({"project_id": pid, "path": link});
+        say_about(&mut c, of_link.clone(), "yes").await;
+        let from_before = "UPDATE folder_answers SET unresolved = 1";
+        assert_eq!(env.db().change(from_before, []), 1);
+        std::fs::rename(&link, &real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let kept = |says: &str| [(real.to_str().unwrap().to_owned(), says.to_owned())];
+        if has_moved_before {
+            assert_eq!(repo_answers(&mut c).await, kept("yes"));
+        }
+
+        let said = turn_in_settings(&mut c, &link, "no").await;
+        assert_eq!(said, Ok(json!("no")), "{has_moved_before}");
+        assert_eq!(repo_answers(&mut c).await, kept("no"));
+        let told = json!({"event": "folder_answered", "project_id": pid, "path": real,
+            "answer": "no"});
+        while heard(&mut c).await != told {}
+
+        let refused = turn_in_settings(&mut c, &link, "yes").await;
+        assert_eq!(refused, Err("bad_request".into()));
+        assert_eq!(repo_answers(&mut c).await, kept("no"));
+    }
+}
+
+#[tokio::test]
 async fn a_new_answer_ends_the_idle_process_of_another_project_in_that_folder() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;

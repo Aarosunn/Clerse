@@ -71,11 +71,21 @@ impl Folder {
         }
     }
 
-    pub(crate) fn not_behind_a_link(self) -> Self {
-        match self.named == self.real {
-            true => self,
-            false => Self::unread(&self.named),
+    pub(crate) fn where_kept(
+        self,
+        app: &App,
+        driver: Driver,
+        answer: FolderChoice,
+    ) -> Result<Self, RpcError> {
+        if self.named == self.real {
+            return Ok(self);
         }
+        let itself = Self::unread(&self.named);
+        let has_moved = kept(app, &itself, driver)?.is_none();
+        Ok(match has_moved && answer == FolderChoice::No {
+            true => self,
+            false => itself,
+        })
     }
 
     pub(crate) fn unread(path: &Path) -> Self {
