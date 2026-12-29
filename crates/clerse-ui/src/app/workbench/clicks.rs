@@ -780,6 +780,7 @@ impl Workbench {
     }
 
     fn open_plan_card(&mut self, node: NodeId, win: WinId, cx: &mut Context<Self>) {
+        self.leave_full_screen(cx);
         let Some(l) = self.live_mut() else {
             return;
         };
@@ -790,7 +791,6 @@ impl Workbench {
             crate::views::window::reveal(l, v);
         }
         l.dirty = true;
-        self.leave_full_screen(cx);
         if let Some(v) = view {
             self.show_abroad(v, win, cx);
         }
