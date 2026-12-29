@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -147,8 +147,13 @@ impl Model {
     }
 
     pub(super) fn leave_docked_cards(&mut self) {
-        let views = std::mem::take(&mut self.views).into_iter();
+        let views = std::mem::take(&mut self.views);
+        let current_ids: HashSet<_> = views.iter().map(|v| v.id).collect();
+        self.docked_turns
+            .cards_left
+            .retain(|v| !current_ids.contains(&v.id));
         let left: Vec<_> = views
+            .into_iter()
             .filter(|v| is_docked(v) && live_file(self, v).is_some())
             .collect();
         self.docked_turns.cards_left.extend(left);
@@ -171,7 +176,8 @@ impl Model {
             return vec![];
         };
         let mut cards = self.views.iter().chain(&self.docked_turns.cards_left);
-        let new = cards.find(|v| v.id == view).and_then(|v| {
+        let card = cards.find(|v| v.id == view).filter(|v| is_docked(v));
+        let new = card.and_then(|v| {
             let text = shows.text().map(ToString::to_string);
             (text.is_some() && text != v.item.text).then(|| ViewItem {
                 text,
@@ -306,5 +312,85 @@ impl Model {
     pub(super) fn turn_reads_cards(&self, at: NodeId) -> bool {
         let mut held = self.docked_turns.held.iter();
         held.any(|h| self.one_window(h.from, at))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::tests::{model, project};
+    use clerse_protocol::{Event, ViewKind, ViewState};
+
+    #[test]
+    fn a_send_skips_a_card_undocked_or_closed_while_its_file_is_read() {
+        let send = Call::TurnSend {
+            node_id: 1,
+            prompt: "continue".into(),
+            options: Default::default(),
+            attachments: vec![],
+            goes_on: true,
+        };
+        let docked = View {
+            id: 7,
+            project_id: 1,
+            node_id: None,
+            linked_id: Some(1),
+            state: ViewState::Minimised,
+            item: ViewItem {
+                kind: ViewKind::File,
+                title: "notes.md".into(),
+                node_id: None,
+                tool_use_id: None,
+                path: Some("notes.md".into()),
+                text: Some("saved text".into()),
+                media_type: None,
+                data: None,
+                versions: vec![],
+            },
+            place: None,
+            calls: vec![],
+            plan: vec![],
+            created_at: 0,
+            updated_at: 0,
+        };
+        let switches: &[(&[ProjectId], &[ProjectId])] =
+            &[(&[], &[]), (&[2], &[]), (&[2, 1], &[]), (&[2, 1], &[2])];
+        for &(before, after) in switches {
+            for (state, linked_id) in [(ViewState::Open, None), (ViewState::Closed, Some(1))] {
+                let mut m = model();
+                m.projects.push(project(2, "b"));
+                m.apply(Event::ViewUpdated {
+                    view: docked.clone(),
+                });
+                assert_eq!(m.hold_for_docked_files(vec![send.clone()]), []);
+                let work = m.docked_turns.work.as_mut().unwrap().try_recv().unwrap();
+                assert_eq!(work.view, docked.id);
+                assert!(matches!(work.what, Work::Read(path) if path.ends_with("notes.md")));
+
+                for &project in before {
+                    m.open_project(project);
+                }
+                m.apply(Event::ViewUpdated {
+                    view: View {
+                        state,
+                        linked_id,
+                        ..docked.clone()
+                    },
+                });
+                for &project in after {
+                    m.open_project(project);
+                }
+                let calls = m.docked_file_read(work.turn, work.view, Shows::file("read text"));
+                assert_eq!(
+                    calls.as_slice(),
+                    std::slice::from_ref(&send),
+                    "state {state:?}, workspace switches before update {before:?}, after {after:?}"
+                );
+                assert_eq!(
+                    m.hold_for_docked_files(calls).as_slice(),
+                    std::slice::from_ref(&send)
+                );
+            }
+        }
     }
 }
