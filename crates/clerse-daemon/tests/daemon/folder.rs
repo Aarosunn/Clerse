@@ -604,7 +604,8 @@ async fn a_folder_that_is_no_project_has_an_answer_of_its_own_for_each_cli() {
     assert_eq!(refused["error"]["code"], "folder_question");
     assert_eq!(refused["error"]["path"], json!(proj));
 
-    assert_eq!(c.ask("folder.list", json!({})).await, json!([]));
+    let listed = json!([{"path": repo, "answer": "yes"}]);
+    assert_eq!(c.ask("folder.list", json!({})).await, listed);
     let second = c.call("project.add", json!({"path": repo})).await["id"].clone();
     let listed = json!([{"project_id": second, "path": repo, "answer": "yes"}]);
     assert_eq!(c.ask("folder.list", json!({})).await, listed);

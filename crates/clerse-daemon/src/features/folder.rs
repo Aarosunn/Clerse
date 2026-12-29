@@ -352,10 +352,16 @@ pub(crate) fn list(app: &App) -> Result<Vec<FolderAnswered>, RpcError> {
     }
     let folders = folders(app)?;
     let answers = app.store.folder_answers().map_err(internal)?;
-    let mut all = vec![];
-    for (project_id, folder) in folders {
+    let mut of_no_project: BTreeSet<&str> = answers.keys().map(|(path, _)| &**path).collect();
+    let mut asked_about = vec![];
+    for (project_id, folder) in &folders {
         let path = folder.path()?;
-        all.extend(ASKED.into_iter().filter_map(|driver| {
+        of_no_project.remove(path);
+        asked_about.push((*project_id, path));
+    }
+    asked_about.extend(of_no_project.into_iter().map(|path| (NO_PROJECT, path)));
+    let its_answers = |(project_id, path): (ProjectId, &str)| {
+        ASKED.map(|driver| {
             let answer = answers.get(&(path.to_owned(), driver))?.clone();
             Some(FolderAnswered {
                 project_id,
@@ -363,9 +369,10 @@ pub(crate) fn list(app: &App) -> Result<Vec<FolderAnswered>, RpcError> {
                 driver,
                 answer: Answer::parse(answer)?.claude,
             })
-        }));
-    }
-    Ok(all)
+        })
+    };
+    let all = asked_about.into_iter().flat_map(its_answers);
+    Ok(all.flatten().collect())
 }
 
 pub(crate) fn for_turn(app: &App, folders: &Folders, driver: Driver) -> Result<bool, RpcError> {
