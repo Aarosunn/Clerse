@@ -1073,7 +1073,7 @@ mod tests {
         say(&mut run, "the ");
         let (_, told) = events.try_recv().unwrap();
         assert!(matches!(&told.event, Event::AsideDelta { text, .. } if text == "the "));
-        assert!(app.store.erase_chat(head).unwrap());
+        assert!(app.store.erase_chat(head).unwrap().is_some());
         say(&mut run, "answer");
         assert!(events.try_recv().is_err());
         let read = || app.store.get_aside(run.aside.id).unwrap().unwrap();
@@ -1185,7 +1185,7 @@ mod tests {
         let card = figure_in(&app, p, Some(a));
         let mut run = run_of(&app, asked_about(&app, p, Some(b), card));
         app.store.soft_delete_node(a).unwrap();
-        assert!(app.store.erase_chat(a).unwrap());
+        assert!(app.store.erase_chat(a).unwrap().is_some());
         let mut sink = BtwSink {
             app: &app,
             aside: &mut run.aside,

@@ -76,20 +76,24 @@ struct Message {
     undos_that_show_it: Vec<NodeId>,
 }
 
-fn messages_of_chat(tx: &Connection, head: NodeId) -> DbResult<Vec<Message>> {
-    let mut stmt = tx.prepare_cached(&format!(
+pub(super) fn messages_of_chat_sql() -> String {
+    format!(
         "WITH RECURSIVE {ROOT_BRANCHES},
          chat(id, undos) AS (
              SELECT id, IIF(deleted_at IS NOT NULL, id || '/', '') FROM nodes WHERE id = ?1
              UNION SELECT n.id, chat.undos || IIF(n.deleted_at IS NOT NULL, n.id || '/', '')
              FROM chat JOIN nodes n ON n.parent_id = chat.id
              UNION SELECT n.id, chat.undos
-             FROM chat JOIN nodes n ON COALESCE(n.resend_of, n.id) = chat.id
-                                          AND n.id <> chat.id AND n.parent_id IS NULL
+             FROM chat JOIN nodes n ON COALESCE(n.resend_of, n.id) = +chat.id
+                                          AND n.id <> chat.id AND +n.parent_id IS NULL
              UNION SELECT b.id, chat.undos || IIF(b.deleted_at IS NOT NULL, b.id || '/', '')
              FROM chat JOIN root_branches b ON b.made_at = chat.id)
          SELECT id, undos FROM chat"
-    ))?;
+    )
+}
+
+fn messages_of_chat(tx: &Connection, head: NodeId) -> DbResult<Vec<Message>> {
+    let mut stmt = tx.prepare_cached(&messages_of_chat_sql())?;
     stmt.query_map([head], |r| {
         let undos = r.get_ref(1)?.as_str()?.split_terminator('/');
         Ok(Message {

@@ -175,15 +175,20 @@ async fn a_question_becomes_a_branch_also_when_its_figure_is_gone() {
     let (pid, root) = c.setup(&env.proj()).await;
     let reply = c.turn(root, "hi").await;
     for now_a_note in [false, true] {
-        let mut card = figure_card(&mut c, pid, reply).await;
+        let card = figure_card(&mut c, pid, reply).await;
         let ask = json!({"node_id": reply, "prompt": "make it blue", "view_id": card["id"]});
         let a = c.call("aside.ask", ask).await;
         c.call("aside.cancel", json!({"aside_id": a["id"]})).await;
         c.aside_done(a["id"].as_i64().unwrap()).await;
         if now_a_note {
-            card["item"]["kind"] = json!("note");
-            let edit = json!({"view_id": card["id"], "item": card["item"]});
-            c.call("view.update", edit).await;
+            let mut note = card["item"].clone();
+            note["kind"] = json!("note");
+            let edit = json!({"view_id": card["id"], "item": note});
+            let refused = c.try_call("view.update", edit).await;
+            assert_eq!(refused.unwrap_err().0, "bad_request");
+            let by_an_older_daemon = "UPDATE views SET item_json = json_set(item_json, '$.kind', \
+                                      'note') WHERE item_json ->> '$.kind' = 'figure'";
+            env.db().run(by_an_older_daemon);
         } else {
             c.call("view.delete", json!({"view_id": card["id"]})).await;
         }

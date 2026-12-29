@@ -226,6 +226,11 @@ pub(crate) fn update(
     }
     if let Some(mut t) = patch.item {
         check_item(&t)?;
+        if (t.kind == ViewKind::Figure) != (v.item.kind == ViewKind::Figure) {
+            return Err(bad_request(
+                "a figure stays a figure, and no other card becomes one",
+            ));
+        }
         if let Some(n) = t.node_id.filter(|_| t.node_id != v.item.node_id) {
             check_node(app, v.project_id, n)?;
         }

@@ -1,9 +1,12 @@
+use super::super::erased_plans::messages_of_chat_sql;
 use super::super::{NewAside, NewAttachment, NewMessage, Starts, Store};
+use super::{gather, gather_sql};
 use crate::App;
+use crate::features::views;
 use clerse_protocol::{
-    Agent, Attachment, CostReport, Event, Node, NodeContent, NodeId, NodeStatus, Pause,
+    Agent, Attachment, CostReport, ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, Pause,
     PermissionMode, Role, Shell, ToolCall, ToolOutput, TurnOptions, View, ViewId, ViewItem,
-    ViewState, Writer, WrittenBy,
+    ViewKind, ViewState, Writer, WrittenBy,
 };
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -540,7 +543,7 @@ fn an_erased_chat_leaves_no_word_in_the_files_but_what_the_cards_show() {
     let before = c.words_in_the_files();
     let unseen: Vec<_> = c.planted.borrow().difference(&before).cloned().collect();
     assert_eq!(unseen, [""; 0], "planted, but not found in the files");
-    assert!(c.store().erase_chat(c.head).unwrap());
+    assert!(c.store().erase_chat(c.head).unwrap().is_some());
     assert_eq!(c.words_in_the_files(), *c.shown.borrow());
     let log = std::fs::metadata(c.store().log_file()).unwrap();
     assert_eq!(log.len(), 0, "the log is emptied");
@@ -561,7 +564,7 @@ fn the_cards_of_an_erased_chat_show_what_they_did() {
     let before = what_they_show();
     assert_eq!(before.0.iter().filter(|v| v.calls.len() == 1).count(), 2);
     assert!(before.1.is_some());
-    assert!(c.store().erase_chat(c.head).unwrap());
+    assert!(c.store().erase_chat(c.head).unwrap().is_some());
     assert_eq!(what_they_show(), before);
     assert_eq!(c.store().output(c.old_reply, "bare").unwrap(), None);
 }
@@ -581,7 +584,7 @@ fn a_progress_card_on_an_erased_message_keeps_its_plan_until_it_is_deleted() {
             assert!(s.soft_delete_view(card.id).unwrap());
             c.shown.borrow_mut().remove("lastplan");
         }
-        assert!(s.erase_chat(c.head).unwrap());
+        assert!(s.erase_chat(c.head).unwrap().is_some());
         assert_eq!(c.words_in_the_files(), *c.shown.borrow(), "{deleted}");
         if deleted == "after it" {
             let another = c.card(None, json!({"kind": "note", "title": "n"}));
@@ -610,7 +613,7 @@ fn nothing_is_kept_of_a_progress_card_that_is_gone_for_good() {
         assert_eq!(kept(&f), 2);
         f.s.soft_delete_view(gone).unwrap();
         if erased {
-            assert!(f.s.erase_chat(f.branch).unwrap());
+            assert!(f.s.erase_chat(f.branch).unwrap().is_some());
         } else {
             let later = super::super::now_ms() + 1;
             let sql = "UPDATE nodes SET deleted_at = ?1 WHERE id = ?2";
@@ -652,7 +655,7 @@ fn diffs_that_words_or_calls_kept_apart_stay_apart() {
     let calls = cards.each_ref().map(|v| v.calls.len());
     assert_eq!(calls, [2, 1, 1, 1]);
     for time in ["once", "twice"] {
-        assert!(s.erase_chat(head).unwrap());
+        assert!(s.erase_chat(head).unwrap().is_some());
         let now = cards.each_ref().map(|v| s.get_view(v.id).unwrap().unwrap());
         assert_eq!(now, cards, "erased {time}");
     }
@@ -670,7 +673,7 @@ fn the_branches_cut_loose_from_an_erased_chat_go_on() {
     let file: Attachment = s.get_attachment(shared).unwrap().unwrap();
     let sessions = s.current_window_sessions().unwrap();
 
-    assert!(s.erase_chat(c.head).unwrap());
+    assert!(s.erase_chat(c.head).unwrap().is_some());
     assert_eq!(nodes(), before);
     assert_eq!(s.get_attachment(shared).unwrap().unwrap(), file);
     assert_eq!(s.current_window_sessions().unwrap(), sessions);
@@ -707,7 +710,7 @@ fn a_branch_keeps_the_old_session_until_it_has_a_finished_reply() {
         }
         s.clear_window(head, 1, &[], &[branch], 1).unwrap();
         s.soft_delete_node(head).unwrap();
-        assert!(s.erase_chat(head).unwrap());
+        assert!(s.erase_chat(head).unwrap().is_some());
         let session = s.get_node(old).unwrap().unwrap().claude_session_id;
         assert_eq!(session.is_some(), session_stays, "{reply:?}");
         assert_eq!(s.resume_point(old).unwrap().is_some(), session_stays);
@@ -727,7 +730,7 @@ fn an_erased_chat_costs_what_it_did() {
     assert_eq!(before.total_usd, 5.125);
     assert_eq!(before.by_model.len(), 2);
     assert!(before.tokens.is_some());
-    assert!(c.store().erase_chat(c.head).unwrap());
+    assert!(c.store().erase_chat(c.head).unwrap().is_some());
     assert_eq!(names_aside(c.costs()), before);
 }
 
@@ -736,7 +739,7 @@ fn an_erased_message_keeps_its_place_and_how_it_ended() {
     let c = hidden_chat();
     let read = |id| c.store().get_node(id).unwrap().unwrap();
     let before = read(c.last_reply);
-    assert!(c.store().erase_chat(c.head).unwrap());
+    assert!(c.store().erase_chat(c.head).unwrap().is_some());
     let kept = Node {
         content: NodeContent {
             session_epoch: 1,
@@ -762,7 +765,7 @@ fn a_failure_on_the_way_erases_nothing() {
         assert!(c.all_rows() == before, "{table} failed, others changed");
         run("DROP TRIGGER no_update; DROP TRIGGER no_delete".into());
     }
-    assert!(c.store().erase_chat(c.head).unwrap());
+    assert!(c.store().erase_chat(c.head).unwrap().is_some());
 }
 
 #[test]
@@ -777,12 +780,12 @@ fn only_the_head_of_a_hidden_chat_can_be_erased() {
         (deleted_reply, "a deleted message that heads no chat"),
         (9_999, "no message at all"),
     ] {
-        assert!(!s.erase_chat(id).unwrap(), "{what}");
+        assert!(s.erase_chat(id).unwrap().is_none(), "{what}");
     }
     assert!(c.all_rows() == before, "a refused call changed something");
     s.restore_node(c.head).unwrap();
     let before = c.all_rows();
-    assert!(!s.erase_chat(c.head).unwrap(), "restored");
+    assert!(s.erase_chat(c.head).unwrap().is_none(), "restored");
     assert!(c.all_rows() == before, "a refused call changed something");
 }
 
@@ -823,7 +826,7 @@ fn chat_with_branches_at_its_first_message() -> (tempfile::TempDir, Store, NodeI
 fn deleted_branches_at_the_first_message_are_erased_and_a_living_one_stays() {
     let (_dir, s, head, _) = chat_with_branches_at_its_first_message();
     assert_eq!(words_in_the_files(&s).len(), 5 * 3);
-    assert!(s.erase_chat(head).unwrap());
+    assert!(s.erase_chat(head).unwrap().is_some());
     let left = ["living", "livingoutput", "livingreply"].map(str::to_owned);
     assert_eq!(words_in_the_files(&s), left.into());
 }
@@ -832,7 +835,7 @@ fn deleted_branches_at_the_first_message_are_erased_and_a_living_one_stays() {
 fn a_living_branch_at_the_first_message_of_an_erased_chat_keeps_the_repos() {
     let (_dir, s, head, _) = chat_with_branches_at_its_first_message();
     s.add_repo(head, "/repo").unwrap();
-    assert!(s.erase_chat(head).unwrap());
+    assert!(s.erase_chat(head).unwrap().is_some());
     let living = "SELECT id FROM nodes WHERE parent_id IS NULL AND deleted_at IS NULL";
     let living = (s.db()).query_row(living, [], |r| r.get(0)).unwrap();
     assert_eq!(s.repos(living).unwrap(), (head, vec!["/repo".to_owned()]));
@@ -842,7 +845,7 @@ fn a_living_branch_at_the_first_message_of_an_erased_chat_keeps_the_repos() {
 fn a_deleted_branch_at_the_first_message_is_no_chat_to_erase() {
     let (_dir, s, _, deleted) = chat_with_branches_at_its_first_message();
     let before = words_in_the_files(&s);
-    assert!(!s.erase_chat(deleted).unwrap());
+    assert!(s.erase_chat(deleted).unwrap().is_none());
     assert_eq!(words_in_the_files(&s), before);
 }
 
@@ -882,7 +885,7 @@ fn an_erased_plan_stays_only_while_a_card_shows_it() {
         }
         s.soft_delete_node(head).unwrap();
 
-        assert!(s.erase_chat(head).unwrap());
+        assert!(s.erase_chat(head).unwrap().is_some());
         let shown = if newer_plan_is_deleted { first } else { newest };
         let (tasks, _) = s.plan_at(shown).unwrap().unwrap();
         assert_eq!(tasks[0].subject, format!("{MARK}{stays} "));
@@ -962,7 +965,7 @@ impl Family {
 
     fn wipe(&self, chat: NodeId) {
         self.s.soft_delete_node(chat).unwrap();
-        assert!(self.s.erase_chat(chat).unwrap());
+        assert!(self.s.erase_chat(chat).unwrap().is_some());
     }
 
     fn shows_the_old_plan(&self, node: NodeId) -> bool {
@@ -1234,7 +1237,7 @@ fn words_that_wait_in_memory_are_erased_too() {
     s.append_live_text(c.last_reply, &words, &words);
     s.append_live_aside(btw, &words, &words);
     s.set_coming(c.last_reply, Some(Box::new(c.call("coming", "coming"))));
-    assert!(s.erase_chat(c.head).unwrap());
+    assert!(s.erase_chat(c.head).unwrap().is_some());
     s.save_live_text().unwrap();
     s.flush_live_text().unwrap();
     assert_eq!(c.words_in_the_files(), *c.shown.borrow());
@@ -1257,7 +1260,7 @@ fn an_erased_fix_has_no_source() {
     s.flush_live_text().unwrap();
     let before = words_in_the_files(s);
     assert!(before.contains("brokenformula"), "it was stored");
-    assert!(s.erase_chat(c.head).unwrap());
+    assert!(s.erase_chat(c.head).unwrap().is_some());
     s.flush_live_text().unwrap();
     assert_eq!(c.words_in_the_files(), *c.shown.borrow());
 }
@@ -1268,7 +1271,7 @@ fn a_session_told_after_the_erase_is_not_kept() {
     let s = c.store();
     let on = Some(c.last_reply);
     let btw = s.insert_aside(c.project, on, None, "bluer").unwrap();
-    assert!(s.erase_chat(c.head).unwrap());
+    assert!(s.erase_chat(c.head).unwrap().is_some());
     s.set_aside_session(btw.id, &c.word("latesession")).unwrap();
     s.flush_live_text().unwrap();
     assert_eq!(c.words_in_the_files(), *c.shown.borrow());
@@ -1326,7 +1329,7 @@ fn an_erase_leaves_the_figures_of_other_chats_and_counts_as_a_change_of_its_own(
     for id in deleted {
         s.soft_delete_view(id).unwrap();
     }
-    assert!(s.erase_chat(c.head).unwrap());
+    assert!(s.erase_chat(c.head).unwrap().is_some());
     let back = deleted.map(|id| s.restore_view(id).unwrap());
     assert_eq!(back, [true, false], "only its own deleted card is gone");
     assert_eq!(
@@ -1375,9 +1378,9 @@ fn a_purged_reply_leaves_its_figures_to_the_chats_they_are_linked_to() {
     let stranger = node(Role::User);
     assert_ne!(stranger, gone, "a purged id is not given again");
     delete(stranger);
-    assert!(s.erase_chat(stranger).unwrap());
+    assert!(s.erase_chat(stranger).unwrap().is_some());
     assert_eq!([here, there].map(|id| item(id).versions.len()), [1, 1]);
-    assert!(s.erase_chat(c.head).unwrap());
+    assert!(s.erase_chat(c.head).unwrap().is_some());
     assert_eq!([here, there].map(|id| item(id).versions.len()), [0, 1]);
 }
 
@@ -1395,8 +1398,117 @@ fn an_erase_says_when_the_log_could_not_be_emptied() {
     let e = c.store().erase_chat(c.head).unwrap_err().to_string();
     assert!(e.contains("another program"), "{e}");
     drop(reader);
-    assert!(c.store().erase_chat(c.head).unwrap(), "asked again");
+    let mut views = c.store().list_views(c.project).unwrap();
+    views.retain(|v| v.item.kind == ViewKind::Figure);
+    let figures: Vec<_> = views.iter().map(|v| v.id).collect();
+    assert_eq!(figures.len(), 2);
+    let asked_again = c.store().erase_chat(c.head).unwrap().unwrap();
+    assert_eq!(sorted(asked_again.rewritten_cards), figures);
     assert_eq!(c.words_in_the_files(), *c.shown.borrow());
+}
+
+fn sorted(mut cards: Vec<ViewId>) -> Vec<ViewId> {
+    cards.sort_unstable();
+    cards
+}
+
+fn finds_attempts_without_reading_every_message(db: &rusqlite::Connection, sql: &str) {
+    let mut plan = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+    let steps = plan.query_map([1], |r| r.get::<_, String>(3)).unwrap();
+    let steps: Vec<_> = steps.map(Result::unwrap).collect();
+    let by_attempt =
+        |s: &String| s.starts_with("SEARCH n ") && s.contains("nodes_by_first_attempt (");
+    assert!(steps.iter().any(by_attempt), "{steps:#?}");
+    let reads_all = |s: &&String| s.starts_with("SCAN n");
+    assert_eq!(steps.iter().find(reads_all), None, "{steps:#?}");
+}
+
+#[test]
+fn an_erase_gathers_a_chat_without_reading_every_message_for_each_one() {
+    let c = hidden_chat();
+    let db = c.store().db();
+    gather(&db, "id = ?1", c.head).unwrap();
+    finds_attempts_without_reading_every_message(&db, &gather_sql("id = ?1"));
+}
+
+#[test]
+fn the_messages_around_a_progress_card_are_found_without_reading_every_message() {
+    let c = hidden_chat();
+    finds_attempts_without_reading_every_message(&c.store().db(), &messages_of_chat_sql());
+}
+
+#[test]
+fn a_figure_cannot_hide_its_older_texts_from_an_erase_as_a_note() {
+    let c = hidden_chat();
+    let s = c.store();
+    let node = |role, parent| c.add(parent, role, NodeContent::default()).id;
+    let chat = node(Role::User, None);
+    let reply = node(Role::Assistant, Some(chat));
+    let elsewhere = node(Role::User, None);
+    let figure = c.card(
+        Some(reply),
+        json!({"kind": "figure", "title": "f", "text": "new", "versions": [c.word("before")]}),
+    );
+    let about = NewAside {
+        question: "bluer",
+        figure: Some((figure.id, &[c.attach("askedabout")])),
+        ..Default::default()
+    };
+    s.insert_aside_as(None, c.project, Some(elsewhere), None, about)
+        .unwrap();
+    let older = ["askedabout", "askedaboutname", "before"].map(str::to_owned);
+    let older = BTreeSet::from(older);
+    assert!(c.words_in_the_files().is_superset(&older));
+
+    let mut seen = views::Seen::new();
+    views::list(&c.app, c.project, &mut seen).unwrap();
+    let note = views::Patch {
+        item: Some(from_json(
+            json!({"kind": "note", "title": "f", "text": "new"}),
+        )),
+        ..Default::default()
+    };
+    let changed = views::update(&c.app, figure.id, note, &mut seen);
+    s.soft_delete_node(chat).unwrap();
+    assert!(s.erase_chat(chat).unwrap().is_some());
+    let left = c.words_in_the_files();
+    assert_eq!(left.intersection(&older).count(), 0, "{left:?}");
+    assert_eq!(changed.unwrap_err().code, ErrorCode::BadRequest);
+}
+
+#[test]
+fn an_erase_and_a_purge_name_the_cards_they_changed() {
+    let c = hidden_chat();
+    let s = c.store();
+    let add = |role, parent| c.add(parent, role, NodeContent::default()).id;
+    let chat = add(Role::User, None);
+    let reply = add(Role::Assistant, Some(chat));
+    let figure = |of: NodeId| {
+        let item = json!({"kind": "figure", "title": "f", "text": "new", "versions": ["old"],
+            "node_id": of});
+        c.card(None, item).id
+    };
+    let [first, second, gone] = [reply; 3].map(figure);
+    figure(add(Role::User, None));
+    c.card(Some(reply), json!({"kind": "note", "title": "n"}));
+    s.soft_delete_view(gone).unwrap();
+    s.soft_delete_node(chat).unwrap();
+
+    let erased = s.erase_chat(chat).unwrap().unwrap();
+    assert_eq!(sorted(erased.rewritten_cards), [first, second]);
+    assert!(s.get_view(gone).unwrap().is_none());
+
+    let gone = figure(reply);
+    s.soft_delete_view(gone).unwrap();
+    (s.db())
+        .execute("UPDATE nodes SET deleted_at = 1 WHERE id = ?1", [chat])
+        .unwrap();
+    (s.db())
+        .execute("UPDATE views SET deleted_at = 1 WHERE id = ?1", [gone])
+        .unwrap();
+    let purged = s.purge_deleted(2).unwrap();
+    assert_eq!(purged.rows, 2);
+    assert_eq!(sorted(purged.rewritten_cards), [first, second]);
 }
 
 #[test]

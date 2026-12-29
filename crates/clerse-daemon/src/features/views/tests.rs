@@ -1062,7 +1062,7 @@ fn a_progress_card_handed_to_another_chat_shows_the_plan_of_its_own_message() {
         for when in ["visible", "hidden", "erased"] {
             match when {
                 "hidden" => f.deleted_at(old, 1),
-                "erased" => assert!(f.app.store.erase_chat(old).unwrap()),
+                "erased" => assert!(f.app.store.erase_chat(old).unwrap().is_some()),
                 _ => {}
             }
             assert_eq!(f.steps_told(card), told, "{when}");
@@ -1117,7 +1117,7 @@ fn a_progress_card_keeps_the_plan_it_showed_last_when_its_branch_or_chat_goes() 
     assert_eq!(now(), as_shown, "the chat went on");
     f.deleted_at(head, 3);
     assert_eq!(now(), as_shown, "its chat is hidden");
-    assert!(f.app.store.erase_chat(head).unwrap());
+    assert!(f.app.store.erase_chat(head).unwrap().is_some());
     assert_eq!(now(), as_shown, "its chat is erased");
 }
 
@@ -1144,7 +1144,7 @@ fn a_hidden_progress_card_keeps_its_plan_when_a_branch_deleted_before_it_comes_b
     assert_eq!(f.steps_told(below), ["shown"], "deleted once more");
     s.soft_delete_node(head).unwrap();
     assert_eq!(f.steps_told(card), ["shown"], "its chat is hidden");
-    assert!(s.erase_chat(head).unwrap());
+    assert!(s.erase_chat(head).unwrap().is_some());
     assert_eq!(f.steps_told(card), ["shown"], "its chat is erased");
 
     let [_, first] = f.turn(None, NodeContent::default());
@@ -1403,6 +1403,21 @@ fn a_figure_needs_its_text_and_nothing_else_has_versions() {
 }
 
 #[test]
+fn a_figure_stays_a_figure_and_no_other_card_becomes_one() {
+    let f = Fixture::new();
+    let (a_figure, a_note) = (figure("t", &[]), note_item("f", Some("t")));
+    for (is, becomes) in [(&a_figure, &a_note), (&a_note, &a_figure)] {
+        let mut seen = Seen::new();
+        let open = ViewState::Open;
+        let card = super::create(&f.app, f.pid, None, None, open, is.clone(), &mut seen);
+        let card = card.unwrap();
+        let changed = update(&f.app, card.id, set_item(becomes.clone()), &mut seen);
+        assert_eq!(changed.unwrap_err().code, ErrorCode::BadRequest);
+        assert_eq!(f.app.store.get_view(card.id).unwrap(), Some(card));
+    }
+}
+
+#[test]
 fn a_linked_figure_goes_with_the_message_as_its_newest_text() {
     let f = Fixture::new();
     let head = f.node(None, Role::User, NodeContent::default());
@@ -1557,7 +1572,7 @@ fn an_edit_from_before_an_erase_is_refused() {
     let mut listed = Seen::new();
     list(&f.app, f.pid, &mut listed).unwrap();
     f.app.store.soft_delete_node(head.id).unwrap();
-    assert!(f.app.store.erase_chat(head.id).unwrap());
+    assert!(f.app.store.erase_chat(head.id).unwrap().is_some());
     for mut seen in [listed, Seen::new()] {
         let stale = update(&f.app, card.id, set_item(card.item.clone()), &mut seen);
         assert_eq!(stale.unwrap_err().code, ErrorCode::Conflict);
