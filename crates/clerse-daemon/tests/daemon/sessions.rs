@@ -1575,6 +1575,90 @@ async fn a_branch_takes_the_chats_process_over_only_when_no_terminal_can_have_it
 }
 
 #[tokio::test]
+async fn a_branch_begins_in_a_copy_after_a_closed_terminal_and_the_chat_gets_its_messages() {
+    let env = with_uuids("allow", "").await;
+    let mut c = env.client().await;
+    let (pid, _, a1, mut file) = chat_with_a_file(&env, &mut c).await;
+    file.terminal("two", "second");
+
+    let draft = draft_below(&mut c, pid, a1).await;
+    let of_branch = c.turn(draft, "another way").await;
+    assert_eq!(spawns(&env), 2, "log:\n{}", env.log());
+    let argv = env.argv(1);
+    assert!(
+        argv.contains(&format!("--resume {} ", file.session)),
+        "{argv}"
+    );
+    assert!(argv.contains("--fork-session"), "{argv}");
+    assert_ne!(sid_of(&c.nodes(pid).await, of_branch), file.session);
+
+    let a3 = c.turn(a1, "three").await;
+    assert_eq!(said(&mut c, pid, a3).await, WITH_THE_TERMINAL);
+    assert_eq!(sid_of(&c.nodes(pid).await, a3), file.session);
+    goes_on_in(&env.argv(2), &file.session);
+}
+
+#[tokio::test]
+async fn a_branch_begins_in_a_copy_when_the_session_file_leaves_a_doubt() {
+    for doubt in [
+        "a damaged line",
+        "our reply is off the newest line",
+        "the file cannot be read",
+        "a late result of the terminal's tool",
+    ] {
+        let env = with_uuids("allow", "").await;
+        let mut c = env.client().await;
+        let (pid, _, a1, mut file) = chat_with_a_file(&env, &mut c).await;
+        let mut tip = a1;
+        match doubt {
+            "a damaged line" => file.add("{\"type\":\"user\",\"message\":{\"content\":\"Ty\n"),
+            "our reply is off the newest line" => {
+                file.last = None;
+                file.asks("cli", "start over");
+            }
+            "the file cannot be read" => {
+                std::fs::remove_file(&file.path).unwrap();
+                std::fs::create_dir(&file.path).unwrap();
+            }
+            _ => {
+                let call = json!({"type": "tool_use", "id": "t1", "name": "Bash", "input": {}});
+                file.asks("cli", "two");
+                let calls = json!({"role": "assistant", "id": "m2", "content": [call]});
+                file.row("cli", "a2", calls);
+                tip = c.turn(a1, "three").await;
+                file.ours(&env, "three", tip);
+                let result = json!({"type": "tool_result", "tool_use_id": "t1", "content": "ok"});
+                let message = json!({"role": "user", "content": [result]});
+                let row = json!({"type": "user", "uuid": "r2", "parentUuid": "a2",
+                    "sessionId": file.session, "timestamp": "2026-12-25T10:30:00.000Z",
+                    "entrypoint": "cli", "message": message});
+                file.add(&format!("{row}\n"));
+            }
+        }
+        let before = spawns(&env);
+        let draft = draft_below(&mut c, pid, tip).await;
+        let of_branch = c.turn(draft, "another way").await;
+        assert_eq!(spawns(&env), before + 1, "{doubt}: {}", env.log());
+        let argv = env.argv(before);
+        assert!(argv.contains("--fork-session"), "{doubt}: {argv}");
+        let own = sid_of(&c.nodes(pid).await, of_branch);
+        assert_ne!(own, file.session, "{doubt}");
+    }
+}
+
+#[tokio::test]
+async fn a_branch_takes_the_process_over_when_the_file_holds_nothing_from_elsewhere() {
+    let env = with_uuids("allow", "").await;
+    let mut c = env.client().await;
+    let (pid, _, a1, mut file) = chat_with_a_file(&env, &mut c).await;
+    file.asks("clerse", "a turn of our own process");
+    let draft = draft_below(&mut c, pid, a1).await;
+    let of_branch = c.turn(draft, "another way").await;
+    assert_eq!(spawns(&env), 1, "log:\n{}", env.log());
+    assert_eq!(sid_of(&c.nodes(pid).await, of_branch), file.session);
+}
+
+#[tokio::test]
 async fn a_window_without_a_claude_session_has_no_line_and_is_not_open_elsewhere() {
     let mut env = Env::new("allow").await;
     let codex = codex_chats::script(&[codex_chats::START, codex_chats::SAYS_PINEAPPLE]);
