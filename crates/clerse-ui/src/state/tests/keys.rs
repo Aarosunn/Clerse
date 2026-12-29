@@ -1394,8 +1394,9 @@ fn the_line_about_enter_and_esc_goes_with_the_description() {
     for key in ["enter", "escape"] {
         let mut m = model();
         press(&mut m, &["E"]);
-        assert_eq!(m.status, "description: Enter saves, Esc cancels");
+        let sign = "description: Enter saves, Esc cancels";
+        assert_eq!((m.box_sign(), &*m.status), (Some(sign), ""));
         press(&mut m, &[key]);
-        assert_eq!(m.status, "", "after {key}");
+        assert_eq!((m.box_sign(), &*m.status), (None, ""), "after {key}");
     }
 }

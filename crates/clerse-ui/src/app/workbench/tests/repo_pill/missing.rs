@@ -102,6 +102,18 @@ fn a_repo_that_is_found_gone_at_the_send_gives_the_message_back(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn a_repo_that_is_gone_does_not_hide_that_the_box_holds_a_description(cx: &mut TestAppContext) {
+    let (wb, cx) = one_chat(&["/w/api", "/w/web"], cx);
+    hears_back(&wb, cx, &LIST, Ok(looked_up(false)));
+    assert_eq!(box_says(&wb, cx).as_deref(), Some(GONE));
+    cx.simulate_keystrokes("shift-e");
+    let sign = crate::app::workbench::tests::description::SIGN;
+    assert_eq!(box_says(&wb, cx).as_deref(), Some(sign));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(box_says(&wb, cx).as_deref(), Some(GONE));
+}
+
+#[gpui::test]
 fn a_message_behind_a_running_reply_stays_in_the_box_too(cx: &mut TestAppContext) {
     let mut runs = node(2, Some(1), Role::Assistant);
     runs.status = clerse_protocol::NodeStatus::Streaming;
