@@ -521,11 +521,8 @@ impl Workbench {
         l.ui.folded_chats.insert(chat);
         let btw = self.btw.panel.is_some();
         self.shut_left_popups();
-        if let Some(r) = self.perm_reply.take_if(|r| r.win == id) {
-            let words = r.input.read(cx).content.to_string();
-            if let Some(l) = self.live_mut() {
-                l.model.keep_words(&r.request_id, words);
-            }
+        if self.perm_reply.as_ref().is_some_and(|r| r.win == id) {
+            self.put_reply_away(cx);
         }
         if selected || btw {
             window.focus(&self.focus, cx);
@@ -988,6 +985,7 @@ impl Workbench {
             return;
         };
         self.leave_coming(cx);
+        self.put_reply_away(cx);
         let again = (self.live_mut()).and_then(|l| l.model.take_lost_reason(&request_id));
         let several = self.live_ref().is_some_and(|l| l.model.takes_several());
         let input = cx.new(|cx| {
@@ -1015,6 +1013,15 @@ impl Workbench {
         });
         window.focus(&focus, cx);
         self.sync(cx);
+    }
+
+    fn put_reply_away(&mut self, cx: &App) {
+        if let Some(r) = self.perm_reply.take()
+            && let Some(l) = self.live_mut()
+        {
+            let words = r.input.read(cx).content.to_string();
+            l.model.keep_words(&r.request_id, words);
+        }
     }
 
     pub fn show_perm_reply(
