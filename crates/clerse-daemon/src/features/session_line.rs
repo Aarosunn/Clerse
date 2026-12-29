@@ -19,7 +19,7 @@ enum NoSession {
     OfAnAgent,
     OfAnotherCli(String),
     NoneYet,
-    WentOnElsewhere,
+    NotAtItsEnd,
 }
 
 impl NoSession {
@@ -38,8 +38,9 @@ impl NoSession {
             Self::NoneYet => "The last reply has no Claude session yet, so there is none to open \
                               in a terminal"
                 .into(),
-            Self::WentOnElsewhere => "The Claude session of this chat went on in another chat or \
-                                      branch. Send a message here first: then it has its own"
+            Self::NotAtItsEnd => "The Claude session of this chat is also a side question's, or \
+                                  it went on in another chat or branch, or with messages that \
+                                  are deleted. Send a message here first: then it has its own"
                 .into(),
         }
     }
@@ -64,9 +65,9 @@ fn last_session(app: &App, node: NodeId) -> Result<Result<LastSession, NoSession
     let Some(id) = reply.claude_session_id.clone() else {
         return Ok(Err(NoSession::NoneYet));
     };
-    let stands_in = app.store.window_of_session(&id).map_err(internal)?;
-    if stands_in.is_some_and(|window| window != head) {
-        return Ok(Err(NoSession::WentOnElsewhere));
+    let at_its_end = (app.store.ends_session(reply.id, &id, None)).map_err(internal)?;
+    if !at_its_end {
+        return Ok(Err(NoSession::NotAtItsEnd));
     }
     Ok(Ok(LastSession { reply, account, id }))
 }
