@@ -1,7 +1,7 @@
 //! The question about what a folder brings along for Claude (ADR 0032) or Antigravity (ADR 0035).
 //! The daemon refuses what would start a turn with `folder_question`; the call waits here while its
-//! window shows the card, and goes out again with the answer. "Not now" and a lost connection give
-//! a message back to its text box.
+//! window shows the card, and goes out again with the answer or when the folder leaves its chat.
+//! "Not now" and a lost connection give a message back to its text box.
 
 use std::sync::Arc;
 
@@ -85,17 +85,28 @@ impl Model {
         ask.read(about)
     }
 
-    pub(super) fn forget_left_repos(&mut self) {
+    pub(super) fn settle_left_repos(&mut self) {
         let mut asks = std::mem::take(&mut self.folder_asks);
+        let mut free = vec![];
         for ((_, path), ask) in &mut asks {
-            let has_it = |node| {
-                let repos = self.repos_of(node);
-                repos.is_some_and(|repos| repos.iter().any(|r| r.path == *path))
+            ask.added.retain(|a| !self.has_left(a.node, path));
+            let is_free = |k: &mut Kept| {
+                let from = self.waits_at(&k.call);
+                from.is_some_and(|node| self.has_left(node, path))
             };
-            ask.added
-                .retain(|a| Some(a.project_id) != self.project || has_it(a.node));
+            free.extend(ask.kept.extract_if(.., is_free));
         }
         self.folder_asks = asks;
+        for kept in free {
+            let calls = self.turn(kept.call);
+            self.view_calls.extend(calls);
+        }
+    }
+
+    fn has_left(&self, node: NodeId, path: &str) -> bool {
+        let home = self.current_project().and_then(|p| p.home.as_deref());
+        let repos = self.repos_of(node).filter(|_| home != Some(path));
+        repos.is_some_and(|repos| repos.iter().all(|r| r.path != path))
     }
 
     fn path_of(&self, project: ProjectId) -> Option<String> {

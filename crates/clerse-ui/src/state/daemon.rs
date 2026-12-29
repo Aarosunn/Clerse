@@ -735,6 +735,7 @@ impl Model {
         self.nodes_of = Some(project_id);
         self.heard_of(listed);
         self.reorder();
+        self.settle_left_repos();
         if opened {
             calls.extend(self.context_of_windows(|_| true));
         }
