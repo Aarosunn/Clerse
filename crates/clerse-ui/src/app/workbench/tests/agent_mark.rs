@@ -3,16 +3,17 @@ use super::composer::pick_model;
 use super::outline::{LEFT_POPUPS, press_left_popup};
 use super::unsent::{app, chat};
 use super::*;
+use crate::state::side_windows::{SideKey, SideKind};
 use clerse_protocol::{Driver, NodeStatus};
 use clerse_theme::components::{AgentLook, PickAt};
 use clerse_theme::tokens::{
     ACCENT, ACCENT_TEXT, ANTIGRAVITY_COLOURS, AgentColours, BRANCH_WINDOW, BRICK, BUBBLE_FILL,
-    CANVAS_DOT, CHAT_BOX, CHAT_CONTROL, CHAT_LINE, CHAT_METER, CHAT_PILL, CHAT_RAISED, CHAT_WINDOW,
-    CHECKBOX_BORDER, CLAUDE_COLOURS, CLAY_HAIRLINE, CODEX_COLOURS, CREAM, FIGURE_PANEL,
-    FORMULA_UNREAD, Grey, MARK_ANTIGRAVITY_EYE, MARK_CODEX_EYE, MODE_REQUEST, MODE_REQUEST_TEXT,
-    PERM_CARD_LINE, PERM_CARD_TEXT, PILL_FOCUS, POPOUT_LINE, POPOUT_LINE_FOCUS, QUOTE_LINE,
-    SECTION_BOX_DIM_A, SECTION_LINE, SECTION_LINE_WAITING, SEGMENT_SELECTED, SEND_QUIET,
-    SHELL_SURFACE, SIDE_FACTS_LINE, TAB_UNSELECTED_FILL, TEXT, WAIT_COUNTDOWN, color_a,
+    CANVAS_DOT, CHAT_BOX, CHAT_CONTROL, CHAT_LINE, CHAT_METER, CHAT_PILL, CHAT_PILL_HOVER,
+    CHAT_RAISED, CHAT_WINDOW, CHECKBOX_BORDER, CLAUDE_COLOURS, CLAY_HAIRLINE, CODEX_COLOURS, CREAM,
+    FIGURE_PANEL, FORMULA_UNREAD, Grey, MARK_ANTIGRAVITY_EYE, MARK_CODEX_EYE, MODE_REQUEST,
+    MODE_REQUEST_TEXT, PERM_CARD_LINE, PERM_CARD_TEXT, PILL_FOCUS, POPOUT_LINE, POPOUT_LINE_FOCUS,
+    QUOTE_LINE, SECTION_BOX_DIM_A, SECTION_LINE, SECTION_LINE_WAITING, SEGMENT_SELECTED,
+    SEND_QUIET, SIDE_FACTS_LINE, TAB_UNSELECTED_FILL, TEXT, WAIT_COUNTDOWN, color_a,
 };
 
 fn paths_of_mark(cx: &mut VisualTestContext) -> Vec<String> {
@@ -1578,8 +1579,7 @@ fn a_commands_window_has_the_greys_of_its_chats_cli(cx: &mut TestAppContext) {
             });
             assert_eq!(lit, picked, "account {account}, picked: {picked}");
             if agent != AgentLook::Claude {
-                let let_through = [CANVAS_DOT, TAB_UNSELECTED_FILL, SEND_QUIET, SHELL_SURFACE];
-                let browns = browns_other_than(cx, name, &let_through);
+                let browns = browns_of_window(cx, name);
                 assert!(
                     browns.is_empty(),
                     "account {account}, picked: {picked}: {browns:#?}"
@@ -1600,5 +1600,101 @@ fn a_commands_window_has_the_greys_of_its_chats_cli(cx: &mut TestAppContext) {
             t.win_event(crate::chat::window::WinEvent::Select(1), w, cx);
         });
         check(&wb, cx, false);
+    }
+}
+
+fn open_two_tabs(
+    cx: &mut TestAppContext,
+    account: i64,
+    kind: SideKind,
+    tabs: [i64; 2],
+) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = with_left_popups(cx, account);
+    let shells = [3, 4]
+        .map(|id| crate::chat::shells::tests::shell(id, clerse_protocol::ShellStatus::Running));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        (l.model).on_response(&Call::ShellList { node_id: 1 }, Ok(json!(shells)));
+        l.dirty = true;
+    });
+    side::settle(&wb, cx);
+    for tab in tabs {
+        wb.update(cx, |t, cx| t.open_side(SideKey { kind, owner: 1 }, tab, cx));
+        side::settle(&wb, cx);
+    }
+    later(cx, 2000);
+    (wb, cx)
+}
+
+fn press_window(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: u64) {
+    wb.update_in(cx, |t, w, cx| {
+        t.win_event(crate::chat::window::WinEvent::Select(id), w, cx);
+    });
+    later(cx, 2000);
+}
+
+#[gpui::test]
+fn the_tabs_and_the_output_of_a_side_window_have_the_colours_of_its_cli(cx: &mut TestAppContext) {
+    use super::tab_row::{is_filled, is_inked, tab_shapes};
+    super::zoom_places::with_fonts(cx);
+    let agents = ["agent-tab-10", "agent-tab-x-10", "agent-tab-11"];
+    let shells = ["shell-tab-3", "shell-tab-x-3", "shell-tab-4"];
+    for (account, agent) in [(4, AgentLook::Codex), (3, AgentLook::Antigravity)] {
+        for (kind, tabs, [behind, close, front]) in [
+            (SideKind::Agents, [10, 11], agents),
+            (SideKind::Shells, [3, 4], shells),
+        ] {
+            let (wb, cx) = open_two_tabs(cx, account, kind, tabs);
+            is_filled(cx, front, agent.colours().bar);
+            is_inked(cx, front, agent.colours().title);
+            is_filled(cx, behind, agent.grey(CHAT_PILL));
+            if kind == SideKind::Shells {
+                let window = sel(format!("win-{}", crate::chat::side::side_win(kind, 4)));
+                let fills = fills_under(cx, window);
+                let floor = said_as(agent.grey(FIGURE_PANEL));
+                assert!(fills.contains(&floor), "{agent:?}: {fills:?}");
+            }
+
+            let at = cx.debug_bounds(close).unwrap().center();
+            cx.simulate_mouse_move(at, None, Modifiers::default());
+            later(cx, 2000);
+            let shapes = tab_shapes(cx, behind, " path ");
+            let hovered = shapes.iter().flat_map(|(look, _)| colours_in(look));
+            let greys = [CHAT_PILL, CHAT_PILL_HOVER].map(|of| said_as(agent.grey(of)));
+            assert_eq!(hovered.collect::<HashSet<_>>(), greys.into(), "{behind}");
+            let boxes = drawn_in(cx, close).into_iter();
+            let boxes = boxes.filter(|(_, look)| look.contains(" quad "));
+            let fills = boxes.map(|(_, look)| colours_in(&look).swap_remove(0));
+            let grey = said_as(agent.grey(CHAT_METER));
+            assert_eq!(fills.collect::<Vec<_>>(), [grey], "{agent:?}, {close}");
+            cx.simulate_mouse_move(gpui::point(px(1.), px(1.)), None, Modifiers::default());
+
+            press_window(&wb, cx, 1);
+            is_filled(cx, front, TAB_UNSELECTED_FILL);
+            is_filled(cx, behind, agent.grey(CHAT_PILL));
+        }
+    }
+}
+
+#[gpui::test]
+fn a_section_is_tinted_as_its_picked_side_window_and_not_with_a_picked_card(
+    cx: &mut TestAppContext,
+) {
+    let tint_of = |own: AgentColours| {
+        [color_a(own.section_a), color(own.section_line)].map(|c| format!("{c:?}"))
+    };
+    for (account, agent) in OF_EVERY_AGENT {
+        for (kind, tabs) in [(SideKind::Agents, [10, 11]), (SideKind::Shells, [3, 4])] {
+            let (wb, cx) = open_two_tabs(cx, account, kind, tabs);
+            let seen = fill_and_line_of_section(cx, 1);
+            assert_eq!(seen, tint_of(agent.colours()), "{agent:?}, {kind:?}");
+
+            wb.update(cx, |t, cx| t.open_view(1, cx));
+            let view = a_view(1, tool_item(&wb, cx, 0));
+            view_answer(&wb, cx, view);
+            press_window(&wb, cx, crate::viewer::view_win(1));
+            let seen = fill_and_line_of_section(cx, 1);
+            assert_eq!(seen, tint_of(CLAUDE_COLOURS), "{agent:?}, a card");
+        }
     }
 }

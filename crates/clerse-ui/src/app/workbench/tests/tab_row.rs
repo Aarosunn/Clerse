@@ -246,7 +246,11 @@ fn the_tabs_of_an_agents_window_use_the_whole_row(cx: &mut TestAppContext) {
     assert!((row.right() - end).abs() < px(1.), "{row:?} {last:?}");
 }
 
-fn tab_shapes(cx: &mut VisualTestContext, tab: &'static str, kind: &str) -> Vec<(String, f32)> {
+pub(super) fn tab_shapes(
+    cx: &mut VisualTestContext,
+    tab: &'static str,
+    kind: &str,
+) -> Vec<(String, f32)> {
     let scale = cx.update(|w, _| w.scale_factor());
     let at = bounds(cx, tab).map(|v| f32::from(v) * scale);
     let shape = |line: &String| {
@@ -277,7 +281,7 @@ fn quads(cx: &mut VisualTestContext, hex: u32) -> usize {
     cx.scene().iter().filter(quad).count()
 }
 
-fn is_inked(cx: &mut VisualTestContext, tab: &'static str, hex: u32) {
+pub(super) fn is_inked(cx: &mut VisualTestContext, tab: &'static str, hex: u32) {
     let scale = cx.update(|w, _| w.scale_factor());
     let at = bounds(cx, tab).map(|v| f32::from(v) * scale);
     let ink = format!("{:?}", color(hex));
