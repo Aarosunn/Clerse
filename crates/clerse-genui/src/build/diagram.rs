@@ -109,7 +109,7 @@ pub(super) fn outside(s: &str, hit: impl Fn(&str) -> bool) -> Option<usize> {
 }
 
 pub(super) fn arrow(s: &str) -> Option<(usize, usize, bool, bool)> {
-    const FORMS: [(&str, bool, bool); 15] = [
+    const FORMS: [(&str, bool, bool); 16] = [
         ("<-->", true, true),
         ("<->", true, true),
         ("↔", true, true),
@@ -121,6 +121,7 @@ pub(super) fn arrow(s: &str) -> Option<(usize, usize, bool, bool)> {
         ("==>", true, false),
         ("->", true, false),
         ("→", true, false),
+        ("<--", false, true),
         ("<-", false, true),
         ("---", false, false),
         ("--", false, false),
