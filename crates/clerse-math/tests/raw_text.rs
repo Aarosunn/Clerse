@@ -411,3 +411,29 @@ fn a_paste_behind_a_power_follows_typing_in_small_cases() {
         assert_eq!(editor.text(), saved, "{keys} + {text:?}");
     }
 }
+
+#[test]
+fn a_word_pasted_behind_an_index_stays_whole() {
+    for (keys, text, saved) in [
+        ("x_i", "th element", "x_ith element"),
+        ("n_t", "otal is", "n_total is"),
+        ("x_1", "max is", "x_1max is"),
+        ("x_a", "lphabet is", "x_alphabet is"),
+        ("x_i", "th", "x_ith"),
+        ("x_i", "j is", "\\(x_{ij}\\) is"),
+        ("x_1", "23 is", "\\(x_{123}\\) is"),
+        ("x_i", "_max is", "x_i_max is"),
+        ("x_i", ",j is", "\\(x_i\\),j is"),
+        ("x_1", ".5 is", "x_1.5 is"),
+        ("x_ä", "öü is", "x_äöü is"),
+    ] {
+        let mut editor = typed(keys);
+        let before = editor.text();
+        editor.paste(text);
+        assert_eq!(editor.text(), saved, "{keys} + {text:?}");
+        let by_hand = typed(&format!("{keys}{text}"));
+        assert_eq!(by_hand.text(), saved, "{keys}{text} typed by hand");
+        editor.undo();
+        assert_eq!(editor.text(), before, "{keys} + {text:?} taken back");
+    }
+}
