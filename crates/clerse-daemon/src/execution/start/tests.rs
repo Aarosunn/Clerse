@@ -760,6 +760,31 @@ async fn a_call_that_was_being_written_goes_with_a_turn_that_panics() {
     assert_eq!(read().content.coming, None);
 }
 
+#[tokio::test]
+async fn a_reply_that_panics_leaves_its_helper_running() {
+    let (_dir, app, nodes) = chat();
+    let mut reply = app.store.get_node(nodes[3]).unwrap().unwrap();
+    reply.status = NodeStatus::Streaming;
+    app.store.save_node(&reply).unwrap();
+    let slot = app.claim_turn(None, 1).unwrap();
+    slot.writes(reply.id);
+    slot.starts_agents();
+    let helper = app.claim_agent(reply.id, agent_limits(&app).unwrap());
+    let helper = helper.unwrap();
+    let mut events = app.events.subscribe();
+    in_task(&app, reply.clone(), async move {
+        let _slot = slot;
+        panic!("a fault")
+    });
+    let told =
+        async { while !matches!(events.recv().await.unwrap().1.event, Event::Error { .. }) {} };
+    let told = tokio::time::timeout(std::time::Duration::from_secs(5), told).await;
+    told.expect("it is told as failed");
+    let stopped = helper.cancel.notified();
+    let stopped = tokio::time::timeout(std::time::Duration::ZERO, stopped).await;
+    assert!(stopped.is_err(), "the helper goes on");
+}
+
 fn saved_in(app: &App, node: NodeId) -> (Request, SavedPrompt) {
     let saved = saved_prompts::save(app, node, "mine", vec![]).unwrap();
     let asked = saved_message(app, saved.id, TurnOptions::default(), 1).unwrap();

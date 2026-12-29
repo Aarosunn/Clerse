@@ -361,17 +361,18 @@ impl Store {
         Ok(chats)
     }
 
-    pub(crate) fn window_that_started(&self, node: NodeId) -> DbResult<Option<NodeId>> {
+    pub(crate) fn window_whose_cli_runs(&self, node: NodeId) -> DbResult<Option<NodeId>> {
         let mut at = node;
         loop {
             let agent = agent_of(&self.db(), at)?;
             let Some(agent) = agent else {
                 return self.window_head(at);
             };
-            let Some(parent) = self.agent_parent(agent)? else {
+            let in_its_cli = self.agent(agent)?.filter(|a| a.account_id.is_none());
+            let Some(agent) = in_its_cli else {
                 return Ok(None);
             };
-            at = parent;
+            at = agent.parent_node_id;
         }
     }
 

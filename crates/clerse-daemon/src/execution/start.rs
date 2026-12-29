@@ -52,7 +52,8 @@ const DEFAULT_AGENTS_IN_ALL: u64 = 10;
 /// Whatever the chat's own mode is (ADR 0031).
 pub(crate) const AGENT_MODE: PermissionMode = PermissionMode::Auto;
 
-const AGENT_NOTE: &str = "You were started by another chat. Your last message is returned to it.";
+const AGENT_NOTE: &str = "You were started by another chat and go on also when its reply is over. \
+     It fetches your last message.";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct AgentLimits {

@@ -75,6 +75,7 @@ pub(crate) fn wipe(app: &App, node: NodeId) -> Result<Wiped, RpcError> {
     let order = app.clear_changes();
     let head = window(app, node)?;
     refuse_work(app, head)?;
+    app.stop_helpers_in_window_of(head)?;
     let moved = app.store.wipe(head, now_ms()).map_err(internal)?;
     let moved = moved.ok_or_else(|| internal("the chat to wipe is gone"))?;
     chat::end_put_away(app);
@@ -94,12 +95,14 @@ fn refuse_work(app: &App, head: NodeId) -> Result<(), RpcError> {
         ));
     }
     let started_here = |parent: NodeId| {
-        let window = app.store.window_that_started(parent);
+        let window = app.store.window_whose_cli_runs(parent);
         window.map(|window| window == Some(head)).map_err(internal)
     };
     let chat = app.store.agents_chat(head).map_err(internal)?;
     for agent in app.store.agents(chat).map_err(internal)? {
-        if agent.status == AgentStatus::Running && started_here(agent.parent_node_id)? {
+        let is_helper = agent.account_id.is_some();
+        let runs = agent.status == AgentStatus::Running && !is_helper;
+        if runs && started_here(agent.parent_node_id)? {
             return Err(busy(
                 "An agent of this chat still works. Stop it or wait for it, then wipe the chat.",
             ));

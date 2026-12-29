@@ -19,6 +19,7 @@ mod errors;
 mod execution;
 mod features;
 mod in_time;
+use data::store::DbResult;
 use execution::start::AgentLimits;
 use in_time::{InOrder, LockOrder};
 mod lock;
@@ -400,13 +401,41 @@ impl App {
         }
     }
 
-    pub(crate) fn stop_agents(&self, parent: NodeId) {
+    pub(crate) fn close_starts(&self, reply: NodeId) {
         for t in self.turns().iter_mut() {
-            t.closed |= t.starts_for(parent);
-            if t.parent == Some(parent) {
-                t.cancel.notify_one();
+            t.closed |= t.starts_for(reply);
+        }
+    }
+
+    pub(crate) fn while_it_runs<T>(&self, reply: NodeId, work: impl FnOnce() -> T) -> Option<T> {
+        let turns = self.turns();
+        let runs = turns.iter().any(|t| t.starts_for(reply) && !t.closed);
+        runs.then(work)
+    }
+
+    pub(crate) fn stop_helpers(
+        &self,
+        started_by: impl Fn(NodeId) -> DbResult<bool>,
+    ) -> Result<(), RpcError> {
+        let helper = |t: &ActiveTurn| Some((t.parent?, t.cancel.clone()));
+        let helpers: Vec<_> = self.turns().iter().filter_map(helper).collect();
+        let mut all = Ok(());
+        for (reply, cancel) in helpers {
+            match started_by(reply) {
+                Ok(true) => cancel.notify_one(),
+                Ok(false) => {}
+                Err(e) => {
+                    let why = format!("an agent may still run there, its chat cannot be read: {e}");
+                    all = Err(errors::internal(why));
+                }
             }
         }
+        all
+    }
+
+    pub(crate) fn stop_helpers_in_window_of(&self, node: NodeId) -> Result<(), RpcError> {
+        let head = |id| self.store.window_head(id);
+        self.stop_helpers(|reply| Ok(head(reply)? == head(node)?))
     }
 
     pub(crate) fn runs_agents(&self, parent: NodeId) -> bool {
@@ -514,21 +543,11 @@ impl App {
     }
 
     fn cancel(&self, which: impl Fn(&ActiveTurn) -> bool) -> bool {
-        let mut turns = self.turns();
         let mut notified = false;
-        let mut stopped = vec![];
-        for t in turns.iter_mut() {
-            if which(t) {
-                t.cancel.notify_one();
-                t.closed = true;
-                stopped.extend(t.reply.filter(|_| t.starts_agents));
-                notified = true;
-            }
-        }
-        for t in turns.iter() {
-            if t.parent.is_some_and(|p| stopped.contains(&p)) {
-                t.cancel.notify_one();
-            }
+        for t in self.turns().iter_mut().filter(|t| which(t)) {
+            t.cancel.notify_one();
+            t.closed = true;
+            notified = true;
         }
         notified
     }

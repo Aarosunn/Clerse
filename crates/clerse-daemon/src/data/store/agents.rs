@@ -1,3 +1,4 @@
+use super::settings::set_setting_on;
 use super::{
     DbResult, NODE_SELECT, Store, chat_of, enum_str, insert_node_on, node_from_row, repos, to_json,
 };
@@ -137,6 +138,8 @@ fn save_agent_on(db: &Connection, a: &Agent, native_id: Option<&str>) -> DbResul
     )
 }
 
+const GIVEN_TO: &str = "given_to";
+
 const IN_ITS_CLI: &str = "json_extract(info_json, '$.account_id') IS NULL";
 
 impl Store {
@@ -213,6 +216,8 @@ impl Store {
         let reply = node(Some(task.id), Role::Assistant, NodeStatus::Streaming, reply)?;
         agent.child_node_id = Some(task.id);
         let agent = save_agent_on(&tx, &agent, None)?;
+        let no_one = Value::Array(vec![]);
+        set_setting_on(&tx, &format!("node:{}", reply.id), GIVEN_TO, &no_one)?;
         tx.commit()?;
         self.to_disk.notify_one();
         Ok((agent, task, reply))
@@ -227,6 +232,28 @@ impl Store {
             Some(now) => filed(now, &a),
             None => a,
         }))
+    }
+
+    pub(crate) fn given_to(&self, helper: &Agent) -> DbResult<Option<Vec<NodeId>>> {
+        let Some(reply) = helper.reply_node_id else {
+            return Ok(None);
+        };
+        let given = self.get_setting(&format!("node:{reply}"), GIVEN_TO)?;
+        Ok(given.and_then(|v| serde_json::from_value(v).ok()))
+    }
+
+    pub(crate) fn give(&self, helpers: &[&Agent], to: NodeId) -> DbResult<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        for reply in helpers.iter().filter_map(|a| a.reply_node_id) {
+            tx.execute(
+                "UPDATE settings SET value_json = json_insert(value_json, '$[#]', ?3)
+                 WHERE scope = 'node:' || ?1 AND key = ?2
+                   AND ?3 NOT IN (SELECT value FROM json_each(value_json))",
+                params![reply, GIVEN_TO, to],
+            )?;
+        }
+        tx.commit()
     }
 
     pub(crate) fn refile_agent(&self, id: AgentId, parent: NodeId) -> DbResult<()> {
@@ -518,6 +545,34 @@ mod tests {
         assert_eq!(end(Some(parent)), [theirs.id]);
         assert_eq!(end(Some(run.id)), [inner.id]);
         assert_eq!(end(None), [ours.id]);
+    }
+
+    #[test]
+    fn a_helper_keeps_every_reply_that_has_its_result_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("clerse.db")).unwrap();
+        let p = s.add_project("/tmp/given", "demo").unwrap().id;
+        let parent = reply(&s, p, None, NodeContent::default());
+        let start = |call| {
+            let helper = Agent {
+                project_id: p,
+                account_id: Some(1),
+                ..agent(0, parent, call)
+            };
+            let empty = NodeContent::default;
+            s.insert_agent(&helper, empty(), empty()).unwrap().0
+        };
+        let [a, b, older] = ["a", "b", "older"].map(start);
+        let scope = format!("node:{}", older.reply_node_id.unwrap());
+        let noted = "DELETE FROM settings WHERE scope = ?1 AND key = 'given_to'";
+        assert_eq!(s.db().execute(noted, [scope]).unwrap(), 1);
+        let given = |helper| s.given_to(helper).unwrap();
+        assert_eq!((given(&a), given(&older)), (Some(vec![]), None));
+        s.give(&[&a, &older], 7).unwrap();
+        s.give(&[&a, &b], 8).unwrap();
+        s.give(&[&a], 7).unwrap();
+        assert_eq!(given(&a), Some(vec![7, 8]));
+        assert_eq!((given(&b), given(&older)), (Some(vec![8]), None));
     }
 
     #[test]

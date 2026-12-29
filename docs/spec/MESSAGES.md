@@ -104,9 +104,10 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 ## Helpers (ADR 0042)
 
 - 3 per chat (`global/max_agents_per_chat`), 10 in all (`global/max_agents`). A helper starts none.
-- A helper no longer ends with the reply that started it. It ends by itself, by Stop in its chat, when the chat is deleted or cleared, or with the daemon.
-- The chat gets a note when a helper or a command in the background is done, unless it has the result already (`agent_result`, or its CLI told it).
-- A helper or command that says nothing for 5 minutes: a note to the chat. After 15 minutes: one more. After 20: the user is told in the app, the chat no longer.
+- A helper does not end with the reply that started it. It ends by itself, by Stop in its chat, when the chat is deleted, cleared or wiped, or with the daemon.
+- `agent_result` finds every helper of the chat's present line since the last `/clear`. Without numbers it answers for those that run and those whose result no reply on this line has: a result that only a replaced reply took is offered again.
+- (Designed) The chat gets a note when a helper or a command in the background is done, unless it has the result already (`agent_result`, or its CLI told it).
+- (Designed) A helper or command that says nothing for 5 minutes: a note to the chat. After 15 minutes: one more. After 20: the user is told in the app, the chat no longer.
 
 ## Schedules (ADR 0041)
 
@@ -167,7 +168,7 @@ All `global`, `null` = default, checked by `settings.set`.
 | The two doors, `spawn_agent` and `agent_result` with the switch `agents_may_start`, `send_message` with `agents_may_write`, `open_chat` and `branch_chat` with theirs | built |
 | Which chats stand on a canvas (`canvas.chats`, `canvas.show`, `canvas.pin`), who leaves when another comes, `max_canvas_chats`, and in the app the pin, the closed chats behind the chat's name, and the word why no chat can come | built |
 | The inbox: `message.*`, taking, pausing, 10 in a row, Auto for what another chat wrote. The user and other chats write into it; the app does not show it yet | built |
-| The limits for helpers, `max_agents_per_chat` and `max_agents` | built |
+| The limits for helpers, `max_agents_per_chat` and `max_agents`; helpers that go on after their reply | built |
 | Everything else on this page | designed |
 
 Not planned here: remote control, messages into a running reply, questions answered by a copy of a chat.

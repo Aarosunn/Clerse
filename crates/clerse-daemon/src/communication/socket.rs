@@ -10,8 +10,8 @@ use crate::features::folder::{self, Folder};
 use crate::features::repos::Look;
 use crate::features::{
     accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, describe,
-    files, inbox, links, mode, projects, repos, saved_prompts, session_files, session_line,
-    session_open, shells, usage, wipe,
+    files, inbox, links, mode, projects, reports, repos, saved_prompts, session_files,
+    session_line, session_open, shells, usage, wipe,
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
@@ -1113,21 +1113,24 @@ fn stop(app: &Arc<App>, node_id: Option<NodeId>) -> Result<(), RpcError> {
 
 fn stop_running(app: &Arc<App>, node_id: Option<NodeId>) -> Result<(), RpcError> {
     let stopped = node_id.is_some_and(|id| app.cancel_turn_of(id));
-    shells::untell(app, node_id, None)?;
+    let untold = shells::untell(app, node_id, None);
     let Some(id) = node_id else {
         let replies = app.replies();
         app.cancel_turns(None);
         let agents = replies.iter().map(|&reply| Pool::stop_agents(app, reply));
-        return agents.fold(Ok(()), Result::and);
+        return agents.fold(untold, Result::and);
     };
     if stopped {
-        return Pool::stop_agents(app, id);
+        let agents = Pool::stop_agents(app, id).and(app.stop_helpers_in_window_of(id));
+        return untold.and(agents);
     }
     let _order = app.clear_changes();
     let head = mode::window_head(&app.store, id)?;
     let found = app.find_windows();
     let stopped = app.cancel_turns(Some(head));
-    Pool::stop_agents(app, id).and(if stopped { Ok(()) } else { found })
+    let agents = Pool::stop_agents(app, id).and(app.stop_helpers_in_window_of(id));
+    let found = if stopped { Ok(()) } else { found };
+    untold.and(agents).and(found)
 }
 
 fn stop_started(app: &App, node_id: Option<NodeId>, started: &[Started]) -> Result<(), RpcError> {
@@ -1161,6 +1164,8 @@ fn stop_started(app: &App, node_id: Option<NodeId>, started: &[Started]) -> Resu
                 true => Pool::stop_agents(app, reply),
                 false => Pool::stop_what_follows(app, reply),
             });
+            let follows = |by| reports::lead_from(&app.store, reply, by);
+            agents = agents.and(app.stop_helpers(follows));
         }
     }
     drop(order);
