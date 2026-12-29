@@ -40,7 +40,7 @@ impl Workbench {
                     && !l.model.help
                     && key != "ctrl-c"
                     && !to_text
-                    && (held || l.guard.blocks(l.now_ms()))
+                    && (held || l.guard_blocks())
         };
         let decision =
             matches!(key, "y" | "a" | "n" | "d" | "r" | "enter" | " ") || key.parse::<u8>().is_ok();
@@ -544,7 +544,7 @@ impl Workbench {
         {
             cx.stop_propagation();
             l.sync_guard();
-            if e.is_held || l.guard.blocks(l.now_ms()) {
+            if e.is_held || l.guard_blocks() {
                 l.model.status = JUST_CAME.into();
                 l.restart_guard();
                 l.dirty = true;
@@ -591,6 +591,7 @@ impl Workbench {
             && let Some(l) = self.live_mut()
         {
             l.restart_guard();
+            cx.notify();
         }
     }
 
