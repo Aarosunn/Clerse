@@ -20,7 +20,6 @@ branch" and pin (owner, 2026-12-05 and 2026-12-07); a side question may tick the
 6. **Old recordings in the public git history** hold a login's expiry time, a socket path and real limit values. A search found no token, mail address or name. The files of today are clean; it is the commits before 2026-12-08 of these recordings in `dev/fixtures/claude/`: `api_error`, `aside_A`, `aside_deny`, `attach`, `bg_idle`, `btw_fork_notasks`, `btw_tasks`, `fork_at`, `multiturn`, `plan`, `plan_tasks`. Rewrite the history, or leave it? Recommended: rewrite once, before others clone it.
 7. **Side questions read files without a card.** They can also run what your allow rules permit. Sign this off (ADR 0007 in `docs/spec/DECISIONS.md`)? Only the CLI's own refusal stops it from writing. Recommended: yes. (tour: btw-tools)
 8. **Task changes made by a side question.** Only ticks reach the chat's plan; new, renamed or deleted tasks do not. Mirror the rest, or leave it? Recommended: leave it. (`crates/clerse-daemon/src/features/plan.rs:108`) (tour: btw-tasks)
-9. **Stop also ends the chat's agents.** Keep, or give agents their own Stop? Recommended: keep.
 10. **Replies started by an agent's end** have no limit on their number. Add one? Recommended: no, but watch the cost.
 11. **Daemon crash.** Should the app start it again by itself, or keep offering "Try again"? Recommended: keep the button, so that a crash is seen.
 12. **Codex asks for every `git commit`.** Leave, or allow it by a rule? Recommended: leave.
@@ -71,7 +70,7 @@ Worst first. "Job n" means that part 3 has the fix as a job.
 28. **Found on 23 December with the real Claude** (seen, not looked up further):
     - After you refuse an agent's request in your own words, the chat above does not know it and offers to undo the agent's work.
     - "Stop" while `/compact` and a question wait puts both into the text box as one text; Enter then sends them as one. Fix: ask again as two turns.
-    - One agent alone cannot be stopped in the app: Ctrl+C in its window stops the reply and all agents (`crates/clerse-ui/src/state/keys.rs`, `stop_turn`). The daemon can stop an individual agent only if it runs that agent itself. Claude's own agents still have no individual Stop.
+    - Claude's own agents cannot be stopped one at a time: Ctrl+C in the window of one stops the reply and all agents (`crates/clerse-ui/src/state/keys.rs`, `stop_turn`). Whether Claude can end one of them alone was never recorded.
     - A command of 40 lines pushes the buttons out of sight.
     - "Changed by commands" is missing when the daemon was killed during the reply and can name files of other chats when marked "Maybe" (Codex test, F69 to F71).
     - The line from a card to another chat runs over that chat's text and strikes a line through.

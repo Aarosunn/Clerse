@@ -8,8 +8,8 @@ use crate::chat::pane::WindowKind;
 use crate::chat::side::{
     self, AgentFacts, Entry, Facts, Head, ShellFacts, ShellTime, Side, Tab, side_win,
 };
-use crate::state::sentence;
 use crate::state::side_windows::{SideId, SideKey, SideKind, SideTabs};
+use crate::state::{sentence, stops_alone_at};
 
 pub type Sides = HashMap<SideKey, Vec<Entry>>;
 
@@ -451,6 +451,7 @@ fn agent_body(
     let facts = AgentFacts {
         task: first_line(asked_of(model, a)),
         mark: e.mark,
+        stops: stops_alone_at(a).is_some(),
         steps: plan_steps(&a.steps),
         nums,
         why: (e.mark.hot() && !e.now.is_empty() && e.now != side::state_word(e.mark))

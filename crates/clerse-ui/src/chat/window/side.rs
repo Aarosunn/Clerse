@@ -54,15 +54,17 @@ impl ThreadWindow {
     }
 
     pub(super) fn side_facts(&self) -> Option<gpui::Div> {
-        let f = match &self.win.side.head.as_ref()?.facts {
+        let head = self.win.side.head.as_ref()?;
+        let stop = |id: &'static str| {
+            let hit = WinEvent::Side(self.win.id, SideHit::Stop(head.shown));
+            ui::quiet_button(id, "Stop", SIDE_NOTE, self.shown_agent())
+                .on_click(self.emit_click(hit))
+                .into_any_element()
+        };
+        let f = match &head.facts {
             Facts::Agent(f) => f,
             Facts::Shell(f) => {
                 let running = matches!(f.time, ShellTime::Since(_));
-                let stop = running.then(|| {
-                    ui::quiet_button("shell-stop", "Stop", SIDE_NOTE, self.shown_agent())
-                        .on_click(self.emit_click(WinEvent::Side(self.win.id, SideHit::Stop)))
-                        .into_any_element()
-                });
                 let time = match &f.time {
                     ShellTime::Ran(t) => RunTime::Over(t.clone().into()),
                     &ShellTime::Since(at) => RunTime::Going(
@@ -75,7 +77,7 @@ impl ThreadWindow {
                     f.mark,
                     f.state.clone().into(),
                     time,
-                    stop,
+                    running.then(|| stop("shell-stop")),
                     self.shown_agent(),
                 ));
             }
@@ -91,6 +93,7 @@ impl ThreadWindow {
                 nums: f.nums.clone().into(),
                 why: f.why.clone().map(Into::into),
             },
+            f.stops.then(|| stop("agent-stop")),
             self.shown_agent(),
         ))
     }

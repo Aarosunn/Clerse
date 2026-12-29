@@ -975,6 +975,7 @@ fn method_name(call: &Call) -> String {
 
 mod about;
 mod agents;
+pub(crate) use agents::stops_alone_at;
 mod answer;
 pub(crate) mod away;
 pub use about::DESCRIPTION_MAX;

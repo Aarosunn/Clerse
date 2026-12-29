@@ -1,5 +1,10 @@
 use super::*;
-use clerse_protocol::{Agent, AgentId};
+use clerse_protocol::{Agent, AgentId, AgentStatus};
+
+pub(crate) fn stops_alone_at(a: &Agent) -> Option<NodeId> {
+    a.account_id?;
+    a.child_node_id.filter(|_| a.status == AgentStatus::Running)
+}
 
 #[derive(Default)]
 pub(super) struct AgentChats(HashMap<AgentId, AgentChat>);
@@ -85,6 +90,25 @@ impl Model {
             agent = Some(up);
         }
         agent.map_or(node, |a| a.parent_node_id)
+    }
+
+    pub fn stop_agent(&mut self, id: AgentId) -> Vec<Call> {
+        if !self.connected {
+            self.status = "not connected".into();
+            return vec![];
+        }
+        let found = match self.agent(id) {
+            Some(a) if a.status != AgentStatus::Running => return vec![],
+            a => a.and_then(|a| Some((stops_alone_at(a)?, format!("stopping {}", a.description)))),
+        };
+        let Some((node_id, said)) = found else {
+            self.status = "cannot stop this agent alone: its chat is not known".into();
+            return vec![];
+        };
+        self.status = said;
+        vec![Call::TurnCancel {
+            node_id: Some(node_id),
+        }]
     }
 
     pub fn agent_of_call(&self, node: NodeId, call: &str) -> Option<&Agent> {
