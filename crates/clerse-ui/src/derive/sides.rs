@@ -185,7 +185,10 @@ pub(super) fn window(
                 tabs: open.tabs.iter().filter_map(tab).collect(),
                 shown: open.shown,
                 facts,
-                agent: shown.whose.as_ref().map(|(look, _)| *look),
+                agent: match key.kind {
+                    SideKind::Shells => Some(owner.agent()),
+                    SideKind::Agents => shown.whose.as_ref().map(|(look, _)| *look),
+                },
             })),
         },
         ..Win::new(id, WinKind::Thread, shown.name.clone(), rect, body)
