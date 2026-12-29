@@ -1,6 +1,6 @@
 use super::*;
 use crate::data::store::{AccountRow, NewMessage, Starts, Taken};
-use crate::drivers::Origin;
+use crate::drivers::{Origin, Purpose};
 use crate::features::attachments::new_attachment;
 use crate::features::chat::{BranchAt, create_branch};
 use crate::features::clear::clear_window;
@@ -1044,5 +1044,26 @@ async fn what_the_terminal_said_changes_neither_whose_turn_it_is_nor_the_picks()
         assert_eq!(sent.permission_mode, Some(runs_in));
         let picks = (sent.model.as_deref(), sent.effort.as_deref());
         assert_eq!(picks, (Some("haiku"), Some("low")));
+    }
+}
+
+#[tokio::test]
+async fn a_mode_that_is_set_while_a_message_is_on_its_way_counts_for_it() {
+    let (auto, bypass) = (PermissionMode::Auto, PermissionMode::Bypass);
+    for (before, now) in [(bypass, auto), (auto, bypass)] {
+        let (_dir, app, [head, .., last]) = chat();
+        mode::set_mode(&app, head, before, None).unwrap();
+        let asked = send_from(last);
+        let (mut place, wrong) = find(&app, &asked).unwrap();
+        let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+        let mut plan = plan(&app, &place, epoch, &asked).unwrap();
+        assert_eq!(plan.mode, before);
+        mode::set_mode(&app, head, now, None).unwrap();
+        let stored = store_planned(&app, &mut place, &mut plan, asked, &slot).unwrap();
+        assert_eq!(stored.user.content.permission_mode, Some(now));
+        assert_eq!(
+            (plan.mode, plan.setup.purpose),
+            (now, Purpose::Chat { mode: now })
+        );
     }
 }
