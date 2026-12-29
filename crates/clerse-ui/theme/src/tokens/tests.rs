@@ -65,6 +65,8 @@ fn codex_and_antigravity_have_the_settled_colours() {
         assert_eq!(window, [greys[0]; 2], "{agent:?}: the window");
         let line = [CHAT_LINE, CLAY_HAIRLINE].map(|of| agent.grey(of));
         assert_eq!(line, [greys[1]; 2], "{agent:?}: its line, picked or not");
+        let card = agent.grey(PERM_CARD_LINE);
+        assert_eq!(card, greys[1], "{agent:?}: the line of a card");
         let boxes = [CHAT_BOX, PILL_FOCUS, BUBBLE_FILL].map(|of| agent.grey(of));
         assert_eq!(boxes, [greys[2]; 3], "{agent:?}: the box and a message");
         assert_eq!([own.key, own.key_ink], bar, "{agent:?}: the key cap");
@@ -123,6 +125,7 @@ fn a_claude_chat_keeps_its_colours() {
         (FAN_BUTTON_ON, 0x3C3735),
         (FAN_BUTTON_ON_LINE, 0x5C5652),
         (PERM_CARD_BG, 0x272221),
+        (PERM_CARD_LINE, 0x5A3A32),
         (WAIT_KBD, 0x45403D),
         (PERM_DIFF_BG, 0x1C1817),
         (PERM_DIFF_GAP, 0x201C1B),

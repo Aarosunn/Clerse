@@ -160,8 +160,8 @@ fn selected_body() -> Div {
             .into_iter(),
             "Use them? 1 hook. Hooks and servers run by themselves, without a card.".into(),
             [
-                perm_button("Yes, use them", true).into_any_element(),
-                perm_button("No, leave them out", false).into_any_element(),
+                perm_button("Yes, use them", true, AgentLook::Claude).into_any_element(),
+                perm_button("No, leave them out", false, AgentLook::Claude).into_any_element(),
             ],
             "What you sent waits for the answer.",
             AgentLook::Claude,

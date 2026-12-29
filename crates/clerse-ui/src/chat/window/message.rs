@@ -361,7 +361,7 @@ impl ThreadWindow {
                 answers.extend(can_wait.then_some(("Not now", "later", None)));
                 let about = (card.driver, card.path.to_string());
                 let buttons = answers.into_iter().map(|(label, name, choice)| {
-                    ui::perm_button(label, choice == Some(Yes))
+                    ui::perm_button(label, choice == Some(Yes), agent)
                         .id(("folder", name.len()))
                         .debug_selector(move || format!("folder-{name}-{id}"))
                         .on_click(self.emit_click(WinEvent::Folder(id, about.clone(), choice)))

@@ -36,9 +36,19 @@ pub struct CardKey {
     pub agent: AgentLook,
 }
 
+fn lit_key(agent: AgentLook) -> (u32, u32) {
+    match agent {
+        AgentLook::Claude | AgentLook::Other => (MODE_REQUEST, MODE_REQUEST_TEXT),
+        AgentLook::Codex | AgentLook::Antigravity => {
+            let own = agent.colours();
+            (own.key, own.key_ink)
+        }
+    }
+}
+
 fn perm_kbd(of: CardKey) -> Div {
     let (bg, fg) = if of.primary {
-        (MODE_REQUEST, MODE_REQUEST_TEXT)
+        lit_key(of.agent)
     } else {
         (of.agent.grey(WAIT_KBD), PERM_CARD_TEXT)
     };
@@ -226,7 +236,7 @@ fn perm_box(agent: AgentLook) -> Div {
         .rounded(u(9.))
         .bg(color(agent.grey(PERM_CARD_BG)))
         .border_1()
-        .border_color(color(PERM_CARD_LINE))
+        .border_color(color(agent.grey(PERM_CARD_LINE)))
 }
 
 fn perm_place(card: Div) -> Div {
@@ -405,12 +415,12 @@ pub fn permission_card_reply(
                         .child("Enter sends the reply and denies \u{b7} Esc backs out"),
                 )
                 .child(
-                    perm_button("Back", false)
+                    perm_button("Back", false, ask.agent)
                         .id("perm-reply-back")
                         .on_click(move |_, w, cx| on_back(w, cx)),
                 )
                 .child(
-                    perm_button("Send and deny", true)
+                    perm_button("Send and deny", true, ask.agent)
                         .id("perm-reply-send")
                         .on_click(move |_, w, cx| on_send(w, cx)),
                 ),
@@ -463,7 +473,7 @@ pub fn folder_card(
     )
 }
 
-pub fn perm_button(label: &'static str, go: bool) -> Div {
+pub fn perm_button(label: &'static str, go: bool, agent: AgentLook) -> Div {
     let b = div()
         .flex_none()
         .px(u(10.))
@@ -471,8 +481,9 @@ pub fn perm_button(label: &'static str, go: bool) -> Div {
         .rounded(u(6.))
         .cursor_pointer();
     if go {
-        b.bg(color(MODE_REQUEST))
-            .child(text_w(TYPE_PERM_KEY, MODE_REQUEST_TEXT, WEIGHT_MEDIUM).child(label))
+        let (fill, ink) = lit_key(agent);
+        b.bg(color(fill))
+            .child(text_w(TYPE_PERM_KEY, ink, WEIGHT_MEDIUM).child(label))
     } else {
         b.group("perm-back")
             .hover(|s| s.bg(color_a(PERM_HOVER)))

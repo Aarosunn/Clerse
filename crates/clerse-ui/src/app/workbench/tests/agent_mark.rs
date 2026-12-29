@@ -1114,7 +1114,7 @@ fn the_lit_key_and_the_line_of_a_card_have_the_colours_of_its_cli(cx: &mut TestA
     let own = |of: AgentColours| [of.key, of.key_ink];
     let mut faults = vec![];
     for (account, [fill, ink], line) in [
-        (1, [MODE_REQUEST, MODE_REQUEST_TEXT], PERM_CARD_LINE),
+        (1, [MODE_REQUEST, MODE_REQUEST_TEXT], PERM_CARD_LINE.claude),
         (4, own(CODEX_COLOURS), CHAT_LINE.codex),
         (3, own(ANTIGRAVITY_COLOURS), CHAT_LINE.antigravity),
     ] {
