@@ -747,9 +747,10 @@ Before, every new process copied the session. So the terminal listed old copies,
 - A wipe is refused while a reply runs in the window, while an agent or a command the window started still works, and while another program has one of its Claude sessions open. If that cannot be told, the wipe goes on. What a branch started does not count: the branch stays.
 - One event, `chat_wiped`, tells of both directions. It holds numbers only, for it goes into the event log, which must not keep a word of the chat.
 - The wipe changes stored layouts, so it raises their revision like `canvas.set`: a window with an old layout gets `conflict` and cannot write the old number back.
+- **Clients hear of the cards.** `view.update` replaces a card's whole item, so an app that has not heard of a wipe would write the old one back. A wipe, its Undo and a `/clear` that binds cards send `view_updated` for each card they changed (`views::announce`). Where the item changed, they count as an edit of it (`Store::view_changes`), so an edit already on its way with the old item gets `conflict`. A Progress card is refused like a figure to a window that never read it.
 
 **What later jobs must keep**
-- **Clients hear of the cards.** `view.update` replaces a card's whole item, so an app that has not heard of a wipe or an erased text would write the old one back. The job that erases sends `view_updated` for each card it changed, and deals with an edit already on its way. The table `wipe_cards` names each wipe's cards for this. The calls of a wipe do not send it yet: that has to come before an app can wipe, also for the cards a later `/clear` binds.
+- **Clients hear of erased cards too.** The job that erases sends `view_updated` with `views::announce` for each card it changed. `wipe_cards` does not name them all: a card whose owner is a deleted message of the chat, or a message of one of its agents, is not in it, for the wipe leaves it as it is. The erasing must look for those itself.
 - **The inbox rests.** Messages waiting in a wiped chat are not sent. They come back with Undo and are erased with the chat. Messages it sent to others stay with them.
 - **One task list per chat.** `task_list_after` (`execution/start/plan.rs`) does not follow `branch_of` into another epoch, else two wiped branches made at the same message share a task list.
 

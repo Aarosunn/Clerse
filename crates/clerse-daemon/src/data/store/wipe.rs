@@ -1,18 +1,18 @@
 use super::clear::{
-    noted_at_its_first_wipe, refile_started_on, window_epoch, window_head, window_ids,
+    note_plan_at_first_wipe, refile_started_on, window_epoch, window_head, window_ids,
     window_line_ids,
 };
 use super::nodes::{hide_on, made_at_on, restore_on};
 use super::plans::plan_shown_in;
 use super::settings::set_setting_on;
-use super::views::{bind_to_plan, cards_without_steps};
+use super::views::{bind_to_plan, cards_without_steps, count_new_items};
 use super::{
     DbResult, Store, account_of, agent_of, chat_of, insert_node_on, is_hidden_db, to_json,
 };
 use clerse_protocol::{
     CanvasLayout, NodeContent, NodeId, NodeStatus, ProjectId, Role, ViewId, WipeId,
 };
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Params, params};
 use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 
@@ -28,6 +28,7 @@ pub(crate) struct Wipe {
 pub(crate) struct Moved {
     pub wipe: Wipe,
     pub layouts: Vec<ProjectId>,
+    pub cards: BTreeSet<ViewId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,25 +161,28 @@ const COPY_SETTINGS: [&str; 3] = [
                                    AND key = 'permission_mode' AND value_json = '\"bypass\"')",
 ];
 
-const TAKE_CARDS: [&str; 3] = [
-    "INSERT INTO wipe_cards (wipe_id, view_id, node_id, linked_id)
+const KEEP_CARDS: &str = "INSERT INTO wipe_cards (wipe_id, view_id, node_id, linked_id)
      SELECT w.id, v.id, iif(v.node_id IN (SELECT value FROM json_each(?2)), v.node_id, NULL),
             iif(v.linked_id IN (SELECT value FROM json_each(?2)), v.linked_id, NULL)
      FROM wipes w JOIN views v ON v.node_id IN (SELECT value FROM json_each(?2))
                                OR v.linked_id IN (SELECT value FROM json_each(?2))
-     WHERE w.heir_id = ?1",
-    "UPDATE views SET node_id = ?1 WHERE node_id IN (SELECT value FROM json_each(?2))",
-    "UPDATE views SET linked_id = ?1 WHERE linked_id IN (SELECT value FROM json_each(?2))",
+     WHERE w.heir_id = ?1";
+
+const TAKE_CARDS: [&str; 2] = [
+    "UPDATE views SET node_id = ?1 WHERE node_id IN (SELECT value FROM json_each(?2))
+     RETURNING id",
+    "UPDATE views SET linked_id = ?1 WHERE linked_id IN (SELECT value FROM json_each(?2))
+     RETURNING id",
 ];
 
-const PIN_PROGRESS: [&str; 2] = [
-    "UPDATE wipe_cards SET pinned_to = ?2
+const NOTE_PLAN: &str = "UPDATE wipe_cards SET pinned_to = ?2
      WHERE wipe_id = ?1 AND node_id IS NOT NULL AND view_id IN (
          SELECT id FROM views WHERE item_json ->> '$.kind' = 'progress'
-                                AND item_json ->> '$.node_id' IS NULL)",
-    "UPDATE views SET item_json = json_set(item_json, '$.node_id', ?2)
-     WHERE id IN (SELECT view_id FROM wipe_cards WHERE wipe_id = ?1 AND pinned_to = ?2)",
-];
+                                AND item_json ->> '$.node_id' IS NULL)";
+
+const PIN_PROGRESS: &str = "UPDATE views SET item_json = json_set(item_json, '$.node_id', ?2)
+    WHERE id IN (SELECT view_id FROM wipe_cards WHERE wipe_id = ?1 AND pinned_to = ?2)
+    RETURNING id";
 
 const BIND_LOOSE: &str = "INSERT INTO wipe_cards (wipe_id, view_id, pinned_to) VALUES (?1, ?2, ?3)
     ON CONFLICT (wipe_id, view_id) DO UPDATE SET pinned_to = excluded.pinned_to";
@@ -191,20 +195,23 @@ const BOUND_CARDS: &str = "SELECT v.id, v.node_id, EXISTS (
 
 const RETURN_CARDS: [&str; 2] = [
     "UPDATE views SET node_id = c.node_id FROM wipe_cards c JOIN wipes w ON w.id = c.wipe_id
-     WHERE w.heir_id = ?1 AND c.view_id = views.id AND views.node_id = ?1",
+     WHERE w.heir_id = ?1 AND c.view_id = views.id AND views.node_id = ?1
+     RETURNING id",
     "UPDATE views SET linked_id = c.linked_id FROM wipe_cards c JOIN wipes w ON w.id = c.wipe_id
      WHERE w.heir_id = ?1 AND c.view_id = views.id AND views.linked_id = ?1
-       AND c.linked_id IS NOT NULL",
+       AND c.linked_id IS NOT NULL
+     RETURNING id",
 ];
 
 const CUT_FROM: &str = "SELECT id FROM nodes
     WHERE parent_id IS NULL AND resend_of IS NULL AND deleted_seq IS NULL
       AND content_json ->> '$.detached_from' = ?1";
 
-const LINK_TO_THE_CHAT: &str = "UPDATE views SET linked_id = ?2 WHERE linked_id = ?1";
+const LINK_TO_THE_CHAT: &str = "UPDATE views SET linked_id = ?2 WHERE linked_id = ?1 RETURNING id";
 
 impl Store {
     pub(crate) fn wipe(&self, node: NodeId, at: i64) -> DbResult<Option<Moved>> {
+        let mut written = self.view_changes();
         let mut db = self.db();
         self.save_late(&db);
         let tx = db.transaction()?;
@@ -228,39 +235,49 @@ impl Store {
             tx.execute(KEEP_BRANCH, [id, branch])?;
             self.detach_on(&tx, branch, heir)?;
         }
+        let mut cards = BTreeSet::new();
+        tx.execute(KEEP_CARDS, params![heir, to_json(&window)])?;
         for sql in TAKE_CARDS {
-            tx.execute(sql, params![heir, to_json(&window)])?;
+            cards.extend(changed_cards(&tx, sql, params![heir, to_json(&window)])?);
         }
         for sql in COPY_SETTINGS {
             tx.execute(sql, [chat, heir])?;
         }
         let layouts = take_window(&tx, chat, heir)?;
         hide_on(&tx, chat, at)?;
+        let mut bound = vec![];
         if let Some(plan) = plan {
             if plan_shown_in(&tx, heir)? != Some(plan) {
-                for sql in PIN_PROGRESS {
-                    tx.execute(sql, [id, plan])?;
-                }
+                tx.execute(NOTE_PLAN, [id, plan])?;
+                bound = changed_cards(&tx, PIN_PROGRESS, [id, plan])?;
             }
             for branch in branches {
                 for card in cards_without_steps(&tx, branch)? {
                     tx.execute(BIND_LOOSE, [id, card, plan])?;
-                    noted_at_its_first_wipe(&tx, card, plan)?;
+                    note_plan_at_first_wipe(&tx, card, plan)?;
                     bind_to_plan(&tx, card, plan)?;
+                    bound.push(card);
                 }
             }
         }
         tx.commit()?;
+        count_new_items(&mut written, &bound);
+        cards.extend(bound);
         let wipe = Wipe {
             id,
             chat,
             heir,
             wiped_at: at,
         };
-        Ok(Some(Moved { wipe, layouts }))
+        Ok(Some(Moved {
+            wipe,
+            layouts,
+            cards,
+        }))
     }
 
     pub(crate) fn unwipe(&self, id: WipeId) -> DbResult<Option<Result<Moved, Used>>> {
+        let mut written = self.view_changes();
         let mut db = self.db();
         self.save_late(&db);
         let tx = db.transaction()?;
@@ -290,20 +307,27 @@ impl Store {
             )?;
             started_in.push(branch);
         }
+        let mut cards = BTreeSet::new();
         for sql in RETURN_CARDS {
-            tx.execute(sql, [heir])?;
+            cards.extend(changed_cards(&tx, sql, [heir])?);
         }
-        tx.execute(LINK_TO_THE_CHAT, [heir, chat])?;
+        cards.extend(changed_cards(&tx, LINK_TO_THE_CHAT, [heir, chat])?);
         let layouts = take_window(&tx, heir, chat)?;
         restore_on(&tx, chat)?;
         for before in started_in {
             refile_started_on(&tx, before)?;
         }
-        unbind_cards(&tx, id)?;
+        let unbound = unbind_cards(&tx, id)?;
         tx.execute("DELETE FROM settings WHERE scope = 'window:' || ?1", [heir])?;
         tx.execute("DELETE FROM nodes WHERE id = ?1", [heir])?;
         tx.commit()?;
-        Ok(Some(Ok(Moved { wipe, layouts })))
+        count_new_items(&mut written, &unbound);
+        cards.extend(unbound);
+        Ok(Some(Ok(Moved {
+            wipe,
+            layouts,
+            cards,
+        })))
     }
 
     pub(crate) fn wipe_of(&self, id: WipeId) -> DbResult<Option<Wipe>> {
@@ -375,11 +399,16 @@ fn branches_of(db: &Connection, window: &[NodeId]) -> DbResult<Vec<NodeId>> {
     Ok(branches)
 }
 
-fn unbind_cards(db: &Connection, wipe: WipeId) -> DbResult<()> {
+fn changed_cards(db: &Connection, sql: &str, params: impl Params) -> DbResult<Vec<ViewId>> {
+    db.prepare(sql)?.query_map(params, |r| r.get(0))?.collect()
+}
+
+fn unbind_cards(db: &Connection, wipe: WipeId) -> DbResult<Vec<ViewId>> {
     let bound: Vec<(ViewId, Option<NodeId>, bool)> = db
         .prepare(BOUND_CARDS)?
         .query_map([wipe], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<DbResult<_>>()?;
+    let mut unbound = vec![];
     for (card, owner, bound_by_another) in bound {
         if let Some(owner) = owner
             && bound_by_another
@@ -391,8 +420,9 @@ fn unbind_cards(db: &Connection, wipe: WipeId) -> DbResult<()> {
             "UPDATE views SET item_json = json_remove(item_json, '$.node_id') WHERE id = ?1",
             [card],
         )?;
+        unbound.push(card);
     }
-    Ok(())
+    Ok(unbound)
 }
 
 fn insert_heir(db: &Connection, chat: NodeId) -> DbResult<NodeId> {

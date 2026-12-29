@@ -881,7 +881,7 @@ const STORED_ELSEWHERE: [(&str, &str); 13] = [
     ("/node", "content"),
     ("/aside", "content"),
     ("/view", "item"),
-    ("/view", "call"),
+    ("/view", "calls"),
     ("/view", "plan"),
     ("", "text"),
     ("", "input"),
