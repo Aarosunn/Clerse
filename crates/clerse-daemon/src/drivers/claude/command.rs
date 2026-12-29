@@ -167,6 +167,14 @@ pub(crate) fn command(
     finish_command(cmd, cwd)
 }
 
+fn pattern_of_this_file_only(file: &str) -> String {
+    let as_it_is = |c: char| match "*?[]{}()+|\"".contains(c) {
+        true => format!("[{c}]"),
+        false => c.into(),
+    };
+    file.chars().map(as_it_is).collect()
+}
+
 const ADDED_DIRS_CLAUDE_MD_ENV: &str = "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD";
 
 /// The CLI asks the hook `ConfigChange` before it reads changed settings or skills, and exit code 2
@@ -183,6 +191,14 @@ pub(crate) fn give_settings(cmd: &mut Command, setup: &Setup) {
     }
     if let Some(memory) = setup.folders.memory() {
         settings.insert("autoMemoryDirectory".into(), memory.into());
+    }
+    if !setup.folders.our_links.is_empty() {
+        let files = setup
+            .folders
+            .our_links
+            .iter()
+            .map(|file| pattern_of_this_file_only(file));
+        settings.insert("claudeMdExcludes".into(), files.collect());
     }
     if !settings.is_empty() {
         cmd.args(["--settings", &Value::Object(settings).to_string()]);

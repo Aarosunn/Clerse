@@ -102,6 +102,7 @@ mod tests {
             let repo = |path: &&str| Repo {
                 path: (*path).into(),
                 there: !gone.contains(path),
+                not_linked: None,
             };
             gone_words(
                 &["/w/api", "/x/api", "/w/web"]

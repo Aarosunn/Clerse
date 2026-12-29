@@ -586,7 +586,12 @@ printf '%s\0' "$@" > "$0.args"
         }
     }
 
-    fn settings(purpose: &Purpose, own: bool, memory: Option<&Path>) -> Option<Value> {
+    fn settings(
+        purpose: &Purpose,
+        own: bool,
+        memory: Option<&Path>,
+        left_out: &[String],
+    ) -> Option<Value> {
         let no = json!({"type": "command", "command": "exit 2"});
         let mut all = match (purpose, own) {
             (Purpose::Question, _) => json!({"disableAllHooks": true}),
@@ -595,6 +600,9 @@ printf '%s\0' "$@" > "$0.args"
         };
         if let Some(memory) = memory {
             all["autoMemoryDirectory"] = json!(memory);
+        }
+        if !left_out.is_empty() {
+            all["claudeMdExcludes"] = json!(left_out);
         }
         Some(all).filter(|all| *all != json!({}))
     }
@@ -620,16 +628,74 @@ printf '%s\0' "$@" > "$0.args"
         args
     }
 
+    fn left_out(root: &Path, repos: &[&PathBuf]) -> Vec<String> {
+        let has = |name: &str| repos.iter().any(|repo| repo.ends_with(name));
+        let named = [
+            (has(ODD), r#"a [[]1[]][*][?][{]x[}][(]y[)][|][+]["]"#),
+            (has(ODD), r#"a [[]1[]][*][?][{]x[}][(]y[)][|][+]["]/inner"#),
+            (has("b"), "b"),
+        ];
+        let named = named.iter().filter(|(has, _)| *has).map(|(_, name)| *name);
+        let mut files: Vec<_> = (named.map(|name| root.join(name)).chain([root.into()]))
+            .map(|repo| repo.join("CLAUDE.local.md"))
+            .map(|file| file.to_str().unwrap().to_owned())
+            .collect();
+        files.sort();
+        files
+    }
+
+    const ODD: &str = r#"a [1]*?{x}(y)|+""#;
+
+    fn linked_by_two_projects(app: &App, root: &Path) {
+        let odd = root.join(ODD);
+        let ours: [(_, &[PathBuf]); 2] = [
+            ("mine", &[root.join("b")]),
+            (
+                "theirs",
+                &[
+                    root.into(),
+                    odd.clone(),
+                    odd.join("inner"),
+                    root.join("beside"),
+                ],
+            ),
+        ];
+        for (name, repos) in ours {
+            let home = root.join(name);
+            let project = app.store.add_project(name, name).unwrap().id;
+            let home_text = home.to_str();
+            let made = app
+                .store
+                .update_project(project, None, None, None, home_text);
+            made.unwrap().unwrap();
+            let mut links = serde_json::Map::new();
+            for repo in repos {
+                std::fs::create_dir_all(repo).unwrap();
+                let link = repo.join("CLAUDE.local.md");
+                std::os::unix::fs::symlink(home.join("CLAUDE.md"), link).unwrap();
+                links.insert(repo.to_str().unwrap().into(), Value::Null);
+            }
+            let users_own = odd.join(name);
+            std::fs::create_dir_all(&users_own).unwrap();
+            std::fs::write(users_own.join("CLAUDE.local.md"), "mine").unwrap();
+            links.insert(users_own.to_str().unwrap().into(), Value::Null);
+            let scope = format!("project:{project}");
+            let kept = app.store.set_setting(&scope, "links", &links.into());
+            kept.unwrap();
+        }
+    }
+
     #[tokio::test]
     async fn every_start_of_a_chat_is_given_the_same_folders_line_and_memory() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
-        let [a, b, home] = ["a", "b", r#"the "home" of é"#].map(|name| {
+        let [a, b, home] = [ODD, "b", r#"the "home" of é"#].map(|name| {
             std::fs::create_dir(root.join(name)).unwrap();
             root.join(name)
         });
         let gone = root.join("gone");
         let app = App::for_test(Store::open(&root.join("a.db")).unwrap());
+        linked_by_two_projects(&app, &root);
         let text = |path: &PathBuf| path.to_str().unwrap().to_owned();
         struct Case<'a> {
             name: &'a str,
@@ -740,8 +806,9 @@ printf '%s\0' "$@" > "$0.args"
                 let added: Vec<_> = itself.chain(case.added.iter().copied()).collect();
                 let told = case.is_told.then_some(told.as_str());
                 let memory = case.keeps_memory.then_some(memory.as_path());
+                let left_out = left_out(&root, case.repos);
                 let want = Given {
-                    settings: settings(purpose, own, memory),
+                    settings: settings(purpose, own, memory, &left_out),
                     others: others(&added, own, told),
                     reads_rules_of_added: (!added.is_empty()).then(|| "1".into()),
                 };

@@ -247,7 +247,8 @@ impl Store {
                    json_extract(r.content_json, '$.text'),
                    COALESCE(cb.branches, 0),
                    cs.usd,
-                   cs.toks
+                   cs.toks,
+                   EXISTS (SELECT 1 FROM wipes WHERE chat_id = cs.root_id)
                  FROM chat_spend cs
                  JOIN projects p ON p.id = cs.project_id
                  JOIN nodes r ON r.id = cs.root_id
@@ -258,11 +259,16 @@ impl Store {
                 let title: Option<String> = r.get(3)?;
                 let text: Option<String> = r.get(4)?;
                 let branches: i64 = r.get(5)?;
+                let is_wiped: bool = r.get(8)?;
                 Ok(CostChat {
                     root_node: r.get(0)?,
                     project_id: r.get(1)?,
                     project_name: r.get(2)?,
-                    name: chat_name(title, text),
+                    name: if is_wiped {
+                        "Wiped chat".into()
+                    } else {
+                        chat_name(title, text)
+                    },
                     branches: branches.max(0) as u32,
                     usd: r.get(6)?,
                     tokens: count(r.get(7)?),

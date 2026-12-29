@@ -1,7 +1,9 @@
 use super::*;
-use crate::data::store::Starts;
+use crate::data::store::{AccountRow, Starts};
 use crate::drivers::Origin;
 use crate::features::attachments::new_attachment;
+use crate::features::chat::{BranchAt, create_branch};
+use crate::features::clear::clear_window;
 use clerse_protocol::{Driver, ErrorCode, NodeContent, SavedPrompt};
 use serde_json::Value;
 use std::path::Path;
@@ -68,6 +70,24 @@ fn send_from(node_id: NodeId) -> Request {
         send_id: None,
         goes_on: false,
     }
+}
+
+#[tokio::test]
+async fn a_link_that_hangs_refuses_no_message() {
+    let (dir, app, nodes) = chat();
+    let repo = dir.path().canonicalize().unwrap();
+    let repo = repo.to_str().unwrap();
+    let project = app.store.list_projects().unwrap()[0].id;
+    let linked = Some(clerse_protocol::RulesGo::Linked);
+    let home = app
+        .store
+        .update_project(project, None, None, linked, Some("/c/x"));
+    home.unwrap().unwrap();
+    app.store.add_repo(nodes[3], repo).unwrap();
+    let _hangs = crate::features::folder::tests::hang(&app.links, repo.as_ref());
+    begin_turn(&app, send_from(nodes[3])).unwrap();
+    let why = links::of(&app, project).unwrap()[repo].clone().unwrap();
+    assert!(why.contains("did not answer in time"), "{why}");
 }
 
 #[tokio::test]
@@ -758,9 +778,7 @@ async fn a_saved_prompt_is_not_sent_in_a_line_that_became_another_window_meanwhi
     assert_eq!(app.store.saved_prompts(chat).unwrap(), [saved]);
 }
 
-#[tokio::test]
-async fn of_two_messages_planned_for_one_agy_session_the_second_stored_takes_the_history() {
-    let (_dir, app, [.., answer]) = chat();
+fn answered_by_agy(app: &App, answer: NodeId) {
     let account = (app.store)
         .add_account(&crate::data::store::AccountRow {
             id: 0,
@@ -775,17 +793,33 @@ async fn of_two_messages_planned_for_one_agy_session_the_second_stored_takes_the
     reply.claude_session_id = Some("s".into());
     app.store.save_node(&reply).unwrap();
     app.store.set_resume_point(answer, "m").unwrap();
+}
+
+fn plan_a_branch(
+    app: &Arc<App>,
+    answer: NodeId,
+    works_in: &str,
+) -> (Place, Plan, Request, TurnSlot) {
+    let asked = Request {
+        new_window: Some(NewBranch {
+            mode: PermissionMode::Auto,
+            aside: None,
+        }),
+        ..send_from(answer)
+    };
+    let (mut place, wrong) = find(app, &asked).unwrap();
+    let (slot, epoch) = claim(app, &mut place, wrong).unwrap();
+    let folders = Folders::unread(works_in.as_ref());
+    let plan = super::plan(app, &place, epoch, &asked, folders).unwrap();
+    (place, plan, asked, slot)
+}
+
+#[tokio::test]
+async fn of_two_messages_planned_for_one_agy_session_the_second_stored_takes_the_history() {
+    let (_dir, app, [.., answer]) = chat();
+    answered_by_agy(&app, answer);
     let planned = || {
-        let asked = Request {
-            new_window: Some(NewBranch {
-                mode: PermissionMode::Auto,
-                aside: None,
-            }),
-            ..send_from(answer)
-        };
-        let (mut place, wrong) = find(&app, &asked).unwrap();
-        let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
-        let plan = plan(&app, &place, epoch, &asked).unwrap();
+        let (place, plan, asked, slot) = plan_a_branch(&app, answer, "/tmp/turns");
         assert_eq!(plan.uses_up(), Some(answer));
         (place, plan, asked, slot)
     };
@@ -797,4 +831,172 @@ async fn of_two_messages_planned_for_one_agy_session_the_second_stored_takes_the
     assert_eq!(told[0], (Some(answer), "mine".into()));
     assert_eq!(told[1].0, None);
     assert!(told[1].1.contains("hi"), "{}", told[1].1);
+}
+
+#[tokio::test]
+async fn a_move_planned_before_the_agy_session_goes_on_takes_the_history() {
+    let (_dir, app, [.., answer]) = chat();
+    answered_by_agy(&app, answer);
+    let goes_on = plan_a_branch(&app, answer, "/tmp/turns");
+    let moves = plan_a_branch(&app, answer, "/tmp/there");
+    let copy = Origin::Fork {
+        session_id: "s".into(),
+        at: Some("m".into()),
+        moves: true,
+    };
+    assert_eq!((&moves.1.origin, moves.1.uses_up()), (&copy, None));
+    let [first, second] = [goes_on, moves].map(|(mut place, mut plan, asked, slot)| {
+        store_planned(&app, &mut place, &mut plan, asked, &slot).unwrap();
+        plan
+    });
+    assert_eq!(first.uses_up(), Some(answer));
+    assert_eq!(second.origin, Origin::New);
+    assert!(second.told.text.contains("hi"), "{}", second.told.text);
+}
+
+fn task_list(app: &Arc<App>, asked: &Request) -> String {
+    let (mut place, wrong) = find(app, asked).unwrap();
+    let (_slot, epoch) = claim(app, &mut place, wrong).unwrap();
+    plan(app, &place, epoch, asked).unwrap().setup.chat_key
+}
+
+fn list_named_by(app: &App, head: NodeId, ending: &str) -> String {
+    let created = app.store.get_node(head).unwrap().unwrap().created_at;
+    format!("clerse-{head}-{created}{ending}")
+}
+
+fn branch_at(app: &App, at: BranchAt) -> NodeId {
+    let (BranchAt::Reply(id) | BranchAt::Message(id)) = at;
+    let project = app.store.get_node(id).unwrap().unwrap().project_id;
+    let made = create_branch(app, project, at, TurnOptions::default(), None);
+    made.unwrap().id
+}
+
+fn answered(app: &App, draft: NodeId) -> NodeId {
+    let sent = |n: &mut Node| n.status = NodeStatus::Done;
+    let epoch = app.store.window_epoch(draft).unwrap();
+    let reply = NodeContent {
+        session_epoch: epoch,
+        ..Default::default()
+    };
+    let turn = (app.store).send_draft(draft, sent, reply, Default::default());
+    let (_, answer) = turn.unwrap().unwrap();
+    let status = NodeStatus::Done;
+    app.store.save_node(&Node { status, ..answer }).unwrap();
+    answer.id
+}
+
+fn says_more(app: &App, reply: NodeId, session_epoch: u32) -> [NodeId; 2] {
+    let project = app.store.get_node(reply).unwrap().unwrap().project_id;
+    let mut parent = reply;
+    [Role::User, Role::Assistant].map(|role| {
+        let content = NodeContent {
+            session_epoch,
+            ..Default::default()
+        };
+        let n = (app.store).insert_node(project, Some(parent), role, NodeStatus::Done, content);
+        parent = n.unwrap().id;
+        parent
+    })
+}
+
+fn wipe(app: &App, head: NodeId) -> NodeId {
+    app.store.wipe(head, 1_000).unwrap().unwrap().heir
+}
+
+#[tokio::test]
+async fn two_wiped_branches_made_at_one_message_have_a_task_list_each() {
+    let (_dir, app, [first, _, second, _]) = chat();
+    for message in [first, second] {
+        let heirs = [(); 2].map(|()| wipe(&app, branch_at(&app, BranchAt::Message(message))));
+        for heir in heirs {
+            let list = task_list(&app, &send_from(heir));
+            assert_eq!(list, list_named_by(&app, heir, "-e1"), "at {message}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_wiped_branch_and_the_cleared_chat_above_it_have_a_task_list_each() {
+    let (_dir, app, [first, _, second, last]) = chat();
+    let heir = wipe(&app, branch_at(&app, BranchAt::Message(second)));
+    clear_window(&app, first).unwrap();
+    let lists = [heir, last].map(|from| task_list(&app, &send_from(from)));
+    let own = [heir, first].map(|head| list_named_by(&app, head, "-e1"));
+    assert_eq!(lists, own);
+}
+
+#[tokio::test]
+async fn a_wiped_branch_from_before_a_clear_has_a_task_list_of_its_own() {
+    let (_dir, app, [first, .., last]) = chat();
+    clear_window(&app, first).unwrap();
+    let [_, newest] = says_more(&app, last, 1);
+    let heir = wipe(&app, branch_at(&app, BranchAt::Reply(last)));
+    let chats = list_named_by(&app, first, "-e1");
+    assert_eq!(task_list(&app, &send_from(newest)), chats);
+    let list = task_list(&app, &send_from(heir));
+    assert!(list.starts_with(&list_named_by(&app, heir, "-e")), "{list}");
+}
+
+#[tokio::test]
+async fn a_branch_of_a_wiped_branchs_new_chat_shares_its_task_list() {
+    let (_dir, app, [_, _, second, _]) = chat();
+    let heir = wipe(&app, branch_at(&app, BranchAt::Message(second)));
+    answered(&app, heir);
+    let branch = branch_at(&app, BranchAt::Message(heir));
+    let list = task_list(&app, &send_from(branch));
+    assert_eq!(list, list_named_by(&app, heir, "-e1"));
+}
+
+#[tokio::test]
+async fn without_a_wipe_every_task_list_keeps_its_name() {
+    let (_dir, app, [first, _, second, last]) = chat();
+    let list = |from| task_list(&app, &send_from(from));
+    let chats = list_named_by(&app, first, "");
+    assert_eq!(list(last), chats);
+
+    let at_first = branch_at(&app, BranchAt::Message(first));
+    assert_eq!(list(at_first), chats, "a branch at the first message");
+    let branch = branch_at(&app, BranchAt::Message(second));
+    assert_eq!(list(branch), chats, "a branch at a later message");
+    let answer = answered(&app, at_first);
+    let inner = branch_at(&app, BranchAt::Message(at_first));
+    assert_eq!(list(inner), chats, "a branch of a branch");
+
+    let other = app.store.add_account(&AccountRow {
+        id: 0,
+        driver: Driver::Claude,
+        name: "other".into(),
+        bin: None,
+        config_dir: Some("/tmp/other".into()),
+    });
+    let mut moved = send_from(answer);
+    moved.options.account_id = Some(other.unwrap());
+    assert_eq!(task_list(&app, &moved), format!("{chats}-m{answer}"));
+
+    clear_window(&app, first).unwrap();
+    for cut_loose in [at_first, branch, inner] {
+        let from = if cut_loose == at_first {
+            answer
+        } else {
+            cut_loose
+        };
+        assert_eq!(list(from), chats, "{cut_loose} after a clear");
+    }
+    let cleared = list_named_by(&app, first, "-e1");
+    assert_eq!(list(last), cleared);
+    let [next, newest] = says_more(&app, last, 1);
+    let after = branch_at(&app, BranchAt::Message(next));
+    assert_eq!(list(after), cleared, "at the first message after a clear");
+    let before = branch_at(&app, BranchAt::Reply(last));
+    assert_eq!(list(before), chats, "at a reply from before a clear");
+    let itself = branch_at(&app, BranchAt::Reply(last));
+    let answer = answered(&app, itself);
+    clear_window(&app, itself).unwrap();
+    let own = list_named_by(&app, itself, "-e1");
+    assert_eq!(list(answer), own, "a branch that was cleared itself");
+    clear_window(&app, first).unwrap();
+    assert_eq!(list(after), cleared, "cut loose by the second clear");
+    assert_eq!(list(before), chats, "from before both clears");
+    assert_eq!(list(newest), list_named_by(&app, first, "-e2"));
 }

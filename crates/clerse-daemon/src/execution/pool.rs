@@ -311,15 +311,17 @@ impl Pool {
         gone.into_iter().for_each(Idle::end);
     }
 
-    pub(crate) fn end_resting(&self, gone: impl Fn(NodeId) -> bool) {
-        self.end_those_resting(|p| gone(p.tip));
+    pub(crate) fn end_resting(&self, gone: impl Fn(NodeId) -> bool) -> bool {
+        self.end_those_resting(|p| gone(p.tip))
     }
 
-    fn end_those_resting(&self, gone: impl Fn(&Idle) -> bool) {
+    fn end_those_resting(&self, gone: impl Fn(&Idle) -> bool) -> bool {
         let ended: Vec<Idle> = (self.rest().idle)
             .extract_if(.., |p| gone(p) && p.rests())
             .collect();
+        let any = !ended.is_empty();
         ended.into_iter().for_each(Idle::end);
+        any
     }
 
     fn remove(&self, id: u64) -> bool {

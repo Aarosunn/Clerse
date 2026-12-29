@@ -8,7 +8,11 @@ type Change = fn(&mut Node);
 fn repo(path: &str) -> Repo {
     let there = true;
     let path = path.into();
-    Repo { path, there }
+    Repo {
+        path,
+        there,
+        not_linked: None,
+    }
 }
 
 fn gone(path: &str) -> Repo {

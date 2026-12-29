@@ -77,6 +77,7 @@ pub(crate) struct App {
     commands_changes: Mutex<()>,
     mode_changes: Mutex<()>,
     clear_changes: Mutex<()>,
+    link_changes: Mutex<()>,
     pub(crate) looked_at: features::canvas_chats::LookedAt,
     pub(crate) canvases_stored: Mutex<std::collections::HashMap<ProjectId, u64>>,
     pub(crate) undo_order: tokio::sync::Mutex<()>,
@@ -96,6 +97,7 @@ pub(crate) struct App {
     pub(crate) folder_paths: in_time::Late,
     pub(crate) changing: features::changed::Running,
     pub(crate) looking: in_time::Late,
+    pub(crate) links: in_time::Late,
     pub(crate) session_files: Arc<tokio::sync::Mutex<features::session_files::SessionFiles>>,
     pub(crate) folder_answered: Notify,
     pub(crate) limits_asked: features::usage::Asked,
@@ -299,6 +301,10 @@ impl App {
 
     pub(crate) fn clear_changes(&self) -> InOrder<std::sync::MutexGuard<'_, ()>> {
         in_time::in_order(LockOrder::Clear, || in_time::lock(&self.clear_changes))
+    }
+
+    pub(crate) fn link_changes(&self) -> InOrder<std::sync::MutexGuard<'_, ()>> {
+        in_time::in_order(LockOrder::Links, || in_time::lock(&self.link_changes))
     }
 
     pub(crate) fn claim_turn(
@@ -598,6 +604,7 @@ impl App {
             commands_changes: Mutex::new(()),
             mode_changes: Mutex::new(()),
             clear_changes: Mutex::new(()),
+            link_changes: Mutex::new(()),
             looked_at: Default::default(),
             canvases_stored: Default::default(),
             undo_order: Default::default(),
@@ -617,6 +624,7 @@ impl App {
             folder_paths: Default::default(),
             changing: Default::default(),
             looking: Default::default(),
+            links: Default::default(),
             session_files: Default::default(),
             folder_answered: Notify::new(),
             limits_asked: Default::default(),
@@ -722,6 +730,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     });
     features::folder::resolve_old_answers(&app).map_err(|e| io::Error::other(e.message))?;
     features::transcripts::spawn_hourly_sweep(&app);
+    features::links::settle_all_at_start(&app);
     app.spawn(memory::give_back(app.clone()));
     app.spawn(execution::reply::save_running(app.clone()));
     app.spawn(execution::reply::keep_on_disk(app.clone()));

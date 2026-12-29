@@ -841,6 +841,7 @@ impl Workbench {
             true => Tone::Failed {
                 folder: l.model.folder_in_status().map(str::to_owned),
             },
+            false if l.model.says_who_left() => Tone::News,
             false => Tone::Said,
         };
         let said = (here && !l.model.status.is_empty()).then(|| (l.model.status.clone(), tone));

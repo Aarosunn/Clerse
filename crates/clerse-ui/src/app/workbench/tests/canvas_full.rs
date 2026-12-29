@@ -340,3 +340,147 @@ fn the_line_of_a_full_canvas_leaves_the_box_when_another_chat_closes(cx: &mut Te
     on_canvas(&wb, cx, &[1]);
     assert_eq!(line(&wb, cx), None);
 }
+
+fn stand(wb: &Entity<Workbench>, cx: &mut VisualTestContext, chats: &[NodeId]) {
+    let chat = |&chat_id: &NodeId| clerse_protocol::CanvasChat {
+        chat_id,
+        folder_id: 1,
+        pinned: false,
+        used_at: 0,
+    };
+    let canvas = clerse_protocol::CanvasChats {
+        project_id: 1,
+        chats: chats.iter().map(chat).collect(),
+    };
+    let now = ServerMsg::event(Event::CanvasChatsUpdated { canvas });
+    incoming(wb, cx, Incoming::msg(now));
+    draw(cx);
+}
+
+#[gpui::test]
+fn an_empty_new_chat_says_under_its_box_which_chat_left_for_it(cx: &mut TestAppContext) {
+    let (wb, cx) = two_chats(cx);
+    stand(&wb, cx, &[1, 20]);
+    click_on(cx, "rail-New");
+    click_on(cx, "add-row-0");
+    let calls = sent(&wb, cx);
+    let [made @ Call::BranchCreate { .. }] = &calls[..] else {
+        panic!("{calls:?}")
+    };
+    let mut new = node(30, None, Role::User);
+    new.status = clerse_protocol::NodeStatus::Draft;
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let next = l.model.on_response(made, Ok(json!(new)));
+            l.send_all(next);
+        });
+    });
+    view(&wb, cx);
+    let the_box = place(cx, "composer-box");
+    assert!(cx.debug_bounds("composer-status").is_none());
+
+    let mut left = off(20, true);
+    left.content.title = Some("Chat 3".into());
+    heard(&wb, cx, left);
+    stand(&wb, cx, &[30, 1]);
+    let said = wb.read_with(cx, |t, cx| t.windows[&30].read(cx).status.clone());
+    let (words, tone) = said.expect("the new chat says it");
+    let left = "\"Chat 3\" left the canvas. It is under Closed, behind the chat's name.";
+    assert_eq!(words, left);
+    assert!(!matches!(
+        tone,
+        clerse_theme::components::Tone::Failed { .. }
+    ));
+    let line = place(cx, "composer-status");
+    assert!(line.top() > the_box.bottom(), "{line:?} {the_box:?}");
+    assert_eq!(place(cx, "composer-box"), the_box, "the box stays");
+}
+
+fn sixty_closed(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(896.), px(561.)));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        for id in 101..=160 {
+            let mut node = off(id, true);
+            node.content.title = Some(format!("Closed {id}"));
+            l.model.apply(Event::NodeUpdated { node });
+        }
+        l.dirty = true;
+    });
+    draw(cx);
+    click_on(cx, "crumb-thread");
+    sent(&wb, cx);
+    (wb, cx)
+}
+
+fn opened(chat: NodeId) -> Call {
+    Call::ChatCanvas {
+        node_id: chat,
+        off_canvas: false,
+    }
+}
+
+#[gpui::test]
+fn all_sixty_closed_chats_are_in_the_list_and_the_keys_show_each(cx: &mut TestAppContext) {
+    let (wb, cx) = sixty_closed(cx);
+    let panel = place(cx, "chat-switcher");
+    for i in 1..=60 {
+        cx.simulate_keystrokes("down");
+        draw(cx);
+        let row = place(cx, sel(format!("switcher-row-{i}-on")));
+        assert!(
+            row.top() > panel.top() && row.bottom() <= panel.bottom(),
+            "row {i}: {row:?} in {panel:?}"
+        );
+        assert_eq!(place(cx, "chat-switcher"), panel, "row {i}");
+    }
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert!(sent(&wb, cx).contains(&opened(101)), "the oldest is last");
+}
+
+#[gpui::test]
+fn a_click_on_the_oldest_of_sixty_closed_chats_opens_it(cx: &mut TestAppContext) {
+    let (wb, cx) = sixty_closed(cx);
+    let panel = place(cx, "chat-switcher");
+    cx.simulate_event(gpui::ScrollEvent {
+        position: panel.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-9000.))),
+        ..Default::default()
+    });
+    draw(cx);
+    let last = place(cx, "switcher-row-60");
+    assert!(
+        panel.contains(&last.center()),
+        "{last:?} at the end of {panel:?}"
+    );
+    cx.simulate_click(last.center(), Default::default());
+    draw(cx);
+    assert!(sent(&wb, cx).contains(&opened(101)));
+    assert_eq!(wb.read_with(cx, |t, _| t.switcher), None);
+}
+
+#[gpui::test]
+fn only_the_closed_chats_in_sight_are_built_and_the_list_is_as_wide_as_the_longest(
+    cx: &mut TestAppContext,
+) {
+    super::zoom_places::with_fonts(cx);
+    let (wb, cx) = sixty_closed(cx);
+    cx.simulate_keystrokes("escape");
+    let title = "The oldest one has the longest name of all sixty chats that were closed";
+    let mut oldest = off(101, true);
+    oldest.content.title = Some(title.into());
+    heard(&wb, cx, oldest);
+    click_on(cx, "crumb-thread");
+    draw(cx);
+    let panel = place(cx, "chat-switcher");
+    assert!(cx.debug_bounds("switcher-row-1").is_some());
+    assert!(cx.debug_bounds("switcher-row-60").is_none(), "out of sight");
+    cx.simulate_keystrokes("up");
+    draw(cx);
+    assert!(cx.debug_bounds("switcher-row-1").is_none(), "scrolled away");
+    assert_eq!(place(cx, "chat-switcher"), panel);
+    let drawn = super::refused::inks(cx, "switcher-row-60-on").len();
+    assert_eq!(drawn, super::refused::letters(cx, title), "it is not cut");
+}

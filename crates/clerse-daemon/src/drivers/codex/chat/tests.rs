@@ -2,7 +2,6 @@ use super::super::connection::tests::{Played, SOON, done, play, settings_of, tur
 use super::super::connection::{Exit, Limits};
 use super::super::wire::Granted;
 use super::super::wire::{Open, ThreadOptions};
-use super::open::also_in;
 use super::*;
 use crate::control::permissions::AWAY;
 use crate::data::store::Store;
@@ -1583,10 +1582,10 @@ fn each_folder_is_named_once_and_one_that_codex_cannot_be_told_stops_the_start()
     for there in [&works_in, &a, &odd] {
         std::fs::create_dir(there).unwrap();
     }
-    let named = also_in(&beside(&works_in, &[&a, &works_in, &a]));
+    let named = beside(&works_in, &[&a, &works_in, &a]).also_in(Driver::Codex);
     assert_eq!(named, Ok(vec![a.display().to_string()]));
     for (folder, says) in [(&odd, "is not UTF-8"), (&gone, "gone")] {
-        let why = also_in(&beside(&works_in, &[&a, folder])).unwrap_err();
+        let why = (beside(&works_in, &[&a, folder]).also_in(Driver::Codex)).unwrap_err();
         assert_eq!(why.reason, EndReason::SpawnFailed);
         assert!(why.message.contains(says), "{}", why.message);
     }

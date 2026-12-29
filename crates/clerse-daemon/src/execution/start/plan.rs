@@ -45,9 +45,10 @@ fn task_list_after(
     while let Some(head) = app.store.get_node(root).map_err(internal)?
         && head.content.session_epoch == epoch
         && let Some(beside) = head.content.branch_of
-        && app.store.get_node(beside).map_err(internal)?.is_some()
+        && let Some(beside) = app.store.get_node(beside).map_err(internal)?
+        && beside.content.session_epoch == epoch
     {
-        root = mode::window_head(&app.store, epoch_start(app, beside, epoch)?)?;
+        root = mode::window_head(&app.store, epoch_start(app, beside.id, epoch)?)?;
     }
     let created = app
         .store
@@ -103,10 +104,14 @@ pub(super) struct Plan {
 }
 
 impl Plan {
-    pub(super) fn uses_up(&self) -> Option<NodeId> {
+    pub(super) fn goes_on_once_from(&self) -> Option<NodeId> {
         let once = drivers::goes_on(self.setup.cli.driver) == GoesOn::Once;
+        self.last.filter(|_| once && self.origin != Origin::New)
+    }
+
+    pub(super) fn uses_up(&self) -> Option<NodeId> {
         let continues = matches!(self.origin, Origin::Continue { .. });
-        self.last.filter(|_| once && continues)
+        self.goes_on_once_from().filter(|_| continues)
     }
 }
 
@@ -138,7 +143,7 @@ fn origin(
             at,
             after: last.id,
         },
-        _ if cut_short || goes_on == GoesOn::Once => Origin::New,
+        _ if cut_short || (goes_on == GoesOn::Once && !itself) => Origin::New,
         at => Origin::Fork {
             session_id,
             at,

@@ -5,7 +5,7 @@ use gpui::{AnyElement, App, IntoElement, ParentElement, Styled, Window};
 
 use crate::canvas::layout::MAIN;
 use crate::canvas::scene::{Dot, Rect, Scene, TabStatus, WinId, WinKind};
-use crate::state::away::{AwayChat, MOST_AWAY};
+use crate::state::away::AwayChat;
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type OnDismiss = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -59,25 +59,15 @@ pub fn rows(scene: &Scene) -> Vec<Row> {
     out.into_iter().map(|(_, r)| r).collect()
 }
 
-fn away_title(says: &str, n: usize) -> String {
-    match n > MOST_AWAY {
-        true => format!("{says}, THE NEWEST {MOST_AWAY} OF {n}"),
-        false => says.into(),
-    }
-}
-
-fn away_rows(says: &str, away: &[AwayChat]) -> Vec<ui::SwitcherRow> {
-    let title = away_title(says, away.len());
-    let rows = away.iter().take(MOST_AWAY).enumerate();
-    rows.map(|(i, c)| ui::SwitcherRow {
-        group: (i == 0).then(|| title.clone().into()),
+fn closed_rows(closed: &[AwayChat]) -> impl Iterator<Item = ui::SwitcherRow> {
+    closed.iter().enumerate().map(|(i, c)| ui::SwitcherRow {
+        group: (i == 0).then(|| "CLOSED".into()),
         title: c.title.clone().into(),
         branches: "".into(),
         status: "".into(),
         state: ui::SectionState::Idle,
         current: false,
     })
-    .collect()
 }
 
 pub fn step(cursor: usize, n: usize, key: &str) -> Option<usize> {
@@ -123,7 +113,7 @@ pub(crate) fn list(
             state: r.state,
             current: r.current,
         })
-        .chain(away_rows("CLOSED", closed))
+        .chain(closed_rows(closed))
         .collect();
     let panel = ui::chat_switcher(items, cursor, at.h)
         .on_pick(move |i, w, cx| on_pick(i, w, cx))

@@ -722,7 +722,7 @@ Before, every new process copied the session. So the terminal listed old copies,
 **Why an heir.** The window, its branches and its cards all name the chat by its first message. With the words that message goes too, so something else has to carry the name. Emptying the message instead would leave the old number on the sessions, plans and outputs that are to be erased, and Undo would have to write every word back.
 
 **What goes where.** The test `every_column_that_names_a_message_is_decided` holds the whole list and fails for a new column.
-- **To the heir:** the place (parent, branch marks, docked, closed, folder in the Hub), the place on the canvas and in its layout, the account, the window's settings, whether it takes messages, the repos, and all cards on the chat's messages or linked to them. Not the title, description, model or effort. The heir is one session epoch on, so a branch's heir does not get the talk above it.
+- **To the heir:** the place (parent, branch marks, docked, closed, folder in the Hub), the place on the canvas and in its layout, the account, the window's settings, whether it takes messages, the repos, and all cards on the chat's messages or linked to them. Not the title, description, model or effort. The heir is one session epoch on, past the message its branch was made at too, so a branch's heir gets neither the talk nor the task list above it.
 - **Cut loose, as `/clear` does it (ADR 0015):** the branches. They and the windows cut loose from this chat before stand beside the heir.
 - **Stays with the old chat:** its messages, plans, waiting messages, saved prompts, side questions, agents and shells.
 - **Progress cards keep their steps.** Such a card shows its chat's newest plan. A card of the wiped window is bound to the message the plan is stored at, if what it shows would change. So is a card in a branch that is cut loose, if it would show nothing: mostly one of a branch wiped before, whose heir is an epoch on and sees no plan above it. A branch with a plan of its own goes on with that, as after `/clear`, for a bound card follows its chat no longer. `/clear` binds the cards of wiped branches in the same way and no others.
@@ -735,7 +735,7 @@ Before, every new process copied the session. So the terminal listed old copies,
 **What later jobs must keep**
 - **Clients hear of the cards.** `view.update` replaces a card's whole item, so an app that has not heard of a wipe or an erased text would write the old one back. The job that erases sends `view_updated` for each card it changed, and deals with an edit already on its way. `Store::wipes` names each wipe's cards for this. The job that first calls a wipe sends it too, also for the cards a later `/clear` binds.
 - **The inbox rests.** Messages waiting in a wiped chat are not sent. They come back with Undo and are erased with the chat. Messages it sent to others stay with them.
-- **One task list per chat.** `task_list_after` (`execution/start/plan.rs`) must not follow `branch_of` into another epoch, else two wiped branches made at the same message share a task list.
+- **One task list per chat.** `task_list_after` (`execution/start/plan.rs`) does not follow `branch_of` into another epoch, else two wiped branches made at the same message share a task list.
 
 **Known limit.** A Progress card in a living chat can lose its steps when the chat later comes to a reply whose plan was inherited from an erased message.
 

@@ -29,7 +29,11 @@ impl Repos {
     fn known(&self, path: String) -> Repo {
         let mut known = self.of_chats.iter().flat_map(IdMap::values).flatten();
         let there = known.find(|r| r.path == path).is_none_or(|r| r.there);
-        Repo { path, there }
+        Repo {
+            path,
+            there,
+            not_linked: None,
+        }
     }
 
     fn changed(&mut self, chat: ChatRepos) {

@@ -1,6 +1,6 @@
 use super::super::erased_plans::messages_of_chat_sql;
 use super::super::{NewAside, NewAttachment, NewMessage, Starts, Store};
-use super::{gather, gather_sql};
+use super::{Gathered, gather, gather_sql};
 use crate::App;
 use crate::features::views;
 use clerse_protocol::{
@@ -1427,8 +1427,9 @@ fn finds_attempts_without_reading_every_message(db: &rusqlite::Connection, sql: 
 fn an_erase_gathers_a_chat_without_reading_every_message_for_each_one() {
     let c = hidden_chat();
     let db = c.store().db();
-    gather(&db, "id = ?1", c.head).unwrap();
-    finds_attempts_without_reading_every_message(&db, &gather_sql("id = ?1"));
+    let chat = Gathered::Chat(c.head);
+    gather(&db, chat).unwrap();
+    finds_attempts_without_reading_every_message(&db, &gather_sql(chat));
 }
 
 #[test]
@@ -1509,6 +1510,172 @@ fn an_erase_and_a_purge_name_the_cards_they_changed() {
     let purged = s.purge_deleted(2).unwrap();
     assert_eq!(purged.rows, 2);
     assert_eq!(sorted(purged.rewritten_cards), [first, second]);
+}
+
+struct WipedChat {
+    c: Chat,
+    other: NodeId,
+    its_figure: ViewId,
+    drawn_by_it: ViewId,
+    linked_to_it: ViewId,
+    note: ViewId,
+    progress: ViewId,
+}
+
+impl WipedChat {
+    fn new() -> WipedChat {
+        let c = hidden_chat();
+        let s = c.store();
+        assert!(s.restore_node(c.head).unwrap());
+        let other = c.add(None, Role::User, NodeContent::default()).id;
+        let figure = |text: String, older: String| json!({"kind": "figure", "title": "f", "text": text, "versions": [older]});
+        let its_figure = figure(c.stays("itsfigure"), c.word("olderits"));
+        let its_figure = c.card(Some(c.last_reply), its_figure).id;
+        let linked = figure(c.stays("othersfigure"), c.stays("olderothers"));
+        let linked = s.insert_view(
+            c.project,
+            Some(other),
+            Some(c.head),
+            ViewState::Open,
+            from_json(linked),
+        );
+        linked.unwrap();
+        let about = NewAside {
+            question: "bluer",
+            figure: Some((its_figure, &[c.attach("askedofits")])),
+            ..Default::default()
+        };
+        s.insert_aside_as(None, c.project, Some(other), None, about)
+            .unwrap();
+        let progress = json!({"kind": "progress", "title": "p"});
+        let progress = c.card(Some(c.last_reply), progress).id;
+        let the_card = |text: &str| {
+            let views = s.list_views(c.project).unwrap();
+            let text = format!("{MARK}{text} ");
+            let mut there = views.iter().filter(|v| v.item.text.as_ref() == Some(&text));
+            there.next().unwrap().id
+        };
+        let [drawn_by_it, linked_to_it, note] =
+            ["figure", "linkedfigure", "livingcard"].map(the_card);
+        for goes_to_the_heir in ["collection", "repo", "windowsetting", "lastplan"] {
+            c.stays(goes_to_the_heir);
+        }
+        assert!(s.wipe(c.head, 1).unwrap().is_some());
+        WipedChat {
+            other,
+            its_figure,
+            drawn_by_it,
+            linked_to_it,
+            note,
+            progress,
+            c,
+        }
+    }
+
+    fn figures(&self) -> [ViewId; 3] {
+        [self.drawn_by_it, self.linked_to_it, self.its_figure]
+    }
+
+    fn change(&self, id: ViewId, change: impl Fn(&mut View)) -> View {
+        let mut card = self.c.store().get_view(id).unwrap().unwrap();
+        change(&mut card);
+        self.c.store().save_view(&mut card).unwrap();
+        card
+    }
+
+    fn assert_erase_leaves_what_is_shown(&self, what: &str) {
+        let c = &self.c;
+        let before = c.words_in_the_files();
+        let unseen: Vec<_> = c.planted.borrow().difference(&before).cloned().collect();
+        assert_eq!(unseen, [""; 0], "{what}: planted, but not in the files");
+        assert!(c.store().erase_chat(c.head).unwrap().is_some());
+        assert_eq!(c.words_in_the_files(), *c.shown.borrow(), "{what}");
+    }
+}
+
+#[test]
+fn a_wiped_chat_leaves_only_what_its_cards_show() {
+    WipedChat::new().assert_erase_leaves_what_is_shown("as the wipe left it");
+
+    let w = WipedChat::new();
+    for id in w.figures() {
+        w.change(id, |card| card.linked_id = Some(w.other));
+    }
+    w.assert_erase_leaves_what_is_shown("linked to another chat since");
+
+    let w = WipedChat::new();
+    let shown = w.c.stays("edited");
+    let edited = w.change(w.its_figure, |card| {
+        let before = card.item.text.replace(shown.clone());
+        card.item.versions.insert(0, before.unwrap());
+    });
+    w.c.shown.borrow_mut().remove("itsfigure");
+    let edited = json!({"event": "view_updated", "view": edited}).to_string();
+    (w.c.store())
+        .insert_event(None, "view_updated", &edited)
+        .unwrap();
+    w.assert_erase_leaves_what_is_shown("edited since");
+
+    let w = WipedChat::new();
+    for id in w.figures().into_iter().chain([w.note, w.progress]) {
+        assert!(w.c.store().soft_delete_view(id).unwrap());
+    }
+    for word in [
+        "figure",
+        "linkedfigure",
+        "itsfigure",
+        "livingcard",
+        "lastplan",
+    ] {
+        w.c.shown.borrow_mut().remove(word);
+    }
+    w.assert_erase_leaves_what_is_shown("deleted since");
+    for id in w.figures().into_iter().chain([w.note, w.progress]) {
+        assert!(!w.c.store().restore_view(id).unwrap(), "{id} is gone");
+    }
+}
+
+#[test]
+fn an_erased_wipe_names_its_cards() {
+    let w = WipedChat::new();
+    let s = w.c.store();
+    w.change(w.linked_to_it, |card| card.linked_id = Some(w.other));
+    for time in ["once", "twice"] {
+        let erased = s.erase_chat(w.c.head).unwrap().unwrap();
+        assert_eq!(
+            sorted(erased.rewritten_cards),
+            sorted(w.figures().into()),
+            "{time}"
+        );
+    }
+    assert!(s.soft_delete_view(w.its_figure).unwrap());
+    let erased = s.erase_chat(w.c.head).unwrap().unwrap();
+    let left = sorted(vec![w.drawn_by_it, w.linked_to_it]);
+    assert_eq!(sorted(erased.rewritten_cards), left, "one is deleted");
+}
+
+#[test]
+fn a_living_branch_at_the_first_message_of_an_erased_chat_keeps_its_shells() {
+    let (_dir, s, head, _) = chat_with_branches_at_its_first_message();
+    let living = "SELECT r.id FROM nodes b JOIN nodes r ON r.parent_id = b.id
+                  WHERE b.deleted_at IS NULL AND b.parent_id IS NULL";
+    let living: NodeId = (s.db()).query_row(living, [], |r| r.get(0)).unwrap();
+    let reply = s.get_node(living).unwrap().unwrap();
+    let shell: Shell = from_json(json!({
+        "id": 0, "project_id": reply.project_id, "chat_id": 0, "parent_node_id": living,
+        "tool_call_id": "sh", "command": "sleep 9", "title": "waits", "status": "running",
+        "started_at": 1,
+    }));
+    let shell = s.insert_shell(&shell, "native").unwrap();
+    assert_eq!(shell.chat_id, head);
+    assert!(s.erase_chat(head).unwrap().is_some());
+    assert_eq!(s.shell(shell.id).unwrap(), Some(shell));
+    assert!(s.purge_deleted(i64::MAX).unwrap().rows > 0);
+    assert_eq!(
+        s.shells(head).unwrap(),
+        [],
+        "with the message it is filed at"
+    );
 }
 
 #[test]

@@ -18,6 +18,7 @@ pub(crate) mod figures;
 pub(crate) mod files;
 pub(crate) mod folder;
 pub(crate) mod inbox;
+pub(crate) mod links;
 pub(crate) mod mode;
 pub(crate) mod models;
 pub(crate) mod new_chats;
