@@ -209,7 +209,9 @@ fn sessions_dir(transcripts_dir: &Path, project_dir: &Path) -> io::Result<Option
     match transcripts::project_dir_to_read(transcripts_dir, &key) {
         Ok(dir) => Ok(Some(dir)),
         Err(NoProjectDir::RootMissing | NoProjectDir::ParentMissing) => Ok(None),
-        Err(NoProjectDir::Refused { why, .. }) => Err(io::Error::other(why)),
+        Err(NoProjectDir::Unreadable { why, .. } | NoProjectDir::Refused { why, .. }) => {
+            Err(io::Error::other(why))
+        }
     }
 }
 

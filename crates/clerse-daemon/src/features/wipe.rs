@@ -1,7 +1,8 @@
 use super::open_sessions::others_with_session_open;
+use super::trash::{Trashed, TrashedSession, WipedSession, look_at_session, trash_session};
 use super::{accounts, canvas_chats, chat, inbox, mode, saved_prompts, transcripts, views};
 use crate::App;
-use crate::data::store::{DbResult, Moved, now_ms};
+use crate::data::store::{DbResult, ListedSession, Moved, now_ms};
 use crate::drivers::process::guard;
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start::not_hidden;
@@ -11,7 +12,9 @@ use clerse_protocol::{
     AgentStatus, Driver, ErrorCode, Event, Node, NodeId, ProjectId, RpcError, ShellStatus, ViewId,
     WaitingWipe, WipeId, Wiped,
 };
+use jiff::{Timestamp, tz::TimeZone};
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 const WAITS_MS: i64 = 24 * 60 * 60 * 1000;
@@ -213,6 +216,120 @@ fn erase_wiped_by(app: &App, wiped_by: i64) -> DbResult<Vec<ViewId>> {
         }
     }
     Ok(cards)
+}
+
+enum Outcome {
+    InTheTrash,
+    WasGone,
+    StaysTheUsers,
+    Waits(String),
+    GivenUp(String),
+}
+
+impl From<TrashedSession> for Outcome {
+    fn from(TrashedSession { file, folder }: TrashedSession) -> Self {
+        use Trashed::{
+            Moved, ProjectFolderNotFound, ProjectsNotFound, Refused, Stays, StaysForGood, WasGone,
+        };
+        match (file, folder) {
+            (Refused(why), _) | (_, Refused(why)) => Self::GivenUp(why),
+            (StaysForGood, _) | (_, StaysForGood) => Self::StaysTheUsers,
+            (Stays(why), _) | (_, Stays(why)) => Self::Waits(why),
+            (ProjectsNotFound(missing) | ProjectFolderNotFound(missing), _)
+            | (_, ProjectsNotFound(missing) | ProjectFolderNotFound(missing)) => {
+                Self::Waits(format!("{} is not there", missing.display()))
+            }
+            (WasGone, WasGone) => Self::WasGone,
+            (Moved | WasGone, Moved | WasGone) => Self::InTheTrash,
+        }
+    }
+}
+
+pub(crate) fn trash_erased(app: &App, now: i64) {
+    let trashed = match trash_listed(app, now) {
+        Ok(trashed) => trashed,
+        Err(e) => {
+            let why = sqlite_code(&e);
+            eprintln!("clerse-daemon: the sessions of erased chats could not be read ({why})");
+            return;
+        }
+    };
+    let written_down = |written: DbResult<()>| {
+        if let Err(e) = written {
+            let why = sqlite_code(&e);
+            eprintln!("clerse-daemon: a session of an erased chat stays on the list ({why})");
+        }
+    };
+    let (mut moved, mut gone, mut the_users, mut waits) = (0, 0, 0, vec![]);
+    for (session, outcome) in trashed {
+        let counted = match outcome {
+            Outcome::InTheTrash => &mut moved,
+            Outcome::WasGone => &mut gone,
+            Outcome::StaysTheUsers => &mut the_users,
+            Outcome::Waits(why) => {
+                waits.push(why);
+                continue;
+            }
+            Outcome::GivenUp(why) => {
+                let projects = projects_of(app, &session);
+                let projects = projects.display();
+                eprintln!(
+                    "clerse-daemon: a session of an erased chat stays in {projects} and is not \
+                     tried again: {why}"
+                );
+                written_down(app.store.give_up_session(&session));
+                continue;
+            }
+        };
+        *counted += 1;
+        written_down(app.store.unlist_session(&session));
+    }
+    if moved + gone + the_users > 0 {
+        eprintln!(
+            "clerse-daemon: sessions of erased chats: {moved} went to the trash, {gone} were gone, \
+             {the_users} stay because another program went on with them"
+        );
+    }
+    if let Some(why) = waits.first() {
+        let waiting = waits.len();
+        eprintln!(
+            "clerse-daemon: sessions of erased chats: {waiting} wait, the first because {why}"
+        );
+    }
+}
+
+fn trash_listed(app: &App, now: i64) -> DbResult<Vec<(ListedSession, Outcome)>> {
+    let listed = app.store.sessions_to_trash()?;
+    if listed.is_empty() {
+        return Ok(vec![]);
+    }
+    let places: Vec<_> = (listed.iter())
+        .map(|session| {
+            (
+                projects_of(app, session),
+                transcripts::cwd_key(&session.cwd),
+            )
+        })
+        .collect();
+    let needed = app.store.current_window_sessions()?;
+    let wiped = (listed.iter().zip(&places)).map(|(session, (projects, key))| WipedSession {
+        transcripts_dir: projects,
+        cwd_key: key,
+        session_id: &session.session_id,
+        wiped_at: session.wiped_at,
+    });
+    let seen: Vec<_> = wiped.map(|wiped| look_at_session(wiped, &needed)).collect();
+    let now = Timestamp::from_millisecond(now).expect("a time of this clock");
+    let now = now.to_zoned(TimeZone::system());
+    let outcomes: Vec<Outcome> = app.store.while_current_sessions_stay(|needed| {
+        let trash = |seen| trash_session(seen, app.trash.as_ref(), needed, &now).into();
+        seen.into_iter().map(trash).collect()
+    })?;
+    Ok(listed.into_iter().zip(outcomes).collect())
+}
+
+fn projects_of(app: &App, session: &ListedSession) -> PathBuf {
+    transcripts::projects_dir(&app.transcripts_dir, session.config_dir.as_deref())
 }
 
 fn sqlite_code(e: &rusqlite::Error) -> String {

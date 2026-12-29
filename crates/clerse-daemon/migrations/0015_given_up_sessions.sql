@@ -1,0 +1,1 @@
+ALTER TABLE wiped_sessions ADD COLUMN given_up INTEGER NOT NULL DEFAULT 0;

@@ -22,6 +22,7 @@ pub(crate) fn config(dir: &Path, socket: &str, db: &str) -> Config {
         codex_bin: None,
         find_agy: std::sync::Arc::new(|| None),
         transcripts_dir: dir.join("transcripts"),
+        trash: None,
         agent_tools: None,
     }
 }

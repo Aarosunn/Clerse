@@ -17,6 +17,7 @@ pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0012_ran_in.sql"),
     include_str!("../../../migrations/0013_wipes.sql"),
     include_str!("../../../migrations/0014_wiped_sessions.sql"),
+    include_str!("../../../migrations/0015_given_up_sessions.sql"),
 ];
 
 const APPLICATION_ID: i64 = 0x436C_7273;
