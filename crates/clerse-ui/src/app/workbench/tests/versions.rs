@@ -874,6 +874,59 @@ fn a_counter_dropped_in_the_section_opens_its_branch_there_in_one_undo_step(
 }
 
 #[gpui::test]
+fn in_full_screen_no_message_and_no_branch_leaves_the_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    let ask = docked_in_place(&wb, cx);
+    wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Expand(1), w, cx));
+    land_rows(&wb, cx);
+    sent(&wb, cx);
+    let under_its_own_place = under_chat(&wb, cx);
+    let full = cx.debug_bounds("win-1").expect("the chat");
+    assert!(full.contains(&under_its_own_place));
+    let bubble = on_bubble(cx, ask);
+    let mut middle = |s: String| cx.debug_bounds(sel(s)).expect("in the chat").center();
+    let reply = middle(format!("reply-1-{}", ask + 1));
+    let count = middle(format!("att-1-{ask}-count"));
+    for (what, at, m) in [
+        ("a message", bubble, Modifiers::control()),
+        ("a reply", reply, Modifiers::control()),
+        ("a branch", count, Modifiers::default()),
+    ] {
+        cx.simulate_mouse_move(at, None, m);
+        cx.simulate_mouse_down(at, MouseButton::Left, m);
+        cx.simulate_mouse_move(under_its_own_place, Some(MouseButton::Left), m);
+        assert!(wb.read_with(cx, |t, _| t.in_hand()), "{what}");
+        cx.simulate_mouse_up(under_its_own_place, MouseButton::Left, m);
+        super::sections::settle(&wb, cx);
+        assert_eq!(sent(&wb, cx), [], "{what}");
+    }
+}
+
+#[gpui::test]
+fn a_branch_that_must_wait_says_so_only_outside_the_chat_as_it_is_drawn(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    let ask = docked_in_place(&wb, cx);
+    let mut running = said(6, Some(5), Role::Assistant, "Ba");
+    running.status = clerse_protocol::NodeStatus::Streaming;
+    let ev = ServerMsg::event(Event::NodeUpdated { node: running });
+    incoming(&wb, cx, Incoming::msg(ev));
+    for (full_screen, says) in [(false, crate::derive::FLIP_REFUSED), (true, "")] {
+        if full_screen {
+            wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Expand(1), w, cx));
+        }
+        land_rows(&wb, cx);
+        let to = under_chat(&wb, cx);
+        let count = sel(format!("att-1-{ask}-count"));
+        let at = cx.debug_bounds(count).expect("the counter").center();
+        wb.update(cx, |t, _| t.live_mut().unwrap().model.status.clear());
+        drag(cx, at, to - at, Modifiers::default());
+        let said = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+        assert_eq!(said, says, "full screen: {full_screen}");
+        super::sections::settle(&wb, cx);
+    }
+}
+
+#[gpui::test]
 fn a_new_branch_in_the_hand_looks_as_it_lands(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
     let what = crate::canvas::carrying::Pulled {
