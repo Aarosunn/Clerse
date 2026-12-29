@@ -1,10 +1,12 @@
+use std::borrow::Cow;
+
 use super::*;
 use clerse_protocol::{ChatRepos, ItemState, Repo};
 
 #[derive(Default)]
 pub(super) struct Repos {
     of_chats: Option<IdMap<NodeId, Vec<Repo>>>,
-    picked: IdMap<ProjectId, Vec<Repo>>,
+    picked: IdMap<ProjectId, Vec<String>>,
 }
 
 impl Repos {
@@ -12,12 +14,29 @@ impl Repos {
         self.of_chats = None;
     }
 
-    pub(super) fn listed(&mut self, chats: Vec<ChatRepos>) {
+    fn listed(&mut self, chats: Vec<ChatRepos>) {
         let lists = chats.into_iter().map(|c| (c.chat_id, c.repos));
         self.of_chats = Some(lists.collect());
     }
 
-    pub(super) fn changed(&mut self, chat: ChatRepos) {
+    fn is_gone(&mut self, path: &str) {
+        let lists = self.of_chats.iter_mut().flat_map(IdMap::values_mut);
+        for repo in lists.flatten().filter(|r| r.path == path) {
+            repo.there = false;
+        }
+    }
+
+    fn known(&self, path: String) -> Repo {
+        let mut known = self.of_chats.iter().flat_map(IdMap::values).flatten();
+        let there = known.find(|r| r.path == path).is_none_or(|r| r.there);
+        Repo {
+            path,
+            there,
+            not_linked: None,
+        }
+    }
+
+    fn changed(&mut self, chat: ChatRepos) {
         let lists = self.of_chats.get_or_insert_default();
         lists.insert(chat.chat_id, chat.repos);
     }
@@ -27,7 +46,63 @@ impl Repos {
     }
 }
 
+pub(crate) fn folder_of(project: &Project) -> Option<&String> {
+    Some(&project.path).filter(|path| project.home.as_ref() != Some(*path))
+}
+
 impl Model {
+    pub(super) fn repos_listed(&mut self, chats: Vec<ChatRepos>) {
+        self.repos.listed(chats);
+        self.forget_left_repos();
+    }
+
+    pub(super) fn repos_changed(&mut self, chat: ChatRepos) {
+        self.repos.changed(chat);
+        self.forget_left_repos();
+    }
+
+    pub(super) fn repo_added(&mut self, node: NodeId, path: &str, chat: ChatRepos) -> Vec<Call> {
+        let named = chat.repos.iter().find(|r| r.path == path);
+        let added = named.or(chat.repos.last()).map(|r| r.path.clone());
+        self.repos_changed(chat);
+        added.map_or_else(Vec::new, |path| self.ask_about_added(node, path))
+    }
+
+    pub fn repos_shown(&self, chat: Option<NodeId>) -> Option<Cow<'_, [Repo]>> {
+        match chat {
+            Some(chat) => self.repos_of(chat).map(Cow::Borrowed),
+            None => self.first_repos().map(Cow::Owned),
+        }
+    }
+
+    pub(crate) fn lacks_a_repo(&self, chat: Option<NodeId>) -> bool {
+        let repos = self.repos_shown(chat);
+        repos.is_some_and(|repos| repos.iter().any(|r| !r.there))
+    }
+
+    pub(super) fn look_for_repos(&mut self) -> Vec<Call> {
+        self.status.clear();
+        let look = self.project.map(|project_id| Call::RepoList { project_id });
+        look.into_iter().collect()
+    }
+
+    pub(super) fn repo_missing(&mut self, call: &Call, why: &RpcError) -> Option<Vec<Call>> {
+        let path = why
+            .path
+            .as_deref()
+            .filter(|_| why.code == ErrorCode::RepoMissing)?;
+        let chat = self.waits_at(call)?;
+        let Some(repos) = self.repos_of(chat) else {
+            return Some(self.look_for_repos());
+        };
+        if repos.iter().all(|r| r.path != path) {
+            return None;
+        }
+        self.repos.is_gone(path);
+        self.status.clear();
+        Some(vec![])
+    }
+
     pub fn repos_of(&self, node: NodeId) -> Option<&[Repo]> {
         let chat = self.root_of(node)?;
         let lists = self.repos.of_chats.as_ref()?;
@@ -39,9 +114,9 @@ impl Model {
         let own = project
             .into_iter()
             .flat_map(|p| [Some(&p.path), p.home.as_ref()]);
-        let picked = self.repos.picked.values();
-        let repos = (self.repos.of_chats.iter().flat_map(IdMap::values)).chain(picked);
-        let folders = (own.flatten()).chain(repos.flatten().map(|r| &r.path));
+        let picked = self.repos.picked.values().flatten();
+        let repos = self.repos.of_chats.iter().flat_map(IdMap::values).flatten();
+        let folders = own.flatten().chain(repos.map(|r| &r.path)).chain(picked);
         folders
             .map(String::as_str)
             .filter(|folder| self.status.contains(folder))
@@ -79,44 +154,30 @@ impl Model {
     /// What a chat made in the empty box begins with (REPOS.md, `branch.create`). `None`: not known yet.
     pub fn first_repos(&self) -> Option<Vec<Repo>> {
         if let Some(picked) = self.picked_repos() {
-            return Some(picked.clone());
+            let known = |path: &String| self.repos.known(path.clone());
+            return Some(picked.iter().map(known).collect());
         }
         if let Some(chat) = self.sent_in_last() {
             return self.repos_of(chat).map(<[Repo]>::to_vec);
         }
         let project = self.current_project()?;
-        if project.home.as_ref() == Some(&project.path) {
-            return Some(vec![]);
-        }
-        let mut known = self.repos.of_chats.iter().flat_map(IdMap::values).flatten();
-        let there = known
-            .find(|r| r.path == project.path)
-            .is_none_or(|r| r.there);
-        let path = project.path.clone();
-        Some(vec![Repo {
-            path,
-            there,
-            not_linked: None,
-        }])
+        let own = folder_of(project).cloned();
+        Some(own.map(|path| self.repos.known(path)).into_iter().collect())
     }
 
     pub fn pick_repo(&mut self, path: String) {
         self.change_pick(|repos| {
-            if repos.iter().all(|r| r.path != path) {
-                repos.push(Repo {
-                    path,
-                    there: true,
-                    not_linked: None,
-                });
+            if !repos.contains(&path) {
+                repos.push(path);
             }
         });
     }
 
     pub fn unpick_repo(&mut self, path: &str) {
-        self.change_pick(|repos| repos.retain(|r| r.path != path));
+        self.change_pick(|repos| repos.retain(|p| p != path));
     }
 
-    fn change_pick(&mut self, change: impl FnOnce(&mut Vec<Repo>)) {
+    fn change_pick(&mut self, change: impl FnOnce(&mut Vec<String>)) {
         let first = self.first_message.as_ref().map(|m| m.project);
         let coming = self.coming.all().filter_map(|c| c.project);
         let mut on_its_way = coming.chain(first);
@@ -124,20 +185,20 @@ impl Model {
             self.status = "a new chat is on its way: change its folders when it is there".into();
             return;
         }
-        if let (Some(project), Some(mut repos)) = (self.project, self.first_repos()) {
+        if let (Some(project), Some(repos)) = (self.project, self.first_repos()) {
+            let mut repos = repos.into_iter().map(|r| r.path).collect();
             change(&mut repos);
             self.repos.picked.insert(project, repos);
         }
     }
 
-    fn picked_repos(&self) -> Option<&Vec<Repo>> {
+    fn picked_repos(&self) -> Option<&Vec<String>> {
         let picked = self.repos.picked.get(&self.project?)?;
         self.chat_roots().is_empty().then_some(picked)
     }
 
     pub(super) fn picked_paths(&self) -> Option<Vec<String>> {
-        let picked = self.picked_repos()?.iter();
-        Some(picked.map(|r| r.path.clone()).collect())
+        self.picked_repos().cloned()
     }
 
     fn sent_in_last(&self) -> Option<NodeId> {

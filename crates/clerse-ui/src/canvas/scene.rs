@@ -491,6 +491,12 @@ pub enum DiffKind {
     Gap,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepoChange {
+    Added = 0,
+    Removed = 1,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
     User {
@@ -522,7 +528,16 @@ pub enum Item {
         more: Option<String>,
     },
     Permission(PermissionCard),
-    Folder(std::sync::Arc<FolderCard>, bool),
+    Folder {
+        card: std::sync::Arc<FolderCard>,
+        note: String,
+        can_wait: bool,
+    },
+    Repos {
+        since: clerse_protocol::NodeId,
+        change: RepoChange,
+        words: String,
+    },
     Question {
         question: String,
         options: Vec<String>,

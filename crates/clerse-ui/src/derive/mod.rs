@@ -25,7 +25,8 @@ use crate::chat::side::side_win;
 use crate::markdown;
 use crate::state::side_windows::SideKind;
 use crate::state::{
-    Left, Mode, Model, chosen, is_question, is_task_tool, leaves_question, questions, questions_in,
+    FolderWait, Left, Mode, Model, chosen, is_question, is_task_tool, leaves_question, questions,
+    questions_in,
 };
 use crate::terminal_text::shown;
 use crate::viewer;
@@ -994,6 +995,7 @@ mod limit;
 mod moved_tests;
 mod parse_cache;
 mod quiet;
+mod repos;
 mod shells;
 mod sides;
 mod tested;
@@ -1007,7 +1009,7 @@ pub use context::context_data;
 pub(crate) use docked::Stretch;
 pub(crate) use docked::branch_name;
 pub use docked::{Dock, can_dock, pull_out};
-pub(crate) use folder::{FOLDER_NOTE, FOLDERS_LINE, folder_card, folder_title};
+pub(crate) use folder::{FOLDERS_LINE, folder_card, folder_title};
 pub use format::*;
 pub(crate) use items::*;
 pub use items::{CUT_TIP, branch_point};
@@ -1017,6 +1019,7 @@ use kept::{Clock, Made};
 pub use kept::{Scope, Windows};
 pub use lacks::{Lack, lacks, not_with};
 use parse_cache::{parsed, sweep_parsed, written_by_you};
+pub(crate) use repos::gone_words;
 pub use shells::command_line;
 pub(crate) use shells::{run_time, shell_ran, shell_word, tool_run_time};
 pub use sides::Sides;

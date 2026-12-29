@@ -104,6 +104,9 @@ impl Model {
             self.status = "empty prompt — type something, or Esc".into();
             return vec![];
         }
+        if self.lacks_a_repo(self.resend.or(self.live_selected())) {
+            return self.look_for_repos();
+        }
         if let Some(node_id) = self.resend.take() {
             let prompt = Some(self.prompt.take());
             self.enter_mode(Mode::Normal);
