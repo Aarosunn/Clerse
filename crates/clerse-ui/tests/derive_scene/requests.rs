@@ -56,6 +56,51 @@ fn pending_request_is_a_card_in_its_thread() {
 }
 
 #[test]
+fn every_card_but_a_question_offers_a_no_with_a_reason() {
+    use clerse_protocol::{Allow, Driver, FileChange};
+    for (driver, who) in [
+        (Driver::Claude, "Claude"),
+        (Driver::Codex, "Codex"),
+        (Driver::Antigravity, "Antigravity"),
+    ] {
+        for (tool, no) in [
+            ("Bash", "deny"),
+            ("Edit", "reject"),
+            ("Write", "reject"),
+            ("Read", "deny"),
+            ("WebFetch", "deny"),
+            ("Agent", "deny"),
+            ("mcp__docs__search", "deny"),
+        ] {
+            for (allow, keys) in [
+                (Allow::Always, &["y", "a"][..]),
+                (Allow::Once, &["y"]),
+                (Allow::No, &[]),
+            ] {
+                let mut req = request("r1", 1, 4, tool, json!({"file_path": "a.rs"}));
+                (req.driver, req.allow) = (driver, allow);
+                if tool == "Edit" {
+                    req.files = vec![edits("a.rs", FileChange::Edited, 1)];
+                }
+                let card = ask_card(req);
+                let got: Vec<_> = (card.options.iter())
+                    .map(|o| (o.key.as_str(), o.label.as_str()))
+                    .collect();
+                let (yes, noes) = got.split_at(keys.len());
+                assert!(yes.iter().map(|o| &o.0).eq(keys), "{who} {tool}: {got:?}");
+                let why = format!("deny and tell {who} why");
+                assert_eq!(noes, [("n", no), ("d", "defer"), ("r", &why)], "{tool}");
+            }
+        }
+        let input = json!({"questions": [{"question": "Which?", "options": [{"label": "A"}]}]});
+        let mut ask = request("q1", 1, 4, "AskUserQuestion", input);
+        ask.driver = driver;
+        let card = ask_card(ask);
+        assert!(card.options.iter().all(|o| o.key != "r"), "{who}");
+    }
+}
+
+#[test]
 fn request_of_another_project_only_counts_in_the_inbox() {
     let mut m = model(chain());
     m.apply(Event::ControlRequest(request(
@@ -309,7 +354,8 @@ fn a_claude_card_says_what_its_edit_does() {
             "allow once",
             "always allow Edit in this project",
             "reject",
-            "defer"
+            "defer",
+            "deny and tell Claude why"
         ]
     );
 }

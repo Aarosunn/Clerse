@@ -976,3 +976,82 @@ fn the_words_of_a_card_never_go_to_the_box_of_another_chat(cx: &mut TestAppConte
     assert_eq!(other, None);
     assert!(responses(&sent(&wb, cx)).is_empty());
 }
+
+#[gpui::test]
+fn an_edit_is_denied_with_a_reason_by_click_and_by_key(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let field = |cx: &mut VisualTestContext| {
+        draw(cx);
+        let open = wb.read_with(cx, |t, _| t.perm_reply.is_some());
+        assert_eq!(cx.debug_bounds("perm-reply-box").is_some(), open);
+        open
+    };
+    for by_click in [true, false] {
+        let press = |cx: &mut VisualTestContext| match by_click {
+            true => click_decision_of(&wb, cx, "e1", "r"),
+            false => cx.simulate_keystrokes("r"),
+        };
+        let mut ask = permission("e1", 1);
+        ask.tool_name = "Edit".into();
+        ask.kind = crate::fixtures::kind_of("Edit");
+        ask.input = json!({"file_path": "/w/a.rs", "old_string": "x", "new_string": "y"});
+        set_guard_clock(&wb, cx, -3600);
+        incoming(
+            &wb,
+            cx,
+            Incoming::msg(ServerMsg::event(Event::ControlRequest(ask))),
+        );
+        land_rows(&wb, cx);
+        sent(&wb, cx);
+        press(cx);
+        assert!(!field(cx), "the card had only just come");
+        set_guard_clock(&wb, cx, 10);
+        press(cx);
+        assert!(field(cx), "by click: {by_click}");
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("  ");
+        cx.simulate_keystrokes("enter");
+        assert!(field(cx), "without words nothing is sent");
+        cx.simulate_keystrokes("escape");
+        assert!(!field(cx), "Esc: the buttons again");
+        assert_eq!(active(&wb, cx), ["e1"]);
+        assert_eq!(responses(&sent(&wb, cx)), []);
+        set_guard_clock(&wb, cx, 10);
+        press(cx);
+        assert!(field(cx));
+        cx.simulate_input("keep x, any other name");
+        cx.simulate_keystrokes("enter");
+        let denied = Call::PermissionRespond {
+            request_id: "e1".into(),
+            decision: Decision::Deny,
+            updated_input: None,
+            message: Some("keep x, any other name".into()),
+        };
+        assert_eq!(sent(&wb, cx), [denied]);
+        assert!(!field(cx));
+        resolved(&wb, cx, "e1", false);
+    }
+    let options = json!([{"label": "A"}]);
+    for allow in [clerse_protocol::Allow::Always, clerse_protocol::Allow::No] {
+        let mut ask = permission("q1", 1);
+        ask.tool_name = "AskUserQuestion".into();
+        ask.kind = crate::fixtures::kind_of("AskUserQuestion");
+        ask.input = json!({"questions": [{"question": "Which?", "options": options}]});
+        ask.allow = allow;
+        incoming(
+            &wb,
+            cx,
+            Incoming::msg(ServerMsg::event(Event::ControlRequest(ask))),
+        );
+        land_rows(&wb, cx);
+        set_guard_clock(&wb, cx, 10);
+        cx.simulate_keystrokes("r");
+        assert!(
+            wb.read_with(cx, |t, _| t.perm_reply.is_none()),
+            "a question"
+        );
+        assert_eq!(responses(&sent(&wb, cx)), []);
+        resolved(&wb, cx, "q1", false);
+    }
+}
