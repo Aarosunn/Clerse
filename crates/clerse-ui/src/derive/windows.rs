@@ -231,11 +231,12 @@ fn default_model(model: &Model, account: AccountId) -> Option<&str> {
 
 fn thread_model_label(
     ctx: &Ctx,
+    tip: Option<&Node>,
     visible: &[&Node],
     sent: Option<String>,
 ) -> (Option<String>, String) {
     let model = ctx.model;
-    let account = visible.last().map_or(FIRST_ACCOUNT, |n| n.account_id);
+    let account = tip.map_or(FIRST_ACCOUNT, |n| n.account_id);
     let own = model.accounts.iter().find(|a| a.id == account);
     let said = |n: &Node| {
         (n.account_id == account)
@@ -244,7 +245,7 @@ fn thread_model_label(
     };
     let raw = sent
         .or_else(|| default_model(model, account).map(Into::into))
-        .or_else(|| visible.iter().rev().find_map(|n| said(n)))
+        .or_else(|| visible.iter().rev().copied().chain(tip).find_map(said))
         .or_else(|| ctx.said_model(account));
     let name = match (&raw, own) {
         (Some(raw), _) => model_display(&model.accounts, account, raw),
@@ -891,7 +892,8 @@ fn composer(
     let now = (snapshot.zip(since)).and_then(|(u, (_, s))| context::brought_up(u, s));
     let snapshot = now.as_ref().or(snapshot);
     let node = |id| ctx.index.get(&id).map(|&i| &model.nodes[i]);
-    let sent = nodes.last().map_or_else(Default::default, |tip| {
+    let tip = daemon.and_then(|w| node(w.tip));
+    let sent = tip.map_or_else(Default::default, |tip| {
         crate::state::inherited_options(tip.id, node)
     });
     let limit = snapshot.and_then(|u| {
@@ -913,7 +915,7 @@ fn composer(
     let window = sized.map_or(CONTEXT_MAX, |u| u.max_tokens as f64);
     let linked = daemon.map_or(0, |w| viewer::linked_tokens(model, node, w.head, w.tip));
     let selected = ctx.selected_win == Some(id);
-    let (model_id, label) = thread_model_label(ctx, nodes, sent.model);
+    let (model_id, label) = thread_model_label(ctx, tip, nodes, sent.model);
     let told = match snapshot {
         Some(u) => node(u.node_id).map(|n| (n.account_id, u.model.as_str())),
         None => fill.and_then(|(n, _)| Some((n.account_id, n.content.model.as_deref()?))),
@@ -954,7 +956,9 @@ fn composer(
         context: context.into(),
         model: label,
         model_id,
-        effort: (sent.effort.as_deref()).map_or_else(String::new, super::effort_label),
+        effort: (sent.effort.as_deref())
+            .filter(|_| !nodes.is_empty())
+            .map_or_else(String::new, super::effort_label),
         agents: agents_a_stop_ends(model, nodes),
         repos: repos_shown(model, line as NodeId),
     }
