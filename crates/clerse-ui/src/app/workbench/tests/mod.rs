@@ -18,6 +18,7 @@ mod canvas_full;
 mod canvas_input;
 mod cards;
 mod changing;
+mod chrome_blocks;
 mod clear;
 mod composer;
 mod controls;

@@ -1,0 +1,238 @@
+use super::requests::decision_of;
+use super::sections::open_small;
+use super::*;
+use crate::canvas::fit::{self, BAR_DEPTH, BAR_LEN};
+use std::time::Duration;
+
+const ZOOM: f32 = 0.8;
+
+fn two_chats(
+    cx: &mut TestAppContext,
+    head: NodeId,
+    map: bool,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        for n in [node(3, None, Role::User), node(4, Some(3), Role::Assistant)] {
+            l.model.apply(Event::NodeCreated { node: n });
+        }
+        l.ui.minimap = map;
+        l.dirty = true;
+    });
+    incoming(&wb, cx, request("r1", 1));
+    let grace = Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
+    cx.executor().advance_clock(grace);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.select(Some(head));
+        l.dirty = true;
+    });
+    land_rows(&wb, cx);
+    (wb, cx)
+}
+
+fn put_under(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    thing: &'static str,
+    at: Point<Pixels>,
+) {
+    let chat = rect_of(wb, cx, 1);
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera_auto = false;
+        t.camera.zoom = ZOOM;
+        t.camera.pan = point(200. - chat.x * ZOOM, 200. - chat.y * ZOOM);
+    });
+    draw(cx);
+    for _ in 0..3 {
+        let from = cx.debug_bounds(thing).unwrap_or_else(|| panic!("{thing}"));
+        let by = (at - from.center()).map(f32::from);
+        wb.update(cx, |t, _| t.camera.pan += by);
+        land_rows(wb, cx);
+    }
+    let now = cx.debug_bounds(thing).unwrap();
+    assert!(now.contains(&at), "{thing} is at {at:?}: {now:?}");
+    sent(wb, cx);
+}
+
+fn chats(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+) -> (Vec<Call>, Option<NodeId>, Vec<WinId>) {
+    let calls = goes_out(wb, cx);
+    wb.read_with(cx, |t, _| {
+        let open = t.scene.windows.iter().map(|w| w.id).collect();
+        (calls, t.live_ref().unwrap().model.selected, open)
+    })
+}
+
+const THINGS: [(&str, NodeId); 4] = [
+    ("allow once", 2),
+    ("win-mode-frame-1", 2),
+    ("win-close-frame-1", 2),
+    ("win-1", 4),
+];
+
+fn drawn_as(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    thing: &'static str,
+) -> &'static str {
+    match thing {
+        "allow once" => decision_of(wb, cx, "r1", "y"),
+        _ => thing,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Shows {
+    zoom: f32,
+    focus: bool,
+    map: bool,
+}
+
+fn shows(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Shows {
+    wb.read_with(cx, |t, _| Shows {
+        zoom: t.target_camera().zoom,
+        focus: t.scene.focus,
+        map: t.scene.minimap,
+    })
+}
+
+#[gpui::test]
+fn a_click_on_a_bar_reaches_nothing_under_it(cx: &mut TestAppContext) {
+    let c = chrome::canvas_rect(1600., 1000.);
+    let bar_end = point(
+        px(c.x + fit::popout_start(c, BAR_LEN) + 5.),
+        px(c.y + c.h - BAR_DEPTH / 2.),
+    );
+    let corner = point(px(c.x + c.w - 4.), px(c.y + c.h - 4.));
+    let same = |map| Shows {
+        zoom: ZOOM,
+        focus: false,
+        map,
+    };
+    let (shut, open) = (same(false), same(true));
+    let places = [
+        (
+            "bar-Focus",
+            None,
+            Shows {
+                focus: true,
+                ..shut
+            },
+        ),
+        ("bar-ZoomOut", None, Shows { zoom: 0.7, ..shut }),
+        ("bar-ZoomReset", None, Shows { zoom: 1., ..shut }),
+        ("bar-ZoomIn", None, Shows { zoom: 0.9, ..shut }),
+        ("the end of the bar", Some(bar_end), shut),
+        ("minimap-open", None, open),
+        ("minimap-hide", None, shut),
+        ("the corner of the open map", Some(corner), open),
+    ];
+    for (thing, selected) in THINGS {
+        let (wb, cx) = two_chats(cx, selected, false);
+        let drawn = drawn_as(&wb, cx, thing);
+        for (place, at, after) in places {
+            wb.update(cx, |t, _| {
+                let l = t.live_mut().unwrap();
+                l.ui.minimap = place == "minimap-hide" || at == Some(corner);
+                l.ui.focus = false;
+                l.dirty = true;
+            });
+            draw(cx);
+            let at = at.unwrap_or_else(|| cx.debug_bounds(place).expect(place).center());
+            put_under(&wb, cx, drawn, at);
+            let before = chats(&wb, cx);
+            click(cx, at);
+            draw(cx);
+            assert_eq!(chats(&wb, cx), before, "{place} over {thing}");
+            assert_eq!(shows(&wb, cx), after, "{place} over {thing}");
+        }
+        let free = point(px(700.), px(500.));
+        put_under(&wb, cx, drawn, free);
+        click(cx, free);
+        let (calls, now, _) = chats(&wb, cx);
+        let did = match thing {
+            "allow once" => matches!(calls[..], [Call::PermissionRespond { .. }]),
+            "win-mode-frame-1" => matches!(calls[..], [Call::ChatSetMode { .. }]),
+            "win-close-frame-1" => !calls.is_empty(),
+            _ => now != Some(selected),
+        };
+        assert!(did, "a click on {thing} itself: {calls:?}");
+    }
+}
+
+const OVER: [&str; 4] = ["crumb-thread", "bar-ZoomIn", "minimap-open", "rail-Keys"];
+
+#[gpui::test]
+fn a_drag_let_go_over_a_bar_ends_there(cx: &mut TestAppContext) {
+    let m = Modifiers::default();
+    for bar in OVER {
+        let (wb, cx) = open_small(cx);
+        let over = cx.debug_bounds(bar).expect(bar).center();
+        let title = cx
+            .debug_bounds("section-title")
+            .expect("the title")
+            .center();
+        drag_by(cx, title, over - title);
+        assert_eq!(sections_saved(&sent(&wb, cx)).len(), 1, "{bar}: saved");
+        assert!(!wb.read_with(cx, |t, _| t.pointer_holds()), "{bar}");
+
+        let empty = point(px(1200.), px(500.));
+        for button in [MouseButton::Left, MouseButton::Middle] {
+            let pan = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.camera.pan);
+            let start = pan(cx);
+            cx.simulate_mouse_move(empty, None, m);
+            cx.simulate_mouse_down(empty, button, m);
+            cx.simulate_mouse_move(over, button, m);
+            cx.simulate_mouse_up(over, button, m);
+            assert_ne!(pan(cx), start, "{bar}: {button:?} pans");
+            assert!(
+                !wb.read_with(cx, |t, _| t.pointer_holds()),
+                "{bar}: {button:?}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn the_view_in_the_map_let_go_over_a_bar_stays(cx: &mut TestAppContext) {
+    let (wb, cx) = two_chats(cx, 4, true);
+    let m = Modifiers::default();
+    let map = cx.debug_bounds("minimap-hide").unwrap().center() + point(px(-60.), px(60.));
+    for bar in ["crumb-thread", "bar-ZoomIn"] {
+        let over = cx.debug_bounds(bar).expect(bar).center();
+        cx.simulate_mouse_move(map, None, m);
+        cx.simulate_mouse_down(map, MouseButton::Left, m);
+        assert!(wb.read_with(cx, |t, _| t.map_drag.is_some()), "{bar}: held");
+        cx.simulate_mouse_move(over, MouseButton::Left, m);
+        cx.simulate_mouse_up(over, MouseButton::Left, m);
+        assert!(wb.read_with(cx, |t, _| t.map_drag.is_none()), "{bar}");
+    }
+}
+
+#[gpui::test]
+fn a_double_click_on_a_hub_row_presses_no_bar(cx: &mut TestAppContext) {
+    for bar in ["crumb-thread", "bar-ZoomIn", "minimap-open"] {
+        let (wb, cx) = two_chats(cx, 4, false);
+        let before = shows(&wb, cx);
+        wb.update(cx, |t, _| t.from_hub = true);
+        let at = cx.debug_bounds(bar).expect(bar).center();
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(shows(&wb, cx), before, "{bar}");
+        assert_eq!(wb.read_with(cx, |t, _| t.switcher), None, "{bar}");
+    }
+}
