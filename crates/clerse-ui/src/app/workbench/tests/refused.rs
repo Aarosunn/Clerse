@@ -14,7 +14,7 @@ const LINE: &str = "composer-status";
 
 type App<'a> = (Entity<Workbench>, &'a mut VisualTestContext);
 
-fn one_chat(cx: &mut TestAppContext) -> App<'_> {
+pub(super) fn one_chat(cx: &mut TestAppContext) -> App<'_> {
     super::zoom_places::with_fonts(cx);
     let (wb, cx) = open_said(cx);
     go_to(&wb, cx, 1);
@@ -351,7 +351,7 @@ fn an_error_longer_than_the_box_is_wide_is_told_to_its_end(cx: &mut TestAppConte
     }
 }
 
-fn read(cx: &mut VisualTestContext, sel: &'static str) -> Vec<String> {
+pub(super) fn read(cx: &mut VisualTestContext, sel: &'static str) -> Vec<String> {
     let scale = cx.update(|w, _| w.scale_factor());
     let within = cx.debug_bounds(sel).unwrap();
     let style = gpui::TextStyle {
@@ -382,11 +382,11 @@ fn read(cx: &mut VisualTestContext, sel: &'static str) -> Vec<String> {
         .collect()
 }
 
-fn no_spaces(words: &str) -> String {
+pub(super) fn no_spaces(words: &str) -> String {
     words.replace(' ', "")
 }
 
-fn narrowest(wb: &Entity<Workbench>, cx: &mut VisualTestContext, branch: &str) {
+pub(super) fn narrowest(wb: &Entity<Workbench>, cx: &mut VisualTestContext, branch: &str) {
     let width = crate::canvas::layout::CHAT_MIN_W;
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();

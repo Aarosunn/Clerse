@@ -567,7 +567,7 @@ fn cleared(
     assert!(held(wb, cx).is_empty());
 }
 
-fn a_file() -> clerse_protocol::AttachmentInput {
+pub(super) fn a_file() -> clerse_protocol::AttachmentInput {
     clerse_protocol::AttachmentInput {
         kind: clerse_protocol::AttachmentKind::File,
         name: "a.txt".into(),
