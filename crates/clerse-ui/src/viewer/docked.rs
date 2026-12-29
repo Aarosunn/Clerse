@@ -151,3 +151,25 @@ impl Shows {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn showing_markdown_releases_text_of_cards_no_longer_drawn() {
+        let files = DrawnFiles::default();
+        let first = Rc::new(());
+        let second = Rc::new(());
+        files.show(1, Rc::downgrade(&first), Shows::file("# First card"));
+        files.show(2, Rc::downgrade(&second), Shows::file("# Second card"));
+        assert_eq!(files.0.borrow().len(), 2);
+
+        drop(first);
+        files.show(2, Rc::downgrade(&second), Shows::file("# Updated card"));
+
+        assert_eq!(files.0.borrow().len(), 1);
+        assert_eq!(files.of(1), Shows::NothingYet);
+        assert_eq!(files.of(2), Shows::file("# Updated card"));
+    }
+}
