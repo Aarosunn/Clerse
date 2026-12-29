@@ -101,7 +101,7 @@ impl Model {
         self.act(label, vec![pin(was)], vec![pin(!was)])
     }
 
-    pub(super) fn says_no_room(&self) -> bool {
+    pub(crate) fn says_no_room(&self) -> bool {
         !self.status.is_empty() && self.status == self.canvas.no_room
     }
 

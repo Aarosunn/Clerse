@@ -388,8 +388,10 @@ fn the_line_of_a_full_canvas_leaves_the_box_when_another_chat_closes(cx: &mut Te
     };
     refuse(&wb, cx, &open);
     let full = "The canvas is full: 5 work".to_string();
-    let said = clerse_theme::components::Tone::Said;
-    assert_eq!(line(&wb, cx), Some((full, said)));
+    assert_eq!(
+        line(&wb, cx),
+        Some((full, clerse_theme::components::Tone::News))
+    );
     on_canvas(&wb, cx, &[1]);
     assert_eq!(line(&wb, cx), None);
 }
