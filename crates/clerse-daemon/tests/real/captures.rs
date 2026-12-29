@@ -8,11 +8,12 @@ use crate::run::RealRun;
 use clerse_protocol::NodeStatus;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use std::fs::File;
+use std::fs::{File, Permissions};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 const LONG_TURN: Duration = Duration::from_secs(300);
@@ -999,6 +1000,43 @@ async fn real_capture_compact() {
             .any(|r| r.kind == "system:compact_boundary"),
         "nothing was compacted"
     );
+}
+
+#[tokio::test]
+async fn a_real_test_starts_nothing_more_after_a_turn_that_went_wrong() {
+    const ENDS: &str = r#"while read -r line; do
+        for n in 1 2 3; do echo "{\"type\":\"user\",\"uuid\":\"uuid-$n\"}"; done
+        echo '{"type":"result","total_cost_usd":0,"result":"OK"SESSION}'
+    done"#;
+    let cases = [
+        ("read -r line".to_owned(), "did not end"),
+        (ENDS.replace("SESSION", ""), "no session id"),
+        (
+            ENDS.replace("SESSION", r#","session_id":"never-written""#),
+            "cannot read the session file never-written",
+        ),
+    ];
+    for (does, says) in cases {
+        let scratch = tempfile::tempdir().unwrap();
+        let ledger = scratch.path().join("cost-ledger.csv");
+        std::fs::write(&ledger, "date,test,model,total_cost_usd\n").unwrap();
+        let claude = scratch.path().join("claude");
+        std::fs::write(&claude, format!("#!/bin/sh\n{does}\n")).unwrap();
+        std::fs::set_permissions(&claude, Permissions::from_mode(0o755)).unwrap();
+        let run = RealRun::open("goes_wrong", 18, "haiku", &ledger, &claude).unwrap();
+        let run = Arc::new(run);
+        let test = tokio::spawn({
+            let run = run.clone();
+            async move {
+                compact_and_cut(&run).await;
+            }
+        });
+        let stopped = test.await;
+        assert_eq!(processes(&run), 1, "{says}");
+        let why = stopped.expect_err(says).into_panic();
+        let why = why.downcast::<String>().expect("a text");
+        assert!(why.contains(says), "{why}");
+    }
 }
 
 /// `/model` may answer without a model; if it gives no `result`, a turn follows. Not `/cost`: on 2.1.339 it
