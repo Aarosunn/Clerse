@@ -780,3 +780,121 @@ fn the_up_key_takes_back_the_message_and_leaves_the_question_of_the_add() {
     assert!(m.folder_not_now(|n| n == 4));
     assert!(m.folder_card(|_| true).is_none());
 }
+
+const LIST: Call = Call::RepoList { project_id: 1 };
+
+fn has(chat_id: NodeId, paths: &[&str]) -> Value {
+    let mut chat = with(paths);
+    chat["chat_id"] = json!(chat_id);
+    chat
+}
+
+fn two_chats(paths: &[&str]) -> Model {
+    let mut m = model();
+    m.upsert(node(20, None, Role::User));
+    let lists = json!([has(1, paths), has(20, paths)]);
+    assert_eq!(m.on_response(&LIST, Ok(lists)), []);
+    m
+}
+
+fn waits_for_web(m: &mut Model, call: &Call) {
+    refuse_at(m, call, "/web");
+    m.on_response(&get_at("/web"), Ok(record()));
+}
+
+fn left(m: &mut Model, chat: Value) -> Vec<Call> {
+    let chat = serde_json::from_value(chat).unwrap();
+    m.apply(Event::ChatReposUpdated { chat });
+    std::mem::take(&mut m.view_calls)
+}
+
+#[test]
+fn a_message_goes_out_when_the_repo_it_waits_for_leaves_the_chat() {
+    let remove = Call::RepoRemove {
+        node_id: 4,
+        path: "/web".into(),
+    };
+    type Leaves = fn(&mut Model, &Call) -> Vec<Call>;
+    let ways: [(&str, Leaves); 3] = [
+        ("removed here", |m, remove| {
+            m.on_response(remove, Ok(has(1, &["/api"])))
+        }),
+        ("removed by another window", |m, _| {
+            left(m, has(1, &["/api"]))
+        }),
+        ("found on reading", |m, _| {
+            m.on_response(&LIST, Ok(json!([has(1, &["/api"])])))
+        }),
+    ];
+    for (how, leaves) in ways {
+        let mut m = two_chats(&["/api", "/web"]);
+        waits_for_web(&mut m, &send(4, "with both"));
+        assert!(m.folder_card(|n| n == 4).is_some(), "{how}");
+        assert_eq!(leaves(&mut m, &remove), [send(4, "with both")], "{how}");
+        assert!(m.folder_card(|_| true).is_none(), "{how}");
+        assert!(m.folder_waits(|_| true).is_empty(), "{how}");
+        assert_eq!(left(&mut m, has(1, &["/api"])), [], "{how}: once");
+        assert_eq!(m.folder_answered(told(0, "/web")), [], "{how}: once");
+        assert!(m.returned.is_empty(), "{how}");
+    }
+}
+
+#[test]
+fn a_message_goes_on_waiting_for_a_folder_its_chat_still_has() {
+    let mut m = two_chats(&["/api", "/web"]);
+    waits_for_web(&mut m, &send(4, "one"));
+    waits_for_web(&mut m, &send(20, "two"));
+    assert_eq!(left(&mut m, has(1, &["/web"])), [], "another repo left");
+    assert_eq!(left(&mut m, has(20, &[])), [send(20, "two")]);
+    assert_eq!(m.folder_waits(|_| true), ["one"], "another chat's");
+    assert!(m.folder_card(|n| n == 4).is_some());
+
+    let mut m = two_chats(&["/api"]);
+    m.projects[0].home = Some("/web".into());
+    waits_for_web(&mut m, &send(4, "go"));
+    assert_eq!(left(&mut m, has(1, &[])), [], "the project's own folder");
+    assert!(m.folder_card(|n| n == 4).is_some());
+}
+
+#[test]
+fn a_yes_on_its_way_does_not_send_a_message_again_that_went_out() {
+    let mut m = two_chats(&["/web"]);
+    waits_for_web(&mut m, &send(4, "go"));
+    m.folder_request(50);
+    let yes = m.answer_folder(claudes("/web"), FolderChoice::Yes, 50 + MODAL_GRACE_MS);
+    assert_eq!(yes.len(), 1);
+    assert_eq!(left(&mut m, has(1, &[])), [send(4, "go")]);
+    assert_eq!(m.on_response(&yes[0], Ok(taken("yes"))), []);
+}
+
+fn canvas_opened_again_with_the_list_first(m: &mut Model, repos: Value) -> Vec<Call> {
+    m.projects.push(project(2, "b"));
+    let nodes = json!(m.nodes);
+    m.open_project(2);
+    let other = Call::RepoList { project_id: 2 };
+    assert_eq!(m.on_response(&other, Ok(json!([]))), []);
+    m.open_project(1);
+    let early = m.on_response(&LIST, Ok(json!([repos])));
+    assert_eq!(early, [], "the messages are not there yet");
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(nodes))
+}
+
+#[test]
+fn a_repo_that_left_while_another_canvas_was_open_is_found_when_the_messages_are_there() {
+    let mut m = two_chats(&["/web"]);
+    waits_for_web(&mut m, &send(4, "go"));
+    let calls = canvas_opened_again_with_the_list_first(&mut m, has(1, &[]));
+    assert!(calls.contains(&send(4, "go")), "{calls:?}");
+    assert!(m.folder_card(|_| true).is_none());
+}
+
+#[test]
+fn an_added_repo_still_asks_when_its_canvas_is_opened_again() {
+    let mut m = added();
+    canvas_opened_again_with_the_list_first(&mut m, with(&["/tmp/a", "/web"]));
+    assert!(m.folder_card(|n| n == 4).is_some());
+
+    let mut m = added();
+    canvas_opened_again_with_the_list_first(&mut m, with(&["/tmp/a"]));
+    assert!(m.folder_card(|_| true).is_none(), "it left meanwhile");
+}
