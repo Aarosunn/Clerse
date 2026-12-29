@@ -236,3 +236,81 @@ fn a_real_run_keeps_the_login_it_was_started_with() {
     assert_eq!(own_login(Some("".into())), None);
     assert_eq!(own_login(None), None, "the CLI's default folder");
 }
+
+#[tokio::test]
+async fn a_yes_is_for_one_call_and_only_once() {
+    let (ours, theirs) = UnixStream::pair().expect("a pair of sockets");
+    let mut c = Client::over(ours);
+    let named = json!({"to": 3, "text": "Is it done?"});
+    c.allowed = Some(AllowedCall {
+        reply: 7,
+        tool: "mcp__clerse__send_message".into(),
+        input: named.clone(),
+    });
+    let send = "mcp__clerse__send_message";
+    let cases = [
+        ("another chat asks", 8, None, send, named.clone(), "deny"),
+        ("an agent asks", 7, Some(1), send, named.clone(), "deny"),
+        (
+            "another tool",
+            7,
+            None,
+            "mcp__clerse__open_chat",
+            named.clone(),
+            "deny",
+        ),
+        (
+            "to another chat",
+            7,
+            None,
+            send,
+            json!({"to": 4, "text": "Is it done?"}),
+            "deny",
+        ),
+        (
+            "another text",
+            7,
+            None,
+            send,
+            json!({"to": 3, "text": "Is it done"}),
+            "deny",
+        ),
+        (
+            "more in it",
+            7,
+            None,
+            send,
+            json!({"to": 3, "text": "Is it done?", "now": true}),
+            "deny",
+        ),
+        ("the call", 7, None, send, named.clone(), "allow"),
+        ("the call again", 7, None, send, named, "deny"),
+    ];
+    let expected = cases
+        .clone()
+        .map(|(what, .., answer)| (what, json!(answer)));
+    let daemon = tokio::spawn(async move {
+        let (rd, mut wr) = theirs.into_split();
+        let mut lines = BufReader::new(rd).lines();
+        let mut answers = Vec::new();
+        for (what, node, agent, tool, input, _) in cases {
+            let mut asks = json!({"event": "control_request", "request_id": what, "project_id": 1,
+                "node_id": node, "tool_name": tool, "input": input});
+            if let Some(agent) = agent {
+                asks["agent_id"] = json!(agent);
+            }
+            wr.write_all(format!("{asks}\n").as_bytes()).await.unwrap();
+            let said = lines.next_line().await.unwrap().expect("an answer");
+            let said: Value = serde_json::from_str(&said).unwrap();
+            assert_eq!(said["method"], "permission.respond");
+            assert_eq!(said["params"]["request_id"], what);
+            answers.push((what, said["params"]["decision"].clone()));
+            let done = json!({"id": said["id"], "result": null});
+            wr.write_all(format!("{done}\n").as_bytes()).await.unwrap();
+        }
+        answers
+    });
+    let ended = c.wait_for(Duration::from_secs(10), |_| None::<()>).await;
+    assert_eq!(ended, None, "the daemon hangs up after the last answer");
+    assert_eq!(daemon.await.expect("the daemon's part"), expected);
+}
