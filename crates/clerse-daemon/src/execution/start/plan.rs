@@ -12,8 +12,8 @@ use crate::features::{accounts, agent_tools, clear, figures, folder, mode, repos
 use crate::{App, drivers};
 use clerse_protocol::{
     AccountId, AsideId, AttachmentInput, AttachmentKind, Driver, EndReason, ErrorCode, Node,
-    NodeContent, NodeId, NodeStatus, PermissionMode, Role, RpcError, ShellId, TurnOptions, ViewId,
-    Writer, WrittenBy,
+    NodeContent, NodeId, NodeStatus, PermissionMode, Role, RpcError, SessionNote, ShellId,
+    TurnOptions, ViewId, Writer, WrittenBy,
 };
 use std::path::Path;
 
@@ -101,6 +101,7 @@ pub(super) struct Plan {
     pub(super) told: Told,
     pub(super) retry: Option<Retry>,
     pub(super) cost_base: Option<f64>,
+    pub(super) note: Option<SessionNote>,
     pub(super) reuse: Option<Reuse>,
 }
 
@@ -272,6 +273,8 @@ pub(super) fn plan(
         Some(sid) => app.store.session_cost_base(sid).map_err(internal)?,
         None => Some(0.0),
     };
+    let note = place.caught.and_then(Caught::note);
+    let note = note.filter(|note| session.is_some() || *note != SessionNote::Rewound);
     let origin = match (session, &tip) {
         (Some(session), Some(last)) => {
             origin(app, place, cli.driver, last, point, session, &works_in)?
@@ -383,6 +386,7 @@ pub(super) fn plan(
         told,
         retry,
         cost_base,
+        note,
         reuse,
     })
 }

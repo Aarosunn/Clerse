@@ -2,7 +2,6 @@ use super::message::WHO_WROTE_IT;
 use super::{DENY_NOTE, Place, Plan, not_hidden, one_time_notes, root_of, went_on};
 use crate::data::store::{Along, NewAttachment, NewBranch, Step};
 use crate::errors::{bad_request, internal, not_found};
-use crate::execution::catch_up::Caught;
 use crate::features::attachments::{input_of, new_attachment};
 use crate::features::plan::PlanNote;
 use crate::features::{clear, inbox, mode, reports, saved_prompts};
@@ -93,7 +92,7 @@ pub(super) fn store(
     let reply = NodeContent {
         session_epoch: plan.epoch,
         replayed: plan.told.replayed.clone(),
-        session_note: place.caught.and_then(Caught::note),
+        session_note: plan.note,
         ..Default::default()
     };
     let told: Vec<AgentId> = reports.iter().map(|r| r.agent).collect();

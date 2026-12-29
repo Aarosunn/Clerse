@@ -2083,6 +2083,30 @@ async fn after_a_rewind_in_the_terminal_the_message_goes_into_a_copy_cut_at_our_
 }
 
 #[tokio::test]
+async fn a_rewind_is_no_reason_where_the_chat_leaves_the_session_anyway() {
+    for clears in [false, true] {
+        let env = with_uuids("allow", "").await;
+        let mut c = env.client().await;
+        let (pid, root, a1, mut file) = chat_with_a_file(&env, &mut c).await;
+        file.last = None;
+        file.terminal("not one", "another");
+        let mut with = json!({});
+        if clears {
+            c.call("chat.clear", json!({"node_id": root})).await;
+        } else {
+            with["account_id"] = login_in(&mut c, &env.dir.path().join("second"))
+                .await
+                .into();
+        }
+        let (_, a2) = c.turn_with(a1, "two", with).await;
+        let line = ["one", "clerse-ok", "two", "clerse-ok"];
+        assert_eq!(said(&mut c, pid, a2).await, line);
+        let why = why_not_the_same_session(&mut c, pid, a2).await;
+        assert_eq!(why, (Value::Null, false), "clears: {clears}");
+    }
+}
+
+#[tokio::test]
 async fn when_no_copy_of_a_rewound_session_can_be_cut_the_chat_goes_as_text() {
     let gone = concat!(
         env!("CARGO_MANIFEST_DIR"),
