@@ -195,9 +195,8 @@ its sum, needs a run of `perf.sh --cpu`, and then a person who starts it on the 
 - `perf.sh`, `shot.sh`: take `--cpu` at any time. Without it they refuse a new build until both steps are done.
 - `e2e.sh`, `rows.sh`, `full.sh`, `soak.sh`, `crowd.sh`, `break.sh`, `cut.sh`, `two.sh` and the real tests with a window (all through `lib/live.sh` or `shot.sh`)
   have no switch of their own: refused until both steps are done, then on the NVIDIA chip only.
-- `update.sh`: refused always, on the server too. It asks for a known build before it looks for a chip, as the app is replaced
-  while it runs. Nothing else tests an update under a running app.
-- Not touched: `checks.sh`, which opens no window, the server and GitHub, where no chip is in reach (but for `update.sh`), `gpui.sh`, `observe.sh`, `just run`, and the app started by hand.
+- `update.sh`: refused where a chip is in reach, as the app is replaced while it runs. Runs where no chip is in reach, on the server too.
+- Not touched: `checks.sh`, which opens no window, the server and GitHub, where no chip is in reach, `gpui.sh`, `observe.sh`, `just run`, and the app started by hand.
 
 ## New in this copy
 
