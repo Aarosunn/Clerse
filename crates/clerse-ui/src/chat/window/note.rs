@@ -52,16 +52,21 @@ impl Rendered {
     }
 
     fn show(&mut self, page: Parsed) {
-        *self = Rendered {
-            edition: self.edition + 1,
-            ..Rendered::new(self.parse, page)
-        };
+        let new = self.new.keep(&self.page.blocks, &page.blocks);
+        self.show_with(page, new);
     }
 
     fn show_theirs(&mut self, page: Parsed) {
         let new = self.new.after(&self.page.blocks, &page.blocks);
-        self.show(page);
-        self.new = new;
+        self.show_with(page, new);
+    }
+
+    fn show_with(&mut self, page: Parsed, new: ui::NewParts) {
+        *self = Rendered {
+            new,
+            edition: self.edition + 1,
+            ..Rendered::new(self.parse, page)
+        };
     }
 
     fn read(&self, source: &str) -> Parsed {
@@ -396,7 +401,9 @@ impl ThreadWindow {
         };
         let mark = r.mark_after_a_click(at);
         editor.update(cx, |e, cx| e.replace(at..at + 1, &mark, cx));
-        r.page = r.read(editor.read(cx).text());
+        let page = r.read(editor.read(cx).text());
+        r.new = r.new.keep(&r.page.blocks, &page.blocks);
+        r.page = page;
         cx.notify();
     }
 
