@@ -64,6 +64,7 @@ fn req(id: &str, project: ProjectId, node: NodeId, tool: &str, input: Value) -> 
         description: None,
         decision_reason: None,
         ask_rule: None,
+        opens: None,
         files: vec![],
         details: vec![],
         requested_at: Some(NOW - 19_000),

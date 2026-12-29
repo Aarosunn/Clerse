@@ -10,9 +10,9 @@ use crate::drivers::event::AskId;
 use crate::errors::{bad_request, internal};
 use crate::in_time;
 use clerse_protocol::{
-    AgentId, Allow, AllowRule, AllowRuleId, Decision, Driver, ErrorCode, Event, FilePatch, Inbox,
-    NodeId, PermissionMode, PermissionOutcome, PermissionRequest, ProjectId, RpcError, RuleSource,
-    ToolKind,
+    AgentId, Allow, AllowRule, AllowRuleId, ChatOpening, Decision, Driver, ErrorCode, Event,
+    FilePatch, Inbox, NodeId, PermissionMode, PermissionOutcome, PermissionRequest, ProjectId,
+    RpcError, RuleSource, ToolKind,
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -313,6 +313,7 @@ pub(crate) struct Ask {
     pub input: Value,
     pub files: Vec<FilePatch>,
     pub details: Vec<String>,
+    pub opens: Option<ChatOpening>,
     pub description: Option<String>,
     pub decision_reason: Option<String>,
     pub ask_rule: Option<RuleSource>,
@@ -339,6 +340,7 @@ impl Ask {
             input: a.input,
             files: a.files,
             details: a.details,
+            opens: None,
             description: a.description,
             decision_reason: a.reason,
             ask_rule: a.ask_rule,
@@ -477,6 +479,7 @@ pub(crate) fn on_request(
         ask_rule: ask.ask_rule,
         files: ask.files,
         details: ask.details,
+        opens: ask.opens,
         requested_at: Some(asked),
         deadline_ms,
         counts_from: None,

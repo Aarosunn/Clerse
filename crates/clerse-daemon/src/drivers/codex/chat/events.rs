@@ -161,10 +161,12 @@ impl CodexSession {
             return;
         }
         let own = child.is_none() && self.agent_tools.is_some();
+        let mut beside = vec![];
         let ours = match &ask.what {
             AskKind::Server { server, .. } => own && server == agent_tools::SERVER,
             AskKind::Question(questions) if own => {
                 let call = asks::questioned(questions, &self.our_calls);
+                beside = call.map_or_default(|c| asks::beside_opening(questions, c));
                 ask.tool_id = call.map(|c| c.id.clone()).or(ask.tool_id);
                 false
             }
@@ -172,6 +174,7 @@ impl CodexSession {
         };
         let agent = child.map(str::to_owned);
         let mut ask = asks::present(id, ask, agent, &self.folder);
+        ask.details.extend(beside);
         if ours {
             ask = asks::about_ours(ask, &mut self.our_calls);
         }

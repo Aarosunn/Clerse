@@ -99,6 +99,7 @@ fn bash_ask(request_id: &str, mode: PermissionMode) -> Ask {
         input: json!({"command": "ls"}),
         files: vec![],
         details: vec![],
+        opens: None,
         description: None,
         decision_reason: None,
         ask_rule: None,

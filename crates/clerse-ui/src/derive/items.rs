@@ -911,6 +911,7 @@ mod tests {
         for hides in [
             '\u{a0}',
             '\u{1680}',
+            opens: None,
             '\u{2000}',
             '\u{200a}',
             '\u{202f}',

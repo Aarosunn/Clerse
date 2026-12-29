@@ -115,6 +115,39 @@ pub enum RuleSource {
     Other,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ChatOpening {
+    pub kind: OpeningKind,
+    pub text: String,
+    pub outcome: OpeningOutcome,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OpeningKind {
+    New,
+    Branch,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OpeningOutcome {
+    Starts {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        repos: Vec<String>,
+        account: String,
+    },
+    Nothing {
+        why: String,
+    },
+}
+
+fn known_opening<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<ChatOpening>, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(d)?).unwrap_or(None))
+}
+
 /// A pending tool approval. A question arrives here too (`kind` `question`): `input.questions`
 /// holds the questions; answer with `allow` + `updated_input` carrying `answers`.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -144,6 +177,12 @@ pub struct PermissionRequest {
     /// shows every line.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub details: Vec<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known_opening"
+    )]
+    pub opens: Option<ChatOpening>,
     /// The `ToolCall.id` this request is for, when the CLI said (links the card to the tool row).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_use_id: Option<String>,

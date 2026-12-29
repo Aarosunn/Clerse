@@ -174,6 +174,7 @@ fn control_request_event_is_flat() {
         description: None,
         decision_reason: None,
         ask_rule: None,
+        opens: None,
         files: vec![],
         details: vec![],
         requested_at: None,
@@ -205,6 +206,7 @@ fn a_permission_request_carries_when_it_was_asked() {
         description: None,
         decision_reason: None,
         ask_rule: None,
+        opens: None,
         files: vec![],
         details: vec![],
         requested_at: Some(1_000),
@@ -269,6 +271,58 @@ fn a_permission_request_carries_when_it_was_asked() {
             .get("requested_at")
             .is_none()
     );
+}
+
+#[test]
+fn a_request_says_which_chat_it_opens_and_an_unknown_opening_is_none() {
+    let read = |opens: Value| -> PermissionRequest {
+        serde_json::from_value(json!({
+            "request_id": "4:1", "project_id": 1, "node_id": 4, "tool_name": "t",
+            "input": {}, "opens": opens
+        }))
+        .unwrap()
+    };
+    let account = String::from("Claude");
+    let starts = |folder, repos| OpeningOutcome::Starts {
+        folder,
+        repos,
+        account: account.clone(),
+    };
+    let why = String::from("w");
+    for (kind, outcome, sent) in [
+        (
+            OpeningKind::New,
+            starts(Some("/a".into()), vec!["/b".into()]),
+            json!({"kind": "new", "text": "t", "outcome":
+                {"starts": {"folder": "/a", "repos": ["/b"], "account": "Claude"}}}),
+        ),
+        (
+            OpeningKind::Branch,
+            starts(None, vec![]),
+            json!({"kind": "branch", "text": "t", "outcome": {"starts": {"account": "Claude"}}}),
+        ),
+        (
+            OpeningKind::New,
+            OpeningOutcome::Nothing { why },
+            json!({"kind": "new", "text": "t", "outcome": {"nothing": {"why": "w"}}}),
+        ),
+    ] {
+        let text = "t".into();
+        let opens = ChatOpening {
+            kind,
+            text,
+            outcome,
+        };
+        let req = read(sent.clone());
+        assert_eq!(req.opens, Some(opens));
+        assert_eq!(serde_json::to_value(&req).unwrap()["opens"], sent);
+    }
+    for unknown in [Value::Null, json!({"kind": "later"}), json!(1)] {
+        let req = read(unknown);
+        assert_eq!(req.opens, None);
+        let sent = serde_json::to_value(&req).unwrap();
+        assert!(sent.get("opens").is_none(), "{sent}");
+    }
 }
 
 #[test]
@@ -1213,6 +1267,7 @@ fn inbox_list_and_its_result_round_trip() {
         description: None,
         decision_reason: None,
         ask_rule: None,
+        opens: None,
         files: vec![],
         details: vec![],
         requested_at: None,
