@@ -32,7 +32,7 @@ use crate::chat::live::{self, Live, unix_ms};
 use crate::chat::note_editor::{CopyNothing, NoteEditor, PasteFiles, chat_box};
 use crate::chat::splash::{Splash, SplashPhase};
 use crate::chat::stream::Stream;
-use crate::chat::window::{Anchors, EventHandler, ThreadWindow, WinEvent};
+use crate::chat::window::{EventHandler, ThreadWindow, WinEvent};
 use crate::derive::{EMPTY_WIN, derive};
 use crate::state::shells::ShellAnswer;
 use crate::state::{Mode, Model, View};
@@ -110,7 +110,6 @@ pub struct Workbench {
     pub(crate) in_box: bool,
     pub path_input: Entity<TextInput>,
     pub(crate) input_win: Option<WinId>,
-    pub(crate) anchors: Anchors,
     pub(crate) cut_lines: HashMap<WinId, f64>,
     pub(crate) drafts: HashMap<WinId, crate::chat::queue::Message>,
     pub(crate) composer_win: Option<WinId>,
@@ -420,7 +419,6 @@ impl Workbench {
             perm_reply: None,
             in_box: false,
             path_input,
-            anchors: Rc::default(),
             cut_lines: HashMap::new(),
             drafts: HashMap::new(),
             queue: Default::default(),

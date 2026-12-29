@@ -722,16 +722,15 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         if let Some(lw) = linked {
             let from = made_by
                 .and_then(|(n, tool)| row_of_call(&d, lw, n.id, tool))
-                .or_else(|| Some((words_item(&d, lw, made_by?.0.id)?, None)))
-                .or_else(|| Some((first_item(&d, lw, shown_as(v.node_id?))?, None)))
-                .or_else(|| Some((last_item(&d, lw)?, None)));
-            if let Some((from_item, from_call)) = from {
+                .or_else(|| words_item(&d, lw, made_by?.0.id))
+                .or_else(|| first_item(&d, lw, shown_as(v.node_id?)))
+                .or_else(|| last_item(&d, lw));
+            if let Some(from_item) = from {
                 d.scene.links.push(Link {
                     kind: LinkKind::ViewLinked,
                     from_win: lw,
                     from_item,
                     from_attachment: None,
-                    from_call,
                     to_win: id,
                 });
             }
@@ -763,7 +762,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
                         from_win: chat,
                         from_item,
                         from_attachment: Some(slot),
-                        from_call: None,
                         to_win: id,
                     });
                 }
@@ -799,7 +797,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
                 from_win,
                 from_item,
                 from_attachment: None,
-                from_call: None,
                 to_win: t.head as WinId,
             });
         }
@@ -938,19 +935,15 @@ fn items_of_node(d: &Derived, win: WinId, node: NodeId) -> impl Iterator<Item = 
     (items.iter().enumerate()).filter(move |&(i, _)| d.node_of_item.get(&(win, i)) == Some(&node))
 }
 
-fn row_of_call(
-    d: &Derived,
-    win: WinId,
-    node: NodeId,
-    tool: usize,
-) -> Option<(usize, Option<usize>)> {
-    items_of_node(d, win, node).find_map(|(i, it)| match it {
-        Item::Tool(r) if r.index == tool => Some((i, None)),
-        Item::ToolGroup(g) if g.rows.iter().any(|r| r.index == tool) => {
-            Some((i, g.open.then_some(tool)))
-        }
-        _ => None,
-    })
+fn row_of_call(d: &Derived, win: WinId, node: NodeId, tool: usize) -> Option<usize> {
+    let shows = |it: &Item| match it {
+        Item::Tool(r) => r.index == tool,
+        Item::ToolGroup(g) => g.rows.iter().any(|r| r.index == tool),
+        _ => false,
+    };
+    items_of_node(d, win, node)
+        .find(|(_, it)| shows(it))
+        .map(|(i, _)| i)
 }
 
 fn words_item(d: &Derived, win: WinId, node: NodeId) -> Option<usize> {

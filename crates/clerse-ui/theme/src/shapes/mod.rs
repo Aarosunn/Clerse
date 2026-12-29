@@ -394,9 +394,6 @@ mod tests {
     fn bx(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
         Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
     }
-    fn pts(v: &[(f32, f32)]) -> Vec<Point<Pixels>> {
-        v.iter().map(|&(x, y)| point(px(x), px(y))).collect()
-    }
     fn near(a: P, b: P) -> bool {
         (a.x - b.x).abs() < 1e-3 && (a.y - b.y).abs() < 1e-3
     }
@@ -514,65 +511,7 @@ mod tests {
     }
 
     #[test]
-    fn boxy_line_clamps_and_touches_both_ends() {
-        let p = pts(&[
-            (0., 0.),
-            (40., 0.),
-            (40., 30.),
-            (34., 30.),
-            (34., 60.),
-            (80., 60.),
-            (80., 20.),
-        ]);
-        let o = boxy_line(&p, px(12.)).unwrap();
-        assert!(near(o.start, point(0., 0.)));
-        assert!(near(o.end(), point(80., 20.)));
-        let r = arcs(&o);
-        assert_eq!(r.len(), 5);
-        assert!(
-            (r[1] - 3.).abs() < 1e-3 && (r[2] - 3.).abs() < 1e-3,
-            "{r:?}"
-        );
-        assert!(
-            (r[0] - 12.).abs() < 1e-3 && (r[4] - 12.).abs() < 1e-3,
-            "{r:?}"
-        );
-        let sweeps: Vec<bool> = o
-            .segs
-            .iter()
-            .filter_map(|s| {
-                if let Seg::Arc { sweep, .. } = s {
-                    Some(*sweep)
-                } else {
-                    None
-                }
-            })
-            .collect();
-        assert_eq!(sweeps, [true, true, false, false, false]);
-    }
-
-    #[test]
-    fn boxy_line_single_and_two_segments() {
-        let one = boxy_line(&pts(&[(5., 5.), (50., 5.)]), px(10.)).unwrap();
-        assert_eq!(one.segs, vec![Seg::Line(point(50., 5.))]);
-        let two = boxy_line(&pts(&[(0., 0.), (0., 50.), (-30., 50.)]), px(10.)).unwrap();
-        assert!(near(two.end(), point(-30., 50.)));
-        assert_eq!(arcs(&two), vec![10.]);
-    }
-
-    #[test]
     fn degenerate_inputs_do_not_panic() {
-        assert!(boxy_line(&[], px(10.)).is_none());
-        assert!(boxy_line(&pts(&[(1., 1.)]), px(10.)).is_none());
-        assert!(boxy_line(&pts(&[(1., 1.), (1., 1.)]), px(10.)).is_none());
-        let o = boxy_line(&pts(&[(0., 0.), (10., 0.), (10., 0.), (20., 0.)]), px(10.)).unwrap();
-        assert!(arcs(&o).is_empty() && near(o.end(), point(20., 0.)));
-        let u = boxy_line(&pts(&[(0., 0.), (10., 0.), (0., 0.)]), px(10.)).unwrap();
-        assert!(
-            u.flatten()
-                .iter()
-                .all(|p| p.x.is_finite() && p.y.is_finite())
-        );
         assert!(canvas_outline(bx(0., 0., 0., 0.), px(30.), &[]).is_none());
         assert!(tab_outline(bx(0., 0., 0., 0.), &TabGeom::for_height(px(0.))).is_none());
         let _ = tab_outline(bx(0., 0., 5., 40.), &TabGeom::for_height(px(40.)));

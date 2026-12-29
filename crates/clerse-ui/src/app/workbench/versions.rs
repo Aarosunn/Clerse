@@ -287,7 +287,7 @@ impl Workbench {
                 branch(own.title.clone(), items, composer.clone())
             }
         };
-        let mut mini = ThreadWindow::new(win, Default::default(), Rc::new(|_, _, _| {}));
+        let mut mini = ThreadWindow::new(win, Rc::new(|_, _, _| {}));
         mini.tile = mini.win.pane.is_some();
         mini.selected = mini.tile;
         match &p.what {

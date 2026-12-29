@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::canvas::scene::{Body, Composer, LinkKind, PermOption, Rect, Scene, Win, WinId};
+use crate::canvas::scene::{Body, Composer, PermOption, Rect, Scene, Win, WinId};
 
 pub fn message_order(scene: &Scene, hidden: &HashSet<WinId>) -> Vec<(WinId, usize)> {
     scene
@@ -90,39 +90,20 @@ fn plain_rects(scene: &Scene, hidden: &HashSet<WinId>) -> Vec<(WinId, Rect)> {
         .collect()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LineStart {
-    pub item: usize,
-    pub call: Option<usize>,
-    pub to: WinId,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct WinView<'a> {
     pub win: &'a Win,
-    pub anchored: Vec<LineStart>,
     pub expanded: Option<Rect>,
     pub tile: bool,
     pub staged: bool,
 }
 
 pub fn window_views(scene: &Scene) -> Vec<WinView<'_>> {
-    let mut anchored: HashMap<WinId, Vec<LineStart>> = HashMap::new();
-    for l in &scene.links {
-        if l.kind == LinkKind::Branch || l.from_attachment.is_none() {
-            anchored.entry(l.from_win).or_default().push(LineStart {
-                item: l.from_item,
-                call: l.from_call,
-                to: l.to_win,
-            });
-        }
-    }
     scene
         .windows
         .iter()
         .map(|w| WinView {
             win: w,
-            anchored: anchored.remove(&w.id).unwrap_or_default(),
             expanded: scene.expanded.filter(|e| e.win == w.id).map(|e| e.rect),
             tile: scene.tiled(w),
             staged: scene.focus,
@@ -240,16 +221,6 @@ mod tests {
         };
         assert_eq!(closed(&HashSet::new()), Vec::<WinId>::new());
         assert_eq!(closed(&[7].into()), vec![7]);
-        let mut branch_items: Vec<usize> = s
-            .links
-            .iter()
-            .filter(|l| l.kind == LinkKind::Branch && l.from_win == 1)
-            .map(|l| l.from_item)
-            .collect();
-        branch_items.sort();
-        let mut a: Vec<usize> = main.anchored.iter().map(|l| l.item).collect();
-        a.sort();
-        assert_eq!(a, branch_items);
     }
 
     #[test]

@@ -46,8 +46,7 @@ fn card(text: &str, _: bool) -> Win {
 }
 
 fn open(win: Win, cx: &mut TestAppContext) -> (Entity<ThreadWindow>, &mut VisualTestContext) {
-    let (chat, cx) = cx
-        .add_window_view(|_, _| ThreadWindow::new(win, Default::default(), Rc::new(|_, _, _| {})));
+    let (chat, cx) = cx.add_window_view(|_, _| ThreadWindow::new(win, Rc::new(|_, _, _| {})));
     cx.simulate_resize(size(px(900.), px(1400.)));
     cx.run_until_parked();
     (chat, cx)

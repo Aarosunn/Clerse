@@ -6,7 +6,6 @@ pub mod memory;
 pub mod picker;
 pub mod prefs;
 pub mod rename;
-pub mod route;
 pub mod signals;
 pub mod stats;
 pub mod switcher;

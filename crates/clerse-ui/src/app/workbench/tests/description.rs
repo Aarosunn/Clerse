@@ -206,9 +206,7 @@ fn a_press_inside_a_window_but_outside_the_field_saves_it(cx: &mut TestAppContex
     let field = wb.read_with(cx, |t, cx| {
         t.about_edit.as_ref().unwrap().editor.read(cx).bounds
     });
-    let body = wb.read_with(cx, |t, _| {
-        t.anchors.borrow()[&crate::chat::window::Anchor::Body(1)]
-    });
+    let body = cx.debug_bounds("body-1").unwrap();
     let at = point(body.center().x, body.bottom() - px(30.));
     assert!(!field.contains(&at) && body.contains(&at));
     click(cx, at);

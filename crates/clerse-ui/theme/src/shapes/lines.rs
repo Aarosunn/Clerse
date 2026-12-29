@@ -1,21 +1,6 @@
 use super::*;
 use gpui::{Bounds, Hsla, Pixels, Point, Window, point, px};
 
-pub fn boxy_line(points: &[Point<Pixels>], radius: Pixels) -> Option<Outline> {
-    let pts: Vec<P> = points.iter().map(|p| point(f(p.x), f(p.y))).collect();
-    let rs: Vec<f32> = (0..pts.len())
-        .map(|i| {
-            if i == 0 || i + 1 == pts.len() {
-                return 0.;
-            }
-            let l1 = len(sub(pts[i], pts[i - 1]));
-            let l2 = len(sub(pts[i + 1], pts[i]));
-            f(radius).min(l1 / 2.).min(l2 / 2.)
-        })
-        .collect();
-    round_corners(&pts, &rs, false)
-}
-
 pub fn ring_arc(c: P, r: f32, frac: f32) -> Option<Outline> {
     let frac = frac.clamp(0., 1.);
     if frac <= 0. {
