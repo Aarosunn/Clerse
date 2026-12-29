@@ -21,6 +21,7 @@ pub struct Cell {
     pub math: Option<u32>,
     pub hold: Hold,
     pub(crate) source: Option<Rc<Source>>,
+    pub(crate) letters: Option<Rc<Source>>,
     pub(crate) covered: Option<Rc<Covered>>,
 }
 
@@ -36,6 +37,12 @@ pub(crate) struct Source {
     nodes: Vec<Node>,
 }
 
+impl Source {
+    fn unmarked(&self) -> String {
+        self.code[2..self.code.len() - 2].into()
+    }
+}
+
 impl Cell {
     pub fn text(c: char, hold: Hold) -> Self {
         Self {
@@ -43,6 +50,7 @@ impl Cell {
             math: None,
             hold,
             source: None,
+            letters: None,
             covered: None,
         }
     }
@@ -53,8 +61,17 @@ impl Cell {
             math: Some(id),
             hold,
             source: None,
+            letters: None,
             covered: None,
         }
+    }
+
+    fn is_same_but_for_letters(&self, other: &Self) -> bool {
+        let with_these_letters = || Self {
+            letters: self.letters.clone(),
+            ..other.clone()
+        };
+        self == other || *self == with_these_letters()
     }
 
     pub fn text_char(&self) -> Option<char> {
@@ -111,9 +128,35 @@ impl Doc {
     }
 
     fn source(&self, run: &Range<usize>) -> Option<&Source> {
-        let source = self.cells[run.start].source.as_ref()?;
+        self.if_unchanged(run, self.cells[run.start].source.as_ref()?)
+    }
+
+    fn if_unchanged<'a>(&self, run: &Range<usize>, source: &'a Source) -> Option<&'a Source> {
         let nodes = self.cells[run.clone()].iter().map(|c| &c.node);
-        nodes.eq(&source.nodes).then_some(source.as_ref())
+        nodes.eq(&source.nodes).then_some(source)
+    }
+
+    pub(crate) fn letters_of(&self, run: &Range<usize>) -> Option<&str> {
+        let letters = self.cells[run.start].letters.as_ref()?;
+        Some(&self.if_unchanged(run, letters)?.code)
+    }
+
+    pub(crate) fn written(&self, run: &Range<usize>) -> Option<&str> {
+        let code = || Some(self.source(run)?.code.as_str());
+        self.letters_of(run).or_else(code)
+    }
+
+    pub(crate) fn keep_letters(&mut self, run: &Range<usize>, code: String) {
+        let nodes = self.nodes(run.clone());
+        self.cells[run.start].letters = Some(Rc::new(Source { code, nodes }));
+    }
+
+    pub(crate) fn keep_code_as_letters(&mut self) {
+        for run in self.runs() {
+            if let Some(code) = self.source(&run).map(Source::unmarked) {
+                self.keep_letters(&run, code);
+            }
+        }
     }
 
     pub(crate) fn is_as_read(&self, run: &Range<usize>) -> bool {
@@ -127,7 +170,7 @@ impl Doc {
             let source = self.cells[at].source.as_ref()?;
             let end = at + source.nodes.len();
             let is_whole = end <= range.end && self.source(&(at..end)).is_some();
-            is_whole.then(|| (end, source.code[2..source.code.len() - 2].to_string()))
+            is_whole.then(|| (end, source.unmarked()))
         };
         let (mut parts, mut from, mut at) = (vec![], range.start, range.start);
         while at < range.end {
@@ -177,6 +220,14 @@ impl Doc {
         }
     }
 
+    pub(crate) fn differs_only_in_letters(&self, other: &Self) -> bool {
+        let mut cells = self.cells.iter().zip(&other.cells);
+        self != other
+            && self.ids == other.ids
+            && self.cells.len() == other.cells.len()
+            && cells.all(|(a, b)| a.is_same_but_for_letters(b))
+    }
+
     pub fn has_math(&self) -> bool {
         self.cells.iter().any(|c| c.math.is_some())
     }
@@ -210,11 +261,11 @@ impl Doc {
 
     pub fn typed_marks(&self) -> Option<(Range<usize>, Vec<Cell>)> {
         let is = |at: usize, c: char| self.cells.get(at).is_some_and(|x| x.text_char() == Some(c));
-        let code = self.code();
+        let literal = self.literal();
         let (mut open, mut in_tick, mut at) = (None, false, 0);
         while at < self.cells.len() {
             let mut len = 1;
-            if touches(&code, &(at..at + 1)) {
+            if touches(&literal, &(at..at + 1)) {
                 open = None;
             } else if is(at, '`') {
                 (open, in_tick) = (None, true);
@@ -383,17 +434,29 @@ impl Doc {
         code_spans(&self.chars())
     }
 
+    pub(crate) fn dollars(&self) -> Vec<Range<usize>> {
+        let chars = self.chars();
+        dollar_spans(&chars, &code_spans(&chars))
+    }
+
+    pub(crate) fn literal(&self) -> Vec<Range<usize>> {
+        literal_spans(&self.chars())
+    }
+
     pub(crate) fn chars(&self) -> Vec<char> {
         self.cells.iter().map(char_of).collect()
     }
 
-    pub fn is_code_at(&self, at: usize) -> bool {
-        let mut chars: Vec<char> = self.cells.iter().map(char_of).collect();
+    pub fn is_literal_at(&self, at: usize) -> bool {
+        let mut chars = self.chars();
         chars.insert(at, FORMULA);
         let code = code_spans(&chars);
         let line = self.line_of(at).start..at;
         let mut ticks = line.filter(|&i| chars[i] == '`');
-        touches(&code, &(at..at + 1)) || ticks.any(|i| !touches(&code, &(i..i + 1)))
+        let here = at..at + 1;
+        touches(&code, &here)
+            || touches(&dollar_spans(&chars, &code), &here)
+            || ticks.any(|i| !touches(&code, &(i..i + 1)))
     }
 
     pub(crate) fn is_marked_at(&self, at: usize) -> bool {
@@ -429,16 +492,25 @@ impl Doc {
         }
     }
 
-    pub(crate) fn cover(&mut self, run: Range<usize>) -> usize {
+    pub(crate) fn cover_as_code(&mut self, run: Range<usize>) -> usize {
+        let code = self.source(&run).map(|source| source.code.clone());
+        let letters = code.or_else(|| self.letters_of(&run).map(String::from));
+        let letters = letters.unwrap_or_else(|| to_typed(&self.nodes(run.clone())));
+        self.cover(run, &letters)
+    }
+
+    pub(crate) fn cover_between_dollars(&mut self, run: Range<usize>) -> usize {
+        let written = self.written(&run).map(String::from);
+        let code = written.unwrap_or_else(|| self.spelled(run.clone()));
+        self.cover(run, &code)
+    }
+
+    fn cover(&mut self, run: Range<usize>, letters: &str) -> usize {
         let start = run.start;
         let cells = self.cells[run.clone()].to_vec();
-        let code = self.source(&run);
-        let len = match code.map(|source| source.code.clone()) {
-            Some(code) => self.put_letters(run, &code, Hold::Loaded),
-            None => self.make_text(run, Hold::Loaded),
-        };
-        let typed = self.cells[start..start + len].iter().map(char_of).collect();
+        let len = self.put_letters(run, letters, Hold::Loaded);
         if let Some(first) = self.cells[start..start + len].first_mut() {
+            let typed = letters.chars().collect();
             first.covered = Some(Rc::new(Covered { cells, typed }));
         }
         len
@@ -448,13 +520,13 @@ impl Doc {
         if self.cells.iter().all(|c| c.covered.is_none()) {
             return None;
         }
-        let code = self.code();
+        let literal = self.literal();
         self.cells.iter().enumerate().find_map(|(at, cell)| {
             let covered = cell.covered.as_ref()?;
             let range = at..at + covered.typed.len();
             let now = self.cells.get(range.clone())?.iter().map(Cell::text_char);
             let is_same = now.eq(covered.typed.iter().map(|c| Some(*c)));
-            (is_same && !touches(&code, &range)).then(|| (range, covered.cells.clone()))
+            (is_same && !touches(&literal, &range)).then(|| (range, covered.cells.clone()))
         })
     }
 
@@ -566,6 +638,73 @@ pub fn code_spans(chars: &[char]) -> Vec<Range<usize>> {
         at = close.unwrap_or(at + open.max(1));
     }
     out
+}
+
+pub(crate) fn literal_spans(chars: &[char]) -> Vec<Range<usize>> {
+    let mut spans = code_spans(chars);
+    let dollars = dollar_spans(chars, &spans);
+    spans.retain(|code| !touches(&dollars, code));
+    spans.extend(dollars);
+    spans.sort_unstable_by_key(|span| span.start);
+    spans
+}
+
+struct Opening {
+    at: usize,
+    is_double: bool,
+    is_before_digit: bool,
+}
+
+fn dollar_spans(chars: &[char], code: &[Range<usize>]) -> Vec<Range<usize>> {
+    let mut out = vec![];
+    let mut code = code.iter().peekable();
+    let mut open: Option<Opening> = None;
+    let mut at = 0;
+    while at < chars.len() {
+        if let Some(span) = code.next_if(|span| span.start <= at) {
+            at = span.end;
+            continue;
+        }
+        let len = run_of(chars, at, '$');
+        if len == 0 {
+            let goes_on =
+                |open: &Opening| open.is_double && !is_line_blank(chars[at + 1..].iter().copied());
+            if chars[at] == '\n' {
+                open = open.filter(goes_on);
+            }
+            at += 1;
+            continue;
+        }
+        let is_double = len > 1;
+        let is_in_double = open.as_ref().is_some_and(|open| open.is_double);
+        let end = if is_in_double { at + len } else { at + 1 };
+        let is_before_digit = chars.get(end).is_some_and(char::is_ascii_digit);
+        let is_after_text = at > 0 && !chars[at - 1].is_whitespace();
+        let closes = |open: &mut Opening| {
+            let are_prices = open.is_before_digit && is_before_digit;
+            open.is_double && is_double || is_after_text && !are_prices
+        };
+        if let Some(open) = open.take_if(closes) {
+            out.push(open.at..end);
+            at = end;
+            continue;
+        }
+        if is_double || !is_in_double && !is_after_price(chars, at) {
+            open = Some(Opening {
+                at,
+                is_double,
+                is_before_digit,
+            });
+        }
+        at += len;
+    }
+    out
+}
+
+fn is_after_price(chars: &[char], at: usize) -> bool {
+    let before = chars[..at].strip_suffix(&[' ']).unwrap_or(&chars[..at]);
+    let ends_word = |c: &char| c.is_whitespace() || ",.;:!?)".contains(*c);
+    before.last().is_some_and(char::is_ascii_digit) && chars.get(at + 1).is_none_or(ends_word)
 }
 
 fn run_of(chars: &[char], at: usize, c: char) -> usize {

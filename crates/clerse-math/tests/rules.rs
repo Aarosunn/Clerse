@@ -237,9 +237,9 @@ fn a_dotted_line_marks_what_was_unsure() {
 fn a_dollar_is_never_math() {
     check(&[
         ("$x$", "$x$"),
-        ("$x^2$", "$\\(x^2\\)$"),
+        ("$x^2$", "$x^2$"),
         ("costs $5 + x^2", "costs $5 + \\(x^2\\)"),
-        ("$$ x^2 $$", "$$ \\(x^2\\) $$"),
+        ("$$ x^2 $$", "$$ x^2 $$"),
         ("x^$ a", "x^$ a"),
     ]);
 }

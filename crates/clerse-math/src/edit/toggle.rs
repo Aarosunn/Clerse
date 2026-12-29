@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use super::{Editor, State};
 use crate::cursor::Cursor;
-use crate::doc::{Cell, Hold, code_spans, touches};
+use crate::doc::{Cell, Hold, literal_spans, touches};
 use crate::node::Node;
 use crate::rules::{self, Guess, Sign};
 
@@ -21,7 +21,7 @@ pub fn can_be_math(chars: &[char], range: &Range<usize>) -> bool {
     let chosen = &chars[range.clone()];
     let is_blank = chosen.iter().all(|c| c.is_whitespace());
     let has_barrier = chosen.iter().any(|c| matches!(c, '\n' | '`'));
-    !is_blank && !has_barrier && !touches(&code_spans(chars), range)
+    !is_blank && !has_barrier && !touches(&literal_spans(chars), range)
 }
 
 impl Editor {
@@ -169,7 +169,7 @@ impl Editor {
 
     pub fn unsure(&self) -> Vec<Range<usize>> {
         let doc = &self.now.doc;
-        let code = doc.code();
+        let literal = doc.literal();
         let mut opened: Vec<usize> = vec![];
         let mut out = vec![];
         for (at, cell) in doc.cells.iter().enumerate() {
@@ -179,10 +179,10 @@ impl Editor {
                 Some(')') => {
                     let Some(open) = opened.pop() else { continue };
                     let is_typed = doc.cells[open..=at].iter().all(|c| c.hold == Hold::Free);
-                    let is_code = touches(&code, &(open..at));
+                    let is_literal = touches(&literal, &(open..at));
                     let inner = open + 1..at;
                     if is_typed
-                        && !is_code
+                        && !is_literal
                         && rules::guess(&self.signs(inner, true)) == Guess::Unsure
                     {
                         out.push(open..at + 1);

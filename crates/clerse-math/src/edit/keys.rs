@@ -21,11 +21,13 @@ impl Editor {
         self.unmark();
         let c = if c == '\r' { '\n' } else { c };
         let before = self.now.clone();
-        if self.delete_selection() {
+        let is_replaced = self.delete_selection();
+        if is_replaced {
             self.settle();
         }
         self.anchor = None;
-        self.press(c);
+        let is_added = !is_replaced && self.is_behind_letters();
+        self.press(c, is_added.then_some(&before));
         if self.is_too_much(&before) {
             self.now = before;
             self.rest();
@@ -48,7 +50,7 @@ impl Editor {
         self.typing_word = is_word;
     }
 
-    fn press(&mut self, c: char) {
+    fn press(&mut self, c: char, added_to: Option<&State>) {
         self.before_change = None;
         if self.is_after_marks() {
             self.insert_text(c, Hold::Chosen);
@@ -61,7 +63,13 @@ impl Editor {
                 self.before_lines.clear();
             }
         }
+        if let Some(before) = added_to {
+            self.add_letter(before, c);
+        }
         self.settle();
+        if let Some(before) = added_to {
+            self.add_letter(before, c);
+        }
     }
 
     pub(super) fn is_after_marks(&self) -> bool {
@@ -97,13 +105,13 @@ impl Editor {
         self.now.cursor.at += 1;
     }
 
-    pub(super) fn is_code(&self, at: usize) -> bool {
-        self.now.doc.is_code_at(at)
+    pub(super) fn is_literal(&self, at: usize) -> bool {
+        self.now.doc.is_literal_at(at)
     }
 
     fn key_in_text(&mut self, c: char) {
         let at = self.now.cursor.at;
-        if self.is_code(at) || self.now.doc.is_marked_at(at) {
+        if self.is_literal(at) || self.now.doc.is_marked_at(at) {
             self.insert_text(c, Hold::Free);
             return;
         }
