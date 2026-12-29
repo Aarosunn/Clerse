@@ -184,7 +184,9 @@ pub(crate) fn turn_starts(app: &App, chat: NodeId, words: WordsOf) -> Result<(),
     let _order = app.canvases_stored();
     let chat = app.store.first_attempt(chat).map_err(internal)?;
     let node = app.store.get_node(chat).map_err(internal)?;
-    let Some(node) = node.filter(|n| n.content.state != ItemState::Archived) else {
+    let is_hidden = app.store.is_hidden(chat).map_err(internal)?;
+    let stands_nowhere = |n: &Node| is_hidden || n.content.state == ItemState::Archived;
+    let Some(node) = node.filter(|n| !stands_nowhere(n)) else {
         return Ok(());
     };
     let is_users = words == WordsOf::User;
@@ -926,6 +928,20 @@ mod tests {
         unwipe(&app, told.wipe_id).unwrap();
         assert!(is_off(&app, wiped), "its window was closed since");
         assert_eq!(spots(&app, a, &[took, wiped]), [Some((4, 0)), None]);
+    }
+
+    #[test]
+    fn a_send_that_a_wipe_overtook_does_not_stop_the_undo() {
+        let (_dir, app, [a, _]) = canvases();
+        let wiped = new_chat(&app, a).unwrap();
+        let told = wipe(&app, wiped).unwrap();
+        let before = list(&app, a).unwrap();
+        for words in [WordsOf::User, WordsOf::Another, WordsOf::Shell] {
+            turn_starts(&app, wiped, words).unwrap();
+        }
+        assert_eq!(list(&app, a).unwrap(), before);
+        unwipe(&app, told.wipe_id).unwrap();
+        assert_eq!(spots(&app, a, &[wiped]), [Some((1, 0))]);
     }
 
     #[test]
