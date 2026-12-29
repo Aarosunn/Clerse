@@ -1,6 +1,6 @@
 use super::super::erased_plans::messages_of_chat_sql;
 use super::super::{NewAside, NewAttachment, NewMessage, Starts, Store};
-use super::{gather, gather_sql};
+use super::{Gathered, gather, gather_sql};
 use crate::App;
 use crate::features::views;
 use clerse_protocol::{
@@ -1427,8 +1427,9 @@ fn finds_attempts_without_reading_every_message(db: &rusqlite::Connection, sql: 
 fn an_erase_gathers_a_chat_without_reading_every_message_for_each_one() {
     let c = hidden_chat();
     let db = c.store().db();
-    gather(&db, "id = ?1", c.head).unwrap();
-    finds_attempts_without_reading_every_message(&db, &gather_sql("id = ?1"));
+    let chat = Gathered::Chat(c.head);
+    gather(&db, chat).unwrap();
+    finds_attempts_without_reading_every_message(&db, &gather_sql(chat));
 }
 
 #[test]

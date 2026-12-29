@@ -1327,12 +1327,47 @@ fn undo_refuses_after_the_erase() {
                 w = w.reopen();
             }
             let what = format!("window {which}, restarted: {restarted}");
-            assert!(w.undo(&wipe).is_err(), "{what}");
+            assert_eq!(w.undo(&wipe), Err(Used::Erased), "{what}");
             assert_same(&w.rows(), &before, &what);
             assert_eq!(w.s.wipes().unwrap(), [], "{what}");
         }
         patch(&w, wipe.heir, |c| c.title = Some("mine".into()));
-        assert!(w.undo(&wipe).is_err(), "though the heir is used");
+        assert_eq!(w.undo(&wipe), Err(Used::Erased), "though the heir is used");
+    }
+}
+
+#[test]
+fn a_refused_undo_says_why_in_one_sentence() {
+    for (used, why) in [
+        (Used::Erased, "it was erased for good"),
+        (Used::WipedAgain, "the new chat in its window was wiped too"),
+        (Used::Message, "the new chat in its window has a message"),
+        (
+            Used::WaitingMessage,
+            "a message waits in the new chat in its window",
+        ),
+        (Used::Cleared, "the new chat in its window was cleared"),
+        (Used::Title, "the new chat in its window has a title"),
+        (
+            Used::Description,
+            "the new chat in its window has a description",
+        ),
+        (
+            Used::SavedPrompt,
+            "the new chat in its window has a saved prompt",
+        ),
+        (
+            Used::Card,
+            "the new chat in its window has a card of its own",
+        ),
+        (
+            Used::SideQuestion,
+            "a side question was asked in the new chat in its window",
+        ),
+        (Used::InADeletedChat, "the chat above it is deleted"),
+    ] {
+        let sentence = format!("The wiped chat cannot come back: {why}.");
+        assert_eq!(used.to_string(), sentence);
     }
 }
 
@@ -1343,8 +1378,8 @@ fn purge_deleted_passes_an_erased_wipe() {
     for wipe in &wipes {
         erase(&w, wipe.chat);
     }
-    let undone = wipes.each_ref().map(|wipe| w.undo(wipe).ok());
-    assert_eq!(undone, [None; 3]);
+    let undone = wipes.each_ref().map(|wipe| w.undo(wipe));
+    assert_eq!(undone, [Err(Used::Erased); 3]);
     assert!(w.s.purge_deleted(AT + 1).unwrap().rows > 0);
     for wipe in wipes {
         assert_eq!(w.s.get_node(wipe.chat).unwrap(), None);
