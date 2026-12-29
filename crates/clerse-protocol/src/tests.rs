@@ -2456,6 +2456,7 @@ fn the_repos_of_a_chat_round_trip() {
     let repo = |path: &str, there| Repo {
         path: path.into(),
         there,
+        not_linked: None,
     };
     let chat = ChatRepos {
         chat_id: 7,

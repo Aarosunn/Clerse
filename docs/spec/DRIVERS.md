@@ -318,10 +318,13 @@ The 6 characters are a hash of the whole path, not of `cwd_key`: `h = h * 31 + c
 | `--add-dir <folder>`, once per folder: the other repos in their order, then the Clerse folder. With it `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` | there is such a folder. After a "no" to own settings (ADR 0032) the first repo is added too, before the others, and `--setting-sources user` follows |
 | the line of `REPOS.md`, in the one `--append-system-prompt`, after the text about figures | the chat has a repo, and the project's rules go to `clerse` or `linked` |
 | `autoMemoryDirectory`: `memory/` in the Clerse folder, in the one `--settings`, beside the `ConfigChange` hook or `disableAllHooks` | a blank project |
+| `claudeMdExcludes`, in the same `--settings`: each link `CLAUDE.local.md` of ours, of any project, in one of these folders, above or below | such a link is there right now. A file of the user in its place is read |
 
 - Tried by hand on 2026-12-27 with Claude Code 2.1.358 and Haiku: it reads `CLAUDE.md`, `.claude/rules` and skills of an added folder and may edit there. Imports with `@` out of an added folder are not followed, nor are links from its `.claude/rules` to outside.
 - Only the first repo's hooks run. That is how Claude works.
 - After a "no" each `CLAUDE.md` is still read, but the skills of the Clerse folder are off.
+- Tried on 2026-12-29 with Claude Code 2.1.358 against a server of our own that only wrote down the prompt: `claudeMdExcludes` goes by the path of the link, not by where it leads, so the rules still come from the added Clerse folder. It takes patterns. A path in which `[` is escaped with a backslash matches nothing; `[[]` does, and so for `*?[]{}()+|"`. Unescaped, `we[i]r` also leaves out the file in `weir`.
+- Tried the same way: beside a `CLAUDE.local.md`, Claude does not read a folder's `AGENTS.md`, unless there is no `CLAUDE.md` and the `CLAUDE.local.md` is left out.
 - Not tried: two `--settings`, so there is never more than one.
 - Read in `claude --help` (2.1.358), not tried: `--system-prompt-snapshot` is on by default. A conversation keeps the system prompt of its first request until it is compacted, also when a later start passes another text. A line that comes or changes later may then reach an old chat only after that.
 

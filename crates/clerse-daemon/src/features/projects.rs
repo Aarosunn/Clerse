@@ -2,7 +2,7 @@ use super::chat::not_found;
 use super::clerse_folder::{are_all_in, with_folder};
 use crate::App;
 use crate::errors::{bad_request, internal};
-use crate::features::collections;
+use crate::features::{collections, links};
 use crate::in_time::Late;
 use clerse_protocol::{
     CollectionId, Event, INBOX, ItemState, Project, ProjectId, ProjectPatch, RpcError, RulesGo,
@@ -26,7 +26,7 @@ pub(crate) fn update_project(
         let known = "rules_go is \"clerse\", \"linked\" or \"repo\"";
         return Err(bad_request(known));
     }
-    let _order = app.workspace_changes();
+    let order = app.workspace_changes();
     let update = |home: Option<&str>| {
         (app.store)
             .update_project(id, collection_id, state, rules_go, home)
@@ -47,6 +47,10 @@ pub(crate) fn update_project(
     }
     if p.state == ItemState::Archived {
         super::chat::end_put_away(app);
+    }
+    drop(order);
+    if rules_go.is_some() {
+        links::settle_and_tell(app, id, None);
     }
     Ok(p)
 }

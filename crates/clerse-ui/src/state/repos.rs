@@ -93,13 +93,21 @@ impl Model {
             .find(|r| r.path == project.path)
             .is_none_or(|r| r.there);
         let path = project.path.clone();
-        Some(vec![Repo { path, there }])
+        Some(vec![Repo {
+            path,
+            there,
+            not_linked: None,
+        }])
     }
 
     pub fn pick_repo(&mut self, path: String) {
         self.change_pick(|repos| {
             if repos.iter().all(|r| r.path != path) {
-                repos.push(Repo { path, there: true });
+                repos.push(Repo {
+                    path,
+                    there: true,
+                    not_linked: None,
+                });
             }
         });
     }

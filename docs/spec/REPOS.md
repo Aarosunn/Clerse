@@ -77,6 +77,10 @@ Tried on 2026-12-27 with Claude Code 2.1.358, Codex 0.180.0-alpha.5.1 and Antigr
 **The line** for `clerse` and `linked`: "This project's own files (CLAUDE.md, .claude, notes, rules) live in <Clerse folder>, never in the repository: write lasting rules to <Clerse folder>/CLAUDE.md." With `repo` there is no line: the agents write there by themselves. Never a deny rule.
 
 **`linked`:** each git repo of the project gets `CLAUDE.local.md`, a link to the Clerse folder's `CLAUDE.md`, named in the file that `git rev-parse --git-path info/exclude` gives. Plain Claude then reads the project's rules, and git does not show the file. A `CLAUDE.local.md` that is not our link is never touched. Our own processes leave the link out (`claudeMdExcludes`), or they would read the rules twice **[C]**.
+- The line stands below a comment of ours that names the repo and the rules. Worktrees and folders of one repository share the exclude file, so each has its own two lines. Only these go again, and only a link that leads exactly to this project's `CLAUDE.md`.
+- The setting `links` of the project (`project:<id>`) names each repo before anything is written there, with the reason if it got no link. So a repo whose drive was away is still cleaned later: with the next message in the project, or when the daemon starts.
+- No link, and `not_linked` says why: no git repository; a `CLAUDE.local.md` that is not ours, or that the repo tracks; another project's link; a `.gitignore` that lets the file in again; git or the folder does not answer within 3 s; a repo with `AGENTS.md` and no `CLAUDE.md`, for beside a `CLAUDE.local.md` Claude does not read `AGENTS.md` (tried, `DRIVERS.md` §4.6).
+- Whenever lines go from an exclude file, those of this project whose folder is not there go too: the repo was moved.
 
 **Claude's memory:** a blank project keeps it in its Clerse folder (`autoMemoryDirectory`). A project opened for a folder leaves it where Claude has it, or it would seem lost **[C]**.
 
@@ -114,4 +118,5 @@ Tried on 2026-12-27 with Claude Code 2.1.358, Codex 0.180.0-alpha.5.1 and Antigr
 | Codex gets the Clerse folder, the other repos, the text of `AGENTS.md` and the line (`DRIVERS.md` §4.6) | built |
 | **New** in the Hub asks for a name and makes a blank project | built |
 | The folder pill in the message box, its tooltip and popup; the picks of the empty box | built |
+| `linked`: the link in each repo, its line in git's exclude file, `not_linked`, `claudeMdExcludes` (`features/links.rs`) | built |
 | Everything else on this page | designed |

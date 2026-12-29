@@ -16,6 +16,7 @@ use clerse_protocol::{
 };
 use event::{AskId, BackgroundLine, ContextNow, DriverEvent};
 use process::Life;
+use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::path::Path;
 use std::sync::Arc;
@@ -150,6 +151,7 @@ pub(crate) struct Folders {
     pub clerse: Option<Folder>,
     pub rules_go: RulesGo,
     pub is_blank_project: bool,
+    pub our_links: BTreeSet<String>,
 }
 
 impl Folders {
@@ -164,6 +166,7 @@ impl Folders {
             clerse: None,
             rules_go: RulesGo::default(),
             is_blank_project: false,
+            our_links: BTreeSet::new(),
         }
     }
 

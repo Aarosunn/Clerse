@@ -6,17 +6,19 @@ use crate::execution::start::not_hidden;
 use crate::features::agents::refuse_agents_chat;
 use crate::features::chat::not_found;
 use crate::features::folder::Folder;
+use crate::features::links;
 use crate::features::projects::{folder_at, with_home};
 use clerse_protocol::{
     ChatRepos, Event, Node, NodeId, NodeStatus, Project, ProjectId, Repo, Role, RpcError,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
+use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Of {
     Project(ProjectId),
-    Chat(NodeId),
+    Chat(ProjectId, NodeId),
 }
 
 pub(crate) struct Look {
@@ -32,7 +34,7 @@ impl Look {
 
     fn lists(&self, app: &App) -> Result<Vec<(NodeId, Vec<String>)>, RpcError> {
         match self.of {
-            Of::Chat(chat) => app.store.repos(chat).map(|list| vec![list]),
+            Of::Chat(_, chat) => app.store.repos(chat).map(|list| vec![list]),
             Of::Project(project) => {
                 if app.store.get_project(project).map_err(internal)?.is_none() {
                     return Err(not_found("project", project));
@@ -60,9 +62,16 @@ impl Look {
     }
 
     pub(crate) fn if_all_seen(&self, app: &App) -> Result<Option<Vec<ChatRepos>>, RpcError> {
+        let (Of::Project(project) | Of::Chat(project, _)) = self.of;
+        let links = links::of(app, project)?;
         let repo = |path: String| {
             let there = *self.there.get(&path)?;
-            Some(Repo { path, there })
+            let not_linked = links.get(&path).cloned().flatten();
+            Some(Repo {
+                path,
+                there,
+                not_linked,
+            })
         };
         let chat = |(chat_id, paths): (_, Vec<_>)| {
             let repos = paths.into_iter().map(repo).collect::<Option<_>>()?;
@@ -134,18 +143,56 @@ fn in_a_chat(app: &App, id: NodeId) -> Result<Node, RpcError> {
     Ok(node)
 }
 
-pub(crate) async fn tell(app: &App, changed: Changed) -> Result<Look, RpcError> {
-    let mut look = Look::new(Of::Chat(changed.chat));
-    let mut is_told = !changed.is_news;
-    while !is_told {
+pub(crate) async fn tell(app: &Arc<App>, changed: Changed) -> Result<Look, RpcError> {
+    let Changed {
+        project,
+        chat,
+        is_news,
+    } = changed;
+    let app_c = app.clone();
+    let settle = move || links::settle(&app_c, project, Some(chat));
+    let reasons = tokio::task::spawn_blocking(settle).await;
+    let mut look = Look::new(Of::Chat(project, chat));
+    if is_news {
+        tell_of(app, project, &mut look, |_| true).await?;
+    }
+    let told = is_news.then_some(chat);
+    tell_reasons(app, project, &reasons.map_err(internal)?, told).await?;
+    Ok(look)
+}
+
+pub(crate) async fn tell_reasons(
+    app: &App,
+    project: ProjectId,
+    changed_at: &BTreeSet<String>,
+    told: Option<NodeId>,
+) -> Result<(), RpcError> {
+    if changed_at.is_empty() {
+        return Ok(());
+    }
+    let is_news = |chat: &ChatRepos| {
+        let has_changed = chat.repos.iter().any(|r| changed_at.contains(&r.path));
+        has_changed && Some(chat.chat_id) != told
+    };
+    tell_of(app, project, &mut Look::new(Of::Project(project)), is_news).await
+}
+
+async fn tell_of(
+    app: &App,
+    project: ProjectId,
+    look: &mut Look,
+    is_news: impl Fn(&ChatRepos) -> bool,
+) -> Result<(), RpcError> {
+    loop {
         look.at_new_ones(app).await?;
         let _order = app.clear_changes();
-        for chat in look.if_all_seen(app)?.into_iter().flatten() {
-            app.emit(changed.project, Event::ChatReposUpdated { chat });
-            is_told = true;
+        if let Some(chats) = look.if_all_seen(app)? {
+            for chat in chats.into_iter().filter(&is_news) {
+                app.emit(project, Event::ChatReposUpdated { chat });
+            }
+            return Ok(());
         }
     }
-    Ok(look)
 }
 
 pub(crate) fn works_in<'a>(project: &'a Project, repos: Option<&'a [String]>) -> &'a Path {
@@ -224,14 +271,20 @@ impl Folders {
 
     fn in_folders(app: &App, project: &Project, works_in: Folder, others: Vec<Folder>) -> Self {
         let clerse = project.home.as_ref();
-        Self {
+        let folders = Self {
             works_in,
             others,
             clerse: clerse.map(|home| Folder::of(app, home.as_ref())),
             rules_go: project.rules_go,
             is_blank_project: clerse == Some(&project.path),
+            our_links: BTreeSet::new(),
         }
-        .without_a_deleted_clerse_folder()
+        .without_a_deleted_clerse_folder();
+        let our_links = links::that_claude_reads(app, &folders);
+        Self {
+            our_links,
+            ..folders
+        }
     }
 
     pub(crate) fn again(&self, app: &App) -> Self {
@@ -242,6 +295,7 @@ impl Folders {
             clerse: self.clerse.as_ref().map(folder),
             rules_go: self.rules_go,
             is_blank_project: self.is_blank_project,
+            our_links: self.our_links.clone(),
         }
         .without_a_deleted_clerse_folder()
     }
