@@ -27,6 +27,10 @@ impl Repos {
     }
 }
 
+pub(crate) fn folder_of(project: &Project) -> Option<&String> {
+    Some(&project.path).filter(|path| project.home.as_ref() != Some(*path))
+}
+
 impl Model {
     pub fn repos_of(&self, node: NodeId) -> Option<&[Repo]> {
         let chat = self.root_of(node)?;
@@ -85,15 +89,16 @@ impl Model {
             return self.repos_of(chat).map(<[Repo]>::to_vec);
         }
         let project = self.current_project()?;
-        if project.home.as_ref() == Some(&project.path) {
-            return Some(vec![]);
-        }
+        let own = folder_of(project).cloned();
         let mut known = self.repos.of_chats.iter().flat_map(IdMap::values).flatten();
-        let there = known
-            .find(|r| r.path == project.path)
-            .is_none_or(|r| r.there);
-        let path = project.path.clone();
-        Some(vec![Repo { path, there }])
+        Some(
+            own.map(|path| Repo {
+                there: known.find(|r| r.path == path).is_none_or(|r| r.there),
+                path,
+            })
+            .into_iter()
+            .collect(),
+        )
     }
 
     pub fn pick_repo(&mut self, path: String) {

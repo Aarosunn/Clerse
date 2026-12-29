@@ -994,6 +994,7 @@ mod limit;
 mod moved_tests;
 mod parse_cache;
 mod quiet;
+mod repos;
 mod shells;
 mod sides;
 mod tested;

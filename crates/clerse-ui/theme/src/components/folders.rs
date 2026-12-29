@@ -53,8 +53,13 @@ pub enum FolderHit {
 pub(super) type FolderHandler = Rc<dyn Fn(FolderHit, &mut Window, &mut App)>;
 
 fn names(folders: &[Folder]) -> Vec<SharedString> {
+    let paths: Vec<&str> = folders.iter().map(|f| f.path.as_ref()).collect();
+    folder_names(&paths)
+}
+
+pub fn folder_names(folders: &[&str]) -> Vec<SharedString> {
     let paths: Vec<Vec<_>> = (folders.iter())
-        .map(|f| Path::new(f.path.as_ref()).components().collect())
+        .map(|path| Path::new(path).components().collect())
         .collect();
     let end = |i: usize, parts: usize| {
         let path = &paths[i];

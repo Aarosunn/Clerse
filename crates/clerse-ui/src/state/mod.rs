@@ -984,6 +984,7 @@ mod notes;
 mod outputs;
 mod picked_mode;
 mod repos;
+pub(crate) use repos::folder_of;
 mod send;
 pub(crate) use send::{Answered, inherited_options};
 pub mod shells;

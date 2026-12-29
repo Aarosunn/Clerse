@@ -822,6 +822,7 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         | Item::Quiet(_)
         | Item::Woken(_)
         | Item::NowOn(_)
+        | Item::Repos { .. }
         | Item::Compacted(_)
         | Item::ShellEnded { .. }
         | Item::ShellRights { .. }

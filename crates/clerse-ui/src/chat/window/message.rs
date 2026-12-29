@@ -15,6 +15,9 @@ impl ThreadWindow {
             return el;
         }
         let key = gpui::ElementId::Name(format!("bump-{}-{k}", self.win.id).into());
+        if matches!(it, Item::Repos { .. }) {
+            return motion::play(div().child(el), key, motion::LINE_IN, gpui::Styled::opacity);
+        }
         let rises = matches!(it, Item::User { .. });
         let handoff =
             rises && self.queue_slide > 0 && i + 1 >= self.rows.ids().len().saturating_sub(1);
@@ -288,6 +291,7 @@ impl ThreadWindow {
             | Item::Failed { .. }
             | Item::Woken(_)
             | Item::NowOn(_)
+            | Item::Repos { .. }
             | Item::Compacted(_)
             | Item::ShellEnded { .. }
             | Item::ShellRights { .. }

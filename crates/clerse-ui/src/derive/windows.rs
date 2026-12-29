@@ -393,8 +393,14 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
             starts.remove(0);
             instead.push(on);
         }
+        let changes = match n.status {
+            NodeStatus::Draft => repos::since_the_last_message(model, &visible_nodes[..i]),
+            _ => repos::above(ctx, n),
+        };
+        nodes_of.extend(changes.iter().map(|_| None));
+        items.extend(changes);
         let mut push = |items: &mut Vec<Item>, it: Item| {
-            nodes_of.push(n.id);
+            nodes_of.push(Some(n.id));
             items.push(it);
         };
         if let Some(words) = now_on(ctx, n, visible_nodes.get(i + 1).copied()) {
@@ -464,12 +470,17 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
             push(&mut items, it);
         }
     }
+    if (visible_nodes.last()).is_some_and(|n| n.status != NodeStatus::Draft) {
+        let changes = repos::since_the_last_message(model, &visible_nodes);
+        nodes_of.extend(changes.iter().map(|_| None));
+        items.extend(changes);
+    }
     instead.extend(starts.into_iter().map(|(_, on)| on));
     let last = line.last().map(|s| &model.nodes[ctx.index[&s.head]]);
     if let Some(head) = last.filter(|_| !instead.is_empty()) {
         let (attempts, on) = counters(&instead);
         counters_of.push((items.len(), on));
-        nodes_of.push(head.id);
+        nodes_of.push(Some(head.id));
         items.push(Item::User {
             blocks: unsent_text(ctx, head),
             files: vec![],
@@ -484,7 +495,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
     };
     if let Some((from, card, later)) = model.folder_card(with_cleared) {
         waiting = true;
-        nodes_of.push(from);
+        nodes_of.push(Some(from));
         items.push(Item::Folder(card.clone(), later));
     }
     for req in &model.permissions {
@@ -492,7 +503,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
             continue;
         }
         waiting = true;
-        nodes_of.push(req.node_id);
+        nodes_of.push(Some(req.node_id));
         requests.push((items.len(), req.request_id.clone()));
         let front = model.front_request() == Some(req.request_id.as_str());
         items.push(Item::Permission(card(

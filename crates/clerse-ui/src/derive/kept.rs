@@ -125,7 +125,7 @@ impl Outside {
 #[derive(Debug, Clone)]
 pub(super) struct Made {
     pub(super) win: Win,
-    pub(super) nodes: Vec<NodeId>,
+    pub(super) nodes: Vec<Option<NodeId>>,
     pub(super) requests: Vec<(usize, String)>,
     pub(super) counters: Vec<(usize, Vec<NodeId>)>,
     pub(super) title_key: Option<TitleKey>,
@@ -136,7 +136,8 @@ impl Made {
     fn show(&self, d: &mut Derived) -> Win {
         let id = self.win.id;
         let nodes = self.nodes.iter().enumerate();
-        d.node_of_item.extend(nodes.map(|(i, n)| ((id, i), *n)));
+        d.node_of_item
+            .extend(nodes.filter_map(|(i, n)| Some(((id, i), (*n)?))));
         let requests = self.requests.iter().cloned();
         d.request_of_item
             .extend(requests.map(|(i, r)| ((id, i), r)));
