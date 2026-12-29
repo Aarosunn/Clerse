@@ -10,6 +10,7 @@ use crate::shells::{self, becomes, shells};
 use crate::spawned::{agents, chat_of, until};
 use clerse_protocol::{AgentStatus, Event, Node, Pause, PermissionMode, ShellStatus};
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 use tokio::time::timeout;
 
 const RARE: &str = "zanzibar";
@@ -815,8 +816,8 @@ async fn a_told_card_logs_no_call() {
 }
 
 async fn a_day_goes_by(w: &mut World) {
-    let long_ago = "UPDATE wipes SET wiped_at = 1";
-    assert!(w.env.db().change(long_ago, []) > 0);
+    let a_day_earlier = "UPDATE wipes SET wiped_at = wiped_at - ?1";
+    assert!(w.env.db().change(a_day_earlier, [DAY_MS]) > 0);
     w.env.restart().await;
     w.c = listener(&w.env, w.pid).await;
     assert_eq!(waiting(&mut w.c).await, json!([]));
@@ -856,6 +857,9 @@ async fn the_sessions_of_an_erased_chat_are_not_offered() {
         write_session(&projects, &w.env.proj(), id, &words);
     }
     wipe(&mut w.c, w.chat).await;
+    let terminal = Terminal::start();
+    let holds_the_file = terminal.has_open(own).to_string();
+    write_open(w.env.dir.path(), 7, &holds_the_file);
     a_day_goes_by(&mut w).await;
     let offered = listed(&mut w.c, w.pid).await;
     let offered = offered.as_array().unwrap().iter().map(|s| &s["session_id"]);
@@ -863,6 +867,119 @@ async fn the_sessions_of_an_erased_chat_are_not_offered() {
     let open = json!({"project_id": w.pid, "account_id": 1, "session_id": own});
     let (code, why) = w.c.try_ask("session.open", open).await.unwrap_err();
     assert_eq!(code, "bad_request", "{why}");
+}
+
+struct OnDisk {
+    chat: String,
+    branch: String,
+    project: PathBuf,
+}
+
+const SAID: &str = "{\"entrypoint\":\"clerse\",\"said\":\"h\u{e9}\"}\r\nno end of line";
+
+impl OnDisk {
+    async fn of(w: &mut World) -> Self {
+        let nodes = w.c.nodes(w.pid).await;
+        let below = |parent| nodes.iter().find(|n| n.parent_id == Some(parent)).unwrap();
+        let of = |reply| sid_of(&nodes, reply);
+        let folder = w.env.proj().canonicalize().unwrap();
+        let is_other = |c: char| !c.is_ascii_alphanumeric();
+        let key = folder.to_str().unwrap().replace(is_other, "-");
+        let login = w.env.dir.path().canonicalize().unwrap();
+        let on_disk = Self {
+            chat: of(w.last),
+            branch: of(below(w.branch).id),
+            project: login.join("transcripts").join(key),
+        };
+        assert_ne!(on_disk.chat, on_disk.branch);
+        on_disk
+    }
+
+    fn write(&self) {
+        for session in [&self.chat, &self.branch] {
+            let outputs = self.project.join(session).join("tool-results");
+            std::fs::create_dir_all(&outputs).unwrap();
+            std::fs::write(outputs.join("b1.txt"), session).unwrap();
+            std::fs::write(self.project.join(format!("{session}.jsonl")), SAID).unwrap();
+        }
+    }
+
+    fn assert_only_the_chats_are_in_the_trash(&self, w: &World) {
+        let trash = w.env.dir.path().join("Trash");
+        let (folder, file) = (self.chat.clone(), format!("{}.jsonl", self.chat));
+        assert_eq!(names_in(&trash.join("files")), [&*folder, &*file]);
+        let mut infos = [&folder, &file].map(|name| format!("{name}.trashinfo"));
+        infos.sort();
+        assert_eq!(names_in(&trash.join("info")), infos);
+        for name in [&folder, &file] {
+            let info = trash.join("info").join(format!("{name}.trashinfo"));
+            let info = std::fs::read_to_string(info).unwrap();
+            let old_place = format!("\nPath={}\n", self.project.join(name).display());
+            assert!(info.contains(&old_place), "{info}");
+        }
+        assert_whole(&trash.join("files"), &self.chat);
+        let left = [self.branch.clone(), format!("{}.jsonl", self.branch)];
+        assert_eq!(names_in(&self.project), left);
+        assert_whole(&self.project, &self.branch);
+        assert_eq!(sessions_to_move(w), Vec::<String>::new());
+    }
+}
+
+fn assert_whole(folder: &Path, session: &str) {
+    let read = |path: PathBuf| std::fs::read_to_string(path).unwrap();
+    assert_eq!(read(folder.join(format!("{session}.jsonl"))), SAID);
+    let outputs = folder.join(session).join("tool-results");
+    assert_eq!(names_in(&outputs), ["b1.txt"]);
+    assert_eq!(read(outputs.join("b1.txt")), session);
+}
+
+fn names_in(folder: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        panic!("{} is not there", folder.display());
+    };
+    let name = |entry: std::io::Result<std::fs::DirEntry>| entry.unwrap().file_name();
+    let mut names: Vec<_> = entries.map(|e| name(e).into_string().unwrap()).collect();
+    names.sort();
+    names
+}
+
+fn sessions_to_move(w: &World) -> Vec<String> {
+    let listed = "SELECT session_id FROM wiped_sessions";
+    let listed = w.env.db().rows::<(String,)>(listed, []);
+    listed.into_iter().map(|(session,)| session).collect()
+}
+
+async fn world_with_uuids() -> World {
+    let allow = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../dev/fixtures/claude/allow.ndjson"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    world_in(Env::build(dir, allow, "FAKE_CLAUDE_UUIDS=1").await).await
+}
+
+#[tokio::test]
+async fn a_day_after_the_wipe_the_chats_files_are_in_the_trash_and_its_branchs_are_not() {
+    let mut w = world_with_uuids().await;
+    let on_disk = OnDisk::of(&mut w).await;
+    on_disk.write();
+    wipe(&mut w.c, w.chat).await;
+    w.env.restart().await;
+    assert_whole(&on_disk.project, &on_disk.chat);
+    a_day_goes_by(&mut w).await;
+    on_disk.assert_only_the_chats_are_in_the_trash(&w);
+}
+
+#[tokio::test]
+async fn files_that_were_not_moved_before_the_daemon_ended_go_at_its_next_start() {
+    let mut w = world_with_uuids().await;
+    let on_disk = OnDisk::of(&mut w).await;
+    wipe(&mut w.c, w.chat).await;
+    a_day_goes_by(&mut w).await;
+    assert_eq!(sessions_to_move(&w), [&*on_disk.chat]);
+    on_disk.write();
+    w.env.restart().await;
+    on_disk.assert_only_the_chats_are_in_the_trash(&w);
 }
 
 async fn sent_by(w: &mut World, to: i64, text: &str) -> Node {

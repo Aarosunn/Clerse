@@ -17,7 +17,8 @@ pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0012_ran_in.sql"),
     include_str!("../../../migrations/0013_wipes.sql"),
     include_str!("../../../migrations/0014_wiped_sessions.sql"),
-    include_str!("../../../migrations/0015_canvas_places.sql"),
+    include_str!("../../../migrations/0015_given_up_sessions.sql"),
+    include_str!("../../../migrations/0016_canvas_places.sql"),
 ];
 
 const APPLICATION_ID: i64 = 0x436C_7273;
@@ -606,7 +607,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("canvas.db");
         let conn = Connection::open(&path).unwrap();
-        migrate(&conn, &MIGRATIONS[..14]).unwrap();
+        migrate(&conn, &MIGRATIONS[..15]).unwrap();
         conn.execute_batch(
             r#"INSERT INTO projects (id, path, name, created_at) VALUES (1, '/a', 'a', 1);
              INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, created_at,

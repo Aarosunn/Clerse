@@ -3,7 +3,7 @@
 use super::accounts::driver;
 use super::attempts::attempts_on;
 use super::plans::plan_shown_in;
-use super::purge::sessions_of_waiting_wipes;
+use super::purge::{sessions_of_unanswered_branches, sessions_of_waiting_wipes};
 use super::views::{bind_to_plan, cards_without_steps, count_new_items};
 use super::{DbResult, Store, canvas_chats, chat_of, is_hidden_db, repos, save_node_on};
 use clerse_protocol::{AccountId, Driver, Node, NodeId, NodeStatus, Role, ViewId};
@@ -42,7 +42,9 @@ pub(crate) struct Cleared {
 
 const REPLACE_SESSION: &str =
     "INSERT INTO replaced_sessions (session_id, cwd, replaced_at, account_id, config_dir)
-     VALUES (?1, ?2, ?3, ?4, (SELECT config_dir FROM accounts WHERE id = ?4))
+     SELECT ?1, ?2, ?3, id, config_dir FROM accounts
+     WHERE id = ?4 AND NOT EXISTS (
+         SELECT 1 FROM wiped_sessions WHERE account_id = ?4 AND session_id = ?1)
      ON CONFLICT(account_id, session_id) DO UPDATE SET
          cwd = excluded.cwd,
          replaced_at = MAX(replaced_sessions.replaced_at, excluded.replaced_at)";
@@ -194,8 +196,8 @@ impl Store {
             > 0)
     }
 
-    /// What a next turn in any visible window could resume, a restored attempt's session, an unsent
-    /// draft's and a waiting wipe's included: the transcript sweep keeps these (ADR 0015, gate 6).
+    /// What a next turn in any visible window could resume, a restored attempt's session, an
+    /// unanswered branch's and a waiting wipe's included: these files stay (ADR 0015, 0049).
     /// The database is held meanwhile, so no message takes another session up.
     pub(crate) fn while_current_sessions_stay<T>(
         &self,
@@ -346,6 +348,7 @@ impl Store {
         let continuation_of = |id: NodeId| continuation(kids_of(id));
 
         let mut active = sessions_of_waiting_wipes(db)?;
+        active.extend(sessions_of_unanswered_branches(db)?);
         for head in rows.iter().filter(|n| n.message == n.id) {
             let marked = marked_heads.contains(&head.id);
             let forked = match head.parent_id {

@@ -31,6 +31,7 @@ async fn start_daemon(run: &RealRun, agent_tools: Option<PathBuf>) -> (Handle, C
         codex_bin: None,
         find_agy: std::sync::Arc::new(|| None),
         transcripts_dir: run.dir().join("transcripts"),
+        trash: None,
         agent_tools,
     })
     .await

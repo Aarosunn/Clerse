@@ -116,6 +116,7 @@ pub(crate) enum DeleteOutcome {
 pub(crate) enum NoProjectDir {
     RootMissing,
     ParentMissing,
+    Unreadable { code: &'static str, why: String },
     Refused { code: &'static str, why: String },
 }
 
@@ -125,7 +126,7 @@ pub(crate) fn project_dir_to_read(root: &Path, key: &str) -> Result<PathBuf, NoP
         Err(e) if e.kind() == ErrorKind::NotFound && !root.is_symlink() => {
             Err(NoProjectDir::RootMissing)
         }
-        Err(e) => Err(NoProjectDir::Refused {
+        Err(e) => Err(NoProjectDir::Unreadable {
             code: "canonicalize_failed",
             why: format!("could not follow {}: {e}", root.display()),
         }),
@@ -134,6 +135,7 @@ pub(crate) fn project_dir_to_read(root: &Path, key: &str) -> Result<PathBuf, NoP
 
 fn project_dir_to_remove_from(root: &Path, key: &str) -> Result<PathBuf, NoProjectDir> {
     let refused = |code, why| Err(NoProjectDir::Refused { code, why });
+    let unreadable = |code, why| Err(NoProjectDir::Unreadable { code, why });
     if key.is_empty() || key.contains(['/', '\\', '\0']) {
         return refused(
             "invalid_cwd_key",
@@ -152,7 +154,7 @@ fn project_dir_to_remove_from(root: &Path, key: &str) -> Result<PathBuf, NoProje
         Ok(m) => m,
         Err(e) if e.kind() == ErrorKind::NotFound => return Err(NoProjectDir::RootMissing),
         Err(e) => {
-            return refused(
+            return unreadable(
                 "root_stat_failed",
                 format!("could not stat root {}: {e}", root.display()),
             );
@@ -170,7 +172,7 @@ fn project_dir_to_remove_from(root: &Path, key: &str) -> Result<PathBuf, NoProje
         Ok(m) => m,
         Err(e) if e.kind() == ErrorKind::NotFound => return Err(NoProjectDir::ParentMissing),
         Err(e) => {
-            return refused(
+            return unreadable(
                 "parent_stat_failed",
                 format!("could not stat parent {}: {e}", parent.display()),
             );
@@ -192,7 +194,7 @@ fn project_dir_to_remove_from(root: &Path, key: &str) -> Result<PathBuf, NoProje
     let canon_root = match std::fs::canonicalize(root) {
         Ok(p) => p,
         Err(e) => {
-            return refused(
+            return unreadable(
                 "canonicalize_failed",
                 format!("could not canonicalize root {}: {e}", root.display()),
             );
@@ -201,7 +203,7 @@ fn project_dir_to_remove_from(root: &Path, key: &str) -> Result<PathBuf, NoProje
     let canon_parent = match std::fs::canonicalize(&parent) {
         Ok(p) => p,
         Err(e) => {
-            return refused(
+            return unreadable(
                 "canonicalize_failed",
                 format!("could not canonicalize parent {}: {e}", parent.display()),
             );
@@ -238,9 +240,11 @@ impl SessionPart {
 
 pub(crate) enum NoSessionPath {
     Gone,
+    RootMissing,
     ParentMissing,
     Needed,
     InUse,
+    Unreadable { code: &'static str, why: String },
     Refused { code: &'static str, why: String },
 }
 
@@ -255,7 +259,7 @@ pub(crate) fn unused_session_path(
     match others_with_session_open(login_folder(root), session_id, &[]) {
         Ok(others) if others.is_empty() => Ok(path),
         Ok(_) => Err(NoSessionPath::InUse),
-        Err(e) => Err(NoSessionPath::Refused {
+        Err(e) => Err(NoSessionPath::Unreadable {
             code: "open_check_failed",
             why: format!("could not see whether it is open: {e}"),
         }),
@@ -270,6 +274,7 @@ fn checked_session_path(
     needed: &HashSet<String>,
 ) -> Result<PathBuf, NoSessionPath> {
     let refused = |code, why| Err(NoSessionPath::Refused { code, why });
+    let unreadable = |code, why| Err(NoSessionPath::Unreadable { code, why });
     if needed.contains(session_id) {
         return Err(NoSessionPath::Needed);
     }
@@ -280,8 +285,9 @@ fn checked_session_path(
 
     let parent = match project_dir_to_remove_from(root, key) {
         Ok(p) => p,
-        Err(NoProjectDir::RootMissing) => return Err(NoSessionPath::Gone),
+        Err(NoProjectDir::RootMissing) => return Err(NoSessionPath::RootMissing),
         Err(NoProjectDir::ParentMissing) => return Err(NoSessionPath::ParentMissing),
+        Err(NoProjectDir::Unreadable { code, why }) => return unreadable(code, why),
         Err(NoProjectDir::Refused { code, why }) => return refused(code, why),
     };
 
@@ -297,7 +303,7 @@ fn checked_session_path(
         Ok(m) => m,
         Err(e) if e.kind() == ErrorKind::NotFound => return Err(NoSessionPath::Gone),
         Err(e) => {
-            return refused(
+            return unreadable(
                 "file_stat_failed",
                 format!("could not stat {}: {e}", candidate.display()),
             );
@@ -327,7 +333,7 @@ fn unused_transcript(
 ) -> Result<PathBuf, DeleteOutcome> {
     let transcript = unused_session_path(root, key, session_id, SessionPart::File, needed);
     transcript.map_err(|no_path| match no_path {
-        NoSessionPath::Gone => DeleteOutcome::AlreadyGone,
+        NoSessionPath::Gone | NoSessionPath::RootMissing => DeleteOutcome::AlreadyGone,
         NoSessionPath::ParentMissing => {
             eprintln!(
                 "clerse-daemon: transcript sweep parent dir missing for {session_id}: {} \
@@ -341,7 +347,9 @@ fn unused_transcript(
             DeleteOutcome::Needed
         }
         NoSessionPath::InUse => DeleteOutcome::InUse,
-        NoSessionPath::Refused { code, why } => kept(session_id, code, why),
+        NoSessionPath::Unreadable { code, why } | NoSessionPath::Refused { code, why } => {
+            kept(session_id, code, why)
+        }
     })
 }
 
@@ -495,6 +503,7 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
 
 pub(crate) fn clean_up(app: &App, now: i64) -> SweepReport {
     wipe::erase_due(app, now);
+    wipe::trash_erased(app, now);
     sweep_replaced_sessions(&app.store, &app.transcripts_dir, now)
 }
 

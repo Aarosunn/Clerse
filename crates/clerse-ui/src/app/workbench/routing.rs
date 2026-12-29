@@ -377,6 +377,7 @@ impl Workbench {
                 cx.notify();
             });
         }
+        self.session_words_back(cx);
         let Some(l) = self.live_mut() else { return };
         let in_input = input.read(cx).focus.is_focused(window);
         let in_path = path_input.read(cx).focus.is_focused(window);

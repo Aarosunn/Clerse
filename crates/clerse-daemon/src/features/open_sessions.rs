@@ -27,11 +27,15 @@ pub fn others_with_session_open(
     with_session_open(login_folder, session_id, |c| !our_pids.contains(&c.pid))
 }
 
-pub(crate) fn is_open_elsewhere(login_folder: &Path, session_id: &str, our_pids: &[u32]) -> bool {
+pub(crate) fn is_open_elsewhere(
+    login_folder: &Path,
+    session_id: &str,
+    our_pids: &[u32],
+) -> io::Result<bool> {
     let is_other = |c: &RunningClaude| {
         !our_pids.contains(&c.pid) && !c.entrypoint.as_str().is_some_and(is_only_ours)
     };
-    with_session_open(login_folder, session_id, is_other).is_ok_and(|others| !others.is_empty())
+    Ok(!with_session_open(login_folder, session_id, is_other)?.is_empty())
 }
 
 fn with_session_open(

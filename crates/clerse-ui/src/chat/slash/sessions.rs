@@ -2,6 +2,8 @@ use super::*;
 use crate::derive::relative_time;
 use clerse_protocol::{AccountId, Session};
 
+pub const RESUME: &str = "/resume ";
+
 const UNTITLED: &str = "Untitled session";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -12,7 +14,7 @@ pub struct SessionRow {
 }
 
 pub fn query(text: &str, caret: usize) -> Option<&str> {
-    let typed = text.get(..caret)?.strip_prefix("/resume ")?;
+    let typed = text.get(..caret)?.strip_prefix(RESUME)?;
     (!typed.contains('\n')).then(|| typed.trim())
 }
 

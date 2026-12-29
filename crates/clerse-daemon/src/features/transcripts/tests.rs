@@ -536,6 +536,13 @@ fn assert_stays(trashed: &Trashed, reason: &str, case: &str) {
     );
 }
 
+fn assert_refused(trashed: &Trashed, reason: &str, case: &str) {
+    assert!(
+        matches!(trashed, Trashed::Refused(why) if why.contains(reason)),
+        "{case}: {trashed:?}"
+    );
+}
+
 fn both_keep(
     change: fn(&Path),
     [key, session]: [&str; 2],
@@ -551,8 +558,12 @@ fn both_keep(
     let (swept, trashed) = by_the_sweep_and_the_trash(dir.path(), key, session, needed);
     let case = format!("{key:?} {session:?}: {file_reason}");
     assert_eq!(&swept, sweep, "{case}");
-    assert_stays(&trashed.file, file_reason, &case);
-    assert_stays(&trashed.folder, folder_reason, &case);
+    let assert_kept = match sweep {
+        DeleteOutcome::Refused(_) => assert_refused,
+        _ => assert_stays,
+    };
+    assert_kept(&trashed.file, file_reason, &case);
+    assert_kept(&trashed.folder, folder_reason, &case);
     assert_eq!(all_in(dir.path()), before, "{case}");
 }
 
@@ -711,10 +722,10 @@ fn the_sweep_and_the_trash_find_nothing_where_the_file_its_folder_or_the_root_is
             std::fs::remove_dir_all(dir.path().join(gone)).unwrap();
         }
         let both = by_the_sweep_and_the_trash(dir.path(), KEY, UUID_A, &[]);
-        let trashed = if sweep == DeleteOutcome::ParentMissing {
-            Trashed::ProjectFolderNotFound(folder)
-        } else {
-            Trashed::WasGone
+        let trashed = match gone {
+            "projects" => Trashed::ProjectsNotFound(dir.path().join(gone)),
+            _ if sweep == DeleteOutcome::ParentMissing => Trashed::ProjectFolderNotFound(folder),
+            _ => Trashed::WasGone,
         };
         let (file, folder) = (trashed.clone(), trashed);
         assert_eq!(both, (sweep, TrashedSession { file, folder }), "{gone}");

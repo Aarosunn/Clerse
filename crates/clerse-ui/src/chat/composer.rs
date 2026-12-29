@@ -9,7 +9,7 @@ use futures::{SinkExt, StreamExt};
 use gpui::{App, ClipboardItem, Context, KeyDownEvent, Window};
 
 use super::attach::{self, DropSays, NotAttached, Refusal};
-use super::live::Live;
+use super::live::{Live, unix_ms};
 use super::mode::{Modes, Runs};
 use super::queue::Message;
 use super::refused::RefusedDrop;
@@ -150,17 +150,6 @@ impl Workbench {
             }
             return;
         }
-        if h == ComposerHit::BranchHere {
-            if let Some(line) = self.composer_win {
-                let text = self.input.read(cx).text().to_string();
-                self.input.update(cx, |i, cx| {
-                    i.fill(String::new());
-                    cx.notify();
-                });
-                self.branch_here(line, text, window, cx);
-            }
-            return;
-        }
         if h == ComposerHit::SendAnyway {
             self.with_live(window, cx, |l| {
                 l.model.elsewhere.send_anyway();
@@ -270,6 +259,7 @@ impl Workbench {
             self.slash_sees_box(cx);
         }
         self.ask_files_soon(cx);
+        self.ask_sessions();
         if self.slash.kind() == Some(slash::Kind::Slash)
             && let Some(win) = self.composer_win
         {
@@ -345,6 +335,27 @@ impl Workbench {
         if let Some((q, answer)) = self.live_mut().and_then(|l| l.model.take_files_answer()) {
             self.slash.offer_files(&q, answer);
         }
+        if let Some(list) = self.live_mut().and_then(|l| l.model.take_sessions()) {
+            self.slash.offer_sessions(list, unix_ms());
+        }
+        self.ask_sessions();
+    }
+
+    fn ask_sessions(&mut self) {
+        if self.slash.wants_sessions()
+            && let Some(l) = self.live_mut()
+            && let Some(ask) = l.model.sessions_request()
+        {
+            l.send_all(vec![ask]);
+        }
+    }
+
+    pub(crate) fn session_words_back(&mut self, cx: &App) {
+        let back = (self.live_mut()).is_some_and(|l| l.model.take_session_words_back());
+        if back && !self.slash.shows() {
+            self.slash_sees_box(cx);
+            self.slash.close();
+        }
     }
 
     fn ask_files_soon(&mut self, cx: &mut Context<Self>) {
@@ -393,11 +404,26 @@ impl Workbench {
 
     fn slash_outcome(&mut self, o: Outcome, window: &mut Window, cx: &mut Context<Self>) {
         match o {
-            Outcome::Handled => {}
+            Outcome::Handled => self.ask_sessions(),
             Outcome::Fill { text, caret } => self.input.update(cx, |i, cx| {
                 i.fill_at(text, caret);
                 cx.notify();
             }),
+            Outcome::OpenSession {
+                account_id,
+                session_id,
+                typed,
+                rest,
+            } => {
+                let open = |l: &mut Live| l.model.open_session(account_id, session_id, typed);
+                if let Some(calls) = self.live_mut().and_then(open) {
+                    self.input.update(cx, |i, cx| {
+                        i.fill_at(rest, 0);
+                        cx.notify();
+                    });
+                    self.with_live(window, cx, |l| l.send_all(calls));
+                }
+            }
             Outcome::Native(Native::Clear | Native::Terminal)
                 if matches!(self.composer_now(), Some((EMPTY_WIN, _))) =>
             {
@@ -482,6 +508,10 @@ impl Workbench {
                     });
                 }
             }
+            Native::Resume => self.input.update(cx, |i, cx| {
+                i.fill(slash::sessions::RESUME.into());
+                cx.notify();
+            }),
             Native::Model => self.open_menu(Menu::Model, window, cx),
             Native::Effort => {
                 if let Some((win, own)) = self.composer_now() {

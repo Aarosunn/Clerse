@@ -10,8 +10,9 @@ use std::collections::HashMap;
 mod notes;
 mod sessions;
 use notes::forget_who_wrote;
+pub(crate) use sessions::ListedSession;
 use sessions::list_sessions;
-pub(super) use sessions::sessions_of_waiting_wipes;
+pub(super) use sessions::{sessions_of_unanswered_branches, sessions_of_waiting_wipes};
 
 #[cfg(test)]
 const MARK_FORKED_OFF_HEADS: &str = r#"INSERT OR IGNORE INTO settings (scope, key, value_json)
@@ -39,13 +40,14 @@ const GATHER: &str = "
     CREATE TEMP TABLE IF NOT EXISTS shown_calls(node_id INTEGER, tool_call_id TEXT);
     CREATE TEMP TABLE IF NOT EXISTS figures(id INTEGER PRIMARY KEY);
     CREATE TEMP TABLE IF NOT EXISTS wiped_cards(id INTEGER PRIMARY KEY, node_id INTEGER);
-    CREATE TEMP VIEW IF NOT EXISTS erased_chats(id) AS
-        SELECT CAST(substr(scope, length('node:') + 1) AS INTEGER) FROM settings
-        WHERE key = 'erased';
     DELETE FROM purge;
     DELETE FROM shown_calls;
     DELETE FROM figures;
     DELETE FROM wiped_cards;";
+
+const ERASED_CHATS: &str = "erased_chats(id) AS (
+    SELECT CAST(substr(scope, length('node:') + 1) AS INTEGER) FROM settings
+    WHERE key = 'erased')";
 
 #[derive(Clone, Copy)]
 struct Chats {
@@ -66,7 +68,7 @@ const DELETED_BEFORE: Chats = Chats {
 fn messages_sql(chats: Chats) -> String {
     let Chats { heads, wiped_apart } = chats;
     format!(
-        "WITH RECURSIVE {ROOT_BRANCHES},
+        "WITH RECURSIVE {ROOT_BRANCHES}, {ERASED_CHATS},
          wiped_apart(id) AS ({wiped_apart}),
          sub(id) AS (
              SELECT id FROM nodes WHERE {heads}
@@ -201,18 +203,33 @@ const ERASE_AGENTS: &str = "UPDATE agents
                                 'tool_call_count', COALESCE(info_json ->> '$.tool_call_count', 0))
     WHERE parent_node_id IN purge";
 
-const FORGET_SESSIONS: &str = "WITH RECURSIVE loose(head, id) AS (
-        SELECT head.id, attempt.id
-        FROM nodes head JOIN nodes attempt ON COALESCE(attempt.resend_of, attempt.id) = head.id
-        WHERE head.made_from IN purge AND head.id NOT IN purge AND head.id NOT IN erased_chats
-        UNION SELECT loose.head, n.id FROM loose JOIN nodes n ON n.parent_id = loose.id),
-    goes_on_by_itself(head) AS (
-        SELECT loose.head FROM loose JOIN nodes n ON n.id = loose.id
-        WHERE n.status = 'done' AND n.claude_session_id IS NOT NULL)
-    UPDATE nodes SET claude_session_id = NULL, last_message_uuid = NULL
-    WHERE id IN purge
-      AND id NOT IN (SELECT n.made_from FROM loose JOIN nodes n ON n.id = loose.head
-                     WHERE loose.head NOT IN goes_on_by_itself)";
+fn unanswered_branches_of(erased: &str) -> String {
+    format!(
+        "loose(head, id) AS (
+             SELECT head.id, attempt.id
+             FROM nodes head JOIN nodes attempt ON COALESCE(attempt.resend_of, attempt.id) = head.id
+             WHERE head.made_from IN {erased} AND head.id NOT IN {erased}
+               AND head.id NOT IN erased_chats
+             UNION SELECT loose.head, n.id FROM loose JOIN nodes n ON n.parent_id = loose.id),
+         goes_on_by_itself(head) AS (
+             SELECT loose.head FROM loose JOIN nodes n ON n.id = loose.id
+             WHERE n.status = 'done' AND n.claude_session_id IS NOT NULL),
+         unanswered(id, made_from, deleted_at) AS (
+             SELECT id, made_from, deleted_at FROM nodes
+             WHERE id IN (SELECT head FROM loose) AND id NOT IN goes_on_by_itself)"
+    )
+}
+
+fn forget_sessions(tx: &Connection) -> DbResult<()> {
+    let unanswered = unanswered_branches_of("purge");
+    let forget = format!(
+        "WITH RECURSIVE {ERASED_CHATS}, {unanswered}
+         UPDATE nodes SET claude_session_id = NULL, last_message_uuid = NULL
+         WHERE id IN purge AND id NOT IN (SELECT made_from FROM unanswered)"
+    );
+    tx.execute(&forget, [])?;
+    Ok(())
+}
 
 const LIVING_BRANCH: &str = "SELECT EXISTS (
     SELECT 1 FROM root_branches WHERE made_at IN purge AND id NOT IN purge)";
@@ -399,7 +416,7 @@ impl Store {
         }
         let asides = erase_asides(&tx)?;
         tx.execute(ERASE_AGENTS, [])?;
-        tx.execute(FORGET_SESSIONS, [])?;
+        forget_sessions(&tx)?;
         forget_repos(&tx, head)?;
         delete_beside_messages(&tx, None)?;
         tx.execute(MARK_ERASED, [head])?;

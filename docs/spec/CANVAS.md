@@ -34,7 +34,7 @@ So two windows agree on numbers and places, and each spreads the plus for its ow
 
 ## Data and protocol
 
-Migration 0015: `canvas_chats` gets `number INTEGER NULL` (1-5) and `place INTEGER NULL` (0 middle, 1 top, 2 right, 3 bottom, 4 left), each unique per canvas where it is not null. Both are null for a chat that is not on the canvas.
+Migration 0016: `canvas_chats` gets `number INTEGER NULL` (1-5) and `place INTEGER NULL` (0 middle, 1 top, 2 right, 3 bottom, 4 left), each unique per canvas where it is not null. Both are null for a chat that is not on the canvas.
 
 `CanvasChat` gets `number` and `place`. No new call and no new event: `canvas_chats_updated` carries the whole list already.
 
