@@ -92,6 +92,42 @@ fn codex_takes_compact_only_without_words() {
     assert_eq!(m.message.as_deref(), Some(why));
 }
 
+#[test]
+fn terminal_is_clerses_for_claude_and_missing_with_the_others() {
+    let claude = slash_rows(&[]);
+    let row = claude
+        .iter()
+        .find(|r| r.name == "terminal")
+        .expect("listed");
+    assert_eq!(row.note, "copies a line that opens this chat in a terminal");
+    for typed in ["/terminal", " /terminal "] {
+        assert!(matches!(run(typed, &claude), Run::Native(_)), "{typed:?}");
+    }
+    for (driver, who) in [
+        (Driver::Codex, "Codex"),
+        (Driver::Antigravity, "Antigravity"),
+    ] {
+        let rows = super::slash_rows(&[], driver, who);
+        let mut m = SlashMenu::default();
+        m.update("/", 1, &rows, 1);
+        assert!(!shown_names(&m).contains(&"terminal"), "{who}");
+        let why = format!("/terminal is not available with {who}");
+        assert_eq!(run("/terminal", &rows), Run::Explain(why), "{who}");
+    }
+}
+
+#[test]
+fn terminal_with_words_behind_it_is_sent_as_typed() {
+    let claude = slash_rows(&[]);
+    let codex = super::slash_rows(&[], Driver::Codex, "Codex");
+    let antigravity = super::slash_rows(&[], Driver::Antigravity, "Antigravity");
+    for rows in [claude, codex, antigravity] {
+        for sent in ["/terminal now", "/terminal\nnow", "/terminals"] {
+            assert_eq!(run(sent, &rows), Run::Send, "{sent:?}");
+        }
+    }
+}
+
 const NATIVES: [&str; 4] = ["model", "effort", "context", "usage"];
 
 #[test]

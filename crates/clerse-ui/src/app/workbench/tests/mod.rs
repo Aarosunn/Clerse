@@ -67,6 +67,7 @@ mod scroll;
 mod sections;
 mod shells;
 mod side;
+mod slash_terminal;
 mod start;
 mod status_line;
 mod still_box;
