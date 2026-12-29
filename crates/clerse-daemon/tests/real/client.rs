@@ -1,16 +1,26 @@
 use crate::run::RealRun;
 use clerse_daemon::{Config, Handle, start};
-use clerse_protocol::{Aside, Event, Node, NodeStatus, Outcome, Request, ServerMsg, encode};
+use clerse_protocol::{
+    Aside, Event, Node, NodeId, NodeStatus, Outcome, PermissionRequest, Request, ServerMsg, encode,
+};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 
 pub(crate) async fn run_daemon(run: &RealRun) -> (Handle, Client) {
+    start_daemon(run, None).await
+}
+
+pub(crate) async fn run_daemon_with_agent_tools(run: &RealRun) -> (Handle, Client) {
+    start_daemon(run, Some(env!("CARGO_BIN_EXE_clerse-daemon").into())).await
+}
+
+async fn start_daemon(run: &RealRun, agent_tools: Option<PathBuf>) -> (Handle, Client) {
     let socket = run.dir().join("run/clerse.sock");
     clerse_daemon::guard_with(env!("CARGO_BIN_EXE_clerse-daemon").into());
     let daemon = start(Config {
@@ -21,7 +31,7 @@ pub(crate) async fn run_daemon(run: &RealRun) -> (Handle, Client) {
         codex_bin: None,
         find_agy: std::sync::Arc::new(|| None),
         transcripts_dir: run.dir().join("transcripts"),
-        agent_tools: None,
+        agent_tools,
     })
     .await
     .expect("the daemon starts");
@@ -55,29 +65,48 @@ fn own_login(config_dir: Option<OsString>) -> Option<Value> {
     Some(json!({"account_id": 1, "config_dir": dir}))
 }
 
+pub(crate) struct AllowedCall {
+    pub reply: NodeId,
+    pub tool: String,
+    pub input: Value,
+}
+
+impl AllowedCall {
+    fn is(&self, asked: &PermissionRequest) -> bool {
+        asked.agent_id.is_none()
+            && asked.node_id == self.reply
+            && asked.tool_name == self.tool
+            && asked.input == self.input
+    }
+}
+
 pub(crate) struct Client {
     lines: Lines<BufReader<OwnedReadHalf>>,
     wr: OwnedWriteHalf,
     next_id: u64,
     events: VecDeque<Event>,
+    pub allowed: Option<AllowedCall>,
 }
 
 impl Client {
     async fn connect(socket: &Path) -> Client {
-        let (rd, wr) = UnixStream::connect(socket)
-            .await
-            .expect("connect to the daemon")
-            .into_split();
-        let mut c = Client {
-            lines: BufReader::new(rd).lines(),
-            wr,
-            next_id: 1,
-            events: VecDeque::new(),
-        };
+        let stream = UnixStream::connect(socket).await;
+        let mut c = Client::over(stream.expect("connect to the daemon"));
         let key = clerse_protocol::read_key(&clerse_protocol::key_path(socket));
         let key = key.expect("the key of the daemon");
         c.call("daemon.version", json!({"key": key})).await;
         c
+    }
+
+    fn over(stream: UnixStream) -> Client {
+        let (rd, wr) = stream.into_split();
+        Client {
+            lines: BufReader::new(rd).lines(),
+            wr,
+            next_id: 1,
+            events: VecDeque::new(),
+            allowed: None,
+        }
     }
 
     async fn next(&mut self) -> Option<ServerMsg> {
@@ -193,7 +222,7 @@ impl Client {
         .await
     }
 
-    async fn wait_for<T>(
+    pub(crate) async fn wait_for<T>(
         &mut self,
         wait: Duration,
         mut done: impl FnMut(Event) -> Option<T>,
@@ -208,8 +237,12 @@ impl Client {
                     },
                 };
                 if let Event::ControlRequest(req) = &event {
-                    let decision = json!({"request_id": req.request_id, "decision": "deny",
-                        "message": "real-tier recording: not approved"});
+                    let id = &req.request_id;
+                    let decision = match self.allowed.take_if(|call| call.is(req)) {
+                        Some(_) => json!({"request_id": id, "decision": "allow"}),
+                        None => json!({"request_id": id, "decision": "deny",
+                            "message": "real-tier recording: not approved"}),
+                    };
                     if let Err(e) = self.try_call("permission.respond", decision).await {
                         eprintln!("real tier: could not answer {}: {e}", req.tool_name);
                         return None;
@@ -235,4 +268,82 @@ fn a_real_run_keeps_the_login_it_was_started_with() {
     );
     assert_eq!(own_login(Some("".into())), None);
     assert_eq!(own_login(None), None, "the CLI's default folder");
+}
+
+#[tokio::test]
+async fn a_yes_is_for_one_call_and_only_once() {
+    let (ours, theirs) = UnixStream::pair().expect("a pair of sockets");
+    let mut c = Client::over(ours);
+    let named = json!({"to": 3, "text": "Is it done?"});
+    c.allowed = Some(AllowedCall {
+        reply: 7,
+        tool: "mcp__clerse__send_message".into(),
+        input: named.clone(),
+    });
+    let send = "mcp__clerse__send_message";
+    let cases = [
+        ("another chat asks", 8, None, send, named.clone(), "deny"),
+        ("an agent asks", 7, Some(1), send, named.clone(), "deny"),
+        (
+            "another tool",
+            7,
+            None,
+            "mcp__clerse__open_chat",
+            named.clone(),
+            "deny",
+        ),
+        (
+            "to another chat",
+            7,
+            None,
+            send,
+            json!({"to": 4, "text": "Is it done?"}),
+            "deny",
+        ),
+        (
+            "another text",
+            7,
+            None,
+            send,
+            json!({"to": 3, "text": "Is it done"}),
+            "deny",
+        ),
+        (
+            "more in it",
+            7,
+            None,
+            send,
+            json!({"to": 3, "text": "Is it done?", "now": true}),
+            "deny",
+        ),
+        ("the call", 7, None, send, named.clone(), "allow"),
+        ("the call again", 7, None, send, named, "deny"),
+    ];
+    let expected = cases
+        .clone()
+        .map(|(what, .., answer)| (what, json!(answer)));
+    let daemon = tokio::spawn(async move {
+        let (rd, mut wr) = theirs.into_split();
+        let mut lines = BufReader::new(rd).lines();
+        let mut answers = Vec::new();
+        for (what, node, agent, tool, input, _) in cases {
+            let mut asks = json!({"event": "control_request", "request_id": what, "project_id": 1,
+                "node_id": node, "tool_name": tool, "input": input});
+            if let Some(agent) = agent {
+                asks["agent_id"] = json!(agent);
+            }
+            wr.write_all(format!("{asks}\n").as_bytes()).await.unwrap();
+            let said = lines.next_line().await.unwrap().expect("an answer");
+            let said: Value = serde_json::from_str(&said).unwrap();
+            assert_eq!(said["method"], "permission.respond");
+            assert_eq!(said["params"]["request_id"], what);
+            answers.push((what, said["params"]["decision"].clone()));
+            let done = json!({"id": said["id"], "result": null});
+            wr.write_all(format!("{done}\n").as_bytes()).await.unwrap();
+        }
+        answers
+    });
+    let ended = c.wait_for(Duration::from_secs(10), |_| None::<()>).await;
+    assert_eq!(ended, None, "the daemon hangs up after the last answer");
+    assert_eq!(daemon.await.expect("the daemon's part"), expected);
 }

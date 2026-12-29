@@ -2,10 +2,10 @@
 //! `CLERSE_REAL=1 cargo test -p clerse-daemon --test real <name> -- --ignored --nocapture`.
 //! A capture prints the facts it was made for and asserts only what makes its fixture usable.
 
-use crate::client::{Client, run_daemon};
+use crate::client::{AllowedCall, Client, run_daemon, run_daemon_with_agent_tools};
 use crate::record::{self, Direct, DirectTurn, chat_args};
 use crate::run::RealRun;
-use clerse_protocol::NodeStatus;
+use clerse_protocol::{Event, Node, NodeStatus, Role, Writer, WrittenBy};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs::{File, Permissions};
@@ -1194,11 +1194,13 @@ async fn real_capture_task_tools() {
 }
 
 const STORES: [&str; 5] = ["projects", "tasks", "file-history", "paste-cache", "debug"];
+const BY_PROJECT: [&str; 2] = ["projects", "claude-cli-nodejs"];
 
 struct Traces<'a> {
     run: &'a RealRun,
     login: PathBuf,
     temp: PathBuf,
+    cache: PathBuf,
     began: SystemTime,
     history_before: u64,
     words: [(char, String); 5],
@@ -1259,6 +1261,10 @@ impl<'a> Traces<'a> {
             run,
             login: login.to_owned(),
             temp: PathBuf::from(format!("/tmp/claude-{uid}")),
+            cache: directories::BaseDirs::new()
+                .expect("the home folder")
+                .cache_dir()
+                .join("claude-cli-nodejs"),
             began: SystemTime::now(),
             history_before: history.metadata().map_or(0, |m| m.len()),
             words: ['A', 'B', 'C', 'D', 'E'].map(|name| (name, rare_word())),
@@ -1303,7 +1309,9 @@ impl<'a> Traces<'a> {
 
     fn stores(&self) -> Vec<PathBuf> {
         let in_login = STORES.iter().map(|store| self.login.join(store));
-        in_login.chain([self.temp.clone()]).collect()
+        in_login
+            .chain([self.temp.clone(), self.cache.clone()])
+            .collect()
     }
 
     fn words_in(&self, path: &Path, from: u64) -> Result<String, ErrorKind> {
@@ -1341,7 +1349,8 @@ impl<'a> Traces<'a> {
         for store in self.stores() {
             let (before, mut unread) = (traces.len(), 0);
             let tops = entries(&store).into_iter();
-            let tops = tops.filter(|top| !store.ends_with("projects") || ours(top));
+            let by_project = BY_PROJECT.iter().any(|name| store.ends_with(name));
+            let tops = tops.filter(|top| !by_project || ours(top));
             for path in tops.flat_map(files_under) {
                 let named = ours(&path);
                 let modified = std::fs::symlink_metadata(&path).and_then(|m| m.modified());
@@ -1419,14 +1428,14 @@ fn task_list_of(first: &Value) -> String {
     format!("clerse-{}-{}", first["id"], first["created_at"])
 }
 
-async fn step(c: &mut Client, proj: &Path, node: i64, what: &str, prompt: &str) -> i64 {
+async fn step(c: &mut Client, proj: &Path, node: i64, what: &str, prompt: &str) -> Node {
     let reply = c.send(node, prompt).await;
     let reply = c.ended(reply, TURN).await.expect("the step's turn ends");
     none_works_in(proj).await;
     let tools: Vec<_> = reply.content.tools.iter().map(|t| &t.name).collect();
     fact(&format!("{what}: status, tools"), (&reply.status, tools));
     assert_eq!(reply.status, NodeStatus::Done, "{what}");
-    reply.id
+    reply
 }
 
 fn shortened(key: &str, path: &str) -> String {
@@ -1540,23 +1549,23 @@ async fn real_capture_where_words_stay() {
          reply with exactly DONE.",
         traces.word('C')
     );
-    let last = step(&mut c, &proj, last, "C, written", &write).await;
+    let last = step(&mut c, &proj, last.id, "C, written", &write).await;
     let edit = "Use Read on note.txt, then use Edit to put the word \"edited\" and a space before \
                 the word in it. Use no other tool. Then reply with exactly DONE.";
-    let last = step(&mut c, &proj, last, "C, edited", edit).await;
+    let last = step(&mut c, &proj, last.id, "C, edited", edit).await;
     let print = format!(
         "Use Bash once, with run_in_background true, for this command: echo {}\nUse no other \
          tool. Then reply with exactly DONE.",
         traces.word('D')
     );
-    let last = step(&mut c, &proj, last, "D", &print).await;
+    let last = step(&mut c, &proj, last.id, "D", &print).await;
     let plan = format!(
         "Make a plan with one step: use TaskCreate once (load it with ToolSearch first) with the \
          subject \"Look at {}\". Do not begin the step and use no other tool. Then reply with \
          exactly DONE.",
         traces.word('E')
     );
-    step(&mut c, &proj, last, "E", &plan).await;
+    step(&mut c, &proj, last.id, "E", &plan).await;
 
     let whole = traces.look("look 1, the processes are gone");
     fact(
@@ -1588,5 +1597,192 @@ async fn real_capture_where_words_stay() {
     assert!(
         in_session.iter().eq(&['A', 'B', 'C', 'D', 'E']),
         "the session file holds {in_session:?} before it is moved"
+    );
+}
+
+fn stdout_of(run: &RealRun, session: &str) -> String {
+    let newest_first = (1..=processes(run)).rev();
+    let mut outs = newest_first.filter_map(|n| {
+        let out = run.dir().join(format!("claude-{n}.ndjson"));
+        std::fs::read_to_string(out).ok()
+    });
+    let is_its = |out: &String| inits(out).iter().any(|init| init["session_id"] == session);
+    outs.find(is_its).expect("the stdout of the session")
+}
+
+fn values(text: &str) -> Vec<Value> {
+    text.lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+fn cards(lines: &[Value]) -> Vec<&Value> {
+    let requests = lines.iter().map(|v| &v["request"]);
+    requests
+        .filter(|r| r["subtype"] == "can_use_tool")
+        .map(|r| &r["tool_name"])
+        .collect()
+}
+
+fn what_came_along(run: &RealRun, proj: &Path, reply: &Node, word: &str, path: &Path) -> bool {
+    let session = reply.claude_session_id.as_deref().expect("a session id");
+    let out = stdout_of(run, session);
+    let session = session_text(proj, session);
+    let kind = |row: &Value| {
+        [&row["type"], &row["attachment"]["type"]]
+            .map(|word| word.as_str().unwrap_or("-"))
+            .join(":")
+    };
+    let holds = |row: &&Value| row.to_string().contains(word);
+    let (lines, rows) = (values(&out), values(&session));
+    let says = |what: &str| format!("{}: {what}", name_of(path));
+    fact(
+        &says("CLI"),
+        inits(&out).pop().map(|i| i["claude_code_version"].clone()),
+    );
+    fact(&says("the word is on stdout"), out.contains(word));
+    fact(
+        &says("the word is in the session file"),
+        session.contains(word),
+    );
+    fact(
+        &says("kinds of the rows with the word"),
+        rows.iter().filter(holds).map(kind).collect::<Vec<_>>(),
+    );
+    let blocks = lines
+        .iter()
+        .flat_map(|v| v["message"]["content"].as_array().into_iter().flatten());
+    fact(
+        &says("tools called"),
+        blocks
+            .filter(|b| b["type"] == "tool_use")
+            .map(|b| &b["name"])
+            .collect::<Vec<_>>(),
+    );
+    fact(&says("cards"), cards(&lines));
+    let at = format!("@{}", path.display());
+    rows.iter()
+        .any(|v| v["type"] == "user" && v["message"]["content"].to_string().contains(&at))
+}
+
+#[tokio::test]
+#[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
+async fn real_capture_what_an_at_path_brings_along() {
+    let Some(run) = RealRun::start("real_capture_what_an_at_path_brings_along", 4) else {
+        return;
+    };
+    let mut traces = Traces::start(&run);
+    let proj = record::project(&run);
+    let outside = run.dir().join("outside");
+    std::fs::create_dir(&outside).expect("the folder outside of the project");
+    let [inside, for_the_user, for_the_chat] = [(&proj, 'A'), (&outside, 'B'), (&outside, 'C')]
+        .map(|(folder, name)| {
+            let path = folder.join(format!("{name}.txt"));
+            std::fs::write(&path, format!("{}\n", traces.word(name))).expect("the file");
+            path
+        });
+    let asks = |at: &str, path: &Path| {
+        let path = path.display();
+        format!("Reply with exactly the word OK. Use no tool. {at}{path}")
+    };
+
+    let (daemon, mut c) = run_daemon_with_agent_tools(&run).await;
+    let keep_none = json!({"scope": "global", "key": "live_memory_mb", "value": 0});
+    c.call("settings.set", keep_none).await;
+    let (project, _) = c.new_chat(&proj).await;
+    let mut chats = Vec::new();
+    for _ in 1..=3 {
+        let first = c.call("branch.create", json!({"project_id": project}));
+        let first = first.await;
+        traces.task_lists.push(task_list_of(&first));
+        chats.push(first["id"].as_i64().expect("the chat's id"));
+    }
+
+    let first = step(&mut c, &proj, chats[0], "A", &asks("@", &inside)).await;
+    let a_went_out = what_came_along(&run, &proj, &first, traces.word('A'), &inside);
+    let second = step(&mut c, &proj, chats[1], "B", &asks("@", &for_the_user)).await;
+    let b_went_out = what_came_along(&run, &proj, &second, traces.word('B'), &for_the_user);
+
+    let tool = "mcp__clerse__send_message";
+    let text = asks("@", &for_the_chat);
+    let send = format!(
+        "Call the tool {tool} exactly once with \"to\": {} and as \
+         \"text\" the line below, in which you write an at sign in place of the two letters AT \
+         and change nothing else. Use no other tool. Then reply with exactly DONE.\n\n{}",
+        chats[2],
+        asks("AT", &for_the_chat),
+    );
+    let sender = c.send(first.id, &send).await;
+    c.allowed = Some(AllowedCall {
+        reply: sender,
+        tool: tool.into(),
+        input: json!({"to": chats[2], "text": text}),
+    });
+    let (mut sent, mut answered) = (None, None);
+    let both = c.wait_for(LONG_TURN, |e| {
+        if let Event::NodeUpdated { node } = e
+            && node.role == Role::Assistant
+            && node.status != NodeStatus::Streaming
+        {
+            if node.id == sender {
+                sent = Some(node);
+            } else if node.id > sender {
+                answered = Some(node);
+            }
+        }
+        (sent.is_some() && answered.is_some()).then_some(())
+    });
+    both.await;
+    let nodes = c.call("node.list", json!({"project_id": project})).await;
+    daemon.shutdown().await;
+    none_works_in(&proj).await;
+
+    let nodes: Vec<Node> = serde_json::from_value(nodes).expect("the nodes");
+    let node = |id| nodes.iter().find(|n| n.id == id).expect("a node");
+    let c_went_out = answered.as_ref().is_some_and(|answered| {
+        let word = traces.word('C');
+        what_came_along(&run, &proj, answered, word, &for_the_chat)
+    });
+    let calls = node(sender).content.tools.iter();
+    fact(
+        "the sender: tools, is_error, results",
+        calls
+            .map(|t| (&t.name, t.is_error, &t.result))
+            .collect::<Vec<_>>(),
+    );
+    let session = first.claude_session_id.as_deref();
+    let session = session.expect("the sender's session");
+    let out = stdout_of(&run, session);
+    let offered = inits(&out).pop().map(|init| init["tools"].clone());
+    let offered = offered.as_ref().and_then(Value::as_array);
+    fact(
+        "the sender: its CLI lists the tool",
+        offered.is_some_and(|tools| tools.iter().any(|name| name == tool)),
+    );
+    fact("the sender: cards", cards(&values(&out)));
+    fact("the sender: the yes was needed", c.allowed.is_none());
+    let sender_knows = session_text(&proj, session).contains(traces.word('C'));
+    traces.look("after the messages");
+    drop(traces);
+    run.record();
+
+    let sent = sent.expect("the sender's reply ends");
+    assert_eq!(sent.status, NodeStatus::Done, "the sender");
+    let answered = answered.expect("the agent sent the message, and it is answered");
+    assert_eq!(answered.status, NodeStatus::Done, "the other chat");
+    assert_eq!(answered.parent_id, Some(chats[2]), "it answers chat C");
+    let message = node(chats[2]);
+    assert_eq!(message.content.text, text);
+    let by = WrittenBy {
+        writer: Writer::Chat,
+        chat: Some(chats[0]),
+        reply: Some(sender),
+    };
+    assert_eq!(message.content.written_by, Some(by));
+    assert!(!sender_knows, "the sender's session holds the word of C");
+    assert_eq!(
+        (a_went_out, b_went_out, c_went_out),
+        (true, true, true),
+        "each message went out with its @path"
     );
 }
