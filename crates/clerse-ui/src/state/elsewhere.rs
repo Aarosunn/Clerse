@@ -9,7 +9,7 @@ pub(crate) struct Elsewhere {
     sent_anyway: HashSet<NodeId>,
     out: HashSet<NodeId>,
     asked_ms: u64,
-    typed: bool,
+    has_text: bool,
 }
 
 impl Elsewhere {
@@ -23,9 +23,13 @@ impl Elsewhere {
     }
 
     pub(crate) fn typed(&mut self, some: bool, now: u64) -> Option<Call> {
-        let starts = some && !self.typed;
-        self.typed = some;
+        let starts = some && !self.has_text;
+        self.has_text = some;
         starts.then(|| self.ask(now)).flatten()
+    }
+
+    pub(crate) fn box_holds(&mut self, some: bool) {
+        self.has_text = some;
     }
 
     pub(crate) fn ask(&mut self, now: u64) -> Option<Call> {

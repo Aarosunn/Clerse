@@ -29,7 +29,7 @@ use crate::canvas::select::{drawn_rects, message_order, select_window, window_vi
 use crate::chat::connection;
 use crate::chat::input::{HistoryStep, Submitted, TextInput};
 use crate::chat::live::{self, Live, unix_ms};
-use crate::chat::note_editor::{CopyNothing, NoteEditor, PasteFiles, chat_box};
+use crate::chat::note_editor::{CopyNothing, NoteEditor, NoteEvent, PasteFiles, chat_box};
 use crate::chat::splash::{Splash, SplashPhase};
 use crate::chat::stream::Stream;
 use crate::chat::window::{EventHandler, ThreadWindow, WinEvent};
@@ -353,13 +353,22 @@ impl Workbench {
             }
         })
         .detach();
+        cx.subscribe(&input, |t, input, e: &NoteEvent, cx| {
+            let some = !input.read(cx).text().is_empty();
+            if matches!(e, NoteEvent::Edited)
+                && let Some(l) = t.live_mut()
+            {
+                l.ask_elsewhere(|e, now| e.typed(some, now));
+            }
+        })
+        .detach();
         cx.observe_in(&input, window, |t, _, w, cx| {
             t.kept.changed = true;
             t.typing_ends_refused_drop(cx);
             t.slash_update(w, cx);
             let some = !t.input.read(cx).text().is_empty();
             if let Some(l) = t.live_mut() {
-                l.ask_elsewhere(|e, now| e.typed(some, now));
+                l.model.elsewhere.box_holds(some);
             }
             if (t.live_ref()).is_some_and(|l| l.model.coming.typing().is_some()) {
                 t.sync(cx);
