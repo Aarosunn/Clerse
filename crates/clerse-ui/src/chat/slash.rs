@@ -89,9 +89,7 @@ impl SlashMenu {
         }
         self.seen = Some(now);
         let showed = self.shows();
-        if self.message.take().is_some() {
-            self.bump();
-        }
+        self.unsay();
         let Some(q) = query(text, caret) else {
             self.shut();
             return;
@@ -284,6 +282,10 @@ impl SlashMenu {
 
     pub fn close(&mut self) {
         self.shut();
+        self.unsay();
+    }
+
+    pub fn unsay(&mut self) {
         if self.message.take().is_some() {
             self.bump();
         }

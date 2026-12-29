@@ -241,6 +241,7 @@ impl Workbench {
             return;
         }
         self.message_takes_box(cx);
+        self.slash.unsay();
         if to.is_some_and(|win| win != EMPTY_WIN) {
             let (project, line) = (self.workspace, to);
             self.box_becomes(EMPTY_WIN, project, BoxAt { line, project });
