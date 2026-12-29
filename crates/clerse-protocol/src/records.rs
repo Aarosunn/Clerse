@@ -269,6 +269,12 @@ impl Node {
     }
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ChatNodes {
+    pub chat_id: NodeId,
+    pub nodes: Vec<Node>,
+}
+
 /// The chat in whose section the window of chat `root` stands: the one it was cut from by `/clear`
 /// (`content.detached_from`), again if that one was cut loose too, else `root` itself. Stops where
 /// `node` finds nothing (deleted) and at a chat it has already been to.

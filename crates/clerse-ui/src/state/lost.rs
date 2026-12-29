@@ -464,6 +464,7 @@ impl Model {
             Call::ProjectList {}
             | Call::CollectionList {}
             | Call::NodeList { .. }
+            | Call::ChatNodes { .. }
             | Call::AsideList { .. }
             | Call::CanvasGet { .. }
             | Call::CanvasChats { .. }
