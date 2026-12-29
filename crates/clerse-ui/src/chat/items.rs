@@ -474,7 +474,7 @@ pub fn perm_preview(
     agent: ui::AgentLook,
     on_more: Rc<impl Fn(&mut Window, &mut App) + 'static>,
 ) -> Option<AnyElement> {
-    if p.files.is_empty() && p.details.is_empty() && !p.whole {
+    if p.files.is_empty() && p.details.is_empty() {
         return None;
     }
     let details = p.details.iter().map(|d| d.clone().into()).collect();
@@ -503,8 +503,7 @@ pub fn perm_preview(
         let counts = (f.added + f.removed > 0).then_some((f.added, f.removed));
         ui::perm_file(f.path.clone(), f.change, counts, diff)
     });
-    let whole = p.whole.then(|| p.command.clone().into());
-    Some(ui::perm_facts(whole, details, files.collect()).into_any_element())
+    Some(ui::perm_facts(details, files.collect()).into_any_element())
 }
 
 struct AskRows {
