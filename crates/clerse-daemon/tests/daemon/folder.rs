@@ -539,6 +539,80 @@ async fn an_answer_about_a_folder_of_no_project_is_listed_after_the_projects_and
     assert_eq!(c.call("folder.list", json!({})).await, listed("yes"));
 }
 
+async fn turn_in_settings(c: &mut Client, path: &Path, answer: &str) -> Result<Value, String> {
+    let params = json!({"project_id": 1, "path": path, "answer": answer});
+    let said = c.try_ask("folder.answer", params).await;
+    said.map(|said| said["answer"].clone())
+        .map_err(|(code, _)| code)
+}
+
+async fn repo_answers(c: &mut Client) -> Vec<(String, String)> {
+    let list = c.ask("folder.list", json!({})).await;
+    let word = |v: &Value| v.as_str().unwrap().to_owned();
+    let all = list.as_array().unwrap().iter();
+    all.map(|a| (word(&a["path"]), word(&a["answer"])))
+        .collect()
+}
+
+#[tokio::test]
+async fn an_answer_turned_in_settings_never_reaches_the_folder_a_link_leads_to() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    let root = env.dir.path().canonicalize().unwrap();
+    let (api, web) = (root.join("api"), root.join("web"));
+    for repo in [&api, &web] {
+        add_hook(repo);
+        say_about(&mut c, json!({"project_id": pid, "path": repo}), "yes").await;
+    }
+    std::fs::remove_dir_all(&api).unwrap();
+    std::os::unix::fs::symlink(&web, &api).unwrap();
+    let shown = |of_api: &str, of_web: &str| {
+        [(&api, of_api), (&web, of_web)]
+            .map(|(path, says)| (path.to_str().unwrap().to_owned(), says.to_owned()))
+    };
+
+    assert_eq!(turn_in_settings(&mut c, &api, "no").await, Ok(json!("no")));
+    assert_eq!(repo_answers(&mut c).await, shown("no", "yes"));
+    assert_eq!(turn_in_settings(&mut c, &web, "no").await, Ok(json!("no")));
+    let refused = turn_in_settings(&mut c, &api, "yes").await;
+    assert_eq!(refused, Err("bad_request".into()));
+    assert_eq!(repo_answers(&mut c).await, shown("no", "no"));
+}
+
+#[tokio::test]
+async fn a_yes_can_be_taken_back_while_its_folder_is_away() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    let root = env.dir.path().canonicalize().unwrap();
+    let (api, away) = (root.join("api"), root.join("away"));
+    add_hook(&api);
+    say_about(&mut c, json!({"project_id": pid, "path": api}), "yes").await;
+    std::fs::rename(&api, &away).unwrap();
+    let kept = |says: &str| [(api.to_str().unwrap().to_owned(), says.to_owned())];
+
+    assert_eq!(turn_in_settings(&mut c, &api, "no").await, Ok(json!("no")));
+    assert_eq!(repo_answers(&mut c).await, kept("no"));
+    let refused = Err("bad_request".to_owned());
+    assert_eq!(turn_in_settings(&mut c, &api, "yes").await, refused);
+    let never_asked = root.join("never");
+    assert_eq!(turn_in_settings(&mut c, &never_asked, "no").await, refused);
+    assert_eq!(repo_answers(&mut c).await, kept("no"));
+
+    std::fs::rename(&away, &api).unwrap();
+    let there = c
+        .ask("folder.get", json!({"project_id": pid, "path": api}))
+        .await;
+    assert_eq!(there["answer"], "no");
+    let again = turn_in_settings(&mut c, &api, "yes").await;
+    assert_eq!(
+        again,
+        Ok(json!("yes")),
+        "for the files that the card showed"
+    );
+}
+
 #[tokio::test]
 async fn a_new_answer_ends_the_idle_process_of_another_project_in_that_folder() {
     let env = Env::new("allow").await;

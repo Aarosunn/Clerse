@@ -1623,6 +1623,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_no_given_while_the_drive_is_away_holds_for_the_folder_behind_the_link() {
+        let dir = folder(&[(FILES[0], HOOK), ("now", "1")]);
+        let (db, link) = (dir.path().join("x.db"), dir.path().join("link"));
+        let store = crate::data::store::Store::open_old(&db, 8).unwrap();
+        let prints = files::look(&Known::default(), dir.path(), Driver::Claude).prints;
+        let project = store.add_project_to_old(link.to_str().unwrap()).unwrap();
+        let yes = json!({"claude": "yes", "seen": prints, "at": 5});
+        let scope = format!("project:{project}");
+        store.set_setting(&scope, "folder_claude", &yes).unwrap();
+        drop(store);
+        let app = App::for_test(crate::data::store::Store::open(&db).unwrap());
+        let away = Folder::of(&app, &link);
+        let said = answer(&app, project, &away, Driver::Claude, FolderChoice::No, None);
+        assert_eq!(said.unwrap().answer, Some(FolderChoice::No));
+        lead(&link, dir.path());
+        for path in [&*link, dir.path()] {
+            let its = Folder::of(&app, path);
+            assert_eq!(for_turn(&app, &its, Driver::Claude), Ok(false), "{path:?}");
+        }
+        assert_eq!(app.store.folder_answers().unwrap().len(), 1);
+    }
+
+    #[test]
     fn a_folder_that_is_gone_keeps_its_answer() {
         let d = Desk::new();
         let gone = d.dir.path().join("sub");
