@@ -5,7 +5,7 @@
 use crate::client::{Client, run_daemon};
 use crate::record::{self, Direct, DirectTurn, chat_args};
 use crate::run::RealRun;
-use clerse_protocol::NodeStatus;
+use clerse_protocol::{Event, NodeStatus, Role};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs::{File, Permissions};
@@ -1415,6 +1415,10 @@ impl Drop for Traces<'_> {
     }
 }
 
+fn task_list_of(first: &Value) -> String {
+    format!("clerse-{}-{}", first["id"], first["created_at"])
+}
+
 async fn step(c: &mut Client, proj: &Path, node: i64, what: &str, prompt: &str) -> i64 {
     let reply = c.send(node, prompt).await;
     let reply = c.ended(reply, TURN).await.expect("the step's turn ends");
@@ -1515,7 +1519,6 @@ async fn real_capture_where_words_stay() {
     c.call("settings.set", keep_none).await;
     let (project, root) = c.new_chat(&proj).await;
     let nodes = c.call("node.list", json!({"project_id": project})).await;
-    let list_of = |node: &Value| format!("clerse-{}-{}", node["id"], node["created_at"]);
     let head = nodes
         .as_array()
         .into_iter()
@@ -1523,7 +1526,7 @@ async fn real_capture_where_words_stay() {
         .find(|n| n["id"] == root);
     traces
         .task_lists
-        .push(list_of(head.expect("the chat's first node")));
+        .push(task_list_of(head.expect("the chat's first node")));
 
     let half = FILLER.repeat(6000 / FILLER.len());
     let long = format!(
@@ -1566,7 +1569,7 @@ async fn real_capture_where_words_stay() {
     let next = c
         .call("branch.create", json!({"project_id": project}))
         .await;
-    traces.task_lists.push(list_of(&next));
+    traces.task_lists.push(task_list_of(&next));
     let next = next["id"].as_i64().expect("the new chat's id");
     step(&mut c, &proj, next, "a new chat", "Reply with exactly OK.").await;
     traces.look("look 3, after a new chat");
@@ -1586,4 +1589,124 @@ async fn real_capture_where_words_stay() {
         in_session.iter().eq(&['A', 'B', 'C', 'D', 'E']),
         "the session file holds {in_session:?} before it is moved"
     );
+}
+
+fn what_came_along(run: &RealRun, proj: &Path, message: u32, word: &str, path: &Path) {
+    let out = run.dir().join(format!("claude-{message}.ndjson"));
+    let out = std::fs::read_to_string(out).expect("the message's stdout");
+    let init = inits(&out).pop().expect("an init");
+    let session = init["session_id"].as_str().expect("a session id");
+    let session = session_text(proj, session);
+    let parsed = |text: &str| -> Vec<Value> {
+        text.lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect()
+    };
+    let kind = |row: &Value| {
+        [&row["type"], &row["attachment"]["type"]]
+            .map(|word| word.as_str().unwrap_or("-"))
+            .join(":")
+    };
+    let holds = |row: &&Value| row.to_string().contains(word);
+    let (lines, rows) = (parsed(&out), parsed(&session));
+    let says = |what: &str| format!("message {message}: {what}");
+    fact(&says("CLI"), &init["claude_code_version"]);
+    fact(&says("the word is on stdout"), out.contains(word));
+    fact(
+        &says("the word is in the session file"),
+        session.contains(word),
+    );
+    fact(
+        &says("kinds of the rows with the word"),
+        rows.iter().filter(holds).map(kind).collect::<Vec<_>>(),
+    );
+    let blocks = lines.iter().chain(&rows);
+    let blocks = blocks.flat_map(|v| v["message"]["content"].as_array().into_iter().flatten());
+    fact(
+        &says("tools called"),
+        blocks
+            .filter(|b| b["type"] == "tool_use")
+            .map(|b| &b["name"])
+            .collect::<Vec<_>>(),
+    );
+    let asks = |v: &&Value| v["request"]["subtype"] == "can_use_tool";
+    fact(&says("cards"), lines.iter().filter(asks).count());
+    let at = format!("@{}", path.display());
+    let said = |v: &Value| v["type"] == "user" && v["message"]["content"].to_string().contains(&at);
+    assert!(
+        rows.iter().any(said),
+        "message {message} went out with {at}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
+async fn real_capture_what_an_at_path_brings_along() {
+    let Some(run) = RealRun::start("real_capture_what_an_at_path_brings_along", 3) else {
+        return;
+    };
+    let mut traces = Traces::start(&run);
+    let proj = record::project(&run);
+    let outside = run.dir().join("outside");
+    std::fs::create_dir(&outside).expect("the folder outside of the project");
+    let [inside, for_the_user, for_the_chat] = [(&proj, 'A'), (&outside, 'B'), (&outside, 'C')]
+        .map(|(folder, name)| {
+            let path = folder.join(format!("{name}.txt"));
+            std::fs::write(&path, format!("{}\n", traces.word(name))).expect("the file");
+            path
+        });
+    let asks = |path: &Path| {
+        let path = path.display();
+        format!("Reply with exactly the word OK. Use no tool. @{path}")
+    };
+
+    let (daemon, mut c) = run_daemon(&run).await;
+    let keep_none = json!({"scope": "global", "key": "live_memory_mb", "value": 0});
+    c.call("settings.set", keep_none).await;
+    let (project, _) = c.new_chat(&proj).await;
+    let mut chats = Vec::new();
+    for _ in 1..=3 {
+        let first = c.call("branch.create", json!({"project_id": project}));
+        let first = first.await;
+        traces.task_lists.push(task_list_of(&first));
+        chats.push(first["id"].as_i64().expect("the chat's id"));
+    }
+
+    step(&mut c, &proj, chats[0], "message 1", &asks(&inside)).await;
+    what_came_along(&run, &proj, 1, traces.word('A'), &inside);
+    let last = step(&mut c, &proj, chats[1], "message 2", &asks(&for_the_user)).await;
+    what_came_along(&run, &proj, 2, traces.word('B'), &for_the_user);
+
+    let db = rusqlite::Connection::open(run.dir().join("data/clerse.db")).expect("the database");
+    db.execute(
+        "INSERT INTO messages (window_head, writer, from_chat, text, created_at, changed_at)
+         VALUES (?1, 'chat', ?2, ?3, 1, 1)",
+        (chats[2], chats[0], asks(&for_the_chat)),
+    )
+    .expect("a message of another chat");
+    let go_on = json!({"node_id": chats[2]});
+    c.call("message.go_on", go_on).await;
+    let reply = c.wait_for(TURN, |e| match e {
+        Event::NodeUpdated { node }
+            if node.id > last
+                && node.role == Role::Assistant
+                && node.status != NodeStatus::Streaming =>
+        {
+            Some(node)
+        }
+        _ => None,
+    });
+    let reply = reply.await.expect("the reply to the other chat ends");
+    assert_eq!(reply.status, NodeStatus::Done, "message 3");
+    none_works_in(&proj).await;
+    let nodes = c.call("node.list", json!({"project_id": project})).await;
+    let nodes = nodes.as_array().into_iter().flatten();
+    let mut sent = nodes.filter(|n| n["id"].as_i64() == reply.parent_id);
+    let by = sent.next().map(|n| &n["content"]["written_by"]);
+    fact("message 3: written by", by);
+    assert_eq!(by.expect("the message")["writer"], "chat");
+    what_came_along(&run, &proj, 3, traces.word('C'), &for_the_chat);
+    daemon.shutdown().await;
+    drop(traces);
+    run.record();
 }
