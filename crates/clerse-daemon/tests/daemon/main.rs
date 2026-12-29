@@ -10,6 +10,7 @@ mod attachments;
 mod broken;
 mod btw;
 mod canvases;
+mod chat_nodes;
 mod chats;
 mod clear;
 mod codex_chats;

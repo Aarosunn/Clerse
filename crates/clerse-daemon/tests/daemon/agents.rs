@@ -40,7 +40,7 @@ fn agent_input(description: &str, prompt: &str) -> Value {
     json!({"description": description, "prompt": prompt, "model": "haiku"})
 }
 
-fn started() -> Vec<String> {
+pub(crate) fn started() -> Vec<String> {
     let task = "Think about and answer: what is 12*13?";
     vec![
         init_line(),
@@ -53,7 +53,7 @@ fn started() -> Vec<String> {
     ]
 }
 
-fn finished() -> Vec<String> {
+pub(crate) fn finished() -> Vec<String> {
     let inner = agent_input("Check it", "Is 12*13 156?");
     [
         assistant(Some("a"), call("a-bash", "Bash", json!({"command": "bc"}))),

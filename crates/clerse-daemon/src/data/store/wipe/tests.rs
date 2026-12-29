@@ -1740,6 +1740,36 @@ fn grow(s: &Store, p: ProjectId, how: Grow) {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
     #[test]
+    fn all_chats_together_are_the_list(how in proptest::collection::vec(grows(), 4..24)) {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("canvas.db")).unwrap();
+        let p = s.add_project("/p", "p").unwrap().id;
+        grow(&s, p, Grow::Chat);
+        for how in how {
+            grow(&s, p, how);
+        }
+        let mut list = vec![];
+        s.each_visible_node(p, |n| list.push(n)).unwrap();
+        let running = list.last().unwrap().id;
+        s.append_live_text(running, "so far", "so far");
+        list.last_mut().unwrap().content.text = "so far".into();
+
+        let mut chats: BTreeMap<NodeId, Vec<Node>> = BTreeMap::new();
+        for n in &list {
+            let chat = s.chat_nodes(n.id).unwrap().expect("a visible message has a chat");
+            prop_assert_eq!(chat.chat_id, s.agents_chat(n.id).unwrap());
+            let nodes = chats.entry(chat.chat_id).or_insert_with(|| chat.nodes.clone());
+            prop_assert_eq!(&*nodes, &chat.nodes, "asked by {}", n.id);
+            prop_assert!(nodes.contains(n));
+        }
+        let chat_of = |n: &Node| s.agents_chat(n.id).unwrap();
+        for (chat, nodes) in &chats {
+            let own: Vec<_> = list.iter().filter(|n| chat_of(n) == *chat).cloned().collect();
+            prop_assert_eq!(nodes, &own);
+        }
+    }
+
+    #[test]
     fn wipe_reopen_undo_is_the_same(
         how in proptest::collection::vec(grows(), 4..24),
         wiped in proptest::collection::vec(0..64_usize, 1..5),
