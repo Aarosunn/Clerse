@@ -466,6 +466,28 @@ fn a_note_that_cannot_be_made_leaves_the_chat_in_full_screen(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn full_screen_before_the_new_note_is_there_gives_the_chat_the_keys(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("old");
+    asks_for_a_note(&wb, cx);
+    let made = asks(&wb, cx);
+    let Call::ViewCreate { item, .. } = &made else {
+        panic!("{made:?}")
+    };
+    cx.simulate_input("for the note");
+    super::expand::full_screen(&wb, cx);
+    assert_eq!(boxed(&wb, cx).1, "old");
+    answer(&wb, cx, &made, Ok(json!(a_view(3, item.clone()))));
+    cx.simulate_input("er");
+    assert_eq!(boxed(&wb, cx).1, "older");
+    assert!(wb.read_with(cx, |t, _| t.scene.expanded.is_some()));
+    let calls = sent(&wb, cx);
+    let saved = |c: &Call| matches!(c, Call::ViewUpdate { item: Some(i), .. } if i.text.as_deref() == Some("for the note"));
+    assert!(calls.iter().any(saved), "{calls:?}");
+}
+
+#[gpui::test]
 fn a_new_note_is_the_one_its_answer_names(cx: &mut TestAppContext) {
     for own_first in [false, true] {
         let (wb, cx) = open_said(cx);

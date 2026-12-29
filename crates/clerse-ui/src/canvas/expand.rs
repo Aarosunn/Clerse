@@ -98,6 +98,9 @@ impl Workbench {
         let Some(own) = own.filter(|_| self.scene.selected == Some(id)) else {
             return;
         };
+        if (self.live_ref()).is_some_and(|l| l.model.coming.typing_note()) {
+            self.leave_coming(cx);
+        }
         self.carry_home(cx);
         self.cancel_hold();
         let there = opening(own, c);
