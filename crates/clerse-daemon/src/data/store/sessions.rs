@@ -1,9 +1,7 @@
-use super::clear::{line_tip, window_epoch, window_head};
+use super::clear::{line_tip, shown_in, window_of_session};
 use super::nodes::{ends_session_on, resume_point_on};
 use super::outputs::keep_output_on;
-use super::{
-    DbResult, Store, attachments, insert_node_on, is_hidden_db, now_ms, repos, save_node_on,
-};
+use super::{DbResult, Store, attachments, insert_node_on, now_ms, repos, save_node_on};
 use crate::drivers::claude::ENTRYPOINT;
 use crate::drivers::event::Woke;
 use crate::features::attachments::new_attachment;
@@ -14,13 +12,6 @@ use clerse_protocol::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeMap;
-
-const SHOWN_AT: &str = "SELECT COALESCE(
-         (SELECT parent_node_id FROM agents WHERE id = nodes.agent_id), id) AS shown_at
-     FROM nodes WHERE claude_session_id = ?1
-     UNION SELECT node_id FROM asides
-     WHERE claude_session_id = ?1 AND deleted_at IS NULL AND node_id IS NOT NULL
-     ORDER BY shown_at DESC";
 
 const IS_KNOWN: &str = "SELECT
     EXISTS (SELECT 1 FROM nodes WHERE claude_session_id = ?1)
@@ -202,26 +193,11 @@ impl Store {
 }
 
 fn known_on(db: &Connection, session: &str) -> DbResult<Option<Opened>> {
-    let mut shown_at = db.prepare_cached(SHOWN_AT)?;
-    for node in shown_at.query_map([session], |r| r.get(0))? {
-        if let Some(head) = shown_in(db, node?)? {
-            return Ok(Some(Opened::Known(head)));
-        }
+    if let Some(head) = window_of_session(db, session)? {
+        return Ok(Some(Opened::Known(head)));
     }
     let is_known: bool = db.query_row(IS_KNOWN, [session], |r| r.get(0))?;
     Ok(is_known.then_some(Opened::Hidden))
-}
-
-fn shown_in(db: &Connection, node: NodeId) -> DbResult<Option<NodeId>> {
-    if is_hidden_db(db, node)? {
-        return Ok(None);
-    }
-    let Some(head) = window_head(db, node)? else {
-        return Ok(None);
-    };
-    let epoch = "SELECT session_epoch FROM nodes WHERE id = ?1";
-    let epoch: u32 = db.query_row(epoch, [node], |r| r.get(0))?;
-    Ok((epoch == window_epoch(db, head)?).then_some(head))
 }
 
 fn is_foreign(message: &SessionMessage) -> bool {

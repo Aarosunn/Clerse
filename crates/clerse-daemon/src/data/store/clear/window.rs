@@ -1,5 +1,5 @@
 use super::super::attempts::attempts_on;
-use super::super::{DbResult, Store};
+use super::super::{DbResult, Store, is_hidden_db};
 use clerse_protocol::{Node, NodeId};
 use rusqlite::{Connection, OptionalExtension};
 
@@ -96,6 +96,13 @@ pub(in crate::data::store) const WINDOW_DOWN: &str = concat!(
     ")
      SELECT id FROM line"
 );
+
+const SHOWN_AT: &str = "SELECT COALESCE(
+         (SELECT parent_node_id FROM agents WHERE id = nodes.agent_id), id) AS shown_at
+     FROM nodes WHERE claude_session_id = ?1
+     UNION SELECT node_id FROM asides
+     WHERE claude_session_id = ?1 AND deleted_at IS NULL AND node_id IS NOT NULL
+     ORDER BY shown_at DESC";
 
 fn children(db: &Connection, parent_id: NodeId) -> DbResult<Vec<Child>> {
     db.prepare_cached(WINDOW_CHILDREN)?
@@ -201,7 +208,36 @@ pub(in crate::data::store) fn window_epoch(db: &Connection, head: NodeId) -> DbR
     ))
 }
 
+pub(in crate::data::store) fn shown_in(db: &Connection, node: NodeId) -> DbResult<Option<NodeId>> {
+    if is_hidden_db(db, node)? {
+        return Ok(None);
+    }
+    let Some(head) = window_head(db, node)? else {
+        return Ok(None);
+    };
+    let epoch = "SELECT session_epoch FROM nodes WHERE id = ?1";
+    let epoch: u32 = db.query_row(epoch, [node], |r| r.get(0))?;
+    Ok((epoch == window_epoch(db, head)?).then_some(head))
+}
+
+pub(in crate::data::store) fn window_of_session(
+    db: &Connection,
+    session: &str,
+) -> DbResult<Option<NodeId>> {
+    let mut shown_at = db.prepare_cached(SHOWN_AT)?;
+    for node in shown_at.query_map([session], |r| r.get(0))? {
+        if let Some(head) = shown_in(db, node?)? {
+            return Ok(Some(head));
+        }
+    }
+    Ok(None)
+}
+
 impl Store {
+    pub(crate) fn window_of_session(&self, session: &str) -> DbResult<Option<NodeId>> {
+        window_of_session(&self.db(), session)
+    }
+
     pub(crate) fn is_marked_window_head(&self, id: NodeId) -> DbResult<bool> {
         Ok(self
             .get_setting(&format!("window:{id}"), "permission_mode")?

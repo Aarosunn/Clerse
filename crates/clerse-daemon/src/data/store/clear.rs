@@ -14,8 +14,8 @@ mod window;
 use window::{Child, continuation, forked_off, is_window_boundary, line_epoch};
 #[cfg(test)]
 pub(super) use window::{
-    WINDOW_CHILDREN, WINDOW_DOWN, WINDOW_UP, line_tip, window_epoch, window_head, window_ids,
-    window_line_ids,
+    WINDOW_CHILDREN, WINDOW_DOWN, WINDOW_UP, line_tip, shown_in, window_epoch, window_head,
+    window_ids, window_line_ids, window_of_session,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
