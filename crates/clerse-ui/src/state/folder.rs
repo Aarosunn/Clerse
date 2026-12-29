@@ -239,8 +239,10 @@ impl Model {
     ) -> Vec<Call> {
         let driver = record.driver;
         let real = (record.path.clone()).or_else(|| path.map(str::to_owned));
+        let home = self.home.clone();
         for (at, ask) in self.asks_about(path, driver) {
-            ask.card = Some(Arc::new(crate::derive::folder_card(at, record)));
+            let card = crate::derive::folder_card(at, home.as_deref(), record);
+            ask.card = Some(Arc::new(card));
             ask.seen = Some(record.seen.clone());
             ask.real_path.clone_from(&real);
             ask.shown = None;

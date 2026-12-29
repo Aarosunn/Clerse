@@ -736,7 +736,7 @@ fn asked(b: &Body) -> Vec<(&str, &str, &[String])> {
     let texts = items.iter().filter_map(|i| match i {
         Item::Permission(p) => Some((&p.title[..], &p.command[..], &p.details[..])),
         Item::Question { question, .. } => Some((&question[..], "", &[][..])),
-        Item::Folder { card: f, .. } => Some((&f.question[..], "", &[][..])),
+        Item::Folder { card: f, .. } => Some((&f.question[..], &f.path[..], &[][..])),
         _ => None,
     });
     texts.collect()

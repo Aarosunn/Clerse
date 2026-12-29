@@ -487,7 +487,8 @@ pub fn permission_card_reply(
 }
 
 pub fn folder_card(
-    title: &'static str,
+    title: impl Into<SharedString>,
+    path: impl Into<SharedString>,
     parts: impl Iterator<Item = (SharedString, Vec<SharedString>)>,
     question: SharedString,
     buttons: impl IntoIterator<Item = AnyElement>,
@@ -502,7 +503,19 @@ pub fn folder_card(
     };
     perm_place(
         perm_box(agent)
-            .child(line(PERM_CARD_TEXT, TYPE_PERM, title.into()))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(u(PERM_FACTS_GAP))
+                    .child(line(PERM_CARD_TEXT, TYPE_PERM, title.into()))
+                    .child(
+                        mono(TYPE_META, PERM_MUTED)
+                            .line_height(relative(PERM_LINE))
+                            .whitespace_normal()
+                            .child(path.into()),
+                    ),
+            )
             .children(parts.map(|(label, texts)| {
                 div()
                     .w_full()
