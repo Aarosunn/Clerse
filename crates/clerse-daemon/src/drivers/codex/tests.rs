@@ -1677,6 +1677,7 @@ fn the_end_of_a_turn_survives_fields_we_cannot_read() {
 fn requests_match_the_pinned_schema() {
     let options = ThreadOptions {
         cwd: "/p".into(),
+        also_in: vec![],
         model: Some("m".into()),
         effort: Some("low".into()),
         access: Access::Auto,
@@ -1704,7 +1705,7 @@ fn requests_match_the_pinned_schema() {
         ("ThreadStartParams", new.request(&options).1),
         (
             "ThreadSettingsUpdateParams",
-            new.widen(Access::Auto, "t").unwrap(),
+            new.widen(&options, "t").unwrap(),
         ),
         ("ThreadForkParams", fork.request(&options).1),
         ("TurnStartParams", turn.params()),
@@ -1735,7 +1736,11 @@ fn requests_match_the_pinned_schema() {
         json!({ "type": "text", "text": "hi" })
     );
     assert_eq!(turn.params()["input"][1]["type"], "localImage");
-    let bypass = new.widen(Access::Bypass, "t").unwrap();
+    let bypass = ThreadOptions {
+        access: Access::Bypass,
+        ..options
+    };
+    let bypass = new.widen(&bypass, "t").unwrap();
     assert_eq!(bypass["sandboxPolicy"]["type"], "dangerFullAccess");
 }
 
@@ -1763,6 +1768,7 @@ fn every_open_pins_network_and_roots() {
             let config = Map::from_iter([("sandbox_workspace_write".to_owned(), wider)]);
             let options = ThreadOptions {
                 cwd: "/p".into(),
+                also_in: vec![],
                 model: None,
                 effort: None,
                 access,
@@ -1771,7 +1777,7 @@ fn every_open_pins_network_and_roots() {
             let (method, params) = open.request(&options);
             assert_eq!(params["config"]["sandbox_workspace_write"], pins);
             assert_eq!(params["approvalsReviewer"], "user");
-            let widen = open.widen(access, "t");
+            let widen = open.widen(&options, "t");
             if method != "thread/start" {
                 assert_eq!(params["sandbox"], sandbox);
                 assert_eq!(widen, None);
@@ -1803,6 +1809,7 @@ fn a_fork_into_another_folder_gets_its_rights_only_once_it_is_there() {
     ] {
         let options = ThreadOptions {
             cwd: "/p".into(),
+            also_in: vec![],
             model: None,
             effort: None,
             access,
@@ -1812,7 +1819,7 @@ fn a_fork_into_another_folder_gets_its_rights_only_once_it_is_there() {
         let (method, params) = open.request(&options);
         assert_eq!((method, &params["threadId"]), ("thread/fork", &json!("t")));
         assert_eq!(params["sandbox"], "read-only");
-        let widened = open.widen(access, "new");
+        let widened = open.widen(&options, "new");
         let to = widened.as_ref().map(|w| w["sandboxPolicy"]["type"].clone());
         assert_eq!(to, policy.map(|policy| json!(policy)));
     }
@@ -1833,7 +1840,7 @@ fn other_rights_are_named() {
     let differs = |access: Access, path: &str, value: Value| {
         let mut changed = good.clone();
         *changed.pointer_mut(path).expect(path) = value;
-        access.differs(&Rights::settings(&changed)).join("; ")
+        access.differs(&Rights::settings(&changed), &[]).join("; ")
     };
     let profile = |id: &str, extends: Value| json!({ "id": id, "extends": extends });
     for (path, value, says) in [
@@ -1880,6 +1887,56 @@ fn other_rights_are_named() {
         json!({ "type": "dangerFullAccess" }),
     );
     assert!(all.contains("on-request") && !all.contains(';'), "{all}");
+}
+
+#[test]
+fn the_folders_of_a_chat_are_compared_for_what_may_write_there() {
+    let settings = |sandbox: &str, approval: &str, writes: &[&str], names: &[&str]| {
+        json!({
+            "cwd": "/p",
+            "environments": [{ "cwd": "/p", "runtimeWorkspaceRoots": names }],
+            "approvalPolicy": approval,
+            "approvalsReviewer": "user",
+            "sandboxPolicy": { "type": sandbox, "writableRoots": writes },
+        })
+    };
+    let granted = |access| Granted {
+        access,
+        cwd: json!("/p"),
+        also_in: vec!["/a".into(), "/b".into()],
+    };
+    let write = |writes, names| settings("workspaceWrite", "on-request", writes, names);
+    let read = |names| settings("readOnly", "never", &[], names);
+    for (now, by_agent, differs) in [
+        (write(&["/b", "/a", "/p"], &["/p", "/a"]), false, &[][..]),
+        (write(&["/a", "/b"], &["/p"]), true, &[]),
+        (
+            write(&["/a"], &["/b"]),
+            true,
+            &[r#"it does not work in "/b""#],
+        ),
+        (
+            write(&["/a", "/b/c"], &[]),
+            false,
+            &[r#"it does not work in "/b""#, r#"it also works in "/b/c""#],
+        ),
+        (read(&["/p", "/a", "/b"]), true, &[]),
+        (
+            read(&["/p", "/a"]),
+            false,
+            &[
+                r#"its sandbox is "readOnly""#,
+                r#"it asks by the rule "never""#,
+            ],
+        ),
+    ] {
+        let said = granted(Access::Auto).differs(&now, by_agent);
+        assert_eq!(said, differs, "{now}");
+    }
+    let elsewhere = granted(Access::Auto).differs(&read(&["/p", "/x"]), true);
+    assert!(elsewhere.contains(&r#"it also works in "/x""#.to_owned()));
+    let all = settings("dangerFullAccess", "never", &["/x"], &["/x"]);
+    assert_eq!(granted(Access::Bypass).differs(&all, false), [""; 0]);
 }
 
 #[test]

@@ -108,6 +108,7 @@ fn main() {
                 "thread/unsubscribe" => {
                     write(&json!({ "id": id, "result": { "status": "unsubscribed" } }));
                 }
+                "thread/inject_items" => write(&json!({ "id": id, "result": {} })),
                 "mcpServerStatus/list" => write(&json!({ "id": id, "result": {
                     "data": [], "nextCursor": null } })),
                 "thread/backgroundTerminals/terminate" => {
@@ -150,7 +151,7 @@ fn main() {
                     started.insert(thread.to_owned(), asked.clone());
                 }
                 if asked["cwd"].is_string() {
-                    opens_in(&asked["cwd"], &mut received["result"]);
+                    opens_in(&asked, &mut received["result"]);
                 }
             }
             let is_reply = received.get("method").is_none();
@@ -165,22 +166,34 @@ fn main() {
     recording::log(LOG, "exit");
 }
 
-fn opens_in(cwd: &Value, reply: &mut Value) {
+fn also_in(asked: &Value) -> &[Value] {
+    let roots = &asked["config"]["sandbox_workspace_write"]["writable_roots"];
+    roots.as_array().map_or(&[], Vec::as_slice)
+}
+
+fn opens_in(asked: &Value, reply: &mut Value) {
+    let cwd = &asked["cwd"];
     let recorded = std::mem::replace(&mut reply["cwd"], cwd.clone());
-    let roots = reply["runtimeWorkspaceRoots"].as_array_mut();
-    for root in roots.into_iter().flatten().filter(|r| **r == recorded) {
-        *root = cwd.clone();
+    if let Some(roots) = reply["runtimeWorkspaceRoots"].as_array_mut() {
+        for root in roots.iter_mut().filter(|r| **r == recorded) {
+            *root = cwd.clone();
+        }
+        roots.extend_from_slice(also_in(asked));
+    }
+    if reply["sandbox"]["type"] == "workspaceWrite" {
+        reply["sandbox"]["writableRoots"] = json!(also_in(asked));
     }
 }
 
 fn settings(start: &Value, update: &Value) -> Value {
     let cwd = &start["cwd"];
+    let roots: Vec<_> = [cwd].into_iter().chain(also_in(start)).collect();
     json!({ "method": "thread/settings/updated", "params": {
         "threadId": update["threadId"],
         "threadSettings": {
             "cwd": cwd,
             "environments": [
-                { "environmentId": "local", "cwd": cwd, "runtimeWorkspaceRoots": [cwd] }
+                { "environmentId": "local", "cwd": cwd, "runtimeWorkspaceRoots": roots }
             ],
             "approvalPolicy": start["approvalPolicy"],
             "approvalsReviewer": start["approvalsReviewer"],

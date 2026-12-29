@@ -192,6 +192,13 @@ impl Connection {
         }
     }
 
+    pub(crate) async fn tell(&self, thread: &str, text: &str) -> Result<(), Error> {
+        let content = json!([{ "type": "input_text", "text": text }]);
+        let item = json!({ "type": "message", "role": "developer", "content": content });
+        let params = json!({ "threadId": thread, "items": [item] });
+        self.request("thread/inject_items", params).await.map(drop)
+    }
+
     pub(crate) async fn compact(&self, thread: &str) -> Result<(), Error> {
         let params = json!({ "threadId": thread });
         let method = "thread/compact/start";

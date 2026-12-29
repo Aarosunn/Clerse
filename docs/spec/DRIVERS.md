@@ -24,8 +24,8 @@ Research and proposal of 2026-12-21: what must change so that a chat can run on 
 | 4.5 | `/compact` | Claude: sent as text. Codex: its own call. Antigravity: not available |
 | 4.6 | Slash commands, skills | Claude's own list. Codex: only Clerse's commands and `/compact`; its skills are not listed |
 | 4.6 | Instruction files | No notice when a folder has only `CLAUDE.md` and the chat runs on Codex |
-| 4.6 | Folders of a chat (ADR 0047) | Claude: see "The folders Claude gets" in §4.6. Codex and Antigravity get the first repo only |
-| 4.6 | Clerse's own instructions | How to draw a figure (`features/figures.md`), while `global/figures` is not `false`; Claude also where new rules go (§4.6). Claude `--append-system-prompt`, Codex `additionalContext` of the first turn and after a change of the setting, Antigravity a second text block beside the first message. Codex and Antigravity: not tried with the real CLI (T15) |
+| 4.6 | Folders of a chat (ADR 0047) | See "The folders Claude gets" and "The folders Codex gets" in §4.6. Antigravity gets the first repo only |
+| 4.6 | Clerse's own instructions | How to draw a figure (`features/figures.md`), while `global/figures` is not `false`; Claude and Codex also where new rules go (§4.6). Claude `--append-system-prompt`, Codex `additionalContext` of the first turn and after a change of the setting, Antigravity a second text block beside the first message. Codex and Antigravity: not tried with the real CLI (T15) |
 | 4.6 | Attachments | Text and images on both |
 | 4.7 | Side question | Both, without approvals, on the account of the newest message; on Codex read-only and without MCP servers |
 | 4.7 | Agents, `spawn_agent` | Both (ADR 0026, 0031) |
@@ -325,6 +325,21 @@ The 6 characters are a hash of the whole path, not of `cwd_key`: `h = h * 31 + c
 - Not tried: two `--settings`, so there is never more than one.
 - Read in `claude --help` (2.1.358), not tried: `--system-prompt-snapshot` is on by default. A conversation keeps the system prompt of its first request until it is compacted, also when a later start passes another text. A line that comes or changes later may then reach an old chat only after that.
 
+**The folders Codex gets** (built, ADR 0047; `also_in` in `drivers/codex/chat/open.rs`, `drivers/codex/chat/rules.rs`). It works in the chat's first repo, or in the Clerse folder when there is none.
+
+| Passed | When |
+|---|---|
+| the other repos in their order, then the Clerse folder, as `writableRoots` of the sandbox and as `config.sandbox_workspace_write.writable_roots` | the mode is Auto. In Bypass nothing is limited, and a side question or a description may write nowhere: both get empty lists |
+| the text of the Clerse folder's `AGENTS.md`, then the line of `REPOS.md`, as one message of the role `developer` by `thread/inject_items`, before `turn/start` | Codex works in another folder than the Clerse folder, and the text or the line is there. Side questions and descriptions too |
+
+- **The folders are compared exactly,** when a thread opens and at each change of its rights. A folder too many or one too few refuses the thread. A subagent that may only read may name them.
+- **The message is sent once** for a thread, and again when the text or the line is another one, after `/clear` (a new thread) and after a compaction, ours or Codex's own: nobody has seen that it survives one. After its own in the middle of a reply it comes with the next message.
+- **A copy knows what the thread knew at the turn where it is cut** (`Connections::rules_known`), so a new thread for the same chat is not told twice. The daemon keeps that in memory only: after its restart a chat hears the rules once more.
+- If Codex refuses the message or does not answer, or if `AGENTS.md` cannot be read, the user's message is not sent, and the reply says why. No `AGENTS.md` counts as an empty one. After 32 KiB, Codex's own limit, it is cut and says so.
+- What was told stays in the history: rules that were taken out of `AGENTS.md` are not taken back.
+- **The skills of the Clerse folder are not given to Codex.** `skills/extraRoots/set` counts for the whole app-server, so chats of other projects would get them too.
+- Tried on 2026-12-29 with Codex 0.180.0, signed out, so without a turn: it names the folders in the order they were sent, also one inside the first repo, both in `writableRoots` and in `runtimeWorkspaceRoots`; a thread opened read-only with them marks no folder as trusted; it takes the message, and a fork goes on from a history that holds it.
+
 **Attachments.** *Today:* `user_content` (`drivers/claude/lines.rs`) builds text, image and PDF blocks. *Codex:* image by URL or local path; no PDF type. *agy:* images, PDF, audio, video. *Change:* the driver converts. For a PDF on Codex, pass the file path as text and say so on the chip. Notes and chain links are text we add: nothing changes.
 
 ### 4.7 Side work: btw, subagents, background shells
@@ -507,6 +522,7 @@ Not proven:
 - how Codex refuses a fork of a thread it does not have (we take any refusal);
 - that the id of a question which approves an MCP tool starts with `asks::APPROVAL_ID` (read in the binary);
 - that every change of a thread's rights is told (`thread/settings/updated`), and a subagent's too;
+- that the rules told by `thread/inject_items` survive a compaction (we tell them again), and that a turn follows them in a copy;
 - that a `turn/start` without a reply in time does not run later: do not blindly send it again.
 
 Wire format checked against 0.179.0-alpha.5.1: recordings and pinned schema in `dev/fixtures/codex/`. Not in a recording, only in the schema: file, permission and MCP asks, thinking, the plan list, and the diff text of an added or deleted file. Seen from the real one on 2026-12-22 but not kept as a recording: file asks, a message after a `decline`, and a compaction we asked for, which is a turn with an id of its own and no items, and can be forked after; one that Codex makes by itself is an item of the running turn (`contextCompaction`).
@@ -569,13 +585,13 @@ It reads the prompt line (requests before it are answered, as the real CLI does)
 - `FAKE_CODEX_SILENT`: comma-separated methods that get no answer.
 - `FAKE_CODEX_REFUSE`: those that are always refused.
 - `FAKE_CODEX_EXIT_ON`: a method that makes it write to stderr and exit 7.
-- `FAKE_CODEX_FORKS_STAY`: set, a fork opens in the folder of the thread it copies, whatever `cwd` was asked for. Without it each thread opens in the asked folder, not in the recorded one.
+- `FAKE_CODEX_FORKS_STAY`: set, a fork opens in the folder of the thread it copies, whatever `cwd` was asked for. Without it each thread opens in the asked folder, not in the recorded one, and names the asked `writable_roots`.
 - `FAKE_CODEX_WRITES`: the files each `turn/start` on a thread of `thread/start` writes (a fork's, a side question's, writes nothing), as a command of that turn would: turns apart by `;`, files by `,`, relative to the thread's `cwd` (`a.txt;;b.txt,c.txt`: the first turn writes `a.txt`, the second nothing). It writes them 30 ms after the `turn/start` came, and each says which turn it was.
 - `FAKE_BREAK`: a file: one line comes damaged, or the process dies there ("`FAKE_BREAK`" below).
 
 A recording is cut into steps: one line the client sent, and all that Codex wrote until the client's next line. A line on stdin plays the first unplayed step with the same method (one for the same thread first), under the request's own id. So a client may leave out steps or mix two threads, but it gets a turn's rest only by doing what the recording did (answer the ask, interrupt, steer).
 
-It never invents an outcome: an answer to an ask that differs from the recorded one ends the process with an error, and a request without a step gets an error reply. Five methods are answered without a step. Two of them no recording has: `mcpServerStatus/list`, which names no server; and `thread/settings/update`, which gives a thread started or forked here the sandbox that is asked for and reports all of its rights, in the real one's words. Three are answered as in `background-terminals`: `thread/unsubscribe`; `thread/backgroundTerminals/list`, with the terminals that were named so far and have not ended; and `thread/backgroundTerminals/terminate`, which says `terminated: true` only for one of those. The end that the real one tells after it comes only from a step.
+It never invents an outcome: an answer to an ask that differs from the recorded one ends the process with an error, and a request without a step gets an error reply. Six methods are answered without a step. Two of them no recording has: `mcpServerStatus/list`, which names no server; and `thread/settings/update`, which gives a thread started or forked here the sandbox that is asked for and reports all of its rights, in the real one's words. `thread/inject_items` gets an empty result, as from the real one. Three are answered as in `background-terminals`: `thread/unsubscribe`; `thread/backgroundTerminals/list`, with the terminals that were named so far and have not ended; and `thread/backgroundTerminals/terminate`, which says `terminated: true` only for one of those. The end that the real one tells after it comes only from a step.
 
 ### `clerse-fake-acp`
 

@@ -12,7 +12,7 @@ use super::wire::{Access, Answer, Input, TurnStart};
 use crate::App;
 use crate::control::permissions::{No, Say, Verdict};
 use crate::drivers::event::{AskId, BackgroundLine, DriverEvent, End, TurnEnd};
-use crate::drivers::{Gone, NotSent, Prompt, Purpose, Session, Setup, Stop, Users};
+use crate::drivers::{Folders, Gone, NotSent, Prompt, Purpose, Session, Setup, Stop, Users};
 use crate::features::accounts::{self, Cli};
 use crate::features::agent_tools::Given;
 use crate::features::attachments::text_block;
@@ -31,6 +31,7 @@ use tokio::time::{Instant, timeout_at};
 
 mod events;
 mod open;
+mod rules;
 mod shells;
 use events::agent_started;
 use open::not_open;
@@ -73,6 +74,10 @@ enum Done {
     Started {
         n: u64,
         reply: Result<Option<String>, Error>,
+    },
+    NotTold {
+        n: u64,
+        error: Error,
     },
     Answered(Option<String>),
     NotSaid {
@@ -141,6 +146,7 @@ impl CodexSession {
     fn done(&mut self, done: Done) {
         match done {
             Done::Started { n, reply } if n == self.sent => self.replied(reply),
+            Done::NotTold { n, error } if n == self.sent => self.not_told(&error),
             Done::Answered(Some(warning)) => self.warn(warning),
             Done::NotSaid { ask, told_no, why } => {
                 (self.ready).push_back(DriverEvent::YesNotSaid { ask, told_no, why });
@@ -157,6 +163,7 @@ impl CodexSession {
                 runs,
             } => self.looked(&thread, &asked, runs),
             Done::Started { .. }
+            | Done::NotTold { .. }
             | Done::Answered(None)
             | Done::Interrupted { .. }
             | Done::Asked => {}
@@ -182,15 +189,52 @@ impl CodexSession {
                 );
             }
             Err(e) => {
-                self.leave_turn(Phase::Idle);
-                if let Some(thread) = &mut self.thread {
-                    thread.not_sent();
-                }
-                eprintln!("clerse-daemon: warn: {}", e.for_log("Codex"));
-                let why = self.app.codex.explain(&self.cli.bin, &e);
+                let why = self.not_sent(&e);
                 self.fail(EndReason::CliError, why);
             }
         }
+    }
+
+    fn not_sent(&mut self, e: &Error) -> String {
+        self.leave_turn(Phase::Idle);
+        if let Some(thread) = &mut self.thread {
+            thread.not_sent();
+        }
+        eprintln!("clerse-daemon: warn: {}", e.for_log("Codex"));
+        self.app.codex.explain(&self.cli.bin, e)
+    }
+
+    fn not_told(&mut self, e: &Error) {
+        self.told_figures = None;
+        if let Some(thread) = &mut self.thread {
+            thread.knows_rules = None;
+        }
+        if self.phase == Phase::Starting && !matches!(e, Error::Closed(_)) {
+            let why = self.not_sent(e);
+            let why = format!("Codex did not take the project's rules, so nothing was sent: {why}");
+            self.fail(EndReason::CliError, why);
+        }
+    }
+
+    fn rules_to_tell(
+        &mut self,
+        folders: &Folders,
+        compacts: bool,
+    ) -> Result<Option<Arc<str>>, String> {
+        let Some(thread) = &mut self.thread else {
+            return Ok(None);
+        };
+        if compacts {
+            thread.knows_rules = None;
+            return Ok(None);
+        }
+        let now = rules::not_read_by_codex(folders)?;
+        let new = now.filter(|now| thread.knows_rules.as_deref() != Some(now));
+        let new: Option<Arc<str>> = new.map(Arc::from);
+        if new.is_some() {
+            thread.knows_rules.clone_from(&new);
+        }
+        Ok(new)
     }
 
     fn leave_turn(&mut self, phase: Phase) {
@@ -367,13 +411,21 @@ impl Session for CodexSession {
                 return Ok(());
             }
         }
+        let compacts = super::is_compact(&prompt.text) && prompt.attachments.is_empty();
+        let rules = match self.rules_to_tell(&setup.folders, compacts) {
+            Ok(rules) => rules,
+            Err(why) => {
+                self.fail(EndReason::Internal, why);
+                return Ok(());
+            }
+        };
         if let Some(thread) = &mut self.thread {
             thread.sent();
         }
         self.sent += 1;
         self.phase = Phase::Starting;
         let (n, connection) = (self.sent, self.connection.clone());
-        if super::is_compact(&prompt.text) && prompt.attachments.is_empty() {
+        if compacts {
             let thread = self.thread_id.clone();
             self.work.spawn(async move {
                 let reply = connection.compact(&thread).await.map(|()| None);
@@ -393,6 +445,11 @@ impl Session for CodexSession {
             context: (!was_told).then(|| context(setup.figures)),
         };
         self.work.spawn(async move {
+            if let Some(rules) = rules
+                && let Err(error) = connection.tell(&turn.thread_id, &rules).await
+            {
+                return Done::NotTold { n, error };
+            }
             Done::Started {
                 n,
                 reply: connection.start_turn(&turn).await.map(Some),
