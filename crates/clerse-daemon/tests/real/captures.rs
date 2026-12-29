@@ -8,11 +8,12 @@ use crate::run::RealRun;
 use clerse_protocol::NodeStatus;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use std::fs::File;
+use std::fs::{File, Permissions};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 const LONG_TURN: Duration = Duration::from_secs(300);
@@ -274,10 +275,7 @@ fn inspect_transcript_delta(
     prev_lines: usize,
     prev_last_uuid: Option<&str>,
 ) -> TranscriptDelta {
-    let path = transcripts_dir(proj).join(format!("{session_id}.jsonl"));
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return TranscriptDelta::default();
-    };
+    let text = session_text(proj, session_id);
     let lines: Vec<&str> = text.lines().collect();
     let mut out = TranscriptDelta {
         total_lines: lines.len(),
@@ -349,8 +347,32 @@ fn plain_resume_args(model: &str, session_id: &str) -> Vec<String> {
     .to_vec()
 }
 
-fn cost_summary(turn: &DirectTurn) -> Option<(Value, Value, Value)> {
-    let r = turn.result.as_ref()?;
+struct Ended {
+    session: String,
+    result: Value,
+    asked: Vec<String>,
+}
+
+async fn say(p: &mut Direct, words: &str, wait: Duration) -> Ended {
+    p.send(words).await;
+    let DirectTurn {
+        ended,
+        asked,
+        result,
+    } = p.turn(wait).await;
+    let result = result.filter(|_| ended);
+    let result = result.unwrap_or_else(|| panic!("the turn did not end: {words}"));
+    let session = result["session_id"].as_str();
+    let session = session.unwrap_or_else(|| panic!("no session id after: {words}"));
+    Ended {
+        session: session.to_owned(),
+        result,
+        asked,
+    }
+}
+
+fn cost_summary(turn: &Ended) -> (Value, Value, Value) {
+    let r = &turn.result;
     let since: Value = r["model_usage_since_last_result"]
         .as_object()
         .map_or(Value::Null, |m| {
@@ -363,13 +385,13 @@ fn cost_summary(turn: &DirectTurn) -> Option<(Value, Value, Value)> {
             .map(|(k, v)| (k.clone(), v["costUSD"].clone()))
             .collect()
     });
-    Some((r["total_cost_usd"].clone(), since, usage))
+    (r["total_cost_usd"].clone(), since, usage)
 }
 
-fn session_of(turn: &DirectTurn) -> Option<String> {
-    turn.result.as_ref()?["session_id"]
-        .as_str()
-        .map(str::to_owned)
+fn session_text(proj: &Path, session: &str) -> String {
+    let path = transcripts_dir(proj).join(format!("{session}.jsonl"));
+    std::fs::read_to_string(path)
+        .unwrap_or_else(|e| panic!("cannot read the session file {session}: {e}"))
 }
 
 #[tokio::test]
@@ -384,31 +406,26 @@ async fn real_capture_fresh_session_and_clear() {
     let args = chat_args("manual", run.model());
 
     let mut first = Direct::spawn(&run, &proj, &args);
-    first
-        .send("Remember the code word PINEAPPLE. Reply with exactly OK.")
-        .await;
-    let t1 = first.turn(TURN).await;
+    let t1 = say(
+        &mut first,
+        "Remember the code word PINEAPPLE. Reply with exactly OK.",
+        TURN,
+    )
+    .await;
     let before = transcripts(&proj);
-    first.send("/clear").await;
-    let cleared = first.turn(PROBE).await;
+    let cleared = say(&mut first, "/clear", PROBE).await;
     let after = transcripts(&proj);
-    first.send(question).await;
-    let t3 = first.turn(TURN).await;
+    let t3 = say(&mut first, question, TURN).await;
     first.close().await;
 
-    let s1 = session_of(&t1);
     let mut resumed_args = args.clone();
-    if let Some(s1) = &s1 {
-        resumed_args.extend(["--resume".into(), s1.clone(), "--fork-session".into()]);
-    }
+    resumed_args.extend(["--resume", &t1.session, "--fork-session"].map(str::to_owned));
     let mut fork = Direct::spawn(&run, &proj, &resumed_args);
-    fork.send(question).await;
-    let t4 = fork.turn(TURN).await;
+    let t4 = say(&mut fork, question, TURN).await;
     fork.close().await;
 
     let mut fresh = Direct::spawn(&run, &proj, &args);
-    fresh.send(question).await;
-    let t5 = fresh.turn(TURN).await;
+    let t5 = say(&mut fresh, question, TURN).await;
     fresh.close().await;
 
     let saved = [
@@ -419,28 +436,25 @@ async fn real_capture_fresh_session_and_clear() {
     run.record();
 
     let [clear, resumed, fresh_text] = saved.map(|s| s.unwrap_or_else(|e| panic!("{e}")));
-    fact("first session", &s1);
+    fact("first session", &t1.session);
     fact(
         "/clear: result line",
-        cleared
-            .result
-            .as_ref()
-            .map(|r| (&r["subtype"], &r["result"])),
+        (&cleared.result["subtype"], &cleared.result["result"]),
     );
     fact("/clear: control requests", &cleared.asked);
     fact("transcripts before /clear", &before);
     fact("transcripts after /clear", &after);
     fact(
         "after /clear: answer, session",
-        (t3.result.as_ref().map(|r| &r["result"]), session_of(&t3)),
+        (&t3.result["result"], &t3.session),
     );
     fact(
         "resumed: answer, session",
-        (t4.result.as_ref().map(|r| &r["result"]), session_of(&t4)),
+        (&t4.result["result"], &t4.session),
     );
     fact(
         "fresh: answer, session",
-        (t5.result.as_ref().map(|r| &r["result"]), session_of(&t5)),
+        (&t5.result["result"], &t5.session),
     );
     for (name, text) in [
         ("clear", &clear),
@@ -453,10 +467,6 @@ async fn real_capture_fresh_session_and_clear() {
             .collect();
         fact(&format!("{name}: init session ids"), ids);
     }
-    assert!(
-        t1.ended && t3.ended && t4.ended && t5.ended,
-        "a turn did not end"
-    );
 }
 
 #[tokio::test]
@@ -472,70 +482,60 @@ async fn real_capture_resume_in_place() {
     let mut step1_args = base_args.clone();
     step1_args.extend(["--name".into(), "First name".into()]);
     let mut p1 = Direct::spawn(&run, &proj, &step1_args);
-    p1.send("Remember the code word PINEAPPLE. Reply with exactly OK.")
-        .await;
-    let t1 = p1.turn(TURN).await;
+    let t1 = say(
+        &mut p1,
+        "Remember the code word PINEAPPLE. Reply with exactly OK.",
+        TURN,
+    )
+    .await;
     p1.close().await;
     let files_after_1 = transcripts(&proj);
-    let s1 = session_of(&t1);
-    let d1 = s1
-        .as_deref()
-        .map_or_default(|id| inspect_transcript_delta(&proj, id, 0, None));
+    let id = t1.session.as_str();
+    let d1 = inspect_transcript_delta(&proj, id, 0, None);
 
     let files_before_2 = transcripts(&proj);
     let mut step2_args = base_args.clone();
-    if let Some(id) = &s1 {
-        step2_args.extend([
-            "--resume".into(),
-            id.clone(),
-            "--name".into(),
-            "br-First name".into(),
-        ]);
-    }
+    step2_args.extend(["--resume", id, "--name", "br-First name"].map(str::to_owned));
     let mut p2 = Direct::spawn(&run, &proj, &step2_args);
-    p2.send("Also remember the code word BANANA. Reply with exactly OK.")
-        .await;
-    let t2 = p2.turn(TURN).await;
-    p2.close().await;
-    let files_after_2 = transcripts(&proj);
-    let d2 = s1.as_deref().map_or_default(|id| {
-        inspect_transcript_delta(&proj, id, d1.total_lines, d1.last_uuid.as_deref())
-    });
-
-    let files_before_3 = transcripts(&proj);
-    let step3_args = s1.as_deref().map_or_else(
-        || base_args.clone(),
-        |id| plain_resume_args(run.model(), id),
-    );
-    let mut p3 = Direct::spawn(&run, &proj, &step3_args);
-    p3.send(
-        "What two code words did I ask you to remember? Also remember the code word CHERRY. \
-         Reply with just the two words and OK.",
+    let t2 = say(
+        &mut p2,
+        "Also remember the code word BANANA. Reply with exactly OK.",
+        TURN,
     )
     .await;
-    let t3 = p3.turn(TURN).await;
+    p2.close().await;
+    let files_after_2 = transcripts(&proj);
+    let d2 = inspect_transcript_delta(&proj, id, d1.total_lines, d1.last_uuid.as_deref());
+
+    let files_before_3 = transcripts(&proj);
+    let step3_args = plain_resume_args(run.model(), id);
+    let mut p3 = Direct::spawn(&run, &proj, &step3_args);
+    let t3 = say(
+        &mut p3,
+        "What two code words did I ask you to remember? Also remember the code word CHERRY. \
+         Reply with just the two words and OK.",
+        TURN,
+    )
+    .await;
     p3.close().await;
     let files_after_3 = transcripts(&proj);
     let prev_uuid_3 = d2.last_uuid.as_deref().or(d1.last_uuid.as_deref());
-    let d3 = s1
-        .as_deref()
-        .map_or_default(|id| inspect_transcript_delta(&proj, id, d2.total_lines, prev_uuid_3));
+    let d3 = inspect_transcript_delta(&proj, id, d2.total_lines, prev_uuid_3);
 
     let files_before_4 = transcripts(&proj);
     let mut step4_args = base_args;
-    if let Some(id) = &s1 {
-        step4_args.extend(["--resume".into(), id.clone()]);
-    }
+    step4_args.extend(["--resume", id].map(str::to_owned));
     let mut p4 = Direct::spawn(&run, &proj, &step4_args);
-    p4.send("What three code words did I ask you to remember? Reply with just the three words.")
-        .await;
-    let t4 = p4.turn(TURN).await;
+    let t4 = say(
+        &mut p4,
+        "What three code words did I ask you to remember? Reply with just the three words.",
+        TURN,
+    )
+    .await;
     p4.close().await;
     let files_after_4 = transcripts(&proj);
     let prev_uuid_4 = d3.last_uuid.as_deref().or(prev_uuid_3);
-    let d4 = s1
-        .as_deref()
-        .map_or_default(|id| inspect_transcript_delta(&proj, id, d3.total_lines, prev_uuid_4));
+    let d4 = inspect_transcript_delta(&proj, id, d3.total_lines, prev_uuid_4);
 
     let saved = [
         record::save(&run, 1, "resume_in_place_1"),
@@ -564,7 +564,7 @@ async fn real_capture_resume_in_place() {
         fact(&format!("{label}: init session_ids"), init_ids);
         fact(
             &format!("{label}: answer, result session_id"),
-            (turn.result.as_ref().map(|r| &r["result"]), session_of(turn)),
+            (&turn.result["result"], &turn.session),
         );
         fact(
             &format!("{label}: costs (total, since_last, modelUsage)"),
@@ -592,10 +592,6 @@ async fn real_capture_resume_in_place() {
         );
         fact(&format!("{label}: transcript name_rows"), &delta.name_rows);
     }
-    assert!(
-        t1.ended && t2.ended && t3.ended && t4.ended,
-        "a turn did not end"
-    );
 }
 
 const SOME_WORDS: usize = 300;
@@ -656,8 +652,7 @@ impl Row {
 }
 
 fn rows(proj: &Path, session: &str) -> Vec<Row> {
-    let path = transcripts_dir(proj).join(format!("{session}.jsonl"));
-    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let text = session_text(proj, session);
     text.lines().map(Row::read).collect()
 }
 
@@ -756,11 +751,9 @@ async fn left_by(run: &RealRun, proj: &Path, step: &str, before: Option<&Left>) 
     }
 }
 
-fn answer(turn: &DirectTurn) -> Value {
-    let result = turn.result.as_ref();
-    result.map_or(Value::Null, |r| {
-        json!([r["result"], r["errors"], r["is_error"]])
-    })
+fn answer(turn: &Ended) -> Value {
+    let r = &turn.result;
+    json!([r["result"], r["errors"], r["is_error"]])
 }
 
 #[tokio::test]
@@ -785,6 +778,7 @@ async fn real_capture_resume_after_a_stop() {
         )
         .await;
     let first = c.ended(first, TURN).await.expect("step 1 ends");
+    assert_eq!(first.status, NodeStatus::Done, "{first:?}");
     let one = left_by(&run, &proj, "step 1", None).await;
 
     let stopped = c.send(first.id, NUMBERS).await;
@@ -807,6 +801,7 @@ async fn real_capture_resume_after_a_stop() {
         .send(first.id, "Reply with exactly the word BRANCH.")
         .await;
     let branch = c.ended(branch, TURN).await.expect("step 3 ends");
+    assert_eq!(branch.status, NodeStatus::Done, "{branch:?}");
     let three = left_by(&run, &proj, "step 3", None).await;
     daemon.shutdown().await;
     let copied = |row: &&Row| row.uuid.is_some() && one.new.iter().any(|o| o.uuid == row.uuid);
@@ -822,12 +817,13 @@ async fn real_capture_resume_after_a_stop() {
 
     let resume = plain_resume_args(run.model(), &two.session);
     let mut p = Direct::spawn(&run, &proj, &resume);
-    p.send(
+    let t4 = say(
+        &mut p,
         "What code word did I ask you to remember, and what is the last number you wrote? \
          Reply with just the two.",
+        TURN,
     )
     .await;
-    let t4 = p.turn(TURN).await;
     p.close().await;
     let four = left_by(&run, &proj, "step 4", Some(&two)).await;
     fact("step 4: answer", answer(&t4));
@@ -843,12 +839,13 @@ async fn real_capture_resume_after_a_stop() {
     five.kept_of_the_stopped_reply("step 5", MONTHS);
 
     let mut p = Direct::spawn(&run, &proj, &resume);
-    p.send(
+    let t6 = say(
+        &mut p,
         "What code word did I ask you to remember, and what did I ask you to do right before \
          this message? Reply in one line.",
+        TURN,
     )
     .await;
-    let t6 = p.turn(TURN).await;
     p.close().await;
     let six = left_by(&run, &proj, "step 6", Some(&five)).await;
     fact("step 6: answer", answer(&t6));
@@ -861,9 +858,6 @@ async fn real_capture_resume_after_a_stop() {
     for text in saved {
         text.unwrap_or_else(|e| panic!("{e}"));
     }
-    assert_eq!(first.status, NodeStatus::Done, "{first:?}");
-    assert_eq!(branch.status, NodeStatus::Done, "{branch:?}");
-    assert!(t4.ended && t6.ended, "a turn did not end");
 }
 
 fn lines_of_turn(out: &str, turns_before: usize) -> Vec<Value> {
@@ -878,15 +872,30 @@ fn lines_of_turn(out: &str, turns_before: usize) -> Vec<Value> {
         .collect()
 }
 
+const MOST_IDS: usize = 16;
+
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_capture_compact() {
-    const MOST_IDS: usize = 16;
-    const ASK: &str = "Which code words did I ask you to remember? Reply with just the words.";
     let Some(run) = RealRun::start("real_capture_compact", 2 + MOST_IDS as u32) else {
         return;
     };
-    let proj = record::project(&run);
+    let whole = compact_and_cut(&run).await;
+    let saved = record::save(&run, whole.process, "compact");
+    run.record();
+    saved.unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        whole
+            .new
+            .iter()
+            .any(|r| r.kind == "system:compact_boundary"),
+        "nothing was compacted"
+    );
+}
+
+async fn compact_and_cut(run: &RealRun) -> Left {
+    const ASK: &str = "Which code words did I ask you to remember? Reply with just the words.";
+    let proj = record::project(run);
     let args = chat_args("auto", run.model());
     let earlier = [
         "Remember the code word PINEAPPLE. Reply with exactly OK.",
@@ -894,32 +903,28 @@ async fn real_capture_compact() {
         "Tell me about the river Rhine in five sentences. Use no tool.",
         "Tell me about the river Amazon in five sentences. Use no tool.",
     ];
-    let mut chat = Direct::spawn(&run, &proj, &args);
-    let mut ended = true;
+    let mut chat = Direct::spawn(run, &proj, &args);
     let mut session = String::new();
     for prompt in earlier {
-        chat.send(prompt).await;
-        let turn = chat.turn(TURN).await;
-        ended &= turn.ended;
-        session = session_of(&turn).unwrap_or_default();
+        session = say(&mut chat, prompt, TURN).await.session;
     }
     let before = rows(&proj, &session).len();
-    chat.send("/compact").await;
-    let compacted = chat.turn(TURN).await;
+    let compacted = say(&mut chat, "/compact", TURN).await;
     let after = rows(&proj, &session).len();
-    chat.send("Also remember the code word WALNUT. Reply with exactly OK.")
-        .await;
-    let walnut = chat.turn(TURN).await;
-    chat.send(ASK).await;
-    let both = chat.turn(TURN).await;
+    say(
+        &mut chat,
+        "Also remember the code word WALNUT. Reply with exactly OK.",
+        TURN,
+    )
+    .await;
+    let both = say(&mut chat, ASK, TURN).await;
     chat.close().await;
-    ended &= compacted.ended && walnut.ended && both.ended;
-    let whole = left_by(&run, &proj, "the chat", None).await;
+    let whole = left_by(run, &proj, "the chat", None).await;
     fact("/compact: result", answer(&compacted));
     fact("the same process, two messages later", answer(&both));
     fact(
         "sessions: before, /compact, after",
-        (&session, session_of(&compacted), session_of(&both)),
+        (&session, &compacted.session, &both.session),
     );
     fact("rows before /compact, after its result", (before, after));
 
@@ -953,13 +958,16 @@ async fn real_capture_compact() {
         let mut cut = args.clone();
         cut.extend(["--resume", &session, "--fork-session"].map(str::to_owned));
         cut.extend(["--resume-session-at", uuid].map(str::to_owned));
-        let mut copy = Direct::spawn(&run, &proj, &cut);
-        copy.send(ASK).await;
-        let turn = copy.turn(TURN).await;
+        let mut copy = Direct::spawn(run, &proj, &cut);
+        let turn = say(&mut copy, ASK, TURN).await;
         copy.close().await;
-        let copy = left_by(&run, &proj, "copy", None).await;
         fact("cut at", (what, uuid));
         fact("cut: answer", answer(&turn));
+        let is_refused = turn.result["is_error"] == true;
+        if is_refused {
+            continue;
+        }
+        let copy = left_by(run, &proj, "copy", None).await;
         fact(
             "cut: the copy holds the summary, WALNUT",
             (
@@ -969,24 +977,50 @@ async fn real_capture_compact() {
         );
     }
 
-    let mut p = Direct::spawn(&run, &proj, &plain_resume_args(run.model(), &session));
-    p.send(ASK).await;
-    let resumed = p.turn(TURN).await;
+    let mut p = Direct::spawn(run, &proj, &plain_resume_args(run.model(), &session));
+    let resumed = say(&mut p, ASK, TURN).await;
     p.close().await;
-    left_by(&run, &proj, "resumed", Some(&whole)).await;
+    left_by(run, &proj, "resumed", Some(&whole)).await;
     fact("resumed: answer", answer(&resumed));
 
-    let saved = record::save(&run, whole.process, "compact");
-    run.record();
-    saved.unwrap_or_else(|e| panic!("{e}"));
-    assert!(ended && resumed.ended, "a turn did not end");
-    assert!(
-        whole
-            .new
-            .iter()
-            .any(|r| r.kind == "system:compact_boundary"),
-        "nothing was compacted"
-    );
+    whole
+}
+
+#[tokio::test]
+async fn a_real_test_starts_nothing_more_after_a_turn_that_went_wrong() {
+    const ENDS: &str = r#"while read -r line; do
+        for n in 1 2 3; do echo "{\"type\":\"user\",\"uuid\":\"uuid-$n\"}"; done
+        echo '{"type":"result","total_cost_usd":0,"result":"OK"SESSION}'
+    done"#;
+    let cases = [
+        ("read -r line".to_owned(), "did not end"),
+        (ENDS.replace("SESSION", ""), "no session id"),
+        (
+            ENDS.replace("SESSION", r#","session_id":"never-written""#),
+            "cannot read the session file never-written",
+        ),
+    ];
+    for (does, says) in cases {
+        let scratch = tempfile::tempdir().unwrap();
+        let ledger = scratch.path().join("cost-ledger.csv");
+        std::fs::write(&ledger, "date,test,model,total_cost_usd\n").unwrap();
+        let claude = scratch.path().join("claude");
+        std::fs::write(&claude, format!("#!/bin/sh\n{does}\n")).unwrap();
+        std::fs::set_permissions(&claude, Permissions::from_mode(0o755)).unwrap();
+        let run = RealRun::open("goes_wrong", 18, "haiku", &ledger, &claude).unwrap();
+        let run = Arc::new(run);
+        let test = tokio::spawn({
+            let run = run.clone();
+            async move {
+                compact_and_cut(&run).await;
+            }
+        });
+        let stopped = test.await;
+        assert_eq!(processes(&run), 1, "{says}");
+        let why = stopped.expect_err(says).into_panic();
+        let why = why.downcast::<String>().expect("a text");
+        assert!(why.contains(says), "{why}");
+    }
 }
 
 /// `/model` may answer without a model; if it gives no `result`, a turn follows. Not `/cost`: on 2.1.339 it
@@ -1381,6 +1415,10 @@ impl Drop for Traces<'_> {
     }
 }
 
+fn task_list_of(first: &Value) -> String {
+    format!("clerse-{}-{}", first["id"], first["created_at"])
+}
+
 async fn step(c: &mut Client, proj: &Path, node: i64, what: &str, prompt: &str) -> i64 {
     let reply = c.send(node, prompt).await;
     let reply = c.ended(reply, TURN).await.expect("the step's turn ends");
@@ -1425,11 +1463,9 @@ async fn long_folder(run: &RealRun, length: usize) {
 
     for time in 1..=2 {
         let mut p = Direct::spawn(run, &cwd, &chat_args("auto", run.model()));
-        p.send("Reply with exactly OK.").await;
-        let turn = p.turn(TURN).await;
+        say(&mut p, "Reply with exactly OK.", TURN).await;
         p.close().await;
         none_works_in(&cwd).await;
-        assert!(turn.ended, "a turn in the long folder ends");
         let out = run.dir().join(format!("claude-{}.ndjson", processes(run)));
         let init = inits(&std::fs::read_to_string(out).expect("its stdout")).pop();
         let memory = &init.expect("an init")["memory_paths"]["auto"];
@@ -1483,7 +1519,6 @@ async fn real_capture_where_words_stay() {
     c.call("settings.set", keep_none).await;
     let (project, root) = c.new_chat(&proj).await;
     let nodes = c.call("node.list", json!({"project_id": project})).await;
-    let list_of = |node: &Value| format!("clerse-{}-{}", node["id"], node["created_at"]);
     let head = nodes
         .as_array()
         .into_iter()
@@ -1491,7 +1526,7 @@ async fn real_capture_where_words_stay() {
         .find(|n| n["id"] == root);
     traces
         .task_lists
-        .push(list_of(head.expect("the chat's first node")));
+        .push(task_list_of(head.expect("the chat's first node")));
 
     let half = FILLER.repeat(6000 / FILLER.len());
     let long = format!(
@@ -1534,7 +1569,7 @@ async fn real_capture_where_words_stay() {
     let next = c
         .call("branch.create", json!({"project_id": project}))
         .await;
-    traces.task_lists.push(list_of(&next));
+    traces.task_lists.push(task_list_of(&next));
     let next = next["id"].as_i64().expect("the new chat's id");
     step(&mut c, &proj, next, "a new chat", "Reply with exactly OK.").await;
     traces.look("look 3, after a new chat");
