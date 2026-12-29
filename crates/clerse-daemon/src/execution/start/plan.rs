@@ -45,9 +45,10 @@ fn task_list_after(
     while let Some(head) = app.store.get_node(root).map_err(internal)?
         && head.content.session_epoch == epoch
         && let Some(beside) = head.content.branch_of
-        && app.store.get_node(beside).map_err(internal)?.is_some()
+        && let Some(beside) = app.store.get_node(beside).map_err(internal)?
+        && beside.content.session_epoch == epoch
     {
-        root = mode::window_head(&app.store, epoch_start(app, beside, epoch)?)?;
+        root = mode::window_head(&app.store, epoch_start(app, beside.id, epoch)?)?;
     }
     let created = app
         .store
