@@ -709,7 +709,7 @@ impl Render for Workbench {
         self.names_back(window, cx);
         self.unsent_back(window, cx);
         if let Some(win) = self.focus_note {
-            self.note_made(win, window, cx);
+            self.note_waits_for_keys(win, window, cx);
         }
         self.sync_views_popup(cx);
         self.sync_side_list(cx);

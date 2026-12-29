@@ -215,16 +215,26 @@ impl Workbench {
         self.keep_now(cx);
     }
 
-    pub(crate) fn note_made(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(note) = self
-            .windows
-            .get(&win)
-            .filter(|_| self.focus_note == Some(win))
-        else {
+    pub(crate) fn note_waits_for_keys(
+        &mut self,
+        win: WinId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(note) = self.windows.get(&win) else {
             return;
         };
-        let (note, Some(focus)) = (note.clone(), note.read(cx).note_focus(cx)) else {
+        if note.read(cx).note_focus(cx).is_none() {
             return self.show_note_not_drawn(win);
+        }
+        cx.defer_in(window, move |t, w, cx| t.note_made(win, w, cx));
+    }
+
+    pub(crate) fn note_made(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
+        let note = (self.windows.get(&win)).filter(|_| self.focus_note == Some(win));
+        let Some((note, focus)) = note.and_then(|n| Some((n.clone(), n.read(cx).note_focus(cx)?)))
+        else {
+            return;
         };
         self.focus_note = None;
         let view = viewer::view_of_win(win);
@@ -244,6 +254,7 @@ impl Workbench {
             cx.notify();
         }
         window.focus(&focus, cx);
+        window.defer(cx, draw_so_that_letters_go_to_the_focused_field);
     }
 
     fn show_note_not_drawn(&mut self, win: WinId) {
@@ -366,6 +377,10 @@ impl Workbench {
             self.files_back(&c, words.files, cx);
         }
     }
+}
+
+fn draw_so_that_letters_go_to_the_focused_field(window: &mut Window, cx: &mut gpui::App) {
+    window.draw(cx).clear(cx);
 }
 
 fn empty_note(item: &clerse_protocol::ViewItem) -> bool {
