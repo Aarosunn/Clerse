@@ -124,8 +124,17 @@ impl Doc {
                 }
             }
         }
-        for run in doc.runs_between_dollars().into_iter().rev() {
+        let runs = doc.runs_between_dollars();
+        if runs.is_empty() {
+            return doc;
+        }
+        for run in runs.into_iter().rev() {
             doc.cover_between_dollars(run);
+        }
+        while let Some((range, mut cells)) = doc.typed_marks() {
+            let id = doc.new_id();
+            cells.iter_mut().for_each(|c| c.math = Some(id));
+            doc.cells.splice(range, cells);
         }
         doc
     }
