@@ -1166,6 +1166,193 @@ fn purge_deleted_passes_a_wipe() {
     }
 }
 
+const NAMES_A_MESSAGE: [&str; 4] = ["node_id", "window_head", "parent_node_id", "scope"];
+
+fn is_of(messages: &[NodeId], table: &str, row: &BTreeMap<String, Cell>) -> bool {
+    let names = |cell: &Cell| match cell {
+        Cell::Plain(Sql::Integer(id)) => messages.contains(id),
+        Cell::Plain(Sql::Text(scope)) => (messages.iter()).any(|m| {
+            ["window", "chat", "node"]
+                .iter()
+                .any(|kind| *scope == format!("{kind}:{m}"))
+        }),
+        _ => false,
+    };
+    let column = |name: &str| row.get(name).is_some_and(names);
+    (table == "nodes" && column("id")) || NAMES_A_MESSAGE.iter().any(|name| column(name))
+}
+
+fn rows_of(messages: &[NodeId], mut tables: Tables) -> Tables {
+    for (table, rows) in &mut tables {
+        rows.retain(|row| is_of(messages, table, row));
+    }
+    tables
+}
+
+fn rows_but_of(messages: &[NodeId], mut tables: Tables) -> Tables {
+    for (table, rows) in &mut tables {
+        rows.retain(|row| !is_of(messages, table, row));
+    }
+    tables
+}
+
+fn is_in_the_files(s: &Store, words: &str) -> bool {
+    [s.path.clone(), s.log_file()].iter().any(|file| {
+        let bytes = std::fs::read(file).unwrap();
+        bytes.windows(words.len()).any(|at| at == words.as_bytes())
+    })
+}
+
+fn erase(w: &World, chat: NodeId) {
+    assert!(w.s.erase_chat(chat).unwrap().is_some(), "{chat} is wiped");
+}
+
+#[test]
+fn an_erased_wipe_spares_cards_of_others() {
+    let w = world();
+    let s = &w.s;
+    let mut figure = json!({"kind": "figure", "title": "f", "text": "now", "versions": ["older"]});
+    let linked = card(s, w.second_reply, Some(w.chat), figure.clone());
+    figure["node_id"] = json!(w.second_reply);
+    let drawn_elsewhere = card(s, w.last_reply, None, figure);
+    w.wipe(w.chat);
+    let [_, follows, deleted] = w.of_branches;
+    assert_eq!(view(s, deleted).item.node_id, Some(w.first_reply));
+    assert!(s.soft_delete_view(deleted).unwrap());
+    let of_others = [linked, w.of_second, w.of_branch, follows];
+    let before = of_others.map(|id| view(s, id));
+    erase(&w, w.chat);
+    assert_eq!(of_others.map(|id| view(s, id)), before);
+    assert_eq!(view(s, drawn_elsewhere).item.versions, ["older"]);
+    assert_eq!(steps(s, follows), [task("a step")]);
+    assert!(s.restore_view(deleted).unwrap(), "the branch lives");
+}
+
+#[test]
+fn a_wiped_branch_is_erased_alone() {
+    let w = world();
+    let s = &w.s;
+    let says = |words: &str| json!({"text": words, "resend_of": w.branch});
+    let again = add(s, w.p, Some(w.first_reply), Role::User, says("sent twice"));
+    let answer = reply(s, again, "answered twice");
+    patch(&w, w.branch, |c| c.title = Some("named so".into()));
+    patch(&w, w.branch_reply, |c| c.text = "answered once".into());
+    plan(s, answer, "step of the branch");
+    s.add_saved_prompt(w.branch, "kept for the branch", &[])
+        .unwrap();
+    s.insert_aside(w.p, Some(answer), None, "asked beside it")
+        .unwrap();
+    let words = [
+        "sent twice",
+        "answered twice",
+        "named so",
+        "answered once",
+        "step of the branch",
+        "kept for the branch",
+        "asked beside it",
+        "sleep 9",
+    ];
+    let shells = "DELETE FROM shells WHERE parent_node_id <> ?1";
+    s.db().execute(shells, [w.branch_reply]).unwrap();
+    w.wipe(w.branch);
+    let there = words.map(|words| is_in_the_files(s, words));
+    assert_eq!(there, [true; 8]);
+
+    let its_own = [w.branch, w.branch_reply, again, answer];
+    let before = rows_but_of(&its_own, w.rows());
+    erase(&w, w.branch);
+    assert_same(&rows_but_of(&its_own, w.rows()), &before, "all others");
+    let left = || words.map(|words| is_in_the_files(s, words).then_some(words));
+    let step = "step of the branch";
+    assert_eq!(steps(s, w.of_branches[0]), [task(step)]);
+    assert_eq!(left().into_iter().flatten().collect::<Vec<_>>(), [step]);
+    assert!(s.soft_delete_view(w.of_branches[0]).unwrap());
+    assert_eq!(left(), [None; 8], "no card shows the step");
+}
+
+#[test]
+fn another_wipe_survives_an_erase() {
+    let undone = |first: NodeId, then: NodeId, erased: usize, erases: bool| {
+        let w = world();
+        let again = json!({"text": "sent again", "resend_of": w.branch});
+        let again = add(&w.s, w.p, Some(w.first_reply), Role::User, again);
+        let again = reply(&w.s, again, "answered again");
+        let figure = json!({"kind": "figure", "title": "f", "text": "now", "versions": ["older"]});
+        card(&w.s, again, None, figure);
+        let note = card(&w.s, again, None, json!({"kind": "note", "title": "n"}));
+        w.s.soft_delete_view(note).unwrap();
+        let first = w.wipe(first);
+        let then = w.wipe(if then == 0 { first.heir } else { then });
+        let mut wipes = [first, then];
+        wipes.swap(0, erased);
+        let [goes, waits] = wipes;
+        if erases {
+            erase(&w, goes.chat);
+            let still: Vec<WipeId> = w.s.wipes().unwrap().iter().map(|w| w.id).collect();
+            assert_eq!(still, [waits.id]);
+        }
+        assert_eq!(w.undo(&waits), Ok(waits.chat));
+        let of_it = w.s.window_nodes(waits.chat).unwrap();
+        let of_it: Vec<NodeId> = of_it.iter().map(|n| n.id).collect();
+        let mut rows = rows_of(&of_it, all_tables(&w.s, Times::OnlyWhetherSet));
+        let of_the_erased =
+            |id: &Cell| matches!(id, Cell::Plain(Sql::Integer(id)) if goes.cards.contains(id));
+        let views = rows.get_mut("views").unwrap();
+        views.retain(|card| !of_the_erased(&card["id"]));
+        rows
+    };
+    let of = world();
+    for (first, then, erased, what) in [
+        (of.branch, of.chat, 1, "a branch wiped before its chat"),
+        (of.docked, of.chat, 1, "an unsent one"),
+        (of.at_first, of.chat, 1, "one at the first message"),
+        (of.branch, of.chat, 0, "a chat whose branch is erased"),
+        (of.chat, 0, 0, "a window wiped twice"),
+    ] {
+        let [erased, not_erased] = [true, false].map(|erases| undone(first, then, erased, erases));
+        assert!(!not_erased["nodes"].is_empty());
+        assert_same(&erased, &not_erased, what);
+    }
+}
+
+#[test]
+fn undo_refuses_after_the_erase() {
+    for which in 0..7 {
+        let mut w = world();
+        let wipe = w.wipe(heads(&w)[which]);
+        erase(&w, wipe.chat);
+        let before = w.rows();
+        for restarted in [false, true] {
+            if restarted {
+                w = w.reopen();
+            }
+            let what = format!("window {which}, restarted: {restarted}");
+            assert!(w.undo(&wipe).is_err(), "{what}");
+            assert_same(&w.rows(), &before, &what);
+            assert_eq!(w.s.wipes().unwrap(), [], "{what}");
+        }
+        patch(&w, wipe.heir, |c| c.title = Some("mine".into()));
+        assert!(w.undo(&wipe).is_err(), "though the heir is used");
+    }
+}
+
+#[test]
+fn purge_deleted_passes_an_erased_wipe() {
+    let w = world();
+    let wipes = [w.inner, w.branch, w.chat].map(|chat| w.wipe(chat));
+    for wipe in &wipes {
+        erase(&w, wipe.chat);
+    }
+    let undone = wipes.each_ref().map(|wipe| w.undo(wipe).ok());
+    assert_eq!(undone, [None; 3]);
+    assert!(w.s.purge_deleted(AT + 1).unwrap().rows > 0);
+    for wipe in wipes {
+        assert_eq!(w.s.get_node(wipe.chat).unwrap(), None);
+        assert_eq!(w.s.unwipe(wipe.id).unwrap(), None);
+        assert!(!w.s.is_hidden(wipe.heir).unwrap());
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum AtAWipe {
     GoesToTheHeir,
