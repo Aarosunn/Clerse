@@ -254,7 +254,7 @@ pub fn tildify(path: &str, home: Option<&str>) -> String {
     }
 }
 
-/// How long a card that comes to the front takes no key (ADR 0012, "a letter typed as text").
+/// The pause in the typing before a card at the front takes a key (ADR 0012, "a letter typed as text").
 pub const MODAL_GRACE_MS: u64 = 600;
 
 #[derive(Debug, Default)]
@@ -264,15 +264,23 @@ pub struct ModalGuard {
 }
 
 impl ModalGuard {
-    pub fn sync(&mut self, front: Option<(&str, usize)>, now_ms: u64) {
-        if self.front.as_ref().map(|(id, n)| (id.as_str(), *n)) != front {
+    pub fn sync(&mut self, front: Option<(&str, usize)>, now_ms: u64) -> bool {
+        let moved = self.front.as_ref().map(|(id, n)| (id.as_str(), *n)) != front;
+        if moved {
             self.front = front.map(|(id, n)| (id.to_string(), n));
-            self.since_ms = now_ms;
+            self.restart(now_ms);
         }
+        moved
     }
 
     pub fn restart(&mut self, now_ms: u64) {
         self.since_ms = now_ms;
+    }
+
+    pub fn window_hung(&mut self, for_ms: u64, now_ms: u64) {
+        if self.blocks(now_ms.saturating_sub(for_ms)) {
+            self.since_ms += for_ms;
+        }
     }
 
     pub fn blocks(&self, now_ms: u64) -> bool {

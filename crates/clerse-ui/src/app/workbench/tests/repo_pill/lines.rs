@@ -213,3 +213,150 @@ fn a_message_typed_in_the_terminal_does_not_look_like_a_change(cx: &mut TestAppC
     hears(&wb, cx, &["/w/api", "/w/web"]);
     shows(&wb, cx, 1, &[&rows[..], &["Added web", "message"]].concat());
 }
+
+fn order(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<String> {
+    draw(cx);
+    wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+        let Body::Thread { items, .. } = &w.body else {
+            panic!("a chat");
+        };
+        let name = |it: &Item| match it {
+            Item::User { .. } => "message".into(),
+            Item::Assistant { .. } => "reply".into(),
+            Item::Tool(_) => "call".into(),
+            Item::Permission(p) => format!("card {}", p.request_id),
+            Item::Folder { .. } => "folder card".into(),
+            Item::Repos { words, .. } => words.clone(),
+            other => panic!("{other:?}"),
+        };
+        items.iter().map(name).collect()
+    })
+}
+
+fn runs_a_call(id: NodeId, parent: NodeId) -> Node {
+    let mut n = reply(id, parent);
+    n.status = clerse_protocol::NodeStatus::Streaming;
+    n.content.tools = vec![clerse_protocol::ToolCall {
+        id: "t1".into(),
+        name: "Bash".into(),
+        kind: crate::fixtures::kind_of("Bash"),
+        input: json!({"command": "ls"}),
+        ..Default::default()
+    }];
+    n
+}
+
+fn answered(id: &str) -> Incoming {
+    Incoming::msg(ServerMsg::event(Event::PermissionResolved {
+        request_id: id.into(),
+        node_id: Some(2),
+        allowed: true,
+        reason: String::new(),
+        tool_use_id: None,
+        agent_id: None,
+        outcome: None,
+        resolved_at: None,
+        message: None,
+    }))
+}
+
+fn asks_about_its_settings(wb: &Entity<Workbench>, cx: &mut VisualTestContext, path: &str) {
+    let get = Call::FolderGet {
+        project_id: 1,
+        path: Some(path.into()),
+        driver: clerse_protocol::Driver::Claude,
+    };
+    let record = json!({"project_id": 1, "seen": "ab", "files": [".mcp.json"], "found": [],
+        "problems": []});
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.on_response(&get, Ok(record));
+        });
+    });
+}
+
+#[gpui::test]
+fn no_line_comes_between_a_call_and_the_cards_that_ask_about_it(cx: &mut TestAppContext) {
+    let nodes = vec![message(1, None, Some(&["/w/api"])), runs_a_call(2, 1)];
+    let (wb, cx) = canvas(nodes, vec![chat(&["/w/api"])], cx);
+    let reply = ["message", "reply", "call"];
+    let changes = ["Added web", "Removed api"];
+
+    incoming(&wb, cx, request("r1", 1));
+    hears(&wb, cx, &["/w/web"]);
+    assert_eq!(
+        order(&wb, cx),
+        [&reply[..], &["card r1"], &changes].concat()
+    );
+    incoming(&wb, cx, request("r2", 1));
+    let cards = ["card r1", "card r2"];
+    assert_eq!(order(&wb, cx), [&reply[..], &cards, &changes].concat());
+    incoming(&wb, cx, answered("r1"));
+    incoming(&wb, cx, answered("r2"));
+    assert_eq!(order(&wb, cx), [&reply[..], &changes].concat());
+}
+
+#[gpui::test]
+fn the_question_about_an_added_repo_stands_below_its_line(cx: &mut TestAppContext) {
+    let nodes = vec![message(1, None, Some(&["/w/api"])), reply(2, 1)];
+    let (wb, cx) = canvas(nodes, vec![chat(&["/w/api"])], cx);
+    let add = Call::RepoAdd {
+        node_id: 1,
+        path: "/w/web".into(),
+    };
+    let both = json!(chat(&["/w/api", "/w/web"]));
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.on_response(&add, Ok(both));
+        });
+    });
+    asks_about_its_settings(&wb, cx, "/w/web");
+    let added = ["Added web", "folder card"];
+    assert_eq!(order(&wb, cx), [&["message", "reply"][..], &added].concat());
+    incoming(&wb, cx, request("r1", 1));
+    let asked = ["message", "reply", "card r1"];
+    assert_eq!(order(&wb, cx), [&asked[..], &added].concat());
+}
+
+#[gpui::test]
+fn a_line_stands_below_the_folder_question_of_an_agent(cx: &mut TestAppContext) {
+    let nodes = vec![message(1, None, Some(&["/w/api"])), reply(2, 1)];
+    let (wb, cx) = canvas(nodes, vec![chat(&["/w/api"])], cx);
+    let mut waits = super::super::side::agent(1, 2, "Count");
+    waits.asks_folder = true;
+    let runs = Event::AgentUpdated { agent: waits };
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(runs)));
+    draw(cx);
+    asks_about_its_settings(&wb, cx, "/w");
+    hears(&wb, cx, &["/w/api", "/w/web"]);
+    let rows = ["message", "reply", "folder card", "Added web"];
+    assert_eq!(order(&wb, cx), rows);
+}
+
+#[gpui::test]
+fn a_branch_not_sent_yet_stands_below_the_card_and_the_line(cx: &mut TestAppContext) {
+    let draft = |on: Option<NodeId>| {
+        let mut n = heads_branch(node(7, Some(2), Role::User));
+        n.status = clerse_protocol::NodeStatus::Draft;
+        n.content.docked = true;
+        n.content.branch_of = on;
+        n
+    };
+    let first = [message(1, None, Some(&["/w/api"])), runs_a_call(2, 1)];
+    let second = [message(3, Some(2), Some(&["/w/api"])), reply(4, 3)];
+    let empty = [&first[..], &[draft(None)]].concat();
+    let instead = [&first[..], &second, &[draft(Some(3))]].concat();
+    let rows = ["message", "reply", "call", "card r1", "Added web"];
+    for (nodes, on, below) in [(empty, 1, &[][..]), (instead, 3, &["message"])] {
+        let (wb, cx) = canvas(nodes, vec![chat(&["/w/api"])], cx);
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.ui.dock_pick.insert(on, 7);
+            l.dirty = true;
+        });
+        incoming(&wb, cx, request("r1", 1));
+        hears(&wb, cx, &["/w/api", "/w/web"]);
+        assert_eq!(order(&wb, cx), [&rows[..], below].concat(), "on {on}");
+    }
+}

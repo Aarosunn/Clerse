@@ -178,7 +178,8 @@ pub struct Workbench {
     pub(crate) read_docked_file: crate::views::docked::ReadFile,
     pub(crate) note_saves: crate::viewer::NoteSaves,
     pub(crate) typed_when_cleared: Option<String>,
-    card_grace_timer: bool,
+    guard_watched: bool,
+    _guard_keys: gpui::Subscription,
     pub(crate) note_timer: Option<Task<()>>,
     pub(crate) thumbs: Vec<crate::chat::thumbs::Thumb>,
     pub(crate) pictures: Entity<crate::chat::pictures::SentPictures>,
@@ -494,7 +495,8 @@ impl Workbench {
             read_docked_file: crate::views::docked::read_file,
             note_saves: Default::default(),
             typed_when_cleared: None,
-            card_grace_timer: false,
+            guard_watched: false,
+            _guard_keys: Self::guard_hears_keys_before_bindings(cx),
             note_timer: None,
             thumbs: vec![],
             pictures,
@@ -625,32 +627,48 @@ impl Workbench {
         }
     }
 
-    fn map_card_keys(&mut self, cx: &mut Context<Self>) {
-        if !gpui::marks_on() {
-            return;
-        }
+    fn watch_card_keys(&mut self, cx: &mut Context<Self>) {
         let Some(l) = self.live_ref() else {
             return;
         };
-        let front = l.model.front_request().is_some();
-        let grace = l.guard.blocks(l.now_ms());
-        super::ui_map::card_takes_keys(front && !grace);
-        if grace && !self.card_grace_timer {
-            self.card_grace_timer = true;
-            cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(
-                        crate::state::MODAL_GRACE_MS,
-                    ))
-                    .await;
-                this.update(cx, |t, cx| {
-                    t.card_grace_timer = false;
-                    cx.notify();
-                })
-                .ok();
-            })
-            .detach();
+        let blocked = l.guard_blocks();
+        if gpui::marks_on() {
+            super::ui_map::card_takes_keys(l.model.front_request().is_some() && !blocked);
         }
+        if !blocked || self.guard_watched {
+            return;
+        }
+        self.guard_watched = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(crate::chat::live::GUARD_LOOK)
+                    .await;
+                let blocked = this.update(cx, |t, cx| {
+                    t.guard_watched = t.live_mut().is_some_and(Live::watch_guard);
+                    if !t.guard_watched && gpui::marks_on() {
+                        cx.notify();
+                    }
+                    t.guard_watched
+                });
+                if !matches!(blocked, Ok(true)) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn guard_hears_keys_before_bindings(cx: &mut Context<Self>) -> gpui::Subscription {
+        let wb = cx.entity().downgrade();
+        cx.intercept_keystrokes(move |_, _, cx| {
+            wb.update(cx, |t, _| {
+                if let Some(l) = t.live_mut() {
+                    l.key_pressed();
+                }
+            })
+            .ok();
+        })
     }
 }
 
@@ -683,7 +701,7 @@ impl Render for Workbench {
         self.sync_window_flash(cx);
         self.sync_radial(cx);
         self.settle_keys(window, cx);
-        self.map_card_keys(cx);
+        self.watch_card_keys(cx);
         // gpui replays a cached window without painting its field again: the bounds of the
         // composer's stay.
         if self.input_win.is_none() || !self.on_canvas() {
