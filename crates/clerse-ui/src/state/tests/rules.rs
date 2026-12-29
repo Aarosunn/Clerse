@@ -1,12 +1,15 @@
 use super::*;
+use crate::app::client::Incoming;
 use crate::chat::live::Live;
 use crate::hub::live::Click;
 use crate::hub::model::{Overlay, Page, RulesPage, RulesRow, Section};
 use clerse_protocol::{ChatRepos, Event, ItemState, Repo, RpcError, RulesGo};
+use std::time::Duration;
 
 const CLERSE: usize = 0;
 const LINKED: usize = 1;
 const REPO: usize = 2;
+const CLOCK_STANDS: Duration = Duration::from_secs(3_600);
 
 fn of(id: ProjectId, name: &str, rules_go: RulesGo) -> Project {
     Project {
@@ -17,6 +20,7 @@ fn of(id: ProjectId, name: &str, rules_go: RulesGo) -> Project {
 
 fn hub(projects: &[Project]) -> Live {
     let mut l = Live::new("/home/me");
+    l.started += CLOCK_STANDS;
     l.model.on_connected();
     l.model
         .on_response(&Call::ProjectList {}, Ok(json!(projects)));
@@ -167,16 +171,74 @@ fn where_rules_go_as_another_window_set_it_shows() {
 
 #[test]
 fn a_lost_connection_ends_the_wait_for_where_rules_go() {
+    type Lost = fn(&mut Model, &Call);
+    let in_flight: [(&str, Lost); 2] = [
+        ("written", |m, call| m.on_lost(1, call)),
+        ("not written", |m, call| m.on_never_written(1, call)),
+    ];
+    for (how, lost) in in_flight {
+        for is_back_at_once in [true, false] {
+            let mut m = hub(&[of(1, "a", RulesGo::Repo)]);
+            open_rules(&mut m);
+            let sent = m.model.menu_click(Click::RulesPick(1, RulesGo::Clerse));
+            assert!(from(&m).busy);
+            lost(&mut m.model, &sent[0]);
+            m.on_incoming(Incoming::Closed("gone".into()));
+            if is_back_at_once {
+                m.model.on_connected();
+            }
+            m.model.on_late();
+            assert_eq!(from(&m), row(1, "a", REPO), "{how}, {is_back_at_once}");
+            assert_eq!(m.model.menu_click(Click::RulesOpen(Some(1))), []);
+            assert!(from(&m).open, "{how}, {is_back_at_once}");
+        }
+    }
+}
+
+#[test]
+fn a_pick_of_where_rules_go_without_a_connection_does_not_wait() {
+    for is_late in [false, true] {
+        let mut m = hub(&[of(1, "a", RulesGo::Repo)]);
+        open_rules(&mut m);
+        m.on_incoming(Incoming::Closed("gone".into()));
+        if is_late {
+            m.model.on_late();
+        }
+        let sent = m.model.menu_click(Click::RulesPick(1, RulesGo::Clerse));
+        assert_eq!(sent, [set(1, RulesGo::Clerse)]);
+        m.ask(sent);
+        m.model.on_connected();
+        assert_eq!(from(&m), row(1, "a", REPO), "late: {is_late}");
+        let sent = m.model.menu_click(Click::RulesPick(1, RulesGo::Clerse));
+        assert_eq!(sent, [set(1, RulesGo::Clerse)], "late: {is_late}");
+    }
+}
+
+#[test]
+fn why_a_repo_has_no_link_shows_also_when_another_window_links_it() {
     let mut m = hub(&[of(1, "a", RulesGo::Repo)]);
-    open_rules(&mut m);
-    m.model.menu_click(Click::RulesPick(1, RulesGo::Clerse));
-    m.model.on_disconnected("gone");
-    assert_eq!(from(&m), row(1, "a", REPO));
-    assert_eq!(
-        m.model.menu_click(Click::RulesPick(1, RulesGo::Clerse)),
-        [set(1, RulesGo::Clerse)]
-    );
-    assert_eq!(from(&m), row(1, "a", REPO), "nothing is on its way");
+    assert_eq!(open_rules(&mut m), []);
+    m.model.apply(Event::ProjectUpdated {
+        project: of(1, "a", RulesGo::Linked),
+    });
+    let list = Call::RepoList { project_id: 1 };
+    assert_eq!(asks(&mut m), std::slice::from_ref(&list));
+    let not_tried_yet = json!([repos(5, &[("/w/docs", None)])]);
+    m.model.on_response(&list, Ok(not_tried_yet));
+    assert_eq!(from(&m), row(1, "a", LINKED));
+    assert_eq!(asks(&mut m), []);
+
+    m.started -= CLOCK_STANDS + Duration::from_secs(5);
+    m.look(false);
+    assert_eq!(std::mem::take(&mut m.outbox), std::slice::from_ref(&list));
+    let own = "it has its own CLAUDE.local.md";
+    let tried = json!([repos(5, &[("/w/docs", Some(own))])]);
+    m.model.on_response(&list, Ok(tried));
+    let with = RulesRow {
+        lines: vec![format!("No link in docs: {own}.")],
+        ..row(1, "a", LINKED)
+    };
+    assert_eq!(from(&m), with);
 }
 
 #[test]
