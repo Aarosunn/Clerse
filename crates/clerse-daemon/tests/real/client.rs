@@ -1,16 +1,26 @@
 use crate::run::RealRun;
 use clerse_daemon::{Config, Handle, start};
-use clerse_protocol::{Aside, Event, Node, NodeStatus, Outcome, Request, ServerMsg, encode};
+use clerse_protocol::{
+    Aside, Event, Node, NodeId, NodeStatus, Outcome, PermissionRequest, Request, ServerMsg, encode,
+};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 
 pub(crate) async fn run_daemon(run: &RealRun) -> (Handle, Client) {
+    start_daemon(run, None).await
+}
+
+pub(crate) async fn run_daemon_with_agent_tools(run: &RealRun) -> (Handle, Client) {
+    start_daemon(run, Some(env!("CARGO_BIN_EXE_clerse-daemon").into())).await
+}
+
+async fn start_daemon(run: &RealRun, agent_tools: Option<PathBuf>) -> (Handle, Client) {
     let socket = run.dir().join("run/clerse.sock");
     clerse_daemon::guard_with(env!("CARGO_BIN_EXE_clerse-daemon").into());
     let daemon = start(Config {
@@ -21,7 +31,7 @@ pub(crate) async fn run_daemon(run: &RealRun) -> (Handle, Client) {
         codex_bin: None,
         find_agy: std::sync::Arc::new(|| None),
         transcripts_dir: run.dir().join("transcripts"),
-        agent_tools: None,
+        agent_tools,
     })
     .await
     .expect("the daemon starts");
@@ -55,29 +65,48 @@ fn own_login(config_dir: Option<OsString>) -> Option<Value> {
     Some(json!({"account_id": 1, "config_dir": dir}))
 }
 
+pub(crate) struct AllowedCall {
+    pub reply: NodeId,
+    pub tool: String,
+    pub input: Value,
+}
+
+impl AllowedCall {
+    fn is(&self, asked: &PermissionRequest) -> bool {
+        asked.agent_id.is_none()
+            && asked.node_id == self.reply
+            && asked.tool_name == self.tool
+            && asked.input == self.input
+    }
+}
+
 pub(crate) struct Client {
     lines: Lines<BufReader<OwnedReadHalf>>,
     wr: OwnedWriteHalf,
     next_id: u64,
     events: VecDeque<Event>,
+    pub allowed: Option<AllowedCall>,
 }
 
 impl Client {
     async fn connect(socket: &Path) -> Client {
-        let (rd, wr) = UnixStream::connect(socket)
-            .await
-            .expect("connect to the daemon")
-            .into_split();
-        let mut c = Client {
-            lines: BufReader::new(rd).lines(),
-            wr,
-            next_id: 1,
-            events: VecDeque::new(),
-        };
+        let stream = UnixStream::connect(socket).await;
+        let mut c = Client::over(stream.expect("connect to the daemon"));
         let key = clerse_protocol::read_key(&clerse_protocol::key_path(socket));
         let key = key.expect("the key of the daemon");
         c.call("daemon.version", json!({"key": key})).await;
         c
+    }
+
+    fn over(stream: UnixStream) -> Client {
+        let (rd, wr) = stream.into_split();
+        Client {
+            lines: BufReader::new(rd).lines(),
+            wr,
+            next_id: 1,
+            events: VecDeque::new(),
+            allowed: None,
+        }
     }
 
     async fn next(&mut self) -> Option<ServerMsg> {
@@ -193,7 +222,7 @@ impl Client {
         .await
     }
 
-    async fn wait_for<T>(
+    pub(crate) async fn wait_for<T>(
         &mut self,
         wait: Duration,
         mut done: impl FnMut(Event) -> Option<T>,
@@ -208,8 +237,12 @@ impl Client {
                     },
                 };
                 if let Event::ControlRequest(req) = &event {
-                    let decision = json!({"request_id": req.request_id, "decision": "deny",
-                        "message": "real-tier recording: not approved"});
+                    let id = &req.request_id;
+                    let decision = match self.allowed.take_if(|call| call.is(req)) {
+                        Some(_) => json!({"request_id": id, "decision": "allow"}),
+                        None => json!({"request_id": id, "decision": "deny",
+                            "message": "real-tier recording: not approved"}),
+                    };
                     if let Err(e) = self.try_call("permission.respond", decision).await {
                         eprintln!("real tier: could not answer {}: {e}", req.tool_name);
                         return None;
