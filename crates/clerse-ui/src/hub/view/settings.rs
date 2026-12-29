@@ -1,4 +1,5 @@
 mod cost;
+mod rules;
 
 use super::Tx;
 use super::sh;
@@ -955,6 +956,7 @@ fn right(s: &Settings, narrow: bool, tx: &Tx, local: &SheetUi) -> Div {
         Page::Daemon(d) => daemon(&d.rows).child(shells(&d.shells, tx)),
         Page::Permissions(p) => permissions(p, tx, local),
         Page::Replies(draws) => replies(*draws, tx),
+        Page::Rules(p) => rules::rules(p, tx),
         Page::Usage(accounts) => usage(accounts, narrow, tx),
         Page::Cost(c) => cost::cost(c, tx, local),
     };

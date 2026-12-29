@@ -1,17 +1,30 @@
-//! When the daemon is told to ask again for the numbers that go old by themselves, an account's
-//! usage and a chat's context (ADR 0033).
+//! When the daemon is told to ask again for what goes old by itself: an account's usage, a chat's
+//! context (ADR 0033) and why a repo has no link.
 
-use clerse_protocol::{Call, NodeId};
+use clerse_protocol::{Call, NodeId, ProjectId};
 
 const EVERY_MS: u64 = 5 * 60_000;
+const LINKS_EVERY_MS: u64 = 5_000;
 
 #[derive(Default)]
 pub struct Looks {
     usage: Option<u64>,
     context: Option<(NodeId, u64)>,
+    links: Vec<(ProjectId, u64)>,
 }
 
 impl Looks {
+    pub fn links(&mut self, shown: Vec<ProjectId>, now_ms: u64) -> Vec<Call> {
+        self.links
+            .retain(|(id, at)| shown.contains(id) && now_ms.saturating_sub(*at) < LINKS_EVERY_MS);
+        let is_due = |id: &ProjectId| self.links.iter().all(|(asked, _)| asked != id);
+        let due: Vec<ProjectId> = shown.into_iter().filter(is_due).collect();
+        self.links.extend(due.iter().map(|&id| (id, now_ms)));
+        due.into_iter()
+            .map(|project_id| Call::RepoList { project_id })
+            .collect()
+    }
+
     pub fn due(
         &mut self,
         usage: bool,
@@ -66,5 +79,19 @@ mod tests {
         assert_eq!(looks.due(false, Some(3), true, 1_000), []);
         assert_eq!(looks.due(false, Some(5), true, 2_000), [context(5)]);
         assert_eq!(looks.due(false, Some(5), true, 302_000), [context(5)]);
+    }
+
+    #[test]
+    fn why_a_repo_has_no_link_is_asked_for_at_once_and_every_five_seconds() {
+        let mut looks = Looks::default();
+        let list = |project_id| Call::RepoList { project_id };
+        assert_eq!(looks.links(vec![], 0), []);
+        assert_eq!(looks.links(vec![1], 1_000), [list(1)]);
+        assert_eq!(looks.links(vec![1, 2], 3_000), [list(2)]);
+        assert_eq!(looks.links(vec![1, 2], 5_999), []);
+        assert_eq!(looks.links(vec![1, 2], 6_000), [list(1)]);
+        assert_eq!(looks.links(vec![1, 2], 8_000), [list(2)]);
+        assert_eq!(looks.links(vec![], 8_500), []);
+        assert_eq!(looks.links(vec![1, 2], 9_000), [list(1), list(2)]);
     }
 }

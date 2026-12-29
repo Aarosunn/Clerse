@@ -1,5 +1,5 @@
 use super::*;
-use crate::icons::Icon;
+use crate::icons::{Icon, icon};
 use gpui::{
     Anchor, AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
@@ -110,12 +110,11 @@ impl RenderOnce for Choice {
                     .child(
                         div()
                             .flex()
+                            .items_center()
+                            .gap(u(6.))
                             .child(text_w(TYPE_LABEL, TEXT, WEIGHT_MEDIUM).child(name))
                             .when(i == selected, |d| {
-                                d.child(
-                                    text_w(TYPE_LABEL, ACCENT_TEXT, WEIGHT_MEDIUM)
-                                        .child("\u{a0}\u{2713}"),
-                                )
+                                d.child(icon(Icon::Check, u(11.), color(ACCENT_TEXT)))
                             }),
                     )
                     .child(

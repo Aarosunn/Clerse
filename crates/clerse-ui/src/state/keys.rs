@@ -1,5 +1,5 @@
 use super::*;
-use clerse_protocol::{Agent, AgentStatus};
+use clerse_protocol::{Agent, AgentStatus, RulesGo};
 use lost::Of;
 use std::borrow::Cow;
 use std::path::Path;
@@ -36,6 +36,7 @@ macro_rules! view_beside_menu {
             folders: (&$model.folders).into(),
             questions_wait: $model.questions_wait,
             figures: $model.figures,
+            not_linked: Cow::Borrowed(&$model.not_linked),
             on_timeout: $model.on_timeout.as_deref().map(Cow::Borrowed),
             accounts: (&$model.accounts).into(),
             usage: (&$model.usage).into(),
@@ -168,6 +169,17 @@ impl Model {
         self.view == View::Menu
             && self.menu.layer == menu_live::Layer::Settings
             && self.menu.sheet.section == crate::hub::model::Section::Usage
+    }
+
+    pub fn links_shown(&self) -> Vec<ProjectId> {
+        let shown = self.view == View::Menu
+            && self.menu.layer == menu_live::Layer::Settings
+            && self.menu.sheet.section == crate::hub::model::Section::Rules;
+        let linked = self
+            .projects
+            .iter()
+            .filter(|p| p.rules_go == RulesGo::Linked);
+        linked.filter(|_| shown).map(|p| p.id).collect()
     }
 
     pub fn ticks(&self, now_ms: i64, drawn_ms: i64) -> bool {

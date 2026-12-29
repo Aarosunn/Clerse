@@ -123,4 +123,5 @@ Tried on 2026-12-27 with Claude Code 2.1.358, Codex 0.180.0-alpha.5.1 and Antigr
 | The folder pill in the message box, its tooltip and popup; the picks of the empty box | built |
 | In the chat: the lines "Added X" and "Removed X", the stop and its words while a repo is gone, and the question about an added repo right after the add. A repo picked in the empty box is asked about at the send | built |
 | `linked`: the link in each repo, its line in git's exclude file, `not_linked`, `claudeMdExcludes` (`features/links.rs`) | built |
+| Settings, Rules: the choice of where new rules go, per project | built |
 | Everything else on this page | designed |

@@ -341,6 +341,7 @@ pub struct Model {
     other_notes: Vec<unsent::Made>,
     typed_in_files: std::collections::BTreeMap<ViewId, files::Typed>,
     pub(crate) view_calls: Vec<Call>,
+    not_linked: HashMap<ProjectId, Vec<(String, String)>>,
     again: Vec<lost::Again>,
     lost_clicks: Vec<lost::LostClick>,
     /// Those that were not done, and whether that is sure.
@@ -519,6 +520,7 @@ impl Model {
             other_notes: vec![],
             typed_in_files: Default::default(),
             view_calls: vec![],
+            not_linked: HashMap::new(),
             abouts: Default::default(),
             views_rev: 0,
             closed_with: HashMap::new(),

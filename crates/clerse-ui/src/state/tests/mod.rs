@@ -18,6 +18,7 @@ mod moved_shell;
 mod notes;
 mod picked_mode;
 mod repos;
+mod rules;
 mod start;
 
 pub(crate) fn node(id: NodeId, parent: Option<NodeId>, role: Role) -> Node {
