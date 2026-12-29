@@ -153,6 +153,30 @@ EOF
 
 : >"$tmp/progs/non_elf"
 
+make_prog prog_readelf_error <<'EOF'
+ELF Header:
+  Type:                              DYN (Position-Independent Executable file)
+readelf: Error: Reading 2176 bytes extends past end of file for section headers
+readelf: Error: the dynamic segment offset + size exceeds the size of the file
+
+There is no dynamic section in this file.
+EOF
+
+make_prog prog_missing_glibc <<'EOF'
+ELF Header:
+  Type:                              DYN (Position-Independent Executable file)
+
+Dynamic section at offset 0x1000 contains 1 entries:
+  Tag        Type                         Name/Value
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+
+No version information found in this file.
+EOF
+
+abi_fixture=$(<"$tmp/fixtures/prog_abi_x.txt")
+make_prog prog_abi_gnu2_tls <<<"${abi_fixture/GLIBC_ABI_X/GLIBC_ABI_GNU2_TLS}"
+make_prog prog_abi_x86_64_plt <<<"${abi_fixture/GLIBC_ABI_X/GLIBC_ABI_DT_X86_64_PLT}"
+
 out=""
 
 run_case() {
@@ -258,5 +282,46 @@ assert_one_line "unknown flag"
 
 run_case "no program after option" 2 --at-most 2.35
 assert_one_line "no program after option"
+
+assert_output() {
+  local name="$1" expected="$2"
+  if [[ $out != "$expected" ]]; then
+    printf 'FAIL [%s]: expected output:\n%s\ngot:\n%s\n' "$name" "$expected" "$out" >&2
+    exit 1
+  fi
+}
+
+readelf_error_with_success_status() {
+  local prog="$tmp/progs/prog_readelf_error"
+  run_case "${FUNCNAME[0]}" 2 --at-most 2.35 "$tmp/progs/prog_24" "$prog"
+  assert_output "${FUNCNAME[0]}" "cannot be read whole: $prog"
+}
+
+libc_without_glibc_needs() {
+  local prog="$tmp/progs/prog_missing_glibc"
+  run_case "${FUNCNAME[0]}" 2 "$prog"
+  assert_output "${FUNCNAME[0]}" "cannot be read whole: $prog"
+}
+
+unknown_glibc_abi_gnu2_tls() {
+  local prog="$tmp/progs/prog_abi_gnu2_tls"
+  run_case "${FUNCNAME[0]}" 1 "$prog"
+  assert_output "${FUNCNAME[0]}" "$prog: glibc 2.34 (__libc_start_main)
+  fail: unknown glibc need GLIBC_ABI_GNU2_TLS"
+}
+
+unknown_glibc_abi_dt_x86_64_plt() {
+  local prog="$tmp/progs/prog_abi_x86_64_plt"
+  run_case "${FUNCNAME[0]}" 1 "$prog"
+  assert_output "${FUNCNAME[0]}" "$prog: glibc 2.34 (__libc_start_main)
+  fail: unknown glibc need GLIBC_ABI_DT_X86_64_PLT"
+}
+
+failed=0
+for test in readelf_error_with_success_status libc_without_glibc_needs \
+            unknown_glibc_abi_gnu2_tls unknown_glibc_abi_dt_x86_64_plt; do
+  ( "$test" ) || failed=1
+done
+(( failed == 0 )) || exit 1
 
 printf 'needs-test.sh: all cases passed\n'
