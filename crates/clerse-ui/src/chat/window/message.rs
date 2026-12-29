@@ -342,50 +342,45 @@ impl ThreadWindow {
                     .collect();
                 ui::question_card(question, None, "", false, rows, agent).into_any_element()
             }
-            Item::Folder(f, later) => {
+            Item::Folder {
+                card,
+                note,
+                can_wait,
+            } => {
                 use clerse_protocol::{
                     Driver,
                     FolderChoice::{No, Yes},
                 };
-                let later_answer = ("Not now", "later", None);
-                let title = crate::derive::folder_title(f.driver);
-                let (answers, note) = match f.driver {
-                    Driver::Antigravity => (
-                        vec![("Start anyway", "yes", Some(Yes)), later_answer],
-                        match later {
-                            true => {
-                                "What you sent waits for the answer. Not now sends nothing and puts it \
-                                 back in its text box. Asked again only when one of these files is new \
-                                 or changed; an AGENTS.md or GEMINI.md, only when it is new."
-                            }
-                            false => {
-                                "The agent waits for the answer. Asked again only when one of these \
-                                 files is new or changed; an AGENTS.md or GEMINI.md, only when it is \
-                                 new."
-                            }
-                        },
-                    ),
-                    _ => (
-                        vec![
-                            ("Yes, use them", "yes", Some(Yes)),
-                            ("No, leave them out", "no", Some(No)),
-                            later_answer,
-                        ],
-                        crate::derive::FOLDER_NOTE,
-                    ),
+                let mut answers = match card.driver {
+                    Driver::Antigravity => vec![("Start anyway", "yes", Some(Yes))],
+                    Driver::Claude | Driver::Codex | Driver::Unknown => vec![
+                        ("Yes, use them", "yes", Some(Yes)),
+                        ("No, leave them out", "no", Some(No)),
+                    ],
                 };
-                let about = (f.driver, f.path.to_string());
-                let given = answers.into_iter().filter(|a| *later || a.2.is_some());
-                let buttons = given.map(|(label, name, choice)| {
+                answers.extend(can_wait.then_some(("Not now", "later", None)));
+                let about = (card.driver, card.path.to_string());
+                let buttons = answers.into_iter().map(|(label, name, choice)| {
                     ui::perm_button(label, choice == Some(Yes))
                         .id(("folder", name.len()))
                         .debug_selector(move || format!("folder-{name}-{id}"))
                         .on_click(self.emit_click(WinEvent::Folder(id, about.clone(), choice)))
                         .into_any_element()
                 });
-                let parts = f.parts.iter().map(|p| (p.label.clone(), p.texts.clone()));
-                ui::folder_card(title, parts, f.question.clone(), buttons, note, agent)
-                    .into_any_element()
+                let title = crate::derive::folder_title(card.driver);
+                let parts = card
+                    .parts
+                    .iter()
+                    .map(|p| (p.label.clone(), p.texts.clone()));
+                ui::folder_card(
+                    title,
+                    parts,
+                    card.question.clone(),
+                    buttons,
+                    note.clone(),
+                    agent,
+                )
+                .into_any_element()
             }
             Item::Permission(p) if p.is_question() => {
                 let field = (self.perm_reply.as_ref()).filter(|_| p.active);
@@ -515,7 +510,7 @@ impl ThreadWindow {
                 let asked = ElementId::NamedInteger(p.request_id.clone().into(), p.question as u64);
                 div().id(asked).child(content).into_any_element()
             }
-            Item::Folder(f, _) => {
+            Item::Folder { card: f, .. } => {
                 let asked = ElementId::Name(format!("{:?} {} {}", f.driver, f.path, f.seen).into());
                 div().id(asked).child(content).into_any_element()
             }

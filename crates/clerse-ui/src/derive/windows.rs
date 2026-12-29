@@ -493,10 +493,15 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
         let mut nodes = line.iter().flat_map(|s| s.nodes.iter().chain(&s.cleared));
         nodes.any(|&i| model.nodes[i].id == id)
     };
-    if let Some((from, card, later)) = model.folder_card(with_cleared) {
+    if let Some((from, card, waits)) = model.folder_card(with_cleared) {
         waiting = true;
         nodes_of.push(Some(from));
-        items.push(Item::Folder(card.clone(), later));
+        let has_home = model.current_project().is_some_and(|p| p.home.is_some());
+        items.push(Item::Folder {
+            card: card.clone(),
+            note: folder::folder_note(card.driver, waits, has_home),
+            can_wait: waits != FolderWait::Agent,
+        });
     }
     for req in &model.permissions {
         if Some(req.project_id) != model.project || !with_cleared(req.node_id) {

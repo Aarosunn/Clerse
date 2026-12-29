@@ -528,7 +528,11 @@ pub enum Item {
         more: Option<String>,
     },
     Permission(PermissionCard),
-    Folder(std::sync::Arc<FolderCard>, bool),
+    Folder {
+        card: std::sync::Arc<FolderCard>,
+        note: String,
+        can_wait: bool,
+    },
     Repos {
         since: clerse_protocol::NodeId,
         change: RepoChange,

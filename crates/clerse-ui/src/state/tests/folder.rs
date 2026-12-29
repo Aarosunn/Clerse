@@ -217,8 +217,8 @@ fn every_call_that_starts_a_turn_waits_with_the_card_in_its_window() {
     ] {
         assert_eq!(refuse(&mut m, &call), [get()], "{call:?}");
         assert_eq!(m.on_response(&get(), Ok(record())), []);
-        let (from, _, later) = m.folder_card(|n| n == 2).unwrap();
-        assert_eq!((from, later), (2, true));
+        let (from, _, waits) = m.folder_card(|n| n == 2).unwrap();
+        assert_eq!((from, waits), (2, FolderWait::Message));
         let told = FolderAnswered {
             project_id: 1,
             path: Some("/tmp/a".into()),
@@ -249,8 +249,12 @@ fn agents_that_wait_for_the_folder_ask_once() {
     assert_eq!(m.folder_request(0), Some(get()));
     assert_eq!(m.folder_request(0), None, "once");
     m.on_response(&get(), Ok(record()));
-    let (from, _, later) = m.folder_card(|n| n == 2).unwrap();
-    assert_eq!((from, later), (2, false), "nothing to take back");
+    let (from, _, waits) = m.folder_card(|n| n == 2).unwrap();
+    assert_eq!(
+        (from, waits),
+        (2, FolderWait::Agent),
+        "nothing to take back"
+    );
     assert!(m.folder_card(|n| n == 3).is_none());
     assert!(!m.folder_not_now(|_| true));
     assert!(m.folder_card(|n| n == 2).is_some());
@@ -303,8 +307,8 @@ fn the_card_of_a_waiting_agent_is_about_the_folder_and_the_cli_it_names() {
     let all = [("/a", Claude), ("/a", Antigravity), ("/b", Claude)];
     assert_eq!(read, all.map(|(path, cli)| (path.to_owned(), cli)));
     let shown = |m: &Model, at| {
-        let (from, card, later) = m.folder_card(|n| n == at)?;
-        assert_eq!((from, later), (at, false));
+        let (from, card, waits) = m.folder_card(|n| n == at)?;
+        assert_eq!((from, waits), (at, FolderWait::Agent));
         Some((card.path.to_string(), card.driver))
     };
     assert_eq!(shown(&m, 2), Some(("/a".into(), Claude)));
@@ -760,4 +764,19 @@ fn an_added_repo_asks_only_for_a_cli_that_takes_settings_from_it() {
             .collect();
         assert_eq!(asked, Vec::from_iter(asks), "account {account}");
     }
+}
+
+#[test]
+fn the_up_key_takes_back_the_message_and_leaves_the_question_of_the_add() {
+    let mut m = added();
+    let why = RpcError::folder_question(clerse_protocol::Driver::Claude, "/web", "ask");
+    m.on_response(&send(4, "go"), Err(why));
+    let waits = |m: &Model| m.folder_card(|n| n == 4).unwrap().2;
+    assert_eq!(waits(&m), FolderWait::Message);
+    assert!(m.take_back_kept(|n| n == 4));
+    assert_eq!(m.returned, [(4, "go".into())]);
+    assert_eq!(waits(&m), FolderWait::Nothing);
+    assert!(!m.take_back_kept(|n| n == 4), "nothing more to take");
+    assert!(m.folder_not_now(|n| n == 4));
+    assert!(m.folder_card(|_| true).is_none());
 }

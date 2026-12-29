@@ -972,7 +972,7 @@ pub(crate) mod docked_turns;
 pub(crate) mod files;
 mod fixes;
 mod folder;
-pub(crate) use folder::AskedFolder;
+pub(crate) use folder::{AskedFolder, FolderWait};
 mod heard;
 mod keys;
 pub mod looks;

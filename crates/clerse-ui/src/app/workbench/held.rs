@@ -143,8 +143,13 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let shown = self.live_ref().map(|l| l.win_of_line(line));
-        shown.is_some_and(|win| self.folder_not_now(win, window, cx))
+        let mut any = false;
+        self.with_live(window, cx, |l| {
+            let shown = l.win_of_line(line);
+            let wins = &l.win_of_node;
+            any = (l.model).take_back_kept(|n| wins.get(&n) == Some(&shown));
+        });
+        any
     }
 
     pub(crate) fn queue_clear(&mut self, win: WinId, window: &Window, cx: &mut Context<Self>) {

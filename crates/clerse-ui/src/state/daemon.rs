@@ -1170,14 +1170,21 @@ impl Model {
             }
             Call::RepoList { project_id } if Some(*project_id) == self.project => {
                 match parse(value) {
-                    Some(chats) => self.repos.listed(chats),
+                    Some(chats) => self.repos_listed(chats),
                     None => self.unread(call),
                 }
                 vec![]
             }
-            Call::RepoAdd { .. } | Call::RepoRemove { .. } => {
+            Call::RepoAdd { node_id, path } => match parse(value) {
+                Some(chat) => self.repo_added(*node_id, path, chat),
+                None => {
+                    self.unread(call);
+                    vec![]
+                }
+            },
+            Call::RepoRemove { .. } => {
                 match parse(value) {
-                    Some(chat) => self.repos.changed(chat),
+                    Some(chat) => self.repos_changed(chat),
                     None => self.unread(call),
                 }
                 vec![]
@@ -1837,7 +1844,7 @@ impl Model {
             Event::ContextUsage { .. }
             | Event::SavedPromptsUpdated { .. }
             | Event::ChatInboxUpdated { .. } => {}
-            Event::ChatReposUpdated { chat } => self.repos.changed(chat),
+            Event::ChatReposUpdated { chat } => self.repos_changed(chat),
             Event::CanvasChatsUpdated { canvas } => self.canvas_is(canvas),
             Event::PlanUpdated { node_id, tasks } => {
                 self.plans.insert(node_id, tasks);

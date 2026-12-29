@@ -14,7 +14,7 @@ impl Repos {
         self.of_chats = None;
     }
 
-    pub(super) fn listed(&mut self, chats: Vec<ChatRepos>) {
+    fn listed(&mut self, chats: Vec<ChatRepos>) {
         let lists = chats.into_iter().map(|c| (c.chat_id, c.repos));
         self.of_chats = Some(lists.collect());
     }
@@ -32,7 +32,7 @@ impl Repos {
         Repo { path, there }
     }
 
-    pub(super) fn changed(&mut self, chat: ChatRepos) {
+    fn changed(&mut self, chat: ChatRepos) {
         let lists = self.of_chats.get_or_insert_default();
         lists.insert(chat.chat_id, chat.repos);
     }
@@ -47,6 +47,23 @@ pub(crate) fn folder_of(project: &Project) -> Option<&String> {
 }
 
 impl Model {
+    pub(super) fn repos_listed(&mut self, chats: Vec<ChatRepos>) {
+        self.repos.listed(chats);
+        self.forget_left_repos();
+    }
+
+    pub(super) fn repos_changed(&mut self, chat: ChatRepos) {
+        self.repos.changed(chat);
+        self.forget_left_repos();
+    }
+
+    pub(super) fn repo_added(&mut self, node: NodeId, path: &str, chat: ChatRepos) -> Vec<Call> {
+        let named = chat.repos.iter().find(|r| r.path == path);
+        let added = named.or(chat.repos.last()).map(|r| r.path.clone());
+        self.repos_changed(chat);
+        added.map_or_else(Vec::new, |path| self.ask_about_added(node, path))
+    }
+
     pub fn repos_shown(&self, chat: Option<NodeId>) -> Option<Cow<'_, [Repo]>> {
         match chat {
             Some(chat) => self.repos_of(chat).map(Cow::Borrowed),
