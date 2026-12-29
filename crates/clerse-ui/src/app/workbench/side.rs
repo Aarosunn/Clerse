@@ -231,7 +231,7 @@ impl Workbench {
         }
     }
 
-    fn leave_full_screen(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn leave_full_screen(&mut self, cx: &mut Context<Self>) {
         if self.expanded_win().is_none() {
             return;
         }
