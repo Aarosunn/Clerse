@@ -20,15 +20,17 @@ pub enum Native {
     Effort,
     Context,
     Usage,
+    Resume,
     Terminal,
 }
 
 impl Native {
-    const AFTER: [Native; 5] = [
+    const AFTER: [Native; 6] = [
         Native::Model,
         Native::Effort,
         Native::Context,
         Native::Usage,
+        Native::Resume,
         Native::Terminal,
     ];
 
@@ -39,6 +41,7 @@ impl Native {
             Native::Effort => "effort",
             Native::Context => "context",
             Native::Usage => "usage",
+            Native::Resume => "resume",
             Native::Terminal => "terminal",
         }
     }
@@ -50,6 +53,7 @@ impl Native {
             Native::Effort => "opens the effort picker",
             Native::Context => "opens context",
             Native::Usage => "opens Settings › Usage",
+            Native::Resume => "opens a Claude Code session",
             Native::Terminal => "copies a line that opens this chat in a terminal",
         }
     }
@@ -70,6 +74,7 @@ pub enum RowKind {
     Missing(Driver),
     WithoutWords(Driver),
     File,
+    Session(AccountId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -143,6 +148,7 @@ pub fn slash_rows(commands: &[SlashCommand], driver: Driver, who: &str) -> Vec<R
 pub enum Kind {
     Slash,
     File,
+    Session,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

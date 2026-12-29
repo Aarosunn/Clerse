@@ -129,7 +129,11 @@ fn terminal_with_words_behind_it_is_sent_as_typed() {
     }
 }
 
-const NATIVES: [&str; 4] = ["model", "effort", "context", "usage"];
+fn terminal_only() -> impl Iterator<Item = &'static str> {
+    (CLAUDE_TERMINAL_ONLY.into_iter()).filter(|name| *name != "resume")
+}
+
+const NATIVES: [&str; 5] = ["model", "effort", "context", "usage", "resume"];
 
 #[test]
 fn before_any_process_the_list_is_clear_compact_the_shortcuts_then_terminal_only() {
@@ -137,12 +141,13 @@ fn before_any_process_the_list_is_clear_compact_the_shortcuts_then_terminal_only
     let mut want = vec!["clear", "compact"];
     want.extend(NATIVES);
     want.push("terminal");
-    want.extend(CLAUDE_TERMINAL_ONLY);
+    want.extend(terminal_only());
     assert_eq!(names(&rows), want);
     assert_eq!(rows[1].note, "sent to Claude");
     assert_eq!(rows[5].note, "opens Settings › Usage");
+    assert_eq!(rows[6].note, "opens a Claude Code session");
     assert!(
-        rows[7..]
+        rows[8..]
             .iter()
             .all(|r| r.kind == RowKind::TerminalOnly && r.note == "not supported in Clerse")
     );
@@ -172,7 +177,7 @@ fn the_chats_commands_go_between_compact_and_the_shortcuts_each_name_once() {
     let mut want = vec!["clear", "compact", "simplify", "verify"];
     want.extend(NATIVES);
     want.extend(["terminal", "focus"]);
-    want.extend(CLAUDE_TERMINAL_ONLY);
+    want.extend(terminal_only());
     assert_eq!(names(&rows), want, "/cost absent, natives and config once");
     assert_eq!(rows[1].note, "Clear history but keep a summary");
     assert_eq!(rows[2].note, "Review changed code");
@@ -748,4 +753,124 @@ fn the_found_letters_of_a_session_are_lit(cx: &mut gpui::TestAppContext) {
     };
     assert_eq!(lit_letters(""), 0);
     assert_eq!(lit_letters("PARSER"), "parser".len());
+}
+
+fn some_sessions(titles: &[&str]) -> Vec<clerse_protocol::Session> {
+    (titles.iter())
+        .map(|title| clerse_protocol::Session {
+            session_id: format!("id of {title}"),
+            account_id: 7,
+            title: Some(title.to_string()),
+            last_used: DRAWN_NOW - 5 * 60_000,
+            messages: 2,
+        })
+        .collect()
+}
+
+fn resume_menu(typed: &str, titles: &[&str]) -> SlashMenu {
+    let mut m = SlashMenu::default();
+    m.update(typed, typed.len(), &[], 1);
+    m.offer_sessions(Ok(some_sessions(titles)), DRAWN_NOW);
+    m
+}
+
+#[test]
+fn a_session_says_how_long_ago_it_was_used_when_the_list_came() {
+    let m = resume_menu("/resume pars", &["Tidy", "Fix the parser"]);
+    let row = SuggestRow {
+        label: "Fix the parser".into(),
+        matched: 8..12,
+        note: Some("5 min ago".into()),
+        kind: SuggestKind::Session {
+            messages: "2 messages".into(),
+        },
+    };
+    let Some(SuggestView {
+        body: SuggestBody::Rows { rows, .. },
+        opened,
+    }) = m.view()
+    else {
+        panic!("{:?}", m.view())
+    };
+    assert_eq!((&rows[..], opened), (&[row][..], 1));
+}
+
+#[test]
+fn the_list_of_sessions_comes_up_once_while_the_words_change() {
+    let mut m = resume_menu("/resume ", &["Fix", "Tidy"]);
+    for (typed, opened) in [("/resume f", 1), ("/resume fx", 1), ("/resume f", 1)] {
+        m.update(typed, typed.len(), &[], 1);
+        assert!(m.shows(), "{typed}");
+        assert_eq!(m.opened, opened, "{typed}");
+    }
+    m.key("escape", "/resume f", &[]);
+    assert!(!m.shows());
+    m.update("/resume fi", 10, &[], 1);
+    assert!(m.wants_sessions(), "it opens anew");
+    m.offer_sessions(Ok(some_sessions(&["Fix"])), DRAWN_NOW);
+    assert_eq!(m.opened, 2);
+}
+
+#[test]
+fn a_title_that_reads_like_the_text_in_the_box_is_a_session_all_the_same() {
+    let text = "/resume it";
+    let mut m = resume_menu(text, &[text]);
+    let picked = m.key("enter", text, &slash_rows(&[]));
+    assert!(
+        matches!(picked, Some(Outcome::OpenSession { .. })),
+        "{picked:?}"
+    );
+}
+
+#[test]
+fn a_picked_session_takes_what_stands_before_the_caret_with_it() {
+    let text = "/resume fix\nand then";
+    let mut m = SlashMenu::default();
+    m.update(text, 11, &[], 1);
+    m.offer_sessions(Ok(some_sessions(&["Fix"])), DRAWN_NOW);
+    let open = Outcome::OpenSession {
+        account_id: 7,
+        session_id: "id of Fix".into(),
+        typed: "/resume fix".into(),
+        rest: "\nand then".into(),
+    };
+    assert_eq!(m.pick(0, text, &[]), open);
+    assert!(!m.shows());
+    assert_eq!(m.pick(0, text, &[]), Outcome::Handled, "a second click");
+}
+
+#[test]
+fn a_line_of_resume_is_never_a_message_and_a_text_with_it_is_one() {
+    let rows = slash_rows(&[]);
+    let mut m = SlashMenu::default();
+    for (text, caret) in [
+        ("/resume ", 8),
+        ("/resume fix", 11),
+        ("/resume fix", 0),
+        ("/resume fix\nthe", 11),
+    ] {
+        m.update(text, caret, &rows, 1);
+        m.close();
+        assert_eq!(
+            m.key("enter", text, &rows),
+            Some(Outcome::Handled),
+            "{text:?}"
+        );
+        assert!(m.wants_sessions(), "{text:?}");
+    }
+    for text in ["see /resume fix", "/resume fix\nthe", "/resumed fix"] {
+        m.update(text, text.len(), &rows, 1);
+        assert_eq!(m.key("enter", text, &rows), None, "{text:?}");
+        assert!(!m.wants_sessions(), "{text:?}");
+    }
+}
+
+#[test]
+fn an_answer_that_comes_when_something_else_is_said_shows_no_sessions() {
+    let mut m = SlashMenu::default();
+    m.update("/resume ", 8, &[], 1);
+    m.say("a turn is running".into());
+    m.offer_sessions(Ok(some_sessions(&["Fix"])), DRAWN_NOW);
+    assert_eq!(m.message.as_deref(), Some("a turn is running"));
+    assert!(!m.is_open());
 }
