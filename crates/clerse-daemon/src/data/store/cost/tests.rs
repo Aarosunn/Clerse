@@ -931,3 +931,47 @@ fn the_cost_report_and_a_node_go_the_same_way_toward_the_chat() {
         assert_eq!((in_sql, n.toward_chat()), (up, up), "{what}");
     }
 }
+
+#[test]
+fn a_wiped_chat_is_named_so_in_the_costs() {
+    let (_dir, store) = open_store();
+    let p = store.add_project("/p", "p").unwrap().id;
+    let now = Zoned::now();
+    let turn = |parent, prompt, title, cost_usd| {
+        let spec = TurnSpec {
+            parent,
+            prompt,
+            title,
+            cost_usd: Some(cost_usd),
+            session_cost_usd: None,
+            model: None,
+            usage: None,
+            created_at: now.timestamp().as_millisecond(),
+        };
+        let reply = insert_turn(&store, p, spec);
+        let chat = store.window_head(reply).unwrap().unwrap();
+        (chat, reply)
+    };
+    let (chat, reply) = turn(None, "asks", Some("the old title"), 4.0);
+    turn(None, "another chat", None, 1.0);
+    turn(Some(reply), "goes on", None, 8.0);
+    let (branch, _) = turn(Some(reply), "tries", Some("a branch"), 2.0);
+    assert_ne!(branch, chat);
+
+    let assert_named = |name: &str, what: &str| {
+        let r = store.cost_report(1, &now).unwrap();
+        let chats: Vec<_> = r.by_chat.iter().map(|c| (&*c.name, c.usd)).collect();
+        assert_eq!(chats, [(name, 14.0), ("another chat", 1.0)], "{what}");
+        assert_eq!((r.total_usd, r.by_canvas[0].usd), (15.0, 15.0), "{what}");
+    };
+    assert_named("the old title", "before");
+    store.wipe(branch, 1).unwrap().unwrap();
+    assert_named("the old title", "its branch is wiped");
+    let wipe = store.wipe(chat, 1).unwrap().unwrap();
+    assert_named("Wiped chat", "it waits");
+    assert_eq!(store.unwipe(wipe.id).unwrap(), Some(Ok(chat)));
+    assert_named("the old title", "after Undo");
+    store.wipe(chat, 1).unwrap().unwrap();
+    assert!(store.erase_chat(chat).unwrap().is_some());
+    assert_named("Wiped chat", "erased");
+}
