@@ -1523,6 +1523,58 @@ async fn a_branch_is_open_elsewhere_by_its_own_session() {
 }
 
 #[tokio::test]
+async fn a_branch_of_a_chat_open_in_a_terminal_begins_in_a_copy() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let first = c.turn(root, "one").await;
+    let session = sid_of(&c.nodes(pid).await, first);
+    let terminal = Terminal::start();
+    write_open(env.dir.path(), 7, &terminal.has_open(&session).to_string());
+    assert!(is_open(&mut c, root).await);
+
+    let draft = draft_below(&mut c, pid, first).await;
+    let (branch, of_branch) = c.turn_with(draft, "another way", json!({})).await;
+    assert_eq!(spawns(&env), 2, "log:\n{}", env.log());
+    let argv = env.argv(1);
+    assert!(argv.contains(&format!("--resume {session} ")), "{argv}");
+    assert!(argv.contains("--fork-session"), "{argv}");
+    let own = sid_of(&c.nodes(pid).await, of_branch);
+    assert_ne!(own, session);
+    assert!(!is_open(&mut c, branch).await, "no terminal has the copy");
+    assert!(is_open(&mut c, root).await);
+
+    let next = c.turn(of_branch, "and on").await;
+    let anyway = c.turn(first, "send anyway").await;
+    let nodes = c.nodes(pid).await;
+    assert_eq!(sid_of(&nodes, next), own);
+    assert_eq!(sid_of(&nodes, anyway), session);
+    assert_eq!(spawns(&env), 2, "each goes on in its own process");
+}
+
+#[tokio::test]
+async fn a_branch_takes_the_chats_process_over_only_when_no_terminal_can_have_its_session() {
+    for (what, processes) in [("a file that cannot be read", 2), ("another session", 1)] {
+        let env = Env::new("allow").await;
+        let mut c = env.client().await;
+        let (pid, root) = c.setup(&env.proj()).await;
+        let first = c.turn(root, "one").await;
+        let terminal = Terminal::start();
+        let entry = match what {
+            "another session" => terminal.has_open(FIRST).to_string(),
+            _ => "{\"pid\": 7, \"sess".to_owned(),
+        };
+        write_open(env.dir.path(), terminal.0.id(), &entry);
+        let draft = draft_below(&mut c, pid, first).await;
+        let of_branch = c.turn(draft, "another way").await;
+        assert_eq!(spawns(&env), processes, "{what}: {}", env.log());
+        let nodes = c.nodes(pid).await;
+        let shares = sid_of(&nodes, of_branch) == sid_of(&nodes, first);
+        assert_eq!(shares, processes == 1, "{what}");
+    }
+}
+
+#[tokio::test]
 async fn a_window_without_a_claude_session_has_no_line_and_is_not_open_elsewhere() {
     let mut env = Env::new("allow").await;
     let codex = codex_chats::script(&[codex_chats::START, codex_chats::SAYS_PINEAPPLE]);

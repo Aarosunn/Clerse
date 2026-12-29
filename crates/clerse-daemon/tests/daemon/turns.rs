@@ -3,7 +3,7 @@ use crate::harness::{
     result_line, setting, sid_of, spawns, text_start_line, tool_result_line, tool_use_line,
     wire_code,
 };
-use crate::sessions::{fake_pids, goes_on_in, is_dead};
+use crate::sessions::{Terminal, draft_below, fake_pids, goes_on_in, is_dead, write_open};
 use crate::{agy_chats, codex_chats};
 use clerse_protocol::{
     Account, Driver, EndReason, ErrorCode, Event, Node, NodeStatus, Outcome, Response, Role,
@@ -1757,6 +1757,41 @@ async fn a_branch_at_a_stopped_reply_and_a_retry_after_it_go_as_text_without_wha
                 assert!(!told.contains(later), "{by:?}: {later}: {told}");
             }
         }
+    }
+}
+
+#[tokio::test]
+async fn a_branch_at_a_stopped_reply_of_a_chat_open_in_a_terminal_goes_as_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let later = dir.path().join("later.ndjson");
+    std::fs::write(
+        &later,
+        whole_reply("into the terminal's session").join("\n"),
+    )
+    .unwrap();
+    let extra = format!(
+        "FAKE_CLAUDE_HOLD=1 FAKE_CLAUDE_LATER_FIXTURE='{}'",
+        later.display()
+    );
+    let env = crate::spawned::chat(&half_a_reply(), &extra).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let started = c.start(root, "count").await.unwrap();
+    let stopped = started["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::AssistantDelta { .. }))
+        .await;
+    c.call("turn.cancel", json!({"node_id": stopped})).await;
+    c.finished(stopped).await;
+    next_process_plays(&env, &whole_reply("three"));
+    let session = sid_of(&c.nodes(pid).await, stopped);
+    let terminal = Terminal::start();
+    write_open(env.dir.path(), 7, &terminal.has_open(&session).to_string());
+    let draft = draft_below(&mut c, pid, stopped).await;
+    c.turn(draft, "another way").await;
+    assert_eq!(spawns(&env), 2, "log:\n{}", env.log());
+    let told = is_told_as_text(&env, 1);
+    for once in ["count", "one, two", "another way"] {
+        assert_eq!(told.matches(once).count(), 1, "{once}: {told}");
     }
 }
 
