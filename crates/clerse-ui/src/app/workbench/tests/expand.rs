@@ -283,15 +283,11 @@ fn a_file_row_in_full_screen_puts_the_chat_back_to_show_its_card(cx: &mut TestAp
         None,
         "the card that stands there already"
     );
-}
 
-#[gpui::test]
-fn a_call_with_no_card_keeps_the_chat_in_full_screen(cx: &mut TestAppContext) {
-    let (wb, cx) = open_chat(cx);
     tool_ran(&wb, cx, "g", "Grep", json!({"pattern": "x"}));
     full_screen(&wb, cx);
-    wb.update(cx, |t, cx| t.open_tool(2, 0, cx));
-    assert_eq!(expanded(&wb, cx), Some(1));
+    wb.update(cx, |t, cx| t.open_tool(2, 1, cx));
+    assert_eq!(expanded(&wb, cx), Some(1), "a Grep has no card to show");
 }
 
 #[gpui::test]
