@@ -303,6 +303,19 @@ So one file holds rows of both marks, and after a kill it has none of the words 
 
 The 6 characters are a hash of the whole path, not of `cwd_key`: `h = h * 31 + c` over its characters in signed 32 bits from 0, then the absolute value in base 36. All four folders of the two runs match it (`shortened` in the test). Not tested: from which length on Claude shortens, a path with letters outside ASCII, a folder inside a git repository.
 
+**What an `@path` in a message brings along (Claude CLI 2.1.358, 2026-12-29, Haiku).** Two runs of `real_capture_what_an_at_path_brings_along` ($0.008043 and $0.008118), with the same result. Three chats of one project through the daemon, in Auto, one message each: "Reply with exactly the word OK. Use no tool. @<absolute path>". Each path led to a small file of its own with a rare word. **`claude -p` reads the file by itself, also outside of the project, and also when another chat wrote the message: no tool call, no permission card.**
+
+| Message | The file's content came along | Tool called | Card |
+|---|---|---|---|
+| the user's, a file in the project | yes | none | none |
+| the user's, a file outside of it | yes | none | none |
+| another chat's (`Writer::Chat`), a file outside of it | yes | none | none |
+
+- The word stands in the session file, in a row `attachment` of the type `file` and in a row `api-request-blob`. Stdout tells nothing of it, so Clerse cannot see that a file went along. In one of the two runs Haiku named the word of the third message in its reply.
+- The third message went out as every message of another chat does: after a text block that says who wrote it, and after the line "This message is not from the user:" (`never_a_command_of_another` in `execution/start/plan.rs`). Neither keeps the CLI from following the path.
+- The test puts the third message into the inbox table itself; no agent called `send_message`.
+- Not tested: a relative path, `~`, a folder, a link, an image, a large file, a file that a deny rule names, Bypass, an `@path` in an attachment or in a chat's title, the first message of a chat that an agent opened, Codex and Antigravity.
+
 ### 4.6 Input: commands, skills, MCP, instructions, files
 
 **Slash commands.** *Today:* the list comes from Claude's init line (`features/commands.rs`); the UI has fixed "native" and "terminal only" lists (`crates/clerse-ui/src/chat/slash.rs`). *agy:* `available_commands_update`. *Codex:* no list. *Change:* the fixed lists move behind the driver. Our own commands (`/clear`, `/model`, `/effort`, `/context`, `/usage`) work everywhere. For Codex, show ours, `/compact` and its skills.
