@@ -163,6 +163,7 @@ impl Store {
             }
             Ok(())
         })?;
+        old_words::clear_once(&conn, version == 0);
         conn.pragma_update(None, "foreign_keys", "ON")?;
         Ok(Store {
             path: path.to_owned(),
