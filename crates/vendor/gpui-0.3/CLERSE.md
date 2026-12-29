@@ -26,8 +26,8 @@ the port is, its numbers and what fails: `docs/status/gpui-0.3.md`.
   `SpriteAnimationId::LETTER`.
 - `gpui_platform_linux/src/linux/wayland/{client,window}.rs`: keys and modifiers before a keymap are ignored; a window begins
   opaque with server decorations.
-- `gpui_platform_linux/src/linux/wayland/clipboard.rs`: files copied on the clipboard (`text/uri-list`) are read as
-  `ExternalPaths`, with their text after them; X11 is still missing.
+- `gpui_platform_linux/src/linux/{wayland,x11}/clipboard.rs`, `platform.rs` (`files_in`): files copied on the clipboard
+  (`text/uri-list`) are read as `ExternalPaths`, with their text after them.
 
 ## Only here
 

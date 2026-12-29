@@ -47,7 +47,8 @@ use x11rb::{
     wrapper::ConnectionExt as _,
 };
 
-use gpui::{ClipboardItem, Image, ImageFormat, hash};
+use crate::linux::platform::files_in;
+use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
 use gpui_util::collections::FxHashMap;
 use strum::IntoEnumIterator;
 
@@ -79,7 +80,7 @@ x11rb::atom_manager! {
         TEXT_MIME_UNKNOWN: b"text/plain",
 
         // HTML: b"text/html",
-        // URI_LIST: b"text/uri-list",
+        URI_LIST: b"text/uri-list",
 
         PNG__MIME: ImageFormat::mime_type(ImageFormat::Png ).as_bytes(),
         JPEG_MIME: ImageFormat::mime_type(ImageFormat::Jpeg).as_bytes(),
@@ -1025,24 +1026,21 @@ impl Clipboard {
     }
 
     pub(crate) fn get_any(&self, selection: ClipboardKind) -> Result<ClipboardItem> {
+        if let Some(files) = self.read_files(selection) {
+            return Ok(files);
+        }
+
         let image_entries = ImageFormat::iter()
             .map(|format| (self.image_format_atom(format), format))
             .collect::<Vec<_>>();
 
-        let text_format_atoms: &[Atom] = &[
-            self.inner.atoms.UTF8_STRING,
-            self.inner.atoms.UTF8_MIME_0,
-            self.inner.atoms.UTF8_MIME_1,
-            self.inner.atoms.STRING,
-            self.inner.atoms.TEXT,
-            self.inner.atoms.TEXT_MIME_UNKNOWN,
-        ];
+        let text_format_atoms = self.text_format_atoms();
 
         // image formats first, as they are more specific, and read will return the first
         // format that the contents can be converted to
         let mut format_atoms = Vec::with_capacity(image_entries.len() + text_format_atoms.len());
         format_atoms.extend(image_entries.iter().map(|(atom, _)| *atom));
-        format_atoms.extend_from_slice(text_format_atoms);
+        format_atoms.extend_from_slice(&text_format_atoms);
 
         let result = self.inner.read(&format_atoms, selection)?;
 
@@ -1063,12 +1061,42 @@ impl Clipboard {
             }
         }
 
-        let text = if result.format == self.inner.atoms.STRING {
+        self.text_from(result)
+    }
+
+    /// The files on the clipboard, and after them their names as text for who takes only that.
+    fn read_files(&self, selection: ClipboardKind) -> Option<ClipboardItem> {
+        let list = self
+            .inner
+            .read(&[self.inner.atoms.URI_LIST], selection)
+            .ok()?;
+        let files = files_in(str::from_utf8(&list.bytes).ok()?)?;
+        let mut entries = vec![ClipboardEntry::ExternalPaths(files)];
+        let text = self.inner.read(&self.text_format_atoms(), selection);
+        if let Ok(text) = text.and_then(|text| self.text_from(text)) {
+            entries.extend(text.into_entries());
+        }
+        Some(ClipboardItem { entries })
+    }
+
+    fn text_format_atoms(&self) -> [Atom; 6] {
+        [
+            self.inner.atoms.UTF8_STRING,
+            self.inner.atoms.UTF8_MIME_0,
+            self.inner.atoms.UTF8_MIME_1,
+            self.inner.atoms.STRING,
+            self.inner.atoms.TEXT,
+            self.inner.atoms.TEXT_MIME_UNKNOWN,
+        ]
+    }
+
+    fn text_from(&self, data: ClipboardData) -> Result<ClipboardItem> {
+        let text = if data.format == self.inner.atoms.STRING {
             // ISO Latin-1
             // See: https://stackoverflow.com/questions/28169745/what-are-the-options-to-convert-iso-8859-1-latin-1-to-a-string-utf-8
-            result.bytes.into_iter().map(|c| c as char).collect()
+            data.bytes.into_iter().map(|c| c as char).collect()
         } else {
-            String::from_utf8(result.bytes).map_err(|_| Error::ConversionFailure)?
+            String::from_utf8(data.bytes).map_err(|_| Error::ConversionFailure)?
         };
         Ok(ClipboardItem::new_string(text))
     }
@@ -1290,7 +1318,7 @@ impl Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{ClipboardEntry, ClipboardString, ExternalPaths};
+    use gpui::{ClipboardString, ExternalPaths};
     use std::io::{BufRead as _, BufReader};
     use std::process::{Child, Command, Stdio};
 
