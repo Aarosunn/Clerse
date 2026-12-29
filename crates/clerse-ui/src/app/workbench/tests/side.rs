@@ -372,6 +372,23 @@ fn a_no_with_a_reason_is_typed_where_it_was_clicked(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_reason_moves_along_to_the_other_window_of_its_card(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![agent(10, 2, "Reader")], cx);
+    wb.update(cx, |t, cx| t.open_side(CHAT, 10, cx));
+    incoming(&wb, cx, asks());
+    settle(&wb, cx);
+    let agents = side_win(SideKind::Agents, 10);
+    for (on, there) in [(1, ""), (agents, "because"), (1, "because")] {
+        wb.update_in(cx, |t, w, cx| t.start_perm_reply(Some(on), w, cx));
+        let typed = super::two_wait::words_typed(&wb, cx);
+        assert_eq!(typed.as_deref(), Some(there), "{on}");
+        if there.is_empty() {
+            cx.simulate_input("because");
+        }
+    }
+}
+
+#[gpui::test]
 fn undoing_a_redone_step_keeps_a_tab_opened_in_between(cx: &mut TestAppContext) {
     let agents = vec![agent(10, 2, "Reader"), agent(11, 2, "Writer")];
     let (wb, cx) = open_with(agents, cx);

@@ -361,3 +361,38 @@ fn a_slow_click_in_another_chat_answers_there(cx: &mut TestAppContext) {
         "its chat is the selected one now"
     );
 }
+
+pub(super) fn words_typed(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<String> {
+    draw(cx);
+    wb.read_with(cx, |t, cx| {
+        let field = t.perm_reply.as_ref()?.input.read(cx);
+        Some(field.content.to_string())
+    })
+}
+
+#[gpui::test]
+fn the_words_on_a_card_stay_when_the_field_of_another_opens(cx: &mut TestAppContext) {
+    let (wb, cx) = three_windows(cx);
+    comes(&wb, cx, at("one", 2));
+    comes(&wb, cx, at("two", 8));
+    comes(&wb, cx, question("asks", 6));
+    pause(&wb, cx);
+    for (id, key, there, typed) in [
+        ("one", "r", "", "keep the old näme"),
+        ("two", "r", "", "not this file"),
+        ("one", "r", "keep the old näme", " please"),
+        ("asks", "3", "", "neither"),
+        ("two", "r", "not this file", ""),
+        ("asks", "3", "neither", ""),
+        ("one", "r", "keep the old näme please", ""),
+    ] {
+        if id == "asks" {
+            select(&wb, cx, 5);
+        }
+        click_decision_of(&wb, cx, id, key);
+        assert_eq!(words_typed(&wb, cx).as_deref(), Some(there), "{id}");
+        assert_eq!(active(&wb, cx), [id]);
+        cx.simulate_input(typed);
+    }
+    assert_eq!(responses(&sent(&wb, cx)), []);
+}
