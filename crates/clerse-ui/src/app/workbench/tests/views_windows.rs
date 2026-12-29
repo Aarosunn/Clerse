@@ -412,7 +412,7 @@ fn a_tab_behind_has_the_fill_of_its_cards_while_their_chat_is_selected(cx: &mut 
     is_filled(cx, "views-tab-1", VIEW_CARD_OWN_TAB);
     is_filled(cx, "views-tab-2", VIEW_TAB);
     press(cx, view_win(2));
-    is_filled(cx, "views-tab-1", STACK_TAB_FILL);
+    is_filled(cx, "views-tab-1", STACK_TAB_FILL.claude);
     is_filled(cx, "views-tab-2", BRICK);
 }
 

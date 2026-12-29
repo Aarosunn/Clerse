@@ -428,9 +428,10 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
     };
 
     let dim = |s: SectionId| (scene.windows.iter()).all(|w| w.section != Some(s) || w.clay);
-    let picked = (scene.windows.iter()).find(|w| Some(w.id) == scene.selected);
+    let side = (scene.windows.iter()).find(|w| w.side.head.as_ref().is_some_and(|h| h.lit));
+    let picked = side.or_else(|| (scene.windows.iter()).find(|w| Some(w.id) == scene.selected));
     let agent_of = |s: SectionId, chat: clerse_protocol::NodeId| {
-        if scene.views_lit {
+        if scene.views_lit && side.is_none() {
             return ui::AgentLook::Claude;
         }
         let id = (picked.filter(|w| w.section == Some(s))).map_or(chat as WinId, |w| w.id);

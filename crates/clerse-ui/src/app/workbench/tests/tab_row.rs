@@ -301,7 +301,7 @@ fn a_tab_with_own_cards_has_their_fill_in_its_whole_shape(cx: &mut TestAppContex
     super::zoom_places::with_fonts(cx);
     let (view, cx) = row(3, cx);
     rest(&view, cx);
-    is_filled(cx, "agent-tab-2", STACK_TAB_FILL);
+    is_filled(cx, "agent-tab-2", STACK_TAB_FILL.claude);
     is_inked(cx, "agent-tab-2", STACK_TAB_TEXT);
 
     view.update(cx, |t, _| t.own = Some(2));
@@ -310,18 +310,18 @@ fn a_tab_with_own_cards_has_their_fill_in_its_whole_shape(cx: &mut TestAppContex
         .advance_clock(std::time::Duration::from_millis(60));
     draw(cx);
     let own = format!("{:?}", gpui::Background::from(color(VIEW_CARD_OWN_TAB)));
-    let rest_fill = format!("{:?}", gpui::Background::from(color(STACK_TAB_FILL)));
+    let rest_fill = format!("{:?}", gpui::Background::from(color(STACK_TAB_FILL.claude)));
     let half = tab_shapes(cx, "agent-tab-2", " path ");
     let ended = [&own, &rest_fill].map(|end| half[0].0.contains(end));
     assert_eq!(ended, [false, false], "it fades: {half:?}");
     rest(&view, cx);
     is_filled(cx, "agent-tab-2", VIEW_CARD_OWN_TAB);
-    is_filled(cx, "agent-tab-3", STACK_TAB_FILL);
+    is_filled(cx, "agent-tab-3", STACK_TAB_FILL.claude);
     is_inked(cx, "agent-tab-2", VIEW_CARD_OWN_TEXT);
 
     view.update(cx, |t, _| t.own = Some(1));
     rest(&view, cx);
-    is_filled(cx, "agent-tab-2", STACK_TAB_FILL);
+    is_filled(cx, "agent-tab-2", STACK_TAB_FILL.claude);
     is_inked(cx, "agent-tab-2", STACK_TAB_TEXT);
     is_filled(cx, "agent-tab-1", VIEW_TAB);
 }
@@ -340,11 +340,11 @@ fn the_pointer_on_a_tab_with_own_cards_leaves_its_fill(cx: &mut TestAppContext) 
     on(cx, "agent-tab-3");
     let fills = tab_shapes(cx, "agent-tab-3", " path ");
     assert_eq!(fills.len(), 2, "the grey of a hover: {fills:?}");
-    assert_eq!(quads(cx, STACK_TAB_HOVER_FILL), 1, "under the x");
+    assert_eq!(quads(cx, STACK_TAB_HOVER_FILL.claude), 1, "under the x");
 
     on(cx, "agent-tab-2");
     is_filled(cx, "agent-tab-2", VIEW_CARD_OWN_TAB);
     is_inked(cx, "agent-tab-2", VIEW_CARD_OWN_TEXT);
-    assert_eq!(quads(cx, STACK_TAB_HOVER_FILL), 0);
+    assert_eq!(quads(cx, STACK_TAB_HOVER_FILL.claude), 0);
     assert_eq!(quads(cx, VIEW_CARD_OWN_TAB), 1, "under the x");
 }

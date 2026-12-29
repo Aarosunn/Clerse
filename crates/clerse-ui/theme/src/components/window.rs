@@ -649,7 +649,7 @@ impl RenderOnce for WindowFrame {
             let n = shown.iter().filter(|&&b| b).count() as f32;
             let keep = look.right + n * (look.glyph + 2. * look.btn_pad + look.gap) - look.gap;
             tab_slot(
-                row.into_any_element(),
+                row.agent(self.agent).into_any_element(),
                 keep.max(0.) + pill_w + super::tab_row::ROW_CLEAR,
             )
             .into_any_element()
