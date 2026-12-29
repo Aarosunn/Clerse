@@ -72,7 +72,7 @@ pub enum Click {
     RulesPick(ProjectId, clerse_protocol::RulesGo),
     RemoveRule(i64),
     StopShell(clerse_protocol::ShellId),
-    Folder(ProjectId),
+    Folder(clerse_protocol::FolderAnswered),
     PageRow(usize),
     Dismiss,
     UsageFold(AccountId),
@@ -259,7 +259,9 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             st.row = FIRST_RULE + i;
             remove_rule(st, live, i)
         }
-        Click::Folder(id) => on_permissions(st).then(|| turn_folder(live, id)).flatten(),
+        Click::Folder(shown) => (on_permissions(st))
+            .then(|| turn_folder(live, &shown))
+            .flatten(),
         Click::PageRow(i) => {
             if on_permissions(st) {
                 st.sheet.zone = SheetZone::Page;

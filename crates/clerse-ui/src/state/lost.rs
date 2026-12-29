@@ -695,11 +695,16 @@ impl Model {
             Call::AllowRuleRestore { rule_id } => rule(*rule_id),
             Call::FolderAnswer {
                 project_id,
+                path,
                 driver,
                 answer,
                 ..
             } => (self.folders.iter())
-                .any(|f| (f.project_id, f.driver, f.answer) == (*project_id, *driver, *answer)),
+                .filter(|f| match path {
+                    Some(_) => f.path == *path,
+                    None => f.project_id == *project_id,
+                })
+                .any(|f| (f.driver, f.answer) == (*driver, *answer)),
             Call::ProjectAdd { path, .. } => {
                 (self.projects.iter()).any(|p| p.path == path.trim_end_matches('/'))
             }
