@@ -1,6 +1,7 @@
 mod hand;
 
 use clerse_math::cursor::Cursor;
+use clerse_math::doc::FORMULA;
 use clerse_math::edit::{Editor, Go, can_be_math};
 use hand::typed;
 use proptest::prelude::*;
@@ -227,6 +228,38 @@ fn no_button_and_no_dots_offer_a_formula_between_dollars() {
     let dotted = editor.unsure().into_iter();
     let dotted: Vec<String> = dotted.map(|range| editor.doc().text_of(range)).collect();
     assert_eq!(dotted, ["(12/25)", "(24/7)"]);
+}
+
+fn assert_no_math_offered(mut editor: Editor, from: usize, to: usize) {
+    editor.place(Cursor::top(from), false);
+    editor.place(Cursor::top(to), true);
+    let (text, had) = (editor.text(), formulas(&editor));
+    assert_eq!(editor.selection_turns_into(), None, "{text} {from}..{to}");
+    editor.toggle();
+    assert_eq!(editor.text(), text, "{from}..{to}");
+    assert_eq!(formulas(&editor), had, "{text} {from}..{to}");
+    assert_eq!(editor.selection(), Some((vec![], from..to)), "{text}");
+}
+
+#[test]
+fn no_formula_is_offered_where_it_would_make_two_prices_a_pair() {
+    let text = "$5(12/25)a/b$5";
+    let chars: Vec<char> = text.chars().collect();
+    for to in 2..=12 {
+        assert!(!can_be_math(&chars, &(1..to)), "1..{to}");
+        for editor in [typed(text), Editor::load(text)] {
+            assert_eq!(editor.text(), text);
+            assert_no_math_offered(editor, 1, to);
+        }
+    }
+
+    let editor = typed("$5, sqrt($5");
+    assert_eq!(editor.text(), "$5, \\(\\sqrt{}\\)$5");
+    assert_eq!(formulas(&editor), 1);
+    let end = editor.doc().cells.len();
+    let chars: Vec<char> = format!("$5, {FORMULA}$5").chars().collect();
+    assert!(!can_be_math(&chars, &(end - 1..end)));
+    assert_no_math_offered(editor, end - 1, end);
 }
 
 #[test]
