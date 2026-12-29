@@ -260,7 +260,8 @@ async fn a_child_runs_on_the_named_account_and_its_answer_comes_back() {
     assert!(!argv.contains("--mcp-config"), "an agent starts none");
     assert!(!argv.contains("--name"), "{argv}");
     let told = &log_of(&env, "stdin ")[0];
-    let note = "You were started by another chat. Your last message is returned to it.";
+    let note = "You were started by another chat and go on also when its reply is over. \
+                It fetches your last message.";
     assert!(told.contains(note) && told.contains("How many files are here?"));
 
     assert_eq!(agent.status, AgentStatus::Done);
@@ -664,37 +665,21 @@ async fn a_child_that_failed_says_why_in_its_record() {
 
 #[tokio::test]
 async fn a_finished_parent_leaves_none_running() {
-    let input = json!({"name": "n", "task": "t", "account": 2});
-    let lines = [
-        init_line(),
-        spawn_line("t1", input.clone()),
-        ask_line("hold on"),
-        result_line("I did not wait."),
-    ];
-    let env = chat(&lines, "").await;
-    let mut c = env.client().await;
-    second_account(&env, &mut c, &[init_line(), bash_line()], HOLD).await;
-    let (_, root) = c.setup(&env.proj()).await;
-    let reply = calls(&mut c, root, "go", 1).await;
+    let (env, mut c, _, root) = chat_of_helpers(&[result_line("I did not wait.")]).await;
+    let first = holds(&mut c, root).await;
     let mut mcp = Mcp::start(&env.argv(0)).await;
-    let ask = c.control_request().await;
-    let id = mcp.spawn(&input).await.unwrap();
-    works(&mut c, id).await;
-    assert_eq!((ask.node_id, ask.agent_id), (reply, None));
-    let yes = json!({"request_id": ask.request_id, "decision": "allow"});
-    c.call("permission.respond", yes).await;
-    let agent = ended(&mut c, id).await;
-    assert_eq!(agent.status, AgentStatus::Stopped);
+    let id = mcp.spawn(&on_second("n")).await.unwrap();
+    let asks = asks_of(&mut c, id).await;
+    is_over(&mut c, &first).await;
+    done(&mut c, id, &asks).await;
     all_gone(&env).await;
 
     let why = mcp.call("agent_result", json!({"agents": [id]})).await;
     assert!(why.unwrap_err().contains("no reply of this chat runs"));
-    let work = c.call("daemon.version", json!({})).await;
-    assert_eq!(
-        (&work["turns"], &work["agents"]),
-        (&json!(0), &json!(0)),
-        "{work}"
-    );
+    assert_eq!(work(&mut c).await, (json!(0), json!(0)));
+    let agent = agents(&mut c, root).await.remove(0);
+    assert_eq!(agent.parent_node_id, first.reply);
+    assert_eq!(agent.answer.as_deref(), Some("Three files."));
 }
 
 #[tokio::test]
@@ -1273,6 +1258,39 @@ async fn a_result_is_offered_until_a_reply_that_stands_has_it() {
     tools = Latest::of(&env, Some(tools)).await;
     assert_eq!(collected(&mut tools.mcp).await, Err(NONE_LEFT.into()));
     is_over(&mut c, &last).await;
+}
+
+#[tokio::test]
+async fn a_result_collected_twice_stays_with_the_first_and_an_older_one_goes_by_number() {
+    let (env, mut c, pid, root) = chat_of_helpers(&[result_line("ok")]).await;
+    let first = holds(&mut c, root).await;
+    let mut tools = Latest::of(&env, None).await;
+    let id = tools.mcp.spawn(&on_second("n")).await.unwrap();
+    let asks = asks_of(&mut c, id).await;
+    done(&mut c, id, &asks).await;
+    let answer = json!([[id, "done", "Three files."]]);
+    assert_eq!(collected(&mut tools.mcp).await, Ok(answer.clone()));
+    is_over(&mut c, &first).await;
+
+    let second = holds(&mut c, first.reply).await;
+    tools = Latest::of(&env, Some(tools)).await;
+    let by_number = json!({"agents": [id]});
+    let again = tools.mcp.call("agent_result", by_number.clone()).await;
+    assert_eq!(again.unwrap()["agents"][0]["answer"], "Three files.");
+    is_over(&mut c, &second).await;
+    let nodes = c.nodes(pid).await;
+    let asked = nodes.iter().find(|n| n.id == second.reply).unwrap();
+    let retry = json!({"node_id": asked.parent_id.unwrap()});
+    c.call("turn.resend", retry).await;
+    c.control_request().await;
+    tools = Latest::of(&env, Some(tools)).await;
+    let none = Err(NONE_LEFT.to_owned());
+    assert_eq!(collected(&mut tools.mcp).await, none, "the first has it");
+
+    env.db().run("DELETE FROM settings WHERE key = 'given_to'");
+    assert_eq!(collected(&mut tools.mcp).await, none, "nobody noted it");
+    let older = tools.mcp.call("agent_result", by_number).await;
+    assert_eq!(older.unwrap()["agents"][0]["answer"], "Three files.");
 }
 
 #[tokio::test]

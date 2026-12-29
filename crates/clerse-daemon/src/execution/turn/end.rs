@@ -35,7 +35,7 @@ impl Turn {
             End::Interrupted => (EndReason::Cancelled, None, Some("cancelled".to_owned())),
             End::Completed => (EndReason::Completed, None, None),
         };
-        self.stop_agents();
+        self.start_no_more();
         let is_error = error.is_some();
         let cost_usd = per_turn_cost(turn.cost_turn, turn.cost_session, self.cost_base);
         let cost_usd = self.with_own_cost(cost_usd);
@@ -172,7 +172,7 @@ impl Turn {
             gone.for_log()
         );
         let (reason, msg) = (gone.reason, gone.message);
-        self.stop_agents();
+        self.start_no_more();
         self.node.status = NodeStatus::Error;
         let held = self.spawned.as_mut().and_then(|a| a.held.take_cost());
         self.own_cost += held.unwrap_or(0.0);

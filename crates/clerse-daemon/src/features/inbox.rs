@@ -206,18 +206,20 @@ pub(crate) fn stop(
     let _order = app.clear_changes();
     let only = node.map(|id| mode::window_head(&app.store, id));
     let only = only.transpose()?;
+    let mut helpers = Ok(());
     for &head in waited_before
         .iter()
         .filter(|h| only.is_none_or(|o| o == **h))
     {
         let replied = app.cancel_turns(Some(head));
+        helpers = helpers.and(app.stop_helpers_in_window_of(head));
         let inbox = app.store.chat_inbox(head).map_err(internal)?;
         let waits = inbox.waiting.iter().any(|m| !m.goes_along);
         if inbox.paused.is_none() && (replied || waits) {
             pause(app, head, Pause::Stopped, None)?;
         }
     }
-    Ok(())
+    helpers
 }
 
 pub(crate) fn reply_stopped(app: &App, heads: &[NodeId]) -> Result<(), RpcError> {

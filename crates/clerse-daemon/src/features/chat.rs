@@ -250,6 +250,7 @@ pub(crate) async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcE
                 }
             }
             if running.is_empty() {
+                app.stop_helpers(|reply| Ok(ids.contains(&reply)))?;
                 let prompts_went = saved_prompts::windows_among(app, node.project_id, &ids);
                 app.store.soft_delete_node(node_id).map_err(internal)?;
                 app.live.end_resting(|tip| ids.contains(&tip));

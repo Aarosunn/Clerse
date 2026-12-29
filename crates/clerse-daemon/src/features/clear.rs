@@ -52,6 +52,7 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
             "cannot clear while a turn is running in this window",
         ));
     }
+    app.stop_helpers_in_window_of(head)?;
     let nodes = app.store.window_nodes(head).map_err(internal)?;
 
     for (id, _) in mode::idle_in(app, head)? {

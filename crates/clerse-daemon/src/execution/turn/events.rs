@@ -141,11 +141,11 @@ impl Turn {
         }
     }
 
-    pub(super) fn stop_agents(&mut self) {
+    pub(super) fn start_no_more(&mut self) {
         if let Some(calls) = self.calls.take() {
             calls.over();
         }
-        self.app.stop_agents(self.node.id);
+        self.app.close_starts(self.node.id);
     }
 
     fn tool_end(&mut self, tool: ToolEnd) {
