@@ -242,7 +242,6 @@ pub(super) fn plan(
         .flatten();
     let point = tip.as_ref().map(|tip| app.store.resume_point(tip.id));
     let point = point.transpose().map_err(internal)?.flatten();
-    let is_from_the_terminal = point.is_some();
     let session = history.session(tip.as_ref(), point.is_some());
     let cost_base = match &session {
         Some(_) if place.caught.is_some_and(Caught::hides_the_total) => None,
@@ -308,7 +307,7 @@ pub(super) fn plan(
     }
 
     let unfinished = tip.filter(|n| {
-        was_cut_short(n) && n.content.session_cost_usd.is_none() && !is_from_the_terminal
+        was_cut_short(n) && n.content.session_cost_usd.is_none() && !n.content.from_session_file
     });
     let told = if let (true, Some(reply)) = (resumes, unfinished) {
         Told::just(&history.cut_off(reply.id, &typed)?)

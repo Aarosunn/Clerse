@@ -2474,6 +2474,11 @@ fn a_session_is_opened_by_its_id_and_its_replies_say_where_they_are_from() {
     let read: Request = serde_json::from_value(request.clone()).unwrap();
     assert_eq!(serde_json::to_value(&read).unwrap(), request);
 
+    let (opened, sent) = (SessionOpened { chat_id: 9 }, json!({"chat_id": 9}));
+    assert_eq!(serde_json::to_value(opened).unwrap(), sent);
+    let read: SessionOpened = serde_json::from_value(sent).unwrap();
+    assert_eq!(read, opened);
+
     let from_file = json!({"text": "", "from_session_file": true});
     let read: NodeContent = serde_json::from_value(from_file.clone()).unwrap();
     assert_eq!(serde_json::to_value(&read).unwrap(), from_file);

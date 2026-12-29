@@ -1,12 +1,12 @@
 use super::{Added, Opened, SessionEnd};
+use crate::App;
 use crate::data::store::{AccountRow, Along, FirstRepos, Starts, Store};
 use crate::features::clear::clear_window;
 use crate::features::describe::on_turn_completed;
-use crate::features::transcripts::cwd_key;
-use crate::{
-    App, SessionMessage, SessionMessages, SessionRead, SessionReply, SessionSaid,
-    read_session_messages,
+use crate::features::session_messages::{
+    SessionMessage, SessionMessages, SessionRead, SessionReply, SessionSaid, read_session_messages,
 };
+use crate::features::transcripts::cwd_key;
 use clerse_protocol::{
     Agent, Author, Driver, EndReason, FIRST_ACCOUNT, Node, NodeContent, NodeId, NodeStatus,
     PermissionMode, ProjectId, Replayed, Role, ToolCall, ToolOutput,
@@ -234,8 +234,11 @@ impl Canvas {
 
     fn all_rows(&self) -> Vec<String> {
         let mut rows = vec![];
-        for table in ["nodes", "attachments", "tool_outputs", "settings", "asides"] {
-            let db = self.store().db();
+        let db = self.store().db();
+        let tables = "SELECT name FROM sqlite_schema WHERE type = 'table'";
+        let mut tables = db.prepare(tables).unwrap();
+        let tables = tables.query_map([], |r| r.get::<_, String>(0)).unwrap();
+        for table in tables.map(Result::unwrap) {
             let mut stmt = db.prepare(&format!("SELECT * FROM {table}")).unwrap();
             let columns = stmt.column_count();
             let read = stmt.query_map([], |r| {
@@ -288,6 +291,7 @@ fn reply(row: usize, text: &str, calls: &[&str]) -> SessionMessage {
 
 fn told(grown: Vec<SessionMessage>, new: Vec<SessionMessage>) -> SessionMessages {
     SessionMessages {
+        name: None,
         grown,
         new,
         left: vec![],
@@ -300,6 +304,13 @@ fn said(message: &SessionMessage) -> &SessionReply {
     match &message.said {
         SessionSaid::Reply(reply) => reply,
         SessionSaid::Person { text, .. } => panic!("the person said {text:?}"),
+    }
+}
+
+fn stored(message: &SessionMessage) -> NodeContent {
+    NodeContent {
+        from_session_file: true,
+        ..said(message).content.clone()
     }
 }
 
@@ -363,7 +374,7 @@ fn opening_gives_messages_whole_outputs_a_picture_and_the_times_of_the_file() {
     }
 
     let answer = said(&read[1]);
-    assert_eq!(c.node(ids[1]).content, answer.content);
+    assert_eq!(c.node(ids[1]).content, stored(&read[1]));
     assert_eq!(answer.whole_outputs["call"].text, long("all of it"));
     let whole = c.store().output(ids[1], "call").unwrap();
     assert_eq!(whole.as_ref(), answer.whole_outputs.get("call"));
@@ -594,10 +605,13 @@ fn every_message_has_one_reply_and_every_reply_a_message() {
     for reply in nodes.iter().filter(|n| n.role == Role::Assistant) {
         assert_eq!(reply.claude_session_id.as_deref(), Some(ID));
     }
-    assert_eq!(
-        (&nodes[3].content, &nodes[11].content),
-        (&stopped(), &stopped())
-    );
+    let without_an_answer = NodeContent {
+        from_session_file: true,
+        ..stopped()
+    };
+    for reply in [3, 11] {
+        assert_eq!(nodes[reply].content, without_an_answer);
+    }
     let woken = NodeContent {
         text: "Claude went on by itself".into(),
         woken: true,
@@ -812,12 +826,9 @@ fn a_late_answer_fills_the_empty_reply_and_then_grows_whole() {
 
     let half = c.runs("call", &long("first"));
     assert_eq!(c.catch_up(head), [empty]);
-    let stored = c.node(empty);
-    assert_eq!(&stored.content, &said(&c.read(None).new[3]).content);
-    assert_eq!(
-        (stored.status, stored.created_at),
-        (NodeStatus::Done, time(4))
-    );
+    let late = c.node(empty);
+    assert_eq!(late.content, stored(&c.read(None).new[3]));
+    assert_eq!((late.status, late.created_at), (NodeStatus::Done, time(4)));
     assert_eq!(c.end(empty).read_after, Some(half));
     let output = |call| c.store().output(empty, call).unwrap().map(|o| o.text);
     assert_eq!(output("call").unwrap(), long("first"));
@@ -836,7 +847,7 @@ fn a_late_answer_fills_the_empty_reply_and_then_grows_whole() {
     let whole = NodeContent {
         hidden: true,
         display_text: Some("as the user wrote it".into()),
-        ..said(&c.read(None).new[3]).content.clone()
+        ..stored(&c.read(None).new[3])
     };
     let grown = c.node(empty);
     assert_eq!(grown.content, whole);
@@ -979,7 +990,7 @@ fn only_the_reply_that_grew_is_changed() {
     let grown = same_time(reply(9, "text more", &["a", "b", "c"]));
     let first = c.store().window_line_ids(head).unwrap()[1];
     assert_eq!(grows(grown.clone()), [first]);
-    assert_eq!(c.node(first).content, said(&grown).content);
+    assert_eq!(c.node(first).content, stored(&grown));
     assert_eq!(c.store().resume_point(first).unwrap(), Some(uuid(9)));
     assert_eq!(grows(grown), NOTHING, "told a second time");
     assert_eq!(c.store().resume_point(ours).unwrap(), None);
@@ -1131,4 +1142,30 @@ fn a_whole_output_with_an_edit_keeps_its_files() {
         panic!("{opened:?}");
     };
     assert_eq!(c.store().output(c.tip(head), "edit").unwrap(), Some(whole));
+}
+
+#[test]
+fn nothing_of_an_opened_session_is_left_when_its_chat_is_erased() {
+    let mut c = Canvas::new();
+    let source = json!({"type": "base64", "media_type": "image/png", "data": PICTURE});
+    let picture = json!({"type": "image", "source": source});
+    c.asks(
+        TERMINAL,
+        json!([{"type": "text", "text": "zanzibar"}, picture]),
+    );
+    c.runs("call", &long("zanzibar"));
+    c.says(TERMINAL, "zanzibar");
+    c.asks(TERMINAL, "zanzibar");
+    let Opened::New(head) = c.open_as(Some("zanzibar"), c.read(None).new) else {
+        panic!("new");
+    };
+    let words = [ID, PICTURE, "zanzibar"];
+    let left = || {
+        let rows = c.all_rows();
+        words.map(|word| rows.iter().filter(|row| row.contains(word)).count())
+    };
+    assert_eq!(left(), [2, 1, 4], "{:#?}", c.all_rows());
+    c.store().wipe(head, 1).unwrap().unwrap();
+    assert!(c.store().erase_chat(head).unwrap().is_some());
+    assert_eq!(left(), [0, 0, 0], "{:#?}", c.all_rows());
 }

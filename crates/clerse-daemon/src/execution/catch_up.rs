@@ -1,9 +1,11 @@
 use crate::App;
 use crate::data::store::{Added, SessionEnd};
 use crate::errors::internal;
+use crate::features::session_messages::{
+    LeftRow, SessionMessages, SessionRead, read_session_messages,
+};
 use crate::features::{repos, transcripts};
 use crate::in_time::in_place;
-use crate::{LeftRow, SessionMessages, SessionRead, read_session_messages};
 use clerse_protocol::{Driver, Event, Node, NodeId, Project, RpcError, SessionNote};
 use std::io::ErrorKind;
 use std::path::Path;

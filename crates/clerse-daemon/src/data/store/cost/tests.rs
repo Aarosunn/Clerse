@@ -1053,6 +1053,7 @@ fn only_what_clerse_ran_itself_counts_in_a_chat_opened_from_a_session_file() {
     let head = store.window_head(tip).unwrap().unwrap();
     let end = store.session_end(tip).unwrap().unwrap();
     let read = SessionMessages {
+        name: None,
         grown: vec![],
         new: vec![
             answered(now + 1),

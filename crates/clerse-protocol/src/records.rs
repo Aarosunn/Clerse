@@ -77,6 +77,11 @@ pub struct Session {
     pub messages: u32,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionOpened {
+    pub chat_id: NodeId,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct SessionLine {
     pub line: String,
@@ -422,6 +427,8 @@ pub struct NodeContent {
     /// Assistant node: its session had nothing of the chat, so what was said before went along as text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replayed: Option<Replayed>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_session_file: bool,
     /// User node. Refs, never the bytes (`attachment.get`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentRef>,

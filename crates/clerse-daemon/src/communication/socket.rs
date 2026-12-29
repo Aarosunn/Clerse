@@ -9,8 +9,8 @@ use crate::features::folder::{self, Folder};
 use crate::features::repos::Look;
 use crate::features::{
     accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, describe,
-    files, inbox, links, mode, projects, repos, saved_prompts, session_files, session_line, shells,
-    usage, wipe,
+    files, inbox, links, mode, projects, repos, saved_prompts, session_files, session_line,
+    session_open, shells, usage, wipe,
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
@@ -395,6 +395,7 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ChatClear { .. }
         | Call::ChatWipe { .. }
         | Call::ChatUnwipe { .. }
+        | Call::SessionOpen { .. }
         | Call::ShellStop { .. }
         | Call::ShellTell { .. }
         | Call::DaemonStop { .. } => false,
@@ -775,6 +776,20 @@ fn answer(
             let find = async move { session_files::find(&app_c, project_id).await };
             spawn_late(app, id, late, find, |app, found| {
                 to_value(found.unknown_to(&app.store)?)
+            });
+            None
+        }
+        Call::SessionOpen {
+            project_id,
+            account_id,
+            session_id,
+        } => {
+            let to_store = app.clone();
+            let find = async move {
+                session_open::find(&app_c, project_id, account_id, &session_id).await
+            };
+            spawn_late(app, id, late, find, move |_, found| {
+                to_value(session_open::open(&to_store, found)?)
             });
             None
         }
@@ -1716,6 +1731,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         | Call::RepoAdd { .. }
         | Call::RepoRemove { .. }
         | Call::SessionList { .. }
+        | Call::SessionOpen { .. }
         | Call::SessionElsewhere { .. }
         | Call::ChatWipe { .. }
         | Call::ShellStop { .. }
