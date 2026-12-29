@@ -9,13 +9,13 @@ use crate::viewer::view_win;
 use clerse_protocol::{Aside, NodeStatus, ViewItem};
 
 const PILL: &str = "figure-btw";
-const ASKED: &str = "insert 7 instead";
+pub(super) const ASKED: &str = "insert 7 instead";
 
-fn seven() -> String {
+pub(super) fn seven() -> String {
     TREE.replace("Insert 5", "Insert 7").replace("5*", "7*")
 }
 
-fn with_card(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+pub(super) fn with_card(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     with_card_of(TREE, cx)
 }
 
@@ -34,7 +34,7 @@ fn with_card_of<'a>(
     (wb, cx)
 }
 
-fn ask(wb: &Entity<Workbench>, cx: &mut VisualTestContext, words: &str) -> Vec<Call> {
+pub(super) fn ask(wb: &Entity<Workbench>, cx: &mut VisualTestContext, words: &str) -> Vec<Call> {
     open_btw(wb, cx);
     cx.simulate_input(words);
     cx.simulate_keystrokes("enter");
@@ -66,7 +66,7 @@ fn settle(cx: &mut VisualTestContext) {
     advance_chats(cx, 0.5);
 }
 
-fn answer(id: i64, status: NodeStatus, text: &str) -> Aside {
+pub(super) fn answer(id: i64, status: NodeStatus, text: &str) -> Aside {
     Aside {
         id,
         project_id: 1,
@@ -84,7 +84,7 @@ fn answer(id: i64, status: NodeStatus, text: &str) -> Aside {
     }
 }
 
-fn says(wb: &Entity<Workbench>, cx: &mut VisualTestContext, aside: Aside) -> Vec<Call> {
+pub(super) fn says(wb: &Entity<Workbench>, cx: &mut VisualTestContext, aside: Aside) -> Vec<Call> {
     let ev = Event::AsideUpdated { aside };
     incoming(wb, cx, Incoming::msg(ServerMsg::event(ev)));
     draw(cx);
@@ -101,7 +101,7 @@ fn asked(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Call {
     call.clone()
 }
 
-fn model<T>(
+pub(super) fn model<T>(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
     f: impl FnOnce(&mut crate::state::Model) -> T,

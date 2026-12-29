@@ -228,6 +228,7 @@ fn btw_list_demo(chat: R) -> Div {
         question: s(q),
         answer: s(a),
         full: vec![Block::Paragraph(vec![Inline::plain(a)])],
+        figures: None,
         age: s("2 min ago"),
         open,
         has_branch,

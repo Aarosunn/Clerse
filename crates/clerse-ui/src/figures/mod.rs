@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 
 use clerse_genui::paint::Ruler;
-use clerse_protocol::NodeId;
+use clerse_protocol::{AsideId, NodeId};
 use clerse_theme::components::{AgentLook, DrawFigure, FigureBlock};
 use clerse_theme::motion;
 use gpui::{AnyElement, App, Bounds, IntoElement as _, Pixels, Point, Window};
@@ -65,6 +65,11 @@ pub(crate) fn of_row(figures: &Shared, row: RowId, goes_on: bool) -> DrawFigure 
     let draw: DrawFigure = Rc::new(move |block| in_place_of(&shared, row, goes_on, block));
     (figures.borrow_mut().of_row).insert(row, (goes_on, draw.clone()));
     draw
+}
+
+pub(crate) fn of_aside(figures: &Shared, aside: AsideId, goes_on: bool) -> DrawFigure {
+    let (shared, row) = (Rc::downgrade(figures), RowId::new(aside, RowKind::Other, 0));
+    Rc::new(move |block| in_place_of(&shared, row, goes_on, block))
 }
 
 fn in_place_of(

@@ -349,15 +349,10 @@ pub struct Markdown {
     span: Option<BlockSpan>,
     seen: Option<BlockSeen>,
     trail: Option<Trail>,
-    kept: Option<Kept>,
+    kept: Option<f32>,
+    growing: bool,
     figures: Option<DrawFigure>,
     formulas: Option<FormulaButtons>,
-}
-
-#[derive(Clone, Copy)]
-struct Kept {
-    within: f32,
-    growing: bool,
 }
 
 struct BlockShows {
@@ -408,6 +403,7 @@ pub fn markdown_shared(blocks: Blocks, size: f32) -> Markdown {
         seen: None,
         trail: None,
         kept: None,
+        growing: false,
         figures: None,
         formulas: None,
     }
@@ -458,8 +454,12 @@ impl Markdown {
         self.seen = Some(f);
         self
     }
-    pub fn kept(mut self, within: f32, growing: bool) -> Self {
-        self.kept = Some(Kept { within, growing });
+    pub fn kept(mut self, within: f32) -> Self {
+        self.kept = Some(within);
+        self
+    }
+    pub fn growing(mut self, growing: bool) -> Self {
+        self.growing = growing;
         self
     }
     pub fn new_parts(mut self, new: &NewParts) -> Self {
@@ -499,11 +499,10 @@ impl RenderOnce for Markdown {
                 figures: self.figures.clone(),
                 formulas: self.formulas.clone(),
             };
-            let within = self.kept.map_or(0., |kept| kept.within);
-            let within = u(within).to_pixels(rem);
+            let within = u(self.kept.unwrap_or(0.)).to_pixels(rem);
             let mut el = gpui::kept(("block", i), within, shows, kept_block);
             let last = i + 1 == blocks.len();
-            let keeps = (self.kept).is_some_and(|kept| !last || !(kept.growing || changing));
+            let keeps = self.kept.is_some() && !(last && (self.growing || changing));
             if !keeps || !shown {
                 el = el.instead(draw(lights.as_ref()));
             }
@@ -513,7 +512,7 @@ impl RenderOnce for Markdown {
             el.into_any_element()
         };
         let cx = Ctx {
-            growing: self.fade.is_some() || self.kept.is_some_and(|kept| kept.growing),
+            growing: self.growing || self.fade.is_some(),
             note: self.note.as_ref(),
             figures: self.figures.as_ref(),
             formulas: self.formulas.as_ref(),
