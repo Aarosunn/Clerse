@@ -8,6 +8,7 @@ pub use super::files::TypedInFile;
 pub use super::lost::Of;
 pub use super::lost_answers::LostAnswer;
 pub use super::notes::OtherText;
+pub use super::own_words::OwnWords;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Made {
@@ -124,6 +125,7 @@ pub enum What {
         field: Option<String>,
         so_far: HalfGiven,
     },
+    OwnWords(OwnWords),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

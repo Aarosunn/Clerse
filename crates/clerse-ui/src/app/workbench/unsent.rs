@@ -405,6 +405,11 @@ impl Workbench {
         for (node, what) in m.answers_unsaved() {
             at(node, what, &mut all);
         }
+        let field = self.perm_reply.as_ref();
+        let field = field.map(|r| (&*r.request_id, &*r.input.read(cx).content));
+        for (node, what) in m.own_words_unsent(field) {
+            at(node, what, &mut all);
+        }
         all.extend(m.set_aside.iter().cloned());
         for call in m.never_sent() {
             match call {
@@ -481,9 +486,11 @@ impl Workbench {
         let read = open.is_some_and(|p| {
             m.nodes_of == Some(p.id) && self.workspace == Some(p.id) && m.connected
         });
-        let cards = m.views_read();
+        let (cards, requests) = (m.views_read(), m.requests_read());
         let (here, away) = (std::mem::take(&mut self.kept.waiting).into_iter()).partition(|u| {
-            read && (u.project.is_none() || u.project == open) && (cards || !u.on_card())
+            read && (u.project.is_none() || u.project == open)
+                && (cards || !u.on_card())
+                && (requests || !matches!(u.what, What::OwnWords(_)))
         });
         self.kept.waiting = away;
         let here: Vec<Unsent> = here;
@@ -652,6 +659,18 @@ impl Workbench {
                 m.answer_before(request, lost, field, so_far);
                 let calls = std::mem::take(&mut m.view_calls);
                 l.send_all(calls);
+                l.dirty = true;
+                cx.notify();
+                self.take_returned(cx);
+            }
+            What::OwnWords(words) => {
+                let open = self.perm_reply.as_ref();
+                let field_open = open.is_some_and(|r| words.on(&r.request_id));
+                if let Some(l) = self.live_mut() {
+                    l.model.own_words_before(words, field_open);
+                    l.dirty = true;
+                }
+                cx.notify();
                 self.take_returned(cx);
             }
         }

@@ -591,6 +591,28 @@ impl MenuState {
         self.copied.as_ref().and_then(of)
     }
 
+    fn types_reason_for(&self, request: &str) -> bool {
+        self.editing == Editing::Why && self.request.as_deref() == Some(request)
+    }
+
+    fn held_answer(&self, request: &str) -> Option<&Held> {
+        (self.held.iter()).find(|h| h.request.request_id == request)
+    }
+
+    pub fn answers(&self, request: &str) -> bool {
+        self.types_reason_for(request) || self.held_answer(request).is_some()
+    }
+
+    pub fn reason_typed(&self, request: &str) -> Option<&str> {
+        if self.types_reason_for(request) {
+            return Some(&self.text);
+        }
+        match &self.held_answer(request)?.call {
+            Call::PermissionRespond { message, .. } => message.as_deref(),
+            _ => None,
+        }
+    }
+
     pub fn close_reply(&mut self, pending: &[PermissionRequest]) {
         if self.editing != Editing::Why {
             return;

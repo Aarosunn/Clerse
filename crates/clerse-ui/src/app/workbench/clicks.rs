@@ -999,9 +999,12 @@ impl Workbench {
             i
         });
         let focus = input.read(cx).focus.clone();
-        let _sub = cx.subscribe_in(&input, window, |t, _, e: &Submitted, w, cx| {
-            t.submit_perm_reply(e.0.clone(), w, cx);
-        });
+        let _sub = gpui::Subscription::join(
+            cx.subscribe_in(&input, window, |t, _, e: &Submitted, w, cx| {
+                t.submit_perm_reply(e.0.clone(), w, cx);
+            }),
+            cx.observe(&input, |t, _, _| t.kept.changed = true),
+        );
         self.perm_reply = Some(PermReply {
             win,
             request_id,

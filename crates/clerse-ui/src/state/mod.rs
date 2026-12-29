@@ -987,6 +987,7 @@ mod nav;
 pub mod no_daemon;
 mod notes;
 mod outputs;
+pub(crate) mod own_words;
 mod picked_mode;
 mod repos;
 pub(crate) use repos::folder_of;

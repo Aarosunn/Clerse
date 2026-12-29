@@ -1749,6 +1749,9 @@ fn a_question_goes_on_where_an_earlier_app_lost_its_answer() {
     m.on_disconnected("gone");
     let all = json!(m.answers_unsaved().collect::<Vec<_>>());
     assert_eq!(early, all, "also in the second before the card goes");
+    let lost = &all[0][1]["lost"];
+    let place = json!([lost["project_id"], lost["node_id"], lost["agent_id"]]);
+    assert_eq!(place, json!([1, 2, null]), "as v0.2.1 wrote it");
     let all: Vec<(NodeId, unsent::What)> = serde_json::from_value(all).unwrap();
     let [(2, what)] = &all[..] else {
         panic!("{all:?}");
