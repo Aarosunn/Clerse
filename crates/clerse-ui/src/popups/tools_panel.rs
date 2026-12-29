@@ -3,16 +3,14 @@ use std::rc::Rc;
 use clerse_protocol::{NodeContent, NodeId, ToolCall, ViewState};
 use clerse_theme::components as ui;
 use clerse_theme::motion::FLASH_TOOL_MS;
-use clerse_theme::tokens::*;
-use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
-};
+use clerse_theme::tokens::LEFT_POPUP_BARE;
+use gpui::{AnyElement, Context, InteractiveElement, IntoElement, Window};
 
 use crate::app::workbench::{FlashAt, Workbench};
 use crate::canvas::paint::shown_agent;
 use crate::canvas::room::Beside;
 use crate::canvas::scene::{Body, Item, Rect, ToolGroup, ToolState, WinId};
-use crate::popups::{after_close, popup_beside};
+use crate::popups::after_close;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PanelRow {
@@ -216,9 +214,6 @@ impl Workbench {
         let Some((_, r)) = rects.iter().find(|(w, _)| *w == p.win) else {
             return vec![];
         };
-        let r = self.under_tab(p.win, *r);
-        let chat = gpui::Bounds::new(gpui::point(r.x, r.y), gpui::size(r.w, r.h));
-        let (top, max_h) = ui::left_popup_place(chat);
         let model = self.live_ref().map(|l| &l.model);
         let reply = model.and_then(|m| Some((m, m.message(p.node)?)));
         let open = |uses: &[usize]| {
@@ -261,24 +256,7 @@ impl Workbench {
             pad: LEFT_POPUP_BARE,
             agent,
         };
-        let inside = self.scene.expanded.is_some_and(|e| e.win == p.win);
-        let shell = if inside {
-            let x = r.x + ui::LEFT_POPUP_INSIDE_INSET;
-            div()
-                .absolute()
-                .left(u(x))
-                .top(u(top))
-                .child(ui::left_popup_inside(look, max_h, body))
-        } else {
-            let o = ui::left_popup_origin(ui::left_popup_rect(chat, top, 0.));
-            let reach = ui::Reached::default();
-            beside.push(popup_beside(p.win, r, ui::Hang::Down(top), &reach));
-            div()
-                .absolute()
-                .left(u(o.x))
-                .top(u(o.y))
-                .child(ui::left_popup(look, max_h, &reach, body))
-        };
+        let shell = self.place_left_popup(p.win, *r, look, body, beside);
         vec![
             shell
                 .debug_selector(|| "tools-panel".to_string())
