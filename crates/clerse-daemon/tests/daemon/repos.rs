@@ -456,9 +456,7 @@ async fn no_cli_is_started_with_anything_else_because_of_the_repos() {
         let argv = env.argv(n);
         argv.split_once(its_own_key).unwrap().0.to_owned()
     });
-    let words = started[0].split(' ');
-    let flags: Vec<_> = words.filter(|word| word.starts_with("--")).collect();
-    let before_there_were_repos = [
+    let without_repos = [
         "--input-format",
         "--output-format",
         "--verbose",
@@ -470,8 +468,9 @@ async fn no_cli_is_started_with_anything_else_because_of_the_repos() {
         "--permission-mode",
         "--settings",
         "--append-system-prompt",
+        "--name",
     ];
-    assert_eq!(flags, before_there_were_repos);
+    assert_eq!(flags_of(&started[0]), without_repos);
     assert_eq!(started[1..], [started[0].clone(), started[0].clone()]);
     let folder = env.proj().canonicalize().unwrap();
     let home = home_of(&mut c, project).await;
@@ -717,7 +716,7 @@ fn without_ids(argv: &str) -> String {
 
 fn flags_of(argv: &str) -> Vec<&str> {
     let flags = argv.split(' ').filter(|word| word.starts_with("--"));
-    flags.collect()
+    flags.map(|flag| flag.split('=').next().unwrap()).collect()
 }
 
 #[tokio::test]
@@ -768,12 +767,13 @@ async fn in_a_repo_every_start_has_the_arguments_it_has_in_a_chat_from_before() 
     let copy = ["--resume", "--resume-session-at", "--fork-session"];
     let kept = ["--settings", "--add-dir"];
     let told = ["--append-system-prompt"];
+    let name = ["--name"];
     let unkept = ["--no-session-persistence"];
     let want: [Vec<&str>; 6] = [
-        [&start[..], &of_a_chat, &kept, &told].concat(),
-        [&start[..], &of_a_chat, &["--resume"], &kept, &told].concat(),
-        [&start[..], &of_a_chat, &copy, &kept, &told].concat(),
-        [&start[..], &beside, &copy, &kept, &told].concat(),
+        [&start[..], &of_a_chat, &kept, &told, &name].concat(),
+        [&start[..], &of_a_chat, &["--resume"], &kept, &told, &name].concat(),
+        [&start[..], &of_a_chat, &copy, &kept, &told, &name].concat(),
+        [&start[..], &beside, &copy, &kept, &told, &name].concat(),
         [&start[..], &beside, &unkept, &copy, &kept, &told].concat(),
         [&start[..], &beside, &unkept, &copy, &kept, &told].concat(),
     ];
