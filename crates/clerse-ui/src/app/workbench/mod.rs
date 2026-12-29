@@ -615,6 +615,16 @@ impl Focusable for Workbench {
 }
 
 impl Workbench {
+    pub(super) fn external_file_drop(
+        on: gpui::WeakEntity<Self>,
+    ) -> impl Fn(&gpui::ExternalPaths, &mut Window, &mut App) + 'static {
+        move |paths, w, cx| {
+            if let Some(workbench) = on.upgrade() {
+                workbench.update(cx, |t, cx| t.attach_paths(paths.paths(), false, w, cx));
+            }
+        }
+    }
+
     fn map_card_keys(&mut self, cx: &mut Context<Self>) {
         if !gpui::marks_on() {
             return;
@@ -810,9 +820,7 @@ impl Render for Workbench {
                     cx.stop_propagation();
                 }
             }))
-            .on_drop(cx.listener(|t, p: &gpui::ExternalPaths, w, cx| {
-                t.attach_paths(p.paths(), false, w, cx);
-            }))
+            .on_drop(Self::external_file_drop(cx.weak_entity()))
             .on_action(cx.listener(|t, _: &ToggleAttachment, _, cx| t.toggle_attachment(cx)))
             .on_action(cx.listener(|t, _: &PinFile, _, cx| t.pin_file(cx)))
             .on_key_down(cx.listener(Self::on_key))

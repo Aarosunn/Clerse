@@ -190,13 +190,35 @@ pub struct BarShows {
     pub len: f32,
 }
 
+fn bottom_popout(rect: (f32, f32, f32, f32), on: &WeakEntity<Workbench>) -> gpui::Div {
+    let focus = click(on, |t, w, cx| w.focus(&t.focus, cx));
+    ui::popout(rect)
+        .block_mouse_except_scroll()
+        .capture_any_mouse_down(move |e, w, cx| {
+            if e.button == MouseButton::Left {
+                focus(w, cx);
+            }
+        })
+        .on_drop(Workbench::external_file_drop(on.clone()))
+}
+
 pub fn bottom_bar(
     s: &BarShows,
     on: &WeakEntity<Workbench>,
     _: &mut Window,
     _: &mut App,
 ) -> AnyElement {
-    let (c, on) = (s.canvas, on.clone());
+    let c = s.canvas;
+    let bar = bottom_popout(
+        (
+            c.x + popout_start(c, s.len),
+            c.y + c.h - BAR_DEPTH,
+            s.len,
+            BAR_DEPTH,
+        ),
+        on,
+    );
+    let on = on.clone();
     let act = move |a: BarAction, w: &mut Window, cx: &mut App| {
         on.update(cx, |t, cx| {
             w.focus(&t.focus, cx);
@@ -209,14 +231,7 @@ pub fn bottom_bar(
         })
         .ok();
     };
-    ui::popout((
-        c.x + popout_start(c, s.len),
-        c.y + c.h - BAR_DEPTH,
-        s.len,
-        BAR_DEPTH,
-    ))
-    .block_mouse_except_scroll()
-    .child(
+    bar.child(
         ui::bottom_bar(s.percent.clone())
             .focus(s.focus)
             .on_action(act),
@@ -255,7 +270,7 @@ pub fn map_head(
     }));
     let (w, h) = s.open.map_or((MAP_TAB_W, MAP_TAB_H), |w| (w, MAP_H));
     let head = ui::minimap_header_on(s.open.is_none(), Some(toggle));
-    let place = ui::popout((right - w, bottom - h, w, h)).block_mouse_except_scroll();
+    let place = bottom_popout((right - w, bottom - h, w, h), on);
     match s.open {
         Some(w) => (place.items_start().justify_start())
             .pt(u(10.))
