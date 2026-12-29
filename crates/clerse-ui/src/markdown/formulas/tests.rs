@@ -125,6 +125,33 @@ fn what_is_no_formula_stays_as_it_was() {
 }
 
 #[test]
+fn a_closing_dollar_sign_opens_no_new_formula() {
+    for text in [
+        "$$\nx\n$$.\nmore words",
+        "$$\nx\n$$.",
+        "$$\n$$\nmore words",
+        "$$\nx\n$$.\n*more* words",
+        "$$\nx\n$$.\n$$\ny\n$$\n",
+        "> $$\n> x\n> $$.\n> more words",
+        "$$\n\\[x\\]\n$$.\n| a |\n|---|",
+    ] {
+        assert_eq!(parse(text, true), parse(text, false), "{text}");
+    }
+    assert_eq!(
+        parse("$$\nx\n$$.\nmore words", true),
+        [words("$$\nx\n$$.\nmore words")]
+    );
+    assert_eq!(
+        parse("$$\nx\n$$.\n$$\ny", true),
+        [words("$$\nx\n$$."), words("$$\ny")]
+    );
+    assert_eq!(
+        parse("$$\nx\n$$.\n$$\ny\n$$", false),
+        [words("$$\nx\n$$."), formula("$$\ny\n$$")]
+    );
+}
+
+#[test]
 fn an_unfinished_formula_is_its_source_and_never_anything_between() {
     let source = "\\[\n\\frac{a_1}{b*} = *c_2\n\\]";
     let text = format!("So\n\n{source}\n\nend");
