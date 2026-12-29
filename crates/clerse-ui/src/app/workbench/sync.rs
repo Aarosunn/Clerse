@@ -88,6 +88,7 @@ impl Workbench {
     }
 
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.message_back_when_described(cx);
         let steps = match &mut self.source {
             Source::Live(l) => std::mem::take(&mut l.model.local_steps),
             _ => vec![],

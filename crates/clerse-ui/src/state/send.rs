@@ -80,9 +80,8 @@ impl Model {
         if !self.prompt.text.trim().is_empty() && self.send_when_there() {
             return vec![];
         }
-        if let Some(node_id) = self.desc_armed.take() {
+        if let Some(node_id) = self.desc_armed {
             if self.prompt.text.trim().chars().count() > super::about::DESCRIPTION_MAX {
-                self.desc_armed = Some(node_id);
                 self.status = "a description has at most 200 characters".into();
                 return vec![];
             }

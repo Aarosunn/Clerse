@@ -129,9 +129,7 @@ impl Model {
         self.writes_when_loaded = None;
         self.coming.leave();
         self.resend = None;
-        if self.desc_armed.take().is_some() {
-            self.prompt.take();
-        }
+        self.leave_description();
     }
 
     pub(super) fn set_mode(&mut self, mode: Mode) {

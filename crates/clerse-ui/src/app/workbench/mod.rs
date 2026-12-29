@@ -113,6 +113,7 @@ pub struct Workbench {
     pub(crate) cut_lines: HashMap<WinId, f64>,
     pub(crate) drafts: HashMap<WinId, crate::chat::queue::Message>,
     pub(crate) composer_win: Option<WinId>,
+    pub(crate) describing: describing::Describing,
     pub(crate) refused_words_back_at: Option<f64>,
     pub(crate) workspace: Option<clerse_protocol::ProjectId>,
     open_file_pickers: Vec<Rc<std::cell::Cell<BoxAt>>>,
@@ -425,6 +426,7 @@ impl Workbench {
             queue: Default::default(),
             queue_slide: HashMap::new(),
             composer_win: None,
+            describing: Default::default(),
             refused_words_back_at: None,
             workspace: None,
             open_file_pickers: vec![],
@@ -594,6 +596,7 @@ use crate::canvas::scene::Win;
 mod about;
 mod attempts;
 mod clicks;
+mod describing;
 mod held;
 mod jump;
 mod keys_at;

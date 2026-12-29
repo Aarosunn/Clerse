@@ -69,7 +69,7 @@ impl Workbench {
         caret: Option<usize>,
         cx: &mut Context<Self>,
     ) {
-        if self.composer_win != Some(win) {
+        if !self.has_message_box(win) {
             return self.drafts.entry(win).or_default().push_front(message);
         }
         let Message { text, files } = message;

@@ -409,6 +409,7 @@ impl Model {
                 prompt: Some(prompt),
                 ..
             } if self.resend.is_some()
+                || self.desc_armed.is_some()
                 || !self.prompt.text.is_empty()
                 || !(self.live_selected()).is_some_and(|s| self.same_window(s, *node_id)) =>
             {
@@ -493,6 +494,13 @@ impl Model {
 
     fn first_message_back(&mut self) {
         self.first_returned.extend(self.first_message.take());
+        self.first_returned_to_box();
+    }
+
+    pub(super) fn first_returned_to_box(&mut self) {
+        if self.desc_armed.is_some() {
+            return;
+        }
         let here = |m: &mut picked_mode::FirstMessage| Some(m.project) == self.project;
         let back: Vec<_> = self.first_returned.extract_if(.., here).collect();
         for m in back {

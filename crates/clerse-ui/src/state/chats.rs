@@ -4,6 +4,7 @@ use crate::state::side_windows::SideKey;
 use clerse_protocol::SectionLayout;
 
 pub(crate) const ADD_VIEWS_WINDOW: &str = "add a Views window";
+const DESCRIBING: &str = "description: Enter saves, Esc cancels";
 
 impl Model {
     pub fn surface(&self) -> Option<Surface> {
@@ -1075,16 +1076,22 @@ impl Model {
             self.status = "select a chat to describe".into();
             return;
         };
-        let current = self
-            .nodes
-            .iter()
-            .find(|n| n.id == root)
-            .and_then(|n| n.content.description.clone())
-            .unwrap_or_default();
+        let current = self.description_of(root).to_owned();
         self.set_mode(Mode::Insert);
         self.keys_to_box = true;
         self.prompt.set(&current);
         self.desc_armed = Some(root);
-        self.status = "description: Enter saves, Esc cancels".into();
+        self.status = DESCRIBING.into();
+    }
+
+    pub(crate) fn leave_description(&mut self) {
+        if self.desc_armed.take().is_none() {
+            return;
+        }
+        self.prompt.take();
+        if self.status == DESCRIBING {
+            self.status.clear();
+        }
+        self.first_returned_to_box();
     }
 }

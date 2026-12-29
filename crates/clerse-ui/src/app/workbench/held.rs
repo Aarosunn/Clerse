@@ -259,6 +259,7 @@ impl Workbench {
             return;
         }
         let mut sent = false;
+        let describes = self.describing.chat_in_box().is_some();
         let options = self
             .composer_win
             .map_or_default(|w| self.controls.options(w));
@@ -269,7 +270,7 @@ impl Workbench {
             l.send_all(calls);
         });
         self.end_walk();
-        if sent {
+        if sent && !describes {
             self.sent_history(self.composer_win).push(text.trim());
             if let Some(win) = self.composer_win {
                 self.controls.sent(win);
@@ -329,6 +330,9 @@ impl Workbench {
     }
 
     pub(crate) fn recall(&mut self, step: i32, window: &mut Window, cx: &mut Context<Self>) {
+        if self.describing.chat_in_box().is_some() {
+            return;
+        }
         let current = self.input.read(cx).text().to_string();
         let key = self.history_key(self.composer_win);
         if step < 0
