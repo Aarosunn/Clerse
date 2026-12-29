@@ -1,0 +1,564 @@
+use crate::agents::in_background;
+use crate::codex_chats;
+use crate::harness::{Client, Env, WAIT, clerse_now, sid_of};
+use crate::messages::{from_another_chat, heard, inbox, post, sent_as};
+use crate::sessions::{
+    Terminal, draft_below, fake_pids, is_dead, listed, login_in, process_with_open, typed,
+    write_open, write_session,
+};
+use crate::shells::{self, becomes, shells};
+use crate::spawned::{agents, chat_of, until};
+use clerse_protocol::{AgentStatus, Event, Pause, ShellStatus};
+use serde_json::{Value, json};
+use tokio::time::timeout;
+
+const RARE: &str = "zanzibar";
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+async fn wipe(c: &mut Client, node: i64) -> (i64, i64) {
+    let wiped = c.ask("chat.wipe", json!({"node_id": node})).await;
+    let number = |key: &str| wiped[key].as_i64().unwrap();
+    let (wipe, heir) = (number("wipe_id"), number("heir_id"));
+    assert_eq!(wiped, json!({"wipe_id": wipe, "heir_id": heir}));
+    (wipe, heir)
+}
+
+async fn undo(c: &mut Client, wipe: i64) {
+    let undone = c.ask("chat.unwipe", json!({"wipe_id": wipe})).await;
+    assert_eq!(undone, Value::Null);
+}
+
+async fn listener(env: &Env, pid: i64) -> Client {
+    let mut c = env.client().await;
+    let to = json!({"project_id": pid});
+    c.call("events.subscribe", to).await;
+    c
+}
+
+async fn waiting(c: &mut Client) -> Value {
+    c.ask("wipe.list", json!({})).await
+}
+
+async fn seen(c: &mut Client, pid: i64) -> Value {
+    let mut all = json!({});
+    for call in ["node.list", "view.list", "canvas.get", "canvas.chats"] {
+        all[call] = c.ask(call, json!({"project_id": pid})).await;
+    }
+    all
+}
+
+async fn refused(c: &mut Client, pid: i64, node: i64) -> (String, String) {
+    let before = seen(c, pid).await;
+    let no = c.try_ask("chat.wipe", json!({"node_id": node})).await;
+    assert_eq!(seen(c, pid).await, before);
+    assert_eq!(waiting(c).await, json!([]));
+    no.unwrap_err()
+}
+
+async fn busy(c: &mut Client, pid: i64, node: i64, because: &str) {
+    let (code, why) = refused(c, pid, node).await;
+    assert_eq!(code, "busy", "{why}");
+    assert!(why.contains(because), "{why}");
+}
+
+fn ids(list: &Value, key: &str) -> Vec<i64> {
+    let all = list.as_array().unwrap().iter();
+    all.map(|one| one[key].as_i64().unwrap()).collect()
+}
+
+fn node(seen: &Value, id: i64) -> &Value {
+    let mut all = seen["node.list"].as_array().unwrap().iter();
+    all.find(|n| n["id"] == id).unwrap()
+}
+
+fn section(chat: i64, branch: i64) -> Value {
+    json!({"root": chat, "x": 5.0, "y": 0.0, "w": 900.0, "h": 700.0, "chat_w": 900.0,
+        "col": {"leaf": "chat"}, "tree": {"leaf": {"branch": branch}}})
+}
+
+async fn set_canvas(c: &mut Client, pid: i64, section: Value) -> Result<Value, (String, String)> {
+    let set = json!({"project_id": pid, "layout": {"sections": [section]}});
+    c.try_ask("canvas.set", set).await
+}
+
+struct World {
+    env: Env,
+    c: Client,
+    pid: i64,
+    chat: i64,
+    last: i64,
+    branch: i64,
+    card: i64,
+}
+
+async fn world() -> World {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, chat) = c.setup(&env.proj()).await;
+    let first = c.turn(chat, RARE).await;
+    let last = c.turn(first, "two").await;
+    let draft = draft_below(&mut c, pid, first).await;
+    let (branch, _) = c.turn_with(draft, "another way", json!({})).await;
+    let title = json!({"node_id": chat, "by": "owner", "title": "Harbour"});
+    c.call("chat.update", title).await;
+    let item = json!({"kind": "figure", "title": "Build time", "node_id": last, "text": "x"});
+    let card = json!({"project_id": pid, "node_id": last, "item": item});
+    let card = c.call("view.create", card).await["id"].as_i64().unwrap();
+    set_canvas(&mut c, pid, section(chat, branch))
+        .await
+        .unwrap();
+    c.parked().await;
+    World {
+        env,
+        c,
+        pid,
+        chat,
+        last,
+        branch,
+        card,
+    }
+}
+
+#[tokio::test]
+async fn a_wiped_chat_leaves_an_empty_one_in_its_place_and_undo_brings_everything_back() {
+    for restarts in [false, true] {
+        let mut w = world().await;
+        let before = seen(&mut w.c, w.pid).await;
+        let asked_at = clerse_now();
+        let (wipe, heir) = wipe(&mut w.c, w.last).await;
+        if restarts {
+            w.env.restart().await;
+            w.c = listener(&w.env, w.pid).await;
+        }
+
+        let after = seen(&mut w.c, w.pid).await;
+        let nodes = ids(&after["node.list"], "id");
+        assert!(!nodes.contains(&w.chat) && !nodes.contains(&w.last));
+        let new = node(&after, heir);
+        assert_eq!(new["status"], "draft");
+        assert_eq!(new["content"]["title"], Value::Null);
+        let branch = &node(&after, w.branch)["content"];
+        assert_eq!(branch["detached_from"], heir);
+        assert_eq!(after["view.list"][0]["id"], w.card);
+        assert_eq!(after["view.list"][0]["node_id"], heir);
+        let sections = json!([section(heir, w.branch)]);
+        assert_eq!(after["canvas.get"]["sections"], sections);
+        let chats = ids(&after["canvas.chats"]["chats"], "chat_id");
+        assert!(
+            chats.contains(&heir) && !chats.contains(&w.chat),
+            "{chats:?}"
+        );
+
+        let list = waiting(&mut w.c).await;
+        let wiped_at = list[0]["wiped_at"].as_i64().unwrap();
+        assert!((asked_at..=clerse_now()).contains(&wiped_at));
+        let entry = json!({"wipe_id": wipe, "node_id": w.chat, "heir_id": heir,
+            "project_id": w.pid, "title": "Harbour", "wiped_at": wiped_at,
+            "erase_at": wiped_at + DAY_MS});
+        assert_eq!(list, json!([entry]));
+
+        undo(&mut w.c, wipe).await;
+        assert_eq!(seen(&mut w.c, w.pid).await, before);
+        assert_eq!(waiting(&mut w.c).await, json!([]));
+        let again = w.c.try_ask("chat.unwipe", json!({"wipe_id": wipe})).await;
+        assert_eq!(again.unwrap_err().0, "not_found");
+        let next = w.c.turn(w.last, "go on").await;
+        assert!(ids(&seen(&mut w.c, w.pid).await["node.list"], "id").contains(&next));
+    }
+}
+
+#[tokio::test]
+async fn a_wiped_branch_leaves_its_chat_as_it_was() {
+    let mut w = world().await;
+    let before = seen(&mut w.c, w.pid).await;
+    let (wipe, heir) = wipe(&mut w.c, w.branch).await;
+    let after = seen(&mut w.c, w.pid).await;
+    let nodes = ids(&after["node.list"], "id");
+    assert!(!nodes.contains(&w.branch));
+    for kept in [w.chat, w.last] {
+        assert_eq!(node(&after, kept), node(&before, kept));
+    }
+    let parent = &node(&before, w.branch)["parent_id"];
+    assert_eq!(&node(&after, heir)["parent_id"], parent);
+    assert_eq!(
+        after["canvas.get"]["sections"],
+        json!([section(w.chat, heir)])
+    );
+    assert_eq!(after["view.list"], before["view.list"]);
+    undo(&mut w.c, wipe).await;
+    assert_eq!(seen(&mut w.c, w.pid).await, before);
+}
+
+#[tokio::test]
+async fn a_chat_with_a_running_reply_is_not_wiped() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, chat) = c.setup(&env.proj()).await;
+    c.start(chat, "write").await.unwrap();
+    c.control_request().await;
+    busy(&mut c, pid, chat, "reply").await;
+}
+
+async fn turn_is_over(c: &mut Client) {
+    let over = async { while c.call("daemon.version", json!({})).await["turns"] != 0 {} };
+    timeout(WAIT, over).await.expect("the turn ends");
+}
+
+#[tokio::test]
+async fn a_chat_with_a_running_agent_is_not_wiped_nor_is_the_agents_own_chat() {
+    let (_env, mut c, reply) = in_background(&[]).await;
+    turn_is_over(&mut c).await;
+    let agent = agents(&mut c, reply).await.remove(0);
+    assert_eq!(agent.status, AgentStatus::Running);
+    busy(&mut c, agent.project_id, reply, "agent").await;
+    let [task, _] = chat_of(&mut c, agent.id).await;
+    let (code, _) = refused(&mut c, agent.project_id, task.id).await;
+    assert_eq!(code, "bad_request");
+}
+
+#[tokio::test]
+async fn a_chat_with_a_running_command_is_not_wiped_until_it_ends() {
+    let env = shells::env(&["b1"], "resume", "").await;
+    let mut c = env.client().await;
+    let (pid, chat) = c.setup(&env.proj()).await;
+    let reply = c.turn(chat, "start one").await;
+    c.parked().await;
+    let shell = shells(&mut c, reply).await.remove(0);
+    busy(&mut c, pid, chat, "command").await;
+    shells::end(&env, "b1", 0);
+    becomes(&mut c, shell.id, ShellStatus::Done).await;
+    wipe(&mut c, chat).await;
+}
+
+fn runs_a_command(env: &Env, pid: i64, chat: i64, at: i64) {
+    let add = "INSERT INTO shells (project_id, chat_id, parent_node_id, tool_call_id, native_id,
+                                   command, title, status, started_at)
+               VALUES (?1, ?2, ?3, 't', 'n', 'run', '', 'running', 1)";
+    env.db().insert(add, (pid, chat, at));
+}
+
+#[tokio::test]
+async fn a_command_of_a_branch_stops_only_the_wipe_of_that_branch() {
+    let mut w = world().await;
+    runs_a_command(&w.env, w.pid, w.chat, w.branch);
+    busy(&mut w.c, w.pid, w.branch, "command").await;
+    wipe(&mut w.c, w.chat).await;
+}
+
+#[tokio::test]
+async fn a_command_of_an_agent_stops_the_wipe_of_the_chat_that_started_it() {
+    let env = Env::synthetic(&[crate::agents::started(), crate::agents::finished()].concat()).await;
+    let mut c = env.client().await;
+    let (pid, chat) = c.setup(&env.proj()).await;
+    let reply = c.turn(chat, "go").await;
+    c.parked().await;
+    let agent = agents(&mut c, reply).await.remove(0);
+    assert_ne!(agent.status, AgentStatus::Running);
+    let [_, run] = chat_of(&mut c, agent.id).await;
+    runs_a_command(&env, pid, chat, run.id);
+    busy(&mut c, pid, chat, "command").await;
+}
+
+#[tokio::test]
+async fn a_chat_that_is_open_in_a_terminal_is_not_wiped() {
+    let mut w = world().await;
+    let login = w.env.dir.path().to_owned();
+    let nodes = w.c.nodes(w.pid).await;
+    let session = sid_of(&nodes, w.last);
+    let ours = fake_pids(&w.env)[0];
+    let entry = process_with_open(ours, &session).to_string();
+    write_open(&login, ours, &entry);
+    let terminal = Terminal::start();
+    write_open(&login, 7, &terminal.has_open(&session).to_string());
+    busy(&mut w.c, w.pid, w.chat, "terminal").await;
+
+    let (of_the_branch, _) = wipe(&mut w.c, w.branch).await;
+    undo(&mut w.c, of_the_branch).await;
+    drop(terminal);
+    write_open(&login, 8, "{\"pid\": 7, \"sess");
+    wipe(&mut w.c, w.chat).await;
+}
+
+#[tokio::test]
+async fn an_earlier_session_in_a_terminal_stops_the_wipe_too() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, chat) = c.setup(&env.proj()).await;
+    let first = c.turn(chat, "one").await;
+    c.parked().await;
+    c.call("chat.clear", json!({"node_id": chat})).await;
+    let second = c.turn(first, "two").await;
+    c.parked().await;
+    let nodes = c.nodes(pid).await;
+    assert_ne!(sid_of(&nodes, first), sid_of(&nodes, second));
+    let terminal = Terminal::start();
+    let entry = terminal.has_open(&sid_of(&nodes, first)).to_string();
+    write_open(env.dir.path(), 7, &entry);
+    busy(&mut c, pid, chat, "terminal").await;
+}
+
+#[tokio::test]
+async fn a_terminal_counts_only_with_the_login_and_the_cli_of_the_session() {
+    let mut env = Env::new("allow").await;
+    let codex = codex_chats::script(&[codex_chats::START, codex_chats::SAYS_PINEAPPLE]);
+    env.codex_bin = Some(codex_chats::codex_bin(&env, &codex, ""));
+    env.restart().await;
+    let mut c = env.client().await;
+    let (pid, chat) = c.setup(&env.proj()).await;
+    let login = env.dir.path().join("second");
+    let second = login_in(&mut c, &login).await;
+    let accounts = c.call("account.list", json!({})).await;
+    let mut accounts = accounts.as_array().unwrap().iter();
+    let codex = &accounts.find(|a| a["driver"] == "codex").unwrap()["id"];
+    let terminal = Terminal::start();
+    let of_codex = c.new_chat(pid).await;
+    for (chat, account) in [(chat, json!(second)), (of_codex, codex.clone())] {
+        let (_, reply) = c
+            .turn_with(chat, "hi", json!({"account_id": account}))
+            .await;
+        c.parked().await;
+        let entry = terminal.has_open(&sid_of(&c.nodes(pid).await, reply));
+        write_open(env.dir.path(), 7, &entry.to_string());
+        if chat != of_codex {
+            write_open(&login, 7, &entry.to_string());
+            busy(&mut c, pid, chat, "terminal").await;
+            std::fs::remove_file(login.join("sessions/7.json")).unwrap();
+        }
+        wipe(&mut c, chat).await;
+    }
+}
+
+#[tokio::test]
+async fn sessions_that_cannot_be_looked_at_do_not_stop_a_wipe() {
+    let mut w = world().await;
+    std::fs::write(w.env.dir.path().join("sessions"), "no folder").unwrap();
+    wipe(&mut w.c, w.chat).await;
+}
+
+#[tokio::test]
+async fn undo_is_refused_once_the_new_chat_has_a_message() {
+    let mut w = world().await;
+    let (wipe, heir) = wipe(&mut w.c, w.chat).await;
+    w.c.turn(heir, "new start").await;
+    w.c.parked().await;
+    let before = seen(&mut w.c, w.pid).await;
+    let no = w.c.try_ask("chat.unwipe", json!({"wipe_id": wipe})).await;
+    let why = "The wiped chat cannot come back: the new chat in its window has a message.";
+    assert_eq!(no.unwrap_err(), ("bad_request".into(), why.into()));
+    assert_eq!(seen(&mut w.c, w.pid).await, before);
+    assert_eq!(ids(&waiting(&mut w.c).await, "wipe_id"), [wipe]);
+}
+
+async fn told(c: &mut Client, kind: &str) -> Value {
+    let is = |e: &Event| serde_json::to_value(e).unwrap()["event"] == kind;
+    serde_json::to_value(c.wait_event(is).await).unwrap()
+}
+
+async fn canvases_told(c: &mut Client, among: &[i64]) -> Vec<i64> {
+    let mut told_of = vec![];
+    while told_of.len() < among.len() {
+        let canvas = told(c, "canvas_chats_updated").await["canvas"]["project_id"].as_i64();
+        told_of.push(canvas.unwrap());
+    }
+    told_of.sort_unstable();
+    told_of
+}
+
+#[tokio::test]
+async fn another_window_hears_of_both_directions_once_and_without_a_word_of_the_chat() {
+    let mut w = world().await;
+    let mut other = listener(&w.env, w.pid).await;
+    let last: i64 = w.env.db().value("SELECT max(id) FROM events", []);
+    let (wipe, heir) = wipe(&mut w.c, w.chat).await;
+    let wiped = json!({"event": "chat_wiped", "wipe_id": wipe, "project_id": w.pid,
+        "node_id": w.chat, "heir_id": heir, "undone": false, "chats": [w.branch, heir],
+        "canvases": [w.pid]});
+    assert_eq!(told(&mut other, "chat_wiped").await, wiped);
+    assert_eq!(canvases_told(&mut other, &[w.pid]).await, [w.pid]);
+    undo(&mut w.c, wipe).await;
+    let mut undone = wiped.clone();
+    undone["undone"] = json!(true);
+    undone["chats"] = json!([w.chat]);
+    assert_eq!(told(&mut other, "chat_wiped").await, undone);
+    assert_eq!(canvases_told(&mut other, &[w.pid]).await, [w.pid]);
+    assert_eq!(heard(&mut other, |i| i.node_id == w.chat).await.waiting, []);
+
+    let logged = w.env.db().events("chat_wiped");
+    assert_eq!(logged.len(), 2, "{logged:?}");
+    let since = "SELECT payload_json FROM events WHERE id > ?1";
+    let since: Vec<(String,)> = w.env.db().rows(since, [last]);
+    assert!(since.len() >= 4, "{since:?}");
+    for (payload,) in since {
+        for word in [RARE, "Harbour"] {
+            assert!(!payload.contains(word), "{payload}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_window_that_asked_for_a_mode_is_told_of_it_in_both_directions() {
+    let mut w = world().await;
+    let bypass = json!({"node_id": w.chat, "mode": "bypass"});
+    w.c.call("chat.set_mode", bypass).await;
+    let mut other = listener(&w.env, w.pid).await;
+    let (wipe, heir) = wipe(&mut w.c, w.chat).await;
+    let mode = |node: i64| {
+        json!({"event": "chat_mode_updated", "node_id": node, "mode": "bypass",
+            "bypass_cli": "claude"})
+    };
+    assert_eq!(told(&mut other, "chat_mode_updated").await, mode(heir));
+    undo(&mut w.c, wipe).await;
+    assert_eq!(told(&mut other, "chat_mode_updated").await, mode(w.chat));
+}
+
+async fn second_canvas(w: &mut World) -> i64 {
+    let place = w.env.dir.path().join("second");
+    std::fs::create_dir(&place).unwrap();
+    let added = w.c.call("project.add", json!({"path": place})).await;
+    added["id"].as_i64().unwrap()
+}
+
+#[tokio::test]
+async fn undo_tells_both_canvases_after_a_branch_moved() {
+    let mut w = world().await;
+    let second = second_canvas(&mut w).await;
+    let (wipe, _) = wipe(&mut w.c, w.chat).await;
+    let show = json!({"project_id": second, "node_id": w.branch});
+    w.c.call("canvas.show", show).await;
+    let mut other = listener(&w.env, w.pid).await;
+    undo(&mut w.c, wipe).await;
+    let both = [w.pid, second];
+    assert_eq!(canvases_told(&mut other, &both).await, both);
+}
+
+#[tokio::test]
+async fn an_old_layout_does_not_bring_the_wiped_chat_back() {
+    let mut w = world().await;
+    let mut other = w.env.client().await;
+    let second = second_canvas(&mut w).await;
+    set_canvas(&mut w.c, second, section(w.chat, w.branch))
+        .await
+        .unwrap();
+    for canvas in [w.pid, second] {
+        other
+            .call("canvas.get", json!({"project_id": canvas}))
+            .await;
+    }
+
+    let (wiped, heir) = wipe(&mut w.c, w.chat).await;
+    for canvas in [w.pid, second] {
+        for c in [&mut w.c, &mut other] {
+            let old = set_canvas(c, canvas, section(w.chat, w.branch)).await;
+            assert_eq!(old.unwrap_err().0, "conflict");
+            let now = c.call("canvas.get", json!({"project_id": canvas})).await;
+            assert_eq!(now["sections"], json!([section(heir, w.branch)]));
+        }
+    }
+    undo(&mut w.c, wiped).await;
+    for canvas in [w.pid, second] {
+        let old = set_canvas(&mut other, canvas, section(heir, w.branch)).await;
+        assert_eq!(old.unwrap_err().0, "conflict");
+    }
+}
+
+#[tokio::test]
+async fn a_message_that_waits_in_a_wiped_chat_is_sent_only_after_undo() {
+    let mut w = world().await;
+    from_another_chat(&w.env, w.chat, "ship it");
+    let (wipe, _) = wipe(&mut w.c, w.chat).await;
+    let other = w.c.new_chat(w.pid).await;
+    w.c.turn(other, "something else").await;
+    w.c.parked().await;
+    let state = "SELECT state FROM messages WHERE text = 'ship it'";
+    assert_eq!(w.env.db().value::<String>(state, []), "waiting");
+    let paused = "SELECT count(*) FROM inboxes WHERE paused IS NOT NULL";
+    assert_eq!(w.env.db().value::<i64>(paused, []), 0);
+    undo(&mut w.c, wipe).await;
+    assert_eq!(sent_as(&mut w.c, "ship it").await.parent_id, Some(w.last));
+}
+
+#[tokio::test]
+async fn messages_that_the_user_held_wait_again_after_undo() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (_, chat) = c.setup(&env.proj()).await;
+    c.start(chat, "run").await.unwrap();
+    c.control_request().await;
+    post(&mut c, chat, "next").await;
+    c.call("turn.cancel", json!({"node_id": chat})).await;
+    let held = heard(&mut c, |i| i.paused.is_some()).await;
+    assert_eq!((held.paused, held.waiting.len()), (Some(Pause::Stopped), 1));
+    c.parked().await;
+    let (wipe, heir) = wipe(&mut c, chat).await;
+    assert_eq!(inbox(&mut c, heir).await.waiting, []);
+    let mut other = listener(&env, held.project_id).await;
+    undo(&mut c, wipe).await;
+    assert_eq!(heard(&mut other, |i| i.node_id == chat).await, held);
+    assert_eq!(inbox(&mut c, chat).await, held);
+}
+
+#[tokio::test]
+async fn saved_prompts_come_back_with_their_chat() {
+    let mut w = world().await;
+    let save = json!({"node_id": w.chat, "text": "later"});
+    let saved = w.c.ask("inbox.save", save).await;
+    let mut other = listener(&w.env, w.pid).await;
+    let (wipe, _) = wipe(&mut w.c, w.chat).await;
+    undo(&mut w.c, wipe).await;
+    let back = told(&mut other, "saved_prompts_updated").await;
+    assert_eq!(back["node_id"], w.chat);
+    assert_eq!(back["prompts"][0]["id"], saved["id"]);
+}
+
+#[tokio::test]
+async fn the_idle_process_of_a_wiped_chat_ends() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, chat) = c.setup(&env.proj()).await;
+    c.turn(chat, "one").await;
+    c.parked().await;
+    let other = c.new_chat(pid).await;
+    c.turn(other, "two").await;
+    c.parked().await;
+    let [wiped, stays] = fake_pids(&env)[..] else {
+        panic!("{}", env.log())
+    };
+    assert!(!is_dead(wiped));
+    wipe(&mut c, chat).await;
+    until("the process of the wiped chat ends", || is_dead(wiped)).await;
+    assert!(!is_dead(stays));
+}
+
+#[tokio::test]
+async fn a_program_without_the_key_can_neither_wipe_nor_undo_nor_ask() {
+    let mut w = world().await;
+    let (wipe, _) = wipe(&mut w.c, w.chat).await;
+    let mut stranger = w.env.stranger().await;
+    for (call, params) in [
+        ("chat.wipe", json!({"node_id": w.branch})),
+        ("chat.unwipe", json!({"wipe_id": wipe})),
+        ("wipe.list", json!({})),
+    ] {
+        let no = stranger.try_ask(call, params).await;
+        assert_eq!(no.unwrap_err().0, "not_allowed", "{call}");
+    }
+    assert_eq!(ids(&waiting(&mut w.c).await, "wipe_id"), [wipe]);
+}
+
+#[tokio::test]
+async fn the_list_of_sessions_is_the_same_after_a_wipe() {
+    let mut w = world().await;
+    let projects = w.env.dir.path().join("transcripts");
+    let nodes = w.c.nodes(w.pid).await;
+    let own = sid_of(&nodes, w.last);
+    let foreign = "99999999-9999-4999-8999-999999999999";
+    for (minute, id) in [(1, own.as_str()), (2, foreign)] {
+        let words = typed("cli", minute, "Hello");
+        write_session(&projects, &w.env.proj(), id, &words);
+    }
+    let before = listed(&mut w.c, w.pid).await;
+    assert_eq!(before.as_array().unwrap().len(), 1);
+    assert_eq!(before[0]["session_id"], foreign);
+    wipe(&mut w.c, w.chat).await;
+    assert_eq!(listed(&mut w.c, w.pid).await, before);
+}

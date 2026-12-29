@@ -43,7 +43,7 @@ pub(crate) async fn env(tasks: &[&str], later: &str, extra: &str) -> Env {
     Env::build(dir, &fixture, &extra).await
 }
 
-fn end(env: &Env, task: &str, code: i32) {
+pub(crate) fn end(env: &Env, task: &str, code: i32) {
     let (tmp, file) = (format!("{task}.tmp"), format!("{task}.end"));
     std::fs::write(env.dir.path().join(&tmp), code.to_string()).unwrap();
     std::fs::rename(env.dir.path().join(tmp), env.dir.path().join(file)).unwrap();
@@ -53,7 +53,7 @@ pub(crate) async fn shells(c: &mut Client, node: i64) -> Vec<Shell> {
     serde_json::from_value(c.call("shell.list", json!({"node_id": node})).await).unwrap()
 }
 
-async fn becomes(c: &mut Client, id: i64, status: ShellStatus) -> Shell {
+pub(crate) async fn becomes(c: &mut Client, id: i64, status: ShellStatus) -> Shell {
     let ev = c
         .wait_event(|e| matches!(e, Event::ShellUpdated { shell } if shell.id == id && shell.status == status))
         .await;

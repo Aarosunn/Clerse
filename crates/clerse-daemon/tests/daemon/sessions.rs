@@ -867,11 +867,11 @@ fn session_path(projects: &Path, folder: &Path, id: &str) -> PathBuf {
     dir.join(format!("{id}.jsonl"))
 }
 
-fn write_session(projects: &Path, folder: &Path, id: &str, text: &str) {
+pub(crate) fn write_session(projects: &Path, folder: &Path, id: &str, text: &str) {
     std::fs::write(session_path(projects, folder, id), text).unwrap();
 }
 
-fn typed(program: &str, minute: u32, text: &str) -> String {
+pub(crate) fn typed(program: &str, minute: u32, text: &str) -> String {
     let at = format!("2026-12-25T10:{minute:02}:00.000Z");
     let message = json!({"role": "user", "content": text});
     let row = json!({"type": "user", "entrypoint": program, "timestamp": at, "message": message});
@@ -883,7 +883,7 @@ fn session(id: &str, account: i64, minute: i64, title: &str) -> Value {
         "last_used": TEN_O_CLOCK + minute * 60_000, "messages": 1})
 }
 
-async fn listed(c: &mut Client, pid: i64) -> Value {
+pub(crate) async fn listed(c: &mut Client, pid: i64) -> Value {
     c.ask("session.list", json!({"project_id": pid})).await
 }
 
@@ -1135,12 +1135,12 @@ async fn line_of(c: &mut Client, node: i64) -> String {
     line
 }
 
-async fn login_in(c: &mut Client, folder: &Path) -> i64 {
+pub(crate) async fn login_in(c: &mut Client, folder: &Path) -> i64 {
     let account = json!({"driver": "claude", "name": "Second", "config_dir": folder});
     c.call("account.add", account).await["id"].as_i64().unwrap()
 }
 
-async fn draft_below(c: &mut Client, pid: i64, reply: i64) -> i64 {
+pub(crate) async fn draft_below(c: &mut Client, pid: i64, reply: i64) -> i64 {
     let draft = json!({"project_id": pid, "parent_id": reply});
     c.call("branch.create", draft).await["id"].as_i64().unwrap()
 }
@@ -1379,15 +1379,15 @@ async fn a_running_reply_has_its_line() {
     assert!(line.ends_with(&end), "{line}");
 }
 
-struct Terminal(std::process::Child);
+pub(crate) struct Terminal(std::process::Child);
 
 impl Terminal {
-    fn start() -> Self {
+    pub(crate) fn start() -> Self {
         let mut sleep = std::process::Command::new("sleep");
         Self(sleep.arg("600").spawn().unwrap())
     }
 
-    fn has_open(&self, session: &str) -> Value {
+    pub(crate) fn has_open(&self, session: &str) -> Value {
         process_with_open(self.0.id(), session)
     }
 
@@ -1403,7 +1403,7 @@ impl Drop for Terminal {
     }
 }
 
-fn process_with_open(pid: u32, session: &str) -> Value {
+pub(crate) fn process_with_open(pid: u32, session: &str) -> Value {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
     let (_, after_name) = stat.rsplit_once(')').unwrap();
     let namespace = std::fs::read_link("/proc/self/ns/pid").unwrap();
@@ -1412,7 +1412,7 @@ fn process_with_open(pid: u32, session: &str) -> Value {
         "pidDomain": format!("linux:0123456789abcdef:{}", namespace.display())})
 }
 
-fn write_open(login: &Path, name: u32, entry: &str) {
+pub(crate) fn write_open(login: &Path, name: u32, entry: &str) {
     let dir = login.join("sessions");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(format!("{name}.json")), entry).unwrap();

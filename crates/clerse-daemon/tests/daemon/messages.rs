@@ -7,7 +7,7 @@ use clerse_protocol::{
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
-async fn post(c: &mut Client, node: i64, text: &str) -> ChatMessage {
+pub(crate) async fn post(c: &mut Client, node: i64, text: &str) -> ChatMessage {
     let said = c
         .ask("message.post", json!({"node_id": node, "text": text}))
         .await;
