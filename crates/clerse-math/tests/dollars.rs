@@ -1,7 +1,7 @@
 mod hand;
 
 use clerse_math::cursor::Cursor;
-use clerse_math::doc::FORMULA;
+use clerse_math::doc::{Doc, FORMULA};
 use clerse_math::edit::{Editor, Go, can_be_math};
 use hand::typed;
 use proptest::prelude::*;
@@ -85,6 +85,26 @@ fn loaded_formulas_between_dollars_are_plain_until_the_pair_opens() {
     editor.backspace();
     assert_eq!(editor.text(), r"$\(x\)\(y\)");
     assert_eq!(formulas(&editor), 2);
+}
+
+#[test]
+fn a_formula_with_a_line_break_is_loaded_past_single_dollars() {
+    for (text, expected) in [
+        ("$\\(x +\ny\\)$", ["\\(x +\ny\\)"].as_slice()),
+        (
+            "a $\\(\\dfrac{1}{2} +\n{b}\\) c$ d",
+            ["\\(\\dfrac{1}{2} +\n{b}\\)"].as_slice(),
+        ),
+        (
+            "$\\(x\\) \\(a +\nb\\)$",
+            [r"\(x\)", "\\(a +\nb\\)"].as_slice(),
+        ),
+    ] {
+        let doc = Doc::load(text);
+        assert_eq!(doc.text(), text);
+        let runs: Vec<_> = doc.runs().into_iter().map(|run| doc.text_of(run)).collect();
+        assert_eq!(runs, expected, "{text:?}");
+    }
 }
 
 #[test]
