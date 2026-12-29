@@ -2456,6 +2456,7 @@ fn the_repos_of_a_chat_round_trip() {
     let repo = |path: &str, there| Repo {
         path: path.into(),
         there,
+        not_linked: None,
     };
     let chat = ChatRepos {
         chat_id: 7,
@@ -2475,4 +2476,12 @@ fn the_repos_of_a_chat_round_trip() {
         assert_eq!(content.repos, repos);
         assert_eq!(serde_json::to_value(&content).unwrap(), wire);
     }
+}
+
+#[test]
+fn why_a_repo_is_not_linked_goes_over_the_wire() {
+    let wire = json!({"chat_id": 7, "repos": [
+        {"path": "/a", "there": true, "not_linked": "it has one"}, {"path": "/b", "there": true}]});
+    let chat: ChatRepos = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&chat).unwrap(), wire);
 }

@@ -71,6 +71,24 @@ fn send_from(node_id: NodeId) -> Request {
 }
 
 #[tokio::test]
+async fn a_link_that_hangs_refuses_no_message() {
+    let (dir, app, nodes) = chat();
+    let repo = dir.path().canonicalize().unwrap();
+    let repo = repo.to_str().unwrap();
+    let project = app.store.list_projects().unwrap()[0].id;
+    let linked = Some(clerse_protocol::RulesGo::Linked);
+    let home = app
+        .store
+        .update_project(project, None, None, linked, Some("/c/x"));
+    home.unwrap().unwrap();
+    app.store.add_repo(nodes[3], repo).unwrap();
+    let _hangs = crate::features::folder::tests::hang(&app.links, repo.as_ref());
+    begin_turn(&app, send_from(nodes[3])).unwrap();
+    let why = links::of(&app, project).unwrap()[repo].clone().unwrap();
+    assert!(why.contains("did not answer in time"), "{why}");
+}
+
+#[tokio::test]
 async fn nothing_starts_past_a_limit_that_cannot_be_read() {
     let (_dir, app, nodes) = chat();
     let send = || {

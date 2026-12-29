@@ -11,6 +11,7 @@ fn repos(paths: &[&str]) -> Vec<Repo> {
     let repo = |path: &&str| Repo {
         path: path.to_string(),
         there: true,
+        not_linked: None,
     };
     paths.iter().map(repo).collect()
 }

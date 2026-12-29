@@ -4,6 +4,7 @@ use crate::errors::{bad_request, internal, not_found};
 use crate::features::agents;
 use crate::features::attachments::checked;
 use crate::features::canvas_chats;
+use crate::features::links;
 use crate::features::mode;
 use crate::features::projects;
 use crate::features::saved_prompts::{self, ReadPrompt, ToSend};
@@ -264,7 +265,10 @@ fn begin_turn(app: &Arc<App>, asked: Request) -> Result<TurnStarted, RpcError> {
     let (mut place, wrong) = find(app, &asked)?;
     let folders = match &wrong {
         Some(wrong) => Err(wrong.clone()),
-        None => Folders::now(app, &place.project, place.target.id),
+        None => {
+            links::settle_and_tell(app, place.project.id, Some(place.target.id));
+            Folders::now(app, &place.project, place.target.id)
+        }
     };
     if folders.is_ok() {
         projects::restore_on_send(app, &place.project)?;

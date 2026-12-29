@@ -9,7 +9,8 @@ use crate::features::folder::{self, Folder};
 use crate::features::repos::Look;
 use crate::features::{
     accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, describe,
-    files, inbox, mode, projects, repos, saved_prompts, session_files, session_line, shells, usage,
+    files, inbox, links, mode, projects, repos, saved_prompts, session_files, session_line, shells,
+    usage,
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
@@ -1531,6 +1532,9 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             }
             if folder::is_protected_setting(&key) {
                 return Err(bad_request("use folder.answer"));
+            }
+            if links::is_protected_setting(&key) {
+                return Err(bad_request("links cannot be set: Clerse keeps them itself"));
             }
             if scope == "global" && key == "model" {
                 match &value {

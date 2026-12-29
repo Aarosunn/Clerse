@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use tokio::task::JoinHandle;
 
-mod git;
+pub(super) mod git;
 
 const GIT_LIMIT: Duration = Duration::from_secs(3);
 const MOST_PATHS: usize = 5000;
