@@ -246,6 +246,50 @@ fn no_line_after_a_clear() {
 }
 
 #[test]
+fn a_cleared_codex_chat_keeps_its_model() {
+    let label = |m: &Model| {
+        let Body::Thread {
+            items,
+            composer: Composer::Full {
+                model, model_id, ..
+            },
+        } = window(m, 1).body
+        else {
+            panic!("a chat with a composer");
+        };
+        (items.is_empty(), model, model_id)
+    };
+    let reported = "gpt-5.6-sol";
+    for (picked, name) in [
+        (None, "GPT-5.6 Sol"),
+        (Some("gpt-5.6-terra"), "GPT-5.6 Terra"),
+    ] {
+        let mut m = chat([1, 1, 4]);
+        m.model_name = Some("claude-haiku-5-5".into());
+        m.nodes[4].content.model = picked.map(Into::into);
+        m.nodes[5].content.model = Some(reported.into());
+        let mut other = node(7, None, Role::User);
+        other.account_id = 4;
+        other.content.model = Some("gpt-5.6-terra".into());
+        m.nodes.push(other);
+        let expected = |empty| {
+            (
+                empty,
+                name.to_string(),
+                Some(picked.unwrap_or(reported).into()),
+            )
+        };
+        assert_eq!(label(&m), expected(false));
+
+        m.apply(Event::ChatCleared {
+            node_id: 1,
+            session_epoch: 1,
+        });
+        assert_eq!(label(&m), expected(true));
+    }
+}
+
+#[test]
 fn a_branch_on_another_account_starts_with_it() {
     let mut m = chat([1, 1, 1]);
     let mut head = heads_branch(node(7, Some(2), Role::User));
