@@ -44,7 +44,7 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
         .ok_or_else(|| internal("node's project is missing"))?;
 
     let _canvas_order = app.canvases_stored();
-    let _order = app.clear_changes();
+    let order = app.clear_changes();
     let head = mode::window_head(&app.store, node_id)?;
     if a_reply_runs(app, head)? {
         return Err(RpcError::new(
@@ -101,10 +101,6 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
         app.emit(node.project_id, Event::NodeUpdated { node });
     }
     views::announce(app, cleared.cards);
-    if !branch_heads.is_empty() {
-        canvas_chats::announce_around(app, head)?;
-    }
-
     app.emit(
         node.project_id,
         Event::ChatCleared {
@@ -112,6 +108,10 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
             session_epoch: new_epoch,
         },
     );
+    drop(order);
+    if !branch_heads.is_empty() {
+        canvas_chats::settle_around(app, head)?;
+    }
     Ok(ChatCleared {
         node_id: head,
         session_epoch: new_epoch,

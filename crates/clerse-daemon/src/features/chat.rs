@@ -4,7 +4,7 @@ use crate::execution::reply;
 use crate::execution::start::check_options;
 use crate::features::agents::refuse_agents_chat;
 use crate::features::describe::shorten;
-use crate::features::{mode, plan, saved_prompts, views};
+use crate::features::{canvas_chats, mode, plan, saved_prompts, views};
 use crate::{App, STOP_WAIT};
 use clerse_protocol::FIRST_ACCOUNT;
 use clerse_protocol::{
@@ -37,7 +37,7 @@ pub(super) fn not_found(what: &str, id: i64) -> RpcError {
 pub(crate) const UNKNOWN_STATE: &str = "state is \"active\" or \"archived\"";
 
 pub(crate) fn update_chat(
-    app: &Arc<App>,
+    app: &App,
     node_id: clerse_protocol::NodeId,
     p: ChatPatch,
 ) -> Result<Node, RpcError> {
@@ -280,7 +280,8 @@ pub(crate) async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Nod
     let _in_turn = app.undo_order.lock().await;
     let node = (app.store.get_node(node_id).map_err(internal)?)
         .ok_or_else(|| not_found("node", node_id))?;
-    let _order = app.clear_changes();
+    let _canvas_order = app.canvases_stored();
+    let order = app.clear_changes();
     if !app.store.restore_node(node_id).map_err(internal)? {
         return Ok(vec![]);
     }
@@ -291,7 +292,7 @@ pub(crate) async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Nod
     for &a in &attempts {
         visible.extend(app.store.visible_under(a).map_err(internal)?);
     }
-    let back: Vec<Node> = (preorder(&nodes).into_iter())
+    let mut back: Vec<Node> = (preorder(&nodes).into_iter())
         .map(|(i, _)| nodes[i].clone())
         .filter(|n| visible.contains(&n.id))
         .collect();
@@ -303,6 +304,12 @@ pub(crate) async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Nod
     views::announce_calls(app, node.project_id, &under);
     saved_prompts::announce_restored(app, node.project_id, &under);
     app.inbox_changed.notify_waiters();
+    drop(order);
+    if let Some(chat) = back.iter_mut().find(|n| n.is_chat()) {
+        canvas_chats::settle_around(app, chat.id)?;
+        let now = app.store.get_node(chat.id).map_err(internal)?;
+        *chat = now.ok_or_else(|| not_found("node", node_id))?;
+    }
     Ok(back)
 }
 

@@ -5,6 +5,7 @@ use crate::errors::internal;
 use crate::execution::start::check_options;
 use crate::features::actions::Action;
 use crate::features::agent_tools::{BRANCH, OPEN};
+use crate::features::canvas::Middle;
 use crate::features::chat::BranchAt;
 use crate::features::inbox::Stored;
 use crate::features::projects::folder_at;
@@ -81,7 +82,12 @@ pub(crate) fn open(app: &Arc<App>, made: &Made) -> Result<Value, String> {
     let repos = FirstRepos::These(repos);
     let new = || chat::create_chat(app, project, options(&made.by), repos);
     begin(app, made, || {
-        canvas_chats::with_room(app, project, || write_first(app, made, new))
+        canvas_chats::with_room(
+            app,
+            project,
+            |_| Middle::Stays,
+            || write_first(app, made, new),
+        )
     })
 }
 

@@ -17,6 +17,7 @@ pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0012_ran_in.sql"),
     include_str!("../../../migrations/0013_wipes.sql"),
     include_str!("../../../migrations/0014_wiped_sessions.sql"),
+    include_str!("../../../migrations/0015_canvas_places.sql"),
 ];
 
 const APPLICATION_ID: i64 = 0x436C_7273;
@@ -598,5 +599,77 @@ mod tests {
             .collect();
         let all = "a branch and an edit belong to their chat";
         assert_eq!(used, [(3, 41), (1, 31)], "{all}");
+    }
+
+    #[test]
+    fn an_answer_from_before_the_places_still_counts_as_the_last_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("canvas.db");
+        let conn = Connection::open(&path).unwrap();
+        migrate(&conn, &MIGRATIONS[..14]).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO projects (id, path, name, created_at) VALUES (1, '/a', 'a', 1);
+             INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, created_at,
+                                updated_at)
+                 VALUES (1, 1, NULL, 'user', 'done', '{"text":""}', 10, 10),
+                        (2, 1, 1, 'assistant', 'done', '{"text":""}', 20, 20),
+                        (3, 1, NULL, 'user', 'done', '{"text":""}', 15, 15),
+                        (4, 1, NULL, 'user', 'done',
+                         '{"text":"","branch_head":true,"branch_of":1}', 30, 30),
+                        (5, 1, 4, 'assistant', 'done', '{"text":""}', 31, 31),
+                        (6, 1, NULL, 'user', 'done', '{"text":""}', 16, 16);
+             UPDATE nodes SET replaced = 1 WHERE id = 3;
+             INSERT INTO nodes (id, project_id, resend_of, role, status, content_json, created_at,
+                                updated_at)
+                 VALUES (7, 1, 3, 'user', 'done', '{"text":""}', 40, 40);
+             INSERT INTO canvas_chats (chat_id, project_id, used_at, pinned)
+                 VALUES (1, 1, 25, 0), (3, 1, 0, 1), (6, 1, 50, 0);"#,
+        )
+        .unwrap();
+        drop(conn);
+        let store = Store::open(&path).unwrap();
+        let sql = "SELECT chat_id, used_at, pinned, number, place FROM canvas_chats";
+        let db = store.db();
+        let mut stmt = db.prepare(sql).unwrap();
+        type Stored = (i64, i64, bool, Option<u8>, Option<u8>);
+        let rows = stmt.query_map([], |r| Stored::try_from(r)).unwrap();
+        let rows: Vec<_> = rows.map(Result::unwrap).collect();
+        let want = [
+            (1, 31, false, None, None),
+            (3, 40, true, None, None),
+            (6, 50, false, None, None),
+        ];
+        assert_eq!(rows, want);
+    }
+
+    #[test]
+    fn a_number_never_stands_without_a_place_or_twice_on_a_canvas() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("canvas.db")).unwrap();
+        let project = store.add_project("/a", "a").unwrap().id;
+        let chats = [(); 2].map(|()| {
+            let (role, draft) = (Role::User, NodeStatus::Draft);
+            let node = store.insert_node(project, None, role, draft, NodeContent::default());
+            store
+                .use_on_canvas(node.as_ref().unwrap().id, project)
+                .unwrap();
+            node.unwrap().id
+        });
+        let put = |chat: i64, spot: [Option<i64>; 2]| {
+            let sql = "UPDATE canvas_chats SET number = ?2, place = ?3 WHERE chat_id = ?1";
+            store.db().execute(sql, (chat, spot[0], spot[1])).is_ok()
+        };
+        for wrong in [
+            [Some(1), None],
+            [None, Some(1)],
+            [Some(0), Some(1)],
+            [Some(6), Some(1)],
+            [Some(1), Some(-1)],
+            [Some(1), Some(5)],
+        ] {
+            assert!(!put(chats[0], wrong), "{wrong:?}");
+        }
+        assert!(put(chats[0], [Some(1), Some(0)]) && put(chats[1], [Some(5), Some(4)]));
+        assert!(!put(chats[1], [Some(1), Some(4)]) && !put(chats[1], [Some(5), Some(0)]));
     }
 }

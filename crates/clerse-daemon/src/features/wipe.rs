@@ -6,13 +6,15 @@ use crate::drivers::process::guard;
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start::not_hidden;
 use crate::features::agents::refuse_agents_chat;
+use crate::features::canvas::Middle;
 use crate::features::clear::a_reply_runs;
+use crate::in_time::InOrder;
 use clerse_protocol::{
     AgentStatus, Driver, ErrorCode, Event, Node, NodeId, ProjectId, RpcError, ShellStatus, ViewId,
     WaitingWipe, WipeId, Wiped,
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, MutexGuard};
 
 const WAITS_MS: i64 = 24 * 60 * 60 * 1000;
 
@@ -67,7 +69,7 @@ async fn is_open_in_a_terminal(app: &App, head: NodeId) -> Result<bool, RpcError
 pub(crate) fn wipe(app: &App, node: NodeId) -> Result<Wiped, RpcError> {
     let _modes = app.mode_changes();
     let mut revisions = app.canvases_stored();
-    let _order = app.clear_changes();
+    let order = app.clear_changes();
     let head = window(app, node)?;
     refuse_work(app, head)?;
     let moved = app.store.wipe(head, now_ms()).map_err(internal)?;
@@ -75,7 +77,7 @@ pub(crate) fn wipe(app: &App, node: NodeId) -> Result<Wiped, RpcError> {
     chat::end_put_away(app);
     let heir = moved.wipe.heir;
     let canvases = canvases_around(app, heir)?;
-    announce(app, &mut revisions, &moved, heir, &canvases)?;
+    announce(app, &mut revisions, order, &moved, heir, &canvases)?;
     Ok(Wiped {
         wipe_id: moved.wipe.id,
         heir_id: heir,
@@ -114,7 +116,7 @@ fn refuse_work(app: &App, head: NodeId) -> Result<(), RpcError> {
 pub(crate) fn unwipe(app: &App, id: WipeId) -> Result<(), RpcError> {
     let _modes = app.mode_changes();
     let mut revisions = app.canvases_stored();
-    let _order = app.clear_changes();
+    let order = app.clear_changes();
     let unknown = || not_found(format!("no wiped chat {id}"));
     let waits = app.store.wipe_of(id).map_err(internal)?;
     let waits = waits.ok_or_else(unknown)?;
@@ -127,7 +129,8 @@ pub(crate) fn unwipe(app: &App, id: WipeId) -> Result<(), RpcError> {
     let moved = app.store.unwipe(id).map_err(internal)?;
     let moved = moved.ok_or_else(unknown)?;
     let moved = moved.map_err(|used| bad_request(used.to_string()))?;
-    let back = announce(app, &mut revisions, &moved, waits.chat, &canvases)?;
+    let back = announce(app, &mut revisions, order, &moved, waits.chat, &canvases)?;
+    let _order = app.clear_changes();
     inbox::announce(app, back.id)?;
     saved_prompts::announce_restored(app, back.project_id, &HashSet::from([back.id]));
     Ok(())
@@ -142,6 +145,7 @@ fn canvases_around(app: &App, head: NodeId) -> Result<BTreeSet<ProjectId>, RpcEr
 fn announce(
     app: &App,
     revisions: &mut HashMap<ProjectId, u64>,
+    windows: InOrder<MutexGuard<'_, ()>>,
     moved: &Moved,
     stands: NodeId,
     canvases: &BTreeSet<ProjectId>,
@@ -162,8 +166,9 @@ fn announce(
         canvases: moved.layouts.clone(),
     });
     views::announce(app, moved.cards.iter().copied());
+    drop(windows);
     for canvas in canvases {
-        canvas_chats::announce(app, *canvas)?;
+        canvas_chats::settle(app, *canvas, Middle::Stays)?;
     }
     mode::announce(app, &node, mode::get_for_head(&app.store, stands)?);
     Ok(node)

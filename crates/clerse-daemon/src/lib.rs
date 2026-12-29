@@ -760,6 +760,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     features::folder::resolve_old_answers(&app).map_err(|e| io::Error::other(e.message))?;
     features::transcripts::spawn_hourly_sweep(&app);
     features::links::settle_all_at_start(&app);
+    features::canvas_chats::settle_all_at_start(&app).map_err(|e| io::Error::other(e.message))?;
     app.spawn(memory::give_back(app.clone()));
     app.spawn(execution::reply::save_running(app.clone()));
     app.spawn(execution::reply::keep_on_disk(app.clone()));

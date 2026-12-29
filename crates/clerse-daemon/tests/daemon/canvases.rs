@@ -86,13 +86,17 @@ async fn a_message_to_a_chat_that_left_waits_while_the_five_work() {
     assert_eq!(on_canvas(&mut c, pid).await, before);
 
     let set = |n: i64| json!({"scope": "global", "key": "max_canvas_chats", "value": n});
-    for wrong in [0, 21] {
+    for wrong in [0, 6] {
         let e = c.try_call("settings.set", set(wrong)).await;
         assert_eq!(e.unwrap_err().0, "bad_request");
     }
-    c.call("settings.set", set(6)).await;
+    c.call("settings.set", set(5)).await;
+    let ends = *before.last().unwrap();
+    c.call("turn.cancel", json!({"node_id": ends})).await;
+    c.wait_event(|e| matches!(e, Event::Result { .. } | Event::Error { .. }))
+        .await;
     c.start(first, "x").await.unwrap();
-    assert_eq!(on_canvas(&mut c, pid).await.len(), 6);
+    assert_eq!(on_canvas(&mut c, pid).await.len(), 5);
 }
 
 const TOLD: &str = "canvas_chats_updated";
