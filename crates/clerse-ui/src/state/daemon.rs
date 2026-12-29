@@ -1,5 +1,6 @@
 use super::*;
 use crate::chat::slash::CLEAR;
+use clerse_protocol::SessionElsewhere;
 use lost::Of;
 
 pub(super) const READING: &str = "reading the chats again…";
@@ -90,6 +91,7 @@ impl Model {
     pub fn on_closed(&mut self, why: &str) {
         self.connected = false;
         self.closed = Some(why.into());
+        self.elsewhere.forget_asked();
         self.on_stuck(false);
         self.lost_said.clear();
         if let (Some(own), Some(stored)) = (&self.layout, &self.layout_stored) {
@@ -797,6 +799,12 @@ impl Model {
         result: Result<Value, RpcError>,
         carried: Option<crate::undo::Carried>,
     ) -> Vec<Call> {
+        if let Call::SessionElsewhere { node_id } = call {
+            let said = result.map(serde_json::from_value::<SessionElsewhere>);
+            let open = matches!(said, Ok(Ok(SessionElsewhere { open: true })));
+            self.elsewhere.answered(*node_id, open);
+            return vec![];
+        }
         if let Some(calls) = self.chat_answered(call, &result) {
             return calls;
         }

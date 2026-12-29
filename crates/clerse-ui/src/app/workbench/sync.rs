@@ -505,6 +505,11 @@ impl Workbench {
             self.move_draft(box_at.map(line), cx);
             self.new_chat_back(cx);
         }
+        let line = self.composer_win.map(|line| line as NodeId);
+        if let Source::Live(l) = &mut self.source {
+            let line = line.filter(|&n| l.model.connected && l.model.index_of(n).is_some());
+            l.ask_elsewhere(|e, now| e.writes_to(line, now));
+        }
         let open = self.controls.open.map(|(_, line)| line);
         if open.is_some_and(|line| self.composer_win != Some(line)) {
             self.controls.apply(UiAction::Close);
@@ -854,7 +859,13 @@ impl Workbench {
             .map(|line| line as NodeId);
         let repos = line.and_then(|_| l.model.repos_shown(chat));
         let gone = repos.and_then(|repos| crate::derive::gone_words(&repos));
-        gone.map(|words| (words, Tone::Blocked)).or(said)
+        if let Some(words) = gone {
+            return Some((words, Tone::Blocked));
+        }
+        match l.model.says_also_open() {
+            true => Some(("Also open in a terminal".into(), Tone::AlsoOpen)),
+            false => said,
+        }
     }
 
     pub(crate) fn crumb_title(

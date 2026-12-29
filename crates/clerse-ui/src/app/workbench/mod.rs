@@ -34,6 +34,7 @@ use crate::chat::splash::{Splash, SplashPhase};
 use crate::chat::stream::Stream;
 use crate::chat::window::{EventHandler, ThreadWindow, WinEvent};
 use crate::derive::{EMPTY_WIN, derive};
+use crate::state::elsewhere::Elsewhere;
 use crate::state::shells::ShellAnswer;
 use crate::state::{Mode, Model, View};
 pub(crate) use about::{AboutEdit, AboutEnd};
@@ -356,6 +357,10 @@ impl Workbench {
             t.kept.changed = true;
             t.typing_ends_refused_drop(cx);
             t.slash_update(w, cx);
+            let some = !t.input.read(cx).text().is_empty();
+            if let Some(l) = t.live_mut() {
+                l.ask_elsewhere(|e, now| e.typed(some, now));
+            }
             if (t.live_ref()).is_some_and(|l| l.model.coming.typing().is_some()) {
                 t.sync(cx);
             }
@@ -398,6 +403,8 @@ impl Workbench {
             t.in_front = w.is_window_active();
             if !t.in_front {
                 t.carry_home(cx);
+            } else if let Some(l) = t.live_mut() {
+                l.ask_elsewhere(Elsewhere::ask);
             }
         })
         .detach();

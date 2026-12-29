@@ -229,6 +229,9 @@ impl Workbench {
         if self.not_for_this_chat(&text, cx) {
             return;
         }
+        if let Some(line) = self.composer_win.filter(|_| self.sees_also_open(cx)) {
+            return self.branch_here(line, text, window, cx);
+        }
         let resending = self
             .live_ref()
             .is_some_and(|l| l.model.resend.is_some() || l.model.desc_armed.is_some());
