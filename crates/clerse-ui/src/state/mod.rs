@@ -316,6 +316,7 @@ pub struct Model {
     pub context: std::collections::HashMap<NodeId, clerse_protocol::ContextUsage>,
     modes: std::collections::HashMap<NodeId, (clerse_protocol::PermissionMode, Option<Driver>)>,
     modes_asked: BTreeSet<NodeId>,
+    chats_asked: HashSet<NodeId>,
     daemon_windows: std::collections::HashMap<NodeId, NodeId>,
     commands: HashMap<(NodeId, AccountId), Vec<clerse_protocol::SlashCommand>>,
     commands_asked: BTreeSet<(NodeId, AccountId)>,
@@ -493,6 +494,7 @@ impl Model {
             context: Default::default(),
             modes: HashMap::new(),
             modes_asked: BTreeSet::new(),
+            chats_asked: HashSet::new(),
             heard: Default::default(),
             listed: vec![],
             lists_again: vec![],
@@ -964,6 +966,7 @@ mod answer;
 pub(crate) mod away;
 pub use about::DESCRIPTION_MAX;
 pub(crate) mod canvas;
+mod chat_read;
 mod chats;
 pub(crate) use chats::ADD_VIEWS_WINDOW;
 pub(crate) mod coming;

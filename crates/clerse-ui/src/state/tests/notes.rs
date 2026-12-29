@@ -198,6 +198,41 @@ fn a_text_without_a_chat_does_not_go_to_a_chat_of_another_workspace() {
 }
 
 #[test]
+fn a_text_without_a_chat_goes_to_the_first_chat_that_is_read() {
+    let mut m = with_note();
+    write(&mut m, "ours");
+    m.projects.push(project(2, "b"));
+    m.open_project(2);
+    m.on_response(&Call::NodeList { project_id: 2 }, Ok(json!([])));
+    m.on_response(&Call::ViewList { project_id: 2 }, Ok(json!([])));
+    let theirs = View {
+        node_id: None,
+        linked_id: None,
+        ..card(5, ViewKind::Note, "theirs", "theirs")
+    };
+    m.apply(Event::ViewUpdated { view: theirs });
+    m.open_project(1);
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!([])));
+    let calls = lists(&mut m, vec![card(5, ViewKind::Note, "ours", "ours")]);
+    assert_eq!(made_in(&calls), []);
+
+    let chat = clerse_protocol::CanvasChat {
+        chat_id: 4,
+        folder_id: 1,
+        pinned: false,
+        used_at: 0,
+    };
+    let canvas = clerse_protocol::CanvasChats {
+        project_id: 1,
+        chats: vec![chat],
+    };
+    m.apply(Event::CanvasChatsUpdated { canvas });
+    let nodes = json!({"chat_id": 4, "nodes": [node(4, None, Role::User)]});
+    let calls = m.on_response(&Call::ChatNodes { node_id: 4 }, Ok(nodes));
+    assert_eq!(made_in(&calls), [(Some(4), None)]);
+}
+
+#[test]
 fn our_own_older_text_is_not_taken_for_another_windows() {
     let mut m = with_note();
     write(&mut m, "AB");
