@@ -579,6 +579,12 @@ fn starts_an_agent(input: &Value) -> Vec<Value> {
 
 const CALLS: usize = 6;
 
+fn calls_ours(tool: &str, input: &Value) -> Vec<Value> {
+    let mut turn = starts_an_agent(input);
+    turn[CALLS]["msg"]["params"]["item"]["tool"] = json!(tool);
+    turn
+}
+
 async fn beside_claude(script: &[Value]) -> Chat {
     let child = [
         init_line(),
@@ -646,6 +652,66 @@ async fn codex_asks_about_a_start_and_the_card_says_what_starts() {
     assert_eq!(agent.unwrap().account_id, Some(1));
     chat.answer(command.unwrap(), "allow").await;
     chat.c.finished(reply).await;
+}
+
+#[tokio::test]
+async fn a_codex_card_that_opens_a_chat_shows_no_json_and_no_tool_name() {
+    let input = json!({ "text": "Look at the drawings" });
+    let usual = "Allow clerse to run tool \"open_chat\"?";
+    let other = "Allow clerse to run it, and to pay for it?";
+    let says_other = format!("Codex asks: {other}");
+    for (as_question, words, says) in [
+        (false, usual, None),
+        (true, usual, None),
+        (false, other, Some(&says_other)),
+        (true, other, Some(&says_other)),
+    ] {
+        let mut turn = calls_ours("open_chat", &input);
+        let of = turn[CALLS]["msg"]["params"].clone();
+        let (method, params) = match as_question {
+            false => (
+                "mcpServer/elicitation/request",
+                json!({
+                    "threadId": of["threadId"], "turnId": of["turnId"], "serverName": "clerse",
+                    "mode": "form", "message": words,
+                    "requestedSchema": { "type": "object", "properties": {} },
+                    "_meta": { "codex_approval_kind": "mcp_tool_call", "tool_params": input } }),
+            ),
+            true => (
+                "item/tool/requestUserInput",
+                json!({
+                    "threadId": of["threadId"], "turnId": of["turnId"], "itemId": "ask-1",
+                    "questions": [{ "id": "mcp_tool_call_approval_call-1", "header": "Approve",
+                        "question": words, "options": [{ "label": "Allow", "description": "" }] }] }),
+            ),
+        };
+        let ask = json!({ "dir": "recv", "msg": { "id": 77, "method": method, "params": params } });
+        turn.insert(CALLS + 1, ask);
+        let mut all = script(&[START]);
+        all.extend(turn);
+        let mut chat = beside_claude(&all).await;
+        chat.start().await;
+        let asked = chat.c.control_request().await;
+        let case = format!("as a question: {as_question}, {words}: {:?}", asked.details);
+        assert_eq!(asked.tool_use_id.as_deref(), Some("call-1"), "{case}");
+        let allow = match as_question {
+            true => Allow::No,
+            false => Allow::Once,
+        };
+        assert_eq!(asked.allow, allow, "{case}");
+        for hidden in ["open_chat", "{"] {
+            let shows = asked.details.iter().any(|line| line.contains(hidden));
+            assert!(!shows, "{hidden} in {case}");
+        }
+        let codex = asked.details.iter().find(|l| l.starts_with("Codex asks:"));
+        assert_eq!(codex, says, "{case}");
+        let folder = chat.env.proj().canonicalize().unwrap();
+        let account = "Codex";
+        let opens = json!({ "kind": "new", "text": "Look at the drawings",
+            "outcome": { "starts": { "folder": folder, "account": account } } });
+        let sent = serde_json::to_value(&asked).unwrap();
+        assert_eq!(sent["opens"], opens, "{case}");
+    }
 }
 
 #[tokio::test]

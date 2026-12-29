@@ -288,7 +288,11 @@ async fn a_reply_that_ended_badly_in_the_terminal_holds_no_message_back() {
             chat.free(ends);
             chat.post(Writer::Clerse, false);
             if in_the_terminal {
-                chat.app.store.set_resume_point(chat.tip, "a").unwrap();
+                let read_there = |reply: &mut Node| {
+                    reply.content.from_session_file = true;
+                    Ok::<(), ()>(())
+                };
+                chat.app.store.patch_node(chat.tip, read_there).unwrap();
             }
             let next = look(&chat.app, chat.head).unwrap();
             let goes = matches!(next, Next::Take { .. });

@@ -335,6 +335,46 @@ fn a_long_command_leaves_its_buttons_in_sight(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui::test]
+fn a_long_first_message_is_cut_to_whole_lines_and_leaves_its_facts_in_sight(
+    cx: &mut TestAppContext,
+) {
+    use clerse_protocol::{ChatOpening, OpeningKind, OpeningOutcome};
+    use clerse_theme::tokens::*;
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let mut ask = permission("r1", 1);
+    let lines: Vec<_> = (1..=60).map(|n| format!("line {n}")).collect();
+    ask.opens = Some(ChatOpening {
+        kind: OpeningKind::New,
+        text: lines.join("\n"),
+        outcome: OpeningOutcome::Starts {
+            folder: Some("/tmp/shop".into()),
+            repos: vec!["/tmp/designs".into()],
+            account: "Claude".into(),
+        },
+    });
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::ControlRequest(ask))),
+    );
+    for chat in [(860., 900.), (390., 900.)] {
+        size_chat(&wb, cx, chat);
+        answers_show(&wb, cx, "r1");
+        first_line_shows(&wb, cx);
+        above_the_message_box(&wb, cx, &["perm-opening-1", "perm-opening-says"]);
+        let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+        let frame = f32::from(drawn(cx, "perm-box").size.height) / zoom;
+        let rows = (frame - PERM_MORE_H - PERM_CODE_PAD_Y) / PERM_COMMAND_LINE;
+        assert!((rows - rows.round()).abs() < 0.1, "{rows} rows in {chat:?}");
+        let shown = rows.round() as usize;
+        assert!(shown >= 3, "{shown} rows in {chat:?}");
+        let more = format!("\u{2026} {} more lines", 60 - shown);
+        drawn(cx, Box::leak(more.into_boxed_str()));
+    }
+}
+
 fn wheel(cx: &mut VisualTestContext, at: Point<Pixels>, y: f32) {
     cx.simulate_event(gpui::ScrollEvent {
         position: at,

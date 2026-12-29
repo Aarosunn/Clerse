@@ -531,3 +531,105 @@ fn another_workspace_does_not_see_the_description(cx: &mut TestAppContext) {
     let armed = |t: &Workbench| t.live_ref().unwrap().model.desc_armed;
     assert_eq!(wb.read_with(cx, |t, _| armed(t)), None);
 }
+
+pub(super) const SIGN: &str = "description: Enter saves, Esc cancels";
+
+fn line(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) -> Option<String> {
+    draw(cx);
+    let status = wb.read_with(cx, |t, cx| t.windows[&win].read(cx).status.clone());
+    status.map(|(words, _)| words)
+}
+
+fn sign_after_a_letter(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    cx.simulate_input("x");
+    assert_eq!(line(wb, cx, 1).as_deref(), Some(SIGN));
+}
+
+#[gpui::test]
+fn full_screen_does_not_hide_that_the_box_holds_a_description(cx: &mut TestAppContext) {
+    let (wb, cx) = with_message(cx, OLD);
+    press_e(cx);
+    cx.simulate_input(", in");
+    for full_screen in [true, false, true, false] {
+        click_on(cx, "win-max-frame-1");
+        assert_eq!(line(&wb, cx, 1).as_deref(), Some(SIGN));
+        let expanded = wb.read_with(cx, |t, _| t.expanded_win());
+        assert_eq!(expanded, full_screen.then_some(1));
+    }
+    cx.simulate_input(" and out");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(sent(&wb, cx), vec![update(&format!("{OLD}, in and out"))]);
+    assert_eq!(line(&wb, cx, 1), None);
+    assert_eq!(shown(&wb, cx), MESSAGE);
+}
+
+#[gpui::test]
+fn the_end_of_a_turn_does_not_hide_that_the_box_holds_a_description(cx: &mut TestAppContext) {
+    let (wb, cx) = with_message(cx, OLD);
+    press_e(cx);
+    turn_ends(&wb, cx, super::held::done_at(2));
+    assert_eq!(line(&wb, cx, 1).as_deref(), Some(SIGN));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(line(&wb, cx, 1), None);
+}
+
+#[gpui::test]
+fn the_line_of_another_chat_does_not_hide_that_the_box_holds_a_description(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = with_message(cx, OLD);
+    press_e(cx);
+    for status in [NodeStatus::Streaming, NodeStatus::Done] {
+        let aside = json!({
+            "id": 9, "project_id": 1, "node_id": 5, "question": "why",
+            "status": status, "content": {"text": "because"}, "created_at": 0,
+        });
+        let aside = serde_json::from_value(aside).unwrap();
+        turn_ends(&wb, cx, Event::AsideUpdated { aside });
+    }
+    assert_eq!(line(&wb, cx, 1).as_deref(), Some(SIGN));
+    sign_after_a_letter(&wb, cx);
+    cx.simulate_keystrokes("escape");
+    select(&wb, cx, 5);
+    assert_eq!(line(&wb, cx, 4).as_deref(), Some("btw: because"));
+}
+
+#[gpui::test]
+fn typing_on_shows_again_that_the_box_holds_a_description(cx: &mut TestAppContext) {
+    let (wb, cx) = with_message(cx, OLD);
+    press_e(cx);
+    wb.update(cx, |t, cx| t.copy_message(1, 0, cx));
+    assert_eq!(line(&wb, cx, 1).as_deref(), Some("message copied"));
+    sign_after_a_letter(&wb, cx);
+
+    click_on(cx, "win-max-frame-1");
+    wb.update(cx, |t, cx| {
+        assert!(t.fold_refused(Some(1)));
+        cx.notify();
+    });
+    let refused = "an expanded window does not fold: put it back first";
+    assert_eq!(line(&wb, cx, 1).as_deref(), Some(refused));
+    sign_after_a_letter(&wb, cx);
+
+    paste(cx, &"a".repeat(201));
+    cx.simulate_keystrokes("enter");
+    let too_long = "a description has at most 200 characters";
+    assert_eq!(line(&wb, cx, 1).as_deref(), Some(too_long));
+    cx.simulate_keystrokes("backspace");
+    assert_eq!(line(&wb, cx, 1).as_deref(), Some(SIGN));
+}
+
+#[gpui::test]
+fn typing_a_description_ends_no_error_and_no_lost_connection(cx: &mut TestAppContext) {
+    let (wb, cx) = with_message(cx, OLD);
+    press_e(cx);
+    let mut stays = |change: fn(&mut Model), words: &str| {
+        wb.update_in(cx, |t, w, cx| t.with_live(w, cx, |l| change(&mut l.model)));
+        assert_eq!(line(&wb, cx, 1).as_deref(), Some(words));
+        cx.simulate_input("x");
+        assert_eq!(line(&wb, cx, 1).as_deref(), Some(words));
+    };
+    stays(|m| m.set_error("no quota".into()), "no quota");
+    let lost = "daemon disconnected (gone); reconnecting…";
+    stays(|m| m.on_disconnected("gone"), lost);
+}

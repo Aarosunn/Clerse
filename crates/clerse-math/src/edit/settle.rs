@@ -69,13 +69,7 @@ impl Editor {
     }
 
     fn formulas_between_dollars_to_text(&mut self) {
-        let doc = &self.now.doc;
-        let is_loaded = |at: usize| doc.cells[at].hold == Hold::Loaded;
-        let is_as_loaded = |span: &Range<usize>| is_loaded(span.start) && is_loaded(span.end - 1);
-        let (loaded, typed): (Vec<_>, Vec<_>) = doc.dollars().into_iter().partition(is_as_loaded);
-        let mut runs = doc.runs();
-        runs.retain(|run| touches(&typed, run) || touches(&loaded, run) && !doc.is_as_read(run));
-        for run in runs.into_iter().rev() {
+        for run in self.now.doc.runs_between_dollars().into_iter().rev() {
             self.with_cursor(run, Doc::cover_between_dollars);
         }
     }

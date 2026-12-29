@@ -4,6 +4,7 @@ use crate::drivers::Folders;
 use crate::drivers::event::{Ask, AskId, BackgroundLine, End, TurnEnd};
 use crate::drivers::script::{self, Script};
 use crate::features::accounts::Cli;
+use crate::features::canvas::Middle;
 use crate::features::canvas_chats;
 use clerse_protocol::{
     Allow, NodeStatus, PermissionMode, Role, ShellStatus, ToolKind, UsageWindow,
@@ -1266,14 +1267,15 @@ async fn a_chat_whose_agents_work_or_ask_after_its_reply_stays_on_the_canvas() {
     asking.says.send(asks_for("a")).unwrap();
     until(|| !app.perms.pending().is_empty()).await;
 
-    let full = canvas_chats::with_room(&app, 1, || Ok(())).unwrap_err();
+    let with_room = || canvas_chats::with_room(&app, 1, |()| Middle::Stays, || Ok(()));
+    let full = with_room().unwrap_err();
     assert_eq!(full.full.unwrap().busy, 2);
     let on: Vec<_> = (canvas_chats::list(&app, 1).unwrap().chats.iter())
         .map(|c| c.chat_id)
         .collect();
     assert_eq!(on, [asks, works]);
     drop((script, asking));
-    until(|| canvas_chats::with_room(&app, 1, || Ok(())).is_ok()).await;
+    until(|| with_room().is_ok()).await;
 }
 
 #[test]

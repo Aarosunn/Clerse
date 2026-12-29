@@ -360,6 +360,9 @@ impl Workbench {
                 && let Some(l) = t.live_mut()
             {
                 l.ask_elsewhere(|e, now| e.typed(some, now));
+                if l.model.typing_brings_sign_back() {
+                    t.sync(cx);
+                }
             }
         })
         .detach();

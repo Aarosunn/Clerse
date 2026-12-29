@@ -174,6 +174,7 @@ fn control_request_event_is_flat() {
         description: None,
         decision_reason: None,
         ask_rule: None,
+        opens: None,
         files: vec![],
         details: vec![],
         requested_at: None,
@@ -205,6 +206,7 @@ fn a_permission_request_carries_when_it_was_asked() {
         description: None,
         decision_reason: None,
         ask_rule: None,
+        opens: None,
         files: vec![],
         details: vec![],
         requested_at: Some(1_000),
@@ -269,6 +271,58 @@ fn a_permission_request_carries_when_it_was_asked() {
             .get("requested_at")
             .is_none()
     );
+}
+
+#[test]
+fn a_request_says_which_chat_it_opens_and_an_unknown_opening_is_none() {
+    let read = |opens: Value| -> PermissionRequest {
+        serde_json::from_value(json!({
+            "request_id": "4:1", "project_id": 1, "node_id": 4, "tool_name": "t",
+            "input": {}, "opens": opens
+        }))
+        .unwrap()
+    };
+    let account = String::from("Claude");
+    let starts = |folder, repos| OpeningOutcome::Starts {
+        folder,
+        repos,
+        account: account.clone(),
+    };
+    let why = String::from("w");
+    for (kind, outcome, sent) in [
+        (
+            OpeningKind::New,
+            starts(Some("/a".into()), vec!["/b".into()]),
+            json!({"kind": "new", "text": "t", "outcome":
+                {"starts": {"folder": "/a", "repos": ["/b"], "account": "Claude"}}}),
+        ),
+        (
+            OpeningKind::Branch,
+            starts(None, vec![]),
+            json!({"kind": "branch", "text": "t", "outcome": {"starts": {"account": "Claude"}}}),
+        ),
+        (
+            OpeningKind::New,
+            OpeningOutcome::Nothing { why },
+            json!({"kind": "new", "text": "t", "outcome": {"nothing": {"why": "w"}}}),
+        ),
+    ] {
+        let text = "t".into();
+        let opens = ChatOpening {
+            kind,
+            text,
+            outcome,
+        };
+        let req = read(sent.clone());
+        assert_eq!(req.opens, Some(opens));
+        assert_eq!(serde_json::to_value(&req).unwrap()["opens"], sent);
+    }
+    for unknown in [Value::Null, json!({"kind": "later"}), json!(1)] {
+        let req = read(unknown);
+        assert_eq!(req.opens, None);
+        let sent = serde_json::to_value(&req).unwrap();
+        assert!(sent.get("opens").is_none(), "{sent}");
+    }
 }
 
 #[test]
@@ -1213,6 +1267,7 @@ fn inbox_list_and_its_result_round_trip() {
         description: None,
         decision_reason: None,
         ask_rule: None,
+        opens: None,
         files: vec![],
         details: vec![],
         requested_at: None,
@@ -2193,7 +2248,7 @@ fn which_chats_stand_on_a_canvas_round_trips() {
         assert_eq!(serde_json::to_value(&req).unwrap(), wire);
     }
     let wire = json!({"event": "canvas_chats_updated", "canvas": {"project_id": 2, "chats": [
-        {"chat_id": 7, "folder_id": 3, "pinned": true, "used_at": 9},
+        {"chat_id": 7, "folder_id": 3, "pinned": true, "used_at": 9, "number": 5, "place": 0},
         {"chat_id": 8, "folder_id": 2, "used_at": 5}]}});
     let event: Event = serde_json::from_value(wire.clone()).unwrap();
     let Event::CanvasChatsUpdated { canvas } = &event else {
@@ -2203,6 +2258,8 @@ fn which_chats_stand_on_a_canvas_round_trips() {
         (canvas.chats[0].folder_id, canvas.chats[1].pinned),
         (3, false)
     );
+    let spots = canvas.chats.iter().map(|c| (c.number, c.place));
+    assert!(spots.eq([(Some(5), Some(0)), (None, None)]));
     assert_eq!(serde_json::to_value(&event).unwrap(), wire);
     let full = CanvasFull {
         looked_at: 1,
@@ -2465,6 +2522,25 @@ fn session_list_and_its_record_round_trip() {
         "last_used": 1_798_192_800_000_i64, "messages": 4});
     assert_eq!(serde_json::to_value(&session).unwrap(), bare);
     assert_eq!(serde_json::from_value::<Session>(bare).unwrap(), session);
+}
+
+#[test]
+fn a_session_is_opened_by_its_id_and_its_replies_say_where_they_are_from() {
+    let request = json!({"id": 5, "method": "session.open", "params": {"project_id": 7,
+        "account_id": 2, "session_id": "11111111-1111-4111-8111-111111111111"}});
+    let read: Request = serde_json::from_value(request.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), request);
+
+    let (opened, sent) = (SessionOpened { chat_id: 9 }, json!({"chat_id": 9}));
+    assert_eq!(serde_json::to_value(opened).unwrap(), sent);
+    let read: SessionOpened = serde_json::from_value(sent).unwrap();
+    assert_eq!(read, opened);
+
+    let from_file = json!({"text": "", "from_session_file": true});
+    let read: NodeContent = serde_json::from_value(from_file.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), from_file);
+    let ours = serde_json::to_value(NodeContent::default()).unwrap();
+    assert_eq!(ours, json!({"text": ""}));
 }
 
 #[test]

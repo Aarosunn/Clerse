@@ -1,7 +1,7 @@
 mod hand;
 
 use clerse_math::cursor::Cursor;
-use clerse_math::doc::FORMULA;
+use clerse_math::doc::{Doc, FORMULA};
 use clerse_math::edit::{Editor, Go, can_be_math};
 use hand::typed;
 use proptest::prelude::*;
@@ -47,6 +47,63 @@ fn text_between_dollars_is_sent_and_shown_as_typed() {
         "$\\(x^2\\)$",
     ] {
         assert_plain(&typed(keys), keys);
+    }
+}
+
+#[test]
+fn loaded_formulas_between_dollars_are_plain_until_the_pair_opens() {
+    for (text, formula) in [
+        (r"$5 and \(x^2\) or $6", r"\(x^2\)"),
+        ("$x\n\\(y^2\\) is z$", r"\(y^2\)"),
+    ] {
+        let editor = Editor::load(text);
+        assert_eq!(editor.text(), text);
+        let runs = editor.doc().runs();
+        assert_eq!(runs.len(), 1, "{text}");
+        assert_eq!(editor.doc().text_of(runs[0].clone()), formula);
+    }
+
+    for text in [
+        r"$\(x^2\)$",
+        r"$$\(x^2\)$$",
+        r"$b\(\frac{1}{2}\)$",
+        r"$é\(x^2\) and \(y^2\)$",
+    ] {
+        assert_plain(&Editor::load(text), text);
+    }
+
+    let mut editor = Editor::load(r"$\(x^2\)$");
+    editor.backspace();
+    assert_eq!(formulas(&editor), 1);
+    assert_eq!(editor.text(), r"$\(x^2\)");
+
+    let mut editor = Editor::load(r"\(y\)");
+    editor.go(Go::Start, false);
+    editor.paste(r"$\(x\)$");
+    assert_eq!(editor.text(), r"$\(x\)$\(y\)");
+    assert_eq!(formulas(&editor), 1);
+    editor.backspace();
+    assert_eq!(editor.text(), r"$\(x\)\(y\)");
+    assert_eq!(formulas(&editor), 2);
+}
+
+#[test]
+fn a_formula_with_a_line_break_is_loaded_past_single_dollars() {
+    for (text, expected) in [
+        ("$\\(x +\ny\\)$", ["\\(x +\ny\\)"].as_slice()),
+        (
+            "a $\\(\\dfrac{1}{2} +\n{b}\\) c$ d",
+            ["\\(\\dfrac{1}{2} +\n{b}\\)"].as_slice(),
+        ),
+        (
+            "$\\(x\\) \\(a +\nb\\)$",
+            [r"\(x\)", "\\(a +\nb\\)"].as_slice(),
+        ),
+    ] {
+        let doc = Doc::load(text);
+        assert_eq!(doc.text(), text);
+        let runs: Vec<_> = doc.runs().into_iter().map(|run| doc.text_of(run)).collect();
+        assert_eq!(runs, expected, "{text:?}");
     }
 }
 

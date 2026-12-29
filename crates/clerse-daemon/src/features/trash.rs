@@ -15,38 +15,41 @@ pub enum Trash {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Trashed {
+pub(crate) enum Trashed {
     Moved,
     WasGone,
+    ProjectsNotFound(PathBuf),
     ProjectFolderNotFound(PathBuf),
     Stays(String),
-    StaysForGood(String),
+    StaysForGood,
+    Refused(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct TrashedSession {
+pub(crate) struct TrashedSession {
     pub file: Trashed,
     pub folder: Trashed,
 }
 
-pub struct WipedSession<'a> {
+pub(crate) struct WipedSession<'a> {
     pub transcripts_dir: &'a Path,
     pub cwd_key: &'a str,
     pub session_id: &'a str,
     pub wiped_at: i64,
 }
 
-pub struct SeenSession<'a> {
+pub(crate) struct SeenSession<'a> {
     session: WipedSession<'a>,
     file: Result<FileStamp, Trashed>,
 }
 
-pub fn look_at_session<'a>(session: WipedSession<'a>, needed: &HashSet<String>) -> SeenSession<'a> {
+pub(crate) fn look_at_session<'a>(
+    session: WipedSession<'a>,
+    needed: &HashSet<String>,
+) -> SeenSession<'a> {
     let read = |path: PathBuf| match who_wrote(&path, Some(session.wiped_at)) {
         Ok(Written::OnlyByUs(stamp)) => Ok(stamp),
-        Ok(Written::ByAnotherProgram) => Err(Trashed::StaysForGood(
-            "another program went on with it after the wipe".into(),
-        )),
+        Ok(Written::ByAnotherProgram) => Err(Trashed::StaysForGood),
         Err(e) => {
             let why = format!("could not read {}: {e}", path.display());
             Err(Trashed::Stays(why))
@@ -57,7 +60,7 @@ pub fn look_at_session<'a>(session: WipedSession<'a>, needed: &HashSet<String>) 
 }
 
 /// Call it inside `Store::while_current_sessions_stay` with its set, after the look (ADR 0015).
-pub fn trash_session(
+pub(crate) fn trash_session(
     seen: SeenSession<'_>,
     trash: Option<&Trash>,
     needed: &HashSet<String>,
@@ -102,10 +105,12 @@ impl WipedSession<'_> {
         let path = unused_session_path(root, key, self.session_id, part, needed);
         path.map_err(|no_path| match no_path {
             NoSessionPath::Gone => Trashed::WasGone,
+            NoSessionPath::RootMissing => Trashed::ProjectsNotFound(root.to_owned()),
             NoSessionPath::ParentMissing => Trashed::ProjectFolderNotFound(root.join(key)),
             NoSessionPath::Needed => Trashed::Stays("a chat or a branch still needs it".into()),
             NoSessionPath::InUse => Trashed::Stays("another program has it open".into()),
-            NoSessionPath::Refused { why, .. } => Trashed::Stays(why),
+            NoSessionPath::Unreadable { why, .. } => Trashed::Stays(why),
+            NoSessionPath::Refused { why, .. } => Trashed::Refused(why),
         })
     }
 }
@@ -130,11 +135,12 @@ impl Trash {
     ) -> Trashed {
         self.move_in(old_place, part, session_id, now, rename)
             .unwrap_or_else(|e| {
-                let (Self::Freedesktop(trash) | Self::MacOs(trash)) = self;
-                let (old_place, trash) = (old_place.display(), trash.display());
-                Trashed::Stays(format!(
-                    "could not move {old_place} to the trash {trash}: {e}"
-                ))
+                let old_place = old_place.display();
+                if e.kind() == ErrorKind::CrossesDevices {
+                    let why = format!("the trash is on another file system than {old_place}");
+                    return Trashed::Refused(why);
+                }
+                Trashed::Stays(format!("could not move {old_place} to the trash: {e}"))
             })
     }
 
@@ -522,9 +528,8 @@ mod tests {
             set_mode(&place.at(shut), 0o700);
 
             let why = format!(
-                "could not move {} to the trash {}: Permission denied (os error 13)",
-                file.display(),
-                place.dir.path().join("Trash").display()
+                "could not move {} to the trash: Permission denied (os error 13)",
+                file.display()
             );
             assert_eq!(trashed, Trashed::Stays(why), "{shut}");
             assert_eq!(fs::read(file).unwrap(), SAID, "{shut}");
@@ -576,6 +581,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_file_on_another_file_system_than_the_trash_is_refused_and_leaves_nothing_there() {
+        let place = Place::new(Trash::Freedesktop);
+        let file = place.session_file("projects", SAID);
+        let trashed = place.take(&file, |_, _| Err(ErrorKind::CrossesDevices.into()));
+        let why = "the trash is on another file system than";
+        let why = format!("{why} {}", file.display());
+        assert_eq!(trashed, Trashed::Refused(why));
+        assert_eq!(fs::read(file).unwrap(), SAID);
+        assert!(place.in_trash("files").is_empty() && place.in_trash("info").is_empty());
     }
 
     #[test]
@@ -704,10 +721,8 @@ mod tests {
 
             let trashed = place.trash_both_from("projects");
             assert_eq!(trashed.file, Trashed::Moved, "{reason}");
-            assert_eq!(
-                why_it_stays(trashed.folder),
-                format!("{reason} {}", at.display())
-            );
+            let why = format!("{reason} {}", at.display());
+            assert_eq!(trashed.folder, Trashed::Refused(why));
             assert_eq!(place.in_trash("files"), [NAME]);
             assert_eq!(place.in_trash("info"), [format!("{NAME}.trashinfo")]);
             fs::remove_dir_all(place.at("Trash")).unwrap();
@@ -727,9 +742,8 @@ mod tests {
 
         assert_eq!(trashed.file, Trashed::Moved);
         let why = format!(
-            "could not move {} to the trash {}: Permission denied (os error 13)",
-            folder.display(),
-            place.dir.path().join("Trash").display()
+            "could not move {} to the trash: Permission denied (os error 13)",
+            folder.display()
         );
         assert_eq!(why_it_stays(trashed.folder), why);
         assert_eq!(all_in(&folder), before);
@@ -752,7 +766,7 @@ mod tests {
         let before = all_in(place.dir.path());
         let trashed = place.trash_both_from("projects");
         let why = format!("refused non-regular file {}", no_file.display());
-        assert_eq!(trashed, both(Trashed::Stays(why)));
+        assert_eq!(trashed, both(Trashed::Refused(why)));
         assert_eq!(all_in(place.dir.path()), before);
     }
 
@@ -866,9 +880,7 @@ mod tests {
             let all = all_in(place.dir.path());
             let trashed = place.trash_both_from("projects");
             if stays {
-                let why = "another program went on with it after the wipe";
-                let never = Trashed::StaysForGood(why.into());
-                assert_eq!(trashed, both(never), "{case}");
+                assert_eq!(trashed, both(Trashed::StaysForGood), "{case}");
                 assert_eq!(all_in(place.dir.path()), all, "{case}");
             } else {
                 assert_eq!(trashed, BOTH_MOVED, "{case}");
@@ -909,9 +921,8 @@ mod tests {
                 HashSet::new()
             });
             let why = format!(
-                "could not move {} to the trash {}: it changed after it was looked at",
-                file.display(),
-                place.dir.path().join("Trash").display()
+                "could not move {} to the trash: it changed after it was looked at",
+                file.display()
             );
             assert_eq!(trashed, both(Trashed::Stays(why)), "{case}");
             assert_eq!(Some(all_in(&place.at("projects"))), changed, "{case}");

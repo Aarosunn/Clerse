@@ -281,21 +281,26 @@ fn perm_ask(ask: PermAsk, answers: Div) -> Div {
     let probe = (room.zip(command.as_ref()))
         .map(|(room, command)| room.clone().probe(command.layout().clone()));
     let boxed = room.filter(|room| room.command.has_box());
-    let (mut beside, mut whole, mut in_box) = (None, None, None);
+    let (mut beside, mut below, mut in_box) = (None, None, None);
     match (boxed, command) {
         (Some(room), Some(text)) => {
             in_box = Some(CommandBox {
                 text,
                 command: room.command.clone(),
+                place: ask.place,
                 agent: ask.agent,
             });
         }
-        (None, Some(text)) if ask.whole => {
+        (None, Some(text)) if ask.place == CommandPlace::Below => {
             let under = match ask.preview {
                 Some(_) => PERM_FACTS_GAP - PERM_GAP,
                 None => 0.,
             };
-            whole = Some(ask.tracked(perm_texts([text])).mb(u(under)));
+            below = Some(ask.tracked(perm_texts([text])).mb(u(under)));
+        }
+        (None, Some(text)) if ask.place == CommandPlace::Quote => {
+            let quote = perm_quote().mt(u(PERM_QUOTE_UNDER_TITLE - PERM_GAP));
+            below = Some(ask.tracked(quote.child(text)));
         }
         (_, text) => beside = text,
     }
@@ -305,7 +310,7 @@ fn perm_ask(ask: PermAsk, answers: Div) -> Div {
             .relative()
             .child(header)
             .children(in_box)
-            .children(whole)
+            .children(below)
             .children(ask.preview)
             .child(answers)
             .children(probe),
@@ -329,7 +334,87 @@ fn perm_texts(texts: impl IntoIterator<Item = impl IntoElement>) -> Div {
         .children(texts.into_iter().map(|t| div().child(t)))
 }
 
-pub fn perm_facts(details: Vec<SharedString>, files: Vec<Div>) -> Div {
+pub(super) fn perm_quote() -> Div {
+    text(TYPE_PERM, PERM_CARD_TEXT)
+        .debug_selector(|| "perm-quote".into())
+        .w_full()
+        .py(u(PERM_CODE_PAD_Y))
+        .line_height(u(PERM_COMMAND_LINE))
+        .whitespace_normal()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PermOpening {
+    pub rows: Vec<PermOpeningRow>,
+    pub says: Vec<SharedString>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PermOpeningRow {
+    pub label: &'static str,
+    pub place: SharedString,
+    pub is_path: bool,
+}
+
+fn perm_opening(opening: PermOpening) -> Div {
+    let dim = |words: SharedString| {
+        text(TYPE_PERM_KEY, PERM_MUTED)
+            .line_height(u(PERM_COMMAND_LINE))
+            .whitespace_normal()
+            .child(words)
+    };
+    let row = |(i, row): (usize, PermOpeningRow)| {
+        let place = match row.is_path {
+            true => mono(TYPE_PERM_PATH, PERM_OPENING_PATH),
+            false => text(TYPE_PERM_KEY, PERM_OPENING_PATH),
+        };
+        div()
+            .debug_selector(move || format!("perm-opening-{i}"))
+            .flex()
+            .child(dim(row.label.into()).flex_none().w(u(PERM_OPENING_LABEL)))
+            .child(
+                place
+                    .flex_1()
+                    .min_w_0()
+                    .line_height(u(PERM_COMMAND_LINE))
+                    .whitespace_normal()
+                    .child(row.place),
+            )
+    };
+    let column = |basis: f32| {
+        div()
+            .flex_1()
+            .flex_basis(u(basis))
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(u(PERM_OPENING_ROW_GAP))
+    };
+    let rows = opening.rows.into_iter().enumerate().map(row);
+    let has_rows = rows.len() > 0;
+    div()
+        .w_full()
+        .mt(u(PERM_OPENING_ABOVE - PERM_GAP))
+        .mb(u(PERM_OPENING_BELOW))
+        .flex()
+        .flex_wrap()
+        .gap_x(u(PERM_OPENING_GAP))
+        .gap_y(u(PERM_OPENING_ROW_GAP))
+        .when(has_rows, |d| {
+            d.child(column(PERM_OPENING_ROWS).children(rows))
+        })
+        .child(
+            column(PERM_OPENING_SAYS)
+                .debug_selector(|| "perm-opening-says".into())
+                .children(opening.says.into_iter().map(dim)),
+        )
+}
+
+pub fn perm_facts(
+    opening: Option<PermOpening>,
+    details: Vec<SharedString>,
+    files: Vec<Div>,
+) -> Div {
     let line = |(i, d): (usize, SharedString)| {
         text(TYPE_PERM_KEY, PERM_MUTED)
             .debug_selector(move || format!("perm-detail-{i}"))
@@ -342,6 +427,7 @@ pub fn perm_facts(details: Vec<SharedString>, files: Vec<Div>) -> Div {
         .flex()
         .flex_col()
         .gap(u(PERM_FACTS_GAP))
+        .children(opening.map(perm_opening))
         .children(details.into_iter().enumerate().map(line))
         .children(
             (files.into_iter().enumerate())
@@ -416,10 +502,17 @@ pub fn question_card(
     )
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandPlace {
+    Beside,
+    Below,
+    Quote,
+}
+
 pub struct PermAsk<'a> {
     pub title: &'a str,
     pub command: &'a str,
-    pub whole: bool,
+    pub place: CommandPlace,
     pub time_left: &'a str,
     pub soon: bool,
     pub preview: Option<AnyElement>,
@@ -487,7 +580,8 @@ pub fn permission_card_reply(
 }
 
 pub fn folder_card(
-    title: &'static str,
+    title: impl Into<SharedString>,
+    path: impl Into<SharedString>,
     parts: impl Iterator<Item = (SharedString, Vec<SharedString>)>,
     question: SharedString,
     buttons: impl IntoIterator<Item = AnyElement>,
@@ -502,7 +596,19 @@ pub fn folder_card(
     };
     perm_place(
         perm_box(agent)
-            .child(line(PERM_CARD_TEXT, TYPE_PERM, title.into()))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(u(PERM_FACTS_GAP))
+                    .child(line(PERM_CARD_TEXT, TYPE_PERM, title.into()))
+                    .child(
+                        mono(TYPE_META, PERM_MUTED)
+                            .line_height(relative(PERM_LINE))
+                            .whitespace_normal()
+                            .child(path.into()),
+                    ),
+            )
             .children(parts.map(|(label, texts)| {
                 div()
                     .w_full()

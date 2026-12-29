@@ -120,13 +120,13 @@ A schedule is a message of the user with a time: once, repeating, or when an acc
 
 ## The canvas (ADR 0043)
 
-ADR 0046 changes some of this: looking is no longer using, a send moves the chat to the middle, five is the most (`CANVAS.md`). Until that is built, the following holds.
+Each chat on a canvas has a number and a place (ADR 0046, `CANVAS.md`).
 
 - A canvas holds at most 5 chats (`global/max_canvas_chats`); a chat, its branches and its cards count as one, helpers not at all.
-- A sixth sends away the idle one that was used longest ago. Looking at a chat is using it. Pinned chats, the one the user is in, and those that work or wait for a permission never leave. If nobody can leave, a message waits, and a click of the user or an agent that opens a chat is answered with the reason.
+- A sixth sends away the idle one that was used longest ago. Used means that the user sent something in it or opened it; looking at it is not using it. Pinned chats, the one the user is in, and those that work or wait for a permission never leave. If nobody can leave, a message waits, and a click of the user or an agent that opens a chat is answered with the reason.
 - A chat that left is in the chat list as before. A message to it brings it back; the view does not jump.
 - A canvas can hold chats of several folders. The chat keeps its folder: working directory, rules and the answer about the folder's settings go by the chat, never by the canvas.
-- After the upgrade nothing moves. The limit counts from the next chat that is added.
+- At the first start after the upgrade the five used last stay, pinned ones first. Older ones are closed and in the chat list.
 
 ## Copies of a folder (ADR 0044)
 
@@ -143,7 +143,7 @@ Agents make git worktrees themselves; Clerse watches and cleans up.
 | The daemon dies during the reply | the reply is an error, as today; the message is `sent` and not sent again. What waits is paused, `restart` |
 | The CLI dies | the reply is an error; the inbox is paused, `failed` |
 | The chat is deleted | what waits stays and is not sent; undo brings it back with the chat |
-| The chat is wiped | what waits stays and is not sent; Undo brings it back with the chat, and it goes only when the chat is erased (ADR 0049). Messages it had sent to others stay theirs, then without a link to it |
+| The chat is wiped | what waits stays and is not sent; Undo brings it back with the chat, and it goes only when the chat is erased (ADR 0049). Messages it had sent to others stay theirs, then without a link to it, and the note beside them names neither its number nor its title. Sent while it is wiped, the note has no title |
 | `/clear` | what waits comes into the fresh session |
 | The sender is gone before the message is read | it is still delivered; an answer to it is refused, "no such chat" |
 | A limit is reached | `failed`; a schedule "when my limit resets" goes on by itself |
@@ -159,7 +159,7 @@ All `global`, `null` = default, checked by `settings.set`.
 | `agent_messages_in_row` | 10 | 1-100 |
 | `max_agents_per_chat` | 3 | 0-10 |
 | `max_agents` | 10 | 0-30 |
-| `max_canvas_chats` | 5 | 1-20 |
+| `max_canvas_chats` | 5 | 1-5; a larger value stored before counts as 5 |
 
 ## What is built
 

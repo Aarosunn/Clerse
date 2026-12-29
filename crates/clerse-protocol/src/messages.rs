@@ -519,6 +519,12 @@ pub enum Call {
     },
     #[serde(rename = "session.list")]
     SessionList { project_id: ProjectId },
+    #[serde(rename = "session.open")]
+    SessionOpen {
+        project_id: ProjectId,
+        account_id: AccountId,
+        session_id: String,
+    },
     #[serde(rename = "session.line")]
     SessionLine { node_id: NodeId },
     #[serde(rename = "session.elsewhere")]

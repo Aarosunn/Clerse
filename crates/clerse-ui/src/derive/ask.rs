@@ -1,4 +1,6 @@
 use super::*;
+use clerse_protocol::{ChatOpening, OpeningKind, OpeningOutcome};
+use clerse_theme::components::{PermOpening, PermOpeningRow};
 use std::cell::RefCell;
 use std::sync::Arc;
 
@@ -22,6 +24,54 @@ pub(crate) fn ask_files(req: &PermissionRequest) -> Arc<[AskFile]> {
     kept(req).0
 }
 
+pub(crate) fn opening_title(who: &str, opens: &ChatOpening) -> String {
+    let what = match opens.kind {
+        OpeningKind::New => "a new chat",
+        OpeningKind::Branch => "a branch of this chat",
+    };
+    format!("{who} wants to open {what}")
+}
+
+pub(crate) fn opening_words(opens: &ChatOpening) -> String {
+    match opens.text.trim() {
+        "" => String::new(),
+        words => format!("\u{201c}{}\u{201d}", plain_text(words)),
+    }
+}
+
+pub(crate) fn opening(req: &PermissionRequest) -> Option<PermOpening> {
+    let opens = req.opens.as_ref()?;
+    let OpeningOutcome::Starts {
+        folder,
+        repos,
+        account,
+    } = &opens.outcome
+    else {
+        return None;
+    };
+    let path = |label, path: &String| PermOpeningRow {
+        label,
+        place: plain_line(path).into(),
+        is_path: true,
+    };
+    let new_folder = PermOpeningRow {
+        label: "Folder",
+        place: "a new folder of Clerse".into(),
+        is_path: false,
+    };
+    let folder = match (folder, opens.kind) {
+        (Some(folder), _) => Some(path("Folder", folder)),
+        (None, OpeningKind::New) => Some(new_folder),
+        (None, OpeningKind::Branch) => None,
+    };
+    let repos = repos.iter().map(|repo| path("Repo", repo));
+    let quota = plain_line(&format!("Uses the quota of \u{201c}{account}\u{201d}"));
+    Some(PermOpening {
+        rows: folder.into_iter().chain(repos).collect(),
+        says: vec!["Starts at once, in Auto mode".into(), quota.into()],
+    })
+}
+
 pub(crate) fn ask_details(req: &PermissionRequest) -> Vec<String> {
     let mut lines = match (req.driver, req.kind) {
         (_, ToolKind::Edit) => kept(req).1.to_vec(),
@@ -39,8 +89,9 @@ pub(crate) fn ask_details(req: &PermissionRequest) -> Vec<String> {
     lines.extend(req.ask_rule.map(|whose| ask_rule(req, whose)));
     let why = (req.decision_reason.as_deref()).filter(|why| !why.trim().is_empty());
     lines.extend(why.map(|why| plain_line(&format!("asks because: {why}"))));
+    let nothing = nothing_opens(req).map(|why| plain_line(&format!("nothing will open: {why}")));
     let said = req.details.iter().map(|d| plain_line(d));
-    said.chain(lines).collect()
+    nothing.into_iter().chain(said).chain(lines).collect()
 }
 
 fn ask_rule(req: &PermissionRequest, whose: RuleSource) -> String {
@@ -64,6 +115,13 @@ fn ask_rule(req: &PermissionRequest, whose: RuleSource) -> String {
     format!("asks because: {rule} wants this asked every time, even if {tool} is always allowed")
 }
 
+fn nothing_opens(req: &PermissionRequest) -> Option<&String> {
+    match &req.opens.as_ref()?.outcome {
+        OpeningOutcome::Nothing { why } => Some(why),
+        OpeningOutcome::Starts { .. } => None,
+    }
+}
+
 fn named(req: &PermissionRequest) -> Vec<String> {
     let mut texts = match req.kind {
         ToolKind::Command => vec![str_of(&req.input, "command")],
@@ -72,6 +130,20 @@ fn named(req: &PermissionRequest) -> Vec<String> {
         _ => vec![],
     };
     texts.extend(req.details.iter().cloned());
+    texts.extend(match req.opens.as_ref().map(|opens| &opens.outcome) {
+        Some(OpeningOutcome::Starts {
+            folder,
+            repos,
+            account,
+        }) => folder
+            .iter()
+            .chain(repos)
+            .chain([account])
+            .cloned()
+            .collect(),
+        Some(OpeningOutcome::Nothing { why }) => vec![why.clone()],
+        None => vec![],
+    });
     texts
 }
 

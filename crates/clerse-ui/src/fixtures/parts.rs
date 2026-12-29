@@ -1,6 +1,7 @@
 use crate::canvas::scene::*;
 use crate::markdown::paragraph;
 use clerse_protocol::{Driver, PermissionMode};
+use clerse_theme::components::CommandPlace;
 
 pub(crate) fn main_chat(scene: &mut Scene) -> &mut Win {
     let main = scene.selected;
@@ -189,7 +190,8 @@ pub(crate) fn request(title: &str, command: &str, answers: &[(&str, &str)]) -> P
         active: true,
         title: title.into(),
         command: command.into(),
-        whole: false,
+        place: CommandPlace::Beside,
+        opening: None,
         seconds_left: Some(41),
         options: answers.iter().enumerate().map(option).collect(),
         files: Default::default(),

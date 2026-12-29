@@ -374,6 +374,7 @@ fn asks(app: &Arc<App>, asks: &mut permissions::Asks, project: ProjectId, reply:
         input: json!({"command": "ls"}),
         files: vec![],
         details: vec![],
+        opens: None,
         description: None,
         decision_reason: None,
         ask_rule: None,

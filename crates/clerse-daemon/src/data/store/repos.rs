@@ -1,7 +1,8 @@
 use super::erased_plans::ROOT_BRANCHES;
 use super::{DbResult, NODE_SELECT, Store, canvas_chats, chat_of, node_from_row};
-use clerse_protocol::{NodeContent, NodeId, ProjectId};
+use clerse_protocol::{NodeContent, NodeId, Project, ProjectId};
 use rusqlite::{Connection, OptionalExtension, params};
+use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum FirstRepos {
@@ -110,6 +111,15 @@ pub(super) fn asked_with(db: &Connection, reply: NodeId) -> DbResult<Option<Vec<
     let message = format!("{NODE_SELECT} WHERE id = (SELECT parent_id FROM nodes WHERE id = ?1)");
     let message = db.query_row(&message, [reply], node_from_row).optional()?;
     Ok(message.and_then(|message| message.content.repos))
+}
+
+pub(crate) fn works_in<'a>(project: &'a Project, repos: Option<&'a [String]>) -> &'a Path {
+    let own = match repos {
+        Some([first, ..]) => first,
+        Some([]) => project.home.as_ref().unwrap_or(&project.path),
+        None => &project.path,
+    };
+    Path::new(own)
 }
 
 pub(super) fn sent_with(

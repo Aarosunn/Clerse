@@ -2,6 +2,7 @@ use super::*;
 use crate::state::sentence;
 use clerse_math::doc::as_typed;
 use clerse_protocol::{Agent, Shell};
+use clerse_theme::components::CommandPlace;
 
 pub(crate) fn plan_steps(tasks: &[PlanTask]) -> Vec<PlanStep> {
     tasks
@@ -183,6 +184,35 @@ pub(crate) fn file_count(n: usize) -> String {
     format!("{n} {}", if n == 1 { "file" } else { "files" })
 }
 
+fn tool_words(who: &str, req: &PermissionRequest) -> (String, String, CommandPlace) {
+    let named = !req.files.is_empty();
+    let whole = req.driver != Driver::Claude && !named;
+    let (title, command) = match req.kind {
+        ToolKind::Command => (format!("{who} wants to run"), str_of(&req.input, "command")),
+        ToolKind::Edit if whole => (format!("{who} wants to edit"), target(&req.input)),
+        ToolKind::Web if whole => (format!("{who} wants to reach"), target(&req.input)),
+        _ if whole => (format!("{who} wants to use"), other_ask(req)),
+        ToolKind::Edit if named => (format!("{who} wants to edit"), file_count(req.files.len())),
+        ToolKind::Edit => (format!("{who} wants to edit"), target(&req.input)),
+        _ => (
+            format!("{who} wants to use {}", req.tool_name),
+            String::new(),
+        ),
+    };
+    let command = if command.is_empty() && whole && req.kind == ToolKind::Edit {
+        "files it did not name".into()
+    } else if command.is_empty() {
+        serde_json::to_string(&req.input).unwrap_or_default()
+    } else {
+        command
+    };
+    let place = match whole {
+        true => CommandPlace::Below,
+        false => CommandPlace::Beside,
+    };
+    (title, plain_text(&command), place)
+}
+
 pub(super) fn card(
     model: &Model,
     req: &PermissionRequest,
@@ -215,7 +245,7 @@ pub(super) fn card(
         let words = str_of(&req.input, "description");
         details.extend((!words.is_empty()).then(|| plain_line(&format!("{who} says: {words}"))));
     }
-    if is_question(req) {
+    if is_question(req) && req.opens.is_none() {
         let qs = questions(req);
         let (cursor, answers, ticks) = model.half_given(&req.request_id);
         let q = &qs[answers.len().min(qs.len() - 1)];
@@ -228,11 +258,12 @@ pub(super) fn card(
                 title: format!("{who} asks"),
                 command: texts.join("\n"),
                 active: front,
-                whole: true,
+                place: CommandPlace::Below,
                 seconds_left,
                 options: vec![decline],
                 files: Default::default(),
                 open,
+                opening: None,
                 details,
             };
         }
@@ -278,36 +309,23 @@ pub(super) fn card(
             title: plain_text(&q.question),
             command: plain_line(&q.header),
             active: front,
-            whole: false,
+            place: CommandPlace::Beside,
             seconds_left,
             options,
             files: Default::default(),
             open,
+            opening: None,
             details,
         };
     }
-    let named = !req.files.is_empty();
-    let whole = req.driver != Driver::Claude && !named;
-    let (title, command) = match req.kind {
-        ToolKind::Command => (format!("{who} wants to run"), str_of(&req.input, "command")),
-        ToolKind::Edit if whole => (format!("{who} wants to edit"), target(&req.input)),
-        ToolKind::Web if whole => (format!("{who} wants to reach"), target(&req.input)),
-        _ if whole => (format!("{who} wants to use"), other_ask(req)),
-        ToolKind::Edit if named => (format!("{who} wants to edit"), file_count(req.files.len())),
-        ToolKind::Edit => (format!("{who} wants to edit"), target(&req.input)),
-        _ => (
-            format!("{who} wants to use {}", req.tool_name),
-            String::new(),
+    let (title, command, place) = match &req.opens {
+        Some(opens) => (
+            opening_title(who, opens),
+            opening_words(opens),
+            CommandPlace::Quote,
         ),
+        None => tool_words(who, req),
     };
-    let command = if command.is_empty() && whole && req.kind == ToolKind::Edit {
-        "files it did not name".into()
-    } else if command.is_empty() {
-        serde_json::to_string(&req.input).unwrap_or_default()
-    } else {
-        command
-    };
-    let command = plain_text(&command);
     let (always, short) = always_label(req);
     let always = PermOption {
         short,
@@ -319,13 +337,16 @@ pub(super) fn card(
         ToolKind::Edit => "reject",
         _ => "deny",
     };
-    let mut options = vec![
-        opt("y", "allow once", front),
-        always,
-        opt("n", deny, false),
-        opt("d", "defer", false),
-        opt("r", &deny_why, false),
-    ];
+    let mut options = match is_question(req) {
+        true => vec![opt("n", "decline", false)],
+        false => vec![
+            opt("y", "allow once", front),
+            always,
+            opt("n", deny, false),
+            opt("d", "defer", false),
+            opt("r", &deny_why, false),
+        ],
+    };
     options.retain(|o| match o.key.as_ref() {
         "y" => req.allow.takes(clerse_protocol::Decision::Allow),
         "a" => req.allow.takes(clerse_protocol::Decision::AllowAlways),
@@ -337,10 +358,11 @@ pub(super) fn card(
         title,
         command,
         active: front,
-        whole,
+        place,
         seconds_left,
         files: ask_files(req),
         open,
+        opening: opening(req),
         details,
         options,
     }
@@ -889,6 +911,7 @@ mod tests {
             input,
             files: vec![],
             details: vec!["a\u{200b}b".into()],
+            opens: None,
             tool_use_id: None,
             description: None,
             decision_reason: None,
@@ -906,7 +929,7 @@ mod tests {
                 false,
                 &Clock::at(0),
             );
-            (card.title, card.command, card.whole)
+            (card.title, card.command, card.place)
         };
         for hides in [
             '\u{a0}',
@@ -930,7 +953,7 @@ mod tests {
             (
                 "Codex wants to run".into(),
                 "ls\n    rm \u{fffd}fr-\u{fffd}\u{fffd}".into(),
-                true
+                CommandPlace::Below
             )
         );
         assert_eq!(
@@ -938,7 +961,7 @@ mod tests {
             (
                 "Claude wants to run".into(),
                 "ls\n    rm \u{fffd}fr-\u{fffd}\u{fffd}".into(),
-                false
+                CommandPlace::Beside
             )
         );
         let said = serde_json::json!({ "command": "ls", "description": "List \u{202e}all" });
@@ -968,7 +991,7 @@ mod tests {
             (
                 "Codex wants to reach".into(),
                 "https://a.example".into(),
-                true
+                CommandPlace::Below
             )
         );
         let other = serde_json::json!({ "message": "Send?" });
@@ -977,7 +1000,7 @@ mod tests {
             (
                 "Codex wants to use".into(),
                 "mail\u{fffd}\n{\n  \"message\": \"Send?\"\n}".into(),
-                true
+                CommandPlace::Below
             )
         );
         let unnamed = serde_json::json!({ "file_path": null });

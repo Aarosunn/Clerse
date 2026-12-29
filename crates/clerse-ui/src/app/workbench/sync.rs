@@ -108,6 +108,7 @@ impl Workbench {
         self.change_figures();
         self.say_clear_refused(cx);
         self.close_after_clear(cx);
+        self.copy_session_lines(cx);
         self.slash_refresh();
         let now_ms = self.now_ms();
         let in_sight = self.seen_on_canvas().filter(|_| !self.holds_canvas());
@@ -867,7 +868,10 @@ impl Workbench {
             false if l.model.says_who_left() || l.model.says_no_room() => Tone::News,
             false => Tone::Said,
         };
-        let said = (here && !l.model.status.is_empty()).then(|| (l.model.status.clone(), tone));
+        let sign = l.model.box_sign();
+        let said = (here && !l.model.status.is_empty())
+            .then(|| (l.model.status.clone(), tone))
+            .or_else(|| sign.map(|words| (words.to_owned(), Tone::Said)));
         if matches!(said, Some((_, Tone::Failed { .. }))) || !l.model.connected {
             return said;
         }
@@ -876,7 +880,9 @@ impl Workbench {
             .filter(|line| *line != EMPTY_WIN)
             .map(|line| line as NodeId);
         let repos = line.and_then(|_| l.model.repos_shown(chat));
-        let gone = repos.and_then(|repos| crate::derive::gone_words(&repos));
+        let gone = repos
+            .filter(|_| sign.is_none())
+            .and_then(|repos| crate::derive::gone_words(&repos));
         if let Some(words) = gone {
             return Some((words, Tone::Blocked));
         }

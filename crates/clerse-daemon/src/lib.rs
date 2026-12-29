@@ -44,14 +44,8 @@ pub use drivers::process::guard::{GUARD_ARG, guard_with, run as guard};
 pub use drivers::process::scrub_inherited_env as scrub_claude_env;
 pub use drivers::{acp::command::found as find_agy, codex::command::found as find_codex};
 pub use features::open_sessions::others_with_session_open;
-pub use features::session_messages::{
-    LeftRow, SessionMessage, SessionMessages, SessionRead, SessionReply, SessionSaid,
-    read_session_messages,
-};
 pub use features::transcripts::transcripts_dir;
-pub use features::trash::{
-    SeenSession, Trash, Trashed, TrashedSession, WipedSession, look_at_session, trash_session,
-};
+pub use features::trash::Trash;
 
 pub type FindBin = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 
@@ -63,6 +57,7 @@ pub struct Config {
     pub codex_bin: Option<PathBuf>,
     pub find_agy: FindBin,
     pub transcripts_dir: PathBuf,
+    pub trash: Option<Trash>,
     pub agent_tools: Option<PathBuf>,
 }
 
@@ -117,6 +112,7 @@ pub(crate) struct App {
     pub(crate) codex: drivers::codex::shared::Connections,
     pub(crate) agy: drivers::acp::shared::Connections,
     pub transcripts_dir: PathBuf,
+    pub(crate) trash: Option<Trash>,
     pub data_dir: PathBuf,
     pub(crate) clerse_home: PathBuf,
     pub(crate) started_at: i64,
@@ -691,6 +687,7 @@ impl App {
             codex: Default::default(),
             agy: Default::default(),
             transcripts_dir: PathBuf::new(),
+            trash: None,
             data_dir: PathBuf::new(),
             clerse_home: PathBuf::new(),
             tasks: Mutex::new(JoinSet::new()),
@@ -776,6 +773,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         codex_bin: config.codex_bin,
         find_agy: config.find_agy,
         transcripts_dir: config.transcripts_dir,
+        trash: config.trash,
         data_dir,
         clerse_home: config.clerse_home,
         ..App::idle(store)
@@ -783,6 +781,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     features::folder::resolve_old_answers(&app).map_err(|e| io::Error::other(e.message))?;
     features::transcripts::spawn_hourly_sweep(&app);
     features::links::settle_all_at_start(&app);
+    features::canvas_chats::settle_all_at_start(&app).map_err(|e| io::Error::other(e.message))?;
     app.spawn(memory::give_back(app.clone()));
     app.spawn(execution::reply::save_running(app.clone()));
     app.spawn(execution::reply::keep_on_disk(app.clone()));

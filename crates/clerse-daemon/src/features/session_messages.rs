@@ -1,6 +1,6 @@
 use super::session_files::{
-    Message, Says, Thread, Typed, entrypoint, open_session, read_rows, timestamp_ms, what_it_says,
-    without_paste_tags,
+    GivenNames, Message, Says, Thread, Typed, entrypoint, open_session, read_rows, timestamp_ms,
+    what_it_says, without_paste_tags,
 };
 use crate::data::store::OurLabels;
 use crate::drivers::claude::{
@@ -17,13 +17,14 @@ use std::io::{self, BufReader};
 use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum SessionRead {
+pub(crate) enum SessionRead {
     Messages(SessionMessages),
     AfterNotInChat,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct SessionMessages {
+pub(crate) struct SessionMessages {
+    pub name: Option<String>,
     pub grown: Vec<SessionMessage>,
     pub new: Vec<SessionMessage>,
     pub left: Vec<LeftRow>,
@@ -32,14 +33,14 @@ pub struct SessionMessages {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct LeftRow {
+pub(crate) struct LeftRow {
     pub uuid: Option<String>,
     pub entrypoint: Option<String>,
     pub is_typed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct SessionMessage {
+pub(crate) struct SessionMessage {
     pub uuid: Option<String>,
     pub at: Option<i64>,
     pub entrypoint: Option<String>,
@@ -47,7 +48,7 @@ pub struct SessionMessage {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum SessionSaid {
+pub(crate) enum SessionSaid {
     Person {
         text: String,
         attachments: Vec<AttachmentInput>,
@@ -56,21 +57,20 @@ pub enum SessionSaid {
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct SessionReply {
+pub(crate) struct SessionReply {
     pub content: NodeContent,
     pub whole_outputs: BTreeMap<String, ToolOutput>,
 }
 
-pub fn read_session_messages(
+pub(crate) fn read_session_messages(
     transcripts_dir: &Path,
     project_dir: &Path,
     id: &str,
     after: Option<&str>,
 ) -> io::Result<SessionRead> {
     let file = open_session(transcripts_dir, project_dir, id)?;
-    let chat = read_rows(BufReader::new(file), Reading::add)?
-        .thread
-        .into_chat();
+    let Reading { names, thread, .. } = read_rows(BufReader::new(file), Reading::add)?;
+    let chat = thread.into_chat();
     let known = after.and_then(|uuid| chat.known(uuid));
     if after.is_some() && known.is_none() {
         return Ok(SessionRead::AfterNotInChat);
@@ -89,6 +89,7 @@ pub fn read_session_messages(
         .filter(|message| is_new(message.last))
         .partition(|message| is_new(message.first));
     Ok(SessionRead::Messages(SessionMessages {
+        name: names.first(),
         grown: grown.into_iter().map(SessionMessage::of).collect(),
         new: new.into_iter().map(SessionMessage::of).collect(),
         left,
@@ -99,12 +100,14 @@ pub fn read_session_messages(
 
 #[derive(Default)]
 struct Reading {
+    names: GivenNames,
     thread: Thread<KeptRow>,
     edits: Edits,
 }
 
 impl Reading {
     fn add(&mut self, row: SessionRow) {
+        self.names.add(&row);
         let mut results = None;
         self.thread.add(&row, what_it_says(&row), |says| KeptRow {
             uuid: row.uuid.as_str().map(str::to_owned),
@@ -468,11 +471,11 @@ impl SessionReply {
 #[cfg(test)]
 mod tests {
     use crate::features::session_files::SessionFiles;
-    use crate::features::transcripts::cwd_key;
-    use crate::{
+    use crate::features::session_messages::{
         SessionMessage, SessionMessages, SessionRead, SessionReply, SessionSaid,
         read_session_messages,
     };
+    use crate::features::transcripts::cwd_key;
     use clerse_protocol::{
         AttachmentInput, AttachmentKind, Compaction, EndReason, ToolKind, ToolStop, TurnUsage,
     };

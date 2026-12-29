@@ -26,6 +26,52 @@ fn chat() -> (tempfile::TempDir, Arc<App>, [NodeId; 4]) {
     (dir, App::for_test(store), nodes)
 }
 
+#[test]
+fn a_send_a_saved_prompt_and_a_retry_are_words_of_the_user() {
+    let (_dir, app, [head, ..]) = chat();
+    let prompt = app.store.add_saved_prompt(head, "mine", &[]).unwrap().0;
+    let saved = saved_message(&app, prompt, TurnOptions::default(), 1).unwrap();
+    assert_eq!(saved.words_of(), WordsOf::User);
+    for words in [
+        Words::Send("mine".into()),
+        Words::Resend(None),
+        Words::Resend(Some("mine".into())),
+    ] {
+        let asked = Request {
+            words,
+            ..send_from(1)
+        };
+        assert_eq!(asked.words_of(), WordsOf::User);
+    }
+    let report = Request {
+        shell: Some(1),
+        ..send_from(1)
+    };
+    assert_eq!(report.words_of(), WordsOf::Shell);
+    for (writer, words) in [
+        (Writer::Owner, WordsOf::User),
+        (Writer::Chat, WordsOf::Another),
+        (Writer::Clerse, WordsOf::Another),
+    ] {
+        let by = WrittenBy {
+            writer,
+            chat: None,
+            reply: None,
+        };
+        let taken = Taken {
+            head: 1,
+            id: 1,
+            along: vec![],
+            counts: false,
+        };
+        let asked = Request {
+            words: Words::Message("theirs".into(), Written { by, taken }),
+            ..send_from(1)
+        };
+        assert_eq!(asked.words_of(), words, "{writer:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_reply_that_ended_just_before_the_claim_is_not_being_written() {
     let (_dir, app, nodes) = chat();

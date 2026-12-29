@@ -5,13 +5,15 @@ use crate::errors::internal;
 use crate::execution::start::check_options;
 use crate::features::actions::Action;
 use crate::features::agent_tools::{BRANCH, OPEN};
+use crate::features::canvas::Middle;
 use crate::features::chat::BranchAt;
 use crate::features::inbox::Stored;
 use crate::features::projects::folder_at;
 use crate::features::spawned::Made;
 use crate::features::{accounts, canvas_chats, chat, folder, inbox, send_message};
 use clerse_protocol::{
-    ItemState, Node, NodeId, PermissionMode, Project, ProjectId, RpcError, TurnOptions,
+    ChatOpening, ItemState, Node, NodeId, OpeningKind, OpeningOutcome, PermissionMode, Project,
+    ProjectId, RpcError, TurnOptions,
 };
 use serde_json::{Value, json};
 use std::path::Path;
@@ -81,7 +83,12 @@ pub(crate) fn open(app: &Arc<App>, made: &Made) -> Result<Value, String> {
     let repos = FirstRepos::These(repos);
     let new = || chat::create_chat(app, project, options(&made.by), repos);
     begin(app, made, || {
-        canvas_chats::with_room(app, project, || write_first(app, made, new))
+        canvas_chats::with_room(
+            app,
+            project,
+            |_| Middle::Stays,
+            || write_first(app, made, new),
+        )
     })
 }
 
@@ -149,7 +156,7 @@ fn before(app: &App, reply: NodeId) -> Result<(ProjectId, NodeId), String> {
 #[derive(Clone, PartialEq)]
 pub(crate) struct Place {
     project: ProjectId,
-    starts_in: String,
+    starts_in: Option<String>,
     repos: Vec<String>,
 }
 
@@ -172,10 +179,9 @@ pub(crate) fn place(app: &App, reply: NodeId, input: &Value) -> Result<Place, St
         let repos = repos.map_err(|e| e.message)?;
         let home = project.home.as_ref().filter(|_| repos.is_empty());
         let home = home.map(real).transpose().map_err(|e| e.message)?;
-        let starts_in = repos.first().cloned().or(home);
         Ok(Place {
             project: project.id,
-            starts_in: starts_in.unwrap_or_else(|| "a new folder of Clerse".into()),
+            starts_in: repos.first().cloned().or(home),
             repos,
         })
     };
@@ -214,46 +220,62 @@ pub(crate) fn opens(
     by: &Setup,
     input: &Value,
     place: &Result<Place, String>,
-) -> Vec<String> {
-    let says = || {
+) -> (ChatOpening, Vec<String>) {
+    let starts = || {
         Action::Open.check(app)?;
         let place = place.as_ref().map_err(String::clone)?;
-        let what = match &place.repos[..] {
-            [first, others @ ..] if !others.is_empty() => {
-                let others = others.join(", ");
-                format!("a new chat in {first}, with the repo {others},")
-            }
-            _ => format!("a new chat in {}", place.starts_in),
+        let starts = OpeningOutcome::Starts {
+            folder: place.starts_in.clone(),
+            repos: place.repos.iter().skip(1).cloned().collect(),
+            account: account_that_starts(app, reply, by, input)?,
         };
-        let starts = starts_working(app, reply, by, input, &what)?;
-        let asks = asks_first(app, by, place.project, &place.repos)?;
-        Ok([vec![starts], asks].concat())
+        Ok((starts, asks_first(app, by, place.project, &place.repos)?))
     };
-    says().unwrap_or_else(nothing_opens)
+    opening(OpeningKind::New, input, starts())
 }
 
-pub(crate) fn branches(app: &App, reply: NodeId, by: &Setup, input: &Value) -> Vec<String> {
-    let says = || {
-        Action::Branch.check(app)?;
-        let (project, _) = before(app, reply)?;
-        let starts = starts_working(app, reply, by, input, "a branch of this chat")?;
-        let (_, repos) = app.store.repos(reply).map_err(|e| internal(e).message)?;
-        let asks = asks_first(app, by, project, &repos)?;
-        Ok([vec![starts], asks].concat())
-    };
-    says().unwrap_or_else(nothing_opens)
-}
-
-fn nothing_opens(why: String) -> Vec<String> {
-    vec![format!("nothing will open: {why}")]
-}
-
-fn starts_working(
+pub(crate) fn branches(
     app: &App,
     reply: NodeId,
     by: &Setup,
     input: &Value,
-    what: &str,
+) -> (ChatOpening, Vec<String>) {
+    let starts = || {
+        Action::Branch.check(app)?;
+        let (project, _) = before(app, reply)?;
+        let starts = OpeningOutcome::Starts {
+            folder: None,
+            repos: vec![],
+            account: account_that_starts(app, reply, by, input)?,
+        };
+        let (_, repos) = app.store.repos(reply).map_err(|e| internal(e).message)?;
+        Ok((starts, asks_first(app, by, project, &repos)?))
+    };
+    opening(OpeningKind::Branch, input, starts())
+}
+
+fn opening(
+    kind: OpeningKind,
+    input: &Value,
+    starts: Result<(OpeningOutcome, Vec<String>), String>,
+) -> (ChatOpening, Vec<String>) {
+    let (outcome, asks) = starts.unwrap_or_else(|why| (OpeningOutcome::Nothing { why }, vec![]));
+    let text = send_message::text(input).to_owned();
+    (
+        ChatOpening {
+            kind,
+            text,
+            outcome,
+        },
+        asks,
+    )
+}
+
+fn account_that_starts(
+    app: &App,
+    reply: NodeId,
+    by: &Setup,
+    input: &Value,
 ) -> Result<String, String> {
     answers_the_user(app, reply)?;
     let may_start = || {
@@ -261,11 +283,7 @@ fn starts_working(
         check_options(app, &options(by))?;
         accounts::row(app, by.cli.account)
     };
-    let name = may_start().map_err(|e| e.message)?.name;
-    Ok(format!(
-        "{what} opens and starts working, in Auto mode on the account \u{201c}{name}\u{201d}, and \
-         uses its quota"
-    ))
+    Ok(may_start().map_err(|e| e.message)?.name)
 }
 
 fn asks_first(
@@ -350,9 +368,19 @@ mod tests {
         let input = json!({"text": "t"});
         let place = place(&app, reply, &input);
         assert!(place.is_ok());
-        let why = ["nothing will open: no account 9"];
-        assert_eq!(opens(&app, reply, &by, &input, &place), why);
-        assert_eq!(branches(&app, reply, &by, &input), why);
+        let nothing = |kind| {
+            let why = "no account 9".into();
+            let opening = ChatOpening {
+                kind,
+                text: "t".into(),
+                outcome: OpeningOutcome::Nothing { why },
+            };
+            (opening, vec![])
+        };
+        let new = opens(&app, reply, &by, &input, &place);
+        assert_eq!(new, nothing(OpeningKind::New));
+        let branch = branches(&app, reply, &by, &input);
+        assert_eq!(branch, nothing(OpeningKind::Branch));
     }
 
     #[test]
@@ -397,15 +425,15 @@ mod tests {
             ("away", own, these(&["away"])),
             ("blank", blank, these(&[])),
         ] {
-            let want = (project, at(name), repos);
+            let want = (project, Some(at(name)), repos);
             assert_eq!(found(json!({"folder": at(name)})), Ok(want));
         }
-        let want = (own, "a new folder of Clerse".to_owned(), these(&[]));
+        let want = (own, None, these(&[]));
         assert_eq!(found(json!({})), Ok(want));
         for repo in ["a", "b"] {
             app.store.add_repo(reply, &at(repo)).unwrap();
         }
-        let want = (own, at("a"), these(&["a", "b"]));
+        let want = (own, Some(at("a")), these(&["a", "b"]));
         assert_eq!(found(json!({})), Ok(want));
         let unknown = |name| {
             let path = at(name);
@@ -422,7 +450,7 @@ mod tests {
             std::os::unix::fs::symlink(at("open"), at(gone)).unwrap();
             let now = found(asked).unwrap();
             assert_ne!(now, was);
-            assert!(now.1 == at("open") || now.2 == these(&["a", "open"]));
+            assert!(now.1 == Some(at("open")) || now.2 == these(&["a", "open"]));
         }
 
         let archived = Some(ItemState::Archived);

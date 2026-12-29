@@ -173,16 +173,6 @@ impl Store {
         self.db().query_row(SESSION_COST_BASE, [sid], |r| r.get(0))
     }
 
-    pub(crate) fn known_sessions(&self) -> DbResult<HashSet<String>> {
-        let db = self.db();
-        let mut stmt = db.prepare(
-            "SELECT claude_session_id FROM nodes WHERE claude_session_id IS NOT NULL
-             UNION SELECT claude_session_id FROM asides WHERE claude_session_id IS NOT NULL
-             UNION SELECT session_id FROM replaced_sessions",
-        )?;
-        stmt.query_map([], |r| r.get(0))?.collect()
-    }
-
     pub(crate) fn get_node(&self, id: NodeId) -> DbResult<Option<Node>> {
         self.node_on(&self.db(), id).optional()
     }

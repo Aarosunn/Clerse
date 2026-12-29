@@ -1,14 +1,16 @@
 use super::super::clear::window_of_session;
 use super::super::{DbResult, Store, now_ms, repos, save_node_on};
 use super::{Line, up_to_the_last_uuid};
-use crate::SessionMessage;
+use crate::features::session_messages::SessionMessage;
 use clerse_protocol::{AccountId, Author, NodeId, ProjectId};
 use rusqlite::Connection;
+use std::collections::HashSet;
 
-const IS_KNOWN: &str = "SELECT
-    EXISTS (SELECT 1 FROM nodes WHERE claude_session_id = ?1)
-    OR EXISTS (SELECT 1 FROM asides WHERE claude_session_id = ?1)
-    OR EXISTS (SELECT 1 FROM replaced_sessions WHERE session_id = ?1)";
+const KNOWN: &str = "SELECT session FROM (
+    SELECT claude_session_id AS session FROM nodes
+    UNION ALL SELECT claude_session_id FROM asides
+    UNION ALL SELECT session_id FROM replaced_sessions
+    UNION ALL SELECT session_id FROM wiped_sessions)";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Opened {
@@ -19,6 +21,16 @@ pub(crate) enum Opened {
 }
 
 impl Store {
+    pub(crate) fn known_sessions(&self) -> DbResult<HashSet<String>> {
+        let db = self.db();
+        let mut stmt = db.prepare(&format!("{KNOWN} WHERE session IS NOT NULL"))?;
+        stmt.query_map([], |r| r.get(0))?.collect()
+    }
+
+    pub(crate) fn known_session(&self, session: &str) -> DbResult<Option<Opened>> {
+        known_on(&self.db(), session)
+    }
+
     pub(crate) fn open_session(
         &self,
         project: ProjectId,
@@ -63,6 +75,7 @@ fn known_on(db: &Connection, session: &str) -> DbResult<Option<Opened>> {
     if let Some(head) = window_of_session(db, session)? {
         return Ok(Some(Opened::Known(head)));
     }
-    let is_known: bool = db.query_row(IS_KNOWN, [session], |r| r.get(0))?;
+    let is_known = format!("SELECT EXISTS ({KNOWN} WHERE session = ?1)");
+    let is_known: bool = db.query_row(&is_known, [session], |r| r.get(0))?;
     Ok(is_known.then_some(Opened::Hidden))
 }

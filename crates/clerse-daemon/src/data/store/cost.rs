@@ -29,14 +29,20 @@ fn tokens_of(c: &str) -> String {
     )
 }
 
+fn ran_through_clerse(c: &str) -> String {
+    format!("NOT COALESCE(json_extract({c}, '$.from_session_file'), 0)")
+}
+
 fn spend_cte() -> String {
     let (usd, toks) = (usd_of("content_json"), tokens_of("content_json"));
+    let ran_through_clerse = ran_through_clerse("content_json");
     format!(
         "WITH spend(created_at, content_json, usd, toks) AS (
            SELECT * FROM (
              SELECT created_at, content_json, {usd} AS usd, {toks} AS toks
              FROM nodes
-             WHERE role = 'assistant' AND created_at >= ?1 AND created_at < ?2
+             WHERE role = 'assistant' AND {ran_through_clerse}
+               AND created_at >= ?1 AND created_at < ?2
              UNION ALL
              SELECT created_at, content_json, {usd}, {toks}
              FROM asides
@@ -105,15 +111,18 @@ impl Store {
         let total_usd: f64 = day_buckets.iter().map(|d| d.usd).sum();
 
         let turns_without_cost = db.query_row(
-            "SELECT COUNT(*) FROM (
-               SELECT content_json, status, created_at FROM nodes
-               WHERE role = 'assistant' AND agent_id IS NULL
-               UNION ALL
-               SELECT content_json, status, created_at FROM asides)
-             WHERE created_at >= ?1 AND created_at < ?2
-               AND status <> 'streaming'
-               AND json_extract(content_json, '$.cost_usd') IS NULL
-               AND COALESCE(json_extract(content_json, '$.end'), '') <> 'spawn_failed'",
+            &format!(
+                "SELECT COUNT(*) FROM (
+                   SELECT content_json, status, created_at FROM nodes
+                   WHERE role = 'assistant' AND agent_id IS NULL AND {}
+                   UNION ALL
+                   SELECT content_json, status, created_at FROM asides)
+                 WHERE created_at >= ?1 AND created_at < ?2
+                   AND status <> 'streaming'
+                   AND json_extract(content_json, '$.cost_usd') IS NULL
+                   AND COALESCE(json_extract(content_json, '$.end'), '') <> 'spawn_failed'",
+                ran_through_clerse("content_json")
+            ),
             params![start_ms, end_ms],
             |r| r.get(0),
         )?;
@@ -188,6 +197,7 @@ impl Store {
         let by_chat = {
             let (usd, toks) = (usd_of("n.content_json"), tokens_of("n.content_json"));
             let (aside_usd, aside_toks) = (usd_of("a.content_json"), tokens_of("a.content_json"));
+            let ran_through_clerse = ran_through_clerse("n.content_json");
             let mut stmt = db.prepare(&format!(
                 "WITH RECURSIVE up(id, at, next) AS (
                    SELECT n.id, n.id, {TOWARD_CHAT} FROM nodes n WHERE n.parent_id IS NULL
@@ -209,7 +219,7 @@ impl Store {
                    SELECT t.root_id, n.project_id, {usd}, {toks}
                    FROM nodes n
                    JOIN tree t ON t.id = n.id
-                   WHERE n.role = 'assistant'
+                   WHERE n.role = 'assistant' AND {ran_through_clerse}
                      AND n.created_at >= ?1 AND n.created_at < ?2
                    UNION ALL
                    SELECT t.root_id, a.project_id, {aside_usd}, {aside_toks}

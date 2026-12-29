@@ -109,7 +109,7 @@ pub(super) fn about_ours(mut ask: event::Ask, calls: &mut [OurCall]) -> event::A
         params => params.clone(),
     };
     let says = said["message"].as_str().unwrap_or_default();
-    ask.details.push(format!("Codex asks: {says}"));
+    ask.details.extend(codex_asks(&call.tool, says));
     let url = said.get("url").map(|url| ("url", url));
     let rest = meta.as_object().into_iter().flatten();
     let rest = rest.map(|(key, value)| (key.as_str(), value)).chain(url);
@@ -118,6 +118,20 @@ pub(super) fn about_ours(mut ask: event::Ask, calls: &mut [OurCall]) -> event::A
     let new = rest.filter(|(key, value)| !value.is_null() && !known(key, value));
     (ask.details).extend(new.map(|(key, value)| format!("Codex also says: {key} = {value}")));
     ask
+}
+
+fn codex_asks(tool: &str, says: &str) -> Option<String> {
+    let usual = format!("Allow {} to run tool \"{tool}\"?", agent_tools::SERVER);
+    let card_says_it = agent_tools::opens_a_chat(tool) && says == usual;
+    (!card_says_it).then(|| format!("Codex asks: {says}"))
+}
+
+pub(super) fn beside_opening(questions: &[InputQuestion], call: &OurCall) -> Vec<String> {
+    if !agent_tools::opens_a_chat(&call.tool) {
+        return vec![];
+    }
+    let words = questions.iter().map(|q| &q.question);
+    words.filter_map(|q| codex_asks(&call.tool, q)).collect()
 }
 
 pub(super) fn approves_a_call(questions: &[InputQuestion]) -> bool {

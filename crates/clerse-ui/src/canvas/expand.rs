@@ -16,8 +16,7 @@ pub const SIDE: f32 = 8.;
 pub const TOP: f32 = 37.;
 pub const BAR: f32 = 62.;
 
-pub const SAY_EXPANDED: &str =
-    "full screen at 80%: zoom changes the text size; the arrows put it back";
+pub const SAY_EXPANDED: &str = "full screen: zoom changes the text size; the arrows put it back";
 pub const SAY_BACK: &str = "back to its own size, and the view back where it was";
 pub const SAY_NO_FOLD: &str = "an expanded window does not fold: put it back first";
 
@@ -112,7 +111,7 @@ impl Workbench {
             arriving: true,
         });
         self.shut_left_popups();
-        self.say(SAY_EXPANDED);
+        self.hint(SAY_EXPANDED);
         self.glide_camera((there.pan.x, there.pan.y), ZOOM, cx);
         self.sync(cx);
     }
@@ -121,7 +120,7 @@ impl Workbench {
         let Some(e) = self.expanded.take() else {
             return;
         };
-        self.say(SAY_BACK);
+        self.hint(SAY_BACK);
         self.close_side_list(cx);
         self.glide_camera(e.camera.0, e.camera.1, cx);
         self.sync(cx);
@@ -179,7 +178,7 @@ impl Workbench {
                 self.expanded = None;
                 self.close_side_list(cx);
                 if here {
-                    self.say(SAY_BACK);
+                    self.hint(SAY_BACK);
                 }
                 self.glide_camera(e.camera.0, e.camera.1, cx);
             }
@@ -198,6 +197,11 @@ impl Workbench {
             self.rescale_scrolls(from, zoom, cx);
         }
         cx.notify();
+    }
+
+    fn hint(&mut self, text: &str) {
+        let sign = self.live_ref().and_then(|l| l.model.box_sign());
+        self.say(if sign.is_some() { "" } else { text });
     }
 
     fn say(&mut self, text: &str) {

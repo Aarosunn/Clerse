@@ -342,6 +342,8 @@ pub(super) fn canvas_says(wb: &Entity<Workbench>, cx: &mut VisualTestContext, pi
             folder_id: 1,
             pinned,
             used_at: 0,
+            number: None,
+            place: None,
         }],
     };
     let now = ServerMsg::event(Event::CanvasChatsUpdated { canvas });
@@ -564,6 +566,8 @@ fn the_line_of_a_full_canvas_leaves_the_box_when_another_chat_closes(cx: &mut Te
             folder_id: 1,
             pinned: true,
             used_at: 0,
+            number: None,
+            place: None,
         };
         let canvas = clerse_protocol::CanvasChats {
             project_id: 1,
@@ -597,6 +601,8 @@ fn stand(wb: &Entity<Workbench>, cx: &mut VisualTestContext, chats: &[NodeId]) {
         folder_id: 1,
         pinned: false,
         used_at: 0,
+        number: None,
+        place: None,
     };
     let canvas = clerse_protocol::CanvasChats {
         project_id: 1,

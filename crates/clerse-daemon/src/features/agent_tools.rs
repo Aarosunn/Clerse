@@ -54,6 +54,10 @@ pub(crate) fn row(tool: &str, input: &Value) -> Option<(&'static str, ToolKind, 
     }
 }
 
+pub(crate) fn opens_a_chat(tool: &str) -> bool {
+    matches!(tool, OPEN | BRANCH)
+}
+
 pub(crate) fn acting(full_name: &str) -> Option<&'static str> {
     row(ours(full_name)?, &Value::Null).and_then(|(row, ..)| acting_tool_of(row))
 }

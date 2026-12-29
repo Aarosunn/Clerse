@@ -4,13 +4,14 @@ use crate::errors::{bad_request, internal, not_found};
 use crate::execution::pool::Pool;
 use crate::execution::start;
 use crate::execution::start::{MAX_AGENTS_IN_ALL, MAX_AGENTS_IN_CHAT, MAX_TURNS};
+use crate::features::canvas::Middle;
 use crate::features::chat::BranchAt;
 use crate::features::folder::{self, Folder};
 use crate::features::repos::Look;
 use crate::features::{
     accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, describe,
     files, inbox, links, mode, projects, reports, repos, saved_prompts, session_files,
-    session_line, shells, usage, wipe,
+    session_line, session_open, shells, usage, wipe,
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
@@ -395,6 +396,7 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ChatClear { .. }
         | Call::ChatWipe { .. }
         | Call::ChatUnwipe { .. }
+        | Call::SessionOpen { .. }
         | Call::ShellStop { .. }
         | Call::ShellTell { .. }
         | Call::DaemonStop { .. } => false,
@@ -775,6 +777,20 @@ fn answer(
             let find = async move { session_files::find(&app_c, project_id).await };
             spawn_late(app, id, late, find, |app, found| {
                 to_value(found.unknown_to(&app.store)?)
+            });
+            None
+        }
+        Call::SessionOpen {
+            project_id,
+            account_id,
+            session_id,
+        } => {
+            let to_store = app.clone();
+            let find = async move {
+                session_open::find(&app_c, project_id, account_id, &session_id).await
+            };
+            spawn_late(app, id, late, find, move |_, found| {
+                to_value(session_open::open(&to_store, found)?)
             });
             None
         }
@@ -1210,10 +1226,8 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                 off_canvas: None,
             };
             to_value(match state {
-                Some(clerse_protocol::ItemState::Active) => {
-                    canvas_chats::restore(app, node_id, patch)?
-                }
-                _ => chat::update_chat(app, node_id, patch)?,
+                Some(_) => canvas_chats::set_state(app, node_id, patch)?,
+                None => chat::update_chat(app, node_id, patch)?,
             })
         }
         Call::ChatCanvas {
@@ -1279,7 +1293,8 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                 (None, None) => {
                     let first = repos::first(app, project_id, repos)?;
                     let make = || chat::create_chat(app, project_id, options, first);
-                    return to_value(canvas_chats::with_room(app, project_id, make)?);
+                    let middle = |new: &Node| Middle::Takes(new.id);
+                    return to_value(canvas_chats::with_room(app, project_id, middle, make)?);
                 }
             };
             if repos.is_some() {
@@ -1721,6 +1736,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         | Call::RepoAdd { .. }
         | Call::RepoRemove { .. }
         | Call::SessionList { .. }
+        | Call::SessionOpen { .. }
         | Call::SessionElsewhere { .. }
         | Call::ChatWipe { .. }
         | Call::ShellStop { .. }

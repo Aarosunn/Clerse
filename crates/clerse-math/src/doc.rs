@@ -25,7 +25,7 @@ pub struct Cell {
     pub(crate) covered: Option<Rc<Covered>>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Covered {
     cells: Vec<Cell>,
     typed: Vec<char>,
@@ -123,6 +123,18 @@ impl Doc {
                     at += 1;
                 }
             }
+        }
+        let runs = doc.runs_between_dollars();
+        if runs.is_empty() {
+            return doc;
+        }
+        for run in runs.into_iter().rev() {
+            doc.cover_between_dollars(run);
+        }
+        while let Some((range, mut cells)) = doc.typed_marks() {
+            let id = doc.new_id();
+            cells.iter_mut().for_each(|c| c.math = Some(id));
+            doc.cells.splice(range, cells);
         }
         doc
     }
@@ -327,8 +339,17 @@ impl Doc {
 
     pub(crate) fn put_in(&mut self, at: usize, mut other: Self) {
         let ids = self.ids;
-        let maths = other.cells.iter_mut().filter_map(|c| c.math.as_mut());
-        maths.for_each(|id| *id += ids);
+        let move_id = |cell: &mut Cell| {
+            if let Some(id) = &mut cell.math {
+                *id += ids;
+            }
+        };
+        for cell in &mut other.cells {
+            move_id(cell);
+            if let Some(covered) = &mut cell.covered {
+                Rc::make_mut(covered).cells.iter_mut().for_each(move_id);
+            }
+        }
         self.ids += other.ids;
         self.cells.splice(at..at, other.cells);
     }
@@ -437,6 +458,15 @@ impl Doc {
     pub(crate) fn dollars(&self) -> Vec<Range<usize>> {
         let chars = self.chars();
         dollar_spans(&chars, &code_spans(&chars))
+    }
+
+    pub(crate) fn runs_between_dollars(&self) -> Vec<Range<usize>> {
+        let mut runs = self.runs();
+        if !runs.is_empty() {
+            let dollars = self.dollars();
+            runs.retain(|run| touches(&dollars, run));
+        }
+        runs
     }
 
     pub(crate) fn literal(&self) -> Vec<Range<usize>> {

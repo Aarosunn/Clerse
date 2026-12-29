@@ -3,7 +3,7 @@ use crate::folder::{add_hook, say_about};
 use crate::harness::*;
 use crate::send_message::{asks_of, call_of};
 use crate::spawned::{HOLD, Mcp, calls, chat, spawn_line, until};
-use clerse_protocol::{Event, NodeStatus, Outcome};
+use clerse_protocol::{Event, NodeStatus, OpeningOutcome, Outcome, PermissionRequest};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -316,6 +316,13 @@ async fn an_agent_opens_a_chat_with_its_repos_or_with_the_one_it_names() {
     assert!(why.contains(&known), "{why}");
 }
 
+fn starts_in(asked: &PermissionRequest) -> Option<(String, Vec<String>)> {
+    match &asked.opens.as_ref().unwrap().outcome {
+        OpeningOutcome::Starts { folder, repos, .. } => Some((folder.clone()?, repos.clone())),
+        OpeningOutcome::Nothing { .. } => None,
+    }
+}
+
 #[tokio::test]
 async fn the_card_names_the_repo_a_chat_opens_with() {
     let env = chat(&[init_line()], HOLD).await;
@@ -333,15 +340,14 @@ async fn the_card_names_the_repo_a_chat_opens_with() {
     let from = made(&mut c, project, json!([a])).await;
     c.start(from, "go").await.unwrap();
     let asked = c.control_request().await;
-    let details = asked.details.join("; ");
+    let place = (a.to_str().unwrap().to_owned(), vec![]);
+    assert_eq!(starts_in(&asked), Some(place));
     let yes = json!({"request_id": asked.request_id, "decision": "allow"});
     c.ask("permission.respond", yes).await;
     let mut mcp = Mcp::start(&env.argv(0)).await;
     mcp.call("open_chat", input).await.unwrap();
     until("both work", || noted_folders(&env).len() == 2).await;
     assert_eq!(noted_folders(&env)[1], a);
-    let says = format!("a new chat in {} opens", a.display());
-    assert!(details.contains(&says), "{details}");
 }
 
 #[tokio::test]
@@ -379,11 +385,11 @@ async fn a_link_that_is_turned_while_the_card_waits_opens_nothing() {
         std::os::unix::fs::symlink(to, &new).unwrap();
         std::fs::rename(new, link).unwrap();
     };
-    for (shown, turned, card_says) in [
-        ("repo", "workspace", "a new chat in "),
-        ("workspace", "repo", "a new chat in "),
-        ("unknown", "workspace", "nothing will open"),
-        ("repo", "repo", "a new chat in "),
+    for (shown, turned) in [
+        ("repo", "workspace"),
+        ("workspace", "repo"),
+        ("unknown", "workspace"),
+        ("repo", "repo"),
     ] {
         let env = chat(&[init_line()], HOLD).await;
         let [repo, workspace, _] = folders(&env, ["repo", "workspace", "unknown"]);
@@ -404,10 +410,9 @@ async fn a_link_that_is_turned_while_the_card_waits_opens_nothing() {
         let before = [listed(&mut c, project).await, listed(&mut c, theirs).await];
         c.start(from, "go").await.unwrap();
         let asked = c.control_request().await;
-        let details = asked.details.join("; ");
-        assert!(details.contains(card_says), "{details}");
-        let is_named = details.contains(&*repo.with_file_name(shown).to_string_lossy());
-        assert_eq!(is_named, shown != "unknown", "{details}");
+        let real = repo.with_file_name(shown).to_str().unwrap().to_owned();
+        let place = (shown != "unknown").then(|| (real, vec![]));
+        assert_eq!(starts_in(&asked), place, "{shown}");
 
         link_to(&repo.with_file_name(turned), &link);
         let yes = json!({"request_id": asked.request_id, "decision": "allow"});
@@ -1054,10 +1059,8 @@ async fn a_chat_opens_only_with_the_repos_its_card_named() {
         let from = made(&mut c, project, json!([a, b])).await;
         c.start(from, "go").await.unwrap();
         let asked = c.control_request().await;
-        let details = asked.details.join("; ");
         let [a, b] = [a, b].map(|folder| folder.display().to_string());
-        let says = format!("a new chat in {a}, with the repo {b}, opens");
-        assert!(details.contains(&says), "{details}");
+        assert_eq!(starts_in(&asked), Some((a, vec![b])));
         if is_changed {
             c.ask("repo.add", named(from, &d)).await;
         }
@@ -1097,8 +1100,12 @@ async fn a_repo_that_is_another_folder_while_the_card_waits_opens_nothing() {
         let before = listed(&mut c, project).await;
         c.start(from, "go").await.unwrap();
         let asked = c.control_request().await;
-        let details = asked.details.join("; ");
-        assert!(details.contains(repo.to_str().unwrap()), "{details}");
+        let [starts, beside] = [&first, &repo].map(|path| path.to_str().unwrap().to_owned());
+        let shown = match names_it {
+            true => (beside, vec![]),
+            false => (starts, vec![beside]),
+        };
+        assert_eq!(starts_in(&asked), Some(shown));
 
         std::fs::rename(&repo, repo.with_file_name("away")).unwrap();
         if !is_gone {

@@ -67,6 +67,8 @@ mod scroll;
 mod sections;
 mod shells;
 mod side;
+mod slash_resume;
+mod slash_terminal;
 mod start;
 mod status_line;
 mod still_box;
@@ -244,6 +246,7 @@ fn permission(id: &str, project: i64) -> PermissionRequest {
         description: None,
         decision_reason: None,
         ask_rule: None,
+        opens: None,
         files: vec![],
         details: vec![],
         requested_at: None,

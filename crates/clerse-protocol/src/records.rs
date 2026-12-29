@@ -42,7 +42,7 @@ pub type WipeId = i64;
 
 /// Raised with every change that a client or daemon of the other side would get wrong, not for an
 /// addition. 1 was v0.1.0, which had no `daemon.version`.
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct DaemonVersion {
@@ -75,6 +75,11 @@ pub struct Session {
     pub title: Option<String>,
     pub last_used: i64,
     pub messages: u32,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionOpened {
+    pub chat_id: NodeId,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -422,6 +427,8 @@ pub struct NodeContent {
     /// Assistant node: its session had nothing of the chat, so what was said before went along as text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replayed: Option<Replayed>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_session_file: bool,
     /// User node. Refs, never the bytes (`attachment.get`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentRef>,

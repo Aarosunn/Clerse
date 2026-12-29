@@ -310,6 +310,51 @@ fn with_the_line_enter_and_its_lit_button_send_in_a_new_branch(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn with_the_line_enter_and_branch_here_run_app_commands(cx: &mut TestAppContext) {
+    let cases = [
+        ("/model ", "enter", true, None),
+        ("/model ", BRANCH, true, None),
+        (
+            "/clear ",
+            "enter",
+            false,
+            Some(Call::ChatClear { node_id: 2 }),
+        ),
+        (
+            "/clear ",
+            BRANCH,
+            false,
+            Some(Call::ChatClear { node_id: 2 }),
+        ),
+    ];
+    let actual = cases.each_ref().map(|&(text, by, _, _)| {
+        let (wb, cx) = with_line(cx);
+        cx.simulate_input(text);
+        assert_eq!(boxed(&wb, cx).1, text);
+        assert_eq!(told(&wb, cx).as_deref(), Some(LINE), "{text:?} by {by}");
+        match by {
+            "enter" => cx.simulate_keystrokes("enter"),
+            _ => click_on(cx, BRANCH),
+        }
+        assert_eq!(boxed(&wb, cx).1, "", "{text:?} by {by}");
+        let picker = cx.debug_bounds("picker-panel").is_some();
+        let calls: Vec<_> = sent_all(&wb, cx)
+            .into_iter()
+            .filter(|c| {
+                matches!(
+                    c,
+                    Call::BranchCreate { .. } | Call::TurnSend { .. } | Call::ChatClear { .. }
+                )
+            })
+            .collect();
+        (text, by, picker, calls)
+    });
+    let expected = cases
+        .map(|(text, by, picker, clear)| (text, by, picker, clear.into_iter().collect::<Vec<_>>()));
+    assert_eq!(actual, expected);
+}
+
+#[gpui::test]
 fn the_branch_runs_on_what_the_box_has_picked(cx: &mut TestAppContext) {
     let (wb, cx) = with_line(cx);
     let options = TurnOptions {

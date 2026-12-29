@@ -257,7 +257,8 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
 }
 
 fn details(r: &PermissionRequest) -> Vec<String> {
-    let mut lines = ask_details(r);
+    let mut lines = opening_lines(r);
+    lines.extend(ask_details(r));
     lines.splice(..0, r.agent_id.map(|_| by_agent(None)));
     lines.extend(always_covers(r));
     match kind(r) {
@@ -266,6 +267,21 @@ fn details(r: &PermissionRequest) -> Vec<String> {
             lines.extend(input_beside(&r.input, &["query"]));
         }
         _ => {}
+    }
+    lines
+}
+
+fn opening_lines(r: &PermissionRequest) -> Vec<String> {
+    let opens = r.opens.as_ref();
+    let not_in_input = opens.filter(|opens| r.input["text"] != opens.text);
+    let words = not_in_input.map(opening_words);
+    let mut lines: Vec<_> = words.into_iter().filter(|w| !w.is_empty()).collect();
+    if let Some(opening) = opening(r) {
+        let row = |row: &clerse_theme::components::PermOpeningRow| {
+            format!("{}: {}", row.label, row.place)
+        };
+        lines.extend(opening.rows.iter().map(row));
+        lines.extend(opening.says.iter().map(ToString::to_string));
     }
     lines
 }
@@ -466,14 +482,14 @@ fn folder_row(cx: &Ctx, first: &Agent, open: bool) -> WaitRow {
         })
         .collect();
     let driver = (first.asks_about.as_ref()).map_or(Driver::Claude, |asked| asked.driver);
-    let title = folder_title(driver);
+    let title = folder_title("This folder", driver);
     let who = match names.len() {
         1 => "This agent waits",
         _ => "These agents wait",
     };
     WaitRow {
         glyph: Glyph::Folder,
-        text: s(title),
+        text: title.clone(),
         tag: None,
         place: place(cx, wait),
         since: Some(when::since(first.started_at, cx.live.now_ms, &cx.live.tz)),

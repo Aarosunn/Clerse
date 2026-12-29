@@ -729,14 +729,19 @@ fn is_card(i: &Item) -> bool {
     )
 }
 
-fn asked(b: &Body) -> Vec<(&str, &str, &[String])> {
+fn asked(b: &Body) -> Vec<(&str, &str, Option<&ui::PermOpening>, &[String])> {
     let Body::Thread { items, .. } = b else {
         return vec![];
     };
     let texts = items.iter().filter_map(|i| match i {
-        Item::Permission(p) => Some((&p.title[..], &p.command[..], &p.details[..])),
-        Item::Question { question, .. } => Some((&question[..], "", &[][..])),
-        Item::Folder { card: f, .. } => Some((&f.question[..], "", &[][..])),
+        Item::Permission(p) => Some((
+            &p.title[..],
+            &p.command[..],
+            p.opening.as_ref(),
+            &p.details[..],
+        )),
+        Item::Question { question, .. } => Some((&question[..], "", None, &[][..])),
+        Item::Folder { card: f, .. } => Some((&f.question[..], &f.path[..], None, &[][..])),
         _ => None,
     });
     texts.collect()
