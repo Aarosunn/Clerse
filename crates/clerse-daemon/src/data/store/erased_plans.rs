@@ -71,8 +71,8 @@ fn plans_on_cards(
     Ok(shown)
 }
 
-struct Message {
-    id: NodeId,
+pub(super) struct Message {
+    pub(super) id: NodeId,
     undos_that_show_it: Vec<NodeId>,
 }
 
@@ -92,7 +92,7 @@ pub(super) fn messages_of_chat_sql() -> String {
     )
 }
 
-fn messages_of_chat(tx: &Connection, head: NodeId) -> DbResult<Vec<Message>> {
+pub(super) fn messages_of_chat(tx: &Connection, head: NodeId) -> DbResult<Vec<Message>> {
     let mut stmt = tx.prepare_cached(&messages_of_chat_sql())?;
     stmt.query_map([head], |r| {
         let undos = r.get_ref(1)?.as_str()?.split_terminator('/');

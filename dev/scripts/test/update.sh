@@ -21,7 +21,9 @@ shift 2
 [ $# -gt 0 ] || set -- idle reply restart window same dev
 source "$root/dev/scripts/lib/live.sh"
 export CLERSE_AGY_BIN=none
-gpu_known "$new/clerse" || { gpu_refuse "$new/clerse draws with new code; put over the running build it would draw on that one's chip"; exit 3; }
+if compgen -G '/dev/dri/renderD*' >/dev/null || compgen -G '/dev/nvidia[0-9]*' >/dev/null; then
+  gpu_known "$new/clerse" || { gpu_refuse "$new/clerse draws with new code; put over the running build it would draw on that one's chip"; exit 3; }
+fi
 failed=0
 bad() { echo "FAIL $case: $*"; failed=1; return 1; }
 
@@ -88,7 +90,7 @@ run_window() {
   until_ok 8 version_is "$newer" || bad "daemon $(version)"
   until_ok 8 live_canvas_ready || bad "no canvas in the new window"
   CLERSE_UI_MAP=$map
-  until_ok 8 reads composer-status "newer version is running" || bad "the old window does not say what it is"
+  OCR_PSM=11 until_ok 8 reads composer-status "newer version is running" || bad "the old window does not say what it is"
   live_shot both.png
   kill -0 "$old" && kill "$old" || bad "the old window died"
 }

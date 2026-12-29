@@ -1,12 +1,12 @@
-use super::erased_plans::ROOT_BRANCHES;
+use super::erased_plans::{ROOT_BRANCHES, messages_of_chat};
 use super::views::keep_newest_for_cards_under;
 use super::{
-    DbResult, FirstRepos, LiveText, Snapshot, Store, Unsaved, attempts, enum_from_row, enum_str,
-    mark_head_on, now_ms, overlaid, repos, to_json, why_unsaved,
+    DbResult, FirstRepos, LiveText, Snapshot, Store, Unsaved, attempts, chat_of, enum_from_row,
+    enum_str, mark_head_on, now_ms, overlaid, repos, to_json, why_unsaved,
 };
 use clerse_protocol::{
-    AccountId, AgentId, FIRST_ACCOUNT, Node, NodeContent, NodeId, NodeStatus, PermissionMode,
-    PermissionOutcome, ProjectId, Role,
+    AccountId, AgentId, ChatNodes, FIRST_ACCOUNT, Node, NodeContent, NodeId, NodeStatus,
+    PermissionMode, PermissionOutcome, ProjectId, Role,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::collections::HashSet;
@@ -207,25 +207,32 @@ impl Store {
     pub(crate) fn each_visible_node(
         &self,
         project_id: ProjectId,
-        mut f: impl FnMut(Node),
+        f: impl FnMut(Node),
     ) -> DbResult<()> {
-        let Snapshot { db, live, coming } = &self.snapshot()?;
-        let ids: Vec<(NodeId, Option<NodeId>)> = db
-            .prepare(&format!(
-                "{GONE} SELECT id, parent_id FROM nodes
-                 WHERE project_id = ?1 AND agent_id IS NULL AND id NOT IN gone"
-            ))?
-            .query_map([project_id], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<DbResult<_>>()?;
-        let mut read = db.prepare_cached(&format!("{NODE_SELECT} WHERE id = ?1"))?;
-        for (i, _) in clerse_protocol::preorder_of(&ids) {
-            f(overlaid(
-                live,
-                coming,
-                read.query_row([ids[i].0], node_from_row)?,
-            ));
+        let snapshot = self.snapshot()?;
+        let ids = visible_in_preorder(&snapshot.db, project_id)?;
+        snapshot.each_node(&ids, f)
+    }
+
+    pub(crate) fn chat_nodes(&self, node: NodeId) -> DbResult<Option<ChatNodes>> {
+        let snapshot = self.snapshot()?;
+        let db = &snapshot.db;
+        let project = "SELECT project_id FROM nodes WHERE id = ?1";
+        let project = db.query_row(project, [node], |r| r.get(0)).optional()?;
+        let mut ids = match project {
+            Some(project) => visible_in_preorder(db, project)?,
+            None => return Ok(None),
+        };
+        if !ids.contains(&node) {
+            return Ok(None);
         }
-        Ok(())
+        let chat_id = chat_of(db, node)?;
+        let messages = messages_of_chat(db, chat_id)?;
+        let of_chat: HashSet<NodeId> = messages.iter().map(|m| m.id).collect();
+        ids.retain(|id| of_chat.contains(id));
+        let mut nodes = Vec::with_capacity(ids.len());
+        snapshot.each_node(&ids, |n| nodes.push(n))?;
+        Ok(Some(ChatNodes { chat_id, nodes }))
     }
 
     pub(crate) fn running_since(&self, project_id: ProjectId) -> DbResult<Option<i64>> {
@@ -320,6 +327,29 @@ impl Store {
         }
         Ok(stuck.len())
     }
+}
+
+impl Snapshot {
+    fn each_node(&self, ids: &[NodeId], mut f: impl FnMut(Node)) -> DbResult<()> {
+        let Snapshot { db, live, coming } = self;
+        let mut read = db.prepare_cached(&format!("{NODE_SELECT} WHERE id = ?1"))?;
+        for id in ids {
+            f(overlaid(live, coming, read.query_row([id], node_from_row)?));
+        }
+        Ok(())
+    }
+}
+
+fn visible_in_preorder(db: &Connection, project_id: ProjectId) -> DbResult<Vec<NodeId>> {
+    let ids: Vec<(NodeId, Option<NodeId>)> = db
+        .prepare(&format!(
+            "{GONE} SELECT id, parent_id FROM nodes
+             WHERE project_id = ?1 AND agent_id IS NULL AND id NOT IN gone"
+        ))?
+        .query_map([project_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<DbResult<_>>()?;
+    let in_order = clerse_protocol::preorder_of(&ids);
+    Ok(in_order.into_iter().map(|(i, _)| ids[i].0).collect())
 }
 
 pub(super) const NODE_SELECT: &str = "SELECT id, project_id, parent_id, role, status, content_json,

@@ -2343,6 +2343,26 @@ fn chat_describe_request_and_response_round_trip() {
 }
 
 #[test]
+fn chat_nodes_and_its_record_round_trip() {
+    let request = json!({"id": 5, "method": "chat.nodes", "params": {"node_id": 7}});
+    let read = parse(request.clone());
+    assert_eq!(read.call, Call::ChatNodes { node_id: 7 });
+    assert_eq!(serde_json::to_value(&read).unwrap(), request);
+
+    let node = json!({"id": 6, "project_id": 1, "parent_id": null, "role": "user",
+        "status": "done", "content": {}, "account_id": 1, "claude_session_id": null,
+        "created_at": 9});
+    let node: Node = serde_json::from_value(node).unwrap();
+    let wire = json!({"chat_id": 6, "nodes": [&node]});
+    let chat = ChatNodes {
+        chat_id: 6,
+        nodes: vec![node],
+    };
+    assert_eq!(serde_json::to_value(&chat).unwrap(), wire);
+    assert_eq!(serde_json::from_value::<ChatNodes>(wire).unwrap(), chat);
+}
+
+#[test]
 fn session_list_and_its_record_round_trip() {
     let request = json!({"id": 5, "method": "session.list", "params": {"project_id": 7}});
     let read = parse(request.clone());
@@ -2456,6 +2476,7 @@ fn the_repos_of_a_chat_round_trip() {
     let repo = |path: &str, there| Repo {
         path: path.into(),
         there,
+        not_linked: None,
     };
     let chat = ChatRepos {
         chat_id: 7,
@@ -2475,4 +2496,12 @@ fn the_repos_of_a_chat_round_trip() {
         assert_eq!(content.repos, repos);
         assert_eq!(serde_json::to_value(&content).unwrap(), wire);
     }
+}
+
+#[test]
+fn why_a_repo_is_not_linked_goes_over_the_wire() {
+    let wire = json!({"chat_id": 7, "repos": [
+        {"path": "/a", "there": true, "not_linked": "it has one"}, {"path": "/b", "there": true}]});
+    let chat: ChatRepos = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&chat).unwrap(), wire);
 }

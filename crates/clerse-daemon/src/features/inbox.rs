@@ -71,13 +71,10 @@ pub(crate) fn post(
     message(app, id)
 }
 
-pub(crate) fn write(
-    app: &App,
-    from: NodeId,
-    to: NodeId,
-    text: &str,
-) -> Result<ChatMessage, RpcError> {
-    write_to(app, from, text, || window(app, to))
+pub(crate) struct Stored {
+    pub(crate) message: MessageId,
+    pub(crate) chat: NodeId,
+    pub(crate) is_paused: bool,
 }
 
 pub(crate) fn write_to(
@@ -85,7 +82,42 @@ pub(crate) fn write_to(
     from: NodeId,
     text: &str,
     to: impl FnOnce() -> Result<Node, RpcError>,
-) -> Result<ChatMessage, RpcError> {
+) -> Result<Stored, RpcError> {
+    let _order = app.clear_changes();
+    let writer = may_write(app, from, text)?;
+    let head = to()?.id;
+    let there = may_receive(app, writer, head)?;
+    let new = NewMessage {
+        head,
+        by: WrittenBy {
+            writer: Writer::Chat,
+            chat: Some(writer),
+            reply: Some(from),
+        },
+        text,
+        goes_along: false,
+        options: &TurnOptions::default(),
+        attach: &[],
+    };
+    let message = app.store.add_message(&new).map_err(internal)?;
+    app.inbox_changed.notify_waiters();
+    for changed in [writer, head] {
+        if let Err(e) = announce(app, changed) {
+            eprintln!(
+                "clerse-daemon: no window is told of the new message {message} in the inbox of \
+                 chat {changed}: {}",
+                e.message
+            );
+        }
+    }
+    Ok(Stored {
+        message,
+        chat: head,
+        is_paused: there.paused.is_some(),
+    })
+}
+
+pub(crate) fn may_write(app: &App, from: NodeId, text: &str) -> Result<NodeId, RpcError> {
     check_prompt(text)?;
     if text.chars().count() > MOST_WORDS {
         return Err(bad_request(format!(
@@ -93,7 +125,6 @@ pub(crate) fn write_to(
              file and name its path"
         )));
     }
-    let _order = app.clear_changes();
     let writer = window(app, from)?.id;
     let most = most_in_row(app)?;
     if app.store.chat_inbox(writer).map_err(internal)?.in_row >= most {
@@ -102,7 +133,10 @@ pub(crate) fn write_to(
              the user has said something here. End your turn and say what you wanted to send"
         )));
     }
-    let head = to()?.id;
+    Ok(writer)
+}
+
+pub(crate) fn may_receive(app: &App, writer: NodeId, head: NodeId) -> Result<ChatInbox, RpcError> {
     if writer == head {
         return Err(bad_request("a chat cannot write to itself"));
     }
@@ -119,29 +153,12 @@ pub(crate) fn write_to(
              it has read some"
         )));
     }
-    let new = NewMessage {
-        head,
-        by: WrittenBy {
-            writer: Writer::Chat,
-            chat: Some(writer),
-            reply: Some(from),
-        },
-        text,
-        goes_along: false,
-        options: &TurnOptions::default(),
-        attach: &[],
-    };
-    let id = app.store.add_message(&new).map_err(internal)?;
-    announce(app, writer)?;
-    announce(app, head)?;
-    app.inbox_changed.notify_waiters();
-    message(app, id)
+    Ok(there)
 }
 
-pub(crate) fn title(app: &App, node: NodeId) -> Result<String, RpcError> {
-    let head = window(app, node)?;
+pub(crate) fn title(head: Node) -> String {
     let title = head.content.title;
-    Ok(title.unwrap_or_else(|| format!("number {}", head.id)))
+    title.unwrap_or_else(|| format!("number {}", head.id))
 }
 
 pub(crate) fn delete(app: &App, id: MessageId) -> Result<(), RpcError> {
@@ -259,7 +276,7 @@ fn message(app: &App, id: MessageId) -> Result<ChatMessage, RpcError> {
     Ok(message)
 }
 
-fn window(app: &App, id: NodeId) -> Result<Node, RpcError> {
+pub(crate) fn window(app: &App, id: NodeId) -> Result<Node, RpcError> {
     let no_chat = || not_found(format!("no chat {id}"));
     let node = app.store.get_node(id).map_err(internal)?;
     refuse_agents_chat(&node.ok_or_else(no_chat)?)?;

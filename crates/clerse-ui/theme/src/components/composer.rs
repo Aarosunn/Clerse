@@ -23,8 +23,9 @@ fn refused_words(words: &str, key: Option<&str>) -> StyledText {
 
 fn status_line(said: &ComposerStatus) -> impl IntoElement + use<> {
     let status = match &said.tone {
-        Tone::Said => composer_status(StyledText::new(said.words.clone())),
-        Tone::Failed { folder } => error_status(&said.words, folder.as_deref()),
+        Tone::Said | Tone::News => composer_status(StyledText::new(said.words.clone())),
+        Tone::Blocked => whole_status(StyledText::new(said.words.clone())).text_right(),
+        Tone::Failed { folder } => whole_status(ErrorWords::new(&said.words, folder.as_deref())),
         Tone::Refused { key } => composer_status(refused_words(&said.words, *key)),
     };
     status
@@ -52,14 +53,14 @@ pub fn composer_status(words: StyledText) -> Div {
         )
 }
 
-fn error_status(words: &str, folder: Option<&str>) -> Div {
+fn whole_status(words: impl IntoElement) -> Div {
     div()
         .debug_selector(|| "composer-status".into())
         .flex_1()
         .min_w_0()
         .pl(u(STATUS_PAD_LEFT))
         .pr(u(STATUS_PAD_RIGHT))
-        .child(status_text(ErrorWords::new(words, folder)))
+        .child(status_text(words))
 }
 
 fn status_text(words: impl IntoElement) -> Div {
@@ -144,6 +145,8 @@ pub struct ComposerStatus {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Tone {
     Said,
+    News,
+    Blocked,
     Failed { folder: Option<String> },
     Refused { key: Option<&'static str> },
 }

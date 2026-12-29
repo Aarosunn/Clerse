@@ -1,5 +1,4 @@
 use clerse_theme::motion::FLASH_TOOL_MS;
-use clerse_theme::tokens::ACCENT_TEXT;
 
 use super::*;
 use crate::chat::queue::Message;
@@ -971,9 +970,6 @@ impl Workbench {
             self.live_ref().and_then(|l| {
                 let req = l.model.front()?;
                 let question = crate::state::is_question(req).then(|| l.model.question_index());
-                if question.is_none() && req.kind != clerse_protocol::ToolKind::Command {
-                    return None;
-                }
                 let has = |win: &WinId| {
                     (l.request_of_item.iter()).any(|(at, r)| at.0 == *win && *r == req.request_id)
                 };
@@ -1002,7 +998,6 @@ impl Workbench {
             };
             let mut i = TextInput::new(&hint, window, cx);
             i.set_text(again.unwrap_or_default());
-            i.caret = ACCENT_TEXT;
             i
         });
         let focus = input.read(cx).focus.clone();
@@ -1031,7 +1026,6 @@ impl Workbench {
     ) {
         let input = cx.new(|cx| {
             let mut i = TextInput::new("Tell Claude why", window, cx);
-            i.caret = ACCENT_TEXT;
             i.set_text(text.to_string());
             i
         });

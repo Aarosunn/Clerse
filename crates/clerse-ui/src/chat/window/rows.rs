@@ -18,6 +18,7 @@ pub enum RowKind {
     Permission = 4,
     Question = 5,
     Other = 6,
+    Repos = 7,
 }
 
 impl RowId {
@@ -45,6 +46,9 @@ pub(crate) fn row_ids(items: &[Item], nodes: &[Option<clerse_protocol::NodeId>])
         .map(|(i, it)| {
             if let Item::Output { n, .. } = it {
                 return RowId::new(*n as i64, RowKind::Output, 0);
+            }
+            if let Item::Repos { since, change, .. } = it {
+                return RowId::new(*since, RowKind::Repos, *change as usize);
             }
             let node = nodes.get(i).copied().flatten().unwrap_or(-(i as i64) - 1);
             let kind = match it {
@@ -222,6 +226,25 @@ mod tests {
             &[],
         );
         assert_eq!(output, [RowId::new(9, RowKind::Output, 0)]);
+    }
+
+    #[test]
+    fn a_line_about_repos_keeps_its_id_when_a_message_comes_after_it() {
+        use crate::canvas::scene::RepoChange;
+        let line = |change| Item::Repos {
+            since: 1,
+            change,
+            words: String::new(),
+        };
+        let both = || vec![line(RepoChange::Added), line(RepoChange::Removed)];
+        let before = row_ids(&both(), &[None, None]);
+        let sent = [both(), vec![Item::user(vec![])]].concat();
+        let after = row_ids(&sent, &[None, None, Some(3)]);
+        assert_eq!(before[..], after[..2]);
+        assert_eq!(after.iter().collect::<HashSet<_>>().len(), 3);
+        let window = [vec![Item::user(vec![])], both()].concat();
+        let moved = row_ids(&window, &[Some(1), None, None]);
+        assert_eq!(before[..], moved[1..]);
     }
 
     #[test]

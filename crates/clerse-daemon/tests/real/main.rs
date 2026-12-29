@@ -9,6 +9,7 @@ mod captures;
 mod client;
 mod fixture;
 mod record;
+mod repos;
 mod run;
 
 use clerse_protocol::{Node, NodeStatus};
@@ -119,7 +120,8 @@ async fn the_recorders_argv_is_the_daemons() {
     let mirror = record::chat_args("auto", "haiku")
         .join(" ")
         .replace('\n', "\\n");
-    assert_eq!(argv, format!("argv --max-budget-usd 1.000000 {mirror}"));
+    let daemons = format!("argv --max-budget-usd 1.000000 {mirror} --name=hello");
+    assert_eq!(argv, daemons);
 }
 
 #[test]

@@ -8,8 +8,6 @@ pub(crate) struct AwayChat {
     newest: NodeId,
 }
 
-pub(crate) const MOST_AWAY: usize = 30;
-
 fn chats_of(nodes: &[Node], is_away: impl Fn(&Node) -> bool) -> Vec<AwayChat> {
     let up: HashMap<NodeId, Option<NodeId>> =
         nodes.iter().map(|n| (n.id, n.toward_chat())).collect();

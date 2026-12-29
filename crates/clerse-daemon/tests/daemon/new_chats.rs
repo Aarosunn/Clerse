@@ -1,6 +1,6 @@
 use crate::harness::*;
-use crate::messages::{inbox, sent_as};
-use crate::send_message::{asks_of, call_of};
+use crate::messages::{from_another_chat, inbox, sent_as};
+use crate::send_message::{Asked, asks_of, call_of};
 use crate::spawned::{HOLD, Mcp, calls, chat, until};
 use clerse_protocol::{Allow, Event, Node, PermissionMode, Writer};
 use serde_json::{Value, json};
@@ -212,10 +212,13 @@ async fn the_card_says_where_a_chat_opens_and_on_which_account() {
             call_of(tool, "t1", &input),
             asks_of(tool, "t1", &input),
         ];
-        let env = chat(&lines, HOLD).await;
+        let env = chat(&[init_line(), result_line("done")], HOLD).await;
         let mut c = env.client().await;
         let (_, root) = c.setup(&env.proj()).await;
-        c.start(root, "go").await.unwrap();
+        let first = c.turn(root, "first").await;
+        std::fs::write(env.dir.path().join("fixture.ndjson"), lines.join("\n")).unwrap();
+        let with = json!({"node_id": first, "prompt": "go", "model": "opus"});
+        c.call("turn.send", with).await;
         let ask = c.control_request().await;
         assert_eq!(ask.allow, Allow::Once, "each is asked for");
         let details = ask.details.join("; ");
@@ -224,4 +227,72 @@ async fn the_card_says_where_a_chat_opens_and_on_which_account() {
         let opens = !says.starts_with("nothing");
         assert_eq!(details.contains(quota), opens, "{details}");
     }
+}
+
+#[tokio::test]
+async fn the_card_says_that_nothing_will_open() {
+    let nobody = async |_: &Env, _: &mut Client| {};
+    let first = Asked::new("branch_chat", text("t"), true, nobody).await;
+    let why = "nothing will open: nothing was said here before this message: open a chat instead";
+    assert_eq!(first.card, [why]);
+
+    let input = text("t");
+    let asks = asks_of("open_chat", "t1", &input);
+    let lines = [init_line(), call_of("open_chat", "t1", &input), asks];
+    let env = chat(&lines, HOLD).await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    from_another_chat(&env, root, "open one");
+    c.ask("message.go_on", json!({"node_id": root})).await;
+    let card = c.control_request().await.details;
+    let why = format!("nothing will open: {OURS}, and this is none. Say what you wanted to open");
+    assert_eq!(card, [why]);
+}
+
+#[tokio::test]
+async fn a_card_that_says_no_does_not_refuse_what_may_open_by_then() {
+    let in_row = "INSERT OR REPLACE INTO inboxes (window_head, in_row) VALUES (1, 10)";
+    let change = async |env: &Env, _: &mut Client| env.db().run(in_row);
+    let mut asked = Asked::new("open_chat", text("t"), true, change).await;
+    let card = asked.card.join("; ");
+    assert!(card.starts_with("nothing will open: 10 messages"), "{card}");
+    asked.env.db().run("UPDATE inboxes SET in_row = 0");
+    assert_eq!(asked.yes().await.unwrap()["state"], "waiting");
+}
+
+#[tokio::test]
+async fn the_card_names_the_settings_the_new_chat_waits_for() {
+    let says = "this folder has its own Claude settings: you are asked about them before the \
+                agent runs";
+    let other = tempfile::tempdir().unwrap();
+    let there = other.path().canonicalize().unwrap();
+    std::fs::write(there.join(".mcp.json"), "{}").unwrap();
+    let add = async |_: &Env, c: &mut Client| {
+        c.call("project.add", json!({"path": there})).await;
+    };
+    let input = json!({"text": "t", "folder": there});
+    let open = Asked::new("open_chat", input, true, add).await;
+    assert_eq!(open.card[1..], [says]);
+
+    let settings_come = async |env: &Env, _: &mut Client| {
+        std::fs::write(env.proj().join(".mcp.json"), "{}").unwrap();
+    };
+    let branch = Asked::new("branch_chat", text("t"), false, settings_come).await;
+    assert_eq!(branch.card[1..], [says]);
+
+    let no_folder_yet = async |env: &Env, _: &mut Client| {
+        std::fs::write(env.proj().join(".mcp.json"), "{}").unwrap();
+        env.db()
+            .run("DELETE FROM chat_repos; UPDATE projects SET home = NULL, rules_go = 'repo'");
+    };
+    let blank = Asked::new("open_chat", text("t"), true, no_folder_yet).await;
+    let [card] = &blank.card[..] else {
+        panic!("{:?}", blank.card)
+    };
+    assert!(
+        card.starts_with("a new chat in a new folder of Clerse opens"),
+        "{card}"
+    );
+    let home: Option<String> = blank.env.db().value("SELECT home FROM projects", []);
+    assert_eq!(home, None, "the card makes no folder");
 }

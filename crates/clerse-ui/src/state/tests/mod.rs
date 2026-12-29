@@ -6,6 +6,7 @@ mod about;
 mod agents;
 mod answer;
 mod attempts;
+mod chat_read;
 mod chats;
 mod daemon;
 mod files;

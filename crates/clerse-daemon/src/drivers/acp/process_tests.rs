@@ -91,6 +91,7 @@ impl Fake {
 fn options() -> SessionOptions {
     SessionOptions {
         cwd: "/tmp".into(),
+        also_in: Vec::new(),
         model: Some("claude-sonnet-5-5".into()),
         effort: Some("low".into()),
         access: Access::Auto,
@@ -106,7 +107,7 @@ async fn start(connection: &Connection, open: Open) -> Session {
 
 async fn say(connection: &Connection, session: &Session) {
     connection
-        .prompt(session.session_id(), "hi", None)
+        .prompt(session.session_id(), &["hi"])
         .await
         .unwrap();
 }
@@ -252,7 +253,7 @@ async fn a_process_that_dies_says_why() {
         panic!("{end:?}");
     };
     assert!(exit.stderr_tail.contains("told to exit"), "{exit:?}");
-    let sent = connection.prompt(ONE, "hi", None).await;
+    let sent = connection.prompt(ONE, &["hi"]).await;
     assert!(matches!(sent, Err(Error::Closed(_))), "{sent:?}");
 }
 

@@ -16,6 +16,7 @@ use clerse_protocol::{
 };
 use event::{AskId, BackgroundLine, ContextNow, DriverEvent};
 use process::Life;
+use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::path::Path;
 use std::sync::Arc;
@@ -150,6 +151,7 @@ pub(crate) struct Folders {
     pub clerse: Option<Folder>,
     pub rules_go: RulesGo,
     pub is_blank_project: bool,
+    pub our_links: BTreeSet<String>,
 }
 
 impl Folders {
@@ -164,6 +166,7 @@ impl Folders {
             clerse: None,
             rules_go: RulesGo::default(),
             is_blank_project: false,
+            our_links: BTreeSet::new(),
         }
     }
 
@@ -178,6 +181,18 @@ impl Folders {
     pub(crate) fn added(&self) -> impl Iterator<Item = &Folder> {
         let clerse = self.clerse.iter().filter(|_| !self.works_in_clerse());
         self.others.iter().chain(clerse)
+    }
+
+    pub(crate) fn also_in(&self, driver: Driver) -> Result<Vec<String>, Gone> {
+        let mut all = vec![];
+        for folder in self.added().map(Folder::real) {
+            folder_is_there(folder, driver)?;
+            let path = folder.display().to_string();
+            if folder != self.works_in.real() && !all.contains(&path) {
+                all.push(path);
+            }
+        }
+        Ok(all)
     }
 
     pub(crate) fn where_rules_go(&self) -> Option<String> {
@@ -390,7 +405,7 @@ pub(crate) async fn ask_all<T>(
     questions: impl IntoIterator<Item = Question>,
     answers: impl Future<Output = T>,
 ) -> Option<T> {
-    let mut session = (AnySession::open(app, setup, origin).await)
+    let mut session = (AnySession::open(app, setup, origin, None).await)
         .map_err(NotOpen::into_gone)
         .inspect_err(|gone| {
             let (driver, why) = (setup.cli.driver, gone.for_log());
@@ -448,6 +463,7 @@ impl AnySession {
         app: &Arc<App>,
         setup: &Setup,
         origin: &Origin,
+        name: Option<&str>,
     ) -> Result<AnySession, NotOpen> {
         folder_is_there(setup.cwd(), setup.cli.driver)?;
         let is_used = || {
@@ -475,7 +491,7 @@ impl AnySession {
                 }
                 let held = held.filter(|_| now.own_settings);
                 let held = held.map(|held| Box::new(held) as claude::Held);
-                claude::ClaudeSession::open(&now, origin, tools, held)
+                claude::ClaudeSession::open(&now, origin, name, tools, held)
                     .map(|s| AnySession::Claude(Box::new(s)))
                     .map_err(NotOpen::Failed)
             }

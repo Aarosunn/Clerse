@@ -1465,3 +1465,203 @@ async fn a_session_is_asked_for_by_a_known_chat_on_an_open_connection() {
         assert_eq!(answer.unwrap_err().0, wire_code(ErrorCode::NotAllowed));
     }
 }
+
+fn name_of(env: &Env, start: usize) -> Option<String> {
+    let argv = env.argv(start);
+    let (_, name) = argv.split_once(" --name=")?;
+    Some(name.split(" --").next().unwrap().to_owned())
+}
+
+fn last_name(env: &Env) -> Option<String> {
+    name_of(env, spawns(env) - 1)
+}
+
+async fn rename(c: &mut Client, head: i64, title: &str) {
+    let to = json!({"node_id": head, "title": title, "by": "owner"});
+    c.call("chat.update", to).await;
+}
+
+#[tokio::test]
+async fn a_session_is_named_after_its_chat_and_a_rename_waits_for_the_next_process() {
+    let mut env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "Fix the parser").await;
+    assert_eq!(name_of(&env, 0).as_deref(), Some("Fix the parser"));
+
+    rename(&mut c, root, "Parser").await;
+    let a2 = c.turn(a1, "two").await;
+    assert_eq!(spawns(&env), 1, "a rename ends no process: {}", env.log());
+
+    env.restart().await;
+    let mut c = env.client().await;
+    c.call("events.subscribe", json!({"project_id": 1})).await;
+    c.turn(a2, "three").await;
+    assert_eq!(spawns(&env), 2, "log:\n{}", env.log());
+    assert_eq!(name_of(&env, 1).as_deref(), Some("Parser"));
+}
+
+#[tokio::test]
+async fn a_branchs_session_is_named_as_one_after_its_window_or_else_its_chat() {
+    let mut env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
+    let a1 = c.turn(root, "one").await;
+    rename(&mut c, root, "Main").await;
+    let a2 = c.turn(a1, "two").await;
+    assert_eq!(last_name(&env).as_deref(), Some("Main"));
+    let (branch, b1) = c.turn_with(a1, "Another way", json!({})).await;
+    assert_eq!(last_name(&env).as_deref(), Some("br-Another way"));
+    let session = sid_of(&c.nodes(pid).await, b1);
+
+    env.restart().await;
+    let mut c = env.client().await;
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+    rename(&mut c, branch, "Side road").await;
+    let b2 = c.turn(b1, "and on").await;
+    goes_on_in(&env.argv(spawns(&env) - 1), &session);
+    assert_eq!(last_name(&env).as_deref(), Some("br-Side road"));
+    rename(&mut c, branch, "").await;
+    c.turn(b2, "and on").await;
+    assert_eq!(last_name(&env).as_deref(), Some("br-Main"));
+    c.turn(a2, "three").await;
+    assert_eq!(last_name(&env).as_deref(), Some("Main"));
+
+    let beside = json!({"project_id": pid, "message_id": root});
+    let beside = c.call("branch.create", beside).await["id"]
+        .as_i64()
+        .unwrap();
+    c.turn(beside, "From the start").await;
+    assert_eq!(last_name(&env).as_deref(), Some("br-From the start"));
+}
+
+#[tokio::test]
+async fn a_side_questions_session_is_named_as_one_after_the_window_it_is_asked_in() {
+    let mut env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    c.turn(a1, "two").await;
+    rename(&mut c, root, "Main").await;
+    let (branch, b1) = c.turn_with(a1, "Another way", json!({})).await;
+    rename(&mut c, branch, "Side road").await;
+
+    env.restart().await;
+    let mut c = env.client().await;
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+    let mut last = 0;
+    for (node, name) in [(a1, "side-Main"), (b1, "side-Side road")] {
+        let why = json!({"node_id": node, "prompt": "Why?"});
+        last = c.call("aside.ask", why).await["id"].as_i64().unwrap();
+        c.aside_done(last).await;
+        assert_eq!(last_name(&env).as_deref(), Some(name));
+    }
+
+    let made = c.call("aside.branch", json!({"aside_id": last})).await;
+    let made = made["branch_node_id"].as_i64();
+    let nodes = c.nodes(pid).await;
+    let answer = nodes.iter().find(|n| n.parent_id == made).unwrap().id;
+    c.turn(answer, "go on").await;
+    assert_eq!(last_name(&env).as_deref(), Some("br-Why?"));
+}
+
+#[tokio::test]
+async fn the_copy_of_an_edit_is_named_as_one_until_the_edit_is_undone() {
+    let mut env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
+    let a1 = c.turn(root, "one").await;
+    rename(&mut c, root, "Main").await;
+    let (u2, a2) = c.turn_with(a1, "two", json!({})).await;
+    c.resent(json!({"node_id": u2})).await;
+    assert_eq!(last_name(&env).as_deref(), Some("edit-Main"), "sent again");
+    let edit = json!({"node_id": u2, "prompt": "two, better"});
+    let (_, edited) = c.resent(edit).await;
+    assert_eq!(last_name(&env).as_deref(), Some("edit-Main"), "changed");
+    let session = sid_of(&c.nodes(pid).await, edited);
+
+    env.restart().await;
+    let mut c = env.client().await;
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+    c.turn(edited, "three").await;
+    goes_on_in(&env.argv(spawns(&env) - 1), &session);
+    assert_eq!(last_name(&env).as_deref(), Some("edit-Main"), "it goes on");
+
+    let (b, of_branch) = c.turn_with(edited, "Another way", json!({})).await;
+    assert_eq!(last_name(&env).as_deref(), Some("br-Another way"));
+    c.turn(of_branch, "and on").await;
+    assert_eq!(last_name(&env).as_deref(), Some("br-Another way"));
+    c.resent(json!({"node_id": b})).await;
+    assert_eq!(last_name(&env).as_deref(), Some("edit-Another way"));
+
+    c.call("turn.restore", json!({"node_id": u2})).await;
+    c.turn(a2, "three").await;
+    assert_eq!(last_name(&env).as_deref(), Some("Main"), "undone");
+
+    let (_, first) = c.resent(json!({"node_id": root})).await;
+    assert_eq!(
+        last_name(&env).as_deref(),
+        Some("edit-Main"),
+        "the first message"
+    );
+    c.turn(first, "and on").await;
+    assert_eq!(last_name(&env).as_deref(), Some("edit-Main"), "it goes on");
+}
+
+#[tokio::test]
+async fn after_a_clear_a_branch_keeps_its_kind_and_a_new_session_has_none() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
+    let a1 = c.turn(root, "one").await;
+    let (u2, _) = c.turn_with(a1, "two", json!({})).await;
+    let (_, edited) = c.resent(json!({"node_id": u2})).await;
+    let (branch, b1) = c.turn_with(a1, "Another way", json!({})).await;
+    let session = sid_of(&c.nodes(pid).await, b1);
+
+    let (cleared, o1) = c.turn_with(a1, "A third way", json!({})).await;
+    c.call("chat.clear", json!({"node_id": cleared})).await;
+    c.turn(o1, "Begin anew").await;
+    assert_eq!(last_name(&env).as_deref(), Some("br-Begin anew"));
+
+    c.call("chat.clear", json!({"node_id": root})).await;
+    c.turn(edited, "Fresh start").await;
+    assert_eq!(last_name(&env).as_deref(), Some("Fresh start"));
+    let b2 = c.turn(b1, "and on").await;
+    goes_on_in(&env.argv(spawns(&env) - 1), &session);
+    assert_eq!(last_name(&env).as_deref(), Some("br-Another way"));
+
+    c.call("chat.clear", json!({"node_id": branch})).await;
+    c.turn(b2, "All new").await;
+    assert_eq!(last_name(&env).as_deref(), Some("All new"));
+}
+
+#[tokio::test]
+async fn a_name_is_one_argument_on_one_line_and_never_empty() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
+    let a1 = c.turn(root, "one").await;
+    let mut main = c.turn(a1, "two").await;
+    let (branch, mut side) = c.turn_with(a1, "Another way", json!({})).await;
+    for (title, name) in [
+        ("-rf is a flag", Some("-rf is a flag")),
+        ("one\r\ntwo\tthree\0", Some("one  two three")),
+        ("Größe\u{85}é\u{2028}ü\u{2029}x", Some("Größe é ü x")),
+        ("\u{1}\u{1b}", None),
+        ("", None),
+    ] {
+        rename(&mut c, root, title).await;
+        main = c.turn(main, "go on").await;
+        assert_eq!(last_name(&env).as_deref(), name, "{title:?}");
+        rename(&mut c, root, title).await;
+        rename(&mut c, branch, title).await;
+        side = c.turn(side, "go on").await;
+        let as_branch = name.map(|name| format!("br-{name}"));
+        assert_eq!(last_name(&env), as_branch, "{title:?}");
+    }
+}

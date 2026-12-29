@@ -258,6 +258,7 @@ async fn a_child_runs_on_the_named_account_and_its_answer_comes_back() {
         assert!(argv.contains(said), "{said}: {argv}");
     }
     assert!(!argv.contains("--mcp-config"), "an agent starts none");
+    assert!(!argv.contains("--name"), "{argv}");
     let told = &log_of(&env, "stdin ")[0];
     let note = "You were started by another chat. Your last message is returned to it.";
     assert!(told.contains(note) && told.contains("How many files are here?"));

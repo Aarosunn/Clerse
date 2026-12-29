@@ -6,11 +6,10 @@ use super::super::session::Session as Thread;
 use super::super::wire::{Access, Open, ThreadOptions};
 use super::{CodexSession, Done, Phase, access};
 use crate::App;
-use crate::drivers::{Folders, Gone, NotOpen, Origin, Purpose, Setup, folder_is_there};
+use crate::drivers::{Gone, NotOpen, Origin, Purpose, Setup};
 use crate::features::accounts::Cli;
 use crate::features::agent_tools;
 use crate::features::agent_tools::Given;
-use crate::features::folder::Folder;
 use clerse_protocol::{Driver, EndReason};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, VecDeque};
@@ -44,7 +43,7 @@ impl CodexSession {
         let options = ThreadOptions {
             cwd: setup.folders.works_in.real().into(),
             also_in: match access {
-                Access::Auto => also_in(&setup.folders)?,
+                Access::Auto => setup.folders.also_in(Driver::Codex)?,
                 Access::Bypass | Access::Aside => vec![],
             },
             model: setup.model.clone(),
@@ -142,18 +141,6 @@ fn tools_config(given: &Given) -> Map<String, Value> {
     server["tool_timeout_sec"] = (agent_tools::MAX_WAIT_SECS + 20).into();
     let servers = json!({ agent_tools::SERVER: server });
     Map::from_iter([("mcp_servers".to_owned(), servers)])
-}
-
-pub(super) fn also_in(folders: &Folders) -> Result<Vec<String>, Gone> {
-    let mut all = vec![];
-    for folder in folders.added().map(Folder::real) {
-        folder_is_there(folder, Driver::Codex)?;
-        let path = path_text(folder);
-        if folder != folders.works_in.real() && !all.contains(&path) {
-            all.push(path);
-        }
-    }
-    Ok(all)
 }
 
 fn refused_fork(e: &Error) -> bool {

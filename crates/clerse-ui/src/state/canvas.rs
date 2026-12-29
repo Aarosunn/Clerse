@@ -1,3 +1,4 @@
+use super::away::AwayChat;
 use super::*;
 use clerse_protocol::{CanvasChat, CanvasChats};
 
@@ -8,6 +9,7 @@ pub(crate) struct Canvas {
     told: Option<NodeId>,
     opened: Option<(NodeId, Option<NodeId>)>,
     no_room: String,
+    left: String,
 }
 
 impl Canvas {
@@ -48,11 +50,31 @@ impl Model {
         if Some(canvas.project_id) != self.project {
             return;
         }
-        let before = self.canvas.chats.as_ref();
-        if self.says_no_room() && before.is_some_and(|b| opened_closed_or_unpinned(b, &canvas)) {
-            self.status.clear();
+        if let Some(before) = self.canvas.chats.as_ref() {
+            let comes = !missing(&canvas, before).is_empty();
+            let gone = missing(before, &canvas);
+            let has_room = opened_closed_or_unpinned(before, &canvas);
+            if has_room && self.says_no_room() || comes && self.says_who_left() {
+                self.status.clear();
+            }
+            if comes && !gone.is_empty() && !self.status_is_error() {
+                self.say_who_left(&gone);
+            }
         }
         self.canvas.chats = Some(canvas);
+    }
+
+    fn say_who_left(&mut self, gone: &[NodeId]) {
+        let mut left = self.closed_here();
+        left.retain(|c| gone.contains(&c.chat));
+        if !left.is_empty() {
+            self.canvas.left = who_left(&left);
+            self.status.clone_from(&self.canvas.left);
+        }
+    }
+
+    pub(crate) fn says_who_left(&self) -> bool {
+        !self.status.is_empty() && self.status == self.canvas.left
     }
 
     pub(super) fn canvas_read(&mut self, canvas: CanvasChats) {
@@ -79,7 +101,7 @@ impl Model {
         self.act(label, vec![pin(was)], vec![pin(!was)])
     }
 
-    pub(super) fn says_no_room(&self) -> bool {
+    pub(crate) fn says_no_room(&self) -> bool {
         !self.status.is_empty() && self.status == self.canvas.no_room
     }
 
@@ -110,6 +132,25 @@ impl Model {
         if self.view == View::Menu {
             self.menu.say(self.status.clone());
         }
+    }
+}
+
+fn missing(of: &CanvasChats, from: &CanvasChats) -> Vec<NodeId> {
+    let there = |id: &NodeId| from.chats.iter().any(|c| c.chat_id == *id);
+    let ids = of.chats.iter().map(|c| c.chat_id);
+    ids.filter(|id| !there(id)).collect()
+}
+
+const NAME_IN_LINE: usize = 28;
+
+fn who_left(left: &[AwayChat]) -> String {
+    let place = "under Closed, behind the chat's name.";
+    match left {
+        [one] => {
+            let name = short(&one.title, NAME_IN_LINE);
+            format!("\"{name}\" left the canvas. It is {place}")
+        }
+        many => format!("{} chats left the canvas. They are {place}", many.len()),
     }
 }
 

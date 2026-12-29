@@ -66,7 +66,7 @@ fn status(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
     wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone())
 }
 
-fn inks(cx: &mut VisualTestContext, sel: &'static str) -> Vec<String> {
+pub(super) fn inks(cx: &mut VisualTestContext, sel: &'static str) -> Vec<String> {
     let scale = cx.update(|w, _| w.scale_factor());
     let within = cx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel}"));
     let within = within.map(|v| f32::from(v) * scale);
@@ -85,7 +85,7 @@ fn ink(token: u32) -> String {
     format!("{:?}", clerse_theme::tokens::color(token))
 }
 
-fn letters(cx: &mut VisualTestContext, words: &str) -> usize {
+pub(super) fn letters(cx: &mut VisualTestContext, words: &str) -> usize {
     let style = gpui::TextStyle {
         font_family: clerse_theme::fonts::UI_FAMILY.into(),
         ..Default::default()
@@ -507,7 +507,7 @@ fn a_folder_dropped_with_a_missing_file_is_only_counted(cx: &mut TestAppContext)
     let both = [a_folder(&dir), dir.path().join("gone.txt")];
     let mut turned = both.clone();
     turned.reverse();
-    let failure = "gone.txt: No such file or directory (os error 2) (and 1 more not attached)";
+    let failure = "gone.txt: file not found (and 1 more not attached)";
     for paths in [both, turned] {
         let (wb, cx) = two_chats(cx);
         drop_on_box(&wb, cx, &paths);

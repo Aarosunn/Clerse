@@ -344,6 +344,7 @@ impl Model {
                 | Call::ReplyUpdate { .. }
                 | Call::ProjectAdd { .. }
                 | Call::NodeList { .. }
+                | Call::ChatNodes { .. }
                 | Call::NodeDelete { .. }
                 | Call::NodeRestore { .. }
                 | Call::BranchCreate { .. }

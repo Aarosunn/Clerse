@@ -202,6 +202,9 @@ async fn a_missed_aside_is_rerun_once(resumed: &str) {
     assert!(first.contains("--resume"), "{first}");
     assert!(!second.contains("--resume"), "{second}");
     assert!(second.contains("--permission-prompts none"), "{second}");
+    for argv in [&first, &second] {
+        assert!(argv.contains(" --name=side-Hi --"), "{argv}");
+    }
     assert!(
         last_stdin(&env).contains("replayed as text by Clerse"),
         "{}",

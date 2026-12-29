@@ -830,6 +830,7 @@ fn with_efforts(models: Vec<Choice>, listed: &Value) -> Vec<Model> {
 #[derive(Debug, Clone)]
 pub(super) struct SessionOptions {
     pub cwd: PathBuf,
+    pub also_in: Vec<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub access: Access,
@@ -840,6 +841,7 @@ pub(super) struct SessionOptions {
 pub(super) enum Open {
     New,
     Resume { session_id: String },
+    Fork { session_id: String },
 }
 
 impl Open {
@@ -848,18 +850,23 @@ impl Open {
             "cwd": options.cwd.to_string_lossy(),
             "mcpServers": options.mcp_servers,
         });
-        let method = match self {
-            Self::New => "session/new",
-            Self::Resume { session_id } => {
-                params["sessionId"] = json!(session_id);
-                "session/resume"
-            }
+        if !options.also_in.is_empty() {
+            params["additionalDirectories"] = json!(options.also_in);
+        }
+        let (method, from) = match self {
+            Self::New => ("session/new", None),
+            Self::Resume { session_id } => ("session/resume", Some(session_id)),
+            Self::Fork { session_id } => ("session/fork", Some(session_id)),
         };
+        if let Some(session_id) = from {
+            params["sessionId"] = json!(session_id);
+        }
         (method, params)
     }
 
     pub(super) fn opened(&self, reply: &Value) -> Option<String> {
         match (self, reply["sessionId"].as_str()) {
+            (Self::Fork { session_id }, Some(id)) if id == session_id => None,
             (_, Some(id)) => Some(id.to_owned()),
             (Self::Resume { session_id }, None) => Some(session_id.clone()),
             (_, None) => None,
@@ -878,6 +885,8 @@ pub(super) struct Agent {
     pub name: String,
     pub version: String,
     pub resume: bool,
+    pub fork: bool,
+    pub additional_directories: bool,
     pub close: bool,
     pub counts_turns: bool,
 }
@@ -895,14 +904,18 @@ impl Agent {
             name: text(&reply["agentInfo"]["name"]),
             version: text(&reply["agentInfo"]["version"]),
             resume: has("resume"),
+            fork: has("fork"),
+            additional_directories: has("additionalDirectories"),
             close: has("close"),
             counts_turns: is(&can["_meta"]["antigravity"]["turnUsage"]),
         })
     }
 }
 
-pub(super) fn prompt(session_id: &str, text: &str) -> Value {
-    json!({ "sessionId": session_id, "prompt": [{ "type": "text", "text": text }] })
+pub(super) fn prompt(session_id: &str, texts: &[&str]) -> Value {
+    let block = |text: &&str| json!({ "type": "text", "text": text });
+    let blocks: Vec<_> = texts.iter().map(block).collect();
+    json!({ "sessionId": session_id, "prompt": blocks })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]

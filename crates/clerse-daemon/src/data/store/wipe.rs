@@ -4,6 +4,7 @@ use super::clear::{
 };
 use super::nodes::{hide_on, made_at_on, restore_on};
 use super::plans::plan_shown_in;
+use super::purge::is_erased;
 use super::settings::set_setting_on;
 use super::views::{bind_to_plan, cards_without_steps};
 use super::{
@@ -12,6 +13,7 @@ use super::{
 use clerse_protocol::{CanvasLayout, NodeContent, NodeId, NodeStatus, Role, ViewId};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashSet;
+use std::fmt;
 
 pub(crate) type WipeId = i64;
 
@@ -26,6 +28,7 @@ pub(crate) struct Wipe {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Used {
+    Erased,
     WipedAgain,
     Message,
     WaitingMessage,
@@ -36,6 +39,25 @@ pub(crate) enum Used {
     Card,
     SideQuestion,
     InADeletedChat,
+}
+
+impl fmt::Display for Used {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let because = match self {
+            Used::Erased => "it was erased for good",
+            Used::WipedAgain => "the new chat in its window was wiped too",
+            Used::Message => "the new chat in its window has a message",
+            Used::WaitingMessage => "a message waits in the new chat in its window",
+            Used::Cleared => "the new chat in its window was cleared",
+            Used::Title => "the new chat in its window has a title",
+            Used::Description => "the new chat in its window has a description",
+            Used::SavedPrompt => "the new chat in its window has a saved prompt",
+            Used::Card => "the new chat in its window has a card of its own",
+            Used::SideQuestion => "a side question was asked in the new chat in its window",
+            Used::InADeletedChat => "the chat above it is deleted",
+        };
+        write!(f, "The wiped chat cannot come back: {because}.")
+    }
 }
 
 const USES: [(Used, &str); 9] = [
@@ -228,6 +250,9 @@ impl Store {
         let Some(Wipe { chat, heir, .. }) = wipe_on(&tx, id)? else {
             return Ok(None);
         };
+        if is_erased(&tx, chat)? {
+            return Ok(Some(Err(Used::Erased)));
+        }
         if let Some(used) = self.used_on(&tx, heir)? {
             return Ok(Some(Err(used)));
         }
@@ -269,9 +294,15 @@ impl Store {
             .prepare("SELECT id FROM wipes ORDER BY id")?
             .query_map([], |r| r.get(0))?
             .collect::<DbResult<_>>()?;
-        (ids.into_iter())
-            .filter_map(|id| wipe_on(&db, id).transpose())
-            .collect()
+        let mut waiting = vec![];
+        for id in ids {
+            if let Some(wipe) = wipe_on(&db, id)?
+                && !is_erased(&db, wipe.chat)?
+            {
+                waiting.push(wipe);
+            }
+        }
+        Ok(waiting)
     }
 
     fn used_on(&self, db: &Connection, heir: NodeId) -> DbResult<Option<Used>> {
@@ -323,7 +354,7 @@ fn insert_heir(db: &Connection, chat: NodeId) -> DbResult<NodeId> {
     let last = line.last().copied().unwrap_or(chat);
     let project = "SELECT project_id FROM nodes WHERE id = ?1";
     let content = NodeContent {
-        session_epoch: window_epoch(db, chat)? + 1,
+        session_epoch: window_epoch(db, chat)?.max(epoch_beside(db, chat)?) + 1,
         ..Default::default()
     };
     let heir = insert_node_on(
@@ -336,6 +367,13 @@ fn insert_heir(db: &Connection, chat: NodeId) -> DbResult<NodeId> {
         content,
     )?;
     Ok(heir.id)
+}
+
+fn epoch_beside(db: &Connection, branch: NodeId) -> DbResult<u32> {
+    let beside = "SELECT m.session_epoch FROM nodes b
+        JOIN nodes m ON m.id = b.content_json ->> '$.branch_of' WHERE b.id = ?1";
+    let epoch = db.query_row(beside, [branch], |r| r.get(0)).optional()?;
+    Ok(epoch.unwrap_or(0))
 }
 
 fn take_window(db: &Connection, from: NodeId, to: NodeId) -> DbResult<()> {

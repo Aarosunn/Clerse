@@ -9,7 +9,8 @@ use crate::features::folder::{self, Folder};
 use crate::features::repos::Look;
 use crate::features::{
     accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, describe,
-    files, inbox, mode, projects, repos, saved_prompts, session_files, session_line, shells, usage,
+    files, inbox, links, mode, projects, repos, saved_prompts, session_files, session_line, shells,
+    usage,
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
@@ -299,6 +300,7 @@ fn changes_no_answer(call: &Call) -> bool {
         Call::ProjectList {}
         | Call::CollectionList {}
         | Call::NodeList { .. }
+        | Call::ChatNodes { .. }
         | Call::AsideList { .. }
         | Call::CanvasGet { .. }
         | Call::CanvasChats { .. }
@@ -1532,6 +1534,9 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             if folder::is_protected_setting(&key) {
                 return Err(bad_request("use folder.answer"));
             }
+            if links::is_protected_setting(&key) {
+                return Err(bad_request("links cannot be set: Clerse keeps them itself"));
+            }
             if scope == "global" && key == "model" {
                 match &value {
                     Value::Null => {}
@@ -1661,6 +1666,10 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         }
         Call::AgentList { node_id } => to_value(agents::list(app, node_id)?),
         Call::AgentNodes { agent_id } => to_value(agents::nodes(app, agent_id)?),
+        Call::ChatNodes { node_id } => {
+            let chat = app.store.chat_nodes(node_id).map_err(internal)?;
+            to_value(chat.ok_or_else(|| not_found(format!("no node {node_id}")))?)
+        }
         Call::AgentWaiting {} => to_value(app.store.agents_that_wait().map_err(internal)?),
         Call::ShellList { node_id } => to_value(shells::list(app, node_id)?),
         Call::ShellRunning {} => to_value(app.store.running_shells().map_err(internal)?),

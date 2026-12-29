@@ -104,6 +104,8 @@ pub enum Call {
     /// → `Node[]` in tree preorder ([`preorder`](crate::preorder)), without deleted branches.
     #[serde(rename = "node.list")]
     NodeList { project_id: ProjectId },
+    #[serde(rename = "chat.nodes")]
+    ChatNodes { node_id: NodeId },
     /// → `null`, once the turns running in the branch are stopped and it is gone.
     #[serde(rename = "node.delete")]
     NodeDelete { node_id: NodeId },

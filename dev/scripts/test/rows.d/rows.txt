@@ -95,7 +95,7 @@ M32	A multi-item group opens a 300 px panel on the chat's left edge, Esc closes;
 M33	Permission card "Claude wants to run/edit/create X" with keys y, a, n, d.
 M34	Card counts down "times out in Ns", red at 10 s or less.
 M35	Card shows the first 9 lines of the diff, then "... N more lines".
-M36	r = deny and tell Claude why: textarea, Enter sends, Esc back (commands only).
+M36	r = deny and tell Claude why: textarea, Enter sends, Esc back (every card but a question).
 M37	After a decision: cross row "denied / deferred / timed out / denied with a reply" plus you: "text".
 M38	Question card: 1-9 or click answers, becomes "You chose: X".
 M39	Failed turn row "Failed · API overloaded (529) · Retry".

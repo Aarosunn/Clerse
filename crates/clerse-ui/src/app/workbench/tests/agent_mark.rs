@@ -6,12 +6,13 @@ use super::*;
 use clerse_protocol::{Driver, NodeStatus};
 use clerse_theme::components::{AgentLook, PickAt};
 use clerse_theme::tokens::{
-    ACCENT, ANTIGRAVITY_COLOURS, BRANCH_WINDOW, BRICK, BUBBLE_FILL, CANVAS_DOT, CHAT_BOX,
-    CHAT_CONTROL, CHAT_LINE, CHAT_METER, CHAT_PILL, CHAT_RAISED, CHAT_WINDOW, CHECKBOX_BORDER,
-    CLAUDE_COLOURS, CLAY_HAIRLINE, CODEX_COLOURS, CREAM, FIGURE_PANEL, FORMULA_UNREAD, Grey,
-    MARK_ANTIGRAVITY_EYE, MARK_CODEX_EYE, PERM_CARD_LINE, PILL_FOCUS, POPOUT_LINE,
-    POPOUT_LINE_FOCUS, QUOTE_LINE, SECTION_BOX_DIM_A, SECTION_LINE, SECTION_LINE_WAITING,
-    SEGMENT_SELECTED, SEND_QUIET, TAB_UNSELECTED_FILL, color_a,
+    ACCENT, ACCENT_TEXT, ANTIGRAVITY_COLOURS, AgentColours, BRANCH_WINDOW, BRICK, BUBBLE_FILL,
+    CANVAS_DOT, CHAT_BOX, CHAT_CONTROL, CHAT_LINE, CHAT_METER, CHAT_PILL, CHAT_RAISED, CHAT_WINDOW,
+    CHECKBOX_BORDER, CLAUDE_COLOURS, CLAY_HAIRLINE, CODEX_COLOURS, CREAM, FIGURE_PANEL,
+    FORMULA_UNREAD, Grey, MARK_ANTIGRAVITY_EYE, MARK_CODEX_EYE, MODE_REQUEST, MODE_REQUEST_TEXT,
+    PERM_CARD_LINE, PERM_CARD_TEXT, PILL_FOCUS, POPOUT_LINE, POPOUT_LINE_FOCUS, QUOTE_LINE,
+    SECTION_BOX_DIM_A, SECTION_LINE, SECTION_LINE_WAITING, SEGMENT_SELECTED, SEND_QUIET,
+    TAB_UNSELECTED_FILL, TEXT, WAIT_COUNTDOWN, color_a,
 };
 
 fn paths_of_mark(cx: &mut VisualTestContext) -> Vec<String> {
@@ -603,8 +604,7 @@ fn browns_beside_stop(cx: &mut VisualTestContext) -> Vec<String> {
 }
 
 fn browns_beside_the_signs_of_waiting(cx: &mut VisualTestContext) -> Vec<String> {
-    let [dot, tab, send] = NOT_OF_THE_WINDOW;
-    let mut browns = browns_other_than(cx, "win-1", &[dot, tab, send, PERM_CARD_LINE]);
+    let mut browns = browns_other_than(cx, "win-1", &NOT_OF_THE_WINDOW);
     if cx.debug_bounds("composer-stop").is_some() {
         let of_stop = drawn_in(cx, "composer-stop");
         browns.retain(|shape| !of_stop.contains(shape));
@@ -1080,6 +1080,99 @@ fn the_cards_and_the_math_button_of_another_cli_have_no_brown_in_them(cx: &mut T
         }
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+fn line_of_card(cx: &mut VisualTestContext) -> String {
+    let card = place_of(cx, "perm-card");
+    let is_card = |at: [f32; 4]| at.iter().zip(card).all(|(a, b)| (a - b).abs() < 1.);
+    let shapes = drawn_in(cx, "perm-card").into_iter();
+    let mut shapes = shapes.filter(|(at, look)| is_card(*at) && look.contains(" quad "));
+    let (_, card) = shapes.next().expect("the card has a shape of its own");
+    colours_in(&card).swap_remove(1)
+}
+
+fn lit_keys_of_card(cx: &mut VisualTestContext) -> Vec<(String, HashSet<String>)> {
+    let lit = [MODE_REQUEST, CODEX_COLOURS.key, ANTIGRAVITY_COLOURS.key].map(said_as);
+    let drawn = drawn_in(cx, "perm-card");
+    let inks_on = |[left, top, width, height]: [f32; 4]| {
+        let is_on = |[x, y, w, h]: [f32; 4]| {
+            let (x, y) = (x + w / 2., y + h / 2.);
+            x > left && x < left + width && y > top && y < top + height
+        };
+        let words = drawn.iter().filter(|(_, look)| look.contains(" sprite "));
+        let words = words.filter(|(at, _)| is_on(*at));
+        words.flat_map(|(_, look)| colours_in(look)).collect()
+    };
+    let shapes = drawn.iter().filter(|(_, look)| look.contains(" quad "));
+    let fills = shapes.map(|(at, look)| (*at, colours_in(look).swap_remove(0)));
+    let keys = fills.filter(|(_, fill)| lit.contains(fill));
+    keys.map(|(at, fill)| (fill, inks_on(at))).collect()
+}
+
+#[gpui::test]
+fn the_lit_key_and_the_line_of_a_card_have_the_colours_of_its_cli(cx: &mut TestAppContext) {
+    super::zoom_places::with_fonts(cx);
+    let own = |of: AgentColours| [of.key, of.key_ink];
+    let mut faults = vec![];
+    for (account, [fill, ink], line) in [
+        (1, [MODE_REQUEST, MODE_REQUEST_TEXT], PERM_CARD_LINE.claude),
+        (4, own(CODEX_COLOURS), CHAT_LINE.codex),
+        (3, own(ANTIGRAVITY_COLOURS), CHAT_LINE.antigravity),
+    ] {
+        let of_cli = (
+            vec![(said_as(fill), HashSet::from([said_as(ink)]))],
+            said_as(line),
+        );
+        for state in STATES.iter().filter(|s| s.part == "perm-card") {
+            let (wb, cx) = app(cx, answered_by(account));
+            cx.update(|w, _| w.activate_window());
+            (state.reach)(&wb, cx, account);
+            later(cx, 2000);
+            let seen = (lit_keys_of_card(cx), line_of_card(cx));
+            let what = format!("account {account}, {}", state.what);
+            faults.extend((seen != of_cli).then(|| format!("{what}: {seen:#?}")));
+            cx.update(|w, _| w.remove_window());
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+fn carets_in_card(cx: &mut VisualTestContext) -> Vec<String> {
+    let shapes = drawn_in(cx, "perm-card").into_iter();
+    let is_caret = |[_, _, w, h]: [f32; 4]| w < 2.5 && h > 8.;
+    let carets = shapes.filter(|(at, look)| is_caret(*at) && look.contains(" quad "));
+    let colours = carets.map(|(_, look)| colours_in(&look).swap_remove(0));
+    colours.collect()
+}
+
+#[gpui::test]
+fn the_caret_and_the_last_seconds_of_a_card_are_orange_for_claude_only(cx: &mut TestAppContext) {
+    super::zoom_places::with_fonts(cx);
+    for (account, caret, last_seconds) in [
+        (1, ACCENT_TEXT, WAIT_COUNTDOWN),
+        (4, TEXT, PERM_CARD_TEXT),
+        (3, TEXT, PERM_CARD_TEXT),
+    ] {
+        let (mut carets, mut times) = (vec![], vec![]);
+        for state in STATES.iter().filter(|s| s.part == "perm-card") {
+            let (wb, cx) = app(cx, answered_by(account));
+            cx.update(|w, _| w.activate_window());
+            (state.reach)(&wb, cx, account);
+            later(cx, 2000);
+            carets.extend(carets_in_card(cx));
+            if cx.debug_bounds("perm-time").is_some() {
+                times.push(inks_of(cx, "perm-time"));
+            }
+            cx.update(|w, _| w.remove_window());
+        }
+        let two_fields = vec![said_as(caret); 2];
+        let all_but_the_folder_card = vec![HashSet::from([said_as(last_seconds)]); 6];
+        assert_eq!(
+            (carets, times),
+            (two_fields, all_but_the_folder_card),
+            "account {account}"
+        );
+    }
 }
 
 #[gpui::test]

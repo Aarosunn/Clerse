@@ -1398,7 +1398,7 @@ pub(crate) mod tests {
             (Driver::Antigravity, Purpose::Chat { mode }, false),
         ] {
             let setup = start_in(&app, dir.path(), driver, purpose);
-            match AnySession::open(&app, &setup, &Origin::New).await {
+            match AnySession::open(&app, &setup, &Origin::New, None).await {
                 Ok(_) => assert!(starts),
                 Err(not) => assert!(!starts && not.into_gone().message.contains("Send again")),
             }
@@ -1418,13 +1418,21 @@ pub(crate) mod tests {
         let path = dir.path().canonicalize().unwrap();
         assert_eq!(asks.code, ErrorCode::FolderQuestion);
         assert_eq!(asks.path.as_deref(), path.to_str());
-        assert!(AnySession::open(&app, &setup, &Origin::New).await.is_err());
+        assert!(
+            AnySession::open(&app, &setup, &Origin::New, None)
+                .await
+                .is_err()
+        );
 
         let seen = get(&app, project, &its, Driver::Claude).unwrap().seen;
         let yes = FolderChoice::Yes;
         answer(&app, project, &its, Driver::Claude, yes, Some(&seen)).unwrap();
         assert_eq!(for_turn(&app, &its, Driver::Claude), Ok(true));
-        assert!(AnySession::open(&app, &setup, &Origin::New).await.is_ok());
+        assert!(
+            AnySession::open(&app, &setup, &Origin::New, None)
+                .await
+                .is_ok()
+        );
 
         use std::os::unix::ffi::OsStrExt;
         let nameless = Path::new(std::ffi::OsStr::from_bytes(b"/\xff"));
@@ -1552,7 +1560,7 @@ pub(crate) mod tests {
             assert!(held());
             lead(&link, other.path());
             assert!(!held(), "seen again once it has started");
-            let not = AnySession::open(&d.app, &setup, &Origin::New).await;
+            let not = AnySession::open(&d.app, &setup, &Origin::New, None).await;
             let Err(not) = not else {
                 panic!("{driver:?} started in another folder");
             };

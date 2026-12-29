@@ -70,13 +70,19 @@ Tried on 2026-12-27 with Claude Code 2.1.358, Codex 0.180.0-alpha.5.1 and Antigr
 | Where to put new rules | one line, `--append-system-prompt` | in that message | a note before the first message there **[C]** |
 
 *Proved:* history is kept; the plain CLI, started in the repo, finds the chat; most of Claude's cache holds (about 4,500 new tokens once, with 50,000 in the chat); a changed `CLAUDE.md` reaches an old chat at the next process start; Claude followed the one line (one try).
-*Not proved:* that Codex still knows the rules after it has compacted; removing one of two repos, on all three; the list of plain interactive `/resume`.
+*Proved on 2026-12-29* (`DRIVERS.md` §4.6, "Tried when a chat's repos change"): with one of two repos removed, all three go on in the other and know what was said (Antigravity: seen in one message sent by hand); Codex can no longer write in the removed one; Antigravity reads `AGENTS.md` through the link; Codex knew the rules after a compaction, but only from its own summary, so they are told again.
+*Not as hoped:* Claude in Auto still writes in a removed repo when the user names a file there: its classifier decides, not the list of folders.
+*Not proved:* that Antigravity in Auto no longer writes in a removed repo; the list of plain interactive `/resume`.
 
 **What differs between them:** only the working repo's hooks run in Claude. Codex gets the rules of the Clerse folder but not its skills: they can be set for a whole app-server only. A "No" to one folder's own settings counts for the whole chat, because Claude takes or leaves them together (`--setting-sources user`). The Clerse folder's skills are off then too, and the question's card says so **[C]**.
 
 **The line** for `clerse` and `linked`: "This project's own files (CLAUDE.md, .claude, notes, rules) live in <Clerse folder>, never in the repository: write lasting rules to <Clerse folder>/CLAUDE.md." With `repo` there is no line: the agents write there by themselves. Never a deny rule.
 
 **`linked`:** each git repo of the project gets `CLAUDE.local.md`, a link to the Clerse folder's `CLAUDE.md`, named in the file that `git rev-parse --git-path info/exclude` gives. Plain Claude then reads the project's rules, and git does not show the file. A `CLAUDE.local.md` that is not our link is never touched. Our own processes leave the link out (`claudeMdExcludes`), or they would read the rules twice **[C]**.
+- The line stands below a comment of ours that names the repo and the rules. Worktrees and folders of one repository share the exclude file, so each has its own two lines. Only these go again, and only a link that leads exactly to this project's `CLAUDE.md`.
+- The setting `links` of the project (`project:<id>`) names each repo before anything is written there, with the reason if it got no link. So a repo whose drive was away is still cleaned later: with the next message in the project, or when the daemon starts.
+- No link, and `not_linked` says why: no git repository; a `CLAUDE.local.md` that is not ours, or that the repo tracks; another project's link; a `.gitignore` that lets the file in again; git or the folder does not answer within 3 s; a repo with `AGENTS.md` and no `CLAUDE.md`, for beside a `CLAUDE.local.md` Claude does not read `AGENTS.md` (tried, `DRIVERS.md` §4.6).
+- Whenever lines go from an exclude file, those of this project whose folder is not there go too: the repo was moved.
 
 **Claude's memory:** a blank project keeps it in its Clerse folder (`autoMemoryDirectory`). A project opened for a folder leaves it where Claude has it, or it would seem lost **[C]**.
 
@@ -109,9 +115,12 @@ Tried on 2026-12-27 with Claude Code 2.1.358, Codex 0.180.0-alpha.5.1 and Antigr
 | The answers about a folder's own settings go by its path: `folder_answers`, `path` in `folder.get`, `folder.answer` and their records | built |
 | `~/.clerse`: `clerse_home`, `projects.home`, `projects.rules_go`, `project.create` | built |
 | The list of a chat: `chat_repos`, `repo.list`, `repo.add`, `repo.remove`, `chat_repos_updated`, `repos` in `branch.create`, `NodeContent.repos`, and `open_chat` in one of the repos. `open_chat` with the folder of another workspace makes the chat in that workspace, as before | built |
-| Every start works in the first repo, or in the Clerse folder: the type `Folders`, the move, `repo_missing`, the question about each folder, and old session files deleted where they ran. Without a copy: a move with Antigravity, and one after a stopped reply, go as text | built |
+| Every start works in the first repo, or in the Clerse folder: the type `Folders`, the move, `repo_missing`, the question about each folder, and old session files deleted where they ran. Without a copy: a move after a stopped reply goes as text | built |
 | Claude gets the Clerse folder, the other repos, the line and a blank project's memory (`DRIVERS.md` §4.6) | built |
 | Codex gets the Clerse folder, the other repos, the text of `AGENTS.md` and the line (`DRIVERS.md` §4.6) | built |
+| Antigravity moves with a copy and gets the Clerse folder, the other repos and the line (`DRIVERS.md` §4.6) | built |
 | **New** in the Hub asks for a name and makes a blank project | built |
 | The folder pill in the message box, its tooltip and popup; the picks of the empty box | built |
+| In the chat: the lines "Added X" and "Removed X", the stop and its words while a repo is gone, and the question about an added repo right after the add. A repo picked in the empty box is asked about at the send | built |
+| `linked`: the link in each repo, its line in git's exclude file, `not_linked`, `claudeMdExcludes` (`features/links.rs`) | built |
 | Everything else on this page | designed |
