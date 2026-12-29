@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -147,8 +147,13 @@ impl Model {
     }
 
     pub(super) fn leave_docked_cards(&mut self) {
-        let views = std::mem::take(&mut self.views).into_iter();
+        let views = std::mem::take(&mut self.views);
+        let current_ids: HashSet<_> = views.iter().map(|v| v.id).collect();
+        self.docked_turns
+            .cards_left
+            .retain(|v| !current_ids.contains(&v.id));
         let left: Vec<_> = views
+            .into_iter()
             .filter(|v| is_docked(v) && live_file(self, v).is_some())
             .collect();
         self.docked_turns.cards_left.extend(left);
@@ -171,7 +176,8 @@ impl Model {
             return vec![];
         };
         let mut cards = self.views.iter().chain(&self.docked_turns.cards_left);
-        let new = cards.find(|v| v.id == view).and_then(|v| {
+        let card = cards.find(|v| v.id == view).filter(|v| is_docked(v));
+        let new = card.and_then(|v| {
             let text = shows.text().map(ToString::to_string);
             (text.is_some() && text != v.item.text).then(|| ViewItem {
                 text,
