@@ -1,7 +1,7 @@
-//! When the daemon is told to ask again for the numbers that go old by themselves, an account's
-//! usage and a chat's context (ADR 0033).
+//! When the daemon is told to ask again for what goes old by itself: an account's usage, a chat's
+//! context (ADR 0033) and why a repo has no link.
 
-use clerse_protocol::{Call, NodeId};
+use clerse_protocol::{Call, NodeId, ProjectId};
 
 const EVERY_MS: u64 = 5 * 60_000;
 
@@ -9,9 +9,18 @@ const EVERY_MS: u64 = 5 * 60_000;
 pub struct Looks {
     usage: Option<u64>,
     context: Option<(NodeId, u64)>,
+    links: Vec<ProjectId>,
 }
 
 impl Looks {
+    pub fn links(&mut self, shown: Vec<ProjectId>) -> Vec<Call> {
+        let new = shown.iter().filter(|id| !self.links.contains(id));
+        let calls = new.map(|&project_id| Call::RepoList { project_id });
+        let calls = calls.collect();
+        self.links = shown;
+        calls
+    }
+
     pub fn due(
         &mut self,
         usage: bool,

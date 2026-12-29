@@ -381,7 +381,7 @@ fn the_sheet_has_four_sections_and_opens_on_daemon() {
     assert_eq!(labels(&s)[..4], ["Daemon", "Permissions", "Usage", "Cost"]);
     assert_eq!(
         s.nav.iter().map(|(_, n)| n.current).collect::<Vec<_>>(),
-        [true, false, false, false, false]
+        [true, false, false, false, false, false]
     );
     assert_eq!((s.title.as_str(), s.subtitle.as_str()), ("Daemon", ""));
     let st = opened(Section::Cost);
@@ -390,10 +390,10 @@ fn the_sheet_has_four_sections_and_opens_on_daemon() {
 }
 
 #[test]
-fn behind_the_four_sections_comes_replies() {
+fn behind_the_four_sections_come_replies_and_rules() {
     let l = live(vec![]);
     let s = sheet(&l, &opened(Section::Replies));
-    assert_eq!(labels(&s)[4..], ["Replies"]);
+    assert_eq!(labels(&s)[4..], ["Replies", "Rules"]);
     assert_eq!(s.title, "Replies");
 }
 
@@ -405,9 +405,9 @@ fn j_and_k_pick_a_section_and_stop_at_the_ends() {
     assert_eq!(st.sheet.section, Section::Daemon);
     keys(&mut st, &l, &["j", "down", "j"]);
     assert_eq!(st.sheet.section, Section::Cost);
-    keys(&mut st, &l, &["j", "j"]);
-    assert_eq!(st.sheet.section, Section::Replies);
-    keys(&mut st, &l, &["k", "k", "up"]);
+    keys(&mut st, &l, &["j", "j", "j"]);
+    assert_eq!(st.sheet.section, Section::Rules);
+    keys(&mut st, &l, &["k", "k", "k", "up"]);
     assert_eq!(st.sheet.section, Section::Permissions);
     click(&mut st, &l, Click::Section(Section::Usage));
     assert_eq!(

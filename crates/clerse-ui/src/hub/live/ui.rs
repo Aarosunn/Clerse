@@ -68,6 +68,8 @@ pub enum Click {
     Figures(bool),
     When(bool),
     WhenPick(usize),
+    RulesOpen(Option<ProjectId>),
+    RulesPick(ProjectId, clerse_protocol::RulesGo),
     RemoveRule(i64),
     StopShell(clerse_protocol::ShellId),
     Folder(ProjectId),
@@ -125,7 +127,8 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
     }
     match c {
         Click::Dismiss => {
-            if st.sheet.when.is_some() || st.sheet.adding.is_some() {
+            if st.sheet.when.is_some() || st.sheet.rules_open.is_some() || st.sheet.adding.is_some()
+            {
                 st.drop_open_choice();
                 None
             } else if st.layer == Layer::Settings {
@@ -239,6 +242,14 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             }
             pick_when(st, i)
         }
+        Click::RulesOpen(open) => {
+            if on_rules(st) {
+                let waits = |id: &ProjectId| st.sheet.rules_sent.contains_key(id);
+                st.sheet.rules_open = open.filter(|id| !waits(id));
+            }
+            None
+        }
+        Click::RulesPick(id, go) => on_rules(st).then(|| pick_rules(st, live, id, go)).flatten(),
         Click::RemoveRule(id) => {
             let i = live.allow_rules.iter().position(|r| r.id == id)?;
             if !on_permissions(st) {

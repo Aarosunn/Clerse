@@ -135,6 +135,7 @@ impl Live {
         let context = line.and_then(|line| self.last_reply(line, |s| s != NodeStatus::Streaming));
         let usage = self.model.shows_usage();
         let mut calls = self.looks.due(usage, context, front, self.now_ms());
+        calls.extend(self.looks.links(self.model.links_shown()));
         let asks = (calls.iter()).any(|c| matches!(c, Call::ContextRefresh { .. }));
         let whole = line.filter(|_| asks);
         let whole = whole.and_then(|line| self.last_reply(line, |s| s == NodeStatus::Done));

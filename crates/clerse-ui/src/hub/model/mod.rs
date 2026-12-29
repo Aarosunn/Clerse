@@ -1,7 +1,7 @@
 use crate::canvas::scene::Dot;
 use crate::hub::live::KeyBtn;
 use crate::state::Press;
-use clerse_protocol::{AccountId, Driver};
+use clerse_protocol::{AccountId, Driver, ProjectId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Glyph {
@@ -336,15 +336,17 @@ pub enum Section {
     Usage,
     Cost,
     Replies,
+    Rules,
 }
 
 impl Section {
-    pub const ALL: [Section; 5] = [
+    pub const ALL: [Section; 6] = [
         Section::Daemon,
         Section::Permissions,
         Section::Usage,
         Section::Cost,
         Section::Replies,
+        Section::Rules,
     ];
 }
 
@@ -508,6 +510,24 @@ pub enum Page {
     Usage(UsagePage),
     Cost(Box<Cost>),
     Replies(bool),
+    Rules(RulesPage),
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RulesPage {
+    pub from: Option<RulesRow>,
+    pub others: Vec<RulesRow>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RulesRow {
+    pub project_id: ProjectId,
+    pub name: String,
+    pub choice: Option<usize>,
+    pub busy: bool,
+    pub open: bool,
+    pub lines: Vec<String>,
+    pub refused: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

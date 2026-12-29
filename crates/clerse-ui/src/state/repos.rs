@@ -51,9 +51,20 @@ pub(crate) fn folder_of(project: &Project) -> Option<&String> {
 }
 
 impl Model {
-    pub(super) fn repos_listed(&mut self, chats: Vec<ChatRepos>) {
-        self.repos.listed(chats);
-        self.forget_left_repos();
+    pub(super) fn repos_read(&mut self, project: ProjectId, chats: Vec<ChatRepos>) {
+        let mut without: Vec<(String, String)> = vec![];
+        for repo in chats.iter().flat_map(|c| &c.repos) {
+            if let Some(why) = &repo.not_linked
+                && without.iter().all(|(path, _)| *path != repo.path)
+            {
+                without.push((repo.path.clone(), why.clone()));
+            }
+        }
+        self.not_linked.insert(project, without);
+        if Some(project) == self.project {
+            self.repos.listed(chats);
+            self.forget_left_repos();
+        }
     }
 
     pub(super) fn repos_changed(&mut self, chat: ChatRepos) {

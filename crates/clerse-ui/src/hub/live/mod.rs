@@ -42,10 +42,10 @@ use marks::*;
 pub use marks::{update_answered, update_refused};
 use parts::*;
 use settings::*;
-pub use settings::{FIGURES, QUESTIONS};
+pub use settings::{FIGURES, QUESTIONS, RULES_GO};
 pub use settings::{
     SheetState, SheetZone, account_answered, look_for_folder, open_settings, rename_refused,
-    rules_changed,
+    rules_answered, rules_changed, rules_refused,
 };
 use sidebar::*;
 pub use sidebar::{collection_deleted, collection_refused, name_refused};
@@ -76,6 +76,7 @@ pub struct Live<'a> {
     pub folders: Cow<'a, [clerse_protocol::FolderAnswered]>,
     pub questions_wait: Option<bool>,
     pub figures: Option<bool>,
+    pub not_linked: Cow<'a, HashMap<ProjectId, Vec<(String, String)>>>,
     pub on_timeout: Option<Cow<'a, str>>,
     pub accounts: Cow<'a, [Account]>,
     pub usage: Cow<'a, [AccountUsage]>,
@@ -242,6 +243,7 @@ impl MenuState {
 
     pub fn drop_open_choice(&mut self) {
         self.sheet.when = None;
+        self.sheet.rules_open = None;
         self.sheet.adding = None;
         if matches!(self.editing, Editing::Account(_) | Editing::NewAccount(_)) {
             self.editing = Editing::None;

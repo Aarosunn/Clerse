@@ -150,6 +150,7 @@ impl Model {
         (self.answers_kept).retain(|id, _| self.lost_answers.contains_key(id));
         self.activity.clear();
         self.leave_modal();
+        self.menu.sheet.rules_sent.clear();
         self.shell_ask = None;
         self.drop_folder_asks();
         self.folder_waits.clear();
@@ -830,6 +831,16 @@ impl Model {
             {
                 return vec![];
             }
+            Err(e)
+                if let Call::ProjectUpdate {
+                    project_id,
+                    rules_go: Some(_),
+                    ..
+                } = call
+                    && menu_live::rules_refused(&mut self.menu, *project_id, &e.message) =>
+            {
+                return vec![];
+            }
             Err(e) if matches!(call, Call::ShellOutput { .. }) => {
                 if let Call::ShellOutput { shell_id, .. } = call {
                     self.shells.output_answer(*shell_id, Err(e.message));
@@ -1174,9 +1185,21 @@ impl Model {
                 }
                 vec![]
             }
-            Call::RepoList { project_id } if Some(*project_id) == self.project => {
+            Call::RepoList { project_id } => {
                 match parse(value) {
-                    Some(chats) => self.repos_listed(chats),
+                    Some(chats) => self.repos_read(*project_id, chats),
+                    None => self.unread(call),
+                }
+                vec![]
+            }
+            Call::ProjectUpdate {
+                project_id,
+                rules_go: Some(_),
+                ..
+            } => {
+                menu_live::rules_answered(&mut self.menu, *project_id);
+                match parse(value) {
+                    Some(project) => self.put_project(&project),
                     None => self.unread(call),
                 }
                 vec![]
@@ -1883,6 +1906,7 @@ impl Model {
             }
             Event::ProjectUpdated { project } => {
                 let id = project.id;
+                self.menu.sheet.rules_refused.remove(&id);
                 self.projects.retain(|p| p.id != id);
                 self.projects.push(project);
                 self.projects.sort_by_key(|p| p.id);
