@@ -36,6 +36,7 @@ struct Reader<'a> {
     outermost_block: usize,
     done: usize,
     found: VecDeque<Found>,
+    failed: FailedSearch,
 }
 
 struct Next {
@@ -48,6 +49,7 @@ struct Next {
 struct FailedSearch {
     quotes: usize,
     to: usize,
+    closed_dollar: Option<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -66,6 +68,7 @@ impl<'a> Reader<'a> {
             outermost_block: 0,
             done: 0,
             found: VecDeque::new(),
+            failed: FailedSearch::default(),
         }
     }
 
@@ -77,7 +80,6 @@ impl<'a> Reader<'a> {
         let mut unsettled = None;
         let mut depth = 0;
         let (mut quotes, mut starts_line) = (0, false);
-        let mut no_bracket = FailedSearch::default();
         let mut lines: Option<Lines> = None;
         let mut starts_lines = None;
         let parser = Parser::new_ext(&self.masked[start..end], options());
@@ -91,7 +93,7 @@ impl<'a> Reader<'a> {
             if starts_line
                 && from >= self.done
                 && matches!(ev, Event::Text(_))
-                && let Some(next) = read(self.text, from, quotes, self.streaming, &mut no_bracket)
+                && let Some(next) = read(self.text, from, quotes, self.streaming, &mut self.failed)
             {
                 self.done = next.to;
                 if !defines
@@ -232,10 +234,12 @@ fn read(
     from: usize,
     quotes: usize,
     streaming: bool,
-    no_bracket: &mut FailedSearch,
+    failed: &mut FailedSearch,
 ) -> Option<Next> {
     let close = signs_at(&text[from..])?;
-    if close == "\\]" && from < no_bracket.to && quotes >= no_bracket.quotes {
+    if close == "\\]" && from < failed.to && quotes >= failed.quotes
+        || close == "$$" && failed.closed_dollar == Some(from)
+    {
         return None;
     }
     let column = from - line_start(text, from);
@@ -255,12 +259,18 @@ fn read(
             source.push_str(&own[..end]);
             let has_code = !source[2..source.len() - 2].trim().is_empty();
             let is_alone = own[end..].trim().is_empty();
+            if !(has_code && is_alone) {
+                if close == "$$" {
+                    failed.closed_dollar = Some(to + (line.len() - own.len()) + inner + at);
+                }
+                return None;
+            }
             to += line.trim_end_matches(['\n', '\r']).len();
             let formula = match streaming && !line.ends_with('\n') {
                 true => Found::Unfinished(source),
                 false => Found::Formula(source),
             };
-            return (has_code && is_alone).then_some(Next { from, to, formula });
+            return Some(Next { from, to, formula });
         }
         source.push_str(own);
         to += line.len();
@@ -271,7 +281,8 @@ fn read(
         return Some(Next { from, to, formula });
     }
     if close == "\\]" {
-        *no_bracket = FailedSearch { quotes, to };
+        failed.quotes = quotes;
+        failed.to = to;
     }
     None
 }

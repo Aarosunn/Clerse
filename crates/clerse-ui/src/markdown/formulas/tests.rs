@@ -131,6 +131,7 @@ fn a_closing_dollar_sign_opens_no_new_formula() {
         "$$\nx\n$$.",
         "$$\n$$\nmore words",
         "$$\nx\n$$.\n*more* words",
+        "$$\nx\n  $$.\nmore words",
         "$$\nx\n$$.\n$$\ny\n$$\n",
         "> $$\n> x\n> $$.\n> more words",
         "$$\n\\[x\\]\n$$.\n| a |\n|---|",
@@ -140,6 +141,14 @@ fn a_closing_dollar_sign_opens_no_new_formula() {
     assert_eq!(
         parse("$$\nx\n$$.\nmore words", true),
         [words("$$\nx\n$$.\nmore words")]
+    );
+    assert_eq!(
+        parse("$$\nx\n$$.\n*more* words", true),
+        [Block::Paragraph(vec![
+            Inline::plain("$$\nx\n$$.\n"),
+            Inline::plain("more").italic(),
+            Inline::plain(" words"),
+        ])]
     );
     assert_eq!(
         parse("$$\nx\n$$.\n$$\ny", true),
@@ -256,7 +265,8 @@ fn read_again_for_each(text: &str, streaming: bool) -> (String, Vec<Found>) {
     let mut masked = text.to_owned();
     let mut found = vec![];
     let mut done = 0;
-    while let Some(next) = first_from(text, &masked, done, streaming) {
+    let mut failed = FailedSearch::default();
+    while let Some(next) = first_from(text, &masked, done, streaming, &mut failed) {
         let marks = (next.to - next.from).saturating_sub(2).max(1);
         let mask = format!("# {}", MASK.to_string().repeat(marks));
         let mut with = masked.clone();
@@ -270,12 +280,18 @@ fn read_again_for_each(text: &str, streaming: bool) -> (String, Vec<Found>) {
     (masked, found)
 }
 
-fn first_from(text: &str, masked: &str, done: usize, streaming: bool) -> Option<Next> {
+fn first_from(
+    text: &str,
+    masked: &str,
+    done: usize,
+    streaming: bool,
+    failed: &mut FailedSearch,
+) -> Option<Next> {
     let (mut quotes, mut starts_line) = (0, false);
     for (ev, range) in Parser::new_ext(masked, options()).into_offset_iter() {
         let from = range.start - usize::from(masked[..range.start].ends_with('\\'));
         if starts_line && from >= done && matches!(ev, Event::Text(_)) {
-            let next = read(text, from, quotes, streaming, &mut FailedSearch::default());
+            let next = read(text, from, quotes, streaming, failed);
             if next.is_some() {
                 return next;
             }
