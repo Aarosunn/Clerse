@@ -63,13 +63,13 @@ impl Model {
         self.not_linked.insert(project, without);
         if Some(project) == self.project {
             self.repos.listed(chats);
-            self.forget_left_repos();
+            self.settle_left_repos();
         }
     }
 
     pub(super) fn repos_changed(&mut self, chat: ChatRepos) {
         self.repos.changed(chat);
-        self.forget_left_repos();
+        self.settle_left_repos();
     }
 
     pub(super) fn repo_added(&mut self, node: NodeId, path: &str, chat: ChatRepos) -> Vec<Call> {

@@ -17,7 +17,7 @@ Words: the **Clerse folder** is `~/.clerse/<project>/`, with the project's own `
 - A change counts from the next message. A running reply goes on as it is.
 - The agent works in the first repo. Remove it, and the next one is first; remove the last, and the agent works in the Clerse folder again. Removing touches nothing in the repo, and the chat still remembers what it read.
 - A repo that is gone is greyed out, with its x. The chat says so before anything is sent.
-- If a repo brings settings of its own (ADR 0032), the question comes when it is added.
+- If a repo brings settings of its own (ADR 0032), the question comes when it is added. It goes when the repo is removed, and a message that waited for the answer goes out **[C]**.
 - **New** in the Hub makes a blank project. A new chat starts with the repos of the chat used last on that canvas. `clerse` started in a repo makes the Clerse folder and adds that repo. Chats from before go on, with their folder shown as an added repo.
 - **Per project, where new rules and skills go:** in Clerse (default); in Clerse and linked into the repo; in the repo.
 - Two chats may work in one repo, with the warning we have ("also edited in ..."). A chat is one of the five on a canvas however many repos it has.
