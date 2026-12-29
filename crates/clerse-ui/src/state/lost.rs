@@ -499,7 +499,9 @@ impl Model {
             | Call::ToolOutput { .. }
             | Call::ChatGetMode { .. }
             | Call::ProjectFiles { .. }
-            | Call::SessionList { .. } => return None,
+            | Call::SessionList { .. }
+            | Call::SessionLine { .. }
+            | Call::SessionElsewhere { .. } => return None,
             Call::TurnSend { .. }
             | Call::TurnResend { .. }
             | Call::AsideAsk { .. }

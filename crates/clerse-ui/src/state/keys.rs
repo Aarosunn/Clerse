@@ -419,7 +419,9 @@ impl Model {
                 | Call::ChatGetMode { .. }
                 | Call::ChatClear { .. }
                 | Call::ProjectFiles { .. }
-                | Call::SessionList { .. } => {
+                | Call::SessionList { .. }
+                | Call::SessionLine { .. }
+                | Call::SessionElsewhere { .. } => {
                     self.menu.say(format!("Not sent: {}", method_name(&call)));
                     vec![]
                 }

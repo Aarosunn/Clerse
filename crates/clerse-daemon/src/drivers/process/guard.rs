@@ -34,6 +34,10 @@ pub(super) fn gone(root: Proc) {
     guard().gone(root);
 }
 
+pub(crate) fn roots() -> Vec<u32> {
+    guard().trees.keys().map(|root| root.pid as u32).collect()
+}
+
 enum Who {
     Nobody,
     Program(PathBuf),

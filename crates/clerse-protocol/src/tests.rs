@@ -2379,6 +2379,22 @@ fn the_calls_for_the_session_of_a_window_round_trip() {
 }
 
 #[test]
+fn the_answers_about_the_session_of_a_window_round_trip() {
+    let line = SessionLine {
+        line: "cd '/a' && claude".into(),
+    };
+    let sent = json!({"line": "cd '/a' && claude"});
+    assert_eq!(serde_json::to_value(&line).unwrap(), sent);
+    assert_eq!(serde_json::from_value::<SessionLine>(sent).unwrap(), line);
+    for open in [true, false] {
+        let (elsewhere, sent) = (SessionElsewhere { open }, json!({"open": open}));
+        assert_eq!(serde_json::to_value(elsewhere).unwrap(), sent);
+        let read: SessionElsewhere = serde_json::from_value(sent).unwrap();
+        assert_eq!(read, elsewhere);
+    }
+}
+
+#[test]
 fn the_attachment_limits_are_the_ones_protocol_md_names() {
     let doc = include_str!("../../../docs/spec/PROTOCOL.md");
     let mib = |b: u64| b / (1024 * 1024);

@@ -1,6 +1,8 @@
 use super::session_files::open_regular;
+use crate::drivers::claude::ENTRYPOINT;
 use crate::drivers::process;
 use serde::Deserialize;
+use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs::DirEntry;
 use std::io::{self, BufReader, ErrorKind};
@@ -13,12 +15,27 @@ struct RunningClaude {
     session_id: String,
     proc_start: String,
     pid_domain: String,
+    #[serde(default)]
+    entrypoint: Value,
 }
 
 pub fn others_with_session_open(
     login_folder: &Path,
     session_id: &str,
     our_pids: &[u32],
+) -> io::Result<BTreeSet<u32>> {
+    with_session_open(login_folder, session_id, |c| !our_pids.contains(&c.pid))
+}
+
+pub(crate) fn is_open_elsewhere(login_folder: &Path, session_id: &str, our_pids: &[u32]) -> bool {
+    let is_other = |c: &RunningClaude| !our_pids.contains(&c.pid) && c.entrypoint != ENTRYPOINT;
+    with_session_open(login_folder, session_id, is_other).is_ok_and(|others| !others.is_empty())
+}
+
+fn with_session_open(
+    login_folder: &Path,
+    session_id: &str,
+    counts: impl Fn(&RunningClaude) -> bool,
 ) -> io::Result<BTreeSet<u32>> {
     let files = match std::fs::read_dir(login_folder.join("sessions")) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(BTreeSet::new()),
@@ -27,7 +44,7 @@ pub fn others_with_session_open(
     let (mut others, mut unknown) = (BTreeSet::new(), None);
     for file in files {
         let pid = file.and_then(|file| read(&file)).and_then(|claude| {
-            let other = claude.filter(|c| c.session_id == session_id && !our_pids.contains(&c.pid));
+            let other = claude.filter(|c| c.session_id == session_id && counts(c));
             match other {
                 Some(claude) => claude.running_pid(process::pid_namespace()),
                 None => Ok(None),
@@ -291,6 +308,20 @@ mod tests {
             let others = Login::with(&process, &row).others(&[]);
             assert!(others.is_empty(), "without {field}");
         }
+    }
+
+    #[test]
+    fn the_program_an_entry_names_does_not_change_that_it_is_open() {
+        let process = StandIn::start();
+        let mut row = process.row();
+        for program in [json!("clerse"), json!(7), json!(null)] {
+            row["entrypoint"] = program;
+            let others = Login::with(&process, &row).others(&[]);
+            assert_eq!(others, [process.pid()], "{row}");
+        }
+        row.as_object_mut().unwrap().remove("entrypoint").unwrap();
+        let others = Login::with(&process, &row).others(&[]);
+        assert_eq!(others, [process.pid()], "without one");
     }
 
     #[test]

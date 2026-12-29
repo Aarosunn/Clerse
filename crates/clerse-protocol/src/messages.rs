@@ -511,6 +511,10 @@ pub enum Call {
     },
     #[serde(rename = "session.list")]
     SessionList { project_id: ProjectId },
+    #[serde(rename = "session.line")]
+    SessionLine { node_id: NodeId },
+    #[serde(rename = "session.elsewhere")]
+    SessionElsewhere { node_id: NodeId },
 }
 
 fn default_cost_days() -> u32 {

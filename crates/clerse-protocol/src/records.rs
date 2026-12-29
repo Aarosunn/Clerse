@@ -75,6 +75,16 @@ pub struct Session {
     pub messages: u32,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct SessionLine {
+    pub line: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionElsewhere {
+    pub open: bool,
+}
+
 /// What a stop would cut off, in every workspace. While there is any, `daemon.stop` is `busy`.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(default)]
