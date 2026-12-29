@@ -387,6 +387,106 @@ fn what_is_typed_after_new_note_is_in_the_note(cx: &mut TestAppContext) {
     }
 }
 
+fn asks_for_a_note(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    let row = crate::app::ui_state::AttachRow::Note;
+    wb.update_in(cx, |t, w, cx| t.attach_row(row, w, cx));
+    draw(cx);
+}
+
+fn note_words(wb: &Entity<Workbench>, cx: &mut VisualTestContext, view: i64) -> Option<String> {
+    let win = crate::viewer::view_win(view);
+    wb.read_with(cx, |t, cx| t.windows[&win].read(cx).note_text(cx))
+}
+
+#[gpui::test]
+fn new_note_in_full_screen_shows_the_note_and_it_takes_the_words(cx: &mut TestAppContext) {
+    for out_of_sight in [false, true] {
+        let (wb, cx) = open_said(cx);
+        if out_of_sight {
+            asks_for_a_note(&wb, cx);
+            let first = asks(&wb, cx);
+            let Call::ViewCreate { item, .. } = &first else {
+                panic!("{first:?}")
+            };
+            answer(&wb, cx, &first, Ok(json!(a_view(3, item.clone()))));
+            wb.update(cx, |t, cx| {
+                let chat = t.scene.windows.iter().find(|w| w.id == 1).unwrap().rect;
+                let c = t.last_canvas.unwrap();
+                let right = c.x + c.w - (chat.x + chat.w) * 0.8;
+                t.glide_camera((right, c.y - chat.y * 0.8), 0.8, cx);
+            });
+            camera_saved(&wb, cx);
+        }
+        wb.update_in(cx, |t, w, cx| t.type_in(1, w, cx));
+        cx.simulate_input("old");
+        assert_eq!(boxed(&wb, cx).1, "old");
+        super::expand::full_screen(&wb, cx);
+        sent(&wb, cx);
+        asks_for_a_note(&wb, cx);
+        let expanded = wb.read_with(cx, |t, _| t.scene.expanded.is_some());
+        assert!(!expanded, "the note is on the canvas: {out_of_sight}");
+        let made = asks(&wb, cx);
+        let Call::ViewCreate { item, .. } = &made else {
+            panic!("{made:?}")
+        };
+        cx.simulate_input("some words");
+        cx.simulate_keystrokes("enter");
+        answer(&wb, cx, &made, Ok(json!(a_view(4, item.clone()))));
+        cx.simulate_input("more");
+        assert_eq!(
+            note_words(&wb, cx, 4).as_deref(),
+            Some("some words\nmore"),
+            "{out_of_sight}"
+        );
+        assert_eq!(boxed(&wb, cx).1, "old", "{out_of_sight}");
+        let (note, seen) = wb.read_with(cx, |t, _| {
+            let note = crate::viewer::view_win(4);
+            let note = t.scene.windows.iter().find(|w| w.id == note).unwrap().rect;
+            (note, t.target_camera().visible(t.last_canvas.unwrap()))
+        });
+        assert!(
+            seen.x <= note.x
+                && seen.y <= note.y
+                && note.x + note.w <= seen.x + seen.w
+                && note.y + note.h <= seen.y + seen.h,
+            "{out_of_sight}: {note:?} in {seen:?}"
+        );
+        let calls = sent(&wb, cx);
+        assert!(turns(&calls).is_empty(), "{calls:?}");
+    }
+}
+
+#[gpui::test]
+fn a_note_that_cannot_be_made_leaves_the_chat_in_full_screen(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    super::expand::full_screen(&wb, cx);
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.connected = false);
+    asks_for_a_note(&wb, cx);
+    assert!(wb.read_with(cx, |t, _| t.scene.expanded.is_some()));
+}
+
+#[gpui::test]
+fn full_screen_before_the_new_note_is_there_gives_the_chat_the_keys(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("old");
+    asks_for_a_note(&wb, cx);
+    let made = asks(&wb, cx);
+    let Call::ViewCreate { item, .. } = &made else {
+        panic!("{made:?}")
+    };
+    cx.simulate_input("for the note");
+    super::expand::full_screen(&wb, cx);
+    assert_eq!(boxed(&wb, cx).1, "old");
+    answer(&wb, cx, &made, Ok(json!(a_view(3, item.clone()))));
+    cx.simulate_input("er");
+    assert_eq!(boxed(&wb, cx).1, "older");
+    assert!(wb.read_with(cx, |t, _| t.scene.expanded.is_some()));
+    let calls = sent(&wb, cx);
+    let saved = |c: &Call| matches!(c, Call::ViewUpdate { item: Some(i), .. } if i.text.as_deref() == Some("for the note"));
+    assert!(calls.iter().any(saved), "{calls:?}");
+}
+
 #[gpui::test]
 fn a_new_note_is_the_one_its_answer_names(cx: &mut TestAppContext) {
     for own_first in [false, true] {
