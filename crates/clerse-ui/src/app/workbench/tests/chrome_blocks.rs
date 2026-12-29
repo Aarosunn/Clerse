@@ -283,3 +283,77 @@ fn a_bar_saves_the_name_and_leaves_the_text_box(cx: &mut TestAppContext) {
         assert!(wb.update_in(cx, |t, w, _| t.focus.is_focused(w)), "{bar}");
     }
 }
+
+fn press(cx: &mut VisualTestContext, at: Point<Pixels>, click_count: usize) {
+    let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(at, None, modifiers);
+    cx.simulate_event(MouseDownEvent {
+        button,
+        position: at,
+        modifiers,
+        click_count,
+        first_mouse: false,
+    });
+    cx.simulate_event(gpui::MouseUpEvent {
+        button,
+        position: at,
+        modifiers,
+        click_count,
+    });
+    draw(cx);
+}
+
+fn hub(wb: &Entity<Workbench>, cx: &mut VisualTestContext, open: impl FnOnce(&mut Model)) {
+    wb.update(cx, |t, cx| {
+        let l = t.live_mut().unwrap();
+        l.model.view = View::Menu;
+        open(&mut l.model);
+        l.dirty = true;
+        cx.notify();
+    });
+    draw(cx);
+    opened(cx);
+}
+
+#[gpui::test]
+fn the_second_press_after_the_hub_opened_the_canvas_presses_no_bar(cx: &mut TestAppContext) {
+    for (way, bar) in [
+        ("ws-row-0", "crumb-thread"),
+        ("ws-row-0", "bar-ZoomIn"),
+        ("menu-canvas", "crumb-thread"),
+        ("menu-canvas", "bar-ZoomIn"),
+        ("menu-canvas", "minimap-open"),
+    ] {
+        let (wb, cx) = two_chats(cx, 4, false);
+        let at = cx.debug_bounds(bar).expect(bar).center();
+        hub(&wb, cx, |_| {});
+        let from = cx.debug_bounds(way).expect(way).center();
+        press(cx, from, 1);
+        assert_eq!(view_of(&wb, cx), View::Canvas, "{way}");
+        let seen = |cx: &mut VisualTestContext| {
+            let title = wb.read_with(cx, |t, _| (t.switcher, t.renaming.is_some()));
+            (shows(&wb, cx), title)
+        };
+        let before = seen(cx);
+        press(cx, at, 2);
+        assert_eq!(seen(cx), before, "{way}, {bar}: the second press");
+        press(cx, at, 1);
+        assert_ne!(seen(cx), before, "{way}, {bar}: the next click");
+    }
+}
+
+#[gpui::test]
+fn the_hub_hears_the_second_press_of_a_double_click(cx: &mut TestAppContext) {
+    use crate::hub::live::{Editing, open_settings};
+    use crate::hub::model::Section;
+    let (wb, cx) = two_chats(cx, 4, false);
+    hub(&wb, cx, |m| {
+        open_settings(&mut m.menu, Some(Section::Usage));
+    });
+    let name = "settings-account-name-1";
+    let at = cx.debug_bounds(name).expect(name).center();
+    press(cx, at, 1);
+    press(cx, at, 2);
+    let editing = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.menu.editing);
+    assert_eq!(editing, Editing::Account(1));
+}

@@ -93,7 +93,8 @@ pub(super) fn anywhere(cx: &mut Context<Workbench>) -> impl IntoElement + use<> 
             window.on_mouse_event(move |e: &MouseDownEvent, phase, _, cx| {
                 if phase == gpui::DispatchPhase::Capture {
                     let down = |t: &mut Workbench, cx: &mut Context<Workbench>| {
-                        if std::mem::take(&mut t.from_hub) && e.click_count > 1 {
+                        let from_hub = t.on_canvas() && std::mem::take(&mut t.from_hub);
+                        if from_hub && e.click_count > 1 {
                             return cx.stop_propagation();
                         }
                         let press = |held: &mut HashSet<_>| held.extend([e.button]);
