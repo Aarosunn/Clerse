@@ -239,3 +239,80 @@ fn a_resize_refits_full_screen_and_keeps_its_zoom(cx: &mut TestAppContext) {
     );
     assert_eq!(camera(&wb, cx).zoom, 1.2);
 }
+
+fn full_screen(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Expand(1), w, cx));
+    land_rows(wb, cx);
+    assert_eq!(expanded(wb, cx), Some(1));
+}
+
+fn tool_row(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> &'static str {
+    let item = wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+        let Body::Thread { items, .. } = &w.body else {
+            panic!("a chat")
+        };
+        items.iter().position(|i| matches!(i, Item::Tool(_)))
+    });
+    sel(format!("tool-1-{}-0", item.expect("a tool row")))
+}
+
+#[gpui::test]
+fn a_file_row_in_full_screen_puts_the_chat_back_to_show_its_card(cx: &mut TestAppContext) {
+    let (wb, cx) = open_chat(cx);
+    tool_ran(&wb, cx, "r", "Read", json!({"file_path": "/w/PLAN.md"}));
+    full_screen(&wb, cx);
+    sent(&wb, cx);
+    let row = tool_row(&wb, cx);
+    click_on(cx, row);
+    assert_eq!(expanded(&wb, cx), None, "the new card is on the canvas");
+    let calls = sent(&wb, cx);
+    let item = (calls.iter())
+        .find_map(|c| match c {
+            Call::ViewCreate { item, .. } => Some(item.clone()),
+            _ => None,
+        })
+        .expect("the card is asked for");
+
+    view_answer(&wb, cx, a_view(1, item));
+    full_screen(&wb, cx);
+    let row = tool_row(&wb, cx);
+    click_on(cx, row);
+    assert_eq!(
+        expanded(&wb, cx),
+        None,
+        "the card that stands there already"
+    );
+}
+
+#[gpui::test]
+fn a_call_with_no_card_keeps_the_chat_in_full_screen(cx: &mut TestAppContext) {
+    let (wb, cx) = open_chat(cx);
+    tool_ran(&wb, cx, "g", "Grep", json!({"pattern": "x"}));
+    full_screen(&wb, cx);
+    wb.update(cx, |t, cx| t.open_tool(2, 0, cx));
+    assert_eq!(expanded(&wb, cx), Some(1));
+}
+
+#[gpui::test]
+fn the_plan_cards_pin_and_its_note_leave_full_screen(cx: &mut TestAppContext) {
+    let (wb, cx) = open_chat(cx);
+    super::items::add_plan(&wb, cx);
+    full_screen(&wb, cx);
+    sent(&wb, cx);
+    click_on(cx, "plan-pill");
+    click_on(cx, "plan-pin");
+    assert_eq!(expanded(&wb, cx), None, "the pinned card is on the canvas");
+    let calls = sent(&wb, cx);
+    let item = (calls.iter())
+        .find_map(|c| match c {
+            Call::ViewCreate { item, .. } => Some(item.clone()),
+            _ => None,
+        })
+        .expect("the card is asked for");
+
+    view_answer(&wb, cx, a_view(1, item));
+    full_screen(&wb, cx);
+    click_on(cx, "plan-note");
+    assert_eq!(expanded(&wb, cx), None, "the note shows the pinned card");
+}
