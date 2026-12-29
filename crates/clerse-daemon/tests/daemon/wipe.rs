@@ -562,3 +562,251 @@ async fn the_list_of_sessions_is_the_same_after_a_wipe() {
     wipe(&mut w.c, w.chat).await;
     assert_eq!(listed(&mut w.c, w.pid).await, before);
 }
+
+struct Cards {
+    env: Env,
+    c: Client,
+    pid: i64,
+    chat: i64,
+    reply: i64,
+    branch: i64,
+    elsewhere: i64,
+}
+
+async fn chat_with_a_plan() -> Cards {
+    let env = Env::new("plan_tasks").await;
+    let mut c = env.client().await;
+    let (pid, chat) = c.setup(&env.proj()).await;
+    let reply = c.turn(chat, "plan it").await;
+    let branch = draft_below(&mut c, pid, reply).await;
+    let elsewhere = c.new_chat(pid).await;
+    c.parked().await;
+    Cards {
+        env,
+        c,
+        pid,
+        chat,
+        reply,
+        branch,
+        elsewhere,
+    }
+}
+
+impl Cards {
+    async fn card(&mut self, owner: i64, linked: Option<i64>, item: Value) -> i64 {
+        let card = json!({"project_id": self.pid, "node_id": owner, "linked_id": linked,
+            "item": item});
+        self.c.call("view.create", card).await["id"]
+            .as_i64()
+            .unwrap()
+    }
+
+    async fn views(&mut self, which: &[i64]) -> Vec<Value> {
+        let all = views(&mut self.c, self.pid).await.into_iter();
+        all.filter(|v| which.contains(&v["id"].as_i64().unwrap()))
+            .collect()
+    }
+}
+
+fn note(text: &str) -> Value {
+    json!({"kind": "note", "title": "n", "text": text})
+}
+
+fn progress(text: &str) -> Value {
+    json!({"kind": "progress", "title": "progress", "text": text})
+}
+
+async fn views(c: &mut Client, pid: i64) -> Vec<Value> {
+    let listed = c.ask("view.list", json!({"project_id": pid})).await;
+    listed.as_array().unwrap().clone()
+}
+
+async fn views_told_before(c: &mut Client, last: &str) -> Vec<Value> {
+    let mut told = vec![];
+    loop {
+        let event = c.wait_event(|_| true).await;
+        let mut event = serde_json::to_value(event).unwrap();
+        if event["event"] == last {
+            return told;
+        }
+        if event["event"] == "view_updated" {
+            told.push(event["view"].take());
+        }
+    }
+}
+
+async fn write(c: &mut Client, card: i64, item: &Value) -> Result<Value, (String, String)> {
+    let edit = json!({"view_id": card, "item": item});
+    c.try_ask("view.update", edit).await
+}
+
+#[tokio::test]
+async fn a_wipe_tells_each_changed_card_once() {
+    let mut w = chat_with_a_plan().await;
+    let figure = json!({"kind": "figure", "title": "f", "text": "x"});
+    let both = w.card(w.reply, Some(w.chat), note("both")).await;
+    let owned = w.card(w.reply, None, figure).await;
+    let linked = w.card(w.elsewhere, Some(w.reply), note("linked")).await;
+    let steps = w.card(w.reply, None, progress("mine")).await;
+    let of_branch = w.card(w.branch, None, progress("the branch's")).await;
+    w.card(w.elsewhere, None, note("not of the chat")).await;
+    let deleted = w.card(w.reply, None, note("deleted")).await;
+    w.c.call("view.delete", json!({"view_id": deleted})).await;
+    let plan = w.c.ask("plan.get", json!({"node_id": w.reply})).await;
+    assert_eq!(plan.as_array().unwrap().len(), 3);
+    let (_, of_branch_now) = wipe(&mut w.c, w.branch).await;
+
+    let mut other = listener(&w.env, w.pid).await;
+    let (_, heir) = wipe(&mut w.c, w.chat).await;
+    let told = views_told_before(&mut other, "canvas_chats_updated").await;
+    assert_eq!(
+        told,
+        w.views(&[both, owned, linked, steps, of_branch]).await
+    );
+    let stands = |v: &Value| (v["node_id"].as_i64(), v["linked_id"].as_i64());
+    let expected = [
+        (Some(heir), Some(heir)),
+        (Some(heir), None),
+        (Some(w.elsewhere), Some(heir)),
+        (Some(heir), None),
+        (Some(of_branch_now), None),
+    ];
+    assert_eq!(told.iter().map(stands).collect::<Vec<_>>(), expected);
+    for bound in &told[3..] {
+        assert_eq!(bound["item"]["node_id"], w.reply);
+        assert_eq!(bound["plan"], plan);
+    }
+}
+
+#[tokio::test]
+async fn undo_tells_each_changed_card_once() {
+    let mut w = chat_with_a_plan().await;
+    let both = w.card(w.reply, Some(w.chat), note("both")).await;
+    let linked = w.card(w.elsewhere, Some(w.reply), note("linked")).await;
+    let moved = w.card(w.elsewhere, Some(w.chat), note("moved")).await;
+    let since = w.card(w.elsewhere, None, note("linked since")).await;
+    let steps = w.card(w.reply, None, progress("mine")).await;
+    let of_branch = w.card(w.branch, None, progress("the branch's")).await;
+    let (_, of_branch_now) = wipe(&mut w.c, w.branch).await;
+    let (wipe, heir) = wipe(&mut w.c, w.chat).await;
+    for (card, to) in [(moved, w.elsewhere), (since, heir)] {
+        let link = json!({"view_id": card, "linked_id": to});
+        w.c.call("view.update", link).await;
+    }
+
+    let mut other = listener(&w.env, w.pid).await;
+    undo(&mut w.c, wipe).await;
+    let told = views_told_before(&mut other, "canvas_chats_updated").await;
+    assert_eq!(
+        told,
+        w.views(&[both, linked, since, steps, of_branch]).await
+    );
+    let stands = |v: &Value| (v["node_id"].as_i64(), v["linked_id"].as_i64());
+    let expected = [
+        (Some(w.reply), Some(w.chat)),
+        (Some(w.elsewhere), Some(w.reply)),
+        (Some(w.elsewhere), Some(w.chat)),
+        (Some(w.reply), None),
+        (Some(of_branch_now), None),
+    ];
+    assert_eq!(told.iter().map(stands).collect::<Vec<_>>(), expected);
+    assert_eq!(told[3]["item"], progress("mine"));
+    assert_eq!(told[4]["item"], progress("the branch's"));
+}
+
+#[tokio::test]
+async fn an_old_item_does_not_undo_a_wipe() {
+    let mut w = chat_with_a_plan().await;
+    let steps = w.card(w.reply, None, progress("mine")).await;
+    let of_branch = w.card(w.branch, None, progress("the branch's")).await;
+    wipe(&mut w.c, w.branch).await;
+    let cards = [steps, of_branch];
+
+    let mut wiped = None;
+    for undoes in [false, true] {
+        let mut read = w.env.client().await;
+        let before = views(&mut read, w.pid).await;
+        let mut only_heard = listener(&w.env, w.pid).await;
+        match wiped {
+            Some(wipe) => undo(&mut w.c, wipe).await,
+            None => wiped = Some(wipe(&mut w.c, w.chat).await.0),
+        }
+        views_told_before(&mut only_heard, "canvas_chats_updated").await;
+        let now = w.views(&cards).await;
+        for (old, new) in before.iter().zip(&now) {
+            assert_ne!(old["item"], new["item"], "undoes: {undoes}");
+        }
+        for (who, c) in [("read", &mut read), ("only heard", &mut only_heard)] {
+            for (card, old) in cards.iter().zip(&before) {
+                let what = format!("undoes: {undoes}, {who}, card {card}");
+                let refused = write(c, *card, &old["item"]).await;
+                assert_eq!(refused.expect_err(&what).0, "conflict", "{what}");
+            }
+        }
+        assert_eq!(w.views(&cards).await, now);
+        let again = views(&mut read, w.pid).await;
+        let mut edited = again[0]["item"].clone();
+        edited["text"] = json!(format!("mine, undoes: {undoes}"));
+        let stored = write(&mut read, steps, &edited).await.unwrap();
+        assert_eq!(stored["item"], edited);
+        assert_eq!(stored.get("plan"), now[0].get("plan"));
+    }
+}
+
+#[tokio::test]
+async fn a_note_edit_from_before_a_wipe_is_stored() {
+    let mut w = chat_with_a_plan().await;
+    let card = w.card(w.reply, Some(w.chat), note("before")).await;
+    let mut other = w.env.client().await;
+    views(&mut other, w.pid).await;
+    let (wipe, heir) = wipe(&mut w.c, w.chat).await;
+    let stored = write(&mut other, card, &note("after")).await.unwrap();
+    let kept = |v: &Value| (v["item"].clone(), v["node_id"].clone());
+    assert_eq!(kept(&stored), (note("after"), json!(heir)));
+    undo(&mut w.c, wipe).await;
+    let stored = write(&mut other, card, &note("later")).await.unwrap();
+    assert_eq!(kept(&stored), (note("later"), json!(w.reply)));
+}
+
+#[tokio::test]
+async fn a_clear_tells_the_card_it_binds() {
+    let mut w = chat_with_a_plan().await;
+    w.card(w.reply, None, progress("the chat's")).await;
+    let of_branch = w.card(w.branch, None, progress("the branch's")).await;
+    w.card(w.reply, None, note("not bound")).await;
+    let plan = w.c.ask("plan.get", json!({"node_id": w.reply})).await;
+    wipe(&mut w.c, w.branch).await;
+
+    let mut other = listener(&w.env, w.pid).await;
+    views(&mut other, w.pid).await;
+    w.c.call("chat.clear", json!({"node_id": w.chat})).await;
+    let told = views_told_before(&mut other, "chat_cleared").await;
+    assert_eq!(told, w.views(&[of_branch]).await);
+    assert_eq!(told[0]["item"]["node_id"], w.reply);
+    assert_eq!(told[0]["plan"], plan);
+    let refused = write(&mut other, of_branch, &progress("the branch's")).await;
+    assert_eq!(refused.unwrap_err().0, "conflict");
+    assert_eq!(w.views(&[of_branch]).await, told);
+}
+
+#[tokio::test]
+async fn a_told_card_logs_no_call() {
+    let mut w = world().await;
+    let nodes = w.c.nodes(w.pid).await;
+    let reply = nodes.iter().find(|n| n.id == w.last).unwrap();
+    let call = json!(reply.content.tools[0]);
+    let item =
+        json!({"kind": "output", "title": "o", "node_id": w.last, "tool_use_id": call["id"]});
+    let card = json!({"project_id": w.pid, "node_id": w.last, "item": item});
+    let card = w.c.call("view.create", card).await["id"].clone();
+    let mut other = listener(&w.env, w.pid).await;
+    wipe(&mut w.c, w.chat).await;
+    let told = views_told_before(&mut other, "canvas_chats_updated").await;
+    let told = told.iter().find(|v| v["id"] == card).expect("it is told");
+    assert_eq!(told["calls"], json!([call]));
+
+    let logged = w.env.db().events("view_updated");
+    let logged = logged.iter().rfind(|e| e["view"]["id"] == card).unwrap();
+    assert_eq!(logged["view"]["node_id"], told["node_id"]);
+    assert_eq!(logged["view"].get("calls"), None);
+}
