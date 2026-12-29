@@ -937,7 +937,7 @@ fn place(
         .child(if inside {
             ui::left_popup_inside(look, max_h, body)
         } else {
-            ui::left_popup(look, max_h, &reach, body)
+            ui::left_popup(look, max_h, ui::left_popup_edge(chat, top), &reach, body)
         });
     if inside {
         let panel = at(r.x + ui::LEFT_POPUP_INSIDE_INSET, top)

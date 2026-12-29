@@ -57,7 +57,9 @@ impl Workbench {
         let panel = if let Some(hang) = hang {
             let reach = Reached::default();
             beside.push(popup_beside(win, r, hang, &reach));
-            ui::left_popup(look, max_h, &reach, body)
+            let chat = Bounds::new(point(r.x, r.y), size(r.w, r.h));
+            let edge_h = ui::left_popup_edge(chat, origin.y + ui::LEFT_POPUP_ROOM.1);
+            ui::left_popup(look, max_h, edge_h, &reach, body)
         } else {
             ui::left_popup_inside(look, max_h, body)
         };

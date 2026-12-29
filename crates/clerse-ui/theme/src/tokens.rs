@@ -424,6 +424,7 @@ pub const BTW_PIN_TEXT: u32 = 0xF1E3C8;
 pub const BTW_ANSWER: u32 = 0xDED8CF;
 pub const BTW_NOTE: u32 = 0x908983;
 pub const BTW_LIFT: f32 = 130.;
+pub const BTW_LEAST_H: f32 = 350.;
 pub const HISTORY_ROW_HOVER: Grey = CHAT_BOX.with_claude(0x2E2927);
 pub const HISTORY_ROW_OPEN: Grey = FIGURE_PANEL;
 pub const HISTORY_ANSWER: u32 = 0xA8A19A;

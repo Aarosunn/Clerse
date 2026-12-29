@@ -1157,3 +1157,72 @@ fn the_btw_of_a_card_keeps_the_colour_of_the_card_in_a_chat_of_another_cli(
     let [card, lit] = [CHAT_WINDOW.claude, POPOUT_LINE_FOCUS].map(said_as);
     assert_eq!([seam, line, body], [&card, &lit, &card]);
 }
+
+const FLAT: &str = r#"A message is stored first.
+
+```ui
+root = Sequence("Saving", ["ui[App] -> d[Daemon]: send", "d -> db[SQLite]: store", "db -> d: saved"])
+```"#;
+
+fn foot_of_the_panel(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Pixels {
+    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    let (_, _, room) = clerse_theme::components::LEFT_POPUP_ROOM;
+    cx.debug_bounds("btw-panel").expect("it is open").bottom() - px(room * zoom)
+}
+
+fn wheel_in_the_answer(cx: &mut VisualTestContext, by: f32) {
+    let position = cx.debug_bounds("btw-question").unwrap().center();
+    cx.simulate_event(gpui::ScrollEvent {
+        position,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(by))),
+        ..Default::default()
+    });
+    settle(cx);
+}
+
+#[gpui::test]
+fn the_btw_of_a_flat_card_shows_the_whole_box(cx: &mut TestAppContext) {
+    let (wb, cx) = with_card_of(FLAT, cx);
+    let card = rect_of(&wb, cx, view_win(9));
+    assert!(card.h < 320., "a flat card: {card:?}");
+    open_btw(&wb, cx);
+    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    let typed = cx.debug_bounds("btw-box").unwrap();
+    let foot = foot_of_the_panel(&wb, cx);
+    assert!(typed.size.height >= px(80. * zoom), "{typed:?}");
+    assert!(typed.bottom() < foot, "{typed:?} ends above {foot:?}");
+}
+
+#[gpui::test]
+fn the_btw_of_a_flat_card_shows_a_long_answer_and_its_buttons(cx: &mut TestAppContext) {
+    let (wb, cx) = with_card_of(FLAT, cx);
+    let old = item(&wb, cx);
+    let more = FLAT.replace(
+        r#""db -> d: saved""#,
+        r#""db -> d: saved", "d -> ui: shown""#,
+    );
+    let long = "The daemon tells the app when it is stored. ".repeat(20) + "\n\n" + &more;
+    asked(&wb, cx);
+    let calls = says(&wb, cx, answer(5, NodeStatus::Done, &long));
+    stored(&wb, cx, &calls);
+    settle(cx);
+
+    let foot = foot_of_the_panel(&wb, cx);
+    let button = cx.debug_bounds("figure-to-message").unwrap();
+    assert!(button.bottom() < foot, "{button:?} ends above {foot:?}");
+    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    let card = cx.debug_bounds("win-1152921504606846985").unwrap();
+    let side = f32::from(card.bottom()) - clerse_theme::tokens::WINDOW_RADIUS * zoom;
+    let seam = super::agent_mark::end_of_the_seam(cx, "btw-panel");
+    assert!(foot > card.bottom(), "the panel is longer than the card");
+    assert!((seam - side).abs() < 1., "one piece with it: {seam} {side}");
+    let question = cx.debug_bounds("btw-question").unwrap();
+    assert!(question.bottom() < button.top(), "{question:?} {button:?}");
+    let end = |cx: &mut VisualTestContext| cx.debug_bounds("figure-changed").unwrap().bottom();
+    assert!(end(cx) > button.top(), "the answer is longer than its room");
+    wheel_in_the_answer(cx, -2000.);
+    assert!(end(cx) < button.top(), "its end can be reached");
+    click_on(cx, "figure-before");
+    let calls = goes_out(&wb, cx);
+    assert_eq!(stored(&wb, cx, &calls), old);
+}

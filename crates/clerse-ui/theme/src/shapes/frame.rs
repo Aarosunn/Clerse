@@ -159,6 +159,10 @@ pub fn paint_frame(
 }
 
 pub fn rail_drawer(panel: Bounds<Pixels>, radius: Pixels, fillet: Pixels) -> Outline {
+    drawer(panel, radius, fillet, fillet)
+}
+
+fn drawer(panel: Bounds<Pixels>, radius: Pixels, fillet: Pixels, edge_left: Pixels) -> Outline {
     let b = bf(panel);
     let (x0, y0, x1, y1) = (
         b.origin.x,
@@ -167,7 +171,8 @@ pub fn rail_drawer(panel: Bounds<Pixels>, radius: Pixels, fillet: Pixels) -> Out
         b.origin.y + b.size.height,
     );
     let (r, fl) = (f(radius), f(fillet));
-    Outline {
+    let foot = f(edge_left).clamp(-r, fl);
+    let mut o = Outline {
         start: point(x0, y0 - fl),
         segs: vec![
             Seg::Arc {
@@ -187,16 +192,20 @@ pub fn rail_drawer(panel: Bounds<Pixels>, radius: Pixels, fillet: Pixels) -> Out
                 radius: r,
                 sweep: true,
             },
-            Seg::Line(point(x0 + fl, y1)),
+            Seg::Line(point(x0 + foot.abs(), y1)),
             Seg::Arc {
-                to: point(x0, y1 + fl),
-                radius: fl,
-                sweep: false,
+                to: point(x0, y1 + foot),
+                radius: foot.abs(),
+                sweep: foot < 0.,
             },
-            Seg::Line(point(x0, y0 - fl)),
         ],
         closed: true,
+    };
+    if f(edge_left) < foot {
+        o.segs.push(Seg::Line(point(x0, y1 + f(edge_left))));
     }
+    o.segs.push(Seg::Line(o.start));
+    o
 }
 
 pub fn paint_rail_drawer(
@@ -246,10 +255,15 @@ pub fn rim(o: &Outline) -> Outline {
     }
 }
 
-pub fn side_popout(panel: Bounds<Pixels>, radius: Pixels, fillet: Pixels) -> Outline {
+pub fn side_popout(
+    panel: Bounds<Pixels>,
+    radius: Pixels,
+    fillet: Pixels,
+    edge_left: Pixels,
+) -> Outline {
     let edge = panel.origin.x + panel.size.width;
     let flipped = Bounds::new(point(edge, panel.origin.y), panel.size);
-    mirror_x(&rail_drawer(flipped, radius, fillet), f(edge))
+    mirror_x(&drawer(flipped, radius, fillet, edge_left), f(edge))
 }
 
 pub fn paint_popout(window: &mut Window, o: Outline, fill: Hsla, line: Hsla, width: Pixels) {
