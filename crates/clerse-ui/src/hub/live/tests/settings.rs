@@ -390,7 +390,7 @@ fn the_sheet_has_four_sections_and_opens_on_daemon() {
 }
 
 #[test]
-fn behind_the_four_sections_come_replies_and_rules() {
+fn behind_the_four_sections_comes_replies() {
     let l = live(vec![]);
     let s = sheet(&l, &opened(Section::Replies));
     assert_eq!(labels(&s)[4..], ["Replies", "Rules"]);
