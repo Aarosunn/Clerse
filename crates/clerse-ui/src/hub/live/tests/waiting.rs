@@ -777,6 +777,47 @@ fn a_request_that_a_rule_raised_says_whose_and_offers_no_always() {
 }
 
 #[test]
+fn the_hub_says_where_a_chat_opens_and_its_message_when_the_input_lacks_it() {
+    use clerse_protocol::{ChatOpening, OpeningKind, OpeningOutcome};
+    let starts = OpeningOutcome::Starts {
+        folder: Some("/w/shop".into()),
+        repos: vec!["/w/designs".into()],
+        account: "Work".into(),
+    };
+    let why = "no account 9".to_owned();
+    let rows = [
+        "Folder: /w/shop",
+        "Repo: /w/designs",
+        "Starts at once, in Auto mode",
+        "Uses the quota of \u{201c}Work\u{201d}",
+    ];
+    let message = "\u{201c}Look.\u{201d}";
+    let nothing = OpeningOutcome::Nothing { why };
+    for (input, outcome, says) in [
+        (json!({"text": "Look."}), starts.clone(), rows.to_vec()),
+        (json!({}), starts, [&[message], &rows[..]].concat()),
+        (
+            json!({"text": "Look."}),
+            nothing,
+            vec!["nothing will open: no account 9"],
+        ),
+    ] {
+        let mut l = asks();
+        let mut r = req("f", 1, 2, "mcp__clerse__open_chat", input);
+        r.deadline_ms = Some(NOW + 1_000);
+        r.allow = clerse_protocol::Allow::Once;
+        r.opens = Some(ChatOpening {
+            kind: OpeningKind::New,
+            text: "Look.".into(),
+            outcome,
+        });
+        l.pending = vec![r].into();
+        let (_, o) = open_row(&waiting_of(&l, &opened(&l)));
+        assert_eq!(o.details, says);
+    }
+}
+
+#[test]
 fn an_ask_of_several_files_names_each_and_what_else_it_covers() {
     let mut l = asks();
     let mut r = req("f", 1, 2, "Edit", json!({}));

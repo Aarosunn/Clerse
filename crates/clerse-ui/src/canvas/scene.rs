@@ -764,11 +764,12 @@ pub struct PermissionCard {
     pub title: String,
     pub command: String,
     pub active: bool,
-    pub whole: bool,
+    pub place: clerse_theme::components::CommandPlace,
     pub seconds_left: Option<u32>,
     pub options: Vec<PermOption>,
     pub files: std::sync::Arc<[AskFile]>,
     pub open: bool,
+    pub opening: Option<clerse_theme::components::PermOpening>,
     pub details: Vec<String>,
 }
 

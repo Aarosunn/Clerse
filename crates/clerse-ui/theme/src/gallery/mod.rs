@@ -62,12 +62,27 @@ fn ask<'a>(title: &'a str, command: &'a str, preview: Option<AnyElement>) -> Per
     PermAsk {
         title,
         command,
-        whole: false,
+        place: CommandPlace::Beside,
         time_left: "41 s left",
         soon: false,
         preview,
         agent: AgentLook::Claude,
         room: None,
+    }
+}
+
+fn sample_opening() -> PermOpening {
+    let row = |label, place: &str| PermOpeningRow {
+        label,
+        place: s(place),
+        is_path: true,
+    };
+    PermOpening {
+        rows: vec![row("Folder", "/srv/shop"), row("Repo", "/srv/designs")],
+        says: vec![
+            "Starts at once, in Auto mode".into(),
+            "Uses the quota of \u{201c}Claude\u{201d}".into(),
+        ],
     }
 }
 
@@ -145,11 +160,22 @@ fn selected_body() -> Div {
             None,
         )))
         .child(perm_card(PermAsk {
-            whole: true,
+            place: CommandPlace::Below,
             ..ask(
                 "Codex wants to run",
                 "/usr/bin/zsh -lc 'cargo build --release && cp target/release/clerse ~/bin/'",
-                Some(perm_facts(vec!["in the folder /srv/data".into()], vec![]).into_any_element()),
+                Some(
+                    perm_facts(None, vec!["in the folder /srv/data".into()], vec![])
+                        .into_any_element(),
+                ),
+            )
+        }))
+        .child(perm_card(PermAsk {
+            place: CommandPlace::Quote,
+            ..ask(
+                "Claude wants to open a new chat",
+                "\u{201c}Look through the drawings and list what is still missing.\u{201d}",
+                Some(perm_facts(Some(sample_opening()), vec![], vec![]).into_any_element()),
             )
         }))
         .child(folder_card(
@@ -172,6 +198,7 @@ fn selected_body() -> Div {
             "2 files",
             Some(
                 perm_facts(
+                    None,
                     vec!["also opens /srv/data for writing".into()],
                     vec![
                         perm_file("src/settings.rs", None, Some((2, 1)), None),
