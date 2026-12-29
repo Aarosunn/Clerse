@@ -160,9 +160,23 @@ pub fn read_for_message(
     }
 }
 
+pub(crate) fn io_error_words(error: &std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::NotFound && error.get_ref().is_none() {
+        return "file not found".into();
+    }
+
+    let mut words = error.to_string();
+    if let Some(code) = error.raw_os_error()
+        && let Some(message) = words.strip_suffix(&format!(" (os error {code})"))
+    {
+        words.truncate(message.len());
+    }
+    words
+}
+
 pub fn read_file(path: &Path) -> Result<AttachmentInput, NotAttached> {
     let name = name_of(path);
-    let failed = |e: std::io::Error| NotAttached::Failed(format!("{name}: {e}"));
+    let failed = |error| NotAttached::Failed(format!("{name}: {}", io_error_words(&error)));
     let meta = std::fs::metadata(path).map_err(failed)?;
     if !meta.is_file() {
         return Err(NotAttached::Failed(format!("{name}: not a file")));
@@ -281,7 +295,6 @@ mod tests {
 
     #[test]
     fn attachment_file_errors_use_plain_words() {
-        let words = std::io::Error::to_string;
         let dir = tempfile::tempdir().unwrap();
         let missing = std::fs::metadata(dir.path().join("gone.txt")).unwrap_err();
         let system = std::io::Error::from_raw_os_error(rustix::io::Errno::NOTDIR.raw_os_error());
@@ -291,7 +304,7 @@ mod tests {
         let custom = std::io::Error::new(std::io::ErrorKind::NotFound, custom_text);
 
         assert_eq!(
-            [words(&missing), words(&system), words(&custom)],
+            [&missing, &system, &custom].map(io_error_words),
             ["file not found", system_words, custom_text],
         );
     }
