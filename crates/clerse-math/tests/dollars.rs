@@ -51,6 +51,43 @@ fn text_between_dollars_is_sent_and_shown_as_typed() {
 }
 
 #[test]
+fn loaded_formulas_between_dollars_are_plain_until_the_pair_opens() {
+    for (text, formula) in [
+        (r"$5 and \(x^2\) or $6", r"\(x^2\)"),
+        ("$x\n\\(y^2\\) is z$", r"\(y^2\)"),
+    ] {
+        let editor = Editor::load(text);
+        assert_eq!(editor.text(), text);
+        let runs = editor.doc().runs();
+        assert_eq!(runs.len(), 1, "{text}");
+        assert_eq!(editor.doc().text_of(runs[0].clone()), formula);
+    }
+
+    for text in [
+        r"$\(x^2\)$",
+        r"$$\(x^2\)$$",
+        r"$b\(\frac{1}{2}\)$",
+        r"$é\(x^2\) and \(y^2\)$",
+    ] {
+        assert_plain(&Editor::load(text), text);
+    }
+
+    let mut editor = Editor::load(r"$\(x^2\)$");
+    editor.backspace();
+    assert_eq!(formulas(&editor), 1);
+    assert_eq!(editor.text(), r"$\(x^2\)");
+
+    let mut editor = Editor::load(r"\(y\)");
+    editor.go(Go::Start, false);
+    editor.paste(r"$\(x\)$");
+    assert_eq!(editor.text(), r"$\(x\)$\(y\)");
+    assert_eq!(formulas(&editor), 1);
+    editor.backspace();
+    assert_eq!(editor.text(), r"$\(x\)\(y\)");
+    assert_eq!(formulas(&editor), 2);
+}
+
+#[test]
 fn without_a_closing_dollar_a_formula_is_a_formula() {
     for (keys, want) in [
         ("solve x^2 + 1 = 0 for me", "solve \\(x^2 + 1 = 0\\) for me"),
