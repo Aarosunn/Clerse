@@ -12,7 +12,7 @@ use clerse_theme::tokens::{
     FORMULA_UNREAD, Grey, MARK_ANTIGRAVITY_EYE, MARK_CODEX_EYE, MODE_REQUEST, MODE_REQUEST_TEXT,
     PERM_CARD_LINE, PERM_CARD_TEXT, PILL_FOCUS, POPOUT_LINE, POPOUT_LINE_FOCUS, QUOTE_LINE,
     SECTION_BOX_DIM_A, SECTION_LINE, SECTION_LINE_WAITING, SEGMENT_SELECTED, SEND_QUIET,
-    TAB_UNSELECTED_FILL, TEXT, WAIT_COUNTDOWN, color_a,
+    SHELL_SURFACE, SIDE_FACTS_LINE, TAB_UNSELECTED_FILL, TEXT, WAIT_COUNTDOWN, color_a,
 };
 
 fn paths_of_mark(cx: &mut VisualTestContext) -> Vec<String> {
@@ -1549,5 +1549,56 @@ fn the_formulas_and_the_math_button_of_a_btw_have_the_greys_of_its_cli(cx: &mut 
         later(cx, 2000);
         let asked = colours_inside(cx, "btw-question");
         assert!(asked.contains(&unread), "{agent:?}, asked: {asked:?}");
+    }
+}
+
+#[gpui::test]
+fn a_commands_window_has_the_greys_of_its_chats_cli(cx: &mut TestAppContext) {
+    for (account, agent) in OF_EVERY_AGENT {
+        let shell = crate::chat::shells::tests::shell(3, clerse_protocol::ShellStatus::Running);
+        let (wb, cx) = super::shells::open_with(vec![shell], cx);
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model
+                .nodes
+                .iter_mut()
+                .for_each(|n| n.account_id = account);
+            l.dirty = true;
+        });
+        super::side::settle(&wb, cx);
+        click_on(cx, "tool-1-1-0");
+        super::side::settle(&wb, cx);
+        let win = crate::chat::side::side_win(crate::state::side_windows::SideKind::Shells, 3);
+        let name = sel(format!("win-{win}"));
+        let check = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, picked: bool| {
+            later(cx, 2000);
+            let (look, lit) = wb.read_with(cx, |t, _| {
+                let w = t.scene.windows.iter().find(|w| w.id == win).unwrap();
+                (w.agent(), w.side.head.as_ref().unwrap().lit)
+            });
+            assert_eq!(lit, picked, "account {account}, picked: {picked}");
+            if agent != AgentLook::Claude {
+                let let_through = [CANVAS_DOT, TAB_UNSELECTED_FILL, SEND_QUIET, SHELL_SURFACE];
+                let browns = browns_other_than(cx, name, &let_through);
+                assert!(
+                    browns.is_empty(),
+                    "account {account}, picked: {picked}: {browns:#?}"
+                );
+            }
+            let drawn = colours_inside(cx, name);
+            for of in [BRANCH_WINDOW, CHAT_LINE, SIDE_FACTS_LINE] {
+                let grey = said_as(agent.grey(of));
+                assert!(
+                    drawn.contains(&grey),
+                    "account {account}, picked: {picked}: no {grey}"
+                );
+            }
+            assert_eq!(look, agent, "account {account}, picked: {picked}");
+        };
+        check(&wb, cx, true);
+        wb.update_in(cx, |t, w, cx| {
+            t.win_event(crate::chat::window::WinEvent::Select(1), w, cx);
+        });
+        check(&wb, cx, false);
     }
 }
