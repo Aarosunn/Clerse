@@ -2399,6 +2399,24 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_session_in_a_linked_projects_folder_is_listed_and_read() {
+        let session = Session::of(&[typed("u1", None, "Hi"), says("a1", "u1", "m1", "Hello")]);
+        let elsewhere = tempfile::tempdir().unwrap();
+        let link = elsewhere.path().join("projects");
+        std::os::unix::fs::symlink(&session.root, &link).unwrap();
+
+        let listed = |root: &Path| SessionFiles::default().list(root, Path::new(PROJECT));
+        let there = listed(&session.root).unwrap();
+        assert_eq!(there.len(), 1);
+        assert_eq!(listed(&link).unwrap(), there);
+
+        let read = |root: &Path| read_session_messages(root, Path::new(PROJECT), ID, None);
+        let through_the_link = read(&link).unwrap();
+        assert_eq!(through_the_link, SessionRead::Messages(session.read()));
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(200))]
 

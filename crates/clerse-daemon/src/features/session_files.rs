@@ -931,7 +931,9 @@ impl<T: Clone> Thread<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SessionFile, SessionFiles};
+    use super::{SessionFile, SessionFiles, find};
+    use crate::App;
+    use crate::data::store::Store;
     use crate::features::transcripts::cwd_key;
     use proptest::prelude::*;
     use std::fs::OpenOptions;
@@ -1502,7 +1504,7 @@ mod tests {
 
         let (_guard, root, pdir) = setup_dir();
         let link = root.join("linked-projects");
-        std::os::unix::fs::symlink(&root, &link).unwrap();
+        std::os::unix::fs::symlink(root.join("unplugged"), &link).unwrap();
         let mut cache = SessionFiles::default();
         let linked = cache.list(&link, Path::new(PROJECT)).unwrap_err();
         assert!(linked.to_string().contains("linked-projects"), "{linked}");
@@ -1601,6 +1603,45 @@ mod tests {
 
         std::fs::remove_file(&file).unwrap();
         assert_eq!(cache.list(&root, Path::new(PROJECT)).unwrap(), []);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reading_nobody_waits_for_any_more_reads_no_file() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (_guard, root, pdir) = setup_dir();
+        let row = r#"{"type":"user","timestamp":"2026-12-25T10:00:00.000Z","message":{"role":"user","content":"Hi"}}"#;
+        let files = [UUID_1, UUID_2, UUID_3].map(|id| write_jsonl(&pdir, id, &[row]));
+        let store = Store::open(&root.join("clerse.db")).unwrap();
+        let project = store.add_project(PROJECT, "p").unwrap().id;
+        let app = std::sync::Arc::new(App {
+            transcripts_dir: root.clone(),
+            ..App::idle(store)
+        });
+
+        let one_thread_for_files = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        one_thread_for_files.block_on(async {
+            let (let_go, wait) = std::sync::mpsc::channel::<()>();
+            let before = tokio::task::spawn_blocking(move || wait.recv());
+            let mut tasks = tokio::task::JoinSet::new();
+            let its = app.clone();
+            tasks.spawn(async move { find(&its, project).await.map(drop) });
+            tokio::task::yield_now().await;
+            tasks.shutdown().await;
+            drop(let_go);
+            assert!(before.await.unwrap().is_err());
+            tokio::task::spawn_blocking(|| ()).await.unwrap();
+
+            for file in files {
+                std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o000)).unwrap();
+            }
+            let kept = find(&app, project).await.unwrap();
+            assert_eq!(kept.unknown_to(&app.store).unwrap(), []);
+        });
     }
 
     proptest! {

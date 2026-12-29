@@ -1026,13 +1026,66 @@ async fn a_broken_file_and_a_refused_login_folder_hide_no_other_session() {
     );
 
     std::fs::remove_dir_all(&default).unwrap();
-    assert_eq!(listed(&mut c, pid).await, json!([]), "one is only missing");
+    let why = not_listed(&mut c, pid).await;
+    assert!(why.contains("not a regular directory"), "{why}");
 
     std::fs::write(&default, "no folder").unwrap();
-    let none = c.try_ask("session.list", json!({"project_id": pid})).await;
-    let (code, why) = none.unwrap_err();
-    assert_eq!(code, wire_code(ErrorCode::Internal));
+    let why = not_listed(&mut c, pid).await;
     assert!(why.contains("not a regular directory"), "{why}");
+}
+
+async fn not_listed(c: &mut Client, pid: i64) -> String {
+    let none = c.try_ask("session.list", json!({"project_id": pid})).await;
+    let (code, why) = none.expect_err("no list");
+    assert_eq!(code, wire_code(ErrorCode::Internal));
+    why
+}
+
+#[tokio::test]
+async fn an_empty_list_means_that_every_login_folder_was_read() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let default = env.dir.path().join("transcripts");
+    let second = env.dir.path().join("second");
+    login_in(&mut c, &second).await;
+    let second = second.join("projects");
+    let shut = |projects: &Path, mode| {
+        std::fs::set_permissions(projects, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+
+    for (missing, other) in [(&default, &second), (&second, &default)] {
+        std::fs::create_dir_all(other).unwrap();
+        assert_eq!(listed(&mut c, pid).await, json!([]), "missing and empty");
+        shut(other, 0o000);
+        let why = not_listed(&mut c, pid).await;
+        shut(other, 0o755);
+        let named = other.canonicalize().unwrap();
+        assert!(why.contains("Permission denied"), "{why}");
+        assert!(why.contains(named.to_str().unwrap()), "{why}");
+        std::fs::remove_dir(other).unwrap();
+        assert!(!missing.exists());
+    }
+
+    std::fs::create_dir_all(&second).unwrap();
+    shut(&second, 0o000);
+    write_session(&default, &env.proj(), FIRST, &typed("cli", 1, "Hello"));
+    let beside = listed(&mut c, pid).await;
+    assert_eq!(beside, json!([session(FIRST, 1, 1, "Hello")]));
+
+    let of_a_script = typed("sdk-cli", 1, "Hello");
+    write_session(&default, &env.proj(), FIRST, &of_a_script);
+    let why = not_listed(&mut c, pid).await;
+    assert!(why.contains("Permission denied"), "only a script's: {why}");
+
+    let chat = c.turn(root, "one").await;
+    c.parked().await;
+    write_session(&default, &env.proj(), FIRST, &typed("cli", 2, "Hello"));
+    let set = "UPDATE nodes SET claude_session_id = ?1 WHERE id = ?2";
+    assert_eq!(env.db().change(set, (FIRST, chat)), 1);
+    let why = not_listed(&mut c, pid).await;
+    assert!(why.contains("Permission denied"), "only a chat's: {why}");
+    shut(&second, 0o755);
 }
 
 #[tokio::test]
