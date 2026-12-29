@@ -157,7 +157,7 @@ impl Model {
         }
     }
 
-    fn stayed(&self, from: Option<NodeId>) -> bool {
+    pub(super) fn stayed(&self, from: Option<NodeId>) -> bool {
         match (self.selected, from) {
             (Some(now), Some(from)) => now == from || self.same_window(now, from),
             (now, from) => now == from,

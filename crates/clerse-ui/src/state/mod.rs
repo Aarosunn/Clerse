@@ -383,6 +383,7 @@ pub struct Model {
     pub clear_busy: Option<NodeId>,
     cleared: Vec<NodeId>,
     session_lines: Vec<(NodeId, Result<String, String>)>,
+    pub(crate) resume: resume::Resume,
     files_answer: Option<(String, clerse_protocol::ProjectFiles)>,
     files_asked: Option<String>,
     pub desc_armed: Option<NodeId>,
@@ -451,6 +452,8 @@ pub struct Model {
     pub usage: Vec<AccountUsage>,
     pub cost_report: Option<CostReport>,
 }
+
+const UNREAD: &str = "Clerse could not read the daemon's answer";
 
 const ON_TIMEOUT: &str = "permission_on_timeout";
 
@@ -561,6 +564,7 @@ impl Model {
             lost_clicks: vec![],
             lost_said: vec![],
             names_back: vec![],
+            resume: Default::default(),
             files_answer: None,
             files_asked: None,
             desc_armed: None,
@@ -664,7 +668,7 @@ impl Model {
 
     fn unread(&mut self, call: &Call) {
         eprintln!("clerse: {}: the answer does not read", method_name(call));
-        self.notice("Clerse could not read the daemon's answer".into());
+        self.notice(UNREAD.into());
     }
 
     fn scope_status(&mut self, node: Option<NodeId>) {
@@ -1009,6 +1013,7 @@ pub(crate) mod own_words;
 mod picked_mode;
 mod repos;
 pub(crate) use repos::folder_of;
+mod resume;
 mod send;
 pub(crate) use send::{Answered, inherited_options};
 pub mod shells;

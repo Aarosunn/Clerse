@@ -207,6 +207,7 @@ impl Workbench {
             return;
         }
         self.message_takes_box(cx);
+        self.slash.blur();
         self.workspace = now;
         if was.is_none() {
             let line = Some(EMPTY_WIN);
