@@ -1390,6 +1390,32 @@ pub(super) fn frame_of_popup(cx: &mut VisualTestContext, name: &'static str) -> 
         .collect()
 }
 
+pub(super) fn end_of_the_seam(cx: &mut VisualTestContext, name: &'static str) -> f32 {
+    let zoom = place_of(cx, name)[2] / 360.;
+    let shapes = shapes_in(cx, name).into_iter();
+    let mut seams = shapes.filter(|([_, _, w, h], look)| {
+        look.contains(" quad ") && (w - 4. * zoom).abs() < 0.5 && *h > 50. * zoom
+    });
+    let ([_, y, _, h], _) = seams.next().expect("a seam");
+    y + h
+}
+
+#[gpui::test]
+fn a_popup_at_the_left_flows_into_the_side_of_its_chat_below_too(cx: &mut TestAppContext) {
+    let (wb, cx) = with_left_popups(cx, 1);
+    for popup in LEFT_POPUPS {
+        press_left_popup(&wb, cx, popup);
+        later(cx, 2000);
+        let [_, top, width, height] = place_of(cx, panel_of(popup));
+        let foot = top + height - 60. * width / 360.;
+        let joined = foot + 18. * width / 360.;
+        let end = end_of_the_seam(cx, panel_of(popup));
+        assert!((end - joined).abs() < 1., "{popup}: {end} {joined}");
+        press_left_popup(&wb, cx, popup);
+        later(cx, 2000);
+    }
+}
+
 const OF_EVERY_AGENT: [(i64, AgentLook); 3] = [
     (1, AgentLook::Claude),
     (4, AgentLook::Codex),

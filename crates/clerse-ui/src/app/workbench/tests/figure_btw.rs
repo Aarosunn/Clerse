@@ -1210,6 +1210,12 @@ fn the_btw_of_a_flat_card_shows_a_long_answer_and_its_buttons(cx: &mut TestAppCo
     let foot = foot_of_the_panel(&wb, cx);
     let button = cx.debug_bounds("figure-to-message").unwrap();
     assert!(button.bottom() < foot, "{button:?} ends above {foot:?}");
+    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    let card = cx.debug_bounds("win-1152921504606846985").unwrap();
+    let side = f32::from(card.bottom()) - clerse_theme::tokens::WINDOW_RADIUS * zoom;
+    let seam = super::agent_mark::end_of_the_seam(cx, "btw-panel");
+    assert!(foot > card.bottom(), "the panel is longer than the card");
+    assert!((seam - side).abs() < 1., "one piece with it: {seam} {side}");
     let question = cx.debug_bounds("btw-question").unwrap();
     assert!(question.bottom() < button.top(), "{question:?} {button:?}");
     let end = |cx: &mut VisualTestContext| cx.debug_bounds("figure-changed").unwrap().bottom();

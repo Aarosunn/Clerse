@@ -25,8 +25,12 @@ pub fn left_popup_bottom_place(chat: Bounds<f32>, lift: f32) -> (f32, f32, f32) 
     (
         chat.origin.y + h * 0.1,
         chat.origin.y + h - lift,
-        (h * 0.8).min(h - 150.).round(),
+        (h * 0.8).min(h - 150.).max(BTW_LEAST_H).round(),
     )
+}
+
+pub fn left_popup_edge(chat: Bounds<f32>, top: f32) -> f32 {
+    chat.origin.y + chat.size.height - WINDOW_RADIUS - top
 }
 
 pub fn left_popup_origin(rect: Bounds<f32>) -> Point<f32> {
@@ -36,7 +40,7 @@ pub fn left_popup_origin(rect: Bounds<f32>) -> Point<f32> {
     )
 }
 
-pub fn left_popup_outline(popup: Bounds<f32>, k: f32) -> Outline {
+pub fn left_popup_outline(popup: Bounds<f32>, edge_h: f32, k: f32) -> Outline {
     let half = POPOUT_LINE_W * k / 2.;
     let right = popup.origin.x + popup.size.width;
     let edge = right - LEFT_POPUP_OVERLAP * k + half;
@@ -49,14 +53,16 @@ pub fn left_popup_outline(popup: Bounds<f32>, k: f32) -> Outline {
         panel,
         px(LEFT_POPUP_RADIUS * k - half),
         px(LEFT_POPUP_JOIN * k - half),
+        px(edge_h * k - popup.size.height + half),
     )
 }
 
-pub fn left_popup_seam(popup: Bounds<f32>, k: f32) -> Bounds<f32> {
-    let (lo, hi) = left_popup_outline(popup, k).extent();
+pub fn left_popup_seam(popup: Bounds<f32>, edge_h: f32, k: f32) -> Bounds<f32> {
+    let rim = shapes::rim(&left_popup_outline(popup, edge_h, k));
+    let (top, bottom) = (rim.start.y, rim.end().y);
     let right = popup.origin.x + popup.size.width;
     let x = right - LEFT_POPUP_OVERLAP * k;
-    Bounds::new(point(x, lo.y), size(right - x, hi.y - lo.y))
+    Bounds::new(point(x, top), size(right - x, bottom - top))
 }
 
 pub type Pad = (f32, f32, f32, f32);
@@ -85,6 +91,7 @@ impl LeftPopupLook {
 pub fn left_popup(
     look: LeftPopupLook,
     max_h: f32,
+    edge_h: f32,
     reached: &Reached,
     body: impl IntoElement,
 ) -> AnyElement {
@@ -124,7 +131,7 @@ pub fn left_popup(
                 },
                 &popup_shadow(k),
             );
-            let seam = left_popup_seam(popup, k);
+            let seam = left_popup_seam(popup, edge_h, k);
             window.paint_quad(fill(
                 Bounds::new(
                     point(px(seam.origin.x), px(seam.origin.y)),
@@ -134,7 +141,7 @@ pub fn left_popup(
             ));
             shapes::paint_popout(
                 window,
-                left_popup_outline(popup, k),
+                left_popup_outline(popup, edge_h, k),
                 bg,
                 line,
                 px(POPOUT_LINE_W * k),
@@ -312,6 +319,43 @@ mod tests {
     }
 
     #[test]
+    fn the_btw_panel_may_be_350_tall_on_a_window_however_low() {
+        let max_h = |h: f32| {
+            let window = Bounds::new(point(0., 0.), size(300., h));
+            left_popup_bottom_place(window, 130.).2
+        };
+        let of = [600., 501., 500., 499., 258., 90.].map(max_h);
+        assert_eq!(of, [450., 351., 350., 350., 350., 350.]);
+    }
+
+    #[test]
+    fn the_edge_goes_on_to_where_the_corner_of_the_window_begins() {
+        assert_eq!(left_popup_edge(chat(), 160.), 528.);
+    }
+
+    #[test]
+    fn a_popup_longer_than_the_edge_ends_in_a_corner_and_not_in_a_join() {
+        for k in [1., 0.5, 2.] {
+            let popup = Bounds::new(point(0., 0.), size(300. * k, 300. * k));
+            let foot = |edge_h: f32| {
+                let rim = shapes::rim(&left_popup_outline(popup, edge_h, k));
+                let (_, hi) = rim.extent();
+                let seam = left_popup_seam(popup, edge_h, k);
+                let seam_end = seam.origin.y + seam.size.height;
+                assert!((rim.end().x - 297. * k).abs() < 0.01, "k {k}: {rim:?}");
+                assert!((seam_end - rim.end().y).abs() < 0.01, "k {k}: {seam:?}");
+                [rim.end().y, hi.y].map(|y| (y * 10.).round() / 10.)
+            };
+            let end = 299. * k;
+            let join = 318. * k;
+            assert_eq!(foot(400.), [join, join], "all of the join");
+            assert_eq!(foot(310.), [310. * k, 310. * k], "what is left of it");
+            assert_eq!(foot(290.), [290. * k, end], "a small corner");
+            assert_eq!(foot(200.), [200. * k, end], "the side goes up to the edge");
+        }
+    }
+
+    #[test]
     fn the_element_keeps_room_for_joins_and_shadow() {
         let r = left_popup_rect(chat(), 160., 300.);
         assert_eq!(left_popup_origin(r), point(144., 138.));
@@ -320,7 +364,7 @@ mod tests {
     #[test]
     fn the_outline_runs_on_the_hairline_centre_with_joins_onto_the_chat_border() {
         let r = left_popup_rect(chat(), 160., 300.);
-        let o = left_popup_outline(r, 1.);
+        let o = left_popup_outline(r, 440., 1.);
         let (lo, hi) = o.extent();
         assert!((lo.x - 205.).abs() < 0.01, "{lo:?}");
         assert!((hi.x - 501.).abs() < 0.01, "{hi:?}");
@@ -337,8 +381,8 @@ mod tests {
                 point(r.origin.x * k, r.origin.y * k),
                 size(r.size.width * k, r.size.height * k),
             );
-            let seam = left_popup_seam(r, k);
-            let (lo, hi) = left_popup_outline(r, k).extent();
+            let seam = left_popup_seam(r, 440., k);
+            let (lo, hi) = left_popup_outline(r, 440., k).extent();
             assert!(seam.origin.y >= lo.y - 0.01, "k {k}: {seam:?} vs {lo:?}");
             assert!(
                 seam.origin.y + seam.size.height <= hi.y + 0.01,
@@ -355,7 +399,7 @@ mod tests {
             );
             let right = r.origin.x + r.size.width;
             assert!((seam.origin.x - (right - 4. * k)).abs() < 0.01, "k {k}");
-            assert!(seam.origin.x < left_popup_outline(r, k).start.x);
+            assert!(seam.origin.x < left_popup_outline(r, 440., k).start.x);
             assert!((seam.origin.x + seam.size.width - right).abs() < 0.01);
         }
     }
@@ -370,7 +414,7 @@ mod tests {
     #[test]
     fn the_outline_scales_with_zoom() {
         let r = Bounds::new(point(0., 0.), size(150., 100.));
-        let o = left_popup_outline(r, 0.5);
+        let o = left_popup_outline(r, 440., 0.5);
         let (lo, hi) = o.extent();
         assert!((lo.x - 0.5).abs() < 0.01 && (hi.x - 148.5).abs() < 0.01);
         assert!((lo.y - (0.5 - 9.5)).abs() < 0.01, "{lo:?}");
