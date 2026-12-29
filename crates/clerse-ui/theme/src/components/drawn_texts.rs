@@ -1,5 +1,5 @@
 use super::link::end_and_shift;
-use gpui::{Pixels, Point, TextAlign, TextLayout, point};
+use gpui::{Bounds, Pixels, Point, TextAlign, TextLayout, point};
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 pub(super) const CODE_EDGE: char = '\u{202f}';
@@ -36,16 +36,6 @@ impl DrawnText {
         drawn.min(self.layout.len())
     }
 
-    fn off(&self, p: Point<Pixels>) -> (Pixels, Pixels) {
-        let b = self.layout.bounds();
-        let past =
-            |at: Pixels, from: Pixels, to: Pixels| (from - at).max(at - to).max(Pixels::ZERO);
-        (
-            past(p.y, b.top(), b.bottom()),
-            past(p.x, b.left(), b.right()),
-        )
-    }
-
     fn nearer_side(&self, p: Point<Pixels>) -> usize {
         let p = self.if_left_aligned(p);
         let at = match self.layout.index_for_position(p) {
@@ -64,10 +54,36 @@ impl DrawnText {
     }
 }
 
+enum Part {
+    Text(DrawnText),
+    Figure(Bounds<Pixels>),
+}
+
+impl Part {
+    fn off(&self, p: Point<Pixels>) -> (Pixels, Pixels) {
+        let b = match self {
+            Part::Text(t) => t.layout.bounds(),
+            Part::Figure(bounds) => *bounds,
+        };
+        let past =
+            |at: Pixels, from: Pixels, to: Pixels| (from - at).max(at - to).max(Pixels::ZERO);
+        (
+            past(p.y, b.top(), b.bottom()),
+            past(p.x, b.left(), b.right()),
+        )
+    }
+}
+
 #[derive(Default)]
 struct Drawn {
     first: usize,
-    texts: Vec<DrawnText>,
+    parts: Vec<Part>,
+}
+
+impl Drawn {
+    fn part(&self, place: Place) -> Option<&Part> {
+        self.parts.get(place.text.checked_sub(self.first)?)
+    }
 }
 
 #[derive(Clone, Default)]
@@ -86,12 +102,20 @@ impl TextSlot {
         code_edges: Vec<usize>,
         links: Vec<Range<usize>>,
     ) {
-        self.texts.0.borrow_mut().texts[self.nth] = DrawnText {
+        self.texts.0.borrow_mut().parts[self.nth] = Part::Text(DrawnText {
             layout: layout.clone(),
             align,
             code_edges,
             links,
-        };
+        });
+    }
+}
+
+pub struct SourceSlot(DrawnTexts, usize);
+
+impl SourceSlot {
+    pub fn has_figure(&self, bounds: Bounds<Pixels>) {
+        self.0.0.borrow_mut().parts[self.1] = Part::Figure(bounds);
     }
 }
 
@@ -99,20 +123,26 @@ impl DrawnTexts {
     pub(super) fn start_at(&self, first: usize) {
         let mut drawn = self.0.borrow_mut();
         drawn.first = first;
-        drawn.texts.clear();
+        drawn.parts.clear();
     }
 
     pub(super) fn next(&self) -> TextSlot {
-        let texts = &mut self.0.borrow_mut().texts;
-        texts.push(DrawnText::default());
+        let parts = &mut self.0.borrow_mut().parts;
+        parts.push(Part::Text(DrawnText::default()));
         TextSlot {
             texts: self.clone(),
-            nth: texts.len() - 1,
+            nth: parts.len() - 1,
         }
     }
 
+    pub(super) fn newest(&self) -> Option<SourceSlot> {
+        let nth = self.0.borrow().parts.len().checked_sub(1)?;
+        Some(SourceSlot(self.clone(), nth))
+    }
+
     pub fn is_link(&self, p: Point<Pixels>) -> bool {
-        self.0.borrow().texts.iter().any(|t| {
+        self.0.borrow().parts.iter().any(|part| {
+            let Part::Text(t) = part else { return false };
             let at = t.layout.index_for_position(t.if_left_aligned(p));
             t.layout.bounds().contains(&p)
                 && at.is_ok_and(|at| t.links.iter().any(|l| l.contains(&at)))
@@ -121,19 +151,30 @@ impl DrawnTexts {
 
     pub fn nearest(&self, p: Point<Pixels>) -> Option<Place> {
         let drawn = self.0.borrow();
-        let texts = drawn.texts.iter().enumerate();
-        let (nth, t) = texts.min_by_key(|(_, t)| t.off(p))?;
+        let parts = drawn.parts.iter().enumerate();
+        let (nth, part) = parts.min_by_key(|(_, part)| part.off(p))?;
         Some(Place {
             text: drawn.first + nth,
-            at: t.written(t.nearer_side(p)),
+            at: match part {
+                Part::Text(t) => t.written(t.nearer_side(p)),
+                Part::Figure(_) => 0,
+            },
         })
     }
 
     pub fn row_of(&self, place: Place) -> Option<Range<Pixels>> {
         let drawn = self.0.borrow();
-        let t = drawn.texts.get(place.text.checked_sub(drawn.first)?)?;
-        let top = t.layout.position_for_index(t.drawn(place.at))?.y;
-        Some(top..top + t.layout.line_height())
+        match drawn.part(place)? {
+            Part::Text(t) => {
+                let top = t.layout.position_for_index(t.drawn(place.at))?.y;
+                Some(top..top + t.layout.line_height())
+            }
+            Part::Figure(bounds) => Some(bounds.top()..bounds.top()),
+        }
+    }
+
+    pub fn is_figure(&self, place: Place) -> bool {
+        matches!(self.0.borrow().part(place), Some(Part::Figure(_)))
     }
 
     pub fn middle_of_line(&self, place: Place) -> Option<Pixels> {

@@ -10,6 +10,7 @@ use super::in_sight::{Stays, redraw_when_out};
 use super::{ThreadWindow, WinEvent};
 use crate::canvas::{paint::scale_of, scene::Body};
 use crate::chat::note_editor::{NoteEditor, NoteEvent, Room};
+use crate::figures;
 use crate::markdown::{Parse, Parsed, Place, parse_file, parse_with_checkboxes};
 use crate::viewer::lines::place_after;
 
@@ -30,6 +31,7 @@ struct Rendered {
     new: ui::NewParts,
     marks_before_a_click: HashMap<usize, String>,
     texts: ui::DrawnTexts,
+    figures: figures::Shared,
     edition: usize,
 }
 
@@ -41,6 +43,7 @@ impl Rendered {
             new: ui::NewParts::default(),
             marks_before_a_click: HashMap::new(),
             texts: ui::DrawnTexts::default(),
+            figures: figures::Shared::default(),
             edition: 0,
         }
     }
@@ -84,8 +87,13 @@ impl Rendered {
         self.page.places().place(byte)
     }
 
-    fn middle_of_line(&self, byte: usize) -> Option<Pixels> {
-        self.texts.middle_of_line(self.place(byte)?)
+    fn middle_of_line(&self, byte: usize, card_top: Pixels) -> Option<Pixels> {
+        let place = self.place(byte)?;
+        let middle = self.texts.middle_of_line(place)?;
+        Some(match self.texts.is_figure(place) {
+            true => middle.max(card_top),
+            false => middle,
+        })
     }
 
     fn block_of(&self, place: Place) -> Option<usize> {
@@ -146,9 +154,9 @@ impl Opening {
 }
 
 impl NoteSlot {
-    fn middle_of_line(&self, byte: usize, cx: &gpui::App) -> Option<Pixels> {
+    fn middle_of_line(&self, byte: usize, card_top: Pixels, cx: &gpui::App) -> Option<Pixels> {
         match self.shows {
-            TextShown::Rendered => self.rendered.middle_of_line(byte),
+            TextShown::Rendered => self.rendered.middle_of_line(byte, card_top),
             TextShown::Source => self.editor.read(cx).middle_of_line(byte),
         }
     }
@@ -163,7 +171,7 @@ impl NoteSlot {
     }
 
     fn turn(&mut self, to: TextShown, byte: usize, card_top: Pixels, cx: &mut gpui::App) {
-        let middle = self.middle_of_line(byte, cx);
+        let middle = self.middle_of_line(byte, card_top, cx);
         self.stays = middle.map(|y| Line {
             byte,
             under_top: y - card_top,
@@ -528,7 +536,9 @@ impl ThreadWindow {
         let first = span.as_ref().map_or(0, |span| span.shown.start);
         let before = before_each.get(first).copied().unwrap_or_default();
         let mut words = ui::note_words(blocks).editable(&r.texts, before, r.edition, on_tick);
+        let draws_figures = self.draws_figures && self.file.is_none();
         words = words.new_parts(&r.new);
+        words = words.figures(draws_figures.then(|| figures::of_note(&r.figures)));
         if let Some(f) = &self.file {
             let seen = f.heights_at(self.laid_out_zoom);
             words = words.span(span).on_block_height(seen);
