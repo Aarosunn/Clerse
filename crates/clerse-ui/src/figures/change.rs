@@ -23,6 +23,7 @@ pub(crate) enum Change {
 pub(crate) struct Ask {
     tries: u8,
     step: u64,
+    to: Option<String>,
     update: Update,
 }
 
@@ -216,11 +217,16 @@ impl Model {
             return vec![];
         };
         let was = item.text.clone().unwrap_or_default();
-        let change = match a.status {
-            NodeStatus::Done => change_in(&a.content.text, &was),
+        let ask = self.figure_asks.get(&a.id);
+        let tries = ask.map_or(0, |ask| ask.tries);
+        let change = match (a.status, ask.and_then(|ask| ask.to.as_deref())) {
+            (NodeStatus::Done, Some(to)) => Some(match to.trim() == was.trim() {
+                true => Change::Same,
+                false => Change::To(to.to_string()),
+            }),
+            (NodeStatus::Done, None) => change_in(&a.content.text, &was),
             _ => None,
         };
-        let tries = self.figure_asks.get(&a.id).map_or(0, |ask| ask.tries);
         let (said, change) = match change {
             None => {
                 self.figure_asks.remove(&a.id);
@@ -251,6 +257,7 @@ impl Model {
         if let Some(ask) = self.figure_asks.get(&id) {
             self.undo.drop_entry(ask.step);
         }
+        let text = to.text.clone();
         let calls = self.change_figure(view, to);
         let canvas = self.figure(view).map(|v| Surface::Canvas(v.project_id));
         let made = canvas.and_then(|s| self.undo.next(s, true));
@@ -258,6 +265,7 @@ impl Model {
         if let (Some(ask), Some(update)) = (self.figure_asks.get_mut(&id), calls.first()) {
             ask.tries += 1;
             ask.step = step;
+            ask.to = text;
             ask.update = Update::Sent(Box::new(update.clone()));
         }
         calls
@@ -276,5 +284,208 @@ impl Model {
             return vec![];
         };
         self.change_figure(view, with_text(&item, before, versions))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clerse_protocol::{Event, NodeContent, ViewState};
+    use serde_json::json;
+
+    const OLD: &str = "root = Stat(\"Old\", 1)";
+    const FIRST: &str = "root = Stat(\"First\", 1)";
+    const SECOND: &str = "root = Stat(\"Second\", 1)";
+    const OTHER: &str = "root = Stat(\"Other\", 1)";
+
+    fn card(item: ViewItem) -> View {
+        View {
+            id: 9,
+            project_id: 1,
+            node_id: Some(2),
+            linked_id: Some(1),
+            state: ViewState::Open,
+            item,
+            place: None,
+            calls: vec![],
+            plan: vec![],
+            created_at: 0,
+            updated_at: 10,
+        }
+    }
+
+    fn base_item(text: &str) -> ViewItem {
+        ViewItem {
+            kind: ViewKind::Figure,
+            title: title(text),
+            node_id: Some(2),
+            tool_use_id: None,
+            path: None,
+            text: Some(text.into()),
+            media_type: None,
+            data: None,
+            versions: vec![],
+        }
+    }
+
+    fn setup() -> (Model, ViewItem) {
+        let mut m = crate::state::tests::model();
+        let old = base_item(OLD);
+        m.on_response(&Call::AsideList { project_id: 1 }, Ok(json!([])));
+        m.on_response(
+            &Call::ViewList { project_id: 1 },
+            Ok(json!([card(old.clone())])),
+        );
+        (m, old)
+    }
+
+    fn ask_aside(m: &mut Model, id: i64) {
+        let call = Call::AsideAsk {
+            node_id: 2,
+            prompt: "change".into(),
+            view_id: Some(9),
+            formula: None,
+        };
+        let aside = Aside {
+            id,
+            project_id: 1,
+            node_id: Some(2),
+            question: "change".into(),
+            status: NodeStatus::Streaming,
+            content: NodeContent::default(),
+            created_at: 0,
+            account_id: 1,
+            branch_node_id: None,
+            view_id: Some(9),
+        };
+        m.on_response(&call, Ok(json!(aside)));
+    }
+
+    fn finish_aside(m: &mut Model, id: i64, text: &str) -> Vec<Call> {
+        let aside = Aside {
+            id,
+            project_id: 1,
+            node_id: Some(2),
+            question: "change".into(),
+            status: NodeStatus::Done,
+            content: NodeContent {
+                text: text.into(),
+                ..Default::default()
+            },
+            created_at: 0,
+            account_id: 1,
+            branch_node_id: None,
+            view_id: Some(9),
+        };
+        m.apply(Event::AsideUpdated { aside });
+        m.figures_answered()
+    }
+
+    fn block(source: &str) -> String {
+        format!("```ui\n{source}\n```")
+    }
+
+    #[test]
+    fn an_answer_with_two_figures_keeps_the_first_when_applied_again() {
+        let two = format!("One:\n\n{}\n\nTwo:\n\n{}", block(FIRST), block(SECOND));
+
+        let (mut m, old) = setup();
+        ask_aside(&mut m, 5);
+        let calls = finish_aside(&mut m, 5, &two);
+        let [
+            Call::ViewUpdate {
+                view_id: 9,
+                item: Some(first),
+                ..
+            },
+        ] = &calls[..]
+        else {
+            panic!("{calls:?}");
+        };
+        assert_eq!(first.text.as_deref().map(str::trim), Some(FIRST));
+        assert_eq!(first.versions, [OLD]);
+
+        m.on_lost(77, &calls[0]);
+        m.on_response(
+            &Call::ViewList { project_id: 1 },
+            Ok(json!([card(first.clone())])),
+        );
+        assert_eq!(m.figures_answered(), []);
+        assert_eq!(m.figure(9).unwrap().item, *first);
+        assert_eq!(m.status, "the figure changed");
+        assert!(m.figure_asks.is_empty());
+        assert_eq!(
+            m.figure_answers.get(&5),
+            Some(&Change::To(first.text.clone().unwrap()))
+        );
+        let undo = m.undo();
+        assert_eq!(
+            undo,
+            [Call::ViewUpdate {
+                view_id: 9,
+                state: None,
+                item: Some(old),
+                linked_id: None,
+                unlink: false,
+                place: None,
+                tile: false,
+            }]
+        );
+
+        let (mut m, old) = setup();
+        ask_aside(&mut m, 6);
+        let calls = finish_aside(&mut m, 6, &two);
+        assert_eq!(calls.len(), 1);
+        m.on_lost(78, &calls[0]);
+        let other = base_item(OTHER);
+        m.on_response(&Call::ViewList { project_id: 1 }, Ok(json!([card(other)])));
+        let retry = m.figures_answered();
+        let [
+            Call::ViewUpdate {
+                view_id: 9,
+                item: Some(retried),
+                ..
+            },
+        ] = &retry[..]
+        else {
+            panic!("{retry:?}");
+        };
+        assert_eq!(retried.text.as_deref().map(str::trim), Some(FIRST));
+        assert_eq!(retried.versions, [OTHER]);
+
+        m.on_lost(79, &retry[0]);
+        m.on_response(
+            &Call::ViewList { project_id: 1 },
+            Ok(json!([card(retried.clone())])),
+        );
+        assert_eq!(m.figures_answered(), []);
+        assert_eq!(m.figure(9).unwrap().item, *retried);
+
+        let repeats_old = format!("Was:\n\n{}\n\nNow:\n\n{}", block(OLD), block(FIRST));
+        for arrived in [false, true] {
+            let (mut m, _) = setup();
+            ask_aside(&mut m, 7);
+            let calls = finish_aside(&mut m, 7, &repeats_old);
+            let [
+                Call::ViewUpdate {
+                    view_id: 9,
+                    item: Some(new),
+                    ..
+                },
+            ] = &calls[..]
+            else {
+                panic!("{calls:?}");
+            };
+            assert_eq!(new.text.as_deref().map(str::trim), Some(FIRST));
+            m.on_lost(80, &calls[0]);
+            let listed = if arrived { new.clone() } else { old.clone() };
+            m.on_response(&Call::ViewList { project_id: 1 }, Ok(json!([card(listed)])));
+            let again = m.figures_answered();
+            if arrived {
+                assert_eq!(again, []);
+            } else {
+                assert_eq!(again, calls);
+            }
+        }
     }
 }
