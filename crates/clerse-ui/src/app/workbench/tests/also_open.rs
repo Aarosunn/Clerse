@@ -228,6 +228,23 @@ fn it_asks_for_a_new_window_for_the_focus_and_for_the_first_letter(cx: &mut Test
 }
 
 #[gpui::test]
+fn a_text_the_app_puts_back_is_no_typing(cx: &mut TestAppContext) {
+    let (wb, cx) = two_chats(cx);
+    said_open(&wb, cx, 1, false);
+    out(&wb, cx);
+    wb.update(cx, |t, cx| t.give_words(1, TEXT.into(), None, cx));
+    draw(cx);
+    assert_eq!(boxed(&wb, cx).1, TEXT);
+    assert_eq!(asked(&wb, cx), [0; 0], "the app put it there");
+    cx.simulate_input("a");
+    assert_eq!(asked(&wb, cx), [0; 0], "the box was not empty");
+    cx.simulate_keystrokes("ctrl-a backspace");
+    assert_eq!(boxed(&wb, cx).1, "");
+    cx.simulate_input("a");
+    assert_eq!(asked(&wb, cx), [1], "typing starts");
+}
+
+#[gpui::test]
 fn it_asks_every_few_seconds_only_while_the_line_is_seen(cx: &mut TestAppContext) {
     let (wb, cx) = two_chats(cx);
     ticks(&wb, cx);
