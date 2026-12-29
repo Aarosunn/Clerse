@@ -280,6 +280,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn attachment_file_errors_use_plain_words() {
+        let words = std::io::Error::to_string;
+        let dir = tempfile::tempdir().unwrap();
+        let missing = std::fs::metadata(dir.path().join("gone.txt")).unwrap_err();
+        let system = std::io::Error::from_raw_os_error(rustix::io::Errno::NOTDIR.raw_os_error());
+        let system_text = system.to_string();
+        let (system_words, _) = system_text.rsplit_once(" (").unwrap();
+        let custom_text = "custom message (os error 2)";
+        let custom = std::io::Error::new(std::io::ErrorKind::NotFound, custom_text);
+
+        assert_eq!(
+            [words(&missing), words(&system), words(&custom)],
+            ["file not found", system_words, custom_text],
+        );
+    }
+
+    #[test]
     fn files_become_text_or_images_and_limits_say_why() {
         let dir = std::env::temp_dir().join(format!("clerse-attach-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
