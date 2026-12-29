@@ -1,14 +1,17 @@
 use crate::App;
 use crate::data::store::FirstRepos;
-use crate::drivers::Setup;
+use crate::drivers::{Folders, Setup};
 use crate::errors::internal;
+use crate::execution::start::check_options;
+use crate::features::actions::Action;
 use crate::features::agent_tools::{BRANCH, OPEN};
 use crate::features::chat::BranchAt;
+use crate::features::inbox::Stored;
 use crate::features::projects::folder_at;
 use crate::features::spawned::Made;
-use crate::features::{accounts, canvas_chats, chat, inbox};
+use crate::features::{accounts, canvas_chats, chat, folder, inbox, send_message};
 use clerse_protocol::{
-    ChatMessage, ItemState, Node, NodeId, PermissionMode, Project, ProjectId, RpcError, TurnOptions,
+    ItemState, Node, NodeId, PermissionMode, Project, ProjectId, RpcError, TurnOptions,
 };
 use serde_json::{Value, json};
 use std::path::Path;
@@ -76,7 +79,7 @@ pub(crate) fn open(app: &Arc<App>, made: &Made) -> Result<Value, String> {
     }
     let Place { project, repos, .. } = place;
     let repos = FirstRepos::These(repos);
-    let new = || chat::create_chat(app, project, options(made), repos);
+    let new = || chat::create_chat(app, project, options(&made.by), repos);
     begin(app, made, || {
         canvas_chats::with_room(app, project, || write_first(app, made, new))
     })
@@ -85,31 +88,25 @@ pub(crate) fn open(app: &Arc<App>, made: &Made) -> Result<Value, String> {
 pub(crate) fn branch(app: &Arc<App>, made: &Made) -> Result<Value, String> {
     let (project, before) = before(app, made.reply)?;
     let (at, auto) = (BranchAt::Reply(before), Some(PermissionMode::Auto));
-    let new = || chat::create_branch(app, project, at, options(made), auto);
+    let new = || chat::create_branch(app, project, at, options(&made.by), auto);
     begin(app, made, || write_first(app, made, new))
 }
 
 fn begin(
     app: &App,
     made: &Made,
-    write: impl FnOnce() -> Result<ChatMessage, RpcError>,
+    write: impl FnOnce() -> Result<Stored, RpcError>,
 ) -> Result<Value, String> {
-    if !answers_the_user(app, made.reply)? {
-        return Err(
-            "a chat opens others only in a reply to the user's own words, and this is \
-                    none. Say what you wanted to open"
-                .into(),
-        );
-    }
-    let message = write().map_err(|e| e.message)?;
-    Ok(json!({"chat": message.node_id, "state": "waiting"}))
+    answers_the_user(app, made.reply)?;
+    let stored = write().map_err(|e| e.message)?;
+    Ok(json!({"chat": stored.chat, "state": "waiting"}))
 }
 
-fn options(made: &Made) -> TurnOptions {
+fn options(by: &Setup) -> TurnOptions {
     TurnOptions {
-        account_id: Some(made.by.cli.account),
-        model: made.by.model.clone(),
-        effort: made.by.effort.clone(),
+        account_id: Some(by.cli.account),
+        model: by.model.clone(),
+        effort: by.effort.clone(),
     }
 }
 
@@ -117,9 +114,8 @@ fn write_first(
     app: &App,
     made: &Made,
     new: impl FnOnce() -> Result<Node, RpcError>,
-) -> Result<ChatMessage, RpcError> {
-    let text = made.input["text"].as_str().unwrap_or_default();
-    inbox::write_to(app, made.reply, text, new)
+) -> Result<Stored, RpcError> {
+    inbox::write_to(app, made.reply, send_message::text(&made.input), new)
 }
 
 fn message_of(app: &App, reply: NodeId) -> Result<Node, String> {
@@ -129,9 +125,16 @@ fn message_of(app: &App, reply: NodeId) -> Result<Node, String> {
     message.ok_or_else(|| "this reply is gone".into())
 }
 
-fn answers_the_user(app: &App, reply: NodeId) -> Result<bool, String> {
+fn answers_the_user(app: &App, reply: NodeId) -> Result<(), String> {
     let said = message_of(app, reply)?.content;
-    Ok(said.written_by.is_none() && said.shell_id.is_none() && !said.woken)
+    if said.written_by.is_none() && said.shell_id.is_none() && !said.woken {
+        return Ok(());
+    }
+    Err(
+        "a chat opens others only in a reply to the user's own words, and this is none. Say what \
+         you wanted to open"
+            .into(),
+    )
 }
 
 fn before(app: &App, reply: NodeId) -> Result<(ProjectId, NodeId), String> {
@@ -205,38 +208,87 @@ pub(crate) fn place(app: &App, reply: NodeId, input: &Value) -> Result<Place, St
         .ok_or_else(|| unknown(asked))?
 }
 
-pub(crate) fn opens(app: &App, by: &Setup, place: &Result<Place, String>) -> String {
-    let what = match place {
-        Ok(place) => match &place.repos[..] {
+pub(crate) fn opens(
+    app: &App,
+    reply: NodeId,
+    by: &Setup,
+    input: &Value,
+    place: &Result<Place, String>,
+) -> Vec<String> {
+    let says = || {
+        Action::Open.check(app)?;
+        let place = place.as_ref().map_err(String::clone)?;
+        let what = match &place.repos[..] {
             [first, others @ ..] if !others.is_empty() => {
                 let others = others.join(", ");
                 format!("a new chat in {first}, with the repo {others},")
             }
             _ => format!("a new chat in {}", place.starts_in),
-        },
-        Err(why) => return format!("nothing will open: {why}"),
+        };
+        let starts = starts_working(app, reply, by, input, &what)?;
+        let asks = asks_first(app, by, place.project, &place.repos)?;
+        Ok([vec![starts], asks].concat())
     };
-    starts_working(app, by, &what)
+    says().unwrap_or_else(nothing_opens)
 }
 
-pub(crate) fn branches(app: &App, by: &Setup) -> String {
-    starts_working(app, by, "a branch of this chat")
+pub(crate) fn branches(app: &App, reply: NodeId, by: &Setup, input: &Value) -> Vec<String> {
+    let says = || {
+        Action::Branch.check(app)?;
+        let (project, _) = before(app, reply)?;
+        let starts = starts_working(app, reply, by, input, "a branch of this chat")?;
+        let (_, repos) = app.store.repos(reply).map_err(|e| internal(e).message)?;
+        let asks = asks_first(app, by, project, &repos)?;
+        Ok([vec![starts], asks].concat())
+    };
+    says().unwrap_or_else(nothing_opens)
 }
 
-fn starts_working(app: &App, by: &Setup, what: &str) -> String {
-    let account = accounts::list(app).unwrap_or_default().into_iter();
-    let account = account.into_iter().find(|a| a.id == by.cli.account);
-    let name = account.map_or_default(|a| a.name);
-    format!(
+fn nothing_opens(why: String) -> Vec<String> {
+    vec![format!("nothing will open: {why}")]
+}
+
+fn starts_working(
+    app: &App,
+    reply: NodeId,
+    by: &Setup,
+    input: &Value,
+    what: &str,
+) -> Result<String, String> {
+    answers_the_user(app, reply)?;
+    let may_start = || {
+        inbox::may_write(app, reply, send_message::text(input))?;
+        check_options(app, &options(by))?;
+        accounts::row(app, by.cli.account)
+    };
+    let name = may_start().map_err(|e| e.message)?.name;
+    Ok(format!(
         "{what} opens and starts working, in Auto mode on the account \u{201c}{name}\u{201d}, and \
          uses its quota"
-    )
+    ))
+}
+
+fn asks_first(
+    app: &App,
+    by: &Setup,
+    project: ProjectId,
+    repos: &[String],
+) -> Result<Vec<String>, String> {
+    let project = app.store.get_project(project);
+    let project = project.map_err(|e| internal(e).message)?;
+    let project = project.ok_or("the project of this chat is gone")?;
+    if repos.is_empty() && project.home.is_none() {
+        return Ok(vec![]);
+    }
+    let folders = Folders::of(app, &project, Some(repos));
+    Ok(folder::start_says(app, &folders, by.cli.driver))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::data::store::Store;
+    use crate::features::spawned::tests::setup;
     use clerse_protocol::{NodeContent, NodeStatus, Role, Writer, WrittenBy};
 
     #[test]
@@ -275,9 +327,34 @@ mod tests {
             };
             let said = node(None, Role::User, message.clone());
             let reply = node(Some(said), Role::Assistant, NodeContent::default());
-            assert_eq!(answers_the_user(&app, reply), Ok(opens), "{message:?}");
+            let answers = answers_the_user(&app, reply);
+            assert_eq!(answers.is_ok(), opens, "{message:?}: {answers:?}");
         }
     }
+
+    #[test]
+    fn the_card_says_when_the_account_is_unknown() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("a.db")).unwrap();
+        let project = store.add_project("/p", "p").unwrap().id;
+        let app = App::for_test(store);
+        let node = |parent, role| {
+            let empty = NodeContent::default();
+            let made = (app.store).insert_node(project, parent, role, NodeStatus::Done, empty);
+            made.unwrap().id
+        };
+        let first = node(Some(node(None, Role::User)), Role::Assistant);
+        let reply = node(Some(node(Some(first), Role::User)), Role::Assistant);
+        let mut by = setup();
+        by.cli.account = 9;
+        let input = json!({"text": "t"});
+        let place = place(&app, reply, &input);
+        assert!(place.is_ok());
+        let why = ["nothing will open: no account 9"];
+        assert_eq!(opens(&app, reply, &by, &input, &place), why);
+        assert_eq!(branches(&app, reply, &by, &input), why);
+    }
+
     #[test]
     fn a_folder_is_an_open_workspace_or_a_repo_of_a_chat_in_this_project() {
         let dir = tempfile::tempdir().unwrap();

@@ -212,10 +212,13 @@ async fn the_card_says_where_a_chat_opens_and_on_which_account() {
             call_of(tool, "t1", &input),
             asks_of(tool, "t1", &input),
         ];
-        let env = chat(&lines, HOLD).await;
+        let env = chat(&[init_line(), result_line("done")], HOLD).await;
         let mut c = env.client().await;
         let (_, root) = c.setup(&env.proj()).await;
-        c.start(root, "go").await.unwrap();
+        let first = c.turn(root, "first").await;
+        std::fs::write(env.dir.path().join("fixture.ndjson"), lines.join("\n")).unwrap();
+        let with = json!({"node_id": first, "prompt": "go", "model": "opus"});
+        c.call("turn.send", with).await;
         let ask = c.control_request().await;
         assert_eq!(ask.allow, Allow::Once, "each is asked for");
         let details = ask.details.join("; ");
