@@ -219,6 +219,7 @@ pub(super) enum Leave {
     Term,
     Script,
     One,
+    Bracket(char),
 }
 
 #[derive(Clone, Copy)]
@@ -276,6 +277,9 @@ impl Editor {
             Leave::Term => self.leave_while(Slot::is_term),
             Leave::Script => self.leave_while(Slot::is_script),
             Leave::One => self.leave(),
+            Leave::Bracket(c) => {
+                self.close_open_bracket(c);
+            }
         }
     }
 
@@ -350,8 +354,7 @@ impl Editor {
                 self.now.cursor = self.now.cursor.enter(at - 4, Slot::Root, 0);
             }
             '(' | '[' => self.open(c),
-            ')' | ']' if self.close(c) => {}
-            ')' | ']' if self.closes_text(c) => {}
+            ')' | ']' if self.close_open_bracket(c) => {}
             c if c.is_ascii_digit() && self.decimal_goes_on() => self.key(c),
             c => self.letter_in_formula(if c == '`' { '\'' } else { c }),
         }
@@ -405,12 +408,27 @@ impl Editor {
         true
     }
 
+    pub(super) fn has_open_bracket(&self) -> bool {
+        let mut trial = Self {
+            now: self.now.clone(),
+            ..Self::default()
+        };
+        trial.close_open_bracket(')')
+    }
+
+    fn close_open_bracket(&mut self, c: char) -> bool {
+        self.close(c) || self.closes_text(c)
+    }
+
+    pub(super) fn is_in_closed_fence(&self) -> bool {
+        let mut row = self.now.cursor.path.clone();
+        let fence = row.pop().and_then(|s| self.now.doc.node_at(&row, s.node));
+        matches!(fence, Some(Node::Fence(f)) if f.close.is_some())
+    }
+
     fn closes_text(&mut self, c: char) -> bool {
         let Cursor { path, at } = self.now.cursor.clone();
-        let mut outer = path.clone();
-        let step = outer.pop();
-        let is_closed_fence = step.is_some_and(|s| s.slot == Slot::Fence);
-        if is_closed_fence && at == self.now.doc.len_of(&path) {
+        if self.is_in_closed_fence() && at == self.now.doc.len_of(&path) {
             self.leave();
             return true;
         }

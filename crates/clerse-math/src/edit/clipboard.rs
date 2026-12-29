@@ -1,3 +1,5 @@
+use std::cell::LazyCell;
+
 use super::Editor;
 use super::formula::{ENDS_FORMULA, Leave, SlotEdge};
 use crate::cursor::{Cursor, Step};
@@ -73,7 +75,7 @@ impl Frame {
 
 fn pop_for(frames: &mut Vec<Frame>, leave: Leave) {
     match leave {
-        Leave::All => frames.clear(),
+        Leave::All | Leave::Bracket(_) => frames.clear(),
         Leave::Term => {
             while frames.last().is_some_and(|f| f.edge.slot.is_term()) {
                 frames.pop();
@@ -133,6 +135,7 @@ impl Editor {
             e.delete_selection();
             e.put_text(&text.replace("\r\n", "\n"));
             e.settle();
+            e.before_change = None;
         });
     }
 
@@ -154,7 +157,21 @@ impl Editor {
         if self.is_at_every_end() && Doc::load(text).cells.iter().any(is_outside) {
             self.leave_all();
         }
-        if let Some(split) = self.split_behind_script(text) {
+        if self.is_behind_script() {
+            self.put_behind_script(text);
+        } else {
+            self.put_rest(text);
+        }
+    }
+
+    fn is_behind_script(&self) -> bool {
+        let Cursor { path, at } = &self.now.cursor;
+        let len = self.now.doc.row(path).map_or(0, Vec::len);
+        self.now.cursor.slot().is_some_and(Slot::is_script) && len > 0 && *at == len
+    }
+
+    fn put_behind_script(&mut self, text: &str) {
+        if let Some(split) = self.split_where_typing_leaves(text) {
             let Cursor { path, at } = self.now.cursor.clone();
             if !split.prefix.is_empty() {
                 self.put_in_formula(&path, at, &on_one_line(&split.prefix));
@@ -164,7 +181,7 @@ impl Editor {
                 self.now.cursor.at -= 1;
             }
             self.leave_for(split.leave);
-            self.put_rest(&split.suffix);
+            self.put_behind_script(&split.suffix);
         } else {
             self.put_rest(text);
         }
@@ -186,14 +203,15 @@ impl Editor {
         }
     }
 
-    fn split_behind_script(&self, text: &str) -> Option<ScriptSplit> {
+    fn split_where_typing_leaves(&self, text: &str) -> Option<ScriptSplit> {
         let Cursor { path, at } = &self.now.cursor;
         let edge = self.slot_edge(path, *at)?;
         let row = self.now.doc.row(path)?;
-        if !edge.slot.is_script() || row.is_empty() || *at != row.len() {
+        if *at != row.len() || self.is_in_closed_fence() {
             return None;
         }
         let pasted = Doc::load(text);
+        let closes_outside = LazyCell::new(|| self.has_open_bracket());
         let mut frames = vec![Frame::from_row(edge, row)];
         for (i, cell) in pasted.cells.iter().enumerate() {
             let Some(c) = cell.text_char() else {
@@ -205,6 +223,15 @@ impl Editor {
                     prefix: pasted.text_of(0..i),
                     leave: Leave::All,
                     suffix: pasted.text_of(i..pasted.cells.len()),
+                    drop_bang: false,
+                });
+            }
+            let is_unmatched = matches!(c, ')' | ']') && frames.iter().all(|f| f.open.is_none());
+            if is_unmatched && *closes_outside {
+                return Some(ScriptSplit {
+                    prefix: pasted.text_of(0..i),
+                    leave: Leave::Bracket(c),
+                    suffix: pasted.text_of(i + 1..pasted.cells.len()),
                     drop_bang: false,
                 });
             }
