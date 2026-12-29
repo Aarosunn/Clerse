@@ -240,7 +240,7 @@ fn a_resize_refits_full_screen_and_keeps_its_zoom(cx: &mut TestAppContext) {
     assert_eq!(camera(&wb, cx).zoom, 1.2);
 }
 
-fn full_screen(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+pub(super) fn full_screen(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Expand(1), w, cx));
     land_rows(wb, cx);
     assert_eq!(expanded(wb, cx), Some(1));
