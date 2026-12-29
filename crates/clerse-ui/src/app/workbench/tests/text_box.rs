@@ -456,6 +456,114 @@ fn new_note_in_full_screen_shows_the_note_and_it_takes_the_words(cx: &mut TestAp
     }
 }
 
+const OWN_DRAFT: &str = "my unsent draft";
+
+fn waits_for_a_note(
+    cx: &mut TestAppContext,
+    full: bool,
+) -> (Entity<Workbench>, &mut VisualTestContext, Call) {
+    let (wb, cx) = open_said(cx);
+    wb.update_in(cx, |t, w, cx| t.type_in(1, w, cx));
+    cx.simulate_input(OWN_DRAFT);
+    if full {
+        super::expand::full_screen(&wb, cx);
+        sent(&wb, cx);
+    }
+    asks_for_a_note(&wb, cx);
+    let made = asks(&wb, cx);
+    (wb, cx, made)
+}
+
+fn the_daemon_says(
+    said: &[&str],
+    made: &Call,
+    wb: &Entity<Workbench>,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    let Call::ViewCreate { item, .. } = made else {
+        panic!("{made:?}")
+    };
+    let view = a_view(4, item.clone());
+    wb.update(cx, |t, cx| {
+        t.with_live(window, cx, |l| {
+            for what in said {
+                match *what {
+                    "event" => l.model.apply(Event::ViewUpdated { view: view.clone() }),
+                    "answer" => {
+                        let next = l.model.on_response(made, Ok(json!(view)));
+                        l.send_all(next);
+                    }
+                    _ => panic!("{what}"),
+                }
+            }
+        });
+        cx.notify();
+    });
+}
+
+#[gpui::test]
+fn a_letter_typed_before_the_frame_that_opens_a_note_goes_to_the_note(cx: &mut TestAppContext) {
+    let cases: [(bool, &[&str], &[&str]); 4] = [
+        (false, &["event"], &["answer"]),
+        (true, &["event"], &["answer"]),
+        (false, &["answer"], &["event"]),
+        (false, &[], &["event", "answer"]),
+    ];
+    for ((full, before, with_the_letter), words) in
+        cases.into_iter().flat_map(|c| [(c, ""), (c, "a word ")])
+    {
+        let (wb, cx, made) = waits_for_a_note(cx, full);
+        cx.simulate_input(words);
+        cx.update(|w, cx| the_daemon_says(before, &made, &wb, w, cx));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        draw(cx);
+        cx.update(|w, cx| {
+            the_daemon_says(with_the_letter, &made, &wb, w, cx);
+            w.dispatch_keystroke(gpui::Keystroke::parse("x").unwrap(), cx);
+        });
+        cx.simulate_input("yz");
+        let case = format!("{words:?}, {before:?}, {with_the_letter:?}, full screen: {full}");
+        let note = note_words(&wb, cx, 4);
+        assert_eq!(note, Some(format!("{words}xyz")), "{case}");
+        assert_eq!(boxed(&wb, cx).1, OWN_DRAFT, "{case}");
+    }
+}
+
+fn once_effects_are_done(
+    rounds: usize,
+    window: &Window,
+    cx: &mut gpui::App,
+    look: impl FnOnce(&mut Window, &mut gpui::App) + 'static,
+) {
+    window.defer(cx, move |w, cx| match rounds {
+        0 => look(w, cx),
+        _ => once_effects_are_done(rounds - 1, w, cx, look),
+    });
+}
+
+#[gpui::test]
+fn a_new_note_is_drawn_with_the_keys_in_the_step_that_gives_them(cx: &mut TestAppContext) {
+    for event_first in [false, true] {
+        let (wb, cx, made) = waits_for_a_note(cx, false);
+        if event_first {
+            cx.update(|w, cx| the_daemon_says(&["event"], &made, &wb, w, cx));
+        }
+        let seen = Rc::new(std::cell::Cell::new(None));
+        cx.update(|w, cx| {
+            the_daemon_says(&["answer"], &made, &wb, w, cx);
+            w.draw(cx).clear(cx);
+            let (seen, wb, before) = (seen.clone(), wb.clone(), w.draw_counters().draws);
+            once_effects_are_done(8, w, cx, move |w, cx| {
+                let has_keys = wb.read(cx).note_focused(w, cx);
+                seen.set(Some((has_keys, w.draw_counters().draws - before)));
+            });
+        });
+        assert_eq!(seen.get(), Some((true, 1)), "event first: {event_first}");
+    }
+}
+
 #[gpui::test]
 fn a_note_that_cannot_be_made_leaves_the_chat_in_full_screen(cx: &mut TestAppContext) {
     let (wb, cx) = open_said(cx);
