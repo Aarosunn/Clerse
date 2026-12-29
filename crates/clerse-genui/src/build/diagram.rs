@@ -109,7 +109,7 @@ pub(super) fn outside(s: &str, hit: impl Fn(&str) -> bool) -> Option<usize> {
 }
 
 pub(super) fn arrow(s: &str) -> Option<(usize, usize, bool, bool)> {
-    const FORMS: [(&str, bool, bool); 15] = [
+    const FORMS: [(&str, bool, bool); 16] = [
         ("<-->", true, true),
         ("<->", true, true),
         ("↔", true, true),
@@ -121,6 +121,7 @@ pub(super) fn arrow(s: &str) -> Option<(usize, usize, bool, bool)> {
         ("==>", true, false),
         ("->", true, false),
         ("→", true, false),
+        ("<--", false, true),
         ("<-", false, true),
         ("---", false, false),
         ("--", false, false),
@@ -951,6 +952,39 @@ mod tests {
         assert_eq!(n.edges[4].2, "yes");
         assert_eq!(n.edges[5].2, "4");
         assert_eq!(n.nodes.last().unwrap().0, "main-loop");
+    }
+
+    #[test]
+    fn edge_lines_consume_the_full_arrow() {
+        for (form, forward, backward) in [
+            ("<-->", true, true),
+            ("<->", true, true),
+            ("<-", false, true),
+            ("-->", true, false),
+            ("---", false, false),
+            ("--", false, false),
+            ("<--", false, true),
+        ] {
+            let mut net = Net::default();
+            net.line("ui -> d: ask");
+            net.line(&format!("ui {form} d: answer"));
+            assert_eq!(
+                net.nodes,
+                [
+                    ("ui".into(), "ui".into(), false),
+                    ("d".into(), "d".into(), false)
+                ],
+                "{form}"
+            );
+            assert_eq!(
+                net.edges,
+                [
+                    (0, 1, "ask".into(), true, false),
+                    (0, 1, "answer".into(), forward, backward),
+                ],
+                "{form}"
+            );
+        }
     }
 
     #[test]
