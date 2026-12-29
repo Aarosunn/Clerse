@@ -1,7 +1,7 @@
 use super::unsent::{App, app, chat, finds, left, opens, opens_with, select};
 use super::*;
 use crate::canvas::scene::{Body, Item, PermissionCard};
-use crate::hub::live::{HOLD_TICKS, Layer};
+use crate::hub::live::{Editing, HOLD_TICKS, Layer};
 use clerse_protocol::NodeStatus;
 
 fn card_ready(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
@@ -430,5 +430,102 @@ fn a_reason_typed_in_the_hub_is_on_its_card_in_the_next_app(cx: &mut TestAppCont
         let words = if undoable { "no" } else { "on the card no" };
         assert_eq!(field(&wb, cx).as_deref(), Some(words));
         assert_eq!(responses(&sent(&wb, cx)), []);
+    }
+}
+
+fn hub(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Editing, String, Option<String>) {
+    wb.read_with(cx, |t, _| {
+        let m = &t.live_ref().unwrap().model;
+        assert_eq!(m.view, View::Menu);
+        (m.menu.editing, m.menu.text.clone(), m.menu.filter.clone())
+    })
+}
+
+fn names_a_collection_and_filters(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    click_on(cx, "rail-Clerse");
+    draw(cx);
+    click_on(cx, "menu-add-collection");
+    cx.simulate_input("my work");
+    assert_eq!(hub(wb, cx), (Editing::Collection, "my work".into(), None));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(hub(wb, cx).0, Editing::None);
+    draw(cx);
+    click_on(cx, "menu-search");
+    cx.simulate_input("find y");
+    let filter = Some("find y".into());
+    assert_eq!(hub(wb, cx), (Editing::Filter, String::new(), filter));
+}
+
+#[gpui::test]
+fn the_fields_of_the_hub_take_the_keys_while_a_card_has_words(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    asks(&wb, cx, &bash("r1"));
+    cx.simulate_keystrokes("r");
+    cx.simulate_input("on the card");
+    let on_card = |cx: &mut VisualTestContext| field(&wb, cx);
+
+    click_on(cx, "rail-Inbox");
+    draw(cx);
+    click_on(cx, "wait-btn-N");
+    cx.simulate_input("not yes");
+    assert_eq!(hub(&wb, cx), (Editing::Why, "not yes".into(), None));
+    assert_eq!(on_card(cx).as_deref(), Some("on the card"));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(hub(&wb, cx).0, Editing::None);
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert_eq!(view_of(&wb, cx), View::Canvas);
+    assert_eq!(on_card(cx).as_deref(), Some("on the card"));
+
+    names_a_collection_and_filters(&wb, cx);
+    assert_eq!(on_card(cx).as_deref(), Some("on the card"));
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("tab");
+    draw(cx);
+    assert_eq!(view_of(&wb, cx), View::Canvas);
+    cx.simulate_keystrokes("y");
+    assert_eq!(on_card(cx).as_deref(), Some("on the card"));
+    assert_eq!(responses(&sent(&wb, cx)), [], "a key beside the open field");
+
+    click_on(cx, "rail-Inbox");
+    draw(cx);
+    click_on(cx, "wait-btn-N");
+    cx.simulate_input("no");
+    cx.simulate_keystrokes("enter");
+    let due = wb.update(cx, |t, _| {
+        let m = &mut t.live_mut().unwrap().model;
+        let ticks = 0..HOLD_TICKS;
+        Vec::from_iter(ticks.flat_map(|_| crate::hub::live::due(&mut m.menu, &m.permissions, 0)))
+    });
+    let denied = Call::PermissionRespond {
+        request_id: "r1".into(),
+        decision: Decision::Deny,
+        updated_input: None,
+        message: Some("no".into()),
+    };
+    assert_eq!(due, [denied]);
+}
+
+#[gpui::test]
+fn the_fields_of_the_hub_take_the_keys_while_a_name_waits_for_the_daemon(cx: &mut TestAppContext) {
+    for of_card in [true, false] {
+        let (wb, cx) = open_with_viewer(cx);
+        cx.update(|w, _| w.activate_window());
+        draw(cx);
+        wb.update_in(cx, |t, w, cx| match of_card {
+            true => t.start_rename(FILE_CARD, w, cx),
+            false => t.start_about_edit(1, w, cx),
+        });
+        cx.simulate_input("kept");
+        wb.update(cx, |t, _| t.live_mut().unwrap().model.connected = false);
+        let typed = |cx: &mut VisualTestContext| {
+            wb.read_with(cx, |t, cx| match of_card {
+                true => Some(t.renaming.as_ref()?.input.read(cx).content.to_string()),
+                false => Some(t.about_edit.as_ref()?.editor.read(cx).text().to_string()),
+            })
+        };
+        draw(cx);
+        names_a_collection_and_filters(&wb, cx);
+        assert_eq!(typed(cx).as_deref(), Some("kept"), "of card: {of_card}");
     }
 }
