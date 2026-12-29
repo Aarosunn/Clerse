@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use super::{Editor, State};
 use crate::cursor::Cursor;
-use crate::doc::{Cell, Hold, literal_spans, touches};
+use crate::doc::{Cell, FORMULA, Hold, literal_spans, touches};
 use crate::node::Node;
 use crate::rules::{self, Guess, Sign};
 
@@ -21,7 +21,22 @@ pub fn can_be_math(chars: &[char], range: &Range<usize>) -> bool {
     let chosen = &chars[range.clone()];
     let is_blank = chosen.iter().all(|c| c.is_whitespace());
     let has_barrier = chosen.iter().any(|c| matches!(c, '\n' | '`'));
-    !is_blank && !has_barrier && !touches(&literal_spans(chars), range)
+    if is_blank || has_barrier {
+        return false;
+    }
+    let literal = literal_spans(chars);
+    !touches(&literal, range) && keeps_literal(chars, range, &literal)
+}
+
+fn keeps_literal(chars: &[char], range: &Range<usize>, literal: &[Range<usize>]) -> bool {
+    let mut after = chars.to_vec();
+    after.splice(range.clone(), [FORMULA]);
+    let gone = range.len() - 1;
+    let moved = |at: usize| if at < range.end { at } else { at - gone };
+    let kept = literal
+        .iter()
+        .map(|span| moved(span.start)..moved(span.end));
+    literal_spans(&after).into_iter().eq(kept)
 }
 
 impl Editor {
