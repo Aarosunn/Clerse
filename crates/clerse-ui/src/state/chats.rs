@@ -964,7 +964,7 @@ impl Model {
         }
     }
 
-    pub(super) fn plan_calls(&self) -> Vec<Call> {
+    pub(super) fn plan_calls(&self, wanted: impl Fn(NodeId) -> bool) -> Vec<Call> {
         let sent = self.nodes.iter().filter(|n| n.status != NodeStatus::Draft);
         let parents: BTreeSet<NodeId> = sent.filter_map(|n| n.parent_id).collect();
         let silent: Vec<_> = (self.accounts.iter())
@@ -973,6 +973,7 @@ impl Model {
             .collect();
         self.nodes
             .iter()
+            .filter(|n| wanted(n.id))
             .filter(|n| !parents.contains(&n.id) || n.content.detached_from.is_some())
             .filter(|n| {
                 if n.content.detached_from.is_some() || silent.contains(&n.account_id) {

@@ -100,6 +100,7 @@ impl Model {
         self.menu_list_pending = false;
         self.modes_asked.clear();
         self.canvas.forget_asked();
+        self.chats_asked.clear();
         self.commands_asked.clear();
         self.agents.forget_asked();
         self.shells.forget_asked();
@@ -534,6 +535,7 @@ impl Model {
             self.repos.leave_canvas();
         }
         self.canvas.forget_asked();
+        self.chats_asked.clear();
         self.select_after_load = None;
         self.opened_at_chat = false;
         self.project = Some(id);
@@ -721,7 +723,7 @@ impl Model {
         self.heard_of(listed);
         self.reorder();
         if opened {
-            calls.extend(self.context_of_windows());
+            calls.extend(self.context_of_windows(|_| true));
         }
         self.settle_lost_sends(project_id);
         self.first_mode_moves();
@@ -738,7 +740,7 @@ impl Model {
             let left = self.project.and_then(|p| self.left_selection.get(&p));
             self.select_shown(left.copied());
         }
-        calls.extend(self.plan_calls());
+        calls.extend(self.plan_calls(|_| true));
         calls.extend(self.abouts_again());
         calls
     }
@@ -754,10 +756,11 @@ impl Model {
             .collect()
     }
 
-    fn context_of_windows(&self) -> Vec<Call> {
+    pub(super) fn context_of_windows(&self, headed_by: impl Fn(NodeId) -> bool) -> Vec<Call> {
         let over = |n: &&Node| n.role == Role::Assistant && n.status != NodeStatus::Streaming;
         let mut asked = HashSet::new();
-        for t in crate::derive::threads(&self.nodes) {
+        let windows = crate::derive::threads(&self.nodes);
+        for t in windows.into_iter().filter(|t| headed_by(t.head)) {
             let from = t.from.and_then(|id| self.index_of(id));
             let mut above = std::iter::successors(from.map(|i| &self.nodes[i]), |n| {
                 Some(&self.nodes[self.index_of(n.parent_id?)?])
@@ -780,6 +783,9 @@ impl Model {
         result: Result<Value, RpcError>,
         carried: Option<crate::undo::Carried>,
     ) -> Vec<Call> {
+        if let Some(calls) = self.chat_answered(call, &result) {
+            return calls;
+        }
         if let Some(calls) = self.docked_card_refused(call, &result) {
             return calls;
         }
@@ -1487,7 +1493,7 @@ impl Model {
                 if let Some(accounts) = parse(value) {
                     self.set_accounts(accounts);
                 }
-                let mut calls = self.plan_calls();
+                let mut calls = self.plan_calls(|_| true);
                 calls.retain(
                     |c| matches!(c, Call::PlanGet { node_id } if !self.plans.contains_key(node_id)),
                 );
@@ -1830,7 +1836,10 @@ impl Model {
             | Event::SavedPromptsUpdated { .. }
             | Event::ChatInboxUpdated { .. } => {}
             Event::ChatReposUpdated { chat } => self.repos.changed(chat),
-            Event::CanvasChatsUpdated { canvas } => self.canvas_is(canvas),
+            Event::CanvasChatsUpdated { canvas } => {
+                self.ask_for_unknown_chats(&canvas);
+                self.canvas_is(canvas);
+            }
             Event::PlanUpdated { node_id, tasks } => {
                 self.plans.insert(node_id, tasks);
             }
