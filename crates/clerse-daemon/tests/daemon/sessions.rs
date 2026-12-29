@@ -1270,6 +1270,93 @@ async fn a_session_that_went_on_in_a_branch_is_the_branchs_alone() {
     assert!(line.contains(&own), "{line}");
 }
 
+async fn went_on(c: &mut Client, node: i64) {
+    let refused = c.try_ask("session.line", json!({"node_id": node})).await;
+    let why = "The Claude session of this chat is also a side question's, or it went on in \
+               another chat or branch, or with messages that are deleted. Send a message here \
+               first: then it has its own";
+    let (code, said) = refused.unwrap_err();
+    assert_eq!(code, wire_code(ErrorCode::BadRequest));
+    assert_eq!(said, why);
+    assert!(!is_open(c, node).await);
+}
+
+#[tokio::test]
+async fn a_session_that_went_on_in_a_deleted_message_has_no_line() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let first = c.turn(root, "one").await;
+    let (second, answer) = c.turn_with(first, "two", json!({})).await;
+    let nodes = c.nodes(pid).await;
+    let session = sid_of(&nodes, first);
+    assert_eq!(sid_of(&nodes, answer), session);
+    let terminal = Terminal::start();
+    write_open(env.dir.path(), 7, &terminal.has_open(&session).to_string());
+    assert!(is_open(&mut c, root).await);
+    c.parked().await;
+    c.call("node.delete", json!({"node_id": second})).await;
+    went_on(&mut c, root).await;
+
+    let next = c.turn(first, "three").await;
+    let own = sid_of(&c.nodes(pid).await, next);
+    assert_ne!(own, session);
+    let line = line_of(&mut c, root).await;
+    let end = format!(" claude --resume '{own}'");
+    assert!(line.ends_with(&end), "{line}");
+}
+
+#[tokio::test]
+async fn a_session_that_went_on_in_a_branch_is_not_the_chats_again_when_that_is_gone() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    let terminal = Terminal::start();
+    for end_of_branch in ["node.delete", "chat.clear"] {
+        let chat = c.new_chat(pid).await;
+        let first = c.turn(chat, "one").await;
+        let draft = draft_below(&mut c, pid, first).await;
+        let (branch, of_branch) = c.turn_with(draft, "two", json!({})).await;
+        let nodes = c.nodes(pid).await;
+        let session = sid_of(&nodes, of_branch);
+        assert_eq!(sid_of(&nodes, first), session, "it took the process over");
+        write_open(env.dir.path(), 7, &terminal.has_open(&session).to_string());
+        assert!(is_open(&mut c, branch).await);
+        c.parked().await;
+        c.call(end_of_branch, json!({"node_id": branch})).await;
+        went_on(&mut c, chat).await;
+    }
+}
+
+#[tokio::test]
+async fn a_branch_of_a_side_question_has_a_line_from_its_first_own_message_on() {
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let first = c.turn(root, "one").await;
+    let ask = json!({"node_id": first, "prompt": "Why?"});
+    let aside = c.call("aside.ask", ask).await["id"].as_i64().unwrap();
+    c.aside_done(aside).await;
+    let made = c.call("aside.branch", json!({"aside_id": aside})).await;
+    let branch = made["branch_node_id"].as_i64().unwrap();
+    let nodes = c.nodes(pid).await;
+    let answer = nodes.iter().find(|n| n.parent_id == Some(branch)).unwrap();
+    let terminal = Terminal::start();
+    for (name, reply) in [(7, first), (8, answer.id)] {
+        let entry = terminal.has_open(&sid_of(&nodes, reply)).to_string();
+        write_open(env.dir.path(), name, &entry);
+    }
+    assert!(is_open(&mut c, root).await, "the chat keeps its own");
+    went_on(&mut c, branch).await;
+
+    let next = c.turn(answer.id, "go on").await;
+    let own = sid_of(&c.nodes(pid).await, next);
+    assert_ne!(own, sid_of(&nodes, answer.id));
+    let line = line_of(&mut c, branch).await;
+    let end = format!(" claude --resume '{own}'");
+    assert!(line.ends_with(&end), "{line}");
+}
+
 #[tokio::test]
 async fn a_running_reply_has_its_line() {
     let env = Env::new("deny").await;
