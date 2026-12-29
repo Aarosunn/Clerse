@@ -54,8 +54,9 @@ pub(crate) async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDesc
         .map_err(internal)?
         .ok_or_else(|| internal("chat's project is missing"))?;
 
-    let chain =
-        describe_chain(app, chat_id)?.ok_or_else(|| bad_request("nothing to describe yet"))?;
+    let epoch = app.store.window_epoch(chat_id).map_err(internal)?;
+    let chain = describe_chain(app, chat_id, epoch)?
+        .ok_or_else(|| bad_request("nothing to describe yet"))?;
     let fork = btw::resolve_fork(app, &chain)?;
 
     {
@@ -129,6 +130,13 @@ pub(crate) async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDesc
         ));
     };
 
+    let _order = app.clear_changes();
+    if app.store.window_epoch(chat_id).map_err(internal)? != epoch {
+        return Err(RpcError::new(
+            ErrorCode::Busy,
+            "the chat session changed while chat.describe was running",
+        ));
+    }
     store_agent_description(
         app,
         chat_id,
@@ -139,8 +147,7 @@ pub(crate) async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDesc
     Ok(ChatDescribed { description })
 }
 
-fn describe_chain(app: &Arc<App>, chat_id: NodeId) -> Result<Option<Vec<Step>>, RpcError> {
-    let epoch = app.store.window_epoch(chat_id).map_err(internal)?;
+fn describe_chain(app: &App, chat_id: NodeId, epoch: u32) -> Result<Option<Vec<Step>>, RpcError> {
     if let Some(tip) = app.store.line_tip(chat_id).map_err(internal)? {
         let chain = app.store.context(tip).map_err(internal)?;
         let epoch_chain = crate::features::clear::epoch_suffix(&chain, epoch);
