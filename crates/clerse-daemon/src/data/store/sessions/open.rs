@@ -9,7 +9,8 @@ use std::collections::HashSet;
 const KNOWN: &str = "SELECT session FROM (
     SELECT claude_session_id AS session FROM nodes
     UNION ALL SELECT claude_session_id FROM asides
-    UNION ALL SELECT session_id FROM replaced_sessions)";
+    UNION ALL SELECT session_id FROM replaced_sessions
+    UNION ALL SELECT session_id FROM wiped_sessions)";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Opened {

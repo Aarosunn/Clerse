@@ -476,13 +476,13 @@ fn take_window(db: &Connection, from: NodeId, to: NodeId) -> DbResult<Vec<Projec
     Ok(changed)
 }
 
-fn is_erased(db: &Connection, chat: NodeId) -> DbResult<bool> {
+pub(super) fn is_erased(db: &Connection, chat: NodeId) -> DbResult<bool> {
     let marked = "SELECT EXISTS (
         SELECT 1 FROM settings WHERE scope = 'node:' || ?1 AND key = 'erased')";
     db.query_row(marked, [chat], |r| r.get(0))
 }
 
-fn wipe_on(db: &Connection, id: WipeId) -> DbResult<Option<Wipe>> {
+pub(super) fn wipe_on(db: &Connection, id: WipeId) -> DbResult<Option<Wipe>> {
     db.prepare_cached("SELECT chat_id, heir_id, wiped_at FROM wipes WHERE id = ?1")?
         .query_row([id], |r| {
             Ok(Wipe {

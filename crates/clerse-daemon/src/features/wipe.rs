@@ -1,14 +1,14 @@
 use super::open_sessions::others_with_session_open;
 use super::{accounts, canvas_chats, chat, inbox, mode, saved_prompts, transcripts, views};
 use crate::App;
-use crate::data::store::{Moved, now_ms};
+use crate::data::store::{DbResult, Moved, now_ms};
 use crate::drivers::process::guard;
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start::not_hidden;
 use crate::features::agents::refuse_agents_chat;
 use crate::features::clear::a_reply_runs;
 use clerse_protocol::{
-    AgentStatus, Driver, ErrorCode, Event, Node, NodeId, ProjectId, RpcError, ShellStatus,
+    AgentStatus, Driver, ErrorCode, Event, Node, NodeId, ProjectId, RpcError, ShellStatus, ViewId,
     WaitingWipe, WipeId, Wiped,
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -185,6 +185,41 @@ pub(crate) fn list(app: &App) -> Result<Vec<WaitingWipe>, RpcError> {
         });
     }
     Ok(waiting)
+}
+
+pub(crate) fn erase_due(app: &App, now: i64) {
+    match erase_wiped_by(app, now - WAITS_MS) {
+        Ok(cards) => views::announce(app, cards),
+        Err(e) => {
+            let why = sqlite_code(&e);
+            eprintln!("clerse-daemon: the wiped chats could not be read ({why})");
+        }
+    }
+    if let Err(e) = app.store.tidy_erased() {
+        let why = sqlite_code(&e);
+        eprintln!("clerse-daemon: what was erased may still be in the database's log file ({why})");
+    }
+}
+
+fn erase_wiped_by(app: &App, wiped_by: i64) -> DbResult<Vec<ViewId>> {
+    let mut cards = vec![];
+    for wipe in app.store.wipes()?.iter().filter(|w| w.wiped_at <= wiped_by) {
+        match app.store.erase_wipe(wipe.id, wiped_by) {
+            Ok(erased) => cards.extend(erased.into_iter().flat_map(|e| e.rewritten_cards)),
+            Err(e) => {
+                let (id, why) = (wipe.id, sqlite_code(&e));
+                eprintln!("clerse-daemon: wipe {id} is not erased ({why}): tried again in an hour");
+            }
+        }
+    }
+    Ok(cards)
+}
+
+fn sqlite_code(e: &rusqlite::Error) -> String {
+    let code = e.sqlite_error().map(|e| e.extended_code);
+    code.map_or("no SQLite code".into(), |code| {
+        format!("SQLite code {code}")
+    })
 }
 
 #[cfg(test)]
