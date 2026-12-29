@@ -285,7 +285,7 @@ fn store_planned(
 ) -> Result<Stored, RpcError> {
     let _mode_order = app.mode_changes();
     let _clear_order = app.clear_changes();
-    if let Some(reply) = plan.uses_up()
+    if let Some(reply) = plan.goes_on_once_from()
         && (app.store.resume_point(reply).map_err(internal)?).is_none()
     {
         *plan = self::plan(app, place, plan.epoch, &asked, plan.setup.folders.clone())?;

@@ -180,6 +180,18 @@ impl Folders {
         self.others.iter().chain(clerse)
     }
 
+    pub(crate) fn also_in(&self, driver: Driver) -> Result<Vec<String>, Gone> {
+        let mut all = vec![];
+        for folder in self.added().map(Folder::real) {
+            folder_is_there(folder, driver)?;
+            let path = folder.display().to_string();
+            if folder != self.works_in.real() && !all.contains(&path) {
+                all.push(path);
+            }
+        }
+        Ok(all)
+    }
+
     pub(crate) fn where_rules_go(&self) -> Option<String> {
         if self.works_in_clerse() || !matches!(self.rules_go, RulesGo::Clerse | RulesGo::Linked) {
             return None;

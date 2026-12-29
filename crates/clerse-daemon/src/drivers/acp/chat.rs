@@ -13,6 +13,7 @@ use super::wire::{
 };
 use crate::App;
 use crate::control::permissions::{Say, Verdict};
+use crate::data::store::DbResult;
 use crate::drivers::codex::asks::{choices, words};
 use crate::drivers::event::{AskId, ContextNow, DriverEvent, End, ToolEnd, ToolStart, TurnEnd};
 use crate::drivers::rpc::event::usage;
@@ -22,10 +23,11 @@ use crate::drivers::{
 use crate::features::accounts::{self, Cli};
 use crate::features::attachments::text_block;
 use crate::features::figures::HOW_TO_DRAW;
-use clerse_protocol::{AttachmentInput, AttachmentKind, EndReason, PermissionMode, ToolKind};
+use clerse_protocol::{
+    AttachmentInput, AttachmentKind, EndReason, NodeId, PermissionMode, Role, ToolKind,
+};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
 use std::pin::pin;
 use std::sync::Arc;
 use std::task::{Context, Waker};
@@ -80,8 +82,7 @@ pub(crate) struct AcpSession {
     app: Arc<App>,
     cli: Cli,
     launch: Launch,
-    access: Access,
-    cwd: PathBuf,
+    options: SessionOptions,
     conversation: Option<Conversation>,
     session_id: String,
     settings: Settings,
@@ -91,6 +92,7 @@ pub(crate) struct AcpSession {
     sent: u64,
     fresh: Option<bool>,
     tells_of_figures: bool,
+    tells_where_rules_go: bool,
     stop_wanted: bool,
     stopping: bool,
     deaf: bool,
@@ -138,13 +140,28 @@ impl AcpSession {
             message: explain(app, cli, &launch, &e),
             log: Some(e.for_log(NAME)),
         };
+        let options = SessionOptions {
+            cwd: setup.cwd().into(),
+            also_in: setup.folders.also_in(cli.driver)?,
+            model: None,
+            effort: None,
+            access,
+            mcp_servers: Vec::new(),
+        };
         let connection = (app.agy.get(&launch).await).map_err(failed)?;
+        let user = connection.users.clone();
+        let open = opening(app, &connection, &options, origin).await?;
+        let was_told = match origin {
+            Origin::New | Origin::Fork { .. } => false,
+            Origin::Continue {
+                session_id, after, ..
+            } => heard_a_message(app, *after, session_id),
+        };
         let mut session = Self {
             app: app.clone(),
             cli: cli.clone(),
             launch: launch.clone(),
-            access,
-            cwd: setup.cwd().into(),
+            options,
             conversation: None,
             session_id: String::new(),
             settings: Settings::default(),
@@ -153,7 +170,8 @@ impl AcpSession {
             phase: Phase::Idle,
             sent: 0,
             fresh: Some(matches!(origin, Origin::Continue { .. })),
-            tells_of_figures: setup.figures && *origin == Origin::New,
+            tells_of_figures: setup.figures && !was_told && !matches!(open, Open::Fork { .. }),
+            tells_where_rules_go: !was_told,
             stop_wanted: false,
             stopping: false,
             deaf: false,
@@ -166,31 +184,10 @@ impl AcpSession {
             ready: VecDeque::new(),
             gone: None,
             work: JoinSet::new(),
-            user: connection.users.clone(),
+            user,
             connection,
         };
-        let open = match origin {
-            Origin::New => Open::New,
-            Origin::Continue { session_id, .. } => Open::Resume {
-                session_id: session_id.clone(),
-            },
-            Origin::Fork { .. } => {
-                let why = format!("{NAME} makes no copy of a conversation");
-                return Err(NotOpen::SessionGone(why));
-            }
-        };
-        if let Open::Resume { session_id } = &open {
-            if !session.connection.agent().resume {
-                let why = format!("this version of {NAME} cannot go on with a chat");
-                return Err(NotOpen::SessionGone(why));
-            }
-            if session.connection.has_open(session_id) {
-                let why = "another chat goes on with this conversation";
-                return Err(NotOpen::SessionGone(why.into()));
-            }
-        }
-        let options = session.options(None, None);
-        match Conversation::open(&session.connection, &open, &options).await {
+        match Conversation::open(&session.connection, &open, &session.options).await {
             Ok((opened, conversation)) => {
                 app.agy.heard(&launch, &opened.settings);
                 session.default = (
@@ -201,31 +198,12 @@ impl AcpSession {
                 session.settings = opened.settings;
                 session.conversation = Some(conversation);
             }
-            Err(e)
-                if is_session_gone(&e)
-                    || matches!(
-                        &e,
-                        Error::Refused {
-                            method: "session/resume",
-                            ..
-                        }
-                    ) && !is_signed_out(&e) =>
-            {
+            Err(e) if is_session_gone(&e) || does_not_go_on(&e) && !is_signed_out(&e) => {
                 return Err(NotOpen::SessionGone(app.agy.explain(&launch, &e)));
             }
             Err(e) => return Err(failed(e).into()),
         }
         Ok(session)
-    }
-
-    fn options(&self, model: Option<String>, effort: Option<String>) -> SessionOptions {
-        SessionOptions {
-            cwd: self.cwd.clone(),
-            model,
-            effort,
-            access: self.access,
-            mcp_servers: Vec::new(),
-        }
     }
 
     fn lost(&mut self, why: String) {
@@ -505,7 +483,7 @@ impl AcpSession {
     }
 
     fn mode(&mut self, mode: String) {
-        if self.access.covers(&mode) {
+        if self.options.access.covers(&mode) {
             if self.settings.mode.as_ref() != Some(&mode) {
                 self.say_stricter(&mode);
             }
@@ -530,7 +508,7 @@ impl AcpSession {
         };
         let number = ask.id;
         self.asks.insert(id, Asked { number, questions });
-        let folder = self.cwd.to_string_lossy();
+        let folder = self.options.cwd.to_string_lossy();
         (self.ready).push_back(DriverEvent::Ask(present(id, ask, &folder)));
     }
 
@@ -661,20 +639,28 @@ impl Session for AcpSession {
         let (model, effort) = self.default.clone();
         self.effort_named |= setup.effort.is_some();
         let effort = effort.filter(|_| self.effort_named);
-        let options = self.options(
-            setup.model.clone().or(model),
-            setup.effort.clone().or(effort),
-        );
+        self.options.model = setup.model.clone().or(model);
+        self.options.effort = setup.effort.clone().or(effort);
+        let options = self.options.clone();
         let (connection, session) = (self.connection.clone(), self.session_id.clone());
         let text = text(prompt);
         (self.worked, self.is_command) = (false, text.starts_with('/'));
-        let tells = !self.is_command && std::mem::take(&mut self.tells_of_figures);
-        let along = tells.then(|| text_block(&about_figures()));
+        let (mut before, mut after) = (None, None);
+        if !self.is_command {
+            before = std::mem::take(&mut self.tells_where_rules_go)
+                .then(|| setup.folders.where_rules_go())
+                .flatten()
+                .map(|line| from_the_app("where new rules go", line));
+            after = std::mem::take(&mut self.tells_of_figures)
+                .then(|| from_the_app("figures", HOW_TO_DRAW.into()));
+        }
         let now = self.settings.clone();
         self.work.spawn(async move {
             let sent = async {
                 let now = connection.configure(&session, now, &options).await?;
-                connection.prompt(&session, &text, along).await?;
+                let texts = [before.as_deref(), Some(&text), after.as_deref()];
+                let texts: Vec<_> = texts.into_iter().flatten().collect();
+                connection.prompt(&session, &texts).await?;
                 Ok(now)
             };
             Done::Sent(sent.await)
@@ -758,13 +744,102 @@ pub(super) fn signed_out(app: &App, cli: &Cli) -> String {
     format!("{NAME} is signed out. Run `{run}` in a terminal and sign in there")
 }
 
-fn about_figures() -> AttachmentInput {
-    AttachmentInput {
-        kind: AttachmentKind::Note,
-        name: "Not from the user, but from the app: figures".into(),
-        media_type: None,
-        data: HOW_TO_DRAW.into(),
+async fn opening(
+    app: &App,
+    connection: &Connection,
+    options: &SessionOptions,
+    origin: &Origin,
+) -> Result<Open, NotOpen> {
+    let agent = connection.agent();
+    if !options.also_in.is_empty() && !agent.additional_directories {
+        return Err(NotOpen::Failed(Gone {
+            reason: EndReason::CliError,
+            message: format!(
+                "{NAME} {} can work in one folder only, but this chat also has {}. Nothing was \
+                 sent. Update {NAME}, or pick another account, then send again.",
+                agent.version,
+                options.also_in.join(", ")
+            ),
+            log: Some("it takes no additionalDirectories".into()),
+        }));
     }
+    let gone = |why: &str| {
+        let which = format!("{NAME} {}", agent.version);
+        Err(NotOpen::SessionGone(format!("{which} {why}")))
+    };
+    match origin {
+        Origin::New => Ok(Open::New),
+        Origin::Fork {
+            session_id,
+            moves: true,
+            ..
+        } if agent.fork => Ok(Open::Fork {
+            session_id: session_id.clone(),
+        }),
+        Origin::Fork { .. } => gone("makes no copy of this conversation"),
+        Origin::Continue { .. } if !agent.resume => gone("cannot go on with a chat"),
+        Origin::Continue {
+            session_id, after, ..
+        } => {
+            let parked_is_ended = || app.live.end_resting(|tip| tip == *after);
+            if connection.has_open(session_id) && !parked_is_ended() {
+                return gone("goes on with this conversation in another chat");
+            }
+            if !connection.has_left(session_id).await {
+                return gone("did not close this conversation");
+            }
+            Ok(Open::Resume {
+                session_id: session_id.clone(),
+            })
+        }
+    }
+}
+
+fn does_not_go_on(e: &Error) -> bool {
+    matches!(
+        e,
+        Error::Refused {
+            method: "session/resume" | "session/fork",
+            ..
+        } | Error::BadReply {
+            method: "session/fork"
+        }
+    )
+}
+
+fn heard_a_message(app: &App, reply: NodeId, session: &str) -> bool {
+    let look = || -> DbResult<bool> {
+        let mut was_replayed = false;
+        for step in app.store.context(reply)?.iter().rev() {
+            let Some(node) = app.store.get_node(step.id)? else {
+                return Ok(true);
+            };
+            let is_command = || {
+                let c = &node.content;
+                c.text.starts_with('/') && c.attachments.is_empty() && c.written_by.is_none()
+            };
+            match node.role {
+                Role::Assistant if node.claude_session_id.as_deref() != Some(session) => break,
+                Role::Assistant => was_replayed = node.content.replayed.is_some(),
+                Role::User if was_replayed || !is_command() => return Ok(true),
+                Role::User | Role::Unknown => {}
+            }
+        }
+        Ok(false)
+    };
+    look().unwrap_or_else(|e| {
+        eprintln!("clerse-daemon: node {reply}: what {NAME} was told is not known: {e}");
+        true
+    })
+}
+
+fn from_the_app(about: &str, says: String) -> String {
+    text_block(&AttachmentInput {
+        kind: AttachmentKind::Note,
+        name: format!("Not from the user, but from the app: {about}"),
+        media_type: None,
+        data: says,
+    })
 }
 
 fn text(prompt: &Prompt) -> String {

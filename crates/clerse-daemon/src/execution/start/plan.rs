@@ -103,10 +103,14 @@ pub(super) struct Plan {
 }
 
 impl Plan {
-    pub(super) fn uses_up(&self) -> Option<NodeId> {
+    pub(super) fn goes_on_once_from(&self) -> Option<NodeId> {
         let once = drivers::goes_on(self.setup.cli.driver) == GoesOn::Once;
+        self.last.filter(|_| once && self.origin != Origin::New)
+    }
+
+    pub(super) fn uses_up(&self) -> Option<NodeId> {
         let continues = matches!(self.origin, Origin::Continue { .. });
-        self.last.filter(|_| once && continues)
+        self.goes_on_once_from().filter(|_| continues)
     }
 }
 
@@ -138,7 +142,7 @@ fn origin(
             at,
             after: last.id,
         },
-        _ if cut_short || goes_on == GoesOn::Once => Origin::New,
+        _ if cut_short || (goes_on == GoesOn::Once && !itself) => Origin::New,
         at => Origin::Fork {
             session_id,
             at,

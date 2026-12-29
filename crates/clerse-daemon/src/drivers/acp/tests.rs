@@ -182,6 +182,7 @@ fn the_recording_is_understood() {
         ("Antigravity ACP Server", "1.6.0")
     );
     assert!(agent.resume && agent.close);
+    assert!(agent.fork && agent.additional_directories);
 
     let opened = &messages[1]["result"];
     assert!(Open::New.opened(opened).is_some());
@@ -227,6 +228,7 @@ fn the_recording_names_nobody() {
 fn requests_have_the_shape_of_the_protocol() {
     let options = SessionOptions {
         cwd: "/p".into(),
+        also_in: Vec::new(),
         model: None,
         effort: None,
         access: Access::Auto,
@@ -241,8 +243,26 @@ fn requests_have_the_shape_of_the_protocol() {
     assert_eq!(params, expected);
     assert_eq!(resume.opened(&json!({})).as_deref(), Some("s"));
     assert_eq!(Open::New.opened(&json!({})), None);
+    let fork = Open::Fork {
+        session_id: "s".into(),
+    };
+    let options = SessionOptions {
+        also_in: vec!["/a".into(), "/b".into()],
+        ..options
+    };
+    let mut expected = json!({ "cwd": "/p", "mcpServers": [],
+        "additionalDirectories": ["/a", "/b"] });
+    let new = ("session/new", expected.clone());
+    assert_eq!(Open::New.request(&options), new);
+    expected["sessionId"] = json!("s");
+    for (open, method) in [(&fork, "session/fork"), (&resume, "session/resume")] {
+        assert_eq!(open.request(&options), (method, expected.clone()));
+    }
+    let opened = |id: Value| fork.opened(&json!({ "sessionId": id }));
+    assert_eq!(opened(json!("copy")).as_deref(), Some("copy"));
+    assert_eq!((opened(json!("s")), opened(Value::Null)), (None, None));
     assert_eq!(
-        prompt("s", "hi"),
+        prompt("s", &["hi"]),
         json!({ "sessionId": "s", "prompt": [{ "type": "text", "text": "hi" }] })
     );
 }

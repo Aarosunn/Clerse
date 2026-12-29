@@ -758,9 +758,7 @@ async fn a_saved_prompt_is_not_sent_in_a_line_that_became_another_window_meanwhi
     assert_eq!(app.store.saved_prompts(chat).unwrap(), [saved]);
 }
 
-#[tokio::test]
-async fn of_two_messages_planned_for_one_agy_session_the_second_stored_takes_the_history() {
-    let (_dir, app, [.., answer]) = chat();
+fn answered_by_agy(app: &App, answer: NodeId) {
     let account = (app.store)
         .add_account(&crate::data::store::AccountRow {
             id: 0,
@@ -775,17 +773,33 @@ async fn of_two_messages_planned_for_one_agy_session_the_second_stored_takes_the
     reply.claude_session_id = Some("s".into());
     app.store.save_node(&reply).unwrap();
     app.store.set_resume_point(answer, "m").unwrap();
+}
+
+fn plan_a_branch(
+    app: &Arc<App>,
+    answer: NodeId,
+    works_in: &str,
+) -> (Place, Plan, Request, TurnSlot) {
+    let asked = Request {
+        new_window: Some(NewBranch {
+            mode: PermissionMode::Auto,
+            aside: None,
+        }),
+        ..send_from(answer)
+    };
+    let (mut place, wrong) = find(app, &asked).unwrap();
+    let (slot, epoch) = claim(app, &mut place, wrong).unwrap();
+    let folders = Folders::unread(works_in.as_ref());
+    let plan = super::plan(app, &place, epoch, &asked, folders).unwrap();
+    (place, plan, asked, slot)
+}
+
+#[tokio::test]
+async fn of_two_messages_planned_for_one_agy_session_the_second_stored_takes_the_history() {
+    let (_dir, app, [.., answer]) = chat();
+    answered_by_agy(&app, answer);
     let planned = || {
-        let asked = Request {
-            new_window: Some(NewBranch {
-                mode: PermissionMode::Auto,
-                aside: None,
-            }),
-            ..send_from(answer)
-        };
-        let (mut place, wrong) = find(&app, &asked).unwrap();
-        let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
-        let plan = plan(&app, &place, epoch, &asked).unwrap();
+        let (place, plan, asked, slot) = plan_a_branch(&app, answer, "/tmp/turns");
         assert_eq!(plan.uses_up(), Some(answer));
         (place, plan, asked, slot)
     };
@@ -797,4 +811,25 @@ async fn of_two_messages_planned_for_one_agy_session_the_second_stored_takes_the
     assert_eq!(told[0], (Some(answer), "mine".into()));
     assert_eq!(told[1].0, None);
     assert!(told[1].1.contains("hi"), "{}", told[1].1);
+}
+
+#[tokio::test]
+async fn a_move_planned_before_the_agy_session_goes_on_takes_the_history() {
+    let (_dir, app, [.., answer]) = chat();
+    answered_by_agy(&app, answer);
+    let goes_on = plan_a_branch(&app, answer, "/tmp/turns");
+    let moves = plan_a_branch(&app, answer, "/tmp/there");
+    let copy = Origin::Fork {
+        session_id: "s".into(),
+        at: Some("m".into()),
+        moves: true,
+    };
+    assert_eq!((&moves.1.origin, moves.1.uses_up()), (&copy, None));
+    let [first, second] = [goes_on, moves].map(|(mut place, mut plan, asked, slot)| {
+        store_planned(&app, &mut place, &mut plan, asked, &slot).unwrap();
+        plan
+    });
+    assert_eq!(first.uses_up(), Some(answer));
+    assert_eq!(second.origin, Origin::New);
+    assert!(second.told.text.contains("hi"), "{}", second.told.text);
 }
