@@ -15,7 +15,7 @@ use crate::execution::turn::{add_own_turn, stop_pending};
 use crate::features::accounts::Cli;
 use crate::features::agents::TurnAgents;
 use crate::features::shells::{Busy, Running};
-use crate::features::{chat, commands, mode, reports, usage};
+use crate::features::{chat, commands, mode, reports, session_line, usage};
 use clerse_protocol::{
     AgentStatus, EndReason, ErrorCode, Event, NodeId, PermissionMode, ProjectId, RpcError,
 };
@@ -140,6 +140,9 @@ impl Pool {
             tokio::pin!(changed);
             changed.as_mut().enable();
             let settling = pool.rest().settling.contains_key(&tip);
+            if !own && session_line::may_be_open_elsewhere(app, tip).await {
+                return None;
+            }
             if let Some(w) = Self::take(app, tip, own, wanted).await {
                 return Some(w);
             }
