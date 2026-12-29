@@ -1495,7 +1495,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             answer,
             seen,
         } => {
-            let folder = Folder::asked(app, project_id, path)?;
+            let is_turned_unseen = path.is_some() && seen.is_none();
+            let mut folder = Folder::asked(app, project_id, path)?;
+            if is_turned_unseen {
+                folder = folder.not_behind_a_link();
+            }
             let seen = seen.as_deref();
             to_value(folder::answer(
                 app, project_id, &folder, driver, answer, seen,

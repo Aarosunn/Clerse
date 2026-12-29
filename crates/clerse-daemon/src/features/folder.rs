@@ -71,6 +71,13 @@ impl Folder {
         }
     }
 
+    pub(crate) fn not_behind_a_link(self) -> Self {
+        match self.named == self.real {
+            true => self,
+            false => Self::unread(&self.named),
+        }
+    }
+
     pub(crate) fn unread(path: &Path) -> Self {
         Self {
             named: path.to_owned(),
@@ -89,10 +96,6 @@ impl Folder {
 
     pub(crate) fn is_there(&self) -> bool {
         self.is_resolved
-    }
-
-    fn is(&self, other: &Folder) -> bool {
-        (&self.real, self.is_resolved) == (&other.real, other.is_resolved)
     }
 
     fn path(&self) -> Result<&str, RpcError> {
@@ -232,12 +235,15 @@ pub(crate) fn answer(
             "Antigravity reads these files itself: Clerse cannot switch them off",
         ));
     }
-    if !folder.is_resolved {
-        return Err(bad_request(format!(
-            "{path} cannot be looked at now, so no answer is taken: is it there, and its drive connected?"
-        )));
-    }
     let is_shown = seen.is_some();
+    let not_taken = || {
+        bad_request(format!(
+            "{path} cannot be looked at now, so no answer is taken: is it there, no link by now, and its drive connected?"
+        ))
+    };
+    if !folder.is_resolved && (is_shown || claude == FolderChoice::Yes) {
+        return Err(not_taken());
+    }
     let seen = seen.map(serde_json::from_str::<Card>);
     if matches!(&seen, Some(Ok(card)) if card.folder != path) {
         return get(app, id, folder, driver);
@@ -249,13 +255,13 @@ pub(crate) fn answer(
     });
     let all = folders(app)?.into_iter();
     let its: Vec<ProjectId> = all
-        .filter(|(_, f)| f.is(folder))
+        .filter(|(_, f)| f.real == folder.real)
         .map(|(id, _)| id)
         .collect();
     {
         let _order = app.workspace_changes();
         let same = now.filter(|(now, seen)| now.shown() == seen.shown);
-        let old = stored(app, folder, driver)?;
+        let old = kept(app, folder, driver)?;
         let mut new = Answer::new(claude, None);
         new.at = now_ms();
         match (same, claude) {
@@ -287,11 +293,15 @@ pub(crate) fn answer(
             (None, _) => new.seen = old.and_then(|a| a.seen),
         }
         let value = json!(new);
-        app.store
-            .set_folder_answer(path, driver, &value)
-            .map_err(internal)?;
+        let is_kept = match folder.is_resolved {
+            true => (app.store.set_folder_answer(path, driver, &value)).map(|()| true),
+            false => app.store.change_folder_answer(path, driver, &value),
+        };
+        if !is_kept.map_err(internal)? {
+            return Err(not_taken());
+        }
         for (idle, _, setup) in app.live.list() {
-            if setup.cli.driver == driver && setup.folders.all().any(|f| f.is(folder)) {
+            if setup.cli.driver == driver && setup.folders.all().any(|f| f.real == folder.real) {
                 app.live.expire(idle);
             }
         }
@@ -592,9 +602,13 @@ impl Answer {
     }
 }
 
-fn stored(app: &App, folder: &Folder, driver: Driver) -> Result<Option<Answer>, RpcError> {
+fn kept(app: &App, folder: &Folder, driver: Driver) -> Result<Option<Answer>, RpcError> {
     let value = app.store.folder_answer(folder.path()?, driver);
-    let answer = value.map_err(internal)?.and_then(Answer::parse);
+    Ok(value.map_err(internal)?.and_then(Answer::parse))
+}
+
+fn stored(app: &App, folder: &Folder, driver: Driver) -> Result<Option<Answer>, RpcError> {
+    let answer = kept(app, folder, driver)?;
     Ok(answer.filter(|a| folder.is_resolved || a.claude == FolderChoice::No))
 }
 
