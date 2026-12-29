@@ -276,3 +276,51 @@ fn words_below_a_line_can_be_undone() {
     editor.redo();
     assert_eq!(editor.state(), &after);
 }
+
+#[test]
+fn words_pasted_behind_a_power_stay_out_of_it() {
+    let pasted = |keys: &str, text: &str| {
+        let mut editor = typed(keys);
+        editor.paste(text);
+        editor.text()
+    };
+    for (keys, text, saved) in [
+        ("x^2", " is the area", "\\(x^2\\) is the area"),
+        ("x^2", "3 is the area", "\\(x^{23}\\) is the area"),
+        ("x^2", "+1", "\\(x^2\\)+1"),
+        ("x^2", "'s graph", "\\(x^2\\)'s graph"),
+        ("x^2", ", where", "\\(x^2\\), where"),
+        ("x^2", "\u{2014}which", "\\(x^2\\)\u{2014}which"),
+        ("x^2", "\u{2264} 3", "\\(x^2\\)\u{2264} 3"),
+        ("x^2", "é is", "\\(x^{2é}\\) is"),
+        ("x_1", " is the first", "\\(x_1\\) is the first"),
+        ("x_1", "(t) is", "\\(x_1\\)(t) is"),
+        ("x^2", "(a + b) is", "\\(x^{2(a + b)}\\) is"),
+        ("x^2", ".5 is", "\\(x^{2.5}\\) is"),
+        ("x^2", ". Then", "\\(x^2\\). Then"),
+        ("y = 1/x^2", "+1", "\\(y = \\frac{1}{x^2+1}\\)"),
+        ("y = 1/x^2", " is", "\\(y = \\frac{1}{x^2}\\) is"),
+        ("y^2 = sum_i", "=1, ok", "\\(y^2 = \\sum_{i=1}\\), ok"),
+        ("x^2", "!= 3", "\\(x^2\\)!= 3"),
+        ("x^2", "\\(\\frac{1}{2}\\) is", "\\(x^{2\\frac{1}{2}}\\) is"),
+        ("x^2", "\\(\\frac{1}{2}\\)", "\\(x^{2\\frac{1}{2}}\\)"),
+        ("x^", " is the area", "\\(x^{ is the area}\\)"),
+        ("x^", "\\(\\frac{1}{2}\\)", "\\(x^{\\frac{1}{2}}\\)"),
+    ] {
+        assert_eq!(pasted(keys, text), saved, "{keys} + {text:?}");
+    }
+    let mut middle = typed("x^23");
+    middle.go(Go::Left, false);
+    middle.paste(" is ");
+    assert_eq!(middle.text(), "\\(x^{2 is 3}\\)");
+    let mut start = typed("x^2");
+    start.go(Go::Left, false);
+    start.paste(" is ");
+    assert_eq!(start.text(), "\\(x^{ is 2}\\)");
+    let mut undone = typed("x^2");
+    undone.paste(" is the area");
+    undone.undo();
+    assert_eq!(undone.text(), "\\(x^2\\)");
+    undone.redo();
+    assert_eq!(undone.text(), "\\(x^2\\) is the area");
+}
