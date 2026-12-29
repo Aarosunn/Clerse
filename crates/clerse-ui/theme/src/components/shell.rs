@@ -204,7 +204,7 @@ pub fn question_sheet(question: impl Into<SharedString>, answers: Vec<AnyElement
         .rounded(u(12.))
         .bg(color(PERM_CARD_BG.claude))
         .border_1()
-        .border_color(color(PERM_CARD_LINE))
+        .border_color(color(PERM_CARD_LINE.claude))
         .child(
             text(TYPE_PERM, PERM_CARD_TEXT)
                 .line_height(gpui::relative(1.45))

@@ -36,9 +36,19 @@ pub struct CardKey {
     pub agent: AgentLook,
 }
 
+fn lit_key(agent: AgentLook) -> (u32, u32) {
+    match agent {
+        AgentLook::Claude | AgentLook::Other => (MODE_REQUEST, MODE_REQUEST_TEXT),
+        AgentLook::Codex | AgentLook::Antigravity => {
+            let own = agent.colours();
+            (own.key, own.key_ink)
+        }
+    }
+}
+
 fn perm_kbd(of: CardKey) -> Div {
     let (bg, fg) = if of.primary {
-        (MODE_REQUEST, MODE_REQUEST_TEXT)
+        lit_key(of.agent)
     } else {
         (of.agent.grey(WAIT_KBD), PERM_CARD_TEXT)
     };
@@ -162,15 +172,20 @@ pub fn question_field(key: impl Into<SharedString>, input: AnyElement, agent: Ag
         )
 }
 
-fn perm_time(time_left: &str, soon: bool) -> Div {
-    mono(TYPE_META, if soon { WAIT_COUNTDOWN } else { PERM_MUTED })
+fn perm_time(time_left: &str, soon: bool, agent: AgentLook) -> Div {
+    let ink = if soon {
+        agent.grey(PERM_LAST_SECONDS)
+    } else {
+        PERM_MUTED
+    };
+    mono(TYPE_META, ink)
         .debug_selector(|| "perm-time".into())
         .flex_none()
         .whitespace_nowrap()
         .child(SharedString::from(time_left.to_string()))
 }
 
-fn perm_header(title: &str, command: &str, time_left: &str, soon: bool) -> Div {
+fn perm_header(ask: &PermAsk) -> Div {
     div()
         .flex()
         .flex_wrap()
@@ -192,9 +207,9 @@ fn perm_header(title: &str, command: &str, time_left: &str, soon: bool) -> Div {
                         .min_w_0()
                         .line_height(relative(PERM_LINE))
                         .whitespace_normal()
-                        .child(SharedString::from(title.to_string())),
+                        .child(SharedString::from(ask.title.to_string())),
                 )
-                .when(!command.is_empty(), |d| {
+                .when(!ask.command.is_empty(), |d| {
                     d.child(
                         mono(TYPE_PERM_CODE, CREAM)
                             .px(u(6.))
@@ -204,12 +219,12 @@ fn perm_header(title: &str, command: &str, time_left: &str, soon: bool) -> Div {
                             .min_w_0()
                             .line_height(relative(PERM_LINE))
                             .whitespace_normal()
-                            .child(SharedString::from(command.to_string())),
+                            .child(SharedString::from(ask.command.to_string())),
                     )
                 }),
         )
-        .when(!time_left.is_empty(), |d| {
-            let time = perm_time(time_left, soon).pt(u(PERM_TIME_DROP));
+        .when(!ask.time_left.is_empty(), |d| {
+            let time = perm_time(ask.time_left, ask.soon, ask.agent).pt(u(PERM_TIME_DROP));
             d.child(time.flex_initial().min_w_0().whitespace_normal())
         })
 }
@@ -226,7 +241,7 @@ fn perm_box(agent: AgentLook) -> Div {
         .rounded(u(9.))
         .bg(color(agent.grey(PERM_CARD_BG)))
         .border_1()
-        .border_color(color(PERM_CARD_LINE))
+        .border_color(color(agent.grey(PERM_CARD_LINE)))
 }
 
 fn perm_place(card: Div) -> Div {
@@ -241,7 +256,7 @@ fn perm_place(card: Div) -> Div {
 pub fn permission_card_with_soon(ask: PermAsk, buttons: Vec<AnyElement>) -> Div {
     perm_place(
         perm_box(ask.agent)
-            .child(perm_header(ask.title, ask.command, ask.time_left, ask.soon))
+            .child(perm_header(&ask))
             .children(ask.preview)
             .child(
                 div()
@@ -345,7 +360,7 @@ pub fn question_card(
                             .child(SharedString::from(question.to_string())),
                     )
                     .when(!time_left.is_empty(), |d| {
-                        d.child(perm_time(time_left, soon).pt(u(PERM_TIME_DROP)))
+                        d.child(perm_time(time_left, soon, agent).pt(u(PERM_TIME_DROP)))
                     }),
             )
             .children(several.map(|keys| {
@@ -405,19 +420,19 @@ pub fn permission_card_reply(
                         .child("Enter sends the reply and denies \u{b7} Esc backs out"),
                 )
                 .child(
-                    perm_button("Back", false)
+                    perm_button("Back", false, ask.agent)
                         .id("perm-reply-back")
                         .on_click(move |_, w, cx| on_back(w, cx)),
                 )
                 .child(
-                    perm_button("Send and deny", true)
+                    perm_button("Send and deny", true, ask.agent)
                         .id("perm-reply-send")
                         .on_click(move |_, w, cx| on_send(w, cx)),
                 ),
         );
     perm_place(
         perm_box(ask.agent)
-            .child(perm_header(ask.title, ask.command, ask.time_left, ask.soon))
+            .child(perm_header(&ask))
             .children(ask.preview)
             .child(reply_box),
     )
@@ -463,7 +478,7 @@ pub fn folder_card(
     )
 }
 
-pub fn perm_button(label: &'static str, go: bool) -> Div {
+pub fn perm_button(label: &'static str, go: bool, agent: AgentLook) -> Div {
     let b = div()
         .flex_none()
         .px(u(10.))
@@ -471,8 +486,9 @@ pub fn perm_button(label: &'static str, go: bool) -> Div {
         .rounded(u(6.))
         .cursor_pointer();
     if go {
-        b.bg(color(MODE_REQUEST))
-            .child(text_w(TYPE_PERM_KEY, MODE_REQUEST_TEXT, WEIGHT_MEDIUM).child(label))
+        let (fill, ink) = lit_key(agent);
+        b.bg(color(fill))
+            .child(text_w(TYPE_PERM_KEY, ink, WEIGHT_MEDIUM).child(label))
     } else {
         b.group("perm-back")
             .hover(|s| s.bg(color_a(PERM_HOVER)))
