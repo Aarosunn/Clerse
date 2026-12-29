@@ -1,9 +1,9 @@
 use std::ops::RangeInclusive;
 
 use super::*;
-use crate::derive::{is_old, relative_time};
+use crate::derive::{is_old, plain_line, relative_time};
 use crate::state::sentence;
-use clerse_protocol::{AllowRule, Driver, FolderChoice, RulesGo, UsageWindow};
+use clerse_protocol::{AllowRule, Driver, FolderAnswered, FolderChoice, RulesGo, UsageWindow};
 use std::path::Path;
 
 pub(super) fn timeout_of(live: &Live) -> u64 {
@@ -229,12 +229,16 @@ pub fn rules_changed(st: &mut MenuState, old: &[AllowRule], new: &[AllowRule]) {
     }
 }
 
-fn folders<'a>(live: &'a Live<'_>) -> impl Iterator<Item = &'a clerse_protocol::FolderAnswered> {
+fn folders<'a>(live: &'a Live<'_>) -> impl Iterator<Item = &'a FolderAnswered> {
     (live.folders.iter()).filter(|f| f.driver == Driver::Claude)
 }
 
-pub(super) fn turn_folder(live: &Live, project_id: ProjectId) -> Option<Action> {
-    let now = folders(live).find(|f| f.project_id == project_id)?;
+pub(super) fn turn_folder(live: &Live, shown: &FolderAnswered) -> Option<Action> {
+    let now = folders(live).find(|f| *f == shown)?;
+    let project_id = match now.project_id {
+        0 => live.projects.first()?.id,
+        its => its,
+    };
     let claude = match now.answer {
         FolderChoice::Yes => FolderChoice::No,
         FolderChoice::No => FolderChoice::Yes,
@@ -247,6 +251,21 @@ pub(super) fn turn_folder(live: &Live, project_id: ProjectId) -> Option<Action> 
         answer: claude,
         seen,
     }))
+}
+
+fn folder_row(live: &Live, f: &FolderAnswered) -> FolderRow {
+    let of_no_workspace = f.path.as_deref().filter(|_| f.project_id == 0);
+    FolderRow {
+        name: match of_no_workspace {
+            Some(path) => {
+                let name = Path::new(path).file_name().and_then(|n| n.to_str());
+                plain_line(name.unwrap_or(path))
+            }
+            None => project_name(live, f.project_id),
+        },
+        path: of_no_workspace.map(|p| plain_line(&crate::state::tildify(p, live.home.as_deref()))),
+        answered: f.clone(),
+    }
 }
 
 fn project_name(live: &Live, id: ProjectId) -> String {
@@ -492,13 +511,7 @@ fn permissions(live: &Live, st: &MenuState) -> Permissions {
             open: st.sheet.when,
         },
         rules: rule_rows(live, st, row),
-        folders: folders(live)
-            .map(|f| FolderRow {
-                project_id: f.project_id,
-                project: project_name(live, f.project_id),
-                used: f.answer == FolderChoice::Yes,
-            })
-            .collect(),
+        folders: folders(live).map(|f| folder_row(live, f)).collect(),
     }
 }
 

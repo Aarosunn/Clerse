@@ -361,9 +361,9 @@ pub struct Permissions {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FolderRow {
-    pub project_id: i64,
-    pub project: String,
-    pub used: bool,
+    pub name: String,
+    pub path: Option<String>,
+    pub answered: clerse_protocol::FolderAnswered,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -1161,6 +1161,98 @@ fn the_permissions_page_rows_send_their_clicks(cx: &mut TestAppContext) {
     assert!(last.right() < row.right(), "{last:?} in {row:?}");
 }
 
+fn answers_about(paths: &[&str]) -> (MenuScene, Vec<Click>) {
+    use clerse_protocol::{Driver, FolderAnswered, FolderChoice};
+    let row = |path: &&str| FolderRow {
+        name: path.rsplit('/').next().unwrap().into(),
+        path: Some(path.to_string()),
+        answered: FolderAnswered {
+            project_id: 0,
+            path: Some(path.to_string()),
+            driver: Driver::Claude,
+            answer: FolderChoice::No,
+        },
+    };
+    let rows: Vec<_> = paths.iter().map(row).collect();
+    let clicks = rows.iter().map(|r| Click::Folder(r.answered.clone()));
+    let clicks = clicks.collect();
+    let mut scene = menu_fixtures::load("hub-settings-permissions").unwrap();
+    let Some(Overlay::Settings(sheet)) = &mut scene.overlay else {
+        panic!("no settings");
+    };
+    let Page::Permissions(page) = &mut sheet.page else {
+        panic!("another page");
+    };
+    page.folders = rows;
+    (scene, clicks)
+}
+
+#[gpui::test]
+fn each_answer_about_a_repo_has_its_path_and_its_own_button_on_the_page(cx: &mut TestAppContext) {
+    let long = "long-".repeat(40);
+    let (scene, clicks) = answers_about(&["/code/api", "/work/api", &format!("/{long}/{long}")]);
+    let (view, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    let got = clicks_of(&view, cx);
+    for width in [1600., 640.] {
+        cx.simulate_resize(size(px(width), px(1000.)));
+        cx.run_until_parked();
+        let page = cx.debug_bounds("settings-folders").expect("the part");
+        for [row, path, button] in [
+            [
+                "settings-folder-0",
+                "settings-folder-path-0",
+                "settings-folder-answer-0",
+            ],
+            [
+                "settings-folder-1",
+                "settings-folder-path-1",
+                "settings-folder-answer-1",
+            ],
+            [
+                "settings-folder-2",
+                "settings-folder-path-2",
+                "settings-folder-answer-2",
+            ],
+        ] {
+            let [row, path, button] = [row, path, button].map(|s| cx.debug_bounds(s).expect(s));
+            assert_eq!(row.size.height, px(52.));
+            assert!(row.right() < page.right(), "{width}: {row:?} in {page:?}");
+            assert_eq!(button.right(), row.right() - px(8.), "{width}");
+            assert!(path.size.width > px(40.), "{width}: {path:?}");
+            assert!(
+                path.right() <= button.left(),
+                "{width}: {path:?}, {button:?}"
+            );
+            cx.simulate_click(button.center(), Modifiers::default());
+            cx.run_until_parked();
+        }
+        assert_eq!(got.take(), clicks, "{width}");
+    }
+}
+
+#[gpui::test]
+fn a_press_on_a_folders_answer_never_ends_on_the_one_that_took_its_place(cx: &mut TestAppContext) {
+    let (scene, clicks) = answers_about(&["/work/api"]);
+    let (view, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let got = clicks_of(&view, cx);
+    let at = cx
+        .debug_bounds("settings-folder-answer-0")
+        .unwrap()
+        .center();
+    let left = gpui::MouseButton::Left;
+    for (then, says) in [(["/work/api"], clicks), (["/code/api"], vec![])] {
+        cx.simulate_mouse_down(at, left, Modifiers::default());
+        let (scene, _) = answers_about(&then);
+        view.update(cx, |v, cx| v.set_scene(scene, cx));
+        cx.run_until_parked();
+        cx.simulate_mouse_up(at, left, Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(got.take(), says, "{then:?}");
+    }
+}
+
 #[gpui::test]
 fn the_open_choice_picks_on_a_press_and_closes_on_one_outside(cx: &mut TestAppContext) {
     let scene = menu_fixtures::load("hub-settings-dropdown").unwrap();

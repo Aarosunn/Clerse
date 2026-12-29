@@ -9,7 +9,7 @@ use crate::hub::live::{
     Click, FIGURES, QUESTIONS, SheetAction, SheetUi, slider_value, track_fraction,
 };
 use crate::hub::model::*;
-use clerse_protocol::AccountId;
+use clerse_protocol::{AccountId, FolderAnswered, FolderChoice};
 use clerse_theme::components::*;
 use clerse_theme::motion;
 use clerse_theme::tokens::*;
@@ -297,17 +297,28 @@ fn replies(draws: bool, tx: &Tx) -> Div {
 
 fn folders(rows: &[FolderRow], tx: &Tx) -> Div {
     let row = |(i, r): (usize, &FolderRow)| {
-        let (tx, id) = (tx.clone(), r.project_id);
+        let about = match &r.answered {
+            FolderAnswered {
+                project_id: 0,
+                path: Some(path),
+                ..
+            } => path.clone(),
+            of_workspace => of_workspace.project_id.to_string(),
+        };
+        let used = r.answered.answer == FolderChoice::Yes;
         let answer = div()
-            .id(("settings-folder-answer", id as usize))
-            .debug_selector(move || format!("settings-folder-answer-{id}"))
+            .id(SharedString::from(format!(
+                "settings-folder-answer-{about}"
+            )))
+            .debug_selector(move || format!("settings-folder-answer-{i}"))
+            .flex_none()
             .px(u(10.))
             .py(u(4.))
             .rounded(u(6.))
             .cursor_pointer()
             .hover(|s| s.bg(color_a(CHOICE_HOVER_A)))
-            .on_click(move |_, w, cx| tx.send(Click::Folder(id), w, cx))
-            .child(text(TYPE_MONO_CODE, TEXT).child(if r.used { "used" } else { "left out" }));
+            .on_click(tx.on(Click::Folder(r.answered.clone())))
+            .child(text(TYPE_MONO_CODE, TEXT).child(if used { "used" } else { "left out" }));
         let el = div()
             .w_full()
             .h(u(RULE_ROW_H))
@@ -317,11 +328,29 @@ fn folders(rows: &[FolderRow], tx: &Tx) -> Div {
             .flex()
             .items_center()
             .justify_between()
-            .debug_selector(move || format!("settings-folder-{id}"))
+            .gap(u(14.))
+            .debug_selector(move || format!("settings-folder-{i}"))
             .child(
-                mono(TYPE_RULE_TOOL, TEXT)
-                    .font_weight(WEIGHT_MEDIUM)
-                    .child(sh(&r.project)),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(u(10.))
+                    .child(
+                        mono(TYPE_RULE_TOOL, TEXT)
+                            .font_weight(WEIGHT_MEDIUM)
+                            .flex_none()
+                            .when(r.path.is_some(), |d| d.max_w(relative(0.5)).truncate())
+                            .child(sh(&r.name)),
+                    )
+                    .children(r.path.as_deref().map(|path| {
+                        mono(TYPE_MONO_CODE, TEXT_HINT)
+                            .min_w_0()
+                            .debug_selector(move || format!("settings-folder-path-{i}"))
+                            .truncate()
+                            .child(sh(path))
+                    })),
             )
             .child(answer);
         page_row(el, false, i + 1 == rows.len())

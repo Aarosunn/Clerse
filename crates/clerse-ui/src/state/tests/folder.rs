@@ -471,9 +471,13 @@ fn two_folders_of_a_project_have_a_question_each() {
         "it is of another folder"
     );
     assert!(m.folder_card(|n| n == 2).is_some());
-    assert_eq!(m.folders, [], "no workspace has that folder");
+    assert_eq!(
+        m.folders,
+        [told(0, "/repo")],
+        "no workspace has that folder"
+    );
     assert_eq!(m.folder_answered(told(1, "/tmp/a")), [send(2, "go")]);
-    assert_eq!(m.folders, [told(1, "/tmp/a")]);
+    assert_eq!(m.folders, [told(1, "/tmp/a"), told(0, "/repo")]);
 }
 
 #[test]
