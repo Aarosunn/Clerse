@@ -305,6 +305,20 @@ impl Model {
         self.go_to_new(call, text.unwrap_or_default())
     }
 
+    pub(crate) fn branch_at(&mut self, reply: NodeId, options: TurnOptions) -> Vec<Call> {
+        let Some(project_id) = self.message(reply).map(|n| n.project_id) else {
+            return vec![];
+        };
+        let call = Call::BranchCreate {
+            project_id,
+            parent_id: Some(reply),
+            message_id: None,
+            options,
+            repos: None,
+        };
+        self.go_to_new(call, String::new())
+    }
+
     pub(super) fn branch_made(&mut self, head: &Node) {
         let node_id = head.id;
         let entry = Entry::new(

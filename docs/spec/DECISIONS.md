@@ -680,7 +680,7 @@ Before, every new process copied the session. So the terminal listed old copies,
   - **The mode** is looked at again when the message is stored: reading takes time, and a switch to Auto meanwhile counts.
   - **Cost:** the file names no total. So after the terminal the total is unknown until a reply of ours says one, and the first reply has a cost only if the CLI gives the turn's own (ADR 0025).
   - **A stopped or failed reply of the terminal** is no stop of the user's here: it does not pause the inbox, Claude gets no note about a cut-off reply, and after an error of the API the chat goes on in the session, as the terminal would. A message of the terminal has no mode, so whose turn it is, model and effort come from the last message that Clerse sent.
-- **One place at a time** is the rule for the user: Clerse or the terminal. Two programs that write to one session lose messages. A later job adds a line that warns; it never blocks.
+- **One place at a time** is the rule for the user: Clerse or the terminal. Two programs that write to one session lose messages. The line "Also open in a terminal" above the text box warns and never blocks: Enter and "Branch here" send in a new branch from the last finished reply, "Send anyway" sends in the same session.
 - Copies made before this stay as they are. A chat that has one goes on in it.
 - Codex copies as before (ADR 0029). Antigravity went on in its session already, and only once from each reply (ADR 0035); it now shares the case `Origin::Continue`.
 - Rejected: one copy for each side, Clerse and the terminal (two conversations that part with the first message).

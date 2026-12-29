@@ -580,6 +580,8 @@ pub fn hit(h: ComposerHit) -> Option<Hit> {
         | ComposerHit::QueueClear
         | ComposerHit::Chip(_)
         | ComposerHit::Suggest(_)
+        | ComposerHit::BranchHere
+        | ComposerHit::SendAnyway
         | ComposerHit::Press
         | ComposerHit::Type => return None,
         ComposerHit::Attach => Hit::Attach,

@@ -385,6 +385,7 @@ pub struct Model {
     files_answer: Option<(String, clerse_protocol::ProjectFiles)>,
     files_asked: Option<String>,
     pub desc_armed: Option<NodeId>,
+    pub(crate) elsewhere: elsewhere::Elsewhere,
     pub(crate) describing: BTreeSet<NodeId>,
     pub attachments: Vec<AttachmentInput>,
     pub(crate) fetched: Vec<(AttachmentId, Fetched)>,
@@ -561,6 +562,7 @@ impl Model {
             files_answer: None,
             files_asked: None,
             desc_armed: None,
+            elsewhere: Default::default(),
             describing: BTreeSet::new(),
             attachments: vec![],
             fetched: vec![],
@@ -707,6 +709,7 @@ impl Model {
     fn on_cleared(&mut self, head: NodeId, epoch: u32) {
         if self.remember_epoch(head, epoch) {
             self.cleared.push(head);
+            self.elsewhere.answered(head, false);
             self.status = "chat cleared: your next message starts a fresh session".into();
             self.scope_status(Some(head));
         }
@@ -982,6 +985,7 @@ pub(crate) use chats::ADD_VIEWS_WINDOW;
 pub(crate) mod coming;
 mod daemon;
 pub(crate) mod docked_turns;
+pub(crate) mod elsewhere;
 pub(crate) mod files;
 mod fixes;
 mod folder;

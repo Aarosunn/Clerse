@@ -11,6 +11,7 @@ use serde_json::json;
 
 mod abroad;
 mod agent_mark;
+mod also_open;
 mod antigravity;
 mod attempts;
 mod btw_figures;
@@ -273,6 +274,7 @@ fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
                 | Call::AccountModels { .. }
                 | Call::CanvasChats { .. }
                 | Call::CanvasShow { .. }
+                | Call::SessionElsewhere { .. }
         )
     });
     calls
