@@ -191,7 +191,7 @@ impl Editor {
         let Cursor { path, at } = self.now.cursor.clone();
         if !path.is_empty() {
             self.put_in_formula(&path, at, &on_one_line(text));
-        } else if self.is_code(at) {
+        } else if self.is_literal(at) {
             self.now.cursor.at += self.insert_literally(text);
         } else {
             let pasted = Doc::load(text);

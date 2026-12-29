@@ -11,6 +11,7 @@ mod delete;
 mod formula;
 mod grow;
 mod keys;
+mod letters;
 mod moves;
 mod settle;
 mod toggle;
@@ -48,7 +49,8 @@ pub struct Editor {
 
 impl Editor {
     pub fn load(text: &str) -> Self {
-        let doc = Doc::load(text);
+        let mut doc = Doc::load(text);
+        doc.keep_code_as_letters();
         let cursor = Cursor::top(doc.cells.len());
         Self {
             now: State { doc, cursor },
@@ -98,10 +100,17 @@ impl Editor {
         self.remember(before);
     }
 
-    fn remember(&mut self, before: State) {
+    fn remember(&mut self, mut before: State) {
         if self.is_too_much(&before) {
             self.now = before;
             self.rest();
+            return;
+        }
+        if before.doc.differs_only_in_letters(&self.now.doc) {
+            if let Some(last) = self.undo.pop() {
+                last.take_back(&mut before);
+                self.undo.extend(Change::between(before, &self.now));
+            }
             return;
         }
         if let Some(change) = Change::between(before, &self.now) {

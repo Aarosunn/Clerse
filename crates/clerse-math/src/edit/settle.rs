@@ -23,9 +23,10 @@ impl Editor {
         let code = self.now.doc.code();
         for run in self.now.doc.runs().into_iter().rev() {
             if touches(&code, &run) {
-                self.with_cursor(run, Doc::cover);
+                self.with_cursor(run, Doc::cover_as_code);
             }
         }
+        self.formulas_between_dollars_to_text();
         while let Some((range, mut cells)) = self.now.doc.typed_marks() {
             let id = self.now.doc.new_id();
             cells.iter_mut().for_each(|c| c.math = Some(id));
@@ -65,6 +66,18 @@ impl Editor {
             }
         }
         self.now.doc.part_ids();
+    }
+
+    fn formulas_between_dollars_to_text(&mut self) {
+        let doc = &self.now.doc;
+        let is_loaded = |at: usize| doc.cells[at].hold == Hold::Loaded;
+        let is_as_loaded = |span: &Range<usize>| is_loaded(span.start) && is_loaded(span.end - 1);
+        let (loaded, typed): (Vec<_>, Vec<_>) = doc.dollars().into_iter().partition(is_as_loaded);
+        let mut runs = doc.runs();
+        runs.retain(|run| touches(&typed, run) || touches(&loaded, run) && !doc.is_as_read(run));
+        for run in runs.into_iter().rev() {
+            self.with_cursor(run, Doc::cover_between_dollars);
+        }
     }
 
     fn settle_fences(&mut self) {
