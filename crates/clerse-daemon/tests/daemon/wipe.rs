@@ -976,7 +976,7 @@ async fn files_that_were_not_moved_before_the_daemon_ended_go_at_its_next_start(
     let on_disk = OnDisk::of(&mut w).await;
     wipe(&mut w.c, w.chat).await;
     a_day_goes_by(&mut w).await;
-    assert_eq!(sessions_to_move(&w), [on_disk.chat.clone()]);
+    assert_eq!(sessions_to_move(&w), [&*on_disk.chat]);
     on_disk.write();
     w.env.restart().await;
     on_disk.assert_only_the_chats_are_in_the_trash(&w);
