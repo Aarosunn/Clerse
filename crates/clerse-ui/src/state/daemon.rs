@@ -890,6 +890,10 @@ impl Model {
                 }
                 return vec![];
             }
+            Err(e) if let Call::SessionLine { node_id } = call => {
+                self.session_lines.push((*node_id, Err(e.message)));
+                return vec![];
+            }
             Err(e)
                 if e.code == ErrorCode::Busy
                     && let Call::ChatClear { node_id } = call =>
@@ -1450,6 +1454,13 @@ impl Model {
                 if let Some(c) = parse::<clerse_protocol::ChatCleared>(value) {
                     self.remember_window(*node_id, c.node_id);
                     self.on_cleared(c.node_id, c.session_epoch);
+                }
+                vec![]
+            }
+            Call::SessionLine { node_id } => {
+                match parse::<clerse_protocol::SessionLine>(value) {
+                    Some(c) => self.session_lines.push((*node_id, Ok(c.line))),
+                    None => self.unread(call),
                 }
                 vec![]
             }

@@ -382,6 +382,7 @@ pub struct Model {
     pub(crate) card_replaced: bool,
     pub clear_busy: Option<NodeId>,
     cleared: Vec<NodeId>,
+    session_lines: Vec<(NodeId, Result<String, String>)>,
     files_answer: Option<(String, clerse_protocol::ProjectFiles)>,
     files_asked: Option<String>,
     pub desc_armed: Option<NodeId>,
@@ -555,6 +556,7 @@ impl Model {
             card_replaced: false,
             clear_busy: None,
             cleared: vec![],
+            session_lines: vec![],
             again: vec![],
             lost_clicks: vec![],
             lost_said: vec![],
@@ -731,6 +733,10 @@ impl Model {
 
     pub fn take_cleared(&mut self) -> Vec<NodeId> {
         std::mem::take(&mut self.cleared)
+    }
+
+    pub fn take_session_lines(&mut self) -> Vec<(NodeId, Result<String, String>)> {
+        std::mem::take(&mut self.session_lines)
     }
 
     pub fn take_clear_busy(&mut self) -> Option<NodeId> {

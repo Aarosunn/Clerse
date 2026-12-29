@@ -1460,7 +1460,7 @@ fn the_send_button_runs_a_typed_slash_command_as_enter_does(cx: &mut TestAppCont
     ));
 }
 
-fn open_empty(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+pub(super) fn open_empty(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
     let mut m = Model::new("/w");
     m.on_connected();

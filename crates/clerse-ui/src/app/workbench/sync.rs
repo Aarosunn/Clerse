@@ -108,6 +108,7 @@ impl Workbench {
         self.change_figures();
         self.say_clear_refused(cx);
         self.close_after_clear(cx);
+        self.copy_session_lines(cx);
         self.slash_refresh();
         let now_ms = self.now_ms();
         let in_sight = self.seen_on_canvas().filter(|_| !self.holds_canvas());
