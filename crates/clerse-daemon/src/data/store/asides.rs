@@ -345,6 +345,7 @@ pub(crate) fn without_words(content: &NodeContent) -> NodeContent {
         finished_at: content.finished_at,
         end: content.end,
         api_status: content.api_status,
+        from_session_file: content.from_session_file,
         branch_head: content.branch_head,
         branch_of: content.branch_of,
         detached_from: content.detached_from,

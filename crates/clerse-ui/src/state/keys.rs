@@ -436,6 +436,7 @@ impl Model {
                 | Call::WipeList { .. }
                 | Call::ProjectFiles { .. }
                 | Call::SessionList { .. }
+                | Call::SessionOpen { .. }
                 | Call::SessionLine { .. }
                 | Call::SessionElsewhere { .. } => {
                     self.menu.say(format!("Not sent: {}", method_name(&call)));

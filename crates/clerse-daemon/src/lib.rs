@@ -43,10 +43,6 @@ pub use drivers::process::guard::{GUARD_ARG, guard_with, run as guard};
 pub use drivers::process::scrub_inherited_env as scrub_claude_env;
 pub use drivers::{acp::command::found as find_agy, codex::command::found as find_codex};
 pub use features::open_sessions::others_with_session_open;
-pub use features::session_messages::{
-    LeftRow, SessionMessage, SessionMessages, SessionRead, SessionReply, SessionSaid,
-    read_session_messages,
-};
 pub use features::transcripts::transcripts_dir;
 pub use features::trash::{
     SeenSession, Trash, Trashed, TrashedSession, WipedSession, look_at_session, trash_session,

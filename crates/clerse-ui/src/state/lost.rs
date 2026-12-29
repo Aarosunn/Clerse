@@ -552,6 +552,7 @@ impl Model {
             Call::TurnRestore { .. } => "bring back a message",
             Call::ChatClear { .. } => "/clear",
             Call::ChatWipe { .. } => "wipe a chat",
+            Call::SessionOpen { .. } => "open a Claude Code session",
             Call::ChatUnwipe { .. } => "bring back a wiped chat",
             Call::ChatDescribe { .. } => "write a description",
             Call::ReplyUpdate { .. } => "change what a reply shows",

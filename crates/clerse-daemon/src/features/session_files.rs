@@ -331,9 +331,28 @@ fn read_once<S: Default>(
 }
 
 #[derive(Default)]
+pub(super) struct GivenNames {
+    by_user: Option<String>,
+    by_claude: Option<String>,
+}
+
+impl GivenNames {
+    pub(super) fn add(&mut self, row: &SessionRow) {
+        match row.kind.as_str() {
+            Some("custom-title") => replace(&mut self.by_user, &row.custom_title),
+            Some("ai-title") => replace(&mut self.by_claude, &row.ai_title),
+            _ => {}
+        }
+    }
+
+    pub(super) fn first(self) -> Option<String> {
+        self.by_user.or(self.by_claude)
+    }
+}
+
+#[derive(Default)]
 struct Rows {
-    custom_title: Option<String>,
-    ai_title: Option<String>,
+    names: GivenNames,
     first_text: Option<String>,
     first_command: Option<String>,
     last_used: Option<i64>,
@@ -347,11 +366,7 @@ impl Rows {
         if self.entrypoint.is_none() {
             self.entrypoint = entrypoint(&row);
         }
-        match row.kind.as_str() {
-            Some("custom-title") => replace(&mut self.custom_title, &row.custom_title),
-            Some("ai-title") => replace(&mut self.ai_title, &row.ai_title),
-            _ => {}
-        }
+        self.names.add(&row);
         let says = what_it_says(&row);
         let typed = says.iter().find_map(|says| match says {
             Says::Person(parts) => words_first(parts),
@@ -373,8 +388,7 @@ impl Rows {
         let messages = u32::try_from(self.thread.into_chat().messages.len()).unwrap_or(u32::MAX);
         (messages > 0).then(|| SessionFile {
             id: id.to_owned(),
-            title: (self.custom_title)
-                .or(self.ai_title)
+            title: (self.names.first())
                 .or(self.first_text)
                 .or(self.first_command),
             last_used: self.last_used.unwrap_or_else(|| system_time_ms(modified)),
