@@ -317,9 +317,15 @@ unknown_glibc_abi_dt_x86_64_plt() {
   fail: unknown glibc need GLIBC_ABI_DT_X86_64_PLT"
 }
 
+usage_names_the_exit_codes() {
+  run_case "${FUNCNAME[0]}" 2
+  assert_output "${FUNCNAME[0]}" "usage: needs.sh [--at-most <version>] <program>... (the glibc and libraries each needs; exit 0 fine, 1 refused, 2 wrong call or unreadable file)"
+}
+
 failed=0
 for test in readelf_error_with_success_status libc_without_glibc_needs \
-            unknown_glibc_abi_gnu2_tls unknown_glibc_abi_dt_x86_64_plt; do
+            unknown_glibc_abi_gnu2_tls unknown_glibc_abi_dt_x86_64_plt \
+            usage_names_the_exit_codes; do
   ( "$test" ) || failed=1
 done
 (( failed == 0 )) || exit 1

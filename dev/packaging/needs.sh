@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Report the glibc versions and shared libraries an ELF program needs.
-# Usage: needs.sh [--at-most <version>] [--at-most=<version>] [--] <program>...
-# Exit 0 if accepted, 1 if refused, or 2 for an invalid call or unreadable program.
-# Test: dev/packaging/needs-test.sh
 set -euo pipefail
 export LC_ALL=C
 
@@ -145,7 +141,7 @@ while (( $# )); do
   shift
 done
 
-(( ${#programs[@]} )) || die "usage: needs.sh [--at-most <version>] <program>..."
+(( ${#programs[@]} )) || die "usage: needs.sh [--at-most <version>] <program>... (the glibc and libraries each needs; exit 0 fine, 1 refused, 2 wrong call or unreadable file)"
 command -v readelf >/dev/null 2>&1 || die "readelf not found"
 
 for prog in "${programs[@]}"; do
