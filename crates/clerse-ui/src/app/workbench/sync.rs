@@ -843,7 +843,17 @@ impl Workbench {
             },
             false => Tone::Said,
         };
-        (here && !l.model.status.is_empty()).then(|| (l.model.status.clone(), tone))
+        let said = (here && !l.model.status.is_empty()).then(|| (l.model.status.clone(), tone));
+        if matches!(said, Some((_, Tone::Failed { .. }))) || !l.model.connected {
+            return said;
+        }
+        let line = win.map(|win| l.line_in(win));
+        let chat = line
+            .filter(|line| *line != EMPTY_WIN)
+            .map(|line| line as NodeId);
+        let repos = line.and_then(|_| l.model.repos_shown(chat));
+        let gone = repos.and_then(|repos| crate::derive::gone_words(&repos));
+        gone.map(|words| (words, Tone::Blocked)).or(said)
     }
 
     pub(crate) fn crumb_title(

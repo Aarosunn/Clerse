@@ -75,3 +75,45 @@ fn listed(names: &[&str]) -> String {
         _ => names.concat(),
     }
 }
+
+pub(crate) fn gone_words(repos: &[clerse_protocol::Repo]) -> Option<String> {
+    let paths: Vec<&str> = repos.iter().map(|r| r.path.as_str()).collect();
+    let names = folder_names(&paths);
+    let gone = repos.iter().zip(&names).filter(|(r, _)| !r.there);
+    let gone: Vec<&str> = gone.map(|(_, name)| name.as_ref()).collect();
+    let (are, them) = match gone.len() {
+        0 => return None,
+        1 => ("is", "it"),
+        _ => ("are", "them"),
+    };
+    let names = listed(&gone);
+    let words = format!("{names} {are} not there any more. Put {them} back or remove {them}.");
+    Some(plain_line(&words))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clerse_protocol::Repo;
+
+    #[test]
+    fn the_words_name_every_repo_that_is_gone() {
+        let words = |gone: &[&str]| {
+            let repo = |path: &&str| Repo {
+                path: (*path).into(),
+                there: !gone.contains(path),
+            };
+            gone_words(
+                &["/w/api", "/x/api", "/w/web"]
+                    .iter()
+                    .map(repo)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(words(&[]), None);
+        let one = "web is not there any more. Put it back or remove it.";
+        assert_eq!(words(&["/w/web"]).as_deref(), Some(one));
+        let two = "x/api and web are not there any more. Put them back or remove them.";
+        assert_eq!(words(&["/x/api", "/w/web"]).as_deref(), Some(two));
+    }
+}

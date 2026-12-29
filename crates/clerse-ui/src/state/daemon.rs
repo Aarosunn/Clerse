@@ -365,6 +365,14 @@ impl Model {
         self.send_failed(call, None);
     }
 
+    fn call_failed(&mut self, call: &Call, out: Option<TurnOut>) {
+        self.hub_refused(call);
+        self.set_refused(call);
+        self.other_text_refused(call);
+        self.figure_refused(call);
+        self.send_failed(call, out);
+    }
+
     fn send_failed(&mut self, call: &Call, out: Option<TurnOut>) {
         match call {
             Call::TurnSend {
@@ -872,6 +880,10 @@ impl Model {
                 self.new_refused(call);
                 return calls;
             }
+            Err(e) if let Some(look) = self.repo_missing(call, &e) => {
+                self.call_failed(call, turn);
+                return look;
+            }
             Err(e) if e.code == ErrorCode::CanvasFull => {
                 self.canvas_full(call, &e.message);
                 return vec![];
@@ -892,11 +904,7 @@ impl Model {
                     ),
                     _ => self.refused(call, &e),
                 }
-                self.hub_refused(call);
-                self.set_refused(call);
-                self.other_text_refused(call);
-                self.figure_refused(call);
-                self.send_failed(call, turn);
+                self.call_failed(call, turn);
                 match call {
                     Call::NodeList { .. }
                     | Call::ViewList { .. }

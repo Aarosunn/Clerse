@@ -936,11 +936,8 @@ fn repos_shown(model: &Model, chat: NodeId) -> Option<std::rc::Rc<[Folder]>> {
         path: r.path.clone().into(),
         there: r.there,
     };
-    let shown = |repos: &[Repo]| repos.iter().map(folder).collect();
-    match chat {
-        NO_CHAT => model.first_repos().map(|repos| shown(&repos)),
-        chat => model.repos_of(chat).map(shown),
-    }
+    let repos = model.repos_shown(Some(chat).filter(|c| *c != NO_CHAT))?;
+    Some(repos.iter().map(folder).collect())
 }
 
 pub(super) fn newest_context<'a>(
