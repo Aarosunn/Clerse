@@ -6,7 +6,7 @@ use clerse_protocol::{
 use clerse_theme::components::ComposerHit;
 use futures::channel::mpsc;
 use futures::{SinkExt, StreamExt};
-use gpui::{App, Context, KeyDownEvent, Window};
+use gpui::{App, ClipboardItem, Context, KeyDownEvent, Window};
 
 use super::attach::{self, DropSays, NotAttached, Refusal};
 use super::live::Live;
@@ -398,7 +398,7 @@ impl Workbench {
                 i.fill_at(text, caret);
                 cx.notify();
             }),
-            Outcome::Native(Native::Clear)
+            Outcome::Native(Native::Clear | Native::Terminal)
                 if matches!(self.composer_now(), Some((EMPTY_WIN, _))) =>
             {
                 self.say_send_first(cx);
@@ -419,12 +419,31 @@ impl Workbench {
             return;
         };
         self.take_returned(cx);
+        self.say_above_box_of(node, slash::CLEAR_BUSY.into(), cx);
+        self.sync(cx);
+    }
+
+    fn say_above_box_of(&mut self, node: NodeId, words: String, cx: &mut Context<Self>) {
         let line = self.live_ref().and_then(|l| l.model.own_line(node));
         if line.is_some_and(|l| self.composer_win == Some(l.head as WinId)) {
             self.slash_sees_box(cx);
-            self.slash.say(slash::CLEAR_BUSY.into());
+            self.slash.say(words);
         }
-        self.sync(cx);
+    }
+
+    pub(crate) fn copy_session_lines(&mut self, cx: &mut Context<Self>) {
+        let answers = self.live_mut().map(|l| l.model.take_session_lines());
+        for (node, answer) in answers.into_iter().flatten() {
+            let words = match answer {
+                Ok(line) => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(line));
+                    slash::COPIED.into()
+                }
+                Err(why) => why,
+            };
+            self.say_above_box_of(node, words, cx);
+            self.sync(cx);
+        }
     }
 
     pub(crate) fn close_after_clear(&mut self, cx: &mut Context<Self>) {
@@ -450,6 +469,15 @@ impl Workbench {
                         let win = l.win_of_line(win) as clerse_protocol::NodeId;
                         if let Some(own) = l.model.own_line(win) {
                             l.send_all(vec![Call::ChatClear { node_id: own.tip }]);
+                        }
+                    });
+                }
+            }
+            Native::Terminal => {
+                if let Some((line, _)) = self.composer_now() {
+                    self.with_live(window, cx, |l| {
+                        if let Some(own) = l.model.own_line(line as NodeId) {
+                            l.send_all(vec![Call::SessionLine { node_id: own.head }]);
                         }
                     });
                 }

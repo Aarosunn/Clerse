@@ -44,6 +44,7 @@ fn a_codex_chat_lists_compact_and_clerses_own() {
     let rows = super::slash_rows(&[], Driver::Codex, "Codex");
     let mut want = vec!["clear", "compact"];
     want.extend(NATIVES);
+    want.push("terminal");
     assert_eq!(names(&rows), want);
     assert_eq!(rows[1].note, "sent to Codex");
 }
@@ -135,12 +136,13 @@ fn before_any_process_the_list_is_clear_compact_the_shortcuts_then_terminal_only
     let rows = slash_rows(&[]);
     let mut want = vec!["clear", "compact"];
     want.extend(NATIVES);
+    want.push("terminal");
     want.extend(CLAUDE_TERMINAL_ONLY);
     assert_eq!(names(&rows), want);
     assert_eq!(rows[1].note, "sent to Claude");
     assert_eq!(rows[5].note, "opens Settings › Usage");
     assert!(
-        rows[6..]
+        rows[7..]
             .iter()
             .all(|r| r.kind == RowKind::TerminalOnly && r.note == "not supported in Clerse")
     );
@@ -169,7 +171,7 @@ fn the_chats_commands_go_between_compact_and_the_shortcuts_each_name_once() {
     let rows = slash_rows(&commands);
     let mut want = vec!["clear", "compact", "simplify", "verify"];
     want.extend(NATIVES);
-    want.push("focus");
+    want.extend(["terminal", "focus"]);
     want.extend(CLAUDE_TERMINAL_ONLY);
     assert_eq!(names(&rows), want, "/cost absent, natives and config once");
     assert_eq!(rows[1].note, "Clear history but keep a summary");
