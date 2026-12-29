@@ -659,6 +659,8 @@ impl Workbench {
                 m.answer_before(request, lost, field, so_far);
                 let calls = std::mem::take(&mut m.view_calls);
                 l.send_all(calls);
+                l.dirty = true;
+                cx.notify();
                 self.take_returned(cx);
             }
             What::OwnWords(words) => {
@@ -666,8 +668,9 @@ impl Workbench {
                 let field_open = open.is_some_and(|r| words.on(&r.request_id));
                 if let Some(l) = self.live_mut() {
                     l.model.own_words_before(words, field_open);
-                    l.sync_guard();
+                    l.dirty = true;
                 }
+                cx.notify();
                 self.take_returned(cx);
             }
         }

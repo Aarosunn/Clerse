@@ -79,6 +79,7 @@ impl Model {
         let id = words.request;
         let (_, answers, ticked) = self.half_given(&id);
         let begun = field_open
+            || self.menu.answers(&id)
             || self.lost_reasons.contains_key(&id)
             || self.sent_words.contains_key(&id)
             || !answers.is_empty()

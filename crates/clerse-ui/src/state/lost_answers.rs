@@ -178,7 +178,8 @@ impl Model {
         so_far: HalfGiven,
     ) {
         let mut waiting = self.permissions.iter().filter(|p| p.request_id == id);
-        if self.sent_words.contains_key(&id)
+        if self.menu.answers(&id)
+            || self.sent_words.contains_key(&id)
             || self.lost_answers.contains_key(&id)
             || waiting.any(|p| !lost.is_to(p))
         {
