@@ -222,6 +222,7 @@ mod tests {
             home,
             open: Open::default(),
             views: vec![],
+            flows: false,
         }
     }
 
