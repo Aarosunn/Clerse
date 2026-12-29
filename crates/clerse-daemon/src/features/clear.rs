@@ -21,6 +21,14 @@ pub(crate) fn epoch_suffix(chain: &[Step], epoch: u32) -> &[Step] {
     &chain[start..]
 }
 
+pub(crate) fn a_reply_runs(app: &App, head: NodeId) -> Result<bool, RpcError> {
+    if app.is_window_busy(head)? {
+        return Ok(true);
+    }
+    let nodes = app.store.window_nodes(head).map_err(internal)?;
+    Ok(nodes.iter().any(|n| n.status == NodeStatus::Streaming))
+}
+
 pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleared, RpcError> {
     let node = app
         .store
@@ -38,19 +46,13 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
     let _canvas_order = app.canvases_stored();
     let _order = app.clear_changes();
     let head = mode::window_head(&app.store, node_id)?;
-    if app.is_window_busy(head)? {
+    if a_reply_runs(app, head)? {
         return Err(RpcError::new(
             ErrorCode::Busy,
             "cannot clear while a turn is running in this window",
         ));
     }
     let nodes = app.store.window_nodes(head).map_err(internal)?;
-    if nodes.iter().any(|n| n.status == NodeStatus::Streaming) {
-        return Err(RpcError::new(
-            ErrorCode::Busy,
-            "cannot clear while a turn is running in this window",
-        ));
-    }
 
     for (id, _) in mode::idle_in(app, head)? {
         app.live.expire(id);

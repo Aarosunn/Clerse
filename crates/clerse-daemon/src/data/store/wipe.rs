@@ -4,18 +4,17 @@ use super::clear::{
 };
 use super::nodes::{hide_on, made_at_on, restore_on};
 use super::plans::plan_shown_in;
-use super::purge::is_erased;
 use super::settings::set_setting_on;
 use super::views::{bind_to_plan, cards_without_steps};
 use super::{
     DbResult, Store, account_of, agent_of, chat_of, insert_node_on, is_hidden_db, to_json,
 };
-use clerse_protocol::{CanvasLayout, NodeContent, NodeId, NodeStatus, Role, ViewId};
+use clerse_protocol::{
+    CanvasLayout, NodeContent, NodeId, NodeStatus, ProjectId, Role, ViewId, WipeId,
+};
 use rusqlite::{Connection, OptionalExtension, params};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt;
-
-pub(crate) type WipeId = i64;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Wipe {
@@ -23,7 +22,12 @@ pub(crate) struct Wipe {
     pub chat: NodeId,
     pub heir: NodeId,
     pub wiped_at: i64,
-    pub cards: Vec<ViewId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Moved {
+    pub wipe: Wipe,
+    pub layouts: Vec<ProjectId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +101,10 @@ const USES: [(Used, &str); 9] = [
         "SELECT 1 FROM asides WHERE node_id = ?1",
     ),
 ];
+
+const LAYOUTS: &str = "SELECT p.id, s.value_json
+    FROM projects p JOIN settings s ON s.scope = 'project:' || p.id
+    WHERE s.key = 'canvas_layout' ORDER BY p.id";
 
 const KEEP_BRANCH: &str = "INSERT INTO wipe_branches
     (wipe_id, branch_id, parent_id, made_from, detached_from, docked, off_canvas, on_a_canvas)
@@ -189,10 +197,14 @@ const RETURN_CARDS: [&str; 2] = [
        AND c.linked_id IS NOT NULL",
 ];
 
+const CUT_FROM: &str = "SELECT id FROM nodes
+    WHERE parent_id IS NULL AND resend_of IS NULL AND deleted_seq IS NULL
+      AND content_json ->> '$.detached_from' = ?1";
+
 const LINK_TO_THE_CHAT: &str = "UPDATE views SET linked_id = ?2 WHERE linked_id = ?1";
 
 impl Store {
-    pub(crate) fn wipe(&self, node: NodeId, at: i64) -> DbResult<Option<Wipe>> {
+    pub(crate) fn wipe(&self, node: NodeId, at: i64) -> DbResult<Option<Moved>> {
         let mut db = self.db();
         self.save_late(&db);
         let tx = db.transaction()?;
@@ -222,7 +234,7 @@ impl Store {
         for sql in COPY_SETTINGS {
             tx.execute(sql, [chat, heir])?;
         }
-        take_window(&tx, chat, heir)?;
+        let layouts = take_window(&tx, chat, heir)?;
         hide_on(&tx, chat, at)?;
         if let Some(plan) = plan {
             if plan_shown_in(&tx, heir)? != Some(plan) {
@@ -238,18 +250,24 @@ impl Store {
                 }
             }
         }
-        let wipe = wipe_on(&tx, id)?;
         tx.commit()?;
-        Ok(wipe)
+        let wipe = Wipe {
+            id,
+            chat,
+            heir,
+            wiped_at: at,
+        };
+        Ok(Some(Moved { wipe, layouts }))
     }
 
-    pub(crate) fn unwipe(&self, id: WipeId) -> DbResult<Option<Result<NodeId, Used>>> {
+    pub(crate) fn unwipe(&self, id: WipeId) -> DbResult<Option<Result<Moved, Used>>> {
         let mut db = self.db();
         self.save_late(&db);
         let tx = db.transaction()?;
-        let Some(Wipe { chat, heir, .. }) = wipe_on(&tx, id)? else {
+        let Some(wipe) = wipe_on(&tx, id)? else {
             return Ok(None);
         };
+        let Wipe { chat, heir, .. } = wipe;
         if is_erased(&tx, chat)? {
             return Ok(Some(Err(Used::Erased)));
         }
@@ -276,7 +294,7 @@ impl Store {
             tx.execute(sql, [heir])?;
         }
         tx.execute(LINK_TO_THE_CHAT, [heir, chat])?;
-        take_window(&tx, heir, chat)?;
+        let layouts = take_window(&tx, heir, chat)?;
         restore_on(&tx, chat)?;
         for before in started_in {
             refile_started_on(&tx, before)?;
@@ -285,7 +303,11 @@ impl Store {
         tx.execute("DELETE FROM settings WHERE scope = 'window:' || ?1", [heir])?;
         tx.execute("DELETE FROM nodes WHERE id = ?1", [heir])?;
         tx.commit()?;
-        Ok(Some(Ok(chat)))
+        Ok(Some(Ok(Moved { wipe, layouts })))
+    }
+
+    pub(crate) fn wipe_of(&self, id: WipeId) -> DbResult<Option<Wipe>> {
+        wipe_on(&self.db(), id)
     }
 
     pub(crate) fn wipes(&self) -> DbResult<Vec<Wipe>> {
@@ -303,6 +325,30 @@ impl Store {
             }
         }
         Ok(waiting)
+    }
+
+    pub(crate) fn chats_around(&self, head: NodeId) -> DbResult<BTreeSet<NodeId>> {
+        let db = self.db();
+        let mut chats: BTreeSet<NodeId> = db
+            .prepare_cached(CUT_FROM)?
+            .query_map([head], |r| r.get(0))?
+            .collect::<DbResult<_>>()?;
+        chats.insert(chat_of(&db, head)?);
+        Ok(chats)
+    }
+
+    pub(crate) fn window_that_started(&self, node: NodeId) -> DbResult<Option<NodeId>> {
+        let mut at = node;
+        loop {
+            let agent = agent_of(&self.db(), at)?;
+            let Some(agent) = agent else {
+                return self.window_head(at);
+            };
+            let Some(parent) = self.agent_parent(agent)? else {
+                return Ok(None);
+            };
+            at = parent;
+        }
     }
 
     fn used_on(&self, db: &Connection, heir: NodeId) -> DbResult<Option<Used>> {
@@ -376,15 +422,16 @@ fn epoch_beside(db: &Connection, branch: NodeId) -> DbResult<u32> {
     Ok(epoch.unwrap_or(0))
 }
 
-fn take_window(db: &Connection, from: NodeId, to: NodeId) -> DbResult<()> {
+fn take_window(db: &Connection, from: NodeId, to: NodeId) -> DbResult<Vec<ProjectId>> {
     for sql in TAKE_WINDOW {
         db.execute(sql, [from, to])?;
     }
-    let layouts: Vec<(String, String)> = db
-        .prepare("SELECT scope, value_json FROM settings WHERE key = 'canvas_layout'")?
+    let layouts: Vec<(ProjectId, String)> = db
+        .prepare(LAYOUTS)?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<DbResult<_>>()?;
-    for (scope, stored) in layouts {
+    let mut changed = vec![];
+    for (project, stored) in layouts {
         let Ok(before) = serde_json::from_str::<CanvasLayout>(&stored) else {
             continue;
         };
@@ -392,17 +439,20 @@ fn take_window(db: &Connection, from: NodeId, to: NodeId) -> DbResult<()> {
         layout.swap(from, to);
         if layout != before {
             let layout = serde_json::json!(layout);
-            set_setting_on(db, &scope, "canvas_layout", &layout)?;
+            set_setting_on(db, &format!("project:{project}"), "canvas_layout", &layout)?;
+            changed.push(project);
         }
     }
-    Ok(())
+    Ok(changed)
+}
+
+fn is_erased(db: &Connection, chat: NodeId) -> DbResult<bool> {
+    let marked = "SELECT EXISTS (
+        SELECT 1 FROM settings WHERE scope = 'node:' || ?1 AND key = 'erased')";
+    db.query_row(marked, [chat], |r| r.get(0))
 }
 
 fn wipe_on(db: &Connection, id: WipeId) -> DbResult<Option<Wipe>> {
-    let cards = db
-        .prepare_cached("SELECT view_id FROM wipe_cards WHERE wipe_id = ?1 ORDER BY view_id")?
-        .query_map([id], |r| r.get(0))?
-        .collect::<DbResult<_>>()?;
     db.prepare_cached("SELECT chat_id, heir_id, wiped_at FROM wipes WHERE id = ?1")?
         .query_row([id], |r| {
             Ok(Wipe {
@@ -410,7 +460,6 @@ fn wipe_on(db: &Connection, id: WipeId) -> DbResult<Option<Wipe>> {
                 chat: r.get(0)?,
                 heir: r.get(1)?,
                 wiped_at: r.get(2)?,
-                cards,
             })
         })
         .optional()

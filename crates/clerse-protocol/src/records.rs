@@ -38,6 +38,8 @@ pub type ShellId = i64;
 
 pub type SavedPromptId = i64;
 
+pub type WipeId = i64;
+
 /// Raised with every change that a client or daemon of the other side would get wrong, not for an
 /// addition. 1 was v0.1.0, which had no `daemon.version`.
 pub const PROTOCOL: u32 = 4;
@@ -83,6 +85,24 @@ pub struct SessionLine {
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionElsewhere {
     pub open: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Wiped {
+    pub wipe_id: WipeId,
+    pub heir_id: NodeId,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct WaitingWipe {
+    pub wipe_id: WipeId,
+    pub node_id: NodeId,
+    pub heir_id: NodeId,
+    pub project_id: ProjectId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub wiped_at: i64,
+    pub erase_at: i64,
 }
 
 /// What a stop would cut off, in every workspace. While there is any, `daemon.stop` is `busy`.

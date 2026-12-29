@@ -431,6 +431,9 @@ impl Model {
                 | Call::ChatSetMode { .. }
                 | Call::ChatGetMode { .. }
                 | Call::ChatClear { .. }
+                | Call::ChatWipe { .. }
+                | Call::ChatUnwipe { .. }
+                | Call::WipeList { .. }
                 | Call::ProjectFiles { .. }
                 | Call::SessionList { .. }
                 | Call::SessionLine { .. }

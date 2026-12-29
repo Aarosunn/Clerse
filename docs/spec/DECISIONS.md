@@ -726,7 +726,7 @@ Before, every new process copied the session. So the terminal listed old copies,
 - The owner's word on `gpu-guard.sh`, which takes every build with 0.3 as a new one.
 
 ## ADR 0049: `/wipe` leaves its window to an heir, and can be undone
-2026-12-28 · accepted (owner: 24 hours to undo, only the user wipes). Built so far: the store's part (`store/wipe.rs`), which nothing calls yet. The message, the drawing, the command, the 24 hours and the erasing are later jobs.
+2026-12-28 · accepted (owner: 24 hours to undo, only the user wipes). Built so far: the store's part (`store/wipe.rs`) and the calls `chat.wipe`, `chat.unwipe` and `wipe.list` for the user's window (`features/wipe.rs`). The drawing, the command and the erasing are later jobs: nothing runs when the 24 hours are over.
 
 **Rule.** `/wipe` hides a chat, or a branch, and puts a new empty chat, the heir, in its window. For 24 hours Undo brings the old one back. Then it is erased for good. Only the user can wipe, never an agent.
 
@@ -743,8 +743,13 @@ Before, every new process copied the session. So the terminal listed old copies,
 
 **Undo** changes a value back only if it is still the one the wipe set. A card moved since stays moved, a deleted one stays deleted, new messages in a branch stay. A window closed since comes back closed. A bound card follows its chat again, unless another wipe bound it too and it would show nothing. The heir goes, with the mode picked in it. Undo refuses, says why and changes nothing if the heir was used (a message, also a waiting one, a title, a description, a saved prompt, a card or a side question, also when deleted since), cleared or wiped again, or if the chat above a branch is deleted: the branch would come back where nobody sees it.
 
+**The calls** (2026-12-29). They are the window's only: the agents' door does not have them.
+- A wipe is refused while a reply runs in the window, while an agent or a command the window started still works, and while another program has one of its Claude sessions open. If that cannot be told, the wipe goes on. What a branch started does not count: the branch stays.
+- One event, `chat_wiped`, tells of both directions. It holds numbers only, for it goes into the event log, which must not keep a word of the chat.
+- The wipe changes stored layouts, so it raises their revision like `canvas.set`: a window with an old layout gets `conflict` and cannot write the old number back.
+
 **What later jobs must keep**
-- **Clients hear of the cards.** `view.update` replaces a card's whole item, so an app that has not heard of a wipe or an erased text would write the old one back. The job that erases sends `view_updated` for each card it changed, and deals with an edit already on its way. `Store::wipes` names each wipe's cards for this. The job that first calls a wipe sends it too, also for the cards a later `/clear` binds.
+- **Clients hear of the cards.** `view.update` replaces a card's whole item, so an app that has not heard of a wipe or an erased text would write the old one back. The job that erases sends `view_updated` for each card it changed, and deals with an edit already on its way. The table `wipe_cards` names each wipe's cards for this. The calls of a wipe do not send it yet: that has to come before an app can wipe, also for the cards a later `/clear` binds.
 - **The inbox rests.** Messages waiting in a wiped chat are not sent. They come back with Undo and are erased with the chat. Messages it sent to others stay with them.
 - **One task list per chat.** `task_list_after` (`execution/start/plan.rs`) does not follow `branch_of` into another epoch, else two wiped branches made at the same message share a task list.
 

@@ -39,7 +39,6 @@ mod settings;
 mod shape;
 mod shells;
 mod views;
-#[cfg(test)]
 mod wipe;
 pub(crate) use accounts::{AccountRow, ModelList, ModelsSaid};
 use asides::save_aside_on;
@@ -66,6 +65,7 @@ pub(crate) use sessions::{Added, OurLabels, SessionEnd};
 use settings::mark_head_on;
 pub(crate) use shells::ShellEnd;
 use tokio::sync::Notify;
+pub(crate) use wipe::Moved;
 
 const SCHEMA_WHOSE_LOG_QUOTES_NO_CHAT: usize = 12;
 

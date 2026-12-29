@@ -208,12 +208,6 @@ fn forget_repos(tx: &Connection, chat: NodeId) -> DbResult<()> {
 const MARK_ERASED: &str = "INSERT INTO settings (scope, key, value_json)
     VALUES ('node:' || ?1, 'erased', 'true')";
 
-pub(super) fn is_erased(db: &Connection, chat: NodeId) -> DbResult<bool> {
-    let marked = "SELECT EXISTS (
-        SELECT 1 FROM settings WHERE scope = 'node:' || ?1 AND key = 'erased')";
-    db.query_row(marked, [chat], |r| r.get(0))
-}
-
 const MARK_ERASED_PLANS: &str = "INSERT INTO settings (scope, key, value_json)
     SELECT 'node:' || node_id, 'erased_plan', 'true' FROM plans WHERE node_id IN purge";
 

@@ -13,11 +13,10 @@ use std::collections::{HashMap, HashSet};
 mod window;
 use window::{Child, continuation, forked_off, is_window_boundary, line_epoch};
 #[cfg(test)]
+pub(super) use window::{WINDOW_CHILDREN, WINDOW_DOWN, WINDOW_UP, window_of_session};
 pub(super) use window::{
-    WINDOW_CHILDREN, WINDOW_DOWN, WINDOW_UP, window_epoch, window_head, window_ids,
-    window_line_ids, window_of_session,
+    line_tip, shown_in, window_epoch, window_head, window_ids, window_line_ids,
 };
-pub(super) use window::{line_tip, shown_in};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReplacedSession {

@@ -1892,6 +1892,7 @@ impl Model {
                 }
             }
             Event::ContextUsage { .. }
+            | Event::ChatWiped { .. }
             | Event::SavedPromptsUpdated { .. }
             | Event::ChatInboxUpdated { .. } => {}
             Event::ChatReposUpdated { chat } => self.repos_changed(chat),

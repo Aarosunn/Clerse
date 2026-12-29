@@ -437,6 +437,29 @@ fn a_lost_click_is_said_only_if_it_was_not_done() {
 }
 
 #[test]
+fn a_lost_wipe_and_a_lost_undo_are_said_and_not_sent_again() {
+    let calls = [
+        Call::ChatWipe { node_id: 1 },
+        Call::ChatUnwipe { wipe_id: 1 },
+        Call::WipeList {},
+    ];
+    let mut m = model();
+    go_out(&mut m, 1, &calls);
+    breaks(&mut m, 1, &calls);
+    let mut sent = m.on_connected();
+    let lists = [
+        (Call::ProjectList {}, json!([project(1, "a")])),
+        (NODES, json!(m.nodes)),
+    ];
+    for (list, value) in lists {
+        sent.extend(m.on_response(&list, Ok(value)));
+    }
+    assert!(!sent.iter().any(|call| calls.contains(call)), "{sent:?}");
+    let said = "connection lost — may not be done: wipe a chat, bring back a wiped chat";
+    assert_eq!(m.status, said);
+}
+
+#[test]
 fn a_lost_answer_about_a_folder_is_looked_for_at_that_folder() {
     let of_project = json!({"project_id": 1, "path": "/tmp/a", "answer": "no"});
     let of_repo = |answer: &str| json!({"path": "/repo", "answer": answer});
