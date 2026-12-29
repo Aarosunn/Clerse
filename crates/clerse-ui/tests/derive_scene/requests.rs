@@ -518,3 +518,39 @@ fn a_question_that_timed_out_can_still_be_read() {
     assert_eq!(r.stat.as_deref(), Some("timed out"));
     assert_eq!(r.state, ToolState::Failed);
 }
+
+fn opens_a_chat(tool: &str, opens: Value) -> PermissionRequest {
+    let input = json!({"text": opens["text"], "folder": "/tmp/asked"});
+    let mut req = serde_json::to_value(request("r1", 1, 4, tool, input)).unwrap();
+    req["allow"] = json!("once");
+    req["opens"] = opens;
+    serde_json::from_value(req).unwrap()
+}
+
+#[test]
+fn a_card_that_opens_a_chat_says_so_in_words() {
+    let starts = json!({"starts": {"folder": "/tmp/shop", "account": "Claude"}});
+    let new = json!({"kind": "new", "text": "List what is missing.", "outcome": starts});
+    let starts = json!({"starts": {"account": "Claude"}});
+    let branch = json!({"kind": "branch", "text": "Try it.", "outcome": starts});
+    for (tool, opens, title, words) in [
+        (
+            "mcp__clerse__open_chat",
+            new,
+            "Claude wants to open a new chat",
+            "\u{201c}List what is missing.\u{201d}",
+        ),
+        (
+            "mcp__clerse__branch_chat",
+            branch,
+            "Claude wants to open a branch of this chat",
+            "\u{201c}Try it.\u{201d}",
+        ),
+    ] {
+        let card = ask_card(opens_a_chat(tool, opens));
+        assert_eq!((&card.title[..], &card.command[..]), (title, words));
+        assert_eq!(card.details, [""; 0]);
+        let keys: String = card.options.iter().map(|o| o.key.as_str()).collect();
+        assert_eq!(keys, "yndr");
+    }
+}
