@@ -291,6 +291,22 @@ fn a_file_row_in_full_screen_puts_the_chat_back_to_show_its_card(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn a_file_row_offline_leaves_full_screen_and_says_not_connected(cx: &mut TestAppContext) {
+    let (wb, cx) = open_chat(cx);
+    tool_ran(&wb, cx, "r", "Read", json!({"file_path": "/w/PLAN.md"}));
+    full_screen(&wb, cx);
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.connected = false);
+
+    let row = tool_row(&wb, cx);
+    click_on(cx, row);
+
+    assert_eq!(expanded(&wb, cx), None);
+    wb.read_with(cx, |t, _| {
+        assert_eq!(t.live_ref().unwrap().model.status, "not connected");
+    });
+}
+
+#[gpui::test]
 fn the_plan_cards_pin_and_its_note_leave_full_screen(cx: &mut TestAppContext) {
     let (wb, cx) = open_chat(cx);
     super::items::add_plan(&wb, cx);
@@ -311,4 +327,20 @@ fn the_plan_cards_pin_and_its_note_leave_full_screen(cx: &mut TestAppContext) {
     full_screen(&wb, cx);
     click_on(cx, "plan-note");
     assert_eq!(expanded(&wb, cx), None, "the note shows the pinned card");
+}
+
+#[gpui::test]
+fn a_plan_pin_offline_leaves_full_screen_and_says_not_connected(cx: &mut TestAppContext) {
+    let (wb, cx) = open_chat(cx);
+    super::items::add_plan(&wb, cx);
+    full_screen(&wb, cx);
+    click_on(cx, "plan-pill");
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.connected = false);
+
+    click_on(cx, "plan-pin");
+
+    assert_eq!(expanded(&wb, cx), None);
+    wb.read_with(cx, |t, _| {
+        assert_eq!(t.live_ref().unwrap().model.status, "not connected");
+    });
 }
