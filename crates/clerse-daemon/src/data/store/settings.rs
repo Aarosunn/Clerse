@@ -86,6 +86,19 @@ impl Store {
         Ok(())
     }
 
+    pub(crate) fn change_folder_answer(
+        &self,
+        path: &str,
+        driver: Driver,
+        answer: &Value,
+    ) -> DbResult<bool> {
+        let changed = self.db().execute(
+            "UPDATE folder_answers SET answer_json = ?3 WHERE path = ?1 AND driver = ?2",
+            params![path, enum_str(&driver), answer.to_string()],
+        )?;
+        Ok(changed == 1)
+    }
+
     pub(crate) fn has_unresolved_folders(&self) -> DbResult<bool> {
         let any = "SELECT EXISTS (SELECT 1 FROM folder_answers WHERE unresolved)";
         self.db().query_row(any, [], |r| r.get(0))

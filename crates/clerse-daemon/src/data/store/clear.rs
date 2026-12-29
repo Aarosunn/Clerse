@@ -3,7 +3,8 @@
 use super::accounts::driver;
 use super::attempts::attempts_on;
 use super::plans::plan_shown_in;
-use super::views::{bind_to_plan, cards_without_steps};
+use super::purge::sessions_of_waiting_wipes;
+use super::views::{bind_to_plan, cards_without_steps, count_new_items};
 use super::{DbResult, Store, canvas_chats, chat_of, is_hidden_db, repos, save_node_on};
 use clerse_protocol::{AccountId, Driver, Node, NodeId, NodeStatus, Role, ViewId};
 use rusqlite::{Connection, params};
@@ -13,11 +14,10 @@ use std::collections::{HashMap, HashSet};
 mod window;
 use window::{Child, continuation, forked_off, is_window_boundary, line_epoch};
 #[cfg(test)]
+pub(super) use window::{WINDOW_CHILDREN, WINDOW_DOWN, WINDOW_UP};
 pub(super) use window::{
-    WINDOW_CHILDREN, WINDOW_DOWN, WINDOW_UP, window_epoch, window_head, window_ids,
-    window_line_ids, window_of_session,
+    line_tip, shown_in, window_epoch, window_head, window_ids, window_line_ids, window_of_session,
 };
-pub(super) use window::{line_tip, shown_in};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReplacedSession {
@@ -35,6 +35,11 @@ pub(crate) struct Replaced {
     pub cwd: String,
 }
 
+pub(crate) struct Cleared {
+    pub nodes: Vec<Node>,
+    pub cards: Vec<ViewId>,
+}
+
 const REPLACE_SESSION: &str =
     "INSERT INTO replaced_sessions (session_id, cwd, replaced_at, account_id, config_dir)
      VALUES (?1, ?2, ?3, ?4, (SELECT config_dir FROM accounts WHERE id = ?4))
@@ -50,7 +55,8 @@ impl Store {
         sessions: &[Replaced],
         branches: &[NodeId],
         cleared_at: i64,
-    ) -> DbResult<Vec<Node>> {
+    ) -> DbResult<Cleared> {
+        let mut written = self.view_changes();
         let mut db = self.db();
         let tx = db.transaction()?;
         tx.execute(
@@ -68,18 +74,20 @@ impl Store {
             )?;
         }
         let plan = plan_shown_in(&tx, head)?;
-        let mut changed = vec![];
+        let mut nodes = vec![];
         let mut loose = vec![];
         for &branch in branches {
             let detached = self.detach_on(&tx, branch, head)?;
             loose.extend((!detached.is_empty()).then_some(branch));
-            changed.extend(detached);
+            nodes.extend(detached);
         }
+        let mut cards = vec![];
         if let Some(plan) = plan {
             for branch in loose {
                 for card in cards_without_steps(&tx, branch)? {
-                    if noted_at_its_first_wipe(&tx, card, plan)? {
+                    if note_plan_at_first_wipe(&tx, card, plan)? {
                         bind_to_plan(&tx, card, plan)?;
+                        cards.push(card);
                     }
                 }
             }
@@ -94,13 +102,14 @@ impl Store {
         let renamed = node.content != before;
         if renamed {
             save_node_on(&tx, &node)?;
-            changed.push(node);
+            nodes.push(node);
         }
         tx.commit()?;
+        count_new_items(&mut written, &cards);
         if renamed {
             self.live().remove(&head);
         }
-        Ok(changed)
+        Ok(Cleared { nodes, cards })
     }
 
     pub(super) fn detach_on(
@@ -185,8 +194,8 @@ impl Store {
             > 0)
     }
 
-    /// What a next turn in any visible window could resume, a restored attempt's session and an
-    /// unsent draft's included: the transcript sweep keeps these (ADR 0015, gate 6).
+    /// What a next turn in any visible window could resume, a restored attempt's session, an unsent
+    /// draft's and a waiting wipe's included: the transcript sweep keeps these (ADR 0015, gate 6).
     /// The database is held meanwhile, so no message takes another session up.
     pub(crate) fn while_current_sessions_stay<T>(
         &self,
@@ -336,7 +345,7 @@ impl Store {
         let kids_of = |id: NodeId| children.get(&id).map_or(&[][..], Vec::as_slice);
         let continuation_of = |id: NodeId| continuation(kids_of(id));
 
-        let mut active = HashSet::new();
+        let mut active = sessions_of_waiting_wipes(db)?;
         for head in rows.iter().filter(|n| n.message == n.id) {
             let marked = marked_heads.contains(&head.id);
             let forked = match head.parent_id {
@@ -389,7 +398,7 @@ impl Store {
     }
 }
 
-pub(super) fn noted_at_its_first_wipe(
+pub(super) fn note_plan_at_first_wipe(
     db: &Connection,
     card: ViewId,
     plan: NodeId,

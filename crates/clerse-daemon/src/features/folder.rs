@@ -71,6 +71,23 @@ impl Folder {
         }
     }
 
+    pub(crate) fn where_kept(
+        self,
+        app: &App,
+        driver: Driver,
+        answer: FolderChoice,
+    ) -> Result<Self, RpcError> {
+        if self.named == self.real {
+            return Ok(self);
+        }
+        let itself = Self::unread(&self.named);
+        let has_moved = kept(app, &itself, driver)?.is_none();
+        Ok(match has_moved && answer == FolderChoice::No {
+            true => self,
+            false => itself,
+        })
+    }
+
     pub(crate) fn unread(path: &Path) -> Self {
         Self {
             named: path.to_owned(),
@@ -89,10 +106,6 @@ impl Folder {
 
     pub(crate) fn is_there(&self) -> bool {
         self.is_resolved
-    }
-
-    fn is(&self, other: &Folder) -> bool {
-        (&self.real, self.is_resolved) == (&other.real, other.is_resolved)
     }
 
     fn path(&self) -> Result<&str, RpcError> {
@@ -232,12 +245,15 @@ pub(crate) fn answer(
             "Antigravity reads these files itself: Clerse cannot switch them off",
         ));
     }
-    if !folder.is_resolved {
-        return Err(bad_request(format!(
-            "{path} cannot be looked at now, so no answer is taken: is it there, and its drive connected?"
-        )));
-    }
     let is_shown = seen.is_some();
+    let not_taken = || {
+        bad_request(format!(
+            "{path} cannot be looked at now, so no answer is taken: is it there, no link by now, and its drive connected?"
+        ))
+    };
+    if !folder.is_resolved && (is_shown || claude == FolderChoice::Yes) {
+        return Err(not_taken());
+    }
     let seen = seen.map(serde_json::from_str::<Card>);
     if matches!(&seen, Some(Ok(card)) if card.folder != path) {
         return get(app, id, folder, driver);
@@ -249,13 +265,13 @@ pub(crate) fn answer(
     });
     let all = folders(app)?.into_iter();
     let its: Vec<ProjectId> = all
-        .filter(|(_, f)| f.is(folder))
+        .filter(|(_, f)| f.real == folder.real)
         .map(|(id, _)| id)
         .collect();
     {
         let _order = app.workspace_changes();
         let same = now.filter(|(now, seen)| now.shown() == seen.shown);
-        let old = stored(app, folder, driver)?;
+        let old = kept(app, folder, driver)?;
         let mut new = Answer::new(claude, None);
         new.at = now_ms();
         match (same, claude) {
@@ -287,11 +303,15 @@ pub(crate) fn answer(
             (None, _) => new.seen = old.and_then(|a| a.seen),
         }
         let value = json!(new);
-        app.store
-            .set_folder_answer(path, driver, &value)
-            .map_err(internal)?;
+        let is_kept = match folder.is_resolved {
+            true => (app.store.set_folder_answer(path, driver, &value)).map(|()| true),
+            false => app.store.change_folder_answer(path, driver, &value),
+        };
+        if !is_kept.map_err(internal)? {
+            return Err(not_taken());
+        }
         for (idle, _, setup) in app.live.list() {
-            if setup.cli.driver == driver && setup.folders.all().any(|f| f.is(folder)) {
+            if setup.cli.driver == driver && setup.folders.all().any(|f| f.real == folder.real) {
                 app.live.expire(idle);
             }
         }
@@ -352,10 +372,16 @@ pub(crate) fn list(app: &App) -> Result<Vec<FolderAnswered>, RpcError> {
     }
     let folders = folders(app)?;
     let answers = app.store.folder_answers().map_err(internal)?;
-    let mut all = vec![];
-    for (project_id, folder) in folders {
+    let mut of_no_project: BTreeSet<&str> = answers.keys().map(|(path, _)| &**path).collect();
+    let mut asked_about = vec![];
+    for (project_id, folder) in &folders {
         let path = folder.path()?;
-        all.extend(ASKED.into_iter().filter_map(|driver| {
+        of_no_project.remove(path);
+        asked_about.push((*project_id, path));
+    }
+    asked_about.extend(of_no_project.into_iter().map(|path| (NO_PROJECT, path)));
+    let its_answers = |(project_id, path): (ProjectId, &str)| {
+        ASKED.map(|driver| {
             let answer = answers.get(&(path.to_owned(), driver))?.clone();
             Some(FolderAnswered {
                 project_id,
@@ -363,9 +389,10 @@ pub(crate) fn list(app: &App) -> Result<Vec<FolderAnswered>, RpcError> {
                 driver,
                 answer: Answer::parse(answer)?.claude,
             })
-        }));
-    }
-    Ok(all)
+        })
+    };
+    let all = asked_about.into_iter().flat_map(its_answers);
+    Ok(all.flatten().collect())
 }
 
 pub(crate) fn for_turn(app: &App, folders: &Folders, driver: Driver) -> Result<bool, RpcError> {
@@ -585,9 +612,13 @@ impl Answer {
     }
 }
 
-fn stored(app: &App, folder: &Folder, driver: Driver) -> Result<Option<Answer>, RpcError> {
+fn kept(app: &App, folder: &Folder, driver: Driver) -> Result<Option<Answer>, RpcError> {
     let value = app.store.folder_answer(folder.path()?, driver);
-    let answer = value.map_err(internal)?.and_then(Answer::parse);
+    Ok(value.map_err(internal)?.and_then(Answer::parse))
+}
+
+fn stored(app: &App, folder: &Folder, driver: Driver) -> Result<Option<Answer>, RpcError> {
+    let answer = kept(app, folder, driver)?;
     Ok(answer.filter(|a| folder.is_resolved || a.claude == FolderChoice::No))
 }
 
@@ -1613,6 +1644,29 @@ pub(crate) mod tests {
             let by_link = Folder::of(&app, &link);
             assert_eq!(for_turn(&app, &by_link, Driver::Claude), Ok(true), "{case}");
         }
+    }
+
+    #[test]
+    fn a_no_given_while_the_drive_is_away_holds_for_the_folder_behind_the_link() {
+        let dir = folder(&[(FILES[0], HOOK), ("now", "1")]);
+        let (db, link) = (dir.path().join("x.db"), dir.path().join("link"));
+        let store = crate::data::store::Store::open_old(&db, 8).unwrap();
+        let prints = files::look(&Known::default(), dir.path(), Driver::Claude).prints;
+        let project = store.add_project_to_old(link.to_str().unwrap()).unwrap();
+        let yes = json!({"claude": "yes", "seen": prints, "at": 5});
+        let scope = format!("project:{project}");
+        store.set_setting(&scope, "folder_claude", &yes).unwrap();
+        drop(store);
+        let app = App::for_test(crate::data::store::Store::open(&db).unwrap());
+        let away = Folder::of(&app, &link);
+        let said = answer(&app, project, &away, Driver::Claude, FolderChoice::No, None);
+        assert_eq!(said.unwrap().answer, Some(FolderChoice::No));
+        lead(&link, dir.path());
+        for path in [&*link, dir.path()] {
+            let its = Folder::of(&app, path);
+            assert_eq!(for_turn(&app, &its, Driver::Claude), Ok(false), "{path:?}");
+        }
+        assert_eq!(app.store.folder_answers().unwrap().len(), 1);
     }
 
     #[test]

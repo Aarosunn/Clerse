@@ -575,6 +575,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
                 .iter()
                 .map(|&i| viewer::view_win(views[i].0.id))
                 .collect(),
+            flows,
         };
         let solved = section::solve(&ui.slid.drawn(&drawn).layout);
         let mut views_wins = views_window::drawn(&drawn.layout, &drawn.open, &solved);

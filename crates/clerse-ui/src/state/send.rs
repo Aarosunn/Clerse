@@ -80,9 +80,8 @@ impl Model {
         if !self.prompt.text.trim().is_empty() && self.send_when_there() {
             return vec![];
         }
-        if let Some(node_id) = self.desc_armed.take() {
+        if let Some(node_id) = self.desc_armed {
             if self.prompt.text.trim().chars().count() > super::about::DESCRIPTION_MAX {
-                self.desc_armed = Some(node_id);
                 self.status = "a description has at most 200 characters".into();
                 return vec![];
             }
@@ -303,6 +302,20 @@ impl Model {
             repos: None,
         };
         self.go_to_new(call, text.unwrap_or_default())
+    }
+
+    pub(crate) fn branch_at(&mut self, reply: NodeId, options: TurnOptions) -> Vec<Call> {
+        let Some(project_id) = self.message(reply).map(|n| n.project_id) else {
+            return vec![];
+        };
+        let call = Call::BranchCreate {
+            project_id,
+            parent_id: Some(reply),
+            message_id: None,
+            options,
+            repos: None,
+        };
+        self.go_to_new(call, String::new())
     }
 
     pub(super) fn branch_made(&mut self, head: &Node) {

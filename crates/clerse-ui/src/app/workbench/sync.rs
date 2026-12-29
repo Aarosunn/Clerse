@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::ui_state::UiAction;
+use crate::canvas::paint::intersects;
 use crate::canvas::section;
 use crate::chat::pane::WindowKind;
 use crate::chat::window::RowId;
@@ -88,6 +89,7 @@ impl Workbench {
     }
 
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.message_back_when_described(cx);
         let steps = match &mut self.source {
             Source::Live(l) => std::mem::take(&mut l.model.local_steps),
             _ => vec![],
@@ -106,8 +108,10 @@ impl Workbench {
         self.change_figures();
         self.say_clear_refused(cx);
         self.close_after_clear(cx);
+        self.copy_session_lines(cx);
         self.slash_refresh();
         let now_ms = self.now_ms();
+        let in_sight = self.seen_on_canvas().filter(|_| !self.holds_canvas());
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -160,6 +164,10 @@ impl Workbench {
             .find(|w| Some(w.id) == d.scene.selected)
             .and_then(|w| w.section);
         let now = (d.sections.iter()).find(|s| Some(s.id) == selected);
+        let flowed = now
+            .and_then(|s| section::flowed(&l.sections, s))
+            .filter(|(was, _)| in_sight.is_some_and(|seen| intersects(*was, seen)))
+            .map(|(_, down)| down);
         let mut tile_fit = false;
         if l.canvas_shown
             && let Some(s) = now
@@ -237,6 +245,10 @@ impl Workbench {
             tiles_changed,
             held: self.win_hold.is_some() || l.ui.section_hold.is_some(),
         };
+        if let Some(down) = flowed {
+            self.motion.go_along(down);
+            l.follow.go_along(down);
+        }
         self.motion.arrived(&d.scene, arrival, now_ms, glide_ms);
         l.sections = d.sections;
         if let Some(c) = &mut self.carrying {
@@ -346,6 +358,9 @@ impl Workbench {
         self.cut_lines
             .extend(cut.map(|from| (from as WinId, until)));
         self.scene = scene;
+        if let Some(down) = flowed {
+            self.go_along(down);
+        }
         self.follow_tools_group(cx);
         if tile_fit && let Some((f, keep)) = self.section_fit.take() {
             self.section_fit = Some((self.box_with_sides(f), keep));
@@ -364,6 +379,10 @@ impl Workbench {
                 self.scroll_to(w, i, cx);
             }
         }
+    }
+
+    fn holds_canvas(&self) -> bool {
+        self.win_hold.is_some() || self.in_hand()
     }
 
     pub(crate) fn follow(&mut self, c: Rect) {
@@ -385,7 +404,7 @@ impl Workbench {
         };
         let t = follow_target(l, sel, r, section);
         let still = std::mem::take(&mut self.keep_camera);
-        let held = self.win_hold.is_some() || self.in_hand() || still;
+        let held = self.holds_canvas() || still;
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -504,6 +523,11 @@ impl Workbench {
             let line = |win| self.live_ref().map_or(win, |l| l.line_in(win));
             self.move_draft(box_at.map(line), cx);
             self.new_chat_back(cx);
+        }
+        let line = self.composer_win.map(|line| line as NodeId);
+        if let Source::Live(l) = &mut self.source {
+            let line = line.filter(|&n| l.model.connected && l.model.index_of(n).is_some());
+            l.ask_elsewhere(|e, now| e.writes_to(line, now));
         }
         let open = self.controls.open.map(|(_, line)| line);
         if open.is_some_and(|line| self.composer_win != Some(line)) {
@@ -854,7 +878,13 @@ impl Workbench {
             .map(|line| line as NodeId);
         let repos = line.and_then(|_| l.model.repos_shown(chat));
         let gone = repos.and_then(|repos| crate::derive::gone_words(&repos));
-        gone.map(|words| (words, Tone::Blocked)).or(said)
+        if let Some(words) = gone {
+            return Some((words, Tone::Blocked));
+        }
+        match l.model.says_also_open() {
+            true => Some(("Also open in a terminal".into(), Tone::AlsoOpen)),
+            false => said,
+        }
     }
 
     pub(crate) fn crumb_title(

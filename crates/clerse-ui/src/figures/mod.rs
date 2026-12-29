@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 
 use clerse_genui::paint::Ruler;
-use clerse_protocol::NodeId;
+use clerse_protocol::{AsideId, NodeId};
 use clerse_theme::components::{AgentLook, DrawFigure, FigureBlock};
 use clerse_theme::motion;
 use gpui::{AnyElement, App, Bounds, IntoElement as _, Pixels, Point, Window};
@@ -61,10 +61,22 @@ pub(crate) fn of_row(figures: &Shared, row: RowId, goes_on: bool) -> DrawFigure 
     if let Some((_, draw)) = (figures.borrow().of_row.get(&row)).filter(|of| of.0 == goes_on) {
         return draw.clone();
     }
-    let shared = Rc::downgrade(figures);
-    let draw: DrawFigure = Rc::new(move |block| in_place_of(&shared, row, goes_on, block));
+    let draw = in_place(figures, row, goes_on);
     (figures.borrow_mut().of_row).insert(row, (goes_on, draw.clone()));
     draw
+}
+
+pub(crate) fn of_aside(figures: &Shared, aside: AsideId, goes_on: bool) -> DrawFigure {
+    in_place(figures, RowId::new(aside, RowKind::Other, 0), goes_on)
+}
+
+pub(crate) fn of_note(figures: &Shared) -> DrawFigure {
+    in_place(figures, CARD, false)
+}
+
+fn in_place(figures: &Shared, row: RowId, goes_on: bool) -> DrawFigure {
+    let shared = Rc::downgrade(figures);
+    Rc::new(move |block| in_place_of(&shared, row, goes_on, block))
 }
 
 fn in_place_of(
@@ -100,6 +112,7 @@ fn in_place_of(
         on_grab,
         held,
         code: Some(block.code),
+        slot: block.slot,
         drawn: None,
     }
     .into_any_element()
@@ -118,6 +131,7 @@ pub(crate) fn on_card(figures: &Shared, source: &str, size: f32, code: AnyElemen
         on_grab: None,
         held: false,
         code: Some(code),
+        slot: None,
         drawn: None,
     }
     .into_any_element()

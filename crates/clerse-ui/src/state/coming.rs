@@ -41,6 +41,11 @@ impl AllComing {
         self.waits.iter()
     }
 
+    pub(crate) fn typing_mut(&mut self) -> Option<&mut Coming> {
+        let typing = self.typing?;
+        self.waits.iter_mut().find(|c| c.line == typing)
+    }
+
     fn take(&mut self, call: &Call) -> Option<Coming> {
         let i = (self.waits.iter()).position(|c| c.note.is_none() && c.call == *call)?;
         Some(self.waits.remove(i))
@@ -152,7 +157,7 @@ impl Model {
         }
     }
 
-    fn stayed(&self, from: Option<NodeId>) -> bool {
+    pub(super) fn stayed(&self, from: Option<NodeId>) -> bool {
         match (self.selected, from) {
             (Some(now), Some(from)) => now == from || self.same_window(now, from),
             (now, from) => now == from,
@@ -160,15 +165,14 @@ impl Model {
     }
 
     pub(super) fn send_when_there(&mut self) -> bool {
-        let Some(line) = self.coming.typing else {
+        let Some(c) = self.coming.typing_mut() else {
             return false;
         };
-        let command = self.prompt.text.starts_with('/');
-        let Some(c) = self.coming.waits.iter_mut().find(|c| c.line == line) else {
-            return false;
-        };
-        if command {
+        let command = |text: &str| text.starts_with('/');
+        if command(&self.prompt.text) {
             self.status = "the new chat is on its way: send the command when it is there".into();
+        } else if c.sent.iter().any(|m| command(&m.text)) {
+            self.status = "the command goes first: send this when the new chat is there".into();
         } else {
             let (text, files) = (self.prompt.take(), std::mem::take(&mut self.attachments));
             c.sent.push(Message { text, files });

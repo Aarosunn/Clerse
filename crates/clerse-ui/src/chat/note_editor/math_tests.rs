@@ -58,6 +58,22 @@ fn a_formula_is_saved_and_sent_with_its_marks(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_formula_between_dollars_is_sent_as_it_was_typed(cx: &mut TestAppContext) {
+    let (e, told, cx) = chat(cx);
+    let all = [
+        "solve $x^2 + 1 = 0$ for me",
+        "$$x^2$$",
+        "$x^{n+1}$ costs $5",
+    ];
+    for keys in all {
+        typed(&e, keys, cx);
+        assert_eq!(text(&e, cx), keys);
+        e.update_in(cx, |e, w, cx| e.enter(&Submit, w, cx));
+    }
+    assert_eq!(*told.borrow(), all);
+}
+
+#[gpui::test]
 fn text_without_a_formula_stays_a_plain_text(cx: &mut TestAppContext) {
     let (e, _, cx) = chat(cx);
     let plain = "user_id (see it) $x$ a/b [1] C:\\dir @me 3 > 2, f(x)?\n";

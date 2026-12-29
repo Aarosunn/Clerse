@@ -6,7 +6,7 @@ use crate::data::store::{Replaced, Step, now_ms};
 use crate::errors::{internal, not_found};
 use crate::execution::start::not_hidden;
 use crate::features::agents::refuse_agents_chat;
-use crate::features::{canvas_chats, mode, repos};
+use crate::features::{canvas_chats, mode, repos, views};
 use clerse_protocol::{ChatCleared, ErrorCode, Event, Node, NodeId, NodeStatus, RpcError};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -19,6 +19,14 @@ pub(crate) fn epoch_suffix(chain: &[Step], epoch: u32) -> &[Step] {
         .rposition(|n| n.session_epoch != epoch)
         .map_or(0, |i| i + 1);
     &chain[start..]
+}
+
+pub(crate) fn a_reply_runs(app: &App, head: NodeId) -> Result<bool, RpcError> {
+    if app.is_window_busy(head)? {
+        return Ok(true);
+    }
+    let nodes = app.store.window_nodes(head).map_err(internal)?;
+    Ok(nodes.iter().any(|n| n.status == NodeStatus::Streaming))
 }
 
 pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleared, RpcError> {
@@ -38,19 +46,13 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
     let _canvas_order = app.canvases_stored();
     let _order = app.clear_changes();
     let head = mode::window_head(&app.store, node_id)?;
-    if app.is_window_busy(head)? {
+    if a_reply_runs(app, head)? {
         return Err(RpcError::new(
             ErrorCode::Busy,
             "cannot clear while a turn is running in this window",
         ));
     }
     let nodes = app.store.window_nodes(head).map_err(internal)?;
-    if nodes.iter().any(|n| n.status == NodeStatus::Streaming) {
-        return Err(RpcError::new(
-            ErrorCode::Busy,
-            "cannot clear while a turn is running in this window",
-        ));
-    }
 
     for (id, _) in mode::idle_in(app, head)? {
         app.live.expire(id);
@@ -91,13 +93,14 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
             branch_heads.push(id);
         }
     }
-    let changed = app
+    let cleared = app
         .store
         .clear_window(head, new_epoch, &replaced, &branch_heads, now_ms())
         .map_err(internal)?;
-    for node in changed {
+    for node in cleared.nodes {
         app.emit(node.project_id, Event::NodeUpdated { node });
     }
+    views::announce(app, cleared.cards);
     if !branch_heads.is_empty() {
         canvas_chats::announce_around(app, head)?;
     }

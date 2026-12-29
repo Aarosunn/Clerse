@@ -59,6 +59,7 @@ fn mark(text: &str) -> u64 {
 
 const TWO_WINDOWS: &str =
     "this note was changed in another window too: that text is in a note of its own";
+const WAITS_FOR_A_CHAT: &str = "this note was changed in another window too: that text is kept until there is a chat for its note";
 const CARD_CHANGED: &str =
     "not saved: this card was changed in another window in the meantime, please do it again";
 
@@ -258,8 +259,11 @@ impl Model {
             text: Some(other),
             ..v.item.clone()
         };
-        self.note_beside(v.project_id, v.into(), Some(v), item);
-        self.notice(TWO_WINDOWS.into());
+        let has_a_chat = self.note_beside(v.project_id, v.into(), Some(v), item);
+        self.notice(match has_a_chat {
+            true => TWO_WINDOWS.into(),
+            false => WAITS_FOR_A_CHAT.into(),
+        });
     }
 
     pub(super) fn note_beside(

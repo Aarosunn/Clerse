@@ -655,6 +655,7 @@ pub struct Drawn {
     pub home: Home,
     pub open: Open,
     pub views: Vec<WinId>,
+    pub flows: bool,
 }
 
 impl Drawn {
@@ -676,6 +677,12 @@ impl Drawn {
         };
         set(self) == set(other)
     }
+}
+
+pub fn flowed(was: &[Drawn], now: &Drawn) -> Option<(Rect, f32)> {
+    let before = was.iter().find(|w| w.layout.root == now.layout.root)?;
+    let down = (now.layout.y - before.layout.y) as f32;
+    (before.flows && now.flows && down != 0.).then(|| (before.frame(), down))
 }
 
 pub fn refitted(was: &[Drawn], now: &Drawn) -> Option<Rect> {

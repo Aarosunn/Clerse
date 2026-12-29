@@ -212,7 +212,7 @@ pub(crate) fn update(
         .ok_or_else(|| not_found(format!("no view {id}")))?;
     let is_stale = match seen.get(&id) {
         Some(read) => *read != times,
-        None => v.item.kind == ViewKind::Figure && !as_it_was_made,
+        None => matches!(v.item.kind, ViewKind::Figure | ViewKind::Progress) && !as_it_was_made,
     };
     if item_changed && is_stale {
         return Err(RpcError::new(
@@ -313,23 +313,23 @@ pub(crate) fn announce_calls(app: &App, project_id: ProjectId, nodes: &HashSet<N
         shown_at.is_some_and(|n| nodes.contains(&n))
     };
     let told = views.iter().filter(|v| shows_one(v)).map(|v| v.id);
-    announce(app, project_id, told);
+    announce(app, told);
 }
 
 pub(crate) fn announce_plan(app: &App, project_id: ProjectId, node: NodeId) {
     match app.store.views_with_the_plan_of(project_id, node) {
-        Ok(views) => announce(app, project_id, views),
+        Ok(views) => announce(app, views),
         Err(e) => could_not_read(project_id, &e),
     }
 }
 
-fn announce(app: &App, project_id: ProjectId, views: impl IntoIterator<Item = ViewId>) {
+pub(crate) fn announce(app: &App, views: impl IntoIterator<Item = ViewId>) {
     for id in views {
         let _order = app.view_changes();
         match app.store.get_view(id) {
-            Ok(Some(view)) => app.emit(project_id, Event::ViewUpdated { view }),
+            Ok(Some(view)) => app.emit(view.project_id, Event::ViewUpdated { view }),
             Ok(None) => {}
-            Err(e) => could_not_read(project_id, &e),
+            Err(e) => eprintln!("clerse-daemon: could not read View {id}: {e}"),
         }
     }
 }

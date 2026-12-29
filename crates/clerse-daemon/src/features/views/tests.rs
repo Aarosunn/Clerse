@@ -1496,6 +1496,21 @@ fn a_window_that_never_read_a_figure_cannot_write_over_it() {
 }
 
 #[test]
+fn a_window_that_never_read_a_progress_card_writes_only_over_what_it_was_made_with() {
+    let f = Fixture::new();
+    let progress = |text: &str| ViewItem {
+        kind: ViewKind::Progress,
+        ..note_item("progress", Some(text))
+    };
+    let write = |id, text| update(&f.app, id, set_item(progress(text)), &mut Seen::new());
+    let made = create(&f.app, f.pid, None, None, ViewState::Open, progress("a")).unwrap();
+    assert_eq!(write(made.id, "b").unwrap().item, progress("b"));
+    assert_eq!(write(made.id, "c").unwrap_err().code, ErrorCode::Conflict);
+    let stored = f.app.store.get_view(made.id).unwrap().unwrap();
+    assert_eq!(stored.item, progress("b"));
+}
+
+#[test]
 fn a_restored_figure_can_be_changed_by_the_window_that_restored_it() {
     let f = Fixture::new();
     let open = ViewState::Open;

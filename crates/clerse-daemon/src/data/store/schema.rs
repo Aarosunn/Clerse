@@ -16,6 +16,7 @@ pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0011_chat_repos.sql"),
     include_str!("../../../migrations/0012_ran_in.sql"),
     include_str!("../../../migrations/0013_wipes.sql"),
+    include_str!("../../../migrations/0014_wiped_sessions.sql"),
 ];
 
 const APPLICATION_ID: i64 = 0x436C_7273;
@@ -319,9 +320,10 @@ mod tests {
         assert_eq!(rows(answers), want);
         let kept = [
             ["global", "model", r#""m""#],
+            ["global", "old_words_gone", "true"],
             ["project:2", "other", r#""no""#],
         ];
-        assert_eq!(rows("SELECT * FROM settings ORDER BY 1"), kept);
+        assert_eq!(rows("SELECT * FROM settings ORDER BY 1, 2"), kept);
     }
 
     #[test]

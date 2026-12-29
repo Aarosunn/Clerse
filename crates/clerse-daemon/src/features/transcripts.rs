@@ -2,6 +2,7 @@
 
 use super::open_sessions::others_with_session_open;
 use super::session_files::{FileStamp, Written, stamp, who_wrote};
+use super::wipe;
 use crate::App;
 use crate::data::store::{ReplacedSession, Store, now_ms};
 use clerse_protocol::Driver;
@@ -492,9 +493,13 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
     report
 }
 
+pub(crate) fn clean_up(app: &App, now: i64) -> SweepReport {
+    wipe::erase_due(app, now);
+    sweep_replaced_sessions(&app.store, &app.transcripts_dir, now)
+}
+
 pub(crate) async fn sweep(app: Arc<App>) {
-    let sweep = move || sweep_replaced_sessions(&app.store, &app.transcripts_dir, now_ms());
-    if let Err(e) = tokio::task::spawn_blocking(sweep).await {
+    if let Err(e) = tokio::task::spawn_blocking(move || clean_up(&app, now_ms())).await {
         eprintln!("clerse-daemon: the transcript sweep broke off: {e}");
     }
 }

@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::chat::note_editor::{NoteEditor, NoteEvent};
+use crate::chat::queue::Message;
 use crate::chat::window::message_field;
-use clerse_theme::components::{AttemptsHit, BrokenFormula, EditEnd, EditMode, FormulaFix};
+use clerse_theme::components::{AttemptsHit, BrokenFormula, EditEnd, EditMode, FormulaFix, Tone};
 
 pub(crate) struct MsgEdit {
     win: WinId,
@@ -225,6 +226,48 @@ impl Workbench {
                 l.dirty = true;
             }
         });
+    }
+
+    pub(super) fn sees_also_open(&self, cx: &App) -> bool {
+        let win = self.input_win.and_then(|win| self.windows.get(&win));
+        let status = win.and_then(|w| w.read(cx).status.as_ref());
+        !self.slash.shows() && status.is_some_and(|(_, tone)| *tone == Tone::AlsoOpen)
+    }
+
+    pub(crate) fn branch_here(
+        &mut self,
+        line: WinId,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let options = self.controls.options(line);
+        let goes = !text.trim().is_empty() && !self.box_waits_for_files();
+        let Some(l) = self.live_mut() else { return };
+        let calls = match l.last_reply(line, |s| s != clerse_protocol::NodeStatus::Streaming) {
+            Some(reply) => l.model.branch_at(reply, options),
+            None => {
+                (l.model).notice("cannot branch before the first reply is finished".into());
+                vec![]
+            }
+        };
+        let m = &mut l.model;
+        let Some(new) = m.coming.typing_mut().filter(|_| !calls.is_empty()) else {
+            self.give_words(line, text.as_str().into(), None, cx);
+            return self.with_live(window, cx, |l| l.dirty = true);
+        };
+        let files = std::mem::take(&mut m.attachments);
+        let message = Message { text, files };
+        if goes {
+            new.sent.push(message);
+        } else {
+            let new = new.line;
+            let (to, project) = (Some(new), self.workspace);
+            self.box_becomes(line, project, BoxAt { line: to, project });
+            self.drafts.insert(new, message);
+        }
+        self.with_live(window, cx, |l| l.send_all(calls));
+        self.keep_now(cx);
     }
 
     pub(crate) fn finish_msg_edit(

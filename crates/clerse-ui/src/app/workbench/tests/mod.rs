@@ -11,8 +11,10 @@ use serde_json::json;
 
 mod abroad;
 mod agent_mark;
+mod also_open;
 mod antigravity;
 mod attempts;
+mod btw_figures;
 mod bystanders;
 mod canvas_full;
 mod canvas_input;
@@ -43,6 +45,7 @@ mod live_files;
 mod motion_off;
 mod new_canvas;
 mod new_parts;
+mod note_figures;
 mod notes;
 mod outline;
 mod outputs;
@@ -64,6 +67,8 @@ mod scroll;
 mod sections;
 mod shells;
 mod side;
+mod slash_resume;
+mod slash_terminal;
 mod start;
 mod status_line;
 mod still_box;
@@ -273,6 +278,7 @@ fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
                 | Call::AccountModels { .. }
                 | Call::CanvasChats { .. }
                 | Call::CanvasShow { .. }
+                | Call::SessionElsewhere { .. }
         )
     });
     calls

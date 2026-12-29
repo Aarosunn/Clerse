@@ -3,7 +3,7 @@
 use crate::App;
 use crate::communication::agent_socket::{KEY_ENV, Key, RELAY_ARG, SOCKET_ENV, Server};
 use crate::drivers::{self, Purpose, Setup};
-use crate::execution::start::{AGENT_MODE, MAX_AGENTS, max_agents};
+use crate::execution::start::{AGENT_MODE, agent_limits};
 use crate::features::accounts;
 use crate::features::actions::Action;
 use crate::features::spawned::{self, Calls};
@@ -146,7 +146,7 @@ pub(crate) fn offered(app: &App) -> Result<Option<Vec<Action>>, RpcError> {
     if app.agent_server.is_none() {
         return Ok(None);
     }
-    let starts_none = max_agents(app)? == 0;
+    let starts_none = agent_limits(app)?.starts_none();
     let mut actions = Action::all_allowed(app);
     actions.retain(|a| *a != Action::Start || !starts_none);
     let nothing = starts_none && actions.is_empty();
@@ -208,7 +208,7 @@ impl Offer {
 
 impl Tools for Offer {
     fn list(&self) -> Value {
-        let starts = max_agents(&self.app).is_ok_and(|most| most > 0);
+        let starts = agent_limits(&self.app).is_ok_and(|limits| !limits.starts_none());
         let allowed = Action::all_allowed(&self.app).into_iter();
         let allowed = allowed.filter(|action| *action != Action::Start || starts);
         let described = allowed.map(|action| match action {
@@ -246,8 +246,9 @@ impl Tools for Offer {
 fn spawn_tool(accounts: &[Account]) -> Value {
     let spawn = format!(
         "Starts an agent: a second chat that does one task in this folder and gives one answer. \
-         Returns at once; collect the answer with {RESULT}. At most {MAX_AGENTS} run at once, over \
-         all chats. All of them end when your turn ends, so collect what you need before that. An \
+         Returns at once; collect the answer with {RESULT}. The user limits how many run at once, \
+         in one chat and in all chats; a start past a limit is refused, and the refusal names \
+         the limit. All of them end when your turn ends, so collect what you need before that. An \
          agent knows nothing of this conversation: the task must say all it needs. It cannot ask \
          you anything and cannot start agents. It can run on another account or model than you; it \
          then uses that account's quota.\n\nAccounts:\n{}",

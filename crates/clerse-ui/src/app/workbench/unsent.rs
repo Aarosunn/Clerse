@@ -223,14 +223,18 @@ impl Workbench {
             files: m.attachments.clone(),
         };
         let text = &mut typed.text;
-        let elsewhere = match (m.resend, m.desc_armed) {
+        let described = self.describing.chat_in_box();
+        let elsewhere = match (described, m.resend) {
             _ if text.trim().is_empty() => None,
-            (Some(node), _) => Some((node, edited(std::mem::take(text)))),
-            (_, Some(chat)) => Some((chat, about_in_box(std::mem::take(text)))),
+            (Some(chat), _) => Some((chat, about_in_box(std::mem::take(text)))),
+            (_, Some(node)) => Some((node, edited(std::mem::take(text)))),
             _ => None,
         };
         if let Some((node, what)) = elsewhere {
             at(node, what, &mut all);
+        }
+        for (&chat, text) in self.describing.half_typed() {
+            at(chat, about_in_box(text.clone()), &mut all);
         }
         let open = self.workspace;
         let mut boxes = vec![(self.composer_win.unwrap_or(EMPTY_WIN), open, typed)];
@@ -694,7 +698,7 @@ impl Workbench {
         self.kept.late = late;
         for t in sent {
             let same = |text: &str, files: usize| text.trim() == t.text.trim() && files == t.files;
-            if self.composer_win != Some(t.line) {
+            if !self.has_message_box(t.line) {
                 if (self.drafts.get(&t.line)).is_some_and(|d| same(&d.text, d.files.len())) {
                     self.drafts.remove(&t.line);
                 }
@@ -793,20 +797,16 @@ impl Workbench {
         let Some(m) = self.live_ref().map(|l| &l.model) else {
             return;
         };
-        let line = m.own_line(node.id).map(|l| (l.head as WinId, l.tip));
+        let line = m.own_line(node.id);
         let free = m.mode == Mode::Normal
-            && m.attachments.is_empty()
-            && self.input.read(cx).text().is_empty()
-            && self.renaming.is_none();
-        let (true, true, Some((win, tip))) = (free, m.has(node), line) else {
+            && self.renaming.is_none()
+            && !self.describing.half_typed().contains_key(&node.id);
+        let (true, true, Some(line)) = (free, m.has(node), line) else {
             return;
         };
-        if self.drafts.get(&win).is_some_and(|d| !d.is_empty()) {
-            return;
-        }
         self.kept.abouts.remove(0);
         self.with_live(window, cx, |l| {
-            l.model.select(Some(tip));
+            l.model.select(Some(line.tip));
             l.model.arm_description();
             l.model.prompt.set(&text);
         });

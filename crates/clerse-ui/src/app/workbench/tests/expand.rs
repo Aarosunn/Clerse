@@ -222,6 +222,26 @@ fn full_screen_stays_in_its_place_at_any_zoom_and_pan(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_line_of_a_full_screen_chat_is_true_at_any_zoom(cx: &mut TestAppContext) {
+    let (wb, cx) = open_chat(cx);
+    click_on(cx, "win-max-frame-1");
+    let zoom_and_line = |cx: &mut VisualTestContext| {
+        draw(cx);
+        wb.read_with(cx, |t, cx| {
+            let (line, _) = t.windows[&1].read(cx).status.clone().expect("a line");
+            (chrome::zoom_label(&t.scene, t.camera), line)
+        })
+    };
+    let mut seen = vec![zoom_and_line(cx)];
+    for _ in 0..3 {
+        click_on(cx, "bar-ZoomIn");
+        seen.push(zoom_and_line(cx));
+    }
+    let line = "full screen: zoom changes the text size; the arrows put it back";
+    assert_eq!(seen, [80, 90, 100, 110].map(|zoom| (zoom, line.to_owned())));
+}
+
+#[gpui::test]
 fn a_resize_refits_full_screen_and_keeps_its_zoom(cx: &mut TestAppContext) {
     let (wb, cx) = open_chat(cx);
     click_on(cx, "win-max-frame-1");
@@ -240,7 +260,7 @@ fn a_resize_refits_full_screen_and_keeps_its_zoom(cx: &mut TestAppContext) {
     assert_eq!(camera(&wb, cx).zoom, 1.2);
 }
 
-fn full_screen(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+pub(super) fn full_screen(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Expand(1), w, cx));
     land_rows(wb, cx);
     assert_eq!(expanded(wb, cx), Some(1));
@@ -291,6 +311,22 @@ fn a_file_row_in_full_screen_puts_the_chat_back_to_show_its_card(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn a_file_row_offline_leaves_full_screen_and_says_not_connected(cx: &mut TestAppContext) {
+    let (wb, cx) = open_chat(cx);
+    tool_ran(&wb, cx, "r", "Read", json!({"file_path": "/w/PLAN.md"}));
+    full_screen(&wb, cx);
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.connected = false);
+
+    let row = tool_row(&wb, cx);
+    click_on(cx, row);
+
+    assert_eq!(expanded(&wb, cx), None);
+    wb.read_with(cx, |t, _| {
+        assert_eq!(t.live_ref().unwrap().model.status, "not connected");
+    });
+}
+
+#[gpui::test]
 fn the_plan_cards_pin_and_its_note_leave_full_screen(cx: &mut TestAppContext) {
     let (wb, cx) = open_chat(cx);
     super::items::add_plan(&wb, cx);
@@ -311,4 +347,20 @@ fn the_plan_cards_pin_and_its_note_leave_full_screen(cx: &mut TestAppContext) {
     full_screen(&wb, cx);
     click_on(cx, "plan-note");
     assert_eq!(expanded(&wb, cx), None, "the note shows the pinned card");
+}
+
+#[gpui::test]
+fn a_plan_pin_offline_leaves_full_screen_and_says_not_connected(cx: &mut TestAppContext) {
+    let (wb, cx) = open_chat(cx);
+    super::items::add_plan(&wb, cx);
+    full_screen(&wb, cx);
+    click_on(cx, "plan-pill");
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.connected = false);
+
+    click_on(cx, "plan-pin");
+
+    assert_eq!(expanded(&wb, cx), None);
+    wb.read_with(cx, |t, _| {
+        assert_eq!(t.live_ref().unwrap().model.status, "not connected");
+    });
 }

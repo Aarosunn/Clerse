@@ -8,6 +8,7 @@ use clerse_protocol::{
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
+use std::collections::HashMap;
 
 impl Store {
     pub(crate) fn insert_view(
@@ -236,6 +237,12 @@ pub(super) fn bind_to_plan(db: &Connection, card: ViewId, plan: NodeId) -> DbRes
         [card, plan],
     )?;
     Ok(())
+}
+
+pub(super) fn count_new_items(written: &mut HashMap<ViewId, u64>, cards: &[ViewId]) {
+    for &card in cards {
+        *written.entry(card).or_default() += 1;
+    }
 }
 
 fn unlisted_calls(db: &Connection, item: &ViewItem) -> DbResult<Vec<ToolCall>> {

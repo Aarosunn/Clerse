@@ -1365,6 +1365,21 @@ pub(super) fn read_fd_with_timeout(
     }
 }
 
+/// The files a `text/uri-list` names; `None` when it names anything else too (a link).
+#[cfg(any(feature = "wayland", feature = "x11"))]
+pub(super) fn files_in(list: &str) -> Option<gpui::ExternalPaths> {
+    let paths = (list.lines())
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            let url = url::Url::parse(line)
+                .ok()
+                .filter(|url| url.scheme() == "file")?;
+            url.to_file_path().ok()
+        })
+        .collect::<Option<smallvec::SmallVec<_>>>()?;
+    (!paths.is_empty()).then_some(gpui::ExternalPaths(paths))
+}
+
 #[cfg(any(feature = "wayland", feature = "x11"))]
 pub(super) const DEFAULT_CURSOR_ICON_NAME: &str = "left_ptr";
 

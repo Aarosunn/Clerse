@@ -1,0 +1,226 @@
+use super::open_sessions::others_with_session_open;
+use super::{accounts, canvas_chats, chat, inbox, mode, saved_prompts, transcripts, views};
+use crate::App;
+use crate::data::store::{DbResult, Moved, now_ms};
+use crate::drivers::process::guard;
+use crate::errors::{bad_request, internal, not_found};
+use crate::execution::start::not_hidden;
+use crate::features::agents::refuse_agents_chat;
+use crate::features::clear::a_reply_runs;
+use clerse_protocol::{
+    AgentStatus, Driver, ErrorCode, Event, Node, NodeId, ProjectId, RpcError, ShellStatus, ViewId,
+    WaitingWipe, WipeId, Wiped,
+};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
+
+const WAITS_MS: i64 = 24 * 60 * 60 * 1000;
+
+fn busy(why: &str) -> RpcError {
+    RpcError::new(ErrorCode::Busy, why)
+}
+
+fn window(app: &App, id: NodeId) -> Result<NodeId, RpcError> {
+    let node = app.store.get_node(id).map_err(internal)?;
+    let node = node.ok_or_else(|| not_found(format!("no node {id}")))?;
+    not_hidden(app, id)?;
+    refuse_agents_chat(&node)?;
+    mode::window_head(&app.store, id)
+}
+
+pub(crate) async fn look(app: Arc<App>, node: NodeId) -> Result<(), RpcError> {
+    let head = window(&app, node)?;
+    let nodes = app.store.window_nodes(head).map_err(internal)?;
+    let nodes: HashSet<NodeId> = nodes.iter().map(|n| n.id).collect();
+    app.live.have_settled(|tip| nodes.contains(&tip)).await;
+    if is_open_in_a_terminal(&app, head).await? {
+        return Err(busy(
+            "This chat is open in a terminal. Close it there, then wipe it.",
+        ));
+    }
+    Ok(())
+}
+
+async fn is_open_in_a_terminal(app: &App, head: NodeId) -> Result<bool, RpcError> {
+    let mut sessions = HashSet::new();
+    for node in app.store.window_nodes(head).map_err(internal)? {
+        let Some(session) = node.claude_session_id else {
+            continue;
+        };
+        let account = accounts::row(app, node.account_id)?;
+        if account.driver == Driver::Claude {
+            let login = account.config_dir.as_deref();
+            let projects = transcripts::projects_dir(&app.transcripts_dir, login);
+            sessions.insert((projects, session));
+        }
+    }
+    let look = move || {
+        let ours = guard::roots();
+        sessions.iter().any(|(projects, session)| {
+            let login = transcripts::login_folder(projects);
+            others_with_session_open(login, session, &ours).is_ok_and(|others| !others.is_empty())
+        })
+    };
+    tokio::task::spawn_blocking(look).await.map_err(internal)
+}
+
+pub(crate) fn wipe(app: &App, node: NodeId) -> Result<Wiped, RpcError> {
+    let _modes = app.mode_changes();
+    let mut revisions = app.canvases_stored();
+    let _order = app.clear_changes();
+    let head = window(app, node)?;
+    refuse_work(app, head)?;
+    let moved = app.store.wipe(head, now_ms()).map_err(internal)?;
+    let moved = moved.ok_or_else(|| internal("the chat to wipe is gone"))?;
+    chat::end_put_away(app);
+    let heir = moved.wipe.heir;
+    let canvases = canvases_around(app, heir)?;
+    announce(app, &mut revisions, &moved, heir, &canvases)?;
+    Ok(Wiped {
+        wipe_id: moved.wipe.id,
+        heir_id: heir,
+    })
+}
+
+fn refuse_work(app: &App, head: NodeId) -> Result<(), RpcError> {
+    if a_reply_runs(app, head)? {
+        return Err(busy(
+            "A reply is running in this chat. Stop it or wait for it, then wipe the chat.",
+        ));
+    }
+    let started_here = |parent: NodeId| {
+        let window = app.store.window_that_started(parent);
+        window.map(|window| window == Some(head)).map_err(internal)
+    };
+    let chat = app.store.agents_chat(head).map_err(internal)?;
+    for agent in app.store.agents(chat).map_err(internal)? {
+        if agent.status == AgentStatus::Running && started_here(agent.parent_node_id)? {
+            return Err(busy(
+                "An agent of this chat still works. Stop it or wait for it, then wipe the chat.",
+            ));
+        }
+    }
+    for shell in app.store.shells(chat).map_err(internal)? {
+        if shell.status == ShellStatus::Running && started_here(shell.parent_node_id)? {
+            return Err(busy(
+                "A background command of this chat still runs. Stop it or wait for it, then wipe \
+                 the chat.",
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn unwipe(app: &App, id: WipeId) -> Result<(), RpcError> {
+    let _modes = app.mode_changes();
+    let mut revisions = app.canvases_stored();
+    let _order = app.clear_changes();
+    let unknown = || not_found(format!("no wiped chat {id}"));
+    let waits = app.store.wipe_of(id).map_err(internal)?;
+    let waits = waits.ok_or_else(unknown)?;
+    if app.is_window_busy(waits.heir)? {
+        return Err(busy(
+            "The wiped chat cannot come back: a reply is starting in the new chat in its window.",
+        ));
+    }
+    let canvases = canvases_around(app, waits.heir)?;
+    let moved = app.store.unwipe(id).map_err(internal)?;
+    let moved = moved.ok_or_else(unknown)?;
+    let moved = moved.map_err(|used| bad_request(used.to_string()))?;
+    let back = announce(app, &mut revisions, &moved, waits.chat, &canvases)?;
+    inbox::announce(app, back.id)?;
+    saved_prompts::announce_restored(app, back.project_id, &HashSet::from([back.id]));
+    Ok(())
+}
+
+fn canvases_around(app: &App, head: NodeId) -> Result<BTreeSet<ProjectId>, RpcError> {
+    let chats = app.store.chats_around(head).map_err(internal)?;
+    let canvases = chats.into_iter().map(|chat| app.store.canvas_of(chat));
+    canvases.collect::<Result<_, _>>().map_err(internal)
+}
+
+fn announce(
+    app: &App,
+    revisions: &mut HashMap<ProjectId, u64>,
+    moved: &Moved,
+    stands: NodeId,
+    canvases: &BTreeSet<ProjectId>,
+) -> Result<Node, RpcError> {
+    for project in &moved.layouts {
+        *revisions.entry(*project).or_default() += 1;
+    }
+    let node = app.store.get_node(stands).map_err(internal)?;
+    let node = node.ok_or_else(|| internal("the chat in the window is gone"))?;
+    let chats = app.store.chats_around(stands).map_err(internal)?;
+    app.emit_to_all(Event::ChatWiped {
+        wipe_id: moved.wipe.id,
+        project_id: node.project_id,
+        node_id: moved.wipe.chat,
+        heir_id: moved.wipe.heir,
+        undone: stands == moved.wipe.chat,
+        chats: chats.into_iter().collect(),
+        canvases: moved.layouts.clone(),
+    });
+    views::announce(app, moved.cards.iter().copied());
+    for canvas in canvases {
+        canvas_chats::announce(app, *canvas)?;
+    }
+    mode::announce(app, &node, mode::get_for_head(&app.store, stands)?);
+    Ok(node)
+}
+
+pub(crate) fn list(app: &App) -> Result<Vec<WaitingWipe>, RpcError> {
+    let mut waiting = vec![];
+    for wipe in app.store.wipes().map_err(internal)? {
+        let chat = app.store.get_node(wipe.chat).map_err(internal)?;
+        let chat = chat.ok_or_else(|| internal("a wiped chat is gone"))?;
+        waiting.push(WaitingWipe {
+            wipe_id: wipe.id,
+            node_id: wipe.chat,
+            heir_id: wipe.heir,
+            project_id: chat.project_id,
+            title: chat.content.title,
+            wiped_at: wipe.wiped_at,
+            erase_at: wipe.wiped_at + WAITS_MS,
+        });
+    }
+    Ok(waiting)
+}
+
+pub(crate) fn erase_due(app: &App, now: i64) {
+    match erase_wiped_by(app, now - WAITS_MS) {
+        Ok(cards) => views::announce(app, cards),
+        Err(e) => {
+            let why = sqlite_code(&e);
+            eprintln!("clerse-daemon: the wiped chats could not be read ({why})");
+        }
+    }
+    if let Err(e) = app.store.tidy_erased() {
+        let why = sqlite_code(&e);
+        eprintln!("clerse-daemon: what was erased may still be in the database's log file ({why})");
+    }
+}
+
+fn erase_wiped_by(app: &App, wiped_by: i64) -> DbResult<Vec<ViewId>> {
+    let mut cards = vec![];
+    for wipe in app.store.wipes()?.iter().filter(|w| w.wiped_at <= wiped_by) {
+        match app.store.erase_wipe(wipe.id, wiped_by) {
+            Ok(erased) => cards.extend(erased.into_iter().flat_map(|e| e.rewritten_cards)),
+            Err(e) => {
+                let (id, why) = (wipe.id, sqlite_code(&e));
+                eprintln!("clerse-daemon: wipe {id} is not erased ({why}): tried again in an hour");
+            }
+        }
+    }
+    Ok(cards)
+}
+
+fn sqlite_code(e: &rusqlite::Error) -> String {
+    let code = e.sqlite_error().map(|e| e.extended_code);
+    code.map_or("no SQLite code".into(), |code| {
+        format!("SQLite code {code}")
+    })
+}
+
+#[cfg(test)]
+mod tests;

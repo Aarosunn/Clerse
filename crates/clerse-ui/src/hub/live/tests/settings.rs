@@ -1340,23 +1340,24 @@ fn a_folders_answer_is_a_row_and_a_click_turns_it_round() {
     let mut l = with_rules();
     let mut st = opened(Section::Permissions);
     assert!(perms(&l, &st).folders.is_empty());
-    l.folders = vec![FolderAnswered {
+    let used = FolderAnswered {
         project_id: 2,
         path: Some("/real".into()),
         driver: clerse_protocol::Driver::Claude,
         answer: FolderChoice::Yes,
-    }]
-    .into();
+    };
+    l.folders = vec![used.clone()].into();
     let start_anyway = FolderAnswered {
         project_id: 1,
         path: None,
         driver: clerse_protocol::Driver::Antigravity,
         answer: FolderChoice::Yes,
     };
-    l.folders.to_mut().insert(0, start_anyway);
+    l.folders.to_mut().insert(0, start_anyway.clone());
     let rows = perms(&l, &st).folders;
     assert_eq!(rows.len(), 1, "there is no other answer about Antigravity");
-    assert_eq!((rows[0].project.as_str(), rows[0].used), ("dotfiles", true));
+    assert_eq!((rows[0].name.as_str(), &rows[0].path), ("dotfiles", &None));
+    assert_eq!(rows[0].answered, used);
     let turned = Action::Send(Call::FolderAnswer {
         project_id: 2,
         path: Some("/real".into()),
@@ -1364,8 +1365,48 @@ fn a_folders_answer_is_a_row_and_a_click_turns_it_round() {
         answer: FolderChoice::No,
         seen: None,
     });
-    assert_eq!(click(&mut st, &l, Click::Folder(2)), Some(turned));
-    assert_eq!(click(&mut st, &l, Click::Folder(1)), None);
+    assert_eq!(click(&mut st, &l, Click::Folder(used)), Some(turned));
+    assert_eq!(click(&mut st, &l, Click::Folder(start_anyway)), None);
+}
+
+#[test]
+fn an_added_repos_answer_is_a_row_with_its_folders_name_and_path_and_is_turned_round_alone() {
+    use clerse_protocol::{FolderAnswered, FolderChoice};
+    let mut l = with_rules();
+    l.home = Some("/home/me".into());
+    let at = |path: &str| FolderAnswered {
+        project_id: 0,
+        path: Some(path.into()),
+        driver: clerse_protocol::Driver::Claude,
+        answer: FolderChoice::No,
+    };
+    let paths = ["/", "/home/me/api", "/srv/\u{e4}\u{202e}b", "/work/api"];
+    l.folders = paths.map(at).to_vec().into();
+    let mut st = opened(Section::Permissions);
+    let rows = perms(&l, &st).folders;
+    let shown: Vec<_> = (rows.iter())
+        .map(|r| (r.name.as_str(), r.path.as_deref().unwrap()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("/", "/"),
+            ("api", "~/api"),
+            ("\u{e4}\u{fffd}b", "/srv/\u{e4}\u{fffd}b"),
+            ("api", "/work/api"),
+        ]
+    );
+    let turned = Action::Send(Call::FolderAnswer {
+        project_id: 1,
+        path: Some("/work/api".into()),
+        driver: clerse_protocol::Driver::Claude,
+        answer: FolderChoice::Yes,
+        seen: None,
+    });
+    let row = Click::Folder(rows[3].answered.clone());
+    assert_eq!(click(&mut st, &l, row.clone()), Some(turned));
+    l.folders.to_mut()[3].answer = FolderChoice::Yes;
+    assert_eq!(click(&mut st, &l, row), None, "it was turned elsewhere");
 }
 
 #[test]

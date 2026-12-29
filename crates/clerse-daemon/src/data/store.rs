@@ -23,11 +23,11 @@ mod events;
 mod live;
 mod messages;
 mod nodes;
+mod old_words;
 mod outputs;
 mod path;
 mod plans;
 mod projects;
-#[cfg(test)]
 mod purge;
 mod reports;
 mod repos;
@@ -38,7 +38,6 @@ mod settings;
 mod shape;
 mod shells;
 mod views;
-#[cfg(test)]
 mod wipe;
 pub(crate) use accounts::{AccountRow, ModelList, ModelsSaid};
 use asides::save_aside_on;
@@ -53,17 +52,19 @@ use nodes::{
     NODE_SELECT, account_of, agent_of, insert_node_on, is_hidden_db, node_from_row, save_node_on,
 };
 pub(crate) use nodes::{Starts, cancel_pending, end_thinking};
+pub(crate) use old_words::is_the_mark_of_old_words;
 pub(crate) use path::Step;
 use path::chat_of;
 use projects::{PROJECT_COLS, project_from_row};
-pub(crate) use repos::FirstRepos;
+pub(crate) use repos::{FirstRepos, works_in};
 #[cfg(test)]
 use schema::schema_version;
 use schema::{MIGRATIONS, migrate_and, refuse_foreign, refuse_newer};
-pub(crate) use sessions::{Added, OurLabels, SessionEnd};
+pub(crate) use sessions::{Added, Opened, OurLabels, SessionEnd};
 use settings::mark_head_on;
 pub(crate) use shells::ShellEnd;
 use tokio::sync::Notify;
+pub(crate) use wipe::Moved;
 
 const SCHEMA_WHOSE_LOG_QUOTES_NO_CHAT: usize = 12;
 
@@ -162,6 +163,7 @@ impl Store {
             }
             Ok(())
         })?;
+        old_words::clear_once(&conn, version == 0);
         conn.pragma_update(None, "foreign_keys", "ON")?;
         Ok(Store {
             path: path.to_owned(),

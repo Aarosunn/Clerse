@@ -24,6 +24,10 @@ fn refused_words(words: &str, key: Option<&str>) -> StyledText {
 fn status_line(said: &ComposerStatus) -> impl IntoElement + use<> {
     let status = match &said.tone {
         Tone::Said | Tone::News => composer_status(StyledText::new(said.words.clone())),
+        Tone::AlsoOpen => {
+            let words = div().whitespace_normal().child(said.words.clone());
+            whole_status(words).text_right()
+        }
         Tone::Blocked => whole_status(StyledText::new(said.words.clone())).text_right(),
         Tone::Failed { folder } => whole_status(ErrorWords::new(&said.words, folder.as_deref())),
         Tone::Refused { key } => composer_status(refused_words(&said.words, *key)),
@@ -33,6 +37,43 @@ fn status_line(said: &ComposerStatus) -> impl IntoElement + use<> {
         .when(said.words.chars().count() > LONG_STATUS, |d| {
             d.tooltip(text_tip(said.words.clone()))
         })
+}
+
+fn status_row(said: &ComposerStatus, agent: AgentLook, on: &Option<HitHandler>) -> Div {
+    let row = div().flex().child(status_line(said));
+    match said.tone {
+        Tone::AlsoOpen => row.child(also_open_buttons(agent, on)),
+        _ => row,
+    }
+}
+
+fn also_open_buttons(agent: AgentLook, on: &Option<HitHandler>) -> Div {
+    let button = |id, label: &'static str, ink, hit| {
+        let button = quiet_button(id, label, ink, agent).h(u(ALSO_OPEN_BUTTON_H));
+        let on = on.clone();
+        button.when_some(on, |d, on| d.on_click(move |_, w, cx| on(hit, w, cx)))
+    };
+    let branch = button(
+        "also-open-branch",
+        "Branch here",
+        TEXT,
+        ComposerHit::BranchHere,
+    );
+    let send = button(
+        "also-open-send",
+        "Send anyway",
+        TEXT_SECONDARY,
+        ComposerHit::SendAnyway,
+    );
+    div()
+        .flex_none()
+        .self_center()
+        .my(u((TYPE_LABEL * STATUS_LINE - ALSO_OPEN_BUTTON_H) / 2.))
+        .pr(u(STATUS_PAD_RIGHT))
+        .flex()
+        .gap(u(2.))
+        .child(branch.bg(color(agent.grey(CHAT_CONTROL))))
+        .child(send)
 }
 
 pub fn composer_status(words: StyledText) -> Div {
@@ -71,6 +112,10 @@ fn status_text(words: impl IntoElement) -> Div {
 
 const STATUS_LINE: f32 = 1.25;
 
+const ALSO_OPEN_BUTTON_H: f32 = 20.;
+
+const ALSO_OPEN_MIN_W: f32 = 282.;
+
 const STATUS_PAD_LEFT: f32 = 12.;
 
 const STATUS_PAD_RIGHT: f32 = 4.;
@@ -96,6 +141,8 @@ pub enum ComposerHit {
     PickerHover(PickAt),
     Dismiss,
     Suggest(usize),
+    BranchHere,
+    SendAnyway,
     Press,
     Type,
 }
@@ -149,6 +196,7 @@ pub enum Tone {
     Blocked,
     Failed { folder: Option<String> },
     Refused { key: Option<&'static str> },
+    AlsoOpen,
 }
 
 #[derive(IntoElement)]
@@ -659,12 +707,20 @@ fn probe(cell: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
         .size_full()
 }
 
-#[derive(PartialEq)]
 struct Head {
     fill: u32,
     agent: AgentLook,
     branch: SharedString,
     status: Option<ComposerStatus>,
+    on: Option<HitHandler>,
+}
+
+impl PartialEq for Head {
+    fn eq(&self, other: &Self) -> bool {
+        (self.fill, self.agent, self.on.is_some()) == (other.fill, other.agent, other.on.is_some())
+            && self.branch == other.branch
+            && self.status == other.status
+    }
 }
 
 fn head(shows: &Head, _: &mut Window, _: &mut App) -> AnyElement {
@@ -681,15 +737,19 @@ fn head(shows: &Head, _: &mut Window, _: &mut App) -> AnyElement {
                 .child(shows.branch.clone()),
         );
     let beside_tab = (COMPOSER_TAB_H - TYPE_LABEL * STATUS_LINE) / 2.;
-    let status = |said| {
-        let line = div().flex_1().min_w_0().flex().py(u(beside_tab));
-        line.child(status_line(said))
+    let status = |said: &ComposerStatus| {
+        let min_w = match said.tone {
+            Tone::AlsoOpen => ALSO_OPEN_MIN_W,
+            _ => 0.,
+        };
+        let row = status_row(said, shows.agent, &shows.on);
+        row.flex_1().min_w(u(min_w)).py(u(beside_tab))
     };
     div()
         .flex()
         .items_end()
         .when(shows.status.is_some(), |d| d.bg(color(shows.fill)))
-        .child(tab)
+        .child(div().flex_shrink_1().min_w_0().child(tab))
         .children(shows.status.as_ref().map(status))
         .into_any_element()
 }
@@ -948,6 +1008,15 @@ impl RenderOnce for Composer {
             Some((ComposerMenu::Attach, rows, cursor)) => Some((rows, cursor)),
             Some((ComposerMenu::Context | ComposerMenu::Folders, ..)) | None => None,
         };
+        let kept_on = on.clone().map(|on| {
+            let through = |cell: Rc<std::cell::RefCell<HitHandler>>| -> HitHandler {
+                Rc::new(move |hit, w, cx| {
+                    let on = cell.borrow().clone();
+                    on(hit, w, cx);
+                })
+            };
+            newest_handler("composer-on".into(), on, through, window)
+        });
         let shows = Controls {
             mode: st.mode,
             context: ContextMeter {
@@ -962,15 +1031,7 @@ impl RenderOnce for Composer {
             agents: st.agents,
             quiet: st.quiet,
             off,
-            on: on.clone().map(|on| {
-                let through = |cell: Rc<std::cell::RefCell<HitHandler>>| -> HitHandler {
-                    Rc::new(move |hit, w, cx| {
-                        let on = cell.borrow().clone();
-                        on(hit, w, cx);
-                    })
-                };
-                newest_handler("composer-controls-on".into(), on, through, window)
-            }),
+            on: kept_on.clone(),
             folders: self.folders.as_ref().map(|(folders, _)| folders.clone()),
             on_folder: self.folders.filter(|_| !off).map(|(_, on)| {
                 let through = |cell: Rc<std::cell::RefCell<FolderHandler>>| -> FolderHandler {
@@ -999,12 +1060,13 @@ impl RenderOnce for Composer {
             agent: st.agent,
             branch: st.branch,
             status: st.status.filter(|_| !suggesting),
+            on: kept_on,
         };
         let below = (head_shows.status.as_ref()).filter(|s| empty && s.tone != Tone::Said);
         let below = below.map(|s| {
             let line = div().absolute().top(gpui::relative(1.)).left_0().right_0();
-            let line = line.pt(u(EMPTY_STATUS_GAP)).flex();
-            line.child(status_line(s))
+            let line = line.pt(u(EMPTY_STATUS_GAP));
+            line.child(status_row(s, st.agent, &on))
         });
         div()
             .w_full()

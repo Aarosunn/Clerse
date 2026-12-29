@@ -136,6 +136,10 @@ fn a_claude_chat_keeps_its_colours() {
         (QUOTE_LINE, 0x5A5450),
         (CHAT_RAISED, 0x2C2725),
         (CHAT_CONTROL, 0x35302E),
+        (STACK_TAB_FILL, 0x262422),
+        (STACK_TAB_HOVER_FILL, 0x2F2C2A),
+        (STACK_X_HOVER_BG, 0x45403D),
+        (SHELL_SURFACE, 0x121110),
     ];
     for (grey, was) in greys {
         assert_eq!(AgentLook::Claude.grey(grey), was);

@@ -303,6 +303,137 @@ fn press(cx: &mut VisualTestContext, at: Point<Pixels>, click_count: usize) {
     draw(cx);
 }
 
+#[derive(Clone, Copy, Debug)]
+enum ChromePlace {
+    Bar,
+    MapTab,
+    MapPicture,
+    MapEdge,
+}
+
+use ChromePlace::{Bar, MapEdge, MapPicture, MapTab};
+
+impl ChromePlace {
+    fn open(
+        self,
+        cx: &mut TestAppContext,
+    ) -> (Entity<Workbench>, &mut VisualTestContext, Point<Pixels>) {
+        let (wb, cx) = two_chats(cx, 2, matches!(self, MapPicture | MapEdge));
+        let c = chrome::canvas_rect(1600., 1000.);
+        let at = match self {
+            Bar => point(
+                px(c.x + fit::popout_start(c, BAR_LEN) + 5.),
+                px(c.y + c.h - BAR_DEPTH / 2.),
+            ),
+            MapTab => cx.debug_bounds("minimap-open").unwrap().center(),
+            MapPicture => {
+                cx.debug_bounds("minimap-hide").unwrap().center() + point(px(-60.), px(60.))
+            }
+            MapEdge => point(px(c.x + c.w - 4.), px(c.y + c.h - 4.)),
+        };
+        (wb, cx, at)
+    }
+}
+
+#[gpui::test]
+fn a_press_on_empty_chrome_saves_the_chat_name(cx: &mut TestAppContext) {
+    for place in [Bar, MapPicture, MapEdge] {
+        let (wb, cx, at) = place.open(cx);
+        cx.update(|w, _| w.activate_window());
+        wb.update_in(cx, |t, w, cx| t.start_rename(1, w, cx));
+        draw(cx);
+        cx.simulate_input("Fresh");
+        sent(&wb, cx);
+        let pan = wb.read_with(cx, |t, _| t.target_camera().pan);
+        press(cx, at, 1);
+        assert_eq!(
+            goes_out(&wb, cx),
+            vec![Call::ChatUpdate {
+                node_id: 1,
+                title: Some("Fresh".into()),
+                tab_named: Some(true),
+                description: None,
+                by: clerse_protocol::Author::Owner,
+                collection: None,
+                state: None,
+            }],
+            "{place:?}"
+        );
+        assert!(
+            wb.update_in(cx, |t, w, _| t.renaming.is_none() && t.focus.is_focused(w)),
+            "{place:?}"
+        );
+        assert_eq!(
+            wb.read_with(cx, |t, _| t.target_camera().pan) != pan,
+            matches!(place, MapPicture),
+            "{place:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_press_on_empty_chrome_saves_the_chat_description(cx: &mut TestAppContext) {
+    for place in [Bar, MapPicture, MapEdge] {
+        let (wb, cx, at) = place.open(cx);
+        cx.update(|w, _| w.activate_window());
+        let mut chat = node(1, None, Role::User);
+        chat.content.description = Some("Notes".into());
+        chat.content.described_by = Some(clerse_protocol::Author::Owner);
+        turn_ends(&wb, cx, Event::NodeUpdated { node: chat });
+        wb.update_in(cx, |t, w, cx| t.start_about_edit(1, w, cx));
+        draw(cx);
+        cx.simulate_input(" revised");
+        sent(&wb, cx);
+        press(cx, at, 1);
+        assert_eq!(
+            goes_out(&wb, cx),
+            vec![Call::ChatUpdate {
+                node_id: 1,
+                title: None,
+                tab_named: None,
+                description: Some("Notes revised".into()),
+                by: clerse_protocol::Author::Owner,
+                collection: None,
+                state: None,
+            }],
+            "{place:?}"
+        );
+        assert!(
+            wb.update_in(cx, |t, w, _| t.about_edit.is_none()
+                && t.focus.is_focused(w)),
+            "{place:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_file_dropped_on_chrome_is_attached_once(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("notes.txt");
+    std::fs::write(&file, "A note").unwrap();
+    for place in [Bar, MapTab, MapPicture, MapEdge] {
+        let (wb, cx, position) = place.open(cx);
+        let paths = gpui::ExternalPaths(vec![file.clone()].into());
+        cx.simulate_event(gpui::FileDropEvent::Entered { position, paths });
+        cx.simulate_event(gpui::FileDropEvent::Pending { position });
+        cx.simulate_event(gpui::FileDropEvent::Submit { position });
+        draw(cx);
+        wb.read_with(cx, |t, _| {
+            assert_eq!(
+                t.live_ref().unwrap().model.attachments,
+                vec![clerse_protocol::AttachmentInput {
+                    kind: clerse_protocol::AttachmentKind::File,
+                    name: "notes.txt".into(),
+                    media_type: None,
+                    data: "A note".into(),
+                }],
+                "{place:?}"
+            );
+            assert_eq!(t.newest_drop, 1, "{place:?}");
+        });
+    }
+}
+
 fn hub(wb: &Entity<Workbench>, cx: &mut VisualTestContext, open: impl FnOnce(&mut Model)) {
     wb.update(cx, |t, cx| {
         let l = t.live_mut().unwrap();

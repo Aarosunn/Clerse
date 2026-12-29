@@ -20,14 +20,18 @@ pub enum Native {
     Effort,
     Context,
     Usage,
+    Resume,
+    Terminal,
 }
 
 impl Native {
-    const AFTER: [Native; 4] = [
+    const AFTER: [Native; 6] = [
         Native::Model,
         Native::Effort,
         Native::Context,
         Native::Usage,
+        Native::Resume,
+        Native::Terminal,
     ];
 
     pub fn name(self) -> &'static str {
@@ -37,6 +41,8 @@ impl Native {
             Native::Effort => "effort",
             Native::Context => "context",
             Native::Usage => "usage",
+            Native::Resume => "resume",
+            Native::Terminal => "terminal",
         }
     }
 
@@ -47,6 +53,8 @@ impl Native {
             Native::Effort => "opens the effort picker",
             Native::Context => "opens context",
             Native::Usage => "opens Settings › Usage",
+            Native::Resume => "opens a Claude Code session",
+            Native::Terminal => "copies a line that opens this chat in a terminal",
         }
     }
 
@@ -66,6 +74,7 @@ pub enum RowKind {
     Missing(Driver),
     WithoutWords(Driver),
     File,
+    Session(AccountId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,7 +121,13 @@ pub fn slash_rows(commands: &[SlashCommand], driver: Driver, who: &str) -> Vec<R
             && !c.terminal_only
     });
     rows.extend(own.map(|c| pass(&c.name, c.description.as_ref())));
-    rows.extend(Native::AFTER.map(native));
+    rows.extend(Native::AFTER.map(|n| match (n, driver) {
+        (Native::Terminal, Driver::Codex | Driver::Antigravity) => Row {
+            kind: RowKind::Missing(driver),
+            ..native(n)
+        },
+        _ => native(n),
+    }));
     let reported = commands
         .iter()
         .filter(|c| c.terminal_only && Native::from_name(&c.name).is_none())
@@ -133,6 +148,7 @@ pub fn slash_rows(commands: &[SlashCommand], driver: Driver, who: &str) -> Vec<R
 pub enum Kind {
     Slash,
     File,
+    Session,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -227,6 +243,8 @@ fn without_words(name: &str, driver: Driver) -> String {
 
 pub const SEND_FIRST: &str = "send a message first: the chat starts with it";
 
+pub const COPIED: &str = "Copied. Paste it into a terminal.";
+
 pub const CLEAR: &str = "/clear";
 
 pub const CLEAR_BUSY: &str = "a turn is running: stop it first, then /clear";
@@ -244,7 +262,9 @@ pub fn run(text: &str, rows: &[Row]) -> Run {
     };
     let first = name.split_whitespace().next().unwrap_or_default();
     match rows.iter().find(|r| r.name == first).map(|r| r.kind) {
-        Some(RowKind::Missing(driver)) => return Run::Explain(missing(first, driver)),
+        Some(RowKind::Missing(driver)) if name == first || Native::from_name(first).is_none() => {
+            return Run::Explain(missing(first, driver));
+        }
         Some(RowKind::WithoutWords(driver)) if name != first => {
             return Run::Explain(without_words(first, driver));
         }

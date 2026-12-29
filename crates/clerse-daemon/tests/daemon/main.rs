@@ -44,3 +44,4 @@ mod startup;
 mod turns;
 mod usage;
 mod views;
+mod wipe;

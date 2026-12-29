@@ -40,13 +40,21 @@ fn try_next(app: &Arc<App>, head: NodeId) {
             match start_message_turn(app, taken) {
                 Ok(_) => Ok(()),
                 Err(e) if goes_later(e.code) => Ok(()),
-                Err(e) => inbox::pause(app, head, Pause::Failed, Some(&e.message)),
+                Err(e) => failed(app, head, &e),
             }
         }
     });
     if let Err(e) = done {
         eprintln!("clerse-daemon: the inbox of chat {head}: {}", e.message);
     }
+}
+
+fn failed(app: &App, head: NodeId, why: &RpcError) -> Result<(), RpcError> {
+    let _order = app.clear_changes();
+    if app.store.is_hidden(head).map_err(internal)? {
+        return Ok(());
+    }
+    inbox::pause(app, head, Pause::Failed, Some(&why.message))
 }
 
 fn goes_later(code: ErrorCode) -> bool {
@@ -58,6 +66,9 @@ fn goes_later(code: ErrorCode) -> bool {
 
 fn look(app: &App, head: NodeId) -> Result<Next, RpcError> {
     let _order = app.clear_changes();
+    if app.store.is_hidden(head).map_err(internal)? {
+        return Ok(Next::Nothing);
+    }
     let inbox = app.store.chat_inbox(head).map_err(internal)?;
     let passed = app.store.inbox_opened_after(head).map_err(internal)?;
     let last = inbox::last_reply(app, head)?.filter(|n| Some(n.id) != passed);
@@ -70,7 +81,7 @@ fn look(app: &App, head: NodeId) -> Result<Next, RpcError> {
             goes_along: m.goes_along,
         })
         .collect();
-    let last = last.map_or(Ok(LastReply::Fine), |n| how_it_ended(app, &n))?;
+    let last = last.map_or(LastReply::Fine, |n| how_it_ended(&n));
     let most = inbox::most_in_row(app)?;
     let next = next(inbox.paused, inbox.in_row, &waiting, last, most);
     if let Next::Pause(pause, why) = &next {
@@ -79,16 +90,14 @@ fn look(app: &App, head: NodeId) -> Result<Next, RpcError> {
     Ok(next)
 }
 
-fn how_it_ended(app: &App, reply: &Node) -> Result<LastReply, RpcError> {
-    if reply.status != NodeStatus::Error {
-        return Ok(LastReply::Fine);
+fn how_it_ended(reply: &Node) -> LastReply {
+    if reply.status != NodeStatus::Error || reply.content.from_session_file {
+        return LastReply::Fine;
     }
-    let is_from_the_terminal = (app.store.resume_point(reply.id).map_err(internal)?).is_some();
-    Ok(match reply.content.end {
-        _ if is_from_the_terminal => LastReply::Fine,
+    match reply.content.end {
         Some(EndReason::Cancelled) => LastReply::Stopped,
         _ => LastReply::Failed(reply.content.error.clone().unwrap_or_default()),
-    })
+    }
 }
 
 #[cfg(test)]

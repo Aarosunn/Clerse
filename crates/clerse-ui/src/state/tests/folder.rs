@@ -471,9 +471,41 @@ fn two_folders_of_a_project_have_a_question_each() {
         "it is of another folder"
     );
     assert!(m.folder_card(|n| n == 2).is_some());
-    assert_eq!(m.folders, [], "no workspace has that folder");
+    assert_eq!(
+        m.folders,
+        [told(0, "/repo")],
+        "no workspace has that folder"
+    );
     assert_eq!(m.folder_answered(told(1, "/tmp/a")), [send(2, "go")]);
-    assert_eq!(m.folders, [told(1, "/tmp/a")]);
+    assert_eq!(m.folders, [told(1, "/tmp/a"), told(0, "/repo")]);
+}
+
+#[test]
+fn an_answer_about_a_folder_of_no_workspace_has_one_place_in_the_list() {
+    let mut m = model();
+    let no = |project_id, path| FolderAnswered {
+        answer: FolderChoice::No,
+        ..told(project_id, path)
+    };
+    let agy = FolderAnswered {
+        driver: Driver::Antigravity,
+        ..told(0, "/api")
+    };
+    for a in [told(0, "/web"), agy.clone(), told(0, "/api"), told(1, "/w")] {
+        m.folder_answered(a);
+    }
+    m.folder_answered(no(0, "/api"));
+    let web = told(0, "/web");
+    assert_eq!(
+        m.folders,
+        [told(1, "/w"), agy.clone(), no(0, "/api"), web.clone()]
+    );
+    m.folder_answered(told(5, "/api"));
+    let listed = [told(1, "/w"), told(5, "/api"), agy.clone(), web.clone()];
+    assert_eq!(m.folders, listed, "it was made a workspace since");
+    m.folder_answered(no(0, "/api"));
+    let listed = [told(1, "/w"), agy, no(0, "/api"), web];
+    assert_eq!(m.folders, listed, "its workspace has another folder by now");
 }
 
 #[test]

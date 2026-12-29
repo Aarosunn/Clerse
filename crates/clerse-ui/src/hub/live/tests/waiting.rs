@@ -956,10 +956,8 @@ fn a_folder_that_agents_wait_for_is_one_row_that_leads_to_its_chat() {
     };
     let rows = texts(&l, &st);
     assert_eq!(rows.len(), 4);
-    let at = rows
-        .iter()
-        .position(|t| t == folder_title(Driver::Claude))
-        .unwrap();
+    let title = "This folder has its own Claude settings";
+    let at = rows.iter().position(|t| *t == title).unwrap();
     select(&mut st, &l, at);
     let w = waiting_of(&l, &st);
     let (i, open) = open_row(&w);
@@ -968,7 +966,7 @@ fn a_folder_that_agents_wait_for_is_one_row_that_leads_to_its_chat() {
     assert_eq!(names.collect::<Vec<_>>(), ["task 1", "task 2"]);
     let why = open.reason.unwrap();
     assert!(
-        why.contains(folder_title(Driver::Claude)) && why.contains("These agents wait"),
+        why.contains(title) && why.contains("These agents wait"),
         "{why}"
     );
     let shown: Vec<KeyBtn> = open.buttons.iter().map(|b| b.key).collect();
@@ -990,7 +988,7 @@ fn a_folder_that_agents_wait_for_is_one_row_that_leads_to_its_chat() {
         driver: Driver::Antigravity,
         path: "/there".into(),
     });
-    let title = folder_title(Driver::Antigravity);
+    let title = "This folder has files that Antigravity reads by itself";
     assert_eq!(texts(&l, &st), [title]);
     let w = waiting_of(&l, &st);
     let (_, open) = open_row(&w);

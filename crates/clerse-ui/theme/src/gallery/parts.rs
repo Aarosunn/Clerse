@@ -228,6 +228,7 @@ fn btw_list_demo(chat: R) -> Div {
         question: s(q),
         answer: s(a),
         full: vec![Block::Paragraph(vec![Inline::plain(a)])],
+        figures: None,
         age: s("2 min ago"),
         open,
         has_branch,
@@ -799,6 +800,48 @@ impl RenderOnce for AskInList {
     }
 }
 
+fn composer_demo(
+    words: &'static str,
+    branch: &'static str,
+    agent: AgentLook,
+    status: Option<ComposerStatus>,
+) -> Composer {
+    let state = FullComposer {
+        fill: WINDOW,
+        agent,
+        quiet: false,
+        busy: false,
+        turn: false,
+        agents: 0,
+        status,
+        branch: branch.into(),
+        mode: "normal".into(),
+        context: meter(0.05, None, "9.2k"),
+        model: "Haiku 5.5".into(),
+        effort: "".into(),
+    };
+    Composer::full(text(TYPE_BODY, TEXT_PLACEHOLDER).child(words), state)
+}
+
+fn also_open_demo(
+    id: &'static str,
+    w: f32,
+    branch: &'static str,
+    agent: AgentLook,
+) -> impl IntoElement {
+    let status = ComposerStatus {
+        words: "Also open in a terminal".into(),
+        tone: Tone::AlsoOpen,
+    };
+    let composer = composer_demo(
+        "Reply, or press / for commands",
+        branch,
+        agent,
+        Some(status),
+    );
+    div().id(id).w(u(w)).child(composer.on_hit(|_, _, _| {}))
+}
+
 pub(super) fn parts_page() -> impl IntoElement {
     div()
         .id("parts")
@@ -880,20 +923,7 @@ pub(super) fn parts_page() -> impl IntoElement {
         )))
         .child(at((40., 1000., 480., 16.)).child(caption("composer of a window nobody types in")))
         .child(at((40., 1026., 480., 130.)).child(
-            Composer::full(
-                text(TYPE_BODY, TEXT_PLACEHOLDER).child("Agents are read only for now"),
-                FullComposer { fill: WINDOW, agent: AgentLook::Claude, quiet: false,
-                    busy: false,
-                    turn: false,
-                agents: 0,
-                    status: None,
-                    branch: "agent".into(),
-                    mode: "normal".into(),
-                    context: meter(0.05, None, "9.2k"),
-                    model: "Haiku 5.5".into(),
-                    effort: "".into(),
-                },
-            )
+            composer_demo("Agents are read only for now", "agent", AgentLook::Claude, None)
             .off(),
         ))
         .child(at((40., 640., 300., 16.)).child(caption("section: tab, tile, handles")))
@@ -924,6 +954,18 @@ pub(super) fn parts_page() -> impl IntoElement {
             at((40., 2426., 1540., 480.)).flex().gap(u(20.)).children(
                 [(560., 3), (560., 40), (390., 40)]
                     .map(|(w, lines)| AskInList { size: (w, 480.), lines }),
+            ),
+        )
+        .child(at((40., 2930., 700., 16.)).child(caption(
+            "a chat that is also open in a terminal; another CLI's greys; the narrowest chat",
+        )))
+        .child(
+            at((40., 2956., 1540., 130.)).flex().gap(u(20.)).children(
+                [
+                    also_open_demo("also-open-claude", 560., "main", AgentLook::Claude),
+                    also_open_demo("also-open-codex", 560., "main", AgentLook::Codex),
+                    also_open_demo("also-open-narrow", 358., "retry-for-uploads", AgentLook::Claude),
+                ],
             ),
         )
         .child(at((40., 1484., 300., 16.)).child(caption("model picker: accounts, models, levels")))

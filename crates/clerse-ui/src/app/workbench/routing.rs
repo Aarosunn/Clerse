@@ -208,9 +208,6 @@ impl Workbench {
         let Some(mut r) = (self.scene.windows.iter().find(|w| w.id == win)).map(|w| w.rect) else {
             return;
         };
-        if self.scene.is_expanded() {
-            return;
-        }
         let cam = self.target_camera();
         let (beside, above) = crate::canvas::camera::REVEAL_SPARE;
         let fits = r.w * cam.zoom + beside <= canvas.w && r.h * cam.zoom + above <= canvas.h;
@@ -230,6 +227,18 @@ impl Workbench {
                 h: f32::from(at.size.height) / drawn.zoom,
             };
         }
+        self.bring_into_view(r, canvas);
+    }
+
+    pub(crate) fn bring_into_view(
+        &mut self,
+        r: crate::canvas::scene::Rect,
+        canvas: crate::canvas::scene::Rect,
+    ) {
+        if self.scene.is_expanded() {
+            return;
+        }
+        let cam = self.target_camera();
         let pan = (cam.pan.x, cam.pan.y);
         let by = crate::canvas::camera::reveal(r, pan, cam.zoom, canvas, self.scene.minimap);
         if by != (0., 0.) {
@@ -264,6 +273,10 @@ impl Workbench {
             l.send_all(refresh);
         }
         l.sync_guard();
+        let cancelled = key == "escape" && l.model.desc_armed.is_none();
+        if cancelled {
+            self.cancel_description(cx);
+        }
         if let Some(node) = stopped {
             self.turn_stopped(node, cx);
         }
@@ -321,10 +334,15 @@ impl Workbench {
 
     pub(crate) fn follow_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_gone_field(window, cx);
+        self.message_back_when_described(cx);
         self.take_returned(cx);
-        if (self.live_ref()).is_some_and(|l| !l.model.prompt.text.is_empty()) {
+        let in_box = self.describing.chat_in_box();
+        if (self.live_ref())
+            .is_some_and(|l| !l.model.prompt.text.is_empty() || l.model.desc_armed != in_box)
+        {
             self.refresh(cx);
         }
+        self.description_takes_box(cx);
         if !self.on_canvas() {
             self.cancel_hold();
         }
@@ -346,9 +364,7 @@ impl Workbench {
         if let Some(text) = l.model.clipboard.take() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
-        let comes = !l.model.prompt.text.is_empty()
-            && (input.read(cx).text().is_empty() || l.model.desc_armed.is_none());
-        if comes {
+        if !l.model.prompt.text.is_empty() {
             let typed = self.typed(cx);
             self.end_walk();
             let Some(l) = self.live_mut() else { return };
@@ -361,6 +377,7 @@ impl Workbench {
                 cx.notify();
             });
         }
+        self.session_words_back(cx);
         let Some(l) = self.live_mut() else { return };
         let in_input = input.read(cx).focus.is_focused(window);
         let in_path = path_input.read(cx).focus.is_focused(window);
@@ -476,11 +493,11 @@ impl Workbench {
     }
 
     fn typing(&self, window: &Window, cx: &App) -> bool {
+        let field_on_canvas =
+            self.renaming.is_some() || self.about_edit.is_some() || self.perm_reply.is_some();
         self.input.read(cx).focus.is_focused(window)
             || self.path_input.read(cx).focus.is_focused(window)
-            || self.renaming.is_some()
-            || self.about_edit.is_some()
-            || self.perm_reply.is_some()
+            || self.on_canvas() && field_on_canvas
             || self.msg_edit_focused(window, cx)
             || self.btw_focused(window, cx)
             || self.note_focused(window, cx)

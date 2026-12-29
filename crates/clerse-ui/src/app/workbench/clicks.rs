@@ -206,6 +206,8 @@ impl Workbench {
         if now == was {
             return;
         }
+        self.message_takes_box(cx);
+        self.slash.blur();
         self.workspace = now;
         if was.is_none() {
             let line = Some(EMPTY_WIN);
@@ -239,6 +241,8 @@ impl Workbench {
         if to == self.composer_win {
             return;
         }
+        self.message_takes_box(cx);
+        self.slash.unsay();
         if to.is_some_and(|win| win != EMPTY_WIN) {
             let (project, line) = (self.workspace, to);
             self.box_becomes(EMPTY_WIN, project, BoxAt { line, project });
@@ -777,6 +781,7 @@ impl Workbench {
     }
 
     fn open_plan_card(&mut self, node: NodeId, win: WinId, cx: &mut Context<Self>) {
+        self.leave_full_screen(cx);
         let Some(l) = self.live_mut() else {
             return;
         };
@@ -787,7 +792,6 @@ impl Workbench {
             crate::views::window::reveal(l, v);
         }
         l.dirty = true;
-        self.leave_full_screen(cx);
         if let Some(v) = view {
             self.show_abroad(v, win, cx);
         }

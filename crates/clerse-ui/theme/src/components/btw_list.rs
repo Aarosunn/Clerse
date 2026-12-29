@@ -10,6 +10,7 @@ pub struct BtwRow {
     pub question: SharedString,
     pub answer: SharedString,
     pub full: Vec<Block>,
+    pub figures: Option<DrawFigure>,
     pub age: SharedString,
     pub open: bool,
     pub has_branch: bool,
@@ -153,6 +154,8 @@ fn row(i: usize, r: BtwRow, agent: AgentLook, on: &BtwHandler) -> AnyElement {
                         .agent(agent)
                         .color(BTW_ANSWER)
                         .line(1.5)
+                        .growing(!r.done)
+                        .figures(r.figures)
                         .id(ElementId::NamedInteger("btw-full".into(), id as u64)),
                 ),
             )

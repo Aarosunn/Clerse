@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
+mod due;
+
 const AT: i64 = 1_000;
 
 fn from_json<T: serde::de::DeserializeOwned>(value: Value) -> T {
@@ -255,11 +257,21 @@ impl World {
     }
 
     fn wipe(&self, id: NodeId) -> Wipe {
-        self.s.wipe(id, AT).unwrap().expect("a chat to wipe")
+        self.s.wipe(id, AT).unwrap().expect("a chat to wipe").wipe
     }
 
     fn undo(&self, wipe: &Wipe) -> Result<NodeId, Used> {
-        self.s.unwipe(wipe.id).unwrap().expect("a wipe that waits")
+        let undone = self.s.unwipe(wipe.id).unwrap();
+        let undone = undone.expect("a wipe that waits");
+        undone.map(|moved| moved.wipe.chat)
+    }
+
+    fn cards(&self, wipe: &Wipe) -> Vec<ViewId> {
+        let db = self.s.db();
+        let of = "SELECT view_id FROM wipe_cards WHERE wipe_id = ?1 ORDER BY view_id";
+        let mut of = db.prepare(of).unwrap();
+        let cards = of.query_map([wipe.id], |r| r.get(0)).unwrap();
+        cards.collect::<DbResult<_>>().unwrap()
     }
 
     fn visible(&self) -> BTreeSet<NodeId> {
@@ -465,8 +477,8 @@ fn the_heir_has_the_whole_window() {
         chat: w.chat,
         heir,
         wiped_at: AT,
-        cards: cards.to_vec(),
     };
+    assert_eq!(w.cards(&wipe), cards);
     assert_eq!(wipe, waits);
     assert_eq!(s.wipes().unwrap(), [waits]);
 
@@ -881,7 +893,7 @@ fn a_wiped_branchs_card_keeps_its_steps_when_its_chat_goes_too() {
             let before = w.rows();
             let mut undos = wiped(&w);
             let of_chat = w.wipe(w.chat);
-            assert!(of_chat.cards.contains(&w.of_branches[which]), "{what}");
+            assert!(w.cards(&of_chat).contains(&w.of_branches[which]), "{what}");
             undos.insert(if chat_first { undos.len() } else { 0 }, of_chat);
             while let Some(wipe) = undos.pop() {
                 assert_eq!(steps(&w.s, w.of_branches[which]), the_step, "{what}");
@@ -1036,9 +1048,9 @@ fn undo_works_when_what_kept_it_from_that_is_undone() {
     let before = w.rows();
     let first = w.wipe(w.chat);
     let second = w.wipe(first.heir);
-    let mut of_the_window = first.cards.clone();
+    let mut of_the_window = w.cards(&first);
     of_the_window.retain(|card| !w.of_branches.contains(card));
-    assert_eq!(second.cards, of_the_window);
+    assert_eq!(w.cards(&second), of_the_window);
     assert_eq!(w.undo(&first), Err(Used::WipedAgain));
     assert_eq!(w.undo(&second), Ok(first.heir));
     assert_eq!(w.undo(&first), Ok(w.chat));
@@ -1286,6 +1298,7 @@ fn another_wipe_survives_an_erase() {
         let mut wipes = [first, then];
         wipes.swap(0, erased);
         let [goes, waits] = wipes;
+        let went = w.cards(&goes);
         if erases {
             erase(&w, goes.chat);
             let still: Vec<WipeId> = w.s.wipes().unwrap().iter().map(|w| w.id).collect();
@@ -1296,7 +1309,7 @@ fn another_wipe_survives_an_erase() {
         let of_it: Vec<NodeId> = of_it.iter().map(|n| n.id).collect();
         let mut rows = rows_of(&of_it, all_tables(&w.s, Times::OnlyWhetherSet));
         let of_the_erased =
-            |id: &Cell| matches!(id, Cell::Plain(Sql::Integer(id)) if goes.cards.contains(id));
+            |id: &Cell| matches!(id, Cell::Plain(Sql::Integer(id)) if went.contains(id));
         let views = rows.get_mut("views").unwrap();
         views.retain(|card| !of_the_erased(&card["id"]));
         rows
@@ -1591,7 +1604,7 @@ fn the_walks_of_a_wipe_use_an_index() {
         clear::WINDOW_UP.to_owned(),
         clear::WINDOW_DOWN.to_owned(),
     ];
-    let consts = [KEEP_BRANCH, HANG_UNDER, REJOIN];
+    let consts = [KEEP_BRANCH, HANG_UNDER, REJOIN, KEEP_CARDS];
     let uses = USES.map(|(_, sql)| sql);
     let consts = (consts.iter().chain(&TAKE_WINDOW).chain(&COPY_SETTINGS))
         .chain(&TAKE_CARDS)
@@ -1792,7 +1805,7 @@ proptest! {
             cards.retain(|card| card.item.kind == ViewKind::Progress);
             cards.retain(|card| !steps(&s, card.id).is_empty());
             let wipe = s.wipe(there[at % there.len()].id, AT).unwrap();
-            let wipe = wipe.expect("a visible message has a window");
+            let wipe = wipe.expect("a visible message has a window").wipe;
             let still_in = s.agents_chat(wipe.heir).unwrap();
             for card in cards {
                 let owner = view(&s, card.id).node_id.unwrap();
@@ -1808,8 +1821,8 @@ proptest! {
         while !waits.is_empty() {
             let waited = waits.len();
             waits.retain(|wipe| match s.unwipe(wipe.id).unwrap().unwrap() {
-                Ok(chat) => {
-                    assert_eq!(chat, wipe.chat);
+                Ok(moved) => {
+                    assert_eq!(moved.wipe, *wipe);
                     false
                 }
                 Err(used) => {

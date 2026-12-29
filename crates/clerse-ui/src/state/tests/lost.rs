@@ -437,6 +437,57 @@ fn a_lost_click_is_said_only_if_it_was_not_done() {
 }
 
 #[test]
+fn a_lost_wipe_and_a_lost_undo_are_said_and_not_sent_again() {
+    let calls = [
+        Call::ChatWipe { node_id: 1 },
+        Call::ChatUnwipe { wipe_id: 1 },
+        Call::WipeList {},
+    ];
+    let mut m = model();
+    go_out(&mut m, 1, &calls);
+    breaks(&mut m, 1, &calls);
+    let mut sent = m.on_connected();
+    let lists = [
+        (Call::ProjectList {}, json!([project(1, "a")])),
+        (NODES, json!(m.nodes)),
+    ];
+    for (list, value) in lists {
+        sent.extend(m.on_response(&list, Ok(value)));
+    }
+    assert!(!sent.iter().any(|call| calls.contains(call)), "{sent:?}");
+    let said = "connection lost — may not be done: wipe a chat, bring back a wiped chat";
+    assert_eq!(m.status, said);
+}
+
+#[test]
+fn a_lost_answer_about_a_folder_is_looked_for_at_that_folder() {
+    let of_project = json!({"project_id": 1, "path": "/tmp/a", "answer": "no"});
+    let of_repo = |answer: &str| json!({"path": "/repo", "answer": answer});
+    let undone = "connection lost — not done: your answer about the folder";
+    for (path, list, says) in [
+        (Some("/repo"), json!([of_project]), undone),
+        (Some("/repo"), json!([of_project, of_repo("yes")]), undone),
+        (Some("/repo"), json!([of_repo("no")]), ""),
+        (None, json!([of_repo("no")]), undone),
+        (None, json!([of_project]), ""),
+    ] {
+        let mut m = model();
+        let answer = [Call::FolderAnswer {
+            project_id: 1,
+            path: path.map(str::to_owned),
+            driver: Driver::Claude,
+            answer: clerse_protocol::FolderChoice::No,
+            seen: None,
+        }];
+        go_out(&mut m, 1, &answer);
+        breaks(&mut m, 1, &answer);
+        connect_again(&mut m);
+        m.on_response(&Call::FolderList {}, Ok(list.clone()));
+        assert_eq!(m.status, says, "{path:?} in {list}");
+    }
+}
+
+#[test]
 fn a_step_that_does_more_than_set_values_does_not_go_again_in_part() {
     let mut m = model();
     let update = Call::ProjectUpdate {

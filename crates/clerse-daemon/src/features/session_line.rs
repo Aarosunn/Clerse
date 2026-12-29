@@ -6,6 +6,7 @@ use crate::drivers::process::guard;
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start::not_hidden;
 use clerse_protocol::{Driver, Node, NodeId, RpcError, SessionElsewhere, SessionLine};
+use std::io;
 use std::path::Path;
 
 struct LastSession {
@@ -19,7 +20,7 @@ enum NoSession {
     OfAnAgent,
     OfAnotherCli(String),
     NoneYet,
-    WentOnElsewhere,
+    NotAtItsEnd,
 }
 
 impl NoSession {
@@ -38,8 +39,9 @@ impl NoSession {
             Self::NoneYet => "The last reply has no Claude session yet, so there is none to open \
                               in a terminal"
                 .into(),
-            Self::WentOnElsewhere => "The Claude session of this chat went on in another chat or \
-                                      branch. Send a message here first: then it has its own"
+            Self::NotAtItsEnd => "The Claude session of this chat is also a side question's, or \
+                                  it went on in another chat or branch, or with messages that \
+                                  are deleted. Send a message here first: then it has its own"
                 .into(),
         }
     }
@@ -64,9 +66,9 @@ fn last_session(app: &App, node: NodeId) -> Result<Result<LastSession, NoSession
     let Some(id) = reply.claude_session_id.clone() else {
         return Ok(Err(NoSession::NoneYet));
     };
-    let stands_in = app.store.window_of_session(&id).map_err(internal)?;
-    if stands_in.is_some_and(|window| window != head) {
-        return Ok(Err(NoSession::WentOnElsewhere));
+    let at_its_end = (app.store.ends_session(reply.id, &id, None)).map_err(internal)?;
+    if !at_its_end {
+        return Ok(Err(NoSession::NotAtItsEnd));
     }
     Ok(Ok(LastSession { reply, account, id }))
 }
@@ -86,15 +88,45 @@ pub(crate) fn line(app: &App, node: NodeId) -> Result<SessionLine, RpcError> {
 }
 
 pub(crate) async fn elsewhere(app: &App, node: NodeId) -> Result<SessionElsewhere, RpcError> {
-    let Ok(session) = last_session(app, node)? else {
+    let Ok(LastSession { account, id, .. }) = last_session(app, node)? else {
         return Ok(SessionElsewhere { open: false });
     };
-    let login = session.account.config_dir.as_deref();
-    let projects = transcripts::projects_dir(&app.transcripts_dir, login);
+    let open = is_open(app, &account, id).await?;
+    Ok(SessionElsewhere {
+        open: open.is_ok_and(|open| open),
+    })
+}
+
+pub(crate) async fn may_be_open_elsewhere(app: &App, reply: NodeId) -> bool {
+    is_replys_open(app, reply).await.unwrap_or_else(|e| {
+        let why = e.message;
+        eprintln!("clerse-daemon: who has the session of node {reply} open is not known: {why}");
+        true
+    })
+}
+
+async fn is_replys_open(app: &App, reply: NodeId) -> Result<bool, RpcError> {
+    let Some(reply) = app.store.get_node(reply).map_err(internal)? else {
+        return Ok(false);
+    };
+    let account = accounts::row(app, reply.account_id)?;
+    match reply.claude_session_id {
+        Some(id) if account.driver == Driver::Claude => {
+            is_open(app, &account, id).await?.map_err(internal)
+        }
+        _ => Ok(false),
+    }
+}
+
+async fn is_open(
+    app: &App,
+    account: &AccountRow,
+    session: String,
+) -> Result<io::Result<bool>, RpcError> {
+    let projects = transcripts::projects_dir(&app.transcripts_dir, account.config_dir.as_deref());
     let look = move || {
         let login = transcripts::login_folder(&projects);
-        is_open_elsewhere(login, &session.id, &guard::roots())
+        is_open_elsewhere(login, &session, &guard::roots())
     };
-    let open = tokio::task::spawn_blocking(look).await.map_err(internal)?;
-    Ok(SessionElsewhere { open })
+    tokio::task::spawn_blocking(look).await.map_err(internal)
 }

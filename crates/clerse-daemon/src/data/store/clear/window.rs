@@ -234,10 +234,6 @@ pub(in crate::data::store) fn window_of_session(
 }
 
 impl Store {
-    pub(crate) fn window_of_session(&self, session: &str) -> DbResult<Option<NodeId>> {
-        window_of_session(&self.db(), session)
-    }
-
     pub(crate) fn is_marked_window_head(&self, id: NodeId) -> DbResult<bool> {
         Ok(self
             .get_setting(&format!("window:{id}"), "permission_mode")?

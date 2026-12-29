@@ -27,16 +27,24 @@ struct Drawn {
     shows: Shows,
 }
 
+impl Drawn {
+    fn is_drawn(&self) -> bool {
+        self.while_drawn.strong_count() > 0
+    }
+}
+
 impl DrawnFiles {
     pub fn show(&self, view: ViewId, while_drawn: Weak<()>, shows: Shows) {
         let drawn = Drawn { while_drawn, shows };
-        self.0.borrow_mut().insert(view, drawn);
+        let mut files = self.0.borrow_mut();
+        files.insert(view, drawn);
+        files.retain(|_, drawn| drawn.is_drawn());
     }
 
     pub(crate) fn of(&self, view: ViewId) -> Shows {
         let drawn = self.0.borrow();
         let now = drawn.get(&view);
-        let now = now.filter(|d| d.while_drawn.strong_count() > 0);
+        let now = now.filter(|d| d.is_drawn());
         now.map_or_default(|d| d.shows.clone())
     }
 }
@@ -149,5 +157,27 @@ impl Shows {
             Shows::File(text) => Some(text),
             Shows::NothingYet | Shows::WhatItHeld => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn showing_markdown_releases_text_of_cards_no_longer_drawn() {
+        let files = DrawnFiles::default();
+        let first = Rc::new(());
+        let second = Rc::new(());
+        files.show(1, Rc::downgrade(&first), Shows::file("# First card"));
+        files.show(2, Rc::downgrade(&second), Shows::file("# Second card"));
+        assert_eq!(files.0.borrow().len(), 2);
+
+        drop(first);
+        files.show(2, Rc::downgrade(&second), Shows::file("# Updated card"));
+
+        assert_eq!(files.0.borrow().len(), 1);
+        assert_eq!(files.of(1), Shows::NothingYet);
+        assert_eq!(files.of(2), Shows::file("# Updated card"));
     }
 }

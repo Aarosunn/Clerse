@@ -3,14 +3,14 @@ use crate::control::permissions;
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::pool::Pool;
 use crate::execution::start;
-use crate::execution::start::{MAX_AGENTS, MAX_TURNS};
+use crate::execution::start::{MAX_AGENTS_IN_ALL, MAX_AGENTS_IN_CHAT, MAX_TURNS};
 use crate::features::chat::BranchAt;
 use crate::features::folder::{self, Folder};
 use crate::features::repos::Look;
 use crate::features::{
     accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, describe,
-    files, inbox, links, mode, projects, repos, saved_prompts, session_files, session_line, shells,
-    usage,
+    files, inbox, links, mode, projects, repos, saved_prompts, session_files, session_line,
+    session_open, shells, usage, wipe,
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
@@ -334,7 +334,8 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ProjectFiles { .. }
         | Call::SessionList { .. }
         | Call::SessionLine { .. }
-        | Call::SessionElsewhere { .. } => true,
+        | Call::SessionElsewhere { .. }
+        | Call::WipeList {} => true,
         Call::ProjectAdd { .. }
         | Call::ProjectCreate { .. }
         | Call::ProjectUpdate { .. }
@@ -392,6 +393,9 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ChatDescribe { .. }
         | Call::ChatSetMode { .. }
         | Call::ChatClear { .. }
+        | Call::ChatWipe { .. }
+        | Call::ChatUnwipe { .. }
+        | Call::SessionOpen { .. }
         | Call::ShellStop { .. }
         | Call::ShellTell { .. }
         | Call::DaemonStop { .. } => false,
@@ -775,9 +779,30 @@ fn answer(
             });
             None
         }
+        Call::SessionOpen {
+            project_id,
+            account_id,
+            session_id,
+        } => {
+            let to_store = app.clone();
+            let find = async move {
+                session_open::find(&app_c, project_id, account_id, &session_id).await
+            };
+            spawn_late(app, id, late, find, move |_, found| {
+                to_value(session_open::open(&to_store, found)?)
+            });
+            None
+        }
         Call::SessionElsewhere { node_id } => {
             spawn_async_response(app, id, late, async move {
                 (session_line::elsewhere(&app_c, node_id).await).and_then(to_value)
+            });
+            None
+        }
+        Call::ChatWipe { node_id } => {
+            let look = wipe::look(app.clone(), node_id);
+            spawn_late(app, id, late, look, move |app, ()| {
+                to_value(wipe::wipe(app, node_id)?)
             });
             None
         }
@@ -1495,7 +1520,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             answer,
             seen,
         } => {
-            let folder = Folder::asked(app, project_id, path)?;
+            let is_turned_unseen = path.is_some() && seen.is_none();
+            let mut folder = Folder::asked(app, project_id, path)?;
+            if is_turned_unseen {
+                folder = folder.where_kept(app, driver, answer)?;
+            }
             let seen = seen.as_deref();
             to_value(folder::answer(
                 app, project_id, &folder, driver, answer, seen,
@@ -1536,6 +1565,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             }
             if links::is_protected_setting(&key) {
                 return Err(bad_request("links cannot be set: Clerse keeps them itself"));
+            }
+            if crate::data::store::is_the_mark_of_old_words(&key) {
+                return Err(bad_request(
+                    "old_words_gone cannot be set: Clerse sets it once the old words are gone",
+                ));
             }
             if scope == "global" && key == "model" {
                 match &value {
@@ -1589,7 +1623,8 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             let range = match (scope.as_str(), key.as_str()) {
                 ("global", "live_memory_mb") => Some(0..=execution::pool::MAX_MEMORY_MB),
                 ("global", "live_idle_secs") => Some(1..=86_400),
-                ("global", "max_agents") => Some(0..=MAX_AGENTS),
+                ("global", "max_agents_per_chat") => Some(0..=MAX_AGENTS_IN_CHAT),
+                ("global", "max_agents") => Some(0..=MAX_AGENTS_IN_ALL),
                 ("global", "max_canvas_chats") => Some(canvas_chats::MAX_CHATS),
                 ("global", "agent_messages_in_row") => Some(1..=inbox::MOST_IN_ROW),
                 _ => None,
@@ -1648,6 +1683,8 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         Call::ChatGetMode { node_id } => to_value(mode::get_mode(app, node_id)?),
         Call::SessionLine { node_id } => to_value(session_line::line(app, node_id)?),
         Call::ChatClear { node_id } => to_value(clear::clear_window(app, node_id)?),
+        Call::ChatUnwipe { wipe_id } => to_value(wipe::unwipe(app, wipe_id)?),
+        Call::WipeList {} => to_value(wipe::list(app)?),
         Call::DaemonVersion { tells_user, .. } => to_value(DaemonVersion {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             protocol: PROTOCOL,
@@ -1694,7 +1731,9 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         | Call::RepoAdd { .. }
         | Call::RepoRemove { .. }
         | Call::SessionList { .. }
+        | Call::SessionOpen { .. }
         | Call::SessionElsewhere { .. }
+        | Call::ChatWipe { .. }
         | Call::ShellStop { .. }
         | Call::NodeDelete { .. }
         | Call::NodeRestore { .. }

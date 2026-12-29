@@ -1,5 +1,6 @@
 use super::*;
 use crate::chat::slash::CLEAR;
+use clerse_protocol::SessionElsewhere;
 use lost::Of;
 
 pub(super) const READING: &str = "reading the chats again…";
@@ -90,6 +91,8 @@ impl Model {
     pub fn on_closed(&mut self, why: &str) {
         self.connected = false;
         self.closed = Some(why.into());
+        self.elsewhere.forget_asked();
+        self.resume.connection_lost();
         self.on_stuck(false);
         self.lost_said.clear();
         if let (Some(own), Some(stored)) = (&self.layout, &self.layout_stored) {
@@ -409,6 +412,7 @@ impl Model {
                 prompt: Some(prompt),
                 ..
             } if self.resend.is_some()
+                || self.desc_armed.is_some()
                 || !self.prompt.text.is_empty()
                 || !(self.live_selected()).is_some_and(|s| self.same_window(s, *node_id)) =>
             {
@@ -444,6 +448,7 @@ impl Model {
             }
             Call::ChatSetMode { node_id, .. } => self.mode_not_set(*node_id),
             Call::ChatClear { node_id } => self.returned.push((*node_id, CLEAR.into())),
+            Call::SessionOpen { .. } | Call::CanvasShow { .. } => self.session_refused(call),
             Call::FolderGet { path, driver, .. } => self.drop_folder_ask(path.as_deref(), *driver),
             Call::FolderAnswer { path, driver, .. } => {
                 self.folder_answer_failed(path.as_deref(), *driver);
@@ -493,6 +498,13 @@ impl Model {
 
     fn first_message_back(&mut self) {
         self.first_returned.extend(self.first_message.take());
+        self.first_returned_to_box();
+    }
+
+    pub(super) fn first_returned_to_box(&mut self) {
+        if self.desc_armed.is_some() {
+            return;
+        }
         let here = |m: &mut picked_mode::FirstMessage| Some(m.project) == self.project;
         let back: Vec<_> = self.first_returned.extract_if(.., here).collect();
         for m in back {
@@ -621,6 +633,7 @@ impl Model {
             self.tell_lost_clicks(call);
             self.settle_lost_answers();
         }
+        self.go_to_opened_session();
         next.append(&mut self.view_calls);
         next
     }
@@ -797,6 +810,16 @@ impl Model {
         result: Result<Value, RpcError>,
         carried: Option<crate::undo::Carried>,
     ) -> Vec<Call> {
+        if let Call::SessionElsewhere { node_id } = call {
+            let said = result.map(serde_json::from_value::<SessionElsewhere>);
+            let open = matches!(said, Ok(Ok(SessionElsewhere { open: true })));
+            self.elsewhere.answered(*node_id, open);
+            return vec![];
+        }
+        if let Call::SessionList { project_id } = call {
+            self.sessions_answered(*project_id, result);
+            return vec![];
+        }
         if let Some(calls) = self.chat_answered(call, &result) {
             return calls;
         }
@@ -874,6 +897,10 @@ impl Model {
                 }
                 return vec![];
             }
+            Err(e) if let Call::SessionLine { node_id } = call => {
+                self.session_lines.push((*node_id, Err(e.message)));
+                return vec![];
+            }
             Err(e)
                 if e.code == ErrorCode::Busy
                     && let Call::ChatClear { node_id } = call =>
@@ -910,7 +937,9 @@ impl Model {
                 self.canvas_full(call, &e.message);
                 return vec![];
             }
-            Err(_) if matches!(call, Call::CanvasShow { .. }) => return vec![],
+            Err(_) if matches!(call, Call::CanvasShow { .. }) && !self.resume.brings_back(call) => {
+                return vec![];
+            }
             Err(e) => {
                 if let Call::CanvasGet { project_id } = call {
                     self.start_loaded(*project_id);
@@ -1437,6 +1466,17 @@ impl Model {
                 }
                 vec![]
             }
+            Call::SessionLine { node_id } => {
+                match parse::<clerse_protocol::SessionLine>(value) {
+                    Some(c) => self.session_lines.push((*node_id, Ok(c.line))),
+                    None => self.unread(call),
+                }
+                vec![]
+            }
+            Call::SessionOpen { .. } => {
+                self.session_opened(call, value);
+                vec![]
+            }
             Call::ProjectFiles {
                 project_id, query, ..
             } if Some(*project_id) == self.project && self.files_asked.as_ref() == Some(query) => {
@@ -1658,6 +1698,7 @@ impl Model {
                     } else if self.selected.is_none() {
                         self.select(Some(id));
                     }
+                    self.go_to_opened_session();
                 }
             }
             Event::AssistantDelta {
@@ -1876,6 +1917,7 @@ impl Model {
                 }
             }
             Event::ContextUsage { .. }
+            | Event::ChatWiped { .. }
             | Event::SavedPromptsUpdated { .. }
             | Event::ChatInboxUpdated { .. } => {}
             Event::ChatReposUpdated { chat } => self.repos_changed(chat),

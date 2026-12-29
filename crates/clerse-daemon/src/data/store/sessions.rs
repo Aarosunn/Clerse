@@ -5,7 +5,9 @@ use super::{DbResult, Store, attachments, insert_node_on, save_node_on};
 use crate::drivers::claude::is_only_ours;
 use crate::drivers::event::Woke;
 use crate::features::attachments::new_attachment;
-use crate::{SessionMessage, SessionMessages, SessionReply, SessionSaid};
+use crate::features::session_messages::{
+    SessionMessage, SessionMessages, SessionReply, SessionSaid,
+};
 use clerse_protocol::{
     AccountId, EndReason, Node, NodeContent, NodeId, NodeStatus, ProjectId, Role, ToolOutput,
 };
@@ -21,10 +23,8 @@ const OUR_LABELS: &str = "SELECT key FROM settings WHERE scope = ?1";
 const BEGUN_AT: &str = "SELECT id FROM nodes
     WHERE claude_session_id = ?1 AND created_at = ?2 AND last_message_uuid IS NOT NULL";
 
-#[cfg(test)]
 mod open;
-#[cfg(test)]
-use open::Opened;
+pub(crate) use open::Opened;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SessionEnd {
@@ -87,7 +87,7 @@ impl Store {
         let mut new = new.into_iter().peekable();
         let last = self.node_on(&tx, end.reply)?;
         if is_first_foreign
-            && is_stand_in(&tx, &last)?
+            && is_stand_in(&last)
             && let Some(answer) = new.next_if(|m| matches!(m.said, SessionSaid::Reply(_)))
             && let SessionSaid::Reply(reply) = answer.said
         {
@@ -204,16 +204,17 @@ fn stand_in() -> NodeContent {
     NodeContent {
         end: Some(EndReason::Cancelled),
         error: Some("cancelled".into()),
+        from_session_file: true,
         ..Default::default()
     }
 }
 
-fn is_stand_in(db: &Connection, reply: &Node) -> DbResult<bool> {
+fn is_stand_in(reply: &Node) -> bool {
     let empty = NodeContent {
         session_epoch: reply.content.session_epoch,
         ..stand_in()
     };
-    Ok(reply.content == empty && resume_point_on(db, reply.id)?.is_some())
+    reply.content == empty
 }
 
 fn begins(content: &NodeContent, grown: &NodeContent) -> bool {
@@ -240,6 +241,7 @@ fn rewrite_on(
     node.content = NodeContent {
         hidden: node.content.hidden,
         display_text: node.content.display_text,
+        from_session_file: true,
         ..reply.content
     };
     save_node_on(db, &node)?;
@@ -348,7 +350,11 @@ impl Line<'_> {
     }
 
     fn reply(&mut self, at: i64, uuid: Option<String>, reply: SessionReply) -> DbResult<()> {
-        let id = self.insert(Role::Assistant, status_of(&reply.content), reply.content)?;
+        let content = NodeContent {
+            from_session_file: true,
+            ..reply.content
+        };
+        let id = self.insert(Role::Assistant, status_of(&content), content)?;
         self.at = at;
         stamp_on(self.db, id, at, Some(self.session), uuid.as_deref())?;
         keep_outputs_on(self.db, id, &reply.whole_outputs)

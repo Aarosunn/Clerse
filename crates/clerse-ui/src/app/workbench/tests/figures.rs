@@ -375,6 +375,59 @@ fn a_figure_dropped_beside_its_chat_stands_in_its_section(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn in_full_screen_a_dragged_figure_goes_back_wherever_it_is_dropped(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(TREE, false, cx);
+    view_answer(&wb, cx, a_view(1, super::notes::note_item("a note")));
+    super::sections::settle(&wb, cx);
+    wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Expand(1), w, cx));
+    land_rows(&wb, cx);
+    sent(&wb, cx);
+    let (hidden, below) = wb.read_with(cx, |t, _| {
+        let s = t.scene.sections.iter().find_map(|s| s.tiled.as_ref());
+        let views = s.expect("a tiled section").views[0].tile();
+        let own = t.scene.windows.iter().find(|w| w.id == 1).unwrap().rect;
+        let on_screen = |x: f32, y: f32| {
+            let c = t.camera;
+            point(px(c.pan.x + x * c.zoom), px(c.pan.y + y * c.zoom))
+        };
+        let middle = on_screen(views.x + views.w / 2., views.y + views.h / 2.);
+        (middle, on_screen(own.x + own.w / 2., own.y + own.h + 20.))
+    });
+    draw(cx);
+    let full = cx.debug_bounds("win-1").expect("the chat");
+    let corner = full.origin + point(px(30.), px(200.));
+    let under = point(full.center().x, full.bottom() + px(30.));
+    for (place, to, inside) in [
+        ("the hidden Views window", hidden, true),
+        ("under the chat's own place", below, true),
+        ("a corner of the chat", corner, true),
+        ("the strip under the chat", under, false),
+    ] {
+        assert_eq!(full.contains(&to), inside, "{place}: {to:?} in {full:?}");
+        let figure = cx.debug_bounds(HERE).expect("the figure in the reply");
+        let at = figure.origin + point(px(40.), px(20.));
+        let m = Modifiers::default();
+        cx.simulate_mouse_move(at, None, m);
+        cx.simulate_mouse_down(at, MouseButton::Left, m);
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
+        super::sections::settle(&wb, cx);
+        assert!(wb.read_with(cx, |t, _| t.in_hand()), "{place}");
+        let mark = cx.debug_bounds("landing-box").expect("where it lands");
+        assert!(
+            (mark.origin.x - figure.origin.x).abs() < px(1.)
+                && (mark.origin.y - figure.origin.y).abs() < px(1.),
+            "{place}: {mark:?}, not {figure:?}"
+        );
+        cx.simulate_mouse_up(to, MouseButton::Left, m);
+        super::sections::settle(&wb, cx);
+        assert_eq!(sent(&wb, cx), [], "{place}");
+        assert!(!is_out(cx), "{place}");
+        let still_full = wb.read_with(cx, |t, _| t.expanded_win());
+        assert_eq!(still_full, Some(1), "{place}");
+    }
+}
+
+#[gpui::test]
 fn the_card_of_a_deleted_reply_stays_and_the_reply_comes_back_without_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_with(TREE, false, cx);
     let calls = pull_out(&wb, cx);

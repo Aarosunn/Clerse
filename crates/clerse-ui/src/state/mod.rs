@@ -382,9 +382,12 @@ pub struct Model {
     pub(crate) card_replaced: bool,
     pub clear_busy: Option<NodeId>,
     cleared: Vec<NodeId>,
+    session_lines: Vec<(NodeId, Result<String, String>)>,
+    pub(crate) resume: resume::Resume,
     files_answer: Option<(String, clerse_protocol::ProjectFiles)>,
     files_asked: Option<String>,
     pub desc_armed: Option<NodeId>,
+    pub(crate) elsewhere: elsewhere::Elsewhere,
     pub(crate) describing: BTreeSet<NodeId>,
     pub attachments: Vec<AttachmentInput>,
     pub(crate) fetched: Vec<(AttachmentId, Fetched)>,
@@ -449,6 +452,8 @@ pub struct Model {
     pub usage: Vec<AccountUsage>,
     pub cost_report: Option<CostReport>,
 }
+
+const UNREAD: &str = "Clerse could not read the daemon's answer";
 
 const ON_TIMEOUT: &str = "permission_on_timeout";
 
@@ -554,13 +559,16 @@ impl Model {
             card_replaced: false,
             clear_busy: None,
             cleared: vec![],
+            session_lines: vec![],
             again: vec![],
             lost_clicks: vec![],
             lost_said: vec![],
             names_back: vec![],
+            resume: Default::default(),
             files_answer: None,
             files_asked: None,
             desc_armed: None,
+            elsewhere: Default::default(),
             describing: BTreeSet::new(),
             attachments: vec![],
             fetched: vec![],
@@ -660,7 +668,7 @@ impl Model {
 
     fn unread(&mut self, call: &Call) {
         eprintln!("clerse: {}: the answer does not read", method_name(call));
-        self.notice("Clerse could not read the daemon's answer".into());
+        self.notice(UNREAD.into());
     }
 
     fn scope_status(&mut self, node: Option<NodeId>) {
@@ -707,6 +715,7 @@ impl Model {
     fn on_cleared(&mut self, head: NodeId, epoch: u32) {
         if self.remember_epoch(head, epoch) {
             self.cleared.push(head);
+            self.elsewhere.answered(head, false);
             self.status = "chat cleared: your next message starts a fresh session".into();
             self.scope_status(Some(head));
         }
@@ -728,6 +737,10 @@ impl Model {
 
     pub fn take_cleared(&mut self) -> Vec<NodeId> {
         std::mem::take(&mut self.cleared)
+    }
+
+    pub fn take_session_lines(&mut self) -> Vec<(NodeId, Result<String, String>)> {
+        std::mem::take(&mut self.session_lines)
     }
 
     pub fn take_clear_busy(&mut self) -> Option<NodeId> {
@@ -982,6 +995,7 @@ pub(crate) use chats::ADD_VIEWS_WINDOW;
 pub(crate) mod coming;
 mod daemon;
 pub(crate) mod docked_turns;
+pub(crate) mod elsewhere;
 pub(crate) mod files;
 mod fixes;
 mod folder;
@@ -999,6 +1013,7 @@ pub(crate) mod own_words;
 mod picked_mode;
 mod repos;
 pub(crate) use repos::folder_of;
+mod resume;
 mod send;
 pub(crate) use send::{Answered, inherited_options};
 pub mod shells;

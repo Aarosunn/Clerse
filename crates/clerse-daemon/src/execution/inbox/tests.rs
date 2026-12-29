@@ -288,11 +288,32 @@ async fn a_reply_that_ended_badly_in_the_terminal_holds_no_message_back() {
             chat.free(ends);
             chat.post(Writer::Clerse, false);
             if in_the_terminal {
-                chat.app.store.set_resume_point(chat.tip, "a").unwrap();
+                let read_there = |reply: &mut Node| {
+                    reply.content.from_session_file = true;
+                    Ok::<(), ()>(())
+                };
+                chat.app.store.patch_node(chat.tip, read_there).unwrap();
             }
             let next = look(&chat.app, chat.head).unwrap();
             let goes = matches!(next, Next::Take { .. });
             assert_eq!(goes, in_the_terminal, "{ends:?}: {next:?}");
         }
+    }
+}
+
+#[test]
+fn nothing_is_sent_or_held_in_a_wiped_chat() {
+    for ends in [Ends::Fine, Ends::Failed] {
+        let mut chat = Chat::new();
+        chat.post(Writer::Clerse, false);
+        chat.free(ends);
+        chat.post(Writer::Clerse, false);
+        let before = chat.inbox();
+        assert_eq!((before.paused, before.waiting.len()), (None, 1));
+        chat.app.store.wipe(chat.head, 1).unwrap().unwrap();
+        assert_eq!(look(&chat.app, chat.head).unwrap(), Next::Nothing);
+        let refused = RpcError::new(ErrorCode::NotFound, "it is wiped");
+        failed(&chat.app, chat.head, &refused).unwrap();
+        assert_eq!(chat.inbox(), before, "{ends:?}");
     }
 }

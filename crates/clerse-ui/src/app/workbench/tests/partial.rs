@@ -213,7 +213,8 @@ fn linked_view(id: i64, (node_id, tool): (NodeId, &str), chat: NodeId) -> Event 
 const CHATS: i64 = 4;
 const AGENT: i64 = 10;
 const INNER: i64 = 900;
-const KINDS: usize = 37;
+const KINDS: usize = 38;
+const HEIR: i64 = 9_999;
 
 fn chats() -> Live {
     let mut nodes = vec![];
@@ -505,6 +506,15 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) 
                 after_tokens: (k > 5).then_some(2000),
                 ..Default::default()
             },
+        },
+        36 => Event::ChatWiped {
+            wipe_id: 1,
+            project_id: 1,
+            node_id: c * 100 + 1,
+            heir_id: HEIR,
+            undone: k % 2 == 0,
+            chats: vec![HEIR],
+            canvases: vec![1],
         },
         35 => Event::ChatReposUpdated {
             chat: ChatRepos {

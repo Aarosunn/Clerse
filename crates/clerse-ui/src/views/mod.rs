@@ -14,7 +14,7 @@ use crate::viewer;
 
 impl Workbench {
     pub(crate) fn open_tool(&mut self, node: NodeId, t: usize, cx: &mut Context<Self>) {
-        let Some(l) = self.live_mut() else {
+        let Some(l) = self.live_ref() else {
             return;
         };
         let calls = viewer::open_tool(&l.model, node, t);
@@ -23,14 +23,17 @@ impl Workbench {
             l.win_of_node.get(&l.model.in_chat(node)).copied(),
         );
         let has_card = held.is_some() || !calls.is_empty();
+        if has_card {
+            self.leave_full_screen(cx);
+        }
+        let Some(l) = self.live_mut() else {
+            return;
+        };
         l.send_all(calls);
         if let Some(v) = held {
             window::reveal(l, v);
         }
         l.dirty = true;
-        if has_card {
-            self.leave_full_screen(cx);
-        }
         if let (Some(v), Some(win)) = (held, win) {
             self.show_abroad(v, win, cx);
         }
@@ -215,15 +218,25 @@ impl Workbench {
         self.keep_now(cx);
     }
 
-    pub(crate) fn note_made(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(note) = self
-            .windows
-            .get(&win)
-            .filter(|_| self.focus_note == Some(win))
-        else {
+    pub(crate) fn note_waits_for_keys(
+        &mut self,
+        win: WinId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(note) = self.windows.get(&win) else {
             return;
         };
-        let (note, Some(focus)) = (note.clone(), note.read(cx).note_focus(cx)) else {
+        if note.read(cx).note_focus(cx).is_none() {
+            return self.show_note_not_drawn(win);
+        }
+        cx.defer_in(window, move |t, w, cx| t.note_made(win, w, cx));
+    }
+
+    pub(crate) fn note_made(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
+        let note = (self.windows.get(&win)).filter(|_| self.focus_note == Some(win));
+        let Some((note, focus)) = note.and_then(|n| Some((n.clone(), n.read(cx).note_focus(cx)?)))
+        else {
             return;
         };
         self.focus_note = None;
@@ -244,6 +257,16 @@ impl Workbench {
             cx.notify();
         }
         window.focus(&focus, cx);
+        window.defer(cx, draw_so_that_letters_go_to_the_focused_field);
+    }
+
+    fn show_note_not_drawn(&mut self, win: WinId) {
+        let note = self.scene.windows.iter().find(|w| w.id == win);
+        if let (Some(r), Some(canvas)) = (note.map(|w| w.rect), self.last_canvas)
+            && self.section_fit.is_none()
+        {
+            self.bring_into_view(r, canvas);
+        }
     }
 
     pub(crate) fn turn_note(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
@@ -314,6 +337,7 @@ impl Workbench {
         let Source::Live(l) = &mut self.source else {
             return;
         };
+        let mut asked = false;
         match make(&l.model, l.model.live_selected()) {
             Ok(calls) => {
                 let is_note =
@@ -323,12 +347,16 @@ impl Workbench {
                         true => l.model.go_to_new(call, String::new()),
                         false => vec![call],
                     };
+                    asked |= !calls.is_empty();
                     l.send_all(calls);
                 }
             }
             Err(e) => l.model.set_error(e),
         }
         l.dirty = true;
+        if asked {
+            self.leave_full_screen(cx);
+        }
         cx.notify();
     }
 
@@ -352,6 +380,10 @@ impl Workbench {
             self.files_back(&c, words.files, cx);
         }
     }
+}
+
+fn draw_so_that_letters_go_to_the_focused_field(window: &mut Window, cx: &mut gpui::App) {
+    window.draw(cx).clear(cx);
 }
 
 fn empty_note(item: &clerse_protocol::ViewItem) -> bool {

@@ -37,6 +37,28 @@ impl Workbench {
         })
     }
 
+    pub(crate) fn seen_on_canvas(&self) -> Option<Rect> {
+        let cam = self.expanded.map_or(self.camera, |e| Camera {
+            pan: point(e.camera.0.0, e.camera.0.1),
+            zoom: e.camera.1,
+        });
+        Some(cam.visible(self.last_canvas?))
+    }
+
+    pub(crate) fn go_along(&mut self, down: f32) {
+        for s in [&mut self.left_slide, &mut self.side_view] {
+            s.iter_mut().for_each(|s| s.go_along(down));
+        }
+        if let Some(e) = &mut self.expanded {
+            e.camera = camera::gone_along(e.camera, down);
+            return;
+        }
+        let by = down * self.camera.zoom;
+        self.camera.pan.y -= by;
+        self.key_pan.goal.iter_mut().for_each(|(_, y)| *y -= by);
+        self.glide.iter_mut().for_each(|g| g.go_along(down));
+    }
+
     pub(crate) fn glide_to(&mut self, pan: (f32, f32), zoom: f32, ms: u64) {
         self.glide_eased(pan, zoom, ms, Ease::Standard);
     }

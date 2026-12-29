@@ -1,4 +1,5 @@
 use crate::App;
+use crate::data::store::{DbResult, Opened};
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::agents::refuse_agents_chat;
 use crate::features::canvas::{OnCanvas, Room, make_room};
@@ -122,6 +123,26 @@ pub(crate) fn with_room<T>(
     let_go(app, leave)?;
     announce(app, project)?;
     Ok(made)
+}
+
+pub(crate) fn open_session(
+    app: &Arc<App>,
+    project: ProjectId,
+    session: &str,
+    store: impl FnOnce() -> DbResult<Opened>,
+) -> Result<Opened, RpcError> {
+    let _order = app.canvases_stored();
+    if let Some(known) = app.store.known_session(session).map_err(internal)? {
+        return Ok(known);
+    }
+    let leave = who_leaves(app, project, NO_CHAT)?;
+    let opened = store().map_err(internal)?;
+    if let Opened::New(chat) = opened {
+        app.store.use_on_canvas(chat, project).map_err(internal)?;
+        let_go(app, leave)?;
+        announce(app, project)?;
+    }
+    Ok(opened)
 }
 
 pub(crate) fn restore(app: &Arc<App>, chat: NodeId, patch: ChatPatch) -> Result<Node, RpcError> {
@@ -267,7 +288,7 @@ pub(crate) fn announce_around(app: &App, node: NodeId) -> Result<(), RpcError> {
     Ok(())
 }
 
-fn announce(app: &App, project: ProjectId) -> Result<CanvasChats, RpcError> {
+pub(crate) fn announce(app: &App, project: ProjectId) -> Result<CanvasChats, RpcError> {
     let canvas = list(app, project)?;
     let told = canvas.clone();
     app.emit_to_all(Event::CanvasChatsUpdated { canvas: told });

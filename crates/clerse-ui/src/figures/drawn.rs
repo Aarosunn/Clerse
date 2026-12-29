@@ -1,6 +1,6 @@
 use clerse_genui::node::Button;
 use clerse_genui::paint::{Place, paint};
-use clerse_theme::components::{AgentLook, KeepsPress as _};
+use clerse_theme::components::{AgentLook, KeepsPress as _, SourceSlot};
 use clerse_theme::motion;
 use clerse_theme::tokens::{FIGURE_LINE_HOVER, TYPE_BODY, color, u};
 use gpui::prelude::FluentBuilder as _;
@@ -29,6 +29,7 @@ pub(super) struct InPlace {
     pub on_grab: Option<OnGrab>,
     pub held: bool,
     pub code: Option<AnyElement>,
+    pub slot: Option<SourceSlot>,
     pub drawn: Option<AnyElement>,
 }
 
@@ -227,6 +228,9 @@ impl Element for InPlace {
         if let Some(code) = &mut self.code {
             code.prepaint(window, cx);
             return;
+        }
+        if let Some(slot) = &self.slot {
+            slot.has_figure(bounds);
         }
         let moving = (self.figures.borrow().shown.get(&self.key)).is_some_and(Shown::moving);
         let figure = match moving {

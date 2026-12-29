@@ -142,7 +142,7 @@ Agents make git worktrees themselves; Clerse watches and cleans up.
 | The daemon dies during the reply | the reply is an error, as today; the message is `sent` and not sent again. What waits is paused, `restart` |
 | The CLI dies | the reply is an error; the inbox is paused, `failed` |
 | The chat is deleted | what waits stays and is not sent; undo brings it back with the chat |
-| The chat is wiped | its inbox goes with it. Messages it had sent to others stay theirs, without a link to it |
+| The chat is wiped | what waits stays and is not sent; Undo brings it back with the chat, and it goes only when the chat is erased (ADR 0049). Messages it had sent to others stay theirs, then without a link to it, and the note beside them names neither its number nor its title. Sent while it is wiped, the note has no title |
 | `/clear` | what waits comes into the fresh session |
 | The sender is gone before the message is read | it is still delivered; an answer to it is refused, "no such chat" |
 | A limit is reached | `failed`; a schedule "when my limit resets" goes on by itself |
@@ -167,6 +167,7 @@ All `global`, `null` = default, checked by `settings.set`.
 | The two doors, `spawn_agent` and `agent_result` with the switch `agents_may_start`, `send_message` with `agents_may_write`, `open_chat` and `branch_chat` with theirs | built |
 | Which chats stand on a canvas (`canvas.chats`, `canvas.show`, `canvas.pin`), who leaves when another comes, `max_canvas_chats`, and in the app the pin, the closed chats behind the chat's name, and the word why no chat can come | built |
 | The inbox: `message.*`, taking, pausing, 10 in a row, Auto for what another chat wrote. The user and other chats write into it; the app does not show it yet | built |
+| The limits for helpers, `max_agents_per_chat` and `max_agents` | built |
 | Everything else on this page | designed |
 
 Not planned here: remote control, messages into a running reply, questions answered by a copy of a chat.

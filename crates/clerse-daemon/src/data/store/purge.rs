@@ -1,11 +1,19 @@
 use super::asides::without_words;
 use super::erased_plans::{ROOT_BRANCHES, empty_log, forget_plans_no_card_shows};
-use super::views::calls_shown;
-use super::{DbResult, Store, is_hidden_db, save_node_on, to_json};
-use clerse_protocol::{AsideId, NodeContent, NodeId, ToolCall, ViewId};
-use rusqlite::{Connection, OptionalExtension, params};
+use super::views::{calls_shown, count_new_items};
+use super::wipe::{is_erased, wipe_on};
+use super::{DbResult, Store, save_node_on, to_json};
+use clerse_protocol::{AsideId, NodeContent, NodeId, ToolCall, ViewId, WipeId};
+use rusqlite::{Connection, params};
 use std::collections::HashMap;
 
+mod notes;
+mod sessions;
+use notes::forget_who_wrote;
+use sessions::list_sessions;
+pub(super) use sessions::sessions_of_waiting_wipes;
+
+#[cfg(test)]
 const MARK_FORKED_OFF_HEADS: &str = r#"INSERT OR IGNORE INTO settings (scope, key, value_json)
     SELECT 'window:' || n.id, 'permission_mode', '"auto"'
     FROM nodes n
@@ -40,21 +48,28 @@ const GATHER: &str = "
     DELETE FROM wiped_cards;";
 
 #[derive(Clone, Copy)]
-enum Gathered {
-    Chat(NodeId),
-    DeletedBefore(i64),
+struct Chats {
+    heads: &'static str,
+    wiped_apart: &'static str,
 }
 
-fn gather_sql(what: Gathered) -> String {
-    let (from, wiped_apart) = match what {
-        Gathered::Chat(_) => ("id = ?1", "SELECT chat_id FROM wipes WHERE chat_id <> ?1"),
-        Gathered::DeletedBefore(_) => ("deleted_at < ?1", "SELECT NULL WHERE FALSE"),
-    };
+const THE_CHAT: Chats = Chats {
+    heads: "id = ?1",
+    wiped_apart: "SELECT chat_id FROM wipes WHERE chat_id <> ?1",
+};
+#[cfg(test)]
+const DELETED_BEFORE: Chats = Chats {
+    heads: "deleted_at < ?1",
+    wiped_apart: "SELECT NULL WHERE FALSE",
+};
+
+fn messages_sql(chats: Chats) -> String {
+    let Chats { heads, wiped_apart } = chats;
     format!(
         "WITH RECURSIVE {ROOT_BRANCHES},
          wiped_apart(id) AS ({wiped_apart}),
          sub(id) AS (
-             SELECT id FROM nodes WHERE {from}
+             SELECT id FROM nodes WHERE {heads}
              UNION SELECT n.id FROM nodes n JOIN sub ON n.parent_id = sub.id
                                     AND COALESCE(n.resend_of, n.id) NOT IN wiped_apart
              UNION SELECT n.id FROM nodes n JOIN sub ON COALESCE(n.resend_of, n.id) = +sub.id
@@ -62,15 +77,20 @@ fn gather_sql(what: Gathered) -> String {
                                     AND b.deleted_at IS NOT NULL
                                     AND b.id NOT IN wiped_apart
              UNION SELECT n.id FROM sub JOIN agents a ON a.parent_node_id = sub.id
-                                    JOIN nodes n ON n.agent_id = a.id)
-         INSERT INTO purge SELECT id FROM sub"
+                                    JOIN nodes n ON n.agent_id = a.id)"
     )
 }
 
-fn gather(tx: &Connection, what: Gathered) -> DbResult<()> {
-    let (Gathered::Chat(value) | Gathered::DeletedBefore(value)) = what;
+fn gather_sql(chats: Chats) -> String {
+    format!(
+        "{} INSERT INTO purge SELECT id FROM sub",
+        messages_sql(chats)
+    )
+}
+
+fn gather(tx: &Connection, chats: Chats, value: i64) -> DbResult<()> {
     tx.execute_batch(GATHER)?;
-    tx.execute(&gather_sql(what), [value])?;
+    tx.execute(&gather_sql(chats), [value])?;
     Ok(())
 }
 
@@ -125,6 +145,7 @@ const GATHER_FIGURES: &str = "INSERT INTO figures
            OR (v.item_json ->> '$.node_id' IS NULL AND wiped.id IS NOT NULL
                AND (wiped.node_id IS NOT NULL OR v.node_id IS NULL)))";
 
+#[cfg(test)]
 const FORGET_REPLIES_OF_FIGURES: &str =
     "UPDATE views SET item_json = json_remove(item_json, '$.node_id')
     WHERE item_json ->> '$.kind' = 'figure' AND item_json ->> '$.node_id' IN purge RETURNING id";
@@ -208,12 +229,6 @@ fn forget_repos(tx: &Connection, chat: NodeId) -> DbResult<()> {
 const MARK_ERASED: &str = "INSERT INTO settings (scope, key, value_json)
     VALUES ('node:' || ?1, 'erased', 'true')";
 
-pub(super) fn is_erased(db: &Connection, chat: NodeId) -> DbResult<bool> {
-    let marked = "SELECT EXISTS (
-        SELECT 1 FROM settings WHERE scope = 'node:' || ?1 AND key = 'erased')";
-    db.query_row(marked, [chat], |r| r.get(0))
-}
-
 const MARK_ERASED_PLANS: &str = "INSERT INTO settings (scope, key, value_json)
     SELECT 'node:' || node_id, 'erased_plan', 'true' FROM plans WHERE node_id IN purge";
 
@@ -287,6 +302,12 @@ pub(crate) struct Erased {
     pub rewritten_cards: Vec<ViewId>,
 }
 
+struct ToErase {
+    chat: NodeId,
+    lists_sessions_at: Option<i64>,
+}
+
+#[cfg(test)]
 #[derive(Debug)]
 pub(crate) struct Purged {
     pub rows: usize,
@@ -294,16 +315,62 @@ pub(crate) struct Purged {
 }
 
 impl Store {
+    pub(crate) fn erase_wipe(&self, id: WipeId, wiped_by: i64) -> DbResult<Option<Erased>> {
+        self.erase(|tx| {
+            let due = wipe_on(tx, id)?.filter(|wipe| wipe.wiped_at <= wiped_by);
+            match due {
+                Some(wipe) if !is_erased(tx, wipe.chat)? => Ok(Some(ToErase {
+                    chat: wipe.chat,
+                    lists_sessions_at: Some(wipe.wiped_at),
+                })),
+                _ => Ok(None),
+            }
+        })
+    }
+
+    pub(crate) fn tidy_erased(&self) -> DbResult<()> {
+        let mut db = self.db();
+        let mut tx = db.transaction()?;
+        forget_plans_no_card_shows(&mut tx)?;
+        tx.commit()?;
+        empty_log(&db)
+    }
+
+    #[cfg(test)]
     pub(crate) fn erase_chat(&self, head: NodeId) -> DbResult<Option<Erased>> {
+        let erased = self.erase(|tx| {
+            Ok(self.can_be_erased(tx, head)?.then_some(ToErase {
+                chat: head,
+                lists_sessions_at: None,
+            }))
+        })?;
+        if erased.is_some() {
+            self.tidy_erased()?;
+        }
+        Ok(erased)
+    }
+
+    fn erase(
+        &self,
+        choose: impl FnOnce(&Connection) -> DbResult<Option<ToErase>>,
+    ) -> DbResult<Option<Erased>> {
         let mut view_changes = self.view_changes();
         let mut wiped = self.wiped_asides();
         let mut db = self.db();
         self.save_late(&db);
-        let mut tx = db.transaction()?;
-        if !self.can_be_erased(&tx, head)? {
+        let tx = db.transaction()?;
+        let Some(ToErase {
+            chat: head,
+            lists_sessions_at,
+        }) = choose(&tx)?
+        else {
             return Ok(None);
+        };
+        gather(&tx, THE_CHAT, head)?;
+        if let Some(wiped_at) = lists_sessions_at {
+            list_sessions(&tx, wiped_at)?;
         }
-        gather(&tx, Gathered::Chat(head))?;
+        forget_who_wrote(&tx)?;
         tx.execute(GATHER_WIPED_CARDS, [head])?;
         tx.execute(GATHER_FIGURES, [])?;
         tx.execute(DELETE_EVENTS, [])?;
@@ -338,25 +405,22 @@ impl Store {
         tx.execute(MARK_ERASED, [head])?;
         tx.execute("UPDATE plans SET note = NULL WHERE node_id IN purge", [])?;
         tx.execute(MARK_ERASED_PLANS, [])?;
-        forget_plans_no_card_shows(&mut tx)?;
         tx.commit()?;
         self.forget_unsaved(&nodes, &asides);
-        for &id in &rewritten_cards {
-            *view_changes.entry(id).or_default() += 1;
-        }
+        count_new_items(&mut view_changes, &rewritten_cards);
         wiped.extend(asides);
-        empty_log(&db)?;
         Ok(Some(Erased { rewritten_cards }))
     }
 
+    #[cfg(test)]
     fn can_be_erased(&self, tx: &Connection, id: NodeId) -> DbResult<bool> {
-        let node = self.node_on(tx, id).optional()?;
+        let node = rusqlite::OptionalExtension::optional(self.node_on(tx, id))?;
         let heads_a_chat = node.is_some_and(|n| {
             n.is_chat() && n.content.resend_of.is_none() && n.content.agent_id.is_none()
         });
         let is_wiped = "SELECT EXISTS (SELECT 1 FROM wipes WHERE chat_id = ?1)";
         let is_wiped: bool = tx.query_row(is_wiped, [id], |r| r.get(0))?;
-        Ok((heads_a_chat || is_wiped) && is_hidden_db(tx, id)?)
+        Ok((heads_a_chat || is_wiped) && super::is_hidden_db(tx, id)?)
     }
 
     fn forget_unsaved(&self, nodes: &[NodeId], asides: &[AsideId]) {
@@ -372,12 +436,13 @@ impl Store {
         (late.agents).retain(|_, agent| !nodes.contains(&agent.parent_node_id));
     }
 
+    #[cfg(test)]
     pub(crate) fn purge_deleted(&self, cutoff: i64) -> DbResult<Purged> {
         let mut view_changes = self.view_changes();
         let mut db = self.db();
         let tx = db.transaction()?;
         tx.execute_batch(MARK_FORKED_OFF_HEADS)?;
-        gather(&tx, Gathered::DeletedBefore(cutoff))?;
+        gather(&tx, DELETED_BEFORE, cutoff)?;
         delete_beside_messages(&tx, Some(cutoff))?;
         tx.execute_batch(
             "DELETE FROM shells WHERE chat_id IN purge;
@@ -409,9 +474,7 @@ impl Store {
         )?;
         let nodes = tx.execute("DELETE FROM nodes WHERE id IN purge", [])?;
         tx.commit()?;
-        for &id in &rewritten_cards {
-            *view_changes.entry(id).or_default() += 1;
-        }
+        count_new_items(&mut view_changes, &rewritten_cards);
         Ok(Purged {
             rows: nodes + asides,
             rewritten_cards,

@@ -231,7 +231,9 @@ fn compact_is_not_offered_and_typed_it_says_why_and_sends_nothing(cx: &mut TestA
     cx.simulate_input("/");
     assert_eq!(
         list(cx),
-        ["/clear", "/model", "/effort", "/context", "/usage"]
+        [
+            "/clear", "/model", "/effort", "/context", "/usage", "/resume"
+        ]
     );
     sent_all(&wb, cx);
     cx.simulate_input("compact");

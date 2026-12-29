@@ -4,7 +4,7 @@ use crate::records::{
     AccountId, AgentId, AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasFull,
     CanvasLayout, CollectionId, Decision, FolderChoice, ItemState, MessageId, Node, NodeId,
     PermissionMode, ProjectId, RulesGo, SavedPromptId, ShellId, TurnOptions, ViewId, ViewItem,
-    ViewPlace, ViewState,
+    ViewPlace, ViewState, WipeId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -502,6 +502,12 @@ pub enum Call {
     /// → [`ChatCleared`].
     #[serde(rename = "chat.clear")]
     ChatClear { node_id: NodeId },
+    #[serde(rename = "chat.wipe")]
+    ChatWipe { node_id: NodeId },
+    #[serde(rename = "chat.unwipe")]
+    ChatUnwipe { wipe_id: WipeId },
+    #[serde(rename = "wipe.list")]
+    WipeList {},
     /// → [`ProjectFiles`] that match `query`, best first.
     #[serde(rename = "project.files")]
     ProjectFiles {
@@ -513,6 +519,12 @@ pub enum Call {
     },
     #[serde(rename = "session.list")]
     SessionList { project_id: ProjectId },
+    #[serde(rename = "session.open")]
+    SessionOpen {
+        project_id: ProjectId,
+        account_id: AccountId,
+        session_id: String,
+    },
     #[serde(rename = "session.line")]
     SessionLine { node_id: NodeId },
     #[serde(rename = "session.elsewhere")]

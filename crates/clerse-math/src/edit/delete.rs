@@ -9,11 +9,13 @@ impl Editor {
         let before_lines = std::mem::take(&mut self.before_lines);
         let by_hand = self.marked_by_hand.filter(|_| !self.is_after_marks());
         self.edit(|e| {
+            let before = e.now.clone();
             match plain {
                 Some(plain) => e.now = plain,
                 None => e.take_back(),
             }
             e.settle();
+            e.take_letter(&before);
             e.marked_by_hand = e.marked_by_hand.or(by_hand);
             e.before_lines = before_lines;
         });
@@ -24,7 +26,7 @@ impl Editor {
             self.delete_back();
         }
         self.settle();
-        if self.now.cursor.path.is_empty() && !self.is_code(self.now.cursor.at) {
+        if self.now.cursor.path.is_empty() && !self.is_literal(self.now.cursor.at) {
             self.regrow_here();
         }
     }
@@ -55,7 +57,7 @@ impl Editor {
                 }
             }
             e.settle();
-            if e.now.cursor.path.is_empty() && !e.is_code(e.now.cursor.at) {
+            if e.now.cursor.path.is_empty() && !e.is_literal(e.now.cursor.at) {
                 e.regrow_here();
             }
             e.settle();

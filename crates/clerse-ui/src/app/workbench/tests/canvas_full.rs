@@ -64,6 +64,201 @@ fn a_chat_that_leaves_or_comes_back_moves_neither_the_view_nor_the_chat_in_it(
     }
 }
 
+fn five_chats_with_the_fourth_open(
+    cx: &mut TestAppContext,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    for id in [20, 30, 40, 50] {
+        heard(&wb, cx, said(id, None, Role::User, "a chat"));
+    }
+    wb.update(cx, |t, _| {
+        t.live_mut().unwrap().model.select(Some(40));
+        t.live_mut().unwrap().dirty = true;
+    });
+    camera_saved(&wb, cx);
+    (wb, cx)
+}
+
+fn first_chat(off_canvas: bool) -> clerse_protocol::Node {
+    let mut root = node(1, None, Role::User);
+    root.content.off_canvas = off_canvas;
+    root
+}
+
+fn look_at_the_fourth(wb: &Entity<Workbench>, cx: &mut VisualTestContext, top: f32, zoom: f32) {
+    let chat = rect_of(wb, cx, 40);
+    wb.update(cx, |t, cx| {
+        t.glide = None;
+        t.camera.zoom = zoom;
+        t.camera.pan = point(500. - chat.x * zoom, top - chat.y * zoom);
+        cx.notify();
+    });
+    draw(cx);
+}
+
+#[gpui::test]
+fn the_open_chat_stays_where_it_is_when_an_older_one_leaves_or_comes_back(cx: &mut TestAppContext) {
+    let (wb, cx) = five_chats_with_the_fourth_open(cx);
+    for (looks, top, zoom) in [
+        ("whole, its title well below the top bar", 150., 0.8),
+        ("larger than the window, its title out of sight", -200., 1.5),
+    ] {
+        look_at_the_fourth(&wb, cx, top, zoom);
+        let (seen, on_canvas) = (place(cx, "chat-section-40"), rect_of(&wb, cx, 40));
+        heard(&wb, cx, first_chat(true));
+        assert!(rect_of(&wb, cx, 40).y < on_canvas.y, "it moved up: {looks}");
+        assert_near(place(cx, "chat-section-40"), seen, looks);
+        heard(&wb, cx, first_chat(false));
+        assert_eq!(rect_of(&wb, cx, 40), on_canvas);
+        assert_near(place(cx, "chat-section-40"), seen, looks);
+    }
+}
+
+fn assert_near(is: gpui::Bounds<Pixels>, was: gpui::Bounds<Pixels>, looks: &str) {
+    let by = is.origin - was.origin;
+    assert!(
+        by.x.abs() <= px(1.) && by.y.abs() <= px(1.) && is.size == was.size,
+        "{looks}: {was:?} became {is:?}"
+    );
+}
+
+#[gpui::test]
+fn the_view_after_full_screen_has_the_open_chat_where_it_was_though_an_older_one_left(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = five_chats_with_the_fourth_open(cx);
+    look_at_the_fourth(&wb, cx, 150., 0.8);
+    let seen = place(cx, "chat-section-40");
+    let turn = |cx: &mut VisualTestContext| {
+        wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Expand(40), w, cx));
+        draw(cx);
+    };
+    turn(cx);
+    assert!(wb.read_with(cx, |t, _| t.scene.is_expanded()));
+    heard(&wb, cx, first_chat(true));
+    turn(cx);
+    assert!(!wb.read_with(cx, |t, _| t.scene.is_expanded()));
+    assert_near(place(cx, "chat-section-40"), seen, "after full screen");
+}
+
+#[gpui::test]
+fn the_view_stays_when_the_open_chat_is_out_of_sight_or_something_is_held(cx: &mut TestAppContext) {
+    let (wb, cx) = five_chats_with_the_fourth_open(cx);
+    tool_ran(&wb, cx, "a", "Read", json!({"file_path": "/w/a.rs"}));
+    let mut view = a_view(1, tool_item(&wb, cx, 0));
+    let chat = rect_of(&wb, cx, 40);
+    view.node_id = Some(40);
+    view.place = Some(clerse_protocol::ViewPlace {
+        x: f64::from(chat.x) + 1000.,
+        y: f64::from(chat.y),
+        w: 400.,
+        h: 300.,
+    });
+    view_answer(&wb, cx, view);
+    let (none, left) = (Modifiers::default(), MouseButton::Left);
+    let leaves = |cx: &mut VisualTestContext, looks: &str| {
+        let chat = rect_of(&wb, cx, 40);
+        let pan = wb.read_with(cx, |t, _| t.camera.pan);
+        heard(&wb, cx, first_chat(true));
+        assert!(rect_of(&wb, cx, 40).y < chat.y, "it moved up: {looks}");
+        assert_eq!(wb.read_with(cx, |t, _| t.camera.pan), pan, "{looks}");
+        heard(&wb, cx, first_chat(false));
+    };
+    look_at_the_fourth(&wb, cx, 1100., 0.5);
+    leaves(cx, "under the window");
+
+    look_at_the_fourth(&wb, cx, 300., 0.5);
+    let chat = rect_of(&wb, cx, 40);
+    let title = super::sections::screen(&wb, cx, (chat.x + 30., chat.y - 28.));
+    cx.simulate_mouse_move(title, None, none);
+    cx.simulate_mouse_down(title, left, none);
+    assert!(wb.read_with(cx, |t, _| t.win_hold.is_some()));
+    leaves(cx, "its title is held");
+    cx.simulate_mouse_up(title, left, none);
+    assert!(wb.read_with(cx, |t, _| t.win_hold.is_none()));
+
+    look_at_the_fourth(&wb, cx, 200., 0.5);
+    let card = super::windows::head_of(cx, crate::viewer::view_win(1)).center();
+    cx.simulate_mouse_move(card, None, none);
+    cx.simulate_mouse_down(card, left, none);
+    cx.simulate_mouse_move(card + point(px(6.), px(0.)), left, none);
+    let hand = wb.read_with(cx, |t, _| (t.in_hand(), t.scene.selected));
+    assert_eq!(hand, (true, Some(40)));
+    leaves(cx, "a card is in the hand");
+}
+
+#[gpui::test]
+fn the_view_stays_when_someone_puts_the_open_chat_elsewhere(cx: &mut TestAppContext) {
+    let (wb, cx) = five_chats_with_the_fourth_open(cx);
+    look_at_the_fourth(&wb, cx, 300., 0.5);
+    let pan = wb.read_with(cx, |t, _| t.camera.pan);
+    let first = rect_of(&wb, cx, 40).y;
+    let mut at = wb.read_with(cx, |t, _| {
+        let sections = &t.live_ref().unwrap().sections;
+        let fourth = sections.iter().find(|s| s.layout.root == 40);
+        fourth.unwrap().layout.clone()
+    });
+    for (down, what) in [
+        (60., "put there"),
+        (120., "put elsewhere"),
+        (0., "taken back"),
+    ] {
+        at.y += f64::from(first + down - rect_of(&wb, cx, 40).y);
+        let placed = if down > 0. { vec![at.clone()] } else { vec![] };
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model.layout.as_mut().unwrap().sections = placed;
+            l.dirty = true;
+        });
+        draw(cx);
+        assert_eq!(rect_of(&wb, cx, 40).y, first + down, "{what}");
+        assert_eq!(wb.read_with(cx, |t, _| t.camera.pan), pan, "{what}");
+    }
+}
+
+#[gpui::test]
+fn every_kept_view_goes_along_with_the_open_chat(cx: &mut TestAppContext) {
+    use crate::canvas::camera::{Ease, Glide};
+    let (wb, cx) = five_chats_with_the_fourth_open(cx);
+    let cam = |y: f32, zoom: f32| ((7., y), zoom);
+    wb.update(cx, |t, _| {
+        t.camera = Camera {
+            pan: point(7., 10.),
+            zoom: 0.5,
+        };
+        t.key_pan.goal = Some((3., 40.));
+        t.glide = Some(Glide {
+            from: cam(20., 0.5),
+            to: cam(30., 2.),
+            start_ms: 0.,
+            dur_ms: 1.,
+            ease: Ease::Standard,
+        });
+        t.keep_side_view();
+        t.left_slide = t.side_view;
+        t.go_along(-100.);
+        assert_eq!((t.camera.pan, t.camera.zoom), (point(7., 60.), 0.5));
+        assert_eq!(t.key_pan.goal, Some((3., 90.)));
+        let glide = t.glide.unwrap();
+        assert_eq!((glide.from, glide.to), (cam(70., 0.5), cam(230., 2.)));
+        for slide in [t.left_slide, t.side_view] {
+            assert_eq!(slide.unwrap().back(cam(230., 2.)), Some(cam(230., 2.)));
+        }
+
+        t.expanded = Some(crate::canvas::expand::Expand {
+            win: 40,
+            rect: t.scene.windows[0].rect,
+            camera: cam(10., 0.5),
+            arriving: true,
+        });
+        let glide = t.glide;
+        t.go_along(-100.);
+        assert_eq!(t.expanded.unwrap().camera, cam(60., 0.5));
+        assert_eq!((t.camera.pan, t.glide), (point(7., 60.), glide));
+    });
+}
+
 #[gpui::test]
 fn a_new_chat_without_room_leaves_the_view_and_says_why_in_the_box(cx: &mut TestAppContext) {
     let (wb, cx) = two_chats(cx);

@@ -138,8 +138,8 @@ pub(super) fn empty_log(db: &Connection) -> DbResult<()> {
     Err(rusqlite::Error::SqliteFailure(
         rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
         Some(
-            "the chat is erased, but its words are still in the database's log file: another \
-             program is reading the database. Erase the chat again."
+            "what was erased may still be in the database's log file: another program is reading \
+             the database"
                 .into(),
         ),
     ))

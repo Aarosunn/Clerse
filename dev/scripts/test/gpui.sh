@@ -6,8 +6,8 @@
 #
 # They run in a copy inside the build folder, <CARGO_TARGET_DIR or .target>/gpui-tests, which stays: only what differs is
 # written again. It has the app's Cargo.lock, so gpui is tested with the versions the app has; cargo adds what only the tests
-# need, over the network. Exits with the tests' result. Needs rsync, bwrap and lavapipe: the renderer's tests draw on the
-# first chip they find, so they run where there is none, as with `--cpu` (lib/gpu-guard.sh).
+# need, over the network. Exits with the tests' result. Needs rsync, Xvfb (the clipboard's tests), bwrap and lavapipe: the
+# renderer's tests draw on the first chip they find, so they run where there is none, as with `--cpu` (lib/gpu-guard.sh).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 . "$root/dev/scripts/lib/gpu-guard.sh"

@@ -410,7 +410,7 @@ async fn a_recorded_agent_of_an_agent_has_its_own_chat() {
     assert!(run.content.tools.is_empty());
 }
 
-async fn in_background(after: &[String]) -> (Env, Client, i64) {
+pub(crate) async fn in_background(after: &[String]) -> (Env, Client, i64) {
     in_background_then(after, None).await
 }
 

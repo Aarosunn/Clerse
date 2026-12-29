@@ -239,8 +239,10 @@ impl Model {
     ) -> Vec<Call> {
         let driver = record.driver;
         let real = (record.path.clone()).or_else(|| path.map(str::to_owned));
+        let home = self.home.clone();
         for (at, ask) in self.asks_about(path, driver) {
-            ask.card = Some(Arc::new(crate::derive::folder_card(at, record)));
+            let card = crate::derive::folder_card(at, home.as_deref(), record);
+            ask.card = Some(Arc::new(card));
             ask.seen = Some(record.seen.clone());
             ask.real_path.clone_from(&real);
             ask.shown = None;
@@ -253,12 +255,16 @@ impl Model {
             return vec![];
         };
         let its_own = path.is_none() || path == self.path_of(project_id).as_deref();
-        self.folder_answered(FolderAnswered {
-            project_id: if its_own { project_id } else { 0 },
+        let answered = |project_id| FolderAnswered {
+            project_id,
             path: real,
             driver,
             answer,
-        })
+        };
+        match its_own {
+            true => self.folder_answered(answered(project_id)),
+            false => self.end_questions(&answered(0)),
+        }
     }
 
     pub fn answer_folder(
@@ -292,6 +298,28 @@ impl Model {
     }
 
     pub fn folder_answered(&mut self, a: FolderAnswered) -> Vec<Call> {
+        let sent = self.end_questions(&a);
+        self.list_answer(a);
+        sent
+    }
+
+    fn list_answer(&mut self, a: FolderAnswered) {
+        let same_folder = |f: &FolderAnswered| f.path == a.path;
+        self.folders.retain(|f| {
+            let is_older = match (a.project_id, f.project_id) {
+                (0, _) | (_, 0) => same_folder(f),
+                (new, listed) => new == listed,
+            };
+            f.driver != a.driver || !is_older
+        });
+        self.folders.push(a);
+        self.folders.sort_by(|a, b| {
+            let place = |f: &FolderAnswered| (f.project_id == 0, f.project_id);
+            (place(a), &a.path).cmp(&(place(b), &b.path))
+        });
+    }
+
+    fn end_questions(&mut self, a: &FolderAnswered) -> Vec<Call> {
         let project = self.projects.iter().find(|p| p.id == a.project_id);
         let its_path = project.map(|p| p.path.clone());
         let ends = |w: &Agent| match &w.asks_about {
@@ -300,15 +328,6 @@ impl Model {
         };
         self.agents.folder_answered(ends);
         self.folder_waits.retain(|w| !ends(w));
-        if a.project_id != 0 {
-            let its =
-                |f: &&mut FolderAnswered| (f.project_id, f.driver) == (a.project_id, a.driver);
-            match self.folders.iter_mut().find(its) {
-                Some(f) => *f = a.clone(),
-                None => self.folders.push(a.clone()),
-            }
-            self.folders.sort_by_key(|f| f.project_id);
-        }
         let mut kept = vec![];
         self.folder_asks.retain(|(driver, path), ask| {
             let its = |at: &String| [&its_path, &a.path].iter().any(|p| p.as_ref() == Some(at));

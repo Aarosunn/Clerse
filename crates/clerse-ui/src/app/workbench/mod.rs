@@ -29,11 +29,12 @@ use crate::canvas::select::{drawn_rects, message_order, select_window, window_vi
 use crate::chat::connection;
 use crate::chat::input::{HistoryStep, Submitted, TextInput};
 use crate::chat::live::{self, Live, unix_ms};
-use crate::chat::note_editor::{CopyNothing, NoteEditor, PasteFiles, chat_box};
+use crate::chat::note_editor::{CopyNothing, NoteEditor, NoteEvent, PasteFiles, chat_box};
 use crate::chat::splash::{Splash, SplashPhase};
 use crate::chat::stream::Stream;
 use crate::chat::window::{EventHandler, ThreadWindow, WinEvent};
 use crate::derive::{EMPTY_WIN, derive};
+use crate::state::elsewhere::Elsewhere;
 use crate::state::shells::ShellAnswer;
 use crate::state::{Mode, Model, View};
 pub(crate) use about::{AboutEdit, AboutEnd};
@@ -113,6 +114,7 @@ pub struct Workbench {
     pub(crate) cut_lines: HashMap<WinId, f64>,
     pub(crate) drafts: HashMap<WinId, crate::chat::queue::Message>,
     pub(crate) composer_win: Option<WinId>,
+    pub(crate) describing: describing::Describing,
     pub(crate) refused_words_back_at: Option<f64>,
     pub(crate) workspace: Option<clerse_protocol::ProjectId>,
     open_file_pickers: Vec<Rc<std::cell::Cell<BoxAt>>>,
@@ -352,10 +354,23 @@ impl Workbench {
             }
         })
         .detach();
+        cx.subscribe(&input, |t, input, e: &NoteEvent, cx| {
+            let some = !input.read(cx).text().is_empty();
+            if matches!(e, NoteEvent::Edited)
+                && let Some(l) = t.live_mut()
+            {
+                l.ask_elsewhere(|e, now| e.typed(some, now));
+            }
+        })
+        .detach();
         cx.observe_in(&input, window, |t, _, w, cx| {
             t.kept.changed = true;
             t.typing_ends_refused_drop(cx);
             t.slash_update(w, cx);
+            let some = !t.input.read(cx).text().is_empty();
+            if let Some(l) = t.live_mut() {
+                l.model.elsewhere.box_holds(some);
+            }
             if (t.live_ref()).is_some_and(|l| l.model.coming.typing().is_some()) {
                 t.sync(cx);
             }
@@ -398,6 +413,8 @@ impl Workbench {
             t.in_front = w.is_window_active();
             if !t.in_front {
                 t.carry_home(cx);
+            } else if let Some(l) = t.live_mut() {
+                l.ask_elsewhere(Elsewhere::ask);
             }
         })
         .detach();
@@ -425,6 +442,7 @@ impl Workbench {
             queue: Default::default(),
             queue_slide: HashMap::new(),
             composer_win: None,
+            describing: Default::default(),
             refused_words_back_at: None,
             workspace: None,
             open_file_pickers: vec![],
@@ -594,6 +612,7 @@ use crate::canvas::scene::Win;
 mod about;
 mod attempts;
 mod clicks;
+mod describing;
 mod held;
 mod jump;
 mod keys_at;
@@ -617,6 +636,16 @@ impl Focusable for Workbench {
 }
 
 impl Workbench {
+    pub(super) fn external_file_drop(
+        on: gpui::WeakEntity<Self>,
+    ) -> impl Fn(&gpui::ExternalPaths, &mut Window, &mut App) + 'static {
+        move |paths, w, cx| {
+            if let Some(workbench) = on.upgrade() {
+                workbench.update(cx, |t, cx| t.attach_paths(paths.paths(), false, w, cx));
+            }
+        }
+    }
+
     fn watch_card_keys(&mut self, cx: &mut Context<Self>) {
         let Some(l) = self.live_ref() else {
             return;
@@ -680,7 +709,7 @@ impl Render for Workbench {
         self.names_back(window, cx);
         self.unsent_back(window, cx);
         if let Some(win) = self.focus_note {
-            self.note_made(win, window, cx);
+            self.note_waits_for_keys(win, window, cx);
         }
         self.sync_views_popup(cx);
         self.sync_side_list(cx);
@@ -828,9 +857,7 @@ impl Render for Workbench {
                     cx.stop_propagation();
                 }
             }))
-            .on_drop(cx.listener(|t, p: &gpui::ExternalPaths, w, cx| {
-                t.attach_paths(p.paths(), false, w, cx);
-            }))
+            .on_drop(Self::external_file_drop(cx.weak_entity()))
             .on_action(cx.listener(|t, _: &ToggleAttachment, _, cx| t.toggle_attachment(cx)))
             .on_action(cx.listener(|t, _: &PinFile, _, cx| t.pin_file(cx)))
             .on_key_down(cx.listener(Self::on_key))

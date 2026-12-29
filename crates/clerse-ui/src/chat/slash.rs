@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use super::mention;
 use crate::derive::agent_name;
-use clerse_protocol::{Driver, ProjectFiles, SlashCommand};
+use clerse_protocol::{AccountId, Driver, ProjectFiles, Session, SlashCommand};
 use clerse_theme::components::{
     SuggestKind, SuggestRow, SuggestScroll, suggest_geom, suggest_scroll,
 };
@@ -18,8 +18,17 @@ use gpui::{Bounds, SharedString};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Handled,
-    Fill { text: String, caret: usize },
+    Fill {
+        text: String,
+        caret: usize,
+    },
     Native(Native),
+    OpenSession {
+        account_id: AccountId,
+        session_id: String,
+        typed: String,
+        rest: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -30,6 +39,20 @@ struct CachedQuery {
 
 const QUERY_CACHE_CAP: usize = 64;
 const FILES_CUT: &str = "Not all files are listed";
+const NO_MATCH: &str = "No session matches";
+const NO_SESSIONS: &str = "No Claude Code sessions in this folder";
+
+#[derive(Clone, Debug, PartialEq)]
+struct Sessions {
+    words: String,
+    read: Option<Read>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Read {
+    list: Result<Vec<Session>, String>,
+    now_ms: i64,
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SlashMenu {
@@ -37,6 +60,7 @@ pub struct SlashMenu {
     listed: String,
     files: Option<Query>,
     asked: bool,
+    sessions: Option<Sessions>,
     pub shown: Arc<[Shown]>,
     suggest_rows: Arc<[SuggestRow]>,
     query_cache: HashMap<String, CachedQuery>,
@@ -89,9 +113,11 @@ impl SlashMenu {
         }
         self.seen = Some(now);
         let showed = self.shows();
-        if self.message.take().is_some() {
-            self.bump();
+        self.unsay();
+        if let Some(words) = sessions::query(text, caret) {
+            return self.follow_sessions(words, showed);
         }
+        self.sessions = None;
         let Some(q) = query(text, caret) else {
             self.shut();
             return;
@@ -181,6 +207,59 @@ impl SlashMenu {
         if self.files.as_ref() != Some(&q) {
             self.files = Some(q);
             self.asked = false;
+        }
+    }
+
+    fn follow_sessions(&mut self, words: &str, showed: bool) {
+        self.files = None;
+        let read = self.sessions.take().and_then(|s| s.read);
+        let words = words.to_string();
+        self.sessions = Some(Sessions { words, read });
+        self.list_sessions(showed);
+    }
+
+    fn list_sessions(&mut self, showed: bool) {
+        let Some(Sessions { words, read }) = &self.sessions else {
+            return;
+        };
+        let found = read.as_ref().map(|read| match &read.list {
+            Err(why) => Err(why.clone()),
+            Ok(list) if list.is_empty() => Err(NO_SESSIONS.into()),
+            Ok(list) => match sessions::rows(list, words, read.now_ms) {
+                rows if rows.is_empty() => Err(NO_MATCH.into()),
+                rows => Ok(rows),
+            },
+        });
+        let q = Query {
+            kind: Kind::Session,
+            from: 0,
+            q: words.clone(),
+        };
+        if !showed && found.is_some() {
+            self.open_anew();
+        }
+        match found {
+            Some(Ok(rows)) => {
+                let suggest = rows.iter().map(|r| r.drawn.clone()).collect();
+                self.list(q, rows.into_iter().map(session_row).collect(), suggest);
+            }
+            none => {
+                self.kind = None;
+                self.message = none.and_then(Result::err);
+                self.bump();
+            }
+        }
+    }
+
+    pub fn wants_sessions(&self) -> bool {
+        self.sessions.as_ref().is_some_and(|s| s.read.is_none())
+    }
+
+    pub fn offer_sessions(&mut self, list: Result<Vec<Session>, String>, now_ms: i64) {
+        let showed = self.shows();
+        if let Some(s) = &mut self.sessions {
+            s.read = Some(Read { list, now_ms });
+            self.list_sessions(showed);
         }
     }
 
@@ -284,6 +363,10 @@ impl SlashMenu {
 
     pub fn close(&mut self) {
         self.shut();
+        self.unsay();
+    }
+
+    pub fn unsay(&mut self) {
         if self.message.take().is_some() {
             self.bump();
         }
@@ -294,6 +377,7 @@ impl SlashMenu {
             self.bump();
         }
         self.files = None;
+        self.sessions = None;
     }
 
     pub fn blur(&mut self) {
@@ -301,7 +385,20 @@ impl SlashMenu {
         self.seen = None;
     }
 
+    fn looks_for_sessions(&self, text: &str) -> Option<String> {
+        let caret = self.seen.as_ref().map_or(text.len(), |(_, c)| *c);
+        let words = sessions::query(text, caret).or_else(|| sessions::query(text, text.len()))?;
+        Some(words.to_string())
+    }
+
     pub fn key(&mut self, key: &str, text: &str, rows: &[Row]) -> Option<Outcome> {
+        if key == "enter"
+            && self.kind != Some(Kind::Session)
+            && let Some(words) = self.looks_for_sessions(text)
+        {
+            self.follow_sessions(&words, self.shows());
+            return Some(Outcome::Handled);
+        }
         if !self.is_open() {
             return (key == "enter").then(|| self.run(text, rows)).flatten();
         }
@@ -312,7 +409,7 @@ impl SlashMenu {
         match key {
             "down" => self.cursor = (self.cursor + 1) % n,
             "up" => self.cursor = (self.cursor + n - 1) % n,
-            "enter" if self.shown[self.cursor].label == text => return self.run(text, rows),
+            "enter" if self.shown[self.cursor].is_typed(text) => return self.run(text, rows),
             "enter" | "tab" => return Some(self.pick(self.cursor, text, rows)),
             "escape" => self.close(),
             _ => return None,
@@ -338,7 +435,19 @@ impl SlashMenu {
                 caret,
             };
         }
-        if let Some(o) = self.run(&label, rows) {
+        if let RowKind::Session(account_id) = s.row.kind {
+            let session_id = s.row.name.clone();
+            self.close();
+            return Outcome::OpenSession {
+                account_id,
+                session_id,
+                typed: text.get(..caret).unwrap_or(text).to_string(),
+                rest: rest.to_string(),
+            };
+        }
+        if s.row.kind != RowKind::Native(Native::Resume)
+            && let Some(o) = self.run(&label, rows)
+        {
             return o;
         }
         self.close();
@@ -381,6 +490,24 @@ fn file_row(path: String, q: &str) -> Shown {
             kind: RowKind::File,
         },
         label: path,
+    }
+}
+
+fn session_row(r: sessions::SessionRow) -> Shown {
+    Shown {
+        matched: r.drawn.matched,
+        row: Row {
+            name: r.session_id,
+            note: String::new(),
+            kind: RowKind::Session(r.account_id),
+        },
+        label: r.drawn.label.to_string(),
+    }
+}
+
+impl Shown {
+    fn is_typed(&self, text: &str) -> bool {
+        !matches!(self.row.kind, RowKind::Session(_)) && self.label == text
     }
 }
 

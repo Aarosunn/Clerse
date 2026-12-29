@@ -741,7 +741,7 @@ fn asked(b: &Body) -> Vec<(&str, &str, Option<&ui::PermOpening>, &[String])> {
             &p.details[..],
         )),
         Item::Question { question, .. } => Some((&question[..], "", None, &[][..])),
-        Item::Folder { card: f, .. } => Some((&f.question[..], "", None, &[][..])),
+        Item::Folder { card: f, .. } => Some((&f.question[..], &f.path[..], None, &[][..])),
         _ => None,
     });
     texts.collect()

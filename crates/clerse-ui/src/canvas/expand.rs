@@ -16,8 +16,7 @@ pub const SIDE: f32 = 8.;
 pub const TOP: f32 = 37.;
 pub const BAR: f32 = 62.;
 
-pub const SAY_EXPANDED: &str =
-    "full screen at 80%: zoom changes the text size; the arrows put it back";
+pub const SAY_EXPANDED: &str = "full screen: zoom changes the text size; the arrows put it back";
 pub const SAY_BACK: &str = "back to its own size, and the view back where it was";
 pub const SAY_NO_FOLD: &str = "an expanded window does not fold: put it back first";
 
@@ -98,6 +97,9 @@ impl Workbench {
         let Some(own) = own.filter(|_| self.scene.selected == Some(id)) else {
             return;
         };
+        if (self.live_ref()).is_some_and(|l| l.model.coming.typing_note()) {
+            self.leave_coming(cx);
+        }
         self.carry_home(cx);
         self.cancel_hold();
         let there = opening(own, c);

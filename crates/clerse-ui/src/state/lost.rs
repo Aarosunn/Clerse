@@ -502,7 +502,8 @@ impl Model {
             | Call::ProjectFiles { .. }
             | Call::SessionList { .. }
             | Call::SessionLine { .. }
-            | Call::SessionElsewhere { .. } => return None,
+            | Call::SessionElsewhere { .. }
+            | Call::WipeList {} => return None,
             Call::TurnSend { .. }
             | Call::TurnResend { .. }
             | Call::AsideAsk { .. }
@@ -550,6 +551,9 @@ impl Model {
             Call::TurnCancel { .. } => "stop",
             Call::TurnRestore { .. } => "bring back a message",
             Call::ChatClear { .. } => "/clear",
+            Call::ChatWipe { .. } => "wipe a chat",
+            Call::SessionOpen { .. } => "open a Claude Code session",
+            Call::ChatUnwipe { .. } => "bring back a wiped chat",
             Call::ChatDescribe { .. } => "write a description",
             Call::ReplyUpdate { .. } => "change what a reply shows",
             Call::BranchCreate { .. } => "new branch",
@@ -695,11 +699,16 @@ impl Model {
             Call::AllowRuleRestore { rule_id } => rule(*rule_id),
             Call::FolderAnswer {
                 project_id,
+                path,
                 driver,
                 answer,
                 ..
             } => (self.folders.iter())
-                .any(|f| (f.project_id, f.driver, f.answer) == (*project_id, *driver, *answer)),
+                .filter(|f| match path {
+                    Some(_) => f.path == *path,
+                    None => f.project_id == *project_id,
+                })
+                .any(|f| (f.driver, f.answer) == (*driver, *answer)),
             Call::ProjectAdd { path, .. } => {
                 (self.projects.iter()).any(|p| p.path == path.trim_end_matches('/'))
             }

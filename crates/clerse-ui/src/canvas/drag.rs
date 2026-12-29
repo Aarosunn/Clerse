@@ -454,6 +454,7 @@ mod tests {
             home,
             open,
             views: vec![],
+            flows: false,
         }
     }
 

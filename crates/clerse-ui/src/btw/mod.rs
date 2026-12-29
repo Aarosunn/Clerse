@@ -8,7 +8,9 @@ use clerse_math::doc::as_typed;
 use clerse_protocol::{
     Aside, AsideId, Call, Node, NodeId, NodeStatus, Role, ViewId, ViewItem, ViewKind, ViewState,
 };
-use clerse_theme::components::{self as ui, AgentLook, BtwAction, LeftPopupLook, RingHandler};
+use clerse_theme::components::{
+    self as ui, AgentLook, BtwAction, DrawFigure, LeftPopupLook, RingHandler,
+};
 use clerse_theme::motion::FLASH_MS;
 use clerse_theme::tokens::*;
 use gpui::{
@@ -24,7 +26,7 @@ use crate::chat::input::Submitted;
 use crate::chat::live::{Live, unix_ms};
 use crate::chat::note_editor::{NoteEditor, btw_box};
 use crate::chat::queue::Message;
-use crate::figures::Change;
+use crate::figures::{self, Change};
 use crate::markdown::{Block, Inline};
 use crate::popups::{after_close, popup_beside};
 use crate::state::BtwMode;
@@ -53,6 +55,7 @@ pub(crate) struct Panel {
     pub asked: Option<(NodeId, String)>,
     serial: usize,
     mode: BtwMode,
+    figures: figures::Shared,
     _sub: Subscription,
 }
 
@@ -378,6 +381,7 @@ impl Workbench {
             asked: None,
             serial: self.btw.serial,
             mode,
+            figures: Default::default(),
             _sub: sub,
         });
         self.focus_btw_mode(mode, window, cx);
@@ -686,7 +690,9 @@ impl Workbench {
                         this.update(cx, |t, cx| t.history_action(id, a, w, cx)).ok();
                     },
                 );
-                history_el(&rows, open, empty, agent, on)
+                let opened = rows.iter().find(|r| open == Some(r.id));
+                let figures = opened.and_then(|r| self.figures_of(p, r.id, !r.done));
+                history_el(&rows, open, figures, empty, agent, on)
             }
         };
         let inside = self.scene.expanded.is_some_and(|e| e.win == p.win);
@@ -700,6 +706,10 @@ impl Workbench {
         place(p.win, r, look, inside, [head, body])
     }
 
+    fn figures_of(&self, p: &Panel, aside: AsideId, goes_on: bool) -> Option<DrawFigure> {
+        (self.draws_figures()).then(|| figures::of_aside(&p.figures, aside, goes_on))
+    }
+
     fn fixture_el(
         &self,
         f: &Fixture,
@@ -711,7 +721,7 @@ impl Workbench {
         let this = cx.entity().downgrade();
         let agent = shown_agent(&self.windows, win, cx);
         let head = self.head_el(true, None, agent, Some(&this));
-        let body = history_el(&f.rows, f.open, empty_text(false), agent, on);
+        let body = history_el(&f.rows, f.open, None, empty_text(false), agent, on);
         let look = LeftPopupLook {
             reveal: ("btw-panel", 0_usize).into(),
             closing: false,
@@ -836,6 +846,8 @@ impl Workbench {
                         .agent(agent)
                         .color(BTW_ANSWER)
                         .line(1.6)
+                        .growing(a.status == NodeStatus::Streaming)
+                        .figures(self.figures_of(p, a.id, a.status == NodeStatus::Streaming))
                         .id("btw-answer")
                         .into_any_element(),
                 };
@@ -885,15 +897,18 @@ impl Workbench {
 fn history_el(
     rows: &[HistoryRow],
     open: Option<AsideId>,
+    figures: Option<DrawFigure>,
     empty: &'static str,
     agent: AgentLook,
     on: ui::BtwHandler,
 ) -> AnyElement {
-    let rows = rows.iter().map(|r| history_row(r, open == Some(r.id)));
+    let rows = rows
+        .iter()
+        .map(|r| history_row(r, open == Some(r.id), figures.clone()));
     ui::btw_history_list(rows.collect(), empty, agent, on).into_any_element()
 }
 
-fn history_row(r: &HistoryRow, is_open: bool) -> ui::BtwRow {
+fn history_row(r: &HistoryRow, is_open: bool, figures: Option<DrawFigure>) -> ui::BtwRow {
     ui::BtwRow {
         id: r.id,
         question: as_typed(&r.question).into_owned().into(),
@@ -903,6 +918,7 @@ fn history_row(r: &HistoryRow, is_open: bool) -> ui::BtwRow {
         } else {
             vec![]
         },
+        figures,
         age: r.age.clone().into(),
         open: is_open,
         has_branch: r.has_branch,
@@ -1139,7 +1155,7 @@ mod tests {
         let mut a = aside(5, 2);
         a.question = "is \\(\\frac{1}{2} > x\\)?".into();
         assert_eq!(pin_item(&a).title, "is 1/2 > x?");
-        let row = history_row(&history_rows(&[&a], 0)[0], false);
+        let row = history_row(&history_rows(&[&a], 0)[0], false, None);
         assert_eq!(row.question, "is 1/2 > x?");
     }
 

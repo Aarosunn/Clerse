@@ -11,7 +11,8 @@ use crate::app::client::{Conn, Incoming};
 use crate::app::stats::FrameStats;
 use crate::canvas::scene::WinId;
 use crate::derive::{Lit, LitOn, Scope, UiState};
-use crate::state::{ModalGuard, Model};
+use crate::state::elsewhere::Elsewhere;
+use crate::state::{ModalGuard, Model, View};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TurnTime {
@@ -149,10 +150,20 @@ impl Live {
         {
             calls.push(Call::ContextUsage { node_id });
         }
+        if front && self.model.view == View::Canvas {
+            calls.extend(self.model.elsewhere.ask_again(now));
+        }
         self.ask(calls);
     }
 
-    fn last_reply(
+    pub(crate) fn ask_elsewhere(&mut self, ask: impl FnOnce(&mut Elsewhere, u64) -> Option<Call>) {
+        let now = self.now_ms();
+        if let Some(call) = ask(&mut self.model.elsewhere, now) {
+            self.ask(vec![call]);
+        }
+    }
+
+    pub(crate) fn last_reply(
         &self,
         line: crate::canvas::scene::WinId,
         is: impl Fn(NodeStatus) -> bool,
@@ -405,7 +416,7 @@ impl Live {
 pub(crate) fn answer_touches(call: &Call) -> Option<Vec<NodeId>> {
     match call {
         Call::ChatGetMode { node_id } | Call::ContextUsage { node_id } => Some(vec![*node_id]),
-        Call::UsageRefresh { .. } => Some(vec![]),
+        Call::UsageRefresh { .. } | Call::SessionElsewhere { .. } => Some(vec![]),
         _ => None,
     }
 }

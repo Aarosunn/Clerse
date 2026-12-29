@@ -1,4 +1,4 @@
-use super::{AgentLook, Block};
+use super::{AgentLook, Block, SourceSlot};
 use gpui::AnyElement;
 use std::rc::Rc;
 
@@ -9,6 +9,7 @@ pub struct FigureBlock<'a> {
     pub size: f32,
     pub agent: AgentLook,
     pub code: AnyElement,
+    pub slot: Option<SourceSlot>,
 }
 
 pub type DrawFigure = Rc<dyn Fn(FigureBlock) -> AnyElement>;
