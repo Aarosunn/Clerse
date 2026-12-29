@@ -26,6 +26,8 @@ the port is, its numbers and what fails: `docs/status/gpui-0.3.md`.
   `SpriteAnimationId::LETTER`.
 - `gpui_platform_linux/src/linux/wayland/{client,window}.rs`: keys and modifiers before a keymap are ignored; a window begins
   opaque with server decorations.
+- `gpui_platform_linux/src/linux/wayland/clipboard.rs`: files copied on the clipboard (`text/uri-list`) are read as
+  `ExternalPaths`, with their text after them; X11 is still missing.
 
 ## Only here
 
@@ -72,4 +74,4 @@ the port is, its numbers and what fails: `docs/status/gpui-0.3.md`.
 
 The path patches (outlines are filled on the GPU), taffy's, pinches, access of views that are not rendered, assets that
 notify each view, tooltips that go with their element, `DeferredDraw::rem_size`, the shared `GlobalElementId`, atlas textures
-in use, embedded fonts read in place, files from the clipboard, one shared empty `FontFeatures`. 0.3.0 has them.
+in use, embedded fonts read in place, one shared empty `FontFeatures`. 0.3.0 has them.
