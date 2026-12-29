@@ -580,6 +580,69 @@ fn a_command_scrolled_out_of_sight_keeps_its_height(cx: &mut TestAppContext) {
     }
 }
 
+thread_local! {
+    static FRAMES: std::cell::RefCell<Vec<Vec<gpui::Mark>>> = const { std::cell::RefCell::new(vec![]) };
+}
+
+#[gpui::test]
+fn no_frame_shows_a_request_without_its_buttons(cx: &mut TestAppContext) {
+    gpui::on_marks(|marks, _| FRAMES.with_borrow_mut(|all| all.push(marks.to_vec())));
+    for (w, h) in [(896., 561.), (1600., 1000.)] {
+        for lines in [1, 40] {
+            let (wb, cx) = open_live(cx);
+            cx.simulate_resize(gpui::size(px(w), px(h)));
+            super::advance_chats(cx, 1.);
+            let list = list_of(&wb, cx);
+            FRAMES.take();
+            let claude = clerse_protocol::Driver::Claude;
+            incoming(&wb, cx, run_lines("r1", claude, lines));
+            draw(cx);
+            let frames = FRAMES.take();
+            let shown = |marks: &&Vec<gpui::Mark>| marks.iter().any(|m| m.name == "perm-card");
+            let shown: Vec<_> = frames.iter().filter(shown).collect();
+            let drawn: Vec<_> = (frames.iter())
+                .map(|marks| marks.iter().map(|m| &m.name).collect::<Vec<_>>())
+                .collect();
+            assert!(!shown.is_empty(), "{lines} lines at {w}: {drawn:?}");
+            for marks in shown {
+                let buttons = marks.iter().filter(|m| m.name.starts_with("decide-"));
+                let ends: Vec<_> = buttons.map(|m| m.bounds.bottom()).collect();
+                assert_eq!(ends.len(), 5);
+                let seen = ends.iter().all(|end| *end <= list.bottom());
+                assert!(seen, "{lines} lines at {w}: {ends:?} in {list:?}");
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn the_foot_counts_a_wrapped_line_once(cx: &mut TestAppContext) {
+    use clerse_theme::tokens::*;
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let mut ask = permission("r1", 1);
+    let command = vec!["word ".repeat(30); 40].join("\n");
+    ask.input = json!({ "command": command });
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::ControlRequest(ask))),
+    );
+    zoomed(&wb, cx, 1.);
+    for chat in [(390., 900.), (860., 900.)] {
+        size_chat(&wb, cx, chat);
+        let line = TYPE_PERM_CODE * PERM_LINE;
+        let rows = |h: Pixels, around: f32| ((f32::from(h) - around) / line).round() as usize;
+        let text = drawn(cx, "perm-command").size.height;
+        let each = rows(text, 2. * PERM_CODE_PAD_Y) / 40;
+        assert!(each > 1, "a line of the command wraps");
+        let frame = drawn(cx, "perm-box");
+        let whole = rows(frame.size.height, PERM_MORE_H + PERM_CODE_PAD_Y) / each;
+        let foot = |words: String| -> &'static str { Box::leak(words.into_boxed_str()) };
+        drawn(cx, foot(format!("\u{2026} {} more lines", 40 - whole)));
+    }
+}
+
 #[gpui::test]
 fn a_request_asked_again_opens_at_its_first_line(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
