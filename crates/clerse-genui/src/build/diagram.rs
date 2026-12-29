@@ -954,6 +954,39 @@ mod tests {
     }
 
     #[test]
+    fn edge_lines_consume_the_full_arrow() {
+        for (form, forward, backward) in [
+            ("<-->", true, true),
+            ("<->", true, true),
+            ("<-", false, true),
+            ("-->", true, false),
+            ("---", false, false),
+            ("--", false, false),
+            ("<--", false, true),
+        ] {
+            let mut net = Net::default();
+            net.line("ui -> d: ask");
+            net.line(&format!("ui {form} d: answer"));
+            assert_eq!(
+                net.nodes,
+                [
+                    ("ui".into(), "ui".into(), false),
+                    ("d".into(), "d".into(), false)
+                ],
+                "{form}"
+            );
+            assert_eq!(
+                net.edges,
+                [
+                    (0, 1, "ask".into(), true, false),
+                    (0, 1, "answer".into(), forward, backward),
+                ],
+                "{form}"
+            );
+        }
+    }
+
+    #[test]
     fn logic_reads_calls_and_infix() {
         let p = |s: &str| {
             Logic {
