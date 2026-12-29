@@ -429,3 +429,52 @@ fn a_repo_found_gone_before_the_list_is_there_is_looked_up() {
     assert_eq!(m.status, "The folder /a is not there", "none of its repos");
     assert!(m.status_is_error());
 }
+
+#[test]
+fn a_note_on_its_way_does_not_block_picking_a_folder() {
+    let mut m = empty_canvases();
+    let note = Call::ViewCreate {
+        project_id: 1,
+        node_id: None,
+        linked_id: None,
+        state: Default::default(),
+        item: clerse_protocol::ViewItem {
+            kind: clerse_protocol::ViewKind::Note,
+            title: "note".into(),
+            node_id: None,
+            tool_use_id: None,
+            path: None,
+            text: None,
+            media_type: None,
+            data: None,
+            versions: vec![],
+        },
+    };
+    m.go_to_new(note, String::new());
+    m.pick_repo("/b".into());
+    assert_eq!(m.first_repos(), Some(vec![repo("/tmp/a"), repo("/b")]));
+    assert_eq!(m.status, "");
+
+    m.unpick_repo("/tmp/a");
+    assert_eq!(m.first_repos(), Some(vec![repo("/b")]));
+    assert_eq!(m.status, "");
+
+    open(&mut m, 2);
+    m.new_root_chat();
+    open(&mut m, 1);
+    m.pick_repo("/c".into());
+    assert_eq!(m.first_repos(), Some(vec![repo("/b"), repo("/c")]));
+    assert_eq!(m.status, "");
+
+    let why = "a new chat is on its way: change its folders when it is there";
+    m.new_root_chat();
+    m.pick_repo("/d".into());
+    assert_eq!(m.status, why);
+    assert_eq!(m.first_repos(), Some(vec![repo("/b"), repo("/c")]));
+
+    let mut m = empty_canvases();
+    m.submit("hi");
+    m.pick_repo("/d".into());
+    assert_eq!(m.status, why);
+    assert_eq!(m.first_repos(), Some(vec![repo("/tmp/a")]));
+}

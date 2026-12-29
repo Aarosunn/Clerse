@@ -84,7 +84,7 @@ impl AllComing {
 }
 
 impl Coming {
-    fn is_note(&self) -> bool {
+    pub(crate) fn is_note(&self) -> bool {
         matches!(self.call, Call::ViewCreate { .. })
     }
 }

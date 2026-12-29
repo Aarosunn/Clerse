@@ -190,7 +190,11 @@ impl Model {
 
     fn change_pick(&mut self, change: impl FnOnce(&mut Vec<String>)) {
         let first = self.first_message.as_ref().map(|m| m.project);
-        let coming = self.coming.all().filter_map(|c| c.project);
+        let coming = self
+            .coming
+            .all()
+            .filter(|c| !c.is_note())
+            .filter_map(|c| c.project);
         let mut on_its_way = coming.chain(first);
         if on_its_way.any(|p| Some(p) == self.project) {
             self.status = "a new chat is on its way: change its folders when it is there".into();
