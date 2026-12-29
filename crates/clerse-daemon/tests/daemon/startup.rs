@@ -642,6 +642,7 @@ impl Updated {
             .env("CLERSE_CLAUDE_BIN", "none")
             .env("CLERSE_CODEX_BIN", "none")
             .env("CLERSE_AGY_BIN", "none")
+            .env("CLERSE_START_NOTE", d.join("note"))
             .stderr(stderr)
             .kill_on_drop(true)
             .spawn()
@@ -672,6 +673,39 @@ impl Updated {
         .await;
         daemon.kill().await.unwrap();
         self.log()
+    }
+}
+
+#[tokio::test]
+async fn the_app_is_told_of_the_cleaning_once_and_never_for_a_new_database() {
+    let updated = Updated::from_v0_2_1();
+    let note = updated.dir.path().join("note");
+    let mut told = vec![];
+    for start in ["after the update", "again", "with no database"] {
+        if start == "with no database" {
+            std::fs::remove_dir_all(updated.dir.path().join("data")).unwrap();
+            std::fs::create_dir(updated.dir.path().join("data")).unwrap();
+            std::fs::write(updated.dir.path().join("data/daemon.log"), "").unwrap();
+        }
+        std::fs::write(&note, "").unwrap();
+        updated.log_after_a_start().await;
+        told.push(std::fs::read_to_string(&note).unwrap());
+    }
+    assert_eq!(told, ["Cleaning up your canvases once", "", ""]);
+}
+
+#[tokio::test]
+async fn no_client_can_say_that_the_old_words_are_gone() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let db = Db::open(&env.dir.path().join("data/clerse.db"));
+    db.run("DELETE FROM settings WHERE key = 'old_words_gone'");
+    for value in [json!(true), json!(false), json!(null)] {
+        let set = json!({"scope": "global", "key": "old_words_gone", "value": value});
+        let (code, _) = c.try_ask("settings.set", set).await.unwrap_err();
+        assert_eq!(code, "bad_request");
+        let marks = "SELECT COUNT(*) FROM settings WHERE key = 'old_words_gone'";
+        assert_eq!(db.value::<i64>(marks, []), 0);
     }
 }
 

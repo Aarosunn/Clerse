@@ -748,6 +748,8 @@ Before, every new process copied the session. So the terminal listed old copies,
 - **The inbox rests.** Messages waiting in a wiped chat are not sent. They come back with Undo and are erased with the chat. Messages it sent to others stay with them.
 - **One task list per chat.** `task_list_after` (`execution/start/plan.rs`) does not follow `branch_of` into another epoch, else two wiped branches made at the same message share a task list.
 
+**Old words go once.** Up to v0.2.1 the database kept what was deleted or rewritten in its free pages. So the first start of a newer version runs `VACUUM`, empties the database's log and then writes the setting `global/old_words_gone` (`store/old_words.rs`). With that mark it never runs again, and `/wipe-now` may say "erased" only when the mark is there. No client can set it. If a step fails (full disk, another program reads the file), the daemon starts all the same, says so in its log, and tries again at its next start. The copies made before an upgrade keep the old words.
+
 **Known limit.** A Progress card in a living chat can lose its steps when the chat later comes to a reply whose plan was inherited from an erased message.
 
 **Open, for the owner.** What Claude may still know of a wiped chat in its branches: their sessions are copies that hold the talk up to the point they were made. Nothing is decided.

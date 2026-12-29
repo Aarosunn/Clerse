@@ -319,9 +319,10 @@ mod tests {
         assert_eq!(rows(answers), want);
         let kept = [
             ["global", "model", r#""m""#],
+            ["global", "old_words_gone", "true"],
             ["project:2", "other", r#""no""#],
         ];
-        assert_eq!(rows("SELECT * FROM settings ORDER BY 1"), kept);
+        assert_eq!(rows("SELECT * FROM settings ORDER BY 1, 2"), kept);
     }
 
     #[test]
