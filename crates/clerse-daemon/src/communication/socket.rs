@@ -771,7 +771,7 @@ fn answer(
         Call::SessionList { project_id } => {
             let find = async move { session_files::find(&app_c, project_id).await };
             spawn_late(app, id, late, find, |app, found| {
-                to_value(found.unknown_to(&app.store).map_err(internal)?)
+                to_value(found.unknown_to(&app.store)?)
             });
             None
         }

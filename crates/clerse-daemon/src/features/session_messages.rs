@@ -478,6 +478,7 @@ mod tests {
     };
     use proptest::prelude::*;
     use serde_json::{Value, json};
+    use std::io::ErrorKind;
     use std::path::{Path, PathBuf};
 
     const ID: &str = "11111111-1111-4111-8111-111111111111";
@@ -510,7 +511,7 @@ mod tests {
 
         fn listed(&self) -> usize {
             let listed = SessionFiles::default()
-                .list(&self.root, Path::new(PROJECT))
+                .list(&self.root, Path::new(PROJECT), &|| false)
                 .unwrap();
             listed.first().map_or(0, |s| s.messages as usize)
         }
@@ -2397,6 +2398,39 @@ mod tests {
             std::os::unix::fs::symlink(&session.file, link).unwrap();
             assert!(read(&link_id).is_err());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_session_behind_a_link_that_leads_nowhere_is_unread_not_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("projects");
+        std::os::unix::fs::symlink(dir.path().join("unplugged"), &link).unwrap();
+        let unread = |root: &Path| {
+            let read = read_session_messages(root, Path::new(PROJECT), ID, None);
+            read.unwrap_err().kind()
+        };
+        assert_eq!(unread(&link), ErrorKind::Other);
+        assert_eq!(unread(&dir.path().join("none")), ErrorKind::NotFound);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_session_in_a_linked_projects_folder_is_listed_and_read() {
+        let session = Session::of(&[typed("u1", None, "Hi"), says("a1", "u1", "m1", "Hello")]);
+        let elsewhere = tempfile::tempdir().unwrap();
+        let link = elsewhere.path().join("projects");
+        std::os::unix::fs::symlink(&session.root, &link).unwrap();
+
+        let listed =
+            |root: &Path| SessionFiles::default().list(root, Path::new(PROJECT), &|| false);
+        let there = listed(&session.root).unwrap();
+        assert_eq!(there.len(), 1);
+        assert_eq!(listed(&link).unwrap(), there);
+
+        let read = |root: &Path| read_session_messages(root, Path::new(PROJECT), ID, None);
+        let through_the_link = read(&link).unwrap();
+        assert_eq!(through_the_link, SessionRead::Messages(session.read()));
     }
 
     proptest! {

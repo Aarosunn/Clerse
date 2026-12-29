@@ -183,12 +183,20 @@ async fn a_slow_list_of_sessions_holds_up_no_call_and_leaves_out_a_chat_begun_me
         std::fs::write(file, format!("{row}\n")).unwrap();
     }
 
-    let reading = app.session_files.lock().await;
+    let files = crate::in_time::lock(&app.session_files)
+        .entry(project)
+        .or_default()
+        .clone();
+    let reading = files.lock().await;
     let mut client = Client::of(&app).await;
     let of = json!({"project_id": project});
     client.ask(1, "session.list", of).await;
     client.ask(2, "project.list", json!({})).await;
     assert_eq!(client.next().await, "2", "while the list is read");
+    let other = app.store.add_project("/other", "other").unwrap().id;
+    let of = json!({"project_id": other});
+    client.ask(3, "session.list", of).await;
+    assert_eq!(client.next().await, "3", "a list of another workspace");
     let mut reply = app.store.get_node(reply).unwrap().unwrap();
     reply.claude_session_id = Some(OURS.into());
     app.store.save_node(&reply).unwrap();

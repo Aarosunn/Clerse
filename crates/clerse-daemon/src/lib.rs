@@ -99,7 +99,7 @@ pub(crate) struct App {
     pub(crate) changing: features::changed::Running,
     pub(crate) looking: in_time::Late,
     pub(crate) links: in_time::Late,
-    pub(crate) session_files: Arc<tokio::sync::Mutex<features::session_files::SessionFiles>>,
+    pub(crate) session_files: Mutex<features::session_files::OfEachProject>,
     pub(crate) folder_answered: Notify,
     pub(crate) limits_asked: features::usage::Asked,
     pub(crate) models_asked: features::models::Asked,
