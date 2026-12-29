@@ -86,19 +86,21 @@ impl Turn {
                 (a.details).extend(spawned::start_says(&self.app, &self.setup, &input));
             }
             Some((agent_tools::SEND, input)) => {
-                a.details.push(send_message::goes_to(&self.app, &input));
+                (a.details).push(send_message::goes_to(&self.app, self.node.id, &input));
             }
             Some((agent_tools::OPEN, input)) => {
                 a.without_rules();
                 let place = new_chats::place(&self.app, self.node.id, &input);
-                (a.details).push(new_chats::opens(&self.app, &self.setup, &place));
+                let says = new_chats::opens(&self.app, self.node.id, &self.setup, &input, &place);
+                a.details.extend(says);
                 if let (Some(calls), Some(call)) = (&self.calls, &a.tool_id) {
                     calls.asked_to_open(call, place.ok());
                 }
             }
-            Some(_) => {
+            Some((_, input)) => {
                 a.without_rules();
-                a.details.push(new_chats::branches(&self.app, &self.setup));
+                let says = new_chats::branches(&self.app, self.node.id, &self.setup, &input);
+                a.details.extend(says);
             }
             None => {}
         }
