@@ -82,11 +82,18 @@ pub(super) fn rows_with_places(
     card: &'static str,
     cx: &mut VisualTestContext,
 ) -> Vec<(f32, String)> {
-    use clerse_theme::tokens::{mono_font, ui_font};
     let mut body = cx.debug_bounds(card).expect("the card is drawn");
     let head = px(clerse_theme::tokens::VIEW_CARD_TAB_H);
     body.origin.y += head;
     body.size.height -= head;
+    rows_inside(body, cx)
+}
+
+pub(super) fn rows_inside(
+    body: gpui::Bounds<Pixels>,
+    cx: &mut VisualTestContext,
+) -> Vec<(f32, String)> {
+    use clerse_theme::tokens::{mono_font, ui_font};
     let (scale, known) = cx.update(|w, _| {
         let mut known = HashMap::new();
         for family in [ui_font(), mono_font()] {

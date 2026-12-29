@@ -13,6 +13,7 @@ mod abroad;
 mod agent_mark;
 mod antigravity;
 mod attempts;
+mod btw_figures;
 mod bystanders;
 mod canvas_full;
 mod canvas_input;
