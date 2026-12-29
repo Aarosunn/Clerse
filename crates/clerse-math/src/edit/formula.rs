@@ -211,7 +211,55 @@ impl Editor {
             self.leave();
         }
     }
+}
 
+#[derive(Clone, Copy)]
+pub(super) enum Leave {
+    All,
+    Term,
+    Script,
+    One,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct SlotEdge {
+    pub(super) slot: Slot,
+    pub(super) is_empty: bool,
+    pub(super) is_done: bool,
+    pub(super) is_limit: bool,
+    pub(super) has_pairs: bool,
+    pub(super) is_at_every_end: bool,
+}
+
+impl SlotEdge {
+    pub(super) fn leave(&self, c: char) -> Option<Leave> {
+        match c {
+            '`' if self.slot.is_script() && !self.is_empty => Some(Leave::Script),
+            c if ENDS_FORMULA.contains(c)
+                && !(self.slot.is_script() && self.is_empty)
+                && self.is_at_every_end =>
+            {
+                Some(Leave::All)
+            }
+            ' ' if self.slot.is_term() => Some(Leave::Term),
+            '|' if self.slot.is_term() && self.is_done && self.has_pairs => Some(Leave::Term),
+            c if self.slot.is_term() && self.is_done && ends_term(c) => Some(Leave::Term),
+            '(' | '[' if self.slot == Slot::Sub && self.is_done && !self.is_limit => {
+                Some(Leave::One)
+            }
+            c if self.slot.is_script()
+                && self.is_done
+                && !self.is_limit
+                && (LEAVES_SCRIPT.contains(c) || MATH_SIGNS.contains(c)) =>
+            {
+                Some(Leave::Script)
+            }
+            _ => None,
+        }
+    }
+}
+
+impl Editor {
     pub(super) fn leave(&mut self) {
         if let Some(outside) = self.now.cursor.after() {
             self.now.cursor = outside;
@@ -220,6 +268,34 @@ impl Editor {
 
     pub(super) fn leave_all(&mut self) {
         self.leave_while(|_| true);
+    }
+
+    pub(super) fn leave_for(&mut self, leave: Leave) {
+        match leave {
+            Leave::All => self.leave_all(),
+            Leave::Term => self.leave_while(Slot::is_term),
+            Leave::Script => self.leave_while(Slot::is_script),
+            Leave::One => self.leave(),
+        }
+    }
+
+    pub(super) fn slot_edge(&self, path: &[Step], at: usize) -> Option<SlotEdge> {
+        let slot = path.last()?.slot;
+        let row = self.now.doc.row(path)?;
+        let is_done = at == row.len() && row.last().is_some_and(Node::is_operand);
+        let is_limit = slot.is_script() && {
+            let outer = &path[..path.len() - 1];
+            self.script_base_is_big(outer, path[path.len() - 1].node)
+        };
+        let bars = row.iter().filter(|n| **n == Node::Char('|')).count();
+        Some(SlotEdge {
+            slot,
+            is_empty: row.is_empty(),
+            is_done,
+            is_limit,
+            has_pairs: bars.is_multiple_of(2),
+            is_at_every_end: self.is_at_every_end(),
+        })
     }
 
     fn leave_while(&mut self, fits: impl Fn(Slot) -> bool) {
@@ -239,40 +315,14 @@ impl Editor {
         let Some(row) = self.now.doc.row(path).cloned() else {
             return;
         };
-        let is_done = at == row.len() && row.last().is_some_and(Node::is_operand);
-        let is_limit = slot.is_script() && {
-            let outer = path[..path.len() - 1].to_vec();
-            self.script_base_is_big(&outer, path[path.len() - 1].node)
+        let Some(edge) = self.slot_edge(path, at) else {
+            return;
         };
-        let bars = row.iter().filter(|n| **n == Node::Char('|')).count();
-        let has_pairs = bars.is_multiple_of(2);
+        let (is_done, is_limit) = (edge.is_done, edge.is_limit);
         match c {
             '$' if row.is_empty() && self.script_to_sign() => self.key(c),
-            '`' if slot.is_script() && !row.is_empty() => {
-                self.leave_while(Slot::is_script);
-                self.key(c);
-            }
-            c if ENDS_FORMULA.contains(c)
-                && !(slot.is_script() && row.is_empty())
-                && self.is_at_every_end() =>
-            {
-                self.leave_all();
-                self.key(c);
-            }
-            ' ' if slot.is_term() => {
-                self.leave_while(Slot::is_term);
-                self.key(' ');
-            }
             '{' if slot.is_term() && row.is_empty() => self.open(c),
             '}' if self.close_braces() => {}
-            '|' if slot.is_term() && is_done && has_pairs => {
-                self.leave_while(Slot::is_term);
-                self.key(c);
-            }
-            c if slot.is_term() && is_done && ends_term(c) => {
-                self.leave_while(Slot::is_term);
-                self.key(c);
-            }
             '=' if slot.is_script()
                 && at == row.len()
                 && row.len() > 1
@@ -283,19 +333,13 @@ impl Editor {
                 self.key('!');
                 self.key('=');
             }
-            '(' | '[' if slot == Slot::Sub && is_done && !is_limit => {
-                self.leave();
+            c if edge.leave(c).is_some() => {
+                if let Some(leave) = edge.leave(c) {
+                    self.leave_for(leave);
+                }
                 self.key(c);
             }
             '^' | '_' if slot.is_script() && is_done && self.other_script(c, is_limit) => {}
-            c if slot.is_script()
-                && is_done
-                && !is_limit
-                && (LEAVES_SCRIPT.contains(c) || MATH_SIGNS.contains(c)) =>
-            {
-                self.leave_while(Slot::is_script);
-                self.key(c);
-            }
             '^' | '_' => self.script(c),
             '/' => self.fraction(),
             '(' if at >= 4

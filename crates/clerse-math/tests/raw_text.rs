@@ -302,6 +302,16 @@ fn words_pasted_behind_a_power_stay_out_of_it() {
         ("y = 1/x^2", " is", "\\(y = \\frac{1}{x^2}\\) is"),
         ("y^2 = sum_i", "=1, ok", "\\(y^2 = \\sum_{i=1}\\), ok"),
         ("x^2", "!= 3", "\\(x^2\\)!= 3"),
+        ("x^2", "3!= 4", "\\(x^{23}\\)!= 4"),
+        ("x^2!", "= 3", "\\(x^2\\)!= 3"),
+        ("x^2", "a/b is", "\\(x^{2\\frac{a}{b}}\\) is"),
+        ("x^2", "a/b+1", "\\(x^{2\\frac{a}{b}+1}\\)"),
+        ("x^2", "|a| is", "\\(x^2\\)|a| is"),
+        ("x^|a", "| is", "\\(x^{|a|}\\) is"),
+        ("x^2", "| is", "\\(x^2\\)| is"),
+        ("x^2", "^-1 is", "\\(x^{2^{-1}}\\) is"),
+        ("x^2", "a^{b + c} is", "\\(x^{2a^{b + c}}\\) is"),
+        ("x^2", "a_1(x) is", "\\(x^{2a_1(x)}\\) is"),
         ("x^2", "\\(\\frac{1}{2}\\) is", "\\(x^{2\\frac{1}{2}}\\) is"),
         ("x^2", "\\(\\frac{1}{2}\\)", "\\(x^{2\\frac{1}{2}}\\)"),
         ("x^", " is the area", "\\(x^{ is the area}\\)"),
@@ -309,6 +319,13 @@ fn words_pasted_behind_a_power_stay_out_of_it() {
     ] {
         assert_eq!(pasted(keys, text), saved, "{keys} + {text:?}");
     }
+    let mut inner = Editor::load("\\(x^2 + 1\\)");
+    inner.place(
+        clerse_math::cursor::Cursor::top(1).enter(1, clerse_math::node::Slot::Sup, 1),
+        false,
+    );
+    inner.paste(" is");
+    assert_eq!(inner.text(), "\\(x^2\\) is\\( + 1\\)");
     let mut middle = typed("x^23");
     middle.go(Go::Left, false);
     middle.paste(" is ");
