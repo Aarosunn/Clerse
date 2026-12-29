@@ -627,6 +627,10 @@ impl ThreadWindow {
         for editor in editors {
             editor.update(cx, |e, cx| e.follow_agent(agent, cx));
         }
+        if let Some(reply) = &self.perm_reply {
+            let caret = agent.grey(PERM_CARET);
+            reply.update(cx, |i, cx| i.set_caret_colour(caret, cx));
+        }
         let Some(input) = &self.input else {
             return;
         };

@@ -126,6 +126,8 @@ fn a_claude_chat_keeps_its_colours() {
         (FAN_BUTTON_ON_LINE, 0x5C5652),
         (PERM_CARD_BG, 0x272221),
         (PERM_CARD_LINE, 0x5A3A32),
+        (PERM_CARET, 0xE0A08C),
+        (PERM_LAST_SECONDS, 0xE07A5F),
         (WAIT_KBD, 0x45403D),
         (PERM_DIFF_BG, 0x1C1817),
         (PERM_DIFF_GAP, 0x201C1B),

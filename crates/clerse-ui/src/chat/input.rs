@@ -34,7 +34,7 @@ pub struct TextInput {
     pub content: SharedString,
     pub placeholder: SharedString,
     pub limit: Option<usize>,
-    pub caret: u32,
+    caret: u32,
     cursor: usize,
     marked: Option<Range<usize>>,
     all: bool,
@@ -62,6 +62,13 @@ impl TextInput {
             all: false,
             last_layout: None,
             _focus_watch,
+        }
+    }
+
+    pub fn set_caret_colour(&mut self, colour: u32, cx: &mut Context<Self>) {
+        if self.caret != colour {
+            self.caret = colour;
+            cx.notify();
         }
     }
 
