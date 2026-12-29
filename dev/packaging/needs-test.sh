@@ -170,7 +170,7 @@ run_case() {
 assert_has() {
   local name="$1"
   local needle="$2"
-  if ! printf '%s\n' "$out" | grep -Fq -- "$needle"; then
+  if ! grep -Fqw -- "$needle" <<<"$out"; then
     printf 'FAIL [%s]: missing %s in output:\n%s\n' "$name" "$needle" "$out" >&2
     exit 1
   fi
