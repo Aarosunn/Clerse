@@ -132,7 +132,6 @@ fn a_closing_dollar_sign_opens_no_new_formula() {
         "$$\n$$\nmore words",
         "$$\nx\n$$.\n*more* words",
         "$$\nx\n  $$.\nmore words",
-        "$$\nx\n$$.\n$$\ny\n$$\n",
         "> $$\n> x\n> $$.\n> more words",
         "$$\n\\[x\\]\n$$.\n| a |\n|---|",
     ] {
@@ -151,13 +150,38 @@ fn a_closing_dollar_sign_opens_no_new_formula() {
         ])]
     );
     assert_eq!(
-        parse("$$\nx\n$$.\n$$\ny", true),
-        [words("$$\nx\n$$."), words("$$\ny")]
+        parse("$$\nx\n$$.\ny\n$$ a\nb", true),
+        [words("$$\nx\n$$.\ny"), words("$$ a\nb")]
     );
-    assert_eq!(
-        parse("$$\nx\n$$.\n$$\ny\n$$", false),
-        [words("$$\nx\n$$."), formula("$$\ny\n$$")]
-    );
+}
+
+#[test]
+fn a_closing_dollar_sign_can_still_begin_a_whole_formula() {
+    for streaming in [false, true] {
+        assert_eq!(
+            parse("$$5 is the price\n$$x^2$$\nmore", streaming),
+            [words("$$5 is the price"), formula("$$x^2$$"), words("more")]
+        );
+        assert_eq!(
+            parse("$$\nx\n$$y$$\n", streaming),
+            [words("$$\nx"), formula("$$y$$")]
+        );
+        assert_eq!(
+            parse("$$\nx\n$$.\n$$\ny", streaming),
+            [words("$$\nx"), formula("$$.\n$$"), words("y")]
+        );
+        let items = [words("$$ is the PID"), formula("$$x$$")];
+        let items = items.map(|block| ListItem {
+            task: None,
+            blocks: vec![block],
+        });
+        let list = Block::List {
+            ordered: false,
+            start: 1,
+            items: items.into(),
+        };
+        assert_eq!(parse("- $$ is the PID\n- $$x$$\n", streaming), [list]);
+    }
 }
 
 #[test]
@@ -243,11 +267,11 @@ fn the_work_grows_with_the_text_and_not_with_its_square() {
 fn a_sign_that_nothing_closes_is_looked_for_once() {
     let text = "\\[ a\n".repeat(40);
     let mut no_bracket = FailedSearch::default();
-    assert!(read(&text, 0, 0, false, &mut no_bracket).is_none());
+    assert!(read(&text, 0, 0, false, &mut no_bracket, &mut None).is_none());
     assert_eq!(no_bracket.to, text.len());
     let closed = format!("{text}\n\\[b\\]");
     let from = text.len() + 1;
-    assert!(read(&closed, from, 0, false, &mut no_bracket).is_some());
+    assert!(read(&closed, from, 0, false, &mut no_bracket, &mut None).is_some());
 }
 
 #[test]
@@ -265,8 +289,8 @@ fn read_again_for_each(text: &str, streaming: bool) -> (String, Vec<Found>) {
     let mut masked = text.to_owned();
     let mut found = vec![];
     let mut done = 0;
-    let mut failed = FailedSearch::default();
-    while let Some(next) = first_from(text, &masked, done, streaming, &mut failed) {
+    let mut closed = None;
+    while let Some(next) = first_from(text, &masked, done, streaming, &mut closed) {
         let marks = (next.to - next.from).saturating_sub(2).max(1);
         let mask = format!("# {}", MASK.to_string().repeat(marks));
         let mut with = masked.clone();
@@ -285,13 +309,20 @@ fn first_from(
     masked: &str,
     done: usize,
     streaming: bool,
-    failed: &mut FailedSearch,
+    closed: &mut Option<usize>,
 ) -> Option<Next> {
     let (mut quotes, mut starts_line) = (0, false);
     for (ev, range) in Parser::new_ext(masked, options()).into_offset_iter() {
         let from = range.start - usize::from(masked[..range.start].ends_with('\\'));
         if starts_line && from >= done && matches!(ev, Event::Text(_)) {
-            let next = read(text, from, quotes, streaming, failed);
+            let next = read(
+                text,
+                from,
+                quotes,
+                streaming,
+                &mut FailedSearch::default(),
+                closed,
+            );
             if next.is_some() {
                 return next;
             }
