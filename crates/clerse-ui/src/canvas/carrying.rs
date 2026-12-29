@@ -179,6 +179,9 @@ impl Carrying {
 
     fn place(&mut self, l: &Live, scene: &Scene, tabs: &TabPlaces, p: Pt) -> Option<(Place, Rect)> {
         self.tab = None;
+        if scene.is_expanded() {
+            return None;
+        }
         if let Some(from) = &self.pulled {
             let own = scene.windows.iter().find(|w| w.id == from.win)?;
             if own.rect.contains(p) || matches!(from.what, Pull::Stays(_)) {
@@ -565,9 +568,9 @@ impl Workbench {
             return false;
         };
         let place = c.place(l, &self.scene, &self.tab_places, p);
-        let over_own = (c.pulled.as_ref()).is_some_and(|f| {
-            (self.scene.windows.iter()).any(|w| w.id == f.win && w.rect.contains(p))
-        });
+        let over_own = (c.pulled.as_ref())
+            .and_then(|f| self.windows.get(&f.win))
+            .is_some_and(|w| w.read(cx).rect().contains(p));
         match place {
             Some((to, rect)) => {
                 let lifted = standing(&self.scene, c.chat, c.real()).map_or(rect, |(r, _)| r);
