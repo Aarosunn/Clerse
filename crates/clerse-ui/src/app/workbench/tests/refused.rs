@@ -507,7 +507,7 @@ fn a_folder_dropped_with_a_missing_file_is_only_counted(cx: &mut TestAppContext)
     let both = [a_folder(&dir), dir.path().join("gone.txt")];
     let mut turned = both.clone();
     turned.reverse();
-    let failure = "gone.txt: No such file or directory (os error 2) (and 1 more not attached)";
+    let failure = "gone.txt: file not found (and 1 more not attached)";
     for paths in [both, turned] {
         let (wb, cx) = two_chats(cx);
         drop_on_box(&wb, cx, &paths);
