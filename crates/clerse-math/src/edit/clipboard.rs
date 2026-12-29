@@ -79,7 +79,7 @@ impl Editor {
             self.put_in_formula(&path, pos, &on_one_line(&pasted.text_of(0..at)));
         }
         let rest = match pasted.cells[at].text_char() {
-            Some(c) if matches!(c, ')' | ']' | '}' | '^' | '_') => {
+            Some(c) if c.is_alphanumeric() || matches!(c, ')' | ']' | '}' | '^' | '_') => {
                 self.key(c);
                 pasted.text_of(at + 1..pasted.cells.len())
             }
@@ -133,17 +133,19 @@ impl Editor {
                     trial.now.cursor.at += 1;
                 }
             }
-            if trial.now.cursor.path.starts_with(start) {
+            let path = &trial.now.cursor.path;
+            let is_script_gone = trial.now.doc.row(start).is_none();
+            let is_name = is_script_gone && cell.text_char().is_some_and(char::is_alphanumeric);
+            if path.starts_with(start) {
                 left = None;
-            } else if left.is_some() {
+            } else if left.is_some() && !is_name {
                 return left;
             } else {
-                let shared = start
-                    .iter()
-                    .zip(&trial.now.cursor.path)
-                    .take_while(|(a, b)| a == b)
-                    .count();
+                let shared = start.iter().zip(path).take_while(|(a, b)| a == b).count();
                 left = Some((i, shared));
+                if is_script_gone {
+                    return left;
+                }
             }
         }
         left
