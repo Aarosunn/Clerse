@@ -807,7 +807,7 @@ fn does_not_go_on(e: &Error) -> bool {
     )
 }
 
-fn heard_a_message(app: &App, reply: NodeId, session: &str) -> bool {
+pub(super) fn heard_a_message(app: &App, reply: NodeId, session: &str) -> bool {
     let look = || -> DbResult<bool> {
         let mut was_replayed = false;
         for step in app.store.context(reply)?.iter().rev() {

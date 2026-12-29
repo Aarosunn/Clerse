@@ -1,4 +1,5 @@
 use super::asks::present;
+use super::chat::heard_a_message;
 use super::connection::{AskNumber, Message, Said};
 use super::limits::windows;
 use super::translate::{
@@ -6,8 +7,12 @@ use super::translate::{
     TurnEnd,
 };
 use super::wire::*;
+use crate::App;
+use crate::data::store::Store;
 use crate::drivers::event::{self, AskId};
-use clerse_protocol::{Allow, FileChange};
+use clerse_protocol::{
+    Allow, AttachmentKind, AttachmentRef, FileChange, NodeContent, NodeStatus, Replayed, Role,
+};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -265,6 +270,61 @@ fn requests_have_the_shape_of_the_protocol() {
         prompt("s", &["hi"]),
         json!({ "sessionId": "s", "prompt": [{ "type": "text", "text": "hi" }] })
     );
+}
+
+#[tokio::test]
+async fn only_what_agy_took_for_a_command_in_this_session_is_no_message() {
+    let says = |text: &str| NodeContent {
+        text: text.into(),
+        ..NodeContent::default()
+    };
+    let with_a_note = NodeContent {
+        attachments: vec![AttachmentRef {
+            id: 1,
+            kind: AttachmentKind::Note,
+            name: "n".into(),
+            media_type: None,
+            size: 1,
+            view_id: None,
+        }],
+        ..says("/usage")
+    };
+    let of_another_chat = NodeContent {
+        written_by: serde_json::from_value(json!({ "writer": "chat" })).unwrap(),
+        ..says("/usage")
+    };
+    assert!(of_another_chat.written_by.is_some());
+    let replayed = NodeContent {
+        replayed: Some(Replayed::default()),
+        ..says("ok")
+    };
+    let command = || (says("/usage"), "s", says("ok"));
+    for (turns, heard) in [
+        (vec![command()], false),
+        (vec![(says("hi"), "s", says("ok"))], true),
+        (vec![(says("hi"), "s", says("ok")), command()], true),
+        (vec![(says("hi"), "before", says("ok")), command()], false),
+        (vec![(with_a_note, "s", says("ok"))], true),
+        (vec![(of_another_chat, "s", says("ok"))], true),
+        (vec![(says("/usage"), "s", replayed)], true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("c.db")).unwrap();
+        let project = store.add_project("/tmp/p", "p").unwrap().id;
+        let mut last = None;
+        let told = format!("{turns:?}");
+        for (message, session, reply) in turns {
+            for (role, content) in [(Role::User, message), (Role::Assistant, reply)] {
+                let node = store.insert_node(project, last, role, NodeStatus::Done, content);
+                let mut node = node.unwrap();
+                node.claude_session_id = (role == Role::Assistant).then(|| session.into());
+                store.save_node(&node).unwrap();
+                last = Some(node.id);
+            }
+        }
+        let app = App::for_test(store);
+        assert_eq!(heard_a_message(&app, last.unwrap(), "s"), heard, "{told}");
+    }
 }
 
 #[test]
