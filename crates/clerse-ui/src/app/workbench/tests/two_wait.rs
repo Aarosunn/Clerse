@@ -457,3 +457,24 @@ fn a_window_that_hangs_makes_no_pause_in_the_typing(cx: &mut TestAppContext) {
         only_a_pause_gives_the_card_its_keys(&wb, cx);
     }
 }
+
+#[gpui::test]
+fn a_pause_after_a_held_key_gives_the_card_its_keys_back(cx: &mut TestAppContext) {
+    let (wb, cx) = three_windows(cx);
+    comes(&wb, cx, at("r", 2));
+    select(&wb, cx, 1);
+    pause(&wb, cx);
+    let mut keystroke = gpui::Keystroke::parse("s").unwrap();
+    keystroke.key_char = Some("s".into());
+    let held = gpui::KeyDownEvent {
+        keystroke,
+        is_held: true,
+        prefer_character_input: false,
+    };
+    cx.simulate_event(held);
+    cx.simulate_keystrokes("y");
+    assert_eq!(responses(&sent(&wb, cx)), []);
+    cx.executor().advance_clock(PAUSE);
+    cx.simulate_keystrokes("y");
+    assert_eq!(responses(&sent(&wb, cx)), to("r", Decision::Allow));
+}
