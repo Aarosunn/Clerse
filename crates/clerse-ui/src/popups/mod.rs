@@ -61,3 +61,26 @@ pub(crate) fn after_close(
     })
     .detach();
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn left_popup_placement_beside_and_inside_the_chat() {
+        let chat = Rect {
+            x: 500.,
+            y: 100.,
+            w: 800.,
+            h: 600.,
+        };
+        assert_eq!(
+            left_popup_placement(chat, false),
+            (gpui::point(144., 138.), 480., Some(Hang::Down(160.)))
+        );
+        assert_eq!(
+            left_popup_placement(chat, true),
+            (gpui::point(514., 160.), 480., None)
+        );
+    }
+}
