@@ -1014,3 +1014,59 @@ fn a_description_that_got_lost_goes_again() {
     m.on_response(&calls[0], Ok(json!(named)));
     assert_eq!(m.abouts_unsaved().count(), 0);
 }
+
+#[test]
+fn a_note_without_a_chat_says_its_other_text_waits_for_a_chat() {
+    let note = |text: &str| View {
+        node_id: None,
+        linked_id: None,
+        ..card(5, ViewKind::Note, text, text)
+    };
+    let mut m = model();
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!([])));
+    lists(&mut m, vec![note("A")]);
+
+    write(&mut m, "ours");
+    m.apply(Event::ViewUpdated {
+        view: note("theirs"),
+    });
+    assert_eq!(std::mem::take(&mut m.view_calls), []);
+    assert_eq!(
+        m.status,
+        "this note was changed in another window too: that text is kept until there is a chat for its note"
+    );
+
+    m.apply(Event::NodeCreated {
+        node: node(8, None, Role::User),
+    });
+    let calls = std::mem::take(&mut m.view_calls);
+    let [
+        Call::ViewCreate {
+            project_id,
+            node_id,
+            linked_id,
+            item,
+            ..
+        },
+    ] = &calls[..]
+    else {
+        panic!("one note for the other text: {calls:?}");
+    };
+    assert_eq!((*project_id, *node_id, *linked_id), (1, Some(8), None));
+    assert_eq!(item.text.as_deref(), Some("theirs"));
+
+    write(&mut m, "ours again");
+    m.apply(Event::ViewUpdated {
+        view: note("theirs again"),
+    });
+    let calls = std::mem::take(&mut m.view_calls);
+    let [Call::ViewCreate { node_id, item, .. }] = &calls[..] else {
+        panic!("one note for the other text: {calls:?}");
+    };
+    assert_eq!(*node_id, Some(8));
+    assert_eq!(item.text.as_deref(), Some("theirs again"));
+    assert_eq!(
+        m.status,
+        "this note was changed in another window too: that text is in a note of its own"
+    );
+}
