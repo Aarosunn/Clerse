@@ -36,6 +36,17 @@ fn answer(
     draw(cx);
 }
 
+fn open_two_chats(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = open_live(cx);
+    cx.update(|w, _| w.activate_window());
+    for n in [node(3, None, Role::User), node(4, Some(3), Role::Assistant)] {
+        let e = Event::NodeCreated { node: n };
+        incoming(&wb, cx, Incoming::msg(ServerMsg::event(e)));
+    }
+    select(&wb, cx, 2);
+    (wb, cx)
+}
+
 fn line() -> serde_json::Value {
     json!({ "line": LINE })
 }
@@ -134,13 +145,7 @@ fn terminal_in_an_empty_new_chat_asks_nothing(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_answer_after_a_switch_says_nothing_above_the_other_box(cx: &mut TestAppContext) {
     for (result, copied) in [(Ok(line()), LINE), (refusal(), "mine")] {
-        let (wb, cx) = open_live(cx);
-        cx.update(|w, _| w.activate_window());
-        for n in [node(3, None, Role::User), node(4, Some(3), Role::Assistant)] {
-            let e = Event::NodeCreated { node: n };
-            incoming(&wb, cx, Incoming::msg(ServerMsg::event(e)));
-        }
-        select(&wb, cx, 2);
+        let (wb, cx) = open_two_chats(cx);
         mine(cx);
         type_and_enter(cx, "/terminal");
         select(&wb, cx, 4);
@@ -148,5 +153,41 @@ fn an_answer_after_a_switch_says_nothing_above_the_other_box(cx: &mut TestAppCon
         assert_eq!(clipboard(cx).as_deref(), Some(copied));
         assert_eq!(shown_above_the_box(&wb, cx), None);
         assert_eq!(wb.read_with(cx, |t, _| t.slash.message.clone()), None);
+    }
+}
+
+#[gpui::test]
+fn what_terminal_said_does_not_follow_the_box_to_another_chat(cx: &mut TestAppContext) {
+    for (result, said) in [
+        (Ok(line()), COPIED),
+        (refusal(), "Nothing was said here yet"),
+    ] {
+        let (wb, cx) = open_two_chats(cx);
+        type_and_enter(cx, "/terminal");
+        answer(&wb, cx, 1, result);
+        assert_eq!(shown_above_the_box(&wb, cx).as_deref(), Some(said));
+        select(&wb, cx, 4);
+        assert_eq!(shown_above_the_box(&wb, cx), None);
+        select(&wb, cx, 2);
+        assert_eq!(shown_above_the_box(&wb, cx), None);
+    }
+}
+
+#[gpui::test]
+fn an_answer_that_comes_with_the_switch_says_nothing_above_the_other_box(cx: &mut TestAppContext) {
+    for (result, copied) in [(Ok(line()), LINE), (refusal(), "mine")] {
+        let (wb, cx) = open_two_chats(cx);
+        mine(cx);
+        type_and_enter(cx, "/terminal");
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                drop((l.model).on_response(&Call::SessionLine { node_id: 1 }, result));
+                l.model.select(Some(4));
+                l.dirty = true;
+            });
+        });
+        draw(cx);
+        assert_eq!(clipboard(cx).as_deref(), Some(copied));
+        assert_eq!(shown_above_the_box(&wb, cx), None);
     }
 }
