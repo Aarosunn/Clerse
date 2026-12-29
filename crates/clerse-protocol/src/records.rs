@@ -397,6 +397,8 @@ pub struct NodeContent {
     /// Assistant node: the parent's session was gone, so the turn ran again in a new one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resume_fallback: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_note: Option<SessionNote>,
     /// Assistant node: its session had nothing of the chat, so what was said before went along as text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replayed: Option<Replayed>,
@@ -448,6 +450,16 @@ pub struct NodeContent {
     pub repos: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub formula: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionNote {
+    Rewound,
+    StillWorks,
+    Unread,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]

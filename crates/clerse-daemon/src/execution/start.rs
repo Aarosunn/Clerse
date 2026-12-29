@@ -1,6 +1,7 @@
 use crate::data::store::{NewAttachment, NewBranch, Step};
 use crate::drivers::Folders;
 use crate::errors::{bad_request, internal, not_found};
+use crate::execution::catch_up::{Caught, catch_up};
 use crate::features::agents;
 use crate::features::attachments::checked;
 use crate::features::canvas_chats;
@@ -29,7 +30,7 @@ use message::Written;
 pub(crate) use message::start_message_turn;
 pub(crate) use own::{AgentTask, start_agent_turn};
 pub(in crate::execution) use own::{NoPlace, OwnPlace, own_place, start_own_turn};
-use plan::{DENY_NOTE, Plan, one_time_notes, plan, task_list_of};
+use plan::{DENY_NOTE, Plan, mode_now, one_time_notes, plan, task_list_of};
 pub(crate) use plan::{root_of, setting_str, task_list_id};
 use store::{Stored, store};
 
@@ -261,7 +262,7 @@ struct Request {
     goes_on: bool,
 }
 
-fn begin_turn(app: &Arc<App>, asked: Request) -> Result<TurnStarted, RpcError> {
+fn begin_turn(app: &Arc<App>, mut asked: Request) -> Result<TurnStarted, RpcError> {
     let (mut place, wrong) = find(app, &asked)?;
     let folders = match &wrong {
         Some(wrong) => Err(wrong.clone()),
@@ -276,6 +277,17 @@ fn begin_turn(app: &Arc<App>, asked: Request) -> Result<TurnStarted, RpcError> {
     let (slot, epoch) = claim(app, &mut place, wrong)?;
     let mut plan = plan(app, &place, epoch, &asked, folders?)?;
     canvas_chats::turn_starts(app, place.root, asked.shell.is_some())?;
+    if place.goes_on_in_its_window()
+        && let Some((end, caught)) = catch_up(app, &place.project, &place.target)
+    {
+        asked.node_id = end;
+        place = Place {
+            head: place.head,
+            caught: Some(caught),
+            ..find(app, &asked)?.0
+        };
+        plan = self::plan(app, &place, epoch, &asked, plan.setup.folders)?;
+    }
     let stored = store_planned(app, &mut place, &mut plan, asked, &slot)?;
     Ok(launch(app, place, plan, stored, slot))
 }
@@ -289,9 +301,11 @@ fn store_planned(
 ) -> Result<Stored, RpcError> {
     let _mode_order = app.mode_changes();
     let _clear_order = app.clear_changes();
-    if let Some(reply) = plan.goes_on_once_from()
-        && (app.store.resume_point(reply).map_err(internal)?).is_none()
-    {
+    let has_gone_on = match plan.goes_on_once_from() {
+        Some(reply) => (app.store.resume_point(reply).map_err(internal)?).is_none(),
+        None => false,
+    };
+    if has_gone_on || mode_now(app, place, &asked, plan.account)? != plan.mode {
         *plan = self::plan(app, place, plan.epoch, &asked, plan.setup.folders.clone())?;
     }
     store(app, place, plan, asked.attachments, slot)
@@ -306,9 +320,14 @@ struct Place {
     resend: bool,
     is_draft: bool,
     goes_on: bool,
+    caught: Option<Caught>,
 }
 
 impl Place {
+    fn goes_on_in_its_window(&self) -> bool {
+        self.head.is_some() && !self.resend && !self.is_draft
+    }
+
     fn after(&self) -> Option<NodeId> {
         if self.resend {
             self.target.parent_id
@@ -358,6 +377,7 @@ fn find(app: &Arc<App>, asked: &Request) -> Result<(Place, Option<RpcError>), Rp
         resend,
         is_draft,
         goes_on: asked.goes_on,
+        caught: None,
     };
     Ok((place, wrong))
 }

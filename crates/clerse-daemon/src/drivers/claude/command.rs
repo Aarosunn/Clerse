@@ -7,9 +7,10 @@ use crate::features::agent_tools::{self, Given, SERVER};
 use crate::features::figures::HOW_TO_DRAW;
 use clerse_protocol::{PermissionMode, RpcError};
 use serde_json::{Map, Value, json};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::LazyLock;
 use tokio::process::Command;
 
 const CLAUDE: &str = "claude";
@@ -74,7 +75,7 @@ pub(crate) fn spawn_error(bin: &Path, e: &std::io::Error) -> String {
 /// 5-hour limit about 2.5 times faster than the interactive CLI (measured 2026-12-11). Never `cli`:
 /// SPEC, "Client identity spoofing".
 const ENTRYPOINT_ENV: &str = "CLAUDE_CODE_ENTRYPOINT";
-pub(crate) const ENTRYPOINT: &str = "clerse";
+const ENTRYPOINT: &str = "clerse";
 const ENTRYPOINT_OVERRIDE_ENV: &str = "CLERSE_CLAUDE_ENTRYPOINT";
 
 const THINKING_DISPLAY: &str = "summarized";
@@ -85,9 +86,16 @@ pub(crate) const CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
 /// (recorded: `btw_tasks.ndjson`, `btw_fork_notasks.ndjson`).
 pub(crate) const TASK_LIST_ENV: &str = "CLAUDE_CODE_TASK_LIST_ID";
 
-fn entrypoint_label(over: Option<std::ffi::OsString>) -> std::ffi::OsString {
+pub(crate) static LABEL: LazyLock<String> =
+    LazyLock::new(|| entrypoint_label(std::env::var_os(ENTRYPOINT_OVERRIDE_ENV)));
+
+fn entrypoint_label(over: Option<OsString>) -> String {
     over.filter(|v| !v.is_empty())
-        .unwrap_or_else(|| ENTRYPOINT.into())
+        .map_or_else(|| ENTRYPOINT.into(), |v| v.to_string_lossy().into_owned())
+}
+
+pub(crate) fn is_only_ours(entrypoint: &str) -> bool {
+    entrypoint == ENTRYPOINT
 }
 
 /// For chats and side questions alike (ADR 0010): another list is another prompt prefix, which
@@ -356,10 +364,7 @@ fn build_aside_command(spec: AsideCommandSpec<'_>) -> Command {
 
 fn finish_command(mut cmd: Command, cwd: &Path) -> Command {
     scrub_inherited_env(&mut cmd);
-    cmd.env(
-        ENTRYPOINT_ENV,
-        entrypoint_label(std::env::var_os(ENTRYPOINT_OVERRIDE_ENV)),
-    );
+    cmd.env(ENTRYPOINT_ENV, &*LABEL);
     #[cfg(unix)]
     cmd.process_group(0);
     cmd.current_dir(cwd)

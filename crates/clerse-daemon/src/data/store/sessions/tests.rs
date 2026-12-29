@@ -165,7 +165,7 @@ impl Canvas {
 
     fn add(&self, end: &SessionEnd, read: SessionMessages) -> Vec<NodeId> {
         match self.store().add_to_session(end, read).unwrap() {
-            Added::Written(ids) => ids,
+            Added::Written { grown, new } => [grown, new].concat(),
             Added::WentOn => panic!("{end:?} went on"),
         }
     }
@@ -290,6 +290,7 @@ fn told(grown: Vec<SessionMessage>, new: Vec<SessionMessage>) -> SessionMessages
     SessionMessages {
         grown,
         new,
+        left: vec![],
         something_missing: false,
         read_up_to: None,
     }

@@ -712,6 +712,7 @@ fn planned_after(after: NodeId) -> Origin {
         session_id: "s".into(),
         at: Some("u".into()),
         after,
+        total_anew: false,
     }
 }
 
@@ -800,6 +801,7 @@ async fn a_message_after_a_stop_goes_as_text_when_its_session_went_on_elsewhere(
         session_id: "s".into(),
         at: None,
         after,
+        total_anew: true,
     };
     turn.retry = Some(Retry::Text(Told::just("all that was said, and: go on")));
     turn.run(planned, prompt()).await;
@@ -854,7 +856,7 @@ async fn a_process_whose_session_only_its_result_named_is_known_to_write_there()
     let idle = Some(parked(&turn, session));
     turn.run_once(idle, &Origin::New, &prompt()).await;
     assert_eq!(app.live.list().len(), 1);
-    assert!(app.live.alone("s", turn.node.id).await);
+    assert!(app.live.alone("s", |tip| tip == turn.node.id).await);
     assert!(!old.open(), "it is parked and was left to write");
 }
 

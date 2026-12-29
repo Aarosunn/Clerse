@@ -70,7 +70,7 @@ fn look(app: &App, head: NodeId) -> Result<Next, RpcError> {
             goes_along: m.goes_along,
         })
         .collect();
-    let last = last.map_or(LastReply::Fine, |n| how_it_ended(&n));
+    let last = last.map_or(Ok(LastReply::Fine), |n| how_it_ended(app, &n))?;
     let most = inbox::most_in_row(app)?;
     let next = next(inbox.paused, inbox.in_row, &waiting, last, most);
     if let Next::Pause(pause, why) = &next {
@@ -79,14 +79,16 @@ fn look(app: &App, head: NodeId) -> Result<Next, RpcError> {
     Ok(next)
 }
 
-fn how_it_ended(reply: &Node) -> LastReply {
+fn how_it_ended(app: &App, reply: &Node) -> Result<LastReply, RpcError> {
     if reply.status != NodeStatus::Error {
-        return LastReply::Fine;
+        return Ok(LastReply::Fine);
     }
-    match reply.content.end {
+    let is_from_the_terminal = (app.store.resume_point(reply.id).map_err(internal)?).is_some();
+    Ok(match reply.content.end {
+        _ if is_from_the_terminal => LastReply::Fine,
         Some(EndReason::Cancelled) => LastReply::Stopped,
         _ => LastReply::Failed(reply.content.error.clone().unwrap_or_default()),
-    }
+    })
 }
 
 #[cfg(test)]

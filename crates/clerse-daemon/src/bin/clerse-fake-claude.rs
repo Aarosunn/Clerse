@@ -194,7 +194,11 @@ fn main() {
     let (session_id, turns) = match resumes.filter(|_| !copies) {
         Some(id) => (id.clone(), format!("{id}-{}", std::process::id())),
         None => {
-            let id = format!("fake-{}-{nanos}", std::process::id());
+            let pid = std::process::id();
+            let id = match std::env::var_os("FAKE_CLAUDE_UUIDS") {
+                Some(_) => format!("{pid:08x}-0000-4000-8000-{:012x}", nanos & 0xffff_ffff_ffff),
+                None => format!("fake-{pid}-{nanos}"),
+            };
             (id.clone(), id)
         }
     };

@@ -136,10 +136,10 @@ impl<'a> Replay<'a> {
         Self { along, ..self }
     }
 
-    pub(crate) fn session(&self, parent: Option<&Node>) -> Option<String> {
+    pub(crate) fn session(&self, parent: Option<&Node>, has_point: bool) -> Option<String> {
         parent
             .filter(|p| p.role == Role::Assistant)
-            .filter(|p| p.status == NodeStatus::Done || was_cut_short(p))
+            .filter(|p| p.status == NodeStatus::Done || was_cut_short(p) || has_point)
             .filter(|p| p.account_id == self.account)?
             .claude_session_id
             .clone()

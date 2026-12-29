@@ -168,12 +168,17 @@ impl Pool {
     }
 
     /// `false`: a process still works in `session`, or its end is not known (ADR 0045).
-    pub(crate) async fn alone(&self, session: &str, after: NodeId) -> bool {
+    pub(crate) async fn alone(&self, session: &str, is_old: impl Fn(NodeId) -> bool) -> bool {
         let Some(writer) = self.rest().writers.get(session).cloned() else {
             return true;
         };
         let is_writer = |p: &Idle| (p.life.iter()).any(|life| Arc::ptr_eq(life, &writer));
-        self.end_those_resting(|p| p.tip == after && is_writer(p));
+        let tips: Vec<NodeId> = (self.rest().idle.iter())
+            .filter(|p| is_writer(p))
+            .map(|p| p.tip)
+            .collect();
+        let old: Vec<NodeId> = tips.into_iter().filter(|tip| is_old(*tip)).collect();
+        self.end_those_resting(|p| is_writer(p) && old.contains(&p.tip));
         let ends = writer.is_told_to_end() || writer.has_ended();
         ends && timeout(ENDS_WITHIN, writer.surely_ended()).await == Ok(true)
     }
@@ -242,20 +247,20 @@ impl Pool {
     }
 
     pub(crate) async fn settled(&self) {
-        self.until(HashMap::is_empty).await;
+        self.until(<[NodeId]>::is_empty).await;
     }
 
-    pub(crate) async fn has_settled(&self, tip: NodeId) {
-        self.until(|settling| !settling.contains_key(&tip)).await;
+    pub(crate) async fn have_settled(&self, which: impl Fn(NodeId) -> bool) {
+        self.until(|tips| !tips.iter().any(|tip| which(*tip))).await;
     }
 
-    async fn until(&self, is: impl Fn(&HashMap<NodeId, bool>) -> bool) {
+    async fn until(&self, is: impl Fn(&[NodeId]) -> bool) {
         loop {
             let changed = self.changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
-            let done = is(&self.rest().settling);
-            if done {
+            let tips: Vec<NodeId> = self.rest().settling.keys().copied().collect();
+            if is(&tips) {
                 return;
             }
             changed.await;

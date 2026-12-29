@@ -1,33 +1,30 @@
-use super::clear::{line_tip, shown_in, window_of_session};
+use super::clear::{line_tip, shown_in};
 use super::nodes::{ends_session_on, resume_point_on};
 use super::outputs::keep_output_on;
-use super::{DbResult, Store, attachments, insert_node_on, now_ms, repos, save_node_on};
-use crate::drivers::claude::ENTRYPOINT;
+use super::{DbResult, Store, attachments, insert_node_on, save_node_on};
+use crate::drivers::claude::is_only_ours;
 use crate::drivers::event::Woke;
 use crate::features::attachments::new_attachment;
 use crate::{SessionMessage, SessionMessages, SessionReply, SessionSaid};
 use clerse_protocol::{
-    AccountId, Author, EndReason, Node, NodeContent, NodeId, NodeStatus, ProjectId, Role,
-    ToolOutput,
+    AccountId, EndReason, Node, NodeContent, NodeId, NodeStatus, ProjectId, Role, ToolOutput,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeMap;
 
-const IS_KNOWN: &str = "SELECT
-    EXISTS (SELECT 1 FROM nodes WHERE claude_session_id = ?1)
-    OR EXISTS (SELECT 1 FROM asides WHERE claude_session_id = ?1)
-    OR EXISTS (SELECT 1 FROM replaced_sessions WHERE session_id = ?1)";
+const IS_LAST_OF_A_REPLY: &str = "SELECT EXISTS (
+    SELECT 1 FROM nodes WHERE claude_session_id = ?1 AND last_message_uuid = ?2)";
+
+const LABEL_SCOPE: &str = "claude_label";
+const OUR_LABELS: &str = "SELECT key FROM settings WHERE scope = ?1";
 
 const BEGUN_AT: &str = "SELECT id FROM nodes
     WHERE claude_session_id = ?1 AND created_at = ?2 AND last_message_uuid IS NOT NULL";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Opened {
-    New(NodeId),
-    Known(NodeId),
-    Hidden,
-    Empty,
-}
+#[cfg(test)]
+mod open;
+#[cfg(test)]
+use open::Opened;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SessionEnd {
@@ -38,47 +35,31 @@ pub(crate) struct SessionEnd {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Added {
-    Written(Vec<NodeId>),
+    Written {
+        grown: Vec<NodeId>,
+        new: Vec<NodeId>,
+    },
     WentOn,
 }
 
+pub(crate) struct OurLabels(Vec<String>);
+
+impl OurLabels {
+    pub(crate) fn has(&self, entrypoint: Option<&str>) -> bool {
+        entrypoint.is_some_and(|by| is_only_ours(by) || self.0.iter().any(|label| label == by))
+    }
+}
+
 impl Store {
-    pub(crate) fn open_session(
-        &self,
-        project: ProjectId,
-        account: AccountId,
-        session: &str,
-        title: Option<String>,
-        messages: Vec<SessionMessage>,
-    ) -> DbResult<Opened> {
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        if let Some(known) = known_on(&tx, session)? {
-            return Ok(known);
+    pub(crate) fn remember_label(&self, label: &str) -> DbResult<()> {
+        if is_only_ours(label) {
+            return Ok(());
         }
-        let messages = up_to_the_last_uuid(messages);
-        let line = Line {
-            db: &tx,
-            project,
-            account,
-            session,
-            epoch: 0,
-            tip: None,
-            at: messages.iter().find_map(|m| m.at).unwrap_or_else(now_ms),
-            written: vec![],
-        };
-        let Some(&head) = line.write(messages)?.first() else {
-            return Ok(Opened::Empty);
-        };
-        repos::projects_folder_on(&tx, project, head)?;
-        if title.is_some() {
-            let mut node = self.node_on(&tx, head)?;
-            node.content.title = title;
-            node.content.title_by = Some(Author::Owner);
-            save_node_on(&tx, &node)?;
-        }
-        tx.commit()?;
-        Ok(Opened::New(head))
+        self.set_setting(LABEL_SCOPE, label, &true.into())
+    }
+
+    pub(crate) fn our_labels(&self) -> DbResult<OurLabels> {
+        our_labels_on(&self.db())
     }
 
     pub(crate) fn session_end(&self, reply: NodeId) -> DbResult<Option<SessionEnd>> {
@@ -95,9 +76,11 @@ impl Store {
         if self.session_end_on(&tx, end.reply)?.as_ref() != Some(end) {
             return Ok(Added::WentOn);
         }
-        let mut written = vec![];
+        let ours = our_labels_on(&tx)?;
+        let is_foreign = |message: &SessionMessage| message.is_foreign(&ours);
+        let mut rewritten = vec![];
         for grown in read.grown.into_iter().filter(is_foreign) {
-            written.extend(self.grow_on(&tx, &end.session, grown)?);
+            rewritten.extend(self.grow_on(&tx, &end.session, grown)?);
         }
         let is_first_foreign = read.new.first().is_some_and(is_foreign);
         let new = up_to_the_last_uuid(read.new.into_iter().filter(is_foreign).collect());
@@ -110,7 +93,7 @@ impl Store {
         {
             let at = answer.at.unwrap_or(last.created_at);
             rewrite_on(&tx, last, answer.uuid, at, *reply)?;
-            written.push(end.reply);
+            rewritten.push(end.reply);
         }
         let last = self.node_on(&tx, end.reply)?;
         let line = Line {
@@ -121,11 +104,24 @@ impl Store {
             epoch: last.content.session_epoch,
             tip: Some(last.id),
             at: last.created_at,
-            written,
+            repos: self.repos_of_reply_on(&tx, &last)?,
+            written: vec![],
         };
-        let written = line.write(new)?;
+        let new = line.write(new)?;
         tx.commit()?;
-        Ok(Added::Written(written))
+        Ok(Added::Written {
+            grown: rewritten,
+            new,
+        })
+    }
+
+    pub(crate) fn is_last_of_a_reply(&self, session: &str, uuid: &str) -> DbResult<bool> {
+        (self.db()).query_row(IS_LAST_OF_A_REPLY, [session, uuid], |r| r.get(0))
+    }
+
+    fn repos_of_reply_on(&self, db: &Connection, reply: &Node) -> DbResult<Option<Vec<String>>> {
+        let message = reply.parent_id.map(|id| self.node_on(db, id)).transpose()?;
+        Ok(message.and_then(|message| message.content.repos))
     }
 
     fn session_end_on(&self, db: &Connection, reply: NodeId) -> DbResult<Option<SessionEnd>> {
@@ -192,16 +188,10 @@ impl Store {
     }
 }
 
-fn known_on(db: &Connection, session: &str) -> DbResult<Option<Opened>> {
-    if let Some(head) = window_of_session(db, session)? {
-        return Ok(Some(Opened::Known(head)));
-    }
-    let is_known: bool = db.query_row(IS_KNOWN, [session], |r| r.get(0))?;
-    Ok(is_known.then_some(Opened::Hidden))
-}
-
-fn is_foreign(message: &SessionMessage) -> bool {
-    message.entrypoint.as_deref() != Some(ENTRYPOINT)
+fn our_labels_on(db: &Connection) -> DbResult<OurLabels> {
+    let mut labels = db.prepare_cached(OUR_LABELS)?;
+    let labels = labels.query_map([LABEL_SCOPE], |r| r.get(0))?;
+    Ok(OurLabels(labels.collect::<DbResult<_>>()?))
 }
 
 fn up_to_the_last_uuid(mut messages: Vec<SessionMessage>) -> Vec<SessionMessage> {
@@ -292,6 +282,7 @@ struct Line<'a> {
     epoch: u32,
     tip: Option<NodeId>,
     at: i64,
+    repos: Option<Vec<String>>,
     written: Vec<NodeId>,
 }
 
@@ -347,6 +338,10 @@ impl Line<'_> {
     }
 
     fn message(&mut self, at: i64, content: NodeContent) -> DbResult<()> {
+        let content = NodeContent {
+            repos: self.repos.clone(),
+            ..content
+        };
         let id = self.insert(Role::User, NodeStatus::Done, content)?;
         self.at = at;
         stamp_on(self.db, id, at, None, None)

@@ -1218,7 +1218,7 @@ fn writer(app: &Arc<App>, tip: NodeId) -> (Script, oneshot::Sender<()>) {
 async fn only_the_process_of_the_reply_we_go_on_from_is_ended_for_its_session() {
     let (_dir, app) = app(&[]);
     let (branchs, _end) = writer(&app, 6);
-    assert!(!app.live.alone("s", 5).await);
+    assert!(!app.live.alone("s", |tip| tip == 5).await);
     assert!(branchs.open() && tips(&app) == [6]);
 }
 
@@ -1227,7 +1227,7 @@ async fn a_process_that_does_not_end_is_waited_for_a_few_seconds_only() {
     let (_dir, app) = app(&[]);
     let (script, _end) = writer(&app, 5);
     let limit = Duration::from_secs(60);
-    let alone = tokio::time::timeout(limit, app.live.alone("s", 5)).await;
+    let alone = tokio::time::timeout(limit, app.live.alone("s", |tip| tip == 5)).await;
     assert_eq!(alone, Ok(false));
     assert!(script.open() && tips(&app).is_empty());
 }
@@ -1242,7 +1242,8 @@ async fn a_process_that_nobody_lets_end_has_no_known_end() {
         } else {
             drop(end);
         }
-        let alone = tokio::time::timeout(Duration::from_secs(2), app.live.alone("s", 5)).await;
+        let alone =
+            tokio::time::timeout(Duration::from_secs(2), app.live.alone("s", |tip| tip == 5)).await;
         assert_eq!(alone, Ok(lets));
     }
 }

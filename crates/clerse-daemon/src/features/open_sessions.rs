@@ -1,5 +1,5 @@
 use super::session_files::open_regular;
-use crate::drivers::claude::ENTRYPOINT;
+use crate::drivers::claude::is_only_ours;
 use crate::drivers::process;
 use serde::Deserialize;
 use serde_json::Value;
@@ -28,7 +28,9 @@ pub fn others_with_session_open(
 }
 
 pub(crate) fn is_open_elsewhere(login_folder: &Path, session_id: &str, our_pids: &[u32]) -> bool {
-    let is_other = |c: &RunningClaude| !our_pids.contains(&c.pid) && c.entrypoint != ENTRYPOINT;
+    let is_other = |c: &RunningClaude| {
+        !our_pids.contains(&c.pid) && !c.entrypoint.as_str().is_some_and(is_only_ours)
+    };
     with_session_open(login_folder, session_id, is_other).is_ok_and(|others| !others.is_empty())
 }
 

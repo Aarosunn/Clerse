@@ -4,8 +4,8 @@ use crate::data::store::{NewAttachment, Taken};
 use crate::errors::internal;
 use crate::features::attachments::{input_of, new_attachment};
 use clerse_protocol::{
-    AttachmentInput, AttachmentKind, ChatMessage, NodeId, Role, RpcError, TurnOptions, TurnStarted,
-    Writer, WrittenBy,
+    AttachmentInput, AttachmentKind, ChatMessage, Node, NodeId, NodeStatus, RpcError, TurnOptions,
+    TurnStarted, Writer, WrittenBy,
 };
 use std::sync::Arc;
 
@@ -62,7 +62,9 @@ fn copies(app: &App, message: &ChatMessage) -> Result<Vec<NewAttachment>, RpcErr
 fn as_last_time(app: &App, line: &[NodeId]) -> Result<TurnOptions, RpcError> {
     for &id in line.iter().rev() {
         let node = app.store.get_node(id).map_err(internal)?;
-        if let Some(node) = node.filter(|n| n.role == Role::User) {
+        let has_picks =
+            |n: &Node| n.status == NodeStatus::Draft || n.content.permission_mode.is_some();
+        if let Some(node) = node.filter(has_picks) {
             return Ok(TurnOptions {
                 account_id: Some(node.account_id),
                 model: node.content.model,
