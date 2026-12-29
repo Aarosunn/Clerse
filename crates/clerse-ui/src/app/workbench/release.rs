@@ -75,7 +75,7 @@ impl Workbench {
         }
     }
 
-    fn left_dropped(&mut self, cx: &mut Context<Self>) {
+    fn after_the_click(&mut self, cx: &mut Context<Self>) {
         self.suppress_head_click = false;
         self.carry_clicked();
         if self.map_drag.take().is_some() {
@@ -135,10 +135,9 @@ pub(super) fn anywhere(cx: &mut Context<Workbench>) -> impl IntoElement + use<> 
                         MouseButton::Left => {
                             t.left_released(e.position, cx);
                             t.link_released(e.position, cx);
-                            // gpui: what is deferred runs when every listener has heard the event.
-                            let after = cx.entity().downgrade();
+                            let this = cx.entity().downgrade();
                             cx.defer(move |cx| {
-                                after.update(cx, Workbench::left_dropped).ok();
+                                this.update(cx, Workbench::after_the_click).ok();
                             });
                         }
                         MouseButton::Middle => {
