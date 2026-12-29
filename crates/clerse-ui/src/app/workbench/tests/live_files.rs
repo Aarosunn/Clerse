@@ -235,6 +235,26 @@ fn an_md_card_says_why_it_cannot_show_the_file_and_shows_it_once_it_can(cx: &mut
 }
 
 #[gpui::test]
+fn an_md_card_that_may_not_read_its_file_says_so_without_the_systems_number(
+    cx: &mut TestAppContext,
+) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.md");
+    std::fs::write(&path, "one").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let (_wb, cx) = open_read(&path, cx);
+    wait(cx, SECOND);
+    assert_eq!(
+        rows_without_blanks(cx),
+        [
+            "Notlive:thefilecouldnotberead:Permissiondenied",
+            "1**Quick**words"
+        ]
+    );
+}
+
+#[gpui::test]
 fn a_relative_path_counts_from_the_folder_of_the_workspace(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("docs")).unwrap();
