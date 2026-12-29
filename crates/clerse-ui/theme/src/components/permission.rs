@@ -3,7 +3,7 @@ use crate::tokens::DIM_OPACITY;
 use crate::{Icon, icon};
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, Window, div,
     prelude::FluentBuilder,
 };
 
@@ -170,8 +170,8 @@ fn perm_time(time_left: &str, soon: bool) -> Div {
         .child(SharedString::from(time_left.to_string()))
 }
 
-fn perm_header(ask: &PermAsk, beside_title: bool) -> Div {
-    let several = beside_title && ask.command.contains('\n');
+fn perm_header(ask: &PermAsk, command: Option<StyledText>) -> Div {
+    let several = command.is_some() && ask.command.contains('\n');
     let time_left = ask.time_left;
     div()
         .flex()
@@ -201,7 +201,7 @@ fn perm_header(ask: &PermAsk, beside_title: bool) -> Div {
                         .whitespace_normal()
                         .child(SharedString::from(ask.title.to_string())),
                 )
-                .when(beside_title && !ask.command.is_empty(), |d| {
+                .when_some(command, |d, command| {
                     d.child(
                         ask.tracked(mono(TYPE_PERM_CODE, CREAM))
                             .px(u(PERM_CODE_PAD_X))
@@ -211,7 +211,7 @@ fn perm_header(ask: &PermAsk, beside_title: bool) -> Div {
                             .min_w_0()
                             .line_height(relative(PERM_LINE))
                             .whitespace_normal()
-                            .child(SharedString::from(ask.command.to_string())),
+                            .child(command),
                     )
                 }),
         )
@@ -260,33 +260,45 @@ const TITLE_TO_FIRST_LINE: f32 =
     (TYPE_PERM_CODE * PERM_LINE + 2. * PERM_CODE_PAD_Y - TYPE_PERM * PERM_LINE) / 2.;
 
 fn perm_ask(ask: PermAsk, answers: Div) -> Div {
-    let boxed = (ask.room.as_ref()).filter(|room| room.command.has_box());
-    let boxed = boxed.map(|room| CommandBox {
-        text: ask.command.to_string().into(),
-        command: room.command.clone(),
-        agent: ask.agent,
-    });
-    let header = perm_header(&ask, !ask.whole && boxed.is_none());
-    let whole = (ask.whole && boxed.is_none()).then(|| {
-        let under = match ask.preview {
-            Some(_) => PERM_FACTS_GAP - PERM_GAP,
-            None => 0.,
-        };
-        (ask.tracked(perm_texts(vec![ask.command.to_string().into()]))).mb(u(under))
-    });
+    let command = (!ask.command.is_empty()).then(|| StyledText::new(ask.command.to_string()));
+    let room = ask.room.as_ref().filter(|_| command.is_some());
+    let unmeasured = room.is_some_and(|room| !room.is_measured());
+    let probe = (room.zip(command.as_ref()))
+        .map(|(room, command)| room.clone().probe(command.layout().clone()));
+    let boxed = room.filter(|room| room.command.has_box());
+    let (mut beside, mut whole, mut in_box) = (None, None, None);
+    match (boxed, command) {
+        (Some(room), Some(text)) => {
+            in_box = Some(CommandBox {
+                text,
+                command: room.command.clone(),
+                agent: ask.agent,
+            });
+        }
+        (None, Some(text)) if ask.whole => {
+            let under = match ask.preview {
+                Some(_) => PERM_FACTS_GAP - PERM_GAP,
+                None => 0.,
+            };
+            whole = Some(ask.tracked(perm_texts([text])).mb(u(under)));
+        }
+        (_, text) => beside = text,
+    }
+    let header = perm_header(&ask, beside);
     perm_place(
         perm_box(ask.agent)
             .relative()
             .child(header)
-            .children(boxed)
+            .children(in_box)
             .children(whole)
             .children(ask.preview)
             .child(answers)
-            .children(ask.room.map(PermRoom::probe)),
+            .children(probe),
     )
+    .when(unmeasured, Styled::invisible)
 }
 
-fn perm_texts(texts: Vec<SharedString>) -> Div {
+fn perm_texts(texts: impl IntoIterator<Item = impl IntoElement>) -> Div {
     mono(TYPE_PERM_CODE, CREAM)
         .debug_selector(|| "perm-whole".into())
         .w_full()

@@ -3,14 +3,14 @@ use super::*;
 use crate::motion::{self, Tween};
 use gpui::{
     App, Div, InteractiveElement, IntoElement, ParentElement, RenderOnce, ScrollEvent,
-    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div,
-    point, prelude::FluentBuilder, px,
+    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText,
+    TextLayout, Window, canvas, div, point, prelude::FluentBuilder, px,
 };
 use std::{cell::RefCell, rc::Rc};
 
 const LINE: f32 = TYPE_PERM_CODE * PERM_LINE;
-const LEAST_LINES: usize = 3;
-const NEVER_CUT: f32 = 2. * PERM_CODE_PAD_Y + LEAST_LINES as f32 * LINE + PERM_MORE_H;
+const LEAST_ROWS: usize = 3;
+const NEVER_CUT: f32 = 2. * PERM_CODE_PAD_Y + LEAST_ROWS as f32 * LINE + PERM_MORE_H;
 const NEAR: f32 = 0.1;
 const ROUNDING_PX: f32 = 2.;
 
@@ -20,8 +20,7 @@ enum Shape {
     NoBox,
     Whole,
     Cut {
-        lines: usize,
-        of: usize,
+        rows: usize,
     },
 }
 
@@ -52,18 +51,41 @@ impl Measured {
         if self.never_cut() || self.card() <= self.room {
             return Shape::Whole;
         }
-        let of = ((self.command - 2. * PERM_CODE_PAD_Y) / LINE).round() as usize;
-        let lines = (self.room - self.rest_of_card - PERM_MORE_H - PERM_CODE_PAD_Y) / LINE;
+        let rows = (self.room - self.rest_of_card - PERM_MORE_H - PERM_CODE_PAD_Y) / LINE;
         Shape::Cut {
-            lines: (lines as usize).max(LEAST_LINES),
-            of,
+            rows: (rows as usize).max(LEAST_ROWS),
         }
+    }
+}
+
+#[derive(Default)]
+struct Wrapped {
+    width: f32,
+    line_ends: Rc<[usize]>,
+}
+
+impl Wrapped {
+    fn follow(&mut self, text: &TextLayout, k: f32) -> bool {
+        let width = f32::from(text.bounds().size.width) / k;
+        if !self.line_ends.is_empty() && self.width == width {
+            return false;
+        }
+        let lines = text.line_layouts();
+        let ends = lines.iter().scan(0, |end, line| {
+            *end += line.wrap_boundaries().len() + 1;
+            Some(*end)
+        });
+        let was = std::mem::replace(&mut self.line_ends, ends.collect());
+        self.width = width;
+        self.line_ends != was
     }
 }
 
 #[derive(Default)]
 struct Kept {
     shape: Shape,
+    settled: bool,
+    wrapped: Wrapped,
     shaped_by: Option<Measured>,
     card_without_box: f32,
     card_with_box: Option<f32>,
@@ -149,10 +171,10 @@ impl PermCommand {
         }
     }
 
-    fn page(&self, lines: usize, more: More, k: f32) {
+    fn page(&self, rows: usize, more: More, k: f32) {
         let at = self.scrolled(k);
         let to = match more {
-            More::Below(_) => ((at / LINE).round() + lines as f32 - 1.) * LINE,
+            More::Below(_) => ((at / LINE).round() + rows as f32 - 1.) * LINE,
             More::Above(_) => 0.,
         };
         let end = f32::from(self.text.max_offset().y) / k;
@@ -180,7 +202,11 @@ impl PermRoom {
         }
     }
 
-    pub(super) fn probe(self) -> impl IntoElement {
+    pub(super) fn is_measured(&self) -> bool {
+        self.command.kept.borrow().settled
+    }
+
+    pub(super) fn probe(self, words: TextLayout) -> impl IntoElement {
         canvas(
             move |in_border, window, cx| {
                 let k = scale(window);
@@ -198,7 +224,13 @@ impl PermRoom {
                     rest_of_card: of(in_border.size.height) + 2. * PERM_BORDER - shown - foot,
                     command: shown.max(all),
                 };
-                if kept.measured(now, ROUNDING_PX / k) {
+                let wrapped = kept.wrapped.follow(&words, k);
+                let reshaped = kept.measured(now, ROUNDING_PX / k);
+                let recounted = wrapped && matches!(kept.shape, Shape::Cut { .. });
+                let changed = reshaped || recounted;
+                let was_settled = kept.settled;
+                kept.settled |= !changed;
+                if changed || !was_settled {
                     let view = window.current_view();
                     cx.defer(move |cx| cx.notify(view));
                 }
@@ -219,10 +251,15 @@ enum More {
 }
 
 impl More {
-    fn at(scrolled: f32, lines: usize, of: usize) -> Self {
-        let top = (scrolled / LINE).min(of.saturating_sub(lines) as f32);
-        match of.saturating_sub((top + NEAR) as usize + lines) {
-            0 => More::Above((top - NEAR).ceil().max(1.) as usize),
+    fn at(scrolled: f32, rows: usize, ends: &[usize]) -> Self {
+        let (last, before) = ends.split_last().unwrap_or((&0, &[]));
+        let top = (scrolled / LINE).min(last.saturating_sub(rows) as f32);
+        let shown = (top + NEAR) as usize + rows;
+        match ends.len() - ends.partition_point(|end| *end <= shown) {
+            0 => {
+                let top = (top - NEAR).ceil() as usize;
+                More::Above(1 + before.partition_point(|end| *end < top))
+            }
             n => More::Below(n),
         }
     }
@@ -238,14 +275,15 @@ impl More {
 
 #[derive(IntoElement)]
 pub(super) struct CommandBox {
-    pub text: SharedString,
+    pub text: StyledText,
     pub command: PermCommand,
     pub agent: AgentLook,
 }
 
 impl CommandBox {
-    fn foot(&self, lines: usize, of: usize, k: f32, window: &Window) -> Stateful<Div> {
-        let more = More::at(self.command.scrolled(k), lines, of);
+    fn foot(&self, rows: usize, k: f32, window: &Window) -> Stateful<Div> {
+        let ends = &self.command.kept.borrow().wrapped.line_ends;
+        let more = More::at(self.command.scrolled(k), rows, ends);
         let words = more.words();
         let (command, view, hover) = (
             self.command.clone(),
@@ -268,7 +306,7 @@ impl CommandBox {
             .cursor_pointer()
             .hover(move |s| s.bg(color(hover)).text_color(color(CREAM)))
             .on_click(move |_, _, cx| {
-                command.page(lines, more, k);
+                command.page(rows, more, k);
                 cx.notify(view);
             })
             .child(SharedString::from(words))
@@ -281,10 +319,10 @@ impl RenderOnce for CommandBox {
         self.command.follow_zoom(k);
         self.command.step_glide(k, window);
         let cut = match self.command.kept.borrow().shape {
-            Shape::Cut { lines, of } => Some((lines, of)),
+            Shape::Cut { rows } => Some(rows),
             _ => None,
         };
-        let foot = cut.map(|(lines, of)| self.foot(lines, of, k, window));
+        let foot = cut.map(|rows| self.foot(rows, k, window));
         let (command, view) = (self.command.clone(), window.current_view());
         let text = mono(TYPE_PERM_CODE, CREAM)
             .debug_selector(|| "perm-command".into())
@@ -294,9 +332,7 @@ impl RenderOnce for CommandBox {
             .whitespace_normal()
             .child(self.text);
         let roll = (self.command.tracks(div()).overflow_hidden())
-            .when_some(cut, |d, (lines, _)| {
-                d.h(u(PERM_CODE_PAD_Y + lines as f32 * LINE))
-            })
+            .when_some(cut, |d, rows| d.h(u(PERM_CODE_PAD_Y + rows as f32 * LINE)))
             .child(text);
         let handle = self.command.text.clone();
         div()
@@ -338,7 +374,7 @@ mod tests {
     fn a_command_is_cut_to_whole_lines_and_never_under_three() {
         let mut kept = Kept::default();
         let room = 100. + PERM_MORE_H + PERM_CODE_PAD_Y + 10.5 * LINE;
-        let cut = |lines| Shape::Cut { lines, of: 40 };
+        let cut = |rows| Shape::Cut { rows };
         assert_eq!(settles(&mut kept, ask(room, 100., 40)), cut(10));
         assert_eq!(settles(&mut kept, ask(200., 180., 40)), cut(3));
         assert_eq!(settles(&mut kept, ask(room, 100., 40)), cut(10));
@@ -354,7 +390,7 @@ mod tests {
         );
         let mut kept = Kept::default();
         let five = settles(&mut kept, ask(10., 200., 5));
-        assert_eq!(five, Shape::Cut { lines: 3, of: 5 });
+        assert_eq!(five, Shape::Cut { rows: 3 });
         assert_eq!(settles(&mut kept, ask(10., 200., 4)), Shape::Whole);
     }
 
@@ -377,7 +413,7 @@ mod tests {
         let mut kept = Kept::default();
         let room = 100. + PERM_MORE_H + PERM_CODE_PAD_Y + 10. * LINE;
         let ten = settles(&mut kept, ask(room + 0.9, 100., 40));
-        assert!(matches!(ten, Shape::Cut { lines: 10, .. }));
+        assert_eq!(ten, Shape::Cut { rows: 10 });
         for by in [-0.9, 0.9, -0.9] {
             assert!(!kept.measured(ask(room + by, 100., 40), 2.), "{by}");
         }
@@ -385,12 +421,27 @@ mod tests {
 
     #[test]
     fn the_foot_says_what_is_below_and_at_the_end_what_is_above() {
-        let words = |scrolled| More::at(scrolled, 18, 40).words();
+        let ends = |lines: usize| (1..=lines).collect::<Vec<_>>();
+        let words = |scrolled| More::at(scrolled, 18, &ends(40)).words();
         assert_eq!(words(0.), "\u{2026} 22 more lines");
         assert_eq!(words(20.5 * LINE), "\u{2026} 2 more lines");
         assert_eq!(words(21. * LINE), "\u{2026} 1 more line");
         assert_eq!(words(22. * LINE), "\u{2026} 22 lines above");
         assert_eq!(words(22. * LINE + 2.), "\u{2026} 22 lines above");
-        assert_eq!(More::at(LINE, 18, 19).words(), "\u{2026} 1 line above");
+        let one = More::at(LINE, 18, &ends(19)).words();
+        assert_eq!(one, "\u{2026} 1 line above");
+    }
+
+    #[test]
+    fn the_foot_counts_lines_of_the_command_and_not_their_rows() {
+        let ends = [3, 4, 9, 10];
+        let at = |row: f32| More::at(row * LINE, 4, &ends);
+        assert_eq!(at(0.), More::Below(2));
+        assert_eq!(at(4.), More::Below(2), "a line cut in its middle follows");
+        assert_eq!(at(5.), More::Below(1));
+        assert_eq!(at(6.), More::Above(3), "a line begun above is above");
+        assert_eq!(More::at(3. * LINE, 7, &ends), More::Above(1));
+        assert_eq!(More::at(4. * LINE, 6, &ends), More::Above(2));
+        assert_eq!(More::at(2. * LINE, 4, &[6]), More::Above(1));
     }
 }

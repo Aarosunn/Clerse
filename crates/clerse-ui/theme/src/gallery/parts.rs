@@ -798,8 +798,10 @@ impl RenderOnce for AskInList {
 
 pub(super) fn parts_page() -> impl IntoElement {
     div()
+        .id("parts")
         .relative()
         .size_full()
+        .overflow_y_scroll()
         .child(at((40., 24., 600., 16.)).child(caption(
             "C0 shared pieces: hit zones, left popup, arc fan, suggestion list, attempts, mode pill",
         )))
