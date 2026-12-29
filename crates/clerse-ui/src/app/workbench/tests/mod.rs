@@ -46,6 +46,7 @@ mod new_parts;
 mod notes;
 mod outline;
 mod outputs;
+mod own_words;
 mod panels;
 mod partial;
 mod parts;
