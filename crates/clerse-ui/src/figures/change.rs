@@ -23,6 +23,7 @@ pub(crate) enum Change {
 pub(crate) struct Ask {
     tries: u8,
     step: u64,
+    to: Option<String>,
     update: Update,
 }
 
@@ -216,11 +217,16 @@ impl Model {
             return vec![];
         };
         let was = item.text.clone().unwrap_or_default();
-        let change = match a.status {
-            NodeStatus::Done => change_in(&a.content.text, &was),
+        let ask = self.figure_asks.get(&a.id);
+        let tries = ask.map_or(0, |ask| ask.tries);
+        let change = match (a.status, ask.and_then(|ask| ask.to.as_deref())) {
+            (NodeStatus::Done, Some(to)) => Some(match to.trim() == was.trim() {
+                true => Change::Same,
+                false => Change::To(to.to_string()),
+            }),
+            (NodeStatus::Done, None) => change_in(&a.content.text, &was),
             _ => None,
         };
-        let tries = self.figure_asks.get(&a.id).map_or(0, |ask| ask.tries);
         let (said, change) = match change {
             None => {
                 self.figure_asks.remove(&a.id);
@@ -251,6 +257,7 @@ impl Model {
         if let Some(ask) = self.figure_asks.get(&id) {
             self.undo.drop_entry(ask.step);
         }
+        let text = to.text.clone();
         let calls = self.change_figure(view, to);
         let canvas = self.figure(view).map(|v| Surface::Canvas(v.project_id));
         let made = canvas.and_then(|s| self.undo.next(s, true));
@@ -258,6 +265,7 @@ impl Model {
         if let (Some(ask), Some(update)) = (self.figure_asks.get_mut(&id), calls.first()) {
             ask.tries += 1;
             ask.step = step;
+            ask.to = text;
             ask.update = Update::Sent(Box::new(update.clone()));
         }
         calls
@@ -416,7 +424,7 @@ mod tests {
             [Call::ViewUpdate {
                 view_id: 9,
                 state: None,
-                item: Some(old.clone()),
+                item: Some(old),
                 linked_id: None,
                 unlink: false,
                 place: None,
@@ -430,10 +438,7 @@ mod tests {
         assert_eq!(calls.len(), 1);
         m.on_lost(78, &calls[0]);
         let other = base_item(OTHER);
-        m.on_response(
-            &Call::ViewList { project_id: 1 },
-            Ok(json!([card(other.clone())])),
-        );
+        m.on_response(&Call::ViewList { project_id: 1 }, Ok(json!([card(other)])));
         let retry = m.figures_answered();
         let [
             Call::ViewUpdate {
