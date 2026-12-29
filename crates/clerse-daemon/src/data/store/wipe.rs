@@ -354,7 +354,7 @@ fn insert_heir(db: &Connection, chat: NodeId) -> DbResult<NodeId> {
     let last = line.last().copied().unwrap_or(chat);
     let project = "SELECT project_id FROM nodes WHERE id = ?1";
     let content = NodeContent {
-        session_epoch: window_epoch(db, chat)? + 1,
+        session_epoch: window_epoch(db, chat)?.max(epoch_beside(db, chat)?) + 1,
         ..Default::default()
     };
     let heir = insert_node_on(
@@ -367,6 +367,13 @@ fn insert_heir(db: &Connection, chat: NodeId) -> DbResult<NodeId> {
         content,
     )?;
     Ok(heir.id)
+}
+
+fn epoch_beside(db: &Connection, branch: NodeId) -> DbResult<u32> {
+    let beside = "SELECT m.session_epoch FROM nodes b
+        JOIN nodes m ON m.id = b.content_json ->> '$.branch_of' WHERE b.id = ?1";
+    let epoch = db.query_row(beside, [branch], |r| r.get(0)).optional()?;
+    Ok(epoch.unwrap_or(0))
 }
 
 fn take_window(db: &Connection, from: NodeId, to: NodeId) -> DbResult<()> {
