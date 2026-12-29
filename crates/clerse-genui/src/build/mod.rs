@@ -829,3 +829,29 @@ fn option(m: &dyn Measure, key: &str, a: &Args, w: f32) -> Node {
     }
     n.size(w, h)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::marked;
+
+    #[test]
+    fn marked_accepts_one_star_after_plain_text_or_closing_bold() {
+        for (input, expected) in [
+            ("start*", ("start", true)),
+            ("**start**", ("**start**", false)),
+            ("start***", ("start***", false)),
+            ("**start****", ("**start****", false)),
+            ("**start** end***", ("**start** end***", false)),
+            ("`**start***", ("`**start***", false)),
+            ("**start `end***", ("**start `end***", false)),
+            ("", ("", false)),
+            ("*", ("", true)),
+            ("**start***", ("**start**", true)),
+            ("  1969: **début***  ", ("1969: **début**", true)),
+            ("**start** then **end***", ("**start** then **end**", true)),
+            ("`**` **start***", ("`**` **start**", true)),
+        ] {
+            assert_eq!(marked(input), expected, "{input:?}");
+        }
+    }
+}
