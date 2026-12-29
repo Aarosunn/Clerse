@@ -874,6 +874,25 @@ fn lines_of_turn(out: &str, turns_before: usize) -> Vec<Value> {
 
 const MOST_IDS: usize = 16;
 
+#[tokio::test]
+#[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
+async fn real_capture_compact() {
+    let Some(run) = RealRun::start("real_capture_compact", 2 + MOST_IDS as u32) else {
+        return;
+    };
+    let whole = compact_and_cut(&run).await;
+    let saved = record::save(&run, whole.process, "compact");
+    run.record();
+    saved.unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        whole
+            .new
+            .iter()
+            .any(|r| r.kind == "system:compact_boundary"),
+        "nothing was compacted"
+    );
+}
+
 async fn compact_and_cut(run: &RealRun) -> Left {
     const ASK: &str = "Which code words did I ask you to remember? Reply with just the words.";
     let proj = record::project(run);
@@ -965,25 +984,6 @@ async fn compact_and_cut(run: &RealRun) -> Left {
     fact("resumed: answer", answer(&resumed));
 
     whole
-}
-
-#[tokio::test]
-#[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
-async fn real_capture_compact() {
-    let Some(run) = RealRun::start("real_capture_compact", 2 + MOST_IDS as u32) else {
-        return;
-    };
-    let whole = compact_and_cut(&run).await;
-    let saved = record::save(&run, whole.process, "compact");
-    run.record();
-    saved.unwrap_or_else(|e| panic!("{e}"));
-    assert!(
-        whole
-            .new
-            .iter()
-            .any(|r| r.kind == "system:compact_boundary"),
-        "nothing was compacted"
-    );
 }
 
 #[tokio::test]
