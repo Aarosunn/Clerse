@@ -283,6 +283,7 @@ impl Model {
         let Some(before) = versions.pop() else {
             return vec![];
         };
+        self.status.clear();
         self.change_figure(view, with_text(&item, before, versions))
     }
 }

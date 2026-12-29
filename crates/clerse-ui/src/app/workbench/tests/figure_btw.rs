@@ -315,6 +315,18 @@ fn the_figure_before_comes_back_without_the_undo_of_this_run(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn undo_change_takes_the_line_about_the_change_away(cx: &mut TestAppContext) {
+    let (wb, cx) = with_card(cx);
+    open_btw(&wb, cx);
+    changed(&wb, cx);
+    assert_eq!(status(&wb, cx), "the figure changed: u undoes it");
+    click_on(cx, "figure-before");
+    let calls = goes_out(&wb, cx);
+    stored(&wb, cx, &calls);
+    assert_eq!(status(&wb, cx), "");
+}
+
+#[gpui::test]
 fn the_btw_is_not_offered_where_nobody_can_answer(cx: &mut TestAppContext) {
     let (wb, cx) = with_card(cx);
     let there = |cx: &mut VisualTestContext| pill(&wb, cx);
