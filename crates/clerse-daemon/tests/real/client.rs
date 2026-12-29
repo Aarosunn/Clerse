@@ -193,7 +193,7 @@ impl Client {
         .await
     }
 
-    pub(crate) async fn wait_for<T>(
+    async fn wait_for<T>(
         &mut self,
         wait: Duration,
         mut done: impl FnMut(Event) -> Option<T>,
