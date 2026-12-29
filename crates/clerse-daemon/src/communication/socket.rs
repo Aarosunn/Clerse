@@ -1537,6 +1537,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             if links::is_protected_setting(&key) {
                 return Err(bad_request("links cannot be set: Clerse keeps them itself"));
             }
+            if crate::data::store::is_the_mark_of_old_words(&key) {
+                return Err(bad_request(
+                    "old_words_gone cannot be set: Clerse sets it once the old words are gone",
+                ));
+            }
             if scope == "global" && key == "model" {
                 match &value {
                     Value::Null => {}

@@ -6,6 +6,10 @@ use serde_json::json;
 
 const MARK: &str = "old_words_gone";
 
+pub(crate) fn is_the_mark_of_old_words(key: &str) -> bool {
+    key == MARK
+}
+
 pub(super) fn are_gone(db: &Connection) -> DbResult<bool> {
     let marked = "SELECT EXISTS (SELECT 1 FROM settings WHERE scope = 'global' AND key = ?1)";
     db.query_row(marked, [MARK], |r| r.get(0))
