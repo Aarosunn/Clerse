@@ -32,6 +32,7 @@ pub(crate) mod send_message;
 pub(crate) mod session_files;
 pub(crate) mod session_line;
 pub(crate) mod session_messages;
+pub(crate) mod session_name;
 pub(crate) mod shells;
 pub(crate) mod spawned;
 pub(crate) mod transcripts;

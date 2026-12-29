@@ -12,7 +12,7 @@ use crate::execution::start::{check_model, check_prompt, task_list_id};
 use crate::execution::turn::per_turn_cost;
 use crate::features::agents::refuse_agents_chat;
 use crate::features::attachments::{input_of, new_attachment, text_block};
-use crate::features::{accounts, agent_tools, figures, folder, mode, usage};
+use crate::features::{accounts, agent_tools, figures, folder, mode, session_name, usage};
 use crate::in_time::InOrder;
 use clerse_protocol::{
     AccountId, Aside, AsideId, AttachmentInput, AttachmentKind, Driver, EndReason, ErrorCode,
@@ -156,6 +156,7 @@ pub(crate) fn ask(
     let task_list = task_list_id(app, forked, epoch, fork.account)?;
     let agent_tools = agent_tools::offered(app)?;
     let figures = figures::wanted(app)?;
+    let name = session_name::of_side_question(&app.store, node_id).map_err(internal)?;
 
     let cancel = Arc::new(Notify::new());
     let mut running = app
@@ -209,6 +210,7 @@ pub(crate) fn ask(
         app: app.clone(),
         aside: aside.clone(),
         setup,
+        name,
         cost_base: fork.cost_base,
         forked: fork.resume_node,
         cancel,
@@ -526,6 +528,7 @@ pub(crate) async fn run_one_shot(
         app,
         setup,
         origin,
+        name: None,
         text,
         cost_base,
         cancel: None,
@@ -540,6 +543,7 @@ pub(crate) async fn run_one_shot(
             app,
             setup,
             origin: Origin::New,
+            name: None,
             text: told.text,
             cost_base: Some(0.0),
             cancel: None,
@@ -633,6 +637,7 @@ struct Attempt<'a> {
     app: &'a Arc<App>,
     setup: &'a Setup,
     origin: Origin,
+    name: Option<&'a str>,
     text: String,
     cost_base: Option<f64>,
     cancel: Option<&'a Notify>,
@@ -659,7 +664,7 @@ impl Attempt<'_> {
         let opened = tokio::select! {
             biased;
             why = &mut given_up => Err(NotOpen::Failed(why)),
-            s = AnySession::open(self.app, self.setup, &self.origin) => s,
+            s = AnySession::open(self.app, self.setup, &self.origin, self.name) => s,
         };
         let mut session = match opened {
             Ok(s) => s,
@@ -802,6 +807,7 @@ struct Run {
     app: Arc<App>,
     aside: Aside,
     setup: Setup,
+    name: Option<String>,
     cost_base: Option<f64>,
     forked: Option<NodeId>,
     cancel: Arc<Notify>,
@@ -956,6 +962,7 @@ impl Run {
             app: &self.app,
             setup: &self.setup,
             origin,
+            name: self.name.as_deref(),
             text,
             cost_base: self.cost_base,
             cancel: Some(&self.cancel),
@@ -1040,6 +1047,7 @@ mod tests {
             app: app.clone(),
             aside,
             setup,
+            name: None,
             cost_base: None,
             forked: None,
             cancel: Arc::default(),
@@ -1291,6 +1299,7 @@ read -r more
             app: &app,
             setup: &setup,
             origin: Origin::New,
+            name: None,
             text: "why?".into(),
             cost_base: Some(0.0),
             cancel: None,

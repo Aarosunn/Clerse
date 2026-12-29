@@ -13,7 +13,7 @@ use crate::features::folder;
 use crate::features::plan::PlanNote;
 use crate::features::shells::Running;
 use crate::features::spawned::{Calls, Spawned};
-use crate::features::{changed, chat, reports, views};
+use crate::features::{changed, chat, reports, session_name, views};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentStatus, AttachmentId, AttachmentKind, EndReason, Event, LeftOutView, Node, NodeId,
@@ -314,7 +314,7 @@ impl Turn {
                 s = async {
                     let elsewhere = || NotOpen::SessionGone("its session went on elsewhere".into());
                     let origin = self.as_it_stands(origin).await.ok_or_else(elsewhere)?;
-                    AnySession::open(&self.app, &self.setup, &origin).await
+                    AnySession::open(&self.app, &self.setup, &origin, self.name().as_deref()).await
                 } => s.map(|mut s| {
                     let _ = s.send(prompt, &self.setup);
                     s
@@ -329,6 +329,14 @@ impl Turn {
                 self.fail_gone(not.into_gone());
             }
         }
+    }
+
+    fn name(&self) -> Option<String> {
+        session_name::of_reply(&self.app.store, &self.node).unwrap_or_else(|e| {
+            let node = self.node.id;
+            eprintln!("clerse-daemon: the session of node {node} gets no name: {e}");
+            None
+        })
     }
 
     async fn as_it_stands(&self, origin: &Origin) -> Option<Origin> {
