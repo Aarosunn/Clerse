@@ -40,13 +40,21 @@ fn try_next(app: &Arc<App>, head: NodeId) {
             match start_message_turn(app, taken) {
                 Ok(_) => Ok(()),
                 Err(e) if goes_later(e.code) => Ok(()),
-                Err(e) => inbox::pause(app, head, Pause::Failed, Some(&e.message)),
+                Err(e) => failed(app, head, &e),
             }
         }
     });
     if let Err(e) = done {
         eprintln!("clerse-daemon: the inbox of chat {head}: {}", e.message);
     }
+}
+
+fn failed(app: &App, head: NodeId, why: &RpcError) -> Result<(), RpcError> {
+    let _order = app.clear_changes();
+    if app.store.is_hidden(head).map_err(internal)? {
+        return Ok(());
+    }
+    inbox::pause(app, head, Pause::Failed, Some(&why.message))
 }
 
 fn goes_later(code: ErrorCode) -> bool {
@@ -58,6 +66,9 @@ fn goes_later(code: ErrorCode) -> bool {
 
 fn look(app: &App, head: NodeId) -> Result<Next, RpcError> {
     let _order = app.clear_changes();
+    if app.store.is_hidden(head).map_err(internal)? {
+        return Ok(Next::Nothing);
+    }
     let inbox = app.store.chat_inbox(head).map_err(internal)?;
     let passed = app.store.inbox_opened_after(head).map_err(internal)?;
     let last = inbox::last_reply(app, head)?.filter(|n| Some(n.id) != passed);

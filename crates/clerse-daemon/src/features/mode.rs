@@ -185,11 +185,19 @@ pub(crate) fn set_mode(
         .get_node(node_id)
         .map_err(internal)?
         .ok_or_else(|| not_found(format!("no node {node_id}")))?;
-    not_hidden(app, node_id)?;
-    refuse_agents_chat(&node)?;
-
     let _order = app.mode_changes();
-    let head = window_head(&app.store, node_id)?;
+    set_in_order(app, &node, mode, account)
+}
+
+fn set_in_order(
+    app: &Arc<App>,
+    node: &Node,
+    mode: PermissionMode,
+    account: Option<AccountId>,
+) -> Result<ChatMode, RpcError> {
+    not_hidden(app, node.id)?;
+    refuse_agents_chat(node)?;
+    let head = window_head(&app.store, node.id)?;
     let mut cli = None;
     if mode == PermissionMode::Bypass {
         let account = match account {
@@ -493,5 +501,17 @@ mod tests {
                 .code,
             ErrorCode::NotFound
         );
+    }
+
+    #[test]
+    fn a_mode_that_comes_after_a_wipe_is_not_set() {
+        let (_dir, app, pid) = test_app();
+        let chat = add_node(&app, pid, None, Role::User, NodeStatus::Done, None);
+        let node = app.store.get_node(chat).unwrap().unwrap();
+        app.store.wipe(chat, 1).unwrap().unwrap();
+        let late = set_in_order(&app, &node, PermissionMode::Bypass, None);
+        assert_eq!(late.unwrap_err().code, ErrorCode::NotFound);
+        let kept = get_for_head(&app.store, chat).unwrap();
+        assert_eq!(kept, PermissionMode::Auto);
     }
 }
