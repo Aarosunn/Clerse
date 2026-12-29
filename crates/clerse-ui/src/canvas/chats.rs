@@ -45,7 +45,6 @@ use gpui::{AnyElement, IntoElement, div};
 
 use crate::app::switcher;
 use crate::canvas::scene::Rect;
-use crate::state::away::MOST_AWAY;
 use clerse_theme::tokens::SWITCHER_TOP;
 
 const DOUBLE_CLICK_MS: f64 = 400.;
@@ -121,7 +120,7 @@ impl Workbench {
     }
 
     fn switcher_len(&self) -> usize {
-        switcher::rows(&self.scene).len() + self.switcher_closed.len().min(MOST_AWAY)
+        switcher::rows(&self.scene).len() + self.switcher_closed.len()
     }
 
     pub(crate) fn switcher_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
