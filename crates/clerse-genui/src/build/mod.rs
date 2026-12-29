@@ -138,8 +138,25 @@ pub fn strings(v: &[Value]) -> Vec<String> {
 
 pub fn marked(s: &str) -> (&str, bool) {
     let t = s.trim();
-    let one = t.strip_suffix('*').filter(|x| !x.ends_with('*'));
+    let one = t
+        .strip_suffix('*')
+        .filter(|x| !x.ends_with('*') || closes_bold(x));
     one.map_or((t, false), |x| (x.trim(), true))
+}
+
+fn closes_bold(s: &str) -> bool {
+    let Some(prefix) = s.strip_suffix("**").filter(|p| !p.ends_with('*')) else {
+        return false;
+    };
+    let mut parts = prefix.split('`');
+    let mut bold = false;
+    while let Some(prose) = parts.next() {
+        bold ^= !prose.match_indices("**").count().is_multiple_of(2);
+        if parts.next().is_none() {
+            return bold;
+        }
+    }
+    false
 }
 
 pub fn reply(
