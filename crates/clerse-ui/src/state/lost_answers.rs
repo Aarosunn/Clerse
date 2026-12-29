@@ -1,21 +1,17 @@
 use clerse_protocol::{
     AgentId, Call, Decision, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
-    ProjectId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use super::own_words::Asked;
 use super::unsent::{Made, Unsent, What};
-use super::{HalfGiven, Model, Ticks};
+use super::{HalfGiven, Model};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LostAnswer {
-    project_id: ProjectId,
-    node_id: NodeId,
-    agent_id: Option<AgentId>,
-    tool_use_id: Option<String>,
-    #[serde(default)]
-    requested_at: Option<i64>,
+    #[serde(flatten)]
+    asked: Asked,
     #[serde(default)]
     made: Option<(Made, Made)>,
     decision: Decision,
@@ -50,11 +46,7 @@ impl Model {
         let request = self.permissions.iter().find(|p| p.request_id == *id);
         if let (Some(words), Some(request)) = (words.filter(|w| !w.is_empty()), request) {
             let lost = LostAnswer {
-                project_id: request.project_id,
-                node_id: request.node_id,
-                agent_id: request.agent_id,
-                tool_use_id: request.tool_use_id.clone(),
-                requested_at: request.requested_at,
+                asked: request.into(),
                 made: self.made(request.node_id),
                 decision: *decision,
                 reason: message.clone(),
@@ -80,8 +72,7 @@ impl Model {
     }
 
     pub(super) fn settle_lost_answers(&mut self) {
-        let subscribed = |c: &Call| matches!(c, Call::EventsSubscribe { .. });
-        if self.lost_answers.is_empty() || !self.listed.iter().any(subscribed) {
+        if self.lost_answers.is_empty() || !self.requests_read() {
             return;
         }
         for (id, mut lost) in std::mem::take(&mut self.lost_answers) {
@@ -89,13 +80,13 @@ impl Model {
                 self.set_aside(id, lost);
                 continue;
             }
-            let project_id = lost.project_id;
+            let project_id = lost.asked.project_id;
             let open = self.waits(&id) || !self.listed.contains(&Call::NodeList { project_id });
             let others = self.menu_nodes.values().flatten();
             let fate = match lost.fate(self.messages().chain(others)) {
                 _ if open => Fate::Open,
                 Some(fate) => fate,
-                None => match lost.agent_id {
+                None => match lost.asked.agent_id {
                     Some(agent_id) => {
                         if !std::mem::replace(&mut lost.agent_asked, true) {
                             self.view_calls.push(Call::AgentNodes { agent_id });
@@ -111,7 +102,7 @@ impl Model {
 
     pub(super) fn settle_agent_answers(&mut self, id: AgentId, nodes: &[Node], all: bool) {
         for (request, lost) in std::mem::take(&mut self.lost_answers) {
-            let about = lost.agent_id == Some(id) && !self.waits(&request);
+            let about = lost.asked.agent_id == Some(id) && !self.waits(&request);
             let fate = match lost.fate(nodes.iter()) {
                 _ if !about => Fate::Open,
                 None if all => Fate::NotThere,
@@ -122,7 +113,7 @@ impl Model {
     }
 
     pub(crate) fn answers_unsaved(&self) -> impl Iterator<Item = (NodeId, What)> {
-        (self.lost_answers.iter()).map(|(id, lost)| (lost.node_id, self.unsaved(id, lost)))
+        (self.lost_answers.iter()).map(|(id, lost)| (lost.asked.node_id, self.unsaved(id, lost)))
     }
 
     fn unsaved(&self, id: &str, lost: &LostAnswer) -> What {
@@ -155,7 +146,7 @@ impl Model {
                 node: Some(node),
                 what,
             }),
-            None => (self.returned).push((lost.node_id, lost.words.into())),
+            None => (self.returned).push((lost.asked.node_id, lost.words.into())),
         }
     }
 
@@ -191,17 +182,14 @@ impl Model {
             || self.lost_answers.contains_key(&id)
             || waiting.any(|p| !lost.is_to(p))
         {
-            (self.returned).push((lost.node_id, lost.words.into()));
+            (self.returned).push((lost.asked.node_id, lost.words.into()));
             return;
         }
         if let Some(words) = field {
-            self.lost_reasons.insert(id.clone(), (lost.node_id, words));
+            self.lost_reasons
+                .insert(id.clone(), (lost.asked.node_id, words));
         }
-        if self.answers_of.as_ref() != Some(&id) {
-            self.answers_kept.insert(id.clone(), so_far);
-        } else if self.answers.is_empty() && self.ticked == Ticks::default() {
-            (self.option_cursor, self.answers, self.ticked) = so_far;
-        }
+        self.go_on_from(id.clone(), so_far);
         self.lost_answers.insert(id, lost);
         self.settle_lost_answers();
     }
@@ -218,20 +206,18 @@ impl Model {
         self.lost_reasons.remove(&id);
         self.answers_kept.remove(&id);
         if let Fate::NotThere = fate {
-            (self.returned).push((lost.node_id, lost.words.into()));
+            (self.returned).push((lost.asked.node_id, lost.words.into()));
         }
     }
 }
 
 fn same_request(a: &PermissionRequest, b: &PermissionRequest) -> bool {
-    let of = |r: &PermissionRequest| (r.project_id, r.node_id, r.agent_id, r.requested_at);
-    of(a) == of(b) && a.tool_use_id == b.tool_use_id
+    Asked::from(a) == b.into()
 }
 
 impl LostAnswer {
     fn is_to(&self, r: &PermissionRequest) -> bool {
-        (self.project_id, self.node_id, self.agent_id) == (r.project_id, r.node_id, r.agent_id)
-            && (self.requested_at, &self.tool_use_id) == (r.requested_at, &r.tool_use_id)
+        self.asked == r.into()
     }
 
     fn fate<'a>(&self, mut nodes: impl Iterator<Item = &'a Node>) -> Option<Fate> {
@@ -239,12 +225,12 @@ impl LostAnswer {
             return Some(Fate::NotThere);
         }
         let (status, tool, permission) = nodes.find_map(|n| {
-            let its = match self.agent_id {
-                Some(_) => n.content.agent_id == self.agent_id,
-                None => n.id == self.node_id,
+            let its = match self.asked.agent_id {
+                Some(_) => n.content.agent_id == self.asked.agent_id,
+                None => n.id == self.asked.node_id,
             };
             let mut tools = n.content.tools.iter().filter(|_| its);
-            let tool = tools.find(|t| Some(&t.id) == self.tool_use_id.as_ref())?;
+            let tool = tools.find(|t| Some(&t.id) == self.asked.tool_use_id.as_ref())?;
             Some((n.status, tool, tool.permission.as_ref()?))
         })?;
         let there = match permission.outcome {

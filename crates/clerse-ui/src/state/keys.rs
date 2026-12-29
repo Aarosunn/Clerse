@@ -844,22 +844,23 @@ impl Model {
             return self.card_away(req);
         }
         self.lost_answers.remove(id);
-        let at_hand = self.answers_of.as_ref() == Some(id);
-        let mut words: Vec<String> = vec![];
-        words.extend(self.lost_reasons.remove(id).map(|w| w.1));
-        let kept = self.answers_kept.remove(id);
-        if !self.sent_words.contains_key(id) {
-            let kept = kept.as_ref().map(|(_, answers, ticked)| (answers, ticked));
-            let so_far = kept.or(at_hand.then_some((&self.answers, &self.ticked)));
-            if let Some((answers, ticked)) = so_far {
-                words.extend(own_words_in(answers, req));
-                words.extend(ticked.words.clone());
-            }
-        }
+        let mut words = Vec::from_iter(self.lost_reasons.remove(id).map(|w| w.1));
+        words.extend(self.own_words_given(req));
+        self.answers_kept.remove(id);
         words.extend(self.hub_words(req));
         if !words.is_empty() {
             (self.returned).push((req.node_id, words.join("\n\n").into()));
         }
+    }
+
+    pub(super) fn own_words_given(&self, req: &PermissionRequest) -> Vec<String> {
+        if self.sent_words.contains_key(&req.request_id) {
+            return vec![];
+        }
+        let (_, answers, ticked) = self.half_given(&req.request_id);
+        let mut words = own_words_in(answers, req);
+        words.extend(ticked.words.clone());
+        words
     }
 
     fn hub_words(&mut self, req: &PermissionRequest) -> Option<String> {
