@@ -103,7 +103,7 @@ async fn nothing_starts_past_a_limit_that_cannot_be_read() {
         assert_eq!(e.code, ErrorCode::Internal);
         assert!(e.message.contains(key), "{}", e.message);
     };
-    let keys = ["max_concurrent_turns", "max_agents"];
+    let keys = ["max_concurrent_turns", "max_agents_per_chat", "max_agents"];
     let set = |value: Value| {
         for key in keys {
             app.store.set_setting("global", key, &value).unwrap();
@@ -111,16 +111,24 @@ async fn nothing_starts_past_a_limit_that_cannot_be_read() {
     };
     set("none".into());
     why(send().unwrap_err(), keys[0]);
-    why(max_agents(&app).unwrap_err(), keys[1]);
+    why(agent_limits(&app).unwrap_err(), keys[1]);
+    app.store.set_setting("global", keys[1], &0.into()).unwrap();
+    why(agent_limits(&app).unwrap_err(), keys[2]);
     set(0.into());
     app.store.hide_table("settings", true);
     why(max_turns(&app).unwrap_err(), keys[0]);
-    why(max_agents(&app).unwrap_err(), keys[1]);
+    why(agent_limits(&app).unwrap_err(), keys[1]);
     app.store.hide_table("settings", false);
-    assert_eq!(max_agents(&app).unwrap(), 0);
+    let are = |in_chat, in_all| {
+        let limits = AgentLimits { in_chat, in_all };
+        assert_eq!(agent_limits(&app).unwrap(), limits);
+    };
+    are(0, 0);
+    set(99.into());
+    are(10, 30);
     set(Value::Null);
     send().unwrap();
-    assert_eq!(max_agents(&app).unwrap() as u64, MAX_AGENTS);
+    are(3, 10);
 }
 
 #[tokio::test]
@@ -1066,4 +1074,216 @@ async fn a_mode_that_is_set_while_a_message_is_on_its_way_counts_for_it() {
             (now, Purpose::Chat { mode: now })
         );
     }
+}
+
+fn replies(app: &Arc<App>, reply: NodeId) -> TurnSlot {
+    let slot = app.claim_turn(None, usize::MAX).unwrap();
+    slot.writes(reply);
+    slot.starts_agents();
+    slot
+}
+
+fn start_one(app: &Arc<App>, reply: NodeId) -> Result<TurnSlot, String> {
+    let limits = agent_limits(app).unwrap();
+    app.claim_agent(reply, limits).map_err(|e| e.message)
+}
+
+fn start_some(app: &Arc<App>, reply: NodeId, count: usize) -> Vec<TurnSlot> {
+    (0..count).map(|_| start_one(app, reply).unwrap()).collect()
+}
+
+fn refused(app: &Arc<App>, reply: NodeId) -> String {
+    start_one(app, reply).map(drop).unwrap_err()
+}
+
+fn other_chat(app: &App) -> NodeId {
+    let project = app.store.list_projects().unwrap()[0].id;
+    let head = (app.store).insert_node(
+        project,
+        None,
+        Role::User,
+        NodeStatus::Done,
+        NodeContent::default(),
+    );
+    says_more(app, head.unwrap().id, 0)[1]
+}
+
+fn limit(app: &App, key: &str, most: u64) {
+    app.store.set_setting("global", key, &most.into()).unwrap();
+}
+
+const CHAT_FULL: &str =
+    "3 agents run already in this chat, the most that can at once: wait until one has ended";
+const ALL_FULL: &str =
+    "10 agents run already in all chats, the most that can at once: wait until one has ended";
+
+#[tokio::test]
+async fn the_eleventh_agent_is_refused_in_any_chat() {
+    let (_dir, app, [.., first]) = chat();
+    let chats = [first; 5].map(|first| match app.replies().is_empty() {
+        true => (first, replies(&app, first)),
+        false => {
+            let other = other_chat(&app);
+            (other, replies(&app, other))
+        }
+    });
+    let [a, b, c, d, e] = chats.each_ref().map(|(reply, _)| *reply);
+    let mut running = vec![];
+    for (reply, count) in [(a, 3), (b, 3), (c, 3), (d, 1)] {
+        running.extend(start_some(&app, reply, count));
+    }
+    assert_eq!(refused(&app, d), ALL_FULL);
+    assert_eq!(refused(&app, e), ALL_FULL);
+    assert_eq!(refused(&app, a), CHAT_FULL);
+    running.remove(0);
+    let _last = start_one(&app, e).unwrap();
+    assert_eq!(refused(&app, a), ALL_FULL);
+}
+
+#[tokio::test]
+async fn two_branches_count_their_agents_apart() {
+    let (_dir, app, [_, middle, _, last]) = chat();
+    let branch = answered(&app, branch_at(&app, BranchAt::Reply(middle)));
+    let _turns = [last, branch].map(|reply| replies(&app, reply));
+    let _of_chat = start_some(&app, last, 3);
+    let _of_branch = start_some(&app, branch, 3);
+    assert_eq!(refused(&app, last), CHAT_FULL);
+    assert_eq!(refused(&app, branch), CHAT_FULL);
+}
+
+#[tokio::test]
+async fn a_retry_counts_the_agents_of_the_reply_it_replaced() {
+    let (_dir, app, [.., message, old]) = chat();
+    let turn = replies(&app, old);
+    let mut ending = start_some(&app, old, 2);
+    drop(turn);
+    let asked = Request {
+        words: Words::Resend(None),
+        ..send_from(message)
+    };
+    let (mut place, wrong) = find(&app, &asked).unwrap();
+    let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+    let mut told = plan(&app, &place, epoch, &asked).unwrap();
+    let stored = store(&app, &mut place, &mut told, vec![], &slot).unwrap();
+    slot.starts_agents();
+    let new = stored.assistant.id;
+    let _third = start_one(&app, new).unwrap();
+    assert_eq!(refused(&app, new), CHAT_FULL);
+    ending.pop();
+    start_one(&app, new).unwrap();
+}
+
+#[tokio::test]
+async fn after_a_clear_the_old_agents_count_in_the_same_chat() {
+    let (_dir, app, [.., old]) = chat();
+    let turn = replies(&app, old);
+    let _ending = start_some(&app, old, 2);
+    drop(turn);
+    let epoch = clear_window(&app, old).unwrap().session_epoch;
+    let [_, new] = says_more(&app, old, epoch);
+    let _turn = replies(&app, new);
+    let _third = start_one(&app, new).unwrap();
+    assert_eq!(refused(&app, new), CHAT_FULL);
+}
+
+#[tokio::test]
+async fn an_agent_that_could_not_be_stored_frees_its_place() {
+    let (_dir, app, [.., reply]) = chat();
+    let asked = send_from(reply);
+    let (place, _) = find(&app, &asked).unwrap();
+    let by = plan(&app, &place, 0, &asked).unwrap().setup;
+    let _turn = replies(&app, reply);
+    let _two = start_some(&app, reply, 2);
+    app.store.hide_table("agents", true);
+    let task = AgentTask {
+        reply,
+        call: "c".into(),
+        name: "n".into(),
+        task: "t".into(),
+        cli: by.cli.clone(),
+        by,
+        model: None,
+        effort: None,
+    };
+    let failed = start_agent_turn(&app, task).unwrap_err();
+    assert_eq!(failed.code, ErrorCode::Internal, "{}", failed.message);
+    app.store.hide_table("agents", false);
+    let _third = start_one(&app, reply).unwrap();
+    assert_eq!(refused(&app, reply), CHAT_FULL);
+}
+
+#[tokio::test]
+async fn of_two_starts_at_once_one_gets_the_last_place() {
+    let (_dir, app, [_, old, _, new]) = chat();
+    let other = other_chat(&app);
+    let _turns = [old, new, other].map(|reply| replies(&app, reply));
+    let last_of = |key: &str, both: [NodeId; 2], full: &str| {
+        limit(&app, key, 1);
+        for _ in 0..50 {
+            let at_once = std::sync::Barrier::new(2);
+            let start = |reply| {
+                at_once.wait();
+                start_one(&app, reply)
+            };
+            let got = std::thread::scope(|s| {
+                let started = both.map(|reply| s.spawn(move || start(reply)));
+                started.map(|one| one.join().unwrap())
+            });
+            let no: Vec<_> = got.iter().filter_map(|one| one.as_ref().err()).collect();
+            assert_eq!(no, [full], "{key}");
+        }
+    };
+    let chat_full =
+        "1 agent runs already in this chat, the most that can at once: wait until one has ended";
+    last_of("max_agents_per_chat", [new, new], chat_full);
+    last_of("max_agents_per_chat", [old, new], chat_full);
+    limit(&app, "max_agents_per_chat", 3);
+    let all_full =
+        "1 agent runs already in all chats, the most that can at once: wait until one has ended";
+    last_of("max_agents", [new, other], all_full);
+}
+
+#[tokio::test]
+async fn a_limit_of_two_that_was_set_before_holds_for_all_chats() {
+    let (_dir, app, [.., first]) = chat();
+    let other = other_chat(&app);
+    let _turns = [first, other].map(|reply| replies(&app, reply));
+    limit(&app, "max_agents", 2);
+    let _two = [first, other].map(|reply| start_one(&app, reply).unwrap());
+    for reply in [first, other] {
+        assert_eq!(
+            refused(&app, reply),
+            "2 agents run already in all chats, the most that can at once: wait until one has ended"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_limit_of_none_is_no_reason_to_wait() {
+    for (key, says) in [
+        (
+            "max_agents_per_chat",
+            "no agent may start: the user has set the most in one chat to 0",
+        ),
+        (
+            "max_agents",
+            "no agent may start: the user has set the most in all chats to 0",
+        ),
+    ] {
+        let (_dir, app, [.., reply]) = chat();
+        let _turn = replies(&app, reply);
+        limit(&app, key, 0);
+        assert_eq!(refused(&app, reply), says);
+    }
+}
+
+#[tokio::test]
+async fn no_agent_starts_while_the_chats_cannot_be_read() {
+    let (_dir, app, [.., reply]) = chat();
+    let _turn = replies(&app, reply);
+    app.store.hide_table("nodes", true);
+    let why = refused(&app, reply);
+    assert!(why.contains("no such table"), "{why}");
+    app.store.hide_table("nodes", false);
+    start_one(&app, reply).unwrap();
 }

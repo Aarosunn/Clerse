@@ -167,6 +167,7 @@ All `global`, `null` = default, checked by `settings.set`.
 | The two doors, `spawn_agent` and `agent_result` with the switch `agents_may_start`, `send_message` with `agents_may_write`, `open_chat` and `branch_chat` with theirs | built |
 | Which chats stand on a canvas (`canvas.chats`, `canvas.show`, `canvas.pin`), who leaves when another comes, `max_canvas_chats`, and in the app the pin, the closed chats behind the chat's name, and the word why no chat can come | built |
 | The inbox: `message.*`, taking, pausing, 10 in a row, Auto for what another chat wrote. The user and other chats write into it; the app does not show it yet | built |
+| The limits for helpers, `max_agents_per_chat` and `max_agents` | built |
 | Everything else on this page | designed |
 
 Not planned here: remote control, messages into a running reply, questions answered by a copy of a chat.

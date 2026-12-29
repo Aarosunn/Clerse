@@ -3,7 +3,7 @@ use crate::control::permissions;
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::pool::Pool;
 use crate::execution::start;
-use crate::execution::start::{MAX_AGENTS, MAX_TURNS};
+use crate::execution::start::{MAX_AGENTS_IN_ALL, MAX_AGENTS_IN_CHAT, MAX_TURNS};
 use crate::features::chat::BranchAt;
 use crate::features::folder::{self, Folder};
 use crate::features::repos::Look;
@@ -1598,7 +1598,8 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             let range = match (scope.as_str(), key.as_str()) {
                 ("global", "live_memory_mb") => Some(0..=execution::pool::MAX_MEMORY_MB),
                 ("global", "live_idle_secs") => Some(1..=86_400),
-                ("global", "max_agents") => Some(0..=MAX_AGENTS),
+                ("global", "max_agents_per_chat") => Some(0..=MAX_AGENTS_IN_CHAT),
+                ("global", "max_agents") => Some(0..=MAX_AGENTS_IN_ALL),
                 ("global", "max_canvas_chats") => Some(canvas_chats::MAX_CHATS),
                 ("global", "agent_messages_in_row") => Some(1..=inbox::MOST_IN_ROW),
                 _ => None,

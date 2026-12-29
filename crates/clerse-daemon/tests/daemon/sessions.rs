@@ -251,8 +251,10 @@ async fn the_live_settings_are_checked() {
         ("live_memory_mb", json!("3")),
         ("live_idle_secs", json!(0)),
         ("live_idle_secs", json!(86_401)),
-        ("max_agents", json!(4)),
+        ("max_agents", json!(31)),
         ("max_agents", json!(-1)),
+        ("max_agents_per_chat", json!(11)),
+        ("max_agents_per_chat", json!(-1)),
         ("figures", json!("no")),
         ("agents_may_start", json!("no")),
         ("agents_may_write", json!(1)),
@@ -269,7 +271,11 @@ async fn the_live_settings_are_checked() {
     }
     setting(&mut c, "live_memory_mb", json!(0)).await;
     setting(&mut c, "live_idle_secs", Value::Null).await;
-    setting(&mut c, "max_agents", json!(0)).await;
+    for (key, most) in [("max_agents", 30), ("max_agents_per_chat", 10)] {
+        for good in [json!(0), json!(most), Value::Null] {
+            setting(&mut c, key, good).await;
+        }
+    }
     setting(&mut c, "agents_may_start", json!(false)).await;
 }
 
