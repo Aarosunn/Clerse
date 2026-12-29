@@ -726,7 +726,7 @@ Before, every new process copied the session. So the terminal listed old copies,
 - The owner's word on `gpu-guard.sh`, which takes every build with 0.3 as a new one.
 
 ## ADR 0049: `/wipe` leaves its window to an heir, and can be undone
-2026-12-28 · accepted (owner: 24 hours to undo, only the user wipes). Built so far: the store's part (`store/wipe.rs`), the calls `chat.wipe`, `chat.unwipe` and `wipe.list` for the user's window, and the erasing after 24 hours (`features/wipe.rs`, `store/purge.rs`). The drawing, the command and moving Claude's session files to the trash are later jobs.
+2026-12-28 · accepted (owner: 24 hours to undo, only the user wipes). Built so far: the store's part (`store/wipe.rs`), the calls `chat.wipe`, `chat.unwipe` and `wipe.list` for the user's window, the erasing after 24 hours and the move of Claude's session files to the trash (`features/wipe.rs`, `store/purge.rs`, `features/trash.rs`). The drawing and the command are later jobs.
 
 **Rule.** `/wipe` hides a chat, or a branch, and puts a new empty chat, the heir, in its window. For 24 hours Undo brings the old one back. Then it is erased for good. Only the user can wipe, never an agent.
 
@@ -752,13 +752,26 @@ Before, every new process copied the session. So the terminal listed old copies,
 **The erasing** (2026-12-29). At the daemon's start and every hour, before the sweep after `/clear` (`transcripts::clean_up`), each wipe of 24 hours or more is erased.
 - **One transaction for each wipe** (`Store::erase_wipe`), and it looks again whether the wipe is still there and due. So either Undo or the erasing wins as a whole. If it fails nothing has changed, Undo still works, the other wipes go on, and the next round tries again. The log names the wipe and SQLite's code, never SQLite's words, which can quote the chat.
 - **What goes with it:** a branch the user had deleted. A branch with a wipe of its own waits for its own time.
-- **`wiped_sessions`** (migration 0014) is written in the same transaction, for the job that moves the files: each Claude session of the chat's messages, side questions and agents, with its account, login folder, the folder it ran in and the time of the wipe. A row of `replaced_sessions` moves there with the login folder it had at the `/clear`, else the 7-day sweep would delete the file for good. A session that a message or side question outside the chat names is not listed. If that is a chat that is wiped later, it is listed with that one. Listed twice, the later wipe counts.
+- **`wiped_sessions`** (migration 0014) is written in the same transaction, as the list of files to move: each Claude session of the chat's messages, side questions and agents, with its account, login folder, the folder it ran in and the time of the wipe. A row of `replaced_sessions` moves there with the login folder it had at the `/clear`, else the 7-day sweep would delete the file for good. A session that a message or side question outside the chat names is not listed. If that is a chat that is wiped later, it is listed with that one. Listed twice, the later wipe counts.
 - **While a wipe waits,** the 7-day sweep spares all its sessions, or Undo would bring back a chat without its files.
 - **In other chats** the note "Who wrote this message" loses the number and the title, and `written_by` its `chat` and `reply`. `writer` stays `chat`: the message still does not count as the user's and still runs in Auto.
 - **After the transactions** clients hear of the changed cards. Then plans that no card shows any more go, and the database's log is emptied, in every round: if another program reads the database, the next round empties it.
 
+**The files** (2026-12-29). After the erasing of each round `wipe::trash_erased` goes through `wiped_sessions` and moves each session's file and folder to the system's trash, under the gates of ADR 0015 (amendment of 2026-12-28). It reads without the database, then looks again and moves inside `while_current_sessions_stay`. A list first and files second: if a move fails or the daemon ends, the row is still there and the next round goes on.
+- **Moved or gone:** the row goes. So does the session's number on the erased messages, else `/resume` would not offer a session that the user puts back from the trash.
+- **Another program went on with it after the wipe:** the same, but the file stays. It is the user's.
+- **The row waits for the next round:** the session is open in a program or still needed, its file changed or cannot be read, there is no trash, or the project's folder or the whole `projects` folder is not there (a drive that is not mounted).
+- **Given up** (`given_up`, migration 0015): a link or something else in place of a file or folder, a name that is no UUID, a trash on another file system. This never passes by itself, so the log says it once, and nothing is copied or deleted instead. The row stays, so `/resume` still does not offer the session. A later wipe of the same session tries again.
+- **Still needed** is also a session of an erased message while a branch made from it has no finished reply and is still in that message's epoch. A branch whose own wipe waits counts, for Undo can bring it back.
+- **Never in both lists.** A `/clear` in a branch that took such a session over does not put it on `replaced_sessions`: the 7-day sweep deletes for good. It goes to the trash with the next round, without the 7 days.
+- The log holds counts, reasons and paths in the login folder, and SQLite's code, never a title or a word.
+
+**Known limits of the files.**
+- A chat's words can remain in Claude's own `tasks/<list>/` and in `/tmp/claude-<uid>/` (DRIVERS §4.5). Nothing cleans those up.
+- A deleted branch does not hold the file. If it is restored after the file went, its next message starts a new session.
+- A `projects` folder that is itself a link is given up, as the sweep after `/clear` refuses it.
+
 **What later jobs must keep**
-- **A listed session can still be needed.** An unanswered branch goes on from a session of the erased chat, and may take it over. So the job that moves the files asks `while_current_sessions_stay` first, and leaves the row if the file has to stay.
 - **Clients hear of erased cards too.** `wipe_cards` does not name them all: a card whose owner is a deleted message of the chat, or a message of one of its agents, is not in it, for the wipe leaves it as it is. The erasing looks for those itself.
 - **The inbox rests.** Messages waiting in a wiped chat are not sent. They come back with Undo and are erased with the chat. Messages it sent to others stay with them.
 - **One task list per chat.** `task_list_after` (`execution/start/plan.rs`) does not follow `branch_of` into another epoch, else two wiped branches made at the same message share a task list.

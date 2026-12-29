@@ -1,4 +1,4 @@
-use clerse_daemon::{Config, Handle, guard_with, start};
+use clerse_daemon::{Config, Handle, Trash, guard_with, start};
 use clerse_protocol::{
     ErrorCode, Event, Node, NodeStatus, Outcome, Request, Response, ServerMsg, ToolPermission,
     encode,
@@ -108,6 +108,7 @@ impl Env {
             codex_bin: self.codex_bin.clone(),
             find_agy: Arc::new(move || agy.clone().filter(|bin| bin.is_file())),
             transcripts_dir: d.join("transcripts"),
+            trash: Some(Trash::Freedesktop(d.join("Trash"))),
             agent_tools: Some(env!("CARGO_BIN_EXE_clerse-daemon").into()),
         };
         self.daemon = Some(start(config).await.expect("daemon starts"));

@@ -436,12 +436,14 @@ fn a_session_listed_again_keeps_the_later_time() {
         d.session(answer, 1, "listed");
         (d.s().record_replaced_session(1, "listed", "/p", AT)).unwrap();
         d.sql(&format!(
-            "INSERT INTO wiped_sessions (account_id, session_id, cwd, wiped_at)
-             VALUES (1, 'listed', '/p', {listed_at})"
+            "INSERT INTO wiped_sessions (account_id, session_id, cwd, wiped_at, given_up)
+             VALUES (1, 'listed', '/p', {listed_at}, 1)"
         ));
         d.wipe(chat, AT);
         erase_due(&d.app, AT + DAY);
         assert_eq!(d.listed(), [("listed".to_owned(), expected)]);
+        let is_tried_again = !d.s().sessions_to_trash().unwrap().is_empty();
+        assert_eq!(is_tried_again, listed_at < AT, "listed at {listed_at}");
         assert!(d.waiting().is_empty());
     }
 }

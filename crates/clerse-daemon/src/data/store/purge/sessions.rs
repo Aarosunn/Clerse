@@ -1,8 +1,9 @@
-use super::{Chats, messages_sql};
-use crate::data::store::DbResult;
+use super::{Chats, messages_sql, unanswered_branches_of};
+use crate::data::store::clear::window_epoch;
 use crate::data::store::projects::{PROJECT_COLS, project_from_row};
 use crate::data::store::repos::{asked_with, works_in};
-use clerse_protocol::{AccountId, ProjectId};
+use crate::data::store::{DbResult, Store};
+use clerse_protocol::{AccountId, NodeId, ProjectId};
 use rusqlite::types::Type;
 use rusqlite::{Connection, params};
 use std::collections::HashSet;
@@ -29,7 +30,8 @@ const OF_SIDE_QUESTIONS: &str =
     WHERE s.node_id IN purge AND s.claude_session_id IS NOT NULL AND a.driver = 'claude'";
 
 const KEEP_THE_LATER: &str = "ON CONFLICT (account_id, session_id) DO UPDATE
-    SET config_dir = excluded.config_dir, cwd = excluded.cwd, wiped_at = excluded.wiped_at
+    SET config_dir = excluded.config_dir, cwd = excluded.cwd, wiped_at = excluded.wiped_at,
+        given_up = 0
     WHERE excluded.wiped_at > wiped_sessions.wiped_at";
 
 struct Session {
@@ -132,4 +134,85 @@ pub(in crate::data::store) fn sessions_of_waiting_wipes(
     db.prepare(&sessions)?
         .query_map([], |r| r.get(0))?
         .collect()
+}
+
+pub(in crate::data::store) fn sessions_of_unanswered_branches(
+    db: &Connection,
+) -> DbResult<HashSet<String>> {
+    let start_from = format!(
+        "{}, {}
+         SELECT branch.id, message.session_epoch, message.claude_session_id
+         FROM unanswered branch JOIN nodes message ON message.id = branch.made_from
+         WHERE message.claude_session_id IS NOT NULL
+           AND (branch.deleted_at IS NULL OR branch.id IN (SELECT chat_id FROM wipes))",
+        messages_sql(ERASED),
+        unanswered_branches_of("sub")
+    );
+    let mut start_from = db.prepare(&start_from)?;
+    let mut rows = start_from.query([])?;
+    let mut sessions = HashSet::new();
+    while let Some(r) = rows.next()? {
+        let (branch, epoch): (NodeId, u32) = (r.get(0)?, r.get(1)?);
+        if window_epoch(db, branch)? == epoch {
+            sessions.insert(r.get(2)?);
+        }
+    }
+    Ok(sessions)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ListedSession {
+    pub account: AccountId,
+    pub config_dir: Option<String>,
+    pub session_id: String,
+    pub cwd: String,
+    pub wiped_at: i64,
+}
+
+impl Store {
+    pub(crate) fn sessions_to_trash(&self) -> DbResult<Vec<ListedSession>> {
+        let db = self.db();
+        let mut listed = db.prepare(
+            "SELECT account_id, config_dir, session_id, cwd, wiped_at FROM wiped_sessions
+             WHERE NOT given_up ORDER BY wiped_at, account_id, session_id",
+        )?;
+        let listed = listed.query_map([], |r| {
+            Ok(ListedSession {
+                account: r.get(0)?,
+                config_dir: r.get(1)?,
+                session_id: r.get(2)?,
+                cwd: r.get(3)?,
+                wiped_at: r.get(4)?,
+            })
+        })?;
+        listed.collect()
+    }
+
+    pub(crate) fn give_up_session(&self, session: &ListedSession) -> DbResult<()> {
+        self.db().execute(
+            "UPDATE wiped_sessions SET given_up = 1
+             WHERE account_id = ?1 AND session_id = ?2 AND wiped_at = ?3",
+            params![session.account, session.session_id, session.wiped_at],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn unlist_session(&self, session: &ListedSession) -> DbResult<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let gone = tx.execute(
+            "DELETE FROM wiped_sessions
+             WHERE account_id = ?1 AND session_id = ?2 AND wiped_at = ?3",
+            params![session.account, session.session_id, session.wiped_at],
+        )?;
+        if gone > 0 {
+            let forget = format!(
+                "{} UPDATE nodes SET claude_session_id = NULL, last_message_uuid = NULL
+                 WHERE account_id = ?1 AND claude_session_id = ?2 AND id IN sub",
+                messages_sql(ERASED)
+            );
+            tx.execute(&forget, params![session.account, session.session_id])?;
+        }
+        tx.commit()
+    }
 }

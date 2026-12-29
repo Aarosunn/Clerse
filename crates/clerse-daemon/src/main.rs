@@ -59,6 +59,7 @@ async fn daemon() -> ExitCode {
         codex_bin: clerse_daemon::find_codex(),
         find_agy: std::sync::Arc::new(clerse_daemon::find_agy),
         transcripts_dir: clerse_daemon::transcripts_dir(),
+        trash: clerse_daemon::Trash::of_this_system(),
         agent_tools: program,
     };
     if let Err(e) = run(config).await {
