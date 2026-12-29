@@ -726,7 +726,7 @@ Before, every new process copied the session. So the terminal listed old copies,
 - The owner's word on `gpu-guard.sh`, which takes every build with 0.3 as a new one.
 
 ## ADR 0049: `/wipe` leaves its window to an heir, and can be undone
-2026-12-28 · accepted (owner: 24 hours to undo, only the user wipes). Built so far: the store's part (`store/wipe.rs`) and the calls `chat.wipe`, `chat.unwipe` and `wipe.list` for the user's window (`features/wipe.rs`). The drawing, the command and the erasing are later jobs: nothing runs when the 24 hours are over.
+2026-12-28 · accepted (owner: 24 hours to undo, only the user wipes). Built so far: the store's part (`store/wipe.rs`), the calls `chat.wipe`, `chat.unwipe` and `wipe.list` for the user's window, and the erasing after 24 hours (`features/wipe.rs`, `store/purge.rs`). The drawing, the command and moving Claude's session files to the trash are later jobs.
 
 **Rule.** `/wipe` hides a chat, or a branch, and puts a new empty chat, the heir, in its window. For 24 hours Undo brings the old one back. Then it is erased for good. Only the user can wipe, never an agent.
 
@@ -749,8 +749,17 @@ Before, every new process copied the session. So the terminal listed old copies,
 - The wipe changes stored layouts, so it raises their revision like `canvas.set`: a window with an old layout gets `conflict` and cannot write the old number back.
 - **Clients hear of the cards.** `view.update` replaces a card's whole item, so an app that has not heard of a wipe would write the old one back. A wipe, its Undo and a `/clear` that binds cards send `view_updated` for each card they changed (`views::announce`). Where the item changed, they count as an edit of it (`Store::view_changes`), so an edit already on its way with the old item gets `conflict`. A Progress card is refused like a figure to a window that never read it.
 
+**The erasing** (2026-12-29). At the daemon's start and every hour, before the sweep after `/clear` (`transcripts::clean_up`), each wipe of 24 hours or more is erased.
+- **One transaction for each wipe** (`Store::erase_wipe`), and it looks again whether the wipe is still there and due. So either Undo or the erasing wins as a whole. If it fails nothing has changed, Undo still works, the other wipes go on, and the next round tries again. The log names the wipe and SQLite's code, never SQLite's words, which can quote the chat.
+- **What goes with it:** a branch the user had deleted. A branch with a wipe of its own waits for its own time.
+- **`wiped_sessions`** (migration 0014) is written in the same transaction, for the job that moves the files: each Claude session of the chat's messages, side questions and agents, with its account, login folder, the folder it ran in and the time of the wipe. A row of `replaced_sessions` moves there with the login folder it had at the `/clear`, else the 7-day sweep would delete the file for good. A session that a message or side question outside the chat names is not listed. If that is a chat that is wiped later, it is listed with that one. Listed twice, the later wipe counts.
+- **While a wipe waits,** the 7-day sweep spares all its sessions, or Undo would bring back a chat without its files.
+- **In other chats** the note "Who wrote this message" loses the number and the title, and `written_by` its `chat` and `reply`. `writer` stays `chat`: the message still does not count as the user's and still runs in Auto.
+- **After the transactions** clients hear of the changed cards. Then plans that no card shows any more go, and the database's log is emptied, in every round: if another program reads the database, the next round empties it.
+
 **What later jobs must keep**
-- **Clients hear of erased cards too.** The job that erases sends `view_updated` with `views::announce` for each card it changed. `wipe_cards` does not name them all: a card whose owner is a deleted message of the chat, or a message of one of its agents, is not in it, for the wipe leaves it as it is. The erasing must look for those itself.
+- **A listed session can still be needed.** An unanswered branch goes on from a session of the erased chat, and may take it over. So the job that moves the files asks `while_current_sessions_stay` first, and leaves the row if the file has to stay.
+- **Clients hear of erased cards too.** `wipe_cards` does not name them all: a card whose owner is a deleted message of the chat, or a message of one of its agents, is not in it, for the wipe leaves it as it is. The erasing looks for those itself.
 - **The inbox rests.** Messages waiting in a wiped chat are not sent. They come back with Undo and are erased with the chat. Messages it sent to others stay with them.
 - **One task list per chat.** `task_list_after` (`execution/start/plan.rs`) does not follow `branch_of` into another epoch, else two wiped branches made at the same message share a task list.
 

@@ -142,7 +142,7 @@ Agents make git worktrees themselves; Clerse watches and cleans up.
 | The daemon dies during the reply | the reply is an error, as today; the message is `sent` and not sent again. What waits is paused, `restart` |
 | The CLI dies | the reply is an error; the inbox is paused, `failed` |
 | The chat is deleted | what waits stays and is not sent; undo brings it back with the chat |
-| The chat is wiped | what waits stays and is not sent; Undo brings it back with the chat, and it goes only when the chat is erased (ADR 0049). Messages it had sent to others stay theirs, then without a link to it |
+| The chat is wiped | what waits stays and is not sent; Undo brings it back with the chat, and it goes only when the chat is erased (ADR 0049). Messages it had sent to others stay theirs, then without a link to it, and the note beside them names neither its number nor its title. Sent while it is wiped, the note has no title |
 | `/clear` | what waits comes into the fresh session |
 | The sender is gone before the message is read | it is still delivered; an answer to it is refused, "no such chat" |
 | A limit is reached | `failed`; a schedule "when my limit resets" goes on by itself |
