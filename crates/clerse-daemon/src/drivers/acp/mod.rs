@@ -59,6 +59,7 @@ pub(crate) async fn learn_models(app: &Arc<App>, cli: &Cli) {
         let connection = app.agy.get(&launch).await?;
         let options = SessionOptions {
             cwd: app.data_dir.clone(),
+            also_in: Vec::new(),
             model: None,
             effort: None,
             access: Access::Auto,

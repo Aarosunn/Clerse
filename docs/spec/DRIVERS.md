@@ -24,8 +24,8 @@ Research and proposal of 2026-12-21: what must change so that a chat can run on 
 | 4.5 | `/compact` | Claude: sent as text. Codex: its own call. Antigravity: not available |
 | 4.6 | Slash commands, skills | Claude's own list. Codex: only Clerse's commands and `/compact`; its skills are not listed |
 | 4.6 | Instruction files | No notice when a folder has only `CLAUDE.md` and the chat runs on Codex |
-| 4.6 | Folders of a chat (ADR 0047) | See "The folders Claude gets" and "The folders Codex gets" in §4.6. Antigravity gets the first repo only |
-| 4.6 | Clerse's own instructions | How to draw a figure (`features/figures.md`), while `global/figures` is not `false`; Claude and Codex also where new rules go (§4.6). Claude `--append-system-prompt`, Codex `additionalContext` of the first turn and after a change of the setting, Antigravity a second text block beside the first message. Codex and Antigravity: not tried with the real CLI (T15) |
+| 4.6 | Folders of a chat (ADR 0047) | See "The folders Claude gets", "The folders Codex gets" and "The folders Antigravity gets" in §4.6 |
+| 4.6 | Clerse's own instructions | How to draw a figure (`features/figures.md`), while `global/figures` is not `false`, and where new rules go (§4.6). Claude `--append-system-prompt`, Codex `additionalContext` of the first turn and after a change of the setting, Antigravity text blocks beside the first message. Codex and Antigravity: not tried with the real CLI (T15) |
 | 4.6 | Attachments | Text and images on both |
 | 4.7 | Side question | Both, without approvals, on the account of the newest message; on Codex read-only and without MCP servers |
 | 4.7 | Agents, `spawn_agent` | Both (ADR 0026, 0031) |
@@ -325,7 +325,7 @@ The 6 characters are a hash of the whole path, not of `cwd_key`: `h = h * 31 + c
 - Not tried: two `--settings`, so there is never more than one.
 - Read in `claude --help` (2.1.358), not tried: `--system-prompt-snapshot` is on by default. A conversation keeps the system prompt of its first request until it is compacted, also when a later start passes another text. A line that comes or changes later may then reach an old chat only after that.
 
-**The folders Codex gets** (built, ADR 0047; `also_in` in `drivers/codex/chat/open.rs`, `drivers/codex/chat/rules.rs`). It works in the chat's first repo, or in the Clerse folder when there is none.
+**The folders Codex gets** (built, ADR 0047; `Folders::also_in` in `drivers/mod.rs`, `drivers/codex/chat/rules.rs`). It works in the chat's first repo, or in the Clerse folder when there is none.
 
 | Passed | When |
 |---|---|
@@ -339,6 +339,20 @@ The 6 characters are a hash of the whole path, not of `cwd_key`: `h = h * 31 + c
 - What was told stays in the history: rules that were taken out of `AGENTS.md` are not taken back.
 - **The skills of the Clerse folder are not given to Codex.** `skills/extraRoots/set` counts for the whole app-server, so chats of other projects would get them too.
 - Tried on 2026-12-29 with Codex 0.180.0, signed out, so without a turn: it names the folders in the order they were sent, also one inside the first repo, both in `writableRoots` and in `runtimeWorkspaceRoots`; a thread opened read-only with them marks no folder as trusted; it takes the message, and a fork goes on from a history that holds it.
+
+**The folders Antigravity gets** (built, ADR 0047; `Folders::also_in` in `drivers/mod.rs`, `opening` in `drivers/acp/chat.rs`). It works in the chat's first repo, or in the Clerse folder when there is none.
+
+| Passed | When |
+|---|---|
+| the other repos in their order, then the Clerse folder, as `additionalDirectories` of `session/new`, `session/resume` and `session/fork` | there is such a folder. Without one the field is left out |
+| `session/fork` with the new `cwd` | the chat moved, and it could have gone on in the session: the message follows the session's last reply, that reply ended by itself, and it is no retry. Everything else goes along as text |
+| the line of `REPOS.md`, as a text block of its own before the user's, marked as not from the user | the first message of a new session or after a move that is no `/` command, if the chat has a repo and the project's rules go to `clerse` or `linked` |
+
+- agy reads the `AGENTS.md` of each folder itself, so Clerse does not send its text.
+- **A copy uses nothing up:** the session it was made of still goes on from the same reply, in the folder it ran in.
+- **A repo that is added or removed without a move** reaches the same session: the idle one is closed, and `session/resume` names the folders of now.
+- An agy that does not announce `sessionCapabilities.fork`, or refuses a copy, gets a moved chat as text. One that does not announce `sessionCapabilities.additionalDirectories` gets no message of a chat with more than one folder, and the reply says why.
+- Tried by hand on 2026-12-27 with agy 1.6.3: the table "Rules per CLI" in `REPOS.md`. Not tried: whether agy follows an `AGENTS.md` that is a link, and whether it lets go of a folder that `session/resume` no longer names.
 
 **Attachments.** *Today:* `user_content` (`drivers/claude/lines.rs`) builds text, image and PDF blocks. *Codex:* image by URL or local path; no PDF type. *agy:* images, PDF, audio, video. *Change:* the driver converts. For a PDF on Codex, pass the file path as text and say so on the chip. Notes and chain links are text we add: nothing changes.
 
@@ -532,7 +546,7 @@ Wire format checked against 0.179.0-alpha.5.1: recordings and pinned schema in `
 How each message is known (agy 1.6.0; `dev/fixtures/agy/` has the recordings):
 
 - Recorded: `initialize`, `session/new` and `resume` with modes, models and options, `close`, `set_config_option`, `prompt` to `end_turn` with and without token counts, the updates for text, tool calls (an edit with its diff, commands with their output), mode, options, commands, title and usage; `agy usage --json`.
-- Not recorded, but named in agy's own changelog or program: `fork` (with `_meta.jetbrains.air.fork.messageId`, since 1.5.28), `prompt` as steering, `cancel` (which also stops background work), `request_permission` with `allow_once`, `allow_always` and `reject_once`, forms for questions, the update for thought, error -32002 for a session that is gone.
+- Not recorded, but named in agy's own changelog or program: `fork` (at a message with `_meta.jetbrains.air.fork.messageId`, since 1.5.28; Clerse copies at the end only), `prompt` as steering, `cancel` (which also stops background work), `request_permission` with `allow_once`, `allow_always` and `reject_once`, forms for questions, the update for thought, error -32002 for a session that is gone.
 - Only from the public protocol: the exact fields of all those, the other stop reasons, and the `plan` update (agy's program has no such message).
 
 Proven by the recorded turn: the mode Auto that we set is in force. An edit in the folder and `cat` ran without an ask; a write outside it failed in agy's sandbox, without an ask too.

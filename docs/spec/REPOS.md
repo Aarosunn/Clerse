@@ -109,9 +109,10 @@ Tried on 2026-12-27 with Claude Code 2.1.358, Codex 0.180.0-alpha.5.1 and Antigr
 | The answers about a folder's own settings go by its path: `folder_answers`, `path` in `folder.get`, `folder.answer` and their records | built |
 | `~/.clerse`: `clerse_home`, `projects.home`, `projects.rules_go`, `project.create` | built |
 | The list of a chat: `chat_repos`, `repo.list`, `repo.add`, `repo.remove`, `chat_repos_updated`, `repos` in `branch.create`, `NodeContent.repos`, and `open_chat` in one of the repos. `open_chat` with the folder of another workspace makes the chat in that workspace, as before | built |
-| Every start works in the first repo, or in the Clerse folder: the type `Folders`, the move, `repo_missing`, the question about each folder, and old session files deleted where they ran. Without a copy: a move with Antigravity, and one after a stopped reply, go as text | built |
+| Every start works in the first repo, or in the Clerse folder: the type `Folders`, the move, `repo_missing`, the question about each folder, and old session files deleted where they ran. Without a copy: a move after a stopped reply goes as text | built |
 | Claude gets the Clerse folder, the other repos, the line and a blank project's memory (`DRIVERS.md` §4.6) | built |
 | Codex gets the Clerse folder, the other repos, the text of `AGENTS.md` and the line (`DRIVERS.md` §4.6) | built |
+| Antigravity moves with a copy and gets the Clerse folder, the other repos and the line (`DRIVERS.md` §4.6) | built |
 | **New** in the Hub asks for a name and makes a blank project | built |
 | The folder pill in the message box, its tooltip and popup; the picks of the empty box | built |
 | Everything else on this page | designed |
