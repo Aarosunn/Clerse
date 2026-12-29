@@ -1034,6 +1034,23 @@ async fn a_broken_file_and_a_refused_login_folder_hide_no_other_session() {
     assert!(why.contains("not a regular directory"), "{why}");
 }
 
+#[tokio::test]
+async fn accounts_that_share_one_projects_folder_list_its_sessions_once() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    let default = env.dir.path().join("transcripts");
+    let second = env.dir.path().join("second");
+    login_in(&mut c, &second).await;
+    std::fs::create_dir_all(&second).unwrap();
+    write_session(&default, &env.proj(), FIRST, &typed("cli", 1, "Hello"));
+    std::os::unix::fs::symlink(&default, second.join("projects")).unwrap();
+    assert_eq!(
+        listed(&mut c, pid).await,
+        json!([session(FIRST, 1, 1, "Hello")])
+    );
+}
+
 async fn not_listed(c: &mut Client, pid: i64) -> String {
     let none = c.try_ask("session.list", json!({"project_id": pid})).await;
     let (code, why) = none.expect_err("no list");

@@ -118,7 +118,20 @@ pub(crate) enum NoProjectDir {
     Refused { code: &'static str, why: String },
 }
 
-pub(crate) fn validated_project_dir(root: &Path, key: &str) -> Result<PathBuf, NoProjectDir> {
+pub(crate) fn project_dir_to_read(root: &Path, key: &str) -> Result<PathBuf, NoProjectDir> {
+    match std::fs::canonicalize(root) {
+        Ok(real_root) => project_dir_to_remove_from(&real_root, key),
+        Err(e) if e.kind() == ErrorKind::NotFound && !root.is_symlink() => {
+            Err(NoProjectDir::RootMissing)
+        }
+        Err(e) => Err(NoProjectDir::Refused {
+            code: "canonicalize_failed",
+            why: format!("could not follow {}: {e}", root.display()),
+        }),
+    }
+}
+
+fn project_dir_to_remove_from(root: &Path, key: &str) -> Result<PathBuf, NoProjectDir> {
     let refused = |code, why| Err(NoProjectDir::Refused { code, why });
     if key.is_empty() || key.contains(['/', '\\', '\0']) {
         return refused(
@@ -264,7 +277,7 @@ fn checked_session_path(
     };
     let expected_name = part.name(&canonical_uuid);
 
-    let parent = match validated_project_dir(root, key) {
+    let parent = match project_dir_to_remove_from(root, key) {
         Ok(p) => p,
         Err(NoProjectDir::RootMissing) => return Err(NoSessionPath::Gone),
         Err(NoProjectDir::ParentMissing) => return Err(NoSessionPath::ParentMissing),
