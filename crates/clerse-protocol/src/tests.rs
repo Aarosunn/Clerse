@@ -2248,7 +2248,7 @@ fn which_chats_stand_on_a_canvas_round_trips() {
         assert_eq!(serde_json::to_value(&req).unwrap(), wire);
     }
     let wire = json!({"event": "canvas_chats_updated", "canvas": {"project_id": 2, "chats": [
-        {"chat_id": 7, "folder_id": 3, "pinned": true, "used_at": 9},
+        {"chat_id": 7, "folder_id": 3, "pinned": true, "used_at": 9, "number": 5, "place": 0},
         {"chat_id": 8, "folder_id": 2, "used_at": 5}]}});
     let event: Event = serde_json::from_value(wire.clone()).unwrap();
     let Event::CanvasChatsUpdated { canvas } = &event else {
@@ -2258,6 +2258,8 @@ fn which_chats_stand_on_a_canvas_round_trips() {
         (canvas.chats[0].folder_id, canvas.chats[1].pinned),
         (3, false)
     );
+    let spots = canvas.chats.iter().map(|c| (c.number, c.place));
+    assert!(spots.eq([(Some(5), Some(0)), (None, None)]));
     assert_eq!(serde_json::to_value(&event).unwrap(), wire);
     let full = CanvasFull {
         looked_at: 1,

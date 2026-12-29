@@ -1,6 +1,6 @@
 # Five chats on a canvas
 
-Design of 2026-12-27. The decision is ADR 0046; it builds on ADR 0043 (`MESSAGES.md`, "The canvas"). Nothing of this page is built yet; the table at the end says what is.
+Design of 2026-12-27. The decision is ADR 0046; it builds on ADR 0043 (`MESSAGES.md`, "The canvas"). The table at the end says what is built.
 
 **[C]** marks a choice by Claude. Everything else the owner decided on 2026-12-27.
 
@@ -34,7 +34,7 @@ So two windows agree on numbers and places, and each spreads the plus for its ow
 
 ## Data and protocol
 
-New migration (the next free number): `canvas_chats` gets `number INTEGER NULL` (1-5) and `place INTEGER NULL` (0 middle, 1 top, 2 right, 3 bottom, 4 left), each unique per canvas where it is not null. Both are null for a chat that is not on the canvas.
+Migration 0016: `canvas_chats` gets `number INTEGER NULL` (1-5) and `place INTEGER NULL` (0 middle, 1 top, 2 right, 3 bottom, 4 left), each unique per canvas where it is not null. Both are null for a chat that is not on the canvas.
 
 `CanvasChat` gets `number` and `place`. No new call and no new event: `canvas_chats_updated` carries the whole list already.
 
@@ -93,4 +93,5 @@ One canvas per workspace; a chat with its branches and cards counts as one; help
 | Part | State |
 |---|---|
 | Which chats are on a canvas, pins, who leaves (ADR 0043) | built in the daemon; the app's part comes before anything here |
+| Numbers, places and `used_at` in the daemon, `max_canvas_chats` 1-5, the first start after the upgrade ("Data and protocol") | built in the daemon; the app does not show it yet |
 | Everything else on this page | designed |

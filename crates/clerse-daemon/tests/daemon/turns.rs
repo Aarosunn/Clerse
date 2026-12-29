@@ -1026,14 +1026,19 @@ async fn the_concurrent_turn_cap_is_a_setting_defaulting_to_ten() {
     let env = Env::new("deny").await;
     let mut c = env.client().await;
     let (pid, a) = c.setup(&env.proj()).await;
-    let room = json!({"scope": "global", "key": "max_canvas_chats", "value": 12});
-    c.call("settings.set", room).await;
+    let mut canvases = [pid; 3];
+    for (canvas, name) in canvases[1..].iter_mut().zip(["second", "third"]) {
+        let folder = env.dir.path().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        let added = c.call("project.add", json!({"path": folder})).await;
+        *canvas = added["id"].as_i64().unwrap();
+    }
     c.start(a, "1").await.unwrap();
     for n in 2..=10 {
-        let chat = c.new_chat(pid).await;
+        let chat = c.new_chat(canvases[n % 3]).await;
         c.start(chat, &n.to_string()).await.expect("ten fit");
     }
-    let next = c.new_chat(pid).await;
+    let next = c.new_chat(canvases[11 % 3]).await;
     let (code, why) = c.start(next, "11").await.unwrap_err();
     assert_eq!(code, "busy");
     assert!(why.starts_with("10 chats reply already"), "{why}");
@@ -1052,7 +1057,7 @@ async fn the_concurrent_turn_cap_is_a_setting_defaulting_to_ten() {
     }
     c.call("settings.set", set(11)).await;
     c.start(next, "11").await.expect("the eleventh chat fits");
-    let last = c.new_chat(pid).await;
+    let last = c.new_chat(canvases[12 % 3]).await;
     assert_eq!(c.start(last, "12").await.unwrap_err().0, "busy");
 }
 

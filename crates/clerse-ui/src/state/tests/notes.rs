@@ -221,6 +221,8 @@ fn a_text_without_a_chat_goes_to_the_first_chat_that_is_read() {
         folder_id: 1,
         pinned: false,
         used_at: 0,
+        number: None,
+        place: None,
     };
     let canvas = clerse_protocol::CanvasChats {
         project_id: 1,

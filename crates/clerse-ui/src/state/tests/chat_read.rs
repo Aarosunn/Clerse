@@ -11,6 +11,8 @@ fn canvas(project_id: ProjectId, chats: &[(NodeId, ProjectId)]) -> Event {
         folder_id,
         pinned: false,
         used_at: 0,
+        number: None,
+        place: None,
     };
     let chats = chats.iter().map(chat).collect();
     let canvas = CanvasChats { project_id, chats };

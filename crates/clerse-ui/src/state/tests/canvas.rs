@@ -8,6 +8,8 @@ fn canvas(chats: &[(NodeId, bool)]) -> CanvasChats {
         folder_id: 1,
         pinned,
         used_at: 0,
+        number: None,
+        place: None,
     };
     CanvasChats {
         project_id: 1,

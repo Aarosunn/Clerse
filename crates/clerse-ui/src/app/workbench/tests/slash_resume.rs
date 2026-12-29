@@ -135,6 +135,8 @@ fn canvas_holds(wb: &Entity<Workbench>, cx: &mut VisualTestContext, chats: &[Nod
         folder_id: 1,
         pinned: false,
         used_at: 0,
+        number: None,
+        place: None,
     };
     let canvas = CanvasChats {
         project_id: 1,
