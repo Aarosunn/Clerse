@@ -222,6 +222,26 @@ fn full_screen_stays_in_its_place_at_any_zoom_and_pan(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_line_of_a_full_screen_chat_is_true_at_any_zoom(cx: &mut TestAppContext) {
+    let (wb, cx) = open_chat(cx);
+    click_on(cx, "win-max-frame-1");
+    let zoom_and_line = |cx: &mut VisualTestContext| {
+        draw(cx);
+        wb.read_with(cx, |t, cx| {
+            let (line, _) = t.windows[&1].read(cx).status.clone().expect("a line");
+            (chrome::zoom_label(&t.scene, t.camera), line)
+        })
+    };
+    let mut seen = vec![zoom_and_line(cx)];
+    for _ in 0..3 {
+        click_on(cx, "bar-ZoomIn");
+        seen.push(zoom_and_line(cx));
+    }
+    let line = "full screen: zoom changes the text size; the arrows put it back";
+    assert_eq!(seen, [80, 90, 100, 110].map(|zoom| (zoom, line.to_owned())));
+}
+
+#[gpui::test]
 fn a_resize_refits_full_screen_and_keeps_its_zoom(cx: &mut TestAppContext) {
     let (wb, cx) = open_chat(cx);
     click_on(cx, "win-max-frame-1");
