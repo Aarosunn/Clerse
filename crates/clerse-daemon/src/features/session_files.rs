@@ -3,7 +3,7 @@ use super::transcripts::{self, NoProjectDir};
 use crate::App;
 use crate::data::store::{DbResult, Store};
 use crate::drivers::claude::{
-    RowOrigin, RowRead, SessionRow, is_ours, is_refused, row_origins, session_rows,
+    RowOrigin, RowRead, SessionRow, is_only_ours, is_refused, row_origins, session_rows,
 };
 use crate::errors::{internal, not_found};
 use clerse_protocol::{AccountId, Driver, ProjectId, RpcError, Session};
@@ -389,7 +389,7 @@ pub(super) fn who_wrote(path: &Path, after: Option<i64>) -> io::Result<Written> 
 }
 
 fn is_message_of_another_program(row: &RowOrigin) -> bool {
-    let is_another = (row.entrypoint.as_str()).is_some_and(|program| !is_ours(program));
+    let is_another = (row.entrypoint.as_str()).is_some_and(|program| !is_only_ours(program));
     let may_be_message = match row.kind.as_str() {
         Some("user" | "assistant") => true,
         Some("attachment") if row.is_broken && row.attachment.is_null() => true,
@@ -658,6 +658,7 @@ pub(super) struct Chat<T> {
     pub messages: Vec<Message<T>>,
     pub places: HashMap<String, Place>,
     pub gaps: Vec<usize>,
+    pub left: Vec<T>,
 }
 
 impl<T> Chat<T> {
@@ -768,7 +769,14 @@ impl<T: Clone> Thread<T> {
         let (mut open_reply, mut before_reply): (Option<usize>, _) = (None, vec![]);
         let mut refused: Vec<Option<usize>> = vec![];
         let rows = self.rows.into_iter().enumerate();
-        for (at, row) in rows.filter(|(at, _)| in_chat[*at]) {
+        let mut left = vec![];
+        for (at, row) in rows {
+            if !in_chat[at] {
+                if row.read != RowRead::Broken {
+                    left.extend(row.said.into_iter().map(|(_, kept)| kept));
+                }
+                continue;
+            }
             let written = row.written;
             let mut about = row.parent.of(at).and_then(|parent| reply_of[parent]);
             if matches!(row.parent, Parent::Missing)
@@ -857,6 +865,7 @@ impl<T: Clone> Thread<T> {
             messages,
             places,
             gaps: self.gaps,
+            left,
         }
     }
 

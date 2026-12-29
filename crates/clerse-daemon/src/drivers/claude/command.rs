@@ -86,20 +86,16 @@ pub(crate) const CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
 /// (recorded: `btw_tasks.ndjson`, `btw_fork_notasks.ndjson`).
 pub(crate) const TASK_LIST_ENV: &str = "CLAUDE_CODE_TASK_LIST_ID";
 
-static LABEL: LazyLock<OsString> =
+pub(crate) static LABEL: LazyLock<String> =
     LazyLock::new(|| entrypoint_label(std::env::var_os(ENTRYPOINT_OVERRIDE_ENV)));
 
-fn entrypoint_label(over: Option<OsString>) -> OsString {
+fn entrypoint_label(over: Option<OsString>) -> String {
     over.filter(|v| !v.is_empty())
-        .unwrap_or_else(|| ENTRYPOINT.into())
+        .map_or_else(|| ENTRYPOINT.into(), |v| v.to_string_lossy().into_owned())
 }
 
-pub(crate) fn is_ours(entrypoint: &str) -> bool {
-    is_ours_beside(&LABEL, entrypoint)
-}
-
-fn is_ours_beside(label: &OsStr, entrypoint: &str) -> bool {
-    [OsStr::new(ENTRYPOINT), label].contains(&OsStr::new(entrypoint))
+pub(crate) fn is_only_ours(entrypoint: &str) -> bool {
+    entrypoint == ENTRYPOINT
 }
 
 /// For chats and side questions alike (ADR 0010): another list is another prompt prefix, which

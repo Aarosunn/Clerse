@@ -290,6 +290,7 @@ fn told(grown: Vec<SessionMessage>, new: Vec<SessionMessage>) -> SessionMessages
     SessionMessages {
         grown,
         new,
+        left: vec![],
         something_missing: false,
         read_up_to: None,
     }

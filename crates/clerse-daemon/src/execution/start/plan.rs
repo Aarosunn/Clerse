@@ -128,7 +128,7 @@ fn origin(
 ) -> Result<Origin, RpcError> {
     let cut_short = was_cut_short(last);
     let rewound = place.caught == Some(Caught::Rewound);
-    let total_anew = point.is_none() && place.caught.is_none();
+    let total_anew = point.is_none() && !place.caught.is_some_and(Caught::hides_the_total);
     let moves = works_in != Path::new(&repos::ran_in(app, &place.project, last)?);
     let at = point.filter(|_| !cut_short);
     let goes_on = drivers::goes_on(driver);
@@ -205,34 +205,10 @@ pub(super) fn plan(
         check_effort(e)?;
     }
     let account = options.account_id.unwrap_or(target.account_id);
-    let mode = match asked.new_window {
-        Some(branch) => branch.mode,
-        None => match place.head {
-            Some(head) => mode::for_window(&app.store, head, account)?,
-            None => mode::for_account(&app.store, target.id, account)?,
-        },
-    };
-    let by = match &asked.words {
-        Words::Message(_, written) => Some(written.by).filter(|by| by.writer != Writer::Owner),
-        Words::Resend(None) => target.content.written_by,
-        Words::Send(_) | Words::Saved(..) | Words::Resend(Some(_)) => None,
-    };
+    let mode = mode_now(app, place, asked, account)?;
+    let by = written_by(place, asked);
     let typed = never_a_command_of_another(by, &prompt);
-    let shell = if place.resend {
-        target.content.shell_id
-    } else {
-        asked.shell
-    };
-    let writer = by.map(|by| by.writer);
-    let writer = if shell.is_some() || writer == Some(Writer::Clerse) {
-        last_writer(app, &place.chain)?
-    } else {
-        writer
-    };
-    let mode = match writer {
-        Some(Writer::Chat | Writer::Unknown) => PermissionMode::Auto,
-        Some(Writer::Owner | Writer::Clerse) | None => mode,
-    };
+    let shell = told_shell(place, asked);
     let task_list = task_list_after(app, &place.chain, target.id, epoch, account)?;
     let cli = accounts::cli(app, account)?;
     check_mode(cli.driver, mode)?;
@@ -264,12 +240,12 @@ pub(super) fn plan(
     let tip = (last.map(|id| app.store.get_node(id)).transpose())
         .map_err(internal)?
         .flatten();
-    let session = history.session(tip.as_ref());
     let point = tip.as_ref().map(|tip| app.store.resume_point(tip.id));
     let point = point.transpose().map_err(internal)?.flatten();
     let is_from_the_terminal = point.is_some();
+    let session = history.session(tip.as_ref(), point.is_some());
     let cost_base = match &session {
-        Some(_) if place.caught.is_some() => None,
+        Some(_) if place.caught.is_some_and(Caught::hides_the_total) => None,
         Some(sid) => app.store.session_cost_base(sid).map_err(internal)?,
         None => Some(0.0),
     };
@@ -389,6 +365,46 @@ pub(super) fn plan(
         note,
         reuse,
     })
+}
+
+pub(super) fn mode_now(
+    app: &App,
+    place: &Place,
+    asked: &Request,
+    account: AccountId,
+) -> Result<PermissionMode, RpcError> {
+    let mode = match asked.new_window {
+        Some(branch) => branch.mode,
+        None => match place.head {
+            Some(head) => mode::for_window(&app.store, head, account)?,
+            None => mode::for_account(&app.store, place.target.id, account)?,
+        },
+    };
+    let writer = written_by(place, asked).map(|by| by.writer);
+    let writer = if told_shell(place, asked).is_some() || writer == Some(Writer::Clerse) {
+        last_writer(app, &place.chain)?
+    } else {
+        writer
+    };
+    Ok(match writer {
+        Some(Writer::Chat | Writer::Unknown) => PermissionMode::Auto,
+        Some(Writer::Owner | Writer::Clerse) | None => mode,
+    })
+}
+
+fn written_by(place: &Place, asked: &Request) -> Option<WrittenBy> {
+    match &asked.words {
+        Words::Message(_, written) => Some(written.by).filter(|by| by.writer != Writer::Owner),
+        Words::Resend(None) => place.target.content.written_by,
+        Words::Send(_) | Words::Saved(..) | Words::Resend(Some(_)) => None,
+    }
+}
+
+fn told_shell(place: &Place, asked: &Request) -> Option<ShellId> {
+    match place.resend {
+        true => place.target.content.shell_id,
+        false => asked.shell,
+    }
 }
 
 fn never_a_command_of_another(by: Option<WrittenBy>, text: &str) -> String {

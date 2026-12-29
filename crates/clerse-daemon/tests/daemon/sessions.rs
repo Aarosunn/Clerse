@@ -2379,3 +2379,32 @@ async fn when_the_row_of_our_last_reply_is_damaged_the_reply_says_unread() {
         assert_eq!(why, (json!("unread"), false), "goes on: {goes_on}");
     }
 }
+
+#[tokio::test]
+async fn what_the_terminal_said_after_a_stopped_reply_of_ours_is_added_below_it() {
+    let env = with_uuids("allow", "").await;
+    let mut c = env.client().await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
+    let (pid, _, a1, mut file) = chat_with_a_file(&env, &mut c).await;
+    let a2 = cut_off(&env, &mut c, a1, "two").await;
+    file.asks("clerse", "two");
+    file.terminal("not this", "gone back from");
+    file.last = Some("asked-2".into());
+    file.terminal("three", "third");
+    let a4 = c.turn(a2, "four").await;
+    let line = "one, clerse-ok, two, clerse-ok, three, third, four, clerse-ok";
+    assert_eq!(said(&mut c, pid, a4).await.join(", "), line);
+    goes_on_in(&env.argv(2), &file.session);
+}
+
+#[tokio::test]
+async fn a_session_that_can_be_resumed_without_its_file_keeps_its_cost() {
+    let env = with_totals([0.01, 0.05, 0.06]).await;
+    let mut c = env.client().await;
+    let (pid, _, a1, file) = chat_with_a_file(&env, &mut c).await;
+    std::fs::remove_file(&file.path).unwrap();
+    let a2 = c.turn(a1, "two").await;
+    goes_on_in(&env.argv(1), &file.session);
+    let cost = content(&mut c, pid, a2).await["cost_usd"].as_f64().unwrap();
+    assert!((cost - 0.04).abs() < 1e-9, "{cost}");
+}

@@ -30,7 +30,7 @@ use message::Written;
 pub(crate) use message::start_message_turn;
 pub(crate) use own::{AgentTask, start_agent_turn};
 pub(in crate::execution) use own::{NoPlace, OwnPlace, own_place, start_own_turn};
-use plan::{DENY_NOTE, Plan, one_time_notes, plan, task_list_of};
+use plan::{DENY_NOTE, Plan, mode_now, one_time_notes, plan, task_list_of};
 pub(crate) use plan::{root_of, setting_str, task_list_id};
 use store::{Stored, store};
 
@@ -301,9 +301,11 @@ fn store_planned(
 ) -> Result<Stored, RpcError> {
     let _mode_order = app.mode_changes();
     let _clear_order = app.clear_changes();
-    if let Some(reply) = plan.goes_on_once_from()
-        && (app.store.resume_point(reply).map_err(internal)?).is_none()
-    {
+    let has_gone_on = match plan.goes_on_once_from() {
+        Some(reply) => (app.store.resume_point(reply).map_err(internal)?).is_none(),
+        None => false,
+    };
+    if has_gone_on || mode_now(app, place, &asked, plan.account)? != plan.mode {
         *plan = self::plan(app, place, plan.epoch, &asked, plan.setup.folders.clone())?;
     }
     store(app, place, plan, asked.attachments, slot)

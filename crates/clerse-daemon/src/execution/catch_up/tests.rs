@@ -182,3 +182,17 @@ fn the_session_of_another_cli_is_not_looked_for() {
     chat.catches_up(chat.reply).0.expect("it is there");
     assert_eq!(catch_up(&chat.app, &chat.project, &last), None);
 }
+
+#[test]
+fn a_session_without_a_file_is_gone_and_one_without_a_real_id_is_not_looked_for() {
+    let chat = Chat::new();
+    let gone = catch_up(&chat.app, &chat.project, &chat.node(chat.reply));
+    assert_eq!(gone, Some((chat.reply, Caught::Gone)));
+    assert_eq!(Caught::Gone.note(), None);
+    assert!(!Caught::Gone.fits_its_process());
+
+    let mut reply = chat.node(chat.reply);
+    reply.claude_session_id = Some("no-uuid".into());
+    chat.app.store.save_node(&reply).unwrap();
+    assert_eq!(catch_up(&chat.app, &chat.project, &reply), None);
+}

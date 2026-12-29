@@ -165,15 +165,6 @@ fn the_entrypoint_override_is_honoured() {
     assert_eq!(entrypoint_label(None), "clerse");
 }
 
-#[test]
-fn what_we_wrote_is_ours_under_the_name_in_use_and_under_the_usual_one() {
-    let ours = |label: &str| {
-        ["clerse", "sdk-ts", "cli", ""].map(|by| is_ours_beside(OsStr::new(label), by))
-    };
-    assert_eq!(ours("clerse"), [true, false, false, false]);
-    assert_eq!(ours("sdk-ts"), [true, true, false, false]);
-}
-
 #[tokio::test]
 async fn an_inherited_entrypoint_is_replaced() {
     let mut cmd = Command::new("sh");

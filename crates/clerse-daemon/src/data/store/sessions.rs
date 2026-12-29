@@ -2,6 +2,7 @@ use super::clear::{line_tip, shown_in};
 use super::nodes::{ends_session_on, resume_point_on};
 use super::outputs::keep_output_on;
 use super::{DbResult, Store, attachments, insert_node_on, save_node_on};
+use crate::drivers::claude::is_only_ours;
 use crate::drivers::event::Woke;
 use crate::features::attachments::new_attachment;
 use crate::{SessionMessage, SessionMessages, SessionReply, SessionSaid};
@@ -13,6 +14,9 @@ use std::collections::BTreeMap;
 
 const IS_LAST_OF_A_REPLY: &str = "SELECT EXISTS (
     SELECT 1 FROM nodes WHERE claude_session_id = ?1 AND last_message_uuid = ?2)";
+
+const LABEL_SCOPE: &str = "claude_label";
+const OUR_LABELS: &str = "SELECT key FROM settings WHERE scope = ?1";
 
 const BEGUN_AT: &str = "SELECT id FROM nodes
     WHERE claude_session_id = ?1 AND created_at = ?2 AND last_message_uuid IS NOT NULL";
@@ -38,7 +42,26 @@ pub(crate) enum Added {
     WentOn,
 }
 
+pub(crate) struct OurLabels(Vec<String>);
+
+impl OurLabels {
+    pub(crate) fn has(&self, entrypoint: Option<&str>) -> bool {
+        entrypoint.is_some_and(|by| is_only_ours(by) || self.0.iter().any(|label| label == by))
+    }
+}
+
 impl Store {
+    pub(crate) fn remember_label(&self, label: &str) -> DbResult<()> {
+        if is_only_ours(label) {
+            return Ok(());
+        }
+        self.set_setting(LABEL_SCOPE, label, &true.into())
+    }
+
+    pub(crate) fn our_labels(&self) -> DbResult<OurLabels> {
+        our_labels_on(&self.db())
+    }
+
     pub(crate) fn session_end(&self, reply: NodeId) -> DbResult<Option<SessionEnd>> {
         self.session_end_on(&self.db(), reply)
     }
@@ -53,17 +76,14 @@ impl Store {
         if self.session_end_on(&tx, end.reply)?.as_ref() != Some(end) {
             return Ok(Added::WentOn);
         }
+        let ours = our_labels_on(&tx)?;
+        let is_foreign = |message: &SessionMessage| message.is_foreign(&ours);
         let mut rewritten = vec![];
-        for grown in read.grown.into_iter().filter(SessionMessage::is_foreign) {
+        for grown in read.grown.into_iter().filter(is_foreign) {
             rewritten.extend(self.grow_on(&tx, &end.session, grown)?);
         }
-        let is_first_foreign = read.new.first().is_some_and(SessionMessage::is_foreign);
-        let new = up_to_the_last_uuid(
-            read.new
-                .into_iter()
-                .filter(SessionMessage::is_foreign)
-                .collect(),
-        );
+        let is_first_foreign = read.new.first().is_some_and(is_foreign);
+        let new = up_to_the_last_uuid(read.new.into_iter().filter(is_foreign).collect());
         let mut new = new.into_iter().peekable();
         let last = self.node_on(&tx, end.reply)?;
         if is_first_foreign
@@ -166,6 +186,12 @@ impl Store {
         rewrite_on(db, node, Some(uuid), at, *reply)?;
         Ok(Some(id))
     }
+}
+
+fn our_labels_on(db: &Connection) -> DbResult<OurLabels> {
+    let mut labels = db.prepare_cached(OUR_LABELS)?;
+    let labels = labels.query_map([LABEL_SCOPE], |r| r.get(0))?;
+    Ok(OurLabels(labels.collect::<DbResult<_>>()?))
 }
 
 fn up_to_the_last_uuid(mut messages: Vec<SessionMessage>) -> Vec<SessionMessage> {

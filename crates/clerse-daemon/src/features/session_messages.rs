@@ -2,8 +2,9 @@ use super::session_files::{
     Message, Says, Thread, Typed, entrypoint, open_session, read_rows, timestamp_ms, what_it_says,
     without_paste_tags,
 };
+use crate::data::store::OurLabels;
 use crate::drivers::claude::{
-    CliEvent, SessionRow, classify, is_ours, kept_and_whole, session_events, stopped_by_words,
+    CliEvent, SessionRow, classify, kept_and_whole, session_events, stopped_by_words,
 };
 use crate::execution::first_part::first_part;
 use clerse_protocol::{
@@ -25,8 +26,16 @@ pub enum SessionRead {
 pub struct SessionMessages {
     pub grown: Vec<SessionMessage>,
     pub new: Vec<SessionMessage>,
+    pub left: Vec<LeftRow>,
     pub something_missing: bool,
     pub read_up_to: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LeftRow {
+    pub uuid: Option<String>,
+    pub entrypoint: Option<String>,
+    pub is_typed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -68,12 +77,21 @@ pub fn read_session_messages(
     }
     let read_up_to = (chat.places.into_iter()).max_by_key(|(_, place)| place.written);
     let is_new = |written: usize| known.is_none_or(|known| written > known);
+    let left = (chat.left.into_iter())
+        .filter(|row| is_new(row.written))
+        .map(|row| LeftRow {
+            is_typed: matches!(row.said, Kept::Person { .. }),
+            uuid: row.uuid,
+            entrypoint: row.entrypoint,
+        })
+        .collect();
     let (new, grown): (Vec<_>, Vec<_>) = (chat.messages.into_iter())
         .filter(|message| is_new(message.last))
         .partition(|message| is_new(message.first));
     Ok(SessionRead::Messages(SessionMessages {
         grown: grown.into_iter().map(SessionMessage::of).collect(),
         new: new.into_iter().map(SessionMessage::of).collect(),
+        left,
         something_missing: chat.gaps.into_iter().any(is_new),
         read_up_to: read_up_to.map(|(uuid, _)| uuid),
     }))
@@ -270,8 +288,8 @@ fn picture(block: &Value, number: usize) -> Option<AttachmentInput> {
 }
 
 impl SessionMessage {
-    pub(crate) fn is_foreign(&self) -> bool {
-        !self.entrypoint.as_deref().is_some_and(is_ours)
+    pub(crate) fn is_foreign(&self, ours: &OurLabels) -> bool {
+        !ours.has(self.entrypoint.as_deref())
     }
 
     fn of(message: Message<KeptRow>) -> Self {
@@ -2192,6 +2210,14 @@ mod tests {
         for not_there in ["u2", "never-was"] {
             assert_eq!(session.after(not_there), SessionRead::AfterNotInChat);
         }
+
+        let left = |read: SessionMessages| -> Vec<_> {
+            let rows = read.left.into_iter();
+            rows.map(|row| (row.uuid.unwrap(), row.is_typed)).collect()
+        };
+        assert_eq!(left(messages("a2")), [("u2".to_owned(), true)]);
+        assert_eq!(left(messages("a3")), []);
+        assert_eq!(left(session.read()), [("u2".to_owned(), true)]);
     }
 
     #[test]

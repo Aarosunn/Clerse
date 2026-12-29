@@ -60,7 +60,7 @@ pub(crate) use repos::FirstRepos;
 #[cfg(test)]
 use schema::schema_version;
 use schema::{MIGRATIONS, migrate_and, refuse_foreign, refuse_newer};
-pub(crate) use sessions::Added;
+pub(crate) use sessions::{Added, OurLabels, SessionEnd};
 use settings::mark_head_on;
 pub(crate) use shells::ShellEnd;
 use tokio::sync::Notify;
