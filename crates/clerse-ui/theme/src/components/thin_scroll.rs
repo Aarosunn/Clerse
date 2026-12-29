@@ -14,8 +14,9 @@ pub struct ScrollShown {
 
 impl ScrollShown {
     pub fn observe(&mut self, offset: f32, now_ms: f64) -> bool {
-        if self.offset.replace(offset).is_some_and(|o| o != offset) {
-            self.moved_at = Some(now_ms);
+        let was = *self.offset.get_or_insert(offset);
+        if (offset - was).abs() > 0.5 {
+            (self.offset, self.moved_at) = (Some(offset), Some(now_ms));
         }
         self.moved_at
             .is_some_and(|t| now_ms - t < motion::LIST_THUMB_MS as f64)
@@ -42,6 +43,7 @@ pub struct ThinScroll {
     id: ElementId,
     handle: ScrollHandle,
     wrap: Div,
+    inset: f32,
 }
 
 pub fn thin_scroll(
@@ -54,6 +56,14 @@ pub fn thin_scroll(
         id: id.into(),
         handle,
         wrap: wrap.relative().child(body),
+        inset: 0.,
+    }
+}
+
+impl ThinScroll {
+    pub fn inset(mut self, design_px: f32) -> Self {
+        self.inset = design_px;
+        self
     }
 }
 
@@ -62,7 +72,8 @@ impl RenderOnce for ThinScroll {
         let seen = window.use_keyed_state(self.id, cx, |_, _| {
             <(ScrollShown, motion::Redraw)>::default()
         });
-        let scrolled = -f32::from(self.handle.offset().y);
+        let k = f32::from(window.rem_size()) / 16.;
+        let scrolled = -f32::from(self.handle.offset().y) / k;
         let now = motion::now_ms();
         let (shown, left, redraw) = seen.update(cx, |(s, redraw), _| {
             (s.observe(scrolled, now), s.left(now), redraw.clone())
@@ -71,17 +82,18 @@ impl RenderOnce for ThinScroll {
             return self.wrap;
         }
         redraw.after(left, window, cx);
-        let span = thumb_span(
-            f32::from(self.handle.bounds().size.height),
-            f32::from(self.handle.max_offset().height),
-            scrolled,
-        );
+        let view = f32::from(self.handle.bounds().size.height) / k;
+        let over = f32::from(self.handle.max_offset().y) / k;
+        let track = view - 2. * self.inset;
+        let part = track / view;
+        let span = thumb_span(track, over * part, scrolled * part);
+        let inset = self.inset;
         self.wrap.children(span.map(|(top, h)| {
             div()
                 .debug_selector(|| "list-thumb".into())
                 .absolute()
                 .right(u(3.))
-                .top(u(top))
+                .top(u(inset + top))
                 .w(u(THIN_THUMB_W))
                 .h(u(h))
                 .rounded(u(THIN_THUMB_W / 2.))

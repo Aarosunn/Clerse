@@ -1,8 +1,9 @@
 use super::*;
+use crate::components::AgentLook;
 
 #[test]
 fn colours_match_handoff_table() {
-    let table: [(&str, u32, u32); 20] = [
+    let table: [(&str, u32, u32); 19] = [
         ("FRAME", FRAME, 0x2F221E),
         ("FRAME_A", FRAME_A, 0x2F221E80),
         ("CANVAS", CANVAS, 0x161211),
@@ -21,11 +22,128 @@ fn colours_match_handoff_table() {
         ("ACCENT_TEXT", ACCENT_TEXT, 0xE0A08C),
         ("SUCCESS", SUCCESS, 0x8DB592),
         ("DANGER", DANGER, 0xDA8A7E),
-        ("LINE_BRANCH", LINE_BRANCH, 0x8C4A3E),
         ("WINDOW_HAIRLINE", WINDOW_HAIRLINE, 0x3B3634),
     ];
     for (name, got, want) in table {
         assert_eq!(got, want, "{name}");
+    }
+}
+
+fn over_canvas(clear: u32) -> u32 {
+    let part = |c: u32, shift: u32| ((c >> shift) & 0xFF) as f32;
+    let a = part(clear, 0) / 255.;
+    let mixed = |shift: u32| part(clear >> 8, shift) * a + part(CANVAS, shift) * (1. - a);
+    let channels = [16, 8, 0].map(|shift| (mixed(shift).round() as u32) << shift);
+    channels.into_iter().sum()
+}
+
+#[test]
+fn codex_and_antigravity_have_the_settled_colours() {
+    let table = [
+        (
+            (CODEX_COLOURS, AgentLook::Codex),
+            [0x5350B4, 0xF0F1FA],
+            [0xF2F2F2, 0x161211, 0xFFFFFF],
+            [0x181418, 0x2E2B52],
+            [0x1F1F23, 0x36363B, 0x292A2E],
+        ),
+        (
+            (ANTIGRAVITY_COLOURS, AgentLook::Antigravity),
+            [0x3B78D8, 0xEDF2FA],
+            [0x3B78D8, 0xEDF2FA, 0x4784E6],
+            [0x171619, 0x253B61],
+            [0x1E2023, 0x34373B, 0x282A2E],
+        ),
+    ];
+    for ((own, agent), bar, send, area, greys) in table {
+        assert_eq!([own.bar, own.title], bar, "{agent:?}: the bar");
+        let button = [own.send, own.send_ink, own.send_hover];
+        assert_eq!(button, send, "{agent:?}: the Send button");
+        let section = [over_canvas(own.section_a), own.section_line];
+        assert_eq!(section, area, "{agent:?}: the area");
+        let window = [CHAT_WINDOW, BRANCH_WINDOW].map(|of| agent.grey(of));
+        assert_eq!(window, [greys[0]; 2], "{agent:?}: the window");
+        let line = [CHAT_LINE, CLAY_HAIRLINE].map(|of| agent.grey(of));
+        assert_eq!(line, [greys[1]; 2], "{agent:?}: its line, picked or not");
+        let card = agent.grey(PERM_CARD_LINE);
+        assert_eq!(card, greys[1], "{agent:?}: the line of a card");
+        let boxes = [CHAT_BOX, PILL_FOCUS, BUBBLE_FILL].map(|of| agent.grey(of));
+        assert_eq!(boxes, [greys[2]; 3], "{agent:?}: the box and a message");
+        assert_eq!([own.key, own.key_ink], bar, "{agent:?}: the key cap");
+    }
+}
+
+#[test]
+fn a_claude_chat_keeps_its_colours() {
+    let own = CLAUDE_COLOURS;
+    let bar_and_button = [own.bar, own.title, own.send, own.send_ink, own.send_hover];
+    assert_eq!(bar_and_button, [BRICK, CREAM, BRICK, CREAM, SEND_HOVER]);
+    assert_eq!([own.key, own.key_ink], [ACCENT, MODE_INSERT_TEXT]);
+    let section = [own.section_a, own.section_line];
+    assert_eq!(section, [SECTION_BOX_A, SECTION_LINE]);
+    let greys = [
+        (CHAT_WINDOW, 0x221E1D),
+        (BRANCH_WINDOW, 0x221D1C),
+        (CHAT_LINE, 0x3B3634),
+        (CLAY_HAIRLINE, 0x2F2824),
+        (CHAT_BOX, 0x2D2826),
+        (PILL_FOCUS, 0x302B29),
+        (BUBBLE_FILL, 0x2E2927),
+        (CHAT_PILL_HOVER, MODE_PILL_HOVER),
+        (RAISED_CARD, 0x2A2523),
+        (RAISED_CARD_OPEN, 0x2C2725),
+        (MENU_LINE, 0x35302E),
+        (CTX_PANEL_BG, 0x272221),
+        (CTX_PANEL_BORDER, 0x35302E),
+        (CTX_TRACK, 0x221E1D),
+        (CTX_HATCH, 0x4A4542),
+        (CTX_SWATCH_BORDER, 0x45423F),
+        (CHAT_RULE, 0x24201F),
+        (TOOL_SPIN_TRACK, 0x4C4643),
+        (PLAN_RING_TRACK, 0x403A38),
+        (FIGURE_PANEL, 0x1D1918),
+        (FIGURE_CELL_LINE, 0x514B48),
+        (FIGURE_MARKED, 0x453833),
+        (FIGURE_LINE_HOVER, 0x5C5652),
+        (LEFT_POPUP_LINE, 0x3B3634),
+        (LEFT_POPUP_LINE_FOCUS, 0x5C5652),
+        (LEFT_POPUP_X_HOVER, 0x2E2927),
+        (VIEWS_DOT_IDLE, 0x5A5450),
+        (TOOLS_ROW_HOVER, 0x292423),
+        (TOOLS_ROW_PICKED, 0x2E2927),
+        (SIDE_ROW_HOVER, 0x2B2A29),
+        (SIDE_ROW_ON, 0x1C1A19),
+        (BTW_INPUT, 0x2C2725),
+        (BTW_INPUT_FOCUS, 0x302B29),
+        (HISTORY_ROW_HOVER, 0x2E2927),
+        (HISTORY_ROW_OPEN, 0x1D1918),
+        (HISTORY_ACTION_HOVER, 0x373230),
+        (RADIAL_BADGE, 0x3A3533),
+        (FAN_BUTTON_FILL, 0x2C2725),
+        (FAN_BUTTON_LINE, 0x3B3634),
+        (FAN_BUTTON_HOVER, 0x373230),
+        (FAN_BUTTON_ON, 0x3C3735),
+        (FAN_BUTTON_ON_LINE, 0x5C5652),
+        (PERM_CARD_BG, 0x272221),
+        (PERM_CARD_LINE, 0x5A3A32),
+        (PERM_CARET, 0xE0A08C),
+        (PERM_LAST_SECONDS, 0xE07A5F),
+        (WAIT_KBD, 0x45403D),
+        (PERM_DIFF_BG, 0x1C1817),
+        (PERM_DIFF_GAP, 0x201C1B),
+        (CHECKBOX_BORDER, 0x4D4744),
+        (FORMULA_UNREAD, 0x393532),
+        (QUOTE_LINE, 0x5A5450),
+        (CHAT_RAISED, 0x2C2725),
+        (CHAT_CONTROL, 0x35302E),
+        (STACK_TAB_FILL, 0x262422),
+        (STACK_TAB_HOVER_FILL, 0x2F2C2A),
+        (STACK_X_HOVER_BG, 0x45403D),
+        (SHELL_SURFACE, 0x121110),
+    ];
+    for (grey, was) in greys {
+        assert_eq!(AgentLook::Claude.grey(grey), was);
+        assert_eq!(AgentLook::Other.grey(grey), was);
     }
 }
 

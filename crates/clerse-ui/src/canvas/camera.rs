@@ -2,6 +2,7 @@ use clerse_protocol::{NodeId, ProjectId};
 
 use super::fit::{BAR_DEPTH, CRUMB_DEPTH, MapAsk, initial_camera, popout_start, popouts};
 use crate::canvas::scene::{Rect, WinId};
+use crate::canvas::section;
 
 pub(super) const MARGIN: f32 = 16.;
 
@@ -53,6 +54,11 @@ pub fn chat_fit_box(section: Rect) -> Rect {
 }
 
 pub const CAM_FIT_KEEP_MIN: f32 = 0.7;
+
+pub fn gone_along(cam: ((f32, f32), f32), down: f32) -> ((f32, f32), f32) {
+    let ((x, y), zoom) = cam;
+    ((x, y - down * zoom), zoom)
+}
 
 pub fn cam_fit(r: Rect, c: Rect) -> ((f32, f32), f32) {
     cam_fit_with(r, c, None)
@@ -154,14 +160,15 @@ const HOME_TOP: f32 = 122.;
 const HOME_BOTTOM: f32 = 78.;
 const HEAD_ROOM: f32 = HOME_TOP - CRUMB_DEPTH / ZOOM_HOME;
 const FOOT_ROOM: f32 = HOME_BOTTOM - BAR_DEPTH / ZOOM_HOME;
+const SIDE_ROOM: f32 = 28.;
 
 fn between_bars(c: Rect) -> f32 {
     c.h - CRUMB_DEPTH - BAR_DEPTH
 }
 
 fn room_zoom(chat: Rect, c: Rect) -> f32 {
-    let (h, frame) = (between_bars(c), super::section::around(chat));
-    ((c.w - 2. * MARGIN) / frame.w)
+    let h = between_bars(c);
+    ((c.w - 2. * MARGIN) / (chat.w + 2. * SIDE_ROOM))
         .min(h / (HEAD_ROOM + chat.h + FOOT_ROOM))
         .min((h - MARGIN) / (HEAD_ROOM + chat.h))
         .max(ZOOM_MIN)
@@ -178,7 +185,8 @@ fn centred(chat: Rect, c: Rect, zoom: f32) -> ((f32, f32), f32) {
     (pan, zoom)
 }
 
-pub fn start_camera(chat: Rect, c: Rect, held_zoom: Option<f32>) -> ((f32, f32), f32) {
+pub fn start_camera(section: Rect, c: Rect, held_zoom: Option<f32>) -> ((f32, f32), f32) {
+    let chat = section::inside(section);
     let room = room_zoom(chat, c);
     let held = held_zoom.filter(|z| *z >= CAM_FIT_KEEP_MIN);
     if room < ZOOM_HOME - 1e-3 {
@@ -221,9 +229,9 @@ pub struct Follow {
 }
 
 impl Follow {
-    pub fn start(&mut self, chat: Rect, c: Rect, held_zoom: Option<f32>) -> ((f32, f32), f32) {
-        let camera = start_camera(chat, c, held_zoom);
-        let at = (chat.x, chat.y);
+    pub fn start(&mut self, section: Rect, c: Rect, held_zoom: Option<f32>) -> ((f32, f32), f32) {
+        let camera = start_camera(section, c, held_zoom);
+        let at = (section.x, section.y);
         self.start = Some(Start {
             camera,
             at,
@@ -232,9 +240,9 @@ impl Follow {
         camera
     }
 
-    pub fn found_at_start(&mut self, camera: ((f32, f32), f32), chat: Rect, c: Rect) {
-        if same_camera(camera, start_camera(chat, c, None)) {
-            self.start(chat, c, None);
+    pub fn found_at_start(&mut self, camera: ((f32, f32), f32), section: Rect, c: Rect) {
+        if same_camera(camera, start_camera(section, c, None)) {
+            self.start(section, c, None);
         }
     }
 
@@ -273,10 +281,13 @@ impl Follow {
             };
             moved = (pan, zoom) != (start, start_zoom);
         }
-        if t.fresh && (self.fitted || self.centred != t.project) {
+        if t.fresh
+            && let Some(section) = t.section
+            && (self.fitted || self.centred != t.project)
+        {
             self.centred = t.project;
             self.fitted = false;
-            (pan, zoom) = self.start(t.rect, c, None);
+            (pan, zoom) = self.start(section, c, None);
             moved = true;
         }
         let key = (t.node, t.win, t.requests);
@@ -303,6 +314,16 @@ impl Follow {
 }
 
 impl Follow {
+    pub fn go_along(&mut self, down: f32) {
+        if let Some(r) = &mut self.rect {
+            r.y += down;
+        }
+        if let Some(s) = &mut self.start {
+            s.camera = gone_along(s.camera, down);
+            s.at.1 += down;
+        }
+    }
+
     pub fn track(&mut self, t: Target) {
         self.key = Some((t.node, t.win, t.requests));
         self.rect = Some(t.rect);
@@ -378,6 +399,10 @@ impl Glide {
         let ((fx, fy), fz) = self.from;
         let ((tx, ty), tz) = self.to;
         ((lerp(fx, tx), lerp(fy, ty)), lerp(fz, tz))
+    }
+    pub fn go_along(&mut self, down: f32) {
+        self.from = gone_along(self.from, down);
+        self.to = gone_along(self.to, down);
     }
     pub fn done(&self, now_ms: f64) -> bool {
         now_ms >= self.start_ms + self.dur_ms
@@ -571,25 +596,21 @@ mod tests {
     }
 
     fn new_chat() -> Rect {
-        let (w, h) = crate::canvas::layout::NEW_CHAT;
-        Rect {
-            x: 382.,
-            y: 124.,
-            w,
-            h,
-        }
+        let size = crate::canvas::layout::NEW_CHAT;
+        let home = section::Home::new(size, false);
+        section::frame(&home.layout(1, (368., 112.)))
     }
 
-    fn sees_new_chat(chat: Rect, (pan, zoom): ((f32, f32), f32), c: Rect) {
-        let frame = crate::canvas::section::around(chat);
+    fn sees_new_chat(frame: Rect, (pan, zoom): ((f32, f32), f32), c: Rect) {
         let (x0, y0) = (pan.0 + frame.x * zoom, pan.1 + frame.y * zoom);
         let (x1, y1) = (x0 + frame.w * zoom, y0 + frame.h * zoom);
-        let title = 24. * zoom;
+        let title = clerse_theme::tokens::SECTION_TAB * zoom;
         assert!(x0 >= c.x + MARGIN - 0.01, "left {x0}");
         assert!(x1 <= c.x + c.w - MARGIN + 0.01, "right {x1}");
         assert!(y0 - title >= c.y + CRUMB_DEPTH - 0.01, "top {y0}");
         assert!(y1 <= c.y + c.h - BAR_DEPTH + 0.01, "bottom {y1}");
         assert!((x0 + x1 - 2. * c.x - c.w).abs() < 0.01, "centred");
+        let chat = section::inside(frame);
         assert_eq!(reveal(chat, pan, zoom, c, false), (0., 0.));
     }
 
@@ -832,6 +853,45 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_the_camera_went_along_with_is_not_followed_again() {
+        let mut f = Follow::default();
+        let mut pan = (0., -600.);
+        f.track(target(5, MAIN));
+        f.opened = Some(Some(1));
+        let up = Rect {
+            y: MAIN.y - 600.,
+            ..MAIN
+        };
+        assert!(
+            f.clone().step(target(5, up), pan, 1., C, false).is_none(),
+            "out of view before it moved"
+        );
+        (pan, _) = gone_along((pan, 1.), -600.);
+        assert!(
+            f.clone().step(target(5, up), pan, 1., C, false).is_some(),
+            "its old place is in view now"
+        );
+        f.go_along(-600.);
+        assert_eq!(f.step(target(5, up), pan, 1., C, false), None);
+    }
+
+    #[test]
+    fn a_start_that_went_along_still_follows_the_window_to_another_size() {
+        let (large, small) = (canvas_of(1900., 1130.), canvas_of(896., 561.));
+        let (mut f, chat) = (Follow::default(), new_chat());
+        let cam = gone_along(f.start(chat, large, None), -950.);
+        f.go_along(-950.);
+        let up = Rect {
+            y: chat.y - 950.,
+            ..chat
+        };
+        assert_eq!(
+            f.resized(cam, Some(up), large, small),
+            start_camera(up, small, None)
+        );
+    }
+
+    #[test]
     fn opening_a_project_fits_it_once() {
         let small = crate::canvas::fit::canvas_rect(1000., 640.);
         let mut f = Follow::default();
@@ -858,6 +918,7 @@ mod tests {
             node: None,
             win: 0,
             fresh: true,
+            section: Some(MAIN),
             ..target(0, MAIN)
         };
         let (pan, zoom) = f.step(t, (0., 0.), 0.5, C, true).unwrap();

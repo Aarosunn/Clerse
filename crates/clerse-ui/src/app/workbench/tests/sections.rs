@@ -65,10 +65,7 @@ fn a_new_branch_joins_the_section_and_the_camera_fits_it(cx: &mut TestAppContext
         (now.x, now.y, now.w, now.h),
         (before.x, before.y, before.w + GAP as f32 + chat.w, before.h)
     );
-    assert_eq!(
-        sections_saved(&sent(&wb, cx)),
-        Vec::<Vec<SectionLayout>>::new()
-    );
+    assert_eq!(sections_saved(&sent(&wb, cx)), [[laid(&wb, cx, 0)]]);
     let undo = wb.update(cx, |t, _| t.live_mut().unwrap().model.undo());
     let whole = [Call::NodeDelete { node_id: 3 }];
     assert_eq!(undo, whole, "the step is the branch, its tile is none");
@@ -87,6 +84,34 @@ fn a_new_branch_joins_the_section_and_the_camera_fits_it(cx: &mut TestAppContext
             && (got.zoom - zoom).abs() < 1e-4,
         "the camera fits the section: {got:?} vs {want:?}"
     );
+}
+
+#[gpui::test]
+fn a_views_window_that_comes_and_goes_moves_only_the_right_side_of_the_section(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = open_small(cx);
+    tool_ran(&wb, cx, "a", "Read", json!({"file_path": "/w/a.rs"}));
+    let mut view = a_view(1, tool_item(&wb, cx, 0));
+    let seen = |cx: &mut VisualTestContext| {
+        draw(cx);
+        let line = wb.read_with(cx, |t, _| t.scene.sections[0].rect);
+        (line, rect_of(&wb, cx, 1))
+    };
+    let alone = seen(cx);
+    let (line, chat) = alone;
+    assert_eq!((chat.x - line.x, chat.y - line.y), (14., 12.));
+    assert_eq!((line.w - chat.w, line.h - chat.h), (28., 26.));
+
+    view_answer(&wb, cx, view.clone());
+    let (wide, beside) = seen(cx);
+    assert!(wide.w >= line.w + GAP as f32 + section::VIEWS_MIN_W as f32);
+    assert_eq!((wide.x, wide.y, wide.h), (line.x, line.y, line.h));
+    assert_eq!(beside, chat);
+
+    view.state = clerse_protocol::ViewState::Closed;
+    view_answer(&wb, cx, view);
+    assert_eq!(seen(cx), alone);
 }
 
 #[gpui::test]
@@ -286,6 +311,7 @@ fn a_gutter_drag_shares_the_room_and_a_double_click_resets(cx: &mut TestAppConte
         t.camera.pan = point(0., 0.);
     });
     let (chat, branch) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
+    sent(&wb, cx);
     let gutter = bounds(cx, "gutter-0").center();
     drag_by(cx, gutter, point(px(-8.), px(0.)));
     let (c2, b2) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
@@ -315,6 +341,7 @@ fn a_double_click_on_a_hub_row_does_nothing_to_the_canvas_it_opens(cx: &mut Test
     draw(cx);
     wb.update(cx, |t, _| t.glide = None);
     draw(cx);
+    sent(&wb, cx);
     let gutter = bounds(cx, "gutter-0").center();
     drag_by(cx, gutter, point(px(-30.), px(0.)));
     draw(cx);
@@ -552,6 +579,7 @@ pub(super) fn with_branches(
         t.camera.pan = point(0., 100.);
     });
     draw(cx);
+    sent(wb, cx);
 }
 
 pub(super) fn screen(
@@ -978,7 +1006,7 @@ fn the_views_tab_dragged_onto_the_chat_lands_first_beside_it(cx: &mut TestAppCon
 #[gpui::test]
 fn a_new_chat_is_placed_under_the_others_once_and_shown_at_the_held_zoom(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
-    let (first, chat) = (frame(&wb, cx), rect_of(&wb, cx, 1));
+    let first = frame(&wb, cx);
     wb.update(cx, |t, _| {
         t.glide = None;
         t.camera.zoom = 0.8;
@@ -999,8 +1027,8 @@ fn a_new_chat_is_placed_under_the_others_once_and_shown_at_the_held_zoom(cx: &mu
     let new = new.expect("the new chat's place is stored");
     assert_eq!(
         (new.x as f32, new.y as f32),
-        (first.x, chat.y + chat.h + 120. - section::HEAD as f32),
-        "from chat to chat"
+        (first.x, first.y + first.h + 120. - section::HEAD as f32),
+        "from the section above to the chat"
     );
     assert_eq!(wb.read_with(cx, |t, _| t.target_camera().zoom), 0.8);
 }
@@ -1008,7 +1036,7 @@ fn a_new_chat_is_placed_under_the_others_once_and_shown_at_the_held_zoom(cx: &mu
 #[gpui::test]
 fn the_only_chat_closed_and_reopened_stores_no_place_and_is_shown(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
-    let chat = rect_of(&wb, cx, 1);
+    let section = wb.read_with(cx, |t, _| t.scene.sections[0].rect);
     let set_canvas = |cx: &mut VisualTestContext, off: bool| {
         wb.update(cx, |t, _| {
             let l = t.live_mut().unwrap();
@@ -1045,7 +1073,7 @@ fn the_only_chat_closed_and_reopened_stores_no_place_and_is_shown(cx: &mut TestA
         let vp = t.last_canvas.unwrap();
         (
             t.target_camera(),
-            camera::cam_fit(camera::chat_fit_box(chat), vp),
+            camera::cam_fit(camera::chat_fit_box(section), vp),
         )
     });
     let ((x, y), zoom) = want;

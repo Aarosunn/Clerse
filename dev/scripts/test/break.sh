@@ -158,7 +158,7 @@ send_msg() {
   keys -M ctrl a -m ctrl -k BackSpace -s 200 "'$1'" -k Return
 }
 cvs() { q canvas.get '{"project_id":1}'; }
-secpos() { cvs | jq -c '[[(.sections // [])[] | [.x, .y]], [(.windows // [])[] | [.x, .y]]]'; }
+secpos() { cvs | jq -c '[(.sections // [])[] | [.x, .y]]'; }
 window_seen() { look_for_tab; [ -n "$TX" ]; }
 relaunch_ui() {
   live_stop_ui; live_launch_ui
@@ -170,7 +170,7 @@ ensure_window() {
   window_seen && return 0
   undo_all
   window_seen && return 0
-  q canvas.set '{"project_id":1,"layout":{"camera":{"x":-102.4444,"y":-11.3333,"zoom":0.9},"windows":[]}}' >/dev/null
+  q canvas.set '{"project_id":1,"layout":{"camera":{"x":-102.4444,"y":-11.3333,"zoom":0.9}}}' >/dev/null
   relaunch_ui
 }
 pending_gt0() { [ "$(pending_n)" != 0 ]; }
@@ -318,7 +318,7 @@ c_drag_20x() {
   b=$(secpos)
   detail="20 drags out and back, each seen to land: section $a -> $b"
   [ "$a" = "$b" ] || { fail "the card did not come back to its place: $a -> $b"; undo_all; return 1; }
-  [ "$a" != "[[],[]]" ] || { fail "the control drag saved nothing: this case proved nothing"; return 1; }
+  [ "$a" != "[]" ] || { fail "the control drag saved nothing: this case proved nothing"; return 1; }
 }
 c_resize_during_drag() {
   profile default
@@ -405,8 +405,8 @@ c_permission_timeout() {
 attach_send() {
   local data
   data=$(head -c "$2" /dev/zero | tr '\0' 'a')
-  printf '{"id":1,"method":"turn.send","params":{"node_id":%s,"prompt":"%s","attachments":[{"kind":"file","name":"big.txt","data":"%s"}]}}\n' "$1" "$3" "$data" |
-    socat -t5 - "UNIX-CONNECT:$CLERSE_SOCKET" | jq -r 'select(.id == 1) | if .error then (.error | tostring) else "ok \(.result.assistant_node)" end'
+  rpc 5 "$(printf '{"id":1,"method":"turn.send","params":{"node_id":%s,"prompt":"%s","attachments":[{"kind":"file","name":"big.txt","data":"%s"}]}}' "$1" "$3" "$data")" |
+    jq -r 'if .error then (.error | tostring) else "ok \(.result.assistant_node)" end'
 }
 c_oversize_attachment() {
   profile default
@@ -432,8 +432,7 @@ c_long_thread() {
   last=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "assistant")] | last | .id')
   for i in $(seq 400); do
     for try in $(seq 20); do
-      ans=$(printf '{"id":1,"method":"turn.send","params":{"node_id":%s,"prompt":"thread %s"}}\n' "$last" "$i" |
-        socat -t5 - "UNIX-CONNECT:$CLERSE_SOCKET" | jq -c 'select(.id == 1)')
+      ans=$(rpc 5 "$(printf '{"id":1,"method":"turn.send","params":{"node_id":%s,"prompt":"thread %s"}}' "$last" "$i")")
       [ "$(jq -r '.error.code // empty' <<<"$ans")" = busy ] || break
       sleep 0.5
     done

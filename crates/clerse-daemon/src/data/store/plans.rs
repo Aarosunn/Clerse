@@ -1,3 +1,4 @@
+use super::path::newest_reply_in_chat;
 use super::{DbResult, Store, now_ms, to_json};
 use clerse_protocol::{AccountId, NodeId, PlanTask};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -8,6 +9,11 @@ impl Store {
         node: NodeId,
     ) -> DbResult<Option<(Vec<PlanTask>, Option<String>)>> {
         Ok(plan_at(&self.db(), node, None)?.map(|(_, tasks, note)| (tasks, note)))
+    }
+
+    pub(crate) fn plan_changed_at(&self, node: NodeId) -> DbResult<bool> {
+        let sql = "SELECT EXISTS(SELECT 1 FROM plans WHERE node_id = ?1)";
+        self.db().query_row(sql, [node], |r| r.get(0))
     }
 
     pub(crate) fn own_plan_at(
@@ -76,7 +82,7 @@ impl Store {
     }
 }
 
-type PlanRow = (NodeId, Vec<PlanTask>, Option<String>);
+pub(super) type PlanRow = (NodeId, Vec<PlanTask>, Option<String>);
 
 pub(super) fn plan_at(
     db: &Connection,
@@ -105,4 +111,9 @@ pub(super) fn plan_at(
         },
     )
     .optional()
+}
+
+pub(super) fn plan_shown_in(db: &Connection, chat: NodeId) -> DbResult<Option<NodeId>> {
+    let plan = plan_at(db, newest_reply_in_chat(db, chat)?, None)?;
+    Ok(plan.map(|(stored_at, ..)| stored_at))
 }

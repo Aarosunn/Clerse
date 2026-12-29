@@ -64,6 +64,7 @@ pub enum RowKind {
     Pass,
     TerminalOnly,
     Missing(Driver),
+    WithoutWords(Driver),
     File,
 }
 
@@ -93,7 +94,14 @@ pub fn slash_rows(commands: &[SlashCommand], driver: Driver, who: &str) -> Vec<R
         },
         Driver::Claude | Driver::Codex | Driver::Unknown => {
             let own = commands.iter().find(|c| c.name == COMPACT);
-            pass(COMPACT, own.and_then(|c| c.description.as_ref()))
+            let kind = match driver {
+                Driver::Codex => RowKind::WithoutWords(driver),
+                _ => RowKind::Pass,
+            };
+            Row {
+                kind,
+                ..pass(COMPACT, own.and_then(|c| c.description.as_ref()))
+            }
         }
     };
     let mut rows = vec![native(Native::Clear), compact];
@@ -177,7 +185,11 @@ pub fn rank(rows: &[Row], q: &str) -> Vec<Shown> {
         .filter(|r| !matches!(r.kind, RowKind::Missing(_)))
         .filter_map(|r| {
             let at = r.name.to_ascii_lowercase().find(&lq)?;
-            let tier = usize::from(at != 0);
+            let tier = match at {
+                0 if r.name.len() == lq.len() => 0,
+                0 => 1,
+                _ => 2,
+            };
             let matched = if lq.is_empty() {
                 0..0
             } else {
@@ -206,7 +218,16 @@ fn missing(name: &str, driver: Driver) -> String {
     format!("/{name} is not available with {}", agent_name(driver))
 }
 
+fn without_words(name: &str, driver: Driver) -> String {
+    format!(
+        "{} takes /{name} only without words behind it",
+        agent_name(driver)
+    )
+}
+
 pub const SEND_FIRST: &str = "send a message first: the chat starts with it";
+
+pub const CLEAR: &str = "/clear";
 
 pub const CLEAR_BUSY: &str = "a turn is running: stop it first, then /clear";
 
@@ -222,8 +243,12 @@ pub fn run(text: &str, rows: &[Row]) -> Run {
         return Run::Send;
     };
     let first = name.split_whitespace().next().unwrap_or_default();
-    if let Some(RowKind::Missing(driver)) = rows.iter().find(|r| r.name == first).map(|r| r.kind) {
-        return Run::Explain(missing(first, driver));
+    match rows.iter().find(|r| r.name == first).map(|r| r.kind) {
+        Some(RowKind::Missing(driver)) => return Run::Explain(missing(first, driver)),
+        Some(RowKind::WithoutWords(driver)) if name != first => {
+            return Run::Explain(without_words(first, driver));
+        }
+        _ => {}
     }
     if name.is_empty() || !name.chars().all(name_char) {
         return Run::Send;

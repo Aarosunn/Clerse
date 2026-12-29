@@ -1,8 +1,9 @@
+use crate::data::store::NewAttachment;
 use crate::errors::bad_request;
 pub(crate) use clerse_protocol::MAX_TEXT_BYTES;
 use clerse_protocol::{
-    AttachmentInput, AttachmentKind, IMAGE_TYPES, MAX_ATTACHMENT_NAME_CHARS, MAX_ATTACHMENT_TOTAL,
-    MAX_ATTACHMENTS, MAX_IMAGE_BYTES, MAX_TEXT_TOTAL, RpcError,
+    Attachment, AttachmentInput, AttachmentKind, IMAGE_TYPES, MAX_ATTACHMENT_NAME_CHARS,
+    MAX_ATTACHMENT_TOTAL, MAX_ATTACHMENTS, MAX_IMAGE_BYTES, MAX_TEXT_TOTAL, RpcError, ViewId,
 };
 use std::collections::HashSet;
 
@@ -36,7 +37,16 @@ fn free_tag(within: &[&str]) -> String {
     tag
 }
 
-pub(crate) fn base64_len(s: &str) -> Option<u64> {
+pub(crate) fn input_of(stored: Attachment) -> AttachmentInput {
+    AttachmentInput {
+        kind: stored.attachment.kind,
+        name: stored.attachment.name,
+        media_type: stored.attachment.media_type,
+        data: stored.data,
+    }
+}
+
+fn base64_len(s: &str) -> Option<u64> {
     let b = s.as_bytes();
     if !b.len().is_multiple_of(4) {
         return None;
@@ -56,7 +66,7 @@ pub(crate) fn check_image_data(
     label: &str,
     media_type: Option<&str>,
     data: &str,
-) -> Result<u64, RpcError> {
+) -> Result<(), RpcError> {
     if !media_type.is_some_and(|m| IMAGE_TYPES.contains(&m)) {
         return Err(bad_request(format!(
             "{label}: media_type must be one of {}",
@@ -71,12 +81,30 @@ pub(crate) fn check_image_data(
             "{label}: image over {MAX_IMAGE_BYTES} bytes"
         )));
     }
-    Ok(size)
+    Ok(())
+}
+
+fn size_of(a: &AttachmentInput) -> u64 {
+    match a.kind {
+        AttachmentKind::Image => base64_len(&a.data).unwrap_or(0),
+        _ => a.data.len() as u64,
+    }
+}
+
+pub(crate) fn new_attachment(input: AttachmentInput, view: Option<ViewId>) -> NewAttachment {
+    let size = size_of(&input);
+    NewAttachment { input, size, view }
+}
+
+pub(crate) fn checked(attachments: Vec<AttachmentInput>) -> Result<Vec<NewAttachment>, RpcError> {
+    check_attachments(&attachments)?;
+    let new = attachments.into_iter();
+    Ok(new.map(|input| new_attachment(input, None)).collect())
 }
 
 pub(crate) fn check_attachments<'a>(
     atts: impl IntoIterator<Item = &'a AttachmentInput>,
-) -> Result<Vec<u64>, RpcError> {
+) -> Result<(), RpcError> {
     let atts: Vec<&AttachmentInput> = atts.into_iter().collect();
     if atts.len() > MAX_ATTACHMENTS {
         return Err(bad_request(format!(
@@ -85,7 +113,6 @@ pub(crate) fn check_attachments<'a>(
     }
     let mut total = 0;
     let mut text_total = 0;
-    let mut sizes = Vec::with_capacity(atts.len());
     for a in atts {
         let n = &a.name;
         if n.trim().is_empty()
@@ -96,20 +123,17 @@ pub(crate) fn check_attachments<'a>(
                 "attachment name must be 1-200 characters, no control characters or newlines",
             ));
         }
-        let size = if a.kind == AttachmentKind::Image {
-            check_image_data(n, a.media_type.as_deref(), &a.data)?
+        let size = size_of(a);
+        if a.kind == AttachmentKind::Image {
+            check_image_data(n, a.media_type.as_deref(), &a.data)?;
+        } else if size > MAX_TEXT_BYTES {
+            return Err(bad_request(format!(
+                "{n}: text over {MAX_TEXT_BYTES} bytes; reference large files with @path instead"
+            )));
         } else {
-            let size = a.data.len() as u64;
-            if size > MAX_TEXT_BYTES {
-                return Err(bad_request(format!(
-                    "{n}: text over {MAX_TEXT_BYTES} bytes; reference large files with @path instead"
-                )));
-            }
             text_total += size;
-            size
-        };
+        }
         total += size;
-        sizes.push(size);
     }
     if text_total > MAX_TEXT_TOTAL {
         return Err(bad_request(format!(
@@ -121,7 +145,7 @@ pub(crate) fn check_attachments<'a>(
             "attachments total over {MAX_ATTACHMENT_TOTAL} bytes"
         )));
     }
-    Ok(sizes)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -135,6 +159,22 @@ mod tests {
             media_type: None,
             data: data.into(),
         })
+    }
+
+    #[test]
+    fn a_new_attachment_counts_the_bytes_that_it_carries() {
+        let size = |kind, data: &str| {
+            let input = AttachmentInput {
+                kind,
+                name: "a".into(),
+                media_type: None,
+                data: data.into(),
+            };
+            new_attachment(input, None).size
+        };
+        assert_eq!(size(AttachmentKind::File, "né €"), 7);
+        assert_eq!(size(AttachmentKind::Image, "aGVsbG8="), 5);
+        assert_eq!(size(AttachmentKind::Image, "not base64"), 0);
     }
 
     #[test]

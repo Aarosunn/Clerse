@@ -4,13 +4,14 @@
 use crate::App;
 use crate::data::store::now_ms;
 use crate::drivers::event::ContextNow;
-use crate::drivers::{self, Origin, Purpose, Question, Setup};
+use crate::drivers::{self, Folders, Origin, Purpose, Question, Setup};
 use crate::errors::{internal, not_found};
+use crate::execution::reply;
 use crate::features::usage::{IDLE_LIMIT, START_LIMIT};
-use crate::features::{accounts, btw, folder};
+use crate::features::{accounts, btw, figures, folder};
 use clerse_protocol::{
     ContextCategory, ContextItem, ContextKind, ContextUsage, Driver, Event, Node, NodeId,
-    NodeStatus, ProjectId, Role, RpcError,
+    NodeStatus, Role, RpcError,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -26,7 +27,23 @@ const MAX_STORED_BYTES: usize = 256 * 1024;
 pub(crate) const SETTING_KEY: &str = "context_usage";
 const RESUMED: &str = "resumed";
 const FAILED_KEY: &str = "context_failed";
-const TRY_AGAIN_MS: i64 = 60 * 60_000;
+const MINUTE_MS: i64 = 60_000;
+
+fn failed_again(before: &Value, now: i64) -> Value {
+    let times = before["times"].as_u64().unwrap_or(0).saturating_add(1);
+    json!({"at": now, "times": times})
+}
+
+fn may_try(failed: &Value, now: i64) -> bool {
+    let minutes = match failed["times"].as_u64() {
+        None | Some(0) => return true,
+        Some(1) => 1,
+        Some(2) => 5,
+        Some(_) => 60,
+    };
+    let at = failed["at"].as_i64();
+    at.is_none_or(|at| !(0..minutes * MINUTE_MS).contains(&(now - at)))
+}
 
 pub(crate) fn setting_scope(node_id: NodeId) -> String {
     format!("node:{node_id}")
@@ -120,13 +137,8 @@ pub(crate) fn answer_wait(completed: bool) -> Duration {
     Duration::from_secs(if completed { 3 } else { 1 })
 }
 
-pub(crate) fn keep(
-    app: &App,
-    project_id: ProjectId,
-    node_id: NodeId,
-    now: ContextNow,
-    resumed: Option<Value>,
-) {
+pub(crate) fn keep(app: &App, node: &Node, now: ContextNow, resumed: Option<Value>) {
+    let node_id = node.id;
     let mut stored = raw_to_store(now.raw, now_ms());
     if let Some(resumed) = resumed {
         stored[RESUMED] = resumed;
@@ -140,7 +152,7 @@ pub(crate) fn keep(
         total_tokens: now.used,
         max_tokens: now.max,
     };
-    app.emit(project_id, event);
+    reply::tell(app, node, event);
 }
 
 fn node(app: &App, id: NodeId) -> Result<Node, RpcError> {
@@ -167,7 +179,7 @@ pub(crate) fn refresh(app: &Arc<App>, node_id: NodeId) -> Result<Option<ContextU
     let asking = Asking(app.clone(), node_id);
     app.spawn(async move {
         if let Some((now, resumed)) = ask(&asking.0, &node).await {
-            keep(&asking.0, node.project_id, node.id, now, resumed);
+            keep(&asking.0, &node, now, resumed);
         }
     });
     Ok(stored)
@@ -219,25 +231,26 @@ async fn ask(app: &Arc<App>, node: &Node) -> Option<(ContextNow, Option<Value>)>
     if number.is_some_and(|s| s[RESUMED].is_null() || s[RESUMED] == resumed) {
         return None;
     }
-    let failed = known(FAILED_KEY)?.and_then(|at| at.as_i64());
-    if failed.is_some_and(|at| (0..TRY_AGAIN_MS).contains(&(now_ms() - at))) {
+    let failed = known(FAILED_KEY)?.unwrap_or_default();
+    if !may_try(&failed, now_ms()) {
         return None;
     }
     let asked = drivers::ask_once(app, &setup, &origin, Question::Context);
-    let Some(now) = timeout(START_LIMIT, asked).await.ok().flatten() else {
-        let kept = (app.store).set_setting(&scope, FAILED_KEY, &now_ms().into());
-        kept.unwrap_or_else(|e| eprintln!("clerse-daemon: node {}: {e}", node.id));
-        return None;
+    let now = timeout(START_LIMIT, asked).await.ok().flatten();
+    let failed_now = match now {
+        Some(_) => Value::Null,
+        None => failed_again(&failed, now_ms()),
     };
-    Some((now, Some(resumed)))
+    if failed_now != failed {
+        let kept = app.store.set_setting(&scope, FAILED_KEY, &failed_now);
+        kept.unwrap_or_else(|e| unread(&e));
+    }
+    Some((now?, Some(resumed)))
 }
 
 fn resumed_as(setup: &Setup, origin: &Origin) -> Value {
-    let (session, at) = match origin {
-        Origin::New => (None, None),
-        Origin::Fork { session_id, at } => (Some(session_id), at.as_ref()),
-    };
-    json!({"account": setup.cli.account, "model": setup.model, "session": session, "at": at})
+    json!({"account": setup.cli.account, "model": setup.model, "session": origin.session(),
+        "at": origin.at()})
 }
 
 fn resumed(app: &Arc<App>, node: &Node) -> Result<Option<(Setup, Origin)>, RpcError> {
@@ -249,15 +262,17 @@ fn resumed(app: &Arc<App>, node: &Node) -> Result<Option<(Setup, Origin)>, RpcEr
     let project = (app.store.get_project(node.project_id).map_err(internal)?)
         .ok_or_else(|| internal("the chat's project is missing"))?;
     let cli = accounts::cli(app, fork.account)?;
-    let own_settings = folder::for_side_run(app, &project, cli.driver)?;
+    let folders = Folders::beside(app, &project, node.id, &chain, fork.fork_idx)?;
+    let own_settings = folder::for_side_run(app, &folders, cli.driver)?;
     let setup = Setup {
         cli,
-        cwd: project.path.into(),
+        folders,
         model: fork.model,
         effort: fork.effort,
         purpose: Purpose::Question,
         chat_key: String::new(),
-        agent_tools: false,
+        agent_tools: None,
+        figures: figures::wanted(app)?,
         own_settings,
     };
     Ok(Some((setup, Origin::from(fork.resume, fork.resume_at))))
@@ -297,6 +312,19 @@ mod tests {
             .map(|c| c.tokens)
             .sum();
         assert_eq!(used, u.total_tokens);
+    }
+
+    #[test]
+    fn after_failures_in_a_row_it_waits_1_then_5_then_always_60_minutes() {
+        let (mut failed, mut now) = (Value::Null, 1_766_000_000_000);
+        assert!(may_try(&failed, now), "it never failed");
+        for minutes in [1, 5, 60, 60] {
+            failed = failed_again(&failed, now);
+            let over = now + minutes * 60_000;
+            assert!(!may_try(&failed, over - 1), "before {minutes} minutes");
+            assert!(may_try(&failed, over), "after {minutes} minutes");
+            now = over;
+        }
     }
 
     #[test]

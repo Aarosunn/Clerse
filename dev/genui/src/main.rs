@@ -5,14 +5,14 @@ use clerse_genui::build::{Look, reply};
 use clerse_genui::lang::split;
 use clerse_genui::motion::{Motion, Spring};
 use clerse_genui::pace::Pace;
-use clerse_genui::paint::{Ruler, paint};
+use clerse_genui::paint::{Place, Ruler, paint};
+use clerse_theme::components::AgentLook;
 use clerse_theme::motion::breath;
 use clerse_theme::tokens::*;
 use gpui::{
-    AnyElement, App, AppContext, Application, Bounds, Context, FocusHandle, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, Render, ScrollWheelEvent, SharedString,
-    StatefulInteractiveElement, Styled, TitlebarOptions, Window, WindowBounds, WindowOptions,
-    canvas, div, px, size,
+    AnyElement, App, AppContext, Bounds, Context, FocusHandle, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, Render, ScrollEvent, SharedString, StatefulInteractiveElement,
+    Styled, TitlebarOptions, Window, WindowBounds, WindowOptions, canvas, div, px, size,
 };
 
 const COLUMN: f32 = 760.;
@@ -164,6 +164,7 @@ impl Player {
             ruler,
             self.width,
             self.look,
+            Default::default(),
         );
         self.motion.aim(&tree);
     }
@@ -207,7 +208,7 @@ impl Player {
             .text_size(px(12.5))
             .text_color(color(if on { TEXT } else { TEXT_SECONDARY }))
             .bg(color(if on { SEGMENT_SELECTED } else { WINDOW }))
-            .hover(|s| s.bg(color(WIN_CTL_HOVER)))
+            .hover(|s| s.bg(color(WIN_CTL_HOVER.claude)))
             .child(SharedString::from(label.to_string()))
             .on_click(cx.listener(move |p, _, _, cx| {
                 f(p);
@@ -221,7 +222,7 @@ impl Render for Player {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.ruler.is_none() {
             self.ruler = Some(Ruler::new(window));
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         }
         let view = window.viewport_size();
         let (vw, vh) = (f32::from(view.width), f32::from(view.height));
@@ -292,8 +293,13 @@ impl Render for Player {
                     let x = f32::from(b.left()) + ((f32::from(b.size.width) - width) / 2.).round();
                     let y = f32::from(b.top()) + 16. - scroll;
                     let mask = gpui::ContentMask { bounds: b };
-                    window
-                        .with_content_mask(Some(mask), |w| paint(&frame, (x, y), b, pulse, w, cx));
+                    let place = Place {
+                        at: (x, y),
+                        scale: 1.,
+                    };
+                    window.with_content_mask(Some(mask), |w| {
+                        paint(&frame, place, b, (pulse, AgentLook::Claude), w, cx);
+                    });
                     let ms = start.elapsed().as_secs_f32() * 1000.;
                     me.update(cx, |p, _| p.stats.paint.push(ms));
                 },
@@ -351,7 +357,7 @@ impl Render for Player {
                         .px_4()
                         .py_2()
                         .rounded(px(BUBBLE_RADIUS))
-                        .bg(color(BUBBLE_FILL))
+                        .bg(color(BUBBLE_FILL.claude))
                         .text_color(color(TEXT))
                         .text_size(px(14.))
                         .child(SharedString::from(s.prompt.clone())),
@@ -400,7 +406,7 @@ impl Render for Player {
                 }
                 cx.notify();
             }))
-            .on_scroll_wheel(cx.listener(move |p, e: &ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(move |p, e: &ScrollEvent, _, cx| {
                 let dy = f32::from(e.delta.pixel_delta(px(40.)).y);
                 let most = (p.motion.size.1 - view_h).max(0.);
                 let to = (p.scroll.to - dy).clamp(0., most);
@@ -459,7 +465,7 @@ fn main() {
         eprintln!("genui: no samples to play");
         std::process::exit(2);
     }
-    Application::new()
+    gpui_platform::application()
         .with_assets(clerse_theme::Assets)
         .run(move |cx: &mut App| {
             clerse_theme::init(cx);
@@ -476,7 +482,7 @@ fn main() {
                 app_id: Some("clerse-genui".into()),
                 ..Default::default()
             };
-            let opened = cx.open_window(options, |_, cx| {
+            let opened = cx.open_window(options, move |_, cx| {
                 cx.new(|cx| {
                     let mut p = Player {
                         samples,
@@ -508,10 +514,13 @@ fn main() {
                     p
                 })
             });
-            if let Err(e) = opened {
-                eprintln!("genui: no window: {e}");
-                cx.quit();
-            }
-            cx.on_window_closed(|cx| cx.quit()).detach();
+            cx.spawn(async move |cx| {
+                if let Err(e) = opened.await {
+                    eprintln!("genui: no window: {e}");
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
+            cx.on_window_closed(|cx, _| cx.quit()).detach();
         });
 }

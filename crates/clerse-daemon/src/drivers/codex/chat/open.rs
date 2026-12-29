@@ -3,14 +3,14 @@ use super::super::connection::{Connection, Error, Limits};
 use super::super::images::Images;
 use super::super::keep_limits;
 use super::super::session::Session as Thread;
-use super::super::wire::{Open, ThreadOptions};
+use super::super::wire::{Access, Open, ThreadOptions};
 use super::{CodexSession, Done, Phase, access};
 use crate::App;
 use crate::drivers::{Gone, NotOpen, Origin, Purpose, Setup};
 use crate::features::accounts::Cli;
 use crate::features::agent_tools;
 use crate::features::agent_tools::Given;
-use clerse_protocol::EndReason;
+use clerse_protocol::{Driver, EndReason};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -27,22 +27,28 @@ impl CodexSession {
         let mut launch = Launch::new(&cli.bin, &app.data_dir);
         launch.home = cli.config_dir.clone();
         let ephemeral = !matches!(setup.purpose, Purpose::Chat { .. });
-        let open = match origin {
-            Origin::New => Open::New { ephemeral },
-            Origin::Fork { session_id, at } => Open::Fork {
-                thread_id: session_id.clone(),
-                last_turn_id: at.clone(),
+        let open = match origin.session() {
+            None => Open::New { ephemeral },
+            Some(session_id) => Open::Fork {
+                thread_id: session_id.to_owned(),
+                last_turn_id: origin.at().map(str::to_owned),
                 ephemeral,
+                moves: matches!(origin, Origin::Fork { moves: true, .. }),
             },
         };
         let agent_tools = (!ephemeral)
             .then(|| agent_tools::give(app, setup))
             .flatten();
+        let access = access(&setup.purpose);
         let options = ThreadOptions {
-            cwd: setup.cwd.clone(),
+            cwd: setup.folders.works_in.real().into(),
+            also_in: match access {
+                Access::Auto => setup.folders.also_in(Driver::Codex)?,
+                Access::Bypass | Access::Aside => vec![],
+            },
             model: setup.model.clone(),
             effort: setup.effort.clone(),
-            access: access(&setup.purpose),
+            access,
             config: agent_tools.as_ref().map_or_default(tools_config),
         };
         let connection = (app.codex.get(&launch, Limits::default()).await)
@@ -71,17 +77,19 @@ impl CodexSession {
         let cli = &setup.cli;
         let failed = |e: Error| NotOpen::Failed(not_open(app, cli, &e));
         let _user = connection.users.clone();
-        if let Origin::Fork { at: None, .. } = origin {
+        if origin.session().is_some() && origin.at().is_none() {
             let why = "it is not known where in the Codex conversation this chat goes on";
             return Err(NotOpen::SessionGone(why.into()));
         }
-        let (opened, thread) = match Thread::open(&connection, open, options).await {
+        let (opened, mut thread) = match Thread::open(&connection, open, options).await {
             Ok(open) => open,
             Err(e) if refused_fork(&e) => {
                 return Err(NotOpen::SessionGone(app.codex.explain(&cli.bin, &e)));
             }
             Err(e) => return Err(failed(e)),
         };
+        let copied = origin.session().zip(origin.at());
+        thread.knows_rules = copied.and_then(|(from, turn)| app.codex.rules_known(from, turn));
         Ok(Self::new(app, setup, connection, thread, opened.model))
     }
 
@@ -96,13 +104,14 @@ impl CodexSession {
             app: app.clone(),
             cli: setup.cli.clone(),
             thread_id: thread.thread_id().to_owned(),
-            folder: path_text(&setup.cwd),
+            folder: path_text(setup.folders.works_in.real()),
             thread: Some(thread),
             model,
             phase: Phase::Idle,
             wait_for_turn_id: Vec::new(),
             sent: 0,
             begun: false,
+            told_figures: None,
             stop_wanted: false,
             stopping: false,
             deaf: false,
@@ -138,7 +147,7 @@ fn refused_fork(e: &Error) -> bool {
     matches!(e, Error::Refused { method, .. } if *method == "thread/fork")
 }
 
-fn not_open(app: &App, cli: &Cli, e: &Error) -> Gone {
+pub(super) fn not_open(app: &App, cli: &Cli, e: &Error) -> Gone {
     let reason = match e {
         Error::Spawn(_) => EndReason::SpawnFailed,
         Error::Closed(_) => EndReason::Crashed,
@@ -147,5 +156,6 @@ fn not_open(app: &App, cli: &Cli, e: &Error) -> Gone {
     Gone {
         reason,
         message: app.codex.explain(&cli.bin, e),
+        log: Some(e.for_log("Codex")),
     }
 }

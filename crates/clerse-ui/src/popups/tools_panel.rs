@@ -3,21 +3,22 @@ use std::rc::Rc;
 use clerse_protocol::{NodeContent, NodeId, ToolCall, ViewState};
 use clerse_theme::components as ui;
 use clerse_theme::motion::FLASH_TOOL_MS;
-use clerse_theme::tokens::*;
-use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
-};
+use clerse_theme::tokens::LEFT_POPUP_BARE;
+use gpui::{AnyElement, Context, InteractiveElement, IntoElement, Window};
 
 use crate::app::workbench::{FlashAt, Workbench};
-use crate::canvas::scene::{Body, Item, Rect, ToolGroup, WinId};
+use crate::canvas::paint::shown_agent;
+use crate::canvas::room::Beside;
+use crate::canvas::scene::{Body, Item, Rect, ToolGroup, ToolState, WinId};
 use crate::popups::after_close;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PanelRow {
     pub uses: Vec<usize>,
+    pub key: usize,
     pub kind: String,
     pub target: String,
-    pub time: Option<String>,
+    pub note: Option<String>,
     pub counts: Option<(usize, usize)>,
     pub opens: bool,
 }
@@ -27,7 +28,7 @@ pub(crate) struct ToolsPanel {
     pub node: NodeId,
     pub first: usize,
     pub rows: Vec<PanelRow>,
-    pub sel: Option<usize>,
+    sel_call: Option<usize>,
     serial: usize,
 }
 
@@ -38,110 +39,91 @@ pub(crate) struct ToolsPopup {
     serial: usize,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum GroupOpen {
-    Diff(usize),
-    Panel(Vec<PanelRow>),
-}
-
-pub(crate) fn group_open(g: &ToolGroup, c: &NodeContent) -> Option<GroupOpen> {
-    if g.state.busy() || g.rows.len() < 2 {
-        return None;
-    }
+fn ended_rows(g: &ToolGroup, c: &NodeContent) -> Vec<PanelRow> {
     let edits = g.rows[0].verb != "Read" && g.rows[0].verb != "Search";
-    let applied = |i: usize| c.tools.get(i).filter(|t| t.applied());
     let mut rows: Vec<PanelRow> = vec![];
     let mut seen: Vec<usize> = vec![];
-    for r in &g.rows {
+    for r in g.rows.iter().filter(|r| !r.state.busy()) {
         if seen.contains(&r.index) {
             continue;
         }
-        let file = c.edits_with(r.index);
-        let opened = file.iter().copied().find(|&i| applied(i).is_some());
-        let uses = c.diff_of(opened.unwrap_or(r.index));
-        let counts = edits.then(|| {
-            let changed: Vec<&ToolCall> = uses.iter().filter_map(|&i| applied(i)).collect();
+        let uses = c.diff_of(r.index);
+        let applied = c.tools.get(r.index).is_some_and(ToolCall::applied);
+        let counts = (edits && applied).then(|| {
+            let changed: Vec<&ToolCall> = uses.iter().map(|&i| &c.tools[i]).collect();
             crate::derive::counts_of(&changed)
         });
-        seen.extend(file);
+        let note = match edits {
+            true if applied => None,
+            true => r.note().lines().next().map(str::to_owned),
+            false => r.time_text(),
+        };
+        seen.extend(&uses);
         rows.push(PanelRow {
+            key: uses[0],
             uses,
             kind: r.verb.clone(),
             target: r.target.clone(),
-            time: r.time.clone().filter(|_| !edits),
+            note,
             counts,
             opens: r.opens,
         });
     }
-    Some(match &rows[..] {
-        [one] => GroupOpen::Diff(one.uses[0]),
-        _ => GroupOpen::Panel(rows),
-    })
+    rows
 }
 
 impl Workbench {
-    fn group_at(&self, win: WinId, item: usize, first: usize) -> Option<ToolGroup> {
+    fn group_at(
+        &self,
+        win: WinId,
+        node: NodeId,
+        first: usize,
+    ) -> Option<(ToolState, Vec<PanelRow>)> {
+        let l = self.live_ref()?;
         let w = self.scene.windows.iter().find(|w| w.id == win)?;
         let Body::Thread { items, .. } = &w.body else {
             return None;
         };
-        let of = |i: usize| self.live_ref()?.node_of_item.get(&(win, i));
-        let reply = of(item);
-        let rows = (items.iter().enumerate())
-            .filter(|(i, _)| *i == item || reply.is_some() && of(*i) == reply)
-            .map(|(_, it)| it);
-        rows.flat_map(|it| std::iter::once(it).chain(it.minimised()))
+        let group = (items.iter().enumerate())
+            .filter(|(i, _)| l.node_of_item.get(&(win, *i)) == Some(&node))
+            .flat_map(|(_, it)| std::iter::once(it).chain(it.minimised()))
             .find_map(|it| match it {
-                Item::ToolGroup(g) if g.rows.first().is_some_and(|r| r.index == first) => {
-                    Some(g.clone())
-                }
+                Item::ToolGroup(g) if g.rows.first().is_some_and(|r| r.index == first) => Some(g),
                 _ => None,
-            })
+            })?;
+        let rows = ended_rows(group, &l.model.message(node)?.content);
+        Some((group.state, rows))
     }
 
     pub(crate) fn click_group(
         &mut self,
         win: WinId,
-        item: usize,
-        first: usize,
         node: NodeId,
+        first: usize,
         cx: &mut Context<Self>,
-    ) -> bool {
-        let reply = (self.live_ref()).and_then(|l| Some(&l.model.message(node)?.content));
-        let open = self.group_at(win, item, first).and_then(|g| match reply {
-            Some(c) => group_open(&g, c),
-            None => group_open(&g, &NodeContent::default()),
-        });
-        let Some(open) = open else {
-            return false;
-        };
-        match open {
-            GroupOpen::Diff(t) => self.open_tool(node, t, cx),
-            GroupOpen::Panel(rows) => {
-                let first = rows[0].uses[0];
-                let same = self
-                    .tools
-                    .panel
-                    .as_ref()
-                    .is_some_and(|p| p.node == node && p.first == first);
-                if same {
-                    self.close_tools_panel(cx);
-                } else {
-                    self.open_tools_panel(win, node, rows, cx);
-                }
-            }
+    ) {
+        let panel = self.tools.panel.as_ref();
+        if panel.is_some_and(|p| p.node == node && p.first == first) {
+            return self.close_tools_panel(cx);
         }
-        true
+        let Some((state, rows)) = self.group_at(win, node, first) else {
+            return;
+        };
+        match &rows[..] {
+            [] => {}
+            [one] if !state.busy() => self.open_tool(node, one.uses[0], cx),
+            _ => self.open_tools_panel(win, node, first, rows, cx),
+        }
     }
 
     fn open_tools_panel(
         &mut self,
         win: WinId,
         node: NodeId,
+        first: usize,
         rows: Vec<PanelRow>,
         cx: &mut Context<Self>,
     ) {
-        let first = rows[0].uses[0];
         self.tools.serial += 1;
         self.tools.leaving = None;
         self.tools.panel = Some(ToolsPanel {
@@ -149,7 +131,7 @@ impl Workbench {
             node,
             first,
             rows,
-            sel: None,
+            sel_call: None,
             serial: self.tools.serial,
         });
         if let Some(l) = self.live_mut() {
@@ -180,15 +162,15 @@ impl Workbench {
         cx.notify();
     }
 
-    fn open_panel_row(&mut self, i: usize, cx: &mut Context<Self>) {
+    fn open_panel_row(&mut self, call: usize, cx: &mut Context<Self>) {
         let Some(p) = &mut self.tools.panel else {
             return;
         };
-        let Some(row) = p.rows.get(i) else {
+        let Some(row) = p.rows.iter().find(|r| r.uses.contains(&call)) else {
             return;
         };
         let (node, index, opens) = (p.node, row.uses[0], row.opens);
-        p.sel = Some(i);
+        p.sel_call = Some(index);
         if opens {
             self.open_tool(node, index, cx);
             self.flash_window(FlashAt::Tool(node, index), FLASH_TOOL_MS, cx);
@@ -197,24 +179,31 @@ impl Workbench {
     }
 
     pub(crate) fn sync_tools_panel(&mut self) {
+        if !self.live_ref().is_some_and(|l| l.model.tools_open()) {
+            self.tools.panel = None;
+        }
+    }
+
+    pub(crate) fn follow_tools_group(&mut self, cx: &mut Context<Self>) {
         let Some(p) = &self.tools.panel else {
             return;
         };
-        let gone = !self.scene.windows.iter().any(|w| w.id == p.win);
-        if gone
-            && self.live_ref().is_some_and(|l| l.model.tools_open())
-            && let Some(l) = self.live_mut()
-        {
-            l.model.close_left_popup();
+        let Some((_, mut rows)) = self.group_at(p.win, p.node, p.first) else {
+            return self.close_tools_panel(cx);
+        };
+        for r in &mut rows {
+            let had = p.rows.iter().map(|o| o.key).find(|k| r.uses.contains(k));
+            r.key = had.unwrap_or(r.key);
         }
-        if gone || !self.live_ref().is_some_and(|l| l.model.tools_open()) {
-            self.tools.panel = None;
+        if let Some(p) = &mut self.tools.panel {
+            p.rows = rows;
         }
     }
 
     pub(crate) fn tools_items(
         &self,
         rects: &[(WinId, Rect)],
+        beside: &mut Vec<Beside>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let (p, closing) = match (&self.tools.panel, &self.tools.leaving) {
@@ -225,9 +214,6 @@ impl Workbench {
         let Some((_, r)) = rects.iter().find(|(w, _)| *w == p.win) else {
             return vec![];
         };
-        let r = self.under_tab(p.win, *r);
-        let chat = gpui::Bounds::new(gpui::point(r.x, r.y), gpui::size(r.w, r.h));
-        let (top, max_h) = ui::left_popup_place(chat);
         let model = self.live_ref().map(|l| &l.model);
         let reply = model.and_then(|m| Some((m, m.message(p.node)?)));
         let open = |uses: &[usize]| {
@@ -237,19 +223,23 @@ impl Workbench {
         };
         let rows = (p.rows.iter())
             .map(|r| ui::ToolsRow {
+                call: r.key,
                 open: open(&r.uses),
                 kind: r.kind.clone().into(),
                 target: r.target.clone().into(),
-                time: r.time.clone().map(Into::into),
+                note: r.note.clone().map(Into::into),
                 counts: r.counts,
             })
             .collect();
         let (a, b) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let selected = (p.sel_call).and_then(|t| p.rows.iter().position(|r| r.uses.contains(&t)));
+        let agent = shown_agent(&self.windows, p.win, cx);
         let body = ui::tools_list(
             rows,
-            p.sel,
-            Rc::new(move |i, _: &mut Window, cx| {
-                a.update(cx, |t, cx| t.open_panel_row(i, cx)).ok();
+            selected,
+            agent,
+            Rc::new(move |call, _: &mut Window, cx| {
+                a.update(cx, |t, cx| t.open_panel_row(call, cx)).ok();
             }),
             Rc::new(move |_, cx| {
                 b.update(
@@ -259,37 +249,14 @@ impl Workbench {
                 .ok();
             }),
         );
-        let reveal = ("tools-panel", p.serial);
-        let inside = self.scene.expanded.is_some_and(|e| e.win == p.win);
-        let shell = if inside {
-            let x = r.x + ui::LEFT_POPUP_INSIDE_INSET;
-            div()
-                .absolute()
-                .left(u(x))
-                .top(u(top))
-                .child(ui::left_popup_inside(
-                    reveal,
-                    closing,
-                    true,
-                    Some(max_h),
-                    LEFT_POPUP_BARE,
-                    body,
-                ))
-        } else {
-            let o = ui::left_popup_origin(ui::left_popup_rect(chat, top, 0.));
-            div()
-                .absolute()
-                .left(u(o.x))
-                .top(u(o.y))
-                .child(ui::left_popup(
-                    reveal,
-                    closing,
-                    true,
-                    Some(max_h),
-                    LEFT_POPUP_BARE,
-                    body,
-                ))
+        let look = ui::LeftPopupLook {
+            reveal: ("tools-panel", p.serial).into(),
+            closing,
+            lit: true,
+            pad: LEFT_POPUP_BARE,
+            agent,
         };
+        let shell = self.place_left_popup(p.win, *r, look, body, beside);
         vec![
             shell
                 .debug_selector(|| "tools-panel".to_string())

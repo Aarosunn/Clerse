@@ -19,6 +19,7 @@ fn a_note_goes_by_the_answer_to_its_own_call() {
             text: None,
             media_type: None,
             data: None,
+            versions: vec![],
         },
     };
     let note = json!({"id": 7, "project_id": 1, "state": "open", "created_at": 0, "updated_at": 0,
@@ -154,7 +155,7 @@ fn why_the_daemon_did_not_start_shows_until_one_answers() {
     m.on_unreachable(down.clone());
     assert_eq!(m.status, "newer data");
     assert!(m.status_is_error());
-    assert_eq!(m.menu_live(0).unreachable, Some(down));
+    assert_eq!(m.menu_live(0).unreachable.as_deref(), Some(&down));
     m.on_connected();
     assert!(!m.status_is_error());
     assert_eq!(m.menu_live(0).unreachable, None);
@@ -190,17 +191,19 @@ fn restart_now_is_taken_by_the_next_try() {
 
 #[test]
 fn try_again_shows_the_start_it_asks_for() {
+    fn shown(m: &Model) -> std::borrow::Cow<'_, NoDaemon> {
+        m.menu_live(0).unreachable.unwrap()
+    }
     let mut m = Model::new("/w");
     m.on_unreachable(NoDaemon::Down("no room".into()));
-    let shown = |m: &Model| m.menu_live(0).unreachable.unwrap();
     assert_eq!(shown(&m).offers().map(Press::label), Some("Try again"));
     m.perform(Action::RestartDaemon(Press::TryAgain));
     assert_eq!(m.pressed, Some(Press::TryAgain));
-    assert_eq!(shown(&m), NoDaemon::Starting(None));
+    assert_eq!(*shown(&m), NoDaemon::Starting(None));
     assert_eq!(shown(&m).offers().map(Press::label), None);
     m.pressed = None;
     m.on_unreachable(NoDaemon::Down("still no room".into()));
-    assert_eq!(shown(&m), NoDaemon::Down("still no room".into()));
+    assert_eq!(*shown(&m), NoDaemon::Down("still no room".into()));
 }
 
 #[test]
@@ -495,6 +498,7 @@ fn a_new_chat_takes_the_keys_from_a_waiting_request() {
             parent_id: parent,
             message_id: None,
             options: Default::default(),
+            repos: None,
         };
         let mut draft = node(9, parent, Role::User);
         draft.status = NodeStatus::Draft;
@@ -546,6 +550,7 @@ fn a_new_branch_and_a_new_chat_are_selected_without_a_word() {
         parent_id: None,
         message_id: None,
         options: Default::default(),
+        repos: None,
     };
     m.on_response(&made, Ok(json!(node(20, None, Role::User))));
     assert_eq!((m.selected, m.status.as_str()), (Some(20), ""));
@@ -989,8 +994,9 @@ fn a_clear_moves_the_window_epoch_once_and_a_busy_refusal_changes_nothing() {
         None
     );
     m.on_response(&clear, Err(RpcError::new(ErrorCode::Busy, "busy")));
-    assert!(m.take_clear_busy());
-    assert!(!m.take_clear_busy(), "told once");
+    assert_eq!(m.returned, [(1, "/clear".into())]);
+    assert_eq!(m.take_clear_busy(), Some(1));
+    assert_eq!(m.take_clear_busy(), None, "told once");
     assert_eq!((epoch(&m), m.status.as_str()), (Some(1), ""));
 }
 
@@ -1362,6 +1368,8 @@ fn a_side_question_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_
     let ask = Call::AsideAsk {
         node_id: 2,
         prompt: "why?".into(),
+        view_id: None,
+        formula: None,
     };
     let asked = |id| {
         let mut a = aside(id, Some(2), NodeStatus::Streaming);
@@ -1386,7 +1394,7 @@ fn a_side_question_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_
     let both = json!([asked(5), asked(4)]);
     assert_eq!(back(both.clone(), false), []);
     assert_eq!(back(both, true), []);
-    assert_eq!(back(json!([asked(4)]), false), [(2, "why?".into())]);
+    assert_eq!(back(json!([asked(4)]), false), [(2, None, "why?".into())]);
 }
 
 #[test]
@@ -1741,6 +1749,9 @@ fn a_question_goes_on_where_an_earlier_app_lost_its_answer() {
     m.on_disconnected("gone");
     let all = json!(m.answers_unsaved().collect::<Vec<_>>());
     assert_eq!(early, all, "also in the second before the card goes");
+    let lost = &all[0][1]["lost"];
+    let place = json!([lost["project_id"], lost["node_id"], lost["agent_id"]]);
+    assert_eq!(place, json!([1, 2, null]), "as v0.2.1 wrote it");
     let all: Vec<(NodeId, unsent::What)> = serde_json::from_value(all).unwrap();
     let [(2, what)] = &all[..] else {
         panic!("{all:?}");
@@ -2003,6 +2014,7 @@ fn u_takes_back_a_new_note() {
             text: text.map(Into::into),
             media_type: None,
             data: None,
+            versions: vec![],
         };
         if text == Some("fn main() {}") {
             item.kind = clerse_protocol::ViewKind::File;

@@ -19,6 +19,9 @@ pub struct View {
     /// branch's, an agent's): the card keeps its content. Read from the DAG each time, never stored.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub calls: Vec<ToolCall>,
+    /// What a `progress` item shows while no chat in `node.list` tells it. Never stored either.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plan: Vec<PlanTask>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -51,6 +54,8 @@ pub struct ViewItem {
     pub media_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub versions: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,11 +69,12 @@ pub enum ViewKind {
     Progress,
     /// A checklist the user keeps: `text` holds `- [ ] step` / `- [x] step` lines.
     List,
+    Figure,
     #[serde(other)]
     Unknown,
 }
 
-/// Written whole by the client; the daemon only checks and stores it. Entries for windows that no
+/// Written whole by the client; the daemon only checks and stores it. Sections of chats that no
 /// longer exist are kept as sent: the client skips them.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 #[serde(default)]
@@ -78,7 +84,6 @@ pub struct CanvasLayout {
     /// The first message of its window; kept as sent when that is gone.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected: Option<NodeId>,
-    pub windows: Vec<WindowPlacement>,
     /// One per chat whose section was arranged or moved; a chat without one gets the default.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sections: Vec<SectionLayout>,
@@ -98,6 +103,28 @@ impl CanvasLayout {
             taken.extend(s.windows.iter().flat_map(|w| w.cards.iter().copied()));
         }
     }
+
+    pub fn swap(&mut self, a: NodeId, b: NodeId) {
+        let CanvasLayout {
+            camera: _,
+            selected,
+            sections,
+        } = self;
+        if let Some(id) = selected {
+            swap_id(id, a, b);
+        }
+        for section in sections {
+            section.swap(a, b);
+        }
+    }
+}
+
+fn swap_id(id: &mut NodeId, a: NodeId, b: NodeId) {
+    *id = match *id {
+        id if id == a => b,
+        id if id == b => a,
+        id => id,
+    };
 }
 
 /// The box that tiles one chat with its windows (ADR 0028), in canvas units: the left column with the
@@ -126,6 +153,41 @@ pub struct SectionLayout {
     pub windows: Vec<ViewsWindow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stacks: Vec<ViewsStack>,
+}
+
+impl SectionLayout {
+    fn swap(&mut self, a: NodeId, b: NodeId) {
+        let SectionLayout {
+            root,
+            x: _,
+            y: _,
+            w: _,
+            h: _,
+            chat_w: _,
+            col,
+            tree,
+            widths,
+            away,
+            windows: _,
+            stacks: _,
+        } = self;
+        swap_id(root, a, b);
+        let mut tiles = col.leaves_mut();
+        tiles.extend(tree.iter_mut().flat_map(TileTree::leaves_mut));
+        tiles.extend(widths.iter_mut().map(|width| &mut width.tile));
+        for left in away {
+            tiles.push(&mut left.tile);
+            tiles.extend(&mut left.beside);
+        }
+        for tile in tiles {
+            match tile {
+                SectionTile::Branch(id) | SectionTile::Agents(id) | SectionTile::Shells(id) => {
+                    swap_id(id, a, b);
+                }
+                SectionTile::Chat | SectionTile::Views(_) => {}
+            }
+        }
+    }
 }
 
 fn chat_alone() -> TileTree<SectionTile> {
@@ -259,6 +321,17 @@ impl<T> TileTree<T> {
         }
     }
 
+    fn leaves_mut(&mut self) -> Vec<&mut T> {
+        match self {
+            TileTree::Leaf(t) => vec![t],
+            TileTree::Split(s) => {
+                let mut out = s.a.leaves_mut();
+                out.extend(s.b.leaves_mut());
+                out
+            }
+        }
+    }
+
     pub fn shares(&self) -> Vec<f64> {
         match self {
             TileTree::Leaf(_) => vec![],
@@ -278,27 +351,6 @@ pub struct Camera {
     pub x: f64,
     pub y: f64,
     pub zoom: f64,
-}
-
-/// `id`: the chat's root, the node a branch starts at, or the View.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
-pub struct WindowPlacement {
-    pub kind: WindowKind,
-    pub id: i64,
-    pub x: f64,
-    pub y: f64,
-    pub w: f64,
-    pub h: f64,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum WindowKind {
-    Chat,
-    Branch,
-    View,
-    #[serde(other)]
-    Unknown,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]

@@ -2,8 +2,8 @@
 //! 0009): each is a reply of its own. It has the agent's answer, or an interrupt would end the agents.
 
 use crate::harness::{
-    Client, Env, ask_line, init_line, perm_of, result_line, send_signal, spawns, tool_result_line,
-    tool_use_line,
+    Client, Env, ask_line, init_line, last_stdin, perm_of, result_line, send_signal, spawns,
+    tool_result_line, tool_use_line,
 };
 use crate::sessions::fake_pids;
 use clerse_protocol::{
@@ -409,6 +409,51 @@ async fn a_message_that_was_stopped_behind_a_report_goes_along_with_the_next() {
     assert_eq!(heard("the second one"), 0);
     c.turn(two, "the third one").await;
     assert_eq!((heard("the second one"), heard("the third one")), (1, 1));
+}
+
+#[tokio::test]
+async fn a_message_that_was_cut_off_behind_a_report_goes_along_with_the_next() {
+    for restart in [true, false] {
+        let mut report = asking();
+        report.insert(1, says("The report."));
+        let signs = tempfile::tempdir().unwrap();
+        let begins = signs.path().join("begins");
+        let sign = format!(
+            "FAKE_CLAUDE_DEAF=1 FAKE_CLAUDE_OWN_SIGN='{}'",
+            begins.display()
+        );
+        let mut env = env_with(&report, &short("Yours."), &sign).await;
+        let (mut c, pid, first) = begin(&env).await;
+        end(&env, "a1");
+        c.wait_event(
+            |e| matches!(e, Event::AgentUpdated { agent } if agent.status == AgentStatus::Done),
+        )
+        .await;
+        let two = c.start(first, "the second one").await.unwrap();
+        std::fs::write(&begins, "").unwrap();
+        let two = two["assistant_node"]["id"].as_i64().unwrap();
+        assert_eq!(c.control_request().await.node_id, two);
+        if restart {
+            drop(c);
+            env.restart().await;
+            c = env.client().await;
+            c.call("events.subscribe", json!({"project_id": pid})).await;
+        } else {
+            c.call("turn.cancel", json!({"node_id": two})).await;
+            c.finished(two).await;
+        }
+        let nodes = c.nodes(pid).await;
+        let reply = nodes.iter().find(|n| n.id == two).unwrap();
+        assert_eq!(reply.content.text, "The report.", "restart: {restart}");
+        c.turn(two, "the third one").await;
+        let told = last_stdin(&env);
+        for once in ["the second one", "The report.", "the third one"] {
+            let times = told.matches(once).count();
+            assert_eq!(times, 1, "restart: {restart}: {once}: {told}");
+        }
+        assert_eq!(spawns(&env), 2);
+        assert!(!env.argv(1).contains("--resume"), "{}", env.argv(1));
+    }
 }
 
 #[tokio::test]

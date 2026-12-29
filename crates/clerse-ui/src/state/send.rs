@@ -2,6 +2,12 @@ use super::daemon::turn_from;
 use super::*;
 use crate::chat::queue::{Held, Next, Until};
 
+pub(crate) struct Answered {
+    pub account: AccountId,
+    pub model: String,
+    pub asked: TurnOptions,
+}
+
 impl Model {
     /// What the nearest user turn at or above `from` ran with (ADR 0006). The first account is the
     /// daemon's default and is not named. Never the permission mode: that is the chat's own
@@ -10,27 +16,34 @@ impl Model {
         inherited_options(from, |id| self.index_of(id).map(|i| &self.nodes[i]))
     }
 
+    pub(crate) fn answered_last(&self, head: NodeId, tip: NodeId) -> Option<Answered> {
+        let node = |id| self.index_of(id).map(|i| &self.nodes[i]);
+        let (head, tip) = (node(head)?, node(tip)?);
+        let cleared_to = head.content.window_session_epoch.unwrap_or(0);
+        let session = cleared_to.max(tip.content.session_epoch);
+        std::iter::successors(Some(tip), |n| n.parent_id.and_then(node))
+            .take_while(|n| n.content.session_epoch >= session)
+            .find_map(|n| {
+                let model = (n.content.model.clone()).filter(|_| n.role == Role::Assistant)?;
+                Some(Answered {
+                    account: n.account_id,
+                    model,
+                    asked: self.inherited_options(n.id),
+                })
+            })
+    }
+
     pub fn attach(&mut self, a: AttachmentInput) {
-        if let Err(why) = self.add_chip(a) {
-            self.set_error(why);
-        }
-    }
-
-    fn add_chip(&mut self, a: AttachmentInput) -> Result<(), String> {
         let name = a.name.clone();
-        match crate::chat::attach::push(&mut self.attachments, a)? {
-            true => self.status.clear(),
-            false => self.status = format!("{name} is already attached"),
+        match crate::chat::attach::push(&mut self.attachments, a) {
+            Ok(true) => self.status.clear(),
+            Ok(false) => self.say_already_attached(&name),
+            Err(why) => self.set_error(why),
         }
-        Ok(())
     }
 
-    pub fn attach_path(&mut self, path: &std::path::Path, images_only: bool) -> Result<(), String> {
-        if images_only && !crate::chat::attach::is_image(path) {
-            let name = path.file_name().unwrap_or(path.as_os_str());
-            return Err(format!("{}: not an image", name.to_string_lossy()));
-        }
-        self.add_chip(crate::chat::attach::read_file(path)?)
+    pub(crate) fn say_already_attached(&mut self, name: &str) {
+        self.status = format!("{name} is already attached");
     }
 
     pub fn remove_attachment(&mut self, i: usize) {
@@ -67,9 +80,8 @@ impl Model {
         if !self.prompt.text.trim().is_empty() && self.send_when_there() {
             return vec![];
         }
-        if let Some(node_id) = self.desc_armed.take() {
+        if let Some(node_id) = self.desc_armed {
             if self.prompt.text.trim().chars().count() > super::about::DESCRIPTION_MAX {
-                self.desc_armed = Some(node_id);
                 self.status = "a description has at most 200 characters".into();
                 return vec![];
             }
@@ -90,6 +102,9 @@ impl Model {
         if self.prompt.text.trim().is_empty() {
             self.status = "empty prompt — type something, or Esc".into();
             return vec![];
+        }
+        if self.lacks_a_repo(self.resend.or(self.live_selected())) {
+            return self.look_for_repos();
         }
         if let Some(node_id) = self.resend.take() {
             let prompt = Some(self.prompt.take());
@@ -136,6 +151,7 @@ impl Model {
                     parent_id: None,
                     message_id: None,
                     options,
+                    repos: self.picked_paths(),
                 }]
             }
         }
@@ -154,7 +170,7 @@ impl Model {
             return Some((tip, Until::ReplyEnds));
         }
         let sent = (self.turns_out.iter()).any(|o| self.one_window(o.from, at));
-        sent.then_some((tip, Until::SendIsAnswered))
+        (sent || self.turn_reads_cards(at)).then_some((tip, Until::SendIsAnswered))
     }
 
     pub(crate) fn next_of(&self, held: &Held) -> Next {
@@ -283,8 +299,23 @@ impl Model {
             parent_id: None,
             message_id: Some(id),
             options,
+            repos: None,
         };
         self.go_to_new(call, text.unwrap_or_default())
+    }
+
+    pub(crate) fn branch_at(&mut self, reply: NodeId, options: TurnOptions) -> Vec<Call> {
+        let Some(project_id) = self.message(reply).map(|n| n.project_id) else {
+            return vec![];
+        };
+        let call = Call::BranchCreate {
+            project_id,
+            parent_id: Some(reply),
+            message_id: None,
+            options,
+            repos: None,
+        };
+        self.go_to_new(call, String::new())
     }
 
     pub(super) fn branch_made(&mut self, head: &Node) {
@@ -307,6 +338,7 @@ impl Model {
             parent_id: None,
             message_id: None,
             options: Default::default(),
+            repos: self.picked_paths(),
         };
         self.go_to_new(call, String::new())
     }
@@ -333,6 +365,7 @@ impl Model {
             parent_id: sel,
             message_id: None,
             options: sel.map_or_default(|_| self.turn_options.clone()),
+            repos: self.picked_paths().filter(|_| sel.is_none()),
         };
         self.go_to_new(call, String::new())
     }

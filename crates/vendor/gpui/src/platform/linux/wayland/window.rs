@@ -1024,6 +1024,10 @@ impl PlatformWindow for WaylandWindow {
         state.renderer.draw(scene);
     }
 
+    fn free_drawing_room(&self) {
+        self.borrow_mut().renderer.free_path_pictures();
+    }
+
     fn completed_frame(&self) {
         let state = self.borrow();
         state.surface.commit();

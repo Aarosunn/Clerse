@@ -6,8 +6,10 @@ mod about;
 mod agents;
 mod answer;
 mod attempts;
+mod chat_read;
 mod chats;
 mod daemon;
+mod files;
 mod folder;
 mod keys;
 mod lost;
@@ -15,6 +17,8 @@ mod menu;
 mod moved_shell;
 mod notes;
 mod picked_mode;
+mod repos;
+mod rules;
 mod start;
 
 pub(crate) fn node(id: NodeId, parent: Option<NodeId>, role: Role) -> Node {
@@ -63,6 +67,7 @@ pub(crate) fn model() -> Model {
             Call::AsideList { project_id: 1 },
             Call::ViewList { project_id: 1 },
             Call::CanvasGet { project_id: 1 },
+            Call::RepoList { project_id: 1 },
         ]
     );
     let nodes = vec![
@@ -86,6 +91,7 @@ fn aside(id: i64, node: Option<NodeId>, status: NodeStatus) -> Aside {
         created_at: id,
         account_id: 1,
         branch_node_id: None,
+        view_id: None,
     }
 }
 

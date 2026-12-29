@@ -3,9 +3,9 @@ use crate::motion;
 use crate::shapes::{self, Outline};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Bounds, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Point, RenderOnce, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
-    canvas, div, point, px, size,
+    AnyElement, App, Bounds, Div, ElementId, HighlightStyle, InteractiveElement, IntoElement,
+    ParentElement, Pixels, Point, RenderOnce, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, StyledText, Window, canvas, div, point, px, size,
 };
 use std::cell::Cell;
 use std::ops::Range;
@@ -18,7 +18,15 @@ pub struct SuggestRow {
     pub label: SharedString,
     pub matched: Range<usize>,
     pub note: Option<SharedString>,
-    pub dimmed: bool,
+    pub kind: SuggestKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SuggestKind {
+    Choice,
+    Dimmed,
+    Note,
+    Session { messages: SharedString },
 }
 
 pub fn suggest_text_color(on: bool, dimmed: bool) -> u32 {
@@ -159,12 +167,13 @@ pub fn suggest_list(
     rows: &[SuggestRow],
     cursor: usize,
     scroll: &SuggestScroll,
-    closing: bool,
+    (closing, agent): (bool, AgentLook),
     key: impl Into<ElementId>,
     on_pick: PickHandler,
 ) -> AnyElement {
     let range = suggest_visible_range(&g, scroll.at());
     let top = range.start as f32 * (g.row_h + SUGGEST_ROW_GAP);
+    let messages_w = messages_w(rows);
     let drawn = div()
         .absolute()
         .left_0()
@@ -174,8 +183,17 @@ pub fn suggest_list(
         .flex_col()
         .gap(u(SUGGEST_ROW_GAP))
         .children(range.filter_map(|i| {
-            rows.get(i)
-                .map(|r| suggest_row(i, r, i == cursor, g.row_h, on_pick.clone()))
+            rows.get(i).map(|r| {
+                suggest_row(
+                    i,
+                    r,
+                    i == cursor,
+                    g.row_h,
+                    messages_w,
+                    agent,
+                    on_pick.clone(),
+                )
+            })
         }));
     SuggestList {
         g,
@@ -183,6 +201,7 @@ pub fn suggest_list(
         scroll: scroll.clone(),
         closing,
         key: key.into(),
+        agent,
     }
     .into_any_element()
 }
@@ -194,6 +213,7 @@ struct SuggestList {
     scroll: SuggestScroll,
     closing: bool,
     key: ElementId,
+    agent: AgentLook,
 }
 
 impl RenderOnce for SuggestList {
@@ -204,6 +224,7 @@ impl RenderOnce for SuggestList {
             scroll,
             closing,
             key,
+            agent,
         } = self;
         let k = f32::from(window.rem_size()) / 16.;
         let at = scroll.at().clamp(0., g.max_scroll());
@@ -231,10 +252,10 @@ impl RenderOnce for SuggestList {
             .w(u(g.body.size.width))
             .h_full()
             .child(bar);
-        let list = bulge(g, rows.into_any_element(), closing, key);
+        let list = bulge(g, rows.into_any_element(), closing, key, agent);
         div()
             .relative()
-            .on_scroll_wheel(move |_, _, cx| {
+            .on_scroll(move |_, _, cx| {
                 scroll.follow_handle(k);
                 cx.stop_propagation();
             })
@@ -243,11 +264,26 @@ impl RenderOnce for SuggestList {
     }
 }
 
+fn mono_w(text: &str, size: f32) -> f32 {
+    text.chars().count() as f32 * size * 0.6
+}
+
+fn messages_w(rows: &[SuggestRow]) -> f32 {
+    let width = |r: &SuggestRow| match &r.kind {
+        SuggestKind::Session { messages } => mono_w(messages, SUGGEST_NOTE_SIZE),
+        _ => 0.,
+    };
+    rows.iter().map(width).fold(SUGGEST_MESSAGES_W, f32::max)
+}
+
 pub fn suggest_content_w(rows: &[SuggestRow]) -> f32 {
-    let mono_w = |t: &str, size: f32| t.chars().count() as f32 * size * 0.6;
     let (_, pr, _, pl) = SUGGEST_PAD;
     let row = |r: &SuggestRow| {
-        let note = r.note.as_ref().map_or(0., |n| 14. + mono_w(n, 11.));
+        if matches!(r.kind, SuggestKind::Session { .. }) {
+            return SUGGEST_SESSIONS_W - pl - pr;
+        }
+        let note = |n: &SharedString| 14. + mono_w(n, SUGGEST_NOTE_SIZE);
+        let note = r.note.as_ref().map_or(0., note);
         mono_w(&r.label, 12.5) + note + 2. * SUGGEST_ROW_PAD.1
     };
     rows.iter().map(row).fold(0., f32::max) + pl + pr
@@ -269,6 +305,7 @@ pub fn suggest_message(
     text: impl Into<SharedString>,
     closing: bool,
     key: impl Into<ElementId>,
+    agent: AgentLook,
 ) -> AnyElement {
     let (py, px_) = SUGGEST_MSG_PAD;
     let msg = div()
@@ -280,7 +317,7 @@ pub fn suggest_message(
         .line_height(u(SUGGEST_MSG_LINE))
         .text_color(color(TEXT_SECONDARY))
         .child(text.into());
-    bulge(g, msg.into_any_element(), closing, key)
+    bulge(g, msg.into_any_element(), closing, key, agent)
 }
 
 fn bulge(
@@ -288,6 +325,7 @@ fn bulge(
     inner: AnyElement,
     closing: bool,
     key: impl Into<ElementId>,
+    agent: AgentLook,
 ) -> AnyElement {
     let (w, h) = (g.body.size.width, g.body.size.height);
     let shape = canvas(
@@ -300,7 +338,7 @@ fn bulge(
                 size(f32::from(b.size.width) - 2. * j, f32::from(b.size.height)),
             );
             if let Some(path) = suggest_outline(body, k).to_path(None) {
-                window.paint_path(path, color(SUGGEST_BG));
+                window.paint_path(path, color(agent.grey(SUGGEST_BG)));
             }
         },
     )
@@ -346,25 +384,39 @@ fn bulge(
         .into_any_element()
 }
 
-fn suggest_row(i: usize, r: &SuggestRow, on: bool, row_h: f32, on_pick: PickHandler) -> AnyElement {
-    let label = r.label.as_ref();
-    let m = match_in(&r.matched, label.len());
-    let part = |range: Range<usize>, c: u32| {
-        label
-            .get(range)
-            .filter(|t| !t.is_empty())
-            .map(|t| mono(12.5, c).child(SharedString::from(t.to_string())))
+fn session_title(r: &SuggestRow, on: bool) -> Div {
+    let lit = HighlightStyle {
+        color: Some(color(ACCENT_TEXT)),
+        font_weight: Some(WEIGHT_MEDIUM),
+        ..Default::default()
     };
-    let rest = suggest_text_color(on, r.dimmed);
-    let text_run = div()
-        .flex()
+    let matched = match_in(&r.matched, r.label.len());
+    text(SUGGEST_TITLE_SIZE, suggest_text_color(on, false))
+        .flex_1()
         .min_w_0()
-        .overflow_hidden()
-        .children(part(0..m.start, rest))
-        .children(part(m.clone(), ACCENT_TEXT).map(|d| d.font_weight(WEIGHT_MEDIUM)))
-        .children(part(m.end..label.len(), rest));
+        .truncate()
+        .child(StyledText::new(r.label.clone()).with_highlights([(matched, lit)]))
+}
+
+fn session_column(width: f32) -> Div {
+    mono(SUGGEST_NOTE_SIZE, TEXT_HINT)
+        .flex_none()
+        .w(u(width))
+        .text_right()
+}
+
+fn suggest_row(
+    i: usize,
+    r: &SuggestRow,
+    on: bool,
+    row_h: f32,
+    messages_w: f32,
+    agent: AgentLook,
+    on_pick: PickHandler,
+) -> AnyElement {
+    let lit = color(agent.grey(SUGGEST_ROW_ON));
     let (py, px_) = SUGGEST_ROW_PAD;
-    div()
+    let line = div()
         .id(ElementId::NamedInteger("suggest-row".into(), i as u64))
         .debug_selector(move || format!("suggest-row-{i}"))
         .h(u(row_h))
@@ -373,22 +425,63 @@ fn suggest_row(i: usize, r: &SuggestRow, on: bool, row_h: f32, on_pick: PickHand
         .items_center()
         .gap(u(14.))
         .py(u(py))
-        .px(u(px_))
+        .px(u(px_));
+    if r.kind == SuggestKind::Note {
+        return line
+            .font_family(ui_font())
+            .text_size(u(SUGGEST_MSG_SIZE))
+            .text_color(color(TEXT_HINT))
+            .child(r.label.clone())
+            .into_any_element();
+    }
+    let line = line
         .rounded(u(SUGGEST_ROW_RADIUS))
         .cursor_pointer()
-        .when(on, |d| d.bg(color(SUGGEST_ROW_ON)))
-        .hover(|st| st.bg(color(SUGGEST_ROW_ON)))
+        .when(on, |d| d.bg(lit))
+        .hover(|st| st.bg(lit))
         .on_click(move |_, w, cx| {
             cx.stop_propagation();
             on_pick(i, w, cx);
-        })
-        .child(text_run)
-        .child(div().flex_1())
-        .children(
-            r.note
-                .as_ref()
-                .map(|n| mono(11., TEXT_HINT).flex_none().child(n.clone())),
-        )
+        });
+    let label_name = move || format!("suggest-label-{i}");
+    let note_name = move || format!("suggest-note-{i}");
+    if let SuggestKind::Session { messages } = &r.kind {
+        return line
+            .child(session_title(r, on).debug_selector(label_name))
+            .child(
+                session_column(SUGGEST_USED_W)
+                    .debug_selector(note_name)
+                    .children(r.note.clone()),
+            )
+            .child(
+                session_column(messages_w)
+                    .debug_selector(move || format!("suggest-messages-{i}"))
+                    .child(messages.clone()),
+            )
+            .into_any_element();
+    }
+    let label =
+        div()
+            .debug_selector(label_name)
+            .flex()
+            .min_w_0()
+            .child(super::path_text::PathText {
+                text: r.label.clone(),
+                size: 12.5,
+                ink: color(suggest_text_color(on, r.kind == SuggestKind::Dimmed)),
+                lit: match_in(&r.matched, r.label.len()),
+                lit_ink: color(ACCENT_TEXT),
+            });
+    line.child(label)
+        .children(r.note.as_ref().map(|n| {
+            mono(SUGGEST_NOTE_SIZE, TEXT_HINT)
+                .debug_selector(note_name)
+                .flex_1()
+                .min_w_0()
+                .text_right()
+                .truncate()
+                .child(n.clone())
+        }))
         .into_any_element()
 }
 
@@ -508,12 +601,56 @@ mod tests {
             label: label.to_string().into(),
             matched: 0..0,
             note: note.map(|n| n.to_string().into()),
-            dimmed: false,
+            kind: SuggestKind::Choice,
         };
         let rows = [row("/plan", Some("switches Plan mode")), row("/x", None)];
         let w = suggest_content_w(&rows);
         assert!((w - (37.5 + 14. + 118.8 + 18. + 12.)).abs() < 0.01, "{w}");
         assert_eq!(suggest_content_w(&[]), 12.);
+    }
+
+    fn session(messages: &str) -> SuggestRow {
+        SuggestRow {
+            label: "Fix the parser".into(),
+            matched: 0..0,
+            note: Some("5 min ago".into()),
+            kind: SuggestKind::Session {
+                messages: messages.to_string().into(),
+            },
+        }
+    }
+
+    #[test]
+    fn a_list_of_sessions_is_480_wide_and_never_wider_than_the_text_box_allows() {
+        let mut long = session("4294967295 messages");
+        long.label = "a very long title ".repeat(20).into();
+        let w = |rows: &[SuggestRow], composer_w: f32| {
+            let c = Bounds::new(point(0., 0.), size(composer_w, 100.));
+            let content_w = suggest_content_w(rows);
+            suggest_geom(c, content_w, rows.len(), 27., 6)
+                .body
+                .size
+                .width
+        };
+        for rows in [
+            vec![session("1 message")],
+            vec![session("2 messages"), long],
+        ] {
+            assert_eq!(w(&rows, 760.), 480.);
+            assert_eq!(w(&rows, 590.), 480.);
+            assert_eq!(w(&rows, 589.), 479.);
+            assert_eq!(w(&rows, 380.), 300.);
+        }
+    }
+
+    #[test]
+    fn the_column_of_the_messages_grows_with_a_number_that_needs_more() {
+        assert_eq!(
+            messages_w(&[session("1 message"), session("12 messages")]),
+            76.
+        );
+        let w = messages_w(&[session("1 message"), session("1234 messages")]);
+        assert!((w - 85.8).abs() < 0.01, "{w}");
     }
 
     #[test]

@@ -9,7 +9,9 @@ use clerse_protocol::{
     ToolKind,
 };
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
+use tokio::io::AsyncWriteExt;
 
 fn assistant(parent: Option<&str>, block: Value) -> String {
     json!({"type": "assistant", "parent_tool_use_id": parent,
@@ -38,7 +40,7 @@ fn agent_input(description: &str, prompt: &str) -> Value {
     json!({"description": description, "prompt": prompt, "model": "haiku"})
 }
 
-fn started() -> Vec<String> {
+pub(crate) fn started() -> Vec<String> {
     let task = "Think about and answer: what is 12*13?";
     vec![
         init_line(),
@@ -51,7 +53,7 @@ fn started() -> Vec<String> {
     ]
 }
 
-fn finished() -> Vec<String> {
+pub(crate) fn finished() -> Vec<String> {
     let inner = agent_input("Check it", "Is 12*13 156?");
     [
         assistant(Some("a"), call("a-bash", "Bash", json!({"command": "bc"}))),
@@ -71,6 +73,78 @@ fn finished() -> Vec<String> {
         .to_string(),
     ]
     .into()
+}
+
+pub(crate) async fn line_where(c: &mut Client, is: impl Fn(&Value) -> bool) -> Value {
+    loop {
+        let line = tokio::time::timeout(Duration::from_secs(30), c.lines.next_line()).await;
+        let line = line.expect("an event in time").unwrap().unwrap();
+        let v = serde_json::from_str(&line).unwrap();
+        if is(&v) {
+            return v;
+        }
+    }
+}
+
+pub(crate) async fn told_of_agents(c: &mut Client) -> BTreeMap<i64, BTreeSet<String>> {
+    let (mut agent_of, mut told) = (BTreeMap::new(), BTreeMap::<_, BTreeSet<_>>::new());
+    let mut ended = false;
+    loop {
+        let v = line_where(c, |v| v["event"].is_string()).await;
+        let kind = v["event"].as_str().unwrap();
+        let node = &v["node"];
+        if let Some(agent) = node["content"]["agent_id"].as_i64() {
+            agent_of.insert(node["id"].as_i64().unwrap(), agent);
+        }
+        let about = [&v["node_id"], &node["id"], &v["shell"]["parent_node_id"]];
+        let about = about.into_iter().find_map(Value::as_i64);
+        let agent = about.and_then(|id| agent_of.get(&id)).copied();
+        assert_eq!(v["from_agent"].as_i64(), agent, "whose event is it: {v}");
+        if let Some(agent) = agent {
+            told.entry(agent).or_default().insert(kind.to_owned());
+        }
+        if ended && kind == "node_updated" {
+            return told;
+        }
+        ended |= kind == "result";
+    }
+}
+
+#[tokio::test]
+async fn every_event_of_an_agents_own_reply_names_the_agent() {
+    let env = Env::synthetic(&[started(), finished()].concat()).await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.start(root, "go").await.unwrap();
+    let told = told_of_agents(&mut c).await;
+    let [outer, inner] = &agents(&mut c, root).await[..] else {
+        panic!("two agents: {told:?}")
+    };
+    let all = ["assistant_delta", "node_created", "node_updated"];
+    let calls = ["tool_result", "tool_use"];
+    let want = [
+        (outer.id, [&all[..], &calls].concat()),
+        (inner.id, all.to_vec()),
+    ];
+    let want = want.map(|(id, kinds)| (id, kinds.into_iter().map(str::to_owned).collect()));
+    assert_eq!(told, BTreeMap::from(want));
+}
+
+#[tokio::test]
+async fn an_agents_reply_that_the_user_hides_names_the_agent() {
+    let env = Env::synthetic(&[started(), finished()].concat()).await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "go").await;
+    let agent = agents(&mut c, reply).await.remove(0);
+    let hide = json!({"id": 900, "method": "reply.update",
+        "params": {"node_id": agent.reply_node_id, "hidden": true}});
+    let sent = c.wr.write_all(format!("{hide}\n").as_bytes()).await;
+    sent.unwrap();
+    let hidden = |v: &Value| v["event"] == "node_updated" && v["node"]["content"]["hidden"] == true;
+    let told = line_where(&mut c, hidden).await;
+    assert_eq!(told["node"]["id"].as_i64(), agent.reply_node_id);
+    assert_eq!(told["from_agent"].as_i64(), Some(agent.id), "{told}");
 }
 
 #[tokio::test]
@@ -181,6 +255,23 @@ async fn a_cleared_chats_agents_keep_their_chats() {
     assert_eq!(agents(&mut c, reply).await, list);
     assert_eq!(chat_of(&mut c, list[0].id).await, a);
     assert_eq!(chat_of(&mut c, list[1].id).await, b);
+}
+
+#[tokio::test]
+async fn an_agents_chat_takes_no_prompt_for_later() {
+    let env = Env::synthetic(&[started(), finished()].concat()).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "go").await;
+    let agent = agents(&mut c, reply).await.remove(0);
+    for node in chat_of(&mut c, agent.id).await {
+        let params = json!({"node_id": node.id, "text": "and now?"});
+        let (code, why) = c.try_ask("inbox.save", params).await.unwrap_err();
+        assert_eq!(code, "bad_request");
+        assert!(why.contains("belongs to an agent"), "{why}");
+    }
+    let saved = c.ask("inbox.list_saved", json!({"project_id": pid})).await;
+    assert_eq!(saved, json!([]));
 }
 
 #[tokio::test]
@@ -319,7 +410,7 @@ async fn a_recorded_agent_of_an_agent_has_its_own_chat() {
     assert!(run.content.tools.is_empty());
 }
 
-async fn in_background(after: &[String]) -> (Env, Client, i64) {
+pub(crate) async fn in_background(after: &[String]) -> (Env, Client, i64) {
     in_background_then(after, None).await
 }
 

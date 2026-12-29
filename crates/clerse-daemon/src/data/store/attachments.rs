@@ -1,42 +1,73 @@
-use super::{DbResult, Store, enum_str, now_ms, to_json};
+use super::{DbResult, Store, enum_from_row, enum_str, now_ms, to_json};
 use clerse_protocol::{
     Attachment, AttachmentId, AttachmentInput, AttachmentRef, NodeId, ProjectId, ViewId,
 };
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 use std::collections::HashMap;
 
-impl Store {
-    pub(crate) fn insert_attachment(
-        &self,
-        project_id: ProjectId,
-        a: &AttachmentInput,
-        size: u64,
-        view_id: Option<ViewId>,
-    ) -> DbResult<AttachmentRef> {
-        let db = self.db();
-        db.execute(
-            "INSERT INTO attachments (project_id, kind, name, media_type, size, data, created_at, view_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![
-                project_id,
-                enum_str(&a.kind),
-                a.name,
-                a.media_type,
-                size as i64,
-                a.data,
-                now_ms(),
-                view_id
-            ],
-        )?;
+pub(crate) struct NewAttachment {
+    pub input: AttachmentInput,
+    pub size: u64,
+    pub view: Option<ViewId>,
+}
+
+pub(super) fn insert_on(
+    db: &Connection,
+    project_id: ProjectId,
+    new: &[NewAttachment],
+) -> DbResult<Vec<AttachmentRef>> {
+    let mut stmt = db.prepare_cached(
+        "INSERT INTO attachments (project_id, kind, name, media_type, size, data, created_at, view_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+    )?;
+    let insert = |new: &NewAttachment| {
+        let a = &new.input;
+        let id = stmt.insert(params![
+            project_id,
+            enum_str(&a.kind),
+            a.name,
+            a.media_type,
+            new.size as i64,
+            a.data,
+            now_ms(),
+            new.view
+        ])?;
         Ok(AttachmentRef {
-            id: db.last_insert_rowid(),
+            id,
             kind: a.kind,
             name: a.name.clone(),
             media_type: a.media_type.clone(),
-            size,
-            view_id,
+            size: new.size,
+            view_id: new.view,
         })
+    };
+    new.iter().map(insert).collect()
+}
+
+pub(super) fn linked_on(db: &Connection, select: &str, id: i64) -> DbResult<Vec<AttachmentRef>> {
+    db.prepare_cached(select)?
+        .query_map([id], |r| {
+            Ok(AttachmentRef {
+                id: r.get(0)?,
+                kind: enum_from_row(r, 1)?,
+                name: r.get(2)?,
+                media_type: r.get(3)?,
+                size: r.get::<_, i64>(4)? as u64,
+                view_id: None,
+            })
+        })?
+        .collect()
+}
+
+impl Store {
+    #[cfg(test)]
+    pub(crate) fn insert_attachment(
+        &self,
+        project_id: ProjectId,
+        new: NewAttachment,
+    ) -> DbResult<AttachmentRef> {
+        Ok(insert_on(&self.db(), project_id, &[new])?.remove(0))
     }
 
     pub(crate) fn views_left_out(

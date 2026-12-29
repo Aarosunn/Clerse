@@ -11,6 +11,7 @@ const RING: f32 = 1.5;
 const AIR: f32 = 18.;
 const MIN_W: f32 = 96.;
 const MAX_W: f32 = 320.;
+pub(super) const CARET_W: f32 = 1.5;
 
 pub(super) fn text_width(
     text: &SharedString,
@@ -34,6 +35,16 @@ pub(super) fn text_width(
     f32::from(line.width) / k
 }
 
+pub(super) fn typed_width(
+    typed: &SharedString,
+    size: f32,
+    weight: gpui::FontWeight,
+    room: f32,
+    window: &Window,
+) -> f32 {
+    field_width(text_width(typed, size, weight, window), room)
+}
+
 fn field_width(text_w: f32, room: f32) -> f32 {
     (text_w + AIR).clamp(MIN_W, MAX_W).min(room.max(0.))
 }
@@ -55,17 +66,30 @@ pub(super) fn typed_line(size: f32, typed: &str, placeholder: &str, caret: bool)
         .flex()
         .items_center()
         .children((!typed.is_empty()).then(|| text(size, TEXT).child(sh(typed))))
-        .children(caret.then(|| div().w(u(1.5)).h(u(17.)).flex_none().bg(color(ACCENT_TEXT))))
+        .children(caret.then(|| {
+            div()
+                .w(u(CARET_W))
+                .h(u(17.))
+                .flex_none()
+                .bg(color(ACCENT_TEXT))
+        }))
         .children((typed.is_empty()).then(|| text(size, TEXT_HINT).child(sh(placeholder))))
+}
+
+pub(super) fn end_in_sight(line: Div) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .flex()
+        .justify_end()
+        .child(line.min_w_full().flex_none())
 }
 
 pub fn typed_name_field(typed: &str, placeholder: &str, on: bool) -> NameField {
     let shown = if typed.is_empty() { placeholder } else { typed };
-    let line = typed_line(TYPE_NAME_FIELD, typed, placeholder, on)
-        .font_weight(WEIGHT_MEDIUM)
-        .min_w_full()
-        .flex_none();
-    let field = name_field(shown.to_string(), div().flex().justify_end().child(line));
+    let line = typed_line(TYPE_NAME_FIELD, typed, placeholder, on).font_weight(WEIGHT_MEDIUM);
+    let field = name_field(shown.to_string(), end_in_sight(line));
     NameField { idle: !on, ..field }
 }
 
@@ -80,6 +104,10 @@ pub struct NameField {
 }
 
 impl NameField {
+    pub fn text(&self) -> &SharedString {
+        &self.text
+    }
+
     pub(super) fn font(mut self, size: f32, weight: gpui::FontWeight) -> Self {
         self.size = size;
         self.weight = weight;
@@ -92,8 +120,7 @@ impl NameField {
     }
 
     pub(super) fn width(&self, window: &Window) -> f32 {
-        let text = text_width(&self.text, self.size, self.weight, window);
-        field_width(text, self.room)
+        typed_width(&self.text, self.size, self.weight, self.room, window)
     }
 }
 

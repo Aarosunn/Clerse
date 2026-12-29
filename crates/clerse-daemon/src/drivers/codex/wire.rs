@@ -96,7 +96,7 @@ pub(crate) enum ThreadEvent {
         will_retry: bool,
     },
     RequestResolved(RequestId),
-    Warning(String),
+    Warning,
     ModelRerouted {
         to: String,
     },
@@ -142,8 +142,6 @@ struct Params {
     will_retry: bool,
     #[serde(default, deserialize_with = "lenient")]
     request_id: Option<RequestId>,
-    #[serde(default, deserialize_with = "lenient")]
-    message: String,
     #[serde(default, deserialize_with = "lenient")]
     to_model: String,
 }
@@ -206,7 +204,7 @@ fn notification(method: &str, mut params: Value) -> Option<Incoming> {
             })
         },
         "serverRequest/resolved" => |p| Some(ThreadEvent::RequestResolved(p.request_id?)),
-        "warning" => |p| Some(ThreadEvent::Warning(p.message)),
+        "warning" => |_| Some(ThreadEvent::Warning),
         "model/rerouted" => |p| Some(ThreadEvent::ModelRerouted { to: p.to_model }),
         _ => return None,
     };
@@ -785,11 +783,11 @@ impl Access {
         }
     }
 
-    fn policy(self) -> Value {
+    fn policy(self, also_in: &[String]) -> Value {
         match self {
             Self::Auto => json!({
                 "type": "workspaceWrite",
-                "writableRoots": [],
+                "writableRoots": also_in,
                 "networkAccess": false,
                 "excludeTmpdirEnvVar": false,
                 "excludeSlashTmp": false,
@@ -807,14 +805,18 @@ impl Access {
     }
 
     fn of(now: &Rights) -> Option<Self> {
-        (Self::ALL.into_iter()).find(|a| a.differs(now).is_empty())
+        (Self::ALL.into_iter()).find(|a| a.differs(now, &[]).is_empty())
     }
 
-    pub(super) fn differs(self, now: &Rights) -> Vec<String> {
+    pub(super) fn differs(self, now: &Rights, also_in: &[String]) -> Vec<String> {
         let mut differs = Vec::new();
         let sandbox = &now.sandbox["type"];
-        if *sandbox != self.policy()["type"] {
+        if *sandbox != self.policy(also_in)["type"] {
             differs.push(format!("its sandbox is {sandbox}"));
+        } else if self == Self::Auto {
+            let writes_in = list(&now.sandbox["writableRoots"]).unwrap_or_default();
+            let less = also_in.iter().filter(|a| !writes_in.contains(&&json!(a)));
+            differs.extend(less.map(|a| format!("it does not work in {}", json!(a))));
         }
         if self != Self::Bypass {
             let network = &now.sandbox["networkAccess"];
@@ -823,7 +825,8 @@ impl Access {
             }
             match now.other_folders() {
                 Some(folders) => {
-                    differs.extend(folders.iter().map(|f| format!("it also works in {f}")));
+                    let more = folders.iter().filter(|f| !also_in.iter().any(|a| **f == a));
+                    differs.extend(more.map(|f| format!("it also works in {f}")));
                 }
                 None => differs.push("it does not say which folders it works in".into()),
             }
@@ -847,19 +850,34 @@ impl Access {
 pub(super) struct Granted {
     pub access: Access,
     pub cwd: Value,
+    pub also_in: Vec<String>,
 }
 
 impl Granted {
+    pub(super) fn of(asked: &ThreadOptions) -> Self {
+        Self {
+            access: asked.access,
+            cwd: path_text(&asked.cwd).into(),
+            also_in: asked.also_in.clone(),
+        }
+    }
+
     pub(super) fn differs(&self, settings: &Value, by_agent: bool) -> Vec<String> {
         let now = Rights::settings(settings);
-        if by_agent && Access::Aside.differs(&now).is_empty() {
+        if by_agent && Access::Aside.differs(&now, &self.also_in).is_empty() {
             return Vec::new();
         }
-        let mut differs = self.access.differs(&now);
-        if *now.cwd != self.cwd {
-            differs.push(format!("it works in {}", now.cwd));
-        }
+        self.lacks(&now)
+    }
+
+    pub(super) fn lacks(&self, now: &Rights) -> Vec<String> {
+        let mut differs = self.access.differs(now, &self.also_in);
+        differs.extend(self.is_elsewhere(now));
         differs
+    }
+
+    pub(super) fn is_elsewhere(&self, now: &Rights) -> Option<String> {
+        (*now.cwd != self.cwd).then(|| format!("it works in {}", now.cwd))
     }
 }
 
@@ -868,7 +886,7 @@ pub(super) struct Rights<'a> {
     approval: &'a Value,
     reviewer: &'a Value,
     profile: &'a Value,
-    pub(super) cwd: &'a Value,
+    cwd: &'a Value,
     folders: Option<Vec<&'a Value>>,
 }
 
@@ -925,6 +943,7 @@ const REVIEWER: &str = "user";
 #[derive(Debug, Clone)]
 pub(crate) struct ThreadOptions {
     pub cwd: PathBuf,
+    pub also_in: Vec<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub access: Access,
@@ -940,27 +959,28 @@ pub(crate) enum Open {
         thread_id: String,
         last_turn_id: Option<String>,
         ephemeral: bool,
+        moves: bool,
     },
 }
 
 impl Open {
-    /// A new thread is always opened read-only: with more, `thread/start` marks the folder as
-    /// trusted in the user's own Codex config, and the folder's Codex settings apply at once (ADR
-    /// 0029). [`Self::widen`] comes next.
+    /// A thread that is new to its folder is always opened read-only: with more, `thread/start` marks
+    /// the folder as trusted in the user's own Codex config, and the folder's Codex settings apply at
+    /// once (ADR 0029). [`Self::widen`] comes next.
     pub(super) fn request(&self, options: &ThreadOptions) -> (&'static str, Value) {
         let mut config = options.config.clone();
         config.insert(
             "sandbox_workspace_write".into(),
-            json!({ "network_access": false, "writable_roots": [] }),
+            json!({ "network_access": false, "writable_roots": options.also_in }),
         );
         if let Some(effort) = &options.effort {
             config.insert("model_reasoning_effort".into(), json!(effort));
         }
         let mut params = json!({
             "cwd": path_text(&options.cwd),
-            "sandbox": match self {
-                Self::New { .. } => Access::Aside.sandbox(),
-                Self::Fork { .. } => options.access.sandbox(),
+            "sandbox": match self.is_new_to_its_folder() {
+                true => Access::Aside.sandbox(),
+                false => options.access.sandbox(),
             },
             "approvalPolicy": options.access.approval(),
             "approvalsReviewer": REVIEWER,
@@ -978,6 +998,7 @@ impl Open {
                 thread_id,
                 last_turn_id,
                 ephemeral,
+                ..
             } => {
                 params["threadId"] = json!(thread_id);
                 params["ephemeral"] = json!(ephemeral);
@@ -995,9 +1016,14 @@ impl Open {
 }
 
 impl Open {
-    pub(super) fn widen(&self, access: Access, thread_id: &str) -> Option<Value> {
-        let needed = matches!(self, Self::New { .. }) && access != Access::Aside;
-        needed.then(|| json!({ "threadId": thread_id, "sandboxPolicy": access.policy() }))
+    pub(super) fn is_new_to_its_folder(&self) -> bool {
+        matches!(self, Self::New { .. } | Self::Fork { moves: true, .. })
+    }
+
+    pub(super) fn widen(&self, options: &ThreadOptions, thread_id: &str) -> Option<Value> {
+        let needed = self.is_new_to_its_folder() && options.access != Access::Aside;
+        let policy = options.access.policy(&options.also_in);
+        needed.then(|| json!({ "threadId": thread_id, "sandboxPolicy": policy }))
     }
 }
 
@@ -1007,7 +1033,6 @@ pub(crate) struct Opened {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub access: Option<Access>,
-    pub cwd: Value,
 }
 
 impl Opened {
@@ -1018,7 +1043,6 @@ impl Opened {
             model: text(&result["model"]),
             effort: text(&result["reasoningEffort"]),
             access: Access::of(&Rights::opened(result)),
-            cwd: result["cwd"].clone(),
         })
     }
 }
@@ -1036,6 +1060,7 @@ pub(crate) struct TurnStart {
     pub input: Vec<Input>,
     pub model: Option<String>,
     pub effort: Option<String>,
+    pub context: Option<Value>,
 }
 
 impl TurnStart {
@@ -1046,6 +1071,9 @@ impl TurnStart {
         }
         if let Some(effort) = &self.effort {
             params["effort"] = json!(effort);
+        }
+        if let Some(context) = &self.context {
+            params["additionalContext"] = context.clone();
         }
         params
     }

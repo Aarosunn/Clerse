@@ -7,8 +7,8 @@ use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start::{root_of, start_shell_turn};
 use crate::features::{agents, mode};
 use clerse_protocol::{
-    AgentStatus, ErrorCode, Event, NodeId, NodeStatus, ProjectId, Role, RpcError, Shell, ShellId,
-    ShellOutput, ShellStatus, ToolCall, TurnOptions, TurnStarted,
+    AgentStatus, ErrorCode, Event, EventMsg, NodeId, NodeStatus, ProjectId, Role, RpcError, Shell,
+    ShellId, ShellOutput, ShellStatus, ToolCall, TurnOptions, TurnStarted,
 };
 use std::collections::HashMap;
 use std::fs::File;
@@ -147,7 +147,7 @@ impl Running {
             }
             BackgroundLine::NotEnded { task, why } => {
                 let shell = self.tasks.get(&task).and_then(|t| t.shell);
-                eprintln!("clerse-daemon: warn: shell {shell:?} was not ended: {why}");
+                eprintln!("clerse-daemon: warn: shell {shell:?} was not ended");
                 let mut running = self.app.shells.running();
                 let ends = shell.and_then(|id| running.get_mut(&id));
                 for call in ends.map_or_default(|e| std::mem::take(&mut e.waiting)) {
@@ -220,8 +220,7 @@ impl Running {
                     waiting: vec![],
                 };
                 self.app.shells.running().insert(id, ends);
-                self.app
-                    .emit(shell.project_id, Event::ShellUpdated { shell });
+                tell_of(&self.app, shell);
                 Some(id)
             }
             Err(e) => {
@@ -268,9 +267,22 @@ impl Drop for Running {
     }
 }
 
+fn tell_of(app: &App, shell: Shell) {
+    match app.store.agent_of_shell(&shell) {
+        Ok(from_agent) => {
+            let (project, event) = (shell.project_id, Event::ShellUpdated { shell });
+            app.emit(project, EventMsg { from_agent, event });
+        }
+        Err(e) => eprintln!(
+            "clerse-daemon: could not read whose shell {} is: {e}",
+            shell.id
+        ),
+    }
+}
+
 fn announce(app: &App, id: ShellId, changed: rusqlite::Result<Option<Shell>>) {
     match changed {
-        Ok(Some(shell)) => app.emit(shell.project_id, Event::ShellUpdated { shell }),
+        Ok(Some(shell)) => tell_of(app, shell),
         Ok(None) => {}
         Err(e) => eprintln!("clerse-daemon: could not save background shell {id}: {e}"),
     }
@@ -419,7 +431,7 @@ pub(crate) fn tell(app: &Arc<App>, id: ShellId) -> Result<Shell, RpcError> {
             _ => "it did not end by itself",
         }));
     };
-    app.emit(shell.project_id, Event::ShellUpdated { shell });
+    tell_of(app, shell);
     tell_now(app, id)?;
     get(app, id)
 }
@@ -456,7 +468,7 @@ pub(crate) fn untell(
             && (head.is_none() || head == Some(window(get(app, id)?.parent_node_id)?))
             && let Some(shell) = app.store.untell_shell(id).map_err(internal)?
         {
-            app.emit(shell.project_id, Event::ShellUpdated { shell });
+            tell_of(app, shell);
         }
     }
     Ok(())
@@ -469,7 +481,7 @@ fn start_turn(app: &Arc<App>, id: ShellId) -> Result<TurnStarted, RpcError> {
     let tip = (line.iter().rfind(|n| n.role == Role::Assistant))
         .ok_or_else(|| bad_request("its chat has no reply any more"))?;
     let options = (line.iter())
-        .rfind(|n| n.role == Role::User && n.status != NodeStatus::Draft)
+        .rfind(|n| n.content.permission_mode.is_some() && n.status != NodeStatus::Draft)
         .map_or_else(TurnOptions::default, |n| TurnOptions {
             account_id: None,
             model: n.content.model.clone(),
@@ -865,12 +877,43 @@ mod tests {
         let mut running = Running::new(&app, 1);
         start(&mut running, "b1", reply);
         let id = list(&app, reply).unwrap()[0].id;
+        let project = app.store.list_projects().unwrap().remove(0);
+        let home = (app.store).update_project(project.id, None, None, None, Some(&project.path));
+        home.unwrap().unwrap();
         app.store.end_shell(id, &finished()).unwrap();
         app.store.tell_shell(id).unwrap().expect("it can be told");
         start_turn(&app, id).unwrap();
         settle(&app.store, now_ms()).unwrap();
         assert!(get(&app, id).unwrap().told);
         assert!(app.store.tell_shell(id).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_report_goes_with_the_picks_of_the_last_message_that_was_not_of_the_terminal() {
+        let (_dir, app, root, reply) = chat();
+        let mut running = Running::new(&app, 1);
+        start(&mut running, "b1", reply);
+        let id = list(&app, reply).unwrap()[0].id;
+        let project = app.store.list_projects().unwrap().remove(0);
+        let home = (app.store).update_project(project.id, None, None, None, Some(&project.path));
+        home.unwrap().unwrap();
+        let mut sent = app.store.get_node(root).unwrap().unwrap();
+        sent.content.permission_mode = Some(clerse_protocol::PermissionMode::Auto);
+        sent.content.model = Some("haiku".into());
+        sent.content.effort = Some("low".into());
+        app.store.save_node(&sent).unwrap();
+        let mut last = reply;
+        for role in [Role::User, Role::Assistant] {
+            let (done, of_the_terminal) = (NodeStatus::Done, NodeContent::default());
+            let node = (app.store).insert_node(project.id, Some(last), role, done, of_the_terminal);
+            last = node.unwrap().id;
+        }
+        app.store.end_shell(id, &finished()).unwrap();
+        app.store.tell_shell(id).unwrap().expect("it can be told");
+        let report = start_turn(&app, id).unwrap().user_node;
+        assert_eq!(report.parent_id, Some(last));
+        let picks = (report.content.model, report.content.effort);
+        assert_eq!(picks, (Some("haiku".into()), Some("low".into())));
     }
 
     #[test]
@@ -905,5 +948,18 @@ mod tests {
             panic!("{said:?}")
         };
         assert!(line.contains("could not read the shells to tell"), "{line}");
+    }
+
+    #[tokio::test]
+    async fn a_shell_that_was_not_ended_is_logged_without_what_its_cli_said() {
+        let (_dir, app, _root, reply) = chat();
+        let mut running = Running::new(&app, 1);
+        start(&mut running, "b1", reply);
+        let id = list(&app, reply).unwrap()[0].id;
+        crate::log::take_said();
+        let (task, why) = ("b1".to_owned(), "Quittenbaum".to_owned());
+        running.on_line(BackgroundLine::NotEnded { task, why }, reply, &[], true);
+        let line = format!("clerse-daemon: warn: shell Some({id}) was not ended");
+        assert_eq!(crate::log::take_said(), [line]);
     }
 }

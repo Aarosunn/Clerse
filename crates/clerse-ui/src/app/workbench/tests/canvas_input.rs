@@ -114,15 +114,14 @@ fn wheel_over_a_window_scrolls_it_not_the_canvas(cx: &mut TestAppContext) {
         }
     }
     let (wb, cx) = open(scene, cx);
-    let wheel = |at, dy: f32| gpui::ScrollWheelEvent {
+    let wheel = |at, dy: f32| gpui::ScrollEvent {
         position: at,
         delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
         modifiers: Modifiers::default(),
         touch_phase: TouchPhase::Moved,
+        source: Default::default(),
     };
-    let body = wb.read_with(cx, |t, _| {
-        t.anchors.borrow()[&crate::chat::window::Anchor::Body(1)]
-    });
+    let body = cx.debug_bounds("body-1").unwrap();
     let pan0 = wb.read_with(cx, |t, _| t.camera.pan);
     cx.simulate_event(wheel(body.center(), -60.));
     let off = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).scroll.offset());
@@ -155,14 +154,12 @@ fn a_file_view_wider_than_its_card_scrolls_sideways(cx: &mut TestAppContext) {
     let offset = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, cx| t.windows[&id].read(cx).scroll.offset())
     };
-    let max_w = wb.read_with(cx, |t, cx| {
-        t.windows[&id].read(cx).scroll.max_offset().width
-    });
+    let max_w = wb.read_with(cx, |t, cx| t.windows[&id].read(cx).scroll.max_offset().x);
     assert!(
         max_w > px(200.),
         "the long line makes it scrollable: {max_w:?}"
     );
-    let wheel = |dx: f32, dy: f32, shift: bool| gpui::ScrollWheelEvent {
+    let wheel = |dx: f32, dy: f32, shift: bool| gpui::ScrollEvent {
         position: at,
         delta: ScrollDelta::Pixels(point(px(dx), px(dy))),
         modifiers: Modifiers {
@@ -170,6 +167,7 @@ fn a_file_view_wider_than_its_card_scrolls_sideways(cx: &mut TestAppContext) {
             ..Default::default()
         },
         touch_phase: TouchPhase::Moved,
+        source: Default::default(),
     };
     cx.simulate_event(wheel(-80., 0., false));
     assert_eq!(offset(cx).x, px(-80.), "a sideways swipe");
@@ -216,7 +214,7 @@ fn a_diff_with_one_side_is_one_column(cx: &mut TestAppContext) {
         let (wb, cx) = open(scene, cx);
         wb.read_with(cx, |t, cx| {
             let w = t.windows[&id].read(cx);
-            w.scroll.max_offset().height / t.camera.zoom
+            w.scroll.max_offset().y / t.camera.zoom
         })
     };
     let (new, gone) = (height("", &text), height(&text, ""));
@@ -291,7 +289,7 @@ fn middle_drag_pans_from_anywhere_left_drag_only_from_bare_canvas(cx: &mut TestA
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
     let pan = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.camera.pan);
     let none = Modifiers::default();
-    let body = wb.read_with(cx, |t, _| t.anchors.borrow()[&Anchor::Body(1)].center());
+    let body = cx.debug_bounds("body-1").unwrap().center();
     let to = body + point(px(40.), px(-25.));
     let pan0 = pan(cx);
     cx.simulate_mouse_down(body, MouseButton::Middle, none);
@@ -326,7 +324,7 @@ fn shift_left_drag_pans_from_anywhere_but_a_text_field(cx: &mut TestAppContext) 
         cx.simulate_mouse_move(from + by, MouseButton::Left, m);
         cx.simulate_mouse_up(from + by, MouseButton::Left, m);
     };
-    let body = wb.read_with(cx, |t, _| t.anchors.borrow()[&Anchor::Body(1)].center());
+    let body = cx.debug_bounds("body-1").unwrap().center();
     let pan0 = pan(cx);
     drag(cx, body, none);
     assert_eq!(pan(cx), pan0);
@@ -405,7 +403,7 @@ fn the_pointer_lights_grid_dots_on_bare_canvas_only(cx: &mut TestAppContext) {
     frame_at(cx, Duration::from_millis(30));
     assert!(lit(cx) > 0, "dots are lit");
 
-    let body = wb.read_with(cx, |t, _| t.anchors.borrow()[&Anchor::Body(1)].center());
+    let body = cx.debug_bounds("body-1").unwrap().center();
     cx.simulate_mouse_move(body, None, none);
     assert!(seen(cx, body).is_none(), "not over a window");
     assert!(
@@ -719,11 +717,12 @@ fn space_left_drag_pans_over_windows(cx: &mut TestAppContext) {
     let pan = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.camera.pan);
     let none = Modifiers::default();
     let by = point(px(40.), px(-25.));
-    let body = wb.read_with(cx, |t, _| t.anchors.borrow()[&Anchor::Body(1)].center());
+    let body = cx.debug_bounds("body-1").unwrap().center();
     let pan0 = pan(cx);
     cx.simulate_event(gpui::KeyDownEvent {
         keystroke: gpui::Keystroke::parse("space").unwrap(),
         is_held: false,
+        prefer_character_input: false,
     });
     cx.simulate_mouse_down(body, MouseButton::Left, none);
     cx.simulate_mouse_move(body + by, MouseButton::Left, none);
@@ -792,11 +791,12 @@ fn ctrl_and_meta_wheel_zoom_about_pointer(cx: &mut TestAppContext) {
         wb.read_with(cx, |t, _| (t.drawn_camera().world(at), t.camera.zoom))
     };
     let (world_before, z0) = seen(cx);
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: at,
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(100.))),
         modifiers: Modifiers::control(),
         touch_phase: gpui::TouchPhase::Moved,
+        source: Default::default(),
     });
     let (world_after, z1) = seen(cx);
     assert!(
@@ -808,11 +808,12 @@ fn ctrl_and_meta_wheel_zoom_about_pointer(cx: &mut TestAppContext) {
             && (world_after.1 - world_before.1).abs() < 1e-2,
         "world point under pointer must stay fixed: {world_before:?} vs {world_after:?}"
     );
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: at,
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-100.))),
         modifiers: Modifiers::command(),
         touch_phase: gpui::TouchPhase::Moved,
+        source: Default::default(),
     });
     let z2 = wb.read_with(cx, |t, _| t.camera.zoom);
     assert!((z2 - z0).abs() < 1e-4, "meta+wheel back: {z1} -> {z2}");
@@ -833,11 +834,12 @@ fn ctrl_and_meta_wheel_zoom_about_pointer(cx: &mut TestAppContext) {
         })
     };
     let offsets = scrolled(cx);
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: over,
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-60.))),
         modifiers: Modifiers::control(),
         touch_phase: gpui::TouchPhase::Moved,
+        source: Default::default(),
     });
     let z3 = wb.read_with(cx, |t, _| t.camera.zoom);
     assert!(
@@ -1330,7 +1332,7 @@ fn in_a_long_reply(
     zoom_rests(cx);
     let win = wb.read_with(cx, |t, _| t.windows[&1].clone());
     win.update(cx, |w, cx| {
-        let tall = w.scroll.max_offset().height;
+        let tall = w.scroll.max_offset().y;
         assert!(tall > px(3000.), "{tall:?}");
         w.follow_tail = false;
         w.scroll.set_offset(point(px(0.), tall * -0.8));
@@ -1374,7 +1376,7 @@ fn after_a_zoom_a_long_reply_scrolls_by_the_step(cx: &mut TestAppContext) {
     let to = |cx: &mut VisualTestContext, zoom: f32| zoom_to(&wb, cx, zoom);
     let rest = zoom_rests;
     let scroll = win.read_with(cx, |w, _| w.scroll.clone());
-    let tall = scroll.max_offset().height;
+    let tall = scroll.max_offset().y;
 
     for zoom in [0.6, 0.2, 0.6, 1.] {
         to(cx, zoom);
@@ -1420,7 +1422,7 @@ fn after_a_zoom_a_long_reply_scrolls_by_the_step(cx: &mut TestAppContext) {
     cx.run_until_parked();
     to(cx, 0.5);
     rest(cx);
-    assert!(scroll.max_offset().height < tall);
+    assert!(scroll.max_offset().y < tall);
 }
 
 #[gpui::test]

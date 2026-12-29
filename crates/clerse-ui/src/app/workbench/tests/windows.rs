@@ -1,4 +1,5 @@
 use super::*;
+use clerse_theme::tokens::{LIST_THUMB_A, color_a};
 
 #[gpui::test]
 fn the_crumb_title_opens_the_chat_switcher(cx: &mut TestAppContext) {
@@ -64,6 +65,91 @@ fn the_crumb_title_opens_the_chat_switcher(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_long_workspace_name_leaves_the_crumb_a_chat_name(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1300.), px(820.)));
+    let long = "a folder name for a repository ".repeat(3);
+    let view = cx.update(|w, _| w.viewport_size());
+    let c = crate::canvas::fit::canvas_rect(view.width.into(), view.height.into());
+    for (workspace, title) in [
+        (long.as_str(), "Fix the login redirect of the settings page"),
+        (long.as_str(), "Fix it"),
+        ("w", long.as_str()),
+    ] {
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model.projects[0].name = workspace.into();
+            let mut node = node(1, None, Role::User);
+            node.content.title = Some(title.into());
+            l.model.apply(Event::NodeUpdated { node });
+            l.dirty = true;
+        });
+        draw(cx);
+        let [ws, thread, name] = ["crumb-workspace", "crumb-thread", "crumb-title"]
+            .map(|s| cx.debug_bounds(s).unwrap_or_else(|| panic!("no {s}")));
+        let (left, right) = (px(c.x + c.w / 2. - 250.), px(c.x + c.w / 2. + 250.));
+        assert!(
+            ws.left() >= left && thread.right() <= right,
+            "{ws:?} {thread:?}"
+        );
+        let least = if title == "Fix it" { 30. } else { 150. };
+        assert!(name.size.width >= px(least), "{title}: {name:?}");
+    }
+}
+
+fn opens_the_list_of(
+    chats: i64,
+    current: NodeId,
+    cx: &mut TestAppContext,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(896.), px(561.)));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        for id in 1..chats {
+            let node = node(9 + id, None, Role::User);
+            l.model.apply(Event::NodeCreated { node });
+        }
+        l.model.select(Some(current));
+        l.dirty = true;
+    });
+    draw(cx);
+    click_on(cx, "crumb-thread");
+    (wb, cx)
+}
+
+#[gpui::test]
+fn a_list_that_goes_on_shows_its_thumb_when_it_opens(cx: &mut TestAppContext) {
+    let fill = format!("{:?}", gpui::Background::from(color_a(LIST_THUMB_A)));
+    for (chats, thumb) in [(3, false), (31, true)] {
+        let (_, cx) = opens_the_list_of(chats, 2, cx);
+        let shown = cx.scene().iter().any(|l| l.contains(&fill));
+        assert_eq!(shown, thumb, "{chats} chats");
+    }
+}
+
+#[gpui::test]
+fn the_list_of_many_chats_stays_in_the_window_and_shows_its_row(cx: &mut TestAppContext) {
+    let (wb, cx) = opens_the_list_of(31, 39, cx);
+    let panel = cx.debug_bounds("chat-switcher").unwrap();
+    let view = cx.update(|w, _| w.viewport_size());
+    assert!(panel.bottom() <= view.height, "{panel:?} in {view:?}");
+    assert_eq!(wb.read_with(cx, |t, _| t.switcher), Some(30));
+    let last = cx.debug_bounds("switcher-row-30").unwrap();
+    assert!(
+        panel.contains(&last.origin) && last.bottom() <= panel.bottom(),
+        "the current chat {last:?} in {panel:?}"
+    );
+    cx.simulate_keystrokes("down");
+    draw(cx);
+    let first = cx.debug_bounds("switcher-row-0-on").unwrap();
+    assert!(
+        panel.contains(&first.origin) && first.bottom() <= panel.bottom(),
+        "the keys' row {first:?} in {panel:?}"
+    );
+}
+
+#[gpui::test]
 fn the_crumb_owns_its_clicks_over_a_window_under_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     wb.update(cx, |t, _| {
@@ -112,6 +198,7 @@ fn words_about_one_chat_show_only_in_its_own_window(cx: &mut TestAppContext) {
             parent_id: None,
             message_id: Some(1),
             options: Default::default(),
+            repos: None,
         };
         l.model
             .on_response(&made, Ok(json!(heads_branch(node(3, Some(2), Role::User)))));
@@ -211,6 +298,7 @@ fn undo_of_a_branch_takes_every_attempt_of_its_first_message(cx: &mut TestAppCon
         m.nodes.iter().map(|n| n.id).collect::<Vec<_>>()
     });
     assert_eq!(left, [1, 2]);
+    sent(&wb, cx);
     cx.simulate_keystrokes("ctrl-r");
     assert_eq!(sent(&wb, cx), [Call::NodeRestore { node_id: 3 }]);
 }
@@ -327,17 +415,6 @@ pub(super) fn places(calls: &[Call]) -> Vec<Option<clerse_protocol::ViewPlace>> 
             Call::ViewUpdate { place, .. } => Some(*place),
             _ => None,
         })
-        .collect()
-}
-
-pub(super) fn placements(calls: &[Call]) -> Vec<clerse_protocol::WindowPlacement> {
-    calls
-        .iter()
-        .filter_map(|c| match c {
-            Call::CanvasSet { layout, .. } => Some(layout.windows.clone()),
-            _ => None,
-        })
-        .flatten()
         .collect()
 }
 
@@ -523,7 +600,7 @@ fn a_title_drag_carries_the_chats_view_tile(cx: &mut TestAppContext) {
     let calls = sent(&wb, cx);
     assert_eq!(sections_saved(&calls).len(), 1, "saved once: {calls:?}");
     assert!(
-        placements(&calls).is_empty(),
+        places(&calls).is_empty(),
         "the View has no place of its own"
     );
     assert_eq!(rect_of(&wb, cx, view), v1);
@@ -556,7 +633,7 @@ fn a_press_on_a_head_button_does_not_drag(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(x + point(px(80.), px(60.)), MouseButton::Left, m);
     cx.run_until_parked();
     assert_eq!(rect_of(&wb, cx, id), before);
-    assert!(placements(&sent(&wb, cx)).is_empty());
+    assert!(sections_saved(&sent(&wb, cx)).is_empty());
 }
 
 #[gpui::test]
@@ -609,7 +686,8 @@ fn a_chat_dropped_onto_another_pushes_it_and_one_undo_puts_both_back(cx: &mut Te
         (c1_1.y - (c1_0.y + dy_canvas)).abs() < 1.,
         "{c1_0:?} {c1_1:?}"
     );
-    let expected_c2_y = c1_1.y + c1_1.h + crate::canvas::relax::GAP;
+    let (foot, head) = (14., 12.);
+    let expected_c2_y = c1_1.y + c1_1.h + foot + crate::canvas::relax::GAP + head;
     assert!(
         (c2_1.y - expected_c2_y).abs() < 1. && (c2_1.x - c2_0.x).abs() < 1.,
         "chat 2 pushed down clear of chat 1: {c2_0:?} -> {c2_1:?} (expected y {expected_c2_y})"

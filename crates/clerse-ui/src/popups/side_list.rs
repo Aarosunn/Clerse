@@ -1,8 +1,10 @@
 use clerse_theme::components::{self as ui, SideListHit, SideRow, SideWords};
-use clerse_theme::tokens::{LEFT_POPUP_PAD, u};
-use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div};
+use clerse_theme::tokens::LEFT_POPUP_PAD;
+use gpui::{AnyElement, Context, InteractiveElement, IntoElement};
 
 use crate::app::workbench::Workbench;
+use crate::canvas::paint::shown_agent;
+use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, WinId};
 use crate::chat::side::{Entry, can_open_all, note, words};
 use crate::popups::after_close;
@@ -91,6 +93,7 @@ impl Workbench {
     pub(crate) fn side_list_items(
         &self,
         rects: &[(WinId, Rect)],
+        beside: &mut Vec<Beside>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let (Some(s), Some(l)) = (self.side_list.shown, self.live_ref()) else {
@@ -100,8 +103,6 @@ impl Workbench {
         let Some((_, r)) = rects.iter().find(|(w, _)| *w == win) else {
             return vec![];
         };
-        let r = self.under_tab(win, *r);
-        let chat = gpui::Bounds::new(gpui::point(r.x, r.y), gpui::size(r.w, r.h));
         let of: &[Entry] = l.sides.get(&s.key).map_or(&[], Vec::as_slice);
         let open = l.ui.sides.get(s.key);
         let w = words(s.key.kind);
@@ -114,29 +115,14 @@ impl Workbench {
             all: all.then_some(w.all),
         };
         let now = crate::chat::live::unix_ms();
+        let on = |id| open.is_some_and(|o| o.tabs.contains(&id));
         let rows = (of.iter())
-            .map(|e| SideRow {
-                id: e.id,
-                depth: e.depth,
-                mark: e.mark,
-                name: e.name.clone().into(),
-                icon: e.whose.clone().map(|(i, tip)| (i, tip.into())),
-                mono: s.key.kind == SideKind::Shells,
-                now: match e.since {
-                    None => e.now.clone().into(),
-                    Some(at) => {
-                        let ran = crate::derive::run_time((now - at) / 1000);
-                        format!("{} \u{b7} {ran}", e.now).into()
-                    }
-                },
-                stop: e.since.is_some(),
-                nums: e.nums.clone().into(),
-                on: open.is_some_and(|o| o.tabs.contains(&e.id)),
-            })
+            .map(|e| row(e, s.key.kind, on(e.id), now))
             .collect();
         let ids: Vec<_> = of.iter().map(|e| e.id).collect();
         let (this, key) = (cx.entity().downgrade(), s.key);
-        let body = ui::side_list(said, rows, move |hit, _, cx| {
+        let agent = shown_agent(&self.windows, win, cx);
+        let body = ui::side_list(said, rows, agent, move |hit, _, cx| {
             this.update(cx, |t, cx| match hit {
                 SideListHit::Row(i) => {
                     if let Some(&id) = ids.get(i) {
@@ -153,28 +139,60 @@ impl Workbench {
             })
             .ok();
         });
-        let (top, max_h) = ui::left_popup_place(chat);
-        let reveal = ("side-list", s.serial);
-        let at = div().absolute();
-        let shell = if self.expanded_win() == Some(win) {
-            (at.left(u(r.x + ui::LEFT_POPUP_INSIDE_INSET)).top(u(top))).child(
-                ui::left_popup_inside(reveal, s.closing, false, Some(max_h), LEFT_POPUP_PAD, body),
-            )
-        } else {
-            let o = ui::left_popup_origin(ui::left_popup_rect(chat, top, 0.));
-            (at.left(u(o.x)).top(u(o.y))).child(ui::left_popup(
-                reveal,
-                s.closing,
-                false,
-                Some(max_h),
-                LEFT_POPUP_PAD,
-                body,
-            ))
+        let look = ui::LeftPopupLook {
+            reveal: ("side-list", s.serial).into(),
+            closing: s.closing,
+            lit: false,
+            pad: LEFT_POPUP_PAD,
+            agent,
         };
+        let shell = self.place_left_popup(win, *r, look, body, beside);
         vec![
             shell
                 .debug_selector(|| "side-panel".into())
                 .into_any_element(),
         ]
+    }
+}
+
+fn row(e: &Entry, kind: SideKind, on: bool, now: i64) -> SideRow {
+    SideRow {
+        id: e.id,
+        depth: e.depth,
+        mark: e.mark,
+        name: e.name.clone().into(),
+        icon: e.whose.clone().map(|(look, tip)| (look.icon(), tip.into())),
+        mono: kind == SideKind::Shells,
+        now: match e.since {
+            None => e.now.clone().into(),
+            Some(at) => {
+                let ran = crate::derive::run_time((now - at) / 1000);
+                format!("{} \u{b7} {ran}", e.now).into()
+            }
+        },
+        stop: e.since.is_some(),
+        nums: e.nums.clone().into(),
+        on,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::derive::{UiState, derive};
+    use clerse_theme::icons::Icon;
+
+    #[test]
+    fn a_row_shows_the_icon_of_its_helpers_cli() {
+        let kind = SideKind::Agents;
+        let d = derive(&crate::fixtures::sides::any_model(), &UiState::default(), 0);
+        let of = &d.sides[&SideKey { kind, owner: 1 }];
+        let icon = |id| {
+            let e = of.iter().find(|e| e.id == id).unwrap();
+            row(e, kind, false, 0).icon.unwrap().0
+        };
+        let icons = [1, 3, 4, 6].map(icon);
+        let (claude, codex) = (Icon::AgentClaude, Icon::AgentCodex);
+        assert_eq!(icons, [claude, claude, codex, codex]);
     }
 }

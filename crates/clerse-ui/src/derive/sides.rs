@@ -1,4 +1,4 @@
-use clerse_protocol::{Agent, AgentStatus, Shell, ToolCall};
+use clerse_protocol::{Agent, AgentStatus, Shell, ShellStatus, ToolCall};
 use clerse_theme::components::{AgentLook, SideMark};
 
 use super::parse_cache::Said;
@@ -13,37 +13,68 @@ use crate::state::side_windows::{SideId, SideKey, SideKind, SideTabs};
 
 pub type Sides = HashMap<SideKey, Vec<Entry>>;
 
-pub(super) fn lists(ctx: &Ctx, d: &Derived, roots: impl Iterator<Item = NodeId>) -> Sides {
+#[derive(Clone, Copy)]
+struct Place {
+    window: NodeId,
+    cleared: bool,
+}
+
+fn places(ctx: &Ctx) -> IdMap<NodeId, Place> {
+    let mut out = IdMap::default();
+    for (&window, line) in ctx.lines {
+        for s in line {
+            for (nodes, cleared) in [(&s.nodes, false), (&s.cleared, true)] {
+                let ids = nodes.iter().map(|&i| ctx.model.nodes[i].id);
+                out.extend(ids.map(|id| (id, Place { window, cleared })));
+            }
+        }
+    }
+    out
+}
+
+pub(super) fn lists(ctx: &Ctx, roots: impl Iterator<Item = NodeId>) -> Sides {
     let mut out: HashMap<SideKey, Vec<Started>> = HashMap::new();
-    let mut shown: Option<IdMap<NodeId, WinId>> = None;
+    let mut known: Option<IdMap<NodeId, Place>> = None;
     for root in roots {
         let all = ctx.model.agents_of(root);
-        let mut window_of = |reply: NodeId| {
-            let shown = shown
-                .get_or_insert_with(|| (d.node_of_item.iter()).map(|(k, n)| (*n, k.0)).collect());
-            shown.get(&reply).map(|&win| win as NodeId)
-        };
+        let mut place_of =
+            |reply: NodeId| (known.get_or_insert_with(|| places(ctx)).get(&reply)).copied();
         for a in all.iter().filter(|a| a.parent_agent_id.is_none()) {
-            let Some(owner) = window_of(a.parent_node_id) else {
+            let Some(at) = place_of(a.parent_node_id) else {
                 continue;
             };
-            let kind = SideKind::Agents;
+            let (kind, owner) = (SideKind::Agents, at.window);
+            let key = SideKey { kind, owner };
+            if at.cleared && !runs_or_is_open(ctx, key, all, a) {
+                continue;
+            }
             let look = agent_look(ctx.model.driver_of(a.parent_node_id));
-            (out.entry(SideKey { kind, owner }).or_default()).push(started(ctx, all, a, look, 0));
+            (out.entry(key).or_default()).push(started(ctx, all, a, look, 0));
         }
         for s in ctx.model.shells_of(root) {
-            let Some(owner) = window_of(s.parent_node_id) else {
+            let Some(at) = place_of(s.parent_node_id) else {
                 continue;
             };
-            let kind = SideKind::Shells;
+            let (kind, owner) = (SideKind::Shells, at.window);
+            let key = SideKey { kind, owner };
+            let runs = s.status == ShellStatus::Running;
+            if at.cleared && !runs && !ctx.ui.sides.has(key, s.id) {
+                continue;
+            }
             let entry = shell_entry(ctx, s);
-            (out.entry(SideKey { kind, owner }).or_default())
-                .push((rank(kind, entry.mark), vec![entry]));
+            (out.entry(key).or_default()).push((rank(kind, entry.mark), vec![entry]));
         }
     }
     (out.into_iter())
         .map(|(key, list)| (key, in_order(list).collect()))
         .collect()
+}
+
+fn runs_or_is_open(ctx: &Ctx, key: SideKey, all: &[Agent], a: &Agent) -> bool {
+    let mut under = all.iter().filter(|c| c.parent_agent_id == Some(a.id));
+    a.status == AgentStatus::Running
+        || ctx.ui.sides.has(key, a.id)
+        || under.any(|c| runs_or_is_open(ctx, key, all, c))
 }
 
 type Started = (u8, Vec<Entry>);
@@ -154,6 +185,10 @@ pub(super) fn window(
                 tabs: open.tabs.iter().filter_map(tab).collect(),
                 shown: open.shown,
                 facts,
+                agent: match key.kind {
+                    SideKind::Shells => Some(owner.agent()),
+                    SideKind::Agents => shown.whose.as_ref().map(|(look, _)| *look),
+                },
             })),
         },
         ..Win::new(id, WinKind::Thread, shown.name.clone(), rect, body)
@@ -300,10 +335,7 @@ fn agent_entry(ctx: &Ctx, a: &Agent, look: AgentLook, depth: usize) -> Entry {
         depth,
         name,
         mark,
-        whose: Some((
-            look.icon(),
-            whose.unwrap_or_else(|| look.name().to_string()),
-        )),
+        whose: Some((look, whose.unwrap_or_else(|| look.name().to_string()))),
         now,
         nums,
         secs,
@@ -446,9 +478,10 @@ fn off_box(via: String, going: bool, model: String) -> Composer {
         context_fill: 0.,
         context_base: None,
         model_id: None,
-        context: context_data(None, None, 0, CONTEXT_MAX as u64, &model).into(),
+        context: context_data(None, None, None, 0, CONTEXT_MAX as u64, &model).into(),
         model,
         effort: String::new(),
+        repos: None,
     }
 }
 
@@ -506,9 +539,8 @@ fn shell_body(model: &Model, s: &Shell, e: &Entry) -> (Body, Facts) {
 mod tests {
     use super::*;
     use clerse_protocol::Event;
-    use clerse_theme::icons::Icon;
 
-    fn rows(model: &Model) -> HashMap<SideId, (Icon, String, String)> {
+    fn rows(model: &Model) -> HashMap<SideId, (AgentLook, String, String)> {
         let d = derive(model, &UiState::default(), 0);
         let key = SideKey {
             kind: SideKind::Agents,
@@ -516,8 +548,8 @@ mod tests {
         };
         (d.sides[&key].iter().cloned())
             .map(|e| {
-                let (icon, whose) = e.whose.unwrap();
-                (e.id, (icon, whose, e.now))
+                let (look, whose) = e.whose.unwrap();
+                (e.id, (look, whose, e.now))
             })
             .collect()
     }
@@ -527,11 +559,28 @@ mod tests {
         let rows = rows(&crate::fixtures::sides::any_model());
         let whose = |id: SideId| (rows[&id].0, &rows[&id].1[..]);
         let two = "Opus 5.5 \u{b7} Claude 2 Medium";
-        assert_eq!(whose(1), (Icon::AgentClaude, two));
+        assert_eq!(whose(1), (AgentLook::Claude, two));
         let codex = "GPT-5.6 Sol \u{b7} Codex Extra high";
-        assert_eq!(whose(4), (Icon::AgentCodex, codex));
-        assert_eq!(whose(3), (Icon::AgentClaude, "Haiku 5.5"), "its chat's");
-        assert_eq!(whose(6), (Icon::AgentCodex, "GPT-5.6 Terra"));
+        assert_eq!(whose(4), (AgentLook::Codex, codex));
+        assert_eq!(whose(3), (AgentLook::Claude, "Haiku 5.5"), "its chat's");
+        assert_eq!(whose(6), (AgentLook::Codex, "GPT-5.6 Terra"));
+    }
+
+    #[test]
+    fn a_helpers_window_has_the_look_of_its_own_cli() {
+        let model = crate::fixtures::sides::any_model();
+        for (id, look) in [
+            (1, AgentLook::Claude),
+            (3, AgentLook::Claude),
+            (4, AgentLook::Codex),
+        ] {
+            let (kind, owner) = (SideKind::Agents, 1);
+            let mut ui = UiState::default();
+            ui.sides.open(SideKey { kind, owner }, id);
+            let d = derive(&model, &ui, 0);
+            let mut side = d.scene.windows.iter().filter(|w| w.side.head.is_some());
+            assert_eq!(side.next().unwrap().agent(), look, "helper {id}");
+        }
     }
 
     #[test]

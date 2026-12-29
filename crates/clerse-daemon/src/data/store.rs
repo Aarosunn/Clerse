@@ -1,9 +1,9 @@
 use crate::in_time::{InOrder, LockOrder, in_order};
-use clerse_protocol::{AsideId, NodeId};
+use clerse_protocol::{AsideId, NodeId, ViewId};
 use rusqlite::config::DbConfig::{SQLITE_DBCONFIG_ENABLE_QPSG, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE};
 use rusqlite::{Connection, OpenFlags, Row};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
@@ -14,12 +14,16 @@ mod asides;
 mod attachments;
 mod attempts;
 mod backup;
+mod canvas_chats;
 mod clear;
 mod collections;
 mod cost;
+mod erased_plans;
 mod events;
 mod live;
+mod messages;
 mod nodes;
+mod old_words;
 mod outputs;
 mod path;
 mod plans;
@@ -27,28 +31,43 @@ mod projects;
 #[cfg(test)]
 mod purge;
 mod reports;
+mod repos;
+mod saved_prompts;
 mod schema;
+mod sessions;
 mod settings;
 mod shape;
 mod shells;
 mod views;
+mod wipe;
 pub(crate) use accounts::{AccountRow, ModelList, ModelsSaid};
 use asides::save_aside_on;
+pub(crate) use asides::{NewAside, without_words};
+pub(crate) use attachments::NewAttachment;
 pub(crate) use attempts::{Along, NewBranch};
-pub(crate) use clear::ReplacedSession;
+pub(crate) use clear::{Replaced, ReplacedSession};
 pub(crate) use collections::{Outcome, Refusal};
 use live::{Coming, Late, LiveText, Unsaved, overlaid, why_unsaved};
-use nodes::{NODE_SELECT, account_of, insert_node_on, is_hidden_db, node_from_row, save_node_on};
-pub(crate) use nodes::{cancel_pending, end_thinking};
+pub(crate) use messages::{NewMessage, Taken};
+use nodes::{
+    NODE_SELECT, account_of, agent_of, insert_node_on, is_hidden_db, node_from_row, save_node_on,
+};
+pub(crate) use nodes::{Starts, cancel_pending, end_thinking};
+pub(crate) use old_words::is_the_mark_of_old_words;
 pub(crate) use path::Step;
 use path::chat_of;
 use projects::{PROJECT_COLS, project_from_row};
+pub(crate) use repos::FirstRepos;
 #[cfg(test)]
 use schema::schema_version;
-use schema::{MIGRATIONS, migrate, refuse_foreign, refuse_newer};
+use schema::{MIGRATIONS, migrate_and, refuse_foreign, refuse_newer};
+pub(crate) use sessions::{Added, OurLabels, SessionEnd};
 use settings::mark_head_on;
 pub(crate) use shells::ShellEnd;
 use tokio::sync::Notify;
+pub(crate) use wipe::Moved;
+
+const SCHEMA_WHOSE_LOG_QUOTES_NO_CHAT: usize = 12;
 
 pub(crate) type DbResult<T> = rusqlite::Result<T>;
 
@@ -62,12 +81,27 @@ pub(crate) struct Store {
     live_text: Mutex<HashMap<NodeId, LiveText>>,
     coming: Mutex<Coming>,
     live_asides: Mutex<HashMap<AsideId, String>>,
+    wiped_asides: Mutex<HashSet<AsideId>>,
+    view_changes: Mutex<HashMap<ViewId, u64>>,
     late: Mutex<Late>,
     text_waits: Notify,
     to_disk: Notify,
     #[cfg(test)]
     pub(crate) synced: Mutex<Vec<bool>>,
     put_aside: Mutex<Option<PathBuf>>,
+}
+
+fn empty_log(log: &Path) -> DbResult<()> {
+    crate::log::begin_anew(log).map_err(|e| {
+        rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
+            Some(format!(
+                "Clerse could not empty {}, where older versions quoted chats, so your canvases were \
+                 not upgraded: {e}. Delete that file, then try again.",
+                log.display()
+            )),
+        )
+    })
 }
 
 pub(crate) fn now_ms() -> i64 {
@@ -79,6 +113,11 @@ pub(crate) fn now_ms() -> i64 {
 impl Store {
     pub(crate) fn open(path: &Path) -> DbResult<Store> {
         Self::open_with(path, MIGRATIONS)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_old(path: &Path, version: usize) -> DbResult<Store> {
+        Self::open_with(path, &MIGRATIONS[..version])
     }
 
     fn open_with(path: &Path, migrations: &[&str]) -> DbResult<Store> {
@@ -104,6 +143,7 @@ impl Store {
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(kept);
             return Ok(store);
         }
+        conn.pragma_update(None, "secure_delete", "ON")?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         // A crash of the daemon loses no commit, a power cut those since the last sync of the log
         // ([`Store::to_disk`]); the file stays whole. FULL waits for the disk at each: 8 ms, and a send
@@ -118,7 +158,13 @@ impl Store {
             backup::before_migration(&conn, path, version)?;
             crate::log::tell_starter("Upgrading your canvases");
         }
-        migrate(&conn, migrations)?;
+        migrate_and(&conn, migrations, |made| {
+            if version > 0 && made == SCHEMA_WHOSE_LOG_QUOTES_NO_CHAT {
+                empty_log(&path.with_file_name("daemon.log"))?;
+            }
+            Ok(())
+        })?;
+        old_words::clear_once(&conn, version == 0);
         conn.pragma_update(None, "foreign_keys", "ON")?;
         Ok(Store {
             path: path.to_owned(),
@@ -126,6 +172,8 @@ impl Store {
             live_text: Mutex::default(),
             coming: Mutex::default(),
             live_asides: Mutex::default(),
+            wiped_asides: Mutex::default(),
+            view_changes: Mutex::default(),
             late: Mutex::default(),
             text_waits: Notify::default(),
             to_disk: Notify::default(),
@@ -155,6 +203,18 @@ impl Store {
 
     fn db(&self) -> InOrder<MutexGuard<'_, Connection>> {
         in_order(LockOrder::Store, || crate::in_time::lock(&self.conn))
+    }
+
+    pub(crate) fn view_changes(&self) -> InOrder<MutexGuard<'_, HashMap<ViewId, u64>>> {
+        in_order(LockOrder::Views, || {
+            crate::in_time::lock(&self.view_changes)
+        })
+    }
+
+    pub(crate) fn wiped_asides(&self) -> InOrder<MutexGuard<'_, HashSet<AsideId>>> {
+        in_order(LockOrder::Asides, || {
+            crate::in_time::lock(&self.wiped_asides)
+        })
     }
 
     fn snapshot(&self) -> DbResult<Snapshot> {

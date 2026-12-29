@@ -3,10 +3,12 @@ use std::rc::Rc;
 use clerse_protocol::{ViewId, ViewState};
 use clerse_theme::components as ui;
 use clerse_theme::motion::FLASH_MS;
-use clerse_theme::tokens::{LEFT_POPUP_PAD, u};
-use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div};
+use clerse_theme::tokens::LEFT_POPUP_PAD;
+use gpui::{AnyElement, Context, InteractiveElement, IntoElement};
 
 use crate::app::workbench::{FlashAt, Workbench};
+use crate::canvas::paint::shown_agent;
+use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, WinId, WinKind};
 use crate::popups::after_close;
 use crate::viewer::{self, CollectionRow};
@@ -141,6 +143,7 @@ impl Workbench {
     pub(crate) fn collection_items(
         &self,
         rects: &[(WinId, Rect)],
+        beside: &mut Vec<Beside>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let Some(s) = self.views.shown else {
@@ -149,8 +152,6 @@ impl Workbench {
         let Some((_, r)) = rects.iter().find(|(w, _)| *w == s.win) else {
             return vec![];
         };
-        let r = self.under_tab(s.win, *r);
-        let chat = gpui::Bounds::new(gpui::point(r.x, r.y), gpui::size(r.w, r.h));
         let (rows, branch) = self.views_rows(s.win);
         let ids: Vec<ViewId> = rows.iter().map(|r| r.view).collect();
         let rows = rows
@@ -163,9 +164,11 @@ impl Workbench {
             })
             .collect();
         let (a, b) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let agent = shown_agent(&self.windows, s.win, cx);
         let body = ui::views_list(
             rows,
             empty_text(branch),
+            agent,
             Rc::new(move |i, _, cx| {
                 if let Some(&v) = ids.get(i) {
                     a.update(cx, |t, cx| t.open_view(v, cx)).ok();
@@ -179,36 +182,14 @@ impl Workbench {
                 .ok();
             }),
         );
-        let (top, max_h) = ui::left_popup_place(chat);
-        let reveal = ("views-list", s.serial);
-        let shell = if self.scene.expanded.is_some_and(|e| e.win == s.win) {
-            div()
-                .absolute()
-                .left(u(r.x + ui::LEFT_POPUP_INSIDE_INSET))
-                .top(u(top))
-                .child(ui::left_popup_inside(
-                    reveal,
-                    s.closing,
-                    false,
-                    Some(max_h),
-                    LEFT_POPUP_PAD,
-                    body,
-                ))
-        } else {
-            let o = ui::left_popup_origin(ui::left_popup_rect(chat, top, 0.));
-            div()
-                .absolute()
-                .left(u(o.x))
-                .top(u(o.y))
-                .child(ui::left_popup(
-                    reveal,
-                    s.closing,
-                    false,
-                    Some(max_h),
-                    LEFT_POPUP_PAD,
-                    body,
-                ))
+        let look = ui::LeftPopupLook {
+            reveal: ("views-list", s.serial).into(),
+            closing: s.closing,
+            lit: false,
+            pad: LEFT_POPUP_PAD,
+            agent,
         };
+        let shell = self.place_left_popup(s.win, *r, look, body, beside);
         vec![
             shell
                 .debug_selector(|| "views-panel".into())

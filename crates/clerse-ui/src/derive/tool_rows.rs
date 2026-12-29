@@ -1,3 +1,4 @@
+use super::format::grouped;
 use super::*;
 use crate::state::side_windows::SideKind;
 use clerse_protocol::{Agent, AgentStatus};
@@ -19,9 +20,9 @@ pub(super) fn tool_row(
     let (verb, target) = said(t);
     let stop = t.stop(n.status != NodeStatus::Streaming);
     let time = if let Some(stop) = stop {
-        Some(stop_word(stop).into())
+        Some(RowTime::Says(stop_word(stop).into()))
     } else if waits && t.result.is_none() {
-        Some("waiting".into())
+        Some(RowTime::Says("waiting".into()))
     } else if rejected(t) {
         None
     } else {
@@ -47,7 +48,7 @@ pub(super) fn tool_row(
             let r = reason(t);
             (!r.is_empty()).then_some(r)
         } else {
-            stat(&[t])
+            change_words(t)
         },
         time,
         state: match (&t.result, t.is_error) {
@@ -84,11 +85,19 @@ pub(super) fn from_folder(path: String, folder: &str) -> String {
     }
 }
 
+pub(super) fn first_command_line(command: &str) -> &str {
+    let lines = || command.lines().map(str::trim).filter(|l| !l.is_empty());
+    lines()
+        .find(|l| !matches!(*l, "{" | "("))
+        .or_else(|| lines().next())
+        .unwrap_or("")
+}
+
 pub(super) fn said(t: &ToolCall) -> (String, String) {
     match t.kind {
         ToolKind::Command => (
             "$".to_string(),
-            shown(str_of(&t.input, "command").lines().next().unwrap_or("")).into_owned(),
+            shown(first_command_line(&str_of(&t.input, "command"))).into_owned(),
         ),
         ToolKind::Edit if writes_whole_file(t) => ("Write".to_string(), edit_target(t)),
         ToolKind::Edit => ("Edit".to_string(), edit_target(t)),
@@ -114,7 +123,10 @@ pub(super) fn show_agent(row: &mut ToolRow, t: &ToolCall, a: &Agent) {
     if t.result.is_none() || t.is_error || !(running || a.ended_at.is_some_and(goes_on)) {
         return;
     }
-    let ran = (a.ended_at).map(|end| shells::run_time((end - a.started_at) / 1000));
+    let ran = (a.ended_at).map(|to| RowTime::Ran {
+        from: a.started_at,
+        to,
+    });
     row.background = Some(SideKind::Agents);
     (row.state, row.stat, row.time) = match a.status {
         AgentStatus::Running => (ToolState::Running, Some(shells::IN_BACKGROUND.into()), None),
@@ -172,15 +184,18 @@ pub(super) fn reason(t: &ToolCall) -> String {
     }
 }
 
-pub(super) fn tool_time(t: &ToolCall, running: bool, clock: &Clock) -> Option<String> {
+pub(super) fn tool_time(t: &ToolCall, running: bool, clock: &Clock) -> Option<RowTime> {
     let start = t
         .permission
         .as_ref()
         .and_then(|p| p.resolved_at)
         .or(t.started_at)?;
     match t.finished_at {
-        Some(end) => Some(format!("{:.1}s", (end - start).max(0) as f64 / 1000.)),
-        None if running => Some(format!("running {}", clock.ran(start))),
+        Some(end) => Some(RowTime::Ran {
+            from: start,
+            to: end.max(start),
+        }),
+        None if running => Some(RowTime::Says(format!("running {}", clock.ran(start)))),
         None => None,
     }
 }
@@ -259,18 +274,12 @@ pub(crate) fn target(input: &Value) -> String {
 }
 
 fn line_counts(t: &ToolCall) -> (usize, usize) {
-    if patched(t) == 0 {
+    let size = patch_size(t);
+    if size.places == 0 {
         let (old, new) = edit_strings(t);
         return (new.lines().count(), old.lines().count());
     }
-    let with = |mark: char| {
-        let lines = t
-            .files
-            .iter()
-            .flat_map(|f| f.hunks.iter().flat_map(|h| &h.lines));
-        lines.filter(|l| l.starts_with(mark)).count()
-    };
-    (with('+'), with('-'))
+    (size.added, size.removed)
 }
 
 pub(crate) fn counts_of(edits: &[&ToolCall]) -> (usize, usize) {
@@ -286,6 +295,29 @@ pub(super) fn stat(uses: &[&ToolCall]) -> Option<String> {
         format!("+{a}")
     } else {
         format!("+{a} \u{2212}{r}")
+    })
+}
+
+fn change_words(t: &ToolCall) -> Option<String> {
+    let count = |n: usize, one: &str| {
+        let s = if n == 1 { "" } else { "s" };
+        format!("{} {one}{s}", grouped(n))
+    };
+    let big = size_of_big(t).map(|(size, kept)| {
+        let lines = count(size.added + size.removed, "line");
+        let places = count(size.places, "place");
+        let rest = if kept {
+            "opens whole"
+        } else {
+            "the rest was not kept"
+        };
+        format!("{lines} in {places} \u{b7} {rest}")
+    });
+    let known = big.or_else(|| stat(&[t]))?;
+    Some(match t.files.iter().filter(|f| is_unread(f)).count() {
+        0 => known,
+        n if n == t.files.len() => "the change could not be read".into(),
+        _ => format!("{known} \u{b7} a part could not be read"),
     })
 }
 
@@ -380,6 +412,18 @@ mod tests {
     }
 
     #[test]
+    fn a_command_row_shows_the_first_line_that_is_not_blank() {
+        let t = ToolCall {
+            kind: ToolKind::Command,
+            input: serde_json::json!({ "command": "\necho first\necho second" }),
+            ..Default::default()
+        };
+        let n = reply(NodeStatus::Done, EndReason::Completed);
+        let row = tool_row(&n, 0, &t, &[], &Clock::at(0));
+        assert_eq!((&row.verb[..], &row.target[..]), ("$", "echo first"));
+    }
+
+    #[test]
     fn a_coloured_output_shows_without_its_codes() {
         let t = ToolCall {
             name: "Bash".into(),
@@ -394,7 +438,7 @@ mod tests {
         let win = attachment_window(
             0,
             &[&t],
-            None,
+            |_| None,
             Rect {
                 x: 0.,
                 y: 0.,
@@ -502,7 +546,7 @@ mod tests {
                 let row = tool_row(&n, 0, &t, &[], &Clock::at(500));
                 let case = format!("{name} {result:?} {stopped:?} {asked:?}");
                 assert_eq!(row.state, ToolState::Stopped, "{case}");
-                assert_eq!(row.time.as_deref(), Some(says), "{case}");
+                assert_eq!(row.time_text().as_deref(), Some(says), "{case}");
                 assert_eq!(row.stat, stat(&[&t]), "{case}: no reason of a failure");
             }
         }
@@ -522,7 +566,8 @@ mod tests {
                 ..Default::default()
             };
             let row = tool_row(&n, 0, &t, &[], &Clock::at(2000));
-            (row.stat, row.time.unwrap())
+            let time = row.time_text().unwrap();
+            (row.stat, time)
         };
         let said = |stat: &str, time: &str| (Some(stat.to_string()), time.to_string());
         assert_eq!(row(None, false), (None, "running 2s".into()));
@@ -536,10 +581,52 @@ mod tests {
     }
 
     #[test]
+    fn a_big_edit_says_its_size_and_whether_it_opens_whole() {
+        let n = reply(NodeStatus::Done, EndReason::Completed);
+        let hunk = serde_json::json!({"old_start": 1, "new_start": 1, "lines": ["-a", "+b"]});
+        let row = |cut: serde_json::Value| {
+            let file = serde_json::json!({"path": "/w/a.rs", "hunks": [hunk], "cut": cut});
+            let t: ToolCall = serde_json::from_value(serde_json::json!({
+                "id": "t", "name": "Edit", "kind": "edit", "result": "ok", "files": [file],
+                "input": {"file_path": "/w/a.rs", "old_string": "a", "new_string": "b"},
+            }))
+            .unwrap();
+            let row = tool_row(&n, 0, &t, &[], &Clock::at(0));
+            (row.note(), stat(&[&t]).unwrap())
+        };
+        let part = |added: u32, removed: u32, places: u32, kept: bool| {
+            let size = serde_json::json!({"added": added, "removed": removed, "places": places});
+            row(serde_json::json!({"kind": "first_part", "size": size, "kept": kept}))
+        };
+        let said = |note: &str, stat: &str| (note.to_string(), stat.to_string());
+        assert_eq!(
+            part(3000, 200, 14, true),
+            said(
+                "3,200 lines in 14 places \u{b7} opens whole",
+                "+3000 \u{2212}200"
+            )
+        );
+        assert_eq!(
+            part(1_234_567, 0, 1, false),
+            said(
+                "1,234,567 lines in 1 place \u{b7} the rest was not kept",
+                "+1234567"
+            )
+        );
+        let (note, _) = row(serde_json::json!({"kind": "unreadable"}));
+        assert_eq!(note, "the change could not be read");
+        let (note, _) = row(serde_json::json!({"kind": "of a later version"}));
+        assert_eq!(note, "the change could not be read");
+        let (note, _) = row(serde_json::Value::Null);
+        assert_eq!(note, "+1 \u{2212}1", "a small edit says what it said");
+    }
+
+    #[test]
     fn one_edit_of_several_files_is_one_row_and_one_diff() {
         let file = |path: &str, change, lines: &[&str]| clerse_protocol::FilePatch {
             path: path.into(),
             change,
+            cut: None,
             hunks: vec![clerse_protocol::PatchHunk {
                 old_start: 1,
                 new_start: 1,
@@ -571,7 +658,7 @@ mod tests {
             w: 0.,
             h: 0.,
         };
-        let w = attachment_window(1, &[&t], None, at);
+        let w = attachment_window(1, &[&t], |_| None, at);
         assert!(w.title.contains("a.rs +1"), "{}", w.title);
         let Body::Unified { rows, new_file, .. } = &w.body else {
             panic!("not a diff");
@@ -590,6 +677,7 @@ mod tests {
             files: vec![clerse_protocol::FilePatch {
                 path: path.into(),
                 change: FileChange::Added,
+                cut: None,
                 hunks: vec![clerse_protocol::PatchHunk {
                     old_start: 0,
                     new_start: 1,
@@ -641,5 +729,34 @@ mod tests {
             rejection_stat(&mk(PermissionOutcome::Denied, Some("use rg instead"))).as_deref(),
             Some("denied with a reply\nyou: \u{201c}use rg instead\u{201d}")
         );
+    }
+
+    #[test]
+    fn a_command_row_skips_empty_lines_and_lone_opening_brackets() {
+        let cases = [
+            ("{\n  cargo test\n}", "cargo test", "cargo test"),
+            ("(\n  cd app && make\n)", "cd app && make", "cd app && make"),
+            ("{\n  (\n    ls\n  )\n}", "ls", "ls"),
+            ("\n   \n  echo hi", "echo hi", "echo hi"),
+            ("{", "{", "{"),
+            ("(", "(", "("),
+            ("", "", "Command"),
+            ("cargo test", "cargo test", "cargo test"),
+            ("  (cd app && make", "(cd app && make", "(cd app && make"),
+            ("# comment\ncargo test", "# comment", "# comment"),
+        ];
+        for (command, want_row, want_shell) in cases {
+            let call = ToolCall {
+                kind: ToolKind::Command,
+                input: serde_json::json!({ "command": command }),
+                ..Default::default()
+            };
+            assert_eq!(said(&call), ("$".into(), want_row.into()), "{command:?}");
+            let shell = clerse_protocol::Shell {
+                command: command.into(),
+                ..crate::chat::shells::tests::shell(1, clerse_protocol::ShellStatus::Running)
+            };
+            assert_eq!(command_line(&shell), want_shell, "{command:?}");
+        }
     }
 }

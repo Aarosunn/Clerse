@@ -8,7 +8,7 @@ use crate::drivers::rpc::inbox::{Inbox, Slot, inbox};
 use crate::drivers::rpc::link::{Link, Peer, Running, start};
 use crate::drivers::rpc::message::REFUSED;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::runtime::Handle;
@@ -59,6 +59,7 @@ struct State {
     sessions: HashMap<String, Slot<Said>>,
     asks: HashMap<AskNumber, OpenAsk>,
     prompts: HashMap<i64, OpenPrompt>,
+    leaving: HashSet<String>,
 }
 
 impl State {
@@ -106,7 +107,7 @@ impl State {
 struct Shared {
     link: Link,
     state: Mutex<State>,
-    prompt_ended: Notify,
+    changed: Notify,
     hangs: AtomicBool,
     closes: AtomicBool,
     runtime: Handle,
@@ -157,6 +158,13 @@ impl Connection {
 
     pub(super) fn has_open(&self, session: &str) -> bool {
         self.shared.state().sessions.contains_key(session)
+    }
+
+    pub(super) async fn has_left(&self, session: &str) -> bool {
+        let left = self.shared.until(|state| {
+            !state.sessions.contains_key(session) && !state.leaving.contains(session)
+        });
+        timeout(self.shared.link.limits.request, left).await.is_ok()
     }
 
     #[cfg(test)]
@@ -255,17 +263,16 @@ impl Connection {
         })
     }
 
-    pub(super) async fn prompt(&self, session: &str, text: &str) -> Result<(), Error> {
-        self.say(session, text, false).await
+    pub(super) async fn prompt(&self, session: &str, texts: &[&str]) -> Result<(), Error> {
+        self.say(session, prompt(session, texts), false).await
     }
 
     pub(super) async fn steer(&self, session: &str, text: &str) -> Result<(), Error> {
-        self.say(session, text, true).await
+        self.say(session, prompt(session, &[text]), true).await
     }
 
-    async fn say(&self, session: &str, text: &str, steers: bool) -> Result<(), Error> {
+    async fn say(&self, session: &str, message: Value, steers: bool) -> Result<(), Error> {
         let link = &self.shared.link;
-        let message = prompt(session, text);
         let place = self.shared.heed(link.place(link.limits.request).await)?;
         {
             let mut state = self.shared.state();
@@ -287,16 +294,7 @@ impl Connection {
     pub(super) async fn interrupt(&self, session: &str) -> Result<(), Error> {
         self.shared.cancel(session).await?;
         let link = &self.shared.link;
-        let ended = async {
-            loop {
-                let mut change = std::pin::pin!(self.shared.prompt_ended.notified());
-                change.as_mut().enable();
-                if !(self.shared.state().prompts_of(session)).any(|p| p.stopped) {
-                    return;
-                }
-                change.await;
-            }
-        };
+        let ended = (self.shared).until(|state| !state.prompts_of(session).any(|p| p.stopped));
         let method = "session/cancel";
         (timeout(link.limits.stop, ended).await).map_err(|_| Error::TimedOut { method })?;
         link.exit().map_or(Ok(()), |exit| Err(Error::Closed(exit)))
@@ -400,7 +398,7 @@ impl Peer for Shared {
         }
         *state = State::default();
         drop(state);
-        self.prompt_ended.notify_waiters();
+        self.changed.notify_waiters();
     }
 }
 
@@ -409,7 +407,7 @@ impl Shared {
         Self {
             link,
             state: Mutex::default(),
-            prompt_ended: Notify::new(),
+            changed: Notify::new(),
             hangs: AtomicBool::new(false),
             closes: AtomicBool::new(false),
             runtime: Handle::current(),
@@ -429,6 +427,17 @@ impl Shared {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    async fn until(&self, is_so: impl Fn(&State) -> bool) {
+        loop {
+            let mut change = std::pin::pin!(self.changed.notified());
+            change.as_mut().enable();
+            if is_so(&self.state()) {
+                return;
+            }
+            change.await;
+        }
+    }
+
     async fn cancel(&self, session: &str) -> Result<(), Error> {
         let place = self.link.place(self.link.limits.stop).await?;
         let mut state = self.state();
@@ -445,28 +454,33 @@ impl Shared {
     fn leave(self: &Arc<Self>, session: String) {
         let shared = self.clone();
         self.runtime.spawn(async move {
-            let (owned, in_turn) = {
-                let state = shared.state();
-                let owned = state.sessions.contains_key(&session);
-                (owned, state.in_turn(&session))
-            };
-            let (what, done) = match (owned, in_turn) {
-                (true, _) => return,
-                (_, true) => ("a turn that nobody follows may go on", {
-                    shared.cancel(&session).await
-                }),
-                _ if !shared.closes.load(Ordering::Relaxed) => return,
-                _ => {
-                    let params = json!({ "sessionId": session });
-                    let closed = shared.link.request("session/close", params).await;
-                    ("closing a session", closed.map(drop))
-                }
-            };
-            match done {
-                Ok(()) | Err(Error::Closed(_)) => {}
-                Err(e) => eprintln!("clerse-daemon: warn: {NAME}: {what}: {}", e.text(NAME)),
-            }
+            shared.close_left(&session).await;
+            shared.state().leaving.remove(&session);
+            shared.changed.notify_waiters();
         });
+    }
+
+    async fn close_left(&self, session: &str) {
+        let (owned, in_turn) = {
+            let state = self.state();
+            (state.sessions.contains_key(session), state.in_turn(session))
+        };
+        let (what, done) = match (owned, in_turn) {
+            (true, _) => return,
+            (_, true) => ("a turn that nobody follows may go on", {
+                self.cancel(session).await
+            }),
+            _ if !self.closes.load(Ordering::Relaxed) => return,
+            _ => {
+                let params = json!({ "sessionId": session });
+                let closed = self.link.request("session/close", params).await;
+                ("closing a session", closed.map(drop))
+            }
+        };
+        match done {
+            Ok(()) | Err(Error::Closed(_)) => {}
+            Err(e) => eprintln!("clerse-daemon: warn: {NAME}: {what}: {}", e.for_log(NAME)),
+        }
     }
 
     async fn take_in(self: &Arc<Self>, incoming: Incoming) {
@@ -533,7 +547,7 @@ impl Shared {
             }
             return;
         };
-        self.prompt_ended.notify_waiters();
+        self.changed.notify_waiters();
         self.refuse_all(asks, "the turn is over");
         if last && slot.is_none() {
             self.leave(session);
@@ -592,6 +606,7 @@ impl Shared {
             return;
         };
         state.sessions.remove(&session);
+        state.leaving.insert(session.clone());
         let gone = state.take_asks(&session);
         drop(state);
         self.refuse_all(gone, NOBODY);
@@ -662,6 +677,7 @@ pub(super) mod tests {
     fn options(access: Access) -> SessionOptions {
         SessionOptions {
             cwd: "/p".into(),
+            also_in: Vec::new(),
             model: None,
             effort: None,
             access,
@@ -766,7 +782,7 @@ pub(super) mod tests {
         }
 
         async fn prompted(&mut self, session: &str) -> Value {
-            self.connection.prompt(session, "hi").await.unwrap();
+            self.connection.prompt(session, &["hi"]).await.unwrap();
             let sent = self.sent().await;
             assert_eq!(sent["method"], "session/prompt");
             sent["id"].clone()
@@ -1027,6 +1043,26 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn a_session_has_left_only_when_agy_answered_that_it_is_closed() {
+        let mut agy = play(Limits::default());
+        let session = agy.opens("one").await;
+        let connection = agy.connection.clone();
+        let mut left = std::pin::pin!(connection.has_left("one"));
+        let mut waits = async || {
+            let mut look = |cx: &mut std::task::Context| left.as_mut().poll(cx).is_pending();
+            std::future::poll_fn(|cx| std::task::Poll::Ready(look(cx))).await
+        };
+        assert!(waits().await, "a chat has it open");
+        drop(session);
+        assert!(waits().await, "nothing is said to agy yet");
+        let close = agy.sent().await;
+        assert_eq!(close["method"], "session/close");
+        assert!(waits().await, "agy has not answered");
+        agy.says(json!({ "id": close["id"], "result": {} })).await;
+        assert!(timeout(SOON, left).await.expect("it is closed"));
+    }
+
+    #[tokio::test]
     async fn a_chat_that_does_not_read_holds_up_nobody() {
         let mut agy = play(quick());
         let mut slow = agy.opens("slow").await;
@@ -1159,5 +1195,25 @@ pub(super) mod tests {
         assert_eq!(allow, Err(Error::WrongAnswer));
         feed(format!("{end}\n")).await;
         assert_eq!(end_of(&mut session).await, TurnEnd::Completed);
+    }
+
+    #[tokio::test]
+    async fn a_refused_close_is_logged_without_the_words_of_agy() {
+        let mut agy = play(Limits::default());
+        drop(agy.opens("s").await);
+        crate::log::take_said();
+        let refusal = json!({ "error": { "code": -32603, "message": "Quittenbaum" } });
+        agy.serves("session/close", refusal).await;
+        let line = async {
+            loop {
+                if let Some(line) = crate::log::take_said().pop() {
+                    return line;
+                }
+                tokio::task::yield_now().await;
+            }
+        };
+        let line = timeout(SOON, line).await.expect("a line");
+        let refused = "closing a session: agy refused session/close (-32603)";
+        assert_eq!(line, format!("clerse-daemon: warn: agy: {refused}"));
     }
 }

@@ -29,6 +29,7 @@ fn menu_model() -> Model {
             Call::UsageLimits {},
             Call::UsageCost {
                 days: 30,
+                tz: Some("UTC".into()),
                 tz_offset_min: 0
             },
         ]
@@ -62,14 +63,104 @@ fn the_menu_sees_every_project_and_the_pending_requests() {
     m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
     let live = m.menu_live(0);
     assert_eq!(live.projects.len(), 2);
-    assert_eq!(live.nodes[&1].len(), 4);
-    assert_eq!(live.nodes[&2].len(), 2);
+    assert_eq!(live.nodes.of(1).unwrap().len(), 4);
+    assert_eq!(live.nodes.of(2).unwrap().len(), 2);
     assert_eq!(live.pending.len(), 1);
     assert_eq!(live.timeout_secs, Some(90));
     m.apply(Event::NodeCreated {
         node: node(5, Some(4), Role::Assistant),
     });
-    assert_eq!(m.menu_live(0).nodes[&1].len(), 5);
+    assert_eq!(m.menu_live(0).nodes.of(1).unwrap().len(), 5);
+}
+
+#[test]
+fn the_hubs_view_copies_nothing_of_the_model() {
+    let mut m = menu_model();
+    let written = json!({"file_path": "/w/a", "content": "x".repeat(500 * 1024)});
+    m.apply(Event::ControlRequest(permission("r1", "Write", written)));
+    m.apply(Event::ProjectActivity {
+        project_id: 2,
+        running_since: Some(1),
+    });
+    let on_timeout = Call::SettingsGet {
+        scope: "global".into(),
+        key: "permission_on_timeout".into(),
+    };
+    let cost = Call::UsageCost {
+        days: 30,
+        tz: None,
+        tz_offset_min: 0,
+    };
+    let report = clerse_protocol::CostReport {
+        days: vec![clerse_protocol::CostDay {
+            day: "2026-12-08".into(),
+            usd: 42.5,
+        }],
+        ..Default::default()
+    };
+    let agent = json!({"id": 5, "project_id": 2, "chat_id": 10, "parent_node_id": 10,
+        "tool_call_id": "t5", "description": "d", "status": "running", "asks_folder": true,
+        "started_at": 1});
+    let shell = json!({"id": 1, "project_id": 1, "chat_id": 1, "parent_node_id": 1,
+        "tool_call_id": "t1", "command": "ls", "status": "running", "started_at": 1});
+    for (call, answer) in [
+        (
+            Call::CollectionList {},
+            json!([{"id": 1, "name": "Inbox", "position": 0}]),
+        ),
+        (
+            Call::AccountList {},
+            json!([crate::fixtures::account(1, "Claude Code")]),
+        ),
+        (
+            Call::AllowRuleList {},
+            json!([{"id": 4, "project_id": 1, "tool": "Bash", "created_at": 1}]),
+        ),
+        (
+            Call::FolderList {},
+            json!([{"project_id": 1, "answer": "yes"}]),
+        ),
+        (
+            Call::UsageLimits {},
+            json!([{"account_id": 1, "windows": [], "received_at": 1}]),
+        ),
+        (Call::AgentWaiting {}, json!([agent])),
+        (Call::ShellRunning {}, json!([shell])),
+        (on_timeout, json!("stop")),
+        (cost, json!(report)),
+    ] {
+        m.on_response(&call, Ok(answer));
+    }
+    m.home = Some("/home/me".into());
+    m.daemon_paths = ("/run/clerse.sock".into(), "/data".into());
+    m.unreachable = Some(NoDaemon::Down("newer data".into()));
+    let (live, copies) = crate::app::allocs::made_here(|| m.menu_live(0));
+    let filled = [
+        ("projects", live.projects.len()),
+        ("collections", live.collections.len()),
+        ("pending", live.pending.len()),
+        ("folder_waits", live.folder_waits.len()),
+        ("activity", live.activity.len()),
+        ("allow_rules", live.allow_rules.len()),
+        ("folders", live.folders.len()),
+        ("accounts", live.accounts.len()),
+        ("usage", live.usage.len()),
+        ("agents", live.agents.len()),
+        ("shells", live.shells.len()),
+        ("cost_report", usize::from(live.cost_report.is_some())),
+        ("on_timeout", usize::from(live.on_timeout.is_some())),
+        ("unreachable", usize::from(live.unreachable.is_some())),
+    ];
+    for (list, len) in filled {
+        assert_ne!(len, 0, "{list} has something that could be copied");
+    }
+    assert_eq!(
+        copies, 0,
+        "allocations of the Hub's view: borrow, copy nothing"
+    );
+    drop(live);
+    let ((), copies) = crate::app::allocs::made_here(|| m.with_menu(|_, _| ()));
+    assert_eq!(copies, 0, "allocations of every key and click in the Hub");
 }
 
 #[test]
@@ -358,39 +449,69 @@ fn a_refused_collection_change_is_the_hub_toast_and_a_refused_delete_rolls_back(
     assert_eq!(toast(&m).as_deref(), Some("not connected"));
 }
 
+fn open_from_the_hub(m: &mut Model, project: ProjectId) {
+    m.view = View::Menu;
+    m.perform(Action::Open {
+        project,
+        node: None,
+    });
+}
+
+fn loads_empty(m: &mut Model, project_id: ProjectId) {
+    m.on_response(&Call::NodeList { project_id }, Ok(json!([])));
+    let layout = clerse_protocol::CanvasLayout::default();
+    m.on_response(&Call::CanvasGet { project_id }, Ok(json!(layout)));
+}
+
 #[test]
 fn an_empty_canvas_opened_from_the_hub_takes_the_first_letters() {
     for already_loaded in [false, true] {
         let mut m = menu_model();
-        let empty = |m: &mut Model| {
-            m.on_response(&Call::NodeList { project_id: 7 }, Ok(json!([])));
-            let layout = clerse_protocol::CanvasLayout::default();
-            m.on_response(&Call::CanvasGet { project_id: 7 }, Ok(json!(layout)));
-        };
-        m.projects.push(Project {
-            id: 7,
-            ..Default::default()
-        });
+        m.projects.push(project(7, "empty"));
         if already_loaded {
             m.open_project(7);
-            empty(&mut m);
+            loads_empty(&mut m, 7);
         }
-        m.view = View::Menu;
-        m.perform(Action::Open {
-            project: 7,
-            node: None,
-        });
+        open_from_the_hub(&mut m, 7);
         if !already_loaded {
             assert_eq!(m.mode, Mode::Normal);
-            empty(&mut m);
+            loads_empty(&mut m, 7);
         }
         assert_eq!((m.view, m.mode), (View::Canvas, Mode::Insert));
     }
 }
 
 #[test]
+fn keys_pressed_before_an_empty_canvas_has_loaded_stay_in_force() {
+    for (keys, mode) in [
+        (&["i", "escape"][..], Mode::Normal),
+        (&["escape"], Mode::Normal),
+        (&["i"], Mode::Insert),
+    ] {
+        let mut m = menu_model();
+        m.projects
+            .extend([project(7, "empty"), project(8, "empty too")]);
+        open_from_the_hub(&mut m, 7);
+        press(&mut m, keys);
+        loads_empty(&mut m, 7);
+        assert_eq!((m.view, m.mode), (View::Canvas, mode), "{keys:?}");
+
+        press(&mut m, &["escape"]);
+        open_from_the_hub(&mut m, 8);
+        loads_empty(&mut m, 8);
+        assert_eq!(m.mode, Mode::Insert, "the next one, after {keys:?}");
+    }
+}
+
+#[test]
 fn menu_open_on_another_project_switches_and_selects_after_load() {
     let mut m = menu_model();
+    let chats_of_b = |m: &Model| {
+        let hub = crate::hub::live::scene(&m.menu_live(0), &m.menu);
+        let table = hub.screen.unwrap().main.table;
+        table.rows().find(|r| r.name == "b").unwrap().threads
+    };
+    assert_eq!(chats_of_b(&m), 1);
     let calls = m.perform(Action::Open {
         project: 2,
         node: Some(11),
@@ -399,6 +520,7 @@ fn menu_open_on_another_project_switches_and_selects_after_load() {
     assert_eq!(calls[1], Call::NodeList { project_id: 2 });
     assert_eq!((m.view, m.project), (View::Canvas, Some(2)));
     assert_eq!(m.menu_nodes[&1].len(), 4);
+    assert_eq!(chats_of_b(&m), 0, "the canvas is still loading");
     let mut b = vec![
         node(10, None, Role::User),
         node(11, Some(10), Role::Assistant),
@@ -528,8 +650,8 @@ fn the_hub_loads_the_always_allowed_tools_and_the_timeout_choice() {
     m.on_response(&get, Ok(json!("stop")));
     let l = m.menu_live(0);
     assert_eq!(
-        (l.allow_rules, l.on_timeout.as_deref()),
-        (vec![rule.clone()], Some("stop"))
+        (&*l.allow_rules, l.on_timeout.as_deref()),
+        (std::slice::from_ref(&rule), Some("stop"))
     );
     m.on_response(&Call::AllowRuleList {}, Ok(json!({"not": "a list"})));
     assert_eq!(m.allow_rules, [rule]);
@@ -648,19 +770,19 @@ fn the_hub_loads_every_accounts_usage_and_an_update_changes_only_its_own() {
         refresh_failed: false,
     };
     m.on_response(&get, Ok(json!([report(1, 10)])));
-    assert_eq!(m.menu_live(0).usage, [report(1, 10)]);
+    assert_eq!(*m.menu_live(0).usage, [report(1, 10)]);
     for at in [20, 30] {
         m.apply(Event::UsageUpdated {
             usage: report(2, at),
         });
-        assert_eq!(m.menu_live(0).usage, [report(1, 10), report(2, at)]);
+        assert_eq!(*m.menu_live(0).usage, [report(1, 10), report(2, at)]);
     }
     let again = Call::UsageRefresh { account_id: None };
     m.on_response(&again, Ok(json!([report(1, 40), report(2, 20)])));
-    assert_eq!(m.menu_live(0).usage, [report(1, 40), report(2, 30)]);
+    assert_eq!(*m.menu_live(0).usage, [report(1, 40), report(2, 30)]);
     let no = RpcError::new(ErrorCode::Internal, "no");
     m.on_response(&again, Err(no));
-    assert_eq!(m.menu_live(0).usage, [report(1, 40), report(2, 30)]);
+    assert_eq!(*m.menu_live(0).usage, [report(1, 40), report(2, 30)]);
     assert!(m.error_status.is_none(), "nothing the user has to know");
     for nothing in [json!([]), Value::Null] {
         m.on_response(&get, Ok(nothing));
@@ -731,9 +853,20 @@ fn a_refused_name_of_an_account_stays_in_its_field() {
 fn the_hub_loads_cost_report_with_local_tz_offset() {
     use clerse_protocol::{CostDay, CostReport};
     let mut m = Model::new("/");
+    m.view = View::Menu;
+    let zone = jiff::tz::TimeZone::get("Asia/Tokyo").unwrap();
+    m.tz = crate::hub::live::when::Tz(zone);
+    let calls = m.on_connected();
+    let of = (calls.iter().map(|c| serde_json::to_value(c).unwrap()))
+        .find(|c| c["method"] == "usage.cost");
+    let asked = json!({"days": 30, "tz": "Asia/Tokyo", "tz_offset_min": 540});
+    assert_eq!(of.unwrap()["params"], asked);
+
+    let mut m = Model::new("/");
     m.tz = crate::hub::live::when::Tz(jiff::tz::TimeZone::fixed(jiff::tz::Offset::constant(-5)));
     let call = Call::UsageCost {
         days: 30,
+        tz: None,
         tz_offset_min: -300,
     };
     assert!(!m.on_connected().contains(&call));
@@ -751,7 +884,7 @@ fn the_hub_loads_cost_report_with_local_tz_offset() {
         ..Default::default()
     };
     m.on_response(&call, Ok(json!(report)));
-    assert_eq!(m.menu_live(0).cost_report.as_ref(), Some(&report));
+    assert_eq!(m.menu_live(0).cost_report.as_deref(), Some(&report));
 }
 
 #[test]
@@ -762,6 +895,7 @@ fn the_menu_sends_project_and_owner_chat_updates_and_keeps_archived_ones() {
         project_id: 1,
         collection_id: Some(2),
         state: None,
+        rules_go: None,
     };
     assert_eq!(m.perform(Action::Send(up.clone())), vec![up]);
     let chat = |by| Call::ChatUpdate {
@@ -1072,7 +1206,7 @@ fn the_menu_carries_the_daemon_paths_resolved_at_start() {
     );
     let l = m.menu_live(0);
     assert_eq!(
-        (l.socket.as_str(), l.data_dir.as_str()),
+        (&*l.socket, &*l.data_dir),
         ("/run/user/1/clerse.sock", "~/.local/share/clerse")
     );
 }
@@ -1490,4 +1624,171 @@ fn a_rule_that_arrives_does_not_move_the_cursor() {
     m.apply(Event::AllowRulesUpdated { rules });
     let removed = press(&mut m, &["d", "d"]);
     assert_eq!(removed, [Call::AllowRuleDelete { rule_id: 1 }]);
+}
+
+fn blank(id: i64, name: &str, collection_id: i64) -> Project {
+    let mut p = project(id, name);
+    p.path = format!("/home/me/.clerse/{name}");
+    p.home = Some(p.path.clone());
+    p.collection_id = collection_id;
+    p
+}
+
+fn create(name: Option<&str>, collection_id: Option<i64>) -> Call {
+    Call::ProjectCreate {
+        name: name.map(str::to_string),
+        collection_id,
+    }
+}
+
+fn type_new(m: &mut Model, name: &[&str]) -> Vec<Call> {
+    assert!(m.menu_click(crate::hub::live::Click::New).is_empty());
+    press(m, name);
+    press(m, &["enter"])
+}
+
+#[test]
+fn a_new_project_without_a_name_leaves_it_to_the_daemon() {
+    for typed in [&[][..], &[" ", "space"], &["x", "backspace"]] {
+        let mut m = filed_model();
+        assert_eq!(type_new(&mut m, typed), [create(None, None)], "{typed:?}");
+        let made = blank(5, "Project 1", 1);
+        m.on_response(&create(None, None), Ok(json!(made)));
+        assert_eq!((m.view, m.project), (View::Canvas, Some(5)));
+    }
+}
+
+#[test]
+fn a_new_project_with_a_taken_name_is_a_second_one_without_a_path() {
+    let mut m = filed_model();
+    let taken = m.projects[0].name.clone();
+    let letters: Vec<String> = taken.chars().map(String::from).collect();
+    let letters: Vec<&str> = letters.iter().map(String::as_str).collect();
+    let sent = type_new(&mut m, &letters);
+    assert_eq!(sent, [create(Some(&taken), None)]);
+    m.on_response(&sent[0], Ok(json!(blank(5, &taken, 1))));
+    assert_eq!((m.view, m.project), (View::Canvas, Some(5)));
+    press(&mut m, &["tab"]);
+    let home = crate::hub::live::scene(&m.menu_live(0), &m.menu);
+    let screen = home.screen.unwrap();
+    let rows = screen.main.table.rows();
+    let same: Vec<i64> = rows.filter(|r| r.name == taken).map(|r| r.id).collect();
+    assert_eq!(same.len(), 2, "{same:?}");
+    assert!(same.contains(&1) && same.contains(&5), "{same:?}");
+    assert!(!format!("{screen:?}").contains(".clerse"), "{screen:?}");
+}
+
+#[test]
+fn a_new_project_lands_in_the_viewed_collection() {
+    use crate::hub::live::{Click, HomeView};
+    for (view, want) in [
+        (Click::Nav(0), None),
+        (Click::Nav(1), None),
+        (Click::Collection(1), Some(2)),
+    ] {
+        let mut m = filed_model();
+        m.menu_click(view);
+        assert_eq!(type_new(&mut m, &["n"]), [create(Some("n"), want)]);
+    }
+    let mut m = filed_model();
+    m.menu_click(Click::Collection(1));
+    let sent = type_new(&mut m, &["n"]);
+    m.on_response(&sent[0], Ok(json!(blank(5, "n", 2))));
+    assert_eq!((m.view, m.project), (View::Canvas, Some(5)));
+    press(&mut m, &["tab"]);
+    let home = crate::hub::live::scene(&m.menu_live(0), &m.menu);
+    let main = home.screen.unwrap().main;
+    let names: Vec<String> = main.table.rows().map(|r| r.name.clone()).collect();
+    assert_eq!(m.menu.home_view, HomeView::Collection(2));
+    assert_eq!(names, ["n"]);
+}
+
+#[test]
+fn a_new_project_does_not_open_over_what_the_user_does_meanwhile() {
+    use crate::hub::live::Click;
+    let meanwhile: [fn(&mut Model); 4] = [
+        |m| {
+            m.menu_click(Click::Settings);
+        },
+        |m| {
+            m.menu_click(Click::Search);
+        },
+        |m| {
+            m.menu_click(Click::New);
+        },
+        |m| {
+            press(m, &["tab"]);
+        },
+    ];
+    for (i, go) in meanwhile.into_iter().enumerate() {
+        let mut m = filed_model();
+        let sent = type_new(&mut m, &["n"]);
+        assert_eq!(sent, [create(Some("n"), None)]);
+        go(&mut m);
+        let at = (m.view, m.project, m.menu.layer, m.menu.editing);
+        assert!(
+            m.on_response(&sent[0], Ok(json!(blank(5, "n", 1))))
+                .is_empty()
+        );
+        let now = (m.view, m.project, m.menu.layer, m.menu.editing);
+        assert_eq!(now, at, "case {i}");
+        assert!(m.projects.iter().any(|p| p.id == 5), "case {i}: listed");
+    }
+}
+
+#[test]
+fn a_new_project_opens_instead_of_the_known_folder_that_waited() {
+    let mut m = filed_model();
+    let add = m.add_folder("/home/me/b".into()).remove(0);
+    m.on_response(&add, Ok(json!(project(2, "b"))));
+    let serial = crate::hub::live::open_timer(&mut m.menu).unwrap();
+    let sent = type_new(&mut m, &["n"]);
+    assert_eq!(sent, [create(Some("n"), None)]);
+    assert!(m.menu_open_due(serial).is_empty());
+    assert_eq!(m.view, View::Menu);
+    m.on_response(&sent[0], Ok(json!(blank(5, "n", 1))));
+    assert_eq!((m.view, m.project), (View::Canvas, Some(5)));
+}
+
+#[test]
+fn a_refused_new_project_has_its_name_in_the_field_of_new_again() {
+    use crate::hub::live::{Click, Editing};
+    use clerse_protocol::{ErrorCode, RpcError};
+    let mut m = filed_model();
+    let full = || RpcError::new(ErrorCode::Internal, "disk full");
+    let sent = type_new(&mut m, &["n", "e", "w"]);
+    m.on_response(&sent[0], Err(full()));
+    assert_eq!(m.menu.toast_text(), Some("Disk full"));
+    assert_eq!(m.menu.text, "new");
+    assert_eq!(press(&mut m, &["enter"]), sent);
+
+    press(&mut m, &["/"]);
+    m.on_response(&sent[0], Err(full()));
+    assert_eq!(
+        (m.menu.editing, m.menu.text.as_str()),
+        (Editing::Filter, "")
+    );
+    press(&mut m, &["escape"]);
+    m.menu_click(Click::AddCollection);
+    assert_eq!(m.menu.text, "", "the name was typed for a project");
+    m.menu_click(Click::FieldAway);
+    m.menu_click(Click::New);
+    assert_eq!(m.menu.text, "new");
+}
+
+#[test]
+fn a_click_away_or_esc_closes_the_field_of_new() {
+    use crate::hub::live::{Click, Editing};
+    for away in [true, false] {
+        let mut m = filed_model();
+        m.menu_click(Click::New);
+        press(&mut m, &["d", "u"]);
+        assert_eq!(m.menu.text, "du");
+        let sent = match away {
+            true => m.menu_click(Click::FieldAway),
+            false => press(&mut m, &["escape"]),
+        };
+        assert_eq!(sent, []);
+        assert_eq!((m.menu.editing, m.menu.text.as_str()), (Editing::None, ""));
+    }
 }

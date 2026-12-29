@@ -1,7 +1,8 @@
 use crate::harness::{
-    Client, Env, command_gone, give_command, init_line, last_stdin, result_line, setting, spawns,
-    tool_result_line,
+    Client, Env, command_gone, give_command, init_line, last_stdin, result_line, setting, sid_of,
+    spawns, tool_result_line,
 };
+use crate::sessions::{fake_pids, is_dead, until};
 use clerse_protocol::{EndReason, Event, Node, NodeStatus, Shell, ShellStatus};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -42,7 +43,7 @@ pub(crate) async fn env(tasks: &[&str], later: &str, extra: &str) -> Env {
     Env::build(dir, &fixture, &extra).await
 }
 
-fn end(env: &Env, task: &str, code: i32) {
+pub(crate) fn end(env: &Env, task: &str, code: i32) {
     let (tmp, file) = (format!("{task}.tmp"), format!("{task}.end"));
     std::fs::write(env.dir.path().join(&tmp), code.to_string()).unwrap();
     std::fs::rename(env.dir.path().join(tmp), env.dir.path().join(file)).unwrap();
@@ -52,7 +53,7 @@ pub(crate) async fn shells(c: &mut Client, node: i64) -> Vec<Shell> {
     serde_json::from_value(c.call("shell.list", json!({"node_id": node})).await).unwrap()
 }
 
-async fn becomes(c: &mut Client, id: i64, status: ShellStatus) -> Shell {
+pub(crate) async fn becomes(c: &mut Client, id: i64, status: ShellStatus) -> Shell {
     let ev = c
         .wait_event(|e| matches!(e, Event::ShellUpdated { shell } if shell.id == id && shell.status == status))
         .await;
@@ -118,6 +119,43 @@ async fn one_shell_ending_leaves_the_other_running_and_the_clis_own_turn_never_r
     end(&env, "b2", 0);
     let ended = becomes(&mut c, both[1].id, ShellStatus::Done).await;
     assert_eq!(ended.exit_code, Some(0));
+}
+
+#[tokio::test]
+async fn an_archived_chats_process_ends_after_the_turn_that_follows_its_background_command() {
+    let env = env(&["b1"], "resume", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "start one").await;
+    let cost = node(&mut c, pid, a1).await.content.cost_usd.unwrap();
+    let process = fake_pids(&env)[0];
+
+    let archive = json!({"node_id": root, "by": "owner", "state": "archived"});
+    c.call("chat.update", archive).await;
+    assert_eq!(shells(&mut c, a1).await[0].status, ShellStatus::Running);
+    end(&env, "b1", 0);
+    c.wait_event(|e| {
+        matches!(e, Event::NodeUpdated { node } if node.id == a1
+            && node.content.cost_usd.is_some_and(|now| (now - cost - 0.0031).abs() < 1e-9))
+    })
+    .await;
+    let limit = Duration::from_secs(10);
+    until(limit, "its process ends", || is_dead(process)).await;
+}
+
+#[tokio::test]
+async fn an_archived_chats_process_ends_when_no_turn_follows_its_background_command() {
+    let env = env(&["b1"], "resume", "").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.turn(root, "start one").await;
+    let process = fake_pids(&env)[0];
+
+    let archive = json!({"node_id": root, "by": "owner", "state": "archived"});
+    c.call("chat.update", archive).await;
+    std::fs::write(env.dir.path().join("b1.end"), "no report").unwrap();
+    let limit = Duration::from_secs(10);
+    until(limit, "its process ends", || is_dead(process)).await;
 }
 
 #[tokio::test]
@@ -413,6 +451,22 @@ async fn a_branch_gets_a_process_of_its_own_while_the_chats_runs_a_shell() {
     c.finished(started["assistant_node"]["id"].as_i64().unwrap())
         .await;
     assert_eq!(spawns(&env), 2, "{}", env.log());
+}
+
+#[tokio::test]
+async fn another_model_leaves_a_process_that_runs_a_command_alone_and_gets_a_copy() {
+    let env = env(&["b1"], "resume", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "start one").await;
+    c.parked().await;
+    let (_, a2) = c.turn_with(a1, "two", json!({"model": "opus"})).await;
+    assert!(env.argv(1).contains("--fork-session"), "{}", env.argv(1));
+    let nodes = c.nodes(pid).await;
+    assert_ne!(sid_of(&nodes, a1), sid_of(&nodes, a2));
+    assert!(!is_dead(fake_pids(&env)[0]), "{}", env.log());
+    let running = shells(&mut c, a1).await;
+    assert_eq!(running[0].status, ShellStatus::Running);
 }
 
 #[tokio::test]

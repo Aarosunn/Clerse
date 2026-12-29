@@ -1,13 +1,16 @@
 use crate::App;
 use crate::drivers::process::scrub_inherited_env;
+use crate::drivers::{Folders, Origin, Purpose, Setup};
 use crate::execution::start::setting_str;
 use crate::features::accounts::Cli;
 use crate::features::agent_tools::{self, Given, SERVER};
+use crate::features::figures::HOW_TO_DRAW;
 use clerse_protocol::{PermissionMode, RpcError};
-use serde_json::json;
-use std::ffi::OsStr;
+use serde_json::{Map, Value, json};
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::LazyLock;
 use tokio::process::Command;
 
 const CLAUDE: &str = "claude";
@@ -79,13 +82,20 @@ const THINKING_DISPLAY: &str = "summarized";
 
 pub(crate) const CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
 
-/// The CLI keeps a task list per session id, and every spawn forks a new session: we name the list
-/// instead (recorded: `btw_tasks.ndjson`, `btw_fork_notasks.ndjson`).
+/// The CLI keeps a task list per session id, and a copy has a new one: we name the list instead
+/// (recorded: `btw_tasks.ndjson`, `btw_fork_notasks.ndjson`).
 pub(crate) const TASK_LIST_ENV: &str = "CLAUDE_CODE_TASK_LIST_ID";
 
-fn entrypoint_label(over: Option<std::ffi::OsString>) -> std::ffi::OsString {
+pub(crate) static LABEL: LazyLock<String> =
+    LazyLock::new(|| entrypoint_label(std::env::var_os(ENTRYPOINT_OVERRIDE_ENV)));
+
+fn entrypoint_label(over: Option<OsString>) -> String {
     over.filter(|v| !v.is_empty())
-        .unwrap_or_else(|| ENTRYPOINT.into())
+        .map_or_else(|| ENTRYPOINT.into(), |v| v.to_string_lossy().into_owned())
+}
+
+pub(crate) fn is_only_ours(entrypoint: &str) -> bool {
+    entrypoint == ENTRYPOINT
 }
 
 /// For chats and side questions alike (ADR 0010): another list is another prompt prefix, which
@@ -134,8 +144,7 @@ pub(crate) fn command(
     model: Option<&str>,
     effort: Option<&str>,
     mode: PermissionMode,
-    resume: Option<&str>,
-    resume_at: Option<&str>,
+    origin: &Origin,
 ) -> Command {
     let mut cmd = start(cli);
     cmd.args([
@@ -162,28 +171,59 @@ pub(crate) fn command(
     if let Some(e) = effort {
         cmd.args(["--effort", e]);
     }
-    resume_args(&mut cmd, resume, resume_at);
+    resume_args(&mut cmd, origin);
     finish_command(cmd, cwd)
+}
+
+fn pattern_of_this_file_only(file: &str) -> String {
+    let as_it_is = |c: char| match "*?[]{}()+|\"".contains(c) {
+        true => format!("[{c}]"),
+        false => c.into(),
+    };
+    file.chars().map(as_it_is).collect()
 }
 
 const ADDED_DIRS_CLAUDE_MD_ENV: &str = "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD";
 
-/// Leaves out the settings the folder brings along (ADR 0032). For every process of the chat alike:
-/// another prompt prefix loses the cache.
-pub(crate) fn leave_out_own_settings(cmd: &mut Command, cwd: &Path) {
-    cmd.arg("--add-dir").arg(cwd);
-    cmd.args(["--setting-sources", "user"]);
-    cmd.env(ADDED_DIRS_CLAUDE_MD_ENV, "1");
+/// The CLI asks the hook `ConfigChange` before it reads changed settings or skills, and exit code 2
+/// is the no: it keeps those of its start (ADR 0032). For every source: one change let through
+/// brings in the ones held before.
+pub(crate) fn give_settings(cmd: &mut Command, setup: &Setup) {
+    let mut settings = Map::new();
+    if setup.purpose == Purpose::Question {
+        settings.insert("disableAllHooks".into(), true.into());
+    } else if setup.own_settings {
+        let no = json!({"type": "command", "command": "exit 2"});
+        let hook = json!({"matcher": "*", "hooks": [no]});
+        settings.insert("hooks".into(), json!({"ConfigChange": [hook]}));
+    }
+    if let Some(memory) = setup.folders.memory() {
+        settings.insert("autoMemoryDirectory".into(), memory.into());
+    }
+    if !setup.folders.our_links.is_empty() {
+        let files = setup
+            .folders
+            .our_links
+            .iter()
+            .map(|file| pattern_of_this_file_only(file));
+        settings.insert("claudeMdExcludes".into(), files.collect());
+    }
+    if !settings.is_empty() {
+        cmd.args(["--settings", &Value::Object(settings).to_string()]);
+    }
 }
 
-/// Holds all settings and skills as they are when the CLI starts (ADR 0032): it asks this hook
-/// before it reads changed ones, and exit code 2 is the no. For every source: one change let
-/// through brings in the ones held before.
-pub(crate) fn keep_own_settings(cmd: &mut Command) {
-    let no = json!({"type": "command", "command": "exit 2"});
-    let hook = json!({"matcher": "*", "hooks": [no]});
-    let settings = json!({"hooks": {"ConfigChange": [hook]}});
-    cmd.args(["--settings", &settings.to_string()]);
+/// For every process of the chat alike: another prompt prefix loses the cache. Without the folders'
+/// own settings (ADR 0032) the CLI reads the `CLAUDE.md` where it works only if that is added too.
+pub(crate) fn give_folders(cmd: &mut Command, folders: &Folders, own_settings: bool) {
+    let works_in = [&folders.works_in].into_iter().filter(|_| !own_settings);
+    for folder in works_in.chain(folders.added()) {
+        cmd.arg("--add-dir").arg(folder.named());
+        cmd.env(ADDED_DIRS_CLAUDE_MD_ENV, "1");
+    }
+    if !own_settings {
+        cmd.args(["--setting-sources", "user"]);
+    }
 }
 
 /// Our own MCP server, beside those of the user (ADR 0031). `alwaysLoad`: the model has the tools
@@ -195,16 +235,33 @@ pub(crate) fn give_agent_tools(cmd: &mut Command, given: &Given) {
     cmd.args(["--mcp-config", &config.to_string()]);
 }
 
-/// Always a fork: two branches would write into one transcript (ADR 0001). `resume_at` cuts the
-/// history at the node's last message: a session continued by a live process holds later turns too
-/// (recorded: `fork_at.ndjson`).
-fn resume_args(cmd: &mut Command, resume: Option<&str>, resume_at: Option<&str>) {
-    if let Some(sid) = resume {
-        cmd.args(["--resume", sid]);
-        if let Some(uuid) = resume_at {
-            cmd.args(["--resume-session-at", uuid]);
+pub(crate) fn give_name(cmd: &mut Command, name: &str) {
+    cmd.arg(format!("--name={name}"));
+}
+
+pub(crate) fn tell(cmd: &mut Command, setup: &Setup) {
+    let figures = setup.figures.then(|| HOW_TO_DRAW.to_owned());
+    let told = [figures, setup.folders.where_rules_go()];
+    let told: Vec<_> = told.into_iter().flatten().collect();
+    if !told.is_empty() {
+        cmd.args(["--append-system-prompt", &told.join("\n\n")]);
+    }
+}
+
+/// A copy is cut: its session can hold later replies too (recorded: `fork_at.ndjson`).
+fn resume_args(cmd: &mut Command, origin: &Origin) {
+    match origin {
+        Origin::New => {}
+        Origin::Continue { session_id, .. } => {
+            cmd.args(["--resume", session_id]);
         }
-        cmd.arg("--fork-session");
+        Origin::Fork { session_id, at, .. } => {
+            cmd.args(["--resume", session_id]);
+            if let Some(uuid) = at {
+                cmd.args(["--resume-session-at", uuid]);
+            }
+            cmd.arg("--fork-session");
+        }
     }
 }
 
@@ -215,8 +272,7 @@ pub(crate) fn aside_command(
     cwd: &Path,
     model: Option<&str>,
     effort: Option<&str>,
-    resume: Option<&str>,
-    resume_at: Option<&str>,
+    origin: &Origin,
 ) -> Command {
     build_aside_command(AsideCommandSpec {
         cli,
@@ -225,8 +281,7 @@ pub(crate) fn aside_command(
         persist_session: true,
         model,
         effort,
-        resume,
-        resume_at,
+        origin,
     })
 }
 
@@ -234,8 +289,7 @@ pub(crate) fn describe_command(
     cli: &Cli,
     cwd: &Path,
     model: Option<&str>,
-    resume: Option<&str>,
-    resume_at: Option<&str>,
+    origin: &Origin,
 ) -> Command {
     build_aside_command(AsideCommandSpec {
         cli,
@@ -244,8 +298,7 @@ pub(crate) fn describe_command(
         persist_session: false,
         model,
         effort: None,
-        resume,
-        resume_at,
+        origin,
     })
 }
 
@@ -256,22 +309,17 @@ pub(crate) fn question_command(
     cwd: &Path,
     model: Option<&str>,
     effort: Option<&str>,
-    resume: Option<&str>,
-    resume_at: Option<&str>,
+    origin: &Origin,
 ) -> Command {
-    let mut cmd = build_aside_command(AsideCommandSpec {
+    build_aside_command(AsideCommandSpec {
         cli,
         cwd,
         tools: TOOLS,
         persist_session: false,
         model,
         effort,
-        resume,
-        resume_at,
-    });
-    let settings = json!({"disableAllHooks": true});
-    cmd.args(["--settings", &settings.to_string()]);
-    cmd
+        origin,
+    })
 }
 
 struct AsideCommandSpec<'a> {
@@ -281,8 +329,7 @@ struct AsideCommandSpec<'a> {
     persist_session: bool,
     model: Option<&'a str>,
     effort: Option<&'a str>,
-    resume: Option<&'a str>,
-    resume_at: Option<&'a str>,
+    origin: &'a Origin,
 }
 
 fn build_aside_command(spec: AsideCommandSpec<'_>) -> Command {
@@ -311,16 +358,13 @@ fn build_aside_command(spec: AsideCommandSpec<'_>) -> Command {
     if let Some(e) = spec.effort {
         cmd.args(["--effort", e]);
     }
-    resume_args(&mut cmd, spec.resume, spec.resume_at);
+    resume_args(&mut cmd, spec.origin);
     finish_command(cmd, spec.cwd)
 }
 
 fn finish_command(mut cmd: Command, cwd: &Path) -> Command {
     scrub_inherited_env(&mut cmd);
-    cmd.env(
-        ENTRYPOINT_ENV,
-        entrypoint_label(std::env::var_os(ENTRYPOINT_OVERRIDE_ENV)),
-    );
+    cmd.env(ENTRYPOINT_ENV, &*LABEL);
     #[cfg(unix)]
     cmd.process_group(0);
     cmd.current_dir(cwd)

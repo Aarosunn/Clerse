@@ -51,6 +51,7 @@ fn b_branches_from_the_selected_node_and_enters_insert() {
             parent_id: Some(3),
             message_id: None,
             options: picked,
+            repos: None,
         }]
     );
     let mut draft = node(9, Some(3), Role::User);
@@ -212,6 +213,7 @@ fn prompt_in_empty_project_creates_a_root_then_sends() {
             parent_id: None,
             message_id: None,
             options: Default::default(),
+            repos: None,
         }]
     );
     let next = m.on_response(&calls[0], Ok(json!(node(1, None, Role::User))));
@@ -1181,6 +1183,63 @@ fn own_words_are_quoted_in_what_was_chosen() {
     assert_eq!(said, ["Capers, \u{201c}tofu, a little\u{201d}"]);
 }
 
+#[test]
+fn each_of_several_answers_stands_with_its_question() {
+    let ask = |id: &str, header: &str| {
+        json!({"question": format!("{id}?"), "header": header, "multiSelect": id == "Extras",
+            "optional": id == "Size", "options": [{"label": "A"}, {"label": "B"}]})
+    };
+    let summary = |questions: Value, answer: &dyn Fn(&mut Model)| {
+        let mut m = model();
+        let input = json!({ "questions": questions });
+        let mut req = permission("q", "AskUserQuestion", input);
+        req.tool_use_id = Some("t".into());
+        m.apply(Event::ControlRequest(req));
+        answer(&mut m);
+        m.question_answers["t"].clone()
+    };
+    let one = summary(json!([ask("Base", "Base")]), &|m| {
+        m.key("2");
+    });
+    assert_eq!(one, "B");
+    let two = summary(
+        json!([ask("Extras", "Extras"), ask("Base", "Base")]),
+        &|m| {
+            press(m, &["1", "2", "enter", "1"]);
+        },
+    );
+    assert_eq!(two, "Extras: A, B \u{b7} Base: A");
+    let typed = summary(json!([ask("Base", "Base"), ask("Sauce", "Sauce")]), &|m| {
+        m.key("1");
+        m.answer_in_words("q", 1, "none, thanks");
+    });
+    assert_eq!(typed, "Base: A \u{b7} Sauce: \u{201c}none, thanks\u{201d}");
+    let left_empty = summary(json!([ask("Size", "Size"), ask("Base", "Base")]), &|m| {
+        press(m, &["3", "2"]);
+    });
+    assert_eq!(left_empty, "Base: B");
+    let no_heading = summary(json!([ask("Base", ""), ask("Sauce", "Sauce")]), &|m| {
+        press(m, &["1", "2"]);
+    });
+    assert_eq!(no_heading, "Base?: A \u{b7} Sauce: B");
+    let heading_of = |header: &str, question: &str| {
+        let first = json!({"question": question, "header": header, "options": [{"label": "A"}]});
+        let both = summary(json!([first, ask("Base", "Base")]), &|m| {
+            press(m, &["1", "1"]);
+        });
+        let heading = both.strip_suffix(": A \u{b7} Base: A");
+        heading.unwrap_or_else(|| panic!("{both}")).to_string()
+    };
+    assert_eq!(heading_of("Tomato\n  base ", "Which?"), "Tomato base");
+    assert_eq!(heading_of(" \n", " Which\nbase? "), "Which base?");
+    assert_eq!(heading_of("\u{202e}Base", "Which?"), "\u{fffd}Base");
+    assert_eq!(heading_of("", "\u{202e}Which?"), "\u{fffd}Which?");
+    let long = "Which of the many bases do you want ".repeat(9);
+    for cut in [heading_of("", &long), heading_of(&long, "Which?")] {
+        assert_eq!(cut, "Which of the many bases do you want\u{2026}");
+    }
+}
+
 #[derive(Debug, Clone)]
 enum Step {
     Comes(NodeId, bool),
@@ -1296,5 +1355,47 @@ proptest::proptest! {
                 proptest::prop_assert_ne!(m.mode, Mode::Modal);
             }
         }
+    }
+}
+
+#[test]
+fn a_refused_message_waits_until_the_description_is_done() {
+    for key in ["enter", "escape"] {
+        let mut m = model();
+        m.selected = None;
+        let calls = m.submit("a new chat");
+        let [create @ Call::BranchCreate { .. }] = &calls[..] else {
+            panic!("{calls:?}");
+        };
+        m.select(Some(2));
+        press(&mut m, &["E", key]);
+        assert_eq!(m.prompt.text, "", "it is still on its way");
+        press(&mut m, &["E"]);
+        m.on_send_failed(&Call::TurnResend {
+            node_id: 1,
+            prompt: Some("edited".into()),
+            options: Default::default(),
+        });
+        let back: Vec<_> = (m.returned.iter())
+            .map(|(node, message)| (*node, message.text.as_str()))
+            .collect();
+        assert_eq!((back, m.resend), (vec![(1, "edited")], None));
+
+        m.on_response(create, Err(rpc(ErrorCode::Busy)));
+        assert_eq!(m.prompt.text, "", "not into the description");
+        press(&mut m, &[key]);
+        assert_eq!(m.prompt.text, "a new chat");
+        assert_eq!(m.desc_armed, None);
+    }
+}
+
+#[test]
+fn the_line_about_enter_and_esc_goes_with_the_description() {
+    for key in ["enter", "escape"] {
+        let mut m = model();
+        press(&mut m, &["E"]);
+        assert_eq!(m.status, "description: Enter saves, Esc cancels");
+        press(&mut m, &[key]);
+        assert_eq!(m.status, "", "after {key}");
     }
 }

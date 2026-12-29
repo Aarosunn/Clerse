@@ -6,10 +6,115 @@ use clerse_protocol::{AttachmentInput, AttachmentKind};
 pub use clerse_protocol::{MAX_ATTACHMENTS, MAX_IMAGE_BYTES, MAX_TEXT_BYTES};
 use clerse_theme::tokens::SENT_PICTURE;
 use image::imageops::FilterType;
+use std::borrow::Cow;
+use std::fmt;
 use std::path::Path;
 
-pub fn is_image(path: &Path) -> bool {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    Folder,
+    TooBig { name: String, limit: u64 },
+    TooMany,
+    NotText(String),
+    NotAnImage(String),
+    NoImages(String),
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Refusal::Folder => folders_line(0).fmt(f),
+            Refusal::TooBig { name, limit } => match limit / 1024 {
+                kb @ ..1024 => write!(f, "{name} is over {kb} KB"),
+                kb => write!(f, "{name} is over {} MB", kb / 1024),
+            },
+            Refusal::TooMany => write!(f, "A message takes at most {MAX_ATTACHMENTS} attachments"),
+            Refusal::NotText(name) => write!(f, "{name} is not text or a known image"),
+            Refusal::NotAnImage(name) => write!(f, "{name} is not an image"),
+            Refusal::NoImages(why) => why.fmt(f),
+        }
+    }
+}
+
+const PICKS_A_FILE: &str = "@";
+
+fn folders_line(files: usize) -> String {
+    let and_files = match files {
+        0 => String::new(),
+        1 => " and 1 file".into(),
+        n => format!(" and {n} files"),
+    };
+    format!("Folders{and_files} can't be attached. Type {PICKS_A_FILE} to pick a file.")
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotAttached {
+    Refused(Refusal),
+    Failed(String),
+}
+
+impl From<Refusal> for NotAttached {
+    fn from(why: Refusal) -> Self {
+        NotAttached::Refused(why)
+    }
+}
+
+impl From<NotAttached> for String {
+    fn from(why: NotAttached) -> Self {
+        match why {
+            NotAttached::Refused(why) => why.to_string(),
+            NotAttached::Failed(why) => why,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DropSays {
+    Failure(String),
+    Refused {
+        words: String,
+        key: Option<&'static str>,
+    },
+}
+
+impl DropSays {
+    pub fn of(missed: Vec<NotAttached>) -> Option<Self> {
+        let all = missed.len();
+        let (mut failed, mut refused) = (vec![], vec![]);
+        for file in missed {
+            match file {
+                NotAttached::Failed(why) => failed.push(why),
+                NotAttached::Refused(why) => refused.push(why),
+            }
+        }
+        if let Some(why) = failed.first() {
+            return Some(DropSays::Failure(with_more(why, all - 1)));
+        }
+        let first = refused.first()?;
+        let files = refused.iter().filter(|r| **r != Refusal::Folder).count();
+        let (words, key) = match files < all {
+            true => (folders_line(files), Some(PICKS_A_FILE)),
+            false => (with_more(first, files - 1), None),
+        };
+        Some(DropSays::Refused { words, key })
+    }
+}
+
+fn with_more(first: impl fmt::Display, more: usize) -> String {
+    match more {
+        0 => first.to_string(),
+        _ => format!("{first} (and {more} more not attached)"),
+    }
+}
+
+fn is_image(path: &Path) -> bool {
     image_type(path).is_some()
+}
+
+fn name_of(path: &Path) -> Cow<'_, str> {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
 }
 
 fn image_type(path: &Path) -> Option<&'static str> {
@@ -22,10 +127,8 @@ fn image_type(path: &Path) -> Option<&'static str> {
     }
 }
 
-pub fn image_input(name: &str, media_type: &str, bytes: &[u8]) -> Result<AttachmentInput, String> {
-    if bytes.len() as u64 > MAX_IMAGE_BYTES {
-        return Err(format!("{name}: image over 5 MB"));
-    }
+pub fn image_input(name: &str, media_type: &str, bytes: &[u8]) -> Result<AttachmentInput, Refusal> {
+    within(name, bytes.len() as u64, MAX_IMAGE_BYTES)?;
     Ok(AttachmentInput {
         kind: AttachmentKind::Image,
         name: name.into(),
@@ -34,34 +137,66 @@ pub fn image_input(name: &str, media_type: &str, bytes: &[u8]) -> Result<Attachm
     })
 }
 
-pub fn read_file(path: &Path) -> Result<AttachmentInput, String> {
-    let name = path.file_name().map_or_else(
-        || path.display().to_string(),
-        |f| f.to_string_lossy().into(),
-    );
-    let meta = std::fs::metadata(path).map_err(|e| format!("{name}: {e}"))?;
+fn within(name: &str, size: u64, limit: u64) -> Result<(), Refusal> {
+    if size > limit {
+        let name = name.into();
+        return Err(Refusal::TooBig { name, limit });
+    }
+    Ok(())
+}
+
+pub fn read_for_message(
+    path: &Path,
+    images_only: bool,
+    no_images: Option<&str>,
+) -> Result<AttachmentInput, NotAttached> {
+    if path.is_dir() {
+        return Err(Refusal::Folder.into());
+    }
+    match (is_image(path), no_images) {
+        (true, Some(why)) => Err(Refusal::NoImages(why.into()).into()),
+        (false, _) if images_only => Err(Refusal::NotAnImage(name_of(path).into()).into()),
+        _ => read_file(path),
+    }
+}
+
+pub(crate) fn io_error_words(error: &std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::NotFound && error.get_ref().is_none() {
+        return "file not found".into();
+    }
+
+    let mut words = error.to_string();
+    if let Some(code) = error.raw_os_error()
+        && let Some(message) = words.strip_suffix(&format!(" (os error {code})"))
+    {
+        words.truncate(message.len());
+    }
+    words
+}
+
+pub fn read_file(path: &Path) -> Result<AttachmentInput, NotAttached> {
+    let name = name_of(path);
+    let failed = |error| NotAttached::Failed(format!("{name}: {}", io_error_words(&error)));
+    let meta = std::fs::metadata(path).map_err(failed)?;
     if !meta.is_file() {
-        return Err(format!("{name}: not a file"));
+        return Err(NotAttached::Failed(format!("{name}: not a file")));
     }
     let limit = if image_type(path).is_some() {
         MAX_IMAGE_BYTES
     } else {
         MAX_TEXT_BYTES
     };
-    if meta.len() > limit {
-        return Err(format!("{name}: over {} KB", limit / 1024));
+    within(&name, meta.len(), limit)?;
+    let bytes = std::fs::read(path).map_err(failed)?;
+    if let Some(mt) = image_type(path) {
+        return Ok(image_input(&name, mt, &bytes)?);
     }
-    let bytes = std::fs::read(path).map_err(|e| format!("{name}: {e}"))?;
-    match image_type(path) {
-        Some(mt) => image_input(&name, mt, &bytes),
-        None => Ok(AttachmentInput {
-            kind: AttachmentKind::File,
-            name: name.clone(),
-            media_type: None,
-            data: String::from_utf8(bytes)
-                .map_err(|_| format!("{name}: not text or a known image"))?,
-        }),
-    }
+    Ok(AttachmentInput {
+        kind: AttachmentKind::File,
+        name: name.to_string(),
+        media_type: None,
+        data: String::from_utf8(bytes).map_err(|_| Refusal::NotText(name.into()))?,
+    })
 }
 
 fn size(a: &AttachmentInput) -> usize {
@@ -140,11 +275,15 @@ fn turned(mut small: image::DynamicImage, turn: image::metadata::Orientation) ->
 }
 
 pub fn push(list: &mut Vec<AttachmentInput>, a: AttachmentInput) -> Result<bool, String> {
+    add(list, a).map_err(|why| why.to_string())
+}
+
+pub fn add(list: &mut Vec<AttachmentInput>, a: AttachmentInput) -> Result<bool, Refusal> {
     if list.iter().any(|b| key(b) == key(&a)) {
         return Ok(false);
     }
     if list.len() >= MAX_ATTACHMENTS {
-        return Err(format!("at most {MAX_ATTACHMENTS} attachments"));
+        return Err(Refusal::TooMany);
     }
     list.push(a);
     Ok(true)
@@ -153,6 +292,22 @@ pub fn push(list: &mut Vec<AttachmentInput>, a: AttachmentInput) -> Result<bool,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attachment_file_errors_use_plain_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = std::fs::metadata(dir.path().join("gone.txt")).unwrap_err();
+        let system = std::io::Error::from_raw_os_error(rustix::io::Errno::NOTDIR.raw_os_error());
+        let system_text = system.to_string();
+        let (system_words, _) = system_text.rsplit_once(" (").unwrap();
+        let custom_text = "custom message (os error 2)";
+        let custom = std::io::Error::new(std::io::ErrorKind::NotFound, custom_text);
+
+        assert_eq!(
+            [&missing, &system, &custom].map(io_error_words),
+            ["file not found", system_words, custom_text],
+        );
+    }
 
     #[test]
     fn files_become_text_or_images_and_limits_say_why() {
@@ -174,11 +329,12 @@ mod tests {
         );
         let bin = dir.join("b.bin");
         std::fs::write(&bin, [0xff, 0xfe, 0x00]).unwrap();
-        assert!(read_file(&bin).unwrap_err().contains("not text"));
+        let said = |path: &Path| String::from(read_file(path).unwrap_err());
+        assert!(said(&bin).contains("not text"));
         let big = dir.join("big.txt");
         std::fs::write(&big, vec![b'x'; MAX_TEXT_BYTES as usize + 1]).unwrap();
-        assert!(read_file(&big).unwrap_err().contains("over 256 KB"));
-        assert!(read_file(&dir).unwrap_err().contains("not a file"));
+        assert!(said(&big).contains("over 256 KB"));
+        assert!(said(&dir).contains("not a file"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

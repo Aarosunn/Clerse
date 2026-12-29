@@ -410,9 +410,11 @@ fn a_held_section_moves_its_tiles_by_one_delta() {
                 text: Some("n".into()),
                 media_type: None,
                 data: None,
+                versions: vec![],
             },
             place: None,
             calls: vec![],
+            plan: vec![],
             created_at: 0,
             updated_at: 0,
         },
@@ -541,7 +543,6 @@ fn two_hundred_nodes_twenty_forks_derive_fast() {
     d.scene.validate().unwrap();
     assert_eq!(threads(&d).len(), 21);
     assert!(took.as_millis() < 50, "{took:?}");
-    assert!(!d.scene.links.iter().any(|l| d.scene.line_drawn(l)));
     let targets: Vec<f32> = d
         .scene
         .links
@@ -572,7 +573,7 @@ fn a_renamed_branch_shows_everywhere_and_a_root_chat_renames_through_the_daemon(
     assert_eq!(w.title, "Per tool");
     assert_eq!(
         w.branch.as_deref(),
-        Some("per-tool"),
+        Some("Per tool"),
         "the composer tab follows"
     );
     let mut keys: Vec<_> = d.title_key.keys().copied().collect();

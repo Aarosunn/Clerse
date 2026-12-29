@@ -1,14 +1,18 @@
 use super::*;
 use crate::control::permissions;
-use crate::data::store::now_ms;
-use crate::drivers::Purpose;
+use crate::data::store::{Starts, now_ms};
 use crate::drivers::event::{AgentLine, ToolEnd, ToolStart};
 use crate::drivers::event::{Ask, TurnEnd};
 use crate::drivers::event::{AskId, BackgroundLine, SubagentToolUseLine};
 use crate::drivers::script;
+use crate::drivers::{Folders, Purpose};
 use crate::execution::start::{own_place, start_own_turn};
 use crate::features::accounts::Cli;
+use crate::features::agent_tools;
+use crate::features::chat::{ChatPatch, update_chat};
+use crate::features::folder::Folder;
 use clerse_protocol::{Allow, Decision, Driver, NodeContent, Role, ShellStatus, ToolStop};
+use clerse_protocol::{Author, ItemState};
 use clerse_protocol::{PermissionOutcome, ToolKind};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -28,7 +32,9 @@ fn a_stop_asked_while_the_first_try_ended_skips_the_resume_retry() {
 fn new_turn() -> (tempfile::TempDir, Arc<App>, Turn) {
     let dir = tempfile::tempdir().unwrap();
     let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
-    let proj = store.add_project("/tmp/subagent-early", "demo").unwrap();
+    let proj = store
+        .add_project(dir.path().to_str().unwrap(), "demo")
+        .unwrap();
     let app = App::for_test(store);
     let root = app
         .store
@@ -60,14 +66,15 @@ fn new_turn() -> (tempfile::TempDir, Arc<App>, Turn) {
                 bin: PathBuf::from("claude"),
                 config_dir: None,
             },
-            cwd: PathBuf::from(&proj.path),
+            folders: Folders::just(Folder::of(&app, proj.path.as_ref())),
             model: None,
             effort: None,
             purpose: Purpose::Chat {
                 mode: Default::default(),
             },
             chat_key: String::new(),
-            agent_tools: false,
+            agent_tools: None,
+            figures: false,
             own_settings: true,
         },
         mode: Default::default(),
@@ -435,7 +442,13 @@ async fn deny_and_stop_stops_the_turn_only_while_no_agent_works() {
         let slot = app.claim_turn(Some(turn.chat_root), 1).unwrap();
         slot.writes(turn.node.id);
         slot.starts_agents();
-        let _ours = (agent == "of ours").then(|| app.claim_agent(turn.node.id, 1).unwrap());
+        let _ours = (agent == "of ours").then(|| {
+            app.claim_agent(
+                turn.node.id,
+                crate::execution::start::agent_limits(&app).unwrap(),
+            )
+            .unwrap()
+        });
         turn.cancel = slot.cancel.clone();
         turn.slot = Some(slot);
         let (mut session, mut script) = script::session(1);
@@ -592,11 +605,17 @@ async fn an_agents_task_and_the_end_of_its_reply_ask_for_the_disk() {
 async fn a_process_from_before_an_answer_about_the_folder_takes_no_next_turn() {
     for answered in [false, true] {
         let (_dir, app, mut turn) = new_turn();
-        if answered {
-            let yes = clerse_protocol::FolderChoice::Yes;
-            folder::answer(&app, turn.project_id, Driver::Claude, yes, None).unwrap();
-            turn.node.created_at = crate::data::store::now_ms() + 1000;
-        }
+        let elsewhere = tempfile::tempdir().unwrap();
+        let other = elsewhere.path().to_str().unwrap();
+        let other = app.store.add_project(other, "other").unwrap().id;
+        let (project, folder) = match answered {
+            true => (other, turn.setup.cwd()),
+            false => (turn.project_id, elsewhere.path()),
+        };
+        let folder = Folder::of(&app, folder);
+        let yes = clerse_protocol::FolderChoice::Yes;
+        folder::answer(&app, project, &folder, Driver::Claude, yes, None).unwrap();
+        turn.node.created_at = crate::data::store::now_ms() + 1000;
         let (session, script) = script::session(1);
         script.says.send(completed(false)).unwrap();
         let idle = Some(parked(&turn, session));
@@ -604,6 +623,314 @@ async fn a_process_from_before_an_answer_about_the_folder_takes_no_next_turn() {
         assert_eq!(turn.node.status, NodeStatus::Done);
         assert_eq!(app.live.list().is_empty(), answered);
     }
+}
+
+async fn within(limit: Duration, is: impl Fn() -> bool) -> bool {
+    let until = async {
+        let mut look = tokio::time::interval(Duration::from_millis(5));
+        while !is() {
+            look.tick().await;
+        }
+    };
+    tokio::time::timeout(limit, until).await.is_ok()
+}
+
+fn cli_that_notes_its_start(dir: &std::path::Path) -> (PathBuf, PathBuf) {
+    let (bin, started) = (dir.join("claude.sh"), dir.join("started"));
+    install_cli(&bin, &started);
+    (bin, started)
+}
+
+fn install_cli(bin: &std::path::Path, started: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let script = format!("#!/bin/sh\necho \"$@\" > '{}'\n", started.display());
+    std::fs::write(bin, script).unwrap();
+    std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+async fn waits_to_start(app: &App, reply: NodeId) -> bool {
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    let reply = app.store.get_node(reply).unwrap().unwrap();
+    reply.status == NodeStatus::Streaming
+}
+
+fn answered_in_s(app: &App, project: i64, after: Option<NodeId>) -> NodeId {
+    let add = |parent, role| {
+        let (done, content) = (NodeStatus::Done, NodeContent::default());
+        (app.store.insert_node(project, parent, role, done, content)).unwrap()
+    };
+    let message = add(after, Role::User);
+    let mut reply = add(Some(message.id), Role::Assistant);
+    reply.claude_session_id = Some("s".into());
+    app.store.save_node(&reply).unwrap();
+    reply.id
+}
+
+#[tokio::test]
+async fn a_new_process_waits_for_a_reply_that_settles_and_goes_on_in_its_session() {
+    let (dir, app, mut turn) = new_turn();
+    let (bin, started) = (dir.path().join("claude.sh"), dir.path().join("started"));
+    turn.setup.cli.bin = bin.clone();
+    let after = answered_in_s(&app, turn.project_id, None);
+    answers_after(&app, &mut turn, after);
+    let settling = pool::Pool::settling(&app, after);
+    let (session, old) = script::session(1);
+    let life = drivers::Session::life(&session).unwrap().clone();
+    app.live.writes("s", &life);
+    let whose = Parked {
+        tip: after,
+        project_id: turn.project_id,
+        chat_root: turn.chat_root,
+        setup: turn.setup.clone(),
+    };
+    let live = parked(&turn, session);
+    let planned = planned_after(after);
+    let (said, id) = (prompt(), turn.node.id);
+    let settles = async {
+        let waits = waits_to_start(&app, id).await;
+        assert!(waits && old.open(), "the reply has not settled yet");
+        install_cli(&bin, &started);
+        pool::park(&app, whose, live);
+        drop(settling);
+    };
+    tokio::join!(turn.run_once(None, &planned, &said), settles);
+    let argv = std::fs::read_to_string(&started).unwrap();
+    assert!(argv.contains("--resume s"), "{argv}");
+    assert!(!argv.contains("--fork-session"), "{argv}");
+    assert!(!old.open());
+}
+
+fn answers_after(app: &App, turn: &mut Turn, after: NodeId) {
+    let add = |parent, role, status| {
+        let content = NodeContent::default();
+        (app.store
+            .insert_node(turn.project_id, Some(parent), role, status, content))
+        .unwrap()
+    };
+    let message = add(after, Role::User, NodeStatus::Done).id;
+    turn.node = add(message, Role::Assistant, NodeStatus::Streaming);
+}
+
+fn planned_after(after: NodeId) -> Origin {
+    Origin::Continue {
+        session_id: "s".into(),
+        at: Some("u".into()),
+        after,
+        total_anew: false,
+    }
+}
+
+fn park_writer(app: &Arc<App>, turn: &Turn, tip: NodeId, session: script::ScriptSession) {
+    let life = drivers::Session::life(&session).unwrap().clone();
+    app.live.writes("s", &life);
+    let whose = Parked {
+        tip,
+        project_id: turn.project_id,
+        chat_root: turn.chat_root,
+        setup: turn.setup.clone(),
+    };
+    pool::park(app, whose, parked(turn, session));
+}
+
+#[tokio::test]
+async fn a_message_that_gets_a_copy_leaves_the_process_of_the_branch_alone() {
+    for while_the_reply_settles in [false, true] {
+        let (dir, app, mut turn) = new_turn();
+        let started;
+        (turn.setup.cli.bin, started) = cli_that_notes_its_start(dir.path());
+        let after = answered_in_s(&app, turn.project_id, None);
+        answers_after(&app, &mut turn, after);
+        let settling = pool::Pool::settling(&app, after);
+        let (session, branchs) = script::session(1);
+        let of_branch = answered_in_s(&app, turn.project_id, Some(after));
+        let is_in = |session: &str| {
+            let mut reply = app.store.get_node(of_branch).unwrap().unwrap();
+            reply.claude_session_id = Some(session.into());
+            app.store.save_node(&reply).unwrap();
+        };
+        is_in(if while_the_reply_settles {
+            "other"
+        } else {
+            "s"
+        });
+        park_writer(&app, &turn, of_branch, session);
+        let planned = planned_after(after);
+        let said = prompt();
+        let goes_on_elsewhere = async {
+            tokio::task::yield_now().await;
+            is_in("s");
+            drop(settling);
+        };
+        tokio::join!(turn.run_once(None, &planned, &said), goes_on_elsewhere);
+        let argv = std::fs::read_to_string(started).unwrap();
+        assert!(argv.contains("--fork-session"), "{argv}");
+        assert!(branchs.open(), "the branch's process was ended for nothing");
+        assert!(app.live.list().iter().any(|(_, tip, _)| *tip == of_branch));
+    }
+}
+
+#[tokio::test]
+async fn a_message_gets_a_copy_when_its_session_went_on_while_the_old_process_ended() {
+    let (dir, app, mut turn) = new_turn();
+    let started;
+    (turn.setup.cli.bin, started) = cli_that_notes_its_start(dir.path());
+    let project = turn.project_id;
+    let after = answered_in_s(&app, project, None);
+    answers_after(&app, &mut turn, after);
+    let (mut session, old) = script::session(1);
+    let (end, ends) = tokio::sync::oneshot::channel();
+    session.ends_after = Some(ends);
+    park_writer(&app, &turn, after, session);
+    let planned = planned_after(after);
+    let said = prompt();
+    let goes_on = async {
+        assert!(within(Duration::from_secs(5), || old.says.is_closed()).await);
+        answered_in_s(&app, project, Some(after));
+        end.send(()).unwrap();
+    };
+    tokio::join!(turn.run_once(None, &planned, &said), goes_on);
+    let argv = std::fs::read_to_string(started).unwrap();
+    assert!(argv.contains("--fork-session"), "{argv}");
+}
+
+#[tokio::test]
+async fn a_message_after_a_stop_goes_as_text_when_its_session_went_on_elsewhere() {
+    let (dir, app, mut turn) = new_turn();
+    let started;
+    (turn.setup.cli.bin, started) = cli_that_notes_its_start(dir.path());
+    let after = answered_in_s(&app, turn.project_id, None);
+    answers_after(&app, &mut turn, after);
+    answered_in_s(&app, turn.project_id, Some(after));
+    let planned = Origin::Continue {
+        session_id: "s".into(),
+        at: None,
+        after,
+        total_anew: true,
+    };
+    turn.retry = Some(Retry::Text(Told::just("all that was said, and: go on")));
+    turn.run(planned, prompt()).await;
+    let argv = std::fs::read_to_string(started).unwrap();
+    assert!(!argv.contains("--resume"), "{argv}");
+}
+
+#[tokio::test]
+async fn a_message_that_an_undo_made_a_branch_gets_a_copy() {
+    for restored in [false, true] {
+        let (dir, app, mut turn) = new_turn();
+        let started;
+        (turn.setup.cli.bin, started) = cli_that_notes_its_start(dir.path());
+        let after = answered_in_s(&app, turn.project_id, None);
+        let mut reply = (app
+            .store
+            .get_node(answered_in_s(&app, turn.project_id, Some(after))))
+        .unwrap()
+        .unwrap();
+        reply.claude_session_id = Some("other".into());
+        app.store.save_node(&reply).unwrap();
+        let continuation = reply.parent_id.unwrap();
+        app.store.soft_delete_node(continuation).unwrap();
+        answers_after(&app, &mut turn, after);
+        let (mut session, old) = script::session(1);
+        let (end, ends) = tokio::sync::oneshot::channel();
+        session.ends_after = Some(ends);
+        park_writer(&app, &turn, after, session);
+        let (planned, said) = (planned_after(after), prompt());
+        let undo = async {
+            assert!(within(Duration::from_secs(5), || old.says.is_closed()).await);
+            if restored {
+                assert!(app.store.restore_node(continuation).unwrap());
+            }
+            end.send(()).unwrap();
+        };
+        tokio::join!(turn.run_once(None, &planned, &said), undo);
+        let argv = std::fs::read_to_string(started).unwrap();
+        assert_eq!(argv.contains("--fork-session"), restored, "{argv}");
+    }
+}
+
+#[tokio::test]
+async fn a_process_whose_session_only_its_result_named_is_known_to_write_there() {
+    let (_dir, app, mut turn) = new_turn();
+    let (session, old) = script::session(1);
+    let DriverEvent::TurnEnd(mut end) = completed(false) else {
+        unreachable!()
+    };
+    end.session_id = Some("s".into());
+    old.says.send(DriverEvent::TurnEnd(end)).unwrap();
+    let idle = Some(parked(&turn, session));
+    turn.run_once(idle, &Origin::New, &prompt()).await;
+    assert_eq!(app.live.list().len(), 1);
+    assert!(app.live.alone("s", |tip| tip == turn.node.id).await);
+    assert!(!old.open(), "it is parked and was left to write");
+}
+
+#[tokio::test]
+async fn a_message_gets_a_copy_when_a_branch_went_on_in_its_session_after_it_was_planned() {
+    for branch_was_faster in [false, true] {
+        let (dir, app, mut turn) = new_turn();
+        let started;
+        (turn.setup.cli.bin, started) = cli_that_notes_its_start(dir.path());
+        let after = answered_in_s(&app, turn.project_id, None);
+        answers_after(&app, &mut turn, after);
+        if branch_was_faster {
+            answered_in_s(&app, turn.project_id, Some(after));
+        }
+        let planned = planned_after(after);
+        turn.run_once(None, &planned, &prompt()).await;
+        let argv = std::fs::read_to_string(started).unwrap();
+        assert!(argv.contains("--resume s"), "{argv}");
+        let cut = argv.contains("--resume-session-at u --fork-session");
+        assert_eq!(cut, branch_was_faster, "{argv}");
+    }
+}
+
+#[tokio::test]
+async fn a_new_process_waits_until_the_old_one_of_its_session_has_ended() {
+    let (dir, app, mut turn) = new_turn();
+    let (bin, started) = (dir.path().join("claude.sh"), dir.path().join("started"));
+    let named = bin.to_str().unwrap().into();
+    (app.store.set_setting("global", "claude_bin", &named)).unwrap();
+    let project = app.store.get_project(turn.project_id).unwrap().unwrap();
+    let home = (app.store).update_project(project.id, None, None, None, Some(&project.path));
+    home.unwrap().unwrap();
+
+    let (mut session, old) = script::session(1);
+    let (end, ends) = tokio::sync::oneshot::channel();
+    session.ends_after = Some(ends);
+    for said in [
+        DriverEvent::Opened {
+            session_id: "s".into(),
+        },
+        DriverEvent::ResumeAt("u".into()),
+        completed(false),
+    ] {
+        old.says.send(said).unwrap();
+    }
+    let idle = Some(parked(&turn, session));
+    turn.run_once(idle, &Origin::New, &prompt()).await;
+    assert_eq!(app.live.list().len(), 1);
+
+    let other_model = clerse_protocol::TurnOptions {
+        model: Some("opus".into()),
+        ..Default::default()
+    };
+    let (reply, text) = (turn.node.id, "go on".to_owned());
+    let next =
+        crate::execution::start::start_turn(&app, reply, text, other_model, vec![], 1, false);
+    let next = next.unwrap().assistant_node.id;
+    let limit = Duration::from_secs(5);
+    assert!(
+        within(limit, || old.says.is_closed()).await,
+        "it is told to end"
+    );
+    let waits = waits_to_start(&app, next).await;
+    assert!(waits && old.open(), "the old one has not ended yet");
+    install_cli(&bin, &started);
+    end.send(()).unwrap();
+    assert!(within(limit, || started.exists()).await, "now it starts");
+    assert!(!old.open());
 }
 
 #[tokio::test]
@@ -737,7 +1064,8 @@ async fn a_new_session_hears_the_history_when_the_one_of_a_stopped_reply_is_gone
     );
     std::fs::write(&bin, cli).unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-    (turn.setup.cli.bin, turn.setup.cwd) = (bin, dir.path().into());
+    turn.setup.cli.bin = bin;
+    turn.setup.folders = Folders::just(Folder::of(&app, dir.path()));
     let folder = dir.path().to_str().unwrap();
     app.store.add_project(folder, "of this test").unwrap();
 
@@ -752,7 +1080,7 @@ async fn a_new_session_hears_the_history_when_the_one_of_a_stopped_reply_is_gone
     pool::park(&app, whose, parked(&turn, session));
     turn.reuse = Some(Reuse {
         tip: 7,
-        stopped: Some(("go on".into(), Some(0.5))),
+        stopped: Some("go on".into()),
     });
     let id = turn.node.id;
     let replayed = Some(clerse_protocol::Replayed {
@@ -802,7 +1130,7 @@ async fn a_reply_that_cannot_be_saved_ends_with_the_reason() {
         assert!(why.contains(&*dir.path().to_string_lossy()), "{why}");
         assert_eq!(app.store.running_since(turn.project_id).unwrap(), None);
         let told = std::iter::from_fn(|| events.try_recv().ok())
-            .any(|(_, e)| matches!(&*e, Event::Error { message, .. } if *message == why));
+            .any(|(_, e)| matches!(&e.event, Event::Error { message, .. } if *message == why));
         assert!(told);
 
         app.store.fill_disk(false);
@@ -893,7 +1221,7 @@ async fn a_call_that_a_stop_cuts_off_is_stored_as_stopped() {
     assert_eq!(stored.content.tools[0].stopped, Some(ToolStop::DuringRun));
     let told = std::iter::from_fn(|| events.try_recv().ok()).any(|(_, e)| {
         let during = Some(ToolStop::DuringRun);
-        matches!(&*e, Event::ToolResult { stopped, .. } if *stopped == during)
+        matches!(&e.event, Event::ToolResult { stopped, .. } if *stopped == during)
     });
     assert!(told);
 }
@@ -916,7 +1244,7 @@ async fn the_model_of_a_reply_is_told_while_it_runs() {
     })
     .await;
     let told = std::iter::from_fn(|| events.try_recv().ok()).filter(|(_, e)| {
-        matches!(&**e, Event::NodeUpdated { node } if node.status == NodeStatus::Streaming
+        matches!(&e.event, Event::NodeUpdated { node } if node.status == NodeStatus::Streaming
             && node.content.model.as_deref() == Some("m") && node.content.text == "half")
     });
     assert_eq!(told.count(), 1);
@@ -952,7 +1280,7 @@ async fn a_stop_lets_the_cli_end_the_turn_and_keeps_what_it_said_and_cost() {
     assert_eq!(turn.node.status, NodeStatus::Error);
     let mut said = vec![];
     while let Ok((_, ev)) = events.try_recv() {
-        match &*ev {
+        match &ev.event {
             Event::Error { reason, .. } => said.push(*reason),
             Event::Result { .. } => panic!("a stopped turn has no result"),
             _ => {}
@@ -1167,7 +1495,7 @@ async fn what_comes_late_for_a_deleted_reply_is_saved_and_brings_it_back_in_no_c
     let mut events = app.events.subscribe();
     let mut updated = || {
         std::iter::from_fn(|| events.try_recv().ok())
-            .any(|(_, e)| matches!(&*e, Event::NodeUpdated { node } if node.id == id))
+            .any(|(_, e)| matches!(&e.event, Event::NodeUpdated { node } if node.id == id))
     };
     let no = PermUpdate {
         tool_use_id: "t1".into(),
@@ -1225,6 +1553,17 @@ fn opened() -> DriverEvent {
     DriverEvent::Opened { session_id }
 }
 
+#[tokio::test]
+async fn the_session_of_a_reply_is_stored_as_soon_as_its_cli_names_it() {
+    let (_dir, app, mut turn) = new_turn();
+    turn.node.content.model = Some("m".into());
+    turn.handle(opened());
+    turn.handle(DriverEvent::Model("m".into()));
+    let stored = app.store.get_node(turn.node.id).unwrap().unwrap();
+    assert_eq!(stored.status, NodeStatus::Streaming);
+    assert_eq!(stored.claude_session_id.as_deref(), Some("s"));
+}
+
 fn started(task: &str) -> DriverEvent {
     DriverEvent::Background(BackgroundLine::Started {
         task: task.into(),
@@ -1266,6 +1605,40 @@ async fn what_a_failed_turn_left_running_is_ended_or_stays_a_shell() {
         assert_eq!(app.live.list().len(), usize::from(runs));
         assert_eq!(app.shells.count(), u32::from(runs), "it can be stopped");
     }
+}
+
+#[tokio::test]
+async fn a_failed_turn_of_an_archived_chat_keeps_no_process() {
+    let (_dir, app, mut turn) = new_turn();
+    let archive = ChatPatch {
+        title: None,
+        tab_named: None,
+        description: None,
+        by: Author::Owner,
+        collection: None,
+        state: Some(ItemState::Archived),
+        off_canvas: None,
+    };
+    update_chat(&app, turn.chat_root, archive).unwrap();
+    let (session, script) = script::session(1);
+    let unknown = BackgroundLine::Told { task: "b1".into() };
+    let idle = Some(parked(&turn, session.leaving(unknown, false)));
+    let failed = End::Failed {
+        reason: EndReason::CliError,
+        api_status: None,
+        message: "no".into(),
+    };
+    script.says.send(ended(failed)).unwrap();
+    turn.run_once(idle, &Origin::New, &prompt()).await;
+    assert_eq!(turn.node.status, NodeStatus::Error);
+    assert_eq!(app.live.list().len(), 0);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while script.open() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("its session is dropped");
 }
 
 #[tokio::test]
@@ -1349,7 +1722,7 @@ async fn the_views_of_an_agents_calls_are_told_anew_when_its_reply_ends() {
         turn.handle(ended(End::Completed));
         let mut told = 0;
         while let Ok((_, e)) = events.try_recv() {
-            told += usize::from(matches!(&*e, Event::ViewUpdated { .. }));
+            told += usize::from(matches!(&e.event, Event::ViewUpdated { .. }));
         }
         assert_eq!(told, usize::from(agent.is_some()));
     }
@@ -1369,11 +1742,21 @@ async fn a_send_and_the_end_of_its_reply_each_ask_once_for_the_disk() {
         .insert_turn(1, project, parent, text(), text(), Default::default())
         .unwrap();
     assert!(asked(), "a new message");
-    let draft = (app.store.insert_draft(None, project, parent, text(), None)).unwrap();
+    let draft = (app.store.insert_draft(
+        None,
+        project,
+        parent,
+        text(),
+        Starts::Branch(Default::default()),
+    ))
+    .unwrap();
     assert!(!asked(), "nothing was sent");
-    let sent = app
-        .store
-        .send_draft(draft.id, |n| n.status = NodeStatus::Done, text(), &[]);
+    let sent = app.store.send_draft(
+        draft.id,
+        |n| n.status = NodeStatus::Done,
+        text(),
+        Default::default(),
+    );
     assert!(sent.unwrap().is_some());
     assert!(asked(), "a draft");
     turn.handle(DriverEvent::Text("yes".into()));
@@ -1532,4 +1915,104 @@ fn an_image_does_not_go_again_to_a_cli_that_takes_none() {
         (left_out[0].view_id, left_out[0].name.as_str()),
         (image.id, "shot")
     );
+}
+
+#[tokio::test]
+async fn a_call_of_a_helper_is_no_call_of_the_reply_to_the_user() {
+    let (_dir, _app, mut turn) = new_turn();
+    let calls = Arc::<Calls>::default();
+    calls.begin(turn.node.id, &turn.setup);
+    turn.calls = Some(calls.clone());
+    let input = serde_json::json!({"text": "look at it"});
+    let (name, kind) = (agent_tools::OPEN_ROW.to_owned(), ToolKind::Other);
+    turn.handle(DriverEvent::Agent(AgentLine::ToolUse(Box::new(
+        SubagentToolUseLine {
+            parent_tool_use_id: "toolu_1".into(),
+            tool_use_id: "its".into(),
+            name: name.clone(),
+            kind,
+            input: input.clone(),
+            model: None,
+            agent_id: None,
+            subagent_type: None,
+            task_description: None,
+        },
+    ))));
+    turn.handle(DriverEvent::ToolStart(ToolStart {
+        id: "own".into(),
+        name,
+        kind,
+        input: input.clone(),
+    }));
+    assert_eq!(calls.said("own"), Some((agent_tools::OPEN, input)));
+    assert_eq!(calls.said("its"), None);
+}
+
+#[test]
+fn a_card_that_is_left_out_is_logged_without_its_title() {
+    let (_dir, app, turn) = new_turn();
+    let item = serde_json::json!({"kind": "image", "title": "Quittenbaum",
+        "media_type": "image/bmp", "data": "aGk="});
+    let item = serde_json::from_value(item).unwrap();
+    let (project, message) = (turn.project_id, turn.node.parent_id);
+    let state = clerse_protocol::ViewState::Open;
+    let card = (app.store.insert_view(project, None, message, state, item)).unwrap();
+    let mut prompt = prompt();
+    crate::log::take_said();
+    let (_, left_out) = turn.link_again(&mut prompt).unwrap();
+    assert_eq!(left_out[0].name, "Quittenbaum");
+    let (message, card) = (message.unwrap(), card.id);
+    let line = format!("clerse-daemon: node {message}: View {card} left out");
+    assert_eq!(crate::log::take_said(), [line]);
+}
+
+#[test]
+fn a_failed_reply_is_logged_with_its_reason_and_not_with_the_words_of_its_cli() {
+    for (reason, said) in [
+        (EndReason::Crashed, "Crashed"),
+        (EndReason::CliError, "CliError"),
+        (EndReason::SpawnFailed, "SpawnFailed: Quittenbaum"),
+        (EndReason::Internal, "Internal: Quittenbaum"),
+        (EndReason::NotSaved, "NotSaved: Quittenbaum"),
+    ] {
+        let (_dir, _app, mut turn) = new_turn();
+        crate::log::take_said();
+        turn.fail(reason, "Quittenbaum".into());
+        let line = format!(
+            "clerse-daemon: turn for node {} failed: {said}",
+            turn.node.id
+        );
+        assert_eq!(crate::log::take_said(), [line]);
+        assert_eq!(turn.node.content.error.as_deref(), Some("Quittenbaum"));
+    }
+}
+
+#[tokio::test]
+async fn a_warning_during_a_reply_names_it_in_the_log() {
+    let (_dir, _app, mut turn) = new_turn();
+    crate::log::take_said();
+    turn.handle(DriverEvent::Warning("Codex warned".into()));
+    let line = format!("clerse-daemon: warn: node {}: Codex warned", turn.node.id);
+    assert_eq!(crate::log::take_said(), [line]);
+}
+
+#[tokio::test]
+async fn a_reply_whose_cli_died_is_logged_with_its_signal_and_not_its_last_words() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, _app, mut turn) = new_turn();
+    let bin = dir.path().join("claude.sh");
+    std::fs::write(&bin, "#!/bin/sh\necho Quittenbaum >&2\nkill -9 $$\n").unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    turn.setup.cli.bin = bin;
+    crate::log::take_said();
+    turn.run_once(None, &Origin::New, &prompt()).await;
+    let error = turn.node.content.error.clone().unwrap();
+    assert!(error.contains("Quittenbaum"), "the chat shows it: {error}");
+    let line = format!(
+        "clerse-daemon: turn for node {} failed: Crashed: claude ended (signal: 9 (SIGKILL))",
+        turn.node.id
+    );
+    let said = crate::log::take_said();
+    assert!(said.contains(&line), "{said:?}");
+    assert!(!said.concat().contains("Quittenbaum"), "{said:?}");
 }

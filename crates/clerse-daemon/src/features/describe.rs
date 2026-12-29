@@ -4,15 +4,15 @@
 use super::chat::{MAX_DESCRIPTION, MAX_TITLE, not_found};
 use crate::App;
 use crate::data::store::Step;
-use crate::drivers::{Origin, Purpose, Setup};
+use crate::drivers::{Folders, Origin, Purpose, Setup};
 use crate::errors::{bad_request, internal};
 use crate::execution::history::Replay;
 use crate::features::agents::refuse_agents_chat;
 use crate::features::{accounts, btw, folder};
+use clerse_math::doc::{FORMULA, as_typed, without_formulas};
 use clerse_protocol::{
     Author, ChatDescribed, EndReason, ErrorCode, Event, Node, NodeId, NodeStatus, Role, RpcError,
 };
-use std::path::Path;
 use std::sync::Arc;
 
 pub(crate) const MAX_BRANCH_AUTO_TITLE: usize = 32;
@@ -54,8 +54,9 @@ pub(crate) async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDesc
         .map_err(internal)?
         .ok_or_else(|| internal("chat's project is missing"))?;
 
-    let chain =
-        describe_chain(app, chat_id)?.ok_or_else(|| bad_request("nothing to describe yet"))?;
+    let epoch = app.store.window_epoch(chat_id).map_err(internal)?;
+    let chain = describe_chain(app, chat_id, epoch)?
+        .ok_or_else(|| bad_request("nothing to describe yet"))?;
     let fork = btw::resolve_fork(app, &chain)?;
 
     {
@@ -80,21 +81,23 @@ pub(crate) async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDesc
     }
     let _slot = DescribeSlot(app.clone(), chat_id);
 
+    let folders = Folders::beside(app, &project, node_id, &chain, fork.fork_idx)?;
     let (text, fallback) = {
-        let history = Replay::load(app, Path::new(&project.path), &chain, fork.account)?;
+        let history = Replay::load(app, folders.works_in.named(), &chain, fork.account)?;
         btw::compose_prompt(&history, fork.fork_idx, DESCRIBE_PROMPT)?
     };
     let cli = accounts::cli(app, fork.account)?;
     btw::check_driver(cli.driver)?;
-    let own_settings = folder::for_side_run(app, &project, cli.driver)?;
+    let own_settings = folder::for_side_run(app, &folders, cli.driver)?;
     let setup = Setup {
         cli,
-        cwd: project.path.into(),
+        folders,
         model: fork.model,
         effort: None,
         purpose: Purpose::Describe,
         chat_key: String::new(),
-        agent_tools: false,
+        agent_tools: None,
+        figures: false,
         own_settings,
     };
     let origin = Origin::from(fork.resume, fork.resume_at);
@@ -127,6 +130,13 @@ pub(crate) async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDesc
         ));
     };
 
+    let _order = app.clear_changes();
+    if app.store.window_epoch(chat_id).map_err(internal)? != epoch {
+        return Err(RpcError::new(
+            ErrorCode::Busy,
+            "the chat session changed while chat.describe was running",
+        ));
+    }
     store_agent_description(
         app,
         chat_id,
@@ -137,8 +147,7 @@ pub(crate) async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDesc
     Ok(ChatDescribed { description })
 }
 
-fn describe_chain(app: &Arc<App>, chat_id: NodeId) -> Result<Option<Vec<Step>>, RpcError> {
-    let epoch = app.store.window_epoch(chat_id).map_err(internal)?;
+fn describe_chain(app: &App, chat_id: NodeId, epoch: u32) -> Result<Option<Vec<Step>>, RpcError> {
     if let Some(tip) = app.store.line_tip(chat_id).map_err(internal)? {
         let chain = app.store.context(tip).map_err(internal)?;
         let epoch_chain = crate::features::clear::epoch_suffix(&chain, epoch);
@@ -235,19 +244,20 @@ pub(crate) fn shorten(s: &str, max: usize) -> String {
 }
 
 pub(crate) fn auto_chat_initial_title(prompt: &str) -> Option<String> {
-    clean_description(prompt, MAX_TITLE)
+    clean_description(&as_typed(prompt), MAX_TITLE)
 }
 
 pub(crate) fn auto_branch_title(prompt: &str) -> Option<String> {
-    clean_description(prompt, MAX_BRANCH_AUTO_TITLE)
+    clean_description(&as_typed(prompt), MAX_BRANCH_AUTO_TITLE)
 }
 
 pub(crate) fn auto_branch_description(prompt: &str) -> Option<String> {
-    clean_description(prompt, MAX_DESCRIPTION)
+    clean_description(&as_typed(prompt), MAX_DESCRIPTION)
 }
 
 pub(crate) fn nice_title(prompt: &str) -> Option<String> {
-    let collapsed = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (words, formulas) = without_formulas(prompt);
+    let collapsed = words.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.is_empty() {
         return None;
     }
@@ -297,6 +307,9 @@ pub(crate) fn nice_title(prompt: &str) -> Option<String> {
     let mut titled = String::with_capacity(trimmed.len());
     titled.extend(first.to_uppercase());
     titled.push_str(chars.as_str());
+    for formula in &formulas {
+        titled = titled.replacen(FORMULA, formula, 1);
+    }
     clean_description(&titled, MAX_AUTO_CHAT_TITLE)
 }
 

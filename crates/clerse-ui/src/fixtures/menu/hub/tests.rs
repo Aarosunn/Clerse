@@ -1,5 +1,5 @@
 use super::*;
-use crate::hub::model::{Overlay, SideItem};
+use crate::hub::model::{Overlay, SideField, SideItem};
 
 fn sidebar(n: &str) -> crate::hub::model::Sidebar {
     let sc = load(n).unwrap();
@@ -32,8 +32,11 @@ fn the_fixtures_show_the_previews_sidebar() {
     assert!(sidebar("hub-sidebar-icons").collapsed);
     assert_eq!(sidebar("hub-sidebar-daemon").focus, Some(SideItem::Daemon));
     assert_eq!(
-        sidebar("hub-sidebar-field").name_field.as_deref(),
-        Some("Reading")
+        sidebar("hub-sidebar-field").name_field,
+        Some(SideField {
+            under: SideItem::AddCollection,
+            typed: "Reading".into()
+        })
     );
     assert_eq!(
         sidebar("hub-sidebar-focus").focus,
@@ -206,6 +209,8 @@ fn the_list_fixtures_show_the_previews_list() {
         "hub-list-starting",
         "hub-list-old-daemon",
         "hub-list-old-daemon-rows",
+        "hub-list-locked-daemon",
+        "hub-list-locked-daemon-unseen",
         "hub-list-newer-daemon",
         "hub-list-old-window",
         "hub-list-filter",

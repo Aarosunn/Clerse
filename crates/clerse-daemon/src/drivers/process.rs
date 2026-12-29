@@ -1,9 +1,22 @@
 pub(crate) mod guard;
+#[cfg(target_os = "linux")]
+pub(crate) mod peer;
+#[cfg(not(target_os = "linux"))]
+pub(crate) mod peer {
+    #[derive(Debug, PartialEq, Eq)]
+    pub(crate) struct NotSure;
+
+    pub(crate) fn descends_from_us<T>(_connection: &T, _pid: i32) -> Result<bool, NotSure> {
+        Err(NotSure)
+    }
+}
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::{Duration, Instant};
 
@@ -48,6 +61,50 @@ fn scrub_env(cmd: &mut Command, inherited: impl Iterator<Item = std::ffi::OsStri
         if SCRUBBED_ENV_PREFIXES.iter().any(|p| name.starts_with(p)) {
             cmd.env_remove(&k);
         }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Life {
+    told_to_end: AtomicBool,
+    end: watch::Sender<Option<Ended>>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Ended {
+    Surely,
+    Unknown,
+}
+
+impl Life {
+    pub(crate) fn tell_to_end(&self) {
+        self.told_to_end.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn is_told_to_end(&self) -> bool {
+        self.told_to_end.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn end(&self) {
+        self.end.send_replace(Some(Ended::Surely));
+    }
+
+    pub(crate) fn lose_sight(&self) {
+        self.end.send_if_modified(|end| {
+            let open = end.is_none();
+            end.get_or_insert(Ended::Unknown);
+            open
+        });
+    }
+
+    pub(crate) fn has_ended(&self) -> bool {
+        *self.end.borrow() == Some(Ended::Surely)
+    }
+
+    pub(crate) async fn surely_ended(&self) -> bool {
+        let mut end = self.end.subscribe();
+        let end = end.wait_for(Option::is_some).await;
+        *end.expect("its sender is in `self`") == Some(Ended::Surely)
     }
 }
 
@@ -129,10 +186,7 @@ impl KillTree {
     }
 
     fn known(&self) -> Vec<Proc> {
-        match self.root {
-            Some(root) if root.runs() => vec![root],
-            root => root.into_iter().chain(self.seen.iter().copied()).collect(),
-        }
+        known_procs(self.root, &self.seen, Proc::runs)
     }
 
     pub(crate) fn kill(&self) {
@@ -142,10 +196,9 @@ impl KillTree {
     }
 
     fn stop(&self) -> Vec<Proc> {
-        let mut tree = self.known();
-        if !tree.iter().any(Proc::runs) {
-            return tree;
-        }
+        let Some(mut tree) = to_stop(self.root, &self.seen, Proc::runs) else {
+            return vec![];
+        };
         let stop = |tree: &[Proc], new: &[Proc]| {
             if self.tell_guard(tree, true) {
                 new.iter().for_each(|p| p.signal(libc::SIGSTOP));
@@ -218,6 +271,40 @@ impl Proc {
     }
 }
 
+pub(crate) fn runs_since(pid: u32, started: u64) -> bool {
+    let (pid, started) = (pid as i32, Some(started));
+    Proc { pid, started }.runs()
+}
+
+pub(crate) fn pid_namespace() -> Option<String> {
+    let name = std::fs::read_link("/proc/self/ns/pid").ok()?;
+    name.into_os_string().into_string().ok()
+}
+
+fn known_procs(
+    root: Option<Proc>,
+    seen: &[Proc],
+    mut runs: impl FnMut(&Proc) -> bool,
+) -> Vec<Proc> {
+    match root {
+        Some(root) if runs(&root) => vec![root],
+        root => root.into_iter().chain(seen.iter().copied()).collect(),
+    }
+}
+
+fn to_stop(
+    root: Option<Proc>,
+    seen: &[Proc],
+    mut runs: impl FnMut(&Proc) -> bool,
+) -> Option<Vec<Proc>> {
+    let tree = known_procs(root, seen, &mut runs);
+    if tree.iter().any(&mut runs) {
+        return Some(tree);
+    }
+    let tree = known_procs(root, seen, &mut runs);
+    tree.iter().any(&mut runs).then_some(tree)
+}
+
 fn descendants(tree: &[Proc], rows: &[Row]) -> Vec<Proc> {
     let mut parents: HashSet<i32> = (rows.iter())
         .filter(|r| tree.contains(&r.proc))
@@ -280,8 +367,26 @@ fn rows() -> Vec<Row> {
 
 #[cfg(target_os = "linux")]
 fn row(pid: i32) -> Option<Row> {
-    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
-    parse_stat(pid, &String::from_utf8_lossy(&stat))
+    parse_stat(pid, &stat(pid).ok()?)
+}
+
+#[cfg(target_os = "linux")]
+fn stat(pid: i32) -> std::io::Result<String> {
+    let stat = std::fs::read(format!("/proc/{pid}/stat"))?;
+    Ok(String::from_utf8_lossy(&stat).into_owned())
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn has_ended(pid: u32) -> bool {
+    match stat(pid as i32) {
+        Ok(stat) => parse_stat(pid as i32, &stat).is_some_and(|row| row.ended),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound && pid_namespace().is_some(),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn has_ended(_pid: u32) -> bool {
+    false
 }
 
 /// proc_pid_stat(5): the name can hold anything, `)` too; the start is field 22.
@@ -435,6 +540,29 @@ mod tests {
     mod tree {
         use super::super::*;
         use std::time::Duration;
+
+        #[test]
+        fn stop_keeps_the_noted_command_when_the_cli_ends_between_looks() {
+            let cli = Proc {
+                pid: 10,
+                started: Some(1),
+            };
+            let command = Proc {
+                pid: 20,
+                started: Some(2),
+            };
+            let mut cli_alive = true;
+            let targets = to_stop(Some(cli), &[command], |p| {
+                if *p == cli {
+                    std::mem::take(&mut cli_alive)
+                } else {
+                    *p == command
+                }
+            });
+            assert_eq!(targets, Some(vec![cli, command]));
+            assert_eq!(to_stop(Some(cli), &[command], |_| true), Some(vec![cli]));
+            assert_eq!(to_stop(Some(cli), &[command], |_| false), None);
+        }
 
         async fn child(then: &str) -> (Child, Vec<Proc>) {
             use tokio::io::{AsyncBufReadExt, BufReader};
@@ -652,6 +780,7 @@ mod tests {
             "CLAUDE_CODE_USE_BEDROCK",
             "CLAUDE_SECURESTORAGE_CONFIG_DIR",
             "CLERSE_DATA_DIR",
+            "CLERSE_HOME",
             "CLERSE_SOCKET",
             "CLERSE_TRANSCRIPTS_DIR",
         ];

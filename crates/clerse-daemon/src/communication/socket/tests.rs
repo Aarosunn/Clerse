@@ -1,6 +1,10 @@
 use super::*;
+use crate::data::store::{FirstRepos, Starts};
 use crate::execution::pool;
+use clerse_protocol::EndReason;
 use std::time::Duration;
+
+mod inbox;
 
 #[test]
 fn a_no_project_event_reaches_every_connection_and_nothing_else_an_unsubscribed_one() {
@@ -16,8 +20,15 @@ fn served(dir: &tempfile::TempDir) -> (Arc<App>, UnixStream, tokio::task::JoinHa
     let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
     let app = App::for_test(store);
     let (client, server) = UnixStream::pair().unwrap();
-    let serving = tokio::spawn(serve(app.clone(), server));
+    let serving = tokio::spawn(serve_opened(app.clone(), server));
     (app, client, serving)
+}
+
+const FIRST: &str = r#"{"id": 0, "method": "daemon.version", "params": {}}"#;
+
+async fn serve_opened(app: Arc<App>, stream: UnixStream) {
+    let (rd, wr) = stream.into_split();
+    serve_open(app, BufReader::new(rd), wr, FIRST).await;
 }
 
 fn piece(text: String) -> Event {
@@ -36,7 +47,6 @@ async fn a_client_that_missed_events_is_disconnected_and_gets_none_after_them() 
     let dir = tempfile::tempdir().unwrap();
     for (events, stays) in [(EVENTS_KEPT, true), (EVENTS_KEPT + 1, false)] {
         let (app, mut client, serving) = served(&dir);
-        client.write_all(b"{\"id\":1}\n").await.unwrap();
         let mut answer = [0; 1024];
         assert!(client.read(&mut answer).await.unwrap() > 0, "it listens");
         for i in 0..events {
@@ -131,8 +141,9 @@ async fn a_late_answer_says_what_is_so_when_it_is_written() {
         drop(before);
         rx.recv().await.unwrap()
     };
-    let result =
-        |late: Late| -> Value { serde_json::from_str::<Value>(&late()).unwrap()["result"].take() };
+    let result = |late: Late| -> Value {
+        serde_json::from_str::<Value>(&late().unwrap()).unwrap()["result"].take()
+    };
     let restored = late("turn.restore").await;
     assert_eq!(result(restored)["id"], asked);
 
@@ -153,6 +164,55 @@ async fn a_late_answer_says_what_is_so_when_it_is_written() {
 }
 
 #[tokio::test]
+async fn a_slow_list_of_sessions_holds_up_no_call_and_leaves_out_a_chat_begun_meanwhile() {
+    const OURS: &str = "11111111-1111-4111-8111-111111111111";
+    const THEIRS: &str = "22222222-2222-4222-8222-222222222222";
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+    let projects = dir.path().canonicalize().unwrap().join("projects");
+    let app = Arc::new(App {
+        transcripts_dir: projects.clone(),
+        ..App::idle(store)
+    });
+    let (project, _, reply) = chat_in(&app);
+    std::fs::create_dir_all(projects.join("-p")).unwrap();
+    let row = json!({"type": "user", "timestamp": "2026-12-25T10:00:00.000Z",
+        "message": {"role": "user", "content": "Hello"}});
+    for id in [OURS, THEIRS] {
+        let file = projects.join("-p").join(format!("{id}.jsonl"));
+        std::fs::write(file, format!("{row}\n")).unwrap();
+    }
+
+    let files = crate::in_time::lock(&app.session_files)
+        .entry(project)
+        .or_default()
+        .clone();
+    let reading = files.lock().await;
+    let mut client = Client::of(&app).await;
+    let of = json!({"project_id": project});
+    client.ask(1, "session.list", of).await;
+    client.ask(2, "project.list", json!({})).await;
+    assert_eq!(client.next().await, "2", "while the list is read");
+    let other = app.store.add_project("/other", "other").unwrap().id;
+    let of = json!({"project_id": other});
+    client.ask(3, "session.list", of).await;
+    assert_eq!(client.next().await, "3", "a list of another workspace");
+    let mut reply = app.store.get_node(reply).unwrap().unwrap();
+    reply.claude_session_id = Some(OURS.into());
+    app.store.save_node(&reply).unwrap();
+    drop(reading);
+
+    let line = tokio::time::timeout(LONG, client.lines.next_line()).await;
+    let line = line.expect("in time").unwrap().expect("it is served");
+    let theirs = json!([{"session_id": THEIRS, "account_id": 1, "title": "Hello",
+        "last_used": 1_798_192_800_000_i64, "messages": 1}]);
+    assert_eq!(
+        serde_json::from_str::<Value>(&line).unwrap(),
+        json!({"id": 1, "result": theirs})
+    );
+}
+
+#[tokio::test]
 async fn panicking_async_request_still_answers_with_internal_error() {
     let dir = tempfile::tempdir().unwrap();
     let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
@@ -163,7 +223,7 @@ async fn panicking_async_request_still_answers_with_internal_error() {
         panic!("simulated handler panic");
     });
 
-    let line = rx.recv().await.expect("must answer panicking request")();
+    let line = rx.recv().await.expect("must answer panicking request")().unwrap();
     let resp: Response = serde_json::from_str(&line).unwrap();
     assert_eq!(resp.id, 99);
     match resp.outcome {
@@ -255,12 +315,14 @@ struct Client {
 }
 
 impl Client {
-    fn of(app: &Arc<App>) -> Self {
+    async fn of(app: &Arc<App>) -> Self {
         let (client, server) = UnixStream::pair().unwrap();
-        app.spawn(serve(app.clone(), server));
+        app.spawn(serve_opened(app.clone(), server));
         let (rd, wr) = client.into_split();
         let lines = BufReader::new(rd).lines();
-        Self { lines, wr }
+        let mut client = Self { lines, wr };
+        assert_eq!(client.next().await, "0", "the answer to its first line");
+        client
     }
 
     async fn ask(&mut self, id: u64, method: &str, params: Value) {
@@ -337,7 +399,11 @@ async fn a_stop_and_an_answer_get_through_while_other_calls_are_slow() {
         app.spawn(async move { drop(app_c.clear_changes()) });
     }
     let slow = json!({"project_id": project, "state": "active"});
-    let mut clients = [Client::of(&app), Client::of(&app), Client::of(&app)];
+    let mut clients = [
+        Client::of(&app).await,
+        Client::of(&app).await,
+        Client::of(&app).await,
+    ];
     for client in &mut clients[..2] {
         client.ask(1, "project.update", slow.clone()).await;
     }
@@ -425,14 +491,15 @@ fn with_agent(app: &Arc<App>, project: ProjectId, tip: NodeId) -> crate::drivers
             bin: "claude".into(),
             config_dir: None,
         },
-        cwd: "/p".into(),
+        folders: crate::drivers::Folders::unread("/p".as_ref()),
         model: None,
         effort: None,
         purpose: crate::drivers::Purpose::Chat {
             mode: Default::default(),
         },
         chat_key: String::new(),
-        agent_tools: false,
+        agent_tools: None,
+        figures: false,
         own_settings: true,
     };
     let whose = pool::Parked {
@@ -526,7 +593,7 @@ async fn a_stop_behind_a_send_acts_at_once_and_spares_the_turn_of_another_client
     };
     let slot = runs(&app);
     let held = hold(&app);
-    let mut client = Client::of(&app);
+    let mut client = Client::of(&app).await;
     let slow = json!({"project_id": project, "state": "active"});
     client.ask(1, "project.update", slow).await;
     let send = json!({"node_id": 99, "prompt": "go on"});
@@ -551,7 +618,7 @@ async fn calls_are_done_in_order_and_each_answer_is_before_the_events_since() {
     let (app, project, message, reply) = with_chat(&dir);
     let mut session = permissions::Asks::new(&app);
     let request = asks(&app, &mut session, project, reply);
-    let mut client = Client::of(&app);
+    let mut client = Client::of(&app).await;
     client.ask(1, "project.list", json!({})).await;
     assert_eq!(client.next().await, "1");
     let held = hold(&app);
@@ -580,7 +647,7 @@ async fn calls_are_done_in_order_and_each_answer_is_before_the_events_since() {
 async fn an_answer_waits_for_what_was_refused_or_changed_before_it() {
     let dir = tempfile::tempdir().unwrap();
     let (app, project, _, reply) = with_chat(&dir);
-    let mut client = Client::of(&app);
+    let mut client = Client::of(&app).await;
     for (method, params) in [
         (
             "folder.answer",
@@ -633,4 +700,266 @@ async fn a_stop_behind_a_send_ends_the_agents_of_a_reply_that_is_over() {
         assert_eq!(script.stdin.try_recv().as_deref(), Ok("interrupt"));
         assert!(!script.open() && others.open(), "{settles}");
     }
+}
+
+async fn report_begins(app: &App, script: &crate::drivers::script::Script) -> NodeId {
+    use crate::drivers::event::{DriverEvent, Woke};
+    let mut events = app.events.subscribe();
+    script.says.send(DriverEvent::Woken(Woke::Unknown)).unwrap();
+    let begun = async {
+        let mut told = false;
+        loop {
+            if let Event::NodeCreated { node } = &events.recv().await.unwrap().1.event {
+                if told {
+                    return node.id;
+                }
+                told = node.content.woken;
+            }
+        }
+    };
+    let begun = tokio::time::timeout(LONG, begun).await;
+    begun.expect("a report begins")
+}
+
+fn end_of(app: &App, report: NodeId) -> impl Future<Output = Option<EndReason>> + use<> {
+    let mut events = app.events.subscribe();
+    let end = async move {
+        loop {
+            match &events.recv().await.unwrap().1.event {
+                Event::Result {
+                    node_id, reason, ..
+                } if *node_id == report => return *reason,
+                Event::Error {
+                    node_id, reason, ..
+                } if *node_id == Some(report) => return *reason,
+                _ => {}
+            }
+        }
+    };
+    async { tokio::time::timeout(LONG, end).await.expect("it ends") }
+}
+
+fn completes(script: &crate::drivers::script::Script) {
+    use crate::drivers::event::{DriverEvent, End, TurnEnd};
+    let end = TurnEnd {
+        end: End::Completed,
+        text: String::new(),
+        session_id: None,
+        usage: Value::Null,
+        denied: 0,
+        cost_turn: None,
+        cost_session: None,
+        context_follows: true,
+        unsent: false,
+    };
+    script.says.send(DriverEvent::TurnEnd(end)).unwrap();
+}
+
+async fn report_is_over(app: &App, script: &crate::drivers::script::Script) {
+    let end = end_of(app, report_begins(app, script).await);
+    completes(script);
+    assert_eq!(end.await, Some(EndReason::Completed));
+    app.live.settled().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_behind_a_send_ends_the_report_that_began_meanwhile() {
+    for (one_before, all) in [(false, false), (true, false), (false, true), (true, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, project, message, reply) = with_chat(&dir);
+        let (_, _, elsewhere) = chat_in(&app);
+        let started = [Started::Reply(reply), Started::Reply(elsewhere)];
+        let mut script = with_agent(&app, project, reply);
+        if one_before {
+            report_is_over(&app, &script).await;
+        }
+        let ours = end_of(&app, report_begins(&app, &script).await);
+        let mut others = with_agent(&app, project, elsewhere);
+        let theirs = end_of(&app, report_begins(&app, &others).await);
+
+        stop_started(&app, (!all).then_some(message), &started).unwrap();
+        assert_eq!(ours.await, Some(EndReason::Cancelled), "{one_before} {all}");
+        assert_eq!(script.stdin.try_recv().as_deref(), Ok("interrupt"));
+        if !all {
+            completes(&others);
+        }
+        let end = match all {
+            true => EndReason::Cancelled,
+            false => EndReason::Completed,
+        };
+        assert_eq!(theirs.await, Some(end), "{one_before} {all}");
+        assert_eq!(others.stdin.try_recv().is_ok(), all);
+        assert!(app.replies().is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_behind_a_send_ends_the_agents_that_work_on_after_a_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, project, message, reply) = with_chat(&dir);
+    let mut script = with_agent(&app, project, reply);
+    report_is_over(&app, &script).await;
+
+    stop_started(&app, Some(message), &[Started::Reply(reply)]).unwrap();
+    let ended = tokio::time::timeout(LONG, script.says.closed()).await;
+    ended.expect("no report of theirs can follow");
+    assert_eq!(script.stdin.try_recv().as_deref(), Ok("interrupt"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_behind_a_send_ends_a_report_on_a_branch_and_spares_a_later_message() {
+    use clerse_protocol::{NodeStatus, Role};
+    let dir = tempfile::tempdir().unwrap();
+    let (app, project, message, reply) = with_chat(&dir);
+    let started = [Started::Reply(reply)];
+    let script = with_agent(&app, project, reply);
+    let after = |parent, role| {
+        let (done, content) = (NodeStatus::Done, Default::default());
+        let node = (app.store).insert_node(project, Some(parent), role, done, content);
+        node.unwrap().id
+    };
+    let later = after(after(reply, Role::User), Role::Assistant);
+    let slot = app.claim_turn(Some(message), 1).unwrap();
+    slot.writes(later);
+    let end = end_of(&app, report_begins(&app, &script).await);
+
+    stop_started(&app, Some(message), &started).unwrap();
+    assert_eq!(end.await, Some(EndReason::Cancelled));
+    assert_eq!(app.replies(), [later]);
+    assert!(!is_stopped(&slot).await);
+
+    drop(slot);
+    let mut script = with_agent(&app, project, later);
+    let end = end_of(&app, report_begins(&app, &script).await);
+    stop_started(&app, Some(message), &started).unwrap();
+    completes(&script);
+    assert_eq!(end.await, Some(EndReason::Completed));
+    assert!(script.stdin.try_recv().is_err(), "it is no report of ours");
+}
+
+#[tokio::test]
+async fn saving_a_prompt_and_editing_one_each_ask_once_for_the_disk() {
+    use crate::execution::turn::stop_pending;
+    use clerse_protocol::{NodeContent, NodeStatus, Role};
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+    let project = store.add_project("/p", "p").unwrap().id;
+    let content = NodeContent::default();
+    let chat = store.insert_node(project, None, Role::User, NodeStatus::Done, content);
+    let chat = chat.unwrap().id;
+    let app = App::for_test(store);
+    let mut sub = Sub::default();
+    let (tx, _late) = tokio::sync::mpsc::unbounded_channel();
+    let mut ask = |method: &str, params: Value| {
+        let request = json!({"id": 1, "method": method, "params": params});
+        let request = serde_json::from_value(request).unwrap();
+        let line = answer(&app, request, &mut sub, &tx).unwrap();
+        serde_json::from_str::<Value>(&line).unwrap()["result"].take()
+    };
+    let asked = || {
+        let once = stop_pending(app.store.to_disk());
+        assert!(!stop_pending(app.store.to_disk()));
+        once
+    };
+    let saved = ask("inbox.save", json!({"node_id": chat, "text": "later"}));
+    assert_eq!(saved["text"], "later");
+    assert!(asked(), "a saved prompt");
+    let edit = json!({"saved_prompt_id": saved["id"], "version": saved["version"], "text": "new"});
+    assert_eq!(ask("inbox.update", edit)["text"], "new");
+    assert!(asked(), "an edit");
+}
+
+fn one_look_at_a_time() -> tokio::runtime::Runtime {
+    let mut runtime = tokio::runtime::Builder::new_current_thread();
+    let runtime = runtime.enable_all().max_blocking_threads(1).build();
+    runtime.unwrap()
+}
+
+#[test]
+fn a_slow_look_at_a_chats_repos_holds_up_no_call_and_a_change_is_told_though_its_window_left() {
+    let one_look_at_a_time = one_look_at_a_time();
+    one_look_at_a_time.block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, project, chat, reply) = with_chat(&dir);
+        let [a, b] = ["a", "b"].map(|name| {
+            let folder = dir.path().canonicalize().unwrap().join(name);
+            std::fs::create_dir(&folder).unwrap();
+            folder
+        });
+        let (go_on, waits) = std::sync::mpsc::channel::<()>();
+        tokio::task::spawn_blocking(move || waits.recv());
+
+        let mut stays = Client::of(&app).await;
+        let of = json!({"project_id": project});
+        stays.ask(1, "events.subscribe", of.clone()).await;
+        assert_eq!(stays.next().await, "1");
+        let mut leaves = Client::of(&app).await;
+        let add = |path| json!({"node_id": reply, "path": path});
+        leaves.ask(1, "repo.add", add(&a)).await;
+        leaves.ask(2, "project.list", json!({})).await;
+        assert_eq!(leaves.next().await, "2");
+        drop(leaves);
+        stays.ask(2, "repo.add", add(&b)).await;
+        stays.ask(3, "repo.list", of).await;
+        stays.ask(4, "project.list", json!({})).await;
+        assert_eq!(stays.next().await, "4");
+
+        drop(go_on);
+        let there = [a, b].map(|path| json!({"path": path, "there": true}));
+        let now = json!({"chat_id": chat, "repos": there});
+        let told = json!({"event": "chat_repos_updated", "chat": now});
+        let mut want = vec![
+            told.clone(),
+            told,
+            json!({"id": 2, "result": now}),
+            json!({"id": 3, "result": [now]}),
+        ];
+        while !want.is_empty() {
+            let line = tokio::time::timeout(LONG, stays.lines.next_line()).await;
+            let line = line.expect("in time").unwrap().expect("it is served");
+            let line: Value = serde_json::from_str(&line).unwrap();
+            let at = want.iter().position(|w| *w == line);
+            want.remove(at.unwrap_or_else(|| panic!("{line}")));
+        }
+    });
+}
+
+#[test]
+fn a_chat_that_is_made_during_a_slow_look_is_looked_at_too() {
+    one_look_at_a_time().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, project, chat, _) = with_chat(&dir);
+        let [here, gone] = ["", "gone"].map(|name| {
+            let folder = dir.path().canonicalize().unwrap().join(name);
+            folder.to_str().unwrap().trim_end_matches('/').to_owned()
+        });
+        app.store.add_repo(chat, &here).unwrap();
+        let (go_on, waits) = std::sync::mpsc::channel::<()>();
+        tokio::task::spawn_blocking(move || waits.recv());
+        let mut asks = Client::of(&app).await;
+        let of = json!({"project_id": project});
+        asks.ask(1, "repo.list", of).await;
+        asks.ask(2, "project.list", json!({})).await;
+        assert_eq!(asks.next().await, "2");
+
+        let elsewhere = app.store.add_project("/guest", "guest").unwrap().id;
+        let guest = |starts| {
+            let chat = (app.store).insert_draft(None, elsewhere, None, Default::default(), starts);
+            chat.unwrap().id
+        };
+        let guest = guest(Starts::Chat(FirstRepos::These(vec![gone.clone()])));
+        let its = app.store.repos(guest).unwrap().1;
+        let (empty, repos) = (Default::default(), FirstRepos::These(its));
+        let new = (app.store).insert_draft(None, project, None, empty, Starts::Chat(repos));
+        let new = new.unwrap().id;
+        drop(go_on);
+        let line = tokio::time::timeout(LONG, asks.lines.next_line()).await;
+        let line = line.expect("in time").unwrap().expect("it is served");
+        let said: Value = serde_json::from_str(&line).unwrap();
+        let want = json!([
+            {"chat_id": chat, "repos": [{"path": here, "there": true}]},
+            {"chat_id": new, "repos": [{"path": gone, "there": false}]},
+        ]);
+        assert_eq!(said, json!({"id": 1, "result": want}));
+    });
 }

@@ -4,7 +4,7 @@ use clerse_protocol::*;
 use serde_json::{Value, json};
 use std::path::Path;
 
-fn add_hook(folder: &Path) {
+pub(crate) fn add_hook(folder: &Path) {
     std::fs::create_dir_all(folder.join(".claude")).unwrap();
     let hook = json!({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "make x"}]}]}});
     std::fs::write(folder.join(".claude/settings.json"), hook.to_string()).unwrap();
@@ -41,7 +41,8 @@ async fn an_answer_is_kept_per_folder_told_to_every_client_and_can_be_changed() 
 
     env.restart().await;
     let mut c = env.client().await;
-    let kept = json!([{"project_id": pid, "answer": "no"}]);
+    let path = env.proj().canonicalize().unwrap();
+    let kept = json!([{"project_id": pid, "path": path, "answer": "no"}]);
     assert_eq!(c.call("folder.list", json!({})).await, kept);
     let r = c.call("folder.get", json!({"project_id": p2})).await;
     assert_eq!((r.get("claude"), &r["files"]), (None, &json!([])));
@@ -109,13 +110,16 @@ async fn a_send_waits_for_the_answer_and_leaves_no_trace() {
     let reply = c.turn(root, "go").await;
     let all = processes(&env);
     assert_eq!(all.len(), 1);
-    assert!(!all[0].contains("--setting-sources") && !all[0].contains("--add-dir"));
+    let home = c.call("project.list", json!({})).await[0]["home"].clone();
+    let home = format!("--add-dir {}", home.as_str().unwrap());
+    assert!(!all[0].contains("--setting-sources") && all[0].contains(&home));
+    assert_eq!(all[0].matches("--add-dir").count(), 1, "{}", all[0]);
 
     say(&mut c, pid, "no").await;
     c.turn(reply, "again").await;
     let all = processes(&env);
     assert_eq!(all.len(), 2, "the parked process has the old answer");
-    let folder = format!("--add-dir {} {NO_FLAGS}", env.proj().display());
+    let folder = format!("--add-dir {} {home} {NO_FLAGS}", env.proj().display());
     assert!(all[1].contains(&folder), "{}", all[1]);
 }
 
@@ -439,5 +443,287 @@ async fn an_agent_that_waits_for_the_answer_is_told_to_every_client() {
         let over = |e: &Event| matches!(e, Event::AgentUpdated { agent } if agent.id == id && !agent.asks_folder);
         elsewhere.wait_event(over).await;
         assert_eq!(elsewhere.call("agent.waiting", json!({})).await, json!([]));
+    }
+}
+
+pub(crate) async fn say_about(c: &mut Client, mut whose: Value, answer: &str) -> Value {
+    let shown = c.ask("folder.get", whose.clone()).await;
+    whose["seen"] = shown["seen"].clone();
+    whose["answer"] = json!(answer);
+    c.ask("folder.answer", whose).await
+}
+
+async fn heard(c: &mut Client) -> Value {
+    let told = c
+        .wait_event(|e| matches!(e, Event::FolderAnswered(_)))
+        .await;
+    serde_json::to_value(told).unwrap()
+}
+
+async fn two_projects_in_one_folder(env: &Env, c: &mut Client) -> (i64, i64, i64, String) {
+    let (first, root) = c.setup(&env.proj()).await;
+    let moved = env.dir.path().canonicalize().unwrap().join("moved");
+    std::fs::rename(env.proj(), &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, env.proj()).unwrap();
+    add_hook(&moved);
+    let second = c.call("project.add", json!({"path": moved})).await["id"].as_i64();
+    let second = second.unwrap();
+    assert_ne!(first, second);
+    (first, root, second, moved.to_str().unwrap().to_owned())
+}
+
+#[tokio::test]
+async fn projects_that_share_a_folder_share_one_answer_and_every_client_hears_it() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (first, root, second, path) = two_projects_in_one_folder(&env, &mut c).await;
+    let mut watcher = env.client().await;
+    for (whose, other, answer) in [(first, second, "yes"), (second, first, "no")] {
+        let said = say_about(&mut c, json!({"project_id": whose}), answer).await;
+        assert_eq!(
+            (&said["answer"], &said["path"]),
+            (&answer.into(), &json!(path))
+        );
+        for project in [first, second] {
+            let told = json!({"event": "folder_answered", "project_id": project, "path": path,
+                "answer": answer});
+            assert_eq!(heard(&mut c).await, told);
+            assert_eq!(heard(&mut watcher).await, told);
+        }
+        let same = c.ask("folder.get", json!({"project_id": other})).await;
+        assert_eq!(
+            (&same["answer"], &same["path"]),
+            (&answer.into(), &json!(path))
+        );
+        let both =
+            [first, second].map(|id| json!({"project_id": id, "path": path, "answer": answer}));
+        assert_eq!(c.ask("folder.list", json!({})).await, json!(both));
+    }
+    c.turn(root, "go").await;
+    assert!(processes(&env)[0].contains(NO_FLAGS));
+}
+
+#[tokio::test]
+async fn an_answer_about_a_folder_of_no_project_is_listed_after_the_projects_and_can_be_changed() {
+    let mut env = Env::new("allow").await;
+    add_hook(&env.proj());
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    let root = env.dir.path().canonicalize().unwrap();
+    let (web, api) = (root.join("web"), root.join("api"));
+    add_hook(&web);
+    add_hook(&api);
+    let of = |path: &Path| json!({"project_id": pid, "path": path});
+    say_about(&mut c, of(&web), "yes").await;
+    say_about(&mut c, of(&api), "no").await;
+    let mut agy = of(&api);
+    agy["driver"] = json!("antigravity");
+    say_about(&mut c, agy, "yes").await;
+    say(&mut c, pid, "yes").await;
+
+    let listed = |api_says: &str| {
+        json!([
+            {"project_id": pid, "path": root.join("proj"), "answer": "yes"},
+            {"path": api, "answer": api_says},
+            {"path": api, "driver": "antigravity", "answer": "yes"},
+            {"path": web, "answer": "yes"},
+        ])
+    };
+    env.restart().await;
+    let mut c = env.client().await;
+    assert_eq!(c.call("folder.list", json!({})).await, listed("no"));
+    let mut turned = of(&api);
+    turned["answer"] = json!("yes");
+    let said = c.call("folder.answer", turned).await;
+    assert_eq!(said["answer"], "yes", "for the files that the card showed");
+    assert_eq!(c.call("folder.list", json!({})).await, listed("yes"));
+}
+
+async fn turn_in_settings(c: &mut Client, path: &Path, answer: &str) -> Result<Value, String> {
+    let params = json!({"project_id": 1, "path": path, "answer": answer});
+    let said = c.try_ask("folder.answer", params).await;
+    said.map(|said| said["answer"].clone())
+        .map_err(|(code, _)| code)
+}
+
+async fn repo_answers(c: &mut Client) -> Vec<(String, String)> {
+    let list = c.ask("folder.list", json!({})).await;
+    let word = |v: &Value| v.as_str().unwrap().to_owned();
+    let all = list.as_array().unwrap().iter();
+    all.map(|a| (word(&a["path"]), word(&a["answer"])))
+        .collect()
+}
+
+#[tokio::test]
+async fn an_answer_turned_in_settings_never_reaches_the_folder_a_link_leads_to() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    let root = env.dir.path().canonicalize().unwrap();
+    let (api, web) = (root.join("api"), root.join("web"));
+    for repo in [&api, &web] {
+        add_hook(repo);
+        say_about(&mut c, json!({"project_id": pid, "path": repo}), "yes").await;
+    }
+    std::fs::remove_dir_all(&api).unwrap();
+    std::os::unix::fs::symlink(&web, &api).unwrap();
+    let shown = |of_api: &str, of_web: &str| {
+        [(&api, of_api), (&web, of_web)]
+            .map(|(path, says)| (path.to_str().unwrap().to_owned(), says.to_owned()))
+    };
+
+    assert_eq!(turn_in_settings(&mut c, &api, "no").await, Ok(json!("no")));
+    assert_eq!(repo_answers(&mut c).await, shown("no", "yes"));
+    assert_eq!(turn_in_settings(&mut c, &web, "no").await, Ok(json!("no")));
+    let refused = turn_in_settings(&mut c, &api, "yes").await;
+    assert_eq!(refused, Err("bad_request".into()));
+    assert_eq!(repo_answers(&mut c).await, shown("no", "no"));
+}
+
+#[tokio::test]
+async fn a_yes_can_be_taken_back_while_its_folder_is_away() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    let root = env.dir.path().canonicalize().unwrap();
+    let (api, away) = (root.join("api"), root.join("away"));
+    add_hook(&api);
+    say_about(&mut c, json!({"project_id": pid, "path": api}), "yes").await;
+    std::fs::rename(&api, &away).unwrap();
+    let kept = |says: &str| [(api.to_str().unwrap().to_owned(), says.to_owned())];
+
+    assert_eq!(turn_in_settings(&mut c, &api, "no").await, Ok(json!("no")));
+    assert_eq!(repo_answers(&mut c).await, kept("no"));
+    let refused = Err("bad_request".to_owned());
+    assert_eq!(turn_in_settings(&mut c, &api, "yes").await, refused);
+    let never_asked = root.join("never");
+    assert_eq!(turn_in_settings(&mut c, &never_asked, "no").await, refused);
+    assert_eq!(repo_answers(&mut c).await, kept("no"));
+
+    std::fs::rename(&away, &api).unwrap();
+    let there = c
+        .ask("folder.get", json!({"project_id": pid, "path": api}))
+        .await;
+    assert_eq!(there["answer"], "no");
+    let again = turn_in_settings(&mut c, &api, "yes").await;
+    assert_eq!(
+        again,
+        Ok(json!("yes")),
+        "for the files that the card showed"
+    );
+}
+
+#[tokio::test]
+async fn a_no_reaches_an_answer_that_moved_on_with_its_link_and_a_yes_does_not() {
+    for has_moved_before in [false, true] {
+        let env = Env::new("allow").await;
+        let mut c = env.client().await;
+        add_hook(&env.proj());
+        let (pid, _) = c.setup(&env.proj()).await;
+        let link = env.proj().canonicalize().unwrap();
+        let real = link.with_file_name("real");
+        let of_link = json!({"project_id": pid, "path": link});
+        say_about(&mut c, of_link.clone(), "yes").await;
+        let from_before = "UPDATE folder_answers SET unresolved = 1";
+        assert_eq!(env.db().change(from_before, []), 1);
+        std::fs::rename(&link, &real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let kept = |says: &str| [(real.to_str().unwrap().to_owned(), says.to_owned())];
+        if has_moved_before {
+            assert_eq!(repo_answers(&mut c).await, kept("yes"));
+        }
+
+        let said = turn_in_settings(&mut c, &link, "no").await;
+        assert_eq!(said, Ok(json!("no")), "{has_moved_before}");
+        assert_eq!(repo_answers(&mut c).await, kept("no"));
+        let told = json!({"event": "folder_answered", "project_id": pid, "path": real,
+            "answer": "no"});
+        while heard(&mut c).await != told {}
+
+        let refused = turn_in_settings(&mut c, &link, "yes").await;
+        assert_eq!(refused, Err("bad_request".into()));
+        assert_eq!(repo_answers(&mut c).await, kept("no"));
+    }
+}
+
+#[tokio::test]
+async fn a_new_answer_ends_the_idle_process_of_another_project_in_that_folder() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (first, root, second, _) = two_projects_in_one_folder(&env, &mut c).await;
+    say(&mut c, first, "yes").await;
+    let reply = c.turn(root, "go").await;
+    let reply = c.turn(reply, "go").await;
+    assert_eq!(processes(&env).len(), 1, "it waits for the next message");
+    say_about(&mut c, json!({"project_id": second}), "yes").await;
+    let reply = c.turn(reply, "go").await;
+    assert_eq!(processes(&env).len(), 2);
+
+    let elsewhere = env.dir.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    let whose = json!({"project_id": first, "path": elsewhere});
+    say_about(&mut c, whose, "yes").await;
+    let whose = json!({"project_id": first, "driver": "antigravity"});
+    say_about(&mut c, whose, "yes").await;
+    c.turn(reply, "go").await;
+    assert_eq!(processes(&env).len(), 2, "another folder, another CLI");
+}
+
+#[tokio::test]
+async fn a_folder_that_is_no_project_has_an_answer_of_its_own_for_each_cli() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    add_hook(&env.proj());
+    let repo = env.dir.path().canonicalize().unwrap().join("repo");
+    add_hook(&repo);
+    std::fs::write(repo.join("AGENTS.md"), "be kind").unwrap();
+    let link = env.dir.path().join("link");
+    std::os::unix::fs::symlink(&repo, &link).unwrap();
+    let by_name = json!({"project_id": pid, "path": repo});
+    let by_link = json!({"project_id": pid, "path": link});
+
+    let asks = c.ask("folder.get", by_link.clone()).await;
+    assert_eq!((asks.get("answer"), &asks["path"]), (None, &json!(repo)));
+    let said = say_about(&mut c, by_link.clone(), "yes").await;
+    assert_eq!(
+        (&said["answer"], &said["path"]),
+        (&json!("yes"), &json!(repo))
+    );
+    let told = json!({"event": "folder_answered", "path": repo, "answer": "yes"});
+    assert_eq!(heard(&mut c).await, told, "it is of no workspace");
+    for whose in [&by_name, &by_link] {
+        let same = c.ask("folder.get", whose.clone()).await;
+        assert_eq!(same["answer"], "yes", "{whose}");
+        let mut agy = whose.clone();
+        agy["driver"] = json!("antigravity");
+        let other = c.ask("folder.get", agy).await;
+        assert_eq!(other["files"], json!(["AGENTS.md"]));
+        assert_eq!(other.get("answer"), None, "{whose}");
+    }
+    let of_project = c.ask("folder.get", json!({"project_id": pid})).await;
+    assert_eq!(of_project.get("answer"), None);
+    let send =
+        json!({"id": 900, "method": "turn.send", "params": {"node_id": root, "prompt": "go"}});
+    let refused = c.raw(&format!("{send}\n")).await;
+    let refused = serde_json::to_value(refused).unwrap();
+    let proj = env.proj().canonicalize().unwrap();
+    assert_eq!(refused["error"]["code"], "folder_question");
+    assert_eq!(refused["error"]["path"], json!(proj));
+
+    let listed = json!([{"path": repo, "answer": "yes"}]);
+    assert_eq!(c.ask("folder.list", json!({})).await, listed);
+    let second = c.call("project.add", json!({"path": repo})).await["id"].clone();
+    let listed = json!([{"project_id": second, "path": repo, "answer": "yes"}]);
+    assert_eq!(c.ask("folder.list", json!({})).await, listed);
+
+    for method in ["folder.get", "folder.answer"] {
+        for path in ["repo", ""] {
+            let params = json!({"project_id": pid, "path": path, "answer": "yes"});
+            let refused = c.try_ask(method, params).await.unwrap_err();
+            assert_eq!(refused.0, "bad_request", "{method} {path:?}: {}", refused.1);
+        }
+        let params = json!({"project_id": 99, "path": repo, "answer": "yes"});
+        assert_eq!(c.try_ask(method, params).await.unwrap_err().0, "not_found");
     }
 }

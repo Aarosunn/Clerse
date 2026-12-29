@@ -6,7 +6,8 @@ mod writer;
 use self::writer::{Limits, Writer};
 use crate::state::no_daemon::{Age, NoDaemon, Press, age_of};
 use clerse_protocol::{
-    Call, DaemonVersion, ErrorCode, Node, Outcome, Request, RpcError, ServerMsg, encode,
+    Call, DaemonVersion, ErrorCode, Node, Outcome, ProjectId, Request, RpcError, ServerMsg, View,
+    ViewId, ViewItem, encode,
 };
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use std::collections::{HashMap, HashSet};
@@ -38,6 +39,7 @@ pub struct Conn {
     next_id: u64,
     pending: HashMap<u64, Call>,
     lists: Lists,
+    socket: PathBuf,
 }
 
 pub struct Open {
@@ -76,6 +78,10 @@ impl Conn {
         let mut all: Vec<_> = self.pending.drain().map(open).collect();
         all.sort_by_key(|o| o.id);
         all
+    }
+
+    pub fn socket(&self) -> &Path {
+        &self.socket
     }
 
     pub fn finish(&self, patience: Duration) {
@@ -173,7 +179,10 @@ impl Finder {
             let Some(mut link) = self.open(socket, &start)? else {
                 continue;
             };
-            let age = match link.age().map_err(Down)? {
+            let age = link.age().inspect_err(|e| {
+                self.may_start |= matches!(e, NoDaemon::Locked(_));
+            });
+            let age = match age? {
                 Age::Replaced { .. } if self.connected => Age::Same,
                 Age::Replaced { work } => Age::Older { work },
                 age => age,
@@ -262,6 +271,14 @@ impl Finder {
         self.failure = Some(failed.clone());
         Err(NoDaemon::Down(failed))
     }
+}
+
+pub(crate) fn locked_out(why: Option<&String>, daemon: u32) -> String {
+    let why = why.map_or("the key was not taken", String::as_str);
+    format!(
+        "clerse-daemon runs, but this window can't get its key ({why}). If it stays so, run \
+         `kill {daemon}` (it saves and exits): this window then starts it again."
+    )
 }
 
 pub(crate) fn cant_reach(socket: &Path, e: &std::io::Error) -> String {
@@ -357,7 +374,46 @@ fn first_id() -> u64 {
     RandomState::new().build_hasher().finish() >> 12
 }
 
+const STORE_TRIES: usize = 3;
+
+pub(crate) fn store_text_on_its_own_connection(
+    socket: &Path,
+    project_id: ProjectId,
+    view_id: ViewId,
+    text: &str,
+) -> Result<(), String> {
+    let mut link = Link::open(socket).map_err(|e| cant_reach(socket, &e))?;
+    let key = link.key.clone().ok();
+    let said = |e: RpcError| e.message;
+    link.ask(Call::DaemonVersion {
+        key,
+        tells_user: false,
+    })?
+    .map_err(said)?;
+    for _ in 0..STORE_TRIES {
+        let views = link.ask(Call::ViewList { project_id })?.map_err(said)?;
+        let views: Vec<View> = serde_json::from_value(views).map_err(|e| e.to_string())?;
+        let Some(card) = views.into_iter().find(|v| v.id == view_id) else {
+            return Ok(());
+        };
+        let item = ViewItem {
+            text: Some(text.into()),
+            tool_use_id: None,
+            ..card.item
+        };
+        match link.ask(crate::viewer::item_call(view_id, item))? {
+            Ok(_) => return Ok(()),
+            Err(e) if e.code == ErrorCode::NotFound => return Ok(()),
+            Err(e) if e.code == ErrorCode::Conflict => {}
+            Err(e) => return Err(e.message),
+        }
+    }
+    Err("another window keeps changing a docked card".into())
+}
+
 struct Link {
+    socket: PathBuf,
+    key: Result<String, String>,
     reader: BufReader<UnixStream>,
     writer: UnixStream,
     next_id: u64,
@@ -369,7 +425,11 @@ impl Link {
     fn open(socket: &Path) -> std::io::Result<Link> {
         let writer = UnixStream::connect(socket)?;
         writer.set_read_timeout(Some(ANSWER_WAIT))?;
+        let path = clerse_protocol::key_path(socket);
+        let key = clerse_protocol::read_key(&path).map_err(|e| format!("{}: {e}", path.display()));
         Ok(Link {
+            socket: socket.into(),
+            key,
             reader: BufReader::new(writer.try_clone()?),
             writer,
             next_id: first_id(),
@@ -401,18 +461,33 @@ impl Link {
         }
     }
 
-    fn age(&mut self) -> Result<Age, String> {
-        let answer = match self.ask(Call::DaemonVersion {})? {
+    fn age(&mut self) -> Result<Age, NoDaemon> {
+        use NoDaemon::{Down, Locked};
+        let key = self.key.as_ref().ok().cloned();
+        let mut locked = None;
+        let asks = Call::DaemonVersion {
+            key,
+            tells_user: true,
+        };
+        let answer = match self.ask(asks).map_err(Down)? {
             Ok(v) => {
                 let mut version: DaemonVersion = serde_json::from_value(v)
-                    .map_err(|e| format!("clerse-daemon gives no readable version: {e}"))?;
+                    .map_err(|e| Down(format!("clerse-daemon gives no readable version: {e}")))?;
+                locked = version.locked.then_some(version.pid);
                 self.put_aside = version.put_aside.take();
                 self.started_at = version.started_at;
                 Ok(version)
             }
+            Err(e) if e.code == ErrorCode::NotAllowed => {
+                return Err(Locked(e.message));
+            }
             Err(e) => Err(e),
         };
-        age_of(answer)
+        match (age_of(answer).map_err(Down)?, locked) {
+            (Age::Newer, _) => Ok(Age::Newer),
+            (_, Some(daemon)) => Err(Locked(locked_out(self.key.as_ref().err(), daemon))),
+            (age, None) => Ok(age),
+        }
     }
 
     fn stop(&mut self, force: bool) -> Result<bool, String> {
@@ -467,6 +542,7 @@ impl Link {
             next_id: self.next_id,
             pending: HashMap::new(),
             lists,
+            socket: self.socket,
         };
         Ok((conn, rx))
     }
@@ -572,6 +648,8 @@ fn spawn_daemon(log: &Path, note: &Path) -> Result<Child, String> {
 pub(crate) fn pair() -> (Connection, UnixStream) {
     let (mine, daemon) = UnixStream::pair().unwrap();
     let link = Link {
+        socket: PathBuf::new(),
+        key: Err(String::new()),
         reader: BufReader::new(mine.try_clone().unwrap()),
         writer: mine,
         next_id: 0,

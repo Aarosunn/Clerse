@@ -56,6 +56,7 @@ pub(super) struct LostClick {
     what: &'static str,
     told_by: Option<Call>,
     arrived: bool,
+    adding: Option<menu_live::Adding>,
 }
 
 fn name(text: &str, by: Author) -> Value {
@@ -107,6 +108,7 @@ fn sets(call: &Call) -> Vec<(Of, Value)> {
             project_id,
             collection_id,
             state,
+            ..
         } => canvas(*project_id, collection_id, state),
         Call::ProjectUpdateMany { updates } => (updates.iter())
             .flat_map(|u| canvas(u.project_id, &u.collection_id, &u.state))
@@ -164,6 +166,7 @@ fn calls(of: &Of, value: &Value) -> Vec<Call> {
             project_id: *project_id,
             collection_id: value.as_i64().filter(|_| *field == CanvasField::Collection),
             state: parse(value.clone()).filter(|_| *field == CanvasField::State),
+            rules_go: None,
         }],
         Of::Setting(key) => vec![Call::SettingsSet {
             scope: "global".into(),
@@ -454,12 +457,21 @@ impl Model {
 
     fn once(&self, call: &Call) -> Option<&'static str> {
         let own = |id| self.unsaved.contains_key(id);
+        if self.is_for_a_docked_turn(call) {
+            return None;
+        }
         Some(match call {
             Call::ProjectList {}
             | Call::CollectionList {}
             | Call::NodeList { .. }
+            | Call::ChatNodes { .. }
             | Call::AsideList { .. }
             | Call::CanvasGet { .. }
+            | Call::CanvasChats { .. }
+            | Call::RepoList { .. }
+            | Call::MessageInbox { .. }
+            | Call::MessageWaiting {}
+            | Call::MessageSent { .. }
             | Call::ViewList { .. }
             | Call::AttachmentGet { .. }
             | Call::ContextUsage { .. }
@@ -467,6 +479,7 @@ impl Model {
             | Call::PlanGet { .. }
             | Call::EventsSubscribe { .. }
             | Call::InboxList { .. }
+            | Call::InboxListSaved { .. }
             | Call::AllowRuleList {}
             | Call::FolderGet { .. }
             | Call::FolderList {}
@@ -477,7 +490,7 @@ impl Model {
             | Call::UsageRefresh { .. }
             | Call::UsageCost { .. }
             | Call::ChatCommands { .. }
-            | Call::DaemonVersion {}
+            | Call::DaemonVersion { .. }
             | Call::AgentList { .. }
             | Call::AgentNodes { .. }
             | Call::AgentWaiting {}
@@ -486,7 +499,11 @@ impl Model {
             | Call::ShellOutput { .. }
             | Call::ToolOutput { .. }
             | Call::ChatGetMode { .. }
-            | Call::ProjectFiles { .. } => return None,
+            | Call::ProjectFiles { .. }
+            | Call::SessionList { .. }
+            | Call::SessionLine { .. }
+            | Call::SessionElsewhere { .. }
+            | Call::WipeList {} => return None,
             Call::TurnSend { .. }
             | Call::TurnResend { .. }
             | Call::AsideAsk { .. }
@@ -509,13 +526,19 @@ impl Model {
                 item: Some(_),
                 ..
             } if own(view_id) => return None,
-            Call::ViewCreate { .. } if self.other_texts.iter().any(|(c, _)| c == call) => {
-                return None;
-            }
+            Call::ViewCreate { .. } if self.is_other_text(call) => return None,
             Call::CanvasSet { project_id, .. } if Some(*project_id) == self.project => return None,
             Call::ChatUpdate { .. } => "rename a chat",
             Call::ChatCanvas { .. } => "close or open a chat",
             Call::BranchDock { .. } => "minimise or open a branch",
+            Call::CanvasShow { .. } => "put a chat on a canvas",
+            Call::CanvasPin { .. } => "pin a chat",
+            Call::RepoAdd { .. } => "add a folder",
+            Call::RepoRemove { .. } => "remove a folder",
+            Call::MessagePost { .. } => "keep a message for later",
+            Call::MessageDelete { .. } => "remove a waiting message",
+            Call::MessageGoOn { .. } => "go on with the waiting messages",
+            Call::MessageReceive { .. } => "let other chats write here or not",
             Call::ProjectUpdate { .. } | Call::ProjectUpdateMany { .. } => "change a canvas",
             Call::CollectionAdd { .. } => "new collection",
             Call::AccountUpdate { .. } => "change an account",
@@ -528,6 +551,8 @@ impl Model {
             Call::TurnCancel { .. } => "stop",
             Call::TurnRestore { .. } => "bring back a message",
             Call::ChatClear { .. } => "/clear",
+            Call::ChatWipe { .. } => "wipe a chat",
+            Call::ChatUnwipe { .. } => "bring back a wiped chat",
             Call::ChatDescribe { .. } => "write a description",
             Call::ReplyUpdate { .. } => "change what a reply shows",
             Call::BranchCreate { .. } => "new branch",
@@ -542,7 +567,13 @@ impl Model {
             Call::ViewUpdate { .. } => "change a View",
             Call::ViewDelete { .. } => "delete a View",
             Call::ViewRestore { .. } => "bring back a View",
-            Call::ProjectAdd { .. } => "add a canvas",
+            Call::InboxSave { .. } => "save a prompt for later",
+            Call::InboxUpdate { .. } => "change a saved prompt",
+            Call::InboxMove { .. } => "move a saved prompt",
+            Call::InboxDelete { .. } => "remove a saved prompt",
+            Call::InboxRestore { .. } => "bring back a saved prompt",
+            Call::InboxSend { .. } => "send a saved prompt",
+            Call::ProjectAdd { .. } | Call::ProjectCreate { .. } => "add a canvas",
             Call::CollectionMove { .. } => "move a collection",
             Call::CollectionDelete { .. } => "delete a collection",
             Call::CollectionRestore { .. } => "bring back a collection",
@@ -583,9 +614,9 @@ impl Model {
                 Some(Call::AllowRuleList {})
             }
             Call::FolderAnswer { .. } => Some(Call::FolderList {}),
-            Call::ProjectAdd { .. } => Some(Call::ProjectList {}),
+            Call::ProjectAdd { .. } | Call::ProjectCreate { .. } => Some(Call::ProjectList {}),
             Call::SettingsSet { scope, key, .. }
-                if [ON_TIMEOUT, QUESTIONS_WAIT].contains(&&**key) =>
+                if [ON_TIMEOUT, QUESTIONS_WAIT, FIGURES].contains(&&**key) =>
             {
                 Some(Call::SettingsGet {
                     scope: scope.clone(),
@@ -605,7 +636,8 @@ impl Model {
         }
     }
 
-    fn was_done(&self, call: &Call) -> bool {
+    fn was_done(&self, lost: &LostClick) -> bool {
+        let call = &lost.call;
         if let Some((thing, after)) = Listed::after(call) {
             return self.holds(thing) == after;
         }
@@ -666,17 +698,29 @@ impl Model {
             Call::AllowRuleRestore { rule_id } => rule(*rule_id),
             Call::FolderAnswer {
                 project_id,
+                path,
                 driver,
                 answer,
                 ..
             } => (self.folders.iter())
-                .any(|f| (f.project_id, f.driver, f.answer) == (*project_id, *driver, *answer)),
+                .filter(|f| match path {
+                    Some(_) => f.path == *path,
+                    None => f.project_id == *project_id,
+                })
+                .any(|f| (f.driver, f.answer) == (*driver, *answer)),
             Call::ProjectAdd { path, .. } => {
                 (self.projects.iter()).any(|p| p.path == path.trim_end_matches('/'))
+            }
+            Call::ProjectCreate { name, .. } => {
+                let made = |a: &menu_live::Adding| {
+                    (self.projects.iter()).any(|p| a.made(p, name.as_deref()))
+                };
+                lost.adding.as_ref().is_some_and(made)
             }
             Call::SettingsSet { key, value, .. } if key == QUESTIONS_WAIT => {
                 json!(self.questions_wait) == *value
             }
+            Call::SettingsSet { key, value, .. } if key == FIGURES => json!(self.figures) == *value,
             Call::SettingsSet { value, .. } => json!(self.on_timeout) == *value,
             _ => false,
         }
@@ -689,6 +733,7 @@ impl Model {
                 what,
                 told_by: self.told_by(call),
                 arrived,
+                adding: menu_live::add_answered(&mut self.menu, call),
             });
         }
     }
@@ -703,9 +748,12 @@ impl Model {
                 None if matches!(call, Call::ProjectList {}) => self.not_done(c.what, !c.arrived),
                 Some(by) if by == call => {
                     let unsure = matches!(c.call, Call::PermissionRespond { .. });
-                    let done = self.was_done(&c.call);
+                    let done = self.was_done(&c);
                     if !done || unsure {
                         self.not_done(c.what, !done);
+                    }
+                    if !done {
+                        self.project_name_back(&c.call);
                     }
                 }
                 _ => self.lost_clicks.push(c),
@@ -765,6 +813,14 @@ impl Model {
             }
         }
         out
+    }
+
+    pub(super) fn project_name_back(&mut self, call: &Call) {
+        if let Call::ProjectCreate { name, .. } = call {
+            let name = name.as_deref().unwrap_or_default();
+            let shows = self.view == View::Menu;
+            menu_live::name_refused(&mut self.menu, Editing::Project, name, shows);
+        }
     }
 
     pub(super) fn path_back(&mut self, call: &Call) {

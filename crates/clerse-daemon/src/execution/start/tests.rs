@@ -1,6 +1,13 @@
 use super::*;
-use clerse_protocol::{Driver, ErrorCode, NodeContent};
+use crate::data::store::{AccountRow, NewMessage, Starts, Taken};
+use crate::drivers::{Origin, Purpose};
+use crate::features::attachments::new_attachment;
+use crate::features::chat::{BranchAt, create_branch};
+use crate::features::clear::clear_window;
+use crate::features::mode;
+use clerse_protocol::{Driver, ErrorCode, NodeContent, SavedPrompt, Writer, WrittenBy};
 use serde_json::Value;
+use std::path::Path;
 
 fn chat() -> (tempfile::TempDir, Arc<App>, [NodeId; 4]) {
     let dir = tempfile::tempdir().unwrap();
@@ -48,6 +55,11 @@ async fn a_reply_that_ended_just_before_the_claim_is_not_being_written() {
     send(Some(&reply)).unwrap();
 }
 
+fn plan(app: &App, place: &Place, epoch: u32, asked: &Request) -> Result<Plan, RpcError> {
+    let folders = Folders::of(app, &place.project, None);
+    super::plan(app, place, epoch, asked, folders)
+}
+
 fn send_from(node_id: NodeId) -> Request {
     Request {
         node_id,
@@ -62,6 +74,24 @@ fn send_from(node_id: NodeId) -> Request {
 }
 
 #[tokio::test]
+async fn a_link_that_hangs_refuses_no_message() {
+    let (dir, app, nodes) = chat();
+    let repo = dir.path().canonicalize().unwrap();
+    let repo = repo.to_str().unwrap();
+    let project = app.store.list_projects().unwrap()[0].id;
+    let linked = Some(clerse_protocol::RulesGo::Linked);
+    let home = app
+        .store
+        .update_project(project, None, None, linked, Some("/c/x"));
+    home.unwrap().unwrap();
+    app.store.add_repo(nodes[3], repo).unwrap();
+    let _hangs = crate::features::folder::tests::hang(&app.links, repo.as_ref());
+    begin_turn(&app, send_from(nodes[3])).unwrap();
+    let why = links::of(&app, project).unwrap()[repo].clone().unwrap();
+    assert!(why.contains("did not answer in time"), "{why}");
+}
+
+#[tokio::test]
 async fn nothing_starts_past_a_limit_that_cannot_be_read() {
     let (_dir, app, nodes) = chat();
     let send = || {
@@ -73,7 +103,7 @@ async fn nothing_starts_past_a_limit_that_cannot_be_read() {
         assert_eq!(e.code, ErrorCode::Internal);
         assert!(e.message.contains(key), "{}", e.message);
     };
-    let keys = ["max_concurrent_turns", "max_agents"];
+    let keys = ["max_concurrent_turns", "max_agents_per_chat", "max_agents"];
     let set = |value: Value| {
         for key in keys {
             app.store.set_setting("global", key, &value).unwrap();
@@ -81,16 +111,46 @@ async fn nothing_starts_past_a_limit_that_cannot_be_read() {
     };
     set("none".into());
     why(send().unwrap_err(), keys[0]);
-    why(max_agents(&app).unwrap_err(), keys[1]);
+    why(agent_limits(&app).unwrap_err(), keys[1]);
+    app.store.set_setting("global", keys[1], &0.into()).unwrap();
+    why(agent_limits(&app).unwrap_err(), keys[2]);
     set(0.into());
     app.store.hide_table("settings", true);
     why(max_turns(&app).unwrap_err(), keys[0]);
-    why(max_agents(&app).unwrap_err(), keys[1]);
+    why(agent_limits(&app).unwrap_err(), keys[1]);
     app.store.hide_table("settings", false);
-    assert_eq!(max_agents(&app).unwrap(), 0);
+    let are = |in_chat, in_all| {
+        let limits = AgentLimits { in_chat, in_all };
+        assert_eq!(agent_limits(&app).unwrap(), limits);
+    };
+    are(0, 0);
+    set(99.into());
+    are(10, 30);
     set(Value::Null);
     send().unwrap();
-    assert_eq!(max_agents(&app).unwrap() as u64, MAX_AGENTS);
+    are(3, 10);
+}
+
+#[tokio::test]
+async fn a_message_names_the_repos_its_cli_gets_though_the_list_changed_meanwhile() {
+    let (_dir, app, [chat, .., last]) = chat();
+    let repos = tempfile::tempdir().unwrap();
+    let [a, b] = ["a", "b"].map(|name| {
+        let repo = repos.path().canonicalize().unwrap().join(name);
+        std::fs::create_dir(&repo).unwrap();
+        repo.to_str().unwrap().to_owned()
+    });
+    app.store.add_repo(chat, &a).unwrap();
+    let asked = send_from(last);
+    let (mut place, wrong) = find(&app, &asked).unwrap();
+    let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+    let folders = Folders::now(&app, &place.project, last).unwrap();
+    let mut plan = super::plan(&app, &place, epoch, &asked, folders).unwrap();
+    app.store.add_repo(chat, &b).unwrap();
+    app.store.remove_repo(chat, &a).unwrap();
+    let stored = store_planned(&app, &mut place, &mut plan, asked, &slot).unwrap();
+    assert_eq!(plan.setup.cwd(), Path::new(&a));
+    assert_eq!(stored.user.content.repos, Some(vec![a]));
 }
 
 #[tokio::test]
@@ -103,7 +163,7 @@ async fn a_draft_is_sent_once() {
         project,
         Some(reply),
         content(),
-        Some(PermissionMode::Auto),
+        Starts::Branch(PermissionMode::Auto),
     );
     let draft = draft.unwrap().id;
     let second = send_from(draft);
@@ -112,9 +172,11 @@ async fn a_draft_is_sent_once() {
         n.content.text = "theirs".into();
         n.status = done;
     };
-    let (_, theirs) = (app.store.send_draft(draft, first, content(), &[]))
-        .unwrap()
-        .unwrap();
+    let (_, theirs) = (app
+        .store
+        .send_draft(draft, first, content(), Default::default()))
+    .unwrap()
+    .unwrap();
     app.store
         .save_node(&Node {
             status: done,
@@ -362,6 +424,35 @@ async fn a_message_that_gets_no_reply_is_not_stored() {
 }
 
 #[tokio::test]
+async fn a_message_that_is_not_stored_leaves_no_attachment_behind() {
+    let (_dir, app, [_, reply, _, answer]) = chat();
+    let project = app.store.get_node(reply).unwrap().unwrap().project_id;
+    let draft = (app.store).insert_draft(
+        None,
+        project,
+        Some(reply),
+        Default::default(),
+        Starts::Branch(PermissionMode::Auto),
+    );
+    let draft = draft.unwrap();
+    app.store.refuse_replies();
+    for node_id in [answer, draft.id] {
+        let file = AttachmentInput {
+            kind: clerse_protocol::AttachmentKind::File,
+            name: "a.txt".into(),
+            media_type: None,
+            data: "what it says".into(),
+        };
+        let asked = Request {
+            attachments: vec![new_attachment(file, None)],
+            ..send_from(node_id)
+        };
+        assert!(begin_turn(&app, asked).is_err());
+        assert!(app.store.get_attachment(1).unwrap().is_none());
+    }
+}
+
+#[tokio::test]
 async fn a_message_that_is_not_stored_leaves_the_plan_note_for_the_next() {
     let (_dir, app, [.., answer]) = chat();
     (app.store)
@@ -417,13 +508,15 @@ async fn a_retry_goes_with_the_branch_that_a_clear_cut_loose() {
         project,
         Some(reply),
         content(),
-        Some(PermissionMode::Auto),
+        Starts::Branch(PermissionMode::Auto),
     );
     let branch = draft.unwrap().id;
     let sent = |n: &mut Node| n.status = NodeStatus::Done;
-    let (_, answer) = (app.store.send_draft(branch, sent, content(), &[]))
-        .unwrap()
-        .unwrap();
+    let (_, answer) = (app
+        .store
+        .send_draft(branch, sent, content(), Default::default()))
+    .unwrap()
+    .unwrap();
     let status = NodeStatus::Done;
     app.store.save_node(&Node { status, ..answer }).unwrap();
 
@@ -475,12 +568,13 @@ fn a_btw_branch_turn_carries_both_one_time_notes_once_and_only_its_own_window_ta
             .unwrap();
     };
     plan_note(&app);
-    let notes = |continues| {
-        let (plan, deny) = one_time_notes(&app, btw_reply, 1, continues).unwrap();
+    let notes = |continues: bool| {
+        let (plan, deny) =
+            one_time_notes(&app, btw_reply, 1, continues.then_some(btw_reply)).unwrap();
         (plan.is_some(), deny)
     };
     let told = || {
-        let (plan, _) = one_time_notes(&app, btw_reply, 1, false).unwrap();
+        let (plan, _) = one_time_notes(&app, btw_reply, 1, None).unwrap();
         crate::features::plan::take_note(&app, &plan.unwrap());
     };
     assert_eq!(notes(false), (true, false));
@@ -529,17 +623,65 @@ async fn a_reply_whose_task_died_ends_once_it_can_be_read() {
     let mut events = app.events.subscribe();
     app.store.hide_table("nodes", true);
     let turn = async { panic!("on purpose") };
-    in_task(&app, node.project_id, reply, turn);
+    in_task(&app, node, turn);
     tokio::time::sleep(std::time::Duration::from_secs(60)).await;
     let mut told = 0;
     while let Ok((_, e)) = events.try_recv() {
-        told += usize::from(matches!(&*e, Event::Error { node_id, .. } if *node_id == Some(reply)));
+        told += usize::from(
+            matches!(&e.event, Event::Error { node_id, .. } if *node_id == Some(reply)),
+        );
     }
     assert_eq!(told, 1);
     app.store.hide_table("nodes", false);
     tokio::time::sleep(std::time::Duration::from_secs(10)).await;
     let node = app.store.get_node(reply).unwrap().unwrap();
     assert_eq!(node.status, NodeStatus::Error);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agents_reply_whose_task_died_names_the_agent() {
+    for unreadable in [true, false] {
+        let (_dir, app, [.., parent]) = chat();
+        let mut known = agents::TurnAgents::new(1, parent);
+        let agent = known.on_spawn("a", &serde_json::json!({"description": "x"}), 1);
+        known.publish(&app, agent);
+        let agent = agents::list(&app, parent).unwrap()[0].id;
+        let content = NodeContent {
+            agent_id: Some(agent),
+            ..Default::default()
+        };
+        let reply = (app.store)
+            .insert_node(1, None, Role::Assistant, NodeStatus::Streaming, content)
+            .unwrap();
+        let id = reply.id;
+        let mut events = app.events.subscribe();
+        if unreadable {
+            app.store.hide_table("nodes", true);
+        }
+        in_task(&app, reply, async { panic!("on purpose") });
+        let mut told = vec![];
+        let both = async {
+            while told.len() < 2 {
+                let (_, e) = events.recv().await.unwrap();
+                match &e.event {
+                    Event::Error { node_id, .. } if *node_id == Some(id) => {
+                        told.push(("error", e.from_agent));
+                        if unreadable {
+                            app.store.hide_table("nodes", false);
+                        }
+                    }
+                    Event::NodeUpdated { node } if node.id == id => {
+                        told.push(("node_updated", e.from_agent));
+                    }
+                    _ => {}
+                }
+            }
+        };
+        let both = tokio::time::timeout(std::time::Duration::from_secs(60), both).await;
+        both.expect("its error and its end are told");
+        let want = [("error", Some(agent)), ("node_updated", Some(agent))];
+        assert_eq!(told, want, "unreadable: {unreadable}");
+    }
 }
 
 #[test]
@@ -561,9 +703,7 @@ async fn a_call_that_was_being_written_goes_with_a_turn_that_panics() {
     app.store.set_coming(reply.id, Some(Default::default()));
     let read = || app.store.get_node(reply.id).unwrap().unwrap();
     assert!(read().content.coming.is_some());
-    in_task(&app, reply.project_id, reply.id, async {
-        panic!("a fault")
-    });
+    in_task(&app, reply.clone(), async { panic!("a fault") });
     let failed = async {
         while read().status != NodeStatus::Error {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
@@ -572,4 +712,578 @@ async fn a_call_that_was_being_written_goes_with_a_turn_that_panics() {
     let failed = tokio::time::timeout(std::time::Duration::from_secs(5), failed).await;
     failed.expect("it is told as failed");
     assert_eq!(read().content.coming, None);
+}
+
+fn saved_in(app: &App, node: NodeId) -> (Request, SavedPrompt) {
+    let saved = saved_prompts::save(app, node, "mine", vec![]).unwrap();
+    let asked = saved_message(app, saved.id, TurnOptions::default(), 1).unwrap();
+    (asked, saved)
+}
+
+fn store_after(app: &Arc<App>, asked: Request, meanwhile: impl FnOnce()) -> Result<(), ErrorCode> {
+    let (mut place, wrong) = find(app, &asked).unwrap();
+    let (slot, epoch) = claim(app, &mut place, wrong).map_err(|e| e.code)?;
+    let mut told = plan(app, &place, epoch, &asked).unwrap();
+    meanwhile();
+    let stored = store_planned(app, &mut place, &mut told, asked, &slot);
+    stored.map(drop).map_err(|e| e.code)
+}
+
+#[tokio::test]
+async fn a_saved_prompt_that_changed_while_it_was_sent_is_not_sent() {
+    let (_dir, app, [chat, .., answer]) = chat();
+    let (asked, saved) = saved_in(&app, answer);
+    let edit = || drop(saved_prompts::update(&app, saved.id, 1, Some("new".into()), None).unwrap());
+    let refused = store_after(&app, asked, edit);
+    assert_eq!(refused, Err(ErrorCode::Conflict));
+    assert_eq!(app.store.saved_prompts(chat).unwrap()[0].text, "new");
+
+    let asked = saved_message(&app, saved.id, TurnOptions::default(), 1).unwrap();
+    let remove = || saved_prompts::delete(&app, saved.id).unwrap();
+    let refused = store_after(&app, asked, remove);
+    assert_eq!(refused, Err(ErrorCode::NotFound));
+    assert!(!is_followed(&app, answer).unwrap(), "no message was stored");
+    saved_prompts::restore(&app, saved.id).unwrap();
+}
+
+#[tokio::test]
+async fn a_saved_prompt_goes_to_no_other_line_when_its_own_went_on_meanwhile() {
+    let (_dir, app, [chat, .., answer]) = chat();
+    let project = app.store.get_node(answer).unwrap().unwrap().project_id;
+    let (user, done) = (Role::User, NodeStatus::Done);
+    let old = (app.store).insert_node(project, Some(answer), user, done, NodeContent::default());
+    let old = old.unwrap().id;
+    app.store.soft_delete_node(old).unwrap();
+    let (asked, saved) = saved_in(&app, answer);
+    let late = saved_message(&app, saved.id, TurnOptions::default(), 2).unwrap();
+    let comes_back = || assert!(app.store.restore_node(old).unwrap());
+    let refused = store_after(&app, asked, comes_back);
+    assert_eq!(refused, Err(ErrorCode::WentOn));
+    assert_eq!(store_after(&app, late, || {}), Err(ErrorCode::WentOn));
+    assert_eq!(app.store.saved_prompts(chat).unwrap(), [saved]);
+}
+
+#[tokio::test]
+async fn a_saved_prompt_is_not_sent_in_a_line_that_became_another_window_meanwhile() {
+    let (_dir, app, [chat, .., answer]) = chat();
+    let project = app.store.get_node(answer).unwrap().unwrap().project_id;
+    let add = |parent, role| {
+        let node = NodeContent::default();
+        let node = (app.store).insert_node(project, Some(parent), role, NodeStatus::Done, node);
+        node.unwrap().id
+    };
+    let old = add(answer, Role::User);
+    add(old, Role::Assistant);
+    app.store.soft_delete_node(old).unwrap();
+    let replacement = add(add(answer, Role::User), Role::Assistant);
+    let (asked, saved) = saved_in(&app, replacement);
+    assert_eq!(saved.node_id, chat);
+    let comes_back = || {
+        assert!(app.store.restore_node(old).unwrap());
+        assert_ne!(mode::window_head(&app.store, replacement).unwrap(), chat);
+    };
+    let refused = store_after(&app, asked, comes_back);
+    assert_eq!(refused, Err(ErrorCode::WentOn));
+    assert_eq!(app.store.saved_prompts(chat).unwrap(), [saved]);
+}
+
+fn answered_by_agy(app: &App, answer: NodeId) {
+    let account = (app.store)
+        .add_account(&crate::data::store::AccountRow {
+            id: 0,
+            driver: Driver::Antigravity,
+            name: "agy".into(),
+            bin: Some("/agy".into()),
+            config_dir: None,
+        })
+        .unwrap();
+    let mut reply = app.store.get_node(answer).unwrap().unwrap();
+    reply.account_id = account;
+    reply.claude_session_id = Some("s".into());
+    app.store.save_node(&reply).unwrap();
+    app.store.set_resume_point(answer, "m").unwrap();
+}
+
+fn plan_a_branch(
+    app: &Arc<App>,
+    answer: NodeId,
+    works_in: &str,
+) -> (Place, Plan, Request, TurnSlot) {
+    let asked = Request {
+        new_window: Some(NewBranch {
+            mode: PermissionMode::Auto,
+            aside: None,
+        }),
+        ..send_from(answer)
+    };
+    let (mut place, wrong) = find(app, &asked).unwrap();
+    let (slot, epoch) = claim(app, &mut place, wrong).unwrap();
+    let folders = Folders::unread(works_in.as_ref());
+    let plan = super::plan(app, &place, epoch, &asked, folders).unwrap();
+    (place, plan, asked, slot)
+}
+
+#[tokio::test]
+async fn of_two_messages_planned_for_one_agy_session_the_second_stored_takes_the_history() {
+    let (_dir, app, [.., answer]) = chat();
+    answered_by_agy(&app, answer);
+    let planned = || {
+        let (place, plan, asked, slot) = plan_a_branch(&app, answer, "/tmp/turns");
+        assert_eq!(plan.uses_up(), Some(answer));
+        (place, plan, asked, slot)
+    };
+    let both = [planned(), planned()];
+    let told = both.map(|(mut place, mut plan, asked, slot)| {
+        store_planned(&app, &mut place, &mut plan, asked, &slot).unwrap();
+        (plan.uses_up(), plan.told.text)
+    });
+    assert_eq!(told[0], (Some(answer), "mine".into()));
+    assert_eq!(told[1].0, None);
+    assert!(told[1].1.contains("hi"), "{}", told[1].1);
+}
+
+#[tokio::test]
+async fn a_move_planned_before_the_agy_session_goes_on_takes_the_history() {
+    let (_dir, app, [.., answer]) = chat();
+    answered_by_agy(&app, answer);
+    let goes_on = plan_a_branch(&app, answer, "/tmp/turns");
+    let moves = plan_a_branch(&app, answer, "/tmp/there");
+    let copy = Origin::Fork {
+        session_id: "s".into(),
+        at: Some("m".into()),
+        moves: true,
+    };
+    assert_eq!((&moves.1.origin, moves.1.uses_up()), (&copy, None));
+    let [first, second] = [goes_on, moves].map(|(mut place, mut plan, asked, slot)| {
+        store_planned(&app, &mut place, &mut plan, asked, &slot).unwrap();
+        plan
+    });
+    assert_eq!(first.uses_up(), Some(answer));
+    assert_eq!(second.origin, Origin::New);
+    assert!(second.told.text.contains("hi"), "{}", second.told.text);
+}
+
+fn task_list(app: &Arc<App>, asked: &Request) -> String {
+    let (mut place, wrong) = find(app, asked).unwrap();
+    let (_slot, epoch) = claim(app, &mut place, wrong).unwrap();
+    plan(app, &place, epoch, asked).unwrap().setup.chat_key
+}
+
+fn list_named_by(app: &App, head: NodeId, ending: &str) -> String {
+    let created = app.store.get_node(head).unwrap().unwrap().created_at;
+    format!("clerse-{head}-{created}{ending}")
+}
+
+fn branch_at(app: &App, at: BranchAt) -> NodeId {
+    let (BranchAt::Reply(id) | BranchAt::Message(id)) = at;
+    let project = app.store.get_node(id).unwrap().unwrap().project_id;
+    let made = create_branch(app, project, at, TurnOptions::default(), None);
+    made.unwrap().id
+}
+
+fn answered(app: &App, draft: NodeId) -> NodeId {
+    let sent = |n: &mut Node| n.status = NodeStatus::Done;
+    let epoch = app.store.window_epoch(draft).unwrap();
+    let reply = NodeContent {
+        session_epoch: epoch,
+        ..Default::default()
+    };
+    let turn = (app.store).send_draft(draft, sent, reply, Default::default());
+    let (_, answer) = turn.unwrap().unwrap();
+    let status = NodeStatus::Done;
+    app.store.save_node(&Node { status, ..answer }).unwrap();
+    answer.id
+}
+
+fn says_more(app: &App, reply: NodeId, session_epoch: u32) -> [NodeId; 2] {
+    let project = app.store.get_node(reply).unwrap().unwrap().project_id;
+    let mut parent = reply;
+    [Role::User, Role::Assistant].map(|role| {
+        let content = NodeContent {
+            session_epoch,
+            ..Default::default()
+        };
+        let n = (app.store).insert_node(project, Some(parent), role, NodeStatus::Done, content);
+        parent = n.unwrap().id;
+        parent
+    })
+}
+
+fn wipe(app: &App, head: NodeId) -> NodeId {
+    app.store.wipe(head, 1_000).unwrap().unwrap().wipe.heir
+}
+
+#[tokio::test]
+async fn two_wiped_branches_made_at_one_message_have_a_task_list_each() {
+    let (_dir, app, [first, _, second, _]) = chat();
+    for message in [first, second] {
+        let heirs = [(); 2].map(|()| wipe(&app, branch_at(&app, BranchAt::Message(message))));
+        for heir in heirs {
+            let list = task_list(&app, &send_from(heir));
+            assert_eq!(list, list_named_by(&app, heir, "-e1"), "at {message}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_wiped_branch_and_the_cleared_chat_above_it_have_a_task_list_each() {
+    let (_dir, app, [first, _, second, last]) = chat();
+    let heir = wipe(&app, branch_at(&app, BranchAt::Message(second)));
+    clear_window(&app, first).unwrap();
+    let lists = [heir, last].map(|from| task_list(&app, &send_from(from)));
+    let own = [heir, first].map(|head| list_named_by(&app, head, "-e1"));
+    assert_eq!(lists, own);
+}
+
+#[tokio::test]
+async fn a_wiped_branch_from_before_a_clear_has_a_task_list_of_its_own() {
+    let (_dir, app, [first, .., last]) = chat();
+    clear_window(&app, first).unwrap();
+    let [_, newest] = says_more(&app, last, 1);
+    let heir = wipe(&app, branch_at(&app, BranchAt::Reply(last)));
+    let chats = list_named_by(&app, first, "-e1");
+    assert_eq!(task_list(&app, &send_from(newest)), chats);
+    let list = task_list(&app, &send_from(heir));
+    assert!(list.starts_with(&list_named_by(&app, heir, "-e")), "{list}");
+}
+
+#[tokio::test]
+async fn a_branch_of_a_wiped_branchs_new_chat_shares_its_task_list() {
+    let (_dir, app, [_, _, second, _]) = chat();
+    let heir = wipe(&app, branch_at(&app, BranchAt::Message(second)));
+    answered(&app, heir);
+    let branch = branch_at(&app, BranchAt::Message(heir));
+    let list = task_list(&app, &send_from(branch));
+    assert_eq!(list, list_named_by(&app, heir, "-e1"));
+}
+
+#[tokio::test]
+async fn without_a_wipe_every_task_list_keeps_its_name() {
+    let (_dir, app, [first, _, second, last]) = chat();
+    let list = |from| task_list(&app, &send_from(from));
+    let chats = list_named_by(&app, first, "");
+    assert_eq!(list(last), chats);
+
+    let at_first = branch_at(&app, BranchAt::Message(first));
+    assert_eq!(list(at_first), chats, "a branch at the first message");
+    let branch = branch_at(&app, BranchAt::Message(second));
+    assert_eq!(list(branch), chats, "a branch at a later message");
+    let answer = answered(&app, at_first);
+    let inner = branch_at(&app, BranchAt::Message(at_first));
+    assert_eq!(list(inner), chats, "a branch of a branch");
+
+    let other = app.store.add_account(&AccountRow {
+        id: 0,
+        driver: Driver::Claude,
+        name: "other".into(),
+        bin: None,
+        config_dir: Some("/tmp/other".into()),
+    });
+    let mut moved = send_from(answer);
+    moved.options.account_id = Some(other.unwrap());
+    assert_eq!(task_list(&app, &moved), format!("{chats}-m{answer}"));
+
+    clear_window(&app, first).unwrap();
+    for cut_loose in [at_first, branch, inner] {
+        let from = if cut_loose == at_first {
+            answer
+        } else {
+            cut_loose
+        };
+        assert_eq!(list(from), chats, "{cut_loose} after a clear");
+    }
+    let cleared = list_named_by(&app, first, "-e1");
+    assert_eq!(list(last), cleared);
+    let [next, newest] = says_more(&app, last, 1);
+    let after = branch_at(&app, BranchAt::Message(next));
+    assert_eq!(list(after), cleared, "at the first message after a clear");
+    let before = branch_at(&app, BranchAt::Reply(last));
+    assert_eq!(list(before), chats, "at a reply from before a clear");
+    let itself = branch_at(&app, BranchAt::Reply(last));
+    let answer = answered(&app, itself);
+    clear_window(&app, itself).unwrap();
+    let own = list_named_by(&app, itself, "-e1");
+    assert_eq!(list(answer), own, "a branch that was cleared itself");
+    clear_window(&app, first).unwrap();
+    assert_eq!(list(after), cleared, "cut loose by the second clear");
+    assert_eq!(list(before), chats, "from before both clears");
+    assert_eq!(list(newest), list_named_by(&app, first, "-e2"));
+}
+
+#[tokio::test]
+async fn what_the_terminal_said_changes_neither_whose_turn_it_is_nor_the_picks() {
+    let by = |writer| WrittenBy {
+        writer,
+        chat: None,
+        reply: None,
+    };
+    let (chats, bypass) = (Some(by(Writer::Chat)), PermissionMode::Bypass);
+    for (written_by, runs_in) in [(chats, PermissionMode::Auto), (None, bypass)] {
+        let (_dir, app, [head, _, message, reply]) = chat();
+        let project = app.store.list_projects().unwrap().remove(0);
+        let home = (app.store).update_project(project.id, None, None, None, Some(&project.path));
+        home.unwrap().unwrap();
+        mode::set_mode(&app, head, bypass, None).unwrap();
+        let mut message = app.store.get_node(message).unwrap().unwrap();
+        message.content.written_by = written_by;
+        message.content.permission_mode = Some(runs_in);
+        message.content.model = Some("haiku".into());
+        message.content.effort = Some("low".into());
+        app.store.save_node(&message).unwrap();
+        let [_, last] = says_more(&app, reply, 0);
+        app.store.set_resume_point(last, "a").unwrap();
+
+        let report = NewMessage {
+            head,
+            by: by(Writer::Clerse),
+            text: "helper 1 is done",
+            goes_along: false,
+            options: &TurnOptions::default(),
+            attach: &[],
+        };
+        let taken = Taken {
+            head,
+            id: app.store.add_message(&report).unwrap(),
+            along: vec![],
+            counts: false,
+        };
+        let started = message::start_message_turn(&app, taken).unwrap();
+        let sent = (app.store.get_node(started.user_node.id).unwrap().unwrap()).content;
+        assert_eq!(sent.permission_mode, Some(runs_in));
+        let picks = (sent.model.as_deref(), sent.effort.as_deref());
+        assert_eq!(picks, (Some("haiku"), Some("low")));
+    }
+}
+
+#[tokio::test]
+async fn a_mode_that_is_set_while_a_message_is_on_its_way_counts_for_it() {
+    let (auto, bypass) = (PermissionMode::Auto, PermissionMode::Bypass);
+    for (before, now) in [(bypass, auto), (auto, bypass)] {
+        let (_dir, app, [head, .., last]) = chat();
+        mode::set_mode(&app, head, before, None).unwrap();
+        let asked = send_from(last);
+        let (mut place, wrong) = find(&app, &asked).unwrap();
+        let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+        let mut plan = plan(&app, &place, epoch, &asked).unwrap();
+        assert_eq!(plan.mode, before);
+        mode::set_mode(&app, head, now, None).unwrap();
+        let stored = store_planned(&app, &mut place, &mut plan, asked, &slot).unwrap();
+        assert_eq!(stored.user.content.permission_mode, Some(now));
+        assert_eq!(
+            (plan.mode, plan.setup.purpose),
+            (now, Purpose::Chat { mode: now })
+        );
+    }
+}
+
+fn replies(app: &Arc<App>, reply: NodeId) -> TurnSlot {
+    let slot = app.claim_turn(None, usize::MAX).unwrap();
+    slot.writes(reply);
+    slot.starts_agents();
+    slot
+}
+
+fn start_one(app: &Arc<App>, reply: NodeId) -> Result<TurnSlot, String> {
+    let limits = agent_limits(app).unwrap();
+    app.claim_agent(reply, limits).map_err(|e| e.message)
+}
+
+fn start_some(app: &Arc<App>, reply: NodeId, count: usize) -> Vec<TurnSlot> {
+    (0..count).map(|_| start_one(app, reply).unwrap()).collect()
+}
+
+fn refused(app: &Arc<App>, reply: NodeId) -> String {
+    start_one(app, reply).map(drop).unwrap_err()
+}
+
+fn other_chat(app: &App) -> NodeId {
+    let project = app.store.list_projects().unwrap()[0].id;
+    let head = (app.store).insert_node(
+        project,
+        None,
+        Role::User,
+        NodeStatus::Done,
+        NodeContent::default(),
+    );
+    says_more(app, head.unwrap().id, 0)[1]
+}
+
+fn limit(app: &App, key: &str, most: u64) {
+    app.store.set_setting("global", key, &most.into()).unwrap();
+}
+
+const CHAT_FULL: &str =
+    "3 agents run already in this chat, the most that can at once: wait until one has ended";
+const ALL_FULL: &str =
+    "10 agents run already in all chats, the most that can at once: wait until one has ended";
+
+#[tokio::test]
+async fn the_eleventh_agent_is_refused_in_any_chat() {
+    let (_dir, app, [.., first]) = chat();
+    let chats = [first; 5].map(|first| match app.replies().is_empty() {
+        true => (first, replies(&app, first)),
+        false => {
+            let other = other_chat(&app);
+            (other, replies(&app, other))
+        }
+    });
+    let [a, b, c, d, e] = chats.each_ref().map(|(reply, _)| *reply);
+    let mut running = vec![];
+    for (reply, count) in [(a, 3), (b, 3), (c, 3), (d, 1)] {
+        running.extend(start_some(&app, reply, count));
+    }
+    assert_eq!(refused(&app, d), ALL_FULL);
+    assert_eq!(refused(&app, e), ALL_FULL);
+    assert_eq!(refused(&app, a), CHAT_FULL);
+    running.remove(0);
+    let _last = start_one(&app, e).unwrap();
+    assert_eq!(refused(&app, a), ALL_FULL);
+}
+
+#[tokio::test]
+async fn two_branches_count_their_agents_apart() {
+    let (_dir, app, [_, middle, _, last]) = chat();
+    let branch = answered(&app, branch_at(&app, BranchAt::Reply(middle)));
+    let _turns = [last, branch].map(|reply| replies(&app, reply));
+    let _of_chat = start_some(&app, last, 3);
+    let _of_branch = start_some(&app, branch, 3);
+    assert_eq!(refused(&app, last), CHAT_FULL);
+    assert_eq!(refused(&app, branch), CHAT_FULL);
+}
+
+#[tokio::test]
+async fn a_retry_counts_the_agents_of_the_reply_it_replaced() {
+    let (_dir, app, [.., message, old]) = chat();
+    let turn = replies(&app, old);
+    let mut ending = start_some(&app, old, 2);
+    drop(turn);
+    let asked = Request {
+        words: Words::Resend(None),
+        ..send_from(message)
+    };
+    let (mut place, wrong) = find(&app, &asked).unwrap();
+    let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+    let mut told = plan(&app, &place, epoch, &asked).unwrap();
+    let stored = store(&app, &mut place, &mut told, vec![], &slot).unwrap();
+    slot.starts_agents();
+    let new = stored.assistant.id;
+    let _third = start_one(&app, new).unwrap();
+    assert_eq!(refused(&app, new), CHAT_FULL);
+    ending.pop();
+    start_one(&app, new).unwrap();
+}
+
+#[tokio::test]
+async fn after_a_clear_the_old_agents_count_in_the_same_chat() {
+    let (_dir, app, [.., old]) = chat();
+    let turn = replies(&app, old);
+    let _ending = start_some(&app, old, 2);
+    drop(turn);
+    let epoch = clear_window(&app, old).unwrap().session_epoch;
+    let [_, new] = says_more(&app, old, epoch);
+    let _turn = replies(&app, new);
+    let _third = start_one(&app, new).unwrap();
+    assert_eq!(refused(&app, new), CHAT_FULL);
+}
+
+#[tokio::test]
+async fn an_agent_that_could_not_be_stored_frees_its_place() {
+    let (_dir, app, [.., reply]) = chat();
+    let asked = send_from(reply);
+    let (place, _) = find(&app, &asked).unwrap();
+    let by = plan(&app, &place, 0, &asked).unwrap().setup;
+    let _turn = replies(&app, reply);
+    let _two = start_some(&app, reply, 2);
+    app.store.hide_table("agents", true);
+    let task = AgentTask {
+        reply,
+        call: "c".into(),
+        name: "n".into(),
+        task: "t".into(),
+        cli: by.cli.clone(),
+        by,
+        model: None,
+        effort: None,
+    };
+    let failed = start_agent_turn(&app, task).unwrap_err();
+    assert_eq!(failed.code, ErrorCode::Internal, "{}", failed.message);
+    app.store.hide_table("agents", false);
+    let _third = start_one(&app, reply).unwrap();
+    assert_eq!(refused(&app, reply), CHAT_FULL);
+}
+
+#[tokio::test]
+async fn of_two_starts_at_once_one_gets_the_last_place() {
+    let (_dir, app, [_, old, _, new]) = chat();
+    let other = other_chat(&app);
+    let _turns = [old, new, other].map(|reply| replies(&app, reply));
+    let last_of = |key: &str, both: [NodeId; 2], full: &str| {
+        limit(&app, key, 1);
+        for _ in 0..50 {
+            let at_once = std::sync::Barrier::new(2);
+            let start = |reply| {
+                at_once.wait();
+                start_one(&app, reply)
+            };
+            let got = std::thread::scope(|s| {
+                let started = both.map(|reply| s.spawn(move || start(reply)));
+                started.map(|one| one.join().unwrap())
+            });
+            let no: Vec<_> = got.iter().filter_map(|one| one.as_ref().err()).collect();
+            assert_eq!(no, [full], "{key}");
+        }
+    };
+    let chat_full =
+        "1 agent runs already in this chat, the most that can at once: wait until one has ended";
+    last_of("max_agents_per_chat", [new, new], chat_full);
+    last_of("max_agents_per_chat", [old, new], chat_full);
+    limit(&app, "max_agents_per_chat", 3);
+    let all_full =
+        "1 agent runs already in all chats, the most that can at once: wait until one has ended";
+    last_of("max_agents", [new, other], all_full);
+}
+
+#[tokio::test]
+async fn a_limit_of_two_that_was_set_before_holds_for_all_chats() {
+    let (_dir, app, [.., first]) = chat();
+    let other = other_chat(&app);
+    let _turns = [first, other].map(|reply| replies(&app, reply));
+    limit(&app, "max_agents", 2);
+    let _two = [first, other].map(|reply| start_one(&app, reply).unwrap());
+    for reply in [first, other] {
+        assert_eq!(
+            refused(&app, reply),
+            "2 agents run already in all chats, the most that can at once: wait until one has ended"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_limit_of_none_is_no_reason_to_wait() {
+    for (key, says) in [
+        (
+            "max_agents_per_chat",
+            "no agent may start: the user has set the most in one chat to 0",
+        ),
+        (
+            "max_agents",
+            "no agent may start: the user has set the most in all chats to 0",
+        ),
+    ] {
+        let (_dir, app, [.., reply]) = chat();
+        let _turn = replies(&app, reply);
+        limit(&app, key, 0);
+        assert_eq!(refused(&app, reply), says);
+    }
+}
+
+#[tokio::test]
+async fn no_agent_starts_while_the_chats_cannot_be_read() {
+    let (_dir, app, [.., reply]) = chat();
+    let _turn = replies(&app, reply);
+    app.store.hide_table("nodes", true);
+    let why = refused(&app, reply);
+    assert!(why.contains("no such table"), "{why}");
+    app.store.hide_table("nodes", false);
+    start_one(&app, reply).unwrap();
 }

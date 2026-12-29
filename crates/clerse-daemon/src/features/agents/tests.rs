@@ -514,7 +514,7 @@ fn agents_follow_a_branch_that_becomes_a_chat_while_its_turn_runs() {
     let before = c.on_spawn("before", &json!({}), 1000);
     c.publish(&app, before);
 
-    (app.store.clear_window(chat, 1, "", &[], &[head], 0)).unwrap();
+    (app.store.clear_window(chat, 1, &[], &[head], 0)).unwrap();
     let mut told = app.events.subscribe();
     let after = c.on_spawn("after", &json!({}), 1100);
     c.publish(&app, after);
@@ -523,7 +523,7 @@ fn agents_follow_a_branch_that_becomes_a_chat_while_its_turn_runs() {
 
     let mut next = || loop {
         let (_, event) = told.try_recv().expect("an agent event");
-        if let Event::AgentUpdated { agent } = &*event {
+        if let Event::AgentUpdated { agent } = &event.event {
             return agent.clone();
         }
     };
@@ -544,6 +544,7 @@ fn format_tool_label_formats_paths_grep_and_bash_concisely() {
     assert_eq!(
         format_tool_label(
             "Read",
+            ToolKind::Read,
             &json!({"file_path": "/tmp/proj/src/a.rs"}),
             Some(root)
         ),
@@ -552,6 +553,7 @@ fn format_tool_label_formats_paths_grep_and_bash_concisely() {
     assert_eq!(
         format_tool_label(
             "Grep",
+            ToolKind::Search,
             &json!({"pattern": "pending", "path": "/tmp/proj/crates"}),
             Some(root)
         ),
@@ -560,6 +562,7 @@ fn format_tool_label_formats_paths_grep_and_bash_concisely() {
     assert_eq!(
         format_tool_label(
             "Bash",
+            ToolKind::Command,
             &json!({"command": "cargo test\necho done"}),
             Some(root)
         ),
@@ -568,9 +571,97 @@ fn format_tool_label_formats_paths_grep_and_bash_concisely() {
     assert_eq!(
         format_tool_label(
             "TaskUpdate",
+            ToolKind::Other,
             &json!({"taskId": "1", "status": "completed"}),
             Some(root)
         ),
         "TaskUpdate #1 completed"
     );
+}
+
+#[test]
+fn a_row_says_what_its_call_is_about() {
+    let row = |name: &str, kind, input| format_tool_label(name, kind, &input, Some("/p".as_ref()));
+    for (name, kind, input, want) in [
+        (
+            "NotebookEdit",
+            ToolKind::Edit,
+            json!({"notebook_path": "/p/a.ipynb", "new_source": "x"}),
+            "NotebookEdit a.ipynb",
+        ),
+        (
+            "Glob",
+            ToolKind::Search,
+            json!({"pattern": "*.rs"}),
+            "Glob \"*.rs\"",
+        ),
+        (
+            "WebSearch",
+            ToolKind::Web,
+            json!({"query": "rust gpui"}),
+            "WebSearch rust gpui",
+        ),
+        (
+            "WebFetch",
+            ToolKind::Web,
+            json!({"url": "https://a.b", "prompt": "Sum up"}),
+            "WebFetch https://a.b",
+        ),
+        (
+            "web_search",
+            ToolKind::Web,
+            json!({"query": "rust", "url": "https://a.b"}),
+            "web_search rust",
+        ),
+        (
+            "ToolSearch",
+            ToolKind::Other,
+            json!({"query": "select:TaskUpdate", "max_results": 1}),
+            "ToolSearch select:TaskUpdate",
+        ),
+        (
+            "TaskCreate",
+            ToolKind::Other,
+            json!({"subject": "read files", "description": "Read a and b"}),
+            "TaskCreate read files",
+        ),
+        (
+            "TaskUpdate",
+            ToolKind::Other,
+            json!({"taskId": 2, "subject": "read more"}),
+            "TaskUpdate #2",
+        ),
+        (
+            "Agent",
+            ToolKind::Agent,
+            json!({"description": "count", "prompt": "Count all"}),
+            "Agent count",
+        ),
+        (
+            "AskUserQuestion",
+            ToolKind::Question,
+            json!({"questions": []}),
+            "AskUserQuestion",
+        ),
+        ("Bash", ToolKind::Command, json!({}), "Bash"),
+    ] {
+        assert_eq!(row(name, kind, input), want);
+    }
+}
+
+#[test]
+fn a_row_of_an_agent_inside_the_cli_is_worded_by_its_kind() {
+    let call = SubagentToolUseLine {
+        parent_tool_use_id: "a".into(),
+        tool_use_id: "b".into(),
+        name: "shell".into(),
+        kind: ToolKind::Command,
+        input: json!({"command": "cargo test\necho done"}),
+        model: None,
+        agent_id: None,
+        subagent_type: None,
+        task_description: None,
+    };
+    let agent = turn().on_subagent_tool_use(&call, None, 1).unwrap();
+    assert_eq!(agent.recent_tools, ["shell cargo test"]);
 }

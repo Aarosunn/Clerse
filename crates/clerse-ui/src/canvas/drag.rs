@@ -11,6 +11,7 @@ use crate::canvas::landing::Held;
 use crate::canvas::paint::size_f;
 use crate::canvas::relax::{self, Heading, Mover};
 use crate::canvas::resize::Resize;
+use crate::canvas::room::Shift;
 use crate::canvas::scene::{Rect, SectionId, Win, WinId, WinKind};
 use crate::canvas::section::{self, Drawn, GutterId};
 use crate::chat::live::Live;
@@ -73,6 +74,7 @@ pub struct SectionHold {
     pub from: Point<Pixels>,
     pub heading: Heading,
     pub moved: bool,
+    pub slid: Option<Shift>,
 }
 
 impl SectionHold {
@@ -82,7 +84,8 @@ impl SectionHold {
         match self.grip {
             Grip::Move => {
                 let f = self.pressed.frame();
-                let title = (f.x + d.0, f.y + d.1 - SECTION_TAB);
+                let aside = self.slid.map_or(0., Shift::by);
+                let title = (f.x + aside + d.0, f.y + d.1 - SECTION_TAB);
                 let (x, y) = keep_reachable(title, f.w, view);
                 SectionLayout {
                     x: s.x + f64::from(x - f.x),
@@ -212,6 +215,7 @@ impl Workbench {
             from,
             heading: Heading::default(),
             moved: false,
+            slid: None,
         })));
     }
 
@@ -229,10 +233,13 @@ impl Workbench {
         let Some(s) = l.sections.iter().find(|s| s.id == id).cloned() else {
             return;
         };
-        self.motion.finish();
-        self.select_pressed(s.layout.root, cx);
+        if hit != SectionHit::Pin {
+            self.motion.finish();
+            self.select_pressed(s.layout.root, cx);
+        }
         let double = e.click_count == 2;
         let grip = match hit {
+            SectionHit::Pin => return self.toggle_pin(s.layout.root, window, cx),
             SectionHit::Title if double => {
                 let root = s.layout.root;
                 return self.start_chat_rename(root, FieldAt::Section(root), window, cx);
@@ -310,8 +317,11 @@ impl Workbench {
                 }
                 s.moved = true;
                 if s.grip == Grip::Move {
-                    let chat = s.pressed.layout.root as WinId;
-                    self.motion.lift(chat, now);
+                    let root = s.pressed.layout.root;
+                    self.motion.lift(root as WinId, now);
+                    if let Source::Live(l) = &mut self.source {
+                        s.slid = l.ui.slid.take(root).or(s.slid);
+                    }
                 }
                 let d = (d.0 / zoom, d.1 / zoom);
                 s.heading.feed(d.0, d.1);
@@ -380,7 +390,12 @@ impl Workbench {
                 Hold::Resize(r) => {
                     l.ui.win_size.remove(&r.id);
                 }
-                Hold::Section(_) => l.ui.section_hold = None,
+                Hold::Section(s) => {
+                    l.ui.section_hold = None;
+                    if let Some(to) = s.slid {
+                        l.ui.slid.put_back(s.pressed.layout.root, to);
+                    }
+                }
             }
             l.dirty = true;
         }
@@ -439,6 +454,7 @@ mod tests {
             home,
             open,
             views: vec![],
+            flows: false,
         }
     }
 
@@ -449,6 +465,7 @@ mod tests {
             from: Point::default(),
             heading: Heading::default(),
             moved: true,
+            slid: None,
         }
     }
 
@@ -484,7 +501,7 @@ mod tests {
     #[test]
     fn a_grown_section_pushes_its_neighbour() {
         let a = drawn(0, 1, &[], 0., 0.);
-        let b = drawn(1, 20, &[], a.layout.w + 80. - 28., 0.);
+        let b = drawn(1, 20, &[], a.layout.w + 80., 0.);
         let far = drawn(2, 30, &[], 0., 5000.);
         let grown = section::drag_edges(&a.layout, (100., 0.));
         let mover = Mover {

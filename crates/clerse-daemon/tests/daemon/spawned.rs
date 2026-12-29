@@ -2,6 +2,7 @@
 //! chat prints the call; the test is that CLI's MCP client: it starts the relay from the chat's own
 //! command line, as Claude does.
 
+use crate::agents::{line_where, told_of_agents};
 use crate::harness::*;
 use crate::own_turns::{agent_says, call, end, end_as, started};
 use crate::rough::ended as process_ended;
@@ -193,6 +194,42 @@ pub(crate) fn bash_line() -> String {
 }
 
 #[tokio::test]
+async fn every_event_of_an_agent_the_daemon_runs_names_the_agent() {
+    let input = count_files(2);
+    let env = chat(&[init_line(), spawn_line("t1", input.clone())], HOLD).await;
+    let mut c = env.client().await;
+    let child = [
+        init_line(),
+        assistant_text_line("Let me look."),
+        bash_line(),
+        started("s1", "b", "local_bash"),
+        tool_result_line("b"),
+        cost_line("Three files.", 0.25),
+    ];
+    second_account(&env, &mut c, &child, "").await;
+    let (_, root) = c.setup(&env.proj()).await;
+    calls(&mut c, root, "go", 1).await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let id = mcp.spawn(&input).await.unwrap();
+    let told = told_of_agents(&mut c).await;
+    let kinds: Vec<_> = told[&id].iter().map(String::as_str).collect();
+    let want = [
+        "assistant_delta",
+        "node_created",
+        "node_updated",
+        "result",
+        "shell_updated",
+        "tool_result",
+        "tool_use",
+    ];
+    assert_eq!((told.len(), &kinds[..]), (1, &want[..]));
+    let over = |v: &Value| v["event"] == "shell_updated" && v["shell"]["status"] != "running";
+    let over = line_where(&mut c, over).await;
+    assert_eq!(over["shell"]["status"], "stopped", "it ran on: {over}");
+    assert_eq!(over["from_agent"].as_i64(), Some(id), "{over}");
+}
+
+#[tokio::test]
 async fn a_child_runs_on_the_named_account_and_its_answer_comes_back() {
     let input = count_files(2);
     let env = chat(&[init_line(), spawn_line("t1", input.clone())], HOLD).await;
@@ -221,6 +258,7 @@ async fn a_child_runs_on_the_named_account_and_its_answer_comes_back() {
         assert!(argv.contains(said), "{said}: {argv}");
     }
     assert!(!argv.contains("--mcp-config"), "an agent starts none");
+    assert!(!argv.contains("--name"), "{argv}");
     let told = &log_of(&env, "stdin ")[0];
     let note = "You were started by another chat. Your last message is returned to it.";
     assert!(told.contains(note) && told.contains("How many files are here?"));
@@ -310,7 +348,7 @@ async fn the_fourth_is_refused_and_turn_slots_are_free() {
         ids.push(mcp.spawn(&task(n)).await.unwrap());
     }
     let full = mcp.spawn(&task(3)).await.unwrap_err();
-    assert!(full.contains("3 agents run already"), "{full}");
+    assert!(full.contains("3 agents run already in this chat"), "{full}");
     assert_eq!(agents(&mut c, root).await.len(), 3, "nothing was stored");
     let work = c.call("daemon.version", json!({})).await;
     assert_eq!((&work["turns"], &work["agents"]), (&json!(1), &json!(3)));
@@ -318,7 +356,13 @@ async fn the_fourth_is_refused_and_turn_slots_are_free() {
     let two = json!({"scope": "global", "key": "max_concurrent_turns", "value": 2});
     c.call("settings.set", two).await;
     let other = c.new_chat(pid).await;
-    c.start(other, "hi").await.unwrap();
+    calls(&mut c, other, "hi", 5).await;
+    let mut others = Mcp::start(&env.argv(1)).await;
+    for n in 0..3 {
+        others.spawn(&task(n)).await.unwrap();
+    }
+    let full = others.spawn(&task(3)).await.unwrap_err();
+    assert!(full.contains("3 agents run already in this chat"), "{full}");
     let third = c.new_chat(pid).await;
     let busy = c.start(third, "hi").await.unwrap_err();
     assert_eq!(busy.0, "busy");
@@ -396,6 +440,46 @@ async fn a_denied_call_starts_nothing_later_either() {
 }
 
 #[tokio::test]
+async fn a_yes_starts_nothing_once_the_user_has_switched_it_off() {
+    let input = json!({"name": "n", "task": "t"});
+    let lines = [
+        init_line(),
+        spawn_line("t1", input.clone()),
+        asks_line("t1", input.clone()),
+    ];
+    let env = chat(&lines, HOLD).await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.start(root, "go").await.unwrap();
+    let ask = c.control_request().await;
+    setting(&mut c, "agents_may_start", json!(false)).await;
+    let yes = json!({"request_id": ask.request_id, "decision": "allow"});
+    c.call("permission.respond", yes).await;
+    let why = Mcp::start(&env.argv(0)).await.spawn(&input).await;
+    assert!(why.unwrap_err().contains("switched this off"));
+    assert!(agents(&mut c, root).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_switch_reaches_a_chat_whose_process_waits() {
+    let env = Env::new("resume").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let mut last = c.turn(root, "one").await;
+    let steps = [(json!(false), 4), (Value::Null, 5)];
+    for (turn, (set, tools)) in steps.into_iter().enumerate() {
+        setting(&mut c, "agents_may_start", set).await;
+        last = c.turn(last, "next").await;
+        assert_eq!(spawns(&env), turn + 2, "its list is another one");
+        let mut mcp = Mcp::start(&env.argv(turn + 1)).await;
+        let list = mcp.ask("tools/list", json!({})).await.unwrap();
+        assert_eq!(list["tools"].as_array().unwrap().len(), tools);
+    }
+    c.turn(last, "and on").await;
+    assert_eq!(spawns(&env), 3, "nothing changed");
+}
+
+#[tokio::test]
 async fn every_start_is_asked_for_and_names_its_account() {
     let input = json!({"name": "n", "task": "t", "account": 2});
     let lines = [
@@ -407,13 +491,8 @@ async fn every_start_is_asked_for_and_names_its_account() {
     let mut c = env.client().await;
     second_account(&env, &mut c, &[init_line(), result_line("ok")], "").await;
     let (project, root) = c.setup(&env.proj()).await;
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
-    db.execute(
-        "INSERT INTO allow_rules (project_id, driver, tool, created_at, kind)
-         VALUES (?1, 'claude', 'mcp__clerse__spawn_agent', 1, 'other')",
-        [project],
-    )
-    .unwrap();
+    let tool = "mcp__clerse__spawn_agent";
+    env.db().allow_rule(project, "claude", tool, "other");
     setting(&mut c, "model", json!("sonnet")).await;
     c.start(root, "go").await.unwrap();
     let ask = c.control_request().await;
@@ -501,16 +580,27 @@ async fn a_reply_gets_the_answers_of_its_present_chat_only() {
 #[tokio::test]
 async fn a_call_no_reply_made_is_refused() {
     let input = json!({"name": "n", "task": "asked for", "account": 9});
-    let env = chat(&[init_line(), spawn_line("t1", input.clone())], HOLD).await;
+    let mut pending = input.clone();
+    pending["task"] = "asked for too".into();
+    let lines = [
+        init_line(),
+        spawn_line("t1", input.clone()),
+        spawn_line("t2", pending),
+    ];
+    let env = chat(&lines, HOLD).await;
     let mut c = env.client().await;
     let (_, root) = c.setup(&env.proj()).await;
-    calls(&mut c, root, "go", 1).await;
+    let reply = calls(&mut c, root, "go", 2).await;
     let mut mcp = Mcp::start(&env.argv(0)).await;
-    let other = json!({"name": "n", "task": "something else"});
-    let why = mcp.spawn(&other).await.unwrap_err();
-    assert!(why.contains("no running reply"), "{why}");
     let why = mcp.spawn(&input).await.unwrap_err();
     assert!(why.contains("no agent can run on account 9"), "{why}");
+    let other = json!({"name": "n", "task": "something else"});
+    let mut call = std::pin::pin!(mcp.spawn(&other));
+    let early = timeout(Duration::from_secs(1), &mut call).await;
+    assert!(early.is_err(), "its line can still come: {early:?}");
+    c.call("turn.cancel", json!({"node_id": reply})).await;
+    let why = call.await.unwrap_err();
+    assert!(why.contains("no running reply"), "{why}");
     assert!(agents(&mut c, root).await.is_empty());
     assert_eq!(spawns(&env), 1);
 }
@@ -758,23 +848,63 @@ async fn a_btws_key_starts_nothing() {
     until("the btw starts", || spawns(&env) == 2).await;
     let mut mcp = Mcp::start(&env.argv(1)).await;
     let tools = mcp.ask("tools/list", json!({})).await.unwrap();
-    assert_eq!(tools["tools"].as_array().unwrap().len(), 2);
+    assert_eq!(tools["tools"].as_array().unwrap().len(), 5);
     let why = mcp.spawn(&input).await.unwrap_err();
     assert_eq!(why, "a side question cannot start agents");
+    let send = mcp
+        .call("send_message", json!({"to": root, "text": "t"}))
+        .await;
+    assert_eq!(
+        send.unwrap_err(),
+        "a side question cannot write to other chats"
+    );
     assert!(agents(&mut c, root).await.is_empty());
 }
 
 #[tokio::test]
 async fn with_no_agents_allowed_no_chat_has_the_tools() {
-    let env = Env::synthetic(&[init_line(), result_line("ok")]).await;
-    let mut c = env.client().await;
-    let (_, root) = c.setup(&env.proj()).await;
-    let first = c.turn(root, "one").await;
-    assert!(env.argv(0).contains("--mcp-config"));
-    setting(&mut c, "max_agents", json!(0)).await;
-    c.turn(first, "two").await;
-    assert_eq!(spawns(&env), 2, "the process that has them is not used");
-    assert!(!env.argv(1).contains("--mcp-config"));
+    for limit in ["max_agents", "max_agents_per_chat"] {
+        let env = Env::synthetic(&[init_line(), result_line("ok")]).await;
+        let mut c = env.client().await;
+        let (_, root) = c.setup(&env.proj()).await;
+        for action in ["write", "open", "branch"] {
+            setting(&mut c, &format!("agents_may_{action}"), json!(false)).await;
+        }
+        let first = c.turn(root, "one").await;
+        assert!(env.argv(0).contains("--mcp-config"));
+        setting(&mut c, limit, json!(0)).await;
+        let second = c.turn(first, "two").await;
+        assert_eq!(spawns(&env), 2, "{limit}: the process that has them stays");
+        assert!(!env.argv(1).contains("--mcp-config"), "{limit}");
+        setting(&mut c, limit, Value::Null).await;
+        setting(&mut c, "agents_may_start", json!(false)).await;
+        c.turn(second, "three").await;
+        let mut mcp = Mcp::start(&env.argv(2)).await;
+        let tools = mcp.ask("tools/list", json!({})).await.unwrap();
+        let tools = tools["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 1, "what was started before can be collected");
+        assert_eq!(tools[0]["name"], "agent_result");
+    }
+}
+
+#[tokio::test]
+async fn where_no_agent_may_run_a_chat_can_still_write() {
+    for limit in ["max_agents", "max_agents_per_chat"] {
+        let env = Env::synthetic(&[init_line(), result_line("ok")]).await;
+        let mut c = env.client().await;
+        let (_, root) = c.setup(&env.proj()).await;
+        setting(&mut c, limit, json!(0)).await;
+        c.turn(root, "one").await;
+        let mut mcp = Mcp::start(&env.argv(0)).await;
+        let tools = mcp.ask("tools/list", json!({})).await.unwrap();
+        let names = tools["tools"].as_array().unwrap().iter();
+        let names: Vec<_> = names.map(|tool| tool["name"].as_str().unwrap()).collect();
+        assert_eq!(
+            names,
+            ["send_message", "open_chat", "branch_chat", "agent_result"],
+            "{limit}"
+        );
+    }
 }
 
 const LATER: &str = "I've started a subagent and report when it is done.";

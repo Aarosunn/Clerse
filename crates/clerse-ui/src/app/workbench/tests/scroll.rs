@@ -3,15 +3,15 @@ use gpui::Bounds;
 
 const LINES: f32 = 3.;
 
-pub(super) fn notch(at: Point<Pixels>, by: Point<f32>) -> ScrollWheelEvent {
-    ScrollWheelEvent {
+pub(super) fn notch(at: Point<Pixels>, by: Point<f32>) -> ScrollEvent {
+    ScrollEvent {
         position: at,
         delta: ScrollDelta::Lines(by * LINES),
         ..Default::default()
     }
 }
 
-fn down(at: Point<Pixels>, notches: f32) -> ScrollWheelEvent {
+fn down(at: Point<Pixels>, notches: f32) -> ScrollEvent {
     notch(at, point(0., -notches))
 }
 
@@ -94,9 +94,7 @@ fn a_notch_back_from_either_end_of_a_chat_moves_it_a_whole_notch(cx: &mut TestAp
         cx.simulate_event(down(at, 1000.));
         says(&wb, cx, 20);
         advance_chats(cx, 3.);
-        let max = wb.read_with(cx, |t, cx| {
-            t.windows[&1].read(cx).scroll.max_offset().height
-        });
+        let max = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).scroll.max_offset().y);
         assert_eq!(chat_offset(&wb, 1, cx), -max, "at its end it follows");
     }
 }
@@ -261,12 +259,6 @@ fn bodies() -> Vec<Body> {
             lines: lines.into(),
             footer: None,
         },
-        Body::Unified {
-            path: "a.rs".into(),
-            rows: crate::derive::unified(&text(1), &text(2)).into(),
-            banner: None,
-            new_file: false,
-            hunks: Default::default(),
-        },
+        fixtures::diff("a.rs", crate::derive::unified(&text(1), &text(2)), 0),
     ]
 }

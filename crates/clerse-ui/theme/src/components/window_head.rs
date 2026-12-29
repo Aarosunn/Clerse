@@ -21,6 +21,7 @@ pub(super) struct Does {
     pub max: Option<ClickHandler>,
     pub close: Option<ClickHandler>,
     pub owner: Option<ClickHandler>,
+    pub edit: Option<ClickHandler>,
     pub mode: Option<RingHandler>,
     pub chips: Vec<RingHandler>,
 }
@@ -28,7 +29,7 @@ pub(super) struct Does {
 #[derive(Clone)]
 pub(super) struct Acts {
     does: Rc<RefCell<Does>>,
-    has: [bool; 10],
+    has: [bool; 11],
 }
 
 impl PartialEq for Acts {
@@ -49,6 +50,7 @@ impl Acts {
             does.max.is_some(),
             does.close.is_some(),
             does.owner.is_some(),
+            does.edit.is_some(),
             does.mode.is_some(),
         ];
         let does = match id {
@@ -109,6 +111,7 @@ fn look(card: bool, full: bool, clay: bool) -> HeadLook {
 pub(super) struct Head {
     pub id: Option<ElementId>,
     pub selected: bool,
+    pub agent: AgentLook,
     pub card: bool,
     pub full: bool,
     pub picked: bool,
@@ -176,6 +179,7 @@ impl Head {
         let (full_tab, card, look) = (self.full, self.card, self.look());
         let big = !full_tab && (self.selected || !card);
         let tab = folder_tab(look.tab, self.selected)
+            .agent(self.agent)
             .waiting(self.waiting)
             .viewer(card)
             .picked(self.picked)
@@ -214,7 +218,11 @@ impl Head {
         if self.clay {
             label = label.text_color(color(CLAY_INK));
         } else if !card {
-            label = label.text_color(color(CREAM));
+            let ink = match self.selected {
+                true => self.agent.colours().title,
+                false => CREAM,
+            };
+            label = label.text_color(color(ink));
         }
         let editing = field.is_some();
         let title = match (field, self.id.is_some(), self.acts.click(|a| &a.title_dbl)) {
@@ -348,6 +356,21 @@ impl Head {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextShown {
+    Rendered,
+    Source,
+}
+
+impl TextShown {
+    fn button(self, ink: u32) -> (Icon, u32, &'static str) {
+        match self {
+            TextShown::Rendered => (Icon::MsgEdit, ink, "Edit (or double-click the text)"),
+            TextShown::Source => (Icon::Eye, VIEW_CHAIN_ON, "Show it rendered (Esc)"),
+        }
+    }
+}
+
 #[derive(Clone, PartialEq)]
 pub(super) struct Buttons {
     pub id: Option<ElementId>,
@@ -357,6 +380,7 @@ pub(super) struct Buttons {
     pub chips: Vec<SideChip>,
     pub pill: Option<ModePill>,
     pub owner: Option<SharedString>,
+    pub shows: Option<TextShown>,
     pub chain: Option<bool>,
     pub tiled_view: bool,
     pub close: Option<Icon>,
@@ -377,20 +401,24 @@ impl Buttons {
         let look = look(self.card, self.full, self.clay);
         let id = self.id.clone().unwrap_or("frame".into());
         let button = |name: &'static str, i: Icon, ink: u32, lit: bool| {
-            ctl_box(look).id(name).group(name).keeps_press().child(
-                icon(i, u(look.glyph), color(ink))
-                    .when(!lit, |i| i.group_hover(name, |s| s.text_color(color(TEXT)))),
-            )
+            ctl_box(look, self.shown.agent)
+                .id(name)
+                .group(name)
+                .keeps_press()
+                .child(
+                    icon(i, u(look.glyph), color(ink))
+                        .when(!lit, |i| i.group_hover(name, |s| s.text_color(color(TEXT)))),
+                )
         };
         let chips = self.chips.iter().enumerate().map(|(i, c)| {
             let act = self.acts.ring(move |a| a.chips.get(i).cloned());
-            side_chip(c.clone(), act)
+            side_chip(c.clone(), self.shown.agent, act)
         });
         let pill = self.pill.clone().map(|p| {
             mode_pill(
                 format!("win-mode-{id}"),
                 p.label,
-                p.tone,
+                (p.tone, self.shown.agent),
                 Some(p.tip),
                 self.acts.ring(|a| a.mode.clone()),
             )
@@ -404,13 +432,14 @@ impl Buttons {
                 .on_click(h)
                 .into_any_element()
         });
-        let lead: Vec<AnyElement> = chips.chain(pill).chain(owner).collect();
-        let lead = (!lead.is_empty()).then(|| {
-            div()
-                .flex()
-                .items_center()
-                .gap(u(look.gap))
-                .children(lead)
+        let edit = (self.shows.zip(self.acts.click(|a| &a.edit))).map(|(shows, h)| {
+            let sel = format!("win-edit-{id}");
+            let (glyph, ink, tip) = shows.button(look.ink);
+            button("win-edit", glyph, ink, shows == TextShown::Source)
+                .debug_selector(move || sel)
+                .cursor_pointer()
+                .tooltip(text_tip(tip))
+                .on_click(h)
                 .into_any_element()
         });
         let (chain_on, chain_off) = if self.card {
@@ -424,11 +453,21 @@ impl Buttons {
                 .debug_selector(|| "win-link".to_string())
                 .into_any_element()
         });
-        let lead = if self.tiled_view {
-            link.take().or(lead)
-        } else {
-            lead
-        };
+        let link_first = link.take_if(|_| self.tiled_view);
+        let lead: Vec<AnyElement> = chips
+            .chain(pill)
+            .chain(owner)
+            .chain(edit)
+            .chain(link_first)
+            .collect();
+        let lead = (!lead.is_empty()).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(u(look.gap))
+                .children(lead)
+                .into_any_element()
+        });
         let close = (self.close.zip(self.acts.click(|a| &a.close))).map(|(i, h)| {
             let sel = format!("win-close-{id}");
             button("win-close", i, look.ink, false)

@@ -1,5 +1,6 @@
 use super::*;
 use crate::state::sentence;
+use clerse_math::doc::as_typed;
 use clerse_protocol::{Agent, Shell};
 
 pub(crate) fn plan_steps(tasks: &[PlanTask]) -> Vec<PlanStep> {
@@ -89,17 +90,34 @@ pub(crate) fn agent_name(driver: Driver) -> &'static str {
     }
 }
 
-pub(crate) fn plain_line(s: &str) -> String {
-    let hidden = |c: char| {
-        c.is_control()
-            || matches!(c, '\u{a0}' | '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}'
+fn is_hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{a0}' | '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}'
                 | '\u{1680}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}'
                 | '\u{2000}'..='\u{200f}' | '\u{2028}'..='\u{202f}' | '\u{205f}'..='\u{206f}'
                 | '\u{2800}' | '\u{3000}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
-    };
+}
+
+fn mark(s: &str, is_marked: impl Fn(char) -> bool) -> String {
     s.chars()
-        .map(|c| if hidden(c) { '\u{fffd}' } else { c })
+        .map(|c| if is_marked(c) { '\u{fffd}' } else { c })
         .collect()
+}
+
+pub(crate) fn plain_line(s: &str) -> String {
+    mark(s, is_hidden)
+}
+
+pub(crate) fn plain_command(s: &str) -> String {
+    let joins = |c| matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}');
+    let is_space = |c| {
+        matches!(
+            c,
+            '\n' | '\t' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+                ..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
+        )
+    };
+    mark(s, |c| is_hidden(c) && !joins(c) && !is_space(c))
 }
 
 pub(crate) fn plain_text(s: &str) -> String {
@@ -297,27 +315,17 @@ pub(super) fn card(
         ..opt("a", &always, false)
     };
     let deny_why = format!("deny and tell {who} why");
-    let mut options = match req.kind {
-        ToolKind::Command => vec![
-            opt("y", "allow once", front),
-            always,
-            opt("n", "deny", false),
-            opt("d", "defer", false),
-            opt("r", &deny_why, false),
-        ],
-        ToolKind::Edit => vec![
-            opt("y", "allow once", front),
-            always,
-            opt("n", "reject", false),
-            opt("d", "defer", false),
-        ],
-        _ => vec![
-            opt("y", "allow once", front),
-            always,
-            opt("n", "deny", false),
-            opt("d", "defer", false),
-        ],
+    let deny = match req.kind {
+        ToolKind::Edit => "reject",
+        _ => "deny",
     };
+    let mut options = vec![
+        opt("y", "allow once", front),
+        always,
+        opt("n", deny, false),
+        opt("d", "defer", false),
+        opt("r", &deny_why, false),
+    ];
     options.retain(|o| match o.key.as_ref() {
         "y" => req.allow.takes(clerse_protocol::Decision::Allow),
         "a" => req.allow.takes(clerse_protocol::Decision::AllowAlways),
@@ -551,7 +559,8 @@ fn answer_from_input(input: &Value) -> Option<String> {
 }
 
 pub(crate) fn title_of(prompt: &str) -> String {
-    let line = shown(prompt.trim().lines().next().unwrap_or("").trim());
+    let line = as_typed(prompt.trim().lines().next().unwrap_or("").trim());
+    let line = shown(&line);
     if line.chars().count() > 40 {
         let cut: String = line.chars().take(39).collect();
         format!("{}…", cut.trim_end())
@@ -590,8 +599,8 @@ pub fn branch_point(windows: &[Win], links: &[Link], win: WinId) -> Option<(WinI
     Some((link.from_win, link.from_item, BRANCH_POINT_TIP.to_string()))
 }
 
-fn edits_file(r: &ToolRow) -> bool {
-    matches!(r.verb.as_str(), "Edit" | "Write")
+fn edited_file(r: &ToolRow) -> bool {
+    r.state == ToolState::Done && matches!(r.verb.as_str(), "Edit" | "Write")
 }
 
 pub(crate) const CHANGED_BY_COMMANDS: &str = "Changed by commands";
@@ -639,14 +648,14 @@ pub(super) fn mark_shared_edits(windows: &mut [Win]) {
                 let mut paths = BTreeSet::new();
                 for it in items {
                     match it {
-                        Item::Tool(r) if edits_file(r) => {
+                        Item::Tool(r) if edited_file(r) => {
                             paths.insert(r.target.clone());
                         }
                         Item::Changed(c) => paths.extend(c.paths.iter().cloned()),
                         Item::ToolGroup(g) => paths.extend(
                             g.rows
                                 .iter()
-                                .filter(|r| edits_file(r))
+                                .filter(|r| edited_file(r))
                                 .map(|r| r.target.clone()),
                         ),
                         _ => {}
@@ -666,7 +675,7 @@ pub(super) fn mark_shared_edits(windows: &mut [Win]) {
             continue;
         };
         let mark = |r: &mut ToolRow| {
-            if edits_file(r) {
+            if edited_file(r) {
                 r.also = also_edited_by(&edits, id, &r.target);
             }
         };
@@ -825,6 +834,7 @@ mod tests {
                 blocks,
                 attachments: vec![],
                 streaming: false,
+                fixes: None,
                 after: crate::canvas::scene::After {
                     tools,
                     ..Default::default()

@@ -1,4 +1,5 @@
-use super::{DbResult, migrate};
+use super::DbResult;
+use super::schema::migrate;
 use rusqlite::Connection;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
@@ -82,12 +83,24 @@ pub(super) fn put_aside(conn: Connection, path: &Path) -> DbResult<PathBuf> {
 mod tests {
     use super::super::{MIGRATIONS, Store};
     use super::*;
+    use rusqlite::types::Value;
 
     const FIRST: &str = include_str!("old/v0.2.0-dev.sql");
+    const ROWS_OF_V0_2_1: &str = include_str!("old/v0.2.1.sql");
 
     const RELEASED: [Option<u64>; MIGRATIONS.len()] = [
         Some(0xa502_1ab1_0544_76ae),
         Some(0x7d17_caf0_1286_bdaf),
+        Some(0xaac4_078c_9818_08b4),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
         None,
     ];
 
@@ -189,5 +202,102 @@ mod tests {
             assert_eq!(store.put_aside(), None);
             assert_eq!(store.list_projects().unwrap().len(), 1);
         }
+    }
+
+    fn keys(db: &Connection) -> BTreeMap<String, String> {
+        let sql = "SELECT t.name, group_concat(c.name) FROM sqlite_schema t, pragma_table_info(t.name) c
+                   WHERE t.type = 'table' AND t.name NOT LIKE 'sqlite_%' AND c.pk > 0 GROUP BY t.name";
+        let mut stmt = db.prepare(sql).unwrap();
+        let all = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        all.map(Result::unwrap).collect()
+    }
+
+    type Cells = BTreeMap<(String, String, String), Value>;
+
+    fn cells(db: &Connection, keys: &BTreeMap<String, String>) -> Cells {
+        let mut all = Cells::new();
+        for (table, key) in keys {
+            let sql = format!("SELECT json_array({key}), * FROM {table}");
+            let mut stmt = db.prepare(&sql).unwrap();
+            let names: Vec<String> = stmt.column_names().map(Into::into).collect();
+            let mut rows = stmt.query([]).unwrap();
+            while let Some(r) = rows.next().unwrap() {
+                let row: String = r.get(0).unwrap();
+                for (i, column) in names.iter().enumerate().skip(1) {
+                    let at = (table.clone(), column.clone(), row.clone());
+                    all.insert(at, r.get(i).unwrap());
+                }
+            }
+        }
+        all
+    }
+
+    fn assert_a_lost_or_swapped_column_would_show(db: &Connection, cells: &Cells) {
+        let mut columns: BTreeMap<(&str, &str), Vec<&Value>> = BTreeMap::new();
+        for ((table, column, _), value) in cells {
+            columns.entry((table, column)).or_default().push(value);
+        }
+        let tables: BTreeSet<&str> = columns.keys().map(|(table, _)| *table).collect();
+        assert_eq!(tables.len(), 17, "tables with a row: {tables:?}");
+        for ((table, column), values) in &columns {
+            let sql =
+                "SELECT ifnull(dflt_value, 'NULL') FROM pragma_table_info(?1) WHERE name = ?2";
+            let unset: String = db.query_row(sql, [table, column], |r| r.get(0)).unwrap();
+            let sql =
+                format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE {column} IS NOT ({unset}))");
+            let is_set: bool = db.query_row(&sql, [], |r| r.get(0)).unwrap();
+            assert!(is_set, "{table}.{column} is {unset} in every row");
+            let twin = (columns.iter())
+                .find(|((t, c), v)| t == table && c != column && *v == values)
+                .map(|((_, c), _)| c);
+            assert_eq!(twin, None, "{table}.{column} has the same values");
+        }
+    }
+
+    #[test]
+    fn a_database_of_v0_2_1_keeps_every_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("canvas.db");
+        let db = Connection::open(&path).unwrap();
+        migrate(&db, &MIGRATIONS[..3]).unwrap();
+        db.pragma_update(None, "foreign_keys", "ON").unwrap();
+        db.execute_batch(&format!(
+            "BEGIN; PRAGMA defer_foreign_keys = ON; {ROWS_OF_V0_2_1} COMMIT;"
+        ))
+        .unwrap();
+        let keys = keys(&db);
+        let mut before = cells(&db, &keys);
+        assert_a_lost_or_swapped_column_would_show(&db, &before);
+        let moved = r#"["project:2","folder_claude"]"#;
+        let mut old =
+            |column: &str| before.remove(&("settings".into(), column.into(), moved.into()));
+        let [scope, key, answer] = ["scope", "key", "value_json"].map(&mut old);
+        assert_eq!(scope, Some(Value::Text("project:2".into())));
+        assert_eq!(key, Some(Value::Text("folder_claude".into())));
+        drop(db);
+
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.put_aside(), None);
+        let after = cells(&store.db(), &keys);
+        let lost: Vec<String> = (before.iter())
+            .filter(|(at, was)| after.get(at) != Some(was))
+            .map(|(at, was)| {
+                let (table, column, row) = at;
+                let now = after.get(at).map_or("gone".into(), |v| format!("{v:?}"));
+                format!("{table}.{column}, row {row}: was {was:?}, is {now}")
+            })
+            .collect();
+        assert!(
+            lost.is_empty(),
+            "a migration loses what a user of v0.2.1 has. Keep it; if it moved, take it out of \
+             `before` and check it at its new place:\n{}",
+            lost.join("\n")
+        );
+        let answers = "SELECT path, driver, answer_json FROM folder_answers";
+        let row = |r: &rusqlite::Row| Ok((r.get(0)?, r.get(1)?, r.get(2)?));
+        let there: (String, String, Value) = store.db().query_row(answers, [], row).unwrap();
+        let (path, driver, now) = there;
+        assert_eq!((&*path, &*driver), ("/work/one", "claude"));
+        assert_eq!(Some(now), answer, "to the byte");
     }
 }

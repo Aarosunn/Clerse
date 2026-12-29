@@ -19,6 +19,7 @@ mod errors;
 mod execution;
 mod features;
 mod in_time;
+use execution::start::AgentLimits;
 use in_time::{InOrder, LockOrder};
 mod lock;
 #[doc(hidden)]
@@ -27,26 +28,36 @@ pub mod memory;
 mod program;
 
 use clerse_protocol::{
-    AgentStatus, ErrorCode, Event, NodeId, NodeStatus, ProjectId, RpcError, Work,
+    AgentStatus, ErrorCode, Event, EventMsg, NodeId, NodeStatus, ProjectId, RpcError, Work,
 };
+use std::collections::HashSet;
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::{Notify, broadcast};
+use tokio::sync::{Notify, broadcast, oneshot};
 use tokio::task::JoinSet;
 
 pub use communication::agent_socket::{RELAY_ARG, relay as relay_agent_tools};
 pub use drivers::process::guard::{GUARD_ARG, guard_with, run as guard};
 pub use drivers::process::scrub_inherited_env as scrub_claude_env;
 pub use drivers::{acp::command::found as find_agy, codex::command::found as find_codex};
+pub use features::open_sessions::others_with_session_open;
+pub use features::session_messages::{
+    LeftRow, SessionMessage, SessionMessages, SessionRead, SessionReply, SessionSaid,
+    read_session_messages,
+};
 pub use features::transcripts::transcripts_dir;
+pub use features::trash::{
+    SeenSession, Trash, Trashed, TrashedSession, WipedSession, look_at_session, trash_session,
+};
 
 pub type FindBin = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 
 pub struct Config {
     pub socket: PathBuf,
     pub db_path: PathBuf,
+    pub clerse_home: PathBuf,
     pub claude_bin: PathBuf,
     pub codex_bin: Option<PathBuf>,
     pub find_agy: FindBin,
@@ -63,18 +74,20 @@ pub(crate) struct App {
     /// After `store`: fields drop in order, so the database is closed before the lock goes.
     _data_lock: Option<std::fs::File>,
     pub perms: control::permissions::Permissions,
-    pub events: broadcast::Sender<(ProjectId, Arc<Event>)>,
+    pub events: broadcast::Sender<(ProjectId, Arc<EventMsg>)>,
     workspace_changes: Mutex<()>,
-    view_changes: Mutex<std::collections::HashMap<clerse_protocol::ViewId, u64>>,
     account_changes: Mutex<()>,
     commands_changes: Mutex<()>,
     mode_changes: Mutex<()>,
     clear_changes: Mutex<()>,
+    link_changes: Mutex<()>,
+    pub(crate) looked_at: features::canvas_chats::LookedAt,
     pub(crate) canvases_stored: Mutex<std::collections::HashMap<ProjectId, u64>>,
     pub(crate) undo_order: tokio::sync::Mutex<()>,
     activity: Mutex<std::collections::HashMap<ProjectId, Option<i64>>>,
     turns: Mutex<Vec<ActiveTurn>>,
     turn_ended: Notify,
+    pub(crate) inbox_changed: Notify,
     pub(crate) asides: Mutex<std::collections::HashMap<clerse_protocol::AsideId, Arc<Notify>>>,
     pub(crate) describing: Mutex<std::collections::HashSet<NodeId>>,
     pub(crate) stop: Notify,
@@ -84,14 +97,19 @@ pub(crate) struct App {
     pub(crate) shells: features::shells::Shells,
     pub(crate) agents_running: Arc<AtomicU32>,
     pub(crate) folder_files: features::folder::Known,
+    pub(crate) folder_paths: in_time::Late,
     pub(crate) changing: features::changed::Running,
     pub(crate) looking: in_time::Late,
+    pub(crate) links: in_time::Late,
+    pub(crate) session_files: Mutex<features::session_files::OfEachProject>,
     pub(crate) folder_answered: Notify,
     pub(crate) limits_asked: features::usage::Asked,
     pub(crate) models_asked: features::models::Asked,
     pub(crate) contexts_asked: Mutex<std::collections::HashSet<NodeId>>,
     pub(crate) agent_server: Option<communication::agent_socket::Server>,
     pub(crate) agent_keys: Arc<communication::agent_socket::Keys>,
+    pub(crate) window_key: Option<String>,
+    pub(crate) at_the_door: Mutex<std::collections::VecDeque<oneshot::Sender<()>>>,
     pub claude_bin: PathBuf,
     pub codex_bin: Option<PathBuf>,
     pub(crate) find_agy: FindBin,
@@ -99,6 +117,7 @@ pub(crate) struct App {
     pub(crate) agy: drivers::acp::shared::Connections,
     pub transcripts_dir: PathBuf,
     pub data_dir: PathBuf,
+    pub(crate) clerse_home: PathBuf,
     pub(crate) started_at: i64,
     pub(crate) program: Option<program::Program>,
     tasks: Mutex<JoinSet<()>>,
@@ -109,6 +128,7 @@ struct ActiveTurn {
     reply: Option<NodeId>,
     cancel: Arc<Notify>,
     parent: Option<NodeId>,
+    reports_after: Option<NodeId>,
     starts_agents: bool,
     closed: bool,
 }
@@ -147,6 +167,13 @@ impl TurnSlot {
         }
     }
 
+    pub(crate) fn reports_after(&self, reply: NodeId) {
+        let mut turns = self.app.turns();
+        if let Some(t) = turns.iter_mut().find(|t| self.is(t)) {
+            t.reports_after = Some(reply);
+        }
+    }
+
     fn is(&self, t: &ActiveTurn) -> bool {
         Arc::ptr_eq(&t.cancel, &self.cancel)
     }
@@ -161,7 +188,12 @@ impl Drop for TurnSlot {
 }
 
 impl App {
-    pub(crate) fn emit(&self, project_id: ProjectId, event: Event) {
+    pub(crate) fn emit(&self, project_id: ProjectId, msg: impl Into<EventMsg>) {
+        let mut msg = msg.into();
+        if let Event::NodeCreated { node } | Event::NodeUpdated { node } = &msg.event {
+            msg.from_agent = node.content.agent_id;
+        }
+        let event = &msg.event;
         // Text deltas are not logged (ADR 0021).
         if !matches!(
             event,
@@ -171,20 +203,20 @@ impl App {
                 | Event::ToolOutput { .. }
                 | Event::AsideDelta { .. }
         ) {
-            self.log_event(&event);
+            self.log_event(event);
             self.worked.notify_one();
         }
         let node_change = matches!(
             event,
             Event::NodeCreated { .. } | Event::NodeUpdated { .. } | Event::NodeDeleted { .. }
         );
-        let goes_on = match &event {
+        let goes_on = match event {
             Event::NodeUpdated { node } if node.status == NodeStatus::Streaming => {
                 Some(node.created_at)
             }
             _ => None,
         };
-        let _ = self.events.send((project_id, Arc::new(event)));
+        let _ = self.events.send((project_id, Arc::new(msg)));
         if node_change && project_id != NO_PROJECT {
             self.note_activity(project_id, goes_on);
         }
@@ -247,7 +279,7 @@ impl App {
         &self,
     ) -> InOrder<std::sync::MutexGuard<'_, std::collections::HashMap<clerse_protocol::ViewId, u64>>>
     {
-        in_time::in_order(LockOrder::Views, || in_time::lock(&self.view_changes))
+        self.store.view_changes()
     }
 
     pub(crate) fn account_changes(&self) -> InOrder<std::sync::MutexGuard<'_, ()>> {
@@ -272,6 +304,10 @@ impl App {
 
     pub(crate) fn clear_changes(&self) -> InOrder<std::sync::MutexGuard<'_, ()>> {
         in_time::in_order(LockOrder::Clear, || in_time::lock(&self.clear_changes))
+    }
+
+    pub(crate) fn link_changes(&self) -> InOrder<std::sync::MutexGuard<'_, ()>> {
+        in_time::in_order(LockOrder::Links, || in_time::lock(&self.link_changes))
     }
 
     pub(crate) fn claim_turn(
@@ -301,20 +337,49 @@ impl App {
     pub(crate) fn claim_agent(
         self: &Arc<Self>,
         parent: NodeId,
-        max: usize,
+        limits: AgentLimits,
     ) -> Result<TurnSlot, RpcError> {
+        const WAIT: &str = "the most that can at once: wait until one has ended";
         let busy = |m: String| RpcError::new(ErrorCode::Busy, m);
+        let _clear_order = self.clear_changes();
+        let of_this_chat = self.agent_parents_in_chat_of(parent)?;
         let mut turns = self.turns();
         self.not_stopping()?;
         if !turns.iter().any(|t| t.starts_for(parent) && !t.closed) {
             return Err(busy("the reply that asked for it is over".into()));
         }
-        if turns.iter().filter(|t| t.parent.is_some()).count() >= max {
-            return Err(busy(format!(
-                "{max} agents run already, the most that can at once: wait until one has ended"
-            )));
+        let parents = || turns.iter().filter_map(|t| t.parent);
+        let in_chat = parents().filter(|p| of_this_chat.contains(p)).count();
+        for (running, most, each, here) in [
+            (in_chat, limits.in_chat, "in one chat", "in this chat"),
+            (
+                parents().count(),
+                limits.in_all,
+                "in all chats",
+                "in all chats",
+            ),
+        ] {
+            if running >= most {
+                return Err(busy(match most {
+                    0 => format!("no agent may start: the user has set the most {each} to 0"),
+                    1 => format!("1 agent runs already {here}, {WAIT}"),
+                    _ => format!("{most} agents run already {here}, {WAIT}"),
+                }));
+            }
         }
         Ok(self.add_turn(&mut turns, None, Some(parent)))
+    }
+
+    fn agent_parents_in_chat_of(&self, reply: NodeId) -> Result<HashSet<NodeId>, RpcError> {
+        let chat = features::mode::window_head(&self.store, reply)?;
+        let parents: HashSet<_> = self.turns().iter().filter_map(|t| t.parent).collect();
+        let mut in_chat = HashSet::from([reply]);
+        for parent in parents {
+            if self.store.window_head(parent).map_err(errors::internal)? == Some(chat) {
+                in_chat.insert(parent);
+            }
+        }
+        Ok(in_chat)
     }
 
     fn add_turn(
@@ -329,6 +394,7 @@ impl App {
             reply: None,
             cancel: cancel.clone(),
             parent,
+            reports_after: None,
             starts_agents: false,
             closed: false,
         });
@@ -418,8 +484,37 @@ impl App {
         self.cancel(|t| head.is_none() || t.window_head == head)
     }
 
+    pub(crate) fn windows_replying_at(&self, node: Option<NodeId>) -> Vec<NodeId> {
+        let replying = |node: Option<NodeId>| -> Vec<NodeId> {
+            let turns = self.turns();
+            let own = turns.iter().filter(|t| t.parent.is_none());
+            own.filter(|t| node.is_none() || t.reply == node || t.window_head == node)
+                .filter_map(|t| t.window_head)
+                .collect()
+        };
+        let found = replying(node);
+        match node {
+            Some(id) if found.is_empty() => {
+                let head = crate::features::mode::window_head(&self.store, id);
+                head.map_or(vec![], |head| replying(Some(head)))
+            }
+            _ => found,
+        }
+    }
+
+    pub(crate) fn is_told_to_end(&self, head: NodeId) -> bool {
+        let turns = self.turns();
+        turns
+            .iter()
+            .any(|t| t.window_head == Some(head) && t.closed)
+    }
+
     pub(crate) fn cancel_turn_of(&self, id: NodeId) -> bool {
         self.cancel(|t| t.reply == Some(id) || t.window_head == Some(id))
+    }
+
+    pub(crate) fn cancel_reports(&self, after: impl Fn(NodeId) -> bool) {
+        self.cancel(|t| t.reports_after.is_some_and(&after));
     }
 
     fn cancel(&self, which: impl Fn(&ActiveTurn) -> bool) -> bool {
@@ -507,6 +602,11 @@ impl App {
         })
     }
 
+    pub(crate) fn working_nodes(&self) -> Vec<NodeId> {
+        let turns = self.turns();
+        (turns.iter().filter_map(|t| t.window_head.or(t.reply))).collect()
+    }
+
     pub(crate) fn busy_windows(&self, nodes: &std::collections::HashSet<NodeId>) -> Vec<NodeId> {
         let turns = self.turns();
         (turns.iter().filter_map(|t| t.window_head))
@@ -532,16 +632,18 @@ impl App {
             perms: control::permissions::Permissions::default(),
             events: broadcast::channel(EVENTS_KEPT).0,
             workspace_changes: Mutex::new(()),
-            view_changes: Default::default(),
             account_changes: Mutex::new(()),
             commands_changes: Mutex::new(()),
             mode_changes: Mutex::new(()),
             clear_changes: Mutex::new(()),
+            link_changes: Mutex::new(()),
+            looked_at: Default::default(),
             canvases_stored: Default::default(),
             undo_order: Default::default(),
             activity: Mutex::new(Default::default()),
             turns: Mutex::new(Default::default()),
             turn_ended: Notify::new(),
+            inbox_changed: Notify::new(),
             asides: Mutex::new(Default::default()),
             describing: Mutex::new(Default::default()),
             stop: Notify::new(),
@@ -551,14 +653,19 @@ impl App {
             shells: Default::default(),
             agents_running: Default::default(),
             folder_files: Default::default(),
+            folder_paths: Default::default(),
             changing: Default::default(),
             looking: Default::default(),
+            links: Default::default(),
+            session_files: Default::default(),
             folder_answered: Notify::new(),
             limits_asked: Default::default(),
             models_asked: Default::default(),
             contexts_asked: Default::default(),
             agent_server: None,
             agent_keys: Default::default(),
+            window_key: None,
+            at_the_door: Default::default(),
             claude_bin: PathBuf::new(),
             codex_bin: None,
             find_agy: Arc::new(|| None),
@@ -566,6 +673,7 @@ impl App {
             agy: Default::default(),
             transcripts_dir: PathBuf::new(),
             data_dir: PathBuf::new(),
+            clerse_home: PathBuf::new(),
             tasks: Mutex::new(JoinSet::new()),
         }
     }
@@ -582,7 +690,7 @@ impl App {
 pub struct Handle {
     app: Arc<App>,
     accept: Vec<tokio::task::JoinHandle<()>>,
-    sockets: Vec<PathBuf>,
+    files: Vec<PathBuf>,
     _lock: std::fs::File,
 }
 
@@ -607,8 +715,8 @@ impl Handle {
         if let Err(e) = self.app.store.flush_live_text() {
             eprintln!("clerse-daemon: could not save streamed text: {e}");
         }
-        for socket in &self.sockets {
-            let _ = std::fs::remove_file(socket);
+        for file in &self.files {
+            let _ = std::fs::remove_file(file);
         }
     }
 }
@@ -629,7 +737,10 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     let data_dir = (config.db_path.parent()).map_or_else(PathBuf::new, PathBuf::from);
     create_private_dir(&data_dir, 0o700)?;
     let data_lock = lock::claim_data(&config.db_path, &config.socket).await?;
+    let key_file = clerse_protocol::key_path(&config.socket);
+    let window_key = clerse_protocol::make_key(&key_file).map_err(|e| lock::named(&key_file, e))?;
     let store = open_store(&config)?;
+    (store.remember_label(&drivers::claude::LABEL)).map_err(io::Error::other)?;
     let agents = config.agent_tools.and_then(|program| {
         communication::agent_socket::open(&program, &config.socket)
             .inspect_err(|e| eprintln!("clerse-daemon: chats cannot start agents: {e}"))
@@ -641,31 +752,35 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         _data_lock: Some(data_lock),
         program: program::Program::this(),
         agent_server,
+        window_key: Some(window_key),
         claude_bin: config.claude_bin,
         codex_bin: config.codex_bin,
         find_agy: config.find_agy,
         transcripts_dir: config.transcripts_dir,
         data_dir,
+        clerse_home: config.clerse_home,
         ..App::idle(store)
     });
-    features::transcripts::sweep_now(&app);
+    features::folder::resolve_old_answers(&app).map_err(|e| io::Error::other(e.message))?;
     features::transcripts::spawn_hourly_sweep(&app);
+    features::links::settle_all_at_start(&app);
     app.spawn(memory::give_back(app.clone()));
     app.spawn(execution::reply::save_running(app.clone()));
     app.spawn(execution::reply::keep_on_disk(app.clone()));
+    app.spawn(execution::inbox::run(app.clone()));
     app.worked.notify_one();
     drivers::codex::remove_old_files(&app);
     features::accounts::add_found(&app);
     features::accounts::tell_news(&app);
     use communication::{agent_socket, socket};
-    let mut sockets = vec![config.socket];
+    let mut files = vec![config.socket, key_file];
     let mut accept = vec![tokio::spawn(socket::accept_loop(
         app.clone(),
         listener,
         socket::serve,
     ))];
     if let (Some(server), Some(listener)) = (&app.agent_server, agent_listener) {
-        sockets.push(server.socket.clone().into());
+        files.push(server.socket.clone().into());
         let serve = agent_socket::serve;
         accept.push(tokio::spawn(socket::accept_loop(
             app.clone(),
@@ -673,10 +788,11 @@ pub async fn start(config: Config) -> io::Result<Handle> {
             serve,
         )));
     }
+    features::transcripts::sweep(app.clone()).await;
     Ok(Handle {
         app,
         accept,
-        sockets,
+        files,
         _lock: lock,
     })
 }
@@ -718,6 +834,7 @@ fn open_store(config: &Config) -> io::Result<data::store::Store> {
     let now = data::store::now_ms();
     (store.end_agents(None, AgentStatus::Stopped, now)).map_err(failed)?;
     features::shells::settle(&store, now).map_err(failed)?;
+    store.pause_waiting_inboxes().map_err(failed)?;
     let ended = store.fail_streaming_asides().map_err(failed)?;
     if ended > 0 {
         eprintln!("clerse-daemon: marked {ended} interrupted side question(s) as error");
@@ -745,9 +862,9 @@ pub(crate) fn private(path: &std::path::Path, mode: u32) -> io::Result<()> {
 
 pub async fn run(config: Config) -> io::Result<()> {
     let socket = config.socket.clone();
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let handle = start(config).await?;
     eprintln!("clerse-daemon: listening on {}", socket.display());
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
         _ = term.recv() => {}
@@ -758,15 +875,20 @@ pub async fn run(config: Config) -> io::Result<()> {
     Ok(())
 }
 
-const STORED_ELSEWHERE: [(&str, &str); 8] = [
+const STORED_ELSEWHERE: [(&str, &str); 13] = [
+    ("/chat", "repos"),
+    ("/inbox", "waiting"),
     ("/node", "content"),
     ("/aside", "content"),
     ("/view", "item"),
     ("/view", "call"),
+    ("/view", "plan"),
     ("", "text"),
     ("", "input"),
     ("", "content"),
     ("", "files"),
+    ("", "prompts"),
+    ("", "tasks"),
 ];
 
 #[cfg(test)]
@@ -837,6 +959,24 @@ mod tests {
     }
 
     #[test]
+    fn the_log_does_not_repeat_the_steps_of_a_plan() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = data::store::Store::open(&dir.path().join("e.db")).unwrap();
+        let app = App::for_test(store);
+        let mut events = app.events.subscribe();
+        let plan = serde_json::json!({
+            "event": "plan_updated",
+            "node_id": 7,
+            "tasks": [{"id": "1", "subject": "a step", "status": "pending"}],
+        });
+        app.emit(1, serde_json::from_value::<Event>(plan.clone()).unwrap());
+        let (_, told) = events.try_recv().unwrap();
+        assert_eq!(serde_json::to_value(&told.event).unwrap(), plan);
+        let logged = app.store.logged("plan_updated").unwrap();
+        assert_eq!(logged, [r#"{"event":"plan_updated","node_id":7}"#]);
+    }
+
+    #[test]
     fn a_workspace_runs_since_its_oldest_running_reply() {
         use clerse_protocol::{NodeContent, Role};
         let dir = tempfile::tempdir().unwrap();
@@ -847,7 +987,7 @@ mod tests {
         let mut heard = app.events.subscribe();
         let mut told = || {
             let events = std::iter::from_fn(|| heard.try_recv().ok());
-            let since = events.filter_map(|(_, e)| match *e {
+            let since = events.filter_map(|(_, e)| match e.event {
                 Event::ProjectActivity { running_since, .. } => Some(running_since),
                 _ => None,
             });
@@ -880,5 +1020,31 @@ mod tests {
         assert_eq!(told(), [Some(20)]);
         change(second, NodeStatus::Done);
         assert_eq!(told(), [None]);
+    }
+
+    #[test]
+    fn an_event_that_carries_a_node_names_the_agent_of_the_node() {
+        use clerse_protocol::{NodeContent, Role};
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::for_test(data::store::Store::open(&dir.path().join("e.db")).unwrap());
+        let project = app.store.add_project("/p", "p").unwrap().id;
+        let (role, content) = (Role::Assistant, NodeContent::default());
+        let mut node = (app.store)
+            .insert_node(project, None, role, NodeStatus::Done, content)
+            .unwrap();
+        let mut events = app.events.subscribe();
+        for agent in [Some(5), None] {
+            node.content.agent_id = agent;
+            let (created, updated) = (node.clone(), node.clone());
+            for event in [
+                Event::NodeCreated { node: created },
+                Event::NodeUpdated { node: updated },
+            ] {
+                app.emit(project, event.clone());
+                let (to, told) = events.try_recv().unwrap();
+                assert_eq!((to, &told.event), (project, &event));
+                assert_eq!(told.from_agent, agent, "{event:?}");
+            }
+        }
     }
 }

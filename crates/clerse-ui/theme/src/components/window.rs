@@ -87,6 +87,7 @@ pub(super) const fn close_tip(view: bool) -> &'static str {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct HeadButtons {
+    pub agent: AgentLook,
     pub fold: bool,
     pub folded: bool,
     pub arrows: bool,
@@ -103,6 +104,7 @@ pub(super) fn controls<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
     shown: HeadButtons,
 ) -> Div {
     let HeadButtons {
+        agent,
         fold,
         folded,
         arrows,
@@ -123,7 +125,7 @@ pub(super) fn controls<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
         } else {
             isz
         };
-        let b = ctl_box(look)
+        let b = ctl_box(look, agent)
             .child(icon(i, u(size), color(ink)).group_hover(name, |s| s.text_color(color(TEXT))));
         match (id, h) {
             (Some(win), Some(h)) => {
@@ -156,7 +158,7 @@ pub(super) fn controls<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
         .children(arrows.then(|| btn(Icon::Maximize2, "win-max", max_tip, max)))
 }
 
-pub(super) fn ctl_box(look: HeadLook) -> Div {
+pub(super) fn ctl_box(look: HeadLook, agent: AgentLook) -> Div {
     if let Some(size) = look.hit {
         return div()
             .size(u(size))
@@ -170,13 +172,14 @@ pub(super) fn ctl_box(look: HeadLook) -> Div {
         .flex_none()
         .p(u(look.btn_pad))
         .rounded(u(look.btn_radius))
-        .hover(|s| s.bg(color(WIN_CTL_HOVER)))
+        .hover(move |s| s.bg(color(agent.grey(WIN_CTL_HOVER))))
 }
 
 #[derive(IntoElement)]
 pub struct WindowFrame {
     id: Option<ElementId>,
     selected: bool,
+    agent: AgentLook,
     lead: TabLead,
     title: SharedString,
     meta: Option<SharedString>,
@@ -187,6 +190,7 @@ pub struct WindowFrame {
     on_close: Option<(Icon, ClickHandler)>,
     side_chips: Vec<(SideChip, RingHandler)>,
     on_owner: Option<(SharedString, ClickHandler)>,
+    on_edit: Option<(TextShown, ClickHandler)>,
     head_tips: Option<(&'static str, &'static str)>,
     mode_pill: Option<(ModePill, RingHandler)>,
     chain: Option<bool>,
@@ -220,6 +224,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
     WindowFrame {
         id: None,
         selected,
+        agent: AgentLook::Claude,
         lead: TabLead::Dot(DotState::None),
         title: title.into(),
         meta: None,
@@ -230,6 +235,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         on_close: None,
         side_chips: vec![],
         on_owner: None,
+        on_edit: None,
         head_tips: None,
         mode_pill: None,
         chain: None,
@@ -261,6 +267,10 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
 }
 
 impl WindowFrame {
+    pub fn agent(mut self, agent: AgentLook) -> Self {
+        self.agent = agent;
+        self
+    }
     pub fn waiting(mut self, on: bool) -> Self {
         self.waiting = on;
         self
@@ -358,6 +368,14 @@ impl WindowFrame {
         self.on_owner = Some((tip.into(), Rc::new(f)));
         self
     }
+    pub fn on_edit(
+        mut self,
+        shows: TextShown,
+        f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_edit = Some((shows, Rc::new(f)));
+        self
+    }
     pub fn head_tips(mut self, dash: &'static str, close: &'static str) -> Self {
         self.head_tips = Some((dash, close));
         self
@@ -448,6 +466,7 @@ pub fn window_shadow() -> Vec<gpui::BoxShadow> {
         offset: gpui::point(px(0.), px(8.)),
         blur_radius: px(20.),
         spread_radius: px(-2.),
+        inset: false,
     }]
 }
 
@@ -457,6 +476,7 @@ pub fn body_shadow(k: f32) -> Vec<gpui::BoxShadow> {
         offset: gpui::point(px(0.), px(BODY_SHADOW_Y * k)),
         blur_radius: px(BODY_SHADOW_BLUR * k),
         spread_radius: px(0.),
+        inset: false,
     }]
 }
 
@@ -466,6 +486,7 @@ fn fold_shadow(k: f32) -> Vec<gpui::BoxShadow> {
         offset: gpui::point(px(0.), px(FOLD_SHADOW_Y * k)),
         blur_radius: px(FOLD_SHADOW_BLUR * k),
         spread_radius: px(0.),
+        inset: false,
     }]
 }
 
@@ -475,6 +496,7 @@ pub fn expanded_shadow() -> Vec<gpui::BoxShadow> {
         offset: gpui::point(px(0.), px(18.)),
         blur_radius: px(60.),
         spread_radius: px(0.),
+        inset: false,
     }]
 }
 
@@ -506,7 +528,6 @@ pub(super) fn window_body(fill: u32, k: f32) -> Div {
         .shadow(body_shadow(k))
         .flex_1()
         .bg(color(fill))
-        .border_color(color(WINDOW_HAIRLINE))
         .rounded_tr(u(WINDOW_RADIUS))
         .rounded_br(u(WINDOW_RADIUS))
         .rounded_bl(u(WINDOW_RADIUS))
@@ -526,8 +547,12 @@ impl RenderOnce for WindowFrame {
         let th = look.tab;
         let waiting = self.waiting || self.pill == Some(Pill::Waiting);
         let fill = (self.fill).unwrap_or(if card { VIEWER_SURFACE } else { WINDOW });
+        let line = match self.clay && !card {
+            true => CLAY_HAIRLINE,
+            false => CHAT_LINE,
+        };
         let body = window_body(fill, k)
-            .when(self.clay && !card, |d| d.border_color(color(CLAY_HAIRLINE)))
+            .border_color(color(self.agent.grey(line)))
             .when(self.body_in < 1., |d| d.opacity(self.body_in))
             .when(self.folded, |d| {
                 d.shadow(fold_shadow(k))
@@ -579,6 +604,7 @@ impl RenderOnce for WindowFrame {
                 max: self.on_max.take(),
                 close: self.on_close.as_ref().map(|c| c.1.clone()),
                 owner: self.on_owner.as_ref().map(|o| o.1.clone()),
+                edit: self.on_edit.as_ref().map(|t| t.1.clone()),
                 mode: self.mode_pill.as_ref().map(|m| m.1.clone()),
                 chips: chips.iter().map(|c| c.1.clone()).collect(),
             },
@@ -592,11 +618,13 @@ impl RenderOnce for WindowFrame {
             chips: chips.iter().map(|c| c.0.clone()).collect(),
             pill,
             owner: (self.on_owner.take().filter(|_| named)).map(|o| o.0),
+            shows: self.on_edit.filter(|_| named).map(|t| t.0),
             chain: self.chain.filter(|_| self.id.is_some()),
             tiled_view: self.tiled_view,
             close,
             close_says: (self.head_tips).map_or(close_tip(view), |t| t.1),
             shown: HeadButtons {
+                agent: self.agent,
                 fold,
                 folded: self.folded,
                 arrows,
@@ -621,7 +649,7 @@ impl RenderOnce for WindowFrame {
             let n = shown.iter().filter(|&&b| b).count() as f32;
             let keep = look.right + n * (look.glyph + 2. * look.btn_pad + look.gap) - look.gap;
             tab_slot(
-                row.into_any_element(),
+                row.agent(self.agent).into_any_element(),
                 keep.max(0.) + pill_w + super::tab_row::ROW_CLEAR,
             )
             .into_any_element()
@@ -629,6 +657,7 @@ impl RenderOnce for WindowFrame {
             let folder = Head {
                 id: self.id.clone(),
                 selected: self.selected,
+                agent: self.agent,
                 card,
                 full: full_tab,
                 picked: self.picked,

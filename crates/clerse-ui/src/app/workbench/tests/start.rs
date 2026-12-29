@@ -75,6 +75,39 @@ fn the_splash_uncovers_the_canvas_whole_and_typing_goes_into_its_box(cx: &mut Te
 }
 
 #[gpui::test]
+fn escape_after_the_splash_and_before_the_canvas_stays_in_force(cx: &mut TestAppContext) {
+    let (wb, cx) = start(cx);
+    let add = Call::ProjectAdd {
+        path: FOLDER.into(),
+        collection_id: None,
+    };
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.on_connected();
+        });
+    });
+    answer(&wb, cx, Call::ProjectList {}, json!([]));
+    answer(&wb, cx, add, json!(crate::state::tests::project(1, "a")));
+    play(cx);
+    cx.simulate_keystrokes("space");
+    play(cx);
+    let state = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let m = &t.live_ref().unwrap().model;
+            (t.splash.is_some(), m.ready(), m.mode)
+        })
+    };
+    assert_eq!(state(cx), (false, false, crate::state::Mode::Normal));
+    cx.simulate_keystrokes("i");
+    assert_eq!(state(cx), (false, false, crate::state::Mode::Insert));
+    cx.simulate_keystrokes("escape");
+    answer(&wb, cx, Call::NodeList { project_id: 1 }, json!([]));
+    answer(&wb, cx, Call::CanvasGet { project_id: 1 }, json!(null));
+    play(cx);
+    assert_eq!(state(cx), (false, true, crate::state::Mode::Normal));
+}
+
+#[gpui::test]
 fn without_a_daemon_the_empty_canvas_says_why(cx: &mut TestAppContext) {
     let (wb, cx) = start(cx);
     assert!(cx.debug_bounds("canvas-no-daemon").is_none());

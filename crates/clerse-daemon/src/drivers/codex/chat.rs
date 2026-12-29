@@ -12,13 +12,14 @@ use super::wire::{Access, Answer, Input, TurnStart};
 use crate::App;
 use crate::control::permissions::{No, Say, Verdict};
 use crate::drivers::event::{AskId, BackgroundLine, DriverEvent, End, TurnEnd};
-use crate::drivers::{Gone, NotSent, Prompt, Purpose, Session, Setup, Stop, Users};
+use crate::drivers::{Folders, Gone, NotSent, Prompt, Purpose, Session, Setup, Stop, Users};
 use crate::features::accounts::{self, Cli};
 use crate::features::agent_tools::Given;
 use crate::features::attachments::text_block;
+use crate::features::figures::HOW_TO_DRAW;
 use crate::features::spawned::Calls;
 use clerse_protocol::{AttachmentKind, EndReason, PermissionMode};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::pin::pin;
 use std::sync::Arc;
@@ -30,8 +31,10 @@ use tokio::time::{Instant, timeout_at};
 
 mod events;
 mod open;
+mod rules;
 mod shells;
 use events::agent_started;
+use open::not_open;
 
 const STOP_LIMIT: Duration = Duration::from_secs(6);
 
@@ -59,8 +62,6 @@ const MAY_RUN: &str = "Codex did not confirm the Stop: this turn may still run a
 
 const GONE: &str = "Codex no longer asked this";
 
-const COMPACT: &str = "/compact";
-
 #[derive(Debug, PartialEq)]
 enum Phase {
     Idle,
@@ -73,6 +74,10 @@ enum Done {
     Started {
         n: u64,
         reply: Result<Option<String>, Error>,
+    },
+    NotTold {
+        n: u64,
+        error: Error,
     },
     Answered(Option<String>),
     NotSaid {
@@ -115,6 +120,7 @@ pub(crate) struct CodexSession {
     /// Codex said that the turn runs. Before that it refuses a Stop, although its reply to the
     /// message has named the turn already (ADR 0029).
     begun: bool,
+    told_figures: Option<bool>,
     stop_wanted: bool,
     stopping: bool,
     deaf: bool,
@@ -140,13 +146,15 @@ impl CodexSession {
     fn done(&mut self, done: Done) {
         match done {
             Done::Started { n, reply } if n == self.sent => self.replied(reply),
+            Done::NotTold { n, error } if n == self.sent => self.not_told(&error),
             Done::Answered(Some(warning)) => self.warn(warning),
             Done::NotSaid { ask, told_no, why } => {
                 (self.ready).push_back(DriverEvent::YesNotSaid { ask, told_no, why });
             }
             Done::Interrupted { n, reply: Err(e) } if n == self.sent => {
                 self.deaf |= matches!(e, Error::TimedOut { .. });
-                self.warn(format!("Codex did not take a Stop: {e}"));
+                let why = e.for_log("the agent");
+                self.warn(format!("Codex did not take a Stop: {why}"));
             }
             Done::EndAsked { id, reply } => self.end_asked(id, reply),
             Done::Looked {
@@ -155,6 +163,7 @@ impl CodexSession {
                 runs,
             } => self.looked(&thread, &asked, runs),
             Done::Started { .. }
+            | Done::NotTold { .. }
             | Done::Answered(None)
             | Done::Interrupted { .. }
             | Done::Asked => {}
@@ -162,6 +171,9 @@ impl CodexSession {
     }
 
     fn replied(&mut self, reply: Result<Option<String>, Error>) {
+        if reply.is_err() {
+            self.told_figures = None;
+        }
         match reply {
             Ok(Some(turn_id)) => self.started(turn_id),
             Ok(None) => {}
@@ -177,14 +189,52 @@ impl CodexSession {
                 );
             }
             Err(e) => {
-                self.leave_turn(Phase::Idle);
-                if let Some(thread) = &mut self.thread {
-                    thread.not_sent();
-                }
-                let why = self.app.codex.explain(&self.cli.bin, &e);
+                let why = self.not_sent(&e);
                 self.fail(EndReason::CliError, why);
             }
         }
+    }
+
+    fn not_sent(&mut self, e: &Error) -> String {
+        self.leave_turn(Phase::Idle);
+        if let Some(thread) = &mut self.thread {
+            thread.not_sent();
+        }
+        eprintln!("clerse-daemon: warn: {}", e.for_log("Codex"));
+        self.app.codex.explain(&self.cli.bin, e)
+    }
+
+    fn not_told(&mut self, e: &Error) {
+        self.told_figures = None;
+        if let Some(thread) = &mut self.thread {
+            thread.knows_rules = None;
+        }
+        if self.phase == Phase::Starting && !matches!(e, Error::Closed(_)) {
+            let why = self.not_sent(e);
+            let why = format!("Codex did not take the project's rules, so nothing was sent: {why}");
+            self.fail(EndReason::CliError, why);
+        }
+    }
+
+    fn rules_to_tell(
+        &mut self,
+        folders: &Folders,
+        compacts: bool,
+    ) -> Result<Option<Arc<str>>, String> {
+        let Some(thread) = &mut self.thread else {
+            return Ok(None);
+        };
+        if compacts {
+            thread.knows_rules = None;
+            return Ok(None);
+        }
+        let now = rules::not_read_by_codex(folders)?;
+        let new = now.filter(|now| thread.knows_rules.as_deref() != Some(now));
+        let new: Option<Arc<str>> = new.map(Arc::from);
+        if new.is_some() {
+            thread.knows_rules.clone_from(&new);
+        }
+        Ok(new)
     }
 
     fn leave_turn(&mut self, phase: Phase) {
@@ -273,21 +323,18 @@ impl CodexSession {
     }
 
     fn over(&mut self, end: ThreadEnd) {
-        let (reason, message) = match end {
-            ThreadEnd::Closed(exit) => {
-                let why = (self.app.codex).explain(&self.cli.bin, &Error::Closed(exit));
-                (EndReason::Crashed, why)
-            }
-            ThreadEnd::TooSlow => (
-                EndReason::Internal,
-                "Clerse read too slowly what Codex said".into(),
-            ),
-            ThreadEnd::Replaced => (
-                EndReason::Internal,
-                "this conversation was opened again elsewhere in Clerse".into(),
-            ),
+        let internal = |message: &str| Gone {
+            reason: EndReason::Internal,
+            message: message.into(),
+            log: None,
         };
-        self.end(Gone { reason, message });
+        self.end(match end {
+            ThreadEnd::Closed(exit) => not_open(&self.app, &self.cli, &Error::Closed(exit)),
+            ThreadEnd::TooSlow => internal("Clerse read too slowly what Codex said"),
+            ThreadEnd::Replaced => {
+                internal("this conversation was opened again elsewhere in Clerse")
+            }
+        });
     }
 
     fn end(&mut self, gone: Gone) {
@@ -364,13 +411,21 @@ impl Session for CodexSession {
                 return Ok(());
             }
         }
+        let compacts = super::is_compact(&prompt.text) && prompt.attachments.is_empty();
+        let rules = match self.rules_to_tell(&setup.folders, compacts) {
+            Ok(rules) => rules,
+            Err(why) => {
+                self.fail(EndReason::Internal, why);
+                return Ok(());
+            }
+        };
         if let Some(thread) = &mut self.thread {
             thread.sent();
         }
         self.sent += 1;
         self.phase = Phase::Starting;
         let (n, connection) = (self.sent, self.connection.clone());
-        if prompt.text.trim() == COMPACT && prompt.attachments.is_empty() {
+        if compacts {
             let thread = self.thread_id.clone();
             self.work.spawn(async move {
                 let reply = connection.compact(&thread).await.map(|()| None);
@@ -381,13 +436,20 @@ impl Session for CodexSession {
         if setup.model.is_some() {
             self.model = setup.model.clone();
         }
+        let was_told = self.told_figures.replace(setup.figures) == Some(setup.figures);
         let turn = TurnStart {
             thread_id: self.thread_id.clone(),
             input: input(prompt, &self.images),
             model: setup.model.clone(),
             effort: setup.effort.clone(),
+            context: (!was_told).then(|| context(setup.figures)),
         };
         self.work.spawn(async move {
+            if let Some(rules) = rules
+                && let Err(error) = connection.tell(&turn.thread_id, &rules).await
+            {
+                return Done::NotTold { n, error };
+            }
             Done::Started {
                 n,
                 reply: connection.start_turn(&turn).await.map(Some),
@@ -499,6 +561,7 @@ impl Session for CodexSession {
         self.end(Gone {
             reason: EndReason::Crashed,
             message: "this Codex conversation was ended".into(),
+            log: None,
         });
     }
 
@@ -510,7 +573,6 @@ impl Session for CodexSession {
         let default_again =
             |was: &Option<String>, now: &Option<String>| was.is_some() && now.is_none();
         was.cli == wanted.cli
-            && was.cwd == wanted.cwd
             && was.purpose == wanted.purpose
             && was.agent_tools == wanted.agent_tools
             && !default_again(&was.model, &wanted.model)
@@ -527,6 +589,13 @@ impl Session for CodexSession {
 
     fn agent_calls(&self) -> Option<&Arc<Calls>> {
         self.agent_tools.as_ref()?.calls.as_ref()
+    }
+}
+
+fn context(figures: bool) -> Value {
+    match figures {
+        true => json!({ "clerse_figures": { "kind": "application", "value": HOW_TO_DRAW } }),
+        false => json!({}),
     }
 }
 

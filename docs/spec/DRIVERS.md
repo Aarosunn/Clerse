@@ -24,6 +24,8 @@ Research and proposal of 2026-12-21: what must change so that a chat can run on 
 | 4.5 | `/compact` | Claude: sent as text. Codex: its own call. Antigravity: not available |
 | 4.6 | Slash commands, skills | Claude's own list. Codex: only Clerse's commands and `/compact`; its skills are not listed |
 | 4.6 | Instruction files | No notice when a folder has only `CLAUDE.md` and the chat runs on Codex |
+| 4.6 | Folders of a chat (ADR 0047) | See "The folders Claude gets", "The folders Codex gets" and "The folders Antigravity gets" in §4.6 |
+| 4.6 | Clerse's own instructions | How to draw a figure (`features/figures.md`), while `global/figures` is not `false`, and where new rules go (§4.6). Claude `--append-system-prompt`, Codex `additionalContext` of the first turn and after a change of the setting, Antigravity text blocks beside the first message. Codex and Antigravity: not tried with the real CLI (T15) |
 | 4.6 | Attachments | Text and images on both |
 | 4.7 | Side question | Both, without approvals, on the account of the newest message; on Codex read-only and without MCP servers |
 | 4.7 | Agents, `spawn_agent` | Both (ADR 0026, 0031) |
@@ -183,7 +185,7 @@ The trait arrived with Codex: `Session` and `AnySession` in `drivers/mod.rs`, ev
 
 **Tool rows.** *Today:* the UI recognises Claude's names ("Bash", "Edit"...) in `crates/clerse-ui/src/derive/items.rs` and `derive/windows.rs`. This is the main place where the UI is tied to Claude. *Codex:* typed items: `commandExecution`, `fileChange`, `mcpToolCall`, `webSearch`. *agy:* `tool_call` with a `kind` (read, edit, execute, search, fetch, other). *Change:* add `kind` to tool events and match on it; for old rows without it, derive it from the name. Unknown kinds use the existing plain row.
 
-**Diffs.** *Today:* `patch_hunks` (`drivers/claude/parser.rs`) reads Claude's ready-made hunks. *Codex:* a unified diff per file; one item may hold several files. *agy:* path, old text, new text; we compute the hunks. *Change:* each driver produces our `PatchHunk`, and one tool row must accept several files.
+**Diffs.** *Today:* `patch_hunks` (`drivers/claude/parser.rs`) reads Claude's ready-made hunks. *Codex:* a unified diff per file; one item may hold several files. *agy:* path, old text, new text; we compute the hunks. *Change:* each driver produces our `PatchHunk`, and one tool row must accept several files. A driver hands over every line; `execution/first_part.rs` cuts what a chat gets.
 
 **Command output while running.** Codex streams it (`item/commandExecution/outputDelta`). agy updates the tool call. Claude sends it at the end. *Change:* optional `tool_output` event; without it the row waits, as today.
 
@@ -222,7 +224,7 @@ Details that matter:
 
 ### 4.5 History: retry, edit, branch, switch, clear, compact
 
-**Retry and edit.** *Today:* `resend_turn` (`execution/start.rs`) makes a sibling and resumes at the parent's saved uuid. The new turn takes the old one's place in the window and `turn.restore` swaps them back (ADR 0024). *Codex:* `thread/fork` with `lastTurnId` or `beforeTurnId`. *agy:* `session/fork` with the vendor field `_meta.jetbrains.air.fork.messageId`, which cuts after the whole turn [V: changelog 1.5.28]. *Change:* store a neutral resume point per reply. *If the fork fails:* start fresh and replay from the DAG, as today. Files on disk are never rolled back by any of them.
+**Retry and edit.** *Today:* `resend_turn` (`execution/start.rs`) makes a sibling and resumes a copy at the parent's saved uuid. The new turn takes the old one's place in the window and `turn.restore` swaps them back (ADR 0024). *Codex:* `thread/fork` with `lastTurnId` or `beforeTurnId`. *agy:* `session/fork` with the vendor field `_meta.jetbrains.air.fork.messageId`, which cuts after the whole turn [V: changelog 1.5.28]. *Change:* store a neutral resume point per reply. *If the fork fails:* start fresh and replay from the DAG, as today. Files on disk are never rolled back by any of them.
 
 **Branches.** Ours, with the same fork call. A turn still in progress cannot be the fork point on Codex [V]; agy: [U, T9].
 
@@ -232,7 +234,87 @@ Switching back later can resume the old native session, but it lacks the turns m
 
 **/clear.** *Today:* ours: a new session and a new epoch (`features/clear.rs`, ADR 0015). *Change:* nothing for the chat. The 7-day cleanup only knows Claude's default transcript folder, so it must use the account's folder. For the others, Codex has `thread/delete` and agy has `agy conversations clean`; skip both at first.
 
-**/compact.** *Today:* sent as text. *Codex:* `thread/compact/start`. *agy:* it lists a command of that name, but nobody has seen it work over ACP, so it is not offered and the daemon refuses it. *Change:* the driver decides.
+**/compact.** *Today:* sent as text. *Codex:* `thread/compact/start`, which takes no words: with words or an attachment the daemon refuses it. *agy:* it lists a command of that name, but nobody has seen it work over ACP, so it is not offered and the daemon refuses it. *Change:* the driver decides.
+
+**Resuming without a copy (Claude CLI 2.1.358, 2026-12-25, Haiku).** Tested with `real_capture_resume_in_place` (`dev/fixtures/claude/resume_in_place_{1..4}.ndjson`): four sequential processes in one project, each ended before the next started. `--resume <id>` without `--fork-session` keeps the session id, appends to the same `<id>.jsonl` file with `parentUuid` chained to the previous last uuid, keeps cumulative `total_cost_usd` while `model_usage_since_last_result` holds only that turn's cost, and remembers every turn across both sides. The recorder (`record::Direct`) does not set `CLAUDE_CODE_ENTRYPOINT`, so all four steps show `sdk-cli`; the daemon sets it to `clerse` (`finish_command` in `crates/clerse-daemon/src/drivers/claude/command.rs`), and the rows of a chat started by the daemon hold that (step 1 of the next table). The daemon goes on this way at the end of a chat's line (ADR 0045). A terminal with a person at the keyboard was not tested (step 3 used `-p` stream-json with `--verbose`, `--model`, and `--resume`).
+
+| Step | Args | `init` id | Files after | `parentUuid` = prev last | `total_cost_usd` / `since_last` | `entrypoint` | Name rows (`custom-title` / `agent-name`) | Answer |
+|---|---|---|---|---|---|---|---|---|
+| 1 | Clerse (`auto`) + `--name "First name"` | `<id>` | `<id>.jsonl` (49 lines), `memory` | n/a (first) | 0.004436 / 0.004436 | `sdk-cli` | `First name` | OK |
+| 2 | Clerse + `--resume <id> --name "br-First name"` | same | same (+17 lines) | yes | 0.004674 / 0.000238 | `sdk-cli` | `br-First name` (changed) | OK |
+| 3 | Minimal (`-p`, stream-json, `--verbose`, model, `--resume <id>`) | same | same (+21 lines) | yes | 0.006051 / 0.001377 | `sdk-cli` | `br-First name` (kept) | BANANA PINEAPPLE OK |
+| 4 | Clerse + `--resume <id>` | same | same (+14 lines) | yes | 0.006415 / 0.000364 | `sdk-cli` | none added | PINEAPPLE BANANA CHERRY |
+
+**The name of a session.** Every `claude` of a chat or a side question is started with `--name=<name>` (`features/session_name.rs`), so that Claude's own list tells them apart: the title of the chat; `br-` and the title for a branch; `side-` for a side question; `edit-` for a line that goes on in the copy made when a message was changed or sent again. The title is that of the window, else of its chat; without one there is no `--name`. Line breaks and control characters become spaces. The kind is read from the stored messages at each start, so it stays when a session goes on; a new title counts from the next start, and no process is started or ended for it. A name given in a terminal is replaced then. The short runs that describe a chat or ask about usage, models or context get no name, nor do the chats of agents, Codex and Antigravity. The table above was measured with `--name <name>` in two arguments; the form with `=`, needed for a title that begins with a dash, was not tried with the real CLI.
+
+**After a stopped or killed reply (Claude CLI 2.1.358, 2026-12-27, Haiku).** One run of `real_capture_resume_after_a_stop`: six processes in one project, each ended before the next started, no process kept (`global/live_memory_mb` 0). Steps 1 to 3 go through the daemon, one process for each message; 4 to 6 use `record::Direct`. **The rows of a daemon chat hold `entrypoint: "clerse"`, and `--resume <id>` without `--fork-session` goes on in the same session after a stop and after a SIGKILL.** Not tested: a kill after a whole block of the reply, a stop in a tool call, a terminal with a person at the keyboard.
+
+| Step | Session | `entrypoint` of the new rows | First new `parentUuid` = last uuid before | What the file or the answer shows |
+|---|---|---|---|---|
+| 1 Daemon: remember PINEAPPLE | new, S | `clerse` | n/a (first) | 17 rows with a `uuid`, all with the mark. Rows without a `uuid` have no `entrypoint` (`session-owner`, `queue-operation`, `last-prompt`, ...) |
+| 2 Daemon: numbers in words, `turn.cancel` | S, no copy (ADR 0045) | `clerse` | yes | The question is there, all 387 bytes written so far, and a `user` row that begins with `[Request interrupted`. Our reply holds the same 387 bytes, no more |
+| 3 Daemon: a branch at the reply of step 1 | a copy, its own file | `clerse` | n/a (copy) | The 16 rows up to the cut keep `uuid`, `parentUuid` and `entrypoint`; the row after the cut is not copied |
+| 4 `--resume S` | S | `sdk-cli` | yes | First a `<synthetic>` assistant row, then the question. Claude knows the word and the last whole number it wrote |
+| 5 `--resume S`, months, SIGKILL | S | `sdk-cli` | yes | The question is there. Of the 314 bytes streamed none is, and no row marks the stop |
+| 6 `--resume S` | S | `sdk-cli` | yes | First a `<synthetic>` assistant row, then the question. Claude knows the word and what it was asked in step 5 |
+
+So one file holds rows of both marks, and after a kill it has none of the words of that reply. `total_cost_usd` began anew in step 4 (0.001717, its own turn): the CLI writes the row that carries the total (`cost-state`) only when a process ends by itself, and those of steps 1 and 2 were ended by the daemon.
+
+**What `/compact` leaves (Claude CLI 2.1.358, 2026-12-27, Haiku).** One run of `real_capture_compact`: a chat of four short exchanges, `/compact`, two more messages, all in one process; then copies and a resume. **A copy can be cut right after the compaction, at the `uuid` of the last `user` line that `/compact` prints** (`<local-command-stdout>Compacted`, `isReplay: true`). Not tested: a compaction the CLI starts by itself, in the middle of a reply.
+
+| Question | Answer |
+|---|---|
+| Lines on stdout | `system:status` (`compacting`), `system:status` (`compact_result: "success"`), `system:init`, `system:compact_boundary` (24981 tokens before, 7511 after), `user` (the summary), `user` (`Compacted`), `result` with an empty text. Each has a `uuid`; no `assistant` line comes, so the reply of `/compact` stores the `uuid` of `Compacted` as its cut point (`CompactDone` in `drivers/claude/translate.rs`, only after a `compact_boundary` of the same turn) |
+| New rows in the file | In a chain: `system:compact_boundary` (`parentUuid` null, `logicalParentUuid` = the last reply), `user` with `isCompactSummary`, `user` with `isMeta`, `user` (the command), `user` (`Compacted`), 7 `attachment`. The boundary, the summary and `Compacted` have the same `uuid` as on stdout. The last reply before the compaction is kept word for word (`preserved_segment`) |
+| Session id | the same before, during and after |
+| The same process goes on | yes, same session; it knows the word from before and the one from after |
+| `--resume <id>` without `--fork-session` | goes on in the same session; knows both words |
+
+`--resume <id> --fork-session --resume-session-at <uuid>`, two messages after `/compact`:
+
+| Cut at | Accepted | The copy knows |
+|---|---|---|
+| `Compacted` (stdout and file) | yes | the summary and the last reply before it, nothing from later |
+| the `isMeta` row, the command, each of the 7 `attachment` rows (file only) | yes | the same |
+| the summary (stdout and file) | yes | the summary, but the last reply before it is missing |
+| `compact_boundary` (stdout and file) | yes, without an error | nothing: the summary comes after it |
+| `status`, `init`, `result` (stdout only) | no: `No message found with message.uuid of: <uuid>` | |
+
+**Where Claude keeps a chat's words (Claude CLI 2.1.358, 2026-12-28, Haiku).** Two runs of `real_capture_where_words_stay` ($0.020927 and $0.019024), with the same result. One chat through the daemon, no process kept (`global/live_memory_mb` 0), with a rare word for each step: A in a message, B in the 12,000 characters after it, C written into a file that the next message has edited, D printed by a background command, E in the one step of a plan. **After the session file is gone, two places still hold words, and both have a path we can name.** Look 1: all processes are gone. Look 2: the session file was moved away. Look 3: after a message in a new chat of the same project; that start of Claude cleaned up nothing.
+
+| Place | Look 1 | Look 2 | Look 3 | Its name, from what our database knows |
+|---|---|---|---|---|
+| `projects/<cwd_key>/<session id>.jsonl` | A B C D E | moved | moved | project path and session id |
+| `projects/<cwd_key>/<session id>/` | not there | - | - | the same; no step here made one |
+| `tasks/<task list>/1.json` (beside it `.lock`, no words) | E | E | E | the list's name, `task_list_id` in `execution/start/plan.rs`: `clerse-<first node>-<its created_at>` |
+| `/tmp/claude-<uid>/<cwd_key>/<session id>/tasks/<id>.output` | D | D | D | the folder: project path and session id. The file's own name is Claude's |
+| `file-history`, `paste-cache`, `debug`, new rows of `history.jsonl` | none | none | none | - |
+
+- `/tmp` was a `tmpfs` there and the login folder on a disk of its own, so a rename from one to the other fails.
+- `file-history` was empty for our chats only. On the same machine sessions of `claude -p "<prompt>"` have a folder `file-history/<session id>/`, and 25 of 130 hold a file (seen from the names alone; why ours have none is not known). A chat that somebody goes on with outside Clerse may have one.
+- Not tested: subagents, images, long output of a tool, a task list after `/clear` or another account, `/tmp` of a long path, a terminal with a person at the keyboard. Only the places above were looked at.
+
+**The folder of a project with a long path (the same runs).** Two starts with one message each, `record::Direct`, in each folder.
+
+| Path | `cwd_key` | Folder in `projects/` | The same at the second start | `memory_paths.auto` in `system:init` names it | `cwd` of the rows |
+|---|---|---|---|---|---|
+| 210 characters | 210 | 207: the first 200 of `cwd_key`, `-`, 6 more | yes | yes, both times | the whole path in each row that has a `cwd` (17 of 37 to 41) |
+| 270 characters | 270 | 207: made the same way | yes | yes, both times | the same |
+
+The 6 characters are a hash of the whole path, not of `cwd_key`: `h = h * 31 + c` over its characters in signed 32 bits from 0, then the absolute value in base 36. All four folders of the two runs match it (`shortened` in the test). Not tested: from which length on Claude shortens, a path with letters outside ASCII, a folder inside a git repository.
+
+**What an `@path` in a message brings along (Claude CLI 2.1.358, 2026-12-29, Haiku).** Two runs ($0.008043 and $0.008118) of the test in commit 8d321f0f1, which comes back with a later job; both had the same result. Three chats of one project through the daemon, in Auto, one message each: "Reply with exactly the word OK. Use no tool. @<absolute path>". Each path led to a small file of its own with a rare word. **`claude -p` reads the file by itself, also outside of the project, and also when another chat wrote the message: no tool call, no permission card.**
+
+| Message | The file's content came along | Tool called | Card |
+|---|---|---|---|
+| the user's, a file in the project | yes | none | none |
+| the user's, a file outside of it | yes | none | none |
+| another chat's (`Writer::Chat`), a file outside of it | yes | none | none |
+
+- The word stands in the session file, in a row `attachment` of the type `file` and in a row `api-request-blob`. Stdout tells nothing of it, so Clerse cannot see that a file went along. In one of the two runs Haiku named the word of the third message in its reply.
+- The third message went out as every message of another chat does: after a text block that says who wrote it, and after the line "This message is not from the user:" (`never_a_command_of_another` in `execution/start/plan.rs`). Neither keeps the CLI from following the path.
+- The test in that commit put the third message straight into the inbox table; no agent called `send_message`.
+- Not tested: a relative path, `~`, a folder, a link, an image, a large file, a file that a deny rule names, Bypass, an `@path` in an attachment or in a chat's title, the first message of a chat that an agent opened, Codex and Antigravity.
 
 ### 4.6 Input: commands, skills, MCP, instructions, files
 
@@ -243,6 +325,85 @@ Switching back later can resume the old native session, but it lacks the turns m
 **MCP servers.** Each CLI loads its own config, and that keeps working. *Change:* nothing, except for `spawn_agent` (§4.7).
 
 **Project instruction files.** Claude reads CLAUDE.md, and AGENTS.md only when there is no CLAUDE.md. Codex reads AGENTS.md; its `project_doc_fallback_filenames` setting can name CLAUDE.md; limit 32 KiB [V: [docs](https://learn.chatgpt.com/docs/agent-configuration/agents-md.md)]. agy reads AGENTS.md, GEMINI.md and `.agents/rules/` [V: [rules](https://antigravity.google/docs/rules)]. *Consequence:* **in a project with only CLAUDE.md, Codex and agy start without the project's rules.** *Change:* show a small notice in the chat. Best fix, by the user: put the rules in AGENTS.md and make CLAUDE.md import it.
+
+**The folders Claude gets** (built, ADR 0047; `give_settings`, `give_folders`, `tell` in `drivers/claude/command.rs`). It works in the chat's first repo, or in the Clerse folder when there is none. The chat, its side questions, descriptions, questions about the context and agents get the same:
+
+| Passed | When |
+|---|---|
+| `--add-dir <folder>`, once per folder: the other repos in their order, then the Clerse folder. With it `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` | there is such a folder. After a "no" to own settings (ADR 0032) the first repo is added too, before the others, and `--setting-sources user` follows |
+| the line of `REPOS.md`, in the one `--append-system-prompt`, after the text about figures | the chat has a repo, and the project's rules go to `clerse` or `linked` |
+| `autoMemoryDirectory`: `memory/` in the Clerse folder, in the one `--settings`, beside the `ConfigChange` hook or `disableAllHooks` | a blank project |
+| `claudeMdExcludes`, in the same `--settings`: each link `CLAUDE.local.md` of ours, of any project, in one of these folders, above or below | such a link is there right now. A file of the user in its place is read |
+
+- Tried by hand on 2026-12-27 with Claude Code 2.1.358 and Haiku: it reads `CLAUDE.md`, `.claude/rules` and skills of an added folder and may edit there. Imports with `@` out of an added folder are not followed, nor are links from its `.claude/rules` to outside.
+- Only the first repo's hooks run. That is how Claude works.
+- After a "no" each `CLAUDE.md` is still read, but the skills of the Clerse folder are off.
+- Tried on 2026-12-29 with Claude Code 2.1.358 against a server of our own that only wrote down the prompt: `claudeMdExcludes` goes by the path of the link, not by where it leads, so the rules still come from the added Clerse folder. It takes patterns. A path in which `[` is escaped with a backslash matches nothing; `[[]` does, and so for `*?[]{}()+|"`. Unescaped, `we[i]r` also leaves out the file in `weir`.
+- Tried the same way: beside a `CLAUDE.local.md`, Claude does not read a folder's `AGENTS.md`, unless there is no `CLAUDE.md` and the `CLAUDE.local.md` is left out.
+- Not tried: two `--settings`, so there is never more than one.
+- Read in `claude --help` (2.1.358), not tried: `--system-prompt-snapshot` is on by default. A conversation keeps the system prompt of its first request until it is compacted, also when a later start passes another text. A line that comes or changes later may then reach an old chat only after that.
+
+**The folders Codex gets** (built, ADR 0047; `Folders::also_in` in `drivers/mod.rs`, `drivers/codex/chat/rules.rs`). It works in the chat's first repo, or in the Clerse folder when there is none.
+
+| Passed | When |
+|---|---|
+| the other repos in their order, then the Clerse folder, as `writableRoots` of the sandbox and as `config.sandbox_workspace_write.writable_roots` | the mode is Auto. In Bypass nothing is limited, and a side question or a description may write nowhere: both get empty lists |
+| the text of the Clerse folder's `AGENTS.md`, then the line of `REPOS.md`, as one message of the role `developer` by `thread/inject_items`, before `turn/start` | Codex works in another folder than the Clerse folder, and the text or the line is there. Side questions and descriptions too |
+
+- **The folders are compared exactly,** when a thread opens and at each change of its rights. A folder too many or one too few refuses the thread. A subagent that may only read may name them.
+- **The message is sent once** for a thread, and again when the text or the line is another one, after `/clear` (a new thread) and after a compaction, ours or Codex's own: Codex drops its text there, and what is left of it is up to the summary ("Tried when a chat's repos change", below). After its own in the middle of a reply it comes with the next message.
+- **A copy knows what the thread knew at the turn where it is cut** (`Connections::rules_known`), so a new thread for the same chat is not told twice. The daemon keeps that in memory only: after its restart a chat hears the rules once more.
+- If Codex refuses the message or does not answer, or if `AGENTS.md` cannot be read, the user's message is not sent, and the reply says why. No `AGENTS.md` counts as an empty one. After 32 KiB, Codex's own limit, it is cut and says so.
+- What was told stays in the history: rules that were taken out of `AGENTS.md` are not taken back.
+- **The skills of the Clerse folder are not given to Codex.** `skills/extraRoots/set` counts for the whole app-server, so chats of other projects would get them too.
+- Tried on 2026-12-29 with Codex 0.180.0, signed out, so without a turn: it names the folders in the order they were sent, also one inside the first repo, both in `writableRoots` and in `runtimeWorkspaceRoots`; a thread opened read-only with them marks no folder as trusted; it takes the message, and a fork goes on from a history that holds it.
+
+**The folders Antigravity gets** (built, ADR 0047; `Folders::also_in` in `drivers/mod.rs`, `opening` in `drivers/acp/chat.rs`). It works in the chat's first repo, or in the Clerse folder when there is none.
+
+| Passed | When |
+|---|---|
+| the other repos in their order, then the Clerse folder, as `additionalDirectories` of `session/new`, `session/resume` and `session/fork` | there is such a folder. Without one the field is left out |
+| `session/fork` with the new `cwd` | the chat moved, and it could have gone on in the session: the message follows the session's last reply, that reply ended by itself, and it is no retry. Everything else goes along as text |
+| the line of `REPOS.md`, as a text block of its own before the user's, marked as not from the user | the first message of a new session or after a move that is no `/` command, if the chat has a repo and the project's rules go to `clerse` or `linked` |
+
+- agy reads the `AGENTS.md` of each folder itself, so Clerse does not send its text.
+- **A copy uses nothing up:** the session it was made of still goes on from the same reply, in the folder it ran in.
+- **A repo that is added or removed without a move** reaches the same session: the idle one is closed, and `session/resume` names the folders of now.
+- An agy that does not announce `sessionCapabilities.fork`, or refuses a copy, gets a moved chat as text. One that does not announce `sessionCapabilities.additionalDirectories` gets no message of a chat with more than one folder, and the reply says why.
+- Tried by hand on 2026-12-27 with agy 1.6.3: the table "Rules per CLI" in `REPOS.md`. Links and a removed repo: "Tried when a chat's repos change", below. Not tried: whether it lets go of a folder that `session/resume` no longer names.
+
+**Tried when a chat's repos change** (2026-12-29; Claude Code 2.1.358 with Haiku, Codex 0.180.0 with `gpt-6-luna`, agy 1.6.4 with `gemini-4-hydrogen`; `crates/clerse-daemon/tests/real/repos.rs`). Each test fails when the answer is another one. A chat worked in A with B added and was told a number; then A was removed.
+
+| Question | Claude | Codex | Antigravity |
+|---|---|---|---|
+| Does it go on in B, in a copy, and know the number? | yes | yes | yes, by hand (see below) |
+| Can it still write in A without asking? | **yes, in Auto, when the user names the file** | no: `Read-only file system`, and no ask | **no answer:** agy offers no Auto on that machine and asks before a write in any folder, B too |
+| Does it read the Clerse folder's `AGENTS.md`, a link to `CLAUDE.md`? | - | - | yes |
+| Does it know the rules after `/compact`? | - | yes, told again or not | - |
+
+- **Claude and A.** A is no longer a folder of the chat: a side question could read a file there before, and was refused after ("outside the allowed working directories"). But Auto has no wall around the folders. Its classifier decides (ADR 0023), and it let `touch A/two.txt` through without a card, three times of three.
+- **Codex and `/compact`.** One chat with one message before it. Two code words stood in the rules, and only one had been asked for. With the second telling switched off Codex still knew both. Its session file shows why: the message with the rules is gone from the kept history, so they can only have come from Codex's own encrypted summary. Nothing promises that for a long chat, so the second telling stays.
+- **Antigravity in B.** Through the daemon the copy opened, but each write was asked about and denied by the test, which ended the reply before the number. So one message was sent by hand, to a `session/fork` of that session with B and another folder: it knew the number and no longer listed A. It also listed the folder around B, which was no git repo of its own in that try, and in which `agy` had been started; which of the two did it is not known. The two tests for agy in `repos.rs` were changed after that and have not run: six messages were the limit.
+
+**A side question does not find the chat's cache in Claude** (the same day, the same versions). A move is not the cause.
+
+| Prompt, chat of about 43,000 tokens | Read from the cache | New |
+|---|---|---|
+| The message after the move | 43,197 | 516 |
+| The first side question after it | 8,253 | 34,237 |
+| The second | 42,146 | 337 |
+| The first side question of a chat that has not moved | 8,253 | 33,791 |
+
+The cause: a copy cut with `--resume-session-at` builds its list of tools anew, and with `--permission-prompts none` Claude leaves `AskUserQuestion` out. The tools come first in the prompt, so all after them is new. Copies of one session of 37,600 tokens, by hand:
+
+| Options of the copy | Read from the cache |
+|---|---|
+| cut, the chat's options | 37,600 |
+| cut, `--permission-mode manual` without `--permission-prompts none` | 37,616 |
+| cut, a side question's options | 8,253 |
+| not cut, a side question's options | 37,616 |
+
+So the first side question after a reply pays for the whole chat once. `--permission-prompts none` is what keeps a side question from ever getting a yes (ADR 0007), so it was left as it is; to change it is a decision about permissions.
 
 **Attachments.** *Today:* `user_content` (`drivers/claude/lines.rs`) builds text, image and PDF blocks. *Codex:* image by URL or local path; no PDF type. *agy:* images, PDF, audio, video. *Change:* the driver converts. For a PDF on Codex, pass the file path as text and say so on the chip. Notes and chain links are text we add: nothing changes.
 
@@ -328,6 +489,8 @@ Use the **MCP server for all three**: one piece of code, and no experimental fea
 
 Run on 2026-12-21: T1, T3, T4, T5, T6, T11 for Codex and agy without a prompt, and of T2 the usage half (`agy models` has no `--output-format` flag). Their results are in the list at the top, the recordings and the ADRs. T7 in part on 2026-12-22 with agy 1.6.0: a turn with an edit and two commands sent a title (`session_info_update`), no `plan` and no cost, but it was not asked for a plan. **Open: a plan (T7), T8, T9** (agy's quota is used up), and agy's half of T10. T1, T2 and T10 (first half) send no prompt but use the sign-in; the others spend quota. Claude runs must go through `dev/scripts/real/claude-capped.sh` (arguments: binary, dollar cap, process limit, run folder) and be added to `docs/status/cost-ledger.csv`.
 
+**T15, not run:** does Codex draw a figure when it is told through `additionalContext`, and does Antigravity through the second block of the first message? Ask each "Show how a request passes from a client through a cache to a database" and "What does `ls -a` do?": the first should bring one `ui` block that the app draws, the second none. Then switch figures off in Settings and ask both in a new chat: no block. Two short messages for each setting and CLI.
+
 Helper for the two JSON servers. It keeps the input open so that you can paste one line at a time:
 
 ```bash
@@ -401,6 +564,7 @@ What the compiler does not check:
 - What the CLI does outside a turn is never text of the last turn. A driver that can end a turn the CLI started by itself, and keep what runs in the background, does so and says `DriverEvent::OwnTurn`; `DriverEvent::SelfTurn` costs the session.
 - All a CLI leaves running is told as `DriverEvent::Background`: a session with something running is not idle.
 - Killing a session kills all it started; in a shared process, its neighbours must hear of it.
+- The text of a `DriverEvent::Warning` goes into `daemon.log`: our own sentence, a kind or a code, never the CLI's words, which can quote the chat (`rpc::link::Error::for_log`).
 
 ## 9. What no recording proves
 
@@ -423,6 +587,7 @@ Not proven:
 - how Codex refuses a fork of a thread it does not have (we take any refusal);
 - that the id of a question which approves an MCP tool starts with `asks::APPROVAL_ID` (read in the binary);
 - that every change of a thread's rights is told (`thread/settings/updated`), and a subagent's too;
+- that the rules told by `thread/inject_items` survive the compaction of a long chat (they did in one of two messages, §4.6; we tell them again);
 - that a `turn/start` without a reply in time does not run later: do not blindly send it again.
 
 Wire format checked against 0.179.0-alpha.5.1: recordings and pinned schema in `dev/fixtures/codex/`. Not in a recording, only in the schema: file, permission and MCP asks, thinking, the plan list, and the diff text of an added or deleted file. Seen from the real one on 2026-12-22 but not kept as a recording: file asks, a message after a `decline`, and a compaction we asked for, which is a turn with an id of its own and no items, and can be forked after; one that Codex makes by itself is an item of the running turn (`contextCompaction`).
@@ -432,7 +597,7 @@ Wire format checked against 0.179.0-alpha.5.1: recordings and pinned schema in `
 How each message is known (agy 1.6.0; `dev/fixtures/agy/` has the recordings):
 
 - Recorded: `initialize`, `session/new` and `resume` with modes, models and options, `close`, `set_config_option`, `prompt` to `end_turn` with and without token counts, the updates for text, tool calls (an edit with its diff, commands with their output), mode, options, commands, title and usage; `agy usage --json`.
-- Not recorded, but named in agy's own changelog or program: `fork` (with `_meta.jetbrains.air.fork.messageId`, since 1.5.28), `prompt` as steering, `cancel` (which also stops background work), `request_permission` with `allow_once`, `allow_always` and `reject_once`, forms for questions, the update for thought, error -32002 for a session that is gone.
+- Not recorded, but named in agy's own changelog or program: `fork` (at a message with `_meta.jetbrains.air.fork.messageId`, since 1.5.28; Clerse copies at the end only), `prompt` as steering, `cancel` (which also stops background work), `request_permission` with `allow_once`, `allow_always` and `reject_once`, forms for questions, the update for thought, error -32002 for a session that is gone.
 - Only from the public protocol: the exact fields of all those, the other stop reasons, and the `plan` update (agy's program has no such message).
 
 Proven by the recorded turn: the mode Auto that we set is in force. An edit in the folder and `cat` ran without an ask; a write outside it failed in agy's sandbox, without an ask too.
@@ -471,12 +636,13 @@ Not proven, because only a real turn can show it:
 - `FAKE_CLAUDE_LATER_FIXTURE`: ndjson used instead from a process's second turn on.
 - `FAKE_CLAUDE_SHELLS`: a folder: a background task the fixture starts (`task_started` with `is_backgrounded`) runs until the file `<task>.end` is there, which holds its exit code, `stopped`, or `no report` (it ends well, but no turn follows; made up, not recorded). Its end is told as the real CLI does (recorded 2026-12-22, CLI 2.1.355): at once, and with a turn of the CLI's own as soon as none runs, which waits 5 s for an `interrupt`. `stop_task` ends one too, without a turn. What runs is listed at every change (`background_tasks_changed`), and an `interrupt` ends every agent among it (recorded: `interrupt_agents.ndjson`).
 - `FAKE_CLAUDE_OWN_FIXTURE`: ndjson replayed as such a turn of the CLI's own, from its `init` on.
+- `FAKE_CLAUDE_UUIDS`: set: a new session or a copy has a UUID as its id, like one of the real CLI, so that the daemon looks for its session file; unset: `fake-<pid>-<time>`, which names no file.
 - `FAKE_CLAUDE_HANDBACK`: set: an agent that ends hands its report over: that turn's origin is a `peer`, and an empty one follows; recorded 2026-12-22, CLI 2.1.356.
 - `FAKE_CLAUDE_OWN_DELAY_MS`: pause before each turn of the CLI's own.
 - `FAKE_CLAUDE_OWN_SIGN`: a file: no turn of the CLI's own begins before it is there.
 - `FAKE_BREAK`: a file: one line comes damaged, or the process dies there ("`FAKE_BREAK`" below).
 
-It reads the prompt line (requests before it are answered, as the real CLI does) and replays the fixture; after each `control_request` it blocks until the matching `control_response` arrives; after `result` it answers context requests and, like the real CLI (recorded: `multiturn.ndjson`), replays the fixture again for every further `user` line on stdin, in the same session (same `session_id`) until stdin EOF, then exits 0. An `interrupt` during a turn ends it as the real CLI does (recorded 2026-12-22, CLI 2.1.354): its `control_response`, a user line that says so, and an error `result` whose `terminal_reason` is `aborted_streaming`; the process then takes the next message. While it waits for an answer (recorded: `interrupt_ask.ndjson`, `interrupt_agent_ask.ndjson`): it takes the request back first and fails the call, or ends the agent that asked. Between turns it ends the agents, and no turn follows. Every `assistant` line gets `uuid` = `u-<session_id>-<turn number, from 1>` (the real CLI always writes one; a fork resumes at it with `--resume-session-at`).
+It reads the prompt line (requests before it are answered, as the real CLI does) and replays the fixture; after each `control_request` it blocks until the matching `control_response` arrives; after `result` it answers context requests and, like the real CLI (recorded: `multiturn.ndjson`), replays the fixture again for every further `user` line on stdin, in the same session (same `session_id`) until stdin EOF, then exits 0. An `interrupt` during a turn ends it as the real CLI does (recorded 2026-12-22, CLI 2.1.354): its `control_response`, a user line that says so, and an error `result` whose `terminal_reason` is `aborted_streaming`; the process then takes the next message. While it waits for an answer (recorded: `interrupt_ask.ndjson`, `interrupt_agent_ask.ndjson`): it takes the request back first and fails the call, or ends the agent that asked. Between turns it ends the agents, and no turn follows. With `--resume <id>` and without `--fork-session` its session keeps that id (recorded: `resume_in_place_2.ndjson`); else it gets a new one. Every `assistant` line gets `uuid` = `u-<session_id>-<turn number, from 1>`, with the process id before the number in a process that goes on in a session (the real CLI always writes one; a fork resumes at it with `--resume-session-at`).
 
 ### `clerse-fake-codex`
 
@@ -485,12 +651,13 @@ It reads the prompt line (requests before it are answered, as the real CLI does)
 - `FAKE_CODEX_SILENT`: comma-separated methods that get no answer.
 - `FAKE_CODEX_REFUSE`: those that are always refused.
 - `FAKE_CODEX_EXIT_ON`: a method that makes it write to stderr and exit 7.
+- `FAKE_CODEX_FORKS_STAY`: set, a fork opens in the folder of the thread it copies, whatever `cwd` was asked for. Without it each thread opens in the asked folder, not in the recorded one, and names the asked `writable_roots`.
 - `FAKE_CODEX_WRITES`: the files each `turn/start` on a thread of `thread/start` writes (a fork's, a side question's, writes nothing), as a command of that turn would: turns apart by `;`, files by `,`, relative to the thread's `cwd` (`a.txt;;b.txt,c.txt`: the first turn writes `a.txt`, the second nothing). It writes them 30 ms after the `turn/start` came, and each says which turn it was.
 - `FAKE_BREAK`: a file: one line comes damaged, or the process dies there ("`FAKE_BREAK`" below).
 
 A recording is cut into steps: one line the client sent, and all that Codex wrote until the client's next line. A line on stdin plays the first unplayed step with the same method (one for the same thread first), under the request's own id. So a client may leave out steps or mix two threads, but it gets a turn's rest only by doing what the recording did (answer the ask, interrupt, steer).
 
-It never invents an outcome: an answer to an ask that differs from the recorded one ends the process with an error, and a request without a step gets an error reply. Five methods are answered without a step. Two of them no recording has: `mcpServerStatus/list`, which names no server; and `thread/settings/update`, which gives a thread started here the sandbox that is asked for and reports all of its rights, in the real one's words. Three are answered as in `background-terminals`: `thread/unsubscribe`; `thread/backgroundTerminals/list`, with the terminals that were named so far and have not ended; and `thread/backgroundTerminals/terminate`, which says `terminated: true` only for one of those. The end that the real one tells after it comes only from a step.
+It never invents an outcome: an answer to an ask that differs from the recorded one ends the process with an error, and a request without a step gets an error reply. Six methods are answered without a step. Two of them no recording has: `mcpServerStatus/list`, which names no server; and `thread/settings/update`, which gives a thread started or forked here the sandbox that is asked for and reports all of its rights, in the real one's words. `thread/inject_items` gets an empty result, as from the real one. Three are answered as in `background-terminals`: `thread/unsubscribe`; `thread/backgroundTerminals/list`, with the terminals that were named so far and have not ended; and `thread/backgroundTerminals/terminate`, which says `terminated: true` only for one of those. The end that the real one tells after it comes only from a step.
 
 ### `clerse-fake-acp`
 

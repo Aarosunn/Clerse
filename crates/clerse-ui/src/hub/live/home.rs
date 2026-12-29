@@ -165,7 +165,7 @@ pub(super) fn home(cx: &Ctx, cur: bool) -> Home {
 }
 
 fn no_daemon(cx: &Ctx) -> Option<Empty> {
-    cx.live.unreachable.as_ref().map(|no| Empty {
+    cx.live.unreachable.as_deref().map(|no| Empty {
         message: s(no.title()),
         sub: Some(no.why()),
         new_canvas: None,
@@ -197,7 +197,7 @@ fn empty(cx: &Ctx, collection: Option<&Collection>) -> Empty {
             new_canvas: Some(s("New canvas")),
             ..says(
                 s("No canvases yet"),
-                Some("Open a folder to start your first chat."),
+                Some("Name one to start your first chat."),
             )
         };
     }

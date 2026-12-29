@@ -65,11 +65,14 @@ pub enum Click {
     Key(KeyBtn),
     Timeout(u64),
     QuestionsWait(bool),
+    Figures(bool),
     When(bool),
     WhenPick(usize),
+    RulesOpen(Option<ProjectId>),
+    RulesPick(ProjectId, clerse_protocol::RulesGo),
     RemoveRule(i64),
     StopShell(clerse_protocol::ShellId),
-    Folder(ProjectId),
+    Folder(clerse_protocol::FolderAnswered),
     PageRow(usize),
     Dismiss,
     UsageFold(AccountId),
@@ -94,7 +97,7 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
     }
     if c == Click::FieldAway {
         match st.editing {
-            Editing::Collection => st.text.clear(),
+            Editing::Project | Editing::Collection => st.text.clear(),
             Editing::Account(id) => {
                 st.editing = Editing::None;
                 return rename_account(st, live, id);
@@ -124,7 +127,8 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
     }
     match c {
         Click::Dismiss => {
-            if st.sheet.when.is_some() || st.sheet.adding.is_some() {
+            if st.sheet.when.is_some() || st.sheet.rules_open.is_some() || st.sheet.adding.is_some()
+            {
                 st.drop_open_choice();
                 None
             } else if st.layer == Layer::Settings {
@@ -141,7 +145,8 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             None
         }
         Click::RestartDaemon(press) => Some(Action::RestartDaemon(press)),
-        Click::New => can_add(st).then_some(Action::PickFolder),
+        Click::New if !can_add(st) => None,
+        Click::New => activate(st, live, SideFocus::New),
         Click::Nav(_)
         | Click::Collection(_)
         | Click::AddCollection
@@ -217,6 +222,10 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             st.row = ROW_TIMEOUT;
             Some(timeout_set(v.clamp(*SLIDER.start(), *SLIDER.end())))
         }
+        Click::Figures(draws) => {
+            let on_replies = st.layer == Layer::Settings && st.sheet.section == Section::Replies;
+            on_replies.then(|| set_figures(draws))
+        }
         Click::QuestionsWait(waits) => on_permissions(st).then(|| set_questions_wait(waits)),
         Click::When(open) => {
             if !on_permissions(st) {
@@ -233,6 +242,14 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             }
             pick_when(st, i)
         }
+        Click::RulesOpen(open) => {
+            if on_rules(st) {
+                let waits = |id: &ProjectId| st.sheet.rules_sent.contains_key(id);
+                st.sheet.rules_open = open.filter(|id| !waits(id));
+            }
+            None
+        }
+        Click::RulesPick(id, go) => on_rules(st).then(|| pick_rules(st, live, id, go)).flatten(),
         Click::RemoveRule(id) => {
             let i = live.allow_rules.iter().position(|r| r.id == id)?;
             if !on_permissions(st) {
@@ -242,7 +259,9 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             st.row = FIRST_RULE + i;
             remove_rule(st, live, i)
         }
-        Click::Folder(id) => on_permissions(st).then(|| turn_folder(live, id)).flatten(),
+        Click::Folder(shown) => (on_permissions(st))
+            .then(|| turn_folder(live, &shown))
+            .flatten(),
         Click::PageRow(i) => {
             if on_permissions(st) {
                 st.sheet.zone = SheetZone::Page;

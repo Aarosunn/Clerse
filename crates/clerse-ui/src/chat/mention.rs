@@ -14,7 +14,10 @@ pub fn query(text: &str, caret: usize) -> Option<(usize, &str)> {
 }
 
 pub fn matched(path: &str, q: &str) -> Range<usize> {
-    match path.to_ascii_lowercase().find(&q.to_ascii_lowercase()) {
+    let (path, q) = (path.to_ascii_lowercase(), q.to_ascii_lowercase());
+    let name = path.rfind('/').map_or(0, |i| i + 1);
+    let in_name = path[name..].find(&q).map(|i| name + i);
+    match in_name.or_else(|| path.rfind(&q)) {
         Some(at) if !q.is_empty() => at..at + q.len(),
         _ => 0..0,
     }
@@ -63,5 +66,13 @@ mod tests {
             "a looser match lights nothing"
         );
         assert_eq!(matched("src/main.rs", "src"), 0..3);
+        assert_eq!(
+            matched("nesting/of/many/Nesting_one.rs", "nesting"),
+            16..23,
+            "in the name, not in a folder"
+        );
+        assert_eq!(matched("src/main/main_domain.rs", "main"), 9..13);
+        assert_eq!(matched("src/main/main.rs", "main/m"), 4..10);
+        assert_eq!(matched("a/src/b/src/x.rs", "src"), 8..11);
     }
 }

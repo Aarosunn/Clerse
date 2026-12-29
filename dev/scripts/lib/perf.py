@@ -91,6 +91,7 @@ def aggregate(out_path: Path, specs: list[str]) -> None:
 
         scenarios[name] = {
             "runs": len(runs),
+            "gpu": "/".join(sorted({r["gpu"] for r in runs})),
             "ui_rss_kb": ui_rss,
             "daemon_rss_kb": daemon_rss,
             "frame_ms": frame_ms,
@@ -127,6 +128,7 @@ def aggregate(out_path: Path, specs: list[str]) -> None:
             f"{name:<10}  {_fmt_rss(s['ui_rss_kb']):<18}  {_fmt_rss(s['daemon_rss_kb']):<20}  "
             f"{_fmt_frame(s['frame_ms']):<28}  {startup:>10}"
         )
+    print("drawn by: " + "/".join(sorted({s["gpu"] for s in scenarios.values()})))
     header = f"{'scenario':<10}  {'cpu_ms/frame':>12}  {'gap p50/p95':>14}  " + "  ".join(
         f"{k + '/frame':>16}" for k in COUNTS
     )
@@ -148,6 +150,7 @@ def pack_run(
     daemon_rss: str,
     daemon_hwm: str,
     elapsed_s: float,
+    gpu: str,
 ) -> None:
     stats = json.loads(stats_path.read_text(encoding="utf-8"))
     render = stats.get("render_ms") or {}
@@ -176,6 +179,7 @@ def pack_run(
         "counts_per_frame": _counts_per_frame(stats.get("counts")),
         "deltas": stats.get("deltas", 0),
         "elapsed_s": round(elapsed_s, 3),
+        "gpu": gpu,
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -186,7 +190,7 @@ def main(argv: list[str]) -> int:
         print("usage: perf.py <pack-run|aggregate> ...", file=sys.stderr)
         return 2
     cmd = argv[1]
-    if cmd == "pack-run" and len(argv) == 9:
+    if cmd == "pack-run" and len(argv) == 10:
         pack_run(
             Path(argv[2]),
             Path(argv[3]),
@@ -195,6 +199,7 @@ def main(argv: list[str]) -> int:
             argv[6],
             argv[7],
             float(argv[8]),
+            argv[9],
         )
         return 0
     if cmd == "aggregate" and len(argv) >= 4:

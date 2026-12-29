@@ -1,7 +1,8 @@
-use super::blocks::{BlockHeights, MIN_BLOCKS, block_hash};
+use super::blocks::{BlockHeights, MIN_BLOCKS, block_hash, block_look};
 use super::heights::{Basis, Frame, Goal, Heights, OVERDRAW, Part, Plan};
 use super::rows::RowList;
 use super::*;
+use crate::canvas::scene::PermissionCard;
 use crate::state::IdMap;
 use clerse_theme::components::{BlockSeen, BlockSpan, Blocks, MD_BLOCK_GAP};
 
@@ -28,6 +29,7 @@ struct FoundBlock {
     row: RowId,
     block: usize,
     hash: u64,
+    look: u64,
     height: f32,
     at: Laid,
 }
@@ -37,6 +39,14 @@ type BlocksFound = Rc<RefCell<Vec<FoundBlock>>>;
 pub(super) struct MdSpan {
     pub span: Option<BlockSpan>,
     pub seen: BlockSeen,
+    changed_above: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Near {
+    from: f32,
+    to: f32,
+    seen_from: f32,
 }
 
 pub(super) enum Row {
@@ -48,6 +58,7 @@ pub(super) struct Planned {
     rows: Vec<Row>,
     above: f64,
     blanks: bool,
+    changed_above: bool,
 }
 
 #[derive(Default)]
@@ -90,6 +101,7 @@ impl ThreadList {
         }
         for b in self.blocks_found.borrow_mut().drain(..) {
             let by = (self.blocks.laid(b.basis, b.row, b.block, b.hash, b.height)).unwrap_or(0.);
+            self.blocks.looks(b.row, b.block, b.look);
             if b.at != Laid::Inside {
                 self.heights.grow(b.basis, b.row, by);
             }
@@ -111,7 +123,11 @@ impl ThreadList {
         (self.heights).rest(|i| long_reply(&items[i]).is_none() || up_next.contains(&i));
         for i in up_next.into_iter().rev() {
             let key = self.of.0[i];
-            let near = (-margin - tops[i], frame.view + margin - tops[i]);
+            let near = Near {
+                from: -margin - tops[i],
+                to: frame.view + margin - tops[i],
+                seen_from: f32::NEG_INFINITY,
+            };
             let md = self.md_span(basis, key, &items[i], block_gap, near, frame.view);
             if md.is_some_and(|m| m.span.is_some_and(|s| !s.beside.is_empty())) {
                 self.heights.in_parts(i);
@@ -127,18 +143,43 @@ impl ThreadList {
         key: RowId,
         it: &Item,
         gap: f32,
-        (lo, hi): (f32, f32),
+        near: Near,
         reach: f32,
     ) -> Option<MdSpan> {
-        let hashes: Rc<[u64]> = long_reply(it)?.iter().map(block_hash).collect();
-        let mut span = self.blocks.span(basis, key, &hashes, gap, lo, hi);
+        let (blocks, fixes) = in_blocks(it)?;
+        let hashes: Rc<[u64]> = blocks.iter().map(block_hash).collect();
+        let looks: Rc<[u64]> = blocks.iter().map(|b| block_look(b, fixes)).collect();
+        let Near {
+            from,
+            to,
+            seen_from,
+        } = near;
+        let mut span = self.blocks.span(basis, key, &hashes, gap, from, to);
         if let Some(s) = &mut span {
             s.beside = (self.blocks).beside(basis, key, &hashes, gap, &s.shown, reach);
+        }
+        let now = (&hashes[..], &looks[..]);
+        let changed = (self.blocks).changed_above(basis, key, now, gap, seen_from);
+        if let Some((i, above)) = changed {
+            let (end, below) = span
+                .as_ref()
+                .map_or((hashes.len(), 0.), |s| (s.shown.end, s.below));
+            let built = span.filter(|s| s.shown.start > i);
+            span = Some(BlockSpan {
+                beside: i..i + 1,
+                ..built.unwrap_or(BlockSpan {
+                    shown: i + 1..end.max(i + 1),
+                    above,
+                    below,
+                    beside: 0..0,
+                })
+            });
         }
         let found = self.blocks_found.clone();
         let shown = span.as_ref().map(|s| s.shown.clone());
         Some(MdSpan {
             span,
+            changed_above: changed.is_some(),
             seen: Rc::new(move |i, h| {
                 let at = match &shown {
                     Some(s) if i < s.start => Laid::Above,
@@ -150,6 +191,7 @@ impl ThreadList {
                     row: key,
                     block: i,
                     hash: hashes[i],
+                    look: looks[i],
                     height: h.into(),
                     at,
                 });
@@ -167,15 +209,20 @@ impl ThreadList {
         block_gap: f32,
     ) -> Planned {
         let (view, margin) = (frame.view, frame.view * OVERDRAW);
-        let mut blanks = false;
+        let (mut blanks, mut changed_above) = (false, false);
         let mut rows: Vec<_> = (plan.parts.iter())
             .map(|part| match part {
                 Part::Item(i) => {
                     let top = tops.get(*i).copied().unwrap_or(0.);
-                    let near = (-margin - top, view + margin - top);
+                    let near = Near {
+                        from: -margin - top,
+                        to: view + margin - top,
+                        seen_from: -top,
+                    };
                     let reach = if plan.in_parts == Some(*i) { view } else { -1. };
                     let md = self.md_span(basis, keys[*i], &items[*i], block_gap, near, reach);
                     blanks |= md.as_ref().is_some_and(|m| m.span.is_some());
+                    changed_above |= md.as_ref().is_some_and(|m| m.changed_above);
                     Row::Item(*i, md)
                 }
                 Part::Blank(_, h) => {
@@ -193,6 +240,7 @@ impl ThreadList {
             rows,
             above,
             blanks,
+            changed_above,
         }
     }
 
@@ -221,13 +269,19 @@ impl ThreadList {
 }
 
 fn long_reply(it: &Item) -> Option<&Blocks> {
+    in_blocks(it).map(|(blocks, _)| blocks)
+}
+
+fn in_blocks(it: &Item) -> Option<(&Blocks, &[(SharedString, ui::FormulaFix)])> {
     match it {
-        Item::Assistant { blocks, .. } if blocks.len() >= MIN_BLOCKS => Some(blocks),
+        Item::Assistant { blocks, fixes, .. } if blocks.len() >= MIN_BLOCKS || fixes.is_some() => {
+            Some((blocks, fixes.as_deref().unwrap_or_default()))
+        }
         _ => None,
     }
 }
 
-fn redraw_after_jump(
+pub(super) fn redraw_after_jump(
     scroll: ScrollHandle,
     planned: Pixels,
     margin: Pixels,
@@ -304,7 +358,7 @@ impl ThreadWindow {
         if !big {
             return Pads {
                 left: 15.,
-                right: 44.,
+                right: 15.,
                 top: LIST_BAND + 14.,
                 bottom: 12.,
                 gap,
@@ -315,8 +369,8 @@ impl ThreadWindow {
         let plan = matches!(&self.win.body, Body::Thread { items, .. }
             if items.iter().any(|i| i.plan_card().is_some()));
         Pads {
-            left: c.left,
-            right: c.right,
+            left: c.side,
+            right: c.side,
             top: LIST_BAND + if plan { PLAN_FLOAT_ROOM } else { 14. },
             bottom: 30.,
             gap,
@@ -328,7 +382,7 @@ impl ThreadWindow {
         self.look().is_some_and(|l| l.rows == r)
     }
 
-    pub(super) fn body_width(&self) -> f32 {
+    pub(crate) fn body_width(&self) -> f32 {
         self.rect().w / self.win.scale - 2. * WINDOW_BORDER
     }
 
@@ -337,6 +391,14 @@ impl ThreadWindow {
             let pads = self.list_pads(big);
             self.body_width() - pads.left - pads.right
         })
+    }
+
+    pub(super) fn perm_room(&self, p: &PermissionCard, big: bool) -> ui::PermRoom {
+        let asked = (p.request_id.clone(), p.question);
+        let command = (self.commands.borrow_mut().entry(asked).or_default()).clone();
+        let composer_tab = if big { COMPOSER_TAB_H } else { 0. };
+        let around = (self.list_pads(big).top, composer_tab);
+        ui::PermRoom::new(self.scroll.clone(), around, command)
     }
 
     pub(super) fn reading(&self) -> ReadingColumn {
@@ -363,7 +425,7 @@ impl ThreadWindow {
             .pt(px(pads.top * self.laid_out_zoom + part));
         div()
             .relative()
-            .child(probe(&self.anchors, Anchor::Body(id)))
+            .debug_selector(move || format!("body-{id}"))
             .child(list.children(children))
     }
 
@@ -490,7 +552,11 @@ impl ThreadWindow {
             let batch = (plan.measure.iter())
                 .map(|&i| {
                     let key = self.rows.ids()[i];
-                    let nowhere = (f32::INFINITY, f32::INFINITY);
+                    let nowhere = Near {
+                        from: f32::INFINITY,
+                        to: f32::INFINITY,
+                        seen_from: f32::NEG_INFINITY,
+                    };
                     let md = list.md_span(basis, key, &items[i], block_gap, nowhere, -1.);
                     (key, draw(i, md, false))
                 })
@@ -498,7 +564,7 @@ impl ThreadWindow {
             let pad_x = px((pads.left + pads.right) * k);
             measure_beside(batch, basis, pad_x, list.found.clone())
         });
-        let more = (plan.in_parts.is_some() || plan.pushes).then(|| {
+        let more = (plan.in_parts.is_some() || plan.pushes || planned.changed_above).then(|| {
             canvas(|_, window, cx| redraw(window, cx), |_, _, _, _| {})
                 .absolute()
                 .size_0()
@@ -548,6 +614,7 @@ mod tests {
             attachments: vec![],
             streaming: false,
             after: Default::default(),
+            fixes: None,
         }];
         let plan = list.heights.plan(FRAME, 0., None, |_| 1);
         assert_eq!(plan.parts, vec![Part::Item(0)], "one message, built");

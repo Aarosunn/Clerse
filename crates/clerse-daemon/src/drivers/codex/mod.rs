@@ -37,7 +37,7 @@ pub(crate) async fn usage(app: &Arc<App>, cli: &Cli) -> Option<Vec<UsageWindow>>
         connection.read_limits().await
     };
     let windows = (asked.await)
-        .inspect_err(|e| eprintln!("clerse-daemon: {}", app.codex.explain(&cli.bin, e)))
+        .inspect_err(|e| eprintln!("clerse-daemon: {}", e.for_log("Codex")))
         .ok()?;
     Some(windows.into_iter().map(translate::usage_window).collect())
 }
@@ -58,8 +58,23 @@ pub(crate) async fn learn_models(app: &Arc<App>, cli: &Cli) {
     launch.home = cli.config_dir.clone();
     match app.codex.get(&launch, Default::default()).await {
         Ok(connection) => app.codex.learn_models(&launch, &connection).await,
-        Err(e) => eprintln!("clerse-daemon: {}", app.codex.explain(&cli.bin, &e)),
+        Err(e) => eprintln!("clerse-daemon: {}", e.for_log("Codex")),
     }
+}
+
+const COMPACT: &str = "/compact";
+
+pub(crate) fn is_compact(prompt: &str) -> bool {
+    prompt.trim() == COMPACT
+}
+
+pub(crate) fn no_command(prompt: &str, attached: bool) -> Option<String> {
+    let with = match prompt.split_whitespace().next() {
+        Some(COMPACT) if !is_compact(prompt) => "words behind it",
+        Some(COMPACT) if attached => "attachments",
+        _ => return None,
+    };
+    Some(format!("Codex takes {COMPACT} only without {with}"))
 }
 
 pub(crate) fn capabilities() -> Capabilities {

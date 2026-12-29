@@ -1,6 +1,7 @@
 use super::*;
-use clerse_protocol::{Agent, AgentStatus};
+use clerse_protocol::{Agent, AgentStatus, RulesGo};
 use lost::Of;
+use std::borrow::Cow;
 use std::path::Path;
 
 fn own_words_in(answers: &Map<String, Value>, req: &PermissionRequest) -> Vec<String> {
@@ -10,6 +11,41 @@ fn own_words_in(answers: &Map<String, Value>, req: &PermissionRequest) -> Vec<St
 
 pub(super) const NOT_THAT_CHAT: &str =
     "nothing answered: that chat waits for nothing, this one waits longest";
+
+macro_rules! view_beside_menu {
+    ($model:ident, $connected:expr, $now_ms:expr) => {
+        menu_live::Live {
+            projects: (&$model.projects).into(),
+            collections: (&$model.collections).into(),
+            nodes: menu_live::Nodes {
+                on_canvas: $model.project.map(|p| (p, (&$model.nodes).into())),
+                snapshots: Cow::Borrowed(&$model.menu_nodes),
+            },
+            pending: (&$model.permissions).into(),
+            folder_waits: (&$model.folder_waits).into(),
+            timeout_secs: $model.timeout_secs,
+            connected: $connected,
+            unreachable: $model.unreachable.as_ref().map(Cow::Borrowed),
+            now_ms: $now_ms,
+            home: $model.home.as_deref().map(Cow::Borrowed),
+            tz: $model.tz.clone(),
+            activity: Cow::Borrowed(&$model.activity),
+            socket: (&$model.daemon_paths.0).into(),
+            data_dir: (&$model.daemon_paths.1).into(),
+            allow_rules: (&$model.allow_rules).into(),
+            folders: (&$model.folders).into(),
+            questions_wait: $model.questions_wait,
+            figures: $model.figures,
+            not_linked: Cow::Borrowed(&$model.not_linked),
+            on_timeout: $model.on_timeout.as_deref().map(Cow::Borrowed),
+            accounts: (&$model.accounts).into(),
+            usage: (&$model.usage).into(),
+            agents: Cow::Borrowed(&$model.menu_agents),
+            cost_report: $model.cost_report.as_ref().map(Cow::Borrowed),
+            shells: (&$model.running_shells).into(),
+        }
+    };
+}
 
 impl Model {
     pub fn key(&mut self, key: &str) -> Vec<Call> {
@@ -89,6 +125,7 @@ impl Model {
             Call::UsageLimits {},
             Call::UsageCost {
                 days: 30,
+                tz: self.tz.0.iana_name().map(str::to_owned),
                 tz_offset_min: self.tz_offset_min(),
             },
         ]
@@ -115,44 +152,34 @@ impl Model {
         }
     }
 
-    pub fn menu_live(&self, now_ms: i64) -> menu_live::Live {
-        let mut nodes = self.menu_nodes.clone();
-        if let Some(p) = self.project {
-            nodes.insert(p, self.nodes.clone());
-        }
-        menu_live::Live {
-            projects: self.projects.clone(),
-            collections: self.collections.clone(),
-            nodes,
-            pending: self.permissions.clone(),
-            folder_waits: self.folder_waits.clone(),
-            timeout_secs: self.timeout_secs,
-            model: self.model_name.clone(),
-            connected: !self.is_away(),
-            unreachable: self.unreachable.clone(),
-            now_ms,
-            home: self.home.clone(),
-            canvas: self.project,
-            tz: self.tz.clone(),
-            activity: self.activity.clone(),
-            socket: self.daemon_paths.0.clone(),
-            data_dir: self.daemon_paths.1.clone(),
-            allow_rules: self.allow_rules.clone(),
-            folders: self.folders.clone(),
-            questions_wait: self.questions_wait,
-            on_timeout: self.on_timeout.clone(),
-            accounts: self.accounts.clone(),
-            usage: self.usage.clone(),
-            agents: self.menu_agents.clone(),
-            cost_report: self.cost_report.clone(),
-            shells: self.running_shells.clone(),
-        }
+    pub fn menu_live(&self, now_ms: i64) -> menu_live::Live<'_> {
+        view_beside_menu!(self, !self.is_away(), now_ms)
+    }
+
+    pub fn with_menu<T>(
+        &mut self,
+        change: impl FnOnce(&mut MenuState, &menu_live::Live) -> T,
+    ) -> T {
+        let connected = !self.is_away();
+        let live = view_beside_menu!(self, connected, 0);
+        change(&mut self.menu, &live)
     }
 
     pub fn shows_usage(&self) -> bool {
         self.view == View::Menu
             && self.menu.layer == menu_live::Layer::Settings
             && self.menu.sheet.section == crate::hub::model::Section::Usage
+    }
+
+    pub fn links_shown(&self) -> Vec<ProjectId> {
+        let shown = self.view == View::Menu
+            && self.menu.layer == menu_live::Layer::Settings
+            && self.menu.sheet.section == crate::hub::model::Section::Rules;
+        let linked = self
+            .projects
+            .iter()
+            .filter(|p| p.rules_go == RulesGo::Linked);
+        linked.filter(|_| shown).map(|p| p.id).collect()
     }
 
     pub fn ticks(&self, now_ms: i64, drawn_ms: i64) -> bool {
@@ -170,8 +197,7 @@ impl Model {
     }
 
     pub(super) fn menu_key(&mut self, key: &str) -> Vec<Call> {
-        let live = self.menu_live(0);
-        let calls = match menu_live::key(&mut self.menu, &live, key) {
+        let calls = match self.with_menu(|menu, live| menu_live::key(menu, live, key)) {
             Some(a) => self.perform(a),
             None => vec![],
         };
@@ -212,8 +238,7 @@ impl Model {
     }
 
     pub fn menu_click(&mut self, click: menu_live::Click) -> Vec<Call> {
-        let live = self.menu_live(0);
-        let calls = match menu_live::click(&mut self.menu, &live, click) {
+        let calls = match self.with_menu(|menu, live| menu_live::click(menu, live, click)) {
             Some(a) => self.perform(a),
             None => vec![],
         };
@@ -224,8 +249,7 @@ impl Model {
 
     pub fn add_folder(&mut self, path: String) -> Vec<Call> {
         if self.view == View::Menu {
-            let live = self.menu_live(0);
-            return vec![menu_live::begin_add(&mut self.menu, &live, path)];
+            return vec![self.with_menu(|menu, live| menu_live::begin_add(menu, live, path))];
         }
         vec![Call::ProjectAdd {
             path,
@@ -256,10 +280,6 @@ impl Model {
             Action::AddByPath => {
                 self.leave_menu(self.view_before_menu);
                 self.open_path_field();
-                vec![]
-            }
-            Action::PickFolder => {
-                self.pick_folder = true;
                 vec![]
             }
             Action::RestartDaemon(press) => {
@@ -312,7 +332,7 @@ impl Model {
                     vec![call]
                 }
                 Call::ProjectUpdate { .. } => vec![call],
-                Call::CollectionAdd { .. } => vec![call],
+                Call::CollectionAdd { .. } | Call::ProjectCreate { .. } => vec![call],
                 Call::AccountUpdate { .. } | Call::AccountAdd { .. } => vec![call],
                 Call::ChatUpdate {
                     by: clerse_protocol::Author::Owner,
@@ -336,10 +356,24 @@ impl Model {
                 | Call::ReplyUpdate { .. }
                 | Call::ProjectAdd { .. }
                 | Call::NodeList { .. }
+                | Call::ChatNodes { .. }
                 | Call::NodeDelete { .. }
                 | Call::NodeRestore { .. }
                 | Call::BranchCreate { .. }
                 | Call::BranchDock { .. }
+                | Call::CanvasChats { .. }
+                | Call::CanvasShow { .. }
+                | Call::CanvasPin { .. }
+                | Call::RepoList { .. }
+                | Call::RepoAdd { .. }
+                | Call::RepoRemove { .. }
+                | Call::MessageInbox { .. }
+                | Call::MessageWaiting {}
+                | Call::MessageSent { .. }
+                | Call::MessagePost { .. }
+                | Call::MessageDelete { .. }
+                | Call::MessageGoOn { .. }
+                | Call::MessageReceive { .. }
                 | Call::TurnSend { .. }
                 | Call::AsideAsk { .. }
                 | Call::AsideList { .. }
@@ -363,6 +397,13 @@ impl Model {
                 | Call::TurnCancel { .. }
                 | Call::EventsSubscribe { .. }
                 | Call::InboxList { .. }
+                | Call::InboxListSaved { .. }
+                | Call::InboxSave { .. }
+                | Call::InboxUpdate { .. }
+                | Call::InboxMove { .. }
+                | Call::InboxDelete { .. }
+                | Call::InboxRestore { .. }
+                | Call::InboxSend { .. }
                 | Call::AllowRuleList { .. }
                 | Call::AllowRuleDelete { .. }
                 | Call::AllowRuleRestore { .. }
@@ -390,7 +431,13 @@ impl Model {
                 | Call::ChatSetMode { .. }
                 | Call::ChatGetMode { .. }
                 | Call::ChatClear { .. }
-                | Call::ProjectFiles { .. } => {
+                | Call::ChatWipe { .. }
+                | Call::ChatUnwipe { .. }
+                | Call::WipeList { .. }
+                | Call::ProjectFiles { .. }
+                | Call::SessionList { .. }
+                | Call::SessionLine { .. }
+                | Call::SessionElsewhere { .. } => {
                     self.menu.say(format!("Not sent: {}", method_name(&call)));
                     vec![]
                 }
@@ -445,6 +492,7 @@ impl Model {
                 }
             }
             "ctrl-n" => self.open_path_field(),
+            "escape" => self.writes_when_loaded = None,
             "[" => self.cycle_chat(-1),
             "]" => self.cycle_chat(1),
             "ctrl-c" => return self.stop_turn(),
@@ -478,6 +526,7 @@ impl Model {
                 .is_some_and(|r| self.agents_of(r).iter().any(works)))
         {
             self.status = "cancelling turn…".into();
+            self.scope_status(Some(node_id));
         }
         vec![Call::TurnCancel {
             node_id: Some(node_id),
@@ -538,7 +587,7 @@ impl Model {
             }
             self.show_front();
             if let Some(shown) = self.selected.filter(|_| nobody) {
-                self.scope_status(shown);
+                self.scope_status(Some(shown));
             }
             return vec![];
         };
@@ -798,22 +847,23 @@ impl Model {
             return self.card_away(req);
         }
         self.lost_answers.remove(id);
-        let at_hand = self.answers_of.as_ref() == Some(id);
-        let mut words: Vec<String> = vec![];
-        words.extend(self.lost_reasons.remove(id).map(|w| w.1));
-        let kept = self.answers_kept.remove(id);
-        if !self.sent_words.contains_key(id) {
-            let kept = kept.as_ref().map(|(_, answers, ticked)| (answers, ticked));
-            let so_far = kept.or(at_hand.then_some((&self.answers, &self.ticked)));
-            if let Some((answers, ticked)) = so_far {
-                words.extend(own_words_in(answers, req));
-                words.extend(ticked.words.clone());
-            }
-        }
+        let mut words = Vec::from_iter(self.lost_reasons.remove(id).map(|w| w.1));
+        words.extend(self.own_words_given(req));
+        self.answers_kept.remove(id);
         words.extend(self.hub_words(req));
         if !words.is_empty() {
             (self.returned).push((req.node_id, words.join("\n\n").into()));
         }
+    }
+
+    pub(super) fn own_words_given(&self, req: &PermissionRequest) -> Vec<String> {
+        if self.sent_words.contains_key(&req.request_id) {
+            return vec![];
+        }
+        let (_, answers, ticked) = self.half_given(&req.request_id);
+        let mut words = own_words_in(answers, req);
+        words.extend(ticked.words.clone());
+        words
     }
 
     fn hub_words(&mut self, req: &PermissionRequest) -> Option<String> {

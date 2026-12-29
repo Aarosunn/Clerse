@@ -1,4 +1,4 @@
-use clerse_protocol::{Call, Replayed};
+use clerse_protocol::{Call, Event, Replayed, SessionNote};
 use serde_json::json;
 
 use super::*;
@@ -43,6 +43,85 @@ fn lines(m: &Model, id: WinId) -> Vec<(usize, String)> {
         }
     }
     out
+}
+
+#[test]
+fn session_notes_explain_the_reply_above_its_question() {
+    let mut m = chat([1; 3]);
+    for (note, says) in [
+        (None, None),
+        (Some(SessionNote::Unknown), None),
+        (
+            Some(SessionNote::Rewound),
+            Some("in a new session: the terminal went back to an earlier message"),
+        ),
+        (
+            Some(SessionNote::StillWorks),
+            Some("in a new session: the old one still works in the background"),
+        ),
+        (
+            Some(SessionNote::Unread),
+            Some("messages from the terminal may be missing here"),
+        ),
+    ] {
+        m.nodes[3].content.session_note = note;
+        let expected: Vec<_> = says.into_iter().map(|s| (2, s.to_string())).collect();
+        assert_eq!(lines(&m, 1), expected, "{note:?}");
+    }
+}
+
+#[test]
+fn session_notes_repeat_only_after_a_different_or_missing_note() {
+    let mut m = chat([1; 3]);
+    let unread = "messages from the terminal may be missing here";
+    let rewound = "in a new session: the terminal went back to an earlier message";
+    m.nodes[1].content.session_note = Some(SessionNote::Unread);
+    m.nodes[5].content.session_note = Some(SessionNote::Unread);
+
+    m.nodes[3].content.session_note = Some(SessionNote::Unread);
+    assert_eq!(lines(&m, 1), [(0, unread.to_string())]);
+
+    m.nodes[3].content.session_note = None;
+    assert_eq!(
+        lines(&m, 1),
+        [(0, unread.to_string()), (4, unread.to_string())]
+    );
+
+    m.nodes[3].content.session_note = Some(SessionNote::Rewound);
+    assert_eq!(
+        lines(&m, 1),
+        [
+            (0, unread.to_string()),
+            (2, rewound.to_string()),
+            (4, unread.to_string()),
+        ]
+    );
+}
+
+#[test]
+fn a_session_note_goes_between_the_account_and_messages_left_out() {
+    let mut m = chat([1, 4, 4]);
+    m.nodes[3].content.session_note = Some(SessionNote::Unread);
+    m.nodes[3].content.replayed = Some(Replayed {
+        left_out: 12,
+        ..Default::default()
+    });
+    let says = "now on Codex · messages from the terminal may be missing here · 12 older messages left out";
+    assert_eq!(lines(&m, 1), [(2, says.to_string())]);
+}
+
+#[test]
+fn a_session_note_on_a_running_reply_appears_after_an_update() {
+    let mut m = chat([1; 3]);
+    m.nodes[5].status = NodeStatus::Streaming;
+    assert_eq!(lines(&m, 1), []);
+
+    let mut node = m.nodes[5].clone();
+    node.content.session_note = Some(SessionNote::StillWorks);
+    m.apply(Event::NodeUpdated { node });
+
+    let says = "in a new session: the old one still works in the background";
+    assert_eq!(lines(&m, 1), [(4, says.to_string())]);
 }
 
 #[test]
@@ -164,6 +243,50 @@ fn no_line_after_a_clear() {
         n.content.session_epoch = 1;
     }
     assert_eq!(lines(&m, 1), []);
+}
+
+#[test]
+fn a_cleared_codex_chat_keeps_its_model() {
+    let label = |m: &Model| {
+        let Body::Thread {
+            items,
+            composer: Composer::Full {
+                model, model_id, ..
+            },
+        } = window(m, 1).body
+        else {
+            panic!("a chat with a composer");
+        };
+        (items.is_empty(), model, model_id)
+    };
+    let reported = "gpt-5.6-sol";
+    for (picked, name) in [
+        (None, "GPT-5.6 Sol"),
+        (Some("gpt-5.6-terra"), "GPT-5.6 Terra"),
+    ] {
+        let mut m = chat([1, 1, 4]);
+        m.model_name = Some("claude-haiku-5-5".into());
+        m.nodes[4].content.model = picked.map(Into::into);
+        m.nodes[5].content.model = Some(reported.into());
+        let mut other = node(7, None, Role::User);
+        other.account_id = 4;
+        other.content.model = Some("gpt-5.6-terra".into());
+        m.nodes.push(other);
+        let expected = |empty| {
+            (
+                empty,
+                name.to_string(),
+                Some(picked.unwrap_or(reported).into()),
+            )
+        };
+        assert_eq!(label(&m), expected(false));
+
+        m.apply(Event::ChatCleared {
+            node_id: 1,
+            session_epoch: 1,
+        });
+        assert_eq!(label(&m), expected(true));
+    }
 }
 
 #[test]

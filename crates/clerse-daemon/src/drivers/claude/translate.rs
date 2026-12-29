@@ -7,7 +7,7 @@ use super::parser::{
 };
 use crate::drivers::Question;
 use crate::drivers::event::{
-    AgentLine, Ask, AskId, BackgroundLine, CommandsLine, ContextNow, DriverEvent, End,
+    AgentLine, Ask, AskId, BackgroundLine, CommandsLine, Compacting, ContextNow, DriverEvent, End,
     TaskStartedLine, ToolEnd, ToolStart, TurnEnd, Woke,
 };
 use clerse_protocol::{Allow, ShellStatus, ToolKind};
@@ -53,6 +53,7 @@ enum Turn {
         opened: bool,
         unsure: Option<Vec<CliEvent>>,
         sure: bool,
+        past_boundary: bool,
     },
     Woken,
     Own,
@@ -81,6 +82,7 @@ pub(crate) struct Translator {
     background: HashMap<String, Task>,
     agents: HashSet<String>,
     owed: Vec<Owed>,
+    own_turn_may_be_late: bool,
     quiet: bool,
     held: bool,
 }
@@ -106,6 +108,7 @@ impl Translator {
                 opened: false,
                 unsure: None,
                 sure: false,
+                past_boundary: false,
             },
             tools_checked: self.tools_checked,
             ask_context: self.ask_context,
@@ -115,6 +118,7 @@ impl Translator {
             background: std::mem::take(&mut self.background),
             agents: std::mem::take(&mut self.agents),
             owed: std::mem::take(&mut self.owed),
+            own_turn_may_be_late: self.own_turn_may_be_late,
             agent_calls: std::mem::take(&mut self.agent_calls),
             asks: std::mem::take(&mut self.asks),
             yeses: std::mem::take(&mut self.yeses),
@@ -193,12 +197,12 @@ impl Translator {
         self.own_turn_begun() || self.owed.iter().any(|o| o.report_due() && !o.seen)
     }
 
-    pub(crate) fn waits_for_report(&self) -> bool {
-        matches!(self.turn, Turn::Idle) && self.report_comes()
+    pub(crate) fn waits_for_own_turn(&self) -> bool {
+        matches!(self.turn, Turn::Idle) && self.own_turn_due()
     }
 
-    pub(crate) fn report_is_late(&mut self) {
-        self.owed.iter_mut().for_each(|o| o.seen |= o.agent);
+    pub(crate) fn own_turn_is_late(&mut self) {
+        self.owed.iter_mut().for_each(|o| o.seen = true);
     }
 
     pub(crate) fn stopped(&mut self, interrupted: bool) {
@@ -210,7 +214,15 @@ impl Translator {
     }
 
     pub(crate) fn forget_due(&mut self) {
+        self.own_turn_may_be_late = self.own_turn_due();
         self.owed.clear();
+    }
+
+    fn is_surely_heard(&self) -> bool {
+        match self.turn {
+            Turn::User { sure, .. } => sure || !(self.own_turn_due() || self.own_turn_may_be_late),
+            _ => !self.held,
+        }
     }
 
     /// Not before the CLI has begun: what an interrupt does then is not recorded. While it waits
@@ -382,9 +394,11 @@ impl Translator {
                 opened: false,
                 unsure,
                 sure,
+                past_boundary: false,
             },
             Turn::Idle | Turn::Woken | Turn::Own | Turn::Begun(_) => Turn::Idle,
         };
+        self.own_turn_may_be_late = false;
         self.had_its_turn(origin.as_ref(), says_nothing(result));
         let cost = *turn_cost_usd;
         out.events.push_back(DriverEvent::OwnTurn { cost });
@@ -410,7 +424,9 @@ impl Translator {
                 if let Turn::User { opened, .. } = &mut self.turn {
                     *opened = true;
                 }
-                out.events.push_back(DriverEvent::Opened { session_id });
+                if self.is_surely_heard() {
+                    out.events.push_back(DriverEvent::Opened { session_id });
+                }
                 if !self.model_answered {
                     self.model(model, out);
                 }
@@ -433,6 +449,22 @@ impl Translator {
             CliEvent::Compacting(now) => {
                 if self.running() {
                     out.events.push_back(DriverEvent::Compaction(now));
+                }
+            }
+            CliEvent::CompactBoundary { before, after } => {
+                if let Turn::User { past_boundary, .. } = &mut self.turn {
+                    *past_boundary = true;
+                }
+                let done = Compacting::Done { before, after };
+                self.push(CliEvent::Compacting(done), out);
+            }
+            CliEvent::CompactDone { uuid } => {
+                if let Turn::User {
+                    past_boundary: true,
+                    ..
+                } = self.turn
+                {
+                    out.events.push_back(DriverEvent::ResumeAt(uuid));
                 }
             }
             CliEvent::Filled(tokens) => {
@@ -831,6 +863,7 @@ fn starts_a_turn(ev: &CliEvent) -> bool {
     match ev {
         CliEvent::Init { .. }
         | CliEvent::MessageUuid(_)
+        | CliEvent::CompactDone { .. }
         | CliEvent::AssistantModel(_)
         | CliEvent::ThinkingStart
         | CliEvent::ThinkingDelta(_)
@@ -864,6 +897,7 @@ fn starts_a_turn(ev: &CliEvent) -> bool {
         | CliEvent::TaskEnded { .. }
         | CliEvent::Requesting
         | CliEvent::Compacting(_)
+        | CliEvent::CompactBoundary { .. }
         | CliEvent::Filled(_)
         | CliEvent::SubagentResult(_) => false,
     }

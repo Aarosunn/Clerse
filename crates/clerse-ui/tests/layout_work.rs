@@ -9,14 +9,6 @@ type Widths = Rc<RefCell<Vec<Option<Pixels>>>>;
 
 struct Measured(Widths);
 
-impl IntoElement for Measured {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Measured {
     type RequestLayoutState = ();
     type PrepaintState = ();

@@ -1,11 +1,12 @@
 //! Attempts at one message: ADR 0024.
 
 use super::{
-    DbResult, Store, asides, insert_node_on, mark_head_on, now_ms, reports, save_node_on, shells,
+    DbResult, NewAttachment, Store, asides, attachments, insert_node_on, mark_head_on, messages,
+    now_ms, reports, repos, save_node_on, saved_prompts, shells,
 };
 use clerse_protocol::{
     AccountId, AgentId, AsideId, Node, NodeContent, NodeId, NodeStatus, PermissionMode, ProjectId,
-    Role,
+    Role, SavedPromptId,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -14,6 +15,12 @@ const FIRST_ATTEMPT: &str = "SELECT COALESCE(resend_of, id) FROM nodes WHERE id 
 pub(super) const ATTEMPTS: &str = "SELECT id FROM nodes
     WHERE COALESCE(resend_of, id) = (SELECT COALESCE(resend_of, id) FROM nodes WHERE id = ?1)
     ORDER BY id";
+
+pub(super) fn attempts_on(db: &Connection, id: NodeId) -> DbResult<Vec<NodeId>> {
+    db.prepare_cached(ATTEMPTS)?
+        .query_map([id], |r| r.get(0))?
+        .collect()
+}
 
 pub(super) const STANDING: &str = "SELECT id FROM nodes
     WHERE COALESCE(resend_of, id) = (SELECT COALESCE(resend_of, id) FROM nodes WHERE id = ?1)
@@ -32,6 +39,15 @@ pub(super) fn first_attempt(db: &Connection, id: NodeId) -> DbResult<NodeId> {
     Ok(first.unwrap_or(id))
 }
 
+fn stand_on(db: &Connection, id: NodeId) -> DbResult<()> {
+    replace_all(db, first_attempt(db, id)?)?;
+    db.execute(
+        "UPDATE nodes SET replaced = 0, updated_at = ?2 WHERE id = ?1",
+        params![id, now_ms()],
+    )?;
+    Ok(())
+}
+
 fn reply_on(db: &Connection, message: &Node, content: NodeContent) -> DbResult<Node> {
     let (role, runs) = (Role::Assistant, NodeStatus::Streaming);
     let (project, parent) = (message.project_id, Some(message.id));
@@ -42,6 +58,42 @@ fn reply_on(db: &Connection, message: &Node, content: NodeContent) -> DbResult<N
 pub(crate) struct Along<'a> {
     pub starts: Option<NewBranch>,
     pub reports: &'a [AgentId],
+    pub attach: &'a [NewAttachment],
+    pub sent: Option<SavedPromptId>,
+    pub taken: Option<&'a messages::Taken>,
+    pub uses_up: Option<NodeId>,
+    pub ends_bypass: Option<NodeId>,
+}
+
+impl Along<'_> {
+    fn store_on(&self, db: &Connection, message: NodeId) -> DbResult<()> {
+        if let Some(branch) = self.starts {
+            mark_head_on(db, message, branch.mode)?;
+            if let Some(aside) = branch.aside {
+                asides::asked_again_on(db, aside, message)?;
+            }
+        }
+        reports::told_on(db, self.reports, message)?;
+        if let Some(sent) = self.sent {
+            saved_prompts::delete_on(db, sent)?;
+        }
+        if let Some(taken) = self.taken {
+            messages::take_on(db, taken, message)?;
+        }
+        if let Some(reply) = self.uses_up {
+            use_up_session_on(db, reply)?;
+        }
+        if let Some(head) = self.ends_bypass {
+            mark_head_on(db, head, PermissionMode::Auto)?;
+        }
+        Ok(())
+    }
+}
+
+fn use_up_session_on(db: &Connection, reply: NodeId) -> DbResult<()> {
+    let sql = "UPDATE nodes SET last_message_uuid = NULL WHERE id = ?1";
+    db.execute(sql, [reply])?;
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -56,9 +108,7 @@ impl Store {
     }
 
     pub(crate) fn attempts(&self, id: NodeId) -> DbResult<Vec<NodeId>> {
-        let db = self.db();
-        let mut stmt = db.prepare_cached(ATTEMPTS)?;
-        stmt.query_map([id], |r| r.get(0))?.collect()
+        attempts_on(&self.db(), id)
     }
 
     pub(crate) fn standing(&self, id: NodeId) -> DbResult<NodeId> {
@@ -74,13 +124,16 @@ impl Store {
         account: AccountId,
         project_id: ProjectId,
         parent_id: Option<NodeId>,
-        message: NodeContent,
+        mut message: NodeContent,
         reply: NodeContent,
         along: Along,
     ) -> DbResult<(Node, Node)> {
         let mut db = self.db();
         let tx = db.transaction()?;
         let (user, done) = (Role::User, NodeStatus::Done);
+        let new = attachments::insert_on(&tx, project_id, along.attach)?;
+        message.attachments.extend(new);
+        message.repos = repos::sent_with(&tx, parent_id, &message)?;
         let message = insert_node_on(
             &tx,
             Some(account),
@@ -90,16 +143,10 @@ impl Store {
             done,
             message,
         )?;
-        if let Some(branch) = along.starts {
-            mark_head_on(&tx, message.id, branch.mode)?;
-            if let Some(aside) = branch.aside {
-                asides::asked_again_on(&tx, aside, message.id)?;
-            }
-        }
         if let Some(shell) = message.content.shell_id {
             shells::told_on(&tx, shell)?;
         }
-        reports::told_on(&tx, along.reports, message.id)?;
+        along.store_on(&tx, message.id)?;
         let reply = reply_on(&tx, &message, reply)?;
         tx.commit()?;
         self.to_disk.notify_one();
@@ -111,7 +158,7 @@ impl Store {
         id: NodeId,
         f: impl FnOnce(&mut Node),
         reply: NodeContent,
-        reports: &[AgentId],
+        along: Along,
     ) -> DbResult<Option<(Node, Node)>> {
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -120,8 +167,10 @@ impl Store {
             return Ok(None);
         };
         f(&mut message);
+        let new = attachments::insert_on(&tx, message.project_id, along.attach)?;
+        message.content.attachments.extend(new);
         save_node_on(&tx, &message)?;
-        reports::told_on(&tx, reports, id)?;
+        along.store_on(&tx, id)?;
         let reply = reply_on(&tx, &message, reply)?;
         tx.commit()?;
         self.to_disk.notify_one();
@@ -137,12 +186,7 @@ impl Store {
         {
             let mut db = self.db();
             let tx = db.transaction()?;
-            let first = first_attempt(&tx, id)?;
-            replace_all(&tx, first)?;
-            tx.execute(
-                "UPDATE nodes SET replaced = 0, updated_at = ?2 WHERE id = ?1",
-                params![id, now_ms()],
-            )?;
+            stand_on(&tx, id)?;
             tx.commit()?;
         }
         let nodes = [self.get_node(before)?, self.get_node(id)?];

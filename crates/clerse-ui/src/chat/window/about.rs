@@ -14,6 +14,7 @@ pub fn about_field() -> Field {
         max_h: Some(ui::about_field_max_h()),
         enter: Enter::Save,
         caret: TEXT,
+        math: false,
     }
 }
 
@@ -30,6 +31,7 @@ impl ThreadWindow {
                         true => format!("Let {} write it", about.agent),
                         false => format!("{} can't write it", about.agent),
                     },
+                    self.shown_agent(),
                     Rc::new(self.emit_ring(WinEvent::AboutHand(id))),
                 )
                 .into_any_element(),

@@ -10,30 +10,46 @@ use gpui::{Modifiers, ScrollDelta, TestAppContext, TouchPhase, VisualTestContext
 use serde_json::json;
 
 mod abroad;
+mod agent_mark;
+mod also_open;
 mod antigravity;
 mod attempts;
+mod btw_figures;
 mod bystanders;
+mod canvas_full;
 mod canvas_input;
 mod cards;
 mod changing;
+mod chrome_blocks;
 mod clear;
 mod composer;
 mod controls;
 mod description;
 mod drawer;
 mod edges;
+mod edits;
 mod expand;
+mod figure_btw;
+mod figures;
 mod fold;
 mod folder;
+mod formula_fix;
+mod formulas;
 mod held;
 mod hub_tapes;
 mod items;
 mod jump;
 mod keys_at;
+mod lines;
+mod live_files;
 mod motion_off;
 mod new_canvas;
+mod new_parts;
+mod note_figures;
 mod notes;
+mod outline;
 mod outputs;
+mod own_words;
 mod panels;
 mod partial;
 mod parts;
@@ -41,7 +57,10 @@ mod pictures;
 mod questions;
 mod rail;
 mod reconnect;
+mod refused;
 mod rename;
+mod reopened;
+mod repo_pill;
 mod requests;
 mod rest;
 mod scroll;
@@ -49,6 +68,7 @@ mod sections;
 mod shells;
 mod side;
 mod start;
+mod status_line;
 mod still_box;
 mod stream;
 mod suggest;
@@ -144,6 +164,33 @@ fn paste(cx: &mut VisualTestContext, text: &str) {
     cx.simulate_keystrokes("ctrl-v");
 }
 
+fn to_the_ends_of_the_text(
+    cx: &mut VisualTestContext,
+    mut shown: impl FnMut(&mut VisualTestContext) -> String,
+) {
+    for (to, left) in [
+        ("ctrl-home", "Xone\ntwo\nthree"),
+        ("ctrl-end", "one\ntwo\nthreeX"),
+        ("ctrl-shift-home", "Xo\nthree"),
+        ("ctrl-shift-end", "one\ntwX"),
+        ("home", "one\nXtwo\nthree"),
+        ("end", "one\ntwoX\nthree"),
+        ("shift-home", "one\nXo\nthree"),
+        ("shift-end", "one\ntwX\nthree"),
+    ] {
+        cx.simulate_keystrokes("ctrl-a delete");
+        cx.simulate_keystrokes(to);
+        assert_eq!(shown(cx), "", "{to} in an empty text");
+        paste(cx, "one\ntwo\nthree");
+        draw(cx);
+        cx.simulate_keystrokes("up end left");
+        cx.simulate_keystrokes(to);
+        cx.simulate_input("X");
+        draw(cx);
+        assert_eq!(shown(cx), left, "{to}");
+    }
+}
+
 fn click_on(cx: &mut VisualTestContext, sel: &'static str) {
     opened(cx);
     let b = cx
@@ -226,8 +273,17 @@ fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
                 | Call::ShellList { .. }
                 | Call::UsageRefresh { .. }
                 | Call::AccountModels { .. }
+                | Call::CanvasChats { .. }
+                | Call::CanvasShow { .. }
+                | Call::SessionElsewhere { .. }
         )
     });
+    calls
+}
+
+fn goes_out(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
+    let mut calls = sent(wb, cx);
+    calls.retain(|c| !matches!(c, Call::CanvasSet { .. }));
     calls
 }
 
@@ -246,6 +302,12 @@ fn show_splash(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     draw(cx);
     cx.next_frame();
     cx.next_frame();
+}
+
+fn drawn_at(line: &str) -> Option<([f32; 4], &str)> {
+    let (place, look) = line.split_once(" seen ")?;
+    let n: Vec<f32> = place.split([' ', 'x']).flat_map(str::parse).collect();
+    Some((n.try_into().ok()?, look))
 }
 
 fn draw(cx: &mut VisualTestContext) {
@@ -287,6 +349,7 @@ fn branch_3_made(m: &mut Model) {
         parent_id: Some(2),
         message_id: None,
         options: Default::default(),
+        repos: None,
     };
     let head = heads_branch(node(3, Some(2), Role::User));
     m.on_response(&made, Ok(json!(head)));
@@ -330,6 +393,10 @@ fn tool_ran(
     input: serde_json::Value,
 ) {
     tool_runs(wb, cx, id, name, input);
+    tool_ends(wb, cx, id);
+}
+
+fn tool_ends(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: &str) {
     let result = Event::ToolResult {
         files: vec![],
         node_id: 2,
@@ -385,6 +452,7 @@ fn open_with_viewer(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualT
         text: Some("one".into()),
         media_type: None,
         data: None,
+        versions: vec![],
     };
     view_answer(&wb, cx, a_view(1, item));
     windows::stand_free(&wb, cx, FILE_CARD, 1100., 124.);
@@ -439,6 +507,7 @@ fn a_view(id: i64, item: clerse_protocol::ViewItem) -> clerse_protocol::View {
         item,
         place: None,
         calls: vec![],
+        plan: vec![],
         created_at: 0,
         updated_at: 0,
     }
@@ -533,7 +602,7 @@ fn play_tape_drawn(
             }
             let msg: ServerMsg = serde_json::from_value(v["msg"].clone()).unwrap();
             t.with_live(w, cx, |l| match msg {
-                ServerMsg::Event(e) => l.model.apply(*e),
+                ServerMsg::Event(e) => l.model.apply(e.event),
                 ServerMsg::Response(r) => {
                     let res = match r.outcome {
                         clerse_protocol::Outcome::Result(v) => Ok(v),
@@ -630,10 +699,7 @@ fn fits_section(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId) {
         let vp = t.last_canvas.unwrap();
         (
             t.target_camera(),
-            camera::cam_fit(
-                camera::chat_fit_box(s.tiled.as_ref().and_then(|t| t.alone).unwrap_or(s.rect)),
-                vp,
-            ),
+            camera::cam_fit(camera::chat_fit_box(s.rect), vp),
         )
     });
     let ((x, y), zoom) = want;

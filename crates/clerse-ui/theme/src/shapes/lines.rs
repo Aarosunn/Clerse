@@ -1,47 +1,5 @@
 use super::*;
-use gpui::{Bounds, Edges, Hsla, Pixels, Point, Window, point, px, quad, size};
-
-pub fn boxy_line(points: &[Point<Pixels>], radius: Pixels) -> Option<Outline> {
-    let pts: Vec<P> = points.iter().map(|p| point(f(p.x), f(p.y))).collect();
-    let rs: Vec<f32> = (0..pts.len())
-        .map(|i| {
-            if i == 0 || i + 1 == pts.len() {
-                return 0.;
-            }
-            let l1 = len(sub(pts[i], pts[i - 1]));
-            let l2 = len(sub(pts[i + 1], pts[i]));
-            f(radius).min(l1 / 2.).min(l2 / 2.)
-        })
-        .collect();
-    round_corners(&pts, &rs, false)
-}
-
-pub fn paint_boxy_line(
-    window: &mut Window,
-    points: &[Point<Pixels>],
-    radius: Pixels,
-    width: Pixels,
-    color: Hsla,
-) {
-    paint_outline(
-        window,
-        boxy_line(points, radius),
-        Some(hairline(width)),
-        color,
-    );
-}
-
-pub fn paint_dot(window: &mut Window, at: Point<Pixels>, d: Pixels, c: Hsla) {
-    let half = point(d / 2., d / 2.);
-    window.paint_quad(quad(
-        Bounds::new(at - half, size(d, d)),
-        d / 2.,
-        c,
-        Edges::default(),
-        gpui::transparent_black(),
-        Default::default(),
-    ));
-}
+use gpui::{Bounds, Hsla, Pixels, Point, Window, point, px};
 
 pub fn ring_arc(c: P, r: f32, frac: f32) -> Option<Outline> {
     let frac = frac.clamp(0., 1.);

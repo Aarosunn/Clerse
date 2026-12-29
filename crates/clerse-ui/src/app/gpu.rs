@@ -4,7 +4,6 @@
 //! `CLERSE_GPU`: `any` keeps them all; `intel`, `amd`, `nvidia` or `nouveau` picks one.
 
 use std::os::unix::process::CommandExt;
-use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::Path;
 use std::process::Command;
 use std::sync::OnceLock;
@@ -87,20 +86,16 @@ pub fn narrow_drivers() {
     }
 }
 
-/// gpui panics when no driver offers a GPU it can use ("Unable to init GPU context").
-pub fn with_fallback<T>(start: impl FnOnce() -> T) -> T {
-    catch_unwind(AssertUnwindSafe(start)).unwrap_or_else(|why| {
-        if NARROWED.get().is_some()
-            && let Ok(exe) = std::env::current_exe()
-        {
-            eprintln!("clerse: the display GPU's driver did not start; trying every driver");
-            let mut again = Command::new(exe);
-            again.args(std::env::args_os().skip(1)).env(CHOICE, "any");
-            let e = own_environment(&mut again).exec();
-            eprintln!("clerse: can't start again: {e}");
-        }
-        resume_unwind(why)
-    })
+pub fn start_again_on_every_driver() {
+    if NARROWED.get().is_some()
+        && let Ok(exe) = std::env::current_exe()
+    {
+        eprintln!("clerse: the display GPU's driver did not start; trying every driver");
+        let mut again = Command::new(exe);
+        again.args(std::env::args_os().skip(1)).env(CHOICE, "any");
+        let e = own_environment(&mut again).exec();
+        eprintln!("clerse: can't start again: {e}");
+    }
 }
 
 pub fn own_environment(cmd: &mut Command) -> &mut Command {

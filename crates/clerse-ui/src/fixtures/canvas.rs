@@ -1,10 +1,15 @@
 use super::*;
 
 pub(super) fn canvas_1() -> Scene {
-    let mut main_items = main_items(closed_icons(), true);
+    let mut main_items = main_items(vec![att(None); 3], true);
     if let Some(Item::Assistant { attachments, .. }) = main_items.get_mut(5) {
-        *attachments = vec![att(WinKind::Diff, Some(7), true)];
+        *attachments = vec![att(Some(7))];
     }
+    let edit = ToolRow {
+        opens: true,
+        ..tool_row("Edit", "src/settings.rs", Some("+18 \u{2212}2"))
+    };
+    main_items.insert(6, Item::Tool(edit));
 
     let main = Win {
         section: Some(3),
@@ -79,17 +84,14 @@ pub(super) fn canvas_1() -> Scene {
             WinKind::Diff,
             "settings.rs",
             r(960.0, 624.0, 583.0, 171.0),
-            Body::Unified {
-                path: "crates/clerse-daemon/src/settings.rs".into(),
-                rows: crate::derive::unified(
+            parts::diff(
+                "crates/clerse-daemon/src/settings.rs",
+                crate::derive::unified(
                     "pub struct PermissionSettings {\n    pub enabled: bool,\n}",
                     "pub struct PermissionSettings {\n    pub enabled: bool,\n    /// Seconds before denying.\n    pub timeout: u64,\n}",
-                )
-                .into(),
-                banner: None,
-                new_file: false,
-                hunks: 1,
-            },
+                ),
+                1,
+            ),
         )
     };
 
@@ -183,6 +185,7 @@ pub(super) fn canvas_panes() -> Scene {
                         context: sample_context().into(),
                         model: "Haiku 5.5".into(),
                         effort: String::new(),
+                        repos: None,
                     },
                 );
             }

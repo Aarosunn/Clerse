@@ -59,6 +59,11 @@ pub(crate) enum Pull {
         node: NodeId,
         text: String,
     },
+    Figure {
+        node: NodeId,
+        block: String,
+        source: String,
+    },
 }
 
 pub(crate) struct Carrying {
@@ -118,6 +123,7 @@ enum Comes {
     Branch(NodeId),
     NewBranch { message: NodeId, after: NodeId },
     Note { reply: NodeId, after: ViewId },
+    Figure { node: NodeId, block: String },
 }
 
 fn standing(scene: &Scene, chat: NodeId, held: Held) -> Option<(Rect, Vec<WinId>)> {
@@ -173,6 +179,9 @@ impl Carrying {
 
     fn place(&mut self, l: &Live, scene: &Scene, tabs: &TabPlaces, p: Pt) -> Option<(Place, Rect)> {
         self.tab = None;
+        if scene.is_expanded() {
+            return None;
+        }
         if let Some(from) = &self.pulled {
             let own = scene.windows.iter().find(|w| w.id == from.win)?;
             if own.rect.contains(p) || matches!(from.what, Pull::Stays(_)) {
@@ -190,7 +199,8 @@ impl Carrying {
             .chain(others)
             .collect::<Vec<_>>()
         {
-            match self.place_in(d, tabs, p) {
+            let by = l.ui.slid.by(&d.layout);
+            match self.place_in(&l.ui.slid.drawn(d), by, tabs, p) {
                 Asked::Here(t, r) => return Some((Place::In(d.layout.root, t), r)),
                 Asked::Home => return None,
                 Asked::Next => {}
@@ -202,7 +212,7 @@ impl Carrying {
         Some((Place::Free, self.floats(p)))
     }
 
-    fn place_in(&mut self, d: &Drawn, tabs: &TabPlaces, p: Pt) -> Asked {
+    fn place_in(&mut self, d: &Drawn, aside: f32, tabs: &TabPlaces, p: Pt) -> Asked {
         let chat = d.layout.root;
         if chat != self.chat && !landing::over(d, p) {
             return Asked::Next;
@@ -225,7 +235,11 @@ impl Carrying {
                 .is_none_or(|(at, _)| *at != (chat, t))
             {
                 let got = landing::preview(d, self.held, t, &row);
-                self.last_asked = Some(((chat, t), got.and_then(|(s, r)| Some((s, r?)))));
+                let home = |s: SectionLayout| SectionLayout {
+                    x: s.x - f64::from(aside),
+                    ..s
+                };
+                self.last_asked = Some(((chat, t), got.and_then(|(s, r)| Some((home(s), r?)))));
             }
             let got = self.last_asked.as_ref().and_then(|(_, got)| got.as_ref());
             return got.map_or(Asked::Home, |(_, r)| Asked::Here(t, *r));
@@ -248,11 +262,16 @@ impl Carrying {
             y: p.1 - y,
             ..self.let_go_at
         };
-        if self.pulled.is_some() {
-            let (w, h) = place::LOOSE_MIN;
-            Rect { w, h, ..r }
-        } else {
-            r
+        match (&self.pulled, &self.small) {
+            (Some(p), Some(s)) if matches!(p.what, Pull::Figure { .. }) => {
+                let (w, h) = s.size;
+                Rect { w, h, ..r }
+            }
+            (Some(_), _) => {
+                let (w, h) = place::LOOSE_MIN;
+                Rect { w, h, ..r }
+            }
+            (None, _) => r,
         }
     }
 
@@ -380,7 +399,7 @@ impl Workbench {
         let held = match &pulled.what {
             Pull::Undock { head: n } => Held::Tile(SectionTile::Branch(*n)),
             Pull::Branch { .. } | Pull::Stays(_) => Held::Tile(SectionTile::Branch(0)),
-            Pull::Reply { .. } => Held::Card(landing::NEW_CARD),
+            Pull::Reply { .. } | Pull::Figure { .. } => Held::Card(landing::NEW_CARD),
         };
         let small = Small {
             draw: Mini::Window(cx.new(|_| win)),
@@ -403,8 +422,12 @@ impl Workbench {
             .map_or(0, |s| (s.tiled.as_ref()).map_or(0, |t| t.chat));
         self.start_carry(held, chat, Point::default(), None, cx);
         if let Some(c) = &mut self.carrying {
-            let mut on = Carry::new(c.let_go_at, c.let_go_at.w, TAB_GRAB, false, true, 0.);
-            on.over(at, Place::Free, mark, 0.);
+            let mut on = Carry::new(c.let_go_at, c.let_go_at.w, TAB_GRAB, false, false, true, 0.);
+            let to = Place::In(
+                chat,
+                Target::Beside(SectionTile::Chat, clerse_protocol::TileSide::Right),
+            );
+            on.over(at, to, mark, 0.);
             on.step(motion::BOX_SETTLE_MS as f64);
             c.carried = Some(on);
         }
@@ -456,8 +479,17 @@ impl Workbench {
                 Some(s) => (s.size.0, s.grab),
                 None => (home.w, (press.0 - home.x, press.1 - home.y)),
             };
+            let home_free = matches!(c.held, Held::Card(_)) && !c.tiled && c.small.is_none();
             let still = glide_ms(1) == 0.;
-            c.carried = Some(Carry::new(home, wide, grab, c.small.is_some(), still, now));
+            c.carried = Some(Carry::new(
+                home,
+                wide,
+                grab,
+                c.small.is_some(),
+                home_free,
+                still,
+                now,
+            ));
             if let Held::Card(v) = c.held
                 && tiled(&self.scene, v)
             {
@@ -488,8 +520,15 @@ impl Workbench {
         };
         if let Some(w) = self.windows.get(&p.win) {
             let item = on.then_some(p.item);
+            let figure = match &p.what {
+                Pull::Figure { node, block, .. } => Some((*node, block.clone())),
+                _ => None,
+            };
             w.update(cx, |w, cx| {
-                w.pulled = item;
+                match figure {
+                    Some(f) => w.figures.borrow_mut().set_held(on.then_some(f)),
+                    None => w.pulled = item,
+                }
                 cx.notify();
             });
         }
@@ -529,9 +568,9 @@ impl Workbench {
             return false;
         };
         let place = c.place(l, &self.scene, &self.tab_places, p);
-        let over_own = (c.pulled.as_ref()).is_some_and(|f| {
-            (self.scene.windows.iter()).any(|w| w.id == f.win && w.rect.contains(p))
-        });
+        let over_own = (c.pulled.as_ref())
+            .and_then(|f| self.windows.get(&f.win))
+            .is_some_and(|w| w.read(cx).rect().contains(p));
         match place {
             Some((to, rect)) => {
                 let lifted = standing(&self.scene, c.chat, c.real()).map_or(rect, |(r, _)| r);
@@ -551,9 +590,10 @@ impl Workbench {
                     c.go_home(now);
                 }
                 l.dirty = true;
-                let crossed = c.landing_kept() && matches!(to, Place::In(at, _) if at != c.chat);
-                let key = c.landed_in(to).filter(|_| crossed);
-                self.keep_camera = crossed;
+                let stays_in_section = matches!(to, Place::In(at, _) if at == c.chat);
+                let went_out = c.landing_kept() && !stays_in_section;
+                let key = c.landed_in(to).filter(|_| went_out);
+                self.keep_camera = went_out;
                 if let Some(key) = key {
                     self.select_landed(key, cx);
                 }
@@ -649,8 +689,8 @@ impl Workbench {
         let Some(on) = &c.carried else {
             return;
         };
-        self.box_fade = Some((on.box_at(now), now));
-        if c.small.is_none() {
+        self.box_fade = on.fade_box(now);
+        if c.small.as_ref().is_none_or(|s| s.lifted) {
             let wins = standing(&self.scene, c.chat, c.real()).map_or(vec![], |(_, w)| w);
             self.rescale_held(&wins, c.drawn_scale, 1., cx);
         }
@@ -680,19 +720,19 @@ impl Workbench {
         if let Some(h) = hand {
             let mut mark = None;
             if let Some(on) = self.carrying.as_ref().and_then(|c| c.carried.as_ref()) {
-                mark = Some((on.box_at(now), on.box_opacity(now)));
-                if on.running(now) || waits {
+                let opacity = on.box_opacity(now);
+                if opacity > 0. {
+                    mark = Some((on.box_at(now), opacity));
+                }
+                let rests = on.landed(now) && self.waits_for_note();
+                if (on.running(now) && !rests) || waits {
                     window.request_animation_frame();
                 }
             }
             return (Some(h), mark);
         }
-        let fade = motion::BOX_FADE;
-        let gone = |t: f64| glide_ms(1) == 0. || now - t >= fade.ms as f64;
-        self.box_fade.take_if(|(_, t)| gone(*t));
-        let mark = self
-            .box_fade
-            .map(|(r, t)| (r, 1. - fade.at((now - t) as f32)));
+        self.box_fade.take_if(|f| f.opacity(now) <= 0.);
+        let mark = self.box_fade.map(|f| (f.rect, f.opacity(now)));
         if mark.is_some() {
             window.request_animation_frame();
         }
@@ -700,7 +740,9 @@ impl Workbench {
     }
 
     fn hand_frame(&mut self, shown: &Shown, now: f64, cx: &mut Context<Self>) -> Option<InHand> {
-        let p = self.drawn_camera().world(self.carrying.as_ref()?.pointer);
+        let cam = self.drawn_camera();
+        let p = cam.world(self.carrying.as_ref()?.pointer);
+        let waits_for_note = self.waits_for_note();
         let c = self.carrying.as_mut()?;
         c.carried.as_ref()?;
         let mut home = standing(&self.scene, c.chat, c.real());
@@ -710,8 +752,12 @@ impl Workbench {
             && (c.carried.as_ref()).is_some_and(|on| on.goes_in() || s.lifted && on.goes_home())
             && let Some((r, _)) = &home
         {
-            c.carried.as_mut()?.becomes(r.w);
-            (c.small, c.let_go_at, c.drawn_scale) = (None, *r, 1.);
+            let was_mini = !s.lifted;
+            c.carried.as_mut()?.becomes((r.w, r.h));
+            (c.small, c.let_go_at) = (None, *r);
+            if was_mini {
+                c.drawn_scale = 1.;
+            }
         }
         if c.small.is_none() && home.is_none() {
             self.drop_carry(cx);
@@ -739,16 +785,25 @@ impl Workbench {
         {
             on.lands_at(*r);
         }
-        if on.landed(now) && !shown.moving {
+        if on.landed(now) && !waits_for_note && (on.free_landed() || !shown.moving) {
             self.drop_carry(cx);
             return None;
         }
         let pose = on.pose(now);
         let was = std::mem::replace(&mut c.drawn_scale, pose.scale);
         if let Some(s) = &c.small {
+            if s.lifted
+                && let Mini::Window(w) = &s.draw
+            {
+                let ratio = nested_zoom(cam.zoom * pose.scale) / nested_zoom(cam.zoom * was);
+                if ratio != 1. {
+                    let scroll = &w.read(cx).scroll;
+                    scroll.set_offset(scroll.offset() * ratio);
+                }
+            }
             return Some(InHand {
                 pose,
-                size: s.size,
+                size: if s.lifted { pose.size } else { s.size },
                 windows: vec![],
                 views: match &s.draw {
                     Mini::Views(v) => Some(v.clone()),
@@ -775,10 +830,21 @@ impl Workbench {
         let glide = section
             .and_then(|s| shown.eased.get(&s))
             .filter(|_| landing);
-        let tile = glide.map_or(rect, |&e| lerp(c.let_go_at, rect, e));
+        let card = matches!(c.held, Held::Card(_));
+        let tile = match glide {
+            _ if card => Rect {
+                w: pose.size.0,
+                h: pose.size.1,
+                ..rect
+            },
+            Some(&e) => lerp(c.let_go_at, rect, e),
+            None => rect,
+        };
         let windows = (wins.iter())
             .filter_map(|id| {
-                let shown = shown.rects.iter().find(|(w, _)| landing && w == id);
+                let shown = (!card)
+                    .then(|| shown.rects.iter().find(|(w, _)| landing && w == id))
+                    .flatten();
                 let end = self.scene.windows.iter().find(|w| w.id == *id)?.rect;
                 Some((*id, in_tile(shown.map(|(_, r)| *r), end, rect, tile)))
             })
@@ -794,19 +860,44 @@ impl Workbench {
         })
     }
 
+    fn waits_for_note(&self) -> bool {
+        let to_free = |a: &Arriving| matches!(a.to, Goes::Free(_));
+        self.arriving.as_ref().is_some_and(to_free)
+            && (self.carrying.as_ref())
+                .is_some_and(|c| c.pulled.is_some() && c.small.is_some() && c.landing_kept())
+    }
+
+    pub(crate) fn figure_is_asked_for(&self, node: NodeId, block: &str) -> bool {
+        let makes = |c: &Call| {
+            matches!(c, Call::ViewCreate { item, .. }
+                if item.node_id == Some(node) && item.path.as_deref() == Some(block))
+        };
+        (self.arriving.as_ref()).is_some_and(|a| a.asked.iter().any(makes))
+    }
+
     pub(crate) fn place_arrived(&mut self) {
+        let (now, waits_for_note) = (self.now_ms(), self.waits_for_note());
         let Source::Live(l) = &mut self.source else {
             return;
         };
         let refused = l.model.take_refused();
-        if (self.arriving.as_ref()).is_some_and(|a| a.asked.iter().any(|c| refused.contains(c))) {
+        let refused =
+            (self.arriving.as_ref()).is_some_and(|a| a.asked.iter().any(|c| refused.contains(c)));
+        if (refused || !l.model.connected)
+            && let Some(c) = self.carrying.as_mut().filter(|_| waits_for_note)
+        {
+            c.go_home(now);
+        }
+        let lost = !l.model.connected
+            && (self.arriving.as_ref()).is_some_and(|a| matches!(a.what, Comes::Figure { .. }));
+        if refused || lost {
             self.arriving = None;
         }
         let Some(a) = &self.arriving else {
             return;
         };
-        let (held, made_by) = match a.what {
-            Comes::Branch(n) => {
+        let (held, made_by) = match &a.what {
+            &Comes::Branch(n) => {
                 let open = |m: &clerse_protocol::Node| m.id == n && !m.content.docked;
                 if !l.model.nodes.iter().any(open) {
                     return;
@@ -817,7 +908,7 @@ impl Workbench {
                 };
                 (Held::Tile(SectionTile::Branch(n)), by)
             }
-            Comes::NewBranch { message, after } => {
+            &Comes::NewBranch { message, after } => {
                 let made = (l.model.nodes.iter())
                     .filter(|n| n.id > after && n.is_branch())
                     .find(|n| n.content.branch_of == Some(message));
@@ -830,7 +921,7 @@ impl Workbench {
                 }
                 (Held::Tile(SectionTile::Branch(n)), by)
             }
-            Comes::Note { reply, after } => {
+            &Comes::Note { reply, after } => {
                 let note = (l.model.views.iter())
                     .filter(|v| v.id > after && v.node_id == Some(reply))
                     .find(|v| v.item.kind == clerse_protocol::ViewKind::Note);
@@ -838,6 +929,12 @@ impl Workbench {
                     return;
                 };
                 (Held::Card(v.id), Call::ViewDelete { view_id: v.id })
+            }
+            Comes::Figure { node, block } => {
+                let Some((v, made_by)) = l.model.figure_there(*node, block) else {
+                    return;
+                };
+                (Held::Card(v), made_by)
             }
         };
         let Some(a) = self.arriving.take() else {
@@ -869,8 +966,8 @@ impl Workbench {
             }
             (Goes::Free(_), _) => {}
         }
-        if let Some(c) = &mut self.carrying
-            && let Some(Pull::Reply { .. } | Pull::Branch { .. }) =
+        if let Some(c) = (self.carrying.as_mut()).filter(|c| c.landing_kept())
+            && let Some(Pull::Reply { .. } | Pull::Branch { .. } | Pull::Figure { .. }) =
                 c.pulled.as_ref().map(|p| &p.what)
         {
             c.held = held;
@@ -896,6 +993,11 @@ impl Carrying {
         let (layout, _) = self.last_asked.as_ref()?.1.as_ref()?;
         let w = views_window::of_card(layout, v)?;
         (!matches!(target, Target::Symbol(_))).then_some((chat, w.id))
+    }
+
+    pub(crate) fn lands_loose(&self, id: WinId) -> bool {
+        matches!(self.held, Held::Card(v) if viewer::view_win(v) == id)
+            && self.carried.as_ref().is_some_and(Carry::free_landed)
     }
 
     fn landing_kept(&self) -> bool {
@@ -1060,6 +1162,17 @@ fn pull_out(l: &mut Live, what: &Pull) -> Option<(Comes, Vec<Call>)> {
             };
             (l.model.reply_to_note(*node, text), comes)
         }
+        Pull::Figure {
+            node,
+            block,
+            source,
+        } => {
+            let comes = Comes::Figure {
+                node: *node,
+                block: block.clone(),
+            };
+            (l.model.figure_out(*node, block, source), comes)
+        }
         Pull::Stays(_) => return None,
     };
     let asked = calls.clone();
@@ -1182,6 +1295,7 @@ fn float_card(l: &mut Live, view: ViewId, chat: NodeId, rect: Rect) -> bool {
     let calls = place::put(&mut l.model, view, Some(rect), chat, &label);
     let moved = !calls.is_empty();
     if moved {
+        l.model.show_views(&calls);
         l.ui.card_max.take_if(|v| *v == view);
         if !loose {
             l.model.status = format!("View {name} pulled out of the section: it floats (u undoes)");

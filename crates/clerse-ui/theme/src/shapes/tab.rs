@@ -90,10 +90,9 @@ pub struct TabStyle {
 }
 
 impl TabStyle {
-    pub fn selected(zoom: f32) -> Self {
-        use crate::tokens::*;
+    pub fn selected(fill: Hsla, zoom: f32) -> Self {
         TabStyle {
-            fill: color(TAB_SELECTED_FILL),
+            fill,
             shade: None,
             outline: None,
             outline_width: hairline(px(zoom)),

@@ -2,19 +2,11 @@ use clerse_protocol::{AgentStatus, PermissionMode, Shell, ShellStatus};
 use clerse_theme::components::SideMark;
 
 use super::*;
-use crate::canvas::scene::{ToolRow, ToolState};
+use crate::canvas::scene::{RowTime, ToolRow, ToolState};
 use crate::state::side_windows::SideKind;
 
 pub fn command_line(s: &Shell) -> String {
-    let first = |t: &str| {
-        plain_line(
-            t.lines()
-                .find(|l| !l.trim().is_empty())
-                .unwrap_or("")
-                .trim(),
-        )
-    };
-    match first(&s.command) {
+    match plain_line(tool_rows::first_command_line(&s.command)) {
         c if c.is_empty() => "Command".into(),
         c => c,
     }
@@ -48,13 +40,26 @@ pub(crate) fn run_time(secs: i64) -> String {
     }
 }
 
+const ROUNDS_TO_A_MINUTE_MS: i64 = 59_950;
+
+pub(crate) fn tool_run_time(ms: i64) -> String {
+    if ms < ROUNDS_TO_A_MINUTE_MS {
+        format!("{:.1}s", ms as f64 / 1000.)
+    } else {
+        run_time(ms.max(60_000) / 1000)
+    }
+}
+
+fn ended_at(s: &Shell) -> Option<i64> {
+    match (s.ended_at, s.status) {
+        (Some(end), _) => Some(end),
+        (None, ShellStatus::Running) => None,
+        (None, _) => Some(s.started_at),
+    }
+}
+
 pub(crate) fn shell_ran(s: &Shell) -> Option<String> {
-    let end = match (s.ended_at, s.status) {
-        (Some(end), _) => end,
-        (None, ShellStatus::Running) => return None,
-        (None, _) => s.started_at,
-    };
-    Some(run_time((end - s.started_at) / 1000))
+    ended_at(s).map(|end| run_time((end - s.started_at) / 1000))
 }
 
 pub(super) fn shell_mark(s: &Shell) -> SideMark {
@@ -80,7 +85,10 @@ pub(super) fn show_on(row: &mut ToolRow, s: &Shell) {
     row.stat = Some(match (s.status, s.exit_code) {
         (ShellStatus::Running, _) => IN_BACKGROUND.into(),
         (_, Some(code)) => {
-            row.time = shell_ran(s);
+            row.time = ended_at(s).map(|to| RowTime::Ran {
+                from: s.started_at,
+                to,
+            });
             format!("exit {code} \u{b7}")
         }
         _ => shell_word(s),

@@ -34,7 +34,7 @@ pub struct TextInput {
     pub content: SharedString,
     pub placeholder: SharedString,
     pub limit: Option<usize>,
-    pub caret: u32,
+    caret: u32,
     cursor: usize,
     marked: Option<Range<usize>>,
     all: bool,
@@ -62,6 +62,13 @@ impl TextInput {
             all: false,
             last_layout: None,
             _focus_watch,
+        }
+    }
+
+    pub fn set_caret_colour(&mut self, colour: u32, cx: &mut Context<Self>) {
+        if self.caret != colour {
+            self.caret = colour;
+            cx.notify();
         }
     }
 
@@ -240,13 +247,6 @@ impl EntityInputHandler for TextInput {
 
 struct TextLine(Entity<TextInput>);
 
-impl IntoElement for TextLine {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for TextLine {
     type RequestLayoutState = ();
     type PrepaintState = (ShapedLine, Option<PaintQuad>, Pixels, Option<PaintQuad>);
@@ -344,7 +344,15 @@ impl Element for TextLine {
         }
         let origin = point(bounds.left() - *shift, bounds.top());
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-            line.paint(origin, window.line_height(), window, cx).ok();
+            line.paint(
+                origin,
+                window.line_height(),
+                gpui::TextAlign::Left,
+                None,
+                window,
+                cx,
+            )
+            .ok();
         });
         if focus.is_focused(window)
             && let Some(c) = cursor.take()

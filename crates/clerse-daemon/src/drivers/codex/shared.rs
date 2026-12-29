@@ -5,7 +5,7 @@ use crate::drivers::rpc::processes::{Login, Processes};
 use clerse_protocol::Model;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::sync::watch;
 
@@ -16,7 +16,10 @@ pub(crate) struct Connections {
     processes: Processes<Connection>,
     versions: watch::Sender<HashMap<PathBuf, Version>>,
     models: watch::Sender<HashMap<Login, Vec<Model>>>,
+    rules_known: Mutex<HashMap<TurnOf, Arc<str>>>,
 }
+
+type TurnOf = (String, String);
 
 impl Connections {
     pub(crate) async fn get(
@@ -87,9 +90,25 @@ impl Connections {
             }
             Err(e) => eprintln!(
                 "clerse-daemon: the models of Codex are not known: {}",
-                e.text("Codex")
+                e.for_log("Codex")
             ),
         }
+    }
+
+    pub(super) fn rules_known(&self, thread: &str, turn: &str) -> Option<Arc<str>> {
+        let known = self
+            .rules_known
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        known.get(&(thread.to_owned(), turn.to_owned())).cloned()
+    }
+
+    pub(super) fn keep_rules_known(&self, thread: &str, turn: &str, rules: Arc<str>) {
+        let mut known = self
+            .rules_known
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        known.insert((thread.to_owned(), turn.to_owned()), rules);
     }
 
     pub(crate) fn explain(&self, bin: &Path, error: &Error) -> String {

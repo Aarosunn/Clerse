@@ -4,7 +4,8 @@ use clerse_theme::components as ui;
 use gpui::{AnyElement, App, IntoElement, ParentElement, Styled, Window};
 
 use crate::canvas::layout::MAIN;
-use crate::canvas::scene::{Dot, Scene, TabStatus, WinId, WinKind};
+use crate::canvas::scene::{Dot, Rect, Scene, TabStatus, WinId, WinKind};
+use crate::state::away::AwayChat;
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type OnDismiss = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -58,6 +59,17 @@ pub fn rows(scene: &Scene) -> Vec<Row> {
     out.into_iter().map(|(_, r)| r).collect()
 }
 
+fn closed_rows(closed: &[AwayChat]) -> impl Iterator<Item = ui::SwitcherRow> {
+    closed.iter().enumerate().map(|(i, c)| ui::SwitcherRow {
+        group: (i == 0).then(|| "CLOSED".into()),
+        title: c.title.clone().into(),
+        branches: "".into(),
+        status: "".into(),
+        state: ui::SectionState::Idle,
+        current: false,
+    })
+}
+
 pub fn step(cursor: usize, n: usize, key: &str) -> Option<usize> {
     let n = n.max(1);
     match key {
@@ -83,31 +95,34 @@ fn state_word(state: ui::SectionState) -> &'static str {
     }
 }
 
-pub fn list(
+pub(crate) fn list(
     rows: &[Row],
+    closed: &[AwayChat],
     cursor: Option<usize>,
-    (x, y, w): (f32, f32, f32),
+    at: Rect,
     on_pick: OnPick,
     on_dismiss: OnDismiss,
 ) -> AnyElement {
     let items = rows
         .iter()
         .map(|r| ui::SwitcherRow {
+            group: None,
             title: r.title.clone().into(),
             branches: branches(r.branches).into(),
             status: r.word.clone().into(),
             state: r.state,
             current: r.current,
         })
+        .chain(closed_rows(closed))
         .collect();
-    let panel = ui::chat_switcher(items, cursor)
+    let panel = ui::chat_switcher(items, cursor, at.h)
         .on_pick(move |i, w, cx| on_pick(i, w, cx))
         .on_dismiss(move |w, cx| on_dismiss(w, cx));
     gpui::div()
         .absolute()
-        .left(gpui::px(x))
-        .top(gpui::px(y))
-        .w(gpui::px(w))
+        .left(gpui::px(at.x))
+        .top(gpui::px(at.y))
+        .w(gpui::px(at.w))
         .flex()
         .justify_center()
         .child(panel)

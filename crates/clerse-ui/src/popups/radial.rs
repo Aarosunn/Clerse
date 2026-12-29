@@ -8,7 +8,7 @@ use crate::state::side_windows::{SideKey, SideKind};
 use crate::undo::Local;
 use clerse_protocol::NodeId;
 use clerse_theme::Icon;
-use clerse_theme::components::{self as ui, Badge, RoundButton};
+use clerse_theme::components::{self as ui, AgentLook, Badge, RoundButton};
 use clerse_theme::tokens::*;
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
@@ -18,6 +18,8 @@ use gpui::{
 use super::fan::{Fan, Sched, Target};
 use crate::app::workbench::Workbench;
 use crate::btw::{pick_node, root_of};
+use crate::canvas::paint::shown_agent;
+use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, Scene, TabStatus, WinId, WinKind};
 use crate::state::{Mode, Model};
 
@@ -80,8 +82,11 @@ pub(crate) fn fan_badges(
     [count(views), count(btws)]
 }
 
-pub(crate) fn edge_line(waiting: bool) -> u32 {
-    if waiting { WAITING } else { WINDOW_HAIRLINE }
+pub(crate) fn edge_line(waiting: bool, agent: AgentLook) -> u32 {
+    match waiting {
+        true => WAITING,
+        false => agent.grey(CHAT_LINE),
+    }
 }
 
 impl Workbench {
@@ -274,7 +279,11 @@ impl Workbench {
         true
     }
 
-    pub(crate) fn radial_items(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(crate) fn radial_items(
+        &self,
+        beside: &mut Vec<Beside>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let Some(l) = self.live_ref() else {
             return vec![];
         };
@@ -289,9 +298,21 @@ impl Workbench {
                 .windows
                 .iter()
                 .any(|w| w.id == id && w.status == TabStatus::Waiting);
-            let edge = edge_line(waiting);
+            let agent = shown_agent(&self.windows, id, cx);
+            let edge = edge_line(waiting, agent);
             let buttons = self.fan_buttons(l, id, cx);
             let at = fan_anchor(*r);
+            let reach = ui::Reached::default();
+            let opens_to = ui::fan_open_reach(buttons.len()).out;
+            beside.push(Beside {
+                win: id,
+                opens_to,
+                outside: ui::Outside {
+                    edge: at.x,
+                    hang: ui::Hang::Around(at.y),
+                    reach: reach.clone(),
+                },
+            });
             out.push(
                 gpui::div()
                     .id("radial-fan")
@@ -302,10 +323,12 @@ impl Workbench {
                     .size_0()
                     .child(ui::arc_fan(
                         buttons,
+                        agent,
                         edge,
                         closing,
                         ("radial", key as usize),
                         self.drawn_camera().zoom,
+                        &reach,
                     ))
                     .into_any_element(),
             );
@@ -337,7 +360,7 @@ impl Workbench {
         .into_any_element()
     }
 
-    fn fan_buttons(
+    pub(crate) fn fan_buttons(
         &self,
         l: &crate::chat::live::Live,
         id: WinId,
@@ -422,14 +445,15 @@ impl Workbench {
         rects: &[(WinId, Rect)],
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let mut items = self.radial_items(cx);
-        items.extend(self.collection_items(rects, cx));
-        items.extend(self.side_list_items(rects, cx));
-        items.extend(self.btw_items(rects, window, cx));
-        items.extend(self.tools_items(rects, cx));
+    ) -> (AnyElement, Vec<Beside>) {
+        let mut beside = vec![];
+        let mut items = self.radial_items(&mut beside, cx);
+        items.extend(self.collection_items(rects, &mut beside, cx));
+        items.extend(self.side_list_items(rects, &mut beside, cx));
+        items.extend(self.btw_items(rects, &mut beside, window, cx));
+        items.extend(self.tools_items(rects, &mut beside, cx));
         if items.is_empty() {
-            return gpui::div().into_any_element();
+            return (gpui::div().into_any_element(), beside);
         }
         let cam = self.drawn_camera();
         let world = gpui::div()
@@ -438,7 +462,7 @@ impl Workbench {
             .top(gpui::px(cam.pan.y))
             .size_full()
             .children(items);
-        gpui::div()
+        let layer = gpui::div()
             .absolute()
             .left(gpui::px(c.x))
             .top(gpui::px(c.y))
@@ -458,9 +482,10 @@ impl Workbench {
                         child: Some(world.into_any_element()),
                     }),
             )
-            .into_any_element()
+            .into_any_element();
+        (layer, beside)
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

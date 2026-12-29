@@ -2,10 +2,10 @@ use super::popover::{cover, panel_box, under_popup};
 use super::*;
 use crate::motion::{self, MENU_IN};
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Corner, Element, ElementId, Global, GlobalElementId,
+    Anchor, AnyElement, App, AvailableSpace, Bounds, Element, ElementId, Global, GlobalElementId,
     InspectorElementId, InteractiveElement, IntoElement, LayoutId, MouseButton, ParentElement,
-    Pixels, Point, RenderOnce, SharedString, StatefulInteractiveElement, Style, Styled, TextLayout,
-    Window, anchored, deferred, div, point, size,
+    Pixels, Point, RenderOnce, SharedString, StatefulInteractiveElement, Style, Styled, TextAlign,
+    TextLayout, Window, anchored, deferred, div, point, px, size,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -28,7 +28,23 @@ pub(super) struct LinksAt {
     pub drawn: Vec<AnyElement>,
 }
 
-fn boxes(layout: &TextLayout, range: &Range<usize>) -> Vec<Bounds<Pixels>> {
+pub(super) fn end_and_shift(
+    layout: &TextLayout,
+    align: TextAlign,
+    y: Pixels,
+) -> Option<(Pixels, Pixels)> {
+    let (Ok(end) | Err(end)) = layout.index_for_position(point(Pixels::MAX, y));
+    let end = layout.position_for_index(end)?.x;
+    let free = layout.bounds().right() - end;
+    let shift = match align {
+        TextAlign::Left => px(0.),
+        TextAlign::Center => free / 2.,
+        TextAlign::Right => free,
+    };
+    Some((end, shift))
+}
+
+fn boxes(layout: &TextLayout, align: TextAlign, range: &Range<usize>) -> Vec<Bounds<Pixels>> {
     let ends = (
         layout.position_for_index(range.start),
         layout.position_for_index(range.end),
@@ -41,23 +57,12 @@ fn boxes(layout: &TextLayout, range: &Range<usize>) -> Vec<Bounds<Pixels>> {
     let row = |i: usize| {
         let top = from.y + line * i as f32;
         let left = if i == 0 { from.x } else { whole.left() };
-        let right = if i == last {
-            to.x
-        } else {
-            let past = point(Pixels::MAX, top + line / 2.);
-            let (Ok(end) | Err(end)) = layout.index_for_position(past);
-            layout.position_for_index(end)?.x
-        };
-        (right > left).then(|| Bounds::new(point(left, top), size(right - left, line)))
+        let (end, shift) = end_and_shift(layout, align, top + line / 2.)?;
+        let right = if i == last { to.x } else { end };
+        let at = point(left + shift, top);
+        (right > left).then(|| Bounds::new(at, size(right - left, line)))
     };
     (0..=last).filter_map(row).collect()
-}
-
-impl IntoElement for LinksAt {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for LinksAt {
@@ -95,8 +100,9 @@ impl Element for LinksAt {
         window: &mut Window,
         cx: &mut App,
     ) {
+        let align = window.text_style().text_align;
         for (i, (range, address)) in self.links.iter().enumerate() {
-            for (row, at) in boxes(&self.layout, range).into_iter().enumerate() {
+            for (row, at) in boxes(&self.layout, align, range).into_iter().enumerate() {
                 let (on, address) = (self.on_press.clone(), address.clone());
                 let mut el = div()
                     .debug_selector(move || format!("md-link-{i}-{row}"))
@@ -157,7 +163,7 @@ pub fn link_panel(p: LinkPanel) -> gpui::Stateful<Div> {
     });
     let open = (p.on_open).map(|on| popout_button("link-open", "Open", true, on));
     let copy = popout_button("link-copy", "Copy", false, p.on_copy);
-    panel_box("link-panel".into(), true)
+    panel_box("link-panel".into(), true, AgentLook::Claude)
         .debug_selector(|| "link-panel".into())
         .w(u(CARD_W))
         .flex_col()
@@ -185,12 +191,12 @@ impl RenderOnce for LinkCard {
                     press(w, cx);
                 }
             })
-            .on_scroll_wheel(move |_, w, cx| wheel(w, cx));
+            .on_scroll(move |_, w, cx| wheel(w, cx));
         let gap = u(CARD_GAP).to_pixels(window.rem_size());
         let (corner, y) = if self.at.y > window.viewport_size().height / 2. {
-            (Corner::BottomLeft, self.at.y - gap)
+            (Anchor::BottomLeft, self.at.y - gap)
         } else {
-            (Corner::TopLeft, self.at.y + gap)
+            (Anchor::TopLeft, self.at.y + gap)
         };
         let panel = motion::play(link_panel(self.panel), "link-in", MENU_IN, |d, t| {
             d.opacity(t)

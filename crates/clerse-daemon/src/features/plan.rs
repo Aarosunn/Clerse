@@ -4,8 +4,12 @@ use crate::App;
 use crate::data::store::{DbResult, Step};
 use crate::drivers::event::PlanStep;
 use crate::execution::history::other_agents_last;
-use clerse_protocol::{AccountId, Event, NodeId, PlanTask, ProjectId, TaskStatus, ToolCall};
+use crate::features::views;
+use clerse_protocol::{
+    AccountId, Event, Node, NodeId, NodeStatus, PlanTask, ProjectId, TaskStatus, ToolCall,
+};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 /// In the user message, not the system prompt: the cached prefix stays the chat's (ADR 0007).
 pub(crate) const BTW_HINT: &str = "\n\n[This chat's task list is shared with you. If the user says \
@@ -105,7 +109,7 @@ pub(crate) fn tasks(steps: Vec<PlanStep>) -> Vec<PlanTask> {
     (1..).zip(steps).map(task).collect()
 }
 
-fn btw_tick(tool: &ToolCall) -> Option<ToolCall> {
+fn btw_tick(node: NodeId, tool: &ToolCall) -> Option<ToolCall> {
     let ignored = match tool.name.as_str() {
         "TaskCreate" => true,
         "TaskUpdate" => {
@@ -118,8 +122,9 @@ fn btw_tick(tool: &ToolCall) -> Option<ToolCall> {
     };
     if ignored && tool.result.is_some() && !tool.is_error {
         eprintln!(
-            "clerse-daemon: warn: a btw ran {} {} on the chat's task list; only status ticks are applied",
-            tool.name, tool.input
+            "clerse-daemon: warn: a btw at node {node} ran {} on the chat's task list; only status \
+             ticks are applied",
+            tool.name
         );
     }
     if tool.name != "TaskUpdate" || tool.input["status"] == "deleted" {
@@ -139,7 +144,7 @@ pub(crate) fn on_btw_result(
     forked: Option<NodeId>,
     tool: &ToolCall,
 ) {
-    let Some(status_only) = btw_tick(tool) else {
+    let Some(status_only) = btw_tick(node, tool) else {
         return;
     };
     let (epoch, mut path) = match line_of(app, node) {
@@ -237,6 +242,25 @@ pub(crate) fn has_plan(app: &App, node: NodeId, account: AccountId) -> bool {
         .is_ok_and(|p| p.is_some_and(|(tasks, _)| !tasks.is_empty()))
 }
 
+pub(crate) fn announce_restored(app: &App, back: &[Node]) {
+    let sent = back.iter().filter(|n| n.status != NodeStatus::Draft);
+    let goes_on: HashSet<NodeId> = sent.filter_map(|n| n.parent_id).collect();
+    let plan_told_at = |node: NodeId| -> DbResult<Option<Vec<PlanTask>>> {
+        if goes_on.contains(&node) && !app.store.plan_changed_at(node)? {
+            return Ok(None);
+        }
+        Ok(app.store.plan_at(node)?.map(|(tasks, _)| tasks))
+    };
+    for n in back {
+        let node_id = n.id;
+        match plan_told_at(node_id) {
+            Ok(Some(tasks)) => app.emit(n.project_id, Event::PlanUpdated { node_id, tasks }),
+            Ok(None) => {}
+            Err(e) => eprintln!("clerse-daemon: could not read the plan of node {node_id}: {e}"),
+        }
+    }
+}
+
 fn save(
     app: &App,
     project_id: ProjectId,
@@ -244,13 +268,11 @@ fn save(
     f: impl FnOnce(&mut Vec<PlanTask>, &mut Option<String>) -> bool,
 ) {
     match app.store.update_plan(node, f) {
-        Ok(Some(tasks)) => app.emit(
-            project_id,
-            Event::PlanUpdated {
-                node_id: node,
-                tasks,
-            },
-        ),
+        Ok(Some(tasks)) => {
+            let node_id = node;
+            app.emit(project_id, Event::PlanUpdated { node_id, tasks });
+            views::announce_plan(app, project_id, node);
+        }
         Ok(None) => {}
         Err(e) => eprintln!("clerse-daemon: could not save the plan of node {node}: {e}"),
     }
@@ -272,7 +294,7 @@ mod tests {
 
     #[test]
     fn a_plan_replaces_the_last_one() {
-        use clerse_protocol::{NodeContent, NodeStatus, Role};
+        use clerse_protocol::{NodeContent, Role};
         let dir = tempfile::tempdir().unwrap();
         let store = crate::data::store::Store::open(&dir.path().join("p.db")).unwrap();
         let project = store.add_project("/p/demo", "demo").unwrap().id;
@@ -377,7 +399,7 @@ mod tests {
 
     #[test]
     fn a_tick_of_a_btw_from_before_a_clear_stays_there() {
-        use clerse_protocol::{NodeContent, NodeStatus, Role};
+        use clerse_protocol::{NodeContent, Role};
         let dir = tempfile::tempdir().unwrap();
         let store = crate::data::store::Store::open(&dir.path().join("p.db")).unwrap();
         let app = App::for_test(store);
@@ -430,22 +452,23 @@ mod tests {
     #[test]
     fn a_btw_only_ticks_statuses() {
         let upd = |input: Value| call("TaskUpdate", input, "Updated task #1 status");
-        let t = btw_tick(&upd(
-            json!({"taskId": "1", "status": "completed", "subject": "x"}),
-        ));
+        let t = btw_tick(
+            7,
+            &upd(json!({"taskId": "1", "status": "completed", "subject": "x"})),
+        );
         assert_eq!(
             t.unwrap().input,
             json!({"taskId": "1", "status": "completed"})
         );
-        assert!(btw_tick(&upd(json!({"taskId": "1", "status": "deleted"}))).is_none());
-        assert!(btw_tick(&upd(json!({"taskId": "1", "subject": "renamed"}))).is_none());
+        assert!(btw_tick(7, &upd(json!({"taskId": "1", "status": "deleted"}))).is_none());
+        assert!(btw_tick(7, &upd(json!({"taskId": "1", "subject": "renamed"}))).is_none());
         let create = call(
             "TaskCreate",
             json!({"subject": "new"}),
             "Task #4 created successfully: new",
         );
-        assert!(btw_tick(&create).is_none());
-        assert!(btw_tick(&call("Read", json!({}), "x")).is_none());
+        assert!(btw_tick(7, &create).is_none());
+        assert!(btw_tick(7, &call("Read", json!({}), "x")).is_none());
     }
 
     #[test]
@@ -511,6 +534,28 @@ mod tests {
         let mut open = call("TaskCreate", create("c"), "");
         open.result = None;
         assert!(!apply(&mut p, &open));
+    }
+
+    #[test]
+    fn what_a_btw_may_not_do_to_the_plan_is_logged_without_its_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("p.db")).unwrap();
+        let app = App::for_test(store);
+        for (tool, input) in [
+            ("TaskCreate", json!({"subject": "Quittenbaum"})),
+            (
+                "TaskUpdate",
+                json!({"taskId": "1", "subject": "Quittenbaum"}),
+            ),
+        ] {
+            crate::log::take_said();
+            on_btw_result(&app, 1, 7, None, &call(tool, input, "ok"));
+            let line = format!(
+                "clerse-daemon: warn: a btw at node 7 ran {tool} on the chat's task list; only \
+                 status ticks are applied"
+            );
+            assert_eq!(crate::log::take_said(), [line]);
+        }
     }
 
     #[test]

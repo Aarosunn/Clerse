@@ -3,12 +3,61 @@
 
 use clerse_protocol::{Driver, FolderItem, FolderItemKind, FolderSettings};
 
+use super::FolderWait;
 use super::items::{plain_line, plain_text};
 use crate::canvas::scene::{FolderCard, FolderPart};
 
-pub(crate) const FOLDER_TITLE: &str = "This folder has its own Claude settings";
+const FOLDER_TITLE: &str = "This folder has its own Claude settings";
 
-pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
+pub(crate) fn folder_title(driver: Driver) -> &'static str {
+    match driver {
+        Driver::Antigravity => "This folder has files that Antigravity reads by itself",
+        Driver::Claude | Driver::Codex | Driver::Unknown => FOLDER_TITLE,
+    }
+}
+
+const FOLDER_NOTE: &str = "No keeps CLAUDE.md, and leaves out the folder's hooks, MCP servers, \
+    permission rules (allow, ask, deny), skills and commands, CLAUDE.local.md and the CLAUDE.md of \
+    folders above.";
+
+const HOME_SKILLS: &str = " The project's own skills in Clerse are off in this chat then too.";
+
+const ASKED_AGAIN: &str = " After a yes it is asked again only when one of these files is new or \
+    changed. The answer can be changed in Settings.";
+
+pub(super) fn folder_note(driver: Driver, waits: FolderWait, has_home: bool) -> String {
+    match driver {
+        Driver::Antigravity => {
+            let waits = match waits {
+                FolderWait::Message => {
+                    "What you sent waits for the answer. Not now sends nothing and puts it back in \
+                     its text box. "
+                }
+                FolderWait::Agent => "The agent waits for the answer. ",
+                FolderWait::Nothing => "",
+            };
+            format!(
+                "{waits}Asked again only when one of these files is new or changed; an AGENTS.md or \
+                 GEMINI.md, only when it is new."
+            )
+        }
+        Driver::Claude | Driver::Codex | Driver::Unknown => {
+            let waits = match waits {
+                FolderWait::Message | FolderWait::Agent => {
+                    "What you sent, or the agent, waits for the answer. "
+                }
+                FolderWait::Nothing => "",
+            };
+            let skills = if has_home { HOME_SKILLS } else { "" };
+            format!("{waits}{FOLDER_NOTE}{skills}{ASKED_AGAIN}")
+        }
+    }
+}
+
+pub(crate) const FOLDERS_LINE: &str = "Hooks, MCP servers, permission rules (allow, ask, deny), \
+    variables, skills and commands a folder brings along. Counts from the next message on.";
+
+pub(crate) fn folder_card(path: &str, f: &FolderSettings) -> FolderCard {
     use FolderItemKind::*;
     let of = |kind: FolderItemKind| f.found.iter().filter(move |i| i.kind == kind);
     let part = |what: &str, i: &FolderItem| FolderPart {
@@ -82,6 +131,7 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
     };
     FolderCard {
         driver: f.driver,
+        path: path.to_owned().into(),
         parts,
         question: question.into(),
         seen: f.seen.clone().into(),
@@ -137,20 +187,24 @@ mod tests {
     }
 
     fn card(found: Vec<FolderItem>, problems: &[&str]) -> FolderCard {
-        folder_card(&FolderSettings {
-            project_id: 1,
-            driver: Driver::Claude,
-            answer: None,
-            changed: vec![],
-            seen: String::new(),
-            named: vec![],
-            files: vec![".claude/settings.json".into()],
-            found,
-            problems: problems
-                .iter()
-                .map(std::string::ToString::to_string)
-                .collect(),
-        })
+        folder_card(
+            "/r",
+            &FolderSettings {
+                project_id: 1,
+                path: None,
+                driver: Driver::Claude,
+                answer: None,
+                changed: vec![],
+                seen: String::new(),
+                named: vec![],
+                files: vec![".claude/settings.json".into()],
+                found,
+                problems: problems
+                    .iter()
+                    .map(std::string::ToString::to_string)
+                    .collect(),
+            },
+        )
     }
 
     #[test]
@@ -229,20 +283,24 @@ mod tests {
 
     #[test]
     fn a_card_that_asks_again_says_first_which_file_changed() {
-        let c = folder_card(&FolderSettings {
-            project_id: 1,
-            driver: Driver::Claude,
-            answer: None,
-            changed: vec![
-                "ci/x\u{202e}.sh changed".into(),
-                "/r/.mcp.json is new".into(),
-            ],
-            seen: String::new(),
-            files: vec!["/r/.mcp.json".into()],
-            named: vec!["ci/x.sh".into()],
-            found: vec![],
-            problems: vec![],
-        });
+        let c = folder_card(
+            "/r",
+            &FolderSettings {
+                project_id: 1,
+                path: None,
+                driver: Driver::Claude,
+                answer: None,
+                changed: vec![
+                    "ci/x\u{202e}.sh changed".into(),
+                    "/r/.mcp.json is new".into(),
+                ],
+                seen: String::new(),
+                files: vec!["/r/.mcp.json".into()],
+                named: vec!["ci/x.sh".into()],
+                found: vec![],
+                problems: vec![],
+            },
+        );
         let got: Vec<_> = c.parts.iter().map(|p| p.label.as_ref()).collect();
         assert_eq!(
             got,
@@ -274,20 +332,54 @@ mod tests {
                 file: odd.into(),
                 ..item(kind, "n", "t")
             });
-            let c = folder_card(&FolderSettings {
-                project_id: 1,
-                driver: Driver::Antigravity,
-                answer: None,
-                changed: vec![],
-                seen: String::new(),
-                named: vec![],
-                files: vec![odd.into()],
-                found: found.into_iter().collect(),
-                problems: vec![],
-            });
+            let c = folder_card(
+                "/r",
+                &FolderSettings {
+                    project_id: 1,
+                    path: None,
+                    driver: Driver::Antigravity,
+                    answer: None,
+                    changed: vec![],
+                    seen: String::new(),
+                    named: vec![],
+                    files: vec![odd.into()],
+                    found: found.into_iter().collect(),
+                    problems: vec![],
+                },
+            );
             let labels: Vec<_> = c.parts.iter().map(|p| p.label.as_ref()).collect();
             assert_eq!(labels.len(), 1, "{kind:?}");
             assert!(labels[0].contains(plain), "{kind:?}: {labels:?}");
+        }
+    }
+
+    #[test]
+    fn the_texts_about_a_folders_settings_name_all_three_kinds_of_permission_rules() {
+        for text in [FOLDER_NOTE, FOLDERS_LINE] {
+            assert!(
+                text.contains("MCP servers, permission rules (allow, ask, deny), "),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_note_says_what_waits_and_what_a_no_takes_away() {
+        let claude = |waits, has_home| folder_note(Driver::Claude, waits, has_home);
+        let waits = "What you sent, or the agent, waits for the answer. ";
+        let home = "The project's own skills in Clerse are off in this chat then too. ";
+        for (waits_for, starts) in [
+            (FolderWait::Message, true),
+            (FolderWait::Agent, true),
+            (FolderWait::Nothing, false),
+        ] {
+            let (with, without) = (claude(waits_for, true), claude(waits_for, false));
+            assert_eq!(with.starts_with(waits), starts, "{with}");
+            assert_eq!(with.replace(home, ""), without);
+            assert_ne!(with, without);
+            let agy = folder_note(Driver::Antigravity, waits_for, true);
+            assert_eq!(agy.contains("waits"), starts, "{agy}");
+            assert!(!agy.contains("Clerse"), "{agy}");
         }
     }
 

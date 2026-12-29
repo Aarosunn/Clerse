@@ -12,7 +12,7 @@ fn collections(names: &[&str]) -> Vec<Collection> {
         .collect()
 }
 
-fn filed() -> Live {
+fn filed() -> Live<'static> {
     let mut ns = turn(1, None, "a1", NOW - MIN);
     ns.extend(turn(3, None, "a2", NOW - MIN));
     let mut l = live(vec![
@@ -21,13 +21,18 @@ fn filed() -> Live {
         (project(3, "gamma", 0), turn(7, None, "c", NOW - 3 * MIN)),
         (project(4, "delta", 0), vec![]),
     ]);
-    l.collections = collections(&["Inbox", "Clerse", "Desktop", "School"]);
-    l.projects[0].collection_id = 2;
-    l.projects[1].collection_id = 2;
-    l.projects[1].state = ItemState::Archived;
-    l.projects[3].collection_id = 3;
-    l.canvas = Some(1);
+    l.collections = collections(&["Inbox", "Clerse", "Desktop", "School"]).into();
+    l.projects.to_mut()[0].collection_id = 2;
+    l.projects.to_mut()[1].collection_id = 2;
+    l.projects.to_mut()[1].state = ItemState::Archived;
+    l.projects.to_mut()[3].collection_id = 3;
+    crate::fixtures::menu::open_canvas(&mut l, 1);
     l
+}
+
+fn close_canvas(l: &mut Live) {
+    let (project, nodes) = l.nodes.on_canvas.take().expect("an open canvas");
+    (l.nodes.snapshots.to_mut()).insert(project, nodes.into_owned());
 }
 
 fn sidebar_of(l: &Live, st: &MenuState) -> Sidebar {
@@ -95,16 +100,19 @@ fn the_sidebar_lists_collections_in_order_with_their_counts_and_a_new_collection
     assert_eq!(sb.daemon, "Daemon running");
     assert_eq!(sb.daemon_detail, "3 canvases, 4 chats");
     l.pending
+        .to_mut()
         .push(req("r1", 3, 7, "Bash", json!({"command": "ls"})));
-    l.canvas = None;
+    close_canvas(&mut l);
     l.connected = false;
     let sb = sidebar_of(&l, &st);
     assert_eq!((sb.waiting.count, sb.waiting.alert), (Some(1), true));
     assert!(sb.canvas_off);
     assert_eq!(sb.daemon, "Daemon stopped");
-    l.unreachable = Some(NoDaemon::Newer { replaced: true });
+    l.unreachable = Some(Cow::Owned(NoDaemon::Newer { replaced: true }));
     assert_eq!(sidebar_of(&l, &st).daemon, "Other version runs");
-    l.unreachable = Some(NoDaemon::Starting(None));
+    l.unreachable = Some(Cow::Owned(NoDaemon::Locked("no key".into())));
+    assert_eq!(sidebar_of(&l, &st).daemon, "Daemon running");
+    l.unreachable = Some(Cow::Owned(NoDaemon::Starting(None)));
     assert_eq!(sidebar_of(&l, &st).daemon, "Daemon starting");
     l.unreachable = None;
     let mut over = MenuState::default();
@@ -144,7 +152,7 @@ fn a_collection_row_is_a_location_for_the_list_the_title_the_status_and_the_sear
     click(&mut st, &l, Click::List);
     let a = keys(&mut st, &l, &["d", "d"]);
     assert!(matches!(&a[..], [Action::Do { label, .. }] if label == "archive 1 canvas"));
-    l.collections.remove(1);
+    l.collections.to_mut().remove(1);
     let sc = screen_of(&l, &st);
     assert_eq!(sc.shell.status.location, "Recent");
     assert!(sc.shell.sidebar.nav[0].current);
@@ -178,11 +186,17 @@ fn the_toggle_opens_the_sidebar_in_a_narrow_window_too() {
     );
 }
 
+fn typed_under(sb: &Sidebar, item: SideItem) -> Option<String> {
+    let field = sb.name_field.clone()?;
+    assert_eq!(field.under, item);
+    Some(field.typed)
+}
+
 #[test]
 fn new_collection_opens_the_name_field_enter_adds_and_esc_or_a_click_away_cancels() {
     let l = filed();
     let mut st = MenuState::default();
-    let field = |st: &MenuState| sidebar_of(&l, st).name_field;
+    let field = |st: &MenuState| typed_under(&sidebar_of(&l, st), SideItem::AddCollection);
     assert_eq!(click(&mut st, &l, Click::AddCollection), None);
     assert_eq!(field(&st).as_deref(), Some(""));
     keys(
@@ -227,13 +241,14 @@ fn new_collection_opens_the_name_field_enter_adds_and_esc_or_a_click_away_cancel
 #[test]
 fn new_collection_on_the_icon_sidebar_opens_it_first() {
     let l = filed();
+    let typed = |sb: &Sidebar| typed_under(sb, SideItem::AddCollection);
     let mut st = MenuState {
         sidebar_collapsed: true,
         ..MenuState::default()
     };
     click(&mut st, &l, Click::AddCollection);
     let sb = sidebar_of(&l, &st);
-    assert_eq!((sb.collapsed, sb.name_field.as_deref()), (false, Some("")));
+    assert_eq!((sb.collapsed, typed(&sb).as_deref()), (false, Some("")));
     let mut st = MenuState {
         narrow: true,
         ..MenuState::default()
@@ -241,7 +256,7 @@ fn new_collection_on_the_icon_sidebar_opens_it_first() {
     click(&mut st, &l, Click::AddCollection);
     let sb = sidebar_of(&l, &st);
     assert_eq!(
-        (sb.collapsed, sb.wide_anyway, sb.name_field.as_deref()),
+        (sb.collapsed, sb.wide_anyway, typed(&sb).as_deref()),
         (false, true, Some(""))
     );
 }
@@ -315,7 +330,8 @@ fn enter_on_a_sidebar_item_clicks_it_and_hands_the_keys_to_the_list() {
         (HomeView::Collection(3), Zone::List)
     );
     let mut st = focused(&l, SideItem::New);
-    assert_eq!(key(&mut st, &l, "enter"), Some(Action::PickFolder));
+    assert_eq!(key(&mut st, &l, "enter"), None);
+    assert_eq!((st.editing, st.zone), (Editing::Project, Zone::List));
     let mut st = focused(&l, SideItem::AddCollection);
     key(&mut st, &l, "enter");
     assert_eq!(st.editing, Editing::Collection);
@@ -366,7 +382,7 @@ fn the_canvas_row_goes_back_or_says_there_is_no_canvas() {
     let mut l = filed();
     let mut st = MenuState::default();
     assert_eq!(click(&mut st, &l, Click::Canvas), Some(Action::Close));
-    l.canvas = None;
+    close_canvas(&mut l);
     assert_eq!(click(&mut st, &l, Click::Canvas), None);
     assert_eq!(st.toast_text(), Some("No canvas yet: + New adds one"));
 }
@@ -406,8 +422,8 @@ fn double_angle_brackets_move_the_focused_collection_and_the_inbox_stays_first()
         assert_eq!(st.toast, None, "{item:?} {k}");
     }
     let mut st = focused(&l, SideItem::Collection(2));
-    let desktop = l.collections.remove(2);
-    l.collections.insert(1, desktop);
+    let desktop = l.collections.to_mut().remove(2);
+    l.collections.to_mut().insert(1, desktop);
     assert_eq!(focus(&l, &st), Some(SideItem::Collection(1)));
     assert_eq!(key(&mut st, &l, "j"), None);
     assert_eq!(focus(&l, &st), Some(SideItem::Collection(2)), "now Clerse");
@@ -597,7 +613,7 @@ fn the_cursor_stays_on_its_canvas_when_another_becomes_the_newest() {
     };
     click(&mut st, &l, Click::List);
     let first = open(&mut st, &l);
-    let other = (l.projects.iter_mut())
+    let other = (l.projects.to_mut().iter_mut())
         .find(|p| p.id != first && p.state == clerse_protocol::ItemState::Active)
         .unwrap();
     other.restored_at = Some(i64::MAX);

@@ -1,5 +1,4 @@
 use clerse_theme::motion::FLASH_TOOL_MS;
-use clerse_theme::tokens::ACCENT_TEXT;
 
 use super::*;
 use crate::chat::queue::Message;
@@ -41,10 +40,7 @@ impl Workbench {
             && l.model.view == View::Menu
         {
             match a {
-                R::Inbox => {
-                    let live = l.model.menu_live(0);
-                    crate::hub::live::open_waiting(&mut l.model.menu, &live);
-                }
+                R::Inbox => l.model.with_menu(crate::hub::live::open_waiting),
                 R::Settings => crate::hub::live::open_settings(&mut l.model.menu, None),
                 _ => {}
             }
@@ -54,7 +50,7 @@ impl Workbench {
     }
 
     pub(crate) fn leave_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         if let Some(l) = self.live_mut() {
             l.model.leave_box();
         }
@@ -210,6 +206,7 @@ impl Workbench {
         if now == was {
             return;
         }
+        self.message_takes_box(cx);
         self.workspace = now;
         if was.is_none() {
             let line = Some(EMPTY_WIN);
@@ -223,12 +220,13 @@ impl Workbench {
         let Some(was) = was else { return };
         let left = self.left.entry(was).or_default();
         (left.picks, left.edit) = (picks, edit);
-        if self.composer_win.take_if(|w| *w == EMPTY_WIN).is_some() {
-            let text = self.input.update(cx, |i, cx| {
-                let text = i.text().to_string();
+        if self.composer_win == Some(EMPTY_WIN) {
+            let text = self.typed(cx);
+            self.history.remove(&EMPTY_WIN);
+            self.composer_win = None;
+            self.input.update(cx, |i, cx| {
                 i.fill(String::new());
                 cx.notify();
-                text
             });
             let files =
                 (self.live_mut()).map_or_default(|l| std::mem::take(&mut l.model.attachments));
@@ -242,14 +240,13 @@ impl Workbench {
         if to == self.composer_win {
             return;
         }
+        self.message_takes_box(cx);
         if to.is_some_and(|win| win != EMPTY_WIN) {
             let (project, line) = (self.workspace, to);
             self.box_becomes(EMPTY_WIN, project, BoxAt { line, project });
         }
-        if let Some(h) = self.history.get_mut(&self.history_key()) {
-            h.reset();
-        }
-        let text = self.input.read(cx).text().to_string();
+        let text = self.typed(cx);
+        self.end_walk();
         let from = self.composer_win.filter(|&w| w != EMPTY_WIN);
         self.composer_win = to;
         let mut files =
@@ -266,6 +263,12 @@ impl Workbench {
             let Some(mut draft) = to.and_then(|w| self.drafts.remove(&w)) else {
                 if let Some(l) = self.live_mut() {
                     l.model.attachments = files;
+                }
+                if self.input.read(cx).text() != text {
+                    self.input.update(cx, |i, cx| {
+                        i.fill(text);
+                        cx.notify();
+                    });
                 }
                 return;
             };
@@ -375,12 +378,6 @@ impl Workbench {
         self.scroll_to(w, i, cx);
     }
 
-    pub fn toggle_attachment(&mut self, cx: &mut Context<Self>) {
-        if let Some((wid, i)) = self.cursor {
-            self.toggle_attachment_at(wid, i, None, cx);
-        }
-    }
-
     pub(crate) fn pin_file(&mut self, cx: &mut Context<Self>) {
         let Some((wid, i)) = self.cursor else { return };
         if !self.on_canvas() {
@@ -432,37 +429,31 @@ impl Workbench {
         .detach();
     }
 
-    pub(crate) fn toggle_attachment_at(
-        &mut self,
-        wid: WinId,
-        i: usize,
-        icon: Option<usize>,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.on_canvas() {
+    pub fn toggle_attachment(&mut self, cx: &mut Context<Self>) {
+        let Some((wid, i)) = self.cursor.filter(|_| self.on_canvas()) else {
             return;
-        }
+        };
         if let Source::Live(l) = &mut self.source {
             let Some(node) = l.node_of_item.get(&(wid, i)).copied() else {
                 return;
             };
-            return self.toggle_message_views(node, icon, cx);
+            return self.toggle_message_views(node, cx);
         }
+        self.toggle_demo_cards(wid, i, cx);
+    }
+
+    fn toggle_demo_cards(&mut self, wid: WinId, i: usize, cx: &mut Context<Self>) {
         let Some(w) = self.scene.windows.iter().find(|w| w.id == wid) else {
             return;
         };
         let Body::Thread { items, .. } = &w.body else {
             return;
         };
-        let Some(Item::Assistant { attachments, .. }) = items.get(i) else {
+        let reply = (items.iter().take(i + 1).rev()).find(|it| !matches!(it, Item::Tool(_)));
+        let Some(Item::Assistant { attachments, .. }) = reply else {
             return;
         };
-        let targets: Vec<WinId> = attachments
-            .iter()
-            .enumerate()
-            .filter(|&(k, _)| icon.is_none_or(|icon| icon == k))
-            .filter_map(|(_, a)| a.opens)
-            .collect();
+        let targets: Vec<WinId> = attachments.iter().filter_map(|a| a.opens).collect();
         if targets.is_empty() {
             return;
         }
@@ -532,14 +523,11 @@ impl Workbench {
         l.ui.folded_chats.insert(chat);
         let btw = self.btw.panel.is_some();
         self.shut_left_popups();
-        if let Some(r) = self.perm_reply.take_if(|r| r.win == id) {
-            let words = r.input.read(cx).content.to_string();
-            if let Some(l) = self.live_mut() {
-                l.model.keep_words(&r.request_id, words);
-            }
+        if self.perm_reply.as_ref().is_some_and(|r| r.win == id) {
+            self.put_reply_away(cx);
         }
         if selected || btw {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
             self.adopt_focus(window, cx);
         }
     }
@@ -574,7 +562,6 @@ impl Workbench {
         };
         match hit {
             RowHit::Press => self.click_window(id, Some(i), cx),
-            RowHit::Attachment(k) => self.toggle_attachment_at(id, i, Some(k), cx),
             RowHit::Answer(k) => self.click_answer(id, i, k, window, cx),
             RowHit::Copy | RowHit::ReplyCopy => self.copy_message(id, i, cx),
             RowHit::Edit => self.start_msg_edit(id, i, window, cx),
@@ -587,6 +574,8 @@ impl Workbench {
             RowHit::Attempt(k, hit) => self.step_version(id, i, k, hit, cx),
             RowHit::VersionGrab(k, at) => self.grab_count(id, i, k, at, cx),
             RowHit::Grab(at) => self.grab_message(id, i, at, cx),
+            RowHit::Figure(grab) => self.grab_figure(id, i, grab, cx),
+            RowHit::Formula(broken) => self.click_formula(id, i, &broken, cx),
             RowHit::Tool(c) => self.tool_click(id, i, c, cx),
         }
     }
@@ -619,6 +608,11 @@ impl Workbench {
                 self.refresh(cx);
                 self.composer_hit(h, window, cx);
             }
+            WinEvent::Repos(id, hit) => {
+                self.leave_coming(cx);
+                self.refresh(cx);
+                self.repo_hit(id, hit, window, cx);
+            }
             WinEvent::Mode(id, by) => {
                 self.leave_coming(cx);
                 self.step_mode(id, &by, window, cx);
@@ -627,8 +621,8 @@ impl Workbench {
                 self.click_decision(id, &request, key, window, cx);
             }
             WinEvent::AskMore(id, request) => self.show_all_of_ask(id, request, cx),
-            WinEvent::Folder(id, driver, choice) => {
-                self.click_folder(id, driver, choice, window, cx);
+            WinEvent::Folder(id, about, choice) => {
+                self.click_folder(id, about, choice, window, cx);
             }
             WinEvent::EditEnd(_, end) => self.finish_msg_edit(end, window, cx),
             WinEvent::BranchPoint(id) => self.jump_to_branch_point(id, window, cx),
@@ -666,9 +660,11 @@ impl Workbench {
                     cx.notify();
                 }
             }
-            WinEvent::NoteEdited(win) => self.note_edited(win, window, cx),
+            WinEvent::NoteEdited(win) => self.note_edited(win, cx),
             WinEvent::NoteMade(win) => self.note_made(win, window, cx),
             WinEvent::NoteBlurred(win) => self.note_blurred(win, cx),
+            WinEvent::TurnNote(win) => self.turn_note(win, window, cx),
+            WinEvent::FigureBtw(win) => self.open_btw_on(win, window, cx),
             WinEvent::ReplaceImage(win) | WinEvent::Choose(win) => {
                 self.pick_file_for(win, window, cx);
             }
@@ -720,6 +716,9 @@ impl Workbench {
             return self.with_shells(cx, |_| vec![clerse_protocol::Call::TurnCancel { node_id }]);
         }
         let Source::Live(l) = &mut self.source else {
+            if canvas && matches!(c, ToolClick::Open(_)) {
+                self.toggle_demo_cards(win, item, cx);
+            }
             return;
         };
         if matches!(c, ToolClick::Minimise | ToolClick::Restore) {
@@ -730,18 +729,10 @@ impl Workbench {
         let Some(node) = l.node_of_item.get(&(win, item)).copied() else {
             return;
         };
-        if c == ToolClick::PinPlan {
-            let (calls, view) = crate::viewer::open_progress(&l.model, node);
-            l.ui.view_sel = view.or(l.ui.view_sel);
-            l.send_all(calls);
-            if let Some(v) = view {
-                crate::views::window::reveal(l, v);
-            }
-            l.dirty = true;
-            if let Some(v) = view {
-                self.show_abroad(v, win, cx);
-            }
-            return cx.notify();
+        if c == ToolClick::PinPlan
+            || c == ToolClick::Plan && crate::viewer::plan_pinned(&l.model, node)
+        {
+            return self.open_plan_card(node, win, cx);
         }
         if c == ToolClick::DismissPlan {
             l.ui.plan_hidden.insert(node);
@@ -749,19 +740,6 @@ impl Workbench {
             return cx.notify();
         }
         if c == ToolClick::Plan {
-            if crate::viewer::plan_pinned(&l.model, node) {
-                let (calls, view) = crate::viewer::open_progress(&l.model, node);
-                l.ui.view_sel = view.or(l.ui.view_sel);
-                l.send_all(calls);
-                if let Some(v) = view {
-                    crate::views::window::reveal(l, v);
-                }
-                l.dirty = true;
-                if let Some(v) = view {
-                    self.show_abroad(v, win, cx);
-                }
-                return cx.notify();
-            }
             l.ui.plan_hidden.remove(&node);
             l.dirty = true;
             if let Some(w) = self.windows.get(&win) {
@@ -796,8 +774,26 @@ impl Workbench {
         if let ToolClick::Group(first) = c
             && canvas
         {
-            self.click_group(win, item, first, node, cx);
+            self.click_group(win, node, first, cx);
         }
+    }
+
+    fn open_plan_card(&mut self, node: NodeId, win: WinId, cx: &mut Context<Self>) {
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        let (calls, view) = crate::viewer::open_progress(&l.model, node);
+        l.ui.view_sel = view.or(l.ui.view_sel);
+        l.send_all(calls);
+        if let Some(v) = view {
+            crate::views::window::reveal(l, v);
+        }
+        l.dirty = true;
+        self.leave_full_screen(cx);
+        if let Some(v) = view {
+            self.show_abroad(v, win, cx);
+        }
+        cx.notify();
     }
 
     pub(crate) fn copy_message(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {
@@ -868,7 +864,7 @@ impl Workbench {
                 l.model.answer_in_words(&r.request_id, at, &text);
                 l.dirty = true;
             }
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         }
         if !self.note_saves.is_empty() {
             self.flush_note_saves(cx);
@@ -904,7 +900,7 @@ impl Workbench {
     fn click_folder(
         &mut self,
         win: WinId,
-        driver: clerse_protocol::Driver,
+        about: crate::state::AskedFolder,
         choice: Option<clerse_protocol::FolderChoice>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -914,7 +910,7 @@ impl Workbench {
             return;
         };
         self.with_live(window, cx, |l| {
-            let calls = l.model.answer_folder(driver, choice, l.now_ms());
+            let calls = l.model.answer_folder(about, choice, l.now_ms());
             l.send_all(calls);
         });
     }
@@ -970,9 +966,6 @@ impl Workbench {
             self.live_ref().and_then(|l| {
                 let req = l.model.front()?;
                 let question = crate::state::is_question(req).then(|| l.model.question_index());
-                if question.is_none() && req.kind != clerse_protocol::ToolKind::Command {
-                    return None;
-                }
                 let has = |win: &WinId| {
                     (l.request_of_item.iter()).any(|(at, r)| at.0 == *win && *r == req.request_id)
                 };
@@ -991,6 +984,7 @@ impl Workbench {
             return;
         };
         self.leave_coming(cx);
+        self.put_reply_away(cx);
         let again = (self.live_mut()).and_then(|l| l.model.take_lost_reason(&request_id));
         let several = self.live_ref().is_some_and(|l| l.model.takes_several());
         let input = cx.new(|cx| {
@@ -1001,13 +995,15 @@ impl Workbench {
             };
             let mut i = TextInput::new(&hint, window, cx);
             i.set_text(again.unwrap_or_default());
-            i.caret = ACCENT_TEXT;
             i
         });
         let focus = input.read(cx).focus.clone();
-        let _sub = cx.subscribe_in(&input, window, |t, _, e: &Submitted, w, cx| {
-            t.submit_perm_reply(e.0.clone(), w, cx);
-        });
+        let _sub = gpui::Subscription::join(
+            cx.subscribe_in(&input, window, |t, _, e: &Submitted, w, cx| {
+                t.submit_perm_reply(e.0.clone(), w, cx);
+            }),
+            cx.observe(&input, |t, _, _| t.kept.changed = true),
+        );
         self.perm_reply = Some(PermReply {
             win,
             request_id,
@@ -1017,8 +1013,17 @@ impl Workbench {
             input,
             _sub,
         });
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.sync(cx);
+    }
+
+    fn put_reply_away(&mut self, cx: &App) {
+        if let Some(r) = self.perm_reply.take()
+            && let Some(l) = self.live_mut()
+        {
+            let words = r.input.read(cx).content.to_string();
+            l.model.keep_words(&r.request_id, words);
+        }
     }
 
     pub fn show_perm_reply(
@@ -1030,7 +1035,6 @@ impl Workbench {
     ) {
         let input = cx.new(|cx| {
             let mut i = TextInput::new("Tell Claude why", window, cx);
-            i.caret = ACCENT_TEXT;
             i.set_text(text.to_string());
             i
         });
@@ -1119,7 +1123,7 @@ impl Workbench {
             l.send_all(calls);
             l.restart_guard();
         });
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         self.sync(cx);
     }
 
@@ -1154,7 +1158,7 @@ impl Workbench {
                 l.model.keep_words(&r.request_id, words);
             }
             if typing {
-                window.focus(&self.focus);
+                window.focus(&self.focus, cx);
             }
         } else if typing && on_screen {
             self.type_in(win, window, cx);
@@ -1168,7 +1172,7 @@ impl Workbench {
 
     pub(crate) fn cancel_perm_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.perm_reply.take().is_some() {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
             self.sync(cx);
         }
     }

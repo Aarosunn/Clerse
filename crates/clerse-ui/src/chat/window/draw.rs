@@ -71,8 +71,6 @@ impl ThreadWindow {
                 nodes: self.key_nodes(),
                 metas: &self.reply_meta,
                 times: &self.turn_times,
-                anchored: &self.anchored,
-                closed: &self.closed,
             },
         );
         self.rows = rows;
@@ -80,6 +78,25 @@ impl ThreadWindow {
             return;
         }
         self.hover.retain(self.rows.ids());
+        let asks = |(id, question): &(String, usize)| {
+            rows::items_of(&self.win).iter().any(|it| {
+                matches!(it, Item::Permission(p) if (&p.request_id, &p.question) == (id, question))
+            })
+        };
+        self.commands.borrow_mut().retain(|asked, _| asks(asked));
+        let said =
+            (self.rows.ids().iter().zip(rows::items_of(&self.win))).filter_map(|(row, it)| {
+                let Item::Assistant { blocks, .. } = it else {
+                    return None;
+                };
+                Some((*row, blocks))
+            });
+        let repeats = crate::figures::repeats(said);
+        let mut figures = self.figures.borrow_mut();
+        figures.retain(self.rows.ids());
+        figures.set_repeats(repeats);
+        drop(figures);
+        self.gives_figures();
         if self.rows.ids().is_empty()
             && let Some(s) = &mut self.settled
         {
@@ -129,11 +146,15 @@ impl ThreadWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        let zoom = scale_of(window);
+        let k = zoom * self.win.scale;
+        self.laid_out_zoom = k;
         self.ensure_note(window, cx);
+        self.settle_note(window, cx);
         self.ensure_about(cx);
         self.hold_picture(cx);
         self.step_mark();
-        self.sync_new_chat_box(cx);
+        self.sync_editors(cx);
         self.composer_drawn = self.composer_view_drawn(cx);
         self.box_empty = match (&self.input, &self.draft) {
             (Some(i), _) => i.read(cx).text().trim().is_empty(),
@@ -143,10 +164,7 @@ impl ThreadWindow {
             self.me = Some(cx.entity().downgrade());
         }
         self.ensure_step_input(window, cx);
-        let zoom = scale_of(window);
         let id = self.win.id;
-        let k = zoom * self.win.scale;
-        self.laid_out_zoom = k;
         self.scale_factor = window.scale_factor();
         self.zoom_rests = window.glyph_zoom() == 1.;
         self.window_h = window.viewport_size().height.into();
@@ -165,6 +183,7 @@ impl ThreadWindow {
         if self.follow_tail && self.first_card().is_none() {
             self.scroll.scroll_to_bottom();
         }
+        self.follow_file(window, cx);
         self.read_output();
         if !cx.has_active_drag() && self.dropping {
             self.dropping = false;
@@ -198,7 +217,7 @@ impl ThreadWindow {
             })
             // gpui's scroll `div` does not stop propagation (`paint_scroll_listener`), and has
             // scrolled by now.
-            .on_scroll_wheel(cx.listener(|t, e, w, cx| {
+            .on_scroll(cx.listener(|t, e, w, cx| {
                 if t.carried {
                     return;
                 }
@@ -282,6 +301,7 @@ impl ThreadWindow {
         let side = w.side.head.as_deref();
         let has_colour = (self.selected && !self.muted) || side.is_some_and(|h| h.lit);
         let mut frame = ui::window_frame(has_colour, title)
+            .agent(self.shown_agent())
             .lit(self.lit_strength(clerse_theme::components::now_ms()))
             .body_in(self.body_in(clerse_theme::components::now_ms()))
             .id(("frame", id as usize))
@@ -338,6 +358,9 @@ impl ThreadWindow {
                     cx.stop_propagation();
                     on(WinEvent::Grab(id, e.position, e.click_count), w, cx);
                 });
+            if let Some(shown) = self.note_shown() {
+                frame = frame.on_edit(shown, self.emit_click(WinEvent::TurnNote(id)));
+            }
             if !tiled {
                 frame = frame.on_close(Icon::X, self.emit_click(WinEvent::Close(id)));
             }
@@ -406,7 +429,7 @@ impl ThreadWindow {
             frame = frame.time(t.clone());
         }
         if let Some(l) = look {
-            frame = frame.fill(l.fill);
+            frame = frame.fill(self.shown_agent().grey(l.fill));
         }
         let body = if look.is_some() {
             body

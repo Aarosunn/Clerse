@@ -134,6 +134,10 @@ impl Model {
     }
 
     pub(super) fn turn(&mut self, call: Call) -> Vec<Call> {
+        if turn_from(&call).is_some_and(|node| self.lacks_a_repo(Some(node))) {
+            self.on_send_failed(&call);
+            return self.look_for_repos();
+        }
         let p = &self.picked_mode;
         let Some(node) = turn_from(&call).filter(|_| !p.asked.is_empty() || !p.due.is_empty())
         else {
@@ -157,7 +161,8 @@ impl Model {
     }
 
     pub(super) fn turns_kept(&self) -> impl Iterator<Item = &Call> {
-        self.picked_mode.held.iter().map(|(_, call)| call)
+        let held = self.picked_mode.held.iter().map(|(_, call)| call);
+        held.chain(self.docked_turns_kept())
     }
 
     pub(crate) fn turn_waits(&self, node: NodeId) -> bool {

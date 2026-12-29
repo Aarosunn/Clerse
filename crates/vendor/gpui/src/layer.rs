@@ -682,6 +682,7 @@ impl Window {
     /// Runs the painters of the frame being drawn; what they paint goes to a scene of its own.
     pub(crate) fn run_live_painters(&mut self, cx: &mut App) {
         self.live_asks.set(false);
+        self.live_waits.set(false);
         if self.next_frame.live.is_empty() {
             return;
         }

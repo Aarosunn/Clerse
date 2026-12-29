@@ -10,7 +10,12 @@ use clerse_protocol::{Event, NodeStatus, ToolKind};
 impl Turn {
     pub(super) fn handle(&mut self, ev: DriverEvent) -> Then {
         match ev {
-            DriverEvent::Opened { session_id } => self.node.claude_session_id = Some(session_id),
+            DriverEvent::Opened { session_id } => {
+                if self.node.claude_session_id.as_ref() != Some(&session_id) {
+                    self.node.claude_session_id = Some(session_id);
+                    self.save();
+                }
+            }
             DriverEvent::Model(m) => {
                 if self.node.content.model.as_ref() != Some(&m) {
                     self.node.content.model = Some(m);
@@ -55,7 +60,7 @@ impl Turn {
                     }
                     _ => None,
                 };
-                (self.agents).on_event(&self.app, line, &self.setup.cwd, asked);
+                (self.agents).on_event(&self.app, line, self.setup.cwd(), asked);
             }
             DriverEvent::Commands(_) if self.spawned.is_some() => {}
             DriverEvent::Commands(line) => {
@@ -77,7 +82,7 @@ impl Turn {
             }
             DriverEvent::Context(now) => {
                 if let Some(now) = now {
-                    context::keep(&self.app, self.project_id, self.node.id, now, None);
+                    context::keep(&self.app, &self.node, now, None);
                 }
                 if self.ctx_deadline.take().is_some() {
                     return Then::Leave;
@@ -115,12 +120,13 @@ impl Turn {
 
     fn tool_start(&mut self, tool: ToolStart) {
         let permission = self.early_permission(&tool.id);
-        let ours = tool.name == agent_tools::SPAWN_ROW;
-        let agent = (tool.kind == ToolKind::Agent).then(|| (tool.id.clone(), tool.input.clone()));
+        let ours = agent_tools::acting_tool_of(&tool.name);
+        let shown = (ours.is_some() || tool.kind == ToolKind::Agent)
+            .then(|| (tool.id.clone(), tool.input.clone()));
         reply::start_tool(&self.app, &mut self.node, tool, permission);
-        match (agent, &self.calls) {
-            (Some((call, input)), Some(calls)) if ours => calls.made(&call, &input),
-            (Some((call, input)), _) if !ours => {
+        match (shown, ours, &self.calls) {
+            (Some((call, input)), Some(tool), Some(calls)) => calls.made(&call, tool, &input),
+            (Some((call, input)), None, _) => {
                 let agent = self.agents.on_spawn(&call, &input, now_ms());
                 self.agents.publish(&self.app, agent);
             }
@@ -131,7 +137,7 @@ impl Turn {
 
     pub(super) fn follow(&mut self) {
         if let Some(agent) = &mut self.spawned {
-            agent.follow(&self.app, &self.node, &self.setup.cwd);
+            agent.follow(&self.app, &self.node, self.setup.cwd());
         }
     }
 

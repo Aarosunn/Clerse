@@ -115,23 +115,14 @@ async fn view_events_are_logged_without_their_image_bytes() {
         unreachable!()
     };
     assert_eq!(view.item.data.as_deref(), Some(PNG_B64));
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
-    let (rows, with_bytes): (i64, i64) = db
-        .query_row(
-            "SELECT COUNT(*), COUNT(*) FILTER (WHERE instr(payload_json, ?1) > 0)
-             FROM events WHERE kind = 'view_updated'",
-            [PNG_B64],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .unwrap();
-    assert_eq!((rows, with_bytes), (4, 0));
-    let stray: i64 = db
-        .query_row(
-            "SELECT COUNT(*) FROM events WHERE instr(payload_json, '\"item\":null') > 0",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
+    let db = env.db();
+    let logged = db.events("view_updated");
+    assert_eq!(logged.len(), 4);
+    assert!(!json!(logged).to_string().contains(PNG_B64), "{logged:?}");
+    let stray: i64 = db.value(
+        "SELECT COUNT(*) FROM events WHERE instr(payload_json, '\"item\":null') > 0",
+        [],
+    );
     assert_eq!(stray, 0);
 }
 
@@ -758,6 +749,144 @@ async fn a_deleted_branchs_card_keeps_its_call() {
         |e| matches!(e, Event::ViewUpdated { view } if view.id == id && view.calls.is_empty()),
     )
     .await;
+}
+
+#[tokio::test]
+async fn a_deleted_branchs_progress_card_keeps_its_plan() {
+    let mut env = Env::new("plan_tasks").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "plan it").await;
+    let b = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let reply = c.turn(b, "plan again").await;
+    let other = "UPDATE plans SET tasks_json = '[]' WHERE node_id = ?1";
+    assert_eq!(env.db().change(other, [a1]), 1);
+    let plan = c.call("plan.get", json!({"node_id": reply})).await;
+    assert!(plan.as_array().unwrap().len() >= 3, "{plan}");
+    let item = |mine: &str| json!({"kind": "progress", "title": "progress", "text": mine});
+    let v = c
+        .call(
+            "view.create",
+            json!({"project_id": pid, "node_id": b, "item": item("- [ ] mine\n")}),
+        )
+        .await;
+    assert!(v.get("plan").is_none(), "`plan.get` has it: {v}");
+    let id = v["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::ViewUpdated { view } if view.id == id))
+        .await;
+
+    c.call("node.delete", json!({"node_id": b})).await;
+    let first = c
+        .wait_event(|e| matches!(e, Event::NodeDeleted { .. } | Event::ViewUpdated { .. }))
+        .await;
+    let first = json!(first)["view"].take();
+    assert_eq!((&first["id"], &first["plan"]), (&json!(id), &plan));
+    let ticked = c
+        .call(
+            "view.update",
+            json!({"view_id": id, "item": item("- [x] mine\n")}),
+        )
+        .await;
+    assert_eq!(ticked["plan"], plan);
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let listed = c.call("view.list", json!({"project_id": pid})).await;
+    assert_eq!(listed[0]["plan"], plan);
+    assert_eq!(listed[0]["item"], item("- [x] mine\n"));
+
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+    c.call("node.restore", json!({"node_id": b})).await;
+    let back = c
+        .wait_event(|e| matches!(e, Event::ViewUpdated { view } if view.id == id))
+        .await;
+    assert_eq!(json!(back)["view"].get("plan"), None);
+    let listed = c.call("view.list", json!({"project_id": pid})).await;
+    assert_eq!(listed[0].get("plan"), None);
+}
+
+async fn branch_of_two_replies(c: &mut Client, pid: i64, parent: i64) -> [i64; 3] {
+    let b = c
+        .call(
+            "branch.create",
+            json!({"project_id": pid, "parent_id": parent}),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let first = c.turn(b, "plan again").await;
+    [b, first, c.turn(first, "go on").await]
+}
+
+#[tokio::test]
+async fn a_branch_that_comes_back_tells_every_client_its_plans() {
+    let env = Env::new("plan_tasks").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "plan it").await;
+    let [b, first, last] = branch_of_two_replies(&mut c, pid, a1).await;
+    let inherits = "DELETE FROM plans WHERE node_id = ?1";
+    assert_eq!(env.db().change(inherits, [last]), 1);
+    let plan = c.call("plan.get", json!({"node_id": last})).await;
+    assert!(plan.as_array().unwrap().len() >= 3, "{plan}");
+    let empty = json!({"project_id": pid, "parent_id": last});
+    let draft = c.call("branch.create", empty).await["id"].as_i64().unwrap();
+
+    let mut other = env.client().await;
+    other
+        .call("events.subscribe", json!({"project_id": pid}))
+        .await;
+    c.call("node.delete", json!({"node_id": b})).await;
+    c.call("node.restore", json!({"node_id": b})).await;
+    for window in [&mut c, &mut other] {
+        window
+            .wait_event(|e| matches!(e, Event::NodeDeleted { node_id } if *node_id == b))
+            .await;
+        window
+            .wait_event(|e| matches!(e, Event::NodeCreated { node } if node.id == draft))
+            .await;
+        for node in [first, last, draft] {
+            let told = window
+                .wait_event(|e| matches!(e, Event::PlanUpdated { .. }))
+                .await;
+            let expected = json!({"event": "plan_updated", "node_id": node, "tasks": plan});
+            assert_eq!(json!(told), expected);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_card_of_a_message_in_a_deleted_branch_is_told_when_it_goes_and_comes_back() {
+    let env = Env::new("plan_tasks").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "plan it").await;
+    let [b, first, last] = branch_of_two_replies(&mut c, pid, a1).await;
+    let mut cards = vec![];
+    for shows in [last, a1, first] {
+        let item = json!({"kind": "progress", "title": "progress", "node_id": shows});
+        let made = json!({"project_id": pid, "node_id": root, "item": item});
+        cards.push(c.call("view.create", made).await);
+        c.wait_event(|e| matches!(e, Event::ViewUpdated { .. }))
+            .await;
+    }
+    assert_eq!(
+        cards[0]["plan"],
+        c.call("plan.get", json!({"node_id": last})).await
+    );
+    for call in ["node.delete", "node.restore"] {
+        c.call(call, json!({"node_id": b})).await;
+        for card in [&cards[0], &cards[2]] {
+            let told = c
+                .wait_event(|e| matches!(e, Event::ViewUpdated { .. }))
+                .await;
+            assert_eq!(&json!(told)["view"], card, "{call}");
+        }
+    }
 }
 
 #[tokio::test]

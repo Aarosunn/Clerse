@@ -169,7 +169,8 @@ impl CodexSession {
             Err(Error::Closed(_)) => return,
             Err(e) => {
                 self.can_look &= !e.not_served();
-                self.warn(format!("Codex did not say which commands still run: {e}"));
+                let why = e.for_log("the agent");
+                self.warn(format!("Codex did not say which commands still run: {why}"));
                 for id in asked {
                     let why = "Codex did not say whether it has ended; it may still run";
                     self.not_ended(id.clone(), why.into());

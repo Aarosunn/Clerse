@@ -18,12 +18,12 @@ pub struct PillLook {
     pub hover_text: u32,
 }
 
-pub fn pill_look(tone: PillTone) -> PillLook {
+pub fn pill_look(tone: PillTone, agent: AgentLook) -> PillLook {
     match tone {
         PillTone::Quiet => PillLook {
-            bg: MODE_PILL_BG,
+            bg: agent.grey(CHAT_PILL),
             text: MODE_PILL_TEXT,
-            hover_bg: MODE_PILL_HOVER,
+            hover_bg: agent.grey(CHAT_PILL_HOVER),
             hover_text: TEXT,
         },
         PillTone::ApprovalsOff => PillLook {
@@ -50,12 +50,12 @@ pub fn mode_pill_width(label: &str) -> f32 {
 pub fn mode_pill(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
-    tone: PillTone,
+    (tone, agent): (PillTone, AgentLook),
     tip: Option<SharedString>,
     on_click: RingHandler,
 ) -> gpui::Stateful<Div> {
     let id: SharedString = id.into();
-    let look = pill_look(tone);
+    let look = pill_look(tone, agent);
     let sel = id.clone();
     let group = id.clone();
     let dot = div()
@@ -110,7 +110,7 @@ mod tests {
     #[test]
     fn approvals_off_is_the_brick_pill_with_cream_text() {
         assert_eq!(
-            pill_look(PillTone::ApprovalsOff),
+            pill_look(PillTone::ApprovalsOff, AgentLook::Claude),
             PillLook {
                 bg: BRICK,
                 text: CREAM,
@@ -128,7 +128,7 @@ mod tests {
 
     #[test]
     fn the_quiet_pill_brightens_its_text_on_hover() {
-        let q = pill_look(PillTone::Quiet);
+        let q = pill_look(PillTone::Quiet, AgentLook::Claude);
         assert_eq!((q.bg, q.text), (MODE_PILL_BG, MODE_PILL_TEXT));
         assert_eq!((q.hover_bg, q.hover_text), (MODE_PILL_HOVER, TEXT));
     }

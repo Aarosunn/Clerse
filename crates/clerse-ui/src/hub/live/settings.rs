@@ -1,9 +1,9 @@
 use std::ops::RangeInclusive;
 
 use super::*;
-use crate::derive::{is_old, relative_time};
+use crate::derive::{is_old, plain_line, relative_time};
 use crate::state::sentence;
-use clerse_protocol::{AllowRule, Driver, FolderChoice, UsageWindow};
+use clerse_protocol::{AllowRule, Driver, FolderAnswered, FolderChoice, RulesGo, UsageWindow};
 use std::path::Path;
 
 pub(super) fn timeout_of(live: &Live) -> u64 {
@@ -51,6 +51,127 @@ pub(super) fn set_questions_wait(waits: bool) -> Action {
         key: s("questions_wait"),
         value: json!(waits),
     })
+}
+
+pub const FIGURES: [(&str, &str, bool); 2] = [
+    (
+        "Draw them",
+        "Agents may draw a figure where it explains better than text. They learn it at the start of a chat.",
+        true,
+    ),
+    (
+        "Show the text",
+        "New chats are not told about figures, and every figure shows as its text.",
+        false,
+    ),
+];
+
+pub(super) fn set_figures(draws: bool) -> Action {
+    Action::Send(Call::SettingsSet {
+        scope: s("global"),
+        key: s("figures"),
+        value: json!(draws),
+    })
+}
+
+pub const RULES_GO: [(&str, &str, RulesGo); 3] = [
+    ("In Clerse", "The repo stays clean.", RulesGo::Clerse),
+    (
+        "In Clerse, linked into the repo",
+        "Plain claude in the repo reads them too. Git does not show the link.",
+        RulesGo::Linked,
+    ),
+    (
+        "In the repo",
+        "Agents write them there, as without Clerse.",
+        RulesGo::Repo,
+    ),
+];
+
+pub(super) fn on_rules(st: &MenuState) -> bool {
+    st.layer == Layer::Settings && st.sheet.section == Section::Rules
+}
+
+pub(super) fn pick_rules(
+    st: &mut MenuState,
+    live: &Live,
+    project_id: ProjectId,
+    rules_go: RulesGo,
+) -> Option<Action> {
+    st.sheet.rules_open = None;
+    let project = live.projects.iter().find(|p| p.id == project_id)?;
+    if st.sheet.rules_sent.contains_key(&project_id) {
+        return None;
+    }
+    let refused = st.sheet.rules_refused.remove(&project_id).is_some();
+    if project.rules_go == rules_go && !refused {
+        return None;
+    }
+    st.sheet.rules_sent.insert(project_id, rules_go);
+    Some(Action::Send(Call::ProjectUpdate {
+        project_id,
+        collection_id: None,
+        state: None,
+        rules_go: Some(rules_go),
+    }))
+}
+
+pub fn rules_answered(st: &mut MenuState, project_id: ProjectId) {
+    st.sheet.rules_sent.remove(&project_id);
+}
+
+pub fn rules_refused(st: &mut MenuState, project_id: ProjectId, why: &str) -> bool {
+    rules_answered(st, project_id);
+    let shows = on_rules(st);
+    if shows {
+        st.sheet.rules_refused.insert(project_id, sentence(why));
+    }
+    shows
+}
+
+fn rules_page(cx: &Ctx) -> RulesPage {
+    let on_canvas = cx.live.nodes.on_canvas.as_ref().map(|(id, _)| *id);
+    let cursor = cx.ws().map(|w| w.p.id);
+    let from = cx.s.alone.then_some(on_canvas).flatten().or(cursor);
+    let others = (cx.all.iter()).filter(|w| w.p.state.is_active() && Some(w.p.id) != from);
+    RulesPage {
+        from: (cx.all.iter())
+            .find(|w| Some(w.p.id) == from)
+            .map(|w| rules_row(cx, w.p)),
+        others: others.map(|w| rules_row(cx, w.p)).collect(),
+    }
+}
+
+fn rules_row(cx: &Ctx, p: &clerse_protocol::Project) -> RulesRow {
+    let sheet = &cx.s.sheet;
+    let sent = sheet.rules_sent.get(&p.id);
+    let shown = sent.copied().unwrap_or(p.rules_go);
+    let refused = sheet.rules_refused.get(&p.id);
+    let lines = match refused {
+        Some(why) => vec![why.clone()],
+        None if sent.is_none() && p.rules_go == RulesGo::Linked => not_linked(cx.live, p.id),
+        None => vec![],
+    };
+    RulesRow {
+        project_id: p.id,
+        name: p.name.clone(),
+        choice: RULES_GO.iter().position(|(_, _, go)| *go == shown),
+        busy: sent.is_some(),
+        open: sheet.rules_open == Some(p.id),
+        lines,
+        refused: refused.is_some(),
+    }
+}
+
+fn not_linked(live: &Live, project_id: ProjectId) -> Vec<String> {
+    let Some(repos) = live.not_linked.get(&project_id) else {
+        return vec![];
+    };
+    let paths: Vec<&str> = repos.iter().map(|(path, _)| path.as_str()).collect();
+    let names = clerse_theme::components::folder_names(&paths);
+    (names.iter().zip(repos))
+        .map(|(name, (_, why))| format!("No link in {name}: {why}."))
+        .collect()
 }
 
 pub(super) fn when_index(live: &Live) -> usize {
@@ -108,12 +229,16 @@ pub fn rules_changed(st: &mut MenuState, old: &[AllowRule], new: &[AllowRule]) {
     }
 }
 
-fn folders(live: &Live) -> impl Iterator<Item = &clerse_protocol::FolderAnswered> {
+fn folders<'a>(live: &'a Live<'_>) -> impl Iterator<Item = &'a FolderAnswered> {
     (live.folders.iter()).filter(|f| f.driver == Driver::Claude)
 }
 
-pub(super) fn turn_folder(live: &Live, project_id: ProjectId) -> Option<Action> {
-    let now = folders(live).find(|f| f.project_id == project_id)?;
+pub(super) fn turn_folder(live: &Live, shown: &FolderAnswered) -> Option<Action> {
+    let now = folders(live).find(|f| *f == shown)?;
+    let project_id = match now.project_id {
+        0 => live.projects.first()?.id,
+        its => its,
+    };
     let claude = match now.answer {
         FolderChoice::Yes => FolderChoice::No,
         FolderChoice::No => FolderChoice::Yes,
@@ -121,10 +246,26 @@ pub(super) fn turn_folder(live: &Live, project_id: ProjectId) -> Option<Action> 
     let seen = None;
     Some(Action::Send(Call::FolderAnswer {
         project_id,
+        path: now.path.clone(),
         driver: Driver::Claude,
         answer: claude,
         seen,
     }))
+}
+
+fn folder_row(live: &Live, f: &FolderAnswered) -> FolderRow {
+    let of_no_workspace = f.path.as_deref().filter(|_| f.project_id == 0);
+    FolderRow {
+        name: match of_no_workspace {
+            Some(path) => {
+                let name = Path::new(path).file_name().and_then(|n| n.to_str());
+                plain_line(name.unwrap_or(path))
+            }
+            None => project_name(live, f.project_id),
+        },
+        path: of_no_workspace.map(|p| plain_line(&crate::state::tildify(p, live.home.as_deref()))),
+        answered: f.clone(),
+    }
 }
 
 fn project_name(live: &Live, id: ProjectId) -> String {
@@ -141,6 +282,8 @@ impl Section {
             Section::Permissions => "Permissions",
             Section::Usage => "Usage",
             Section::Cost => "Cost",
+            Section::Replies => "Replies",
+            Section::Rules => "Rules",
         }
     }
 
@@ -150,6 +293,8 @@ impl Section {
             Section::Permissions => Glyph::Alert,
             Section::Usage => Glyph::Gauge,
             Section::Cost => Glyph::Coins,
+            Section::Replies => Glyph::Message,
+            Section::Rules => Glyph::BookOpen,
         }
     }
 
@@ -176,6 +321,9 @@ pub struct SheetState {
     pub zone: SheetZone,
     pub keys: bool,
     pub when: Option<usize>,
+    pub rules_open: Option<ProjectId>,
+    pub rules_sent: HashMap<ProjectId, RulesGo>,
+    pub rules_refused: HashMap<ProjectId, String>,
     pub leaving: Option<(AllowRule, usize)>,
     pub usage_shut: HashSet<AccountId>,
     pub adding: Option<NewAccount>,
@@ -228,6 +376,7 @@ pub fn open_settings(st: &mut MenuState, section: Option<Section>) {
     st.sheet.keys = false;
     st.sheet.when = None;
     st.sheet.leaving = None;
+    st.sheet.rules_refused.clear();
     if let Some(s) = section {
         st.sheet.section = s;
     }
@@ -272,6 +421,14 @@ pub(super) fn settings(cx: &Ctx) -> Settings {
             let (range, c) = cost_section(live, st);
             (range, Page::Cost(Box::new(c)))
         }
+        Section::Replies => (
+            s("What agents may put into their answers."),
+            Page::Replies(live.figures.unwrap_or(true)),
+        ),
+        Section::Rules => (
+            s("Where each project keeps the rules its agents write."),
+            Page::Rules(rules_page(cx)),
+        ),
     };
     Settings {
         nav: Section::ALL
@@ -306,8 +463,8 @@ fn daemon_page(cx: &Ctx) -> Daemon {
     let rows = [
         ("Status", s(daemon_state(live).1)),
         ("Canvases and chats", daemon_counts(cx)),
-        ("Socket", live.socket.clone()),
-        ("Data", live.data_dir.clone()),
+        ("Socket", live.socket.to_string()),
+        ("Data", live.data_dir.to_string()),
     ]
     .map(|(l, v)| (s(l), v))
     .into();
@@ -317,7 +474,7 @@ fn daemon_page(cx: &Ctx) -> Daemon {
 fn shell_place(live: &Live, shell: &clerse_protocol::Shell) -> String {
     let project = live.projects.iter().find(|p| p.id == shell.project_id);
     let canvas = project.map_or("a deleted canvas", |p| p.name.as_str());
-    let Some(nodes) = live.nodes.get(&shell.project_id) else {
+    let Some(nodes) = live.nodes.of(shell.project_id) else {
         return canvas.into();
     };
     let has = |id| nodes.iter().find(|n| n.id == id);
@@ -354,13 +511,7 @@ fn permissions(live: &Live, st: &MenuState) -> Permissions {
             open: st.sheet.when,
         },
         rules: rule_rows(live, st, row),
-        folders: folders(live)
-            .map(|f| FolderRow {
-                project_id: f.project_id,
-                project: project_name(live, f.project_id),
-                used: f.answer == FolderChoice::Yes,
-            })
-            .collect(),
+        folders: folders(live).map(|f| folder_row(live, f)).collect(),
     }
 }
 
@@ -655,7 +806,7 @@ fn cost_section(live: &Live, st: &MenuState) -> (String, Cost) {
         rows: vec![],
     };
 
-    let Some(rep) = &live.cost_report else {
+    let Some(rep) = live.cost_report.as_deref() else {
         return (default_date_range(live.now_ms, &live.tz.0), empty_cost());
     };
     let parsed_dates: Vec<Option<jiff::civil::Date>> = rep
@@ -1016,6 +1167,12 @@ pub(super) fn settings_key(st: &mut MenuState, live: &Live, key: &str) -> Option
         }
         return None;
     }
+    if st.sheet.rules_open.is_some() {
+        if key == "escape" {
+            st.sheet.rules_open = None;
+        }
+        return None;
+    }
     if key == "?" {
         st.sheet.keys = !st.sheet.keys;
         return None;
@@ -1047,7 +1204,7 @@ pub(super) fn settings_key(st: &mut MenuState, live: &Live, key: &str) -> Option
         SheetZone::Page => match st.sheet.section {
             Section::Usage => usage_key(st, live, key),
             Section::Permissions => permissions_key(st, live, key, armed),
-            Section::Daemon | Section::Cost => None,
+            Section::Daemon | Section::Cost | Section::Replies | Section::Rules => None,
         },
     }
 }

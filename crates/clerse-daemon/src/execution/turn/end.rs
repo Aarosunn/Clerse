@@ -1,5 +1,6 @@
 use super::{Then, Turn, per_turn_cost};
 use crate::data::store::now_ms;
+use crate::drivers::Gone;
 use crate::drivers::event::{End, TurnEnd};
 use crate::execution::{pool, reply};
 use crate::features::{accounts, changed, context};
@@ -156,11 +157,21 @@ impl Turn {
         failed
     }
 
-    pub(super) fn fail(&mut self, reason: EndReason, msg: String) {
+    pub(super) fn fail(&mut self, reason: EndReason, message: String) {
+        self.fail_gone(Gone {
+            reason,
+            message,
+            log: None,
+        });
+    }
+
+    pub(super) fn fail_gone(&mut self, gone: Gone) {
         eprintln!(
-            "clerse-daemon: turn for node {} failed: {msg}",
-            self.node.id
+            "clerse-daemon: turn for node {} failed: {}",
+            self.node.id,
+            gone.for_log()
         );
+        let (reason, msg) = (gone.reason, gone.message);
         self.stop_agents();
         self.node.status = NodeStatus::Error;
         let held = self.spawned.as_mut().and_then(|a| a.held.take_cost());
@@ -188,7 +199,7 @@ impl Turn {
         if let Some(watch) = self.changes.take() {
             let tools = || self.node.content.tools.iter().chain(self.agents.tools());
             if tools().any(changed::may_write_unnamed) {
-                self.found = Some(watch.end(changed::edited(tools(), &self.setup.cwd)));
+                self.found = Some(watch.end(changed::edited(tools(), self.setup.cwd())));
             }
         }
         self.app.store.to_disk().notify_one();
@@ -217,6 +228,6 @@ impl Turn {
     }
 
     pub(super) fn emit(&self, ev: Event) {
-        self.app.emit(self.project_id, ev);
+        reply::tell(&self.app, &self.node, ev);
     }
 }

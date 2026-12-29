@@ -100,6 +100,7 @@ pub(crate) fn asst(spans: Vec<Span>, attachments: Vec<Attachment>) -> Item {
         attachments,
         streaming: false,
         after: Default::default(),
+        fixes: None,
     }
 }
 
@@ -107,12 +108,8 @@ pub(crate) fn say(text: &str) -> Item {
     asst(vec![s(text)], vec![])
 }
 
-pub(crate) fn att(kind: WinKind, opens: Option<WinId>, active: bool) -> Attachment {
-    Attachment {
-        kind,
-        opens,
-        active,
-    }
+pub(crate) fn att(opens: Option<WinId>) -> Attachment {
+    Attachment { opens }
 }
 
 pub(crate) fn compact(p: &str) -> Composer {
@@ -155,7 +152,7 @@ pub(crate) fn folded(
     }
 }
 
-pub(crate) fn dl(number: u32, text: &str, kind: DiffKind) -> DiffLine {
+pub(crate) fn dl(number: Option<u32>, text: &str, kind: DiffKind) -> DiffLine {
     DiffLine {
         new_number: None,
         number,
@@ -268,7 +265,7 @@ pub(crate) fn sample_context() -> clerse_theme::components::ContextData {
     };
     clerse_theme::components::ContextData {
         age: "2 min ago".into(),
-        ..crate::derive::context_data(Some(&usage), Some(108_274), 0, 1_000_000, "Opus 5.5")
+        ..crate::derive::context_data(Some(&usage), None, Some(108_274), 0, 1_000_000, "Opus 5.5")
     }
 }
 
@@ -285,6 +282,7 @@ pub(crate) fn main_composer() -> Composer {
         context: sample_context().into(),
         model: "Opus 5.5".into(),
         effort: String::new(),
+        repos: None,
     }
 }
 
@@ -318,20 +316,12 @@ pub(crate) fn main_items(turn2: Vec<Attachment>, tail: bool) -> Vec<Item> {
                     c("permission.timeout"),
                     s(" to settings, clamped to 10–120 s. I'd like to run clippy before finishing."),
                 ],
-                vec![att(WinKind::Diff, None, false)],
+                vec![att(None)],
             ),
             perm_card(),
         ]);
     }
     v
-}
-
-pub(crate) fn closed_icons() -> Vec<Attachment> {
-    vec![
-        att(WinKind::File, None, false),
-        att(WinKind::Diff, None, false),
-        att(WinKind::Terminal, None, false),
-    ]
 }
 
 pub(crate) struct Place {
@@ -365,6 +355,19 @@ pub(crate) fn thread(items: Vec<Item>, composer: Composer) -> Body {
     }
 }
 
+pub(crate) fn diff(path: &str, rows: Vec<DiffLine>, hunks: usize) -> Body {
+    let count = |kind| rows.iter().filter(|r| r.kind == kind).count();
+    Body::Unified {
+        path: path.into(),
+        added: count(DiffKind::Added),
+        removed: count(DiffKind::Removed),
+        rows: rows.into(),
+        banner: None,
+        new_file: false,
+        hunks: Hunks::Count(hunks),
+    }
+}
+
 pub(crate) fn tool(verb: &str, target: &str, stat: Option<&str>) -> Item {
     Item::Tool(tool_row(verb, target, stat))
 }
@@ -383,9 +386,17 @@ pub(crate) fn tool_row(verb: &str, target: &str, stat: Option<&str>) -> ToolRow 
     }
 }
 
+pub(crate) fn ran(index: usize, ms: i64) -> RowTime {
+    let from = index as i64 * 60_000;
+    RowTime::Ran {
+        from,
+        to: from + ms,
+    }
+}
+
 pub(crate) fn tool_group() -> Item {
     let row = |verb: &str, target: &str, index| ToolRow {
-        time: Some("0.2s".into()),
+        time: Some(ran(index, 200)),
         index,
         ..tool_row(verb, target, None)
     };
@@ -410,6 +421,7 @@ pub(crate) fn streaming(spans: Vec<Span>) -> Item {
         attachments: vec![],
         streaming: true,
         after: Default::default(),
+        fixes: None,
     }
 }
 

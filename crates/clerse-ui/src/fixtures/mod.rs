@@ -93,6 +93,8 @@ pub fn all_names() -> Vec<&'static str> {
 const DEV: &[&str] = &[
     "canvas-1",
     "canvas-md",
+    "canvas-figures",
+    "canvas-figures-more",
     "canvas-look",
     "canvas-look-full",
     "splash",
@@ -104,6 +106,7 @@ const DEV: &[&str] = &[
     "canvas-image",
     "canvas-cards",
     "canvas-note",
+    "canvas-note-read",
     "canvas-add-menu",
     "canvas-keys",
     "canvas-views",
@@ -133,6 +136,9 @@ const DEV: &[&str] = &[
     "canvas-folder-question",
     "canvas-codex-secret",
     "canvas-codex",
+    "canvas-three-clis",
+    "canvas-three-clis-codex",
+    "canvas-three-clis-antigravity",
     "canvas-tiles-column",
     "canvas-tiles-drag",
     "canvas-tiles-views",
@@ -172,6 +178,8 @@ const MENU: &[&str] = &[
     "hub-list-starting",
     "hub-list-old-daemon",
     "hub-list-old-daemon-rows",
+    "hub-list-locked-daemon",
+    "hub-list-locked-daemon-unseen",
     "hub-list-newer-daemon",
     "hub-list-old-window",
     "hub-list-filter",
@@ -214,6 +222,8 @@ const MENU: &[&str] = &[
     "hub-settings-cost",
     "hub-settings-cost-empty",
     "hub-settings-cost-tokens",
+    "hub-settings-replies",
+    "hub-settings-rules",
 ];
 
 const GALLERY: [&str; 5] = [
@@ -310,6 +320,8 @@ pub fn load(name: &str) -> Option<Scene> {
     let mut scene = match name {
         "canvas-1" => canvas_1(),
         "canvas-md" => canvas_md(),
+        "canvas-figures" => figures::canvas_figures(),
+        "canvas-figures-more" => figures::canvas_figures_more(),
         "canvas-turns" => canvas_turns(),
         "canvas-look" => canvas_look(),
         "canvas-look-full" => canvas_look_full(),
@@ -319,6 +331,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-image" => canvas_image(),
         "canvas-cards" => canvas_cards(),
         "canvas-note" => canvas_note(),
+        "canvas-note-read" => canvas_note_read(),
         "canvas-modes" => canvas_modes(),
         "canvas-panes" => canvas_panes(),
         "canvas-add-menu" => canvas_1(),
@@ -368,6 +381,9 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-codex-run" => canvas_tiles(Tiles::Command).0,
         "canvas-codex-secret" => canvas_tiles(Tiles::Secret).0,
         "canvas-codex" => canvas_codex(),
+        "canvas-three-clis" => canvas_three_clis(2),
+        "canvas-three-clis-codex" => canvas_three_clis(11),
+        "canvas-three-clis-antigravity" => canvas_three_clis(21),
         "canvas-tiles-column" => canvas_tiles(Tiles::Column).0,
         "canvas-tiles-drag" => canvas_tiles(Tiles::Drag).0,
         "canvas-tiles-views" => canvas_tiles(Tiles::Views).0,
@@ -421,6 +437,7 @@ mod chats;
 use chats::*;
 mod derived;
 use derived::*;
+pub mod figures;
 pub mod menu;
 mod parts;
 pub(crate) use parts::*;

@@ -3,7 +3,7 @@
 
 use crate::App;
 use crate::data::store::now_ms;
-use crate::drivers::{self, Origin, Purpose, Question, Setup, acp, codex};
+use crate::drivers::{self, Folders, Origin, Purpose, Question, Setup, acp, codex};
 use crate::errors::{internal, not_found};
 use crate::features::accounts::{self, Cli};
 use crate::features::models;
@@ -221,12 +221,13 @@ async fn ask_new(app: &Arc<App>, cli: &Cli) -> Option<Vec<UsageWindow>> {
 pub(crate) fn question_setup(app: &App, cli: &Cli) -> Setup {
     Setup {
         cli: cli.clone(),
-        cwd: app.data_dir.clone(),
+        folders: Folders::unread(&app.data_dir),
         model: None,
         effort: None,
         purpose: Purpose::Question,
         chat_key: String::new(),
-        agent_tools: false,
+        agent_tools: None,
+        figures: false,
         own_settings: false,
     }
 }

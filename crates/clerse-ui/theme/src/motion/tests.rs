@@ -133,7 +133,14 @@ fn artifact(file: &str) -> String {
 
 #[test]
 fn every_motion_is_the_artifacts() {
-    let files = ["index.html", "menu.css", "menu.js"].map(|f| (f, artifact(f)));
+    let files = [
+        "index.html",
+        "menu.css",
+        "menu.js",
+        "../v3/index.html",
+        "../../preview/previews.html",
+    ]
+    .map(|f| (f, artifact(f)));
     let has = |file: &str, piece: &str| {
         let (_, text) = files
             .iter()

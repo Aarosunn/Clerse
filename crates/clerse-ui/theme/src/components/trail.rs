@@ -39,13 +39,6 @@ pub struct TrailAt {
     pub child: AnyElement,
 }
 
-impl IntoElement for TrailAt {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for TrailAt {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -107,7 +100,7 @@ impl Element for TrailAt {
     }
 }
 
-pub fn tool_wrench(k: f32) -> Div {
+pub fn tool_wrench(k: f32, agent: AgentLook) -> Div {
     div()
         .flex_none()
         .ml(u(TOOL_WRENCH_GAP * k))
@@ -118,7 +111,7 @@ pub fn tool_wrench(k: f32) -> Div {
         .items_center()
         .justify_center()
         .group("twr")
-        .hover(|s| s.bg(color(TOOL_WRENCH_HOVER)))
+        .hover(move |s| s.bg(color(agent.grey(TOOL_WRENCH_HOVER))))
         .child(
             icon(Icon::Wrench, u(13. * k), color(TEXT_PLACEHOLDER))
                 .group_hover("twr", |s| s.text_color(color(ACCENT_TEXT))),
@@ -129,7 +122,12 @@ pub fn tool_wrenches_w(n: usize, k: f32) -> f32 {
     n as f32 * (TOOL_WRENCH_W + TOOL_WRENCH_GAP) * k
 }
 
-pub fn tool_tail(k: f32, time: &str, mark: ToolMark, unfold: AnyElement) -> Div {
+pub fn tool_tail(
+    (k, agent): (f32, AgentLook),
+    time: &str,
+    mark: ToolMark,
+    unfold: AnyElement,
+) -> Div {
     div()
         .flex()
         .items_center()
@@ -143,12 +141,12 @@ pub fn tool_tail(k: f32, time: &str, mark: ToolMark, unfold: AnyElement) -> Div 
         .child(match mark {
             ToolMark::Running => (div().flex().justify_center())
                 .w(u(TOOL_TAIL_MARK_W * k))
-                .child(super::content::tool_spinner(k)),
+                .child(super::content::tool_spinner(k, agent)),
             m => status_glyph(TOOL_TAIL_TYPE * k, k, m),
         })
 }
 
-pub fn tool_unfold(k: f32) -> Div {
+pub fn tool_unfold(k: f32, agent: AgentLook) -> Div {
     div()
         .flex_none()
         .size(u(18. * k))
@@ -159,7 +157,7 @@ pub fn tool_unfold(k: f32) -> Div {
         .opacity(0.)
         .group_hover("ttail", |s| s.opacity(1.))
         .group("tunfold")
-        .hover(|s| s.bg(color(TOOL_FOLD_HOVER)))
+        .hover(move |s| s.bg(color(agent.grey(TOOL_FOLD_HOVER))))
         .child(
             mono(TOOL_TAIL_TYPE * k, TEXT_PLACEHOLDER)
                 .group_hover("tunfold", |s| s.text_color(color(TEXT)))

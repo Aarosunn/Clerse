@@ -4,8 +4,16 @@ use super::session::Session;
 use super::shared::Connections;
 use super::translate::{Event, TurnEnd};
 use super::wire::{Access, Answer, Open, SessionOptions};
+use crate::App;
+use crate::control::permissions::{No, Say, Verdict};
+use crate::data::store::Store;
+use crate::drivers::event::DriverEvent;
+use crate::drivers::{Folders, Origin, Prompt, Purpose, Session as _, Setup};
+use crate::features::accounts::Cli;
+use clerse_protocol::{Driver, PermissionMode};
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::timeout;
@@ -83,6 +91,7 @@ impl Fake {
 fn options() -> SessionOptions {
     SessionOptions {
         cwd: "/tmp".into(),
+        also_in: Vec::new(),
         model: Some("claude-sonnet-5-5".into()),
         effort: Some("low".into()),
         access: Access::Auto,
@@ -97,7 +106,10 @@ async fn start(connection: &Connection, open: Open) -> Session {
 }
 
 async fn say(connection: &Connection, session: &Session) {
-    connection.prompt(session.session_id(), "hi").await.unwrap();
+    connection
+        .prompt(session.session_id(), &["hi"])
+        .await
+        .unwrap();
 }
 
 async fn next(session: &mut Session) -> Event {
@@ -137,7 +149,11 @@ async fn a_turn_with_an_ask() {
             text(ONE, "Done."),
             ended(3, "end_turn"),
         ],
-        &[("GEMINI_API_KEY", "set after the scrub")],
+        &[
+            ("GEMINI_API_KEY", "set after the scrub"),
+            ("AGY_CLI_DISABLE_AUTO_UPDATE", "1"),
+            ("AGY_CLI_AUTO_COMPACT_OVERRIDE", "1"),
+        ],
     );
     let connection = fake.open(Limits::default()).await;
     let options = self::options();
@@ -158,7 +174,8 @@ async fn a_turn_with_an_ask() {
     drop(session);
     Arc::into_inner(connection).unwrap().close().await;
     let log = fake.log();
-    assert!(log.starts_with("argv acp\nenv GEMINI_API_KEY\n"), "{log}");
+    let env = "env AGY_CLI_AUTO_COMPACT_OVERRIDE AGY_CLI_DISABLE_AUTO_UPDATE GEMINI_API_KEY";
+    assert!(log.starts_with(&format!("argv acp\n{env}\n")), "{log}");
     assert!(log.ends_with("exit\n"), "its stdin was closed: {log}");
     let hello = r#""clientCapabilities":{"elicitation":{"form":{}}}"#;
     assert!(log.contains(hello), "{log}");
@@ -236,7 +253,7 @@ async fn a_process_that_dies_says_why() {
         panic!("{end:?}");
     };
     assert!(exit.stderr_tail.contains("told to exit"), "{exit:?}");
-    let sent = connection.prompt(ONE, "hi").await;
+    let sent = connection.prompt(ONE, &["hi"]).await;
     assert!(matches!(sent, Err(Error::Closed(_))), "{sent:?}");
 }
 
@@ -319,4 +336,133 @@ async fn a_yes_is_not_for_what_changed_while_it_was_given() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     let said = session.answer(&connection, id, Answer::Allow).await;
     assert_eq!(said, Err(Error::WrongAnswer));
+}
+
+fn runs(dir: &Path, script: &str) -> Cli {
+    let bin = dir.join("agy");
+    std::fs::write(&bin, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Cli {
+        account: 3,
+        driver: Driver::Antigravity,
+        bin,
+        config_dir: None,
+    }
+}
+
+#[tokio::test]
+async fn an_earlier_message_that_failed_is_warned_of_without_the_words_of_agy() {
+    let tool = json!({ "toolCallId": "t", "title": "ls", "kind": "execute" });
+    let options = json!([{ "optionId": "no", "name": "Reject", "kind": "reject_once" }]);
+    let ask = json!({ "sessionId": ONE, "toolCall": tool, "options": options });
+    let no = json!({ "outcome": { "outcome": "selected", "optionId": "no" } });
+    let failed = json!({ "code": -32603, "message": "Quittenbaum",
+        "data": { "details": "Quittenbaum" } });
+    let fake = Fake::new(
+        &[
+            prompt(ONE, 3),
+            recv(json!({ "id": 90, "method": "session/request_permission", "params": ask })),
+            send(json!({ "id": 90, "result": no })),
+            prompt(ONE, 4),
+            recv(json!({ "id": 3, "error": failed })),
+        ],
+        &[],
+    );
+    let dir = fake.dir.path();
+    let app = App::for_test(Store::open(&dir.join("c.db")).unwrap());
+    let script = dir.join("script.jsonl");
+    let (script, agy) = (script.display(), fake_acp());
+    let agy = agy.display();
+    let setup = Setup {
+        cli: runs(
+            dir,
+            &format!("FAKE_ACP_FIXTURE='{script}' exec '{agy}' \"$@\""),
+        ),
+        folders: Folders::unread(dir),
+        model: None,
+        effort: None,
+        purpose: Purpose::Chat {
+            mode: PermissionMode::Auto,
+        },
+        chat_key: String::new(),
+        agent_tools: None,
+        figures: false,
+        own_settings: false,
+    };
+    let opened = super::AcpSession::open(&app, &setup, &Origin::New).await;
+    let mut chat = opened.map_err(|e| format!("{e:?}")).unwrap();
+    let hi = Prompt {
+        text: "hi".into(),
+        attachments: vec![],
+    };
+    assert!(chat.send(&hi, &setup).is_ok());
+    let warned = async {
+        loop {
+            match chat.next().await.unwrap() {
+                DriverEvent::Ask(ask) => {
+                    let no = Say::Deny(No::Because("no".into()));
+                    chat.answer(Verdict::for_test(ask.id, no));
+                }
+                DriverEvent::Warning(text) => return text,
+                _ => {}
+            }
+        }
+    };
+    let warned = timeout(LIMIT, warned).await.expect("a warning");
+    assert_eq!(warned, "Antigravity: an earlier message failed: Other");
+}
+
+#[tokio::test]
+async fn an_agy_that_ends_is_logged_without_its_last_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::for_test(Store::open(&dir.path().join("c.db")).unwrap());
+    let cli = runs(dir.path(), "echo Quittenbaum >&2; exit 1");
+    crate::log::take_said();
+    super::learn_models(&app, &cli).await;
+    let line = "clerse-daemon: the models of Antigravity are not known: Antigravity ended \
+        (exit status: 1)";
+    assert_eq!(crate::log::take_said(), [line]);
+}
+
+#[tokio::test]
+async fn a_signed_out_agy_is_logged_with_the_command_that_helps() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::for_test(Store::open(&dir.path().join("c.db")).unwrap());
+    let refusal = r#"{"id":1,"error":{"code":-32000,"message":"Quittenbaum"}}"#;
+    let cli = runs(dir.path(), &format!("read line; echo '{refusal}'; cat"));
+    crate::log::take_said();
+    super::learn_models(&app, &cli).await;
+    let run = crate::features::accounts::sign_in_line(&app, &cli);
+    let line = format!(
+        "clerse-daemon: the models of Antigravity are not known: Antigravity is signed out. Run \
+         `{run}` in a terminal and sign in there"
+    );
+    assert_eq!(crate::log::take_said(), [line]);
+}
+
+#[tokio::test]
+async fn an_agy_in_another_mode_is_logged_without_the_name_it_gave() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::for_test(Store::open(&dir.path().join("c.db")).unwrap());
+    let agent = json!({ "protocolVersion": 1, "agentInfo": { "version": "1.6.0" },
+        "agentCapabilities": {} });
+    let mode = json!({ "id": "mode", "category": "mode", "currentValue": "Quittenbaum" });
+    let options = json!([mode]);
+    let settings = json!({ "sessionId": ONE, "configOptions": options });
+    let replies = [agent, settings.clone(), settings.clone(), settings];
+    let replies: String = (1..)
+        .zip(replies)
+        .map(|(id, result)| {
+            format!(
+                "read line; echo '{}'\n",
+                json!({ "id": id, "result": result })
+            )
+        })
+        .collect();
+    let cli = runs(dir.path(), &format!("{replies}cat"));
+    crate::log::take_said();
+    super::learn_models(&app, &cli).await;
+    let line = "clerse-daemon: the models of Antigravity are not known: Antigravity runs in \
+        another mode than asked";
+    assert_eq!(crate::log::take_said(), [line]);
 }

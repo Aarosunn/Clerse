@@ -2,7 +2,7 @@ use clerse_theme::motion::{CAM_GO, CAM_ROOM};
 use clerse_theme::tokens::{LEFT_POPUP_OVERLAP, LEFT_POPUP_W};
 
 use crate::app::workbench::Workbench;
-use crate::canvas::camera::Ease;
+use crate::canvas::camera::{Ease, gone_along};
 use crate::canvas::paint::Camera;
 use crate::canvas::scene::{Rect, WinId};
 
@@ -22,6 +22,11 @@ impl Slide {
     fn made(last: Option<Slide>, from: Cam, to: Cam) -> Slide {
         let before = last.and_then(|s| s.back(from)).unwrap_or(from);
         Slide { before, to }
+    }
+
+    pub(crate) fn go_along(&mut self, down: f32) {
+        self.before = gone_along(self.before, down);
+        self.to = gone_along(self.to, down);
     }
 
     pub(crate) fn back(self, now: Cam) -> Option<Cam> {
@@ -87,7 +92,7 @@ impl Workbench {
         };
         let from = self.target_camera();
         let shown = self.last_canvas.map_or(from, |c| from.snapped(c));
-        let chat = shown.pan.x + r.rect.x * shown.zoom;
+        let chat = shown.pan.x + self.at_home(r.section, r.rect).x * shown.zoom;
         let under = room(chat, shown.zoom, crate::canvas::fit::canvas_rect(0., 0.).x);
         if under <= 0. {
             return;

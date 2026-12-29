@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, App, Div, FontWeight, MouseButton, SharedString, Window, div, prelude::*};
 
-use super::{text, text_w};
+use super::{AgentLook, text, text_w};
 use crate::tokens::*;
 
 pub type OnHand = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -36,15 +36,21 @@ pub fn about_row(label: impl Into<SharedString>) -> Div {
         .child(label)
 }
 
-pub fn about_form(editor: AnyElement, keys: &str, hand: &str, on_hand: OnHand) -> Div {
+pub fn about_form(
+    editor: AnyElement,
+    keys: &str,
+    hand: &str,
+    agent: AgentLook,
+    on_hand: OnHand,
+) -> Div {
     let field = div()
         .w_full()
         .px(u(9.))
         .py(u(6.))
         .rounded(u(8.))
-        .bg(color(ABOUT_FIELD_BG))
+        .bg(color(agent.grey(ABOUT_FIELD_BG)))
         .border_1()
-        .border_color(color(TEXT_FAINT))
+        .border_color(color(agent.grey(QUOTE_LINE)))
         .child(editor);
     let button = text_w(ABOUT_NOTE_SIZE, TEXT_SECONDARY, FontWeight::MEDIUM)
         .debug_selector(|| "about-hand".to_string())
@@ -53,7 +59,7 @@ pub fn about_form(editor: AnyElement, keys: &str, hand: &str, on_hand: OnHand) -
         .py(u(4.))
         .rounded(u(6.))
         .cursor_pointer()
-        .hover(|s| s.bg(color(WINDOW_RAISED)))
+        .hover(move |s| s.bg(color(agent.grey(CHAT_RAISED))))
         .on_mouse_down(MouseButton::Left, move |_, w, cx| {
             cx.stop_propagation();
             on_hand(w, cx);

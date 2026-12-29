@@ -304,6 +304,19 @@ impl Motion {
         self.symbols = symbols;
     }
 
+    pub fn go_along(&mut self, down: f32) {
+        let go = |r: &mut Rect| r.y += down;
+        for g in self.glides.values_mut() {
+            go(&mut g.frame);
+            g.from.values_mut().for_each(go);
+            g.tiles.values_mut().for_each(go);
+        }
+        self.frames.values_mut().for_each(|(_, r)| go(r));
+        self.wins.values_mut().for_each(|(r, _)| go(r));
+        self.tiles.values_mut().for_each(go);
+        self.flies.clear();
+    }
+
     pub fn finish(&mut self) {
         self.glides.clear();
         self.flies.clear();
@@ -504,8 +517,8 @@ mod tests {
             rect: frame,
             tiled: Some(Tiled {
                 chat: 1,
-                alone: None,
                 state: SectionState::Idle,
+                pinned: None,
                 gutters: vec![],
                 views: vec![],
                 symbols: vec![],
@@ -585,6 +598,50 @@ mod tests {
         assert_eq!(m.show(&b, rects(&b), 20., ON).rects, rects(&b));
     }
 
+    #[test]
+    fn what_the_camera_goes_along_with_is_still_and_the_rest_glides() {
+        const LOW: SectionId = 11;
+        let at = |high: f32, low: f32| {
+            let mut s = scene(
+                r(0., 0., 500., high),
+                &[
+                    (1, r(14., 12., 200., high - 26.)),
+                    (2, r(14., low + 12., 200., 300.)),
+                ],
+            );
+            s.windows[1].section = Some(LOW);
+            let mut below = s.sections[0].clone();
+            (below.id, below.rect) = (LOW, r(0., low, 500., 400.));
+            s.sections.push(below);
+            s
+        };
+        let arrives = |tiles_changed| Arrival {
+            roots: [(SEC, 1), (LOW, 2)].into(),
+            tiles_changed,
+            ..arrival(&[])
+        };
+        let (a, b, c) = (at(400., 500.), at(490., 590.), at(600., 700.));
+        let mut m = Motion::default();
+        m.arrived(&a, arrives(false), 0., ON);
+        m.show(&a, rects(&a), 0., ON);
+        m.go_along(90.);
+        m.arrived(&b, arrives(true), 1000., ON);
+        let first = m.show(&b, rects(&b), 1000., ON);
+        assert_eq!(first.frames, [(SEC, r(0., 90., 500., 400.))].into());
+        assert_eq!(first.rects[0].1, r(14., 102., 200., 374.));
+        assert_eq!(first.rects[1], rects(&b)[1]);
+
+        m.go_along(110.);
+        m.arrived(&c, arrives(false), 1130., ON);
+        let on = m.show(&c, rects(&c), 1130., ON);
+        let e = 1. - 0.5f32.powi(3);
+        let want = lerp(r(0., 200., 500., 400.), c.sections[0].rect, e);
+        assert_eq!(on.frames[&SEC], want);
+        let want = lerp(r(14., 212., 200., 374.), c.windows[0].rect, e);
+        assert_eq!(on.rects[0].1, want);
+        assert_eq!(on.rects[1], rects(&c)[1]);
+    }
+
     fn views_scene(minimised: bool) -> (Scene, WinId) {
         use crate::canvas::views_window::Symbol;
         let card = crate::viewer::view_win(7);
@@ -614,6 +671,41 @@ mod tests {
             }];
         }
         (s, card)
+    }
+
+    #[test]
+    fn views_windows_go_along_with_the_camera_and_none_flies_on() {
+        let ((open, _), (shut, _)) = (views_scene(false), views_scene(true));
+        let mut lower = open.clone();
+        let tiled = lower.sections[0].tiled.as_mut().unwrap();
+        tiled.views[0].frame.y += 40.;
+        let mut m = run(&open, &open, ON);
+        m.show(&open, rects(&open), 1000., ON);
+        m.go_along(-90.);
+        let changed = Arrival {
+            tiles_changed: true,
+            ..arrival(&[])
+        };
+        m.arrived(&lower, changed, 2000., ON);
+        let tile = tiled_view(&open).tile();
+        let from = Rect {
+            y: tile.y - 90.,
+            ..tile
+        };
+        let key = place(&tiled_view(&open));
+        assert_eq!(m.show(&lower, rects(&lower), 2000., ON).views[&key].0, from);
+        m.go_along(-10.);
+        let on = m.show(&lower, rects(&lower), 2000., ON).views[&key].0;
+        assert_eq!(on.y, from.y - 10.);
+
+        let mut m = run(&open, &shut, ON);
+        assert!(!m.show(&shut, rects(&shut), 1010., ON).flying.is_empty());
+        m.go_along(-90.);
+        assert!(m.show(&shut, rects(&shut), 1020., ON).flying.is_empty());
+    }
+
+    fn tiled_view(s: &Scene) -> ViewsWin {
+        s.sections[0].tiled.as_ref().unwrap().views[0].clone()
     }
 
     #[test]

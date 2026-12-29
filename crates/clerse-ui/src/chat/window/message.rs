@@ -15,6 +15,9 @@ impl ThreadWindow {
             return el;
         }
         let key = gpui::ElementId::Name(format!("bump-{}-{k}", self.win.id).into());
+        if matches!(it, Item::Repos { .. }) {
+            return motion::play(div().child(el), key, motion::LINE_IN, gpui::Styled::opacity);
+        }
         let rises = matches!(it, Item::User { .. });
         let handoff =
             rises && self.queue_slide > 0 && i + 1 >= self.rows.ids().len().saturating_sub(1);
@@ -79,7 +82,7 @@ impl ThreadWindow {
         let size = if big { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE };
         let k = size / TOOL_ROW_TYPE;
         let key = format!("{id}-{i}");
-        let row = self.row(i);
+        let (row, agent) = (self.row(i), self.shown_agent());
         let on = self.on_event.clone();
         let handler: ToolHandler =
             Rc::new(move |c, w, cx| on(WinEvent::Row(id, row, RowHit::Tool(c)), w, cx));
@@ -92,7 +95,7 @@ impl ThreadWindow {
                     .id(SharedString::from(format!("plan-note-{key}")))
                     .debug_selector(|| "plan-note".to_string())
                     .cursor_pointer()
-                    .hover(|s| s.bg(color(TOOL_WRENCH_HOVER)))
+                    .hover(move |s| s.bg(color(agent.grey(TOOL_WRENCH_HOVER))))
                     .on_click(move |_, w, cx| on(ToolClick::Plan, w, cx))
                     .into_any_element(),
             );
@@ -106,6 +109,7 @@ impl ThreadWindow {
                     .child(ui::reply_edit_mark(
                         i,
                         !meta.showing_original,
+                        agent,
                         move |w, cx| on(WinEvent::Row(id, row, RowHit::ReplyToggleOriginal), w, cx),
                     ))
                     .into_any_element(),
@@ -113,7 +117,13 @@ impl ThreadWindow {
             w += RMARK_GAP + 20.;
         }
         if !after.tools.is_empty() {
-            let (wrenches, ww) = wrenches(&after.tools, size, &key, Some(handler.clone()), true);
+            let (wrenches, ww) = wrenches(
+                &after.tools,
+                (size, agent),
+                &key,
+                Some(handler.clone()),
+                true,
+            );
             parts.push(wrenches);
             w += ww;
         }
@@ -123,13 +133,31 @@ impl ThreadWindow {
         if after.tools.is_empty() {
             return md.into_any_element();
         }
-        let (tail, tw) = tools_tail(&after.tools, size, &key, Some(handler));
+        let (tail, tw) = tools_tail(&after.tools, (size, agent), &key, Some(handler));
         div()
             .relative()
             .pr(u(tw + TOOL_TAIL_ROOM * k))
             .child(md)
             .child(div().absolute().right_0().bottom_0().child(tail))
             .into_any_element()
+    }
+
+    fn formula_buttons(
+        &self,
+        row: RowId,
+        fixes: Option<&ui::FormulaFixes>,
+    ) -> Option<ui::FormulaButtons> {
+        let mut clicks = self.formula_clicks.borrow_mut();
+        let on_click = clicks.entry(row).or_insert_with(|| {
+            let (id, on) = (self.win.id, self.on_event.clone());
+            Rc::new(move |broken, w, cx| {
+                on(WinEvent::Row(id, row, RowHit::Formula(broken)), w, cx);
+            })
+        });
+        Some(ui::FormulaButtons {
+            fixes: fixes?.clone(),
+            on_click: on_click.clone(),
+        })
     }
 
     pub(super) fn item(
@@ -142,11 +170,9 @@ impl ThreadWindow {
         drawn: bool,
     ) -> AnyElement {
         let it = &items[i];
-        let last = i + 1 == items.len();
         let after_reply = i > 0 && matches!(items[i - 1], Item::Assistant { .. });
-        let (id, row_key) = (self.win.id, self.row(i));
+        let (id, row_key, agent) = (self.win.id, self.row(i), self.shown_agent());
         let size = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
-        let mut attachments: &[crate::canvas::scene::Attachment] = &[];
         let content: AnyElement = match it {
             Item::User {
                 blocks,
@@ -157,15 +183,25 @@ impl ThreadWindow {
                 let bsize = size * TYPE_BUBBLE / TYPE_BODY;
                 let pill = self.attempts_beside(i, attempts);
                 let bubble = self.msg_editor(i, size).unwrap_or_else(|| {
-                    let md = ui::markdown_shared(blocks.clone(), bsize)
-                        .color(if *unsent { UNSENT_TEXT } else { TEXT })
-                        .line(BUBBLE_LINE)
-                        .id(("md", i));
+                    let ink = if *unsent { UNSENT_TEXT } else { TEXT };
+                    let formulas =
+                        ui::words_with_formulas(("formulas", i), blocks, bsize, ink, agent);
+                    let md = formulas.map_or_else(
+                        || {
+                            (ui::markdown_shared(blocks.clone(), bsize).color(ink))
+                                .agent(agent)
+                                .line(BUBBLE_LINE)
+                                .id(("md", i))
+                                .into_any_element()
+                        },
+                        IntoElement::into_any_element,
+                    );
                     let said = match files.is_empty() {
-                        true => md.into_any_element(),
+                        true => md,
                         false => {
                             let pictures = self.pictures.as_ref();
-                            let files = crate::chat::pictures::sent_files(files, pictures, drawn);
+                            let files =
+                                crate::chat::pictures::sent_files(files, pictures, agent, drawn);
                             div().child(files).child(md).into_any_element()
                         }
                     };
@@ -174,13 +210,14 @@ impl ThreadWindow {
                             said,
                             bsize,
                             self.mark(i),
+                            agent,
                             (c - ATTEMPTS_ROOM).max(40.),
                         ),
-                        _ => ui::bubble_fit(said, bsize, self.mark(i)),
+                        _ => ui::bubble_fit(said, bsize, self.mark(i), agent),
                     }
                     .child(self.drawn_probe(i));
                     let bubble = match unsent {
-                        true => ui::bubble_unsent(fit).into_any_element(),
+                        true => ui::bubble_unsent(fit, agent).into_any_element(),
                         false => fit.into_any_element(),
                     };
                     match (&pill, column) {
@@ -205,15 +242,16 @@ impl ThreadWindow {
             }
             Item::Assistant {
                 blocks,
-                attachments: a,
                 after,
                 streaming,
+                fixes,
+                ..
             } => {
                 let meta = self.reply_meta.get(i).copied().unwrap_or_default();
                 if meta.hidden {
                     let on = self.on_event.clone();
                     let after_bubble = i > 0 && matches!(items[i - 1], Item::User { .. });
-                    return ui::hidden_reply_line(i, after_bubble, move |w, cx| {
+                    return ui::hidden_reply_line(i, after_bubble, agent, move |w, cx| {
                         on(WinEvent::Row(id, row_key, RowHit::ReplyUnhide), w, cx);
                     })
                     .when_some(column, |d, c| d.w(u(c)))
@@ -226,11 +264,17 @@ impl ThreadWindow {
                 if let Some(ed) = self.msg_editor(i, size) {
                     ed
                 } else {
-                    attachments = a;
-                    let mut md_el = ui::markdown_shared(blocks.clone(), size)
-                        .fade(self.fade_of(i))
-                        .kept(column.unwrap_or(self.body_width()), *streaming)
-                        .id(("md", i));
+                    let mut md_el =
+                        ui::markdown_shared(blocks.clone(), size)
+                            .agent(agent)
+                            .fade(self.fade_of(i))
+                            .kept(column.unwrap_or(self.body_width()))
+                            .growing(*streaming)
+                            .figures((self.draws_figures).then(|| {
+                                crate::figures::of_row(&self.figures, row_key, *streaming)
+                            }))
+                            .formulas(self.formula_buttons(row_key, fixes.as_ref()))
+                            .id(("md", i));
                     if let Some(m) = md {
                         md_el = md_el.span(m.span).on_block_height(m.seen);
                     }
@@ -248,6 +292,7 @@ impl ThreadWindow {
             | Item::Failed { .. }
             | Item::Woken(_)
             | Item::NowOn(_)
+            | Item::Repos { .. }
             | Item::Compacted(_)
             | Item::ShellEnded { .. }
             | Item::ShellRights { .. }
@@ -261,7 +306,7 @@ impl ThreadWindow {
                 let whole = big || self.rows_are(crate::chat::pane::Rows::Output);
                 tool_view(
                     it,
-                    if whole { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE },
+                    (if whole { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE }, agent),
                     &format!("{id}-{i}"),
                     handler,
                     true,
@@ -283,56 +328,60 @@ impl ThreadWindow {
                             .debug_selector(move || format!("answer-{id}-{i}-{n}"))
                             .child(ui::question_option(
                                 ("answer", k),
-                                key,
+                                ui::CardKey {
+                                    key: key.into(),
+                                    primary: k == 0,
+                                    off: false,
+                                    agent,
+                                },
                                 label.clone(),
-                                k == 0,
-                                false,
                                 None,
                                 click,
                             ))
                             .into_any_element()
                     })
                     .collect();
-                ui::question_card(question, None, "", false, rows).into_any_element()
+                ui::question_card(question, None, "", false, rows, agent).into_any_element()
             }
-            Item::Folder(f, later) => {
+            Item::Folder {
+                card,
+                note,
+                can_wait,
+            } => {
                 use clerse_protocol::{
                     Driver,
                     FolderChoice::{No, Yes},
                 };
-                let later_answer = ("Not now", "later", None);
-                let (title, answers, note) = match f.driver {
-                    Driver::Antigravity => (
-                        "This folder has files that Antigravity reads by itself",
-                        vec![("Start anyway", "yes", Some(Yes)), later_answer],
-                        "What you sent waits for the answer. Not now sends nothing and puts it back in \
-                         its text box. Asked again only when one of these files is new or changed; an \
-                         AGENTS.md or GEMINI.md, only when it is new.",
-                    ),
-                    _ => (
-                        crate::derive::FOLDER_TITLE,
-                        vec![
-                            ("Yes, use them", "yes", Some(Yes)),
-                            ("No, leave them out", "no", Some(No)),
-                            later_answer,
-                        ],
-                        "What you sent, or the agent, waits for the answer. No keeps CLAUDE.md, and \
-                         leaves out the folder's hooks, MCP servers, allow rules, skills and commands, \
-                         CLAUDE.local.md and the CLAUDE.md of folders above. After a yes it is asked \
-                         again only when one of these files is new or changed. The answer can be changed in Settings.",
-                    ),
+                let mut answers = match card.driver {
+                    Driver::Antigravity => vec![("Start anyway", "yes", Some(Yes))],
+                    Driver::Claude | Driver::Codex | Driver::Unknown => vec![
+                        ("Yes, use them", "yes", Some(Yes)),
+                        ("No, leave them out", "no", Some(No)),
+                    ],
                 };
-                let driver = f.driver;
-                let given = answers.into_iter().filter(|a| *later || a.2.is_some());
-                let buttons = given.map(|(label, name, choice)| {
-                    ui::perm_button(label, choice == Some(Yes))
+                answers.extend(can_wait.then_some(("Not now", "later", None)));
+                let about = (card.driver, card.path.to_string());
+                let buttons = answers.into_iter().map(|(label, name, choice)| {
+                    ui::perm_button(label, choice == Some(Yes), agent)
                         .id(("folder", name.len()))
                         .debug_selector(move || format!("folder-{name}-{id}"))
-                        .on_click(self.emit_click(WinEvent::Folder(id, driver, choice)))
+                        .on_click(self.emit_click(WinEvent::Folder(id, about.clone(), choice)))
                         .into_any_element()
                 });
-                let parts = f.parts.iter().map(|p| (p.label.clone(), p.texts.clone()));
-                ui::folder_card(title, parts, f.question.clone(), buttons, note).into_any_element()
+                let title = crate::derive::folder_title(card.driver);
+                let parts = card
+                    .parts
+                    .iter()
+                    .map(|p| (p.label.clone(), p.texts.clone()));
+                ui::folder_card(
+                    title,
+                    parts,
+                    card.question.clone(),
+                    buttons,
+                    note.clone(),
+                    agent,
+                )
+                .into_any_element()
             }
             Item::Permission(p) if p.is_question() => {
                 let field = (self.perm_reply.as_ref()).filter(|_| p.active);
@@ -345,7 +394,8 @@ impl ThreadWindow {
                     .map(|(k, o)| {
                         if let Some(input) = field.filter(|_| Some(k) == other) {
                             let input = input.clone().into_any_element();
-                            return ui::question_field(o.key.clone(), input).into_any_element();
+                            return ui::question_field(o.key.clone(), input, agent)
+                                .into_any_element();
                         }
                         let primary = field.is_none() && option_role(o) == OptionRole::Primary;
                         let on = decision_key(p, o).map(|key| {
@@ -355,10 +405,13 @@ impl ThreadWindow {
                         let sel = on.as_ref().map(|(key, _)| format!("decide-{id}-{i}-{key}"));
                         let row = ui::question_option(
                             ("decide", k),
-                            o.key.clone(),
+                            ui::CardKey {
+                                key: o.key.clone().into(),
+                                primary,
+                                off: !p.active,
+                                agent,
+                            },
                             o.label.clone(),
-                            primary,
-                            !p.active,
                             o.picked,
                             move |e, w, cx| {
                                 if let Some((_, f)) = &on {
@@ -379,28 +432,31 @@ impl ThreadWindow {
                     &ui::perm_timeout_label(p.seconds_left, keys),
                     ui::perm_timeout_soon(p.seconds_left),
                     rows,
+                    agent,
                 )
                 .into_any_element()
             }
             Item::Permission(p) => {
-                let command = if p.whole { "" } else { &p.command };
                 let time_left = ui::perm_timeout_label(p.seconds_left, self.card_keys(p));
                 let on_more = Rc::new(self.emit_ring(WinEvent::AskMore(id, p.request_id.clone())));
-                let facts = perm_preview(p, &format!("{id}-{i}"), on_more);
+                let facts = perm_preview(p, &format!("{id}-{i}"), agent, on_more);
                 let room = self.row_width(big, column);
                 let buttons = p
                     .options
                     .iter()
                     .enumerate()
                     .map(|(k, o)| {
-                        let primary = option_role(o) == OptionRole::Primary;
+                        let cap = ui::CardKey {
+                            key: o.key.clone().into(),
+                            primary: option_role(o) == OptionRole::Primary,
+                            off: !p.active,
+                            agent,
+                        };
                         let Some(key) = decision_key(p, o) else {
                             return ui::perm_key_button(
                                 ("decide", k),
-                                o.key.clone(),
+                                cap,
                                 o.label.clone(),
-                                primary,
-                                !p.active,
                                 |_, _, _| {},
                             )
                             .into_any_element();
@@ -409,10 +465,8 @@ impl ThreadWindow {
                         let short = short.filter(|_| !ui::perm_key_fits(&o.label, room));
                         let button = ui::perm_key_button(
                             ("decide", k),
-                            o.key.clone(),
+                            cap,
                             short.unwrap_or(&o.label).clone(),
-                            primary,
-                            !p.active,
                             self.emit_click(WinEvent::Decide(id, p.request_id.clone(), key)),
                         )
                         .when_some(o.tip.as_ref().or(short.map(|_| &o.label)), |b, tip| {
@@ -427,10 +481,13 @@ impl ThreadWindow {
                     .collect();
                 let ask = ui::PermAsk {
                     title: &p.title,
-                    command,
+                    command: &p.command,
+                    whole: p.whole,
                     time_left: &time_left,
                     soon: ui::perm_timeout_soon(p.seconds_left),
                     preview: facts,
+                    agent,
+                    room: Some(self.perm_room(p, big)),
                 };
                 if let Some(input) = &self.perm_reply
                     && p.active
@@ -455,8 +512,8 @@ impl ThreadWindow {
                 let asked = ElementId::NamedInteger(p.request_id.clone().into(), p.question as u64);
                 div().id(asked).child(content).into_any_element()
             }
-            Item::Folder(f, _) => {
-                let asked = ElementId::Name(format!("{:?} {}", f.driver, f.seen).into());
+            Item::Folder { card: f, .. } => {
+                let asked = ElementId::Name(format!("{:?} {} {}", f.driver, f.path, f.seen).into());
                 div().id(asked).child(content).into_any_element()
             }
             _ => content,
@@ -469,17 +526,6 @@ impl ThreadWindow {
             Some(c) => main.w(u(c)).flex_none().min_w_0(),
             None => main.flex_1().min_w_0(),
         };
-        if self.anchored.contains(&i) {
-            main = main.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(u(size * PROSE_LINE))
-                    .child(probe(&self.anchors, Anchor::Msg(id, i))),
-            );
-        }
         if let Some(t) = rows::time_of(&self.turn_times, i) {
             let hover = match self.rows.ids().get(i).copied() {
                 Some(k) if self.hover.shown() == Some(k) => TurnHover::On,
@@ -547,7 +593,7 @@ impl ThreadWindow {
             })
             .when(self.pulled == Some(i), |d| d.opacity(PULLED_OPACITY))
             .when(self.flash == Some(i), |d| {
-                d.bg(color(MESSAGE_FLASH)).rounded(u(8.))
+                d.bg(color(agent.grey(MESSAGE_FLASH))).rounded(u(8.))
             })
             .child(main);
         if matches!(it, Item::User { .. }) {
@@ -566,47 +612,6 @@ impl ThreadWindow {
                 .debug_selector(move || format!("reply-{id}-{i}"))
                 .on_hover(self.hover_listener(i, HoverPart::Message));
         }
-        if attachments.is_empty() {
-            return row.into_any_element();
-        }
-        let on = self.on_event.clone();
-        let icons = div().flex().flex_col().gap(u(ATTACH_GAP)).on_mouse_down(
-            MouseButton::Left,
-            move |_, w, cx| {
-                cx.stop_propagation();
-                on(WinEvent::Row(id, row_key, RowHit::Press), w, cx);
-            },
-        );
-        let n = attachments.len() as f32;
-        let (icons, row) = match column {
-            Some(c) => (
-                icons.absolute().top_0().left(u(c + 11.)),
-                if last {
-                    row.min_h(u(n * ATTACH_SIZE + (n - 1.) * ATTACH_GAP))
-                } else {
-                    row
-                },
-            ),
-            None => (icons.flex_none().ml(u(11.)), row),
-        };
-        let buttons = attachments.iter().enumerate().map(|(k, a)| {
-            let open = match a.opens {
-                Some(t) => !self.closed.contains(&t),
-                None => a.active,
-            };
-            let base = if open { ATTACH_OPEN } else { WINDOW_RAISED };
-            div()
-                .id(("attach", k))
-                .debug_selector(move || format!("attach-{id}-{i}-{k}"))
-                .relative()
-                .cursor_pointer()
-                .child(
-                    ui::attach_button(attach_kind(a.kind), open)
-                        .hover(move |s| s.bg(color(ui::hover_fill(base)))),
-                )
-                .child(probe(&self.anchors, Anchor::Icon(id, i, k)))
-                .on_click(self.emit_click(WinEvent::Row(id, row_key, RowHit::Attachment(k))))
-        });
-        row.child(icons.children(buttons)).into_any_element()
+        row.into_any_element()
     }
 }

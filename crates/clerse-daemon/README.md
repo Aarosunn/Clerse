@@ -8,14 +8,16 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 |---|---|
 | `lib.rs` | `Config`, `start`/`run`/`Handle::shutdown`, shared `App` state, `emit` (persist + broadcast), `emit_to_all` (events about no one project) |
 | `communication/socket.rs` | socket bind (`<socket>.lock` flock, stale-socket check), one task per connection, request → handler dispatch |
+| `communication/door.rs`, `drivers/process/peer.rs` | the way in for a window (ADR 0040): the key file, how long and how many may wait without the key, and whether a process descends from the daemon |
 | `communication/agent_socket.rs`, `features/agent_tools.rs` | the tools a chat's CLI gets to start agents (ADR 0031): a second socket (`clerse-agents.sock`), a key per CLI session, `clerse-daemon agent-tools` (the relay a CLI starts), and the MCP messages themselves |
+| `features/actions.rs` | what agents may do here, with the setting that switches each action off |
 | `features/spawned.rs` | the agents those tools start: which call may start one (only one the running reply was seen to make), what `agent_result` answers, and the record that follows the agent's reply. Their turns are ordinary ones (`start_agent_turn` in `execution/start/own.rs`) in slots of their own (`App::claim_agent`) |
 | `execution/pool.rs` | persistent `claude` processes (ADR 0009): `Live` (child + stdin/stdout tasks), `Pool` (idle, LRU cap, idle timer, settle wait) |
 | `drivers/claude/` | `command.rs` (command builder + env scrub), `parser.rs` (`parse_line`: stdout → `CliEvent`), `turn.rs` (`start_turn`, `Turn` runner) |
 | `control/permissions.rs` | pending approvals, deadline timer (and what a timeout does: deny, or deny and stop the turn), always-allowed tools (stored, ADR 0012), control_response lines |
 | `execution/history.rs` | a chat as text, for a CLI that cannot resume its session (another account, a lost session, after an error) |
-| `data/store.rs` | rusqlite: the handle and opening; `store/schema.rs`: migrations (`migrations/*.sql`, `PRAGMA user_version`; run with foreign keys off, each checks them before it commits); one file per table (`store/{projects,nodes,asides,views,attachments,plans,events,settings}.rs`); `store/path.rs`: the walks up the DAG; `store/purge.rs`: hard delete, built for tests only; `store/live.rs`: what is newer in memory than in its row; `store/collections.rs`: the ordered collections (Inbox first, soft delete); `store/allow_rules.rs`: the always-allowed tools (soft delete, restore by id); `store/cost.rs`: `usage.cost` SQL aggregation over per-turn `cost_usd` and recorded `usage`; `store/backup.rs`: the copy made before a migration; `store/clear.rs`: `/clear` window epochs, replaced sessions, and active window session cross-check (migration 0021); `store/clear/window.rs`: the window rule |
-| `features/` | `btw.rs` (side questions), `chat.rs`, `clear.rs` (`chat.clear` epoch clear, deletion safety checks, startup + hourly 7-day transcript retention sweep under `CLERSE_TRANSCRIPTS_DIR`), `collections.rs`, `commands.rs` (per-chat CLI slash commands from `init` / `commands_changed`), `files.rs` (`project.files` workspace file walker and matcher for `@file` completion), `mode.rs` (per-window permission modes), `plan.rs`, `subagents.rs` (in-memory per-chat subagent tracking from `Agent` spawns, `task_*`, and `parent_tool_use_id` lines), `context.rs`, `usage.rs` (Claude plan limits from `rate_limit_event`), `views.rs`: request handlers per feature |
+| `data/store.rs` | rusqlite: the handle and opening; `store/schema.rs`: migrations (`migrations/*.sql`, `PRAGMA user_version`; run with foreign keys off, each checks them before it commits); one file per table (`store/{projects,nodes,asides,views,attachments,plans,events,settings}.rs`); `store/path.rs`: the walks up the DAG; `store/purge.rs`: hard delete, built for tests only; `store/old_words.rs`: the one `VACUUM` that clears what versions up to 0.2.1 deleted; `store/live.rs`: what is newer in memory than in its row; `store/collections.rs`: the ordered collections (Inbox first, soft delete); `store/allow_rules.rs`: the always-allowed tools (soft delete, restore by id); `store/cost.rs`: `usage.cost` SQL aggregation over per-turn `cost_usd` and recorded `usage`; `store/backup.rs`: the copy made before a migration; `store/clear.rs`: `/clear` window epochs, replaced sessions, and active window session cross-check (migration 0021); `store/clear/window.rs`: the window rule; `store/repos.rs`: the list of repos of a chat and who gets a copy of it |
+| `features/` | `btw.rs` (side questions), `chat.rs`, `clear.rs` (`chat.clear` epoch clear, deletion safety checks, startup + hourly 7-day transcript retention sweep under `CLERSE_TRANSCRIPTS_DIR`), `clerse_folder.rs` (a project's own folder, made before its row), `collections.rs`, `commands.rs` (per-chat CLI slash commands from `init` / `commands_changed`), `files.rs` (`project.files` workspace file walker and matcher for `@file` completion), `mode.rs` (per-window permission modes), `plan.rs`, `repos.rs` (a chat's list of repos, and which of them are there), `subagents.rs` (in-memory per-chat subagent tracking from `Agent` spawns, `task_*`, and `parent_tool_use_id` lines), `context.rs`, `usage.rs` (Claude plan limits from `rate_limit_event`), `views.rs`, `wipe.rs` (a window wipes a chat and takes it back): request handlers per feature |
 | `bin/clerse-fake-claude.rs` | replays `dev/fixtures/claude/*.ndjson` in place of `claude`; tests + dev |
 
 ## Turn data flow
@@ -39,7 +41,7 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
    a `done` turn's process is parked in the pool after the context answer (ADR 0009), anything else is killed.
 6. `turn.cancel` → `App::cancel_turns` notifies the turn's reader: kill the group, pending permissions
    resolve ("turn cancelled"), node `error` "cancelled", turn slot released before the events go out.
-7. Each connection listens from the moment it connects: events tagged `NO_PROJECT` (`App::emit_to_all`: `collections_updated`, `allow_rules_updated`, `usage_updated`, and `project_activity`, which `App::emit` sends after a node event when the workspace's oldest streaming node changed) always; once subscribed, also the events of its project plus all `control_request`/`permission_deadline`/`permission_resolved`/`project_updated` events (any project) — `communication::socket::forwards`. Workspace and collection changes emit under `App::workspace_changes`, so their events go out in store order.
+7. Each connection listens from the moment it has shown the key (`communication/door.rs`), and gets nothing before: events tagged `NO_PROJECT` (`App::emit_to_all`: `collections_updated`, `allow_rules_updated`, `usage_updated`, and `project_activity`, which `App::emit` sends after a node event when the workspace's oldest streaming node changed) always; once subscribed, also the events of its project plus all `control_request`/`permission_deadline`/`permission_resolved`/`project_updated` events (any project) — `communication::socket::forwards`. Workspace and collection changes emit under `App::workspace_changes`, so their events go out in store order.
 
 ## Failure modes (and where to look)
 - **`claude` won't start** (bad path, `global/claude_bin` setting): node `error`, `error` event with
@@ -67,11 +69,13 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 
 ## Debugging
 - Daemon logs go to stderr; a daemon the app started writes them to `<data_dir>/daemon.log` (cut
-  to its newest half at 1 MB, `log.rs`). The DB is plain SQLite: `sqlite3 <data_dir>/canvas.db 'select kind,
+  to its newest half at 1 MB, `log.rs`). No line quotes a chat: it has ids, kinds, our own sentences
+  and errors of the system. The DB is plain SQLite: `sqlite3 <data_dir>/canvas.db 'select kind,
   payload_json from events order by id desc limit 20'`.
-- Drive it by hand: `CLERSE_SOCKET=/tmp/c.sock CLERSE_DATA_DIR=/tmp/cd
+- Drive it by hand: `env -u CLERSE_HOME CLERSE_SOCKET=/tmp/c.sock CLERSE_DATA_DIR=/tmp/cd
   CLERSE_CLAUDE_BIN=.target/debug/clerse-fake-claude cargo run -p clerse-daemon`, then
-  `socat - UNIX-CONNECT:/tmp/c.sock` and type `{"id":1,"method":"project.list","params":{}}`.
+  `socat - UNIX-CONNECT:/tmp/c.sock`, type `{"id":1,"method":"daemon.version","params":{"key":"…"}}`
+  with the text of `/tmp/c.sock.key`, then `{"id":2,"method":"project.list","params":{}}`.
 - Transcript retention root override: `CLERSE_TRANSCRIPTS_DIR` (defaults to `<home>/.claude/projects`
   via `directories::BaseDirs`; every `/clear` and sweep test sets it to a temp dir).
 - Fake CLI env: `FAKE_CLAUDE_FIXTURE`, `FAKE_CLAUDE_DELAY_MS`, `FAKE_CLAUDE_LOG` (argv + stdin).

@@ -1,5 +1,5 @@
 use super::super::command::path_text;
-use super::super::wire::{Access, Open, Opened, Rights, ThreadOptions};
+use super::super::wire::{Access, Granted, Open, Opened, Rights, ThreadOptions};
 use super::receive::thread_of;
 use super::{Connection, STOPPED, ThreadEvents, take, warn};
 use crate::drivers::rpc::inbox::inbox;
@@ -9,17 +9,17 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
 impl Connection {
-    /// [`Error::OtherRights`] if Codex does not give exactly the access asked for, or if a new
-    /// thread marks a folder as trusted: that would let the folder's own settings change later
-    /// chats (ADR 0029).
+    /// [`Error::OtherRights`] if Codex does not give exactly the access and folder asked for, or if
+    /// a thread that is new to its folder marks one as trusted: that would let the folder's own
+    /// settings change later chats (ADR 0029).
     pub(crate) async fn open_thread(
         &self,
         open: &Open,
         options: &ThreadOptions,
     ) -> Result<(Opened, ThreadEvents), Error> {
-        let trusted = match open {
-            Open::New { .. } => self.trusted_folders(options).await?,
-            Open::Fork { .. } => None,
+        let trusted = match open.is_new_to_its_folder() {
+            true => self.trusted_folders(options).await?,
+            false => None,
         };
         let mut asked = options.clone();
         if options.access == Access::Aside {
@@ -34,7 +34,7 @@ impl Connection {
             shared: self.shared.clone(),
         };
         let shared = self.shared.clone();
-        let narrow = open.widen(options.access, "").is_some();
+        let narrow = open.widen(options, "").is_some();
         let opens = move |result: &Value| {
             if let Some(thread_id) = thread_of(result) {
                 if narrow {
@@ -48,16 +48,19 @@ impl Connection {
             .await?;
         let mut opened = Opened::parse(&reply).ok_or(Error::BadReply { method })?;
         events.thread_id = opened.thread_id.clone();
+        let asked_for = Granted::of(options);
+        if let Some(elsewhere) = asked_for.is_elsewhere(&Rights::opened(&reply)) {
+            return Err(Error::OtherRights(vec![elsewhere]));
+        }
         let settings;
-        let rights = match open.widen(options.access, &opened.thread_id) {
+        let rights = match open.widen(options, &opened.thread_id) {
             Some(params) => {
                 settings = self.shared.change(&opened.thread_id, params).await?;
                 Rights::settings(&settings)
             }
             None => Rights::opened(&reply),
         };
-        let mut differs = options.access.differs(&rights);
-        opened.cwd = rights.cwd.clone();
+        let mut differs = asked_for.lacks(&rights);
         if let Some(before) = trusted {
             let now = self.trusted_folders(options).await?.unwrap_or_default();
             let marked = now.difference(&before);

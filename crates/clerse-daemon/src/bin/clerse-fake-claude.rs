@@ -161,7 +161,7 @@ fn main() {
         }
     };
     let argv: Vec<String> = std::env::args().skip(1).collect();
-    log(&format!("argv {}", argv.join(" ")));
+    log(&format!("argv {}", argv.join(" ").replace('\n', "\\n")));
     log(&format!("pid {}", std::process::id()));
     log(&format!(
         "task_list {}",
@@ -189,7 +189,19 @@ fn main() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let session_id = format!("fake-{}-{nanos}", std::process::id());
+    let copies = argv.iter().any(|a| a == "--fork-session");
+    let resumes = argv.iter().skip_while(|a| *a != "--resume").nth(1);
+    let (session_id, turns) = match resumes.filter(|_| !copies) {
+        Some(id) => (id.clone(), format!("{id}-{}", std::process::id())),
+        None => {
+            let pid = std::process::id();
+            let id = match std::env::var_os("FAKE_CLAUDE_UUIDS") {
+                Some(_) => format!("{pid:08x}-0000-4000-8000-{:012x}", nanos & 0xffff_ffff_ffff),
+                None => format!("fake-{pid}-{nanos}"),
+            };
+            (id.clone(), id)
+        }
+    };
 
     if std::env::var_os("FAKE_CLAUDE_NO_READ").is_some() {
         std::thread::sleep(Duration::from_secs(600));
@@ -208,7 +220,7 @@ fn main() {
     let mut turn_no = 0;
     loop {
         turn_no += 1;
-        let uuid = format!("u-{session_id}-{turn_no}");
+        let uuid = format!("u-{turns}-{turn_no}");
         let fixture = match &later {
             Some(later) if turn_no > 1 => later,
             _ => &fixture,
@@ -351,6 +363,7 @@ fn next_message(
                 }
             }
             own_turn(input, out, session_id, due);
+            (input.log)("own turn finished");
             continue;
         }
         let wait = input.shells.wait();

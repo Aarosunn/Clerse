@@ -11,7 +11,8 @@ use crate::app::client::{Conn, Incoming};
 use crate::app::stats::FrameStats;
 use crate::canvas::scene::WinId;
 use crate::derive::{Lit, LitOn, Scope, UiState};
-use crate::state::{ModalGuard, Model};
+use crate::state::elsewhere::Elsewhere;
+use crate::state::{ModalGuard, Model, View};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TurnTime {
@@ -21,12 +22,15 @@ pub struct TurnTime {
     pub ended_ms: i64,
 }
 
+pub const GUARD_LOOK: std::time::Duration = std::time::Duration::from_millis(100);
+
 pub struct Live {
     pub model: Model,
     pub ui: UiState,
     pub looks: crate::state::looks::Looks,
     pub conn: Option<Conn>,
     pub guard: ModalGuard,
+    guard_seen: Instant,
     pub started: Instant,
     pub dirty: bool,
     touched: Option<BTreeSet<NodeId>>,
@@ -99,6 +103,7 @@ impl Live {
             looks: Default::default(),
             conn: None,
             guard: ModalGuard::default(),
+            guard_seen: clerse_theme::motion::now(),
             started: clerse_theme::motion::now(),
             dirty: true,
             touched: None,
@@ -134,7 +139,9 @@ impl Live {
         let line = self.ui.context_open;
         let context = line.and_then(|line| self.last_reply(line, |s| s != NodeStatus::Streaming));
         let usage = self.model.shows_usage();
-        let mut calls = self.looks.due(usage, context, front, self.now_ms());
+        let now = self.now_ms();
+        let mut calls = self.looks.due(usage, context, front, now);
+        calls.extend(self.looks.links(self.model.links_shown(), now));
         let asks = (calls.iter()).any(|c| matches!(c, Call::ContextRefresh { .. }));
         let whole = line.filter(|_| asks);
         let whole = whole.and_then(|line| self.last_reply(line, |s| s == NodeStatus::Done));
@@ -143,10 +150,20 @@ impl Live {
         {
             calls.push(Call::ContextUsage { node_id });
         }
+        if front && self.model.view == View::Canvas {
+            calls.extend(self.model.elsewhere.ask_again(now));
+        }
         self.ask(calls);
     }
 
-    fn last_reply(
+    pub(crate) fn ask_elsewhere(&mut self, ask: impl FnOnce(&mut Elsewhere, u64) -> Option<Call>) {
+        let now = self.now_ms();
+        if let Some(call) = ask(&mut self.model.elsewhere, now) {
+            self.ask(vec![call]);
+        }
+    }
+
+    pub(crate) fn last_reply(
         &self,
         line: crate::canvas::scene::WinId,
         is: impl Fn(NodeStatus) -> bool,
@@ -169,7 +186,27 @@ impl Live {
         let now = self.now_ms();
         let front = self.model.front_request();
         let front = front.map(|id| (id, self.model.given(id)));
-        self.guard.sync(front, now);
+        if self.guard.sync(front, now) {
+            self.guard_seen = clerse_theme::motion::now();
+        }
+    }
+
+    pub fn guard_blocks(&self) -> bool {
+        self.guard.blocks(self.now_ms())
+    }
+
+    pub fn watch_guard(&mut self) -> bool {
+        let unseen = clerse_theme::motion::since(self.guard_seen);
+        let hung = unseen.saturating_sub(2 * GUARD_LOOK).as_millis() as u64;
+        self.guard.window_hung(hung, self.now_ms());
+        self.guard_seen = clerse_theme::motion::now();
+        self.guard_blocks()
+    }
+
+    pub fn key_pressed(&mut self) {
+        if self.watch_guard() {
+            self.restart_guard();
+        }
     }
 
     fn see_replaced(&mut self) {
@@ -214,6 +251,7 @@ impl Live {
     pub fn restart_guard(&mut self) {
         let now = self.now_ms();
         self.guard.restart(now);
+        self.guard_seen = clerse_theme::motion::now();
     }
 
     pub fn touch(&mut self, nodes: impl IntoIterator<Item = NodeId>) {
@@ -237,6 +275,7 @@ impl Live {
     }
 
     pub fn ask(&mut self, calls: Vec<Call>) {
+        let calls = self.model.hold_for_docked_files(calls);
         let outbox = cfg!(test) && self.conn.is_none() && self.model.connected;
         let tokens = if outbox {
             vec![None; calls.len()]
@@ -277,8 +316,10 @@ impl Live {
         let mut touched = None;
         match msg {
             Incoming::Msg(m) => match *m {
-                ServerMsg::Event(ev) => {
-                    let ev = *ev;
+                ServerMsg::Event(msg) => {
+                    touched = self.model.touches(&msg);
+                    self.model.hear(&msg, now_ms);
+                    let ev = msg.event;
                     if let Some(s) = &mut self.stats {
                         s.event(
                             matches!(ev, Event::AssistantDelta { .. }),
@@ -310,8 +351,6 @@ impl Live {
                         }
                         _ => None,
                     };
-                    touched = self.model.touches(&ev);
-                    self.model.hear(&ev, now_ms);
                     if let Event::FolderAnswered(a) = ev {
                         let waited = self.model.folder_answered(a);
                         self.send_all(waited);
@@ -377,7 +416,7 @@ impl Live {
 pub(crate) fn answer_touches(call: &Call) -> Option<Vec<NodeId>> {
     match call {
         Call::ChatGetMode { node_id } | Call::ContextUsage { node_id } => Some(vec![*node_id]),
-        Call::UsageRefresh { .. } => Some(vec![]),
+        Call::UsageRefresh { .. } | Call::SessionElsewhere { .. } => Some(vec![]),
         _ => None,
     }
 }
@@ -390,13 +429,17 @@ impl Live {
     }
 
     pub fn turn_times(&self) -> HashMap<WinId, Vec<TurnTime>> {
-        let mut last: IdMap<(WinId, NodeId), usize> = IdMap::default();
-        for (&(w, item), &node) in &self.node_of_item {
-            let e = last.entry((w, node)).or_insert(item);
-            *e = (*e).max(item);
+        let mut last: IdMap<(WinId, NodeId), (usize, bool)> = IdMap::default();
+        for (at, &node) in &self.node_of_item {
+            let (item, only_cards) = last.entry((at.0, node)).or_insert((at.1, true));
+            *item = (*item).max(at.1);
+            *only_cards &= self.request_of_item.contains_key(at);
         }
         let mut out: HashMap<WinId, Vec<TurnTime>> = HashMap::new();
-        for ((w, node), item) in last {
+        for ((w, node), (item, only_cards)) in last {
+            if only_cards {
+                continue;
+            }
             let n = (self.model.message(node)).filter(|n| !crate::derive::was_cancelled(n));
             let Some(n) = n else {
                 continue;
@@ -550,6 +593,18 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_that_shows_only_the_card_of_its_request_has_no_time() {
+        let mut l = live_with_streaming_reply(1_000);
+        l.model.apply(result(2));
+        l.model.nodes[1].content.finished_at = Some(5_200);
+        l.node_of_item = [((1, 1), 2)].into_iter().collect();
+        l.request_of_item = [((1, 1), "r".to_string())].into_iter().collect();
+        assert!(turn_times(&l, 1).is_empty());
+        l.node_of_item.insert((1, 0), 2);
+        assert_eq!(turn_times(&l, 1)[0].item, 1, "under the card, as ever");
+    }
+
+    #[test]
     fn a_command_that_fails_opens_nothing_until_it_is_clicked() {
         let mut l = live_with_streaming_reply(1_000);
         for ev in [
@@ -573,7 +628,7 @@ mod tests {
                 files: vec![],
             },
         ] {
-            l.on_incoming(Incoming::Msg(Box::new(ServerMsg::Event(Box::new(ev)))));
+            l.on_incoming(Incoming::msg(ServerMsg::event(ev)));
         }
         assert_eq!(l.outbox, []);
         let tools = &l.model.nodes[1].content.tools;

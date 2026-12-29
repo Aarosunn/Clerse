@@ -1,0 +1,34 @@
+# The proof that a job's new tests fail without its change and pass with it. The loop pushes to prove/<job> a commit whose files are
+# those of `cruise` (so no job can change this check), whose parents are the test's commit and the job's last one, and whose message
+# is "prove <crate> <test> ...". The answer is a notice: "OLD|NEW <crate> <test> <code of nextest>" for each test (0 passes, 100 fails,
+# 4 no such test, 101 does not compile). Tests print with GitHub's commands switched off, so nothing of theirs passes for the answer.
+name: prove
+on:
+  push:
+    branches: ["prove/**"]
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  RUST: "1.101.0"
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+jobs:
+  prove:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - name: tools
+        run: dev/scripts/ci/tools.sh
+        timeout-minutes: 15
+      - name: prove
+        run: |
+          cp dev/scripts/ci/prove.sh "$RUNNER_TEMP/prove.sh"
+          bash "$RUNNER_TEMP/prove.sh"

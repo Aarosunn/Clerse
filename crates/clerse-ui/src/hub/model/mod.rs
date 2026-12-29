@@ -1,7 +1,7 @@
 use crate::canvas::scene::Dot;
 use crate::hub::live::KeyBtn;
 use crate::state::Press;
-use clerse_protocol::{AccountId, Driver};
+use clerse_protocol::{AccountId, Driver, ProjectId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Glyph {
@@ -68,6 +68,12 @@ pub enum SideItem {
     Daemon,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideField {
+    pub under: SideItem,
+    pub typed: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sidebar {
     pub new_label: String,
@@ -75,7 +81,7 @@ pub struct Sidebar {
     pub collections_header: String,
     pub collections: Vec<NavRow>,
     pub add_collection: String,
-    pub name_field: Option<String>,
+    pub name_field: Option<SideField>,
     pub waiting: NavRow,
     pub canvas_label: String,
     pub canvas_off: bool,
@@ -329,14 +335,18 @@ pub enum Section {
     Permissions,
     Usage,
     Cost,
+    Replies,
+    Rules,
 }
 
 impl Section {
-    pub const ALL: [Section; 4] = [
+    pub const ALL: [Section; 6] = [
         Section::Daemon,
         Section::Permissions,
         Section::Usage,
         Section::Cost,
+        Section::Replies,
+        Section::Rules,
     ];
 }
 
@@ -351,9 +361,9 @@ pub struct Permissions {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FolderRow {
-    pub project_id: i64,
-    pub project: String,
-    pub used: bool,
+    pub name: String,
+    pub path: Option<String>,
+    pub answered: clerse_protocol::FolderAnswered,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -499,6 +509,25 @@ pub enum Page {
     Permissions(Box<Permissions>),
     Usage(UsagePage),
     Cost(Box<Cost>),
+    Replies(bool),
+    Rules(RulesPage),
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RulesPage {
+    pub from: Option<RulesRow>,
+    pub others: Vec<RulesRow>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RulesRow {
+    pub project_id: ProjectId,
+    pub name: String,
+    pub choice: Option<usize>,
+    pub busy: bool,
+    pub open: bool,
+    pub lines: Vec<String>,
+    pub refused: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -252,7 +252,7 @@ fn a_tall_card_opens_at_what_it_asks(cx: &mut TestAppContext) {
     let yes = decision_of(&wb, cx, "r1", "y");
     let at = view(cx).center();
     let wheel = |cx: &mut VisualTestContext| {
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: at,
             delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-9000.))),
             ..Default::default()
@@ -268,6 +268,393 @@ fn a_tall_card_opens_at_what_it_asks(cx: &mut TestAppContext) {
     incoming(&wb, cx, arrives(&other));
     let first = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).first_card());
     assert!(first.is_some());
+}
+
+fn run_lines(id: &str, driver: clerse_protocol::Driver, lines: usize) -> Incoming {
+    let mut ask = permission(id, 1);
+    let command: Vec<_> = (1..=lines).map(|n| format!("line {n}")).collect();
+    ask.driver = driver;
+    ask.input = json!({ "command": command.join("\n") });
+    Incoming::msg(ServerMsg::event(Event::ControlRequest(ask)))
+}
+
+fn drawn(cx: &mut VisualTestContext, sel: &'static str) -> gpui::Bounds<Pixels> {
+    draw(cx);
+    cx.debug_bounds(sel)
+        .unwrap_or_else(|| panic!("{sel} is drawn"))
+}
+
+fn list_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> gpui::Bounds<Pixels> {
+    draw(cx);
+    wb.read_with(cx, |t, cx| t.windows[&1].read(cx).scroll.bounds())
+}
+
+fn above_the_message_box(wb: &Entity<Workbench>, cx: &mut VisualTestContext, all: &[&'static str]) {
+    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    let end = list_of(wb, cx).bottom() - px(clerse_theme::tokens::COMPOSER_TAB_H * zoom);
+    for sel in all {
+        let there = cx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel}"));
+        assert!(there.bottom() <= end, "{sel}: {there:?} ends below {end:?}");
+    }
+}
+
+fn answers_show(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: &str) {
+    let buttons = ["y", "a", "n", "d", "r"].map(|key| decision_of(wb, cx, id, key));
+    above_the_message_box(wb, cx, &buttons);
+}
+
+fn first_line_shows(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    let (list, frame) = (list_of(wb, cx), drawn(cx, "perm-box"));
+    assert!(frame.top() >= list.top(), "{frame:?} in {list:?}");
+    assert_eq!(drawn(cx, "perm-command").top(), frame.top());
+}
+
+fn size_chat(wb: &Entity<Workbench>, cx: &mut VisualTestContext, (w, h): (f32, f32)) {
+    wb.update(cx, |t, cx| {
+        let chat = t.scene.windows.iter_mut().find(|w| w.id == 1).unwrap();
+        (chat.rect.w, chat.rect.h) = (w, h);
+        t.sync(cx);
+    });
+    draw(cx);
+}
+
+#[gpui::test]
+fn a_long_command_leaves_its_buttons_in_sight(cx: &mut TestAppContext) {
+    use clerse_protocol::Driver::{Claude, Codex};
+    for driver in [Claude, Codex] {
+        for (w, h) in [(896., 561.), (1600., 1000.)] {
+            let (wb, cx) = open_live(cx);
+            cx.simulate_resize(gpui::size(px(w), px(h)));
+            incoming(&wb, cx, run_lines("r1", driver, 40));
+            for chat in [(860., 900.), (390., 900.), (390., 600.), (860., 600.)] {
+                size_chat(&wb, cx, chat);
+                answers_show(&wb, cx, "r1");
+                first_line_shows(&wb, cx);
+            }
+        }
+    }
+}
+
+fn wheel(cx: &mut VisualTestContext, at: Point<Pixels>, y: f32) {
+    cx.simulate_event(gpui::ScrollEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(point(px(0.), px(y))),
+        ..Default::default()
+    });
+    draw(cx);
+}
+
+#[gpui::test]
+fn the_wheel_leaves_a_long_command_at_its_end(cx: &mut TestAppContext) {
+    for (w, h) in [(896., 561.), (1600., 1000.)] {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(w), px(h)));
+        incoming(
+            &wb,
+            cx,
+            run_lines("r1", clerse_protocol::Driver::Claude, 40),
+        );
+        let chat = |cx: &mut VisualTestContext| super::scroll::chat_offset(&wb, 1, cx);
+        let (at, stood) = (list_of(&wb, cx).center(), chat(cx));
+        wheel(cx, at, -20.);
+        assert_eq!(chat(cx), stood, "the command moves, not the chat");
+        let (frame, text) = (drawn(cx, "perm-box"), drawn(cx, "perm-command"));
+        assert_eq!(text.top(), frame.top() - px(20.));
+        wheel(cx, at, -9000.);
+        assert_eq!(chat(cx), stood);
+        let (frame, text) = (drawn(cx, "perm-box"), drawn(cx, "perm-command"));
+        assert!(
+            text.bottom() < frame.bottom(),
+            "line 40: {text:?} {frame:?}"
+        );
+        let end = frame.top() - text.top();
+        wheel(cx, at, -20.);
+        let moved = chat(cx);
+        assert!(moved < stood, "its end: the chat goes on");
+        wheel(cx, at, 20.);
+        assert_eq!(chat(cx), moved, "the command goes back first");
+        let (frame, text) = (drawn(cx, "perm-box"), drawn(cx, "perm-command"));
+        assert_eq!(frame.top() - text.top(), end - px(20.));
+        wheel(cx, at, 9000.);
+        let read = chat(cx);
+        wheel(cx, at, 10.);
+        assert!(chat(cx) > read, "its beginning: the chat goes back");
+    }
+}
+
+#[gpui::test]
+fn a_long_command_stays_where_it_was_for_a_reply(cx: &mut TestAppContext) {
+    let claude = clerse_protocol::Driver::Claude;
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    incoming(&wb, cx, run_lines("r1", claude, 40));
+    answers_show(&wb, cx, "r1");
+    let at = list_of(&wb, cx).center();
+    wheel(cx, at, -100.);
+    let place = |cx: &mut VisualTestContext| {
+        let (frame, text) = (drawn(cx, "perm-box"), drawn(cx, "perm-command"));
+        (frame.top() - text.top(), frame.size.height)
+    };
+    let (read, tall) = place(cx);
+    assert_eq!(read, px(100.));
+
+    super::clear::later(cx, 2000);
+    cx.simulate_keystrokes("r");
+    above_the_message_box(&wb, cx, &["perm-reply-box"]);
+    let (kept, lower) = place(cx);
+    assert_eq!(kept, read, "the reply box leaves it there");
+    assert!(lower < tall, "{lower:?} makes room in {tall:?}");
+    cx.simulate_keystrokes("escape");
+    let (kept, again) = place(cx);
+    assert_eq!(kept, read);
+    assert!((again - tall).abs() < px(1.), "{again:?}, not {tall:?}");
+
+    let mut reply = node(2, Some(1), Role::Assistant);
+    let done = |id: &str| clerse_protocol::ToolCall {
+        id: id.into(),
+        name: "Read".into(),
+        kind: crate::fixtures::kind_of("Read"),
+        input: json!({ "file_path": "/w/a" }),
+        result: Some(String::new()),
+        ..Default::default()
+    };
+    reply.content.tools = vec![done("t1"), done("t2")];
+    let event = ServerMsg::event(Event::NodeUpdated { node: reply });
+    incoming(&wb, cx, Incoming::msg(event));
+    super::clear::later(cx, 2000);
+    assert_eq!(place(cx).0, read, "rows above it leave it there");
+
+    resolved(&wb, cx, "r1", true);
+    super::clear::later(cx, 2000);
+    incoming(&wb, cx, run_lines("r2", claude, 40));
+    first_line_shows(&wb, cx);
+}
+
+fn zoomed(wb: &Entity<Workbench>, cx: &mut VisualTestContext, zoom: f32) {
+    wb.update(cx, |t, cx| {
+        t.camera.zoom = zoom;
+        t.sync(cx);
+        cx.notify();
+    });
+    draw(cx);
+}
+
+#[gpui::test]
+fn a_short_command_has_no_box(cx: &mut TestAppContext) {
+    let line = clerse_theme::tokens::TYPE_PERM_CODE * clerse_theme::tokens::PERM_LINE;
+    let (mut titles, mut ends) = (vec![], vec![]);
+    for lines in [1, 3] {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        let claude = clerse_protocol::Driver::Claude;
+        incoming(&wb, cx, run_lines("r1", claude, lines));
+        zoomed(&wb, cx, 1.);
+        let button = decision_of(&wb, cx, "r1", "y");
+        let top = list_of(&wb, cx).top();
+        titles.push(drawn(cx, "perm-words").top() - top);
+        ends.push(drawn(cx, button).top() - top);
+        assert!(cx.debug_bounds("perm-box").is_none());
+        for low in [(860., 260.), (390., 260.)] {
+            size_chat(&wb, cx, low);
+            assert!(cx.debug_bounds("perm-box").is_none(), "{lines} in {low:?}");
+        }
+    }
+    assert_eq!(
+        titles[0], titles[1],
+        "the title stays beside the first line"
+    );
+    let more = f32::from(ends[1] - ends[0]);
+    assert!((more - 2. * line).abs() < 0.6, "{more} for two lines");
+}
+
+#[gpui::test]
+fn the_foot_of_a_long_command_counts_what_is_hidden(cx: &mut TestAppContext) {
+    use clerse_theme::{motion, tokens::*};
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let claude = clerse_protocol::Driver::Claude;
+    incoming(&wb, cx, run_lines("r1", claude, 90));
+    zoomed(&wb, cx, 1.);
+    let line = TYPE_PERM_CODE * PERM_LINE;
+    let text = f32::from(drawn(cx, "perm-box").size.height) - PERM_MORE_H - PERM_CODE_PAD_Y;
+    let shown = (text / line).round() as usize;
+    let foot = |words: String| -> &'static str { Box::leak(words.into_boxed_str()) };
+    let below = |n: usize| foot(format!("\u{2026} {n} more lines"));
+    let at_the_end = foot(format!("\u{2026} {} lines above", 90 - shown));
+    let last = foot("\u{2026} 1 more line".into());
+    let at = drawn(cx, below(90 - shown)).center();
+
+    let start = motion::now_ms();
+    motion::hold_clock(start);
+    click(cx, at);
+    motion::hold_clock(start + 1000.);
+    let page = shown - 1;
+    drawn(cx, below(90 - shown - page));
+    drawn(cx, below(90 - shown - page));
+    let moved = drawn(cx, "perm-box").top() - drawn(cx, "perm-command").top();
+    let moved = f32::from(moved) / line;
+    assert!((moved - page as f32).abs() < 0.1, "{moved} lines of {page}");
+
+    wheel(cx, at, -9000.);
+    drawn(cx, at_the_end);
+    wheel(cx, at, line);
+    drawn(cx, last);
+    wheel(cx, at, -9000.);
+    drawn(cx, at_the_end);
+    click(cx, at);
+    motion::hold_clock(start + 2000.);
+    draw(cx);
+    drawn(cx, below(90 - shown));
+    first_line_shows(&wb, cx);
+}
+
+#[gpui::test]
+fn a_long_command_keeps_its_line_when_the_canvas_zooms(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let claude = clerse_protocol::Driver::Claude;
+    incoming(&wb, cx, run_lines("r1", claude, 40));
+    let at = list_of(&wb, cx).center();
+    let zoom = |cx: &mut VisualTestContext, zoom: f32| {
+        zoomed(&wb, cx, zoom);
+        let (frame, text) = (drawn(cx, "perm-box"), drawn(cx, "perm-command"));
+        let of = |h: Pixels| f32::from(h) / zoom;
+        (of(frame.top() - text.top()), of(frame.size.height))
+    };
+    zoom(cx, 1.);
+    wheel(cx, at, -100.);
+    for by in [1., 0.6, 1.3, 1.] {
+        let (read, tall) = zoom(cx, by);
+        let (_, first) = zoom(cx, 1.);
+        assert!((read - 100.).abs() < 1.5, "{read} at {by}");
+        assert!((tall - first).abs() < 1.5, "{tall}, not {first}, at {by}");
+        zoom(cx, by);
+        answers_show(&wb, cx, "r1");
+    }
+}
+
+#[gpui::test]
+fn a_thin_bar_shows_how_far_a_long_command_is_read(cx: &mut TestAppContext) {
+    use clerse_theme::tokens::{PERM_MORE_H, PERM_THUMB_INSET};
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let claude = clerse_protocol::Driver::Claude;
+    incoming(&wb, cx, run_lines("r1", claude, 40));
+    let at = list_of(&wb, cx).center();
+    assert!(cx.debug_bounds("list-thumb").is_none());
+    for zoom in [1., 0.6] {
+        zoomed(&wb, cx, zoom);
+        wheel(cx, at, -9000.);
+        let (frame, bar) = (drawn(cx, "perm-box"), drawn(cx, "list-thumb"));
+        let below = f32::from(frame.bottom() - bar.bottom()) / zoom;
+        let foot = PERM_MORE_H + PERM_THUMB_INSET;
+        assert!((below - foot).abs() < 2., "{below}, not {foot}, at {zoom}");
+        wheel(cx, at, 9000.);
+        let above = f32::from(drawn(cx, "list-thumb").top() - frame.top()) / zoom;
+        assert!((above - PERM_THUMB_INSET).abs() < 2., "{above} at {zoom}");
+    }
+}
+
+#[gpui::test]
+fn a_command_scrolled_out_of_sight_keeps_its_height(cx: &mut TestAppContext) {
+    for (lines, boxed) in [(1, false), (40, true)] {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        let command: Vec<_> = (1..=lines).map(|n| format!("line {n}")).collect();
+        let mut ask = permission("r1", 1);
+        ask.input = json!({ "command": command.join("\n") });
+        ask.details = (0..120).map(|i| format!("detail {i}")).collect();
+        let event = ServerMsg::event(Event::ControlRequest(ask));
+        incoming(&wb, cx, Incoming::msg(event));
+        let tall = drawn(cx, "perm-card").size.height;
+        let at = list_of(&wb, cx).center();
+        for _ in 0..3 {
+            wheel(cx, at, -9000.);
+        }
+        let card = drawn(cx, "perm-card");
+        assert!(card.top() < px(-500.), "above the window: {card:?}");
+        assert!((card.size.height - tall).abs() < px(1.), "{lines} lines");
+        assert_eq!(cx.debug_bounds("perm-box").is_some(), boxed);
+        let foot = cx.debug_bounds("\u{2026} 37 more lines");
+        assert_eq!(foot.is_some(), boxed, "it counts as before");
+    }
+}
+
+thread_local! {
+    static FRAMES: std::cell::RefCell<Vec<Vec<gpui::Mark>>> = const { std::cell::RefCell::new(vec![]) };
+}
+
+#[gpui::test]
+fn no_frame_shows_a_request_without_its_buttons(cx: &mut TestAppContext) {
+    gpui::on_marks(|marks, _| FRAMES.with_borrow_mut(|all| all.push(marks.to_vec())));
+    for (w, h) in [(896., 561.), (1600., 1000.)] {
+        for lines in [1, 40] {
+            let (wb, cx) = open_live(cx);
+            cx.simulate_resize(gpui::size(px(w), px(h)));
+            super::advance_chats(cx, 1.);
+            let list = list_of(&wb, cx);
+            FRAMES.take();
+            let claude = clerse_protocol::Driver::Claude;
+            incoming(&wb, cx, run_lines("r1", claude, lines));
+            draw(cx);
+            let frames = FRAMES.take();
+            let shown = |marks: &&Vec<gpui::Mark>| marks.iter().any(|m| m.name == "perm-card");
+            let shown: Vec<_> = frames.iter().filter(shown).collect();
+            let drawn: Vec<_> = (frames.iter())
+                .map(|marks| marks.iter().map(|m| &m.name).collect::<Vec<_>>())
+                .collect();
+            assert!(!shown.is_empty(), "{lines} lines at {w}: {drawn:?}");
+            for marks in shown {
+                let buttons = marks.iter().filter(|m| m.name.starts_with("decide-"));
+                let ends: Vec<_> = buttons.map(|m| m.bounds.bottom()).collect();
+                assert_eq!(ends.len(), 5);
+                let seen = ends.iter().all(|end| *end <= list.bottom());
+                assert!(seen, "{lines} lines at {w}: {ends:?} in {list:?}");
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn the_foot_counts_a_wrapped_line_once(cx: &mut TestAppContext) {
+    use clerse_theme::tokens::*;
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let mut ask = permission("r1", 1);
+    let command = vec!["word ".repeat(30); 40].join("\n");
+    ask.input = json!({ "command": command });
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::ControlRequest(ask))),
+    );
+    zoomed(&wb, cx, 1.);
+    for chat in [(390., 900.), (860., 900.)] {
+        size_chat(&wb, cx, chat);
+        let line = TYPE_PERM_CODE * PERM_LINE;
+        let rows = |h: Pixels, around: f32| ((f32::from(h) - around) / line).round() as usize;
+        let text = drawn(cx, "perm-command").size.height;
+        let each = rows(text, 2. * PERM_CODE_PAD_Y) / 40;
+        assert!(each > 1, "a line of the command wraps");
+        let frame = drawn(cx, "perm-box");
+        let whole = rows(frame.size.height, PERM_MORE_H + PERM_CODE_PAD_Y) / each;
+        let foot = |words: String| -> &'static str { Box::leak(words.into_boxed_str()) };
+        drawn(cx, foot(format!("\u{2026} {} more lines", 40 - whole)));
+    }
+}
+
+#[gpui::test]
+fn a_request_asked_again_opens_at_its_first_line(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let claude = clerse_protocol::Driver::Claude;
+    incoming(&wb, cx, run_lines("r1", claude, 40));
+    let at = list_of(&wb, cx).center();
+    wheel(cx, at, -100.);
+    resolved(&wb, cx, "r1", true);
+    draw(cx);
+    incoming(&wb, cx, run_lines("r1", claude, 40));
+    first_line_shows(&wb, cx);
 }
 
 #[gpui::test]
@@ -533,7 +920,7 @@ fn a_waiting_entry_stays_selected_when_you_were_typing_in_another_chat(cx: &mut 
     for by_key in [true, false] {
         wb.update_in(cx, |t, w, cx| {
             t.click_window(3, None, cx);
-            w.focus(&t.input.read(cx).focus.clone());
+            w.focus(&t.input.read(cx).focus.clone(), cx);
         });
         draw(cx);
         wb.update(cx, |t, cx| {
@@ -975,4 +1362,83 @@ fn the_words_of_a_card_never_go_to_the_box_of_another_chat(cx: &mut TestAppConte
     let other = wb.read_with(cx, |t, _| t.drafts.get(&4).cloned());
     assert_eq!(other, None);
     assert!(responses(&sent(&wb, cx)).is_empty());
+}
+
+#[gpui::test]
+fn an_edit_is_denied_with_a_reason_by_click_and_by_key(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let field = |cx: &mut VisualTestContext| {
+        draw(cx);
+        let open = wb.read_with(cx, |t, _| t.perm_reply.is_some());
+        assert_eq!(cx.debug_bounds("perm-reply-box").is_some(), open);
+        open
+    };
+    for by_click in [true, false] {
+        let press = |cx: &mut VisualTestContext| match by_click {
+            true => click_decision_of(&wb, cx, "e1", "r"),
+            false => cx.simulate_keystrokes("r"),
+        };
+        let mut ask = permission("e1", 1);
+        ask.tool_name = "Edit".into();
+        ask.kind = crate::fixtures::kind_of("Edit");
+        ask.input = json!({"file_path": "/w/a.rs", "old_string": "x", "new_string": "y"});
+        set_guard_clock(&wb, cx, -3600);
+        incoming(
+            &wb,
+            cx,
+            Incoming::msg(ServerMsg::event(Event::ControlRequest(ask))),
+        );
+        land_rows(&wb, cx);
+        sent(&wb, cx);
+        press(cx);
+        assert!(!field(cx), "the card had only just come");
+        set_guard_clock(&wb, cx, 10);
+        press(cx);
+        assert!(field(cx), "by click: {by_click}");
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("  ");
+        cx.simulate_keystrokes("enter");
+        assert!(field(cx), "without words nothing is sent");
+        cx.simulate_keystrokes("escape");
+        assert!(!field(cx), "Esc: the buttons again");
+        assert_eq!(active(&wb, cx), ["e1"]);
+        assert_eq!(responses(&sent(&wb, cx)), []);
+        set_guard_clock(&wb, cx, 10);
+        press(cx);
+        assert!(field(cx));
+        cx.simulate_input("keep x, any other name");
+        cx.simulate_keystrokes("enter");
+        let denied = Call::PermissionRespond {
+            request_id: "e1".into(),
+            decision: Decision::Deny,
+            updated_input: None,
+            message: Some("keep x, any other name".into()),
+        };
+        assert_eq!(sent(&wb, cx), [denied]);
+        assert!(!field(cx));
+        resolved(&wb, cx, "e1", false);
+    }
+    let options = json!([{"label": "A"}]);
+    for allow in [clerse_protocol::Allow::Always, clerse_protocol::Allow::No] {
+        let mut ask = permission("q1", 1);
+        ask.tool_name = "AskUserQuestion".into();
+        ask.kind = crate::fixtures::kind_of("AskUserQuestion");
+        ask.input = json!({"questions": [{"question": "Which?", "options": options}]});
+        ask.allow = allow;
+        incoming(
+            &wb,
+            cx,
+            Incoming::msg(ServerMsg::event(Event::ControlRequest(ask))),
+        );
+        land_rows(&wb, cx);
+        set_guard_clock(&wb, cx, 10);
+        cx.simulate_keystrokes("r");
+        assert!(
+            wb.read_with(cx, |t, _| t.perm_reply.is_none()),
+            "a question"
+        );
+        assert_eq!(responses(&sent(&wb, cx)), []);
+        resolved(&wb, cx, "q1", false);
+    }
 }

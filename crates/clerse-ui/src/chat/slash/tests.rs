@@ -1,5 +1,7 @@
 use super::*;
-use clerse_protocol::CLAUDE_TERMINAL_ONLY;
+use clerse_protocol::{CLAUDE_TERMINAL_ONLY, ProjectFiles};
+use clerse_theme::components::{self as ui, SuggestKind};
+use clerse_theme::tokens;
 
 fn slash_rows(commands: &[SlashCommand]) -> Vec<Row> {
     super::slash_rows(&as_the_daemon_sends(commands), Driver::Claude, "Claude")
@@ -70,6 +72,24 @@ fn an_antigravity_chat_does_not_list_compact_and_explains_it_when_typed() {
     for sent in ["/compacted", "compact", "about /compact", "/foo", "/vim"] {
         assert_eq!(run(sent, &rows), Run::Send, "{sent:?}");
     }
+}
+
+#[test]
+fn codex_takes_compact_only_without_words() {
+    let rows = super::slash_rows(&[], Driver::Codex, "Codex");
+    let why = "Codex takes /compact only without words behind it";
+    for typed in ["/compact keep the tests", " /compact now ", "/compact\nnow"] {
+        assert_eq!(run(typed, &rows), Run::Explain(why.into()), "{typed:?}");
+    }
+    for sent in ["/compact", " /compact\n", "/compacted", "about /compact"] {
+        assert_eq!(run(sent, &rows), Run::Send, "{sent:?}");
+    }
+    let claude = slash_rows(&[]);
+    assert_eq!(run("/compact keep the tests", &claude), Run::Send);
+    let mut m = SlashMenu::default();
+    let (typed, handled) = ("/compact now", Some(Outcome::Handled));
+    assert_eq!(m.key("enter", typed, &rows), handled, "it stays in the box");
+    assert_eq!(m.message.as_deref(), Some(why));
 }
 
 const NATIVES: [&str; 4] = ["model", "effort", "context", "usage"];
@@ -148,6 +168,38 @@ fn prefix_matches_rank_before_substring_matches_in_list_order() {
     assert!(rank(&rows, "zzz").is_empty());
     assert_eq!(rank(&rows, "")[0].matched, 0..0);
     assert_eq!(rank(&rows, "").len(), rows.len());
+}
+
+#[test]
+fn enter_runs_the_command_whose_name_is_typed_in_full() {
+    let rows = slash_rows(&[cmd("usage-credits")]);
+    let labels = |q| rank(&rows, q).into_iter().map(|s| s.label);
+    assert!(labels("usa").eq(["/usage-credits", "/usage"]));
+    assert!(labels("usage").eq(["/usage", "/usage-credits"]));
+    assert!(labels("USAGE").eq(["/usage", "/usage-credits"]));
+    let typed = |downs: usize| {
+        let mut m = SlashMenu::default();
+        m.update("/usag", 5, &rows, 1);
+        for _ in 0..downs {
+            m.key("down", "/usag", &rows);
+        }
+        m.update("/usage", 6, &rows, 1);
+        m
+    };
+    let usage = Some(Outcome::Native(Native::Usage));
+    for downs in [0, 1] {
+        for key in ["enter", "tab"] {
+            let got = typed(downs).key(key, "/usage", &rows);
+            assert_eq!(got, usage, "{downs} {key}");
+        }
+    }
+    let mut m = typed(0);
+    m.key("down", "/usage", &rows);
+    m.refresh(&rows, 2);
+    let Some(Outcome::Fill { text, .. }) = m.key("enter", "/usage", &rows) else {
+        panic!("an arrow chooses another row")
+    };
+    assert_eq!(text, "/usage-credits ");
 }
 
 #[test]
@@ -252,7 +304,8 @@ fn the_rows_scroll_to_keep_the_lit_row_whole_and_the_view_draws_rows_or_the_mess
     };
     assert_eq!((cursor, scroll.at(), drawn.len()), (6, 41., rows.len()));
     assert_eq!(drawn[0].label.as_ref(), "/clear");
-    assert!(drawn.last().unwrap().dimmed && !drawn[0].dimmed);
+    assert_eq!(drawn.last().unwrap().kind, SuggestKind::Dimmed);
+    assert_eq!(drawn[0].kind, SuggestKind::Choice);
     m.key("down", "/", &rows);
     m.key("up", "/", &rows);
     m.key("up", "/", &rows);
@@ -300,8 +353,11 @@ fn paths(m: &SlashMenu) -> Vec<&str> {
     m.shown.iter().map(|s| s.label.as_str()).collect()
 }
 
-fn strs(v: &[&str]) -> Vec<String> {
-    v.iter().map(std::string::ToString::to_string).collect()
+fn strs(v: &[&str]) -> ProjectFiles {
+    ProjectFiles {
+        files: v.iter().map(std::string::ToString::to_string).collect(),
+        truncated: false,
+    }
 }
 
 #[test]
@@ -342,7 +398,10 @@ fn typing_an_at_word_wants_its_files_once_and_the_answer_opens_the_list_in_the_d
     else {
         panic!("{:?}", m.view())
     };
-    assert!(rows.iter().all(|r| r.note.is_none() && !r.dimmed));
+    assert!(
+        rows.iter()
+            .all(|r| r.note.is_none() && r.kind == SuggestKind::Choice)
+    );
     m.update("see @cra", 8, &[], 1);
     assert!(m.is_open());
     assert_eq!(m.wants_files(), Some("cra"));
@@ -391,7 +450,7 @@ fn the_lit_row_stays_clamped_on_a_new_answer_and_an_empty_answer_shuts_the_list(
     m.offer_files("sr", strs(&["a", "b"]));
     assert_eq!((m.cursor, m.opened), (1, 1), "clamped, the same opening");
     m.update("@srz", 4, &[], 1);
-    m.offer_files("srz", vec![]);
+    m.offer_files("srz", strs(&[]));
     assert!(!m.shows());
     m.update("@sr", 3, &[], 1);
     m.offer_files("sr", strs(&["a", "b"]));
@@ -490,4 +549,165 @@ fn the_lit_command_stays_lit_when_others_arrive() {
     assert!(m.refresh(&all, 2));
     assert_eq!(lit(&m), was);
     assert_eq!(m.cursor, at + 2);
+}
+
+const DRAWN_NOW: i64 = 1_798_192_800_000;
+
+struct ListAbove {
+    rows: Vec<SuggestRow>,
+    text_box_w: f32,
+}
+
+impl gpui::Render for ListAbove {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement, Styled};
+        let text_box = Bounds::new(gpui::point(0., 300.), gpui::size(self.text_box_w, 40.));
+        let content_w = ui::suggest_content_w(&self.rows);
+        let rows = self.rows.len();
+        let g = suggest_geom(text_box, content_w, rows, SUGGEST_ROW_H, SUGGEST_MAX_ROWS);
+        let nothing = std::rc::Rc::new(|_, _: &mut _, _: &mut _| {});
+        let scroll = SuggestScroll::default();
+        let list = ui::suggest_list(
+            g,
+            &self.rows,
+            0,
+            &scroll,
+            (false, ui::AgentLook::Claude),
+            "list",
+            nothing,
+        );
+        gpui::div()
+            .absolute()
+            .left(gpui::px(g.origin().x))
+            .top(gpui::px(g.origin().y))
+            .child(list)
+    }
+}
+
+fn draw_sessions<'a>(
+    titles: &[(&str, u32)],
+    words: &str,
+    text_box_w: f32,
+    cx: &'a mut gpui::TestAppContext,
+) -> &'a mut gpui::VisualTestContext {
+    cx.use_text_system(gpui_platform::headless().text_system());
+    cx.update(clerse_theme::fonts::register);
+    let sessions: Vec<_> = (titles.iter())
+        .map(|(title, messages)| clerse_protocol::Session {
+            session_id: title.to_string(),
+            account_id: 1,
+            title: Some(title.to_string()),
+            last_used: DRAWN_NOW - 59 * 60_000,
+            messages: *messages,
+        })
+        .collect();
+    let rows = (sessions::rows(&sessions, words, DRAWN_NOW).into_iter())
+        .map(|r| r.drawn)
+        .collect();
+    let (_, cx) = cx.add_window_view(|_, _| ListAbove { rows, text_box_w });
+    cx.simulate_resize(gpui::size(gpui::px(800.), gpui::px(400.)));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    cx
+}
+
+fn part(cx: &mut gpui::VisualTestContext, name: &str, i: usize) -> (f32, f32) {
+    let name: &'static str = Box::leak(format!("suggest-{name}-{i}").into_boxed_str());
+    let b = cx.debug_bounds(name).unwrap_or_else(|| panic!("no {name}"));
+    (b.left().into(), b.right().into())
+}
+
+fn letters(cx: &mut gpui::VisualTestContext, name: &str, i: usize) -> Vec<gpui::DrawnGlyph> {
+    let (left, right) = part(cx, name, i);
+    let row: &'static str = Box::leak(format!("suggest-row-{i}").into_boxed_str());
+    let (row, scale) = (
+        cx.debug_bounds(row).unwrap(),
+        cx.update(|w, _| w.scale_factor()),
+    );
+    let mut drawn = cx.glyphs();
+    drawn.retain(|g| {
+        let at = g.at.map(|v| v / scale);
+        (left - 0.5..right).contains(&at.x)
+            && (f32::from(row.top())..f32::from(row.bottom())).contains(&at.y)
+    });
+    drawn.sort_by(|a, b| a.at.x.total_cmp(&b.at.x));
+    drawn
+}
+
+fn is_set_in(
+    cx: &mut gpui::VisualTestContext,
+    letters: &[gpui::DrawnGlyph],
+    family: SharedString,
+    size: f32,
+) -> bool {
+    let (font, scale) = cx.update(|w, _| {
+        (
+            w.text_system().resolve_font(&gpui::font(family)),
+            w.scale_factor(),
+        )
+    });
+    letters
+        .iter()
+        .all(|g| g.glyph.0 == font && (g.size / scale - size).abs() < 0.01)
+}
+
+const LONG: &str = "Why the tape replay drops its last lines when the daemon restarts, and a fix";
+
+#[gpui::test]
+fn only_the_title_of_a_session_gets_shorter_in_a_narrow_list(cx: &mut gpui::TestAppContext) {
+    for (text_box_w, list_w) in [(760., 480.), (500., 390.), (380., 300.)] {
+        let cx = draw_sessions(
+            &[(LONG, 12), ("Fix", 1234), ("\u{2026}", 1)],
+            "",
+            text_box_w,
+            cx,
+        );
+        let right = text_box_w - 34. - 6. - 9.;
+        for i in [0, 1] {
+            let near = |(a, b): (f32, f32), (c, d): (f32, f32)| {
+                assert!(
+                    (a - c).abs() <= 0.5 && (b - d).abs() <= 0.5,
+                    "{a} {b}, {c} {d}"
+                );
+            };
+            let messages = right - 85.8;
+            near(part(cx, "messages", i), (messages, right));
+            let used = messages - 14. - 74.;
+            near(part(cx, "note", i), (used, messages - 14.));
+            let title = text_box_w - 34. - list_w + 6. + 9.;
+            near(part(cx, "label", i), (title, used - 14.));
+        }
+        let title = letters(cx, "label", 0);
+        let dots = letters(cx, "label", 2);
+        let end = |letters: &[gpui::DrawnGlyph]| letters.last().unwrap().glyph;
+        assert_eq!(end(&title), end(&dots), "{text_box_w}: cut at its end");
+        assert!(title.len() > 5, "{text_box_w}");
+        assert!(title.iter().all(|g| g.whole), "{text_box_w}");
+        assert!(is_set_in(cx, &title, tokens::ui_font(), 13.));
+        let count = letters(cx, "messages", 1);
+        assert_eq!(count.len(), "1234messages".len(), "{text_box_w}");
+        assert!(count.iter().all(|g| g.whole), "{text_box_w}");
+        assert!(is_set_in(cx, &count, tokens::mono_font(), 11.));
+        let used = letters(cx, "note", 1);
+        assert_eq!(used.len(), "59minago".len(), "{text_box_w}");
+        assert!(is_set_in(cx, &used, tokens::mono_font(), 11.));
+    }
+}
+
+#[gpui::test]
+fn the_found_letters_of_a_session_are_lit(cx: &mut gpui::TestAppContext) {
+    let lit = format!("{:?}", tokens::color(tokens::ACCENT_TEXT));
+    let mut lit_letters = |words: &str| {
+        let cx = draw_sessions(&[("Fix the parser", 1)], words, 760., cx);
+        let is_lit = |line: &&String| line.contains("sprite") && line.contains(&lit);
+        cx.scene().iter().filter(is_lit).count()
+    };
+    assert_eq!(lit_letters(""), 0);
+    assert_eq!(lit_letters("PARSER"), "parser".len());
 }

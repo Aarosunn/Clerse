@@ -1,8 +1,11 @@
 use super::*;
-use clerse_protocol::{AccountId, Agent, Shell};
-use clerse_theme::components::Attempts;
+use crate::canvas::scene::FolderCard;
+use clerse_protocol::{AccountId, Agent, Repo, SessionNote, Shell};
+use clerse_theme::components::{self as ui, Attempts, Folder};
+use gpui::SharedString;
 use std::borrow::Cow;
 use std::cell::OnceCell;
+use std::sync::Arc;
 
 pub(super) fn view_window(
     model: &Model,
@@ -20,6 +23,7 @@ pub(super) fn view_window(
     Win {
         picked: ui.view_sel == Some(v.id),
         linked: v.linked_id.is_some(),
+        live_file: viewer::on_disk::live_file(model, v),
         ..Win::new(
             viewer::view_win(v.id),
             kind,
@@ -221,27 +225,33 @@ pub(crate) fn thread_map(nodes: &[Node]) -> Threads {
     }
 }
 
+fn default_model(model: &Model, account: AccountId) -> Option<&str> {
+    let own = model.accounts.iter().find(|a| a.id == account);
+    let claude = own.is_none_or(|a| a.driver == Driver::Claude);
+    (model.model_name.as_deref()).filter(|id| claude && !id.is_empty())
+}
+
 fn thread_model_label(
     ctx: &Ctx,
+    tip: Option<&Node>,
     visible: &[&Node],
     sent: Option<String>,
 ) -> (Option<String>, String) {
     let model = ctx.model;
-    let account = visible.last().map_or(FIRST_ACCOUNT, |n| n.account_id);
+    let account = tip.map_or(FIRST_ACCOUNT, |n| n.account_id);
     let own = model.accounts.iter().find(|a| a.id == account);
-    let claude = own.is_none_or(|a| a.driver == Driver::Claude);
     let said = |n: &Node| {
         (n.account_id == account)
             .then(|| n.content.model.clone())
             .flatten()
     };
     let raw = sent
-        .or_else(|| model.model_name.clone().filter(|_| claude))
-        .or_else(|| visible.iter().rev().find_map(|n| said(n)))
+        .or_else(|| default_model(model, account).map(Into::into))
+        .or_else(|| visible.iter().rev().copied().chain(tip).find_map(said))
         .or_else(|| ctx.said_model(account));
     let name = match (&raw, own) {
         (Some(raw), _) => model_display(&model.accounts, account, raw),
-        (None, Some(a)) if !claude => return (None, a.name.clone()),
+        (None, Some(a)) if a.driver != Driver::Claude => return (None, a.name.clone()),
         (None, _) => "Model".into(),
     };
     (raw, with_account(&model.accounts, account, name))
@@ -259,10 +269,14 @@ fn daemon_head(model: &Model, t: &[usize]) -> Option<NodeId> {
     Some(known_or_guessed_head(model, &nodes, tip))
 }
 
-pub(super) fn seen_of(model: &Model, index: &IdMap<NodeId, usize>, t: &Thread) -> Vec<usize> {
+pub(super) fn seen_and_cleared(
+    model: &Model,
+    index: &IdMap<NodeId, usize>,
+    t: &Thread,
+) -> (Vec<usize>, Vec<usize>) {
     let epoch = daemon_head(model, &t.nodes).map_or(0, |h| epoch_of(model, index, h));
     let seen = |&i: &usize| model.nodes[i].content.session_epoch >= epoch;
-    t.nodes.iter().copied().filter(seen).collect()
+    t.nodes.iter().copied().partition(seen)
 }
 
 pub(crate) fn written(n: &Node) -> bool {
@@ -282,10 +296,54 @@ fn unsent_text(ctx: &Ctx, head: &Node) -> crate::canvas::scene::Blocks {
     markdown::written(text.unwrap_or_default()).into()
 }
 
-pub(super) fn folded_branch(ctx: &Ctx, t: &Thread) -> String {
-    let visible = seen_of(ctx.model, ctx.index, t);
+pub(super) fn branch_label(ctx: &Ctx, t: &Thread) -> String {
+    let head = ctx.index.get(&t.head).map(|&i| &ctx.model.nodes[i]);
+    if let Some(name) = head.and_then(tab_name) {
+        return name.clone();
+    }
+    let (visible, _) = seen_and_cleared(ctx.model, ctx.index, t);
     let visible: Vec<&Node> = visible.iter().map(|&i| &ctx.model.nodes[i]).collect();
-    slug(first_message(&visible).as_deref().unwrap_or(""))
+    if let Some(msg) = first_message(&visible) {
+        return slug(&msg);
+    }
+    match head.filter(|n| n.is_chat()) {
+        Some(chat) => slug(chat.content.title.as_deref().unwrap_or("New chat")),
+        None => slug(""),
+    }
+}
+
+struct Ask {
+    from: NodeId,
+    request: Option<String>,
+    item: Item,
+}
+
+fn folder_ask(model: &Model, (from, card, waits): (NodeId, &Arc<FolderCard>, FolderWait)) -> Ask {
+    let has_home = model.current_project().is_some_and(|p| p.home.is_some());
+    Ask {
+        from,
+        request: None,
+        item: Item::Folder {
+            card: card.clone(),
+            note: folder::folder_note(card.driver, waits, has_home),
+            can_wait: waits != FolderWait::Agent,
+        },
+    }
+}
+
+fn permission_asks(ctx: &Ctx, shows: impl Fn(NodeId) -> bool) -> impl Iterator<Item = Ask> {
+    let model = ctx.model;
+    let here =
+        move |r: &&PermissionRequest| Some(r.project_id) == model.project && shows(r.node_id);
+    model.permissions.iter().filter(here).map(move |req| {
+        let front = model.front_request() == Some(req.request_id.as_str());
+        let is_open = ctx.ui.asks_open.contains(&req.request_id);
+        Ask {
+            from: req.node_id,
+            request: Some(req.request_id.clone()),
+            item: Item::Permission(card(model, req, front, is_open, &ctx.clock)),
+        }
+    })
 }
 
 pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
@@ -367,13 +425,42 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
     news.sort_by_key(|(at, _)| *at);
     let mut news = news.into_iter().peekable();
     let live_from = at - line.last().map_or(0, |s| s.nodes.len());
+    let with_cleared = |id: NodeId| {
+        let mut nodes = line.iter().flat_map(|s| s.nodes.iter().chain(&s.cleared));
+        nodes.any(|&i| model.nodes[i].id == id)
+    };
+    let folder = model.folder_card(with_cleared);
+    let (agents_folder, folder) = match folder {
+        Some((_, _, FolderWait::Agent)) => (folder, None),
+        _ => (None, folder),
+    };
+    let mut asks: Vec<Ask> = (agents_folder.map(|f| folder_ask(model, f)).into_iter())
+        .chain(permission_asks(ctx, with_cleared))
+        .collect();
+    let waiting = folder.is_some() || !asks.is_empty();
+    let mut changes_since = repos::since_the_last_message(model, &visible_nodes);
+    let mut end_what_was_sent = |items: &mut Vec<Item>, nodes_of: &mut Vec<Option<NodeId>>| {
+        for ask in std::mem::take(&mut asks) {
+            requests.extend(ask.request.map(|id| (items.len(), id)));
+            nodes_of.push(Some(ask.from));
+            items.push(ask.item);
+        }
+        nodes_of.extend(changes_since.iter().map(|_| None));
+        items.append(&mut changes_since);
+    };
     for (i, &n) in visible_nodes.iter().enumerate() {
         while let Some(&(_, on)) = starts.first().filter(|s| s.0 == i) {
             starts.remove(0);
             instead.push(on);
         }
+        if n.status == NodeStatus::Draft {
+            end_what_was_sent(&mut items, &mut nodes_of);
+        }
+        let changes = repos::above(ctx, n);
+        nodes_of.extend(changes.iter().map(|_| None));
+        items.extend(changes);
         let mut push = |items: &mut Vec<Item>, it: Item| {
-            nodes_of.push(n.id);
+            nodes_of.push(Some(n.id));
             items.push(it);
         };
         if let Some(words) = now_on(ctx, n, visible_nodes.get(i + 1).copied()) {
@@ -443,12 +530,13 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
             push(&mut items, it);
         }
     }
+    end_what_was_sent(&mut items, &mut nodes_of);
     instead.extend(starts.into_iter().map(|(_, on)| on));
     let last = line.last().map(|s| &model.nodes[ctx.index[&s.head]]);
     if let Some(head) = last.filter(|_| !instead.is_empty()) {
         let (attempts, on) = counters(&instead);
         counters_of.push((items.len(), on));
-        nodes_of.push(head.id);
+        nodes_of.push(Some(head.id));
         items.push(Item::User {
             blocks: unsent_text(ctx, head),
             files: vec![],
@@ -456,31 +544,10 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
             unsent: true,
         });
     }
-    let mut waiting = false;
-    let shown = |id: NodeId| visible_nodes.iter().any(|n| n.id == id);
-    let with_cleared = line.last().map_or(&[][..], chain);
-    let folder =
-        model.folder_card(|id| shown(id) || with_cleared.iter().any(|&i| model.nodes[i].id == id));
-    if let Some((from, card, later)) = folder {
-        waiting = true;
-        nodes_of.push(from);
-        items.push(Item::Folder(card.clone(), later));
-    }
-    for req in &model.permissions {
-        if Some(req.project_id) != model.project || !shown(req.node_id) {
-            continue;
-        }
-        waiting = true;
-        nodes_of.push(req.node_id);
-        requests.push((items.len(), req.request_id.clone()));
-        let front = model.front_request() == Some(req.request_id.as_str());
-        items.push(Item::Permission(card(
-            model,
-            req,
-            front,
-            ctx.ui.asks_open.contains(&req.request_id),
-            &ctx.clock,
-        )));
+    if let Some(folder) = folder {
+        let ask = folder_ask(model, folder);
+        nodes_of.push(Some(ask.from));
+        items.push(ask.item);
     }
 
     items.shrink_to_fit();
@@ -499,30 +566,24 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
         Some(n) => n.content.title.clone(),
         None => named.cloned(),
     };
-    let unnamed = if is_branch {
-        slug("")
-    } else {
-        "New chat".to_string()
-    };
     let own = line.first().into_iter().flat_map(|s| &s.nodes);
     let own: Vec<&Node> = own.map(|&i| &model.nodes[i]).collect();
-    let first_msg = first_message(&own);
     let title = stored.unwrap_or_else(|| {
         if is_branch {
             "Branch".to_string()
         } else {
-            first_msg.clone().unwrap_or(unnamed)
+            first_message(&own).unwrap_or_else(|| "New chat".to_string())
         }
     });
-    let branch = if kind == pane::WindowKind::Chat {
-        "main".to_string()
-    } else {
-        slug(
-            (named.map(String::as_str))
-                .or(first_msg.as_deref())
-                .unwrap_or(&title),
-        )
+    let name_of = |line: WinId| {
+        if kind == pane::WindowKind::Chat && line == id {
+            return "main".to_string();
+        }
+        let thread = ctx.threads.iter().find(|t| t.head == line as NodeId);
+        branch_label(ctx, thread.expect("every line is a thread"))
     };
+    let branch = name_of(id);
+    let writing_to = name_of(on_line);
     let composer = composer(
         ctx,
         id,
@@ -534,7 +595,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
                 .then(|| own.first().and_then(|n| n.parent_id))
                 .flatten(),
         },
-        &branch,
+        &writing_to,
         items.is_empty() && kind.look().asks_first,
     );
     let win = Win {
@@ -554,6 +615,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
             || (model.first_mode(), Driver::Claude),
             |w| (model.permission_mode(w.head), model.driver_of(w.tip)),
         )),
+        unsent: (visible_nodes.last()).is_none_or(|n| n.status == NodeStatus::Draft),
         scroll_end: true,
         branch: Some(branch),
         pane: Some(kind),
@@ -597,6 +659,12 @@ fn now_on(ctx: &Ctx, n: &Node, next: Option<&Node>) -> Option<String> {
     let account = model.accounts.iter().find(|a| a.id == n.account_id);
     let name = account.map_or_else(|| "another agent".into(), |a| plain_line(&a.name));
     let reply = next.filter(|r| r.parent_id == Some(n.id));
+    let previous_note = before.and_then(|b| b.content.session_note);
+    let note = reply
+        .and_then(|r| r.content.session_note)
+        .filter(|&note| Some(note) != previous_note)
+        .and_then(session_note_words)
+        .map(str::to_string);
     let replayed = reply.and_then(|r| r.content.replayed.as_ref());
     let left_out = replayed.map_or(0, |r| r.left_out);
     let views = replayed.map_or(&[][..], |r| &r.views_left_out);
@@ -614,8 +682,26 @@ fn now_on(ctx: &Ctx, n: &Node, next: Option<&Node>) -> Option<String> {
         1 => Some(format!("linked View not sent along: {names}")),
         _ => Some(format!("linked Views not sent along: {names}")),
     };
-    let says: Vec<String> = moved.into_iter().chain(cut).chain(views).collect();
+    let says: Vec<String> = moved
+        .into_iter()
+        .chain(note)
+        .chain(cut)
+        .chain(views)
+        .collect();
     (!says.is_empty()).then(|| says.join(" \u{b7} "))
+}
+
+fn session_note_words(note: SessionNote) -> Option<&'static str> {
+    match note {
+        SessionNote::Rewound => {
+            Some("in a new session: the terminal went back to an earlier message")
+        }
+        SessionNote::StillWorks => {
+            Some("in a new session: the old one still works in the background")
+        }
+        SessionNote::Unread => Some("messages from the terminal may be missing here"),
+        SessionNote::Unknown => None,
+    }
 }
 
 fn with_coming(n: &Node) -> Cow<'_, Node> {
@@ -638,19 +724,19 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
     let drawn = with_coming(n);
     let pieces = reply_pieces(&drawn.content, instead);
     let mut attachments: Vec<Attachment> = (n.content.tools.iter())
-        .filter_map(|t| attach_kind(t.kind))
-        .map(|kind| Attachment {
-            kind,
-            opens: None,
-            active: false,
-        })
+        .filter(|t| attach_kind(t.kind).is_some())
+        .map(|_| Attachment { opens: None })
         .collect();
     let last = pieces.len() - 1;
     let untouched = ctx.untouched(n);
+    let fixes = model.formula_fixes(n);
     let mut said: Vec<(usize, Item)> = (pieces.into_iter().enumerate())
         .map(|(k, (at, text))| {
+            let blocks = parsed(n.id, k, text, streaming && k == last, untouched);
+            let fixes = fixes.filter(|_| !ui::formulas_in(blocks.iter()).is_empty());
             let it = Item::Assistant {
-                blocks: parsed(n.id, k, text, streaming && k == last, untouched),
+                fixes: fixes.map(|fixes| shown_fixes(ctx, n.id, fixes)),
+                blocks,
                 attachments: std::mem::take(&mut attachments),
                 streaming,
                 after: Default::default(),
@@ -683,6 +769,22 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
         shells,
         &ctx.clock,
     )
+}
+
+fn shown_fixes(
+    ctx: &Ctx,
+    node: NodeId,
+    fixes: &[(SharedString, ui::FormulaFix)],
+) -> ui::FormulaFixes {
+    let written = &ctx.ui.formulas_as_written;
+    (fixes.iter().cloned())
+        .map(|(source, mut fix)| {
+            if let ui::FormulaFix::Fixed { as_written, .. } = &mut fix {
+                *as_written = written.contains(&(node, source.to_string()));
+            }
+            (source, fix)
+        })
+        .collect()
 }
 
 fn put_compactions(said: &mut Vec<(usize, Item)>, n: &Node, runs: bool, who: &str) {
@@ -756,6 +858,44 @@ fn said_since(n: &Node) -> Option<context::Since> {
     (c.context_tokens.map(context::Since::All)).or_else(|| chat().map(context::Since::Chat))
 }
 
+fn same_model_since<'a>(
+    model: &'a Model,
+    report: &clerse_protocol::ContextUsage,
+    tip: Option<&'a Node>,
+    node: impl Fn(NodeId) -> Option<&'a Node>,
+) -> bool {
+    let Some(told) = node(report.node_id) else {
+        return true;
+    };
+    let account = told.account_id;
+    let name = |id: &str| model_display(&model.accounts, account, id);
+    let since: Vec<&Node> = std::iter::successors(tip, |n| n.parent_id.and_then(&node))
+        .take_while(|n| n.id != told.id)
+        .filter(|n| n.status != NodeStatus::Draft)
+        .collect();
+    let mut answers = since.iter().filter(|n| n.role == Role::Assistant);
+    let answered = answers.find_map(|n| n.content.model.as_deref());
+    let sent = (since.iter()).find(|n| n.role == Role::User && !n.content.woken);
+    let ran = sent.and_then(|n| {
+        let picked = n.content.model.as_deref();
+        picked.or_else(|| default_model(model, account))
+    });
+    let ran_other = |ran: &str| {
+        let request = told.parent_id.and_then(&node);
+        let before = request.and_then(|n| n.content.model.as_deref());
+        size_in_brackets(ran) != size_in_brackets(before.unwrap_or(&report.model))
+            || is_other_model(&model.accounts, account, ran, before, &report.model)
+    };
+    since.first().is_none_or(|n| n.account_id == account)
+        && answered.is_none_or(|now| name(now) == name(&report.model))
+        && !ran.is_some_and(ran_other)
+}
+
+fn size_in_brackets(model: &str) -> Option<&str> {
+    let (_, size) = model.split_once('[')?;
+    size.split(']').next()
+}
+
 fn composer(
     ctx: &Ctx,
     id: WinId,
@@ -780,6 +920,15 @@ fn composer(
         .find_map(|n| Some((*n, said_since(n)?)));
     let now = (snapshot.zip(since)).and_then(|(u, (_, s))| context::brought_up(u, s));
     let snapshot = now.as_ref().or(snapshot);
+    let node = |id| ctx.index.get(&id).map(|&i| &model.nodes[i]);
+    let tip = daemon.and_then(|w| node(w.tip));
+    let sent = tip.map_or_else(Default::default, |tip| {
+        crate::state::inherited_options(tip.id, node)
+    });
+    let limit = snapshot.and_then(|u| {
+        (u.auto_compact_threshold)
+            .filter(|_| same_model_since(model, u, nodes.last().copied(), node))
+    });
     let fill = since.and_then(|(n, s)| match s {
         context::Since::All(tokens) => Some((n, tokens)),
         context::Since::Chat(_) => None,
@@ -793,14 +942,19 @@ fn composer(
     let alike = || newest_context(model, fill?.0.content.model.as_deref()?);
     let sized = snapshot.or_else(alike);
     let window = sized.map_or(CONTEXT_MAX, |u| u.max_tokens as f64);
-    let node = |id| ctx.index.get(&id).map(|&i| &model.nodes[i]);
     let linked = daemon.map_or(0, |w| viewer::linked_tokens(model, node, w.head, w.tip));
     let selected = ctx.selected_win == Some(id);
-    let sent = nodes.last().map_or_else(Default::default, |tip| {
-        crate::state::inherited_options(tip.id, node)
+    let (model_id, label) = thread_model_label(ctx, tip, nodes, sent.model);
+    let told = match snapshot {
+        Some(u) => node(u.node_id).map(|n| (n.account_id, u.model.as_str())),
+        None => fill.and_then(|(n, _)| Some((n.account_id, n.content.model.as_deref()?))),
+    };
+    let heading = told.filter(|(_, id)| !id.is_empty()).map(|(account, id)| {
+        let name = model_display(&model.accounts, account, id);
+        with_account(&model.accounts, account, name)
     });
-    let (model_id, label) = thread_model_label(ctx, nodes, sent.model);
-    let mut context = context_data(snapshot, tokens, linked, window as u64, &label);
+    let heading = heading.as_ref().unwrap_or(&label);
+    let mut context = context_data(snapshot, limit, tokens, linked, window as u64, heading);
     let passed =
         |u: &&clerse_protocol::ContextUsage| nodes.last().is_none_or(|n| n.id != u.node_id);
     let open = ctx.ui.context_open == Some(line);
@@ -831,9 +985,21 @@ fn composer(
         context: context.into(),
         model: label,
         model_id,
-        effort: (sent.effort.as_deref()).map_or_else(String::new, super::effort_label),
+        effort: (sent.effort.as_deref())
+            .filter(|_| !nodes.is_empty())
+            .map_or_else(String::new, super::effort_label),
         agents: agents_a_stop_ends(model, nodes),
+        repos: repos_shown(model, line as NodeId),
     }
+}
+
+fn repos_shown(model: &Model, chat: NodeId) -> Option<std::rc::Rc<[Folder]>> {
+    let folder = |r: &Repo| Folder {
+        path: r.path.clone().into(),
+        there: r.there,
+    };
+    let repos = model.repos_shown(Some(chat).filter(|c| *c != NO_CHAT))?;
+    Some(repos.iter().map(folder).collect())
 }
 
 pub(super) fn newest_context<'a>(

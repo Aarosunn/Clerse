@@ -1,5 +1,7 @@
+use super::unsent::{App, app, chat, finds, left, select};
 use super::*;
-use clerse_protocol::{Author, ChatDescribed, ErrorCode, RpcError};
+use clerse_protocol::{AttachmentInput, AttachmentKind, Author, ChatDescribed, ErrorCode};
+use clerse_protocol::{NodeStatus, RpcError};
 
 fn update(description: &str) -> Call {
     Call::ChatUpdate {
@@ -129,7 +131,7 @@ fn enter_on_the_focused_row_opens_the_field(cx: &mut TestAppContext) {
     let focus = wb.read_with(cx, |t, cx| {
         t.windows[&1].read(cx).about_focus().expect("a row")
     });
-    cx.update(|w, _| w.focus(&focus));
+    cx.update(|w, cx| w.focus(&focus, cx));
     cx.simulate_keystrokes("enter");
     assert!(editing(&wb, cx));
 }
@@ -206,9 +208,7 @@ fn a_press_inside_a_window_but_outside_the_field_saves_it(cx: &mut TestAppContex
     let field = wb.read_with(cx, |t, cx| {
         t.about_edit.as_ref().unwrap().editor.read(cx).bounds
     });
-    let body = wb.read_with(cx, |t, _| {
-        t.anchors.borrow()[&crate::chat::window::Anchor::Body(1)]
-    });
+    let body = cx.debug_bounds("body-1").unwrap();
     let at = point(body.center().x, body.bottom() - px(30.));
     assert!(!field.contains(&at) && body.contains(&at));
     click(cx, at);
@@ -275,4 +275,259 @@ fn a_tall_field_stops_growing_and_scrolls(cx: &mut TestAppContext) {
     let taller = lines(cx, 12);
     assert!(editing(&wb, cx));
     assert_eq!(taller, tall, "capped: more lines scroll inside the field");
+}
+
+const OLD: &str = "The old description";
+const MESSAGE: &str = "please fix the login page";
+
+fn with_message<'a>(cx: &'a mut TestAppContext, about: &str) -> App<'a> {
+    let mut nodes = chat(NodeStatus::Done);
+    nodes[0].content.description = Some(about.into()).filter(|t: &String| !t.is_empty());
+    nodes.push(said(4, None, Role::User, "another chat"));
+    nodes.push(said(5, Some(4), Role::Assistant, "ok"));
+    let (wb, cx) = app(cx, nodes);
+    select(&wb, cx, 2);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input(MESSAGE);
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    sent(&wb, cx);
+    (wb, cx)
+}
+
+fn press_e(cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes("shift-e");
+    draw(cx);
+}
+
+fn shown(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
+    draw(cx);
+    box_text(wb, cx)
+}
+
+fn turn(node_id: NodeId, prompt: &str) -> Call {
+    Call::TurnSend {
+        node_id,
+        prompt: prompt.into(),
+        options: Default::default(),
+        attachments: vec![],
+        goes_on: true,
+    }
+}
+
+#[gpui::test]
+fn e_shows_the_description_and_then_the_unsent_message_is_back(cx: &mut TestAppContext) {
+    for old in [OLD, ""] {
+        let (wb, cx) = with_message(cx, old);
+        press_e(cx);
+        assert_eq!(shown(&wb, cx), old);
+        cx.simulate_input(" and more");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(shown(&wb, cx), MESSAGE, "after Esc");
+        assert_eq!(sent(&wb, cx), vec![]);
+
+        press_e(cx);
+        assert_eq!(shown(&wb, cx), old, "Esc gave up what was typed");
+        cx.simulate_input(" and more");
+        cx.simulate_keystrokes("enter");
+        let new = format!("{old} and more");
+        assert_eq!(sent(&wb, cx), vec![update(new.trim())]);
+        assert_eq!(shown(&wb, cx), MESSAGE, "after Enter");
+
+        cx.simulate_keystrokes("enter enter");
+        assert_eq!(sent(&wb, cx), vec![turn(2, MESSAGE)]);
+        assert_eq!(shown(&wb, cx), "");
+    }
+}
+
+#[gpui::test]
+fn esc_leaves_no_description_in_an_empty_box(cx: &mut TestAppContext) {
+    let (wb, cx) = open_about(cx);
+    describe(&wb, cx, OLD);
+    press_e(cx);
+    assert_eq!(shown(&wb, cx), OLD);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(shown(&wb, cx), "");
+}
+
+#[gpui::test]
+fn a_file_of_the_unsent_message_waits_with_it(cx: &mut TestAppContext) {
+    let (wb, cx) = with_message(cx, OLD);
+    let file = |name: &str| AttachmentInput {
+        kind: AttachmentKind::File,
+        name: name.into(),
+        media_type: None,
+        data: "a file".into(),
+    };
+    let files = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let files = &t.live_ref().unwrap().model.attachments;
+            files.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
+        })
+    };
+    let attach = |cx: &mut VisualTestContext, name: &str| {
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| l.model.attach(file(name)));
+        });
+    };
+    attach(cx, "notes.txt");
+    press_e(cx);
+    assert_eq!(files(cx), Vec::<String>::new());
+    attach(cx, "late.txt");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(files(cx), ["notes.txt", "late.txt"]);
+    assert_eq!(shown(&wb, cx), MESSAGE);
+}
+
+#[gpui::test]
+fn the_model_picked_for_the_unsent_message_outlives_the_description(cx: &mut TestAppContext) {
+    let (wb, cx) = with_message(cx, OLD);
+    let model = clerse_theme::components::PickAt::Model(1);
+    super::composer::pick_model(&wb, cx, 1, model);
+    let before = left(&wb, cx);
+    assert_eq!(before.len(), 2, "the message and the pick: {before:?}");
+    cx.simulate_keystrokes("escape");
+    press_e(cx);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    sent(&wb, cx);
+    wb.update(cx, |t, _| {
+        let m = &mut t.live_mut().unwrap().model;
+        m.on_response(&update(OLD), Ok(json!(m.nodes[0])));
+    });
+    assert_eq!(left(&wb, cx), before);
+}
+
+#[gpui::test]
+fn a_message_that_comes_back_meanwhile_stays_out_of_the_description(cx: &mut TestAppContext) {
+    let (wb, cx) = with_message(cx, OLD);
+    press_e(cx);
+    wb.update(cx, |t, cx| t.return_to_box(1, "queued".into(), cx));
+    assert_eq!(shown(&wb, cx), OLD);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(sent(&wb, cx), vec![update(OLD)]);
+    assert_eq!(shown(&wb, cx), format!("queued\n\n{MESSAGE}"));
+}
+
+#[gpui::test]
+fn a_description_that_is_not_taken_stays_and_the_message_waits_on(cx: &mut TestAppContext) {
+    let (wb, cx) = with_message(cx, "");
+    press_e(cx);
+    let long = "a".repeat(201);
+    paste(cx, &long);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(sent(&wb, cx), vec![]);
+    assert_eq!(shown(&wb, cx), long);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(shown(&wb, cx), MESSAGE);
+}
+
+#[gpui::test]
+fn another_chat_gets_its_own_text_and_not_the_description(cx: &mut TestAppContext) {
+    let (wb, cx) = with_message(cx, OLD);
+    press_e(cx);
+    cx.simulate_input(", half");
+    select(&wb, cx, 5);
+    assert_eq!(shown(&wb, cx), "");
+    cx.simulate_input("for the other");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(sent(&wb, cx), vec![turn(5, "for the other")]);
+    select(&wb, cx, 2);
+    assert_eq!(shown(&wb, cx), MESSAGE);
+    cx.simulate_keystrokes("escape");
+    press_e(cx);
+    assert_eq!(shown(&wb, cx), format!("{OLD}, half"), "typed and not lost");
+}
+
+#[gpui::test]
+fn a_click_beside_the_box_keeps_half_a_description_for_the_next_e(cx: &mut TestAppContext) {
+    let (wb, cx) = with_message(cx, OLD);
+    let leave = |cx: &mut VisualTestContext| {
+        wb.update_in(cx, Workbench::leave_box);
+    };
+    press_e(cx);
+    leave(cx);
+    assert_eq!(shown(&wb, cx), MESSAGE);
+    assert_eq!(left(&wb, cx).len(), 1, "an unchanged one is not kept");
+    press_e(cx);
+    cx.simulate_input(", half");
+    leave(cx);
+    assert_eq!(shown(&wb, cx), MESSAGE);
+    let all = left(&wb, cx);
+    press_e(cx);
+    assert_eq!(shown(&wb, cx), format!("{OLD}, half"));
+    cx.simulate_keystrokes("escape");
+    press_e(cx);
+    assert_eq!(shown(&wb, cx), OLD);
+
+    let (wb, cx) = with_message(cx, OLD);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("ctrl-a backspace escape");
+    finds(&wb, cx, all);
+    assert_eq!(shown(&wb, cx), format!("{OLD}, half"));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(shown(&wb, cx), MESSAGE);
+}
+
+#[gpui::test]
+fn the_next_app_has_the_description_and_the_message_behind_it(cx: &mut TestAppContext) {
+    let (wb, cx) = with_message(cx, OLD);
+    press_e(cx);
+    cx.simulate_input(", half");
+    let all = left(&wb, cx);
+    assert_eq!(all.len(), 2, "{all:?}");
+
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    finds(&wb, cx, all);
+    assert_eq!(shown(&wb, cx), format!("{OLD}, half"));
+    assert_eq!(left(&wb, cx).len(), 2);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(sent(&wb, cx), vec![update(&format!("{OLD}, half"))]);
+    assert_eq!(shown(&wb, cx), MESSAGE);
+}
+
+#[gpui::test]
+fn a_message_that_was_sent_after_all_leaves_from_behind_the_description(cx: &mut TestAppContext) {
+    let (wb, cx) = with_message(cx, OLD);
+    let all = left(&wb, cx);
+    let mut nodes = chat(NodeStatus::Done);
+    nodes[0].content.description = Some(OLD.into());
+    let (wb, cx) = app(cx, nodes);
+    finds(&wb, cx, all);
+    assert_eq!(shown(&wb, cx), MESSAGE);
+    press_e(cx);
+    let node = said(6, Some(2), Role::User, MESSAGE);
+    turn_ends(&wb, cx, Event::NodeCreated { node });
+    assert_eq!(shown(&wb, cx), OLD);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(shown(&wb, cx), "");
+}
+
+#[gpui::test]
+fn up_brings_no_message_into_the_description(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Streaming));
+    select(&wb, cx, 2);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("held");
+    cx.simulate_keystrokes("enter escape");
+    press_e(cx);
+    let queued = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.queue.paragraphs(1));
+    assert_eq!(queued(cx), ["held"]);
+    cx.simulate_keystrokes("up");
+    assert_eq!(shown(&wb, cx), "");
+    assert_eq!(queued(cx), ["held"]);
+    cx.simulate_keystrokes("escape enter up");
+    assert_eq!(shown(&wb, cx), "held", "Up is for messages again");
+}
+
+#[gpui::test]
+fn another_workspace_does_not_see_the_description(cx: &mut TestAppContext) {
+    let (wb, cx) = with_message(cx, OLD);
+    press_e(cx);
+    cx.simulate_input(", half");
+    open_workspace(&wb, cx, 2, &[]);
+    assert_eq!(shown(&wb, cx), "");
+    let armed = |t: &Workbench| t.live_ref().unwrap().model.desc_armed;
+    assert_eq!(wb.read_with(cx, |t, _| armed(t)), None);
 }

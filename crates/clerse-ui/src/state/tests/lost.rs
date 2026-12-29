@@ -250,6 +250,7 @@ fn an_archived_canvas_a_setting_and_a_collection_wait_for_the_daemon() {
         project_id: 2,
         collection_id: None,
         state: Some(ItemState::Archived),
+        rules_go: None,
     };
     assert!(next.contains(&archived), "{next:?}");
     assert_eq!(m.projects[1].state, ItemState::Archived);
@@ -347,6 +348,7 @@ fn nothing_a_cli_may_do_is_sent_again() {
         Call::AllowRuleDelete { rule_id: 1 },
         Call::FolderAnswer {
             project_id: 1,
+            path: None,
             driver: Driver::Claude,
             answer: clerse_protocol::FolderChoice::Yes,
             seen: None,
@@ -435,12 +437,64 @@ fn a_lost_click_is_said_only_if_it_was_not_done() {
 }
 
 #[test]
+fn a_lost_wipe_and_a_lost_undo_are_said_and_not_sent_again() {
+    let calls = [
+        Call::ChatWipe { node_id: 1 },
+        Call::ChatUnwipe { wipe_id: 1 },
+        Call::WipeList {},
+    ];
+    let mut m = model();
+    go_out(&mut m, 1, &calls);
+    breaks(&mut m, 1, &calls);
+    let mut sent = m.on_connected();
+    let lists = [
+        (Call::ProjectList {}, json!([project(1, "a")])),
+        (NODES, json!(m.nodes)),
+    ];
+    for (list, value) in lists {
+        sent.extend(m.on_response(&list, Ok(value)));
+    }
+    assert!(!sent.iter().any(|call| calls.contains(call)), "{sent:?}");
+    let said = "connection lost — may not be done: wipe a chat, bring back a wiped chat";
+    assert_eq!(m.status, said);
+}
+
+#[test]
+fn a_lost_answer_about_a_folder_is_looked_for_at_that_folder() {
+    let of_project = json!({"project_id": 1, "path": "/tmp/a", "answer": "no"});
+    let of_repo = |answer: &str| json!({"path": "/repo", "answer": answer});
+    let undone = "connection lost — not done: your answer about the folder";
+    for (path, list, says) in [
+        (Some("/repo"), json!([of_project]), undone),
+        (Some("/repo"), json!([of_project, of_repo("yes")]), undone),
+        (Some("/repo"), json!([of_repo("no")]), ""),
+        (None, json!([of_repo("no")]), undone),
+        (None, json!([of_project]), ""),
+    ] {
+        let mut m = model();
+        let answer = [Call::FolderAnswer {
+            project_id: 1,
+            path: path.map(str::to_owned),
+            driver: Driver::Claude,
+            answer: clerse_protocol::FolderChoice::No,
+            seen: None,
+        }];
+        go_out(&mut m, 1, &answer);
+        breaks(&mut m, 1, &answer);
+        connect_again(&mut m);
+        m.on_response(&Call::FolderList {}, Ok(list.clone()));
+        assert_eq!(m.status, says, "{path:?} in {list}");
+    }
+}
+
+#[test]
 fn a_step_that_does_more_than_set_values_does_not_go_again_in_part() {
     let mut m = model();
     let update = Call::ProjectUpdate {
         project_id: 1,
         collection_id: None,
         state: Some(ItemState::Archived),
+        rules_go: None,
     };
     let mixed = vec![update, Call::ViewDelete { view_id: 7 }];
     let calls = m.act("mixed", vec![], mixed);
@@ -540,4 +594,96 @@ fn a_daemon_that_does_not_read_is_said_until_it_does() {
     m.on_closed("gone");
     connect_again(&mut m);
     assert_ne!(m.status, said);
+}
+
+fn new_project(m: &mut Model) -> Vec<Call> {
+    m.menu_click(Click::New);
+    let sent = press(m, &["w", "e", "b", "enter"]);
+    let create = Call::ProjectCreate {
+        name: Some("web".into()),
+        collection_id: None,
+    };
+    assert_eq!(sent, [create]);
+    sent
+}
+
+fn blank(id: i64, name: &str) -> Project {
+    let mut p = project(id, name);
+    p.home = Some(p.path.clone());
+    p
+}
+
+fn creates(calls: &[Call]) -> bool {
+    (calls.iter()).any(|c| matches!(c, Call::ProjectCreate { .. }))
+}
+
+#[test]
+fn a_new_project_that_was_made_as_the_connection_broke_is_there_once() {
+    for told_before in [false, true] {
+        let mut m = hub();
+        let sent = new_project(&mut m);
+        go_out(&mut m, 1, &sent);
+        let made = blank(3, "web");
+        if told_before {
+            m.apply(Event::ProjectUpdated {
+                project: made.clone(),
+            });
+        }
+        breaks(&mut m, 1, &sent);
+        assert!(!creates(&m.on_connected()));
+        let list = json!([project(1, "a"), project(2, "b"), made]);
+        assert!(!creates(&m.on_response(&Call::ProjectList {}, Ok(list))));
+        let named = m.projects.iter().filter(|p| p.name == "web").count();
+        assert_eq!(named, 1);
+        assert_eq!((toast(&m), m.menu.text.as_str()), ("", ""));
+    }
+}
+
+#[test]
+fn a_new_project_that_was_not_made_is_said_and_its_name_is_in_the_field_again() {
+    let same_name = [
+        blank(2, "web"),
+        project(3, "web"),
+        blank(3, "something else"),
+    ];
+    for other in same_name {
+        let mut m = hub();
+        m.projects = vec![project(1, "a"), blank(2, "web")];
+        let sent = new_project(&mut m);
+        go_out(&mut m, 1, &sent);
+        breaks(&mut m, 1, &sent);
+        assert_eq!(m.menu.text, "", "nobody knows yet");
+        assert!(!creates(&m.on_connected()));
+        let mut list = vec![project(1, "a"), blank(2, "web")];
+        list.retain(|p| p.id != other.id);
+        list.push(other);
+        assert!(!creates(
+            &m.on_response(&Call::ProjectList {}, Ok(json!(list)))
+        ));
+        assert_eq!(toast(&m), "connection lost — not done: add a canvas");
+        assert_eq!(m.menu.text, "web");
+        assert_eq!(press(&mut m, &["enter"]), sent);
+    }
+}
+
+#[test]
+fn a_new_project_without_a_daemon_keeps_its_name_in_the_field() {
+    let mut m = hub();
+    m.on_disconnected("gone");
+    let sent = new_project(&mut m);
+    assert_eq!(not_sent(&mut m, &sent), [false]);
+    assert_eq!((toast(&m), m.menu.text.as_str()), ("not connected", "web"));
+    assert!(!creates(&m.on_connected()));
+
+    let mut m = hub();
+    let sent = new_project(&mut m);
+    go_out(&mut m, 1, &sent);
+    m.on_never_written(1, &sent[0]);
+    m.on_closed("gone");
+    assert_eq!(m.menu.text, "web");
+    assert!(!creates(&m.on_connected()));
+    let list = json!([project(1, "a"), project(2, "b")]);
+    m.on_response(&Call::ProjectList {}, Ok(list));
+    assert_eq!(toast(&m), "connection lost — not done: add a canvas");
+    assert_eq!(press(&mut m, &["enter"]), sent);
 }

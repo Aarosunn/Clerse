@@ -16,6 +16,7 @@ pub(crate) async fn run_daemon(run: &RealRun) -> (Handle, Client) {
     let daemon = start(Config {
         socket: socket.clone(),
         db_path: run.dir().join("data/clerse.db"),
+        clerse_home: run.dir().join("clerse-home"),
         claude_bin: run.claude_bin().to_owned(),
         codex_bin: None,
         find_agy: std::sync::Arc::new(|| None),
@@ -67,12 +68,16 @@ impl Client {
             .await
             .expect("connect to the daemon")
             .into_split();
-        Client {
+        let mut c = Client {
             lines: BufReader::new(rd).lines(),
             wr,
             next_id: 1,
             events: VecDeque::new(),
-        }
+        };
+        let key = clerse_protocol::read_key(&clerse_protocol::key_path(socket));
+        let key = key.expect("the key of the daemon");
+        c.call("daemon.version", json!({"key": key})).await;
+        c
     }
 
     async fn next(&mut self) -> Option<ServerMsg> {
@@ -112,7 +117,7 @@ impl Client {
                 Some(ServerMsg::Response(r)) => {
                     return Err(format!("answer to request {} while waiting for {id}", r.id));
                 }
-                Some(ServerMsg::Event(e)) => self.events.push_back(*e),
+                Some(ServerMsg::Event(e)) => self.events.push_back(e.event),
                 None => return Err(format!("{method}: the daemon closed the connection")),
             }
         }
@@ -163,6 +168,19 @@ impl Client {
         .await
     }
 
+    pub(crate) async fn wrote(&mut self, id: i64, bytes: usize, wait: Duration) -> bool {
+        let mut seen = 0;
+        self.wait_for(wait, |e| match e {
+            Event::AssistantDelta { node_id, text, .. } if node_id == id => {
+                seen += text.len();
+                (seen >= bytes).then_some(())
+            }
+            _ => None,
+        })
+        .await
+        .is_some()
+    }
+
     pub(crate) async fn aside_ended(&mut self, id: i64, wait: Duration) -> Option<Aside> {
         self.wait_for(wait, |e| match e {
             Event::AsideUpdated { aside }
@@ -185,7 +203,7 @@ impl Client {
                 let event = match self.events.pop_front() {
                     Some(e) => e,
                     None => match self.next().await? {
-                        ServerMsg::Event(e) => *e,
+                        ServerMsg::Event(e) => e.event,
                         ServerMsg::Response(_) => continue,
                     },
                 };

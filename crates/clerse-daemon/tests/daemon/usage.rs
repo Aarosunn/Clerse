@@ -27,13 +27,10 @@ async fn a_resent_turn_costs_only_its_own_total_and_an_unknown_base_makes_it_unk
         "base = a1's session total"
     );
 
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
-    let n = db
-        .execute(
-            "UPDATE nodes SET content_json = json_remove(content_json, '$.session_cost_usd') WHERE id IN (?1, ?2)",
-            [a1, a3],
-        )
-        .unwrap();
+    let n = env.db().change(
+        "UPDATE nodes SET content_json = json_remove(content_json, '$.session_cost_usd') WHERE id IN (?1, ?2)",
+        [a1, a3],
+    );
     assert_eq!(n, 2);
     let a4 = resend_id(&mut c, u2).await;
     c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a4))
@@ -209,6 +206,28 @@ async fn rate_limit_event_updates_the_accounts_limits_and_notifies_every_client(
     env.restart().await;
     let mut c = env.client().await;
     assert_eq!(c.call("usage.limits", json!({})).await, json!([usage]));
+}
+
+#[tokio::test]
+async fn the_cost_days_are_those_of_the_named_zone_and_of_the_offset_for_an_unknown_name() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (west, east) = (("Pacific/Pago_Pago", -660), ("Pacific/Kiritimati", 840));
+    let pairs = ["Mars/Olympus", "Etc/Unknown"].map(|unknown| {
+        [
+            ((west.0, east.1), (unknown, east.1)),
+            ((unknown, west.1), (east.0, west.1)),
+        ]
+    });
+    for (earlier, later) in pairs.into_iter().flatten() {
+        let mut last_day = async |(tz, tz_offset_min)| {
+            let of = json!({"days": 1, "tz": tz, "tz_offset_min": tz_offset_min});
+            let report = c.call("usage.cost", of).await;
+            report["days"][0]["day"].as_str().unwrap().to_owned()
+        };
+        let (a, b) = (last_day(earlier).await, last_day(later).await);
+        assert!(a < b, "{earlier:?}: {a}, {later:?}: {b}");
+    }
 }
 
 #[tokio::test]

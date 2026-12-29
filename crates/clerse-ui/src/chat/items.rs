@@ -9,7 +9,7 @@ use gpui::{AnyElement, App, IntoElement, MouseButton, SharedString, Window, div,
 use super::live::TurnTime;
 use super::slash::{SuggestBody, SuggestView};
 use crate::app::ui_state::{ComposerView, Hit, Menu, Row};
-use crate::canvas::scene::{Dot, Item, ToolGroup, ToolRow, WinId};
+use crate::canvas::scene::{Dot, Item, RowTime, ToolGroup, ToolRow, WinId};
 use crate::derive::rows_shown;
 use crate::state::side_windows::SideKind;
 
@@ -50,7 +50,7 @@ fn tool_mark(s: crate::canvas::scene::ToolState) -> ui::ToolMark {
 
 pub fn tool_view(
     it: &Item,
-    size: f32,
+    (size, agent): (f32, ui::AgentLook),
     key: &str,
     on: Option<ToolHandler>,
     can_open: bool,
@@ -59,7 +59,7 @@ pub fn tool_view(
     let dash = |id: String, finished: bool| -> Option<AnyElement> {
         let on = on.clone().filter(|_| finished)?;
         Some(
-            ui::tool_dash(size)
+            ui::tool_dash(size, agent)
                 .debug_selector({
                     let sel = id.clone();
                     move || sel
@@ -86,7 +86,7 @@ pub fn tool_view(
         row.debug_selector(move || sel)
             .id(SharedString::from(id))
             .cursor_pointer()
-            .hover(|s| s.bg(color(WINDOW_RAISED)))
+            .hover(move |s| s.bg(color(agent.grey(CHAT_RAISED))))
             .on_click(move |_, w, cx| on(click, w, cx))
             .when_some(tip, |d, tip| d.tooltip(ui::text_tip(tip)))
             .into_any_element()
@@ -114,7 +114,7 @@ pub fn tool_view(
     };
     let one = |r: &ToolRow, wrench: Option<u32>| {
         let row = ui::tool_row_warned(
-            size,
+            (size, agent),
             wrench,
             ui::ToolText {
                 lead: &r.verb,
@@ -135,13 +135,14 @@ pub fn tool_view(
     };
     match it {
         Item::Tool(r) if r.verb == "You chose:" => ui::text(size, TEXT_SECONDARY)
+            .whitespace_normal()
             .child(SharedString::from(format!("{} {}", r.verb, r.target)))
             .into_any_element(),
         Item::Tool(r) => one(r, Some(TEXT_HINT)),
         Item::Changed(c) => {
             let r = &c.row;
             ui::tool_row_warned(
-                size,
+                (size, agent),
                 Some(TEXT_HINT),
                 ui::ToolText {
                     lead: &r.verb,
@@ -169,7 +170,7 @@ pub fn tool_view(
             });
             let (counts, note) = summary_end(g);
             let head = ui::tool_row_warned(
-                size,
+                (size, agent),
                 Some(if lit { ACCENT_TEXT } else { TEXT_HINT }),
                 ui::ToolText {
                     lead: &g.lead,
@@ -181,7 +182,7 @@ pub fn tool_view(
                 tool_mark(g.state),
                 mark,
             )
-            .when(lit, |d| d.bg(color(WINDOW_RAISED)));
+            .when(lit, |d| d.bg(color(agent.grey(CHAT_RAISED))));
             let head = line(
                 head,
                 format!("tools-{key}"),
@@ -200,7 +201,7 @@ pub fn tool_view(
             div().w_full().child(head).children(rows).into_any_element()
         }
         Item::Plan(_) | Item::PlanNote { .. } => {
-            plan_line(size, it.plan_note().unwrap_or_default(), key, on)
+            plan_line((size, agent), it.plan_note().unwrap_or_default(), key, on)
         }
         Item::Stopped(t) => ui::stopped_row(size, t.as_deref()).into_any_element(),
         Item::Quiet(text) => {
@@ -211,7 +212,7 @@ pub fn tool_view(
         }
         Item::Failed { why, more } => {
             let retry = on.map(|on| {
-                ui::failed_retry(size)
+                ui::failed_retry(size, agent)
                     .id(SharedString::from(format!("retry-{key}")))
                     .debug_selector(|| "retry".to_string())
                     .tooltip(ui::text_tip(RETRY_TIP))
@@ -227,16 +228,22 @@ pub fn tool_view(
         Item::Woken(text) => {
             ui::shell_news(size / TOOL_ROW_TYPE, text.clone(), div()).into_any_element()
         }
-        Item::NowOn(text) => ui::account_line(size / TOOL_ROW_TYPE, text.clone())
+        Item::Repos { words, .. } => {
+            let named = format!("repos-{key}: {words}");
+            ui::account_line(size / TOOL_ROW_TYPE, words.clone(), agent)
+                .debug_selector(|| named)
+                .into_any_element()
+        }
+        Item::NowOn(text) => ui::account_line(size / TOOL_ROW_TYPE, text.clone(), agent)
             .debug_selector(|| "now-on".to_string())
             .into_any_element(),
-        Item::Compacted(text) => ui::account_line(size / TOOL_ROW_TYPE, text.clone())
+        Item::Compacted(text) => ui::account_line(size / TOOL_ROW_TYPE, text.clone(), agent)
             .debug_selector(|| "compacted".to_string())
             .into_any_element(),
         Item::ShellRights { shell, text } => {
             let shell = *shell;
             let stop = on.map(|on| {
-                ui::quiet_button(format!("rights-stop-{shell}"), "Stop", SHELL_TELL)
+                ui::quiet_button(format!("rights-stop-{shell}"), "Stop", SHELL_TELL, agent)
                     .mr(u(-8.))
                     .on_click(move |_, w, cx| on(ToolClick::StopShell(shell), w, cx))
             });
@@ -249,7 +256,7 @@ pub fn tool_view(
                     0 | 1 => "Stop".to_owned(),
                     n => format!("Stop {n} agents"),
                 };
-                ui::quiet_button("agents-rights-stop", says, SHELL_TELL)
+                ui::quiet_button("agents-rights-stop", says, SHELL_TELL, agent)
                     .mr(u(-8.))
                     .on_click(move |_, w, cx| on(ToolClick::StopAgents(reply), w, cx))
             });
@@ -260,26 +267,29 @@ pub fn tool_view(
             shell,
             text,
             told,
-            agent,
+            agent: name,
         } => {
             let k = size / TOOL_ROW_TYPE;
             let shell = *shell;
             let end = match on.filter(|_| !told) {
-                Some(on) => {
-                    ui::quiet_button(format!("tell-{shell}"), format!("Tell {agent}"), SHELL_TELL)
-                        .mr(u(-8.))
-                        .on_click(move |_, w, cx| on(ToolClick::TellShell(shell), w, cx))
-                        .into_any_element()
-                }
-                None if *told => ui::shell_told(k, format!("told {agent}")).into_any_element(),
+                Some(on) => ui::quiet_button(
+                    format!("tell-{shell}"),
+                    format!("Tell {name}"),
+                    SHELL_TELL,
+                    agent,
+                )
+                .mr(u(-8.))
+                .on_click(move |_, w, cx| on(ToolClick::TellShell(shell), w, cx))
+                .into_any_element(),
+                None if *told => ui::shell_told(k, format!("told {name}")).into_any_element(),
                 None => div().into_any_element(),
             };
             ui::shell_news(k, text.clone(), end).into_any_element()
         }
         Item::ToolsFolded(tools) => {
             let k = size / TOOL_ROW_TYPE;
-            let (wrenches, _) = wrenches(tools, size, key, on.clone(), can_open);
-            let (tail, _) = tools_tail(tools, size, key, on);
+            let (wrenches, _) = wrenches(tools, (size, agent), key, on.clone(), can_open);
+            let (tail, _) = tools_tail(tools, (size, agent), key, on);
             div()
                 .relative()
                 .w_full()
@@ -309,31 +319,40 @@ fn tool_label(it: &Item) -> String {
     }
 }
 
-fn seconds(time: Option<&str>) -> Option<f32> {
-    time?.strip_suffix('s')?.parse().ok()
-}
-
-fn line_seconds(it: &Item) -> Option<f32> {
+fn rows_of(it: &Item) -> &[ToolRow] {
     match it {
-        Item::Tool(r) => seconds(r.time.as_deref()),
-        Item::ToolGroup(g) => group_seconds(g),
-        _ => None,
+        Item::Tool(r) => std::slice::from_ref(r),
+        Item::ToolGroup(g) => &g.rows,
+        _ => &[],
     }
 }
 
-fn group_seconds(g: &ToolGroup) -> Option<f32> {
-    let of = |r: &ToolRow| seconds(r.time.as_deref());
-    (g.rows.iter().filter_map(of)).reduce(|a, b| a + b)
+fn time_passed<'a>(rows: impl Iterator<Item = &'a ToolRow>) -> String {
+    let mut runs: Vec<(i64, i64)> = rows
+        .filter_map(|r| match r.time {
+            Some(RowTime::Ran { from, to }) => Some((from, to)),
+            _ => None,
+        })
+        .collect();
+    if runs.is_empty() {
+        return String::new();
+    }
+    runs.sort_unstable();
+    let (mut passed, mut counted_to) = (0, i64::MIN);
+    for (from, to) in runs {
+        passed += (to - from.max(counted_to)).max(0);
+        counted_to = counted_to.max(to);
+    }
+    crate::derive::tool_run_time(passed)
 }
 
 fn summary_end(g: &ToolGroup) -> (&str, String) {
     if let Some(r) = g.rows.iter().find(|r| r.state.busy()) {
         return ("", r.note());
     }
-    let time = group_seconds(g).map(|s| format!("{s:.1}s"));
     (
         g.stat.as_deref().unwrap_or_default(),
-        time.unwrap_or_default(),
+        time_passed(g.rows.iter()),
     )
 }
 
@@ -343,12 +362,7 @@ pub fn tail_of(tools: &[Item]) -> (String, ui::ToolMark) {
         Item::ToolGroup(g) => g.state,
         _ => crate::canvas::scene::ToolState::Done,
     };
-    let times: Vec<f32> = tools.iter().filter_map(line_seconds).collect();
-    let time = if times.is_empty() {
-        String::new()
-    } else {
-        format!("{:.1}s", times.iter().sum::<f32>())
-    };
+    let time = time_passed(tools.iter().flat_map(rows_of));
     let failed = tools
         .iter()
         .any(|t| state(t) == crate::canvas::scene::ToolState::Failed);
@@ -362,7 +376,7 @@ pub fn tail_of(tools: &[Item]) -> (String, ui::ToolMark) {
 
 pub fn wrenches(
     tools: &[Item],
-    size: f32,
+    (size, agent): (f32, ui::AgentLook),
     key: &str,
     on: Option<ToolHandler>,
     can_open: bool,
@@ -385,7 +399,7 @@ pub fn wrenches(
             };
             let sel = format!("wrench-{key}-{n}");
             let label = tool_label(t);
-            let w = ui::tool_wrench(k)
+            let w = ui::tool_wrench(k, agent)
                 .id(SharedString::from(sel.clone()))
                 .debug_selector(move || sel);
             match (on.clone(), click) {
@@ -402,14 +416,14 @@ pub fn wrenches(
 
 pub fn tools_tail(
     tools: &[Item],
-    size: f32,
+    (size, agent): (f32, ui::AgentLook),
     key: &str,
     on: Option<ToolHandler>,
 ) -> (AnyElement, f32) {
     let k = size / TOOL_ROW_TYPE;
     let (time, mark) = tail_of(tools);
     let sel = format!("tools-unfold-{key}");
-    let unfold = ui::tool_unfold(k)
+    let unfold = ui::tool_unfold(k, agent)
         .id(SharedString::from(sel.clone()))
         .debug_selector(move || sel)
         .tooltip(ui::text_tip(UNFOLD_TIP));
@@ -421,7 +435,10 @@ pub fn tools_tail(
         None => unfold.into_any_element(),
     };
     let w = ui::tool_tail_w(&time, k);
-    (ui::tool_tail(k, &time, mark, unfold).into_any_element(), w)
+    (
+        ui::tool_tail((k, agent), &time, mark, unfold).into_any_element(),
+        w,
+    )
 }
 
 pub fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>, plain: u32) -> Vec<ui::CodeRun> {
@@ -454,9 +471,10 @@ pub fn syntax_runs(runs: crate::viewer::highlight::Runs<'_>, plain: u32) -> Vec<
 pub fn perm_preview(
     p: &crate::canvas::scene::PermissionCard,
     key: &str,
+    agent: ui::AgentLook,
     on_more: Rc<impl Fn(&mut Window, &mut App) + 'static>,
 ) -> Option<AnyElement> {
-    if p.files.is_empty() && p.details.is_empty() && !p.whole {
+    if p.files.is_empty() && p.details.is_empty() {
         return None;
     }
     let details = p.details.iter().map(|d| d.clone().into()).collect();
@@ -477,7 +495,7 @@ pub fn perm_preview(
                 lang: crate::canvas::scene::CodeLang::of_path(&f.path),
             };
             let id = SharedString::from(format!("ask-rows-{key}-{i}"));
-            ui::diff_preview(id, rows, more)
+            ui::diff_preview(id, rows, more, agent)
         });
         if p.files.len() == 1 && f.path == p.command {
             return diff.unwrap_or_else(gpui::div);
@@ -485,8 +503,7 @@ pub fn perm_preview(
         let counts = (f.added + f.removed > 0).then_some((f.added, f.removed));
         ui::perm_file(f.path.clone(), f.change, counts, diff)
     });
-    let whole = p.whole.then(|| p.command.clone().into());
-    Some(ui::perm_facts(whole, details, files.collect()).into_any_element())
+    Some(ui::perm_facts(details, files.collect()).into_any_element())
 }
 
 struct AskRows {
@@ -526,7 +543,7 @@ impl ui::DiffLines for AskRows {
     fn kind(&self, i: usize) -> ui::DiffKind {
         self.row(i).kind.into()
     }
-    fn number(&self, i: usize) -> (u32, Option<u32>) {
+    fn number(&self, i: usize) -> (Option<u32>, Option<u32>) {
         (self.row(i).number, self.row(i).new_number)
     }
 }
@@ -563,6 +580,8 @@ pub fn hit(h: ComposerHit) -> Option<Hit> {
         | ComposerHit::QueueClear
         | ComposerHit::Chip(_)
         | ComposerHit::Suggest(_)
+        | ComposerHit::BranchHere
+        | ComposerHit::SendAnyway
         | ComposerHit::Press
         | ComposerHit::Type => return None,
         ComposerHit::Attach => Hit::Attach,
@@ -588,17 +607,20 @@ pub fn full_composer(
     let Some(v) = view else {
         return ui::Composer::full(slot, state).on_hit(move |h, w, cx| hit(h, w, cx));
     };
+    let (agent, has_numbers) = (state.agent, state.context.share.is_some());
     let mut c = ui::Composer::full(slot, state)
         .chips(v.chips.clone())
         .cue(v.cue.as_ref().map(|s| SharedString::from(s.clone())))
         .picker(v.picker.clone())
         .on_hit(move |h, w, cx| hit(h, w, cx));
     if let Some(s) = &v.suggest {
-        let (list, at) = suggest_list(s, v.suggest_closing, composer_w, on_hit);
+        let (list, at) = suggest_list(s, v.suggest_closing, agent, composer_w, on_hit);
         c = c.suggest(list, at);
     }
     let mut context = context.clone();
-    context.model = v.model.clone();
+    if !has_numbers {
+        context.model = v.model.clone();
+    }
     c = c.context(context);
     match &v.menu {
         Some((Menu::Attach, rows, cursor)) => c.menu(
@@ -607,6 +629,7 @@ pub fn full_composer(
             *cursor,
         ),
         Some((Menu::Context, ..)) => c.menu(ui::ComposerMenu::Context, vec![], None),
+        Some((Menu::Folders, ..)) => c.menu(ui::ComposerMenu::Folders, vec![], None),
         Some((Menu::Model, ..)) | None => c,
     }
 }
@@ -614,6 +637,7 @@ pub fn full_composer(
 fn suggest_list(
     s: &SuggestView,
     closing: bool,
+    agent: ui::AgentLook,
     composer_w: f32,
     on_hit: ui::HitHandler,
 ) -> (AnyElement, gpui::Point<f32>) {
@@ -643,13 +667,13 @@ fn suggest_list(
             );
             let pick: ui::PickHandler =
                 Rc::new(move |i, w, cx| on_hit(ComposerHit::Suggest(i), w, cx));
-            let list = ui::suggest_list(g, rows, *cursor, scroll, closing, key, pick);
+            let list = ui::suggest_list(g, rows, *cursor, scroll, (closing, agent), key, pick);
             (list, g.origin())
         }
         SuggestBody::Message(text) => {
             let g = ui::suggest_message_geom(at_zero, text);
             (
-                ui::suggest_message(g, text.clone(), closing, key),
+                ui::suggest_message(g, text.clone(), closing, key, agent),
                 g.origin(),
             )
         }
@@ -702,7 +726,7 @@ pub fn turn_time_room(big: bool) -> (f32, f32) {
 }
 
 fn plan_line(
-    size: f32,
+    (size, agent): (f32, ui::AgentLook),
     (done, total): (usize, usize),
     key: &str,
     on: Option<ToolHandler>,
@@ -715,7 +739,7 @@ fn plan_line(
         .id(SharedString::from(format!("plan-note-{key}")))
         .debug_selector(|| "plan-note".to_string())
         .cursor_pointer()
-        .hover(|s| s.bg(color(ATTACH_OPEN)))
+        .hover(move |s| s.bg(color(agent.grey(PLAN_NOTE_HOVER))))
         .on_click(move |_, w, cx| on(ToolClick::Plan, w, cx));
     div().flex().child(note).into_any_element()
 }
@@ -763,6 +787,7 @@ pub fn turn_time(t: &TurnTime, big: bool, hover: TurnHover) -> AnyElement {
 #[cfg(test)]
 mod turn_time_tests {
     use super::*;
+    use clerse_protocol::{ToolCall, ToolKind};
 
     #[test]
     fn the_time_fades_in_on_hover_and_out_after_it_and_is_gone_at_rest() {
@@ -775,11 +800,12 @@ mod turn_time_tests {
     #[test]
     fn minimised_lines_show_their_total_time_and_the_last_mark_or_a_cross() {
         use crate::canvas::scene::ToolState as T;
-        let row = |time: Option<&str>, state, index| ToolRow {
+        let ran = |from, to| Some(RowTime::Ran { from, to });
+        let row = |time, state, index| ToolRow {
             verb: "Read".into(),
             target: "a.rs".into(),
             stat: None,
-            time: time.map(Into::into),
+            time,
             state,
             index,
             opens: true,
@@ -788,7 +814,7 @@ mod turn_time_tests {
         };
         let one = |time, state| Item::Tool(row(time, state, 0));
         assert_eq!(
-            tail_of(&[one(Some("1.2s"), T::Done)]),
+            tail_of(&[one(ran(0, 1200), T::Done)]),
             ("1.2s".into(), ui::ToolMark::Done)
         );
         let group = Item::ToolGroup(ToolGroup {
@@ -796,12 +822,18 @@ mod turn_time_tests {
             rest: String::new(),
             stat: None,
             state: T::Done,
-            rows: vec![row(Some("0.9s"), T::Done, 0), row(Some("2.2s"), T::Done, 1)],
+            rows: vec![
+                row(ran(0, 900), T::Done, 0),
+                row(ran(900, 3100), T::Done, 1),
+            ],
             open: false,
             warn: None,
         });
         assert_eq!(
-            tail_of(&[group.clone(), one(Some("not run"), T::Done)]),
+            tail_of(&[
+                group.clone(),
+                one(Some(RowTime::Says("not run".into())), T::Done)
+            ]),
             ("3.1s".into(), ui::ToolMark::Done)
         );
         assert_eq!(
@@ -817,11 +849,13 @@ mod turn_time_tests {
     #[test]
     fn a_line_says_its_time_while_it_runs_and_its_counts_once_it_is_through() {
         use crate::canvas::scene::ToolState as T;
-        let row = |verb: &str, stat: &str, time: &str, state| ToolRow {
+        let says = |words: &str| RowTime::Says(words.into());
+        let ran = |from, to| RowTime::Ran { from, to };
+        let row = |verb: &str, stat: &str, time, state| ToolRow {
             verb: verb.into(),
             target: "a.rs".into(),
             stat: Some(stat.into()),
-            time: Some(time.into()),
+            time: Some(time),
             state,
             index: 0,
             opens: true,
@@ -829,23 +863,120 @@ mod turn_time_tests {
             background: None,
         };
         let edit = |time, state| row("Edit", "+2 \u{2212}1", time, state);
-        assert_eq!(edit("running 3s", T::Running).note(), "running 3s");
-        assert_eq!(edit("waiting", T::Waiting).note(), "waiting");
-        assert_eq!(edit("not run", T::Stopped).note(), "not run");
-        assert_eq!(edit("1.2s", T::Done).note(), "+2 \u{2212}1");
-        let command = row("$", "exit 1", "1.2s", T::Failed);
+        assert_eq!(edit(says("running 3s"), T::Running).note(), "running 3s");
+        assert_eq!(edit(says("waiting"), T::Waiting).note(), "waiting");
+        assert_eq!(edit(says("not run"), T::Stopped).note(), "not run");
+        assert_eq!(edit(ran(0, 1200), T::Done).note(), "+2 \u{2212}1");
+        let command = row("$", "exit 1", ran(0, 1200), T::Failed);
         assert_eq!(command.note(), "exit 1  1.2s");
         let mut group = ToolGroup {
             lead: "Edited 2 files".into(),
             rest: String::new(),
             stat: Some("+4 \u{2212}2".into()),
             state: T::Done,
-            rows: vec![edit("1.2s", T::Done), edit("0.5s", T::Done)],
+            rows: vec![edit(ran(0, 1200), T::Done), edit(ran(1200, 1700), T::Done)],
             open: false,
             warn: None,
         };
         assert_eq!(summary_end(&group), ("+4 \u{2212}2", "1.7s".into()));
-        group.rows[1] = edit("running 3s", T::Running);
+        group.rows[1] = edit(says("running 3s"), T::Running);
         assert_eq!(summary_end(&group), ("", "running 3s".into()));
+    }
+
+    fn items_of(tools: &[(ToolKind, i64, Option<i64>)]) -> Vec<Item> {
+        let call = |(i, (kind, from, to)): (usize, &(ToolKind, i64, Option<i64>))| ToolCall {
+            id: format!("t{i}"),
+            kind: *kind,
+            result: Some("ok".into()),
+            started_at: Some(*from),
+            finished_at: *to,
+            ..Default::default()
+        };
+        let mut m = crate::state::tests::model();
+        m.nodes[1].content.tools = tools.iter().enumerate().map(call).collect();
+        let scene = crate::derive::derive(&m, &Default::default(), 0).scene;
+        let threads = scene.windows.iter().filter_map(|w| match &w.body {
+            crate::canvas::scene::Body::Thread { items, .. } => Some(items.iter()),
+            _ => None,
+        });
+        (threads.flatten())
+            .filter(|it| matches!(it, Item::Tool(_) | Item::ToolGroup(_)))
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn tools_that_ran_side_by_side_show_the_time_that_passed() {
+        use ToolKind::{Command, Read};
+        for (case, tools, passed) in [
+            (
+                "side by side",
+                &[(0, Some(2000)), (500, Some(1500)), (1000, Some(3000))][..],
+                "3.0s",
+            ),
+            (
+                "the later one first",
+                &[(1000, Some(3000)), (0, Some(2000))],
+                "3.0s",
+            ),
+            (
+                "one after another",
+                &[(0, Some(1000)), (5000, Some(7000))],
+                "3.0s",
+            ),
+            ("no end", &[(0, Some(1000)), (500, None)], "1.0s"),
+            ("no end at all", &[(0, None), (500, None)], ""),
+            (
+                "over an hour",
+                &[(0, Some(3_900_000)), (500, Some(1500))],
+                "1h 5m",
+            ),
+        ] {
+            let tools: Vec<_> = tools.iter().map(|(from, to)| (Read, *from, *to)).collect();
+            let items = items_of(&tools);
+            let [Item::ToolGroup(g)] = &items[..] else {
+                panic!("{items:?}");
+            };
+            assert_eq!(summary_end(g).1, passed, "{case}");
+            assert_eq!(tail_of(&items).0, passed, "{case}, minimised");
+        }
+        let items = items_of(&[(Command, 0, Some(2000)), (Read, 1000, Some(3000))]);
+        assert_eq!(items.len(), 2);
+        assert_eq!(tail_of(&items).0, "3.0s", "two lines");
+    }
+
+    #[test]
+    fn a_finished_tool_says_the_same_time_in_its_row_its_groups_line_and_minimised() {
+        use ToolKind::{Command, Read};
+        for (ms, says) in [
+            (12_300, "12.3s"),
+            (59_949, "59.9s"),
+            (59_950, "1m 0s"),
+            (59_960, "1m 0s"),
+            (60_000, "1m 0s"),
+            (119_960, "1m 59s"),
+            (240_000, "4m 0s"),
+            (3_599_999, "59m 59s"),
+            (3_900_000, "1h 5m"),
+        ] {
+            let alone = items_of(&[(Command, 0, Some(ms))]);
+            let [Item::Tool(row)] = &alone[..] else {
+                panic!("{alone:?}");
+            };
+            let group = items_of(&[(Read, 0, Some(ms)), (Read, 0, Some(500))]);
+            let [Item::ToolGroup(g)] = &group[..] else {
+                panic!("{group:?}");
+            };
+            let said = [
+                row.note(),
+                summary_end(g).1,
+                tail_of(&alone).0,
+                tail_of(&group).0,
+            ];
+            assert_eq!(
+                said, [says; 4],
+                "{ms} ms: row, group's line, both minimised"
+            );
+        }
     }
 }

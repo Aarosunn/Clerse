@@ -81,18 +81,14 @@ mod portal {
         }
         if asked.contains(&true) {
             desktop_asks(true);
-            if cx.refresh().is_err() {
-                return Ok(());
-            }
+            cx.refresh();
         }
         while let Some(s) = changes.next().await {
             let hit = KEYS.iter().position(|k| *k == (s.namespace(), s.key()));
             if let Some(i) = hit {
                 asked[i] = asks(s.value());
                 desktop_asks(asked.contains(&true));
-                if cx.refresh().is_err() {
-                    break;
-                }
+                cx.refresh();
             }
         }
         Ok(())

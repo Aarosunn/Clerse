@@ -59,8 +59,14 @@ fn a_fan_is_hidden_on_a_folded_window_and_under_its_own_left_popup() {
 
 #[test]
 fn the_bump_edge_takes_the_windows_border_colour() {
-    assert_eq!(edge_line(false), WINDOW_HAIRLINE);
-    assert_eq!(edge_line(true), WAITING);
+    for (agent, line) in [
+        (AgentLook::Claude, WINDOW_HAIRLINE),
+        (AgentLook::Codex, CHAT_LINE.codex),
+        (AgentLook::Antigravity, CHAT_LINE.antigravity),
+    ] {
+        assert_eq!(edge_line(false, agent), line);
+        assert_eq!(edge_line(true, agent), WAITING);
+    }
 }
 
 use crate::state::Model;
@@ -131,6 +137,7 @@ fn aside(id: i64) -> Aside {
         created_at: 0,
         account_id: 1,
         branch_node_id: None,
+        view_id: None,
     }
 }
 
@@ -160,9 +167,11 @@ fn a_view(id: i64, node: NodeId) -> clerse_protocol::View {
             text: None,
             media_type: None,
             data: None,
+            versions: vec![],
         },
         place: None,
         calls: vec![],
+        plan: vec![],
         created_at: 0,
         updated_at: 0,
     }
@@ -263,7 +272,7 @@ fn a_chat_beside_the_rail_keeps_its_fans_on_its_own_edges(cx: &mut TestAppContex
     redraw(cx);
     let r = chat_rect(&wb, cx);
     let f = wb.read_with(cx, |t, _| t.ring_windows()[0].1);
-    let tab = clerse_theme::tokens::TAB_SELECTED;
+    let tab = clerse_theme::tokens::TILE_TAB;
     assert_eq!((f.x, f.y, f.w, f.h), (r.x, r.y + tab, r.w, r.h - tab));
     assert!(zone_rect(f).x + RADIAL_ZONE <= r.x, "left zone outside");
 }
@@ -290,7 +299,7 @@ fn a_zone_under_the_rail_opens_no_fan(cx: &mut TestAppContext) {
     assert_eq!(shown(&wb, cx), None, "no fan opened under the rail");
 }
 
-fn open_left(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+pub(crate) fn open_left(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     rest_in_zone(wb, cx);
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(FAN_OPEN_DELAY_MS + 10));
@@ -641,7 +650,7 @@ fn b_opens_the_btw_panel_whose_box_asks_and_esc_hides_it(cx: &mut TestAppContext
     cx.simulate_keystrokes("enter");
     let calls = sent(&wb, cx);
     assert!(
-        matches!(&calls[..], [Call::AsideAsk { node_id: 2, prompt }] if prompt == "what is two plus two"),
+        matches!(&calls[..], [Call::AsideAsk { node_id: 2, prompt, view_id: None, formula: None }] if prompt == "what is two plus two"),
         "{calls:?}"
     );
     let composer = wb.read_with(cx, |t, _| t.input.clone());
@@ -673,6 +682,33 @@ fn b_opens_the_btw_panel_whose_box_asks_and_esc_hides_it(cx: &mut TestAppContext
     assert!(
         wb.read_with(cx, |t, _| t.btw.panel.is_none()),
         "Esc hides it"
+    );
+}
+
+#[gpui::test]
+fn a_btw_question_with_a_formula_is_drawn_above_its_answer(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    let mut asked = |typed: &str| {
+        cx.simulate_keystrokes("B");
+        redraw(cx);
+        cx.simulate_input(typed);
+        cx.simulate_keystrokes("enter");
+        settle_popup(cx);
+        let height = cx.debug_bounds("btw-question").expect("asked").size.height;
+        cx.simulate_keystrokes("escape");
+        redraw(cx);
+        (height, sent(&wb, cx))
+    };
+    let (of_words, _) = asked("why");
+    let (height, calls) = asked("x^2 + alpha + beta + delta + lambda + omega");
+    let code = "\\(x^2 + \\alpha + \\beta + \\delta + \\lambda + \\omega\\)";
+    assert!(
+        matches!(&calls[..], [Call::AsideAsk { prompt, .. }] if prompt == code),
+        "{calls:?}"
+    );
+    assert!(
+        height < of_words * 1.6,
+        "one line of signs, not two of code"
     );
 }
 
@@ -742,7 +778,7 @@ fn a_click_anywhere_in_the_btw_box_types_there(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("B");
     settle_popup(cx);
     for i in 0..3 {
-        wb.update_in(cx, |t, w, _| w.focus(&t.focus));
+        wb.update_in(cx, |t, w, cx| w.focus(&t.focus, cx));
         redraw(cx);
         assert!(!wb.update_in(cx, |t, w, cx| t.btw_focused(w, cx)));
         let at = cx.debug_bounds("btw-box").expect("the box");
@@ -879,6 +915,7 @@ fn hiding_and_showing_children_are_undo_steps(cx: &mut TestAppContext) {
             parent_id: Some(2),
             message_id: None,
             options: Default::default(),
+            repos: None,
         };
         l.model
             .on_response(&made, Ok(json!(heads_branch(node(3, Some(2), Role::User)))));

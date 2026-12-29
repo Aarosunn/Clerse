@@ -27,7 +27,7 @@ type Cell = (Vec<ui::Inline>, Bounds<Pixels>);
 
 fn cells_at(cx: &mut VisualTestContext, text: &str, w: f32, body: f32) -> Vec<Vec<Cell>> {
     let blocks = crate::markdown::parse(text, false);
-    let ui::Block::Table { header, rows } = &blocks[0] else {
+    let ui::Block::Table(table) = &blocks[0] else {
         panic!("a table: {blocks:?}")
     };
     let page = Page {
@@ -42,7 +42,9 @@ fn cells_at(cx: &mut VisualTestContext, text: &str, w: f32, body: f32) -> Vec<Ve
         let name = sel(format!("md-cell-{r}-{c}"));
         cx.debug_bounds(name).expect(name)
     };
-    let all = std::iter::once(header).chain(rows).enumerate();
+    let all = std::iter::once(&table.header)
+        .chain(&table.rows)
+        .enumerate();
     all.map(|(r, cells)| {
         let cells = cells.iter().enumerate();
         cells
@@ -118,7 +120,7 @@ fn a_table_of_many_columns_scrolls_sideways(cx: &mut TestAppContext) {
     assert!(before.right() > px(677.), "{before:?}");
     assert!(before.size.width > px(60.), "still wide enough to read");
     let mut wheel = |x: f32, y: f32| {
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: point(px(300.), px(20.)),
             delta: gpui::ScrollDelta::Pixels(point(px(x), px(y))),
             ..Default::default()
@@ -238,7 +240,7 @@ fn a_long_table_that_stands_is_not_laid_out_again(cx: &mut TestAppContext) {
     let was = row_at(cx);
     let scrolled = work(cx, |cx| {
         for _ in 0..10 {
-            cx.simulate_event(gpui::ScrollWheelEvent {
+            cx.simulate_event(gpui::ScrollEvent {
                 position: over,
                 delta: gpui::ScrollDelta::Pixels(point(px(0.), px(60.))),
                 ..Default::default()
@@ -258,5 +260,123 @@ fn a_long_table_that_stands_is_not_laid_out_again(cx: &mut TestAppContext) {
             "{layouts} in {frames}"
         );
         assert!(shapes < 60, "{shapes}");
+    }
+}
+
+#[gpui::test]
+fn a_line_of_very_many_marks_is_drawn(cx: &mut TestAppContext) {
+    const ALONE: &str = "CLERSE_TEST_DRAWS_MANY_MARKS";
+    if std::env::var_os(ALONE).is_none() {
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!("{module}::a_line_of_very_many_marks_is_drawn"),
+            ])
+            .env(ALONE, "1")
+            .output()
+            .unwrap();
+        let said = [run.stdout, run.stderr].concat();
+        let said = String::from_utf8_lossy(&said);
+        assert!(
+            run.status.success() && said.contains("1 passed"),
+            "{}: {said}",
+            run.status
+        );
+        return;
+    }
+    let cx = cx.add_empty_window();
+    for mark in ["> ", "- ", "1. "] {
+        let blocks = crate::markdown::parse(&(mark.repeat(20_000) + "word"), false);
+        let (w, body) = (330., 14.);
+        let page = Page { blocks, w, body };
+        cx.update(|window, cx| window.replace_root(cx, |_, _| page));
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn a_column_stands_as_its_mark_says_and_so_do_its_links(cx: &mut TestAppContext) {
+    let press = ui::OnLinkPress(std::rc::Rc::new(|_, _| {}));
+    cx.update(|cx| cx.set_global(press));
+    let cx = cx.add_empty_window();
+    let (body, w) = (14., 300.);
+    let pad = 0.75 * body * 0.93;
+    let long = "a link of so many words that it needs more than one row in here";
+    for (mark, left, right) in [(":--", 1., 0.), (":-:", 1., 1.), ("--:", 0., 1.)] {
+        for (words, rows) in [("x", 1), (long, 2)] {
+            let table = format!("| Head |\n|{mark}|\n| [{words}](https://a.b) |\n");
+            let cell = cells_at(cx, &table, w, body)[1][0].1;
+            for row in 0..rows {
+                let link = cx.debug_bounds(sel(format!("md-link-0-{row}"))).unwrap();
+                let before = f32::from(link.left() - cell.left()) - pad;
+                let after = f32::from(cell.right() - link.right()) - pad;
+                let free = before + after;
+                assert!(free > 8., "{mark} {words}: no free room to see it by");
+                let want = free * right / (left + right);
+                assert!(
+                    (before - want).abs() < 2.,
+                    "{mark} {words}: {before} of {free}"
+                );
+            }
+        }
+    }
+}
+
+fn painted(cx: &mut VisualTestContext, within: Bounds<Pixels>, look: &str) -> Vec<[f32; 3]> {
+    let scale = cx.update(|w, _| w.scale_factor());
+    let scene = cx.scene();
+    let drawn = scene.iter().filter(|l| l.contains(look)).map(|line| {
+        let numbers = line.split([' ', 'x']).take(3);
+        let at: Vec<f32> = numbers.map(|n| n.parse::<f32>().unwrap() / scale).collect();
+        [at[1], at[0], at[0] + at[2]]
+    });
+    let inside = |[y, left, right]: &[f32; 3]| {
+        let middle = gpui::point(px((left + right) / 2.), px(*y));
+        within.contains(&middle)
+    };
+    let mut rows: Vec<_> = drawn.filter(inside).collect();
+    rows.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    rows
+}
+
+#[gpui::test]
+fn what_marks_words_in_an_aligned_cell_stands_where_the_words_do(cx: &mut TestAppContext) {
+    let press = ui::OnLinkPress(std::rc::Rc::new(|_, _| {}));
+    cx.update(|cx| cx.set_global(press));
+    let cx = cx.add_empty_window();
+    let (body, w) = (14., 300.);
+    let pad = 0.75 * body * 0.93;
+    let raised = clerse_theme::tokens::color(clerse_theme::tokens::WINDOW_RAISED);
+    let raised = format!("{:?}", gpui::Background::from(raised));
+    let long = "so many words that they need more than one row in here";
+    for (open, close, look) in [
+        ("`", "`", raised.as_str()),
+        ("~~", "~~", " underline "),
+        ("[", "](https://a.b)", " underline "),
+    ] {
+        for (mark, left, right) in [(":--", 1., 0.), (":-:", 1., 1.), ("--:", 0., 1.)] {
+            for (words, rows) in [("xy", 1), (long, 2)] {
+                for after in ["", " z"] {
+                    let text = format!("{open}{words}{close}{after}");
+                    let table = format!("| Head |\n|{mark}|\n| {text} |\n");
+                    let cell = cells_at(cx, &table, w, body)[1][0].1;
+                    let drawn = painted(cx, cell, look);
+                    assert_eq!(drawn.len(), rows, "{mark} {text}: {drawn:?}");
+                    let tail = [0., after.len() as f32 * 0.6 * body * 0.93];
+                    for (row, [_, from, to]) in drawn.into_iter().enumerate() {
+                        let tail = tail[usize::from(row + 1 == rows)];
+                        let before = from - f32::from(cell.left()) - pad;
+                        let behind = f32::from(cell.right()) - to - pad;
+                        let free = before + behind - tail;
+                        let want = free * right / (left + right);
+                        assert!(
+                            (before - want).abs() < 2.,
+                            "{mark} {text}: {before} of {free}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

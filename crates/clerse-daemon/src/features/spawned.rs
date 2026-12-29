@@ -4,18 +4,20 @@
 use crate::App;
 use crate::data::store::now_ms;
 use crate::drivers::Setup;
+use crate::errors::internal;
 use crate::execution::held::Held;
 use crate::execution::start::{AgentTask, start_agent_turn};
 use crate::features::accounts::Cli;
-use crate::features::agent_tools::{MAX_NAME, MAX_WAIT_SECS, check_choice};
+use crate::features::agent_tools::{MAX_NAME, MAX_WAIT_SECS, SPAWN, check_choice};
 use crate::features::agents::{
     MAX_RECENT_TOOLS, format_tool_label, in_short, last_said, last_said_since,
 };
 use crate::features::context::setting_scope;
-use crate::features::{accounts, folder, mode, plan};
+use crate::features::new_chats::Place;
+use crate::features::{accounts, folder, mode, plan, repos};
 use clerse_protocol::{
-    AccountId, Agent, AgentId, AgentStatus, EndReason, Event, Node, NodeContent, NodeId,
-    NodeStatus, PlanTask, Role, ToolCall, ToolKind,
+    AccountId, Agent, AgentId, AgentStatus, EndReason, Event, FolderAsked, Node, NodeContent,
+    NodeId, NodeStatus, PlanTask, Role, RpcError, ToolCall, ToolKind,
 };
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -25,7 +27,9 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-const LINE_WAIT: Duration = Duration::from_secs(2);
+const REPLY_WAIT: Duration = Duration::from_secs(2);
+const LINE_WAIT: Duration = Duration::from_secs(30);
+const NOT_MADE: &str = "no running reply of this chat made this call: nothing was done";
 const MAX_ANSWER: usize = 20_000;
 pub(crate) const ASKS_FOLDER: &str =
     "Waits for the user's answer about this folder's own settings.";
@@ -41,7 +45,7 @@ pub(crate) struct Calls {
 struct Now {
     reply: NodeId,
     setup: Setup,
-    made: VecDeque<(String, Value)>,
+    made: VecDeque<(String, &'static str, Value)>,
     cards: HashMap<String, Card>,
     told: HashSet<AgentId>,
 }
@@ -49,6 +53,7 @@ struct Now {
 struct Card {
     shown: Value,
     starts: Option<Starts>,
+    opens: Option<Place>,
     allowed: Option<bool>,
 }
 
@@ -58,14 +63,17 @@ pub(crate) struct Starts {
     model: Option<String>,
 }
 
-const SAYS: [&str; 5] = ["name", "task", "account", "model", "effort"];
+const SAYS: [&str; 8] = [
+    "name", "task", "account", "model", "effort", "to", "text", "folder",
+];
 
-struct Made {
-    reply: NodeId,
-    by: Setup,
+pub(crate) struct Made {
+    pub(crate) reply: NodeId,
+    pub(crate) by: Setup,
     call: String,
-    input: Value,
+    pub(crate) input: Value,
     shown: Option<Option<Starts>>,
+    pub(crate) shown_place: Option<Option<Place>>,
 }
 
 impl Calls {
@@ -83,24 +91,25 @@ impl Calls {
             cards: HashMap::new(),
             told: HashSet::new(),
         });
+        self.changed.notify_waiters();
     }
 
-    pub(crate) fn made(&self, id: &str, input: &Value) {
+    pub(crate) fn made(&self, id: &str, tool: &'static str, input: &Value) {
         if let Some(now) = &mut *self.now()
             && (now.cards.get(id)).is_none_or(|card| card.allowed != Some(false))
         {
-            now.made.push_back((id.to_owned(), input.clone()));
+            now.made.push_back((id.to_owned(), tool, input.clone()));
         }
         self.changed.notify_waiters();
     }
 
-    pub(crate) fn said(&self, id: &str) -> Option<Value> {
+    pub(crate) fn said(&self, id: &str) -> Option<(&'static str, Value)> {
         let now = self.now();
-        let (_, input) = (now.as_ref()?.made.iter()).find(|(made, _)| made == id)?;
+        let (_, tool, input) = (now.as_ref()?.made.iter()).find(|(made, ..)| made == id)?;
         let parts = SAYS
             .iter()
             .filter_map(|key| Some((*key, input.get(*key)?.clone())));
-        Some(parts.collect())
+        Some((*tool, parts.collect()))
     }
 
     pub(crate) fn asked(&self, id: &str, shown: Value, starts: Option<Starts>) {
@@ -108,9 +117,16 @@ impl Calls {
             let card = Card {
                 shown,
                 starts,
+                opens: None,
                 allowed: None,
             };
             now.cards.insert(id.to_owned(), card);
+        }
+    }
+
+    pub(crate) fn asked_to_open(&self, id: &str, place: Option<Place>) {
+        if let Some(card) = self.now().as_mut().and_then(|now| now.cards.get_mut(id)) {
+            card.opens = place;
         }
     }
 
@@ -132,57 +148,72 @@ impl Calls {
 
     pub(crate) fn ended(&self, id: &str) {
         if let Some(now) = &mut *self.now() {
-            now.made.retain(|(made, _)| made != id);
+            now.made.retain(|(made, ..)| made != id);
         }
     }
 
     pub(crate) fn over(&self) {
         *self.now() = None;
+        self.changed.notify_waiters();
     }
 
-    async fn take(&self, input: &Value) -> Result<Made, &'static str> {
+    pub(crate) async fn take(&self, tool: &str, input: &Value) -> Result<Made, &'static str> {
+        let called = Instant::now();
+        let reply = self.seen_by(called + REPLY_WAIT, || self.reply()).await;
+        let reply = reply.ok_or(NOT_MADE)?;
+        let made = self.seen_by(called + LINE_WAIT, || self.find(reply, tool, input));
+        made.await.unwrap_or(Err(NOT_MADE))
+    }
+
+    async fn seen_by<T>(&self, deadline: Instant, look: impl Fn() -> Option<T>) -> Option<T> {
         let found = async {
             loop {
                 let mut changed = std::pin::pin!(self.changed.notified());
                 changed.as_mut().enable();
-                if let Some(made) = self.find(input) {
-                    return made;
+                if let Some(found) = look() {
+                    return found;
                 }
                 changed.await;
             }
         };
-        let found = tokio::time::timeout(LINE_WAIT, found).await;
-        found.unwrap_or(Err(
-            "no running reply of this chat made this call: nothing was started",
-        ))
+        tokio::time::timeout_at(deadline, found).await.ok()
     }
 
-    fn find(&self, input: &Value) -> Option<Result<Made, &'static str>> {
+    fn find(&self, reply: NodeId, tool: &str, input: &Value) -> Option<Result<Made, &'static str>> {
         let mut now = self.now();
-        let now = now.as_mut()?;
-        let task = input["task"].as_str()?;
-        let free = |(id, made): &(String, Value)| {
+        let Some(now) = now.as_mut().filter(|now| now.reply == reply) else {
+            return Some(Err(NOT_MADE));
+        };
+        let says = match tool {
+            SPAWN => "task",
+            _ => "text",
+        };
+        let words = input[says].as_str()?;
+        let free = |(id, made, said): &(String, &str, Value)| {
             let card = now.cards.get(id);
-            made["task"].as_str() == Some(task) && card.is_none_or(|c| c.allowed == Some(true))
+            *made == tool
+                && said[says].as_str() == Some(words)
+                && card.is_none_or(|c| c.allowed == Some(true))
         };
         let same = |made: &Value| {
             (input.as_object()).is_some_and(|keys| keys.iter().all(|(k, v)| made.get(k) == Some(v)))
         };
-        let at = (now.made.iter().position(|m| free(m) && same(&m.1)))
+        let at = (now.made.iter().position(|m| free(m) && same(&m.2)))
             .or_else(|| now.made.iter().position(free))?;
-        let (call, input) = now.made.remove(at)?;
+        let (call, _, input) = now.made.remove(at)?;
         // A hook of the CLI can change a call before the user is asked (ADR 0031).
         let other = |card: &Card| SAYS.iter().any(|key| card.shown[*key] != input[*key]);
         let card = now.cards.get(&call);
         if card.is_some_and(other) {
             return Some(Err(
-                "the user was shown something else than this reply asked for: nothing was started",
+                "the user was shown something else than this reply asked for: nothing was done",
             ));
         }
         Some(Ok(Made {
             reply: now.reply,
             by: now.setup.clone(),
             shown: card.map(|card| card.starts.clone()),
+            shown_place: card.map(|card| card.opens.clone()),
             call,
             input,
         }))
@@ -220,9 +251,8 @@ fn number(input: &Value, key: &str) -> Result<Option<i64>, String> {
     }
 }
 
-pub(crate) async fn start(app: &Arc<App>, calls: &Calls, input: &Value) -> Result<Value, String> {
-    let made = calls.take(input).await?;
-    let asked = asked(app, &made)?;
+pub(crate) fn start(app: &Arc<App>, made: &Made) -> Result<Value, String> {
+    let asked = asked(app, made)?;
     let agent = start_agent_turn(app, asked).map_err(|e| e.message)?;
     Ok(json!({"agent": agent.id, "status": agent.status}))
 }
@@ -291,7 +321,11 @@ pub(crate) fn start_says(app: &App, by: &Setup, input: &Value) -> Vec<String> {
         };
         says.push(format!("no model is named, so the agent gets {gets}"));
     }
-    says.extend(folder::start_says(app, &by.cwd, account.driver));
+    says.extend(folder::start_says(
+        app,
+        &by.folders.again(app),
+        account.driver,
+    ));
     says
 }
 
@@ -451,11 +485,16 @@ impl Spawned {
 
     pub(crate) fn folder_answered(&mut self, app: &App) {
         (self.agent.asks_folder, self.agent.stuck) = (false, None);
+        self.agent.asks_about = None;
         tell(app, &self.agent, Told::Everyone);
     }
 
-    pub(crate) fn asks_folder_again(&self, app: &App) {
-        tell(app, &self.agent, Told::Everyone);
+    pub(crate) fn asks_about(&mut self, app: &App, folder: FolderAsked, again: bool) {
+        let folder = Some(folder);
+        if again || self.agent.asks_about != folder {
+            self.agent.asks_about = folder;
+            tell(app, &self.agent, Told::Everyone);
+        }
     }
 
     pub(crate) fn started_by(&self) -> NodeId {
@@ -505,17 +544,21 @@ pub(crate) fn settle(app: &App, reply: &Node) {
     let Some(id) = reply.content.agent_id else {
         return;
     };
-    let stored = (app.store.agent(id))
-        .and_then(|agent| Ok((agent, app.store.get_project(reply.project_id)?)));
-    match stored {
-        Ok((Some(agent), Some(project))) => {
+    let read = || {
+        let agent = app.store.agent(id).map_err(internal)?;
+        let project = app.store.get_project(reply.project_id).map_err(internal)?;
+        let folder = project.map(|project| repos::ran_in(app, &project, reply));
+        Ok::<_, RpcError>((agent, folder.transpose()?))
+    };
+    match read() {
+        Ok((Some(agent), Some(folder))) => {
             let steps = agent.steps.clone();
             let mut spawned = Spawned::new(agent, false);
             spawned.set_steps(steps);
-            spawned.follow(app, reply, Path::new(&project.path));
+            spawned.follow(app, reply, folder.as_ref());
         }
         Ok(_) => {}
-        Err(e) => eprintln!("clerse-daemon: could not read agent {id}: {e}"),
+        Err(e) => eprintln!("clerse-daemon: could not read agent {id}: {}", e.message),
     }
 }
 
@@ -528,7 +571,7 @@ fn record(agent: &Agent, steps: &[PlanTask], reply: &Node, from: usize, folder: 
         _ => AgentStatus::Failed,
     };
     let runs = status == AgentStatus::Running;
-    let label = |t: &ToolCall| format_tool_label(&t.name, &t.input, Some(folder));
+    let label = |t: &ToolCall| format_tool_label(&t.name, t.kind, &t.input, Some(folder));
     Agent {
         status,
         model: c.model.clone().or_else(|| agent.model.clone()),
@@ -544,6 +587,7 @@ fn record(agent: &Agent, steps: &[PlanTask], reply: &Node, from: usize, folder: 
         }
         .filter(|_| runs),
         asks_folder: agent.asks_folder && runs,
+        asks_about: agent.asks_about.clone().filter(|_| runs),
         answer: in_short(status, answer(c, from), c.error.as_deref()),
         ended_at: (!runs).then(|| c.finished_at.unwrap_or(0).max(agent.started_at)),
         ..agent.clone()
@@ -565,11 +609,13 @@ fn stuck(tools: &[ToolCall]) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use crate::drivers::Purpose;
+    use crate::drivers::{Folders, Purpose};
+    use crate::features::agent_tools::{Caller, Offer, SEND, SPAWN, Tools};
+    use crate::features::folder::Folder;
 
-    fn setup() -> Setup {
+    pub(crate) fn setup() -> Setup {
         Setup {
             cli: Cli {
                 account: 1,
@@ -577,14 +623,15 @@ mod tests {
                 bin: "claude".into(),
                 config_dir: None,
             },
-            cwd: "/p".into(),
+            folders: Folders::unread("/p".as_ref()),
             model: None,
             effort: None,
             purpose: Purpose::Chat {
                 mode: Default::default(),
             },
             chat_key: String::new(),
-            agent_tools: true,
+            agent_tools: Some(vec![]),
+            figures: false,
             own_settings: true,
         }
     }
@@ -609,7 +656,7 @@ mod tests {
         reply.status = done;
         Spawned::new(agent.clone(), false).follow(&app, &reply, Path::new("/p"));
         let (_, event) = events.try_recv().expect("it is told");
-        let Event::AgentUpdated { agent: told } = &*event else {
+        let Event::AgentUpdated { agent: told } = &event.event else {
             panic!("{event:?}");
         };
         assert_eq!((told.id, told.status), (agent.id, AgentStatus::Done));
@@ -618,35 +665,190 @@ mod tests {
         assert_eq!(kept.status, AgentStatus::Done);
     }
 
+    #[tokio::test]
+    async fn an_agent_tells_which_folder_it_asks_about_when_that_changes_or_is_answered() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("t.db")).unwrap();
+        let project = store.add_project("/p", "p").unwrap().id;
+        let content = clerse_protocol::NodeContent::default;
+        let parent = store.insert_node(project, None, Role::Assistant, NodeStatus::Done, content());
+        let asked = |path: &str| FolderAsked {
+            driver: clerse_protocol::Driver::Antigravity,
+            path: path.into(),
+        };
+        let agent = Agent {
+            asks_folder: true,
+            asks_about: Some(asked("/a")),
+            ..Agent::started(project, parent.unwrap().id, "a", 1)
+        };
+        let (agent, _, mut reply) = store.insert_agent(&agent, content(), content()).unwrap();
+        let app = App::for_test(store);
+        let mut events = app.events.subscribe();
+        let mut spawned = Spawned::new(agent, false);
+        for (path, had_answer, is_told) in [
+            ("/a", false, false),
+            ("/b", false, true),
+            ("/b", false, false),
+            ("/b", true, true),
+        ] {
+            spawned.asks_about(&app, asked(path), had_answer);
+            assert_eq!(events.try_recv().is_ok(), is_told, "{path} {had_answer}");
+            let kept = app.store.agents_that_wait().unwrap();
+            assert_eq!(kept[0].asks_about, Some(asked(path)));
+        }
+        reply.status = NodeStatus::Done;
+        spawned.follow(&app, &reply, Path::new("/p"));
+        let kept = app.store.agent(spawned.id()).unwrap().unwrap();
+        assert_eq!((kept.asks_folder, kept.asks_about), (false, None));
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_a_crash_ended_shows_its_files_as_seen_from_its_repo() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("t.db")).unwrap();
+        let project = store.add_project("/p", "p").unwrap().id;
+        let (content, done) = (NodeContent::default, NodeStatus::Done);
+        let sent = NodeContent {
+            repos: Some(vec!["/repo".into()]),
+            ..content()
+        };
+        let message = store.insert_node(project, None, Role::User, done, sent);
+        let message = Some(message.unwrap().id);
+        let parent = store.insert_node(project, message, Role::Assistant, done, content());
+        let agent = Agent::started(project, parent.unwrap().id, "a", 1);
+        let read = json!({"id": "t", "name": "Read", "kind": "read",
+            "input": {"file_path": "/repo/src/a.rs"}});
+        let ran = NodeContent {
+            tools: vec![serde_json::from_value(read).unwrap()],
+            ..content()
+        };
+        let (agent, _, mut reply) = store.insert_agent(&agent, content(), ran).unwrap();
+        let app = App::for_test(store);
+        reply.status = NodeStatus::Error;
+        settle(&app, &reply);
+        let kept = app.store.agent(agent.id).unwrap().unwrap();
+        assert_eq!(kept.status, AgentStatus::Failed);
+        assert_eq!(kept.recent_tools, ["Read src/a.rs"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_is_switched_off_while_the_user_is_asked_starts_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("t.db")).unwrap();
+        let (app, calls) = (App::for_test(store), Arc::<Calls>::default());
+        calls.begin(7, &setup());
+        let input = json!({"name": "n", "task": "count"});
+        let caller = Arc::new(Caller::Chat(calls.clone()));
+        let offer = Offer {
+            app: app.clone(),
+            caller,
+        };
+        let user = async {
+            let off = app
+                .store
+                .set_setting("global", "agents_may_start", &json!(false));
+            off.unwrap();
+            calls.made("t1", SPAWN, &input);
+        };
+        let (said, ()) = tokio::join!(offer.call(SPAWN, &input), user);
+        assert!(said.unwrap_err().contains("switched this off"));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_call_is_taken_once_and_only_from_the_running_reply() {
         let calls = Arc::new(Calls::default());
         let input = |name: &str| json!({"name": name, "task": "count"});
         let count = json!({"task": "count"});
-        assert!(calls.take(&count).await.is_err(), "no reply runs");
-        calls.made("early", &input("early"));
+        assert!(calls.take(SPAWN, &count).await.is_err(), "no reply runs");
+        calls.made("early", SPAWN, &input("early"));
         calls.begin(7, &setup());
-        assert!(calls.take(&count).await.is_err(), "it was none of its own");
+        assert!(
+            calls.take(SPAWN, &count).await.is_err(),
+            "it was none of its own"
+        );
 
-        calls.made("a", &input("first"));
-        calls.made("b", &input("second"));
-        assert!(calls.take(&json!({"task": "coun"})).await.is_err());
-        assert!(calls.take(&json!({})).await.is_err());
-        let made = calls.take(&count).await.unwrap();
+        calls.made("a", SPAWN, &input("first"));
+        calls.made("b", SPAWN, &input("second"));
+        assert!(calls.take(SPAWN, &json!({"task": "coun"})).await.is_err());
+        assert!(calls.take(SPAWN, &json!({})).await.is_err());
+        let made = calls.take(SPAWN, &count).await.unwrap();
         assert_eq!((made.reply, &made.call[..]), (7, "a"));
         assert_eq!(made.input, input("first"));
-        assert_eq!(calls.take(&count).await.unwrap().call, "b");
-        assert!(calls.take(&count).await.is_err(), "each starts one agent");
+        assert_eq!(calls.take(SPAWN, &count).await.unwrap().call, "b");
+        assert!(
+            calls.take(SPAWN, &count).await.is_err(),
+            "each starts one agent"
+        );
 
         let (waiting, task) = (calls.clone(), count.clone());
-        let taken = tokio::spawn(async move { waiting.take(&task).await });
+        let taken = tokio::spawn(async move { waiting.take(SPAWN, &task).await });
         tokio::task::yield_now().await;
-        calls.made("c", &input("third"));
+        calls.made("c", SPAWN, &input("third"));
         assert_eq!(taken.await.unwrap().unwrap().call, "c");
 
-        calls.made("d", &input("fourth"));
+        calls.made("d", SPAWN, &input("fourth"));
         calls.over();
-        assert!(calls.take(&count).await.is_err(), "the reply is over");
+        assert!(
+            calls.take(SPAWN, &count).await.is_err(),
+            "the reply is over"
+        );
+    }
+
+    async fn pass(secs: u64) {
+        for _ in 0..secs {
+            tokio::time::advance(Duration::from_secs(1)).await;
+        }
+    }
+
+    async fn taken_while(calls: &Calls, then: impl Future<Output = ()>) -> (Option<String>, u64) {
+        let count = json!({"task": "count"});
+        let since = Instant::now();
+        let take = async {
+            let made = calls.take(SPAWN, &count).await;
+            (made.ok().map(|made| made.call), since.elapsed().as_secs())
+        };
+        tokio::join!(take, then).0
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_waits_for_a_line_that_comes_late() {
+        let calls = Calls::default();
+        calls.begin(7, &setup());
+        let late = async {
+            pass(5).await;
+            calls.made("a", SPAWN, &json!({"name": "n", "task": "count"}));
+        };
+        assert_eq!(taken_while(&calls, late).await, (Some("a".into()), 5));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_whose_line_never_comes_is_refused_after_30_seconds() {
+        for begins_after in [0, 1] {
+            let calls = Calls::default();
+            let begins = async {
+                pass(begins_after).await;
+                calls.begin(7, &setup());
+            };
+            let taken = taken_while(&calls, begins).await;
+            assert_eq!(taken, (None, 30), "{begins_after}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_waiting_call_is_refused_when_its_reply_ends() {
+        for next_begins in [false, true] {
+            let calls = Calls::default();
+            calls.begin(7, &setup());
+            let ends = async {
+                pass(5).await;
+                calls.over();
+                if next_begins {
+                    calls.begin(8, &setup());
+                    calls.made("b", SPAWN, &json!({"name": "n", "task": "count"}));
+                }
+            };
+            assert_eq!(taken_while(&calls, ends).await, (None, 5), "{next_begins}");
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -657,35 +859,49 @@ mod tests {
         calls.begin(7, &setup());
         calls.asked("a", on(1), None);
         for (id, account) in [("a", 1), ("b", 2), ("c", 3), ("d", 4)] {
-            calls.made(id, &on(account));
+            calls.made(id, SPAWN, &on(account));
         }
         calls.asked("b", on(2), None);
         assert_eq!(
-            calls.take(&on(4)).await.unwrap().call,
+            calls.take(SPAWN, &on(4)).await.unwrap().call,
             "d",
             "not the oldest"
         );
-        assert_eq!(calls.take(&on(1)).await.unwrap().call, "c", "a waits");
-        assert!(calls.take(&any).await.is_err(), "both wait for the user");
+        assert_eq!(
+            calls.take(SPAWN, &on(1)).await.unwrap().call,
+            "c",
+            "a waits"
+        );
+        assert!(
+            calls.take(SPAWN, &any).await.is_err(),
+            "both wait for the user"
+        );
         calls.answered("a", false);
         calls.answered("b", true);
-        assert_eq!(calls.take(&any).await.unwrap().call, "b");
-        assert!(calls.take(&any).await.is_err(), "a was denied");
+        assert_eq!(calls.take(SPAWN, &any).await.unwrap().call, "b");
+        assert!(calls.take(SPAWN, &any).await.is_err(), "a was denied");
 
-        calls.made("e", &on(1));
+        calls.made("e", SPAWN, &on(1));
         calls.ended("e");
-        assert!(calls.take(&any).await.is_err());
+        assert!(calls.take(SPAWN, &any).await.is_err());
 
         calls.asked("f", on(1), None);
         calls.answered("f", false);
-        calls.made("f", &on(1));
-        assert!(calls.take(&any).await.is_err(), "denied before its line");
+        calls.made("f", SPAWN, &on(1));
+        assert!(
+            calls.take(SPAWN, &any).await.is_err(),
+            "denied before its line"
+        );
 
-        calls.made("g", &on(1));
+        calls.made("g", SPAWN, &on(1));
         calls.asked_of_one();
-        assert!(calls.take(&any).await.is_err(), "it may be that one");
-        calls.made("h", &on(1));
-        assert_eq!(calls.take(&any).await.unwrap().call, "h", "a later one");
+        assert!(calls.take(SPAWN, &any).await.is_err(), "it may be that one");
+        calls.made("h", SPAWN, &on(1));
+        assert_eq!(
+            calls.take(SPAWN, &any).await.unwrap().call,
+            "h",
+            "a later one"
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -700,21 +916,28 @@ mod tests {
         ] {
             let mut card = line.clone();
             card[key] = shown;
-            calls.made(id, &line);
+            calls.made(id, SPAWN, &line);
             calls.asked(id, card, None);
             calls.answered(id, true);
-            let why = calls.take(&line).await.err().unwrap();
+            let why = calls.take(SPAWN, &line).await.err().unwrap();
             assert!(why.contains("something else"), "{key}: {why}");
-            let again = calls.take(&line).await.err().unwrap();
+            let again = calls.take(SPAWN, &line).await.err().unwrap();
             assert!(again.contains("no running reply"), "it is gone: {again}");
         }
+        let to = |chat: i64| json!({"to": chat, "text": "count", "task": "count"});
+        calls.made("m", SEND, &to(1));
+        assert!(calls.take(SPAWN, &line).await.is_err(), "another tool");
+        calls.asked("m", to(2), None);
+        calls.answered("m", true);
+        let why = calls.take(SEND, &to(1)).await.err().unwrap();
+        assert!(why.contains("something else"), "{why}");
         let mut row = line.clone();
         row["prompt"] = "count".into();
-        calls.made("d", &row);
-        assert_eq!(calls.said("d"), Some(line.clone()));
+        calls.made("d", SPAWN, &row);
+        assert_eq!(calls.said("d"), Some((SPAWN, line.clone())));
         calls.asked("d", line.clone(), None);
         calls.answered("d", true);
-        assert_eq!(calls.take(&line).await.unwrap().call, "d");
+        assert_eq!(calls.take(SPAWN, &line).await.unwrap().call, "d");
     }
 
     #[tokio::test]
@@ -753,11 +976,11 @@ mod tests {
             ),
         ];
         for (what, input, change, goes) in changes {
-            calls.made("a", input);
+            calls.made("a", SPAWN, input);
             calls.asked("a", input.clone(), starts(&app, &by, input).ok());
             calls.answered("a", true);
             change();
-            let made = calls.take(input).await.unwrap();
+            let made = calls.take(SPAWN, input).await.unwrap();
             match asked(&app, &made) {
                 Ok(task) => assert!(goes && task.cli.account == id, "{what}"),
                 Err(why) => assert!(!goes && why.contains("Call again"), "{what}: {why}"),
@@ -813,7 +1036,7 @@ mod tests {
             .unwrap()
             .id;
         let by = Setup {
-            cwd: path,
+            folders: Folders::unread(&path),
             ..setup()
         };
         let says = start_says(&app, &by, &json!({"model": "m", "account": account})).join("; ");
@@ -830,23 +1053,25 @@ mod tests {
         let store = crate::data::store::Store::open(&dir.path().join("c.db")).unwrap();
         let path = dir.path().join("p");
         std::fs::create_dir(&path).unwrap();
-        let project = store.add_project(path.to_str().unwrap(), "p").unwrap().id;
+        let project = store.add_project("/elsewhere", "e").unwrap().id;
         let app = App::for_test(store);
+        let folder = Folder::of(&app, &path);
         let by = Setup {
-            cwd: path.clone(),
+            folders: Folders::unread(&path),
             ..setup()
         };
         let says = || start_says(&app, &by, &json!({"model": "opus"}));
         assert_eq!(says().len(), 1, "no such file");
         std::fs::write(path.join(".mcp.json"), "{}").unwrap();
         assert!(says()[1].contains("you are asked about them before"));
-        let seen = folder::get(&app, project, clerse_protocol::Driver::Claude)
+        let seen = folder::get(&app, project, &folder, clerse_protocol::Driver::Claude)
             .unwrap()
             .seen;
         let yes = clerse_protocol::FolderChoice::Yes;
         folder::answer(
             &app,
             project,
+            &folder,
             clerse_protocol::Driver::Claude,
             yes,
             Some(&seen),
@@ -905,6 +1130,75 @@ mod tests {
             (false, vec![make(), failed("ls", "no rule"), make()], "two"),
         ] {
             assert_eq!(stuck(&tools).is_some(), want, "{why}");
+        }
+    }
+
+    #[test]
+    fn a_row_of_codex_is_worded_by_what_the_tool_does() {
+        let row = |name: &str, kind, input: Value| {
+            let tool = ToolCall {
+                name: name.into(),
+                kind,
+                input,
+                ..Default::default()
+            };
+            let reply = Node {
+                id: 2,
+                project_id: 1,
+                parent_id: Some(1),
+                role: Role::Assistant,
+                status: NodeStatus::Streaming,
+                content: NodeContent {
+                    tools: vec![tool],
+                    ..Default::default()
+                },
+                account_id: 1,
+                claude_session_id: None,
+                created_at: 0,
+            };
+            let agent = Agent::started(1, 1, "a", 1);
+            record(&agent, &[], &reply, 0, Path::new("/p")).recent_tools
+        };
+        let lines = "\n  cargo test\necho done";
+        for (name, kind, input, want) in [
+            (
+                "shell",
+                ToolKind::Command,
+                json!({"command": "cargo test\necho done", "raw": "bash -lc x", "cwd": "/p"}),
+                "shell cargo test",
+            ),
+            (
+                "shell",
+                ToolKind::Command,
+                json!({"command": lines}),
+                "shell cargo test",
+            ),
+            (
+                "shell",
+                ToolKind::Read,
+                json!({"command": "cat src/a.rs", "cwd": "/p", "file_path": "/p/src/a.rs"}),
+                "shell src/a.rs",
+            ),
+            (
+                "shell",
+                ToolKind::Search,
+                json!({"command": "rg pending", "cwd": "/p", "pattern": "pending"}),
+                "shell \"pending\"",
+            ),
+            (
+                "edit",
+                ToolKind::Edit,
+                json!({"file_path": "/p/b.rs", "files": ["/p/b.rs"]}),
+                "edit b.rs",
+            ),
+            (
+                "web_search",
+                ToolKind::Web,
+                json!({"query": "", "url": "https://a.b/c"}),
+                "web_search https://a.b/c",
+            ),
+        ] {
+            assert_eq!(row(name, kind, input), [want]);
         }
     }
 

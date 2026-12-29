@@ -29,10 +29,23 @@ fn turns(log: &Path, n: usize) -> Vec<String> {
 
 #[test]
 fn a_click_on_a_folders_answer_counts_for_the_next_message() {
+    clicks_count_for_the_next_message(false);
+}
+
+#[test]
+fn a_click_on_an_added_repos_answer_counts_for_the_next_message() {
+    clicks_count_for_the_next_message(true);
+}
+
+fn clicks_count_for_the_next_message(is_added_repo: bool) {
     let dir = tempfile::tempdir().unwrap();
     let (folder, log) = (dir.path().join("proj"), dir.path().join("log"));
     std::fs::create_dir(&folder).unwrap();
-    std::fs::write(folder.join(".mcp.json"), "{}").unwrap();
+    let repo = dir.path().canonicalize().unwrap().join("api");
+    std::fs::create_dir(&repo).unwrap();
+    let asked = if is_added_repo { &repo } else { &folder };
+    std::fs::write(asked.join(".mcp.json"), "{}").unwrap();
+    let path = is_added_repo.then(|| repo.display().to_string());
     let claude = dir.path().join("claude");
     let script = format!(
         "#!/bin/sh\necho \"$*\" | tr '\\n' ' ' >> '{0}'\necho >> '{0}'\n",
@@ -56,8 +69,12 @@ fn a_click_on_a_folders_answer_counts_for_the_next_message() {
     let message = |c: &mut Client| {
         let chat = json!({"method": "branch.create", "params": {"project_id": project_id}});
         let chat = c.call(serde_json::from_value(chat).unwrap());
+        let node_id = chat["id"].as_i64().unwrap();
+        if let Some(path) = path.clone() {
+            c.call(Call::RepoAdd { node_id, path });
+        }
         c.call(Call::TurnSend {
-            node_id: chat["id"].as_i64().unwrap(),
+            node_id,
             prompt: "go".into(),
             options: Default::default(),
             attachments: vec![],
@@ -66,10 +83,12 @@ fn a_click_on_a_folders_answer_counts_for_the_next_message() {
     };
     let shown = c.call(Call::FolderGet {
         project_id,
+        path: path.clone(),
         driver: Driver::Claude,
     });
     c.call(Call::FolderAnswer {
         project_id,
+        path: path.clone(),
         driver: Driver::Claude,
         answer: FolderChoice::Yes,
         seen: shown["seen"].as_str().map(str::to_string),
@@ -86,13 +105,18 @@ fn a_click_on_a_folders_answer_counts_for_the_next_message() {
     m.menu_click(Click::Settings);
     m.menu_click(Click::Section(Section::Permissions));
     for (n, claude) in [(2, FolderChoice::No), (3, FolderChoice::Yes)] {
-        let calls = m.menu_click(Click::Folder(project_id));
+        let calls = m.menu_click(Click::Folder(m.folders[0].clone()));
         assert_eq!(calls.len(), 1, "{calls:?}");
         for call in calls {
             let answer = c.call(call.clone());
             m.on_response(&call, Ok(answer));
         }
-        assert_eq!(m.folders[0].answer, claude, "what the page shows");
+        if is_added_repo {
+            let list = Call::FolderList {};
+            m.on_response(&list, Ok(c.call(list.clone())));
+        }
+        let answers: Vec<_> = m.folders.iter().map(|f| f.answer).collect();
+        assert_eq!(answers, [claude], "what the page shows");
         message(&mut c);
         let all = turns(&log, n);
         assert_eq!(all[n - 1].contains(LEFT_OUT), claude == FolderChoice::No);

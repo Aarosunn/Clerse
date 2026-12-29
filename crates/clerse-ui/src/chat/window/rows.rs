@@ -18,6 +18,7 @@ pub enum RowKind {
     Permission = 4,
     Question = 5,
     Other = 6,
+    Repos = 7,
 }
 
 impl RowId {
@@ -46,6 +47,9 @@ pub(crate) fn row_ids(items: &[Item], nodes: &[Option<clerse_protocol::NodeId>])
             if let Item::Output { n, .. } = it {
                 return RowId::new(*n as i64, RowKind::Output, 0);
             }
+            if let Item::Repos { since, change, .. } = it {
+                return RowId::new(*since, RowKind::Repos, *change as usize);
+            }
             let node = nodes.get(i).copied().flatten().unwrap_or(-(i as i64) - 1);
             let kind = match it {
                 Item::User { .. } => RowKind::User,
@@ -67,8 +71,6 @@ pub(super) struct Beside<'a> {
     pub nodes: &'a [Option<clerse_protocol::NodeId>],
     pub metas: &'a [ReplyMeta],
     pub times: &'a [TurnTime],
-    pub anchored: &'a [usize],
-    pub closed: &'a [WinId],
 }
 
 struct Source {
@@ -76,8 +78,6 @@ struct Source {
     nodes: Vec<Option<clerse_protocol::NodeId>>,
     metas: Vec<ReplyMeta>,
     times: Vec<TurnTime>,
-    anchored: Vec<usize>,
-    closed: Vec<WinId>,
 }
 
 impl Source {
@@ -86,8 +86,6 @@ impl Source {
             nodes: &self.nodes,
             metas: &self.metas,
             times: &self.times,
-            anchored: &self.anchored,
-            closed: &self.closed,
         }
     }
 
@@ -96,8 +94,6 @@ impl Source {
             && self.nodes == b.nodes
             && self.metas == b.metas
             && self.times == b.times
-            && self.anchored == b.anchored
-            && self.closed == b.closed
     }
 }
 
@@ -105,29 +101,17 @@ impl Source {
 struct Content<'a> {
     item: &'a Item,
     before: Option<std::mem::Discriminant<Item>>,
-    last: bool,
     meta: ReplyMeta,
     time: Option<&'a TurnTime>,
-    anchored: bool,
-    closed: Vec<WinId>,
 }
 
 fn content<'a>(items: &'a [Item], i: usize, b: Beside<'a>) -> Content<'a> {
     let item = &items[i];
-    let closed = match item {
-        Item::Assistant { attachments, .. } if !b.closed.is_empty() => (attachments.iter())
-            .filter_map(|a| a.opens.filter(|t| b.closed.contains(t)))
-            .collect(),
-        _ => vec![],
-    };
     Content {
         item,
         before: i.checked_sub(1).map(|p| std::mem::discriminant(&items[p])),
-        last: i + 1 == items.len(),
         meta: b.metas.get(i).copied().unwrap_or_default(),
         time: time_of(b.times, i),
-        anchored: b.anchored.contains(&i),
-        closed,
     }
 }
 
@@ -136,7 +120,7 @@ pub(super) fn time_of(times: &[TurnTime], i: usize) -> Option<&TurnTime> {
     Some(&times[at])
 }
 
-fn items_of(win: &Win) -> &[Item] {
+pub(super) fn items_of(win: &Win) -> &[Item] {
     match &win.body {
         Body::Thread { items, .. } => items,
         _ => &[],
@@ -189,8 +173,6 @@ impl RowList {
             nodes: b.nodes.to_vec(),
             metas: b.metas.to_vec(),
             times: b.times.to_vec(),
-            anchored: b.anchored.to_vec(),
-            closed: b.closed.to_vec(),
         });
         true
     }
@@ -229,8 +211,6 @@ mod tests {
         nodes: &[],
         metas: &[],
         times: &[],
-        anchored: &[],
-        closed: &[],
     };
 
     #[test]
@@ -246,6 +226,25 @@ mod tests {
             &[],
         );
         assert_eq!(output, [RowId::new(9, RowKind::Output, 0)]);
+    }
+
+    #[test]
+    fn a_line_about_repos_keeps_its_id_when_a_message_comes_after_it() {
+        use crate::canvas::scene::RepoChange;
+        let line = |change| Item::Repos {
+            since: 1,
+            change,
+            words: String::new(),
+        };
+        let both = || vec![line(RepoChange::Added), line(RepoChange::Removed)];
+        let before = row_ids(&both(), &[None, None]);
+        let sent = [both(), vec![Item::user(vec![])]].concat();
+        let after = row_ids(&sent, &[None, None, Some(3)]);
+        assert_eq!(before[..], after[..2]);
+        assert_eq!(after.iter().collect::<HashSet<_>>().len(), 3);
+        let window = [vec![Item::user(vec![])], both()].concat();
+        let moved = row_ids(&window, &[Some(1), None, None]);
+        assert_eq!(before[..], moved[1..]);
     }
 
     #[test]
@@ -331,18 +330,12 @@ mod tests {
         let b = Beside { times: &times, ..b };
         l.update(&w, b);
         only_the_reply(&l, "its turn time");
-        let b = Beside {
-            anchored: &[1],
-            ..b
-        };
-        l.update(&w, b);
-        only_the_reply(&l, "a branch line leaves from it");
         let more = win(vec![
             Item::user(say("hi")),
             Item::reply(say("hello"), vec![], false),
             Item::Stopped(None),
         ]);
         l.update(&more, b);
-        only_the_reply(&l, "no longer last");
+        assert_eq!(l.versions()[..2], was, "a row after it changes nothing");
     }
 }

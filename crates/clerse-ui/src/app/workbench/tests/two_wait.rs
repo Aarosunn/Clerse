@@ -57,7 +57,7 @@ fn comes(wb: &Entity<Workbench>, cx: &mut VisualTestContext, r: PermissionReques
 fn select(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) {
     wb.update_in(cx, |t, w, cx| {
         t.click_window(win, None, cx);
-        w.focus(&t.focus.clone());
+        w.focus(&t.focus.clone(), cx);
     });
     draw(cx);
 }
@@ -120,6 +120,7 @@ fn a_key_goes_to_the_oldest_card_and_only_the_next_one_answers_it(cx: &mut TestA
     let held = gpui::KeyDownEvent {
         keystroke: gpui::Keystroke::parse("y").unwrap(),
         is_held: true,
+        prefer_character_input: false,
     };
     cx.simulate_event(held);
     assert_eq!(responses(&sent(&wb, cx)), []);
@@ -359,4 +360,121 @@ fn a_slow_click_in_another_chat_answers_there(cx: &mut TestAppContext) {
         Some(1),
         "its chat is the selected one now"
     );
+}
+
+pub(super) fn words_typed(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<String> {
+    draw(cx);
+    wb.read_with(cx, |t, cx| {
+        let field = t.perm_reply.as_ref()?.input.read(cx);
+        Some(field.content.to_string())
+    })
+}
+
+#[gpui::test]
+fn the_words_on_a_card_stay_when_the_field_of_another_opens(cx: &mut TestAppContext) {
+    let (wb, cx) = three_windows(cx);
+    comes(&wb, cx, at("one", 2));
+    comes(&wb, cx, at("two", 8));
+    comes(&wb, cx, question("asks", 6));
+    pause(&wb, cx);
+    for (id, key, there, typed) in [
+        ("one", "r", "", "keep the old näme"),
+        ("two", "r", "", "not this file"),
+        ("one", "r", "keep the old näme", " please"),
+        ("asks", "3", "", "neither"),
+        ("two", "r", "not this file", ""),
+        ("asks", "3", "neither", ""),
+        ("one", "r", "keep the old näme please", ""),
+    ] {
+        if id == "asks" {
+            select(&wb, cx, 5);
+        }
+        click_decision_of(&wb, cx, id, key);
+        assert_eq!(words_typed(&wb, cx).as_deref(), Some(there), "{id}");
+        assert_eq!(active(&wb, cx), [id]);
+        cx.simulate_input(typed);
+    }
+    assert_eq!(responses(&sent(&wb, cx)), []);
+}
+
+fn types(cx: &mut VisualTestContext, text: &str) {
+    for c in text.chars() {
+        cx.executor().advance_clock(Duration::from_millis(120));
+        types_at_once(cx, c.encode_utf8(&mut [0; 4]));
+    }
+}
+
+fn types_at_once(cx: &mut VisualTestContext, text: &str) {
+    for c in text.chars() {
+        let keystroke = gpui::Keystroke {
+            key: if c == ' ' { "space".into() } else { c.into() },
+            key_char: Some(c.into()),
+            ..Default::default()
+        };
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(gpui::KeyUpEvent { keystroke });
+        draw(cx);
+    }
+}
+
+fn waits_beside(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = three_windows(cx);
+    comes(&wb, cx, at("old", 2));
+    select(&wb, cx, 7);
+    pause(&wb, cx);
+    (wb, cx)
+}
+
+fn only_a_pause_gives_the_card_its_keys(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    assert_eq!(responses(&sent(wb, cx)), []);
+    assert_eq!(selected(wb, cx), Some(1), "the card is shown");
+    pause(wb, cx);
+    cx.simulate_keystrokes("y");
+    assert_eq!(responses(&sent(wb, cx)), to("old", Decision::Allow));
+}
+
+#[gpui::test]
+fn a_sentence_typed_beside_the_chat_that_waits_answers_nothing(cx: &mut TestAppContext) {
+    for sentence in ["too many", "to zoom room"] {
+        let (wb, cx) = waits_beside(cx);
+        types(cx, sentence);
+        only_a_pause_gives_the_card_its_keys(&wb, cx);
+    }
+}
+
+#[gpui::test]
+fn a_window_that_hangs_makes_no_pause_in_the_typing(cx: &mut TestAppContext) {
+    for (before, after) in [("t", "ya"), ("too", " many")] {
+        let (wb, cx) = waits_beside(cx);
+        types(cx, before);
+        let clock = cx.dispatcher.scheduler().clock();
+        clock.advance(Duration::from_secs(1));
+        types_at_once(cx, after);
+        only_a_pause_gives_the_card_its_keys(&wb, cx);
+    }
+}
+
+#[gpui::test]
+fn a_pause_after_a_held_key_gives_the_card_its_keys_back(cx: &mut TestAppContext) {
+    let (wb, cx) = three_windows(cx);
+    comes(&wb, cx, at("r", 2));
+    select(&wb, cx, 1);
+    pause(&wb, cx);
+    let mut keystroke = gpui::Keystroke::parse("s").unwrap();
+    keystroke.key_char = Some("s".into());
+    let held = gpui::KeyDownEvent {
+        keystroke,
+        is_held: true,
+        prefer_character_input: false,
+    };
+    cx.simulate_event(held);
+    cx.simulate_keystrokes("y");
+    assert_eq!(responses(&sent(&wb, cx)), []);
+    cx.executor().advance_clock(PAUSE);
+    cx.simulate_keystrokes("y");
+    assert_eq!(responses(&sent(&wb, cx)), to("r", Decision::Allow));
 }

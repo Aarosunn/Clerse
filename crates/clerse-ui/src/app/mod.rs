@@ -6,7 +6,6 @@ pub mod memory;
 pub mod picker;
 pub mod prefs;
 pub mod rename;
-pub mod route;
 pub mod signals;
 pub mod stats;
 pub mod switcher;
@@ -102,6 +101,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-down", note::SelectDown, note),
         KeyBinding::new("shift-home", note::SelectHome, note),
         KeyBinding::new("shift-end", note::SelectEnd, note),
+        KeyBinding::new("ctrl-home", note::TextStart, note),
+        KeyBinding::new("ctrl-end", note::TextEnd, note),
+        KeyBinding::new("ctrl-shift-home", note::SelectTextStart, note),
+        KeyBinding::new("ctrl-shift-end", note::SelectTextEnd, note),
         KeyBinding::new("ctrl-a", note::SelectAll, note),
         KeyBinding::new("ctrl-c", note::Copy, note),
         KeyBinding::new("ctrl-x", note::Cut, note),
@@ -109,6 +112,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-z", note::Undo, note),
         KeyBinding::new("ctrl-shift-z", note::Redo, note),
         KeyBinding::new("ctrl-y", note::Redo, note),
+        KeyBinding::new("ctrl-shift-m", note::SwitchMath, note),
         KeyBinding::new("shift-enter", note::NewLine, note),
         KeyBinding::new("escape", note::Cancel, Some(note::FIELD_CONTEXT)),
         KeyBinding::new("enter", EditAbout, Some(crate::chat::window::ABOUT_CONTEXT)),

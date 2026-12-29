@@ -25,10 +25,10 @@ pub fn side_chip_width(text: &str) -> f32 {
         + text.chars().count() as f32 * TYPE_MONO_SMALL * 0.6
 }
 
-pub fn side_chip(c: SideChip, on_click: RingHandler) -> AnyElement {
+pub fn side_chip(c: SideChip, agent: AgentLook, on_click: RingHandler) -> AnyElement {
     let (bg, ink) = match (c.hot, c.open) {
         (true, _) => (BRICK, CREAM),
-        (_, true) => (SIDE_CHIP_ON, TEXT),
+        (_, true) => (agent.grey(SIDE_CHIP_ON), TEXT),
         _ => (SIDE_CHIP_BG, SIDE_CHIP_TEXT),
     };
     let eye = if c.running {
@@ -55,7 +55,7 @@ pub fn side_chip(c: SideChip, on_click: RingHandler) -> AnyElement {
         .gap(u(MODE_PILL_GAP))
         .bg(color(bg))
         .cursor_pointer()
-        .when(!hot, |d| d.hover(|s| s.bg(color(SIDE_CHIP_ON))))
+        .when(!hot, |d| d.hover(|s| s.bg(color(agent.grey(SIDE_CHIP_ON)))))
         .tooltip(text_tip(c.tip))
         .keeps_press()
         .on_click(move |_, w, cx| {
@@ -106,6 +106,7 @@ pub struct SideWords {
 pub fn side_list(
     words: SideWords,
     rows: Vec<SideRow>,
+    agent: AgentLook,
     on: impl Fn(SideListHit, &mut Window, &mut App) + 'static,
 ) -> Div {
     let on = Rc::new(on);
@@ -130,7 +131,10 @@ pub fn side_list(
             .items_center()
             .gap(u(6.))
             .cursor_pointer()
-            .hover(|s| s.bg(color(SIDE_ROW_HOVER)).text_color(color(TEXT)))
+            .hover(move |s| {
+                s.bg(color(agent.grey(SIDE_ROW_HOVER)))
+                    .text_color(color(TEXT))
+            })
             .tooltip(text_tip(tip))
             .on_click(move |_, w, cx| open(w, cx))
             .child(
@@ -152,7 +156,7 @@ pub fn side_list(
     });
     let list = (rows.into_iter().enumerate()).map(|(i, r)| {
         let (open, stop) = (hit(SideListHit::Row(i)), hit(SideListHit::Stop(i)));
-        list_row(i, r, open, stop)
+        list_row(i, r, agent, open, stop)
     });
     div()
         .flex()
@@ -164,6 +168,7 @@ pub fn side_list(
                     words.title,
                     "side-close",
                     "Close the list",
+                    agent,
                     Rc::new(close),
                 ))
                 .children(top),
@@ -181,6 +186,7 @@ const ROW_GAP: f32 = 7.;
 fn list_row(
     i: usize,
     r: SideRow,
+    agent: AgentLook,
     open: impl Fn(&mut Window, &mut App) + 'static,
     stop: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
@@ -208,7 +214,7 @@ fn list_row(
         false => text_w(VIEWS_ROW_TEXT, ink, WEIGHT_SEMIBOLD),
     };
     let stop = r.stop.then(|| {
-        quiet_button(format!("side-stop-{}", r.id), "Stop", SIDE_NOTE)
+        quiet_button(format!("side-stop-{}", r.id), "Stop", SIDE_NOTE, agent)
             .mt(u(-2.))
             .mr(u(-4.))
             .on_click(move |_, w, cx| {
@@ -229,8 +235,10 @@ fn list_row(
         .py(u(7.))
         .rounded(u(8.))
         .cursor_pointer()
-        .when(r.on, |d| d.bg(color(SIDE_ROW_ON)))
-        .when(!r.on, |d| d.hover(|s| s.bg(color(SIDE_ROW_HOVER))))
+        .when(r.on, |d| d.bg(color(agent.grey(SIDE_ROW_ON))))
+        .when(!r.on, |d| {
+            d.hover(move |s| s.bg(color(agent.grey(SIDE_ROW_HOVER))))
+        })
         .on_click(move |_, w, cx| open(w, cx))
         .child(
             lines
@@ -274,7 +282,7 @@ pub struct SideFacts {
     pub why: Option<SharedString>,
 }
 
-pub fn side_facts(f: SideFacts) -> Div {
+pub fn side_facts(f: SideFacts, agent: AgentLook) -> Div {
     let line = |ink: u32| text(TYPE_SIDE_FACTS, ink).line_height(gpui::relative(1.45));
     let steps = f.steps.into_iter().map(|(name, m)| {
         let (ink, dot) = match m {
@@ -317,7 +325,7 @@ pub fn side_facts(f: SideFacts) -> Div {
         .px(u(20.))
         .pb(u(10.))
         .border_b_1()
-        .border_color(color(SIDE_FACTS_LINE))
+        .border_color(color(agent.grey(SIDE_FACTS_LINE)))
         .child(
             line(TEXT_PLACEHOLDER)
                 .w_full()

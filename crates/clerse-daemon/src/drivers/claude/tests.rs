@@ -1,10 +1,13 @@
 use super::command::unlisted_tools;
 use super::parser::{AskLine, CliEvent, classify, parse_line};
+use super::process::Live;
 use super::translate::{Out, Translator};
-use crate::drivers::event::{AgentLine, CommandsLine, DriverEvent, End, Said, TurnEnd};
+use crate::drivers::event::{AgentLine, CommandsLine, Compacting, DriverEvent, End, Said, TurnEnd};
+use crate::execution::pool::Pool;
 use crate::execution::turn::per_turn_cost;
 use clerse_protocol::{Allow, EndReason, RuleSource, ToolKind};
 use serde_json::{Value, json};
+use std::process::Stdio;
 
 fn fixture_text(name: &str) -> String {
     let path = format!(
@@ -504,6 +507,188 @@ fn a_resumed_fork_remembers_and_a_fresh_session_does_not() {
 }
 
 #[test]
+fn resuming_in_place_keeps_the_session_id_and_remembers_across_turns() {
+    let names = [
+        "resume_in_place_1",
+        "resume_in_place_2",
+        "resume_in_place_3",
+        "resume_in_place_4",
+    ];
+    let first_id = inits(&raw(names[0]), "session_id")[0].clone();
+    for name in &names[1..] {
+        assert_eq!(inits(&raw(name), "session_id")[0], &first_id, "{name}");
+    }
+    assert_eq!(result_text(&fixture(names[0])), "OK");
+    assert_eq!(result_text(&fixture(names[1])), "OK");
+    let ev3 = fixture(names[2]);
+    let step3 = result_text(&ev3);
+    assert!(
+        step3.contains("PINEAPPLE") && step3.contains("BANANA"),
+        "{step3}"
+    );
+    let ev4 = fixture(names[3]);
+    let step4 = result_text(&ev4);
+    assert!(
+        step4.contains("PINEAPPLE") && step4.contains("BANANA") && step4.contains("CHERRY"),
+        "{step4}"
+    );
+    let totals: Vec<i64> = names
+        .iter()
+        .map(|n| micros(costs(&fixture(n))[0]))
+        .collect();
+    let turns: Vec<i64> = names
+        .iter()
+        .map(|n| micros(turn_costs(&fixture(n))[0].unwrap()))
+        .collect();
+    assert_eq!(totals, [4436, 4674, 6051, 6415]);
+    assert_eq!(turns, [4436, 238, 1377, 364]);
+}
+
+#[test]
+fn a_session_goes_on_after_a_stopped_and_after_a_killed_reply() {
+    let [stop, kill] = ["resume_after_stop", "resume_after_kill"];
+    let session = |name| inits(&raw(name), "session_id")[0].clone();
+    assert_eq!(session(stop), session(kill));
+    assert_eq!(result_text(&fixture(stop)), "PINEAPPLE\nforty-two");
+    let after_kill = fixture(kill);
+    let said = result_text(&after_kill);
+    assert!(
+        said.contains("PINEAPPLE") && said.contains("January 1990"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_recorded_compaction_has_its_place_and_both_sizes() {
+    let told = told_all("compact");
+    let is_end = |e: &&DriverEvent| matches!(e, DriverEvent::TurnEnd(_));
+    let compactions: Vec<(usize, Compacting)> = (told.iter().enumerate())
+        .filter_map(|(at, e)| match e {
+            DriverEvent::Compaction(now) => Some((told[..at].iter().filter(is_end).count(), *now)),
+            _ => None,
+        })
+        .collect();
+    let done = |before, after| Compacting::Done { before, after };
+    assert_eq!(
+        compactions,
+        [
+            (4, Compacting::Began),
+            (4, done(None, None)),
+            (4, done(Some(24_981), Some(7511))),
+        ]
+    );
+    let sessions = raw("compact");
+    let sessions = inits(&sessions, "session_id");
+    assert!(sessions.iter().all(|id| *id == sessions[0]), "{sessions:?}");
+}
+
+const COMPACTED: &str = "e15926bc-9671-48fe-ae1b-a3b63ee56f0c";
+
+fn resume_points(events: &[DriverEvent]) -> Vec<&str> {
+    let points = events.iter().filter_map(|e| match e {
+        DriverEvent::ResumeAt(at) => Some(at.as_str()),
+        _ => None,
+    });
+    points.collect()
+}
+
+#[test]
+fn a_recorded_compaction_is_resumed_at_its_compacted_line_and_other_turns_at_their_messages() {
+    let told = told_all("compact");
+    let turns: Vec<Vec<&str>> = told
+        .split_inclusive(|e| matches!(e, DriverEvent::TurnEnd(_)))
+        .map(resume_points)
+        .collect();
+    let lines = raw("compact");
+    let mut messages: Vec<Vec<&str>> = lines
+        .split_inclusive(|v| v["type"] == "result")
+        .map(|turn| {
+            let said = turn.iter().filter(|v| v["type"] == "assistant");
+            said.map(|v| v["uuid"].as_str().unwrap()).collect()
+        })
+        .collect();
+    assert_eq!(messages[4], [""; 0], "a compaction prints no message");
+    messages[4] = vec![COMPACTED];
+    assert_eq!(turns, messages);
+}
+
+#[test]
+fn only_the_compacted_line_after_a_boundary_of_the_same_turn_is_a_place_to_resume() {
+    let lines = raw("compact");
+    let of = |field: &str, value: &str| lines.iter().find(|v| v[field] == value).unwrap().clone();
+    let (init, boundary) = (of("subtype", "init"), of("subtype", "compact_boundary"));
+    let (success, compacted) = (of("compact_result", "success"), of("uuid", COMPACTED));
+    let (message, result) = (of("type", "assistant"), of("local_command", "compact"));
+    let but = |line: &Value, pointer: &str, value: Value| {
+        let mut line = line.clone();
+        *line.pointer_mut(pointer).unwrap() = value;
+        line
+    };
+    let words = "/message/content";
+    let text = compacted.pointer(words).unwrap();
+    let other = "<local-command-stdout>Current model: `Haiku 5.5`</local-command-stdout>";
+    let block = json!([{"type": "text", "text": text}]);
+    let tool = json!([{"type": "tool_result", "tool_use_id": "t1", "content": text}]);
+    let failed = but(&success, "/compact_result", "failed".into());
+    let of_another = but(&compacted, words, other.into());
+    let by_a_person = but(&compacted, words, block);
+    let by_a_tool = but(&compacted, words, tool);
+    let not_replayed = but(&compacted, "/isReplay", false.into());
+    let of_an_agent = but(&compacted, "/parent_tool_use_id", "t1".into());
+    let mut own_result = result.clone();
+    own_result["origin"] = json!({"kind": "task-notification"});
+    let message_at = message["uuid"].as_str().unwrap();
+
+    let cases: [(&str, Vec<&Value>, &[&str]); 12] = [
+        ("compact", vec![&init, &boundary, &compacted], &[COMPACTED]),
+        (
+            "a message after it",
+            vec![&init, &boundary, &compacted, &message],
+            &[COMPACTED, message_at],
+        ),
+        (
+            "in the middle of a reply",
+            vec![&init, &boundary, &message],
+            &[message_at],
+        ),
+        ("no boundary", vec![&init, &success, &compacted], &[]),
+        (
+            "the boundary of the turn before",
+            vec![&init, &boundary, &result, &init, &compacted],
+            &[],
+        ),
+        (
+            "the boundary of a turn of the CLI's own",
+            vec![&init, &boundary, &own_result, &init, &compacted],
+            &[],
+        ),
+        ("failed", vec![&failed, &init, &compacted], &[]),
+        ("another command", vec![&init, &boundary, &of_another], &[]),
+        (
+            "not from the CLI",
+            vec![&init, &boundary, &not_replayed],
+            &[],
+        ),
+        ("a person", vec![&init, &boundary, &by_a_person], &[]),
+        ("a tool", vec![&init, &boundary, &by_a_tool], &[]),
+        ("an agent", vec![&init, &boundary, &of_an_agent], &[]),
+    ];
+    for (name, lines, want) in cases {
+        let (mut t, mut out) = (chat(), Out::default());
+        t.begin();
+        for line in lines {
+            if t.idle() {
+                t.begin();
+            }
+            for ev in parse_line(&line.to_string()) {
+                t.push(ev, &mut out);
+            }
+        }
+        assert_eq!(resume_points(&Vec::from(out.events)), want, "{name}");
+    }
+}
+
+#[test]
 fn task_tools_are_never_asked_under_the_daemons_flags() {
     let chat = fixture("tasks_chat");
     assert_eq!(tool_uses(&chat), ["ToolSearch", "TaskCreate", "TaskUpdate"]);
@@ -770,7 +955,7 @@ fn in_short(evs: &[DriverEvent]) -> String {
     words.join(" ")
 }
 
-const TOLD: [(&str, &str); 45] = [
+const TOLD: [(&str, &str); 52] = [
     (
         "ask_rule",
         "opened model Bash ask done start text end completed opened model Bash ask done start text end \
@@ -811,6 +996,13 @@ const TOLD: [(&str, &str); 45] = [
     (
         "btw_tasks",
         "opened model TaskUpdate done start text end completed",
+    ),
+    (
+        "compact",
+        "opened model start text end completed opened model start text end completed \
+         opened model start text end completed opened model start text end completed \
+         compact opened model compact completed opened model thinking end start text end completed \
+         opened model start text end completed",
     ),
     (
         "deny",
@@ -882,6 +1074,12 @@ const TOLD: [(&str, &str); 45] = [
          TaskUpdate done TaskUpdate done start text end completed",
     ),
     ("resume", "opened model start text end completed"),
+    ("resume_after_kill", "opened model start text end completed"),
+    ("resume_after_stop", "opened model start text end completed"),
+    ("resume_in_place_1", "opened model start text end completed"),
+    ("resume_in_place_2", "opened model start text end completed"),
+    ("resume_in_place_3", "opened model start text end completed"),
+    ("resume_in_place_4", "opened model start text end completed"),
     (
         "session_clear",
         "opened model start text end completed opened model completed \
@@ -1550,4 +1748,101 @@ fn a_call_is_told_when_claude_begins_to_write_it() {
         ["Bash {}", "none"],
         "the message is begun anew"
     );
+}
+
+fn process(script: &str) -> Live {
+    let mut cmd = tokio::process::Command::new("sh");
+    cmd.args(["-c", script]).process_group(0);
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
+    Live::spawn(cmd.stderr(Stdio::piped())).unwrap()
+}
+
+#[tokio::test]
+async fn a_process_that_ended_by_itself_counts_as_ended_before_we_let_go_of_it() {
+    let mut waited = process("exit 0");
+    waited.child.wait().await.unwrap();
+    assert!(waited.life().has_ended());
+
+    let mut looked_at = process("exit 0");
+    let limit = std::time::Duration::from_secs(10);
+    let exited = async {
+        while !looked_at.exited() {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::time::timeout(limit, exited).await.unwrap();
+    assert!(looked_at.life().has_ended());
+}
+
+#[tokio::test]
+async fn a_session_whose_old_process_has_an_unknown_end_is_copied_and_not_waited_for() {
+    let pool = Pool::default();
+    let lost = process("exit 0");
+    let pid = lost.pid().unwrap().cast_signed();
+    pool.writes("lost", lost.life());
+    // SAFETY: a child of ours; without a place for its status none is written.
+    let taken = unsafe { libc::waitpid(pid, std::ptr::null_mut(), 0) };
+    assert_eq!(taken, pid);
+    drop(lost);
+
+    let outside = process("exit 0");
+    pool.writes("outside", outside.life());
+    std::thread::spawn(|| drop(outside)).join().unwrap();
+
+    pool.writes("another", process("exit 0").life());
+    let limit = std::time::Duration::from_secs(10);
+    for session in ["lost", "outside"] {
+        let alone = tokio::time::timeout(limit, pool.alone(session, |tip| tip == 1)).await;
+        assert_eq!(alone, Ok(false), "{session}");
+    }
+}
+
+fn is_reaped(pid: Option<u32>) -> bool {
+    let asks = format!("kill -0 {} 2> /dev/null", pid.unwrap());
+    let asked = std::process::Command::new("sh")
+        .args(["-c", &asks])
+        .status();
+    !asked.unwrap().success()
+}
+
+#[tokio::test]
+async fn a_process_counts_as_ended_only_when_the_system_has_taken_it_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let gate = dir.path().join("gate");
+    let held = process(&format!(
+        "cat > /dev/null; until [ -e '{}' ]; do :; done",
+        gate.display()
+    ));
+    let (life, pid) = (held.life().clone(), held.pid());
+    let closing = tokio::spawn(held.close());
+    let early = std::time::Duration::from_millis(300);
+    let ended = tokio::time::timeout(early, life.surely_ended()).await;
+    assert!(ended.is_err() && !life.has_ended() && !is_reaped(pid));
+    std::fs::write(&gate, "").unwrap();
+    let limit = std::time::Duration::from_secs(10);
+    let ended = tokio::time::timeout(limit, life.surely_ended()).await;
+    assert!(ended == Ok(true) && is_reaped(pid));
+    let closed = tokio::time::timeout(limit, closing).await;
+    closed.expect("it is closed in time").unwrap();
+
+    let dropped = process("exec tail -f /dev/null");
+    let (life, pid) = (dropped.life().clone(), dropped.pid());
+    drop(dropped);
+    assert!(!life.has_ended() && !is_reaped(pid));
+    let ended = tokio::time::timeout(limit, life.surely_ended()).await;
+    assert!(ended == Ok(true) && is_reaped(pid));
+}
+
+#[tokio::test]
+async fn a_process_that_is_being_closed_counts_as_told_to_end() {
+    let live = process("exec tail -f /dev/null");
+    let life = live.life().clone();
+    assert!(!life.is_told_to_end());
+    let closing = tokio::spawn(live.close());
+    tokio::task::yield_now().await;
+    assert!(life.is_told_to_end() && !life.has_ended());
+    closing.abort();
+    let limit = std::time::Duration::from_secs(10);
+    let ended = tokio::time::timeout(limit, life.surely_ended()).await;
+    assert_eq!(ended, Ok(true), "the system has taken it back");
 }

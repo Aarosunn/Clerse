@@ -67,6 +67,7 @@ impl Model {
         self.projects.sort_by_key(|p| p.id);
         let calls = self.open_project(id);
         self.opening = Some(Opening::Canvas(id));
+        self.writes_when_loaded = Some(id);
         self.status = "ready — ? for keys".into();
         calls
     }
@@ -77,12 +78,8 @@ impl Model {
     }
 
     pub(super) fn start_loaded(&mut self, id: ProjectId) {
-        let is_start = self.opening == Some(Opening::Canvas(id));
-        if is_start {
-            self.opening = None;
-        }
-        let picked = self.writes_when_loaded.take() == Some(id);
-        if is_start || picked {
+        self.opening.take_if(|o| *o == Opening::Canvas(id));
+        if self.writes_when_loaded.take_if(|p| *p == id).is_some() {
             self.write_first();
         }
     }

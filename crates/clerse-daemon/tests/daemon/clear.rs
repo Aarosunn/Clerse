@@ -1,4 +1,4 @@
-use crate::harness::{Client, Env, clerse_now, last_stdin, setting, sid_of, spawns};
+use crate::harness::{Client, Db, Env, clerse_now, last_stdin, setting, sid_of, spawns};
 use crate::resend::last_argv;
 use crate::startup::config;
 use clerse_daemon::{Config, start};
@@ -87,15 +87,10 @@ async fn chat_clear_evicts_live_process_starts_fresh_session_without_resume_and_
         "pre-clear messages must never be re-injected: {t2_stdin}"
     );
 
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
-    let recorded: Vec<String> = db
-        .prepare("SELECT session_id FROM replaced_sessions")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .map(Result::unwrap)
-        .collect();
-    assert_eq!(recorded, vec![s1]);
+    let recorded: Vec<(String,)> = env
+        .db()
+        .rows("SELECT session_id FROM replaced_sessions", []);
+    assert_eq!(recorded, [(s1,)]);
 
     let a3 = c.turn(a2, "follow up").await;
     let n3 = c.nodes(pid).await.into_iter().find(|n| n.id == a3).unwrap();
@@ -427,26 +422,66 @@ async fn daemon_startup_sweep_deletes_expired_replaced_transcript() {
 
     let eight_days_ms = 8 * 24 * 60 * 60 * 1000;
     let old_ts = clerse_now() - eight_days_ms;
-    {
-        let db = rusqlite::Connection::open(dir.path().join("data/clerse.db")).unwrap();
-        db.execute(
-            "INSERT INTO replaced_sessions (session_id, cwd, replaced_at) VALUES (?1, ?2, ?3)",
-            rusqlite::params![sid, proj_str, old_ts],
-        )
-        .unwrap();
-    }
+    Db::open(&cfg().db_path).insert(
+        "INSERT INTO replaced_sessions (session_id, cwd, replaced_at) VALUES (?1, ?2, ?3)",
+        (sid, proj_str, old_ts),
+    );
 
     let h2 = start(cfg()).await.unwrap();
     assert!(
         !tfile.exists(),
         "startup sweep must delete expired replaced transcript"
     );
-    let remaining: i64 = rusqlite::Connection::open(dir.path().join("data/clerse.db"))
-        .unwrap()
-        .query_row("SELECT COUNT(*) FROM replaced_sessions", [], |r| r.get(0))
-        .unwrap();
+    let remaining: i64 =
+        Db::open(&cfg().db_path).value("SELECT COUNT(*) FROM replaced_sessions", []);
     assert_eq!(remaining, 0, "startup sweep must remove handled row");
     h2.shutdown().await;
+}
+
+#[test]
+fn the_daemon_answers_while_the_startup_sweep_reads() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = || config(dir.path(), "run/clerse.sock", "data/clerse.db");
+    let project = cfg().transcripts_dir.join("-tmp-proj");
+    let sid = "517bc130-eb58-4bfa-9d11-feafcda18516";
+    let transcript = project.join(format!("{sid}.jsonl"));
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(&transcript, "{}\n").unwrap();
+    let only_one_thread_reads = (tokio::runtime::Builder::new_current_thread())
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    only_one_thread_reads.block_on(async {
+        start(cfg()).await.unwrap().shutdown().await;
+        Db::open(&cfg().db_path).insert(
+            "INSERT INTO replaced_sessions (session_id, cwd, replaced_at) VALUES (?1, ?2, ?3)",
+            (sid, "/tmp/proj", 1_000),
+        );
+        let (go_on, held) = std::sync::mpsc::channel::<()>();
+        tokio::task::spawn_blocking(move || held.recv());
+
+        let starting = tokio::spawn(start(cfg()));
+        let mut daemon = loop {
+            match tokio::net::UnixStream::connect(cfg().socket).await {
+                Ok(daemon) => break daemon,
+                Err(_) => tokio::task::yield_now().await,
+            }
+        };
+        let ask = b"{\"id\":1,\"method\":\"daemon.version\",\"params\":{}}\n";
+        daemon.write_all(ask).await.unwrap();
+        let mut answer = String::new();
+        (BufReader::new(daemon).read_line(&mut answer).await).unwrap();
+        assert!(answer.contains("\"id\":1"), "{answer}");
+        assert!(transcript.exists(), "it answered only after the sweep");
+
+        go_on.send(()).unwrap();
+        let daemon = starting.await.unwrap().unwrap();
+        assert!(!transcript.exists());
+        daemon.shutdown().await;
+    });
 }
 
 #[tokio::test]

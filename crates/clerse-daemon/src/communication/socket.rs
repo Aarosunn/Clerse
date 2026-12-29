@@ -1,19 +1,26 @@
+use super::door;
 use crate::control::permissions;
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::pool::Pool;
 use crate::execution::start;
-use crate::execution::start::{MAX_AGENTS, MAX_TURNS};
+use crate::execution::start::{MAX_AGENTS_IN_ALL, MAX_AGENTS_IN_CHAT, MAX_TURNS};
+use crate::features::chat::BranchAt;
+use crate::features::folder::{self, Folder};
+use crate::features::repos::Look;
 use crate::features::{
-    accounts, agents, chat, clear, collections, commands, context, describe, files, folder, mode,
-    projects, shells, usage,
+    accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, describe,
+    files, inbox, links, mode, projects, repos, saved_prompts, session_files, session_line, shells,
+    usage, wipe,
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
 use clerse_protocol::{
-    AwayTile, Call, CanvasLayout, DaemonVersion, ErrorCode, Event, Node, NodeId, Outcome, PROTOCOL,
-    ProjectId, Request, Response, RpcError, SectionLayout, SectionTile, ShellId, TileTree,
-    ToolOutput, encode,
+    AwayTile, Call, CanvasLayout, ChatRepos, DaemonVersion, ErrorCode, Event, EventMsg, Node,
+    NodeId, Outcome, PROTOCOL, ProjectId, Request, Response, RpcError, SectionLayout, SectionTile,
+    ShellId, TileTree, encode,
 };
+use jiff::Timestamp;
+use jiff::tz::{Offset, TimeZone};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
@@ -94,15 +101,25 @@ pub(crate) async fn accept_loop<F: Future<Output = ()> + Send + 'static>(
     }
 }
 
+pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
+    if let Some((rd, wr, first)) = door::enter(&app, stream).await {
+        serve_open(app, rd, wr, &first).await;
+    }
+}
+
 /// Its events wait while one of its requests is carried out: a client sees an answer, then what it
 /// caused (PROTOCOL.md, Transport). `biased`: events that are there go out before the next request.
-pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
-    let (rd, mut wr) = stream.into_split();
-    let mut rd = BufReader::new(rd);
+async fn serve_open(
+    app: Arc<App>,
+    mut rd: BufReader<OwnedReadHalf>,
+    mut wr: OwnedWriteHalf,
+    first: &str,
+) {
     let mut buf = Vec::new();
     let mut rx = Some(app.events.subscribe());
     let (late_tx, mut late_rx) = mpsc::unbounded_channel::<Late>();
     let mut calls = Calls::new(app.clone(), late_tx);
+    calls.take(first);
     let mut end = None;
     loop {
         let (idle, project) = (calls.is_idle(), calls.project());
@@ -137,8 +154,8 @@ pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
             }
             line = read_line(&mut rd, &mut buf, MAX_LINE), if end.is_none() && calls.has_room() => {
                 match line {
-                    Line::Got(line) if line.trim().is_empty() => {}
-                    Line::Got(line) => calls.take(&line),
+                    Line::Got(line, _) if line.trim().is_empty() => {}
+                    Line::Got(line, _) => calls.take(&line),
                     Line::TooLong | Line::Eof => end = Some(line),
                 }
                 continue;
@@ -196,7 +213,7 @@ fn say_missed(n: u64) {
 const MAX_LINE: usize = 32 * 1024 * 1024;
 
 pub(super) enum Line {
-    Got(String),
+    Got(String, usize),
     TooLong,
     Eof,
 }
@@ -222,19 +239,21 @@ pub(super) async fn read_line(
         rd.consume(take);
         if done {
             let mut s = std::mem::take(buf);
+            let size = s.len();
             s.pop();
-            return Line::Got(String::from_utf8_lossy(&s).into_owned());
+            return Line::Got(String::from_utf8_lossy(&s).into_owned(), size);
         }
     }
 }
 
-type Events = broadcast::Receiver<(ProjectId, Arc<Event>)>;
+type Events = broadcast::Receiver<(ProjectId, Arc<EventMsg>)>;
 
 #[derive(Default)]
 struct Sub {
     project: Option<ProjectId>,
     canvases_seen: HashMap<ProjectId, u64>,
     views_seen: crate::features::views::Seen,
+    looks: canvas_chats::Looks,
     stop: bool,
     started: Vec<Started>,
 }
@@ -242,12 +261,13 @@ struct Sub {
 enum Started {
     Reply(NodeId),
     Telling(ShellId),
+    Inbox(NodeId),
 }
 
 type Stopped = Arc<OnceLock<Result<(), RpcError>>>;
 
 enum Job {
-    Call(Request),
+    Call(Box<Request>),
     StopStarted {
         id: u64,
         node_id: Option<NodeId>,
@@ -280,14 +300,21 @@ fn changes_no_answer(call: &Call) -> bool {
         Call::ProjectList {}
         | Call::CollectionList {}
         | Call::NodeList { .. }
+        | Call::ChatNodes { .. }
         | Call::AsideList { .. }
         | Call::CanvasGet { .. }
+        | Call::CanvasChats { .. }
+        | Call::RepoList { .. }
         | Call::ViewList { .. }
         | Call::AttachmentGet { .. }
         | Call::ContextUsage { .. }
         | Call::PlanGet { .. }
         | Call::EventsSubscribe { .. }
         | Call::InboxList { .. }
+        | Call::InboxListSaved { .. }
+        | Call::MessageInbox { .. }
+        | Call::MessageWaiting {}
+        | Call::MessageSent { .. }
         | Call::AllowRuleList {}
         | Call::FolderGet { .. }
         | Call::FolderList {}
@@ -295,7 +322,7 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::AccountList {}
         | Call::UsageLimits {}
         | Call::UsageCost { .. }
-        | Call::DaemonVersion {}
+        | Call::DaemonVersion { .. }
         | Call::AgentList { .. }
         | Call::AgentNodes { .. }
         | Call::AgentWaiting {}
@@ -304,8 +331,13 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ShellOutput { .. }
         | Call::ToolOutput { .. }
         | Call::ChatGetMode { .. }
-        | Call::ProjectFiles { .. } => true,
+        | Call::ProjectFiles { .. }
+        | Call::SessionList { .. }
+        | Call::SessionLine { .. }
+        | Call::SessionElsewhere { .. }
+        | Call::WipeList {} => true,
         Call::ProjectAdd { .. }
+        | Call::ProjectCreate { .. }
         | Call::ProjectUpdate { .. }
         | Call::ProjectUpdateMany { .. }
         | Call::CollectionAdd { .. }
@@ -317,14 +349,28 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ReplyUpdate { .. }
         | Call::BranchDock { .. }
         | Call::CanvasSet { .. }
+        | Call::CanvasShow { .. }
+        | Call::CanvasPin { .. }
         | Call::ViewCreate { .. }
         | Call::ViewUpdate { .. }
         | Call::ViewDelete { .. }
-        | Call::ViewRestore { .. } => true,
+        | Call::ViewRestore { .. }
+        | Call::InboxSave { .. }
+        | Call::InboxUpdate { .. }
+        | Call::InboxMove { .. }
+        | Call::InboxDelete { .. }
+        | Call::InboxRestore { .. } => true,
         Call::NodeDelete { .. }
         | Call::NodeRestore { .. }
         | Call::BranchCreate { .. }
+        | Call::RepoAdd { .. }
+        | Call::RepoRemove { .. }
         | Call::TurnSend { .. }
+        | Call::InboxSend { .. }
+        | Call::MessagePost { .. }
+        | Call::MessageDelete { .. }
+        | Call::MessageGoOn { .. }
+        | Call::MessageReceive { .. }
         | Call::TurnResend { .. }
         | Call::TurnRestore { .. }
         | Call::TurnCancel { .. }
@@ -347,6 +393,8 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ChatDescribe { .. }
         | Call::ChatSetMode { .. }
         | Call::ChatClear { .. }
+        | Call::ChatWipe { .. }
+        | Call::ChatUnwipe { .. }
         | Call::ShellStop { .. }
         | Call::ShellTell { .. }
         | Call::DaemonStop { .. } => false,
@@ -403,7 +451,7 @@ impl Calls {
     fn take(&mut self, line: &str) {
         let size = line.len();
         let job = match serde_json::from_str::<Request>(line) {
-            Ok(request) => match self.go_ahead(request) {
+            Ok(request) => match self.go_ahead(Box::new(request)) {
                 Some(job) => job,
                 None => return,
             },
@@ -412,7 +460,7 @@ impl Calls {
         self.line.push_back(Waiting { job, size });
     }
 
-    fn go_ahead(&mut self, request: Request) -> Option<Job> {
+    fn go_ahead(&mut self, request: Box<Request>) -> Option<Job> {
         match &request.call {
             Call::TurnCancel { node_id } if !self.can_go_ahead() => {
                 let (node_id, stopped) = (*node_id, Stopped::default());
@@ -429,7 +477,7 @@ impl Calls {
             | Call::AsideCancel { .. }
             | Call::ShellStop { .. }
             | Call::PermissionRespond { .. } => {
-                self.ahead.push_back(Ahead::Call(Box::new(request)));
+                self.ahead.push_back(Ahead::Call(request));
                 self.begin_ahead();
                 None
             }
@@ -474,7 +522,7 @@ impl Calls {
         let (app, late) = (self.app.clone(), self.late.clone());
         self.doing = Some(begin(&self.app, move || {
             let out = match job {
-                Job::Call(request) => answer(&app, request, &mut sub, &late),
+                Job::Call(request) => answer(&app, *request, &mut sub, &late),
                 Job::StopStarted {
                     id,
                     node_id,
@@ -485,7 +533,7 @@ impl Calls {
                     let outcome = outcome(at_once.and(since).map(|()| Value::Null));
                     Some(encode(&Response { id, outcome }))
                 }
-                Job::Late(late) => Some(late()),
+                Job::Late(late) => late(),
                 Job::Refuse(no) => Some(encode(&no)),
             };
             (sub, out)
@@ -541,7 +589,7 @@ fn forwards(want: Option<ProjectId>, pid: ProjectId, ev: &Event) -> bool {
 }
 
 enum Next {
-    Event(Arc<Event>),
+    Event(Arc<EventMsg>),
     Missed(u64),
     Closed,
 }
@@ -552,7 +600,7 @@ async fn next_event(rx: &mut Option<Events>, project: Option<ProjectId>) -> Next
     };
     loop {
         match rx.recv().await {
-            Ok((pid, ev)) if forwards(project, pid, &ev) => return Next::Event(ev),
+            Ok((pid, ev)) if forwards(project, pid, &ev.event) => return Next::Event(ev),
             Ok(_) => continue,
             Err(broadcast::error::RecvError::Lagged(n)) => return Next::Missed(n),
             Err(broadcast::error::RecvError::Closed) => return Next::Closed,
@@ -575,7 +623,7 @@ async fn missed(rx: Option<&Events>) -> u64 {
     }
 }
 
-type Late = Box<dyn FnOnce() -> String + Send>;
+type Late = Box<dyn FnOnce() -> Option<String> + Send>;
 
 fn spawn_async_response<F>(app: &Arc<App>, id: u64, resp_tx: &mpsc::UnboundedSender<Late>, fut: F)
 where
@@ -591,10 +639,7 @@ fn spawn_late<T: Send + 'static>(
     fut: impl Future<Output = Result<T, RpcError>> + Send + 'static,
     now: impl FnOnce(&App, T) -> Result<Value, RpcError> + Send + 'static,
 ) {
-    let mut answer = Answer {
-        id,
-        tx: Some(resp_tx.clone()),
-    };
+    let mut answer = Answer::to(id, resp_tx);
     let app_c = app.clone();
     app.spawn(async move {
         let res = fut.await;
@@ -648,14 +693,24 @@ struct Answer {
 }
 
 impl Answer {
+    fn to(id: u64, tx: &mpsc::UnboundedSender<Late>) -> Self {
+        let tx = Some(tx.clone());
+        Self { id, tx }
+    }
+
     fn send(&mut self, res: impl FnOnce() -> Result<Value, RpcError> + Send + 'static) {
+        self.send_or_go_on(|_| Some(res()));
+    }
+
+    fn send_or_go_on(
+        &mut self,
+        res: impl FnOnce(&dyn Fn() -> Answer) -> Option<Result<Value, RpcError>> + Send + 'static,
+    ) {
         let Some(tx) = self.tx.take() else { return };
-        let id = self.id;
+        let (id, later) = (self.id, tx.clone());
         let _ = tx.send(Box::new(move || {
-            encode(&Response {
-                id,
-                outcome: outcome(res()),
-            })
+            let outcome = outcome(res(&|| Answer::to(id, &later))?);
+            Some(encode(&Response { id, outcome }))
         }));
     }
 }
@@ -671,7 +726,7 @@ impl Drop for Answer {
     }
 }
 
-fn no_request(line: &str, e: &serde_json::Error) -> Response {
+pub(super) fn no_request(line: &str, e: &serde_json::Error) -> Response {
     let id = serde_json::from_str::<Value>(line)
         .ok()
         .and_then(|v| v["id"].as_u64())
@@ -716,6 +771,37 @@ fn answer(
             });
             None
         }
+        Call::SessionList { project_id } => {
+            let find = async move { session_files::find(&app_c, project_id).await };
+            spawn_late(app, id, late, find, |app, found| {
+                to_value(found.unknown_to(&app.store)?)
+            });
+            None
+        }
+        Call::SessionElsewhere { node_id } => {
+            spawn_async_response(app, id, late, async move {
+                (session_line::elsewhere(&app_c, node_id).await).and_then(to_value)
+            });
+            None
+        }
+        Call::ChatWipe { node_id } => {
+            let look = wipe::look(app.clone(), node_id);
+            spawn_late(app, id, late, look, move |app, ()| {
+                to_value(wipe::wipe(app, node_id)?)
+            });
+            None
+        }
+        Call::RepoList { project_id } => {
+            let look = Look::new(repos::Of::Project(project_id));
+            say_repos(app, Answer::to(id, late), look, to_value);
+            None
+        }
+        Call::RepoAdd { node_id, path } => {
+            repos_changed(app, id, late, repos::add(app, node_id, &path))
+        }
+        Call::RepoRemove { node_id, path } => {
+            repos_changed(app, id, late, repos::remove(app, node_id, &path))
+        }
         Call::ShellStop { shell_id } => {
             spawn_async_response(app, id, late, async move {
                 shells::stop(&app_c, shell_id).await.and_then(to_value)
@@ -745,23 +831,59 @@ fn answer(
     resp.map(|r| encode(&r))
 }
 
+fn repos_changed(
+    app: &Arc<App>,
+    id: u64,
+    late: &mpsc::UnboundedSender<Late>,
+    changed: Result<repos::Changed, RpcError>,
+) -> Option<Response> {
+    match changed {
+        Ok(changed) => {
+            let (app_c, mut answer) = (app.clone(), Answer::to(id, late));
+            app.spawn(async move {
+                match repos::tell(&app_c, changed).await {
+                    Ok(look) => say_repos(&app_c, answer, look, |mut chats| to_value(chats.pop())),
+                    Err(e) => answer.send(|| Err(e)),
+                }
+            });
+            None
+        }
+        Err(e) => Some(Response {
+            id,
+            outcome: Outcome::Error(e),
+        }),
+    }
+}
+
+fn say_repos(
+    app: &Arc<App>,
+    mut answer: Answer,
+    mut look: Look,
+    said: fn(Vec<ChatRepos>) -> Result<Value, RpcError>,
+) {
+    let app_c = app.clone();
+    app.spawn(async move {
+        let looked = look.at_new_ones(&app_c).await;
+        answer.send_or_go_on(move |answer| {
+            match looked.and_then(|()| look.if_all_seen(&app_c)) {
+                Ok(Some(chats)) => return Some(said(chats)),
+                Ok(None) => say_repos(&app_c, answer(), look, said),
+                Err(e) => return Some(Err(e)),
+            }
+            None
+        });
+    });
+}
+
 fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {
     let bad = |m: &str| Err(bad_request(m));
-    if l.windows.len() > 4096 || l.sections.len() > 4096 {
-        return bad("at most 4096 windows and 4096 sections");
+    if l.sections.len() > 4096 {
+        return bad("at most 4096 sections");
     }
     if let Some(c) = l.camera
         && !(c.x.is_finite() && c.y.is_finite() && c.zoom.is_finite() && c.zoom > 0.0)
     {
         return bad("camera needs finite x, y and a zoom > 0");
-    }
-    for w in &l.windows {
-        if w.kind == clerse_protocol::WindowKind::Unknown {
-            return bad("window kind must be chat, branch or view");
-        }
-        if ![w.x, w.y, w.w, w.h].iter().all(|n| n.is_finite()) || w.w < 0.0 || w.h < 0.0 {
-            return bad("window needs finite x, y and a size >= 0");
-        }
     }
     let mut roots = std::collections::HashSet::new();
     for s in &l.sections {
@@ -962,6 +1084,18 @@ fn read_layout(app: &App, project: ProjectId) -> Result<CanvasLayout, RpcError> 
 }
 
 fn stop(app: &Arc<App>, node_id: Option<NodeId>) -> Result<(), RpcError> {
+    let waited = app.store.windows_with_messages().map_err(internal);
+    let replied = app.windows_replying_at(node_id);
+    let running = stop_running(app, node_id);
+    inbox::reply_stopped(app, &replied)?;
+    let waited = waited?;
+    if !waited.is_empty() {
+        inbox::stop(app, node_id, &waited)?;
+    }
+    running
+}
+
+fn stop_running(app: &Arc<App>, node_id: Option<NodeId>) -> Result<(), RpcError> {
     let stopped = node_id.is_some_and(|id| app.cancel_turn_of(id));
     shells::untell(app, node_id, None)?;
     let Some(id) = node_id else {
@@ -988,27 +1122,33 @@ fn stop_started(app: &App, node_id: Option<NodeId>, started: &[Started]) -> Resu
         if let Started::Telling(shell) = one {
             shells::untell(app, node_id, Some(*shell))?;
         }
+        if let Started::Inbox(head) = one {
+            inbox::stop(app, node_id, &[*head])?;
+        }
     }
-    let _order = app.clear_changes();
+    let order = app.clear_changes();
     let window = |id| mode::window_head(&app.store, id);
     let head = node_id.map(window).transpose()?;
     let mut agents = Ok(());
+    let mut replied = vec![];
     for one in started {
         let reply = match one {
             Started::Reply(reply) => Some(*reply),
             Started::Telling(shell) => shells::reply_telling(app, *shell)?,
+            Started::Inbox(_) => None,
         };
         if let Some(reply) = reply
             && (head.is_none() || head == Some(window(reply)?))
         {
-            if app.cancel_turn_of(reply) {
-                agents = agents.and(Pool::stop_agents(app, reply));
-            } else {
-                app.live.stop_agents_after(reply);
-            }
+            replied.extend(app.windows_replying_at(Some(reply)));
+            agents = agents.and(match app.cancel_turn_of(reply) {
+                true => Pool::stop_agents(app, reply),
+                false => Pool::stop_what_follows(app, reply),
+            });
         }
     }
-    agents
+    drop(order);
+    inbox::reply_stopped(app, &replied).and(agents)
 }
 
 fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value, RpcError> {
@@ -1025,11 +1165,13 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             project_id,
             collection_id,
             state,
+            rules_go,
         } => to_value(projects::update_project(
             app,
             project_id,
             collection_id,
             state,
+            rules_go,
         )?),
         Call::ProjectUpdateMany { updates } => to_value(projects::update_projects(app, &updates)?),
         Call::CollectionList {} => to_value(collections::list(app)?),
@@ -1052,10 +1194,8 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             by,
             collection,
             state,
-        } => to_value(chat::update_chat(
-            app,
-            node_id,
-            chat::ChatPatch {
+        } => {
+            let patch = chat::ChatPatch {
                 title,
                 tab_named,
                 description,
@@ -1063,24 +1203,32 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                 collection,
                 state,
                 off_canvas: None,
-            },
-        )?),
+            };
+            to_value(match state {
+                Some(clerse_protocol::ItemState::Active) => {
+                    canvas_chats::restore(app, node_id, patch)?
+                }
+                _ => chat::update_chat(app, node_id, patch)?,
+            })
+        }
         Call::ChatCanvas {
             node_id,
             off_canvas,
-        } => to_value(chat::update_chat(
-            app,
+        } => to_value(canvas_chats::set_off(app, node_id, off_canvas)?),
+        Call::CanvasChats { project_id } => {
+            project_exists(project_id)?;
+            to_value(canvas_chats::list(app, project_id)?)
+        }
+        Call::CanvasShow {
+            project_id,
             node_id,
-            chat::ChatPatch {
-                title: None,
-                tab_named: None,
-                description: None,
-                by: clerse_protocol::Author::Owner,
-                collection: None,
-                state: None,
-                off_canvas: Some(off_canvas),
-            },
+        } => to_value(canvas_chats::show(
+            app,
+            project_id,
+            node_id,
+            &mut sub.looks,
         )?),
+        Call::CanvasPin { node_id, pinned } => to_value(canvas_chats::pin(app, node_id, pinned)?),
         Call::ReplyUpdate {
             node_id,
             hidden,
@@ -1090,9 +1238,17 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             path,
             collection_id,
         } => {
-            let (path, name) = projects::folder_at(app, &path)?;
+            let (path, name) = projects::folder_at(&app.looking, &path)?;
             to_value(projects::add_project(app, &path, &name, collection_id)?)
         }
+        Call::ProjectCreate {
+            name,
+            collection_id,
+        } => to_value(projects::create_project(
+            app,
+            name.as_deref(),
+            collection_id,
+        )?),
         Call::PlanGet { node_id } => {
             store
                 .get_node(node_id)
@@ -1106,11 +1262,25 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             parent_id,
             message_id,
             options,
+            repos,
         } => {
             project_exists(project_id)?;
-            to_value(chat::create_branch(
-                app, project_id, parent_id, message_id, options,
-            )?)
+            let at = match (parent_id, message_id) {
+                (Some(_), Some(_)) => {
+                    return Err(bad_request("give parent_id or message_id, not both"));
+                }
+                (Some(reply), None) => BranchAt::Reply(reply),
+                (None, Some(message)) => BranchAt::Message(message),
+                (None, None) => {
+                    let first = repos::first(app, project_id, repos)?;
+                    let make = || chat::create_chat(app, project_id, options, first);
+                    return to_value(canvas_chats::with_room(app, project_id, make)?);
+                }
+            };
+            if repos.is_some() {
+                return Err(bad_request("a branch has the repos of its chat"));
+            }
+            to_value(chat::create_branch(app, project_id, at, options, None)?)
         }
         Call::BranchDock { node_id, docked } => to_value(chat::dock_branch(app, node_id, docked)?),
         Call::TurnSend {
@@ -1124,8 +1294,14 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             sub.started.push(Started::Reply(turn.assistant_node.id));
             to_value(turn)
         }
-        Call::AsideAsk { node_id, prompt } => {
-            to_value(crate::features::btw::ask(app, node_id, prompt)?)
+        Call::AsideAsk {
+            node_id,
+            prompt,
+            view_id,
+            formula,
+        } => {
+            let aside = crate::features::btw::ask(app, node_id, prompt, view_id, formula)?;
+            to_value(aside)
         }
         Call::AsideList { project_id } => {
             project_exists(project_id)?;
@@ -1160,12 +1336,15 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             linked_id,
             state,
             item,
-        } => {
-            let made =
-                crate::features::views::create(app, project_id, node_id, linked_id, state, item)?;
-            sub.views_seen.insert(made.id, 0);
-            to_value(made)
-        }
+        } => to_value(crate::features::views::create(
+            app,
+            project_id,
+            node_id,
+            linked_id,
+            state,
+            item,
+            &mut sub.views_seen,
+        )?),
         Call::ViewUpdate {
             view_id,
             state,
@@ -1191,7 +1370,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             crate::features::views::delete(app, view_id)?;
             Ok(Value::Null)
         }
-        Call::ViewRestore { view_id } => to_value(crate::features::views::restore(app, view_id)?),
+        Call::ViewRestore { view_id } => to_value(crate::features::views::restore(
+            app,
+            view_id,
+            &mut sub.views_seen,
+        )?),
         Call::AttachmentGet { id } => match store.get_attachment(id).map_err(internal)? {
             Some(a) => to_value(a),
             None => Err(not_found(format!("no attachment {id}"))),
@@ -1217,6 +1400,68 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             to_value(app.perms.pending())
         }
         Call::InboxList {} => to_value(permissions::inbox(app)),
+        Call::InboxListSaved { project_id } => {
+            project_exists(project_id)?;
+            to_value(saved_prompts::list(app, project_id)?)
+        }
+        Call::InboxSave {
+            node_id,
+            text,
+            attachments,
+        } => to_value(saved_prompts::save(app, node_id, &text, attachments)?),
+        Call::InboxUpdate {
+            saved_prompt_id,
+            version,
+            text,
+            attachments,
+        } => to_value(saved_prompts::update(
+            app,
+            saved_prompt_id,
+            version,
+            text,
+            attachments,
+        )?),
+        Call::InboxMove {
+            saved_prompt_id,
+            to,
+        } => to_value(saved_prompts::move_to(app, saved_prompt_id, to)?),
+        Call::InboxDelete { saved_prompt_id } => {
+            to_value(saved_prompts::delete(app, saved_prompt_id)?)
+        }
+        Call::InboxRestore { saved_prompt_id } => {
+            to_value(saved_prompts::restore(app, saved_prompt_id)?)
+        }
+        Call::InboxSend {
+            saved_prompt_id,
+            options,
+        } => {
+            let turn = start::start_saved_turn(app, saved_prompt_id, options, id)?;
+            sub.started.push(Started::Reply(turn.assistant_node.id));
+            to_value(turn)
+        }
+        Call::MessageInbox { node_id } => to_value(inbox::get(app, node_id)?),
+        Call::MessageWaiting {} => to_value(inbox::waiting(app)?),
+        Call::MessageSent { node_id } => to_value(inbox::sent(app, node_id)?),
+        Call::MessagePost {
+            node_id,
+            text,
+            options,
+            attachments,
+        } => {
+            let posted = inbox::post(app, node_id, &text, &options, attachments)?;
+            sub.started.push(Started::Inbox(posted.node_id));
+            to_value(posted)
+        }
+        Call::MessageDelete { message_id } => {
+            inbox::delete(app, message_id)?;
+            Ok(Value::Null)
+        }
+        Call::MessageGoOn { node_id } => {
+            let open = inbox::go_on(app, node_id)?;
+            sub.started.push(Started::Inbox(open.node_id));
+            to_value(open)
+        }
+        Call::MessageReceive { node_id, on } => to_value(inbox::receive(app, node_id, on)?),
         Call::PermissionRespond {
             request_id,
             decision,
@@ -1245,19 +1490,31 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         }
         Call::UsageLimits {} => to_value(app.store.usage_limits().map_err(internal)?),
         Call::UsageRefresh { account_id } => to_value(usage::refresh(app, account_id)?),
-        Call::FolderGet { project_id, driver } => to_value(folder::get(app, project_id, driver)?),
+        Call::FolderGet {
+            project_id,
+            path,
+            driver,
+        } => {
+            let folder = Folder::asked(app, project_id, path)?;
+            to_value(folder::get(app, project_id, &folder, driver)?)
+        }
         Call::FolderAnswer {
             project_id,
+            path,
             driver,
             answer,
             seen,
-        } => to_value(folder::answer(
-            app,
-            project_id,
-            driver,
-            answer,
-            seen.as_deref(),
-        )?),
+        } => {
+            let is_turned_unseen = path.is_some() && seen.is_none();
+            let mut folder = Folder::asked(app, project_id, path)?;
+            if is_turned_unseen {
+                folder = folder.where_kept(app, driver, answer)?;
+            }
+            let seen = seen.as_deref();
+            to_value(folder::answer(
+                app, project_id, &folder, driver, answer, seen,
+            )?)
+        }
         Call::FolderList {} => to_value(folder::list(app)?),
         Call::AllowRuleList {} => to_value(permissions::allow_rules(app)?),
         Call::AllowRuleDelete { rule_id } => {
@@ -1291,6 +1548,14 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             if folder::is_protected_setting(&key) {
                 return Err(bad_request("use folder.answer"));
             }
+            if links::is_protected_setting(&key) {
+                return Err(bad_request("links cannot be set: Clerse keeps them itself"));
+            }
+            if crate::data::store::is_the_mark_of_old_words(&key) {
+                return Err(bad_request(
+                    "old_words_gone cannot be set: Clerse sets it once the old words are gone",
+                ));
+            }
             if scope == "global" && key == "model" {
                 match &value {
                     Value::Null => {}
@@ -1323,7 +1588,13 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             }
             let typed = match (scope.as_str(), key.as_str()) {
                 ("global", permissions::TIMEOUT_KEY) => Some(("a number", value.is_number())),
-                ("global", permissions::QUESTIONS_WAIT_KEY | "context_by_resume") => {
+                (
+                    "global",
+                    permissions::QUESTIONS_WAIT_KEY
+                    | "context_by_resume"
+                    | crate::features::figures::SETTING,
+                ) => Some(("true, false", value.is_boolean())),
+                ("global", key) if actions::is_switch(key) => {
                     Some(("true, false", value.is_boolean()))
                 }
                 ("global", "claude_bin") => Some(("a string", value.is_string())),
@@ -1337,7 +1608,10 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             let range = match (scope.as_str(), key.as_str()) {
                 ("global", "live_memory_mb") => Some(0..=execution::pool::MAX_MEMORY_MB),
                 ("global", "live_idle_secs") => Some(1..=86_400),
-                ("global", "max_agents") => Some(0..=MAX_AGENTS),
+                ("global", "max_agents_per_chat") => Some(0..=MAX_AGENTS_IN_CHAT),
+                ("global", "max_agents") => Some(0..=MAX_AGENTS_IN_ALL),
+                ("global", "max_canvas_chats") => Some(canvas_chats::MAX_CHATS),
+                ("global", "agent_messages_in_row") => Some(1..=inbox::MOST_IN_ROW),
                 _ => None,
             };
             if let Some(range) = range
@@ -1358,10 +1632,14 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             if matches!(key.as_str(), "live_memory_mb" | "live_idle_secs") {
                 app.live.trim(app);
             }
+            if key == "max_canvas_chats" {
+                app.inbox_changed.notify_waiters();
+            }
             Ok(Value::Null)
         }
         Call::UsageCost {
             days,
+            tz,
             tz_offset_min,
         } => {
             if !(1..=365).contains(&days) {
@@ -1370,9 +1648,12 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             if !(-840..=840).contains(&tz_offset_min) {
                 return Err(bad_request("tz_offset_min must be -840..=840"));
             }
-            let report = store
-                .cost_report(days, tz_offset_min, crate::data::store::now_ms())
-                .map_err(internal)?;
+            let zone = match tz.as_deref().map(TimeZone::get) {
+                Some(Ok(zone)) if !zone.is_unknown() => zone,
+                _ => (Offset::from_seconds(tz_offset_min * 60).map_err(internal)?).to_time_zone(),
+            };
+            let now = Timestamp::now().to_zoned(zone);
+            let report = store.cost_report(days, &now).map_err(internal)?;
             to_value(report)
         }
         Call::ChatCommands {
@@ -1385,14 +1666,20 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             account_id,
         } => to_value(mode::set_mode(app, node_id, mode, account_id)?),
         Call::ChatGetMode { node_id } => to_value(mode::get_mode(app, node_id)?),
+        Call::SessionLine { node_id } => to_value(session_line::line(app, node_id)?),
         Call::ChatClear { node_id } => to_value(clear::clear_window(app, node_id)?),
-        Call::DaemonVersion {} => to_value(DaemonVersion {
+        Call::ChatUnwipe { wipe_id } => to_value(wipe::unwipe(app, wipe_id)?),
+        Call::WipeList {} => to_value(wipe::list(app)?),
+        Call::DaemonVersion { tells_user, .. } => to_value(DaemonVersion {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             protocol: PROTOCOL,
             started_at: app.started_at,
             work: app.work(),
-            put_aside: (app.store.put_aside()).map(|p| p.display().to_string()),
+            put_aside: (tells_user.then(|| app.store.put_aside()).flatten())
+                .map(|p| p.display().to_string()),
             replaced: (app.program.as_ref()).is_some_and(super::super::program::Program::replaced),
+            locked: false,
+            pid: std::process::id(),
         }),
         Call::DaemonStop { force } => {
             app.accept_stop(force)?;
@@ -1401,6 +1688,10 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         }
         Call::AgentList { node_id } => to_value(agents::list(app, node_id)?),
         Call::AgentNodes { agent_id } => to_value(agents::nodes(app, agent_id)?),
+        Call::ChatNodes { node_id } => {
+            let chat = app.store.chat_nodes(node_id).map_err(internal)?;
+            to_value(chat.ok_or_else(|| not_found(format!("no node {node_id}")))?)
+        }
         Call::AgentWaiting {} => to_value(app.store.agents_that_wait().map_err(internal)?),
         Call::ShellList { node_id } => to_value(shells::list(app, node_id)?),
         Call::ShellRunning {} => to_value(app.store.running_shells().map_err(internal)?),
@@ -1411,9 +1702,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         } => {
             let output = app.store.output(node_id, &tool_use_id).map_err(internal)?;
             let none = || not_found(format!("no more output of {tool_use_id} in node {node_id}"));
-            to_value(ToolOutput {
-                text: output.ok_or_else(none)?,
-            })
+            to_value(output.ok_or_else(none)?)
         }
         Call::ShellTell { shell_id } => {
             let shell = shells::tell(app, shell_id)?;
@@ -1423,6 +1712,12 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         Call::NodeList { .. }
         | Call::ChatDescribe { .. }
         | Call::ProjectFiles { .. }
+        | Call::RepoList { .. }
+        | Call::RepoAdd { .. }
+        | Call::RepoRemove { .. }
+        | Call::SessionList { .. }
+        | Call::SessionElsewhere { .. }
+        | Call::ChatWipe { .. }
         | Call::ShellStop { .. }
         | Call::NodeDelete { .. }
         | Call::NodeRestore { .. }

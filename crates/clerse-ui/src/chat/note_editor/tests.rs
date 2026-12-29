@@ -192,7 +192,7 @@ fn a_caret_move_mid_composition_commits_the_preedit(cx: &mut TestAppContext) {
 fn a_blur_mid_composition_keeps_and_saves_the_preedit(cx: &mut TestAppContext) {
     let (e, cx) = drawn("hi", cx);
     cx.update(|w, _| w.activate_window());
-    e.update_in(cx, |e, w, _| e.focus.focus(w));
+    e.update_in(cx, |e, w, cx| e.focus.focus(w, cx));
     cx.run_until_parked();
     let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let seen = events.clone();
@@ -209,7 +209,7 @@ fn a_blur_mid_composition_keeps_and_saves_the_preedit(cx: &mut TestAppContext) {
     e.update_in(cx, |e, w, cx| {
         e.replace_and_mark_text_in_range(None, "ka", None, w, cx);
     });
-    cx.update(|w, _| w.blur());
+    cx.update(gpui::Window::blur);
     cx.run_until_parked();
     assert_eq!(*events.borrow(), ["edited", "blurred"]);
     e.read_with(cx, |e, _| {
@@ -273,7 +273,16 @@ fn shift_enter_inserts_a_newline_and_sends_nothing(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_box_is_21_px_for_one_row_63_for_three_and_stops_at_110(cx: &mut TestAppContext) {
-    let (e, cx) = composer_drawn("", cx);
+    struct Holder(Entity<NoteEditor>);
+    impl Render for Holder {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            gpui::div().child(self.0.clone())
+        }
+    }
+    let (holder, cx) = cx.add_window_view(|w, cx| {
+        Holder(cx.new(|cx| NoteEditor::composer("Ask", chat_box(), w, cx)))
+    });
+    let e = holder.read_with(cx, |holder, _| holder.0.clone());
     for (rows, want) in [(1, 21.), (3, 63.), (10, 110.)] {
         let text = vec!["x"; rows].join("\n");
         e.update(cx, |e, _| e.fill(text));
@@ -324,7 +333,7 @@ fn a_paste_keeps_newlines_and_without_text_asks_for_an_image(cx: &mut TestAppCon
         vec!["/w/a.txt".into()].into(),
     ))];
     entries.extend(name.clone().into_entries());
-    cx.write_to_clipboard(ClipboardItem::from(entries));
+    cx.write_to_clipboard(ClipboardItem { entries });
     let said = heard(&e, cx, |e, w, cx| e.paste(&Paste, w, cx));
     assert_eq!(said, ["files"]);
     e.read_with(cx, |e, _| assert_eq!(e.text(), "a\nb\nc"));
@@ -351,8 +360,8 @@ impl Render for Page {
     }
 }
 
-#[gpui::test]
-fn typing_past_the_bottom_scrolls_the_caret_into_view(cx: &mut TestAppContext) {
+fn long_text_in_a_page(cx: &mut TestAppContext) -> (Entity<Page>, &mut gpui::VisualTestContext) {
+    cx.update(crate::app::bind_keys);
     let scroll = gpui::ScrollHandle::new();
     let handle = scroll.clone();
     let (page, cx) = cx.add_window_view(|w, cx| Page {
@@ -361,21 +370,50 @@ fn typing_past_the_bottom_scrolls_the_caret_into_view(cx: &mut TestAppContext) {
     });
     cx.update(|w, _| w.activate_window());
     let e = page.read_with(cx, |p, _| p.editor.clone());
-    e.update_in(cx, |e, w, _| e.focus.focus(w));
+    e.update_in(cx, |e, w, cx| e.focus.focus(w, cx));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     e.update_in(cx, |e, w, cx| {
         e.replace_text_in_range(None, &"line\n".repeat(12), w, cx);
     });
     cx.run_until_parked();
-    let (caret, lh) = e.read_with(cx, |e, _| {
+    (page, cx)
+}
+
+fn assert_caret_in_sight(page: &Entity<Page>, cx: &mut gpui::VisualTestContext, at: usize) {
+    let (caret, lh, cursor, view) = page.read_with(cx, |p, cx| {
+        let e = p.editor.read(cx);
         let l = e.layout.as_ref().unwrap();
-        (l.point_of(e.buf.cursor()), l.line_height)
+        let cursor = e.buf.cursor();
+        (l.point_of(cursor), l.line_height, cursor, p.scroll.bounds())
     });
-    let view = page.read_with(cx, |p, _| p.scroll.bounds());
+    assert_eq!(cursor, at);
     assert!(
         caret.y >= view.top() && caret.y + lh <= view.bottom(),
         "caret at {:?} is outside the box {view:?}",
         caret.y
     );
+}
+
+#[gpui::test]
+fn typing_past_the_bottom_scrolls_the_caret_into_view(cx: &mut TestAppContext) {
+    let (page, cx) = long_text_in_a_page(cx);
+    assert_caret_in_sight(&page, cx, 60);
+}
+
+#[gpui::test]
+fn the_ends_of_a_long_text_scroll_into_view(cx: &mut TestAppContext) {
+    let (page, cx) = long_text_in_a_page(cx);
+    for (keys, at, selected) in [
+        ("ctrl-home", 0, 0..0),
+        ("ctrl-end", 60, 60..60),
+        ("ctrl-shift-home", 0, 0..60),
+        ("ctrl-shift-end", 60, 60..60),
+        ("ctrl-home ctrl-shift-end", 60, 0..60),
+    ] {
+        cx.simulate_keystrokes(keys);
+        assert_caret_in_sight(&page, cx, at);
+        let sel = page.read_with(cx, |p, cx| p.editor.read(cx).buf.selection());
+        assert_eq!(sel, selected, "{keys}");
+    }
 }

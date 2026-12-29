@@ -1,5 +1,8 @@
 use super::*;
-use gpui::{Bounds, point, size};
+use gpui::{
+    App, Bounds, InteractiveElement, IntoElement, RenderOnce, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Window, point, size,
+};
 
 fn mock_window(r: R) -> Div {
     at(r)
@@ -23,35 +26,26 @@ fn section_demo(r: R) -> Div {
     div()
         .absolute()
         .size_full()
-        .child(at(r).child(
-            section_frame("Fix the parser", SectionState::Waiting, (r.2, r.3)).title_field(
-                name_field("Fix the parser", "Fix the parser"),
-                r.2 - SECTION_NAME_KEEP,
+        .child(
+            at(r).child(
+                section_frame("Fix the parser", SectionState::Waiting, (r.2, r.3))
+                    .pinned(Some(false))
+                    .title_field(
+                        name_field("Fix the parser", "Fix the parser"),
+                        r.2 - SECTION_NAME_KEEP,
+                    ),
             ),
-        ))
+        )
         .child(
             at((r.0 + 14., r.1 + 12., r.2 - 28., r.3 - 26.)).child(
                 window_frame(false, "Chat")
                     .tile(true)
-                    .fill(BRANCH_WINDOW)
+                    .fill(BRANCH_WINDOW.claude)
                     .child(div()),
             ),
         )
         .children(zones)
         .child(at((r.0 + r.2 / 2., r.1 + 12., r.2 / 2. - 14., r.3 - 26.)).child(landing_box()))
-}
-
-fn alone_demo(r: R) -> Div {
-    at(r)
-        .child(section_frame("Parser", SectionState::Working, (r.2, r.3)).plain(true))
-        .child(
-            at((28., 50., r.2 - 56., r.3 - 78.)).child(
-                window_frame(true, "Parser")
-                    .pill(Pill::Live)
-                    .meta("writing")
-                    .time("6s"),
-            ),
-        )
 }
 
 fn views_stack_demo() -> impl IntoElement {
@@ -142,7 +136,7 @@ fn side_list_demo() -> Div {
         empty: "",
         all: Some("Open all"),
     };
-    side_list(words, rows, |_, _, _| {})
+    side_list(words, rows, AgentLook::Claude, |_, _, _| {})
 }
 
 fn side_chips_demo() -> Div {
@@ -155,7 +149,7 @@ fn side_chips_demo() -> Div {
             running,
             open,
         };
-        side_chip(c, std::rc::Rc::new(|_, _| {}))
+        side_chip(c, AgentLook::Claude, std::rc::Rc::new(|_, _| {}))
     };
     div()
         .flex()
@@ -167,18 +161,21 @@ fn side_chips_demo() -> Div {
 }
 
 fn side_facts_demo() -> Div {
-    side_facts(SideFacts {
-        task: s("Draft timeout tests"),
-        mark: SideMark::Running,
-        state: s("Running"),
-        steps: vec![
-            (s("Read existing tests"), PlanMark::Done),
-            (s("Add a fake clock"), PlanMark::Doing),
-            (s("Run the suite"), PlanMark::Todo),
-        ],
-        nums: s("4 tools \u{b7} 2m \u{b7} Haiku 5.5"),
-        why: None,
-    })
+    side_facts(
+        SideFacts {
+            task: s("Draft timeout tests"),
+            mark: SideMark::Running,
+            state: s("Running"),
+            steps: vec![
+                (s("Read existing tests"), PlanMark::Done),
+                (s("Add a fake clock"), PlanMark::Doing),
+                (s("Run the suite"), PlanMark::Todo),
+            ],
+            nums: s("4 tools \u{b7} 2m \u{b7} Haiku 5.5"),
+            why: None,
+        },
+        AgentLook::Claude,
+    )
 }
 
 fn left_popup_demo(chat: R) -> Div {
@@ -207,11 +204,16 @@ fn left_popup_demo(chat: R) -> Div {
         .child(row("Plan", "2 of 5", false));
     div().absolute().size_full().child(mock_window(chat)).child(
         div().absolute().left(u(o.x)).top(u(o.y)).child(left_popup(
-            "gallery-left-popup",
-            false,
-            false,
-            Some(max_h),
-            LEFT_POPUP_PAD,
+            LeftPopupLook {
+                reveal: "gallery-left-popup".into(),
+                closing: false,
+                lit: false,
+                pad: LEFT_POPUP_PAD,
+                agent: AgentLook::Claude,
+            },
+            max_h,
+            left_popup_edge(c, top),
+            &Reached::default(),
             body,
         )),
     )
@@ -226,6 +228,7 @@ fn btw_list_demo(chat: R) -> Div {
         question: s(q),
         answer: s(a),
         full: vec![Block::Paragraph(vec![Inline::plain(a)])],
+        figures: None,
         age: s("2 min ago"),
         open,
         has_branch,
@@ -251,6 +254,7 @@ fn btw_list_demo(chat: R) -> Div {
     let list = btw_history_list(
         rows,
         "No btw yet in this chat.",
+        AgentLook::Claude,
         std::rc::Rc::new(|_, _, _, _| {}),
     );
     let body = div()
@@ -261,11 +265,16 @@ fn btw_list_demo(chat: R) -> Div {
         .child(list);
     div().absolute().size_full().child(mock_window(chat)).child(
         div().absolute().left(u(o.x)).top(u(o.y)).child(left_popup(
-            "gallery-btw-list",
-            false,
-            true,
-            Some(max_h),
-            LEFT_POPUP_PAD,
+            LeftPopupLook {
+                reveal: "gallery-btw-list".into(),
+                closing: false,
+                lit: true,
+                pad: LEFT_POPUP_PAD,
+                agent: AgentLook::Claude,
+            },
+            max_h,
+            left_popup_edge(c, top),
+            &Reached::default(),
             body,
         )),
     )
@@ -275,26 +284,29 @@ fn tools_panel_demo(chat: R) -> Div {
     let c = Bounds::new(point(chat.0, chat.1), size(chat.2, chat.3));
     let (top, max_h) = left_popup_place(c);
     let o = left_popup_origin(left_popup_rect(c, top, 0.));
-    let row = |kind: &str, target: &str, time: &str| ToolsRow {
+    let row = |call, kind: &str, target: &str, time: &str| ToolsRow {
+        call,
         kind: s(kind),
         target: s(target),
-        time: Some(s(time)),
+        note: Some(s(time)),
         counts: None,
         open: kind == "Search",
     };
     let rows = || {
         vec![
             row(
+                0,
                 "Read",
                 "crates/clerse-daemon/src/control/permissions.rs",
                 "0.4s",
             ),
-            row("Search", "per_tool", "0.2s"),
-            row("Read", "crates/clerse-ui/src/state/settings.rs", "0.3s"),
+            row(1, "Search", "per_tool", "0.2s"),
+            row(2, "Read", "crates/clerse-ui/src/state/settings.rs", "0.3s"),
             ToolsRow {
+                call: 3,
                 kind: s("Edit"),
                 target: s("crates/clerse-ui/src/input.rs"),
-                time: None,
+                note: None,
                 counts: Some((12, 4)),
                 open: false,
             },
@@ -303,16 +315,22 @@ fn tools_panel_demo(chat: R) -> Div {
     let body = tools_list(
         rows(),
         Some(1),
+        AgentLook::Claude,
         std::rc::Rc::new(|_, _, _| {}),
         std::rc::Rc::new(|_, _| {}),
     );
     div().absolute().size_full().child(mock_window(chat)).child(
         div().absolute().left(u(o.x)).top(u(o.y)).child(left_popup(
-            "gallery-tools-panel",
-            false,
-            true,
-            Some(max_h),
-            LEFT_POPUP_BARE,
+            LeftPopupLook {
+                reveal: "gallery-tools-panel".into(),
+                closing: false,
+                lit: true,
+                pad: LEFT_POPUP_BARE,
+                agent: AgentLook::Claude,
+            },
+            max_h,
+            left_popup_edge(c, top),
+            &Reached::default(),
             body,
         )),
     )
@@ -323,13 +341,15 @@ fn tools_panel_inside_demo(chat: R) -> Div {
     let (top, max_h) = left_popup_place(c);
     let body = tools_list(
         vec![ToolsRow {
+            call: 0,
             kind: s("Read"),
             target: s("src/settings.rs"),
-            time: Some(s("0.3s")),
+            note: Some(s("0.3s")),
             counts: None,
             open: false,
         }],
         None,
+        AgentLook::Claude,
         std::rc::Rc::new(|_, _, _| {}),
         std::rc::Rc::new(|_, _| {}),
     );
@@ -339,11 +359,14 @@ fn tools_panel_inside_demo(chat: R) -> Div {
             .left(u(chat.0 + LEFT_POPUP_INSIDE_INSET))
             .top(u(top))
             .child(left_popup_inside(
-                "gallery-tools-inside",
-                false,
-                true,
-                Some(max_h),
-                LEFT_POPUP_BARE,
+                LeftPopupLook {
+                    reveal: "gallery-tools-inside".into(),
+                    closing: false,
+                    lit: true,
+                    pad: LEFT_POPUP_BARE,
+                    agent: AgentLook::Claude,
+                },
+                max_h,
                 body,
             )),
     )
@@ -366,10 +389,12 @@ fn fan_demo(chat: R) -> Div {
     div().absolute().size_full().child(mock_window(chat)).child(
         div().absolute().left(u(chat.0)).top(u(mid)).child(arc_fan(
             buttons,
+            AgentLook::Claude,
             WINDOW_HAIRLINE,
             false,
             "gallery-fan",
             1.,
+            &Reached::default(),
         )),
     )
 }
@@ -392,7 +417,10 @@ fn suggest_demo(comp: R) -> Div {
             label: s(n),
             matched: 0..1,
             note: (!note.is_empty()).then(|| s(note)),
-            dimmed: *n == "/vim",
+            kind: match *n {
+                "/vim" => SuggestKind::Dimmed,
+                _ => SuggestKind::Choice,
+            },
         })
         .collect();
     let g = suggest_geom(c, 320., rows.len(), SUGGEST_ROW_H, SUGGEST_MAX_ROWS);
@@ -403,14 +431,66 @@ fn suggest_demo(comp: R) -> Div {
     div()
         .absolute()
         .size_full()
-        .child(at(comp).bg(color(SUGGEST_BG)).rounded(u(12.)))
+        .child(at(comp).bg(color(SUGGEST_BG.claude)).rounded(u(12.)))
         .child(at((o.x, o.y, 0., 0.)).child(suggest_list(
             g,
             &rows,
             cursor,
             &scroll,
-            false,
+            (false, AgentLook::Claude),
             "gallery-suggest",
+            std::rc::Rc::new(|_, _, _| {}),
+        )))
+}
+
+fn suggest_sessions_demo(comp: R) -> Div {
+    let c = Bounds::new(point(comp.0, comp.1), size(comp.2, comp.3));
+    let sessions = [
+        ("Fix the parser", 0..3, "just now", "12 messages"),
+        (
+            "Why the tape replay drops its last lines when the daemon restarts, and a fix for it",
+            73..76,
+            "5 min ago",
+            "48 messages",
+        ),
+        ("Prefix every log line", 3..6, "59 min ago", "1234 messages"),
+        ("Untitled session", 0..0, "3 h ago", "1 message"),
+        (
+            "Men\u{fc}s: fix the hover",
+            8..11,
+            "yesterday",
+            "7 messages",
+        ),
+        ("Fix the release notes", 0..3, "Dec 24", "230 messages"),
+        ("Fixtures for Codex", 0..3, "Nov 30", "95 messages"),
+    ];
+    let rows = sessions.map(|(title, matched, used, messages)| SuggestRow {
+        label: s(title),
+        matched,
+        note: Some(s(used)),
+        kind: SuggestKind::Session {
+            messages: s(messages),
+        },
+    });
+    let g = suggest_geom(
+        c,
+        suggest_content_w(&rows),
+        rows.len(),
+        SUGGEST_ROW_H,
+        SUGGEST_MAX_ROWS,
+    );
+    let o = g.origin();
+    div()
+        .absolute()
+        .size_full()
+        .child(at(comp).bg(color(SUGGEST_BG.claude)).rounded(u(12.)))
+        .child(at((o.x, o.y, 0., 0.)).child(suggest_list(
+            g,
+            &rows,
+            1,
+            &SuggestScroll::default(),
+            (false, AgentLook::Claude),
+            "gallery-suggest-sessions",
             std::rc::Rc::new(|_, _, _| {}),
         )))
 }
@@ -423,8 +503,14 @@ fn suggest_message_demo(comp: R) -> Div {
     div()
         .absolute()
         .size_full()
-        .child(at(comp).bg(color(SUGGEST_BG)).rounded(u(12.)))
-        .child(at((o.x, o.y, 0., 0.)).child(suggest_message(g, text, false, "gallery-suggest-msg")))
+        .child(at(comp).bg(color(SUGGEST_BG.claude)).rounded(u(12.)))
+        .child(at((o.x, o.y, 0., 0.)).child(suggest_message(
+            g,
+            text,
+            false,
+            "gallery-suggest-msg",
+            AgentLook::Claude,
+        )))
 }
 
 fn attempts_demo() -> Div {
@@ -435,9 +521,14 @@ fn attempts_demo() -> Div {
             names: ["Table", "Env"].map(Into::into).to_vec(),
         };
         let on = std::rc::Rc::new(|_, _: &mut _, _: &mut _| {});
-        (div().flex().justify_end()).child(attempts_pill(s(id), &a, on, grab))
+        (div().flex().justify_end()).child(attempts_pill(s(id), &a, AgentLook::Claude, on, grab))
     };
-    let unsent = bubble_fit(text(14., UNSENT_TEXT).child("Another way"), 14., None);
+    let unsent = bubble_fit(
+        text(14., UNSENT_TEXT).child("Another way"),
+        14.,
+        None,
+        AgentLook::Claude,
+    );
     div()
         .flex()
         .flex_col()
@@ -445,16 +536,16 @@ fn attempts_demo() -> Div {
         .child(pill("att-a", 0, 2, None))
         .child(pill("att-b", 1, 3, None))
         .child(pill("att-c", 2, 3, Some(std::rc::Rc::new(|_, _, _| {}))))
-        .child((div().flex().justify_end()).child(bubble_unsent(unsent)))
+        .child((div().flex().justify_end()).child(bubble_unsent(unsent, AgentLook::Claude)))
 }
 
 fn sent_files_demo() -> Div {
     let files = [
-        sent_picture(s("shot.png"), None, (120., 72.)).into_any_element(),
-        sent_file(s("notes.md"), Icon::File).into_any_element(),
+        sent_picture(s("shot.png"), None, (120., 72.), AgentLook::Claude).into_any_element(),
+        sent_file(s("notes.md"), Icon::File, AgentLook::Claude).into_any_element(),
     ];
     let said = (div().child(sent_files(files))).child(text(14., TEXT).child("What is wrong here?"));
-    bubble_fit(said, 14., None)
+    bubble_fit(said, 14., None, AgentLook::Claude)
 }
 
 fn message_actions_demo() -> Div {
@@ -462,6 +553,7 @@ fn message_actions_demo() -> Div {
         text(14., TEXT).child("Add retries to the client"),
         14.,
         None,
+        AgentLook::Claude,
     );
     let editor = text(14., TEXT)
         .child("Add retries with backoff to the client")
@@ -475,18 +567,21 @@ fn message_actions_demo() -> Div {
             s("gallery"),
             true,
             &MsgAction::ALL,
+            AgentLook::Claude,
             std::rc::Rc::new(|_, _, _| {}),
         )))
         .child(div().flex().justify_start().child(reply_actions(
             s("gallery"),
             false,
             &ReplyAction::ALL,
+            AgentLook::Claude,
             std::rc::Rc::new(|_, _, _| {}),
         )))
         .child(message_edit_form_mode(
             editor,
             14.,
             EditMode::Ask,
+            AgentLook::Claude,
             std::rc::Rc::new(|_, _, _| {}),
         ))
 }
@@ -520,7 +615,12 @@ fn model_picker_demo() -> impl IntoElement {
         cursor: PickAt::Level(1),
         by_key: false,
     };
-    model_picker(text(TYPE_LABEL, TEXT).child("Opus 5.5"), Some(view), None)
+    model_picker(
+        text(TYPE_LABEL, TEXT).child("Opus 5.5"),
+        Some(view),
+        AgentLook::Claude,
+        None,
+    )
 }
 
 fn mode_pills_demo() -> Div {
@@ -528,7 +628,7 @@ fn mode_pills_demo() -> Div {
         mode_pill(
             s(&format!("pill-{m}")),
             m,
-            tone,
+            (tone, AgentLook::Claude),
             None,
             std::rc::Rc::new(|_, _| {}),
         )
@@ -556,14 +656,24 @@ fn about_demo() -> impl IntoElement {
             field.into_any_element(),
             "Enter saves, Shift+Enter newline, Esc cancels",
             "Let Claude write it",
+            AgentLook::Claude,
             std::rc::Rc::new(|_, _| {}),
         ))
 }
 
 fn shells_demo() -> impl IntoElement {
     let facts = |mark, state, time, stop: bool| {
-        let stop = stop.then(|| quiet_button("gallery-stop", "Stop", SIDE_NOTE).into_any_element());
-        shell_facts(s("$ npm run dev"), mark, s(state), time, stop)
+        let stop = stop.then(|| {
+            quiet_button("gallery-stop", "Stop", SIDE_NOTE, AgentLook::Claude).into_any_element()
+        });
+        shell_facts(
+            s("$ npm run dev"),
+            mark,
+            s(state),
+            time,
+            stop,
+            AgentLook::Claude,
+        )
     };
     let going = RunTime::Going(std::rc::Rc::new(|| 63), |secs| format!("{secs}s"));
     let answers = vec![question_answer("gallery-answer", "Keep the branch").into_any_element()];
@@ -581,7 +691,7 @@ fn shells_demo() -> impl IntoElement {
         .child(shell_news(
             1.,
             "npm test finished, exit 0",
-            quiet_button("gallery-tell", "Tell Claude", SHELL_TELL),
+            quiet_button("gallery-tell", "Tell Claude", SHELL_TELL, AgentLook::Claude),
         ))
         .child(shell_news(
             1.,
@@ -591,12 +701,13 @@ fn shells_demo() -> impl IntoElement {
         .child(account_line(
             1.,
             "now on Codex \u{b7} 12 older messages left out",
+            AgentLook::Claude,
         ))
         .child(
             div()
                 .relative()
                 .h(u(40.))
-                .child(to_end_button("\u{2193} 3 new lines")),
+                .child(to_end_button("\u{2193} 3 new lines", AgentLook::Claude)),
         )
         .child(question_sheet(
             "2 commands still run in this branch.",
@@ -604,10 +715,139 @@ fn shells_demo() -> impl IntoElement {
         ))
 }
 
+fn repos(paths: &[&str], gone: &str) -> std::rc::Rc<[Folder]> {
+    let folder = |path: &&str| Folder {
+        path: s(path),
+        there: *path != gone,
+    };
+    paths.iter().map(folder).collect()
+}
+
+fn folder_pills_demo() -> Div {
+    let two = ["/w/projectexample", "/w/api-server"];
+    let three = repos(&[two[0], two[1], "/w/docs-site"], "");
+    let pill = |id: &'static str, folders: std::rc::Rc<[Folder]>, room: f32| {
+        let pill = folder_pill(id, folders, false, AgentLook::Claude);
+        div().flex().w(u(room)).child(pill)
+    };
+    div()
+        .flex()
+        .items_end()
+        .gap(u(8.))
+        .child(pill("folders-0", repos(&[], ""), 110.))
+        .child(pill("folders-1", repos(&two[..1], ""), 150.))
+        .child(pill("folders-3", three.clone(), 110.))
+        .child(pill("folders-cut", repos(&two[..1], ""), 90.))
+        .child(pill("folders-icon", repos(&two[..1], ""), 40.))
+        .child(folder_tip(&three, AgentLook::Claude))
+}
+
+fn folder_popups_demo() -> Div {
+    let seven = [
+        "/w/projectexample",
+        "/w/api-server",
+        "/w/website",
+        "/old/website",
+        "/w/mobile-app",
+        "/w/load-tests",
+        "/w/design-kit",
+    ];
+    let pill = |id: &'static str, folders| {
+        let pill = folder_pill(id, folders, true, AgentLook::Claude);
+        div().flex().w(u(240.)).child(pill)
+    };
+    div()
+        .flex()
+        .child(pill("folders-open-0", repos(&[], "")))
+        .child(pill("folders-open-2", repos(&seven[..2], "")))
+        .child(pill("folders-open-7", repos(&seven, "/old/website")))
+}
+
+#[derive(IntoElement)]
+struct AskInList {
+    size: (f32, f32),
+    lines: usize,
+}
+
+impl RenderOnce for AskInList {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = SharedString::from(format!("asks {:?} {}", self.size, self.lines));
+        let kept = window.use_keyed_state(id.clone(), cx, |_, _| {
+            <(ScrollHandle, PermCommand)>::default()
+        });
+        let (list, command) = kept.read(cx).clone();
+        let pads = (28., 24.);
+        let lines = 1..=self.lines;
+        let text: Vec<_> = lines
+            .map(|n| format!("cp build/part-{n:02}.bin out/"))
+            .collect();
+        let card = perm_card(PermAsk {
+            room: Some(PermRoom::new(list.clone(), pads, command)),
+            ..ask("Allow Claude to run this command?", &text.join("\n"), None)
+        });
+        div()
+            .id(id)
+            .w(u(self.size.0))
+            .h(u(self.size.1))
+            .px(u(15.))
+            .pt(u(pads.0))
+            .pb(u(pads.1))
+            .overflow_y_scroll()
+            .track_scroll(&list)
+            .bg(color(WINDOW))
+            .rounded(u(12.))
+            .child(card)
+    }
+}
+
+fn composer_demo(
+    words: &'static str,
+    branch: &'static str,
+    agent: AgentLook,
+    status: Option<ComposerStatus>,
+) -> Composer {
+    let state = FullComposer {
+        fill: WINDOW,
+        agent,
+        quiet: false,
+        busy: false,
+        turn: false,
+        agents: 0,
+        status,
+        branch: branch.into(),
+        mode: "normal".into(),
+        context: meter(0.05, None, "9.2k"),
+        model: "Haiku 5.5".into(),
+        effort: "".into(),
+    };
+    Composer::full(text(TYPE_BODY, TEXT_PLACEHOLDER).child(words), state)
+}
+
+fn also_open_demo(
+    id: &'static str,
+    w: f32,
+    branch: &'static str,
+    agent: AgentLook,
+) -> impl IntoElement {
+    let status = ComposerStatus {
+        words: "Also open in a terminal".into(),
+        tone: Tone::AlsoOpen,
+    };
+    let composer = composer_demo(
+        "Reply, or press / for commands",
+        branch,
+        agent,
+        Some(status),
+    );
+    div().id(id).w(u(w)).child(composer.on_hit(|_, _, _| {}))
+}
+
 pub(super) fn parts_page() -> impl IntoElement {
     div()
+        .id("parts")
         .relative()
         .size_full()
+        .overflow_y_scroll()
         .child(at((40., 24., 600., 16.)).child(caption(
             "C0 shared pieces: hit zones, left popup, arc fan, suggestion list, attempts, mode pill",
         )))
@@ -624,6 +864,8 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(suggest_demo((1092., 360., 456., 92.)))
         .child(at((220., 520., 400., 16.)).child(caption("suggestion list: a message (/vim)")))
         .child(suggest_message_demo((220., 600., 400., 40.)))
+        .child(at((40., 1800., 400., 16.)).child(caption("suggestion list: sessions (/resume)")))
+        .child(suggest_sessions_demo((40., 2030., 620., 40.)))
         .child(at((640., 440., 400., 16.)).child(caption(
             "chat description row: empty, by Claude, rewriting, and its field",
         )))
@@ -668,6 +910,7 @@ pub(super) fn parts_page() -> impl IntoElement {
                 ("Tidy tree", "no branches", "idle", SectionState::Idle, false),
             ]
             .map(|(t, b, st, state, current)| SwitcherRow {
+                group: None,
                 title: t.into(),
                 branches: b.into(),
                 status: st.into(),
@@ -676,23 +919,11 @@ pub(super) fn parts_page() -> impl IntoElement {
             })
             .to_vec(),
             Some(1),
+            190.,
         )))
         .child(at((40., 1000., 480., 16.)).child(caption("composer of a window nobody types in")))
         .child(at((40., 1026., 480., 130.)).child(
-            Composer::full(
-                text(TYPE_BODY, TEXT_PLACEHOLDER).child("Agents are read only for now"),
-                FullComposer { fill: WINDOW, quiet: false,
-                    busy: false,
-                    turn: false,
-                agents: 0,
-                    status: None,
-                    branch: "agent".into(),
-                    mode: "normal".into(),
-                    context: meter(0.05, None, "9.2k"),
-                    model: "Haiku 5.5".into(),
-                    effort: "".into(),
-                },
-            )
+            composer_demo("Agents are read only for now", "agent", AgentLook::Claude, None)
             .off(),
         ))
         .child(at((40., 640., 300., 16.)).child(caption("section: tab, tile, handles")))
@@ -708,13 +939,35 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((1446., 800., 60., 70.)).child(landing_box()))
         .child(at((40., 1180., 260., 16.)).child(caption("Views windows in one place; symbols")))
         .child(at((40., 1206., 400., 110.)).child(views_stack_demo()))
-        .child(at((600., 1150., 300., 16.)).child(caption("section: a chat alone in it")))
-        .child(alone_demo((600., 1206., 410., 126.)))
         .child(at((40., 1336., 400., 16.)).child(caption("agents window: a tab each, in a window's head")))
         .child(at((40., 1362., 640., 100.)).child(tab_row_demo(false)))
         .child(at((700., 1362., 300., 100.)).child(tab_row_demo(true)))
         .child(at((600., 1484., 160., 16.)).child(caption("sent files")))
         .child(at((600., 1510., 300., 170.)).child(sent_files_demo()))
+        .child(at((700., 1910., 500., 16.)).child(caption("repos of a chat: none, one, three, cut, icon, tooltip")))
+        .child(at((700., 1940., 660., 70.)).child(folder_pills_demo()))
+        .child(at((708., 2280., 720., 26.)).child(folder_popups_demo()))
+        .child(at((40., 2400., 700., 16.)).child(caption(
+            "what a card asks: 3 lines, 40 lines, 40 lines in the narrowest chat",
+        )))
+        .child(
+            at((40., 2426., 1540., 480.)).flex().gap(u(20.)).children(
+                [(560., 3), (560., 40), (390., 40)]
+                    .map(|(w, lines)| AskInList { size: (w, 480.), lines }),
+            ),
+        )
+        .child(at((40., 2930., 700., 16.)).child(caption(
+            "a chat that is also open in a terminal; another CLI's greys; the narrowest chat",
+        )))
+        .child(
+            at((40., 2956., 1540., 130.)).flex().gap(u(20.)).children(
+                [
+                    also_open_demo("also-open-claude", 560., "main", AgentLook::Claude),
+                    also_open_demo("also-open-codex", 560., "main", AgentLook::Codex),
+                    also_open_demo("also-open-narrow", 358., "retry-for-uploads", AgentLook::Claude),
+                ],
+            ),
+        )
         .child(at((40., 1484., 300., 16.)).child(caption("model picker: accounts, models, levels")))
         .child(at((40., 1724., 100., 20.)).child(model_picker_demo()))
         .child(at((600., 1700., 420., 16.)).child(caption("link in an answer: its address first")))

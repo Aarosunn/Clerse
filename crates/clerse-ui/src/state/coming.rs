@@ -41,6 +41,11 @@ impl AllComing {
         self.waits.iter()
     }
 
+    pub(crate) fn typing_mut(&mut self) -> Option<&mut Coming> {
+        let typing = self.typing?;
+        self.waits.iter_mut().find(|c| c.line == typing)
+    }
+
     fn take(&mut self, call: &Call) -> Option<Coming> {
         let i = (self.waits.iter()).position(|c| c.note.is_none() && c.call == *call)?;
         Some(self.waits.remove(i))
@@ -84,7 +89,7 @@ impl AllComing {
 }
 
 impl Coming {
-    fn is_note(&self) -> bool {
+    pub(crate) fn is_note(&self) -> bool {
         matches!(self.call, Call::ViewCreate { .. })
     }
 }
@@ -160,15 +165,14 @@ impl Model {
     }
 
     pub(super) fn send_when_there(&mut self) -> bool {
-        let Some(line) = self.coming.typing else {
+        let Some(c) = self.coming.typing_mut() else {
             return false;
         };
-        let command = self.prompt.text.starts_with('/');
-        let Some(c) = self.coming.waits.iter_mut().find(|c| c.line == line) else {
-            return false;
-        };
-        if command {
+        let command = |text: &str| text.starts_with('/');
+        if command(&self.prompt.text) {
             self.status = "the new chat is on its way: send the command when it is there".into();
+        } else if c.sent.iter().any(|m| command(&m.text)) {
+            self.status = "the command goes first: send this when the new chat is there".into();
         } else {
             let (text, files) = (self.prompt.take(), std::mem::take(&mut self.attachments));
             c.sent.push(Message { text, files });
@@ -177,7 +181,11 @@ impl Model {
     }
 
     pub(crate) fn say_words_back(&mut self, of: Option<ProjectId>) {
-        let why = match self.status_is_error() {
+        let no_room = self.says_no_room();
+        if no_room && of == self.project {
+            return;
+        }
+        let why = match no_room || self.status_is_error() {
             true => self.status.trim_end_matches('.').to_string(),
             false => "it could not be made".into(),
         };

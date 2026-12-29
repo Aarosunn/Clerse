@@ -1,11 +1,12 @@
-use super::super::connection::Limits;
 use super::super::connection::tests::{Played, SOON, done, play, settings_of, turn};
+use super::super::connection::{Exit, Limits};
 use super::super::wire::Granted;
 use super::super::wire::{Open, ThreadOptions};
 use super::*;
 use crate::control::permissions::AWAY;
 use crate::data::store::Store;
-use crate::drivers::{NotOpen, Origin};
+use crate::drivers::{Folders, NotOpen, Origin};
+use crate::features::folder::Folder;
 use clerse_protocol::{Allow, AttachmentInput, Driver};
 use clerse_protocol::{ShellStatus, TaskStatus, ToolKind, ToolStop};
 use serde_json::json;
@@ -19,12 +20,13 @@ fn setup(mode: PermissionMode) -> Setup {
             bin: "codex".into(),
             config_dir: None,
         },
-        cwd: "/p".into(),
+        folders: Folders::unread("/p".as_ref()),
         model: None,
         effort: None,
         purpose: Purpose::Chat { mode },
         chat_key: String::new(),
-        agent_tools: false,
+        agent_tools: None,
+        figures: false,
         own_settings: true,
     }
 }
@@ -48,6 +50,7 @@ async fn chat_with_queue(limits: Limits, queue: usize) -> Chat {
     let granted = Granted {
         access: Access::Auto,
         cwd: json!("/p"),
+        also_in: vec![],
     };
     let thread = Thread::new(codex.opens("t").await, granted);
     let setup = setup(PermissionMode::Auto);
@@ -541,7 +544,7 @@ fn a_thread_takes_only_turns_of_its_login_folder_and_mode() {
     let but = |change: fn(&mut Setup)| {
         let mut wanted = auto.clone();
         change(&mut wanted);
-        CodexSession::fits(&auto, &wanted)
+        crate::drivers::fits(&auto, &wanted)
     };
     assert!(but(|_| {}));
     assert!(
@@ -551,10 +554,10 @@ fn a_thread_takes_only_turns_of_its_login_folder_and_mode() {
     assert!(but(|s| s.effort = Some("low".into())));
     assert!(!but(|s| s.purpose = setup(PermissionMode::Bypass).purpose));
     assert!(!but(|s| s.purpose = Purpose::Aside));
-    assert!(!but(|s| s.cwd = "/q".into()));
+    assert!(!but(|s| s.folders = Folders::unread("/q".as_ref())));
     assert!(!but(|s| s.cli.config_dir = Some("/other".into())));
     assert!(!but(|s| s.cli.account = 3));
-    assert!(!but(|s| s.agent_tools = true));
+    assert!(!but(|s| s.agent_tools = Some(vec![])));
     let mut named = auto.clone();
     named.model = Some("n".into());
     assert!(!CodexSession::fits(&named, &auto), "Codex would keep it");
@@ -1396,6 +1399,7 @@ async fn a_chat_that_is_being_opened_is_one_of_its_process() {
     let (app, connection) = (chat.session.app.clone(), chat.codex.connection.clone());
     let options = ThreadOptions {
         cwd: "/p".into(),
+        also_in: vec![],
         model: None,
         effort: None,
         access: Access::Auto,
@@ -1420,6 +1424,7 @@ async fn a_fork_that_does_not_know_where_it_goes_on_opens_nothing_and_says_the_s
     let (app, connection) = (chat.session.app.clone(), chat.codex.connection.clone());
     let options = ThreadOptions {
         cwd: "/p".into(),
+        also_in: vec![],
         model: None,
         effort: None,
         access: Access::Auto,
@@ -1428,11 +1433,13 @@ async fn a_fork_that_does_not_know_where_it_goes_on_opens_nothing_and_says_the_s
     let origin = Origin::Fork {
         session_id: "x".into(),
         at: None,
+        moves: false,
     };
     let fork = Open::Fork {
         thread_id: "x".into(),
         last_turn_id: None,
         ephemeral: false,
+        moves: false,
     };
     let opened = CodexSession::open_in(&app, &chat.setup, &origin, connection, &fork, &options);
     match opened.await {
@@ -1441,4 +1448,225 @@ async fn a_fork_that_does_not_know_where_it_goes_on_opens_nothing_and_says_the_s
         Ok(_) => panic!("a session opened"),
     }
     chat.codex.is_quiet().await;
+}
+
+fn refuses(words: &str) -> Value {
+    json!({ "error": { "code": -32001, "message": words } })
+}
+
+#[tokio::test]
+async fn a_warning_says_its_kind_and_not_the_words_of_codex() {
+    let mut chat = chat(Limits::default()).await;
+    chat.runs("x").await;
+    let words = json!({ "message": "Quittenbaum" });
+    chat.codex.tells("warning", "t", words).await;
+    let warned = DriverEvent::Warning("Codex warned".into());
+    assert_eq!(chat.next().await, warned);
+    for (info, kind) in [("serverOverloaded", "Overloaded"), ("new", "Other")] {
+        let error = json!({ "message": "Quittenbaum", "additionalDetails": "Quittenbaum",
+            "codexErrorInfo": info });
+        let again = json!({ "willRetry": true, "error": error });
+        chat.codex.tells("error", "t", again).await;
+        let warned = DriverEvent::Warning(format!("Codex tries again: {kind}"));
+        assert_eq!(chat.next().await, warned);
+    }
+}
+
+#[tokio::test]
+async fn what_codex_refused_is_warned_of_without_its_words() {
+    let mut chat = chat(Limits::default()).await;
+    chat.runs("x").await;
+    chat.codex.asks(5, "t").await;
+    let ask = chat.ask().await;
+    chat.deny(ask.id, No::Because("no".into()));
+    assert_eq!(chat.codex.sent().await["id"], 5);
+    chat.codex
+        .serves("turn/steer", refuses("Quittenbaum"))
+        .await;
+    let warned = "Codex did not hear why the user said no: the agent refused turn/steer (-32001)";
+    assert_eq!(chat.next().await, DriverEvent::Warning(warned.into()));
+
+    chat.session.interrupt();
+    let refusal = refuses("Quittenbaum");
+    chat.codex.serves("turn/interrupt", refusal).await;
+    let warned = "Codex did not take a Stop: the agent refused turn/interrupt (-32001)";
+    assert_eq!(chat.next().await, DriverEvent::Warning(warned.into()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_of_commands_that_codex_refused_is_warned_of_without_its_words() {
+    let mut chat = chat(Limits::default()).await;
+    chat.leaves_one().await;
+    let served = chat.codex.serves(LIST, refuses("Quittenbaum"));
+    let (_, said) = tokio::join!(served, chat.session.next());
+    let warned = "Codex did not say which commands still run: the agent refused \
+        thread/backgroundTerminals/list (-32001)";
+    assert_eq!(said, Ok(DriverEvent::Warning(warned.into())));
+}
+
+async fn logged() -> Vec<String> {
+    let line = async {
+        loop {
+            let said = crate::log::take_said();
+            if !said.is_empty() {
+                return said;
+            }
+            tokio::task::yield_now().await;
+        }
+    };
+    timeout(SOON, line).await.expect("a line")
+}
+
+#[tokio::test]
+async fn what_codex_refused_beside_a_chat_is_logged_without_its_words() {
+    let mut chat = chat(Limits::default()).await;
+    crate::log::take_said();
+    let (app, connection) = (chat.session.app.clone(), chat.codex.connection.clone());
+    let launch = super::super::command::Launch::new("codex", &app.data_dir);
+    let served = chat.codex.serves("model/list", refuses("Quittenbaum"));
+    tokio::join!(app.codex.learn_models(&launch, &connection), served);
+    let line =
+        "clerse-daemon: the models of Codex are not known: Codex refused model/list (-32001)";
+    assert_eq!(logged().await, [line]);
+
+    drop(chat.session);
+    let refusal = refuses("Quittenbaum");
+    chat.codex.serves("thread/unsubscribe", refusal).await;
+    let line = "clerse-daemon: warn: codex: unloading a thread: codex refused \
+        thread/unsubscribe (-32001)";
+    assert_eq!(logged().await, [line]);
+}
+
+#[tokio::test]
+async fn a_message_that_codex_refused_is_logged_without_its_words() {
+    let mut chat = chat(Limits::default()).await;
+    chat.send("hi").unwrap();
+    chat.codex
+        .serves("turn/start", refuses("Quittenbaum"))
+        .await;
+    crate::log::take_said();
+    assert!(failed_because(&chat.ends().await).contains("Quittenbaum"));
+    let line = "clerse-daemon: warn: Codex refused turn/start (-32001)";
+    assert_eq!(crate::log::take_said(), [line]);
+}
+
+#[tokio::test]
+async fn a_codex_that_ends_in_a_chat_says_its_status_to_the_log() {
+    let mut chat = chat(Limits::default()).await;
+    chat.runs("x").await;
+    let exit = Exit {
+        status: "signal: 9 (SIGKILL)".into(),
+        stderr_tail: "Quittenbaum".into(),
+        asked: false,
+    };
+    chat.session.over(ThreadEnd::Closed(exit));
+    let gone = chat.session.gone.clone().unwrap();
+    assert!(gone.message.contains("Quittenbaum"), "{gone:?}");
+    assert_eq!(gone.for_log(), "Crashed: Codex ended (signal: 9 (SIGKILL))");
+}
+
+fn beside(works_in: &std::path::Path, others: &[&std::path::Path]) -> Folders {
+    Folders {
+        others: others.iter().map(|other| Folder::unread(other)).collect(),
+        ..Folders::unread(works_in)
+    }
+}
+
+#[test]
+fn each_folder_is_named_once_and_one_that_codex_cannot_be_told_stops_the_start() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = tempfile::tempdir().unwrap();
+    let odd = std::ffi::OsStr::from_bytes(b"od\xffd");
+    let [works_in, a, gone, odd] =
+        ["p".as_ref(), "a".as_ref(), "gone".as_ref(), odd].map(|name| dir.path().join(name));
+    for there in [&works_in, &a, &odd] {
+        std::fs::create_dir(there).unwrap();
+    }
+    let named = beside(&works_in, &[&a, &works_in, &a]).also_in(Driver::Codex);
+    assert_eq!(named, Ok(vec![a.display().to_string()]));
+    for (folder, says) in [(&odd, "is not UTF-8"), (&gone, "gone")] {
+        let why = (beside(&works_in, &[&a, folder]).also_in(Driver::Codex)).unwrap_err();
+        assert_eq!(why.reason, EndReason::SpawnFailed);
+        assert!(why.message.contains(says), "{}", why.message);
+    }
+}
+
+#[tokio::test]
+async fn long_rules_are_cut_where_codex_would_cut_them_and_say_so() {
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join("AGENTS.md");
+    let mut chat = chat(Limits::default()).await;
+    chat.setup.folders.clerse = Some(Folder::unread(home.path()));
+    let most = 32 * 1024;
+    let mark = "\n[truncated by clerse]";
+    for (rules, told) in [
+        ("x".repeat(most), "x".repeat(most)),
+        (
+            "x".repeat(most + 1),
+            format!("{}{mark}", "x".repeat(most - mark.len())),
+        ),
+        (
+            format!("x{}", "é".repeat(most)),
+            format!("x{}{mark}", "é".repeat((most - mark.len() - 1) / 2)),
+        ),
+    ] {
+        std::fs::write(&file, rules).unwrap();
+        chat.send("hi").unwrap();
+        let params = chat.codex.serves("thread/inject_items", done()).await;
+        let content = &params["items"][0]["content"];
+        assert!(content[0]["text"] == told, "{} bytes", told.len());
+        let refused = refuses("no");
+        chat.codex.serves("turn/start", refused).await;
+        chat.ends().await;
+    }
+}
+
+#[tokio::test]
+async fn rules_that_codex_does_not_answer_for_send_nothing_and_are_told_again() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("AGENTS.md"), "be kind").unwrap();
+    let limits = Limits {
+        request: Duration::from_millis(100),
+        ..Limits::default()
+    };
+    let mut chat = chat(limits).await;
+    chat.setup.folders.clerse = Some(Folder::unread(home.path()));
+    chat.send("hi").unwrap();
+    let end = chat.ends().await;
+    let says = "nothing was sent: Codex did not answer thread/inject_items in time";
+    assert!(failed_because(&end).ends_with(says), "{end:?}");
+    assert_eq!(chat.codex.sent().await["method"], "thread/inject_items");
+    chat.codex.is_quiet().await;
+    chat.send("again").unwrap();
+    let told = chat.codex.serves("thread/inject_items", done()).await;
+    assert_eq!(told["items"][0]["content"][0]["text"], "be kind");
+    chat.codex.serves("turn/start", refuses("no")).await;
+    chat.ends().await;
+    chat.runs("x").await;
+}
+
+#[tokio::test]
+async fn an_agent_that_compacts_its_own_thread_takes_no_rules_from_the_chat() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("AGENTS.md"), "be kind").unwrap();
+    let compaction = json!({ "item": { "type": "contextCompaction", "id": "z" } });
+    for (thread, next) in [("c", "turn/start"), ("t", "thread/inject_items")] {
+        let mut chat = chat(Limits::default()).await;
+        chat.setup.folders.clerse = Some(Folder::unread(home.path()));
+        chat.send("hi").unwrap();
+        chat.codex.serves("thread/inject_items", done()).await;
+        let reply = json!({ "result": { "turn": { "id": "x" } } });
+        chat.codex.serves("turn/start", reply).await;
+        chat.codex.tells("turn/started", "t", turn("x", "")).await;
+        let agent = json!({ "item": { "type": "subAgentActivity", "agentThreadId": "c",
+            "kind": "started" } });
+        chat.codex.tells("item/started", "t", agent).await;
+        let method = "item/completed";
+        chat.codex.tells(method, thread, compaction.clone()).await;
+        let end = turn("x", "completed");
+        chat.codex.tells("turn/completed", "t", end).await;
+        while !matches!(chat.next().await, DriverEvent::TurnEnd(_)) {}
+        chat.send("again").unwrap();
+        assert_eq!(chat.codex.sent().await["method"], next, "of {thread}");
+    }
 }

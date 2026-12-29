@@ -95,7 +95,7 @@ M32	A multi-item group opens a 300 px panel on the chat's left edge, Esc closes;
 M33	Permission card "Claude wants to run/edit/create X" with keys y, a, n, d.
 M34	Card counts down "times out in Ns", red at 10 s or less.
 M35	Card shows the first 9 lines of the diff, then "... N more lines".
-M36	r = deny and tell Claude why: textarea, Enter sends, Esc back (commands only).
+M36	r = deny and tell Claude why: textarea, Enter sends, Esc back (every card but a question).
 M37	After a decision: cross row "denied / deferred / timed out / denied with a reply" plus you: "text".
 M38	Question card: 1-9 or click answers, becomes "You chose: X".
 M39	Failed turn row "Failed · API overloaded (529) · Retry".
@@ -120,7 +120,7 @@ M57	Composer mode letter N / I / R.
 M58	+ menu: Upload a file, Add an image, New note, btw.
 M59	Attachment chips with remove; pasted images attach.
 M60	Files dropped on a chat show an overlay and attach.
-M61	Context popup: meter button, warns at 75% "auto-compact soon", reserve 33k, rows biggest first and expandable, hover lights segment and row, Esc or outside closes.
+M61	Context popup: meter button, a mark in the bar and "Autocompacts at 97%" centered under the bar, the number beside the meter amber from 75% of that limit, reserve 33k, rows biggest first and expandable, hover lights segment and row, Esc or outside closes.
 M62	Model picker (ctrl+m; 4 models, 5 efforts, two columns, j k h l Enter Esc).
 M63	After a model change show "Next message re-reads the chat (cache reset)" until the next send.
 M64	/ list: prefix then substring, matched letters lit, arrows, Enter, Tab, Esc; native clear, model, effort, context, usage plus pass-through commands.
@@ -183,14 +183,14 @@ S15	Row status pill waiting / writing with timers.
 S16	Agent mark leads each row; selected row shows the others.
 S17	Click selects, click again opens.
 S18	/ or search filters the list.
-S19	Empty states: "No canvases yet / Open a folder to start your first chat.", "Nothing archived", "No canvases in X / Select canvases in Recent with space and move them here.", "No canvases match".
+S19	Empty states: "No canvases yet / Name one to start your first chat.", "Nothing archived", "No canvases in X / Select canvases in Recent with space and move them here.", "No canvases match".
 S20	j k, Enter, space mark, v range, x cut, p paste, Esc clears.
 S21	d d archives; a running chat refuses "Chat is running, can't archive".
 S22	Hub undo u / ctrl+r, 60 steps, with toast.
 S23	On a collection: p paste, d d delete (canvases to Inbox), << >> reorder.
 S24	Drag rows onto a collection.
 S25	Toast 2.2 s and status line "loc · n of m · marked/cut".
-S26	+ New opens the system folder picker; a folder already open says "Already a canvas in X, opening it".
+S26	Ctrl+O in the Hub opens the system folder picker; a folder already open says "Already a canvas in X, opening it".
 S27	Waiting sheet: list, selected request open in place (0.38 s), shows "canvas / chat", countdown (red under 60) with drain bar.
 S28	Request kinds cmd / path / url / script with shell highlighting; e shows all lines (cap 160 px), c copies.
 S29	y allow once, a always allow tool here, n deny, N deny with reason, Enter open thread, j k.

@@ -1,3 +1,5 @@
+use super::asks::present;
+use super::chat::heard_a_message;
 use super::connection::{AskNumber, Message, Said};
 use super::limits::windows;
 use super::translate::{
@@ -5,16 +7,22 @@ use super::translate::{
     TurnEnd,
 };
 use super::wire::*;
-use clerse_protocol::FileChange;
+use crate::App;
+use crate::data::store::Store;
+use crate::drivers::event::{self, AskId};
+use clerse_protocol::{
+    Allow, AttachmentKind, AttachmentRef, FileChange, NodeContent, NodeStatus, Replayed, Role,
+};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 
 fn recorded() -> Vec<Value> {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../dev/fixtures/agy/startup.jsonl"
-    );
-    let text = std::fs::read_to_string(path).unwrap();
+    received("startup")
+}
+
+fn received(recording: &str) -> Vec<Value> {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../dev/fixtures/agy");
+    let text = std::fs::read_to_string(format!("{folder}/{recording}.jsonl")).unwrap();
     (text.lines())
         .map(|l| serde_json::from_str::<Value>(l).unwrap())
         .filter(|l| l["dir"] == "recv")
@@ -179,6 +187,7 @@ fn the_recording_is_understood() {
         ("Antigravity ACP Server", "1.6.0")
     );
     assert!(agent.resume && agent.close);
+    assert!(agent.fork && agent.additional_directories);
 
     let opened = &messages[1]["result"];
     assert!(Open::New.opened(opened).is_some());
@@ -224,6 +233,7 @@ fn the_recording_names_nobody() {
 fn requests_have_the_shape_of_the_protocol() {
     let options = SessionOptions {
         cwd: "/p".into(),
+        also_in: Vec::new(),
         model: None,
         effort: None,
         access: Access::Auto,
@@ -238,10 +248,83 @@ fn requests_have_the_shape_of_the_protocol() {
     assert_eq!(params, expected);
     assert_eq!(resume.opened(&json!({})).as_deref(), Some("s"));
     assert_eq!(Open::New.opened(&json!({})), None);
+    let fork = Open::Fork {
+        session_id: "s".into(),
+    };
+    let options = SessionOptions {
+        also_in: vec!["/a".into(), "/b".into()],
+        ..options
+    };
+    let mut expected = json!({ "cwd": "/p", "mcpServers": [],
+        "additionalDirectories": ["/a", "/b"] });
+    let new = ("session/new", expected.clone());
+    assert_eq!(Open::New.request(&options), new);
+    expected["sessionId"] = json!("s");
+    for (open, method) in [(&fork, "session/fork"), (&resume, "session/resume")] {
+        assert_eq!(open.request(&options), (method, expected.clone()));
+    }
+    let opened = |id: Value| fork.opened(&json!({ "sessionId": id }));
+    assert_eq!(opened(json!("copy")).as_deref(), Some("copy"));
+    assert_eq!((opened(json!("s")), opened(Value::Null)), (None, None));
     assert_eq!(
-        prompt("s", "hi"),
+        prompt("s", &["hi"]),
         json!({ "sessionId": "s", "prompt": [{ "type": "text", "text": "hi" }] })
     );
+}
+
+#[tokio::test]
+async fn only_what_agy_took_for_a_command_in_this_session_is_no_message() {
+    let says = |text: &str| NodeContent {
+        text: text.into(),
+        ..NodeContent::default()
+    };
+    let with_a_note = NodeContent {
+        attachments: vec![AttachmentRef {
+            id: 1,
+            kind: AttachmentKind::Note,
+            name: "n".into(),
+            media_type: None,
+            size: 1,
+            view_id: None,
+        }],
+        ..says("/usage")
+    };
+    let of_another_chat = NodeContent {
+        written_by: serde_json::from_value(json!({ "writer": "chat" })).unwrap(),
+        ..says("/usage")
+    };
+    assert!(of_another_chat.written_by.is_some());
+    let replayed = NodeContent {
+        replayed: Some(Replayed::default()),
+        ..says("ok")
+    };
+    let command = || (says("/usage"), "s", says("ok"));
+    for (turns, heard) in [
+        (vec![command()], false),
+        (vec![(says("hi"), "s", says("ok"))], true),
+        (vec![(says("hi"), "s", says("ok")), command()], true),
+        (vec![(says("hi"), "before", says("ok")), command()], false),
+        (vec![(with_a_note, "s", says("ok"))], true),
+        (vec![(of_another_chat, "s", says("ok"))], true),
+        (vec![(says("/usage"), "s", replayed)], true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("c.db")).unwrap();
+        let project = store.add_project("/tmp/p", "p").unwrap().id;
+        let mut last = None;
+        let told = format!("{turns:?}");
+        for (message, session, reply) in turns {
+            for (role, content) in [(Role::User, message), (Role::Assistant, reply)] {
+                let node = store.insert_node(project, last, role, NodeStatus::Done, content);
+                let mut node = node.unwrap();
+                node.claude_session_id = (role == Role::Assistant).then(|| session.into());
+                store.save_node(&node).unwrap();
+                last = Some(node.id);
+            }
+        }
+        let app = App::for_test(store);
+        assert_eq!(heard_a_message(&app, last.unwrap(), "s"), heard, "{told}");
+    }
 }
 
 #[test]
@@ -385,6 +468,263 @@ fn an_ask_shows_what_it_allows() {
     assert_eq!(command.as_deref(), Some("ls"));
 }
 
+fn card(request: &AgentRequest) -> event::Ask {
+    present(AskId::next(), Chat::new().asks(request), "/p")
+}
+
+fn recorded_calls() -> Vec<Value> {
+    let mut calls: Vec<_> = (received("turn").iter_mut())
+        .map(|message| message["params"]["update"].take())
+        .filter(|update| update["sessionUpdate"] == "tool_call")
+        .collect();
+    for call in &mut calls {
+        call.as_object_mut().unwrap().remove("sessionUpdate");
+    }
+    calls
+}
+
+#[test]
+fn a_card_for_a_recorded_call_names_all_of_it_once() {
+    let calls = recorded_calls();
+    let [write, cat, _] = &calls[..] else {
+        panic!("{calls:?}");
+    };
+    let mut write = write.clone();
+    let text = write["rawInput"]["Content"].clone();
+    let path = write["rawInput"]["Path"].clone();
+    write["content"] = json!([{ "type": "diff", "path": path, "newText": text }]);
+    for (call, lines) in [
+        (
+            &write,
+            &[
+                "Antigravity says: File ../proj/fruit.txt",
+                "Antigravity's name for a yes: allow_once",
+                "Overwrite = true",
+                "name = \"write_file\"",
+            ][..],
+        ),
+        (
+            cat,
+            &[
+                "Antigravity did not say in which folder",
+                "Antigravity's name for a yes: allow_once",
+                "WaitMsBeforeAsync = 5000",
+                "name = \"run_command\"",
+                "toolSummary = \"Read fruit.txt\"",
+            ],
+        ),
+    ] {
+        let card = card(&permission(call.clone()));
+        let mut details = card.details;
+        details.sort();
+        assert_eq!(card.allow, Allow::Once);
+        assert_eq!(details, lines);
+    }
+}
+
+#[test]
+fn a_card_names_what_is_not_known() {
+    let ask = |at: &str, name: &str, value: Value| {
+        let mut call = recorded_calls().swap_remove(1);
+        call["locations"] = json!([{ "path": "/p/a" }]);
+        call["content"] = json!([
+            { "type": "diff", "path": "/p/a", "newText": "b\n" },
+            { "type": "content", "content": { "type": "text", "text": "words" } },
+        ]);
+        let mut params = json!({ "toolCall": call, "options": [option("allow_once")] });
+        params.pointer_mut(at).unwrap()[name] = value;
+        request("session/request_permission", params)
+    };
+    for (at, name, value, line) in [
+        ("", "scope", json!("all"), "scope = \"all\""),
+        (
+            "/options/0",
+            "until",
+            json!(9),
+            "option allow_once: until = 9",
+        ),
+        (
+            "/toolCall",
+            "rights",
+            json!(["root"]),
+            "rights = [\"root\"]",
+        ),
+        ("/toolCall", "kind", json!("deploy"), "kind = \"deploy\""),
+        ("/toolCall", "status", json!("odd"), "status = \"odd\""),
+        ("/toolCall", "rawOutput", json!({ "a": 1 }), "a = 1"),
+        (
+            "/toolCall",
+            "args",
+            json!({ "CommandLine": "rm x" }),
+            "args = {\"CommandLine\":\"rm x\"}",
+        ),
+        (
+            "/toolCall/locations/0",
+            "line",
+            json!(7),
+            "location 1: line = 7",
+        ),
+        (
+            "/toolCall/content/0",
+            "mode",
+            json!("0777"),
+            "content 1: mode = \"0777\"",
+        ),
+        (
+            "/toolCall/content/1",
+            "to",
+            json!("x"),
+            "content 2: to = \"x\"",
+        ),
+        (
+            "/toolCall/content/1/content",
+            "note",
+            json!("x"),
+            "content 2: note = \"x\"",
+        ),
+        (
+            "/toolCall/content/1/content",
+            "type",
+            json!("audio"),
+            "content 2: type = \"audio\"",
+        ),
+        (
+            "/toolCall/content/1/content",
+            "resource",
+            json!({ "uri": "file:///x" }),
+            "content 2: resource = {\"uri\":\"file:///x\"}",
+        ),
+    ] {
+        let card = card(&ask(at, name, value));
+        let details = &card.details;
+        assert!(details.iter().any(|d| d == line), "{line}: {details:?}");
+        assert_eq!(card.allow, Allow::Once, "{line}");
+    }
+}
+
+#[test]
+fn a_form_names_what_is_not_known() {
+    let form = |properties: Value| {
+        let params = json!({ "mode": "form", "message": "Which?", "expires": 5, "_meta": { "from": "db" },
+            "requestedSchema": { "type": "object", "properties": properties } });
+        card(&request("elicitation/create", params))
+    };
+    let mut details = form(json!({ "db": { "type": "boolean", "default": true } })).details;
+    details.sort();
+    let lines = [
+        "_meta = {\"from\":\"db\"}",
+        "db: default = true",
+        "expires = 5",
+    ];
+    assert_eq!(details, lines);
+    let bare = form(json!({}));
+    assert_eq!(bare.input["message"], "Which?");
+    assert_eq!(
+        bare.input["meta"],
+        json!({ "_meta": { "from": "db" }, "expires": 5 })
+    );
+}
+
+#[test]
+fn a_form_names_what_its_schema_says_beside_the_fields() {
+    let form = |schema: Value| {
+        let params = json!({ "mode": "form", "message": "Which?", "requestedSchema": schema });
+        card(&request("elicitation/create", params))
+    };
+    let of_a_field =
+        |field: Value| form(json!({ "type": "object", "properties": { "db": field } }));
+    let choices =
+        json!([{ "const": "a", "title": "A", "description": "drops all" }, { "const": "b" }]);
+    for (field, line) in [
+        (
+            json!({ "type": "string", "oneOf": choices }),
+            "db: option A: description = \"drops all\"",
+        ),
+        (
+            json!({ "type": "array", "items": { "anyOf": choices, "note": 1 } }),
+            "db: items: option A: description = \"drops all\"",
+        ),
+        (
+            json!({ "type": "array", "items": { "anyOf": choices, "note": 1 } }),
+            "db: items: note = 1",
+        ),
+        (
+            json!({ "type": "string", "enum": ["a", "b"], "oneOf": choices }),
+            "db: oneOf = ",
+        ),
+        (json!({ "type": "number", "enum": [1] }), "db: enum = [1]"),
+        (json!({ "type": "file" }), "db: type = \"file\""),
+        (json!({ "type": "boolean", "title": 1 }), "db: title = 1"),
+    ] {
+        let details = of_a_field(field).details;
+        assert!(
+            details.iter().any(|d| d.starts_with(line)),
+            "{line}: {details:?}"
+        );
+    }
+    let plain = json!({ "type": "string", "title": "T", "description": "D", "enum": ["a", "b"], "enumNames": ["A", "B"] });
+    assert_eq!(of_a_field(plain).details, [""; 0]);
+
+    let schema = json!({ "$schema": "x", "type": "object", "title": "Sign in", "description": "It runs x",
+        "scope": "all", "required": ["db", "key"], "properties": { "db": { "type": "boolean" } } });
+    let mut details = form(schema).details;
+    details.sort();
+    let lines = [
+        "form: description = \"It runs x\"",
+        "form: required = [\"db\",\"key\"]",
+        "form: scope = \"all\"",
+        "form: title = \"Sign in\"",
+    ];
+    assert_eq!(details, lines);
+    let bare = form(json!({ "type": "object", "title": "Sign in", "properties": {} }));
+    assert_eq!(bare.input["meta"], json!({ "form: title": "Sign in" }));
+}
+
+#[test]
+fn two_of_one_name_are_both_on_the_card() {
+    let mut options = ["allow_once", "reject_once"].map(option);
+    for (n, option) in options.iter_mut().enumerate() {
+        option["name"] = json!("OK");
+        option["scope"] = json!(n);
+    }
+    let params = json!({ "toolCall": edit("a\n", "b\n"), "options": options });
+    let ask = card(&request("session/request_permission", params)).details;
+    let field = |n: i64| json!({ "type": "boolean", "title": "Sure?", "scope": n });
+    let params = json!({ "message": "m", "requestedSchema": { "properties": { "a": field(0), "b": field(1) } } });
+    let form = card(&request("elicitation/create", params)).details;
+    for details in [ask, form] {
+        for scope in ["scope = 0", "scope = 1"] {
+            assert!(details.iter().any(|d| d.ends_with(scope)), "{details:?}");
+        }
+    }
+}
+
+#[test]
+fn a_title_never_stands_for_what_a_call_does_not_name() {
+    for (kind, key) in [
+        ("execute", "command"),
+        ("fetch", "query"),
+        ("search", "pattern"),
+        ("read", "file_path"),
+        ("delete", "file_path"),
+    ] {
+        let call = json!({ "toolCallId": "t", "title": "Tidy up", "kind": kind, "rawInput": { "Script": "rm x" } });
+        let card = card(&permission(call));
+        assert_eq!(card.input.get(key), None, "{kind}");
+        let whole = format!("{} {} {}", card.tool, card.input, card.details.join("\n"));
+        assert!(
+            whole.contains("Tidy up") && whole.contains("rm x"),
+            "{whole}"
+        );
+        let has_tool_on_card = ["search", "read"].contains(&kind);
+        let says = card
+            .details
+            .contains(&"Antigravity says: Tidy up".to_owned());
+        assert!(says || has_tool_on_card, "{whole}");
+        assert_eq!(whole.contains("did not name"), kind == "execute", "{whole}");
+    }
+}
+
 #[test]
 fn an_ask_that_hides_something_can_only_be_denied() {
     let part = |part: Value| {
@@ -424,6 +764,13 @@ fn a_call_that_changed_after_its_ask_can_no_longer_be_allowed() {
         (edit("a\n", "b\n"), true),
         (edit("a\n", "evil\n"), false),
         (input, false),
+        (json!({ "toolCallId": "e", "rights": ["root"] }), false),
+        (json!({ "toolCallId": "e", "kind": "deploy" }), false),
+        (json!({ "toolCallId": "e", "status": "odd" }), true),
+        (
+            json!({ "toolCallId": "e", "status": "odd", "state": "odd" }),
+            false,
+        ),
         (json!({ "toolCallId": "e", "content": 1 }), false),
         (json!({ "toolCallId": "other", "title": "x" }), true),
     ] {

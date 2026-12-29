@@ -1,21 +1,23 @@
 use crate::control::paths;
 use crate::control::permissions::{Asks, PermUpdate};
+use crate::data::store::DbResult;
 use crate::drivers::event::{DriverEvent, End, TurnEnd, Woke};
-use crate::drivers::{self, AnySession, Gone, NotOpen, Origin, Prompt, Setup, Stop};
+use crate::drivers::{self, AnySession, GoesOn, Gone, NotOpen, Origin, Prompt, Setup, Stop};
 use crate::execution::held::SILENT_FOR;
 use crate::execution::history::{Retry, Told};
 use crate::execution::pool::{self, Live, Parked};
 use crate::execution::reply;
 use crate::features::agents::TurnAgents;
 use crate::features::attachments::check_attachments;
+use crate::features::folder;
 use crate::features::plan::PlanNote;
 use crate::features::shells::Running;
 use crate::features::spawned::{Calls, Spawned};
-use crate::features::{changed, folder, reports, views};
+use crate::features::{changed, chat, reports, session_name, views};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentStatus, AttachmentId, AttachmentKind, EndReason, Event, LeftOutView, Node, NodeId,
-    NodeStatus, PermissionMode, ProjectId, ViewId,
+    NodeStatus, PermissionMode, ProjectId, SessionNote, ViewId,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -60,7 +62,7 @@ pub(crate) fn add_own_turn(app: &App, node: NodeId, cost: Option<f64>) {
 
 pub(in crate::execution) struct Reuse {
     pub(in crate::execution) tip: NodeId,
-    pub(in crate::execution) stopped: Option<(String, Option<f64>)>,
+    pub(in crate::execution) stopped: Option<String>,
 }
 
 pub(in crate::execution) struct Turn {
@@ -115,28 +117,22 @@ impl Turn {
         loop {
             let mut answered = std::pin::pin!(app.folder_answered.notified());
             answered.as_mut().enable();
-            let project = app.store.get_project(self.project_id).ok().flatten();
-            let own = project.map(|p| folder::for_agent(&app, &p, self.setup.cli.driver));
-            match own {
-                Some(Ok(Some(own))) => {
-                    self.setup.own_settings = own;
+            let folders = self.setup.folders.again(&app);
+            match folder::for_agent(&app, &folders, self.setup.cli.driver) {
+                Ok(Ok(own)) => {
+                    (self.setup.folders, self.setup.own_settings) = (folders, own);
                     if let Some(agent) = &mut self.spawned {
                         agent.folder_answered(&app);
                     }
                     return true;
                 }
-                Some(Ok(None)) if had_answer => {
-                    if let Some(agent) = &self.spawned {
-                        agent.asks_folder_again(&app);
+                Ok(Err(folder)) => {
+                    if let Some(agent) = &mut self.spawned {
+                        agent.asks_about(&app, folder, had_answer);
                     }
                 }
-                Some(Ok(None)) => {}
-                Some(Err(e)) => {
+                Err(e) => {
                     self.fail(EndReason::Internal, e.message);
-                    return false;
-                }
-                None => {
-                    self.fail(EndReason::Internal, "the workspace is gone".into());
                     return false;
                 }
             }
@@ -182,13 +178,12 @@ impl Turn {
             None => None,
         };
         if idle.is_some()
-            && let Some((text, cost_base)) = reuse.and_then(|r| r.stopped)
+            && let Some(text) = reuse.and_then(|r| r.stopped)
         {
             let replayed = self.node.content.replayed.take();
             let text = std::mem::replace(&mut prompt.text, text);
             let was_replayed = replayed.is_some();
-            self.retry = Some(Retry::Text(Told { text, replayed }));
-            self.cost_base = cost_base;
+            (self.retry).get_or_insert(Retry::Text(Told { text, replayed }));
             if was_replayed {
                 self.save();
                 self.emit(Event::NodeUpdated {
@@ -196,7 +191,7 @@ impl Turn {
                 });
             }
         }
-        self.changes = changed::Watch::begin(&self.app, &self.setup.cwd);
+        self.changes = changed::Watch::begin(&self.app, self.setup.cwd());
         self.run_once(idle, &origin, &prompt).await;
         if self.resume_miss
             && let Some(retry) = self.retry.take()
@@ -225,8 +220,10 @@ impl Turn {
                 );
                 return;
             };
-            self.cost_base = Some(0.0);
-            self.node.content.resume_fallback = true;
+            self.node.content.resume_fallback = !matches!(
+                self.node.content.session_note,
+                Some(SessionNote::Rewound | SessionNote::StillWorks)
+            );
             self.node.content.replayed = told.replayed;
             self.save();
             self.emit(Event::NodeUpdated {
@@ -258,8 +255,8 @@ impl Turn {
                     along.push(view_id);
                     prompt.attachments.push(a);
                 }
-                Err(why) => {
-                    eprintln!("clerse-daemon: node {message}: View {view_id} left out: {why}");
+                Err(_) => {
+                    eprintln!("clerse-daemon: node {message}: View {view_id} left out");
                     left_out.push(LeftOutView {
                         view_id,
                         name: a.name,
@@ -272,7 +269,7 @@ impl Turn {
 
     pub(in crate::execution) async fn go_on(mut self, live: Live) {
         let session = self.take_over(live);
-        self.changes = changed::Watch::begin(&self.app, &self.setup.cwd);
+        self.changes = changed::Watch::begin(&self.app, self.setup.cwd());
         self.attend(session, "is the CLI's own").await;
         self.tell_changes().await;
     }
@@ -305,6 +302,9 @@ impl Turn {
             }
         }
         let reused = goes_on.is_some();
+        if !reused && origin.costs_from_zero() {
+            self.cost_base = Some(0.0);
+        }
         let opened = match goes_on {
             Some(s) => Ok(s),
             None => tokio::select! {
@@ -312,8 +312,13 @@ impl Turn {
                 _ = cancel.notified() => Err(NotOpen::Failed(Gone {
                     reason: EndReason::Cancelled,
                     message: "cancelled".into(),
+                    log: None,
                 })),
-                s = AnySession::open(&self.app, &self.setup, origin) => s.map(|mut s| {
+                s = async {
+                    let elsewhere = || NotOpen::SessionGone("its session went on elsewhere".into());
+                    let origin = self.as_it_stands(origin).await.ok_or_else(elsewhere)?;
+                    AnySession::open(&self.app, &self.setup, &origin, self.name().as_deref()).await
+                } => s.map(|mut s| {
                     let _ = s.send(prompt, &self.setup);
                     s
                 }),
@@ -324,9 +329,58 @@ impl Turn {
             Ok(session) => self.attend(session, "started").await,
             Err(NotOpen::SessionGone(_)) if self.retry.is_some() => self.resume_miss = true,
             Err(not) => {
-                let gone = not.into_gone();
-                self.fail(gone.reason, gone.message);
+                self.fail_gone(not.into_gone());
             }
+        }
+    }
+
+    fn name(&self) -> Option<String> {
+        session_name::of_reply(&self.app.store, &self.node).unwrap_or_else(|e| {
+            let node = self.node.id;
+            eprintln!("clerse-daemon: the session of node {node} gets no name: {e}");
+            None
+        })
+    }
+
+    async fn as_it_stands(&mut self, origin: &Origin) -> Option<Origin> {
+        let (
+            Origin::Continue {
+                session_id, after, ..
+            },
+            GoesOn::AtItsEnd,
+        ) = (origin, drivers::goes_on(self.setup.cli.driver))
+        else {
+            return Some(origin.clone());
+        };
+        let (app, reply) = (self.app.clone(), self.node.id);
+        let store = &app.store;
+        let is_true = |known: DbResult<bool>| {
+            known
+                .inspect_err(|e| eprintln!("clerse-daemon: session {session_id} is left: {e}"))
+                .unwrap_or(false)
+        };
+        let in_its_window = |id: NodeId| -> DbResult<bool> {
+            let window = store.window_head(*after)?;
+            Ok(window.is_some() && store.window_head(id)? == window)
+        };
+        let is_old = |tip: NodeId| is_true(in_its_window(tip));
+        let stands =
+            || is_old(reply) && is_true(store.ends_session(*after, session_id, Some(reply)));
+        app.live.have_settled(is_old).await;
+        if !stands() {
+            return origin.clone().copied();
+        }
+        if !app.live.alone(session_id, is_old).await {
+            self.node.content.session_note = Some(SessionNote::StillWorks);
+            self.save();
+            self.emit(Event::NodeUpdated {
+                node: self.node.clone(),
+            });
+            return origin.clone().copied();
+        }
+        match stands() {
+            true => Some(origin.clone()),
+            false => origin.clone().copied(),
         }
     }
 
@@ -407,6 +461,7 @@ impl Turn {
                         Err(_) if stopping => break Left::Stopped,
                         Err(_) => break Left::Gone,
                     };
+                    self.app.live.hears(&session, &ev);
                     if stopping {
                         match &mut ev {
                             DriverEvent::Ask(_) => continue,
@@ -426,7 +481,7 @@ impl Turn {
                         ev = DriverEvent::TurnEnd(end);
                     }
                     if let DriverEvent::Ask(ask) = &mut ev {
-                        paths::look(&self.app.looking, ask, &self.setup.cwd);
+                        paths::look(&self.app.looking, ask, self.setup.cwd());
                     }
                     match self.handle(ev) {
                         Then::Read => {}
@@ -469,7 +524,7 @@ impl Turn {
             self.fail(EndReason::NotSaved, why);
         } else if left == Left::Gone {
             let gone = self.ended(&mut session).await;
-            self.fail(gone.reason, gone.message);
+            self.fail_gone(gone);
         } else if left == Left::Free
             && self.spawned.is_none()
             && (self.node.status == NodeStatus::Done
@@ -483,14 +538,12 @@ impl Turn {
             let failed = self.node.status == NodeStatus::Error && !stopped;
             // The process has the folder's files from before the user's answer (ADR 0032).
             let old_files = (session.files_since())
-                .is_some_and(|at| folder::answered_since(&self.app, self.project_id, at));
+                .is_some_and(|at| folder::answered_since(&self.app, &self.setup.folders, at));
             let id = self.park(session, woken);
             if !still_current_epoch || failed || old_files {
                 self.app.live.expire(id);
             }
-            if self.app.store.is_hidden(self.node.id).unwrap_or(true) {
-                self.app.live.end_resting(|tip| tip == self.node.id);
-            }
+            self.end_if_put_away();
         } else {
             for line in session.end_left().await {
                 let tools = self.node.content.tools.iter().chain(self.agents.tools());
@@ -498,6 +551,7 @@ impl Turn {
             }
             if session.leaves() {
                 self.park(session, None);
+                self.end_if_put_away();
             } else {
                 let mut live = self.live(session);
                 if !stopped {
@@ -512,6 +566,12 @@ impl Turn {
             }
         }
         self.settling = None;
+    }
+
+    fn end_if_put_away(&self) {
+        if chat::is_put_away(&self.app, self.node.id) != Some(false) {
+            self.app.live.end_resting(|tip| tip == self.node.id);
+        }
     }
 
     fn held_back(&mut self, end: TurnEnd, session: &AnySession) -> Option<TurnEnd> {

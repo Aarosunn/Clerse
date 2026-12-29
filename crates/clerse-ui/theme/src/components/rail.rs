@@ -245,7 +245,7 @@ fn drawer_element(d: AddDrawer, window: &Window) -> AnyElement {
         .children(backdrop)
         .child(
             marker.child(
-                deferred(anchored().anchor(gpui::Corner::TopLeft).child(clip)).with_priority(2),
+                deferred(anchored().anchor(gpui::Anchor::TopLeft).child(clip)).with_priority(2),
             ),
         )
         .into_any_element()
@@ -476,7 +476,13 @@ impl RenderOnce for Rail {
                 false,
                 &on,
             ))
-            .children(badge_count(self.inbox).map(|n| badge(n).absolute().top(u(2.)).left(u(21.))));
+            .children(badge_count(self.inbox).map(|n| {
+                badge(n)
+                    .debug_selector(move || format!("rail-badge-{n}"))
+                    .absolute()
+                    .top(u(2.))
+                    .left(u(21.))
+            }));
         let button = |a, i| rail_button(a, glyph(i, TEXT_SECONDARY), false, &on);
         div()
             .absolute()

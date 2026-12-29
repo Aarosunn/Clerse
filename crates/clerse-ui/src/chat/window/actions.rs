@@ -94,6 +94,7 @@ pub fn message_field(mode: EditMode) -> Field {
         max_h: None,
         enter: Enter::Save,
         caret: ACCENT_TEXT,
+        math: mode == EditMode::Ask,
     }
 }
 
@@ -125,6 +126,7 @@ impl ThreadWindow {
                 editor.clone().into_any_element(),
                 size,
                 *mode,
+                self.shown_agent(),
                 Rc::new(move |end: EditEnd, w, cx| on(WinEvent::EditEnd(id, end), w, cx)),
             )
             .into_any_element(),
@@ -144,6 +146,7 @@ impl ThreadWindow {
             attempts_pill(
                 name,
                 a,
+                self.shown_agent(),
                 Rc::new(move |hit: AttemptsHit, w, cx| {
                     on(WinEvent::Row(id, row, RowHit::Attempt(k, hit)), w, cx);
                 }),
@@ -191,6 +194,7 @@ impl ThreadWindow {
                 format!("{id}-{i}"),
                 self.copied == Some(key),
                 actions,
+                self.shown_agent(),
                 Rc::new(move |a: MsgAction, w, cx| {
                     let hit = match a {
                         MsgAction::Retry => RowHit::Retry,
@@ -238,6 +242,7 @@ impl ThreadWindow {
             format!("{id}-{i}"),
             self.copied == Some(key),
             &actions,
+            self.shown_agent(),
             Rc::new(move |a: ReplyAction, w, cx| {
                 let hit = match a {
                     ReplyAction::Copy => RowHit::ReplyCopy,

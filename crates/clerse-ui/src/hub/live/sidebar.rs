@@ -138,7 +138,10 @@ pub(super) fn on_first(st: &mut MenuState, live: &Live) {
 
 pub(super) fn activate(st: &mut MenuState, live: &Live, item: SideFocus) -> Option<Action> {
     match item {
-        SideFocus::New => Some(Action::PickFolder),
+        SideFocus::New => {
+            open_field(st, Editing::Project);
+            None
+        }
         SideFocus::View(v) => {
             go(st, live);
             st.home_view = v;
@@ -147,7 +150,7 @@ pub(super) fn activate(st: &mut MenuState, live: &Live, item: SideFocus) -> Opti
             None
         }
         SideFocus::AddCollection => {
-            open_field(st);
+            open_field(st, Editing::Collection);
             None
         }
         SideFocus::Waiting => {
@@ -155,7 +158,7 @@ pub(super) fn activate(st: &mut MenuState, live: &Live, item: SideFocus) -> Opti
             None
         }
         SideFocus::Canvas => {
-            if live.canvas.is_none() {
+            if live.nodes.on_canvas.is_none() {
                 st.say("No canvas yet: + New adds one");
                 return None;
             }
@@ -168,20 +171,22 @@ pub(super) fn activate(st: &mut MenuState, live: &Live, item: SideFocus) -> Opti
     }
 }
 
-pub(super) fn open_field(st: &mut MenuState) {
+fn open_field(st: &mut MenuState, field: Editing) {
     if icons(st) {
         toggle(st);
     }
-    if st.editing != Editing::Collection {
-        st.editing = Editing::Collection;
-        st.text = st.name_back.take().unwrap_or_default();
+    if st.editing != field {
+        st.editing = field;
+        let mut back = st.names_back.extract_if(.., |(of, _)| *of == field);
+        st.text = back.next().map_or_default(|(_, name)| name);
     }
 }
 
-pub fn name_refused(st: &mut MenuState, name: &str, shows: bool) {
-    st.name_back = Some(name.into());
+pub fn name_refused(st: &mut MenuState, field: Editing, name: &str, shows: bool) {
+    st.names_back.retain(|(of, _)| *of != field);
+    st.names_back.push((field, name.into()));
     if shows && st.layer == Layer::None && st.editing == Editing::None {
-        open_field(st);
+        open_field(st, field);
     }
 }
 
@@ -192,18 +197,18 @@ pub(super) fn add(st: &mut MenuState, live: &Live) -> Option<Action> {
     }
     if live.collections.iter().any(|c| c.name == name) {
         st.say("A collection already has that name");
-        name_refused(st, &name, true);
+        name_refused(st, Editing::Collection, &name, true);
         return None;
     }
     Some(Action::Send(Call::CollectionAdd { name }))
 }
 
 pub(super) fn daemon_state(live: &Live) -> (&'static str, &'static str) {
-    match &live.unreachable {
+    match live.unreachable.as_deref() {
         _ if live.connected => ("Daemon running", "Running"),
         None | Some(NoDaemon::Down(_)) => ("Daemon stopped", "Stopped"),
         Some(NoDaemon::Starting(_)) => ("Daemon starting", "Starting"),
-        Some(NoDaemon::PutAside(_)) => ("Daemon running", "Running"),
+        Some(NoDaemon::PutAside(_) | NoDaemon::Locked(_)) => ("Daemon running", "Running"),
         Some(_) => ("Other version runs", "Other version runs"),
     }
 }
@@ -337,7 +342,15 @@ pub(super) fn sidebar(cx: &Ctx) -> Sidebar {
             })
             .collect(),
         add_collection: s("New collection"),
-        name_field: (st.editing == Editing::Collection).then(|| st.text.clone()),
+        name_field: match st.editing {
+            Editing::Project => Some(SideItem::New),
+            Editing::Collection => Some(SideItem::AddCollection),
+            _ => None,
+        }
+        .map(|under| SideField {
+            under,
+            typed: st.text.clone(),
+        }),
         waiting: NavRow {
             alert: waiting > 0,
             ..row(
@@ -348,7 +361,7 @@ pub(super) fn sidebar(cx: &Ctx) -> Sidebar {
             )
         },
         canvas_label: s("Canvas"),
-        canvas_off: live.canvas.is_none(),
+        canvas_off: live.nodes.on_canvas.is_none(),
         collapsed: st.sidebar_collapsed,
         wide_anyway: st.wide_anyway,
         focus: focus_item(live, st),

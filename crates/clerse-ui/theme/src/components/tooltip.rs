@@ -12,7 +12,7 @@ pub fn text_tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App)
     }
 }
 
-const TIP_MAX_W: f32 = 380.;
+pub(super) const TIP_MAX_W: f32 = 380.;
 const TIP_PAD_X: f32 = 8.;
 
 struct TextTip(SharedString);

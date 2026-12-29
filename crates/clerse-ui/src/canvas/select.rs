@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::canvas::scene::{Body, Composer, Item, LinkKind, PermOption, Rect, Scene, Win, WinId};
+use crate::canvas::scene::{Body, Composer, PermOption, Rect, Scene, Win, WinId};
 
 pub fn message_order(scene: &Scene, hidden: &HashSet<WinId>) -> Vec<(WinId, usize)> {
     scene
@@ -54,6 +54,7 @@ pub fn select_window(scene: &mut Scene, id: WinId, saved: &mut HashMap<WinId, Co
         context: Default::default(),
         model: String::new(),
         effort: String::new(),
+        repos: None,
     });
     if scene.crumb.len() >= 3 {
         scene.crumb[1].text = title;
@@ -92,43 +93,20 @@ fn plain_rects(scene: &Scene, hidden: &HashSet<WinId>) -> Vec<(WinId, Rect)> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct WinView<'a> {
     pub win: &'a Win,
-    pub anchored: Vec<usize>,
-    pub closed: Vec<WinId>,
     pub expanded: Option<Rect>,
     pub tile: bool,
     pub staged: bool,
 }
 
-pub fn window_views<'a>(scene: &'a Scene, hidden: &HashSet<WinId>) -> Vec<WinView<'a>> {
-    let mut anchored: HashMap<WinId, Vec<usize>> = HashMap::new();
-    for l in &scene.links {
-        if l.kind == LinkKind::Branch || l.from_attachment.is_none() {
-            anchored.entry(l.from_win).or_default().push(l.from_item);
-        }
-    }
+pub fn window_views(scene: &Scene) -> Vec<WinView<'_>> {
     scene
         .windows
         .iter()
-        .map(|w| {
-            let closed = match &w.body {
-                Body::Thread { items, .. } => items
-                    .iter()
-                    .flat_map(|it| match it {
-                        Item::Assistant { attachments, .. } => attachments.as_slice(),
-                        _ => &[],
-                    })
-                    .filter_map(|a| a.opens.filter(|t| hidden.contains(t)))
-                    .collect(),
-                _ => vec![],
-            };
-            WinView {
-                win: w,
-                anchored: anchored.remove(&w.id).unwrap_or_default(),
-                closed,
-                expanded: scene.expanded.filter(|e| e.win == w.id).map(|e| e.rect),
-                tile: scene.tiled(w),
-                staged: scene.focus,
-            }
+        .map(|w| WinView {
+            win: w,
+            expanded: scene.expanded.filter(|e| e.win == w.id).map(|e| e.rect),
+            tile: scene.tiled(w),
+            staged: scene.focus,
         })
         .collect()
 }
@@ -153,6 +131,7 @@ pub fn option_role(o: &PermOption) -> OptionRole {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::canvas::scene::Item;
     use crate::fixtures;
 
     #[test]
@@ -160,7 +139,7 @@ mod tests {
         let s = fixtures::load("canvas-1").unwrap();
         let all = message_order(&s, &HashSet::new());
         assert_eq!(all.first(), Some(&(1, 0)));
-        assert_eq!(all.len(), 7 + 2 + 3);
+        assert_eq!(all.len(), 8 + 2 + 3);
         let hidden: HashSet<WinId> = [2].into();
         assert!(!message_order(&s, &hidden).iter().any(|(w, _)| *w == 2));
     }
@@ -225,20 +204,23 @@ mod tests {
     #[test]
     fn window_views_mark_hidden_attachments_closed_and_anchor_sources() {
         let s = fixtures::load("canvas-1").unwrap();
-        let hidden: HashSet<WinId> = [7].into();
-        let v = window_views(&s, &hidden);
+        let v = window_views(&s);
         let main = v.iter().find(|w| w.win.id == 1).unwrap();
-        assert_eq!(main.closed, vec![7]);
-        let mut branch_items: Vec<usize> = s
-            .links
-            .iter()
-            .filter(|l| l.kind == LinkKind::Branch && l.from_win == 1)
-            .map(|l| l.from_item)
-            .collect();
-        branch_items.sort();
-        let mut a = main.anchored.clone();
-        a.sort();
-        assert_eq!(a, branch_items);
+        let Body::Thread { items, .. } = &main.win.body else {
+            panic!("a thread")
+        };
+        let attached = items.iter().flat_map(|it| match it {
+            Item::Assistant { attachments, .. } => attachments.as_slice(),
+            _ => &[],
+        });
+        let opens: Vec<WinId> = attached.filter_map(|a| a.opens).collect();
+        let closed = |hidden: &HashSet<WinId>| -> Vec<WinId> {
+            let drawn = drawn_rects(&s, hidden);
+            let gone = |t: &WinId| !drawn.iter().any(|(w, _)| w == t);
+            opens.iter().copied().filter(gone).collect()
+        };
+        assert_eq!(closed(&HashSet::new()), Vec::<WinId>::new());
+        assert_eq!(closed(&[7].into()), vec![7]);
     }
 
     #[test]

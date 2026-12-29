@@ -48,6 +48,8 @@ pub struct WaitRow {
 }
 
 const PAGE: &str = "index.html";
+const NEWEST_PAGE: &str = "../v3/index.html";
+const PREVIEWS: &str = "../../preview/previews.html";
 const MENU: &str = "menu.css";
 const MENU_JS: &str = "menu.js";
 
@@ -81,6 +83,7 @@ macro_rules! waits {
 
 motions! {
     MESSAGE_ACTIONS: 120, ease_css, PAGE, ".mact { position: absolute; z-index: 2; display: flex; gap: 2px; opacity: 0; pointer-events: none; transition: opacity .12s; }";
+    LINE_IN: 300, ease_out, PREVIEWS, "animation: fpLine .3s ease-out; }";
     HINT: 120, ease_css, PAGE, "pointer-events: none; transition: opacity .12s; }";
     CARET_TURN: 150, ease_css, PAGE, "transition: transform .15s; } .pcrumb .car";
     PILL_SWAP: 260, ease_lift, PAGE, "animation: pillSwap .26s cubic-bezier(.2, .8, .3, 1)";
@@ -117,6 +120,7 @@ motions! {
     WINDOW_FOLD_FADE: 180, ease_css, PAGE, ".play .cwin-body > * { transition: opacity .18s; }";
     MESSAGE_PULL: 200, ease_land, PAGE, "dEase((now - t0) / 200) … /* cubic-bezier(.2, .8, .25, 1) */";
     BRANCH_FLASH: 1300, ease_out, PAGE, "animation: bFlash 1.3s ease-out";
+    NEW_PART: 2600, ease_out, NEWEST_PAGE, "animation: mdNew 2.6s ease-out";
 
     EYE_TURN: 1100, ease_look, PAGE, "animation: agEye 1.1s cubic-bezier(.5, .1, .5, .9) infinite";
     LEFT_POPUP_IN: 280, ease_lift, PAGE, "animation: libIn .28s cubic-bezier(.2, .8, .3, 1) both";

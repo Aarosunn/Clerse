@@ -3,14 +3,23 @@
 //! the same with its own ([`App::on_quiet`]). A frame that only runs live painters
 //! (`elements/live.rs`) does not count as drawing: a mark can move for hours.
 
-use crate::{App, Frame, TaffyLayoutEngine, Window, key_dispatch::DispatchTree, window::ELEMENT_ARENA};
-use std::{mem, rc::Rc, time::Duration};
+use crate::{
+    App, Frame, TaffyLayoutEngine, Window, key_dispatch::DispatchTree, window::ELEMENT_ARENA,
+};
+use std::{
+    mem,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 /// See [`App::on_quiet`].
 pub(crate) type OnQuiet = (Duration, Rc<dyn Fn(&mut App)>);
 
 /// More frames than this in a second are work, not ticks.
 const TICKS_PER_SECOND: f32 = 2.;
+
+/// A window whose picture has not been painted for this long is still.
+const STILL: Duration = Duration::from_secs(2);
 
 /// A window's wait for the end of its work.
 #[derive(Default)]
@@ -20,6 +29,9 @@ pub(crate) struct QuietWatch {
     worked: bool,
     /// Frames since the last look.
     drawn: u32,
+    waiting_for_still: bool,
+    /// When the picture was last painted, by live painters or after an input too.
+    painted_at: Option<Instant>,
 }
 
 impl App {
@@ -63,6 +75,34 @@ impl Window {
         .detach();
     }
 
+    /// The picture was painted: once it no longer is, not even by live painters, the platform frees
+    /// what it paints with.
+    pub(crate) fn wait_for_still(&mut self, cx: &mut App) {
+        self.quiet.painted_at = Some(crate::motion_now());
+        if mem::replace(&mut self.quiet.waiting_for_still, true) {
+            return;
+        }
+        self.spawn(cx, async move |cx| {
+            let mut left = STILL;
+            while !left.is_zero() {
+                cx.background_executor().timer(left).await;
+                let looked = cx.update(|window, _| {
+                    let still_for = (window.quiet.painted_at).map_or(STILL, |at| {
+                        crate::motion_now().saturating_duration_since(at)
+                    });
+                    let left = STILL.saturating_sub(still_for);
+                    if left.is_zero() {
+                        window.quiet.waiting_for_still = false;
+                        window.platform_window.free_drawing_room();
+                    }
+                    left
+                });
+                left = looked.unwrap_or_default(); // the window is gone
+            }
+        })
+        .detach();
+    }
+
     /// The lists a frame is made in keep the size of the largest one drawn, and the last frame's are
     /// there beside those of the frame on screen. The next frame makes them again. Shaped texts that
     /// no frame shows go too.
@@ -81,5 +121,47 @@ impl Window {
     #[cfg(any(test, feature = "test-support"))]
     pub fn layout_room(&self) -> usize {
         self.layout_engine.as_ref().map_or(0, |e| e.room())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Empty, TestAppContext};
+
+    #[crate::test]
+    fn what_a_window_paints_with_goes_once_it_is_still(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| Empty);
+        let window = cx.update(|window, _| window.window_handle());
+        let paint = |cx: &mut crate::VisualTestContext| {
+            cx.update(|window, cx| window.wait_for_still(cx));
+        };
+        let mut freed_after = |cx: &mut crate::VisualTestContext, time| {
+            cx.executor().advance_clock(time);
+            cx.run_until_parked();
+            cx.test_window(window).0.lock().rooms_freed
+        };
+        for _ in 0..10 {
+            paint(cx);
+            assert_eq!(freed_after(cx, STILL / 2), 0, "it is still painted");
+        }
+        assert_eq!(freed_after(cx, STILL * 2), 1);
+        assert_eq!(freed_after(cx, STILL * 9), 1, "nobody looks any more");
+        paint(cx);
+        assert_eq!(freed_after(cx, STILL * 2), 2, "and again");
+    }
+
+    #[crate::test]
+    fn after_a_single_frame_it_goes_as_soon(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| Empty);
+        let window = cx.update(|window, _| window.window_handle());
+        cx.executor().advance_clock(STILL * 9);
+        cx.run_until_parked();
+        let freed = |cx: &mut crate::VisualTestContext| cx.test_window(window).0.lock().rooms_freed;
+        let before = freed(cx);
+        cx.update(|window, cx| window.wait_for_still(cx));
+        cx.executor().advance_clock(STILL);
+        cx.run_until_parked();
+        assert_eq!(freed(cx), before + 1);
     }
 }

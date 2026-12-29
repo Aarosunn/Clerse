@@ -111,6 +111,27 @@ impl Error {
             ),
         }
     }
+
+    pub(crate) fn for_log(&self, agent: &str) -> String {
+        match self {
+            Self::Refused { method, error } => {
+                format!("{agent} refused {method} ({})", error.code)
+            }
+            Self::Closed(exit) => {
+                let by = if exit.asked { " by Clerse" } else { "" };
+                format!("{agent} ended{by} ({})", exit.status)
+            }
+            Self::WrongMode(_) => format!("{agent} runs in another mode than asked"),
+            Self::Spawn(_)
+            | Self::TimedOut { .. }
+            | Self::BadReply { .. }
+            | Self::TooLong { .. }
+            | Self::AskGone
+            | Self::WrongAnswer
+            | Self::NotOpen
+            | Self::OtherRights(_) => self.text(agent),
+        }
+    }
 }
 
 impl fmt::Display for Error {
@@ -640,6 +661,41 @@ pub(in crate::drivers) async fn read_lines<P: Peer>(
 mod tests {
     use super::*;
     use crate::drivers::process::LINE_END_BYTES;
+
+    #[test]
+    fn the_log_hears_which_error_it_was_and_not_the_words_of_the_agent() {
+        let closed = |asked| {
+            Error::Closed(Exit {
+                status: "signal: 9 (SIGKILL)".into(),
+                stderr_tail: "Quittenbaum".into(),
+                asked,
+            })
+        };
+        let error = RpcError {
+            code: -32001,
+            message: "Quittenbaum".into(),
+            data: json!("Quittenbaum"),
+        };
+        let method = "turn/start";
+        for (error, line) in [
+            (
+                Error::Refused { method, error },
+                "agy refused turn/start (-32001)",
+            ),
+            (closed(false), "agy ended (signal: 9 (SIGKILL))"),
+            (closed(true), "agy ended by Clerse (signal: 9 (SIGKILL))"),
+            (
+                Error::TimedOut { method },
+                "agy did not answer turn/start in time",
+            ),
+            (
+                Error::WrongMode("Quittenbaum".into()),
+                "agy runs in another mode than asked",
+            ),
+        ] {
+            assert_eq!(error.for_log("agy"), line);
+        }
+    }
 
     #[tokio::test]
     async fn the_ends_of_a_huge_line_are_kept_to_find_its_id() {

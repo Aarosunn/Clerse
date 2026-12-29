@@ -14,9 +14,9 @@ fn k(window: &Window) -> f32 {
     f32::from(window.rem_size()) / 16.
 }
 
-fn tab_style(selected: bool, k: f32) -> TabStyle {
+fn tab_style(selected: bool, agent: AgentLook, k: f32) -> TabStyle {
     if selected {
-        TabStyle::selected(k)
+        TabStyle::selected(color(agent.colours().bar), k)
     } else {
         TabStyle::unselected(k)
     }
@@ -26,6 +26,7 @@ fn tab_style(selected: bool, k: f32) -> TabStyle {
 pub struct FolderTab {
     height: f32,
     selected: bool,
+    agent: AgentLook,
     plain: bool,
     waiting: bool,
     viewer: bool,
@@ -45,6 +46,7 @@ pub fn folder_tab(height: f32, selected: bool) -> FolderTab {
     FolderTab {
         height,
         selected,
+        agent: AgentLook::Claude,
         plain: false,
         waiting: false,
         viewer: false,
@@ -62,6 +64,10 @@ pub fn folder_tab(height: f32, selected: bool) -> FolderTab {
 }
 
 impl FolderTab {
+    pub fn agent(mut self, agent: AgentLook) -> Self {
+        self.agent = agent;
+        self
+    }
     pub fn plain(mut self) -> Self {
         self.plain = true;
         self
@@ -121,6 +127,7 @@ impl ParentElement for FolderTab {
 impl RenderOnce for FolderTab {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let (picked, clay, card, own) = (self.picked, self.clay, self.card, self.own);
+        let agent = self.agent;
         let tile = self.tile || card;
         let high = self.window;
         let (selected, plain, waiting, viewer, h) = (
@@ -133,10 +140,10 @@ impl RenderOnce for FolderTab {
         let slant = TabGeom::for_height(px(h)).slant_width(px(h));
         let paint = move |bounds: Bounds<Pixels>, wait: gpui::Hsla, window: &mut Window| {
             let k = k(window);
-            let mut style = tab_style(selected, k);
+            let mut style = tab_style(selected, agent, k);
             if plain {
                 style = TabStyle {
-                    fill: color(PILL),
+                    fill: color(agent.grey(CHAT_BOX)),
                     shade: None,
                     outline: None,
                     outline_width: px(1.),

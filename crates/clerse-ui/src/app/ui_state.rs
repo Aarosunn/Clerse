@@ -3,12 +3,16 @@
 
 use std::collections::{HashMap, HashSet};
 
-use clerse_protocol::{Account, AccountId, FIRST_ACCOUNT, NodeId, TurnOptions};
+use clerse_protocol::{Account, AccountId, Driver, FIRST_ACCOUNT, NodeId, TurnOptions};
 use clerse_theme::components::{FileChip, PickAt, PickerView};
 
 use super::picker::{self, Now, Own, Picker};
 use crate::canvas::scene::WinId;
-use crate::derive::{Lack, effort_label, lacks, not_with};
+use crate::derive::{Lack, claude_version, effort_label, is_other_model, lacks, not_with};
+use crate::state::Answered;
+
+/// The first Claude version whose cache outlives a change of the effort.
+const EFFORT_KEEPS_CACHE_FROM: (u8, u8) = (5, 1);
 
 pub const ATTACH: [(&str, &str); 4] = [
     ("Upload a file", "any folder"),
@@ -35,6 +39,7 @@ pub enum Menu {
     Model,
     Attach,
     Context,
+    Folders,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,7 +137,7 @@ pub struct Controls {
 fn len(m: Menu) -> usize {
     match m {
         Menu::Attach => ATTACH.len(),
-        Menu::Model | Menu::Context => 1,
+        Menu::Model | Menu::Context | Menu::Folders => 1,
     }
 }
 
@@ -274,6 +279,10 @@ impl Controls {
         unsent(&self.unsent, &self.choice)
     }
 
+    pub fn has_unsent_pick(&self, win: WinId) -> bool {
+        self.unsent.contains_key(&win)
+    }
+
     pub fn says_bypass_off(&self, win: WinId) -> bool {
         self.bypass_off.contains(&win)
     }
@@ -292,6 +301,25 @@ impl Controls {
         let reset = (self.cache_reset.contains(&win)).then_some(crate::chat::CACHE_RESET_CUE);
         let cues: Vec<&str> = bypass.into_iter().chain(reset).collect();
         (!cues.is_empty()).then(|| cues.join(" \u{b7} "))
+    }
+
+    pub(crate) fn weigh_cache(&mut self, win: WinId, last: Option<&Answered>) {
+        let lost = last.is_none_or(|l| self.loses_cache(win, l));
+        self.set_cache_reset(win, lost);
+    }
+
+    fn loses_cache(&self, win: WinId, last: &Answered) -> bool {
+        let pick = self.options(win);
+        let account = pick.account_id.unwrap_or(last.account);
+        let asked = last.asked.model.as_deref();
+        let other_model = (pick.model.as_deref())
+            .is_some_and(|m| is_other_model(&self.accounts, account, m, asked, &last.model));
+        let claude = (self.accounts.iter()).any(|a| a.id == account && a.driver == Driver::Claude);
+        let effort_is_free =
+            claude && claude_version(&last.model).is_some_and(|v| v >= EFFORT_KEEPS_CACHE_FROM);
+        account != last.account
+            || other_model
+            || (pick.effort != last.asked.effort && !effort_is_free)
     }
 
     pub fn set_cache_reset(&mut self, win: WinId, on: bool) {
@@ -435,7 +463,7 @@ impl Controls {
         }
         let rows = match m {
             Menu::Model => return None,
-            Menu::Context => vec![],
+            Menu::Context | Menu::Folders => vec![],
             Menu::Attach => (ATTACH.iter().zip(ATTACH_ROWS))
                 .map(|(&(label, note), row)| {
                     let lack = match row {

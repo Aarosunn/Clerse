@@ -496,7 +496,7 @@ fn thinking_output_plan_and_retries() {
     assert!(matches!(&rest[2], Event::ToolEnd(t)
         if t.outcome == ToolOutcome::Failed && t.exit_code == Some(2) && t.output == "no"));
     assert!(matches!(&rest[3], Event::Plan(p) if p[0].status == Status::InProgress));
-    assert!(matches!(&rest[4], Event::Retrying(f) if f.kind == FailureKind::Connection));
+    assert!(matches!(&rest[4], Event::Retrying(FailureKind::Connection)));
 }
 
 #[test]
@@ -678,7 +678,7 @@ fn a_command_left_running_is_told_until_it_ends() {
 
 #[test]
 fn inputs_keep_the_kinds_promise() {
-    let raw = "/usr/bin/zsh -lc 'x'";
+    let raw = "/usr/bin/zsh -lc 'x y'";
     let run = |actions: Value| json!({ "type": "commandExecution", "command": raw, "cwd": "/p", "commandActions": actions });
     let read =
         |path: &str| json!({ "type": "read", "command": "cat a", "name": "a", "path": path });
@@ -700,12 +700,12 @@ fn inputs_keep_the_kinds_promise() {
         (
             run(json!([])),
             Command,
-            json!({ "command": raw, "raw": raw }),
+            json!({ "command": "x y", "raw": raw }),
         ),
         (
             run(json!([other, list])),
             Command,
-            json!({ "command": raw }),
+            json!({ "command": "x y", "raw": raw }),
         ),
         (
             run(json!([read("/a")])),
@@ -715,7 +715,7 @@ fn inputs_keep_the_kinds_promise() {
         (
             run(json!([read("/a"), read("/b")])),
             Command,
-            json!({ "command": raw }),
+            json!({ "command": "x y", "raw": raw }),
         ),
         (
             run(json!([read("")])),
@@ -773,6 +773,157 @@ fn inputs_keep_the_kinds_promise() {
         for (field, value) in promised.as_object().unwrap() {
             assert_eq!(&start.input[field], value, "{field} of {item}");
         }
+    }
+}
+
+#[test]
+fn shell_wrapper_is_taken_off_every_recorded_command() {
+    let mut commands = 0;
+    let mut requests = 0;
+    for file in std::fs::read_dir(fixtures()).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let name = path.file_stem().unwrap().to_str().unwrap();
+        for msg in received(name) {
+            let method = msg["method"].as_str().unwrap_or("");
+            if method == "item/started"
+                && msg["params"]["item"]["type"] == "commandExecution"
+                && let Some([action]) = msg["params"]["item"]["commandActions"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                && let Some(expected) = action["command"].as_str().filter(|s| !s.is_empty())
+            {
+                let mut item = msg["params"]["item"].clone();
+                let raw = item["command"].as_str().unwrap().to_owned();
+                item["commandActions"] = json!([]);
+                let events = feed(
+                    &mut Translator::new("t"),
+                    &[("item/started", json!({ "item": item }))],
+                );
+                let start = starts(&events)[0];
+                assert_eq!(start.input["command"], expected, "{name}: {raw}");
+                assert_eq!(start.input["raw"], raw, "{name}: {raw}");
+                commands += 1;
+            } else if method == "item/commandExecution/requestApproval" {
+                let params = msg["params"].clone();
+                let raw = params["command"].as_str().unwrap().to_owned();
+                let events = feed(&mut Translator::new("t"), &[(method, params)]);
+                let AskKind::Command { command, .. } = &asks(&events)[0].what else {
+                    panic!("{name}: expected command ask");
+                };
+                assert_eq!(command.as_deref(), Some(raw.as_str()), "{name}: {raw}");
+                requests += 1;
+            }
+        }
+    }
+    assert!(commands >= 10, "only checked {commands} recorded commands");
+    assert!(requests >= 2, "only checked {requests} recorded asks");
+}
+
+#[test]
+fn shell_wrapper_stays_when_in_doubt_and_raw_stays_on_the_call() {
+    let run = |raw: &str, actions: Value| {
+        let item = json!({
+            "type": "commandExecution",
+            "id": "i",
+            "command": raw,
+            "cwd": "/p",
+            "commandActions": actions,
+        });
+        let events = feed(
+            &mut Translator::new("t"),
+            &[("item/started", json!({ "item": item }))],
+        );
+        let start = starts(&events)[0];
+        (
+            start.input["command"].as_str().unwrap().to_owned(),
+            start.input["raw"].as_str().unwrap().to_owned(),
+        )
+    };
+    let mixed = r#"printf '%s\n' "hi" $HOME `pwd` ! ^"#;
+    let mixed_raw = r#"/usr/bin/zsh -lc "printf '%s\\n' \"hi\" "'$HOME `pwd` ! ''^'"#;
+    for (raw, expected) in [
+        ("/usr/bin/zsh -lc 'cat a && cat b'", "cat a && cat b"),
+        ("/bin/bash -c 'cargo test'", "cargo test"),
+        ("/bin/sh -lc 'make all'", "make all"),
+        ("zsh -lc 'git status'", "git status"),
+        ("/usr/bin/zsh -lc ls", "ls"),
+        (
+            r#"/usr/bin/zsh -lc "printf '%s\\n' Blue > colour.txt""#,
+            r"printf '%s\n' Blue > colour.txt",
+        ),
+        (mixed_raw, mixed),
+        ("/usr/bin/zsh -lc 'echo a\necho b'", "echo a\necho b"),
+        (
+            "/usr/bin/zsh -lc '\necho first\necho second'",
+            "\necho first\necho second",
+        ),
+        (
+            "/usr/bin/zsh -lc '  \n\t\necho first'",
+            "  \n\t\necho first",
+        ),
+        ("/usr/bin/zsh -lc \"bash -c 'inner'\"", "bash -c 'inner'"),
+    ] {
+        let (shown, kept) = run(raw, json!([]));
+        assert_eq!(shown, expected, "{raw}");
+        assert_eq!(kept, raw, "{raw}");
+    }
+    let raw = "/usr/bin/zsh -lc 'cat a && cat b'";
+    let (shown, kept) = run(raw, json!([{ "type": "unknown", "command": raw }]));
+    assert_eq!(shown, "cat a && cat b");
+    assert_eq!(kept, raw);
+
+    let nested = "/usr/bin/zsh -lc \"bash -c 'inner'\"";
+    let (shown, kept) = run(
+        nested,
+        json!([{ "type": "unknown", "command": "bash -c 'inner'" }]),
+    );
+    assert_eq!(shown, "bash -c 'inner'");
+    assert_eq!(kept, nested);
+
+    for raw in [
+        "make",
+        "./sh -c 'echo hi'",
+        "/usr/bin/rbash -c 'echo hi'",
+        "/usr/bin/fish -lc 'ls -la'",
+        "/bin/dash -c 'ls'",
+        "/bin/sh -cl 'make all'",
+        "/opt/homebrew/bin/zsh -l -c 'git status'",
+        "bash --login -c 'echo hi'",
+        "/bin/bash -lc -- 'echo hi'",
+        "/bin/bash -ec 'echo hi'",
+        "/bin/sh -xc 'echo hi'",
+        "/bin/bash -o pipefail -c 'echo hi'",
+        "/bin/sh -c 'echo \"$1\"' _ arg",
+        "/bin/sh -c 'echo \"$0\"' ''",
+        "/usr/bin/zsh -lc 'echo a' && echo b",
+        "/usr/bin/zsh -lc 'echo a' | cat",
+        "/usr/bin/zsh -lc 'echo a' > out",
+        "/usr/bin/zsh -lc 'echo a'; ls",
+        "/usr/bin/zsh -lc 'echo a' # comment",
+        "FOO=1 /usr/bin/zsh -lc 'echo $FOO'",
+        "/usr/bin/zsh -lc \"echo $HOME\"",
+        "/usr/bin/zsh -lc \"echo `id`\"",
+        r#"/usr/bin/zsh -lc "printf '%s\n' hi""#,
+        "/usr/bin/zsh -lc $CMD",
+        "/usr/bin/zsh -lc $'echo hi'",
+        "/usr/bin/zsh -lc 'unclosed",
+        "/usr/bin/zsh -lc \"unclosed",
+        "/usr/bin/zsh -lc \"trailing\\",
+        "/usr/bin/zsh -lc trailing\\",
+        "/usr/bin/zsh -lc ''",
+        "/usr/bin/zsh -lc '   '",
+        "/usr/bin/zsh -lc '\n  \n'",
+        "/usr/bin/zsh -lc",
+        "/usr/bin/zsh -lc -e",
+        "/usr/bin/zsh -lc --version",
+        "/usr/bin/zsh -lc 'echo a'\necho b",
+    ] {
+        let (shown, kept) = run(raw, json!([]));
+        assert_eq!(shown, raw, "should stay raw: {raw}");
+        assert_eq!(kept, raw, "{raw}");
     }
 }
 
@@ -1526,6 +1677,7 @@ fn the_end_of_a_turn_survives_fields_we_cannot_read() {
 fn requests_match_the_pinned_schema() {
     let options = ThreadOptions {
         cwd: "/p".into(),
+        also_in: vec![],
         model: Some("m".into()),
         effort: Some("low".into()),
         access: Access::Auto,
@@ -1537,6 +1689,7 @@ fn requests_match_the_pinned_schema() {
         thread_id: thread_id(),
         last_turn_id: Some("x".into()),
         ephemeral: true,
+        moves: false,
     };
     let turn = TurnStart {
         thread_id: thread_id(),
@@ -1546,12 +1699,13 @@ fn requests_match_the_pinned_schema() {
         ],
         model: Some("m".into()),
         effort: Some("low".into()),
+        context: None,
     };
     for (schema, params) in [
         ("ThreadStartParams", new.request(&options).1),
         (
             "ThreadSettingsUpdateParams",
-            new.widen(Access::Auto, "t").unwrap(),
+            new.widen(&options, "t").unwrap(),
         ),
         ("ThreadForkParams", fork.request(&options).1),
         ("TurnStartParams", turn.params()),
@@ -1582,7 +1736,11 @@ fn requests_match_the_pinned_schema() {
         json!({ "type": "text", "text": "hi" })
     );
     assert_eq!(turn.params()["input"][1]["type"], "localImage");
-    let bypass = new.widen(Access::Bypass, "t").unwrap();
+    let bypass = ThreadOptions {
+        access: Access::Bypass,
+        ..options
+    };
+    let bypass = new.widen(&bypass, "t").unwrap();
     assert_eq!(bypass["sandboxPolicy"]["type"], "dangerFullAccess");
 }
 
@@ -1596,6 +1754,7 @@ fn every_open_pins_network_and_roots() {
             thread_id: thread_id(),
             last_turn_id: None,
             ephemeral: false,
+            moves: false,
         },
     ];
     let pins = json!({ "network_access": false, "writable_roots": [] });
@@ -1609,6 +1768,7 @@ fn every_open_pins_network_and_roots() {
             let config = Map::from_iter([("sandbox_workspace_write".to_owned(), wider)]);
             let options = ThreadOptions {
                 cwd: "/p".into(),
+                also_in: vec![],
                 model: None,
                 effort: None,
                 access,
@@ -1617,7 +1777,7 @@ fn every_open_pins_network_and_roots() {
             let (method, params) = open.request(&options);
             assert_eq!(params["config"]["sandbox_workspace_write"], pins);
             assert_eq!(params["approvalsReviewer"], "user");
-            let widen = open.widen(access, "t");
+            let widen = open.widen(&options, "t");
             if method != "thread/start" {
                 assert_eq!(params["sandbox"], sandbox);
                 assert_eq!(widen, None);
@@ -1631,6 +1791,37 @@ fn every_open_pins_network_and_roots() {
                 assert_eq!(policy["writableRoots"], json!([]));
             }
         }
+    }
+}
+
+#[test]
+fn a_fork_into_another_folder_gets_its_rights_only_once_it_is_there() {
+    let moved = |ephemeral| Open::Fork {
+        thread_id: "t".into(),
+        last_turn_id: None,
+        ephemeral,
+        moves: true,
+    };
+    for (access, policy) in [
+        (Access::Auto, Some("workspaceWrite")),
+        (Access::Bypass, Some("dangerFullAccess")),
+        (Access::Aside, None),
+    ] {
+        let options = ThreadOptions {
+            cwd: "/p".into(),
+            also_in: vec![],
+            model: None,
+            effort: None,
+            access,
+            config: Map::new(),
+        };
+        let open = moved(policy.is_none());
+        let (method, params) = open.request(&options);
+        assert_eq!((method, &params["threadId"]), ("thread/fork", &json!("t")));
+        assert_eq!(params["sandbox"], "read-only");
+        let widened = open.widen(&options, "new");
+        let to = widened.as_ref().map(|w| w["sandboxPolicy"]["type"].clone());
+        assert_eq!(to, policy.map(|policy| json!(policy)));
     }
 }
 
@@ -1649,7 +1840,7 @@ fn other_rights_are_named() {
     let differs = |access: Access, path: &str, value: Value| {
         let mut changed = good.clone();
         *changed.pointer_mut(path).expect(path) = value;
-        access.differs(&Rights::settings(&changed)).join("; ")
+        access.differs(&Rights::settings(&changed), &[]).join("; ")
     };
     let profile = |id: &str, extends: Value| json!({ "id": id, "extends": extends });
     for (path, value, says) in [
@@ -1696,6 +1887,56 @@ fn other_rights_are_named() {
         json!({ "type": "dangerFullAccess" }),
     );
     assert!(all.contains("on-request") && !all.contains(';'), "{all}");
+}
+
+#[test]
+fn the_folders_of_a_chat_are_compared_for_what_may_write_there() {
+    let settings = |sandbox: &str, approval: &str, writes: &[&str], names: &[&str]| {
+        json!({
+            "cwd": "/p",
+            "environments": [{ "cwd": "/p", "runtimeWorkspaceRoots": names }],
+            "approvalPolicy": approval,
+            "approvalsReviewer": "user",
+            "sandboxPolicy": { "type": sandbox, "writableRoots": writes },
+        })
+    };
+    let granted = |access| Granted {
+        access,
+        cwd: json!("/p"),
+        also_in: vec!["/a".into(), "/b".into()],
+    };
+    let write = |writes, names| settings("workspaceWrite", "on-request", writes, names);
+    let read = |names| settings("readOnly", "never", &[], names);
+    for (now, by_agent, differs) in [
+        (write(&["/b", "/a", "/p"], &["/p", "/a"]), false, &[][..]),
+        (write(&["/a", "/b"], &["/p"]), true, &[]),
+        (
+            write(&["/a"], &["/b"]),
+            true,
+            &[r#"it does not work in "/b""#],
+        ),
+        (
+            write(&["/a", "/b/c"], &[]),
+            false,
+            &[r#"it does not work in "/b""#, r#"it also works in "/b/c""#],
+        ),
+        (read(&["/p", "/a", "/b"]), true, &[]),
+        (
+            read(&["/p", "/a"]),
+            false,
+            &[
+                r#"its sandbox is "readOnly""#,
+                r#"it asks by the rule "never""#,
+            ],
+        ),
+    ] {
+        let said = granted(Access::Auto).differs(&now, by_agent);
+        assert_eq!(said, differs, "{now}");
+    }
+    let elsewhere = granted(Access::Auto).differs(&read(&["/p", "/x"]), true);
+    assert!(elsewhere.contains(&r#"it also works in "/x""#.to_owned()));
+    let all = settings("dangerFullAccess", "never", &["/x"], &["/x"]);
+    assert_eq!(granted(Access::Bypass).differs(&all, false), [""; 0]);
 }
 
 #[test]

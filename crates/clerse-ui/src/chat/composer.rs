@@ -1,15 +1,22 @@
 use std::time::Duration;
 
-use clerse_protocol::{AccountId, Call, Driver, FIRST_ACCOUNT, NodeId, PermissionMode};
+use clerse_protocol::{
+    AccountId, AttachmentInput, Call, Driver, FIRST_ACCOUNT, NodeId, PermissionMode,
+};
 use clerse_theme::components::ComposerHit;
-use gpui::{Context, KeyDownEvent, Window};
+use futures::channel::mpsc;
+use futures::{SinkExt, StreamExt};
+use gpui::{App, Context, KeyDownEvent, Window};
 
+use super::attach::{self, DropSays, NotAttached, Refusal};
 use super::live::Live;
 use super::mode::{Modes, Runs};
+use super::queue::Message;
+use super::refused::RefusedDrop;
 use super::slash::{self, Native, Outcome};
 use crate::app::picker::Own;
 use crate::app::ui_state::{AttachRow, Hit, Menu, UiAction, popover_key};
-use crate::app::workbench::{BoxAt, Workbench};
+use crate::app::workbench::{BoxAt, Dropped, Workbench};
 use crate::canvas::scene::{Body, Composer, WinId};
 use crate::chat::window::PillClick;
 use crate::derive::{EMPTY_WIN, Lack, lacks};
@@ -56,6 +63,15 @@ impl SentHistory {
         self.cursor.is_some()
     }
 
+    pub fn typed(&self, shown: &str) -> String {
+        match self.cursor {
+            Some(_) if self.draft.trim().is_empty() => shown.to_string(),
+            Some(i) if self.sent[i] == shown => self.draft.clone(),
+            Some(_) => Message::in_front(&self.draft, shown),
+            None => shown.to_string(),
+        }
+    }
+
     pub fn reset(&mut self) {
         self.cursor = None;
         self.draft.clear();
@@ -72,10 +88,9 @@ impl SentHistory {
             if self.sent.len() > MAX_SENT_HISTORY {
                 let drop = self.sent.len() - MAX_SENT_HISTORY;
                 self.sent.drain(..drop);
+                self.cursor = self.cursor.map(|i| i.saturating_sub(drop));
             }
         }
-        self.cursor = None;
-        self.draft.clear();
     }
 
     pub fn up(&mut self, current: &str) -> Option<&str> {
@@ -135,6 +150,26 @@ impl Workbench {
             }
             return;
         }
+        if h == ComposerHit::BranchHere {
+            if let Some(line) = self.composer_win {
+                let text = self.input.read(cx).text().to_string();
+                self.input.update(cx, |i, cx| {
+                    i.fill(String::new());
+                    cx.notify();
+                });
+                self.branch_here(line, text, window, cx);
+            }
+            return;
+        }
+        if h == ComposerHit::SendAnyway {
+            self.with_live(window, cx, |l| {
+                l.model.elsewhere.send_anyway();
+                l.dirty = true;
+            });
+            if self.input.read(cx).text().trim().is_empty() {
+                return;
+            }
+        }
         let Some(h) = super::items::hit(h) else {
             let text = self.input.read(cx).text().to_string();
             let (_, rows) = self.ensure_slash_rows();
@@ -160,6 +195,7 @@ impl Workbench {
             Menu::Model => Hit::Model,
             Menu::Attach => Hit::Attach,
             Menu::Context => Hit::Context,
+            Menu::Folders => return self.ui_action(UiAction::Toggle(m, win), window, cx),
         };
         let a = self.controls.hit(h, win, own);
         self.ui_action(a, window, cx);
@@ -218,22 +254,20 @@ impl Workbench {
         (rev, rows)
     }
 
+    fn slash_sees_box(&mut self, cx: &App) {
+        let input = self.input.read(cx);
+        let (text, caret) = (input.text().to_string(), input.caret());
+        let (rev, rows) = self.ensure_slash_rows();
+        self.slash.update(&text, caret, &rows, rev);
+    }
+
     pub(crate) fn slash_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.slash.version();
-        let (focused, text, caret) = {
-            let input = self.input.read(cx);
-            let focused = input.focus.is_focused(window);
-            if !focused || self.composer_now().is_none() {
-                (false, String::new(), 0)
-            } else {
-                (true, input.text().to_string(), input.caret())
-            }
-        };
-        if !focused {
+        let focused = self.input.read(cx).focus.is_focused(window);
+        if !focused || self.composer_now().is_none() {
             self.slash.blur();
         } else {
-            let (rev, rows) = self.ensure_slash_rows();
-            self.slash.update(&text, caret, &rows, rev);
+            self.slash_sees_box(cx);
         }
         self.ask_files_soon(cx);
         if self.slash.kind() == Some(slash::Kind::Slash)
@@ -292,7 +326,9 @@ impl Workbench {
         });
         cx.defer_in(window, move |t, w, cx| {
             t.slash_update(w, cx);
-            t.slash.offer_files("", files);
+            let truncated = false;
+            t.slash
+                .offer_files("", clerse_protocol::ProjectFiles { files, truncated });
             t.sync(cx);
         });
     }
@@ -306,8 +342,8 @@ impl Workbench {
                 self.slash.refresh(&rows, rev);
             }
         }
-        if let Some((q, files)) = self.live_mut().and_then(|l| l.model.take_files_answer()) {
-            self.slash.offer_files(&q, files);
+        if let Some((q, answer)) = self.live_mut().and_then(|l| l.model.take_files_answer()) {
+            self.slash.offer_files(&q, answer);
         }
     }
 
@@ -379,10 +415,16 @@ impl Workbench {
     }
 
     pub(crate) fn say_clear_refused(&mut self, cx: &mut Context<Self>) {
-        if self.live_mut().is_some_and(|l| l.model.take_clear_busy()) {
+        let Some(node) = self.live_mut().and_then(|l| l.model.take_clear_busy()) else {
+            return;
+        };
+        self.take_returned(cx);
+        let line = self.live_ref().and_then(|l| l.model.own_line(node));
+        if line.is_some_and(|l| self.composer_win == Some(l.head as WinId)) {
+            self.slash_sees_box(cx);
             self.slash.say(slash::CLEAR_BUSY.into());
-            self.sync(cx);
         }
+        self.sync(cx);
     }
 
     pub(crate) fn close_after_clear(&mut self, cx: &mut Context<Self>) {
@@ -529,17 +571,6 @@ impl Workbench {
         }
     }
 
-    fn window_is_empty(&self, win: WinId) -> bool {
-        let win = self.live_ref().map_or(win, |l| l.win_of_line(win));
-        match self.scene.windows.iter().find(|w| w.id == win) {
-            Some(w) => match &w.body {
-                Body::Thread { items, .. } => items.is_empty(),
-                _ => true,
-            },
-            None => true,
-        }
-    }
-
     pub(crate) fn composer_now(&self) -> Option<(WinId, Own)> {
         let win = self.composer_win?;
         let at = self.live_ref().map_or(win, |l| l.win_of_line(win));
@@ -578,13 +609,6 @@ impl Workbench {
         }
     }
 
-    pub(crate) fn pick_for_next(&mut self, win: WinId, newest: Option<NodeId>) {
-        self.controls.picked(win, newest);
-        if !self.window_is_empty(win) {
-            self.controls.set_cache_reset(win, true);
-        }
-    }
-
     pub fn ui_action(&mut self, a: UiAction, window: &mut Window, cx: &mut Context<Self>) {
         let pick = self.controls.attach_pick(&a);
         let a = if pick.is_some() { UiAction::Close } else { a };
@@ -605,7 +629,7 @@ impl Workbench {
             let now = self.controls.now(w, &own);
             if now != before {
                 let newest = (self.live_ref()).and_then(|l| l.model.newest_before(w as NodeId));
-                self.pick_for_next(w, newest);
+                self.controls.picked(w, newest);
                 self.keep_now(cx);
             }
             if now.account != before.account {
@@ -620,9 +644,9 @@ impl Workbench {
             });
         }
         if open && !was_open {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         } else if !open && was_open && self.refocus_input {
-            window.focus(&self.input.read(cx).focus.clone());
+            window.focus(&self.input.read(cx).focus.clone(), cx);
         }
         self.sync(cx);
         if let Some(row) = pick {
@@ -639,7 +663,7 @@ impl Workbench {
         match row {
             AttachRow::File => self.pick_attachments(false, window, cx),
             AttachRow::Image => match self.no_images(self.composer_win) {
-                Some(why) => self.attach_note(why, window, cx),
+                Some(why) => self.attach_at_once(Err(Refusal::NoImages(why).into()), window, cx),
                 None => self.pick_attachments(true, window, cx),
             },
             AttachRow::Note => {
@@ -700,52 +724,106 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let away = to.line.filter(|_| to != self.box_now());
-        let new_chat = to.project.filter(|_| away == Some(EMPTY_WIN));
-        let no_images = match new_chat.filter(|_| to.project != self.workspace) {
-            Some(project) => {
-                let picks = self.left.get(&project).map(|l| l.picks.options(EMPTY_WIN));
+        let elsewhere = to.project.filter(|_| to.project != self.workspace);
+        let no_images = match to.line.zip(elsewhere) {
+            Some((line, project)) => {
+                let picks = self.left.get(&project).map(|l| l.picks.options(line));
                 let account = picks.and_then(|o| o.account_id).unwrap_or(FIRST_ACCOUNT);
                 (self.live_ref()).and_then(|l| lacks(&l.model.accounts, account, Lack::Images))
             }
             None => self.no_images(to.line),
         };
-        let mut draft = away.map(|w| match new_chat {
-            Some(project) => std::mem::take(&mut self.left.entry(project).or_default().new_chat),
-            None => self.drafts.remove(&w).unwrap_or_default(),
-        });
+        let paths = paths.to_vec();
+        let (mut read, files) = mpsc::channel(0);
+        cx.background_executor()
+            .spawn(async move {
+                for path in paths {
+                    let file = attach::read_for_message(&path, images_only, no_images.as_deref());
+                    if read.send(file).await.is_err() {
+                        return;
+                    }
+                }
+            })
+            .detach();
+        let nth = self.newer_drop();
+        let begun = self.read_begins(to, Dropped { nth, files });
+        self.with_live(window, cx, |l| l.model.status.clear());
+        let Some(reading) = begun else {
+            return;
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            while let Some(mut dropped) = reading.next_drop() {
+                let mut missed = vec![];
+                while let Some(file) = dropped.files.next().await {
+                    let done =
+                        this.update_in(cx, |t, w, cx| t.attach_read(reading.to(), file, w, cx))?;
+                    missed.extend(done.err());
+                }
+                this.update_in(cx, |t, w, cx| {
+                    t.say_missed(dropped.nth, reading.to(), missed, w, cx);
+                })?;
+            }
+            this.update(cx, |t, _| t.read_ends(&reading))
+        })
+        .detach();
+    }
+
+    fn newer_drop(&mut self) -> u64 {
+        self.refused_drop = None;
+        self.newest_drop += 1;
+        self.newest_drop
+    }
+
+    fn attach_read(
+        &mut self,
+        to: BoxAt,
+        file: Result<AttachmentInput, NotAttached>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), NotAttached> {
+        let file = file?;
+        let name = file.name.clone();
+        let Some(files) = self.files_at(to) else {
+            return Ok(());
+        };
+        let new = attach::add(files, file)?;
+        self.kept.changed = true;
         self.with_live(window, cx, |l| {
-            let mut swap = |l: &mut Live| {
-                if let Some(d) = &mut draft {
-                    std::mem::swap(&mut d.files, &mut l.model.attachments);
-                }
-            };
-            swap(l);
-            let mut refused = vec![];
-            for p in paths {
-                let done = match &no_images {
-                    Some(why) if crate::chat::attach::is_image(p) => Err(why.clone()),
-                    _ => l.model.attach_path(p, images_only),
-                };
-                refused.extend(done.err());
-            }
-            swap(l);
-            match &refused[..] {
-                [] => {}
-                [why] => l.model.set_error(why.clone()),
-                [why, more @ ..] => {
-                    (l.model).set_error(format!("{why} (and {} more not attached)", more.len()));
-                }
+            if !new {
+                l.model.say_already_attached(&name);
             }
         });
-        if let Some((line, draft)) = away.zip(draft).filter(|(_, d)| !d.is_empty()) {
-            match new_chat {
-                Some(project) => (self.left.entry(project).or_default().new_chat).push_front(draft),
-                None => self.return_to_box(line, draft, cx),
+        Ok(())
+    }
+
+    fn say_missed(
+        &mut self,
+        nth: u64,
+        at: BoxAt,
+        missed: Vec<NotAttached>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match DropSays::of(missed) {
+            Some(DropSays::Failure(why)) => self.attach_note(why, window, cx),
+            Some(DropSays::Refused { words, key }) if nth == self.newest_drop => {
+                self.refused_drop = Some(RefusedDrop::new(at, words, key));
+                self.sync(cx);
             }
-            self.kept.changed = true;
-            cx.notify();
+            Some(DropSays::Refused { .. }) | None => {}
         }
+    }
+
+    fn attach_at_once(
+        &mut self,
+        file: Result<AttachmentInput, NotAttached>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (nth, at) = (self.newer_drop(), self.box_now());
+        self.with_live(window, cx, |l| l.model.status.clear());
+        let missed = self.attach_read(at, file, window, cx).err();
+        self.say_missed(nth, at, Vec::from_iter(missed), window, cx);
     }
 
     pub(crate) fn paste_attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -755,7 +833,7 @@ impl Workbench {
             return self.attach_paths(files, false, window, cx);
         }
         if let Some(why) = self.no_images(self.composer_win) {
-            return self.attach_note(why, window, cx);
+            return self.attach_at_once(Err(Refusal::NoImages(why).into()), window, cx);
         }
         let img = held.and_then(|c| {
             c.entries().iter().find_map(|e| match e {
@@ -776,10 +854,8 @@ impl Workbench {
             }
         };
         let name = format!("pasted.{ext}");
-        match crate::chat::attach::image_input(&name, mt, &img.bytes) {
-            Ok(a) => self.with_live(window, cx, |l| l.model.attach(a)),
-            Err(e) => self.attach_note(e, window, cx),
-        }
+        let picture = attach::image_input(&name, mt, &img.bytes);
+        self.attach_at_once(picture.map_err(NotAttached::from), window, cx);
     }
 
     pub(crate) fn popover_key(
@@ -818,6 +894,26 @@ mod history_tests {
         assert_eq!(h.down(), Some("second"));
         assert_eq!(h.down(), Some("draft"));
         assert_eq!(h.down(), None);
+    }
+
+    #[test]
+    fn what_is_typed_outlives_a_walk_through_the_history() {
+        let mut h = SentHistory::default();
+        assert_eq!(h.typed("abc"), "abc");
+        h.push("first");
+        h.up("");
+        assert_eq!(h.typed("first"), "first", "nothing else was typed");
+        h.reset();
+        h.up("abc");
+        assert_eq!(h.typed("first"), "abc");
+        assert_eq!(h.typed("first, changed"), "abc\n\nfirst, changed");
+        h.down();
+        assert_eq!(h.typed("abc, more"), "abc, more");
+        h.up("abc");
+        for i in 0..MAX_SENT_HISTORY {
+            h.push(format!("msg-{i}"));
+        }
+        assert_eq!(h.typed("msg-0"), "abc", "the walk goes on at the oldest");
     }
 
     #[test]

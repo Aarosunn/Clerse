@@ -1,6 +1,20 @@
 use super::*;
+use clerse_math::doc::as_typed;
 use clerse_protocol::{Account, AccountId, Driver};
 use clerse_theme::components::AgentLook;
+use std::borrow::Cow;
+
+pub(super) fn grouped(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
 
 pub fn agent_look(driver: Driver) -> AgentLook {
     match driver {
@@ -31,11 +45,7 @@ pub fn model_display(accounts: &[Account], account: AccountId, raw: &str) -> Str
     let Some(family) = rest.split('-').find(is_word) else {
         return raw.to_string();
     };
-    let digits: Vec<&str> = rest
-        .split('-')
-        .filter(|p| (1..=2).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
-        .take(2)
-        .collect();
+    let digits = version_parts(rest);
     if digits.is_empty()
         && let Some(name) = listed(family)
     {
@@ -46,6 +56,31 @@ pub fn model_display(accounts: &[Account], account: AccountId, raw: &str) -> Str
         name = format!("{name} {}", digits.join("."));
     }
     name
+}
+
+pub fn is_other_model(
+    accounts: &[Account],
+    account: AccountId,
+    pick: &str,
+    asked: Option<&str>,
+    answered: &str,
+) -> bool {
+    let name = |model: &str| model_display(accounts, account, model);
+    asked != Some(pick) && name(pick) != name(answered)
+}
+
+fn version_parts(rest: &str) -> Vec<&str> {
+    rest.split('-')
+        .filter(|p| (1..=2).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
+        .take(2)
+        .collect()
+}
+
+pub fn claude_version(id: &str) -> Option<(u8, u8)> {
+    let rest = id.split('[').next()?.strip_prefix("claude-")?;
+    let mut parts = version_parts(rest).into_iter().map(str::parse);
+    let major = parts.next()?.ok()?;
+    Some((major, parts.next().unwrap_or(Ok(0)).ok()?))
 }
 
 pub fn with_account(accounts: &[Account], account: AccountId, name: String) -> String {
@@ -69,7 +104,7 @@ pub fn effort_label(level: &str) -> String {
     }
 }
 
-fn short(s: &str, n: usize) -> String {
+pub(crate) fn short(s: &str, n: usize) -> String {
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if s.chars().count() <= n {
         return s;
@@ -104,21 +139,22 @@ fn asks_for_description(text: &str) -> bool {
 }
 
 pub fn working_on(messages: &[&str]) -> Option<String> {
-    let said: Vec<&str> = messages
+    let said: Vec<Cow<str>> = messages
         .iter()
-        .copied()
+        .map(|m| as_typed(m))
         .filter(|m| !m.trim().is_empty() && !asks_for_description(m))
         .collect();
     let first = said.first()?;
     let mut out = format!("Working on: {}", short(first, 95));
     if said.len() > 1 {
-        let last = said[said.len() - 1];
+        let last = &said[said.len() - 1];
         out += &format!(" \u{b7} {} turns, latest: {}", said.len(), short(last, 60));
     }
     Some(out.chars().take(200).collect())
 }
 
 pub(super) fn is_first_message(stored: &str, first: &str) -> bool {
+    let first = as_typed(first);
     let first = first.split_whitespace().collect::<Vec<_>>().join(" ");
     match stored.strip_suffix('\u{2026}') {
         Some(cut) => !cut.is_empty() && first.starts_with(cut),
@@ -202,6 +238,20 @@ pub(super) fn crumb(text: &str, mono: bool, current: bool) -> Crumb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_formula_in_a_name_shows_as_it_was_typed() {
+        let said = "so \\(x^2\\) is\nmore";
+        assert_eq!(title_of(said), "so x^2 is");
+        assert!(is_first_message("so x^2 is more", said));
+        assert!(is_first_message("so x^2\u{2026}", said));
+        let last = "and \\(\\frac{1}{2}\\)";
+        assert_eq!(
+            working_on(&[said, last]).as_deref(),
+            Some("Working on: so x^2 is more \u{b7} 2 turns, latest: and 1/2"),
+        );
+        assert_eq!(working_on(&["\\(x\\)"]).as_deref(), Some("Working on: x"));
+    }
 
     #[test]
     fn a_model_shows_the_pages_display_name_not_its_id() {

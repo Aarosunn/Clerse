@@ -4,7 +4,9 @@
 use crate::App;
 use crate::control::paths;
 use crate::control::permissions::{self, Asks, Decided};
+use crate::data::store::DbResult;
 use crate::drivers::event::{AgentLine, DriverEvent, Woke};
+use crate::drivers::process::Life;
 use crate::drivers::{self, AnySession, Purpose, Question, Setup, Stop, Users, process};
 use crate::errors::internal;
 use crate::execution::reply;
@@ -13,7 +15,7 @@ use crate::execution::turn::{add_own_turn, stop_pending};
 use crate::features::accounts::Cli;
 use crate::features::agents::TurnAgents;
 use crate::features::shells::{Busy, Running};
-use crate::features::{commands, mode, reports, usage};
+use crate::features::{chat, commands, mode, reports, usage};
 use clerse_protocol::{
     AgentStatus, EndReason, ErrorCode, Event, NodeId, PermissionMode, ProjectId, RpcError,
 };
@@ -23,12 +25,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::{Notify, mpsc, oneshot};
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout};
 
 const DEFAULT_MEMORY_MB: u64 = 4096;
 pub(crate) const MAX_MEMORY_MB: u64 = 1024 * 1024;
 pub(crate) const DEFAULT_IDLE_SECS: u64 = 3600;
 const LOOK_SECS: u64 = 60;
+const ENDS_WITHIN: Duration = Duration::from_secs(5);
 const TAKE_WAIT: Duration = Duration::from_secs(1);
 const STORE_AGAIN: Duration = Duration::from_secs(5);
 
@@ -46,8 +49,10 @@ struct Idle {
     setup: Setup,
     pid: Option<u32>,
     users: Option<Users>,
+    life: Option<Arc<Life>>,
     busy: Busy,
     agents: Arc<AtomicBool>,
+    owes_turn: Arc<AtomicBool>,
     retired: bool,
     give_back: oneshot::Sender<oneshot::Sender<Live>>,
     questions: mpsc::UnboundedSender<Question>,
@@ -57,7 +62,15 @@ struct Idle {
 
 impl Idle {
     fn rests(&self) -> bool {
-        !self.busy.is() && !self.agents.load(Ordering::Relaxed)
+        !self.busy.is()
+            && !self.agents.load(Ordering::Relaxed)
+            && !self.owes_turn.load(Ordering::Relaxed)
+    }
+
+    fn end(self) {
+        if let Some(life) = &self.life {
+            life.tell_to_end();
+        }
     }
 }
 
@@ -68,6 +81,7 @@ struct Rest {
     idle: Vec<Idle>,
     kept: bool,
     settling: HashMap<NodeId, bool>,
+    writers: HashMap<String, Arc<Life>>,
 }
 
 pub(crate) struct Pool {
@@ -136,6 +150,39 @@ impl Pool {
         }
     }
 
+    pub(crate) fn hears(&self, from: &AnySession, said: &DriverEvent) {
+        let named = match said {
+            DriverEvent::Opened { session_id } => Some(session_id),
+            DriverEvent::TurnEnd(end) => end.session_id.as_ref(),
+            _ => None,
+        };
+        if let (Some(session), Some(life)) = (named, from.life()) {
+            self.writes(session, life);
+        }
+    }
+
+    pub(crate) fn writes(&self, session: &str, life: &Arc<Life>) {
+        let writers = &mut self.rest().writers;
+        writers.retain(|_, other| !other.has_ended());
+        writers.insert(session.to_owned(), life.clone());
+    }
+
+    /// `false`: a process still works in `session`, or its end is not known (ADR 0045).
+    pub(crate) async fn alone(&self, session: &str, is_old: impl Fn(NodeId) -> bool) -> bool {
+        let Some(writer) = self.rest().writers.get(session).cloned() else {
+            return true;
+        };
+        let is_writer = |p: &Idle| (p.life.iter()).any(|life| Arc::ptr_eq(life, &writer));
+        let tips: Vec<NodeId> = (self.rest().idle.iter())
+            .filter(|p| is_writer(p))
+            .map(|p| p.tip)
+            .collect();
+        let old: Vec<NodeId> = tips.into_iter().filter(|tip| is_old(*tip)).collect();
+        self.end_those_resting(|p| is_writer(p) && old.contains(&p.tip));
+        let ends = writer.is_told_to_end() || writer.has_ended();
+        ends && timeout(ENDS_WITHIN, writer.surely_ended()).await == Ok(true)
+    }
+
     async fn take(app: &App, tip: NodeId, own: bool, wanted: &Setup) -> Option<Live> {
         struct Coming<'a>(&'a App, oneshot::Receiver<Live>);
         impl Drop for Coming<'_> {
@@ -162,23 +209,17 @@ impl Pool {
     }
 
     pub(crate) fn stop_agents(app: &App, node: NodeId) -> Result<(), RpcError> {
-        let unread = Cell::new(None);
         let head = |id| app.store.window_head(id);
-        let here = |tip| match head(node).and_then(|of_node| Ok(of_node == head(tip)?)) {
-            Ok(here) => here,
-            Err(e) => {
-                let why =
-                    format!("agents may still run in this chat, its messages cannot be read: {e}");
-                unread.set(Some(internal(why)));
-                false
-            }
-        };
-        app.live.stop_in(here);
-        unread.into_inner().map_or(Ok(()), Err)
+        let here = |tip| Ok(head(node)? == head(tip)?);
+        or_unread(here, |here| app.live.stop_in(here))
     }
 
-    pub(crate) fn stop_agents_after(&self, reply: NodeId) {
-        self.stop_in(|tip| tip == reply);
+    pub(crate) fn stop_what_follows(app: &App, reply: NodeId) -> Result<(), RpcError> {
+        let follows = |tip| reports::lead_from(&app.store, reply, tip);
+        or_unread(follows, |follows| {
+            app.cancel_reports(follows);
+            app.live.stop_in(follows);
+        })
     }
 
     fn stop_in(&self, here: impl Fn(NodeId) -> bool) {
@@ -206,12 +247,20 @@ impl Pool {
     }
 
     pub(crate) async fn settled(&self) {
+        self.until(<[NodeId]>::is_empty).await;
+    }
+
+    pub(crate) async fn have_settled(&self, which: impl Fn(NodeId) -> bool) {
+        self.until(|tips| !tips.iter().any(|tip| which(*tip))).await;
+    }
+
+    async fn until(&self, is: impl Fn(&[NodeId]) -> bool) {
         loop {
             let changed = self.changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
-            let none = self.rest().settling.is_empty();
-            if none {
+            let tips: Vec<NodeId> = self.rest().settling.keys().copied().collect();
+            if is(&tips) {
                 return;
             }
             changed.await;
@@ -224,7 +273,7 @@ impl Pool {
         }
         if budget(app) == 0 {
             let evicted = over_budget(&mut self.rest().idle, 0, &HashMap::new());
-            drop(evicted);
+            evicted.into_iter().for_each(Idle::end);
         }
         self.look.notify_one();
     }
@@ -237,9 +286,17 @@ impl Pool {
         }
     }
 
-    pub(crate) fn list(&self) -> Vec<(u64, NodeId, Purpose)> {
+    pub(crate) fn list(&self) -> Vec<(u64, NodeId, Setup)> {
         (self.rest().idle.iter())
-            .map(|p| (p.id, p.tip, p.setup.purpose.clone()))
+            .map(|p| (p.id, p.tip, p.setup.clone()))
+            .collect()
+    }
+
+    pub(crate) fn at_work(&self) -> Vec<NodeId> {
+        let at_work =
+            |p: &&Idle| p.agents.load(Ordering::Relaxed) || p.owes_turn.load(Ordering::Relaxed);
+        (self.rest().idle.iter().filter(at_work))
+            .map(|p| p.tip)
             .collect()
     }
 
@@ -256,14 +313,20 @@ impl Pool {
                 None => None,
             }
         };
-        drop(gone);
+        gone.into_iter().for_each(Idle::end);
     }
 
-    pub(crate) fn end_resting(&self, gone: impl Fn(NodeId) -> bool) {
+    pub(crate) fn end_resting(&self, gone: impl Fn(NodeId) -> bool) -> bool {
+        self.end_those_resting(|p| gone(p.tip))
+    }
+
+    fn end_those_resting(&self, gone: impl Fn(&Idle) -> bool) -> bool {
         let ended: Vec<Idle> = (self.rest().idle)
-            .extract_if(.., |p| gone(p.tip) && p.rests())
+            .extract_if(.., |p| gone(p) && p.rests())
             .collect();
-        drop(ended);
+        let any = !ended.is_empty();
+        ended.into_iter().for_each(Idle::end);
+        any
     }
 
     fn remove(&self, id: u64) -> bool {
@@ -281,6 +344,22 @@ impl Pool {
     fn any_busy(&self) -> bool {
         self.rest().idle.iter().any(|p| p.busy.is())
     }
+}
+
+fn or_unread(
+    which: impl Fn(NodeId) -> DbResult<bool>,
+    stop: impl FnOnce(&dyn Fn(NodeId) -> bool),
+) -> Result<(), RpcError> {
+    let unread = Cell::new(None);
+    stop(&|tip| {
+        which(tip).unwrap_or_else(|e| {
+            let why =
+                format!("agents may still run in this chat, its messages cannot be read: {e}");
+            unread.set(Some(internal(why)));
+            false
+        })
+    });
+    unread.into_inner().map_or(Ok(()), Err)
 }
 
 struct IdleProcess {
@@ -342,7 +421,7 @@ async fn keep(app: Arc<App>) {
             }
         }
         let evicted = over_budget(&mut app.live.rest().idle, budget, &used);
-        drop(evicted);
+        evicted.into_iter().for_each(Idle::end);
         {
             let mut rest = app.live.rest();
             if rest.idle.is_empty() {
@@ -402,6 +481,7 @@ pub(super) fn park_until(
     let (give_back, asked) = oneshot::channel();
     let (questions, to_ask) = mpsc::unbounded_channel();
     let agents = Arc::new(AtomicBool::new(agents_need(&live)));
+    let owes_turn = Arc::new(AtomicBool::new(live.session.owes_turn()));
     let stop = Arc::new(Notify::new());
     {
         let mut rest = app.live.rest();
@@ -417,8 +497,10 @@ pub(super) fn park_until(
             setup: whose.setup.clone(),
             pid: live.session.pid(),
             users: live.session.users(),
+            life: live.session.life().cloned(),
             busy: live.running.busy().clone(),
             agents: agents.clone(),
+            owes_turn: owes_turn.clone(),
             retired: false,
             give_back,
             questions,
@@ -431,7 +513,7 @@ pub(super) fn park_until(
             whose,
             live,
             (asked, to_ask, stop),
-            (agents, stopping),
+            (agents, owes_turn, stopping),
             store_at,
         ));
         if !std::mem::replace(&mut rest.kept, true) {
@@ -467,7 +549,7 @@ async fn watch(
         mpsc::UnboundedReceiver<Question>,
         Arc<Notify>,
     ),
-    (has_agents, stopping): (Arc<AtomicBool>, Arc<AtomicBool>),
+    (has_agents, owes_turn, stopping): (Arc<AtomicBool>, Arc<AtomicBool>, Arc<AtomicBool>),
     store_at: Option<Instant>,
 ) {
     let mut limit = app.live.idle_for.subscribe();
@@ -515,9 +597,12 @@ async fn watch(
         if !agents_need(&live) && ends_by.is_none() {
             stopping.store(false, Ordering::Relaxed);
         }
-        let works = busy.is() || has_agents.load(Ordering::Relaxed);
+        owes_turn.store(live.session.owes_turn(), Ordering::Relaxed);
+        let works =
+            busy.is() || has_agents.load(Ordering::Relaxed) || owes_turn.load(Ordering::Relaxed);
         if worked && !works {
-            if app.live.is_retired(id) {
+            app.inbox_changed.notify_waiters();
+            if app.live.is_retired(id) || chat::is_put_away(&app, whose.tip) == Some(true) {
                 break;
             }
             idle_since = Instant::now();
@@ -599,6 +684,7 @@ async fn watch(
             said = session.next() => {
                 let wakes = matches!(said, Ok(DriverEvent::Woken(_)));
                 running.report_due(wakes || session.report_due());
+                owes_turn.store(session.owes_turn(), Ordering::Relaxed);
                 match said {
                 Ok(DriverEvent::SelfTurn) => {
                     self_turn(session);
@@ -617,11 +703,11 @@ async fn watch(
                     if let AgentLine::ToolResult(l) = &line {
                         asks.call_over(&l.tool_use_id);
                     }
-                    agents.on_event(&app, line, &whose.setup.cwd, None);
+                    agents.on_event(&app, line, whose.setup.cwd(), None);
                 }
                 Ok(DriverEvent::Ask(ask)) if ends_by.is_some() && ask.agent.is_none() => {}
                 Ok(DriverEvent::Ask(mut ask)) => {
-                    paths::look(&app.looking, &mut ask, &whose.setup.cwd);
+                    paths::look(&app.looking, &mut ask, whose.setup.cwd());
                     if let Some(tool) = &ask.tool_id {
                         agents.ask_tool(&app, tool);
                     }
@@ -684,6 +770,7 @@ fn over(app: &App, id: u64, mut live: Live) {
     drop(live.session);
     live.agents.settle(app, AgentStatus::Stopped);
     app.live.remove(id);
+    app.inbox_changed.notify_waiters();
 }
 
 fn tell_own_turn(

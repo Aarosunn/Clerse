@@ -7,7 +7,6 @@ use std::collections::BTreeMap;
 
 pub(crate) const MAX_OUTPUT_BYTES: usize = 4096;
 pub(crate) const MAX_WHOLE_BYTES: usize = 1024 * 1024;
-pub(crate) const MAX_PATCH_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Event {
@@ -54,9 +53,9 @@ pub(crate) enum Event {
     OtherRights(Vec<String>),
     Commands(Vec<SlashCommand>),
     SelfTurn,
-    Warning(String),
+    Warning(Option<FailureKind>),
     OthersEnded(usize),
-    Retrying(Failure),
+    Retrying(FailureKind),
     Child {
         child_id: String,
         event: Box<Event>,

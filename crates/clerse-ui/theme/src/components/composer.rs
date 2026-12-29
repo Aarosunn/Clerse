@@ -1,3 +1,5 @@
+use super::error_words::ErrorWords;
+use super::folders::{FolderHandler, ICON_ONLY_W};
 use super::model_picker::LONG_NAME;
 use super::*;
 use crate::icons::{Icon, icon};
@@ -9,15 +11,69 @@ use gpui::{
 };
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
-pub fn status_words(status: &str, error: bool) -> StyledText {
-    let lead = if error { "error  " } else { "" };
-    StyledText::new(format!("{lead}{status}")).with_highlights([(
-        0..lead.len(),
-        HighlightStyle {
-            color: Some(color(DANGER)),
-            ..Default::default()
-        },
-    )])
+fn refused_words(words: &str, key: Option<&str>) -> StyledText {
+    let lighter = HighlightStyle {
+        color: Some(color(TEXT)),
+        ..Default::default()
+    };
+    let key = key.and_then(|key| words.match_indices(key).next());
+    let lit = key.map(|(at, key)| (at..at + key.len(), lighter));
+    StyledText::new(words.to_string()).with_highlights(lit)
+}
+
+fn status_line(said: &ComposerStatus) -> impl IntoElement + use<> {
+    let status = match &said.tone {
+        Tone::Said | Tone::News => composer_status(StyledText::new(said.words.clone())),
+        Tone::AlsoOpen => {
+            let words = div().whitespace_normal().child(said.words.clone());
+            whole_status(words).text_right()
+        }
+        Tone::Blocked => whole_status(StyledText::new(said.words.clone())).text_right(),
+        Tone::Failed { folder } => whole_status(ErrorWords::new(&said.words, folder.as_deref())),
+        Tone::Refused { key } => composer_status(refused_words(&said.words, *key)),
+    };
+    status
+        .id("composer-status-tip")
+        .when(said.words.chars().count() > LONG_STATUS, |d| {
+            d.tooltip(text_tip(said.words.clone()))
+        })
+}
+
+fn status_row(said: &ComposerStatus, agent: AgentLook, on: &Option<HitHandler>) -> Div {
+    let row = div().flex().child(status_line(said));
+    match said.tone {
+        Tone::AlsoOpen => row.child(also_open_buttons(agent, on)),
+        _ => row,
+    }
+}
+
+fn also_open_buttons(agent: AgentLook, on: &Option<HitHandler>) -> Div {
+    let button = |id, label: &'static str, ink, hit| {
+        let button = quiet_button(id, label, ink, agent).h(u(ALSO_OPEN_BUTTON_H));
+        let on = on.clone();
+        button.when_some(on, |d, on| d.on_click(move |_, w, cx| on(hit, w, cx)))
+    };
+    let branch = button(
+        "also-open-branch",
+        "Branch here",
+        TEXT,
+        ComposerHit::BranchHere,
+    );
+    let send = button(
+        "also-open-send",
+        "Send anyway",
+        TEXT_SECONDARY,
+        ComposerHit::SendAnyway,
+    );
+    div()
+        .flex_none()
+        .self_center()
+        .my(u((TYPE_LABEL * STATUS_LINE - ALSO_OPEN_BUTTON_H) / 2.))
+        .pr(u(STATUS_PAD_RIGHT))
+        .flex()
+        .gap(u(2.))
+        .child(branch.bg(color(agent.grey(CHAT_CONTROL))))
+        .child(send)
 }
 
 pub fn composer_status(words: StyledText) -> Div {
@@ -26,21 +82,45 @@ pub fn composer_status(words: StyledText) -> Div {
         .relative()
         .flex_1()
         .min_w_0()
-        .h(u(TYPE_META * STATUS_LINE))
+        .h(u(TYPE_LABEL * STATUS_LINE))
         .child(
-            text(TYPE_META, TEXT_HINT)
+            status_text(words)
                 .absolute()
                 .top_0()
-                .left(u(12.))
-                .right(u(4.))
-                .line_height(gpui::relative(STATUS_LINE))
+                .left(u(STATUS_PAD_LEFT))
+                .right(u(STATUS_PAD_RIGHT))
                 .truncate()
-                .text_right()
-                .child(words),
+                .text_right(),
         )
 }
 
+fn whole_status(words: impl IntoElement) -> Div {
+    div()
+        .debug_selector(|| "composer-status".into())
+        .flex_1()
+        .min_w_0()
+        .pl(u(STATUS_PAD_LEFT))
+        .pr(u(STATUS_PAD_RIGHT))
+        .child(status_text(words))
+}
+
+fn status_text(words: impl IntoElement) -> Div {
+    text(TYPE_LABEL, TEXT_SECONDARY)
+        .line_height(gpui::relative(STATUS_LINE))
+        .child(words)
+}
+
 const STATUS_LINE: f32 = 1.25;
+
+const ALSO_OPEN_BUTTON_H: f32 = 20.;
+
+const ALSO_OPEN_MIN_W: f32 = 282.;
+
+const STATUS_PAD_LEFT: f32 = 12.;
+
+const STATUS_PAD_RIGHT: f32 = 4.;
+
+const PILL_GIVES_WAY: f32 = 1000.;
 
 const ROOMY_NAME: usize = 12;
 
@@ -61,6 +141,8 @@ pub enum ComposerHit {
     PickerHover(PickAt),
     Dismiss,
     Suggest(usize),
+    BranchHere,
+    SendAnyway,
     Press,
     Type,
 }
@@ -69,6 +151,7 @@ pub enum ComposerHit {
 pub enum ComposerMenu {
     Attach,
     Context,
+    Folders,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -87,6 +170,7 @@ pub type HitHandler = Rc<dyn Fn(ComposerHit, &mut Window, &mut App)>;
 
 pub struct FullComposer {
     pub fill: u32,
+    pub agent: AgentLook,
     pub branch: SharedString,
     pub mode: SharedString,
     pub context: ContextMeter,
@@ -102,18 +186,30 @@ pub struct FullComposer {
 #[derive(Clone, PartialEq)]
 pub struct ComposerStatus {
     pub words: SharedString,
-    pub error: bool,
+    pub tone: Tone,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Said,
+    News,
+    Blocked,
+    Failed { folder: Option<String> },
+    Refused { key: Option<&'static str> },
+    AlsoOpen,
 }
 
 #[derive(IntoElement)]
 pub struct CompactComposer {
     text_area: AnyElement,
+    agent: AgentLook,
     large: bool,
 }
 
-pub fn compact_composer(text_area: impl IntoElement) -> CompactComposer {
+pub fn compact_composer(text_area: impl IntoElement, agent: AgentLook) -> CompactComposer {
     CompactComposer {
         text_area: text_area.into_any_element(),
+        agent,
         large: false,
     }
 }
@@ -141,7 +237,7 @@ impl RenderOnce for CompactComposer {
             .items_center()
             .justify_between()
             .rounded(u(10.))
-            .bg(color(PILL))
+            .bg(color(self.agent.grey(CHAT_BOX)))
             .text_color(color(TEXT_HINT))
             .font_family(ui_font())
             .text_size(u(size))
@@ -165,6 +261,7 @@ pub struct Composer {
     suggest: Option<(AnyElement, Point<f32>)>,
     empty: Option<f32>,
     off: bool,
+    folders: Option<(Rc<[Folder]>, FolderHandler)>,
 }
 
 pub fn composer_cue(words: impl Into<SharedString>) -> Div {
@@ -191,7 +288,16 @@ impl Composer {
             suggest: None,
             empty: None,
             off: false,
+            folders: None,
         }
+    }
+    pub fn folders(
+        mut self,
+        folders: Rc<[Folder]>,
+        on: impl Fn(FolderHit, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.folders = Some((folders, Rc::new(on)));
+        self
     }
     pub fn empty(mut self, grown: f32) -> Self {
         self.empty = Some(grown);
@@ -205,8 +311,9 @@ impl Composer {
         self.on_hit = Some(Rc::new(f));
         self
     }
-    pub fn queue(mut self, paragraphs: Vec<SharedString>, stays: bool) -> Self {
-        (self.queue, self.queue_stays) = (paragraphs, stays);
+    pub fn queue<'a>(mut self, texts: impl IntoIterator<Item = &'a str>, stays: bool) -> Self {
+        self.queue = texts.into_iter().flat_map(paragraphs).collect();
+        self.queue_stays = stays;
         self
     }
     pub fn chips(mut self, chips: Vec<FileChip>) -> Self {
@@ -314,12 +421,7 @@ fn stop_tip(turn: bool, agents: usize) -> Option<String> {
     (agents > 0).then(|| format!("{what} {agents} agent{s}"))
 }
 
-fn send_button_full(busy: bool, quiet: bool) -> Div {
-    let (fill, ink) = if quiet {
-        (SEND_QUIET, SEND_QUIET_INK)
-    } else {
-        (BRICK, CREAM)
-    };
+fn send_button_full(busy: bool, fill: u32, ink: u32) -> Div {
     let mark = if busy {
         div()
             .size(u(11.))
@@ -340,7 +442,7 @@ fn send_button_full(busy: bool, quiet: bool) -> Div {
         .child(mark)
 }
 
-fn chip_row(chips: Vec<FileChip>, on: &Option<HitHandler>) -> Div {
+fn chip_row(chips: Vec<FileChip>, agent: AgentLook, on: &Option<HitHandler>) -> Div {
     div()
         .flex()
         .flex_wrap()
@@ -368,7 +470,7 @@ fn chip_row(chips: Vec<FileChip>, on: &Option<HitHandler>) -> Div {
                             on_press(x.id(("composer-chip-x", i)), ComposerHit::Press, &h)
                                 .debug_selector(move || format!("composer-chip-x-{i}"))
                                 .cursor_pointer()
-                                .hover(|s| s.bg(color(RAISED_BUTTON_FILL)))
+                                .hover(move |s| s.bg(color(agent.grey(RAISED_BUTTON_FILL))))
                                 .on_click(move |_, w, cx| h(ComposerHit::Chip(i), w, cx))
                                 .into_any_element()
                         }
@@ -406,7 +508,7 @@ fn chip_row(chips: Vec<FileChip>, on: &Option<HitHandler>) -> Div {
                         .pl(u(pad_left))
                         .pr(u(4.))
                         .rounded(u(6.))
-                        .bg(color(CONTROL_FILL))
+                        .bg(color(agent.grey(CHAT_CONTROL)))
                         .child(mark)
                         .child(
                             mono(TYPE_META, TEXT)
@@ -423,7 +525,20 @@ fn chip_row(chips: Vec<FileChip>, on: &Option<HitHandler>) -> Div {
 pub const QUEUE_EDIT_TIP: &str = "Edit (\u{2191} in an empty box)";
 pub const QUEUE_REMOVE_TIP: &str = "Remove";
 
-fn queue_tray(lines: Vec<SharedString>, stays: bool, on: &Option<HitHandler>) -> AnyElement {
+fn paragraphs(text: &str) -> Vec<SharedString> {
+    let text = clerse_math::doc::as_typed(text);
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let paragraphs = lines.split(|l| l.is_empty()).filter(|p| !p.is_empty());
+    paragraphs.map(|p| p.join(" ").into()).collect()
+}
+
+fn queue_tray(
+    lines: Vec<SharedString>,
+    stays: bool,
+    agent: AgentLook,
+    on: &Option<HitHandler>,
+) -> AnyElement {
+    let hover = color(agent.grey(RAISED_BUTTON_FILL));
     let more = lines.len().saturating_sub(QUEUE_LINES);
     let rows = div()
         .flex_1()
@@ -431,16 +546,24 @@ fn queue_tray(lines: Vec<SharedString>, stays: bool, on: &Option<HitHandler>) ->
         .flex()
         .flex_col()
         .gap(u(2.))
-        .children(lines.into_iter().take(QUEUE_LINES).map(|l| {
-            text(TYPE_BODY, TEXT_PROSE)
-                .line_height(gpui::relative(1.45))
-                .overflow_hidden()
-                .text_ellipsis()
-                .child(l)
-        }))
+        .children(
+            lines
+                .into_iter()
+                .take(QUEUE_LINES)
+                .enumerate()
+                .map(|(i, l)| {
+                    text(TYPE_BODY, TEXT_PROSE)
+                        .debug_selector(move || format!("queue-row-{i}"))
+                        .line_height(gpui::relative(1.45))
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(l)
+                }),
+        )
         .children((more > 0).then(|| {
             motion::play(
                 mono(TYPE_META, TEXT_PLACEHOLDER)
+                    .debug_selector(|| "queue-more".into())
                     .relative()
                     .child(format!("+{more} more")),
                 ("queue-more", more),
@@ -458,7 +581,7 @@ fn queue_tray(lines: Vec<SharedString>, stays: bool, on: &Option<HitHandler>) ->
         "queue-edit",
         ComposerHit::QueueEdit,
         on,
-        |s| s.bg(color(RAISED_BUTTON_FILL)).text_color(color(TEXT)),
+        move |s| s.bg(hover).text_color(color(TEXT)),
         Some(QUEUE_EDIT_TIP.into()),
     );
     let clear = clickable_tip(
@@ -477,7 +600,7 @@ fn queue_tray(lines: Vec<SharedString>, stays: bool, on: &Option<HitHandler>) ->
         "queue-clear",
         ComposerHit::QueueClear,
         on,
-        |s| s.bg(color(RAISED_BUTTON_FILL)),
+        move |s| s.bg(hover),
         Some(QUEUE_REMOVE_TIP.into()),
     );
     let tray = div()
@@ -491,7 +614,7 @@ fn queue_tray(lines: Vec<SharedString>, stays: bool, on: &Option<HitHandler>) ->
         .pr(u(12.))
         .py(u(11.))
         .border_b_1()
-        .border_color(color(WINDOW_HAIRLINE))
+        .border_color(color(agent.grey(CHAT_LINE)))
         .rounded_tr(u(14.))
         .child(
             mono(TYPE_SMALL_WINDOW, TEXT_PLACEHOLDER)
@@ -537,11 +660,11 @@ fn send_button(size: f32, icon_size: f32, radius: f32) -> Div {
         .child(icon(Icon::ArrowUp, u(icon_size), color(TEXT_HINT)))
 }
 
-fn mode_tag(mode: &str) -> Div {
+fn mode_tag(mode: &str, agent: AgentLook) -> Div {
     let (letter, fill, fg) = match mode {
-        "insert" | "add-project" => ("I", ACCENT, MODE_INSERT_TEXT),
+        "insert" | "add-project" => ("I", agent.colours().key, agent.colours().key_ink),
         "request" => ("R", MODE_REQUEST, MODE_REQUEST_TEXT),
-        _ => ("N", CONTROL_FILL, TEXT_SECONDARY),
+        _ => ("N", agent.grey(CHAT_CONTROL), TEXT_SECONDARY),
     };
     mono(TYPE_MODE_TAG, fg)
         .font_weight(WEIGHT_SEMIBOLD)
@@ -584,32 +707,50 @@ fn probe(cell: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
         .size_full()
 }
 
-#[derive(PartialEq)]
 struct Head {
     fill: u32,
+    agent: AgentLook,
     branch: SharedString,
     status: Option<ComposerStatus>,
+    on: Option<HitHandler>,
+}
+
+impl PartialEq for Head {
+    fn eq(&self, other: &Self) -> bool {
+        (self.fill, self.agent, self.on.is_some()) == (other.fill, other.agent, other.on.is_some())
+            && self.branch == other.branch
+            && self.status == other.status
+    }
 }
 
 fn head(shows: &Head, _: &mut Window, _: &mut App) -> AnyElement {
     let tab = folder_tab(COMPOSER_TAB_H, false)
+        .agent(shows.agent)
         .plain()
         .pad_left(10.)
         .pad_right(28.)
-        .child(mono(TYPE_META, TEXT).child(shows.branch.clone()));
-    let status = shows.status.as_ref();
+        .child(
+            mono(TYPE_META, TEXT)
+                .debug_selector(|| "composer-branch".into())
+                .max_w(u(CRUMB_BRANCH_MAX_W))
+                .truncate()
+                .child(shows.branch.clone()),
+        );
+    let beside_tab = (COMPOSER_TAB_H - TYPE_LABEL * STATUS_LINE) / 2.;
+    let status = |said: &ComposerStatus| {
+        let min_w = match said.tone {
+            Tone::AlsoOpen => ALSO_OPEN_MIN_W,
+            _ => 0.,
+        };
+        let row = status_row(said, shows.agent, &shows.on);
+        row.flex_1().min_w(u(min_w)).py(u(beside_tab))
+    };
     div()
         .flex()
-        .items_center()
-        .when(status.is_some(), |d| d.bg(color(shows.fill)))
-        .child(tab)
-        .children(status.map(|s| {
-            composer_status(status_words(&s.words, s.error))
-                .id("composer-status-tip")
-                .when(s.words.chars().count() > LONG_STATUS, |d| {
-                    d.tooltip(text_tip(s.words.clone()))
-                })
-        }))
+        .items_end()
+        .when(shows.status.is_some(), |d| d.bg(color(shows.fill)))
+        .child(div().flex_shrink_1().min_w_0().child(tab))
+        .children(shows.status.as_ref().map(status))
         .into_any_element()
 }
 
@@ -624,6 +765,8 @@ struct Controls {
     quiet: bool,
     off: bool,
     on: Option<HitHandler>,
+    folders: Option<Rc<[Folder]>>,
+    on_folder: Option<FolderHandler>,
     meter: Rc<Cell<Pixels>>,
 }
 
@@ -638,6 +781,7 @@ impl PartialEq for Controls {
             && self.context == other.context
             && self.model == other.model
             && self.effort == other.effort
+            && self.folders == other.folders
     }
 }
 
@@ -645,9 +789,12 @@ fn controls(
     st: &Controls,
     attach: Option<(Vec<PopoverRow>, Option<usize>)>,
     picker: Option<PickerView>,
+    folders_open: bool,
 ) -> Div {
-    let gap = |w: f32| div().flex_basis(u(w)).flex_shrink().min_w_0();
+    let gap = |w: f32| div().flex_basis(u(w)).flex_shrink_1().min_w_0();
     let (off, on) = (st.off, st.on.clone());
+    let agent = st.context.agent;
+    let hover = color(agent.grey(CHAT_CONTROL));
     let plus = clickable(
         div()
             .group("composer-attach")
@@ -665,7 +812,7 @@ fn controls(
         "composer-attach",
         ComposerHit::Attach,
         &on,
-        |s| s.bg(color(hover_fill(PILL))),
+        move |s| s.bg(hover),
     );
     let name = text(TYPE_LABEL, TEXT)
         .min_w_0()
@@ -705,7 +852,7 @@ fn controls(
         "composer-model",
         ComposerHit::Model,
         &on,
-        |s| s.bg(color(hover_fill(PILL))),
+        move |s| s.bg(hover),
         whole,
     );
     let ctx_tip = if st.context.label.is_empty() {
@@ -733,8 +880,13 @@ fn controls(
         .tooltip(text_tip(ctx_tip))
         .child(meter)
         .into_any_element();
+    let own = agent.colours();
+    let (fill, ink, hover) = match st.quiet {
+        true => (SEND_QUIET, SEND_QUIET_INK, SEND_QUIET),
+        false => (own.send, own.send_ink, own.send_hover),
+    };
     let send = pressable(
-        send_button_full(st.busy, st.quiet),
+        send_button_full(st.busy, fill, ink),
         if st.busy {
             "composer-stop"
         } else {
@@ -746,7 +898,7 @@ fn controls(
             ComposerHit::Send
         },
         &on,
-        |s| s.bg(color(if st.quiet { SEND_QUIET } else { SEND_HOVER })),
+        move |s| s.bg(color(hover)),
     );
     let send = match stop_tip(st.turn, st.agents).filter(|_| st.busy) {
         Some(tip) => div()
@@ -757,10 +909,11 @@ fn controls(
             .into_any_element(),
         None => send,
     };
-    let model = model_picker(model, picker, on.clone());
+    let model = model_picker(model, picker, agent, on.clone());
     let plus = match attach {
         Some((rows, cursor)) => {
             let mut p = popover("composer-attach-menu", plus, rows, cursor)
+                .agent(agent)
                 .width(ATTACH_MENU_W)
                 .nudge(ATTACH_MENU_NUDGE.0, ATTACH_MENU_NUDGE.1);
             if let Some(h) = &on {
@@ -773,6 +926,19 @@ fn controls(
         }
         None => plus,
     };
+    let folders = st.folders.clone().map(|folders| {
+        let pill = folder_pill("composer-folders", folders, folders_open, agent);
+        let pill = match st.on_folder.clone() {
+            Some(f) => pill.on_hit(move |hit, w, cx| f(hit, w, cx)),
+            None => pill,
+        };
+        let mut gives_way = div().flex().min_w(u(ICON_ONLY_W)).child(pill);
+        gives_way.style().flex_shrink = Some(PILL_GIVES_WAY);
+        match &on {
+            Some(on) => on_press(gives_way, ComposerHit::Press, on),
+            None => gives_way,
+        }
+    });
     let mode = st.mode.clone();
     let mode_tip = match mode.as_ref() {
         "insert" | "add-project" => "insert",
@@ -782,7 +948,7 @@ fn controls(
     let mode = div()
         .id("composer-mode")
         .tooltip(text_tip(mode_tip))
-        .child(mode_tag(&mode));
+        .child(mode_tag(&mode, agent));
     let row = Rc::new(Cell::new(Bounds::default()));
     div()
         .relative()
@@ -794,6 +960,7 @@ fn controls(
         .child(mode)
         .child(gap(12.))
         .child(plus)
+        .children(folders.map(|pill| [gap(12.), pill]).into_iter().flatten())
         .child(div().flex_1().min_w(u(8.)))
         .child(
             div()
@@ -816,6 +983,7 @@ impl RenderOnce for Composer {
         let on = self.on_hit.filter(|_| !off);
         let typing = st.mode.as_ref() == "insert";
         let ctx_open = matches!(&self.menu, Some((ComposerMenu::Context, _, _)));
+        let folders_open = matches!(&self.menu, Some((ComposerMenu::Folders, _, _)));
         let geo = window
             .use_keyed_state("composer-geo", cx, |_, _| Geo::default())
             .read(cx)
@@ -838,11 +1006,21 @@ impl RenderOnce for Composer {
         };
         let attach = match self.menu {
             Some((ComposerMenu::Attach, rows, cursor)) => Some((rows, cursor)),
-            Some((ComposerMenu::Context, ..)) | None => None,
+            Some((ComposerMenu::Context | ComposerMenu::Folders, ..)) | None => None,
         };
+        let kept_on = on.clone().map(|on| {
+            let through = |cell: Rc<std::cell::RefCell<HitHandler>>| -> HitHandler {
+                Rc::new(move |hit, w, cx| {
+                    let on = cell.borrow().clone();
+                    on(hit, w, cx);
+                })
+            };
+            newest_handler("composer-on".into(), on, through, window)
+        });
         let shows = Controls {
             mode: st.mode,
             context: ContextMeter {
+                agent: st.agent,
                 open: ctx_open,
                 ..st.context
             },
@@ -853,21 +1031,23 @@ impl RenderOnce for Composer {
             agents: st.agents,
             quiet: st.quiet,
             off,
-            on: on.clone().map(|on| {
-                let through = |cell: Rc<std::cell::RefCell<HitHandler>>| -> HitHandler {
+            on: kept_on.clone(),
+            folders: self.folders.as_ref().map(|(folders, _)| folders.clone()),
+            on_folder: self.folders.filter(|_| !off).map(|(_, on)| {
+                let through = |cell: Rc<std::cell::RefCell<FolderHandler>>| -> FolderHandler {
                     Rc::new(move |hit, w, cx| {
                         let on = cell.borrow().clone();
                         on(hit, w, cx);
                     })
                 };
-                newest_handler("composer-controls-on".into(), on, through, window)
+                newest_handler("composer-folders-on".into(), on, through, window)
             }),
             meter: geo.meter.clone(),
         };
-        let opened = (attach.is_some() || self.picker.is_some())
-            .then(|| controls(&shows, attach, self.picker).into_any_element());
+        let opened = (attach.is_some() || self.picker.is_some() || folders_open)
+            .then(|| controls(&shows, attach, self.picker, folders_open).into_any_element());
         let mut controls = gpui::kept("composer-controls", gpui::px(0.), shows, |shows, _, _| {
-            controls(shows, None, None).into_any_element()
+            controls(shows, None, None, false).into_any_element()
         });
         if let Some(opened) = opened {
             controls = controls.instead(opened);
@@ -877,14 +1057,16 @@ impl RenderOnce for Composer {
         let pad_bottom = way(COMPOSER_PAD_BOTTOM, EMPTY_PAD_BOTTOM);
         let head_shows = Head {
             fill: st.fill,
+            agent: st.agent,
             branch: st.branch,
             status: st.status.filter(|_| !suggesting),
+            on: kept_on,
         };
-        let wrong = (head_shows.status.clone()).filter(|s| empty && s.error);
-        let wrong = wrong.map(|s| {
+        let below = (head_shows.status.as_ref()).filter(|s| empty && s.tone != Tone::Said);
+        let below = below.map(|s| {
             let line = div().absolute().top(gpui::relative(1.)).left_0().right_0();
-            let line = line.pt(u(EMPTY_STATUS_GAP)).flex();
-            line.child(composer_status(status_words(&s.words, true)))
+            let line = line.pt(u(EMPTY_STATUS_GAP));
+            line.child(status_row(s, st.agent, &on))
         });
         div()
             .w_full()
@@ -910,6 +1092,7 @@ impl RenderOnce for Composer {
                                     offset: gpui::point(gpui::px(0.), gpui::px(8.)),
                                     blur_radius: gpui::px(26.),
                                     spread_radius: gpui::px(0.),
+                                    inset: false,
                                 },
                             ])
                         } else {
@@ -918,18 +1101,22 @@ impl RenderOnce for Composer {
                                 .rounded_bl(u(COMPOSER_RADIUS))
                         }
                     })
-                    .bg(color(if typing { PILL_FOCUS } else { PILL }))
+                    .bg(color(st.agent.grey(if typing {
+                        PILL_FOCUS
+                    } else {
+                        CHAT_BOX
+                    })))
                     .when(off, |d| d.cursor(gpui::CursorStyle::OperationNotAllowed))
                     .when_some(on.clone(), |d, on| on_press(d, ComposerHit::Type, &on))
                     .debug_selector(|| "composer-box".into())
                     .relative()
                     .child(probe(geo.boxed))
-                    .children(wrong)
+                    .children(below)
                     .children(
                         (!self.queue.is_empty())
-                            .then(|| queue_tray(self.queue, self.queue_stays, &on)),
+                            .then(|| queue_tray(self.queue, self.queue_stays, st.agent, &on)),
                     )
-                    .children((!self.chips.is_empty()).then(|| chip_row(self.chips, &on)))
+                    .children((!self.chips.is_empty()).then(|| chip_row(self.chips, st.agent, &on)))
                     .children(self.cue.map(composer_cue))
                     .child(
                         div()
@@ -945,6 +1132,7 @@ impl RenderOnce for Composer {
                     .children(self.context.filter(|_| ctx_open).map(|data| {
                         let mut popup =
                             context_popup("composer-context-menu", data, ctx_open, ctx_at)
+                                .agent(st.agent)
                                 .foot(ctx_foot);
                         if let Some(h) = &on {
                             let h = h.clone();
@@ -967,6 +1155,12 @@ impl RenderOnce for Composer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_queued_formula_shows_as_it_was_typed() {
+        let rows = paragraphs("so \\(x^2\\)\nis\n\nnext $5");
+        assert_eq!(rows, ["so x^2 is", "next $5"]);
+    }
 
     #[test]
     fn stop_names_what_else_it_ends() {

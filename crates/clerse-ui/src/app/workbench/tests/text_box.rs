@@ -112,7 +112,7 @@ fn enter_before_the_branch_is_there_sends_in_the_branch(cx: &mut TestAppContext)
     let ev = Event::NodeCreated { node: head.clone() };
     incoming(&wb, cx, Incoming::msg(ServerMsg::event(ev)));
     cx.simulate_input("!");
-    assert_eq!(sent(&wb, cx), []);
+    assert_eq!(goes_out(&wb, cx), []);
     answer(&wb, cx, &made, Ok(json!(head)));
     let calls = sent(&wb, cx);
     assert_eq!(turns(&calls), [(5, format!("{ASKED} now\n\nand"))]);
@@ -216,6 +216,7 @@ fn every_new_line_has_the_keys_from_the_start(cx: &mut TestAppContext) {
         content: Default::default(),
         created_at: 0,
         branch_node_id: branch,
+        view_id: None,
     };
     for (how, refuse) in ["chat", "b", "aside"]
         .into_iter()
@@ -386,6 +387,214 @@ fn what_is_typed_after_new_note_is_in_the_note(cx: &mut TestAppContext) {
     }
 }
 
+fn asks_for_a_note(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    let row = crate::app::ui_state::AttachRow::Note;
+    wb.update_in(cx, |t, w, cx| t.attach_row(row, w, cx));
+    draw(cx);
+}
+
+fn note_words(wb: &Entity<Workbench>, cx: &mut VisualTestContext, view: i64) -> Option<String> {
+    let win = crate::viewer::view_win(view);
+    wb.read_with(cx, |t, cx| t.windows[&win].read(cx).note_text(cx))
+}
+
+#[gpui::test]
+fn new_note_in_full_screen_shows_the_note_and_it_takes_the_words(cx: &mut TestAppContext) {
+    for out_of_sight in [false, true] {
+        let (wb, cx) = open_said(cx);
+        if out_of_sight {
+            asks_for_a_note(&wb, cx);
+            let first = asks(&wb, cx);
+            let Call::ViewCreate { item, .. } = &first else {
+                panic!("{first:?}")
+            };
+            answer(&wb, cx, &first, Ok(json!(a_view(3, item.clone()))));
+            wb.update(cx, |t, cx| {
+                let chat = t.scene.windows.iter().find(|w| w.id == 1).unwrap().rect;
+                let c = t.last_canvas.unwrap();
+                let right = c.x + c.w - (chat.x + chat.w) * 0.8;
+                t.glide_camera((right, c.y - chat.y * 0.8), 0.8, cx);
+            });
+            camera_saved(&wb, cx);
+        }
+        wb.update_in(cx, |t, w, cx| t.type_in(1, w, cx));
+        cx.simulate_input("old");
+        assert_eq!(boxed(&wb, cx).1, "old");
+        super::expand::full_screen(&wb, cx);
+        sent(&wb, cx);
+        asks_for_a_note(&wb, cx);
+        let expanded = wb.read_with(cx, |t, _| t.scene.expanded.is_some());
+        assert!(!expanded, "the note is on the canvas: {out_of_sight}");
+        let made = asks(&wb, cx);
+        let Call::ViewCreate { item, .. } = &made else {
+            panic!("{made:?}")
+        };
+        cx.simulate_input("some words");
+        cx.simulate_keystrokes("enter");
+        answer(&wb, cx, &made, Ok(json!(a_view(4, item.clone()))));
+        cx.simulate_input("more");
+        assert_eq!(
+            note_words(&wb, cx, 4).as_deref(),
+            Some("some words\nmore"),
+            "{out_of_sight}"
+        );
+        assert_eq!(boxed(&wb, cx).1, "old", "{out_of_sight}");
+        let (note, seen) = wb.read_with(cx, |t, _| {
+            let note = crate::viewer::view_win(4);
+            let note = t.scene.windows.iter().find(|w| w.id == note).unwrap().rect;
+            (note, t.target_camera().visible(t.last_canvas.unwrap()))
+        });
+        assert!(
+            seen.x <= note.x
+                && seen.y <= note.y
+                && note.x + note.w <= seen.x + seen.w
+                && note.y + note.h <= seen.y + seen.h,
+            "{out_of_sight}: {note:?} in {seen:?}"
+        );
+        let calls = sent(&wb, cx);
+        assert!(turns(&calls).is_empty(), "{calls:?}");
+    }
+}
+
+const OWN_DRAFT: &str = "my unsent draft";
+
+fn waits_for_a_note(
+    cx: &mut TestAppContext,
+    full: bool,
+) -> (Entity<Workbench>, &mut VisualTestContext, Call) {
+    let (wb, cx) = open_said(cx);
+    wb.update_in(cx, |t, w, cx| t.type_in(1, w, cx));
+    cx.simulate_input(OWN_DRAFT);
+    if full {
+        super::expand::full_screen(&wb, cx);
+        sent(&wb, cx);
+    }
+    asks_for_a_note(&wb, cx);
+    let made = asks(&wb, cx);
+    (wb, cx, made)
+}
+
+fn the_daemon_says(
+    said: &[&str],
+    made: &Call,
+    wb: &Entity<Workbench>,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    let Call::ViewCreate { item, .. } = made else {
+        panic!("{made:?}")
+    };
+    let view = a_view(4, item.clone());
+    wb.update(cx, |t, cx| {
+        t.with_live(window, cx, |l| {
+            for what in said {
+                match *what {
+                    "event" => l.model.apply(Event::ViewUpdated { view: view.clone() }),
+                    "answer" => {
+                        let next = l.model.on_response(made, Ok(json!(view)));
+                        l.send_all(next);
+                    }
+                    _ => panic!("{what}"),
+                }
+            }
+        });
+        cx.notify();
+    });
+}
+
+#[gpui::test]
+fn a_letter_typed_before_the_frame_that_opens_a_note_goes_to_the_note(cx: &mut TestAppContext) {
+    let cases: [(bool, &[&str], &[&str]); 4] = [
+        (false, &["event"], &["answer"]),
+        (true, &["event"], &["answer"]),
+        (false, &["answer"], &["event"]),
+        (false, &[], &["event", "answer"]),
+    ];
+    for ((full, before, with_the_letter), words) in
+        cases.into_iter().flat_map(|c| [(c, ""), (c, "a word ")])
+    {
+        let (wb, cx, made) = waits_for_a_note(cx, full);
+        cx.simulate_input(words);
+        cx.update(|w, cx| the_daemon_says(before, &made, &wb, w, cx));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        draw(cx);
+        cx.update(|w, cx| {
+            the_daemon_says(with_the_letter, &made, &wb, w, cx);
+            w.dispatch_keystroke(gpui::Keystroke::parse("x").unwrap(), cx);
+        });
+        cx.simulate_input("yz");
+        let case = format!("{words:?}, {before:?}, {with_the_letter:?}, full screen: {full}");
+        let note = note_words(&wb, cx, 4);
+        assert_eq!(note, Some(format!("{words}xyz")), "{case}");
+        assert_eq!(boxed(&wb, cx).1, OWN_DRAFT, "{case}");
+    }
+}
+
+fn once_effects_are_done(
+    rounds: usize,
+    window: &Window,
+    cx: &mut gpui::App,
+    look: impl FnOnce(&mut Window, &mut gpui::App) + 'static,
+) {
+    window.defer(cx, move |w, cx| match rounds {
+        0 => look(w, cx),
+        _ => once_effects_are_done(rounds - 1, w, cx, look),
+    });
+}
+
+#[gpui::test]
+fn a_new_note_is_drawn_with_the_keys_in_the_step_that_gives_them(cx: &mut TestAppContext) {
+    for event_first in [false, true] {
+        let (wb, cx, made) = waits_for_a_note(cx, false);
+        if event_first {
+            cx.update(|w, cx| the_daemon_says(&["event"], &made, &wb, w, cx));
+        }
+        let seen = Rc::new(std::cell::Cell::new(None));
+        cx.update(|w, cx| {
+            the_daemon_says(&["answer"], &made, &wb, w, cx);
+            w.draw(cx).clear(cx);
+            let (seen, wb, before) = (seen.clone(), wb.clone(), w.draw_counters().draws);
+            once_effects_are_done(8, w, cx, move |w, cx| {
+                let has_keys = wb.read(cx).note_focused(w, cx);
+                seen.set(Some((has_keys, w.draw_counters().draws - before)));
+            });
+        });
+        assert_eq!(seen.get(), Some((true, 1)), "event first: {event_first}");
+    }
+}
+
+#[gpui::test]
+fn a_note_that_cannot_be_made_leaves_the_chat_in_full_screen(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    super::expand::full_screen(&wb, cx);
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.connected = false);
+    asks_for_a_note(&wb, cx);
+    assert!(wb.read_with(cx, |t, _| t.scene.expanded.is_some()));
+}
+
+#[gpui::test]
+fn full_screen_before_the_new_note_is_there_gives_the_chat_the_keys(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("old");
+    asks_for_a_note(&wb, cx);
+    let made = asks(&wb, cx);
+    let Call::ViewCreate { item, .. } = &made else {
+        panic!("{made:?}")
+    };
+    cx.simulate_input("for the note");
+    super::expand::full_screen(&wb, cx);
+    assert_eq!(boxed(&wb, cx).1, "old");
+    answer(&wb, cx, &made, Ok(json!(a_view(3, item.clone()))));
+    cx.simulate_input("er");
+    assert_eq!(boxed(&wb, cx).1, "older");
+    assert!(wb.read_with(cx, |t, _| t.scene.expanded.is_some()));
+    let calls = sent(&wb, cx);
+    let saved = |c: &Call| matches!(c, Call::ViewUpdate { item: Some(i), .. } if i.text.as_deref() == Some("for the note"));
+    assert!(calls.iter().any(saved), "{calls:?}");
+}
+
 #[gpui::test]
 fn a_new_note_is_the_one_its_answer_names(cx: &mut TestAppContext) {
     for own_first in [false, true] {
@@ -513,6 +722,7 @@ fn picked_files_are_for_the_chat_that_asked(cx: &mut TestAppContext) {
             project: Some(1),
         };
         wb.update_in(cx, |t, w, cx| t.attach_for(to, &paths, images_only, w, cx));
+        draw(cx);
     };
     picked(cx, &["a.txt"], false);
     wb.update_in(cx, |t, w, cx| t.type_in(4, w, cx));
@@ -520,11 +730,13 @@ fn picked_files_are_for_the_chat_that_asked(cx: &mut TestAppContext) {
     picked(cx, &["a.txt", "b.txt"], false);
     assert_eq!(files_of(&wb, cx, 1), ["a.txt", "b.txt"], "each once");
     picked(cx, &["c.txt"], true);
-    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
-    assert!(status.contains("c.txt: not an image"), "{status}");
+    assert_eq!(super::refused::told(&wb, cx), None, "it is for chat 1");
     assert_eq!(files_of(&wb, cx, 1), ["a.txt", "b.txt"]);
     assert_eq!(files_of(&wb, cx, 4), [""; 0]);
     assert_eq!(boxed(&wb, cx), (Some(4), "other".into(), 5));
+    wb.update_in(cx, |t, w, cx| t.type_in(1, w, cx));
+    let told = super::refused::told(&wb, cx);
+    assert_eq!(told.as_deref(), Some("c.txt is not an image"));
 }
 
 #[gpui::test]
@@ -566,6 +778,7 @@ fn a_message_sent_early_is_the_same_as_one_sent_in_the_branch(cx: &mut TestAppCo
         cx.simulate_input(" now");
         let files = std::slice::from_ref(&file);
         wb.update_in(cx, |t, w, cx| t.attach_paths(files, false, w, cx));
+        draw(cx);
         cx.simulate_keystrokes("enter");
         if leave {
             click_on(cx, "box-1");
@@ -597,6 +810,243 @@ fn a_message_sent_early_is_the_same_as_one_sent_in_the_branch(cx: &mut TestAppCo
     assert_eq!(send(false, true), at_once);
 }
 
+fn press(cx: &mut VisualTestContext, keys: &'static str) {
+    for key in keys.split(' ') {
+        let key = gpui::Keystroke::parse(key).unwrap();
+        cx.update(|w, cx| w.dispatch_keystroke(key, cx));
+    }
+}
+
+fn typed_now(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
+    wb.read_with(cx, |t, cx| t.input.read(cx).text().to_string())
+}
+
+fn attached_now(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<(String, String)> {
+    wb.read_with(cx, |t, _| {
+        let files = t.live_ref().unwrap().model.attachments.iter();
+        files.map(|f| (f.name.clone(), f.data.clone())).collect()
+    })
+}
+
+fn attach_unread(wb: &Entity<Workbench>, cx: &mut VisualTestContext, path: &std::path::Path) {
+    wb.update_in(cx, |t, w, cx| {
+        t.attach_paths(&[path.to_path_buf()], false, w, cx);
+    });
+}
+
+fn read_off_the_window(cx: &mut VisualTestContext, path: &std::path::Path) {
+    std::fs::write(path, "written after the typing").unwrap();
+    while cx.dispatcher.tick(true) {}
+    std::fs::remove_file(path).unwrap();
+}
+
+fn sent_with_files(calls: &[Call]) -> Vec<(NodeId, &str, Vec<&str>)> {
+    (calls.iter())
+        .filter_map(|c| match c {
+            Call::TurnSend {
+                node_id,
+                prompt,
+                attachments,
+                ..
+            } => {
+                let names = attachments.iter().map(|a| a.name.as_str()).collect();
+                Some((*node_id, prompt.as_str(), names))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum To {
+    IdleChat,
+    BusyChat,
+    BranchOnItsWay,
+    FirstChat,
+}
+
+#[gpui::test]
+fn enter_while_a_file_is_read_leaves_the_message_in_its_box(cx: &mut TestAppContext) {
+    for to in [
+        To::IdleChat,
+        To::BusyChat,
+        To::BranchOnItsWay,
+        To::FirstChat,
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = a_file(&dir, "a.txt");
+        let (wb, cx) = match to {
+            To::FirstChat => super::unsent::app(cx, vec![]),
+            _ => open_said(cx),
+        };
+        if to == To::BusyChat {
+            let runs = Event::AssistantDelta {
+                node_id: 2,
+                text: "wor".into(),
+                offset: None,
+            };
+            incoming(&wb, cx, Incoming::msg(ServerMsg::event(runs)));
+        }
+        let branch = (to == To::BranchOnItsWay).then(|| branch_asked(&wb, cx));
+        if branch.is_none() {
+            cx.simulate_keystrokes("enter");
+        }
+        draw(cx);
+        sent(&wb, cx);
+
+        attach_unread(&wb, cx, &file);
+        let before = typed_now(&wb, cx);
+        press(cx, "l o o k");
+        let text = before + "look";
+        assert_eq!(typed_now(&wb, cx), text, "{to:?}");
+        read_off_the_window(cx, &file);
+        press(cx, "enter");
+        assert_eq!(sent(&wb, cx), [], "{to:?}: not without its file");
+        assert_eq!(typed_now(&wb, cx), text, "{to:?}");
+        assert_eq!(attached_now(&wb, cx), [], "{to:?}: the reader is held back");
+        let says = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+        assert!(says.contains("not sent"), "{to:?}: {says}");
+
+        draw(cx);
+        let there = ("a.txt".into(), "written after the typing".into());
+        assert_eq!(attached_now(&wb, cx), [there], "{to:?}");
+        assert_eq!(sent(&wb, cx), [], "{to:?}: nothing goes by itself");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(typed_now(&wb, cx), "", "{to:?}");
+        let mut calls = sent(&wb, cx);
+        let node = match to {
+            To::IdleChat => 2,
+            To::BusyChat => {
+                turn_ends(&wb, cx, super::held::done_at(2));
+                2
+            }
+            To::BranchOnItsWay => {
+                answer(&wb, cx, &branch.unwrap(), Ok(json!(new_line(5, Some(1)))));
+                5
+            }
+            To::FirstChat => {
+                let made = calls
+                    .iter()
+                    .find(|c| matches!(c, Call::BranchCreate { .. }));
+                answer(&wb, cx, made.unwrap(), Ok(json!(new_line(9, None))));
+                9
+            }
+        };
+        calls.extend(sent(&wb, cx));
+        let all = [(node, text.as_str(), vec!["a.txt"])];
+        assert_eq!(sent_with_files(&calls), all, "{to:?}");
+    }
+}
+
+#[gpui::test]
+fn files_are_attached_in_the_order_they_came(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (wb, cx) = open_both(cx);
+    let (a, b, c) = (
+        a_file(&dir, "a.txt"),
+        a_file(&dir, "b.txt"),
+        a_file(&dir, "c.txt"),
+    );
+    for file in [&a, &b, &c] {
+        attach_unread(&wb, cx, file);
+    }
+    draw(cx);
+    assert_eq!(files_of(&wb, cx, 1), ["a.txt", "b.txt", "c.txt"]);
+}
+
+#[gpui::test]
+fn a_file_dropped_twice_at_once_says_so(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (wb, cx) = open_both(cx);
+    let twice = [a_file(&dir, "a.txt"), a_file(&dir, "a.txt")];
+    wb.update_in(cx, |t, w, cx| t.attach_paths(&twice, false, w, cx));
+    draw(cx);
+    assert_eq!(files_of(&wb, cx, 1), ["a.txt"]);
+    let says = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert_eq!(says, "a.txt is already attached");
+}
+
+#[gpui::test]
+fn a_good_file_leaves_the_error_of_the_one_dropped_before_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (wb, cx) = open_both(cx);
+    attach_unread(&wb, cx, &dir.path().join("gone.txt"));
+    attach_unread(&wb, cx, &a_file(&dir, "a.txt"));
+    draw(cx);
+    assert_eq!(files_of(&wb, cx, 1), ["a.txt"]);
+    let says = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert!(says.contains("gone.txt"), "{says:?}");
+}
+
+#[gpui::test]
+fn a_file_that_arrives_leaves_the_error_of_another_chat(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (wb, cx) = open_both(cx);
+    attach_unread(&wb, cx, &a_file(&dir, "a.txt"));
+    wb.update_in(cx, |t, w, cx| {
+        t.type_in(4, w, cx);
+        t.attach_note("chat 4 failed".into(), w, cx);
+    });
+    assert_eq!(attached_now(&wb, cx), [], "the file is not read yet");
+    draw(cx);
+    assert_eq!(files_of(&wb, cx, 1), ["a.txt"]);
+    assert_eq!(files_of(&wb, cx, 4), [""; 0]);
+    let says = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert_eq!(says, "chat 4 failed");
+}
+
+#[gpui::test]
+fn a_file_goes_to_its_own_box_when_the_user_went_on(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = a_file(&dir, "a.txt");
+    let (wb, cx) = open_both(cx);
+    cx.simulate_keystrokes("enter");
+    attach_unread(&wb, cx, &file);
+    press(cx, "l o o k");
+    wb.update_in(cx, |t, w, cx| t.type_in(4, w, cx));
+    press(cx, "h i enter");
+    let calls = sent(&wb, cx);
+    assert_eq!(turns(&calls), [(5, "hi".into())], "this box has no file");
+    read_off_the_window(cx, &file);
+    draw(cx);
+    assert_eq!(files_of(&wb, cx, 1), ["a.txt"]);
+    assert_eq!(draft_of(&wb, cx, 1), "look");
+    assert_eq!(files_of(&wb, cx, 4), [""; 0]);
+}
+
+#[gpui::test]
+fn a_file_read_while_a_note_opens_goes_to_the_chat_it_was_made_from(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (wb, cx) = open_with_views(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    click_on(cx, "views-win-add");
+    sent(&wb, cx);
+    let menu = wb.read_with(cx, |t, _| t.views_menu).unwrap();
+    wb.update_in(cx, |t, w, cx| t.views_menu_pick(menu, 0, w, cx));
+    draw(cx);
+    let calls = sent(&wb, cx);
+    let [made @ Call::ViewCreate { item, .. }] = &calls[..] else {
+        panic!("{calls:?}")
+    };
+    attach_unread(&wb, cx, &a_file(&dir, "a.txt"));
+    let there = json!(a_view(9, item.clone()));
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let next = l.model.on_response(made, Ok(there));
+            l.send_all(next);
+        });
+    });
+    for _ in 0..3 {
+        cx.update(|w, _| w.refresh());
+    }
+    let waits = wb.read_with(cx, |t, _| {
+        t.live_ref().unwrap().model.coming.typing().is_some()
+    });
+    assert!(!waits, "the note is open before the file is read");
+    draw(cx);
+    assert_eq!(files_of(&wb, cx, 1), ["a.txt"]);
+}
+
 #[gpui::test]
 fn a_note_made_in_a_views_window_has_the_keys_from_the_click_on(cx: &mut TestAppContext) {
     for heard in [false, true] {
@@ -625,4 +1075,12 @@ fn a_note_made_in_a_views_window_has_the_keys_from_the_click_on(cx: &mut TestApp
         assert_eq!(note.as_deref(), Some("first line"), "heard: {heard}");
         assert_eq!(boxed(&wb, cx).1, "");
     }
+}
+
+#[gpui::test]
+fn ctrl_home_and_ctrl_end_go_to_the_ends_of_the_message(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_keystrokes("i");
+    draw(cx);
+    to_the_ends_of_the_text(cx, |cx| typed_now(&wb, cx));
 }

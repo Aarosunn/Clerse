@@ -8,6 +8,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+clerse-math.workspace = true
 clerse-protocol.workspace = true
 directories.workspace = true
 serde.workspace = true
@@ -19,11 +20,13 @@ ignore = "0.4"
 # The files a yes about a folder counts for are known by their hash (RustCrypto, MIT/Apache).
 sha2 = "0.10"
 base64 = "0.22"
+shlex = "1.3"
 
 # Signals to a process group and to single processes; `nix` would pull a much bigger API for it.
 libc = "0.2"
 
 [dev-dependencies]
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
+rustix = { version = "1", features = ["fs"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

@@ -1,6 +1,6 @@
 //! The view of the app (ADR 0004, "Who owns input"): a fixture's scene, or live from the model.
 
-use std::{cell::RefCell, collections::HashMap, collections::HashSet, rc::Rc};
+use std::{collections::HashMap, collections::HashSet, rc::Rc};
 
 use clerse_protocol::NodeId;
 use clerse_theme::{
@@ -11,8 +11,8 @@ use clerse_theme::{
 };
 use gpui::{
     AnyElement, App, Context, CursorStyle, Entity, FocusHandle, Focusable, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
-    ScrollWheelEvent, Task, Window, div, point, prelude::*, px,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, ScrollEvent,
+    Task, Window, div, point, prelude::*, px,
 };
 
 use super::chrome;
@@ -23,17 +23,18 @@ use crate::args::Start;
 use crate::canvas::camera::{Glide, Target};
 use crate::canvas::drag::HoldEnd;
 use crate::canvas::fit;
-use crate::canvas::paint::{Camera, LastOffsets, RouteCache, World, canvas, size_f};
+use crate::canvas::paint::{Camera, World, canvas, size_f};
 use crate::canvas::scene::{Body, Composer, Item, Rect, Scene, WinId};
 use crate::canvas::select::{drawn_rects, message_order, select_window, window_views};
 use crate::chat::connection;
 use crate::chat::input::{HistoryStep, Submitted, TextInput};
 use crate::chat::live::{self, Live, unix_ms};
-use crate::chat::note_editor::{CopyNothing, NoteEditor, PasteFiles, chat_box};
+use crate::chat::note_editor::{CopyNothing, NoteEditor, NoteEvent, PasteFiles, chat_box};
 use crate::chat::splash::{Splash, SplashPhase};
 use crate::chat::stream::Stream;
-use crate::chat::window::{Anchor, Anchors, EventHandler, ThreadWindow, WinEvent};
+use crate::chat::window::{EventHandler, ThreadWindow, WinEvent};
 use crate::derive::{EMPTY_WIN, derive};
+use crate::state::elsewhere::Elsewhere;
 use crate::state::shells::ShellAnswer;
 use crate::state::{Mode, Model, View};
 pub(crate) use about::{AboutEdit, AboutEnd};
@@ -110,15 +111,16 @@ pub struct Workbench {
     pub(crate) in_box: bool,
     pub path_input: Entity<TextInput>,
     pub(crate) input_win: Option<WinId>,
-    pub(crate) anchors: Anchors,
-    pub(crate) last: LastOffsets,
-    pub(crate) routes: RouteCache,
     pub(crate) cut_lines: HashMap<WinId, f64>,
     pub(crate) drafts: HashMap<WinId, crate::chat::queue::Message>,
     pub(crate) composer_win: Option<WinId>,
+    pub(crate) describing: describing::Describing,
     pub(crate) refused_words_back_at: Option<f64>,
     pub(crate) workspace: Option<clerse_protocol::ProjectId>,
     open_file_pickers: Vec<Rc<std::cell::Cell<BoxAt>>>,
+    files_in_reading: Vec<Rc<text_box::Reading>>,
+    pub(crate) newest_drop: u64,
+    pub(crate) refused_drop: Option<crate::chat::RefusedDrop>,
     pub(crate) left: HashMap<clerse_protocol::ProjectId, Left>,
     pub(crate) kept: unsent::Kept,
     pub(crate) history: HashMap<WinId, crate::chat::SentHistory>,
@@ -130,15 +132,17 @@ pub struct Workbench {
     pub(crate) clicked: bool,
     pub(crate) drag: Option<Point<Pixels>>,
     pub(crate) win_hold: Option<crate::canvas::drag::Hold>,
+    pub(crate) room: crate::canvas::room::Room,
     pub(crate) suppress_head_click: bool,
     from_hub: bool,
     pub(crate) cam_pending: Option<(f32, f32, f32)>,
     pub(crate) switcher: Option<usize>,
+    pub(crate) switcher_closed: Vec<crate::state::away::AwayChat>,
     pub(crate) switcher_keyed: bool,
     pub(crate) switcher_opened_at: f64,
     pub(crate) carrying: Option<crate::canvas::carrying::Carrying>,
     pub(crate) tab_places: crate::views::window::TabPlaces,
-    pub(crate) box_fade: Option<(Rect, f64)>,
+    pub(crate) box_fade: Option<crate::canvas::carry::BoxFade>,
     pub(crate) arriving: Option<crate::canvas::carrying::Arriving>,
     pub(crate) mid_drag: Option<Point<Pixels>>,
     pub(crate) space_held: bool,
@@ -171,10 +175,13 @@ pub struct Workbench {
     splash_first: bool,
     splash_redraw: motion::Redraw,
     splash_keys: Option<gpui::Subscription>,
-    _tasks: Vec<Task<()>>,
+    pub(crate) _tasks: Vec<Task<()>>,
+    pub(crate) looking_at_docked_files: Option<Task<()>>,
+    pub(crate) read_docked_file: crate::views::docked::ReadFile,
     pub(crate) note_saves: crate::viewer::NoteSaves,
     pub(crate) typed_when_cleared: Option<String>,
-    card_grace_timer: bool,
+    guard_watched: bool,
+    _guard_keys: gpui::Subscription,
     pub(crate) note_timer: Option<Task<()>>,
     pub(crate) thumbs: Vec<crate::chat::thumbs::Thumb>,
     pub(crate) pictures: Entity<crate::chat::pictures::SentPictures>,
@@ -251,11 +258,15 @@ impl Workbench {
         model.system_tz = true;
         model.tz = crate::hub::live::when::Tz::system();
         let mut this = Self::with_model(model, window, cx);
-        this._tasks = vec![
+        this._tasks.extend([
             connection::run_connection(window, cx),
             connection::run_ticker(window, cx),
-        ];
-        this.keep_unsent_in(super::unsent::dir(), window, cx);
+        ]);
+        this.keep_unsent_with(
+            super::unsent::Keeper::start(super::unsent::dir()),
+            window,
+            cx,
+        );
         this.show_splash(cx);
         this
     }
@@ -315,6 +326,7 @@ impl Workbench {
             expanded: None,
         };
         let mut this = Self::build(empty, Source::Live(Box::new(l)), window, cx);
+        this.work_for_docked_turns(window, cx);
         this.refresh(cx);
         this
     }
@@ -342,9 +354,23 @@ impl Workbench {
             }
         })
         .detach();
+        cx.subscribe(&input, |t, input, e: &NoteEvent, cx| {
+            let some = !input.read(cx).text().is_empty();
+            if matches!(e, NoteEvent::Edited)
+                && let Some(l) = t.live_mut()
+            {
+                l.ask_elsewhere(|e, now| e.typed(some, now));
+            }
+        })
+        .detach();
         cx.observe_in(&input, window, |t, _, w, cx| {
             t.kept.changed = true;
+            t.typing_ends_refused_drop(cx);
             t.slash_update(w, cx);
+            let some = !t.input.read(cx).text().is_empty();
+            if let Some(l) = t.live_mut() {
+                l.model.elsewhere.box_holds(some);
+            }
             if (t.live_ref()).is_some_and(|l| l.model.coming.typing().is_some()) {
                 t.sync(cx);
             }
@@ -387,12 +413,14 @@ impl Workbench {
             t.in_front = w.is_window_active();
             if !t.in_front {
                 t.carry_home(cx);
+            } else if let Some(l) = t.live_mut() {
+                l.ask_elsewhere(Elsewhere::ask);
             }
         })
         .detach();
         Self::hear_link_presses(cx);
         let focus = cx.focus_handle();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         Workbench {
             scene,
             focus,
@@ -409,17 +437,18 @@ impl Workbench {
             perm_reply: None,
             in_box: false,
             path_input,
-            anchors: Rc::default(),
-            last: Rc::new(RefCell::new(HashMap::new())),
-            routes: Rc::default(),
             cut_lines: HashMap::new(),
             drafts: HashMap::new(),
             queue: Default::default(),
             queue_slide: HashMap::new(),
             composer_win: None,
+            describing: Default::default(),
             refused_words_back_at: None,
             workspace: None,
             open_file_pickers: vec![],
+            files_in_reading: vec![],
+            newest_drop: 0,
+            refused_drop: None,
             left: HashMap::new(),
             kept: Default::default(),
             history: HashMap::new(),
@@ -429,10 +458,12 @@ impl Workbench {
             clicked: false,
             drag: None,
             win_hold: None,
+            room: Default::default(),
             suppress_head_click: false,
             from_hub: false,
             cam_pending: None,
             switcher: None,
+            switcher_closed: vec![],
             switcher_keyed: false,
             switcher_opened_at: 0.,
             carrying: None,
@@ -478,9 +509,12 @@ impl Workbench {
             splash_redraw: motion::Redraw::default(),
             splash_keys: None,
             _tasks: vec![],
+            looking_at_docked_files: None,
+            read_docked_file: crate::views::docked::read_file,
             note_saves: Default::default(),
             typed_when_cleared: None,
-            card_grace_timer: false,
+            guard_watched: false,
+            _guard_keys: Self::guard_hears_keys_before_bindings(cx),
             note_timer: None,
             thumbs: vec![],
             pictures,
@@ -578,6 +612,7 @@ use crate::canvas::scene::Win;
 mod about;
 mod attempts;
 mod clicks;
+mod describing;
 mod held;
 mod jump;
 mod keys_at;
@@ -590,6 +625,7 @@ mod routing;
 mod side;
 mod sync;
 mod text_box;
+pub(crate) use text_box::Dropped;
 mod unsent;
 mod versions;
 
@@ -600,32 +636,58 @@ impl Focusable for Workbench {
 }
 
 impl Workbench {
-    fn map_card_keys(&mut self, cx: &mut Context<Self>) {
-        if !gpui::marks_on() {
-            return;
+    pub(super) fn external_file_drop(
+        on: gpui::WeakEntity<Self>,
+    ) -> impl Fn(&gpui::ExternalPaths, &mut Window, &mut App) + 'static {
+        move |paths, w, cx| {
+            if let Some(workbench) = on.upgrade() {
+                workbench.update(cx, |t, cx| t.attach_paths(paths.paths(), false, w, cx));
+            }
         }
+    }
+
+    fn watch_card_keys(&mut self, cx: &mut Context<Self>) {
         let Some(l) = self.live_ref() else {
             return;
         };
-        let front = l.model.front_request().is_some();
-        let grace = l.guard.blocks(l.now_ms());
-        super::ui_map::card_takes_keys(front && !grace);
-        if grace && !self.card_grace_timer {
-            self.card_grace_timer = true;
-            cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(
-                        crate::state::MODAL_GRACE_MS,
-                    ))
-                    .await;
-                this.update(cx, |t, cx| {
-                    t.card_grace_timer = false;
-                    cx.notify();
-                })
-                .ok();
-            })
-            .detach();
+        let blocked = l.guard_blocks();
+        if gpui::marks_on() {
+            super::ui_map::card_takes_keys(l.model.front_request().is_some() && !blocked);
         }
+        if !blocked || self.guard_watched {
+            return;
+        }
+        self.guard_watched = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(crate::chat::live::GUARD_LOOK)
+                    .await;
+                let blocked = this.update(cx, |t, cx| {
+                    t.guard_watched = t.live_mut().is_some_and(Live::watch_guard);
+                    if !t.guard_watched && gpui::marks_on() {
+                        cx.notify();
+                    }
+                    t.guard_watched
+                });
+                if !matches!(blocked, Ok(true)) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn guard_hears_keys_before_bindings(cx: &mut Context<Self>) -> gpui::Subscription {
+        let wb = cx.entity().downgrade();
+        cx.intercept_keystrokes(move |_, _, cx| {
+            wb.update(cx, |t, _| {
+                if let Some(l) = t.live_mut() {
+                    l.key_pressed();
+                }
+            })
+            .ok();
+        })
     }
 }
 
@@ -634,6 +696,7 @@ impl Render for Workbench {
         let started = (self.live_ref().is_some_and(|l| l.stats.is_some())
             || self.fixture_stats.is_some())
         .then(std::time::Instant::now);
+        self.make_room(window);
         self.refresh(cx);
         if self.live_ref().is_some_and(|l| l.model.keys_to_box) {
             self.follow_model(window, cx);
@@ -646,7 +709,7 @@ impl Render for Workbench {
         self.names_back(window, cx);
         self.unsent_back(window, cx);
         if let Some(win) = self.focus_note {
-            self.note_made(win, window, cx);
+            self.note_waits_for_keys(win, window, cx);
         }
         self.sync_views_popup(cx);
         self.sync_side_list(cx);
@@ -657,7 +720,7 @@ impl Render for Workbench {
         self.sync_window_flash(cx);
         self.sync_radial(cx);
         self.settle_keys(window, cx);
-        self.map_card_keys(cx);
+        self.watch_card_keys(cx);
         // gpui replays a cached window without painting its field again: the bounds of the
         // composer's stay.
         if self.input_win.is_none() || !self.on_canvas() {
@@ -794,34 +857,25 @@ impl Render for Workbench {
                     cx.stop_propagation();
                 }
             }))
-            .on_drop(cx.listener(|t, p: &gpui::ExternalPaths, w, cx| {
-                t.attach_paths(p.paths(), false, w, cx);
-            }))
+            .on_drop(Self::external_file_drop(cx.weak_entity()))
             .on_action(cx.listener(|t, _: &ToggleAttachment, _, cx| t.toggle_attachment(cx)))
             .on_action(cx.listener(|t, _: &PinFile, _, cx| t.pin_file(cx)))
             .on_key_down(cx.listener(Self::on_key))
-            .on_scroll_wheel(cx.listener(Self::on_wheel))
+            .on_scroll(cx.listener(Self::on_wheel))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|t, e: &MouseDownEvent, w, cx| {
                     t.key_pan.cancel();
                     t.drag = Some(e.position);
                     t.grabbed = false;
-                    w.focus(&t.focus);
+                    w.focus(&t.focus, cx);
                     if let Some(p) = t.stream_point(e.position, w) {
                         t.stream.splash(p, t.now_ms() / 1e3);
                         cx.notify();
                     }
                 }),
             )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|t, _: &MouseUpEvent, _, _| t.left_dropped()),
-            )
             .capture_any_mouse_down(cx.listener(|t, e: &MouseDownEvent, w, cx| {
-                if std::mem::take(&mut t.from_hub) && e.click_count > 1 {
-                    cx.stop_propagation();
-                }
                 if !t.on_canvas() {
                     t.cancel_hold();
                     t.space_held = false;
@@ -843,7 +897,7 @@ impl Render for Workbench {
                     .as_ref()
                     .is_some_and(|f| !f.editor.read(cx).on_screen(w).contains(&e.position))
                 {
-                    w.focus(&t.focus);
+                    w.focus(&t.focus, cx);
                 }
             }))
             .capture_any_mouse_down(cx.listener(|t, e: &MouseDownEvent, w, cx| {
@@ -870,23 +924,11 @@ impl Render for Workbench {
                     cx.notify();
                 }
             }))
-            .capture_any_mouse_up(cx.listener(|t, e: &MouseUpEvent, _, cx| {
-                if e.button == MouseButton::Left {
-                    t.left_released(e.position, cx);
-                }
-            }))
             .on_mouse_down(
                 MouseButton::Middle,
                 cx.listener(|t, e: &MouseDownEvent, _, cx| {
                     t.key_pan.cancel();
                     t.mid_drag = Some(e.position);
-                    cx.notify();
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Middle,
-                cx.listener(|t, _, _, cx| {
-                    t.mid_drag = None;
                     cx.notify();
                 }),
             )

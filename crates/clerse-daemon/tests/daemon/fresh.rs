@@ -2,6 +2,7 @@
 
 use crate::codex_chats::codex_bin;
 use crate::harness::{Client, Env, assistant_text_line, init_line, result_line, setting, spawns};
+use crate::sessions::{fake_pids, until};
 use clerse_protocol::{AccountUsage, Event};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -98,15 +99,11 @@ async fn two_that_look_at_once_ask_once_in_a_process_that_ends() {
         assert!(argv.contains(flag), "{argv}");
     }
     assert!(!env.log().contains(r#""type":"user""#), "it got no message");
-    let log = env.log();
-    let pid = log.lines().find_map(|l| l.strip_prefix("pid ")).unwrap();
-    for _ in 0..200 {
-        if !Path::new(&format!("/proc/{pid}")).exists() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert!(!Path::new(&format!("/proc/{pid}")).exists(), "it has ended");
+    let usage_process = process(&env, 0);
+    until(Duration::from_secs(2), "it has ended", || {
+        !usage_process.exists()
+    })
+    .await;
     let unknown = a.try_call("usage.refresh", json!({"account_id": 9})).await;
     assert_eq!(unknown.unwrap_err().0, "not_found");
 }
@@ -245,20 +242,18 @@ async fn left_chat_with_a_number(env: &mut Env) -> (Client, i64, Value) {
 }
 
 async fn look_until(env: &Env, c: &mut Client, id: i64, old: &Value, n: usize) {
-    let since = Instant::now();
-    while spawns(env) < n {
-        assert_eq!(
-            &c.call("context.refresh", json!({"node_id": id})).await,
-            old
-        );
-        pause(env, since, "process for the question").await;
-    }
+    assert_eq!(
+        &c.call("context.refresh", json!({"node_id": id})).await,
+        old
+    );
+    until(LIMIT, "process for the question", || {
+        fake_pids(env).len() >= n
+    })
+    .await;
 }
 
 fn process(env: &Env, n: usize) -> PathBuf {
-    let log = env.log();
-    let pid = log.lines().filter_map(|l| l.strip_prefix("pid ")).nth(n);
-    Path::new("/proc").join(pid.unwrap())
+    Path::new("/proc").join(fake_pids(env)[n].to_string())
 }
 
 #[tokio::test]
@@ -293,10 +288,8 @@ async fn a_chat_without_a_process_is_asked_by_resuming_it_unless_that_is_off() {
         1,
         "no message"
     );
-    let since = Instant::now();
-    while process(&env, 1).exists() {
-        pause(&env, since, "end of the process").await;
-    }
+    let question = process(&env, 1);
+    until(LIMIT, "end of the process", || !question.exists()).await;
 }
 
 async fn long_ago(c: &mut Client, id: i64) -> Value {
@@ -372,11 +365,14 @@ async fn a_chat_without_a_process_is_asked_by_default() {
     c.wait_event(told(id)).await;
 }
 
-async fn failed(env: &Env, c: &mut Client, id: i64) -> i64 {
+async fn failed(env: &Env, c: &mut Client, id: i64, earliest: i64) -> i64 {
     let key = json!({"scope": format!("node:{id}"), "key": "context_failed"});
     let since = Instant::now();
     loop {
-        if let Some(at) = c.call("settings.get", key.clone()).await.as_i64() {
+        if let Some(at) = c.call("settings.get", key.clone()).await["at"]
+            .as_i64()
+            .filter(|at| *at >= earliest)
+        {
             return at;
         }
         pause(env, since, "failure").await;
@@ -388,27 +384,34 @@ async fn a_failed_resume_leaves_the_old_number_and_is_tried_again_only_later() {
     let mut env = env().await;
     let (mut c, id, old) = left_chat_with_a_number(&mut env).await;
     look_until(&env, &mut c, id, &old, 2).await;
-    let at = failed(&env, &mut c, id).await;
+    let at = failed(&env, &mut c, id, 0).await;
     three_looks_ask_nobody(&env, &mut c, id, &old).await;
     let mut c = all_gone(&mut env, c).await;
     three_looks_ask_nobody(&env, &mut c, id, &old).await;
 
-    const MINUTE: i64 = 60_000;
-    let ago = |minutes| json!({"scope": format!("node:{id}"), "key": "context_failed", "value": at - minutes * MINUTE});
-    c.call("settings.set", ago(58)).await;
-    three_looks_ask_nobody(&env, &mut c, id, &old).await;
-    c.call("settings.set", ago(60)).await;
+    let ago = |times, minutes: i64| {
+        json!({"scope": format!("node:{id}"), "key": "context_failed",
+            "value": {"at": at - minutes * 60_000, "times": times}})
+    };
+    c.call("settings.set", ago(1, 1)).await;
     says(&env, "context.json", "{");
     look_until(&env, &mut c, id, &old, 3).await;
-    while failed(&env, &mut c, id).await < at {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    failed(&env, &mut c, id, at).await;
+    c.call("settings.set", ago(2, 3)).await;
     three_looks_ask_nobody(&env, &mut c, id, &old).await;
+    c.call("settings.set", ago(3, 58)).await;
+    three_looks_ask_nobody(&env, &mut c, id, &old).await;
+    c.call("settings.set", ago(3, 60)).await;
+    says_context(&env);
+    look_until(&env, &mut c, id, &old, 4).await;
+    c.wait_event(told(id)).await;
+    let failure = json!({"scope": format!("node:{id}"), "key": "context_failed"});
+    assert_eq!(c.call("settings.get", failure).await, Value::Null);
 
     std::fs::remove_file(env.dir.path().join("context.json")).unwrap();
     let next = c.turn(id, "two").await;
     let mut c = all_gone(&mut env, c).await;
-    look_until(&env, &mut c, next, &Value::Null, 5).await;
+    look_until(&env, &mut c, next, &Value::Null, 6).await;
 }
 
 #[cfg(target_os = "linux")]
@@ -429,10 +432,10 @@ async fn a_slow_resume_holds_no_message_and_takes_no_place() {
     let holds = env.cli_holds_memory();
     look_until(&env, &mut c, id, &old, 3).await;
     let question = process(&env, 2);
-    let since = Instant::now();
-    while !holds.exists() {
-        pause(&env, since, "memory held by the question's process").await;
-    }
+    until(LIMIT, "memory held by the question's process", || {
+        holds.exists()
+    })
+    .await;
     setting(&mut c, "live_memory_mb", json!(4)).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
 

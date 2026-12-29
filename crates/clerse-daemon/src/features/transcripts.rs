@@ -1,18 +1,20 @@
-//! The transcripts that `/clear` leaves behind: how long they stay, and what is checked before one is
-//! deleted (ADR 0015).
+//! What is checked before a transcript is touched, and the sweep after `/clear` (ADR 0015).
 
+use super::open_sessions::others_with_session_open;
+use super::session_files::{FileStamp, Written, stamp, who_wrote};
 use crate::App;
 use crate::data::store::{ReplacedSession, Store, now_ms};
 use clerse_protocol::Driver;
+use std::collections::HashSet;
 use std::ffi::OsStr;
-use std::io::ErrorKind;
+use std::fmt::Display;
+use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 const TRANSCRIPTS_DIR_ENV: &str = "CLERSE_TRANSCRIPTS_DIR";
 
-/// ADR 0015.
 pub(crate) const RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 pub(crate) const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
@@ -30,6 +32,14 @@ fn transcripts_dir_from(variable: Option<std::ffi::OsString>) -> PathBuf {
     directories::BaseDirs::new()
         .map_or_else(PathBuf::new, |d| d.home_dir().to_owned())
         .join(".claude/projects")
+}
+
+pub(crate) fn projects_dir(default: &Path, config_dir: Option<&str>) -> PathBuf {
+    config_dir.map_or_else(|| default.to_owned(), |d| Path::new(d).join("projects"))
+}
+
+pub(crate) fn login_folder(projects: &Path) -> &Path {
+    projects.parent().unwrap_or(projects)
 }
 
 /// The folder of a project in Claude's transcripts. Recorded: `cwd` and `memory_paths` in
@@ -95,164 +105,300 @@ pub(crate) fn parse_canonical_uuid(s: &str) -> Option<String> {
 pub(crate) enum DeleteOutcome {
     Deleted,
     AlreadyGone,
-    /// Gone already, or a CLI that shortens long keys with a hash (ADR 0015).
     ParentMissing,
+    Needed,
+    InUse,
+    WrittenByAnotherProgram,
     Refused(&'static str),
 }
 
-/// Only when every check of ADR 0015 holds; else the file stays.
-pub(crate) fn delete_transcript_in(root: &Path, key: &str, session_id: &str) -> DeleteOutcome {
-    let Some(canonical_uuid) = parse_canonical_uuid(session_id) else {
-        eprintln!(
-            "clerse-daemon: transcript sweep refused {session_id:?}: not a canonical UUID; kept"
-        );
-        return DeleteOutcome::Refused("invalid_uuid");
-    };
-    let expected_name = format!("{canonical_uuid}.jsonl");
+pub(crate) enum NoProjectDir {
+    RootMissing,
+    ParentMissing,
+    Refused { code: &'static str, why: String },
+}
 
+pub(crate) fn project_dir_to_read(root: &Path, key: &str) -> Result<PathBuf, NoProjectDir> {
+    match std::fs::canonicalize(root) {
+        Ok(real_root) => project_dir_to_remove_from(&real_root, key),
+        Err(e) if e.kind() == ErrorKind::NotFound && !root.is_symlink() => {
+            Err(NoProjectDir::RootMissing)
+        }
+        Err(e) => Err(NoProjectDir::Refused {
+            code: "canonicalize_failed",
+            why: format!("could not follow {}: {e}", root.display()),
+        }),
+    }
+}
+
+fn project_dir_to_remove_from(root: &Path, key: &str) -> Result<PathBuf, NoProjectDir> {
+    let refused = |code, why| Err(NoProjectDir::Refused { code, why });
     if key.is_empty() || key.contains(['/', '\\', '\0']) {
-        eprintln!(
-            "clerse-daemon: transcript sweep refused key {key:?} for {canonical_uuid}: invalid cwd key; kept"
+        return refused(
+            "invalid_cwd_key",
+            format!("refused key {key:?}: invalid cwd key"),
         );
-        return DeleteOutcome::Refused("invalid_cwd_key");
     }
     let key_components: Vec<Component<'_>> = Path::new(key).components().collect();
     if key_components.as_slice() != [Component::Normal(OsStr::new(key))] {
-        eprintln!(
-            "clerse-daemon: transcript sweep refused key {key:?} for {canonical_uuid}: non-normal cwd key; kept"
+        return refused(
+            "invalid_cwd_key",
+            format!("refused key {key:?}: non-normal cwd key"),
         );
-        return DeleteOutcome::Refused("invalid_cwd_key");
     }
 
     let root_meta = match std::fs::symlink_metadata(root) {
         Ok(m) => m,
-        Err(e) if e.kind() == ErrorKind::NotFound => return DeleteOutcome::AlreadyGone,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Err(NoProjectDir::RootMissing),
         Err(e) => {
-            eprintln!(
-                "clerse-daemon: transcript sweep could not stat root {}: {e}; kept",
-                root.display()
+            return refused(
+                "root_stat_failed",
+                format!("could not stat root {}: {e}", root.display()),
             );
-            return DeleteOutcome::Refused("root_stat_failed");
         }
     };
     if root_meta.file_type().is_symlink() || !root_meta.file_type().is_dir() {
-        eprintln!(
-            "clerse-daemon: transcript sweep refused root {}: not a regular directory; kept",
-            root.display()
+        return refused(
+            "root_not_dir",
+            format!("refused root {}: not a regular directory", root.display()),
         );
-        return DeleteOutcome::Refused("root_not_dir");
     }
 
     let parent = root.join(key);
     let parent_meta = match std::fs::symlink_metadata(&parent) {
         Ok(m) => m,
-        Err(e) if e.kind() == ErrorKind::NotFound => {
-            eprintln!(
-                "clerse-daemon: transcript sweep parent dir missing for {canonical_uuid}: {} \
-                 (already gone or cwd_key mismatch/shortened hash suffix); dropping row",
-                parent.display()
-            );
-            return DeleteOutcome::ParentMissing;
-        }
+        Err(e) if e.kind() == ErrorKind::NotFound => return Err(NoProjectDir::ParentMissing),
         Err(e) => {
-            eprintln!(
-                "clerse-daemon: transcript sweep could not stat parent {}: {e}; kept",
-                parent.display()
+            return refused(
+                "parent_stat_failed",
+                format!("could not stat parent {}: {e}", parent.display()),
             );
-            return DeleteOutcome::Refused("parent_stat_failed");
         }
     };
     if parent_meta.file_type().is_symlink() {
-        eprintln!(
-            "clerse-daemon: transcript sweep refused symlinked parent dir {}; kept",
-            parent.display()
+        return refused(
+            "symlinked_parent",
+            format!("refused symlinked parent dir {}", parent.display()),
         );
-        return DeleteOutcome::Refused("symlinked_parent");
     }
     if !parent_meta.file_type().is_dir() {
-        eprintln!(
-            "clerse-daemon: transcript sweep refused non-directory parent {}; kept",
-            parent.display()
+        return refused(
+            "parent_not_dir",
+            format!("refused non-directory parent {}", parent.display()),
         );
-        return DeleteOutcome::Refused("parent_not_dir");
     }
 
     let canon_root = match std::fs::canonicalize(root) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!(
-                "clerse-daemon: transcript sweep could not canonicalize root {}: {e}; kept",
-                root.display()
+            return refused(
+                "canonicalize_failed",
+                format!("could not canonicalize root {}: {e}", root.display()),
             );
-            return DeleteOutcome::Refused("canonicalize_failed");
         }
     };
     let canon_parent = match std::fs::canonicalize(&parent) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!(
-                "clerse-daemon: transcript sweep could not canonicalize parent {}: {e}; kept",
-                parent.display()
+            return refused(
+                "canonicalize_failed",
+                format!("could not canonicalize parent {}: {e}", parent.display()),
             );
-            return DeleteOutcome::Refused("canonicalize_failed");
         }
     };
     let expected_parent = canon_root.join(key);
     if canon_parent != expected_parent || canon_parent.parent() != Some(canon_root.as_path()) {
-        eprintln!(
-            "clerse-daemon: transcript sweep refused mismatched canonical parent {} (expected {}); kept",
-            canon_parent.display(),
-            expected_parent.display()
+        return refused(
+            "wrong_parent",
+            format!(
+                "refused mismatched canonical parent {} (expected {})",
+                canon_parent.display(),
+                expected_parent.display()
+            ),
         );
-        return DeleteOutcome::Refused("wrong_parent");
     }
+    Ok(canon_parent)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SessionPart {
+    File,
+    Folder,
+}
+
+impl SessionPart {
+    pub(crate) fn name(self, session_id: &str) -> String {
+        match self {
+            Self::File => format!("{session_id}.jsonl"),
+            Self::Folder => session_id.to_owned(),
+        }
+    }
+}
+
+pub(crate) enum NoSessionPath {
+    Gone,
+    ParentMissing,
+    Needed,
+    InUse,
+    Refused { code: &'static str, why: String },
+}
+
+pub(crate) fn unused_session_path(
+    root: &Path,
+    key: &str,
+    session_id: &str,
+    part: SessionPart,
+    needed: &HashSet<String>,
+) -> Result<PathBuf, NoSessionPath> {
+    let path = checked_session_path(root, key, session_id, part, needed)?;
+    match others_with_session_open(login_folder(root), session_id, &[]) {
+        Ok(others) if others.is_empty() => Ok(path),
+        Ok(_) => Err(NoSessionPath::InUse),
+        Err(e) => Err(NoSessionPath::Refused {
+            code: "open_check_failed",
+            why: format!("could not see whether it is open: {e}"),
+        }),
+    }
+}
+
+fn checked_session_path(
+    root: &Path,
+    key: &str,
+    session_id: &str,
+    part: SessionPart,
+    needed: &HashSet<String>,
+) -> Result<PathBuf, NoSessionPath> {
+    let refused = |code, why| Err(NoSessionPath::Refused { code, why });
+    if needed.contains(session_id) {
+        return Err(NoSessionPath::Needed);
+    }
+    let Some(canonical_uuid) = parse_canonical_uuid(session_id) else {
+        return refused("invalid_uuid", "refused: not a canonical UUID".into());
+    };
+    let expected_name = part.name(&canonical_uuid);
+
+    let parent = match project_dir_to_remove_from(root, key) {
+        Ok(p) => p,
+        Err(NoProjectDir::RootMissing) => return Err(NoSessionPath::Gone),
+        Err(NoProjectDir::ParentMissing) => return Err(NoSessionPath::ParentMissing),
+        Err(NoProjectDir::Refused { code, why }) => return refused(code, why),
+    };
 
     let candidate = parent.join(&expected_name);
     if candidate.file_name().and_then(OsStr::to_str) != Some(expected_name.as_str()) {
-        eprintln!(
-            "clerse-daemon: transcript sweep refused mismatched file name {}; kept",
-            candidate.display()
+        return refused(
+            "wrong_file_name",
+            format!("refused mismatched file name {}", candidate.display()),
         );
-        return DeleteOutcome::Refused("wrong_file_name");
     }
 
-    let file_meta = match std::fs::symlink_metadata(&candidate) {
+    let meta = match std::fs::symlink_metadata(&candidate) {
         Ok(m) => m,
-        Err(e) if e.kind() == ErrorKind::NotFound => return DeleteOutcome::AlreadyGone,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Err(NoSessionPath::Gone),
         Err(e) => {
-            eprintln!(
-                "clerse-daemon: transcript sweep could not stat {}: {e}; kept",
-                candidate.display()
+            return refused(
+                "file_stat_failed",
+                format!("could not stat {}: {e}", candidate.display()),
             );
-            return DeleteOutcome::Refused("file_stat_failed");
         }
     };
-    if file_meta.file_type().is_symlink() {
-        eprintln!(
-            "clerse-daemon: transcript sweep refused symlinked file {}; kept",
-            candidate.display()
-        );
-        return DeleteOutcome::Refused("symlinked_file");
-    }
-    if !file_meta.file_type().is_file() {
-        eprintln!(
-            "clerse-daemon: transcript sweep refused non-regular file {}; kept",
-            candidate.display()
-        );
-        return DeleteOutcome::Refused("not_regular_file");
-    }
+    let kind = meta.file_type();
+    let (code, what) = match part {
+        SessionPart::File if kind.is_symlink() => ("symlinked_file", "symlinked file"),
+        SessionPart::File if !kind.is_file() => ("not_regular_file", "non-regular file"),
+        SessionPart::Folder if kind.is_symlink() => ("symlinked_folder", "symlinked folder"),
+        SessionPart::Folder if !kind.is_dir() => ("not_a_folder", "non-folder"),
+        SessionPart::File | SessionPart::Folder => return Ok(candidate),
+    };
+    refused(code, format!("refused {what} {}", candidate.display()))
+}
 
-    match std::fs::remove_file(&candidate) {
-        Ok(()) => DeleteOutcome::Deleted,
-        Err(e) if e.kind() == ErrorKind::NotFound => DeleteOutcome::AlreadyGone,
-        Err(e) => {
+fn kept(session_id: &str, code: &'static str, why: impl Display) -> DeleteOutcome {
+    eprintln!("clerse-daemon: transcript sweep of {session_id:?} {why}; kept");
+    DeleteOutcome::Refused(code)
+}
+
+fn unused_transcript(
+    root: &Path,
+    key: &str,
+    session_id: &str,
+    needed: &HashSet<String>,
+) -> Result<PathBuf, DeleteOutcome> {
+    let transcript = unused_session_path(root, key, session_id, SessionPart::File, needed);
+    transcript.map_err(|no_path| match no_path {
+        NoSessionPath::Gone => DeleteOutcome::AlreadyGone,
+        NoSessionPath::ParentMissing => {
             eprintln!(
-                "clerse-daemon: transcript sweep failed to remove {}: {e}; kept",
-                candidate.display()
+                "clerse-daemon: transcript sweep parent dir missing for {session_id}: {} \
+                 (already gone or cwd_key mismatch/shortened hash suffix); dropping row",
+                root.join(key).display()
             );
-            DeleteOutcome::Refused("unlink_failed")
+            DeleteOutcome::ParentMissing
+        }
+        NoSessionPath::Needed => {
+            eprintln!("clerse-daemon: transcript sweep kept current window session {session_id}");
+            DeleteOutcome::Needed
+        }
+        NoSessionPath::InUse => DeleteOutcome::InUse,
+        NoSessionPath::Refused { code, why } => kept(session_id, code, why),
+    })
+}
+
+fn only_our_transcript(
+    root: &Path,
+    key: &str,
+    session_id: &str,
+    needed: &HashSet<String>,
+) -> Result<FileStamp, DeleteOutcome> {
+    let transcript = unused_transcript(root, key, session_id, needed)?;
+    match who_wrote(&transcript, None) {
+        Ok(Written::OnlyByUs(seen)) => Ok(seen),
+        Ok(Written::ByAnotherProgram) => Err(DeleteOutcome::WrittenByAnotherProgram),
+        Err(e) => {
+            let why = format!("could not read {}: {e}", transcript.display());
+            Err(kept(session_id, "unreadable", why))
         }
     }
+}
+
+fn delete_unchanged_transcript(
+    root: &Path,
+    key: &str,
+    session_id: &str,
+    needed: &HashSet<String>,
+    seen: FileStamp,
+) -> DeleteOutcome {
+    let transcript = match unused_transcript(root, key, session_id, needed) {
+        Ok(path) => path,
+        Err(outcome) => return outcome,
+    };
+    match remove_unless_changed(&transcript, seen) {
+        Ok(true) => DeleteOutcome::Deleted,
+        Ok(false) => DeleteOutcome::InUse,
+        Err(e) if e.kind() == ErrorKind::NotFound => DeleteOutcome::AlreadyGone,
+        Err(e) => {
+            let why = format!("failed to remove {}: {e}", transcript.display());
+            kept(session_id, "unlink_failed", why)
+        }
+    }
+}
+
+fn remove_unless_changed(path: &Path, seen: FileStamp) -> io::Result<bool> {
+    let aside = path.with_extension("jsonl.swept");
+    std::fs::rename(path, &aside)?;
+    if stamp(&std::fs::symlink_metadata(&aside)?)? == seen {
+        std::fs::remove_file(&aside)?;
+        return Ok(true);
+    }
+    put_back(&aside, path)?;
+    Ok(false)
+}
+
+fn put_back(aside: &Path, path: &Path) -> io::Result<()> {
+    std::fs::hard_link(aside, path).map_err(|e| {
+        io::Error::other(format!("it changed and stays as {}: {e}", aside.display()))
+    })?;
+    std::fs::remove_file(aside)
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -261,6 +407,8 @@ pub(crate) struct SweepReport {
     pub already_gone: usize,
     pub skipped_retention: usize,
     pub protected_current: usize,
+    pub in_use: usize,
+    pub written_by_another_program: usize,
     pub refused: usize,
 }
 
@@ -273,69 +421,82 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
             return report;
         }
     };
-    if rows.is_empty() {
+    let remove = |row: &ReplacedSession| {
+        if let Err(e) = store.remove_replaced_session(row.id) {
+            eprintln!(
+                "clerse-daemon: transcript sweep could not remove row {}: {e}",
+                row.id
+            );
+        }
+    };
+    let mut expired = vec![];
+    for row in rows {
+        if row.replaced_at.saturating_add(RETENTION_MS) > now {
+            report.skipped_retention += 1;
+        } else if row.driver == Driver::Claude {
+            expired.push(row);
+        } else {
+            remove(&row);
+        }
+    }
+    if expired.is_empty() {
         return report;
     }
-    let current = match store.current_window_sessions() {
-        Ok(c) => c,
+    let place = |row: &ReplacedSession| {
+        let root = projects_dir(root, row.config_dir.as_deref());
+        (root, cwd_key(&row.cwd))
+    };
+    let swept = store.current_window_sessions().and_then(|current| {
+        let look = |row: &ReplacedSession| {
+            let (root, key) = place(row);
+            only_our_transcript(&root, &key, &row.session_id, &current)
+        };
+        let looked_at: Vec<_> = expired.iter().map(look).collect();
+        store.while_current_sessions_stay(|current| {
+            let delete = |(row, looked_at): (&ReplacedSession, Result<_, _>)| {
+                let (root, key) = place(row);
+                looked_at.map_or_else(
+                    |outcome| outcome,
+                    |seen| delete_unchanged_transcript(&root, &key, &row.session_id, current, seen),
+                )
+            };
+            (expired.iter().zip(looked_at).map(delete)).collect::<Vec<_>>()
+        })
+    });
+    let swept = match swept {
+        Ok(swept) => swept,
         Err(e) => {
             eprintln!("clerse-daemon: transcript sweep could not read active window sessions: {e}");
             return report;
         }
     };
-    for row in rows {
-        if row.replaced_at.saturating_add(RETENTION_MS) > now {
-            report.skipped_retention += 1;
-            continue;
-        }
-        if row.driver != Driver::Claude {
-            if let Err(e) = store.remove_replaced_session(row.id) {
-                eprintln!(
-                    "clerse-daemon: transcript sweep could not remove the row {} of another CLI: {e}",
-                    row.id
-                );
+    for (row, outcome) in expired.iter().zip(swept) {
+        match outcome {
+            DeleteOutcome::Needed => report.protected_current += 1,
+            DeleteOutcome::InUse => report.in_use += 1,
+            DeleteOutcome::WrittenByAnotherProgram => {
+                remove(row);
+                report.written_by_another_program += 1;
             }
-            continue;
-        }
-        if current.contains(&row.session_id) {
-            eprintln!(
-                "clerse-daemon: transcript sweep kept current window session {}",
-                row.session_id
-            );
-            report.protected_current += 1;
-            continue;
-        }
-        let key = cwd_key(&row.cwd);
-        let own = (row.config_dir.as_ref()).map(|d| Path::new(d).join("projects"));
-        match delete_transcript_in(own.as_deref().unwrap_or(root), &key, &row.session_id) {
             DeleteOutcome::Deleted => {
-                if let Err(e) = store.remove_replaced_session(row.id) {
-                    eprintln!(
-                        "clerse-daemon: transcript sweep could not remove handled row {}: {e}",
-                        row.id
-                    );
-                }
+                remove(row);
                 report.deleted += 1;
             }
             DeleteOutcome::AlreadyGone | DeleteOutcome::ParentMissing => {
-                if let Err(e) = store.remove_replaced_session(row.id) {
-                    eprintln!(
-                        "clerse-daemon: transcript sweep could not remove gone row {}: {e}",
-                        row.id
-                    );
-                }
+                remove(row);
                 report.already_gone += 1;
             }
-            DeleteOutcome::Refused(_) => {
-                report.refused += 1;
-            }
+            DeleteOutcome::Refused(_) => report.refused += 1,
         }
     }
     report
 }
 
-pub(crate) fn sweep_now(app: &App) -> SweepReport {
-    sweep_replaced_sessions(&app.store, &app.transcripts_dir, now_ms())
+pub(crate) async fn sweep(app: Arc<App>) {
+    let sweep = move || sweep_replaced_sessions(&app.store, &app.transcripts_dir, now_ms());
+    if let Err(e) = tokio::task::spawn_blocking(sweep).await {
+        eprintln!("clerse-daemon: the transcript sweep broke off: {e}");
+    }
 }
 
 pub(crate) fn spawn_hourly_sweep(app: &Arc<App>) {
@@ -346,7 +507,7 @@ pub(crate) fn spawn_hourly_sweep(app: &Arc<App>) {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tick.tick().await;
-            sweep_now(&app_c);
+            sweep(app_c.clone()).await;
         }
     });
 }

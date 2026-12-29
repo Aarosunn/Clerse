@@ -6,8 +6,9 @@ use crate::drivers::claude::truncate;
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::attachments::{MAX_TEXT_BYTES, check_image_data};
 use clerse_protocol::{
-    AttachmentInput, AttachmentKind, ErrorCode, Event, LeftOutView, Node, NodeId, NodeStatus,
-    ProjectId, Role, RpcError, TaskStatus, View, ViewId, ViewItem, ViewKind, ViewPlace, ViewState,
+    AttachmentInput, AttachmentKind, ErrorCode, Event, LeftOutView, MAX_FIGURE_VERSIONS, Node,
+    NodeId, NodeStatus, ProjectId, Role, RpcError, TaskStatus, View, ViewId, ViewItem, ViewKind,
+    ViewPlace, ViewState,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -29,10 +30,10 @@ fn check_state(s: ViewState) -> Result<(), RpcError> {
     }
 }
 
-fn check_item(app: &App, project: ProjectId, t: &ViewItem) -> Result<(), RpcError> {
+fn check_item(t: &ViewItem) -> Result<(), RpcError> {
     if t.kind == ViewKind::Unknown {
         return Err(bad_request(
-            "kind must be diff, file, output, note, image, progress or list",
+            "kind must be diff, file, output, note, image, progress, list or figure",
         ));
     }
     if t.title.chars().count() > MAX_TITLE || t.title.chars().any(char::is_control) {
@@ -49,13 +50,27 @@ fn check_item(app: &App, project: ProjectId, t: &ViewItem) -> Result<(), RpcErro
             t.title
         )));
     }
+    if t.kind == ViewKind::Figure && t.text.as_ref().is_none_or(|x| x.trim().is_empty()) {
+        return Err(bad_request(format!("{}: a figure needs its text", t.title)));
+    }
+    if t.kind != ViewKind::Figure && !t.versions.is_empty() {
+        return Err(bad_request("only a figure has versions"));
+    }
     if let Some(d) = &t.data {
         check_image_data(&t.title, t.media_type.as_deref(), d)?;
     }
-    if let Some(n) = t.node_id {
-        check_node(app, project, n)?;
-    }
     Ok(())
+}
+
+fn drop_oldest_versions(t: &mut ViewItem) {
+    let mut room = MAX_TEXT_BYTES as usize - t.text.as_ref().map_or(0, String::len);
+    let newest = t.versions.iter().rev().take(MAX_FIGURE_VERSIONS);
+    let kept = newest.map_while(|v| {
+        room = room.checked_sub(v.len())?;
+        Some(())
+    });
+    let dropped = t.versions.len() - kept.count();
+    t.versions.drain(..dropped);
 }
 
 fn check_place(p: ViewPlace) -> Result<(), RpcError> {
@@ -69,7 +84,7 @@ fn check_place(p: ViewPlace) -> Result<(), RpcError> {
 fn same_thing_key(t: &ViewItem) -> Option<(ViewKind, &str)> {
     let has_content = t.tool_use_id.is_some() || t.text.is_some() || t.data.is_some();
     match t.kind {
-        ViewKind::Progress => Some((t.kind, "")),
+        ViewKind::Progress if t.node_id.is_none() => Some((t.kind, "")),
         ViewKind::Diff | ViewKind::File | ViewKind::Output if has_content => {
             Some((t.kind, t.path.as_deref().unwrap_or(&t.title)))
         }
@@ -95,11 +110,19 @@ fn holder(
         if v.state != ViewState::Closed
             && same_thing_key(&v.item) == Some(key)
             && window(v.node_id)? == here
+            && !(v.item.kind == ViewKind::Progress && is_hidden(app, v.node_id)?)
         {
             return Ok(Some(v));
         }
     }
     Ok(None)
+}
+
+fn is_hidden(app: &App, node: Option<NodeId>) -> Result<bool, RpcError> {
+    match node {
+        Some(node) => app.store.is_hidden(node).map_err(internal),
+        None => Ok(false),
+    }
 }
 
 pub(crate) fn create(
@@ -108,7 +131,8 @@ pub(crate) fn create(
     node_id: Option<NodeId>,
     linked_id: Option<NodeId>,
     state: ViewState,
-    item: ViewItem,
+    mut item: ViewItem,
+    seen: &mut Seen,
 ) -> Result<View, RpcError> {
     if app
         .store
@@ -122,8 +146,12 @@ pub(crate) fn create(
     for n in node_id.iter().chain(linked_id.iter()) {
         check_node(app, project_id, *n)?;
     }
-    check_item(app, project_id, &item)?;
-    let _order = app.view_changes();
+    check_item(&item)?;
+    if let Some(n) = item.node_id {
+        check_node(app, project_id, n)?;
+    }
+    drop_oldest_versions(&mut item);
+    let mut written = app.view_changes();
     if let Some(mut v) = holder(app, project_id, node_id, &item)? {
         let newer = item.kind != ViewKind::Progress && v.item != item;
         if newer || v.state != state {
@@ -133,13 +161,17 @@ pub(crate) fn create(
             v.state = state;
             app.store.save_view(&mut v).map_err(internal)?;
             app.emit(project_id, Event::ViewUpdated { view: v.clone() });
+            *written.entry(v.id).or_default() += u64::from(newer);
         }
+        seen.insert(v.id, written.get(&v.id).copied().unwrap_or(0));
         return Ok(v);
     }
     let v = app
         .store
         .insert_view(project_id, node_id, linked_id, state, item)
         .map_err(internal)?;
+    written.insert(v.id, 0);
+    seen.insert(v.id, 0);
     app.emit(project_id, Event::ViewUpdated { view: v.clone() });
     Ok(v)
 }
@@ -169,25 +201,40 @@ pub(crate) fn update(
         return Err(bad_request("give place or tile, not both"));
     }
     let mut written = app.view_changes();
-    let times = written.get(&id).copied().unwrap_or(0);
+    let times = written.get(&id).copied();
+    let as_it_was_made = times == Some(0);
+    let times = times.unwrap_or(0);
     let item_changed = patch.item.is_some();
-    if item_changed && seen.get(&id).is_some_and(|s| *s != times) {
-        return Err(RpcError::new(
-            ErrorCode::Conflict,
-            "another window changed this View: read it again",
-        ));
-    }
     let mut v = app
         .store
         .get_view(id)
         .map_err(internal)?
         .ok_or_else(|| not_found(format!("no view {id}")))?;
+    let is_stale = match seen.get(&id) {
+        Some(read) => *read != times,
+        None => v.item.kind == ViewKind::Figure && !as_it_was_made,
+    };
+    if item_changed && is_stale {
+        return Err(RpcError::new(
+            ErrorCode::Conflict,
+            "another window changed this View: read it again",
+        ));
+    }
     if let Some(s) = patch.state {
         check_state(s)?;
         v.state = s;
     }
-    if let Some(t) = patch.item {
-        check_item(app, v.project_id, &t)?;
+    if let Some(mut t) = patch.item {
+        check_item(&t)?;
+        if (t.kind == ViewKind::Figure) != (v.item.kind == ViewKind::Figure) {
+            return Err(bad_request(
+                "a figure stays a figure, and no other card becomes one",
+            ));
+        }
+        if let Some(n) = t.node_id.filter(|_| t.node_id != v.item.node_id) {
+            check_node(app, v.project_id, n)?;
+        }
+        drop_oldest_versions(&mut t);
         v.item = t;
     }
     if let Some(n) = patch.linked_id {
@@ -238,14 +285,15 @@ pub(crate) fn delete(app: &App, id: ViewId) -> Result<(), RpcError> {
     Ok(())
 }
 
-pub(crate) fn restore(app: &App, id: ViewId) -> Result<View, RpcError> {
-    let _order = app.view_changes();
+pub(crate) fn restore(app: &App, id: ViewId, seen: &mut Seen) -> Result<View, RpcError> {
+    let written = app.view_changes();
     let restored = app.store.restore_view(id).map_err(internal)?;
     let v = app
         .store
         .get_view(id)
         .map_err(internal)?
         .ok_or_else(|| not_found(format!("no view {id}")))?;
+    seen.insert(id, written.get(&id).copied().unwrap_or(0));
     if restored {
         app.emit(v.project_id, Event::ViewUpdated { view: v.clone() });
     }
@@ -253,20 +301,41 @@ pub(crate) fn restore(app: &App, id: ViewId) -> Result<View, RpcError> {
 }
 
 pub(crate) fn announce_calls(app: &App, project_id: ProjectId, nodes: &HashSet<NodeId>) {
-    let failed = |e: rusqlite::Error| {
-        eprintln!("clerse-daemon: could not read the Views of workspace {project_id}: {e}");
+    let views = match app.store.list_views(project_id) {
+        Ok(views) => views,
+        Err(e) => return could_not_read(project_id, &e),
     };
-    let views = app.store.list_views(project_id).map_err(failed);
-    for view in views.unwrap_or_default() {
-        let made_there = view.item.node_id.is_some_and(|n| nodes.contains(&n));
-        if !made_there || view.item.tool_use_id.is_none() {
-            continue;
-        }
+    let shows_one = |v: &View| {
+        let shown_at = match v.item.kind {
+            ViewKind::Progress => v.item.node_id.or(v.node_id),
+            _ => v.item.node_id.filter(|_| v.item.tool_use_id.is_some()),
+        };
+        shown_at.is_some_and(|n| nodes.contains(&n))
+    };
+    let told = views.iter().filter(|v| shows_one(v)).map(|v| v.id);
+    announce(app, project_id, told);
+}
+
+pub(crate) fn announce_plan(app: &App, project_id: ProjectId, node: NodeId) {
+    match app.store.views_with_the_plan_of(project_id, node) {
+        Ok(views) => announce(app, project_id, views),
+        Err(e) => could_not_read(project_id, &e),
+    }
+}
+
+fn announce(app: &App, project_id: ProjectId, views: impl IntoIterator<Item = ViewId>) {
+    for id in views {
         let _order = app.view_changes();
-        if let Ok(Some(view)) = app.store.get_view(view.id).map_err(failed) {
-            app.emit(project_id, Event::ViewUpdated { view });
+        match app.store.get_view(id) {
+            Ok(Some(view)) => app.emit(project_id, Event::ViewUpdated { view }),
+            Ok(None) => {}
+            Err(e) => could_not_read(project_id, &e),
         }
     }
+}
+
+fn could_not_read(project_id: ProjectId, e: &rusqlite::Error) {
+    eprintln!("clerse-daemon: could not read the Views of workspace {project_id}: {e}");
 }
 
 pub(crate) fn agent_over(app: &App, node: &Node) {
@@ -327,8 +396,16 @@ pub(crate) fn linked_context(
     };
     let mut out = vec![];
     for v in views {
+        let last = sent.get(&v.id).and_then(Option::as_ref);
+        if last.is_none() && is_as_written(app, &v, chain)? {
+            continue;
+        }
+        let same = |sent: &AttachmentInput, now: &AttachmentInput| match v.item.kind {
+            ViewKind::Figure => sent.data == now.data,
+            _ => sent == now,
+        };
         if let Some(a) = render(app, &v, chain, recv_window)?
-            && sent.get(&v.id).and_then(Option::as_ref) != Some(&a)
+            && !last.is_some_and(|sent| same(sent, &a))
         {
             out.push((v.id, a));
         }
@@ -391,6 +468,15 @@ fn name_of(v: &View) -> String {
     }
 }
 
+fn is_as_written(app: &App, v: &View, chain: &[Step]) -> Result<bool, RpcError> {
+    let made_at = (v.item.node_id).filter(|n| chain.iter().any(|step| step.id == *n));
+    let Some(made_at) = made_at.filter(|_| v.item.kind == ViewKind::Figure) else {
+        return Ok(false);
+    };
+    let reply = app.store.get_node(made_at).map_err(internal)?;
+    Ok(reply.is_some_and(|r| v.item.is_as_written(&r.content)))
+}
+
 fn render(
     app: &App,
     v: &View,
@@ -399,13 +485,15 @@ fn render(
 ) -> Result<Option<AttachmentInput>, RpcError> {
     let t = &v.item;
     let in_chain = |n: NodeId| chain.iter().any(|c| c.id == n);
-    if t.node_id.is_some_and(in_chain) {
+    if t.kind != ViewKind::Figure && t.node_id.is_some_and(in_chain) {
         return Ok(None);
     }
     if t.kind == ViewKind::Progress
         && let Some(n) = t.node_id.or(v.node_id)
         && (in_chain(n)
-            || recv_window.is_some() && app.store.window_head(n).map_err(internal)? == recv_window)
+            || recv_window.is_some()
+                && app.store.window_head(n).map_err(internal)? == recv_window
+                && !is_hidden(app, Some(n))?)
     {
         return Ok(None);
     }
@@ -418,7 +506,7 @@ fn render(
     };
     Ok(match t.kind {
         ViewKind::Unknown => None,
-        ViewKind::Note | ViewKind::List => {
+        ViewKind::Note | ViewKind::List | ViewKind::Figure => {
             t.text.clone().filter(|x| !x.trim().is_empty()).map(note)
         }
         ViewKind::Progress => progress_text(app, v)?.map(note),
@@ -455,27 +543,27 @@ fn render(
 fn progress_text(app: &App, v: &View) -> Result<Option<String>, RpcError> {
     let t = &v.item;
     let mut parts = Vec::new();
-    let plan_node = t.node_id.or(v.node_id);
-    if let Some(node) = plan_node
-        && !app.store.is_hidden(node).map_err(internal)?
-    {
-        let tip = app.store.line_tip(node).map_err(internal)?.unwrap_or(node);
-        if let Some((tasks, _)) = app.store.plan_at(tip).map_err(internal)? {
-            for task in tasks {
-                let mark = match task.status {
-                    TaskStatus::Completed => "x",
-                    TaskStatus::InProgress => "~",
-                    TaskStatus::Pending | TaskStatus::Unknown => " ",
-                };
-                if task.description.trim().is_empty() {
-                    parts.push(format!("- [{mark}] #{} {}", task.id, task.subject));
-                } else {
-                    parts.push(format!(
-                        "- [{mark}] #{} {}: {}",
-                        task.id, task.subject, task.description
-                    ));
-                }
-            }
+    let tasks = match v.node_id {
+        Some(node) if t.node_id.is_none() && !is_hidden(app, Some(node))? => {
+            let newest = app.store.newest_reply_in_chat(node).map_err(internal)?;
+            let plan = app.store.plan_at(newest).map_err(internal)?;
+            plan.map_or_default(|(tasks, _)| tasks)
+        }
+        _ => v.plan.clone(),
+    };
+    for task in tasks {
+        let mark = match task.status {
+            TaskStatus::Completed => "x",
+            TaskStatus::InProgress => "~",
+            TaskStatus::Pending | TaskStatus::Unknown => " ",
+        };
+        if task.description.trim().is_empty() {
+            parts.push(format!("- [{mark}] #{} {}", task.id, task.subject));
+        } else {
+            parts.push(format!(
+                "- [{mark}] #{} {}: {}",
+                task.id, task.subject, task.description
+            ));
         }
     }
     if let Some(text) = t.text.as_deref() {

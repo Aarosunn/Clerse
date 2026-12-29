@@ -47,11 +47,13 @@ fn main() {
     let silent = std::env::var("FAKE_CODEX_SILENT").unwrap_or_default();
     let refuse = std::env::var("FAKE_CODEX_REFUSE").unwrap_or_default();
     let exit_on = std::env::var("FAKE_CODEX_EXIT_ON").unwrap_or_default();
+    let forks_stay = std::env::var_os("FAKE_CODEX_FORKS_STAY").is_some();
     let writes = std::env::var("FAKE_CODEX_WRITES").unwrap_or_default();
     let mut writes = writes.split(';').enumerate();
 
     let terminals = RefCell::new(BTreeMap::new());
     let mut started: HashMap<String, Value> = HashMap::new();
+    let mut opened = started.clone();
     let mut out = damage::Damaged::new(std::io::stdout().lock());
     let mut write = |message: &Value| {
         note_terminals(message, &mut terminals.borrow_mut());
@@ -106,6 +108,7 @@ fn main() {
                 "thread/unsubscribe" => {
                     write(&json!({ "id": id, "result": { "status": "unsubscribed" } }));
                 }
+                "thread/inject_items" => write(&json!({ "id": id, "result": {} })),
                 "mcpServerStatus/list" => write(&json!({ "id": id, "result": {
                     "data": [], "nextCursor": null } })),
                 "thread/backgroundTerminals/terminate" => {
@@ -127,7 +130,7 @@ fn main() {
                 "thread/settings/update" => {
                     write(&json!({ "id": id, "result": {} }));
                     let thread = message["params"]["threadId"].as_str().unwrap_or_default();
-                    write(&settings(&started[thread], &message["params"]));
+                    write(&settings(&opened[thread], &message["params"]));
                 }
                 _ if id.is_null() => {}
                 _ => write(&json!({ "id": id, "error": {
@@ -135,19 +138,26 @@ fn main() {
             }
             continue;
         };
-        let step = steps.remove(at);
+        let mut step = steps.remove(at);
         let recorded = &step.sent["id"];
-        for received in &step.received {
-            if let ("thread/start", Some(thread)) =
-                (method, received["result"]["thread"]["id"].as_str())
-            {
-                started.insert(thread.to_owned(), message["params"].clone());
+        let mut asked = message["params"].clone();
+        if forks_stay && let Some(source) = opened.get(thread) {
+            asked["cwd"] = source["cwd"].clone();
+        }
+        for received in &mut step.received {
+            if let Some(thread) = received["result"]["thread"]["id"].as_str() {
+                opened.insert(thread.to_owned(), asked.clone());
+                if method == "thread/start" {
+                    started.insert(thread.to_owned(), asked.clone());
+                }
+                if asked["cwd"].is_string() {
+                    opens_in(&asked, &mut received["result"]);
+                }
             }
             let is_reply = received.get("method").is_none();
             if is_reply && received["id"] == *recorded {
-                let mut reply = received.clone();
-                reply["id"] = id.clone();
-                write(&reply);
+                received["id"] = id.clone();
+                write(received);
             } else {
                 write(received);
             }
@@ -156,14 +166,34 @@ fn main() {
     recording::log(LOG, "exit");
 }
 
+fn also_in(asked: &Value) -> &[Value] {
+    let roots = &asked["config"]["sandbox_workspace_write"]["writable_roots"];
+    roots.as_array().map_or(&[], Vec::as_slice)
+}
+
+fn opens_in(asked: &Value, reply: &mut Value) {
+    let cwd = &asked["cwd"];
+    let recorded = std::mem::replace(&mut reply["cwd"], cwd.clone());
+    if let Some(roots) = reply["runtimeWorkspaceRoots"].as_array_mut() {
+        for root in roots.iter_mut().filter(|r| **r == recorded) {
+            *root = cwd.clone();
+        }
+        roots.extend_from_slice(also_in(asked));
+    }
+    if reply["sandbox"]["type"] == "workspaceWrite" {
+        reply["sandbox"]["writableRoots"] = json!(also_in(asked));
+    }
+}
+
 fn settings(start: &Value, update: &Value) -> Value {
     let cwd = &start["cwd"];
+    let roots: Vec<_> = [cwd].into_iter().chain(also_in(start)).collect();
     json!({ "method": "thread/settings/updated", "params": {
         "threadId": update["threadId"],
         "threadSettings": {
             "cwd": cwd,
             "environments": [
-                { "environmentId": "local", "cwd": cwd, "runtimeWorkspaceRoots": [cwd] }
+                { "environmentId": "local", "cwd": cwd, "runtimeWorkspaceRoots": roots }
             ],
             "approvalPolicy": start["approvalPolicy"],
             "approvalsReviewer": start["approvalsReviewer"],

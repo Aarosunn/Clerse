@@ -1,8 +1,10 @@
 use super::*;
 use crate::data::store::Store;
+use crate::drivers::Folders;
 use crate::drivers::event::{Ask, AskId, BackgroundLine, End, TurnEnd};
 use crate::drivers::script::{self, Script};
 use crate::features::accounts::Cli;
+use crate::features::canvas_chats;
 use clerse_protocol::{
     Allow, NodeStatus, PermissionMode, Role, ShellStatus, ToolKind, UsageWindow,
 };
@@ -16,12 +18,13 @@ fn setup(mode: PermissionMode) -> Setup {
             bin: "claude".into(),
             config_dir: None,
         },
-        cwd: "/p".into(),
+        folders: Folders::unread("/p".as_ref()),
         model: None,
         effort: None,
         purpose: Purpose::Chat { mode },
         chat_key: String::new(),
-        agent_tools: false,
+        agent_tools: None,
+        figures: false,
         own_settings: true,
     }
 }
@@ -68,12 +71,16 @@ fn live(app: &Arc<App>, session: script::ScriptSession) -> Live {
 }
 
 fn parked(app: &Arc<App>, tip: NodeId, pid: u32) -> Script {
+    parked_with(app, tip, pid, setup(PermissionMode::Auto))
+}
+
+fn parked_with(app: &Arc<App>, tip: NodeId, pid: u32, setup: Setup) -> Script {
     let (session, script) = script::session(pid);
     let whose = Parked {
         tip,
         project_id: 1,
         chat_root: 1,
-        setup: setup(PermissionMode::Auto),
+        setup,
     };
     park(app, whose, live(app, session));
     script
@@ -825,7 +832,7 @@ async fn a_turn_of_the_clis_own_is_stored_once_that_works_again() {
         let mut told = 0;
         while let Ok((_, e)) = events.try_recv() {
             told += usize::from(matches!(
-                &*e,
+                &e.event,
                 Event::Error {
                     node_id: None,
                     reason: Some(EndReason::NotSaved),
@@ -876,6 +883,23 @@ async fn a_stop_while_a_report_is_stored_is_not_forgotten_when_that_fails() {
     tokio::time::sleep(STORE_AGAIN * 2).await;
     let nodes = app.store.list_visible_nodes(1).unwrap();
     assert!(nodes.iter().all(|n| !n.content.woken));
+}
+
+#[test]
+fn a_stop_reaches_a_report_that_has_its_place_but_no_reply_yet() {
+    let (_dir, app) = app(&[]);
+    let (message, tip) = chat(&app);
+    let whose = Parked {
+        tip,
+        project_id: 1,
+        chat_root: message,
+        setup: setup(PermissionMode::Auto),
+    };
+    let place = own_place(&app, &whose, false).ok().unwrap();
+    Pool::stop_what_follows(&app, message).unwrap();
+    assert!(!stop_pending(&place.slot.cancel), "it follows another node");
+    Pool::stop_what_follows(&app, tip).unwrap();
+    assert!(stop_pending(&place.slot.cancel));
 }
 
 #[tokio::test(start_paused = true)]
@@ -955,7 +979,7 @@ async fn what_the_user_must_know_of_the_last_reply_is_told_and_kept_there() {
     let told = async {
         loop {
             let (_, e) = events.recv().await.unwrap();
-            if let Event::Error { message, .. } = &*e {
+            if let Event::Error { message, .. } = &e.event {
                 return message.clone();
             }
         }
@@ -983,16 +1007,21 @@ async fn a_retired_session_takes_no_turn_and_ends_with_its_last_task() {
 
 #[tokio::test(start_paused = true)]
 async fn after_a_no_to_the_folder_a_busy_process_starts_no_turn_of_its_own() {
-    use crate::features::folder;
-    use clerse_protocol::FolderChoice;
+    use crate::features::folder::{self, Folder};
+    use clerse_protocol::{Driver, FolderChoice};
     for (choice, begins) in [(FolderChoice::Yes, true), (FolderChoice::No, false)] {
-        let (_dir, app) = app(&[]);
+        let (dir, app) = app(&[]);
         let (_, tip) = chat(&app);
-        let mut script = parked(&app, tip, 1);
+        let folder = Folder::of(&app, dir.path());
+        let its = Setup {
+            folders: Folders::just(folder.clone()),
+            ..setup(PermissionMode::Auto)
+        };
+        let mut script = parked_with(&app, tip, 1, its);
         script.says.send(started("a")).unwrap();
         script.says.send(started("b")).unwrap();
         until(|| app.live.any_busy()).await;
-        folder::answer(&app, 1, clerse_protocol::Driver::Claude, choice, None).unwrap();
+        folder::answer(&app, 1, &folder, Driver::Claude, choice, None).unwrap();
         script.says.send(over("a")).unwrap();
         script.says.send(DriverEvent::Woken(Woke::Unknown)).unwrap();
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -1028,7 +1057,7 @@ async fn a_turn_whose_rights_cannot_be_read_is_interrupted() {
     for (setup, hidden, ends) in [
         (bypass.clone(), "settings", true),
         (bypass, "nodes", true),
-        (with_folder, "settings", true),
+        (with_folder, "folder_answers", true),
         (without, "nodes", false),
     ] {
         let (_dir, app) = app(&[]);
@@ -1167,4 +1196,155 @@ async fn a_process_whose_window_cannot_be_read_does_not_stay_behind_a_clear_or_a
     parent(other, "NULL");
     bypass().unwrap();
     until(|| !script.open()).await;
+}
+
+fn writer(app: &Arc<App>, tip: NodeId) -> (Script, oneshot::Sender<()>) {
+    let (mut session, script) = script::session(1);
+    let (end, ends) = oneshot::channel();
+    session.ends_after = Some(ends);
+    let live = live(app, session);
+    app.live.writes("s", live.session.life().unwrap());
+    let whose = Parked {
+        tip,
+        project_id: 1,
+        chat_root: 1,
+        setup: setup(PermissionMode::Auto),
+    };
+    park(app, whose, live);
+    (script, end)
+}
+
+#[tokio::test]
+async fn only_the_process_of_the_reply_we_go_on_from_is_ended_for_its_session() {
+    let (_dir, app) = app(&[]);
+    let (branchs, _end) = writer(&app, 6);
+    assert!(!app.live.alone("s", |tip| tip == 5).await);
+    assert!(branchs.open() && tips(&app) == [6]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_process_that_does_not_end_is_waited_for_a_few_seconds_only() {
+    let (_dir, app) = app(&[]);
+    let (script, _end) = writer(&app, 5);
+    let limit = Duration::from_secs(60);
+    let alone = tokio::time::timeout(limit, app.live.alone("s", |tip| tip == 5)).await;
+    assert_eq!(alone, Ok(false));
+    assert!(script.open() && tips(&app).is_empty());
+}
+
+#[tokio::test]
+async fn a_process_that_nobody_lets_end_has_no_known_end() {
+    let (_dir, app) = app(&[]);
+    for lets in [true, false] {
+        let (_script, end) = writer(&app, 5);
+        if lets {
+            end.send(()).unwrap();
+        } else {
+            drop(end);
+        }
+        let alone =
+            tokio::time::timeout(Duration::from_secs(2), app.live.alone("s", |tip| tip == 5)).await;
+        assert_eq!(alone, Ok(lets));
+    }
+}
+
+#[tokio::test]
+async fn a_chat_whose_agents_work_or_ask_after_its_reply_stays_on_the_canvas() {
+    let (_dir, app) = app(&[("max_canvas_chats", 2)]);
+    let (works, works_tip) = chat(&app);
+    let (asks, asks_tip) = chat(&app);
+    let (mut session, script) = script::session(1);
+    session.agents_open = true;
+    let whose = Parked {
+        tip: works_tip,
+        project_id: 1,
+        chat_root: works,
+        setup: setup(PermissionMode::Auto),
+    };
+    park(&app, whose, live(&app, session));
+    let asking = parked(&app, asks_tip, 2);
+    asking.says.send(asks_for("a")).unwrap();
+    until(|| !app.perms.pending().is_empty()).await;
+
+    let full = canvas_chats::with_room(&app, 1, || Ok(())).unwrap_err();
+    assert_eq!(full.full.unwrap().busy, 2);
+    let on: Vec<_> = (canvas_chats::list(&app, 1).unwrap().chats.iter())
+        .map(|c| c.chat_id)
+        .collect();
+    assert_eq!(on, [asks, works]);
+    drop((script, asking));
+    until(|| canvas_chats::with_room(&app, 1, || Ok(())).is_ok()).await;
+}
+
+#[test]
+fn an_answer_ends_the_processes_of_its_folder_before_anybody_hears_it() {
+    use crate::features::folder::{self, Folder};
+    use clerse_protocol::{Driver, FolderChoice};
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _in_it = runtime.enter();
+    let (dir, app) = app(&[]);
+    let [one, other, link, hangs] = ["one", "other", "link", "hangs"].map(|n| dir.path().join(n));
+    for folder in [&one, &other, &hangs] {
+        std::fs::create_dir(folder).unwrap();
+    }
+    std::os::unix::fs::symlink(&one, &link).unwrap();
+    let mut scripts = vec![];
+    for (tip, cwd) in [(5, &hangs), (6, &other), (7, &link)] {
+        let its = Setup {
+            folders: Folders::just(Folder::of(&app, cwd)),
+            ..setup(PermissionMode::Auto)
+        };
+        scripts.push(parked_with(&app, tip, 1, its));
+    }
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&other, &link).unwrap();
+    let project = app
+        .store
+        .add_project(one.to_str().unwrap(), "one")
+        .unwrap()
+        .id;
+    let its = Folder::of(&app, &one);
+
+    let (ends, waits) = std::sync::mpsc::channel::<()>();
+    let (tell, begun) = std::sync::mpsc::channel();
+    let paths = app.folder_paths.clone();
+    let slow = std::thread::spawn(move || {
+        let limit = Duration::from_secs(60);
+        paths.run(&hangs, limit, move |_| {
+            tell.send(()).is_ok() && waits.recv().is_ok()
+        })
+    });
+    begun.recv().unwrap();
+    let mut events = app.events.subscribe();
+    let heard = std::thread::spawn({
+        let app = app.clone();
+        move || loop {
+            let (_, told) = events.blocking_recv().unwrap();
+            if matches!(told.event, Event::FolderAnswered(_)) {
+                return app
+                    .live
+                    .list()
+                    .iter()
+                    .map(|(_, tip, _)| *tip)
+                    .collect::<Vec<_>>();
+            }
+        }
+    });
+    folder::answer(&app, project, &its, Driver::Claude, FolderChoice::Yes, None).unwrap();
+    assert_eq!(heard.join().unwrap(), [5, 6]);
+    drop(ends);
+    slow.join().unwrap();
+}
+
+#[tokio::test]
+async fn a_warning_after_a_reply_names_it_in_the_log() {
+    let (_dir, app, _sizes) = sized(&[], &[(1, GB)]);
+    let script = parked(&app, 7, 1);
+    crate::log::take_said();
+    let warned = DriverEvent::Warning("Codex warned".into());
+    script.says.send(warned).unwrap();
+    script.says.send(limits()).unwrap();
+    until(|| !app.store.usage_limits().unwrap().is_empty()).await;
+    let line = "clerse-daemon: warn: after node 7: Codex warned";
+    assert_eq!(crate::log::take_said(), [line]);
 }

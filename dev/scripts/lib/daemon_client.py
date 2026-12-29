@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from realrun import own_login
+from window_key import window_key
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 TURN_TIMEOUT_SECS = 120.0
@@ -81,6 +82,7 @@ class DaemonClient:
         self.buf = b""
         self.next_id = 1
         self.events: list[dict[str, Any]] = []
+        self.call("daemon.version", {"key": window_key(sock_path)})
 
     def close(self) -> None:
         try:
@@ -277,6 +279,7 @@ class DaemonHarness:
         env["CLERSE_AGY_BIN"] = "none"
         env["CLERSE_SOCKET"] = str(self.sock_path)
         env["CLERSE_DATA_DIR"] = str(self.data_dir)
+        env.pop("CLERSE_HOME", None)
         env["CLERSE_TRANSCRIPTS_DIR"] = str(self.transcripts_dir)
         env["CLERSE_TASKS_DIR"] = str(self.tasks_dir)
         env["RUST_LOG"] = env.get("RUST_LOG", "clerse_daemon=info")

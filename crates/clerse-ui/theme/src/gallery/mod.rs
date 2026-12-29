@@ -31,8 +31,10 @@ fn at(r: R) -> Div {
 
 fn meter(share: f32, inherited: Option<f32>, label: &str) -> ContextMeter {
     ContextMeter {
+        agent: AgentLook::Claude,
         share: Some(share),
         inherited,
+        limit: None,
         warn: share > 0.75,
         label: s(label),
         open: false,
@@ -56,22 +58,34 @@ fn sec(rect: R, name: &str, fill: Div) -> Div {
         .child(fill)
 }
 
-fn perm_card(title: &str, command: &str, preview: Option<AnyElement>) -> Div {
+fn ask<'a>(title: &'a str, command: &'a str, preview: Option<AnyElement>) -> PermAsk<'a> {
+    PermAsk {
+        title,
+        command,
+        whole: false,
+        time_left: "41 s left",
+        soon: false,
+        preview,
+        agent: AgentLook::Claude,
+        room: None,
+    }
+}
+
+fn perm_card(ask: PermAsk) -> Div {
     let key = |key: &'static str, label: &'static str, primary| {
-        perm_key_button(key, key, label, primary, false, |_, _, _| {}).into_any_element()
+        let cap = CardKey {
+            key: key.into(),
+            primary,
+            off: false,
+            agent: AgentLook::Claude,
+        };
+        perm_key_button(key, cap, label, |_, _, _| {}).into_any_element()
     };
     let buttons = vec![
         key("y", "allow once", true),
         key("a", "always allow Bash in this project", false),
         key("n", "deny", false),
     ];
-    let ask = PermAsk {
-        title,
-        command,
-        time_left: "41 s left",
-        soon: false,
-        preview,
-    };
     permission_card_with_soon(ask, buttons)
 }
 
@@ -85,7 +99,7 @@ fn said(text: &str) -> Vec<Inline> {
 }
 
 fn yours(text: &'static str, mark: Option<MessageMark>) -> Div {
-    let bubble = bubble_fit(text, TYPE_BODY, mark);
+    let bubble = bubble_fit(text, TYPE_BODY, mark, AgentLook::Claude);
     div().w_full().flex().justify_end().child(bubble)
 }
 
@@ -109,15 +123,15 @@ fn selected_body() -> Div {
                     prose(TYPE_BODY)
                         .inlines(&said("Each pending request now gets a deadline. If you haven't answered when it passes, the daemon writes a deny back to Claude and the turn carries on."))
                         .trail(Some(Trail::new(
-                            div().flex().child(tool_wrench(1.)),
+                            div().flex().child(tool_wrench(1., AgentLook::Claude)),
                             tool_wrenches_w(1, 1.),
                         ))),
                 )
                 .child(div().absolute().right_0().bottom_0().child(tool_tail(
-                    1.,
+                    (1., AgentLook::Claude),
                     "3.1s",
                     ToolMark::Done,
-                    tool_unfold(1.).into_any_element(),
+                    tool_unfold(1., AgentLook::Claude).into_any_element(),
                 ))),
         )
         .child(yours("Make the timeout configurable, up to 120 seconds.", Some(MessageMark::Bar)))
@@ -125,23 +139,19 @@ fn selected_body() -> Div {
             prose(TYPE_BODY)
                 .inlines(&said("Added `permission.timeout` to settings, clamped to 10–120 s. I'd like to run clippy before finishing.")),
         )
-        .child(perm_card(
+        .child(perm_card(ask(
             "Allow Claude to run this command?",
             "cargo clippy -p clerse-daemon -- -D warnings",
             None,
-        ))
-        .child(perm_card(
-            "Codex wants to run",
-            "",
-            Some(
-                perm_facts(
-                    Some("/usr/bin/zsh -lc 'cargo build --release && cp target/release/clerse ~/bin/'".into()),
-                    vec!["in the folder /srv/data".into()],
-                    vec![],
-                )
-                .into_any_element(),
-            ),
-        ))
+        )))
+        .child(perm_card(PermAsk {
+            whole: true,
+            ..ask(
+                "Codex wants to run",
+                "/usr/bin/zsh -lc 'cargo build --release && cp target/release/clerse ~/bin/'",
+                Some(perm_facts(vec!["in the folder /srv/data".into()], vec![]).into_any_element()),
+            )
+        }))
         .child(folder_card(
                 "This folder has its own Claude settings",
             [
@@ -151,17 +161,17 @@ fn selected_body() -> Div {
             .into_iter(),
             "Use them? 1 hook. Hooks and servers run by themselves, without a card.".into(),
             [
-                perm_button("Yes, use them", true).into_any_element(),
-                perm_button("No, leave them out", false).into_any_element(),
+                perm_button("Yes, use them", true, AgentLook::Claude).into_any_element(),
+                perm_button("No, leave them out", false, AgentLook::Claude).into_any_element(),
             ],
             "What you sent waits for the answer.",
+            AgentLook::Claude,
         ))
-        .child(perm_card(
+        .child(perm_card(ask(
             "Codex wants to edit",
             "2 files",
             Some(
                 perm_facts(
-                    None,
                     vec!["also opens /srv/data for writing".into()],
                     vec![
                         perm_file("src/settings.rs", None, Some((2, 1)), None),
@@ -170,22 +180,23 @@ fn selected_body() -> Div {
                 )
                 .into_any_element(),
             ),
-        ))
-        .child(perm_card(
+        )))
+        .child(perm_card(ask(
             "Claude wants to edit",
             "src/settings.rs",
             Some(
                 diff_preview(
                     "gallery-diff",
                     vec![
-                        diff_line(1, "pub timeout: u64,", DiffKind::Removed),
-                        diff_line(1, "/// Seconds before denying.", DiffKind::Added),
+                        diff_line(Some(1), "pub timeout: u64,", DiffKind::Removed),
+                        diff_line(Some(1), "/// Seconds before denying.", DiffKind::Added),
                     ],
                     Some(diff_more("gallery-diff-more", 4, |_, _, _| {}).into_any_element()),
+                    AgentLook::Claude,
                 )
                 .into_any_element(),
             ),
-        ));
+        )));
     div()
         .size_full()
         .relative()
@@ -195,30 +206,12 @@ fn selected_body() -> Div {
         .pt(u(6.))
         .pb(u(15.))
         .child(messages)
-        .child(
-            div()
-                .absolute()
-                .left(u(463.))
-                .top(u(249.))
-                .flex()
-                .flex_col()
-                .gap(u(2.))
-                .child(attach_button(AttachKind::File, false))
-                .child(attach_button(AttachKind::Diff, false))
-                .child(attach_button(AttachKind::Terminal, false)),
-        )
-        .child(
-            div()
-                .absolute()
-                .left(u(463.))
-                .top(u(390.))
-                .child(attach_button(AttachKind::Diff, true)),
-        )
         .child(div().flex_1())
         .child(div().mx(u(-5.)).child(Composer::full(
             text(TYPE_BODY, TEXT_PLACEHOLDER).child("Reply, or press / for commands"),
             FullComposer {
                 fill: WINDOW,
+                agent: AgentLook::Claude,
                 quiet: false,
                 busy: false,
                 turn: false,
@@ -254,6 +247,7 @@ fn branch_body(content: Vec<AnyElement>, placeholder: &str) -> Div {
                 .bottom(u(9.))
                 .child(compact_composer(
                     text(TYPE_SMALL_WINDOW, TEXT_HINT).child(s(placeholder)),
+                    AgentLook::Claude,
                 )),
         )
 }
@@ -316,6 +310,7 @@ fn canvas_page() -> impl IntoElement {
                     "Is that worth doing for v0?",
                     TYPE_SMALL_WINDOW,
                     Some(MessageMark::Outline),
+                    AgentLook::Claude,
                 )
                     .into_any_element(),
                 prose(TYPE_SMALL_WINDOW)
@@ -338,10 +333,10 @@ fn canvas_page() -> impl IntoElement {
                             .inlines(&said("control_request already carries the tool name, so each pending entry can look up its own deadline. I'd keep one default and let a few tools override it.")),
                     )
                     .into_any_element(),
-                tool_row_warned(TYPE_TOOL_LINE, Some(TEXT_HINT), ToolText { lead: "Edit", rest: "src/settings.rs", note: "+22 \u{2212}4", ..Default::default() }, None, ToolMark::Done, None)
+                tool_row_warned((TYPE_TOOL_LINE, AgentLook::Claude), Some(TEXT_HINT), ToolText { lead: "Edit", rest: "src/settings.rs", note: "+22 \u{2212}4", ..Default::default() }, None, ToolMark::Done, None)
                     .into_any_element(),
                 tool_row_warned(
-                    TYPE_TOOL_LINE,
+                    (TYPE_TOOL_LINE, AgentLook::Claude),
                     Some(TEXT_HINT),
                     ToolText { lead: "Edit", rest: "views/input.rs", note: "+2 \u{2212}4", ..Default::default() },
                     None,
@@ -350,7 +345,7 @@ fn canvas_page() -> impl IntoElement {
                 )
                 .into_any_element(),
                 tool_row_warned(
-                    TYPE_TOOL_LINE,
+                    (TYPE_TOOL_LINE, AgentLook::Claude),
                     Some(ACCENT_TEXT),
                     ToolText { lead: "Edited 2 files", counts: "+24 \u{2212}8", note: "3.1s", ..Default::default() },
                     None,
@@ -381,10 +376,10 @@ fn canvas_page() -> impl IntoElement {
     let diff = diff_stacked(
         "gallery-stack-diff",
         vec![
-            diff_line(13, "    pub enabled: bool,", DiffKind::Context),
-            diff_line(14, "    pub retries: u8,", DiffKind::Removed),
-            diff_line(14, "    /// Seconds before denying.", DiffKind::Added),
-            diff_line(15, "    pub timeout: u64,", DiffKind::Added),
+            diff_line(Some(13), "    pub enabled: bool,", DiffKind::Context),
+            diff_line(Some(14), "    pub retries: u8,", DiffKind::Removed),
+            diff_line(Some(14), "    /// Seconds before denying.", DiffKind::Added),
+            diff_line(Some(15), "    pub timeout: u64,", DiffKind::Added),
         ],
     );
     let changes = sec(
@@ -583,7 +578,8 @@ fn markdown_page() -> impl IntoElement {
             },
         ]),
         Block::Rule,
-        Block::Table {
+        Block::Table(Box::new(Table {
+            align: vec![],
             header: vec![vec![t("Setting")], vec![t("Default")], vec![t("Notes")]],
             rows: vec![
                 vec![
@@ -593,7 +589,7 @@ fn markdown_page() -> impl IntoElement {
                 ],
                 vec![vec![t("on expiry").code()], vec![t("deny")], vec![t("or allow once")]],
             ],
-        },
+        })),
         Block::Heading {
             level: 4,
             inlines: vec![t("Fourth level reads as bold body text")],
@@ -637,4 +633,35 @@ fn markdown_page() -> impl IntoElement {
                     .id("m-stream"),
             ),
         ))
+        .child(panel(
+            886.,
+            510.,
+            "a formula that cannot be drawn: Fix, fixing, failed, fixed, as written",
+            broken_formulas(),
+        ))
+}
+
+fn broken_formulas() -> Div {
+    let fixed = |as_written| FormulaFix::Fixed {
+        by: [s("$$\\frac{a}{b} + c$$")].into(),
+        as_written,
+    };
+    let looks = [
+        FormulaFix::Offer,
+        FormulaFix::Fixing,
+        FormulaFix::Failed,
+        fixed(false),
+        fixed(true),
+    ];
+    let source = |n: usize| format!("$$ \\frac{{a}}{{b + c_{n} $$");
+    let blocks: Vec<Block> = (0..looks.len())
+        .map(|n| Block::Formula(source(n)))
+        .collect();
+    let fixes = looks.into_iter().enumerate();
+    let buttons = FormulaButtons {
+        fixes: fixes.map(|(n, fix)| (source(n).into(), fix)).collect(),
+        on_click: std::rc::Rc::new(|_, _, _| {}),
+    };
+    let blocks = markdown(&blocks, TYPE_BODY).formulas(Some(buttons));
+    div().child(blocks.id("m-broken"))
 }

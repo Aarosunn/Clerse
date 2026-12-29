@@ -2,9 +2,10 @@ use crate::App;
 use crate::control::permissions::PermUpdate;
 use crate::data::store::{end_thinking, now_ms};
 use crate::drivers::event::{Compacting, ToolEnd, ToolStart};
+use crate::execution::first_part::{first_part, rest_is_lost};
 use clerse_protocol::{
-    Compaction, Event, Node, NodeId, PermissionOutcome, ProjectId, RpcError, Thinking, ToolCall,
-    ToolKind, ToolPermission,
+    Compaction, Event, EventMsg, Node, NodeId, PermissionOutcome, ProjectId, RpcError, Thinking,
+    ToolCall, ToolKind, ToolOutput, ToolPermission,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,6 +14,11 @@ pub(crate) fn save(app: &App, node: &Node) {
     if let Err(e) = app.store.save_node(node) {
         eprintln!("clerse-daemon: could not save node {}: {e}", node.id);
     }
+}
+
+pub(crate) fn tell(app: &App, node: &Node, event: Event) {
+    let from_agent = node.content.agent_id;
+    app.emit(node.project_id, EventMsg { from_agent, event });
 }
 
 pub(crate) fn thought_over(node: &mut Node) {
@@ -60,8 +66,9 @@ pub(crate) fn push_text(app: &App, node: &mut Node, t: String) {
     let offset = u32::try_from(node.content.text.len()).ok();
     node.content.text.push_str(&t);
     app.store.append_live_text(node.id, &t, &node.content.text);
-    app.emit(
-        node.project_id,
+    tell(
+        app,
+        node,
         Event::AssistantDelta {
             node_id: node.id,
             text: t,
@@ -87,8 +94,9 @@ pub(crate) fn push_thinking(app: &App, node: &mut Node, t: String) {
     open.text.push_str(&t);
     let started_at = new.then_some(open.started_at);
     app.store.append_live_thinking(node.id, index, &t, open);
-    app.emit(
-        node.project_id,
+    tell(
+        app,
+        node,
         Event::ThinkingDelta {
             node_id: node.id,
             index: u32::try_from(index).unwrap_or(u32::MAX),
@@ -142,7 +150,7 @@ pub(crate) fn compact(app: &App, node: &mut Node, now: Compacting) {
         c.context_tokens = None;
     }
     save(app, node);
-    app.emit(node.project_id, event);
+    tell(app, node, event);
 }
 
 pub(crate) fn end_block(app: &App, node: &mut Node) {
@@ -173,8 +181,9 @@ pub(crate) fn coming(app: &App, node: &mut Node, tool: Option<ToolStart>) {
     });
     node.content.coming.clone_from(&call);
     app.store.set_coming(node.id, call.clone());
-    app.emit(
-        node.project_id,
+    tell(
+        app,
+        node,
         Event::ToolComing {
             node_id: node.id,
             call,
@@ -208,8 +217,9 @@ pub(crate) fn start_tool(
         ..Default::default()
     });
     save(app, node);
-    app.emit(
-        node.project_id,
+    tell(
+        app,
+        node,
         Event::ToolUse {
             node_id: node.id,
             id: tool.id,
@@ -222,11 +232,8 @@ pub(crate) fn start_tool(
     );
 }
 
-fn keep_whole(app: &App, node: NodeId, tool: &ToolEnd) -> bool {
-    let Some(whole) = &tool.whole else {
-        return false;
-    };
-    let kept = app.store.keep_output(node, &tool.id, whole);
+fn keep_whole(app: &App, node: NodeId, call: &str, whole: &ToolOutput) -> bool {
+    let kept = app.store.keep_output(node, call, whole);
     if let Err(e) = &kept {
         eprintln!("clerse-daemon: could not save an output of node {node}: {e}");
     }
@@ -236,20 +243,29 @@ fn keep_whole(app: &App, node: NodeId, tool: &ToolEnd) -> bool {
 pub(crate) fn end_tool(app: &App, node: &mut Node, tool: ToolEnd) {
     let now = now_ms();
     let mut finished_at = Some(now);
-    let mut has_more = false;
+    let mut edit = first_part(tool.files);
+    let whole = (tool.whole.is_some() || edit.whole.is_some()).then(|| ToolOutput {
+        text: tool.whole.unwrap_or_else(|| tool.output.clone()),
+        files: edit.whole.unwrap_or_default(),
+    });
+    let known = node.content.tools.iter().any(|t| t.id == tool.id);
+    let has_more = known && whole.is_some_and(|w| keep_whole(app, node.id, &tool.id, &w));
+    if !has_more {
+        rest_is_lost(&mut edit.sent);
+    }
     if let Some(t) = (node.content.tools.iter_mut()).find(|t| t.id == tool.id) {
-        has_more = keep_whole(app, node.id, &tool);
         finished_at = Some(now.max(t.started_at.unwrap_or(now)));
         t.result = Some(tool.output.clone());
         t.has_more = has_more;
         t.is_error = tool.is_error;
         t.stopped = tool.stopped;
-        t.files = tool.files.clone();
+        t.files = edit.sent.clone();
         t.finished_at = finished_at;
     }
     save(app, node);
-    app.emit(
-        node.project_id,
+    tell(
+        app,
+        node,
         Event::ToolResult {
             node_id: node.id,
             tool_use_id: tool.id,
@@ -258,7 +274,7 @@ pub(crate) fn end_tool(app: &App, node: &mut Node, tool: ToolEnd) {
             is_error: tool.is_error,
             stopped: tool.stopped,
             finished_at,
-            files: tool.files,
+            files: edit.sent,
         },
     );
 }

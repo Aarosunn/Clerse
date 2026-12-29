@@ -1,12 +1,15 @@
 mod cost;
+mod rules;
 
 use super::Tx;
 use super::sh;
 use super::shell::icon_of;
 use crate::derive::agent_look;
-use crate::hub::live::{Click, QUESTIONS, SheetAction, SheetUi, slider_value, track_fraction};
+use crate::hub::live::{
+    Click, FIGURES, QUESTIONS, SheetAction, SheetUi, slider_value, track_fraction,
+};
 use crate::hub::model::*;
-use clerse_protocol::AccountId;
+use clerse_protocol::{AccountId, FolderAnswered, FolderChoice};
 use clerse_theme::components::*;
 use clerse_theme::motion;
 use clerse_theme::tokens::*;
@@ -275,33 +278,84 @@ fn permissions(p: &Permissions, tx: &Tx, local: &SheetUi) -> Div {
         .children((!p.folders.is_empty()).then(|| folders(&p.folders, tx)))
 }
 
+fn replies(draws: bool, tx: &Tx) -> Div {
+    let now = FIGURES.iter().find(|(_, _, on)| *on == draws);
+    let choice = FIGURES.map(|(name, _, on)| (name, on == draws, Click::Figures(on)));
+    let row = setting_row(
+        "Figures",
+        now.map_or("", |(_, does, _)| does),
+        segments("settings-figures", choice, tx).into_any_element(),
+        false,
+        true,
+    );
+    let card = settings_card().border_color(color(SHEET_CARD_BORDER));
+    column().child(
+        card.mt(u(22.))
+            .child(row.debug_selector(|| "settings-row-figures".into())),
+    )
+}
+
 fn folders(rows: &[FolderRow], tx: &Tx) -> Div {
     let row = |(i, r): (usize, &FolderRow)| {
-        let (tx, id) = (tx.clone(), r.project_id);
+        let about = match &r.answered {
+            FolderAnswered {
+                project_id: 0,
+                path: Some(path),
+                ..
+            } => path.clone(),
+            of_workspace => of_workspace.project_id.to_string(),
+        };
+        let says = match r.answered.answer {
+            FolderChoice::Yes => "used",
+            FolderChoice::No => "left out",
+        };
         let answer = div()
-            .id(("settings-folder-answer", id as usize))
-            .debug_selector(move || format!("settings-folder-answer-{id}"))
+            .id(SharedString::from(format!(
+                "settings-folder-{says}-{about}"
+            )))
+            .debug_selector(move || format!("settings-folder-answer-{i}"))
+            .flex_none()
             .px(u(10.))
             .py(u(4.))
             .rounded(u(6.))
             .cursor_pointer()
             .hover(|s| s.bg(color_a(CHOICE_HOVER_A)))
-            .on_click(move |_, w, cx| tx.send(Click::Folder(id), w, cx))
-            .child(text(TYPE_MONO_CODE, TEXT).child(if r.used { "used" } else { "left out" }));
+            .on_click(tx.on(Click::Folder(r.answered.clone())))
+            .child(text(TYPE_MONO_CODE, TEXT).child(says));
         let el = div()
             .w_full()
-            .h(u(RULE_ROW_H))
+            .min_h(u(RULE_ROW_H))
+            .py(u(10.))
             .flex_none()
             .pl(u(18.))
             .pr(u(8.))
             .flex()
             .items_center()
             .justify_between()
-            .debug_selector(move || format!("settings-folder-{id}"))
+            .gap(u(14.))
+            .debug_selector(move || format!("settings-folder-{i}"))
             .child(
-                mono(TYPE_RULE_TOOL, TEXT)
-                    .font_weight(WEIGHT_MEDIUM)
-                    .child(sh(&r.project)),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(u(10.))
+                    .child(
+                        mono(TYPE_RULE_TOOL, TEXT)
+                            .font_weight(WEIGHT_MEDIUM)
+                            .flex_none()
+                            .when(r.path.is_some(), |d| d.max_w(relative(0.5)).truncate())
+                            .child(sh(&r.name)),
+                    )
+                    .children(r.path.as_deref().map(|path| {
+                        mono(TYPE_MONO_CODE, TEXT_HINT)
+                            .flex_1()
+                            .min_w_0()
+                            .debug_selector(move || format!("settings-folder-path-{i}"))
+                            .whitespace_normal()
+                            .child(sh(path))
+                    })),
             )
             .child(answer);
         page_row(el, false, i + 1 == rows.len())
@@ -330,10 +384,7 @@ fn folders(rows: &[FolderRow], tx: &Tx) -> Div {
                 .mt(u(12.))
                 .line_height(relative(1.5))
                 .whitespace_normal()
-                .child(
-                    "Hooks, MCP servers, allow rules, variables, skills and commands a folder \
-                     brings along. Counts from the next message on.",
-                ),
+                .child(crate::derive::FOLDERS_LINE),
         )
 }
 
@@ -572,9 +623,14 @@ fn shells(of: &[RunningShell], tx: &Tx) -> Div {
                     .child(sh(&s.time)),
             )
             .child(
-                quiet_button(format!("settings-shell-stop-{id}"), "Stop", TEXT_SECONDARY)
-                    .mr(u(-8.))
-                    .on_click(tx.on(Click::StopShell(id))),
+                quiet_button(
+                    format!("settings-shell-stop-{id}"),
+                    "Stop",
+                    TEXT_SECONDARY,
+                    AgentLook::Claude,
+                )
+                .mr(u(-8.))
+                .on_click(tx.on(Click::StopShell(id))),
             );
         match i + 1 < n {
             true => row.border_b_1().border_color(color(ROW_DIVIDER)),
@@ -933,6 +989,8 @@ fn right(s: &Settings, narrow: bool, tx: &Tx, local: &SheetUi) -> Div {
     let body = match &s.page {
         Page::Daemon(d) => daemon(&d.rows).child(shells(&d.shells, tx)),
         Page::Permissions(p) => permissions(p, tx, local),
+        Page::Replies(draws) => replies(*draws, tx),
+        Page::Rules(p) => rules::rules(p, tx),
         Page::Usage(accounts) => usage(accounts, narrow, tx),
         Page::Cost(c) => cost::cost(c, tx, local),
     };

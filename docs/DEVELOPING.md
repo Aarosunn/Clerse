@@ -16,10 +16,11 @@ Stand-in CLIs replay recorded or scripted output: `clerse-fake-claude`, `clerse-
 
 ```sh
 cargo build
+env -u CLERSE_HOME CLERSE_SOCKET=/tmp/clerse-fake.sock CLERSE_DATA_DIR=$PWD/.runs/fake \
 CLERSE_CODEX_BIN=none CLERSE_AGY_BIN=none CLERSE_CLAUDE_BIN=$PWD/.target/debug/clerse-fake-claude FAKE_CLAUDE_DELAY_MS=20 .target/debug/clerse
 ```
 
-These variables only reach a daemon that the window starts. If one is already running, stop it (`pkill -x clerse-daemon`) before you switch between fake and real. To leave your own data alone, also set `CLERSE_SOCKET` and `CLERSE_DATA_DIR`.
+These variables only reach a daemon that the window starts. If one is already running, stop it (`pkill -x clerse-daemon`) before you switch between fake and real. `CLERSE_SOCKET` and `CLERSE_DATA_DIR` leave your own data alone. The projects' own folders are then in `projects/` of the data folder; `CLERSE_HOME`, if set, wins (so the command drops it), and without both they are in `~/.clerse`.
 
 ## Checks
 
@@ -39,15 +40,33 @@ These variables only reach a daemon that the window starts. If one is already ru
 - Claude Code's own transcript files are a disposable resume cache. The SQLite graph is the source of truth.
 - The window talks to the daemon only through the socket protocol in [PROTOCOL.md](spec/PROTOCOL.md), so it can be replaced.
 
+## Graphics chips
+
+On 25 Dec 2026 a test of new drawing code hung the laptop's Intel chip, and the desktop with it. Since then `dev/scripts/lib/gpu-guard.sh` decides, for every script that starts the app in its own sway, where it may draw. A refusal is exit status 3 and one line that names the command to run.
+
+- **Known build:** its drawing library is `crates/vendor/gpui` (0.2.2) over blade-graphics 0.7, the released one or our copy in `crates/vendor/blade-graphics` (`gpu_known` looks for both in the binary). It draws on the chip the laptop booted on. A build with gpui 0.3 is never a known build: it draws through wgpu.
+- **Any other build is new**, by the sha256 of `clerse`. In this order:
+  1. `dev/scripts/tools/perf.sh --cpu <out.json>` has to pass: each scenario twice on lavapipe with no chip in reach, once with all checks on (`CLERSE_GPU_CHECKS` and the Vulkan validation layer: installed, in `.runs/vulkan-layers/`, or where `VK_ADD_LAYER_PATH` says), once with the shaders that would go to a chip.
+  2. From then on only the NVIDIA chip is in its reach, because the desktop draws on the Intel one.
+  3. Its first run there needs `--gpu-i-am-here` (`perf.sh`, `shot.sh`): a person at the laptop, never a script or an agent.
+- **A hung chip stops everything:** before and after each run the kernel log of this boot is searched. After a hit nothing starts until the laptop is restarted; the log is kept in `~/.cache/clerse-gpu-guard/`. A log that cannot be read stops it too.
+- **The guards are the owner's: only he loosens them.** A change that lets more through (`gpu_known`, the refusals, the list of kernel messages, who may pass `--gpu-i-am-here`) needs his yes first, and the commit message says so in its first line.
+- `sway_start ... none` is for finished apps of others: only the kernel log is watched.
+
+`dev/scripts/test/gpu-guard.sh` checks all this without a chip. Not guarded: `tools/observe.sh` and `just run`, which open the app on your own desktop.
+
 ## Repository layout
 
 | Path | What it is |
 |---|---|
-| `crates/clerse-protocol` | Every message, record and event of the socket (serde types), socket and data paths. No I/O. |
+| `crates/clerse-protocol` | Every message, record and event of the socket (serde types), socket and data paths. No I/O but the key file (`key.rs`), which whoever opens or shares the socket uses. |
 | `crates/clerse-daemon` | SQLite store, permission bridge, session pool, socket server, the drivers for `claude`, `codex` and `agy`, features (side questions, chat, plan, context, views, …), and the stand-in CLIs. |
+| `crates/clerse-genui` | The figures an agent draws in a reply: reads the text of a `ui` block, lays it out, forms it and paints it. Knows neither the daemon nor the app; tried out in `dev/genui`. In the app: `crates/clerse-ui/src/figures/` puts them in the place of their code blocks. |
 | `crates/clerse-ui` | The window (GPUI, program `clerse`), one folder per feature. State logic is kept apart from drawing so that it can be unit tested. |
-| `crates/clerse-ui/theme` | Design tokens, bundled Geist fonts, components, shape painters. |
-| `crates/vendor/gpui`, `crates/vendor/taffy` | gpui 0.2.2 and its layout engine taffy 0.9.0 with a few patches, listed in the `CLERSE.md` of each. |
+| `crates/clerse-math` | Math that is typed and drawn inside a text: what a key changes, reading and writing LaTeX, and where each sign and the cursor go. In an open bracket of a formula every key belongs to the formula, words too, until the bracket is closed or a new line, a backtick or a dollar ends it; the switch gives the typed text back. Between two dollar signs, as in code, no formula begins: a formula there turns back into the letters that were typed. It knows no window and no app; it holds the font STIX Two Math. |
+| `crates/clerse-ui/theme` | Design tokens, bundled Geist fonts, components, shape painters. Formulas in replies: before Markdown reads the text, `src/markdown/formulas.rs` of `clerse-ui` puts a heading of the same length in the place of each one, and `reply_formula.rs` here draws them with RaTeX. |
+| `crates/vendor/gpui-0.3` | What the app is built with: gpui 0.3.0, its Linux part, its renderer over wgpu, and wgpu-hal, with our patches (`CLERSE.md` there; state: `docs/status/gpui-0.3.md`). |
+| `crates/vendor/{gpui,taffy,blade-graphics}` | Not used any more, kept as the way back: gpui 0.2.2, its layout engine taffy 0.9.0 and what it draws through, blade-graphics 0.7.1, with a few patches, listed in the `CLERSE.md` of each. |
 | `dev/clerse-tape` | Record and replay of the daemon socket. The window links it only with `--features replay` (`just replay <tape>`). |
 | `dev/fixtures/` | Sanitised recordings of the real CLIs (`claude/`, `codex/`, `agy/`) and of the daemon socket (`tapes/`), used by the tests. |
 | `dev/scripts/` | `test/`, `tools/` (screenshots, measuring), `real/` (spends quota). Each script's header says how to run it. |

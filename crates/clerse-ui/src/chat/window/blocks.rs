@@ -2,7 +2,8 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
-use clerse_theme::components::{Block, BlockSpan};
+use clerse_theme::components::{Block, BlockSpan, FormulaFix, fix_of, formulas_in};
+use gpui::SharedString;
 
 use super::heights::Basis;
 use super::rows::RowId;
@@ -12,6 +13,16 @@ pub(super) const MIN_BLOCKS: usize = 8;
 pub(super) fn block_hash(b: &Block) -> u64 {
     let mut h = rustc_hash::FxHasher::default();
     b.hash(&mut h);
+    h.finish()
+}
+
+pub(super) fn block_look(b: &Block, fixes: &[(SharedString, FormulaFix)]) -> u64 {
+    let mut h = rustc_hash::FxHasher::default();
+    if !fixes.is_empty() {
+        for source in formulas_in([b]) {
+            fix_of(fixes, source).hash(&mut h);
+        }
+    }
     h.finish()
 }
 
@@ -28,6 +39,7 @@ struct Known {
 struct Reply {
     basis: Option<Basis>,
     rows: Vec<Option<Known>>,
+    looks: Vec<u64>,
 }
 
 #[derive(Debug, Default)]
@@ -70,6 +82,40 @@ impl BlockHeights {
         };
         let was = r.rows[i].replace(known).filter(|k| k.hash == hash);
         was.map(|k| h - k.h * basis.scale)
+    }
+
+    pub(super) fn looks(&mut self, key: RowId, i: usize, look: u64) {
+        let looks = &mut self.replies.entry(key).or_default().looks;
+        if looks.len() <= i {
+            looks.resize(i + 1, look);
+        }
+        looks[i] = look;
+    }
+
+    pub(super) fn changed_above(
+        &self,
+        basis: Basis,
+        key: RowId,
+        (hashes, looks): (&[u64], &[u64]),
+        gap: f32,
+        seen_from: f32,
+    ) -> Option<(usize, f64)> {
+        let wraps = |r: &&Reply| r.basis.is_some_and(|b| b.wraps_as(basis));
+        let r = self.replies.get(&key).filter(wraps)?;
+        let (mut found, mut bottom) = (None, -f64::from(gap));
+        for (i, known) in r.rows.iter().enumerate().take(hashes.len()) {
+            let Some(known) = known.filter(|k| k.hash == hashes[i]) else {
+                break;
+            };
+            bottom += f64::from(gap) + f64::from(known.h * basis.scale);
+            if bottom > f64::from(seen_from) {
+                break;
+            }
+            if r.looks.get(i) != Some(&looks[i]) {
+                found = Some((i, bottom));
+            }
+        }
+        found
     }
 
     pub(super) fn beside(
@@ -278,6 +324,27 @@ mod tests {
         let mut other = hashes.clone();
         other[99] = 999;
         assert_eq!(b.beside(half, KEY, &other, 5., &shown, 900.), 0..0);
+    }
+
+    #[test]
+    fn the_last_block_wholly_above_the_view_that_looks_other_is_found() {
+        let (mut b, hashes) = laid(10);
+        let was = vec![0; 10];
+        for i in 0..10 {
+            b.looks(KEY, i, 0);
+        }
+        let mut now = was.clone();
+        (now[2], now[4]) = (1, 1);
+        let seen = |looks: &[u64], from| b.changed_above(BASIS, KEY, (&hashes, looks), 10., from);
+        assert_eq!(seen(&was, 1000.), None, "nothing looks other");
+        assert_eq!(seen(&now, 1000.), Some((4, 5. * 40. + 4. * 10.)));
+        assert_eq!(seen(&now, 240.), Some((4, 240.)), "it ends at the edge");
+        assert_eq!(seen(&now, 239.), Some((2, 140.)), "the later one is seen");
+        assert_eq!(seen(&now, 139.), None, "both are seen");
+        let mut other = hashes.clone();
+        other[3] = 99;
+        let to_the_unknown = b.changed_above(BASIS, KEY, (&other, &now), 10., 1000.);
+        assert_eq!(to_the_unknown, Some((2, 140.)), "no height from there on");
     }
 
     #[test]

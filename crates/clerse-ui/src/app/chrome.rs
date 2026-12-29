@@ -190,29 +190,48 @@ pub struct BarShows {
     pub len: f32,
 }
 
+fn bottom_popout(rect: (f32, f32, f32, f32), on: &WeakEntity<Workbench>) -> gpui::Div {
+    let focus = click(on, |t, w, cx| w.focus(&t.focus, cx));
+    ui::popout(rect)
+        .block_mouse_except_scroll()
+        .capture_any_mouse_down(move |e, w, cx| {
+            if e.button == MouseButton::Left {
+                focus(w, cx);
+            }
+        })
+        .on_drop(Workbench::external_file_drop(on.clone()))
+}
+
 pub fn bottom_bar(
     s: &BarShows,
     on: &WeakEntity<Workbench>,
     _: &mut Window,
     _: &mut App,
 ) -> AnyElement {
-    let (c, on) = (s.canvas, on.clone());
+    let c = s.canvas;
+    let bar = bottom_popout(
+        (
+            c.x + popout_start(c, s.len),
+            c.y + c.h - BAR_DEPTH,
+            s.len,
+            BAR_DEPTH,
+        ),
+        on,
+    );
+    let on = on.clone();
     let act = move |a: BarAction, w: &mut Window, cx: &mut App| {
-        on.update(cx, |t, cx| match a {
-            BarAction::ZoomIn => t.zoom_step(1., w, cx),
-            BarAction::ZoomOut => t.zoom_step(-1., w, cx),
-            BarAction::ZoomReset => t.zoom_step(0., w, cx),
-            BarAction::Focus => t.toggle(Toggle::Focus, cx),
+        on.update(cx, |t, cx| {
+            w.focus(&t.focus, cx);
+            match a {
+                BarAction::ZoomIn => t.zoom_step(1., w, cx),
+                BarAction::ZoomOut => t.zoom_step(-1., w, cx),
+                BarAction::ZoomReset => t.zoom_step(0., w, cx),
+                BarAction::Focus => t.toggle(Toggle::Focus, cx),
+            }
         })
         .ok();
     };
-    ui::popout((
-        c.x + popout_start(c, s.len),
-        c.y + c.h - BAR_DEPTH,
-        s.len,
-        BAR_DEPTH,
-    ))
-    .child(
+    bar.child(
         ui::bottom_bar(s.percent.clone())
             .focus(s.focus)
             .on_action(act),
@@ -243,20 +262,21 @@ pub fn map_head(
     _: &mut App,
 ) -> AnyElement {
     let ((right, bottom), flips) = (s.corner, s.flips);
-    let toggle: ui::Handler = Rc::new(click(on, move |t, _, cx| {
+    let toggle: ui::Handler = Rc::new(click(on, move |t, w, cx| {
+        w.focus(&t.focus, cx);
         if flips {
             t.toggle(Toggle::Minimap, cx);
         }
     }));
+    let (w, h) = s.open.map_or((MAP_TAB_W, MAP_TAB_H), |w| (w, MAP_H));
+    let head = ui::minimap_header_on(s.open.is_none(), Some(toggle));
+    let place = bottom_popout((right - w, bottom - h, w, h), on);
     match s.open {
-        Some(w) => ui::popout((right - w + 18., bottom - MAP_H + 10., w - 38., 22.))
-            .justify_between()
-            .child(ui::minimap_header_on(false, Some(toggle)).w_full()),
-        None => ui::popout((right - MAP_TAB_W, bottom - MAP_TAB_H, MAP_TAB_W, MAP_TAB_H)).child(
-            ui::minimap_header_on(true, Some(toggle))
-                .size_full()
-                .py(u(11.)),
-        ),
+        Some(w) => (place.items_start().justify_start())
+            .pt(u(10.))
+            .pl(u(18.))
+            .child(head.w(u(w - 38.)).h(u(22.))),
+        None => place.child(head.size_full().py(u(11.))),
     }
     .into_any_element()
 }

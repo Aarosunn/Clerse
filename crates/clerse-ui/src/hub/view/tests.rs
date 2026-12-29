@@ -1,6 +1,7 @@
 use super::*;
 use crate::fixtures::menu as menu_fixtures;
 use crate::hub::live::KeyBtn;
+use clerse_protocol::FolderChoice;
 use gpui::{Modifiers, TestAppContext, px, size};
 
 #[gpui::test]
@@ -224,7 +225,7 @@ fn the_sidebar_has_the_previews_measures(cx: &mut TestAppContext) {
 }
 
 fn wheel(cx: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>, by: f32) {
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: at,
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-by))),
         ..Default::default()
@@ -862,10 +863,97 @@ fn the_name_field_slides_back_up_when_it_closes(cx: &mut TestAppContext) {
         let c = v.field_closing.as_ref().unwrap();
         (c.0.clone(), c.2.is_some())
     });
-    assert_eq!((typed.as_str(), drawn), ("x", true));
+    assert_eq!((typed.typed.as_str(), drawn), ("x", true));
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(450));
     assert_eq!(view.read_with(cx, |v, _| v.closing()), None, "slid away");
+}
+
+fn later(cx: &mut gpui::VisualTestContext, ms: u64) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(ms));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+}
+
+fn slow_click(cx: &mut gpui::VisualTestContext, sel: &'static str) {
+    let at = center(cx, sel);
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, Modifiers::default());
+    later(cx, 100);
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, Modifiers::default());
+    later(cx, 1000);
+}
+
+#[gpui::test]
+fn a_slow_click_beside_the_open_name_field_closes_it_and_counts(cx: &mut TestAppContext) {
+    let (wb, cx) = open_menu(cx);
+    collections(&wb, cx, &["Inbox", "Work"]);
+    for (sel, location) in [
+        ("menu-nav-1", "Archive"),
+        ("menu-nav-0", "Recent"),
+        ("menu-collection-0", "Inbox"),
+        ("menu-collection-1", "Work"),
+    ] {
+        click_on(cx, "menu-new");
+        cx.simulate_keystrokes("x");
+        later(cx, 1000);
+        assert!(cx.debug_bounds("menu-name-field").is_some(), "{sel}");
+        slow_click(cx, sel);
+        let shell = menu_scene(&wb, cx).screen.unwrap().shell;
+        assert_eq!(shell.status.location, location);
+        assert_eq!(shell.sidebar.name_field, None, "{sel}");
+    }
+    click_on(cx, "menu-add-collection");
+    cx.simulate_keystrokes("x");
+    later(cx, 1000);
+    slow_click(cx, "menu-add-collection");
+    let field = menu_scene(&wb, cx).screen.unwrap().shell.sidebar.name_field;
+    let again = SideField {
+        under: SideItem::AddCollection,
+        typed: String::new(),
+    };
+    assert_eq!(field, Some(again), "the row under its own field counts too");
+    assert!(sent(&wb, cx).is_empty(), "no project and no collection");
+}
+
+#[gpui::test]
+fn only_a_press_beside_the_name_field_closes_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_menu(cx);
+    collections(&wb, cx, &["Inbox", "Work"]);
+    let typed = |wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext| {
+        let sidebar = menu_scene(wb, cx).screen.unwrap().shell.sidebar;
+        sidebar.name_field.map(|f| f.typed)
+    };
+    let open = |cx: &mut gpui::VisualTestContext| {
+        click_on(cx, "menu-new");
+        cx.simulate_keystrokes("x");
+        later(cx, 1000);
+        ["menu-name-field", "menu-nav-1", "menu-main-card"].map(|sel| center(cx, sel))
+    };
+    let (left, right) = (gpui::MouseButton::Left, gpui::MouseButton::Right);
+    let [field, archive, card] = open(cx);
+
+    cx.simulate_mouse_down(archive, left, Modifiers::default());
+    cx.simulate_mouse_up(field, left, Modifiers::default());
+    assert_eq!(typed(&wb, cx).as_deref(), Some("x"), "let go in the field");
+    cx.simulate_mouse_down(field, left, Modifiers::default());
+    cx.simulate_mouse_up(archive, left, Modifiers::default());
+    assert_eq!(typed(&wb, cx).as_deref(), Some("x"), "slipped out of it");
+    cx.simulate_mouse_down(archive, left, Modifiers::default());
+    cx.simulate_mouse_up(card, left, Modifiers::default());
+    assert_eq!(typed(&wb, cx), None);
+    let location = menu_scene(&wb, cx).screen.unwrap().shell.status.location;
+    assert_eq!(location, "Recent", "no row was clicked");
+
+    let [_, _, card] = open(cx);
+    cx.simulate_mouse_down(card, right, Modifiers::default());
+    assert_eq!(typed(&wb, cx), None, "another button closes it at once");
+
+    open(cx);
+    drag(cx, "ws-row-0", "menu-collection-1", true);
+    assert_eq!(typed(&wb, cx), None);
+    let moved = sent(&wb, cx);
+    assert_eq!(moved.len(), 1, "the dragged canvas is filed: {moved:?}");
 }
 
 #[gpui::test]
@@ -1072,6 +1160,113 @@ fn the_permissions_page_rows_send_their_clicks(cx: &mut TestAppContext) {
     let row = cx.debug_bounds("settings-row-questions").expect("the row");
     let last = cx.debug_bounds("settings-questions-1").expect("its button");
     assert!(last.right() < row.right(), "{last:?} in {row:?}");
+}
+
+fn answers_about(paths: &[&str], answer: FolderChoice) -> (MenuScene, Vec<Click>) {
+    use clerse_protocol::{Driver, FolderAnswered};
+    let row = |path: &&str| FolderRow {
+        name: path.rsplit('/').next().unwrap().into(),
+        path: Some(path.to_string()),
+        answered: FolderAnswered {
+            project_id: 0,
+            path: Some(path.to_string()),
+            driver: Driver::Claude,
+            answer,
+        },
+    };
+    let rows: Vec<_> = paths.iter().map(row).collect();
+    let clicks = rows.iter().map(|r| Click::Folder(r.answered.clone()));
+    let clicks = clicks.collect();
+    let mut scene = menu_fixtures::load("hub-settings-permissions").unwrap();
+    let Some(Overlay::Settings(sheet)) = &mut scene.overlay else {
+        panic!("no settings");
+    };
+    let Page::Permissions(page) = &mut sheet.page else {
+        panic!("another page");
+    };
+    page.folders = rows;
+    (scene, clicks)
+}
+
+#[gpui::test]
+fn each_answer_about_a_repo_has_its_path_and_its_own_button_on_the_page(cx: &mut TestAppContext) {
+    let long = "long-".repeat(12);
+    let (scene, clicks) = answers_about(
+        &["/code/api", "/work/api", &format!("/{long}/{long}")],
+        FolderChoice::No,
+    );
+    let (view, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    let got = clicks_of(&view, cx);
+    for width in [1600., 640.] {
+        cx.simulate_resize(size(px(width), px(1000.)));
+        cx.run_until_parked();
+        let page = cx.debug_bounds("settings-folders").expect("the part");
+        let mut heights = vec![];
+        for [row, path, button] in [
+            [
+                "settings-folder-0",
+                "settings-folder-path-0",
+                "settings-folder-answer-0",
+            ],
+            [
+                "settings-folder-1",
+                "settings-folder-path-1",
+                "settings-folder-answer-1",
+            ],
+            [
+                "settings-folder-2",
+                "settings-folder-path-2",
+                "settings-folder-answer-2",
+            ],
+        ] {
+            let [row, path, button] = [row, path, button].map(|s| cx.debug_bounds(s).expect(s));
+            assert!(row.right() < page.right(), "{width}: {row:?} in {page:?}");
+            assert_eq!(button.right(), row.right() - px(8.), "{width}");
+            assert!(path.top() > row.top() && path.bottom() < row.bottom());
+            heights.push((row.size.height, path.size.height));
+            assert!(path.size.width > px(40.), "{width}: {path:?}");
+            assert!(
+                path.right() <= button.left(),
+                "{width}: {path:?}, {button:?}"
+            );
+            cx.simulate_click(button.center(), Modifiers::default());
+            cx.run_until_parked();
+        }
+        assert_eq!(got.take(), clicks, "{width}");
+        let [api, _, long] = heights[..] else {
+            panic!("{heights:?}");
+        };
+        assert_eq!(api.0, px(52.));
+        assert!(long.1 > api.1 * 2., "{width}: the path is cut: {long:?}");
+    }
+}
+
+#[gpui::test]
+fn a_press_on_a_folders_answer_never_ends_on_the_one_that_took_its_place(cx: &mut TestAppContext) {
+    let (scene, clicks) = answers_about(&["/work/api"], FolderChoice::No);
+    let (view, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let got = clicks_of(&view, cx);
+    let at = cx
+        .debug_bounds("settings-folder-answer-0")
+        .unwrap()
+        .center();
+    let left = gpui::MouseButton::Left;
+    let other = FolderChoice::Yes;
+    for (then, answer, says) in [
+        ("/work/api", FolderChoice::No, clicks),
+        ("/work/api", other, vec![]),
+        ("/code/api", other, vec![]),
+    ] {
+        cx.simulate_mouse_down(at, left, Modifiers::default());
+        let (scene, _) = answers_about(&[then], answer);
+        view.update(cx, |v, cx| v.set_scene(scene, cx));
+        cx.run_until_parked();
+        cx.simulate_mouse_up(at, left, Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(got.take(), says, "{then} {answer:?}");
+    }
 }
 
 #[gpui::test]
@@ -1693,6 +1888,29 @@ fn the_open_row_draws_every_detail(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_detail_breaks_between_words_and_a_word_too_long_for_a_row_in_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_waiting(cx);
+    let (_, w) = open_row(&wb, cx);
+    let holds = ((w - 42.) / (TYPE_MONO_CODE * 0.6)).floor() as usize;
+    let rows = |cx: &mut gpui::VisualTestContext, details: Vec<String>| {
+        wb.update(cx, |t, cx| {
+            let m = &mut t.live_mut().unwrap().model;
+            let ask = m.permissions.iter_mut().find(|r| r.request_id == "r1");
+            ask.unwrap().details = details;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let drawn = cx.debug_bounds("wait-details").expect("details drawn");
+        (f32::from(drawn.size.height) / clerse_theme::tokens::WAIT_CODE_LINE).round()
+    };
+    let of_always = rows(cx, vec![]);
+    let words = vec!["w".repeat(holds * 6 / 10); 5].join(" ");
+    assert_eq!(rows(cx, vec![words]) - of_always, 5.);
+    let word = "w".repeat(holds * 5 / 2);
+    assert_eq!(rows(cx, vec![word]) - of_always, 3.);
+}
+
+#[gpui::test]
 fn a_long_always_is_cut_and_its_tooltip_has_the_whole(cx: &mut TestAppContext) {
     let (wb, cx) = open_waiting(cx);
     let tool = format!("mcp__{}__search", "a_long_server".repeat(8));
@@ -1803,4 +2021,102 @@ fn a_canvas_that_moves_up_does_not_scroll_the_list(cx: &mut TestAppContext) {
     next_frame(cx);
     next_frame(cx);
     assert_eq!(b(cx, "ws-row-0").top(), top);
+}
+
+fn letters_before_the_caret(
+    cx: &mut gpui::VisualTestContext,
+    field: &'static str,
+    caret: u32,
+    typed: &str,
+) -> Vec<gpui::DrawnGlyph> {
+    let row = cx.debug_bounds(field).expect(field);
+    let (scale, all) = cx.update(|w, _| {
+        let run = gpui::TextRun {
+            len: typed.len(),
+            font: gpui::font(ui_font()),
+            color: color(caret),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let text = SharedString::from(typed.to_string());
+        let line = (w.text_system()).shape_line(text, px(TYPE_BODY), &[run], None);
+        let glyphs = line.runs.iter().flat_map(|r| &r.glyphs);
+        let inked = glyphs.filter(|g| !typed[g.index..].starts_with(' '));
+        (w.scale_factor(), inked.map(|g| g.id).collect::<Vec<_>>())
+    });
+    let inside = |g: &gpui::DrawnGlyph| {
+        let of_the_field = g.size == TYPE_BODY * scale;
+        g.whole && of_the_field && row.contains(&g.at.map(|v| px(v / scale)))
+    };
+    let mut letters: Vec<_> = cx.glyphs().into_iter().filter(inside).collect();
+    letters.sort_by(|a, b| a.at.x.total_cmp(&b.at.x));
+    let shown: Vec<_> = letters.iter().map(|g| g.glyph.1).collect();
+    assert!(!shown.is_empty() && all.ends_with(&shown), "{typed:?}");
+
+    let fill = format!("{:?}", gpui::Background::from(color(caret)));
+    let scene = cx.scene();
+    let mut carets = scene
+        .iter()
+        .filter(|l| l.contains(" quad ") && l.contains(&fill));
+    let words: Vec<_> = carets.next().expect("a caret").split(' ').collect();
+    assert_eq!(carets.next(), None, "one caret");
+    assert_eq!(words[..3], words[4..7], "{typed:?}: the caret is whole");
+    let behind = words[0].parse::<f32>().unwrap() - letters.last().unwrap().at.x;
+    assert!(
+        (0. ..TYPE_BODY * scale).contains(&behind),
+        "{typed:?}: {behind}"
+    );
+    letters
+}
+
+fn with_fonts(cx: &mut TestAppContext) {
+    cx.use_text_system(gpui_platform::headless().text_system());
+    cx.update(clerse_theme::fonts::register);
+}
+
+#[gpui::test]
+fn a_long_name_in_the_sidebar_shows_its_end_and_the_caret(cx: &mut TestAppContext) {
+    with_fonts(cx);
+    let (_wb, cx) = open_menu(cx);
+    let (short, rest) = ("My plan", " and first thing with a löng name for it");
+    for button in ["menu-new", "menu-add-collection"] {
+        click_on(cx, button);
+        cx.simulate_input(short);
+        later(cx, 1000);
+        let shown = |cx: &mut _, typed: &str| {
+            letters_before_the_caret(cx, "menu-name-field", ACCENT_TEXT, typed)
+        };
+        let whole = shown(cx, short);
+        assert_eq!(whole.len(), "Myplan".len(), "{button}");
+        cx.simulate_input(rest);
+        let end = shown(cx, &format!("{short}{rest}"));
+        assert!(end.len() > 15, "{button}: the field is full");
+        for _ in rest.chars() {
+            cx.simulate_keystrokes("backspace");
+        }
+        assert_eq!(shown(cx, short), whole, "{button}: back at the left");
+        cx.simulate_keystrokes("escape");
+        later(cx, 1000);
+    }
+}
+
+#[gpui::test]
+fn a_long_filter_shows_its_end_and_the_caret(cx: &mut TestAppContext) {
+    with_fonts(cx);
+    let (_wb, cx) = open_menu(cx);
+    click_on(cx, "menu-search");
+    cx.simulate_input("alpha");
+    later(cx, 1000);
+    let shown =
+        |cx: &mut _, typed: &str| letters_before_the_caret(cx, "menu-search", SEARCH_CARET, typed);
+    let whole = shown(cx, "alpha");
+    assert_eq!(whole.len(), 5);
+    let rest = " and every other canvas about the move to the new office".repeat(2);
+    cx.simulate_input(&rest);
+    assert!(shown(cx, &format!("alpha{rest}")).len() > 40, "it is full");
+    for _ in rest.chars() {
+        cx.simulate_keystrokes("backspace");
+    }
+    assert_eq!(shown(cx, "alpha"), whole, "back at the left");
 }

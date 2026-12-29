@@ -15,7 +15,7 @@ fn first_prompt(mark: gpui::AnyElement, since_clear: Option<f32>) -> gpui::Div {
         .justify_center()
         .gap(u(FIRST_PROMPT_GAP))
         .pb(u(FIRST_PROMPT_BELOW))
-        .child(mark)
+        .child(div().debug_selector(|| "idle-mark".into()).child(mark))
         .child(
             ui::text(FIRST_PROMPT_TYPE, TEXT)
                 .line_height(gpui::relative(1.25))
@@ -45,6 +45,7 @@ impl ThreadWindow {
                 };
                 let c = ui::compact_composer(
                     ui::text(size, TEXT_HINT).child(SharedString::from(placeholder.clone())),
+                    self.shown_agent(),
                 );
                 let c = if big { c.large() } else { c };
                 let el = div()
@@ -56,6 +57,11 @@ impl ThreadWindow {
             }
             Composer::Absent => (None, 0.),
         }
+    }
+
+    fn fill(&self) -> u32 {
+        let fill = self.look().map_or(CHAT_WINDOW, |l| l.fill);
+        self.shown_agent().grey(fill)
     }
 
     fn full_foot(&self, composer: &Composer, new_chat: bool) -> Option<AnyElement> {
@@ -70,6 +76,7 @@ impl ThreadWindow {
             context,
             model,
             effort,
+            repos,
             ..
         } = composer
         else {
@@ -86,7 +93,12 @@ impl ThreadWindow {
                     None => (placeholder.clone(), SEND_QUIET_INK),
                 };
                 chat_box()
-                    .still(words, ink, self.roomy(new_chat), &self.box_scroll)
+                    .still(
+                        words,
+                        (ink, self.shown_agent()),
+                        self.roomy(new_chat),
+                        &self.box_scroll,
+                    )
                     .when(typable, |d| {
                         d.debug_selector(move || format!("box-{id}")).cursor_text()
                     })
@@ -99,7 +111,8 @@ impl ThreadWindow {
             None => (model, effort.as_str()),
         };
         let state = FullComposer {
-            fill: self.look().map_or(WINDOW, |l| l.fill),
+            fill: self.fill(),
+            agent: self.shown_agent(),
             busy: typable && (turn || *agents > 0 && self.box_empty),
             turn,
             agents: *agents,
@@ -108,16 +121,17 @@ impl ThreadWindow {
             context: ui::ContextMeter {
                 share: (!context_tokens.is_empty()).then_some(*context_fill),
                 inherited: *context_base,
+                limit: context.limit,
                 warn: context.warn,
                 label: context_tokens.clone().into(),
-                open: false,
+                ..Default::default()
             },
             model: model.clone().into(),
             effort: effort.to_string().into(),
             quiet: !self.selected || self.muted || !typable,
-            status: (self.status.clone()).map(|(words, error)| ui::ComposerStatus {
+            status: (self.status.clone()).map(|(words, tone)| ui::ComposerStatus {
                 words: words.into(),
-                error,
+                tone,
             }),
         };
         let on = self.on_event.clone();
@@ -153,13 +167,16 @@ impl ThreadWindow {
             composer
         };
         let composer = if typable { composer } else { composer.off() };
-        let composer = composer.queue(
-            self.queue
-                .iter()
-                .map(|l| SharedString::from(l.clone()))
-                .collect(),
-            self.queue_stays,
-        );
+        let composer = match repos {
+            Some(repos) => {
+                let on = self.on_event.clone();
+                composer.folders(repos.clone(), move |hit, w, cx| {
+                    on(WinEvent::Repos(id, hit), w, cx);
+                })
+            }
+            None => composer,
+        };
+        let composer = composer.queue(self.queue.iter().map(String::as_str), self.queue_stays);
         let el = div()
             .flex()
             .justify_center()
@@ -209,6 +226,7 @@ impl ThreadWindow {
             let card = ui::plan_float(
                 ("plan-float", self.win.id as usize),
                 ui::PlanFloat {
+                    agent: self.shown_agent(),
                     steps: steps
                         .iter()
                         .map(|s| (s.text.clone(), s.state.into()))
@@ -265,7 +283,6 @@ impl ThreadWindow {
                 .into_any_element();
         }
         let column = (full && messages).then(|| self.reading().column);
-        let fill = self.look().map_or(WINDOW, |l| l.fill);
         div()
             .size_full()
             .flex()
@@ -280,8 +297,10 @@ impl ThreadWindow {
                     .min_h_0()
                     .when(full, |d| d.mb(u(-COMPOSER_TAB_H)))
                     .child(self.thread_list(items, full, column).size_full())
-                    .when(messages, |d| d.child(ui::list_fade(fill)))
-                    .when(!messages, |d| d.bg(color(SHELL_SURFACE)))
+                    .when(messages, |d| d.child(ui::list_fade(self.fill())))
+                    .when(!messages, |d| {
+                        d.bg(color(self.shown_agent().grey(SHELL_SURFACE)))
+                    })
                     .children(self.to_end())
                     .children(full.then(|| self.plan_overlay(items)).flatten())
                     .children(self.cover_leaving()),
@@ -307,13 +326,6 @@ struct FromFoot {
     left: f32,
     growth: f32,
     child: AnyElement,
-}
-
-impl IntoElement for FromFoot {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl gpui::Element for FromFoot {

@@ -112,9 +112,11 @@ fn views_made_inside_a_hidden_attempt_leave_from_the_message_it_shares() {
             text: Some("n".into()),
             media_type: None,
             data: None,
+            versions: vec![],
         },
         place: None,
         calls: vec![],
+        plan: vec![],
         created_at: 0,
         updated_at: 0,
     };

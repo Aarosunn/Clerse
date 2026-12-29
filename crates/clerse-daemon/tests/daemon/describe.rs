@@ -1,6 +1,9 @@
-use crate::harness::{Env, wire_code};
+use crate::harness::{Env, WAIT, wire_code};
 use clerse_protocol::{ErrorCode, Event};
 use serde_json::json;
+use std::process::Stdio;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::Command;
 
 #[tokio::test]
 async fn a_turn_end_does_not_auto_describe_the_chat() {
@@ -137,6 +140,67 @@ for adding a README, then mark step 1 done and update the list. Do not run anyth
         nodes[0].content.described_by,
         Some(clerse_protocol::Author::Agent)
     );
+}
+
+#[tokio::test]
+async fn chat_describe_discards_a_reply_from_before_clear() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../../dev/fixtures/claude");
+    let pipe = dir.path().join("description.ndjson");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .await
+            .unwrap()
+            .success()
+    );
+    let extra = format!("FAKE_CLAUDE_ASIDE_FIXTURE='{}'", pipe.display());
+    let env = Env::build(dir, &format!("{fixtures}/model_haiku.ndjson"), &extra).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "Plan the README").await;
+
+    let mut answer = Command::new("sh")
+        .args([
+            "-c",
+            "exec 3>\"$1\"; echo ready; read -r release; exec cat \"$2\" >&3",
+            "sh",
+        ])
+        .arg(&pipe)
+        .arg(format!("{fixtures}/aside_A.ndjson"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut ready = BufReader::new(answer.stdout.take().unwrap()).lines();
+    let mut describing = env.client().await;
+    let (result, ()) = tokio::join!(
+        describing.try_call("chat.describe", json!({"node_id": reply})),
+        async {
+            let line = tokio::time::timeout(WAIT, ready.next_line()).await.unwrap();
+            assert_eq!(line.unwrap().as_deref(), Some("ready"));
+            let cleared = c.call("chat.clear", json!({"node_id": reply})).await;
+            assert_eq!(cleared, json!({"node_id": root, "session_epoch": 1}));
+            answer.stdin.take().unwrap().write_all(b"\n").await.unwrap();
+            assert!(
+                tokio::time::timeout(WAIT, answer.wait())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .success()
+            );
+        }
+    );
+
+    let nodes = c.nodes(pid).await;
+    let head = &nodes.iter().find(|node| node.id == root).unwrap().content;
+    assert_eq!(
+        (head.description.as_deref(), head.described_by),
+        (None, None)
+    );
+    assert_eq!(result.unwrap_err().0, wire_code(ErrorCode::Busy));
 }
 
 #[tokio::test]

@@ -1,0 +1,15 @@
+[package]
+name = "clerse-genui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+clerse-theme.workspace = true
+gpui.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

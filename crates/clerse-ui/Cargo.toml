@@ -25,20 +25,23 @@ replay = ["dep:clerse-tape"]
 perf-counters = []
 
 [dependencies]
+clerse-math.workspace = true
 clerse-protocol.workspace = true
 clerse-theme.workspace = true
+clerse-genui.workspace = true
 clerse-tape = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 directories.workspace = true
 gpui.workspace = true
+gpui_platform.workspace = true
 futures.workspace = true
 pulldown-cmark.workspace = true
 base64 = "0.22"
 url = "2.5"
 # The composer's thumbnails: decoded and scaled down here, off the UI thread (gpui only decodes whole
 # pictures). The version and formats gpui already builds. MIT/Apache.
-image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
 # The Hub reads "Last active" and its Today / This week groups on the local calendar: the
 # system time zone (with its DST rules) from the OS's own tz database.
 jiff.workspace = true
@@ -48,6 +51,7 @@ rustc-hash = "2.1"
 unicode-segmentation = "1.13"
 # SIGTERM ends the app like a closed window (`app/signals.rs`). gpui already builds it. MIT/Apache.
 async-signal = "0.2.14"
+rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 # `malloc_trim` (`app/memory.rs`). gpui already builds it. MIT/Apache.

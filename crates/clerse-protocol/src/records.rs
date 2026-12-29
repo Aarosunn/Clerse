@@ -3,12 +3,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 mod canvas;
+mod canvas_chats;
+mod chat_inbox;
 mod permissions;
+mod repos;
 mod tools;
 mod usage;
 pub use canvas::*;
+pub use canvas_chats::*;
+pub use chat_inbox::*;
 use permissions::some_mode;
 pub use permissions::*;
+pub use repos::*;
 pub use tools::*;
 pub use usage::*;
 
@@ -30,9 +36,13 @@ pub type AgentId = i64;
 
 pub type ShellId = i64;
 
+pub type SavedPromptId = i64;
+
+pub type WipeId = i64;
+
 /// Raised with every change that a client or daemon of the other side would get wrong, not for an
 /// addition. 1 was v0.1.0, which had no `daemon.version`.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct DaemonVersion {
@@ -45,12 +55,54 @@ pub struct DaemonVersion {
     #[serde(flatten)]
     pub work: Work,
     /// Where the daemon keeps a development build's database that it could not use (ADR 0027). Only in
-    /// the first answer after that start.
+    /// the first answer to a client that `tells_user`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub put_aside: Option<String>,
     /// Its program file is another one by now: Clerse was installed again (ADR 0027).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replaced: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+    #[serde(default)]
+    pub pid: u32,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Session {
+    pub session_id: String,
+    pub account_id: AccountId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub last_used: i64,
+    pub messages: u32,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct SessionLine {
+    pub line: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionElsewhere {
+    pub open: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Wiped {
+    pub wipe_id: WipeId,
+    pub heir_id: NodeId,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct WaitingWipe {
+    pub wipe_id: WipeId,
+    pub node_id: NodeId,
+    pub heir_id: NodeId,
+    pub project_id: ProjectId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub wiped_at: i64,
+    pub erase_at: i64,
 }
 
 /// What a stop would cut off, in every workspace. While there is any, `daemon.stop` is `busy`.
@@ -98,6 +150,23 @@ impl ItemState {
     }
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RulesGo {
+    Clerse,
+    Linked,
+    #[default]
+    Repo,
+    #[serde(other)]
+    Unknown,
+}
+
+impl RulesGo {
+    fn is_repo(&self) -> bool {
+        *self == RulesGo::Repo
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Project {
     pub id: ProjectId,
@@ -114,6 +183,10 @@ pub struct Project {
     /// an archive does not count.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restored_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
+    #[serde(default, skip_serializing_if = "RulesGo::is_repo")]
+    pub rules_go: RulesGo,
 }
 
 impl Default for Project {
@@ -126,6 +199,8 @@ impl Default for Project {
             collection_id: INBOX,
             state: ItemState::Active,
             restored_at: None,
+            home: None,
+            rules_go: RulesGo::Repo,
         }
     }
 }
@@ -212,6 +287,12 @@ impl Node {
             .or(self.content.resend_of)
             .or(self.content.branch_of.filter(|_| self.is_branch()))
     }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ChatNodes {
+    pub chat_id: NodeId,
+    pub nodes: Vec<Node>,
 }
 
 /// The chat in whose section the window of chat `root` stands: the one it was cut from by `/clear`
@@ -311,6 +392,8 @@ pub struct NodeContent {
     /// User node that nobody wrote: the CLI started a turn by itself, and `text` says what woke it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub woken: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written_by: Option<WrittenBy>,
     /// On every node of an agent's own chat, its branches too. `node.list` leaves such a chat out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<AgentId>,
@@ -334,6 +417,8 @@ pub struct NodeContent {
     /// Assistant node: the parent's session was gone, so the turn ran again in a new one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resume_fallback: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_note: Option<SessionNote>,
     /// Assistant node: its session had nothing of the chat, so what was said before went along as text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replayed: Option<Replayed>,
@@ -381,6 +466,20 @@ pub struct NodeContent {
     pub detached_from: Option<NodeId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_files: Option<ChangedFiles>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repos: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formula: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionNote {
+    Rewound,
+    StillWorks,
+    Unread,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
@@ -421,6 +520,7 @@ pub struct AttachmentInput {
 pub const MAX_ATTACHMENTS: usize = 20;
 pub const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 pub const MAX_TEXT_BYTES: u64 = 256 * 1024;
+pub const MAX_FIGURE_VERSIONS: usize = 50;
 pub const MAX_TEXT_TOTAL: u64 = 1024 * 1024;
 pub const MAX_ATTACHMENT_TOTAL: u64 = 20 * 1024 * 1024;
 pub const MAX_ATTACHMENT_NAME_CHARS: usize = 200;
@@ -456,6 +556,20 @@ pub struct Attachment {
     pub data: String,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct SavedPrompt {
+    pub id: SavedPromptId,
+    pub node_id: NodeId,
+    pub position: u32,
+    /// Counts the edits of `text` and `attachments`: `inbox.update` names it.
+    pub version: u32,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<AttachmentRef>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
 /// A side question ("btw") and its answer (ADR 0007): no DAG node, never in `node.list`.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Aside {
@@ -473,6 +587,8 @@ pub struct Aside {
     /// `aside.branch` made this btw a branch: the user node of that branch's first turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch_node_id: Option<NodeId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_id: Option<ViewId>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -562,19 +678,28 @@ pub enum FolderChoice {
     No,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+fn no_workspace_has_it(id: &ProjectId) -> bool {
+    *id == 0
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct FolderAnswered {
+    #[serde(default, skip_serializing_if = "no_workspace_has_it")]
     pub project_id: ProjectId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Driver::is_claude")]
     pub driver: Driver,
     #[serde(alias = "claude")]
     pub answer: FolderChoice,
 }
 
-/// What a workspace's folder brings along for a CLI, as it is now. Which files: ADR 0032, 0035.
+/// What a folder brings along for a CLI, as it is now. Which files: ADR 0032, 0035.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct FolderSettings {
     pub project_id: ProjectId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Driver::is_claude")]
     pub driver: Driver,
     /// The answer that counts for the files as they are now. `None`: there is something to ask.
@@ -705,6 +830,12 @@ pub enum AgentStatus {
     Unknown,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct FolderAsked {
+    pub driver: Driver,
+    pub path: String,
+}
+
 /// A child chat: an agent that a tool call of a reply started (ADR 0026).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Agent {
@@ -745,6 +876,8 @@ pub struct Agent {
     /// It waits for the user's answer about the folder's settings; its CLI is not started yet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub asks_folder: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks_about: Option<FolderAsked>,
     #[serde(default)]
     pub tool_call_count: u32,
     /// Up to the last 3 tool calls, newest first, each a short line (`"Read a.txt"`).
@@ -786,6 +919,7 @@ impl Agent {
             status: AgentStatus::Running,
             stuck: None,
             asks_folder: false,
+            asks_about: None,
             tool_call_count: 0,
             recent_tools: vec![],
             steps: vec![],

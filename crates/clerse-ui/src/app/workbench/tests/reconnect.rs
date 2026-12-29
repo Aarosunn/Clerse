@@ -38,7 +38,11 @@ fn nodes(text: &str) -> Vec<Node> {
     ]
 }
 
-fn back(wb: &Entity<Workbench>, cx: &mut VisualTestContext, waiting: &[PermissionRequest]) {
+pub(super) fn back(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    waiting: &[PermissionRequest],
+) {
     back_with(wb, cx, 0, waiting);
 }
 
@@ -208,7 +212,14 @@ fn a_reason_is_in_one_place_after_the_connection_broke_under_it(cx: &mut TestApp
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     let grace = std::time::Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
-    for away in [false, true] {
+    for (away, tool) in [
+        (false, "Bash"),
+        (true, "Bash"),
+        (false, "Edit"),
+        (true, "Edit"),
+    ] {
+        ask.tool_name = tool.into();
+        ask.kind = crate::fixtures::kind_of(tool);
         for (end, in_box) in [
             (None, "draft"),
             (Some((Denied, Some("because"))), "draft"),
@@ -242,7 +253,7 @@ fn a_reason_is_in_one_place_after_the_connection_broke_under_it(cx: &mut TestApp
             assert_eq!(box_text(&wb, cx), "draft", "not known yet");
             let (outcome, message) = end.unwrap_or((Pending, None));
             listed(&wb, cx, &asked_nodes(outcome, message));
-            assert_eq!(box_text(&wb, cx), in_box, "{away} {end:?}");
+            assert_eq!(box_text(&wb, cx), in_box, "{tool} {away} {end:?}");
             assert!(responses(&sent(&wb, cx)).is_empty());
             if end.is_none() {
                 cx.executor().advance_clock(grace);

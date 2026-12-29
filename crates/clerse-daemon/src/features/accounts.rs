@@ -53,7 +53,7 @@ pub(crate) fn cli(app: &App, id: AccountId) -> Result<Cli, RpcError> {
     })
 }
 
-fn row(app: &App, id: AccountId) -> Result<AccountRow, RpcError> {
+pub(crate) fn row(app: &App, id: AccountId) -> Result<AccountRow, RpcError> {
     (app.store.account(id).map_err(internal)?).ok_or_else(|| not_found(format!("no account {id}")))
 }
 
@@ -73,22 +73,34 @@ pub(crate) fn sign_in_line(app: &App, cli: &Cli) -> String {
 }
 
 fn sign_in(driver: Driver, folder: Option<&Path>, own_bin: Option<&str>) -> String {
-    let quoted = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
-    let (var, bin, login) = match driver {
+    let program = program(driver, folder, own_bin);
+    match driver {
+        Driver::Antigravity => program,
+        Driver::Codex => program + " login",
+        Driver::Claude | Driver::Unknown => program + " auth login",
+    }
+}
+
+pub(crate) fn quoted(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+pub(crate) fn program(driver: Driver, folder: Option<&Path>, own_bin: Option<&str>) -> String {
+    let (var, bin) = match driver {
         Driver::Antigravity => {
             let bin = own_bin.map_or_else(|| "agy".to_owned(), quoted);
             let folder = folder.map(|f| format!(" --gemini-dir={}", quoted(&f.to_string_lossy())));
             return bin + &folder.unwrap_or_default();
         }
-        Driver::Codex => (codex::command::HOME_ENV, "codex", "login"),
-        Driver::Claude | Driver::Unknown => (claude::CONFIG_DIR_ENV, "claude", "auth login"),
+        Driver::Codex => (codex::command::HOME_ENV, "codex"),
+        Driver::Claude | Driver::Unknown => (claude::CONFIG_DIR_ENV, "claude"),
     };
     let folder = match folder {
         Some(f) => format!("{var}={}", quoted(&f.to_string_lossy())),
         None => format!("env -u {var}"),
     };
     let bin = own_bin.map_or_else(|| bin.to_owned(), quoted);
-    format!("{folder} {bin} {login}")
+    format!("{folder} {bin}")
 }
 
 pub(crate) fn default_model(app: &App, id: AccountId) -> Result<Option<String>, RpcError> {
@@ -497,7 +509,7 @@ mod tests {
         let (_, event) = (tokio::time::timeout(limit, events.recv()).await)
             .expect("an event")
             .unwrap();
-        let Event::AccountsUpdated { accounts } = &*event else {
+        let Event::AccountsUpdated { accounts } = &event.event else {
             panic!("{event:?}");
         };
         let shown = accounts.last().unwrap().cli_version.as_deref();

@@ -1,4 +1,3 @@
-pub mod branches;
 pub mod camera;
 pub mod carry;
 pub mod carrying;
@@ -12,6 +11,7 @@ pub mod paint;
 pub mod placement;
 pub mod relax;
 pub mod resize;
+pub mod room;
 pub mod scene;
 pub mod section;
 pub mod select;

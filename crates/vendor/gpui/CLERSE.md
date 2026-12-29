@@ -25,6 +25,9 @@ Input and text:
   asked for). Drop with a release that ellipsizes in flex rows.
   The line it was measured with is used again if that is the whole one, else a kept part shaped it twice.
   The width is that of the box before it is rounded to pixels, so a label that just fits is not cut when a zoom rests.
+- `src/text_system/line.rs`: backgrounds, underlines and strikes stand under the words in centred and right-aligned text
+  too, in each of its rows. 0.2.2 ends a background where it would in left-aligned text, and begins all three at the left
+  edge after a wrap.
 - `src/marks.rs` (new), `src/elements/div.rs`, `src/window.rs`: `debug_selector` names elements in every
   build once `on_marks` has set a listener, which gets each drawn frame's names, boxes and opacities (0.2.2 keeps
   them in test builds only). `CLERSE_UI_MAP` uses it so scripts find buttons by name. Without a
@@ -116,8 +119,8 @@ by `dev/scripts/tools/perf-gate.sh`):
   into the intermediate picture together, before the window's own pass begins. 0.2.2 leaves that pass for each batch, and
   clears and resolves a picture as large as the window. Not done for macOS and Windows.
 - `src/scene.rs`: a `PathVertex` has no mask of its own; no renderer read it.
-- `src/platform/blade/blade_renderer.rs` (`path_textures_new`): the intermediate pictures of paths are initialised when they are
-  made. 0.2.2 does it in every frame that has a path, a barrier each.
+- `src/platform/blade/blade_renderer.rs` (`draw_paths_to_intermediate`): the intermediate pictures of paths are initialised when
+  they are made. 0.2.2 does it in every frame that has a path, a barrier each.
 - `src/text_system.rs`, `src/text_system/line_layout.rs`: each layer keeps the line layouts of its
   last render (`LineLayouts`), so other frames need not carry them along.
 - `src/text_system/line_layout.rs` (`breaks_before`): a line breaks where a browser breaks it: after
@@ -193,6 +196,8 @@ by `dev/scripts/tools/perf-gate.sh`):
   Else text and kept layers, which snap to pixels, move against boxes, which do not.
   A wheel stops at the ends as it comes (`scroll_max`), not at the next draw: in 0.2.2 the notches past an end that came
   between two frames were taken from the next ones back.
+  `ScrollHandle::scroll_to_item` goes by the bounds of the frame being drawn. 0.2.2 took those of the last one, so in the
+  first frame of a list, which has none, it did nothing and was forgotten.
   `ScrollHandle::exact_height_of_item`: an item's height with its margins, not rounded, for a blank in its place.
   `ScrollHandle::set_room_above`: room above the items that the layout does not know of. Positions are added up in `f32`; under
   a blank a million px tall they were off by up to 1/16 px, otherwise for each height, so a chat jumped by a pixel while it
@@ -218,10 +223,24 @@ by `dev/scripts/tools/perf-gate.sh`):
   (`hold_motion`, `Window::drawn_at`), and what steps by frames asks `motion_held`. A glide went on in it, and
   the press hit what that brought under the pointer, which nobody had seen yet.
 
+Checks (`docs/DEVELOPING.md`, "Graphics chips"):
+
+- `src/platform/blade/checks.rs` (new), `blade_context.rs`, `blade_renderer.rs`: `CLERSE_GPU_CHECKS=<file>` draws with the Vulkan
+  validation layer and writes what it finds, and each frame; `CLERSE_GPU_MEMORY=<file>` writes each buffer and texture and
+  what blade's allocator holds of the driver by then.
+
 Memory (`dev/scripts/tools/perf.sh`, `ui_rss_kb`):
 
 - `src/quiet.rs` (new), `App::on_quiet`, `src/arena.rs` (`Arena::free`): a window that has stopped drawing (a tick a
   second aside) frees the room its frames were made in (layout tree, the list of elements, the lists of the frame before), and tells the app.
+- `src/platform/blade/blade_renderer.rs` (`PathPictures`), `src/quiet.rs` (`wait_for_still`), `src/platform.rs`
+  (`free_drawing_room`): the two intermediate pictures of paths, 20 bytes for each pixel of the window (32 MB at 1600 x 1000), are
+  made by the first frame with a path and go 2 s after the last frame. 0.2.2 keeps them as long as the window. The price:
+  the first frame after such a rest makes them anew (the canvas draws itself every 15 s for the ages of its chats). A window
+  with a moving mark keeps them. Not on macOS and Windows.
+- `src/window.rs` (`untouched_for`, `animate_after_input`), `src/layer.rs` (`live_waits`): a live painter can come to rest in a
+  window that nobody touches, and is run again at the next input. The mark of an empty chat does, after 15 s: until then it
+  has the whole window presented in every frame, and the pictures above kept.
 - `src/platform/linux/text_system.rs`: fonts that are part of the program are read where they are, not copied.
   `forget_shaped` (also `src/platform.rs`, `src/text_system.rs`): cosmic-text's cache of shaped texts has no end; it is
   emptied when the window has stopped drawing.

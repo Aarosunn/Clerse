@@ -1,0 +1,391 @@
+use super::super::tests::{model, node};
+use super::*;
+use serde_json::json;
+
+fn canvas(chats: &[(NodeId, bool)]) -> CanvasChats {
+    let chat = |&(chat_id, pinned): &(NodeId, bool)| clerse_protocol::CanvasChat {
+        chat_id,
+        folder_id: 1,
+        pinned,
+        used_at: 0,
+    };
+    CanvasChats {
+        project_id: 1,
+        chats: chats.iter().map(chat).collect(),
+    }
+}
+
+fn two_chats() -> Model {
+    let mut m = model();
+    m.upsert(node(20, None, Role::User));
+    m.select(Some(2));
+    m
+}
+
+#[test]
+fn the_daemon_hears_once_which_chat_the_user_is_in() {
+    let mut m = two_chats();
+    let show = |node_id| Call::CanvasShow {
+        project_id: 1,
+        node_id,
+    };
+    let chats = Call::CanvasChats { project_id: 1 };
+    assert_eq!(m.canvas_requests(), [chats.clone(), show(1)]);
+    m.select(Some(4));
+    assert_eq!(m.canvas_requests(), [], "still in that chat");
+    m.select(Some(20));
+    assert_eq!(m.canvas_requests(), [show(20)]);
+    let gone = RpcError::new(ErrorCode::NotFound, "no chat 20");
+    m.on_response(&show(20), Err(gone));
+    assert!(!m.status_is_error(), "{}", m.status);
+    m.on_disconnected("test");
+    assert_eq!(m.canvas_requests(), []);
+    m.on_connected();
+    m.on_response(&Call::ProjectList {}, Ok(json!(m.projects)));
+    assert_eq!(m.canvas_requests(), [chats, show(20)], "a new connection");
+}
+
+#[test]
+fn a_pin_is_what_the_daemon_says_and_can_be_undone() {
+    let mut m = two_chats();
+    assert_eq!(m.pinned(1), None, "not known yet");
+    assert!(m.toggle_pin(1).is_empty());
+    m.on_response(
+        &Call::CanvasChats { project_id: 1 },
+        Ok(json!(canvas(&[(1, false), (20, false)]))),
+    );
+    let pin = |pinned| Call::CanvasPin { node_id: 1, pinned };
+    assert_eq!(m.toggle_pin(1), [pin(true)]);
+    let now = |chats| Event::CanvasChatsUpdated {
+        canvas: canvas(chats),
+    };
+    m.apply(now(&[(1, true), (20, false)]));
+    for older in [Call::CanvasChats { project_id: 1 }, pin(true)] {
+        m.on_response(&older, Ok(json!(canvas(&[(1, false)]))));
+    }
+    assert_eq!((m.pinned(1), m.pinned(20)), (Some(true), Some(false)));
+    assert_eq!(m.undo(), [pin(false)]);
+
+    m.apply(now(&[(20, true)]));
+    assert_eq!((m.pinned(1), m.pinned(20)), (Some(false), Some(true)));
+    assert_eq!(m.pinned(2), None, "a reply is no chat");
+    let elsewhere = CanvasChats {
+        project_id: 2,
+        chats: vec![],
+    };
+    m.apply(Event::CanvasChatsUpdated { canvas: elsewhere });
+    assert_eq!(m.pinned(20), Some(true));
+}
+
+#[test]
+fn a_chat_that_finds_no_room_leaves_the_user_where_he_was() {
+    let mut m = two_chats();
+    let mut left = node(20, None, Role::User);
+    left.content.off_canvas = true;
+    m.upsert(left);
+    for moved_on in [false, true] {
+        m.select(Some(2));
+        let calls = m.open_node(20);
+        if moved_on {
+            m.select(Some(3));
+        }
+        let [open @ Call::ChatCanvas { node_id: 20, .. }] = &calls[..] else {
+            panic!("{calls:?}")
+        };
+        m.on_response(
+            open,
+            Err(RpcError::new(ErrorCode::CanvasFull, "the canvas is full")),
+        );
+        assert_eq!(m.live_selected(), Some(if moved_on { 3 } else { 2 }));
+        assert!(!m.status_is_error());
+        assert_eq!(m.status, "The canvas is full");
+    }
+}
+
+#[test]
+fn a_chat_of_another_workspace_that_finds_no_room_leaves_the_user_in_one_of_its_chats() {
+    let list = Call::NodeList { project_id: 2 };
+    let mut closed = node(30, None, Role::User);
+    closed.content.off_canvas = true;
+    let nodes = [
+        node(40, None, Role::User),
+        node(50, None, Role::User),
+        closed,
+    ];
+    for (left, lands_in) in [(None, 50), (Some(40), 40)] {
+        let mut m = two_chats();
+        m.open_project(2);
+        m.left_selection.extend(left.map(|chat| (2, chat)));
+        m.select_after_load = Some(30);
+        let calls = m.on_response(&list, Ok(json!(nodes)));
+        let open = Call::ChatCanvas {
+            node_id: 30,
+            off_canvas: false,
+        };
+        assert!(calls.contains(&open), "{calls:?}");
+        let full = RpcError::new(ErrorCode::CanvasFull, "the canvas is full");
+        m.on_response(&open, Err(full));
+        assert_eq!(m.live_selected(), Some(lands_in));
+        assert_eq!(m.status, "The canvas is full");
+    }
+}
+
+const FULL: &str = "The canvas is full: 1 works, 1 is pinned";
+
+fn refused_by_a_full_canvas() -> Model {
+    let mut m = two_chats();
+    m.on_response(
+        &Call::CanvasChats { project_id: 1 },
+        Ok(json!(canvas(&[(1, true), (20, false)]))),
+    );
+    let open = Call::ChatCanvas {
+        node_id: 30,
+        off_canvas: false,
+    };
+    let full = RpcError::new(ErrorCode::CanvasFull, FULL);
+    m.on_response(&open, Err(full));
+    assert_eq!(m.status, FULL);
+    m
+}
+
+#[test]
+fn a_chat_that_opens_closes_or_is_unpinned_takes_only_the_line_of_a_full_canvas() {
+    for (what, now) in [
+        ("unpinned", &[(1, false), (20, false)][..]),
+        ("the pinned one closed", &[(20, false)]),
+        ("the other one closed", &[(1, true)]),
+        ("one opened for another", &[(30, false), (1, true)]),
+        ("one opened beside", &[(30, false), (1, true), (20, false)]),
+    ] {
+        for (said, left) in [(FULL, ""), ("message copied", "message copied")] {
+            let mut m = refused_by_a_full_canvas();
+            m.status = said.into();
+            let canvas = canvas(now);
+            m.apply(Event::CanvasChatsUpdated { canvas });
+            assert_eq!(m.status, left, "{what}");
+        }
+    }
+}
+
+#[test]
+fn a_full_canvas_is_said_through_every_other_change_until_a_chat_closes() {
+    let mut elsewhere = canvas(&[]);
+    elsewhere.project_id = 2;
+    let mut used = canvas(&[(20, false), (1, true)]);
+    used.chats[0].used_at = 9;
+    for (what, canvas) in [
+        ("another one was used", used),
+        ("one more is pinned", canvas(&[(1, true), (20, true)])),
+        ("another workspace", elsewhere),
+    ] {
+        let mut m = refused_by_a_full_canvas();
+        m.apply(Event::CanvasChatsUpdated { canvas });
+        assert_eq!(m.status, FULL, "{what}");
+        let canvas = self::canvas(&[(1, true)]);
+        m.apply(Event::CanvasChatsUpdated { canvas });
+        assert_eq!(m.status, "", "{what}, then one closed");
+    }
+}
+
+#[test]
+fn a_canvas_read_after_the_refusal_leaves_the_line_and_the_next_change_takes_it() {
+    let mut m = two_chats();
+    let open = Call::ChatCanvas {
+        node_id: 30,
+        off_canvas: false,
+    };
+    m.on_response(&open, Err(RpcError::new(ErrorCode::CanvasFull, FULL)));
+    m.on_response(
+        &Call::CanvasChats { project_id: 1 },
+        Ok(json!(canvas(&[(1, true), (20, false)]))),
+    );
+    assert_eq!(m.status, FULL);
+    m.apply(Event::CanvasChatsUpdated {
+        canvas: canvas(&[(1, true)]),
+    });
+    assert_eq!(m.status, "");
+}
+
+const LEFT: &str = "\"Chat 3\" left the canvas. It is under Closed, behind the chat's name.";
+
+fn five_chats() -> Model {
+    let mut m = model();
+    m.nodes.clear();
+    for id in 1..=5 {
+        m.upsert(named(id, &format!("Chat {id}")));
+    }
+    m.select(Some(1));
+    m.apply(stand(&[1, 2, 3, 4, 5]));
+    m.status.clear();
+    m
+}
+
+fn named(id: NodeId, title: &str) -> Node {
+    let mut chat = node(id, None, Role::User);
+    chat.content.title = Some(title.into());
+    chat
+}
+
+fn stand(chats: &[NodeId]) -> Event {
+    let chats: Vec<_> = chats.iter().map(|id| (*id, false)).collect();
+    Event::CanvasChatsUpdated {
+        canvas: canvas(&chats),
+    }
+}
+
+fn leaves(m: &mut Model, id: NodeId) {
+    let mut node = m.nodes[m.index_of(id).unwrap()].clone();
+    node.content.off_canvas = true;
+    m.apply(Event::NodeUpdated { node });
+}
+
+fn sixth_for_third(m: &mut Model) {
+    m.apply(Event::NodeCreated {
+        node: named(6, "Chat 6"),
+    });
+    leaves(m, 3);
+    m.apply(stand(&[6, 1, 2, 4, 5]));
+}
+
+fn closed(m: &Model) -> Vec<NodeId> {
+    m.closed_here().iter().map(|c| c.chat).collect()
+}
+
+#[test]
+fn a_chat_that_left_for_another_is_named_with_the_place_where_it_is() {
+    let mut m = five_chats();
+    sixth_for_third(&mut m);
+    assert_eq!(m.status, LEFT);
+    assert!(!m.status_is_error());
+    assert_eq!(closed(&m), [3]);
+}
+
+#[test]
+fn chats_that_left_together_are_counted() {
+    let mut m = five_chats();
+    m.upsert(named(6, "Chat 6"));
+    for id in [2, 3, 5] {
+        leaves(&mut m, id);
+    }
+    m.apply(stand(&[6, 1, 4]));
+    let said = "3 chats left the canvas. They are under Closed, behind the chat's name.";
+    assert_eq!(m.status, said);
+    assert_eq!(closed(&m), [5, 3, 2]);
+}
+
+#[test]
+fn the_name_of_a_chat_that_left_is_short_enough_for_the_place_to_be_read() {
+    for (title, said) in [
+        (
+            "A name of 28 letters, whole.",
+            "A name of 28 letters, whole.",
+        ),
+        ("A name of 29 letters is short", "A name of 29 letters is…"),
+        (
+            "ééééééééééééééééééééééééééééé",
+            "ééééééééééééééééééééééééééé…",
+        ),
+        ("", "New chat"),
+    ] {
+        let mut m = five_chats();
+        m.upsert(named(3, title));
+        sixth_for_third(&mut m);
+        assert_eq!(m.status, LEFT.replace("Chat 3", said));
+    }
+}
+
+#[test]
+fn only_a_chat_that_comes_makes_a_missing_one_news() {
+    let archive = |m: &mut Model| {
+        let mut node = named(3, "Chat 3");
+        node.content.state = clerse_protocol::ItemState::Archived;
+        m.apply(Event::NodeUpdated { node });
+    };
+    type Goes = fn(&mut Model);
+    let goes: [(&str, Goes); 3] = [
+        ("closed", |m| leaves(m, 3)),
+        ("archived", archive),
+        ("on another canvas", |_| {}),
+    ];
+    for (what, go) in goes {
+        let mut m = five_chats();
+        go(&mut m);
+        m.apply(stand(&[1, 2, 4, 5]));
+        assert_eq!(m.status, "", "{what}");
+        m.upsert(named(6, "Chat 6"));
+        m.apply(stand(&[6, 1, 2, 4, 5]));
+        assert_eq!(m.status, "", "{what}, then one came into its place");
+        leaves(&mut m, 4);
+        m.upsert(named(7, "Chat 7"));
+        m.apply(stand(&[7, 6, 1, 2, 5]));
+        assert_eq!(m.status, LEFT.replace('3', "4"), "{what}, then one left");
+    }
+}
+
+#[test]
+fn a_chat_that_is_archived_or_deleted_did_not_leave_for_the_next_one() {
+    let mut archived = named(3, "Chat 3");
+    archived.content.state = clerse_protocol::ItemState::Archived;
+    for gone in [
+        Event::NodeUpdated { node: archived },
+        Event::NodeDeleted { node_id: 3 },
+    ] {
+        let mut m = five_chats();
+        m.apply(gone);
+        m.upsert(named(6, "Chat 6"));
+        m.apply(stand(&[6, 1, 2, 4, 5]));
+        assert_eq!(m.status, "");
+        leaves(&mut m, 4);
+        m.upsert(named(7, "Chat 7"));
+        m.apply(stand(&[7, 6, 1, 2, 5]));
+        assert_eq!(m.status, LEFT.replace('3', "4"));
+    }
+}
+
+#[test]
+fn another_workspace_and_the_first_list_of_a_connection_are_no_news() {
+    let mut m = five_chats();
+    let mut elsewhere = canvas(&[(6, false)]);
+    elsewhere.project_id = 2;
+    leaves(&mut m, 3);
+    m.apply(Event::CanvasChatsUpdated { canvas: elsewhere });
+    assert_eq!(m.status, "", "another workspace");
+    m.on_disconnected("test");
+    m.on_connected();
+    m.on_response(&Call::ProjectList {}, Ok(json!(m.projects)));
+    m.status.clear();
+    m.apply(stand(&[6, 1, 2, 4, 5]));
+    assert_eq!(m.status, "", "the first list");
+    leaves(&mut m, 4);
+    m.apply(stand(&[7, 6, 1, 2, 5]));
+    assert_eq!(m.status, LEFT.replace('3', "4"), "the second list");
+}
+
+#[test]
+fn an_error_stays_and_any_other_line_makes_room_for_a_chat_that_left() {
+    let mut m = five_chats();
+    m.set_error("it broke".into());
+    sixth_for_third(&mut m);
+    assert_eq!(m.status, "it broke");
+    assert!(m.status_is_error());
+    let mut m = five_chats();
+    m.status = "message copied".into();
+    sixth_for_third(&mut m);
+    assert_eq!(m.status, LEFT);
+}
+
+#[test]
+fn the_line_of_a_chat_that_left_goes_when_it_comes_back() {
+    let mut m = five_chats();
+    sixth_for_third(&mut m);
+    let mut pinned = canvas(&[(6, true), (1, false), (2, false), (4, false), (5, false)]);
+    pinned.chats[1].used_at = 9;
+    m.apply(Event::CanvasChatsUpdated { canvas: pinned });
+    assert_eq!(m.status, LEFT, "a pin and a use change nothing");
+    leaves(&mut m, 5);
+    m.apply(stand(&[6, 1, 2, 4]));
+    assert_eq!(m.status, LEFT, "the user closed another one");
+    m.upsert(named(3, "Chat 3"));
+    m.apply(stand(&[3, 6, 1, 2, 4]));
+    assert_eq!(m.status, "");
+}

@@ -30,6 +30,15 @@ fn user_or_reply(store: &Store, proj: i64, parent: Option<NodeId>, role: Role) -
         .id
 }
 
+fn ran_in(cwd: &str, session: &str) -> Replaced {
+    let (session, cwd) = (session.into(), cwd.into());
+    Replaced {
+        account: 1,
+        session,
+        cwd,
+    }
+}
+
 fn set_clock(store: &Store, id: NodeId, column: &str, ms: i64) {
     let sql = format!("UPDATE nodes SET {column} = ?2 WHERE id = ?1");
     assert_eq!(store.db().execute(&sql, params![id, ms]).unwrap(), 1);
@@ -127,7 +136,7 @@ fn an_old_fork_stays_in_ask_after_its_deleted_sibling_is_purged() {
     assert!(store.soft_delete_node(u2).unwrap());
     let late = user_or_reply(&store, proj, Some(a1), Role::User);
 
-    assert!(store.purge_deleted(i64::MAX).unwrap() > 0);
+    assert!(store.purge_deleted(i64::MAX).unwrap().rows > 0);
     assert!(store.get_node(u2).unwrap().is_none(), "u2 was purged");
     for (node, head) in [(fork, fork), (fork_reply, fork), (late, late)] {
         assert_eq!(store.window_head(node).unwrap(), Some(head), "node {node}");
@@ -319,7 +328,7 @@ fn window_boundary_functions_agree_on_random_dags() {
                     let head = store.window_head(pick).unwrap().unwrap();
                     let next_epoch = store.window_epoch(head).unwrap() + 1;
                     store
-                        .clear_window(head, next_epoch, "/tmp/rand-dag", &[], &[], 1_000)
+                        .clear_window(head, next_epoch, &[], &[], 1_000)
                         .unwrap();
                 }
             }
@@ -581,7 +590,7 @@ fn br5_steps(store: &Store, proj: i64, u2: bool) -> Br5 {
         assert_eq!(mode_of(store, id), (r, bypass.clone()), "step 4, node {id}");
     }
     let epoch = store.window_epoch(r).unwrap() + 1;
-    (store.clear_window(r, epoch, "/tmp/fix2", &[(1, "s0".into())], &[], 1_000)).unwrap();
+    (store.clear_window(r, epoch, &[ran_in("/tmp/fix2", "s0")], &[], 1_000)).unwrap();
     assert_eq!(
         context_of(store, c_a),
         (1, vec![]),
@@ -653,7 +662,7 @@ fn a_restore_after_clear_keeps_the_newer_lines_context() {
     assert_eq!(context_of(&store, b.old_a), (1, vec![]));
 
     assert_eq!(store.window_epoch(b.c).unwrap(), 1);
-    (store.clear_window(b.c, 2, "/tmp/fix2", &[(1, "s1".into())], &[], 2_000)).unwrap();
+    (store.clear_window(b.c, 2, &[ran_in("/tmp/fix2", "s1")], &[], 2_000)).unwrap();
     assert_eq!(context_of(&store, a3), (2, vec![]));
     assert_eq!(store.window_epoch(b.r).unwrap(), 1);
     assert_eq!(sessions(&store), HashSet::new());
@@ -742,6 +751,23 @@ fn a_restore_before_any_message_after_clear_resumes_the_cleared_session_and_keep
 }
 
 #[test]
+fn nobody_takes_a_session_up_while_it_is_looked_at_and_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("clerse.db")).unwrap();
+    let held = store.while_current_sessions_stay(|_| {
+        matches!(
+            store.conn.try_lock(),
+            Err(std::sync::TryLockError::WouldBlock)
+        )
+    });
+    assert!(
+        held.unwrap(),
+        "the database is free while files are deleted"
+    );
+    assert!(store.conn.try_lock().is_ok());
+}
+
+#[test]
 fn a_failed_streaming_or_resent_last_message_keeps_the_lines_epoch() {
     for status in [NodeStatus::Error, NodeStatus::Streaming] {
         let dir = tempfile::tempdir().unwrap();
@@ -791,7 +817,7 @@ fn an_unsent_branch_cut_loose_keeps_the_session_it_goes_on_from() {
         &json!("auto"),
     ))
     .unwrap();
-    (store.clear_window(root, 1, "/tmp/cut", &[(1, "s0".into())], &[branch], 1_000)).unwrap();
+    (store.clear_window(root, 1, &[ran_in("/tmp/cut", "s0")], &[branch], 1_000)).unwrap();
 
     let ids = |steps: Vec<crate::data::store::Step>| steps.iter().map(|s| s.id).collect::<Vec<_>>();
     assert_eq!(ids(store.path(branch).unwrap()), [branch]);
@@ -819,7 +845,7 @@ fn a_branch_cut_loose_keeps_the_plan_it_was_made_from() {
         true
     }))
     .unwrap();
-    (store.clear_window(root, 1, "/tmp/cut", &[], &[branch], 1_000)).unwrap();
+    (store.clear_window(root, 1, &[], &[branch], 1_000)).unwrap();
 
     let attempt = NodeContent {
         resend_of: Some(branch),
@@ -896,8 +922,7 @@ fn the_store_tracks_window_epochs_replaced_sessions_and_current_sessions() {
     s.clear_window(
         r.id,
         1,
-        "/tmp/demo",
-        &[(1, "11111111-1111-1111-1111-111111111111".into())],
+        &[ran_in("/tmp/demo", "11111111-1111-1111-1111-111111111111")],
         &[],
         1_000,
     )
@@ -981,8 +1006,7 @@ fn the_store_tracks_window_epochs_replaced_sessions_and_current_sessions() {
     let current = s.current_window_sessions().unwrap();
     assert!(current.contains("22222222-2222-2222-2222-222222222222"));
 
-    s.clear_window(b.id, 1, "/tmp/demo", &[], &[], 2_000)
-        .unwrap();
+    s.clear_window(b.id, 1, &[], &[], 2_000).unwrap();
     s.soft_delete_node(b.id).unwrap();
     assert!(
         !s.current_window_sessions()

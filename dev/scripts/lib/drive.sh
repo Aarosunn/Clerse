@@ -1,10 +1,9 @@
 # Drive clerse inside a private headless sway (lib/sway.sh: tools/shot.sh, test/e2e.sh, lib/live.sh,
 # lib/perf-run.sh): capture the screen, type keys, move and press the pointer. Sourced (bash), not run.
 #   source "$root/dev/scripts/lib/drive.sh"; drive_init <scratch-dir>   (after sway_start has exported SWAYSOCK)
-# grim needs that sway's Wayland socket, so it runs inside it (`swaymsg exec`) and a marker file in
-# the scratch dir says when it has finished. The keyboard and the pointer are one coprocess of the
-# script (python3 3.10+, given sway's WAYLAND_DISPLAY) that answers each command; it needs jq too.
-# Every helper returns non-zero with a message on stderr when it fails, with or without `set -e`.
+# grim needs that sway's Wayland socket, so it runs inside it (`swaymsg exec`) and a marker file in the scratch dir says when it
+# has finished. The keyboard and the pointer are one coprocess of the script (python3 3.10+, given sway's WAYLAND_DISPLAY)
+# that answers each command; it needs jq too. Every helper returns non-zero with a message on stderr when it fails.
 # To point at things by name, not by pixel (at, click_on, drag_to, wait_for ...): names.sh.
 
 drive_lib=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -26,6 +25,19 @@ capture() {
   swaymsg -q exec "grim $drive_dir/shot.png && touch $drive_dir/shot.done" || return
   drive_wait "$drive_dir/shot.done" 100 || { echo "drive: grim did not finish" >&2; return 1; }
   mv "$drive_dir/shot.png" "$out"
+}
+
+film() {
+  drive_film=$(realpath -m "${1:?film <out.png> [X Y W H]}")
+  mkdir -p "$(dirname "$drive_film")" && rm -f "$drive_film" "$drive_dir"/film.* || return
+  swaymsg -q exec "python3 $drive_lib/film.py $drive_dir/film.png $drive_dir/film.stop ${*:2} >$drive_dir/film.log 2>&1 && touch $drive_dir/film.done" || return
+  sleep 0.3
+}
+
+film_end() {
+  touch "$drive_dir/film.stop"
+  drive_wait "$drive_dir/film.done" 300 && mv "$drive_dir/film.png" "$drive_film" || { echo "drive: the film did not end" >&2; cat "$drive_dir/film.log" >&2; return 1; }
+  cat "$drive_dir/film.log"
 }
 
 keys() {
@@ -150,6 +162,8 @@ pointer_run() {
       move | hover | down | up | glide | click | dblclick | drag | wheel) "pointer_${words[0]}" "${words[@]:1}" ;;
       sleep) sleep "${words[1]-}" ;;
       keys) keys "${words[@]:1}" ;;
+      film) film "${words[@]:1}" ;;
+      cut) film_end ;;
       shot) [ -n "${words[1]-}" ] && capture "${words[1]}" ;;
       *) echo "drive: unknown step" >&2; false ;;
     esac || { echo "drive: step failed: ${words[*]}" >&2; return 1; }

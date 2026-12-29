@@ -21,6 +21,9 @@ shift 2
 [ $# -gt 0 ] || set -- idle reply restart window same dev
 source "$root/dev/scripts/lib/live.sh"
 export CLERSE_AGY_BIN=none
+if compgen -G '/dev/dri/renderD*' >/dev/null || compgen -G '/dev/nvidia[0-9]*' >/dev/null; then
+  gpu_known "$new/clerse" || { gpu_refuse "$new/clerse draws with new code; put over the running build it would draw on that one's chip"; exit 3; }
+fi
 failed=0
 bad() { echo "FAIL $case: $*"; failed=1; return 1; }
 
@@ -32,8 +35,7 @@ version() { q daemon.version '{}' | jq -r .version; }
 version_is() { [ "$(version)" = "$1" ]; }
 daemons() { local p; for p in $(pgrep -u "$(id -u)" -x clerse-daemon); do tr '\0' '\n' <"/proc/$p/environ" 2>/dev/null | grep -qx "CLERSE_SOCKET=$CLERSE_SOCKET" && echo "$p"; done; }
 start() {
-  sway_start "$live_work" 1600 1000 1 live || return
-  live_sway_pid=$sway_pid
+  sway_start "$live_work" 1600 1000 1 live "$live_bin/clerse" || return
   LIVE_ARGS=$live_work/project live_launch_ui || return
   live_frames & live_frames_pid=$!
   until_ok 10 live_canvas_ready || return
@@ -88,7 +90,7 @@ run_window() {
   until_ok 8 version_is "$newer" || bad "daemon $(version)"
   until_ok 8 live_canvas_ready || bad "no canvas in the new window"
   CLERSE_UI_MAP=$map
-  until_ok 8 reads composer-status "newer version is running" || bad "the old window does not say what it is"
+  OCR_PSM=11 until_ok 8 reads composer-status "newer version is running" || bad "the old window does not say what it is"
   live_shot both.png
   kill -0 "$old" && kill "$old" || bad "the old window died"
 }
@@ -113,8 +115,7 @@ db.execute(f"INSERT INTO projects ({','.join(vals)}) VALUES ({','.join('?' * len
 db.commit(); db.close()
 PY
   local sum; sum=$(sqlite3 "$db" .dump | sha256sum)
-  sway_start "$live_work" 1600 1000 1 live || return
-  live_sway_pid=$sway_pid
+  sway_start "$live_work" 1600 1000 1 live "$live_bin/clerse" || return
   LIVE_ARGS=$live_work/project live_launch_ui || return
   live_frames & live_frames_pid=$!
   wait_for canvas-no-daemon 8 || bad "nothing is said" || return

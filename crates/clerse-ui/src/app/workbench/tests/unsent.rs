@@ -1,7 +1,9 @@
 use super::*;
+use crate::app::unsent::{Keeper, Said};
 use crate::state::unsent::{Made, Unsent, What};
 use clerse_protocol::{Aside, AttachmentInput, AttachmentKind, NodeStatus, TurnOptions};
 use clerse_theme::components::EditMode;
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
 pub(super) type App<'a> = (Entity<Workbench>, &'a mut VisualTestContext);
 
@@ -32,7 +34,32 @@ pub(super) fn left(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Un
     serde_json::from_value(json!(all)).unwrap()
 }
 
-fn finds(wb: &Entity<Workbench>, cx: &mut VisualTestContext, all: Vec<Unsent>) {
+pub(super) struct Heard {
+    from: UnboundedReceiver<Said>,
+    to: UnboundedSender<Said>,
+}
+
+impl Heard {
+    pub(super) fn keeping(
+        wb: &Entity<Workbench>,
+        cx: &mut VisualTestContext,
+        root: &std::path::Path,
+    ) -> Heard {
+        let (keeper, from) = Keeper::start(root.to_path_buf());
+        let (to, said) = unbounded();
+        wb.update_in(cx, |t, w, cx| t.keep_unsent_with((keeper, said), w, cx));
+        Heard { from, to }
+    }
+
+    pub(super) fn pass_on(&mut self, cx: &mut VisualTestContext) {
+        while let Ok(said) = self.from.try_recv() {
+            self.to.unbounded_send(said).ok();
+        }
+        cx.run_until_parked();
+    }
+}
+
+pub(super) fn finds(wb: &Entity<Workbench>, cx: &mut VisualTestContext, all: Vec<Unsent>) {
     wb.update(cx, |t, cx| t.unsent_found(all, cx));
     draw(cx);
     draw(cx);
@@ -126,6 +153,16 @@ fn drafts_are_back_in_their_boxes_with_files_and_picks(cx: &mut TestAppContext) 
     assert_eq!(box_text(&wb, cx), "for a new chat");
     assert_eq!(left(&wb, cx), all);
     assert_eq!(sent(&wb, cx), vec![]);
+}
+
+#[gpui::test]
+fn what_was_typed_is_saved_while_an_older_line_is_in_the_box(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("abc");
+    cx.simulate_keystrokes("up");
+    assert_eq!(box_text(&wb, cx), "a question");
+    assert_eq!(left(&wb, cx), [at(1, draft("abc"))]);
 }
 
 #[gpui::test]
@@ -276,6 +313,7 @@ fn went_out(call: Call) -> What {
         request: 77,
         stood: None,
         newest: 3,
+        card: None,
     }
 }
 
@@ -308,6 +346,8 @@ fn a_side_question_without_an_answer_is_there_or_back(cx: &mut TestAppContext) {
     let ask = Call::AsideAsk {
         node_id: 2,
         prompt: "why?".into(),
+        view_id: None,
+        formula: None,
     };
     for arrived in [true, false] {
         let (wb, cx) = app(cx, chat(NodeStatus::Done));
@@ -367,11 +407,8 @@ fn the_texts_of_two_apps_are_both_there_and_the_same_one_only_once(cx: &mut Test
 fn a_closed_window_leaves_its_text_to_the_next_app(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("unsent");
-    let keeps = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
-        wb.update_in(cx, |t, w, cx| t.keep_unsent_in(root.clone(), w, cx));
-    };
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
-    keeps(&wb, cx);
+    let _heard = Heard::keeping(&wb, cx, &root);
     select(&wb, cx, 2);
     cx.simulate_keystrokes("enter");
     cx.simulate_input("half a thou");
@@ -380,11 +417,12 @@ fn a_closed_window_leaves_its_text_to_the_next_app(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
-    keeps(&wb, cx);
+    let mut heard = Heard::keeping(&wb, cx, &root);
     select(&wb, cx, 2);
     let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while box_text(&wb, cx).is_empty() && std::time::Instant::now() < until {
         std::thread::sleep(std::time::Duration::from_millis(10));
+        heard.pass_on(cx);
         draw(cx);
     }
     assert_eq!(box_text(&wb, cx), "half a thou");
@@ -394,9 +432,7 @@ fn a_closed_window_leaves_its_text_to_the_next_app(cx: &mut TestAppContext) {
 fn a_camera_that_rests_is_saved_when_the_window_closes(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
-    wb.update_in(cx, |t, w, cx| {
-        t.keep_unsent_in(dir.path().join("unsent"), w, cx);
-    });
+    let _heard = Heard::keeping(&wb, cx, &dir.path().join("unsent"));
     camera_saved(&wb, cx);
     wb.update(cx, |t, cx| {
         t.glide = None;
@@ -427,7 +463,7 @@ fn a_window_that_would_lose_its_text_says_so_before_it_closes(cx: &mut TestAppCo
     let root = dir.path().join("unsent");
     std::fs::write(&root, "in the way").unwrap();
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
-    wb.update_in(cx, |t, w, cx| t.keep_unsent_in(root.clone(), w, cx));
+    let mut heard = Heard::keeping(&wb, cx, &root);
     select(&wb, cx, 2);
     cx.simulate_keystrokes("enter");
     cx.simulate_input("half a thou");
@@ -438,7 +474,7 @@ fn a_window_that_would_lose_its_text_says_so_before_it_closes(cx: &mut TestAppCo
             (m.status.clone(), m.status_is_error())
         })
     };
-    cx.run_until_parked();
+    heard.pass_on(cx);
     let (said, error) = status(cx);
     assert!(
         error && said.contains("close Clerse again to lose it"),
@@ -453,7 +489,6 @@ fn a_window_that_would_lose_its_text_says_so_before_it_closes(cx: &mut TestAppCo
 
 #[gpui::test]
 fn what_cannot_be_read_back_is_said_in_the_app(cx: &mut TestAppContext) {
-    use crate::app::unsent::Said;
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
     let why = "notes.txt is no longer attached";
     wb.update(cx, |t, cx| t.keeper_said(Said::NotRead(why.into()), cx));
@@ -599,6 +634,7 @@ fn what_was_typed_on_a_card_comes_back_to_it(cx: &mut TestAppContext) {
         text: Some(text.into()),
         media_type: None,
         data: None,
+        versions: vec![],
     };
     let cards = [a_view(3, item(Note, "x")), a_view(4, item(List, ""))];
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
@@ -783,6 +819,7 @@ fn half_a_step_waits_for_its_workspace(cx: &mut TestAppContext) {
         text: Some(String::new()),
         media_type: None,
         data: None,
+        versions: vec![],
     };
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
     let answers = |cx: &mut VisualTestContext, project_id: i64, nodes, views: serde_json::Value| {
@@ -835,10 +872,19 @@ fn half_a_step_waits_for_its_workspace(cx: &mut TestAppContext) {
     assert_eq!(left(&wb, cx).len(), 1);
 }
 
-fn opens(wb: &Entity<Workbench>, cx: &mut VisualTestContext, project_id: i64) {
+pub(super) fn opens(wb: &Entity<Workbench>, cx: &mut VisualTestContext, project_id: i64) {
     let mut there = said(9, None, Role::User, "elsewhere");
     there.project_id = 2;
     let nodes = if project_id == 2 { vec![there] } else { vec![] };
+    opens_with(wb, cx, project_id, nodes);
+}
+
+pub(super) fn opens_with(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    project_id: i64,
+    nodes: Vec<clerse_protocol::Node>,
+) {
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             let m = &mut l.model;
@@ -903,6 +949,36 @@ fn words_for_a_new_chat_stay_in_its_workspace(cx: &mut TestAppContext) {
     assert_eq!(kept.iter().map(of).collect::<Vec<_>>(), [(Some(1), None)]);
     opens(&wb, cx, 1);
     assert_eq!(box_text(&wb, cx), "for the first\n\nand more");
+}
+
+fn first_message_goes_out(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Call {
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("first");
+    cx.simulate_keystrokes("enter");
+    let mut calls = sent(wb, cx);
+    cx.simulate_input("abc");
+    cx.simulate_keystrokes("up");
+    assert_eq!(box_text(wb, cx), "first");
+    calls.pop().expect("a call")
+}
+
+#[gpui::test]
+fn what_is_typed_in_a_new_chat_is_there_when_the_chat_is(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, vec![]);
+    let made = first_message_goes_out(&wb, cx);
+    super::held::answer(&wb, cx, &made, Ok(json!(node(1, None, Role::User))));
+    assert_eq!(wb.read_with(cx, |t, _| t.composer_win), Some(1));
+    assert_eq!(box_text(&wb, cx), "abc");
+}
+
+#[gpui::test]
+fn what_is_typed_in_a_new_chat_stays_in_its_workspace(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, vec![]);
+    first_message_goes_out(&wb, cx);
+    opens(&wb, cx, 2);
+    assert_eq!(box_text(&wb, cx), "");
+    opens(&wb, cx, 1);
+    assert_eq!(box_text(&wb, cx), "abc");
 }
 
 #[gpui::test]
@@ -1044,6 +1120,32 @@ fn a_queue_is_back_when_only_its_words_were_sent(cx: &mut TestAppContext) {
             );
         }
     }
+}
+
+#[gpui::test]
+fn a_file_on_its_way_stays_when_the_old_draft_turns_out_sent(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.txt");
+    std::fs::write(&file, "one").unwrap();
+    let mut nodes = chat(NodeStatus::Done);
+    nodes.truncate(2);
+    let (wb, cx) = app(cx, nodes);
+    finds(&wb, cx, vec![at(1, draft("already sent"))]);
+    assert_eq!(box_text(&wb, cx), "already sent");
+    let node = said(4, Some(2), Role::User, "already sent");
+    wb.update_in(cx, |t, w, cx| {
+        t.attach_paths(&[file], false, w, cx);
+        t.hear(
+            w,
+            cx,
+            [Incoming::msg(ServerMsg::event(Event::NodeCreated { node }))],
+        );
+    });
+    cx.update(|w, _| w.refresh());
+    assert_eq!(box_text(&wb, cx), "");
+    draw(cx);
+    let files = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.attachments.len());
+    assert_eq!(files, 1);
 }
 
 #[gpui::test]

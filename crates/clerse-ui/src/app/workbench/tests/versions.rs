@@ -1,4 +1,6 @@
 use super::*;
+use crate::chat::side::side_win;
+use crate::state::side_windows::{SideKey, SideKind};
 use clerse_protocol::{CanvasLayout, ViewKind, ViewState};
 
 fn branch_5(docked: bool) -> clerse_protocol::Node {
@@ -152,6 +154,7 @@ fn a_chat_does_not_unpin_the_file_of_a_branch_docked_into_it(cx: &mut TestAppCon
         text: Some("fn a() {}".into()),
         media_type: None,
         data: None,
+        versions: vec![],
     };
     let mut pinned = a_view(9, item);
     (pinned.node_id, pinned.linked_id) = (Some(6), Some(5));
@@ -238,6 +241,247 @@ fn a_docked_branch_shown_in_place_takes_what_is_typed(cx: &mut TestAppContext) {
     assert_eq!(boxed(cx), "half a thought");
     click_on(cx, sel(format!("att-1-{ask}-next")));
     assert_eq!(boxed(cx), "for the branch");
+}
+
+fn box_branch(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) -> String {
+    draw(cx);
+    wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == win).unwrap();
+        match &w.body {
+            Body::Thread {
+                composer: Composer::Full { branch, .. },
+                ..
+            } => branch.clone(),
+            _ => panic!("no full composer on {win}"),
+        }
+    })
+}
+
+#[gpui::test]
+fn the_text_box_names_the_docked_branch_it_writes_to(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    docked(&wb, cx, true);
+    let ask = item_of(&wb, cx, 3);
+    let send_to = |cx: &mut VisualTestContext, win: WinId| {
+        wb.update(cx, |t, cx| t.click_window(win, Some(0), cx));
+        sent(&wb, cx);
+        wb.update_in(cx, |t, w, cx| t.on_submit("go".into(), w, cx));
+        match sent(&wb, cx).as_slice() {
+            [Call::TurnSend { node_id, .. }] => *node_id,
+            calls => panic!("expected TurnSend, got {calls:?}"),
+        }
+    };
+    assert_eq!(box_branch(&wb, cx, 1), "main");
+    assert_eq!(send_to(cx, 1), 4);
+    click_on(cx, sel(format!("att-1-{ask}-next")));
+    assert_eq!(pill_at(&wb, cx, ask), Some("2/2".into()));
+    assert_eq!(box_branch(&wb, cx, 1), "try-a-table");
+    assert_eq!(send_to(cx, 1), 6);
+    wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+        assert_eq!(w.title, "Make the timeout configurable");
+        assert_eq!(t.scene.crumb.last().unwrap().text, "main");
+    });
+    click_on(cx, sel(format!("att-1-{ask}-prev")));
+    assert_eq!(pill_at(&wb, cx, ask), Some("1/2".into()));
+    assert_eq!(box_branch(&wb, cx, 1), "main");
+    assert_eq!(send_to(cx, 1), 4);
+
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 5).unwrap();
+        n.content.title = Some("Table approach".into());
+        n.content.tab_named = true;
+        l.dirty = true;
+    });
+    click_on(cx, sel(format!("att-1-{ask}-next")));
+    assert_eq!(box_branch(&wb, cx, 1), "Table approach");
+    assert_eq!(send_to(cx, 1), 6);
+
+    let long = "a".repeat(80);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 5).unwrap();
+        n.content.title = Some(long.clone());
+        n.content.tab_named = true;
+        l.dirty = true;
+    });
+    assert_eq!(box_branch(&wb, cx, 1), long);
+    let label_w = f32::from(cx.debug_bounds("composer-branch").unwrap().size.width);
+    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    assert!(
+        label_w <= (clerse_theme::tokens::CRUMB_BRANCH_MAX_W + 1.) * zoom,
+        "branch head overflowed: {label_w} at zoom {zoom}"
+    );
+
+    docked(&wb, cx, false);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let mut child = heads_branch(said(7, Some(6), Role::User, "Compare hash map"));
+        child.content.docked = true;
+        l.model.nodes.push(child);
+        l.model
+            .nodes
+            .push(said(8, Some(7), Role::Assistant, "O(1)"));
+        l.dirty = true;
+    });
+    draw(cx);
+    let ask5 = wb.read_with(cx, |t, _| {
+        let l = t.live_ref().unwrap();
+        l.node_of_item
+            .iter()
+            .find(|(k, v)| k.0 == 5 && **v == 5)
+            .map(|(k, _)| k.1)
+            .expect("drawn")
+    });
+    assert_eq!(box_branch(&wb, cx, 5), "try-a-table");
+    assert_eq!(send_to(cx, 5), 6);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 5).unwrap();
+        n.content.title = Some("Table approach".into());
+        n.content.tab_named = true;
+        l.dirty = true;
+    });
+    assert_eq!(box_branch(&wb, cx, 5), "Table approach");
+    assert_eq!(send_to(cx, 5), 6);
+    click_on(cx, sel(format!("att-5-{ask5}-next")));
+    assert_eq!(box_branch(&wb, cx, 5), "compare-hash-map");
+    assert_eq!(send_to(cx, 5), 8);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 7).unwrap();
+        n.content.title = Some("Hash map".into());
+        n.content.tab_named = true;
+        l.dirty = true;
+    });
+    assert_eq!(box_branch(&wb, cx, 5), "Hash map");
+    assert_eq!(send_to(cx, 5), 8);
+    click_on(cx, sel(format!("att-5-{ask5}-prev")));
+    assert_eq!(box_branch(&wb, cx, 5), "Table approach");
+    assert_eq!(send_to(cx, 5), 6);
+
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 5).unwrap();
+        n.parent_id = None;
+        n.content.branch_head = false;
+        n.content.detached_from = Some(2);
+        l.dirty = true;
+    });
+    assert_eq!(box_branch(&wb, cx, 5), "Table approach");
+
+    let item = clerse_protocol::ViewItem {
+        kind: ViewKind::Note,
+        title: "n".into(),
+        node_id: None,
+        tool_use_id: None,
+        path: None,
+        text: Some("note".into()),
+        media_type: None,
+        data: None,
+        versions: vec![],
+    };
+    let mut card = a_view(9, item);
+    card.node_id = Some(6);
+    view_answer(&wb, cx, card);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 5).unwrap();
+        n.content.title = None;
+        n.content.tab_named = false;
+        n.content.window_session_epoch = Some(1);
+        l.dirty = true;
+    });
+    assert_eq!(box_branch(&wb, cx, 5), "new-chat");
+    wb.read_with(cx, |t, _| {
+        let l = t.live_ref().unwrap();
+        assert_eq!(l.ui.view_owners[&9].branch.as_deref(), Some("new-chat"));
+    });
+}
+
+fn path_end(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
+    draw(cx);
+    wb.read_with(cx, |t, _| t.scene.crumb.last().unwrap().text.clone())
+}
+
+#[gpui::test]
+fn a_branch_named_by_the_user_has_that_name_everywhere(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    let item = clerse_protocol::ViewItem {
+        kind: ViewKind::Note,
+        title: "n".into(),
+        node_id: None,
+        tool_use_id: None,
+        path: None,
+        text: Some("note".into()),
+        media_type: None,
+        data: None,
+        versions: vec![],
+    };
+    let mut card = a_view(9, item);
+    card.node_id = Some(6);
+    view_answer(&wb, cx, card);
+    wb.update(cx, |t, cx| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 5).unwrap();
+        n.content.title = Some("Table approach".into());
+        n.content.tab_named = true;
+        l.dirty = true;
+        cx.notify();
+    });
+    draw(cx);
+    wb.update(cx, |t, cx| t.click_window(5, Some(0), cx));
+    assert_eq!(path_end(&wb, cx), "Table approach");
+    assert_eq!(box_branch(&wb, cx, 5), "Table approach");
+    wb.read_with(cx, |t, _| {
+        let l = t.live_ref().unwrap();
+        let owner = l.ui.view_owners[&9].branch.as_deref();
+        assert_eq!(owner, Some("Table approach"));
+    });
+
+    wb.update(cx, |t, cx| {
+        let agent = super::side::agent(10, 6, "Reader");
+        let l = t.live_mut().unwrap();
+        l.model.apply(Event::AgentUpdated { agent });
+        l.dirty = true;
+        cx.notify();
+    });
+    draw(cx);
+    let agents = SideKey {
+        kind: SideKind::Agents,
+        owner: 5,
+    };
+    wb.update(cx, |t, cx| t.open_side(agents, 10, cx));
+    let win = side_win(SideKind::Agents, 10);
+    assert_eq!(box_branch(&wb, cx, win), "via Table approach");
+}
+
+#[gpui::test]
+fn a_branch_keeps_its_name_while_a_docked_one_replaces_its_first_message(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    wb.update(cx, |t, cx| {
+        let l = t.live_mut().unwrap();
+        let mut again = heads_branch(said(7, Some(2), Role::User, "Compare hash map"));
+        again.content.branch_of = Some(5);
+        again.content.docked = true;
+        l.model.nodes.push(again);
+        l.model
+            .nodes
+            .push(said(8, Some(7), Role::Assistant, "O(1)"));
+        l.dirty = true;
+        cx.notify();
+    });
+    draw(cx);
+    let ask = wb.read_with(cx, |t, _| {
+        let l = t.live_ref().unwrap();
+        let mut of = l.node_of_item.iter();
+        of.find(|(k, v)| k.0 == 5 && **v == 5).expect("drawn").0.1
+    });
+    click_on(cx, sel(format!("att-5-{ask}-next")));
+    assert_eq!(box_branch(&wb, cx, 5), "compare-hash-map");
+    wb.update(cx, |t, cx| t.click_window(5, Some(0), cx));
+    assert_eq!(path_end(&wb, cx), "try-a-table");
 }
 
 #[gpui::test]
@@ -417,11 +661,12 @@ fn a_refused_pull_does_not_place_what_another_window_does_later(cx: &mut TestApp
     });
     incoming(&wb, cx, Incoming::msg(ev));
     draw(cx);
-    assert_eq!(
-        saved(&sent(&wb, cx)),
-        0,
-        "the drop place went with the refusal"
+    let (chat, branch) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 5));
+    assert!(
+        branch.y == chat.y && branch.x > chat.x + chat.w,
+        "the drop place went with the refusal: {branch:?}, {chat:?}"
     );
+    assert_eq!(saved(&sent(&wb, cx)), 1, "it stands beside the chat");
 }
 
 fn saved(calls: &[Call]) -> usize {
@@ -524,7 +769,7 @@ fn ctrl_dragging_a_message_out_makes_a_branch_where_it_is_dropped(cx: &mut TestA
         cx.notify();
     });
     draw(cx);
-    assert_eq!(saved(&sent(&wb, cx)), 1, "its place is stored");
+    assert_eq!(saved(&sent(&wb, cx)), 2, "that it came, then its place");
     let (chat, new) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 9));
     assert!(new.y > chat.y && new.x < chat.x + chat.w, "under the chat");
     assert_eq!(
@@ -583,6 +828,7 @@ fn ctrl_dragging_a_reply_makes_a_note_view_and_hides_it_in_one_undo_step(cx: &mu
         item: item.clone(),
         place: None,
         calls: vec![],
+        plan: vec![],
         created_at: 0,
         updated_at: 0,
     };
@@ -628,6 +874,59 @@ fn a_counter_dropped_in_the_section_opens_its_branch_there_in_one_undo_step(
 }
 
 #[gpui::test]
+fn in_full_screen_no_message_and_no_branch_leaves_the_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    let ask = docked_in_place(&wb, cx);
+    wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Expand(1), w, cx));
+    land_rows(&wb, cx);
+    sent(&wb, cx);
+    let under_its_own_place = under_chat(&wb, cx);
+    let full = cx.debug_bounds("win-1").expect("the chat");
+    assert!(full.contains(&under_its_own_place));
+    let bubble = on_bubble(cx, ask);
+    let mut middle = |s: String| cx.debug_bounds(sel(s)).expect("in the chat").center();
+    let reply = middle(format!("reply-1-{}", ask + 1));
+    let count = middle(format!("att-1-{ask}-count"));
+    for (what, at, m) in [
+        ("a message", bubble, Modifiers::control()),
+        ("a reply", reply, Modifiers::control()),
+        ("a branch", count, Modifiers::default()),
+    ] {
+        cx.simulate_mouse_move(at, None, m);
+        cx.simulate_mouse_down(at, MouseButton::Left, m);
+        cx.simulate_mouse_move(under_its_own_place, Some(MouseButton::Left), m);
+        assert!(wb.read_with(cx, |t, _| t.in_hand()), "{what}");
+        cx.simulate_mouse_up(under_its_own_place, MouseButton::Left, m);
+        super::sections::settle(&wb, cx);
+        assert_eq!(sent(&wb, cx), [], "{what}");
+    }
+}
+
+#[gpui::test]
+fn a_branch_that_must_wait_says_so_only_outside_the_chat_as_it_is_drawn(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    let ask = docked_in_place(&wb, cx);
+    let mut running = said(6, Some(5), Role::Assistant, "Ba");
+    running.status = clerse_protocol::NodeStatus::Streaming;
+    let ev = ServerMsg::event(Event::NodeUpdated { node: running });
+    incoming(&wb, cx, Incoming::msg(ev));
+    for (full_screen, says) in [(false, crate::derive::FLIP_REFUSED), (true, "")] {
+        if full_screen {
+            wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Expand(1), w, cx));
+        }
+        land_rows(&wb, cx);
+        let to = under_chat(&wb, cx);
+        let count = sel(format!("att-1-{ask}-count"));
+        let at = cx.debug_bounds(count).expect("the counter").center();
+        wb.update(cx, |t, _| t.live_mut().unwrap().model.status.clear());
+        drag(cx, at, to - at, Modifiers::default());
+        let said = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+        assert_eq!(said, says, "full screen: {full_screen}");
+        super::sections::settle(&wb, cx);
+    }
+}
+
+#[gpui::test]
 fn a_new_branch_in_the_hand_looks_as_it_lands(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
     let what = crate::canvas::carrying::Pulled {
@@ -643,6 +942,38 @@ fn a_new_branch_in_the_hand_looks_as_it_lands(cx: &mut TestAppContext) {
     assert!(mini.tile && mini.selected && !mini.named);
     assert_eq!(mini.draft, Some("Try a table".into()));
     assert!(mini.branch_from.is_some(), "the arrow of a branch");
+}
+
+#[gpui::test]
+fn a_reply_in_the_hand_has_the_colour_of_its_note(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    let what = crate::canvas::carrying::Pulled {
+        win: 1,
+        item: item_of(&wb, cx, 4),
+        what: crate::canvas::carrying::Pull::Reply {
+            node: 4,
+            text: "Done".into(),
+        },
+    };
+    let (mini, made) = wb.update(cx, |t, cx| {
+        t.click_window(1, Some(what.item), cx);
+        let mini = t.pulled_window(&what, crate::viewer::place::LOOSE_MIN);
+        let made = crate::viewer::reply_note(&t.live_ref().unwrap().model, 4, "Done");
+        (mini.expect("a note"), made.unwrap().remove(0))
+    });
+    let Call::ViewCreate { item, .. } = made else {
+        panic!("a note is made")
+    };
+    let view = clerse_protocol::View {
+        node_id: Some(4),
+        ..a_view(9, item)
+    };
+    view_answer(&wb, cx, view);
+    let id = crate::viewer::view_win(9);
+    let own = wb.read_with(cx, |t, _| {
+        t.scene.windows.iter().find(|w| w.id == id).unwrap().own
+    });
+    assert_eq!((mini.win.own, own), (true, true));
 }
 
 #[gpui::test]
@@ -675,11 +1006,12 @@ fn the_wheel_goes_through_a_pulled_message_to_the_chat_under_it(cx: &mut TestApp
     let hand = cx.debug_bounds("in-hand").expect("the miniature");
     assert!(hand.contains(&to), "it is under the pointer");
     let before = state(cx);
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: to,
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-60.))),
         modifiers: Modifiers::default(),
         touch_phase: gpui::TouchPhase::Moved,
+        source: Default::default(),
     });
     cx.run_until_parked();
     let after = state(cx);

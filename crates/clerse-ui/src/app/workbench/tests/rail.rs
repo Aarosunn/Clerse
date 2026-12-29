@@ -75,55 +75,78 @@ fn the_rails_bottom_buttons_open_their_screens(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui::test]
+fn an_answer_that_can_still_be_undone_is_off_the_badge(cx: &mut TestAppContext) {
+    let (wb, cx) = open_rail(cx);
+    for id in ["a", "b"] {
+        incoming(&wb, cx, request(id, 1));
+    }
+    let badge = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        ["rail-badge-1", "rail-badge-2"].map(|b| cx.debug_bounds(b).is_some())
+    };
+    assert_eq!(badge(cx), [false, true]);
+    click_on(cx, "rail-Inbox");
+    cx.simulate_keystrokes("y");
+    assert_eq!(badge(cx), [true, false], "one waits, as the list says");
+    cx.simulate_keystrokes("y");
+    assert_eq!(badge(cx), [false, false], "nothing waits");
+    cx.simulate_keystrokes("u");
+    assert_eq!(badge(cx), [true, false], "taken back, it waits again");
+}
+
 #[test]
 fn the_canvas_keys_are_the_artifacts_table() {
-    let html = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/artifact/versions/ux/index.html"
-    ))
-    .unwrap();
-    let start = html.find("const CANVAS_KEYS = [").expect("table") + "const CANVAS_KEYS = ".len();
-    let table = &html[start..start + html[start..].find("\n  ];").unwrap()];
-    let want: Vec<(String, Vec<(String, String)>)> = table
-        .lines()
-        .filter_map(|l| l.trim().strip_prefix("[\""))
-        .map(|l| {
-            let (title, rows) = l.split_once("\", [").unwrap();
-            let mut strs = rows.split('"').skip(1).step_by(2).map(js_unescape);
-            let mut pairs = vec![];
-            while let (Some(k), Some(d)) = (strs.next(), strs.next()) {
-                pairs.push((k, d));
-            }
-            (title.to_string(), pairs)
-        })
-        .map(|(title, mut rows)| {
-            for (_, what) in &mut rows {
-                *what = what.replace("Answer Claude's question", "Answer its question");
-            }
-            (title.replace("Claude asks", "An agent asks"), rows)
-        })
-        .collect();
+    let want: [(&str, &[(&str, &str)]); 4] = [
+        (
+            "An agent asks",
+            &[
+                ("y a n d", "Answer a permission card"),
+                ("r", "Reply to a permission card"),
+                ("1-9", "Answer its question"),
+                ("ctrl c", "Stop the running turn"),
+                ("ctrl m", "Model and effort"),
+            ],
+        ),
+        (
+            "Text box",
+            &[
+                ("↵", "Send"),
+                ("shift ↵", "New line"),
+                ("/", "Commands"),
+                ("↑ ↓", "Earlier messages, or edit the queued one"),
+                ("ctrl shift m", "Text to math, or back"),
+            ],
+        ),
+        (
+            "Canvas",
+            &[
+                ("shift hjkl", "Pan left, down, up, right"),
+                ("space drag", "Pan with the mouse"),
+                ("shift drag", "Pan over windows too"),
+                ("ctrl scroll", "Zoom"),
+            ],
+        ),
+        (
+            "Everywhere",
+            &[
+                ("u", "Undo"),
+                ("ctrl r", "Redo"),
+                ("esc", "Close"),
+                ("?", "Show or hide these keys"),
+            ],
+        ),
+    ];
+    let want = want.map(|(title, rows)| {
+        let rows = rows.iter().map(|(k, d)| (k.to_string(), d.to_string()));
+        (title.to_string(), rows.collect::<Vec<_>>())
+    });
     let got: Vec<_> = super::super::overlays::canvas_keys()
         .groups
         .into_iter()
         .map(|g| (g.title, g.rows))
         .collect();
     assert_eq!(got, want);
-    assert_eq!(got.len(), 4);
-}
-
-fn js_unescape(s: &str) -> String {
-    let mut out = String::new();
-    let mut it = s.chars();
-    while let Some(c) = it.next() {
-        if c == '\\' && it.next() == Some('u') {
-            let hex: String = it.by_ref().take(4).collect();
-            out.push(char::from_u32(u32::from_str_radix(&hex, 16).unwrap()).unwrap());
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }
 
 #[gpui::test]

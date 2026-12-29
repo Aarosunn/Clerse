@@ -5,7 +5,15 @@ use crate::canvas::section;
 use crate::chat::pane::WindowKind;
 use crate::derive::{branch_name, can_dock, pull_out, title_of};
 
-const MESSAGE_LEAST: f32 = 24.;
+const SHOWN_LEAST: f32 = 24.;
+
+fn cut_to(r: Rect, view: Rect) -> Rect {
+    let least = SHOWN_LEAST.min(view.h);
+    let end = view.y + view.h;
+    let y = r.y.min(end - least).max(view.y);
+    let h = ((r.y + r.h).min(end) - y).max(least);
+    Rect { y, h, ..r }
+}
 
 impl Workbench {
     pub(crate) fn fold_branch(&mut self, win: WinId, cx: &mut Context<Self>) -> bool {
@@ -88,6 +96,45 @@ impl Workbench {
         self.pull(win, item, Pull::Reply { node, text }, at, cx);
     }
 
+    pub(crate) fn grab_figure(
+        &mut self,
+        win: WinId,
+        item: usize,
+        grab: crate::figures::FigureGrab,
+        cx: &mut Context<Self>,
+    ) {
+        let node = self
+            .live_ref()
+            .and_then(|l| l.node_of_item.get(&(win, item)).copied());
+        let Some(node) = node else {
+            return;
+        };
+        if !grab.ended {
+            if let Some(l) = self.live_mut() {
+                l.model.status = "once this drawing is finished".into();
+            }
+            cx.notify();
+            return;
+        }
+        if self.figure_is_asked_for(node, &grab.block) {
+            return;
+        }
+        let Some(from) = self.shown_part(win, grab.bounds, cx) else {
+            return;
+        };
+        let whole = self.drawn_camera().world_rect(grab.bounds);
+        let source = self.live_ref().map_or(String::new(), |l| {
+            (l.model.figure_text(node, &grab.block, &grab.source)).to_string()
+        });
+        let size = crate::figures::card_size((whole.w, whole.h));
+        let what = Pull::Figure {
+            node,
+            block: grab.block,
+            source,
+        };
+        self.pull_from(win, item, what, grab.at, (from, Some(size)), cx);
+    }
+
     pub(crate) fn grab_count(
         &mut self,
         win: WinId,
@@ -109,8 +156,21 @@ impl Workbench {
         at: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let from = self.message_rect(win, item, cx);
-        let (Some(from), Some(l)) = (from, self.live_ref()) else {
+        if let Some(from) = self.message_rect(win, item, cx) {
+            self.pull_from(win, item, what, at, (from, None), cx);
+        }
+    }
+
+    fn pull_from(
+        &mut self,
+        win: WinId,
+        item: usize,
+        what: Pull,
+        at: Point<Pixels>,
+        (from, size): (Rect, Option<(f32, f32)>),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(l) = self.live_ref() else {
             return;
         };
         let Some(&node) = l.node_of_item.get(&(win, item)) else {
@@ -124,6 +184,7 @@ impl Workbench {
             return;
         };
         let size = match (&what, own) {
+            _ if size.is_some() => size.unwrap_or_default(),
             (Pull::Reply { .. }, _) => crate::viewer::place::LOOSE_MIN,
             (_, Some(d)) => {
                 let s = section::solve(&d.layout);
@@ -142,14 +203,13 @@ impl Workbench {
     pub(super) fn message_rect(&self, win: WinId, item: usize, cx: &Context<Self>) -> Option<Rect> {
         let row = *self.rows_of(win).get(item)?;
         let b = self.windows.get(&win)?.read(cx).message_bounds(row)?;
+        self.shown_part(win, b, cx)
+    }
+
+    fn shown_part(&self, win: WinId, b: gpui::Bounds<Pixels>, cx: &Context<Self>) -> Option<Rect> {
         let cam = self.drawn_camera();
-        let (x, y) = cam.world(b.origin);
-        Some(Rect {
-            x,
-            y,
-            w: f32::from(b.size.width) / cam.zoom,
-            h: (f32::from(b.size.height) / cam.zoom).max(MESSAGE_LEAST),
-        })
+        let list = self.windows.get(&win)?.read(cx).scroll.bounds();
+        Some(cut_to(cam.world_rect(b), cam.world_rect(list)))
     }
 
     pub(crate) fn pulled_window(&self, p: &Pulled, size: (f32, f32)) -> Option<ThreadWindow> {
@@ -181,18 +241,32 @@ impl Workbench {
             },
             ..plain.clone()
         };
+        let card = |kind, title, body| Win {
+            kind,
+            title,
+            pane: None,
+            mode: None,
+            branch: None,
+            status: TabStatus::None,
+            turn_time: None,
+            own: true,
+            body,
+            ..plain.clone()
+        };
         let win = match &p.what {
-            Pull::Reply { text, .. } => Win {
-                kind: WinKind::Note,
-                title: crate::viewer::note_title(text),
-                pane: None,
-                mode: None,
-                branch: None,
-                status: TabStatus::None,
-                turn_time: None,
-                body: Body::Note { text: text.clone() },
-                ..plain
-            },
+            Pull::Reply { text, .. } => card(
+                WinKind::Note,
+                crate::viewer::note_title(text),
+                Body::Note { text: text.clone() },
+            ),
+            Pull::Figure { source, .. } => card(
+                WinKind::Figure,
+                crate::figures::title(source),
+                Body::Figure {
+                    source: source.clone(),
+                    takes_btw: false,
+                },
+            ),
             Pull::Branch { text, .. } => Win {
                 status: TabStatus::None,
                 turn_time: None,
@@ -213,7 +287,7 @@ impl Workbench {
                 branch(own.title.clone(), items, composer.clone())
             }
         };
-        let mut mini = ThreadWindow::new(win, Default::default(), Rc::new(|_, _, _| {}));
+        let mut mini = ThreadWindow::new(win, Rc::new(|_, _, _| {}));
         mini.tile = mini.win.pane.is_some();
         mini.selected = mini.tile;
         match &p.what {
@@ -226,10 +300,15 @@ impl Workbench {
                 let node = nodes.iter().find(|n| n.id == *head);
                 mini.named = node.and_then(crate::derive::tab_name).is_some();
             }
-            Pull::Reply { .. } | Pull::Stays(_) => {}
+            Pull::Reply { .. } | Pull::Figure { .. } | Pull::Stays(_) => {}
         }
         mini.pictures = Some(self.pictures.clone());
+        mini.draws_figures = self.draws_figures();
         Some(mini)
+    }
+
+    pub(crate) fn draws_figures(&self) -> bool {
+        (self.live_ref()).is_none_or(|l| l.model.figures.unwrap_or(true))
     }
 
     fn shown_there(&self, p: &Pulled, head: clerse_protocol::NodeId, items: &[Item]) -> Vec<Item> {
@@ -265,5 +344,40 @@ pub(super) fn reply_text(
     match n.content.display_text.as_deref() {
         Some(e) if !e.is_empty() && !show_orig.contains(&n.id) => e.to_string(),
         _ => n.content.text.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_shown_of_a_message_stays_in_the_view_and_is_never_a_line() {
+        let cut = |(y, h): (f32, f32), (view_y, view_h): (f32, f32)| {
+            let rect = |y, h| Rect {
+                x: 7.,
+                y,
+                w: 50.,
+                h,
+            };
+            let r = cut_to(rect(y, h), rect(view_y, view_h));
+            assert_eq!((r.x, r.w), (7., 50.));
+            (r.y, r.h)
+        };
+        let view = (100., 400.);
+        for (message, shown) in [
+            ((150., 60.), (150., 60.)),
+            ((150., 10.), (150., 24.)),
+            ((40., 200.), (100., 140.)),
+            ((450., 200.), (450., 50.)),
+            ((0., 900.), (100., 400.)),
+            ((40., 65.), (100., 24.)),
+            ((495., 65.), (476., 24.)),
+            ((20., 60.), (100., 24.)),
+            ((600., 60.), (476., 24.)),
+        ] {
+            assert_eq!(cut(message, view), shown, "{message:?}");
+        }
+        assert_eq!(cut((0., 900.), (100., 9.)), (100., 9.));
     }
 }

@@ -1,6 +1,8 @@
 use super::*;
+use crate::app::ui_state::UiAction;
 use crate::chat::queue::Message;
 use crate::chat::window::shows_enough;
+use clerse_theme::components::FolderHit;
 
 const JUST_CAME: &str = "nothing answered: the card had only just come, press again";
 
@@ -38,7 +40,7 @@ impl Workbench {
                     && !l.model.help
                     && key != "ctrl-c"
                     && !to_text
-                    && (held || l.guard.blocks(l.now_ms()))
+                    && (held || l.guard_blocks())
         };
         let decision =
             matches!(key, "y" | "a" | "n" | "d" | "r" | "enter" | " ") || key.parse::<u8>().is_ok();
@@ -206,9 +208,6 @@ impl Workbench {
         let Some(mut r) = (self.scene.windows.iter().find(|w| w.id == win)).map(|w| w.rect) else {
             return;
         };
-        if self.scene.is_expanded() {
-            return;
-        }
         let cam = self.target_camera();
         let (beside, above) = crate::canvas::camera::REVEAL_SPARE;
         let fits = r.w * cam.zoom + beside <= canvas.w && r.h * cam.zoom + above <= canvas.h;
@@ -228,6 +227,18 @@ impl Workbench {
                 h: f32::from(at.size.height) / drawn.zoom,
             };
         }
+        self.bring_into_view(r, canvas);
+    }
+
+    pub(crate) fn bring_into_view(
+        &mut self,
+        r: crate::canvas::scene::Rect,
+        canvas: crate::canvas::scene::Rect,
+    ) {
+        if self.scene.is_expanded() {
+            return;
+        }
+        let cam = self.target_camera();
         let pan = (cam.pan.x, cam.pan.y);
         let by = crate::canvas::camera::reveal(r, pan, cam.zoom, canvas, self.scene.minimap);
         if by != (0., 0.) {
@@ -262,14 +273,14 @@ impl Workbench {
             l.send_all(refresh);
         }
         l.sync_guard();
-        let pick = std::mem::take(&mut l.model.pick_folder);
+        let cancelled = key == "escape" && l.model.desc_armed.is_none();
+        if cancelled {
+            self.cancel_description(cx);
+        }
         if let Some(node) = stopped {
             self.turn_stopped(node, cx);
         }
         self.after_model(window, cx);
-        if pick {
-            self.pick_project(window, cx);
-        }
     }
 
     pub(crate) fn menu_click(
@@ -294,11 +305,7 @@ impl Workbench {
         let calls = l.model.menu_click(click);
         l.send_all(calls);
         l.sync_guard();
-        let pick = std::mem::take(&mut l.model.pick_folder);
         self.after_model(window, cx);
-        if pick {
-            self.pick_project(window, cx);
-        }
         cx.notify();
     }
 
@@ -327,10 +334,15 @@ impl Workbench {
 
     pub(crate) fn follow_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_gone_field(window, cx);
+        self.message_back_when_described(cx);
         self.take_returned(cx);
-        if (self.live_ref()).is_some_and(|l| !l.model.prompt.text.is_empty()) {
+        let in_box = self.describing.chat_in_box();
+        if (self.live_ref())
+            .is_some_and(|l| !l.model.prompt.text.is_empty() || l.model.desc_armed != in_box)
+        {
             self.refresh(cx);
         }
+        self.description_takes_box(cx);
         if !self.on_canvas() {
             self.cancel_hold();
         }
@@ -343,7 +355,7 @@ impl Workbench {
         let mut elsewhere = window.focused(cx).is_some_and(|f| !ours.contains(&&f));
         let mut away = self.left.values().filter_map(|l| l.edit.as_ref());
         if away.any(|e| e.focused(window, cx)) {
-            window.focus(&canvas);
+            window.focus(&canvas, cx);
             elsewhere = false;
         }
         let popover = self.controls.open.is_some();
@@ -352,11 +364,11 @@ impl Workbench {
         if let Some(text) = l.model.clipboard.take() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
-        if !l.model.prompt.text.is_empty()
-            && (input.read(cx).text().is_empty() || l.model.desc_armed.is_none())
-        {
+        if !l.model.prompt.text.is_empty() {
+            let typed = self.typed(cx);
+            self.end_walk();
+            let Some(l) = self.live_mut() else { return };
             let text = l.model.prompt.take();
-            let typed = input.read(cx).text().to_string();
             if !typed.is_empty() {
                 l.model.resend = None;
             }
@@ -365,21 +377,22 @@ impl Workbench {
                 cx.notify();
             });
         }
+        let Some(l) = self.live_mut() else { return };
         let in_input = input.read(cx).focus.is_focused(window);
         let in_path = path_input.read(cx).focus.is_focused(window);
         match l.model.mode {
             _ if popover || elsewhere => {}
-            Mode::Insert if !in_input => window.focus(&input.read(cx).focus.clone()),
+            Mode::Insert if !in_input => window.focus(&input.read(cx).focus.clone(), cx),
             Mode::AddProject if !in_path => {
                 let text = l.model.path_input.text.clone();
                 path_input.update(cx, |i, cx| {
                     i.set_text(text);
                     cx.notify();
                 });
-                window.focus(&path_input.read(cx).focus.clone());
+                window.focus(&path_input.read(cx).focus.clone(), cx);
             }
-            Mode::Normal if in_input || in_path => window.focus(&canvas),
-            Mode::Modal if in_path => window.focus(&canvas),
+            Mode::Normal if in_input || in_path => window.focus(&canvas, cx),
+            Mode::Modal if in_path => window.focus(&canvas, cx),
             _ => {}
         }
         let open_later = crate::hub::live::open_timer(&mut l.model.menu);
@@ -410,7 +423,7 @@ impl Workbench {
             return;
         }
         let f = self.input.read(cx).focus.clone();
-        window.focus(&f);
+        window.focus(&f, cx);
     }
 
     pub(crate) fn focus_canvas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -421,9 +434,14 @@ impl Workbench {
             if let Some(l) = self.live_mut() {
                 l.model.help = false;
             }
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
             cx.notify();
             return;
+        }
+        let focused = |w: &&Entity<ThreadWindow>| w.read(cx).note_focused(window, cx);
+        if let Some(note) = self.windows.values().find(focused).cloned() {
+            note.update(cx, ThreadWindow::read_note);
+            return window.focus(&self.focus, cx);
         }
         if self.perm_reply.is_some() {
             return self.cancel_perm_reply(window, cx);
@@ -443,9 +461,6 @@ impl Workbench {
         {
             return self.close_btw(window, cx);
         }
-        if self.note_focused(window, cx) {
-            return window.focus(&self.focus);
-        }
         if self.on_canvas()
             && let Some(win) = self.scene.selected
             && self.folder_not_now(win, window, cx)
@@ -453,7 +468,7 @@ impl Workbench {
             return;
         }
         if self.model_key("escape", false, window, cx) {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         }
     }
 
@@ -477,11 +492,11 @@ impl Workbench {
     }
 
     fn typing(&self, window: &Window, cx: &App) -> bool {
+        let field_on_canvas =
+            self.renaming.is_some() || self.about_edit.is_some() || self.perm_reply.is_some();
         self.input.read(cx).focus.is_focused(window)
             || self.path_input.read(cx).focus.is_focused(window)
-            || self.renaming.is_some()
-            || self.about_edit.is_some()
-            || self.perm_reply.is_some()
+            || self.on_canvas() && field_on_canvas
             || self.msg_edit_focused(window, cx)
             || self.btw_focused(window, cx)
             || self.note_focused(window, cx)
@@ -541,11 +556,11 @@ impl Workbench {
             && self.on_canvas()
             && let Some(l) = self.live_mut()
             && l.model.mode == Mode::Modal
-            && (l.model.front()).is_some_and(|p| p.kind == clerse_protocol::ToolKind::Command)
+            && (l.model.front()).is_some_and(|r| !crate::state::is_question(r))
         {
             cx.stop_propagation();
             l.sync_guard();
-            if e.is_held || l.guard.blocks(l.now_ms()) {
+            if e.is_held || l.guard_blocks() {
                 l.model.status = JUST_CAME.into();
                 l.restart_guard();
                 l.dirty = true;
@@ -592,6 +607,7 @@ impl Workbench {
             && let Some(l) = self.live_mut()
         {
             l.restart_guard();
+            cx.notify();
         }
     }
 
@@ -637,6 +653,67 @@ impl Workbench {
     }
 
     pub(crate) fn pick_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick_folder(window, cx, |l, path| {
+            let calls = l.model.add_folder(path);
+            l.send_all(calls);
+        });
+    }
+
+    pub(crate) fn repo_hit(
+        &mut self,
+        win: WinId,
+        hit: FolderHit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let line = self.live_ref().map_or(win, |l| l.line_in(win));
+        match hit {
+            FolderHit::Pill => {
+                self.ui_action(UiAction::Toggle(Menu::Folders, line), window, cx);
+                if self.controls.open == Some((Menu::Folders, line))
+                    && let Some(l) = self.live_mut()
+                    && let Some(ask) = l.model.repos_request(line as NodeId)
+                {
+                    l.send_all(vec![ask]);
+                }
+            }
+            FolderHit::Dismiss => self.ui_action(UiAction::Close, window, cx),
+            FolderHit::Remove(path) => self.with_live(window, cx, |l| {
+                if line == EMPTY_WIN {
+                    l.model.unpick_repo(&path);
+                } else {
+                    let calls = l.model.remove_repo(line as NodeId, path.to_string());
+                    l.send_all(calls);
+                }
+            }),
+            FolderHit::Add => {
+                self.ui_action(UiAction::Close, window, cx);
+                self.add_repo(line, window, cx);
+            }
+        }
+    }
+
+    fn add_repo(&mut self, line: WinId, window: &mut Window, cx: &mut Context<Self>) {
+        let workspace = self.live_ref().and_then(|l| l.model.project);
+        self.pick_folder(window, cx, move |l, path| {
+            if line != EMPTY_WIN {
+                let calls = l.model.add_repo(line as NodeId, path);
+                l.send_all(calls);
+            } else if l.model.project == workspace && l.model.chat_roots().is_empty() {
+                l.model.pick_repo(path);
+            } else {
+                l.model
+                    .notice("the new chat box is gone: folder not added".into());
+            }
+        });
+    }
+
+    fn pick_folder(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Live, String) + 'static,
+    ) {
         self.flush_note_saves(cx);
         let picker = self.folder_picker;
         let yazi = cx.background_executor().spawn(async move { picker() });
@@ -676,24 +753,14 @@ impl Workbench {
                 }
             };
             if let Some(path) = path {
-                this.update_in(cx, |t, w, cx| {
-                    t.with_live(w, cx, |l| {
-                        let calls = l.model.add_folder(path);
-                        l.send_all(calls);
-                    });
-                })
-                .ok();
+                this.update_in(cx, |t, w, cx| t.with_live(w, cx, |l| then(l, path)))
+                    .ok();
             }
         })
         .detach();
     }
 
-    pub(crate) fn on_wheel(
-        &mut self,
-        e: &ScrollWheelEvent,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn on_wheel(&mut self, e: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.key_pan.cancel();
         if self.in_hand() {
             return;
@@ -702,7 +769,7 @@ impl Workbench {
         self.pan_by(d.x.into(), d.y.into(), cx);
     }
 
-    pub(crate) fn wheel_zoom(&mut self, e: &ScrollWheelEvent, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn wheel_zoom(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) -> bool {
         if !(e.modifiers.control || e.modifiers.platform) || !self.on_canvas() {
             return false;
         }

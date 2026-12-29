@@ -51,6 +51,7 @@ fn everything_open(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTe
             path: Some("/w/wide.txt".into()),
             media_type: None,
             data: None,
+            versions: vec![],
         };
         view_answer(&wb, cx, a_view(id, item));
     }
@@ -123,7 +124,7 @@ fn sweep(
             t.windows[&id].update(cx, |w, cx| {
                 w.follow_tail = false;
                 let half = w.scroll.max_offset() / 2.;
-                let at = point(-half.width + px(by), -half.height + px(by));
+                let at = point(-half.x + px(by), -half.y + px(by));
                 w.scroll.set_offset(at);
                 cx.notify();
             });
@@ -234,9 +235,10 @@ fn bounds_of(cx: &mut VisualTestContext, name: &'static str) -> gpui::Bounds<Pix
     cx.debug_bounds(name).expect(name)
 }
 
-#[gpui::test]
-fn a_title_on_the_edge_of_the_section_above_still_moves_its_own(cx: &mut TestAppContext) {
-    let (wb, cx) = super::sections::open_small(cx);
+fn two_chats_one_under_the_other(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+) -> ((f32, f32), f32) {
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         let node = node(4, None, Role::User);
@@ -245,10 +247,30 @@ fn a_title_on_the_edge_of_the_section_above_still_moves_its_own(cx: &mut TestApp
     });
     draw(cx);
     let zoom = 0.3;
-    let (above, below) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 4));
-    assert!(below.y > above.y + above.h, "one under the other");
+    let above = rect_of(wb, cx, 1);
+    let (foot, tab, head) = (14., clerse_theme::tokens::SECTION_TAB, 12.);
+    let closest = above.y + above.h + foot + tab + head;
+    let too_far = rect_of(wb, cx, 4).y - closest;
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let below = l.sections.iter().find(|d| d.layout.root == 4).unwrap();
+        let mut below = below.layout.clone();
+        below.y -= f64::from(too_far);
+        let all = l.model.layout.take().unwrap_or_default();
+        l.model.layout = Some(crate::canvas::section::store(&all, &[below]));
+        l.dirty = true;
+    });
+    draw(cx);
+    assert_eq!(rect_of(wb, cx, 4).y, closest, "one under the other");
     let middle = (above.x + above.w / 2., above.y + above.h);
-    look_at(&wb, cx, middle, zoom);
+    look_at(wb, cx, middle, zoom);
+    (middle, zoom)
+}
+
+#[gpui::test]
+fn a_title_on_the_edge_of_the_section_above_still_moves_its_own(cx: &mut TestAppContext) {
+    let (wb, cx) = super::sections::open_small(cx);
+    let (middle, zoom) = two_chats_one_under_the_other(&wb, cx);
     let title = bounds_of(cx, "section-title");
     let edges = cx.debug_bounds("section-Bottom").unwrap();
     assert!(
@@ -268,4 +290,31 @@ fn a_title_on_the_edge_of_the_section_above_still_moves_its_own(cx: &mut TestApp
         });
         cx.simulate_mouse_up(at, MouseButton::Left, none);
     }
+}
+
+#[gpui::test]
+fn a_pin_on_the_edge_of_the_section_above_is_pressed_and_not_the_edge(cx: &mut TestAppContext) {
+    let (wb, cx) = super::sections::open_small(cx);
+    let canvas = clerse_protocol::CanvasChats {
+        project_id: 1,
+        chats: vec![],
+    };
+    let read = ServerMsg::event(Event::CanvasChatsUpdated { canvas });
+    incoming(&wb, cx, Incoming::msg(read));
+    two_chats_one_under_the_other(&wb, cx);
+    super::camera_saved(&wb, cx);
+    let pin = bounds_of(cx, "section-pin");
+    let at = pin.origin + point(pin.size.width * 0.5, pin.size.height * 0.05);
+    let above = rect_of(&wb, cx, 1);
+    let edge = bounds_of(cx, "chat-section-1").bottom() + px(4.);
+    assert!(at.y < edge, "{at:?} is on the edge above, {edge:?}");
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    assert_eq!(cx.cursor_style(), CursorStyle::PointingHand);
+    drag_by(cx, at, point(px(0.), px(30.)));
+    let pinned = Call::CanvasPin {
+        node_id: 4,
+        pinned: true,
+    };
+    assert_eq!(sent(&wb, cx), [pinned]);
+    assert_eq!(rect_of(&wb, cx, 1), above);
 }

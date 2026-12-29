@@ -9,6 +9,7 @@ mod captures;
 mod client;
 mod fixture;
 mod record;
+mod repos;
 mod run;
 
 use clerse_protocol::{Node, NodeStatus};
@@ -75,9 +76,8 @@ async fn fake_turn() -> FakeTurn {
 
     let run = RealRun::open("fake_turn", 1, "haiku", &ledger, &fake).unwrap();
     let (daemon, mut c) = run_daemon(&run).await;
-    let proj = run.dir().join("proj");
-    std::fs::create_dir(&proj).unwrap();
-    let (_, root) = c.new_chat(&proj).await;
+    let gets_no_clerse_folder = run.dir();
+    let (_, root) = c.new_chat(gets_no_clerse_folder).await;
     let reply = c.send(root, "hello").await;
     let reply = c.ended(reply, Duration::from_secs(10)).await;
     daemon.shutdown().await;
@@ -117,8 +117,11 @@ async fn a_turn_through_the_capped_wrapper_is_recorded_from_its_capture() {
 #[tokio::test]
 async fn the_recorders_argv_is_the_daemons() {
     let FakeTurn { argv, .. } = fake_turn().await;
-    let mirror = record::chat_args("auto", "haiku").join(" ");
-    assert_eq!(argv, format!("argv --max-budget-usd 1.000000 {mirror}"));
+    let mirror = record::chat_args("auto", "haiku")
+        .join(" ")
+        .replace('\n', "\\n");
+    let daemons = format!("argv --max-budget-usd 1.000000 {mirror} --name=hello");
+    assert_eq!(argv, daemons);
 }
 
 #[test]

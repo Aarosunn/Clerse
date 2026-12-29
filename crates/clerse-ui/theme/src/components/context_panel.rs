@@ -1,7 +1,7 @@
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    App, Corner, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
+    Anchor, App, ElementId, Entity, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
     prelude::FluentBuilder,
 };
@@ -53,6 +53,7 @@ pub struct ContextData {
     pub verdict: String,
     pub age: String,
     pub old: bool,
+    pub limit: Option<f32>,
     pub warn: bool,
     pub bar: Vec<CtxBar>,
     pub rows: Vec<CtxRow>,
@@ -70,6 +71,15 @@ pub fn bar_tip(d: &ContextData, kind: CtxBarKind) -> Option<String> {
     }
 }
 
+fn limit_words(d: &ContextData) -> Option<String> {
+    d.limit
+        .map(|limit| format!("Autocompacts at {}%", (limit * 100.).round()))
+}
+
+const BAR_H: f32 = 10.;
+const SEG_MIN: f32 = 2.;
+const MARK_W: f32 = 2.;
+const MARK_OVER: f32 = 3.;
 const ROW_ICON: f32 = 15.;
 const ITEM_H: f32 = 20.;
 const ITEMS_PAD_B: f32 = 4.;
@@ -82,35 +92,41 @@ struct PanelState {
     open: HashSet<usize>,
     clicks: u32,
     hover: Option<usize>,
+    closed_h: Rc<Cell<Pixels>>,
+}
+
+struct Popup {
+    max_h: Pixels,
+    state: Entity<PanelState>,
 }
 
 #[derive(IntoElement)]
 pub struct ContextPanel {
     id: ElementId,
     data: ContextData,
+    agent: AgentLook,
     on_close: Option<CloseFn>,
-    probe: Option<gpui::Canvas<()>>,
-    popup: Option<Pixels>,
+    popup: Option<Popup>,
 }
 
 pub fn context_panel(id: impl Into<ElementId>, data: ContextData) -> ContextPanel {
     ContextPanel {
         id: id.into(),
         data,
+        agent: AgentLook::Claude,
         on_close: None,
-        probe: None,
         popup: None,
     }
 }
 
 impl ContextPanel {
-    fn child_probe(mut self, probe: gpui::Canvas<()>) -> Self {
-        self.probe = Some(probe);
+    fn agent(mut self, agent: AgentLook) -> Self {
+        self.agent = agent;
         self
     }
 
-    fn popup(mut self, max_h: Pixels) -> Self {
-        self.popup = Some(max_h);
+    fn popup(mut self, popup: Popup) -> Self {
+        self.popup = Some(popup);
         self
     }
 
@@ -120,6 +136,11 @@ impl ContextPanel {
     }
 }
 
+fn panel_state(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<PanelState> {
+    let key = ElementId::from((id.clone(), "state"));
+    window.use_keyed_state(key, cx, |_, _| PanelState::default())
+}
+
 fn items_h(n: usize) -> f32 {
     n as f32 * ITEM_H + ITEMS_PAD_B
 }
@@ -127,14 +148,17 @@ fn items_h(n: usize) -> f32 {
 impl RenderOnce for ContextPanel {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let d = self.data;
+        let agent = self.agent;
+        let grey = move |of: Grey| color(agent.grey(of));
         let panel_id = self.id.clone();
-        let state =
-            window.use_keyed_state(ElementId::from((self.id.clone(), "state")), cx, |_, _| {
-                PanelState::default()
-            });
-        let (hover, open, clicks) = {
+        let max_h = self.popup.as_ref().map(|p| p.max_h);
+        let state = match self.popup {
+            Some(popup) => popup.state,
+            None => panel_state(&self.id, window, cx),
+        };
+        let (hover, open, clicks, closed_h) = {
             let s = state.read(cx);
-            (s.hover, s.open.clone(), s.clicks)
+            (s.hover, s.open.clone(), s.clicks, s.closed_h.clone())
         };
         let set_hover = |row: usize, state: &gpui::Entity<PanelState>| {
             let state = state.clone();
@@ -149,7 +173,6 @@ impl RenderOnce for ContextPanel {
                 });
             }
         };
-        let accent = if d.warn { WARN_AMBER } else { TEXT_SECONDARY };
 
         let close = {
             let on = self.on_close.clone();
@@ -164,7 +187,7 @@ impl RenderOnce for ContextPanel {
                 .rounded(u(5.))
                 .cursor_pointer()
                 .group("ctx-close")
-                .hover(|s| s.bg(color(CONTROL_FILL)))
+                .hover(move |s| s.bg(grey(CHAT_CONTROL)))
                 .child(close_x(TEXT_PLACEHOLDER, "ctx-close"))
                 .on_click(move |_, w, cx| {
                     if let Some(f) = &on {
@@ -172,6 +195,12 @@ impl RenderOnce for ContextPanel {
                     }
                 })
         };
+        let whose = if d.window.is_empty() {
+            d.model.clone()
+        } else {
+            format!("{} · {} window", d.model, d.window)
+        };
+        let whose = SharedString::from(whose);
         let head = div()
             .flex_none()
             .flex()
@@ -185,11 +214,11 @@ impl RenderOnce for ContextPanel {
                     .min_w_0()
                     .overflow_hidden()
                     .text_ellipsis()
-                    .child(SharedString::from(if d.window.is_empty() {
-                        d.model.clone()
-                    } else {
-                        format!("{} · {} window", d.model, d.window)
-                    })),
+                    .debug_selector({
+                        let whose = whose.clone();
+                        move || format!("ctx-whose: {whose}")
+                    })
+                    .child(whose),
             )
             .child(close);
         let sum = div()
@@ -211,54 +240,78 @@ impl RenderOnce for ContextPanel {
                         )
                         .child(SharedString::from(d.used.clone())),
                     )
-                    .children(
-                        (!d.window.is_empty() && (!d.warn || d.age.is_empty())).then(|| {
-                            text(TYPE_BTW_ACTION, TEXT_SECONDARY)
-                                .child(SharedString::from(format!("of {}", d.window)))
-                        }),
-                    )
+                    .children((!d.window.is_empty()).then(|| {
+                        text(TYPE_BTW_ACTION, TEXT_SECONDARY)
+                            .child(SharedString::from(format!("of {}", d.window)))
+                    }))
                     .children((!d.age.is_empty()).then(|| {
                         text(TYPE_BTW_ACTION, TEXT_HINT)
                             .debug_selector(|| "ctx-age".into())
                             .child(SharedString::from(format!("· {}", d.age)))
                     })),
             )
-            .child(text(TYPE_BTW_ACTION, accent).child(SharedString::from(d.verdict.clone())));
+            .child(
+                text(TYPE_BTW_ACTION, TEXT_SECONDARY).child(SharedString::from(d.verdict.clone())),
+            );
 
-        let row_color = |i: usize| d.rows.get(i).map_or(CTX_TRACK, |r| r.color);
-        let bar = div()
-            .flex_none()
+        let row_color = |i: usize| d.rows.get(i).map_or(agent.grey(CTX_TRACK), |r| r.color);
+        let segment = |si: usize, share: f32| {
+            let kind = d.bar[si].kind;
+            let seg = div()
+                .id(("ctx-seg", si))
+                .h_full()
+                .flex_basis(gpui::relative(share.max(0.)))
+                .min_w(u(SEG_MIN))
+                .when(si > 0, |s| s.border_l_1().border_color(grey(CTX_PANEL_BG)))
+                .when_some(bar_tip(&d, kind), |s, tip| s.tooltip(text_tip(tip)));
+            match kind {
+                CtxBarKind::Row(i) => {
+                    let dim = hover.is_some_and(|h| h != i);
+                    seg.debug_selector(move || format!("ctx-seg-{i}"))
+                        .bg(color(row_color(i)))
+                        .when(dim, |s| s.opacity(0.45))
+                        .on_hover(set_hover(i, &state))
+                }
+                CtxBarKind::Used => seg.bg(color(TEXT_SECONDARY)),
+                CtxBarKind::Free => seg.flex_none().min_w_0(),
+                CtxBarKind::Reserve => {
+                    seg.flex_none()
+                        .bg(gpui::pattern_slash(grey(CTX_HATCH), 2., 5.))
+                }
+            }
+        };
+        let is_used = |s: &CtxBar| matches!(s.kind, CtxBarKind::Row(_) | CtxBarKind::Used);
+        let (used, rest): (Vec<_>, Vec<_>) =
+            d.bar.iter().enumerate().partition(|(_, s)| is_used(s));
+        let used_share: f32 = used.iter().map(|(_, s)| s.frac).sum();
+        let of_used = |frac: f32| frac / used_share.max(f32::EPSILON);
+        let fill = div()
+            .h_full()
             .flex()
-            .h(u(10.))
+            .flex_none()
+            .w(gpui::relative(used_share))
+            .min_w(u(SEG_MIN * used.len() as f32))
+            .children(
+                used.iter()
+                    .map(|(i, s)| segment(*i, of_used(s.frac)).flex_shrink_1()),
+            );
+        let bar = div()
+            .debug_selector(|| "ctx-bar".into())
+            .flex()
+            .h(u(BAR_H))
             .rounded(u(5.))
             .overflow_hidden()
-            .bg(color(CTX_TRACK))
+            .bg(grey(CTX_TRACK))
+            .child(fill)
+            .children(rest.iter().map(|(i, s)| segment(*i, s.frac)));
+
+        let gauge = div()
+            .flex_none()
+            .relative()
             .mb(u(10.))
-            .children(d.bar.iter().enumerate().map(|(si, seg)| {
-                let basis = gpui::relative(seg.frac.max(0.));
-                let seg_el = div()
-                    .id(("ctx-seg", si))
-                    .h_full()
-                    .flex_none()
-                    .flex_basis(basis)
-                    .min_w(u(2.))
-                    .when(si > 0, |s| s.border_l_1().border_color(color(CTX_PANEL_BG)));
-                let seg_el =
-                    seg_el.when_some(bar_tip(&d, seg.kind), |s, tip| s.tooltip(text_tip(tip)));
-                match seg.kind {
-                    CtxBarKind::Row(i) => {
-                        let dim = hover.is_some_and(|h| h != i);
-                        seg_el
-                            .debug_selector(move || format!("ctx-seg-{i}"))
-                            .bg(color(row_color(i)))
-                            .when(dim, |s| s.opacity(0.45))
-                            .on_hover(set_hover(i, &state))
-                    }
-                    CtxBarKind::Used => seg_el.bg(color(TEXT_SECONDARY)),
-                    CtxBarKind::Free => seg_el.min_w_0(),
-                    CtxBarKind::Reserve => seg_el.bg(gpui::pattern_slash(color(CTX_HATCH), 2., 5.)),
-                }
-            }));
+            .child(bar)
+            .children(d.limit.map(limit_mark))
+            .children(limit_words(&d).map(limit_label));
 
         let biggest = d.rows.iter().map(|r| r.share).fold(0., f32::max).max(0.001);
         let rows =
@@ -277,8 +330,8 @@ impl RenderOnce for ContextPanel {
                     .px(u(6.))
                     .py(u(5.))
                     .rounded(u(7.))
-                    .when(lit, |s| s.bg(color(CONTROL_FILL)))
-                    .hover(|s| s.bg(color(CONTROL_FILL)))
+                    .when(lit, move |s| s.bg(grey(CHAT_CONTROL)))
+                    .hover(move |s| s.bg(grey(CHAT_CONTROL)))
                     .on_hover(set_hover(i, &state))
                     .child(icon(r.icon, u(ROW_ICON), color(r.color)))
                     .child(
@@ -300,7 +353,7 @@ impl RenderOnce for ContextPanel {
                             .h(u(4.))
                             .flex_none()
                             .rounded(u(2.))
-                            .bg(color(CTX_TRACK))
+                            .bg(grey(CTX_TRACK))
                             .overflow_hidden()
                             .child(
                                 div()
@@ -378,7 +431,14 @@ impl RenderOnce for ContextPanel {
                 div().flex_none().child(head).children(items)
             });
 
-        let arrow = open.is_empty().then(arrow);
+        let arrow = open.is_empty().then(|| arrow(agent));
+        let measure = open.is_empty().then(|| {
+            gpui::canvas(move |b, _, _| closed_h.set(b.size.height), |_, _, _, _| {})
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+        });
         let dim = (!d.dim.is_empty()).then(|| {
             div()
                 .debug_selector(|| "ctx-dim".into())
@@ -386,16 +446,16 @@ impl RenderOnce for ContextPanel {
                 .mt(u(6.))
                 .pt(u(6.))
                 .border_t_1()
-                .border_color(color(ROW_DIVIDER))
+                .border_color(grey(CHAT_RULE))
                 .children(d.dim.iter().map(|r| {
                     let swatch = div().w(u(12.)).h(u(8.)).flex_none().rounded(u(2.));
                     let swatch = match r.swatch {
-                        CtxSwatch::Free => swatch.border_1().border_color(color(CTX_SWATCH_BORDER)),
+                        CtxSwatch::Free => swatch.border_1().border_color(grey(CTX_SWATCH_BORDER)),
                         CtxSwatch::Reserve => swatch
                             .border_1()
-                            .border_color(color(CTX_SWATCH_BORDER))
-                            .bg(gpui::pattern_slash(color(CTX_HATCH), 2., 5.)),
-                        CtxSwatch::Deferred => swatch.bg(color(CTX_SWATCH_BORDER)),
+                            .border_color(grey(CTX_SWATCH_BORDER))
+                            .bg(gpui::pattern_slash(grey(CTX_HATCH), 2., 5.)),
+                        CtxSwatch::Deferred => swatch.bg(grey(CTX_SWATCH_BORDER)),
                     };
                     div()
                         .flex()
@@ -435,19 +495,18 @@ impl RenderOnce for ContextPanel {
             .w(u(CTX_PANEL_W))
             .flex()
             .flex_col()
-            .when_some(self.popup, gpui::Styled::max_h)
+            .when_some(max_h, gpui::Styled::max_h)
             .pt(u(14.))
             .px(u(14.))
             .pb(u(10.))
             .rounded(u(16.))
-            .bg(color(CTX_PANEL_BG))
+            .bg(grey(CTX_PANEL_BG))
             .border_1()
-            .border_color(color(CTX_PANEL_BORDER))
+            .border_color(grey(CTX_PANEL_BORDER))
             .shadow(panel_shadow())
-            .children(self.probe)
             .child(head)
             .child(sum)
-            .child(bar)
+            .child(gauge)
             .children(d.note.map(|n| {
                 text(PANEL_TEXT, TEXT_HINT)
                     .px(u(6.))
@@ -468,11 +527,36 @@ impl RenderOnce for ContextPanel {
                     .children(rows)
                     .children(dim),
             ));
-        match self.popup {
-            Some(_) => (div().relative().child(card).children(arrow)).into_any_element(),
+        match max_h {
+            Some(_) => (div().relative())
+                .children(measure)
+                .child(card)
+                .children(arrow)
+                .into_any_element(),
             None => card.into_any_element(),
         }
     }
+}
+
+fn limit_mark(limit: f32) -> Div {
+    div()
+        .debug_selector(|| "ctx-limit".into())
+        .absolute()
+        .top(u(-MARK_OVER))
+        .left(gpui::relative(limit))
+        .ml(u(-MARK_W / 2.))
+        .w(u(MARK_W))
+        .min_w(gpui::px(1.))
+        .h(u(BAR_H + 2. * MARK_OVER))
+        .bg(color(TEXT_SECONDARY))
+}
+
+fn limit_label(words: String) -> Div {
+    div().flex().justify_center().mt(u(6.)).child(
+        text(TYPE_BTW_ACTION, TEXT_SECONDARY)
+            .debug_selector(|| "ctx-limit-words".into())
+            .child(SharedString::from(words)),
+    )
 }
 
 fn panel_shadow() -> Vec<gpui::BoxShadow> {
@@ -481,16 +565,17 @@ fn panel_shadow() -> Vec<gpui::BoxShadow> {
         offset: gpui::point(gpui::px(0.), gpui::px(18.)),
         blur_radius: gpui::px(40.),
         spread_radius: gpui::px(0.),
+        inset: false,
     }]
 }
 
 const ARROW_FROM_RIGHT: f32 = 59.;
 const ARROW_HALF: f32 = 7.;
 
-fn arrow() -> gpui::Canvas<()> {
+fn arrow(agent: AgentLook) -> gpui::Canvas<()> {
     gpui::canvas(
         |_, _, _| (),
-        |b, _, window, _| {
+        move |b, _, window, _| {
             let right = b.right() - u(ARROW_FROM_RIGHT).to_pixels(window.rem_size());
             let half = u(ARROW_HALF).to_pixels(window.rem_size());
             let top = b.top();
@@ -501,14 +586,14 @@ fn arrow() -> gpui::Canvas<()> {
             fill.line_to(tri(Pixels::ZERO, half - gpui::px(1.)));
             fill.close();
             if let Ok(path) = fill.build() {
-                window.paint_path(path, color(CTX_PANEL_BG));
+                window.paint_path(path, color(agent.grey(CTX_PANEL_BG)));
             }
             let mut edge = gpui::PathBuilder::stroke(gpui::px(1.));
             edge.move_to(tri(-half, gpui::px(-1.)));
             edge.line_to(tri(Pixels::ZERO, half - gpui::px(1.)));
             edge.line_to(tri(half, gpui::px(-1.)));
             if let Ok(path) = edge.build() {
-                window.paint_path(path, color(CTX_PANEL_BORDER));
+                window.paint_path(path, color(agent.grey(CTX_PANEL_BORDER)));
             }
         },
     )
@@ -521,15 +606,11 @@ fn arrow() -> gpui::Canvas<()> {
 
 type CloseFn = Rc<dyn Fn(&mut Window, &mut App)>;
 
-#[derive(Default)]
-struct PopupGeo {
-    height: Rc<Cell<Pixels>>,
-}
-
 #[derive(IntoElement)]
 pub struct ContextPopup {
     id: ElementId,
     data: ContextData,
+    agent: AgentLook,
     open: bool,
     at: Point<Pixels>,
     foot: Pixels,
@@ -545,6 +626,7 @@ pub fn context_popup(
     ContextPopup {
         id: id.into(),
         data,
+        agent: AgentLook::Claude,
         open,
         at,
         foot: Pixels::MAX,
@@ -553,6 +635,11 @@ pub fn context_popup(
 }
 
 impl ContextPopup {
+    pub fn agent(mut self, agent: AgentLook) -> Self {
+        self.agent = agent;
+        self
+    }
+
     pub fn foot(mut self, y: Pixels) -> Self {
         self.foot = y;
         self
@@ -570,33 +657,22 @@ impl RenderOnce for ContextPopup {
         if !self.open && fade.is_none() {
             return div().into_any_element();
         }
-        let geo = window.use_keyed_state(ElementId::from((self.id.clone(), "geo")), cx, |_, _| {
-            PopupGeo::default()
-        });
-        let height = geo.read(cx).height.clone();
-        let measured = height.get();
-        let probe = {
-            gpui::canvas(
-                move |b, _, _| {
-                    if height.get() == Pixels::ZERO {
-                        height.set(b.size.height);
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
+        let state = panel_state(&self.id, window, cx);
+        let (unrolled, closed_h) = {
+            let s = state.read(cx);
+            (!s.open.is_empty(), s.closed_h.get())
         };
-        let foot = self.foot.min(window.viewport_size().height);
-        let max_h = match measured > Pixels::ZERO {
-            true => (foot - (self.at.y - measured)).max(measured),
-            false => window.viewport_size().height,
+        let screen_h = window.viewport_size().height;
+        let (at, corner, max_h) = if unrolled {
+            let top = self.at.y - closed_h;
+            let room = self.foot.min(screen_h) - top;
+            let at = gpui::point(self.at.x, top);
+            (at, Anchor::TopRight, room.max(closed_h))
+        } else {
+            (self.at, Anchor::BottomRight, screen_h)
         };
-        let mut panel = context_panel(self.id.clone(), self.data)
-            .child_probe(probe)
-            .popup(max_h);
+        let mut panel = (context_panel(self.id.clone(), self.data).agent(self.agent))
+            .popup(Popup { max_h, state });
         if let Some(f) = self.on_close.clone().filter(|_| self.open) {
             panel = panel.on_close(move |w, cx| f(w, cx));
         }
@@ -607,16 +683,10 @@ impl RenderOnce for ContextPopup {
                 div().child(panel),
                 ElementId::from((self.id.clone(), "in")),
                 crate::motion::CONTEXT_IN,
-                |d, t| d.opacity(t).mt(u(-4. * (1. - t))),
+                |d, t| d.relative().opacity(t).top(u(-4. * (1. - t))),
             ),
         };
-        let placed = if measured > Pixels::ZERO {
-            anchored()
-                .position(gpui::point(self.at.x, self.at.y - measured))
-                .anchor(Corner::TopRight)
-        } else {
-            anchored().position(self.at).anchor(Corner::BottomRight)
-        };
+        let placed = anchored().position(at).anchor(corner);
         let on_dismiss = self.on_close.filter(|_| self.open);
         let backdrop = on_dismiss.map(|f| super::popover::backdrop(move |w, cx| f(w, cx), window));
         div()
@@ -637,12 +707,26 @@ mod tests {
     }
 
     #[test]
+    fn the_words_under_the_bar_say_where_the_chat_is_shortened() {
+        let words = |limit| {
+            limit_words(&ContextData {
+                limit,
+                verdict: "30% used".into(),
+                ..Default::default()
+            })
+        };
+        assert_eq!(words(Some(0.367)).as_deref(), Some("Autocompacts at 37%"));
+        assert_eq!(words(Some(0.967)).as_deref(), Some("Autocompacts at 97%"));
+        assert_eq!(words(None), None);
+    }
+
+    #[test]
     fn bar_segments_are_named_like_the_pages_titles() {
         let row = |name: &str, tokens: &str| CtxRow {
             name: name.into(),
             tokens: tokens.into(),
             share: 1.,
-            color: CTX_TRACK,
+            color: CTX_MSG,
             icon: Icon::X,
             items: vec![],
         };

@@ -4,13 +4,14 @@ use crate::chat::pane::WindowKind;
 #[test]
 fn messages_keep_a_centred_reading_column_and_full_screen_gives_it_80_percent() {
     let c = reading_column(1000., false);
-    assert_eq!((c.left, c.column, c.right), (160., 680., 160.), "centred");
+    assert_eq!((c.side, c.column), (160., 680.), "centred");
     let n = reading_column(480., false);
-    assert_eq!((n.left, n.right), (30., ICON_LANE));
-    assert_eq!(n.column, 480. - 30. - ICON_LANE);
-    for w in [1000., 2000., 4000.] {
+    assert_eq!((n.side, n.column), (30., 420.), "30 on both sides");
+    let new = reading_column(860., false);
+    assert_eq!((new.side, new.column), (90., 680.), "a new chat");
+    for w in [480., 1000., 2000., 4000.] {
         let e = reading_column(w, true);
-        assert_eq!((e.left, e.column, e.right), (w * 0.1, w * 0.8, w * 0.1));
+        assert_eq!((e.side, e.column), (w * 0.1, w * 0.8));
         assert_eq!(full_composer_width(w), w * 0.8 + 32.);
     }
     assert_eq!(full_composer_width(300.), 268.);
@@ -39,7 +40,7 @@ impl gpui::Render for Row {
             .flex()
             .flex_col()
             .child(ui::tool_row_warned(
-                13.,
+                (13., ui::AgentLook::Claude),
                 Some(TEXT_HINT),
                 ui::ToolText {
                     lead: "Write",
@@ -193,7 +194,11 @@ impl gpui::Render for Section {
             rect: (20., 40., 300., 200.),
             gutters: vec![],
             tiles: vec![],
-            head: Some(("Work".into(), false)),
+            head: ui::SectionHead {
+                name: ui::SectionName::Title("Work".into()),
+                dim: false,
+                has_pin: false,
+            },
         };
         let name = |chat| format!("section-{chat}");
         ui::section_grips(
@@ -232,7 +237,7 @@ impl gpui::Render for Line {
             .flex()
             .flex_col()
             .child(ui::tool_row_warned(
-                13.,
+                (13., ui::AgentLook::Claude),
                 None,
                 self.0,
                 None,
@@ -300,6 +305,104 @@ fn a_long_tool_status_shrinks_before_the_path(cx: &mut gpui::TestAppContext) {
     assert!(clip.size.width >= text.size.width, "{text:?} in {clip:?}");
 }
 
+struct ItemAt(Item, f32);
+
+impl gpui::Render for ItemAt {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        let row = crate::chat::items::tool_view(
+            &self.0,
+            (13., ui::AgentLook::Claude),
+            "row",
+            None,
+            false,
+            false,
+        );
+        div().w(px(self.1)).flex().flex_col().child(row)
+    }
+}
+
+#[gpui::test]
+fn the_words_of_a_big_edit_stay_and_its_path_gives_up_room(cx: &mut gpui::TestAppContext) {
+    let mut row = |path: usize, words: &str, width: f32| {
+        let path = format!("/{}/note.txt", "p".repeat(path - 10));
+        let item = crate::fixtures::tool("Edit", &path, Some(words));
+        let (_, cx) = cx.add_window_view(|_, _| ItemAt(item, width));
+        cx.run_until_parked();
+        let mut of = |name| cx.debug_bounds(name).unwrap();
+        (of("tool-target-box"), of("tool-note"))
+    };
+    let mark_and_gap = px(14. + 9.);
+    for words in [
+        "3,200 lines in 14 places \u{b7} opens whole",
+        "3,200 lines in 14 places \u{b7} the rest was not kept",
+        "+120 \u{2212}30 \u{b7} a part could not be read",
+    ] {
+        let whole = row(60, words, 1600.).1.size.width;
+        assert!(whole > px(200.));
+        for path in [60, 200] {
+            let (target, note) = row(path, words, 700.);
+            assert_eq!(note.size.width, whole, "{words}, a path of {path}");
+            assert!(target.size.width > px(100.), "{target:?}");
+            assert!(target.right() <= note.left());
+        }
+        let (target, note) = row(60, words, 220.);
+        assert_eq!(target.size.width, px(0.), "the path goes before {words}");
+        assert!(note.right() <= px(220.) - mark_and_gap, "{note:?}");
+        assert!(note.size.width > px(100.), "{note:?}");
+    }
+}
+
+struct Head {
+    width: f32,
+    at: usize,
+}
+
+impl gpui::Render for Head {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        let stops = ui::Stops::new(&ScrollHandle::new());
+        let nav = ui::HunkNav {
+            at: self.at,
+            count: 12_000,
+            jumps: Some((stops, Rc::new(|_| {}))),
+        };
+        let path = "crates/clerse-ui/src/large.rs";
+        let head = ui::diff_head(path, self.width, false, 12_000, 12_000, nav);
+        div().w(px(self.width)).child(head)
+    }
+}
+
+#[gpui::test]
+fn nothing_in_the_head_of_a_diff_comes_or_goes_while_one_jumps(cx: &mut gpui::TestAppContext) {
+    const LAST: usize = 11_999;
+    let (view, cx) = cx.add_window_view(|_, _| Head { width: 300., at: 0 });
+    let mut head = |width: f32, at: usize| {
+        view.update(cx, |h, cx| {
+            (h.width, h.at) = (width, at);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let label = format!("diff-place-{}", at + 1);
+        let label = cx.debug_bounds(Box::leak(label.into_boxed_str()));
+        let path = cx.debug_bounds("diff-path");
+        let arrows = ["diff-prev", "diff-next"].map(|a| cx.debug_bounds(a));
+        for arrow in arrows {
+            let right = arrow.expect("an arrow").right();
+            assert!(right <= px(width), "{width}: {arrow:?}");
+        }
+        assert!(label.is_some() || path.is_none(), "{width}: the path first");
+        (path, label.is_some(), arrows)
+    };
+    for at in [0, LAST] {
+        assert!(!head(300., at).1, "no room for the words");
+    }
+    for width in (300..700).step_by(8) {
+        let width = width as f32;
+        assert_eq!(head(width, 0), head(width, LAST), "{width}");
+    }
+    let (path, words, _) = head(699., LAST);
+    assert!(path.is_some() && words);
+}
+
 #[test]
 fn sending_a_message_refollows() {
     let thread = |items: Vec<Item>| Body::Thread {
@@ -332,7 +435,7 @@ fn each_send_after_the_first_pushes_the_composer() {
         pane: Some(crate::chat::pane::WindowKind::Chat),
         ..base.clone()
     };
-    let mut t = ThreadWindow::new(win(0), Default::default(), Rc::new(|_, _, _| {}));
+    let mut t = ThreadWindow::new(win(0), Rc::new(|_, _, _| {}));
     assert_eq!(t.sends, (0, None));
     t.swap_win(&win(1));
     assert_eq!(t.sends, (1, Some(SendMove::Glide)));
@@ -367,14 +470,12 @@ fn a_new_permission_card_refollows() {
         body: thread(items),
         ..base.clone()
     };
-    let mut t = ThreadWindow::new(win(vec![]), Default::default(), Rc::new(|_, _, _| {}));
+    let mut t = ThreadWindow::new(win(vec![]), Rc::new(|_, _, _| {}));
     t.follow_tail = false;
     let apply = |t: &mut ThreadWindow, items| {
         let w = win(items);
         let v = WinView {
             win: &w,
-            anchored: vec![],
-            closed: vec![],
             expanded: None,
             tile: false,
             staged: false,
@@ -413,13 +514,11 @@ fn text_after_a_tool_does_not_refollow() {
         body: thread(items),
         ..base.clone()
     };
-    let mut t = ThreadWindow::new(win(vec![]), Default::default(), Rc::new(|_, _, _| {}));
+    let mut t = ThreadWindow::new(win(vec![]), Rc::new(|_, _, _| {}));
     let apply = |t: &mut ThreadWindow, items| {
         let w = win(items);
         let v = WinView {
             win: &w,
-            anchored: vec![],
-            closed: vec![],
             expanded: None,
             tile: false,
             staged: false,
@@ -482,7 +581,7 @@ fn the_message_buttons_outlast_the_pointer_until_their_timer_runs_out() {
 fn a_dimmed_window_all_but_vanishes_only_in_the_focus_stage() {
     let mut win = crate::fixtures::load("canvas-1").unwrap().windows[0].clone();
     win.dimmed = true;
-    let mut t = ThreadWindow::new(win, Default::default(), Rc::new(|_, _, _| {}));
+    let mut t = ThreadWindow::new(win, Rc::new(|_, _, _| {}));
     assert_eq!(t.rest_opacity(), 0.55, "a chat held by its tab");
     t.staged = true;
     assert_eq!(t.rest_opacity(), 0.18, "outside the focused window");
@@ -514,15 +613,12 @@ fn a_clear_holds_the_old_thread_until_its_fade_has_played() {
     };
     let mut t = ThreadWindow::new(
         win(vec![Item::user(vec![]), Item::user(vec![])]),
-        Default::default(),
         Rc::new(|_, _, _| {}),
     );
     let apply = |t: &mut ThreadWindow, items| {
         let w = win(items);
         let v = WinView {
             win: &w,
-            anchored: vec![],
-            closed: vec![],
             expanded: None,
             tile: false,
             staged: false,
@@ -574,20 +670,12 @@ fn a_clear_hold_drops_no_event_and_ends_without_a_draw(cx: &mut gpui::TestAppCon
     let log = got.clone();
     let first = win(vec![Item::user(vec![]), Item::user(vec![])]);
     let (_, cx) = cx.add_window_view(|_, _| gpui::EmptyView);
-    let t = cx.new(|_| {
-        ThreadWindow::new(
-            first,
-            Default::default(),
-            Rc::new(move |e, _, _| log.borrow_mut().push(e)),
-        )
-    });
+    let t = cx.new(|_| ThreadWindow::new(first, Rc::new(move |e, _, _| log.borrow_mut().push(e))));
     let cleared = win(vec![]);
     let id = cleared.id;
     t.update(cx, |t, cx| {
         let v = WinView {
             win: &cleared,
-            anchored: vec![],
-            closed: vec![],
             expanded: None,
             tile: false,
             staged: false,
@@ -614,31 +702,27 @@ fn a_clear_hold_drops_no_event_and_ends_without_a_draw(cx: &mut gpui::TestAppCon
     });
 }
 
-type Told = Rc<RefCell<Vec<WinEvent>>>;
+pub(super) type Told = Rc<RefCell<Vec<WinEvent>>>;
 
-fn draw_alone(
+pub(super) fn draw_alone(
     win: Win,
     cx: &mut gpui::TestAppContext,
 ) -> (Told, Entity<ThreadWindow>, &mut gpui::VisualTestContext) {
     let told: Told = Default::default();
     let log = told.clone();
     let (t, cx) = cx.add_window_view(|_, _| {
-        ThreadWindow::new(
-            win,
-            Default::default(),
-            Rc::new(move |e, _, _| log.borrow_mut().push(e)),
-        )
+        ThreadWindow::new(win, Rc::new(move |e, _, _| log.borrow_mut().push(e)))
     });
     cx.simulate_resize(gpui::size(px(900.), px(900.)));
     cx.run_until_parked();
     (told, t, cx)
 }
 
-fn found(cx: &mut gpui::VisualTestContext, sel: String) -> Option<Bounds<Pixels>> {
+pub(super) fn found(cx: &mut gpui::VisualTestContext, sel: String) -> Option<Bounds<Pixels>> {
     cx.debug_bounds(Box::leak(sel.into_boxed_str()))
 }
 
-fn one_turn(kind: WindowKind) -> Win {
+pub(super) fn one_turn(kind: WindowKind) -> Win {
     let mut windows = crate::fixtures::load("canvas-1")
         .unwrap()
         .windows
@@ -741,8 +825,7 @@ fn a_shell_is_lines_of_output_and_nothing_else(cx: &mut gpui::TestAppContext) {
         assert!(matches!(t.work, crate::chat::work::Work::Still));
         let line = clerse_theme::tokens::CODE_SIZE * clerse_theme::tokens::CODE_LINE;
         let want = 2. * SHELL_PAD_Y + lines as f32 * line;
-        let drawn =
-            f32::from(t.scroll.max_offset().height) + f32::from(t.scroll.bounds().size.height);
+        let drawn = f32::from(t.scroll.max_offset().y) + f32::from(t.scroll.bounds().size.height);
         assert!((drawn - want).abs() < 1., "{drawn} {want}");
     });
 }
@@ -757,16 +840,24 @@ impl gpui::Render for Ask {
     ) -> impl gpui::IntoElement {
         let clicked = self.2.clone();
         let on_more = Rc::new(move |_: &mut gpui::Window, _: &mut gpui::App| clicked.set(true));
-        let preview = crate::chat::items::perm_preview(&self.0, "0", on_more);
+        let preview = crate::chat::items::perm_preview(
+            &self.0,
+            "0",
+            clerse_theme::components::AgentLook::Claude,
+            on_more,
+        );
         gpui::div()
             .w(gpui::px(self.1))
             .child(clerse_theme::components::permission_card_with_soon(
                 clerse_theme::components::PermAsk {
                     title: &self.0.title,
                     command: &self.0.command,
+                    whole: self.0.whole,
                     time_left: "",
                     soon: false,
                     preview,
+                    agent: clerse_theme::components::AgentLook::Claude,
+                    room: None,
                 },
                 vec![],
             ))
@@ -936,7 +1027,7 @@ fn the_card_shows_every_line_of_a_change(cx: &mut gpui::TestAppContext) {
     use crate::canvas::scene::{AskFile, DiffKind, DiffLine, PermissionCard};
     let draw = |cx: &mut gpui::TestAppContext, lines: Vec<String>, open| {
         let row = |(i, text)| DiffLine {
-            number: i as u32 + 1,
+            number: Some(i as u32 + 1),
             new_number: None,
             text,
             kind: DiffKind::Added,
@@ -1009,10 +1100,11 @@ fn rows_of_all_kinds() -> Vec<clerse_theme::components::DiffLine> {
     let kinds = [K::Context, K::Removed, K::Added, K::Added];
     let row = |i: usize| {
         if i % 13 == 12 {
-            return diff_line(0, "\u{22ef} 12 unchanged lines", K::Gap);
+            return diff_line(None, "\u{22ef} 12 unchanged lines", K::Gap);
         }
         let text = &texts[i % texts.len()];
-        let mut line = diff_line(i as u32 + 1, text.clone(), kinds[i % 5 % 4]);
+        let number = (!i.is_multiple_of(3)).then_some(i as u32 + 1);
+        let mut line = diff_line(number, text.clone(), kinds[i % 5 % 4]);
         line.runs = vec![CodeRun::new(text.clone(), 0xffffff)];
         line
     };
@@ -1074,7 +1166,7 @@ fn rows_out_of_view_take_their_own_room(cx: &mut gpui::TestAppContext) {
     let kinds: [fn() -> Rows; 5] = [
         || rows(|| ui::diff_split("rows", rows_of_all_kinds())),
         || rows(|| ui::diff_stacked("rows", rows_of_all_kinds())),
-        || rows(|| ui::preview_rows("rows", rows_of_all_kinds())),
+        || rows(|| ui::preview_rows("rows", rows_of_all_kinds(), ui::AgentLook::Claude)),
         || rows(|| ui::output_rows("rows", rows_of_all_kinds())),
         || rows(|| ui::code_rows("rows", 1, rows_of_all_kinds())),
     ];
@@ -1100,7 +1192,7 @@ fn rows_out_of_view_take_their_own_room(cx: &mut gpui::TestAppContext) {
                     cx.scene()
                 });
                 let drawn: Vec<_> = drawn.collect();
-                (f32::from(scroll.max_offset().height), drawn)
+                (f32::from(scroll.max_offset().y), drawn)
             };
             let end = draw(true, &[0.]).0 - 2.;
             let down = [0., 333., 1000.5, end];
@@ -1141,7 +1233,7 @@ fn quiet_lines_wrap_in_a_narrow_window(cx: &mut gpui::TestAppContext) {
                 .w(px(w))
                 .flex()
                 .flex_col()
-                .child(ui::account_line(1., line))
+                .child(ui::account_line(1., line, ui::AgentLook::Claude))
                 .child(ui::composer_cue(cue.join(" \u{b7} ")))
                 .child(ui::failed_row(13., line, None))
                 .into_any_element()
@@ -1181,7 +1273,8 @@ fn a_message_of_yours_keeps_its_line_breaks(cx: &mut gpui::TestAppContext) {
         let said = crate::markdown::written(text);
         let [b] = drawn_at(cx, 800., ["said"], || {
             let md = ui::markdown(&said, 15.).line(clerse_theme::tokens::BUBBLE_LINE);
-            (ui::bubble_fit(md, 15., None).debug_selector(|| "said".into())).into_any_element()
+            (ui::bubble_fit(md, 15., None, ui::AgentLook::Claude).debug_selector(|| "said".into()))
+                .into_any_element()
         });
         (b, text_rows(&Item::user(said), 40))
     };
@@ -1229,7 +1322,13 @@ fn the_note_of_an_edit_stays_in_its_form(cx: &mut gpui::TestAppContext) {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let field = gpui::div().into_any_element();
             let end = std::rc::Rc::new(|_, _: &mut _, _: &mut _| {});
-            let form = ui::message_edit_form_mode(field, 15., ui::EditMode::Ask, end);
+            let form = ui::message_edit_form_mode(
+                field,
+                15.,
+                ui::EditMode::Ask,
+                ui::AgentLook::Claude,
+                end,
+            );
             gpui::div().w(px(self.0)).flex().child(form)
         }
     }

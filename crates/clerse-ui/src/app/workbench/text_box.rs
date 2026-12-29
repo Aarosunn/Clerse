@@ -1,12 +1,39 @@
 //! ADR 0004, "Who owns input": which line has the one text box, and how words get to the line they
 //! are for.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+
+use clerse_protocol::AttachmentInput;
+use futures::channel::mpsc::Receiver;
 
 use super::*;
+use crate::chat::attach::NotAttached;
 use crate::chat::queue::Message;
 use crate::state::MODAL_GRACE_MS;
 use crate::state::coming::Coming;
+
+type FilesRead = Receiver<Result<AttachmentInput, NotAttached>>;
+
+pub(crate) struct Dropped {
+    pub(crate) nth: u64,
+    pub(crate) files: FilesRead,
+}
+
+pub(crate) struct Reading {
+    to: Cell<BoxAt>,
+    drops: RefCell<VecDeque<Dropped>>,
+}
+
+impl Reading {
+    pub(crate) fn to(&self) -> BoxAt {
+        self.to.get()
+    }
+
+    pub(crate) fn next_drop(&self) -> Option<Dropped> {
+        self.drops.borrow_mut().pop_front()
+    }
+}
 
 impl Workbench {
     pub(crate) fn type_in(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
@@ -17,7 +44,7 @@ impl Workbench {
         self.leave_coming(cx);
         self.refresh(cx);
         let input = self.input.read(cx).focus.clone();
-        window.focus(&input);
+        window.focus(&input, cx);
         self.adopt_focus(window, cx);
     }
 
@@ -42,16 +69,22 @@ impl Workbench {
         caret: Option<usize>,
         cx: &mut Context<Self>,
     ) {
-        if self.composer_win != Some(win) {
+        if !self.has_message_box(win) {
             return self.drafts.entry(win).or_default().push_front(message);
         }
         let Message { text, files } = message;
+        let typed = self.typed(cx);
+        self.end_walk();
         self.input.update(cx, |i, cx| {
-            let typed = i.text().to_string();
             let all = Message::in_front(&text, &typed);
-            let after = typed.len() - i.caret();
-            let at = caret.unwrap_or(all.len() - after.min(all.len()));
-            i.fill_at(all, at);
+            let after = i.text().len() - i.caret();
+            match (caret, all.strip_suffix(i.text())) {
+                (None, Some(front)) => i.put_in_front(front, cx),
+                (caret, _) => {
+                    let at = caret.unwrap_or(all.len() - after.min(all.len()));
+                    i.fill_at(all, at);
+                }
+            }
             cx.notify();
         });
         if let Some(l) = self.live_mut() {
@@ -77,19 +110,55 @@ impl Workbench {
         to.get()
     }
 
-    pub(super) fn box_becomes(
+    pub(crate) fn read_begins(&mut self, to: BoxAt, dropped: Dropped) -> Option<Rc<Reading>> {
+        if let Some(reading) = self.files_in_reading.iter().find(|r| r.to() == to) {
+            reading.drops.borrow_mut().push_back(dropped);
+            return None;
+        }
+        let reading = Rc::new(Reading {
+            to: Cell::new(to),
+            drops: RefCell::new([dropped].into()),
+        });
+        self.files_in_reading.push(reading.clone());
+        Some(reading)
+    }
+
+    pub(crate) fn read_ends(&mut self, reading: &Rc<Reading>) {
+        self.files_in_reading.retain(|r| !Rc::ptr_eq(r, reading));
+    }
+
+    pub(crate) fn away_from_box(&self, to: BoxAt) -> Option<WinId> {
+        to.line.filter(|_| to != self.box_now())
+    }
+
+    pub(super) fn box_waits_for_files(&self) -> bool {
+        (self.files_in_reading.iter()).any(|r| self.away_from_box(r.to()).is_none())
+    }
+
+    pub(crate) fn files_at(&mut self, to: BoxAt) -> Option<&mut Vec<AttachmentInput>> {
+        match (self.away_from_box(to), to.project) {
+            (None, _) => self.live_mut().map(|l| &mut l.model.attachments),
+            (Some(EMPTY_WIN), Some(project)) => {
+                Some(&mut self.left.entry(project).or_default().new_chat.files)
+            }
+            (Some(line), _) => Some(&mut self.drafts.entry(line).or_default().files),
+        }
+    }
+
+    pub(crate) fn box_becomes(
         &self,
         line: WinId,
         project: Option<clerse_protocol::ProjectId>,
         now: BoxAt,
     ) {
         let line = Some(line);
-        for p in self
-            .open_file_pickers
-            .iter()
-            .filter(|p| p.get() == BoxAt { line, project })
-        {
-            p.set(now);
+        let picking = self.open_file_pickers.iter().map(|p| &**p);
+        let reading = self.files_in_reading.iter().map(|r| &r.to);
+        let refused = self.refused_drop.iter().map(|r| &r.at);
+        for to in picking.chain(reading).chain(refused) {
+            if to.get() == (BoxAt { line, project }) {
+                to.set(now);
+            }
         }
     }
 
@@ -140,8 +209,7 @@ impl Workbench {
             let text = message.text.clone();
             let calls = l.model.submit_to(tip, message);
             l.send_all(calls);
-            let chat = crate::btw::root_of(&l.model, node) as WinId;
-            self.history.entry(chat).or_default().push(text);
+            self.sent_history(Some(node as WinId)).push(text);
             self.controls.sent(win);
         }
         self.keep_now(cx);

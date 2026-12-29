@@ -1,5 +1,6 @@
 mod commands;
 pub use commands::*;
+pub mod sessions;
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -7,8 +8,10 @@ use std::sync::Arc;
 
 use super::mention;
 use crate::derive::agent_name;
-use clerse_protocol::{Driver, SlashCommand};
-use clerse_theme::components::{SuggestRow, SuggestScroll, suggest_geom, suggest_scroll};
+use clerse_protocol::{Driver, ProjectFiles, SlashCommand};
+use clerse_theme::components::{
+    SuggestKind, SuggestRow, SuggestScroll, suggest_geom, suggest_scroll,
+};
 use clerse_theme::tokens::{SUGGEST_MAX_ROWS, SUGGEST_ROW_H};
 use gpui::{Bounds, SharedString};
 
@@ -26,6 +29,7 @@ struct CachedQuery {
 }
 
 const QUERY_CACHE_CAP: usize = 64;
+const FILES_CUT: &str = "Not all files are listed";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SlashMenu {
@@ -116,11 +120,13 @@ impl SlashMenu {
 
     fn list(&mut self, q: Query, shown: Arc<[Shown]>, suggest: Arc<[SuggestRow]>) {
         let same_kind = self.kind == Some(q.kind);
-        let cursor = match same_kind {
-            true => self.cursor.min(shown.len() - 1),
+        let same_query = same_kind && self.listed == q.q;
+        let whole_name = q.kind == Kind::Slash
+            && (shown.first()).is_some_and(|s| s.row.name.eq_ignore_ascii_case(&q.q));
+        let cursor = match same_kind && (same_query || !whole_name) {
+            true => self.cursor.min(shown.len().saturating_sub(1)),
             false => 0,
         };
-        let same_query = same_kind && self.listed == q.q;
         let stays = same_query && self.cursor == cursor;
         self.cursor = cursor;
         self.kind = Some(q.kind);
@@ -191,13 +197,13 @@ impl SlashMenu {
         due
     }
 
-    pub fn offer_files(&mut self, q: &str, files: Vec<String>) {
+    pub fn offer_files(&mut self, q: &str, answer: ProjectFiles) {
         let Some(asked) = self.files.clone().filter(|f| f.q == q) else {
             return;
         };
         let showed = self.shows();
-        let shown: Arc<[Shown]> = files.into_iter().map(|p| file_row(p, q)).collect();
-        if shown.is_empty() {
+        let shown: Arc<[Shown]> = answer.files.into_iter().map(|p| file_row(p, q)).collect();
+        if shown.is_empty() && !answer.truncated {
             self.shown = shown;
             self.suggest_rows = Arc::from([]);
             if self.kind.take().is_some() {
@@ -208,7 +214,8 @@ impl SlashMenu {
         if !showed {
             self.open_anew();
         }
-        let suggest = shown.iter().map(suggest_row).collect();
+        let cut = answer.truncated.then(files_cut_row);
+        let suggest = shown.iter().map(suggest_row).chain(cut).collect();
         self.list(asked, shown, suggest);
     }
 
@@ -232,8 +239,13 @@ impl SlashMenu {
 
     fn follow(&mut self) {
         let zero = Bounds::default();
-        let g = suggest_geom(zero, 0., self.shown.len(), SUGGEST_ROW_H, SUGGEST_MAX_ROWS);
-        (self.scroll).go(suggest_scroll(self.cursor, self.scroll.at(), &g));
+        let rows = self.suggest_rows.len();
+        let g = suggest_geom(zero, 0., rows, SUGGEST_ROW_H, SUGGEST_MAX_ROWS);
+        let reveal = match self.cursor + 1 == self.shown.len() {
+            true => rows - 1,
+            false => self.cursor,
+        };
+        (self.scroll).go(suggest_scroll(reveal, self.scroll.at(), &g));
     }
 
     pub fn kind(&self) -> Option<Kind> {
@@ -294,9 +306,13 @@ impl SlashMenu {
             return (key == "enter").then(|| self.run(text, rows)).flatten();
         }
         let n = self.shown.len();
+        if n == 0 && key != "escape" {
+            return (key == "enter").then(|| self.run(text, rows)).flatten();
+        }
         match key {
             "down" => self.cursor = (self.cursor + 1) % n,
             "up" => self.cursor = (self.cursor + n - 1) % n,
+            "enter" if self.shown[self.cursor].label == text => return self.run(text, rows),
             "enter" | "tab" => return Some(self.pick(self.cursor, text, rows)),
             "escape" => self.close(),
             _ => return None,
@@ -373,7 +389,19 @@ fn suggest_row(s: &Shown) -> SuggestRow {
         label: s.label.clone().into(),
         matched: s.matched.clone(),
         note: (!s.row.note.is_empty()).then(|| s.row.note.clone().into()),
-        dimmed: s.row.kind == RowKind::TerminalOnly,
+        kind: match s.row.kind {
+            RowKind::TerminalOnly => SuggestKind::Dimmed,
+            _ => SuggestKind::Choice,
+        },
+    }
+}
+
+fn files_cut_row() -> SuggestRow {
+    SuggestRow {
+        label: FILES_CUT.into(),
+        matched: 0..0,
+        note: None,
+        kind: SuggestKind::Note,
     }
 }
 

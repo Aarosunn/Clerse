@@ -13,12 +13,13 @@ const TYPED: &str = "Clerse cannot take typed answers yet, so this can only be d
 const LEFT_EMPTY: &str =
     "Clerse cannot take typed answers yet, so such a question can only be left empty";
 const TWICE: &str = "two answers have the same name, so it can only be declined";
+const NO_COMMAND: &str = "a command it did not name";
 const ONCE: [&str; 3] = ["allow once", "allow", "yes"];
 
 const CARD_NAMES: [(&[&str], &str); 6] = [
     (&["CommandLine", "command_line", "cmd"], "command"),
     (&["Cwd", "working_directory"], "cwd"),
-    (&["path", "AbsolutePath", "TargetFile"], "file_path"),
+    (&["path", "Path", "AbsolutePath", "TargetFile"], "file_path"),
     (&["Pattern", "Query"], "pattern"),
     (&["Url"], "url"),
     (&["query"], "query"),
@@ -49,8 +50,16 @@ pub(super) fn present(id: AskId, ask: Ask, folder: &str) -> event::Ask {
                 Some(_) => {}
                 None => details.push("Antigravity did not say in which folder".into()),
             }
-            let input = json!({ "command": command, "cwd": cwd });
-            (ToolKind::Command, "command".to_owned(), input, reason)
+            match command {
+                Some(command) => {
+                    let input = json!({ "command": command, "cwd": cwd });
+                    (ToolKind::Command, "command".to_owned(), input, reason)
+                }
+                None => {
+                    let input = json!({ "cwd": cwd });
+                    (ToolKind::Other, NO_COMMAND.to_owned(), input, reason)
+                }
+            }
         }
         AskKind::Edit {
             files: asked,
@@ -61,7 +70,11 @@ pub(super) fn present(id: AskId, ask: Ask, folder: &str) -> event::Ask {
             let input = json!({ "file_path": files.first().map(|f| &f.path) });
             (ToolKind::Edit, "edit".to_owned(), input, reason)
         }
-        AskKind::Tool { kind, name, input } => (kind, name, input, None),
+        AskKind::Tool { kind, name, input } => {
+            let names_no_tool = matches!(kind, ToolKind::Edit | ToolKind::Web);
+            let title = names_no_tool.then(|| name.clone());
+            (kind, name, input, title)
+        }
         AskKind::Server { message, meta, .. } => {
             let mut input = json!({ "message": message });
             if !meta.is_null() {
@@ -153,7 +166,14 @@ fn beside(said: &Value, input: &Value, files: &[FilePatch]) -> Vec<String> {
     for path in paths.filter(|path| !shown("file_path", path) && !shown("cwd", path)) {
         lines.push(format!("about {}", path.as_str().unwrap_or_default()));
     }
-    for part in ["input", "tool_meta", "meta"] {
+    for part in [
+        "input",
+        "output",
+        "tool_meta",
+        "tool_unknown",
+        "meta",
+        "unknown",
+    ] {
         match &said[part] {
             Value::Object(parts) => {
                 let new = parts.iter().filter(|(name, value)| !shown(name, value));

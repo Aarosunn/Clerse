@@ -2,12 +2,30 @@
 
 use crate::accounts::{Account, AccountUsage, Driver, first_account};
 use crate::records::{
-    AccountId, Agent, AgentId, AllowRule, Aside, AsideId, Collection, Compaction, EndReason,
-    FilePatch, FolderAnswered, Node, NodeId, PermissionMode, PermissionOutcome, PermissionRequest,
-    PlanTask, Project, ProjectId, Shell, SlashCommand, ToolCall, ToolKind, ToolStop, View, ViewId,
+    AccountId, Agent, AgentId, AllowRule, Aside, AsideId, CanvasChats, ChatInbox, ChatRepos,
+    Collection, Compaction, EndReason, FilePatch, FolderAnswered, Node, NodeId, PermissionMode,
+    PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, SavedPrompt, Shell,
+    SlashCommand, ToolCall, ToolKind, ToolStop, View, ViewId, WipeId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct EventMsg {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_agent: Option<AgentId>,
+    #[serde(flatten)]
+    pub event: Event,
+}
+
+impl From<Event> for EventMsg {
+    fn from(event: Event) -> Self {
+        Self {
+            from_agent: None,
+            event,
+        }
+    }
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "event", rename_all = "snake_case")]
@@ -184,6 +202,20 @@ pub enum Event {
     ViewDeleted {
         view_id: ViewId,
     },
+    CanvasChatsUpdated {
+        canvas: CanvasChats,
+    },
+    ChatReposUpdated {
+        chat: ChatRepos,
+    },
+    ChatInboxUpdated {
+        inbox: ChatInbox,
+    },
+    SavedPromptsUpdated {
+        project_id: ProjectId,
+        node_id: NodeId,
+        prompts: Vec<SavedPrompt>,
+    },
     /// The whole list of that account for the chat rooted at `node_id`; those of other accounts stay.
     ChatCommandsUpdated {
         node_id: NodeId,
@@ -203,6 +235,15 @@ pub enum Event {
     ChatCleared {
         node_id: NodeId,
         session_epoch: u32,
+    },
+    ChatWiped {
+        wipe_id: WipeId,
+        project_id: ProjectId,
+        node_id: NodeId,
+        heir_id: NodeId,
+        undone: bool,
+        chats: Vec<NodeId>,
+        canvases: Vec<ProjectId>,
     },
     AgentUpdated {
         agent: Agent,

@@ -1,7 +1,8 @@
+use super::new_parts::Light;
 use super::*;
 use gpui::{
-    App, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
-    div,
+    App, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
+    TextAlign, Window, div,
 };
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -62,22 +63,35 @@ struct Cell {
     hash: u64,
 }
 
+struct Row {
+    cells: Vec<Cell>,
+    light: Option<Light>,
+}
+
 #[derive(IntoElement)]
 pub(super) struct MdTable {
     id: SharedString,
     size: f32,
-    rows: Vec<Vec<Cell>>,
+    agent: AgentLook,
+    align: Vec<Align>,
+    rows: Vec<Row>,
     growing: bool,
 }
 
 pub(super) fn md_table(
     id: SharedString,
-    header: &[Vec<Inline>],
-    rows: &[Vec<Vec<Inline>>],
+    table: &Table,
     body_size: f32,
+    agent: AgentLook,
     growing: bool,
     prose: impl Fn(&[Inline], f32) -> Prose,
+    light: impl Fn() -> Option<Light>,
 ) -> MdTable {
+    let Table {
+        align,
+        header,
+        rows,
+    } = table;
     let size = body_size * TEXT_SIZE;
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let columns = columns.max(header.len());
@@ -95,11 +109,16 @@ pub(super) fn md_table(
                 hash: hash.finish(),
             }
         };
-        (0..columns).map(cell).collect()
+        Row {
+            cells: (0..columns).map(cell).collect(),
+            light: light(),
+        }
     };
     MdTable {
         id,
         size,
+        agent,
+        align: align.clone(),
         rows: std::iter::once(row(header, true))
             .chain(rows.iter().map(|r| row(r, false)))
             .collect(),
@@ -110,11 +129,11 @@ pub(super) fn md_table(
 impl MdTable {
     fn columns(&self, window: &mut Window, cx: &mut App) -> Vec<Column> {
         let whole = self.rows.len() - usize::from(self.growing && self.rows.len() > 1);
-        let count = self.rows[0].len();
+        let count = self.rows[0].cells.len();
         let measured = window.use_keyed_state(self.id.clone(), cx, |_, _| Measured::default());
         measured.update(cx, |measured, _| {
             let mut width = |r: usize, c: usize| {
-                let cell = &self.rows[r][c];
+                let cell = &self.rows[r].cells[c];
                 measured.get(r * count + c, cell.hash, || cell.prose.width(window))
             };
             (0..count)
@@ -128,30 +147,42 @@ impl RenderOnce for MdTable {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let columns = self.columns(window, cx);
         let em = |n: f32| u(n * self.size);
+        let line = color(self.agent.grey(CHAT_LINE));
+        let raised = color(self.agent.grey(CHAT_RAISED));
         let least: f32 = columns.iter().map(|c| c.least + 2. * PAD_X).sum();
         let last = self.rows.len() - 1;
-        let rows = self.rows.into_iter().enumerate().map(|(r, cells)| {
-            let cells = cells.into_iter().zip(&columns).enumerate();
-            let row = div().w_full().flex().children(cells.map(|(c, (cell, at))| {
-                let mut el = div()
-                    .debug_selector(move || format!("md-cell-{r}-{c}"))
-                    .flex_basis(em(at.basis + 2. * PAD_X))
-                    .min_w(em(at.least + 2. * PAD_X))
-                    .px(em(PAD_X))
-                    .py(em(PAD_Y))
-                    .child(cell.prose);
-                el.style().flex_grow = Some(at.grow);
-                el
-            }));
-            let row = match r == last {
-                true => row,
-                false => row.border_b_1().border_color(color(WINDOW_HAIRLINE)),
-            };
-            match r == 0 {
-                true => row.bg(color(WINDOW_RAISED)),
-                false => row,
-            }
-        });
+        let rows = self
+            .rows
+            .into_iter()
+            .enumerate()
+            .map(|(r, Row { cells, light })| {
+                let cells = cells.into_iter().zip(&columns).enumerate();
+                let row = div().relative().w_full().flex().children(light);
+                let row = row.children(cells.map(|(c, (cell, at))| {
+                    let mut el = div()
+                        .debug_selector(move || format!("md-cell-{r}-{c}"))
+                        .flex_basis(em(at.basis + 2. * PAD_X))
+                        .min_w(em(at.least + 2. * PAD_X))
+                        .px(em(PAD_X))
+                        .py(em(PAD_Y))
+                        .text_align(match self.align.get(c) {
+                            None | Some(Align::Left) => TextAlign::Left,
+                            Some(Align::Center) => TextAlign::Center,
+                            Some(Align::Right) => TextAlign::Right,
+                        })
+                        .child(cell.prose);
+                    el.style().flex_grow = Some(at.grow);
+                    el
+                }));
+                let row = match r == last {
+                    true => row,
+                    false => row.border_b_1().border_color(line),
+                };
+                match r == 0 {
+                    true => row.bg(raised),
+                    false => row,
+                }
+            });
         let table = (div().w_full().min_w(em(least)).flex_none()).children(rows);
         let frame = div()
             .w_full()
@@ -159,7 +190,7 @@ impl RenderOnce for MdTable {
             .overflow_hidden()
             .rounded(u(8.))
             .border_1()
-            .border_color(color(WINDOW_HAIRLINE));
+            .border_color(line);
         sideways(self.id, frame, table)
     }
 }

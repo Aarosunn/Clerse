@@ -65,15 +65,13 @@ fn perf_long_chat() -> Scene {
         items.push(Item::Assistant {
             blocks: markdown::parse(&body, false).into(),
             attachments: if i % 4 == 0 {
-                vec![
-                    att(WinKind::File, None, false),
-                    att(WinKind::Diff, None, false),
-                ]
+                vec![att(None); 2]
             } else {
                 vec![]
             },
             streaming: false,
             after: Default::default(),
+            fixes: None,
         });
     }
 
@@ -155,12 +153,13 @@ fn perf_tiles_20() -> Scene {
                 )
                 .into(),
                 attachments: if has_view {
-                    vec![att(view_kind(idx), Some(view_id), true)]
+                    vec![att(Some(view_id))]
                 } else {
                     vec![]
                 },
                 streaming: false,
                 after: Default::default(),
+                fixes: None,
             },
             user("Looks good, run the targeted test."),
             tool(
@@ -261,8 +260,8 @@ fn large_change() -> Vec<DiffLine> {
                 _ => DiffKind::Context,
             };
             match i % 500 {
-                250 => dl(0, "\u{22ef} 12 unchanged lines", DiffKind::Gap),
-                _ => dl(i as u32 + 1, &large_line(i), kind),
+                250 => dl(None, "\u{22ef} 12 unchanged lines", DiffKind::Gap),
+                _ => dl(Some(i as u32 + 1), &large_line(i), kind),
             }
         })
         .collect()
@@ -298,13 +297,7 @@ fn perf_large_ask() -> Scene {
 
 fn perf_large_views() -> Scene {
     let lines = || (0..LARGE).map(large_line).collect();
-    let diff = || Body::Unified {
-        path: "crates/clerse-ui/src/large.rs".into(),
-        rows: large_change().into(),
-        banner: None,
-        new_file: false,
-        hunks: 11,
-    };
+    let diff = || parts::diff("crates/clerse-ui/src/large.rs", large_change(), 11);
     let bodies = [
         (WinKind::Diff, 700., diff()),
         (WinKind::Diff, 440., diff()),
@@ -367,19 +360,16 @@ fn make_view(id: WinId, section: SectionId, idx: usize, rect: Rect) -> Win {
         WinKind::Diff => (
             format!("tile_{}.rs", idx + 1),
             Some("+1 -1".into()),
-            Body::Unified {
-                path: format!("crates/clerse-ui/src/tile_{}.rs", idx + 1),
-                banner: None,
-                new_file: false,
-                hunks: 1,
-                rows: vec![
-                    dl(12, "pub fn step(x: f32) -> f32 {", DiffKind::Context),
-                    dl(13, "    x * 1.5", DiffKind::Removed),
-                    dl(13, "    (x * 1.5).clamp(0.0, 100.0)", DiffKind::Added),
-                    dl(14, "}", DiffKind::Context),
-                ]
-                .into(),
-            },
+            parts::diff(
+                &format!("crates/clerse-ui/src/tile_{}.rs", idx + 1),
+                vec![
+                    dl(Some(12), "pub fn step(x: f32) -> f32 {", DiffKind::Context),
+                    dl(Some(13), "    x * 1.5", DiffKind::Removed),
+                    dl(Some(13), "    (x * 1.5).clamp(0.0, 100.0)", DiffKind::Added),
+                    dl(Some(14), "}", DiffKind::Context),
+                ],
+                1,
+            ),
         ),
         WinKind::File => (
             format!("src/mod_{}.rs", idx + 1),

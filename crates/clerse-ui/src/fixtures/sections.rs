@@ -72,6 +72,7 @@ pub(crate) fn several_files_ask(node_id: NodeId, now: i64) -> PermissionRequest 
     let file = |path: &str, change, at, lines: &[&str]| FilePatch {
         path: path.into(),
         change,
+        cut: None,
         hunks: (!lines.is_empty())
             .then(|| PatchHunk {
                 old_start: at,
@@ -142,7 +143,8 @@ fn ask_about_folder(m: &mut crate::state::Model, node_id: NodeId) {
         attachments: vec![],
         goes_on: true,
     };
-    let why = RpcError::folder_question(clerse_protocol::Driver::Claude, "");
+    let path = "/srv/shared/clerse";
+    let why = RpcError::folder_question(clerse_protocol::Driver::Claude, path, "");
     m.on_response(&send, Err(why));
     let hook = |name: &str, text: &str| {
         json!({
@@ -172,6 +174,7 @@ fn ask_about_folder(m: &mut crate::state::Model, node_id: NodeId) {
     m.on_response(
         &Call::FolderGet {
             project_id: 1,
+            path: Some(path.into()),
             driver: Driver::Claude,
         },
         Ok(record),
@@ -473,6 +476,35 @@ pub(super) fn canvas_codex() -> Scene {
     };
     laid_out(&mut m, saved);
     m.select(Some(2));
+    drawn(&m, &ui_of(size))
+}
+
+pub(super) fn canvas_three_clis(picked: NodeId) -> Scene {
+    let mut nodes = [
+        you(1, None, "Should Bash get a different timeout from Edit?"),
+        agent(2, Some(1), "Probably: a diff needs reading."),
+        you(10, None, "Should Bash get a different timeout from Edit?"),
+        agent(11, Some(10), "Probably: a diff needs reading."),
+        you(20, None, "Should Bash get a different timeout from Edit?"),
+        agent(21, Some(20), "Probably: a diff needs reading."),
+    ];
+    let mut accounts = super::accounts();
+    accounts.retain(|a| a.id != 2);
+    let by_cli = [1, 4, 3];
+    for (two, account) in nodes.chunks_mut(2).zip(by_cli) {
+        two.iter_mut().for_each(|n| n.account_id = account);
+    }
+    let mut m = model_of(&nodes);
+    m.on_response(&Call::AccountList {}, Ok(json!(accounts)));
+    let size = (440., 420.);
+    let home = crate::canvas::section::Home::new(size, true);
+    let at = [(1, 0.), (10, 660.), (20, 1320.)];
+    let saved = CanvasLayout {
+        sections: at.map(|(root, x)| home.layout(root, (x, 100.))).into(),
+        ..Default::default()
+    };
+    laid_out(&mut m, saved);
+    m.select(Some(picked));
     drawn(&m, &ui_of(size))
 }
 

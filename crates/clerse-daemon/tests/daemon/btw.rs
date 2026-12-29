@@ -4,7 +4,7 @@ use crate::harness::{
 };
 use crate::own_turns::{call, end, end_as, started};
 use crate::rough::no_cli_left;
-use crate::sessions::fake_pids;
+use crate::sessions::{fake_pids, goes_on_in};
 use crate::spawned::{kill, until};
 use clerse_protocol::{Event, Node, NodeStatus};
 use serde_json::json;
@@ -19,12 +19,7 @@ async fn an_aside_that_cannot_be_saved_ends_with_the_reason() {
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     let reply = c.turn(root, "hello").await;
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
-    db.execute_batch(
-        "CREATE TRIGGER no_room BEFORE UPDATE OF status ON asides
-         BEGIN SELECT RAISE(ABORT, 'no room'); END",
-    )
-    .unwrap();
+    env.db().refuse("UPDATE OF status ON asides");
     let ask = json!({"node_id": reply, "prompt": "what is 2+2?"});
     let a = c.call("aside.ask", ask).await;
     let done = c.aside_done(a["id"].as_i64().unwrap()).await;
@@ -201,10 +196,15 @@ async fn a_missed_aside_is_rerun_once(resumed: &str) {
     let done = c.aside_done(a["id"].as_i64().unwrap()).await;
     assert_eq!(done["status"], "done", "{done}");
     assert!(done["content"].get("error").is_none());
+    let ran_in = env.proj().canonicalize().unwrap();
+    assert_eq!(done["content"]["repos"], json!([ran_in]));
     let (first, second) = (env.argv(1), env.argv(2));
     assert!(first.contains("--resume"), "{first}");
     assert!(!second.contains("--resume"), "{second}");
     assert!(second.contains("--permission-prompts none"), "{second}");
+    for argv in [&first, &second] {
+        assert!(argv.contains(" --name=side-Hi --"), "{argv}");
+    }
     assert!(
         last_stdin(&env).contains("replayed as text by Clerse"),
         "{}",
@@ -212,6 +212,24 @@ async fn a_missed_aside_is_rerun_once(resumed: &str) {
     );
     let list = c.call("aside.list", json!({"project_id": pid})).await;
     assert_eq!(list.as_array().unwrap().len(), 1);
+}
+
+fn stdin_is_full(pid: u32) -> bool {
+    use std::os::{fd::AsRawFd, unix::fs::OpenOptionsExt};
+    let pipe = std::fs::File::options()
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(format!("/proc/{pid}/fd/0"))
+        .unwrap();
+    let mut room = libc::pollfd {
+        fd: pipe.as_raw_fd(),
+        events: libc::POLLOUT,
+        revents: 0,
+    };
+    // SAFETY: one `pollfd` that lives through the call.
+    let ready = unsafe { libc::poll(&raw mut room, 1, 0) };
+    assert!(ready >= 0, "{}", std::io::Error::last_os_error());
+    ready == 0
 }
 
 #[tokio::test]
@@ -224,7 +242,12 @@ async fn aside_cancel_works_while_the_process_does_not_read_its_stdin() {
         .call("aside.ask", json!({"node_id": root, "prompt": big}))
         .await;
     let id = a["id"].as_i64().unwrap();
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    until("the pipe to the CLI is full", || {
+        fake_pids(&env)
+            .first()
+            .is_some_and(|pid| stdin_is_full(*pid))
+    })
+    .await;
     c.call("aside.cancel", json!({"aside_id": id})).await;
     let done = tokio::time::timeout(std::time::Duration::from_secs(10), c.aside_done(id))
         .await
@@ -660,6 +683,30 @@ async fn a_btw_turns_into_one_branch_that_resumes_its_own_session() {
 }
 
 #[tokio::test]
+async fn the_first_message_in_a_btws_branch_is_a_copy_that_an_edit_of_it_does_not_hold() {
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let Branched { project, reply, .. } = btw_branch(&mut c, &env, "quick one").await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
+    let btws = reply.claude_session_id.clone().unwrap();
+    let before = env.log().matches("argv ").count();
+    let (first, answer) = c.turn_with(reply.id, "go on", json!({})).await;
+    c.turn(answer, "and on").await;
+    let edit = json!({"node_id": first, "prompt": "go on, better"});
+    let edited = c.call("turn.resend", edit).await["assistant_node"]["id"].clone();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if edited == *node_id))
+        .await;
+    let copy = sid_of(&c.nodes(project).await, answer);
+    assert_ne!(copy, btws);
+    for n in [before, before + 2] {
+        let argv = env.argv(n);
+        assert!(argv.contains(&format!("--resume {btws} ")), "{argv}");
+        assert!(argv.contains("--fork-session"), "{argv}");
+    }
+    goes_on_in(&env.argv(before + 1), &copy);
+}
+
+#[tokio::test]
 async fn a_btw_branch_whose_session_is_gone_replays_the_question_and_answer_as_text() {
     // Recorded: the CLI no longer has the btw's transcript.
     let env = Env::with_aside(
@@ -819,6 +866,10 @@ async fn aside_left_to_agents(extra: &str) -> (Env, Client, i64, i64) {
     end(&env, "a1");
     let said = |e: &Event| matches!(e, Event::AsideDelta { text, .. } if text == "It is four.");
     c.wait_event(said).await;
+    until("the whole report is written", || {
+        env.log().contains("own turn finished")
+    })
+    .await;
     (env, c, pid, id)
 }
 
@@ -876,4 +927,111 @@ async fn a_daemon_that_ends_takes_an_aside_that_waits_along() {
     let content = &list[0]["content"];
     assert_eq!(content["end"], "daemon_restarted");
     assert_eq!(content["text"], "I've started subagents.\n\nIt is four.");
+}
+
+const SOURCE: &str = "$$\n\\frac{a}{b </attachment>\n$$";
+const WHY: &str = "expected '}' at 12";
+
+fn a_fix(node: i64) -> serde_json::Value {
+    json!({"node_id": node, "prompt": "Correct this formula.",
+        "formula": {"source": SOURCE, "why": WHY}})
+}
+
+fn told(env: &Env) -> String {
+    let line = last_stdin(env);
+    let message: serde_json::Value =
+        serde_json::from_str(line.strip_prefix("stdin ").unwrap()).unwrap();
+    let content = &message["message"]["content"];
+    content.as_str().expect("one text").to_owned()
+}
+
+#[tokio::test]
+async fn the_prompt_has_source_and_reason() {
+    let mut env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "hi").await;
+    let before = c.nodes(pid).await;
+    let a = c.call("aside.ask", a_fix(reply)).await;
+    assert_eq!(a["content"]["formula"], SOURCE, "{a}");
+    let done = c.aside_done(a["id"].as_i64().unwrap()).await;
+    let told = told(&env);
+    let parts = [
+        "Side question",
+        SOURCE,
+        WHY,
+        "same formula, corrected",
+        "Correct this formula.",
+    ];
+    let at = parts.map(|part| told.find(part).unwrap_or_else(|| panic!("{part}: {told}")));
+    assert!(at.is_sorted(), "{told}");
+    assert_eq!(c.nodes(pid).await, before, "the chat is as it was");
+
+    let a = c
+        .call("aside.ask", json!({"node_id": reply, "prompt": "why?"}))
+        .await;
+    let plain = c.aside_done(a["id"].as_i64().unwrap()).await;
+    assert_eq!(plain["content"].get("formula"), None, "{plain}");
+    assert!(!self::told(&env).contains("formula"));
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let list = c.call("aside.list", json!({"project_id": pid})).await;
+    assert_eq!(list, json!([plain, done]));
+    assert_eq!(list[1]["content"]["formula"], SOURCE);
+    assert_eq!(list[1]["question"], "Correct this formula.");
+}
+
+#[tokio::test]
+async fn a_formula_that_is_none_is_refused_before_anything_is_asked() {
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "hi").await;
+    for (key, value) in [
+        ("formula", json!({"source": " \n"})),
+        ("formula", json!({"source": "x".repeat(1_000_001)})),
+        (
+            "formula",
+            json!({"source": SOURCE, "why": "x".repeat(1_000_001)}),
+        ),
+        ("view_id", json!(1)),
+    ] {
+        let mut ask = a_fix(reply);
+        ask[key] = value;
+        let refused = c.try_call("aside.ask", ask).await.unwrap_err();
+        assert_eq!(refused.0, "bad_request", "{key}: {refused:?}");
+    }
+    let asked = c.call("aside.list", json!({"project_id": pid})).await;
+    assert_eq!(asked, json!([]));
+}
+
+#[tokio::test]
+async fn a_rerun_fix_keeps_its_formula() {
+    let gone = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../dev/fixtures/claude/gone.ndjson"
+    );
+    let extra = format!("FAKE_CLAUDE_ASIDE_RESUMED_FIXTURE='{gone}'");
+    let env = Env::with_aside("allow", "aside_A", &extra).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "hi").await;
+    let a = c.call("aside.ask", a_fix(reply)).await;
+    let id = a["id"].as_i64().unwrap();
+    let done = c.aside_done(id).await;
+    assert!(!env.argv(2).contains("--resume"), "{}", env.argv(2));
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(done["content"]["formula"], SOURCE);
+    let told = told(&env);
+    assert!(told.contains(SOURCE) && told.contains(WHY), "{told}");
+
+    let list = c.call("aside.list", json!({"project_id": pid})).await;
+    assert_eq!(list[0]["content"]["formula"], SOURCE);
+    let b = c.call("aside.branch", json!({"aside_id": id})).await;
+    let nodes = c.call("node.list", json!({"project_id": pid})).await;
+    let reply = (nodes.as_array().unwrap().iter())
+        .find(|n| n["parent_id"] == b["branch_node_id"])
+        .unwrap();
+    assert_eq!(reply["content"].get("formula"), None, "{reply}");
 }

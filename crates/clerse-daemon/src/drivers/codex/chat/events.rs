@@ -108,11 +108,16 @@ impl CodexSession {
                 "This version of Codex cannot end single commands: with the stopped turn it also \
                  ended {n} that ran on from earlier turns of the chat. Update Codex to keep those."
             )),
-            Event::Warning(text) => DriverEvent::Warning(text),
-            Event::Retrying(failure) => {
-                DriverEvent::Warning(format!("Codex tries again: {}", failure.message))
+            Event::Warning(_) => DriverEvent::Warning("Codex warned".into()),
+            Event::Retrying(kind) => DriverEvent::Warning(format!("Codex tries again: {kind:?}")),
+            Event::ResumeAt(turn) => {
+                if let Some(rules) = self.thread.as_ref().and_then(|t| t.knows_rules.clone()) {
+                    self.app
+                        .codex
+                        .keep_rules_known(&self.thread_id, &turn, rules);
+                }
+                DriverEvent::ResumeAt(turn)
             }
-            Event::ResumeAt(turn) => DriverEvent::ResumeAt(turn),
             Event::TurnEnd { end, tokens, .. } => {
                 return self.turn_end(end, tokens.map_or_default(usage));
             }
@@ -132,6 +137,7 @@ impl CodexSession {
         self.end(Gone {
             reason: EndReason::CliError,
             message,
+            log: None,
         });
         self.leave_turn(Phase::Lost);
     }
@@ -264,14 +270,15 @@ impl CodexSession {
                 let steered = connection
                     .steer(&thread, &turn, &[Input::Text { text }])
                     .await;
-                (steered.err()).map(|e| format!("{not_heard}: {e}"))
+                (steered.err()).map(|e| format!("{not_heard}: {}", e.for_log("the agent")))
             }
         });
         let say = |answer| thread.answer(&self.connection, asked.number, answer);
         let no = (answer != Answer::Deny).then(|| say(Answer::Deny));
         let said = say(answer);
         self.work.spawn(async move {
-            let could_not = |e| format!("Codex could not take a no: {e}");
+            let could_not =
+                |e: Error| format!("Codex could not take a no: {}", e.for_log("the agent"));
             let Some(no) = no else {
                 return Done::Answered(match (said.await, words) {
                     (Ok(()), Some(words)) => words.await,

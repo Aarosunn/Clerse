@@ -2,13 +2,14 @@
 //! start of `agy acp`, its one recorded turn, and turns made after the protocol.
 
 use crate::harness::*;
+use crate::repos::{folders, named};
 use clerse_protocol::{
     Account, Allow, Driver, EndReason, Event, FileChange, Node, NodeStatus, PermissionMode,
     PermissionOutcome, ToolKind,
 };
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::time::timeout;
 
@@ -164,8 +165,44 @@ impl Chat {
     }
 
     fn prompts(&self) -> Vec<String> {
-        let text = |p: &Value| p["prompt"][0]["text"].as_str().unwrap().to_owned();
-        self.sent("session/prompt").iter().map(text).collect()
+        let is_of_the_app = |text: &str| text.contains("Not from the user, but from the app");
+        let of_the_user = |mut texts: Vec<String>| {
+            texts.retain(|text| !is_of_the_app(text));
+            assert_eq!(texts.len(), 1, "{texts:?}");
+            texts.remove(0)
+        };
+        self.blocks().into_iter().map(of_the_user).collect()
+    }
+
+    fn blocks(&self) -> Vec<Vec<String>> {
+        let text = |block: &Value| block["text"].as_str().unwrap().to_owned();
+        let texts = |p: &Value| p["prompt"].as_array().unwrap().iter().map(text).collect();
+        self.sent("session/prompt").iter().map(texts).collect()
+    }
+
+    fn home(&self) -> PathBuf {
+        self.env.clerse_home().join("proj")
+    }
+
+    fn where_rules_go(&self) -> String {
+        let home = self.home();
+        let home = home.display();
+        format!(
+            "<attachment kind=\"note\" name=\"Not from the user, but from the app: where new rules \
+             go\">\nThis project's own files (CLAUDE.md, .claude, notes, rules) live in {home}, never \
+             in the repository: write lasting rules to {home}/CLAUDE.md.\n</attachment>"
+        )
+    }
+
+    async fn moves(&mut self, node: i64, from: &Path, to: &Path) {
+        self.c.ask("repo.add", named(node, to)).await;
+        self.c.ask("repo.remove", named(node, from)).await;
+    }
+
+    async fn has_done(&mut self, id: i64) -> Node {
+        let node = self.reply(id).await;
+        assert_eq!(node.status, NodeStatus::Done, "{:?}", node.content.error);
+        node
     }
 
     async fn agy(&mut self) -> Account {
@@ -1044,6 +1081,32 @@ fn send_new() -> Value {
 }
 
 #[tokio::test]
+async fn a_chat_with_agy_goes_to_another_folder_as_text() {
+    const TWO: &str = "00000000-0000-0000-0000-000000000002";
+    let script = [
+        start_without("fork"),
+        turn(ONE, 3, "one"),
+        opens("session/new", TWO),
+        turn(TWO, 51, "two"),
+    ];
+    let mut chat = chat(&script.concat()).await;
+    let first = chat.start().await;
+    assert_eq!(chat.reply(first).await.content.text, "one");
+    let [there] = folders(&chat.env, ["there"]);
+    let proj = chat.env.proj();
+    chat.moves(first, &proj, &there).await;
+    let second = chat.says(first, chat.account, "on").await;
+    let second = chat.reply(second).await;
+    assert_eq!(second.content.text, "two", "{:?}", second.content.error);
+    assert_eq!(chat.sent("session/fork"), [Value::Null; 0]);
+    let opened = chat.sent("session/new").pop().unwrap();
+    assert_eq!(opened["cwd"], json!(there));
+    assert_eq!(chat.sent("session/resume"), [Value::Null; 0]);
+    let told = chat.prompts().pop().unwrap();
+    assert!(told.contains("Assistant: one"), "{told}");
+}
+
+#[tokio::test]
 async fn a_folder_with_files_for_agy_is_asked_about_before_its_first_session() {
     let script = [start(), turn(ONE, 3, "one"), turn(ONE, 4, "two")].concat();
     let mut chat = chat(&script).await;
@@ -1085,4 +1148,355 @@ async fn a_folder_with_files_for_agy_is_asked_about_before_its_first_session() {
     let (code, why) = refused.unwrap_err();
     assert_eq!(code, "folder_question");
     assert!(why.contains(".agents/rules/b.md is new"), "{why}");
+}
+
+#[tokio::test]
+async fn a_saved_prompt_that_could_not_be_stored_leaves_the_session_for_the_next_send() {
+    let (mut chat, first) = answered_once("").await;
+    let save = json!({ "node_id": first, "text": "Bananas" });
+    let prompt = chat.c.ask("inbox.save", save).await;
+    let send = json!({ "saved_prompt_id": prompt["id"] });
+    let db = chat.env.db();
+    db.refuse("INSERT ON nodes");
+    let failed = chat.c.try_ask("inbox.send", send.clone()).await;
+    assert_eq!(failed.unwrap_err().0, "internal");
+    db.stop_refusing();
+
+    chat.c.ask("inbox.send", send).await;
+    chat.c
+        .wait_event(|e| matches!(e, Event::AssistantDelta { .. }))
+        .await;
+    assert_eq!(chat.sent("session/resume").len(), 1);
+    assert_eq!(chat.prompts().last().unwrap(), "Bananas", "no history");
+}
+
+#[tokio::test]
+async fn antigravity_is_told_how_to_draw_beside_the_first_message() {
+    let mut script = start();
+    script.extend(turn(ONE, 51, "a"));
+    script.extend(turn(ONE, 52, "b"));
+    let mut chat = chat(&script).await;
+    let first = chat.start().await;
+    chat.reply(first).await;
+    let next = chat.says(first, chat.account, "more").await;
+    chat.reply(next).await;
+    assert_eq!(chat.prompts(), ["hi", "more"]);
+    let sent = chat.blocks();
+    let along = sent[0].last().unwrap();
+    assert!(along.contains("Not from the user"), "{along}");
+    assert!(along.contains("`root` first"), "{along}");
+    assert_eq!(sent[1], ["more"]);
+}
+
+#[tokio::test]
+async fn after_a_restart_antigravity_is_not_told_again() {
+    let mut script = start();
+    script.extend(turn(ONE, 3, "PINEAPPLE"));
+    script.extend(opens("session/resume", ONE));
+    let mut chat = chat(&script).await;
+    let first = chat.start().await;
+    chat.reply(first).await;
+    chat.restart().await;
+    let second = chat.says(first, chat.account, "again").await;
+    chat.reply(second).await;
+    let sent = chat.blocks();
+    assert_eq!(
+        (sent[0].len(), &sent[1][..]),
+        (3, &["again".to_owned()][..])
+    );
+}
+
+const COPY: &str = "00000000-0000-0000-0000-000000000003";
+
+fn start_without(ability: &str) -> Vec<Value> {
+    let mut script = start();
+    for entry in &mut script {
+        let abilities = &mut entry["msg"]["result"]["agentCapabilities"]["sessionCapabilities"];
+        if let Some(abilities) = abilities.as_object_mut() {
+            assert!(abilities.remove(ability).is_some());
+        }
+    }
+    script
+}
+
+#[tokio::test]
+async fn agy_is_told_all_folders_of_a_chat_and_a_chat_from_before_opens_as_it_did() {
+    for (is_from_before, other, beside) in [
+        (true, false, &[][..]),
+        (false, false, &["home"]),
+        (false, true, &["b", "home"]),
+        (true, true, &["b"]),
+    ] {
+        let mut chat = chat(&[start(), turn(ONE, 3, "one")].concat()).await;
+        let [b] = folders(&chat.env, ["b"]);
+        if other {
+            chat.c.ask("repo.add", named(chat.root, &b)).await;
+        }
+        if is_from_before {
+            let old = "UPDATE projects SET home = NULL, rules_go = 'repo'";
+            chat.env.db().run(old);
+        }
+        let path = |name: &&str| match *name {
+            "home" => chat.home(),
+            _ => b.clone(),
+        };
+        let beside: Vec<_> = beside.iter().map(path).collect();
+        let mut opens = json!({ "cwd": chat.env.proj(), "mcpServers": [] });
+        if !beside.is_empty() {
+            opens["additionalDirectories"] = json!(beside);
+        }
+        let first = chat.start().await;
+        chat.has_done(first).await;
+        assert_eq!(chat.sent("session/new"), [opens]);
+        let line = (!is_from_before).then(|| chat.where_rules_go());
+        let sent = chat.blocks().remove(0);
+        let (figures, before) = sent.split_last().unwrap();
+        assert!(figures.contains("the app: figures"), "{figures}");
+        let want: Vec<_> = line.into_iter().chain(["hi".into()]).collect();
+        assert_eq!(before, want);
+    }
+}
+
+#[tokio::test]
+async fn a_chat_moves_in_a_copy_of_its_agy_session_and_goes_on_in_that() {
+    let script = [
+        start(),
+        turn(ONE, 3, "one"),
+        opens("session/fork", COPY),
+        turn(COPY, 4, "two"),
+    ];
+    let mut chat = chat(&script.concat()).await;
+    let first = chat.start().await;
+    chat.has_done(first).await;
+    let [there, b] = folders(&chat.env, ["there", "b"]);
+    let proj = chat.env.proj();
+    chat.moves(first, &proj, &there).await;
+    chat.c.ask("repo.add", named(first, &b)).await;
+    let second = chat.says(first, chat.account, "on").await;
+    let second = chat.has_done(second).await;
+    assert_eq!(second.content.text, "two");
+    assert!(!second.content.resume_fallback && second.content.replayed.is_none());
+    let beside = json!([b, chat.home()]);
+    let mut opened = json!({ "sessionId": ONE, "cwd": there, "mcpServers": [],
+        "additionalDirectories": beside });
+    assert_eq!(chat.sent("session/fork"), [opened.clone()]);
+    assert_eq!(chat.blocks()[1], [chat.where_rules_go(), "on".into()]);
+    let message = chat.node(second.parent_id.unwrap()).await.content;
+    assert_eq!((&message.text[..], message.attachments.len()), ("on", 0));
+
+    let script = [
+        start(),
+        opens("session/resume", COPY),
+        turn(COPY, 4, "three"),
+    ];
+    agy_bin(&chat.env, &script.concat(), "");
+    chat.restart().await;
+    let third = chat.says(second.id, chat.account, "more").await;
+    assert_eq!(chat.has_done(third).await.content.text, "three");
+    opened["sessionId"] = json!(COPY);
+    assert_eq!(chat.sent("session/resume"), [opened]);
+    assert_eq!(chat.blocks()[2], ["more"]);
+    assert_eq!(chat.sent("session/new").len(), 1);
+}
+
+#[tokio::test]
+async fn a_move_leaves_the_agy_session_to_whoever_goes_on_from_the_same_reply() {
+    let script = [
+        start(),
+        turn(ONE, 3, "one"),
+        opens("session/fork", COPY),
+        turn(COPY, 4, "two"),
+        turn(ONE, 5, "back"),
+    ];
+    let mut chat = chat(&script.concat()).await;
+    let first = chat.start().await;
+    chat.has_done(first).await;
+    let [there] = folders(&chat.env, ["there"]);
+    let proj = chat.env.proj();
+    chat.moves(first, &proj, &there).await;
+    let second = chat.says(first, chat.account, "on").await;
+    assert_eq!(chat.has_done(second).await.content.text, "two");
+    chat.moves(first, &there, &proj).await;
+    let branch = chat.says(first, chat.account, "else").await;
+    assert_eq!(chat.has_done(branch).await.content.text, "back");
+    assert_eq!(chat.prompts(), ["hi", "on", "else"]);
+}
+
+#[tokio::test]
+async fn a_retry_right_after_a_move_takes_the_history_to_the_new_folder() {
+    const AGAIN: &str = "00000000-0000-0000-0000-000000000004";
+    let script = [
+        start(),
+        turn(ONE, 3, "one"),
+        opens("session/fork", COPY),
+        turn(COPY, 4, "two"),
+        opens("session/new", AGAIN),
+        turn(AGAIN, 5, "again"),
+    ];
+    let mut chat = chat(&script.concat()).await;
+    let first = chat.start().await;
+    chat.has_done(first).await;
+    let [there] = folders(&chat.env, ["there"]);
+    let proj = chat.env.proj();
+    chat.moves(first, &proj, &there).await;
+    let second = chat.says(first, chat.account, "on").await;
+    let message = chat.has_done(second).await.parent_id;
+    let again = json!({ "node_id": message });
+    let again = chat.c.call("turn.resend", again).await;
+    let again = again["assistant_node"]["id"].as_i64().unwrap();
+    assert_eq!(chat.has_done(again).await.content.text, "again");
+    assert_eq!(chat.sent("session/fork").len(), 1);
+    let opened = json!({ "cwd": there, "mcpServers": [],
+        "additionalDirectories": [chat.home()] });
+    assert_eq!(chat.sent("session/new")[1], opened);
+    let told = &chat.blocks()[2];
+    assert_eq!(told[0], chat.where_rules_go());
+    assert!(told[1].contains("Assistant: one"), "{told:?}");
+    assert!(told[1].ends_with("\n\non"), "{told:?}");
+    assert!(!told[1].contains("Assistant: two"), "{told:?}");
+}
+
+#[tokio::test]
+async fn a_move_that_makes_no_copy_goes_as_text() {
+    const TWO: &str = "00000000-0000-0000-0000-000000000002";
+    let error = json!({ "code": -32603, "message": "Quittenbaum" });
+    for answer in [
+        json!({ "id": 9, "error": error }),
+        json!({ "id": 9, "result": {} }),
+        json!({ "id": 9, "result": { "sessionId": ONE } }),
+    ] {
+        let script = [
+            start(),
+            turn(ONE, 3, "one"),
+            vec![
+                send(json!({ "id": 9, "method": "session/fork" })),
+                recv(answer.clone()),
+            ],
+            opens("session/new", TWO),
+            turn(TWO, 5, "two"),
+        ];
+        let mut chat = chat(&script.concat()).await;
+        let first = chat.start().await;
+        chat.has_done(first).await;
+        let [there] = folders(&chat.env, ["there"]);
+        let proj = chat.env.proj();
+        chat.moves(first, &proj, &there).await;
+        let second = chat.says(first, chat.account, "on").await;
+        assert_eq!(chat.has_done(second).await.content.text, "two", "{answer}");
+        assert_eq!(chat.sent("session/fork").len(), 1);
+        assert_eq!(chat.sent("session/new")[1]["cwd"], json!(there));
+        let told = &chat.blocks()[1];
+        assert_eq!(told[0], chat.where_rules_go());
+        assert!(told[1].contains("Assistant: one"), "{told:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_agy_that_takes_one_folder_only_gets_no_message_for_more() {
+    let script = [start_without("additionalDirectories"), turn(ONE, 3, "one")].concat();
+    let mut chat = chat(&script).await;
+    let old = "UPDATE projects SET home = NULL, rules_go = 'repo'";
+    chat.env.db().run(old);
+    let first = chat.start().await;
+    chat.has_done(first).await;
+    let [b] = folders(&chat.env, ["b"]);
+    chat.c.ask("repo.add", named(first, &b)).await;
+    let second = chat.says(first, chat.account, "on").await;
+    let refused = chat.reply(second).await;
+    let why = format!(
+        "Antigravity 1.6.0 can work in one folder only, but this chat also has {}. Nothing was \
+         sent. Update Antigravity, or pick another account, then send again.",
+        b.display()
+    );
+    assert_eq!(refused.content.error, Some(why));
+    assert_eq!(chat.prompts(), ["hi"]);
+    assert_eq!(chat.sent("session/new").len(), 1);
+    assert_eq!(chat.sent("session/resume"), [Value::Null; 0]);
+}
+
+#[tokio::test]
+async fn a_repo_that_is_added_reaches_the_same_agy_session() {
+    let script = [
+        start(),
+        turn(ONE, 3, "one"),
+        opens("session/resume", ONE),
+        turn(ONE, 4, "two"),
+    ];
+    let mut chat = chat(&script.concat()).await;
+    let first = chat.start().await;
+    chat.has_done(first).await;
+    chat.c.parked().await;
+    let [b] = folders(&chat.env, ["b"]);
+    chat.c.ask("repo.add", named(first, &b)).await;
+    let second = chat.says(first, chat.account, "on").await;
+    let second = chat.has_done(second).await;
+    assert_eq!(second.content.text, "two");
+    assert!(!second.content.resume_fallback);
+    let opened = json!({ "sessionId": ONE, "cwd": chat.env.proj(), "mcpServers": [],
+        "additionalDirectories": [b, chat.home()] });
+    assert_eq!(chat.sent("session/resume"), [opened]);
+    assert_eq!(chat.blocks()[1], ["on"]);
+    let methods: Vec<_> = (chat.heard().iter())
+        .map(|m| m["method"].as_str().unwrap().to_owned())
+        .filter(|m| m != "session/set_config_option")
+        .collect();
+    let closed_before = [
+        "initialize",
+        "session/new",
+        "session/prompt",
+        "session/close",
+        "session/resume",
+        "session/prompt",
+    ];
+    assert_eq!(methods, closed_before);
+}
+
+#[tokio::test]
+async fn agy_hears_where_rules_go_with_the_first_message_that_is_no_command() {
+    for reopens in [false, true] {
+        let script = [
+            start(),
+            turn(ONE, 3, "usage"),
+            opens("session/resume", ONE),
+            turn(ONE, 4, "one"),
+            turn(ONE, 5, "two"),
+        ];
+        let mut chat = chat(&script.concat()).await;
+        let command = chat.says(chat.root, chat.account, "/usage").await;
+        chat.has_done(command).await;
+        if reopens {
+            let [b] = folders(&chat.env, ["b"]);
+            chat.c.ask("repo.add", named(command, &b)).await;
+        }
+        let first = chat.says(command, chat.account, "hi").await;
+        chat.has_done(first).await;
+        let second = chat.says(first, chat.account, "more").await;
+        chat.has_done(second).await;
+        assert_eq!(chat.sent("session/resume").len(), usize::from(reopens));
+        let sent = chat.blocks();
+        assert_eq!(sent[0], ["/usage"]);
+        assert_eq!(sent[1][..2], [chat.where_rules_go(), "hi".into()]);
+        assert!(sent[1][2].contains("the app: figures"), "{sent:?}");
+        assert_eq!(sent[2], ["more"]);
+    }
+}
+
+#[tokio::test]
+async fn a_chat_that_works_in_the_clerse_folder_is_not_told_to_leave_the_repository_alone() {
+    let script = [
+        start(),
+        turn(ONE, 3, "one"),
+        opens("session/fork", COPY),
+        turn(COPY, 4, "two"),
+    ];
+    let mut chat = chat(&script.concat()).await;
+    let first = chat.start().await;
+    chat.has_done(first).await;
+    let proj = chat.env.proj();
+    chat.c.ask("repo.remove", named(first, &proj)).await;
+    let second = chat.says(first, chat.account, "on").await;
+    assert_eq!(chat.has_done(second).await.content.text, "two");
+    let opened = json!({ "sessionId": ONE, "cwd": chat.home(), "mcpServers": [] });
+    assert_eq!(chat.sent("session/fork"), [opened]);
+    assert_eq!(chat.blocks()[1], ["on"]);
 }

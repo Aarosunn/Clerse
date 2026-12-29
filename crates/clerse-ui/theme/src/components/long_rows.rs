@@ -2,11 +2,15 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, LineLayout, Pixels, Style, TextRun, Window,
-    breaks_before, font, px, size,
+    InspectorElementId, LayoutId, LineLayout, Pixels, Style, TextRun, Window, breaks_before, font,
+    px, size,
 };
 
 use crate::tokens::mono_font;
+
+mod stops;
+use stops::StopRows;
+pub use stops::Stops;
 
 pub trait RowSource: 'static {
     fn count(&self) -> usize;
@@ -18,6 +22,9 @@ pub trait RowSource: 'static {
     }
     fn width(&self, _: &mut RowText) -> f32 {
         0.
+    }
+    fn stops(&self) -> &[usize] {
+        &[]
     }
     fn row(&self, i: usize) -> AnyElement;
 }
@@ -254,10 +261,23 @@ impl<S: RowSource> KeptRows<S> {
     }
 }
 
+impl<S: RowSource> StopRows for RefCell<KeptRows<S>> {
+    fn count(&self) -> usize {
+        self.borrow().source.stops().len()
+    }
+
+    fn top(&self, stop: usize) -> Pixels {
+        let kept = self.borrow();
+        let row = kept.source.stops()[stop];
+        px(kept.columns.last().map_or(0., |drawn| drawn.tops[row]))
+    }
+}
+
 pub struct LongRows<S> {
     id: ElementId,
     source: Option<S>,
     pad_top: f32,
+    stops: Option<Stops>,
 }
 
 pub fn long_rows<S: RowSource>(id: impl Into<ElementId>, source: S) -> LongRows<S> {
@@ -265,6 +285,7 @@ pub fn long_rows<S: RowSource>(id: impl Into<ElementId>, source: S) -> LongRows<
         id: id.into(),
         source: Some(source),
         pad_top: 0.,
+        stops: None,
     }
 }
 
@@ -280,11 +301,9 @@ impl<S: RowSource> LongRows<S> {
         self.pad_top = design_px;
         self
     }
-}
 
-impl<S: RowSource> IntoElement for LongRows<S> {
-    type Element = Self;
-    fn into_element(self) -> Self {
+    pub fn stops(mut self, stops: &Stops) -> Self {
+        self.stops = Some(stops.clone());
         self
     }
 }
@@ -348,8 +367,12 @@ impl<S: RowSource> Element for LongRows<S> {
         window: &mut Window,
         cx: &mut App,
     ) -> Vec<AnyElement> {
-        let mut kept = kept.borrow_mut();
         let pad_top = self.pad_top / 16. * window.rem_size();
+        if let Some(stops) = &self.stops {
+            let rows = Rc::downgrade(kept);
+            stops.drawn(rows, bounds.top() + pad_top, pad_top);
+        }
+        let mut kept = kept.borrow_mut();
         let shown = window.content_mask().bounds.intersect(&bounds);
         if shown.is_empty() {
             return vec![];
@@ -394,7 +417,8 @@ impl<S: RowSource> Element for LongRows<S> {
                 wrong |= kept.real.insert((i, width.to_bits()), height) != Some(height);
             }
         }
-        if wrong {
+        drop(kept);
+        if wrong || self.stops.as_ref().is_some_and(Stops::wrongly_named) {
             let view = window.current_view();
             cx.defer(move |cx| cx.notify(view));
         }

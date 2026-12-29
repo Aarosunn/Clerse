@@ -12,7 +12,8 @@ const CAMERA_SAVE_MS: u64 = 1000;
 
 impl Workbench {
     pub(crate) fn restore_camera(&mut self, c: Rect) {
-        let mut section = self.selected_section();
+        let chosen = self.selected_section();
+        let mut section = chosen;
         let sel = self.scene.selected;
         let chats = || (self.scene.windows.iter()).filter(|w| w.kind == WinKind::Thread);
         let chat = (self.scene.windows.iter()).find(|w| Some(w.id) == sel);
@@ -64,7 +65,7 @@ impl Workbench {
                 let (dx, dy) = camera::reveal(r, pan, zoom, c, minimap);
                 pan = (pan.0 + dx, pan.1 + dy);
             }
-            if let Some(r) = chat {
+            if let Some(r) = chosen {
                 l.follow.found_at_start((pan, zoom), r, c);
             }
             self.camera_auto = false;

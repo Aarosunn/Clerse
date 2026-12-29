@@ -72,6 +72,7 @@ fn view(id: ViewId, state: ViewState, item: ViewItem) -> View {
         item,
         place: None,
         calls: vec![],
+        plan: vec![],
         created_at: 0,
         updated_at: 0,
     }
@@ -138,6 +139,50 @@ fn a_file_edited_twice_has_one_view_with_both_edits() {
         (Some(5), Some(5))
     );
     assert!(open_tool(&m, 2, 0).is_empty(), "it is open");
+}
+
+fn with_a_card_of_its_own_text() -> Model {
+    let mut m = model();
+    let call = |id: &str, kind, path: &str| ToolCall {
+        id: id.into(),
+        kind,
+        input: json!({ "file_path": path }),
+        ..Default::default()
+    };
+    use clerse_protocol::ToolKind::{Edit, Read};
+    m.nodes[1].content.tools = vec![
+        call("a", Read, "/w/a.md"),
+        call("b", Edit, "/w/a.md"),
+        call("c", Read, "/w/b.md"),
+        call("d", Read, "/w/a.md"),
+    ];
+    let mut item = item_for_tool(&m.nodes[1], 0).unwrap();
+    (item.tool_use_id, item.text) = (None, Some("own".into()));
+    m.apply(Event::ViewUpdated {
+        view: view_of(5, item),
+    });
+    m
+}
+
+#[test]
+fn a_card_that_holds_the_text_itself_is_found_from_every_read_of_its_file_in_that_reply() {
+    let mut m = with_a_card_of_its_own_text();
+    let found = |m: &Model| [0, 1, 2, 3].map(|t| find_tool(m, 2, t));
+    assert_eq!(found(&m), [Some(5), None, None, Some(5)]);
+    m.views[0].item.node_id = Some(4);
+    assert_eq!(found(&m), [None; 4], "another reply made it");
+}
+
+#[test]
+fn a_card_claude_made_is_no_pinned_file_when_it_holds_the_text_itself() {
+    let mut m = with_a_card_of_its_own_text();
+    let paths = ["/w/a.md".to_string()];
+    assert!(matches!(plan_pin(&mut m, &paths, |_| true), Pin::Read(_)));
+    m.views[0].item.node_id = None;
+    let Pin::Done(calls) = plan_pin(&mut m, &paths, |_| true) else {
+        panic!("a pinned one is closed")
+    };
+    assert_eq!(calls, [state_call(5, ViewState::Closed)]);
 }
 
 fn view_of(id: ViewId, item: ViewItem) -> View {
@@ -352,6 +397,53 @@ fn a_file_card_is_numbered_code_in_its_languages_colours() {
 }
 
 #[test]
+fn a_relative_path_is_live_only_in_a_workspace_whose_folder_is_known() {
+    let mut m = model();
+    let live = |m: &Model, path: &str| {
+        let mut item = item_of_kind(ViewKind::File, None, None);
+        item.path = Some(path.into());
+        on_disk::live_file(m, &view(1, ViewState::Open, item))
+    };
+    m.projects.clear();
+    assert_eq!(live(&m, "docs/a.md"), None);
+    assert_eq!(live(&m, "/x/a.md"), Some("/x/a.md".into()));
+    m.projects.push(clerse_protocol::Project {
+        path: "/w".into(),
+        id: 1,
+        ..Default::default()
+    });
+    assert_eq!(live(&m, "docs/a.md"), Some("/w/docs/a.md".into()));
+    assert_eq!(live(&m, "/x/a.md"), Some("/x/a.md".into()));
+}
+
+#[test]
+fn a_docked_file_is_read_again_only_when_it_changed_and_no_other_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.md");
+    std::fs::write(&path, "one").unwrap();
+    let mut item = item_of_kind(ViewKind::File, Some("held"), None);
+    item.path = Some(path.display().to_string());
+    let mut m = model();
+    let (mut docked, free) = (view_of(5, item.clone()), view_of(6, item));
+    docked.linked_id = Some(1);
+    m.views = vec![docked, free];
+    let look = |m: &mut Model| {
+        let looks = m.docked_files_to_read();
+        let looked = looks.len();
+        let reads: Vec<_> = looks.into_iter().filter_map(docked::Look::read).collect();
+        (looked, reads.len(), m.docked_files_read(reads))
+    };
+    assert_eq!(look(&mut m), (1, 1, true));
+    assert_eq!(look(&mut m), (1, 0, false), "it is as it was");
+    std::fs::write(&path, "three").unwrap();
+    assert_eq!(look(&mut m), (1, 1, true));
+    m.views[0].linked_id = None;
+    assert_eq!(look(&mut m), (0, 0, false));
+    m.views[0].linked_id = Some(1);
+    assert_eq!(look(&mut m), (1, 1, true), "docked again");
+}
+
+#[test]
 fn closing_and_minimising_are_undoable() {
     let mut m = model();
     let a = item_for_tool(&m.nodes[1], 0).unwrap();
@@ -397,6 +489,7 @@ fn item_of_kind(kind: ViewKind, text: Option<&str>, data: Option<&str>) -> ViewI
         text: text.map(Into::into),
         media_type: data.map(|_| "image/png".into()),
         data: data.map(Into::into),
+        versions: vec![],
     }
 }
 
@@ -468,6 +561,8 @@ fn an_image_card_reuses_cached_decoded_bytes_across_derives() {
         collection_id: 0,
         created_at: 0,
         restored_at: None,
+        home: None,
+        rules_go: clerse_protocol::RulesGo::Repo,
     });
     m.apply(Event::ViewUpdated {
         view: view(
@@ -561,6 +656,8 @@ fn a_card_keeps_its_lines_until_its_content_changes() {
         collection_id: 0,
         created_at: 0,
         restored_at: None,
+        home: None,
+        rules_go: clerse_protocol::RulesGo::Repo,
     });
     let long = "a line of a file\n".repeat(5_000);
     m.nodes[1].content.tools[1].result = Some(long.clone());
@@ -588,9 +685,7 @@ fn a_card_keeps_its_lines_until_its_content_changes() {
             Body::Terminal { lines, .. } | Body::Code { lines, .. } => {
                 (Arc::as_ptr(lines).addr(), lines.last().unwrap().clone())
             }
-            Body::Unified { rows, .. } => {
-                (Arc::as_ptr(rows).addr(), rows.last().unwrap().text.clone())
-            }
+            Body::Unified { rows, .. } => (rows.as_ptr().addr(), rows.last().unwrap().text.clone()),
             b => panic!("{b:?}"),
         }
     };
@@ -701,6 +796,17 @@ fn note_saves_wait_for_a_quiet_moment_after_the_last_edit() {
 }
 
 #[test]
+fn a_save_that_is_tried_later_waits_and_gives_way_to_a_newer_edit() {
+    let mut s = NoteSaves::default();
+    s.try_later(5, "a".into(), 6000);
+    assert_eq!(s.next_wait_ms(1000), Some(5000));
+    assert_eq!(s.take_due(5999), vec![]);
+    s.edit(5, "ab".into(), 5999);
+    s.try_later(5, "a".into(), 11_000);
+    assert_eq!(s.take_due(6499), vec![(5, "ab".into())]);
+}
+
+#[test]
 fn note_saves_next_wait_and_applied_edits() {
     let mut s = NoteSaves::default();
     s.edit(5, "first".into(), 1000);
@@ -720,6 +826,7 @@ fn note_saves_next_wait_and_applied_edits() {
             item: item_of_kind(ViewKind::Note, Some("old"), None),
             place: None,
             calls: vec![],
+            plan: vec![],
             created_at: 0,
             updated_at: 0,
         });
@@ -790,6 +897,7 @@ fn progress_item() -> ViewItem {
         text: Some(String::new()),
         media_type: None,
         data: None,
+        versions: vec![],
     }
 }
 
@@ -816,6 +924,8 @@ fn a_progress_card_merges_plan_and_own_items_and_names_itself_done_of_total() {
         collection_id: 0,
         state: clerse_protocol::ItemState::Active,
         restored_at: None,
+        home: None,
+        rules_go: clerse_protocol::RulesGo::Repo,
     });
     m.apply(Event::PlanUpdated {
         node_id: 2,
@@ -905,6 +1015,8 @@ fn plan_card_hides_to_note_while_the_progress_card_is_pinned_and_returns_when_cl
         collection_id: 0,
         state: clerse_protocol::ItemState::Active,
         restored_at: None,
+        home: None,
+        rules_go: clerse_protocol::RulesGo::Repo,
     });
     m.nodes[1].content.tools.push(ToolCall {
         id: "tk1".into(),
@@ -1232,6 +1344,29 @@ fn a_linked_view_counts_until_the_chat_has_it_as_it_is() {
 }
 
 #[test]
+fn a_linked_figure_counts_once_its_text_is_no_more_what_the_reply_says() {
+    let mut m = model();
+    m.nodes[1].content.text = "Here:\n```ui\nabcdefgh\n```".into();
+    let figure = item_of_kind(ViewKind::Figure, Some("abcdefgh"), None);
+    let mut v = view(5, ViewState::Open, figure);
+    (v.linked_id, v.item.node_id) = (Some(1), Some(2));
+    m.apply(Event::ViewUpdated { view: v.clone() });
+    assert_eq!(meter(&m, 1, 2), 0, "the reply holds it");
+    v.item.text = Some("abcdefghi".into());
+    m.apply(Event::ViewUpdated { view: v });
+    assert_eq!(meter(&m, 1, 2), 15);
+    m.nodes[0].content.attachments = vec![AttachmentRef {
+        id: 1,
+        kind: clerse_protocol::AttachmentKind::Note,
+        name: "The figure".into(),
+        media_type: None,
+        size: 9,
+        view_id: Some(5),
+    }];
+    assert_eq!(meter(&m, 1, 2), 0, "a side question brought it");
+}
+
+#[test]
 fn a_card_keeps_its_content_when_its_branch_is_deleted() {
     let mut m = model();
     let edit = |id: &str, old: &str, new: &str| ToolCall {
@@ -1251,6 +1386,119 @@ fn a_card_keeps_its_content_when_its_branch_is_deleted() {
     assert!(tool_of(&m, &v.item).is_none());
     assert_eq!(view_window(&m, &v, &cache), before);
     assert_eq!(view_tokens(&m, &v), tokens);
+}
+
+fn step(id: &str, status: &str) -> serde_json::Value {
+    json!({"id": id, "subject": format!("step {id}"), "status": status})
+}
+
+fn with_plan(v: &View, plan: &[serde_json::Value]) -> View {
+    let mut v = json!(v);
+    v["plan"] = json!(plan);
+    serde_json::from_value(v).unwrap()
+}
+
+fn chat_with_a_plan(steps: &[serde_json::Value]) -> Model {
+    let mut m = model();
+    m.nodes[1].content.tools.push(ToolCall {
+        name: "TaskCreate".into(),
+        ..Default::default()
+    });
+    let tasks = json!({"event": "plan_updated", "node_id": 2, "tasks": steps});
+    m.apply(serde_json::from_value(tasks).unwrap());
+    m
+}
+
+fn card_shows(m: &Model) -> (Body, String) {
+    (
+        progress_body(m, &m.views[0]),
+        progress_title(m, &m.views[0]),
+    )
+}
+
+#[test]
+fn a_progress_card_keeps_its_steps_when_its_chat_is_hidden() {
+    let steps = [step("1", "completed"), step("2", "in_progress")];
+    let mut m = chat_with_a_plan(&steps);
+    let mut v = view(7, ViewState::Open, progress_item());
+    v.item.text = Some("- [ ] mine\n".into());
+    m.apply(Event::ViewUpdated { view: v.clone() });
+    let before = card_shows(&m);
+    assert_eq!(before.1, "progress 1/3");
+    let told = with_plan(&v, &steps);
+    m.apply(Event::ViewUpdated { view: told });
+    assert_eq!(card_shows(&m), before, "told before its chat goes");
+    m.apply(Event::NodeDeleted { node_id: 1 });
+    assert_eq!(card_shows(&m), before);
+    let tick = toggle_item(&mut m, 7, 0);
+    v.item.text = Some("- [x] mine\n".into());
+    assert_eq!(tick, [item_call(7, v.item)]);
+    assert_eq!(card_shows(&m).1, "progress 2/3");
+}
+
+#[test]
+fn a_new_branch_without_a_reply_leaves_the_progress_card_as_it_is() {
+    let steps = [step("1", "completed"), step("2", "in_progress")];
+    let mut m = chat_with_a_plan(&steps);
+    let view = view(7, ViewState::Open, progress_item());
+    m.apply(Event::ViewUpdated { view });
+    let before = card_shows(&m);
+    assert_eq!(before.1, "progress 1/2");
+    for (id, parent) in [(8, 1), (9, 2)] {
+        let mut node = m.nodes[0].clone();
+        (node.id, node.parent_id) = (id, Some(parent));
+        node.status = clerse_protocol::NodeStatus::Draft;
+        m.apply(Event::NodeCreated { node });
+        assert_eq!(card_shows(&m), before, "a branch at {parent}");
+    }
+    let list = Call::NodeList { project_id: 1 };
+    let nodes = json!(m.nodes);
+    m.plans.clear();
+    let calls = m.on_response(&list, Ok(nodes));
+    assert!(calls.contains(&Call::PlanGet { node_id: 2 }), "{calls:?}");
+    m.on_response(&Call::PlanGet { node_id: 2 }, Ok(json!(steps)));
+    assert_eq!(card_shows(&m), before, "after a restart");
+}
+
+#[test]
+fn a_progress_card_handed_to_another_chat_is_not_the_card_of_that_chat() {
+    let mut m = chat_with_a_plan(&[step("1", "completed")]);
+    let mut handed = view(7, ViewState::Open, progress_item());
+    handed.item.node_id = Some(90);
+    let old = [step("1", "pending"), step("2", "pending")];
+    for (plan, title) in [(&old[..], "progress 0/2"), (&[], "progress")] {
+        let view = with_plan(&handed, plan);
+        m.apply(Event::ViewUpdated { view });
+        assert_eq!(card_shows(&m).1, title);
+    }
+    assert!(!plan_pinned(&m, 2));
+    let (calls, shown) = open_progress(&m, 2);
+    assert_eq!(calls, [create_call(1, 2, None, progress_item())]);
+    assert_eq!(shown, None);
+
+    let own = view(8, ViewState::Open, progress_item());
+    m.apply(Event::ViewUpdated { view: own });
+    assert!(plan_pinned(&m, 2));
+    assert_eq!(open_progress(&m, 2), (vec![], Some(8)));
+}
+
+#[test]
+fn a_branch_that_comes_back_brings_its_steps_to_the_card_of_its_parent() {
+    let steps = [step("1", "completed"), step("2", "pending")];
+    let mut m = chat_with_a_plan(&steps);
+    let mut on_the_parent = view(7, ViewState::Open, progress_item());
+    on_the_parent.node_id = Some(1);
+    let view = on_the_parent;
+    m.apply(Event::ViewUpdated { view });
+    let before = card_shows(&m);
+    assert_eq!(before.1, "progress 1/2");
+    let reply = m.nodes[1].clone();
+    m.apply(Event::NodeDeleted { node_id: 2 });
+    assert_eq!(card_shows(&m).1, "progress");
+    m.apply(Event::NodeCreated { node: reply });
+    let told = json!({"event": "plan_updated", "node_id": 2, "tasks": steps});
+    m.apply(serde_json::from_value(told).unwrap());
+    assert_eq!(card_shows(&m), before);
 }
 
 #[test]

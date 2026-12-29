@@ -64,10 +64,10 @@ fn env_of(cmd: &Command, key: &str) -> Option<String> {
 fn every_command(cli: &Cli) -> [Command; 4] {
     let p = Path::new("/");
     [
-        command(cli, p, None, None, PermissionMode::Auto, None, None),
-        aside_command(cli, p, None, None, None, None),
-        describe_command(cli, p, None, None, None),
-        question_command(cli, p, None, None, None, None),
+        command(cli, p, None, None, PermissionMode::Auto, &Origin::New),
+        aside_command(cli, p, None, None, &Origin::New),
+        describe_command(cli, p, None, &Origin::New),
+        question_command(cli, p, None, None, &Origin::New),
     ]
 }
 
@@ -80,7 +80,8 @@ fn a_folders_own_settings_are_left_out_of_every_command_with_no_right_given() {
         };
         let before = args(&cmd);
         assert_eq!(env_of(&cmd, ADDED_DIRS_CLAUDE_MD_ENV), None);
-        leave_out_own_settings(&mut cmd, Path::new("/my repo"));
+        let folders = Folders::unread(Path::new("/my repo"));
+        give_folders(&mut cmd, &folders, false);
         let after = args(&cmd);
         assert_eq!(after[..before.len()], before);
         assert_eq!(
@@ -94,7 +95,18 @@ fn a_folders_own_settings_are_left_out_of_every_command_with_no_right_given() {
 #[test]
 fn settings_that_are_used_are_held_as_they_were_at_the_start() {
     let mut cmd = Command::new("claude");
-    keep_own_settings(&mut cmd);
+    let setup = Setup {
+        cli: claude(),
+        folders: Folders::unread(Path::new("/")),
+        model: None,
+        effort: None,
+        purpose: Purpose::Aside,
+        chat_key: String::new(),
+        agent_tools: None,
+        figures: false,
+        own_settings: true,
+    };
+    give_settings(&mut cmd, &setup);
     let args: Vec<_> = cmd.as_std().get_args().collect();
     assert_eq!(args[0], "--settings");
     let settings: serde_json::Value = serde_json::from_str(args[1].to_str().unwrap()).unwrap();
@@ -167,6 +179,14 @@ fn allowlist_keeps_the_tools_the_permission_bridge_answers() {
     assert!(TOOLS.split(',').any(|t| t == "AskUserQuestion"));
 }
 
+fn copy() -> Origin {
+    Origin::Fork {
+        session_id: "S".into(),
+        at: Some("U".into()),
+        moves: false,
+    }
+}
+
 #[test]
 fn command_scrubs_credentials_and_forks_on_resume() {
     let cmd = command(
@@ -175,8 +195,7 @@ fn command_scrubs_credentials_and_forks_on_resume() {
         Some("haiku"),
         None,
         PermissionMode::Auto,
-        Some("S"),
-        Some("U"),
+        &copy(),
     );
     let cmd = cmd.as_std();
     let args: Vec<_> = cmd
@@ -223,8 +242,7 @@ fn effort_and_model_are_separate_argv_elements() {
             model,
             effort,
             PermissionMode::Auto,
-            None,
-            None,
+            &Origin::New,
         )
         .as_std()
         .get_args()
@@ -251,15 +269,13 @@ fn aside_and_describe_commands_pin_fixed_manual_no_prompt_flags() {
         Path::new("/"),
         Some("haiku"),
         Some("low"),
-        Some("S"),
-        Some("U"),
+        &copy(),
     ));
     let describe = argv(describe_command(
         &claude(),
         Path::new("/"),
         Some("haiku"),
-        Some("S"),
-        Some("U"),
+        &copy(),
     ));
     for (label, args) in [("aside", &aside), ("describe", &describe)] {
         assert!(
@@ -317,8 +333,7 @@ fn no_command_builder_ever_emits_banned_permission_flags() {
             Some("haiku"),
             Some("high"),
             mode,
-            Some("S"),
-            Some("U"),
+            &copy(),
         )
         .as_std()
         .get_args()
@@ -334,8 +349,7 @@ fn no_command_builder_ever_emits_banned_permission_flags() {
             Path::new("/"),
             Some("haiku"),
             Some("high"),
-            Some("S"),
-            Some("U"),
+            &copy(),
         )
         .as_std()
         .get_args()
@@ -345,17 +359,11 @@ fn no_command_builder_ever_emits_banned_permission_flags() {
     built.push((
         "describe_command",
         "manual",
-        describe_command(
-            &claude(),
-            Path::new("/"),
-            Some("haiku"),
-            Some("S"),
-            Some("U"),
-        )
-        .as_std()
-        .get_args()
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect(),
+        describe_command(&claude(), Path::new("/"), Some("haiku"), &copy())
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect(),
     ));
 
     for (builder, expected_mode, args) in &built {
@@ -393,10 +401,9 @@ WebFetch,Skill,ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUse
             None,
             None,
             PermissionMode::Auto,
-            None,
-            None,
+            &Origin::New,
         ),
-        aside_command(&claude(), Path::new("/"), None, None, None, None),
+        aside_command(&claude(), Path::new("/"), None, None, &Origin::New),
     ] {
         let args: Vec<String> = cmd
             .as_std()
@@ -410,13 +417,7 @@ WebFetch,Skill,ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUse
 
 #[test]
 fn describe_command_has_no_tools_uses_chat_model_and_never_prompts() {
-    let cmd = describe_command(
-        &claude(),
-        Path::new("/"),
-        Some("sonnet"),
-        Some("S"),
-        Some("U"),
-    );
+    let cmd = describe_command(&claude(), Path::new("/"), Some("sonnet"), &copy());
     let std = cmd.as_std();
     let args: Vec<String> = std
         .get_args()
@@ -473,7 +474,7 @@ fn describe_command_has_no_tools_uses_chat_model_and_never_prompts() {
         assert!(removed.contains(&k.to_string()), "{k} not scrubbed");
     }
 
-    let no_model: Vec<String> = describe_command(&claude(), Path::new("/"), None, None, None)
+    let no_model: Vec<String> = describe_command(&claude(), Path::new("/"), None, &Origin::New)
         .as_std()
         .get_args()
         .map(|a| a.to_string_lossy().into_owned())

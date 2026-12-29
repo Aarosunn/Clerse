@@ -10,15 +10,15 @@ use clerse_protocol::{
     Call, CanvasLayout, Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event,
     FolderAnswered, Inbox, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
     PlanTask, Project, ProjectId, Role, RpcError, SectionLayout, Thinking, ToolCall, ToolKind,
-    ToolPermission, TurnOptions, TurnStarted, preorder,
+    ToolPermission, TurnOptions, TurnStarted, ViewId, preorder,
 };
 use serde_json::{Map, Value};
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::chat::queue::Message;
 use crate::chat::text_pos::{ceil_boundary, next_boundary, prev_boundary};
-use crate::derive::{Lack, lacks};
+use crate::derive::{Lack, lacks, plain_line, short};
 use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
 use crate::undo::{Entry, Listed, Placements, Surface, Token, Undo};
 
@@ -142,6 +142,7 @@ pub struct Ticks {
 }
 
 pub fn chosen(answers: &Map<String, Value>, qs: &[Question]) -> String {
+    let headed = qs.len() > 1;
     let mut all = vec![];
     for (question, said) in answers {
         let q = qs.iter().find(|q| q.question == *question);
@@ -150,12 +151,29 @@ pub fn chosen(answers: &Map<String, Value>, qs: &[Question]) -> String {
             Value::Array(several) => &several[..],
             one => std::slice::from_ref(one),
         };
-        all.extend(said.iter().filter_map(Value::as_str).map(|s| match own(s) {
-            true => format!("\u{201c}{s}\u{201d}"),
-            false => s.to_string(),
-        }));
+        let said: Vec<_> = (said.iter().filter_map(Value::as_str))
+            .map(|s| match own(s) {
+                true => format!("\u{201c}{s}\u{201d}"),
+                false => s.to_string(),
+            })
+            .collect();
+        if said.is_empty() {
+            continue;
+        }
+        let said = said.join(", ");
+        let header = q.map(|q| &q.header).filter(|h| !h.trim().is_empty());
+        all.push(match headed {
+            true => format!("{}: {said}", heading(header.unwrap_or(question))),
+            false => said,
+        });
     }
-    all.join(", ")
+    all.join(if headed { " \u{b7} " } else { ", " })
+}
+
+const HEADING_CHARS: usize = 40;
+
+fn heading(text: &str) -> String {
+    plain_line(&short(text, HEADING_CHARS))
 }
 
 const LEAVE_EMPTY: &str = "leave it empty";
@@ -236,7 +254,7 @@ pub fn tildify(path: &str, home: Option<&str>) -> String {
     }
 }
 
-/// How long a card that comes to the front takes no key (ADR 0012, "a letter typed as text").
+/// The pause in the typing before a card at the front takes a key (ADR 0012, "a letter typed as text").
 pub const MODAL_GRACE_MS: u64 = 600;
 
 #[derive(Debug, Default)]
@@ -246,15 +264,23 @@ pub struct ModalGuard {
 }
 
 impl ModalGuard {
-    pub fn sync(&mut self, front: Option<(&str, usize)>, now_ms: u64) {
-        if self.front.as_ref().map(|(id, n)| (id.as_str(), *n)) != front {
+    pub fn sync(&mut self, front: Option<(&str, usize)>, now_ms: u64) -> bool {
+        let moved = self.front.as_ref().map(|(id, n)| (id.as_str(), *n)) != front;
+        if moved {
             self.front = front.map(|(id, n)| (id.to_string(), n));
-            self.since_ms = now_ms;
+            self.restart(now_ms);
         }
+        moved
     }
 
     pub fn restart(&mut self, now_ms: u64) {
         self.since_ms = now_ms;
+    }
+
+    pub fn window_hung(&mut self, for_ms: u64, now_ms: u64) {
+        if self.blocks(now_ms.saturating_sub(for_ms)) {
+            self.since_ms += for_ms;
+        }
     }
 
     pub fn blocks(&self, now_ms: u64) -> bool {
@@ -298,12 +324,13 @@ pub struct Model {
     pub context: std::collections::HashMap<NodeId, clerse_protocol::ContextUsage>,
     modes: std::collections::HashMap<NodeId, (clerse_protocol::PermissionMode, Option<Driver>)>,
     modes_asked: BTreeSet<NodeId>,
+    chats_asked: HashSet<NodeId>,
     daemon_windows: std::collections::HashMap<NodeId, NodeId>,
     commands: HashMap<(NodeId, AccountId), Vec<clerse_protocol::SlashCommand>>,
     commands_asked: BTreeSet<(NodeId, AccountId)>,
     commands_rev: u64,
     heard: heard::Heard,
-    listed: Vec<Call>,
+    pub(crate) listed: Vec<Call>,
     lists_again: Vec<Call>,
     lists_failed: Vec<Call>,
     agents: crate::chat::agents::Book,
@@ -314,11 +341,15 @@ pub struct Model {
     outputs: outputs::Outputs,
     pub asides: Vec<Aside>,
     pub views: Vec<clerse_protocol::View>,
+    pub(crate) docked_files: crate::viewer::docked::DockedFiles,
+    pub(crate) docked_turns: docked_turns::DockedTurns,
     unsaved: std::collections::BTreeMap<clerse_protocol::ViewId, notes::Unsaved>,
-    /// The `view.create`s of texts by another window that ours went over; whether each is on its
-    /// way.
-    other_texts: Vec<(Call, bool)>,
+    cards_again: std::collections::BTreeMap<clerse_protocol::ViewId, u64>,
+    other_texts: Vec<notes::Promised>,
+    other_notes: Vec<unsent::Made>,
+    typed_in_files: std::collections::BTreeMap<ViewId, files::Typed>,
     pub(crate) view_calls: Vec<Call>,
+    not_linked: HashMap<ProjectId, Vec<(String, String)>>,
     again: Vec<lost::Again>,
     lost_clicks: Vec<lost::LostClick>,
     /// Those that were not done, and whether that is sure.
@@ -340,17 +371,21 @@ pub struct Model {
     pub left_popup: Option<LeftPopup>,
     pub undo: Undo,
     pub local_steps: Vec<crate::undo::Local>,
-    pub refused_asks: Vec<(NodeId, String)>,
+    pub refused_asks: Vec<(NodeId, Option<unsent::Card>, String)>,
+    pub(crate) figure_asks: HashMap<AsideId, crate::figures::Ask>,
+    pub(crate) figure_answers: HashMap<AsideId, crate::figures::Change>,
+    pub(crate) figures_caught_up: HashSet<ProjectId>,
     lost_reasons: HashMap<String, Words>,
     sent_words: HashMap<String, Words>,
     lost_answers: HashMap<String, lost_answers::LostAnswer>,
     pub(crate) set_aside: Vec<unsent::Unsent>,
     pub(crate) card_replaced: bool,
-    pub clear_busy: bool,
+    pub clear_busy: Option<NodeId>,
     cleared: Vec<NodeId>,
-    files_answer: Option<(String, Vec<String>)>,
+    files_answer: Option<(String, clerse_protocol::ProjectFiles)>,
     files_asked: Option<String>,
     pub desc_armed: Option<NodeId>,
+    pub(crate) elsewhere: elsewhere::Elsewhere,
     pub(crate) describing: BTreeSet<NodeId>,
     pub attachments: Vec<AttachmentInput>,
     pub(crate) fetched: Vec<(AttachmentId, Fetched)>,
@@ -366,10 +401,13 @@ pub struct Model {
     pub resend: Option<NodeId>,
     pub in_place: HashMap<NodeId, NodeId>,
     turns_out: Vec<TurnOut>,
-    asks_out: Vec<TurnOut>,
+    pub(crate) asks_out: Vec<TurnOut>,
     lost_sends: Vec<(TurnOut, Call)>,
+    fixes: fixes::Fixes,
     pub(crate) keys_to_box: bool,
     pub(crate) coming: coming::AllComing,
+    pub(crate) canvas: canvas::Canvas,
+    repos: repos::Repos,
     shown_edits_out: Vec<(NodeId, String)>,
     pub(crate) shown_edits_back: Vec<(NodeId, String)>,
     cwd: String,
@@ -392,7 +430,6 @@ pub struct Model {
     menu_list_pending: bool,
     refused: Vec<Call>,
     pub(super) subscribed: Option<ProjectId>,
-    pub pick_folder: bool,
     pub views_made: Vec<clerse_protocol::ViewId>,
     pub first_texts: Vec<(NodeId, String)>,
     pub reply_notes: Vec<(NodeId, String)>,
@@ -402,11 +439,12 @@ pub struct Model {
     pub activity: HashMap<ProjectId, Option<i64>>,
     pub allow_rules: Vec<AllowRule>,
     pub folders: Vec<FolderAnswered>,
-    folder_asks: HashMap<(ProjectId, Driver), folder::FolderAsk>,
+    folder_asks: BTreeMap<folder::AskedFolder, folder::FolderAsk>,
     folder_waits: Vec<clerse_protocol::Agent>,
     pub returned: Vec<(NodeId, Message)>,
     pub(crate) went_on: Vec<(NodeId, Message)>,
     pub questions_wait: Option<bool>,
+    pub figures: Option<bool>,
     pub on_timeout: Option<String>,
     pub accounts: Vec<Account>,
     pub usage: Vec<AccountUsage>,
@@ -417,11 +455,14 @@ const ON_TIMEOUT: &str = "permission_on_timeout";
 
 const QUESTIONS_WAIT: &str = "questions_wait";
 
-const MENU_SETTINGS: [&str; 4] = [
+const FIGURES: &str = "figures";
+
+const MENU_SETTINGS: [&str; 5] = [
     "permission_timeout_secs",
     "model",
     ON_TIMEOUT,
     QUESTIONS_WAIT,
+    FIGURES,
 ];
 
 impl Model {
@@ -463,6 +504,7 @@ impl Model {
             context: Default::default(),
             modes: HashMap::new(),
             modes_asked: BTreeSet::new(),
+            chats_asked: HashSet::new(),
             heard: Default::default(),
             listed: vec![],
             lists_again: vec![],
@@ -479,9 +521,15 @@ impl Model {
             outputs: Default::default(),
             asides: vec![],
             views: vec![],
+            docked_files: Default::default(),
+            docked_turns: Default::default(),
             unsaved: Default::default(),
+            cards_again: Default::default(),
             other_texts: vec![],
+            other_notes: vec![],
+            typed_in_files: Default::default(),
             view_calls: vec![],
+            not_linked: HashMap::new(),
             abouts: Default::default(),
             views_rev: 0,
             closed_with: HashMap::new(),
@@ -497,12 +545,15 @@ impl Model {
             undo: Undo::default(),
             local_steps: Vec::new(),
             refused_asks: vec![],
+            figure_asks: Default::default(),
+            figure_answers: Default::default(),
+            figures_caught_up: Default::default(),
             lost_reasons: HashMap::new(),
             sent_words: HashMap::new(),
             lost_answers: HashMap::new(),
             set_aside: vec![],
             card_replaced: false,
-            clear_busy: false,
+            clear_busy: None,
             cleared: vec![],
             again: vec![],
             lost_clicks: vec![],
@@ -511,6 +562,7 @@ impl Model {
             files_answer: None,
             files_asked: None,
             desc_armed: None,
+            elsewhere: Default::default(),
             describing: BTreeSet::new(),
             attachments: vec![],
             fetched: vec![],
@@ -537,8 +589,11 @@ impl Model {
             turns_out: Vec::new(),
             asks_out: Vec::new(),
             lost_sends: Vec::new(),
+            fixes: Default::default(),
             keys_to_box: false,
             coming: Default::default(),
+            canvas: Default::default(),
+            repos: Default::default(),
             shown_edits_out: vec![],
             shown_edits_back: vec![],
             menu: MenuState::default(),
@@ -553,7 +608,6 @@ impl Model {
             menu_list_pending: false,
             refused: vec![],
             subscribed: None,
-            pick_folder: false,
             views_made: vec![],
             first_texts: vec![],
             reply_notes: Vec::new(),
@@ -563,11 +617,12 @@ impl Model {
             activity: HashMap::new(),
             allow_rules: vec![],
             folders: vec![],
-            folder_asks: HashMap::new(),
+            folder_asks: BTreeMap::new(),
             folder_waits: vec![],
             returned: vec![],
             went_on: vec![],
             questions_wait: None,
+            figures: None,
             on_timeout: None,
             accounts: vec![],
             usage: vec![],
@@ -600,6 +655,9 @@ impl Model {
     fn refused(&mut self, call: &Call, e: &RpcError) {
         eprintln!("clerse: {}: {}", method_name(call), e.message);
         self.notice(sentence(&e.message));
+        let formula = fixes::formula_asked(call).map(|(node, _)| node);
+        let from = (unsent::says_from(call).or(formula)).filter(|id| self.own_line(*id).is_some());
+        self.scope_status(from);
     }
 
     fn unread(&mut self, call: &Call) {
@@ -607,8 +665,15 @@ impl Model {
         self.notice("Clerse could not read the daemon's answer".into());
     }
 
-    fn scope_status(&mut self, node: NodeId) {
-        self.status_node = Some((node, self.status.clone()));
+    fn scope_status(&mut self, node: Option<NodeId>) {
+        self.status_node = node.map(|n| (n, self.status.clone()));
+    }
+
+    fn turn_ended(&mut self, node: NodeId) {
+        let under = self.status_scope().or(self.selected);
+        if under.is_none_or(|at| self.same_window(node, at)) {
+            self.status.clear();
+        }
     }
 
     pub fn status_scope(&self) -> Option<NodeId> {
@@ -644,8 +709,9 @@ impl Model {
     fn on_cleared(&mut self, head: NodeId, epoch: u32) {
         if self.remember_epoch(head, epoch) {
             self.cleared.push(head);
+            self.elsewhere.answered(head, false);
             self.status = "chat cleared: your next message starts a fresh session".into();
-            self.scope_status(head);
+            self.scope_status(Some(head));
         }
     }
 
@@ -659,7 +725,7 @@ impl Model {
         Some(call)
     }
 
-    pub fn take_files_answer(&mut self) -> Option<(String, Vec<String>)> {
+    pub fn take_files_answer(&mut self) -> Option<(String, clerse_protocol::ProjectFiles)> {
         self.files_answer.take()
     }
 
@@ -667,8 +733,8 @@ impl Model {
         std::mem::take(&mut self.cleared)
     }
 
-    pub fn take_clear_busy(&mut self) -> bool {
-        std::mem::take(&mut self.clear_busy)
+    pub fn take_clear_busy(&mut self) -> Option<NodeId> {
+        self.clear_busy.take()
     }
 
     fn remember_mode(
@@ -864,8 +930,10 @@ impl Model {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct TurnOut {
+pub(crate) struct TurnOut {
     from: NodeId,
+    pub(crate) view: Option<ViewId>,
+    card: Option<unsent::Card>,
     stood: Option<NodeId>,
     newest: NodeId,
     request: u64,
@@ -908,12 +976,20 @@ fn method_name(call: &Call) -> String {
 mod about;
 mod agents;
 mod answer;
+pub(crate) mod away;
 pub use about::DESCRIPTION_MAX;
+pub(crate) mod canvas;
+mod chat_read;
 mod chats;
 pub(crate) use chats::ADD_VIEWS_WINDOW;
 pub(crate) mod coming;
 mod daemon;
+pub(crate) mod docked_turns;
+pub(crate) mod elsewhere;
+pub(crate) mod files;
+mod fixes;
 mod folder;
+pub(crate) use folder::{AskedFolder, FolderWait};
 mod heard;
 mod keys;
 pub mod looks;
@@ -923,9 +999,12 @@ mod nav;
 pub mod no_daemon;
 mod notes;
 mod outputs;
+pub(crate) mod own_words;
 mod picked_mode;
+mod repos;
+pub(crate) use repos::folder_of;
 mod send;
-pub(crate) use send::inherited_options;
+pub(crate) use send::{Answered, inherited_options};
 pub mod shells;
 pub mod side_windows;
 mod start;

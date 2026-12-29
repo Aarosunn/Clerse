@@ -1,9 +1,11 @@
 //! Persistence for `/clear` session epochs and replaced transcripts (ADR 0015).
 
 use super::accounts::driver;
-use super::attempts::ATTEMPTS;
-use super::{DbResult, Store, chat_of, is_hidden_db, save_node_on};
-use clerse_protocol::{AccountId, Driver, Node, NodeId, NodeStatus, Role};
+use super::attempts::attempts_on;
+use super::plans::plan_shown_in;
+use super::views::{bind_to_plan, cards_without_steps};
+use super::{DbResult, Store, canvas_chats, chat_of, is_hidden_db, repos, save_node_on};
+use clerse_protocol::{AccountId, Driver, Node, NodeId, NodeStatus, Role, ViewId};
 use rusqlite::{Connection, params};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -11,7 +13,10 @@ use std::collections::{HashMap, HashSet};
 mod window;
 use window::{Child, continuation, forked_off, is_window_boundary, line_epoch};
 #[cfg(test)]
-pub(super) use window::{WINDOW_CHILDREN, WINDOW_DOWN, WINDOW_UP};
+pub(super) use window::{WINDOW_CHILDREN, WINDOW_DOWN, WINDOW_UP, window_of_session};
+pub(super) use window::{
+    line_tip, shown_in, window_epoch, window_head, window_ids, window_line_ids,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReplacedSession {
@@ -21,6 +26,12 @@ pub(crate) struct ReplacedSession {
     pub session_id: String,
     pub cwd: String,
     pub replaced_at: i64,
+}
+
+pub(crate) struct Replaced {
+    pub account: AccountId,
+    pub session: String,
+    pub cwd: String,
 }
 
 const REPLACE_SESSION: &str =
@@ -35,8 +46,7 @@ impl Store {
         &self,
         head: NodeId,
         new_epoch: u32,
-        cwd: &str,
-        sessions: &[(AccountId, String)],
+        sessions: &[Replaced],
         branches: &[NodeId],
         cleared_at: i64,
     ) -> DbResult<Vec<Node>> {
@@ -50,12 +60,28 @@ impl Store {
                  cleared_at = excluded.cleared_at",
             params![head, new_epoch as i64, cleared_at],
         )?;
-        for (account, sid) in sessions {
-            tx.execute(REPLACE_SESSION, params![sid, cwd, cleared_at, account])?;
+        for old in sessions {
+            tx.execute(
+                REPLACE_SESSION,
+                params![old.session, old.cwd, cleared_at, old.account],
+            )?;
         }
+        let plan = plan_shown_in(&tx, head)?;
         let mut changed = vec![];
+        let mut loose = vec![];
         for &branch in branches {
-            changed.extend(self.detach_on(&tx, branch, head)?);
+            let detached = self.detach_on(&tx, branch, head)?;
+            loose.extend((!detached.is_empty()).then_some(branch));
+            changed.extend(detached);
+        }
+        if let Some(plan) = plan {
+            for branch in loose {
+                for card in cards_without_steps(&tx, branch)? {
+                    if noted_at_its_first_wipe(&tx, card, plan)? {
+                        bind_to_plan(&tx, card, plan)?;
+                    }
+                }
+            }
         }
         let mut node = self.node_on(&tx, head)?;
         let before = node.content.clone();
@@ -76,13 +102,16 @@ impl Store {
         Ok(changed)
     }
 
-    fn detach_on(&self, tx: &Connection, id: NodeId, cleared: NodeId) -> DbResult<Vec<Node>> {
+    pub(super) fn detach_on(
+        &self,
+        tx: &Connection,
+        id: NodeId,
+        cleared: NodeId,
+    ) -> DbResult<Vec<Node>> {
         if is_hidden_db(tx, id)? {
             return Ok(vec![]);
         }
-        let attempts: Vec<NodeId> = (tx.prepare_cached(ATTEMPTS)?)
-            .query_map([id], |r| r.get(0))?
-            .collect::<DbResult<_>>()?;
+        let attempts = attempts_on(tx, id)?;
         let left = chat_of(tx, id)?;
         tx.execute(
             "UPDATE nodes SET made_from = parent_id WHERE id = ?1 AND parent_id IS NOT NULL",
@@ -100,22 +129,9 @@ impl Store {
              WHERE id = ?1",
             [id, cleared],
         )?;
-        for table in ["agents", "shells"] {
-            let replies: Vec<NodeId> = tx
-                .prepare(&format!(
-                    "SELECT DISTINCT parent_node_id FROM {table} WHERE chat_id = ?1"
-                ))?
-                .query_map([left], |r| r.get(0))?
-                .collect::<DbResult<_>>()?;
-            for reply in replies {
-                if chat_of(tx, reply)? == id {
-                    tx.execute(
-                        &format!("UPDATE {table} SET chat_id = ?1 WHERE parent_node_id = ?2"),
-                        [id, reply],
-                    )?;
-                }
-            }
-        }
+        canvas_chats::stays_beside(tx, id, left)?;
+        repos::copy_on(tx, left, id)?;
+        refile_started_on(tx, left)?;
         (attempts.into_iter())
             .map(|a| self.node_on(tx, a))
             .collect()
@@ -170,7 +186,21 @@ impl Store {
 
     /// What a next turn in any visible window could resume, a restored attempt's session and an
     /// unsent draft's included: the transcript sweep keeps these (ADR 0015, gate 6).
+    /// The database is held meanwhile, so no message takes another session up.
+    pub(crate) fn while_current_sessions_stay<T>(
+        &self,
+        then: impl FnOnce(&HashSet<String>) -> T,
+    ) -> DbResult<T> {
+        let db = self.db();
+        let current = Self::window_sessions_on(&db)?;
+        Ok(then(&current))
+    }
+
     pub(crate) fn current_window_sessions(&self) -> DbResult<HashSet<String>> {
+        self.while_current_sessions_stay(HashSet::clone)
+    }
+
+    fn window_sessions_on(db: &Connection) -> DbResult<HashSet<String>> {
         struct MiniNode {
             id: NodeId,
             parent_id: Option<NodeId>,
@@ -182,7 +212,6 @@ impl Store {
             replaced: bool,
         }
 
-        let db = self.db();
         let mut stmt = db.prepare(
             "WITH RECURSIVE gone(id) AS (
                  SELECT id FROM nodes WHERE deleted_at IS NOT NULL
@@ -357,6 +386,38 @@ impl Store {
         }
         Ok(active)
     }
+}
+
+pub(super) fn noted_at_its_first_wipe(
+    db: &Connection,
+    card: ViewId,
+    plan: NodeId,
+) -> DbResult<bool> {
+    let first_wipe = "UPDATE wipe_cards SET pinned_to = ?2
+        WHERE view_id = ?1 AND wipe_id = (
+            SELECT min(wipe_id) FROM wipe_cards WHERE view_id = ?1 AND node_id IS NOT NULL)";
+    Ok(db.execute(first_wipe, [card, plan])? > 0)
+}
+
+pub(super) fn refile_started_on(db: &Connection, chat: NodeId) -> DbResult<()> {
+    for table in ["agents", "shells"] {
+        let replies: Vec<NodeId> = db
+            .prepare(&format!(
+                "SELECT DISTINCT parent_node_id FROM {table} WHERE chat_id = ?1"
+            ))?
+            .query_map([chat], |r| r.get(0))?
+            .collect::<DbResult<_>>()?;
+        for reply in replies {
+            let now = chat_of(db, reply)?;
+            if now != chat {
+                db.execute(
+                    &format!("UPDATE {table} SET chat_id = ?1 WHERE parent_node_id = ?2"),
+                    [now, reply],
+                )?;
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

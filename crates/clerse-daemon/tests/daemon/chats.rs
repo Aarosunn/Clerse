@@ -629,10 +629,7 @@ async fn a_delete_is_told_even_when_a_view_cannot_be_read() {
         json!({"project_id": pid, "item": {"kind": "note", "title": "n", "text": "x"}}),
     )
     .await;
-    rusqlite::Connection::open(env.dir.path().join("data/clerse.db"))
-        .unwrap()
-        .execute("UPDATE views SET item_json = '{'", [])
-        .unwrap();
+    env.db().run("UPDATE views SET item_json = '{'");
     c.call("node.delete", json!({"node_id": branch})).await;
     c.wait_event(|e| matches!(e, Event::NodeDeleted { node_id } if *node_id == branch))
         .await;

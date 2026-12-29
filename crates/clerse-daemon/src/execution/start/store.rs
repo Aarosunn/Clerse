@@ -1,13 +1,14 @@
-use super::{DENY_NOTE, Place, Plan, not_hidden, one_time_notes, root_of};
-use crate::data::store::{Along, NewBranch};
+use super::message::WHO_WROTE_IT;
+use super::{DENY_NOTE, Place, Plan, not_hidden, one_time_notes, root_of, went_on};
+use crate::data::store::{Along, NewAttachment, NewBranch, Step};
 use crate::errors::{bad_request, internal, not_found};
-use crate::features::attachments::base64_len;
+use crate::features::attachments::{input_of, new_attachment};
 use crate::features::plan::PlanNote;
-use crate::features::{clear, mode, reports};
+use crate::features::{clear, inbox, mode, reports, saved_prompts};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentId, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Event, Node,
-    NodeContent, NodeStatus, ProjectId, RpcError, ViewId,
+    NodeContent, NodeId, NodeStatus, RpcError,
 };
 
 pub(super) struct Stored {
@@ -21,68 +22,99 @@ pub(super) fn store(
     app: &App,
     place: &mut Place,
     plan: &mut Plan,
-    new: Vec<(AttachmentInput, u64)>,
+    new: Vec<NewAttachment>,
     slot: &TurnSlot,
 ) -> Result<Stored, RpcError> {
-    let _clear_order = app.clear_changes();
     not_hidden(app, place.target.id)?;
+    let saved_left = match plan.saved {
+        Some(read) => {
+            let left = saved_prompts::left_without(app, read)?;
+            let line = app.store.window_line_ids(read.window).map_err(internal)?;
+            if line.last() != Some(&place.target.id) {
+                return Err(went_on());
+            }
+            Some((read.window, left))
+        }
+        None => None,
+    };
+    if let Some(taken) = &plan.taken {
+        let line = app.store.window_line_ids(taken.head).map_err(internal)?;
+        if line.last() != Some(&place.target.id) || !inbox::may_go(app, taken)? {
+            return Err(went_on());
+        }
+    }
+    let bypass_end = match place.head {
+        Some(head) => mode::bypass_end(app, head, plan.setup.cli.driver)?,
+        None => None,
+    };
     let target = app.store.get_node(place.target.id).map_err(internal)?;
     place.target = target.ok_or_else(|| not_found("that message is gone"))?;
     place.root = root_of(app, place.target.id)?;
     let project = place.project.id;
     let mut with = Attached::default();
     if place.resend {
-        with.again(app, &place.target)?;
+        with.again(app, plan, &place.target)?;
     }
-    for (a, size) in new {
-        with.add(app, project, a, size, None)?;
+    for a in new {
+        with.add(a);
     }
+    let line = clear::epoch_suffix(&place.chain, plan.epoch);
     let (plan_note, deny_from) = match plan.last {
-        Some(p) => {
-            let goes_on = !place.resend && !place.is_draft && place.head.is_some();
-            let (note, deny) = one_time_notes(app, p, plan.account, goes_on)?;
-            (note, deny.then_some(p))
+        Some(p) if plan.takes_attachments => {
+            let goes_on = place.head.filter(|_| !place.is_draft);
+            let first = goes_on.and_then(|head| first_reply(line, head));
+            let (note, deny) = one_time_notes(app, p, plan.account, first)?;
+            (note, first.filter(|_| deny))
         }
-        None => (None, None),
+        _ => (None, None),
     };
-    let plan_note = match plan_note {
-        Some(n) => Some((
-            with.note(app, project, "Plan changes from a side question", n.text())?,
-            n,
-        )),
-        None => None,
-    };
+    let plan_note = plan_note.map(|n| {
+        let at = with.note("Plan changes from a side question", n.text());
+        (at, n)
+    });
     if deny_from.is_some() {
-        with.note(app, project, "Side-question denials", DENY_NOTE.to_owned())?;
+        with.note("Side-question denials", DENY_NOTE.to_owned());
     }
     let resent = place.resend.then_some(place.target.id);
-    let line = clear::epoch_suffix(&place.chain, plan.epoch);
-    let reports = reports::owed(app, line, resent)?;
+    let reports = match plan.takes_attachments {
+        true => reports::owed(app, line, resent)?,
+        false => vec![],
+    };
     for report in &reports {
         if let Some((name, text)) = &report.note {
-            with.note(app, project, name, text.clone())?;
+            with.note(name, text.clone());
         }
     }
     for (view_id, a) in std::mem::take(&mut plan.linked) {
-        let size = match a.kind {
-            AttachmentKind::Image => base64_len(&a.data).unwrap_or(0),
-            _ => a.data.len() as u64,
-        };
-        with.add(app, project, a, size, Some(view_id))?;
+        with.add(new_attachment(a, Some(view_id)));
     }
 
     let reply = NodeContent {
         session_epoch: plan.epoch,
         replayed: plan.told.replayed.clone(),
+        session_note: plan.note,
         ..Default::default()
     };
     let told: Vec<AgentId> = reports.iter().map(|r| r.agent).collect();
+    let along = Along {
+        starts: None,
+        reports: &told,
+        attach: &with.new,
+        sent: plan.saved.map(|read| read.id),
+        taken: plan.taken.as_ref(),
+        uses_up: plan.uses_up(),
+        ends_bypass: bypass_end.as_ref().map(|end| end.head),
+    };
     let stored = if place.is_draft {
-        send_draft(app, place, plan, with.refs, reply, &told)
+        send_draft(app, place, plan, &with.refs, reply, along)
     } else {
-        store_message(app, place, plan, with.refs, reply, &told)
+        store_message(app, place, plan, &with.refs, reply, along)
     };
     let (user, assistant) = stored?;
+    if let Some(end) = bypass_end {
+        end.announce(app, project);
+    }
+    let plan_note = plan_note.map(|(at, n)| (user.content.attachments[at].id, n));
     slot.writes(assistant.id);
     if let Some((_, n)) = &plan_note {
         crate::features::plan::take_note(app, n);
@@ -98,68 +130,72 @@ pub(super) fn store(
             node: assistant.clone(),
         },
     );
+    if let Some(taken) = &plan.taken {
+        inbox::announce(app, taken.head)?;
+    } else if plan.shell.is_none() && plan.by.is_none() {
+        inbox::owner_spoke(app, mode::window_head(&app.store, user.id)?);
+    }
+    if let Some((window, left)) = saved_left {
+        saved_prompts::announce(app, project, window, left);
+    }
     Ok(Stored {
         user,
         assistant,
-        attachments: with.inputs,
+        attachments: with.into_inputs(),
         plan_note,
     })
 }
 
+fn first_reply(line: &[Step], head: NodeId) -> Option<NodeId> {
+    let at = line.iter().position(|s| s.id == head)?;
+    line.get(at + 1).map(|s| s.id)
+}
+
 #[derive(Default)]
 struct Attached {
-    inputs: Vec<AttachmentInput>,
+    again: Vec<AttachmentInput>,
     refs: Vec<AttachmentRef>,
+    new: Vec<NewAttachment>,
 }
 
 impl Attached {
-    pub(super) fn again(&mut self, app: &App, original: &Node) -> Result<(), RpcError> {
+    pub(super) fn again(
+        &mut self,
+        app: &App,
+        plan: &Plan,
+        original: &Node,
+    ) -> Result<(), RpcError> {
+        let still_theirs = plan.by.is_some();
         for r in &original.content.attachments {
+            if r.kind == AttachmentKind::Note && r.name == WHO_WROTE_IT && !still_theirs {
+                continue;
+            }
             if let Some(a) = app.store.get_attachment(r.id).map_err(internal)? {
-                self.inputs.push(AttachmentInput {
-                    kind: a.attachment.kind,
-                    name: a.attachment.name,
-                    media_type: a.attachment.media_type,
-                    data: a.data,
-                });
+                self.again.push(input_of(a));
                 self.refs.push(r.clone());
             }
         }
         Ok(())
     }
 
-    fn add(
-        &mut self,
-        app: &App,
-        project: ProjectId,
-        a: AttachmentInput,
-        size: u64,
-        view: Option<ViewId>,
-    ) -> Result<AttachmentId, RpcError> {
-        let r = (app.store)
-            .insert_attachment(project, &a, size, view)
-            .map_err(internal)?;
-        let id = r.id;
-        self.refs.push(r);
-        self.inputs.push(a);
-        Ok(id)
+    fn add(&mut self, new: NewAttachment) -> usize {
+        self.new.push(new);
+        self.refs.len() + self.new.len() - 1
     }
 
-    fn note(
-        &mut self,
-        app: &App,
-        project: ProjectId,
-        name: &str,
-        data: String,
-    ) -> Result<AttachmentId, RpcError> {
-        let a = AttachmentInput {
+    fn note(&mut self, name: &str, data: String) -> usize {
+        let input = AttachmentInput {
             kind: AttachmentKind::Note,
             name: name.into(),
             media_type: None,
             data,
         };
-        let size = a.data.len() as u64;
-        self.add(app, project, a, size, None)
+        self.add(new_attachment(input, None))
+    }
+
+    fn into_inputs(self) -> Vec<AttachmentInput> {
+        let new = self.new.into_iter().map(|n| n.input);
+        self.again.into_iter().chain(new).collect()
     }
 }
 
@@ -167,9 +203,9 @@ fn send_draft(
     app: &App,
     place: &Place,
     plan: &Plan,
-    attachments: Vec<AttachmentRef>,
+    attached: &[AttachmentRef],
     reply: NodeContent,
-    reports: &[AgentId],
+    along: Along,
 ) -> Result<(Node, Node), RpcError> {
     let target = &place.target;
     if place.head == Some(target.id) && target.parent_id.is_some() {
@@ -177,16 +213,19 @@ fn send_draft(
     }
     let sent = |n: &mut Node| {
         n.content.text = plan.prompt.clone();
-        n.content.attachments = attachments;
+        n.content.attachments = attached.to_vec();
         n.content.model = plan.options.model.clone();
         n.content.effort = plan.options.effort.clone();
+        n.content.repos = Some(plan.setup.folders.repos());
         n.account_id = plan.account;
         n.content.permission_mode = Some(plan.mode);
         n.content.send_id = plan.send_id;
+        n.content.written_by = plan.by;
         n.status = NodeStatus::Done;
         crate::features::describe::apply_initial_auto_meta(n, &plan.prompt);
     };
-    let (n, reply) = (app.store.send_draft(target.id, sent, reply, reports))
+    let (n, reply) = (app.store)
+        .send_draft(target.id, sent, reply, along)
         .map_err(internal)?
         .ok_or_else(|| bad_request("that draft was sent already"))?;
     app.emit(place.project.id, Event::NodeUpdated { node: n.clone() });
@@ -197,22 +236,24 @@ fn store_message(
     app: &App,
     place: &Place,
     plan: &Plan,
-    attachments: Vec<AttachmentRef>,
+    attached: &[AttachmentRef],
     reply: NodeContent,
-    reports: &[AgentId],
+    along: Along,
 ) -> Result<(Node, Node), RpcError> {
     let project = place.project.id;
     let (parent, starts_window) = (place.after(), place.head.is_none());
     let mut content = NodeContent {
         text: plan.prompt.clone(),
         resend_of: place.resend.then_some(place.target.id),
-        attachments,
+        attachments: attached.to_vec(),
         model: plan.options.model.clone(),
         effort: plan.options.effort.clone(),
         permission_mode: Some(plan.mode),
         session_epoch: plan.epoch,
         shell_id: plan.shell,
         send_id: plan.send_id,
+        written_by: plan.by,
+        repos: Some(plan.setup.folders.repos()),
         ..Default::default()
     };
     if starts_window && let Some(p) = parent {
@@ -239,7 +280,7 @@ fn store_message(
             mode: plan.mode,
             aside: plan.aside,
         }),
-        reports,
+        ..along
     };
     let (n, reply) = (app.store)
         .insert_turn(plan.account, project, parent, content, reply, along)

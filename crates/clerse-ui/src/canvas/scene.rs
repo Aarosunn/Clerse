@@ -1,3 +1,5 @@
+use clerse_theme::components::AgentLook;
+
 use crate::state::side_windows::SideKind;
 
 pub type WinId = u64;
@@ -20,21 +22,8 @@ pub struct Scene {
 }
 
 impl Scene {
-    pub fn line_drawn(&self, l: &Link) -> bool {
-        if l.kind == LinkKind::Attachment {
-            return false;
-        }
-        let tiled = |id: WinId| {
-            let s = self.windows.iter().find(|w| w.id == id)?.section?;
-            (self.sections.iter()).find(|x| x.id == s && x.tiled.is_some())?;
-            Some(s)
-        };
-        let from = tiled(l.from_win);
-        from.is_none() || from != tiled(l.to_win)
-    }
-
     pub fn tiled(&self, w: &Win) -> bool {
-        let tiles = |s: &Section| s.tiled.as_ref().is_some_and(|t| t.alone.is_none());
+        let tiles = |s: &Section| s.tiled.is_some();
         w.kind == WinKind::Thread
             && (self.sections.iter()).any(|s| Some(s.id) == w.section && tiles(s))
     }
@@ -78,8 +67,8 @@ pub struct Section {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tiled {
     pub chat: clerse_protocol::NodeId,
-    pub alone: Option<Rect>,
     pub state: clerse_theme::components::SectionState,
+    pub pinned: Option<bool>,
     pub gutters: Vec<crate::canvas::section::Gutter>,
     pub views: Vec<crate::canvas::views_window::ViewsWin>,
     pub symbols: Vec<crate::canvas::views_window::Symbol>,
@@ -109,6 +98,7 @@ pub struct Win {
     pub status: TabStatus,
     pub turn_time: Option<String>,
     pub mode: Option<(clerse_protocol::PermissionMode, clerse_protocol::Driver)>,
+    pub unsent: bool,
     pub folded: bool,
     pub dimmed: bool,
     pub clay: bool,
@@ -123,6 +113,7 @@ pub struct Win {
     pub body: Body,
     pub about: Option<About>,
     pub side: crate::chat::side::Side,
+    pub live_file: Option<std::path::PathBuf>,
 }
 
 impl Win {
@@ -136,6 +127,7 @@ impl Win {
             status: TabStatus::None,
             turn_time: None,
             mode: None,
+            unsent: false,
             folded: false,
             dimmed: false,
             clay: false,
@@ -150,6 +142,7 @@ impl Win {
             body,
             about: None,
             side: Default::default(),
+            live_file: None,
         }
     }
 
@@ -163,6 +156,7 @@ impl Win {
             status,
             turn_time,
             mode,
+            unsent,
             folded,
             dimmed,
             clay,
@@ -177,6 +171,7 @@ impl Win {
             body,
             about,
             side,
+            live_file,
         } = self;
         *id == other.id
             && *section == other.section
@@ -186,6 +181,7 @@ impl Win {
             && *status == other.status
             && *turn_time == other.turn_time
             && *mode == other.mode
+            && *unsent == other.unsent
             && *folded == other.folded
             && *dimmed == other.dimmed
             && *clay == other.clay
@@ -200,6 +196,15 @@ impl Win {
             && *body == other.body
             && *about == other.about
             && *side == other.side
+            && *live_file == other.live_file
+    }
+
+    pub fn agent(&self) -> AgentLook {
+        let of_chat = self
+            .mode
+            .map(|(_, driver)| crate::derive::agent_look(driver));
+        let of_helper = || self.side.head.as_ref()?.agent;
+        of_chat.or_else(of_helper).unwrap_or(AgentLook::Claude)
     }
 
     pub fn is_chat(&self) -> bool {
@@ -234,6 +239,7 @@ pub enum WinKind {
     File,
     Pdf,
     Note,
+    Figure,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -337,6 +343,41 @@ impl<'a> IntoIterator for &'a Rows {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Hunks {
+    Count(usize),
+    Jumps(std::sync::Arc<[usize]>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffRows {
+    rows: std::sync::Arc<[DiffLine]>,
+    one_sided: bool,
+}
+
+impl DiffRows {
+    pub fn one_sided(&self) -> bool {
+        self.one_sided
+    }
+}
+
+impl From<Vec<DiffLine>> for DiffRows {
+    fn from(rows: Vec<DiffLine>) -> Self {
+        let no = |kind| rows.iter().all(|r| r.kind != kind);
+        DiffRows {
+            one_sided: no(DiffKind::Context) && (no(DiffKind::Removed) || no(DiffKind::Added)),
+            rows: rows.into(),
+        }
+    }
+}
+
+impl std::ops::Deref for DiffRows {
+    type Target = [DiffLine];
+    fn deref(&self) -> &[DiffLine] {
+        &self.rows
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Body {
     Thread {
@@ -345,10 +386,12 @@ pub enum Body {
     },
     Unified {
         path: String,
-        rows: std::sync::Arc<[DiffLine]>,
+        rows: DiffRows,
+        added: usize,
+        removed: usize,
         banner: Option<DiffBanner>,
         new_file: bool,
-        hunks: usize,
+        hunks: Hunks,
     },
     Code {
         lines: std::sync::Arc<[String]>,
@@ -374,6 +417,10 @@ pub enum Body {
     },
     Note {
         text: String,
+    },
+    Figure {
+        source: String,
+        takes_btw: bool,
     },
     Empty,
 }
@@ -407,7 +454,7 @@ impl From<std::sync::Arc<[u8]>> for ImageBytes {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffLine {
-    pub number: u32,
+    pub number: Option<u32>,
     pub new_number: Option<u32>,
     pub text: String,
     pub kind: DiffKind,
@@ -444,6 +491,12 @@ pub enum DiffKind {
     Gap,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepoChange {
+    Added = 0,
+    Removed = 1,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
     User {
@@ -457,6 +510,7 @@ pub enum Item {
         attachments: Vec<Attachment>,
         streaming: bool,
         after: After,
+        fixes: Option<clerse_theme::components::FormulaFixes>,
     },
     Tool(ToolRow),
     ToolGroup(ToolGroup),
@@ -474,7 +528,16 @@ pub enum Item {
         more: Option<String>,
     },
     Permission(PermissionCard),
-    Folder(std::sync::Arc<FolderCard>, bool),
+    Folder {
+        card: std::sync::Arc<FolderCard>,
+        note: String,
+        can_wait: bool,
+    },
+    Repos {
+        since: clerse_protocol::NodeId,
+        change: RepoChange,
+        words: String,
+    },
     Question {
         question: String,
         options: Vec<String>,
@@ -516,6 +579,7 @@ impl Item {
             attachments,
             streaming,
             after: After::default(),
+            fixes: None,
         }
     }
 
@@ -595,12 +659,18 @@ impl ToolState {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowTime {
+    Says(String),
+    Ran { from: i64, to: i64 },
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolRow {
     pub verb: String,
     pub target: String,
     pub stat: Option<String>,
-    pub time: Option<String>,
+    pub time: Option<RowTime>,
     pub state: ToolState,
     pub index: usize,
     pub opens: bool,
@@ -613,8 +683,19 @@ impl ToolRow {
         self.background.is_some() || !self.state.busy()
     }
 
+    pub fn time_text(&self) -> Option<String> {
+        Some(match self.time.as_ref()? {
+            RowTime::Says(words) => words.clone(),
+            RowTime::Ran { from, to } if self.background.is_some() => {
+                crate::derive::run_time((to - from) / 1000)
+            }
+            RowTime::Ran { from, to } => crate::derive::tool_run_time(to - from),
+        })
+    }
+
     pub fn note(&self) -> String {
-        let (stat, time) = (self.stat.as_deref(), self.time.as_deref());
+        let time = self.time_text();
+        let (stat, time) = (self.stat.as_deref(), time.as_deref());
         let said = match self.state {
             _ if self.verb == "$" || self.background.is_some() => {
                 return [stat, time]
@@ -658,14 +739,13 @@ pub use crate::markdown::{Block, Blocks};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Attachment {
-    pub kind: WinKind,
     pub opens: Option<WinId>,
-    pub active: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FolderCard {
     pub driver: clerse_protocol::Driver,
+    pub path: gpui::SharedString,
     pub parts: Vec<FolderPart>,
     pub question: gpui::SharedString,
     pub seen: gpui::SharedString,
@@ -735,6 +815,7 @@ pub enum Composer {
         model_id: Option<String>,
         effort: String,
         agents: usize,
+        repos: Option<std::rc::Rc<[clerse_theme::components::Folder]>>,
     },
     Compact {
         placeholder: String,
@@ -842,17 +923,6 @@ impl Scene {
 mod tests {
     use super::About;
     use crate::fixtures;
-
-    #[test]
-    fn only_a_linked_view_outside_its_section_has_a_line() {
-        use super::LinkKind;
-        let scene = fixtures::load("canvas-1").unwrap();
-        let made = |l: &&super::Link| l.kind == LinkKind::Attachment;
-        let mut line = scene.links.iter().find(made).unwrap().clone();
-        assert!(!scene.line_drawn(&line));
-        line.kind = LinkKind::ViewLinked;
-        assert!(scene.line_drawn(&line));
-    }
 
     #[test]
     fn a_window_that_only_moved_looks_the_same_and_a_resized_one_does_not() {

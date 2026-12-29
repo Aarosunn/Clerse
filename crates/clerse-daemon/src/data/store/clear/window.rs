@@ -1,4 +1,5 @@
-use super::super::{DbResult, Store};
+use super::super::attempts::attempts_on;
+use super::super::{DbResult, Store, is_hidden_db};
 use clerse_protocol::{Node, NodeId};
 use rusqlite::{Connection, OptionalExtension};
 
@@ -96,6 +97,14 @@ pub(in crate::data::store) const WINDOW_DOWN: &str = concat!(
      SELECT id FROM line"
 );
 
+#[cfg(test)]
+const SHOWN_AT: &str = "SELECT COALESCE(
+         (SELECT parent_node_id FROM agents WHERE id = nodes.agent_id), id) AS shown_at
+     FROM nodes WHERE claude_session_id = ?1
+     UNION SELECT node_id FROM asides
+     WHERE claude_session_id = ?1 AND deleted_at IS NULL AND node_id IS NOT NULL
+     ORDER BY shown_at DESC";
+
 fn children(db: &Connection, parent_id: NodeId) -> DbResult<Vec<Child>> {
     db.prepare_cached(WINDOW_CHILDREN)?
         .query_map([parent_id], |r| {
@@ -108,6 +117,122 @@ fn children(db: &Connection, parent_id: NodeId) -> DbResult<Vec<Child>> {
             })
         })?
         .collect()
+}
+
+fn window_path(db: &Connection, node_id: NodeId) -> DbResult<Option<WindowPath>> {
+    let mut stmt = db.prepare_cached(WINDOW_UP)?;
+    let mut up = stmt.query([node_id])?;
+    let mut path: Option<WindowPath> = None;
+    while let Some(r) = up.next()? {
+        let (parent, id): (Option<NodeId>, NodeId) = (r.get(0)?, r.get(1)?);
+        let (replaced, marked, has_siblings): (bool, bool, bool) =
+            (r.get(2)?, r.get(3)?, r.get(4)?);
+        let forked = match parent {
+            Some(p) if !marked && has_siblings => forked_off(&children(db, p)?, id),
+            _ => false,
+        };
+        path = Some(WindowPath {
+            head: id,
+            stands: !replaced && path.is_none_or(|p| p.stands),
+        });
+        if is_window_boundary(parent, marked, forked) {
+            break;
+        }
+    }
+    Ok(path)
+}
+
+pub(in crate::data::store) fn window_ids(db: &Connection, head: NodeId) -> DbResult<Vec<NodeId>> {
+    let mut ids = Vec::new();
+    let mut messages = vec![head];
+    while let Some(first) = messages.pop() {
+        for id in attempts_on(db, first)? {
+            messages.extend(continuation(&children(db, id)?));
+            ids.push(id);
+        }
+    }
+    Ok(ids)
+}
+
+pub(in crate::data::store) fn window_line_ids(
+    db: &Connection,
+    head: NodeId,
+) -> DbResult<Vec<NodeId>> {
+    let mut down = db.prepare_cached(WINDOW_DOWN)?;
+    let mut line: Vec<NodeId> = Vec::new();
+    let mut next = Some(head);
+    while let Some(first) = next {
+        for id in down.query_map([first], |r| r.get(0))? {
+            line.push(id?);
+        }
+        let last = line.last().expect("the head at least");
+        next = continuation(&children(db, *last)?);
+    }
+    Ok(line)
+}
+
+pub(in crate::data::store) fn line_tip(db: &Connection, id: NodeId) -> DbResult<Option<NodeId>> {
+    let Some(WindowPath { head, .. }) = window_path(db, id)? else {
+        return Ok(None);
+    };
+    let mut is_reply = db.prepare_cached("SELECT role = 'assistant' FROM nodes WHERE id = ?1")?;
+    for id in window_line_ids(db, head)?.into_iter().rev() {
+        if is_reply.query_row([id], |r| r.get(0))? {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
+}
+
+pub(in crate::data::store) fn window_head(
+    db: &Connection,
+    node_id: NodeId,
+) -> DbResult<Option<NodeId>> {
+    Ok(window_path(db, node_id)?.map(|p| p.head))
+}
+
+pub(in crate::data::store) fn window_epoch(db: &Connection, head: NodeId) -> DbResult<u32> {
+    let line = window_line_ids(db, head)?;
+    let epoch_of = |id: Option<&NodeId>| -> DbResult<u32> {
+        let epoch = "SELECT session_epoch FROM nodes WHERE id = ?1";
+        Ok(db
+            .query_row(epoch, [id], |r| r.get(0))
+            .optional()?
+            .unwrap_or(0))
+    };
+    let cleared = "SELECT session_epoch FROM window_epochs WHERE window_head = ?1";
+    let cleared = db.query_row(cleared, [head], |r| r.get(0)).optional()?;
+    Ok(line_epoch(
+        cleared,
+        epoch_of(line.first())?,
+        epoch_of(line.last())?,
+    ))
+}
+
+pub(in crate::data::store) fn shown_in(db: &Connection, node: NodeId) -> DbResult<Option<NodeId>> {
+    if is_hidden_db(db, node)? {
+        return Ok(None);
+    }
+    let Some(head) = window_head(db, node)? else {
+        return Ok(None);
+    };
+    let epoch = "SELECT session_epoch FROM nodes WHERE id = ?1";
+    let epoch: u32 = db.query_row(epoch, [node], |r| r.get(0))?;
+    Ok((epoch == window_epoch(db, head)?).then_some(head))
+}
+
+#[cfg(test)]
+pub(in crate::data::store) fn window_of_session(
+    db: &Connection,
+    session: &str,
+) -> DbResult<Option<NodeId>> {
+    let mut shown_at = db.prepare_cached(SHOWN_AT)?;
+    for node in shown_at.query_map([session], |r| r.get(0))? {
+        if let Some(head) = shown_in(db, node?)? {
+            return Ok(Some(head));
+        }
+    }
+    Ok(None)
 }
 
 impl Store {
@@ -131,31 +256,11 @@ impl Store {
     }
 
     pub(crate) fn window_path(&self, node_id: NodeId) -> DbResult<Option<WindowPath>> {
-        let db = self.db();
-        let mut stmt = db.prepare_cached(WINDOW_UP)?;
-        let mut up = stmt.query([node_id])?;
-        let mut path: Option<WindowPath> = None;
-        while let Some(r) = up.next()? {
-            let (parent, id): (Option<NodeId>, NodeId) = (r.get(0)?, r.get(1)?);
-            let (replaced, marked, has_siblings): (bool, bool, bool) =
-                (r.get(2)?, r.get(3)?, r.get(4)?);
-            let forked = match parent {
-                Some(p) if !marked && has_siblings => forked_off(&children(&db, p)?, id),
-                _ => false,
-            };
-            path = Some(WindowPath {
-                head: id,
-                stands: !replaced && path.is_none_or(|p| p.stands),
-            });
-            if is_window_boundary(parent, marked, forked) {
-                break;
-            }
-        }
-        Ok(path)
+        window_path(&self.db(), node_id)
     }
 
     pub(crate) fn window_head(&self, node_id: NodeId) -> DbResult<Option<NodeId>> {
-        Ok(self.window_path(node_id)?.map(|p| p.head))
+        window_head(&self.db(), node_id)
     }
 
     pub(crate) fn window_line(&self, head: NodeId) -> DbResult<Vec<Node>> {
@@ -165,50 +270,21 @@ impl Store {
     }
 
     pub(crate) fn window_line_ids(&self, head: NodeId) -> DbResult<Vec<NodeId>> {
-        let db = self.db();
-        let mut down = db.prepare_cached(WINDOW_DOWN)?;
-        let mut line: Vec<NodeId> = Vec::new();
-        let mut next = Some(head);
-        while let Some(first) = next {
-            for id in down.query_map([first], |r| r.get(0))? {
-                line.push(id?);
-            }
-            let last = line.last().expect("the head at least");
-            next = continuation(&children(&db, *last)?);
-        }
-        Ok(line)
+        window_line_ids(&self.db(), head)
+    }
+
+    pub(crate) fn line_tip(&self, id: NodeId) -> DbResult<Option<NodeId>> {
+        line_tip(&self.db(), id)
     }
 
     pub(crate) fn window_nodes(&self, head: NodeId) -> DbResult<Vec<Node>> {
-        let mut nodes = Vec::new();
-        let mut messages = vec![head];
-        while let Some(first) = messages.pop() {
-            for id in self.attempts(first)? {
-                messages.extend(self.window_continuation(id)?);
-                nodes.extend(self.get_node(id)?);
-            }
-        }
-        Ok(nodes)
+        let ids = window_ids(&self.db(), head)?;
+        (ids.into_iter())
+            .filter_map(|id| self.get_node(id).transpose())
+            .collect()
     }
 
     pub(crate) fn window_epoch(&self, head: NodeId) -> DbResult<u32> {
-        let line = self.window_line_ids(head)?;
-        let epoch_of = |id: Option<&NodeId>| -> DbResult<u32> {
-            let node = id.map(|id| self.get_node(*id)).transpose()?.flatten();
-            Ok(node.map_or(0, |n| n.content.session_epoch))
-        };
-        let cleared: Option<u32> = (self.db())
-            .query_row(
-                "SELECT session_epoch FROM window_epochs WHERE window_head = ?1",
-                [head],
-                |r| r.get::<_, i64>(0),
-            )
-            .optional()?
-            .map(|e| e as u32);
-        Ok(line_epoch(
-            cleared,
-            epoch_of(line.first())?,
-            epoch_of(line.last())?,
-        ))
+        window_epoch(&self.db(), head)
     }
 }

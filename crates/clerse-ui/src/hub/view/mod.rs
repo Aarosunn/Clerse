@@ -38,15 +38,16 @@ pub struct MenuView {
     say_at: Option<(u64, Instant)>,
     copied_at: Option<(u64, Instant)>,
     pointer: Option<Point<Pixels>>,
-    field_closing: Option<(String, u64, Option<Instant>)>,
+    field_closing: Option<(SideField, u64, Option<Instant>)>,
+    pressed_beside_field: bool,
     wait_opening: Option<(String, u64, Instant)>,
     wait_leaving: Option<(waiting::WaitLeaving, Option<Instant>)>,
     wait_laid: waiting::Kept,
     drop_over: (Option<SideItem>, Option<SideItem>),
 }
 
-fn name_field(s: &MenuScene) -> Option<&str> {
-    s.screen.as_ref()?.shell.sidebar.name_field.as_deref()
+fn name_field(s: &MenuScene) -> Option<&SideField> {
+    s.screen.as_ref()?.shell.sidebar.name_field.as_ref()
 }
 
 /// gpui drops an animation's state when its element is not drawn (`with_element_state`), so an old
@@ -100,7 +101,7 @@ pub struct Tx {
     pub ink: f32,
     pub bumps: Vec<(SideItem, f32)>,
     pub turn: f32,
-    pub closing: Option<(String, u64)>,
+    pub closing: Option<(SideField, u64)>,
     pub drop: Option<SideItem>,
     pub covered: bool,
 }
@@ -138,6 +139,22 @@ impl Render for DragGhost {
 impl Tx {
     pub fn send(&self, c: Click, _: &mut Window, cx: &mut App) {
         self.me.update(cx, |_, cx| cx.emit(c)).ok();
+    }
+
+    pub fn field_press(&self, beside: bool, cx: &mut App) {
+        self.me
+            .update(cx, |v, _| v.pressed_beside_field = beside)
+            .ok();
+    }
+
+    pub fn field_release_beside(&self, cx: &mut App) {
+        self.me
+            .update(cx, |v, cx| {
+                if v.pressed_beside_field {
+                    cx.emit(Click::FieldAway);
+                }
+            })
+            .ok();
     }
 
     pub fn row_fx(&self, item: SideItem) -> RowFx {
@@ -238,6 +255,7 @@ impl MenuView {
             copied_at: None,
             pointer: None,
             field_closing: None,
+            pressed_beside_field: false,
             wait_opening: None,
             wait_leaving: None,
             wait_laid: Default::default(),
@@ -264,10 +282,10 @@ impl MenuView {
         self.dropping() != was
     }
 
-    fn closing(&self) -> Option<(String, u64)> {
-        let (text, n, at) = self.field_closing.as_ref()?;
+    fn closing(&self) -> Option<(SideField, u64)> {
+        let (field, n, at) = self.field_closing.as_ref()?;
         at.is_none_or(|at| motion::since(at) < Duration::from_millis(motion::FIELD_OUT.ms + 50))
-            .then(|| (text.clone(), *n))
+            .then(|| (field.clone(), *n))
     }
 
     fn wait_opening_row(&self) -> Option<(String, u64)> {
@@ -459,9 +477,9 @@ impl MenuView {
                     self.bumped.push((item, now));
                 }
             }
-            if let (Some(typed), None) = (name_field(&self.scene), name_field(&scene)) {
+            if let (Some(field), None) = (name_field(&self.scene), name_field(&scene)) {
                 let n = self.field_closing.as_ref().map_or(0, |c| c.1 + 1);
-                self.field_closing = Some((typed.to_string(), n, None));
+                self.field_closing = Some((field.clone(), n, None));
             }
             match (&self.scene.overlay, &scene.overlay) {
                 (Some(Overlay::Waiting(old)), Some(Overlay::Waiting(new)))

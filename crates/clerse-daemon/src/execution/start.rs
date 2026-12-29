@@ -1,19 +1,24 @@
-use crate::data::store::{NewBranch, Step};
-use crate::drivers;
-use crate::drivers::Origin;
+use crate::data::store::{NewAttachment, NewBranch, Step};
+use crate::drivers::Folders;
 use crate::errors::{bad_request, internal, not_found};
+use crate::execution::catch_up::{Caught, catch_up};
 use crate::features::agents;
-use crate::features::attachments::check_attachments;
+use crate::features::attachments::checked;
+use crate::features::canvas_chats;
+use crate::features::links;
 use crate::features::mode;
+use crate::features::projects;
+use crate::features::saved_prompts::{self, ReadPrompt, ToSend};
 use crate::{App, STOP_WAIT, TurnSlot};
 use clerse_protocol::{
     AttachmentInput, ErrorCode, Event, Node, NodeId, NodeStatus, PermissionMode, Project, Role,
-    RpcError, ShellId, TurnOptions, TurnStarted,
+    RpcError, SavedPromptId, ShellId, TurnOptions, TurnStarted,
 };
 use std::sync::Arc;
 
 mod checks;
 mod launch;
+mod message;
 mod own;
 mod plan;
 mod store;
@@ -21,9 +26,11 @@ pub(crate) use checks::check_model;
 use checks::{check_effort, check_mode};
 pub(crate) use checks::{check_options, check_prompt};
 use launch::{in_task, launch, new_turn, run};
+use message::Written;
+pub(crate) use message::start_message_turn;
 pub(crate) use own::{AgentTask, start_agent_turn};
 pub(in crate::execution) use own::{NoPlace, OwnPlace, own_place, start_own_turn};
-use plan::{DENY_NOTE, Plan, one_time_notes, plan, task_list_of};
+use plan::{DENY_NOTE, Plan, mode_now, one_time_notes, plan, task_list_of};
 pub(crate) use plan::{root_of, setting_str, task_list_id};
 use store::{Stored, store};
 
@@ -37,16 +44,41 @@ pub(crate) fn not_hidden(app: &App, id: NodeId) -> Result<(), RpcError> {
 pub(crate) const MAX_TURNS: u64 = 12;
 const DEFAULT_TURNS: u64 = 10;
 
-pub(crate) const MAX_AGENTS: u64 = 3;
+pub(crate) const MAX_AGENTS_IN_CHAT: u64 = 10;
+const DEFAULT_AGENTS_IN_CHAT: u64 = 3;
+pub(crate) const MAX_AGENTS_IN_ALL: u64 = 30;
+const DEFAULT_AGENTS_IN_ALL: u64 = 10;
 
 /// Whatever the chat's own mode is (ADR 0031).
 pub(crate) const AGENT_MODE: PermissionMode = PermissionMode::Auto;
 
 const AGENT_NOTE: &str = "You were started by another chat. Your last message is returned to it.";
 
-pub(crate) fn max_agents(app: &App) -> Result<usize, RpcError> {
-    let set: Option<u64> = app.store.global("max_agents").map_err(internal)?;
-    Ok(set.map_or(MAX_AGENTS, |n| n.min(MAX_AGENTS)) as usize)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct AgentLimits {
+    pub in_chat: usize,
+    pub in_all: usize,
+}
+
+impl AgentLimits {
+    pub(crate) fn starts_none(self) -> bool {
+        self.in_chat == 0 || self.in_all == 0
+    }
+}
+
+pub(crate) fn agent_limits(app: &App) -> Result<AgentLimits, RpcError> {
+    let limit = |key, default, max| -> Result<usize, RpcError> {
+        let set: Option<u64> = app.store.global(key).map_err(internal)?;
+        Ok(set.unwrap_or(default).min(max) as usize)
+    };
+    Ok(AgentLimits {
+        in_chat: limit(
+            "max_agents_per_chat",
+            DEFAULT_AGENTS_IN_CHAT,
+            MAX_AGENTS_IN_CHAT,
+        )?,
+        in_all: limit("max_agents", DEFAULT_AGENTS_IN_ALL, MAX_AGENTS_IN_ALL)?,
+    })
 }
 
 fn max_turns(app: &App) -> Result<usize, RpcError> {
@@ -67,18 +99,54 @@ pub(crate) fn start_turn(
     if let Some(m) = &options.model {
         check_model(m)?;
     }
-    let sizes = check_attachments(&attachments)?;
+    let attachments = checked(attachments)?;
     let asked = Request {
         node_id,
         words: Words::Send(prompt),
         new_window: None,
         shell: None,
         options,
-        attachments: attachments.into_iter().zip(sizes).collect(),
+        attachments,
         send_id: Some(send_id),
         goes_on,
     };
     begin_turn(app, asked)
+}
+
+pub(crate) fn start_saved_turn(
+    app: &Arc<App>,
+    id: SavedPromptId,
+    options: TurnOptions,
+    send_id: u64,
+) -> Result<TurnStarted, RpcError> {
+    if let Some(m) = &options.model {
+        check_model(m)?;
+    }
+    begin_turn(app, saved_message(app, id, options, send_id)?)
+}
+
+fn saved_message(
+    app: &App,
+    id: SavedPromptId,
+    options: TurnOptions,
+    send_id: u64,
+) -> Result<Request, RpcError> {
+    let ToSend {
+        text,
+        read,
+        attachments,
+        after,
+    } = saved_prompts::to_send(app, id)?;
+    Ok(Request {
+        node_id: after,
+        words: Words::Saved(text, read),
+        new_window: None,
+        shell: None,
+        options,
+        attachments,
+        send_id: Some(send_id),
+        goes_on: true,
+    })
 }
 
 pub(crate) fn start_branch_turn(
@@ -86,6 +154,7 @@ pub(crate) fn start_branch_turn(
     parent_id: NodeId,
     prompt: String,
     options: TurnOptions,
+    attachments: Vec<NewAttachment>,
     branch: NewBranch,
 ) -> Result<TurnStarted, RpcError> {
     check_prompt(&prompt)?;
@@ -98,7 +167,7 @@ pub(crate) fn start_branch_turn(
         new_window: Some(branch),
         shell: None,
         options,
-        attachments: vec![],
+        attachments,
         send_id: None,
         goes_on: false,
     };
@@ -202,7 +271,9 @@ fn wrong_target(target: &Node, resend: bool) -> Option<RpcError> {
 
 enum Words {
     Send(String),
+    Saved(String, ReadPrompt),
     Resend(Option<String>),
+    Message(String, Written),
 }
 
 struct Request {
@@ -211,26 +282,58 @@ struct Request {
     new_window: Option<NewBranch>,
     shell: Option<ShellId>,
     options: TurnOptions,
-    attachments: Vec<(AttachmentInput, u64)>,
+    attachments: Vec<NewAttachment>,
     send_id: Option<u64>,
     goes_on: bool,
 }
 
-fn begin_turn(app: &Arc<App>, asked: Request) -> Result<TurnStarted, RpcError> {
+fn begin_turn(app: &Arc<App>, mut asked: Request) -> Result<TurnStarted, RpcError> {
     let (mut place, wrong) = find(app, &asked)?;
+    let folders = match &wrong {
+        Some(wrong) => Err(wrong.clone()),
+        None => {
+            links::settle_and_tell(app, place.project.id, Some(place.target.id));
+            Folders::now(app, &place.project, place.target.id)
+        }
+    };
+    if folders.is_ok() {
+        projects::restore_on_send(app, &place.project)?;
+    }
     let (slot, epoch) = claim(app, &mut place, wrong)?;
-    let mut plan = plan(app, &place, epoch, &asked)?;
-    if let (Origin::Fork { .. }, Some(last)) = (&plan.origin, plan.last)
-        && !drivers::copies_sessions(plan.setup.cli.driver)
-        && !app.store.take_resume_point(last).map_err(internal)?
+    let mut plan = plan(app, &place, epoch, &asked, folders?)?;
+    canvas_chats::turn_starts(app, place.root, asked.shell.is_some())?;
+    if place.goes_on_in_its_window()
+        && let Some((end, caught)) = catch_up(app, &place.project, &place.target)
     {
-        plan = self::plan(app, &place, epoch, &asked)?;
+        asked.node_id = end;
+        place = Place {
+            head: place.head,
+            caught: Some(caught),
+            ..find(app, &asked)?.0
+        };
+        plan = self::plan(app, &place, epoch, &asked, plan.setup.folders)?;
     }
-    if let Some(head) = place.head {
-        mode::moves_to(app, place.project.id, head, plan.setup.cli.driver)?;
-    }
-    let stored = store(app, &mut place, &mut plan, asked.attachments, &slot)?;
+    let stored = store_planned(app, &mut place, &mut plan, asked, &slot)?;
     Ok(launch(app, place, plan, stored, slot))
+}
+
+fn store_planned(
+    app: &App,
+    place: &mut Place,
+    plan: &mut Plan,
+    asked: Request,
+    slot: &TurnSlot,
+) -> Result<Stored, RpcError> {
+    let _mode_order = app.mode_changes();
+    let _clear_order = app.clear_changes();
+    let has_gone_on = match plan.goes_on_once_from() {
+        Some(reply) => (app.store.resume_point(reply).map_err(internal)?).is_none(),
+        None => false,
+    };
+    if has_gone_on || mode_now(app, place, &asked, plan.account)? != plan.mode {
+        *plan = self::plan(app, place, plan.epoch, &asked, plan.setup.folders.clone())?;
+    }
+    store(app, place, plan, asked.attachments, slot)
 }
 
 struct Place {
@@ -242,9 +345,14 @@ struct Place {
     resend: bool,
     is_draft: bool,
     goes_on: bool,
+    caught: Option<Caught>,
 }
 
 impl Place {
+    fn goes_on_in_its_window(&self) -> bool {
+        self.head.is_some() && !self.resend && !self.is_draft
+    }
+
     fn after(&self) -> Option<NodeId> {
         if self.resend {
             self.target.parent_id
@@ -269,9 +377,6 @@ fn find(app: &Arc<App>, asked: &Request) -> Result<(Place, Option<RpcError>), Rp
         .map_err(internal)?
         .ok_or_else(|| internal("node's project is missing"))?;
     let wrong = wrong_target(&target, resend);
-    if wrong.is_none() {
-        crate::features::projects::restore_on_send(app, &project)?;
-    }
     let is_draft = !resend && target.role == Role::User && target.status == NodeStatus::Draft;
     let mut chain = app.store.context(target.id).map_err(internal)?;
     if resend || is_draft {
@@ -297,8 +402,16 @@ fn find(app: &Arc<App>, asked: &Request) -> Result<(Place, Option<RpcError>), Rp
         resend,
         is_draft,
         goes_on: asked.goes_on,
+        caught: None,
     };
     Ok((place, wrong))
+}
+
+fn went_on() -> RpcError {
+    RpcError::new(
+        ErrorCode::WentOn,
+        "the chat went on after that message: send from its last reply",
+    )
 }
 
 fn is_followed(app: &App, id: NodeId) -> Result<bool, RpcError> {
@@ -318,10 +431,7 @@ fn claim(
     let (slot, epoch) = {
         let _clear_order = app.clear_changes();
         if place.goes_on && is_followed(app, place.target.id)? {
-            return Err(RpcError::new(
-                ErrorCode::WentOn,
-                "the chat went on after that message: send from its last reply",
-            ));
+            return Err(went_on());
         }
         if wrong.is_none()
             && !place.resend

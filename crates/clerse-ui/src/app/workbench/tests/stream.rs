@@ -49,7 +49,7 @@ fn follow_state(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (bool, Pi
     wb.read_with(cx, |t, cx| {
         let w = t.windows[&1].read(cx);
         let s = &w.scroll;
-        (w.follow_tail, s.offset().y, s.max_offset().height)
+        (w.follow_tail, s.offset().y, s.max_offset().y)
     })
 }
 
@@ -171,10 +171,11 @@ fn text_typed_before_the_composer_window_appears_is_kept(cx: &mut TestAppContext
         assert_eq!(t.composer_win, Some(crate::derive::EMPTY_WIN));
         assert_eq!(t.input.read(cx).text().to_string(), "hello");
         let win = t.scene.windows.iter().find(|w| w.id == EMPTY_WIN).unwrap();
+        let section = t.scene.sections[0].rect;
         let (hw, hh) = NEW_CHAT;
         assert_eq!((win.rect.w, win.rect.h), (hw, hh));
         assert_eq!(t.target_camera().zoom, ZOOM_HOME);
-        let (start, _) = start_camera(win.rect, c, None);
+        let (start, _) = start_camera(section, c, None);
         assert_eq!((t.target_camera().pan.x, t.target_camera().pan.y), start);
     });
     wb.update(cx, |t, cx| t.set_zoom(2., point(400., 300.), cx));
@@ -206,7 +207,7 @@ fn empty_project(
     };
     let nodes = (Call::NodeList { project_id: 1 }, json!([]));
     let camera = json!({"x": 900., "y": 900., "zoom": 0.4});
-    let layout = json!({"windows": [], "camera": camera});
+    let layout = json!({"camera": camera});
     let layout = (Call::CanvasGet { project_id: 1 }, layout);
     let mut answers = vec![nodes, layout];
     if layout_first {
@@ -229,7 +230,7 @@ fn at_the_start(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Rect, f3
     wb.read_with(cx, |t, _| {
         let chat = t.scene.windows[0].rect;
         let cam = t.target_camera();
-        let want = start_camera(chat, t.last_canvas.unwrap(), None);
+        let want = start_camera(t.scene.sections[0].rect, t.last_canvas.unwrap(), None);
         assert_eq!(((cam.pan.x, cam.pan.y), cam.zoom), want);
         (chat, cam.zoom)
     })
@@ -293,7 +294,11 @@ fn a_chat_added_in_a_small_window_is_seen_whole(cx: &mut TestAppContext) {
         wb.read_with(cx, |t, _| {
             let cam = t.target_camera();
             let c = t.last_canvas.unwrap();
-            let start = start_camera(chat, c, Some(ZOOM_HOME));
+            let own = t.scene.sections.iter().find(|s| {
+                let tiled = s.tiled.as_ref();
+                tiled.is_some_and(|t| t.chat == 10)
+            });
+            let start = start_camera(own.unwrap().rect, c, Some(ZOOM_HOME));
             assert_eq!(((cam.pan.x, cam.pan.y), cam.zoom), start);
         });
     };
@@ -353,7 +358,10 @@ fn a_window_that_is_behind_catches_up_in_a_few_derives(cx: &mut TestAppContext) 
         })
     });
     cx.run_until_parked();
-    assert!(cx.executor().block(pumped), "the window is still there");
+    assert!(
+        cx.foreground_executor().block_test(pumped),
+        "the window is still there"
+    );
     wb.read_with(cx, |t, _| {
         let derives = t.live_ref().unwrap().derives - before;
         assert!(derives <= 8, "{derives} derives for 1000 messages");
@@ -594,7 +602,7 @@ fn a_growing_reply_looks_like_one_drawn_anew(cx: &mut TestAppContext) {
         advance_chats(cx, 0.2);
         if i > 40 {
             let by = if i % 3 == 0 { -31. } else { 40.4 };
-            cx.simulate_event(gpui::ScrollWheelEvent {
+            cx.simulate_event(gpui::ScrollEvent {
                 position: over,
                 delta: gpui::ScrollDelta::Pixels(point(px(0.), px(by))),
                 ..Default::default()
@@ -706,7 +714,7 @@ fn moved_as_one(was: &Marks, now: &Marks, by: f32) -> Result<usize, String> {
 }
 
 pub(super) fn wheel(cx: &mut VisualTestContext, by: f32) {
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: point(px(800.), px(400.)),
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(by))),
         ..Default::default()

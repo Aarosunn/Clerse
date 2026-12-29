@@ -25,6 +25,7 @@ pub struct NoteBuffer {
     typing_end: Option<usize>,
     limit: Option<usize>,
     composing: Option<Composition>,
+    by_hand: Range<usize>,
 }
 
 impl NoteBuffer {
@@ -58,6 +59,28 @@ impl NoteBuffer {
     }
     pub fn marked(&self) -> Option<Range<usize>> {
         self.composing.as_ref().and_then(|c| c.marked.clone())
+    }
+
+    #[cfg(test)]
+    pub fn is_composing(&self) -> bool {
+        self.composing.is_some()
+    }
+
+    pub fn by_hand(&self) -> Range<usize> {
+        self.by_hand.clone()
+    }
+
+    pub fn forget_redo(&mut self) {
+        self.redo.clear();
+    }
+
+    pub fn settled(&self) -> Option<(&str, Range<usize>)> {
+        let Some(c) = &self.composing else {
+            return Some((&self.text, self.anchor..self.cursor));
+        };
+        let marked = c.marked.as_ref().map_or(0, ExactSizeIterator::len);
+        let is_insert = c.before.text.len() + marked == self.text.len();
+        is_insert.then_some((&c.before.text, c.before.cursor..c.before.cursor))
     }
 
     pub fn reset(&mut self, text: &str) {
@@ -109,6 +132,12 @@ impl NoteBuffer {
             .map_or(self.text.len(), |i| self.cursor + i);
         self.move_to(to, select);
     }
+    pub fn text_start(&mut self, select: bool) {
+        self.move_to(0, select);
+    }
+    pub fn text_end(&mut self, select: bool) {
+        self.move_to(self.text.len(), select);
+    }
 
     pub fn replace(&mut self, range: Option<Range<usize>>, text: &str) {
         let composed = self.composing.take().map(|c| c.before);
@@ -117,10 +146,14 @@ impl NoteBuffer {
         let typed = text.chars().count() == 1 && text != "\n" && range.is_empty();
         let joins = typed && self.typing_end == Some(range.start);
         match composed {
-            Some(before) => self.push_undo(before),
+            Some(before) => {
+                self.push_undo(before);
+                self.by_hand = 0..0;
+            }
             None if !joins => self.push_undo(self.snapshot()),
             None => self.redo.clear(),
         }
+        self.follow_hand(&range, text, text.chars().count() < 2);
         self.text.replace_range(range.clone(), text);
         self.cursor = ceil_boundary(&self.text, range.start + text.len());
         self.anchor = self.cursor;
@@ -170,6 +203,7 @@ impl NoteBuffer {
             return self.text != was;
         };
         let text = self.fit(&range, text);
+        self.by_hand = range.start..range.start + text.len();
         self.text.replace_range(range.clone(), text);
         self.cursor = ceil_boundary(&self.text, range.start + text.len());
         self.anchor = self.cursor;
@@ -190,6 +224,7 @@ impl NoteBuffer {
         }
         self.push_undo(c.before);
         self.typing_end = None;
+        self.by_hand = 0..0;
         true
     }
 
@@ -246,10 +281,22 @@ impl NoteBuffer {
         fit(text, room)
     }
 
-    fn drop_preedit(&mut self) {
+    pub fn drop_preedit(&mut self) {
         if let Some(c) = self.composing.take() {
             self.restore(c.before);
         }
+    }
+
+    fn follow_hand(&mut self, range: &Range<usize>, text: &str, is_typed: bool) {
+        let Range { start, end } = self.by_hand;
+        self.by_hand = match (is_typed, start <= range.start && range.start <= end) {
+            (false, _) => 0..0,
+            (true, true) => {
+                let rest = end.saturating_sub(range.end);
+                start..range.start + text.len() + rest
+            }
+            (true, false) => range.start..range.start + text.len(),
+        };
     }
 
     fn push_undo(&mut self, s: Snapshot) {
@@ -271,6 +318,7 @@ impl NoteBuffer {
         self.cursor = s.cursor;
         self.anchor = s.cursor;
         self.typing_end = None;
+        self.by_hand = 0..0;
     }
 }
 

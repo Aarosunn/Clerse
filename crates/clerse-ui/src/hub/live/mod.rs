@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use clerse_protocol::{
@@ -9,9 +10,9 @@ use serde_json::{Value, json};
 
 use crate::canvas::scene::{CodeLang, DiffKind, DiffLine, Dot};
 use crate::derive::{
-    FOLDER_TITLE, agent_name, always_covers, always_label, ask_details, ask_files, by_agent,
-    file_count, input_beside, option_text, other_ask, plain_line, plain_text, str_of, target,
-    threads, title_of,
+    agent_name, always_covers, always_label, ask_details, ask_files, by_agent, file_count,
+    folder_title, input_beside, option_text, other_ask, plain_command, plain_line, plain_text,
+    str_of, target, threads, title_of,
 };
 use crate::hub::model::*;
 use crate::state::{Press, questions};
@@ -40,11 +41,11 @@ pub use keys::{key, paste_text};
 use marks::*;
 pub use marks::{update_answered, update_refused};
 use parts::*;
-pub use settings::QUESTIONS;
 use settings::*;
+pub use settings::{FIGURES, QUESTIONS, RULES_GO};
 pub use settings::{
     SheetState, SheetZone, account_answered, look_for_folder, open_settings, rename_refused,
-    rules_changed,
+    rules_answered, rules_changed, rules_refused,
 };
 use sidebar::*;
 pub use sidebar::{collection_deleted, collection_refused, name_refused};
@@ -56,32 +57,47 @@ pub const AGENT: &str = "Claude Code";
 pub const TIMEOUT_STEP: u64 = 5;
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Live {
-    pub projects: Vec<Project>,
-    pub collections: Vec<Collection>,
-    pub nodes: HashMap<ProjectId, Vec<Node>>,
-    pub pending: Vec<PermissionRequest>,
-    pub folder_waits: Vec<Agent>,
+pub struct Live<'a> {
+    pub projects: Cow<'a, [Project]>,
+    pub collections: Cow<'a, [Collection]>,
+    pub nodes: Nodes<'a>,
+    pub pending: Cow<'a, [PermissionRequest]>,
+    pub folder_waits: Cow<'a, [Agent]>,
     pub timeout_secs: Option<u64>,
-    pub model: Option<String>,
     pub connected: bool,
-    pub unreachable: Option<crate::state::NoDaemon>,
+    pub unreachable: Option<Cow<'a, crate::state::NoDaemon>>,
     pub now_ms: i64,
-    pub home: Option<String>,
-    pub canvas: Option<ProjectId>,
+    pub home: Option<Cow<'a, str>>,
     pub tz: when::Tz,
-    pub activity: HashMap<ProjectId, Option<i64>>,
-    pub socket: String,
-    pub data_dir: String,
-    pub allow_rules: Vec<AllowRule>,
-    pub folders: Vec<clerse_protocol::FolderAnswered>,
+    pub activity: Cow<'a, HashMap<ProjectId, Option<i64>>>,
+    pub socket: Cow<'a, str>,
+    pub data_dir: Cow<'a, str>,
+    pub allow_rules: Cow<'a, [AllowRule]>,
+    pub folders: Cow<'a, [clerse_protocol::FolderAnswered]>,
     pub questions_wait: Option<bool>,
-    pub on_timeout: Option<String>,
-    pub accounts: Vec<Account>,
-    pub usage: Vec<AccountUsage>,
-    pub agents: HashMap<ProjectId, Vec<Driver>>,
-    pub cost_report: Option<CostReport>,
-    pub shells: Vec<clerse_protocol::Shell>,
+    pub figures: Option<bool>,
+    pub not_linked: Cow<'a, HashMap<ProjectId, Vec<(String, String)>>>,
+    pub on_timeout: Option<Cow<'a, str>>,
+    pub accounts: Cow<'a, [Account]>,
+    pub usage: Cow<'a, [AccountUsage]>,
+    pub agents: Cow<'a, HashMap<ProjectId, Vec<Driver>>>,
+    pub cost_report: Option<Cow<'a, CostReport>>,
+    pub shells: Cow<'a, [clerse_protocol::Shell]>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Nodes<'a> {
+    pub on_canvas: Option<(ProjectId, Cow<'a, [Node]>)>,
+    pub snapshots: Cow<'a, HashMap<ProjectId, Vec<Node>>>,
+}
+
+impl Nodes<'_> {
+    pub fn of(&self, project: ProjectId) -> Option<&[Node]> {
+        match &self.on_canvas {
+            Some((open, nodes)) if *open == project => Some(nodes),
+            _ => self.snapshots.get(&project).map(Vec::as_slice),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -143,6 +159,7 @@ pub enum Editing {
     Filter,
     Why,
     Spill,
+    Project,
     Collection,
     Account(AccountId),
     NewAccount(AccountField),
@@ -163,7 +180,7 @@ pub struct MenuState {
     pub keys: bool,
     pub filter: Option<String>,
     pub text: String,
-    pub name_back: Option<String>,
+    pub names_back: Vec<(Editing, String)>,
     pub spill: Option<(clerse_protocol::NodeId, String)>,
     pub sidebar_collapsed: bool,
     pub narrow: bool,
@@ -226,6 +243,7 @@ impl MenuState {
 
     pub fn drop_open_choice(&mut self) {
         self.sheet.when = None;
+        self.sheet.rules_open = None;
         self.sheet.adding = None;
         if matches!(self.editing, Editing::Account(_) | Editing::NewAccount(_)) {
             self.editing = Editing::None;
@@ -294,10 +312,11 @@ pub fn due(st: &mut MenuState, pending: &[PermissionRequest], now_ms: i64) -> Ve
     out
 }
 
-fn waiting<'a>(live: &'a Live, st: &'a MenuState) -> impl Iterator<Item = &'a PermissionRequest> {
-    live.pending
-        .iter()
-        .filter(|r| !st.held.iter().any(|h| h.request.request_id == r.request_id))
+pub fn waiting<'a>(
+    pending: &'a [PermissionRequest],
+    st: &'a MenuState,
+) -> impl Iterator<Item = &'a PermissionRequest> {
+    (pending.iter()).filter(|r| !st.held.iter().any(|h| h.request.request_id == r.request_id))
 }
 
 pub fn folders_asked(waits: &[Agent]) -> impl Iterator<Item = &Agent> {
@@ -322,7 +341,6 @@ pub enum Action {
     Undo,
     Redo,
     AddByPath,
-    PickFolder,
     RestartDaemon(Press),
     Copy(String),
     Close,
