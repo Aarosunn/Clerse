@@ -270,6 +270,166 @@ fn a_tall_card_opens_at_what_it_asks(cx: &mut TestAppContext) {
     assert!(first.is_some());
 }
 
+fn run_lines(id: &str, driver: clerse_protocol::Driver, lines: usize) -> Incoming {
+    let mut ask = permission(id, 1);
+    let command: Vec<_> = (1..=lines).map(|n| format!("line {n}")).collect();
+    ask.driver = driver;
+    ask.input = json!({ "command": command.join("\n") });
+    Incoming::msg(ServerMsg::event(Event::ControlRequest(ask)))
+}
+
+fn drawn(cx: &mut VisualTestContext, sel: &'static str) -> gpui::Bounds<Pixels> {
+    draw(cx);
+    cx.debug_bounds(sel)
+        .unwrap_or_else(|| panic!("{sel} is drawn"))
+}
+
+fn list_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> gpui::Bounds<Pixels> {
+    draw(cx);
+    wb.read_with(cx, |t, cx| t.windows[&1].read(cx).scroll.bounds())
+}
+
+fn above_the_message_box(wb: &Entity<Workbench>, cx: &mut VisualTestContext, all: &[&'static str]) {
+    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    let end = list_of(wb, cx).bottom() - px(clerse_theme::tokens::COMPOSER_TAB_H * zoom);
+    for sel in all {
+        let there = cx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel}"));
+        assert!(there.bottom() <= end, "{sel}: {there:?} ends below {end:?}");
+    }
+}
+
+fn answers_show(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: &str) {
+    let buttons = ["y", "a", "n", "d", "r"].map(|key| decision_of(wb, cx, id, key));
+    above_the_message_box(wb, cx, &buttons);
+}
+
+fn first_line_shows(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    let (list, frame) = (list_of(wb, cx), drawn(cx, "perm-box"));
+    assert!(frame.top() >= list.top(), "{frame:?} in {list:?}");
+    assert_eq!(drawn(cx, "perm-command").top(), frame.top());
+}
+
+fn size_chat(wb: &Entity<Workbench>, cx: &mut VisualTestContext, (w, h): (f32, f32)) {
+    wb.update(cx, |t, cx| {
+        let chat = t.scene.windows.iter_mut().find(|w| w.id == 1).unwrap();
+        (chat.rect.w, chat.rect.h) = (w, h);
+        t.sync(cx);
+    });
+    draw(cx);
+}
+
+#[gpui::test]
+fn a_long_command_leaves_its_buttons_in_sight(cx: &mut TestAppContext) {
+    use clerse_protocol::Driver::{Claude, Codex};
+    for driver in [Claude, Codex] {
+        for (w, h) in [(896., 561.), (1600., 1000.)] {
+            let (wb, cx) = open_live(cx);
+            cx.simulate_resize(gpui::size(px(w), px(h)));
+            incoming(&wb, cx, run_lines("r1", driver, 40));
+            for chat in [(860., 900.), (390., 900.), (390., 600.), (860., 600.)] {
+                size_chat(&wb, cx, chat);
+                answers_show(&wb, cx, "r1");
+                first_line_shows(&wb, cx);
+            }
+        }
+    }
+}
+
+fn wheel(cx: &mut VisualTestContext, at: Point<Pixels>, y: f32) {
+    cx.simulate_event(gpui::ScrollEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(point(px(0.), px(y))),
+        ..Default::default()
+    });
+    draw(cx);
+}
+
+#[gpui::test]
+fn the_wheel_leaves_a_long_command_at_its_end(cx: &mut TestAppContext) {
+    for (w, h) in [(896., 561.), (1600., 1000.)] {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(w), px(h)));
+        incoming(
+            &wb,
+            cx,
+            run_lines("r1", clerse_protocol::Driver::Claude, 40),
+        );
+        let chat = |cx: &mut VisualTestContext| super::scroll::chat_offset(&wb, 1, cx);
+        let (at, stood) = (list_of(&wb, cx).center(), chat(cx));
+        wheel(cx, at, -20.);
+        assert_eq!(chat(cx), stood, "the command moves, not the chat");
+        let (frame, text) = (drawn(cx, "perm-box"), drawn(cx, "perm-command"));
+        assert_eq!(text.top(), frame.top() - px(20.));
+        wheel(cx, at, -9000.);
+        assert_eq!(chat(cx), stood);
+        let (frame, text) = (drawn(cx, "perm-box"), drawn(cx, "perm-command"));
+        assert!(
+            text.bottom() < frame.bottom(),
+            "line 40: {text:?} {frame:?}"
+        );
+        let end = frame.top() - text.top();
+        wheel(cx, at, -20.);
+        let moved = chat(cx);
+        assert!(moved < stood, "its end: the chat goes on");
+        wheel(cx, at, 20.);
+        assert_eq!(chat(cx), moved, "the command goes back first");
+        let (frame, text) = (drawn(cx, "perm-box"), drawn(cx, "perm-command"));
+        assert_eq!(frame.top() - text.top(), end - px(20.));
+        wheel(cx, at, 9000.);
+        let read = chat(cx);
+        wheel(cx, at, 10.);
+        assert!(chat(cx) > read, "its beginning: the chat goes back");
+    }
+}
+
+#[gpui::test]
+fn a_long_command_stays_where_it_was_for_a_reply(cx: &mut TestAppContext) {
+    let claude = clerse_protocol::Driver::Claude;
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    incoming(&wb, cx, run_lines("r1", claude, 40));
+    answers_show(&wb, cx, "r1");
+    let at = list_of(&wb, cx).center();
+    wheel(cx, at, -100.);
+    let place = |cx: &mut VisualTestContext| {
+        let (frame, text) = (drawn(cx, "perm-box"), drawn(cx, "perm-command"));
+        (frame.top() - text.top(), frame.size.height)
+    };
+    let (read, tall) = place(cx);
+    assert_eq!(read, px(100.));
+
+    super::clear::later(cx, 2000);
+    cx.simulate_keystrokes("r");
+    above_the_message_box(&wb, cx, &["perm-reply-box"]);
+    let (kept, lower) = place(cx);
+    assert_eq!(kept, read, "the reply box leaves it there");
+    assert!(lower < tall, "{lower:?} makes room in {tall:?}");
+    cx.simulate_keystrokes("escape");
+    let (kept, again) = place(cx);
+    assert_eq!(kept, read);
+    assert!((again - tall).abs() < px(1.), "{again:?}, not {tall:?}");
+
+    let mut reply = node(2, Some(1), Role::Assistant);
+    let done = |id: &str| clerse_protocol::ToolCall {
+        id: id.into(),
+        name: "Read".into(),
+        kind: crate::fixtures::kind_of("Read"),
+        input: json!({ "file_path": "/w/a" }),
+        result: Some(String::new()),
+        ..Default::default()
+    };
+    reply.content.tools = vec![done("t1"), done("t2")];
+    let event = ServerMsg::event(Event::NodeUpdated { node: reply });
+    incoming(&wb, cx, Incoming::msg(event));
+    super::clear::later(cx, 2000);
+    assert_eq!(place(cx).0, read, "rows above it leave it there");
+
+    resolved(&wb, cx, "r1", true);
+    super::clear::later(cx, 2000);
+    incoming(&wb, cx, run_lines("r2", claude, 40));
+    first_line_shows(&wb, cx);
+}
+
 #[gpui::test]
 fn the_button_of_an_always_names_all_it_covers(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
