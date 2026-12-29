@@ -766,6 +766,7 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
                     size: cx.size,
                     agent: cx.agent,
                     code,
+                    slot: cx.note.and_then(|note| note.texts.newest()),
                 }),
                 None => code,
             }
