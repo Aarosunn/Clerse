@@ -7,12 +7,11 @@ use std::{
 use calloop::{LoopHandle, PostAction};
 use filedescriptor::Pipe;
 use strum::IntoEnumIterator;
-use url::Url;
 use wayland_client::{Connection, protocol::wl_data_offer::WlDataOffer};
 use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1;
 
-use crate::linux::platform::{PIPE_READ_TIMEOUT, read_fd_with_timeout};
-use gpui::{ClipboardEntry, ClipboardItem, ExternalPaths, Image, ImageFormat, hash};
+use crate::linux::platform::{PIPE_READ_TIMEOUT, files_in, read_fd_with_timeout};
+use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
 
 /// Text mime types that we'll offer to other programs.
 pub(crate) const TEXT_MIME_TYPES: [&str; 3] =
@@ -147,18 +146,6 @@ impl<T: ReceiveData> DataOffer<T> {
         }
         None
     }
-}
-
-/// The files a `text/uri-list` names; `None` when it names anything else too (a link).
-fn files_in(list: &str) -> Option<ExternalPaths> {
-    let paths = (list.lines())
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(|line| {
-            let url = Url::parse(line).ok().filter(|url| url.scheme() == "file")?;
-            url.to_file_path().ok()
-        })
-        .collect::<Option<smallvec::SmallVec<_>>>()?;
-    (!paths.is_empty()).then_some(ExternalPaths(paths))
 }
 
 impl Clipboard {
