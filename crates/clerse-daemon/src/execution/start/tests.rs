@@ -103,7 +103,7 @@ async fn nothing_starts_past_a_limit_that_cannot_be_read() {
         assert_eq!(e.code, ErrorCode::Internal);
         assert!(e.message.contains(key), "{}", e.message);
     };
-    let keys = ["max_concurrent_turns", "max_agents"];
+    let keys = ["max_concurrent_turns", "max_agents_per_chat", "max_agents"];
     let set = |value: Value| {
         for key in keys {
             app.store.set_setting("global", key, &value).unwrap();
@@ -111,16 +111,24 @@ async fn nothing_starts_past_a_limit_that_cannot_be_read() {
     };
     set("none".into());
     why(send().unwrap_err(), keys[0]);
-    why(max_agents(&app).unwrap_err(), keys[1]);
+    why(agent_limits(&app).unwrap_err(), keys[1]);
+    app.store.set_setting("global", keys[1], &0.into()).unwrap();
+    why(agent_limits(&app).unwrap_err(), keys[2]);
     set(0.into());
     app.store.hide_table("settings", true);
     why(max_turns(&app).unwrap_err(), keys[0]);
-    why(max_agents(&app).unwrap_err(), keys[1]);
+    why(agent_limits(&app).unwrap_err(), keys[1]);
     app.store.hide_table("settings", false);
-    assert_eq!(max_agents(&app).unwrap(), 0);
+    let are = |in_chat, in_all| {
+        let limits = AgentLimits { in_chat, in_all };
+        assert_eq!(agent_limits(&app).unwrap(), limits);
+    };
+    are(0, 0);
+    set(99.into());
+    are(10, 30);
     set(Value::Null);
     send().unwrap();
-    assert_eq!(max_agents(&app).unwrap() as u64, MAX_AGENTS);
+    are(3, 10);
 }
 
 #[tokio::test]
@@ -1076,7 +1084,7 @@ fn replies(app: &Arc<App>, reply: NodeId) -> TurnSlot {
 }
 
 fn start_one(app: &Arc<App>, reply: NodeId) -> Result<TurnSlot, String> {
-    let limits = max_agents(app).unwrap();
+    let limits = agent_limits(app).unwrap();
     app.claim_agent(reply, limits).map_err(|e| e.message)
 }
 

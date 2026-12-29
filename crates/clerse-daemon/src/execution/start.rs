@@ -44,16 +44,41 @@ pub(crate) fn not_hidden(app: &App, id: NodeId) -> Result<(), RpcError> {
 pub(crate) const MAX_TURNS: u64 = 12;
 const DEFAULT_TURNS: u64 = 10;
 
-pub(crate) const MAX_AGENTS: u64 = 3;
+pub(crate) const MAX_AGENTS_IN_CHAT: u64 = 10;
+const DEFAULT_AGENTS_IN_CHAT: u64 = 3;
+pub(crate) const MAX_AGENTS_IN_ALL: u64 = 30;
+const DEFAULT_AGENTS_IN_ALL: u64 = 10;
 
 /// Whatever the chat's own mode is (ADR 0031).
 pub(crate) const AGENT_MODE: PermissionMode = PermissionMode::Auto;
 
 const AGENT_NOTE: &str = "You were started by another chat. Your last message is returned to it.";
 
-pub(crate) fn max_agents(app: &App) -> Result<usize, RpcError> {
-    let set: Option<u64> = app.store.global("max_agents").map_err(internal)?;
-    Ok(set.map_or(MAX_AGENTS, |n| n.min(MAX_AGENTS)) as usize)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct AgentLimits {
+    pub in_chat: usize,
+    pub in_all: usize,
+}
+
+impl AgentLimits {
+    pub(crate) fn starts_none(self) -> bool {
+        self.in_chat == 0 || self.in_all == 0
+    }
+}
+
+pub(crate) fn agent_limits(app: &App) -> Result<AgentLimits, RpcError> {
+    let limit = |key, default, max| -> Result<usize, RpcError> {
+        let set: Option<u64> = app.store.global(key).map_err(internal)?;
+        Ok(set.unwrap_or(default).min(max) as usize)
+    };
+    Ok(AgentLimits {
+        in_chat: limit(
+            "max_agents_per_chat",
+            DEFAULT_AGENTS_IN_CHAT,
+            MAX_AGENTS_IN_CHAT,
+        )?,
+        in_all: limit("max_agents", DEFAULT_AGENTS_IN_ALL, MAX_AGENTS_IN_ALL)?,
+    })
 }
 
 fn max_turns(app: &App) -> Result<usize, RpcError> {

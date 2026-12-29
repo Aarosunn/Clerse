@@ -19,6 +19,7 @@ mod errors;
 mod execution;
 mod features;
 mod in_time;
+use execution::start::AgentLimits;
 use in_time::{InOrder, LockOrder};
 mod lock;
 #[doc(hidden)]
@@ -29,6 +30,7 @@ mod program;
 use clerse_protocol::{
     AgentStatus, ErrorCode, Event, EventMsg, NodeId, NodeStatus, ProjectId, RpcError, Work,
 };
+use std::collections::HashSet;
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -335,20 +337,49 @@ impl App {
     pub(crate) fn claim_agent(
         self: &Arc<Self>,
         parent: NodeId,
-        max: usize,
+        limits: AgentLimits,
     ) -> Result<TurnSlot, RpcError> {
+        const WAIT: &str = "the most that can at once: wait until one has ended";
         let busy = |m: String| RpcError::new(ErrorCode::Busy, m);
+        let _clear_order = self.clear_changes();
+        let of_this_chat = self.agent_parents_in_chat_of(parent)?;
         let mut turns = self.turns();
         self.not_stopping()?;
         if !turns.iter().any(|t| t.starts_for(parent) && !t.closed) {
             return Err(busy("the reply that asked for it is over".into()));
         }
-        if turns.iter().filter(|t| t.parent.is_some()).count() >= max {
-            return Err(busy(format!(
-                "{max} agents run already, the most that can at once: wait until one has ended"
-            )));
+        let parents = || turns.iter().filter_map(|t| t.parent);
+        let in_chat = parents().filter(|p| of_this_chat.contains(p)).count();
+        for (running, most, each, here) in [
+            (in_chat, limits.in_chat, "in one chat", "in this chat"),
+            (
+                parents().count(),
+                limits.in_all,
+                "in all chats",
+                "in all chats",
+            ),
+        ] {
+            if running >= most {
+                return Err(busy(match most {
+                    0 => format!("no agent may start: the user has set the most {each} to 0"),
+                    1 => format!("1 agent runs already {here}, {WAIT}"),
+                    _ => format!("{most} agents run already {here}, {WAIT}"),
+                }));
+            }
         }
         Ok(self.add_turn(&mut turns, None, Some(parent)))
+    }
+
+    fn agent_parents_in_chat_of(&self, reply: NodeId) -> Result<HashSet<NodeId>, RpcError> {
+        let chat = features::mode::window_head(&self.store, reply)?;
+        let parents: HashSet<_> = self.turns().iter().filter_map(|t| t.parent).collect();
+        let mut in_chat = HashSet::from([reply]);
+        for parent in parents {
+            if self.store.window_head(parent).map_err(errors::internal)? == Some(chat) {
+                in_chat.insert(parent);
+            }
+        }
+        Ok(in_chat)
     }
 
     fn add_turn(

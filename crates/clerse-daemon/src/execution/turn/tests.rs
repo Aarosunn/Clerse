@@ -442,7 +442,13 @@ async fn deny_and_stop_stops_the_turn_only_while_no_agent_works() {
         let slot = app.claim_turn(Some(turn.chat_root), 1).unwrap();
         slot.writes(turn.node.id);
         slot.starts_agents();
-        let _ours = (agent == "of ours").then(|| app.claim_agent(turn.node.id, 1).unwrap());
+        let _ours = (agent == "of ours").then(|| {
+            app.claim_agent(
+                turn.node.id,
+                crate::execution::start::agent_limits(&app).unwrap(),
+            )
+            .unwrap()
+        });
         turn.cancel = slot.cancel.clone();
         turn.slot = Some(slot);
         let (mut session, mut script) = script::session(1);

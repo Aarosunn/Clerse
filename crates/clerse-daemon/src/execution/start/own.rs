@@ -1,6 +1,6 @@
 use super::{
-    AGENT_MODE, AGENT_NOTE, check_effort, check_mode, check_model, check_prompt, in_task,
-    max_agents, new_turn, not_hidden, run, task_list_of,
+    AGENT_MODE, AGENT_NOTE, agent_limits, check_effort, check_mode, check_model, check_prompt,
+    in_task, new_turn, not_hidden, run, task_list_of,
 };
 use crate::data::store::{Along, NewBranch, now_ms};
 use crate::drivers::event::Woke;
@@ -198,7 +198,7 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
     agents::refuse_agents_chat(&parent)?;
     let folders = asked.by.folders.again(app);
     let own_settings = folder::for_agent(app, &folders, cli.driver)?;
-    let slot = app.claim_agent(parent.id, max_agents(app)?)?;
+    let slot = app.claim_agent(parent.id, agent_limits(app)?)?;
 
     let agent = Agent {
         description: asked.name,
