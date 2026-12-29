@@ -70,7 +70,9 @@ Tried on 2026-12-27 with Claude Code 2.1.358, Codex 0.180.0-alpha.5.1 and Antigr
 | Where to put new rules | one line, `--append-system-prompt` | in that message | a note before the first message there **[C]** |
 
 *Proved:* history is kept; the plain CLI, started in the repo, finds the chat; most of Claude's cache holds (about 4,500 new tokens once, with 50,000 in the chat); a changed `CLAUDE.md` reaches an old chat at the next process start; Claude followed the one line (one try).
-*Not proved:* that Codex still knows the rules after it has compacted; removing one of two repos, on all three; the list of plain interactive `/resume`.
+*Proved on 2026-12-29* (`DRIVERS.md` §4.6, "Tried when a chat's repos change"): with one of two repos removed, all three go on in the other and know what was said (Antigravity: seen in one message sent by hand); Codex can no longer write in the removed one; Antigravity reads `AGENTS.md` through the link; Codex knew the rules after a compaction, but only from its own summary, so they are told again.
+*Not as hoped:* Claude in Auto still writes in a removed repo when the user names a file there: its classifier decides, not the list of folders.
+*Not proved:* that Antigravity in Auto no longer writes in a removed repo; the list of plain interactive `/resume`.
 
 **What differs between them:** only the working repo's hooks run in Claude. Codex gets the rules of the Clerse folder but not its skills: they can be set for a whole app-server only. A "No" to one folder's own settings counts for the whole chat, because Claude takes or leaves them together (`--setting-sources user`). The Clerse folder's skills are off then too, and the question's card says so **[C]**.
 

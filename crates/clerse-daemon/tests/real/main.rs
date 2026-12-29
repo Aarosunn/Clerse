@@ -9,6 +9,7 @@ mod captures;
 mod client;
 mod fixture;
 mod record;
+mod repos;
 mod run;
 
 use clerse_protocol::{Node, NodeStatus};

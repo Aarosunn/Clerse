@@ -336,7 +336,7 @@ The 6 characters are a hash of the whole path, not of `cwd_key`: `h = h * 31 + c
 | the text of the Clerse folder's `AGENTS.md`, then the line of `REPOS.md`, as one message of the role `developer` by `thread/inject_items`, before `turn/start` | Codex works in another folder than the Clerse folder, and the text or the line is there. Side questions and descriptions too |
 
 - **The folders are compared exactly,** when a thread opens and at each change of its rights. A folder too many or one too few refuses the thread. A subagent that may only read may name them.
-- **The message is sent once** for a thread, and again when the text or the line is another one, after `/clear` (a new thread) and after a compaction, ours or Codex's own: nobody has seen that it survives one. After its own in the middle of a reply it comes with the next message.
+- **The message is sent once** for a thread, and again when the text or the line is another one, after `/clear` (a new thread) and after a compaction, ours or Codex's own: Codex drops its text there, and what is left of it is up to the summary ("Tried when a chat's repos change", below). After its own in the middle of a reply it comes with the next message.
 - **A copy knows what the thread knew at the turn where it is cut** (`Connections::rules_known`), so a new thread for the same chat is not told twice. The daemon keeps that in memory only: after its restart a chat hears the rules once more.
 - If Codex refuses the message or does not answer, or if `AGENTS.md` cannot be read, the user's message is not sent, and the reply says why. No `AGENTS.md` counts as an empty one. After 32 KiB, Codex's own limit, it is cut and says so.
 - What was told stays in the history: rules that were taken out of `AGENTS.md` are not taken back.
@@ -355,7 +355,40 @@ The 6 characters are a hash of the whole path, not of `cwd_key`: `h = h * 31 + c
 - **A copy uses nothing up:** the session it was made of still goes on from the same reply, in the folder it ran in.
 - **A repo that is added or removed without a move** reaches the same session: the idle one is closed, and `session/resume` names the folders of now.
 - An agy that does not announce `sessionCapabilities.fork`, or refuses a copy, gets a moved chat as text. One that does not announce `sessionCapabilities.additionalDirectories` gets no message of a chat with more than one folder, and the reply says why.
-- Tried by hand on 2026-12-27 with agy 1.6.3: the table "Rules per CLI" in `REPOS.md`. Not tried: whether agy follows an `AGENTS.md` that is a link, and whether it lets go of a folder that `session/resume` no longer names.
+- Tried by hand on 2026-12-27 with agy 1.6.3: the table "Rules per CLI" in `REPOS.md`. Links and a removed repo: "Tried when a chat's repos change", below. Not tried: whether it lets go of a folder that `session/resume` no longer names.
+
+**Tried when a chat's repos change** (2026-12-29; Claude Code 2.1.358 with Haiku, Codex 0.180.0 with `gpt-6-luna`, agy 1.6.4 with `gemini-4-hydrogen`; `crates/clerse-daemon/tests/real/repos.rs`). Each test fails when the answer is another one. A chat worked in A with B added and was told a number; then A was removed.
+
+| Question | Claude | Codex | Antigravity |
+|---|---|---|---|
+| Does it go on in B, in a copy, and know the number? | yes | yes | yes, by hand (see below) |
+| Can it still write in A without asking? | **yes, in Auto, when the user names the file** | no: `Read-only file system`, and no ask | **no answer:** agy offers no Auto on that machine and asks before a write in any folder, B too |
+| Does it read the Clerse folder's `AGENTS.md`, a link to `CLAUDE.md`? | - | - | yes |
+| Does it know the rules after `/compact`? | - | yes, told again or not | - |
+
+- **Claude and A.** A is no longer a folder of the chat: a side question could read a file there before, and was refused after ("outside the allowed working directories"). But Auto has no wall around the folders. Its classifier decides (ADR 0023), and it let `touch A/two.txt` through without a card, three times of three.
+- **Codex and `/compact`.** One chat with one message before it. Two code words stood in the rules, and only one had been asked for. With the second telling switched off Codex still knew both. Its session file shows why: the message with the rules is gone from the kept history, so they can only have come from Codex's own encrypted summary. Nothing promises that for a long chat, so the second telling stays.
+- **Antigravity in B.** Through the daemon the copy opened, but each write was asked about and denied by the test, which ended the reply before the number. So one message was sent by hand, to a `session/fork` of that session with B and another folder: it knew the number and no longer listed A. It also listed the folder around B, which was no git repo of its own in that try, and in which `agy` had been started; which of the two did it is not known. The two tests for agy in `repos.rs` were changed after that and have not run: six messages were the limit.
+
+**A side question does not find the chat's cache in Claude** (the same day, the same versions). A move is not the cause.
+
+| Prompt, chat of about 43,000 tokens | Read from the cache | New |
+|---|---|---|
+| The message after the move | 43,197 | 516 |
+| The first side question after it | 8,253 | 34,237 |
+| The second | 42,146 | 337 |
+| The first side question of a chat that has not moved | 8,253 | 33,791 |
+
+The cause: a copy cut with `--resume-session-at` builds its list of tools anew, and with `--permission-prompts none` Claude leaves `AskUserQuestion` out. The tools come first in the prompt, so all after them is new. Copies of one session of 37,600 tokens, by hand:
+
+| Options of the copy | Read from the cache |
+|---|---|
+| cut, the chat's options | 37,600 |
+| cut, `--permission-mode manual` without `--permission-prompts none` | 37,616 |
+| cut, a side question's options | 8,253 |
+| not cut, a side question's options | 37,616 |
+
+So the first side question after a reply pays for the whole chat once. `--permission-prompts none` is what keeps a side question from ever getting a yes (ADR 0007), so it was left as it is; to change it is a decision about permissions.
 
 **Attachments.** *Today:* `user_content` (`drivers/claude/lines.rs`) builds text, image and PDF blocks. *Codex:* image by URL or local path; no PDF type. *agy:* images, PDF, audio, video. *Change:* the driver converts. For a PDF on Codex, pass the file path as text and say so on the chip. Notes and chain links are text we add: nothing changes.
 
@@ -539,7 +572,7 @@ Not proven:
 - how Codex refuses a fork of a thread it does not have (we take any refusal);
 - that the id of a question which approves an MCP tool starts with `asks::APPROVAL_ID` (read in the binary);
 - that every change of a thread's rights is told (`thread/settings/updated`), and a subagent's too;
-- that the rules told by `thread/inject_items` survive a compaction (we tell them again), and that a turn follows them in a copy;
+- that the rules told by `thread/inject_items` survive the compaction of a long chat (they did in one of two messages, §4.6; we tell them again);
 - that a `turn/start` without a reply in time does not run later: do not blindly send it again.
 
 Wire format checked against 0.179.0-alpha.5.1: recordings and pinned schema in `dev/fixtures/codex/`. Not in a recording, only in the schema: file, permission and MCP asks, thinking, the plan list, and the diff text of an added or deleted file. Seen from the real one on 2026-12-22 but not kept as a recording: file asks, a message after a `decline`, and a compaction we asked for, which is a turn with an id of its own and no items, and can be forked after; one that Codex makes by itself is an item of the running turn (`contextCompaction`).
