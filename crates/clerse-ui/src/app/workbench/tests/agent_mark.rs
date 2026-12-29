@@ -6,12 +6,13 @@ use super::*;
 use clerse_protocol::{Driver, NodeStatus};
 use clerse_theme::components::{AgentLook, PickAt};
 use clerse_theme::tokens::{
-    ACCENT, ANTIGRAVITY_COLOURS, AgentColours, BRANCH_WINDOW, BRICK, BUBBLE_FILL, CANVAS_DOT,
-    CHAT_BOX, CHAT_CONTROL, CHAT_LINE, CHAT_METER, CHAT_PILL, CHAT_RAISED, CHAT_WINDOW,
+    ACCENT, ACCENT_TEXT, ANTIGRAVITY_COLOURS, AgentColours, BRANCH_WINDOW, BRICK, BUBBLE_FILL,
+    CANVAS_DOT, CHAT_BOX, CHAT_CONTROL, CHAT_LINE, CHAT_METER, CHAT_PILL, CHAT_RAISED, CHAT_WINDOW,
     CHECKBOX_BORDER, CLAUDE_COLOURS, CLAY_HAIRLINE, CODEX_COLOURS, CREAM, FIGURE_PANEL,
     FORMULA_UNREAD, Grey, MARK_ANTIGRAVITY_EYE, MARK_CODEX_EYE, MODE_REQUEST, MODE_REQUEST_TEXT,
-    PERM_CARD_LINE, PILL_FOCUS, POPOUT_LINE, POPOUT_LINE_FOCUS, QUOTE_LINE, SECTION_BOX_DIM_A,
-    SECTION_LINE, SECTION_LINE_WAITING, SEGMENT_SELECTED, SEND_QUIET, TAB_UNSELECTED_FILL, color_a,
+    PERM_CARD_LINE, PERM_CARD_TEXT, PILL_FOCUS, POPOUT_LINE, POPOUT_LINE_FOCUS, QUOTE_LINE,
+    SECTION_BOX_DIM_A, SECTION_LINE, SECTION_LINE_WAITING, SEGMENT_SELECTED, SEND_QUIET,
+    TAB_UNSELECTED_FILL, TEXT, WAIT_COUNTDOWN, color_a,
 };
 
 fn paths_of_mark(cx: &mut VisualTestContext) -> Vec<String> {
@@ -1134,6 +1135,44 @@ fn the_lit_key_and_the_line_of_a_card_have_the_colours_of_its_cli(cx: &mut TestA
         }
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+fn carets_in_card(cx: &mut VisualTestContext) -> Vec<String> {
+    let shapes = drawn_in(cx, "perm-card").into_iter();
+    let is_caret = |[_, _, w, h]: [f32; 4]| w < 2.5 && h > 8.;
+    let carets = shapes.filter(|(at, look)| is_caret(*at) && look.contains(" quad "));
+    let colours = carets.map(|(_, look)| colours_in(&look).swap_remove(0));
+    colours.collect()
+}
+
+#[gpui::test]
+fn the_caret_and_the_last_seconds_of_a_card_are_orange_for_claude_only(cx: &mut TestAppContext) {
+    super::zoom_places::with_fonts(cx);
+    for (account, caret, last_seconds) in [
+        (1, ACCENT_TEXT, WAIT_COUNTDOWN),
+        (4, TEXT, PERM_CARD_TEXT),
+        (3, TEXT, PERM_CARD_TEXT),
+    ] {
+        let (mut carets, mut times) = (vec![], vec![]);
+        for state in STATES.iter().filter(|s| s.part == "perm-card") {
+            let (wb, cx) = app(cx, answered_by(account));
+            cx.update(|w, _| w.activate_window());
+            (state.reach)(&wb, cx, account);
+            later(cx, 2000);
+            carets.extend(carets_in_card(cx));
+            if cx.debug_bounds("perm-time").is_some() {
+                times.push(inks_of(cx, "perm-time"));
+            }
+            cx.update(|w, _| w.remove_window());
+        }
+        let two_fields = vec![said_as(caret); 2];
+        let all_but_the_folder_card = vec![HashSet::from([said_as(last_seconds)]); 6];
+        assert_eq!(
+            (carets, times),
+            (two_fields, all_but_the_folder_card),
+            "account {account}"
+        );
+    }
 }
 
 #[gpui::test]
