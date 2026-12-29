@@ -2,8 +2,10 @@ use crate::harness::{
     Client, Env, command_gone, give_command, init_line, last_stdin, result_line, setting, sid_of,
     spawns, tool_use_line, wire_code,
 };
+use crate::{agy_chats, codex_chats, spawned};
 use clerse_protocol::{EndReason, ErrorCode, Event, Node, NodeStatus, PermissionOutcome};
 use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 
@@ -1041,4 +1043,425 @@ async fn sessions_are_listed_for_a_known_workspace_on_an_open_connection() {
     let ask = json!({"project_id": pid});
     let answer = stranger.try_ask("session.list", ask).await;
     assert_eq!(answer.unwrap_err().0, wire_code(ErrorCode::NotAllowed));
+}
+
+async fn line_of(c: &mut Client, node: i64) -> String {
+    let answer = c.ask("session.line", json!({"node_id": node})).await;
+    let line = answer["line"].as_str().unwrap().to_owned();
+    assert_eq!(answer, json!({"line": line}));
+    line
+}
+
+async fn login_in(c: &mut Client, folder: &Path) -> i64 {
+    let account = json!({"driver": "claude", "name": "Second", "config_dir": folder});
+    c.call("account.add", account).await["id"].as_i64().unwrap()
+}
+
+async fn draft_below(c: &mut Client, pid: i64, reply: i64) -> i64 {
+    let draft = json!({"project_id": pid, "parent_id": reply});
+    c.call("branch.create", draft).await["id"].as_i64().unwrap()
+}
+
+#[tokio::test]
+async fn the_line_opens_the_session_of_the_last_reply_in_its_folder_with_its_login() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let folder = env.proj().canonicalize().unwrap();
+    let folder = folder.display();
+    c.call("chat.set_mode", json!({"node_id": root, "mode": "bypass"}))
+        .await;
+    let picked = json!({"model": "opus", "effort": "low"});
+    let (_, first) = c.turn_with(root, "one", picked).await;
+    let session = sid_of(&c.nodes(pid).await, first);
+    let line = format!("cd '{folder}' && env -u CLAUDE_CONFIG_DIR claude --resume '{session}'");
+    assert_eq!(line_of(&mut c, root).await, line);
+
+    let login = env.dir.path().join("second");
+    let second = login_in(&mut c, &login).await;
+    let (_, other) = c
+        .turn_with(first, "two", json!({"account_id": second}))
+        .await;
+    let session = sid_of(&c.nodes(pid).await, other);
+    let login = login.display();
+    let line = format!("cd '{folder}' && CLAUDE_CONFIG_DIR='{login}' claude --resume '{session}'");
+    assert_eq!(line_of(&mut c, root).await, line);
+
+    let own = json!({"account_id": second, "bin": "/it's/claude"});
+    c.call("account.update", own).await;
+    let line = line.replace(" claude ", r" '/it'\''s/claude' ");
+    assert_eq!(line_of(&mut c, root).await, line);
+}
+
+fn what_sh_runs(env: &Env, line: &str) -> Vec<String> {
+    let bin = env.dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let claude = bin.join("claude");
+    let told = r#"printf '%s\0' "$(pwd)" "${CLAUDE_CONFIG_DIR-none}" "$@" > "$0.ran""#;
+    std::fs::write(&claude, format!("#!/bin/sh\n{told}\n")).unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let ran = std::process::Command::new("sh")
+        .args(["-c", line])
+        .env("PATH", path)
+        .env("CLAUDE_CONFIG_DIR", "/of/the/terminal")
+        .status();
+    assert!(ran.unwrap().success(), "{line}");
+    let said = std::fs::read_to_string(bin.join("claude.ran")).unwrap();
+    let said = said.strip_suffix('\0').unwrap().split('\0');
+    said.map(str::to_owned).collect()
+}
+
+#[tokio::test]
+async fn sh_runs_the_line_right_whatever_the_folders_are_called() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let dir = env.dir.path().canonicalize().unwrap();
+    for name in [
+        "my project",
+        "it's",
+        "$HOME `id` $(id)",
+        r"back\slash\",
+        "new\nline",
+        "größe \"q\" *;&!#",
+    ] {
+        let folder = dir.join("folders").join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        let (pid, root) = c.setup(&folder).await;
+        let first = c.turn(root, "one").await;
+        let login = dir.join("logins").join(name.replace('\n', "$"));
+        let second = login_in(&mut c, &login).await;
+        let of_second = json!({"account_id": second});
+        let chat = c.new_chat(pid).await;
+        let (_, other) = c.turn_with(chat, "two", of_second).await;
+        let nodes = c.nodes(pid).await;
+        for (reply, login) in [(first, "none"), (other, login.to_str().unwrap())] {
+            let ran = what_sh_runs(&env, &line_of(&mut c, reply).await);
+            let session = sid_of(&nodes, reply);
+            let want = [folder.to_str().unwrap(), login, "--resume", &session];
+            assert_eq!(ran, want);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_branch_gets_the_line_of_its_own_session() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let first = c.turn(root, "one").await;
+    let last = c.turn(first, "two").await;
+    let draft = draft_below(&mut c, pid, first).await;
+    let (branch, of_branch) = c.turn_with(draft, "another way", json!({})).await;
+    let nodes = c.nodes(pid).await;
+    let (chats, branchs) = (sid_of(&nodes, last), sid_of(&nodes, of_branch));
+    assert_ne!(chats, branchs);
+    for (head, session) in [(root, chats), (branch, branchs)] {
+        let line = line_of(&mut c, head).await;
+        let end = format!(" claude --resume '{session}'");
+        assert!(line.ends_with(&end), "{line}");
+    }
+}
+
+#[tokio::test]
+async fn a_session_that_went_on_in_a_branch_is_the_branchs_alone() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let first = c.turn(root, "one").await;
+    let draft = draft_below(&mut c, pid, first).await;
+    let (branch, of_branch) = c.turn_with(draft, "two", json!({})).await;
+    let nodes = c.nodes(pid).await;
+    let session = sid_of(&nodes, of_branch);
+    assert_eq!(sid_of(&nodes, first), session, "it took the process over");
+    let terminal = Terminal::start();
+    let entry = terminal.has_open(&session).to_string();
+    write_open(env.dir.path(), 7, &entry);
+    let line = line_of(&mut c, branch).await;
+    assert!(line.contains(&session), "{line}");
+    assert!(is_open(&mut c, branch).await);
+    let refused = c.try_ask("session.line", json!({"node_id": root})).await;
+    let (code, said) = refused.unwrap_err();
+    assert_eq!(code, wire_code(ErrorCode::BadRequest));
+    assert!(said.contains("went on in another"), "{said}");
+    assert!(!is_open(&mut c, root).await);
+
+    let next = c.turn(first, "three").await;
+    let own = sid_of(&c.nodes(pid).await, next);
+    assert_ne!(own, session);
+    let line = line_of(&mut c, root).await;
+    assert!(line.contains(&own), "{line}");
+}
+
+#[tokio::test]
+async fn a_running_reply_has_its_line() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let sent = c.start(root, "write").await.unwrap();
+    let reply = sent["assistant_node"]["id"].as_i64().unwrap();
+    c.control_request().await;
+    let nodes = c.nodes(pid).await;
+    let running = nodes.iter().find(|n| n.id == reply).unwrap();
+    assert_eq!(running.status, NodeStatus::Streaming);
+    let end = format!(" claude --resume '{}'", sid_of(&nodes, reply));
+    let line = line_of(&mut c, root).await;
+    assert!(line.ends_with(&end), "{line}");
+}
+
+struct Terminal(std::process::Child);
+
+impl Terminal {
+    fn start() -> Self {
+        let mut sleep = std::process::Command::new("sleep");
+        Self(sleep.arg("600").spawn().unwrap())
+    }
+
+    fn has_open(&self, session: &str) -> Value {
+        process_with_open(self.0.id(), session)
+    }
+
+    fn end(&mut self) {
+        self.0.kill().unwrap();
+        self.0.wait().unwrap();
+    }
+}
+
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+fn process_with_open(pid: u32, session: &str) -> Value {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let (_, after_name) = stat.rsplit_once(')').unwrap();
+    let namespace = std::fs::read_link("/proc/self/ns/pid").unwrap();
+    json!({"pid": pid, "sessionId": session, "entrypoint": "cli",
+        "procStart": after_name.split_whitespace().nth(19).unwrap(),
+        "pidDomain": format!("linux:0123456789abcdef:{}", namespace.display())})
+}
+
+fn write_open(login: &Path, name: u32, entry: &str) {
+    let dir = login.join("sessions");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{name}.json")), entry).unwrap();
+}
+
+async fn is_open(c: &mut Client, node: i64) -> bool {
+    let answer = c.ask("session.elsewhere", json!({"node_id": node})).await;
+    let open = answer["open"].as_bool().unwrap();
+    assert_eq!(answer, json!({"open": open}));
+    open
+}
+
+#[tokio::test]
+async fn a_chat_is_open_elsewhere_while_another_program_has_its_session_open() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let first = c.turn(root, "one").await;
+    let session = sid_of(&c.nodes(pid).await, first);
+    let default = env.dir.path();
+    assert!(!is_open(&mut c, root).await, "no program was ever there");
+
+    let mut terminal = Terminal::start();
+    write_open(default, 7, &terminal.has_open(FIRST).to_string());
+    assert!(!is_open(&mut c, root).await, "it has another session");
+    write_open(default, 7, &terminal.has_open(&session).to_string());
+    assert!(is_open(&mut c, root).await);
+
+    let login = default.join("second");
+    let second = login_in(&mut c, &login).await;
+    let (_, other) = c
+        .turn_with(first, "two", json!({"account_id": second}))
+        .await;
+    let session = sid_of(&c.nodes(pid).await, other);
+    let entry = terminal.has_open(&session).to_string();
+    write_open(default, 7, &entry);
+    assert!(!is_open(&mut c, root).await, "that is another login");
+    write_open(&login, 7, &entry);
+    assert!(is_open(&mut c, root).await);
+    terminal.end();
+    assert!(!is_open(&mut c, root).await, "it ended");
+}
+
+#[tokio::test]
+async fn a_claude_of_clerse_is_no_terminal() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "one").await;
+    let session = sid_of(&c.nodes(pid).await, reply);
+    let ours = fake_pids(&env)[0];
+    write_open(
+        env.dir.path(),
+        ours,
+        &process_with_open(ours, &session).to_string(),
+    );
+    assert!(!is_open(&mut c, root).await, "it is ours by its number");
+
+    let left_over = Terminal::start();
+    let mut entry = left_over.has_open(&session);
+    for (program, open) in [
+        (json!("clerse"), false),
+        (json!("cli"), true),
+        (json!("claude-vscode"), true),
+        (json!(7), true),
+    ] {
+        entry["entrypoint"] = program;
+        write_open(env.dir.path(), left_over.0.id(), &entry.to_string());
+        assert_eq!(is_open(&mut c, root).await, open, "{entry}");
+    }
+    entry.as_object_mut().unwrap().remove("entrypoint");
+    write_open(env.dir.path(), left_over.0.id(), &entry.to_string());
+    assert!(is_open(&mut c, root).await, "an entry that names none");
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_read_says_nothing_of_a_terminal() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "one").await;
+    let session = sid_of(&c.nodes(pid).await, reply);
+    let (half, whole) = (Terminal::start(), Terminal::start());
+    write_open(env.dir.path(), half.0.id(), "{\"pid\": 7, \"sess");
+    assert!(!is_open(&mut c, root).await);
+    let entry = whole.has_open(&session).to_string();
+    write_open(env.dir.path(), whole.0.id(), &entry);
+    assert!(is_open(&mut c, root).await, "the other one is seen");
+}
+
+#[tokio::test]
+async fn a_branch_is_open_elsewhere_by_its_own_session() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let first = c.turn(root, "one").await;
+    let last = c.turn(first, "two").await;
+    let draft = draft_below(&mut c, pid, first).await;
+    let (branch, of_branch) = c.turn_with(draft, "another way", json!({})).await;
+    let nodes = c.nodes(pid).await;
+    let terminal = Terminal::start();
+    for (reply, open) in [(last, [true, false]), (of_branch, [false, true])] {
+        let entry = terminal.has_open(&sid_of(&nodes, reply)).to_string();
+        write_open(env.dir.path(), 7, &entry);
+        let is = [is_open(&mut c, root).await, is_open(&mut c, branch).await];
+        assert_eq!(is, open);
+    }
+}
+
+#[tokio::test]
+async fn a_window_without_a_claude_session_has_no_line_and_is_not_open_elsewhere() {
+    let mut env = Env::new("allow").await;
+    let codex = codex_chats::script(&[codex_chats::START, codex_chats::SAYS_PINEAPPLE]);
+    env.codex_bin = Some(codex_chats::codex_bin(&env, &codex, ""));
+    let mut agy = agy_chats::start();
+    agy.extend(agy_chats::turn(agy_chats::ONE, 6, "hi"));
+    env.agy_bin = Some(agy_chats::agy_bin(&env, &agy, ""));
+    env.restart().await;
+    let mut c = env.client().await;
+    let (pid, empty) = c.setup(&env.proj()).await;
+    let accounts = c.call("account.list", json!({})).await;
+    let account = |driver: &str| {
+        let mut all = accounts.as_array().unwrap().iter();
+        all.find(|a| a["driver"] == driver).unwrap()["id"].clone()
+    };
+
+    let chat = c.new_chat(pid).await;
+    let claudes = c.turn(chat, "one").await;
+    let on = json!({"account_id": account("codex")});
+    let (_, codexs) = c.turn_with(claudes, "two", on).await;
+    let chat = c.new_chat(pid).await;
+    let on = json!({"account_id": account("antigravity")});
+    let (_, agys) = c.turn_with(chat, "hi", on).await;
+    let cleared = c.new_chat(pid).await;
+    let before_clear = c.turn(cleared, "one").await;
+    c.parked().await;
+    c.call("chat.clear", json!({"node_id": cleared})).await;
+    let chat = c.new_chat(pid).await;
+    let above = c.turn(chat, "one").await;
+    let draft = draft_below(&mut c, pid, above).await;
+    let chat = c.new_chat(pid).await;
+    let without = c.turn(chat, "one").await;
+    c.parked().await;
+
+    let nodes = c.nodes(pid).await;
+    let terminal = Terminal::start();
+    let replies = [claudes, codexs, agys, before_clear, above, without];
+    for (name, reply) in (1..).zip(replies) {
+        let entry = terminal.has_open(&sid_of(&nodes, reply)).to_string();
+        write_open(env.dir.path(), name, &entry);
+    }
+    assert!(is_open(&mut c, above).await, "the terminal is seen");
+    let forget = "UPDATE nodes SET claude_session_id = NULL WHERE id = ?1";
+    assert_eq!(env.db().change(forget, [without]), 1);
+
+    let nothing = "Nothing was said here yet, or nothing since /clear";
+    for (node, why) in [
+        (codexs, "The last reply came from Codex, not from Claude"),
+        (
+            agys,
+            "The last reply came from Antigravity, not from Claude",
+        ),
+        (empty, nothing),
+        (cleared, nothing),
+        (draft, nothing),
+        (without, "The last reply has no Claude session yet"),
+    ] {
+        let line = c.try_ask("session.line", json!({"node_id": node})).await;
+        let (code, said) = line.unwrap_err();
+        assert_eq!(code, wire_code(ErrorCode::BadRequest));
+        assert!(said.starts_with(why), "{said}");
+        assert!(!is_open(&mut c, node).await, "{why}");
+    }
+}
+
+#[tokio::test]
+async fn an_agents_chat_has_no_line() {
+    let input = json!({"name": "Count", "task": "How many files?", "account": 2});
+    let lines = [init_line(), spawned::spawn_line("t1", input.clone())];
+    let env = spawned::chat(&lines, spawned::HOLD).await;
+    let mut c = env.client().await;
+    let child = [init_line(), result_line("Three.")];
+    spawned::second_account(&env, &mut c, &child, "").await;
+    let (_, root) = c.setup(&env.proj()).await;
+    spawned::calls(&mut c, root, "go", 1).await;
+    let mut tools = spawned::Mcp::start(&env.argv(0)).await;
+    let agent = tools.spawn(&input).await.unwrap();
+    spawned::ended(&mut c, agent).await;
+    let [task, reply] = spawned::chat_of(&mut c, agent).await;
+    assert!(reply.claude_session_id.is_some(), "only the rule is left");
+    for node in [task.id, reply.id] {
+        let line = c.try_ask("session.line", json!({"node_id": node})).await;
+        let (code, said) = line.unwrap_err();
+        assert_eq!(code, wire_code(ErrorCode::BadRequest));
+        assert!(said.contains("belongs to an agent"), "{said}");
+    }
+}
+
+#[tokio::test]
+async fn a_session_is_asked_for_by_a_known_chat_on_an_open_connection() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let first = c.turn(root, "one").await;
+    c.turn(first, "two").await;
+    let draft = draft_below(&mut c, pid, first).await;
+    let (branch, deleted) = c.turn_with(draft, "another way", json!({})).await;
+    c.parked().await;
+    c.call("node.delete", json!({"node_id": branch})).await;
+    let mut stranger = env.stranger().await;
+    for method in ["session.line", "session.elsewhere"] {
+        for node in [deleted, branch, 999] {
+            let answer = c.try_ask(method, json!({"node_id": node})).await;
+            let (code, said) = answer.unwrap_err();
+            assert_eq!(code, wire_code(ErrorCode::NotFound), "{said}");
+        }
+        let ask = json!({"node_id": root});
+        c.ask(method, ask.clone()).await;
+        let answer = stranger.try_ask(method, ask).await;
+        assert_eq!(answer.unwrap_err().0, wire_code(ErrorCode::NotAllowed));
+    }
 }

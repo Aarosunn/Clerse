@@ -9,7 +9,7 @@ use crate::features::folder::{self, Folder};
 use crate::features::repos::Look;
 use crate::features::{
     accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, describe,
-    files, inbox, mode, projects, repos, saved_prompts, session_files, shells, usage,
+    files, inbox, mode, projects, repos, saved_prompts, session_files, session_line, shells, usage,
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
@@ -330,7 +330,9 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ToolOutput { .. }
         | Call::ChatGetMode { .. }
         | Call::ProjectFiles { .. }
-        | Call::SessionList { .. } => true,
+        | Call::SessionList { .. }
+        | Call::SessionLine { .. }
+        | Call::SessionElsewhere { .. } => true,
         Call::ProjectAdd { .. }
         | Call::ProjectCreate { .. }
         | Call::ProjectUpdate { .. }
@@ -768,6 +770,12 @@ fn answer(
             let find = async move { session_files::find(&app_c, project_id).await };
             spawn_late(app, id, late, find, |app, found| {
                 to_value(found.unknown_to(&app.store).map_err(internal)?)
+            });
+            None
+        }
+        Call::SessionElsewhere { node_id } => {
+            spawn_async_response(app, id, late, async move {
+                (session_line::elsewhere(&app_c, node_id).await).and_then(to_value)
             });
             None
         }
@@ -1633,6 +1641,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             account_id,
         } => to_value(mode::set_mode(app, node_id, mode, account_id)?),
         Call::ChatGetMode { node_id } => to_value(mode::get_mode(app, node_id)?),
+        Call::SessionLine { node_id } => to_value(session_line::line(app, node_id)?),
         Call::ChatClear { node_id } => to_value(clear::clear_window(app, node_id)?),
         Call::DaemonVersion { tells_user, .. } => to_value(DaemonVersion {
             version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -1676,6 +1685,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         | Call::RepoAdd { .. }
         | Call::RepoRemove { .. }
         | Call::SessionList { .. }
+        | Call::SessionElsewhere { .. }
         | Call::ShellStop { .. }
         | Call::NodeDelete { .. }
         | Call::NodeRestore { .. }

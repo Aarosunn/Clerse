@@ -38,6 +38,10 @@ pub(crate) fn projects_dir(default: &Path, config_dir: Option<&str>) -> PathBuf 
     config_dir.map_or_else(|| default.to_owned(), |d| Path::new(d).join("projects"))
 }
 
+pub(crate) fn login_folder(projects: &Path) -> &Path {
+    projects.parent().unwrap_or(projects)
+}
+
 /// The folder of a project in Claude's transcripts. Recorded: `cwd` and `memory_paths` in
 /// `dev/fixtures/claude/session_clear.ndjson`.
 pub(crate) fn cwd_key(cwd: &str) -> String {
@@ -234,8 +238,7 @@ pub(crate) fn unused_session_path(
     needed: &HashSet<String>,
 ) -> Result<PathBuf, NoSessionPath> {
     let path = checked_session_path(root, key, session_id, part, needed)?;
-    let login_folder = root.parent().unwrap_or(root);
-    match others_with_session_open(login_folder, session_id, &[]) {
+    match others_with_session_open(login_folder(root), session_id, &[]) {
         Ok(others) if others.is_empty() => Ok(path),
         Ok(_) => Err(NoSessionPath::InUse),
         Err(e) => Err(NoSessionPath::Refused {
