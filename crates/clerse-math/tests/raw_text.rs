@@ -341,3 +341,59 @@ fn words_pasted_behind_a_power_stay_out_of_it() {
     undone.redo();
     assert_eq!(undone.text(), "\\(x^2\\) is the area");
 }
+
+#[test]
+fn a_pasted_bracket_closes_the_one_opened_before_the_power() {
+    for (keys, text, saved) in [
+        ("(the area x^2", ") is big", "(the area \\(x^2\\)) is big"),
+        ("(the area x^2", "), which", "(the area \\(x^2\\)), which"),
+        ("(the area x^2", ")", "(the area \\(x^2\\))"),
+        ("[the area x^2", "] is", "[the area \\(x^2\\)] is"),
+        ("(the area x^2", "3) is", "(the area \\(x^{23}\\)) is"),
+        ("(the area x^2", "(a)) is", "(the area \\(x^{2(a)}\\)) is"),
+        (
+            "(the area x^2",
+            "sqrt(4)) is",
+            "(the area \\(x^{2\\sqrt{4}}\\)) is",
+        ),
+        ("(the area x^2", "a^3) is", "(the area \\(x^{2a^3}\\)) is"),
+        (
+            "(the area 1/x^2",
+            ") is",
+            "(the area \\(\\frac{1}{x^2}\\)) is",
+        ),
+        ("x^2 = (y^2", ") is it", "\\(x^2 = (y^2)\\) is it"),
+        ("x^2 = (y^2", "), so", "\\(x^2 = (y^2)\\), so"),
+        ("x^2 = (y^2", " + 1) is it", "\\(x^2 = (y^2 + 1)\\) is it"),
+        ("x^2 = ((y^2", ")) is it", "\\(x^2 = ((y^2))\\) is it"),
+        ("e^(x^2", ") is", "\\(e^{x^2}\\) is"),
+        ("e^(2(x^2", ")) is", "\\(e^{2(x^2)}\\) is"),
+        ("e^(2(x^2", ") + 1) is", "\\(e^{2(x^2) + 1}\\) is"),
+        ("y = sqrt(x^2", ") is", "\\(y = \\sqrt{x^2}\\) is"),
+        ("y = sqrt(2(x^2", ")) is", "\\(y = \\sqrt{2(x^2)}\\) is"),
+        ("x^2", ") is", "\\(x^{2)}\\) is"),
+        ("(a) x^2", ") is", "(a) \\(x^{2)}\\) is"),
+    ] {
+        let mut editor = typed(keys);
+        editor.paste(text);
+        assert_eq!(editor.text(), saved, "{keys} + {text:?}");
+        let by_hand = typed(&format!("{keys}{text}"));
+        assert_eq!(by_hand.text(), saved, "{keys}{text} typed by hand");
+    }
+    let mut closed = Editor::load("\\((x^2)\\)");
+    closed.place(
+        clerse_math::cursor::Cursor::top(0)
+            .enter(0, clerse_math::node::Slot::Fence, 1)
+            .enter(1, clerse_math::node::Slot::Sup, 1),
+        false,
+    );
+    closed.paste(" + 1) is");
+    assert_eq!(closed.text(), "\\((x^2 + 1) is)\\)");
+    let mut index = typed("e^x_1");
+    index.paste("(t) is");
+    assert_eq!(index.text(), typed("e^x_1(t) is").text());
+    let mut back = typed("e^(x^2");
+    back.paste(") is");
+    back.backspace();
+    assert_eq!(back.text(), "\\(e^{x^2}\\) i");
+}
