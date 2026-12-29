@@ -1,6 +1,6 @@
 use super::figure_btw::{ASKED, answer, ask, model, says, seven, with_card};
-use super::figures::open_with;
-use super::live_files::rows_inside;
+use super::figures::{made, open_with};
+use super::live_files::{rows_inside, rows_with_places};
 use super::*;
 use crate::fixtures::figures::{FILTER, TREE};
 use crate::viewer::view_win;
@@ -117,6 +117,30 @@ fn an_answer_shows_its_figure_and_no_source(cx: &mut TestAppContext) {
         drag_by(cx, on_it, point(px(1200.), px(-100.)));
         assert_eq!(goes_out(&wb, cx), [], "it cannot be dragged out");
         assert_eq!(answered(cx), drawn, "{place:?}");
+    }
+}
+
+#[gpui::test]
+fn a_pinned_answer_draws_the_figure_the_popup_draws(cx: &mut TestAppContext) {
+    let pinned = |place| match place {
+        In::Answer => "btw-pin",
+        In::History => "btw-pin-note",
+    };
+    for place in BOTH {
+        let (wb, cx) = popup(place, of_chat(5, NodeStatus::Done, NUMBERS), cx);
+        goes_out(&wb, cx);
+        click_on(cx, pinned(place));
+        let calls = goes_out(&wb, cx);
+        let item = made(&wb, cx, &calls[0]);
+        assert_eq!(item.text, Some(format!("{ASKED}\n\n{NUMBERS}")));
+        let r = rect_of(&wb, cx, view_win(9));
+        wb.update(cx, |t, _| t.camera.pan = point(900. - r.x, 100. - r.y));
+        opened(cx);
+        let rows = rows_with_places(sel(format!("win-{}", view_win(9))), cx);
+        let rows: Vec<_> = rows.into_iter().map(|(_, row)| row).collect();
+        let asked = ASKED.replace(' ', "");
+        let drawn = [&asked, "Asatree:", "Numbers", "8", "310", "Thatisall."];
+        assert_eq!(rows, drawn, "{place:?}");
     }
 }
 

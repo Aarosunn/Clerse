@@ -44,6 +44,7 @@ mod live_files;
 mod motion_off;
 mod new_canvas;
 mod new_parts;
+mod note_figures;
 mod notes;
 mod outline;
 mod outputs;
