@@ -396,3 +396,64 @@ fn the_words_on_a_card_stay_when_the_field_of_another_opens(cx: &mut TestAppCont
     }
     assert_eq!(responses(&sent(&wb, cx)), []);
 }
+
+fn types(cx: &mut VisualTestContext, text: &str) {
+    for c in text.chars() {
+        cx.executor().advance_clock(Duration::from_millis(120));
+        types_at_once(cx, c.encode_utf8(&mut [0; 4]));
+    }
+}
+
+fn types_at_once(cx: &mut VisualTestContext, text: &str) {
+    for c in text.chars() {
+        let keystroke = gpui::Keystroke {
+            key: if c == ' ' { "space".into() } else { c.into() },
+            key_char: Some(c.into()),
+            ..Default::default()
+        };
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(gpui::KeyUpEvent { keystroke });
+        draw(cx);
+    }
+}
+
+fn waits_beside(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = three_windows(cx);
+    comes(&wb, cx, at("old", 2));
+    select(&wb, cx, 7);
+    pause(&wb, cx);
+    (wb, cx)
+}
+
+fn only_a_pause_gives_the_card_its_keys(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    assert_eq!(responses(&sent(wb, cx)), []);
+    assert_eq!(selected(wb, cx), Some(1), "the card is shown");
+    pause(wb, cx);
+    cx.simulate_keystrokes("y");
+    assert_eq!(responses(&sent(wb, cx)), to("old", Decision::Allow));
+}
+
+#[gpui::test]
+fn a_sentence_typed_beside_the_chat_that_waits_answers_nothing(cx: &mut TestAppContext) {
+    for sentence in ["too many", "to zoom room"] {
+        let (wb, cx) = waits_beside(cx);
+        types(cx, sentence);
+        only_a_pause_gives_the_card_its_keys(&wb, cx);
+    }
+}
+
+#[gpui::test]
+fn a_window_that_hangs_makes_no_pause_in_the_typing(cx: &mut TestAppContext) {
+    for (before, after) in [("t", "ya"), ("too", " many")] {
+        let (wb, cx) = waits_beside(cx);
+        types(cx, before);
+        let clock = cx.dispatcher.scheduler().clock();
+        clock.advance(Duration::from_secs(1));
+        types_at_once(cx, after);
+        only_a_pause_gives_the_card_its_keys(&wb, cx);
+    }
+}
