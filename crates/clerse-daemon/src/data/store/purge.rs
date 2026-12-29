@@ -1,6 +1,6 @@
 use super::asides::without_words;
 use super::erased_plans::{ROOT_BRANCHES, empty_log, forget_plans_no_card_shows};
-use super::views::calls_shown;
+use super::views::{calls_shown, count_new_items};
 use super::{DbResult, Store, is_hidden_db, save_node_on, to_json};
 use clerse_protocol::{AsideId, NodeContent, NodeId, ToolCall, ViewId};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -335,9 +335,7 @@ impl Store {
         forget_plans_no_card_shows(&mut tx)?;
         tx.commit()?;
         self.forget_unsaved(&nodes, &asides);
-        for &id in &rewritten_cards {
-            *view_changes.entry(id).or_default() += 1;
-        }
+        count_new_items(&mut view_changes, &rewritten_cards);
         wiped.extend(asides);
         empty_log(&db)?;
         Ok(Some(Erased { rewritten_cards }))
@@ -403,9 +401,7 @@ impl Store {
         )?;
         let nodes = tx.execute("DELETE FROM nodes WHERE id IN purge", [])?;
         tx.commit()?;
-        for &id in &rewritten_cards {
-            *view_changes.entry(id).or_default() += 1;
-        }
+        count_new_items(&mut view_changes, &rewritten_cards);
         Ok(Purged {
             rows: nodes + asides,
             rewritten_cards,

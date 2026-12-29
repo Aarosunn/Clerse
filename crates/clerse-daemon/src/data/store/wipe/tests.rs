@@ -1602,7 +1602,7 @@ fn the_walks_of_a_wipe_use_an_index() {
         clear::WINDOW_UP.to_owned(),
         clear::WINDOW_DOWN.to_owned(),
     ];
-    let consts = [KEEP_BRANCH, HANG_UNDER, REJOIN];
+    let consts = [KEEP_BRANCH, HANG_UNDER, REJOIN, KEEP_CARDS];
     let uses = USES.map(|(_, sql)| sql);
     let consts = (consts.iter().chain(&TAKE_WINDOW).chain(&COPY_SETTINGS))
         .chain(&TAKE_CARDS)

@@ -1,5 +1,5 @@
 use super::open_sessions::others_with_session_open;
-use super::{accounts, canvas_chats, chat, inbox, mode, saved_prompts, transcripts};
+use super::{accounts, canvas_chats, chat, inbox, mode, saved_prompts, transcripts, views};
 use crate::App;
 use crate::data::store::{Moved, now_ms};
 use crate::drivers::process::guard;
@@ -161,6 +161,7 @@ fn announce(
         chats: chats.into_iter().collect(),
         canvases: moved.layouts.clone(),
     });
+    views::announce(app, moved.cards.iter().copied());
     for canvas in canvases {
         canvas_chats::announce(app, *canvas)?;
     }
