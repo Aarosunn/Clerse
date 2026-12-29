@@ -268,7 +268,8 @@ impl ThreadWindow {
                         ui::markdown_shared(blocks.clone(), size)
                             .agent(agent)
                             .fade(self.fade_of(i))
-                            .kept(column.unwrap_or(self.body_width()), *streaming)
+                            .kept(column.unwrap_or(self.body_width()))
+                            .growing(*streaming)
                             .figures((self.draws_figures).then(|| {
                                 crate::figures::of_row(&self.figures, row_key, *streaming)
                             }))

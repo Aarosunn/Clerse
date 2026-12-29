@@ -307,7 +307,7 @@ impl Workbench {
         Some(mini)
     }
 
-    pub(super) fn draws_figures(&self) -> bool {
+    pub(crate) fn draws_figures(&self) -> bool {
         (self.live_ref()).is_none_or(|l| l.model.figures.unwrap_or(true))
     }
 
