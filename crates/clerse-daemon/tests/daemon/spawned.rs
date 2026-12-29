@@ -348,7 +348,7 @@ async fn the_fourth_is_refused_and_turn_slots_are_free() {
         ids.push(mcp.spawn(&task(n)).await.unwrap());
     }
     let full = mcp.spawn(&task(3)).await.unwrap_err();
-    assert!(full.contains("3 agents run already"), "{full}");
+    assert!(full.contains("3 agents run already in this chat"), "{full}");
     assert_eq!(agents(&mut c, root).await.len(), 3, "nothing was stored");
     let work = c.call("daemon.version", json!({})).await;
     assert_eq!((&work["turns"], &work["agents"]), (&json!(1), &json!(3)));
@@ -356,7 +356,13 @@ async fn the_fourth_is_refused_and_turn_slots_are_free() {
     let two = json!({"scope": "global", "key": "max_concurrent_turns", "value": 2});
     c.call("settings.set", two).await;
     let other = c.new_chat(pid).await;
-    c.start(other, "hi").await.unwrap();
+    calls(&mut c, other, "hi", 5).await;
+    let mut others = Mcp::start(&env.argv(1)).await;
+    for n in 0..3 {
+        others.spawn(&task(n)).await.unwrap();
+    }
+    let full = others.spawn(&task(3)).await.unwrap_err();
+    assert!(full.contains("3 agents run already in this chat"), "{full}");
     let third = c.new_chat(pid).await;
     let busy = c.start(third, "hi").await.unwrap_err();
     assert_eq!(busy.0, "busy");
@@ -857,43 +863,48 @@ async fn a_btws_key_starts_nothing() {
 
 #[tokio::test]
 async fn with_no_agents_allowed_no_chat_has_the_tools() {
-    let env = Env::synthetic(&[init_line(), result_line("ok")]).await;
-    let mut c = env.client().await;
-    let (_, root) = c.setup(&env.proj()).await;
-    for action in ["write", "open", "branch"] {
-        setting(&mut c, &format!("agents_may_{action}"), json!(false)).await;
+    for limit in ["max_agents", "max_agents_per_chat"] {
+        let env = Env::synthetic(&[init_line(), result_line("ok")]).await;
+        let mut c = env.client().await;
+        let (_, root) = c.setup(&env.proj()).await;
+        for action in ["write", "open", "branch"] {
+            setting(&mut c, &format!("agents_may_{action}"), json!(false)).await;
+        }
+        let first = c.turn(root, "one").await;
+        assert!(env.argv(0).contains("--mcp-config"));
+        setting(&mut c, limit, json!(0)).await;
+        let second = c.turn(first, "two").await;
+        assert_eq!(spawns(&env), 2, "{limit}: the process that has them stays");
+        assert!(!env.argv(1).contains("--mcp-config"), "{limit}");
+        setting(&mut c, limit, Value::Null).await;
+        setting(&mut c, "agents_may_start", json!(false)).await;
+        c.turn(second, "three").await;
+        let mut mcp = Mcp::start(&env.argv(2)).await;
+        let tools = mcp.ask("tools/list", json!({})).await.unwrap();
+        let tools = tools["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 1, "what was started before can be collected");
+        assert_eq!(tools[0]["name"], "agent_result");
     }
-    let first = c.turn(root, "one").await;
-    assert!(env.argv(0).contains("--mcp-config"));
-    setting(&mut c, "max_agents", json!(0)).await;
-    let second = c.turn(first, "two").await;
-    assert_eq!(spawns(&env), 2, "the process that has them is not used");
-    assert!(!env.argv(1).contains("--mcp-config"));
-    setting(&mut c, "max_agents", Value::Null).await;
-    setting(&mut c, "agents_may_start", json!(false)).await;
-    c.turn(second, "three").await;
-    let mut mcp = Mcp::start(&env.argv(2)).await;
-    let tools = mcp.ask("tools/list", json!({})).await.unwrap();
-    let tools = tools["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 1, "what was started before can be collected");
-    assert_eq!(tools[0]["name"], "agent_result");
 }
 
 #[tokio::test]
 async fn where_no_agent_may_run_a_chat_can_still_write() {
-    let env = Env::synthetic(&[init_line(), result_line("ok")]).await;
-    let mut c = env.client().await;
-    let (_, root) = c.setup(&env.proj()).await;
-    setting(&mut c, "max_agents", json!(0)).await;
-    c.turn(root, "one").await;
-    let mut mcp = Mcp::start(&env.argv(0)).await;
-    let tools = mcp.ask("tools/list", json!({})).await.unwrap();
-    let names = tools["tools"].as_array().unwrap().iter();
-    let names: Vec<_> = names.map(|tool| tool["name"].as_str().unwrap()).collect();
-    assert_eq!(
-        names,
-        ["send_message", "open_chat", "branch_chat", "agent_result"]
-    );
+    for limit in ["max_agents", "max_agents_per_chat"] {
+        let env = Env::synthetic(&[init_line(), result_line("ok")]).await;
+        let mut c = env.client().await;
+        let (_, root) = c.setup(&env.proj()).await;
+        setting(&mut c, limit, json!(0)).await;
+        c.turn(root, "one").await;
+        let mut mcp = Mcp::start(&env.argv(0)).await;
+        let tools = mcp.ask("tools/list", json!({})).await.unwrap();
+        let names = tools["tools"].as_array().unwrap().iter();
+        let names: Vec<_> = names.map(|tool| tool["name"].as_str().unwrap()).collect();
+        assert_eq!(
+            names,
+            ["send_message", "open_chat", "branch_chat", "agent_result"],
+            "{limit}"
+        );
+    }
 }
 
 const LATER: &str = "I've started a subagent and report when it is done.";
