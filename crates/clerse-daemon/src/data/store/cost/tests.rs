@@ -1,5 +1,10 @@
 use super::*;
-use clerse_protocol::{EndReason, ItemState, NodeContent, NodeStatus, Role, TurnUsage};
+use crate::features::session_messages::{
+    SessionMessage, SessionMessages, SessionReply, SessionSaid,
+};
+use clerse_protocol::{
+    EndReason, FIRST_ACCOUNT, ItemState, NodeContent, NodeStatus, Role, TurnUsage,
+};
 use jiff::Timestamp;
 use jiff::tz::{Offset, TimeZone};
 
@@ -974,4 +979,122 @@ fn a_wiped_chat_is_named_so_in_the_costs() {
     store.wipe(chat, 1).unwrap().unwrap();
     assert!(store.erase_chat(chat).unwrap().is_some());
     assert_named("Wiped chat", "erased");
+}
+
+fn typed(at: i64, text: &str) -> SessionMessage {
+    SessionMessage {
+        uuid: Some(format!("{text}-{at}")),
+        at: Some(at),
+        entrypoint: Some("cli".into()),
+        said: SessionSaid::Person {
+            text: text.into(),
+            attachments: vec![],
+        },
+    }
+}
+
+fn answered(at: i64) -> SessionMessage {
+    let content = NodeContent {
+        text: "ok".into(),
+        model: Some("terminal".into()),
+        usage: Some(tokens(1_000, 500)),
+        ..Default::default()
+    };
+    SessionMessage {
+        said: SessionSaid::Reply(Box::new(SessionReply {
+            content,
+            ..Default::default()
+        })),
+        ..typed(at, "answer")
+    }
+}
+
+fn tokens(input_tokens: u64, output_tokens: u64) -> TurnUsage {
+    TurnUsage {
+        input_tokens,
+        output_tokens,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 0,
+    }
+}
+
+#[test]
+fn only_what_clerse_ran_itself_counts_in_a_chat_opened_from_a_session_file() {
+    let (_dir, store) = open_store();
+    let p = store.add_project("/p", "p").unwrap().id;
+    let now = 20_795 * DAY_MS + DAY_MS / 2;
+    let turn = |parent, prompt, cost_usd, usage| {
+        let spec = TurnSpec {
+            parent,
+            prompt,
+            title: None,
+            cost_usd,
+            session_cost_usd: None,
+            model: Some("ours"),
+            usage,
+            created_at: now,
+        };
+        insert_turn(&store, p, spec)
+    };
+    turn(None, "before", Some(4.0), Some(tokens(10, 20)));
+    let reports = || [1, 30].map(|days| store.cost_report(days, &at(now, TimeZone::UTC)).unwrap());
+    let before = reports();
+
+    let old = [90, 3].map(|days| now - days * DAY_MS);
+    let read = old
+        .into_iter()
+        .flat_map(|at| [typed(at, "one"), answered(at)]);
+    let read = read.chain([typed(now, "two")]).collect();
+    (store.open_session(p, FIRST_ACCOUNT, "session", None, read)).unwrap();
+    assert_eq!(reports(), before, "opened");
+
+    let nodes = store.list_visible_nodes(p).unwrap();
+    let tip = nodes.iter().map(|n| n.id).max().unwrap();
+    let head = store.window_head(tip).unwrap().unwrap();
+    let end = store.session_end(tip).unwrap().unwrap();
+    let read = SessionMessages {
+        grown: vec![],
+        new: vec![
+            answered(now + 1),
+            typed(now + 2, "three"),
+            answered(now + 3),
+        ],
+        left: vec![],
+        something_missing: false,
+        read_up_to: None,
+    };
+    store.add_to_session(&end, read).unwrap();
+    let tip = store.line_tip(head).unwrap().unwrap();
+    assert_eq!(store.window_line_ids(head).unwrap().len(), 8);
+    assert_eq!(reports(), before, "read before a send");
+
+    let known = turn(Some(tip), "four", Some(2.0), Some(tokens(1, 2)));
+    turn(Some(known), "five", None, None);
+    let mut expected = before;
+    for report in &mut expected {
+        report.total_usd += 2.0;
+        report.turns_without_cost += 1;
+        report.days.last_mut().unwrap().usd += 2.0;
+        let sum = report.tokens.as_mut().unwrap();
+        (sum.input_uncached, sum.output) = (11, 22);
+        let model = &mut report.by_model[0];
+        (model.usd, model.tokens) = (6.0, Some(33));
+        let canvas = &mut report.by_canvas[0];
+        (canvas.chats, canvas.usd, canvas.tokens) = (2, 6.0, Some(33));
+        report.by_chat.push(CostChat {
+            root_node: head,
+            name: "one".into(),
+            usd: 2.0,
+            tokens: Some(3),
+            ..report.by_chat[0].clone()
+        });
+    }
+    assert_eq!(reports(), expected, "two replies of our own");
+
+    store.wipe(head, 1).unwrap().unwrap();
+    assert!(store.erase_chat(head).unwrap().is_some());
+    for report in &mut expected {
+        report.by_chat[1].name = "Wiped chat".into();
+    }
+    assert_eq!(reports(), expected, "erased");
 }

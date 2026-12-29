@@ -2468,6 +2468,20 @@ fn session_list_and_its_record_round_trip() {
 }
 
 #[test]
+fn a_session_is_opened_by_its_id_and_its_replies_say_where_they_are_from() {
+    let request = json!({"id": 5, "method": "session.open", "params": {"project_id": 7,
+        "account_id": 2, "session_id": "11111111-1111-4111-8111-111111111111"}});
+    let read: Request = serde_json::from_value(request.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), request);
+
+    let from_file = json!({"text": "", "from_session_file": true});
+    let read: NodeContent = serde_json::from_value(from_file.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), from_file);
+    let ours = serde_json::to_value(NodeContent::default()).unwrap();
+    assert_eq!(ours, json!({"text": ""}));
+}
+
+#[test]
 fn the_calls_for_the_session_of_a_window_round_trip() {
     for method in ["session.line", "session.elsewhere"] {
         let request = json!({"id": 5, "method": method, "params": {"node_id": 7}});
