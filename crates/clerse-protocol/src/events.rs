@@ -5,7 +5,7 @@ use crate::records::{
     AccountId, Agent, AgentId, AllowRule, Aside, AsideId, CanvasChats, ChatInbox, ChatRepos,
     Collection, Compaction, EndReason, FilePatch, FolderAnswered, Node, NodeId, PermissionMode,
     PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, SavedPrompt, Shell,
-    SlashCommand, ToolCall, ToolKind, ToolStop, View, ViewId,
+    SlashCommand, ToolCall, ToolKind, ToolStop, View, ViewId, WipeId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -235,6 +235,15 @@ pub enum Event {
     ChatCleared {
         node_id: NodeId,
         session_epoch: u32,
+    },
+    ChatWiped {
+        wipe_id: WipeId,
+        project_id: ProjectId,
+        node_id: NodeId,
+        heir_id: NodeId,
+        undone: bool,
+        chats: Vec<NodeId>,
+        canvases: Vec<ProjectId>,
     },
     AgentUpdated {
         agent: Agent,

@@ -2373,6 +2373,74 @@ fn chat_nodes_and_its_record_round_trip() {
 }
 
 #[test]
+fn the_calls_of_a_wipe_and_their_records_round_trip() {
+    for (method, params, call) in [
+        (
+            "chat.wipe",
+            json!({"node_id": 7}),
+            Call::ChatWipe { node_id: 7 },
+        ),
+        (
+            "chat.unwipe",
+            json!({"wipe_id": 3}),
+            Call::ChatUnwipe { wipe_id: 3 },
+        ),
+        ("wipe.list", json!({}), Call::WipeList {}),
+    ] {
+        let request = json!({"id": 5, "method": method, "params": params});
+        let read = parse(request.clone());
+        assert_eq!(read.call, call);
+        assert_eq!(serde_json::to_value(&read).unwrap(), request);
+    }
+
+    let wiped = Wiped {
+        wipe_id: 3,
+        heir_id: 9,
+    };
+    let wire = json!({"wipe_id": 3, "heir_id": 9});
+    assert_eq!(serde_json::to_value(wiped).unwrap(), wire);
+    assert_eq!(serde_json::from_value::<Wiped>(wire).unwrap(), wiped);
+
+    let mut waits = WaitingWipe {
+        wipe_id: 3,
+        node_id: 7,
+        heir_id: 9,
+        project_id: 1,
+        title: None,
+        wiped_at: 1_000,
+        erase_at: 2_000,
+    };
+    let mut wire = json!({"wipe_id": 3, "node_id": 7, "heir_id": 9, "project_id": 1,
+        "wiped_at": 1_000, "erase_at": 2_000});
+    for title in [None, Some("Harbour")] {
+        waits.title = title.map(str::to_owned);
+        if let Some(title) = title {
+            wire["title"] = json!(title);
+        }
+        assert_eq!(serde_json::to_value(&waits).unwrap(), wire);
+        let read: WaitingWipe = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(read, waits);
+    }
+}
+
+#[test]
+fn the_event_of_a_wipe_holds_numbers_only() {
+    let event = Event::ChatWiped {
+        wipe_id: 3,
+        project_id: 1,
+        node_id: 7,
+        heir_id: 9,
+        undone: false,
+        chats: vec![8, 9],
+        canvases: vec![1, 2],
+    };
+    let wire = json!({"event": "chat_wiped", "wipe_id": 3, "project_id": 1, "node_id": 7,
+        "heir_id": 9, "undone": false, "chats": [8, 9], "canvases": [1, 2]});
+    assert_eq!(serde_json::to_value(&event).unwrap(), wire);
+    assert_eq!(serde_json::from_value::<Event>(wire).unwrap(), event);
+}
+
+#[test]
 fn session_list_and_its_record_round_trip() {
     let request = json!({"id": 5, "method": "session.list", "params": {"project_id": 7}});
     let read = parse(request.clone());

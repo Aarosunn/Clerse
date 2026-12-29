@@ -910,7 +910,7 @@ fn says_more(app: &App, reply: NodeId, session_epoch: u32) -> [NodeId; 2] {
 }
 
 fn wipe(app: &App, head: NodeId) -> NodeId {
-    app.store.wipe(head, 1_000).unwrap().unwrap().heir
+    app.store.wipe(head, 1_000).unwrap().unwrap().wipe.heir
 }
 
 #[tokio::test]

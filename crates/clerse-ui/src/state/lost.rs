@@ -502,7 +502,8 @@ impl Model {
             | Call::ProjectFiles { .. }
             | Call::SessionList { .. }
             | Call::SessionLine { .. }
-            | Call::SessionElsewhere { .. } => return None,
+            | Call::SessionElsewhere { .. }
+            | Call::WipeList {} => return None,
             Call::TurnSend { .. }
             | Call::TurnResend { .. }
             | Call::AsideAsk { .. }
@@ -550,6 +551,8 @@ impl Model {
             Call::TurnCancel { .. } => "stop",
             Call::TurnRestore { .. } => "bring back a message",
             Call::ChatClear { .. } => "/clear",
+            Call::ChatWipe { .. } => "wipe a chat",
+            Call::ChatUnwipe { .. } => "bring back a wiped chat",
             Call::ChatDescribe { .. } => "write a description",
             Call::ReplyUpdate { .. } => "change what a reply shows",
             Call::BranchCreate { .. } => "new branch",

@@ -967,9 +967,9 @@ fn a_wiped_chat_is_named_so_in_the_costs() {
     assert_named("the old title", "before");
     store.wipe(branch, 1).unwrap().unwrap();
     assert_named("the old title", "its branch is wiped");
-    let wipe = store.wipe(chat, 1).unwrap().unwrap();
+    let wipe = store.wipe(chat, 1).unwrap().unwrap().wipe;
     assert_named("Wiped chat", "it waits");
-    assert_eq!(store.unwipe(wipe.id).unwrap(), Some(Ok(chat)));
+    assert!(store.unwipe(wipe.id).unwrap().unwrap().is_ok());
     assert_named("the old title", "after Undo");
     store.wipe(chat, 1).unwrap().unwrap();
     assert!(store.erase_chat(chat).unwrap().is_some());

@@ -39,3 +39,4 @@ pub(crate) mod transcripts;
 pub(crate) mod trash;
 pub(crate) mod usage;
 pub(crate) mod views;
+pub(crate) mod wipe;

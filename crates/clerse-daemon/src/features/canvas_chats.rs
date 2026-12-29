@@ -267,7 +267,7 @@ pub(crate) fn announce_around(app: &App, node: NodeId) -> Result<(), RpcError> {
     Ok(())
 }
 
-fn announce(app: &App, project: ProjectId) -> Result<CanvasChats, RpcError> {
+pub(crate) fn announce(app: &App, project: ProjectId) -> Result<CanvasChats, RpcError> {
     let canvas = list(app, project)?;
     let told = canvas.clone();
     app.emit_to_all(Event::CanvasChatsUpdated { canvas: told });
