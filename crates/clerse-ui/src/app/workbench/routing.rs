@@ -208,9 +208,6 @@ impl Workbench {
         let Some(mut r) = (self.scene.windows.iter().find(|w| w.id == win)).map(|w| w.rect) else {
             return;
         };
-        if self.scene.is_expanded() {
-            return;
-        }
         let cam = self.target_camera();
         let (beside, above) = crate::canvas::camera::REVEAL_SPARE;
         let fits = r.w * cam.zoom + beside <= canvas.w && r.h * cam.zoom + above <= canvas.h;
@@ -230,6 +227,18 @@ impl Workbench {
                 h: f32::from(at.size.height) / drawn.zoom,
             };
         }
+        self.bring_into_view(r, canvas);
+    }
+
+    pub(crate) fn bring_into_view(
+        &mut self,
+        r: crate::canvas::scene::Rect,
+        canvas: crate::canvas::scene::Rect,
+    ) {
+        if self.scene.is_expanded() {
+            return;
+        }
+        let cam = self.target_camera();
         let pan = (cam.pan.x, cam.pan.y);
         let by = crate::canvas::camera::reveal(r, pan, cam.zoom, canvas, self.scene.minimap);
         if by != (0., 0.) {

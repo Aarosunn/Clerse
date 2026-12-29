@@ -224,7 +224,7 @@ impl Workbench {
             return;
         };
         let (note, Some(focus)) = (note.clone(), note.read(cx).note_focus(cx)) else {
-            return;
+            return self.show_note_not_drawn(win);
         };
         self.focus_note = None;
         let view = viewer::view_of_win(win);
@@ -244,6 +244,15 @@ impl Workbench {
             cx.notify();
         }
         window.focus(&focus, cx);
+    }
+
+    fn show_note_not_drawn(&mut self, win: WinId) {
+        let note = self.scene.windows.iter().find(|w| w.id == win);
+        if let (Some(r), Some(canvas)) = (note.map(|w| w.rect), self.last_canvas)
+            && self.section_fit.is_none()
+        {
+            self.bring_into_view(r, canvas);
+        }
     }
 
     pub(crate) fn turn_note(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
@@ -314,6 +323,7 @@ impl Workbench {
         let Source::Live(l) = &mut self.source else {
             return;
         };
+        let mut asked = false;
         match make(&l.model, l.model.live_selected()) {
             Ok(calls) => {
                 let is_note =
@@ -323,12 +333,16 @@ impl Workbench {
                         true => l.model.go_to_new(call, String::new()),
                         false => vec![call],
                     };
+                    asked |= !calls.is_empty();
                     l.send_all(calls);
                 }
             }
             Err(e) => l.model.set_error(e),
         }
         l.dirty = true;
+        if asked {
+            self.leave_full_screen(cx);
+        }
         cx.notify();
     }
 

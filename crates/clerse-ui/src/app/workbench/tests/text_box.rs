@@ -457,6 +457,15 @@ fn new_note_in_full_screen_shows_the_note_and_it_takes_the_words(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn a_note_that_cannot_be_made_leaves_the_chat_in_full_screen(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    super::expand::full_screen(&wb, cx);
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.connected = false);
+    asks_for_a_note(&wb, cx);
+    assert!(wb.read_with(cx, |t, _| t.scene.expanded.is_some()));
+}
+
+#[gpui::test]
 fn a_new_note_is_the_one_its_answer_names(cx: &mut TestAppContext) {
     for own_first in [false, true] {
         let (wb, cx) = open_said(cx);
