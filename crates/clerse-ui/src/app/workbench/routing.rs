@@ -476,11 +476,11 @@ impl Workbench {
     }
 
     fn typing(&self, window: &Window, cx: &App) -> bool {
+        let field_on_canvas =
+            self.renaming.is_some() || self.about_edit.is_some() || self.perm_reply.is_some();
         self.input.read(cx).focus.is_focused(window)
             || self.path_input.read(cx).focus.is_focused(window)
-            || self.renaming.is_some()
-            || self.about_edit.is_some()
-            || self.perm_reply.is_some()
+            || self.on_canvas() && field_on_canvas
             || self.msg_edit_focused(window, cx)
             || self.btw_focused(window, cx)
             || self.note_focused(window, cx)
