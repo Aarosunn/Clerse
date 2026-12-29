@@ -1,5 +1,5 @@
 use super::*;
-use clerse_protocol::{AccountId, Agent, Repo, Shell};
+use clerse_protocol::{AccountId, Agent, Repo, SessionNote, Shell};
 use clerse_theme::components::{self as ui, Attempts, Folder};
 use gpui::SharedString;
 use std::borrow::Cow;
@@ -629,6 +629,12 @@ fn now_on(ctx: &Ctx, n: &Node, next: Option<&Node>) -> Option<String> {
     let account = model.accounts.iter().find(|a| a.id == n.account_id);
     let name = account.map_or_else(|| "another agent".into(), |a| plain_line(&a.name));
     let reply = next.filter(|r| r.parent_id == Some(n.id));
+    let previous_note = before.and_then(|b| b.content.session_note);
+    let note = reply
+        .and_then(|r| r.content.session_note)
+        .filter(|&note| Some(note) != previous_note)
+        .and_then(session_note_words)
+        .map(str::to_string);
     let replayed = reply.and_then(|r| r.content.replayed.as_ref());
     let left_out = replayed.map_or(0, |r| r.left_out);
     let views = replayed.map_or(&[][..], |r| &r.views_left_out);
@@ -646,8 +652,26 @@ fn now_on(ctx: &Ctx, n: &Node, next: Option<&Node>) -> Option<String> {
         1 => Some(format!("linked View not sent along: {names}")),
         _ => Some(format!("linked Views not sent along: {names}")),
     };
-    let says: Vec<String> = moved.into_iter().chain(cut).chain(views).collect();
+    let says: Vec<String> = moved
+        .into_iter()
+        .chain(note)
+        .chain(cut)
+        .chain(views)
+        .collect();
     (!says.is_empty()).then(|| says.join(" \u{b7} "))
+}
+
+fn session_note_words(note: SessionNote) -> Option<&'static str> {
+    match note {
+        SessionNote::Rewound => {
+            Some("in a new session: the terminal went back to an earlier message")
+        }
+        SessionNote::StillWorks => {
+            Some("in a new session: the old one still works in the background")
+        }
+        SessionNote::Unread => Some("messages from the terminal may be missing here"),
+        SessionNote::Unknown => None,
+    }
 }
 
 fn with_coming(n: &Node) -> Cow<'_, Node> {
