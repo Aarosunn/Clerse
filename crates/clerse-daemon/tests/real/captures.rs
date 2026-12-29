@@ -878,15 +878,16 @@ fn lines_of_turn(out: &str, turns_before: usize) -> Vec<Value> {
         .collect()
 }
 
-#[tokio::test]
-#[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
-async fn real_capture_compact() {
-    const MOST_IDS: usize = 16;
+const MOST_IDS: usize = 16;
+
+struct Compacted {
+    whole: Left,
+    ended: bool,
+}
+
+async fn compact_and_cut(run: &RealRun) -> Compacted {
     const ASK: &str = "Which code words did I ask you to remember? Reply with just the words.";
-    let Some(run) = RealRun::start("real_capture_compact", 2 + MOST_IDS as u32) else {
-        return;
-    };
-    let proj = record::project(&run);
+    let proj = record::project(run);
     let args = chat_args("auto", run.model());
     let earlier = [
         "Remember the code word PINEAPPLE. Reply with exactly OK.",
@@ -894,7 +895,7 @@ async fn real_capture_compact() {
         "Tell me about the river Rhine in five sentences. Use no tool.",
         "Tell me about the river Amazon in five sentences. Use no tool.",
     ];
-    let mut chat = Direct::spawn(&run, &proj, &args);
+    let mut chat = Direct::spawn(run, &proj, &args);
     let mut ended = true;
     let mut session = String::new();
     for prompt in earlier {
@@ -914,7 +915,7 @@ async fn real_capture_compact() {
     let both = chat.turn(TURN).await;
     chat.close().await;
     ended &= compacted.ended && walnut.ended && both.ended;
-    let whole = left_by(&run, &proj, "the chat", None).await;
+    let whole = left_by(run, &proj, "the chat", None).await;
     fact("/compact: result", answer(&compacted));
     fact("the same process, two messages later", answer(&both));
     fact(
@@ -953,11 +954,11 @@ async fn real_capture_compact() {
         let mut cut = args.clone();
         cut.extend(["--resume", &session, "--fork-session"].map(str::to_owned));
         cut.extend(["--resume-session-at", uuid].map(str::to_owned));
-        let mut copy = Direct::spawn(&run, &proj, &cut);
+        let mut copy = Direct::spawn(run, &proj, &cut);
         copy.send(ASK).await;
         let turn = copy.turn(TURN).await;
         copy.close().await;
-        let copy = left_by(&run, &proj, "copy", None).await;
+        let copy = left_by(run, &proj, "copy", None).await;
         fact("cut at", (what, uuid));
         fact("cut: answer", answer(&turn));
         fact(
@@ -969,17 +970,28 @@ async fn real_capture_compact() {
         );
     }
 
-    let mut p = Direct::spawn(&run, &proj, &plain_resume_args(run.model(), &session));
+    let mut p = Direct::spawn(run, &proj, &plain_resume_args(run.model(), &session));
     p.send(ASK).await;
     let resumed = p.turn(TURN).await;
     p.close().await;
-    left_by(&run, &proj, "resumed", Some(&whole)).await;
+    left_by(run, &proj, "resumed", Some(&whole)).await;
     fact("resumed: answer", answer(&resumed));
 
+    ended &= resumed.ended;
+    Compacted { whole, ended }
+}
+
+#[tokio::test]
+#[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
+async fn real_capture_compact() {
+    let Some(run) = RealRun::start("real_capture_compact", 2 + MOST_IDS as u32) else {
+        return;
+    };
+    let Compacted { whole, ended } = compact_and_cut(&run).await;
     let saved = record::save(&run, whole.process, "compact");
     run.record();
     saved.unwrap_or_else(|e| panic!("{e}"));
-    assert!(ended && resumed.ended, "a turn did not end");
+    assert!(ended, "a turn did not end");
     assert!(
         whole
             .new
