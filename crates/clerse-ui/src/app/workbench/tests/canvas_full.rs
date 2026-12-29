@@ -64,6 +64,84 @@ fn a_chat_that_leaves_or_comes_back_moves_neither_the_view_nor_the_chat_in_it(
     }
 }
 
+fn five_chats_with_the_fourth_open(
+    cx: &mut TestAppContext,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    for id in [20, 30, 40, 50] {
+        heard(&wb, cx, said(id, None, Role::User, "a chat"));
+    }
+    wb.update(cx, |t, _| {
+        t.live_mut().unwrap().model.select(Some(40));
+        t.live_mut().unwrap().dirty = true;
+    });
+    camera_saved(&wb, cx);
+    (wb, cx)
+}
+
+fn first_chat(off_canvas: bool) -> clerse_protocol::Node {
+    let mut root = node(1, None, Role::User);
+    root.content.off_canvas = off_canvas;
+    root
+}
+
+fn look_at_the_fourth(wb: &Entity<Workbench>, cx: &mut VisualTestContext, top: f32, zoom: f32) {
+    let chat = rect_of(wb, cx, 40);
+    wb.update(cx, |t, cx| {
+        t.glide = None;
+        t.camera.zoom = zoom;
+        t.camera.pan = point(500. - chat.x * zoom, top - chat.y * zoom);
+        cx.notify();
+    });
+    draw(cx);
+}
+
+#[gpui::test]
+fn the_open_chat_stays_where_it_is_when_an_older_one_leaves_or_comes_back(cx: &mut TestAppContext) {
+    let (wb, cx) = five_chats_with_the_fourth_open(cx);
+    for (looks, top, zoom) in [
+        ("whole, its title well below the top bar", 150., 0.8),
+        ("larger than the window, its title out of sight", -200., 1.5),
+    ] {
+        look_at_the_fourth(&wb, cx, top, zoom);
+        let (seen, on_canvas) = (place(cx, "chat-section-40"), rect_of(&wb, cx, 40));
+        heard(&wb, cx, first_chat(true));
+        assert!(rect_of(&wb, cx, 40).y < on_canvas.y, "it moved up: {looks}");
+        assert_near(place(cx, "chat-section-40"), seen, looks);
+        heard(&wb, cx, first_chat(false));
+        assert_eq!(rect_of(&wb, cx, 40), on_canvas);
+        assert_near(place(cx, "chat-section-40"), seen, looks);
+    }
+}
+
+fn assert_near(is: gpui::Bounds<Pixels>, was: gpui::Bounds<Pixels>, looks: &str) {
+    let by = is.origin - was.origin;
+    assert!(
+        by.x.abs() <= px(1.) && by.y.abs() <= px(1.) && is.size == was.size,
+        "{looks}: {was:?} became {is:?}"
+    );
+}
+
+#[gpui::test]
+fn the_view_after_full_screen_has_the_open_chat_where_it_was_though_an_older_one_left(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = five_chats_with_the_fourth_open(cx);
+    look_at_the_fourth(&wb, cx, 150., 0.8);
+    let seen = place(cx, "chat-section-40");
+    let turn = |cx: &mut VisualTestContext| {
+        wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Expand(40), w, cx));
+        draw(cx);
+    };
+    turn(cx);
+    assert!(wb.read_with(cx, |t, _| t.scene.is_expanded()));
+    heard(&wb, cx, first_chat(true));
+    turn(cx);
+    assert!(!wb.read_with(cx, |t, _| t.scene.is_expanded()));
+    assert_near(place(cx, "chat-section-40"), seen, "after full screen");
+}
+
 #[gpui::test]
 fn a_new_chat_without_room_leaves_the_view_and_says_why_in_the_box(cx: &mut TestAppContext) {
     let (wb, cx) = two_chats(cx);
