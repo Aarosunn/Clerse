@@ -1,6 +1,6 @@
 use super::super::erased_plans::messages_of_chat_sql;
 use super::super::{NewAside, NewAttachment, NewMessage, Starts, Store};
-use super::{Gathered, gather, gather_sql};
+use super::{THE_CHAT, gather, gather_sql};
 use crate::App;
 use crate::features::views;
 use clerse_protocol::{
@@ -32,7 +32,7 @@ const ERASED: [&str; 16] = [
     "tool_outputs",
     "views",
 ];
-const WITHOUT_WORDS_OF_A_CHAT: [&str; 12] = [
+const WITHOUT_WORDS_OF_A_CHAT: [&str; 13] = [
     "accounts",
     "allow_rules",
     "canvas_chats",
@@ -44,6 +44,7 @@ const WITHOUT_WORDS_OF_A_CHAT: [&str; 12] = [
     "window_epochs",
     "wipe_branches",
     "wipe_cards",
+    "wiped_sessions",
     "wipes",
 ];
 
@@ -1427,9 +1428,8 @@ fn finds_attempts_without_reading_every_message(db: &rusqlite::Connection, sql: 
 fn an_erase_gathers_a_chat_without_reading_every_message_for_each_one() {
     let c = hidden_chat();
     let db = c.store().db();
-    let chat = Gathered::Chat(c.head);
-    gather(&db, chat).unwrap();
-    finds_attempts_without_reading_every_message(&db, &gather_sql(chat));
+    gather(&db, THE_CHAT, c.head).unwrap();
+    finds_attempts_without_reading_every_message(&db, &gather_sql(THE_CHAT));
 }
 
 #[test]

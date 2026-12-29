@@ -1,5 +1,5 @@
 use crate::App;
-use crate::data::store::{DbResult, FirstRepos, Step, Store};
+use crate::data::store::{DbResult, FirstRepos, Step, Store, works_in};
 use crate::drivers::Folders;
 use crate::errors::{bad_request, internal};
 use crate::execution::start::not_hidden;
@@ -12,7 +12,6 @@ use clerse_protocol::{
     ChatRepos, Event, Node, NodeId, NodeStatus, Project, ProjectId, Repo, Role, RpcError,
 };
 use std::collections::{BTreeSet, HashMap};
-use std::path::Path;
 use std::sync::Arc;
 
 #[derive(Clone, Copy)]
@@ -193,15 +192,6 @@ async fn tell_of(
             return Ok(());
         }
     }
-}
-
-pub(crate) fn works_in<'a>(project: &'a Project, repos: Option<&'a [String]>) -> &'a Path {
-    let own = match repos {
-        Some([first, ..]) => first,
-        Some([]) => project.home.as_ref().unwrap_or(&project.path),
-        None => &project.path,
-    };
-    Path::new(own)
 }
 
 pub(crate) fn sent_with(app: &App, message: NodeId) -> Result<Option<Vec<String>>, RpcError> {

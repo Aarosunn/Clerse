@@ -1189,3 +1189,51 @@ fn a_changed_file_goes_back_to_its_name_but_never_over_a_new_file() {
     ]);
     assert_eq!(all_in(dir.path()), both);
 }
+
+#[test]
+fn the_sweep_spares_a_waiting_wipe() {
+    use crate::data::store::Replaced;
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::for_test(test_store(dir.path()));
+    let store = &app.store;
+    let account = account_in(store, dir.path());
+    let project = store.add_project(CWD, "proj").unwrap().id;
+    let cleared_at = 1_000;
+    let [chat, _] = [UUID_A, UUID_B].map(|session| {
+        let add = |parent, role| {
+            let empty = NodeContent::default();
+            store.insert_node_as(
+                Some(account),
+                project,
+                parent,
+                role,
+                NodeStatus::Done,
+                empty,
+            )
+        };
+        let chat = add(None, Role::User).unwrap().id;
+        let mut reply = add(Some(chat), Role::Assistant).unwrap();
+        reply.claude_session_id = Some(session.into());
+        store.save_node(&reply).unwrap();
+        let replaced = Replaced {
+            account,
+            session: session.into(),
+            cwd: CWD.into(),
+        };
+        (store.clear_window(chat, 1, &[replaced], &[], cleared_at)).unwrap();
+        chat
+    });
+    let projects = dir.path().join("projects");
+    let files = [UUID_A, UUID_B].map(|session| write_transcript(&projects, CWD, session));
+    let hour = 60 * 60 * 1000;
+    let wiped_at = cleared_at + RETENTION_MS - 12 * hour;
+    store.wipe(chat, wiped_at).unwrap().unwrap();
+    clean_up(&app, cleared_at + RETENTION_MS);
+    assert_eq!(files.each_ref().map(|file| file.exists()), [true, false]);
+    assert_eq!(waiting(store), [UUID_A]);
+    for days in [1, 30] {
+        clean_up(&app, wiped_at + days * 24 * hour);
+        assert!(files[0].exists(), "{days}");
+        assert_eq!(waiting(store), Vec::<String>::new());
+    }
+}

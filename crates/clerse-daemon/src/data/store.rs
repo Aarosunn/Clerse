@@ -28,7 +28,6 @@ mod outputs;
 mod path;
 mod plans;
 mod projects;
-#[cfg(test)]
 mod purge;
 mod reports;
 mod repos;
@@ -57,7 +56,7 @@ pub(crate) use old_words::is_the_mark_of_old_words;
 pub(crate) use path::Step;
 use path::chat_of;
 use projects::{PROJECT_COLS, project_from_row};
-pub(crate) use repos::FirstRepos;
+pub(crate) use repos::{FirstRepos, works_in};
 #[cfg(test)]
 use schema::schema_version;
 use schema::{MIGRATIONS, migrate_and, refuse_foreign, refuse_newer};
