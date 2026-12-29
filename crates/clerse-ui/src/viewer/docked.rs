@@ -27,16 +27,24 @@ struct Drawn {
     shows: Shows,
 }
 
+impl Drawn {
+    fn is_drawn(&self) -> bool {
+        self.while_drawn.strong_count() > 0
+    }
+}
+
 impl DrawnFiles {
     pub fn show(&self, view: ViewId, while_drawn: Weak<()>, shows: Shows) {
         let drawn = Drawn { while_drawn, shows };
-        self.0.borrow_mut().insert(view, drawn);
+        let mut files = self.0.borrow_mut();
+        files.insert(view, drawn);
+        files.retain(|_, drawn| drawn.is_drawn());
     }
 
     pub(crate) fn of(&self, view: ViewId) -> Shows {
         let drawn = self.0.borrow();
         let now = drawn.get(&view);
-        let now = now.filter(|d| d.while_drawn.strong_count() > 0);
+        let now = now.filter(|d| d.is_drawn());
         now.map_or_default(|d| d.shows.clone())
     }
 }
