@@ -257,11 +257,13 @@ pub(crate) enum Purpose {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Origin {
     New,
-    /// The session itself. It ends with our reply `after`; `at`: where a copy is cut (ADR 0045).
+    /// The session itself. It ends with the reply `after`; `at`: where a copy is cut (ADR 0045).
+    /// `total_anew`: after a stopped or cut-off reply the CLI's total began at 0 (DRIVERS §4.5).
     Continue {
         session_id: String,
         at: Option<String>,
         after: NodeId,
+        total_anew: bool,
     },
     /// A copy, up to `at` if that is known. `moves`: it goes on in another folder (ADR 0047).
     Fork {
@@ -292,9 +294,15 @@ impl Origin {
         }
     }
 
-    /// After a stopped or cut-off reply the CLI's total began anew (measured: DRIVERS §4.5).
     pub(crate) fn costs_from_zero(&self) -> bool {
-        matches!(self, Origin::New | Origin::Continue { at: None, .. })
+        matches!(
+            self,
+            Origin::New
+                | Origin::Continue {
+                    total_anew: true,
+                    ..
+                }
+        )
     }
 
     pub(crate) fn session(&self) -> Option<&str> {

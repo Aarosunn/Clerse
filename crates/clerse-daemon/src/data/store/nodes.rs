@@ -13,7 +13,8 @@ use std::collections::HashSet;
 
 const SESSION_COST_BASE: &str = "SELECT (
     SELECT json_extract(content_json, '$.session_cost_usd') AS total
-    FROM nodes WHERE claude_session_id = ?1 AND total IS NOT NULL ORDER BY id DESC LIMIT 1)";
+    FROM nodes WHERE claude_session_id = ?1 AND (total IS NOT NULL OR last_message_uuid IS NOT NULL)
+    ORDER BY id DESC LIMIT 1)";
 
 const ENDS_SESSION: &str = "SELECT
     NOT EXISTS (SELECT 1 FROM nodes WHERE claude_session_id = ?2 AND id > ?1)
@@ -167,7 +168,7 @@ impl Store {
         ends_session_on(&self.db(), reply, session, but_for)
     }
 
-    /// The CLI's `total_cost_usd` is the session's, and a fork takes it over (ADR 0009).
+    /// The CLI's total is the session's, and a fork takes it over (ADR 0009, 0045). `None`: not known.
     pub(crate) fn session_cost_base(&self, sid: &str) -> DbResult<Option<f64>> {
         self.db().query_row(SESSION_COST_BASE, [sid], |r| r.get(0))
     }
@@ -877,6 +878,30 @@ mod tests {
         assert_eq!(s.line_tip(3).unwrap(), Some(2));
         assert_eq!(s.session_cost_base("s").unwrap(), Some(0.5));
         assert_eq!(s.session_cost_base("other").unwrap(), None);
+        let of_the_session = |total: Option<f64>, point: Option<&str>| {
+            let node = s.insert_node(
+                1,
+                Some(3),
+                Role::Assistant,
+                NodeStatus::Done,
+                NodeContent {
+                    session_cost_usd: total,
+                    ..Default::default()
+                },
+            );
+            let node = Node {
+                claude_session_id: Some("s".into()),
+                ..node.unwrap()
+            };
+            s.save_node(&node).unwrap();
+            if let Some(point) = point {
+                s.set_resume_point(node.id, point).unwrap();
+            }
+            s.session_cost_base("s").unwrap()
+        };
+        assert_eq!(of_the_session(None, None), Some(0.5), "it never ended");
+        assert_eq!(of_the_session(None, Some("a")), None, "from the terminal");
+        assert_eq!(of_the_session(Some(0.9), Some("b")), Some(0.9));
 
         let db = s.db();
         for (sql, arg, index) in [

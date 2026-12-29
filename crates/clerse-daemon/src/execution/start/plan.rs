@@ -2,6 +2,7 @@ use super::{Place, Request, Words, check_effort, check_mode, check_model, check_
 use crate::data::store::{Step, Taken};
 use crate::drivers::{Folders, GoesOn, Origin, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
+use crate::execution::catch_up::Caught;
 use crate::execution::history::{Replay, Retry, Told, other_agents_last, was_cut_short};
 use crate::execution::turn::{Reuse, has_begun};
 use crate::features::attachments::check_attachments;
@@ -120,19 +121,21 @@ fn origin(
     place: &Place,
     driver: Driver,
     last: &Node,
+    point: Option<String>,
     session_id: String,
     works_in: &Path,
 ) -> Result<Origin, RpcError> {
     let cut_short = was_cut_short(last);
+    let rewound = place.caught == Some(Caught::Rewound);
+    let total_anew = point.is_none() && place.caught.is_none();
     let moves = works_in != Path::new(&repos::ran_in(app, &place.project, last)?);
-    let at = match cut_short {
-        true => None,
-        false => app.store.resume_point(last.id).map_err(internal)?,
-    };
+    let at = point.filter(|_| !cut_short);
     let goes_on = drivers::goes_on(driver);
     let itself = match goes_on {
         GoesOn::AtItsEnd => {
-            (at.is_some() || cut_short) && ends_its_line(app, place, last.id, &session_id)?
+            (at.is_some() || cut_short)
+                && !rewound
+                && ends_its_line(app, place, last.id, &session_id)?
         }
         GoesOn::InACopy => false,
         GoesOn::Once => at.is_some() && !place.resend,
@@ -142,7 +145,9 @@ fn origin(
             session_id,
             at,
             after: last.id,
+            total_anew,
         },
+        None if rewound => Origin::New,
         _ if cut_short || (goes_on == GoesOn::Once && !itself) => Origin::New,
         at => Origin::Fork {
             session_id,
@@ -259,12 +264,18 @@ pub(super) fn plan(
         .map_err(internal)?
         .flatten();
     let session = history.session(tip.as_ref());
+    let point = tip.as_ref().map(|tip| app.store.resume_point(tip.id));
+    let point = point.transpose().map_err(internal)?.flatten();
+    let is_from_the_terminal = point.is_some();
     let cost_base = match &session {
+        Some(_) if place.caught.is_some() => None,
         Some(sid) => app.store.session_cost_base(sid).map_err(internal)?,
         None => Some(0.0),
     };
     let origin = match (session, &tip) {
-        (Some(session), Some(last)) => origin(app, place, cli.driver, last, session, &works_in)?,
+        (Some(session), Some(last)) => {
+            origin(app, place, cli.driver, last, point, session, &works_in)?
+        }
         _ => Origin::New,
     };
     let resumes = origin.session().is_some();
@@ -274,7 +285,7 @@ pub(super) fn plan(
         n.account_id == account && n.content.end == Some(EndReason::Cancelled) && has_begun(n)
     });
     let reuse = match (last, stopped) {
-        _ if place.resend => None,
+        _ if place.resend || !place.caught.is_none_or(Caught::fits_its_process) => None,
         (Some(tip), None) => origin
             .at()
             .is_some()
@@ -317,7 +328,9 @@ pub(super) fn plan(
         ));
     }
 
-    let unfinished = tip.filter(|n| was_cut_short(n) && n.content.session_cost_usd.is_none());
+    let unfinished = tip.filter(|n| {
+        was_cut_short(n) && n.content.session_cost_usd.is_none() && !is_from_the_terminal
+    });
     let told = if let (true, Some(reply)) = (resumes, unfinished) {
         Told::just(&history.cut_off(reply.id, &typed)?)
     } else if resumes {
@@ -387,6 +400,7 @@ fn last_writer(app: &App, chain: &[Step]) -> Result<Option<Writer>, RpcError> {
         let Some(NodeContent {
             woken: false,
             shell_id: None,
+            permission_mode: Some(_),
             written_by,
             ..
         }) = message.map(|m| m.content)

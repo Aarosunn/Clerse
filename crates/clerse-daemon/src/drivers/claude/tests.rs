@@ -1792,7 +1792,7 @@ async fn a_session_whose_old_process_has_an_unknown_end_is_copied_and_not_waited
     pool.writes("another", process("exit 0").life());
     let limit = std::time::Duration::from_secs(10);
     for session in ["lost", "outside"] {
-        let alone = tokio::time::timeout(limit, pool.alone(session, 1)).await;
+        let alone = tokio::time::timeout(limit, pool.alone(session, |tip| tip == 1)).await;
         assert_eq!(alone, Ok(false), "{session}");
     }
 }

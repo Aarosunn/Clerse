@@ -17,7 +17,7 @@ use crate::features::{changed, chat, reports, session_name, views};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentStatus, AttachmentId, AttachmentKind, EndReason, Event, LeftOutView, Node, NodeId,
-    NodeStatus, PermissionMode, ProjectId, ViewId,
+    NodeStatus, PermissionMode, ProjectId, SessionNote, ViewId,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -220,7 +220,10 @@ impl Turn {
                 );
                 return;
             };
-            self.node.content.resume_fallback = true;
+            self.node.content.resume_fallback = !matches!(
+                self.node.content.session_note,
+                Some(SessionNote::Rewound | SessionNote::StillWorks)
+            );
             self.node.content.replayed = told.replayed;
             self.save();
             self.emit(Event::NodeUpdated {
@@ -339,7 +342,7 @@ impl Turn {
         })
     }
 
-    async fn as_it_stands(&self, origin: &Origin) -> Option<Origin> {
+    async fn as_it_stands(&mut self, origin: &Origin) -> Option<Origin> {
         let (
             Origin::Continue {
                 session_id, after, ..
@@ -349,18 +352,33 @@ impl Turn {
         else {
             return Some(origin.clone());
         };
-        self.app.live.has_settled(*after).await;
-        let store = &self.app.store;
-        let ends_line = || -> DbResult<bool> {
-            let same_window = store.window_head(self.node.id)? == store.window_head(*after)?;
-            Ok(same_window && store.ends_session(*after, session_id, Some(self.node.id))?)
-        };
-        let stands = || {
-            ends_line()
+        let (app, reply) = (self.app.clone(), self.node.id);
+        let store = &app.store;
+        let is_true = |known: DbResult<bool>| {
+            known
                 .inspect_err(|e| eprintln!("clerse-daemon: session {session_id} is left: {e}"))
                 .unwrap_or(false)
         };
-        match stands() && self.app.live.alone(session_id, *after).await && stands() {
+        let in_its_window = |id: NodeId| -> DbResult<bool> {
+            let window = store.window_head(*after)?;
+            Ok(window.is_some() && store.window_head(id)? == window)
+        };
+        let is_old = |tip: NodeId| is_true(in_its_window(tip));
+        let stands =
+            || is_old(reply) && is_true(store.ends_session(*after, session_id, Some(reply)));
+        app.live.have_settled(is_old).await;
+        if !stands() {
+            return origin.clone().copied();
+        }
+        if !app.live.alone(session_id, is_old).await {
+            self.node.content.session_note = Some(SessionNote::StillWorks);
+            self.save();
+            self.emit(Event::NodeUpdated {
+                node: self.node.clone(),
+            });
+            return origin.clone().copied();
+        }
+        match stands() {
             true => Some(origin.clone()),
             false => origin.clone().copied(),
         }

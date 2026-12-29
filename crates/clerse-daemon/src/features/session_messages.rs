@@ -3,7 +3,7 @@ use super::session_files::{
     without_paste_tags,
 };
 use crate::drivers::claude::{
-    CliEvent, SessionRow, classify, kept_and_whole, session_events, stopped_by_words,
+    CliEvent, SessionRow, classify, is_ours, kept_and_whole, session_events, stopped_by_words,
 };
 use crate::execution::first_part::first_part;
 use clerse_protocol::{
@@ -270,6 +270,10 @@ fn picture(block: &Value, number: usize) -> Option<AttachmentInput> {
 }
 
 impl SessionMessage {
+    pub(crate) fn is_foreign(&self) -> bool {
+        !self.entrypoint.as_deref().is_some_and(is_ours)
+    }
+
     fn of(message: Message<KeptRow>) -> Self {
         let is_said = |row: &&KeptRow| !matches!(row.said, Kept::Compacted(_) | Kept::Interrupted);
         let newest = message.rows.iter().max_by_key(|row| row.written);

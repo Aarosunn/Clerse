@@ -1,10 +1,11 @@
 use super::*;
-use crate::data::store::{AccountRow, Starts};
+use crate::data::store::{AccountRow, NewMessage, Starts, Taken};
 use crate::drivers::Origin;
 use crate::features::attachments::new_attachment;
 use crate::features::chat::{BranchAt, create_branch};
 use crate::features::clear::clear_window;
-use clerse_protocol::{Driver, ErrorCode, NodeContent, SavedPrompt};
+use crate::features::mode;
+use clerse_protocol::{Driver, ErrorCode, NodeContent, SavedPrompt, Writer, WrittenBy};
 use serde_json::Value;
 use std::path::Path;
 
@@ -999,4 +1000,49 @@ async fn without_a_wipe_every_task_list_keeps_its_name() {
     assert_eq!(list(after), cleared, "cut loose by the second clear");
     assert_eq!(list(before), chats, "from before both clears");
     assert_eq!(list(newest), list_named_by(&app, first, "-e2"));
+}
+
+#[tokio::test]
+async fn what_the_terminal_said_changes_neither_whose_turn_it_is_nor_the_picks() {
+    let by = |writer| WrittenBy {
+        writer,
+        chat: None,
+        reply: None,
+    };
+    let (chats, bypass) = (Some(by(Writer::Chat)), PermissionMode::Bypass);
+    for (written_by, runs_in) in [(chats, PermissionMode::Auto), (None, bypass)] {
+        let (_dir, app, [head, _, message, reply]) = chat();
+        let project = app.store.list_projects().unwrap().remove(0);
+        let home = (app.store).update_project(project.id, None, None, None, Some(&project.path));
+        home.unwrap().unwrap();
+        mode::set_mode(&app, head, bypass, None).unwrap();
+        let mut message = app.store.get_node(message).unwrap().unwrap();
+        message.content.written_by = written_by;
+        message.content.permission_mode = Some(runs_in);
+        message.content.model = Some("haiku".into());
+        message.content.effort = Some("low".into());
+        app.store.save_node(&message).unwrap();
+        let [_, last] = says_more(&app, reply, 0);
+        app.store.set_resume_point(last, "a").unwrap();
+
+        let report = NewMessage {
+            head,
+            by: by(Writer::Clerse),
+            text: "helper 1 is done",
+            goes_along: false,
+            options: &TurnOptions::default(),
+            attach: &[],
+        };
+        let taken = Taken {
+            head,
+            id: app.store.add_message(&report).unwrap(),
+            along: vec![],
+            counts: false,
+        };
+        let started = message::start_message_turn(&app, taken).unwrap();
+        let sent = (app.store.get_node(started.user_node.id).unwrap().unwrap()).content;
+        assert_eq!(sent.permission_mode, Some(runs_in));
+        let picks = (sent.model.as_deref(), sent.effort.as_deref());
+        assert_eq!(picks, (Some("haiku"), Some("low")));
+    }
 }

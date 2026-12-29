@@ -278,3 +278,21 @@ async fn a_message_to_a_chat_that_left_waits_until_another_can_leave() {
     changed.await;
     assert!(canvas_chats::may_come(&app, head).unwrap());
 }
+
+#[tokio::test]
+async fn a_reply_that_ended_badly_in_the_terminal_holds_no_message_back() {
+    for ends in [Ends::Stopped, Ends::Failed] {
+        for in_the_terminal in [true, false] {
+            let mut chat = Chat::new();
+            chat.post(Writer::Clerse, false);
+            chat.free(ends);
+            chat.post(Writer::Clerse, false);
+            if in_the_terminal {
+                chat.app.store.set_resume_point(chat.tip, "a").unwrap();
+            }
+            let next = look(&chat.app, chat.head).unwrap();
+            let goes = matches!(next, Next::Take { .. });
+            assert_eq!(goes, in_the_terminal, "{ends:?}: {next:?}");
+        }
+    }
+}

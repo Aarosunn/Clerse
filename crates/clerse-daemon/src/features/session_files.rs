@@ -3,7 +3,7 @@ use super::transcripts::{self, NoProjectDir};
 use crate::App;
 use crate::data::store::{DbResult, Store};
 use crate::drivers::claude::{
-    ENTRYPOINT, RowOrigin, RowRead, SessionRow, is_refused, row_origins, session_rows,
+    RowOrigin, RowRead, SessionRow, is_ours, is_refused, row_origins, session_rows,
 };
 use crate::errors::{internal, not_found};
 use clerse_protocol::{AccountId, Driver, ProjectId, RpcError, Session};
@@ -389,7 +389,7 @@ pub(super) fn who_wrote(path: &Path, after: Option<i64>) -> io::Result<Written> 
 }
 
 fn is_message_of_another_program(row: &RowOrigin) -> bool {
-    let is_another = (row.entrypoint.as_str()).is_some_and(|program| program != ENTRYPOINT);
+    let is_another = (row.entrypoint.as_str()).is_some_and(|program| !is_ours(program));
     let may_be_message = match row.kind.as_str() {
         Some("user" | "assistant") => true,
         Some("attachment") if row.is_broken && row.attachment.is_null() => true,
