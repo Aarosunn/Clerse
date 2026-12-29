@@ -504,6 +504,42 @@ async fn projects_that_share_a_folder_share_one_answer_and_every_client_hears_it
 }
 
 #[tokio::test]
+async fn an_answer_about_a_folder_of_no_project_is_listed_after_the_projects_and_can_be_changed() {
+    let mut env = Env::new("allow").await;
+    add_hook(&env.proj());
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    let root = env.dir.path().canonicalize().unwrap();
+    let (web, api) = (root.join("web"), root.join("api"));
+    add_hook(&web);
+    add_hook(&api);
+    let of = |path: &Path| json!({"project_id": pid, "path": path});
+    say_about(&mut c, of(&web), "yes").await;
+    say_about(&mut c, of(&api), "no").await;
+    let mut agy = of(&api);
+    agy["driver"] = json!("antigravity");
+    say_about(&mut c, agy, "yes").await;
+    say(&mut c, pid, "yes").await;
+
+    let listed = |api_says: &str| {
+        json!([
+            {"project_id": pid, "path": root.join("proj"), "answer": "yes"},
+            {"path": api, "answer": api_says},
+            {"path": api, "driver": "antigravity", "answer": "yes"},
+            {"path": web, "answer": "yes"},
+        ])
+    };
+    env.restart().await;
+    let mut c = env.client().await;
+    assert_eq!(c.call("folder.list", json!({})).await, listed("no"));
+    let mut turned = of(&api);
+    turned["answer"] = json!("yes");
+    let said = c.call("folder.answer", turned).await;
+    assert_eq!(said["answer"], "yes", "for the files that the card showed");
+    assert_eq!(c.call("folder.list", json!({})).await, listed("yes"));
+}
+
+#[tokio::test]
 async fn a_new_answer_ends_the_idle_process_of_another_project_in_that_folder() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;
