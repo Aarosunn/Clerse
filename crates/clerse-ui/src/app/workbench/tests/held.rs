@@ -72,7 +72,9 @@ fn the_tray_shows_each_paragraph_of_a_held_message_in_a_row_of_its_own(cx: &mut 
 #[gpui::test]
 fn a_description_is_not_held_while_the_turn_runs(cx: &mut TestAppContext) {
     let (wb, cx) = busy_live(cx);
-    wb.update(cx, |t, _| t.live_mut().unwrap().model.arm_description());
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| l.model.arm_description());
+    });
     cx.simulate_input("what this chat is");
     cx.simulate_keystrokes("enter");
     let calls = sent(&wb, cx);

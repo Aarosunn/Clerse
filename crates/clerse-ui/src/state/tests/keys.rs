@@ -1357,3 +1357,45 @@ proptest::proptest! {
         }
     }
 }
+
+#[test]
+fn a_refused_message_waits_until_the_description_is_done() {
+    for key in ["enter", "escape"] {
+        let mut m = model();
+        m.selected = None;
+        let calls = m.submit("a new chat");
+        let [create @ Call::BranchCreate { .. }] = &calls[..] else {
+            panic!("{calls:?}");
+        };
+        m.select(Some(2));
+        press(&mut m, &["E", key]);
+        assert_eq!(m.prompt.text, "", "it is still on its way");
+        press(&mut m, &["E"]);
+        m.on_send_failed(&Call::TurnResend {
+            node_id: 1,
+            prompt: Some("edited".into()),
+            options: Default::default(),
+        });
+        let back: Vec<_> = (m.returned.iter())
+            .map(|(node, message)| (*node, message.text.as_str()))
+            .collect();
+        assert_eq!((back, m.resend), (vec![(1, "edited")], None));
+
+        m.on_response(create, Err(rpc(ErrorCode::Busy)));
+        assert_eq!(m.prompt.text, "", "not into the description");
+        press(&mut m, &[key]);
+        assert_eq!(m.prompt.text, "a new chat");
+        assert_eq!(m.desc_armed, None);
+    }
+}
+
+#[test]
+fn the_line_about_enter_and_esc_goes_with_the_description() {
+    for key in ["enter", "escape"] {
+        let mut m = model();
+        press(&mut m, &["E"]);
+        assert_eq!(m.status, "description: Enter saves, Esc cancels");
+        press(&mut m, &[key]);
+        assert_eq!(m.status, "", "after {key}");
+    }
+}

@@ -273,6 +273,10 @@ impl Workbench {
             l.send_all(refresh);
         }
         l.sync_guard();
+        let cancelled = key == "escape" && l.model.desc_armed.is_none();
+        if cancelled {
+            self.cancel_description(cx);
+        }
         if let Some(node) = stopped {
             self.turn_stopped(node, cx);
         }
@@ -330,10 +334,15 @@ impl Workbench {
 
     pub(crate) fn follow_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_gone_field(window, cx);
+        self.message_back_when_described(cx);
         self.take_returned(cx);
-        if (self.live_ref()).is_some_and(|l| !l.model.prompt.text.is_empty()) {
+        let in_box = self.describing.chat_in_box();
+        if (self.live_ref())
+            .is_some_and(|l| !l.model.prompt.text.is_empty() || l.model.desc_armed != in_box)
+        {
             self.refresh(cx);
         }
+        self.description_takes_box(cx);
         if !self.on_canvas() {
             self.cancel_hold();
         }
@@ -355,9 +364,7 @@ impl Workbench {
         if let Some(text) = l.model.clipboard.take() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
-        let comes = !l.model.prompt.text.is_empty()
-            && (input.read(cx).text().is_empty() || l.model.desc_armed.is_none());
-        if comes {
+        if !l.model.prompt.text.is_empty() {
             let typed = self.typed(cx);
             self.end_walk();
             let Some(l) = self.live_mut() else { return };
