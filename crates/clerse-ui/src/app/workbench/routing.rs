@@ -540,7 +540,7 @@ impl Workbench {
             && self.on_canvas()
             && let Some(l) = self.live_mut()
             && l.model.mode == Mode::Modal
-            && (l.model.front()).is_some_and(|p| p.kind == clerse_protocol::ToolKind::Command)
+            && (l.model.front()).is_some_and(|r| !crate::state::is_question(r))
         {
             cx.stop_propagation();
             l.sync_guard();

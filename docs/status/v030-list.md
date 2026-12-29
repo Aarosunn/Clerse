@@ -72,7 +72,7 @@ Worst first. "Job n" means that part 3 has the fix as a job.
     - After you refuse an agent's request in your own words, the chat above does not know it and offers to undo the agent's work.
     - "Stop" while `/compact` and a question wait puts both into the text box as one text; Enter then sends them as one. Fix: ask again as two turns.
     - One agent alone cannot be stopped in the app: Ctrl+C in its window stops the reply and all agents (`crates/clerse-ui/src/state/keys.rs`, `stop_turn`). The daemon can stop an individual agent only if it runs that agent itself. Claude's own agents still have no individual Stop.
-    - Cards for Edit and Write have no "deny and tell why" (`crates/clerse-ui/src/derive/items.rs`). A command of 40 lines pushes the buttons out of sight.
+    - A command of 40 lines pushes the buttons out of sight.
     - "Changed by commands" is missing when the daemon was killed during the reply and can name files of other chats when marked "Maybe" (Codex test, F69 to F71).
     - The line from a card to another chat runs over that chat's text and strikes a line through.
     - The row "Changed by commands" cannot be opened to see all files. A picture without text cannot be sent.
