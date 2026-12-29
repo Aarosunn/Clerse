@@ -18,15 +18,19 @@ impl Workbench {
             return;
         };
         let calls = viewer::open_tool(&l.model, node, t);
-        l.send_all(calls);
         let (held, win) = (
             viewer::find_tool(&l.model, node, t),
             l.win_of_node.get(&l.model.in_chat(node)).copied(),
         );
+        let has_card = held.is_some() || !calls.is_empty();
+        l.send_all(calls);
         if let Some(v) = held {
             window::reveal(l, v);
         }
         l.dirty = true;
+        if has_card {
+            self.leave_full_screen(cx);
+        }
         if let (Some(v), Some(win)) = (held, win) {
             self.show_abroad(v, win, cx);
         }

@@ -727,18 +727,10 @@ impl Workbench {
         let Some(node) = l.node_of_item.get(&(win, item)).copied() else {
             return;
         };
-        if c == ToolClick::PinPlan {
-            let (calls, view) = crate::viewer::open_progress(&l.model, node);
-            l.ui.view_sel = view.or(l.ui.view_sel);
-            l.send_all(calls);
-            if let Some(v) = view {
-                crate::views::window::reveal(l, v);
-            }
-            l.dirty = true;
-            if let Some(v) = view {
-                self.show_abroad(v, win, cx);
-            }
-            return cx.notify();
+        if c == ToolClick::PinPlan
+            || c == ToolClick::Plan && crate::viewer::plan_pinned(&l.model, node)
+        {
+            return self.open_plan_card(node, win, cx);
         }
         if c == ToolClick::DismissPlan {
             l.ui.plan_hidden.insert(node);
@@ -746,19 +738,6 @@ impl Workbench {
             return cx.notify();
         }
         if c == ToolClick::Plan {
-            if crate::viewer::plan_pinned(&l.model, node) {
-                let (calls, view) = crate::viewer::open_progress(&l.model, node);
-                l.ui.view_sel = view.or(l.ui.view_sel);
-                l.send_all(calls);
-                if let Some(v) = view {
-                    crate::views::window::reveal(l, v);
-                }
-                l.dirty = true;
-                if let Some(v) = view {
-                    self.show_abroad(v, win, cx);
-                }
-                return cx.notify();
-            }
             l.ui.plan_hidden.remove(&node);
             l.dirty = true;
             if let Some(w) = self.windows.get(&win) {
@@ -795,6 +774,24 @@ impl Workbench {
         {
             self.click_group(win, node, first, cx);
         }
+    }
+
+    fn open_plan_card(&mut self, node: NodeId, win: WinId, cx: &mut Context<Self>) {
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        let (calls, view) = crate::viewer::open_progress(&l.model, node);
+        l.ui.view_sel = view.or(l.ui.view_sel);
+        l.send_all(calls);
+        if let Some(v) = view {
+            crate::views::window::reveal(l, v);
+        }
+        l.dirty = true;
+        self.leave_full_screen(cx);
+        if let Some(v) = view {
+            self.show_abroad(v, win, cx);
+        }
+        cx.notify();
     }
 
     pub(crate) fn copy_message(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {
