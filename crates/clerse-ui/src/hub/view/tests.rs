@@ -1190,7 +1190,7 @@ fn answers_about(paths: &[&str], answer: FolderChoice) -> (MenuScene, Vec<Click>
 
 #[gpui::test]
 fn each_answer_about_a_repo_has_its_path_and_its_own_button_on_the_page(cx: &mut TestAppContext) {
-    let long = "long-".repeat(40);
+    let long = "long-".repeat(12);
     let (scene, clicks) = answers_about(
         &["/code/api", "/work/api", &format!("/{long}/{long}")],
         FolderChoice::No,

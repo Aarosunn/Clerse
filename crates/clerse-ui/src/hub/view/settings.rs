@@ -305,10 +305,13 @@ fn folders(rows: &[FolderRow], tx: &Tx) -> Div {
             } => path.clone(),
             of_workspace => of_workspace.project_id.to_string(),
         };
-        let used = r.answered.answer == FolderChoice::Yes;
+        let says = match r.answered.answer {
+            FolderChoice::Yes => "used",
+            FolderChoice::No => "left out",
+        };
         let answer = div()
             .id(SharedString::from(format!(
-                "settings-folder-answer-{about}"
+                "settings-folder-{says}-{about}"
             )))
             .debug_selector(move || format!("settings-folder-answer-{i}"))
             .flex_none()
@@ -318,10 +321,11 @@ fn folders(rows: &[FolderRow], tx: &Tx) -> Div {
             .cursor_pointer()
             .hover(|s| s.bg(color_a(CHOICE_HOVER_A)))
             .on_click(tx.on(Click::Folder(r.answered.clone())))
-            .child(text(TYPE_MONO_CODE, TEXT).child(if used { "used" } else { "left out" }));
+            .child(text(TYPE_MONO_CODE, TEXT).child(says));
         let el = div()
             .w_full()
-            .h(u(RULE_ROW_H))
+            .min_h(u(RULE_ROW_H))
+            .py(u(10.))
             .flex_none()
             .pl(u(18.))
             .pr(u(8.))
@@ -346,9 +350,10 @@ fn folders(rows: &[FolderRow], tx: &Tx) -> Div {
                     )
                     .children(r.path.as_deref().map(|path| {
                         mono(TYPE_MONO_CODE, TEXT_HINT)
+                            .flex_1()
                             .min_w_0()
                             .debug_selector(move || format!("settings-folder-path-{i}"))
-                            .truncate()
+                            .whitespace_normal()
                             .child(sh(path))
                     })),
             )
