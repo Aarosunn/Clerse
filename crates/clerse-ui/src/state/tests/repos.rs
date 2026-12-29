@@ -380,3 +380,52 @@ fn the_folder_of_the_project_is_gone_when_a_closed_chat_says_so() {
     m.on_response(&LIST, Ok(json!([with(10, &[gone("/tmp/a")])])));
     assert_eq!(m.first_repos(), Some(vec![gone("/tmp/a")]));
 }
+
+#[test]
+fn while_a_repo_is_gone_no_way_starts_a_turn_and_no_words_are_lost() {
+    let mut m = listed(&[with(1, &[gone("/a"), repo("/b")])]);
+    m.select(Some(2));
+    m.attach(att("a.txt"));
+    assert_eq!(m.submit("go"), [LIST], "it is looked up again");
+    assert_eq!((m.prompt.text.as_str(), m.attachments.len()), ("go", 1));
+    assert_eq!(m.submit_to(2, "queued"), [LIST]);
+    assert_eq!(m.returned, [(2, "queued".into())]);
+    m.returned.clear();
+    m.prompt.set("");
+    assert_eq!(m.retry(3), [LIST]);
+    assert_eq!(m.resend_edited(3, "edited"), [LIST]);
+    assert_eq!((m.prompt.text.as_str(), m.resend), ("edited", Some(3)));
+
+    m.apply(changed(1, &[repo("/b")]));
+    assert!(matches!(m.retry(3)[..], [Call::TurnResend { .. }]));
+}
+
+#[test]
+fn a_first_message_waits_for_a_repo_that_is_gone() {
+    let mut m = empty_canvases();
+    let mut closed = node(10, None, Role::User);
+    closed.content.off_canvas = true;
+    m.upsert(closed);
+    m.on_response(&LIST, Ok(json!([with(10, &[gone("/tmp/a")])])));
+    m.pick_repo("/b".into());
+    assert_eq!(m.first_repos(), Some(vec![gone("/tmp/a"), repo("/b")]));
+    assert_eq!(m.submit("go"), [LIST]);
+    assert_eq!(m.prompt.text, "go");
+    m.on_response(&LIST, Ok(json!([with(10, &[repo("/tmp/a")])])));
+    assert_eq!(m.submit("go"), [new_chat(1, Some(&["/tmp/a", "/b"]))]);
+}
+
+#[test]
+fn a_repo_found_gone_before_the_list_is_there_is_looked_up() {
+    let mut m = model();
+    let send = m.submit_to(2, "go").remove(0);
+    let why = || RpcError::repo_missing("/a", "the folder /a is not there");
+    assert_eq!(m.on_response(&send, Err(why())), [LIST]);
+    assert_eq!((m.returned.len(), m.status.as_str()), (1, ""));
+
+    let mut m = listed(&[with(1, &[repo("/b")])]);
+    let send = m.submit_to(2, "go").remove(0);
+    assert_eq!(m.on_response(&send, Err(why())), []);
+    assert_eq!(m.status, "The folder /a is not there", "none of its repos");
+    assert!(m.status_is_error());
+}

@@ -217,8 +217,8 @@ fn every_call_that_starts_a_turn_waits_with_the_card_in_its_window() {
     ] {
         assert_eq!(refuse(&mut m, &call), [get()], "{call:?}");
         assert_eq!(m.on_response(&get(), Ok(record())), []);
-        let (from, _, later) = m.folder_card(|n| n == 2).unwrap();
-        assert_eq!((from, later), (2, true));
+        let (from, _, waits) = m.folder_card(|n| n == 2).unwrap();
+        assert_eq!((from, waits), (2, FolderWait::Message));
         let told = FolderAnswered {
             project_id: 1,
             path: Some("/tmp/a".into()),
@@ -249,8 +249,12 @@ fn agents_that_wait_for_the_folder_ask_once() {
     assert_eq!(m.folder_request(0), Some(get()));
     assert_eq!(m.folder_request(0), None, "once");
     m.on_response(&get(), Ok(record()));
-    let (from, _, later) = m.folder_card(|n| n == 2).unwrap();
-    assert_eq!((from, later), (2, false), "nothing to take back");
+    let (from, _, waits) = m.folder_card(|n| n == 2).unwrap();
+    assert_eq!(
+        (from, waits),
+        (2, FolderWait::Agent),
+        "nothing to take back"
+    );
     assert!(m.folder_card(|n| n == 3).is_none());
     assert!(!m.folder_not_now(|_| true));
     assert!(m.folder_card(|n| n == 2).is_some());
@@ -303,8 +307,8 @@ fn the_card_of_a_waiting_agent_is_about_the_folder_and_the_cli_it_names() {
     let all = [("/a", Claude), ("/a", Antigravity), ("/b", Claude)];
     assert_eq!(read, all.map(|(path, cli)| (path.to_owned(), cli)));
     let shown = |m: &Model, at| {
-        let (from, card, later) = m.folder_card(|n| n == at)?;
-        assert_eq!((from, later), (at, false));
+        let (from, card, waits) = m.folder_card(|n| n == at)?;
+        assert_eq!((from, waits), (at, FolderWait::Agent));
         Some((card.path.to_string(), card.driver))
     };
     assert_eq!(shown(&m, 2), Some(("/a".into(), Claude)));
@@ -652,4 +656,127 @@ fn an_answer_goes_to_the_folder_that_the_card_showed() {
         assert_eq!(m.folder_answered(told(id, "/moved")), []);
     }
     assert_eq!(m.folders, [told(1, "/moved"), told(2, "/moved")]);
+}
+
+fn add(node_id: NodeId, path: &str) -> Call {
+    let path = path.into();
+    Call::RepoAdd { node_id, path }
+}
+
+fn with(paths: &[&str]) -> Value {
+    let repos: Vec<_> = paths
+        .iter()
+        .map(|path| json!({"path": path, "there": true}))
+        .collect();
+    json!({"chat_id": 1, "repos": repos})
+}
+
+fn added() -> Model {
+    let mut m = model();
+    let calls = m.on_response(&add(4, "/link"), Ok(with(&["/tmp/a", "/web"])));
+    assert_eq!(calls, [get_at("/web")], "with its links resolved");
+    assert_eq!(m.on_response(&get_at("/web"), Ok(record())), []);
+    m
+}
+
+#[test]
+fn an_added_repo_asks_in_the_window_where_it_was_added() {
+    let mut m = added();
+    let shown = m.folder_card(|n| n == 4).unwrap();
+    assert_eq!((shown.0, shown.1.path.as_ref()), (4, "/web"));
+    assert!(m.folder_card(|n| n == 2).is_none(), "another window");
+    m.folder_request(0);
+    assert!(m.folder_card(|n| n == 4).is_some(), "it stays");
+
+    assert!(m.folder_not_now(|n| n == 4));
+    assert!(m.folder_card(|_| true).is_none());
+    assert!(m.returned.is_empty(), "there was no message");
+    let why = RpcError::folder_question(clerse_protocol::Driver::Claude, "/web", "ask");
+    m.on_response(&send(4, "go"), Err(why));
+    m.on_response(&get_at("/web"), Ok(record()));
+    assert!(m.folder_card(|n| n == 4).is_some(), "the send asks again");
+}
+
+#[test]
+fn a_message_that_comes_to_the_card_of_an_added_repo_waits_with_it() {
+    let mut m = added();
+    let why = RpcError::folder_question(clerse_protocol::Driver::Claude, "/web", "ask");
+    assert_eq!(m.on_response(&send(4, "go"), Err(why)), []);
+    assert_eq!(m.folder_waits(|n| n == 4), ["go"]);
+    let answered = FolderAnswered {
+        project_id: 1,
+        path: Some("/web".into()),
+        driver: clerse_protocol::Driver::Claude,
+        answer: FolderChoice::Yes,
+    };
+    assert_eq!(m.folder_answered(answered), [send(4, "go")]);
+    assert!(m.folder_card(|_| true).is_none());
+}
+
+#[test]
+fn no_card_for_an_added_repo_that_brings_nothing_is_answered_or_goes_again() {
+    let read = |record: Value| {
+        let mut m = model();
+        m.on_response(&add(4, "/web"), Ok(with(&["/web"])));
+        m.on_response(&get_at("/web"), Ok(record));
+        m
+    };
+    let mut nothing = record();
+    nothing["files"] = json!([]);
+    assert!(read(nothing).folder_card(|_| true).is_none(), "nothing");
+    for answer in ["yes", "no"] {
+        let m = read(taken(answer));
+        assert!(m.folder_card(|_| true).is_none(), "{answer}");
+    }
+
+    let mut m = added();
+    let left = serde_json::from_value(with(&["/tmp/a"])).unwrap();
+    m.apply(Event::ChatReposUpdated { chat: left });
+    assert!(m.folder_card(|_| true).is_none(), "removed again");
+
+    let mut m = model();
+    m.on_response(&add(4, "/web"), Ok(with(&["/web"])));
+    let why = RpcError::new(ErrorCode::Internal, "disk");
+    m.on_response(&get_at("/web"), Err(why));
+    assert!(m.returned.is_empty() && m.folder_card(|_| true).is_none());
+}
+
+#[test]
+fn an_added_repo_asks_only_for_a_cli_that_takes_settings_from_it() {
+    use clerse_protocol::Driver;
+    for (account, asks) in [
+        (1, Some(Driver::Claude)),
+        (4, None),
+        (3, Some(Driver::Antigravity)),
+    ] {
+        let mut m = model();
+        let accounts = json!(crate::fixtures::accounts());
+        m.on_response(&Call::AccountList {}, Ok(accounts));
+        for n in &mut m.nodes {
+            n.account_id = account;
+        }
+        let calls = m.on_response(&add(4, "/web"), Ok(with(&["/web"])));
+        let asked: Vec<_> = (calls.iter())
+            .filter_map(|c| match c {
+                Call::FolderGet { driver, .. } => Some(*driver),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(asked, Vec::from_iter(asks), "account {account}");
+    }
+}
+
+#[test]
+fn the_up_key_takes_back_the_message_and_leaves_the_question_of_the_add() {
+    let mut m = added();
+    let why = RpcError::folder_question(clerse_protocol::Driver::Claude, "/web", "ask");
+    m.on_response(&send(4, "go"), Err(why));
+    let waits = |m: &Model| m.folder_card(|n| n == 4).unwrap().2;
+    assert_eq!(waits(&m), FolderWait::Message);
+    assert!(m.take_back_kept(|n| n == 4));
+    assert_eq!(m.returned, [(4, "go".into())]);
+    assert_eq!(waits(&m), FolderWait::Nothing);
+    assert!(!m.take_back_kept(|n| n == 4), "nothing more to take");
+    assert!(m.folder_not_now(|n| n == 4));
+    assert!(m.folder_card(|_| true).is_none());
 }

@@ -20,6 +20,7 @@ pub(super) struct FolderAsk {
     project_id: ProjectId,
     real_path: Option<String>,
     kept: Vec<Kept>,
+    added: Vec<Added>,
     reading: bool,
     card: Option<Arc<FolderCard>>,
     shown: Option<Shown>,
@@ -31,6 +32,20 @@ pub(super) struct FolderAsk {
 struct Kept {
     project_id: ProjectId,
     call: Call,
+}
+
+/// A repo that was just put into the chat of `node`: its question comes before any message.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Added {
+    project_id: ProjectId,
+    node: NodeId,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderWait {
+    Message,
+    Agent,
+    Nothing,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -51,6 +66,36 @@ impl Model {
         let ask = ask.or_insert_with(|| FolderAsk::new(project_id));
         ask.keep(project_id, call.clone());
         Some(ask.read(about))
+    }
+
+    pub(super) fn ask_about_added(&mut self, node: NodeId, path: String) -> Vec<Call> {
+        let project_id = self.any_node(node).map(|n| n.project_id);
+        let driver = self.own_line(node).map(|line| self.driver_of(line.tip));
+        let (Some(project_id), Some(driver)) = (project_id, driver.filter(|d| ASKED.contains(d)))
+        else {
+            return vec![];
+        };
+        let about = (driver, path);
+        let ask = self.folder_asks.entry(about.clone());
+        let ask = ask.or_insert_with(|| FolderAsk::new(project_id));
+        let added = Added { project_id, node };
+        if !ask.added.contains(&added) {
+            ask.added.push(added);
+        }
+        ask.read(about)
+    }
+
+    pub(super) fn forget_left_repos(&mut self) {
+        let mut asks = std::mem::take(&mut self.folder_asks);
+        for ((_, path), ask) in &mut asks {
+            let has_it = |node| {
+                let repos = self.repos_of(node);
+                repos.is_some_and(|repos| repos.iter().any(|r| r.path == *path))
+            };
+            ask.added
+                .retain(|a| Some(a.project_id) != self.project || has_it(a.node));
+        }
+        self.folder_asks = asks;
     }
 
     fn path_of(&self, project: ProjectId) -> Option<String> {
@@ -110,9 +155,8 @@ impl Model {
         if !self.connected {
             return None;
         }
-        self.folder_asks.retain(|about, ask| {
-            !ask.kept.is_empty() || ask.answering || of_agents.contains(about)
-        });
+        self.folder_asks
+            .retain(|about, ask| ask.is_waited_for() || ask.answering || of_agents.contains(about));
         let is_new = |about: &AskedFolder| !self.folder_asks.contains_key(about);
         let about = of_agents.into_iter().find(is_new)?;
         let mut ask = FolderAsk::new(open);
@@ -142,7 +186,7 @@ impl Model {
     pub fn folder_card(
         &self,
         shows: impl Fn(NodeId) -> bool,
-    ) -> Option<(NodeId, &Arc<FolderCard>, bool)> {
+    ) -> Option<(NodeId, &Arc<FolderCard>, FolderWait)> {
         let open = self.project?;
         if self.folder_asks.is_empty() {
             return None;
@@ -151,15 +195,29 @@ impl Model {
             let kept = ask.kept.iter().filter(|k| k.project_id == open);
             let mut from = kept.filter_map(|k| self.waits_at(&k.call));
             if let (Some(card), Some(from)) = (&ask.card, from.find(|&n| shows(n))) {
-                return Some((from, card, true));
+                return Some((from, card, FolderWait::Message));
             }
         }
         let agents = self.agents.ask_folder(open);
         let mut here = agents.filter(|a| shows(a.parent_node_id));
-        here.find_map(|a| {
+        let of_agent = here.find_map(|a| {
             let card = self.folder_asks.get(&self.asked_by(a)?)?.card.as_ref()?;
-            Some((a.parent_node_id, card, false))
+            Some((a.parent_node_id, card, FolderWait::Agent))
+        });
+        of_agent.or_else(|| {
+            self.folder_asks.values().find_map(|ask| {
+                let mut at = ask.added.iter().filter_map(|a| self.added_at(a, open));
+                let from = at.find(|&n| shows(n))?;
+                Some((from, ask.card.as_ref()?, FolderWait::Nothing))
+            })
         })
+    }
+
+    fn added_at(&self, added: &Added, open: ProjectId) -> Option<NodeId> {
+        let line = self
+            .own_line(added.node)
+            .filter(|_| added.project_id == open);
+        line.map(|line| line.tip)
     }
 
     pub(super) fn folder_read(
@@ -176,6 +234,9 @@ impl Model {
             ask.real_path.clone_from(&real);
             ask.shown = None;
             (ask.reading, ask.answering) = (false, false);
+            if record.files.is_empty() {
+                ask.added.clear();
+            }
         }
         let Some(answer) = record.answer else {
             return vec![];
@@ -284,6 +345,31 @@ impl Model {
     }
 
     pub fn folder_not_now(&mut self, shows: impl Fn(NodeId) -> bool) -> bool {
+        let (added, sent) = (self.added_not_now(&shows), self.take_back_kept(shows));
+        added || sent
+    }
+
+    fn added_not_now(&mut self, shows: &impl Fn(NodeId) -> bool) -> bool {
+        let Some(open) = self.project else {
+            return false;
+        };
+        let mut any = false;
+        let mut asks = std::mem::take(&mut self.folder_asks);
+        asks.retain(|_, ask| {
+            if ask.answering || ask.card.is_none() {
+                return true;
+            }
+            let before = ask.added.len();
+            (ask.added).retain(|a| !self.added_at(a, open).is_some_and(shows));
+            let forgot = ask.added.len() < before;
+            any |= forgot;
+            !forgot || ask.is_waited_for()
+        });
+        self.folder_asks = asks;
+        any
+    }
+
+    pub fn take_back_kept(&mut self, shows: impl Fn(NodeId) -> bool) -> bool {
         let Some(open) = self.project else {
             return false;
         };
@@ -304,12 +390,13 @@ impl Model {
         let Some(ask) = self.folder_asks.get_mut(about).filter(|a| !a.answering) else {
             return false;
         };
+        let is_added = !ask.added.is_empty();
         let all = std::mem::take(&mut ask.kept);
         let here = |k: &Kept| k.project_id == open && self.waits_at(&k.call).is_some_and(shows);
         let (back, kept): (Vec<_>, Vec<_>) = all.into_iter().partition(here);
         let any = !back.is_empty();
-        let agents = self.asked_by_agents(open).contains(about);
-        if any && kept.is_empty() && !agents {
+        let others = is_added || self.asked_by_agents(open).contains(about);
+        if any && kept.is_empty() && !others {
             self.folder_asks.remove(about);
         } else if let Some(ask) = self.folder_asks.get_mut(about) {
             ask.kept = kept;
@@ -323,6 +410,7 @@ impl Model {
         for (_, ask) in self.asks_about(path, driver) {
             ask.reading = false;
             back.append(&mut ask.kept);
+            ask.added.clear();
         }
         self.give_back(back.into_iter().map(|k| k.call).collect());
     }
@@ -353,6 +441,7 @@ impl FolderAsk {
             project_id,
             real_path: None,
             kept: vec![],
+            added: vec![],
             reading: false,
             card: None,
             shown: None,
@@ -361,8 +450,14 @@ impl FolderAsk {
         }
     }
 
+    fn is_waited_for(&self) -> bool {
+        !self.kept.is_empty() || !self.added.is_empty()
+    }
+
     fn waits_in(&self, project: ProjectId) -> bool {
-        self.kept.iter().any(|k| k.project_id == project)
+        let kept = self.kept.iter().map(|k| k.project_id);
+        let mut all = kept.chain(self.added.iter().map(|a| a.project_id));
+        all.any(|p| p == project)
     }
 
     fn get(&self, (driver, path): AskedFolder) -> Call {

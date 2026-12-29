@@ -428,7 +428,7 @@ pub fn folder_card(
     parts: impl Iterator<Item = (SharedString, Vec<SharedString>)>,
     question: SharedString,
     buttons: impl IntoIterator<Item = AnyElement>,
-    note: &'static str,
+    note: impl Into<SharedString>,
     agent: AgentLook,
 ) -> Div {
     let line = |ink, size, words: SharedString| {

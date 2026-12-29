@@ -366,6 +366,14 @@ impl Model {
         self.send_failed(call, None);
     }
 
+    fn call_failed(&mut self, call: &Call, out: Option<TurnOut>) {
+        self.hub_refused(call);
+        self.set_refused(call);
+        self.other_text_refused(call);
+        self.figure_refused(call);
+        self.send_failed(call, out);
+    }
+
     fn send_failed(&mut self, call: &Call, out: Option<TurnOut>) {
         match call {
             Call::TurnSend {
@@ -878,6 +886,10 @@ impl Model {
                 self.new_refused(call);
                 return calls;
             }
+            Err(e) if let Some(look) = self.repo_missing(call, &e) => {
+                self.call_failed(call, turn);
+                return look;
+            }
             Err(e) if e.code == ErrorCode::CanvasFull => {
                 self.canvas_full(call, &e.message);
                 return vec![];
@@ -898,11 +910,7 @@ impl Model {
                     ),
                     _ => self.refused(call, &e),
                 }
-                self.hub_refused(call);
-                self.set_refused(call);
-                self.other_text_refused(call);
-                self.figure_refused(call);
-                self.send_failed(call, turn);
+                self.call_failed(call, turn);
                 match call {
                     Call::NodeList { .. }
                     | Call::ViewList { .. }
@@ -1168,14 +1176,21 @@ impl Model {
             }
             Call::RepoList { project_id } if Some(*project_id) == self.project => {
                 match parse(value) {
-                    Some(chats) => self.repos.listed(chats),
+                    Some(chats) => self.repos_listed(chats),
                     None => self.unread(call),
                 }
                 vec![]
             }
-            Call::RepoAdd { .. } | Call::RepoRemove { .. } => {
+            Call::RepoAdd { node_id, path } => match parse(value) {
+                Some(chat) => self.repo_added(*node_id, path, chat),
+                None => {
+                    self.unread(call);
+                    vec![]
+                }
+            },
+            Call::RepoRemove { .. } => {
                 match parse(value) {
-                    Some(chat) => self.repos.changed(chat),
+                    Some(chat) => self.repos_changed(chat),
                     None => self.unread(call),
                 }
                 vec![]
@@ -1835,7 +1850,7 @@ impl Model {
             Event::ContextUsage { .. }
             | Event::SavedPromptsUpdated { .. }
             | Event::ChatInboxUpdated { .. } => {}
-            Event::ChatReposUpdated { chat } => self.repos.changed(chat),
+            Event::ChatReposUpdated { chat } => self.repos_changed(chat),
             Event::CanvasChatsUpdated { canvas } => {
                 self.ask_for_unknown_chats(&canvas);
                 self.canvas_is(canvas);

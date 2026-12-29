@@ -3,14 +3,14 @@ use std::rc::Rc;
 use clerse_protocol::{ViewId, ViewState};
 use clerse_theme::components as ui;
 use clerse_theme::motion::FLASH_MS;
-use clerse_theme::tokens::{LEFT_POPUP_PAD, u};
-use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div};
+use clerse_theme::tokens::LEFT_POPUP_PAD;
+use gpui::{AnyElement, Context, InteractiveElement, IntoElement};
 
 use crate::app::workbench::{FlashAt, Workbench};
 use crate::canvas::paint::shown_agent;
 use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, WinId, WinKind};
-use crate::popups::{after_close, popup_beside};
+use crate::popups::after_close;
 use crate::viewer::{self, CollectionRow};
 
 #[derive(Clone, Copy)]
@@ -152,8 +152,6 @@ impl Workbench {
         let Some((_, r)) = rects.iter().find(|(w, _)| *w == s.win) else {
             return vec![];
         };
-        let r = self.under_tab(s.win, *r);
-        let chat = gpui::Bounds::new(gpui::point(r.x, r.y), gpui::size(r.w, r.h));
         let (rows, branch) = self.views_rows(s.win);
         let ids: Vec<ViewId> = rows.iter().map(|r| r.view).collect();
         let rows = rows
@@ -184,7 +182,6 @@ impl Workbench {
                 .ok();
             }),
         );
-        let (top, max_h) = ui::left_popup_place(chat);
         let look = ui::LeftPopupLook {
             reveal: ("views-list", s.serial).into(),
             closing: s.closing,
@@ -192,22 +189,7 @@ impl Workbench {
             pad: LEFT_POPUP_PAD,
             agent,
         };
-        let shell = if self.scene.expanded.is_some_and(|e| e.win == s.win) {
-            div()
-                .absolute()
-                .left(u(r.x + ui::LEFT_POPUP_INSIDE_INSET))
-                .top(u(top))
-                .child(ui::left_popup_inside(look, max_h, body))
-        } else {
-            let o = ui::left_popup_origin(ui::left_popup_rect(chat, top, 0.));
-            let reach = ui::Reached::default();
-            beside.push(popup_beside(s.win, r, ui::Hang::Down(top), &reach));
-            div()
-                .absolute()
-                .left(u(o.x))
-                .top(u(o.y))
-                .child(ui::left_popup(look, max_h, &reach, body))
-        };
+        let shell = self.place_left_popup(s.win, *r, look, body, beside);
         vec![
             shell
                 .debug_selector(|| "views-panel".into())
