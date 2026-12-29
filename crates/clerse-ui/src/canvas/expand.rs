@@ -16,8 +16,7 @@ pub const SIDE: f32 = 8.;
 pub const TOP: f32 = 37.;
 pub const BAR: f32 = 62.;
 
-pub const SAY_EXPANDED: &str =
-    "full screen at 80%: zoom changes the text size; the arrows put it back";
+pub const SAY_EXPANDED: &str = "full screen: zoom changes the text size; the arrows put it back";
 pub const SAY_BACK: &str = "back to its own size, and the view back where it was";
 pub const SAY_NO_FOLD: &str = "an expanded window does not fold: put it back first";
 
