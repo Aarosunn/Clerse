@@ -246,6 +246,7 @@ fn permission(id: &str, project: i64) -> PermissionRequest {
         description: None,
         decision_reason: None,
         ask_rule: None,
+        opens: None,
         files: vec![],
         details: vec![],
         requested_at: None,

@@ -153,6 +153,7 @@ fn request(id: &str, project: i64, node: NodeId, tool: &str, input: Value) -> Pe
         description: None,
         decision_reason: None,
         ask_rule: None,
+        opens: None,
         files: vec![],
         details: vec![],
         requested_at: None,

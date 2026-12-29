@@ -1,7 +1,9 @@
 use crate::harness::*;
 use crate::messages::{from_another_chat, heard, inbox, sent_as};
 use crate::spawned::{HOLD, Mcp, calls, chat, until};
-use clerse_protocol::{ChatInbox, PermissionMode, PermissionRequest, Writer};
+use clerse_protocol::{
+    ChatInbox, ChatOpening, OpeningOutcome, PermissionMode, PermissionRequest, Writer,
+};
 use serde_json::{Value, json};
 
 const TO: i64 = 2;
@@ -28,6 +30,7 @@ pub(crate) struct Asked {
     pub(crate) env: Env,
     pub(crate) c: Client,
     pub(crate) card: Vec<String>,
+    pub(crate) opens: Option<ChatOpening>,
     request: String,
     call: (&'static str, Value),
     process: usize,
@@ -58,6 +61,7 @@ impl Asked {
         allow(&mut c, &before.request_id).await;
         let PermissionRequest {
             details,
+            opens,
             request_id,
             ..
         } = c.control_request().await;
@@ -65,6 +69,7 @@ impl Asked {
             env,
             c,
             card: details,
+            opens,
             request: request_id,
             call: (tool, input),
             process: usize::from(!in_the_first_reply),
@@ -311,18 +316,16 @@ async fn the_card_gives_the_reason_of_the_call() {
         allow(&mut c, &before.request_id).await;
         let asked = c.control_request().await;
         assert_eq!(asked.input, input);
+        let text = input["text"].as_str().unwrap().to_owned();
         allow(&mut c, &asked.request_id).await;
         let why = mcp.call(tool, input).await.unwrap_err();
         assert!(why.contains(says), "{tool}: {why}");
-        let nothing = match tool {
-            "send_message" => "it will not be sent",
-            _ => "nothing will open",
+        let card = (asked.details, asked.opens.map(|o| (o.text, o.outcome)));
+        let refused = match tool {
+            "send_message" => (vec![format!("it will not be sent: {why}")], None),
+            _ => (vec![], Some((text, OpeningOutcome::Nothing { why }))),
         };
-        assert_eq!(
-            asked.details,
-            [format!("{nothing}: {why}")],
-            "{tool}: {says}"
-        );
+        assert_eq!(card, refused, "{tool}: {says}");
         env.db().run(AS_BEFORE);
     }
 }
@@ -332,9 +335,11 @@ async fn no_card_has_an_empty_account_name() {
     for tool in ["open_chat", "branch_chat"] {
         let change = async |env: &Env, _: &mut Client| env.db().run(UNREADABLE);
         let asked = Asked::new(tool, json!({"text": "t"}), false, change).await;
-        let card = asked.card.join("; ");
-        assert!(!card.contains("\u{201c}\u{201d}"), "{tool}: {card}");
-        assert!(card.contains("nothing will open: Invalid"), "{card}");
+        let outcome = asked.opens.unwrap().outcome;
+        let OpeningOutcome::Nothing { why } = &outcome else {
+            panic!("{tool}: {outcome:?}");
+        };
+        assert!(why.starts_with("Invalid"), "{tool}: {why}");
     }
 }
 

@@ -1,4 +1,4 @@
-use super::permission::PERM_BORDER;
+use super::permission::{PERM_BORDER, perm_quote};
 use super::*;
 use crate::motion::{self, Tween};
 use gpui::{
@@ -8,7 +8,7 @@ use gpui::{
 };
 use std::{cell::RefCell, rc::Rc};
 
-const LINE: f32 = TYPE_PERM_CODE * PERM_LINE;
+const LINE: f32 = PERM_COMMAND_LINE;
 const LEAST_ROWS: usize = 3;
 const NEVER_CUT: f32 = 2. * PERM_CODE_PAD_Y + LEAST_ROWS as f32 * LINE + PERM_MORE_H;
 const NEAR: f32 = 0.1;
@@ -277,6 +277,7 @@ impl More {
 pub(super) struct CommandBox {
     pub text: StyledText,
     pub command: PermCommand,
+    pub place: CommandPlace,
     pub agent: AgentLook,
 }
 
@@ -324,23 +325,32 @@ impl RenderOnce for CommandBox {
         };
         let foot = cut.map(|rows| self.foot(rows, k, window));
         let (command, view) = (self.command.clone(), window.current_view());
-        let text = mono(TYPE_PERM_CODE, CREAM)
+        let is_quote = self.place == CommandPlace::Quote;
+        let words = match is_quote {
+            true => perm_quote(),
+            false => mono(TYPE_PERM_CODE, CREAM)
+                .px(u(PERM_CODE_PAD_X))
+                .py(u(PERM_CODE_PAD_Y))
+                .line_height(relative(PERM_LINE))
+                .whitespace_normal(),
+        };
+        let text = words
             .debug_selector(|| "perm-command".into())
-            .px(u(PERM_CODE_PAD_X))
-            .py(u(PERM_CODE_PAD_Y))
-            .line_height(relative(PERM_LINE))
-            .whitespace_normal()
             .child(self.text);
         let roll = (self.command.tracks(div()).overflow_hidden())
             .when_some(cut, |d, rows| d.h(u(PERM_CODE_PAD_Y + rows as f32 * LINE)))
             .child(text);
         let handle = self.command.text.clone();
+        let under_title = match is_quote {
+            true => PERM_QUOTE_UNDER_TITLE,
+            false => PERM_BOX_UNDER_TITLE,
+        };
         div()
             .debug_selector(|| "perm-box".into())
             .w_full()
-            .mt(u(PERM_BOX_UNDER_TITLE - PERM_GAP))
+            .mt(u(under_title - PERM_GAP))
             .rounded(u(PERM_CODE_RADIUS))
-            .bg(color_a(PERM_CODE_BG))
+            .when(!is_quote, |d| d.bg(color_a(PERM_CODE_BG)))
             .on_scroll(move |e, window, cx| {
                 if command.wheel(e, window) {
                     cx.notify(view);
