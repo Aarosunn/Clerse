@@ -1,9 +1,11 @@
 use super::*;
+use crate::canvas::scene::FolderCard;
 use clerse_protocol::{AccountId, Agent, Repo, SessionNote, Shell};
 use clerse_theme::components::{self as ui, Attempts, Folder};
 use gpui::SharedString;
 use std::borrow::Cow;
 use std::cell::OnceCell;
+use std::sync::Arc;
 
 pub(super) fn view_window(
     model: &Model,
@@ -310,6 +312,40 @@ pub(super) fn branch_label(ctx: &Ctx, t: &Thread) -> String {
     }
 }
 
+struct Ask {
+    from: NodeId,
+    request: Option<String>,
+    item: Item,
+}
+
+fn folder_ask(model: &Model, (from, card, waits): (NodeId, &Arc<FolderCard>, FolderWait)) -> Ask {
+    let has_home = model.current_project().is_some_and(|p| p.home.is_some());
+    Ask {
+        from,
+        request: None,
+        item: Item::Folder {
+            card: card.clone(),
+            note: folder::folder_note(card.driver, waits, has_home),
+            can_wait: waits != FolderWait::Agent,
+        },
+    }
+}
+
+fn permission_asks(ctx: &Ctx, shows: impl Fn(NodeId) -> bool) -> impl Iterator<Item = Ask> {
+    let model = ctx.model;
+    let here =
+        move |r: &&PermissionRequest| Some(r.project_id) == model.project && shows(r.node_id);
+    model.permissions.iter().filter(here).map(move |req| {
+        let front = model.front_request() == Some(req.request_id.as_str());
+        let is_open = ctx.ui.asks_open.contains(&req.request_id);
+        Ask {
+            from: req.node_id,
+            request: Some(req.request_id.clone()),
+            item: Item::Permission(card(model, req, front, is_open, &ctx.clock)),
+        }
+    })
+}
+
 pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
     let model = ctx.model;
     let id = head.map_or(EMPTY_WIN, |h| h as WinId);
@@ -389,15 +425,38 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
     news.sort_by_key(|(at, _)| *at);
     let mut news = news.into_iter().peekable();
     let live_from = at - line.last().map_or(0, |s| s.nodes.len());
+    let with_cleared = |id: NodeId| {
+        let mut nodes = line.iter().flat_map(|s| s.nodes.iter().chain(&s.cleared));
+        nodes.any(|&i| model.nodes[i].id == id)
+    };
+    let folder = model.folder_card(with_cleared);
+    let (agents_folder, folder) = match folder {
+        Some((_, _, FolderWait::Agent)) => (folder, None),
+        _ => (None, folder),
+    };
+    let mut asks: Vec<Ask> = (agents_folder.map(|f| folder_ask(model, f)).into_iter())
+        .chain(permission_asks(ctx, with_cleared))
+        .collect();
+    let waiting = folder.is_some() || !asks.is_empty();
+    let mut changes_since = repos::since_the_last_message(model, &visible_nodes);
+    let mut end_what_was_sent = |items: &mut Vec<Item>, nodes_of: &mut Vec<Option<NodeId>>| {
+        for ask in std::mem::take(&mut asks) {
+            requests.extend(ask.request.map(|id| (items.len(), id)));
+            nodes_of.push(Some(ask.from));
+            items.push(ask.item);
+        }
+        nodes_of.extend(changes_since.iter().map(|_| None));
+        items.append(&mut changes_since);
+    };
     for (i, &n) in visible_nodes.iter().enumerate() {
         while let Some(&(_, on)) = starts.first().filter(|s| s.0 == i) {
             starts.remove(0);
             instead.push(on);
         }
-        let changes = match n.status {
-            NodeStatus::Draft => repos::since_the_last_message(model, &visible_nodes[..i]),
-            _ => repos::above(ctx, n),
-        };
+        if n.status == NodeStatus::Draft {
+            end_what_was_sent(&mut items, &mut nodes_of);
+        }
+        let changes = repos::above(ctx, n);
         nodes_of.extend(changes.iter().map(|_| None));
         items.extend(changes);
         let mut push = |items: &mut Vec<Item>, it: Item| {
@@ -471,11 +530,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
             push(&mut items, it);
         }
     }
-    if (visible_nodes.last()).is_some_and(|n| n.status != NodeStatus::Draft) {
-        let changes = repos::since_the_last_message(model, &visible_nodes);
-        nodes_of.extend(changes.iter().map(|_| None));
-        items.extend(changes);
-    }
+    end_what_was_sent(&mut items, &mut nodes_of);
     instead.extend(starts.into_iter().map(|(_, on)| on));
     let last = line.last().map(|s| &model.nodes[ctx.index[&s.head]]);
     if let Some(head) = last.filter(|_| !instead.is_empty()) {
@@ -489,36 +544,10 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
             unsent: true,
         });
     }
-    let mut waiting = false;
-    let with_cleared = |id: NodeId| {
-        let mut nodes = line.iter().flat_map(|s| s.nodes.iter().chain(&s.cleared));
-        nodes.any(|&i| model.nodes[i].id == id)
-    };
-    if let Some((from, card, waits)) = model.folder_card(with_cleared) {
-        waiting = true;
-        nodes_of.push(Some(from));
-        let has_home = model.current_project().is_some_and(|p| p.home.is_some());
-        items.push(Item::Folder {
-            card: card.clone(),
-            note: folder::folder_note(card.driver, waits, has_home),
-            can_wait: waits != FolderWait::Agent,
-        });
-    }
-    for req in &model.permissions {
-        if Some(req.project_id) != model.project || !with_cleared(req.node_id) {
-            continue;
-        }
-        waiting = true;
-        nodes_of.push(Some(req.node_id));
-        requests.push((items.len(), req.request_id.clone()));
-        let front = model.front_request() == Some(req.request_id.as_str());
-        items.push(Item::Permission(card(
-            model,
-            req,
-            front,
-            ctx.ui.asks_open.contains(&req.request_id),
-            &ctx.clock,
-        )));
+    if let Some(folder) = folder {
+        let ask = folder_ask(model, folder);
+        nodes_of.push(Some(ask.from));
+        items.push(ask.item);
     }
 
     items.shrink_to_fit();
