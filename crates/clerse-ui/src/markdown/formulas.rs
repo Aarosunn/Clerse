@@ -36,6 +36,7 @@ struct Reader<'a> {
     outermost_block: usize,
     done: usize,
     found: VecDeque<Found>,
+    closed_dollar: Option<usize>,
 }
 
 struct Next {
@@ -66,6 +67,7 @@ impl<'a> Reader<'a> {
             outermost_block: 0,
             done: 0,
             found: VecDeque::new(),
+            closed_dollar: None,
         }
     }
 
@@ -91,7 +93,14 @@ impl<'a> Reader<'a> {
             if starts_line
                 && from >= self.done
                 && matches!(ev, Event::Text(_))
-                && let Some(next) = read(self.text, from, quotes, self.streaming, &mut no_bracket)
+                && let Some(next) = read(
+                    self.text,
+                    from,
+                    quotes,
+                    self.streaming,
+                    &mut no_bracket,
+                    &mut self.closed_dollar,
+                )
             {
                 self.done = next.to;
                 if !defines
@@ -233,11 +242,13 @@ fn read(
     quotes: usize,
     streaming: bool,
     no_bracket: &mut FailedSearch,
+    closed_dollar: &mut Option<usize>,
 ) -> Option<Next> {
     let close = signs_at(&text[from..])?;
     if close == "\\]" && from < no_bracket.to && quotes >= no_bracket.quotes {
         return None;
     }
+    let closes_another = *closed_dollar == Some(from);
     let column = from - line_start(text, from);
     let mut source = String::new();
     let mut to = from;
@@ -254,18 +265,21 @@ fn read(
             let end = inner + at + close.len();
             source.push_str(&own[..end]);
             let has_code = !source[2..source.len() - 2].trim().is_empty();
-            let is_alone = own[end..].trim().is_empty();
+            let is_formula = has_code && own[end..].trim().is_empty();
+            if close == "$$" && !is_formula && !closes_another {
+                *closed_dollar = Some(to + line.len() - own.len() + inner + at);
+            }
             to += line.trim_end_matches(['\n', '\r']).len();
             let formula = match streaming && !line.ends_with('\n') {
                 true => Found::Unfinished(source),
                 false => Found::Formula(source),
             };
-            return (has_code && is_alone).then_some(Next { from, to, formula });
+            return is_formula.then_some(Next { from, to, formula });
         }
         source.push_str(own);
         to += line.len();
     }
-    if streaming && to == text.len() {
+    if streaming && to == text.len() && !closes_another {
         source.truncate(source.trim_end().len());
         let formula = Found::Unfinished(source);
         return Some(Next { from, to, formula });
