@@ -2,6 +2,7 @@ use super::blocks::{BlockHeights, MIN_BLOCKS, block_hash, block_look};
 use super::heights::{Basis, Frame, Goal, Heights, OVERDRAW, Part, Plan};
 use super::rows::RowList;
 use super::*;
+use crate::canvas::scene::PermissionCard;
 use crate::state::IdMap;
 use clerse_theme::components::{BlockSeen, BlockSpan, Blocks, MD_BLOCK_GAP};
 
@@ -390,6 +391,14 @@ impl ThreadWindow {
             let pads = self.list_pads(big);
             self.body_width() - pads.left - pads.right
         })
+    }
+
+    pub(super) fn perm_room(&self, p: &PermissionCard, big: bool) -> ui::PermRoom {
+        let asked = (p.request_id.clone(), p.question);
+        let command = (self.commands.borrow_mut().entry(asked).or_default()).clone();
+        let composer_tab = if big { COMPOSER_TAB_H } else { 0. };
+        let around = (self.list_pads(big).top, composer_tab);
+        ui::PermRoom::new(self.scroll.clone(), around, command)
     }
 
     pub(super) fn reading(&self) -> ReadingColumn {

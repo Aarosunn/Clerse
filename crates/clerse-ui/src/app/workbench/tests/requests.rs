@@ -430,6 +430,170 @@ fn a_long_command_stays_where_it_was_for_a_reply(cx: &mut TestAppContext) {
     first_line_shows(&wb, cx);
 }
 
+fn zoomed(wb: &Entity<Workbench>, cx: &mut VisualTestContext, zoom: f32) {
+    wb.update(cx, |t, cx| {
+        t.camera.zoom = zoom;
+        t.sync(cx);
+        cx.notify();
+    });
+    draw(cx);
+}
+
+#[gpui::test]
+fn a_short_command_has_no_box(cx: &mut TestAppContext) {
+    let line = clerse_theme::tokens::TYPE_PERM_CODE * clerse_theme::tokens::PERM_LINE;
+    let (mut titles, mut ends) = (vec![], vec![]);
+    for lines in [1, 3] {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        let claude = clerse_protocol::Driver::Claude;
+        incoming(&wb, cx, run_lines("r1", claude, lines));
+        zoomed(&wb, cx, 1.);
+        let button = decision_of(&wb, cx, "r1", "y");
+        let top = list_of(&wb, cx).top();
+        titles.push(drawn(cx, "perm-words").top() - top);
+        ends.push(drawn(cx, button).top() - top);
+        assert!(cx.debug_bounds("perm-box").is_none());
+        for low in [(860., 260.), (390., 260.)] {
+            size_chat(&wb, cx, low);
+            assert!(cx.debug_bounds("perm-box").is_none(), "{lines} in {low:?}");
+        }
+    }
+    assert_eq!(
+        titles[0], titles[1],
+        "the title stays beside the first line"
+    );
+    let more = f32::from(ends[1] - ends[0]);
+    assert!((more - 2. * line).abs() < 0.6, "{more} for two lines");
+}
+
+#[gpui::test]
+fn the_foot_of_a_long_command_counts_what_is_hidden(cx: &mut TestAppContext) {
+    use clerse_theme::{motion, tokens::*};
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let claude = clerse_protocol::Driver::Claude;
+    incoming(&wb, cx, run_lines("r1", claude, 90));
+    zoomed(&wb, cx, 1.);
+    let line = TYPE_PERM_CODE * PERM_LINE;
+    let text = f32::from(drawn(cx, "perm-box").size.height) - PERM_MORE_H - PERM_CODE_PAD_Y;
+    let shown = (text / line).round() as usize;
+    let foot = |words: String| -> &'static str { Box::leak(words.into_boxed_str()) };
+    let below = |n: usize| foot(format!("\u{2026} {n} more lines"));
+    let at_the_end = foot(format!("\u{2026} {} lines above", 90 - shown));
+    let last = foot("\u{2026} 1 more line".into());
+    let at = drawn(cx, below(90 - shown)).center();
+
+    let start = motion::now_ms();
+    motion::hold_clock(start);
+    click(cx, at);
+    motion::hold_clock(start + 1000.);
+    let page = shown - 1;
+    drawn(cx, below(90 - shown - page));
+    drawn(cx, below(90 - shown - page));
+    let moved = drawn(cx, "perm-box").top() - drawn(cx, "perm-command").top();
+    let moved = f32::from(moved) / line;
+    assert!((moved - page as f32).abs() < 0.1, "{moved} lines of {page}");
+
+    wheel(cx, at, -9000.);
+    drawn(cx, at_the_end);
+    wheel(cx, at, line);
+    drawn(cx, last);
+    wheel(cx, at, -9000.);
+    drawn(cx, at_the_end);
+    click(cx, at);
+    motion::hold_clock(start + 2000.);
+    draw(cx);
+    drawn(cx, below(90 - shown));
+    first_line_shows(&wb, cx);
+}
+
+#[gpui::test]
+fn a_long_command_keeps_its_line_when_the_canvas_zooms(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let claude = clerse_protocol::Driver::Claude;
+    incoming(&wb, cx, run_lines("r1", claude, 40));
+    let at = list_of(&wb, cx).center();
+    let zoom = |cx: &mut VisualTestContext, zoom: f32| {
+        zoomed(&wb, cx, zoom);
+        let (frame, text) = (drawn(cx, "perm-box"), drawn(cx, "perm-command"));
+        let of = |h: Pixels| f32::from(h) / zoom;
+        (of(frame.top() - text.top()), of(frame.size.height))
+    };
+    zoom(cx, 1.);
+    wheel(cx, at, -100.);
+    for by in [1., 0.6, 1.3, 1.] {
+        let (read, tall) = zoom(cx, by);
+        let (_, first) = zoom(cx, 1.);
+        assert!((read - 100.).abs() < 1.5, "{read} at {by}");
+        assert!((tall - first).abs() < 1.5, "{tall}, not {first}, at {by}");
+        zoom(cx, by);
+        answers_show(&wb, cx, "r1");
+    }
+}
+
+#[gpui::test]
+fn a_thin_bar_shows_how_far_a_long_command_is_read(cx: &mut TestAppContext) {
+    use clerse_theme::tokens::{PERM_MORE_H, PERM_THUMB_INSET};
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let claude = clerse_protocol::Driver::Claude;
+    incoming(&wb, cx, run_lines("r1", claude, 40));
+    let at = list_of(&wb, cx).center();
+    assert!(cx.debug_bounds("list-thumb").is_none());
+    for zoom in [1., 0.6] {
+        zoomed(&wb, cx, zoom);
+        wheel(cx, at, -9000.);
+        let (frame, bar) = (drawn(cx, "perm-box"), drawn(cx, "list-thumb"));
+        let below = f32::from(frame.bottom() - bar.bottom()) / zoom;
+        let foot = PERM_MORE_H + PERM_THUMB_INSET;
+        assert!((below - foot).abs() < 2., "{below}, not {foot}, at {zoom}");
+        wheel(cx, at, 9000.);
+        let above = f32::from(drawn(cx, "list-thumb").top() - frame.top()) / zoom;
+        assert!((above - PERM_THUMB_INSET).abs() < 2., "{above} at {zoom}");
+    }
+}
+
+#[gpui::test]
+fn a_command_scrolled_out_of_sight_keeps_its_height(cx: &mut TestAppContext) {
+    for (lines, boxed) in [(1, false), (40, true)] {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        let command: Vec<_> = (1..=lines).map(|n| format!("line {n}")).collect();
+        let mut ask = permission("r1", 1);
+        ask.input = json!({ "command": command.join("\n") });
+        ask.details = (0..120).map(|i| format!("detail {i}")).collect();
+        let event = ServerMsg::event(Event::ControlRequest(ask));
+        incoming(&wb, cx, Incoming::msg(event));
+        let tall = drawn(cx, "perm-card").size.height;
+        let at = list_of(&wb, cx).center();
+        for _ in 0..3 {
+            wheel(cx, at, -9000.);
+        }
+        let card = drawn(cx, "perm-card");
+        assert!(card.top() < px(-500.), "above the window: {card:?}");
+        assert!((card.size.height - tall).abs() < px(1.), "{lines} lines");
+        assert_eq!(cx.debug_bounds("perm-box").is_some(), boxed);
+        let foot = cx.debug_bounds("\u{2026} 37 more lines");
+        assert_eq!(foot.is_some(), boxed, "it counts as before");
+    }
+}
+
+#[gpui::test]
+fn a_request_asked_again_opens_at_its_first_line(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let claude = clerse_protocol::Driver::Claude;
+    incoming(&wb, cx, run_lines("r1", claude, 40));
+    let at = list_of(&wb, cx).center();
+    wheel(cx, at, -100.);
+    resolved(&wb, cx, "r1", true);
+    draw(cx);
+    incoming(&wb, cx, run_lines("r1", claude, 40));
+    first_line_shows(&wb, cx);
+}
+
 #[gpui::test]
 fn the_button_of_an_always_names_all_it_covers(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);

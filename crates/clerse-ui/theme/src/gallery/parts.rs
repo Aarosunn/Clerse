@@ -1,5 +1,8 @@
 use super::*;
-use gpui::{Bounds, point, size};
+use gpui::{
+    App, Bounds, InteractiveElement, IntoElement, RenderOnce, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Window, point, size,
+};
 
 fn mock_window(r: R) -> Div {
     at(r)
@@ -756,6 +759,43 @@ fn folder_popups_demo() -> Div {
         .child(pill("folders-open-7", repos(&seven, "/old/website")))
 }
 
+#[derive(IntoElement)]
+struct AskInList {
+    size: (f32, f32),
+    lines: usize,
+}
+
+impl RenderOnce for AskInList {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = SharedString::from(format!("asks {:?} {}", self.size, self.lines));
+        let kept = window.use_keyed_state(id.clone(), cx, |_, _| {
+            <(ScrollHandle, PermCommand)>::default()
+        });
+        let (list, command) = kept.read(cx).clone();
+        let pads = (28., 24.);
+        let lines = 1..=self.lines;
+        let text: Vec<_> = lines
+            .map(|n| format!("cp build/part-{n:02}.bin out/"))
+            .collect();
+        let card = perm_card(PermAsk {
+            room: Some(PermRoom::new(list.clone(), pads, command)),
+            ..ask("Allow Claude to run this command?", &text.join("\n"), None)
+        });
+        div()
+            .id(id)
+            .w(u(self.size.0))
+            .h(u(self.size.1))
+            .px(u(15.))
+            .pt(u(pads.0))
+            .pb(u(pads.1))
+            .overflow_y_scroll()
+            .track_scroll(&list)
+            .bg(color(WINDOW))
+            .rounded(u(12.))
+            .child(card)
+    }
+}
+
 pub(super) fn parts_page() -> impl IntoElement {
     div()
         .relative()
@@ -872,6 +912,15 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((700., 1910., 500., 16.)).child(caption("repos of a chat: none, one, three, cut, icon, tooltip")))
         .child(at((700., 1940., 660., 70.)).child(folder_pills_demo()))
         .child(at((708., 2280., 720., 26.)).child(folder_popups_demo()))
+        .child(at((40., 2400., 700., 16.)).child(caption(
+            "what a card asks: 3 lines, 40 lines, 40 lines in the narrowest chat",
+        )))
+        .child(
+            at((40., 2426., 1540., 480.)).flex().gap(u(20.)).children(
+                [(560., 3), (560., 40), (390., 40)]
+                    .map(|(w, lines)| AskInList { size: (w, 480.), lines }),
+            ),
+        )
         .child(at((40., 1484., 300., 16.)).child(caption("model picker: accounts, models, levels")))
         .child(at((40., 1724., 100., 20.)).child(model_picker_demo()))
         .child(at((600., 1700., 420., 16.)).child(caption("link in an answer: its address first")))

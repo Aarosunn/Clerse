@@ -60,7 +60,7 @@ fn perm_kbd(of: CardKey) -> Div {
 }
 
 const PERM_PAD_X: f32 = 13.;
-const PERM_BORDER: f32 = 1.;
+pub(super) const PERM_BORDER: f32 = 1.;
 const PERM_KEY_BESIDE: f32 = 3. + 20. + 6. + 8.;
 
 pub fn perm_key_fits(label: &str, column: f32) -> bool {
@@ -170,7 +170,9 @@ fn perm_time(time_left: &str, soon: bool) -> Div {
         .child(SharedString::from(time_left.to_string()))
 }
 
-fn perm_header(title: &str, command: &str, time_left: &str, soon: bool) -> Div {
+fn perm_header(ask: &PermAsk, beside_title: bool) -> Div {
+    let several = beside_title && ask.command.contains('\n');
+    let time_left = ask.time_left;
     div()
         .flex()
         .flex_wrap()
@@ -184,32 +186,37 @@ fn perm_header(title: &str, command: &str, time_left: &str, soon: bool) -> Div {
                 .min_w(u(PERM_TITLE_MIN))
                 .flex()
                 .items_center()
+                .when(several, Styled::items_start)
                 .flex_wrap()
                 .gap_x(u(6.))
-                .gap_y(u(3.))
+                .gap_y(u(PERM_BOX_UNDER_TITLE))
                 .child(
                     text(TYPE_PERM, PERM_CARD_TEXT)
+                        .debug_selector(|| "perm-words".into())
+                        .when(several, |d| {
+                            d.mt(u(TITLE_TO_FIRST_LINE)).mb(u(-TITLE_TO_FIRST_LINE))
+                        })
                         .min_w_0()
                         .line_height(relative(PERM_LINE))
                         .whitespace_normal()
-                        .child(SharedString::from(title.to_string())),
+                        .child(SharedString::from(ask.title.to_string())),
                 )
-                .when(!command.is_empty(), |d| {
+                .when(beside_title && !ask.command.is_empty(), |d| {
                     d.child(
-                        mono(TYPE_PERM_CODE, CREAM)
-                            .px(u(6.))
-                            .py(u(2.))
-                            .rounded(u(4.))
+                        ask.tracked(mono(TYPE_PERM_CODE, CREAM))
+                            .px(u(PERM_CODE_PAD_X))
+                            .py(u(PERM_CODE_PAD_Y))
+                            .rounded(u(PERM_CODE_RADIUS))
                             .bg(color_a(PERM_CODE_BG))
                             .min_w_0()
                             .line_height(relative(PERM_LINE))
                             .whitespace_normal()
-                            .child(SharedString::from(command.to_string())),
+                            .child(SharedString::from(ask.command.to_string())),
                     )
                 }),
         )
         .when(!time_left.is_empty(), |d| {
-            let time = perm_time(time_left, soon).pt(u(PERM_TIME_DROP));
+            let time = perm_time(time_left, ask.soon).pt(u(PERM_TIME_DROP));
             d.child(time.flex_initial().min_w_0().whitespace_normal())
         })
 }
@@ -222,7 +229,7 @@ fn perm_box(agent: AgentLook) -> Div {
         .py(u(11.))
         .flex()
         .flex_col()
-        .gap(u(9.))
+        .gap(u(PERM_GAP))
         .rounded(u(9.))
         .bg(color(agent.grey(PERM_CARD_BG)))
         .border_1()
@@ -232,26 +239,50 @@ fn perm_box(agent: AgentLook) -> Div {
 fn perm_place(card: Div) -> Div {
     div()
         .w_full()
-        .mt(u(6.))
+        .mt(u(PERM_CARD_ABOVE))
         .mb(u(4.))
         .pl(u(PERM_INDENT))
         .child(card)
 }
 
 pub fn permission_card_with_soon(ask: PermAsk, buttons: Vec<AnyElement>) -> Div {
+    let answers = div()
+        .flex()
+        .items_center()
+        .flex_wrap()
+        .gap_x(u(6.))
+        .gap_y(u(4.))
+        .children(buttons);
+    perm_ask(ask, answers)
+}
+
+const TITLE_TO_FIRST_LINE: f32 =
+    (TYPE_PERM_CODE * PERM_LINE + 2. * PERM_CODE_PAD_Y - TYPE_PERM * PERM_LINE) / 2.;
+
+fn perm_ask(ask: PermAsk, answers: Div) -> Div {
+    let boxed = (ask.room.as_ref()).filter(|room| room.command.has_box());
+    let boxed = boxed.map(|room| CommandBox {
+        text: ask.command.to_string().into(),
+        command: room.command.clone(),
+        agent: ask.agent,
+    });
+    let header = perm_header(&ask, !ask.whole && boxed.is_none());
+    let whole = (ask.whole && boxed.is_none()).then(|| {
+        let under = match ask.preview {
+            Some(_) => PERM_FACTS_GAP - PERM_GAP,
+            None => 0.,
+        };
+        (ask.tracked(perm_texts(vec![ask.command.to_string().into()]))).mb(u(under))
+    });
     perm_place(
         perm_box(ask.agent)
-            .child(perm_header(ask.title, ask.command, ask.time_left, ask.soon))
+            .relative()
+            .child(header)
+            .children(boxed)
+            .children(whole)
             .children(ask.preview)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_wrap()
-                    .gap_x(u(6.))
-                    .gap_y(u(4.))
-                    .children(buttons),
-            ),
+            .child(answers)
+            .children(ask.room.map(PermRoom::probe)),
     )
 }
 
@@ -271,7 +302,7 @@ fn perm_texts(texts: Vec<SharedString>) -> Div {
         .children(texts.into_iter().map(|t| div().child(t)))
 }
 
-pub fn perm_facts(whole: Option<SharedString>, details: Vec<SharedString>, files: Vec<Div>) -> Div {
+pub fn perm_facts(details: Vec<SharedString>, files: Vec<Div>) -> Div {
     let line = |(i, d): (usize, SharedString)| {
         text(TYPE_PERM_KEY, PERM_MUTED)
             .debug_selector(move || format!("perm-detail-{i}"))
@@ -283,8 +314,7 @@ pub fn perm_facts(whole: Option<SharedString>, details: Vec<SharedString>, files
         .w_full()
         .flex()
         .flex_col()
-        .gap(u(4.))
-        .children(whole.map(|w| perm_texts(vec![w])))
+        .gap(u(PERM_FACTS_GAP))
         .children(details.into_iter().enumerate().map(line))
         .children(
             (files.into_iter().enumerate())
@@ -362,10 +392,21 @@ pub fn question_card(
 pub struct PermAsk<'a> {
     pub title: &'a str,
     pub command: &'a str,
+    pub whole: bool,
     pub time_left: &'a str,
     pub soon: bool,
     pub preview: Option<AnyElement>,
     pub agent: AgentLook,
+    pub room: Option<PermRoom>,
+}
+
+impl PermAsk<'_> {
+    fn tracked(&self, text: Div) -> Stateful<Div> {
+        match &self.room {
+            Some(room) => room.command.tracks(text),
+            None => text.id("perm-command"),
+        }
+    }
 }
 
 pub fn permission_card_reply(
@@ -415,12 +456,7 @@ pub fn permission_card_reply(
                         .on_click(move |_, w, cx| on_send(w, cx)),
                 ),
         );
-    perm_place(
-        perm_box(ask.agent)
-            .child(perm_header(ask.title, ask.command, ask.time_left, ask.soon))
-            .children(ask.preview)
-            .child(reply_box),
-    )
+    perm_ask(ask, reply_box)
 }
 
 pub fn folder_card(

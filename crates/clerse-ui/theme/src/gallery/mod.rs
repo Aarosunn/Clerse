@@ -58,7 +58,20 @@ fn sec(rect: R, name: &str, fill: Div) -> Div {
         .child(fill)
 }
 
-fn perm_card(title: &str, command: &str, preview: Option<AnyElement>) -> Div {
+fn ask<'a>(title: &'a str, command: &'a str, preview: Option<AnyElement>) -> PermAsk<'a> {
+    PermAsk {
+        title,
+        command,
+        whole: false,
+        time_left: "41 s left",
+        soon: false,
+        preview,
+        agent: AgentLook::Claude,
+        room: None,
+    }
+}
+
+fn perm_card(ask: PermAsk) -> Div {
     let key = |key: &'static str, label: &'static str, primary| {
         let cap = CardKey {
             key: key.into(),
@@ -73,14 +86,6 @@ fn perm_card(title: &str, command: &str, preview: Option<AnyElement>) -> Div {
         key("a", "always allow Bash in this project", false),
         key("n", "deny", false),
     ];
-    let ask = PermAsk {
-        title,
-        command,
-        time_left: "41 s left",
-        soon: false,
-        preview,
-        agent: AgentLook::Claude,
-    };
     permission_card_with_soon(ask, buttons)
 }
 
@@ -134,23 +139,19 @@ fn selected_body() -> Div {
             prose(TYPE_BODY)
                 .inlines(&said("Added `permission.timeout` to settings, clamped to 10–120 s. I'd like to run clippy before finishing.")),
         )
-        .child(perm_card(
+        .child(perm_card(ask(
             "Allow Claude to run this command?",
             "cargo clippy -p clerse-daemon -- -D warnings",
             None,
-        ))
-        .child(perm_card(
-            "Codex wants to run",
-            "",
-            Some(
-                perm_facts(
-                    Some("/usr/bin/zsh -lc 'cargo build --release && cp target/release/clerse ~/bin/'".into()),
-                    vec!["in the folder /srv/data".into()],
-                    vec![],
-                )
-                .into_any_element(),
-            ),
-        ))
+        )))
+        .child(perm_card(PermAsk {
+            whole: true,
+            ..ask(
+                "Codex wants to run",
+                "/usr/bin/zsh -lc 'cargo build --release && cp target/release/clerse ~/bin/'",
+                Some(perm_facts(vec!["in the folder /srv/data".into()], vec![]).into_any_element()),
+            )
+        }))
         .child(folder_card(
                 "This folder has its own Claude settings",
             [
@@ -166,12 +167,11 @@ fn selected_body() -> Div {
             "What you sent waits for the answer.",
             AgentLook::Claude,
         ))
-        .child(perm_card(
+        .child(perm_card(ask(
             "Codex wants to edit",
             "2 files",
             Some(
                 perm_facts(
-                    None,
                     vec!["also opens /srv/data for writing".into()],
                     vec![
                         perm_file("src/settings.rs", None, Some((2, 1)), None),
@@ -180,8 +180,8 @@ fn selected_body() -> Div {
                 )
                 .into_any_element(),
             ),
-        ))
-        .child(perm_card(
+        )))
+        .child(perm_card(ask(
             "Claude wants to edit",
             "src/settings.rs",
             Some(
@@ -196,7 +196,7 @@ fn selected_body() -> Div {
                 )
                 .into_any_element(),
             ),
-        ));
+        )));
     div()
         .size_full()
         .relative()

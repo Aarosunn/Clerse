@@ -78,6 +78,12 @@ impl ThreadWindow {
             return;
         }
         self.hover.retain(self.rows.ids());
+        let asks = |(id, question): &(String, usize)| {
+            rows::items_of(&self.win).iter().any(|it| {
+                matches!(it, Item::Permission(p) if (&p.request_id, &p.question) == (id, question))
+            })
+        };
+        self.commands.borrow_mut().retain(|asked, _| asks(asked));
         let said =
             (self.rows.ids().iter().zip(rows::items_of(&self.win))).filter_map(|(row, it)| {
                 let Item::Assistant { blocks, .. } = it else {

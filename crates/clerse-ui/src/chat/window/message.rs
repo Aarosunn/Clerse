@@ -437,7 +437,6 @@ impl ThreadWindow {
                 .into_any_element()
             }
             Item::Permission(p) => {
-                let command = if p.whole { "" } else { &p.command };
                 let time_left = ui::perm_timeout_label(p.seconds_left, self.card_keys(p));
                 let on_more = Rc::new(self.emit_ring(WinEvent::AskMore(id, p.request_id.clone())));
                 let facts = perm_preview(p, &format!("{id}-{i}"), agent, on_more);
@@ -482,11 +481,13 @@ impl ThreadWindow {
                     .collect();
                 let ask = ui::PermAsk {
                     title: &p.title,
-                    command,
+                    command: &p.command,
+                    whole: p.whole,
                     time_left: &time_left,
                     soon: ui::perm_timeout_soon(p.seconds_left),
                     preview: facts,
                     agent,
+                    room: Some(self.perm_room(p, big)),
                 };
                 if let Some(input) = &self.perm_reply
                     && p.active

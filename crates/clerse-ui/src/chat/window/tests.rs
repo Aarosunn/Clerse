@@ -852,10 +852,12 @@ impl gpui::Render for Ask {
                 clerse_theme::components::PermAsk {
                     title: &self.0.title,
                     command: &self.0.command,
+                    whole: self.0.whole,
                     time_left: "",
                     soon: false,
                     preview,
                     agent: clerse_theme::components::AgentLook::Claude,
+                    room: None,
                 },
                 vec![],
             ))
