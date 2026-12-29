@@ -97,6 +97,7 @@ pub(in crate::data::store) const WINDOW_DOWN: &str = concat!(
      SELECT id FROM line"
 );
 
+#[cfg(test)]
 const SHOWN_AT: &str = "SELECT COALESCE(
          (SELECT parent_node_id FROM agents WHERE id = nodes.agent_id), id) AS shown_at
      FROM nodes WHERE claude_session_id = ?1
@@ -220,6 +221,7 @@ pub(in crate::data::store) fn shown_in(db: &Connection, node: NodeId) -> DbResul
     Ok((epoch == window_epoch(db, head)?).then_some(head))
 }
 
+#[cfg(test)]
 pub(in crate::data::store) fn window_of_session(
     db: &Connection,
     session: &str,
@@ -234,10 +236,6 @@ pub(in crate::data::store) fn window_of_session(
 }
 
 impl Store {
-    pub(crate) fn window_of_session(&self, session: &str) -> DbResult<Option<NodeId>> {
-        window_of_session(&self.db(), session)
-    }
-
     pub(crate) fn is_marked_window_head(&self, id: NodeId) -> DbResult<bool> {
         Ok(self
             .get_setting(&format!("window:{id}"), "permission_mode")?
