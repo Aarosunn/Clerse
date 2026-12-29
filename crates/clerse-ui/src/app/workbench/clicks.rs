@@ -971,9 +971,6 @@ impl Workbench {
             self.live_ref().and_then(|l| {
                 let req = l.model.front()?;
                 let question = crate::state::is_question(req).then(|| l.model.question_index());
-                if question.is_none() && req.kind != clerse_protocol::ToolKind::Command {
-                    return None;
-                }
                 let has = |win: &WinId| {
                     (l.request_of_item.iter()).any(|(at, r)| at.0 == *win && *r == req.request_id)
                 };

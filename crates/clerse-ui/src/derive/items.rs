@@ -315,27 +315,17 @@ pub(super) fn card(
         ..opt("a", &always, false)
     };
     let deny_why = format!("deny and tell {who} why");
-    let mut options = match req.kind {
-        ToolKind::Command => vec![
-            opt("y", "allow once", front),
-            always,
-            opt("n", "deny", false),
-            opt("d", "defer", false),
-            opt("r", &deny_why, false),
-        ],
-        ToolKind::Edit => vec![
-            opt("y", "allow once", front),
-            always,
-            opt("n", "reject", false),
-            opt("d", "defer", false),
-        ],
-        _ => vec![
-            opt("y", "allow once", front),
-            always,
-            opt("n", "deny", false),
-            opt("d", "defer", false),
-        ],
+    let deny = match req.kind {
+        ToolKind::Edit => "reject",
+        _ => "deny",
     };
+    let mut options = vec![
+        opt("y", "allow once", front),
+        always,
+        opt("n", deny, false),
+        opt("d", "defer", false),
+        opt("r", &deny_why, false),
+    ];
     options.retain(|o| match o.key.as_ref() {
         "y" => req.allow.takes(clerse_protocol::Decision::Allow),
         "a" => req.allow.takes(clerse_protocol::Decision::AllowAlways),
