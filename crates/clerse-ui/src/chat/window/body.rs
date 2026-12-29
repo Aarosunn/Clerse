@@ -298,7 +298,9 @@ impl ThreadWindow {
                     .when(full, |d| d.mb(u(-COMPOSER_TAB_H)))
                     .child(self.thread_list(items, full, column).size_full())
                     .when(messages, |d| d.child(ui::list_fade(self.fill())))
-                    .when(!messages, |d| d.bg(color(SHELL_SURFACE)))
+                    .when(!messages, |d| {
+                        d.bg(color(self.shown_agent().grey(SHELL_SURFACE)))
+                    })
                     .children(self.to_end())
                     .children(full.then(|| self.plan_overlay(items)).flatten())
                     .children(self.cover_leaving()),
