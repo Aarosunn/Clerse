@@ -389,6 +389,55 @@ fn only_what_others_wrote_in_an_md_card_is_lit(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn lights_on_unchanged_parts_stay_when_another_part_of_an_md_card_is_edited(
+    cx: &mut TestAppContext,
+) {
+    let (_dir, path) = file_with("one\n\n**Quick** word\n\nlast\n");
+    let (wb, cx) = open_typable(&path, cx);
+    let none = [""; 0];
+
+    replaced(&path, "Zebra\n\n**Quick** word\n\nlast\n");
+    pass(&wb, cx, SECOND);
+    assert_eq!(lit_rows(CARD, cx), ["Zebra"]);
+
+    pass(&wb, cx, Duration::from_millis(1200));
+    assert_eq!(lit_rows(CARD, cx), ["Zebra"]);
+
+    edit_at(cx, 'Q');
+    cx.simulate_input("Z");
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert_eq!(lit_rows(CARD, cx), ["Zebra"], "left editor");
+
+    pass(&wb, cx, Duration::from_millis(1500));
+    assert_eq!(lit_rows(CARD, cx), none, "kept its remaining time");
+
+    replaced(&path, "Zebra\n\n**QZuick** word\n\nChanged\n");
+    pass(&wb, cx, SECOND);
+    assert_eq!(lit_rows(CARD, cx), ["Changed"]);
+
+    edit_at(cx, 'Q');
+    cx.simulate_input("Y");
+    pass(&wb, cx, HALF_A_SECOND);
+    assert_eq!(on_disk(&path), "Zebra\n\n**QYZuick** word\n\nChanged\n");
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert_eq!(lit_rows(CARD, cx), ["Changed"], "auto-saved while editing");
+
+    pass(&wb, cx, SECOND * 3);
+    replaced(&path, "Zebra\n\n**QYZuick** word\n\nLit\n");
+    pass(&wb, cx, SECOND);
+    assert_eq!(lit_rows(CARD, cx), ["Lit"]);
+
+    edit_at(cx, 'Z');
+    cx.simulate_keystrokes("home");
+    cx.simulate_input("Added\n\n");
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert_eq!(lit_rows(CARD, cx), ["Lit"], "new block added above");
+}
+
+#[gpui::test]
 fn lines_of_others_that_come_with_a_save_do_not_scroll_a_card_at_its_end(cx: &mut TestAppContext) {
     let long = "Some words\n\n".repeat(60);
     let (_dir, path) = file_with(&format!("{long}**Quick** word\n"));

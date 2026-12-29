@@ -88,10 +88,25 @@ pub struct NewParts {
 
 impl NewParts {
     pub fn after(&self, was: &Blocks, now: &Blocks) -> Self {
+        self.diff(was, now, Some(motion::now()))
+    }
+
+    pub fn keep(&self, was: &Blocks, now: &Blocks) -> Self {
+        if self.is_empty() {
+            return Self::default();
+        }
+        self.diff(was, now, None)
+    }
+
+    fn diff(&self, was: &Blocks, now: &Blocks, added: Option<Instant>) -> Self {
         let mut old = vec![];
         for (i, b) in was.iter().enumerate() {
             let since = self.by_block.get(&i);
-            let since = |nth: usize| since.and_then(|s| s[nth]).filter(|at| shines(*at));
+            let since = |nth: usize| {
+                since
+                    .and_then(|s| s.get(nth).copied().flatten())
+                    .filter(|at| shines(*at))
+            };
             let parts = parts_of(b).into_iter().enumerate();
             old.extend(parts.map(|(nth, part)| (part, since(nth))));
         }
@@ -104,7 +119,6 @@ impl NewParts {
         for (part, since) in old[head..old_tail].iter().rev() {
             known.entry(part).or_default().push(*since);
         }
-        let changed_at = motion::now();
         let mut by_block: HashMap<usize, Vec<_>> = HashMap::new();
         for (nth, (part, block)) in new.iter().enumerate() {
             let since = if nth < head {
@@ -113,7 +127,7 @@ impl NewParts {
                 old[nth - new_tail + old_tail].1
             } else {
                 let same = known.get_mut(part).and_then(Vec::pop);
-                same.unwrap_or(Some(changed_at))
+                same.unwrap_or(added)
             };
             by_block.entry(*block).or_default().push(since);
         }

@@ -608,3 +608,23 @@ fn what_the_user_types_and_ticks_is_not_lit(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(lit_rows(NOTE, cx), ["theirs"], "in one frame with ours");
 }
+
+#[gpui::test]
+fn lights_on_unchanged_parts_stay_when_a_note_is_edited_or_ticked(cx: &mut TestAppContext) {
+    let (wb, cx) = note_with("- [ ] Quick\n\ntwo", cx);
+    another_window_writes(&wb, cx, "- [ ] New\n\nZebra");
+    assert_eq!(lit_rows(NOTE, cx), ["New", "Zebra"]);
+
+    let tick = checkbox_beside(&letters(cx, 'N')[0]);
+    click(cx, tick);
+    assert_eq!(
+        lit_rows(NOTE, cx),
+        ["Zebra"],
+        "ticking a lit item unlights it"
+    );
+
+    double_click_in(cx, 'N');
+    cx.simulate_input("Y");
+    click_on(cx, TURN);
+    assert_eq!(lit_rows(NOTE, cx), ["Zebra"], "leaving the editor");
+}
