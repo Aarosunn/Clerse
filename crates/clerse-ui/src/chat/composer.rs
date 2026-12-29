@@ -150,17 +150,6 @@ impl Workbench {
             }
             return;
         }
-        if h == ComposerHit::BranchHere {
-            if let Some(line) = self.composer_win {
-                let text = self.input.read(cx).text().to_string();
-                self.input.update(cx, |i, cx| {
-                    i.fill(String::new());
-                    cx.notify();
-                });
-                self.branch_here(line, text, window, cx);
-            }
-            return;
-        }
         if h == ComposerHit::SendAnyway {
             self.with_live(window, cx, |l| {
                 l.model.elsewhere.send_anyway();
