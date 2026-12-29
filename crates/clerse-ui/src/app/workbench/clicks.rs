@@ -715,7 +715,8 @@ impl Workbench {
         }
         if let ToolClick::StopAgents(reply) = c {
             let node_id = Some(reply);
-            return self.with_shells(cx, |_| vec![clerse_protocol::Call::TurnCancel { node_id }]);
+            return self
+                .send_from_model(cx, |_| vec![clerse_protocol::Call::TurnCancel { node_id }]);
         }
         let Source::Live(l) = &mut self.source else {
             if canvas && matches!(c, ToolClick::Open(_)) {

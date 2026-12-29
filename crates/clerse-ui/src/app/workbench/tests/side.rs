@@ -1045,3 +1045,91 @@ fn a_silent_agent_says_so_in_its_own_window(cx: &mut TestAppContext) {
         assert_eq!(line.is_some(), says, "{minutes} min");
     }
 }
+
+#[gpui::test]
+fn only_a_running_agent_that_clerse_runs_has_a_stop_of_its_own(cx: &mut TestAppContext) {
+    let runs = |id: i64, name: &str| Agent {
+        account_id: Some(1),
+        child_node_id: Some(id * 10),
+        ..agent(id, 2, name)
+    };
+    let agents = vec![
+        runs(10, "Reader"),
+        Agent {
+            child_node_id: Some(110),
+            ..agent(11, 2, "Claude's own")
+        },
+        Agent {
+            status: AgentStatus::Done,
+            ended_at: Some(20),
+            ..runs(12, "Finished")
+        },
+        Agent {
+            asks_folder: true,
+            ..runs(13, "Asks")
+        },
+        Agent {
+            child_node_id: None,
+            ..runs(14, "No chat")
+        },
+    ];
+    let (wb, cx) = open_with(agents, cx);
+    let show = |id: i64, cx: &mut VisualTestContext| {
+        wb.update(cx, |t, cx| t.open_side(CHAT, id, cx));
+        settle(&wb, cx);
+        sent(&wb, cx);
+    };
+    for (id, has) in [
+        (11, false),
+        (12, false),
+        (13, true),
+        (14, false),
+        (10, true),
+    ] {
+        show(id, cx);
+        assert!(cx.debug_bounds("side-facts").is_some(), "agent {id}");
+        assert_eq!(cx.debug_bounds("agent-stop").is_some(), has, "agent {id}");
+    }
+    let status = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone())
+    };
+    click_on(cx, "agent-stop");
+    assert_eq!(sent(&wb, cx), [Call::TurnCancel { node_id: Some(100) }]);
+    assert_eq!(status(cx), "stopping Reader");
+    show(13, cx);
+    click_on(cx, "agent-stop");
+    assert_eq!(sent(&wb, cx), [Call::TurnCancel { node_id: Some(130) }]);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let agent = Agent {
+            status: AgentStatus::Stopped,
+            ended_at: Some(20),
+            ..runs(13, "Asks")
+        };
+        l.model.apply(Event::AgentUpdated { agent });
+        l.dirty = true;
+    });
+    settle(&wb, cx);
+    assert!(cx.debug_bounds("agent-stop").is_none(), "it has ended");
+    let mark = wb.read_with(cx, |t, _| {
+        let heads = t.scene.windows.iter().filter_map(|w| w.side.head.as_ref());
+        let tabs = heads.flat_map(|h| &h.tabs);
+        tabs.filter(|t| t.id == 13).map(|t| t.mark).next()
+    });
+    assert_eq!(mark, Some(SideMark::Stopped));
+    let late = |id: i64, cx: &mut VisualTestContext| {
+        wb.update(cx, |t, cx| {
+            let head = t.scene.windows.iter().find(|w| w.side.head.is_some());
+            let win = head.expect("open").id;
+            t.side_event(win, SideHit::Stop(id), cx);
+        });
+        assert_eq!(sent(&wb, cx), [], "agent {id}");
+        status(cx)
+    };
+    let was = status(cx);
+    assert_eq!(late(13, cx), was, "it ended while the click was on its way");
+    let unknown = "cannot stop this agent alone: its chat is not known";
+    assert_eq!(late(14, cx), unknown);
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.connected = false);
+    assert_eq!(late(10, cx), "not connected");
+}

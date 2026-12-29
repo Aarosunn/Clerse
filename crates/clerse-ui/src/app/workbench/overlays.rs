@@ -388,7 +388,7 @@ impl Workbench {
     }
 
     pub(crate) fn answer_shells(&mut self, a: ShellAnswer, cx: &mut Context<Self>) {
-        self.with_shells(cx, |m| m.answer_shells(a));
+        self.send_from_model(cx, |m| m.answer_shells(a));
     }
 
     pub(crate) fn help_overlay(&self, cx: &mut Context<Self>) -> AnyElement {

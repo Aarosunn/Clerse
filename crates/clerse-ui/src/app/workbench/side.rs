@@ -31,7 +31,7 @@ impl Workbench {
         };
         self.open_all_sides(key, cx);
         self.toggle_side_list(key, cx);
-        self.with_shells(cx, |m| {
+        self.send_from_model(cx, |m| {
             if ask {
                 let shells = vec![1, 2];
                 m.shell_ask = Some(crate::state::shells::ShellAsk { shells, back: true });
@@ -98,15 +98,10 @@ impl Workbench {
                 self.select_side(key, cx);
                 self.carry_side(key, at, cx);
             }
-            SideHit::Stop => {
-                if let Some(id) = self
-                    .live_ref()
-                    .and_then(|l| l.ui.sides.get(key))
-                    .map(|t| t.shown)
-                {
-                    self.stop_shell(id, cx);
-                }
-            }
+            SideHit::Stop(of) => match key.kind {
+                SideKind::Agents => self.send_from_model(cx, |m| m.stop_agent(of)),
+                SideKind::Shells => self.stop_shell(of, cx),
+            },
             SideHit::Dash => self.side_step(key, |s| s.minimise(key), cx),
             SideHit::Close => self.side_step(key, |s| s.close(key), cx),
             SideHit::Owner => {
@@ -311,14 +306,14 @@ impl Workbench {
     }
 
     pub(crate) fn stop_shell(&mut self, id: SideId, cx: &mut Context<Self>) {
-        self.with_shells(cx, |m| m.stop_shell(id));
+        self.send_from_model(cx, |m| m.stop_shell(id));
     }
 
     pub(crate) fn tell_shell(&mut self, id: SideId, cx: &mut Context<Self>) {
-        self.with_shells(cx, |m| m.tell_shell(id));
+        self.send_from_model(cx, |m| m.tell_shell(id));
     }
 
-    pub(crate) fn with_shells(
+    pub(crate) fn send_from_model(
         &mut self,
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut crate::state::Model) -> Vec<Call>,

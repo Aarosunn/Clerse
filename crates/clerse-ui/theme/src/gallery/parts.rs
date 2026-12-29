@@ -174,6 +174,10 @@ fn side_facts_demo() -> Div {
             nums: s("4 tools \u{b7} 2m \u{b7} Haiku 5.5"),
             why: None,
         },
+        Some(
+            quiet_button("gallery-agent-stop", "Stop", SIDE_NOTE, AgentLook::Claude)
+                .into_any_element(),
+        ),
         AgentLook::Claude,
     )
 }
@@ -980,7 +984,7 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((356., 640., 280., 16.)).child(caption("agents: list, chips, facts")))
         .child(at((356., 660., 272., 230.)).child(side_list_demo()))
         .child(at((1030., 1336., 420., 24.)).child(side_chips_demo()))
-        .child(at((1030., 1372., 520., 90.)).child(side_facts_demo()))
+        .child(at((1030., 1372., 520., 100.)).child(side_facts_demo()))
         .child(at((480., 1240., 24., 24.)).child(
             views_symbol(1, symbol_tip("Views 4", 3), |_, _| {}).own(true),
         ))

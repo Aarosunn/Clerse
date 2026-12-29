@@ -66,6 +66,7 @@ pub enum ShellTime {
 pub struct AgentFacts {
     pub task: String,
     pub mark: SideMark,
+    pub stops: bool,
     pub steps: Vec<PlanStep>,
     pub nums: String,
     pub why: Option<String>,

@@ -71,29 +71,7 @@ fn run_clock(secs: Rc<dyn Fn() -> i64>, say: fn(i64) -> String) -> AnyElement {
     .into_any_element()
 }
 
-pub fn shell_facts(
-    command: SharedString,
-    mark: SideMark,
-    state: SharedString,
-    time: RunTime,
-    stop: Option<AnyElement>,
-    agent: AgentLook,
-) -> Div {
-    let line = |ink: u32| text(TYPE_SIDE_FACTS, ink).line_height(gpui::relative(1.45));
-    let hot = mark.hot();
-    let tip = command.clone();
-    let task = mono(TYPE_SIDE_FACTS, SHELL_COMMAND)
-        .id("shell-command")
-        .line_height(gpui::relative(1.45))
-        .w_full()
-        .overflow_hidden()
-        .text_ellipsis()
-        .tooltip(text_tip(tip))
-        .child(command);
-    let time = match time {
-        RunTime::Going(secs, say) => run_clock(secs, say),
-        RunTime::Over(s) => line(SIDE_NOTE).flex_none().child(s).into_any_element(),
-    };
+pub(super) fn facts_frame(agent: AgentLook) -> Div {
     div()
         .debug_selector(|| "side-facts".to_string())
         .flex_none()
@@ -105,30 +83,63 @@ pub fn shell_facts(
         .pb(u(10.))
         .border_b_1()
         .border_color(color(agent.grey(SIDE_FACTS_LINE)))
-        .child(task)
+}
+
+pub(super) fn facts_state(mark: SideMark, word: SharedString) -> Div {
+    let ink = if mark.hot() { SIDE_HOT_TEXT } else { TEXT };
+    div()
+        .flex()
+        .items_center()
+        .gap(u(7.))
+        .child(side_mark(mark, false))
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(u(14.))
-                .min_h(u(SHELL_ROW_H))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap(u(7.))
-                        .child(side_mark(mark, false))
-                        .child(
-                            line(if hot { SIDE_HOT_TEXT } else { TEXT })
-                                .font_weight(WEIGHT_SEMIBOLD)
-                                .child(state),
-                        ),
-                )
-                .child(time)
-                .children(stop.map(|s| div().flex_none().mr(u(-8.)).child(s))),
+            text(TYPE_SIDE_FACTS, ink)
+                .line_height(gpui::relative(1.45))
+                .font_weight(WEIGHT_SEMIBOLD)
+                .child(word),
         )
+}
+
+pub(super) fn facts_row(state: Div, rest: impl IntoElement, stop: Option<AnyElement>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(u(14.))
+        .min_h(u(SHELL_ROW_H))
+        .child(state)
+        .child(rest)
+        .children(stop.map(|s| div().flex_none().mr(u(-8.)).child(s)))
+}
+
+pub fn shell_facts(
+    command: SharedString,
+    mark: SideMark,
+    state: SharedString,
+    time: RunTime,
+    stop: Option<AnyElement>,
+    agent: AgentLook,
+) -> Div {
+    let tip = command.clone();
+    let task = mono(TYPE_SIDE_FACTS, SHELL_COMMAND)
+        .id("shell-command")
+        .line_height(gpui::relative(1.45))
+        .w_full()
+        .overflow_hidden()
+        .text_ellipsis()
+        .tooltip(text_tip(tip))
+        .child(command);
+    let time = match time {
+        RunTime::Going(secs, say) => run_clock(secs, say),
+        RunTime::Over(s) => text(TYPE_SIDE_FACTS, SIDE_NOTE)
+            .line_height(gpui::relative(1.45))
+            .flex_none()
+            .child(s)
+            .into_any_element(),
+    };
+    let state = facts_state(mark, state).flex_1().min_w_0();
+    facts_frame(agent)
+        .child(task)
+        .child(facts_row(state, time, stop))
 }
 
 pub fn to_end_button(label: impl Into<SharedString>, agent: AgentLook) -> Stateful<Div> {

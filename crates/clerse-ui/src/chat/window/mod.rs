@@ -151,7 +151,7 @@ pub enum SideHit {
     Close,
     Owner,
     Fit,
-    Stop,
+    Stop(crate::state::side_windows::SideId),
 }
 
 struct StepSlot {
