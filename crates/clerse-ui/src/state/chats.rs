@@ -1081,7 +1081,23 @@ impl Model {
         self.keys_to_box = true;
         self.prompt.set(&current);
         self.desc_armed = Some(root);
-        self.status = DESCRIBING.into();
+        self.status.clear();
+    }
+
+    pub(crate) fn box_sign(&self) -> Option<&'static str> {
+        self.desc_armed.map(|_| DESCRIBING)
+    }
+
+    pub(crate) fn typing_brings_sign_back(&mut self) -> bool {
+        let covered = self.desc_armed.is_some()
+            && self.connected
+            && !self.status.is_empty()
+            && !self.status_is_error()
+            && self.selected.is_some_and(|at| self.says_under(at));
+        if covered {
+            self.status.clear();
+        }
+        covered
     }
 
     pub(crate) fn leave_description(&mut self) {
@@ -1089,9 +1105,6 @@ impl Model {
             return;
         }
         self.prompt.take();
-        if self.status == DESCRIBING {
-            self.status.clear();
-        }
         self.first_returned_to_box();
     }
 }

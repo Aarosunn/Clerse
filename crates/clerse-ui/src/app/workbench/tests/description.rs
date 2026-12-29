@@ -618,3 +618,18 @@ fn typing_on_shows_again_that_the_box_holds_a_description(cx: &mut TestAppContex
     cx.simulate_keystrokes("backspace");
     assert_eq!(line(&wb, cx, 1).as_deref(), Some(SIGN));
 }
+
+#[gpui::test]
+fn typing_a_description_ends_no_error_and_no_lost_connection(cx: &mut TestAppContext) {
+    let (wb, cx) = with_message(cx, OLD);
+    press_e(cx);
+    let mut stays = |change: fn(&mut Model), words: &str| {
+        wb.update_in(cx, |t, w, cx| t.with_live(w, cx, |l| change(&mut l.model)));
+        assert_eq!(line(&wb, cx, 1).as_deref(), Some(words));
+        cx.simulate_input("x");
+        assert_eq!(line(&wb, cx, 1).as_deref(), Some(words));
+    };
+    stays(|m| m.set_error("no quota".into()), "no quota");
+    let lost = "daemon disconnected (gone); reconnecting…";
+    stays(|m| m.on_disconnected("gone"), lost);
+}

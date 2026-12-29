@@ -676,10 +676,14 @@ impl Model {
     }
 
     fn turn_ended(&mut self, node: NodeId) {
-        let under = self.status_scope().or(self.selected);
-        if under.is_none_or(|at| self.same_window(node, at)) {
+        if self.says_under(node) {
             self.status.clear();
         }
+    }
+
+    fn says_under(&self, node: NodeId) -> bool {
+        let under = self.status_scope().or(self.selected);
+        under.is_none_or(|at| self.same_window(node, at))
     }
 
     pub fn status_scope(&self) -> Option<NodeId> {
