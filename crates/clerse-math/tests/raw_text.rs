@@ -397,3 +397,17 @@ fn a_pasted_bracket_closes_the_one_opened_before_the_power() {
     back.backspace();
     assert_eq!(back.text(), "\\(e^{x^2}\\) i");
 }
+
+#[test]
+fn a_paste_behind_a_power_follows_typing_in_small_cases() {
+    for (keys, text, saved) in [
+        ("x_1", "^2 is", "\\(x_1^2\\) is"),
+        ("e^{x^2", "} is", "\\(e^{x^2}\\) is"),
+        ("x^n", ".5", "\\(x^n\\).5"),
+        ("x^2", "/(n+1)+1", "\\(x^{2/(n+1)}\\)+1"),
+    ] {
+        let mut editor = typed(keys);
+        editor.paste(text);
+        assert_eq!(editor.text(), saved, "{keys} + {text:?}");
+    }
+}
