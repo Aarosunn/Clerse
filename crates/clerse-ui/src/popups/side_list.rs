@@ -1,13 +1,13 @@
 use clerse_theme::components::{self as ui, SideListHit, SideRow, SideWords};
-use clerse_theme::tokens::{LEFT_POPUP_PAD, u};
-use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div};
+use clerse_theme::tokens::LEFT_POPUP_PAD;
+use gpui::{AnyElement, Context, InteractiveElement, IntoElement};
 
 use crate::app::workbench::Workbench;
 use crate::canvas::paint::shown_agent;
 use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, WinId};
 use crate::chat::side::{Entry, can_open_all, note, words};
-use crate::popups::{after_close, popup_beside};
+use crate::popups::after_close;
 use crate::state::side_windows::{SideKey, SideKind};
 
 #[derive(Clone, Copy)]
@@ -103,8 +103,6 @@ impl Workbench {
         let Some((_, r)) = rects.iter().find(|(w, _)| *w == win) else {
             return vec![];
         };
-        let r = self.under_tab(win, *r);
-        let chat = gpui::Bounds::new(gpui::point(r.x, r.y), gpui::size(r.w, r.h));
         let of: &[Entry] = l.sides.get(&s.key).map_or(&[], Vec::as_slice);
         let open = l.ui.sides.get(s.key);
         let w = words(s.key.kind);
@@ -141,7 +139,6 @@ impl Workbench {
             })
             .ok();
         });
-        let (top, max_h) = ui::left_popup_place(chat);
         let look = ui::LeftPopupLook {
             reveal: ("side-list", s.serial).into(),
             closing: s.closing,
@@ -149,16 +146,7 @@ impl Workbench {
             pad: LEFT_POPUP_PAD,
             agent,
         };
-        let at = div().absolute();
-        let shell = if self.expanded_win() == Some(win) {
-            (at.left(u(r.x + ui::LEFT_POPUP_INSIDE_INSET)).top(u(top)))
-                .child(ui::left_popup_inside(look, max_h, body))
-        } else {
-            let o = ui::left_popup_origin(ui::left_popup_rect(chat, top, 0.));
-            let reach = ui::Reached::default();
-            beside.push(popup_beside(win, r, ui::Hang::Down(top), &reach));
-            (at.left(u(o.x)).top(u(o.y))).child(ui::left_popup(look, max_h, &reach, body))
-        };
+        let shell = self.place_left_popup(win, *r, look, body, beside);
         vec![
             shell
                 .debug_selector(|| "side-panel".into())
