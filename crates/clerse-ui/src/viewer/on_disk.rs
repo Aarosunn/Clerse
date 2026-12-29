@@ -10,6 +10,7 @@ use clerse_protocol::{View, ViewKind};
 use super::lines;
 use super::rights::Rights;
 use crate::canvas::scene::CodeLang;
+use crate::chat::attach::io_error_words;
 use crate::markdown::{Parsed, parse_file};
 use crate::state::Model;
 
@@ -80,7 +81,7 @@ pub fn text_if_changed(path: &Path, seen: Option<Stamp>) -> Option<Read<String>>
     read_if_new(path, seen).unwrap_or_else(|e| {
         let why = match e.kind() {
             ErrorKind::NotFound => why(&e),
-            _ => format!("the file could not be read: {e}"),
+            _ => format!("the file could not be read: {}", io_error_words(&e)),
         };
         Some(Read {
             stamp_if_read: None,
@@ -92,7 +93,7 @@ pub fn text_if_changed(path: &Path, seen: Option<Stamp>) -> Option<Read<String>>
 fn why(e: &io::Error) -> String {
     match e.kind() {
         ErrorKind::NotFound => "the file is gone".into(),
-        _ => e.to_string(),
+        _ => io_error_words(e),
     }
 }
 

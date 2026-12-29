@@ -587,8 +587,7 @@ fn a_closed_card_says_once_that_its_file_cannot_be_written(cx: &mut TestAppConte
     pass(&wb, cx, SECOND * 6);
     assert_eq!(says(&wb, cx), before, "the card says it itself");
 
-    let told =
-        "what you typed in a.md is not saved, it is tried again: Permission denied (os error 13)";
+    let told = "what you typed in a.md is not saved, it is tried again: Permission denied";
     for time in ["first", "second"] {
         wb.update(cx, |t, cx| t.close_view(view_win(1), cx));
         card_is(&wb, cx, ViewState::Closed);
@@ -645,7 +644,7 @@ fn a_file_that_cannot_be_written_leaves_the_text_in_the_card_and_is_tried_again(
     cx.simulate_input("Z");
     pass(&wb, cx, HALF_A_SECOND);
     assert_eq!(on_disk(&path), text);
-    let why = "Notsaved:Permissiondenied(oserror13)";
+    let why = "Notsaved:Permissiondenied";
     assert_eq!(rows_without_blanks(cx), [why, "one**QZuick**word"]);
     cx.simulate_keystrokes("escape");
     pass(&wb, cx, SECOND);
