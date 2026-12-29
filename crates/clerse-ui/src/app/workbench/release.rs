@@ -2,6 +2,7 @@
 //! and Wayland keeps the pointer on its window while a button is down: a drag let go outside sends
 //! its release to a point no element is under. So [`anywhere`] listens on the window itself.
 
+use gpui::MouseUpEvent;
 use std::collections::HashSet;
 
 use super::*;
@@ -74,11 +75,12 @@ impl Workbench {
         }
     }
 
-    pub(super) fn left_dropped(&mut self) {
-        self.drag = None;
+    fn left_dropped(&mut self, cx: &mut Context<Self>) {
         self.suppress_head_click = false;
         self.carry_clicked();
-        self.map_drag = None;
+        if self.map_drag.take().is_some() {
+            cx.notify();
+        }
     }
 }
 
@@ -86,11 +88,14 @@ pub(super) fn anywhere(cx: &mut Context<Workbench>) -> impl IntoElement + use<> 
     let this = cx.entity().downgrade();
     gpui::canvas(
         |_, _, _| {},
-        move |bounds, _, window, _| {
+        move |_, _, window, _| {
             let pressed = this.clone();
             window.on_mouse_event(move |e: &MouseDownEvent, phase, _, cx| {
                 if phase == gpui::DispatchPhase::Capture {
                     let down = |t: &mut Workbench, cx: &mut Context<Workbench>| {
+                        if std::mem::take(&mut t.from_hub) && e.click_count > 1 {
+                            return cx.stop_propagation();
+                        }
                         let press = |held: &mut HashSet<_>| held.extend([e.button]);
                         t.buttons(press, cx);
                         t.link.press_begins(e);
@@ -124,28 +129,26 @@ pub(super) fn anywhere(cx: &mut Context<Workbench>) -> impl IntoElement + use<> 
                 if phase != gpui::DispatchPhase::Capture {
                     return;
                 }
-                let let_go = |held: &mut HashSet<_>| held.retain(|b| *b != e.button);
-                this.update(cx, |t, cx| t.buttons(let_go, cx)).ok();
-                if e.button == MouseButton::Left {
-                    this.update(cx, |t, cx| t.link_released(e.position, cx))
-                        .ok();
-                }
-                if bounds.contains(&e.position) {
-                    return;
-                }
-                this.update(cx, |t, cx| match e.button {
-                    MouseButton::Left => {
-                        t.left_released(e.position, cx);
-                        t.left_dropped();
-                        cx.notify();
+                let up = |t: &mut Workbench, cx: &mut Context<Workbench>| {
+                    match e.button {
+                        MouseButton::Left => {
+                            t.left_released(e.position, cx);
+                            t.link_released(e.position, cx);
+                            // gpui: what is deferred runs when every listener has heard the event.
+                            let after = cx.entity().downgrade();
+                            cx.defer(move |cx| {
+                                after.update(cx, Workbench::left_dropped).ok();
+                            });
+                        }
+                        MouseButton::Middle => {
+                            t.mid_drag = None;
+                            cx.notify();
+                        }
+                        _ => {}
                     }
-                    MouseButton::Middle => {
-                        t.mid_drag = None;
-                        cx.notify();
-                    }
-                    _ => {}
-                })
-                .ok();
+                    t.buttons(|held| held.retain(|b| *b != e.button), cx);
+                };
+                this.update(cx, up).ok();
             });
         },
     )

@@ -236,3 +236,50 @@ fn a_double_click_on_a_hub_row_presses_no_bar(cx: &mut TestAppContext) {
         assert_eq!(wb.read_with(cx, |t, _| t.switcher), None, "{bar}");
     }
 }
+
+#[gpui::test]
+fn the_wheel_over_a_bar_still_pans(cx: &mut TestAppContext) {
+    for bar in ["bar-ZoomIn", "minimap-open"] {
+        let (wb, cx) = open_small(cx);
+        let pan = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.camera.pan);
+        let (at, before) = (cx.debug_bounds(bar).expect(bar).center(), pan(cx));
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.simulate_event(gpui::ScrollEvent {
+            position: at,
+            delta: ScrollDelta::Pixels(point(px(-30.), px(-50.))),
+            modifiers: Modifiers::default(),
+            touch_phase: TouchPhase::Moved,
+            source: Default::default(),
+        });
+        let by = pan(cx) - before;
+        assert_eq!((by.x.round(), by.y.round()), (-30., -50.), "{bar}");
+    }
+}
+
+#[gpui::test]
+fn a_bar_saves_the_name_and_leaves_the_text_box(cx: &mut TestAppContext) {
+    for bar in ["bar-ZoomIn", "bar-Focus", "minimap-open", "minimap-hide"] {
+        let (wb, cx) = two_chats(cx, 2, bar == "minimap-hide");
+        cx.update(|w, _| w.activate_window());
+        wb.update_in(cx, |t, w, cx| t.start_rename(1, w, cx));
+        draw(cx);
+        cx.simulate_input("Fresh");
+        sent(&wb, cx);
+        click_on(cx, bar);
+        draw(cx);
+        let calls = goes_out(&wb, cx);
+        let named = |c: &Call| matches!(c, Call::ChatUpdate { title: Some(t), .. } if t == "Fresh");
+        assert!(calls.iter().any(named), "{bar}: {calls:?}");
+
+        wb.update_in(cx, super::super::Workbench::focus_composer);
+        draw(cx);
+        assert!(wb.update_in(cx, |t, w, cx| t.input.read(cx).focus.is_focused(w)));
+        let bar = match bar {
+            "minimap-open" => "minimap-hide",
+            "minimap-hide" => "minimap-open",
+            _ => bar,
+        };
+        click_on(cx, bar);
+        assert!(wb.update_in(cx, |t, w, _| t.focus.is_focused(w)), "{bar}");
+    }
+}

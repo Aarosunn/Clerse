@@ -11,8 +11,8 @@ use clerse_theme::{
 };
 use gpui::{
     AnyElement, App, Context, CursorStyle, Entity, FocusHandle, Focusable, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
-    ScrollEvent, Task, Window, div, point, prelude::*, px,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, ScrollEvent,
+    Task, Window, div, point, prelude::*, px,
 };
 
 use super::chrome;
@@ -830,14 +830,7 @@ impl Render for Workbench {
                     }
                 }),
             )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|t, _: &MouseUpEvent, _, _| t.left_dropped()),
-            )
             .capture_any_mouse_down(cx.listener(|t, e: &MouseDownEvent, w, cx| {
-                if std::mem::take(&mut t.from_hub) && e.click_count > 1 {
-                    cx.stop_propagation();
-                }
                 if !t.on_canvas() {
                     t.cancel_hold();
                     t.space_held = false;
@@ -886,23 +879,11 @@ impl Render for Workbench {
                     cx.notify();
                 }
             }))
-            .capture_any_mouse_up(cx.listener(|t, e: &MouseUpEvent, _, cx| {
-                if e.button == MouseButton::Left {
-                    t.left_released(e.position, cx);
-                }
-            }))
             .on_mouse_down(
                 MouseButton::Middle,
                 cx.listener(|t, e: &MouseDownEvent, _, cx| {
                     t.key_pan.cancel();
                     t.mid_drag = Some(e.position);
-                    cx.notify();
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Middle,
-                cx.listener(|t, _, _, cx| {
-                    t.mid_drag = None;
                     cx.notify();
                 }),
             )
