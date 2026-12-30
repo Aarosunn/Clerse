@@ -58,12 +58,15 @@ One function, `settle` (new, in `features/canvas_chats.rs`), makes numbers and p
 
 ## Where the places are [C]
 
-One pure function in the app: sizes of the sections and of the canvas area in, positions out.
+One pure function in the app, `stand_as_a_plus` in `canvas/layout.rs`: places, sizes of the sections and of the canvas area in, positions out. A chat that has no place yet, because it is newer than the list, gets a free one until the list comes.
 
 - The **chat window** of the middle chat is centred on the origin, not its section. So opening a branch there moves nothing but the right neighbour.
-- Nothing of a neighbour is in sight, not even its outline, until the user is zoomed far out (the owner). So its near edge is where the view ends with the middle chat centred at zoom 0.5 **[C]**: half the view's width, or height, divided by 0.5, away from the origin. It is never closer than 80 to the chat beside it (`GAP` in `canvas/relax.rs`).
+- Nothing of a neighbour is in sight, not even its outline, until the user is zoomed far out (the owner). So its near edge is where the view ends with the middle chat centred at zoom 0.5 **[C]**: half the view's width, or height, divided by 0.5, away from the origin. Up and down it is 12 px on the screen more, because the app centres a chat between its bars and not in the view **[C]**. It is never closer than 80 to the chat beside it (`GAP` in `canvas/relax.rs`).
 - If two arms would touch, because one is very wide or tall, left and right move further out.
 - The stored `x`, `y` of a section stay as they were and are no longer read for its place. Cards that lie loose keep their distance to their chat: they are drawn at their stored place plus the way their chat was moved.
+- The app asks for the list of chats before it asks for the nodes and the layout, so no chat is drawn in a wrong place first. A canvas whose list has no place at all (the sample scenes) stands where its sections are stored.
+- When the window gets another size, the view keeps what is in its middle, as before, and the selected chat keeps its distance to that middle. The camera that follows from places and window size alone is not stored.
+- A saved camera belongs to a window size. If less than half of the selected chat that could be seen is in view after a start, the view goes to that chat.
 
 **The view holds on to the selected chat.** Whenever its place changes, for whatever reason, the view moves by the same way on the same clock: 360 ms, cubic, in and out (the owner: faster than the 680 ms of the entry; the number is **[C]**). A click on a number glides on this clock too. So a send looks still, and so does a swap that another window caused.
 
@@ -95,4 +98,5 @@ One canvas per workspace; a chat with its branches and cards counts as one; help
 |---|---|
 | Which chats are on a canvas, pins, who leaves (ADR 0043) | built in the daemon; the app's part comes before anything here |
 | Numbers, places and `used_at` in the daemon, `max_canvas_chats` 1-5, the first start after the upgrade ("Data and protocol") | built in the daemon; the app does not show it yet |
-| Everything else on this page | designed |
+| Where the chats stand, the view that holds on to a chat, loose cards, a dragged chat that glides back ("Where the places are") | built; the chats glide on the clock of pushed sections and the view follows at once |
+| Numbers in the bar, their popup, the map, the clock of the swap | designed |
