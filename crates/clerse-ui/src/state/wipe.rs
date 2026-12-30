@@ -584,6 +584,10 @@ impl Model {
         followed.find(|(w, _)| w.id == id).map(|(_, heir)| *heir)
     }
 
+    fn heir_stood(&self, r: &Rename) -> bool {
+        (self.heir_of(r.wipe.id)).map_or(r.had_heir, |heir| heir == Heir::Stands)
+    }
+
     fn wipe_is_heard(&self, id: WipeId) -> bool {
         let followed = self.wipes.followed.iter().map(|(w, _)| w);
         let mut all = followed.chain(self.wipes.open.iter().map(|r| &r.wipe));
@@ -848,7 +852,7 @@ impl Model {
             let Renamed { from, to, .. } = r.numbers();
             let later = || all[i + 1..].iter().map(Rename::numbers);
             let stands = match r.undone {
-                true => (self.heir_of(r.wipe.id)).map_or(r.had_heir, |heir| heir == Heir::Stands),
+                true => self.heir_stood(r),
                 false => self.any_node(to).is_some() || later().any(|l| l.from == to),
             };
             let heir = if stands { Heir::Stands } else { Heir::Gone };
@@ -953,17 +957,21 @@ impl Model {
         std::mem::take(&mut self.wipes.renamed)
     }
 
+    fn take_renames_to_swap_back(&mut self) -> Vec<Renamed> {
+        let mut open = std::mem::take(&mut self.wipes.open);
+        open.retain(|r| !r.undone || self.heir_stood(r));
+        open.iter().map(Rename::numbers).collect()
+    }
+
     pub(super) fn leave_wipes(&mut self) {
-        for r in std::mem::take(&mut self.wipes.open).iter().rev() {
-            let Renamed { from, to, .. } = r.numbers();
+        for Renamed { from, to, .. } in self.take_renames_to_swap_back().into_iter().rev() {
             self.undo.renumber(to, from);
         }
         self.wipes.replaced.clear();
     }
 
     pub(super) fn wipes_lost(&mut self) {
-        for r in std::mem::take(&mut self.wipes.open).iter().rev() {
-            let Renamed { from, to, .. } = r.numbers();
+        for Renamed { from, to, .. } in self.take_renames_to_swap_back().into_iter().rev() {
             self.undo.renumber(to, from);
             self.renumber_canvas(to, from);
         }
