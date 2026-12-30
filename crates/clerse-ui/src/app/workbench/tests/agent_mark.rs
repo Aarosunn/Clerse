@@ -1569,6 +1569,12 @@ fn a_commands_window_has_the_greys_of_its_chats_cli(cx: &mut TestAppContext) {
         super::side::settle(&wb, cx);
         click_on(cx, "tool-1-1-0");
         super::side::settle(&wb, cx);
+        if agent != AgentLook::Claude {
+            let browns = browns_of_window(cx, "win-1");
+            assert!(browns.is_empty(), "account {account}: {browns:#?}");
+        }
+        click_on(cx, "tool-output-1-1-0");
+        super::side::settle(&wb, cx);
         let win = crate::chat::side::side_win(crate::state::side_windows::SideKind::Shells, 3);
         let name = sel(format!("win-{win}"));
         let check = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, picked: bool| {

@@ -180,6 +180,9 @@ impl ThreadWindow {
         }
 
         self.follow_tail |= self.at_tail.take();
+        if std::mem::take(&mut self.keeps_place) {
+            cx.defer_in(window, |t, _, _| t.follow_if_at_end());
+        }
         if self.follow_tail && self.first_card().is_none() {
             self.scroll.scroll_to_bottom();
         }

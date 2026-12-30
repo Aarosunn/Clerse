@@ -43,6 +43,7 @@ pub struct UiState {
     pub tools_min: bool,
     pub plan_hidden: BTreeSet<NodeId>,
     pub asks_open: BTreeSet<String>,
+    pub commands_open: HashMap<(NodeId, usize), BTreeSet<usize>>,
     pub win_size: HashMap<WinId, (f32, f32)>,
     pub new_chat_boxes: HashMap<ProjectId, SectionLayout>,
     pub section_hold: Option<SectionLayout>,
@@ -182,8 +183,8 @@ impl UiState {
             .collect()
     }
 
-    pub fn retain_nodes(&mut self, nodes: &[Node]) {
-        let live: IdSet<NodeId> = nodes.iter().map(|n| n.id).collect();
+    pub fn retain_nodes(&mut self, model: &Model) {
+        let live: IdSet<NodeId> = model.nodes.iter().map(|n| n.id).collect();
         self.homes.retain(|id, _| live.contains(id));
         self.laid.retain(|id, _| live.contains(id));
         self.context_tokens.retain(|id, _| live.contains(id));
@@ -194,6 +195,7 @@ impl UiState {
         self.reply_show_orig.retain(|id| live.contains(id));
         (self.formulas_as_written).retain(|(id, _)| live.contains(id));
         self.sides.retain_owners(|id| live.contains(&id));
+        (self.commands_open).retain(|(id, _), _| model.message(*id).is_some());
     }
 }
 
@@ -276,6 +278,7 @@ pub fn derive_changed(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -
     if *scope == Scope::All {
         sweep_parsed();
         sweep_test_counts();
+        sweep_command_lines();
     }
     d
 }
@@ -1050,6 +1053,7 @@ mod attempts;
 #[cfg(test)]
 mod cleared_tests;
 pub mod command;
+mod command_rows;
 #[cfg(test)]
 mod compacted_tests;
 mod context;
@@ -1074,6 +1078,7 @@ pub(crate) use ask::*;
 pub(crate) use attachment::*;
 use attempts::AttemptGroups;
 pub use attempts::FLIP_REFUSED;
+use command_rows::{command_row, sweep_command_lines};
 pub use context::context_data;
 pub(crate) use docked::Stretch;
 pub(crate) use docked::branch_name;

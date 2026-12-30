@@ -89,7 +89,7 @@ M26	Edit on a reply changes only what is shown (Enter save, Esc); a mark after t
 M27	Attached files are listed above your bubble.
 M28	Running tool rows show a spinner and ticking seconds.
 M29	Reads and searches fold to "Read N files · M search"; edits to "Edited N files +a -d", one entry per file.
-M30	A command has its own $ row; a failed one opens nothing by itself.
+M30	A command has its own row that says what it does; a failed one opens nothing by itself.
 M31	Minimise tools (global, remembered): finished tools become a wrench after the previous sentence with summed time and a check or cross; 220/240 ms.
 M32	A multi-item group opens a 300 px panel on the chat's left edge, Esc closes; a group of edits lists its files, and a file's row opens its diff.
 M33	Permission card "Claude wants to run/edit/create X" with keys y, a, n, d.
@@ -145,7 +145,7 @@ V9	Dropping a card outside the section makes it loose (unlinked, min 420x300); u
 V10	A loose card dropped on the Views window tiles again (undo "tile View"); elsewhere it just moves.
 V11	A loose card has chain and close only (no minimise, no add).
 V12	The Views window tab drags to another side of the section like a branch tile.
-V13	Click on a tool row opens its View: edit gives diff card(s), file or command gives a card; nothing opens by itself.
+V13	Click on a tool row opens its View: edit gives diff card(s), a file gives a card; a command's row shows its steps, and "output" in it opens the card; nothing opens by itself.
 V14	A free View is 460 x min(max(320, chat h), 460), new ones staggered 28 px top right; resize min 300x220.
 V15	Close is undoable with u and the View stays listed as closed.
 V16	A minimised card leaves the window; the Views list brings it back; all minimised hides the window.

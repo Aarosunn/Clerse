@@ -9,14 +9,15 @@ use gpui::{AnyElement, App, IntoElement, MouseButton, SharedString, Window, div,
 use super::live::TurnTime;
 use super::slash::{SuggestBody, SuggestView};
 use crate::app::ui_state::{ComposerView, Hit, Menu, Row};
-use crate::canvas::scene::{Dot, Item, RowTime, ToolGroup, ToolRow, WinId};
+use crate::canvas::scene::{Dot, Item, OpenCommand, RowTime, ToolGroup, ToolRow, WinId};
 use crate::derive::rows_shown;
-use crate::state::side_windows::SideKind;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ToolClick {
     Group(usize),
     Open(usize),
+    Command(usize),
+    Heredoc(usize, usize),
     Minimise,
     Restore,
     Plan,
@@ -31,7 +32,7 @@ pub enum ToolClick {
 
 pub const MINIMISE_TIP: &str = "Minimise to a wrench";
 pub const UNFOLD_TIP: &str = "Show the full line";
-pub const SHELL_TIP: &str = "Open its output";
+pub const OUTPUT_TIP: &str = "Open its output";
 pub const RETRY_TIP: &str = "Ask the same message again";
 pub const TURN_TIME_TIP: &str = "How long this turn took";
 
@@ -112,6 +113,40 @@ pub fn tool_view(
                 .into_any_element(),
         )
     };
+    let steps = |index: usize, open: &OpenCommand| {
+        let k = size / TOOL_ROW_TYPE;
+        let key = format!("{key}-{index}");
+        let lines = (open.lines.iter().enumerate()).map(|(n, line)| match line {
+            ui::CommandLine::Step { text, inks } => {
+                ui::command_step(k, text, inks).into_any_element()
+            }
+            ui::CommandLine::CantTell => ui::command_cant_tell(k).into_any_element(),
+            ui::CommandLine::Heredoc { text, lines } => {
+                let is_open = open.unfolded.contains(&n);
+                let id = format!("tool-heredoc-{key}-{n}");
+                let sel = id.clone();
+                let fold = ui::heredoc_fold(k, *lines, is_open, agent)
+                    .id(SharedString::from(id))
+                    .debug_selector(move || sel)
+                    .when_some(on.clone(), |d, on| {
+                        d.on_click(move |_, w, cx| on(ToolClick::Heredoc(index, n), w, cx))
+                    });
+                let text = is_open.then(|| {
+                    let sel = format!("tool-heredoc-text-{key}-{n}");
+                    ui::heredoc_text(k, text).debug_selector(move || sel)
+                });
+                (div().flex().flex_col().child(fold).children(text)).into_any_element()
+            }
+        });
+        let output = on.clone().filter(|_| can_open).map(|on| {
+            ui::output_button(k, format!("tool-output-{key}"), agent)
+                .tooltip(ui::text_tip(OUTPUT_TIP))
+                .on_click(move |_, w, cx| on(ToolClick::Open(index), w, cx))
+                .into_any_element()
+        });
+        let sel = format!("tool-steps-{key}");
+        ui::command_steps(k, agent, lines, output).debug_selector(move || sel)
+    };
     let one = |r: &ToolRow, wrench: Option<u32>| {
         let row = ui::tool_row_warned(
             (size, agent),
@@ -121,17 +156,28 @@ pub fn tool_view(
                 rest: &r.target,
                 counts: "",
                 note: &r.note(),
+                command: r.command.as_ref().map(|c| ui::CommandHead {
+                    says: &c.says,
+                    is_open: c.open.is_some(),
+                }),
             },
             dash(format!("tool-min-{key}-{}", r.index), r.over()),
             tool_mark(r.state),
             also(r),
         );
-        line(
-            row,
-            format!("tool-{key}-{}", r.index),
-            (r.opens && can_open).then_some(ToolClick::Open(r.index)),
-            (r.background == Some(SideKind::Shells)).then_some(SHELL_TIP),
-        )
+        let click = match &r.command {
+            Some(_) => Some(ToolClick::Command(r.index)),
+            None => (r.opens && can_open).then_some(ToolClick::Open(r.index)),
+        };
+        let head = line(row, format!("tool-{key}-{}", r.index), click, None);
+        let Some(open) = r.command.as_ref().and_then(|c| c.open.as_ref()) else {
+            return head;
+        };
+        div()
+            .w_full()
+            .child(head)
+            .child(steps(r.index, open))
+            .into_any_element()
     };
     match it {
         Item::Tool(r) if r.verb == "You chose:" => ui::text(size, TEXT_SECONDARY)
@@ -149,6 +195,7 @@ pub fn tool_view(
                     rest: &r.target,
                     counts: "",
                     note: "",
+                    command: None,
                 },
                 None,
                 tool_mark(r.state),
@@ -177,6 +224,7 @@ pub fn tool_view(
                     rest: &g.rest,
                     counts,
                     note: &note,
+                    command: None,
                 },
                 dash(format!("tools-min-{key}"), !g.state.busy()),
                 tool_mark(g.state),
@@ -812,6 +860,7 @@ mod turn_time_tests {
             opens: true,
             also: None,
             background: None,
+            command: None,
         };
         let one = |time, state| Item::Tool(row(time, state, 0));
         assert_eq!(
@@ -863,6 +912,7 @@ mod turn_time_tests {
             opens: true,
             also: None,
             background: None,
+            command: None,
         };
         let edit = |time, state| row("Edit", "+2 \u{2212}1", time, state);
         assert_eq!(edit(says("running 3s"), T::Running).note(), "running 3s");

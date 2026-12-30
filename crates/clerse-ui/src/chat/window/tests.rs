@@ -48,6 +48,7 @@ impl gpui::Render for Row {
                     rest: self.0,
                     counts: "",
                     note: "did not apply · User denied in Clerse 0.0s",
+                    command: None,
                 },
                 None,
                 ui::ToolMark::Failed,
@@ -101,6 +102,7 @@ fn only_a_path_is_cut_at_its_start(cx: &mut gpui::TestAppContext) {
                     rest: target,
                     counts: "",
                     note,
+                    command: None,
                 },
                 460.,
             )
@@ -131,6 +133,7 @@ fn a_long_command_keeps_its_start(cx: &mut gpui::TestAppContext) {
                     rest: target,
                     counts: "",
                     note: "3.2s",
+                    command: None,
                 },
                 460.,
             )
@@ -255,6 +258,7 @@ fn a_summary_lines_counts_stand_after_its_words(cx: &mut gpui::TestAppContext) {
         rest: "",
         counts: "+24 \u{2212}8",
         note: "3.1s",
+        command: None,
     };
     let (_, cx) = cx.add_window_view(|_, _| Line(texts, 520.));
     cx.run_until_parked();
@@ -280,6 +284,7 @@ fn a_narrow_line_keeps_its_counts(cx: &mut gpui::TestAppContext) {
                         rest: target,
                         counts: "",
                         note,
+                        command: None,
                     },
                     w,
                 )

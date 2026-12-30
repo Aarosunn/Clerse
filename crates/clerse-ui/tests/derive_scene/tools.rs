@@ -686,3 +686,130 @@ fn only_an_edit_that_was_applied_is_also_edited_in_the_other_window() {
         assert_eq!(group, (unmarked, one(None)), "{case}, a group");
     }
 }
+
+#[test]
+fn a_description_changes_nothing_at_the_end_of_a_commands_row() {
+    let base = |result: Option<&str>, is_error| {
+        let mut t = tool("Bash", json!({"command": "pytest -q"}), result, is_error);
+        t.started_at = Some(10_000);
+        t.finished_at = result.map(|_| 11_250);
+        t
+    };
+    let asked = |outcome, result: Option<&str>| {
+        let mut t = base(result, result.is_some());
+        t.permission = Some(ToolPermission {
+            outcome,
+            requested_at: 10_100,
+            resolved_at: (outcome != PermissionOutcome::Pending).then_some(10_250),
+            message: (outcome == PermissionOutcome::Denied).then(|| "use uv".into()),
+        });
+        t
+    };
+    let runs = NodeStatus::Streaming;
+    let rows = [
+        (base(Some("ok"), false), runs, "1.2s"),
+        (
+            base(Some("====== 2 failed, 39 passed in 1.1s ======"), true),
+            NodeStatus::Done,
+            "2 failed, 39 passed \u{b7}  1.2s",
+        ),
+        (base(Some("boom"), true), NodeStatus::Done, "boom  1.2s"),
+        (base(None, false), runs, "running 12s"),
+        (base(None, false), NodeStatus::Done, "stopped"),
+        (asked(PermissionOutcome::Pending, None), runs, "waiting"),
+        (
+            asked(PermissionOutcome::Denied, Some("denied")),
+            NodeStatus::Done,
+            "denied with a reply\nyou: \u{201c}use uv\u{201d}",
+        ),
+    ];
+    for (mut t, status, note) in rows {
+        let row = |t: &ToolCall| {
+            let mut nodes = chain();
+            nodes[3].status = status;
+            nodes[3].content.tools = vec![t.clone()];
+            let d = run_at(&model(nodes), &UiState::default(), 22_300);
+            match items(&d, 1)[4].clone() {
+                Item::Tool(r) => r,
+                other => panic!("{other:?}"),
+            }
+        };
+        let plain = row(&t);
+        assert_eq!(plain.note(), note);
+        let says = |r: &ToolRow| r.command.as_ref().unwrap().says.clone();
+        assert_eq!(says(&plain), CommandSays::AsWritten { cant_tell: false });
+        assert_eq!(
+            (plain.verb.as_str(), plain.target.as_str()),
+            ("$", "pytest -q")
+        );
+        t.input = json!({"command": "pytest -q", "description": "Run the tests"});
+        let mut described = row(&t);
+        assert_eq!(
+            says(&described),
+            CommandSays::Described("Run the tests".into())
+        );
+        described.command = plain.command.clone();
+        assert_eq!(described, plain, "all but what it says");
+    }
+}
+
+#[test]
+fn only_a_whole_command_has_steps() {
+    let mut nodes = chain();
+    nodes[3].status = NodeStatus::Streaming;
+    let described = json!({"command": "", "description": "Run it"});
+    nodes[3].content.tools = vec![
+        tool(
+            "Read",
+            json!({"file_path": "a.rs", "description": "x"}),
+            Some("x"),
+            false,
+        ),
+        tool("Read", json!({"file_path": "b.rs"}), Some("x"), false),
+        tool("Bash", described, Some("x"), false),
+        tool(
+            "WebFetch",
+            json!({"url": "a.b", "description": "x"}),
+            Some("x"),
+            false,
+        ),
+    ];
+    let d = run(&model(nodes), &UiState::default());
+    let mut rows = vec![];
+    for it in &items(&d, 1)[4..] {
+        match it {
+            Item::Tool(r) => rows.push(r),
+            Item::ToolGroup(g) => rows.extend(&g.rows),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(rows.len(), 4);
+    assert!(rows.iter().all(|r| r.command.is_none()), "{rows:#?}");
+
+    let mut m = model(chain());
+    m.nodes[3].status = NodeStatus::Streaming;
+    let input = json!({"command": "ls | w", "description": "Li"});
+    let call = Some(Box::new(tool("Bash", input, None, false)));
+    m.apply(Event::ToolComing { node_id: 4, call });
+    let d = run(&m, &UiState::default());
+    let Some(Item::Tool(row)) = items(&d, 1).last() else {
+        panic!("{:#?}", items(&d, 1))
+    };
+    assert_eq!((row.target.as_str(), &row.command), ("ls | w", &None));
+}
+
+#[test]
+fn a_waiting_command_stands_as_written_on_its_card() {
+    let mut nodes = chain();
+    nodes[3].status = NodeStatus::Streaming;
+    let input = json!({"command": "rm -rf dist", "description": "Clean up"});
+    nodes[3].content.tools = vec![tool("Bash", input.clone(), None, false)];
+    let mut m = model(nodes);
+    m.apply(Event::ControlRequest(request("r1", 1, 4, "Bash", input)));
+    let d = run(&m, &UiState::default());
+    let it = items(&d, 1);
+    let Some(Item::Permission(card)) = it.last() else {
+        panic!("{it:#?}")
+    };
+    assert_eq!(card.command, "rm -rf dist");
+}
