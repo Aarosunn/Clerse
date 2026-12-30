@@ -191,20 +191,10 @@ impl Model {
         let mut lists = std::iter::once(&self.nodes).chain(self.menu_nodes.values());
         let nodes = lists.find(|all| all.iter().any(|n| n.id == head));
         let nodes = nodes.map_or(&[][..], Vec::as_slice);
-        let mut made = match nodes.is_empty() {
+        let made = match nodes.is_empty() {
             true => HashMap::from([(head, None)]),
             false => nodes_of_window(nodes, head),
         };
-        let mut deleted = self.erasing.nodes_gone.clone();
-        deleted.retain(|id, _| self.any_node(*id).is_none() && !self.is_waiting(*id));
-        loop {
-            let under = deleted.extract_if(|_, up| made.contains_key(up));
-            let under: Vec<_> = under.map(|(id, _)| (id, None)).collect();
-            if under.is_empty() {
-                break;
-            }
-            made.extend(under);
-        }
         let own = || nodes.iter().filter(|n| made.contains_key(&n.id));
         let cli = |account| self.cli_of(account).0;
         let of_own = |id: Option<NodeId>| id.is_some_and(|id| made.contains_key(&id));
@@ -217,13 +207,7 @@ impl Model {
         let of_other_clis = |(account, session): &&(AccountId, Option<&str>)| {
             session.is_some() && cli(*account) != Driver::Claude
         };
-        let mut cards = self.erasing.cards_seen.clone();
-        cards.extend(self.views.iter().map(|v| (v.id, owners_of_card(v))));
-        cards.retain(|_, owners| owners.iter().any(|id| of_own(*id)));
-        let card_is_gone =
-            |id: ViewId| cards.contains_key(&id) && !self.views.iter().any(|v| v.id == id);
-        let mut asides_of = self.erasing.asides_seen.clone();
-        asides_of.retain(|_, (node, card)| of_own(*node) || card.is_some_and(card_is_gone));
+        let (cards, asides) = self.things_of(&made);
         Parts {
             project,
             head,
@@ -232,14 +216,50 @@ impl Model {
                 .filter(|n| n.role == Role::User)
                 .map(|n| n.content.text.trim().to_owned())
                 .collect(),
-            asides: asides_of.into_keys().collect(),
-            cards: cards.into_keys().collect(),
+            cards,
+            asides,
             wipes_before: self.wipes_that_left(|heir| made.contains_key(&heir)),
             sessions_of_other_clis: ran.iter().filter(of_other_clis).count() as u32,
             ran_on: ran.iter().map(|(account, _)| cli(*account)).collect(),
             is_branch: self.any_node(head).is_some_and(Node::is_branch),
             made,
         }
+    }
+
+    fn things_of(
+        &self,
+        made: &HashMap<NodeId, Option<i64>>,
+    ) -> (HashSet<ViewId>, HashSet<AsideId>) {
+        let of_own = |id: &Option<NodeId>| id.is_some_and(|id| made.contains_key(&id));
+        let mut cards = self.erasing.cards_seen.clone();
+        cards.extend(self.views.iter().map(|v| (v.id, owners_of_card(v))));
+        cards.retain(|_, owners| owners.iter().any(of_own));
+        let card_is_gone =
+            |id: ViewId| cards.contains_key(&id) && !self.views.iter().any(|v| v.id == id);
+        let mut asides = self.erasing.asides_seen.clone();
+        asides.retain(|_, (node, card)| of_own(node) || card.is_some_and(card_is_gone));
+        (cards.into_keys().collect(), asides.into_keys().collect())
+    }
+
+    fn add_what_was_deleted(&self, parts: &mut Parts) {
+        let Some(waiting) = self.waiting_chats() else {
+            return;
+        };
+        let mut deleted = self.erasing.nodes_gone.clone();
+        deleted.retain(|id, _| self.any_node(*id).is_none() && !waiting.contains(id));
+        loop {
+            let under = deleted.extract_if(|_, up| parts.has(*up));
+            let under: Vec<_> = under.map(|(id, _)| (id, None)).collect();
+            if under.is_empty() {
+                break;
+            }
+            parts.made.extend(under);
+        }
+        let (cards, asides) = self.things_of(&parts.made);
+        parts.cards.extend(cards);
+        parts.asides.extend(asides);
+        let before = self.wipes_that_left(|heir| parts.has(heir));
+        parts.wipes_before.extend(before);
     }
 
     pub(super) fn erase_goes_out(&mut self, project: ProjectId, head: NodeId) {
@@ -427,8 +447,12 @@ impl Model {
 
     fn is_erased(&mut self, check: Check, told: Option<ErasedNow>) {
         let Check {
-            parts, wipe, now, ..
+            mut parts,
+            wipe,
+            now,
+            ..
         } = check;
+        self.add_what_was_deleted(&mut parts);
         let line = parts.line_of(told);
         let chat = wipe.map_or(parts.head, |w| w.chat);
         if now {
@@ -525,7 +549,7 @@ impl Model {
             _ => Some(&self.nodes),
         };
         let gone = nodes.into_iter().flatten().filter(|n| goes(n));
-        let gone = gone.filter_map(|n| Some((n.id, n.toward_chat()?)));
+        let gone = gone.filter_map(|n| Some((n.id, n.content.resend_of.or(n.toward_chat())?)));
         self.erasing.nodes_gone.extend(gone);
     }
 

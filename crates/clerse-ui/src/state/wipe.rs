@@ -783,8 +783,9 @@ impl Model {
         waiting.any(|w| w.is_asked_by(call, false) || w.is_asked_by(call, true))
     }
 
-    pub(super) fn is_waiting(&self, chat: NodeId) -> bool {
-        (self.wipes.waiting.iter().flatten()).any(|w| w.chat == chat)
+    pub(super) fn waiting_chats(&self) -> Option<HashSet<NodeId>> {
+        let waiting = self.wipes.waiting.as_ref()?;
+        Some(waiting.iter().map(|w| w.chat).collect())
     }
 
     pub(crate) fn may_come_back(&self, project: ProjectId, node: NodeId) -> bool {
