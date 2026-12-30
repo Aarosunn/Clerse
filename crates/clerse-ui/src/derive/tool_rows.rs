@@ -64,6 +64,7 @@ pub(super) fn tool_row(
         opens: attach_kind(t.kind).is_some(),
         also: None,
         background: None,
+        command: None,
     }
 }
 

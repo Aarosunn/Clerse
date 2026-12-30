@@ -1065,7 +1065,14 @@ fn rows_open_what_their_calls_made(full: bool, cx: &mut TestAppContext) {
             }
             for (i, call) in ["b", "e", "r"].into_iter().enumerate() {
                 sent(&wb, cx);
-                click_on(cx, sel(format!("tool-{win}-{}-{i}", i + 1)));
+                let row = sel(format!("tool-{win}-{}-{i}", i + 1));
+                click_on(cx, row);
+                if call == "b" {
+                    super::sections::settle(&wb, cx);
+                    click_on(cx, sel(format!("tool-output-{win}-1-0")));
+                    click_on(cx, row);
+                    super::sections::settle(&wb, cx);
+                }
                 let calls = sent(&wb, cx);
                 let id = format!("{call}{reply}");
                 let opens = |c: &Call| matches!(c, Call::ViewCreate { item, .. } if item.tool_use_id.as_ref() == Some(&id));

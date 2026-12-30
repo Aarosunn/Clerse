@@ -592,6 +592,7 @@ pub struct ToolText<'a> {
     pub rest: &'a str,
     pub counts: &'a str,
     pub note: &'a str,
+    pub command: Option<CommandHead<'a>>,
 }
 
 pub fn also_edited_line(size: f32, text: &str) -> Div {
@@ -657,7 +658,13 @@ pub fn tool_row_warned(
         rest,
         counts,
         note: note_full,
+        command,
     } = text;
+    let (described, cant_tell) = match command.map(|c| c.says) {
+        Some(CommandSays::Described(words)) => (Some(words), false),
+        Some(CommandSays::AsWritten { cant_tell }) => (None, *cant_tell),
+        None => (None, false),
+    };
     let (note, subline) = match note_full.split_once('\n') {
         Some((a, b)) => (a, Some(b)),
         None => (note_full, None),
@@ -703,13 +710,16 @@ pub fn tool_row_warned(
         .flex()
         .items_center()
         .gap(u(9. * k))
-        .children(wrench.map(|c| icon(Icon::Wrench, u(size), color(c))))
-        .child(
+        .map(|d| match command {
+            Some(c) => d.child(fold_arrow(size, c.is_open)),
+            None => d.children(wrench.map(|c| icon(Icon::Wrench, u(size), color(c)))),
+        })
+        .children(described.is_none().then(|| {
             mono(size, lead_c)
                 .font_weight(WEIGHT_SEMIBOLD)
                 .flex_none()
-                .child(s(lead)),
-        )
+                .child(s(lead))
+        }))
         .child(
             div()
                 .flex_grow_1()
@@ -718,7 +728,14 @@ pub fn tool_row_warned(
                 .when(!gives_way, |d| d.flex_basis(u(0.)))
                 .flex()
                 .gap(u(9. * k))
-                .children((!rest.is_empty()).then(|| {
+                .children(described.map(|words| {
+                    super::text(TYPE_COMMAND_SAYS * k, lead_c)
+                        .debug_selector(|| "tool-says".to_string())
+                        .min_w_0()
+                        .truncate()
+                        .child(s(words))
+                }))
+                .children((described.is_none() && !rest.is_empty()).then(|| {
                     let target = mono(size, rest_c)
                         .debug_selector(|| "tool-target".to_string())
                         .min_w_0();
@@ -741,6 +758,7 @@ pub fn tool_row_warned(
                         target.truncate().child(s(rest))
                     })
                 }))
+                .children(cant_tell.then(|| cant_summarize(k)))
                 .children(counts)
                 .children(warn),
         )

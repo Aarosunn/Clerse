@@ -932,6 +932,68 @@ fn terminal_demo(id: impl Into<gpui::ElementId>, keys: bool) -> impl IntoElement
     terminal_screen(id, lines, Some(cursor))
 }
 
+fn command_rows_demo() -> impl IntoElement {
+    let agent = AgentLook::Claude;
+    let row = |says, is_open, rest, note, mark| {
+        let command = Some(CommandHead { says, is_open });
+        let text = ToolText {
+            lead: "$",
+            rest,
+            note,
+            command,
+            ..Default::default()
+        };
+        tool_row_warned((TYPE_TOOL_ROW, agent), None, text, None, mark, None)
+    };
+    let described = |words: &str| CommandSays::Described(words.into());
+    let written = CommandSays::AsWritten { cant_tell: true };
+    let heredoc = s("{\n  \"perDay\": 50\n}");
+    let quiet = StepInk::Quiet;
+    let lines = [
+        command_step(
+            1.,
+            &s("cat > src/limits.json <<'EOF'"),
+            &[(0..3, StepInk::Name), (4..6, quiet), (22..29, quiet)],
+        ),
+        heredoc_fold(1., 3, true, agent),
+        heredoc_text(1., &heredoc),
+        command_step(1., &s("EOF"), &[(0..3, quiet)]),
+        heredoc_fold(1., 1, false, agent),
+        command_cant_tell(1.),
+    ];
+    let output = output_button(1., "gallery-output".into(), agent);
+    div()
+        .flex()
+        .flex_col()
+        .child(row(
+            &described("Run the login tests"),
+            false,
+            "",
+            "2 failed, 39 passed \u{b7} 12.0s",
+            ToolMark::Failed,
+        ))
+        .child(row(
+            &written,
+            false,
+            "sh -c \"$(cat scripts/setup.txt)\"",
+            "3.1s",
+            ToolMark::Done,
+        ))
+        .child(row(
+            &described("Write the upload limits and check them"),
+            true,
+            "",
+            "1.2s",
+            ToolMark::Done,
+        ))
+        .child(command_steps(
+            1.,
+            agent,
+            lines.map(IntoElement::into_any_element),
+            Some(output.into_any_element()),
+        ))
+}
+
 fn terminal_card_size(r: R, cards: usize) -> (f32, f32) {
     let n = cards as f32;
     ((r.2 - 8. - 8. * n) / n, r.3 - 42.)
@@ -1224,6 +1286,10 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((40., 4310., 1000., 16.)).child(caption("a long command in the question")))
         .child(at((730., 4310., 660., 16.)).child(caption("free windows folded to their tabs")))
         .children(terminal_windows_demo())
+        .child(at((40., 4640., 700., 16.)).child(caption(
+            "a command's row: failed, not readable, open with its steps",
+        )))
+        .child(at((40., 4666., 640., 320.)).child(command_rows_demo()))
         .child(at((40., 1484., 300., 16.)).child(caption("model picker: accounts, models, levels")))
         .child(at((40., 1724., 100., 20.)).child(model_picker_demo()))
         .child(at((600., 1700., 420., 16.)).child(caption("link in an answer: its address first")))
