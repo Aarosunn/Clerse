@@ -4,7 +4,7 @@ mod tests;
 mod words;
 
 use super::command::{
-    OperatorKind, Part, PartKind, SHELLS, Split, as_read_by_the_shell, name_of, split,
+    OperatorKind, Part, PartKind, SHELLS, Split, as_read_by_the_shell, gives_text, name_of, split,
 };
 use super::command_words::{FIND_GOES_ON, FIND_STARTS_A_PROGRAM};
 use clerse_theme::components::Risk;
@@ -202,9 +202,9 @@ impl<'a> StepReader<'a> {
             "eval" => Some(Risk::RunsBuiltText),
             "." | "source" => (parts.first().is_some_and(|p| self.downloads_in(&p.at)))
                 .then_some(Risk::RunsDownload),
-            shell if SHELLS.contains(&shell) => {
-                (self.cant_tell && self.shell_runs_download(parts)).then_some(Risk::RunsDownload)
-            }
+            shell if SHELLS.contains(&shell) => (self.cant_tell
+                && self.shell_runs_download(shell, parts))
+            .then_some(Risk::RunsDownload),
             _ => {
                 let deletes = words::rsync_deletes(&name, &words).then_some(Risk::DeletesFiles);
                 deletes.or_else(|| self.writes_outside(words::written_by(&name, &words)))
@@ -212,13 +212,15 @@ impl<'a> StepReader<'a> {
         }
     }
 
-    fn shell_runs_download(&self, parts: &[&Part]) -> bool {
+    fn shell_runs_download(&self, shell: &str, parts: &[&Part]) -> bool {
         let is_flag = |p: &&&Part| self.word(p).starts_with(['-', '+']);
         let has = |letter: char| {
             let short = |p: &&&Part| is_flag(p) && !self.word(p).starts_with("--");
             (parts.iter()).position(|p| short(&p) && self.word(p).contains(letter))
         };
+        let is_given_text = parts.iter().any(|p| gives_text(shell, self.word(p)));
         let script = match (has('c'), has('s')) {
+            _ if is_given_text => parts.iter().find(|p| !is_flag(p)),
             (Some(at), _) => parts[at..].iter().find(|p| !is_flag(p)),
             (None, Some(_)) => None,
             (None, None) => {
