@@ -483,10 +483,14 @@ fn before_paren(word: &str) -> &str {
 /// allows in front.
 fn lines(text: &str) -> Lines<'_> {
     let mut lines = Lines::new();
+    let with_tabs: &[bool] = match text.contains("<<-") {
+        true => &[false, true],
+        false => &[false],
+    };
     let mut start = 0;
     for line in text.split('\n') {
         let end = start + line.len();
-        for tabs in [false, true] {
+        for &tabs in with_tabs {
             let word = match tabs {
                 true => line.trim_start_matches('\t'),
                 false => line,
