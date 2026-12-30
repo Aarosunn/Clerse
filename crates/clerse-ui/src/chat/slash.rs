@@ -290,7 +290,7 @@ impl SlashMenu {
     }
 
     pub fn know_others(&mut self, others: OtherChats, now_ms: i64) {
-        if self.others == others {
+        if self.lists_chats() && self.others == others {
             return;
         }
         (self.others, self.others_at_ms) = (others, now_ms);

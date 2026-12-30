@@ -785,6 +785,30 @@ fn resume_menu(typed: &str, titles: &[&str]) -> SlashMenu {
 }
 
 #[test]
+fn a_chat_says_how_long_ago_it_was_used_when_the_list_opened() {
+    let others = || sessions::OtherChats {
+        list: vec![sessions::OtherChat {
+            chat: 7,
+            title: "Fix the parser".into(),
+            last_used: DRAWN_NOW - 5 * 60_000,
+            messages: 2,
+            sessions: vec![],
+        }],
+        own_sessions: vec![],
+    };
+    let mut m = SlashMenu::default();
+    for (later_ms, note) in [(0, "5 min ago"), (3_600_000, "1 h ago")] {
+        m.know_others(others(), DRAWN_NOW + later_ms);
+        m.update("/wipe ", 6, &[], 1);
+        let Some(SuggestBody::Rows { rows, .. }) = m.view().map(|v| v.body) else {
+            panic!("no rows")
+        };
+        assert_eq!(rows[0].note.as_deref(), Some(note));
+        m.update("", 0, &[], 1);
+    }
+}
+
+#[test]
 fn a_session_says_how_long_ago_it_was_used_when_the_list_came() {
     let m = resume_menu("/resume pars", &["Tidy", "Fix the parser"]);
     let row = SuggestRow {
