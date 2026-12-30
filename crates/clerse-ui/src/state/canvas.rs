@@ -87,10 +87,11 @@ impl Model {
         let Some(project) = self.project.filter(|_| self.view == View::Canvas) else {
             return;
         };
-        let nodes_are_read = (self.listed).contains(&Call::NodeList {
-            project_id: project,
-        });
-        let Some(canvas) = self.canvas.now().filter(|_| nodes_are_read) else {
+        let Some(canvas) = self
+            .canvas
+            .now()
+            .filter(|_| self.has_read_nodes_of(project))
+        else {
             return;
         };
         if self.canvas.looked_over {
