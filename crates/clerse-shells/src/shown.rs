@@ -1,14 +1,16 @@
 use crate::Size;
+use crate::before::Before;
 use std::collections::VecDeque;
 use std::fmt;
 
-const LINE_SOUGHT: usize = 4096;
+const LINE_SOUGHT: u64 = 4096;
 
 pub struct Kept {
     bytes: VecDeque<u8>,
     sizes: VecDeque<(u64, Size)>,
     limit: usize,
     next: u64,
+    before: Before,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -32,16 +34,25 @@ impl Kept {
             sizes: VecDeque::from([(0, Size { cols, rows })]),
             limit,
             next: 0,
+            before: Before::default(),
         }
     }
 
     pub fn add(&mut self, bytes: &[u8]) {
-        let cut = self.cut_for(bytes);
-        let held = self.bytes.len();
-        self.bytes.drain(..cut.min(held));
-        self.bytes.extend(&bytes[cut.saturating_sub(held)..]);
-        self.next += bytes.len() as u64;
-        self.forget_sizes();
+        let mut added = bytes;
+        let end = self.next + bytes.len() as u64;
+        let limit_at = end.saturating_sub(self.limit as u64);
+        if limit_at > 0 {
+            let too_many = limit_at.saturating_sub(self.first_held()) as usize;
+            self.drop_first(too_many, &mut added);
+            let sought = (limit_at + LINE_SOUGHT).saturating_sub(self.first_held()) as usize;
+            let coming = self.bytes.iter().chain(added).copied();
+            let more = (self.before.to_a_line(coming.clone().take(sought)))
+                .unwrap_or_else(|| self.before.to_a_place_to_cut(coming));
+            self.drop_first(more, &mut added);
+        }
+        self.bytes.extend(added);
+        self.next = end;
     }
 
     pub fn resized(&mut self, cols: u16, rows: u16) {
@@ -56,6 +67,11 @@ impl Kept {
         if self.sizes.back().is_none_or(|&(_, last)| last != size) {
             self.sizes.push_back((self.next, size));
         }
+        self.forget_sizes();
+    }
+
+    pub fn start(&self) -> Vec<u8> {
+        self.before.start()
     }
 
     pub fn since(&self, from: u64) -> Since {
@@ -89,22 +105,32 @@ impl Kept {
         self.bytes.is_empty()
     }
 
-    fn cut_for(&self, added: &[u8]) -> usize {
-        let excess = (self.bytes.len() + added.len()).saturating_sub(self.limit);
-        if excess == 0 {
-            return 0;
+    fn drop_first(&mut self, mut count: usize, added: &mut &[u8]) {
+        while count > 0 {
+            let at_this_size = match self.sizes.get(1) {
+                Some(&(end, _)) => count.min((end - self.first_held()) as usize),
+                None => count,
+            };
+            let held = at_this_size.min(self.bytes.len());
+            let (gone, rest) = added.split_at(at_this_size - held);
+            let (front, back) = self.bytes.as_slices();
+            let in_front = held.min(front.len());
+            for bytes in [&front[..in_front], &back[..held - in_front], gone] {
+                self.before.read(bytes);
+            }
+            self.bytes.drain(..held);
+            self.next += (at_this_size - held) as u64;
+            *added = rest;
+            count -= at_this_size;
+            self.forget_sizes();
         }
-        let from_the_byte_before = self.bytes.iter().chain(added).skip(excess - 1);
-        from_the_byte_before
-            .take(LINE_SOUGHT + 1)
-            .position(|&byte| byte == b'\n')
-            .map_or(excess, |line_feed| excess + line_feed)
     }
 
     fn forget_sizes(&mut self) {
         let first = self.first_held();
         while self.sizes.get(1).is_some_and(|&(start, _)| start <= first) {
             self.sizes.pop_front();
+            self.before.resized();
         }
     }
 
@@ -329,6 +355,126 @@ mod tests {
             assert!(since.pieces.windows(2).all(|w| w[0].size != w[1].size));
             assert!(since.pieces.iter().all(|p| !p.bytes.is_empty()));
         }
+    }
+
+    const UNITS: [&str; 22] = [
+        "a",
+        "\n",
+        "\x1b[1;38:2::1:2:3m",
+        "ü",
+        "漢",
+        "😀",
+        "\x1b[?1049h",
+        "\x1b]0;a\nü\x07",
+        "b",
+        "\n",
+        "\x1b]8;;c\n\x1b\\",
+        "\x1bPq\n1\x07\x1b\\",
+        "\x1b_G\n\x1b\\",
+        "\x1b^d\n\x1b\\",
+        "\x1bXe\n\x1b\\",
+        "\x1b(0",
+        "\x1b=",
+        "\x1b[3\n q",
+        "f",
+        "g",
+        "\x1b[>1u",
+        "h",
+    ];
+
+    #[test]
+    fn nothing_gone_needs_no_start() {
+        let mut kept = kept(9);
+        kept.add(b"\x1b[1mabcde");
+        assert_eq!(kept.start(), b"");
+        kept.add(b"f");
+        assert_eq!(
+            (kept.start(), held(&kept)),
+            (b"\x1b[0m\x1b[1m".to_vec(), b"abcdef".to_vec())
+        );
+    }
+
+    #[test]
+    fn the_cut_never_falls_inside_a_sequence_or_a_letter() {
+        let text = UNITS.concat();
+        let (mut places, mut line_ends) = (vec![], vec![]);
+        for count in 1..=UNITS.len() {
+            places.push(UNITS[..count].concat().len());
+            if UNITS[count - 1] == "\n" {
+                line_ends.extend(places.last());
+            }
+        }
+        for limit in 1..=200 {
+            let mut kept = kept(limit);
+            kept.add(text.as_bytes());
+            let over = text.len().saturating_sub(limit);
+            let next = |places: &[usize]| places.iter().copied().find(|&place| place >= over);
+            let cut = next(&line_ends).or(next(&places)).filter(|_| over > 0);
+            let first = kept.since(0).first as usize;
+            assert_eq!(first, cut.unwrap_or(0), "limit {limit}");
+        }
+    }
+
+    #[test]
+    fn the_pieces_it_comes_in_change_nothing() {
+        let text = UNITS.concat().repeat(3) + "\x1b]0;j\nk";
+        for limit in 1..=200 {
+            let result = |size: usize| {
+                let mut kept = kept(limit);
+                text.as_bytes()
+                    .chunks(size)
+                    .for_each(|piece| kept.add(piece));
+                (kept.start(), kept.since(0))
+            };
+            let at_once = result(text.len());
+            assert_eq!(result(1), at_once, "limit {limit}, one by one");
+            assert_eq!(result(7), at_once, "limit {limit}, sevens");
+        }
+    }
+
+    #[test]
+    fn a_line_end_that_comes_later_is_still_the_place_to_cut() {
+        let mut kept = kept(4);
+        kept.add(b"\x1b[31m");
+        assert_eq!((held(&kept), kept.since(0).first), (vec![], 5));
+        kept.add(b"a\nb");
+        assert_eq!(held(&kept), b"b");
+    }
+
+    #[test]
+    fn a_very_long_sequence_is_cut_and_opened_again() {
+        const PASSED_OVER: usize = 64 * 1024;
+        let mut text = b"\x1b[31m\x1b]0;".to_vec();
+        text.resize(100 * 1024, b'a');
+        let mut kept = kept(text.len() - 6);
+        kept.add(&text);
+        assert_eq!(kept.since(0).first as usize, 6 + PASSED_OVER);
+        assert_eq!(kept.start(), b"\x1b[0m\x1b[38;5;1m\x1b]x");
+
+        kept.add(b"bc");
+        assert_eq!(kept.since(0).first as usize, 6 + PASSED_OVER);
+        kept.add(&vec![b'd'; PASSED_OVER]);
+        assert_eq!(kept.since(0).first as usize, 8 + PASSED_OVER);
+        assert_eq!(kept.start(), b"\x1b[0m\x1b[38;5;1m\x1b]x");
+
+        kept.add(b"\x07e\nf");
+        kept.add(&vec![b'g'; 100 * 1024 - 7]);
+        assert!(held(&kept).starts_with(b"fg"));
+        assert_eq!(kept.start(), b"\x1b[0m\x1b[38;5;1m");
+    }
+
+    #[test]
+    fn a_scroll_area_ends_with_the_size_it_was_set_at() {
+        let mut kept = kept(4);
+        kept.add(b"\x1b[3;9r");
+        assert_eq!(kept.start(), b"\x1b[3;9r");
+        kept.add(b"abcd");
+        kept.resized(90, 24);
+        assert_eq!(kept.start(), b"\x1b[3;9r");
+        kept.add(b"\x1b[2;8r");
+        assert_eq!(kept.start(), b"\x1b[2;8r");
+        kept.resized(100, 24);
+        assert_eq!(kept.start(), b"");
     }
 
     #[test]
