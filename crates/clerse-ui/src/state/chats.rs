@@ -81,10 +81,11 @@ impl Model {
         let unsettled = |s| {
             let cards = matches!(s, Surface::Canvas(_)) && !self.cards_again.is_empty();
             let wipe = matches!(s, Surface::Canvas(_)) && self.wipe_unsettled();
-            cards || wipe || self.undo.unsettled(s)
+            cards || wipe || self.wipe_name_is_unread(s, back) || self.undo.unsettled(s)
         };
         if self.connected && self.surface().is_some_and(unsettled) {
             self.status = "still loading".into();
+            self.ask_for_missing_wipes();
             return std::mem::take(&mut self.lists_failed);
         }
         let next = (self.surface()).and_then(|s| self.undo.next(s, back));

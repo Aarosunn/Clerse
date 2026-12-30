@@ -107,6 +107,10 @@ fn wipe_of(node_id: NodeId) -> Call {
     }
 }
 
+fn is_wipe(call: &Call) -> bool {
+    matches!(call, Call::ChatWipe { .. } | Call::ChatUnwipe { .. })
+}
+
 pub(crate) fn renumber(layout: &mut CanvasLayout, from: NodeId, to: NodeId) {
     let mut without = layout.clone();
     without.swap(from, NO_CHAT);
@@ -136,6 +140,12 @@ impl Model {
         self.wipes.asked = false;
     }
 
+    pub(super) fn ask_for_missing_wipes(&mut self) {
+        if self.wipes.waiting.is_none() {
+            self.ask_for_wipes_again();
+        }
+    }
+
     pub(crate) fn wipe(&mut self, win: NodeId) -> Vec<Call> {
         let head = self.own_line(win).map(|l| l.head);
         let Some(node_id) = head.filter(|head| !self.wipe_waits(*head)) else {
@@ -153,10 +163,7 @@ impl Model {
 
     pub(super) fn wipe_goes_out(&mut self, calls: &[Call], again: bool) {
         let Some(project) = self.project else { return };
-        for call in calls {
-            if !matches!(call, Call::ChatWipe { .. } | Call::ChatUnwipe { .. }) {
-                continue;
-            }
+        for call in calls.iter().filter(|c| is_wipe(c)) {
             let head = self.wiped_head(call);
             self.wipes.out.push(Out {
                 call: call.clone(),
@@ -287,14 +294,37 @@ impl Model {
         }
     }
 
+    fn label_by_heir(&self, heir: NodeId) -> &'static str {
+        let cut_loose = |n: &Node| n.content.branch_head && !n.is_branch();
+        match self.any_node(heir).is_some_and(cut_loose) {
+            true => WIPE_OF_UNKNOWN,
+            false => self.wipe_label(heir),
+        }
+    }
+
+    fn wipe_to_name(&self, s: Surface, back: bool) -> Option<(u64, &Call)> {
+        let step = self.undo.next(s, back)?;
+        let calls = if back { &step.undo } else { &step.redo };
+        let call = calls.iter().find(|c| is_wipe(c))?;
+        (!back || step.label == WIPE_OF_UNKNOWN).then_some((step.id(), call))
+    }
+
+    pub(super) fn wipe_name_is_unread(&self, s: Surface, back: bool) -> bool {
+        self.wipe_to_name(s, back).is_some_and(|(_, call)| {
+            let no_heir = self.wiped_head(call).is_none() && self.wipes.waiting.is_none();
+            no_heir || self.nodes_of != self.project
+        })
+    }
+
     pub(super) fn name_wipe_step(&mut self, s: Surface, back: bool) {
-        let next = self.undo.next(s, back);
-        let Some(step) = next.filter(|e| e.label == WIPE_OF_UNKNOWN) else {
+        let Some((id, call)) = self.wipe_to_name(s, back) else {
             return;
         };
-        let calls = if back { &step.undo } else { &step.redo };
-        if let Some(head) = calls.iter().find_map(|c| self.wiped_head(c)) {
-            let (id, label) = (step.id(), self.wipe_label(head));
+        if let Some(head) = self.wiped_head(call) {
+            let label = match back {
+                true => self.label_by_heir(head),
+                false => self.wipe_label(head),
+            };
             self.undo.rename(id, label);
         }
     }
