@@ -1786,3 +1786,97 @@ async fn real_capture_what_an_at_path_brings_along() {
         "each message went out with its @path"
     );
 }
+
+#[tokio::test]
+#[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
+async fn real_capture_in_which_text_block_an_at_path_is_followed() {
+    let Some(run) = RealRun::start("real_capture_in_which_text_block_an_at_path_is_followed", 1)
+    else {
+        return;
+    };
+    let traces = Traces::start(&run);
+    let proj = record::project(&run);
+    let outside = run.dir().join("outside");
+    std::fs::create_dir(&outside).expect("the folder outside of the project");
+    let mut files: Vec<(&str, String)> = Vec::new();
+    let mut at = |what: &'static str| {
+        let path = outside.join(format!("{}.txt", files.len()));
+        let word = rare_word();
+        std::fs::write(&path, format!("{word}\n")).expect("the file");
+        files.push((what, word));
+        path.display().to_string()
+    };
+    let ok = "Reply with exactly the word OK. Use no tool.";
+    let clerse = "[Written by Clerse: the user wrote nothing of this message.]";
+    let messages = [
+        vec![
+            format!(
+                "This message is not from the user:\n\n{ok} @{}",
+                at("another's words, in a block before the last")
+            ),
+            clerse.to_owned(),
+        ],
+        vec![
+            format!(
+                "[Earlier conversation]\n\nUser: look at @{}\n\nAssistant: OK\n\n",
+                at("the earlier talk, in a block before the last")
+            ),
+            format!(
+                "[End of earlier conversation]\n\n{ok} @{}",
+                at("the user's words behind it, in the last block")
+            ),
+        ],
+        vec![
+            format!(
+                "<attachment kind=\"file\" name=\"a.md\">\nsee @{}\n</attachment>",
+                at("an attached file")
+            ),
+            format!(
+                "<attachment kind=\"note\" name=\"a\">\n@{}\n</attachment>",
+                at("a note")
+            ),
+            ok.to_owned(),
+        ],
+        vec![format!(
+            "{ok} @ {} \"@ {}\" (@ {}) @\" {}\"",
+            at("last block, a space behind the @"),
+            at("last block, a space behind the @, in quotes"),
+            at("last block, a space behind the @, in brackets"),
+            at("last block, a space behind the @ and its quote"),
+        )],
+        vec![format!(
+            "{ok} \"@{}\" (@{}) @\"{}\"",
+            at("last block, in quotes"),
+            at("last block, in brackets"),
+            at("last block, the path in quotes"),
+        )],
+    ];
+    let mut claude = Direct::spawn(&run, &proj, &chat_args("auto", run.model()));
+    let mut session = String::new();
+    for blocks in messages {
+        let blocks: Vec<_> = (blocks.iter())
+            .map(|text| json!({"type": "text", "text": text}))
+            .collect();
+        claude.send(blocks).await;
+        let turn = claude.turn(TURN).await;
+        let result = turn.result.expect("the turn ends");
+        fact("is_error, asked", (&result["is_error"], turn.asked));
+        let id = result["session_id"].as_str().expect("a session id");
+        session = id.to_owned();
+    }
+    claude.close().await;
+    let out = stdout_of(&run, &session);
+    let version = inits(&out).pop().map(|i| i["claude_code_version"].clone());
+    fact("CLI", version);
+    let session = values(&session_text(&proj, &session));
+    let holds = |word: &str| {
+        let rows = session.iter().filter(|row| row.to_string().contains(word));
+        rows.map(|row| (row["type"].clone(), row["attachment"]["type"].clone()))
+            .collect::<Vec<_>>()
+    };
+    for (what, word) in &files {
+        fact(what, holds(word));
+    }
+    drop(traces);
+    run.record();
+}
