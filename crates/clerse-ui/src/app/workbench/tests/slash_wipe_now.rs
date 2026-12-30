@@ -1,0 +1,1001 @@
+use super::clear::{later, tell};
+use super::slash_wipe::{
+    BUSY, Daemon, GET, above_the_box, answer, asked, breaks, drawn, enter, family, heir, line_in,
+    list, on_model, queued, reads, reconnects, reply, stand, status, wipe, wiped_as,
+};
+use super::unsent::{Heard, finds, left, opens_with, select};
+use super::*;
+use crate::chat::slash::{SEND_FIRST, SuggestBody};
+use crate::state::unsent::{Card, Made, Named, Of, Unsent, What};
+use clerse_protocol::{AttachmentInput, AttachmentKind, ErrorCode, NodeStatus, RpcError};
+use std::path::Path;
+
+const COMMAND: &str = "/wipe-now";
+const ALL_GONE: &str =
+    "erased, no undo: cards, branches, the trash and copies elsewhere can still hold its words";
+const IN_USE: &str = "erased, but its session file is still in use; Clerse tries again every hour";
+const TRACES: &str = "erased, but traces of it can stay on the disk until Clerse has cleaned up";
+const NO_WORDS: &str =
+    "/wipe-now erases only the chat it is typed in: send it without words behind it";
+
+type Told = (bool, bool, u32, u32);
+const WHOLE: Told = (true, true, 1, 0);
+
+fn erase(node_id: NodeId) -> Call {
+    Call::ChatWipe {
+        node_id,
+        keep_window: true,
+        now: true,
+    }
+}
+
+fn erased_as(heir_id: NodeId, (log, words, trashed, left): Told) -> serde_json::Value {
+    let mut says = wiped_as(3, heir_id);
+    says["erased"] = json!({
+        "log_emptied": log,
+        "old_words_gone": words,
+        "sessions_trashed": trashed,
+        "sessions_left": left,
+    });
+    says
+}
+
+fn chat_1_erased(daemon: &Daemon) -> (Daemon, Event) {
+    let after = daemon.chat_1_wiped(9);
+    let event = after.event(3, (1, 9), false);
+    after.wiped.borrow_mut().clear();
+    (after, event)
+}
+
+fn erases_chat_1(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    daemon: &Daemon,
+    told: Told,
+) -> Daemon {
+    enter(cx, COMMAND);
+    assert_eq!(asked(wb, cx), [erase(1)]);
+    let (after, event) = chat_1_erased(daemon);
+    tell(wb, cx, event);
+    after.answers(wb, cx);
+    answer(wb, cx, &erase(1), Ok(erased_as(9, told)));
+    after
+}
+
+fn another_window_erases_chat_1(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    daemon: &Daemon,
+) -> Daemon {
+    let (after, event) = chat_1_erased(daemon);
+    tell(wb, cx, event);
+    after.answers(wb, cx);
+    after
+}
+
+fn presses(wb: &Entity<Workbench>, cx: &mut VisualTestContext, key: &str) -> Vec<Call> {
+    cx.simulate_keystrokes("escape");
+    sent_all(wb, cx);
+    cx.simulate_keystrokes(key);
+    draw(cx);
+    let mut calls = sent(wb, cx);
+    calls.retain(|c| {
+        !matches!(
+            c,
+            Call::ChatNodes { .. } | Call::CanvasGet { .. } | Call::CanvasSet { .. }
+        )
+    });
+    calls
+}
+
+fn rows(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<(String, String)> {
+    wb.read_with(cx, |t, _| match t.slash.view().map(|v| v.body) {
+        Some(SuggestBody::Rows { rows, .. }) => (rows.iter())
+            .map(|r| {
+                let note = r.note.as_ref().map(ToString::to_string);
+                (r.label.to_string(), note.unwrap_or_default())
+            })
+            .collect(),
+        _ => vec![],
+    })
+}
+
+fn at(node: NodeId, what: What) -> Unsent {
+    Unsent {
+        project: Some(Made { id: 1, at: 0 }),
+        node: Some(Made { id: node, at: 0 }),
+        what,
+    }
+}
+
+fn draft(text: &str) -> What {
+    What::Draft {
+        message: text.into(),
+        options: Default::default(),
+        newest: None,
+    }
+}
+
+fn nodes_of(all: &[Unsent]) -> Vec<NodeId> {
+    all.iter().filter_map(|u| u.node.map(|n| n.id)).collect()
+}
+
+fn file(name: &str) -> AttachmentInput {
+    AttachmentInput {
+        kind: AttachmentKind::File,
+        name: name.into(),
+        media_type: None,
+        data: format!("what stands in {name}"),
+    }
+}
+
+fn attaches(wb: &Entity<Workbench>, cx: &mut VisualTestContext, name: &str) {
+    on_model(wb, cx, |m| m.attach(file(name)));
+}
+
+fn box_and_files(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (String, usize) {
+    let files = on_model(wb, cx, |m| m.attachments.len());
+    (box_text(wb, cx), files)
+}
+
+fn half_answers(wb: &Entity<Workbench>, cx: &mut VisualTestContext, words: &str) {
+    let mut ask = permission("r1", 1);
+    (ask.requested_at, ask.tool_use_id) = (Some(1), Some("tool".into()));
+    tell(wb, cx, Event::ControlRequest(ask));
+    land_rows(wb, cx);
+    later(cx, crate::state::MODAL_GRACE_MS + 50);
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("r");
+    cx.simulate_input(words);
+    draw(cx);
+    wb.read_with(cx, |t, cx| {
+        let field = t.perm_reply.as_ref().expect("the reason has its field");
+        assert_eq!(&*field.input.read(cx).content, words);
+    });
+}
+
+fn full_of_text(wb: &Entity<Workbench>, cx: &mut VisualTestContext, daemon: &mut Daemon) {
+    let mut runs = reply(2, 1);
+    runs.status = NodeStatus::Streaming;
+    daemon.chats.get_mut(&1).unwrap()[1] = runs.clone();
+    tell(wb, cx, Event::NodeUpdated { node: runs });
+    enter(cx, "for the old chat");
+    attaches(wb, cx, "notes.txt");
+    half_answers(wb, cx, "half a reason");
+    wb.read_with(cx, |t, _| {
+        assert_eq!(t.queue.paragraphs(1), ["for the old chat"]);
+    });
+}
+
+fn in_the_box(wb: &Entity<Workbench>, cx: &mut VisualTestContext, keys: &str) {
+    wb.update_in(cx, Workbench::focus_composer);
+    draw(cx);
+    cx.simulate_input(keys);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+}
+
+fn on_disk(root: &Path) -> String {
+    let mut all = String::new();
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            match path.is_dir() {
+                true => dirs.push(path),
+                false => all += &std::fs::read_to_string(&path).unwrap_or_default(),
+            }
+        }
+    }
+    all
+}
+
+#[gpui::test]
+fn it_goes_out_once_for_the_window_of_the_box(cx: &mut TestAppContext) {
+    for (at, head) in [(2, 1), (4, 3)] {
+        let (wb, cx, _) = family(cx);
+        select(&wb, cx, at);
+        enter(cx, COMMAND);
+        assert_eq!(asked(&wb, cx), [erase(head)]);
+        assert_eq!(box_text(&wb, cx), "");
+        later(cx, 2000);
+        assert_eq!(asked(&wb, cx), []);
+    }
+}
+
+#[gpui::test]
+fn it_stands_behind_wipe_and_is_picked_there(cx: &mut TestAppContext) {
+    let (wb, cx, _) = family(cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("/");
+    draw(cx);
+    let rows = rows(&wb, cx);
+    let names: Vec<&str> = rows.iter().take(4).map(|r| r.0.as_str()).collect();
+    assert_eq!(names, ["/clear", "/wipe", COMMAND, "/compact"]);
+    assert_eq!(rows[2].1, "erases this chat at once, no undo");
+    cx.simulate_keystrokes("down down enter");
+    draw(cx);
+    assert_eq!(asked(&wb, cx), [erase(1)]);
+}
+
+#[gpui::test]
+fn wipe_in_full_or_in_part_never_erases_at_once(cx: &mut TestAppContext) {
+    let erases = |c: &Call| matches!(c, Call::ChatWipe { now: true, .. });
+    for typed in ["/w", "/wi", "/wipe", "/wipe ", "/now", "/no", "/n"] {
+        let (wb, cx, _) = family(cx);
+        enter(cx, typed);
+        let calls = asked(&wb, cx);
+        assert!(!calls.iter().any(erases), "{typed:?} sent {calls:?}");
+        if typed.starts_with("/wi") {
+            assert_eq!(calls, [wipe(1)], "{typed:?}");
+        }
+    }
+    for part in ["/", "/w", "/wi"] {
+        for downs in 1..4 {
+            let (wb, cx, _) = family(cx);
+            cx.simulate_keystrokes("enter");
+            cx.simulate_input(part);
+            for _ in 0..downs {
+                cx.simulate_keystrokes("down");
+            }
+            cx.simulate_input(&"/wipe"[part.len()..]);
+            cx.simulate_keystrokes("enter");
+            draw(cx);
+            assert_eq!(asked(&wb, cx), [wipe(1)], "{part:?}, {downs} times down");
+        }
+    }
+}
+
+#[gpui::test]
+fn words_behind_it_go_nowhere(cx: &mut TestAppContext) {
+    for typed in ["/wipe-now some words", "/wipe-now\nsome words"] {
+        let (wb, cx, _) = family(cx);
+        cx.simulate_keystrokes("enter");
+        paste(cx, typed);
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        assert_eq!(asked(&wb, cx), []);
+        assert_eq!(above_the_box(&wb, cx).as_deref(), Some(NO_WORDS));
+        assert_eq!(box_text(&wb, cx), typed);
+    }
+    let (wb, cx, _) = family(cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("/wipe-now some words");
+    cx.simulate_keystrokes("home right right right right right right right right right");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(asked(&wb, cx), [], "the caret stands behind the name");
+    assert_eq!(above_the_box(&wb, cx).as_deref(), Some(NO_WORDS));
+    assert_eq!(box_text(&wb, cx), "/wipe-now some words");
+}
+
+#[gpui::test]
+fn an_empty_chat_has_nothing_to_erase(cx: &mut TestAppContext) {
+    cx.update(crate::app::bind_keys);
+    let mut m = live_model();
+    let nodes = Call::NodeList { project_id: 1 };
+    m.on_response(&nodes, Ok(json!([heir(9, false)])));
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+    cx.update(|w, _| w.activate_window());
+    draw(cx);
+    enter(cx, COMMAND);
+    assert_eq!(asked(&wb, cx), []);
+    assert_eq!(above_the_box(&wb, cx).as_deref(), Some(SEND_FIRST));
+}
+
+#[gpui::test]
+fn the_empty_chat_stands_where_the_erased_one_stood(cx: &mut TestAppContext) {
+    for event_first in [false, true] {
+        let (wb, cx, daemon) = family(cx);
+        let before = stand(&wb, cx, (1, 1));
+        enter(cx, COMMAND);
+        assert_eq!(asked(&wb, cx), [erase(1)]);
+        let (after, event) = chat_1_erased(&daemon);
+        let says = Ok(erased_as(9, WHOLE));
+        if event_first {
+            tell(&wb, cx, event);
+            after.answers(&wb, cx);
+            assert_eq!(stand(&wb, cx, (1, 1)), before, "nothing moves twice");
+            answer(&wb, cx, &erase(1), says);
+        } else {
+            answer(&wb, cx, &erase(1), says);
+            tell(&wb, cx, event);
+            after.answers(&wb, cx);
+        }
+        for ms in [0, 2000] {
+            later(cx, ms);
+            assert_eq!(stand(&wb, cx, (9, 1)), before);
+            assert_eq!(drawn(&wb, cx), [3, 9]);
+            assert_eq!(line_in(&wb, cx, 9), Some(format!("chat {ALL_GONE}")));
+        }
+        cx.simulate_input("go on");
+        assert_eq!(box_text(&wb, cx), "go on", "the caret is in its box");
+        cx.simulate_keystrokes("ctrl-a delete");
+        list(&wb, cx, &[]);
+        assert_eq!(presses(&wb, cx, "u"), []);
+        assert_eq!(status(&wb, cx), "nothing to undo");
+        assert_eq!(presses(&wb, cx, "ctrl-r"), []);
+    }
+}
+
+#[gpui::test]
+fn steps_about_the_erased_chat_go_and_the_others_stay(cx: &mut TestAppContext) {
+    for own in [true, false] {
+        let (wb, cx, daemon) = family(cx);
+        on_model(&wb, cx, |m| {
+            let hide = |node_id, hidden| Call::ReplyUpdate {
+                node_id,
+                hidden: Some(hidden),
+                display_text: None,
+            };
+            for node in [2, 4] {
+                m.act(
+                    "hide reply",
+                    vec![hide(node, false)],
+                    vec![hide(node, true)],
+                );
+            }
+            for view_id in [1, 2] {
+                let back = Call::ViewRestore { view_id };
+                m.act(
+                    "delete view",
+                    vec![back],
+                    vec![Call::ViewDelete { view_id }],
+                );
+            }
+        });
+        match own {
+            true => erases_chat_1(&wb, cx, &daemon, WHOLE),
+            false => another_window_erases_chat_1(&wb, cx, &daemon),
+        };
+        sent_all(&wb, cx);
+        assert_eq!(presses(&wb, cx, "u"), [Call::ViewRestore { view_id: 2 }]);
+        let shows = Call::ReplyUpdate {
+            node_id: 4,
+            hidden: Some(false),
+            display_text: None,
+        };
+        assert_eq!(presses(&wb, cx, "u"), [shows]);
+        assert_eq!(presses(&wb, cx, "u"), []);
+        assert_eq!(status(&wb, cx), "nothing to undo");
+    }
+}
+
+#[gpui::test]
+fn a_wipe_whose_window_was_erased_after_it_has_no_undo(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    enter(cx, "/wipe");
+    answer(&wb, cx, &wipe(1), Ok(wiped_as(2, 8)));
+    let mut first = daemon.chat_1_wiped(8);
+    tell(&wb, cx, first.event(2, (1, 8), false));
+    first.answers(&wb, cx);
+    let used = [
+        said(8, None, Role::User, "again"),
+        said(18, Some(8), Role::Assistant, "ok"),
+    ];
+    for node in &used {
+        tell(&wb, cx, Event::NodeUpdated { node: node.clone() });
+    }
+    first.chats.insert(8, used.to_vec());
+    select(&wb, cx, 18);
+    sent_all(&wb, cx);
+    enter(cx, COMMAND);
+    assert_eq!(asked(&wb, cx), [erase(8)]);
+    let mut after = first.clone();
+    after.chats.remove(&8);
+    after.chats.insert(9, vec![heir(9, false)]);
+    after.layout.swap(8, 9);
+    let event = after.event(3, (8, 9), false);
+    after.wiped.borrow_mut().retain(|w| w.wipe_id != 3);
+    tell(&wb, cx, event);
+    after.answers(&wb, cx);
+    answer(&wb, cx, &erase(8), Ok(erased_as(9, WHOLE)));
+    let still = after.wiped.borrow().clone();
+    list(&wb, cx, &still);
+    sent_all(&wb, cx);
+    assert_eq!(presses(&wb, cx, "u"), []);
+    assert_eq!(status(&wb, cx), "nothing to undo");
+}
+
+#[gpui::test]
+fn nothing_the_app_kept_of_it_is_left(cx: &mut TestAppContext) {
+    for own in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("unsent");
+        let (wb, first, mut daemon) = family(cx);
+        let mut heard = Heard::keeping(&wb, first, &root);
+        select(&wb, first, 4);
+        first.simulate_keystrokes("enter");
+        first.simulate_input("of the branch");
+        select(&wb, first, 2);
+        full_of_text(&wb, first, &mut daemon);
+        wb.update(first, |t, cx| t.keep_now(cx));
+        assert!(first.simulate_close());
+        let words = [
+            "for the old chat",
+            "half a reason",
+            "what stands in notes.txt",
+        ];
+        for text in words {
+            assert!(on_disk(&root).contains(text), "{text}");
+        }
+
+        if own {
+            in_the_box(&wb, first, COMMAND);
+            assert_eq!(asked(&wb, first), [erase(1)]);
+        }
+        another_window_erases_chat_1(&wb, first, &daemon);
+        if own {
+            answer(&wb, first, &erase(1), Ok(erased_as(9, WHOLE)));
+        }
+        let disk = on_disk(&root);
+        for text in words {
+            assert!(!disk.contains(text), "{text} in {disk}");
+        }
+        assert!(disk.contains("of the branch"), "{disk}");
+        heard.pass_on(first);
+        draw(first);
+        assert_eq!(box_and_files(&wb, first), (String::new(), 0));
+        wb.read_with(first, |t, _| {
+            assert_eq!(t.queue.all().count(), 0);
+            assert!(t.perm_reply.is_none());
+        });
+        assert_eq!(nodes_of(&left(&wb, first)), [3]);
+        assert!(first.simulate_close());
+        drop(wb);
+        first.update(|w, _| w.remove_window());
+        first.run_until_parked();
+
+        let (wb, next, _) = family(cx);
+        let mut heard = Heard::keeping(&wb, next, &root);
+        select(&wb, next, 4);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while box_text(&wb, next).is_empty() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            heard.pass_on(next);
+            draw(next);
+        }
+        assert_eq!(box_text(&wb, next), "of the branch");
+        assert_eq!(nodes_of(&left(&wb, next)), [3]);
+    }
+}
+
+#[gpui::test]
+fn the_line_names_what_is_left_over(cx: &mut TestAppContext) {
+    for (told, says) in [
+        (WHOLE, ALL_GONE),
+        ((true, true, 0, 0), ALL_GONE),
+        ((true, true, 0, 1), IN_USE),
+        ((false, false, 0, 1), IN_USE),
+        ((false, true, 1, 0), TRACES),
+        ((true, false, 1, 0), TRACES),
+    ] {
+        let (wb, cx, daemon) = family(cx);
+        erases_chat_1(&wb, cx, &daemon, told);
+        assert_eq!(status(&wb, cx), format!("chat {says}"), "{told:?}");
+        later(cx, 2000);
+        assert_eq!(line_in(&wb, cx, 9), Some(format!("chat {says}")));
+
+        let (wb, cx, daemon) = family(cx);
+        select(&wb, cx, 4);
+        enter(cx, COMMAND);
+        let after = daemon.branch_wiped(3, 9);
+        let event = after.event(3, (3, 9), false);
+        after.wiped.borrow_mut().clear();
+        tell(&wb, cx, event);
+        after.answers(&wb, cx);
+        answer(&wb, cx, &erase(3), Ok(erased_as(9, told)));
+        assert_eq!(status(&wb, cx), format!("branch {says}"), "{told:?}");
+        assert_eq!(drawn(&wb, cx), [1, 9]);
+    }
+}
+
+#[gpui::test]
+fn the_line_names_the_copy_of_another_cli_and_no_hourly_try(cx: &mut TestAppContext) {
+    for (account, driver, who) in [
+        (2, clerse_protocol::Driver::Codex, "Codex"),
+        (3, clerse_protocol::Driver::Antigravity, "Antigravity"),
+    ] {
+        for (claude_ran_too, left_over, says) in
+            [(false, 1, ALL_GONE), (true, 1, ALL_GONE), (true, 2, IN_USE)]
+        {
+            let (wb, cx, daemon) = family(cx);
+            on_model(&wb, cx, |m| {
+                m.accounts.retain(|a| a.id == 1);
+                let mut other = m.accounts[0].clone();
+                (other.id, other.driver) = (account, driver);
+                m.accounts.push(other);
+                let ran = m.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+                ran.account_id = account;
+                ran.claude_session_id = Some("theirs".into());
+                if claude_ran_too {
+                    let mut more = said(12, Some(1), Role::Assistant, "of Claude");
+                    more.claude_session_id = Some("ours".into());
+                    m.apply(Event::NodeCreated { node: more });
+                }
+            });
+            erases_chat_1(&wb, cx, &daemon, (true, true, 0, left_over));
+            let line = format!("chat {says}. {who} keeps its own copy");
+            assert_eq!(status(&wb, cx), line, "Claude ran too: {claude_ran_too}");
+        }
+    }
+}
+
+#[gpui::test]
+fn text_that_stays_on_the_disk_is_told_with_the_reason(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("unsent");
+    let (wb, cx, daemon) = family(cx);
+    let mut heard = Heard::keeping(&wb, cx, &root);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("half typed");
+    assert!(cx.simulate_close(), "it is on the disk");
+    let own = std::fs::read_dir(&root).unwrap().flatten();
+    let own = own.map(|d| d.path()).find(|p| p.is_dir()).unwrap();
+    let may = |mode| {
+        std::fs::set_permissions(&own, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    may(0o500);
+    another_window_erases_chat_1(&wb, cx, &daemon);
+    let line = status(&wb, cx);
+    heard.pass_on(cx);
+    let after = status(&wb, cx);
+    may(0o700);
+    let first = format!("chat {TRACES}");
+    assert_eq!((line.as_str(), after.as_str()), (&*first, &*first));
+
+    let (wb, cx, daemon) = family(cx);
+    let mut heard = Heard::keeping(&wb, cx, &root);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("half typed");
+    select(&wb, cx, 4);
+    cx.simulate_input("of the branch");
+    assert!(cx.simulate_close());
+    let dirs = std::fs::read_dir(&root).unwrap().flatten();
+    let dirs: Vec<_> = dirs.map(|d| d.path()).filter(|p| p.is_dir()).collect();
+    let may = |mode| {
+        for dir in &dirs {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+    };
+    select(&wb, cx, 2);
+    cx.simulate_keystrokes("ctrl-a delete");
+    attaches(&wb, cx, "notes.txt");
+    assert!(cx.simulate_close());
+    may(0o500);
+    erases_chat_1(&wb, cx, &daemon, WHOLE);
+    let line = status(&wb, cx);
+    heard.pass_on(cx);
+    let after = status(&wb, cx);
+    may(0o700);
+    let said = "chat erased, but what was typed in it is still on the disk: ";
+    assert!(line.starts_with(said) && line.contains("denied"), "{line}");
+    assert_eq!(after, line, "no other line takes its place");
+    assert!(cx.simulate_close());
+    heard.pass_on(cx);
+    draw(cx);
+    assert_eq!(
+        status(&wb, cx),
+        format!("chat {ALL_GONE}"),
+        "now it is gone"
+    );
+}
+
+#[gpui::test]
+fn a_refusal_changes_nothing(cx: &mut TestAppContext) {
+    let (wb, cx, mut daemon) = family(cx);
+    full_of_text(&wb, cx, &mut daemon);
+    let before = stand(&wb, cx, (1, 1));
+    let kept = left(&wb, cx);
+    in_the_box(&wb, cx, COMMAND);
+    assert_eq!(asked(&wb, cx), [erase(1)]);
+    assert_eq!(
+        left(&wb, cx),
+        kept,
+        "nothing goes before the daemon said yes"
+    );
+    let busy = RpcError::new(ErrorCode::Busy, BUSY);
+    answer(&wb, cx, &erase(1), Err(busy));
+    assert_eq!(above_the_box(&wb, cx).as_deref(), Some(BUSY));
+    assert_eq!(box_and_files(&wb, cx), (COMMAND.into(), 1));
+    assert_eq!(stand(&wb, cx, (1, 1)), before);
+    cx.simulate_keystrokes("ctrl-a delete");
+    assert_eq!(left(&wb, cx), kept);
+    assert_eq!(asked(&wb, cx), []);
+}
+
+#[gpui::test]
+fn a_call_that_was_lost_is_not_sent_again(cx: &mut TestAppContext) {
+    let not_done = "connection lost — not done: erase a chat";
+    for done in [true, false] {
+        for heard_the_event in [false, true] {
+            if heard_the_event && !done {
+                continue;
+            }
+            let (wb, cx, mut daemon) = family(cx);
+            full_of_text(&wb, cx, &mut daemon);
+            let kept = left(&wb, cx).len();
+            in_the_box(&wb, cx, COMMAND);
+            assert_eq!(asked(&wb, cx), [erase(1)]);
+            cx.simulate_input("typed since");
+            let (after, event) = chat_1_erased(&daemon);
+            if heard_the_event {
+                tell(&wb, cx, event);
+                after.answers(&wb, cx);
+            }
+            breaks(&wb, cx, &erase(1));
+            assert_eq!(left(&wb, cx).len(), kept, "all is there");
+            sent_all(&wb, cx);
+            let now = if done { &after } else { &daemon };
+            let again = on_model(&wb, cx, Model::on_connected);
+            assert!(!again.contains(&erase(1)), "{again:?}");
+            on_model(&wb, cx, |m| m.on_closed("again"));
+            reconnects(&wb, cx, now);
+            now.answers(&wb, cx);
+            let look = Call::ChatNodes { node_id: 1 };
+            answer(&wb, cx, &look, now.says(&look));
+            list(&wb, cx, &[]);
+            later(cx, 2000);
+            let calls = asked(&wb, cx);
+            assert_eq!(calls, [], "done: {done}");
+            if !done {
+                assert_eq!(status(&wb, cx), not_done);
+                select(&wb, cx, 2);
+                assert_eq!(
+                    box_and_files(&wb, cx),
+                    ("half a reason\n\ntyped since".into(), 1)
+                );
+                continue;
+            }
+            assert_eq!(status(&wb, cx), format!("chat {TRACES}"));
+            assert_eq!(
+                nodes_of(&left(&wb, cx)).iter().filter(|n| **n < 3).count(),
+                0
+            );
+            select(&wb, cx, 9);
+            assert_eq!(box_and_files(&wb, cx), ("typed since".into(), 0));
+        }
+    }
+}
+
+#[gpui::test]
+fn a_daemon_that_cannot_tell_is_no_yes(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    attaches(&wb, cx, "notes.txt");
+    enter(cx, COMMAND);
+    assert_eq!(asked(&wb, cx), [erase(1)]);
+    breaks(&wb, cx, &erase(1));
+    reconnects(&wb, cx, &daemon);
+    let look = Call::ChatNodes { node_id: 1 };
+    let failed = RpcError::new(ErrorCode::Internal, "the database is busy");
+    answer(&wb, cx, &look, Err(failed));
+    let line = status(&wb, cx);
+    assert!(line.contains("cannot be told"), "{line}");
+    select(&wb, cx, 2);
+    assert_eq!(box_and_files(&wb, cx).1, 1);
+    assert_eq!(asked(&wb, cx), []);
+}
+
+#[gpui::test]
+fn what_is_typed_after_enter_is_for_the_new_chat(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("before the walk");
+    cx.simulate_keystrokes("up");
+    assert_eq!(box_text(&wb, cx), "text 5");
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input(COMMAND);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(asked(&wb, cx), [erase(1)]);
+    cx.simulate_input("typed since");
+    let (after, event) = chat_1_erased(&daemon);
+    tell(&wb, cx, event);
+    after.answers(&wb, cx);
+    answer(&wb, cx, &erase(1), Ok(erased_as(9, WHOLE)));
+    assert_eq!(box_text(&wb, cx), "typed since");
+    assert!(matches!(&left(&wb, cx)[..], [Unsent { node: Some(n), .. }] if n.id == 9));
+    cx.simulate_keystrokes("up");
+    assert_eq!(
+        box_text(&wb, cx),
+        "typed since",
+        "no old message is recalled"
+    );
+}
+
+#[gpui::test]
+fn a_plain_wipe_of_another_window_keeps_the_text(cx: &mut TestAppContext) {
+    for undone_at in 0..3 {
+        let (wb, cx, daemon) = family(cx);
+        queued(&wb, cx);
+        assert_eq!(nodes_of(&left(&wb, cx)), [1]);
+        let after = daemon.chat_1_wiped(9);
+        tell(&wb, cx, after.event(3, (1, 9), false));
+        let back = daemon.event(3, (1, 9), true);
+        after.wiped.borrow_mut().clear();
+        after
+            .wiped
+            .borrow_mut()
+            .push(super::slash_wipe::waiting(3, 1, 9));
+        match undone_at {
+            0 => tell(&wb, cx, back),
+            1 => {
+                let look = Call::ChatNodes { node_id: 1 };
+                let gone = RpcError::new(ErrorCode::NotFound, "no such chat");
+                for call in reads(&wb, cx) {
+                    let says = after.says(&call);
+                    match call == look {
+                        true => answer(&wb, cx, &look, Err(gone.clone())),
+                        false => answer(&wb, cx, &call, says),
+                    }
+                }
+                tell(&wb, cx, back);
+                list(&wb, cx, &[]);
+            }
+            _ => {
+                after.answers(&wb, cx);
+                assert_eq!(drawn(&wb, cx), [3, 9]);
+                assert_eq!(status(&wb, cx), "chat wiped: gone for good in 24 hours");
+                assert_eq!(nodes_of(&left(&wb, cx)), [1], "it can come back");
+                assert_eq!(presses(&wb, cx, "u"), []);
+                tell(&wb, cx, back);
+            }
+        }
+        daemon.answers(&wb, cx);
+        later(cx, 2000);
+        assert_eq!(drawn(&wb, cx), [1, 3], "{undone_at}");
+        select(&wb, cx, 2);
+        assert_eq!(nodes_of(&left(&wb, cx)), [1], "{undone_at}");
+        assert_eq!(asked(&wb, cx), []);
+    }
+}
+
+#[gpui::test]
+fn another_window_forgets_it_too(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("half typed");
+    attaches(&wb, cx, "notes.txt");
+    another_window_erases_chat_1(&wb, cx, &daemon);
+    assert_eq!(drawn(&wb, cx), [3, 9]);
+    assert_eq!(status(&wb, cx), format!("chat {TRACES}"));
+    assert_eq!(box_and_files(&wb, cx), (String::new(), 0));
+    assert_eq!(left(&wb, cx), []);
+    cx.simulate_keystrokes("up");
+    assert_eq!(box_text(&wb, cx), "", "no old message is recalled");
+}
+
+#[gpui::test]
+fn a_name_half_typed_in_its_field_goes_too(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    cx.simulate_keystrokes("e");
+    cx.simulate_input("half a name");
+    assert_eq!(left(&wb, cx).len(), 1);
+    another_window_erases_chat_1(&wb, cx, &daemon);
+    assert!(wb.read_with(cx, |t, _| t.renaming.is_none()));
+    assert_eq!(left(&wb, cx), []);
+}
+
+#[gpui::test]
+fn another_canvas_opened_before_it_is_known_forgets_it_too(cx: &mut TestAppContext) {
+    for before_the_event in [true, false] {
+        let (wb, cx, daemon) = family(cx);
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("half typed");
+        attaches(&wb, cx, "notes.txt");
+        let (after, event) = chat_1_erased(&daemon);
+        let mut there = said(20, None, Role::User, "elsewhere");
+        there.project_id = 2;
+        if before_the_event {
+            opens_with(&wb, cx, 2, vec![there]);
+            tell(&wb, cx, event);
+        } else {
+            tell(&wb, cx, event);
+            opens_with(&wb, cx, 2, vec![there]);
+        }
+        let look = Call::ChatNodes { node_id: 1 };
+        assert!(sent_all(&wb, cx).contains(&look));
+        assert_eq!(nodes_of(&left(&wb, cx)), [1]);
+        answer(&wb, cx, &look, after.says(&look));
+        list(&wb, cx, &[]);
+        assert_eq!(left(&wb, cx), [], "{before_the_event}");
+        assert_eq!(drawn(&wb, cx), [20]);
+    }
+}
+
+fn names_a_node(what: &What) -> bool {
+    match what {
+        What::Draft { .. }
+        | What::Pick { .. }
+        | What::Held { .. }
+        | What::Edit { .. }
+        | What::About { .. }
+        | What::AboutInBox { .. }
+        | What::Again { .. }
+        | What::Sent { .. }
+        | What::Answer { .. }
+        | What::OwnWords(_) => true,
+        What::Question { view, .. } => view.is_none(),
+        What::Name { of, .. } => !matches!(of, Named::Card { .. } | Named::Step { .. }),
+        What::Note { .. } | What::OtherText(_) | What::File(_) | What::Step { .. } => false,
+    }
+}
+
+fn one_of_each(node: NodeId, reply: NodeId) -> Vec<Unsent> {
+    let words = |what: &str| format!("{what} of {node}");
+    let made = |id| Made { id, at: 0 };
+    let asked = json!({"project_id": 1, "node_id": reply, "agent_id": null, "tool_use_id": "t"});
+    let own_words = json!({"request": format!("own {node}"), "asked": asked,
+        "field": words("reason"), "so_far": [0, {}, {"options": [], "words": null, "none": false}],
+        "for_box": words("reason")});
+    let mut lost = asked;
+    for (key, value) in [
+        ("decision", json!("deny")),
+        ("reason", json!(words("sent reason"))),
+        ("words", json!(words("sent reason"))),
+        ("written", json!(true)),
+    ] {
+        lost[key] = value;
+    }
+    let kinds = vec![
+        at(node, draft(&words("draft"))),
+        at(
+            node,
+            What::Pick {
+                options: clerse_protocol::TurnOptions {
+                    model: Some("haiku".into()),
+                    ..Default::default()
+                },
+                newest: None,
+            },
+        ),
+        at(
+            node,
+            What::Held {
+                reply: made(reply),
+                messages: vec![words("queued").as_str().into()],
+                after_stop: false,
+                options: Default::default(),
+            },
+        ),
+        at(
+            node,
+            What::Edit {
+                reply: false,
+                text: words("edit"),
+            },
+        ),
+        at(
+            node,
+            What::Question {
+                text: words("btw"),
+                open: false,
+                view: None,
+            },
+        ),
+        at(
+            node,
+            What::About {
+                text: words("about"),
+            },
+        ),
+        at(
+            node,
+            What::AboutInBox {
+                text: words("half about"),
+            },
+        ),
+        at(
+            node,
+            What::Name {
+                of: Named::Branch,
+                text: words("name"),
+            },
+        ),
+        at(
+            node,
+            What::Sent {
+                call: Call::TurnSend {
+                    node_id: reply,
+                    prompt: words("on its way"),
+                    options: Default::default(),
+                    attachments: vec![],
+                    goes_on: true,
+                },
+                request: node as u64,
+                stood: None,
+                newest: 6,
+                card: None::<Card>,
+            },
+        ),
+        at(
+            reply,
+            What::Answer {
+                request: format!("lost {node}"),
+                lost: serde_json::from_value(lost).unwrap(),
+                field: None,
+                so_far: Default::default(),
+            },
+        ),
+        at(
+            reply,
+            What::OwnWords(serde_json::from_value(own_words).unwrap()),
+        ),
+    ];
+    let again = What::Again {
+        of: Of::Chat(node, serde_json::from_value(json!("name")).unwrap()),
+        value: json!([words("name again"), "owner"]),
+        known: vec![json!([null, null])],
+    };
+    assert!(kinds.iter().all(|u| names_a_node(&u.what)));
+    kinds.into_iter().chain([at(node, again)]).collect()
+}
+
+fn whatever_is_newest(mut all: Vec<Unsent>) -> Vec<Unsent> {
+    for u in &mut all {
+        if let What::Draft { newest, .. } = &mut u.what {
+            *newest = None;
+        }
+    }
+    all
+}
+
+#[gpui::test]
+fn every_kind_of_text_goes_and_that_of_another_chat_stays(cx: &mut TestAppContext) {
+    for own in [true, false] {
+        for i in 0..one_of_each(1, 2).len() {
+            let (wb, cx, daemon) = family(cx);
+            let mut runs = said(2, Some(1), Role::Assistant, "text 2");
+            runs.status = NodeStatus::Streaming;
+            tell(&wb, cx, Event::NodeUpdated { node: runs });
+            let of_chat = one_of_each(1, 2).swap_remove(i);
+            let of_branch = one_of_each(3, 4).swap_remove(i);
+            let kind = format!("{:?}, own: {own}", of_chat.what);
+            finds(&wb, cx, vec![of_chat, of_branch]);
+            let asked = format!("{:?}", sent_all(&wb, cx)).contains("of 1");
+            let before = format!("{:?}", left(&wb, cx));
+            let there = asked || before.contains("of 1") || i == 1;
+            assert!(there, "{kind}: {before}");
+            let stays = left(&wb, cx);
+            let stays = stays.iter().filter(|u| u.node.is_some_and(|n| n.id > 2));
+            let stays = whatever_is_newest(stays.cloned().collect());
+            select(&wb, cx, 2);
+            match own {
+                true if !box_text(&wb, cx).is_empty() => continue,
+                true => erases_chat_1(&wb, cx, &daemon, WHOLE),
+                false => another_window_erases_chat_1(&wb, cx, &daemon),
+            };
+            let mut after = left(&wb, cx);
+            after.retain(
+                |u| !matches!((&u.what, u.node), (What::Pick { .. }, Some(n)) if n.id == 9),
+            );
+            assert!(!format!("{after:?}").contains("of 1"), "{kind}: {after:?}");
+            assert_eq!(whatever_is_newest(after), stays, "{kind}");
+        }
+    }
+}
+
+#[gpui::test]
+fn a_connection_that_breaks_while_it_is_looked_up_is_asked_again(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("half typed");
+    assert_eq!(nodes_of(&left(&wb, cx)), [1]);
+    let (after, event) = chat_1_erased(&daemon);
+    tell(&wb, cx, event);
+    incoming(&wb, cx, Incoming::Closed("socket closed".into()));
+    draw(cx);
+    assert_eq!(box_text(&wb, cx), "half typed");
+    sent_all(&wb, cx);
+    reconnects(&wb, cx, &after);
+    let look = Call::ChatNodes { node_id: 1 };
+    answer(&wb, cx, &look, after.says(&look));
+    list(&wb, cx, &[]);
+    later(cx, 2000);
+    assert_eq!(drawn(&wb, cx), [3, 9]);
+    assert_eq!(left(&wb, cx), []);
+    assert_eq!(reads(&wb, cx), []);
+    answer(&wb, cx, &GET, after.says(&GET));
+    assert_eq!(drawn(&wb, cx), [3, 9]);
+}

@@ -155,12 +155,26 @@ impl Daemon {
                 Call::ChatNodes { node_id } => {
                     let of = |n: &&Node| n.id - n.id % 10 == *node_id;
                     let nodes: Vec<&Node> = self.nodes.iter().filter(of).collect();
+                    if nodes.is_empty() {
+                        self.has_no(*node_id, wb, cx);
+                        continue;
+                    }
                     json!({"chat_id": node_id, "nodes": nodes})
                 }
                 _ => json!(self.layout),
             };
             answer(wb, cx, &call, Ok(says));
         }
+    }
+
+    fn has_no(&self, node_id: NodeId, wb: &Entity<Workbench>, cx: View) {
+        let gone = RpcError::new(ErrorCode::NotFound, "no such chat");
+        answer(wb, cx, &Call::ChatNodes { node_id }, Err(gone));
+        let list = Call::WipeList {};
+        wb.update(cx, |t, _| {
+            t.live_mut().unwrap().outbox.retain(|c| *c != list);
+        });
+        answer(wb, cx, &list, Ok(json!(self.waiting())));
     }
 
     fn does(&mut self, wb: &Entity<Workbench>, cx: View, call: &Call) {

@@ -11,13 +11,15 @@ use clerse_protocol::{
     WaitingWipe,
 };
 use clerse_theme::components::Tone;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-const GET: Call = Call::CanvasGet { project_id: 1 };
+pub(super) const GET: Call = Call::CanvasGet { project_id: 1 };
 const WIPED: &str = "chat wiped: gone for good in 24 hours (u undoes)";
-const BUSY: &str = "A reply is running in this chat. Stop it or wait for it, then wipe the chat.";
+pub(super) const BUSY: &str =
+    "A reply is running in this chat. Stop it or wait for it, then wipe the chat.";
 
-fn wipe(node_id: NodeId) -> Call {
+pub(super) fn wipe(node_id: NodeId) -> Call {
     Call::ChatWipe {
         node_id,
         keep_window: true,
@@ -25,19 +27,19 @@ fn wipe(node_id: NodeId) -> Call {
     }
 }
 
-fn unwipe(wipe_id: i64) -> Call {
+pub(super) fn unwipe(wipe_id: i64) -> Call {
     Call::ChatUnwipe { wipe_id }
 }
 
-fn chat(node_id: NodeId) -> Call {
+pub(super) fn chat(node_id: NodeId) -> Call {
     Call::ChatNodes { node_id }
 }
 
-fn say(id: NodeId, parent: Option<NodeId>, role: Role) -> Node {
+pub(super) fn say(id: NodeId, parent: Option<NodeId>, role: Role) -> Node {
     said(id, parent, role, &format!("text {id}"))
 }
 
-fn branch(id: NodeId, docked: bool) -> Node {
+pub(super) fn branch(id: NodeId, docked: bool) -> Node {
     let mut n = heads_branch(say(id, Some(2), Role::User));
     n.content.docked = docked;
     n
@@ -51,20 +53,21 @@ fn cut(id: NodeId, from: NodeId, closed: bool) -> Node {
     n
 }
 
-fn heir(id: NodeId, of_branch: bool) -> Node {
+pub(super) fn heir(id: NodeId, of_branch: bool) -> Node {
     let mut n = node(id, of_branch.then_some(2), Role::User);
     n.status = NodeStatus::Draft;
     if of_branch { heads_branch(n) } else { n }
 }
 
-fn reply(id: NodeId, parent: NodeId) -> Node {
+pub(super) fn reply(id: NodeId, parent: NodeId) -> Node {
     say(id, Some(parent), Role::Assistant)
 }
 
 #[derive(Clone, Default)]
-struct Daemon {
-    chats: BTreeMap<NodeId, Vec<Node>>,
-    layout: CanvasLayout,
+pub(super) struct Daemon {
+    pub(super) chats: BTreeMap<NodeId, Vec<Node>>,
+    pub(super) layout: CanvasLayout,
+    pub(super) wiped: RefCell<Vec<WaitingWipe>>,
 }
 
 impl Daemon {
@@ -78,11 +81,11 @@ impl Daemon {
         ];
         Daemon {
             chats: [(1, first.into_iter().chain(branches).collect())].into(),
-            layout: CanvasLayout::default(),
+            ..Daemon::default()
         }
     }
 
-    fn chat_1_wiped(&self, to: NodeId) -> Self {
+    pub(super) fn chat_1_wiped(&self, to: NodeId) -> Self {
         let mut layout = self.layout.clone();
         layout.swap(1, to);
         let chats = [
@@ -93,10 +96,11 @@ impl Daemon {
         Daemon {
             chats: chats.into(),
             layout,
+            wiped: self.wiped.clone(),
         }
     }
 
-    fn branch_wiped(&self, head: NodeId, to: NodeId) -> Self {
+    pub(super) fn branch_wiped(&self, head: NodeId, to: NodeId) -> Self {
         let mut next = self.clone();
         next.layout.swap(head, to);
         let nodes = next.chats.get_mut(&1).unwrap();
@@ -105,11 +109,21 @@ impl Daemon {
         next
     }
 
-    fn nodes(&self) -> Vec<Node> {
+    pub(super) fn nodes(&self) -> Vec<Node> {
         self.chats.values().flatten().cloned().collect()
     }
 
-    fn event(&self, wipe_id: i64, (node_id, heir_id): (NodeId, NodeId), undone: bool) -> Event {
+    pub(super) fn event(
+        &self,
+        wipe_id: i64,
+        (node_id, heir_id): (NodeId, NodeId),
+        undone: bool,
+    ) -> Event {
+        let mut wiped = self.wiped.borrow_mut();
+        wiped.retain(|w| w.wipe_id != wipe_id);
+        if !undone {
+            wiped.push(waiting(wipe_id, node_id, heir_id));
+        }
         Event::ChatWiped {
             wipe_id,
             project_id: 1,
@@ -121,24 +135,44 @@ impl Daemon {
         }
     }
 
-    fn says(&self, call: &Call) -> serde_json::Value {
+    pub(super) fn says(&self, call: &Call) -> Result<serde_json::Value, RpcError> {
         match call {
-            Call::CanvasGet { .. } => json!(self.layout),
-            Call::ChatNodes { node_id } => {
-                json!({"chat_id": node_id, "nodes": self.chats[node_id]})
-            }
+            Call::CanvasGet { .. } => Ok(json!(self.layout)),
+            Call::ChatNodes { node_id } => match self.chats.get(node_id) {
+                Some(nodes) => Ok(json!({"chat_id": node_id, "nodes": nodes})),
+                None => Err(RpcError::new(ErrorCode::NotFound, "no such chat")),
+            },
+            Call::WipeList {} => Ok(json!(*self.wiped.borrow())),
             other => panic!("{other:?}"),
         }
     }
 
-    fn answers(&self, wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    pub(super) fn answers(&self, wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
         for call in reads(wb, cx) {
-            answer(wb, cx, &call, Ok(self.says(&call)));
+            self.answers_one(wb, cx, &call, self.says(&call));
+        }
+    }
+
+    fn answers_one(
+        &self,
+        wb: &Entity<Workbench>,
+        cx: &mut VisualTestContext,
+        call: &Call,
+        said: Result<serde_json::Value, RpcError>,
+    ) {
+        let looks_for_it = matches!(call, Call::ChatNodes { .. }) && said.is_err();
+        answer(wb, cx, call, said);
+        if looks_for_it {
+            let list = Call::WipeList {};
+            wb.update(cx, |t, _| {
+                t.live_mut().unwrap().outbox.retain(|c| *c != list);
+            });
+            answer(wb, cx, &list, self.says(&list));
         }
     }
 }
 
-fn reads(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
+pub(super) fn reads(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     wb.update(cx, |t, _| {
         let out = &mut t.live_mut().unwrap().outbox;
         let read = |c: &mut Call| matches!(c, Call::CanvasGet { .. } | Call::ChatNodes { .. });
@@ -146,7 +180,7 @@ fn reads(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     })
 }
 
-fn answer(
+pub(super) fn answer(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
     call: &Call,
@@ -161,7 +195,7 @@ fn answer(
     draw(cx);
 }
 
-fn on_model<R>(
+pub(super) fn on_model<R>(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
     f: impl FnOnce(&mut Model) -> R,
@@ -169,7 +203,7 @@ fn on_model<R>(
     wb.update(cx, |t, _| f(&mut t.live_mut().unwrap().model))
 }
 
-fn asked(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
+pub(super) fn asked(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     let mut calls = sent(wb, cx);
     calls.retain(|c| {
         matches!(
@@ -183,18 +217,18 @@ fn asked(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     calls
 }
 
-fn enter(cx: &mut VisualTestContext, typed: &str) {
+pub(super) fn enter(cx: &mut VisualTestContext, typed: &str) {
     cx.simulate_keystrokes("enter");
     cx.simulate_input(typed);
     cx.simulate_keystrokes("enter");
     draw(cx);
 }
 
-fn wiped_as(wipe_id: i64, heir_id: NodeId) -> serde_json::Value {
+pub(super) fn wiped_as(wipe_id: i64, heir_id: NodeId) -> serde_json::Value {
     json!({"wipe_id": wipe_id, "heir_id": heir_id})
 }
 
-fn waiting(wipe_id: i64, node_id: NodeId, heir_id: NodeId) -> WaitingWipe {
+pub(super) fn waiting(wipe_id: i64, node_id: NodeId, heir_id: NodeId) -> WaitingWipe {
     WaitingWipe {
         wipe_id,
         node_id,
@@ -206,13 +240,17 @@ fn waiting(wipe_id: i64, node_id: NodeId, heir_id: NodeId) -> WaitingWipe {
     }
 }
 
-fn list(wb: &Entity<Workbench>, cx: &mut VisualTestContext, all: &[WaitingWipe]) {
+pub(super) fn list(wb: &Entity<Workbench>, cx: &mut VisualTestContext, all: &[WaitingWipe]) {
     answer(wb, cx, &Call::WipeList {}, Ok(json!(all)));
 }
 
-type Stand = (BTreeMap<WinId, [f32; 4]>, Vec<[f32; 4]>, (f32, f32, f32));
+pub(super) type Stand = (BTreeMap<WinId, [f32; 4]>, Vec<[f32; 4]>, (f32, f32, f32));
 
-fn stand(wb: &Entity<Workbench>, cx: &mut VisualTestContext, (now, was): (WinId, WinId)) -> Stand {
+pub(super) fn stand(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    (now, was): (WinId, WinId),
+) -> Stand {
     let at = |r: Rect| [r.x, r.y, r.w, r.h];
     wb.read_with(cx, |t, _| {
         let name = |id| if id == now { was } else { id };
@@ -226,11 +264,15 @@ fn stand(wb: &Entity<Workbench>, cx: &mut VisualTestContext, (now, was): (WinId,
     })
 }
 
-fn status(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
+pub(super) fn status(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
     on_model(wb, cx, |m| m.status.clone())
 }
 
-fn line_in(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) -> Option<String> {
+pub(super) fn line_in(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    win: WinId,
+) -> Option<String> {
     wb.read_with(cx, |t, cx| {
         let status = t.windows.get(&win)?.read(cx).status.clone();
         let (words, tone) = status?;
@@ -239,7 +281,7 @@ fn line_in(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) -> Op
     })
 }
 
-fn above_the_box(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<String> {
+pub(super) fn above_the_box(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<String> {
     wb.read_with(cx, |t, cx| {
         (t.windows.values()).find_map(|w| {
             match &w.read(cx).composer_ui.as_ref()?.suggest.as_ref()?.body {
@@ -250,7 +292,7 @@ fn above_the_box(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<S
     })
 }
 
-fn drawn(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<WinId> {
+pub(super) fn drawn(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<WinId> {
     let mut ids: Vec<WinId> = wb.read_with(cx, |t, _| {
         let chats = (t.scene.windows.iter()).filter(|w| crate::viewer::view_of_win(w.id).is_none());
         chats.map(|w| w.id).collect()
@@ -285,7 +327,9 @@ fn set(layout: &CanvasLayout) -> Call {
     }
 }
 
-fn family(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext, Daemon) {
+pub(super) fn family(
+    cx: &mut TestAppContext,
+) -> (Entity<Workbench>, &mut VisualTestContext, Daemon) {
     let (wb, cx) = open_family(cx);
     let mut daemon = Daemon::family(true);
     daemon.layout = moves_section(&wb, cx, 60.);
@@ -349,14 +393,14 @@ fn wipe_stands_behind_clear_and_is_picked_there(cx: &mut TestAppContext) {
     let rows: Vec<(String, String)> = wb.read_with(cx, |t, cx| {
         let suggest = t.windows[&1].read(cx).composer_ui.as_ref();
         match &suggest.unwrap().suggest.as_ref().unwrap().body {
-            SuggestBody::Rows { rows, .. } => (rows.iter().take(3))
+            SuggestBody::Rows { rows, .. } => (rows.iter().take(4))
                 .map(|r| (r.label.to_string(), r.note.clone().unwrap().to_string()))
                 .collect(),
             SuggestBody::Message(m) => panic!("{m}"),
         }
     });
     let names: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
-    assert_eq!(names, ["/clear", "/wipe", "/compact"]);
+    assert_eq!(names, ["/clear", "/wipe", "/wipe-now", "/compact"]);
     assert_eq!(rows[1].1, "moves this chat to the trash, fresh session");
     cx.simulate_keystrokes("down");
     cx.simulate_keystrokes("enter");
@@ -429,9 +473,9 @@ fn the_repos_stay_in_the_boxes_until_the_new_list_comes(cx: &mut TestAppContext)
     tell(&wb, cx, after.event(3, (1, 9), false));
     sent(&wb, cx);
     for read in [chat(3), chat(5), chat(9)] {
-        answer(&wb, cx, &read, Ok(after.says(&read)));
+        answer(&wb, cx, &read, after.says(&read));
     }
-    answer(&wb, cx, &GET, Ok(after.says(&GET)));
+    answer(&wb, cx, &GET, after.says(&GET));
     assert_eq!(drawn(&wb, cx), [3, 9]);
     assert_eq!(shown(cx, [9, 3]), [Some(1); 2]);
     assert!(sent(&wb, cx).contains(&list), "the daemon knows better");
@@ -754,7 +798,7 @@ fn a_refused_redo_says_why_in_the_status_line(cx: &mut TestAppContext) {
     assert_eq!(above_the_box(&wb, cx), None);
 }
 
-fn queued(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+pub(super) fn queued(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     let at = |status| {
         let mut n = reply(2, 1);
         n.status = status;
@@ -852,7 +896,7 @@ fn nothing_moves_until_all_is_read(cx: &mut TestAppContext) {
     for call in &calls {
         assert_eq!(stand(&wb, cx, (1, 1)), before, "before {call:?}");
         assert_eq!(drawn(&wb, cx), [1, 3]);
-        answer(&wb, cx, call, Ok(after.says(call)));
+        answer(&wb, cx, call, after.says(call));
     }
     assert_eq!(drawn(&wb, cx), [3, 9]);
     assert_eq!(reads(&wb, cx), []);
@@ -867,9 +911,9 @@ fn a_chat_that_cannot_be_read_does_not_hold_the_canvas(cx: &mut TestAppContext) 
         let gone = RpcError::new(ErrorCode::NotFound, "no node");
         let says = match call == chat(3) {
             true => Err(gone),
-            false => Ok(after.says(&call)),
+            false => after.says(&call),
         };
-        answer(&wb, cx, &call, says);
+        after.answers_one(&wb, cx, &call, says);
     }
     assert_eq!(drawn(&wb, cx), [9]);
 }
@@ -960,7 +1004,7 @@ fn two_branches_wiped_at_once(cx: &mut TestAppContext) {
     let early = reads(&wb, cx);
     tell(&wb, cx, both.event(4, (5, 10), false));
     for call in early {
-        answer(&wb, cx, &call, Ok(first.says(&call)));
+        answer(&wb, cx, &call, first.says(&call));
         assert_eq!(drawn(&wb, cx), [1, 3, 5], "the second is still read");
     }
     both.answers(&wb, cx);
@@ -982,7 +1026,7 @@ fn a_wipe_and_its_undo_before_either_is_read_change_nothing(cx: &mut TestAppCont
     let early = reads(&wb, cx);
     tell(&wb, cx, daemon.event(3, (1, 9), true));
     for call in early {
-        answer(&wb, cx, &call, Ok(after.says(&call)));
+        answer(&wb, cx, &call, after.says(&call));
     }
     daemon.answers(&wb, cx);
     later(cx, 2000);
@@ -1008,7 +1052,7 @@ fn another_canvas_opened_during_a_wipe(cx: &mut TestAppContext) {
     open_workspace(&wb, cx, 2, &[there]);
     draw(cx);
     for call in late {
-        answer(&wb, cx, &call, Ok(after.says(&call)));
+        answer(&wb, cx, &call, after.says(&call));
     }
     assert_eq!(drawn(&wb, cx), [20]);
     open_workspace(&wb, cx, 1, &after.nodes());
@@ -1037,7 +1081,7 @@ fn enter_during_wipe_or_undo_sends_nothing(cx: &mut TestAppContext) {
     let new = reads(&wb, cx);
     tries(cx, "the new chat is read");
     for call in new {
-        answer(&wb, cx, &call, Ok(after.says(&call)));
+        answer(&wb, cx, &call, after.says(&call));
     }
     assert_eq!(box_text(&wb, cx), "early");
     cx.simulate_keystrokes("escape");
@@ -1052,7 +1096,7 @@ fn enter_during_wipe_or_undo_sends_nothing(cx: &mut TestAppContext) {
     tries(cx, "the old chat is read");
     answer(&wb, cx, &unwipe(3), Ok(json!(null)));
     for call in old {
-        answer(&wb, cx, &call, Ok(daemon.says(&call)));
+        answer(&wb, cx, &call, daemon.says(&call));
     }
     cx.simulate_keystrokes("enter");
     draw(cx);
@@ -1109,14 +1153,14 @@ fn another_window_of_the_app_changes_too_and_gets_no_step(cx: &mut TestAppContex
     assert_eq!(asked(&wb, cx), []);
 }
 
-fn reconnects(wb: &Entity<Workbench>, cx: &mut VisualTestContext, now: &Daemon) {
+pub(super) fn reconnects(wb: &Entity<Workbench>, cx: &mut VisualTestContext, now: &Daemon) {
     super::reconnect::back(wb, cx, &[]);
     let nodes = Call::NodeList { project_id: 1 };
     answer(wb, cx, &nodes, Ok(json!(now.nodes())));
     answer(wb, cx, &GET, Ok(json!(now.layout)));
 }
 
-fn breaks(wb: &Entity<Workbench>, cx: &mut VisualTestContext, lost: &Call) {
+pub(super) fn breaks(wb: &Entity<Workbench>, cx: &mut VisualTestContext, lost: &Call) {
     on_model(wb, cx, |m| m.on_lost(1, lost));
     incoming(wb, cx, Incoming::Closed("socket closed".into()));
     draw(cx);
@@ -1180,7 +1224,7 @@ fn a_connection_that_breaks_in_the_wait_leaves_the_window_as_it_was(cx: &mut Tes
         tell(&wb, cx, after.event(3, (1, 9), false));
         let calls = reads(&wb, cx);
         for call in &calls[..read] {
-            answer(&wb, cx, call, Ok(after.says(call)));
+            answer(&wb, cx, call, after.says(call));
         }
         incoming(&wb, cx, Incoming::Closed("socket closed".into()));
         draw(cx);
