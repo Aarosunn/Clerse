@@ -48,6 +48,8 @@ fn main() -> ExitCode {
 fn provide_library() -> Result<PathBuf, String> {
     let out = PathBuf::from(variable("OUT_DIR")?);
     let work = target_folder(&out)?.join(work_folder());
+    let headers = work.join(SOURCE.folder()).join("include");
+    println!("cargo::rustc-env=GHOSTTY_HEADERS={}", headers.display());
     at(&work, fs::create_dir_all(&work))?;
     let lock_file = work.join("lock");
     let lock = at(&lock_file, File::create(&lock_file))?;
