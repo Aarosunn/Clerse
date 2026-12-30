@@ -1,11 +1,15 @@
 use super::clear::{later, tell};
-use super::slash_wipe::{BREAKS, Break, breaks_off, reads_canvas_and_undoes};
+use super::slash_wipe::{
+    BREAKS, Break, answers_all, breaks_off, breaks_off_until_the_nodes_are_read,
+    sections_after_undo,
+};
 use super::unsent::{finds, left, opens_with, select};
 use super::*;
 use crate::chat::slash::{SEND_FIRST, SuggestBody};
 use crate::state::unsent::{Unsent, What};
 use clerse_protocol::{
-    CanvasLayout, ErrorCode, Node, NodeStatus, RpcError, SectionLayout, ViewsWindow, WaitingWipe,
+    CanvasLayout, ErrorCode, Node, NodeStatus, RpcError, SectionLayout, SectionTile, TileTree,
+    ViewsWindow, WaitingWipe,
 };
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -134,6 +138,68 @@ impl Daemon {
         self.event((id, chat, heir), true)
     }
 
+    fn canvas(&self) -> CanvasLayout {
+        let mut layout = self.layout.clone();
+        let stands = |s: &SectionLayout| self.wiped.iter().all(|(_, chat, ..)| *chat != s.root);
+        layout.sections.retain(stands);
+        layout
+    }
+
+    fn saves_40(
+        &mut self,
+        wb: &Entity<Workbench>,
+        cx: View,
+        section: SectionLayout,
+        label: Option<&str>,
+    ) {
+        self.layout.sections = vec![section];
+        let calls = on_model(wb, cx, |m| m.set_layout(self.layout.clone(), label));
+        assert_eq!(calls.len(), 1);
+        answer(wb, cx, &calls[0], Ok(json!(null)));
+    }
+
+    fn breaks_off(&self, wb: &Entity<Workbench>, cx: View, how: Break) {
+        let now = (self.nodes.clone(), &self.waiting()[..], &self.canvas());
+        breaks_off(wb, cx, how, now);
+    }
+
+    fn breaks_off_and_40_stays(
+        &self,
+        wb: &Entity<Workbench>,
+        cx: View,
+        how: Break,
+        stood: [f32; 4],
+    ) {
+        let now = (self.nodes.clone(), &self.waiting()[..], &self.canvas());
+        for (call, says) in breaks_off_until_the_nodes_are_read(wb, cx, how, now) {
+            if !matches!(how, Break::OtherFolder) {
+                assert_eq!(place_of(wb, cx, 40), stood, "{how:?}, before {call:?}");
+            }
+            answer(wb, cx, &call, Ok(says));
+        }
+        assert_eq!(place_of(wb, cx, 40), stood, "{how:?}, all is read");
+    }
+
+    fn breaks_off_and_undoes_once_the_canvas_is_read(
+        &self,
+        wb: &Entity<Workbench>,
+        cx: View,
+        how: Break,
+        moved: [f32; 4],
+    ) -> Vec<Vec<SectionLayout>> {
+        let now = (self.nodes.clone(), &self.waiting()[..], &self.canvas());
+        let mut rest = breaks_off_until_the_nodes_are_read(wb, cx, how, now);
+        let canvas = rest.iter().position(|(call, _)| *call == GET).unwrap();
+        let late = rest.split_off(canvas + 1);
+        answers_all(wb, cx, rest);
+        assert_eq!(place_of(wb, cx, 40), moved, "{how:?}, the canvas is read");
+        let back = sections_after_undo(wb, cx);
+        let stood = place_of(wb, cx, 40);
+        answers_all(wb, cx, late);
+        assert_eq!(place_of(wb, cx, 40), stood, "{how:?}, all is read");
+        back
+    }
+
     fn waiting(&self) -> Vec<WaitingWipe> {
         let waits = |(id, chat, heir, _): &(i64, NodeId, NodeId, Vec<Node>)| WaitingWipe {
             wipe_id: *id,
@@ -160,7 +226,7 @@ impl Daemon {
                     let nodes: Vec<&Node> = self.nodes.iter().filter(of).collect();
                     json!({"chat_id": node_id, "nodes": nodes})
                 }
-                _ => json!(self.layout),
+                _ => json!(self.canvas()),
             };
             answer(wb, cx, &call, Ok(says));
         }
@@ -1090,33 +1156,38 @@ fn who_opens_another_canvas_meanwhile_finds_the_step_on_the_first(cx: &mut TestA
 
 fn moves_40(wb: &Entity<Workbench>, cx: View, daemon: &mut Daemon) -> Vec<SectionLayout> {
     let item = json!({"kind": "note", "title": "note", "text": "n"});
-    let view = clerse_protocol::View {
-        node_id: Some(41),
+    let of_a_deleted_chat = clerse_protocol::View {
+        node_id: Some(91),
         ..a_view(5, serde_json::from_value(item).unwrap())
     };
-    tell(wb, cx, Event::ViewUpdated { view });
-    let mut of_40 = wb.update(cx, |t, _| {
-        let mut all = t.live_mut().unwrap().sections.iter();
-        all.find(|s| s.layout.root == 40).unwrap().layout.clone()
-    });
-    of_40.windows = vec![ViewsWindow {
+    tell(
+        wb,
+        cx,
+        Event::ViewUpdated {
+            view: of_a_deleted_chat,
+        },
+    );
+    let mut with_card = section_40(wb, cx);
+    with_card.windows = vec![ViewsWindow {
         id: 1,
         cards: vec![5],
         ..Default::default()
     }];
-    for (x, label) in [(0., None), (500., Some("move"))] {
-        of_40.x = x;
-        let layout = CanvasLayout {
-            sections: vec![of_40.clone()],
-            ..Default::default()
-        };
-        let calls = on_model(wb, cx, |m| m.set_layout(layout.clone(), label));
-        assert_eq!(calls.len(), 1);
-        answer(wb, cx, &calls[0], Ok(json!(null)));
-        daemon.layout = layout;
-    }
-    of_40.x = 0.;
-    vec![of_40]
+    daemon.saves_40(wb, cx, with_card, None);
+    let before = section_40(wb, cx);
+    let tile = TileTree::Leaf(SectionTile::Views(1));
+    assert_eq!(before.tree, Some(tile), "the card stands beside the chat");
+    let mut moved = before.clone();
+    moved.x += 500.;
+    daemon.saves_40(wb, cx, moved, Some("move"));
+    vec![before]
+}
+
+fn section_40(wb: &Entity<Workbench>, cx: View) -> SectionLayout {
+    wb.update(cx, |t, _| {
+        let mut all = t.live_mut().unwrap().sections.iter();
+        all.find(|s| s.layout.root == 40).unwrap().layout.clone()
+    })
 }
 
 fn undo_of_40_is_heard_but_not_read(wb: &Entity<Workbench>, cx: View, daemon: &mut Daemon) {
@@ -1141,7 +1212,7 @@ fn place_of(wb: &Entity<Workbench>, cx: View, id: WinId) -> [f32; 4] {
 
 #[gpui::test]
 fn a_connection_lost_during_undo_leaves_the_chat_its_number(cx: &mut TestAppContext) {
-    for how in [Break::ConnectionThenNodes, Break::ConnectionThenWipes] {
+    for how in [Break::WipesFirst, Break::NodesFirst, Break::WipesLast] {
         an_undo_is_broken_off(cx, how);
     }
 }
@@ -1156,11 +1227,7 @@ fn an_undo_is_broken_off(cx: &mut TestAppContext, how: Break) {
     let before = moves_40(&wb, cx, &mut daemon);
     let moved = place_of(&wb, cx, 40);
     undo_of_40_is_heard_but_not_read(&wb, cx, &mut daemon);
-    breaks_off(&wb, cx, how, daemon.nodes.clone(), &[]);
-    if !matches!(how, Break::OtherFolder) {
-        assert_eq!(place_of(&wb, cx, 40), moved, "before the canvas is read");
-    }
-    let back = reads_canvas_and_undoes(&wb, cx, &daemon.layout);
+    let back = daemon.breaks_off_and_undoes_once_the_canvas_is_read(&wb, cx, how, moved);
     assert_eq!(back, [before], "{how:?}");
 }
 
@@ -1171,16 +1238,10 @@ fn an_undo_of_a_wipe_during_a_lost_connection_leaves_the_chat_its_number(cx: &mu
         let before = moves_40(&wb, cx, &mut daemon);
         let moved = place_of(&wb, cx, 40);
         daemon.wipes(40);
-        let lost = Break::ConnectionThenNodes;
-        breaks_off(&wb, cx, lost, daemon.nodes.clone(), &daemon.waiting());
-        answer(&wb, cx, &GET, Ok(json!(daemon.layout)));
+        daemon.breaks_off(&wb, cx, Break::NodesFirst);
         let back = daemon.brings_back(1);
         tell(&wb, cx, back);
-        breaks_off(&wb, cx, how, daemon.nodes.clone(), &[]);
-        if !matches!(how, Break::OtherFolder) {
-            assert_eq!(place_of(&wb, cx, 40), moved, "before the canvas is read");
-        }
-        let back = reads_canvas_and_undoes(&wb, cx, &daemon.layout);
+        let back = daemon.breaks_off_and_undoes_once_the_canvas_is_read(&wb, cx, how, moved);
         assert_eq!(back, [before], "{how:?}");
     }
 }
@@ -1190,12 +1251,13 @@ fn a_wipe_and_its_undo_broken_off_leave_the_chat_its_number(cx: &mut TestAppCont
     for how in BREAKS {
         let (wb, cx, mut daemon) = opened_with(chats(), cx);
         let before = moves_40(&wb, cx, &mut daemon);
+        let moved = place_of(&wb, cx, 40);
         let (_, wiped) = daemon.wipes(40);
         tell(&wb, cx, wiped);
         let back = daemon.brings_back(1);
         tell(&wb, cx, back);
-        breaks_off(&wb, cx, how, daemon.nodes.clone(), &[]);
-        let back = reads_canvas_and_undoes(&wb, cx, &daemon.layout);
+        daemon.breaks_off_and_40_stays(&wb, cx, how, moved);
+        let back = sections_after_undo(&wb, cx);
         assert_eq!(back, [before], "{how:?}");
     }
 }
@@ -1212,11 +1274,11 @@ fn an_undo_and_redo_broken_off_leave_the_chat_its_number(cx: &mut TestAppContext
         tell(&wb, cx, back);
         let (_, again) = daemon.wipes(40);
         tell(&wb, cx, again);
-        breaks_off(&wb, cx, how, daemon.nodes.clone(), &daemon.waiting());
+        daemon.breaks_off(&wb, cx, how);
         let back = daemon.brings_back(2);
         tell(&wb, cx, back);
         daemon.reads(&wb, cx);
-        let back = reads_canvas_and_undoes(&wb, cx, &daemon.layout);
+        let back = sections_after_undo(&wb, cx);
         assert_eq!(back, [before], "{how:?}");
     }
 }

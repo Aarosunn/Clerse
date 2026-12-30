@@ -1416,51 +1416,67 @@ fn a_wiped_branch_keeps_its_name_when_its_chat_is_cleared(cx: &mut TestAppContex
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Break {
     OtherFolder,
-    ConnectionThenNodes,
-    ConnectionThenWipes,
+    WipesFirst,
+    NodesFirst,
+    WipesLast,
 }
 
-pub(super) const BREAKS: [Break; 3] = [
+pub(super) const BREAKS: [Break; 4] = [
     Break::OtherFolder,
-    Break::ConnectionThenNodes,
-    Break::ConnectionThenWipes,
+    Break::WipesFirst,
+    Break::NodesFirst,
+    Break::WipesLast,
 ];
 
-pub(super) fn breaks_off(
+pub(super) type StillToCome = Vec<(Call, serde_json::Value)>;
+
+pub(super) fn breaks_off_until_the_nodes_are_read(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
     how: Break,
-    nodes: Vec<Node>,
-    wipes: &[WaitingWipe],
-) {
-    let list_nodes = Call::NodeList { project_id: 1 };
+    (nodes, wipes, layout): (Vec<Node>, &[WaitingWipe], &CanvasLayout),
+) -> StillToCome {
+    let wipes = (Call::WipeList {}, json!(wipes));
+    let canvas = (GET, json!(layout));
     if let Break::OtherFolder = how {
         let mut there = said(200, None, Role::User, "elsewhere");
         there.project_id = 2;
         opens_with(wb, cx, 2, vec![there]);
         opens_with(wb, cx, 1, nodes);
-    } else {
-        incoming(wb, cx, Incoming::Closed("socket closed".into()));
-        super::reconnect::back(wb, cx, &[]);
-        let mut both = [
-            (list_nodes, json!(nodes)),
-            (Call::WipeList {}, json!(wipes)),
-        ];
-        if let Break::ConnectionThenWipes = how {
-            both.reverse();
-        }
-        for (call, says) in both {
-            answer(wb, cx, &call, Ok(says));
-        }
+        return vec![canvas];
+    }
+    incoming(wb, cx, Incoming::Closed("socket closed".into()));
+    super::reconnect::back(wb, cx, &[]);
+    let nodes = (Call::NodeList { project_id: 1 }, json!(nodes));
+    let (first, rest) = match how {
+        Break::WipesFirst => (vec![wipes, nodes], vec![canvas]),
+        Break::NodesFirst => (vec![nodes], vec![wipes, canvas]),
+        _ => (vec![nodes], vec![canvas, wipes]),
+    };
+    answers_all(wb, cx, first);
+    rest
+}
+
+pub(super) fn answers_all(wb: &Entity<Workbench>, cx: &mut VisualTestContext, all: StillToCome) {
+    for (call, says) in all {
+        answer(wb, cx, &call, Ok(says));
     }
 }
 
-pub(super) fn reads_canvas_and_undoes(
+pub(super) fn breaks_off(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
-    layout: &CanvasLayout,
+    how: Break,
+    now: (Vec<Node>, &[WaitingWipe], &CanvasLayout),
+) {
+    let rest = breaks_off_until_the_nodes_are_read(wb, cx, how, now);
+    answers_all(wb, cx, rest);
+}
+
+pub(super) fn sections_after_undo(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
 ) -> Vec<Vec<SectionLayout>> {
-    answer(wb, cx, &GET, Ok(json!(layout)));
     sent_all(wb, cx);
     cx.simulate_keystrokes("escape");
     cx.simulate_keystrokes("u");
@@ -1491,8 +1507,8 @@ fn an_undo_broken_off_leaves_the_older_move_to_the_chat(cx: &mut TestAppContext)
                 after.answers(&wb, cx);
             }
             tell(&wb, cx, daemon.event(3, (1, 9), true));
-            breaks_off(&wb, cx, how, daemon.nodes(), &[]);
-            let back = reads_canvas_and_undoes(&wb, cx, &daemon.layout);
+            breaks_off(&wb, cx, how, (daemon.nodes(), &[], &daemon.layout));
+            let back = sections_after_undo(&wb, cx);
             assert_eq!(back, [before], "{how:?}, wipe read: {wipe_is_read}");
         }
     }
@@ -1510,13 +1526,13 @@ fn an_undo_and_redo_broken_off_leave_the_older_move_to_the_second_heir(cx: &mut 
         let second = daemon.chat_1_wiped(10);
         tell(&wb, cx, second.event(4, (1, 10), false));
         let wipes = [waiting(4, 1, 10)];
-        breaks_off(&wb, cx, how, second.nodes(), &wipes);
+        breaks_off(&wb, cx, how, (second.nodes(), &wipes, &second.layout));
         let mut of_heir = CanvasLayout {
             sections: before,
             ..Default::default()
         };
         of_heir.swap(1, 10);
-        let back = reads_canvas_and_undoes(&wb, cx, &second.layout);
+        let back = sections_after_undo(&wb, cx);
         assert_eq!(back, [of_heir.sections], "{how:?}");
     }
 }
@@ -1542,9 +1558,9 @@ fn an_undo_of_an_unheard_wipe_broken_off_gives_the_heirs_move_to_the_chat(cx: &m
         before.swap(1, 9);
         daemon.layout.swap(1, 9);
         tell(&wb, cx, daemon.event(3, (1, 9), true));
-        breaks_off(&wb, cx, how, daemon.nodes(), &[]);
+        breaks_off(&wb, cx, how, (daemon.nodes(), &[], &daemon.layout));
         list(&wb, cx, &[]);
-        let back = reads_canvas_and_undoes(&wb, cx, &daemon.layout);
+        let back = sections_after_undo(&wb, cx);
         assert_eq!(back, [before.sections], "{how:?}");
     }
 }
@@ -1559,9 +1575,8 @@ fn an_undo_of_an_unheard_wipe_broken_off_gives_the_heirs_words_to_the_chat(
         cx.simulate_keystrokes("enter");
         cx.simulate_input("half typed");
         tell(&wb, cx, daemon.event(3, (1, 9), true));
-        breaks_off(&wb, cx, how, daemon.nodes(), &[]);
+        breaks_off(&wb, cx, how, (daemon.nodes(), &[], &daemon.layout));
         list(&wb, cx, &[]);
-        answer(&wb, cx, &GET, Ok(json!(daemon.layout)));
         select(&wb, cx, 2);
         assert_eq!(box_text(&wb, cx), "half typed", "{how:?}");
     }
