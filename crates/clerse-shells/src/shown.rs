@@ -1,9 +1,14 @@
 use crate::Size;
 use std::collections::VecDeque;
+use std::fmt;
 
-#[derive(Debug)]
+const LINE_SOUGHT: usize = 4096;
+
 pub struct Kept {
+    bytes: VecDeque<u8>,
     sizes: VecDeque<(u64, Size)>,
+    limit: usize,
+    next: u64,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -14,38 +19,122 @@ pub struct Since {
     pub pieces: Vec<Piece>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub struct Piece {
     pub size: Size,
     pub bytes: Vec<u8>,
 }
 
 impl Kept {
-    pub fn new(_limit: usize, _cols: u16, _rows: u16) -> Self {
+    pub fn new(limit: usize, cols: u16, rows: u16) -> Self {
         Self {
-            sizes: VecDeque::new(),
+            bytes: VecDeque::new(),
+            sizes: VecDeque::from([(0, Size { cols, rows })]),
+            limit,
+            next: 0,
         }
     }
 
-    pub fn add(&mut self, _bytes: &[u8]) {}
+    pub fn add(&mut self, bytes: &[u8]) {
+        let cut = self.cut_for(bytes);
+        let held = self.bytes.len();
+        self.bytes.drain(..cut.min(held));
+        self.bytes.extend(&bytes[cut.saturating_sub(held)..]);
+        self.next += bytes.len() as u64;
+        self.forget_sizes();
+    }
 
-    pub fn resized(&mut self, _cols: u16, _rows: u16) {}
+    pub fn resized(&mut self, cols: u16, rows: u16) {
+        let size = Size { cols, rows };
+        if self
+            .sizes
+            .back()
+            .is_some_and(|&(start, _)| start == self.next)
+        {
+            self.sizes.pop_back();
+        }
+        if self.sizes.back().is_none_or(|&(_, last)| last != size) {
+            self.sizes.push_back((self.next, size));
+        }
+    }
 
-    pub fn since(&self, _from: u64) -> Since {
+    pub fn since(&self, from: u64) -> Since {
+        let first = from.clamp(self.first_held(), self.next);
+        let ends = self.sizes.iter().skip(1).map(|&(start, _)| start);
+        let pieces = self
+            .sizes
+            .iter()
+            .zip(ends.chain([self.next]))
+            .filter_map(|(&(start, size), end)| {
+                let start = start.max(first);
+                (start < end).then(|| Piece {
+                    size,
+                    bytes: self.copy(start, end),
+                })
+            })
+            .collect();
         Since {
-            first: 0,
-            next: 0,
-            is_cut: false,
-            pieces: Vec::new(),
+            first,
+            next: self.next,
+            is_cut: from < self.first_held(),
+            pieces,
         }
     }
 
     pub fn len(&self) -> usize {
-        0
+        self.bytes.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        true
+        self.bytes.is_empty()
+    }
+
+    fn cut_for(&self, added: &[u8]) -> usize {
+        let excess = (self.bytes.len() + added.len()).saturating_sub(self.limit);
+        if excess == 0 {
+            return 0;
+        }
+        let from_the_byte_before = self.bytes.iter().chain(added).skip(excess - 1);
+        from_the_byte_before
+            .take(LINE_SOUGHT + 1)
+            .position(|&byte| byte == b'\n')
+            .map_or(excess, |line_feed| excess + line_feed)
+    }
+
+    fn forget_sizes(&mut self) {
+        let first = self.first_held();
+        while self.sizes.get(1).is_some_and(|&(start, _)| start <= first) {
+            self.sizes.pop_front();
+        }
+    }
+
+    fn first_held(&self) -> u64 {
+        self.next - self.bytes.len() as u64
+    }
+
+    fn copy(&self, start: u64, end: u64) -> Vec<u8> {
+        let at = |number: u64| (number - self.first_held()) as usize;
+        self.bytes.range(at(start)..at(end)).copied().collect()
+    }
+}
+
+impl fmt::Debug for Kept {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Kept")
+            .field("held", &self.bytes.len())
+            .field("limit", &self.limit)
+            .field("next", &self.next)
+            .field("sizes", &self.sizes.len())
+            .finish()
+    }
+}
+
+impl fmt::Debug for Piece {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Piece")
+            .field("size", &self.size)
+            .field("bytes", &self.bytes.len())
+            .finish()
     }
 }
 

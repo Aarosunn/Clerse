@@ -199,7 +199,7 @@ Nothing is readable by itself, because somebody may type a password. An agent ne
 | Part | State |
 |---|---|
 | One shell in a terminal of its own, as a library (`crates/clerse-shells`) | built, on Linux; nothing uses it yet |
-| The last bytes with their numbers and sizes | ordered |
+| The last bytes with their numbers and sizes (`Kept` in `crates/clerse-shells`) | built; nothing uses it yet |
 | What held before the cut: the small reader, `start`, the cut outside sequences | designed, not ordered |
 | The program `clerse-shells`: lock, socket, who may come in, limits, versions, its end, no core dump | designed, not ordered |
 | The table `terminals` (a migration) | designed, not ordered |
