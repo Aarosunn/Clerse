@@ -567,8 +567,7 @@ fn read_loop(
                     return "window closed".into();
                 }
             }
-            // Its size only: it can hold the values of a folder's variables, which stand in no log
-            // (ADR 0032).
+            // Its size only: a folder's variables stand in no log (ADR 0032).
             Err(e) => eprintln!(
                 "clerse: a daemon line of {} bytes does not read: {e}",
                 line.len()
@@ -627,12 +626,11 @@ fn spawn_daemon(log: &Path, note: &Path) -> Result<Child, String> {
     let program = beside.unwrap_or_else(|| "clerse-daemon".into());
     let messages =
         open_log(log).map_err(|e| format!("Clerse can't write {}: {e}", log.display()))?;
-    super::gpu::own_environment(&mut Command::new(&program))
+    in_own_session(super::gpu::own_environment(&mut Command::new(&program)))
         .env("CLERSE_START_NOTE", note)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(messages)
-        .process_group(0)
         .spawn()
         .map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => {
@@ -642,6 +640,16 @@ fn spawn_daemon(log: &Path, note: &Path) -> Result<Child, String> {
             }
             _ => format!("Clerse can't start {}: {e}", program.display()),
         })
+}
+
+fn in_own_session(command: &mut Command) -> &mut Command {
+    // SAFETY: after the fork only one system call, `setsid`, which signal-safety(7) allows.
+    unsafe {
+        command.pre_exec(|| {
+            rustix::process::setsid()?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]
