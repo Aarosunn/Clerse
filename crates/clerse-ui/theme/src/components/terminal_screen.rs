@@ -12,6 +12,7 @@ use std::{
     rc::Rc,
     sync::{Arc, LazyLock},
 };
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TerminalPiece {
@@ -204,6 +205,16 @@ fn ink_of(piece: &TerminalPiece) -> Hsla {
     }
 }
 
+fn width_that_fills<'a>(columns: usize, signs: impl Iterator<Item = &'a str>) -> fn(&str) -> usize {
+    let whole: fn(&str) -> usize = |sign| sign.width();
+    let by_code_point = |sign: &str| sign.chars().filter_map(UnicodeWidthChar::width).sum();
+    if signs.map(whole).sum::<usize>() == columns {
+        whole
+    } else {
+        by_code_point
+    }
+}
+
 fn lay_piece(piece: &TerminalPiece, grid: TerminalGrid, window: &Window) -> Vec<Sign> {
     let line = shape(piece, grid, window);
     if piece.text.is_ascii() {
@@ -226,16 +237,15 @@ fn lay_piece(piece: &TerminalPiece, grid: TerminalGrid, window: &Window) -> Vec<
         .zip(ends)
         .map(|(a, b)| a..b)
         .collect();
-    let letters = signs.iter().filter(|sign| is_letter(sign)).count();
-    let others = (signs.len() - letters).max(1);
-    let each_other = (piece.columns.saturating_sub(letters) / others).max(1);
+    let text = |sign: &Range<usize>| &piece.text[sign.clone()];
+    let width = width_that_fills(piece.columns, signs.iter().map(text));
     let mut rest = line.cursor();
     let mut column = piece.column;
     (signs.chunk_by(|a, b| is_letter(a) && is_letter(b)))
         .map(|signs| {
             let is_letters = is_letter(&signs[0]);
             let from = column;
-            column += if is_letters { signs.len() } else { each_other };
+            column += signs.iter().map(|sign| width(text(sign))).sum::<usize>();
             Sign {
                 columns: from..column,
                 line: rest.take_until(signs[signs.len() - 1].end),
