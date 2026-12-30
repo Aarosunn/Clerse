@@ -144,7 +144,7 @@ impl Canvas {
     fn open_as(&self, title: Option<&str>, messages: Vec<SessionMessage>) -> Opened {
         let title = title.map(str::to_owned);
         (self.store())
-            .open_session(self.project, FIRST_ACCOUNT, ID, title, messages)
+            .open_session(self.project, FIRST_ACCOUNT, ID, None, title, messages)
             .unwrap()
     }
 
@@ -347,7 +347,7 @@ fn opening_gives_messages_whole_outputs_a_picture_and_the_times_of_the_file() {
     let account = c.store().add_account(&second).unwrap();
     let read = c.read(None).new;
     let opened = (c.store())
-        .open_session(c.project, account, ID, None, read.clone())
+        .open_session(c.project, account, ID, None, None, read.clone())
         .unwrap();
     let Opened::New(head) = opened else {
         panic!("{opened:?}");
@@ -538,7 +538,7 @@ fn a_session_of_a_branch_or_an_agent_is_in_the_window_that_shows_it() {
     c.in_session(reply, "agent", None);
     let opened = |c: &Canvas| {
         (c.store())
-            .open_session(c.project, FIRST_ACCOUNT, "agent", None, vec![])
+            .open_session(c.project, FIRST_ACCOUNT, "agent", None, None, vec![])
             .unwrap()
     };
     assert_eq!(opened(&c), Opened::Known(head));
@@ -1118,7 +1118,7 @@ fn an_error_in_the_middle_leaves_nothing_behind() {
     assert_eq!(c.all_rows(), before);
     let other = "22222222-2222-4222-8222-222222222222";
     let read = c.read(None).new;
-    let opened = (c.store()).open_session(c.project, FIRST_ACCOUNT, other, None, read);
+    let opened = (c.store()).open_session(c.project, FIRST_ACCOUNT, other, None, None, read);
     assert!(opened.is_err());
     assert_eq!(c.all_rows(), before);
 }

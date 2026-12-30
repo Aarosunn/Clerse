@@ -143,9 +143,32 @@ struct Login {
     projects: PathBuf,
 }
 
-pub(crate) async fn find(app: &App, project_id: ProjectId) -> Result<Found, RpcError> {
+pub(super) struct RunsIn {
+    pub(super) folder: String,
+    pub(super) repos: Option<Vec<String>>,
+}
+
+pub(super) fn folders(app: &App, project_id: ProjectId) -> Result<Vec<RunsIn>, RpcError> {
     let project = (app.store.get_project(project_id).map_err(internal)?)
         .ok_or_else(|| not_found(format!("no project {project_id}")))?;
+    let mut all = vec![RunsIn {
+        folder: project.path,
+        repos: None,
+    }];
+    let chats = app.store.repos_in(project_id).map_err(internal)?;
+    let repos = chats.into_iter().flat_map(|(_, repos)| repos);
+    let repos = repos.map(|folder| (vec![folder.clone()], folder));
+    for (repos, folder) in repos.chain(project.home.map(|home| (vec![], home))) {
+        if all.iter().all(|known| known.folder != folder) {
+            let repos = Some(repos);
+            all.push(RunsIn { folder, repos });
+        }
+    }
+    Ok(all)
+}
+
+pub(crate) async fn find(app: &App, project_id: ProjectId) -> Result<Found, RpcError> {
+    let folders = folders(app, project_id)?;
     let accounts = app.store.accounts().map_err(internal)?.into_iter();
     let logins: Vec<_> = accounts
         .filter(|a| a.driver == Driver::Claude)
@@ -159,7 +182,7 @@ pub(crate) async fn find(app: &App, project_id: ProjectId) -> Result<Found, RpcE
     let (reader, _waits_for_it) = oneshot::channel::<()>();
     tokio::task::spawn_blocking(move || {
         let is_stopped = || reader.is_closed();
-        find_in(&mut files, &logins, Path::new(&project.path), &is_stopped)
+        find_in(&mut files, &logins, &folders, &is_stopped)
     })
     .await
     .map_err(internal)
@@ -168,7 +191,7 @@ pub(crate) async fn find(app: &App, project_id: ProjectId) -> Result<Found, RpcE
 fn find_in(
     files: &mut SessionFiles,
     logins: &[Login],
-    project_dir: &Path,
+    folders: &[RunsIn],
     is_stopped: &dyn Fn() -> bool,
 ) -> Found {
     let (mut found, mut refused, mut listed) = (vec![], None, HashSet::new());
@@ -177,21 +200,27 @@ fn find_in(
         if is_shared {
             continue;
         }
-        match files.list(projects, project_dir, is_stopped) {
-            Ok(sessions) => {
-                let typed = (sessions.into_iter())
-                    .filter(|s| s.entrypoint.as_deref() != Some(PROGRAM_OF_A_SCRIPT));
-                found.extend(typed.map(|s| Session {
-                    session_id: s.id,
-                    account_id: *account,
-                    title: s.title,
-                    last_used: s.last_used,
-                    messages: s.messages,
-                }));
-            }
-            Err(e) => {
-                eprintln!("clerse-daemon: could not list the sessions of account {account}: {e}");
-                refused = Some(e);
+        let mut first = HashSet::new();
+        for RunsIn { folder, .. } in folders {
+            match files.list(projects, Path::new(folder), is_stopped) {
+                Ok(sessions) => {
+                    let typed = (sessions.into_iter())
+                        .filter(|s| first.insert(s.id.clone()))
+                        .filter(|s| s.entrypoint.as_deref() != Some(PROGRAM_OF_A_SCRIPT));
+                    found.extend(typed.map(|s| Session {
+                        session_id: s.id,
+                        account_id: *account,
+                        title: s.title,
+                        last_used: s.last_used,
+                        messages: s.messages,
+                    }));
+                }
+                Err(e) => {
+                    eprintln!(
+                        "clerse-daemon: could not list the sessions of account {account}: {e}"
+                    );
+                    refused = Some(e);
+                }
             }
         }
     }
