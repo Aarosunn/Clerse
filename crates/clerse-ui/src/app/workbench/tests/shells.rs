@@ -3,7 +3,7 @@ use super::*;
 use crate::chat::shells::tests::shell;
 use crate::state::side_windows::{SideKey, SideKind};
 use clerse_protocol::{
-    NodeStatus, PermissionMode, Shell, ShellOutput, ShellStatus, ToolCall, ToolKind,
+    Agent, NodeStatus, PermissionMode, Shell, ShellOutput, ShellStatus, ToolCall, ToolKind,
 };
 
 const CHAT: SideKey = SideKey {
@@ -304,15 +304,93 @@ fn its_running_shells_are_stopped_when_the_user_says_so(cx: &mut TestAppContext)
     );
 }
 
+fn agent(id: i64, parent: i64, status: &str) -> Agent {
+    serde_json::from_value(json!({"id": id, "project_id": 1, "chat_id": 1,
+        "parent_node_id": parent, "tool_call_id": format!("t{id}"), "description": "Count",
+        "status": status, "tool_call_count": 0, "started_at": 1}))
+    .unwrap()
+}
+
+fn helper(id: i64, parent: i64, status: &str) -> Agent {
+    Agent {
+        account_id: Some(4),
+        ..agent(id, parent, status)
+    }
+}
+
+fn counted(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> usize {
+    wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+        let Body::Thread {
+            composer: Composer::Full { agents, .. },
+            ..
+        } = &w.body
+        else {
+            panic!()
+        };
+        *agents
+    })
+}
+
+#[gpui::test]
+fn after_a_codex_reply_the_empty_box_still_stops_its_helper(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![], cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let accounts = json!(crate::fixtures::accounts());
+        l.model.on_response(&Call::AccountList {}, Ok(accounts));
+        for n in &mut l.model.nodes {
+            n.account_id = 4;
+        }
+        for agent in [
+            helper(1, 2, "running"),
+            helper(2, 2, "done"),
+            helper(3, 4, "running"),
+            agent(4, 2, "running"),
+        ] {
+            l.model.apply(Event::AgentUpdated { agent });
+        }
+        l.dirty = true;
+    });
+    settle(&wb, cx);
+    assert_eq!(counted(&wb, cx), 1);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let agent = helper(3, 4, "done");
+        l.model.apply(Event::AgentUpdated { agent });
+        l.dirty = true;
+    });
+    settle(&wb, cx);
+    sent(&wb, cx);
+    click_on(cx, "composer-stop");
+    assert_eq!(sent(&wb, cx), [Call::TurnCancel { node_id: Some(2) }]);
+}
+
+#[gpui::test]
+fn a_running_reply_counts_a_helper_of_an_earlier_session(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![], cx);
+    let message = node(9, Some(2), Role::User);
+    let mut reply = node(10, Some(9), Role::Assistant);
+    reply.status = NodeStatus::Streaming;
+    reply.claude_session_id = Some("b".into());
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.nodes[1].claude_session_id = Some("a".into());
+        for node in [message, reply] {
+            l.model.apply(Event::NodeCreated { node });
+        }
+        for agent in [helper(1, 2, "running"), agent(2, 2, "running")] {
+            l.model.apply(Event::AgentUpdated { agent });
+        }
+        l.dirty = true;
+    });
+    settle(&wb, cx);
+    assert_eq!(counted(&wb, cx), 1);
+}
+
 #[gpui::test]
 fn a_turn_claude_started_has_a_quiet_line_and_its_stop_names_the_agents(cx: &mut TestAppContext) {
     let (wb, cx) = open_with(vec![], cx);
-    let agent = |id: i64, parent: i64, status: &str| {
-        serde_json::from_value(json!({"id": id, "project_id": 1, "chat_id": 1,
-            "parent_node_id": parent, "tool_call_id": format!("t{id}"), "description": "Count",
-            "status": status, "tool_call_count": 0, "started_at": 1}))
-        .unwrap()
-    };
     let mut message = node(9, Some(2), Role::User);
     message.content.text = "Agent \u{201c}Count\u{201d} finished".into();
     message.content.woken = true;
