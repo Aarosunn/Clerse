@@ -331,6 +331,126 @@ mod tests {
         }
     }
 
+    const UNITS: [&str; 22] = [
+        "a",
+        "\n",
+        "\x1b[1;38:2::1:2:3m",
+        "ü",
+        "漢",
+        "😀",
+        "\x1b[?1049h",
+        "\x1b]0;a\nü\x07",
+        "b",
+        "\n",
+        "\x1b]8;;c\n\x1b\\",
+        "\x1bPq\n1\x07\x1b\\",
+        "\x1b_G\n\x1b\\",
+        "\x1b^d\n\x1b\\",
+        "\x1bXe\n\x1b\\",
+        "\x1b(0",
+        "\x1b=",
+        "\x1b[3\n q",
+        "f",
+        "g",
+        "\x1b[>1u",
+        "h",
+    ];
+
+    #[test]
+    fn nothing_gone_needs_no_start() {
+        let mut kept = kept(9);
+        kept.add(b"\x1b[1mabcde");
+        assert_eq!(kept.start(), b"");
+        kept.add(b"f");
+        assert_eq!(
+            (kept.start(), held(&kept)),
+            (b"\x1b[0m\x1b[1m".to_vec(), b"abcdef".to_vec())
+        );
+    }
+
+    #[test]
+    fn the_cut_never_falls_inside_a_sequence_or_a_letter() {
+        let text = UNITS.concat();
+        let (mut places, mut line_ends) = (vec![], vec![]);
+        for count in 1..=UNITS.len() {
+            places.push(UNITS[..count].concat().len());
+            if UNITS[count - 1] == "\n" {
+                line_ends.extend(places.last());
+            }
+        }
+        for limit in 1..=200 {
+            let mut kept = kept(limit);
+            kept.add(text.as_bytes());
+            let over = text.len().saturating_sub(limit);
+            let next = |places: &[usize]| places.iter().copied().find(|&place| place >= over);
+            let cut = next(&line_ends).or(next(&places)).filter(|_| over > 0);
+            let first = kept.since(0).first as usize;
+            assert_eq!(first, cut.unwrap_or(0), "limit {limit}");
+        }
+    }
+
+    #[test]
+    fn the_pieces_it_comes_in_change_nothing() {
+        let text = UNITS.concat().repeat(3) + "\x1b]0;j\nk";
+        for limit in 1..=200 {
+            let result = |size: usize| {
+                let mut kept = kept(limit);
+                text.as_bytes()
+                    .chunks(size)
+                    .for_each(|piece| kept.add(piece));
+                (kept.start(), kept.since(0))
+            };
+            let at_once = result(text.len());
+            assert_eq!(result(1), at_once, "limit {limit}, one by one");
+            assert_eq!(result(7), at_once, "limit {limit}, sevens");
+        }
+    }
+
+    #[test]
+    fn a_line_end_that_comes_later_is_still_the_place_to_cut() {
+        let mut kept = kept(4);
+        kept.add(b"\x1b[31m");
+        assert_eq!((held(&kept), kept.since(0).first), (vec![], 5));
+        kept.add(b"a\nb");
+        assert_eq!(held(&kept), b"b");
+    }
+
+    #[test]
+    fn a_very_long_sequence_is_cut_and_opened_again() {
+        const PASSED_OVER: usize = 64 * 1024;
+        let mut text = b"\x1b[31m\x1b]0;".to_vec();
+        text.resize(100 * 1024, b'a');
+        let mut kept = kept(text.len() - 6);
+        kept.add(&text);
+        assert_eq!(kept.since(0).first as usize, 6 + PASSED_OVER);
+        assert_eq!(kept.start(), b"\x1b[0m\x1b[38;5;1m\x1b]x");
+
+        kept.add(b"bc");
+        assert_eq!(kept.since(0).first as usize, 6 + PASSED_OVER);
+        kept.add(&vec![b'd'; PASSED_OVER]);
+        assert_eq!(kept.since(0).first as usize, 8 + PASSED_OVER);
+        assert_eq!(kept.start(), b"\x1b[0m\x1b[38;5;1m\x1b]x");
+
+        kept.add(b"\x07e\nf");
+        kept.add(&vec![b'g'; 100 * 1024 - 7]);
+        assert!(held(&kept).starts_with(b"fg"));
+        assert_eq!(kept.start(), b"\x1b[0m\x1b[38;5;1m");
+    }
+
+    #[test]
+    fn a_scroll_area_ends_with_the_size_it_was_set_at() {
+        let mut kept = kept(4);
+        kept.add(b"\x1b[3;9r");
+        assert_eq!(kept.start(), b"\x1b[3;9r");
+        kept.add(b"abcd");
+        kept.resized(90, 24);
+        assert_eq!(kept.start(), b"\x1b[3;9r");
+        kept.add(b"\x1b[2;8r");
+        assert_eq!(kept.start(), b"\x1b[2;8r");
+        kept.resized(100, 24);
+        assert_eq!(kept.start(), b"");
+    }
+
     #[test]
     fn debug_shows_no_bytes() {
         let mut kept = kept(100);
