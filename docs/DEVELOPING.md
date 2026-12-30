@@ -70,6 +70,19 @@ cargo clippy --manifest-path crates/clerse-term/Cargo.toml --all-targets -- -D w
 - A new version: change `VERSION` and both checksums in `build.rs`, then compare the functions, types and numbers declared in `src/engine.rs` with the new headers.
 - Licences: `libghostty-vt` is MIT. Compiled into it are simdutf 9.0.0 (Apache-2.0 or MIT), Highway 1.2.0 (Apache-2.0 or BSD-3-Clause), uucode 0.2.0 (MIT and Unicode-3.0), Wuffs 0.4.0-alpha.10 (Apache-2.0 or MIT) and translate_c 2.0.0 (MIT). The list is `deps/libghostty-vt-third-party.json` in its source.
 
+## The shells of the terminal
+
+`crates/clerse-shells` runs one shell in a pseudo terminal (pty) of its own. `open` gives a `Shell` (write, resize, close, `is_busy`) and an `Output`, whose `next` gives the bytes, then the end of the shell once, then nothing. It needs a tokio runtime, and Linux 5.3: it finds a session in `/proc` and hears the end of a process through its pidfd. On other systems the crate is empty.
+
+- **The environment is all of what is given.** Nothing is inherited, no ignored or blocked signal either.
+- **The end is that of the shell's process**, not of the terminal: a background program can hold the terminal longer, and a shell can close it and open `/dev/tty` again. So we hold the shell's side open too, and a read that fails with `EIO` only comes after a `vhangup` (`login` makes one). After the end, `next` still gives what the system held, 64 KB at most: Linux holds less (`drivers/tty/pty.c`, `n_tty.c`), and a background program that prints on and on cannot put the end off.
+- **`next` can be dropped while it waits** and loses nothing. A `write` that is dropped may have typed a part. After the shell's end, `write` fails with `BrokenPipe`.
+- **The shell is reaped only when both `Shell` and `Output` are dropped.** Its process number names the session, and until then the system gives it to nobody else, so `close` reaches nothing foreign. If the shell still runs then, it is killed; only `close` also ends what runs in it.
+- **`close` cannot signal a program of another user**, such as `sudo`. When the shell ends, the system hangs up what has the foreground. What still runs after the 3 s makes `close` fail.
+- Only `src/pty.rs` holds unsafe code. Between fork and exec it makes only calls that signal-safety(7) allows.
+
+`cargo nextest run -p clerse-shells` takes about 4 s: one test waits for the 3 s after which `close` kills.
+
 ## Repository layout
 
 | Path | What it is |
@@ -79,6 +92,7 @@ cargo clippy --manifest-path crates/clerse-term/Cargo.toml --all-targets -- -D w
 | `crates/clerse-genui` | The figures an agent draws in a reply: reads the text of a `ui` block, lays it out, forms it and paints it. Knows neither the daemon nor the app; tried out in `dev/genui`. In the app: `crates/clerse-ui/src/figures/` puts them in the place of their code blocks. |
 | `crates/clerse-ui` | The window (GPUI, program `clerse`), one folder per feature. State logic is kept apart from drawing so that it can be unit tested. |
 | `crates/clerse-math` | Math that is typed and drawn inside a text: what a key changes, reading and writing LaTeX, and where each sign and the cursor go. In an open bracket of a formula every key belongs to the formula, words too, until the bracket is closed or a new line, a backtick or a dollar ends it; the switch gives the typed text back. Between two dollar signs, as in code, no formula begins: a formula there turns back into the letters that were typed. It knows no window and no app; it holds the font STIX Two Math. |
+| `crates/clerse-shells` | One shell in a pseudo terminal of its own: open, type, read, resize, close, hear its end, ask whether something runs in it. Raw bytes only; it knows neither the daemon nor the app. Nothing uses it yet; see [The shells of the terminal](#the-shells-of-the-terminal). The design is [TERMINAL.md](spec/TERMINAL.md). |
 | `crates/clerse-term` | The terminal engine: takes the bytes a shell prints and gives the screen back as text, with Ghostty's `libghostty-vt`. Nothing uses it yet; see [The terminal engine](#the-terminal-engine). |
 | `crates/clerse-ui/theme` | Design tokens, bundled Geist fonts, components, shape painters. Formulas in replies: before Markdown reads the text, `src/markdown/formulas.rs` of `clerse-ui` puts a heading of the same length in the place of each one, and `reply_formula.rs` here draws them with RaTeX. |
 | `crates/vendor/gpui-0.3` | What the app is built with: gpui 0.3.0, its Linux part, its renderer over wgpu, and wgpu-hal, with our patches (`CLERSE.md` there; state: `docs/status/gpui-0.3.md`). |
