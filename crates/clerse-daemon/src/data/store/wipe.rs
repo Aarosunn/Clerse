@@ -4,7 +4,7 @@ use super::clear::{
 };
 use super::nodes::{hide_on, made_at_on, restore_on};
 use super::plans::plan_shown_in;
-use super::views::{bind_to_plan, cards_without_steps, count_new_items};
+use super::views::{bind_to_plan, cards_showing, cards_without_steps, count_new_items};
 use super::{
     DbResult, Store, account_of, agent_of, chat_of, insert_node_on, is_hidden_db, to_json,
 };
@@ -293,7 +293,7 @@ impl Store {
             tx.execute(KEEP_BRANCH, [id, branch])?;
             self.detach_on(tx, branch, heir)?;
         }
-        let mut cards = BTreeSet::new();
+        let mut cards = BTreeSet::from_iter(cards_showing(tx, &window)?);
         tx.execute(KEEP_CARDS, params![heir, to_json(&window)])?;
         for sql in TAKE_CARDS {
             cards.extend(changed_cards(tx, sql, params![heir, to_json(&window)])?);
@@ -377,6 +377,7 @@ impl Store {
         }
         let unbound = unbind_cards(&tx, id)?;
         remove_heir(&tx, heir)?;
+        cards.extend(cards_showing(&tx, &window_ids(&tx, chat)?)?);
         tx.commit()?;
         count_new_items(&mut written, &unbound);
         cards.extend(unbound);
