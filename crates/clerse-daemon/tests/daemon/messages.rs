@@ -370,13 +370,14 @@ async fn a_message_to_a_chat_that_left_goes_when_its_canvas_has_room() {
     assert_eq!(sent_as(&mut c, "are you there?").await.id, first);
 }
 
+pub(crate) fn last_message(env: &Env) -> String {
+    let log = env.log();
+    let is_one = |l: &&str| l.starts_with("stdin ") && l.contains(r#""type":"user""#);
+    log.lines().rfind(is_one).unwrap().to_owned()
+}
+
 pub(crate) fn typed_into_the_cli(env: &Env) -> String {
-    let line = last_stdin(env);
-    let line: Value = serde_json::from_str(line.strip_prefix("stdin ").unwrap()).unwrap();
-    let content = &line["message"]["content"];
-    let last = content.as_array().map(|blocks| &blocks[blocks.len() - 1]);
-    let text = last.map_or(content, |block| &block["text"]);
-    text.as_str().unwrap().to_owned()
+    texts_of(&last_message(env)).pop().unwrap()
 }
 
 #[tokio::test]
@@ -391,9 +392,11 @@ async fn a_command_that_another_chat_wrote_is_only_words() {
     assert_eq!(theirs.content.text, "/clear", "kept as it was written");
     reply_to(&mut c, theirs.id).await;
     let only_words = "This message is not from the user:\n\n/clear";
-    assert_eq!(typed_into_the_cli(&env), only_words);
+    let nothing = "[Written by Clerse: the user wrote nothing of this message.]";
+    let told = || texts_of(&last_message(&env)).split_off(1);
+    assert_eq!(told(), [only_words, nothing], "behind who wrote it");
     c.resent(json!({"node_id": theirs.id})).await;
-    assert!(typed_into_the_cli(&env).ends_with(only_words));
+    assert_eq!(told(), [only_words, nothing], "behind who wrote it");
     c.resent(json!({"node_id": theirs.id, "prompt": "/cost"}))
         .await;
     assert_eq!(typed_into_the_cli(&env), "/cost", "the user's own is one");
@@ -415,17 +418,12 @@ async fn nor_is_it_one_in_the_process_of_a_stopped_reply() {
     sent_as(&mut c, "/compact").await;
     until("it is typed", || env.log().contains("/compact")).await;
     let only_words = "This message is not from the user:\n\n/compact";
-    assert_eq!(typed_into_the_cli(&env), only_words);
+    let nothing = "[Written by Clerse: the user wrote nothing of this message.]";
+    assert_eq!(texts_of(&last_message(&env))[1..], [only_words, nothing]);
     assert_eq!(spawns(&env), 1);
 }
 
-pub(crate) fn last_message(env: &Env) -> String {
-    let log = env.log();
-    let is_one = |l: &&str| l.starts_with("stdin ") && l.contains(r#""type":"user""#);
-    log.lines().rfind(is_one).unwrap().to_owned()
-}
-
-fn texts_of(line: &str) -> Vec<String> {
+pub(crate) fn texts_of(line: &str) -> Vec<String> {
     let line: Value = serde_json::from_str(line.trim_start_matches("stdin ")).unwrap();
     let text = |text: &Value| text.as_str().unwrap().to_owned();
     match &line["message"]["content"] {

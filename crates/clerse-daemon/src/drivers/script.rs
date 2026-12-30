@@ -118,7 +118,7 @@ impl Session for ScriptSession {
     }
 
     fn send(&mut self, prompt: &Prompt, _setup: &Setup) -> Result<(), NotSent> {
-        self.stdin.send(prompt.text.clone()).map_err(|_| NotSent)
+        self.stdin.send(prompt.text.whole()).map_err(|_| NotSent)
     }
 
     fn answer(&mut self, verdict: Verdict) {

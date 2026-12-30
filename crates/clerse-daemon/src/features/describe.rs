@@ -4,7 +4,7 @@
 use super::chat::{MAX_DESCRIPTION, MAX_TITLE, not_found};
 use crate::App;
 use crate::data::store::Step;
-use crate::drivers::{Folders, Origin, Purpose, Setup};
+use crate::drivers::{Folders, Origin, PromptText, Purpose, Setup};
 use crate::errors::{bad_request, internal};
 use crate::execution::history::Replay;
 use crate::features::agents::refuse_agents_chat;
@@ -84,7 +84,7 @@ pub(crate) async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDesc
     let folders = Folders::beside(app, &project, node_id, &chain, fork.fork_idx)?;
     let (text, fallback) = {
         let history = Replay::load(app, folders.works_in.named(), &chain, fork.account)?;
-        btw::compose_prompt(&history, fork.fork_idx, DESCRIBE_PROMPT)?
+        btw::compose_prompt(&history, fork.fork_idx, PromptText::own(DESCRIBE_PROMPT))?
     };
     let cli = accounts::cli(app, fork.account)?;
     btw::check_driver(cli.driver)?;

@@ -845,6 +845,6 @@ fn from_the_app(about: &str, says: String) -> String {
 fn text(prompt: &Prompt) -> String {
     let texts = (prompt.attachments.iter()).filter(|a| a.kind != AttachmentKind::Image);
     let mut texts: Vec<_> = texts.map(text_block).collect();
-    texts.push(prompt.text.clone());
+    texts.push(prompt.text.whole());
     texts.join("\n\n")
 }

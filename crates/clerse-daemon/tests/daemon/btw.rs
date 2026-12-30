@@ -2,7 +2,7 @@ use crate::harness::{
     Client, Env, assistant_text_line, delta_line, init_line, last_stdin, result_line, setting,
     sid_of, text_start_line, tool_result_line, tool_use_line,
 };
-use crate::messages::{is_told_but_not_followed, last_message, typed_into_the_cli};
+use crate::messages::{is_told_but_not_followed, last_message, texts_of, typed_into_the_cli};
 use crate::own_turns::{call, end, end_as, started};
 use crate::rough::no_cli_left;
 use crate::sessions::{fake_pids, goes_on_in};
@@ -939,11 +939,7 @@ fn a_fix(node: i64) -> serde_json::Value {
 }
 
 fn told(env: &Env) -> String {
-    let line = last_stdin(env);
-    let message: serde_json::Value =
-        serde_json::from_str(line.strip_prefix("stdin ").unwrap()).unwrap();
-    let content = &message["message"]["content"];
-    content.as_str().expect("one text").to_owned()
+    texts_of(&last_message(env)).concat()
 }
 
 #[tokio::test]

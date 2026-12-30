@@ -1,5 +1,6 @@
 use crate::App;
 use crate::data::store::Step;
+use crate::drivers::PromptText;
 use crate::errors::internal;
 use crate::features::clear::epoch_suffix;
 use clerse_protocol::{
@@ -61,14 +62,14 @@ pub(crate) fn was_cut_short(reply: &Node) -> bool {
 }
 
 pub(crate) struct Told {
-    pub text: String,
+    pub text: PromptText,
     pub replayed: Option<Replayed>,
 }
 
 impl Told {
-    pub(crate) fn just(prompt: &str) -> Self {
+    pub(crate) fn just(text: PromptText) -> Self {
         Told {
-            text: prompt.to_owned(),
+            text,
             replayed: None,
         }
     }
@@ -85,7 +86,7 @@ pub(crate) enum Retry {
         last: NodeId,
         root: PathBuf,
         account: AccountId,
-        prompt: String,
+        prompt: PromptText,
     },
 }
 
@@ -105,7 +106,7 @@ impl Retry {
             let epoch = path.last().map_or(0, |s| s.session_epoch);
             Replay::load(app, &root, epoch_suffix(&path, epoch), account)?
                 .along(along)
-                .before(&prompt)
+                .before(prompt)
         };
         told()
             .inspect_err(|e| eprintln!("clerse-daemon: node {last}: {}", e.message))
@@ -145,35 +146,35 @@ impl<'a> Replay<'a> {
             .clone()
     }
 
-    pub(crate) fn afresh(&self, prompt: &str) -> Result<Told, RpcError> {
+    pub(crate) fn afresh(&self, prompt: PromptText) -> Result<Told, RpcError> {
         if !self.chain.iter().any(|n| n.role == Role::Assistant) {
             return Ok(Told::just(prompt));
         }
         self.before(prompt)
     }
 
-    pub(crate) fn again(&self, prompt: &str) -> Option<Retry> {
+    pub(crate) fn again(&self, prompt: PromptText) -> Option<Retry> {
         Some(Retry::History {
             last: self.chain.last()?.id,
             root: self.root.to_owned(),
             account: self.account,
-            prompt: prompt.to_owned(),
+            prompt,
         })
     }
 
-    pub(crate) fn before(&self, prompt: &str) -> Result<Told, RpcError> {
+    pub(crate) fn before(&self, prompt: PromptText) -> Result<Told, RpcError> {
         let plan = self.plan()?;
         let (said, left_out) = self.messages(0, plan.len())?;
         if said.is_empty() {
             return Ok(Told::just(prompt));
         }
-        let text = format!(
+        let earlier = format!(
             "[Earlier conversation, replayed as text by Clerse: this session does not have it. \
 Lines starting with \"[tool]\" say what was already done; the files on disk are as those calls \
-left them. Do not write such lines yourself.]\n\n{said}{plan}{END}\n\n{prompt}"
+left them. Do not write such lines yourself.]\n\n{said}{plan}"
         );
         Ok(Told {
-            text,
+            text: behind(earlier, prompt),
             replayed: Some(Replayed {
                 left_out,
                 views_left_out: vec![],
@@ -215,26 +216,32 @@ left them. Do not write such lines yourself.]\n\n{said}{plan}{END}\n\n{prompt}"
         Ok(out)
     }
 
-    pub(crate) fn since(&self, from: usize, prompt: &str) -> Result<String, RpcError> {
+    pub(crate) fn since(&self, from: usize, prompt: PromptText) -> Result<PromptText, RpcError> {
         let (said, _) = self.messages(from, 0)?;
         if said.is_empty() {
-            return Ok(prompt.to_owned());
+            return Ok(prompt);
         }
-        Ok(format!(
+        let since = format!(
             "[The main chat has continued since your last reply. Lines starting with \"[tool]\" \
-say what was done there. Do not write such lines yourself.]\n\n{said}{END}\n\n{prompt}"
-        ))
+say what was done there. Do not write such lines yourself.]\n\n{said}"
+        );
+        Ok(behind(since, prompt))
     }
 
-    pub(crate) fn cut_off(&self, reply: NodeId, prompt: &str) -> Result<String, RpcError> {
+    pub(crate) fn cut_off(
+        &self,
+        reply: NodeId,
+        prompt: PromptText,
+    ) -> Result<PromptText, RpcError> {
         let Some(said) = self.message(reply)? else {
-            return Ok(prompt.to_owned());
+            return Ok(prompt);
         };
-        Ok(format!(
+        let lost = format!(
             "{CUT_OFF}, and this session may not have what you had written. The user saw it as \
 follows. Lines starting with \"[tool]\" say what was done. Do not write such lines yourself.]\n\n\
-{said}{END}\n\n{prompt}"
-        ))
+{said}"
+        );
+        Ok(behind(lost, prompt))
     }
 
     fn messages(&self, from: usize, taken: usize) -> Result<(String, u32), RpcError> {
@@ -399,6 +406,10 @@ follows. Lines starting with \"[tool]\" say what was done. Do not write such lin
             _ => path.to_owned(),
         }
     }
+}
+
+fn behind(earlier: String, prompt: PromptText) -> PromptText {
+    prompt.behind(earlier, &format!("{END}\n\n"))
 }
 
 fn ending(t: &ToolCall, reply: NodeStatus) -> String {

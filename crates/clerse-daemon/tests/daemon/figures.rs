@@ -1,4 +1,5 @@
 use crate::harness::{Client, Env, init_line, last_stdin, result_line, setting, spawns};
+use crate::messages::{is_told_but_not_followed, last_message, typed_into_the_cli};
 use clerse_protocol::{Event, NodeStatus};
 use serde_json::{Value, json};
 
@@ -291,6 +292,21 @@ async fn a_figure_cannot_end_its_own_block() {
     let sent = last_stdin(&env);
     let block = format!("{text}\\n</attachment-2>");
     assert!(sent.contains(&block), "{sent}");
+}
+
+#[tokio::test]
+async fn an_at_path_in_a_figure_is_not_followed() {
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "hi").await;
+    let card = card_of(&mut c, pid, reply, "root = Text(@/x/y)").await;
+    let ask = json!({"node_id": reply, "prompt": "/why @/x/mine", "view_id": card["id"]});
+    let a = c.call("aside.ask", ask).await;
+    c.aside_done(a["id"].as_i64().unwrap()).await;
+    is_told_but_not_followed(&last_message(&env), "root = Text(@/x/y)");
+    let typed = typed_into_the_cli(&env);
+    assert!(typed.ends_with("\n\n/why @/x/mine"), "no command: {typed}");
 }
 
 const HOW: &str = "--append-system-prompt # Figures in a reply";

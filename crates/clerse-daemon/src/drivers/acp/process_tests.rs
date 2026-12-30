@@ -8,7 +8,7 @@ use crate::App;
 use crate::control::permissions::{No, Say, Verdict};
 use crate::data::store::Store;
 use crate::drivers::event::DriverEvent;
-use crate::drivers::{Folders, Origin, Prompt, Purpose, Session as _, Setup};
+use crate::drivers::{Folders, Origin, Prompt, PromptText, Purpose, Session as _, Setup};
 use crate::features::accounts::Cli;
 use clerse_protocol::{Driver, PermissionMode};
 use serde_json::{Value, json};
@@ -392,7 +392,7 @@ async fn an_earlier_message_that_failed_is_warned_of_without_the_words_of_agy() 
     let opened = super::AcpSession::open(&app, &setup, &Origin::New).await;
     let mut chat = opened.map_err(|e| format!("{e:?}")).unwrap();
     let hi = Prompt {
-        text: "hi".into(),
+        text: PromptText::own("hi"),
         attachments: vec![],
     };
     assert!(chat.send(&hi, &setup).is_ok());
