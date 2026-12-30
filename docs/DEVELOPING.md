@@ -67,7 +67,7 @@ cargo clippy --manifest-path crates/clerse-term/Cargo.toml --all-targets -- -D w
 - The first build fetches two archives (10 MB), compares them with the checksums in `build.rs`, and then compiles for a long time: Zig builds its own build program first. Later builds, of other profiles too, take the finished library and need neither Zig nor a network.
 - All of it lies in `ghostty-vt-<version>-<sum>/` of cargo's target folder, about 550 MB, most of it Zig's caches; `cargo clean` removes it. The sum is made from the checksums and the build options, so a change of either starts a new folder.
 - The library uses what the machine's own glibc offers. Built with glibc 2.36 or newer, a program with it needs at least 2.36.
-- A new version: change `VERSION` and both checksums in `build.rs`, then compare the functions declared in `src/engine.rs` with the new headers.
+- A new version: change `VERSION` and both checksums in `build.rs`, then compare the functions, types and numbers declared in `src/engine.rs` with the new headers.
 - Licences: `libghostty-vt` is MIT. Compiled into it are simdutf 9.0.0 (Apache-2.0 or MIT), Highway 1.2.0 (Apache-2.0 or BSD-3-Clause), uucode 0.2.0 (MIT and Unicode-3.0), Wuffs 0.4.0-alpha.10 (Apache-2.0 or MIT) and translate_c 2.0.0 (MIT). The list is `deps/libghostty-vt-third-party.json` in its source.
 
 ## Repository layout
