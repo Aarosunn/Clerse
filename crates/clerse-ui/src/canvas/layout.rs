@@ -32,7 +32,7 @@ pub struct Standing {
     pub chat_middle: (f32, f32),
 }
 
-const PLACES: usize = 5;
+pub(crate) const PLACES: usize = 5;
 
 pub fn stand_as_a_plus(chats: &[Standing], view: (f32, f32)) -> Vec<(f32, f32)> {
     let mut seats = [None::<usize>; PLACES];

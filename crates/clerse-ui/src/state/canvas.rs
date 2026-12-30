@@ -1,6 +1,7 @@
 use super::away::AwayChat;
 use super::*;
-use clerse_protocol::{CanvasChat, CanvasChats, MAX_CANVAS_CHATS};
+use crate::canvas::layout::PLACES;
+use clerse_protocol::{CanvasChat, CanvasChats};
 
 #[derive(Default)]
 pub(crate) struct Canvas {
@@ -95,7 +96,7 @@ impl Model {
         if self.canvas.looked_over {
             return;
         }
-        let is_full = canvas.chats.len() >= MAX_CANVAS_CHATS;
+        let is_full = canvas.chats.len() >= PLACES;
         self.canvas.looked_over = true;
         let is_due = self.prefs.as_ref().is_some_and(|(_, p)| !p.closed_said);
         if is_full && is_due && !self.status_is_error() && !self.says_no_room() {
