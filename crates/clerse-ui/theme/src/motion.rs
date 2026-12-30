@@ -22,6 +22,7 @@ use gpui::{
 
 use crate::icons::Icon;
 
+pub(crate) const IDLES_FOR: Duration = Duration::from_secs(15);
 pub const RISE: f32 = 4.;
 pub const BUMP_RISE: f32 = 12.;
 pub const WORD_UP_EM: f32 = 0.4;

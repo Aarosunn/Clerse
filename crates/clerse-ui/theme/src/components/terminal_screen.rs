@@ -1,5 +1,5 @@
 use super::*;
-use crate::motion;
+use crate::motion::{self, IDLES_FOR};
 use gpui::{
     App, BorderStyle, Bounds, ElementId, Font, FontFeatures, Hsla, IntoElement, ParentElement,
     Pixels, Point, RenderOnce, ShapedLine, SharedString, Size, StrikethroughStyle, Styled,
@@ -7,10 +7,12 @@ use gpui::{
     underline_y_offset,
 };
 use std::{
+    cell::Cell,
     collections::HashMap,
     ops::Range,
     rc::Rc,
     sync::{Arc, LazyLock},
+    time::Duration,
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -322,7 +324,22 @@ struct KeptScreen {
     grid: Option<TerminalGrid>,
     rows: HashMap<TerminalRow, LaidRow>,
     cursor: Option<TerminalCursor>,
-    cursor_came: f64,
+    blink: Rc<Cell<Blink>>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Blink {
+    since: f64,
+    rests: bool,
+}
+
+impl Blink {
+    fn step(self, now: f64, untouched: Duration) -> Blink {
+        let rests = untouched >= IDLES_FOR;
+        let woke = self.rests && !rests;
+        let since = if woke { now } else { self.since };
+        Blink { since, rests }
+    }
 }
 
 impl KeptScreen {
@@ -347,11 +364,15 @@ impl KeptScreen {
             .collect()
     }
 
-    fn cursor_came(&mut self, cursor: Option<TerminalCursor>) -> f64 {
+    fn blink_of(&mut self, cursor: Option<TerminalCursor>) -> Rc<Cell<Blink>> {
         if std::mem::replace(&mut self.cursor, cursor) != cursor {
-            self.cursor_came = motion::now_ms();
+            let since = motion::now_ms();
+            self.blink.set(Blink {
+                since,
+                ..self.blink.get()
+            });
         }
-        self.cursor_came
+        self.blink.clone()
     }
 }
 
@@ -381,11 +402,11 @@ impl RenderOnce for TerminalScreen {
         let grid = TerminalGrid::at(window.rem_size());
         let baseline = LetterBaseline::new(grid, window);
         let count = lines.len();
-        let came = kept.update(cx, |kept, _| kept.cursor_came(cursor));
+        let blink = kept.update(cx, |kept, _| kept.blink_of(cursor));
         let shown = cursor.filter(|cursor| cursor.at.row < count);
         let cursor = shown.map(|cursor| {
             let sign = sign_under(cursor.at, &lines[cursor.at.row].row, grid, window);
-            cursor_box(cursor, came, sign, grid, baseline)
+            cursor_box(cursor, blink, sign, grid, baseline)
         });
         let height = 2. * TERMINAL_PAD_Y + count as f32 * TERMINAL_ROW_H;
         let rows = canvas(
@@ -466,7 +487,7 @@ fn paint_piece(
 
 fn cursor_box(
     cursor: TerminalCursor,
-    came: f64,
+    blink: Rc<Cell<Blink>>,
     sign: Option<Sign>,
     grid: TerminalGrid,
     baseline: LetterBaseline,
@@ -481,10 +502,17 @@ fn cursor_box(
             window.paint_quad(line.border_widths(grid.px(1.)));
             return;
         }
+        let now = motion::now_ms();
+        let step = blink.get().step(now, window.untouched_for());
+        blink.set(step);
         if !motion::disabled() {
-            window.request_animation_frame();
+            if step.rests {
+                window.animate_after_input();
+            } else {
+                window.request_animation_frame();
+            }
         }
-        if !motion::cursor_shows(motion::now_ms() - came) {
+        if !step.rests && !motion::cursor_shows(now - step.since) {
             return;
         }
         let thin = grid.px(TERMINAL_CURSOR_W);
