@@ -80,7 +80,8 @@ impl Model {
     fn undo_step(&mut self, back: bool) -> Vec<Call> {
         let unsettled = |s| {
             let cards = matches!(s, Surface::Canvas(_)) && !self.cards_again.is_empty();
-            cards || self.undo.unsettled(s)
+            let wipe = matches!(s, Surface::Canvas(_)) && self.wipe_unsettled();
+            cards || wipe || self.undo.unsettled(s)
         };
         if self.connected && self.surface().is_some_and(unsettled) {
             self.status = "still loading".into();
@@ -173,6 +174,7 @@ impl Model {
             };
             self.local_steps.extend(now);
             self.undo.sent(e.id(), local, &calls);
+            self.wipe_goes_out(&calls, true);
         }
         let line = calls.iter().find_map(|c| match c {
             Call::TurnRestore { node_id } => self.own_line(*node_id),
@@ -452,17 +454,21 @@ impl Model {
     }
 
     pub fn saved_layout(&self) -> Option<&CanvasLayout> {
-        self.layout.as_ref().filter(|_| !self.layout_old)
+        let settled = !self.layout_old && self.wipe_is_read();
+        self.layout.as_ref().filter(|_| settled)
     }
 
     /// A change that was refused because another window's came first goes on top of the answer, and
     /// is saved again (ADR 0018, two windows on one workspace). What this window changed by itself
     /// does not.
     pub(super) fn layout_answered(&mut self, value: Value) -> Vec<Call> {
-        let layout = match value.is_null() {
+        let mut layout = match value.is_null() {
             true => Some(CanvasLayout::default()),
             false => parse(value),
         };
+        if let Some(layout) = &mut layout {
+            self.with_new_numbers(layout);
+        }
         if layout.is_none() {
             self.notice("the saved canvas could not be read: changes to it are not saved".into());
         }

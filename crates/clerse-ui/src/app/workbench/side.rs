@@ -122,7 +122,7 @@ impl Workbench {
     }
 
     pub(crate) fn carry_side(&mut self, key: SideKey, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let root = self.live_ref().and_then(|l| l.model.root_of(key.owner));
+        let root = self.live_ref().map(|l| l.section_of(key.owner));
         if let Some(root) = root {
             self.start_carry(Held::Tile(key.tile()), root, at, None, cx);
         }

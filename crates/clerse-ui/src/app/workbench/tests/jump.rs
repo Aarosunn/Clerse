@@ -109,7 +109,7 @@ fn a_file_that_only_a_command_changed_in_one_window_is_warned_about_on_both_side
     let (at, changed) = changed;
     assert_eq!(changed.row.verb, crate::derive::CHANGED_BY_COMMANDS);
     assert_eq!(changed.row.target, "notes.txt, input.rs");
-    assert_eq!(changed.paths, ["notes.txt", "src/views/input.rs"]);
+    assert_eq!(changed.paths, ["/w/notes.txt", "/w/src/views/input.rs"]);
     assert_eq!(
         changed.row.also.as_ref().map(|a| a.win),
         Some(1),

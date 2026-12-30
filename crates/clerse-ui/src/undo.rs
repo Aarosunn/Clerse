@@ -8,6 +8,7 @@ use clerse_protocol::{
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
+use crate::state::wipe::renumber_section;
 use crate::viewer::item_call;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -268,6 +269,15 @@ fn merge_section(n: &SectionLayout, f: &SectionLayout, t: &SectionLayout) -> Sec
 }
 
 impl Placements {
+    fn renumber(&mut self, from: NodeId, to: NodeId) {
+        for c in &mut self.sections {
+            for section in c.before.iter_mut().chain(&mut c.after) {
+                renumber_section(section, from, to);
+                c.root = section.root;
+            }
+        }
+    }
+
     pub fn between(project_id: ProjectId, before: &CanvasLayout, after: &CanvasLayout) -> Self {
         Placements {
             project_id,
@@ -285,6 +295,8 @@ impl Placements {
 }
 
 const CAP: usize = 60;
+
+const FIRST_ID: u64 = 1 << 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -313,6 +325,7 @@ struct Stack {
 pub struct Undo {
     stacks: HashMap<Surface, Stack>,
     ids: u64,
+    ids_below: u64,
     unsent: VecDeque<(Token, Call, Carried)>,
     tokens: u64,
     in_flight: HashMap<u64, Carried>,
@@ -365,7 +378,7 @@ impl Undo {
 
     pub fn push_doing(&mut self, s: Surface, mut e: Entry, action: &[Call]) {
         self.ids += 1;
-        e.id = self.ids;
+        e.id = FIRST_ID + self.ids;
         let later = e.local.clone().filter(|l| !l.at_once());
         self.hand_out(e.id, Kind::Action, later, action);
         let st = self.stacks.entry(s).or_default();
@@ -373,6 +386,33 @@ impl Undo {
         st.done.push(e);
         if st.done.len() > CAP {
             st.done.remove(0);
+        }
+    }
+
+    pub fn put_below(&mut self, s: Surface, mut e: Entry) {
+        let st = self.stacks.entry(s).or_default();
+        let known = (st.done.iter().chain(&st.undone)).any(|o| o.undo == e.undo);
+        if known || st.done.len() >= CAP {
+            return;
+        }
+        self.ids_below += 1;
+        e.id = FIRST_ID - self.ids_below;
+        st.done.insert(0, e);
+    }
+
+    pub fn drop_others(&mut self, undo: &Call, than: Option<u64>) {
+        for st in self.stacks.values_mut() {
+            for steps in [&mut st.done, &mut st.undone] {
+                steps.retain(|e| Some(e.id) == than || !e.undo.contains(undo));
+            }
+        }
+    }
+
+    pub fn renumber(&mut self, from: NodeId, to: NodeId) {
+        let stacks = self.stacks.values_mut();
+        let steps = stacks.flat_map(|st| st.done.iter_mut().chain(&mut st.undone));
+        for places in steps.filter_map(|e| e.placements.as_mut()) {
+            places.renumber(from, to);
         }
     }
 

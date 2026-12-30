@@ -3,6 +3,7 @@ use crate::harness::{
     result_line, setting, sid_of, spawns, tool_use_line, wire_code,
 };
 use crate::messages::{inbox, reply_to, sent_as};
+use crate::repos::{folders, named};
 use crate::{agy_chats, codex_chats, shells, spawned};
 use clerse_protocol::{Author, EndReason, ErrorCode, Event, Node, NodeStatus, PermissionOutcome};
 use serde_json::{Value, json};
@@ -3036,4 +3037,74 @@ async fn the_next_message_goes_on_in_the_opened_session_as_it_was_typed() {
         assert_eq!(own["cost_usd"], Value::Null, "not what the terminal spent");
         assert_eq!(own["session_note"], Value::Null);
     }
+}
+
+fn session_in(env: &Env, folder: &Path, id: &str) -> SessionFile {
+    let projects = env.dir.path().join("transcripts");
+    SessionFile {
+        path: session_path(&projects, folder, id),
+        ..session_file(env, id)
+    }
+}
+
+async fn ran_with(c: &mut Client, pid: i64, chat: i64) -> (Value, Value) {
+    let sent = messages(c, chat).await[0].content.repos.clone();
+    let lists = c.ask("repo.list", json!({"project_id": pid})).await;
+    let mut lists = lists.as_array().unwrap().iter();
+    let its = lists.find(|of| of["chat_id"] == chat).unwrap();
+    let its = its["repos"].as_array().unwrap().iter();
+    let now: Vec<_> = its.map(|repo| repo["path"].clone()).collect();
+    (json!(sent), json!(now))
+}
+
+#[tokio::test]
+async fn a_session_opens_in_its_own_repo() {
+    let env = Env::new("allow").await;
+    let [api] = folders(&env, ["api"]);
+    let proj = env.proj().canonicalize().unwrap();
+    let mut c = env.client().await;
+    let (pid, chat) = c.setup(&proj).await;
+    c.ask("repo.add", named(chat, &api)).await;
+    for (folder, id, says) in [
+        (&api, FIRST, "in api"),
+        (&api, SECOND, "a copy"),
+        (&proj, SECOND, "in proj"),
+    ] {
+        session_in(&env, folder, id).terminal(says, "Done.");
+    }
+    let all = listed(&mut c, pid).await;
+    let mut all: Vec<_> = (all.as_array().unwrap().iter())
+        .map(|s| (s["session_id"].as_str(), s["title"].as_str()))
+        .collect();
+    all.sort_unstable();
+    let once = [(FIRST, "in api"), (SECOND, "in proj")];
+    assert_eq!(all, once.map(|(id, title)| (Some(id), Some(title))));
+
+    let of_proj = opened(&mut c, pid, SECOND).await;
+    let from_before = (Value::Null, json!([proj]));
+    assert_eq!(ran_with(&mut c, pid, of_proj).await, from_before);
+    let of_api = opened(&mut c, pid, FIRST).await;
+    let in_api = (json!([api]), json!([api]));
+    assert_eq!(ran_with(&mut c, pid, of_api).await, in_api);
+    let last = messages(&mut c, of_api).await[1].id;
+    c.turn(last, "and on").await;
+    goes_on_in(&env.argv(0), FIRST);
+}
+
+#[tokio::test]
+async fn a_session_of_the_clerse_folder_opens_without_a_repo() {
+    let env = Env::new("allow").await;
+    let proj = env.proj().canonicalize().unwrap();
+    let mut c = env.client().await;
+    let (pid, chat) = c.setup(&proj).await;
+    c.ask("repo.remove", named(chat, &proj)).await;
+    c.turn(chat, "hi").await;
+    let project = "SELECT home FROM projects WHERE id = ?1";
+    let home = PathBuf::from(env.db().value::<String>(project, [pid]));
+    assert_ne!(home, proj);
+    session_in(&env, &home, FIRST).terminal("one", "first");
+    assert_eq!(listed(&mut c, pid).await[0]["session_id"], FIRST);
+    let chat = opened(&mut c, pid, FIRST).await;
+    let nowhere = (json!([]), json!([]));
+    assert_eq!(ran_with(&mut c, pid, chat).await, nowhere);
 }

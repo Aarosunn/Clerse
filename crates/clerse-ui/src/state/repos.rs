@@ -141,6 +141,14 @@ impl Model {
         }
     }
 
+    pub(super) fn repos_as_of(&mut self, other: NodeId, chat_id: NodeId) {
+        let not_listed = self.repos_of(chat_id).is_none();
+        if let Some(repos) = self.repos_of(other).filter(|_| not_listed) {
+            let repos = repos.to_vec();
+            self.repos.changed(ChatRepos { chat_id, repos });
+        }
+    }
+
     pub fn repos_request(&self, node: NodeId) -> Option<Call> {
         let project_id = self.any_node(node)?.project_id;
         (self.connected).then_some(Call::RepoList { project_id })

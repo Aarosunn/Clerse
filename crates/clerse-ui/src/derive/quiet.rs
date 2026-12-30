@@ -42,8 +42,7 @@ fn called(model: &Model, n: &Node, t: &ToolCall) -> String {
         return format!("Agent {task}").trim_end().into();
     }
     let (verb, target) = tool_rows::said(t);
-    let folder = model.current_project().map_or("", |p| &p.path);
-    let target = tool_rows::in_folder(t, target, folder);
+    let target = tool_rows::in_folder(t, target, &RanIn::of(model, n));
     let words = match (verb.as_str(), target.trim()) {
         ("$", "") => "A command".to_string(),
         ("$", command) => command.to_string(),
@@ -184,6 +183,16 @@ mod tests {
         );
         let two = "2 tools have run for 5 min without output";
         assert_eq!(at(&m, 19 * MIN).as_deref(), Some(two));
+    }
+
+    #[test]
+    fn a_silent_tool_names_its_file_by_the_messages_repos() {
+        let mut m = running();
+        m.nodes[0].content.repos = Some(vec!["/w/app".into(), "/w/api".into()]);
+        let read = json!({"file_path": "/w/api/a.rs"});
+        comes(&mut m, 0, tool("t", "Read", read));
+        let says = "Read api/a.rs has run for 5 min without output";
+        assert_eq!(at(&m, 5 * MIN).as_deref(), Some(says));
     }
 
     fn two_chats() -> Model {

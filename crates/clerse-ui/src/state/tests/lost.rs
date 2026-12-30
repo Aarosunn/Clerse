@@ -438,28 +438,52 @@ fn a_lost_click_is_said_only_if_it_was_not_done() {
 
 #[test]
 fn a_lost_wipe_and_a_lost_undo_are_said_and_not_sent_again() {
+    let wipe = |now| Call::ChatWipe {
+        node_id: 1,
+        keep_window: true,
+        now,
+    };
     let calls = [
-        Call::ChatWipe {
-            node_id: 1,
-            keep_window: true,
-        },
-        Call::ChatUnwipe { wipe_id: 1 },
+        wipe(false),
+        wipe(true),
+        Call::ChatUnwipe { wipe_id: 5 },
         Call::WipeList {},
     ];
-    let mut m = model();
-    go_out(&mut m, 1, &calls);
-    breaks(&mut m, 1, &calls);
-    let mut sent = m.on_connected();
-    let lists = [
-        (Call::ProjectList {}, json!([project(1, "a")])),
-        (NODES, json!(m.nodes)),
-    ];
-    for (list, value) in lists {
-        sent.extend(m.on_response(&list, Ok(value)));
+    let waits = |id: i64, chat: NodeId| {
+        json!({"wipe_id": id, "node_id": chat, "heir_id": 90, "project_id": 1,
+            "wiped_at": 0, "erase_at": 1})
+    };
+    let (not_wiped, not_back) = ("wipe a chat", "bring back a wiped chat");
+    for (waiting, not_done) in [
+        (json!([]), vec![not_wiped]),
+        (json!([waits(5, 70)]), vec![not_wiped, not_back]),
+        (json!([waits(6, 1)]), vec![]),
+        (json!([waits(5, 70), waits(6, 1)]), vec![not_back]),
+    ] {
+        let mut m = model();
+        go_out(&mut m, 1, &calls);
+        breaks(&mut m, 1, &calls);
+        let mut sent = m.on_connected();
+        let lists = [
+            (Call::ProjectList {}, json!([project(1, "a")])),
+            (NODES, json!(m.nodes)),
+        ];
+        for (list, value) in lists {
+            sent.extend(m.on_response(&list, Ok(value)));
+        }
+        assert!(!sent.iter().any(|call| calls.contains(call)), "{sent:?}");
+        let erasing = "may not be done: erase a chat";
+        let said = format!("connection lost — {erasing}");
+        assert_eq!(m.status, said, "the list tells of the others");
+        assert_eq!(m.wipes_request(), Some(Call::WipeList {}));
+        assert_eq!(m.wipes_request(), None);
+        m.on_response(&Call::WipeList {}, Ok(waiting));
+        let said = match not_done.join(", ") {
+            none if none.is_empty() => said,
+            some => format!("connection lost — not done: {some}; {erasing}"),
+        };
+        assert_eq!(m.status, said);
     }
-    assert!(!sent.iter().any(|call| calls.contains(call)), "{sent:?}");
-    let said = "connection lost — may not be done: wipe a chat, bring back a wiped chat";
-    assert_eq!(m.status, said);
 }
 
 #[test]

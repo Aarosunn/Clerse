@@ -324,6 +324,12 @@ impl Follow {
         }
     }
 
+    pub fn renumber(&mut self, from: WinId, to: WinId, node: Option<NodeId>) {
+        if let Some((at, win, _)) = self.key.as_mut().filter(|(_, win, _)| *win == from) {
+            (*at, *win) = (node, to);
+        }
+    }
+
     pub fn track(&mut self, t: Target) {
         self.key = Some((t.node, t.win, t.requests));
         self.rect = Some(t.rect);

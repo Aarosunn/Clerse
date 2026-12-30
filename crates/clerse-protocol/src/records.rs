@@ -96,6 +96,16 @@ pub struct SessionElsewhere {
 pub struct Wiped {
     pub wipe_id: WipeId,
     pub heir_id: NodeId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub erased: Option<ErasedNow>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ErasedNow {
+    pub log_emptied: bool,
+    pub old_words_gone: bool,
+    pub sessions_trashed: u32,
+    pub sessions_left: u32,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]

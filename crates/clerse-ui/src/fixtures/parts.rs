@@ -378,6 +378,7 @@ pub(crate) fn tool_row(verb: &str, target: &str, stat: Option<&str>) -> ToolRow 
     ToolRow {
         verb: verb.into(),
         target: target.into(),
+        file: None,
         stat: stat.map(Into::into),
         time: None,
         state: ToolState::Done,

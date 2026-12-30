@@ -677,6 +677,7 @@ pub enum RowTime {
 pub struct ToolRow {
     pub verb: String,
     pub target: String,
+    pub file: Option<String>,
     pub stat: Option<String>,
     pub time: Option<RowTime>,
     pub state: ToolState,

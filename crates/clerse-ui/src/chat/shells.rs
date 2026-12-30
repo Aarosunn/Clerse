@@ -40,6 +40,10 @@ impl Book {
         self.output.values_mut().for_each(|o| o.asked = None);
     }
 
+    pub fn ask_again(&mut self, root: NodeId) {
+        self.asked.remove(&root);
+    }
+
     pub fn clear(&mut self) {
         self.chats.clear();
         self.asked.clear();
