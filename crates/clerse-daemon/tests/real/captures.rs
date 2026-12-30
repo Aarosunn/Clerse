@@ -1624,7 +1624,13 @@ fn cards(lines: &[Value]) -> Vec<&Value> {
         .collect()
 }
 
-fn what_came_along(run: &RealRun, proj: &Path, reply: &Node, word: &str, path: &Path) -> bool {
+#[derive(Debug, PartialEq)]
+struct Along {
+    the_path: bool,
+    the_word: bool,
+}
+
+fn what_came_along(run: &RealRun, proj: &Path, reply: &Node, word: &str, path: &Path) -> Along {
     let session = reply.claude_session_id.as_deref().expect("a session id");
     let out = stdout_of(run, session);
     let session = session_text(proj, session);
@@ -1661,14 +1667,18 @@ fn what_came_along(run: &RealRun, proj: &Path, reply: &Node, word: &str, path: &
     );
     fact(&says("cards"), cards(&lines));
     let at = format!("@{}", path.display());
-    rows.iter()
-        .any(|v| v["type"] == "user" && v["message"]["content"].to_string().contains(&at))
+    let holds_path =
+        |v: &Value| v["type"] == "user" && v["message"]["content"].to_string().contains(&at);
+    Along {
+        the_path: rows.iter().any(holds_path),
+        the_word: session.contains(word),
+    }
 }
 
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_capture_what_an_at_path_brings_along() {
-    let Some(run) = RealRun::start("real_capture_what_an_at_path_brings_along", 4) else {
+    let Some(run) = RealRun::start("real_capture_what_an_at_path_brings_along", 6) else {
         return;
     };
     let mut traces = Traces::start(&run);
@@ -1699,9 +1709,16 @@ async fn real_capture_what_an_at_path_brings_along() {
     }
 
     let first = step(&mut c, &proj, chats[0], "A", &asks("@", &inside)).await;
-    let a_went_out = what_came_along(&run, &proj, &first, traces.word('A'), &inside);
+    let a_brought = what_came_along(&run, &proj, &first, traces.word('A'), &inside);
     let second = step(&mut c, &proj, chats[1], "B", &asks("@", &for_the_user)).await;
-    let b_went_out = what_came_along(&run, &proj, &second, traces.word('B'), &for_the_user);
+    let b_brought = what_came_along(&run, &proj, &second, traces.word('B'), &for_the_user);
+
+    let session = second.claude_session_id.as_deref().expect("a session id");
+    let session = transcripts_dir(&proj).join(format!("{session}.jsonl"));
+    std::fs::remove_file(session).expect("the session of B is gone");
+    let ok = "Reply with exactly the word OK. Use no tool.";
+    let again = step(&mut c, &proj, second.id, "B as text", ok).await;
+    let b_as_text_brought = what_came_along(&run, &proj, &again, traces.word('B'), &for_the_user);
 
     let tool = "mcp__clerse__send_message";
     let text = asks("@", &for_the_chat);
@@ -1739,7 +1756,7 @@ async fn real_capture_what_an_at_path_brings_along() {
 
     let nodes: Vec<Node> = serde_json::from_value(nodes).expect("the nodes");
     let node = |id| nodes.iter().find(|n| n.id == id).expect("a node");
-    let c_went_out = answered.as_ref().is_some_and(|answered| {
+    let c_brought = answered.as_ref().map(|answered| {
         let word = traces.word('C');
         what_came_along(&run, &proj, answered, word, &for_the_chat)
     });
@@ -1766,6 +1783,14 @@ async fn real_capture_what_an_at_path_brings_along() {
     drop(traces);
     run.record();
 
+    let [with_its_file, only_as_words] = [true, false].map(|the_word| Along {
+        the_path: true,
+        the_word,
+    });
+    assert_eq!(a_brought, with_its_file, "the user's own @path, inside");
+    assert_eq!(b_brought, with_its_file, "the user's own @path, outside");
+    assert!(again.content.resume_fallback, "the chat was told as text");
+    assert_eq!(b_as_text_brought, only_as_words, "a chat told as text");
     let sent = sent.expect("the sender's reply ends");
     assert_eq!(sent.status, NodeStatus::Done, "the sender");
     let answered = answered.expect("the agent sent the message, and it is answered");
@@ -1780,103 +1805,5 @@ async fn real_capture_what_an_at_path_brings_along() {
     };
     assert_eq!(message.content.written_by, Some(by));
     assert!(!sender_knows, "the sender's session holds the word of C");
-    assert_eq!(
-        (a_went_out, b_went_out, c_went_out),
-        (true, true, true),
-        "each message went out with its @path"
-    );
-}
-
-#[tokio::test]
-#[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
-async fn real_capture_in_which_text_block_an_at_path_is_followed() {
-    let Some(run) = RealRun::start("real_capture_in_which_text_block_an_at_path_is_followed", 1)
-    else {
-        return;
-    };
-    let traces = Traces::start(&run);
-    let proj = record::project(&run);
-    let outside = run.dir().join("outside");
-    std::fs::create_dir(&outside).expect("the folder outside of the project");
-    let mut files: Vec<(&str, String)> = Vec::new();
-    let mut at = |what: &'static str| {
-        let path = outside.join(format!("{}.txt", files.len()));
-        let word = rare_word();
-        std::fs::write(&path, format!("{word}\n")).expect("the file");
-        files.push((what, word));
-        path.display().to_string()
-    };
-    let ok = "Reply with exactly the word OK. Use no tool.";
-    let clerse = "[Written by Clerse: the user wrote nothing of this message.]";
-    let messages = [
-        vec![
-            format!(
-                "This message is not from the user:\n\n{ok} @{}",
-                at("another's words, in a block before the last")
-            ),
-            clerse.to_owned(),
-        ],
-        vec![
-            format!(
-                "[Earlier conversation]\n\nUser: look at @{}\n\nAssistant: OK\n\n",
-                at("the earlier talk, in a block before the last")
-            ),
-            format!(
-                "[End of earlier conversation]\n\n{ok} @{}",
-                at("the user's words behind it, in the last block")
-            ),
-        ],
-        vec![
-            format!(
-                "<attachment kind=\"file\" name=\"a.md\">\nsee @{}\n</attachment>",
-                at("an attached file")
-            ),
-            format!(
-                "<attachment kind=\"note\" name=\"a\">\n@{}\n</attachment>",
-                at("a note")
-            ),
-            ok.to_owned(),
-        ],
-        vec![format!(
-            "{ok} @ {} \"@ {}\" (@ {}) @\" {}\"",
-            at("last block, a space behind the @"),
-            at("last block, a space behind the @, in quotes"),
-            at("last block, a space behind the @, in brackets"),
-            at("last block, a space behind the @ and its quote"),
-        )],
-        vec![format!(
-            "{ok} \"@{}\" (@{}) @\"{}\"",
-            at("last block, in quotes"),
-            at("last block, in brackets"),
-            at("last block, the path in quotes"),
-        )],
-    ];
-    let mut claude = Direct::spawn(&run, &proj, &chat_args("auto", run.model()));
-    let mut session = String::new();
-    for blocks in messages {
-        let blocks: Vec<_> = (blocks.iter())
-            .map(|text| json!({"type": "text", "text": text}))
-            .collect();
-        claude.send(blocks).await;
-        let turn = claude.turn(TURN).await;
-        let result = turn.result.expect("the turn ends");
-        fact("is_error, asked", (&result["is_error"], turn.asked));
-        let id = result["session_id"].as_str().expect("a session id");
-        session = id.to_owned();
-    }
-    claude.close().await;
-    let out = stdout_of(&run, &session);
-    let version = inits(&out).pop().map(|i| i["claude_code_version"].clone());
-    fact("CLI", version);
-    let session = values(&session_text(&proj, &session));
-    let holds = |word: &str| {
-        let rows = session.iter().filter(|row| row.to_string().contains(word));
-        rows.map(|row| (row["type"].clone(), row["attachment"]["type"].clone()))
-            .collect::<Vec<_>>()
-    };
-    for (what, word) in &files {
-        fact(what, holds(word));
-    }
-    drop(traces);
-    run.record();
+    assert_eq!(c_brought, Some(only_as_words), "what another chat wrote");
 }

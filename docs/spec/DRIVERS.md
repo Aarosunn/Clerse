@@ -312,9 +312,27 @@ The 6 characters are a hash of the whole path, not of `cwd_key`: `h = h * 31 + c
 | another chat's (`Writer::Chat`), a file outside of it | yes | none | none |
 
 - The word stands in the session file, in a row `attachment` of the type `file` and in a row `api-request-blob`. Stdout tells nothing of it, so Clerse cannot see that a file went along. In one of the two runs Haiku named the word of the third message in its reply.
-- The third message went out as every message of another chat does: after a text block that says who wrote it, and after the line "This message is not from the user:" (`never_a_command_of_another` in `execution/start/plan.rs`). Neither keeps the CLI from following the path.
+- The third message went out as every message of another chat did then: after a text block that says who wrote it, and in one block with the line "This message is not from the user:" before it. Neither keeps the CLI from following the path.
 - In those two runs the test put the third message straight into the inbox table. Now the Claude of the first chat has to send it with `send_message`. **That is not proven yet:** the one run of it (2026-12-29, CLI 2.1.358, $0.008601) showed the first two rows of the table again, but its Claude did not have the tool. Managed settings with `allowManagedMcpServersOnly` and an empty `allowedMcpServers` were in force there. The CLI then leaves out the server that `--mcp-config` names and says only on stderr "MCP server blocked by enterprise policy: clerse".
-- Not tested: a relative path, `~`, a folder, a link, an image, a large file, a file that a deny rule names, Bypass, an `@path` in an attachment or in a chat's title, the first message of a chat that an agent opened, Codex and Antigravity.
+- Not tested: a relative path, `~`, a folder, a link, an image, a large file, a file that a deny rule names, Bypass, an `@path` in a chat's title, two messages that the CLI joins into one, Codex and Antigravity.
+
+**Only a path in the last text block is followed (Claude CLI 2.1.358, 2026-12-30, Haiku).** One run ($0.004261) of `real_capture_in_which_text_block_an_at_path_is_followed` as it was in the commit "test(real): in which text block Claude follows an @path": five messages in one process, each path to a file of its own with a rare word.
+
+| Where the `@path` stood | The file's content came along |
+|---|---|
+| another's words in a block of their own, a fixed sentence as the last block | no |
+| the earlier talk in a block of its own; the user's own path in the last block behind it | no; the user's yes |
+| in an attached file and in a note, each a block before the last | no |
+| last block, `@"/path"` | yes |
+| last block, `"@/path"` and `(@/path)` | no |
+| last block, a space behind the `@`: `@ /path`, `"@ /path"`, `(@ /path)` | no |
+| last block, a space behind the quote: `@" /path"` | yes |
+
+- **What Clerse does now.** A prompt says which of its words are `foreign` and which are the user's or Clerse's own (`PromptText`, `drivers/mod.rs`). `user_content` (`drivers/claude/lines.rs`) puts the foreign ones in a block before the last. The last one holds what the user typed, or, when they typed nothing, the sentence "[Written by Clerse: the user wrote nothing of this message.]". No foreign word is changed.
+- Foreign are: a message of another chat or of Clerse, the task of an agent, the report of a background command with its output, a chat told as text (after a lost session, a switch of the account, a stop, and in a side question), and the figure or formula a side question is about. A message or a report that the user edited and sent again is the user's.
+- A chat told as text ends with "[End of earlier conversation]", and that line leads the last block: so a `/` command behind it stays a word, as before.
+- Codex and Antigravity get one text with the same words as before.
+- Seen through the daemon (2026-12-30, $0.008904, `real_capture_what_an_at_path_brings_along`): both files of the user came along; when the session of the second chat was gone and the chat was told as text, its path went out and the file did not come along. The message that an agent sends was not reached: the managed settings named above still let no MCP server in. Its shape is the first row of the table.
 
 ### 4.6 Input: commands, skills, MCP, instructions, files
 

@@ -148,9 +148,8 @@ impl Direct {
         }
     }
 
-    pub(crate) async fn send(&mut self, content: impl Into<Value>) {
-        let content = content.into();
-        let line = json!({"type": "user", "message": {"role": "user", "content": content}});
+    pub(crate) async fn send(&mut self, text: &str) {
+        let line = json!({"type": "user", "message": {"role": "user", "content": text}});
         self.write(&line).await;
     }
 
