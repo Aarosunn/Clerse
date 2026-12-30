@@ -417,6 +417,62 @@ fn a_lit_row_that_goes_leaves_none_lit(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn after_a_click_without_a_move_no_other_row_is_lit(cx: &mut TestAppContext) {
+    for typed in ["", "parser"] {
+        let (wb, cx, mut daemon) = listed(cx);
+        types(cx, typed);
+        if typed.is_empty() {
+            press(cx, "down down");
+        }
+        opened(cx);
+        let last = above_the_box(&wb, cx).len() - 1;
+        let row = if last == 1 {
+            "suggest-row-1"
+        } else {
+            "suggest-row-3"
+        };
+        let at = cx.debug_bounds(row).expect("the last row").center();
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        draw(cx);
+        assert_eq!(asked(&wb, cx), [wipe(12)], "{typed:?}");
+        press(cx, "enter");
+        assert_eq!(asked(&wb, cx), [], "{typed:?}: 40 was lit, not chosen");
+        daemon.does(&wb, cx, &wipe(12));
+        press(cx, "enter");
+        assert_eq!(asked(&wb, cx), [], "{typed:?}: once 12 is gone");
+    }
+}
+
+#[gpui::test]
+fn deleting_the_words_leaves_no_row_lit(cx: &mut TestAppContext) {
+    let (wb, cx, _) = listed(cx);
+    types(cx, "fix");
+    press(cx, "backspace backspace backspace");
+    assert_eq!(box_text(&wb, cx), "/wipe ");
+    assert_eq!(above_the_box(&wb, cx), ALL);
+    press(cx, "enter");
+    let own = Call::ChatWipe {
+        node_id: 10,
+        keep_window: true,
+        now: false,
+    };
+    assert_eq!(asked(&wb, cx), [own]);
+}
+
+#[gpui::test]
+fn a_chosen_row_stays_lit_when_another_chat_goes(cx: &mut TestAppContext) {
+    let (wb, cx, mut daemon) = listed(cx);
+    press(cx, "down down down");
+    let (_, gone) = daemon.wipes(40);
+    tell(&wb, cx, gone);
+    daemon.reads(&wb, cx);
+    assert_eq!(above_the_box(&wb, cx), [ALL[0], ALL[2], ALL[3]]);
+    press(cx, "enter");
+    assert_eq!(asked(&wb, cx), [wipe(20)]);
+}
+
+#[gpui::test]
 fn undo_brings_back_one_after_the_other(cx: &mut TestAppContext) {
     let (wb, cx, mut daemon) = listed(cx);
     let before = drawn(&wb, cx);
