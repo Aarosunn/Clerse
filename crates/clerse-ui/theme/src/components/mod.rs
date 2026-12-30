@@ -120,6 +120,7 @@ pub use suggest::*;
 pub use switch_button::*;
 pub use tab::*;
 pub use tab_row::*;
+pub use terminal_screen::*;
 pub use thin_scroll::*;
 pub use tools_panel::*;
 pub use tooltip::*;
