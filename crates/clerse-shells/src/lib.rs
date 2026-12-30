@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+mod before;
 mod pty;
 mod session;
 mod shown;

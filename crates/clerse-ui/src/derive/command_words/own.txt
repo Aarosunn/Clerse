@@ -1,0 +1,1466 @@
+rm: Deletes files for good, without a trash folder
+ -r -R --recursive: Deletes folders too, with everything in them
+ -f --force: Asks nothing, and says nothing about files that do not exist
+ -i: Asks before each file
+ -I: Asks once when it is about to delete many files or a folder
+ -d --dir: Deletes empty folders too
+ -v --verbose: Names each file it deletes
+ --one-file-system: Stays on one disk while it deletes folders
+ --preserve-root: Refuses to delete the root folder / (it does so anyway)
+ --no-preserve-root: Allows even the root folder / to be deleted
+ls: Lists the files in a folder
+ -l: One file per line, with rights, owner, size and date
+ -a --all: Shows hidden files too
+ -A --almost-all: Shows hidden files too, except . and .. themselves
+ -h --human-readable: Writes sizes as 1K, 234M or 2G
+ -t: Newest first
+ -r --reverse: Turns the order around
+ -R --recursive: Lists all folders below, too
+ -S: Largest first
+ -1: One name per line and nothing else
+ -d --directory: Shows the folder itself, not what is in it
+ -i --inode: Shows the inode number of each file
+ -s --size: Shows how much space each file takes on the disk
+ -n --numeric-uid-gid: Like -l, with numbers for owner and group
+ -g: Like -l, without the owner
+ -F: Marks the kind of each file: / for a folder, * for a program, @ for a link
+ -p: Puts a / behind the name of each folder
+ -L --dereference: Shows what a link points to, not the link
+ -H: Follows links that are named in the command
+ -m: Writes the names in a row, with commas between them
+ -x: Sorts the columns across, not down
+ -C: Writes the names in columns
+ -c: Uses the time of the last change to rights, name or content
+ -u: Uses the time a file was last read
+ -f: Shows everything unsorted
+ -k --kibibytes: Counts disk space in blocks of 1024 bytes
+ -q --hide-control-chars: Writes ? for letters that cannot be shown
+ --color~: When to use colours: always, auto or never
+ --group-directories-first: Lists folders before files
+ --sort=: What to sort by, such as size, time or none
+ --time-style=: How dates are written
+ --full-time: Like -l, with the whole date and time
+ --hide=: Leaves out names that match this pattern
+cat: Prints files, one after another
+ -n --number: Numbers all lines
+ -b --number-nonblank: Numbers the lines that are not empty
+ -s --squeeze-blank: Makes one empty line out of several
+ -v --show-nonprinting: Makes invisible letters visible
+ -e: Marks the end of each line with $, and shows invisible letters
+ -t: Shows tabs as ^I, and other invisible letters
+ -A --show-all: Shows line ends, tabs and all other invisible letters
+ -E --show-ends: Marks the end of each line with $
+ -T --show-tabs: Shows tabs as ^I
+cp: Copies files and folders
+ -r -R --recursive: Copies folders with everything in them
+ -a --archive: Copies folders whole and keeps links, rights and times
+ -f --force: Replaces a target that cannot be opened for writing
+ -i --interactive: Asks before it replaces a file
+ -n --no-clobber: Never replaces a file that is already there
+ -p: Keeps the rights, the owner and the times
+ -v --verbose: Names each file it copies
+ -u: Copies only what is newer than the target, or missing there
+ -l --link: Makes hard links in place of copies
+ -s --symbolic-link: Makes symbolic links in place of copies
+ -L --dereference: Copies what a link points to, not the link
+ -P --no-dereference: Copies a link as a link
+ -H: Follows links that are named in the command
+ -d: Copies links as links, and keeps hard links together
+ -x --one-file-system: Stays on one disk
+ -t= --target-directory=: The folder to copy into
+ -T --no-target-directory: Takes the target as a file, never as a folder to copy into
+ -b: Keeps a backup of each file it replaces
+ --backup~: Keeps a backup of each file it replaces
+ --preserve~: What to keep, such as mode, ownership or timestamps
+ --parents: Rebuilds the folders of the source path below the target
+ --reflink~: Shares the data on the disk until one copy changes
+ --sparse=: Whether empty stretches of a file take up space
+mv: Moves or renames files and folders
+ -f --force: Replaces files without asking
+ -i --interactive: Asks before it replaces a file
+ -n --no-clobber: Never replaces a file that is already there
+ -v --verbose: Names each file it moves
+ -u: Moves only what is newer than the target, or missing there
+ -t= --target-directory=: The folder to move into
+ -T --no-target-directory: Takes the target as a file, never as a folder to move into
+ -b: Keeps a backup of each file it replaces
+ --backup~: Keeps a backup of each file it replaces
+mkdir: Makes folders
+ -p --parents: Makes the folders above it too, and does not mind if it exists
+ -m= --mode=: The rights of the new folder
+ -v --verbose: Names each folder it makes
+rmdir: Deletes empty folders
+ -p --parents: Deletes the empty folders above it too
+ -v --verbose: Names each folder it deletes
+ --ignore-fail-on-non-empty: Says nothing about folders that are not empty
+ln: Makes a link to a file or folder
+ -s --symbolic: Makes a symbolic link: a signpost to a path
+ -f --force: Replaces what is already there
+ -n --no-dereference: Replaces a link to a folder, and does not go into that folder
+ -i --interactive: Asks before it replaces something
+ -v --verbose: Names each link it makes
+ -r --relative: Writes the path as seen from the link
+ -T --no-target-directory: Takes the link's name as it is, also when a folder has that name
+ -t= --target-directory=: The folder to put the links in
+ -b: Keeps a backup of each file it replaces
+ -L --logical: Links to what a symbolic link points to
+ -P --physical: Links to the symbolic link itself
+chmod: Changes who may read, write and run a file
+ -R --recursive: Changes everything in the folder too
+ -v --verbose: Names each file it looks at
+ -f --quiet: Says nothing about files it cannot change
+ -c --changes: Names only the files it changes
+ --reference=: Takes the rights from this file
+chown: Changes the owner of a file
+ -R --recursive: Changes everything in the folder too
+ -v --verbose: Names each file it looks at
+ -f --silent --quiet: Says nothing about files it cannot change
+ -h --no-dereference: Changes a link itself, not what it points to
+ -c --changes: Names only the files it changes
+ -H: With -R: follows links to folders that are named in the command
+ -L: With -R: follows every link to a folder
+ -P: With -R: follows no links
+ --reference=: Takes owner and group from this file
+ --from=: Changes only files that belong to this owner now
+chgrp: Changes the group of a file
+ -R --recursive: Changes everything in the folder too
+ -v --verbose: Names each file it looks at
+ -f --silent --quiet: Says nothing about files it cannot change
+ -h --no-dereference: Changes a link itself, not what it points to
+ -c --changes: Names only the files it changes
+ --reference=: Takes the group from this file
+touch: Makes an empty file, or sets the time of a file to now
+ -a: Sets only the time it was last read
+ -m: Sets only the time it was last changed
+ -c --no-create: Makes no new file
+ -d= --date=: Takes this date and not now
+ -t=: Takes this time, as [[CC]YY]MMDDhhmm[.ss]
+ -r= --reference=: Takes the time of this file
+ -h --no-dereference: Changes a link itself, not what it points to
+head: Shows the beginning of a file
+ -n= --lines=: How many lines to show
+ -c= --bytes=: How many bytes to show
+ -q --quiet: Leaves out the file names
+ -v --verbose: Always writes the file name first
+ -#: Shows this many lines
+tail: Shows the end of a file
+ -n= --lines=: How many lines to show; +5 means from line 5 on
+ -c= --bytes=: How many bytes to show; +5 means from byte 5 on
+ -f: Keeps running and shows what is added
+ --follow: Keeps running and shows what is added
+ -F: Like -f, and opens the file again when it is replaced
+ -q --quiet: Leaves out the file names
+ -v --verbose: Always writes the file name first
+ -s= --sleep-interval=: With -f: seconds between two looks
+ --pid=: With -f: ends when this process ends
+ --retry: Keeps trying to open a file that is not there
+ -#: Shows this many lines
+sort: Sorts lines
+ -n --numeric-sort: Sorts by number: 9 comes before 10
+ -r --reverse: Turns the order around
+ -u --unique: Keeps only one of several equal lines
+ -k= --key=: Which column to sort by
+ -t= --field-separator=: The sign between two columns
+ -h --human-numeric-sort: Sorts sizes such as 2K and 1G
+ -V --version-sort: Sorts version numbers: 1.9 comes before 1.10
+ -f --ignore-case: Takes upper and lower case as the same
+ -b --ignore-leading-blanks: Ignores spaces at the start
+ -o= --output=: Writes the result into this file
+ -c --check: Only checks whether the lines are sorted
+ -C: Checks whether the lines are sorted and says nothing
+ -m --merge: Merges files that are already sorted
+ -s --stable: Leaves lines with equal keys in their old order
+ -R --random-sort: Puts the lines in a random order
+ -M --month-sort: Sorts by the name of the month
+ -d --dictionary-order: Looks only at letters, digits and spaces
+ -g --general-numeric-sort: Sorts by number, also when written as 1e3
+ -i --ignore-nonprinting: Ignores letters that cannot be shown
+ -z --zero-terminated: Lines end with a zero byte
+ -T= --temporary-directory=: The folder for temporary files
+ -S= --buffer-size=: How much memory to use
+ --parallel=: How many sorts to run at the same time
+uniq: Drops lines that are the same as the one before
+ -c --count: Writes how often each line came
+ -d --repeated: Shows only lines that came more than once
+ -u --unique: Shows only lines that came once
+ -i --ignore-case: Takes upper and lower case as the same
+ -f= --skip-fields=: How many columns at the start to ignore
+ -s= --skip-chars=: How many letters at the start to ignore
+ -D: Shows every copy of the lines that came more than once
+ -w= --check-chars=: How many letters of each line to compare
+ -z --zero-terminated: Lines end with a zero byte
+wc: Counts lines, words and bytes
+ -l --lines: Counts the lines
+ -w --words: Counts the words
+ -c --bytes: Counts the bytes
+ -m --chars: Counts the letters
+ -L --max-line-length: Gives the length of the longest line
+cut: Takes columns out of each line
+ -d= --delimiter=: The sign between two columns
+ -f= --fields=: Which columns to keep
+ -c= --characters=: Which letters to keep, by position
+ -b= --bytes=: Which bytes to keep, by position
+ -s --only-delimited: Leaves out lines without the sign between columns
+ --complement: Keeps everything but the chosen part
+ --output-delimiter=: The sign to write between two columns
+tr: Replaces or deletes single letters
+ -d --delete: Deletes these letters
+ -s --squeeze-repeats: Makes one out of several equal letters in a row
+ -c --complement: Means all letters but these
+ -t --truncate-set1: Ignores the letters that have no partner in the second set
+sed: Changes text line by line
+ -n --quiet --silent: Prints only what the script tells it to
+ -i~ --in-place~: Changes the file itself; an ending such as .bak keeps the old one
+ -e= --expression=: A script to run; there may be several
+ -E -r --regexp-extended: Uses extended patterns: + ? | ( ) work without \
+ -f= --file=: Reads the script from this file
+ -s --separate: Counts lines anew in each file
+ -u --unbuffered: Passes each line on at once
+ -z --null-data: Lines end with a zero byte
+awk gawk mawk: Runs a small program on each line and its columns
+ -F=: The sign between two columns
+ -v=: Sets a variable before the program starts
+ -f=: Reads the program from this file
+grep egrep fgrep: Finds lines that match a pattern
+ -r --recursive: Searches all files in the folder and below
+ -R --dereference-recursive: Searches all files in the folder and below
+ -n --line-number: Writes the line number in front
+ -i --ignore-case: Takes upper and lower case as the same
+ -v --invert-match: Shows the lines that do not match
+ -c --count: Shows only how many lines match
+ -l --files-with-matches: Shows only the names of files with a match
+ -L --files-without-match: Shows only the names of files without a match
+ -o --only-matching: Shows only the part that matches
+ -q --quiet --silent: Shows nothing and only tells whether there is a match
+ -w --word-regexp: Matches whole words only
+ -x --line-regexp: Matches whole lines only
+ -E --extended-regexp: Uses extended patterns: + ? | ( ) work without \
+ -F --fixed-strings: Takes the pattern as plain text
+ -G --basic-regexp: Uses basic patterns, the usual kind
+ -P --perl-regexp: Uses patterns as in Perl
+ -A= --after-context=: How many lines to show after each match
+ -B= --before-context=: How many lines to show before each match
+ -C= --context=: How many lines to show around each match
+ -#: Shows this many lines around each match
+ -e= --regexp=: A pattern to look for; there may be several
+ -f= --file=: Reads the patterns from this file
+ -h --no-filename: Leaves out the file names
+ -H --with-filename: Always writes the file name
+ -s --no-messages: Says nothing about files it cannot read
+ -m= --max-count=: Stops in each file after this many matching lines
+ -a --text: Reads binary files as text
+ -I: Skips binary files
+ -b --byte-offset: Writes the position in the file, in bytes
+ -d= --directories=: What to do with folders: read, skip or recurse
+ -D= --devices=: What to do with devices: read or skip
+ --include=: Searches only files whose name matches
+ --exclude=: Skips files whose name matches
+ --exclude-dir=: Skips folders whose name matches
+ --color~ --colour~: When to colour the match: always, auto or never
+ --line-buffered: Passes each line on at once
+ --binary-files=: What to do with binary files
+find: Finds files by name, kind, size or age, in all folders below
+ -name=: The file name matches this pattern
+ -iname=: Like -name, upper and lower case are the same
+ -path= -wholename=: The whole path matches this pattern
+ -ipath= -iwholename=: Like -path, upper and lower case are the same
+ -regex=: The whole path matches this regular expression
+ -iregex=: Like -regex, upper and lower case are the same
+ -type=: The kind: f is a file, d a folder, l a link
+ -size=: The size: +10M is more than 10 MB, -10M less
+ -empty: The file or folder is empty
+ -mtime=: Changed this many days ago: -7 is within a week, +7 longer ago
+ -mmin=: Changed this many minutes ago: -5 is within five minutes
+ -atime=: Read this many days ago
+ -amin=: Read this many minutes ago
+ -ctime=: Rights, name or content changed this many days ago
+ -cmin=: Rights, name or content changed this many minutes ago
+ -newer=: Changed later than this file
+ -maxdepth=: How many folders deep to look
+ -mindepth=: Skips what is less deep than this
+ -depth: Looks at what is in a folder before the folder itself
+ -prune: Does not go into this folder
+ -exec: Runs a command for each file found; {} is the file
+ -execdir: Like -exec, from the folder the file is in
+ -ok: Like -exec, but asks each time
+ -okdir: Like -execdir, but asks each time
+ -delete: Deletes each file found
+ -print: Writes the path of each file found
+ -print0: Writes the paths with a zero byte between them, for xargs -0
+ -printf=: Writes about each file in this form
+ -ls: Shows each file found like ls -dils
+ -quit: Stops at once
+ -perm=: It has these rights
+ -user=: Belongs to this user
+ -group=: Belongs to this group
+ -nouser: Belongs to a user who does not exist
+ -nogroup: Belongs to a group that does not exist
+ -links=: Has this many hard links
+ -inum=: Has this inode number
+ -samefile=: Is the same file as this one, by a hard link
+ -lname=: Is a link whose target matches this pattern
+ -fstype=: Lies on a disk of this type
+ -readable: You may read it
+ -writable: You may write to it
+ -executable: You may run it
+ -not: Turns the next test around
+ -o -or: One of the two tests is enough
+ -a -and: Both tests must hold, as they do anyway
+ -xdev -mount: Stays on one disk
+ -L: Follows links
+ -P: Follows no links, as it does anyway
+ -H: Follows links that are named in the command
+xargs: Builds commands out of the text it is given and runs them
+ -0 --null: The names are split by zero bytes, as from find -print0
+ -n= --max-args=: How many names each command gets at most
+ -I=: Runs the command once per line, and puts the line where this sign stands
+ -P= --max-procs=: How many commands to run at the same time
+ -r --no-run-if-empty: Runs nothing when it is given nothing
+ -t --verbose: Shows each command before it runs
+ -p --interactive: Asks before each command
+ -L= --max-lines=: How many lines each command gets at most
+ -d= --delimiter=: The sign between two names
+ -a= --arg-file=: Reads the names from this file
+ -E=: Stops when it reads this word
+ -s= --max-chars=: How long a command may get
+ -x --exit: Ends when a command would get too long
+ -o --open-tty: Lets the command read from the keyboard
+tee: Writes its input into a file and passes it on
+ -a --append: Adds to the file and does not replace it
+ -i --ignore-interrupts: Goes on when Ctrl+C is pressed
+tar: Packs files into an archive, or unpacks one
+ -x 'x --extract --get: Unpacks the archive
+ -c 'c --create: Makes a new archive
+ -t 't --list: Lists what is in the archive
+ -f= 'f= --file=: The archive file
+ -z 'z --gzip --gunzip: Packed with gzip (.gz)
+ -j 'j --bzip2: Packed with bzip2 (.bz2)
+ -J 'J --xz: Packed with xz (.xz)
+ -Z 'Z --compress: Packed with compress (.Z)
+ --zstd: Packed with zstd (.zst)
+ --lzma: Packed with lzma (.lzma)
+ -a 'a --auto-compress: Packs in the way the ending of the archive says
+ -v 'v --verbose: Names each file
+ -C= 'C= --directory=: Works in this folder
+ -r 'r --append: Adds files to the end of an archive
+ -u 'u --update: Adds only files that are newer than in the archive
+ -k 'k --keep-old-files: Replaces no file that is already there
+ -p 'p --preserve-permissions: Keeps the rights as they are in the archive
+ -m 'm --touch: Gives unpacked files the time of now
+ -O 'O --to-stdout: Prints the files and does not write them to the disk
+ -h 'h --dereference: Packs what a link points to, not the link
+ -P 'P --absolute-names: Keeps the / at the start of paths
+ -T= 'T= --files-from=: Reads the names of the files from this file
+ -X= 'X= --exclude-from=: Reads what to leave out from this file
+ -w 'w --interactive: Asks before each step
+ --exclude=: Leaves out what matches this pattern
+ --strip-components=: Drops this many folders from the start of each path
+ --no-same-owner: Unpacked files belong to you
+ --same-owner: Unpacked files keep their owner
+ --wildcards: Takes * and ? in names as patterns
+ --transform= --xform=: Changes file names with a sed script
+ --overwrite: Replaces files that are already there
+ --owner=: Packs files as if this user owned them
+ --group=: Packs files as if they were of this group
+ --mtime=: Gives all packed files this time
+ --sort=: The order of the files in the archive
+ --exclude-vcs: Leaves out the folders of git and the like
+du: Shows how much space files and folders take
+ -s --summarize: Only one total for each name given
+ -h --human-readable: Writes sizes as 1K, 234M or 2G
+ -a --all: Shows files too, not only folders
+ -c --total: Adds a total at the end
+ -d= --max-depth=: How many folders deep to show
+ -k: Counts in KB
+ -m: Counts in MB
+ -x --one-file-system: Stays on one disk
+ -L --dereference: Follows links
+ -P --no-dereference: Follows no links, as it does anyway
+ -l --count-links: Counts a file again for each hard link
+ -b --bytes: Shows the true length of files, in bytes
+ -t= --threshold=: Leaves out what is smaller than this
+ -S --separate-dirs: Does not add the folders below to a folder's size
+ -0 --null: Lines end with a zero byte
+ --apparent-size: Shows the length of files, not the space on the disk
+ --exclude=: Leaves out what matches this pattern
+ --time: Shows when each folder last changed
+ --si: Like -h, with 1000 and not 1024
+df: Shows how full the disks are
+ -h --human-readable: Writes sizes as 1K, 234M or 2G
+ -H --si: Like -h, with 1000 and not 1024
+ -i --inodes: Shows how many files still fit, not how many bytes
+ -k: Counts in KB
+ -a --all: Shows also what the system hides otherwise
+ -l --local: Leaves out disks of other computers
+ -t= --type=: Shows only disks of this type
+ -x= --exclude-type=: Leaves out disks of this type
+ -P --portability: Keeps each disk on one line
+ --print-type: Shows the type of each disk
+ --total: Adds a total at the end
+ --output=: Which columns to show
+ps: Shows the running processes
+ 'a: Also those of other users, if they have a terminal
+ 'u: With user, processor and memory
+ 'x: Also those without a terminal
+ 'w: Wider lines; twice: as long as needed
+ 'j: Shows the process groups and sessions
+ 'l: Shows more columns
+ 'o=: Which columns to show
+ -aux: Shows all processes, with user, processor and memory
+ -e -A: Shows all processes
+ -a: Shows those with a terminal, also of other users
+ -f: Shows more, such as the parent and the full command
+ -u=: Shows those of this user
+ -U=: Shows those of this user
+ -p=: Shows only these process numbers
+ -o=: Which columns to show
+ -t=: Shows only those on this terminal
+ -l: Shows more columns
+ -j: Shows the process groups and sessions
+ -w: Wider lines; twice: as long as needed
+ --pid=: Shows only these process numbers
+ --ppid=: Shows only the children of these processes
+ --user=: Shows those of this user
+ --sort=: Which column to sort by; a - in front turns it around
+ --forest: Draws which process started which
+ --no-headers --no-heading: Leaves out the line with the column names
+kill: Sends a signal to a process, usually to end it
+ -9 -KILL -SIGKILL: Ends it at once; it cannot save anything
+ -15 -TERM -SIGTERM: Asks it to end, the usual way
+ -2 -INT -SIGINT: Stops it as Ctrl+C does
+ -1 -HUP -SIGHUP: Says that the terminal is gone; many services then read their settings again
+ -3 -QUIT -SIGQUIT: Ends it and keeps a picture of its memory
+ -STOP -SIGSTOP: Freezes it
+ -CONT -SIGCONT: Lets a frozen one go on
+ -USR1 -SIGUSR1: Sends signal USR1; what it does is up to the program
+ -USR2 -SIGUSR2: Sends signal USR2; what it does is up to the program
+ -0: Sends nothing and only tells whether the process is there
+ -s= --signal=: Which signal to send
+ -l --list: Lists the names of the signals
+pkill: Sends a signal to all processes with a matching name
+ -9 -KILL -SIGKILL: Ends them at once; they cannot save anything
+ -15 -TERM -SIGTERM: Asks them to end, the usual way
+ -2 -INT -SIGINT: Stops them as Ctrl+C does
+ -1 -HUP -SIGHUP: Says that the terminal is gone; many services then read their settings again
+ -STOP -SIGSTOP: Freezes them
+ -CONT -SIGCONT: Lets frozen ones go on
+ -USR1 -SIGUSR1: Sends signal USR1; what it does is up to the program
+ -USR2 -SIGUSR2: Sends signal USR2; what it does is up to the program
+ -0: Sends nothing and only tells whether there is one
+ --signal=: Which signal to send
+ -f --full: Looks at the whole command, not only the name
+ -x --exact: The name must match as a whole
+ -n --newest: Only the one started last
+ -o --oldest: Only the one started first
+ -u= --euid=: Only those of this user
+ -U= --uid=: Only those started by this user
+ -P= --parent=: Only the children of this process
+ -t= --terminal=: Only those on this terminal
+ -g= --pgroup=: Only those of this process group
+ -i --ignore-case: Takes upper and lower case as the same
+ -e --echo: Names each process it signals
+killall: Sends a signal to all processes with this name
+ -9 -KILL -SIGKILL: Ends them at once; they cannot save anything
+ -15 -TERM -SIGTERM: Asks them to end, the usual way
+ -2 -INT -SIGINT: Stops them as Ctrl+C does
+ -1 -HUP -SIGHUP: Says that the terminal is gone; many services then read their settings again
+ -u= --user=: Only those of this user
+ -l --list: Lists the names of the signals
+ -q --quiet: Says nothing when there is none
+ -w --wait: Waits until they have ended
+ -r --regexp: Takes the name as a regular expression
+ -g --process-group: Ends the whole process group
+ -o= --older-than=: Only those that have run longer than this
+ -y= --younger-than=: Only those that have run shorter than this
+pgrep: Finds the numbers of processes by name
+ -f --full: Looks at the whole command, not only the name
+ -x --exact: The name must match as a whole
+ -l --list-name: Shows the name too
+ -n --newest: Only the one started last
+ -o --oldest: Only the one started first
+ -u= --euid=: Only those of this user
+ -U= --uid=: Only those started by this user
+ -P= --parent=: Only the children of this process
+ -t= --terminal=: Only those on this terminal
+ -g= --pgroup=: Only those of this process group
+ -v --inverse: Shows those that do not match
+ -i --ignore-case: Takes upper and lower case as the same
+ -d= --delimiter=: The sign between two numbers
+ --list-full: Shows the whole command too
+ --count: Shows only how many there are
+ssh: Opens a shell on another computer, or runs a command there
+ -p=: The port to connect to
+ -i=: The file with your key
+ -L=: Opens a port here that leads to one over there
+ -R=: Opens a port over there that leads to one here
+ -D=: Opens a SOCKS proxy here that goes out over there
+ -J=: Goes through this other computer first
+ -N: Runs no command, only for ports that lead through
+ -f: Goes to the background once connected
+ -n: Reads nothing from the keyboard
+ -t: Gives the command over there a terminal
+ -T: Gives the command over there no terminal
+ -v: Tells what it does; more v, more detail
+ -q: Says nothing but bad errors
+ -o=: Sets an option as in the settings file
+ -F=: Reads the settings from this file
+ -l=: The user name over there
+ -A: Lends your keys to the other computer through the agent
+ -a: Does not lend your keys
+ -C: Packs the data on the way
+ -X: Shows windows from over there here
+ -Y: Shows windows from over there here, and trusts them fully
+ -x: Shows no windows from over there
+ -4: Uses only IPv4
+ -6: Uses only IPv6
+ -g: Lets other computers use the ports opened here
+ -G: Shows the settings it would use, and ends
+ -K: Signs in with Kerberos and passes it on
+ -k: Does not pass the Kerberos sign-in on
+ -M: Keeps the connection to be shared by others
+ -S=: The file through which a connection is shared
+ -O=: Sends an order to the shared connection, such as exit
+ -s: Starts a named service over there, such as sftp
+ -V: Shows the version
+ -W=: Joins input and output with this computer and port
+ -w=: Joins tunnel devices on both sides
+ -b=: Which address of this computer to use
+ -B=: Which network device of this computer to use
+ -c=: Which ciphers to allow
+ -m=: Which check sums to allow
+ -E=: Writes messages into this file
+ -e=: The key that leads out of the session, usually ~
+ -I=: The library that talks to your key card
+ -Q=: Lists what it can do, such as cipher or key
+ -y: Sends messages to the system log
+scp: Copies files to or from another computer
+ -r: Copies folders with everything in them
+ -P=: The port to connect to
+ -p: Keeps times and rights
+ -i=: The file with your key
+ -C: Packs the data on the way
+ -q: Shows no progress
+ -v: Tells what it does
+ -o=: Sets an option of ssh
+ -F=: Reads the settings of ssh from this file
+ -J=: Goes through this other computer first
+ -l=: How fast at most, in Kbit per second
+ -B: Never asks for a password
+ -c=: Which cipher to use
+ -S=: The program to connect with
+ -3: Copies between two other computers through this one
+ -4: Uses only IPv4
+ -6: Uses only IPv6
+ -O: Uses the old way of copying, not SFTP
+ -T: Does not check the names the other side sends
+ssh-keygen: Makes and manages keys for ssh
+ -t=: The kind of key, such as ed25519 or rsa
+ -b=: How long the key is, in bits
+ -f=: The file of the key
+ -C=: A note in the key, often an address
+ -N=: The new password of the key
+ -P=: The present password of the key
+ -p: Changes the password of a key
+ -l: Shows the fingerprint of a key
+ -y: Writes the public key of a private one
+ -R=: Forgets the known key of this computer
+ -F=: Looks up this computer among the known ones
+ -A: Makes the missing keys of this computer
+ -q: Says nothing
+journalctl: Shows the log of the system
+ -u= --unit=: Only this service
+ --user-unit=: Only this service of the user
+ -f --follow: Keeps running and shows new lines
+ -n~ --lines~: How many of the last lines to show
+ -e --pager-end: Jumps to the end
+ -r --reverse: Newest first
+ -b~ --boot~: Only since a start of the computer; without a number the last one
+ -k --dmesg: Only messages of the kernel
+ -p= --priority=: Only messages at least this serious, such as err
+ -x --catalog: Adds explanations where there are some
+ -S= --since=: Only from this time on
+ -U= --until=: Only up to this time
+ -o= --output=: The form of the lines, such as json or cat
+ -t= --identifier=: Only lines with this name in front
+ -g= --grep=: Only lines that match this pattern
+ -a --all: Shows long and odd lines whole
+ -q --quiet: Leaves out hints and warnings
+ -m --merge: Mixes in the logs of other computers
+ -D= --directory=: Reads the log files in this folder
+ -F= --field=: Lists all values of this field
+ -N --fields: Lists all fields there are
+ --user: The log of your own services
+ --system: The log of the system and its services
+ --no-pager: Prints everything at once, without scrolling
+ --list-boots: Lists the starts of the computer
+ --disk-usage: Shows how much space the logs take
+ --vacuum-size=: Deletes old logs until they take less than this
+ --vacuum-time=: Deletes logs older than this
+ --no-hostname: Leaves out the name of the computer
+ --utc: Shows times in UTC
+ --rotate: Closes the log files and begins new ones
+apt-get: Installs, updates and removes packages on Debian and Ubuntu
+ -y --yes --assume-yes: Answers every question with yes
+ -q --quiet: Says less; twice: only errors
+ -f --fix-broken: Repairs packages that miss others
+ -d --download-only: Only loads the packages, installs nothing
+ -s --simulate --dry-run: Only shows what it would do
+ -m --ignore-missing --fix-missing: Goes on when a package cannot be loaded
+ -t= --target-release=: Takes packages from this release
+ -o= --option=: Sets an option of apt
+ -c= --config-file=: Reads the settings from this file
+ -V --verbose-versions: Shows the versions of the packages
+ --no-install-recommends: Leaves out packages that are only recommended
+ --reinstall: Installs again what is there already
+ --only-upgrade: Updates what is there, installs nothing new
+ --purge: Deletes the settings of removed packages too
+ --allow-downgrades: Allows an older version to be installed
+ --allow-unauthenticated: Allows packages nobody has signed
+ --no-upgrade: Leaves packages that are there as they are
+ --auto-remove --autoremove: Removes packages nobody needs any more
+ install: Installs packages, or updates them
+ remove: Removes packages, but keeps their settings
+ purge: Removes packages and their settings
+ update: Loads the newest list of packages, installs nothing
+ upgrade: Updates all packages, removes none
+ dist-upgrade: Updates all packages, and removes some if it must
+ autoremove auto-remove: Removes packages nobody needs any more
+ clean: Deletes all loaded package files
+ autoclean auto-clean: Deletes loaded package files that are out of date
+ build-dep: Installs what is needed to build a package
+ source: Loads the source code of a package
+ download: Loads a package file into this folder
+ check: Looks for packages that miss others
+ changelog: Shows what changed in a package
+apt: Installs, updates and removes packages on Debian and Ubuntu
+ -y --yes --assume-yes: Answers every question with yes
+ -q --quiet: Says less; twice: only errors
+ -f --fix-broken: Repairs packages that miss others
+ -d --download-only: Only loads the packages, installs nothing
+ -s --simulate --dry-run: Only shows what it would do
+ -t= --target-release=: Takes packages from this release
+ -o= --option=: Sets an option of apt
+ --no-install-recommends: Leaves out packages that are only recommended
+ --reinstall: Installs again what is there already
+ --only-upgrade: Updates what is there, installs nothing new
+ --purge: Deletes the settings of removed packages too
+ --allow-downgrades: Allows an older version to be installed
+ install: Installs packages, or updates them
+ reinstall: Installs packages again
+ remove: Removes packages, but keeps their settings
+ purge: Removes packages and their settings
+ update: Loads the newest list of packages, installs nothing
+ upgrade: Updates all packages, removes none
+ full-upgrade: Updates all packages, and removes some if it must
+ autoremove auto-remove: Removes packages nobody needs any more
+ search: Searches the names and descriptions of packages
+ show: Shows what a package is, its version and what it needs
+ list: Lists packages
+  --installed: Only those that are installed
+  --upgradable --upgradeable: Only those with a newer version
+  -a --all-versions: Shows every version there is
+ policy: Shows which versions there are and which one would be taken
+ edit-sources: Opens the list of package sources
+ clean: Deletes all loaded package files
+ changelog: Shows what changed in a package
+ depends: Shows what a package needs
+ rdepends: Shows which packages need this one
+cd: Goes to another folder
+ -: Goes back to the folder before
+ -P: Takes the real path when the folder is a link
+ -L: Keeps the path as written when the folder is a link, as it does anyway
+pwd: Shows the folder you are in
+ -P: Shows the real path, without links
+ -L: Shows the path as you came here, with links
+echo: Prints its words
+ -n: Does not end the line
+ -e: Reads \n, \t and the like as line end, tab and so on
+ -E: Prints \n, \t and the like as they are
+printf: Prints text in a given form
+ -v=: Puts the text into this variable and prints nothing
+export: Hands variables on to the programs started from here
+ -p: Lists what is handed on
+ -n: No longer hands this variable on
+ -f: Hands on a function
+source .: Runs the commands of a file in this shell
+alias: Gives a command a short name
+unalias: Removes a short name
+ -a: Removes all of them
+unset: Removes a variable or function
+ -v: Only variables
+ -f: Only functions
+set: Changes how the shell behaves
+ -e: Ends the script when a command fails
+ -u: Takes a variable that is not set as a fault
+ -x: Shows each command before it runs
+ -o=: Switches on this option; pipefail: a pipe fails if one part of it does
+ -n: Reads the commands but does not run them
+ -v: Shows each line as it is read
+ -f: Takes * and ? as plain signs
+ -a: Hands every new variable on to the programs started from here
+ -C: Lets > not replace files
+read: Reads a line into variables
+ -r: Takes \ as a plain letter
+ -p=: Shows this text first
+ -s: Does not show what is typed
+ -n=: Stops after this many letters
+ -t=: Gives up after this many seconds
+ -a=: Splits the line into a list with this name
+ -d=: Reads up to this sign, not to the end of the line
+ -u=: Reads from this open file, by number
+shift: Drops the first argument, so the next one takes its place
+exit: Ends the shell or script; 0 means all went well
+return: Ends the function; 0 means all went well
+true: Does nothing and always succeeds
+:: Does nothing and always succeeds
+false: Does nothing and always fails
+type: Tells what a name is: a program, a function or an alias
+ -a: Shows all places where the name is found
+ -t: Says it in one word, such as alias or file
+ -p: Shows only the path of the program
+command: Runs the program with this name, not a function of that name
+ -v: Only shows what would run, or fails if there is nothing
+ -V: Only tells what the name is
+ -p: Looks only in the usual system folders
+eval: Puts its words together and runs them as a command
+exec: Puts another program in the place of this shell
+ -a=: The name the program is told it has
+ -c: Starts it with no variables
+ -l: Starts it as a login shell
+trap: Runs a command when the shell ends or gets a signal
+ -p: Lists what is set
+ -l: Lists the names of the signals
+wait: Waits until programs in the background have ended
+ -n: Waits only for the next one
+jobs: Lists the programs in the background
+ -l: Shows the process numbers too
+ -p: Shows only the process numbers
+ -r: Only those that run
+ -s: Only those that are stopped
+fg: Brings a program to the front
+bg: Lets a stopped program run on in the background
+disown: Lets a program run on when the shell ends
+ -a: All of them
+ -h: Keeps it in the list, but spares it at the end
+umask: Sets which rights new files do not get
+ -S: Shows it as letters
+ulimit: Shows or sets what a program may use
+ -a: Shows all limits
+ -n: How many files may be open
+ -u: How many processes one may have
+ -c: How large a picture of the memory after a crash may be
+ -s: How large the stack may be
+ -v: How much memory one may use
+ -f: How large a file may get
+ -t: How many seconds of processor time
+ -H: The limit that cannot be raised again
+ -S: The limit that can be raised
+history: Lists the commands typed before
+local: Makes a variable that only this function sees
+declare typeset: Makes a variable of a certain kind
+ -a: A list
+ -A: A list with names in place of numbers
+ -i: A whole number
+ -r: Cannot be changed
+ -x: Handed on to the programs started from here
+ -g: Seen outside this function too
+ -p: Shows the kind and the value
+ -f: Shows functions
+ -F: Shows only the names of functions
+readonly: Makes a variable that cannot be changed
+pushd: Goes to a folder and remembers this one
+popd: Goes back to the remembered folder
+break: Leaves the loop
+continue: Goes on with the next turn of the loop
+hash: Remembers where programs are
+ -r: Forgets all of it
+shopt: Switches options of bash
+ -s: Switches on
+ -u: Switches off
+ -q: Prints nothing and only tells whether it is on
+ -p: Shows it in a form to use again
+test [ [[: Checks something about files, texts or numbers
+ -e: This exists
+ -f: This is a file
+ -d: This is a folder
+ -L -h: This is a link
+ -s: This file is not empty
+ -r: You may read this
+ -w: You may write to this
+ -x: You may run this
+ -z: This text is empty
+ -n: This text is not empty
+ -v: This variable is set
+ -p: This is a named pipe
+ -S: This is a socket
+ -b: This is a block device, such as a disk
+ -c: This is a character device, such as a terminal
+ -t: This open file is a terminal
+ -O: This belongs to you
+ -G: This belongs to your group
+ -eq: Both numbers are equal
+ -ne: The numbers differ
+ -lt: The first number is smaller
+ -le: The first number is smaller or equal
+ -gt: The first number is larger
+ -ge: The first number is larger or equal
+ -nt: The first file is newer
+ -ot: The first file is older
+ -ef: Both names are the same file
+ -a: Both must be true
+ -o: One of the two must be true
+bash sh zsh dash: Starts a shell, or runs a script with it
+ -c: Runs the text that follows as commands
+ -e: Ends when a command fails
+ -u: Takes a variable that is not set as a fault
+ -x: Shows each command before it runs
+ -v: Shows each line as it is read
+ -n: Reads the script but does not run it
+ -l --login: Starts as if you had just signed in, with your settings
+ -i: Starts as a shell to type in
+ -s: Reads the commands from its input
+ -o=: Switches on this option
+sleep: Waits, usually this many seconds
+env: Runs a program with other variables, or lists them all
+ -i --ignore-environment: Starts with no variables
+ -u= --unset=: Leaves out this variable
+ -C= --chdir=: Works in this folder
+ -S= --split-string=: Splits this text into several words
+ -0 --null: Lines end with a zero byte
+printenv: Shows variables
+ -0 --null: Lines end with a zero byte
+sudo: Runs a command as administrator or as another user
+ -u= --user=: Runs it as this user
+ -g= --group=: Runs it with this group
+ -i --login: Opens a shell as if that user had signed in
+ -s --shell: Runs it in your own shell
+ -E --preserve-env~: Keeps your variables
+ -H --set-home: Uses the home folder of the other user
+ -n --non-interactive: Never asks for a password
+ -S --stdin: Reads the password from its input
+ -b --background: Runs it in the background
+ -k --reset-timestamp: Asks for the password again next time
+ -K --remove-timestamp: Forgets that the password was given
+ -v --validate: Only keeps the sign-in alive
+ -l --list: Lists what you may do
+ -e --edit: Opens a file in the editor with these rights
+ -A --askpass: Asks for the password in a window
+ -p= --prompt=: The question to ask for the password
+ -D= --chdir=: Works in this folder
+su: Changes to another user
+ -: Starts as if that user had signed in
+ -l --login: Starts as if that user had signed in
+ -c= --command=: Runs only this command
+ -s= --shell=: Uses this shell
+timeout: Ends a command when it takes too long
+ -s= --signal=: Which signal to send
+ -k= --kill-after=: Kills it for good if it still runs this much later
+ -v --verbose: Tells when it sends a signal
+ --preserve-status: Passes on how the command itself ended
+ --foreground: Lets the command use the terminal
+nohup: Lets a program run on when the terminal closes
+nice: Runs a program with less right to the processor
+ -n= --adjustment=: How much less: up to 19
+time: Tells how long a command takes
+ -p: In the plain old form
+ -v --verbose: Shows everything it measured
+ -o= --output=: Writes the times into this file
+ -a --append: Adds to that file
+ -f= --format=: The form of the result
+watch: Runs a command again and again and shows the result
+ -n= --interval=: Seconds between two runs
+ -d --differences: Marks what changed
+ -t --no-title: Leaves out the line at the top
+ -g --chgexit: Ends when the result changes
+ -e --errexit: Stops when the command fails
+ -c --color: Shows colours
+ -b --beep: Beeps when the command fails
+ -x --exec: Runs it without a shell
+arch: Shows the kind of processor
+which: Shows where a program lies
+ -a: Shows all places, not only the first
+date: Shows or sets the date and time
+ -u --utc --universal: In UTC
+ -d= --date=: Shows this time and not now, such as yesterday
+ -R --rfc-email: In the form used in mails
+ -I --iso-8601~: In the form 2026-12-31
+ -s= --set=: Sets the clock
+ --rfc-3339=: In the form 2026-12-31 23:59:59, as exact as asked
+ --reference=: Shows when this file was last changed
+stat: Shows size, rights and times of a file
+ -L --dereference: Looks at what a link points to
+ -c= --format=: Shows only this, such as %s for the size
+ --printf=: Shows only this, and reads \n as a line end
+ --file-system: Shows the disk the file is on
+ --terse: Shows it all in one short line
+file: Tells what kind of file this is
+ -b --brief: Leaves out the file name
+ -L --dereference: Looks at what a link points to
+ -z --uncompress: Looks into packed files
+ -s --special-files: Looks at devices too
+ -k --keep-going: Shows all kinds that fit
+ -f= --files-from=: Reads the names of the files from this file
+ --mime-type: Says it as a MIME type, such as text/plain
+ --mime: Says it as a MIME type with the encoding
+basename: Cuts the folders off a path
+ -a --multiple: Takes several paths
+ -s= --suffix=: Cuts this ending off too
+ -z --zero: Lines end with a zero byte
+dirname: Cuts the file name off a path
+ -z --zero: Lines end with a zero byte
+realpath: Shows the full path; links and .. are resolved
+ -e --canonicalize-existing: Fails when a part of the path does not exist
+ -m --canonicalize-missing: Does not mind parts that do not exist
+ -s --strip --no-symlinks: Leaves links as they are
+ -z --zero: Lines end with a zero byte
+ --relative-to=: Shows the path as seen from this folder
+readlink: Shows where a link points
+ -f --canonicalize: Shows the full path, all links followed
+ -e --canonicalize-existing: Like -f, and fails when a part does not exist
+ -m --canonicalize-missing: Like -f, and does not mind parts that do not exist
+ -n --no-newline: Does not end the line
+mktemp: Makes a temporary file with a new name
+ -d --directory: Makes a folder
+ -u --dry-run: Only prints a name, makes nothing
+ -q --quiet: Says nothing when it fails
+ -p= --tmpdir~: Makes it in this folder
+ --suffix=: Puts this ending on the name
+truncate: Cuts or stretches a file to a size
+ -s= --size=: The size; +1K adds, -1K takes away
+ -c --no-create: Makes no new file
+ -r= --reference=: Takes the size of this file
+dd: Copies raw data, block by block
+ if=: Reads from this file or device
+ of=: Writes to this file or device, over what is there
+ bs=: How much to copy at a time
+ count=: How many blocks to copy
+ skip=: How many blocks to pass over in the source
+ seek=: How many blocks to pass over in the target
+ conv=: How to change the data, such as notrunc or sync
+ status=: What to tell; progress shows how far it is
+ ibs=: How much to read at a time
+ obs=: How much to write at a time
+ iflag=: How to read, such as fullblock
+ oflag=: How to write, such as direct
+sync: Writes what is still in memory to the disk
+diff: Shows how two files or folders differ
+ -u: Shows changes with lines around them, as git does
+ -U= --unified=: Like -u, with this many lines around
+ -c: Shows changes in the older form with lines around them
+ -r --recursive: Compares all folders below, too
+ -q --brief: Only tells which files differ
+ -s --report-identical-files: Tells too which files are the same
+ -N --new-file: Takes a missing file as an empty one
+ -w --ignore-all-space: Ignores all spaces
+ -b --ignore-space-change: Ignores how many spaces there are
+ -B --ignore-blank-lines: Ignores empty lines
+ -i --ignore-case: Takes upper and lower case as the same
+ -y --side-by-side: Shows both files side by side
+ -a --text: Reads binary files as text
+ -x= --exclude=: Leaves out files that match this pattern
+ --color~: When to use colours: always, auto or never
+ --suppress-common-lines: With -y: leaves out equal lines
+ --strip-trailing-cr: Ignores Windows line ends
+cmp: Compares two files byte by byte
+ -s --quiet --silent: Prints nothing, only tells whether they are the same
+ -l --verbose: Lists every byte that differs
+ -n= --bytes=: Compares at most this many bytes
+comm: Compares two sorted files line by line
+ -1: Leaves out lines only in the first file
+ -2: Leaves out lines only in the second file
+ -3: Leaves out lines in both files
+patch: Puts the changes of a diff into files
+ -p= --strip=: How many folders to cut off the paths in the diff
+ -R --reverse: Takes the changes back
+ -i= --input=: Reads the diff from this file
+ -d= --directory=: Works in this folder
+ -o= --output=: Writes the result into this file
+ -N --forward: Skips what has been put in before
+ -b --backup: Keeps the old files
+ -s --quiet --silent: Tells only of errors
+ -f --force: Asks nothing
+ --dry-run: Only tries, changes nothing
+paste: Puts lines of files side by side
+ -d= --delimiters=: The sign between them
+ -s --serial: Makes one long line out of each file
+join: Joins lines of two sorted files that share a value
+ -t=: The sign between two columns
+ -1=: The column to compare in the first file
+ -2=: The column to compare in the second file
+ -a=: Shows also lines without a partner from this file, 1 or 2
+ -v=: Shows only lines without a partner from this file, 1 or 2
+ -o=: Which columns to show
+ -e=: What to write for a missing value
+tac: Prints a file with the last line first
+nl: Numbers the lines of a file
+ -b=: Which lines: a is all, t those that are not empty
+ -w=: How wide the numbers are
+ -s=: The sign between number and line
+ -v=: The first number
+rev: Turns each line around, letter by letter
+column: Puts text into columns
+ -t --table: Makes a table
+ -s= --separator=: The signs between two columns of the input
+fold: Breaks long lines
+ -w= --width=: How long a line may be
+ -s --spaces: Breaks at spaces
+fmt: Breaks text into lines of about the same length
+ -w= --width=: How long a line may be
+ -s --split-only: Breaks long lines, but joins no short ones
+ -u --uniform-spacing: One space between words, two between sentences
+expand: Makes spaces out of tabs
+ -t= --tabs=: How many letters a tab is wide
+split: Cuts a file into pieces
+ -l= --lines=: How many lines each piece gets
+ -b= --bytes=: How large each piece is
+ -a= --suffix-length=: How long the endings of the names are
+ -d: Numbers the pieces, not letters
+ -n= --number=: How many pieces to make
+seq: Prints numbers in a row
+ -s= --separator=: What to write between them
+ -w --equal-width: Makes all equally wide with zeros in front
+ -f= --format=: The form of the numbers
+shuf: Puts lines in a random order
+ -n= --head-count=: How many lines at most
+ -e --echo: Mixes the words of the command
+ -i= --input-range=: Mixes these numbers, such as 1-10
+ -r --repeat: Lets a line come more than once
+ -o= --output=: Writes the result into this file
+base64: Turns data into letters and digits, or back
+ -d --decode: Turns it back
+ -w= --wrap=: How long the lines are; 0 is one line
+ --ignore-garbage: Passes over signs that do not belong there
+md5sum sha1sum sha224sum sha256sum sha384sum sha512sum: Makes check sums of files, or checks them
+ -c --check: Checks files against a list of check sums
+ -z --zero: Lines end with a zero byte
+ --tag: Writes the name of the method too
+ --quiet: Says nothing about files that are right
+ --status: Prints nothing, only tells whether all are right
+ --ignore-missing: Passes over files that are not there
+xxd: Shows bytes as hex numbers
+ -r: Turns hex numbers back into bytes
+ -p: Only the hex numbers in a row
+ -l=: How many bytes to show
+ -s=: Where to begin
+ -c=: How many bytes in a line
+ -g=: How many bytes in a group
+ -i: Writes it as C code
+ -b: Shows bits
+ -u: Uses capital letters
+od: Shows bytes as numbers
+ -c: Shows letters
+ -x: Shows hex numbers, two bytes each
+ -A=: How to write the position: d, o, x or n for none
+ -t=: The form, such as x1 for single hex bytes
+ -N=: How many bytes to show
+ -j=: How many bytes to pass over first
+ -v: Writes equal lines too, not *
+hexdump: Shows bytes as hex numbers
+ -C --canonical: With the letters beside them
+ -n= --length=: How many bytes to show
+ -s= --skip=: How many bytes to pass over first
+ -v --no-squeezing: Writes equal lines too, not *
+strings: Finds readable text in a binary file
+ -n= --bytes=: How long a text must be
+ -a --all: Looks through the whole file
+ -t= --radix=: Shows the position: d, o or x
+gzip gunzip: Packs files as .gz, or unpacks them
+ -d --decompress --uncompress: Unpacks
+ -k --keep: Keeps the old file
+ -c --stdout --to-stdout: Prints the result and leaves the file alone
+ -r --recursive: Goes through all folders below
+ -f --force: Replaces files that are already there
+ -l --list: Shows how large the files are, packed and unpacked
+ -t --test: Checks whether the packed file is whole
+ -v --verbose: Tells how much each file shrank
+ -q --quiet: Leaves out warnings
+ -n --no-name: Does not keep the old name and time
+ -N --name: Keeps or brings back the old name and time
+ -S= --suffix=: Uses this ending in place of .gz
+ -1 --fast: Packs quickly, but less
+ -2 -3 -4 -5 -6 -7 -8: How hard to pack: 1 is quick, 9 is small
+ -9 --best: Packs as small as it can
+zcat: Prints a .gz file unpacked
+xz unxz: Packs files as .xz, or unpacks them
+ -z --compress: Packs
+ -d --decompress --uncompress: Unpacks
+ -k --keep: Keeps the old file
+ -c --stdout --to-stdout: Prints the result and leaves the file alone
+ -f --force: Replaces files that are already there
+ -l --list: Shows how large the files are, packed and unpacked
+ -t --test: Checks whether the packed file is whole
+ -v --verbose: Tells how far it is
+ -q --quiet: Leaves out warnings
+ -e --extreme: Tries harder to pack small, and takes longer
+ -T= --threads=: How many processors to use; 0 is all
+ -0 -1 -2 -3 -4 -5 -6 -7 -8 -9: How hard to pack: 0 is quick, 9 is small
+bzip2 bunzip2: Packs files as .bz2, or unpacks them
+ -z --compress: Packs
+ -d --decompress: Unpacks
+ -k --keep: Keeps the old file
+ -c --stdout: Prints the result and leaves the file alone
+ -f --force: Replaces files that are already there
+ -t --test: Checks whether the packed file is whole
+ -v --verbose: Tells how much each file shrank
+ -q --quiet: Leaves out warnings
+ -1 -2 -3 -4 -5 -6 -7 -8 -9: How much to pack at a time: 1 is little, 9 is most
+zstd unzstd: Packs files as .zst, or unpacks them
+ -d --decompress --uncompress: Unpacks
+ -z --compress: Packs
+ -k --keep: Keeps the old file
+ -c --stdout: Prints the result and leaves the file alone
+ -f --force: Replaces files that are already there
+ -o=: Writes the result into this file
+ -r: Goes through all folders below
+ -t --test: Checks whether the packed file is whole
+ -l --list: Shows how large the files are, packed and unpacked
+ -q --quiet: Says less
+ -v --verbose: Says more
+ -T=: How many processors to use; 0 is all
+ --rm: Deletes the old file when it is done
+ --ultra: Allows the strongest levels, 20 to 22
+less: Shows text page by page
+ -N --LINE-NUMBERS: Numbers the lines
+ -S --chop-long-lines: Cuts long lines off and does not break them
+ -R --RAW-CONTROL-CHARS: Shows colours
+ -F --quit-if-one-screen: Ends at once when all fits on one page
+ -X --no-init: Leaves the text on the screen at the end
+ -i --ignore-case: Searches without a look at case, unless you type capitals
+ -I --IGNORE-CASE: Searches without a look at case
+ -E --QUIT-AT-EOF: Ends when it comes to the end
+ -g --hilite-search: Marks only the match you are at
+ -s --squeeze-blank-lines: Makes one empty line out of several
+ -p= --pattern=: Begins at the first match of this
+man: Shows the manual of a command
+ -k --apropos: Searches the short descriptions
+ -f --whatis: Shows only the short description
+ -a --all: Shows all pages with this name, one after another
+ -w --where --path --location: Shows where the page lies
+top: Shows the running processes and keeps the list up to date
+ -b --batch: Prints lists one below the other, for files and pipes
+ -o= --sort-override=: Which column to sort by
+ -p= --pid=: Shows only these process numbers
+ -H --threads-show: Shows threads, not only processes
+free: Shows how much memory is in use
+ -h --human: Writes sizes as 234Mi or 2Gi
+ -b --bytes: Counts in bytes
+ -k --kibi: Counts in blocks of 1024 bytes
+ -m --mebi: Counts in MB
+ -g --gibi: Counts in GB
+ -t --total: Adds memory and swap together
+ -s= --seconds=: Shows it again every so many seconds
+ -c= --count=: How many times to show it
+ -w --wide: Shows buffers and cache in two columns
+ --si: Counts by 1000, not by 1024
+uptime: Shows how long the computer has been on, and how busy it is
+ -p --pretty: Only how long, in words
+ -s --since: Shows since when
+id: Shows who you are, and your groups
+ -u --user: Only the number of the user
+ -g --group: Only the number of the main group
+ -G --groups: Only the numbers of all groups
+ -n --name: The name and not the number
+ -r --real: Who started it, not whose rights it has
+whoami: Shows your user name
+groups: Shows the groups a user is in
+who: Shows who is signed in
+uname: Shows what system this is
+ -a --all: Shows everything
+ -s --kernel-name: The name of the kernel, such as Linux
+ -r --kernel-release: The version of the kernel
+ -m --machine: The kind of processor, such as x86_64
+ -n --nodename: The name of the computer
+ -v --kernel-version: When the kernel was built
+ -o --operating-system: The name of the system
+hostname: Shows the name of the computer
+ -s --short: Without what follows the first dot
+ -f --fqdn --long: The full name with its domain
+ -i --ip-address: The address that belongs to the name
+ -I --all-ip-addresses: All addresses of this computer
+nproc: Shows how many processors there are
+ --all: Counts those too that may not be used now
+ --ignore=: Leaves out this many
+lsof: Lists open files and network connections, and who has them open
+ -i~: Only network connections; :8080 is this port
+ -p=: Only this process
+ -u=: Only this user
+ -c=: Only programs whose name begins so
+ -t: Shows only the process numbers
+ -n: Shows addresses, not names of computers
+ -P: Shows port numbers, not names
+ -a: All conditions must hold, not only one
+ -U: Only Unix sockets
+ -s~: Shows sizes; with a value such as TCP:LISTEN only that state
+ -d=: Only these file numbers
+ss: Lists network connections
+ -t --tcp: Only TCP
+ -u --udp: Only UDP
+ -x --unix: Only Unix sockets
+ -l --listening: Only ports that wait for a connection
+ -a --all: Those that wait and those that are connected
+ -n --numeric: Shows port numbers, not names
+ -p --processes: Shows which process it is
+ -s --summary: Only a short count
+ -4 --ipv4: Only IPv4
+ -6 --ipv6: Only IPv6
+ -e --extended: Shows more about each
+ -i --info: Shows how TCP is doing inside
+ -o --options: Shows the timers
+ -m --memory: Shows how much memory each takes
+ -r --resolve: Looks up the names of the computers
+ -H --no-header: Leaves out the line with the column names
+ip: Shows and changes network devices, addresses and routes
+ -4: Only IPv4
+ -6: Only IPv6
+ -s -stats -statistics: Shows more numbers
+ -d -details: Shows more about each
+ -br -brief: Shows it short, as a table
+ -c -color: Uses colours
+ -j -json: Prints JSON
+ -p -pretty: Prints JSON easy to read
+ -o -oneline: One line for each
+ -n= -netns=: In this network namespace
+ address addr a: Addresses of this computer
+ link l: Network devices
+ route r: Which way packets go
+ neighbour neighbor neigh n: Computers close by, with their hardware address
+ rule: Rules that choose a table of routes
+ netns: Network namespaces
+ping: Checks whether another computer answers, and how fast
+ -c=: How many times to ask
+ -i=: Seconds between two questions
+ -s=: How large each question is, in bytes
+ -q: Shows only the result at the end
+ -n: Shows addresses, not names
+ -w=: Ends after this many seconds
+ -f: Asks as fast as it can
+ -4: Uses only IPv4
+ -6: Uses only IPv6
+nc netcat: Sends and receives raw data over the network
+ -l: Waits for a connection
+ -p=: The port on this side
+ -v: Tells what it does
+ -z: Only checks whether the port is open
+ -w=: Gives up after this many seconds
+ -u: Uses UDP, not TCP
+ -n: Looks up no names
+ -k: Goes on waiting after a connection has ended
+ -U: Uses a Unix socket
+ -4: Uses only IPv4
+ -6: Uses only IPv6
+mount: Makes a disk or folder available at a path
+ -t= --types=: The kind of file system
+ -o= --options=: Options, such as ro for reading only
+ -a --all: Mounts all that is listed in /etc/fstab
+ -r --read-only: For reading only
+ -v --verbose: Tells what it does
+ --bind: Shows a folder at a second place
+umount: Takes a disk or folder off its path
+ -f --force: Even when it does not answer
+ -l --lazy: Takes it off now, and cleans up when nobody uses it any more
+ -a --all: Takes off all of them
+ -v --verbose: Tells what it does
+ -R --recursive: Takes off all below it too
+lsblk: Lists disks and their parts
+ -f --fs: Shows the file systems
+ -o= --output=: Which columns to show
+ -a --all: Shows empty devices too
+ -p --paths: Shows full paths
+ -n --noheadings: Leaves out the line with the column names
+ -d --nodeps: Leaves out the parts of the disks
+ -b --bytes: Shows sizes in bytes
+ -l --list: As a list, not as a tree
+ -J --json: Prints JSON
+dmesg: Shows the messages of the kernel
+ -w --follow: Keeps running and shows new ones
+ -T --ctime: Shows dates that can be read
+ -H --human: Shows it page by page with colours
+ -k --kernel: Only messages of the kernel itself
+ -l= --level=: Only messages this serious, such as err
+ -C --clear: Deletes the messages
+ -c --read-clear: Shows the messages, then deletes them
+crontab: Sets commands that run at fixed times
+ -e: Opens the list in the editor
+ -l: Shows the list
+ -r: Deletes the whole list
+ -u=: The list of this user
+install: Copies files and sets their rights
+ -m= --mode=: The rights of the new file
+ -o= --owner=: The owner of the new file
+ -g= --group=: The group of the new file
+ -d --directory: Makes folders
+ -s --strip: Takes out what only helps to find faults in a program
+ -v --verbose: Names each file
+usermod: Changes a user
+ -a --append: With -G: adds the groups and keeps the old ones
+ -G= --groups=: The groups the user is in
+ -g= --gid=: The main group
+ -s= --shell=: The shell the user gets
+ -d= --home=: The home folder
+ -m --move-home: With -d: moves the files there too
+ -l= --login=: The new name
+ -L --lock: Locks the password
+ -U --unlock: Unlocks the password
+ -u= --uid=: The number of the user
+useradd: Makes a new user
+ -m --create-home: Makes the home folder too
+ -M --no-create-home: Makes no home folder
+ -s= --shell=: The shell the user gets
+ -G= --groups=: More groups the user is in
+ -g= --gid=: The main group
+ -d= --home-dir=: The home folder
+ -u= --uid=: The number of the user
+ -r --system: Makes a user for a service
+ -c= --comment=: A note, often the full name
+userdel: Deletes a user
+ -r --remove: Deletes the home folder and the mail too
+ -f --force: Even when the user is signed in
+systemctl: Starts, stops and checks services
+ --user: The services of your user
+ --system: The services of the system
+ --now: With enable, disable and mask: starts or stops it at once
+ -a --all: Shows those too that are not running
+ -l --full: Shows long names and lines whole
+ -t= --type=: Only this kind, such as service or timer
+ -p= --property=: Shows only this property
+ -n= --lines=: How many lines of the log to show
+ -q --quiet: Prints nothing
+ -f --force: Does it by force
+ -H= --host=: On this other computer
+ -M= --machine=: In this container
+ --failed: Only those that failed
+ --state=: Only those in this state
+ --no-pager: Prints everything at once, without scrolling
+ --no-block: Does not wait until it is done
+ start: Starts a service
+ stop: Stops a service
+ restart: Stops a service and starts it again
+ try-restart: Starts it again, but only if it runs
+ reload: Lets a service read its settings again, without a stop
+ reload-or-restart: Lets it read its settings again, or restarts it if it cannot
+ status: Shows how a service is doing and its last messages
+ enable: Starts a service each time the computer starts
+ disable: No longer starts it with the computer
+ reenable: Disables it and enables it again
+ mask: Makes it impossible to start a service
+ unmask: Allows it to be started again
+ is-active: Tells whether it runs
+ is-enabled: Tells whether it starts with the computer
+ is-failed: Tells whether it failed
+ daemon-reload: Reads the files of all services again
+ list-units: Lists what is loaded
+ list-unit-files: Lists all that are installed
+ list-timers: Lists what runs at fixed times
+ cat: Shows the files of a service
+ show: Shows all properties of a service
+ edit: Changes the settings of a service in the editor
+ kill: Sends a signal to a service
+ reset-failed: Forgets that it failed
+ poweroff: Switches the computer off
+ reboot: Starts the computer again
+ suspend: Sends the computer to sleep
+dpkg: Installs and looks at single package files on Debian and Ubuntu
+ -i --install: Installs this package file
+ -r --remove: Removes a package, but keeps its settings
+ -P --purge: Removes a package and its settings
+ -l --list: Lists packages
+ -L --listfiles: Lists the files a package has put on the disk
+ -S --search: Finds the package a file belongs to
+ -s --status: Shows whether a package is installed, and what it is
+ -c --contents: Lists the files in a package file
+ -I --info: Shows what a package file is
+ --configure: Finishes packages that are only half set up
+ --print-architecture: Shows the kind of processor packages are for
+ --add-architecture: Allows packages for another kind of processor
+ --get-selections: Lists packages and what is planned for them
+apt-cache: Searches the list of packages
+ search: Searches the names and descriptions of packages
+ show: Shows what a package is, its version and what it needs
+ policy: Shows which versions there are and which one would be taken
+ depends: Shows what a package needs
+ rdepends: Shows which packages need this one
+ madison: Shows all versions as a table
+sysctl: Shows or changes settings of the kernel
+ -a --all: Shows all of them
+ -n --values: Shows only the value
+ -w --write: Changes a setting
+ -p --load: Reads settings from a file
+shutdown: Switches the computer off
+ -h: Switches it off
+ -r --reboot: Starts it again
+ -c: Takes back a planned shutdown
+strace: Shows what a program asks of the kernel
+ -f --follow-forks: Follows the programs it starts too
+ -p= --attach=: Looks at a process that already runs
+ -e=: Shows only these calls
+ -o= --output=: Writes it into this file
+ -c --summary-only: Only counts the calls
+ -s= --string-limit=: How much of each text to show
+ -t: Shows the time of each line
+ -T: Shows how long each call took
+ -y: Shows the paths of open files
+clear: Empties the screen
+tty: Shows the name of your terminal
+stty: Changes how the terminal behaves
+yes: Prints y without an end, to answer questions
++git: Keeps the history of a project and shares it with others
+ log: Shows the commits, newest first
+  -#: Shows this many commits
+  -n= --max-count=: How many commits to show
+  --graph: Draws how the branches run
+  --all: Shows all branches
+  --since= --after=: Only commits after this date
+  --until= --before=: Only commits before this date
+  -S=: Only commits that add or remove this text
+  -G=: Only commits with a changed line that matches this pattern
+  --name-only: Names the changed files
+  --name-status: Names the changed files and how each changed
+  --reverse: Oldest first
+  --no-merges: Leaves out merges
+  --format~ --pretty~: The form of each commit
+  --decorate: Shows branches and tags
+  --first-parent: Follows only the main line of merges
+ rev-parse: Finds the commit or path behind a name
+  --show-toplevel: Shows the top folder of the repository
+  --abbrev-ref: Shows the short name of a branch
+  --short: Shows a short number of the commit
+  --verify: Fails if the name does not exist
+ blame: Shows who last changed each line
+ push: Sends your commits to another repository
+  -f --force: Replaces the commits over there, even those you do not have
+  -u --set-upstream: Remembers this branch over there for later pulls and pushes
+  --follow-tags: Sends the annotated tags that belong to the commits too
+  --force-with-lease~: Like --force, but not when somebody has added commits you have not seen
+ clean: Deletes files that git does not know
+  -d: Deletes such folders too
+  -f --force: Really deletes; without it git usually refuses
+  -n --dry-run: Only shows what it would delete
+  -x: Deletes ignored files too
+  -X: Deletes only ignored files
+ clone: Copies a repository to this computer
+  -b= --branch=: The branch or tag to start with
+ merge: Brings the commits of another branch into this one
+  --no-commit: Merges, but leaves the commit to you
+  --ff: Makes a merge commit only when it needs one
+ rebase: Puts your commits on top of another state
+  --autosquash: Joins commits marked fixup! or squash! with those they belong to
+ commit: Saves the staged changes in the history
+  -u~ --untracked-files~: Shows files that git does not know
+ show: Shows a commit and what it changed
+  --stat: Shows how many lines changed in each file
+  --name-only: Names the changed files
+  --name-status: Names the changed files and how each changed
+  --format~ --pretty~: The form of the commit
+ fetch: Loads new commits, but changes none of your files
+  -t --tags: Loads all tags too
++kubectl: Controls a Kubernetes cluster
+ apply: Makes the cluster match a file
+  -f= --filename=: The file, folder or address to read
+  -k= --kustomize=: The folder with a kustomization file
++jq: Reads and changes JSON
+ -c --compact-output: Writes each result on one line
+ -e --exit-status: Fails when the last result is false or null
++make: Builds what a Makefile describes
+ -j~ --jobs~: How many steps to run at the same time
++pytest: Runs the tests of a Python project
++playwright: Tests web pages in real browsers

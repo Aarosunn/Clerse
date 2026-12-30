@@ -55,6 +55,16 @@ On 25 Dec 2026 a test of new drawing code hung the laptop's Intel chip, and the 
 
 `dev/scripts/test/gpu-guard.sh` checks all this without a chip. Not guarded: `tools/observe.sh` and `just run`, which open the app on your own desktop.
 
+## The words about commands
+
+`derive/command_words.rs` in `crates/clerse-ui` tells in one line what a part of a shell command does, without a network. Nothing in the app shows it yet.
+
+- Our own words are in `command_words/own.txt`, for the basic Unix commands and for gaps in the other list. Each flag was checked against its manual on Linux, except the two of `kubectl apply`. One that means something else on macOS is left out. A command that stands there without a `+` is told from there alone.
+- All others come from Fig's list (MIT, `theme/assets/commands.LICENSE`), packed into `theme/assets/commands.bin` by `dev/scripts/tools/pack-commands.py`.
+- Both are written alike: `names: text`, one space deeper for what belongs to the line above. `-n=` needs a value, `-i~` may have one attached, `-#` is a number, `'x` is a letter without a dash in the first word (`tar xzf`), and `i >install` has all that `install` has. What stands below `+git` in `own.txt` goes before Fig's words and does not replace the rest.
+- Fig does not say which flags have a value. `command_words/values.rs` does, for the commands whose flags people write in one (`-am`) or that start another program (`docker run`). It must name every letter with a value: `-XPOST` would be read as five flags otherwise.
+- What neither knows stays unsaid, and so do the words of a program that another one starts: the `-l` in `docker run image ls -l`.
+
 ## The terminal engine
 
 `crates/clerse-term` links `libghostty-vt` 1.1.0, a C library written in Zig. It is not part of the workspace, because GitHub's machines have no Zig: `cargo build` and `just check` leave it out. It needs [Zig](https://ziglang.org/download/) 0.17.x in `PATH`, and `curl` and `tar`.
@@ -98,7 +108,7 @@ cargo clippy --manifest-path crates/clerse-term/Cargo.toml --all-targets -- -D w
 | `crates/clerse-ui` | The window (GPUI, program `clerse`), one folder per feature. State logic is kept apart from drawing so that it can be unit tested. |
 | `crates/clerse-math` | Math that is typed and drawn inside a text: what a key changes, reading and writing LaTeX, and where each sign and the cursor go. In an open bracket of a formula every key belongs to the formula, words too, until the bracket is closed or a new line, a backtick or a dollar ends it; the switch gives the typed text back. Between two dollar signs, as in code, no formula begins: a formula there turns back into the letters that were typed. It knows no window and no app; it holds the font STIX Two Math. |
 | `crates/clerse-shells` | One shell in a pseudo terminal of its own: open, type, read, resize, close, hear its end, ask whether something runs in it. Raw bytes only; it knows neither the daemon nor the app. Nothing uses it yet; see [The shells of the terminal](#the-shells-of-the-terminal). The design is [TERMINAL.md](spec/TERMINAL.md). |
-| `crates/clerse-term` | The terminal engine: takes the bytes a shell prints and gives the rows of the screen, which of them changed, the history, the last command with its output, the answers for the program, and the bytes it gets for keys, pastes, the mouse and focus, with Ghostty's `libghostty-vt`. Nothing uses it yet; see [The terminal engine](#the-terminal-engine). |
+| `crates/clerse-term` | The terminal engine: takes the bytes a shell prints and gives the rows of the screen, which of them changed, the history, the last command with its output, the selected text, what a chat takes of it all, the answers for the program, and the bytes it gets for keys, pastes, the mouse and focus, with Ghostty's `libghostty-vt`. Nothing uses it yet; see [The terminal engine](#the-terminal-engine). |
 | `crates/clerse-ui/theme` | Design tokens, bundled Geist fonts, components, shape painters. Formulas in replies: before Markdown reads the text, `src/markdown/formulas.rs` of `clerse-ui` puts a heading of the same length in the place of each one, and `reply_formula.rs` here draws them with RaTeX. |
 | `crates/vendor/gpui-0.3` | What the app is built with: gpui 0.3.0, its Linux part, its renderer over wgpu, and wgpu-hal, with our patches (`CLERSE.md` there; state: `docs/status/gpui-0.3.md`). |
 | `crates/vendor/{gpui,taffy,blade-graphics}` | Not used any more, kept as the way back: gpui 0.2.2, its layout engine taffy 0.9.0 and what it draws through, blade-graphics 0.7.1, with a few patches, listed in the `CLERSE.md` of each. |

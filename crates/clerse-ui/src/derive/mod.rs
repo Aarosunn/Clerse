@@ -1050,6 +1050,7 @@ mod attempts;
 #[cfg(test)]
 mod cleared_tests;
 pub mod command;
+pub mod command_words;
 #[cfg(test)]
 mod compacted_tests;
 mod context;

@@ -4,6 +4,7 @@ use std::ffi::{c_int, c_void};
 use std::fmt;
 use std::marker::PhantomData;
 use std::mem::offset_of;
+use std::ops::Range;
 use std::ptr;
 use std::rc::Rc;
 use std::slice;
@@ -11,6 +12,7 @@ use std::slice;
 mod input;
 
 use crate::screen::{self, Color, Command, Cursor, CursorShape, Row, Screen, Size, Style, Width};
+use crate::taken::{BothEnds, Place, Taken, command_line, lossy, printable};
 
 const MOST_BYTES_OF_ANSWERS: usize = 64 * 1024;
 
@@ -26,6 +28,7 @@ impl fmt::Display for EngineError {
 impl std::error::Error for EngineError {}
 
 pub struct Terminal {
+    selection: Option<Selection>,
     prompt: Option<Edge>,
     last_command: Option<MarkedCommand>,
     drawn_cells: Owned<RawCells>,
@@ -59,6 +62,17 @@ struct MarkedCommand {
 struct Edge {
     cell: Owned<RawTrackedPlace>,
     is_behind_cell: bool,
+}
+
+struct Selection {
+    first: Owned<RawTrackedPlace>,
+    last: Owned<RawTrackedPlace>,
+}
+
+struct KnownRun {
+    text: String,
+    output_start: RawPlace,
+    output_end: RawPlace,
 }
 
 impl Terminal {
@@ -96,6 +110,7 @@ impl Terminal {
                 ghostty_render_state_row_cells_new(None, raw)
             })?,
             screen: Screen::default(),
+            selection: None,
             prompt: None,
             last_command: None,
         })
@@ -103,6 +118,10 @@ impl Terminal {
 
     #[must_use = "the program waits for these bytes"]
     pub fn write(&mut self, printed: &[u8]) -> Vec<u8> {
+        self.watching_the_selection(GHOSTTY_POINT_TAG_ACTIVE, |terminal| terminal.print(printed))
+    }
+
+    fn print(&mut self, printed: &[u8]) -> Vec<u8> {
         let mut rest = printed;
         loop {
             let mut stop = RawStop {
@@ -130,13 +149,10 @@ impl Terminal {
     #[must_use = "the program waits for these bytes"]
     pub fn resize(&mut self, size: Size) -> Result<Vec<u8>, EngineError> {
         let Size { columns, rows } = size;
-        check(ghostty_terminal_resize(
-            self.raw.as_mut(),
-            columns,
-            rows,
-            0,
-            0,
-        ))?;
+        self.watching_the_selection(GHOSTTY_POINT_TAG_SCREEN, |terminal| {
+            let raw = terminal.raw.as_mut();
+            check(ghostty_terminal_resize(raw, columns, rows, 0, 0))
+        })?;
         Ok(self.told.answers.take())
     }
 
@@ -201,7 +217,213 @@ impl Terminal {
         }))
     }
 
+    pub fn select(&mut self, from: Place, to: Place) -> Result<(), EngineError> {
+        let (from, to) = (self.place_in_sight(from)?, self.place_in_sight(to)?);
+        self.select_found(Some(if to < from { (to, from) } else { (from, to) }))
+    }
+
+    pub fn select_word(&mut self, at: Place) -> Result<(), EngineError> {
+        let options = RawWordOptions {
+            size: size_of::<RawWordOptions>(),
+            r#ref: self.grid_ref(GHOSTTY_POINT_TAG_VIEWPORT, at.into())?,
+            boundary_codepoints: ptr::null(),
+            boundary_codepoints_len: 0,
+        };
+        let word = self.find(|raw, found| ghostty_terminal_select_word(raw, &options, found))?;
+        self.select_found(word)
+    }
+
+    pub fn select_line(&mut self, at: Place) -> Result<(), EngineError> {
+        let options = RawLineOptions {
+            size: size_of::<RawLineOptions>(),
+            r#ref: self.grid_ref(GHOSTTY_POINT_TAG_VIEWPORT, at.into())?,
+            whitespace: &0,
+            whitespace_len: 0,
+            semantic_prompt_boundary: 0,
+        };
+        let line = self.find(|raw, found| ghostty_terminal_select_line(raw, &options, found))?;
+        self.select_found(line.map(|(first, last)| (RawPlace { x: 0, ..first }, last)))
+    }
+
+    pub fn unselect(&mut self) {
+        self.selection = None;
+    }
+
+    pub fn selected_columns(&self) -> Result<Vec<Range<u16>>, EngineError> {
+        let raw = self.raw.as_ptr();
+        let columns = GHOSTTY_TERMINAL_DATA_COLS.get(raw)?;
+        let mut rows = vec![0..0; GHOSTTY_TERMINAL_DATA_ROWS.get(raw)?.into()];
+        if let Some((first, last)) = self.selected_places()? {
+            let top = self.place_in_sight(Place { column: 0, row: 0 })?;
+            for (y, selected) in (top.y..).zip(&mut rows) {
+                if (first.y..=last.y).contains(&y) {
+                    let start = if y == first.y { first.x } else { 0 };
+                    let end = if y == last.y { last.x + 1 } else { columns };
+                    *selected = start..end;
+                }
+            }
+        }
+        Ok(rows)
+    }
+
+    pub fn selected_text(&self) -> Result<Option<String>, EngineError> {
+        let places = self.selected_places()?;
+        let text = places.map(|(first, last)| self.text_of(first, last));
+        Ok(text.transpose()?.map(|text| printable(&text)))
+    }
+
+    pub fn take(&self, most_bytes: usize) -> Result<Option<Taken>, EngineError> {
+        let (name, (first, last)) = if let Some(selected) = self.selected_places()? {
+            ("Selection", selected)
+        } else if let Some(run) = self.last_run()?
+            && let typed = printable(&run.text)
+            && !typed.trim().is_empty()
+        {
+            return self.take_command(&typed, &run, most_bytes);
+        } else {
+            ("Screen", self.places_in_sight()?)
+        };
+        let taken = self.both_ends_of(first, last, most_bytes)?.taken(name);
+        Ok(taken.filter(|taken| !taken.text.is_empty()))
+    }
+
+    fn take_command(
+        &self,
+        typed: &str,
+        run: &KnownRun,
+        most_bytes: usize,
+    ) -> Result<Option<Taken>, EngineError> {
+        let Some(line) = command_line(typed, most_bytes / 2) else {
+            return Ok(None);
+        };
+        let room = most_bytes - line.len() - 1;
+        let output = self.both_ends_between(run.output_start, run.output_end, room)?;
+        Ok(output.taken(typed).map(|output| output.below(&line)))
+    }
+
+    fn places_in_sight(&self) -> Result<(RawPlace, RawPlace), EngineError> {
+        let raw = self.raw.as_ptr();
+        let first = Place { column: 0, row: 0 };
+        let last = Place {
+            column: GHOSTTY_TERMINAL_DATA_COLS.get(raw)? - 1,
+            row: GHOSTTY_TERMINAL_DATA_ROWS.get(raw)? - 1,
+        };
+        Ok((self.place_in_sight(first)?, self.place_in_sight(last)?))
+    }
+
+    fn find(
+        &self,
+        find: impl FnOnce(Option<&RawTerminal>, &mut RawSelection) -> c_int,
+    ) -> Result<Option<(RawPlace, RawPlace)>, EngineError> {
+        let mut found = RawSelection::default();
+        match find(self.raw.as_ref(), &mut found) {
+            GHOSTTY_NO_VALUE => Ok(None),
+            result => {
+                check(result)?;
+                let (first, last) = (self.place_of(&found.start)?, self.place_of(&found.end)?);
+                Ok(Some((first, last)))
+            }
+        }
+    }
+
+    fn select_found(&mut self, found: Option<(RawPlace, RawPlace)>) -> Result<(), EngineError> {
+        self.selection = match found {
+            Some((first, last)) => self.selection_of_text(first, last)?,
+            None => None,
+        };
+        Ok(())
+    }
+
+    fn selection_of_text(
+        &self,
+        mut first: RawPlace,
+        mut last: RawPlace,
+    ) -> Result<Option<Selection>, EngineError> {
+        let columns = GHOSTTY_TERMINAL_DATA_COLS.get(self.raw.as_ptr())?;
+        if self.width(first)? == GHOSTTY_CELL_WIDE_SPACER_TAIL {
+            first.x -= 1;
+        }
+        while self.is_blank(last)? {
+            last = match last {
+                _ if last == first => return Ok(None),
+                RawPlace { x: 0, y } => RawPlace {
+                    x: columns - 1,
+                    y: y - 1,
+                },
+                RawPlace { x, y } => RawPlace { x: x - 1, y },
+            };
+        }
+        if self.width(last)? == GHOSTTY_CELL_WIDE_WIDE {
+            last.x += 1;
+        }
+        while self.is_blank_from(first, columns)? {
+            first = RawPlace {
+                x: 0,
+                y: first.y + 1,
+            };
+        }
+        Ok(Some(Selection {
+            first: self.track(GHOSTTY_POINT_TAG_SCREEN, first)?,
+            last: self.track(GHOSTTY_POINT_TAG_SCREEN, last)?,
+        }))
+    }
+
+    fn selected_places(&self) -> Result<Option<(RawPlace, RawPlace)>, EngineError> {
+        let Some(Selection { first, last }) = &self.selection else {
+            return Ok(None);
+        };
+        Ok(first.place()?.zip(last.place()?))
+    }
+
+    fn watching_the_selection<T>(
+        &mut self,
+        changeable: c_int,
+        change: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        if self.selection.is_none() {
+            return change(self);
+        }
+        let top = self.track(changeable, RawPlace::default());
+        let seen = |terminal: &Self| terminal.selected_from(top.as_ref().ok()?).ok()?;
+        let before = seen(self);
+        let changed = change(self);
+        if seen(self) != before {
+            self.selection = None;
+        }
+        changed
+    }
+
+    fn selected_from(
+        &self,
+        top: &Owned<RawTrackedPlace>,
+    ) -> Result<Option<(c_int, String)>, EngineError> {
+        let Some((first, last)) = self.selected_places()? else {
+            return Ok(None);
+        };
+        let first = match top.place()? {
+            Some(top) if first < top => top,
+            _ => first,
+        };
+        let text = if last < first {
+            String::new()
+        } else {
+            self.text_of(first, last)?
+        };
+        Ok(Some((self.active_screen()?, text)))
+    }
+
     pub fn last_command(&self) -> Result<Option<Command>, EngineError> {
+        let Some(run) = self.last_run()? else {
+            return Ok(None);
+        };
+        let output = self.both_ends_between(run.output_start, run.output_end, usize::MAX)?;
+        Ok(Some(Command {
+            text: run.text,
+            output: output.whole(),
+        }))
+    }
+
+    fn last_run(&self) -> Result<Option<KnownRun>, EngineError> {
         let Some(command) = &self.last_command else {
             return Ok(None);
         };
@@ -226,8 +448,11 @@ impl Terminal {
         if text.is_empty() {
             return Ok(None);
         }
-        let output = self.text_between(start, end)?;
-        Ok(Some(Command { text, output }))
+        Ok(Some(KnownRun {
+            text,
+            output_start: start,
+            output_end: end,
+        }))
     }
 
     fn remember(&mut self, mark: ShellMark) -> Result<(), EngineError> {
@@ -285,8 +510,11 @@ impl Terminal {
     }
 
     fn is_on_alternate_screen(&self) -> Result<bool, EngineError> {
-        let screen = GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN.get(self.raw.as_ptr())?;
-        Ok(screen != GHOSTTY_TERMINAL_SCREEN_PRIMARY)
+        Ok(self.active_screen()? != GHOSTTY_TERMINAL_SCREEN_PRIMARY)
+    }
+
+    fn active_screen(&self) -> Result<c_int, EngineError> {
+        GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN.get(self.raw.as_ptr())
     }
 
     fn edge_at_cursor(&self) -> Result<Edge, EngineError> {
@@ -295,18 +523,22 @@ impl Terminal {
             x: GHOSTTY_TERMINAL_DATA_CURSOR_X.get(raw)?,
             y: GHOSTTY_TERMINAL_DATA_CURSOR_Y.get(raw)?.into(),
         };
-        let point = RawPoint::new(GHOSTTY_POINT_TAG_ACTIVE, cursor);
         Ok(Edge {
-            cell: Owned::new(ghostty_tracked_grid_ref_free, |cell| {
-                ghostty_terminal_grid_ref_track(self.raw.as_ref(), point, cell)
-            })?,
+            cell: self.track(GHOSTTY_POINT_TAG_ACTIVE, cursor)?,
             is_behind_cell: GHOSTTY_TERMINAL_DATA_CURSOR_PENDING_WRAP.get(raw)? != 0,
         })
     }
 
-    fn grid_ref(&self, place: RawPlace) -> Result<RawGridRef, EngineError> {
+    fn track(&self, tag: c_int, place: RawPlace) -> Result<Owned<RawTrackedPlace>, EngineError> {
+        let point = RawPoint::new(tag, place);
+        Owned::new(ghostty_tracked_grid_ref_free, |cell| {
+            ghostty_terminal_grid_ref_track(self.raw.as_ref(), point, cell)
+        })
+    }
+
+    fn grid_ref(&self, tag: c_int, place: RawPlace) -> Result<RawGridRef, EngineError> {
         let mut found = RawGridRef::default();
-        let point = RawPoint::new(GHOSTTY_POINT_TAG_SCREEN, place);
+        let point = RawPoint::new(tag, place);
         check(ghostty_terminal_grid_ref(
             self.raw.as_ref(),
             point,
@@ -315,9 +547,47 @@ impl Terminal {
         Ok(found)
     }
 
+    fn place_of(&self, cell: &RawGridRef) -> Result<RawPlace, EngineError> {
+        let mut place = RawPlace::default();
+        let raw = self.raw.as_ref();
+        let tag = GHOSTTY_POINT_TAG_SCREEN;
+        check(ghostty_terminal_point_from_grid_ref(
+            raw, cell, tag, &mut place,
+        ))?;
+        Ok(place)
+    }
+
+    fn place_in_sight(&self, place: Place) -> Result<RawPlace, EngineError> {
+        self.place_of(&self.grid_ref(GHOSTTY_POINT_TAG_VIEWPORT, place.into())?)
+    }
+
+    fn cell(&self, place: RawPlace) -> Result<RawCell, EngineError> {
+        let mut cell = 0;
+        let grid_ref = self.grid_ref(GHOSTTY_POINT_TAG_SCREEN, place)?;
+        check(ghostty_grid_ref_cell(&grid_ref, &mut cell)).map(|()| cell)
+    }
+
+    fn width(&self, place: RawPlace) -> Result<c_int, EngineError> {
+        GHOSTTY_CELL_DATA_WIDE.get(self.cell(place)?)
+    }
+
+    fn is_blank_from(&self, first: RawPlace, columns: u16) -> Result<bool, EngineError> {
+        for x in first.x..columns {
+            if !self.is_blank(RawPlace { x, ..first })? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn is_blank(&self, place: RawPlace) -> Result<bool, EngineError> {
+        let sign = GHOSTTY_CELL_DATA_CODEPOINT.get(self.cell(place)?)?;
+        Ok(sign == 0 || sign == u32::from(' '))
+    }
+
     fn is_prompt(&self, y: u32) -> Result<bool, EngineError> {
         let mut row = 0;
-        let first_cell = self.grid_ref(RawPlace { x: 0, y })?;
+        let first_cell = self.grid_ref(GHOSTTY_POINT_TAG_SCREEN, RawPlace { x: 0, y })?;
         check(ghostty_grid_ref_row(&first_cell, &mut row))?;
         Ok(GHOSTTY_ROW_DATA_SEMANTIC_PROMPT.get(row)? != GHOSTTY_ROW_SEMANTIC_NONE)
     }
@@ -329,9 +599,7 @@ impl Terminal {
         let mut lines: Vec<(RawPlace, RawPlace)> = vec![];
         let mut is_after_prompt = true;
         for place in places.filter(|place| (start..end).contains(place)) {
-            let mut cell = 0;
-            check(ghostty_grid_ref_cell(&self.grid_ref(place)?, &mut cell))?;
-            match GHOSTTY_CELL_DATA_SEMANTIC_CONTENT.get(cell)? {
+            match GHOSTTY_CELL_DATA_SEMANTIC_CONTENT.get(self.cell(place)?)? {
                 GHOSTTY_CELL_SEMANTIC_PROMPT => is_after_prompt = true,
                 GHOSTTY_CELL_SEMANTIC_INPUT => match lines.last_mut() {
                     Some((_, last)) if !is_after_prompt => *last = place,
@@ -348,7 +616,12 @@ impl Terminal {
         Ok(texts?.join("\n").trim_end().into())
     }
 
-    fn text_between(&self, start: RawPlace, end: RawPlace) -> Result<String, EngineError> {
+    fn both_ends_between(
+        &self,
+        start: RawPlace,
+        end: RawPlace,
+        most_bytes: usize,
+    ) -> Result<BothEnds, EngineError> {
         let columns = GHOSTTY_TERMINAL_DATA_COLS.get(self.raw.as_ptr())?;
         let first = if start.x < columns {
             start
@@ -361,45 +634,61 @@ impl Terminal {
         let last = match (end.x.checked_sub(1), end.y.checked_sub(1)) {
             (Some(x), _) => RawPlace { x, y: end.y },
             (None, Some(y)) => RawPlace { x: columns - 1, y },
-            (None, None) => return Ok(String::new()),
+            (None, None) => return Ok(BothEnds::default()),
         };
         if last < first {
-            return Ok(String::new());
+            return Ok(BothEnds::default());
         }
-        self.text_of(first, last)
+        self.both_ends_of(first, last, most_bytes)
     }
 
     fn text_of(&self, first: RawPlace, last: RawPlace) -> Result<String, EngineError> {
+        Ok(self.both_ends_of(first, last, usize::MAX)?.whole())
+    }
+
+    fn both_ends_of(
+        &self,
+        first: RawPlace,
+        last: RawPlace,
+        most_bytes: usize,
+    ) -> Result<BothEnds, EngineError> {
         let mut formatter = Owned::new(ghostty_formatter_free, |raw| {
             ghostty_formatter_terminal_new(None, raw, self.raw.as_ref())
         })?;
         let selection = RawSelection {
-            start: self.grid_ref(first)?,
-            end: self.grid_ref(last)?,
+            start: self.grid_ref(GHOSTTY_POINT_TAG_SCREEN, first)?,
+            end: self.grid_ref(GHOSTTY_POINT_TAG_SCREEN, last)?,
             rectangle: 0,
         };
         GHOSTTY_FORMATTER_OPT_UNWRAP.set(formatter.as_ptr(), 1)?;
         GHOSTTY_FORMATTER_OPT_SELECTION.set(formatter.as_ptr(), selection)?;
-        let text = Cell::default();
+        let text = Cell::new(BothEnds::within(most_bytes));
         let writer = RawWriter {
             write: collect,
             userdata: &raw const text,
         };
         check(ghostty_formatter_format(formatter.as_mut(), writer))?;
-        Ok(lossy(text.take()))
+        Ok(text.take())
     }
 }
 
 impl Edge {
     fn place(&self) -> Result<Option<RawPlace>, EngineError> {
+        let mut place = self.cell.place()?;
+        if let Some(place) = &mut place {
+            place.x += u16::from(self.is_behind_cell);
+        }
+        Ok(place)
+    }
+}
+
+impl Owned<RawTrackedPlace> {
+    fn place(&self) -> Result<Option<RawPlace>, EngineError> {
         let mut place = RawPlace::default();
         let tag = GHOSTTY_POINT_TAG_SCREEN;
-        match ghostty_tracked_grid_ref_point(self.cell.as_ref(), tag, &mut place) {
+        match ghostty_tracked_grid_ref_point(self.as_ref(), tag, &mut place) {
             GHOSTTY_NO_VALUE => Ok(None),
-            result => check(result).map(|()| {
-                place.x += u16::from(self.is_behind_cell);
-                Some(place)
-            }),
+            result => check(result).map(|()| Some(place)),
         }
     }
 }
@@ -456,11 +745,6 @@ impl From<RawStyleColor> for Color {
     }
 }
 
-fn lossy(text: Vec<u8>) -> String {
-    String::from_utf8(text)
-        .unwrap_or_else(|wrong| String::from_utf8_lossy(wrong.as_bytes()).into_owned())
-}
-
 extern "C" fn on_answer(_: *const RawTerminal, told: Option<&Told>, ptr: *const u8, len: usize) {
     if let Some(told) = told {
         let mut answers = told.answers.take();
@@ -490,11 +774,11 @@ extern "C" fn on_shell_mark(
     });
 }
 
-extern "C" fn collect(text: Option<&Cell<Vec<u8>>>, ptr: *const u8, len: usize) -> bool {
+extern "C" fn collect(text: Option<&Cell<BothEnds>>, ptr: *const u8, len: usize) -> bool {
     text.is_some_and(|text| {
-        let mut bytes = text.take();
-        bytes.extend(RawString { ptr, len }.to_vec());
-        text.set(bytes);
+        let mut both_ends = text.take();
+        both_ends.add(&RawString { ptr, len }.to_vec());
+        text.set(both_ends);
         true
     })
 }
@@ -616,6 +900,7 @@ const GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE: OfDrawnCell<RawStyle> =
 const GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8: OfDrawnCell<RawBuffer> =
     key(ghostty_render_state_row_cells_get, 9);
 
+const GHOSTTY_CELL_DATA_CODEPOINT: Key<RawCell, u32> = key(ghostty_cell_get, 1);
 const GHOSTTY_CELL_DATA_CONTENT_TAG: Key<RawCell, c_int> = key(ghostty_cell_get, 2);
 const GHOSTTY_CELL_DATA_WIDE: Key<RawCell, c_int> = key(ghostty_cell_get, 3);
 const GHOSTTY_CELL_DATA_SEMANTIC_CONTENT: Key<RawCell, c_int> = key(ghostty_cell_get, 9);
@@ -640,6 +925,7 @@ const GHOSTTY_TERMINAL_SCREEN_PRIMARY: c_int = 0;
 const GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM: c_int = 1;
 const GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA: c_int = 2;
 const GHOSTTY_POINT_TAG_ACTIVE: c_int = 0;
+const GHOSTTY_POINT_TAG_VIEWPORT: c_int = 1;
 const GHOSTTY_POINT_TAG_SCREEN: c_int = 2;
 const GHOSTTY_SEMANTIC_PROMPT_PROMPT_START: c_int = 1;
 const GHOSTTY_SEMANTIC_PROMPT_OUTPUT_START: c_int = 3;
@@ -727,7 +1013,7 @@ opaque! {
 
 type OnAnswer = extern "C" fn(*const RawTerminal, Option<&Told>, *const u8, usize);
 type OnShellMark = extern "C" fn(*const RawTerminal, Option<&Told>, Option<&RawShellMark>);
-type Collect = extern "C" fn(Option<&Cell<Vec<u8>>>, *const u8, usize) -> bool;
+type Collect = extern "C" fn(Option<&Cell<BothEnds>>, *const u8, usize) -> bool;
 
 type RawCell = u64;
 type RawRow = u64;
@@ -788,10 +1074,24 @@ structs_of_the_header! {
         x: u16 = 8,
         y: u16 = 10,
     }
+    #[derive(Default)]
     struct RawSelection as GhosttySelection = 40 {
         start: RawGridRef = 0,
         end: RawGridRef = 16,
         rectangle: RawBool = 32,
+    }
+    struct RawWordOptions as GhosttyTerminalSelectWordOptions = 40 {
+        size: usize = 0,
+        r#ref: RawGridRef = 8,
+        boundary_codepoints: *const u32 = 24,
+        boundary_codepoints_len: usize = 32,
+    }
+    struct RawLineOptions as GhosttyTerminalSelectLineOptions = 48 {
+        size: usize = 0,
+        r#ref: RawGridRef = 8,
+        whitespace: *const u32 = 24,
+        whitespace_len: usize = 32,
+        semantic_prompt_boundary: RawBool = 40,
     }
     struct RawScroll as GhosttyTerminalScrollViewport = 24 {
         tag: c_int = 0,
@@ -821,7 +1121,7 @@ structs_of_the_header! {
     }
     struct RawWriter as GhosttyWriter = 16 {
         write: Collect = 0,
-        userdata: *const Cell<Vec<u8>> = 8,
+        userdata: *const Cell<BothEnds> = 8,
     }
     struct RawMousePosition as GhosttyMousePosition = 8 {
         x: f32 = 0,
@@ -860,6 +1160,15 @@ impl RawPoint {
             padding: 0,
         };
         Self { tag, value }
+    }
+}
+
+impl From<Place> for RawPlace {
+    fn from(place: Place) -> Self {
+        Self {
+            x: place.column,
+            y: place.row.into(),
+        }
     }
 }
 
@@ -1010,6 +1319,22 @@ unsafe extern "C" {
         terminal: Option<&RawTerminal>,
         point: RawPoint,
         tracked: &mut Handle<RawTrackedPlace>,
+    ) -> c_int;
+    safe fn ghostty_terminal_point_from_grid_ref(
+        terminal: Option<&RawTerminal>,
+        grid_ref: &RawGridRef,
+        tag: c_int,
+        place: &mut RawPlace,
+    ) -> c_int;
+    safe fn ghostty_terminal_select_word(
+        terminal: Option<&RawTerminal>,
+        options: &RawWordOptions,
+        found: &mut RawSelection,
+    ) -> c_int;
+    safe fn ghostty_terminal_select_line(
+        terminal: Option<&RawTerminal>,
+        options: &RawLineOptions,
+        found: &mut RawSelection,
     ) -> c_int;
     safe fn ghostty_tracked_grid_ref_free(tracked: Handle<RawTrackedPlace>);
     safe fn ghostty_tracked_grid_ref_point(
