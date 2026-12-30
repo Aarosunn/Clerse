@@ -114,6 +114,7 @@ impl Model {
             self.status = "not connected".into();
             return vec![];
         }
+        self.name_wipe_step(s, back);
         let e = if back {
             self.undo.undo(s)
         } else {

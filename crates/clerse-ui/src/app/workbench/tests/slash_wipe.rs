@@ -1303,3 +1303,20 @@ fn a_branch_is_named_when_the_answer_comes_after_all_is_read(cx: &mut TestAppCon
     asked(&wb, cx);
     assert_eq!(step(&wb, cx, "u", unwipe(3)), "undid wipe branch");
 }
+
+#[gpui::test]
+fn a_wiped_branch_keeps_its_name_when_its_chat_is_cleared(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    select(&wb, cx, 4);
+    enter(cx, "/wipe");
+    answer(&wb, cx, &wipe(3), Ok(wiped_as(3, 9)));
+    let after = daemon.branch_wiped(3, 9);
+    tell(&wb, cx, after.event(3, (3, 9), false));
+    after.answers(&wb, cx);
+    let mut node = cut(9, 1, false);
+    node.status = NodeStatus::Draft;
+    tell(&wb, cx, Event::NodeUpdated { node });
+    tell(&wb, cx, super::clear::cleared(1));
+    asked(&wb, cx);
+    assert_eq!(step(&wb, cx, "u", unwipe(3)), "undid wipe branch");
+}

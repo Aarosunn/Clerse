@@ -5,6 +5,7 @@ use crate::undo::Carried;
 use clerse_protocol::{Agent, Shell, WaitingWipe, WipeId, Wiped};
 
 const GONE_FOR_GOOD: &str = "wiped: gone for good in 24 hours";
+const WIPE_OF_UNKNOWN: &str = "wipe";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Wipe {
@@ -153,14 +154,10 @@ impl Model {
     pub(super) fn wipe_goes_out(&mut self, calls: &[Call], again: bool) {
         let Some(project) = self.project else { return };
         for call in calls {
-            let head = match call {
-                Call::ChatWipe { node_id, .. } => Some(*node_id),
-                Call::ChatUnwipe { wipe_id } => {
-                    let mut undoable = self.undoable_wipes();
-                    undoable.find(|w| w.id == *wipe_id).map(|w| w.heir)
-                }
-                _ => continue,
-            };
+            if !matches!(call, Call::ChatWipe { .. } | Call::ChatUnwipe { .. }) {
+                continue;
+            }
+            let head = self.wiped_head(call);
             self.wipes.out.push(Out {
                 call: call.clone(),
                 project,
@@ -168,6 +165,17 @@ impl Model {
                 again,
                 heard_later: false,
             });
+        }
+    }
+
+    fn wiped_head(&self, call: &Call) -> Option<NodeId> {
+        match call {
+            Call::ChatWipe { node_id, .. } => Some(*node_id),
+            Call::ChatUnwipe { wipe_id } => {
+                let mut undoable = self.undoable_wipes();
+                undoable.find(|w| w.id == *wipe_id).map(|w| w.heir)
+            }
+            _ => None,
         }
     }
 
@@ -272,9 +280,22 @@ impl Model {
     }
 
     fn wipe_label(&self, head: NodeId) -> &'static str {
-        match self.is_wiped_branch(head) {
-            true => "wipe branch",
-            false => "wipe chat",
+        match self.any_node(head).map(|n| self.heads_branch(n)) {
+            Some(true) => "wipe branch",
+            Some(false) => "wipe chat",
+            None => WIPE_OF_UNKNOWN,
+        }
+    }
+
+    pub(super) fn name_wipe_step(&mut self, s: Surface, back: bool) {
+        let next = self.undo.next(s, back);
+        let Some(step) = next.filter(|e| e.label == WIPE_OF_UNKNOWN) else {
+            return;
+        };
+        let calls = if back { &step.undo } else { &step.redo };
+        if let Some(head) = calls.iter().find_map(|c| self.wiped_head(c)) {
+            let (id, label) = (step.id(), self.wipe_label(head));
+            self.undo.rename(id, label);
         }
     }
 
@@ -285,8 +306,7 @@ impl Model {
             self.follow_missed_wipes(&all);
         }
         for w in all.iter().rev().filter(|w| Some(w.project) == self.project) {
-            let label = self.wipe_label(w.heir);
-            let step = Entry::new(label, vec![w.unwipe()], vec![w.call(false)]);
+            let step = Entry::new(WIPE_OF_UNKNOWN, vec![w.unwipe()], vec![w.call(false)]);
             self.undo.put_below(Surface::Canvas(w.project), step);
         }
     }
