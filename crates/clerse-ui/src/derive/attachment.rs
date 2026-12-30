@@ -334,7 +334,7 @@ pub(super) fn writes_whole_file(t: &ToolCall) -> bool {
         || (t.files.first()).is_some_and(|f| f.change == FileChange::Added)
 }
 
-fn edit_path(t: &ToolCall) -> String {
+pub(super) fn edit_path(t: &ToolCall) -> String {
     (t.files.first()).map_or_else(|| target(&t.input), |f| f.path.clone())
 }
 

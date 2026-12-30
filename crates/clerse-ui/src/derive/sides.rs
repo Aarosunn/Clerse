@@ -346,16 +346,13 @@ fn agent_entry(ctx: &Ctx, a: &Agent, look: AgentLook, depth: usize) -> Entry {
 
 fn conversation(ctx: &Ctx, d: &mut Derived, id: WinId, a: &Agent) -> Vec<Item> {
     let mut items = vec![];
-    for n in ctx
-        .model
-        .agent_chat(a.id)
-        .iter()
-        .filter(|n| !n.content.replaced)
-    {
+    let nodes = ctx.model.agent_chat(a.id);
+    let ran_in = (nodes.first()).map_or_default(|n| RanIn::of(ctx.model, n));
+    for n in nodes.iter().filter(|n| !n.content.replaced) {
         let rows = match n.role {
             Role::User => vec![Item::user(written_by_you(n.id, &n.content.text, false))],
             Role::Assistant => {
-                let mut rows = reply_rows(ctx, n, None, &Left::Words);
+                let mut rows = reply_rows(ctx, n, None, &Left::Words, &ran_in);
                 rows.extend(quiet::line(ctx.model, n, &ctx.clock).map(Item::Quiet));
                 rows
             }
@@ -381,6 +378,7 @@ fn record(ctx: &Ctx, a: &Agent, mark: SideMark) -> Vec<Item> {
         items.push(Item::Tool(ToolRow {
             verb: verb.into(),
             target: target.into(),
+            file: None,
             stat: None,
             time: None,
             state: match i {

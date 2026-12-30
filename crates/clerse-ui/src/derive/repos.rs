@@ -1,6 +1,7 @@
 use super::*;
 use crate::state::folder_of;
 use clerse_protocol::folder_names;
+use std::path::Path;
 
 fn is_sent(n: &Node) -> bool {
     n.role == Role::User && n.status != NodeStatus::Draft
@@ -45,6 +46,68 @@ fn ran_with<'a>(model: &'a Model, n: &'a Node) -> &'a [String] {
         let own = model.current_project().and_then(folder_of);
         own.map_or(&[], std::slice::from_ref)
     })
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct RanIn {
+    folders: Vec<String>,
+    names: Vec<String>,
+}
+
+impl RanIn {
+    pub(super) fn these(folders: &[String]) -> Self {
+        let paths: Vec<&str> = folders.iter().map(String::as_str).collect();
+        Self {
+            folders: folders.to_vec(),
+            names: folder_names(&paths),
+        }
+    }
+
+    pub(super) fn of(model: &Model, n: &Node) -> Self {
+        let in_chat = model.message(model.in_chat(n.id)).unwrap_or(n);
+        Self::these(or_home(model, ran_with(model, in_chat)))
+    }
+
+    pub(super) fn follow(&mut self, model: &Model, n: &Node) {
+        let Some(repos) = n.content.repos.as_deref().filter(|_| is_sent(n)) else {
+            return;
+        };
+        let folders = or_home(model, repos);
+        if folders != self.folders {
+            *self = Self::these(folders);
+        }
+    }
+
+    pub(super) fn shown(&self, path: String) -> String {
+        let inside = |folder: &String| {
+            let folder = folder.trim_end_matches('/');
+            let rest = path.strip_prefix(folder)?.strip_prefix('/')?;
+            (!folder.is_empty() && !rest.is_empty()).then_some(rest)
+        };
+        let all = self.folders.iter().map(inside).enumerate();
+        let inner = all
+            .filter_map(|(i, rest)| Some((i, rest?)))
+            .min_by_key(|(_, rest)| rest.len());
+        match inner {
+            None => path,
+            Some((0, rest)) => rest.to_string(),
+            Some((i, rest)) => format!("{}/{rest}", self.names[i]),
+        }
+    }
+
+    pub(super) fn whole(&self, path: &str) -> String {
+        match self.folders.first() {
+            Some(folder) => Path::new(folder).join(path).display().to_string(),
+            None => path.to_string(),
+        }
+    }
+}
+
+fn or_home<'a>(model: &'a Model, repos: &'a [String]) -> &'a [String] {
+    let Some(project) = model.current_project().filter(|_| repos.is_empty()) else {
+        return repos;
+    };
+    std::slice::from_ref(project.home.as_ref().unwrap_or(&project.path))
 }
 
 fn changes(since: NodeId, before: &[String], now: &[String]) -> Vec<Item> {

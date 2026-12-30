@@ -448,7 +448,9 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
         nodes_of.extend(changes_since.iter().map(|_| None));
         items.append(&mut changes_since);
     };
+    let mut ran_in = (visible_nodes.first()).map_or_default(|n| RanIn::of(model, n));
     for (i, &n) in visible_nodes.iter().enumerate() {
+        ran_in.follow(model, n);
         while let Some(&(_, on)) = starts.first().filter(|s| s.0 == i) {
             starts.remove(0);
             instead.push(on);
@@ -505,11 +507,10 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
                     Left::Open(_) if i < live_from => Left::Words,
                     left => left,
                 };
-                for it in reply_rows(ctx, n, plan, &left) {
+                for it in reply_rows(ctx, n, plan, &left, &ran_in) {
                     push(&mut items, it);
                 }
-                let folder = model.current_project().map_or("", |p| &p.path);
-                if let Some(c) = changed_row(n, folder) {
+                if let Some(c) = changed_row(n) {
                     push(&mut items, Item::Changed(c));
                 }
                 if let Left::Open(q) = left {
@@ -714,7 +715,13 @@ fn with_coming(n: &Node) -> Cow<'_, Node> {
     Cow::Owned(n)
 }
 
-pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &Left) -> Vec<Item> {
+pub(super) fn reply_rows(
+    ctx: &Ctx,
+    n: &Node,
+    plan: Option<&[PlanStep]>,
+    left: &Left,
+    ran_in: &RanIn,
+) -> Vec<Item> {
     let model = ctx.model;
     let streaming = n.status == NodeStatus::Streaming;
     let edit = (n.content.display_text.as_deref())
@@ -754,7 +761,7 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
     let pinned = plan.is_some() && viewer::plan_pinned(model, n.id);
     reply_items(
         &drawn,
-        model.current_project().map_or("", |p| &p.path),
+        ran_in,
         said,
         ctx.ui,
         plan,
