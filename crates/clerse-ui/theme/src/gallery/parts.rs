@@ -934,8 +934,12 @@ fn terminal_demo(id: impl Into<gpui::ElementId>, keys: bool) -> impl IntoElement
 
 fn command_rows_demo() -> impl IntoElement {
     let agent = AgentLook::Claude;
-    let row = |says, is_open, rest, note, mark| {
-        let command = Some(CommandHead { says, is_open });
+    let row = |says, risk, is_open, rest, note, mark| {
+        let command = Some(CommandHead {
+            says,
+            risk,
+            is_open,
+        });
         let text = ToolText {
             lead: "$",
             rest,
@@ -954,12 +958,27 @@ fn command_rows_demo() -> impl IntoElement {
             1.,
             &s("cat > src/limits.json <<'EOF'"),
             &[(0..3, StepInk::Name), (4..6, quiet), (22..29, quiet)],
+            None,
         ),
         heredoc_fold(1., 3, true, agent),
         heredoc_text(1., &heredoc),
-        command_step(1., &s("EOF"), &[(0..3, quiet)]),
+        command_step(1., &s("EOF"), &[(0..3, quiet)], None),
         heredoc_fold(1., 1, false, agent),
         command_cant_tell(1.),
+    ];
+    let risky = [
+        command_step(
+            1.,
+            &s("rm -rf dist node_modules"),
+            &[(0..2, StepInk::Name), (3..6, quiet)],
+            Some(Risk::DeletesFiles),
+        ),
+        command_step(
+            1.,
+            &s("  && npm ci"),
+            &[(2..4, quiet), (5..8, StepInk::Name)],
+            None,
+        ),
     ];
     let output = output_button(1., "gallery-output".into(), agent);
     div()
@@ -967,6 +986,7 @@ fn command_rows_demo() -> impl IntoElement {
         .flex_col()
         .child(row(
             &described("Run the login tests"),
+            None,
             false,
             "",
             "2 failed, 39 passed \u{b7} 12.0s",
@@ -974,6 +994,7 @@ fn command_rows_demo() -> impl IntoElement {
         ))
         .child(row(
             &written,
+            None,
             false,
             "sh -c \"$(cat scripts/setup.txt)\"",
             "3.1s",
@@ -981,6 +1002,7 @@ fn command_rows_demo() -> impl IntoElement {
         ))
         .child(row(
             &described("Write the upload limits and check them"),
+            None,
             true,
             "",
             "1.2s",
@@ -991,6 +1013,20 @@ fn command_rows_demo() -> impl IntoElement {
             agent,
             lines.map(IntoElement::into_any_element),
             Some(output.into_any_element()),
+        ))
+        .child(row(
+            &described("Reinstall the packages"),
+            Some(Risk::DeletesFiles),
+            true,
+            "",
+            "21.6s",
+            ToolMark::Done,
+        ))
+        .child(command_steps(
+            1.,
+            agent,
+            risky.map(IntoElement::into_any_element),
+            None,
         ))
 }
 

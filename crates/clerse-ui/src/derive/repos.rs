@@ -78,6 +78,10 @@ impl RanIn {
         }
     }
 
+    pub(super) fn folders(&self) -> &[String] {
+        &self.folders
+    }
+
     pub(super) fn shown(&self, path: String) -> String {
         let inside = |folder: &String| {
             let folder = folder.trim_end_matches('/');

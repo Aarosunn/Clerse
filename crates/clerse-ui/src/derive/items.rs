@@ -517,7 +517,7 @@ pub(super) fn reply_items<'a>(
             shells::show_on(&mut row, s);
         }
         if row.opens {
-            row.command = command_row(n.id, i, t, ui);
+            row.command = command_row((n.id, i), t, ran_in, ui);
         }
         let c = class(t.kind);
         if c == 0 || run.first().is_some_and(|(_, f)| class(f.kind) != c) {

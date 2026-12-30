@@ -208,7 +208,10 @@ fn a_risky_step_is_marked_on_the_closed_row_and_at_its_step(cx: &mut TestAppCont
     let steps = cx.debug_bounds(row("-steps", 0)).unwrap();
     let mark = cx.debug_bounds("step-risk").expect("a mark at the step");
     assert!(steps.contains(&mark.center()), "{mark:?} in {steps:?}");
-    assert!(mark.center().y > steps.center().y, "at the second of two steps");
+    assert!(
+        mark.center().y > steps.center().y,
+        "at the second of two steps"
+    );
 }
 
 #[gpui::test]
