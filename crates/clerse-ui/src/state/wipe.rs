@@ -2,7 +2,7 @@ use super::*;
 use crate::chat::slash::WIPE;
 use crate::derive::NO_CHAT;
 use crate::undo::Carried;
-use clerse_protocol::{WaitingWipe, WipeId, Wiped};
+use clerse_protocol::{Agent, Shell, WaitingWipe, WipeId, Wiped};
 
 const GONE_FOR_GOOD: &str = "wiped: gone for good in 24 hours";
 
@@ -366,6 +366,10 @@ impl Model {
         }
         self.renumber_layouts(from, to);
         self.layout_old = true;
+        for &chat in &chats {
+            self.agents.ask_again(chat);
+            self.shells.ask_again(chat);
+        }
         let chats = chats.into_iter().map(|node_id| Call::ChatNodes { node_id });
         rename.waits = [Call::CanvasGet {
             project_id: project,
@@ -433,7 +437,32 @@ impl Model {
             }
             self.wipe_followed(r);
         }
+        self.started_follow_their_replies();
         self.layout_came = true;
+    }
+
+    fn started_follow_their_replies(&mut self) {
+        let shells = self.shells.all().filter_map(|s| {
+            let chat_id = self.root_of(s.parent_node_id)?;
+            (chat_id != s.chat_id).then(|| Shell {
+                chat_id,
+                ..s.clone()
+            })
+        });
+        let agents = self.agents.all().filter_map(|a| {
+            let chat_id = self.root_of(self.replies_above(a).last()?)?;
+            (chat_id != a.chat_id).then(|| Agent {
+                chat_id,
+                ..a.clone()
+            })
+        });
+        let (shells, agents): (Vec<_>, Vec<_>) = (shells.collect(), agents.collect());
+        for shell in shells {
+            self.shells.update(shell);
+        }
+        for agent in agents {
+            self.agents.update(agent);
+        }
     }
 
     fn window_leaves(&mut self, r: &Rename) {

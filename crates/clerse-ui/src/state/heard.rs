@@ -258,7 +258,7 @@ impl Model {
         (self.up_from(agent)).any(|a| own(a) || a.parent_node_id == n.id)
     }
 
-    fn replies_above<'a>(
+    pub(super) fn replies_above<'a>(
         &'a self,
         agent: &'a clerse_protocol::Agent,
     ) -> impl Iterator<Item = NodeId> + 'a {

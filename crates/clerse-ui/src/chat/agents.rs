@@ -53,27 +53,40 @@ impl Book {
         self.asked.clear();
     }
 
+    pub fn ask_again(&mut self, root: NodeId) {
+        self.asked.remove(&root);
+    }
+
     pub fn clear(&mut self) {
         *self = Self::default();
     }
 
     pub fn replace(&mut self, root: NodeId, list: Vec<Agent>) {
         self.asked.insert(root);
-        let chat = self.chats.entry(root).or_default();
-        let mut known: HashMap<AgentId, Agent> = std::mem::take(chat)
-            .into_iter()
-            .map(|a| (a.id, a))
-            .collect();
-        *chat = (list.into_iter())
+        let mut was = self.chats.remove(&root).unwrap_or_default();
+        for other in self.chats.values_mut() {
+            was.extend(other.extract_if(.., |a| list.iter().any(|n| n.id == a.id)));
+        }
+        let mut known: HashMap<AgentId, Agent> = was.into_iter().map(|a| (a.id, a)).collect();
+        let mut chat: Vec<Agent> = (list.into_iter())
             .map(|a| match known.remove(&a.id) {
-                Some(k) if progress(&k) > progress(&a) => k,
+                Some(k) if progress(&k) > progress(&a) => Agent {
+                    chat_id: a.chat_id,
+                    ..k
+                },
                 _ => a,
             })
             .collect();
         chat.sort_by_key(|a| a.started_at);
+        self.chats.insert(root, chat);
     }
 
     pub fn update(&mut self, agent: Agent) {
+        for (&root, list) in &mut self.chats {
+            if root != agent.chat_id {
+                list.retain(|a| a.id != agent.id);
+            }
+        }
         let chat = self.chats.entry(agent.chat_id).or_default();
         match chat.iter_mut().find(|a| a.id == agent.id) {
             Some(a) => *a = agent,

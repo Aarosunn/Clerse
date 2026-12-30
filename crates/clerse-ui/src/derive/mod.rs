@@ -488,12 +488,14 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         .collect();
     making.done();
 
-    d.sides = sides::lists(&ctx, chats.iter().map(|c| c.0));
+    let windows = (chats.iter()).flat_map(|(_, main, branches)| main.iter().chain(branches));
+    let roots: BTreeSet<NodeId> = windows.map(|&ti| chat_of[&threads[ti].head]).collect();
+    d.sides = sides::lists(&ctx, roots.into_iter());
     for w in (chat_w.iter_mut()).flat_map(|(m, b)| std::iter::once(m).chain(b)) {
         w.side.chips = sides::chips(&ctx, &d.sides, w.id);
     }
     let open_sides: Vec<_> = (sides::open(ui, &d.sides).into_iter())
-        .filter_map(|s| Some((*chat_of.get(&s.0.owner)?, s)))
+        .filter_map(|s| Some((section_of(*chat_of.get(&s.0.owner)?), s)))
         .collect();
 
     let branch_name_of: HashMap<WinId, String> = (threads.iter())
