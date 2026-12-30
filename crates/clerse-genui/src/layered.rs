@@ -26,6 +26,7 @@ pub struct Layout {
 
 struct Vertex {
     size: P,
+    beside: P,
     rank: usize,
     real: bool,
     c: f32,
@@ -78,6 +79,7 @@ pub fn layout(sizes: &[P], edges: &[Edge], opt: &Options) -> Option<Layout> {
     let mut vs: Vec<Vertex> = (0..n)
         .map(|i| Vertex {
             size: sizes[i],
+            beside: (0., 0.),
             rank: rank[i] * 2,
             real: true,
             c: 0.,
@@ -102,6 +104,7 @@ pub fn layout(sizes: &[P], edges: &[Edge], opt: &Options) -> Option<Layout> {
                     }
                     vs.push(Vertex {
                         size: has.unwrap_or((0., 6.)),
+                        beside: (0., 0.),
                         rank: r,
                         real: false,
                         c: 0.,
@@ -126,6 +129,9 @@ pub fn layout(sizes: &[P], edges: &[Edge], opt: &Options) -> Option<Layout> {
                 });
                 prev = v;
             }
+        } else if let Some(room) = e.label {
+            let beside = &mut vs[e.from].beside;
+            *beside = (beside.0.max(room.0), beside.1 + room.1);
         }
         chains.push(chain);
     }
@@ -155,13 +161,19 @@ pub fn layout(sizes: &[P], edges: &[Edge], opt: &Options) -> Option<Layout> {
         .map(|v| v.c - v.size.1 / 2.)
         .fold(f32::MAX, f32::min);
     vs.iter_mut().for_each(|v| v.c -= min);
-    let cross = vs.iter().map(|v| v.c + v.size.1 / 2.).fold(0., f32::max);
+    let cross = vs
+        .iter()
+        .map(|v| v.c + v.size.1 / 2. + v.beside.1)
+        .fold(0., f32::max);
 
     let mut turn = vec![0f32; links.len()];
     let mut main = 0.;
     let mut mid = vec![0f32; ranks.len()];
     for (r, members) in ranks.iter().enumerate() {
-        let depth = members.iter().map(|v| vs[*v].size.0).fold(0., f32::max);
+        let depth = members
+            .iter()
+            .map(|v| vs[*v].size.0.max(vs[*v].beside.0))
+            .fold(0., f32::max);
         mid[r] = main + depth / 2.;
         main += depth;
         let here = &leaving[r];
@@ -359,7 +371,7 @@ fn ports(vs: &[Vertex], links: &mut [Link], of: &[Vec<usize>], pos: &[f32]) {
 fn place(ranks: &[Vec<usize>], vs: &mut [Vertex], links: &[Link], of: &[Vec<usize>], gap: f32) {
     let apart = |vs: &[Vertex], a: usize, b: usize| {
         let g = if vs[a].real || vs[b].real { gap } else { 14. };
-        (vs[a].size.1 + vs[b].size.1) / 2. + g
+        vs[a].beside.1 + (vs[a].size.1 + vs[b].size.1) / 2. + g
     };
     for m in ranks {
         for i in 1..m.len() {
@@ -433,7 +445,8 @@ fn straighten(ranks: &[Vec<usize>], vs: &mut [Vertex], links: &[Link], of: &[Vec
                     let g = if vs[o].real { 12. } else { 8. };
                     (vs[o].size.1 + vs[*v].size.1) / 2. + g
                 };
-                let above = i == 0 || want - vs[m[i - 1]].c >= clear(m[i - 1]);
+                let above =
+                    i == 0 || want - vs[m[i - 1]].c >= vs[m[i - 1]].beside.1 + clear(m[i - 1]);
                 let below = i + 1 == m.len() || vs[m[i + 1]].c - want >= clear(m[i + 1]);
                 if above && below {
                     vs[*v].c = want;

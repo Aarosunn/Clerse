@@ -549,11 +549,7 @@ impl Eval {
         let mut v = self.unary()?;
         loop {
             if self.eat('*') || self.eat('·') || self.eat('×') {
-                if self.eat('*') {
-                    v = v.powf(self.unary()?);
-                } else {
-                    v *= self.unary()?;
-                }
+                v *= self.unary()?;
             } else if self.eat('/') {
                 v /= self.unary()?;
             } else if self
@@ -577,27 +573,27 @@ impl Eval {
     fn power(&mut self) -> Option<f64> {
         let v = self.atom()?;
         self.ws();
-        match self.c.get(self.i) {
-            Some('^') => {
+        let sign = match self.c[self.i..] {
+            ['^', ..] => 1,
+            ['*', '*', ..] => 2,
+            ['²', ..] => {
                 self.i += 1;
-                self.depth += 1;
-                if self.depth > 40 {
-                    return None;
-                }
-                let e = self.unary();
-                self.depth -= 1;
-                Some(v.powf(e?))
+                return Some(v * v);
             }
-            Some('²') => {
+            ['³', ..] => {
                 self.i += 1;
-                Some(v * v)
+                return Some(v * v * v);
             }
-            Some('³') => {
-                self.i += 1;
-                Some(v * v * v)
-            }
-            _ => Some(v),
+            _ => return Some(v),
+        };
+        self.i += sign;
+        self.depth += 1;
+        if self.depth > 40 {
+            return None;
         }
+        let e = self.unary()?;
+        self.depth -= 1;
+        Some(v.powf(e))
     }
     fn atom(&mut self) -> Option<f64> {
         self.ws();
@@ -657,7 +653,12 @@ impl Eval {
             w if w.chars().count() == 1 => return Some(self.x),
             _ => return None,
         };
-        let v = self.power()?;
+        self.ws();
+        let v = if self.c.get(self.i) == Some(&'(') {
+            self.atom()?
+        } else {
+            self.power()?
+        };
         Some(f(v, base))
     }
 }
@@ -683,6 +684,30 @@ mod tests {
         }
         assert_eq!(eval("n +", 1.), None);
         assert_eq!(eval(&"(".repeat(500), 1.), None);
+    }
+
+    #[test]
+    fn a_power_binds_only_what_stands_right_before_it() {
+        for (f, want) in [
+            ("n*log2(n)^2", 256.),
+            ("log2(n)²", 16.),
+            ("sqrt(n)³", 64.),
+            ("log2 (n)**3", 64.),
+            ("log2 n^2", 8.),
+            ("sqrt(n)(n+1)", 68.),
+            ("2*n**2", 512.),
+            ("2n**2", 512.),
+            ("-x**2", -256.),
+            ("32/n**2", 0.125),
+            ("n**-1", 0.0625),
+            ("2**3**2", 512.),
+            ("2^3**2", 512.),
+            ("n**2*2", 512.),
+        ] {
+            let got = eval(f, 16.).unwrap_or(f64::NAN);
+            assert!((got - want).abs() < 1e-9, "{f} is {got}, not {want}");
+        }
+        assert_eq!(eval("n**", 1.), None);
     }
 
     #[test]

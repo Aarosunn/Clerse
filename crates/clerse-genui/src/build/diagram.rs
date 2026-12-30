@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use clerse_theme::tokens::*;
 
+use super::events::{BESIDE, LOOP, back_to_itself};
 use super::{Cx, PANEL, WIRE, marked, strings, text::paragraph};
 use crate::lang::Value;
 use crate::layered::{Edge, Layout, Options, layout};
@@ -9,6 +10,7 @@ use crate::motion::{along, length, length_in_common};
 use crate::node::{Enter, Font, Kind, Measure, Node, P, centered};
 
 type Named = (String, String, bool);
+type Link = (usize, usize, String, bool, bool);
 
 const BOX: Grey = CHAT_BOX;
 const NAME: Font = Font::medium(13.5);
@@ -17,7 +19,7 @@ pub(super) const HOT: Grey = FIGURE_MARKED;
 #[derive(Default)]
 pub(super) struct Net {
     pub(super) nodes: Vec<Named>,
-    pub(super) edges: Vec<(usize, usize, String, bool, bool)>,
+    pub(super) edges: Vec<Link>,
     pub(super) labels_are_names: bool,
 }
 
@@ -61,46 +63,54 @@ impl Net {
     }
 
     pub(super) fn line(&mut self, s: &str) {
-        let (mut rest, mut prev) = (s, None::<(usize, bool, bool, String)>);
+        let (mut rest, mut from) = (s, None::<(usize, Arrow)>);
         loop {
-            let cut = arrow(rest);
-            let (mut part, next) = match cut {
-                Some((a, b, ..)) => (&rest[..a], Some(&rest[b..])),
-                None => (rest, None),
-            };
-            let mut note = String::new();
-            if let Some((l, r)) = part
-                .trim_start()
-                .strip_prefix('|')
-                .and_then(|p| p.split_once('|'))
-            {
-                (note, part) = (l.trim().into(), r);
-            }
-            if let Some(i) = outside(part, |s| s.starts_with(':')) {
-                (note, part) = (part[i + 1..].trim().into(), &part[..i]);
-            }
-            let Some(n) = self.node(part) else { return };
-            if let Some((from, fwd, back, kept)) = prev.take() {
-                let note = if note.is_empty() { kept } else { note };
-                self.edges.push((from, n, note, fwd, back));
-            }
-            match (cut, next) {
-                (Some((_, _, fwd, back)), Some(r)) => {
-                    prev = Some((n, fwd, back, String::new()));
-                    rest = r;
+            let mut next = arrow(rest);
+            let mut name = &rest[..next.as_ref().map_or(rest.len(), |a| a.start)];
+            let mut label = "";
+            if let Some(i) = outside(name, colon) {
+                name = &rest[..i];
+                if from.is_some() {
+                    (label, next) = (rest[i + 1..].trim(), None);
                 }
-                _ => return,
+            }
+            let Some(n) = self.node(name) else { return };
+            if let Some((from, a)) = from {
+                let label = if label.is_empty() { a.label } else { label };
+                self.edges.push((from, n, label.into(), a.fwd, a.back));
+            }
+            let Some(a) = next else { return };
+            rest = &rest[a.end..];
+            from = Some((n, a));
+        }
+    }
+
+    fn join_loops(&mut self) {
+        let mut kept: Vec<Link> = Vec::new();
+        for e in self.edges.drain(..) {
+            let same = |k: &&mut Link| (k.0, k.1) == (e.0, e.1);
+            match kept.iter_mut().filter(|_| e.0 == e.1).find(same) {
+                Some(k) => {
+                    if !k.2.is_empty() && !e.2.is_empty() {
+                        k.2 += ", ";
+                    }
+                    k.2 += &e.2;
+                    k.3 |= e.3;
+                    k.4 |= e.4;
+                }
+                None => kept.push(e),
             }
         }
+        self.edges = kept;
     }
 }
 
-pub(super) fn outside(s: &str, hit: impl Fn(&str) -> bool) -> Option<usize> {
-    let mut depth = 0;
+fn outside(s: &str, hit: impl Fn(&str) -> bool) -> Option<usize> {
+    let mut depth = 0usize;
     for (i, c) in s.char_indices() {
         match c {
             '[' | '(' | '{' => depth += 1,
-            ']' | ')' | '}' => depth -= 1,
+            ']' | ')' | '}' => depth = depth.saturating_sub(1),
             _ if depth == 0 && hit(&s[i..]) => return Some(i),
             _ => {}
         }
@@ -108,7 +118,15 @@ pub(super) fn outside(s: &str, hit: impl Fn(&str) -> bool) -> Option<usize> {
     None
 }
 
-pub(super) fn arrow(s: &str) -> Option<(usize, usize, bool, bool)> {
+struct Arrow<'a> {
+    start: usize,
+    end: usize,
+    fwd: bool,
+    back: bool,
+    label: &'a str,
+}
+
+fn sign(s: &str) -> Option<(&'static str, bool, bool)> {
     const FORMS: [(&str, bool, bool); 16] = [
         ("<-->", true, true),
         ("<->", true, true),
@@ -127,16 +145,79 @@ pub(super) fn arrow(s: &str) -> Option<(usize, usize, bool, bool)> {
         ("--", false, false),
         (" - ", false, false),
     ];
-    let at = outside(s, |r| FORMS.iter().any(|f| r.starts_with(f.0)))?;
-    let f = FORMS.iter().find(|f| s[at..].starts_with(f.0))?;
-    Some((at, at + f.0.len(), f.1, f.2))
+    FORMS.into_iter().find(|f| s.starts_with(f.0))
+}
+
+fn arrow(s: &str) -> Option<Arrow<'_>> {
+    let start = outside(s, |r| sign(r).is_some())?;
+    let (form, fwd, back) = sign(&s[start..])?;
+    let after = &s[start + form.len()..];
+    let piped = after.trim_start().strip_prefix('|');
+    let (label, rest) = piped.and_then(|p| p.split_once('|')).unwrap_or(("", after));
+    Some(Arrow {
+        start,
+        end: s.len() - rest.len(),
+        fwd,
+        back,
+        label: label.trim(),
+    })
+}
+
+fn colon(s: &str) -> bool {
+    s.starts_with(':')
+}
+
+fn semicolon(s: &str) -> bool {
+    s.starts_with(';')
+}
+
+fn end_of_statement(s: &str) -> usize {
+    let mut at = 0;
+    let mut has_arrow = false;
+    loop {
+        let stops = |s: &str| semicolon(s) || has_arrow && colon(s) || sign(s).is_some();
+        let Some(i) = outside(&s[at..], stops) else {
+            return s.len();
+        };
+        at += i;
+        match arrow(&s[at..]).filter(|a| a.start == 0) {
+            Some(a) => at += a.end,
+            None if colon(&s[at..]) => return at + end_of_label(&s[at..]),
+            None => return at,
+        }
+        has_arrow = true;
+    }
+}
+
+fn end_of_label(s: &str) -> usize {
+    let is_edge = |s: &str| {
+        arrow(s).is_some_and(|a| a.fwd || a.back || outside(&s[a.end..], colon).is_some())
+    };
+    let mut at = 0;
+    while let Some(i) = outside(&s[at..], semicolon) {
+        let next = &s[at + i + 1..];
+        let next = &next[..outside(next, semicolon).unwrap_or(next.len())];
+        if next.trim().is_empty() || is_edge(next) {
+            return at + i;
+        }
+        at += i + 1;
+    }
+    s.len()
 }
 
 fn net(lines: &[Value]) -> Option<Net> {
     let mut n = Net::default();
     for l in strings(lines) {
-        l.split(['\n', ';']).for_each(|l| n.line(l));
+        for l in l.split('\n') {
+            let mut left = Some(l);
+            while let Some(l) = left {
+                let end = end_of_statement(l);
+                n.line(&l[..end]);
+                left = l.get(end + 1..);
+            }
+        }
     }
+    n.join_loops();
     (!n.nodes.is_empty()).then_some(n)
 }
 
@@ -182,11 +263,16 @@ pub(super) fn flow(cx: &Cx, lines: &[Value]) -> Option<Node> {
         .map(|e| Edge {
             from: e.0,
             to: e.1,
-            label: (!e.2.is_empty()).then(|| (18., m.width(&e.2, NOTE) + 12.)),
+            label: match (e.0 == e.1, e.2.is_empty()) {
+                (true, true) => Some(flip(LOOP)),
+                (true, false) => Some((18., LOOP.0 + BESIDE + m.width(&e.2, NOTE) + 5.)),
+                (false, true) => None,
+                (false, false) => Some((18., m.width(&e.2, NOTE) + 12.)),
+            },
             pin: None,
         })
         .collect();
-    let l = layout(
+    let mut l = layout(
         &sizes,
         &edges,
         &Options {
@@ -196,6 +282,14 @@ pub(super) fn flow(cx: &Cx, lines: &[Value]) -> Option<Node> {
             ties: true,
         },
     )?;
+    for (i, e) in net.edges.iter().enumerate().filter(|(_, e)| e.0 == e.1) {
+        let (y, x) = l.nodes[e.0];
+        let right = x + sizes[e.0].1 / 2.;
+        let turn = back_to_itself((right, y - LOOP.1 / 2.));
+        l.edges[i] = turn.into_iter().map(flip).collect();
+        let middle = right + LOOP.0 + BESIDE + m.width(&e.2, NOTE) / 2.;
+        l.labels[i] = (!e.2.is_empty()).then_some((y, middle));
+    }
     let mut g = Node::group("flow");
     wires(&mut g, &net, &l);
     for (i, e) in net.edges.iter().enumerate() {
@@ -227,9 +321,6 @@ fn edge_key(net: &Net, i: usize, kind: &str) -> String {
 fn wires(g: &mut Node, net: &Net, l: &Layout) {
     for (i, e) in net.edges.iter().enumerate() {
         let pts: Vec<P> = l.edges[i].iter().map(|p| flip(*p)).collect();
-        if pts.len() < 2 {
-            continue;
-        }
         let mut n = Node::line(edge_key(net, i, "e"), pts, WIRE, 1.5);
         if let Kind::Line {
             arrow,
@@ -247,6 +338,7 @@ fn wires(g: &mut Node, net: &Net, l: &Layout) {
 pub(super) fn graph(cx: &Cx, lines: &[Value]) -> Option<Node> {
     let m = cx.m;
     const NOTE: Font = Font::medium(12.);
+    const DROP: f32 = 22.;
     let net = net(lines)?;
     let widths: Vec<f32> = net
         .nodes
@@ -260,7 +352,10 @@ pub(super) fn graph(cx: &Cx, lines: &[Value]) -> Option<Node> {
         .map(|e| Edge {
             from: e.0,
             to: e.1,
-            label: None,
+            label: (e.0 == e.1).then(|| match e.2.as_str() {
+                "" => (28., DROP + 2.),
+                note => (m.width(note, NOTE) + 10., DROP + 19.),
+            }),
             pin: None,
         })
         .collect();
@@ -277,33 +372,41 @@ pub(super) fn graph(cx: &Cx, lines: &[Value]) -> Option<Node> {
     let mut g = Node::group("graph");
     let mut notes = Vec::new();
     for (i, e) in net.edges.iter().enumerate() {
-        if e.0 == e.1 {
-            continue;
-        }
-        let twins = net.edges[..i].iter().any(|x| (x.0, x.1) == (e.1, e.0));
-        let mut pts = vec![l.nodes[e.0]];
-        pts.extend(&l.vias[i]);
-        pts.push(l.nodes[e.1]);
-        if twins && pts.len() == 2 {
-            let (a, b) = (pts[0], pts[1]);
-            let d = (b.0 - a.0).hypot(b.1 - a.1).max(1.);
-            let mid = (
-                (a.0 + b.0) / 2. - (b.1 - a.1) / d * 22.,
-                (a.1 + b.1) / 2. + (b.0 - a.0) / d * 22.,
+        let (pts, at) = if e.0 == e.1 {
+            let (x, y) = l.nodes[e.0];
+            let low = y + 19. + DROP;
+            let (down, up) = (
+                [(x - 7., y + 17.), (x - 14., low)],
+                [(x + 14., low), (x + 7., y + 20.)],
             );
-            pts.insert(1, mid);
-        }
+            ([down, up].concat(), (x, low + 10.))
+        } else {
+            let twins = net.edges[..i].iter().any(|x| (x.0, x.1) == (e.1, e.0));
+            let mut pts = vec![l.nodes[e.0]];
+            pts.extend(&l.vias[i]);
+            pts.push(l.nodes[e.1]);
+            if twins && pts.len() == 2 {
+                let (a, b) = (pts[0], pts[1]);
+                let d = (b.0 - a.0).hypot(b.1 - a.1).max(1.);
+                let mid = (
+                    (a.0 + b.0) / 2. - (b.1 - a.1) / d * 22.,
+                    (a.1 + b.1) / 2. + (b.0 - a.0) / d * 22.,
+                );
+                pts.insert(1, mid);
+            }
+            let k = pts.len();
+            let total = length(&pts);
+            let from = along(&pts, edge_of(widths[e.0], pts[0], pts[1]));
+            let back: Vec<P> = pts.iter().rev().copied().collect();
+            let to = along(
+                &back,
+                edge_of(widths[e.1], pts[k - 1], pts[k - 2]) + if e.3 { 2. } else { 0. },
+            );
+            let at = along(&pts, total * if k > 2 { 0.42 } else { 0.5 });
+            (pts[0], pts[k - 1]) = (from, to);
+            (pts, at)
+        };
         let hot = net.nodes[e.0].2 && net.nodes[e.1].2;
-        let k = pts.len();
-        let total = length(&pts);
-        let from = along(&pts, edge_of(widths[e.0], pts[0], pts[1]));
-        let back: Vec<P> = pts.iter().rev().copied().collect();
-        let to = along(
-            &back,
-            edge_of(widths[e.1], pts[k - 1], pts[k - 2]) + if e.3 { 2. } else { 0. },
-        );
-        let at = along(&pts, total * if k > 2 { 0.42 } else { 0.5 });
-        (pts[0], pts[k - 1]) = (from, to);
         let mut n = Node::line(
             edge_key(&net, i, "e"),
             pts,

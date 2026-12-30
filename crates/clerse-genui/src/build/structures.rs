@@ -311,6 +311,7 @@ struct Spot {
     label: String,
     key: String,
     at: P,
+    room: f32,
     parent: Option<usize>,
 }
 
@@ -343,11 +344,12 @@ fn tree(m: &dyn Measure, v: &Value) -> Option<Node> {
             return None;
         }
         let me = out.len();
-        let w = m.width(marked(&label.text()).0, CELL) + 20.;
+        let room = STEP.max(m.width(marked(&label.text()).0, CELL) + 32.);
         out.push(Spot {
             label: label.text(),
             key: key.into(),
             at: (0., depth as f32 * 68. + 19.),
+            room,
             parent: None,
         });
         let (mut next, mut xs) = (x, Vec::new());
@@ -366,13 +368,17 @@ fn tree(m: &dyn Measure, v: &Value) -> Option<Node> {
                 None => {}
             }
         }
-        let need = STEP.max(w + 12.);
         if xs.is_empty() {
-            out[me].at.0 = x + need / 2.;
-            return Some((me, x + need));
+            out[me].at.0 = x + room / 2.;
+            return Some((me, x + room));
         }
         out[me].at.0 = (xs[0] + xs[xs.len() - 1]) / 2.;
-        Some((me, next.max(out[me].at.0 + need / 2.)))
+        let level = out[me].at.1;
+        let left = out[..me].iter().rev().find(|s| s.at.1 == level);
+        let free = left.map_or(f32::MIN, |s| s.at.0 + s.room / 2.);
+        let short = (free + room / 2. - out[me].at.0).max(0.);
+        out[me..].iter_mut().for_each(|s| s.at.0 += short);
+        Some((me, (next + short).max(out[me].at.0 + room / 2.)))
     }
     let mut spots = Vec::new();
     put(m, v, "n", 0, 0., &mut spots)?;
