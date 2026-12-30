@@ -245,7 +245,13 @@ impl Model {
         let Some(waiting) = self.waiting_chats() else {
             return;
         };
-        let mut deleted = self.erasing.nodes_gone.clone();
+        let project_id = parts.project;
+        let is_read = self.nodes_of == Some(project_id)
+            && self.listed.contains(&Call::NodeList { project_id });
+        let mut deleted = match is_read {
+            true => self.erasing.nodes_gone.clone(),
+            false => HashMap::new(),
+        };
         deleted.retain(|id, _| self.any_node(*id).is_none() && !waiting.contains(id));
         loop {
             let under = deleted.extract_if(|_, up| parts.has(*up));

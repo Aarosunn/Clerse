@@ -267,9 +267,10 @@ impl Workbench {
         if let Some(history) = self.history.get_mut(&own).filter(|_| gone.typed_here) {
             history.drop_erased_draft();
         }
+        let text = self.input.read(cx).text().to_owned();
         let mut drafts = vec![];
         for (chat, history) in &mut self.history {
-            let draft = history.forget(&gone.sent);
+            let draft = history.forget(&gone.sent, &text);
             drafts.extend(draft.filter(|_| *chat == shown));
         }
         if let Some(draft) = drafts.pop() {

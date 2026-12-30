@@ -93,19 +93,22 @@ impl SentHistory {
         }
     }
 
-    pub(crate) fn forget(&mut self, gone: &HashSet<String>) -> Option<String> {
+    pub(crate) fn forget(&mut self, gone: &HashSet<String>, in_box: &str) -> Option<String> {
         let goes = |text: &String| gone.contains(text);
         let shown = self.cursor.map(|i| {
             let before = self.sent[..i].iter().filter(|text| !goes(text));
             (goes(&self.sent[i]), before.count())
         });
+        let left = match self.cursor {
+            Some(i) if self.sent[i] == in_box => self.draft.clone(),
+            _ => self.typed(in_box),
+        };
         self.sent.retain(|text| !goes(text));
         let (went, at) = shown?;
         self.cursor = Some(at);
         went.then(|| {
-            let draft = std::mem::take(&mut self.draft);
             self.reset();
-            draft
+            left
         })
     }
 
