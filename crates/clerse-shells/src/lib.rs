@@ -74,8 +74,7 @@ enum Stage {
 
 struct Terminal {
     main: AsyncFd<OwnedFd>,
-    /// Held open: as long as no program has the terminal open, reading fails: EIO, n_tty.c.
-    _shell_side: OwnedFd,
+    _shell_side_held_open: OwnedFd,
     typing: Mutex<()>,
     process: Process,
     leader: Unreaped,
@@ -112,7 +111,7 @@ pub fn open(start: &Start) -> io::Result<(Shell, Output)> {
     let leader = Unreaped(pty.spawn(start)?);
     let terminal = Arc::new(Terminal {
         main: pty::watch(pty.main)?,
-        _shell_side: pty.shell_side,
+        _shell_side_held_open: pty.shell_side,
         typing: Mutex::new(()),
         process: Process::find(leader.pid())?,
         leader,

@@ -1,5 +1,5 @@
 use crate::{Size, Start};
-use rustix::process::{ioctl_tiocsctty, setsid};
+use rustix::process::{Pid, ioctl_tiocsctty, setsid};
 use rustix::pty::{OpenptFlags, grantpt, ioctl_tiocgptpeer, openpt, unlockpt};
 use rustix::termios::{InputModes, OptionalActions, Winsize, tcgetattr, tcsetattr, tcsetwinsize};
 use std::io;
@@ -72,4 +72,9 @@ pub(crate) fn resize(main: &OwnedFd, size: Size) -> io::Result<()> {
 pub(crate) fn watch(handle: OwnedFd) -> io::Result<AsyncFd<OwnedFd>> {
     // SAFETY: an owned handle stays open, and the same one, until the `AsyncFd` is dropped.
     Ok(unsafe { AsyncFd::register(handle) }?)
+}
+
+pub(crate) fn is_in_session(pid: Pid, leader: Pid) -> bool {
+    // SAFETY: a plain system call; it gives -1 for a process that is gone.
+    unsafe { libc::getsid(pid.as_raw_pid()) == leader.as_raw_pid() }
 }

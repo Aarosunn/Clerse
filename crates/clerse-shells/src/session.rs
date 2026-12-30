@@ -40,48 +40,24 @@ fn has_ended(handle: &OwnedFd) -> io::Result<bool> {
     Ok(poll(&mut ended, Some(&Timespec::default()))? > 0)
 }
 
-struct Member {
-    pid: Pid,
-    is_stopped: bool,
-}
-
-fn members(leader: Pid) -> io::Result<Vec<Member>> {
+fn others_in_session(leader: Pid) -> io::Result<Vec<Pid>> {
     let mut found = vec![];
     for entry in std::fs::read_dir("/proc")? {
         let pid = entry?.file_name().to_str().and_then(|n| n.parse().ok());
-        if let Some(pid) = pid.and_then(Pid::from_raw) {
-            found.extend(member(pid, leader)?);
-        }
+        let others = pid.and_then(Pid::from_raw).filter(|&pid| pid != leader);
+        found.extend(others.filter(|&pid| pty::is_in_session(pid, leader)));
     }
     Ok(found)
 }
 
-fn member(pid: Pid, leader: Pid) -> io::Result<Option<Member>> {
-    let stat = match std::fs::read(format!("/proc/{pid}/stat")) {
-        Err(e) if is_gone(&e) => return Ok(None),
-        stat => stat?,
-    };
-    let (state, session) = state_and_session(&stat)
-        .ok_or_else(|| io::Error::other(format!("/proc/{pid}/stat cannot be understood")))?;
-    let is_stopped = state == "T";
-    Ok((session == leader.as_raw_pid()).then_some(Member { pid, is_stopped }))
-}
-
-fn state_and_session(stat: &[u8]) -> Option<(&str, i32)> {
-    let name_end = stat.iter().rposition(|&b| b == b')')?;
-    let rest = std::str::from_utf8(&stat[name_end + 1..]).ok()?;
-    let mut fields = rest.split_ascii_whitespace();
-    Some((fields.next()?, fields.nth(2)?.parse().ok()?))
-}
-
 pub(crate) fn living(leader: Pid) -> io::Result<Vec<Process>> {
     let mut found = vec![];
-    for Member { pid, .. } in members(leader)? {
+    for pid in std::iter::once(leader).chain(others_in_session(leader)?) {
         let process = match Process::find(pid) {
             Err(e) if is_gone(&e) => continue,
             process => process?,
         };
-        let is_still_the_same = member(pid, leader)?.is_some();
+        let is_still_the_same = pty::is_in_session(pid, leader);
         if is_still_the_same && !process.has_ended()? {
             found.push(process);
         }
@@ -90,7 +66,26 @@ pub(crate) fn living(leader: Pid) -> io::Result<Vec<Process>> {
 }
 
 pub(crate) fn has_stopped_job(leader: Pid) -> io::Result<bool> {
-    Ok(members(leader)?.iter().any(|m| m.is_stopped))
+    for pid in others_in_session(leader)? {
+        if may_be_stopped(pid)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn may_be_stopped(pid: Pid) -> io::Result<bool> {
+    match std::fs::read(format!("/proc/{pid}/stat")) {
+        Ok(stat) => Ok(state(&stat) == Some(b'T')),
+        Err(e) if is_gone(&e) => Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => Ok(true),
+        Err(e) => Err(e),
+    }
+}
+
+fn state(stat: &[u8]) -> Option<u8> {
+    let name_end = stat.iter().rposition(|&b| b == b')')?;
+    stat[name_end + 1..].trim_ascii_start().first().copied()
 }
 
 fn is_gone(e: &io::Error) -> bool {

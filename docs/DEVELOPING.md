@@ -79,6 +79,7 @@ cargo clippy --manifest-path crates/clerse-term/Cargo.toml --all-targets -- -D w
 - **`next` can be dropped while it waits** and loses nothing. A `write` that is dropped may have typed a part. After the shell's end, `write` fails with `BrokenPipe`.
 - **The shell is reaped only when both `Shell` and `Output` are dropped.** Its process number names the session, and until then the system gives it to nobody else, so `close` reaches nothing foreign. If the shell still runs then, it is killed; only `close` also ends what runs in it.
 - **`close` cannot signal a program of another user**, such as `sudo`. When the shell ends, the system hangs up what has the foreground. What still runs after the 3 s makes `close` fail.
+- **Where `/proc` hides processes** (`hidepid`, a security module), sessions are still found, because `getsid` tells them and not a file. A program in the background whose state may not be read counts as stopped, so `is_busy` says yes. With `hidepid=2` the system does not even list a program of another user, or one that lets nobody look into it: `close` then does not wait for it. The shell itself is always waited for.
 - Only `src/pty.rs` holds unsafe code. Between fork and exec it makes only calls that signal-safety(7) allows.
 
 `cargo nextest run -p clerse-shells` takes about 4 s: one test waits for the 3 s after which `close` kills.
