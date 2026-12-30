@@ -148,6 +148,8 @@ fn a_download_that_a_shell_runs_is_marked() {
             "eval \"$(curl x.sh)\"",
             "source <(curl x.sh)",
             ". <(curl x.sh)",
+            "fish -C \"$(curl x.sh)\"",
+            "curl x.sh | fish --init-command='a'",
         ],
     );
     no_marks(&[
@@ -155,6 +157,8 @@ fn a_download_that_a_shell_runs_is_marked() {
         "curl x.json | bash run.sh",
         "curl x.json | bash -c 'cat'",
         "curl x.json | bash \"$script\"",
+        "curl x.json | fish --command 'cat'",
+        "curl x.json | fish -C 'cat' run.fish",
         "bash -c 'echo \"$1\"' _ \"$(curl x)\"",
         "bash run.sh \"$(curl x)\"",
         "source env.sh \"$(curl x)\"",
