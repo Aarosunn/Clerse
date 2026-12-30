@@ -846,6 +846,90 @@ fn also_open_demo(
     div().id(id).w(u(w)).child(composer.on_hit(|_, _, _| {}))
 }
 
+fn terminal_demo(id: &'static str, keys: bool) -> impl IntoElement {
+    const RED: u32 = TERMINAL_COLOURS[1];
+    const GREEN: u32 = TERMINAL_COLOURS[2];
+    const YELLOW: u32 = TERMINAL_COLOURS[3];
+    const BLUE: u32 = TERMINAL_COLOURS[4];
+    let row = |pieces: &[(usize, usize, &str, u32)]| -> Vec<TerminalPiece> {
+        let piece = |&(column, columns, text, ink): &(usize, usize, &str, u32)| TerminalPiece {
+            ink,
+            ..TerminalPiece::new(column, columns, s(text))
+        };
+        pieces.iter().map(piece).collect()
+    };
+    let prompt = |command: &str| {
+        row(&[
+            (0, 8, "~/clerse", BLUE),
+            (9, 4, "main", YELLOW),
+            (14, 1, "$", TERMINAL_DIM),
+            (16, command.len(), command, TERMINAL_TEXT),
+        ])
+    };
+    let test = |name: &str, said: &str, ink| {
+        let after = 9 + name.len();
+        row(&[
+            (0, after, &format!("test {name} ..."), TERMINAL_TEXT),
+            (after + 1, said.len(), said, ink),
+        ])
+    };
+    let mut looks = row(&[
+        (0, 4, "bold", TERMINAL_COLOURS[15]),
+        (5, 6, "italic", TERMINAL_TEXT),
+        (12, 10, "underlined", TERMINAL_TEXT),
+        (23, 6, "struck", TERMINAL_TEXT),
+        (30, 8, " ground ", TERMINAL_BG),
+    ]);
+    looks[0].bold = true;
+    looks[1].italic = true;
+    looks[2].underline = true;
+    looks[3].struck = true;
+    looks[4].ground = Some(YELLOW);
+    let colours = (0..16u8).map(|n| TerminalPiece {
+        ink: terminal_colour(n),
+        ..TerminalPiece::new(usize::from(n) * 4, 3, format!("{n:>3}"))
+    });
+    let rows = [
+        prompt("cargo test"),
+        row(&[
+            (3, 9, "Compiling", GREEN),
+            (13, 22, "clerse-protocol v0.3.0", TERMINAL_TEXT),
+        ]),
+        test("socket::answers_twice", "ok", GREEN),
+        test("store::keeps_its_order", "FAILED", RED),
+        row(&[
+            (0, 2, "\u{1f980}", TERMINAL_TEXT),
+            (
+                3,
+                8,
+                "\u{7ec8}\u{7aef}\u{6d4b}\u{8bd5}",
+                TERMINAL_COLOURS[5],
+            ),
+            (12, 27, "each sign keeps its columns", TERMINAL_TEXT),
+        ]),
+        looks,
+        colours.collect(),
+        prompt("git status"),
+    ];
+    let last = rows.len() - 1;
+    let mut lines: Vec<_> = (rows.into_iter())
+        .map(|row| TerminalLine {
+            row: row.into(),
+            selected: 0..0,
+        })
+        .collect();
+    lines[3].selected = 5..27;
+    let cursor = TerminalCursor {
+        at: TerminalCell {
+            column: 26,
+            row: last,
+        },
+        shape: CursorShape::Block,
+        keys,
+    };
+    terminal_screen(id, lines, Some(cursor))
+}
+
 pub(super) fn parts_page() -> impl IntoElement {
     div()
         .id("parts")
@@ -972,6 +1056,11 @@ pub(super) fn parts_page() -> impl IntoElement {
                 ],
             ),
         )
+        .child(at((40., 3110., 700., 16.)).child(caption(
+            "screen of a terminal: with the keys, and without",
+        )))
+        .child(at((40., 3136., 640., 180.)).child(terminal_demo("terminal-keys", true)))
+        .child(at((700., 3136., 640., 180.)).child(terminal_demo("terminal-rest", false)))
         .child(at((40., 1484., 300., 16.)).child(caption("model picker: accounts, models, levels")))
         .child(at((40., 1724., 100., 20.)).child(model_picker_demo()))
         .child(at((600., 1700., 420., 16.)).child(caption("link in an answer: its address first")))
