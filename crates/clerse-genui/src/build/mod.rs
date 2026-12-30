@@ -140,7 +140,7 @@ pub fn marked(s: &str) -> (&str, bool) {
     let t = s.trim();
     let one = t
         .strip_suffix('*')
-        .filter(|x| !x.ends_with('*') || closes_bold(x));
+        .filter(|x| !x.is_empty() && (!x.ends_with('*') || closes_bold(x)));
     one.map_or((t, false), |x| (x.trim(), true))
 }
 
@@ -862,7 +862,8 @@ mod tests {
             ("`**start***", ("`**start***", false)),
             ("**start `end***", ("**start `end***", false)),
             ("", ("", false)),
-            ("*", ("", true)),
+            ("*", ("*", false)),
+            (" * ", ("*", false)),
             ("**start***", ("**start**", true)),
             ("  1969: **début***  ", ("1969: **début**", true)),
             ("**start** then **end***", ("**start** then **end**", true)),

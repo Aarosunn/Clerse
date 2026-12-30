@@ -90,6 +90,13 @@ fn a_label_may_hold_an_arrow_and_a_colon() {
 }
 
 #[test]
+fn the_text_of_a_message_may_stand_between_bars() {
+    let f = drawn(r#"Sequence("t", ["a ->|x->y:z| b"])"#, WIDTH);
+    word(&f, "x->y:z");
+    assert_eq!((arrows(&f).len(), boxes(&f).len()), (1, 2));
+}
+
+#[test]
 fn a_long_label_moves_its_ends_apart() {
     let apart = |label: &str| {
         let source = format!(r#"Sequence("t", ["a -> b: {label}", "b -> c"])"#);
@@ -289,6 +296,17 @@ fn only_one_star_at_the_end_marks() {
     assert_ne!(colour("start*", "start"), plain);
     assert_eq!(colour("2*3 made", "2*3"), plain);
     assert_eq!(colour("**start**", "start"), plain);
+}
+
+#[test]
+fn a_star_in_place_of_the_text_marks_the_message() {
+    let marked = |label: &str| {
+        let f = drawn(&format!(r#"Sequence("t", ["a -> b{label}"])"#), WIDTH);
+        let texts = f.iter().filter(|d| matches!(d.kind, Kind::Text { .. }));
+        assert_eq!(texts.count(), 3, "{label}");
+        arrows(&f)[0].1
+    };
+    assert_ne!(marked(": *"), marked(""));
 }
 
 fn step(f: &mut Figure, seconds: f32) {
