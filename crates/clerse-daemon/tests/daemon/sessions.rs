@@ -3108,3 +3108,57 @@ async fn a_session_of_the_clerse_folder_opens_without_a_repo() {
     let nowhere = (json!([]), json!([]));
     assert_eq!(ran_with(&mut c, pid, chat).await, nowhere);
 }
+
+async fn project_with_api(env: &Env, c: &mut Client) -> (i64, PathBuf) {
+    let [api] = folders(env, ["api"]);
+    let (pid, chat) = c.setup(&env.proj()).await;
+    c.ask("repo.add", named(chat, &api)).await;
+    (pid, api)
+}
+
+async fn is_listed_and_opens_in(c: &mut Client, pid: i64, id: &str, repo: &Path) {
+    let all = listed(c, pid).await;
+    let all: Vec<_> = (all.as_array().unwrap().iter())
+        .map(|s| &s["session_id"])
+        .collect();
+    assert_eq!(all, [id]);
+    let chat = opened(c, pid, id).await;
+    let in_repo = (json!([repo]), json!([repo]));
+    assert_eq!(ran_with(c, pid, chat).await, in_repo);
+    let said: Vec<_> = (messages(c, chat).await.into_iter())
+        .map(|n| n.content.text)
+        .collect();
+    assert_eq!(said, ["one", "first"]);
+}
+
+#[tokio::test]
+async fn a_refused_folder_hides_no_session_of_another_repo() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, api) = project_with_api(&env, &mut c).await;
+    session_in(&env, &api, FIRST).terminal("one", "first");
+    let named = json!({"type": "custom-title", "customTitle": "No message"});
+    session_in(&env, &api, SECOND).add(&format!("{named}\n"));
+    let refused = session_file(&env, FIRST).path;
+    let refused = refused.parent().unwrap();
+    std::fs::remove_dir(refused).unwrap();
+    std::fs::write(refused, "no folder").unwrap();
+
+    is_listed_and_opens_in(&mut c, pid, FIRST, &api).await;
+    for id in [SECOND, THIRD] {
+        let (code, why) = open(&mut c, pid, id).await.unwrap_err();
+        assert_eq!(code, wire_code(ErrorCode::Internal), "{why}");
+        assert!(why.contains("refused non-directory parent"), "{why}");
+    }
+}
+
+#[tokio::test]
+async fn a_file_without_a_message_hides_no_session_of_another_repo() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, api) = project_with_api(&env, &mut c).await;
+    let named = json!({"type": "custom-title", "customTitle": "No message"});
+    session_file(&env, FIRST).add(&format!("{named}\n"));
+    session_in(&env, &api, FIRST).terminal("one", "first");
+    is_listed_and_opens_in(&mut c, pid, FIRST, &api).await;
+}
