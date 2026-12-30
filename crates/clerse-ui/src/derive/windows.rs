@@ -1027,14 +1027,15 @@ pub(super) fn agents_a_stop_ends(model: &Model, nodes: &[&Node]) -> usize {
     let session = |n: &Node| n.claude_session_id.clone();
     let now = session(last);
     let over = last.status != NodeStatus::Streaming;
-    if over && model.driver_of(last.id) != Driver::Claude {
-        return 0;
-    }
-    let ends = |id: NodeId| {
-        let from = nodes.iter().find(|n| n.id == id);
-        from.is_some_and(|n| over || now.is_none() || session(n).is_none() || session(n) == now)
+    let in_cli = !over || model.driver_of(last.id) == Driver::Claude;
+    let ends = |a: &&Agent| {
+        let from = nodes.iter().find(|n| n.id == a.parent_node_id);
+        from.is_some_and(|n| {
+            let ours = over || now.is_none() || session(n).is_none() || session(n) == now;
+            a.account_id.is_some() || in_cli && ours
+        })
     };
-    let running = |a: &&Agent| a.status == AgentStatus::Running && ends(a.parent_node_id);
+    let running = |a: &&Agent| a.status == AgentStatus::Running && ends(a);
     model.agents_of(root).iter().filter(running).count()
 }
 
