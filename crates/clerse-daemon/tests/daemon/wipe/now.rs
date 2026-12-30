@@ -125,6 +125,33 @@ async fn wipe_now_takes_the_window_along() {
 }
 
 #[tokio::test]
+async fn each_wipe_tells_the_canvas_the_chat_stood_on_and_no_other() {
+    for (keep_window, now) in [(true, false), (true, true), (false, false), (false, true)] {
+        let mut w = world().await;
+        let second = second_canvas(&mut w).await;
+        let [chat, stays] = [w.c.new_chat(w.pid).await, w.c.new_chat(w.pid).await];
+        for shown in [chat, stays] {
+            let show = json!({"project_id": second, "node_id": shown});
+            w.c.call("canvas.show", show).await;
+        }
+        let mut other = listener(&w.env, w.pid).await;
+        let before = w.env.db().events("canvas_chats_updated").len();
+        let wipe = json!({"node_id": chat, "keep_window": keep_window, "now": now});
+        let wiped = w.c.ask("chat.wipe", wipe).await;
+        let case = format!("keep_window: {keep_window}, now: {now}");
+        assert_eq!(wiped["erased"].is_object(), now, "{case}");
+
+        let canvas = w.c.ask("canvas.chats", json!({"project_id": second})).await;
+        let told = told(&mut other, "canvas_chats_updated").await;
+        assert_eq!(told["canvas"], canvas, "{case}");
+        let left = ids(&canvas["chats"], "chat_id");
+        assert!(left.contains(&stays) && !left.contains(&chat), "{case}");
+        let after = w.env.db().events("canvas_chats_updated").len();
+        assert_eq!(after - before, 1, "{case}");
+    }
+}
+
+#[tokio::test]
 async fn wipe_now_has_no_undo() {
     let mut w = world().await;
     let wiped = erase_now(&mut w.c, w.chat).await;
