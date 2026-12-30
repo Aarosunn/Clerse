@@ -117,8 +117,8 @@ pub fn tool_view(
         let k = size / TOOL_ROW_TYPE;
         let key = format!("{key}-{index}");
         let lines = (open.lines.iter().enumerate()).map(|(n, line)| match line {
-            ui::CommandLine::Step { text, inks } => {
-                ui::command_step(k, text, inks).into_any_element()
+            ui::CommandLine::Step { text, inks, risk } => {
+                ui::command_step(k, text, inks, *risk).into_any_element()
             }
             ui::CommandLine::CantTell => ui::command_cant_tell(k).into_any_element(),
             ui::CommandLine::Heredoc { text, lines } => {
@@ -158,6 +158,7 @@ pub fn tool_view(
                 note: &r.note(),
                 command: r.command.as_ref().map(|c| ui::CommandHead {
                     says: &c.says,
+                    risk: c.risk,
                     is_open: c.open.is_some(),
                 }),
             },

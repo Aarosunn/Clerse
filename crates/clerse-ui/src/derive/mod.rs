@@ -1053,6 +1053,7 @@ mod attempts;
 #[cfg(test)]
 mod cleared_tests;
 pub mod command;
+mod command_risks;
 mod command_rows;
 pub mod command_words;
 #[cfg(test)]

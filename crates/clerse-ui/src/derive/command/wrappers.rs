@@ -1,7 +1,7 @@
-pub(super) struct Wrapper {
+pub(in crate::derive) struct Wrapper {
     name: &'static str,
     plain: &'static str,
-    with_value: &'static str,
+    pub(in crate::derive) with_value: &'static str,
     without_command: &'static str,
     pub(super) operands: usize,
 }
@@ -77,7 +77,7 @@ static WRAPPERS: [Wrapper; 10] = [
     },
 ];
 
-pub(super) fn named(name: &str) -> Option<&'static Wrapper> {
+pub(in crate::derive) fn named(name: &str) -> Option<&'static Wrapper> {
     WRAPPERS.iter().find(|w| w.name == name)
 }
 

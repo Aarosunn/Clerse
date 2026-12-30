@@ -1,7 +1,7 @@
 mod scan;
 #[cfg(test)]
 mod tests;
-mod wrappers;
+pub(super) mod wrappers;
 
 use std::ops::Range;
 
@@ -9,7 +9,7 @@ use scan::Does;
 pub(crate) use scan::{Ink, pieces};
 use wrappers::{Next, Wrapper};
 
-const SHELLS: [&str; 8] = ["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish"];
+pub(super) const SHELLS: [&str; 8] = ["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish"];
 const RUN_BUILT_TEXT: [&str; 2] = ["eval", "su"];
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -535,9 +535,8 @@ impl<'a> Splitter<'a> {
     }
 
     fn after_command(&mut self, part: usize, word: &str) -> Expects {
-        let path = as_read_by_the_shell(word).filter(|_| !may_be_many_words(word));
-        let name = path.as_deref().and_then(|p| p.rsplit('/').next());
-        let Some(name) = name.filter(|n| !n.is_empty() && !RUN_BUILT_TEXT.contains(n)) else {
+        let name = name_of(word).filter(|n| !RUN_BUILT_TEXT.contains(&&**n));
+        let Some(name) = name.as_deref() else {
             self.cant_tell();
             return Expects::ArgumentsOf(part);
         };
@@ -591,7 +590,13 @@ fn may_be_many_words(word: &str) -> bool {
     !matches!(word, "[" | "[[") && word.contains(['*', '?', '[', '{'])
 }
 
-fn as_read_by_the_shell(word: &str) -> Option<String> {
+pub(super) fn name_of(command: &str) -> Option<String> {
+    let path = as_read_by_the_shell(command).filter(|_| !may_be_many_words(command))?;
+    let name = path.rsplit('/').next()?;
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+pub(super) fn as_read_by_the_shell(word: &str) -> Option<String> {
     let mut read = String::new();
     let mut quote = None;
     let mut chars = word.chars();

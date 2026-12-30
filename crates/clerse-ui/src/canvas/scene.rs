@@ -1,4 +1,4 @@
-use clerse_theme::components::{AgentLook, CommandLine, CommandSays};
+use clerse_theme::components::{AgentLook, CommandLine, CommandSays, Risk};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -693,6 +693,7 @@ pub struct ToolRow {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CommandRow {
     pub says: CommandSays,
+    pub risk: Option<Risk>,
     pub open: Option<OpenCommand>,
 }
 
