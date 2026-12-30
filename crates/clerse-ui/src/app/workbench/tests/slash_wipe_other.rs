@@ -507,6 +507,28 @@ fn undo_brings_back_one_after_the_other(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn undo_and_redo_name_what_was_wiped(cx: &mut TestAppContext) {
+    for (typed, step) in [
+        ("another".to_string(), "wipe branch"),
+        ("fix".into(), "wipe chat"),
+        ([40, 12].map(session).join(" "), "wipe 2 chats"),
+    ] {
+        let (wb, cx, mut daemon) = listed(cx);
+        paste(cx, &typed);
+        draw(cx);
+        press(cx, "enter");
+        daemon.does_all(&wb, cx);
+        for (key, word) in [("u", "undid"), ("ctrl-r", "redid"), ("u", "undid")] {
+            press(cx, "escape");
+            press(cx, "escape");
+            press(cx, key);
+            assert_eq!(status(&wb, cx), format!("{word} {step}"));
+            daemon.does_all(&wb, cx);
+        }
+    }
+}
+
+#[gpui::test]
 fn ids_leave_no_empty_window(cx: &mut TestAppContext) {
     let mut nodes = chats();
     nodes.extend(talk(42, Some(41), 410, "A branch"));
