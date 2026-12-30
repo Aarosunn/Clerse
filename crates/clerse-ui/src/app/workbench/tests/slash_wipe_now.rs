@@ -591,7 +591,7 @@ fn text_of_a_branch_that_came_back_on_a_closed_canvas_stays(cx: &mut TestAppCont
     let text = "half an edit".to_owned();
     let edit = at(3, What::Edit { reply: false, text });
     finds(&wb, cx, vec![edit.clone()]);
-    assert_eq!(left(&wb, cx), [edit.clone()]);
+    assert_eq!(left(&wb, cx), std::slice::from_ref(&edit));
     tell(&wb, cx, Event::NodeDeleted { node_id: 3 });
     draw(cx);
     let mut there = said(20, None, Role::User, "elsewhere");
