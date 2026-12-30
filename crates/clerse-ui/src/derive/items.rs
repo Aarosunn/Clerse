@@ -405,7 +405,7 @@ pub(super) fn reply_pieces<'a>(
 )]
 pub(super) fn reply_items<'a>(
     n: &Node,
-    folder: &str,
+    ran_in: &RanIn,
     said: Vec<(usize, Item)>,
     ui: &UiState,
     plan: Option<&[PlanStep]>,
@@ -442,6 +442,7 @@ pub(super) fn reply_items<'a>(
         Item::Tool(ToolRow {
             verb: verb.into(),
             target,
+            file: None,
             stat: None,
             time: None,
             state: ToolState::Done,
@@ -496,7 +497,11 @@ pub(super) fn reply_items<'a>(
             }
         }
         let mut row = tool_row(n, i, t, pending, clock);
-        row.target = in_folder(t, row.target, folder);
+        row.target = in_folder(t, row.target, ran_in);
+        if t.kind == ToolKind::Edit {
+            let path = Some(edit_path(t)).filter(|path| !path.is_empty());
+            row.file = path.map(|path| ran_in.whole(&path));
+        }
         if n.content.coming.as_ref().is_some_and(|c| c.id == t.id) {
             (row.stat, row.opens) = (None, false);
             if t.kind == ToolKind::Edit {
@@ -621,19 +626,17 @@ pub fn branch_point(windows: &[Win], links: &[Link], win: WinId) -> Option<(WinI
     Some((link.from_win, link.from_item, BRANCH_POINT_TIP.to_string()))
 }
 
-fn edited_file(r: &ToolRow) -> bool {
-    r.state == ToolState::Done && matches!(r.verb.as_str(), "Edit" | "Write")
+fn edited_file(r: &ToolRow) -> Option<&String> {
+    r.file.as_ref().filter(|_| r.state == ToolState::Done)
 }
 
 pub(crate) const CHANGED_BY_COMMANDS: &str = "Changed by commands";
 pub(crate) const MAYBE_CHANGED: &str = "Maybe changed by commands";
 const NAMES_SHOWN: usize = 3;
 
-pub(super) fn changed_row(n: &Node, folder: &str) -> Option<ChangedRow> {
+pub(super) fn changed_row(n: &Node) -> Option<ChangedRow> {
     let changed = n.content.changed_files.as_ref()?;
-    let paths: Vec<String> = (changed.paths.iter())
-        .map(|p| tool_rows::from_folder(p.clone(), folder))
-        .collect();
+    let paths = changed.paths.clone();
     let mut names = paths
         .iter()
         .take(NAMES_SHOWN)
@@ -651,6 +654,7 @@ pub(super) fn changed_row(n: &Node, folder: &str) -> Option<ChangedRow> {
     let row = ToolRow {
         verb: verb.into(),
         target: names,
+        file: None,
         stat: None,
         time: None,
         state: ToolState::Done,
@@ -670,16 +674,11 @@ pub(super) fn mark_shared_edits(windows: &mut [Win]) {
                 let mut paths = BTreeSet::new();
                 for it in items {
                     match it {
-                        Item::Tool(r) if edited_file(r) => {
-                            paths.insert(r.target.clone());
-                        }
+                        Item::Tool(r) => paths.extend(edited_file(r).cloned()),
                         Item::Changed(c) => paths.extend(c.paths.iter().cloned()),
-                        Item::ToolGroup(g) => paths.extend(
-                            g.rows
-                                .iter()
-                                .filter(|r| edited_file(r))
-                                .map(|r| r.target.clone()),
-                        ),
+                        Item::ToolGroup(g) => {
+                            paths.extend(g.rows.iter().filter_map(edited_file).cloned());
+                        }
                         _ => {}
                     }
                 }
@@ -697,8 +696,8 @@ pub(super) fn mark_shared_edits(windows: &mut [Win]) {
             continue;
         };
         let mark = |r: &mut ToolRow| {
-            if edited_file(r) {
-                r.also = also_edited_by(&edits, id, &r.target);
+            if let Some(path) = edited_file(r) {
+                r.also = also_edited_by(&edits, id, path);
             }
         };
         for it in items.iter_mut() {
@@ -768,12 +767,18 @@ mod tests {
                 "paths": ["/w/a.rs", "/w/src/b.rs", "/w/c.rs", "/w/d.rs", "/elsewhere/e.rs"]}},
             "account_id": 1, "claude_session_id": null, "x": 0.0, "y": 0.0, "created_at": 0
         });
-        let c = changed_row(&serde_json::from_value(n).unwrap(), "/w/").unwrap();
+        let c = changed_row(&serde_json::from_value(n).unwrap()).unwrap();
         assert_eq!(c.row.verb, MAYBE_CHANGED);
         assert_eq!(c.row.target, "a.rs, b.rs, c.rs and 2 more");
         assert_eq!(
             c.paths,
-            ["a.rs", "src/b.rs", "c.rs", "d.rs", "/elsewhere/e.rs"]
+            [
+                "/w/a.rs",
+                "/w/src/b.rs",
+                "/w/c.rs",
+                "/w/d.rs",
+                "/elsewhere/e.rs"
+            ]
         );
     }
 
@@ -829,6 +834,7 @@ mod tests {
             Item::Tool(ToolRow {
                 verb: "Read".into(),
                 target: "a.rs".into(),
+                file: None,
                 stat: None,
                 time: None,
                 state,
@@ -1084,6 +1090,7 @@ mod tests {
         let edit = |path: &str, index| ToolRow {
             verb: "Edit".into(),
             target: path.into(),
+            file: Some(path.into()),
             stat: None,
             time: None,
             state: ToolState::Done,
@@ -1211,7 +1218,7 @@ mod tests {
         answers.insert("q1".to_string(), "Update the test".to_string());
         let items = reply_items(
             &n,
-            "",
+            &RanIn::default(),
             vec![],
             &UiState::default(),
             None,

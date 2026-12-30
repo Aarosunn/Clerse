@@ -16,6 +16,7 @@ fn answers(wb: &Entity<Workbench>, cx: &mut VisualTestContext, q: &str, n: usize
 fn answered(wb: &Entity<Workbench>, cx: &mut VisualTestContext, q: &str, answer: Value) {
     let ask = Call::ProjectFiles {
         project_id: 1,
+        node_id: Some(1),
         query: q.into(),
         limit: Some(crate::chat::mention::LIMIT),
     };
@@ -362,4 +363,70 @@ fn a_cut_off_search_without_a_match_says_so_and_takes_no_keys(cx: &mut TestAppCo
     answered(&wb, cx, "zzz", json!({ "files": [], "truncated": true }));
     cx.simulate_keystrokes("enter");
     assert_eq!(box_text(&wb, cx), "", "enter sends the text");
+}
+
+#[gpui::test]
+fn a_pick_from_another_repo_writes_its_whole_path(cx: &mut TestAppContext) {
+    for (moves, writes) in [("enter", "@s.rs "), ("down enter", "@/x/api/s.rs ")] {
+        let (wb, cx) = lists("@", 1., cx);
+        cx.simulate_input("s");
+        let both = json!({ "files": ["s.rs", "api/s.rs"], "paths": {"1": "/x/api/s.rs"} });
+        answered(&wb, cx, "s", both);
+        assert_eq!(labels(&wb, cx), ["s.rs", "api/s.rs"]);
+        cx.simulate_keystrokes(moves);
+        assert_eq!(box_text(&wb, cx), writes);
+    }
+}
+
+#[gpui::test]
+fn files_of_another_chat_are_not_offered(cx: &mut TestAppContext) {
+    let (wb, cx) = lists("", 1., cx);
+    for n in [node(4, None, Role::User), node(5, Some(4), Role::Assistant)] {
+        let event = Event::NodeCreated { node: n };
+        incoming(&wb, cx, Incoming::msg(ServerMsg::event(event)));
+    }
+    let to = |cx: &mut VisualTestContext, chat| {
+        wb.update_in(cx, |t, w, cx| t.type_in(chat, w, cx));
+        draw(cx);
+    };
+    let pause = |cx: &mut VisualTestContext| {
+        (cx.executor()).advance_clock(std::time::Duration::from_millis(100));
+        cx.run_until_parked();
+        let mut calls = sent(&wb, cx).into_iter();
+        calls.find(|c| matches!(c, Call::ProjectFiles { .. }))
+    };
+    let ask = |chat: NodeId| {
+        let ask = json!({"method": "project.files",
+            "params": {"project_id": 1, "node_id": chat, "query": "s", "limit": 50}});
+        serde_json::from_value::<Call>(ask).unwrap()
+    };
+    let hears = |cx: &mut VisualTestContext, ask: &Call, file: &str| {
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                l.model.on_response(ask, Ok(json!({ "files": [file] })));
+                l.dirty = true;
+            });
+        });
+        cx.run_until_parked();
+    };
+    to(cx, 1);
+    cx.simulate_input("@s");
+    let of_one = pause(cx).unwrap();
+    assert_eq!(json!(of_one), json!(ask(1)));
+    assert_eq!(json!(of_one)["params"]["node_id"], 1);
+    to(cx, 4);
+    cx.simulate_input("@s");
+    hears(cx, &of_one, "one/s.rs");
+    assert_eq!(labels(&wb, cx), [""; 0], "chat 4 has not asked yet");
+
+    let of_four = pause(cx).unwrap();
+    assert_eq!(json!(of_four)["params"]["node_id"], 4);
+    hears(cx, &of_one, "one/s.rs");
+    assert_eq!(labels(&wb, cx), [""; 0], "an answer that comes late");
+    hears(cx, &of_four, "four/s.rs");
+    assert_eq!(labels(&wb, cx), ["four/s.rs"]);
+
+    to(cx, 1);
+    assert_eq!(box_text(&wb, cx), "@s");
+    assert_eq!(labels(&wb, cx), [""; 0], "a list goes with its chat");
 }

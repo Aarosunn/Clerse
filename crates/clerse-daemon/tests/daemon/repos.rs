@@ -1221,3 +1221,107 @@ async fn a_refused_message_leaves_an_archived_project_where_it_is() {
     let listed = c.ask("project.list", json!({})).await;
     assert!(listed[0]["restored_at"].is_i64(), "{listed}");
 }
+
+fn write(file: &Path) {
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, "").unwrap();
+}
+
+async fn files(c: &mut Client, project: i64, chat: i64, query: &str) -> Value {
+    let ask = json!({"project_id": project, "node_id": chat, "query": query});
+    c.ask("project.files", ask).await
+}
+
+#[tokio::test]
+async fn repos_share_one_walk() {
+    let env = Env::new("allow").await;
+    let [big, small] = folders(&env, ["big", "small"]);
+    for dir in 0..20 {
+        for file in 0..1500 {
+            write(&big.join(format!("dir_{dir:02}/{file:04}.txt")));
+        }
+    }
+    for repo in [&big, &small] {
+        write(&repo.join("a/main.rs"));
+    }
+    let mut c = env.client().await;
+    let project = blank(&mut c).await;
+    let chat = made(&mut c, project, json!([big, small])).await;
+    let both = json!({
+        "files": ["a/main.rs", "small/a/main.rs"],
+        "paths": {"1": small.join("a/main.rs")},
+        "truncated": true,
+    });
+    assert_eq!(files(&mut c, project, chat, "main.rs").await, both);
+}
+
+#[tokio::test]
+async fn each_file_once_under_the_inner_repo() {
+    let env = Env::new("allow").await;
+    let [app] = folders(&env, ["app"]);
+    let lib = app.join("libs/lib");
+    let (outer, inner) = (app.join("src/a.rs"), lib.join("b.rs"));
+    write(&outer);
+    write(&inner);
+    let mut c = env.client().await;
+    let project = blank(&mut c).await;
+    let of_outer = made(&mut c, project, json!([app, lib])).await;
+    let its = files(&mut c, project, of_outer, "").await;
+    let want =
+        json!({"files": ["lib/b.rs", "src/a.rs"], "paths": {"0": inner}, "truncated": false});
+    assert_eq!(its, want);
+
+    let of_inner = made(&mut c, project, json!([lib, app])).await;
+    let its = files(&mut c, project, of_inner, "").await;
+    let want =
+        json!({"files": ["app/src/a.rs", "b.rs"], "paths": {"0": outer}, "truncated": false});
+    assert_eq!(its, want);
+}
+
+#[tokio::test]
+async fn a_gone_first_repo_keeps_the_others_names() {
+    let env = Env::new("allow").await;
+    let [work, old] = folders(&env, ["work", "old"]).map(|folder| folder.join("api"));
+    for repo in [&work, &old] {
+        write(&repo.join("x.rs"));
+    }
+    let mut c = env.client().await;
+    let project = blank(&mut c).await;
+    let chat = made(&mut c, project, json!([work, old])).await;
+    let path = old.join("x.rs");
+    let both = json!({"files": ["old/api/x.rs", "x.rs"], "paths": {"0": path}, "truncated": false});
+    assert_eq!(files(&mut c, project, chat, "").await, both);
+
+    std::fs::remove_dir_all(&work).unwrap();
+    let one = json!({"files": ["old/api/x.rs"], "paths": {"0": path}, "truncated": false});
+    assert_eq!(files(&mut c, project, chat, "").await, one);
+
+    std::fs::remove_dir_all(&old).unwrap();
+    let ask = json!({"project_id": project, "node_id": chat});
+    let (code, why) = c.try_ask("project.files", ask).await.unwrap_err();
+    assert_eq!(code, "not_found", "{why}");
+}
+
+#[tokio::test]
+async fn a_chat_without_a_repo_has_no_files_and_one_of_another_canvas_none_here() {
+    let env = Env::new("allow").await;
+    write(&env.proj().join("mine.rs"));
+    let mut c = env.client().await;
+    let (project, chat) = c.setup(&env.proj()).await;
+    let none = made(&mut c, project, json!([])).await;
+    let its = files(&mut c, project, none, "").await;
+    assert_eq!(its, json!({"files": [], "truncated": false}));
+    let its = files(&mut c, project, chat, "").await;
+    assert_eq!(its, json!({"files": ["mine.rs"], "truncated": false}));
+
+    let other = blank(&mut c).await;
+    for (project, chat) in [(other, chat), (project, chat + 1000)] {
+        let ask = json!({"project_id": project, "node_id": chat});
+        let (code, why) = c.try_ask("project.files", ask).await.unwrap_err();
+        assert_eq!(code, "not_found", "{why}");
+    }
+    let its = made(&mut c, other, json!([])).await;
+    let without = json!({"project_id": other});
+    let of_the_canvas = c.ask("project.files", without).await;
+    assert_eq!(files(&mut c, other, its, "").await, of_the_canvas);
+}

@@ -168,7 +168,7 @@ fn not_linked(live: &Live, project_id: ProjectId) -> Vec<String> {
         return vec![];
     };
     let paths: Vec<&str> = repos.iter().map(|(path, _)| path.as_str()).collect();
-    let names = clerse_theme::components::folder_names(&paths);
+    let names = clerse_protocol::folder_names(&paths);
     (names.iter().zip(repos))
         .map(|(name, (_, why))| format!("No link in {name}: {why}."))
         .collect()

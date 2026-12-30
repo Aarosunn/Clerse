@@ -385,7 +385,7 @@ pub struct Model {
     session_lines: Vec<(NodeId, Result<String, String>)>,
     pub(crate) resume: resume::Resume,
     files_answer: Option<(String, clerse_protocol::ProjectFiles)>,
-    files_asked: Option<String>,
+    files_asked: Option<Call>,
     pub desc_armed: Option<NodeId>,
     pub(crate) elsewhere: elsewhere::Elsewhere,
     pub(crate) describing: BTreeSet<NodeId>,
@@ -725,14 +725,19 @@ impl Model {
         }
     }
 
-    pub fn files_request(&mut self, query: &str) -> Option<Call> {
+    pub fn files_request(&mut self, query: &str, chat: Option<NodeId>) -> Option<Call> {
         let call = Call::ProjectFiles {
             project_id: self.project?,
+            node_id: chat.filter(|id| self.index_of(*id).is_some()),
             query: query.into(),
             limit: Some(crate::chat::mention::LIMIT),
         };
-        self.files_asked = Some(query.into());
+        self.files_asked = Some(call.clone());
         Some(call)
+    }
+
+    pub fn forget_files(&mut self) {
+        (self.files_asked, self.files_answer) = (None, None);
     }
 
     pub fn take_files_answer(&mut self) -> Option<(String, clerse_protocol::ProjectFiles)> {

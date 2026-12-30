@@ -316,9 +316,11 @@ impl Workbench {
         });
         cx.defer_in(window, move |t, w, cx| {
             t.slash_update(w, cx);
-            let truncated = false;
-            t.slash
-                .offer_files("", clerse_protocol::ProjectFiles { files, truncated });
+            let files = clerse_protocol::ProjectFiles {
+                files,
+                ..Default::default()
+            };
+            t.slash.offer_files("", files);
             t.sync(cx);
         });
     }
@@ -372,9 +374,10 @@ impl Workbench {
     }
 
     fn ask_files(&mut self, q: &str) {
+        let chat = self.composer_win.map(|win| win as NodeId);
         if self.slash.take_ask(q)
             && let Some(l) = self.live_mut()
-            && let Some(ask) = l.model.files_request(q)
+            && let Some(ask) = l.model.files_request(q, chat)
         {
             l.send_all(vec![ask]);
         }

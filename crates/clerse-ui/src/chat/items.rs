@@ -804,6 +804,7 @@ mod turn_time_tests {
         let row = |time, state, index| ToolRow {
             verb: "Read".into(),
             target: "a.rs".into(),
+            file: None,
             stat: None,
             time,
             state,
@@ -854,6 +855,7 @@ mod turn_time_tests {
         let row = |verb: &str, stat: &str, time, state| ToolRow {
             verb: verb.into(),
             target: "a.rs".into(),
+            file: None,
             stat: Some(stat.into()),
             time: Some(time),
             state,

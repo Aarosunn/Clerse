@@ -399,7 +399,7 @@ fn paths(m: &SlashMenu) -> Vec<&str> {
 fn strs(v: &[&str]) -> ProjectFiles {
     ProjectFiles {
         files: v.iter().map(std::string::ToString::to_string).collect(),
-        truncated: false,
+        ..Default::default()
     }
 }
 

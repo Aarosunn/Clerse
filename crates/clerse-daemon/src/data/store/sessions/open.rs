@@ -1,5 +1,5 @@
 use super::super::clear::window_of_session;
-use super::super::{DbResult, Store, now_ms, repos, save_node_on};
+use super::super::{DbResult, FirstRepos, Store, now_ms, repos, save_node_on};
 use super::{Line, up_to_the_last_uuid};
 use crate::features::session_messages::SessionMessage;
 use clerse_protocol::{AccountId, Author, NodeId, ProjectId};
@@ -36,6 +36,7 @@ impl Store {
         project: ProjectId,
         account: AccountId,
         session: &str,
+        repos: Option<Vec<String>>,
         title: Option<String>,
         messages: Vec<SessionMessage>,
     ) -> DbResult<Opened> {
@@ -53,13 +54,16 @@ impl Store {
             epoch: 0,
             tip: None,
             at: messages.iter().find_map(|m| m.at).unwrap_or_else(now_ms),
-            repos: None,
+            repos: repos.clone(),
             written: vec![],
         };
         let Some(&head) = line.write(messages)?.first() else {
             return Ok(Opened::Empty);
         };
-        repos::projects_folder_on(&tx, project, head)?;
+        match repos {
+            Some(its) => repos::begin_on(&tx, project, head, &FirstRepos::These(its))?,
+            None => repos::projects_folder_on(&tx, project, head)?,
+        }
         if title.is_some() {
             let mut node = self.node_on(&tx, head)?;
             node.content.title = title;
