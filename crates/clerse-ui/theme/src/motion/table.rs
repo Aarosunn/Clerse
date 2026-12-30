@@ -49,6 +49,7 @@ pub struct WaitRow {
 
 const PAGE: &str = "index.html";
 const NEWEST_PAGE: &str = "../v3/index.html";
+const TERMINALS: &str = "../v3/term.css";
 const PREVIEWS: &str = "../../preview/previews.html";
 const MENU: &str = "menu.css";
 const MENU_JS: &str = "menu.js";
@@ -115,6 +116,7 @@ motions! {
     CARD_SWAP: 240, ease_lift, PAGE, ".play .tfloat .tp-body.swap { animation: tfSwap .24s cubic-bezier(.2, .8, .3, 1) both; }";
     TAB_GROW: 240, ease_lift, PAGE, "transition: height .24s cubic-bezier(.2, .8, .3, 1)";
     TAB_TINT: 200, ease_css, PAGE, ".tf-curve path { fill: var(--tb); transition: fill .2s";
+    TERMINAL_KEYS: 120, ease_css, TERMINALS, "transition: border-color .12s;";
 
     BRANCH_IN: 320, ease_lift, PAGE, "animation: bwIn .32s cubic-bezier(.2, .8, .3, 1) both";
     WINDOW_FOLD_FADE: 180, ease_css, PAGE, ".play .cwin-body > * { transition: opacity .18s; }";
