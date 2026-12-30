@@ -1,6 +1,6 @@
 use crate::pty;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::io::Errno;
+use rustix::io::{Errno, retry_on_intr};
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 use std::io;
 use std::os::fd::OwnedFd;
@@ -37,7 +37,7 @@ impl Process {
 
 fn has_ended(handle: &OwnedFd) -> io::Result<bool> {
     let mut ended = [PollFd::new(handle, PollFlags::IN)];
-    Ok(poll(&mut ended, Some(&Timespec::default()))? > 0)
+    Ok(retry_on_intr(|| poll(&mut ended, Some(&Timespec::default())))? > 0)
 }
 
 fn others_in_session(leader: Pid) -> io::Result<Vec<Pid>> {
@@ -89,5 +89,19 @@ fn state(stat: &[u8]) -> Option<u8> {
 }
 
 fn is_gone(e: &io::Error) -> bool {
-    e.kind() == io::ErrorKind::NotFound || Errno::from_io_error(e) == Some(Errno::SRCH)
+    e.kind() == io::ErrorKind::NotFound
+        || matches!(Errno::from_io_error(e), Some(Errno::SRCH | Errno::INVAL))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_process_that_was_just_reaped_counts_as_gone() {
+        assert!(is_gone(&Errno::INVAL.into()));
+        assert!(is_gone(&Errno::SRCH.into()));
+        assert!(is_gone(&Errno::NOENT.into()));
+        assert!(!is_gone(&Errno::PERM.into()));
+    }
 }
