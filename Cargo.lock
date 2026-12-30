@@ -986,6 +986,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "clerse-shells"
+version = "0.2.1"
+dependencies = [
+ "libc",
+ "rustix",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "clerse-tape"
 version = "0.2.1"
 dependencies = [

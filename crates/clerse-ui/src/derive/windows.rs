@@ -1011,7 +1011,7 @@ fn composer(
         effort: (sent.effort.as_deref())
             .filter(|_| !nodes.is_empty())
             .map_or_else(String::new, super::effort_label),
-        agents: agents_a_stop_ends(model, nodes),
+        agents: daemon.map_or(0, |w| agents_a_stop_at_ends(model, w.tip, nodes)),
         repos: repos_shown(model, line as NodeId),
     }
 }
@@ -1034,24 +1034,43 @@ pub(super) fn newest_context<'a>(
 }
 
 pub(super) fn agents_a_stop_ends(model: &Model, nodes: &[&Node]) -> usize {
-    let (Some(first), Some(last)) = (nodes.first(), nodes.last()) else {
+    (nodes.last()).map_or(0, |tip| agents_a_stop_at_ends(model, tip.id, nodes))
+}
+
+fn agents_a_stop_at_ends(model: &Model, tip: NodeId, nodes: &[&Node]) -> usize {
+    let Some(root) = nodes.first().and_then(|n| model.root_of(n.id)) else {
         return 0;
     };
-    let Some(root) = model.root_of(first.id) else {
-        return 0;
+    let ends = |a: &&Agent| match a.account_id {
+        Some(_) => window_of(model, a.parent_node_id) == window_of(model, tip),
+        None => ends_with_the_cli(model, nodes, a.parent_node_id),
     };
-    let session = |n: &Node| n.claude_session_id.clone();
-    let now = session(last);
-    let over = last.status != NodeStatus::Streaming;
-    if over && model.driver_of(last.id) != Driver::Claude {
-        return 0;
-    }
-    let ends = |id: NodeId| {
-        let from = nodes.iter().find(|n| n.id == id);
-        from.is_some_and(|n| over || now.is_none() || session(n).is_none() || session(n) == now)
-    };
-    let running = |a: &&Agent| a.status == AgentStatus::Running && ends(a.parent_node_id);
+    let running = |a: &&Agent| a.status == AgentStatus::Running && ends(a);
     model.agents_of(root).iter().filter(running).count()
+}
+
+fn ends_with_the_cli(model: &Model, nodes: &[&Node], starter: NodeId) -> bool {
+    let from = nodes.iter().find(|n| n.id == starter);
+    let Some((from, last)) = from.zip(nodes.last()) else {
+        return false;
+    };
+    if last.status != NodeStatus::Streaming {
+        return model.driver_of(last.id) == Driver::Claude;
+    }
+    let (then, now) = (&from.claude_session_id, &last.claude_session_id);
+    then.is_none() || now.is_none() || then == now
+}
+
+fn window_of(model: &Model, id: NodeId) -> Option<NodeId> {
+    let node = |id| model.index_of(id).map(|i| &model.nodes[i]);
+    let mut at = node(id)?;
+    loop {
+        let first = at.content.resend_of.and_then(node).unwrap_or(at);
+        match at.parent_id.and_then(node) {
+            Some(up) if !first.is_branch() => at = up,
+            _ => return Some(first.id),
+        }
+    }
 }
 
 fn about(
