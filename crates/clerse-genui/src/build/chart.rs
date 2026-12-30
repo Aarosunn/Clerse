@@ -549,11 +549,7 @@ impl Eval {
         let mut v = self.unary()?;
         loop {
             if self.eat('*') || self.eat('·') || self.eat('×') {
-                if self.eat('*') {
-                    v = v.powf(self.unary()?);
-                } else {
-                    v *= self.unary()?;
-                }
+                v *= self.unary()?;
             } else if self.eat('/') {
                 v /= self.unary()?;
             } else if self
@@ -577,27 +573,27 @@ impl Eval {
     fn power(&mut self) -> Option<f64> {
         let v = self.atom()?;
         self.ws();
-        match self.c.get(self.i) {
-            Some('^') => {
+        let sign = match self.c[self.i..] {
+            ['^', ..] => 1,
+            ['*', '*', ..] => 2,
+            ['²', ..] => {
                 self.i += 1;
-                self.depth += 1;
-                if self.depth > 40 {
-                    return None;
-                }
-                let e = self.unary();
-                self.depth -= 1;
-                Some(v.powf(e?))
+                return Some(v * v);
             }
-            Some('²') => {
+            ['³', ..] => {
                 self.i += 1;
-                Some(v * v)
+                return Some(v * v * v);
             }
-            Some('³') => {
-                self.i += 1;
-                Some(v * v * v)
-            }
-            _ => Some(v),
+            _ => return Some(v),
+        };
+        self.i += sign;
+        self.depth += 1;
+        if self.depth > 40 {
+            return None;
         }
+        let e = self.unary()?;
+        self.depth -= 1;
+        Some(v.powf(e))
     }
     fn atom(&mut self) -> Option<f64> {
         self.ws();
@@ -657,7 +653,12 @@ impl Eval {
             w if w.chars().count() == 1 => return Some(self.x),
             _ => return None,
         };
-        let v = self.power()?;
+        self.ws();
+        let v = if self.c.get(self.i) == Some(&'(') {
+            self.atom()?
+        } else {
+            self.power()?
+        };
         Some(f(v, base))
     }
 }
