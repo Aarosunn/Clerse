@@ -1,0 +1,1177 @@
+use super::clear::{later, open_family, tell};
+use super::unsent::{finds, left, select};
+use super::*;
+use crate::canvas::scene::Rect;
+use crate::chat::agents::tests::agent;
+use crate::chat::side::side_win;
+use crate::chat::slash::{SEND_FIRST, SuggestBody};
+use crate::state::side_windows::{SideKey, SideKind};
+use clerse_protocol::{
+    AgentStatus, CanvasLayout, ErrorCode, Node, NodeStatus, RpcError, SectionTile, TileWidth,
+    WaitingWipe,
+};
+use clerse_theme::components::Tone;
+use std::collections::BTreeMap;
+
+const GET: Call = Call::CanvasGet { project_id: 1 };
+const WIPED: &str = "chat wiped: gone for good in 24 hours (u undoes)";
+const BUSY: &str = "A reply is running in this chat. Stop it or wait for it, then wipe the chat.";
+
+fn wipe(node_id: NodeId) -> Call {
+    Call::ChatWipe {
+        node_id,
+        keep_window: true,
+    }
+}
+
+fn unwipe(wipe_id: i64) -> Call {
+    Call::ChatUnwipe { wipe_id }
+}
+
+fn chat(node_id: NodeId) -> Call {
+    Call::ChatNodes { node_id }
+}
+
+fn say(id: NodeId, parent: Option<NodeId>, role: Role) -> Node {
+    said(id, parent, role, &format!("text {id}"))
+}
+
+fn branch(id: NodeId, docked: bool) -> Node {
+    let mut n = heads_branch(say(id, Some(2), Role::User));
+    n.content.docked = docked;
+    n
+}
+
+fn cut(id: NodeId, from: NodeId, closed: bool) -> Node {
+    let mut n = branch(id, false);
+    n.parent_id = None;
+    n.content.detached_from = Some(from);
+    n.content.off_canvas = closed;
+    n
+}
+
+fn heir(id: NodeId, of_branch: bool) -> Node {
+    let mut n = node(id, of_branch.then_some(2), Role::User);
+    n.status = NodeStatus::Draft;
+    if of_branch { heads_branch(n) } else { n }
+}
+
+fn reply(id: NodeId, parent: NodeId) -> Node {
+    say(id, Some(parent), Role::Assistant)
+}
+
+#[derive(Clone, Default)]
+struct Daemon {
+    chats: BTreeMap<NodeId, Vec<Node>>,
+    layout: CanvasLayout,
+}
+
+impl Daemon {
+    fn family(second_docked: bool) -> Self {
+        let first = [say(1, None, Role::User), reply(2, 1)];
+        let branches = [
+            branch(3, false),
+            reply(4, 3),
+            branch(5, second_docked),
+            reply(6, 5),
+        ];
+        Daemon {
+            chats: [(1, first.into_iter().chain(branches).collect())].into(),
+            layout: CanvasLayout::default(),
+        }
+    }
+
+    fn chat_1_wiped(&self, to: NodeId) -> Self {
+        let mut layout = self.layout.clone();
+        layout.swap(1, to);
+        let chats = [
+            (to, vec![heir(to, false)]),
+            (3, vec![cut(3, to, false), reply(4, 3)]),
+            (5, vec![cut(5, to, true), reply(6, 5)]),
+        ];
+        Daemon {
+            chats: chats.into(),
+            layout,
+        }
+    }
+
+    fn branch_wiped(&self, head: NodeId, to: NodeId) -> Self {
+        let mut next = self.clone();
+        next.layout.swap(head, to);
+        let nodes = next.chats.get_mut(&1).unwrap();
+        nodes.retain(|n| n.id != head && n.parent_id != Some(head));
+        nodes.push(heir(to, true));
+        next
+    }
+
+    fn nodes(&self) -> Vec<Node> {
+        self.chats.values().flatten().cloned().collect()
+    }
+
+    fn event(&self, wipe_id: i64, (node_id, heir_id): (NodeId, NodeId), undone: bool) -> Event {
+        Event::ChatWiped {
+            wipe_id,
+            project_id: 1,
+            node_id,
+            heir_id,
+            undone,
+            chats: self.chats.keys().copied().collect(),
+            canvases: vec![1],
+        }
+    }
+
+    fn says(&self, call: &Call) -> serde_json::Value {
+        match call {
+            Call::CanvasGet { .. } => json!(self.layout),
+            Call::ChatNodes { node_id } => {
+                json!({"chat_id": node_id, "nodes": self.chats[node_id]})
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn answers(&self, wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+        for call in reads(wb, cx) {
+            answer(wb, cx, &call, Ok(self.says(&call)));
+        }
+    }
+}
+
+fn reads(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
+    wb.update(cx, |t, _| {
+        let out = &mut t.live_mut().unwrap().outbox;
+        let read = |c: &mut Call| matches!(c, Call::CanvasGet { .. } | Call::ChatNodes { .. });
+        out.extract_if(.., read).collect()
+    })
+}
+
+fn answer(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    call: &Call,
+    result: Result<serde_json::Value, RpcError>,
+) {
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let next = l.model.on_response(call, result);
+            l.send_all(next);
+        });
+    });
+    draw(cx);
+}
+
+fn on_model<R>(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    f: impl FnOnce(&mut Model) -> R,
+) -> R {
+    wb.update(cx, |t, _| f(&mut t.live_mut().unwrap().model))
+}
+
+fn asked(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
+    let mut calls = sent(wb, cx);
+    calls.retain(|c| {
+        matches!(
+            c,
+            Call::ChatWipe { .. }
+                | Call::ChatUnwipe { .. }
+                | Call::ChatClear { .. }
+                | Call::TurnSend { .. }
+        )
+    });
+    calls
+}
+
+fn enter(cx: &mut VisualTestContext, typed: &str) {
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input(typed);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+}
+
+fn wiped_as(wipe_id: i64, heir_id: NodeId) -> serde_json::Value {
+    json!({"wipe_id": wipe_id, "heir_id": heir_id})
+}
+
+fn waiting(wipe_id: i64, node_id: NodeId, heir_id: NodeId) -> WaitingWipe {
+    WaitingWipe {
+        wipe_id,
+        node_id,
+        heir_id,
+        project_id: 1,
+        title: None,
+        wiped_at: 0,
+        erase_at: 1,
+    }
+}
+
+fn list(wb: &Entity<Workbench>, cx: &mut VisualTestContext, all: &[WaitingWipe]) {
+    answer(wb, cx, &Call::WipeList {}, Ok(json!(all)));
+}
+
+type Stand = (BTreeMap<WinId, [f32; 4]>, Vec<[f32; 4]>, (f32, f32, f32));
+
+fn stand(wb: &Entity<Workbench>, cx: &mut VisualTestContext, (now, was): (WinId, WinId)) -> Stand {
+    let at = |r: Rect| [r.x, r.y, r.w, r.h];
+    wb.read_with(cx, |t, _| {
+        let name = |id| if id == now { was } else { id };
+        let wins = t.scene.windows.iter().map(|w| (name(w.id), at(w.rect)));
+        let c = t.target_camera();
+        (
+            wins.collect(),
+            t.scene.sections.iter().map(|s| at(s.rect)).collect(),
+            (c.pan.x, c.pan.y, c.zoom),
+        )
+    })
+}
+
+fn status(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
+    on_model(wb, cx, |m| m.status.clone())
+}
+
+fn line_in(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) -> Option<String> {
+    wb.read_with(cx, |t, cx| {
+        let status = t.windows.get(&win)?.read(cx).status.clone();
+        let (words, tone) = status?;
+        assert_eq!(tone, Tone::News, "an empty chat draws no other line");
+        Some(words)
+    })
+}
+
+fn above_the_box(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<String> {
+    wb.read_with(cx, |t, cx| {
+        (t.windows.values()).find_map(|w| {
+            match &w.read(cx).composer_ui.as_ref()?.suggest.as_ref()?.body {
+                SuggestBody::Message(m) => Some(m.to_string()),
+                SuggestBody::Rows { .. } => None,
+            }
+        })
+    })
+}
+
+fn drawn(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<WinId> {
+    let mut ids: Vec<WinId> = wb.read_with(cx, |t, _| {
+        let chats = (t.scene.windows.iter()).filter(|w| crate::viewer::view_of_win(w.id).is_none());
+        chats.map(|w| w.id).collect()
+    });
+    ids.sort_unstable();
+    ids
+}
+
+fn moves_section(wb: &Entity<Workbench>, cx: &mut VisualTestContext, by: f64) -> CanvasLayout {
+    let calls = wb.update_in(cx, |t, w, cx| {
+        let mut calls = vec![];
+        t.with_live(w, cx, |l| {
+            let was = l.sections[0].layout.clone();
+            let mut now = was.clone();
+            now.x += by;
+            calls = l.model.arrange(&[was], &[now], Some("move section"));
+            l.dirty = true;
+        });
+        calls
+    });
+    draw(cx);
+    let [Call::CanvasSet { layout, .. }] = &calls[..] else {
+        panic!("{calls:?}");
+    };
+    layout.clone()
+}
+
+fn set(layout: &CanvasLayout) -> Call {
+    Call::CanvasSet {
+        project_id: 1,
+        layout: layout.clone(),
+    }
+}
+
+fn family(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext, Daemon) {
+    let (wb, cx) = open_family(cx);
+    let mut daemon = Daemon::family(true);
+    daemon.layout = moves_section(&wb, cx, 60.);
+    answer(&wb, cx, &set(&daemon.layout), Ok(json!(null)));
+    on_model(&wb, cx, |m| m.undo = Default::default());
+    list(&wb, cx, &[]);
+    later(cx, 2000);
+    sent_all(&wb, cx);
+    (wb, cx, daemon)
+}
+
+fn wipes_chat_1(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    daemon: &Daemon,
+    (id, to): (i64, NodeId),
+) -> Daemon {
+    enter(cx, "/wipe");
+    answer(wb, cx, &wipe(1), Ok(wiped_as(id, to)));
+    let after = daemon.chat_1_wiped(to);
+    tell(wb, cx, after.event(id, (1, to), false));
+    after.answers(wb, cx);
+    asked(wb, cx);
+    after
+}
+
+fn undoes(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    daemon: &Daemon,
+    (id, heir): (i64, NodeId),
+) {
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("u");
+    draw(cx);
+    assert_eq!(asked(wb, cx), [unwipe(id)]);
+    answer(wb, cx, &unwipe(id), Ok(json!(null)));
+    tell(wb, cx, daemon.event(id, (1, heir), true));
+    daemon.answers(wb, cx);
+}
+
+#[gpui::test]
+fn wipe_goes_out_once_for_the_window_of_the_box(cx: &mut TestAppContext) {
+    for (at, head) in [(2, 1), (4, 3)] {
+        let (wb, cx, _) = family(cx);
+        select(&wb, cx, at);
+        enter(cx, "/wipe");
+        assert_eq!(asked(&wb, cx), [wipe(head)]);
+        assert_eq!(box_text(&wb, cx), "");
+        later(cx, 2000);
+        assert_eq!(asked(&wb, cx), []);
+    }
+}
+
+#[gpui::test]
+fn wipe_stands_behind_clear_and_is_picked_there(cx: &mut TestAppContext) {
+    let (wb, cx, _) = family(cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("/");
+    draw(cx);
+    let rows: Vec<(String, String)> = wb.read_with(cx, |t, cx| {
+        let suggest = t.windows[&1].read(cx).composer_ui.as_ref();
+        match &suggest.unwrap().suggest.as_ref().unwrap().body {
+            SuggestBody::Rows { rows, .. } => (rows.iter().take(3))
+                .map(|r| (r.label.to_string(), r.note.clone().unwrap().to_string()))
+                .collect(),
+            SuggestBody::Message(m) => panic!("{m}"),
+        }
+    });
+    let names: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+    assert_eq!(names, ["/clear", "/wipe", "/compact"]);
+    assert_eq!(rows[1].1, "moves this chat to the trash, fresh session");
+    cx.simulate_keystrokes("down");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(asked(&wb, cx), [wipe(1)]);
+}
+
+#[gpui::test]
+fn the_empty_chat_stands_where_the_wiped_one_stood(cx: &mut TestAppContext) {
+    for event_first in [false, true] {
+        let (wb, cx, daemon) = family(cx);
+        cx.simulate_keystrokes("a");
+        draw(cx);
+        assert!(on_model(&wb, cx, |m| m.views_open()));
+        cx.simulate_keystrokes("escape");
+        let before = stand(&wb, cx, (1, 1));
+        assert_eq!(before.0.len(), 4, "chat, branch and two cards");
+        enter(cx, "/wipe");
+        let after = daemon.chat_1_wiped(9);
+        let event = after.event(3, (1, 9), false);
+        if event_first {
+            tell(&wb, cx, event);
+            after.answers(&wb, cx);
+            answer(&wb, cx, &wipe(1), Ok(wiped_as(3, 9)));
+        } else {
+            answer(&wb, cx, &wipe(1), Ok(wiped_as(3, 9)));
+            tell(&wb, cx, event);
+            after.answers(&wb, cx);
+        }
+        for ms in [0, 2000] {
+            later(cx, ms);
+            assert_eq!(stand(&wb, cx, (9, 1)), before);
+            assert_eq!(drawn(&wb, cx), [3, 9]);
+            assert_eq!(line_in(&wb, cx, 9).as_deref(), Some(WIPED));
+        }
+        wb.read_with(cx, |t, _| {
+            assert_eq!((t.scene.selected, t.composer_win), (Some(9), Some(9)));
+            let w = t.scene.windows.iter().find(|w| w.id == 9).unwrap();
+            assert_eq!(w.title, "New chat");
+            assert!(!t.live_ref().unwrap().model.views_open());
+        });
+        cx.simulate_input("go on");
+        assert_eq!(box_text(&wb, cx), "go on", "the caret is in its box");
+        cx.simulate_keystrokes("enter");
+        let to: Vec<NodeId> = (asked(&wb, cx).iter())
+            .filter_map(|c| match c {
+                Call::TurnSend { node_id, .. } => Some(*node_id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(to, [9]);
+    }
+}
+
+#[gpui::test]
+fn the_repos_stay_in_the_boxes_until_the_new_list_comes(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    let list = Call::RepoList { project_id: 1 };
+    let repos = json!([{"path": "/r", "there": true, "not_linked": null}]);
+    let of = |chat: NodeId| json!([{"chat_id": chat, "repos": repos}]);
+    answer(&wb, cx, &list, Ok(of(1)));
+    let shown = |cx: &mut VisualTestContext, chats: [NodeId; 2]| {
+        on_model(&wb, cx, |m| {
+            chats.map(|chat| m.repos_of(chat).map(<[_]>::len))
+        })
+    };
+    assert_eq!(shown(cx, [1, 3]), [Some(1); 2]);
+    enter(cx, "/wipe");
+    let after = daemon.chat_1_wiped(9);
+    tell(&wb, cx, after.event(3, (1, 9), false));
+    sent(&wb, cx);
+    for read in [chat(3), chat(5), chat(9)] {
+        answer(&wb, cx, &read, Ok(after.says(&read)));
+    }
+    answer(&wb, cx, &GET, Ok(after.says(&GET)));
+    assert_eq!(drawn(&wb, cx), [3, 9]);
+    assert_eq!(shown(cx, [9, 3]), [Some(1); 2]);
+    assert!(sent(&wb, cx).contains(&list), "the daemon knows better");
+    answer(&wb, cx, &list, Ok(json!([])));
+    assert_eq!(shown(cx, [9, 3]), [None; 2]);
+}
+
+fn started_by_branch(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    kind: SideKind,
+) -> Vec<i64> {
+    let key = SideKey { kind, owner: 3 };
+    wb.read_with(cx, |t, _| {
+        let list = t.live_ref().unwrap().sides.get(&key);
+        list.into_iter().flatten().map(|e| e.id).collect()
+    })
+}
+
+#[gpui::test]
+fn a_branch_keeps_its_commands_through_a_wipe_and_its_undo(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    let list = |node_id| Call::ShellList { node_id };
+    let runs = |chat: NodeId| {
+        json!([{"id": 7, "project_id": 1, "chat_id": chat, "parent_node_id": 4,
+            "tool_call_id": "t", "command": "npm run dev", "status": "running",
+            "started_at": 0}])
+    };
+    let kind = SideKind::Shells;
+    let shown = |cx: &mut VisualTestContext| {
+        let window = wb.read_with(cx, |t, _| {
+            let mut all = t.scene.windows.iter();
+            all.any(|w| w.id == side_win(kind, 7))
+        });
+        (started_by_branch(&wb, cx, kind), window)
+    };
+    answer(&wb, cx, &list(1), Ok(runs(1)));
+    wb.update(cx, |t, cx| {
+        t.open_side(SideKey { kind, owner: 3 }, 7, cx);
+    });
+    draw(cx);
+    assert_eq!(shown(cx), (vec![7], true));
+    select(&wb, cx, 2);
+    enter(cx, "/wipe");
+    assert_eq!(asked(&wb, cx), [wipe(1)]);
+    let after = daemon.chat_1_wiped(9);
+    answer(&wb, cx, &wipe(1), Ok(wiped_as(3, 9)));
+    tell(&wb, cx, after.event(3, (1, 9), false));
+    after.answers(&wb, cx);
+    assert_eq!(shown(cx), (vec![7], true), "in the same step");
+    answer(&wb, cx, &list(3), Ok(runs(3)));
+    assert_eq!(shown(cx), (vec![7], true));
+
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("u");
+    draw(cx);
+    assert_eq!(asked(&wb, cx), [unwipe(3)]);
+    tell(&wb, cx, daemon.event(3, (1, 9), true));
+    daemon.answers(&wb, cx);
+    assert_eq!(shown(cx), (vec![7], true), "in the same step");
+    answer(&wb, cx, &list(3), Ok(runs(3)));
+    assert!(sent_all(&wb, cx).contains(&list(1)), "it is read again");
+    answer(&wb, cx, &list(1), Ok(runs(1)));
+    assert_eq!(
+        shown(cx),
+        (vec![7], true),
+        "a late answer takes nothing away"
+    );
+}
+
+#[gpui::test]
+fn an_agent_started_in_a_branch_during_a_wipe_is_there_after_undo(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    wipes_chat_1(&wb, cx, &daemon, (3, 9));
+    let mut made = agent("a", AgentStatus::Running, 1);
+    (made.chat_id, made.parent_node_id) = (3, 4);
+    let id = made.id;
+    tell(&wb, cx, Event::AgentUpdated { agent: made });
+    let shown = |cx: &mut VisualTestContext| started_by_branch(&wb, cx, SideKind::Agents);
+    assert_eq!(shown(cx), [id]);
+    undoes(&wb, cx, &daemon, (3, 9));
+    assert_eq!(shown(cx), [id]);
+    let list = Call::AgentList { node_id: 1 };
+    assert!(sent_all(&wb, cx).contains(&list), "it is read again");
+}
+
+#[gpui::test]
+fn a_wiped_branch_says_so_and_keeps_its_place(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    select(&wb, cx, 4);
+    let before = stand(&wb, cx, (3, 3));
+    enter(cx, "/wipe");
+    answer(&wb, cx, &wipe(3), Ok(wiped_as(3, 9)));
+    let after = daemon.branch_wiped(3, 9);
+    tell(&wb, cx, after.event(3, (3, 9), false));
+    after.answers(&wb, cx);
+    later(cx, 2000);
+    assert_eq!(drawn(&wb, cx), [1, 9]);
+    let (wins, sections, _) = stand(&wb, cx, (9, 3));
+    assert_eq!((wins, sections), (before.0, before.1));
+    let said = "branch wiped: gone for good in 24 hours (u undoes)";
+    assert_eq!(line_in(&wb, cx, 9).as_deref(), Some(said));
+}
+
+#[gpui::test]
+fn the_line_names_a_copy_clerse_does_not_know(cx: &mut TestAppContext) {
+    for (account, who) in [(2, "Codex"), (3, "Antigravity")] {
+        let (wb, cx, mut daemon) = family(cx);
+        let driver = on_model(&wb, cx, |m| {
+            m.accounts.retain(|a| a.id == 1);
+            let mut other = m.accounts[0].clone();
+            other.id = account;
+            other.driver = match account {
+                2 => clerse_protocol::Driver::Codex,
+                _ => clerse_protocol::Driver::Antigravity,
+            };
+            m.accounts.push(other);
+            for n in m.nodes.iter_mut().filter(|n| n.id == 2) {
+                n.account_id = account;
+            }
+            m.agent_of(2).to_string()
+        });
+        assert_eq!(driver, who);
+        daemon = wipes_chat_1(&wb, cx, &daemon, (3, 9));
+        assert!(daemon.chats.contains_key(&9));
+        assert_eq!(
+            status(&wb, cx),
+            format!("{WIPED}. {who} keeps its own copy")
+        );
+    }
+}
+
+#[gpui::test]
+fn undo_brings_the_chat_back_with_what_was_typed_since(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    let before = stand(&wb, cx, (1, 1));
+    wipes_chat_1(&wb, cx, &daemon, (3, 9));
+    cx.simulate_input("typed since");
+    undoes(&wb, cx, &daemon, (3, 9));
+    later(cx, 2000);
+    assert_eq!(stand(&wb, cx, (1, 1)), before);
+    assert_eq!(drawn(&wb, cx), [1, 3]);
+    assert_eq!(box_text(&wb, cx), "typed since");
+    wb.read_with(cx, |t, _| {
+        assert_eq!((t.scene.selected, t.composer_win), (Some(1), Some(1)));
+    });
+    cx.simulate_keystrokes("ctrl-r");
+    draw(cx);
+    assert_eq!(asked(&wb, cx), [wipe(1)]);
+}
+
+#[gpui::test]
+fn redo_moves_the_new_heir(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    let before = stand(&wb, cx, (1, 1));
+    wipes_chat_1(&wb, cx, &daemon, (3, 9));
+    undoes(&wb, cx, &daemon, (3, 9));
+    cx.simulate_keystrokes("ctrl-r");
+    draw(cx);
+    let again = daemon.chat_1_wiped(10);
+    tell(&wb, cx, again.event(4, (1, 10), false));
+    again.answers(&wb, cx);
+    answer(&wb, cx, &wipe(1), Ok(wiped_as(4, 10)));
+    later(cx, 2000);
+    assert_eq!(stand(&wb, cx, (10, 1)), before);
+    assert_eq!(status(&wb, cx), WIPED);
+    asked(&wb, cx);
+    undoes(&wb, cx, &daemon, (4, 10));
+    assert_eq!(drawn(&wb, cx), [1, 3]);
+    cx.simulate_keystrokes("u");
+    draw(cx);
+    assert_eq!(asked(&wb, cx), []);
+}
+
+#[gpui::test]
+fn undo_leaves_the_user_in_the_chat_they_went_to(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    wipes_chat_1(&wb, cx, &daemon, (3, 9));
+    cx.simulate_keystrokes("escape");
+    select(&wb, cx, 4);
+    let camera = stand(&wb, cx, (9, 1)).2;
+    undoes(&wb, cx, &daemon, (3, 9));
+    later(cx, 2000);
+    assert_eq!(drawn(&wb, cx), [1, 3]);
+    assert_eq!(stand(&wb, cx, (1, 1)).2, camera);
+    assert_eq!(on_model(&wb, cx, |m| m.selected), Some(4));
+}
+
+#[gpui::test]
+fn a_waiting_wipe_is_one_step_after_a_restart(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    let after = daemon.chat_1_wiped(9);
+    let nodes = Call::NodeList { project_id: 1 };
+    answer(&wb, cx, &nodes, Ok(json!(after.nodes())));
+    on_model(&wb, cx, |m| {
+        m.on_closed("restart");
+        m.on_connected();
+        m.on_response(
+            &Call::ProjectList {},
+            Ok(json!([Project {
+                id: 1,
+                path: "/w".into(),
+                name: "w".into(),
+                ..Default::default()
+            }])),
+        );
+    });
+    sent_all(&wb, cx);
+    answer(&wb, cx, &nodes, Ok(json!(after.nodes())));
+    answer(&wb, cx, &GET, Ok(json!(after.layout)));
+    draw(cx);
+    let lists = |calls: &[Call]| calls.iter().filter(|c| **c == Call::WipeList {}).count();
+    assert_eq!(lists(&sent_all(&wb, cx)), 1);
+    let mut foreign = waiting(7, 70, 71);
+    foreign.project_id = 2;
+    let all = [waiting(2, 100, 101), foreign, waiting(3, 1, 9)];
+    let act = |cx: &mut VisualTestContext| {
+        on_model(&wb, cx, |m| {
+            let hide = Call::ReplyUpdate {
+                node_id: 4,
+                hidden: Some(true),
+                display_text: None,
+            };
+            m.act("hide reply", vec![hide.clone()], vec![hide]);
+        });
+    };
+    act(cx);
+    list(&wb, cx, &all);
+    list(&wb, cx, &all);
+    cx.simulate_keystrokes("u");
+    draw(cx);
+    assert_eq!(asked(&wb, cx), [], "what was done since goes first");
+    cx.simulate_keystrokes("u");
+    draw(cx);
+    assert_eq!(asked(&wb, cx), [unwipe(3)]);
+    answer(&wb, cx, &unwipe(3), Ok(json!(null)));
+    tell(&wb, cx, daemon.event(3, (1, 9), true));
+    daemon.answers(&wb, cx);
+    assert_eq!(drawn(&wb, cx), [1, 3]);
+    cx.simulate_keystrokes("u");
+    draw(cx);
+    assert_eq!(asked(&wb, cx), [unwipe(2)]);
+    let refused = RpcError::new(ErrorCode::BadRequest, "gone");
+    answer(&wb, cx, &unwipe(2), Err(refused));
+    cx.simulate_keystrokes("u");
+    draw(cx);
+    assert_eq!(asked(&wb, cx), []);
+}
+
+#[gpui::test]
+fn a_refused_wipe_says_why_above_the_box_and_changes_nothing(cx: &mut TestAppContext) {
+    let (wb, cx, _) = family(cx);
+    let before = stand(&wb, cx, (1, 1));
+    enter(cx, "/wipe");
+    asked(&wb, cx);
+    let refused = || Err(RpcError::new(ErrorCode::Busy, BUSY));
+    answer(&wb, cx, &wipe(1), refused());
+    assert_eq!(above_the_box(&wb, cx).as_deref(), Some(BUSY));
+    assert_eq!(box_text(&wb, cx), "/wipe");
+    assert_eq!(stand(&wb, cx, (1, 1)), before);
+    cx.simulate_keystrokes("ctrl-a delete");
+    enter(cx, "/wipe");
+    asked(&wb, cx);
+    cx.simulate_input("typed since");
+    answer(&wb, cx, &wipe(1), refused());
+    assert_eq!(box_text(&wb, cx), "typed since");
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("u");
+    draw(cx);
+    assert_eq!(asked(&wb, cx), []);
+    assert_eq!(status(&wb, cx), "nothing to undo");
+}
+
+#[gpui::test]
+fn a_refused_undo_says_why_in_the_status_line_and_is_gone(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    wipes_chat_1(&wb, cx, &daemon, (3, 9));
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("u");
+    let why = "The wiped chat cannot come back: its window was used since";
+    let refused = RpcError::new(ErrorCode::BadRequest, why);
+    answer(&wb, cx, &unwipe(3), Err(refused));
+    assert_eq!(status(&wb, cx), why);
+    assert_eq!(drawn(&wb, cx), [3, 9]);
+    asked(&wb, cx);
+    cx.simulate_keystrokes("u");
+    cx.simulate_keystrokes("ctrl-r");
+    draw(cx);
+    assert_eq!(asked(&wb, cx), []);
+}
+
+#[gpui::test]
+fn a_refused_redo_says_why_in_the_status_line(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    wipes_chat_1(&wb, cx, &daemon, (3, 9));
+    undoes(&wb, cx, &daemon, (3, 9));
+    cx.simulate_keystrokes("ctrl-r");
+    draw(cx);
+    let refused = RpcError::new(ErrorCode::Busy, BUSY);
+    answer(&wb, cx, &wipe(1), Err(refused));
+    assert_eq!(status(&wb, cx), BUSY);
+    assert_eq!(box_text(&wb, cx), "");
+    assert_eq!(above_the_box(&wb, cx), None);
+}
+
+fn queued(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    let at = |status| {
+        let mut n = reply(2, 1);
+        n.status = status;
+        Event::NodeUpdated { node: n }
+    };
+    tell(wb, cx, at(NodeStatus::Streaming));
+    enter(cx, "for the old chat");
+    wb.read_with(cx, |t, _| {
+        assert_eq!(t.queue.paragraphs(1), ["for the old chat"]);
+    });
+    on_model(wb, cx, |m| m.apply(at(NodeStatus::Done)));
+}
+
+#[gpui::test]
+fn queued_words_wait_with_the_wiped_chat(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    queued(&wb, cx);
+    let after = daemon.chat_1_wiped(9);
+    tell(&wb, cx, after.event(3, (1, 9), false));
+    after.answers(&wb, cx);
+    later(cx, 2000);
+    assert_eq!(asked(&wb, cx), []);
+    assert_eq!(box_text(&wb, cx), "");
+    wb.read_with(cx, |t, _| assert_eq!(t.queue.all().count(), 0));
+    cx.simulate_input("typed since");
+    tell(&wb, cx, daemon.event(3, (1, 9), true));
+    daemon.answers(&wb, cx);
+    assert_eq!(box_text(&wb, cx), "for the old chat\n\ntyped since");
+    assert_eq!(asked(&wb, cx), []);
+}
+
+#[gpui::test]
+fn queued_words_come_back_after_a_restart(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    queued(&wb, cx);
+    assert_eq!(left(&wb, cx).len(), 1, "kept when it was queued");
+    let after = daemon.chat_1_wiped(9);
+    tell(&wb, cx, after.event(3, (1, 9), false));
+    after.answers(&wb, cx);
+    let kept = left(&wb, cx);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    for listed in [true, false] {
+        let mut m = live_model();
+        let nodes = Call::NodeList { project_id: 1 };
+        m.on_response(&nodes, Ok(json!(after.nodes())));
+        let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+        draw(cx);
+        finds(&wb, cx, kept.clone());
+        assert_eq!(left(&wb, cx), kept, "nobody knows yet");
+        let all = if listed {
+            vec![waiting(3, 1, 9)]
+        } else {
+            vec![]
+        };
+        list(&wb, cx, &all);
+        assert_eq!(left(&wb, cx).len(), usize::from(listed));
+        if listed {
+            asked(&wb, cx);
+            tell(&wb, cx, daemon.event(3, (1, 9), true));
+            daemon.answers(&wb, cx);
+            select(&wb, cx, 2);
+            assert_eq!(box_text(&wb, cx), "for the old chat");
+        }
+    }
+}
+
+#[gpui::test]
+fn an_empty_chat_and_words_behind_the_command_wipe_nothing(cx: &mut TestAppContext) {
+    let (wb, cx, _) = family(cx);
+    enter(cx, "/wipe NAME");
+    let calls = asked(&wb, cx);
+    let as_typed =
+        matches!(&calls[..], [Call::TurnSend { prompt, .. }] if prompt.as_str() == "/wipe NAME");
+    assert!(as_typed, "{calls:?}");
+    let mut m = live_model();
+    let nodes = Call::NodeList { project_id: 1 };
+    m.on_response(&nodes, Ok(json!([heir(9, false)])));
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+    cx.update(|w, _| w.activate_window());
+    draw(cx);
+    enter(cx, "/wipe");
+    assert_eq!(asked(&wb, cx), []);
+    assert_eq!(above_the_box(&wb, cx).as_deref(), Some(SEND_FIRST));
+}
+
+#[gpui::test]
+fn nothing_moves_until_all_is_read(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    let before = stand(&wb, cx, (1, 1));
+    enter(cx, "/wipe");
+    answer(&wb, cx, &wipe(1), Ok(wiped_as(3, 9)));
+    let after = daemon.chat_1_wiped(9);
+    tell(&wb, cx, after.event(3, (1, 9), false));
+    let calls = reads(&wb, cx);
+    assert_eq!(calls, [GET, chat(3), chat(5), chat(9)]);
+    for call in &calls {
+        assert_eq!(stand(&wb, cx, (1, 1)), before, "before {call:?}");
+        assert_eq!(drawn(&wb, cx), [1, 3]);
+        answer(&wb, cx, call, Ok(after.says(call)));
+    }
+    assert_eq!(drawn(&wb, cx), [3, 9]);
+    assert_eq!(reads(&wb, cx), []);
+}
+
+#[gpui::test]
+fn a_chat_that_cannot_be_read_does_not_hold_the_canvas(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    let after = daemon.chat_1_wiped(9);
+    tell(&wb, cx, after.event(3, (1, 9), false));
+    for call in reads(&wb, cx) {
+        let gone = RpcError::new(ErrorCode::NotFound, "no node");
+        let says = match call == chat(3) {
+            true => Err(gone),
+            false => Ok(after.says(&call)),
+        };
+        answer(&wb, cx, &call, says);
+    }
+    assert_eq!(drawn(&wb, cx), [9]);
+}
+
+#[gpui::test]
+fn an_unsaved_move_survives_a_wipe(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    let mine = moves_section(&wb, cx, 200.);
+    let before = stand(&wb, cx, (1, 1));
+    sent_all(&wb, cx);
+    let after = daemon.chat_1_wiped(9);
+    tell(&wb, cx, after.event(3, (1, 9), false));
+    let conflict = RpcError::new(ErrorCode::Conflict, "stored by another");
+    answer(&wb, cx, &set(&mine), Err(conflict));
+    after.answers(&wb, cx);
+    let saved = sections_saved(&sent_all(&wb, cx));
+    let last = saved.last().expect("it is saved again");
+    let at: Vec<(NodeId, f64)> = last.iter().map(|s| (s.root, s.x)).collect();
+    assert_eq!(at, [(9, mine.sections[0].x)]);
+    later(cx, 2000);
+    assert_eq!(stand(&wb, cx, (9, 1)), before);
+}
+
+#[gpui::test]
+fn a_move_before_the_wipe_is_undone_after_its_undo(cx: &mut TestAppContext) {
+    let (wb, cx, mut daemon) = family(cx);
+    let before = stand(&wb, cx, (1, 1)).0;
+    daemon.layout = moves_section(&wb, cx, 200.);
+    answer(&wb, cx, &set(&daemon.layout), Ok(json!(null)));
+    sent_all(&wb, cx);
+    let after = wipes_chat_1(&wb, cx, &daemon, (3, 9));
+    let own = |tile: &TileWidth| matches!(tile.tile, SectionTile::Branch(3));
+    assert_eq!(after.layout.sections[0].root, 9);
+    assert!(after.layout.sections[0].widths.iter().any(own));
+    undoes(&wb, cx, &daemon, (3, 9));
+    cx.simulate_keystrokes("u");
+    draw(cx);
+    assert_eq!(stand(&wb, cx, (1, 1)).0, before);
+}
+
+#[gpui::test]
+fn a_branch_goes_on_writing_during_a_wipe(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    let writes = |text: &str| {
+        let mut n = reply(4, 3);
+        n.status = NodeStatus::Streaming;
+        n.content.text = text.into();
+        n
+    };
+    let delta = |offset, text: &str| Event::AssistantDelta {
+        node_id: 4,
+        text: text.into(),
+        offset: Some(offset),
+    };
+    tell(
+        &wb,
+        cx,
+        Event::NodeUpdated {
+            node: writes("one "),
+        },
+    );
+    let mut after = daemon.chat_1_wiped(9);
+    after.chats.get_mut(&3).unwrap()[1] = writes("one ");
+    tell(&wb, cx, after.event(3, (1, 9), false));
+    tell(&wb, cx, delta(4, "two "));
+    after.answers(&wb, cx);
+    tell(&wb, cx, delta(8, "three"));
+    let text = on_model(&wb, cx, |m| m.message(4).unwrap().content.text.clone());
+    assert_eq!(text, "one two three");
+    assert_eq!(drawn(&wb, cx), [3, 9]);
+}
+
+#[gpui::test]
+fn two_branches_wiped_at_once(cx: &mut TestAppContext) {
+    let (wb, cx, _) = family(cx);
+    let mut daemon = Daemon::family(false);
+    let nodes = Call::NodeList { project_id: 1 };
+    answer(&wb, cx, &nodes, Ok(json!(daemon.nodes())));
+    later(cx, 2000);
+    daemon.layout = moves_section(&wb, cx, 40.);
+    answer(&wb, cx, &set(&daemon.layout), Ok(json!(null)));
+    sent_all(&wb, cx);
+    let before = stand(&wb, cx, (1, 1)).0;
+    assert_eq!(drawn(&wb, cx), [1, 3, 5]);
+    let first = daemon.branch_wiped(3, 9);
+    let both = first.branch_wiped(5, 10);
+    tell(&wb, cx, first.event(3, (3, 9), false));
+    let early = reads(&wb, cx);
+    tell(&wb, cx, both.event(4, (5, 10), false));
+    for call in early {
+        answer(&wb, cx, &call, Ok(first.says(&call)));
+        assert_eq!(drawn(&wb, cx), [1, 3, 5], "the second is still read");
+    }
+    both.answers(&wb, cx);
+    later(cx, 2000);
+    assert_eq!(drawn(&wb, cx), [1, 9, 10]);
+    let now = stand(&wb, cx, (9, 3)).0;
+    let now: BTreeMap<WinId, [f32; 4]> = (now.into_iter())
+        .map(|(id, r)| (if id == 10 { 5 } else { id }, r))
+        .collect();
+    assert_eq!(now, before);
+}
+
+#[gpui::test]
+fn a_wipe_and_its_undo_before_either_is_read_change_nothing(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    let before = stand(&wb, cx, (1, 1));
+    let after = daemon.chat_1_wiped(9);
+    tell(&wb, cx, after.event(3, (1, 9), false));
+    let early = reads(&wb, cx);
+    tell(&wb, cx, daemon.event(3, (1, 9), true));
+    for call in early {
+        answer(&wb, cx, &call, Ok(after.says(&call)));
+    }
+    daemon.answers(&wb, cx);
+    later(cx, 2000);
+    assert_eq!(drawn(&wb, cx), [1, 3]);
+    assert_eq!(stand(&wb, cx, (1, 1)), before);
+    assert_eq!(on_model(&wb, cx, |m| m.selected), Some(2));
+}
+
+#[gpui::test]
+fn another_canvas_opened_during_a_wipe(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("half typed");
+    let after = daemon.chat_1_wiped(9);
+    tell(&wb, cx, after.event(3, (1, 9), false));
+    let late = reads(&wb, cx);
+    let there = node(20, None, Role::User);
+    let mut there = Node {
+        project_id: 2,
+        ..there
+    };
+    there.content.text = "elsewhere".into();
+    open_workspace(&wb, cx, 2, &[there]);
+    draw(cx);
+    for call in late {
+        answer(&wb, cx, &call, Ok(after.says(&call)));
+    }
+    assert_eq!(drawn(&wb, cx), [20]);
+    open_workspace(&wb, cx, 1, &after.nodes());
+    answer(&wb, cx, &GET, Ok(json!(after.layout)));
+    select(&wb, cx, 9);
+    assert_eq!(drawn(&wb, cx), [3, 9]);
+    assert_eq!(box_text(&wb, cx), "half typed");
+}
+
+#[gpui::test]
+fn enter_during_wipe_or_undo_sends_nothing(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    enter(cx, "/wipe");
+    asked(&wb, cx);
+    let tries = |cx: &mut VisualTestContext, when: &str| {
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        assert_eq!(asked(&wb, cx), [], "{when}");
+        assert_eq!(box_text(&wb, cx), "early", "{when}");
+    };
+    cx.simulate_input("early");
+    tries(cx, "the wipe is on its way");
+    answer(&wb, cx, &wipe(1), Ok(wiped_as(3, 9)));
+    let after = daemon.chat_1_wiped(9);
+    tell(&wb, cx, after.event(3, (1, 9), false));
+    let new = reads(&wb, cx);
+    tries(cx, "the new chat is read");
+    for call in new {
+        answer(&wb, cx, &call, Ok(after.says(&call)));
+    }
+    assert_eq!(box_text(&wb, cx), "early");
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("u");
+    cx.simulate_keystrokes("u");
+    draw(cx);
+    assert_eq!(asked(&wb, cx), [unwipe(3)], "the second u waits");
+    cx.simulate_keystrokes("enter");
+    tries(cx, "the undo is on its way");
+    tell(&wb, cx, daemon.event(3, (1, 9), true));
+    let old = reads(&wb, cx);
+    tries(cx, "the old chat is read");
+    answer(&wb, cx, &unwipe(3), Ok(json!(null)));
+    for call in old {
+        answer(&wb, cx, &call, Ok(daemon.says(&call)));
+    }
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    let calls = asked(&wb, cx);
+    let goes = matches!(&calls[..], [Call::TurnSend { node_id: 2, .. }]);
+    assert!(goes, "{calls:?}");
+}
+
+#[gpui::test]
+fn any_order_gives_one_step(cx: &mut TestAppContext) {
+    let orders = [
+        ["answer", "event", "list"],
+        ["answer", "list", "event"],
+        ["event", "answer", "list"],
+        ["event", "list", "answer"],
+        ["list", "answer", "event"],
+        ["list", "event", "answer"],
+    ];
+    for order in orders {
+        let (wb, cx, daemon) = family(cx);
+        let after = daemon.chat_1_wiped(9);
+        enter(cx, "/wipe");
+        for what in order {
+            match what {
+                "answer" => answer(&wb, cx, &wipe(1), Ok(wiped_as(3, 9))),
+                "list" => list(&wb, cx, &[waiting(3, 1, 9)]),
+                _ => {
+                    tell(&wb, cx, after.event(3, (1, 9), false));
+                    after.answers(&wb, cx);
+                }
+            }
+        }
+        assert_eq!(drawn(&wb, cx), [3, 9], "{order:?}");
+        asked(&wb, cx);
+        undoes(&wb, cx, &daemon, (3, 9));
+        cx.simulate_keystrokes("u");
+        draw(cx);
+        assert_eq!(asked(&wb, cx), [], "{order:?}");
+        assert_eq!(status(&wb, cx), "nothing to undo", "{order:?}");
+    }
+}
+
+#[gpui::test]
+fn another_window_of_the_app_changes_too_and_gets_no_step(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    let after = daemon.chat_1_wiped(9);
+    tell(&wb, cx, after.event(3, (1, 9), false));
+    after.answers(&wb, cx);
+    assert_eq!(drawn(&wb, cx), [3, 9]);
+    let said = status(&wb, cx);
+    assert_eq!(said, "chat wiped: gone for good in 24 hours");
+    cx.simulate_keystrokes("u");
+    draw(cx);
+    assert_eq!(asked(&wb, cx), []);
+}
+
+fn reconnects(wb: &Entity<Workbench>, cx: &mut VisualTestContext, now: &Daemon) {
+    super::reconnect::back(wb, cx, &[]);
+    let nodes = Call::NodeList { project_id: 1 };
+    answer(wb, cx, &nodes, Ok(json!(now.nodes())));
+    answer(wb, cx, &GET, Ok(json!(now.layout)));
+}
+
+fn breaks(wb: &Entity<Workbench>, cx: &mut VisualTestContext, lost: &Call) {
+    on_model(wb, cx, |m| m.on_lost(1, lost));
+    incoming(wb, cx, Incoming::Closed("socket closed".into()));
+    draw(cx);
+}
+
+#[gpui::test]
+fn a_lost_wipe_or_undo_is_settled_by_the_list(cx: &mut TestAppContext) {
+    for done in [true, false] {
+        let (wb, cx, daemon) = family(cx);
+        let after = daemon.chat_1_wiped(9);
+        enter(cx, "/wipe");
+        cx.simulate_input("half typed");
+        breaks(&wb, cx, &wipe(1));
+        sent_all(&wb, cx);
+        let now = if done { &after } else { &daemon };
+        reconnects(&wb, cx, now);
+        let calls = sent_all(&wb, cx);
+        assert!(calls.contains(&Call::WipeList {}), "{calls:?}");
+        assert!(!calls.contains(&wipe(1)), "{calls:?}");
+        let all = if done { vec![waiting(3, 1, 9)] } else { vec![] };
+        list(&wb, cx, &all);
+        let not = "connection lost — not done: wipe a chat";
+        assert_eq!(status(&wb, cx) == not, !done, "{}", status(&wb, cx));
+        let head = if done { 9 } else { 1 };
+        select(&wb, cx, head);
+        assert_eq!(box_text(&wb, cx), "half typed");
+        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("u");
+        draw(cx);
+        let steps = if done { vec![unwipe(3)] } else { vec![] };
+        assert_eq!(asked(&wb, cx), steps);
+    }
+    for done in [true, false] {
+        let (wb, cx, daemon) = family(cx);
+        let after = wipes_chat_1(&wb, cx, &daemon, (3, 9));
+        cx.simulate_input("half typed");
+        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("u");
+        breaks(&wb, cx, &unwipe(3));
+        sent_all(&wb, cx);
+        reconnects(&wb, cx, if done { &daemon } else { &after });
+        let all = if done { vec![] } else { vec![waiting(3, 1, 9)] };
+        list(&wb, cx, &all);
+        let not = "connection lost — not done: bring back a wiped chat";
+        assert_eq!(status(&wb, cx) == not, !done, "{}", status(&wb, cx));
+        select(&wb, cx, if done { 2 } else { 9 });
+        assert_eq!(box_text(&wb, cx), "half typed");
+        cx.simulate_keystrokes("u");
+        draw(cx);
+        let steps = if done { vec![] } else { vec![unwipe(3)] };
+        assert_eq!(asked(&wb, cx), steps);
+    }
+}
+
+#[gpui::test]
+fn a_connection_that_breaks_in_the_wait_leaves_the_window_as_it_was(cx: &mut TestAppContext) {
+    for read in 0..4 {
+        let (wb, cx, daemon) = family(cx);
+        let before = stand(&wb, cx, (1, 1)).0;
+        let after = daemon.chat_1_wiped(9);
+        tell(&wb, cx, after.event(3, (1, 9), false));
+        let calls = reads(&wb, cx);
+        for call in &calls[..read] {
+            answer(&wb, cx, call, Ok(after.says(call)));
+        }
+        incoming(&wb, cx, Incoming::Closed("socket closed".into()));
+        draw(cx);
+        assert_eq!(stand(&wb, cx, (1, 1)).0, before, "{read}");
+        reconnects(&wb, cx, &after);
+        list(&wb, cx, &[waiting(3, 1, 9)]);
+        later(cx, 2000);
+        assert_eq!(stand(&wb, cx, (9, 1)).0, before, "{read}");
+        assert_eq!(drawn(&wb, cx), [3, 9]);
+    }
+}

@@ -191,6 +191,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_agent_of_a_branch_that_was_cut_loose_is_one_agent() {
+        let of = |chat_id, status| Agent {
+            chat_id,
+            ..agent("a", status, 20)
+        };
+        let (runs, done) = (AgentStatus::Running, AgentStatus::Done);
+        let mut listed = Book::default();
+        listed.replace(1, vec![of(1, runs)]);
+        listed.replace(3, vec![of(3, done)]);
+        let mut told = Book::default();
+        told.replace(1, vec![of(1, runs)]);
+        told.update(of(3, done));
+        for b in [listed, told] {
+            assert_eq!(b.all().count(), 1);
+            assert_eq!(b.of(3)[0].status, done);
+            assert!(!b.any_running(), "the clock stops");
+        }
+    }
+
+    #[test]
     fn clear_forgets_every_chat_and_every_read() {
         let mut b = book();
         assert!(b.any_running());
