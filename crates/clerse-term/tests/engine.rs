@@ -39,3 +39,33 @@ fn a_terminal_without_columns_or_rows_is_an_error() {
         assert!(screen_text(size, b"a").is_err(), "{size:?}");
     }
 }
+
+#[test]
+fn a_prompt_cleared_with_ctrl_l_leaves_only_the_new_prompt() {
+    let prompt = "\x1b]133;A\x07$ ";
+    let cleared = format!("o\r\no\r\n{prompt}\x1b[H\x1b[2J{prompt}");
+    assert_eq!(screen(20, 3, &cleared), "$");
+    let and_more = format!("{cleared}\r\n1\r\n2\r\n3\r\n4");
+    assert_eq!(screen(20, 3, &and_more), "2\n3\n4");
+}
+
+#[test]
+fn rows_a_program_scrolls_away_are_gone_on_both_screens() {
+    let scrolled = "a\r\nb\r\nc\x1b[22J\x1b[Hx";
+    assert_eq!(screen(20, 3, scrolled), "x");
+    assert_eq!(screen(20, 3, &format!("\x1b[?1049h{scrolled}")), "x");
+}
+
+#[test]
+fn of_a_long_line_only_the_rows_on_the_screen_come_back() {
+    assert_eq!(screen(5, 3, "abcdefghijklmnopqrs"), "fghij\nklmno\npqrs");
+}
+
+#[test]
+fn a_program_may_change_the_number_of_columns() {
+    let line = "x".repeat(81);
+    let wide = format!("\x1b[?40h\x1b[?3h{line}");
+    assert_eq!(screen(20, 3, &wide), line);
+    let narrow = format!("\x1b[?40h\x1b[?3l{line}");
+    assert_eq!(screen(100, 3, &narrow), format!("{}\nx", &line[1..]));
+}
