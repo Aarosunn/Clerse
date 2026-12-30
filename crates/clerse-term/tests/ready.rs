@@ -45,10 +45,7 @@ const HERE: &str = "x86_64-unknown-linux-gnu";
 fn a_path_that_names_no_file_stops_the_build() {
     let missing = folder().join("missing.a");
     for library in [missing.as_path(), Path::new("")] {
-        let why = format!(
-            "{:?} cannot be read (No such file or directory (os error 2))",
-            library
-        );
+        let why = format!("{library:?} cannot be read (No such file or directory (os error 2))");
         assert_stops(library, HERE, &why);
     }
 }

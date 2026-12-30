@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
-# Packs a built libghostty-vt.a to be handed to other machines (CLERSE_VT_LIBRARY). Uploads nothing.
-#
-#   dev/scripts/tools/pack-terminal-engine.sh <target>/ghostty-vt-*/libghostty-vt.a <folder>
 set -euo pipefail
 
-usage='usage: pack-terminal-engine.sh <libghostty-vt.a> <folder for the packed file>'
+usage='usage: dev/scripts/tools/pack-terminal-engine.sh <target>/ghostty-vt-*/libghostty-vt.a <folder>
+Packs a built library to be handed to other machines (CLERSE_VT_LIBRARY). Uploads nothing.'
 [[ $# -eq 2 ]] || { echo "$usage" >&2; exit 2; }
 
 unfinished=$(mktemp "$2/libghostty-vt.XXXXXX")
