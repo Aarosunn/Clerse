@@ -107,6 +107,30 @@ fn a_formula_with_a_line_break_is_loaded_past_single_dollars() {
     }
 }
 
+fn assert_keys_go_behind(text: &str, keys: &str) {
+    let mut editor = Editor::load(text);
+    let had = formulas(&editor);
+    editor.type_text(keys);
+    assert_eq!(editor.text(), format!("{text}{keys}"));
+    assert_eq!(formulas(&editor), had, "{text:?} {keys:?}");
+}
+
+#[test]
+fn a_loaded_formula_with_a_line_break_keeps_its_marks() {
+    for text in [
+        "$\\(+\n\\)$\n\nend",
+        "$\\(x +\ny\\)$ so",
+        "$\\(\\dfrac{1}{2} +\ny\\)$ so",
+        "$\\(x\\) \\(a +\nb\\)$ so",
+        "$\\(a +\nb\\) \\(x\\)$ so",
+        "$5 \\(x\\) and \\(a +\nb\\)$ so",
+    ] {
+        for keys in [" ", "a", "z b"] {
+            assert_keys_go_behind(text, keys);
+        }
+    }
+}
+
 #[test]
 fn without_a_closing_dollar_a_formula_is_a_formula() {
     for (keys, want) in [
@@ -351,6 +375,19 @@ proptest! {
             prop_assert_eq!(formulas(&editor), 0);
             prop_assert_eq!(editor.text(), keys);
         }
+    }
+
+    #[test]
+    fn any_loaded_text_with_line_breaks_in_formulas_is_kept(
+        parts in proptest::collection::vec(
+            prop::sample::select(vec![
+                "$", "$$", "\\(x +\ny\\)", "\\(+\n\\)", "\\(x^2\\)", "\n", " ", "a", "5", "`",
+            ]),
+            2..=9,
+        ),
+        keys in prop::sample::select(vec![" ", "a", "z b"]),
+    ) {
+        assert_keys_go_behind(&format!("{}\n\nend", parts.concat()), keys);
     }
 
     #[test]
