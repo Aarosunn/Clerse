@@ -133,7 +133,7 @@ impl Model {
         let mut e = e.clone();
         self.figure_undone(&e);
         if back {
-            self.redo_as_it_was(&e);
+            self.redo_keeps_windows_that_stand_now(&e);
         }
         match back {
             true => self.onto_cards_now(&mut e.undo, &e.redo),

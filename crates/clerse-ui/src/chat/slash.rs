@@ -289,17 +289,14 @@ impl SlashMenu {
         matches!(&self.talks, Some(Talks::Chats { words: w }) if w == words)
     }
 
-    /// Whether the lit chat went away with it.
-    pub fn know_others(&mut self, others: OtherChats, now_ms: i64) -> bool {
+    pub fn know_others(&mut self, others: OtherChats, now_ms: i64) {
         if self.others == others {
-            return false;
+            return;
         }
         (self.others, self.others_at_ms) = (others, now_ms);
-        let lit = self.lit_chat();
         if let Some(Talks::Chats { words }) = &self.talks {
             self.list_chats(words.clone(), self.shows());
         }
-        lit.is_some() && self.lit_chat().is_none()
     }
 
     fn list_chats(&mut self, words: String, showed: bool) {

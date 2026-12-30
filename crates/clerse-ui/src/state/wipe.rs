@@ -77,7 +77,6 @@ enum Heir {
     Gone,
 }
 
-/// Whose wipe it is, for the line that tells it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Asked {
     Elsewhere,
@@ -358,12 +357,10 @@ impl Model {
             done: vec![],
             refused: vec![],
         });
-        self.next_wipe().into_iter().collect()
+        self.next_wipe_once_none_is_out().into_iter().collect()
     }
 
-    /// One at a time: the daemon answers a wipe and tells of it in either order, and the next one
-    /// may stand on what this one left.
-    fn next_wipe(&mut self) -> Option<Call> {
+    fn next_wipe_once_none_is_out(&mut self) -> Option<Call> {
         let one_is_out = self.wipes.out.iter().any(|o| matches!(o.by, By::Go(_)));
         if one_is_out || !self.wipe_is_read() {
             return None;
@@ -388,7 +385,7 @@ impl Model {
     }
 
     pub(super) fn go_on_wiping(&mut self) {
-        let next = self.next_wipe();
+        let next = self.next_wipe_once_none_is_out();
         self.view_calls.extend(next);
     }
 
@@ -574,16 +571,15 @@ impl Model {
         all.any(|w| w.id == id)
     }
 
-    /// Whether an empty window took the chat's place is known only while the chat is wiped.
-    pub(super) fn redo_as_it_was(&mut self, step: &Entry) {
+    pub(super) fn redo_keeps_windows_that_stand_now(&mut self, step: &Entry) {
         let of_undo = step.undo.iter().filter_map(|call| match call {
             Call::ChatUnwipe { wipe_id } => self.undoable_wipe(*wipe_id),
             _ => None,
         });
-        let kept: HashMap<NodeId, bool> = of_undo
+        let window_stands: HashMap<NodeId, bool> = of_undo
             .map(|w| (w.chat, self.any_node(w.heir).is_some()))
             .collect();
-        if kept.is_empty() {
+        if window_stands.is_empty() {
             return;
         }
         self.undo.change(step.id(), |e| {
@@ -593,9 +589,9 @@ impl Model {
                     keep_window,
                     ..
                 } = call
-                    && let Some(stood) = kept.get(node_id)
+                    && let Some(stands) = window_stands.get(node_id)
                 {
-                    *keep_window = *stood;
+                    *keep_window = *stands;
                 }
             }
         });

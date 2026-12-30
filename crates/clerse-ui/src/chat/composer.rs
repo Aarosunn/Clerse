@@ -260,7 +260,9 @@ impl Workbench {
         let others = l
             .model
             .other_chats(typed_in.as_ref().map_or(&[], |all| &all[..]));
-        let lit_is_gone = self.slash.know_others(others, unix_ms());
+        let was_lit = self.slash.lit_chat().is_some();
+        self.slash.know_others(others, unix_ms());
+        let lit_is_gone = was_lit && self.slash.lit_chat().is_none();
         if lit_is_gone && let Some(win) = self.composer_win {
             self.wipe_picked.insert(win);
         }
