@@ -27,14 +27,14 @@ pub(crate) fn named(node: i64, path: &Path) -> Value {
     json!({"node_id": node, "path": path})
 }
 
-async fn blank(c: &mut Client) -> i64 {
+pub(crate) async fn blank(c: &mut Client) -> i64 {
     let project = c.ask("project.create", json!({})).await["id"].clone();
     c.ask("events.subscribe", json!({"project_id": project}))
         .await;
     project.as_i64().unwrap()
 }
 
-async fn made(c: &mut Client, project: i64, repos: Value) -> i64 {
+pub(crate) async fn made(c: &mut Client, project: i64, repos: Value) -> i64 {
     let with = json!({"project_id": project, "repos": repos});
     c.ask("branch.create", with).await["id"].as_i64().unwrap()
 }
@@ -430,7 +430,7 @@ async fn a_link_that_is_turned_while_the_card_waits_opens_nothing() {
     }
 }
 
-fn note_folders(env: &Env) {
+pub(crate) fn note_folders(env: &Env) {
     let cli = env.dir.path().join("claude.sh");
     let script = std::fs::read_to_string(&cli).unwrap();
     let notes = "#!/bin/sh\npwd >> \"$0.folders\"\n";
@@ -507,7 +507,7 @@ async fn home_of(c: &mut Client, project: i64) -> PathBuf {
     PathBuf::from(its.unwrap()["home"].as_str().expect("a folder in Clerse"))
 }
 
-fn last_start(env: &Env) -> (PathBuf, String) {
+pub(crate) fn last_start(env: &Env) -> (PathBuf, String) {
     let folders = noted_folders(env);
     let last = folders.len() - 1;
     (folders[last].clone(), env.argv(last))
