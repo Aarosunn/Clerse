@@ -121,6 +121,11 @@ pub const REFUSED_STAYS_MS: u64 = 6000;
 pub const CAMERA_REVEAL_MS: u64 = 180;
 pub const CAMERA_FOLLOW_MS: u64 = 180;
 pub const CAMERA_FIT_MS: u64 = 260;
+const CURSOR_BLINK_MS: f64 = 1100.;
+
+pub fn cursor_shows(ms: f64) -> bool {
+    disabled() || ms.rem_euclid(CURSOR_BLINK_MS) < CURSOR_BLINK_MS / 2.
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Entry {
