@@ -1,5 +1,5 @@
 use super::clear::{later, open_family, tell};
-use super::unsent::{finds, left, select};
+use super::unsent::{finds, left, opens_with, select};
 use super::*;
 use crate::canvas::scene::Rect;
 use crate::chat::agents::tests::agent;
@@ -7,8 +7,8 @@ use crate::chat::side::side_win;
 use crate::chat::slash::{SEND_FIRST, SuggestBody};
 use crate::state::side_windows::{SideKey, SideKind};
 use clerse_protocol::{
-    AgentStatus, CanvasLayout, ErrorCode, Node, NodeStatus, RpcError, SectionTile, TileWidth,
-    WaitingWipe,
+    AgentStatus, CanvasLayout, ErrorCode, Node, NodeStatus, RpcError, SectionLayout, SectionTile,
+    TileWidth, WaitingWipe,
 };
 use clerse_theme::components::Tone;
 use std::collections::BTreeMap;
@@ -260,10 +260,21 @@ fn drawn(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<WinId> {
 }
 
 fn moves_section(wb: &Entity<Workbench>, cx: &mut VisualTestContext, by: f64) -> CanvasLayout {
+    let root = wb.update(cx, |t, _| t.live_mut().unwrap().sections[0].layout.root);
+    moves_section_of(wb, cx, root, by)
+}
+
+fn moves_section_of(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    root: NodeId,
+    by: f64,
+) -> CanvasLayout {
     let calls = wb.update_in(cx, |t, w, cx| {
         let mut calls = vec![];
         t.with_live(w, cx, |l| {
-            let was = l.sections[0].layout.clone();
+            let of_root = l.sections.iter().find(|s| s.layout.root == root);
+            let was = of_root.unwrap().layout.clone();
             let mut now = was.clone();
             now.x += by;
             calls = l.model.arrange(&[was], &[now], Some("move section"));
@@ -1400,4 +1411,173 @@ fn a_wiped_branch_keeps_its_name_when_its_chat_is_cleared(cx: &mut TestAppContex
     tell(&wb, cx, super::clear::cleared(1));
     asked(&wb, cx);
     assert_eq!(step(&wb, cx, "u", unwipe(3)), "undid wipe branch");
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Break {
+    OtherFolder,
+    WipesFirst,
+    NodesFirst,
+    WipesLast,
+}
+
+pub(super) const BREAKS: [Break; 4] = [
+    Break::OtherFolder,
+    Break::WipesFirst,
+    Break::NodesFirst,
+    Break::WipesLast,
+];
+
+pub(super) type StillToCome = Vec<(Call, serde_json::Value)>;
+
+pub(super) fn breaks_off_until_the_nodes_are_read(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    how: Break,
+    (nodes, wipes, layout): (Vec<Node>, &[WaitingWipe], &CanvasLayout),
+) -> StillToCome {
+    let wipes = (Call::WipeList {}, json!(wipes));
+    let canvas = (GET, json!(layout));
+    if let Break::OtherFolder = how {
+        let mut there = said(200, None, Role::User, "elsewhere");
+        there.project_id = 2;
+        opens_with(wb, cx, 2, vec![there]);
+        opens_with(wb, cx, 1, nodes);
+        return vec![canvas];
+    }
+    incoming(wb, cx, Incoming::Closed("socket closed".into()));
+    super::reconnect::back(wb, cx, &[]);
+    let nodes = (Call::NodeList { project_id: 1 }, json!(nodes));
+    let (first, rest) = match how {
+        Break::WipesFirst => (vec![wipes, nodes], vec![canvas]),
+        Break::NodesFirst => (vec![nodes], vec![wipes, canvas]),
+        _ => (vec![nodes], vec![canvas, wipes]),
+    };
+    answers_all(wb, cx, first);
+    rest
+}
+
+pub(super) fn answers_all(wb: &Entity<Workbench>, cx: &mut VisualTestContext, all: StillToCome) {
+    for (call, says) in all {
+        answer(wb, cx, &call, Ok(says));
+    }
+}
+
+pub(super) fn breaks_off(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    how: Break,
+    now: (Vec<Node>, &[WaitingWipe], &CanvasLayout),
+) {
+    let rest = breaks_off_until_the_nodes_are_read(wb, cx, how, now);
+    answers_all(wb, cx, rest);
+}
+
+pub(super) fn sections_after_undo(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+) -> Vec<Vec<SectionLayout>> {
+    sent_all(wb, cx);
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("u");
+    draw(cx);
+    sections_saved(&sent_all(wb, cx))
+}
+
+fn moved_after(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    daemon: &mut Daemon,
+) -> Vec<SectionLayout> {
+    let before = daemon.layout.sections.clone();
+    daemon.layout = moves_section(wb, cx, 200.);
+    answer(wb, cx, &set(&daemon.layout), Ok(json!(null)));
+    before
+}
+
+#[gpui::test]
+fn an_undo_broken_off_leaves_the_older_move_to_the_chat(cx: &mut TestAppContext) {
+    for how in BREAKS {
+        for wipe_is_read in [true, false] {
+            let (wb, cx, mut daemon) = family(cx);
+            let before = moved_after(&wb, cx, &mut daemon);
+            let after = daemon.chat_1_wiped(9);
+            tell(&wb, cx, after.event(3, (1, 9), false));
+            if wipe_is_read {
+                after.answers(&wb, cx);
+            }
+            tell(&wb, cx, daemon.event(3, (1, 9), true));
+            breaks_off(&wb, cx, how, (daemon.nodes(), &[], &daemon.layout));
+            let back = sections_after_undo(&wb, cx);
+            assert_eq!(back, [before], "{how:?}, wipe read: {wipe_is_read}");
+        }
+    }
+}
+
+#[gpui::test]
+fn an_undo_and_redo_broken_off_leave_the_older_move_to_the_second_heir(cx: &mut TestAppContext) {
+    for how in BREAKS {
+        let (wb, cx, mut daemon) = family(cx);
+        let before = moved_after(&wb, cx, &mut daemon);
+        let first = daemon.chat_1_wiped(9);
+        tell(&wb, cx, first.event(3, (1, 9), false));
+        first.answers(&wb, cx);
+        tell(&wb, cx, daemon.event(3, (1, 9), true));
+        let second = daemon.chat_1_wiped(10);
+        tell(&wb, cx, second.event(4, (1, 10), false));
+        let wipes = [waiting(4, 1, 10)];
+        breaks_off(&wb, cx, how, (second.nodes(), &wipes, &second.layout));
+        let mut of_heir = CanvasLayout {
+            sections: before,
+            ..Default::default()
+        };
+        of_heir.swap(1, 10);
+        let back = sections_after_undo(&wb, cx);
+        assert_eq!(back, [of_heir.sections], "{how:?}");
+    }
+}
+
+fn wiped_unheard(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext, Daemon) {
+    let back = Daemon::family(true);
+    let wiped = back.chat_1_wiped(9);
+    let (wb, cx) = connects(cx);
+    let nodes = Call::NodeList { project_id: 1 };
+    answer(&wb, cx, &nodes, Ok(json!(wiped.nodes())));
+    answer(&wb, cx, &GET, Ok(json!(wiped.layout)));
+    (wb, cx, back)
+}
+
+#[gpui::test]
+fn an_undo_of_an_unheard_wipe_broken_off_gives_the_heirs_move_to_the_chat(cx: &mut TestAppContext) {
+    for how in BREAKS {
+        let (wb, cx, mut daemon) = wiped_unheard(cx);
+        let mut before = moves_section_of(&wb, cx, 9, 60.);
+        answer(&wb, cx, &set(&before), Ok(json!(null)));
+        daemon.layout = moves_section_of(&wb, cx, 9, 200.);
+        answer(&wb, cx, &set(&daemon.layout), Ok(json!(null)));
+        before.swap(1, 9);
+        daemon.layout.swap(1, 9);
+        tell(&wb, cx, daemon.event(3, (1, 9), true));
+        breaks_off(&wb, cx, how, (daemon.nodes(), &[], &daemon.layout));
+        list(&wb, cx, &[]);
+        let back = sections_after_undo(&wb, cx);
+        assert_eq!(back, [before.sections], "{how:?}");
+    }
+}
+
+#[gpui::test]
+fn an_undo_of_an_unheard_wipe_broken_off_gives_the_heirs_words_to_the_chat(
+    cx: &mut TestAppContext,
+) {
+    for how in BREAKS {
+        let (wb, cx, daemon) = wiped_unheard(cx);
+        select(&wb, cx, 9);
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("half typed");
+        tell(&wb, cx, daemon.event(3, (1, 9), true));
+        breaks_off(&wb, cx, how, (daemon.nodes(), &[], &daemon.layout));
+        list(&wb, cx, &[]);
+        select(&wb, cx, 2);
+        assert_eq!(box_text(&wb, cx), "half typed", "{how:?}");
+    }
 }

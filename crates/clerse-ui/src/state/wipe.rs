@@ -92,7 +92,6 @@ struct Rename {
     undone: bool,
     asked: Asked,
     name: Name,
-    had_heir: bool,
     waits: Vec<Call>,
 }
 
@@ -579,13 +578,9 @@ impl Model {
         all.find(|w| w.id == id)
     }
 
-    fn heir_of(&self, id: WipeId) -> Option<Heir> {
+    fn heir_stood(&self, id: WipeId) -> bool {
         let mut followed = self.wipes.followed.iter();
-        followed.find(|(w, _)| w.id == id).map(|(_, heir)| *heir)
-    }
-
-    fn heir_stood(&self, r: &Rename) -> bool {
-        (self.heir_of(r.wipe.id)).map_or(r.had_heir, |heir| heir == Heir::Stands)
+        followed.any(|(w, heir)| w.id == id && *heir == Heir::Stands)
     }
 
     fn wipe_is_heard(&self, id: WipeId) -> bool {
@@ -768,15 +763,18 @@ impl Model {
             None => Asked::Elsewhere,
         };
         (self.wipes.out).retain(|o| o.came != Came::Answer || !wipe.is_asked_by(&o.call, undone));
-        if Some(project) != self.project || (!undone && self.wipe_is_heard(id)) {
+        let heard = self.wipe_is_heard(id);
+        if Some(project) != self.project || (!undone && heard) {
             return self.go_on_wiping();
+        }
+        if undone && !heard && self.any_node(heir).is_some() {
+            self.wipes.followed.push((wipe, Heir::Stands));
         }
         let mut rename = Rename {
             wipe,
             undone,
             asked,
             name: self.name_of(chat),
-            had_heir: self.any_node(heir).is_some(),
             waits: vec![],
         };
         let Renamed { from, to, .. } = rename.numbers();
@@ -852,7 +850,7 @@ impl Model {
             let Renamed { from, to, .. } = r.numbers();
             let later = || all[i + 1..].iter().map(Rename::numbers);
             let stands = match r.undone {
-                true => self.heir_stood(r),
+                true => self.heir_stood(r.wipe.id),
                 false => self.any_node(to).is_some() || later().any(|l| l.from == to),
             };
             let heir = if stands { Heir::Stands } else { Heir::Gone };
@@ -959,7 +957,7 @@ impl Model {
 
     fn take_renames_to_swap_back(&mut self) -> Vec<Renamed> {
         let mut open = std::mem::take(&mut self.wipes.open);
-        open.retain(|r| !r.undone || self.heir_stood(r));
+        open.retain(|r| !r.undone || self.heir_stood(r.wipe.id));
         open.iter().map(Rename::numbers).collect()
     }
 
