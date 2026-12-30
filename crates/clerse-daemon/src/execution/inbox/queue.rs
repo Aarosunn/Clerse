@@ -48,10 +48,13 @@ pub(crate) fn next(
     if counts && in_row >= most_in_row {
         return Next::Pause(Pause::Row, None);
     }
-    let along = waiting.iter().filter(|m| m.goes_along).map(|m| m.id);
+    let goes_too = |m: &&Waits| {
+        let both_notes = (first.writer, m.writer) == (Writer::Clerse, Writer::Clerse);
+        m.goes_along || both_notes && m.id != first.id
+    };
     Next::Take {
         id: first.id,
-        along: along.collect(),
+        along: waiting.iter().filter(goes_too).map(|m| m.id).collect(),
         counts,
     }
 }

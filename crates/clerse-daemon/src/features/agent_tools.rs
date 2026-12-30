@@ -247,10 +247,10 @@ fn spawn_tool(accounts: &[Account]) -> Value {
     let spawn = format!(
         "Starts an agent: a second chat that does one task in this folder and gives one answer. \
          Returns at once. The agent goes on after your turn ends: collect its answer with \
-         {RESULT}, now or in a later turn; it does not come by itself. The user limits how many \
-         run at once, in one chat and in all chats; a start past a limit is refused, and the \
-         refusal names the limit. An agent knows nothing of this conversation: the task must say \
-         all it needs. It cannot ask you anything and cannot start agents. It can run on another \
+         {RESULT}, now or in a later turn. If it ends and you have not collected its answer, \
+         Clerse tells you once your turn is over. The user limits how many run at once, in one \
+         chat and in all chats; a start past a limit is refused, and the refusal names the limit. \
+         An agent knows nothing of this conversation: the task must say all it needs. It cannot ask you anything and cannot start agents. It can run on another \
          account or model than you; it then uses that account's quota.\n\nAccounts:\n{}",
         accounts
             .iter()

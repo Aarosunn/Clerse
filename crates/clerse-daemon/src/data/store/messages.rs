@@ -3,13 +3,33 @@ use super::{
     to_json,
 };
 use clerse_protocol::{
-    ChatInbox, ChatMessage, MessageId, MessageState, NodeId, Pause, TurnOptions, Writer, WrittenBy,
+    AgentId, ChatInbox, ChatMessage, MessageId, MessageState, NodeId, Pause, TurnOptions, Writer,
+    WrittenBy,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum About {
+    HelperDone(AgentId),
+}
+
+impl About {
+    fn key(self) -> String {
+        match self {
+            Self::HelperDone(helper) => format!("helper:{helper}:done"),
+        }
+    }
+
+    fn of(key: &str) -> Option<Self> {
+        let helper = key.strip_prefix("helper:")?.strip_suffix(":done")?;
+        helper.parse().map_or(None, |id| Some(Self::HelperDone(id)))
+    }
+}
 
 pub(crate) struct NewMessage<'a> {
     pub head: NodeId,
     pub by: WrittenBy,
+    pub about: Option<About>,
     pub text: &'a str,
     pub goes_along: bool,
     pub options: &'a TurnOptions,
@@ -71,44 +91,21 @@ impl Store {
         )))
     }
 
+    pub(crate) fn waiting_notes(&self, head: NodeId) -> DbResult<Vec<(MessageId, About)>> {
+        let db = self.db();
+        let mut notes = db.prepare_cached(
+            "SELECT id, about FROM messages
+             WHERE window_head = ?1 AND state = 'waiting' AND about IS NOT NULL ORDER BY id",
+        )?;
+        let notes = notes.query_map([head], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))?;
+        let known = |(id, key): (MessageId, String)| Some((id, About::of(&key)?));
+        (notes.filter_map(|note| note.map(known).transpose())).collect()
+    }
+
     pub(crate) fn add_message(&self, new: &NewMessage) -> DbResult<MessageId> {
         let mut db = self.db();
         let tx = db.transaction()?;
-        let options = to_json(new.options);
-        tx.execute(
-            "INSERT INTO messages (window_head, writer, from_chat, from_reply, options_json, text,
-                                   goes_along, created_at, changed_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
-            params![
-                new.head,
-                enum_str(&new.by.writer),
-                new.by.chat,
-                new.by.reply,
-                options,
-                new.text,
-                new.goes_along,
-                now_ms()
-            ],
-        )?;
-        let id = tx.last_insert_rowid();
-        let project = tx.query_row(
-            "SELECT project_id FROM nodes WHERE id = ?1",
-            [new.head],
-            |r| r.get(0),
-        )?;
-        for stored in attachments::insert_on(&tx, project, new.attach)? {
-            tx.execute(
-                "INSERT INTO message_attachments (attachment_id, message_id) VALUES (?1, ?2)",
-                [stored.id, id],
-            )?;
-        }
-        if let (Writer::Chat, Some(writer)) = (new.by.writer, new.by.chat) {
-            tx.execute(
-                "INSERT INTO inboxes (window_head, in_row) VALUES (?1, 1)
-                 ON CONFLICT (window_head) DO UPDATE SET in_row = in_row + 1",
-                [writer],
-            )?;
-        }
+        let id = add_message_on(&tx, new)?;
         tx.commit()?;
         self.to_disk.notify_one();
         Ok(id)
@@ -191,6 +188,51 @@ impl Store {
         )?;
         Ok(())
     }
+}
+
+pub(super) fn add_message_on(db: &Connection, new: &NewMessage) -> DbResult<MessageId> {
+    let about = new.about.map(About::key);
+    let added = db.execute(
+        "INSERT INTO messages (window_head, writer, from_chat, from_reply, about, options_json,
+                               text, goes_along, created_at, changed_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)
+         ON CONFLICT (window_head, about) WHERE about IS NOT NULL DO NOTHING",
+        params![
+            new.head,
+            enum_str(&new.by.writer),
+            new.by.chat,
+            new.by.reply,
+            about,
+            to_json(new.options),
+            new.text,
+            new.goes_along,
+            now_ms()
+        ],
+    )?;
+    if added == 0 {
+        let same = "SELECT id FROM messages WHERE window_head = ?1 AND about = ?2";
+        return db.query_row(same, params![new.head, about], |r| r.get(0));
+    }
+    let id = db.last_insert_rowid();
+    let project = db.query_row(
+        "SELECT project_id FROM nodes WHERE id = ?1",
+        [new.head],
+        |r| r.get(0),
+    )?;
+    for stored in attachments::insert_on(db, project, new.attach)? {
+        db.execute(
+            "INSERT INTO message_attachments (attachment_id, message_id) VALUES (?1, ?2)",
+            [stored.id, id],
+        )?;
+    }
+    if let (Writer::Chat, Some(writer)) = (new.by.writer, new.by.chat) {
+        db.execute(
+            "INSERT INTO inboxes (window_head, in_row) VALUES (?1, 1)
+             ON CONFLICT (window_head) DO UPDATE SET in_row = in_row + 1",
+            [writer],
+        )?;
+    }
+    Ok(id)
 }
 
 pub(super) fn take_on(db: &Connection, taken: &Taken, sent_as: NodeId) -> DbResult<()> {
