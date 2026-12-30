@@ -82,6 +82,9 @@ impl Store {
 
     pub(crate) fn save_node(&self, node: &Node) -> DbResult<()> {
         let db = self.db();
+        if self.is_erased_node(node.id) {
+            return Ok(());
+        }
         let saved = save_node_on(&db, node);
         match &saved {
             Ok(()) => {
@@ -126,7 +129,7 @@ impl Store {
         f: impl FnOnce(&mut Node) -> Result<(), E>,
     ) -> DbResult<Option<Result<Node, E>>> {
         let db = self.db();
-        if require_visible && is_hidden_db(&db, id)? {
+        if self.is_erased_node(id) || require_visible && is_hidden_db(&db, id)? {
             return Ok(None);
         }
         let Some(mut node) = db

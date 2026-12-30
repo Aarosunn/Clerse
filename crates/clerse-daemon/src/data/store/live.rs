@@ -79,6 +79,16 @@ impl Store {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    pub(super) fn erased_nodes(&self) -> MutexGuard<'_, HashSet<NodeId>> {
+        self.erased_nodes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) fn is_erased_node(&self, id: NodeId) -> bool {
+        self.erased_nodes().contains(&id)
+    }
+
     pub(super) fn coming(&self) -> MutexGuard<'_, Coming> {
         self.coming
             .lock()
@@ -87,7 +97,7 @@ impl Store {
 
     pub(crate) fn set_coming(&self, id: NodeId, call: Option<Box<ToolCall>>) {
         let mut coming = self.coming();
-        match call {
+        match call.filter(|_| !self.is_erased_node(id)) {
             Some(call) => drop(coming.insert(id, call)),
             None => drop(coming.remove(&id)),
         }
@@ -127,6 +137,9 @@ impl Store {
 
     fn grow(&self, id: NodeId, add: impl FnOnce(&mut LiveText)) {
         let mut live = self.live();
+        if self.is_erased_node(id) {
+            return;
+        }
         let entry = live.entry(id);
         if matches!(entry, Entry::Vacant(_)) {
             self.text_waits.notify_one();

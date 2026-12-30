@@ -220,6 +220,15 @@ pub(crate) fn ask(
     Ok(aside)
 }
 
+pub(crate) fn running(app: &App) -> Vec<(AsideId, Arc<Notify>)> {
+    let running = app
+        .asides
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let running = running.iter().map(|(id, cancel)| (*id, cancel.clone()));
+    running.collect()
+}
+
 pub(crate) fn cancel(app: &App, id: AsideId) {
     let n = app
         .asides
@@ -800,6 +809,7 @@ impl Drop for Slot {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&self.1);
+        self.0.turn_ended.notify_waiters();
     }
 }
 

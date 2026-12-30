@@ -727,7 +727,7 @@ Before, every new process copied the session. So the terminal listed old copies,
 - The owner's word on `gpu-guard.sh`, which takes every build with 0.3 as a new one.
 
 ## ADR 0049: `/wipe` leaves its window to an heir, and can be undone
-2026-12-28 · accepted (owner: 24 hours to undo, only the user wipes). Built so far: the store's part (`store/wipe.rs`), the calls `chat.wipe`, `chat.unwipe` and `wipe.list` for the user's window, the erasing after 24 hours and the move of Claude's session files to the trash (`features/wipe.rs`, `store/purge.rs`, `features/trash.rs`). The drawing and the command are later jobs.
+2026-12-28 · accepted (owner: 24 hours to undo, only the user wipes). Built so far: the store's part (`store/wipe.rs`), the calls `chat.wipe`, also with `now`, `chat.unwipe` and `wipe.list` for the user's window, the erasing after 24 hours and the move of Claude's session files to the trash (`features/wipe.rs`, `store/purge.rs`, `features/trash.rs`). The drawing and the command are later jobs.
 
 **Rule.** `/wipe` hides a chat, or a branch, and puts a new empty chat, the heir, in its window. For 24 hours Undo brings the old one back. Then it is erased for good. Only the user can wipe, never an agent.
 
@@ -783,6 +783,16 @@ Before, every new process copied the session. So the terminal listed old copies,
 - **Clients hear of erased cards too.** `wipe_cards` does not name them all: a card whose owner is a deleted message of the chat, or a message of one of its agents, is not in it, for the wipe leaves it as it is. The erasing looks for those itself.
 - **The inbox rests.** Messages waiting in a wiped chat are not sent. They come back with Undo and are erased with the chat. Messages it sent to others stay with them.
 - **One task list per chat.** `task_list_after` (`execution/start/plan.rs`) does not follow `branch_of` into another epoch, else two wiped branches made at the same message share a task list.
+
+**At once** (2026-12-30). `chat.wipe` with `now` is the daemon's part of `/wipe-now`: no 24 hours and no Undo.
+- **One transaction** (`Store::wipe_now`) hides the chat, erases it and lists its files, with the same functions as the wipe and the hourly round. So there is never a moment in which the chat waits, and a failure changes nothing.
+- **It is quiet first.** A helper or a side question that is erased with the chat could write words after the erasing. They are stopped and waited for, at most 15 seconds, else the call is refused. Under the locks it looks again. A reply that began meanwhile refuses the call and is not stopped. As a second guard the store remembers erased messages until the daemon ends and writes nothing into them.
+- **Stricter than the wipe:** if it cannot be told whether a terminal has the chat open, it refuses. A wrong guess could not be undone.
+- **Then** the log is emptied and the chat's own files go to the trash, by the functions of the hourly round. A process that still writes a session is ended first; if its end is not sure, the file stays. What does not work stays on the list for the round.
+- **The answer has fields, not a sentence,** so the app says "erased" only when all of it is true. Codex's and Antigravity's sessions count as left, for Clerse does not move those. So does one that was stopped before the CLI said its number.
+- **A branch without a finished reply** still needs the chat's session. The file stays and is counted as left.
+- **A chat that already waits** for its 24 hours cannot be erased so: the call refuses a wiped chat like any deleted one.
+- **The copies made before an upgrade** keep the old words, as below. The answer does not name them.
 
 **Old words go once.** Up to v0.2.1 the database kept what was deleted or rewritten in its free pages. So the first start of a newer version runs `VACUUM`, empties the database's log and then writes the setting `global/old_words_gone` (`store/old_words.rs`). With that mark it never runs again, and `/wipe-now` may say "erased" only when the mark is there. No client can set it. If a step fails (full disk, another program reads the file), the daemon starts all the same, says so in its log, and tries again at its next start. The copies made before an upgrade keep the old words.
 

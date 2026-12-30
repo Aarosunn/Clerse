@@ -499,3 +499,125 @@ fn a_note_loses_the_erased_chat_and_nothing_else() {
     assert_eq!(text(along).data, own);
     assert!(!d.has_a_rare_word());
 }
+
+#[test]
+fn a_failed_wipe_now_changes_nothing() {
+    for leaves in [Leaves::Heir, Leaves::Nothing] {
+        let d = due();
+        let s = d.s();
+        let [chat, answer] = d.chat();
+        d.session(answer, 1, "of the chat");
+        (s.record_replaced_session(1, "of the chat", "/p", AT)).unwrap();
+        s.insert_aside(d.p, Some(answer), None, RARE).unwrap();
+        if leaves == Leaves::Heir {
+            d.figure(answer);
+            d.message(Some(answer), json!({"text": "other", "branch_head": true}));
+        }
+        plan(s, answer, RARE);
+        d.sql(&format!(
+            "CREATE TRIGGER fails BEFORE INSERT ON settings
+             WHEN NEW.scope = 'node:{answer}' AND NEW.key = 'erased_plan'
+             BEGIN SELECT RAISE(ABORT, 'no room'); END"
+        ));
+        let before = d.rows();
+        assert!(s.wipe_now(leaves, chat, AT + HOUR).is_err());
+        assert_same(&d.rows(), &before, "the last step failed");
+        assert_eq!(node(s, answer).content.text, RARE);
+
+        d.sql("DROP TRIGGER fails");
+        let (moved, sessions) = s.wipe_now(leaves, chat, AT + HOUR).unwrap().unwrap();
+        assert_eq!(moved.wipe.leaves, leaves);
+        assert_eq!(d.listed(), [("of the chat".to_owned(), AT + HOUR)]);
+        assert_eq!((sessions.listed.len(), sessions.not_listed), (1, 0));
+        s.tidy_erased().unwrap();
+        assert!(!d.has_a_rare_word());
+        assert_eq!(d.waiting(), [0; 0]);
+        assert_eq!(d.undo(moved.wipe.id), Err(Used::Erased));
+        assert!(s.wipe_now(leaves, chat, AT + HOUR).unwrap().is_none());
+    }
+}
+
+#[test]
+fn what_is_erased_with_a_chat_is_known_before() {
+    let d = due();
+    let s = d.s();
+    let [chat, first] = d.chat();
+    let branch = || {
+        let head = json!({"text": RARE, "branch_head": true});
+        let head = d.message(Some(first), head);
+        mark(s, head, "auto");
+        [head, reply(s, head, RARE)]
+    };
+    let [stays, deleted, wiped, wiped_with_window] = [(); 4].map(|()| branch());
+    s.soft_delete_node(deleted[0]).unwrap();
+    d.wipe(wiped[0], AT);
+    s.wipe_with_window(wiped_with_window[0], AT).unwrap();
+    let says = || from_json(json!({"text": RARE}));
+    let agent = |parent| {
+        let agent = Agent::started(d.p, parent, "helps", 1);
+        let (_, task, run) = s.insert_agent(&agent, says(), says()).unwrap();
+        [task.id, run.id]
+    };
+    let [of_the_chat, of_the_deleted] = [first, deleted[1]].map(agent);
+    agent(stays[1]);
+
+    let known = s.erased_with(first).unwrap();
+    let all = [[chat, first], deleted, of_the_chat, of_the_deleted];
+    assert_eq!(known, all.concat().into_iter().collect());
+    s.wipe_now(Leaves::Heir, chat, AT).unwrap().unwrap();
+    let db = s.db();
+    let mut purged = db.prepare("SELECT id FROM purge").unwrap();
+    let purged = purged.query_map([], |r| r.get(0)).unwrap();
+    assert_eq!(known, purged.map(Result::unwrap).collect());
+}
+
+#[test]
+fn a_late_change_writes_nothing_into_an_erased_chat() {
+    for now in [true, false] {
+        let d = due();
+        let s = d.s();
+        let [chat, answer] = d.chat();
+        let agent = Agent {
+            description: RARE.into(),
+            ..Agent::started(d.p, answer, "helps", 1)
+        };
+        let says = || from_json(json!({"text": RARE}));
+        let (agent, _, run) = s.insert_agent(&agent, says(), says()).unwrap();
+        let late = [node(s, chat), node(s, answer), run];
+        if now {
+            s.wipe_now(Leaves::Heir, chat, AT).unwrap().unwrap();
+            s.tidy_erased().unwrap();
+        } else {
+            d.wipe(chat, AT);
+            erase_due(&d.app, AT + DAY);
+        }
+        let before = d.rows();
+        for node in &late {
+            s.save_node(node).unwrap();
+            let patched = s.patch_node(node.id, |n| {
+                n.content.text = RARE.into();
+                Ok::<_, ()>(())
+            });
+            assert_eq!(patched.unwrap(), None);
+            s.append_live_text(node.id, RARE, RARE);
+            s.set_coming(
+                node.id,
+                Some(from_json(json!({"id": "c", "name": RARE, "input": {}}))),
+            );
+        }
+        s.save_live_text().unwrap();
+        let kept = s.save_agent(&agent, Some("native")).unwrap();
+        assert_eq!((kept.id, &*kept.description), (agent.id, ""));
+        let another = Agent {
+            tool_call_id: "another".into(),
+            ..Agent::started(d.p, answer, RARE, 1)
+        };
+        assert!(s.save_agent(&another, None).is_err());
+        assert_same(&d.rows(), &before, "the erased chat");
+        assert!(!d.has_a_rare_word());
+        for node in &late {
+            let read = s.get_node(node.id).unwrap().unwrap().content;
+            assert_eq!((&*read.text, read.coming), ("", None));
+        }
+    }
+}
