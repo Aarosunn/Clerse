@@ -493,6 +493,150 @@ fn enter_after_a_pick_wipes_nothing_when_a_new_chat_was_refused(cx: &mut TestApp
     assert_eq!(asked(&wb, cx), []);
 }
 
+fn wipes_40_by_name(cx: &mut TestAppContext) -> (Entity<Workbench>, View<'_>, Daemon) {
+    let (wb, cx, mut daemon) = listed(cx);
+    types(cx, "fix");
+    press(cx, "enter");
+    assert_eq!(daemon.does_all(&wb, cx), [wipe(40)]);
+    assert_eq!(box_text(&wb, cx), "/wipe ");
+    (wb, cx, daemon)
+}
+
+fn enter_wipes_nothing_until_typed_anew(wb: &Entity<Workbench>, cx: View, case: &str) {
+    assert_eq!(box_text(wb, cx), "/wipe ", "{case}");
+    press(cx, "enter");
+    press(cx, "enter");
+    assert_eq!(asked(wb, cx), [], "{case}");
+    press(cx, "ctrl-a delete");
+    types(cx, "/wipe ");
+    press(cx, "enter");
+    assert_eq!(asked(wb, cx), [own(10)], "{case}: typed by hand");
+}
+
+fn recalls(wb: &Entity<Workbench>, cx: View) {
+    press(cx, "up");
+    let shown = box_text(wb, cx);
+    assert!(!shown.is_empty() && shown != "/wipe ", "{shown:?}");
+    assert_eq!(keeps_a_bare_wipe(wb, cx), [] as [String; 0]);
+}
+
+#[gpui::test]
+fn after_a_pick_a_look_at_sent_messages_leaves_enter_harmless(cx: &mut TestAppContext) {
+    for back in ["down", "up down down", "another chat", "another folder"] {
+        let (wb, cx, daemon) = wipes_40_by_name(cx);
+        press(cx, "escape");
+        recalls(&wb, cx);
+        match back {
+            "another chat" => {
+                select(&wb, cx, 21);
+                select(&wb, cx, 11);
+            }
+            "another folder" => {
+                opens_folder_2(&wb, cx);
+                back_in_folder_1(&wb, cx, &daemon);
+                select(&wb, cx, 11);
+            }
+            keys => press(cx, keys),
+        }
+        press(cx, "enter");
+        enter_wipes_nothing_until_typed_anew(&wb, cx, back);
+    }
+}
+
+#[gpui::test]
+fn after_the_last_other_chat_a_look_at_sent_messages_leaves_enter_harmless(
+    cx: &mut TestAppContext,
+) {
+    let nodes = [
+        talk(10, None, 100, "Where I type"),
+        talk(40, None, 400, "Fix the parser"),
+    ];
+    let (wb, cx, mut daemon) = opened_with(nodes.concat(), cx);
+    press(cx, "enter");
+    types(cx, "/wipe fix");
+    press(cx, "enter");
+    assert_eq!(daemon.does_all(&wb, cx), [wipe(40)]);
+    recalls(&wb, cx);
+    press(cx, "down");
+    enter_wipes_nothing_until_typed_anew(&wb, cx, "the last one");
+}
+
+#[gpui::test]
+fn sent_messages_seen_in_the_empty_chat_leave_enter_harmless(cx: &mut TestAppContext) {
+    for by_another_folder in [false, true] {
+        let (wb, cx, mut daemon) = picks_in_the_empty_chat(cx);
+        wb.update(cx, |t, _| t.sent_history(None).push("sent before"));
+        press(cx, "escape");
+        recalls(&wb, cx);
+        if by_another_folder {
+            opens_folder_2(&wb, cx);
+            assert_eq!(keeps_a_bare_wipe(&wb, cx), [] as [String; 0]);
+            back_in_folder_1(&wb, cx, &daemon);
+        }
+        opens_30(&wb, cx, &mut daemon);
+        assert_eq!(box_text(&wb, cx), "/wipe ", "{by_another_folder}");
+        press(cx, "enter");
+        press(cx, "enter");
+        assert_eq!(asked(&wb, cx), [], "{by_another_folder}");
+    }
+}
+
+#[gpui::test]
+fn a_command_typed_over_a_recalled_message_means_its_own_chat(cx: &mut TestAppContext) {
+    let (wb, cx, _) = wipes_40_by_name(cx);
+    press(cx, "escape");
+    recalls(&wb, cx);
+    types(cx, " changed");
+    press(cx, "ctrl-a delete");
+    types(cx, "/wipe ");
+    press(cx, "enter");
+    assert_eq!(asked(&wb, cx), [own(10)]);
+    press(cx, "down");
+    enter_wipes_nothing_until_typed_anew(&wb, cx, "the words of the pick are back");
+}
+
+#[gpui::test]
+fn a_pick_over_a_recalled_message_leaves_enter_harmless(cx: &mut TestAppContext) {
+    let (wb, cx, mut daemon) = opened_with(chats(), cx);
+    press(cx, "enter");
+    recalls(&wb, cx);
+    press(cx, "ctrl-a delete");
+    types(cx, "/wipe fix");
+    press(cx, "enter");
+    assert_eq!(daemon.does_all(&wb, cx), [wipe(40)]);
+    select(&wb, cx, 21);
+    select(&wb, cx, 11);
+    press(cx, "enter");
+    enter_wipes_nothing_until_typed_anew(&wb, cx, "picked in a recalled message");
+}
+
+#[gpui::test]
+fn after_a_pick_a_description_leaves_enter_harmless(cx: &mut TestAppContext) {
+    for (typed, ends) in [
+        ("", "escape"),
+        ("", "enter"),
+        ("what it is", "enter"),
+        ("half", "escape"),
+    ] {
+        let case = format!("{typed:?}, {ends}");
+        let (wb, cx, _) = wipes_40_by_name(cx);
+        press(cx, "escape");
+        press(cx, "escape");
+        press(cx, "shift-e");
+        let described = wb.read_with(cx, |t, _| t.describing.chat_in_box());
+        assert!(described.is_some(), "{case}");
+        assert_ne!(box_text(&wb, cx), "/wipe ", "{case}");
+        types(cx, typed);
+        assert_eq!(keeps_a_bare_wipe(&wb, cx), [] as [String; 0], "{case}");
+        press(cx, ends);
+        let described = wb.read_with(cx, |t, _| t.describing.chat_in_box());
+        assert_eq!(described, None, "{case}");
+        sent_all(&wb, cx);
+        press(cx, "enter");
+        enter_wipes_nothing_until_typed_anew(&wb, cx, &case);
+    }
+}
+
 #[gpui::test]
 fn a_command_typed_by_hand_still_means_its_chat_after_a_pick_in_another(cx: &mut TestAppContext) {
     let (wb, cx, mut daemon) = listed(cx);
