@@ -2,22 +2,23 @@
 //! the running reply was seen to make ([`Calls`]): what arrives on the agents' socket proves nothing.
 
 use crate::App;
-use crate::data::store::now_ms;
+use crate::data::store::{About, DbResult, NewMessage, now_ms};
 use crate::drivers::Setup;
 use crate::errors::internal;
 use crate::execution::held::Held;
 use crate::execution::start::{AgentTask, start_agent_turn};
 use crate::features::accounts::Cli;
-use crate::features::agent_tools::{MAX_NAME, MAX_WAIT_SECS, SPAWN, check_choice};
+use crate::features::agent_tools::{MAX_NAME, MAX_WAIT_SECS, RESULT, SPAWN, check_choice};
 use crate::features::agents::{
     MAX_RECENT_TOOLS, format_tool_label, in_short, last_said, last_said_since,
 };
 use crate::features::context::setting_scope;
 use crate::features::new_chats::Place;
-use crate::features::{accounts, folder, mode, plan, repos};
+use crate::features::{accounts, folder, inbox, mode, plan, repos};
 use clerse_protocol::{
     AccountId, Agent, AgentId, AgentStatus, EndReason, Event, FolderAsked, Node, NodeContent,
-    NodeId, NodeStatus, PlanTask, Role, RpcError, ToolCall, ToolKind,
+    NodeId, NodeStatus, PlanTask, Role, RpcError, ToolCall, ToolKind, TurnOptions, Writer,
+    WrittenBy,
 };
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
@@ -351,6 +352,7 @@ pub(crate) async fn wait(app: &Arc<App>, calls: &Calls, input: &Value) -> Result
             let said = said.map_err(|e| e.to_string())?;
             let given = app.while_it_runs(reply, || app.store.give(&over, reply));
             given.ok_or(REPLY_OVER)?.map_err(|e| e.to_string())?;
+            app.inbox_changed.notify_waiters();
             return Ok(json!({ "agents": said }));
         }
         let _ = tokio::time::timeout_at(until, ended).await;
@@ -373,8 +375,7 @@ fn asked_about(app: &App, reply: NodeId, wanted: Option<&[AgentId]>) -> Result<V
     let Some(wanted) = wanted else {
         let mut left = vec![];
         for a in ours {
-            let given_to = store.given_to(&a).map_err(|e| e.to_string())?;
-            if given_to.is_some_and(|to| !line.iter().any(|n| to.contains(&n.id))) {
+            if is_owed(app, head, &a).map_err(|e| e.message)? {
                 left.push(a);
             }
         }
@@ -389,6 +390,17 @@ fn asked_about(app: &App, reply: NodeId, wanted: Option<&[AgentId]>) -> Result<V
             agent.ok_or_else(|| format!("you started no agent {id} in this chat"))
         })
         .collect()
+}
+
+pub(crate) fn is_owed(app: &App, head: NodeId, helper: &Agent) -> Result<bool, RpcError> {
+    let store = &app.store;
+    let line = store.window_line_ids(head).map_err(internal)?;
+    let started_by = store.get_node(helper.parent_node_id).map_err(internal)?;
+    let started_by = started_by.filter(|n| line.contains(&n.id));
+    let epoch = store.window_epoch(head).map_err(internal)?;
+    let given_to = store.given_to(helper).map_err(internal)?;
+    Ok(started_by.is_some_and(|n| n.content.session_epoch == epoch)
+        && given_to.is_some_and(|to| !line.iter().any(|n| to.contains(n))))
 }
 
 /// Its answer is text of a model that may have read anything: it goes back as a tool's result only.
@@ -510,10 +522,78 @@ impl Spawned {
                 true => Told::Everyone,
                 false => Told::Workspace,
             };
-            tell(app, &now, told);
+            match now.status {
+                AgentStatus::Running => tell(app, &now, told),
+                _ => end(app, &now, reply.id, told),
+            }
             self.agent = now;
         }
     }
+}
+
+fn end(app: &App, helper: &Agent, reply: NodeId, told: Told) {
+    let _order = app.clear_changes();
+    let head = waits_for_its_end(app, helper, reply).unwrap_or_else(|e| {
+        let (id, why) = (helper.id, e.message);
+        eprintln!("clerse-daemon: nobody is told that agent {id} ended: {why}");
+        None
+    });
+    let Some(head) = head else {
+        return tell(app, helper, told);
+    };
+    let note = NewMessage {
+        head,
+        by: WrittenBy {
+            writer: Writer::Clerse,
+            chat: None,
+            reply: None,
+        },
+        about: Some(About::HelperDone(helper.id)),
+        text: &end_in_words(helper),
+        goes_along: false,
+        options: &TurnOptions::default(),
+        attach: &[],
+    };
+    tell_saved(app, helper.id, app.store.end_helper(helper, &note), told);
+    if let Err(e) = inbox::announce(app, head) {
+        let why = e.message;
+        eprintln!(
+            "clerse-daemon: no window is told of the note in the inbox of chat {head}: {why}"
+        );
+    }
+    app.inbox_changed.notify_waiters();
+}
+
+fn waits_for_its_end(app: &App, helper: &Agent, reply: NodeId) -> Result<Option<NodeId>, RpcError> {
+    if app.is_helper_told_to_end(reply) {
+        return Ok(None);
+    }
+    let head = mode::window_head(&app.store, helper.parent_node_id)?;
+    Ok(is_owed(app, head, helper)?.then_some(head))
+}
+
+fn end_in_words(helper: &Agent) -> String {
+    let is_quote = |c: &char| matches!(c, '"' | '\u{201c}'..='\u{201f}');
+    let name: String = helper
+        .description
+        .chars()
+        .filter(|c| !is_quote(c))
+        .collect();
+    let words = name.split(|c: char| c.is_whitespace() || c.is_control());
+    let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
+    let name = match words.is_empty() {
+        true => String::new(),
+        false => format!(" (\"{}\")", words.join(" ")),
+    };
+    let how = match helper.status {
+        AgentStatus::Done => "is done",
+        AgentStatus::Failed => "has failed",
+        AgentStatus::Stopped | AgentStatus::Running | AgentStatus::Unknown => "was stopped",
+    };
+    format!(
+        "Agent {}{name} {how}. Call {RESULT} for its answer.",
+        helper.id
+    )
 }
 
 enum Told {
@@ -522,12 +602,16 @@ enum Told {
 }
 
 fn tell(app: &App, agent: &Agent, told: Told) {
-    match app.store.save_agent(agent, None) {
+    tell_saved(app, agent.id, app.store.save_agent(agent, None), told);
+}
+
+fn tell_saved(app: &App, id: AgentId, saved: DbResult<Agent>, told: Told) {
+    match saved {
         Ok(agent) => match told {
             Told::Workspace => app.emit(agent.project_id, Event::AgentUpdated { agent }),
             Told::Everyone => app.emit_to_all(Event::AgentUpdated { agent }),
         },
-        Err(e) => eprintln!("clerse-daemon: could not save agent {}: {e}", agent.id),
+        Err(e) => eprintln!("clerse-daemon: could not save agent {id}: {e}"),
     }
 }
 

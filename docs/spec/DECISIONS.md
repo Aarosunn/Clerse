@@ -637,7 +637,8 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - **Limits:** 3 helpers per chat, 10 in all, both settings. A helper starts none.
 - **A note has a key** for what it is about, unique per chat: it is sent once. It carries no text of a helper, only its name and number; the answer still comes as a tool's result (`agent_result`). It is not sent if the chat has the result already.
 - Notes that start a reply count towards the 10 in a row (ADR 0041), so a chat cannot keep itself going with helpers.
-- **Built 2026-12-29:** a helper goes on after its reply; Stop, delete, `/clear`, `/wipe` and the daemon end it. Each helper keeps the numbers of the replies that `agent_result` gave its result to, written before the tool answers and only while that reply runs. So a reply that was stopped or replaced takes no result with it. A helper of an older version has no such list and is found only by its number. The notes are not built.
+- **Built 2026-12-29:** a helper goes on after its reply; Stop, delete, `/clear`, `/wipe` and the daemon end it. Each helper keeps the numbers of the replies that `agent_result` gave its result to, written before the tool answers and only while that reply runs. So a reply that was stopped or replaced takes no result with it. A helper of an older version has no such list and is found only by its number.
+- **Built 2026-12-30:** the note when a helper is done. Those about commands and about silence are not built.
 
 ## ADR 0043: A canvas holds at most 5 chats, of any folder
 2026-12-26 · accepted (owner). Changes SPEC §7 ("each workspace has its own canvas") and ADR 0034 in one point: a folder still opens its canvas, but the canvas is no longer only that folder's.

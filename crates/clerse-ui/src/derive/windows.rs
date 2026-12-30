@@ -1,6 +1,6 @@
 use super::*;
 use crate::canvas::scene::FolderCard;
-use clerse_protocol::{AccountId, Agent, Repo, SessionNote, Shell};
+use clerse_protocol::{AccountId, Agent, Repo, SessionNote, Shell, Writer};
 use clerse_theme::components::{self as ui, Attempts, Folder};
 use gpui::SharedString;
 use std::borrow::Cow;
@@ -280,7 +280,9 @@ pub(super) fn seen_and_cleared(
 }
 
 pub(crate) fn written(n: &Node) -> bool {
-    n.role == Role::User && n.content.shell_id.is_none() && !n.content.woken
+    let c = &n.content;
+    let by_clerse = c.written_by.is_some_and(|by| by.writer == Writer::Clerse);
+    n.role == Role::User && c.shell_id.is_none() && !c.woken && !by_clerse
 }
 
 pub(crate) fn name_of_window(model: &Model, t: &Thread) -> String {
@@ -1082,7 +1084,7 @@ fn about(
     empty: bool,
 ) -> Option<About> {
     let said: Vec<&str> = (nodes.iter())
-        .filter(|n| n.role == Role::User)
+        .filter(|n| written(n))
         .map(|n| n.content.text.as_str())
         .collect();
     if let Some(root) = chat_root.filter(|_| !empty) {

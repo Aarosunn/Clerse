@@ -5,11 +5,13 @@ use clerse_protocol::{CanvasChats, ChatNodes};
 use serde::Deserialize;
 
 impl Model {
+    pub(super) fn has_read_nodes_of(&self, project_id: ProjectId) -> bool {
+        self.nodes_of == Some(project_id) && self.listed.contains(&Call::NodeList { project_id })
+    }
+
     pub(super) fn ask_for_unknown_chats(&mut self, canvas: &CanvasChats) {
         let project_id = canvas.project_id;
-        if self.nodes_of != Some(project_id)
-            || !self.listed.contains(&Call::NodeList { project_id })
-        {
+        if !self.has_read_nodes_of(project_id) {
             return;
         }
         for chat in canvas.chats.iter().filter(|c| c.folder_id == project_id) {

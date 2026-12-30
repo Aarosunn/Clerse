@@ -5,7 +5,7 @@ use super::{
 use crate::data::store::{DbResult, Leaves, SessionsOfTheChat, now_ms};
 use crate::errors::internal;
 use crate::features::{btw, chat};
-use crate::{App, STOP_WAIT};
+use crate::{App, Helper, STOP_WAIT};
 use clerse_protocol::{AsideId, ErasedNow, NodeId, RpcError, Wiped};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -31,7 +31,7 @@ pub(crate) async fn quiet(app: Arc<App>, node: NodeId) -> Result<Quiet, RpcError
         }
     }
     refuse_work(&app, head)?;
-    let mut stopped = Beside::default();
+    let mut stopped = Stopped::default();
     let stop = async {
         loop {
             let mut ended = std::pin::pin!(app.turn_ended.notified());
@@ -40,8 +40,10 @@ pub(crate) async fn quiet(app: Arc<App>, node: NodeId) -> Result<Quiet, RpcError
             if !beside.works() {
                 return Ok(());
             }
+            beside.helpers.iter().for_each(|h| app.stop_helper(h));
             beside.cancels.iter().for_each(|cancel| cancel.notify_one());
-            stopped.replies.extend(beside.replies);
+            let replies = beside.helpers.iter().filter_map(|h| h.reply);
+            stopped.replies.extend(replies);
             stopped.asides.extend(beside.asides);
             ended.await;
         }
@@ -54,7 +56,13 @@ pub(crate) async fn quiet(app: Arc<App>, node: NodeId) -> Result<Quiet, RpcError
 
 #[derive(Default)]
 struct Beside {
+    helpers: Vec<Helper>,
     cancels: Vec<Arc<Notify>>,
+    asides: BTreeSet<AsideId>,
+}
+
+#[derive(Default)]
+struct Stopped {
     replies: BTreeSet<NodeId>,
     asides: BTreeSet<AsideId>,
 }
@@ -65,8 +73,7 @@ impl Beside {
         let mut beside = Self::default();
         for helper in app.helpers() {
             if erased.contains(&helper.started_by) {
-                beside.replies.extend(helper.reply);
-                beside.cancels.push(helper.cancel);
+                beside.helpers.push(helper);
             }
         }
         for (id, cancel) in btw::running(app) {
@@ -81,9 +88,11 @@ impl Beside {
     }
 
     fn works(&self) -> bool {
-        !self.cancels.is_empty()
+        !self.helpers.is_empty() || !self.cancels.is_empty()
     }
+}
 
+impl Stopped {
     fn unnamed_sessions(&self, app: &App) -> DbResult<u32> {
         let mut unnamed = 0;
         for &reply in &self.replies {

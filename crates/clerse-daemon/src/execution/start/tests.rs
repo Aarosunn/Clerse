@@ -1108,6 +1108,7 @@ async fn what_the_terminal_said_changes_neither_whose_turn_it_is_nor_the_picks()
         let report = NewMessage {
             head,
             by: by(Writer::Clerse),
+            about: None,
             text: "helper 1 is done",
             goes_along: false,
             options: &TurnOptions::default(),

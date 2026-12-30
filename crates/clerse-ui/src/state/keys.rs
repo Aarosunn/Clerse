@@ -226,14 +226,22 @@ impl Model {
     }
 
     pub(super) fn save_prefs(&mut self) {
-        let now = crate::app::prefs::UiPrefs {
-            sidebar_collapsed: self.menu.sidebar_collapsed,
-        };
-        if let Some((path, saved)) = &mut self.prefs
-            && now != *saved
-        {
-            now.save(path);
-            *saved = now;
+        let sidebar_collapsed = self.menu.sidebar_collapsed;
+        self.change_prefs(|prefs| prefs.sidebar_collapsed = sidebar_collapsed);
+    }
+
+    pub(super) fn closed_is_said(&mut self) {
+        self.change_prefs(|prefs| prefs.closed_said = true);
+    }
+
+    fn change_prefs(&mut self, change: impl FnOnce(&mut crate::app::prefs::UiPrefs)) {
+        if let Some((path, saved)) = &mut self.prefs {
+            let mut now = saved.clone();
+            change(&mut now);
+            if now != *saved {
+                now.save(path);
+                *saved = now;
+            }
         }
     }
 

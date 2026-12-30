@@ -12,9 +12,31 @@ pub enum CommandSays {
     AsWritten { cant_tell: bool },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Risk {
+    WritesOutside,
+    RunsBuiltText,
+    RunsDownload,
+    RunsAsRoot,
+    DeletesFiles,
+}
+
+impl Risk {
+    fn says(self) -> &'static str {
+        match self {
+            Risk::WritesOutside => "writes outside the project",
+            Risk::RunsBuiltText => "runs built text",
+            Risk::RunsDownload => "runs a download",
+            Risk::RunsAsRoot => "runs as root",
+            Risk::DeletesFiles => "deletes files",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct CommandHead<'a> {
     pub says: &'a CommandSays,
+    pub risk: Option<Risk>,
     pub is_open: bool,
 }
 
@@ -29,6 +51,7 @@ pub enum CommandLine {
     Step {
         text: SharedString,
         inks: Vec<(Range<usize>, StepInk)>,
+        risk: Option<Risk>,
     },
     Heredoc {
         text: SharedString,
@@ -50,6 +73,17 @@ pub(super) fn cant_summarize(k: f32) -> Div {
         .debug_selector(|| "tool-cant-summarize".to_string())
         .flex_none()
         .child("can't summarize")
+}
+
+pub(super) fn risk_mark(k: f32, risk: Risk, name: &'static str) -> Div {
+    text(TYPE_COMMAND_NOTE * k, WARN_AMBER)
+        .debug_selector(|| name.to_string())
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(u(5. * k))
+        .child(icon(Icon::TriangleAlert, u(13. * k), color(WARN_AMBER)))
+        .child(risk.says())
 }
 
 pub fn command_steps(
@@ -81,7 +115,12 @@ fn step_words(size: f32, ink: u32) -> Div {
         .whitespace_normal()
 }
 
-pub fn command_step(k: f32, text: &SharedString, inks: &[(Range<usize>, StepInk)]) -> Div {
+pub fn command_step(
+    k: f32,
+    text: &SharedString,
+    inks: &[(Range<usize>, StepInk)],
+    risk: Option<Risk>,
+) -> Div {
     let look = |ink| match ink {
         StepInk::Name => (CREAM, Some(WEIGHT_MEDIUM)),
         StepInk::Quiet => (TEXT_HINT, None),
@@ -95,8 +134,17 @@ pub fn command_step(k: f32, text: &SharedString, inks: &[(Range<usize>, StepInk)
         };
         (at.clone(), style)
     });
-    step_words(TYPE_COMMAND_STEP * k, CODE_TEXT)
-        .child(StyledText::new(text.clone()).with_highlights(marks))
+    let words = step_words(TYPE_COMMAND_STEP * k, CODE_TEXT)
+        .child(StyledText::new(text.clone()).with_highlights(marks));
+    let mark = risk.map(|risk| {
+        risk_mark(k, risk, "step-risk").h(u(TYPE_COMMAND_STEP * COMMAND_STEP_LINE * k))
+    });
+    div()
+        .flex()
+        .items_start()
+        .gap(u(14. * k))
+        .child(words.min_w_0())
+        .children(mark)
 }
 
 pub fn heredoc_fold(k: f32, lines: usize, is_open: bool, agent: AgentLook) -> Div {

@@ -758,6 +758,11 @@ pub fn tool_row_warned(
                         target.truncate().child(s(rest))
                     })
                 }))
+                .children(
+                    command
+                        .and_then(|c| c.risk)
+                        .map(|risk| risk_mark(k, risk, "tool-risk")),
+                )
                 .children(cant_tell.then(|| cant_summarize(k)))
                 .children(counts)
                 .children(warn),

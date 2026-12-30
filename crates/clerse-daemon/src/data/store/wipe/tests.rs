@@ -384,6 +384,7 @@ fn world() -> World {
             chat,
             reply,
         },
+        about: None,
         text: "waits",
         goes_along: false,
         options: &options,
@@ -988,6 +989,7 @@ fn a_used_heir_refuses_and_changes_nothing() {
             let new = NewMessage {
                 head: heir,
                 by,
+                about: None,
                 text: "waits",
                 goes_along: true,
                 options: &options,

@@ -193,3 +193,47 @@ fn nothing_above_a_row_moves_when_it_opens(cx: &mut TestAppContext) {
         "what is below makes room"
     );
 }
+
+#[gpui::test]
+fn a_risky_step_is_marked_on_the_closed_row_and_at_its_step(cx: &mut TestAppContext) {
+    let input = json!({"command": "npm ci && rm -rf dist", "description": "Start anew"});
+    let (wb, cx) = chat_that_ran(cx, NodeStatus::Done, vec![ran("a", input)]);
+    let head = cx.debug_bounds(row("", 0)).unwrap();
+    let mark = cx.debug_bounds("tool-risk").expect("a mark while closed");
+    assert!(head.contains(&mark.center()), "{mark:?} in {head:?}");
+    assert!(!is_drawn(cx, "step-risk"));
+    click_on(cx, row("", 0));
+    settle(&wb, cx);
+    assert!(is_drawn(cx, "tool-risk"), "the row keeps its mark");
+    let steps = cx.debug_bounds(row("-steps", 0)).unwrap();
+    let mark = cx.debug_bounds("step-risk").expect("a mark at the step");
+    assert!(steps.contains(&mark.center()), "{mark:?} in {steps:?}");
+    assert!(
+        mark.center().y > steps.center().y,
+        "at the second of two steps"
+    );
+}
+
+#[gpui::test]
+fn the_mark_of_a_long_command_stays_in_its_row(cx: &mut TestAppContext) {
+    let command = format!("eval \"rm {}\"", "a-long-name ".repeat(60));
+    let (_, cx) = chat_that_ran(
+        cx,
+        NodeStatus::Done,
+        vec![ran("a", json!({"command": command}))],
+    );
+    let note = cx.debug_bounds("tool-note").unwrap();
+    let mark = cx.debug_bounds("tool-risk").expect("a mark while closed");
+    assert!(mark.right() <= note.left(), "{mark:?} before {note:?}");
+    assert!(mark.size.width > px(40.));
+}
+
+#[gpui::test]
+fn a_command_that_only_names_a_risky_one_has_no_mark(cx: &mut TestAppContext) {
+    let tools = vec![ran("a", json!({"command": "echo 'rm -rf dist' && ls"}))];
+    let (wb, cx) = chat_that_ran(cx, NodeStatus::Done, tools);
+    click_on(cx, row("", 0));
+    settle(&wb, cx);
+    assert!(is_drawn(cx, row("-steps", 0)));
+    assert!(!is_drawn(cx, "tool-risk") && !is_drawn(cx, "step-risk"));
+}
