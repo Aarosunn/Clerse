@@ -42,11 +42,11 @@ fn shown_names(m: &SlashMenu) -> Vec<&str> {
 #[test]
 fn a_codex_chat_lists_compact_and_clerses_own() {
     let rows = super::slash_rows(&[], Driver::Codex, "Codex");
-    let mut want = vec!["clear", "compact"];
+    let mut want = vec!["clear", "wipe", "compact"];
     want.extend(NATIVES);
     want.push("terminal");
     assert_eq!(names(&rows), want);
-    assert_eq!(rows[1].note, "sent to Codex");
+    assert_eq!(rows[2].note, "sent to Codex");
 }
 
 #[test]
@@ -54,7 +54,7 @@ fn an_antigravity_chat_does_not_list_compact_and_explains_it_when_typed() {
     let rows = super::slash_rows(&[], Driver::Antigravity, "Antigravity");
     let mut m = SlashMenu::default();
     m.update("/", 1, &rows, 1);
-    assert_eq!(shown_names(&m), [&["clear"], &NATIVES[..]].concat());
+    assert_eq!(shown_names(&m), [&["clear", "wipe"], &NATIVES[..]].concat());
     for name in shown_names(&m) {
         let own = Native::from_name(name).unwrap();
         assert_eq!(run(&format!("/{name}"), &rows), Run::Native(own));
@@ -138,16 +138,16 @@ const NATIVES: [&str; 5] = ["model", "effort", "context", "usage", "resume"];
 #[test]
 fn before_any_process_the_list_is_clear_compact_the_shortcuts_then_terminal_only() {
     let rows = slash_rows(&[]);
-    let mut want = vec!["clear", "compact"];
+    let mut want = vec!["clear", "wipe", "compact"];
     want.extend(NATIVES);
     want.push("terminal");
     want.extend(terminal_only());
     assert_eq!(names(&rows), want);
-    assert_eq!(rows[1].note, "sent to Claude");
-    assert_eq!(rows[5].note, "opens Settings › Usage");
-    assert_eq!(rows[6].note, "opens a Claude Code session");
+    assert_eq!(rows[2].note, "sent to Claude");
+    assert_eq!(rows[6].note, "opens Settings › Usage");
+    assert_eq!(rows[7].note, "opens a Claude Code session");
     assert!(
-        rows[8..]
+        rows[9..]
             .iter()
             .all(|r| r.kind == RowKind::TerminalOnly && r.note == "not supported in Clerse")
     );
@@ -174,15 +174,15 @@ fn the_chats_commands_go_between_compact_and_the_shortcuts_each_name_once() {
         cmd("context"),
     ];
     let rows = slash_rows(&commands);
-    let mut want = vec!["clear", "compact", "simplify", "verify"];
+    let mut want = vec!["clear", "wipe", "compact", "simplify", "verify"];
     want.extend(NATIVES);
     want.extend(["terminal", "focus"]);
     want.extend(terminal_only());
     assert_eq!(names(&rows), want, "/cost absent, natives and config once");
-    assert_eq!(rows[1].note, "Clear history but keep a summary");
-    assert_eq!(rows[2].note, "Review changed code");
-    assert_eq!(rows[3].note, "sent to Claude");
-    assert_eq!(rows[2].kind, RowKind::Pass);
+    assert_eq!(rows[2].note, "Clear history but keep a summary");
+    assert_eq!(rows[3].note, "Review changed code");
+    assert_eq!(rows[4].note, "sent to Claude");
+    assert_eq!(rows[3].kind, RowKind::Pass);
     let config = rows.iter().find(|r| r.name == "config").unwrap();
     assert_eq!(config.kind, RowKind::TerminalOnly);
 }

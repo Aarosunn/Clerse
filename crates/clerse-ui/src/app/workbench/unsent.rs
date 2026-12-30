@@ -483,16 +483,24 @@ impl Workbench {
         if self.kept.waiting.is_empty() {
             return;
         }
-        let Some(m) = self.live_ref().map(|l| &l.model) else {
+        let Source::Live(l) = &self.source else {
             return;
         };
+        let m = &l.model;
         let open = m.current_project().map(Made::from);
         let read = open.is_some_and(|p| {
             m.nodes_of == Some(p.id) && self.workspace == Some(p.id) && m.connected
         });
         let (cards, requests) = (m.views_read(), m.requests_read());
+        let comes_back = |u: &Unsent| match (u.project, u.node) {
+            (Some(p), Some(n)) if !u.on_card() => {
+                m.index_of(n.id).is_none() && m.may_come_back(p.id, n.id)
+            }
+            _ => false,
+        };
         let (here, away) = (std::mem::take(&mut self.kept.waiting).into_iter()).partition(|u| {
-            read && (u.project.is_none() || u.project == open)
+            read && !comes_back(u)
+                && (u.project.is_none() || u.project == open)
                 && (cards || !u.on_card())
                 && (requests || !matches!(u.what, What::OwnWords(_)))
         });

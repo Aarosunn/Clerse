@@ -123,6 +123,28 @@ impl UiState {
         self.new_chat_size.unwrap_or(layout::NEW_CHAT)
     }
 
+    pub fn renumber(&mut self, from: NodeId, to: NodeId) {
+        if let Some(home) = self.homes.remove(&from) {
+            self.homes.insert(to, home);
+        }
+        if let Some(size) = self.win_size.remove(&(from as WinId)) {
+            self.win_size.insert(to as WinId, size);
+        }
+        if let Some(pick) = self.dock_pick.remove(&from) {
+            self.dock_pick.insert(to, pick);
+        }
+        if self.folded_chats.remove(&from) {
+            self.folded_chats.insert(to);
+        }
+        let laid = std::mem::take(&mut self.laid).into_values();
+        self.laid = laid
+            .map(|mut s| {
+                crate::state::wipe::renumber_section(&mut s, from, to);
+                (s.root, s)
+            })
+            .collect();
+    }
+
     pub fn keep_homes(&mut self, d: &Derived) {
         for s in d.sections.iter().filter(|s| s.layout.root != NO_CHAT) {
             self.homes.entry(s.layout.root).or_insert(s.home);

@@ -224,10 +224,10 @@ impl Model {
             | Event::ChatCommandsUpdated { .. }
             | Event::SavedPromptsUpdated { .. }
             | Event::ChatInboxUpdated { .. }
-            | Event::CanvasChatsUpdated { .. }
-            | Event::ChatWiped { .. } => Some(vec![]),
+            | Event::CanvasChatsUpdated { .. } => Some(vec![]),
             Event::NodeDeleted { .. }
             | Event::ChatCleared { .. }
+            | Event::ChatWiped { .. }
             | Event::ViewUpdated { .. }
             | Event::ViewDeleted { .. }
             | Event::ProjectUpdated { .. }
