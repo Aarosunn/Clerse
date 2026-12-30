@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Single-run executor for dev/scripts/tools/perf.sh (invoked through cap-run).
-# Usage: bash dev/scripts/lib/perf-run.sh <scenario> <bin_dir> <out_run_json> [--cpu-checked | --cpu | --gpu-i-am-here]
+# Usage: bash dev/scripts/lib/perf-run.sh <scenario> <bin_dir> <out_run_json> [--cpu-checked | --cpu | --gpu-i-am-here | --intel | --intel-i-am-here]
 # Runs one scenario in a private headless sway (1600x1000, scale 1) with private CLERSE_SOCKET,
 # CLERSE_DATA_DIR, CLERSE_TRANSCRIPTS_DIR, fake claude only, and motion ON (CLERSE_NO_MOTION unset).
 set -euo pipefail

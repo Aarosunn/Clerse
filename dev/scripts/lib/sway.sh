@@ -1,7 +1,7 @@
 # A private headless sway (wlroots headless backend), the compositor every script that runs or shoots
 # the app uses; nothing touches the real desktop. Sourced (bash), not run.
 #   source "$root/dev/scripts/lib/sway.sh"
-#   sway_start <dir> <width-px> <height-px> <scale> <who> <program> [--cpu | --gpu-i-am-here]   # sets sway_pid, exports SWAYSOCK
+#   sway_start <dir> <width-px> <height-px> <scale> <who> <program> [--cpu | --gpu-i-am-here | --intel | --intel-i-am-here]   # sets sway_pid, exports SWAYSOCK
 #   sway_stop [status]        # returns that status of the run, or 3 when a graphics chip hung meanwhile
 #   stop_daemon_at <socket>   # the daemon an app of ours started on that socket (it outlives the app)
 # <dir> gets sway.conf and sway.log. The output is <width-px> x <height-px> physical px at <scale>; the caller picks its own

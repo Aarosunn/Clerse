@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Performance of the release build in a private headless sway with the fake claude, motion on: the median of some runs.
-#   dev/scripts/tools/perf.sh [--cpu | --gpu-i-am-here] <out.json> [scenario...]      default: all six
+#   dev/scripts/tools/perf.sh [--cpu | --gpu-i-am-here | --intel | --intel-i-am-here] <out.json> [scenario...]      default: all six
 #     idle       a small project, no input            stream   a reply of ~4000 tokens
 #     long-chat  400 messages, k/j end -> top -> end   drag     one of three long chats dragged across the canvas
 #     tiles-20   20 chats, 10 Views, a pan             zoom     two long replies, zoom keys to 200 % and back, twice
 # A build with new drawing code is refused (status 3; docs/DEVELOPING.md, "Graphics chips") until it passed with --cpu, then once
 # with --gpu-i-am-here. That one is for a person who sits at this laptop, has saved their work and can switch it off when the
-# screen freezes: never for a script, a night run or an agent.
+# screen freezes: never for a script, a night run or an agent. After that the Intel chip may follow: --intel-i-am-here once, by a
+# person too, then --intel.
 # <out.json>, for each scenario: gpu (the driver of the chip that drew), ui_rss_kb and daemon_rss_kb {end, peak} (the daemon's
 # null for a fixture), frame_ms {p50, p95, max, count}, startup_ms (process start to first frame), gap_ms, cpu_ms_per_frame,
 # counts_per_frame. Two tables on stdout.
@@ -16,9 +17,9 @@
 set -euo pipefail
 
 mode=
-case ${1:-} in --cpu | --gpu-i-am-here) mode=$1; shift ;; esac
+case ${1:-} in --cpu | --gpu-i-am-here | --intel | --intel-i-am-here) mode=$1; shift ;; esac
 if [ $# -lt 1 ]; then
-  echo "usage: dev/scripts/tools/perf.sh [--cpu | --gpu-i-am-here] <out.json> [scenario...]" >&2
+  echo "usage: dev/scripts/tools/perf.sh [--cpu | --gpu-i-am-here | --intel | --intel-i-am-here] <out.json> [scenario...]" >&2
   exit 2
 fi
 

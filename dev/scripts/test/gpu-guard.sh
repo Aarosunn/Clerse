@@ -118,13 +118,25 @@ is "a first run that hangs the chip" "$(run new --gpu-i-am-here)" "3:renderD129 
 midway=
 quiet
 is "... is not one that passed" "$(run new)" 3:
+is "Intel before NVIDIA: refused, with a person too" "$(run new --intel-i-am-here) $(said 'has not passed on the NVIDIA chip')" "3: 1"
 is "the first run: only the NVIDIA chip in reach" "$(run new --gpu-i-am-here)" "0:renderD129 /dev/dri/renderD129 nvidia"
 is "after it: without a person" "$(run new)" "0:renderD129 /dev/dri/renderD129 nvidia"
+is "Intel: refused without a person" "$(run new --intel) $(said intel-i-am-here)" "3: 1"
+midway='i915 0000:00:02.0: [drm] GPU HANG: ecode 12'
+is "Intel: a first run that hangs the chip" "$(run new --intel-i-am-here)" "3:renderD128 /dev/dri/renderD128 intel"
+midway=
+quiet
+is "... is not one that passed" "$(run new --intel)" 3:
+is "Intel, the first run: only that chip in reach" "$(run new --intel-i-am-here)" "0:renderD128 /dev/dri/renderD128 intel"
+is "Intel, after it: without a person" "$(run new --intel)" "0:renderD128 /dev/dri/renderD128 intel"
+is "... and only when it is asked for" "$(run new)" "0:renderD129 /dev/dri/renderD129 nvidia"
+is "perf --intel: the mode reaches each run" "$(only=idle perf new --intel) $(sort "$box/runs" | uniq -c | xargs)" "0 3 idle --intel"
 card renderD129 i915 1; card renderD128 nvidia 0
 is "the NVIDIA chip by its driver, not its number" "$(run new)" "0:renderD128 /dev/dri/renderD128 nvidia"
 card renderD128 i915 1; card renderD129 nvidia 0
 echo '# one byte more' >>"$box/new/clerse"
 is "a binary changed after its pass" "$(run new)" 3:
+is "... on Intel" "$(run new --intel-i-am-here)" 3:
 
 for text in 'i915 0000:00:02.0: [drm] GPU HANG: ecode 12:1:85dffffb, in clerse [671539]' \
   'i915 0000:00:02.0: [drm] *ERROR* render: timed out waiting for forcewake ack request.' \
