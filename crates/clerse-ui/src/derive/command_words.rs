@@ -20,8 +20,8 @@ const FLAGS_END_AT_FIRST_WORD: [&str; 16] = [
     "ruby", "ssh", "strace", "tsx", "watch",
 ];
 const STARTS_A_PROGRAM: [&str; 6] = ["dlx", "exec", "foreach", "run", "shell", "x"];
-const FIND_STARTS_A_PROGRAM: [&str; 4] = ["-exec", "-execdir", "-ok", "-okdir"];
-const FIND_GOES_ON: [&str; 4] = ["\\;", "';'", "\";\"", "+"];
+pub(super) const FIND_STARTS_A_PROGRAM: [&str; 4] = ["-exec", "-execdir", "-ok", "-okdir"];
+pub(super) const FIND_GOES_ON: [&str; 4] = ["\\;", "';'", "\";\"", "+"];
 
 pub fn about(text: &str, split: &Split, part: usize) -> Option<String> {
     let word = |part: &Part| &text[part.at.clone()];

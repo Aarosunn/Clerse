@@ -469,11 +469,11 @@ impl ThreadWindow {
             from.y = px((((f64::from(from.y) * pixel).round() - by) / pixel) as f32);
             self.scroll.set_offset(from);
         }
-        let card = self.first_card();
+        let first_card = self.first_card();
         let show = self.scroll_to.take();
         let mut at = list.heights.offset(
             frame,
-            match (card, show) {
+            match (first_card, show) {
                 (Some(i), _) => Goal::Start(i),
                 _ if self.follow_tail => Goal::Tail,
                 (_, Some(i)) => Goal::Show(i, from.y.into()),
@@ -481,8 +481,15 @@ impl ThreadWindow {
             },
         );
         let tail = list.heights.offset(frame, Goal::Tail);
-        let to_tail = card.is_none() && show.is_some() && at <= tail + frame.pad_bottom;
-        if to_tail {
+        let near_tail = show.filter(|_| first_card.is_none() && at <= tail + frame.pad_bottom);
+        let cut_at_tail = near_tail.filter(|i| {
+            items.get(*i).is_some_and(is_card) && list.heights.tops(frame, tail)[*i] < 0.
+        });
+        let card = first_card.or(cut_at_tail);
+        let to_tail = near_tail.is_some() && cut_at_tail.is_none();
+        if let Some(i) = cut_at_tail {
+            at = list.heights.offset(frame, Goal::Start(i));
+        } else if to_tail {
             at = tail;
             self.at_tail.set(true);
             self.scroll.scroll_to_bottom();
