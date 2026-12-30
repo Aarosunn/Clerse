@@ -1,6 +1,6 @@
 use super::*;
 use crate::state::folder_of;
-use clerse_theme::components::folder_names;
+use clerse_protocol::folder_names;
 
 fn is_sent(n: &Node) -> bool {
     n.role == Role::User && n.status != NodeStatus::Draft
@@ -57,7 +57,7 @@ fn changes(since: NodeId, before: &[String], now: &[String]) -> Vec<Item> {
     let line = |change, word: &str, there: &[String]| {
         let changed =
             (all.iter().zip(&names)).filter(|(path, _)| !there.iter().any(|p| p == *path));
-        let names: Vec<&str> = changed.map(|(_, name)| name.as_ref()).collect();
+        let names: Vec<&str> = changed.map(|(_, name)| name.as_str()).collect();
         (!names.is_empty()).then(|| Item::Repos {
             since,
             change,
@@ -80,7 +80,7 @@ pub(crate) fn gone_words(repos: &[clerse_protocol::Repo]) -> Option<String> {
     let paths: Vec<&str> = repos.iter().map(|r| r.path.as_str()).collect();
     let names = folder_names(&paths);
     let gone = repos.iter().zip(&names).filter(|(r, _)| !r.there);
-    let gone: Vec<&str> = gone.map(|(_, name)| name.as_ref()).collect();
+    let gone: Vec<&str> = gone.map(|(_, name)| name.as_str()).collect();
     let (are, them) = match gone.len() {
         0 => return None,
         1 => ("is", "it"),

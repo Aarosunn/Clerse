@@ -8,10 +8,7 @@ use gpui::{
     ParentElement, Pixels, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window,
     anchored, container_query, deferred, div, point, prelude::FluentBuilder, px, relative, size,
 };
-use std::{
-    path::{Path, PathBuf},
-    rc::Rc,
-};
+use std::rc::Rc;
 
 const TEXT_LINE: f32 = 1.5;
 const PILL_H: f32 = 25.5;
@@ -54,25 +51,8 @@ pub(super) type FolderHandler = Rc<dyn Fn(FolderHit, &mut Window, &mut App)>;
 
 fn names(folders: &[Folder]) -> Vec<SharedString> {
     let paths: Vec<&str> = folders.iter().map(|f| f.path.as_ref()).collect();
-    folder_names(&paths)
-}
-
-pub fn folder_names(folders: &[&str]) -> Vec<SharedString> {
-    let paths: Vec<Vec<_>> = (folders.iter())
-        .map(|path| Path::new(path).components().collect())
-        .collect();
-    let end = |i: usize, parts: usize| {
-        let path = &paths[i];
-        &path[path.len().saturating_sub(parts)..]
-    };
-    let name = |i: usize| {
-        let taken = |parts| (0..paths.len()).any(|j| j != i && end(j, parts) == end(i, parts));
-        let whole = paths[i].len();
-        let parts = (1..whole).find(|&parts| !taken(parts)).unwrap_or(whole);
-        let name: PathBuf = end(i, parts).iter().collect();
-        name.display().to_string().into()
-    };
-    (0..paths.len()).map(name).collect()
+    let names = clerse_protocol::folder_names(&paths).into_iter();
+    names.map(SharedString::from).collect()
 }
 
 fn popup_h(folders: usize) -> f32 {

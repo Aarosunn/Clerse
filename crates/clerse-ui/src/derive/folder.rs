@@ -1,8 +1,7 @@
 //! The card that asks about what a folder brings along for Claude (ADR 0032) or Antigravity (ADR
 //! 0035).
 
-use clerse_protocol::{Driver, FolderItem, FolderItemKind, FolderSettings};
-use clerse_theme::components::folder_names;
+use clerse_protocol::{Driver, FolderItem, FolderItemKind, FolderSettings, folder_names};
 
 use super::FolderWait;
 use super::items::{plain_line, plain_text};
