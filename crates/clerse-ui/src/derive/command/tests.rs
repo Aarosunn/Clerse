@@ -437,6 +437,17 @@ fn a_redirection_names_the_file_it_opens() {
 }
 
 #[test]
+fn a_redirection_from_a_command_names_no_file() {
+    check(
+        "a < <(b)",
+        &[
+            ("", &["command: a", "redirection: < <(b)"]),
+            ("inside 0", &["command: b"]),
+        ],
+    );
+}
+
+#[test]
 fn a_backslash_at_the_end_of_a_line_goes_on() {
     check(
         "a \\\n  -b c\\\nd && \\\ne \\",
@@ -500,6 +511,8 @@ fn a_loop_names_only_what_it_runs() {
         ("((a = 1 << 2)) && b", "b"),
         ("[[ -f a && ( b < c || d =~ ^(e|f)$ ) ]] && g", "[[ g"),
         ("[[ a &&\n b ]]\nc", "[[ c"),
+        ("[[ a ]]&&b; ([[ a ]])>c; [[ a ]]>b", "[[ b [[ [["),
+        ("(case a in b) c;; esac) d; (case a in esac)|e", "c d e"),
         (
             "case $a in b|c) d;; (e|f)\n g;; *) h | i;; esac; j",
             "d g h i j",
@@ -542,7 +555,7 @@ fn gives_the_text_back(text: &str) {
         match outer.last() {
             Some(&o) => {
                 assert!(part.at.end <= split.parts[o].at.end, "{text:?}");
-                assert_eq!(split.steps[part.step].inside_step.is_some(), true);
+                assert!(split.steps[part.step].inside_step.is_some());
                 assert_ne!(split.parts[o].step, part.step, "{text:?}");
             }
             None => {
