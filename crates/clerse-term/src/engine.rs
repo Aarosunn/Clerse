@@ -8,6 +8,8 @@ use std::ptr;
 use std::rc::Rc;
 use std::slice;
 
+mod input;
+
 use crate::screen::{self, Color, Command, Cursor, CursorShape, Row, Screen, Size, Style, Width};
 
 const MOST_BYTES_OF_ANSWERS: usize = 64 * 1024;
@@ -29,6 +31,7 @@ pub struct Terminal {
     drawn_cells: Owned<RawCells>,
     drawn_rows: Owned<RawRows>,
     drawn: Owned<RawRenderState>,
+    mouse_encoder: Owned<RawMouseEncoder>,
     raw: Owned<RawTerminal>,
     told: Rc<Told>,
     screen: Screen,
@@ -70,7 +73,7 @@ impl Terminal {
         GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT.set(terminal, 0)?;
         GHOSTTY_TERMINAL_OPT_APC_MAX_BYTES.set(terminal, 0)?;
         let several_code_points_in_a_cell = RawMode {
-            mode: MODE_GRAPHEME_CLUSTER,
+            mode: GHOSTTY_MODE_GRAPHEME_CLUSTER,
             value: 1,
         };
         GHOSTTY_TERMINAL_OPT_MODE_DEFAULT.set(terminal, several_code_points_in_a_cell)?;
@@ -81,6 +84,7 @@ impl Terminal {
         GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT.call(terminal, on_shell_mark as *mut OnShellMark)?;
         Ok(Self {
             told,
+            mouse_encoder: input::mouse_encoder()?,
             raw,
             drawn: Owned::new(ghostty_render_state_free, |raw| {
                 ghostty_render_state_new(None, raw)
@@ -105,12 +109,12 @@ impl Terminal {
                 size: size_of::<RawStop>(),
                 ..RawStop::default()
             };
-            let (start, len) = (rest.as_ptr(), rest.len());
-            let raw = self.raw.as_mut();
-            let boundary = GHOSTTY_TERMINAL_BOUNDARY_OSC_END;
-            // SAFETY: start and len are those of one slice, which is only read during the call.
-            let result =
-                unsafe { ghostty_terminal_vt_write_until(raw, start, len, boundary, &mut stop) };
+            let result = CallWithBytes::Print {
+                terminal: self.raw.as_mut(),
+                printed: rest,
+                stop: &mut stop,
+            }
+            .call();
             if let Some(mark) = self.told.shell_mark.take()
                 && self.remember(mark).is_err()
             {
@@ -569,6 +573,8 @@ type OfFormatter<Value> = Key<*const RawFormatter, Value>;
 type OfDrawn<Value> = Key<*const RawRenderState, Value>;
 type OfDrawnRow<Value> = Key<*const RawRows, Value>;
 type OfDrawnCell<Value> = Key<*const RawCells, Value>;
+type OfKeyEncoder<Value> = Key<*const RawKeyEncoder, Value>;
+type OfMouseEncoder<Value> = Key<*const RawMouseEncoder, Value>;
 
 const GHOSTTY_TERMINAL_OPT_USERDATA: OfTerminal<Told> = key(ghostty_terminal_set, 1);
 const GHOSTTY_TERMINAL_OPT_WRITE_PTY: OfTerminal<OnAnswer> = key(ghostty_terminal_set, 2);
@@ -580,10 +586,12 @@ const GHOSTTY_TERMINAL_OPT_MODE_DEFAULT: OfTerminal<RawMode> = key(ghostty_termi
 const GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT: OfTerminal<OnShellMark> = key(ghostty_terminal_set, 43);
 
 const GHOSTTY_TERMINAL_DATA_COLS: OfTerminal<u16> = key(ghostty_terminal_get, 1);
+const GHOSTTY_TERMINAL_DATA_ROWS: OfTerminal<u16> = key(ghostty_terminal_get, 2);
 const GHOSTTY_TERMINAL_DATA_CURSOR_X: OfTerminal<u16> = key(ghostty_terminal_get, 3);
 const GHOSTTY_TERMINAL_DATA_CURSOR_Y: OfTerminal<u16> = key(ghostty_terminal_get, 4);
 const GHOSTTY_TERMINAL_DATA_CURSOR_PENDING_WRAP: OfTerminal<RawBool> = key(ghostty_terminal_get, 5);
 const GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN: OfTerminal<c_int> = key(ghostty_terminal_get, 6);
+const GHOSTTY_TERMINAL_DATA_MODE: OfTerminal<RawMode> = key(ghostty_terminal_get, 37);
 
 const GHOSTTY_FORMATTER_OPT_UNWRAP: OfFormatter<RawBool> = key(ghostty_formatter_set, 2);
 const GHOSTTY_FORMATTER_OPT_SELECTION: OfFormatter<RawSelection> = key(ghostty_formatter_set, 4);
@@ -615,6 +623,15 @@ const GHOSTTY_CELL_DATA_COLOR_PALETTE: Key<RawCell, u8> = key(ghostty_cell_get, 
 const GHOSTTY_CELL_DATA_COLOR_RGB: Key<RawCell, RawRgb> = key(ghostty_cell_get, 11);
 const GHOSTTY_ROW_DATA_SEMANTIC_PROMPT: Key<RawRow, c_int> = key(ghostty_row_get, 6);
 
+const GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT: OfKeyEncoder<c_int> =
+    key(ghostty_key_encoder_set, 7);
+const GHOSTTY_MOUSE_ENCODER_OPT_SIZE: OfMouseEncoder<RawMouseSize> =
+    key(ghostty_mouse_encoder_set, 3);
+const GHOSTTY_MOUSE_ENCODER_OPT_ANY_BUTTON_PRESSED: OfMouseEncoder<RawBool> =
+    key(ghostty_mouse_encoder_set, 4);
+const GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL: OfMouseEncoder<RawBool> =
+    key(ghostty_mouse_encoder_set, 5);
+
 const GHOSTTY_SUCCESS: c_int = 0;
 const GHOSTTY_OUT_OF_SPACE: c_int = -3;
 const GHOSTTY_NO_VALUE: c_int = -4;
@@ -644,7 +661,57 @@ const GHOSTTY_STYLE_FLAG_ITALIC: u16 = 2;
 const GHOSTTY_STYLE_FLAG_INVERSE: u16 = 16;
 const GHOSTTY_STYLE_FLAG_STRIKETHROUGH: u16 = 64;
 const GHOSTTY_STYLE_UNDERLINE_MASK: u16 = 1792;
-const MODE_GRAPHEME_CLUSTER: u16 = 2027;
+const GHOSTTY_MODE_GRAPHEME_CLUSTER: u16 = 2027;
+const GHOSTTY_MODE_FOCUS_EVENT: u16 = 1004;
+const GHOSTTY_MODE_MOUSE_ALTERNATE_SCROLL: u16 = 1007;
+const GHOSTTY_MODE_BRACKETED_PASTE: u16 = 2004;
+const GHOSTTY_FOCUS_GAINED: c_int = 0;
+const GHOSTTY_FOCUS_LOST: c_int = 1;
+const GHOSTTY_MODS_SHIFT: u16 = 1;
+const GHOSTTY_MODS_CTRL: u16 = 2;
+const GHOSTTY_MODS_ALT: u16 = 4;
+const GHOSTTY_MODS_SUPER: u16 = 8;
+const GHOSTTY_OPTION_AS_ALT_TRUE: c_int = 1;
+const GHOSTTY_KEY_ACTION_RELEASE: c_int = 0;
+const GHOSTTY_KEY_ACTION_PRESS: c_int = 1;
+const GHOSTTY_KEY_ACTION_REPEAT: c_int = 2;
+const GHOSTTY_KEY_UNIDENTIFIED: c_int = 0;
+const GHOSTTY_KEY_BACKSPACE: c_int = 53;
+const GHOSTTY_KEY_ENTER: c_int = 58;
+const GHOSTTY_KEY_TAB: c_int = 64;
+const GHOSTTY_KEY_DELETE: c_int = 68;
+const GHOSTTY_KEY_END: c_int = 69;
+const GHOSTTY_KEY_HOME: c_int = 71;
+const GHOSTTY_KEY_INSERT: c_int = 72;
+const GHOSTTY_KEY_PAGE_DOWN: c_int = 73;
+const GHOSTTY_KEY_PAGE_UP: c_int = 74;
+const GHOSTTY_KEY_ARROW_DOWN: c_int = 75;
+const GHOSTTY_KEY_ARROW_LEFT: c_int = 76;
+const GHOSTTY_KEY_ARROW_RIGHT: c_int = 77;
+const GHOSTTY_KEY_ARROW_UP: c_int = 78;
+const GHOSTTY_KEY_ESCAPE: c_int = 120;
+const GHOSTTY_KEY_F1: c_int = 121;
+const GHOSTTY_KEY_F2: c_int = 122;
+const GHOSTTY_KEY_F3: c_int = 123;
+const GHOSTTY_KEY_F4: c_int = 124;
+const GHOSTTY_KEY_F5: c_int = 125;
+const GHOSTTY_KEY_F6: c_int = 126;
+const GHOSTTY_KEY_F7: c_int = 127;
+const GHOSTTY_KEY_F8: c_int = 128;
+const GHOSTTY_KEY_F9: c_int = 129;
+const GHOSTTY_KEY_F10: c_int = 130;
+const GHOSTTY_KEY_F11: c_int = 131;
+const GHOSTTY_KEY_F12: c_int = 132;
+const GHOSTTY_MOUSE_ACTION_PRESS: c_int = 0;
+const GHOSTTY_MOUSE_ACTION_RELEASE: c_int = 1;
+const GHOSTTY_MOUSE_ACTION_MOTION: c_int = 2;
+const GHOSTTY_MOUSE_BUTTON_LEFT: c_int = 1;
+const GHOSTTY_MOUSE_BUTTON_RIGHT: c_int = 2;
+const GHOSTTY_MOUSE_BUTTON_MIDDLE: c_int = 3;
+const GHOSTTY_MOUSE_BUTTON_FOUR: c_int = 4;
+const GHOSTTY_MOUSE_BUTTON_FIVE: c_int = 5;
+const GHOSTTY_MOUSE_BUTTON_SIX: c_int = 6;
+const GHOSTTY_MOUSE_BUTTON_SEVEN: c_int = 7;
 
 macro_rules! opaque {
     ($($name:ident)*) => {
@@ -653,7 +720,10 @@ macro_rules! opaque {
     };
 }
 
-opaque! { RawTerminal RawFormatter RawRenderState RawRows RawCells RawTrackedPlace RawAllocator }
+opaque! {
+    RawTerminal RawFormatter RawRenderState RawRows RawCells RawTrackedPlace RawAllocator
+    RawKeyEncoder RawKeyEvent RawMouseEncoder RawMouseEvent
+}
 
 type OnAnswer = extern "C" fn(*const RawTerminal, Option<&Told>, *const u8, usize);
 type OnShellMark = extern "C" fn(*const RawTerminal, Option<&Told>, Option<&RawShellMark>);
@@ -753,6 +823,22 @@ structs_of_the_header! {
         write: Collect = 0,
         userdata: *const Cell<Vec<u8>> = 8,
     }
+    struct RawMousePosition as GhosttyMousePosition = 8 {
+        x: f32 = 0,
+        y: f32 = 4,
+    }
+    #[derive(Default)]
+    struct RawMouseSize as GhosttyMouseEncoderSize = 40 {
+        size: usize = 0,
+        screen_width: u32 = 8,
+        screen_height: u32 = 12,
+        cell_width: u32 = 16,
+        cell_height: u32 = 20,
+        padding_top: u32 = 24,
+        padding_bottom: u32 = 28,
+        padding_right: u32 = 32,
+        padding_left: u32 = 36,
+    }
 }
 
 #[repr(C)]
@@ -798,8 +884,92 @@ impl RawString {
         if self.len == 0 {
             return vec![];
         }
-        // SAFETY: only the callbacks have one, and the library lends them its bytes until they return.
+        // SAFETY: only callbacks read one, and the library lends them its bytes until they return.
         unsafe { slice::from_raw_parts(self.ptr, self.len) }.to_vec()
+    }
+}
+
+enum CallWithBytes<'a, 'text> {
+    Print {
+        terminal: Option<&'a mut RawTerminal>,
+        printed: &'a [u8],
+        stop: &'a mut RawStop,
+    },
+    Encode {
+        input: &'a mut RawInput<'text>,
+        bytes: &'a mut [u8],
+        len: &'a mut usize,
+    },
+}
+
+enum RawInput<'a> {
+    Key {
+        encoder: Owned<RawKeyEncoder>,
+        event: Owned<RawKeyEvent>,
+        text: &'a str,
+    },
+    Mouse {
+        encoder: &'a mut Owned<RawMouseEncoder>,
+        event: Owned<RawMouseEvent>,
+    },
+    Paste {
+        data: Vec<u8>,
+        is_marked: bool,
+    },
+    Focus(c_int),
+}
+
+impl CallWithBytes<'_, '_> {
+    fn call(self) -> c_int {
+        // SAFETY: each pointer goes with the length of its slice, and is used only in this block.
+        unsafe {
+            match self {
+                Self::Print {
+                    terminal,
+                    printed,
+                    stop,
+                } => {
+                    let (start, len) = (printed.as_ptr(), printed.len());
+                    let boundary = GHOSTTY_TERMINAL_BOUNDARY_OSC_END;
+                    ghostty_terminal_vt_write_until(terminal, start, len, boundary, stop)
+                }
+                Self::Encode { input, bytes, len } => {
+                    let (start, cap) = (bytes.as_mut_ptr(), bytes.len());
+                    match input {
+                        RawInput::Key {
+                            encoder,
+                            event,
+                            text,
+                        } => {
+                            let (ptr, text_len) = (text.as_ptr(), text.len());
+                            let text = RawString { ptr, len: text_len };
+                            match ghostty_key_event_set_utf8(event.as_mut(), text) {
+                                GHOSTTY_SUCCESS => ghostty_key_encoder_encode(
+                                    encoder.as_mut(),
+                                    event.as_ref(),
+                                    start,
+                                    cap,
+                                    len,
+                                ),
+                                error => error,
+                            }
+                        }
+                        RawInput::Mouse { encoder, event } => ghostty_mouse_encoder_encode(
+                            encoder.as_mut(),
+                            event.as_ref(),
+                            start,
+                            cap,
+                            len,
+                        ),
+                        RawInput::Paste { data, is_marked } => {
+                            let (data, data_len) = (data.as_mut_ptr(), data.len());
+                            ghostty_paste_encode(data, data_len, *is_marked, start, cap, len)
+                        }
+                        RawInput::Focus(event) => ghostty_focus_encode(*event, start, cap, len),
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -895,4 +1065,86 @@ unsafe extern "C" {
         key: c_int,
         value: *mut c_void,
     ) -> c_int;
+    safe fn ghostty_key_event_new(
+        allocator: Option<&'static RawAllocator>,
+        event: &mut Handle<RawKeyEvent>,
+    ) -> c_int;
+    safe fn ghostty_key_event_free(event: Handle<RawKeyEvent>);
+    safe fn ghostty_key_event_set_action(event: Option<&mut RawKeyEvent>, action: c_int) -> c_int;
+    safe fn ghostty_key_event_set_key(event: Option<&mut RawKeyEvent>, key: c_int) -> c_int;
+    safe fn ghostty_key_event_set_mods(event: Option<&mut RawKeyEvent>, mods: u16) -> c_int;
+    safe fn ghostty_key_event_set_consumed_mods(
+        event: Option<&mut RawKeyEvent>,
+        consumed_mods: u16,
+    ) -> c_int;
+    safe fn ghostty_key_event_set_unshifted_codepoint(
+        event: Option<&mut RawKeyEvent>,
+        unshifted_codepoint: u32,
+    ) -> c_int;
+    fn ghostty_key_event_set_utf8(event: Option<&mut RawKeyEvent>, text: RawString) -> c_int;
+    safe fn ghostty_key_encoder_new(
+        allocator: Option<&'static RawAllocator>,
+        encoder: &mut Handle<RawKeyEncoder>,
+    ) -> c_int;
+    safe fn ghostty_key_encoder_free(encoder: Handle<RawKeyEncoder>);
+    fn ghostty_key_encoder_set(of: *const RawKeyEncoder, key: c_int, value: *mut c_void) -> c_int;
+    safe fn ghostty_key_encoder_set_from_terminal(
+        encoder: Option<&mut RawKeyEncoder>,
+        terminal: Option<&RawTerminal>,
+    ) -> c_int;
+    fn ghostty_key_encoder_encode(
+        encoder: Option<&mut RawKeyEncoder>,
+        event: Option<&RawKeyEvent>,
+        bytes: *mut u8,
+        cap: usize,
+        len: &mut usize,
+    ) -> c_int;
+    safe fn ghostty_mouse_event_new(
+        allocator: Option<&'static RawAllocator>,
+        event: &mut Handle<RawMouseEvent>,
+    ) -> c_int;
+    safe fn ghostty_mouse_event_free(event: Handle<RawMouseEvent>);
+    safe fn ghostty_mouse_event_set_action(
+        event: Option<&mut RawMouseEvent>,
+        action: c_int,
+    ) -> c_int;
+    safe fn ghostty_mouse_event_set_button(
+        event: Option<&mut RawMouseEvent>,
+        button: c_int,
+    ) -> c_int;
+    safe fn ghostty_mouse_event_set_mods(event: Option<&mut RawMouseEvent>, mods: u16) -> c_int;
+    safe fn ghostty_mouse_event_set_position(
+        event: Option<&mut RawMouseEvent>,
+        position: RawMousePosition,
+    ) -> c_int;
+    safe fn ghostty_mouse_encoder_new(
+        allocator: Option<&'static RawAllocator>,
+        encoder: &mut Handle<RawMouseEncoder>,
+    ) -> c_int;
+    safe fn ghostty_mouse_encoder_free(encoder: Handle<RawMouseEncoder>);
+    fn ghostty_mouse_encoder_set(
+        of: *const RawMouseEncoder,
+        key: c_int,
+        value: *mut c_void,
+    ) -> c_int;
+    safe fn ghostty_mouse_encoder_set_from_terminal(
+        encoder: Option<&mut RawMouseEncoder>,
+        terminal: Option<&RawTerminal>,
+    ) -> c_int;
+    fn ghostty_mouse_encoder_encode(
+        encoder: Option<&mut RawMouseEncoder>,
+        event: Option<&RawMouseEvent>,
+        bytes: *mut u8,
+        cap: usize,
+        len: &mut usize,
+    ) -> c_int;
+    fn ghostty_paste_encode(
+        data: *mut u8,
+        data_len: usize,
+        is_marked: bool,
+        bytes: *mut u8,
+        cap: usize,
+        len: &mut usize,
+    ) -> c_int;
+    fn ghostty_focus_encode(event: c_int, bytes: *mut u8, cap: usize, len: &mut usize) -> c_int;
 }
