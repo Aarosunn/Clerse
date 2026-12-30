@@ -6,7 +6,7 @@ use super::*;
 use crate::state::unsent::What;
 use clerse_protocol::ViewId;
 use proptest::prelude::*;
-use proptest::test_runner::{Config, TestRunner};
+use proptest::test_runner::{Config, TestCaseError, TestRunner};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
@@ -1012,6 +1012,130 @@ fn caret_to_the_end_of(row: usize, wb: &Entity<Workbench>, cx: &mut VisualTestCo
     cx.simulate_keystrokes(&to_its_end.concat().join(" "));
 }
 
+fn no_text_is_lost(
+    steps: Vec<Step>,
+    chat_ends: bool,
+    cx: &TestAppContext,
+) -> Result<(), TestCaseError> {
+    let (_dir, path) = file_with("w0a\nw1a\nw2a\nw3a\nw4a");
+    let mut app = cx.clone();
+    let mut kept = vec![];
+    let (mut typed, mut theirs, mut notes): (Vec<String>, Vec<String>, String) = Default::default();
+    let mut removed: Vec<String> = vec![];
+    let mut steps = steps.into_iter().enumerate();
+    loop {
+        let (wb, cx) = open_typable(&path, &mut app);
+        another_chat_is_made(&wb, cx);
+        finds(&wb, cx, std::mem::take(&mut kept));
+        cards_are_read(&wb, cx);
+        let mut restarts = false;
+        for (n, step) in steps.by_ref() {
+            match step {
+                Step::Type { row, new_line } => {
+                    caret_to_the_end_of(row, &wb, cx);
+                    if new_line {
+                        cx.simulate_keystrokes("enter");
+                    }
+                    cx.simulate_input(&format!("t{n}b"));
+                    typed.push(format!("t{n}b"));
+                }
+                Step::TypeAndTakeBack {
+                    row,
+                    after_ms,
+                    is_gone,
+                } => {
+                    caret_to_the_end_of(row, &wb, cx);
+                    let away = path.with_extension("away");
+                    if is_gone {
+                        std::fs::rename(&path, &away).unwrap();
+                    }
+                    cx.simulate_input("z");
+                    pass(&wb, cx, Duration::from_millis(after_ms));
+                    if shown_in(&wb, cx, 1).contains('z') {
+                        cx.simulate_keystrokes("backspace");
+                    }
+                    if is_gone {
+                        pass(&wb, cx, HALF_A_SECOND);
+                        std::fs::rename(&away, &path).unwrap();
+                    }
+                    assert!(!shown_in(&wb, cx, 1).contains('z'), "it is taken back");
+                }
+                Step::Pass(ms) => pass(&wb, cx, Duration::from_millis(ms)),
+                Step::Leave => cx.simulate_keystrokes("escape"),
+                Step::Change { row, how } => {
+                    let text = on_disk(&path);
+                    let mut lines: Vec<_> = text.split('\n').map(str::to_string).collect();
+                    let row = row.min(lines.len() - 1);
+                    let new = format!("c{n}d");
+                    let gone = match how {
+                        How::Insert => {
+                            lines.insert(row, new.clone());
+                            String::new()
+                        }
+                        How::Replace => std::mem::replace(&mut lines[row], new.clone()),
+                        How::Remove if lines.len() > 1 => lines.remove(row),
+                        How::Remove => continue,
+                    };
+                    typed.retain(|t| !gone.contains(&**t));
+                    theirs.retain(|t| !gone.contains(&**t));
+                    removed.extend(Some(gone).filter(|line| !line.is_empty()));
+                    if !matches!(how, How::Remove) {
+                        theirs.push(new);
+                    }
+                    read_only(&path, false);
+                    replaced(&path, &lines.join("\n"));
+                }
+                Step::Rights(on) => read_only(&path, on),
+                Step::Restart => {
+                    restarts = true;
+                    break;
+                }
+            }
+            cx.run_until_parked();
+            notes += &notes_made(&sent(&wb, cx)).concat();
+            let shown = wb.read_with(cx, |t, cx| {
+                let card = t.windows[&view_win(1)].read(cx);
+                card.note_text(cx).unwrap_or_default()
+            });
+            let all = [&*notes, &*shown, &*on_disk(&path)].concat();
+            for t in &typed {
+                prop_assert!(all.contains(&**t), "{t} is lost: {all}");
+            }
+        }
+        if restarts {
+            kept = left(&wb, cx);
+            cx.update(|w, _| w.remove_window());
+            continue;
+        }
+        read_only(&path, false);
+        if chat_ends {
+            the_chat_of_the_card_is_deleted(&wb, cx);
+        }
+        cx.simulate_keystrokes("escape");
+        pass(&wb, cx, SECOND * 6);
+        notes += &notes_made(&sent(&wb, cx)).concat();
+        let file = on_disk(&path);
+        for t in &typed {
+            prop_assert!(notes.contains(&**t) || file.contains(&**t), "{t}: {file}");
+        }
+        for t in &theirs {
+            prop_assert!(file.contains(&**t), "{t} was written over: {file}");
+        }
+        for line in &removed {
+            let is_back = file.split('\n').any(|l| l == line);
+            prop_assert!(!is_back, "{line} was written back: {file}");
+        }
+        let mut unsaved = left(&wb, cx);
+        unsaved.retain(|u| !matches!(u.what, What::OtherText(_)));
+        prop_assert_eq!(unsaved, vec![]);
+        if !chat_ends {
+            prop_assert_eq!(shown_in(&wb, cx, 1), file);
+        }
+        cx.update(|w, _| w.remove_window());
+        return Ok(());
+    }
+}
+
 #[gpui::test]
 fn no_order_of_typing_saving_and_changes_from_outside_loses_a_text(cx: &mut TestAppContext) {
     let config = Config {
@@ -1020,128 +1144,33 @@ fn no_order_of_typing_saving_and_changes_from_outside_loses_a_text(cx: &mut Test
     };
     let shared = std::cell::RefCell::new(cx);
     let outcome = TestRunner::new(config).run(&(steps(), any::<bool>()), |(steps, chat_ends)| {
-        let (_dir, path) = file_with("w0a\nw1a\nw2a\nw3a\nw4a");
-        let mut app = shared.borrow().clone();
-        let mut kept = vec![];
-        let (mut typed, mut theirs, mut notes): (Vec<String>, Vec<String>, String) =
-            Default::default();
-        let mut removed: Vec<String> = vec![];
-        let mut steps = steps.into_iter().enumerate();
-        loop {
-            let (wb, cx) = open_typable(&path, &mut app);
-            another_chat_is_made(&wb, cx);
-            finds(&wb, cx, std::mem::take(&mut kept));
-            cards_are_read(&wb, cx);
-            let mut restarts = false;
-            for (n, step) in steps.by_ref() {
-                match step {
-                    Step::Type { row, new_line } => {
-                        caret_to_the_end_of(row, &wb, cx);
-                        if new_line {
-                            cx.simulate_keystrokes("enter");
-                        }
-                        cx.simulate_input(&format!("t{n}b"));
-                        typed.push(format!("t{n}b"));
-                    }
-                    Step::TypeAndTakeBack {
-                        row,
-                        after_ms,
-                        is_gone,
-                    } => {
-                        caret_to_the_end_of(row, &wb, cx);
-                        let away = path.with_extension("away");
-                        if is_gone {
-                            std::fs::rename(&path, &away).unwrap();
-                        }
-                        cx.simulate_input("z");
-                        pass(&wb, cx, Duration::from_millis(after_ms));
-                        if shown_in(&wb, cx, 1).contains('z') {
-                            cx.simulate_keystrokes("backspace");
-                        }
-                        if is_gone {
-                            pass(&wb, cx, HALF_A_SECOND);
-                            std::fs::rename(&away, &path).unwrap();
-                        }
-                        assert!(!shown_in(&wb, cx, 1).contains('z'), "it is taken back");
-                    }
-                    Step::Pass(ms) => pass(&wb, cx, Duration::from_millis(ms)),
-                    Step::Leave => cx.simulate_keystrokes("escape"),
-                    Step::Change { row, how } => {
-                        let text = on_disk(&path);
-                        let mut lines: Vec<_> = text.split('\n').map(str::to_string).collect();
-                        let row = row.min(lines.len() - 1);
-                        let new = format!("c{n}d");
-                        let gone = match how {
-                            How::Insert => {
-                                lines.insert(row, new.clone());
-                                String::new()
-                            }
-                            How::Replace => std::mem::replace(&mut lines[row], new.clone()),
-                            How::Remove if lines.len() > 1 => lines.remove(row),
-                            How::Remove => continue,
-                        };
-                        typed.retain(|t| !gone.contains(&**t));
-                        theirs.retain(|t| !gone.contains(&**t));
-                        removed.extend(Some(gone).filter(|line| !line.is_empty()));
-                        if !matches!(how, How::Remove) {
-                            theirs.push(new);
-                        }
-                        read_only(&path, false);
-                        replaced(&path, &lines.join("\n"));
-                    }
-                    Step::Rights(on) => read_only(&path, on),
-                    Step::Restart => {
-                        restarts = true;
-                        break;
-                    }
-                }
-                cx.run_until_parked();
-                notes += &notes_made(&sent(&wb, cx)).concat();
-                let shown = wb.read_with(cx, |t, cx| {
-                    let card = t.windows[&view_win(1)].read(cx);
-                    card.note_text(cx).unwrap_or_default()
-                });
-                let all = [&*notes, &*shown, &*on_disk(&path)].concat();
-                for t in &typed {
-                    prop_assert!(all.contains(&**t), "{t} is lost: {all}");
-                }
-            }
-            if restarts {
-                kept = left(&wb, cx);
-                cx.update(|w, _| w.remove_window());
-                continue;
-            }
-            read_only(&path, false);
-            if chat_ends {
-                the_chat_of_the_card_is_deleted(&wb, cx);
-            }
-            cx.simulate_keystrokes("escape");
-            pass(&wb, cx, SECOND * 6);
-            notes += &notes_made(&sent(&wb, cx)).concat();
-            let file = on_disk(&path);
-            for t in &typed {
-                prop_assert!(notes.contains(&**t) || file.contains(&**t), "{t}: {file}");
-            }
-            for t in &theirs {
-                prop_assert!(file.contains(&**t), "{t} was written over: {file}");
-            }
-            for line in &removed {
-                let is_back = file.split('\n').any(|l| l == line);
-                prop_assert!(!is_back, "{line} was written back: {file}");
-            }
-            let mut unsaved = left(&wb, cx);
-            unsaved.retain(|u| !matches!(u.what, What::OtherText(_)));
-            prop_assert_eq!(unsaved, vec![]);
-            if !chat_ends {
-                prop_assert_eq!(shown_in(&wb, cx, 1), file);
-            }
-            cx.update(|w, _| w.remove_window());
-            return Ok(());
-        }
+        no_text_is_lost(steps, chat_ends, &shared.borrow())
     });
     if let Err(e) = outcome {
         panic!("{e}");
     }
+}
+
+#[gpui::test]
+fn a_letter_taken_back_is_not_mistaken_for_an_older_one_the_file_kept(cx: &mut TestAppContext) {
+    let take_back = |row| Step::TypeAndTakeBack {
+        row,
+        after_ms: 500,
+        is_gone: false,
+    };
+    let steps = vec![
+        take_back(3),
+        Step::Type {
+            row: 2,
+            new_line: false,
+        },
+        Step::Change {
+            row: 2,
+            how: How::Remove,
+        },
+        take_back(0),
+    ];
+    no_text_is_lost(steps, false, cx).unwrap();
 }
 
 fn open_docked<'a>(path: &Path, cx: &'a mut TestAppContext) -> Card<'a> {
