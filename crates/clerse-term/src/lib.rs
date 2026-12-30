@@ -1,10 +1,5 @@
 mod engine;
+mod screen;
 
-use engine::Terminal;
-pub use engine::{EngineError, Size};
-
-pub fn screen_text(size: Size, printed: &[u8]) -> Result<String, EngineError> {
-    let mut terminal = Terminal::new(size)?;
-    terminal.write(printed);
-    terminal.text()
-}
+pub use engine::{EngineError, Terminal};
+pub use screen::{Cell, Color, Command, Cursor, CursorShape, Row, Screen, Size, Style, Width};
