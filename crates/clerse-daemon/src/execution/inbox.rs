@@ -69,6 +69,7 @@ fn look(app: &App, head: NodeId) -> Result<Next, RpcError> {
     if app.store.is_hidden(head).map_err(internal)? {
         return Ok(Next::Nothing);
     }
+    inbox::remove_notes_not_owed(app, head)?;
     let inbox = app.store.chat_inbox(head).map_err(internal)?;
     let passed = app.store.inbox_opened_after(head).map_err(internal)?;
     let last = inbox::last_reply(app, head)?.filter(|n| Some(n.id) != passed);

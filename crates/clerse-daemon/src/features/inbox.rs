@@ -1,10 +1,10 @@
 use crate::App;
-use crate::data::store::{NewMessage, Taken};
+use crate::data::store::{About, NewMessage, Taken};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start::{check_model, check_prompt, not_hidden};
 use crate::features::agents::refuse_agents_chat;
 use crate::features::attachments::checked;
-use crate::features::mode;
+use crate::features::{mode, spawned};
 use clerse_protocol::{
     AttachmentInput, ChatInbox, ChatMessage, Event, MessageId, Node, NodeId, NodeStatus, Pause,
     RpcError, TurnOptions, Writer, WrittenBy,
@@ -59,6 +59,7 @@ pub(crate) fn post(
     let new = NewMessage {
         head,
         by,
+        about: None,
         text,
         goes_along: false,
         options,
@@ -94,6 +95,7 @@ pub(crate) fn write_to(
             chat: Some(writer),
             reply: Some(from),
         },
+        about: None,
         text,
         goes_along: false,
         options: &TurnOptions::default(),
@@ -289,6 +291,32 @@ pub(crate) fn window(app: &App, id: NodeId) -> Result<Node, RpcError> {
 
 pub(crate) fn may_go(app: &App, taken: &Taken) -> Result<bool, RpcError> {
     let inbox = app.store.chat_inbox(taken.head).map_err(internal)?;
-    let waits = |id: &MessageId| inbox.waiting.iter().any(|m| m.id == *id);
-    Ok(inbox.paused.is_none() && waits(&taken.id) && taken.along.iter().all(waits))
+    let not_owed = notes_not_owed(app, taken.head)?;
+    let goes = |id: &MessageId| {
+        inbox.waiting.iter().any(|m| m.id == *id) && !not_owed.iter().any(|gone| gone == id)
+    };
+    Ok(inbox.paused.is_none() && goes(&taken.id) && taken.along.iter().all(goes))
+}
+
+fn notes_not_owed(app: &App, head: NodeId) -> Result<Vec<MessageId>, RpcError> {
+    let mut not_owed = vec![];
+    for (id, About::HelperDone(helper)) in app.store.waiting_notes(head).map_err(internal)? {
+        let helper = app.store.agent(helper).map_err(internal)?;
+        let is_owed = helper.map(|helper| spawned::is_owed(app, head, &helper));
+        if !is_owed.transpose()?.unwrap_or(false) {
+            not_owed.push(id);
+        }
+    }
+    Ok(not_owed)
+}
+
+pub(crate) fn remove_notes_not_owed(app: &App, head: NodeId) -> Result<(), RpcError> {
+    let not_owed = notes_not_owed(app, head)?;
+    for &id in &not_owed {
+        app.store.remove_message(id).map_err(internal)?;
+    }
+    if !not_owed.is_empty() {
+        announce(app, head)?;
+    }
+    Ok(())
 }

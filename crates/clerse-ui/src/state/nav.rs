@@ -1,4 +1,5 @@
 use super::*;
+use crate::derive::written;
 use lost::Of;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,8 +33,8 @@ impl Model {
                 if *d == 0 {
                     off = n.content.off_canvas;
                 }
-                let ours = n.content.shell_id.is_some() || n.content.woken;
-                (!off && !ours).then_some(i)
+                let drawn = n.role == Role::Assistant || written(n);
+                (!off && drawn).then_some(i)
             })
             .collect()
     }
