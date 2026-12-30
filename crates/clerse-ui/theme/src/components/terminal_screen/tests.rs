@@ -1,6 +1,9 @@
 use super::*;
 use crate::motion::{desktop_asks, force_on, hold_clock};
-use gpui::{Context, Entity, Render, TestAppContext, VisualTestContext, div, point, px, size};
+use gpui::{
+    Context, Entity, Modifiers, Render, TestAppContext, VisualTestContext, div, point, px, size,
+};
+use std::time::Duration;
 
 const ZOOMS: [f32; 3] = [0.5, 1., 2.];
 const SCALE: f32 = 2.;
@@ -427,4 +430,43 @@ fn every_colour_but_black_can_be_read_on_the_background() {
         let contrast = (light(hex) + 0.05) / (light(TERMINAL_BG) + 0.05);
         assert!(contrast >= 3., "colour {n}: {contrast:.2}");
     }
+}
+
+fn left_alone(cx: &mut TestAppContext) -> &mut VisualTestContext {
+    force_on();
+    let block = cursor(1, 0, CursorShape::Block, true);
+    let (_, cx) = show(vec![words("ls")], Some(block), cx);
+    cx.executor().advance_clock(Duration::from_secs(16));
+    hold_clock(16_000.);
+    assert!(!crate::motion::cursor_shows(16_000.), "in the dark half");
+    cx.frame_now();
+    cx
+}
+
+fn draws(cx: &mut VisualTestContext) -> u64 {
+    cx.update(|window, _| window.draw_counters().draws)
+}
+
+#[gpui::test]
+fn a_cursor_nobody_touches_rests(cx: &mut TestAppContext) {
+    let cx = left_alone(cx);
+    assert_eq!(boxes(cx, color(CREAM)).len(), 1, "it rests full");
+    let rested = draws(cx);
+    for _ in 0..10 {
+        cx.next_frame();
+    }
+    assert_eq!(draws(cx), rested, "frames drawn for a resting cursor");
+}
+
+#[gpui::test]
+fn a_resting_cursor_wakes_visible_and_blinks(cx: &mut TestAppContext) {
+    let cx = left_alone(cx);
+    let rested = draws(cx);
+    cx.simulate_mouse_move(point(px(5.), px(5.)), None, Modifiers::default());
+    for (ms, shown) in [(16_000., 1), (16_551., 0), (17_101., 1)] {
+        hold_clock(ms);
+        cx.frame_now();
+        assert_eq!(boxes(cx, color(CREAM)).len(), shown, "at {ms} ms");
+    }
+    assert!(draws(cx) >= rested + 3, "it is drawn again");
 }
