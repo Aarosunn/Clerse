@@ -131,6 +131,9 @@ impl Model {
         };
         let mut e = e.clone();
         self.figure_undone(&e);
+        if back {
+            self.redo_as_it_was(&e);
+        }
         match back {
             true => self.onto_cards_now(&mut e.undo, &e.redo),
             false => self.onto_cards_now(&mut e.redo, &e.undo),
@@ -172,8 +175,12 @@ impl Model {
                 false => (None, local),
             };
             self.local_steps.extend(now);
+            let wipes = |c: &Call| matches!(c, Call::ChatWipe { .. });
+            if !back && calls.len() > 1 && calls.iter().all(wipes) {
+                return self.wipe_again(e.id(), &calls);
+            }
             self.undo.sent(e.id(), local, &calls);
-            self.wipe_goes_out(&calls, true);
+            self.step_goes_out(&calls);
         }
         let line = calls.iter().find_map(|c| match c {
             Call::TurnRestore { node_id } => self.own_line(*node_id),

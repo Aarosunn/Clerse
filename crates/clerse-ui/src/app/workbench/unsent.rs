@@ -14,6 +14,7 @@ use crate::app::unsent::{Keeper, Said};
 use crate::btw::AskOn;
 use crate::chat::attach;
 use crate::chat::queue::{Held, Message, Until};
+use crate::chat::slash::sessions::wipe_query;
 use crate::state::BtwMode;
 use crate::state::unsent::{Made, Of, Unsent, What};
 
@@ -244,6 +245,9 @@ impl Workbench {
                 .map(|(&win, message)| (win, open, message.clone())),
         );
         for (win, project, message) in &mut boxes {
+            if self.wipe_picked.contains(win) && wipe_query(&message.text).as_deref() == Some("") {
+                message.text.clear();
+            }
             if let Some(c) = m.coming.at(*win) {
                 (*win, *project) = (self.home_of(c), c.project);
                 if message.text == c.starts_with {

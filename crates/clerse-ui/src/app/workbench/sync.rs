@@ -109,6 +109,7 @@ impl Workbench {
         self.return_refused_asks(cx);
         self.change_figures();
         self.say_clear_refused(cx);
+        self.say_others_refused(cx);
         self.close_after_clear(cx);
         self.copy_session_lines(cx);
         self.slash_refresh();
@@ -391,8 +392,13 @@ impl Workbench {
     fn follow_wipes(&mut self, cx: &mut Context<Self>) {
         let renamed = self.live_mut().map(|l| l.model.take_renamed());
         let renamed = renamed.unwrap_or_default();
-        if renamed.is_empty() {
+        let gone = (self.live_mut()).map_or(vec![], |l| l.model.take_gone());
+        if renamed.is_empty() && gone.is_empty() {
             return;
+        }
+        for chat in gone {
+            self.box_and_popup_leave(chat as WinId, cx);
+            self.forget_sides(chat);
         }
         for r in renamed {
             self.renumber_window(r, cx);
@@ -405,17 +411,21 @@ impl Workbench {
         cx.notify();
     }
 
-    fn renumber_window(&mut self, r: Renamed, cx: &mut Context<Self>) {
-        let (from, to) = (r.from as WinId, r.to as WinId);
-        if self.left_popup_owner() == Some(from) {
+    fn box_and_popup_leave(&mut self, win: WinId, cx: &mut Context<Self>) {
+        if self.left_popup_owner() == Some(win) {
             if let Some(l) = self.live_mut() {
                 l.model.close_left_popup();
             }
             self.sync_btw_panel(cx);
         }
-        if self.describing.chat_in_box() == Some(r.from) {
+        if self.describing.chat_in_box() == Some(win as NodeId) {
             self.message_takes_box(cx);
         }
+    }
+
+    fn renumber_window(&mut self, r: Renamed, cx: &mut Context<Self>) {
+        let (from, to) = (r.from as WinId, r.to as WinId);
+        self.box_and_popup_leave(from, cx);
         self.describing.message_goes_to(to, from);
         let line = |line| BoxAt {
             line: Some(line),
@@ -432,6 +442,9 @@ impl Workbench {
         self.controls.renumber(from, to);
         if self.composer_win == Some(from) {
             self.composer_win = Some(to);
+        }
+        if self.wipe_picked.remove(&from) {
+            self.wipe_picked.insert(to);
         }
         let words = [from, to].map(|win| self.drafts.remove(&win));
         for words in words.into_iter().flatten() {

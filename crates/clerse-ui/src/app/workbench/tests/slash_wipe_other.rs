@@ -358,6 +358,8 @@ fn enter_after_a_pick_wipes_nothing(cx: &mut TestAppContext) {
         status(&wb, cx),
         format!("\"Fix the parser\" {DAY} (u undoes)")
     );
+    opened(cx);
+    assert!(cx.debug_bounds("composer-status").is_some(), "it is drawn");
     assert!(!drawn(&wb, cx).contains(&40));
     press(cx, "enter");
     press(cx, "ctrl-a delete");

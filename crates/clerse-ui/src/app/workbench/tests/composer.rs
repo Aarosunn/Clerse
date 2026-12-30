@@ -1653,7 +1653,7 @@ fn the_slash_list_owns_the_composer_keys_runs_model_and_sends_unknown_commands_a
             let s = w.composer_ui.as_ref().and_then(|c| c.suggest.clone());
             match s.map(|s| s.body) {
                 Some(SuggestBody::Rows { rows, cursor, .. }) => {
-                    let r = &rows[cursor];
+                    let r = &rows[cursor?];
                     Some((r.label.to_string(), r.matched.clone(), rows.len()))
                 }
                 Some(SuggestBody::Message(m)) => Some((m.to_string(), 0..0, 0)),
@@ -2046,7 +2046,7 @@ fn an_at_word_asks_for_files_after_a_pause_lists_them_in_order_and_a_pick_writes
                     rows.iter()
                         .map(|r| (r.label.to_string(), r.matched.clone()))
                         .collect::<Vec<_>>(),
-                    cursor,
+                    cursor?,
                 )),
                 SuggestBody::Message(_) => None,
             })

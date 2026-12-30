@@ -11,10 +11,18 @@ use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
-pub type PickHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SuggestHit {
+    Row(usize),
+    Chat(i64),
+    OverChat(i64),
+}
+
+pub type PickHandler = Rc<dyn Fn(SuggestHit, &mut Window, &mut App)>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SuggestRow {
+    pub chat: Option<i64>,
     pub label: SharedString,
     pub matched: Range<usize>,
     pub note: Option<SharedString>,
@@ -165,7 +173,7 @@ pub fn suggest_visible_range(g: &SuggestGeom, scroll: f32) -> Range<usize> {
 pub fn suggest_list(
     g: SuggestGeom,
     rows: &[SuggestRow],
-    cursor: usize,
+    cursor: Option<usize>,
     scroll: &SuggestScroll,
     (closing, agent): (bool, AgentLook),
     key: impl Into<ElementId>,
@@ -187,7 +195,7 @@ pub fn suggest_list(
                 suggest_row(
                     i,
                     r,
-                    i == cursor,
+                    Some(i) == cursor,
                     g.row_h,
                     messages_w,
                     agent,
@@ -416,8 +424,12 @@ fn suggest_row(
 ) -> AnyElement {
     let lit = color(agent.grey(SUGGEST_ROW_ON));
     let (py, px_) = SUGGEST_ROW_PAD;
+    let id = match r.chat {
+        Some(chat) => ElementId::NamedInteger("suggest-chat".into(), chat as u64),
+        None => ElementId::NamedInteger("suggest-row".into(), i as u64),
+    };
     let line = div()
-        .id(ElementId::NamedInteger("suggest-row".into(), i as u64))
+        .id(id)
         .debug_selector(move || format!("suggest-row-{i}"))
         .h(u(row_h))
         .flex_none()
@@ -434,14 +446,23 @@ fn suggest_row(
             .child(r.label.clone())
             .into_any_element();
     }
+    let over = on_pick.clone();
+    let pick = r.chat.map_or(SuggestHit::Row(i), SuggestHit::Chat);
+    let is_chat = r.chat.is_some();
     let line = line
         .rounded(u(SUGGEST_ROW_RADIUS))
         .cursor_pointer()
         .when(on, |d| d.bg(lit))
         .hover(|st| st.bg(lit))
-        .on_click(move |_, w, cx| {
+        .when_some(r.chat.filter(|_| !on), |d, chat| {
+            d.on_mouse_move(move |_, w, cx| over(SuggestHit::OverChat(chat), w, cx))
+        })
+        .on_click(move |e, w, cx| {
             cx.stop_propagation();
-            on_pick(i, w, cx);
+            if is_chat && e.click_count() > 1 {
+                return;
+            }
+            on_pick(pick, w, cx);
         });
     let label_name = move || format!("suggest-label-{i}");
     let note_name = move || format!("suggest-note-{i}");
@@ -598,6 +619,7 @@ mod tests {
     #[test]
     fn the_content_width_is_the_widest_row_with_its_note_and_padding() {
         let row = |label: &str, note: Option<&str>| SuggestRow {
+            chat: None,
             label: label.to_string().into(),
             matched: 0..0,
             note: note.map(|n| n.to_string().into()),
@@ -611,6 +633,7 @@ mod tests {
 
     fn session(messages: &str) -> SuggestRow {
         SuggestRow {
+            chat: None,
             label: "Fix the parser".into(),
             matched: 0..0,
             note: Some("5 min ago".into()),

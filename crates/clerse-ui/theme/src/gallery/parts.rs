@@ -418,6 +418,7 @@ fn suggest_demo(comp: R) -> Div {
     let rows: Vec<SuggestRow> = names
         .iter()
         .map(|(n, note)| SuggestRow {
+            chat: None,
             label: s(n),
             matched: 0..1,
             note: (!note.is_empty()).then(|| s(note)),
@@ -439,7 +440,7 @@ fn suggest_demo(comp: R) -> Div {
         .child(at((o.x, o.y, 0., 0.)).child(suggest_list(
             g,
             &rows,
-            cursor,
+            Some(cursor),
             &scroll,
             (false, AgentLook::Claude),
             "gallery-suggest",
@@ -469,6 +470,7 @@ fn suggest_sessions_demo(comp: R) -> Div {
         ("Fixtures for Codex", 0..3, "Nov 30", "95 messages"),
     ];
     let rows = sessions.map(|(title, matched, used, messages)| SuggestRow {
+        chat: None,
         label: s(title),
         matched,
         note: Some(s(used)),
@@ -491,7 +493,7 @@ fn suggest_sessions_demo(comp: R) -> Div {
         .child(at((o.x, o.y, 0., 0.)).child(suggest_list(
             g,
             &rows,
-            1,
+            Some(1),
             &SuggestScroll::default(),
             (false, AgentLook::Claude),
             "gallery-suggest-sessions",

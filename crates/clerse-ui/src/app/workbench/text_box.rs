@@ -10,6 +10,7 @@ use futures::channel::mpsc::Receiver;
 use super::*;
 use crate::chat::attach::NotAttached;
 use crate::chat::queue::Message;
+use crate::chat::slash::sessions::wipe_query;
 use crate::state::MODAL_GRACE_MS;
 use crate::state::coming::Coming;
 
@@ -275,7 +276,8 @@ impl Workbench {
         let note = (self.live_ref()).is_some_and(|l| l.model.coming.typing_note());
         let back = self.refused_words_back_at.take();
         let just_back = back.is_some_and(|at| self.now_ms() - at < MODAL_GRACE_MS as f64);
-        if !note && !just_back {
+        let wipes = wipe_query(text).is_some_and(|words| !words.is_empty());
+        if !note && !just_back && !wipes {
             return false;
         }
         let text = if note {

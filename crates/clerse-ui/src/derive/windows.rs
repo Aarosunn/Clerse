@@ -283,6 +283,20 @@ pub(crate) fn written(n: &Node) -> bool {
     n.role == Role::User && n.content.shell_id.is_none() && !n.content.woken
 }
 
+pub(crate) fn name_of_window(nodes: &[Node], t: &Thread) -> String {
+    let own: Vec<&Node> = t.nodes.iter().map(|&i| &nodes[i]).collect();
+    let head = &own[0].content;
+    if own[0].is_branch() {
+        return super::branch_name(own[0]);
+    }
+    let epoch = head.window_session_epoch.unwrap_or(0);
+    let seen = own.iter().copied();
+    let seen: Vec<&Node> = seen.filter(|n| n.content.session_epoch >= epoch).collect();
+    let said = || first_message(&seen).or_else(|| first_message(&own));
+    let title = head.title.clone().or_else(said);
+    title.unwrap_or_else(|| "New chat".into())
+}
+
 fn first_message(visible: &[&Node]) -> Option<String> {
     (visible.iter())
         .find(|n| written(n) && !n.content.text.trim().is_empty())
