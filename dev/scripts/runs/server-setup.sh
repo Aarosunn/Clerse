@@ -1,6 +1,9 @@
 #!/bin/bash
-# Sets up a fresh Ubuntu server for Clerse agents. Run as root on the server; safe to run again.
-#   scp dev/scripts/runs/server-setup.sh root@<server>: && ssh root@<server> bash server-setup.sh
+if [ "$(id -u)" != 0 ] || ! grep -q '^ID=ubuntu' /etc/os-release; then
+  echo "Sets up a fresh Ubuntu server for Clerse agents; safe to run again. As root, on the server:" >&2
+  echo "  scp dev/scripts/runs/server-setup.sh root@<server>: && ssh root@<server> bash server-setup.sh" >&2
+  exit 2
+fi
 export HOME=/root DEBIAN_FRONTEND=noninteractive
 cd /root || exit 1
 FAILED=()
