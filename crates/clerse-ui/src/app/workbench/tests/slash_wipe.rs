@@ -1468,6 +1468,59 @@ pub(super) fn reads_canvas_and_undoes(
     sections_saved(&sent_all(wb, cx))
 }
 
+fn moved_after(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    daemon: &mut Daemon,
+) -> Vec<SectionLayout> {
+    let before = daemon.layout.sections.clone();
+    daemon.layout = moves_section(wb, cx, 200.);
+    answer(wb, cx, &set(&daemon.layout), Ok(json!(null)));
+    before
+}
+
+#[gpui::test]
+fn an_undo_broken_off_leaves_the_older_move_to_the_chat(cx: &mut TestAppContext) {
+    for how in BREAKS {
+        for wipe_is_read in [true, false] {
+            let (wb, cx, mut daemon) = family(cx);
+            let before = moved_after(&wb, cx, &mut daemon);
+            let after = daemon.chat_1_wiped(9);
+            tell(&wb, cx, after.event(3, (1, 9), false));
+            if wipe_is_read {
+                after.answers(&wb, cx);
+            }
+            tell(&wb, cx, daemon.event(3, (1, 9), true));
+            breaks_off(&wb, cx, how, daemon.nodes(), &[]);
+            let back = reads_canvas_and_undoes(&wb, cx, &daemon.layout);
+            assert_eq!(back, [before], "{how:?}, wipe read: {wipe_is_read}");
+        }
+    }
+}
+
+#[gpui::test]
+fn an_undo_and_redo_broken_off_leave_the_older_move_to_the_second_heir(cx: &mut TestAppContext) {
+    for how in BREAKS {
+        let (wb, cx, mut daemon) = family(cx);
+        let before = moved_after(&wb, cx, &mut daemon);
+        let first = daemon.chat_1_wiped(9);
+        tell(&wb, cx, first.event(3, (1, 9), false));
+        first.answers(&wb, cx);
+        tell(&wb, cx, daemon.event(3, (1, 9), true));
+        let second = daemon.chat_1_wiped(10);
+        tell(&wb, cx, second.event(4, (1, 10), false));
+        let wipes = [waiting(4, 1, 10)];
+        breaks_off(&wb, cx, how, second.nodes(), &wipes);
+        let mut of_heir = CanvasLayout {
+            sections: before,
+            ..Default::default()
+        };
+        of_heir.swap(1, 10);
+        let back = reads_canvas_and_undoes(&wb, cx, &second.layout);
+        assert_eq!(back, [of_heir.sections], "{how:?}");
+    }
+}
+
 fn wiped_unheard(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext, Daemon) {
     let back = Daemon::family(true);
     let wiped = back.chat_1_wiped(9);
