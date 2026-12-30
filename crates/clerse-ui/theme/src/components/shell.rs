@@ -7,6 +7,17 @@ use gpui::{
 use std::cell::RefCell;
 use std::rc::Rc;
 
+pub(super) fn quiet_face(label: impl Into<SharedString>, ink: u32) -> Div {
+    text_w(TYPE_SIDE_FACTS, ink, WEIGHT_MEDIUM)
+        .flex_none()
+        .h(u(SHELL_ROW_H))
+        .px(u(8.))
+        .rounded(u(6.))
+        .flex()
+        .items_center()
+        .child(label.into())
+}
+
 pub fn quiet_button(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -15,22 +26,15 @@ pub fn quiet_button(
 ) -> Stateful<Div> {
     let id: SharedString = id.into();
     let sel = id.clone();
-    text_w(TYPE_SIDE_FACTS, ink, WEIGHT_MEDIUM)
+    quiet_face(label, ink)
         .id(gpui::ElementId::Name(id))
         .debug_selector(move || sel.to_string())
-        .flex_none()
-        .h(u(SHELL_ROW_H))
-        .px(u(8.))
-        .rounded(u(6.))
-        .flex()
-        .items_center()
         .cursor_pointer()
         .hover(move |s| {
             s.bg(color(agent.grey(QUIET_BUTTON_HOVER)))
                 .text_color(color(TEXT))
         })
         .keeps_press()
-        .child(label.into())
 }
 
 #[derive(Clone)]
@@ -142,18 +146,21 @@ pub fn shell_facts(
         .child(facts_row(state, time, stop))
 }
 
+pub fn to_end_label(new_lines: u64) -> String {
+    match new_lines {
+        0 => "\u{2193} Latest".to_string(),
+        1 => "\u{2193} 1 new line".to_string(),
+        n => format!("\u{2193} {n} new lines"),
+    }
+}
+
 pub fn to_end_button(label: impl Into<SharedString>, agent: AgentLook) -> Stateful<Div> {
-    text_w(TYPE_SIDE_FACTS, TEXT, WEIGHT_MEDIUM)
+    quiet_face(label, TEXT)
         .id("shell-end")
         .debug_selector(|| "shell-end".to_string())
         .absolute()
         .right(u(16.))
         .bottom(u(12.))
-        .h(u(SHELL_ROW_H))
-        .px(u(8.))
-        .rounded(u(6.))
-        .flex()
-        .items_center()
         .cursor_pointer()
         .bg(color(agent.grey(TO_END_BG)))
         .shadow(vec![BoxShadow {
@@ -165,7 +172,6 @@ pub fn to_end_button(label: impl Into<SharedString>, agent: AgentLook) -> Statef
         }])
         .hover(move |s| s.bg(color(agent.grey(QUIET_BUTTON_HOVER))))
         .keeps_press()
-        .child(label.into())
 }
 
 pub fn shell_news(k: f32, words: impl Into<SharedString>, end: impl IntoElement) -> Div {
