@@ -537,6 +537,23 @@ fn a_wiped_branch_says_so_and_keeps_its_place(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_wiped_chat_keeps_its_place_in_the_plus_until_the_list_is_told_again(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    super::plus::stand(&wb, cx, &[(1, 3)]);
+    later(cx, 2000);
+    let before = stand(&wb, cx, (1, 1));
+    let [x, y, ..] = before.0[&1];
+    assert!(y > 0., "it stands under the empty middle");
+    wipes_chat_1(&wb, cx, &daemon, (3, 9));
+    let after = stand(&wb, cx, (9, 1));
+    assert_eq!((after.0[&1][0], after.0[&1][1]), (x, y));
+    assert_eq!(after.2, before.2, "the view stays");
+    undoes(&wb, cx, &daemon, (3, 9));
+    later(cx, 2000);
+    assert_eq!(stand(&wb, cx, (1, 1)), before);
+}
+
+#[gpui::test]
 fn the_line_names_a_copy_clerse_does_not_know(cx: &mut TestAppContext) {
     for (account, who) in [(2, "Codex"), (3, "Antigravity")] {
         let (wb, cx, mut daemon) = family(cx);
