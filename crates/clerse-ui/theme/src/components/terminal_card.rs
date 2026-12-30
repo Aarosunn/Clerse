@@ -4,6 +4,7 @@ use super::window::{HeadLook, ctl_box, window_body};
 use super::*;
 use crate::icons::{Icon, icon};
 use crate::motion;
+use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement,
     Pixels, Point, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div,
@@ -44,10 +45,7 @@ pub struct StillRunning {
 
 impl StillRunning {
     fn words(&self) -> String {
-        let mut command: String = self.command.chars().take(TERMINAL_ASK_LETTERS).collect();
-        if command.len() < self.command.len() {
-            command.push('\u{2026}');
-        }
+        let command = &self.command;
         match self.others {
             0 => format!("{command} is still running"),
             n => format!("{command} and {n} more are still running"),
@@ -59,6 +57,7 @@ impl StillRunning {
 pub struct TerminalCard {
     id: u64,
     name: SharedString,
+    size: (f32, f32),
     screen: AnyElement,
     agent: AgentLook,
     running: bool,
@@ -73,12 +72,14 @@ pub struct TerminalCard {
 pub fn terminal_card(
     id: u64,
     name: impl Into<SharedString>,
+    size: (f32, f32),
     screen: impl IntoElement,
     on: impl Fn(TerminalCardHit, &mut Window, &mut App) + 'static,
 ) -> TerminalCard {
     TerminalCard {
         id,
         name: name.into(),
+        size,
         screen: screen.into_any_element(),
         agent: AgentLook::Claude,
         running: false,
@@ -199,6 +200,7 @@ impl TerminalCard {
         });
         div()
             .debug_selector(move || foot.to_string())
+            .relative()
             .flex_none()
             .h(u(TERMINAL_FOOT_H))
             .pl(u(TERMINAL_PAD_X))
@@ -228,8 +230,29 @@ impl TerminalCard {
             .into_any_element()
     }
 
+    fn to_end(&self) -> Option<impl IntoElement + use<>> {
+        let new_lines = self.new_lines?;
+        let on = self.on.clone();
+        let button = to_end_button(to_end_label(new_lines), self.agent)
+            .bottom(gpui::relative(1.))
+            .mb(u(TERMINAL_TO_END_ROOM - SHELL_ROW_H + 1.))
+            .on_click(move |_, w, cx| on(TerminalCardHit::ToEnd, w, cx));
+        Some(button)
+    }
+
     fn question(&self, asked: &StillRunning) -> impl IntoElement + use<> {
-        let (question, words) = (self.part("question"), self.part("asked"));
+        let (question, asks) = (self.part("question"), self.part("asked"));
+        let words = self.part("words");
+        let (w, h) = self.size;
+        let answers_below = w < TERMINAL_ASK_BESIDE_W;
+        let least = match answers_below {
+            true => TERMINAL_ASK_BELOW_H,
+            false => TERMINAL_FOOT_H,
+        };
+        let body = h - VIEW_CARD_TAB_H - 2. * WINDOW_BORDER;
+        let below_button = body - TERMINAL_TO_END_ROOM;
+        let to_end = self.to_end().filter(|_| below_button >= least);
+        let room = if to_end.is_some() { below_button } else { body };
         div()
             .debug_selector(move || question.to_string())
             .occlude()
@@ -238,28 +261,48 @@ impl TerminalCard {
             .right_0()
             .bottom_0()
             .min_h(u(TERMINAL_FOOT_H))
+            .max_h(u(room))
             .pl(u(TERMINAL_PAD_X))
             .pr(u(8.))
             .py(u(5.))
             .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_end()
+            .when(answers_below, gpui::Styled::flex_col)
             .gap(u(8.))
             .border_t_1()
             .border_color(color(TERMINAL_FOOT_LINE))
             .rounded_b(u(WINDOW_RADIUS - WINDOW_BORDER))
             .bg(color(TERMINAL_ASK_BG))
             .child(
-                text(TYPE_SIDE_FACTS, TEXT)
-                    .debug_selector(move || words.to_string())
-                    .flex_1()
-                    .flex_basis(u(TERMINAL_ASK_TEXT_MIN))
+                div()
+                    .id("terminal-asked")
+                    .debug_selector(move || asks.to_string())
+                    .when(!answers_below, gpui::Styled::flex_1)
                     .min_w_0()
-                    .line_height(u(TERMINAL_ROW_H))
-                    .whitespace_normal()
-                    .child(asked.words()),
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .child(
+                        text(TYPE_SIDE_FACTS, TEXT)
+                            .debug_selector(move || words.to_string())
+                            .flex_none()
+                            .my_auto()
+                            .line_height(u(TERMINAL_ROW_H))
+                            .whitespace_normal()
+                            .child(asked.words()),
+                    ),
             )
+            .child(self.answers())
+            .children(to_end)
+    }
+
+    fn answers(&self) -> Div {
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(u(8.))
             .child(
                 self.answer(
                     "yes",
@@ -303,15 +346,13 @@ impl RenderOnce for TerminalCard {
         let key = (id.clone(), "line");
         let line = motion::glide(key, color(line), motion::TERMINAL_KEYS, window, cx);
         let zoom = f32::from(window.rem_size()) / 16.;
-        let to_end = self.new_lines.filter(|_| self.asks.is_none()).map(|n| {
-            let on = self.on.clone();
-            to_end_button(to_end_label(n), self.agent)
-                .bottom(u(10.))
-                .on_click(move |_, w, cx| on(TerminalCardHit::ToEnd, w, cx))
-        });
         let (card, screen) = (self.part("card"), self.part("screen"));
         let (head, foot) = (self.head(), self.foot());
-        let question = self.asks.as_ref().map(|asked| self.question(asked));
+        let (foot, question) = match &self.asks {
+            Some(asked) => (foot, Some(self.question(asked))),
+            None => (foot.children(self.to_end()), None),
+        };
+        let (w, h) = self.size;
         let body = window_body(TERMINAL_BG, zoom)
             .shadow(vec![])
             .border_color(line)
@@ -325,15 +366,15 @@ impl RenderOnce for TerminalCard {
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
-                    .child(self.screen)
-                    .children(to_end),
+                    .child(self.screen),
             )
             .child(foot)
             .children(question);
         div()
             .id(id)
             .debug_selector(move || card.to_string())
-            .size_full()
+            .w(u(w))
+            .h(u(h))
             .flex()
             .flex_col()
             .child(head)

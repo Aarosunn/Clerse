@@ -23,6 +23,7 @@ struct Page {
     branch: Option<SharedString>,
     new_lines: Option<u64>,
     asks: Option<StillRunning>,
+    folded: bool,
     hits: Hits,
     renders: usize,
 }
@@ -42,7 +43,8 @@ impl Render for Page {
             selected: 0..0,
         };
         let screen = terminal_screen("screen", vec![line], None);
-        let card = terminal_card(1, self.name.clone(), screen, move |hit, _, _| {
+        let size = (w - 16., h - 42.);
+        let card = terminal_card(1, self.name.clone(), size, screen, move |hit, _, _| {
             card.borrow_mut().push(said("card", hit));
         });
         let card = card
@@ -53,20 +55,18 @@ impl Render for Page {
             .to_branch(self.branch.clone())
             .scrolled_up(self.new_lines)
             .asks(self.asks.clone());
-        let place = div().absolute().left(u(8.)).top(u(34.));
-        div()
-            .relative()
-            .w(u(w))
-            .h(u(h))
-            .child(head.terminals().tabs(self.tabs.clone()))
-            .child(place.w(u(w - 16.)).h(u(h - 42.)).child(card))
+        let card = (!self.folded).then(|| div().absolute().left(u(8.)).top(u(34.)).child(card));
+        let head = (head.terminals().tabs(self.tabs.clone()))
+            .folded(self.folded)
+            .running(self.folded);
+        div().relative().w(u(w)).h(u(h)).child(head).children(card)
     }
 }
 
 fn said(of: &str, hit: impl std::fmt::Debug) -> String {
     let hit = format!("{hit:?}");
-    let name = hit.split_once("(Point").map_or(&*hit, |(name, _)| name);
-    format!("{of} {name}")
+    let name = hit.split("Point").next().unwrap_or_default();
+    format!("{of} {}", name.trim_end_matches([' ', ',', '(']))
 }
 
 fn text(name: &str, lines: u64) -> TerminalText {
@@ -98,6 +98,7 @@ fn show(cx: &mut TestAppContext) -> (Entity<Page>, &mut VisualTestContext) {
         branch: None,
         new_lines: None,
         asks: None,
+        folded: false,
         hits: Hits::default(),
         renders: 0,
     };
@@ -255,14 +256,95 @@ fn in_the_smallest_window_a_long_name_ends_with_dots_and_nothing_overlaps(cx: &m
             assert_eq!(dots(cx, "terminal-send-1", false), 1);
         }
         change(&page, cx, |page| page.asks = Some(runs(LONG, 2)));
-        let (asked, body) = (at(cx, "terminal-asked-1"), card.bottom() - head.bottom());
-        assert!(at(cx, "terminal-question-1").size.height < body);
+        let (asked, question) = (at(cx, "terminal-asked-1"), at(cx, "terminal-question-1"));
+        let to_end = at(cx, "shell-end");
+        assert!(to_end.top() >= head.bottom() && to_end.bottom() < question.top());
         for part in ["terminal-yes-1", "terminal-no-1"] {
             assert!(inside(at(cx, part), card), "{part} at {zoom}");
             assert!(asked.right() < at(cx, part).left(), "{part} at {zoom}");
         }
-        assert!(cx.debug_bounds("shell-end").is_none());
     }
+}
+
+fn letters_in(cx: &mut VisualTestContext, part: &'static str) -> usize {
+    let room = at(cx, part).scale(2.);
+    (cx.glyphs().iter())
+        .filter(|g| g.whole && room.contains(&point(g.at.x.into(), g.at.y.into())))
+        .count()
+}
+
+#[gpui::test]
+fn the_question_shows_the_whole_command_and_leaves_the_way_to_the_newest_line(
+    cx: &mut TestAppContext,
+) {
+    let (page, cx) = show(cx);
+    change(&page, cx, |page| {
+        page.size = (660., 290.);
+        page.new_lines = Some(2);
+        page.text = None;
+    });
+    let to_end = at(cx, "shell-end");
+    let (foot, screen) = (at(cx, "terminal-foot-1"), at(cx, "terminal-screen-1"));
+    assert_eq!(foot.top() - to_end.bottom(), px(10.));
+    assert!((screen.right() - to_end.right() - px(16.)).abs() < px(0.1));
+    change(&page, cx, |page| page.asks = Some(runs("cargo test", 0)));
+    assert_eq!(at(cx, "terminal-question-1"), foot);
+    assert_eq!(at(cx, "shell-end"), to_end);
+    assert_eq!(click(&page, cx, "shell-end"), ["card ToEnd"]);
+    assert_eq!(
+        letters_in(cx, "terminal-asked-1"),
+        "cargotestisstillrunning".len()
+    );
+    let one_line = at(cx, "terminal-words-1").size.height;
+    change(&page, cx, |page| {
+        page.size = (1400., 290.);
+        page.asks = Some(runs(LONG, 0));
+    });
+    assert_eq!(at(cx, "terminal-words-1").size.height, one_line);
+    let all_letters = letters_in(cx, "terminal-asked-1");
+    assert!(all_letters > LONG.len());
+    change(&page, cx, |page| page.size = (660., 290.));
+    assert!(at(cx, "terminal-words-1").size.height > one_line);
+    assert_eq!(letters_in(cx, "terminal-asked-1"), all_letters);
+}
+
+#[gpui::test]
+fn a_command_too_long_for_the_card_can_be_scrolled_to_its_end(cx: &mut TestAppContext) {
+    let (page, cx) = show(cx);
+    change(&page, cx, |page| {
+        page.asks = Some(runs(&"wide ".repeat(200), 0))
+    });
+    let (asked, words) = (at(cx, "terminal-asked-1"), at(cx, "terminal-words-1"));
+    assert!(words.top() == asked.top() && words.bottom() > asked.bottom());
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: asked.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-9000.))),
+        ..Default::default()
+    });
+    assert_eq!(at(cx, "terminal-words-1").bottom(), asked.bottom());
+}
+
+#[gpui::test]
+fn a_folded_window_is_its_head_over_a_line_with_the_running_sign(cx: &mut TestAppContext) {
+    let (page, cx) = show(cx);
+    change(&page, cx, |page| page.size = (660., 28.));
+    assert!(cx.debug_bounds("views-win-line").is_none());
+    change(&page, cx, |page| page.folded = true);
+    let line = at(cx, "views-win-line");
+    assert_eq!((line.top(), line.bottom()), (px(26.), px(28.)));
+    assert_eq!((line.left(), line.right()), (px(0.), px(660.)));
+    let cream = format!("{:?}", color(CREAM));
+    let is_square = |line: &&String| line.contains(&cream) && line.contains(" path ");
+    assert_eq!(cx.scene().iter().filter(is_square).count(), 1);
+    assert_eq!(click(&page, cx, "views-win-min"), ["window Minimise"]);
+}
+
+#[gpui::test]
+fn the_controls_of_a_terminal_window_stand_where_the_drawing_has_them(cx: &mut TestAppContext) {
+    let (page, cx) = show(cx);
+    change(&page, cx, |page| page.size = (660., 290.));
+    let left = ["views-win-add", "views-win-min", "views-win-close"].map(|b| at(cx, b).left());
+    assert_eq!(left, [570., 596., 622.].map(px));
 }
 
 #[gpui::test]
@@ -272,12 +354,12 @@ fn the_answers_stay_in_reach_in_the_narrowest_card(cx: &mut TestAppContext) {
         page.size = (186., 162.);
         page.asks = Some(runs(&"wide ".repeat(300), 0));
     });
-    let foot = at(cx, "terminal-foot-1");
+    let card = at(cx, "terminal-card-1");
     for (part, says) in [
         ("terminal-yes-1", "card CloseAnyway"),
         ("terminal-no-1", "card Keep"),
     ] {
-        assert!(inside(at(cx, part), foot), "{part}");
+        assert!(inside(at(cx, part), card), "{part}");
         assert_eq!(click(&page, cx, part), [says]);
     }
 }
@@ -306,10 +388,7 @@ fn the_question_names_the_command_and_how_many_more_run() {
     assert_eq!(says("cargo test", 0), "cargo test is still running");
     let two = "cargo test and 2 more are still running";
     assert_eq!(says("cargo test", 2), two);
-    let whole = "\u{e9}".repeat(TERMINAL_ASK_LETTERS);
-    assert_eq!(says(&whole, 0), format!("{whole} is still running"));
-    let cut = format!("{whole}\u{2026} is still running");
-    assert_eq!(says(&format!("{whole}s"), 0), cut);
+    assert_eq!(says(LONG, 0), format!("{LONG} is still running"));
 }
 
 #[gpui::test]
@@ -374,8 +453,8 @@ fn a_running_shell_has_its_square_in_the_head_the_tab_and_the_symbol(cx: &mut Te
     let tabs = vec![tab(1, None), tab(2, Some(SideMark::Running))];
     change(&page, cx, |page| page.tabs = tabs);
     assert_eq!(squares(cx), 2, "and in the tab of the other window");
-    let hits = click(&page, cx, "views-tab-2");
-    assert_eq!(hits.last().map(String::as_str), Some("window Show(2)"));
+    let press_then_click = ["window HoldTab(2", "window Show(2)"];
+    assert_eq!(click(&page, cx, "views-tab-2"), press_then_click);
 }
 
 #[gpui::test]
