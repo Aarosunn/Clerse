@@ -116,6 +116,7 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
         },
     );
     drop(order);
+    app.inbox_changed.notify_waiters();
     if !branch_heads.is_empty() {
         canvas_chats::settle_around(app, head)?;
     }

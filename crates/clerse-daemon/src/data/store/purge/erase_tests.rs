@@ -474,6 +474,7 @@ fn hidden_chat() -> Chat {
                 chat: Some(c.head),
                 reply: None,
             },
+            about: None,
             text: &c.word(place),
             goes_along: attach.is_empty(),
             options: &TurnOptions::default(),

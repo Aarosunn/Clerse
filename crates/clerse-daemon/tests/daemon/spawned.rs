@@ -19,6 +19,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::time::timeout;
 
+mod notes;
+
 const LIMIT: Duration = Duration::from_secs(30);
 pub(crate) const HOLD: &str = "FAKE_CLAUDE_HOLD=1";
 
@@ -555,6 +557,8 @@ async fn a_reply_gets_the_answers_of_its_present_chat_only() {
         let yes = json!({"request_id": ask.request_id, "decision": "allow"});
         c.call("permission.respond", yes).await;
         c.finished(first).await;
+        let told = reply_that_holds(&mut c).await;
+        is_over(&mut c, &told).await;
         match then {
             "retry" => {
                 c.call("turn.resend", json!({"node_id": root})).await;
@@ -563,7 +567,7 @@ async fn a_reply_gets_the_answers_of_its_present_chat_only() {
                 if then == "clear" {
                     c.call("chat.clear", json!({"node_id": first})).await;
                 }
-                c.start(first, "more").await.unwrap();
+                c.start(told.reply, "more").await.unwrap();
             }
         }
         c.control_request().await;
@@ -674,6 +678,8 @@ async fn a_finished_parent_leaves_none_running() {
     is_over(&mut c, &first).await;
     done(&mut c, id, &asks).await;
     all_gone(&env).await;
+    let told = reply_that_holds(&mut c).await;
+    is_over(&mut c, &told).await;
 
     let why = mcp.call("agent_result", json!({"agents": [id]})).await;
     assert!(why.unwrap_err().contains("no reply of this chat runs"));
@@ -796,8 +802,11 @@ async fn children_are_no_chats_and_their_cost_is_their_chats() {
     let yes = json!({"request_id": ask.request_id, "decision": "allow"});
     c.call("permission.respond", yes).await;
     c.finished(reply).await;
+    let told = reply_that_holds(&mut c).await.reply;
+    let [task, run] = chat_of(&mut c, id).await.map(|n| n.id);
     let listed: Vec<_> = c.nodes(pid).await.iter().map(|n| n.id).collect();
-    assert_eq!(listed, [root, reply]);
+    assert_eq!(listed, [root, reply, told - 1, told]);
+    assert!(!listed.contains(&task) && !listed.contains(&run));
     let report = json!({"days": 1, "tz_offset_min": 0});
     let report = c.call("usage.cost", report).await;
     let by_chat = report["by_chat"].as_array().unwrap();
@@ -1135,6 +1144,15 @@ async fn holds(c: &mut Client, node: i64) -> Holds {
     }
 }
 
+async fn reply_that_holds(c: &mut Client) -> Holds {
+    let ask = c.control_request().await;
+    assert_eq!(ask.agent_id, None);
+    Holds {
+        reply: ask.node_id,
+        request: ask.request_id,
+    }
+}
+
 async fn is_over(c: &mut Client, held: &Holds) {
     says_yes(c, &held.request).await;
     c.finished(held.reply).await;
@@ -1217,15 +1235,17 @@ async fn a_result_is_offered_until_a_reply_that_stands_has_it() {
     let asks = asks_of(&mut c, id).await;
     is_over(&mut c, &first).await;
     done(&mut c, id, &asks).await;
+    let told = reply_that_holds(&mut c).await;
+    is_over(&mut c, &told).await;
 
     let branch = json!({"project_id": pid, "parent_id": first.reply});
     let branch = c.call("branch.create", branch).await["id"].as_i64();
     let chat = c.new_chat(pid).await;
     for other in [branch.unwrap(), chat] {
         let held = holds(&mut c, other).await;
-        tools = Latest::of(&env, Some(tools)).await;
-        assert_eq!(collected(&mut tools.mcp).await, Err(NONE_LEFT.into()));
-        let by_number = tools
+        let mut its_own = Latest::of(&env, None).await;
+        assert_eq!(collected(&mut its_own.mcp).await, Err(NONE_LEFT.into()));
+        let by_number = its_own
             .mcp
             .call("agent_result", json!({"agents": [id]}))
             .await;
@@ -1234,8 +1254,7 @@ async fn a_result_is_offered_until_a_reply_that_stands_has_it() {
     }
 
     let answer = || Ok(json!([[id, "done", "Three files."]]));
-    let second = holds(&mut c, first.reply).await;
-    tools = Latest::of(&env, Some(tools)).await;
+    let second = holds(&mut c, told.reply).await;
     assert_eq!(collected(&mut tools.mcp).await, answer());
     is_over(&mut c, &second).await;
     let nodes = c.nodes(pid).await;

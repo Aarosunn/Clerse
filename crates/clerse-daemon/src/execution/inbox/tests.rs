@@ -1,8 +1,8 @@
 use super::*;
 use crate::data::store::{Along, NewMessage, Store};
-use crate::features::canvas_chats;
+use crate::features::{canvas_chats, spawned::Spawned};
 use clerse_protocol::{
-    ChatInbox, MessageId, MessageState, NodeContent, Role, TurnOptions, Writer, WrittenBy,
+    Agent, ChatInbox, MessageId, MessageState, NodeContent, Role, TurnOptions, Writer, WrittenBy,
 };
 use proptest::prelude::*;
 
@@ -93,6 +93,7 @@ impl Chat {
         let new = NewMessage {
             head: self.head,
             by,
+            about: None,
             text: "words",
             goes_along,
             options: &TurnOptions::default(),
@@ -315,5 +316,83 @@ fn nothing_is_sent_or_held_in_a_wiped_chat() {
         let refused = RpcError::new(ErrorCode::NotFound, "it is wiped");
         failed(&chat.app, chat.head, &refused).unwrap();
         assert_eq!(chat.inbox(), before, "{ends:?}");
+    }
+}
+
+#[test]
+fn the_notes_of_clerse_that_wait_go_in_one_reply_and_count_once() {
+    let (owner, chat, clerse) = (Writer::Owner, Writer::Chat, Writer::Clerse);
+    for (waits, id, along) in [
+        (vec![clerse, chat, clerse, clerse], 1, vec![3, 4]),
+        (vec![chat, clerse, clerse], 1, vec![]),
+        (vec![clerse, clerse, owner], 3, vec![]),
+        (vec![clerse], 1, vec![]),
+    ] {
+        let waits: Vec<_> = (1..)
+            .zip(waits)
+            .map(|(id, writer)| Waits {
+                id,
+                writer,
+                goes_along: false,
+            })
+            .collect();
+        let from_the_user = waits[id as usize - 1].writer == owner;
+        let taken = Next::Take {
+            id,
+            along,
+            counts: !from_the_user,
+        };
+        let next_after = |in_row| next(None, in_row, &waits, LastReply::Fine, MOST);
+        assert_eq!(next_after(MOST - 1), taken, "{waits:?}");
+        let at_the_most = match from_the_user {
+            true => taken,
+            false => Next::Pause(Pause::Row, None),
+        };
+        assert_eq!(next_after(MOST), at_the_most, "{waits:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_note_whose_result_is_collected_on_its_way_is_not_sent() {
+    for collected in [0, 1] {
+        let mut chat = Chat::new();
+        chat.post(Writer::Owner, false);
+        chat.free(Ends::Fine);
+        let (store, project) = (&chat.app.store, chat.inbox().project_id);
+        let mut helpers = vec![];
+        for call in ["a", "b"] {
+            let helper = Agent {
+                account_id: Some(1),
+                ..Agent::started(project, chat.tip, call, 1)
+            };
+            let none = NodeContent::default;
+            let (helper, _, mut reply) = store.insert_agent(&helper, none(), none()).unwrap();
+            reply.status = NodeStatus::Done;
+            Spawned::new(helper.clone(), false).follow(&chat.app, &reply, "/p".as_ref());
+            helpers.push(helper);
+        }
+        let taken = match look(&chat.app, chat.head).unwrap() {
+            Next::Take { id, along, counts } => Taken {
+                head: chat.head,
+                id,
+                along,
+                counts,
+            },
+            other => panic!("{other:?}"),
+        };
+        let notes = [taken.id, taken.along[0]];
+        assert_eq!(taken.along.len(), 1);
+        assert!(inbox::may_go(&chat.app, &taken).unwrap());
+        store.give(&[&helpers[collected]], chat.tip).unwrap();
+        assert!(!inbox::may_go(&chat.app, &taken).unwrap());
+
+        let next = look(&chat.app, chat.head).unwrap();
+        let left = notes[1 - collected];
+        assert!(
+            matches!(next, Next::Take { id, .. } if id == left),
+            "{next:?}"
+        );
+        let kept = store.message(notes[collected]).unwrap().unwrap().0;
+        assert_eq!(kept.state, MessageState::Removed);
     }
 }
