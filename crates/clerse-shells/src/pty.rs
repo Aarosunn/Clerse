@@ -39,7 +39,7 @@ impl Pty {
             .stdin(self.shell_side.try_clone()?)
             .stdout(self.shell_side.try_clone()?)
             .stderr(self.shell_side.try_clone()?);
-        // SAFETY: only calls that signal-safety(7) allows after a fork; the set is plain memory.
+        // SAFETY: after the fork only system calls and what signal-safety(7) allows; `none` is plain memory.
         unsafe {
             command.pre_exec(|| {
                 for signal in 1..=LAST_SIGNAL {
@@ -49,6 +49,11 @@ impl Pty {
                 libc::sigemptyset(&raw mut none);
                 if libc::sigprocmask(libc::SIG_SETMASK, &raw const none, std::ptr::null_mut()) != 0
                 {
+                    return Err(io::Error::last_os_error());
+                }
+                let close_at_exec = libc::SYS_close_range;
+                let (first, last) = (libc::STDERR_FILENO + 1, libc::c_uint::MAX);
+                if libc::syscall(close_at_exec, first, last, libc::CLOSE_RANGE_CLOEXEC) != 0 {
                     return Err(io::Error::last_os_error());
                 }
                 setsid()?;

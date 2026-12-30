@@ -72,15 +72,15 @@ cargo clippy --manifest-path crates/clerse-term/Cargo.toml --all-targets -- -D w
 
 ## The shells of the terminal
 
-`crates/clerse-shells` runs one shell in a pseudo terminal (pty) of its own. `open` gives a `Shell` (write, resize, close, `is_busy`) and an `Output`, whose `next` gives the bytes, then the end of the shell once, then nothing. It needs a tokio runtime, and Linux 5.3: it finds a session in `/proc` and hears the end of a process through its pidfd. On other systems the crate is empty.
+`crates/clerse-shells` runs one shell in a pseudo terminal (pty) of its own. `open` gives a `Shell` (write, resize, close, `is_busy`) and an `Output`, whose `next` gives the bytes, then the end of the shell once, then nothing. It needs a tokio runtime, and Linux 5.11: it finds a session in `/proc` and hears the end of a process through its pidfd. On other systems the crate is empty.
 
-- **The environment is all of what is given.** Nothing is inherited, no ignored or blocked signal either.
+- **The environment is all of what is given.** Nothing is inherited, no ignored or blocked signal either, and no open descriptor but the terminal, also none that we were started with ourselves (`close_range`, which gives the Linux version above).
 - **The end is that of the shell's process**, not of the terminal: a background program can hold the terminal longer, and a shell can close it and open `/dev/tty` again. So we hold the shell's side open too, and a read that fails with `EIO` only comes after a `vhangup` (`login` makes one). After the end, `next` still gives what the system held, 64 KB at most: Linux holds less (`drivers/tty/pty.c`, `n_tty.c`), and a background program that prints on and on cannot put the end off.
 - **`next` can be dropped while it waits** and loses nothing. A `write` that is dropped may have typed a part. After the shell's end, `write` fails with `BrokenPipe`.
 - **The shell is reaped only when both `Shell` and `Output` are dropped.** Its process number names the session, and until then the system gives it to nobody else, so `close` reaches nothing foreign. If the shell still runs then, it is killed; only `close` also ends what runs in it.
 - **`close` cannot signal a program of another user**, such as `sudo`. When the shell ends, the system hangs up what has the foreground. What still runs after the 3 s makes `close` fail.
 - **Where `/proc` hides processes** (`hidepid`, a security module), sessions are still found, because `getsid` tells them and not a file. A program in the background whose state may not be read counts as stopped, so `is_busy` says yes. With `hidepid=2` the system does not even list a program of another user, or one that lets nobody look into it: `close` then does not wait for it. The shell itself is always waited for.
-- Only `src/pty.rs` holds unsafe code. Between fork and exec it makes only calls that signal-safety(7) allows.
+- Only `src/pty.rs` holds unsafe code. Between fork and exec it makes only system calls and what signal-safety(7) allows.
 
 `cargo nextest run -p clerse-shells` takes about 4 s: one test waits for the 3 s after which `close` kills.
 
