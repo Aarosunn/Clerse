@@ -46,6 +46,7 @@ pub struct UiState {
     pub win_size: HashMap<WinId, (f32, f32)>,
     pub new_chat_boxes: HashMap<ProjectId, SectionLayout>,
     pub section_hold: Option<SectionLayout>,
+    pub view: (f32, f32),
     pub slid: crate::canvas::room::Slid,
     pub peeked: Vec<(NodeId, clerse_protocol::ViewsWindowId)>,
     pub view_sel: Option<clerse_protocol::ViewId>,
@@ -121,6 +122,28 @@ fn owner_text(o: &ViewOwner, here: bool, chat: ChatIs, gone: bool) -> Option<Str
 impl UiState {
     pub fn new_chat_size(&self) -> (f32, f32) {
         self.new_chat_size.unwrap_or(layout::NEW_CHAT)
+    }
+
+    pub fn renumber(&mut self, from: NodeId, to: NodeId) {
+        if let Some(home) = self.homes.remove(&from) {
+            self.homes.insert(to, home);
+        }
+        if let Some(size) = self.win_size.remove(&(from as WinId)) {
+            self.win_size.insert(to as WinId, size);
+        }
+        if let Some(pick) = self.dock_pick.remove(&from) {
+            self.dock_pick.insert(to, pick);
+        }
+        if self.folded_chats.remove(&from) {
+            self.folded_chats.insert(to);
+        }
+        let laid = std::mem::take(&mut self.laid).into_values();
+        self.laid = laid
+            .map(|mut s| {
+                crate::state::wipe::renumber_section(&mut s, from, to);
+                (s.root, s)
+            })
+            .collect();
     }
 
     pub fn keep_homes(&mut self, d: &Derived) {
@@ -466,12 +489,14 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         .collect();
     making.done();
 
-    d.sides = sides::lists(&ctx, chats.iter().map(|c| c.0));
+    let windows = (chats.iter()).flat_map(|(_, main, branches)| main.iter().chain(branches));
+    let roots: BTreeSet<NodeId> = windows.map(|&ti| chat_of[&threads[ti].head]).collect();
+    d.sides = sides::lists(&ctx, roots.into_iter());
     for w in (chat_w.iter_mut()).flat_map(|(m, b)| std::iter::once(m).chain(b)) {
         w.side.chips = sides::chips(&ctx, &d.sides, w.id);
     }
     let open_sides: Vec<_> = (sides::open(ui, &d.sides).into_iter())
-        .filter_map(|s| Some((*chat_of.get(&s.0.owner)?, s)))
+        .filter_map(|s| Some((section_of(*chat_of.get(&s.0.owner)?), s)))
         .collect();
 
     let branch_name_of: HashMap<WinId, String> = (threads.iter())
@@ -513,7 +538,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         w
     };
     let mut view_rect: Vec<Option<(Rect, Option<SectionId>)>> = vec![None; views.len()];
-    let mut top = layout::FLOW_Y;
     let chat_of: HashMap<WinId, NodeId> = (chats.iter().zip(&chat_w))
         .flat_map(|((root, ..), (main, branches))| {
             (std::iter::once(main).chain(branches)).map(|w| (w.id, *root))
@@ -521,7 +545,10 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         .chain((views.iter()).map(|(v, ci)| (viewer::view_win(v.id), chats[*ci].0)))
         .chain((open_sides.iter()).map(|(chat, (k, w))| (side_win(k.kind, w.shown), *chat)))
         .collect();
-    for (ci, ((root, _, branches), (main, bw))) in chats.iter().zip(chat_w).enumerate() {
+    let placed_chats = model.has_places();
+    let mut top = layout::FLOW_Y;
+    let mut standing_in = vec![];
+    for (ci, (root, _, branches)) in chats.iter().enumerate() {
         let own: Vec<usize> = (0..views.len()).filter(|&i| views[i].1 == ci).collect();
         let flow = (layout::FLOW_X, top);
         let id = layout::chat_section(ci);
@@ -543,7 +570,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
             .unwrap_or_else(|| Home::new(ui.new_chat_size(), !open.views.is_empty()));
         let at = (f64::from(flow.0), f64::from(flow.1));
         let stored = stored_section(model, ui, *root);
-        let flows = stored.is_none();
+        let flows = stored.is_none() && !placed_chats;
         let mut base = stored
             .or_else(|| {
                 let was = ui.laid.get(root)?.clone();
@@ -566,6 +593,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
             section::go_below(&mut layout, &others);
             top = layout.y as f32;
         }
+        top = section::top_under(top + layout.h as f32) as f32;
         let drawn = Drawn {
             id,
             layout,
@@ -576,7 +604,18 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
                 .map(|&i| viewer::view_win(views[i].0.id))
                 .collect(),
             flows,
+            way: None,
         };
+        standing_in.push((drawn, free, tiled));
+    }
+    if placed_chats {
+        let sections: Vec<&mut Drawn> = standing_in.iter_mut().map(|s| &mut s.0).collect();
+        stand_chats(model, ui, sections);
+    }
+
+    let rows = chats.iter().zip(chat_w).zip(standing_in);
+    for (((root, ..), (main, bw)), (drawn, free, tiled)) in rows {
+        let id = drawn.id;
         let solved = section::solve(&ui.slid.drawn(&drawn).layout);
         let mut views_wins = views_window::drawn(&drawn.layout, &drawn.open, &solved);
         let sel = match ui.lit_over(selected_win) {
@@ -618,7 +657,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
                 frame.h -= hidden;
             }
         }
-        top = section::top_under(top + drawn.layout.h as f32) as f32;
         d.scene.sections.push(Section {
             id,
             label: main.title.clone().into(),
@@ -641,6 +679,9 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
                 w: p.w as f32,
                 h: p.h as f32,
             };
+            let r = drawn
+                .way
+                .map_or(r, |(dx, dy)| r.moved((dx as f32, dy as f32)));
             view_rect[i] = Some((r, None));
         }
         let mut side_wins = vec![];
@@ -905,6 +946,32 @@ fn stored_section(model: &Model, ui: &UiState, root: NodeId) -> Option<SectionLa
     held.or_else(stored).cloned()
 }
 
+fn stand_chats(model: &Model, ui: &UiState, mut sections: Vec<&mut Drawn>) {
+    let standing = |s: &&mut Drawn| {
+        let (frame, chat) = (s.frame(), section::solve(&s.layout).chat);
+        layout::Standing {
+            place: model.place_of(s.layout.root),
+            size: (frame.w, frame.h),
+            chat_middle: (
+                chat.x + chat.w / 2. - frame.x,
+                chat.y + chat.h / 2. - frame.y,
+            ),
+        }
+    };
+    let all: Vec<layout::Standing> = sections.iter().map(standing).collect();
+    for (s, (x, y)) in sections
+        .iter_mut()
+        .zip(layout::stand_as_a_plus(&all, ui.view))
+    {
+        let root = s.layout.root;
+        if ui.section_hold.as_ref().is_none_or(|h| h.root != root) {
+            (s.layout.x, s.layout.y) = (x.into(), y.into());
+        }
+        let stored = model.stored_corner(root);
+        s.way = Some((s.layout.x - stored.0, s.layout.y - stored.1));
+    }
+}
+
 fn section_state(main: &Win, branches: &[Win]) -> clerse_theme::components::SectionState {
     use clerse_theme::components::SectionState as S;
     let any =
@@ -1020,6 +1087,7 @@ use kept::{Clock, Made};
 pub use kept::{Scope, Windows};
 pub use lacks::{Lack, lacks, not_with};
 use parse_cache::{parsed, sweep_parsed, written_by_you};
+use repos::RanIn;
 pub(crate) use repos::gone_words;
 pub use shells::command_line;
 pub(crate) use shells::{run_time, shell_ran, shell_word, tool_run_time};

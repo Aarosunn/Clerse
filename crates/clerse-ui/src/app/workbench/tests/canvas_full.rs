@@ -237,7 +237,7 @@ fn every_kept_view_goes_along_with_the_open_chat(cx: &mut TestAppContext) {
         });
         t.keep_side_view();
         t.left_slide = t.side_view;
-        t.go_along(-100.);
+        t.go_along((0., -100.));
         assert_eq!((t.camera.pan, t.camera.zoom), (point(7., 60.), 0.5));
         assert_eq!(t.key_pan.goal, Some((3., 90.)));
         let glide = t.glide.unwrap();
@@ -253,7 +253,7 @@ fn every_kept_view_goes_along_with_the_open_chat(cx: &mut TestAppContext) {
             arriving: true,
         });
         let glide = t.glide;
-        t.go_along(-100.);
+        t.go_along((0., -100.));
         assert_eq!(t.expanded.unwrap().camera, cam(60., 0.5));
         assert_eq!((t.camera.pan, t.glide), (point(7., 60.), glide));
     });

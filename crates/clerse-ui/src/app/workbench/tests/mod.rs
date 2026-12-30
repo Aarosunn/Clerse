@@ -54,6 +54,7 @@ mod panels;
 mod partial;
 mod parts;
 mod pictures;
+mod plus;
 mod questions;
 mod rail;
 mod reconnect;
@@ -69,6 +70,7 @@ mod shells;
 mod side;
 mod slash_resume;
 mod slash_terminal;
+mod slash_wipe;
 mod start;
 mod status_line;
 mod still_box;
@@ -279,6 +281,7 @@ fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
                 | Call::CanvasChats { .. }
                 | Call::CanvasShow { .. }
                 | Call::SessionElsewhere { .. }
+                | Call::WipeList {}
         )
     });
     calls

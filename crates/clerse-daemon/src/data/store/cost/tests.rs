@@ -1045,7 +1045,7 @@ fn only_what_clerse_ran_itself_counts_in_a_chat_opened_from_a_session_file() {
         .into_iter()
         .flat_map(|at| [typed(at, "one"), answered(at)]);
     let read = read.chain([typed(now, "two")]).collect();
-    (store.open_session(p, FIRST_ACCOUNT, "session", None, read)).unwrap();
+    (store.open_session(p, FIRST_ACCOUNT, "session", None, None, read)).unwrap();
     assert_eq!(reports(), before, "opened");
 
     let nodes = store.list_visible_nodes(p).unwrap();

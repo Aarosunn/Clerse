@@ -1,7 +1,10 @@
 use crate::agents::in_background;
 use crate::codex_chats;
-use crate::harness::{Client, Env, WAIT, clerse_now, init_line, result_line, sid_of};
+use crate::harness::{
+    Client, Env, WAIT, clerse_now, init_line, result_line, sid_of, tool_result_line,
+};
 use crate::messages::{from_another_chat, heard, inbox, post, reply_to, sent_as};
+use crate::own_turns::call;
 use crate::sessions::{
     Terminal, draft_below, fake_pids, is_dead, listed, login_in, process_with_open, typed,
     write_open, write_session,
@@ -12,6 +15,9 @@ use clerse_protocol::{AgentStatus, Event, Node, Pause, PermissionMode, ShellStat
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use tokio::time::timeout;
+
+mod closed;
+mod now;
 
 const RARE: &str = "zanzibar";
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -540,6 +546,7 @@ async fn a_program_without_the_key_can_neither_wipe_nor_undo_nor_ask() {
     let mut stranger = w.env.stranger().await;
     for (call, params) in [
         ("chat.wipe", json!({"node_id": w.branch})),
+        ("chat.wipe", json!({"node_id": w.branch, "now": true})),
         ("chat.unwipe", json!({"wipe_id": wipe})),
         ("wipe.list", json!({})),
     ] {
@@ -578,7 +585,10 @@ struct Cards {
 }
 
 async fn chat_with_a_plan() -> Cards {
-    let env = Env::new("plan_tasks").await;
+    cards_in(Env::new("plan_tasks").await).await
+}
+
+async fn cards_in(env: Env) -> Cards {
     let mut c = env.client().await;
     let (pid, chat) = c.setup(&env.proj()).await;
     let reply = c.turn(chat, "plan it").await;
@@ -618,6 +628,66 @@ fn note(text: &str) -> Value {
 
 fn progress(text: &str) -> Value {
     json!({"kind": "progress", "title": "progress", "text": text})
+}
+
+struct Shown {
+    w: Cards,
+    diff: Value,
+    call: Value,
+    plan: Value,
+    in_branch: i64,
+    elsewhere: i64,
+    steps: i64,
+}
+
+async fn shown_elsewhere() -> Shown {
+    let recorded = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../dev/fixtures/claude/plan_tasks.ndjson"
+    );
+    let recorded = std::fs::read_to_string(recorded).unwrap();
+    let mut lines: Vec<String> = recorded.lines().map(str::to_owned).collect();
+    let input = json!({"file_path": "/p/a.rs", "old_string": "a", "new_string": "b"});
+    let edit = [call("edit", "Edit", input), tool_result_line("edit")];
+    let result = lines.len() - 1;
+    lines.splice(result..result, edit);
+    let mut w = cards_in(Env::synthetic(&lines).await).await;
+
+    let nodes = w.c.nodes(w.pid).await;
+    let reply = nodes.iter().find(|n| n.id == w.reply).unwrap();
+    let edit = reply.content.tools.iter().find(|t| t.id == "edit");
+    let call = json!(edit.unwrap());
+    let plan = w.c.ask("plan.get", json!({"node_id": w.reply})).await;
+    assert_eq!(plan.as_array().unwrap().len(), 3);
+    let diff = json!({"kind": "diff", "title": "a.rs", "node_id": w.reply, "tool_use_id": "edit"});
+    let mut steps = progress("the wiped chat's");
+    steps["node_id"] = json!(w.reply);
+    let figure = json!({"kind": "figure", "title": "f", "text": "x", "node_id": w.reply});
+    let in_branch = w.card(w.branch, None, diff.clone()).await;
+    let elsewhere = w.card(w.elsewhere, None, diff.clone()).await;
+    let steps = w.card(w.elsewhere, None, steps).await;
+    w.card(w.elsewhere, None, figure).await;
+    Shown {
+        w,
+        diff,
+        call,
+        plan,
+        in_branch,
+        elsewhere,
+        steps,
+    }
+}
+
+impl Shown {
+    fn assert_have_content(&self, told: &[Value]) {
+        for card in told {
+            let (content, whole) = match card["id"] == self.steps {
+                true => (&card["plan"], &self.plan),
+                false => (&card["calls"], &json!([self.call])),
+            };
+            assert_eq!(content, whole, "{card}");
+        }
+    }
 }
 
 async fn views(c: &mut Client, pid: i64) -> Vec<Value> {
@@ -716,6 +786,41 @@ async fn undo_tells_each_changed_card_once() {
     assert_eq!(told.iter().map(stands).collect::<Vec<_>>(), expected);
     assert_eq!(told[3]["item"], progress("mine"));
     assert_eq!(told[4]["item"], progress("the branch's"));
+}
+
+#[tokio::test]
+async fn both_directions_tell_each_card_that_shows_the_chat_once() {
+    let mut s = shown_elsewhere().await;
+    let own = s.w.card(s.w.reply, None, s.diff.clone()).await;
+    let cards = [s.in_branch, s.elsewhere, s.steps, own];
+    let before = s.w.views(&cards).await;
+    let mut other = listener(&s.w.env, s.w.pid).await;
+    let (wipe, heir) = wipe(&mut s.w.c, s.w.chat).await;
+    let told = views_told_before(&mut other, "canvas_chats_updated").await;
+    assert_eq!(told, s.w.views(&cards).await);
+    assert_eq!(told[3]["node_id"], heir);
+    s.assert_have_content(&told);
+
+    undo(&mut s.w.c, wipe).await;
+    let told = views_told_before(&mut other, "canvas_chats_updated").await;
+    assert_eq!(told, s.w.views(&cards).await);
+    assert_eq!(told, before);
+}
+
+#[tokio::test]
+async fn an_edit_of_a_card_that_only_shows_the_chat_is_stored() {
+    let mut s = shown_elsewhere().await;
+    let mut other = s.w.env.client().await;
+    views(&mut other, s.w.pid).await;
+    let (wipe, _) = wipe(&mut s.w.c, s.w.chat).await;
+    let mut edited = s.diff.clone();
+    edited["title"] = json!("after the wipe");
+    let stored = write(&mut other, s.in_branch, &edited).await.unwrap();
+    assert_eq!(stored["item"], edited);
+    undo(&mut s.w.c, wipe).await;
+    edited["title"] = json!("after Undo");
+    let stored = write(&mut other, s.in_branch, &edited).await.unwrap();
+    assert_eq!(stored["item"], edited);
 }
 
 #[tokio::test]

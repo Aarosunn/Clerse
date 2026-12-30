@@ -1,17 +1,18 @@
 use super::asides::without_words;
 use super::erased_plans::{ROOT_BRANCHES, empty_log, forget_plans_no_card_shows};
 use super::views::{calls_shown, count_new_items};
-use super::wipe::{is_erased, wipe_on};
+use super::wipe::{forget_place, is_erased, wipe_on};
 use super::{DbResult, Store, save_node_on, to_json};
 use clerse_protocol::{AsideId, NodeContent, NodeId, ToolCall, ViewId, WipeId};
 use rusqlite::{Connection, params};
 use std::collections::HashMap;
 
 mod notes;
+mod now;
 mod sessions;
 use notes::forget_who_wrote;
-pub(crate) use sessions::ListedSession;
 use sessions::list_sessions;
+pub(crate) use sessions::{ListedSession, SessionsOfTheChat};
 pub(super) use sessions::{sessions_of_unanswered_branches, sessions_of_waiting_wipes};
 
 #[cfg(test)]
@@ -319,6 +320,13 @@ pub(crate) struct Erased {
     pub rewritten_cards: Vec<ViewId>,
 }
 
+struct Gone {
+    nodes: Vec<NodeId>,
+    asides: Vec<AsideId>,
+    rewritten_cards: Vec<ViewId>,
+    sessions: SessionsOfTheChat,
+}
+
 struct ToErase {
     chat: NodeId,
     lists_sessions_at: Option<i64>,
@@ -376,32 +384,44 @@ impl Store {
         let mut db = self.db();
         self.save_late(&db);
         let tx = db.transaction()?;
-        let Some(ToErase {
-            chat: head,
-            lists_sessions_at,
-        }) = choose(&tx)?
-        else {
+        let Some(to_erase) = choose(&tx)? else {
             return Ok(None);
         };
-        gather(&tx, THE_CHAT, head)?;
-        if let Some(wiped_at) = lists_sessions_at {
-            list_sessions(&tx, wiped_at)?;
-        }
-        forget_who_wrote(&tx)?;
+        let gone = self.erase_in(&tx, to_erase)?;
+        tx.commit()?;
+        self.forget_unsaved(&gone.nodes, &gone.asides);
+        count_new_items(&mut view_changes, &gone.rewritten_cards);
+        wiped.extend(gone.asides);
+        Ok(Some(Erased {
+            rewritten_cards: gone.rewritten_cards,
+        }))
+    }
+
+    fn erase_in(&self, tx: &Connection, to_erase: ToErase) -> DbResult<Gone> {
+        let ToErase {
+            chat: head,
+            lists_sessions_at,
+        } = to_erase;
+        gather(tx, THE_CHAT, head)?;
+        let sessions = match lists_sessions_at {
+            Some(wiped_at) => list_sessions(tx, wiped_at)?,
+            None => SessionsOfTheChat::default(),
+        };
+        forget_who_wrote(tx)?;
         tx.execute(GATHER_WIPED_CARDS, [head])?;
         tx.execute(GATHER_FIGURES, [])?;
         tx.execute(DELETE_EVENTS, [])?;
         tx.execute(FORGET_VERSIONS, [])?;
-        delete_figures_asked_about(&tx, None)?;
+        delete_figures_asked_about(tx, None)?;
         tx.execute(DELETE_ATTACHMENTS, [])?;
         tx.execute(DELETE_DELETED_CARDS, [])?;
-        forget_settings_of_gone_cards(&tx)?;
+        forget_settings_of_gone_cards(tx)?;
         let left = "SELECT id FROM figures WHERE id IN (SELECT id FROM views)";
-        let rewritten_cards: Vec<ViewId> = ids(&tx, left)?;
-        let on_cards = calls_on_cards(&tx)?;
-        let nodes: Vec<NodeId> = ids(&tx, "SELECT id FROM purge")?;
+        let rewritten_cards: Vec<ViewId> = ids(tx, left)?;
+        let on_cards = calls_on_cards(tx)?;
+        let nodes: Vec<NodeId> = ids(tx, "SELECT id FROM purge")?;
         for &id in &nodes {
-            let mut node = self.node_on(&tx, id)?;
+            let mut node = self.node_on(tx, id)?;
             let calls = on_cards.get(&id).into_iter().flatten();
             let diffs: Vec<_> = calls.map(|call| calls_shown(&node.content, call)).collect();
             for &shown in diffs.iter().flatten() {
@@ -412,21 +432,23 @@ impl Store {
                 tools: only_shown(std::mem::take(&mut node.content.tools), &diffs),
                 ..without_words(&node.content)
             };
-            save_node_on(&tx, &node)?;
+            save_node_on(tx, &node)?;
         }
-        let asides = erase_asides(&tx)?;
+        let asides = erase_asides(tx)?;
         tx.execute(ERASE_AGENTS, [])?;
-        forget_sessions(&tx)?;
-        forget_repos(&tx, head)?;
-        delete_beside_messages(&tx, None)?;
+        forget_sessions(tx)?;
+        forget_repos(tx, head)?;
+        forget_place(tx, head)?;
+        delete_beside_messages(tx, None)?;
         tx.execute(MARK_ERASED, [head])?;
         tx.execute("UPDATE plans SET note = NULL WHERE node_id IN purge", [])?;
         tx.execute(MARK_ERASED_PLANS, [])?;
-        tx.commit()?;
-        self.forget_unsaved(&nodes, &asides);
-        count_new_items(&mut view_changes, &rewritten_cards);
-        wiped.extend(asides);
-        Ok(Some(Erased { rewritten_cards }))
+        Ok(Gone {
+            nodes,
+            asides,
+            rewritten_cards,
+            sessions,
+        })
     }
 
     #[cfg(test)]
@@ -441,6 +463,7 @@ impl Store {
     }
 
     fn forget_unsaved(&self, nodes: &[NodeId], asides: &[AsideId]) {
+        self.erased_nodes().extend(nodes);
         for id in nodes {
             self.live().remove(id);
             self.coming().remove(id);

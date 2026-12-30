@@ -2435,7 +2435,29 @@ fn the_calls_of_a_wipe_and_their_records_round_trip() {
         (
             "chat.wipe",
             json!({"node_id": 7}),
-            Call::ChatWipe { node_id: 7 },
+            Call::ChatWipe {
+                node_id: 7,
+                keep_window: true,
+                now: false,
+            },
+        ),
+        (
+            "chat.wipe",
+            json!({"node_id": 7, "now": true}),
+            Call::ChatWipe {
+                node_id: 7,
+                keep_window: true,
+                now: true,
+            },
+        ),
+        (
+            "chat.wipe",
+            json!({"node_id": 7, "keep_window": false}),
+            Call::ChatWipe {
+                node_id: 7,
+                keep_window: false,
+                now: false,
+            },
         ),
         (
             "chat.unwipe",
@@ -2453,10 +2475,27 @@ fn the_calls_of_a_wipe_and_their_records_round_trip() {
     let wiped = Wiped {
         wipe_id: 3,
         heir_id: 9,
+        erased: None,
     };
-    let wire = json!({"wipe_id": 3, "heir_id": 9});
-    assert_eq!(serde_json::to_value(wiped).unwrap(), wire);
-    assert_eq!(serde_json::from_value::<Wiped>(wire).unwrap(), wiped);
+    let erased = ErasedNow {
+        log_emptied: true,
+        old_words_gone: false,
+        sessions_trashed: 2,
+        sessions_left: 1,
+    };
+    let erased = Wiped {
+        erased: Some(erased),
+        ..wiped
+    };
+    let its_wire = json!({"wipe_id": 3, "heir_id": 9, "erased": {"log_emptied": true,
+        "old_words_gone": false, "sessions_trashed": 2, "sessions_left": 1}});
+    for (wiped, wire) in [
+        (wiped, json!({"wipe_id": 3, "heir_id": 9})),
+        (erased, its_wire),
+    ] {
+        assert_eq!(serde_json::to_value(wiped).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Wiped>(wire).unwrap(), wiped);
+    }
 
     let mut waits = WaitingWipe {
         wipe_id: 3,

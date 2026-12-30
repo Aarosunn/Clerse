@@ -2,7 +2,9 @@ use crate::control::paths;
 use crate::control::permissions::{Asks, PermUpdate};
 use crate::data::store::DbResult;
 use crate::drivers::event::{DriverEvent, End, TurnEnd, Woke};
-use crate::drivers::{self, AnySession, GoesOn, Gone, NotOpen, Origin, Prompt, Setup, Stop};
+use crate::drivers::{
+    self, AnySession, GoesOn, Gone, NotOpen, Origin, Prompt, PromptText, Setup, Stop,
+};
 use crate::execution::held::SILENT_FOR;
 use crate::execution::history::{Retry, Told};
 use crate::execution::pool::{self, Live, Parked};
@@ -62,7 +64,7 @@ pub(crate) fn add_own_turn(app: &App, node: NodeId, cost: Option<f64>) {
 
 pub(in crate::execution) struct Reuse {
     pub(in crate::execution) tip: NodeId,
-    pub(in crate::execution) stopped: Option<String>,
+    pub(in crate::execution) stopped: Option<PromptText>,
 }
 
 pub(in crate::execution) struct Turn {
@@ -191,7 +193,7 @@ impl Turn {
                 });
             }
         }
-        self.changes = changed::Watch::begin(&self.app, self.setup.cwd());
+        self.changes = changed::Watch::begin(&self.app, &self.setup.folders);
         self.run_once(idle, &origin, &prompt).await;
         if self.resume_miss
             && let Some(retry) = self.retry.take()
@@ -269,7 +271,7 @@ impl Turn {
 
     pub(in crate::execution) async fn go_on(mut self, live: Live) {
         let session = self.take_over(live);
-        self.changes = changed::Watch::begin(&self.app, self.setup.cwd());
+        self.changes = changed::Watch::begin(&self.app, &self.setup.folders);
         self.attend(session, "is the CLI's own").await;
         self.tell_changes().await;
     }

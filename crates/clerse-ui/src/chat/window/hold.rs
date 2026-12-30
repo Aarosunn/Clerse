@@ -345,6 +345,7 @@ mod tests {
             index: 0,
             verb: "Read".into(),
             target: "a.rs".into(),
+            file: None,
             stat: None,
             time: None,
             state,

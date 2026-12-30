@@ -60,14 +60,29 @@ impl Workbench {
         }
     }
 
+    fn queue_stays_with_wiped(&mut self) {
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        let wiped: Vec<NodeId> = l.model.wiped_windows().collect();
+        for head in wiped {
+            let held = self.queue.clear(head as WinId);
+            (l.model.returned).extend(held.map(|h| (head, h.whole())));
+        }
+    }
+
     pub(crate) fn pump_queue(&mut self, cx: &mut Context<Self>) {
+        self.queue_stays_with_wiped();
         self.queue_follows(cx);
         let Source::Live(l) = &mut self.source else {
             return;
         };
         let m = &l.model;
         let ended = self.queue.ended(
-            |id| m.index_of(id).map(|i| m.nodes[i].status),
+            |id| match m.window_is_wiped(id) {
+                true => Some(clerse_protocol::NodeStatus::Streaming),
+                false => m.index_of(id).map(|i| m.nodes[i].status),
+            },
             |project| m.nodes_of == Some(project),
         );
         let mut back = vec![];
@@ -231,6 +246,14 @@ impl Workbench {
         }
         if let Some(line) = self.composer_win.filter(|_| self.sees_also_open(cx)) {
             return self.branch_here(line, text, window, cx);
+        }
+        let wiped = (self.live_ref().zip(self.composer_win))
+            .is_some_and(|(l, line)| l.model.window_is_wiped(l.win_of_line(line) as NodeId));
+        if wiped && !text.trim().is_empty() {
+            return self.with_live(window, cx, |l| {
+                l.model.prompt.set(&text);
+                l.model.status = "not sent: this chat is being wiped, press Enter again".into();
+            });
         }
         let resending = self
             .live_ref()

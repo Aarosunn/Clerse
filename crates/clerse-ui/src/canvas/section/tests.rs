@@ -35,6 +35,7 @@ pub(in crate::canvas) fn drawn(s: &SectionLayout, o: &Open) -> Drawn {
         open: o.clone(),
         views: vec![],
         flows: false,
+        way: None,
     }
 }
 pub(in crate::canvas) fn with(o: &Open) -> Drawn {
@@ -115,6 +116,7 @@ fn the_section_is_laid_out_as_on_the_page() {
                     open: o.clone(),
                     views: vec![],
                     flows: false,
+                    way: None,
                 };
                 landing::preview(&d, held, target, &[]).map_or(s.clone(), |(s, _)| s)
             };
@@ -616,6 +618,7 @@ fn a_chat_made_or_closed_is_shown_at_the_held_zoom_but_opening_a_canvas_is_not()
         open: open(&[], &[]),
         views: vec![],
         flows: false,
+        way: None,
     };
     let (a, b) = (drawn(ROOT), drawn(10));
     let both = [a.clone(), b.clone()];
@@ -642,6 +645,7 @@ fn the_only_chat_reopened_from_the_new_chat_window_is_shown() {
         open: open(&[], &[]),
         views: vec![],
         flows: false,
+        way: None,
     };
     let a = drawn(ROOT);
     let closed = BTreeSet::from([ROOT]);
@@ -672,6 +676,7 @@ fn a_tiled_section_is_pushed_52_from_the_box_of_a_chat_alone() {
             open,
             views: vec![],
             flows: false,
+            way: None,
         }
     };
     let (lone, tiled) = (at(1, ROOT, &[], 0.), at(2, 10, &[2], 500.));

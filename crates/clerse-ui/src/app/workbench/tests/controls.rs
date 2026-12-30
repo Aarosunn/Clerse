@@ -453,3 +453,27 @@ fn a_file_also_edited_by_an_agent_leads_to_its_window(cx: &mut TestAppContext) {
     settle(&wb, cx);
     assert_eq!(at(cx), (node, true));
 }
+
+#[gpui::test]
+fn an_agents_rows_are_short_against_its_starters_repos(cx: &mut TestAppContext) {
+    let (wb, cx) = Shown::Agent(0..2, false).open(cx);
+    change(&wb, cx, |l| {
+        l.model.nodes[0].content.repos = Some(vec!["/x/api".into(), "/w".into()]);
+    });
+    settle(&wb, cx);
+    let targets = wb.read_with(cx, |t, _| {
+        let id = side_win(SideKind::Agents, 10);
+        let win = t.scene.windows.iter().find(|w| w.id == id).unwrap();
+        let Body::Thread { items, .. } = &win.body else {
+            panic!("a thread")
+        };
+        let rows = items.iter().flat_map(|it| match it {
+            Item::Tool(row) => std::slice::from_ref(row),
+            Item::ToolGroup(group) => &group.rows,
+            _ => &[],
+        });
+        let edits = rows.filter(|row| ["Read", "Edit"].contains(&row.verb.as_str()));
+        edits.map(|row| row.target.clone()).collect::<Vec<_>>()
+    });
+    assert_eq!(targets, ["w/b.rs", "w/a.rs", "w/c.rs"]);
+}

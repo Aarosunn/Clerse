@@ -119,6 +119,7 @@ pub struct Motion {
     lift: Option<Lift>,
     roots: HashMap<SectionId, NodeId>,
     stored: Option<Vec<SectionLayout>>,
+    loose: HashMap<WinId, SectionId>,
 }
 
 pub type Key = (NodeId, ViewsWindowId);
@@ -135,6 +136,8 @@ pub struct Arrival<'a> {
     pub roots: HashMap<SectionId, NodeId>,
     pub stored: Option<&'a [SectionLayout]>,
     pub tiles_changed: bool,
+    pub places_changed: bool,
+    pub loose: HashMap<WinId, SectionId>,
     pub held: bool,
 }
 
@@ -174,7 +177,8 @@ impl Motion {
         let stored = a.stored.map(<[SectionLayout]>::to_vec);
         let stored_changed = std::mem::replace(&mut self.stored, stored) != self.stored;
         let fresh = std::mem::replace(&mut self.roots, a.roots);
-        let by_itself = (stored_changed || a.tiles_changed) && !a.held;
+        self.loose = a.loose;
+        let by_itself = (stored_changed || a.tiles_changed || a.places_changed) && !a.held;
         self.fly(scene, by_itself && scene.expanded.is_none(), now, &ms);
         if !by_itself || scene.expanded.is_some() {
             return;
@@ -304,8 +308,8 @@ impl Motion {
         self.symbols = symbols;
     }
 
-    pub fn go_along(&mut self, down: f32) {
-        let go = |r: &mut Rect| r.y += down;
+    pub fn go_along(&mut self, by: (f32, f32)) {
+        let go = |r: &mut Rect| *r = r.moved(by);
         for g in self.glides.values_mut() {
             go(&mut g.frame);
             g.from.values_mut().for_each(go);
@@ -378,6 +382,7 @@ impl Motion {
             .collect();
         let mut out = Shown::default();
         let mut at: HashMap<SectionId, (Rect, f32)> = HashMap::new();
+        let mut behind: HashMap<SectionId, (f32, f32)> = HashMap::new();
         let fading = |g: &Glide| {
             let fade = ms(motion::TILE_FADE.ms);
             let k = if fade <= 0. {
@@ -393,6 +398,7 @@ impl Motion {
                 let e = motion::ease_out_cubic(g.k(now));
                 let f = lerp(g.frame, s.rect, e);
                 at.insert(s.id, (f, e));
+                behind.insert(s.id, (f.x - s.rect.x, f.y - s.rect.y));
                 out.eased.insert(s.id, e);
                 if f != s.rect {
                     out.frames.insert(s.id, f);
@@ -432,6 +438,10 @@ impl Motion {
                 if g.fade.contains(&id) {
                     look.opacity = fading(g);
                 }
+            }
+            let own = self.loose.get(&id).filter(|_| sec.is_none());
+            if let Some(by) = own.and_then(|s| behind.get(s)) {
+                r = r.moved(*by);
             }
             wins.insert(id, (r, sec));
             if let Some(f) = (self.flies.iter()).find(|f| !f.away && f.win.cards.contains(&id)) {
@@ -533,6 +543,8 @@ mod tests {
             roots: [(SEC, 1)].into(),
             stored: Some(stored),
             tiles_changed: false,
+            places_changed: false,
+            loose: HashMap::new(),
             held: false,
         }
     }
@@ -599,6 +611,48 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_whose_place_changed_glides_with_its_loose_card() {
+        const LOOSE: WinId = 9;
+        let at = |x: f32| {
+            let wins = [
+                (1, r(x + 14., 12., 200., 300.)),
+                (LOOSE, r(x + 600., 40., 90., 80.)),
+            ];
+            let mut s = scene(r(x, 0., 500., 400.), &wins);
+            s.windows[1].section = None;
+            s
+        };
+        let (a, b) = (at(0.), at(800.));
+        let arrives = |places_changed, held| Arrival {
+            places_changed,
+            held,
+            loose: [(LOOSE, SEC)].into(),
+            ..arrival(&[])
+        };
+        let card = |s: &Shown| s.rects.iter().find(|(id, _)| *id == LOOSE).unwrap().1;
+        for (changed, held, moves) in [
+            (true, false, true),
+            (true, true, false),
+            (false, false, false),
+        ] {
+            let mut m = Motion::default();
+            m.arrived(&a, arrives(false, false), 0., ON);
+            m.show(&a, rects(&a), 0., ON);
+            m.arrived(&b, arrives(changed, held), 1000., ON);
+            let start = m.show(&b, rects(&b), 1000., ON);
+            assert_eq!(card(&start).x, if moves { 600. } else { 1400. });
+            let mid = m.show(&b, rects(&b), 1100., ON);
+            assert_eq!(mid.moving, moves);
+            let frame = mid.frames.get(&SEC).map_or(800., |f| f.x);
+            assert!(
+                (card(&mid).x - frame - 600.).abs() < 0.01,
+                "the same distance"
+            );
+            assert_eq!(rects(&b), m.show(&b, rects(&b), 1300., ON).rects);
+        }
+    }
+
+    #[test]
     fn what_the_camera_goes_along_with_is_still_and_the_rest_glides() {
         const LOW: SectionId = 11;
         let at = |high: f32, low: f32| {
@@ -624,14 +678,14 @@ mod tests {
         let mut m = Motion::default();
         m.arrived(&a, arrives(false), 0., ON);
         m.show(&a, rects(&a), 0., ON);
-        m.go_along(90.);
+        m.go_along((0., 90.));
         m.arrived(&b, arrives(true), 1000., ON);
         let first = m.show(&b, rects(&b), 1000., ON);
         assert_eq!(first.frames, [(SEC, r(0., 90., 500., 400.))].into());
         assert_eq!(first.rects[0].1, r(14., 102., 200., 374.));
         assert_eq!(first.rects[1], rects(&b)[1]);
 
-        m.go_along(110.);
+        m.go_along((0., 110.));
         m.arrived(&c, arrives(false), 1130., ON);
         let on = m.show(&c, rects(&c), 1130., ON);
         let e = 1. - 0.5f32.powi(3);
@@ -681,7 +735,7 @@ mod tests {
         tiled.views[0].frame.y += 40.;
         let mut m = run(&open, &open, ON);
         m.show(&open, rects(&open), 1000., ON);
-        m.go_along(-90.);
+        m.go_along((0., -90.));
         let changed = Arrival {
             tiles_changed: true,
             ..arrival(&[])
@@ -694,13 +748,13 @@ mod tests {
         };
         let key = place(&tiled_view(&open));
         assert_eq!(m.show(&lower, rects(&lower), 2000., ON).views[&key].0, from);
-        m.go_along(-10.);
+        m.go_along((0., -10.));
         let on = m.show(&lower, rects(&lower), 2000., ON).views[&key].0;
         assert_eq!(on.y, from.y - 10.);
 
         let mut m = run(&open, &shut, ON);
         assert!(!m.show(&shut, rects(&shut), 1010., ON).flying.is_empty());
-        m.go_along(-90.);
+        m.go_along((0., -90.));
         assert!(m.show(&shut, rects(&shut), 1020., ON).flying.is_empty());
     }
 

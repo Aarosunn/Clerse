@@ -93,6 +93,7 @@ impl Model {
         self.closed = Some(why.into());
         self.elsewhere.forget_asked();
         self.resume.connection_lost();
+        self.wipes_lost();
         self.on_stuck(false);
         self.lost_said.clear();
         if let (Some(own), Some(stored)) = (&self.layout, &self.layout_stored) {
@@ -102,7 +103,7 @@ impl Model {
         self.describing.clear();
         self.menu_list_pending = false;
         self.modes_asked.clear();
-        self.canvas.forget_asked();
+        self.canvas.grows_old();
         self.chats_asked.clear();
         self.commands_asked.clear();
         self.agents.forget_asked();
@@ -242,6 +243,7 @@ impl Model {
             return self.set_again(call, entry);
         }
         self.undo.lost(req);
+        self.wipe_over(call);
         if !self.figure_not_stored(call) {
             self.lost_click(call, true);
         }
@@ -448,6 +450,7 @@ impl Model {
             }
             Call::ChatSetMode { node_id, .. } => self.mode_not_set(*node_id),
             Call::ChatClear { node_id } => self.returned.push((*node_id, CLEAR.into())),
+            Call::ChatWipe { .. } | Call::ChatUnwipe { .. } => self.wipe_back(call),
             Call::SessionOpen { .. } | Call::CanvasShow { .. } => self.session_refused(call),
             Call::FolderGet { path, driver, .. } => self.drop_folder_ask(path.as_deref(), *driver),
             Call::FolderAnswer { path, driver, .. } => {
@@ -516,6 +519,7 @@ impl Model {
 
     pub(crate) fn open_project(&mut self, id: ProjectId) -> Vec<Call> {
         if self.project != Some(id) {
+            self.leave_wipes();
             self.coming.leave();
             self.status.clear();
             if let Some(old) = self.project {
@@ -559,7 +563,8 @@ impl Model {
             self.modes_asked.clear();
             self.repos.leave_canvas();
         }
-        self.canvas.forget_asked();
+        self.canvas.grows_old();
+        self.ask_for_wipes_again();
         self.chats_asked.clear();
         self.select_after_load = None;
         self.opened_at_chat = false;
@@ -573,6 +578,7 @@ impl Model {
         }
         vec![
             Call::EventsSubscribe { project_id: id },
+            Call::CanvasChats { project_id: id },
             Call::NodeList { project_id: id },
             Call::AsideList { project_id: id },
             Call::ViewList { project_id: id },
@@ -627,6 +633,7 @@ impl Model {
         if !ok {
             self.refused.push(call.clone());
         }
+        self.settle_wipes();
         if ok {
             self.settle_lost_steps(call);
             self.settle_asks_after_cards(call);
@@ -825,6 +832,14 @@ impl Model {
         }
         if let Some(calls) = self.docked_card_refused(call, &result) {
             return calls;
+        }
+        if matches!(call, Call::CanvasGet { .. }) {
+            self.read_for_wipe(call);
+        }
+        if let Err(e) = &result
+            && self.wipe_refused(call, e)
+        {
+            return vec![];
         }
         let turn = self.turn_answered(call);
         self.formula_answered(call);
@@ -1466,6 +1481,17 @@ impl Model {
                 }
                 vec![]
             }
+            Call::ChatWipe { .. } | Call::ChatUnwipe { .. } => {
+                self.wipe_answered(call, value, carried);
+                vec![]
+            }
+            Call::WipeList {} => {
+                match parse(value) {
+                    Some(all) => self.wipes_listed(all),
+                    None => self.unread(call),
+                }
+                vec![]
+            }
             Call::SessionLine { node_id } => {
                 match parse::<clerse_protocol::SessionLine>(value) {
                     Some(c) => self.session_lines.push((*node_id, Ok(c.line))),
@@ -1479,7 +1505,7 @@ impl Model {
             }
             Call::ProjectFiles {
                 project_id, query, ..
-            } if Some(*project_id) == self.project && self.files_asked.as_ref() == Some(query) => {
+            } if Some(*project_id) == self.project && self.files_asked.as_ref() == Some(call) => {
                 if let Some(f) = parse::<clerse_protocol::ProjectFiles>(value) {
                     self.files_answer = Some((query.clone(), f));
                 }
@@ -1916,8 +1942,8 @@ impl Model {
                     self.turn_ended(node_id);
                 }
             }
+            wiped @ Event::ChatWiped { .. } => self.chat_wiped(wiped),
             Event::ContextUsage { .. }
-            | Event::ChatWiped { .. }
             | Event::SavedPromptsUpdated { .. }
             | Event::ChatInboxUpdated { .. } => {}
             Event::ChatReposUpdated { chat } => self.repos_changed(chat),

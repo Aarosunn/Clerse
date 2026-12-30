@@ -2,7 +2,7 @@ use super::open_sessions::others_with_session_open;
 use super::trash::{Trashed, TrashedSession, WipedSession, look_at_session, trash_session};
 use super::{accounts, canvas_chats, chat, inbox, mode, saved_prompts, transcripts, views};
 use crate::App;
-use crate::data::store::{DbResult, ListedSession, Moved, now_ms};
+use crate::data::store::{DbResult, Leaves, ListedSession, Moved, now_ms};
 use crate::drivers::process::guard;
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start::not_hidden;
@@ -16,10 +16,15 @@ use clerse_protocol::{
 };
 use jiff::{Timestamp, tz::TimeZone};
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, MutexGuard};
 
+mod now;
+pub(crate) use now::{finish_now, quiet, wipe_now};
+
 const WAITS_MS: i64 = 24 * 60 * 60 * 1000;
+const OPEN_IN_A_TERMINAL: &str = "This chat is open in a terminal. Close it there, then wipe it.";
 
 fn busy(why: &str) -> RpcError {
     RpcError::new(ErrorCode::Busy, why)
@@ -35,18 +40,19 @@ fn window(app: &App, id: NodeId) -> Result<NodeId, RpcError> {
 
 pub(crate) async fn look(app: Arc<App>, node: NodeId) -> Result<(), RpcError> {
     let head = window(&app, node)?;
+    match once_settled_is_open_in_a_terminal(&app, head).await? {
+        Ok(true) => Err(busy(OPEN_IN_A_TERMINAL)),
+        Ok(false) | Err(_) => Ok(()),
+    }
+}
+
+async fn once_settled_is_open_in_a_terminal(
+    app: &App,
+    head: NodeId,
+) -> Result<io::Result<bool>, RpcError> {
     let nodes = app.store.window_nodes(head).map_err(internal)?;
     let nodes: HashSet<NodeId> = nodes.iter().map(|n| n.id).collect();
     app.live.have_settled(|tip| nodes.contains(&tip)).await;
-    if is_open_in_a_terminal(&app, head).await? {
-        return Err(busy(
-            "This chat is open in a terminal. Close it there, then wipe it.",
-        ));
-    }
-    Ok(())
-}
-
-async fn is_open_in_a_terminal(app: &App, head: NodeId) -> Result<bool, RpcError> {
     let mut sessions = HashSet::new();
     for node in app.store.window_nodes(head).map_err(internal)? {
         let Some(session) = node.claude_session_id else {
@@ -61,31 +67,64 @@ async fn is_open_in_a_terminal(app: &App, head: NodeId) -> Result<bool, RpcError
     }
     let look = move || {
         let ours = guard::roots();
-        sessions.iter().any(|(projects, session)| {
+        let mut unread = None;
+        for (projects, session) in &sessions {
             let login = transcripts::login_folder(projects);
-            others_with_session_open(login, session, &ours).is_ok_and(|others| !others.is_empty())
-        })
+            match others_with_session_open(login, session, &ours) {
+                Ok(others) if others.is_empty() => {}
+                Ok(_) => return Ok(true),
+                Err(e) => unread = Some(e),
+            }
+        }
+        unread.map_or(Ok(false), Err)
     };
     tokio::task::spawn_blocking(look).await.map_err(internal)
 }
 
-pub(crate) fn wipe(app: &App, node: NodeId) -> Result<Wiped, RpcError> {
+pub(crate) fn wipe(app: &App, node: NodeId, keep_window: bool) -> Result<Wiped, RpcError> {
+    let (wiped, told) = put_away(app, node, |head| {
+        app.stop_helpers_in_window_of(head)?;
+        let moved = match keep_window {
+            true => app.store.wipe(head, now_ms()),
+            false => app.store.wipe_with_window(head, now_ms()),
+        };
+        moved.map_err(internal)
+    })?;
+    told?;
+    Ok(wiped)
+}
+
+fn put_away(
+    app: &App,
+    node: NodeId,
+    store: impl FnOnce(NodeId) -> Result<Option<Moved>, RpcError>,
+) -> Result<(Wiped, Result<(), RpcError>), RpcError> {
     let _modes = app.mode_changes();
     let mut revisions = app.canvases_stored();
     let order = app.clear_changes();
     let head = window(app, node)?;
     refuse_work(app, head)?;
-    app.stop_helpers_in_window_of(head)?;
-    let moved = app.store.wipe(head, now_ms()).map_err(internal)?;
-    let moved = moved.ok_or_else(|| internal("the chat to wipe is gone"))?;
+    let stood_on = canvases_around(app, head)?;
+    let moved = store(head)?.ok_or_else(|| internal("the chat to wipe is gone"))?;
+    raise(&mut revisions, &moved);
     chat::end_put_away(app);
-    let heir = moved.wipe.heir;
-    let canvases = canvases_around(app, heir)?;
-    announce(app, &mut revisions, order, &moved, heir, &canvases)?;
-    Ok(Wiped {
+    let canvases = match moved.wipe.leaves {
+        Leaves::Heir => canvases_around(app, moved.wipe.heir),
+        Leaves::Nothing => Ok(stood_on),
+    };
+    let told = canvases.and_then(|on| announce(app, order, &moved, Way::Wiped, &on));
+    let wiped = Wiped {
         wipe_id: moved.wipe.id,
-        heir_id: heir,
-    })
+        heir_id: moved.wipe.heir,
+        erased: None,
+    };
+    Ok((wiped, told.map(|_| ())))
+}
+
+fn raise(revisions: &mut HashMap<ProjectId, u64>, moved: &Moved) {
+    for project in &moved.layouts {
+        *revisions.entry(*project).or_default() += 1;
+    }
 }
 
 fn refuse_work(app: &App, head: NodeId) -> Result<(), RpcError> {
@@ -131,11 +170,12 @@ pub(crate) fn unwipe(app: &App, id: WipeId) -> Result<(), RpcError> {
             "The wiped chat cannot come back: a reply is starting in the new chat in its window.",
         ));
     }
-    let canvases = canvases_around(app, waits.heir)?;
+    let canvases = canvases_around(app, waits.in_the_window())?;
     let moved = app.store.unwipe(id).map_err(internal)?;
     let moved = moved.ok_or_else(unknown)?;
     let moved = moved.map_err(|used| bad_request(used.to_string()))?;
-    let back = announce(app, &mut revisions, order, &moved, waits.chat, &canvases)?;
+    raise(&mut revisions, &moved);
+    let back = announce(app, order, &moved, Way::Undone, &canvases)?;
     let _order = app.clear_changes();
     inbox::announce(app, back.id)?;
     saved_prompts::announce_restored(app, back.project_id, &HashSet::from([back.id]));
@@ -148,35 +188,55 @@ fn canvases_around(app: &App, head: NodeId) -> Result<BTreeSet<ProjectId>, RpcEr
     canvases.collect::<Result<_, _>>().map_err(internal)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Way {
+    Wiped,
+    Undone,
+}
+
 fn announce(
     app: &App,
-    revisions: &mut HashMap<ProjectId, u64>,
     windows: InOrder<MutexGuard<'_, ()>>,
     moved: &Moved,
-    stands: NodeId,
+    way: Way,
     canvases: &BTreeSet<ProjectId>,
 ) -> Result<Node, RpcError> {
-    for project in &moved.layouts {
-        *revisions.entry(*project).or_default() += 1;
-    }
-    let node = app.store.get_node(stands).map_err(internal)?;
+    let undone = way == Way::Undone;
+    let head = match way {
+        Way::Wiped => moved.wipe.in_the_window(),
+        Way::Undone => moved.wipe.chat,
+    };
+    let node = app.store.get_node(head).map_err(internal)?;
     let node = node.ok_or_else(|| internal("the chat in the window is gone"))?;
-    let chats = app.store.chats_around(stands).map_err(internal)?;
+    let mut stand = vec![];
+    for chat in app.store.chats_around(head).map_err(internal)? {
+        if !app.store.is_hidden(chat).map_err(internal)? {
+            stand.push(chat);
+        }
+    }
     app.emit_to_all(Event::ChatWiped {
         wipe_id: moved.wipe.id,
         project_id: node.project_id,
         node_id: moved.wipe.chat,
         heir_id: moved.wipe.heir,
-        undone: stands == moved.wipe.chat,
-        chats: chats.into_iter().collect(),
+        undone,
+        chats: stand,
         canvases: moved.layouts.clone(),
     });
     views::announce(app, moved.cards.iter().copied());
     drop(windows);
+    let leaves = moved.wipe.leaves;
     for canvas in canvases {
-        canvas_chats::settle(app, *canvas, Middle::Stays)?;
+        match (way, leaves) {
+            (Way::Undone, Leaves::Nothing) => {
+                canvas_chats::settle_with_one_back(app, *canvas, head)?
+            }
+            _ => canvas_chats::settle(app, *canvas, Middle::Stays)?,
+        };
     }
-    mode::announce(app, &node, mode::get_for_head(&app.store, stands)?);
+    if undone || leaves == Leaves::Heir {
+        mode::announce(app, &node, mode::get_for_head(&app.store, head)?);
+    }
     Ok(node)
 }
 
@@ -206,10 +266,16 @@ pub(crate) fn erase_due(app: &App, now: i64) {
             eprintln!("clerse-daemon: the wiped chats could not be read ({why})");
         }
     }
-    if let Err(e) = app.store.tidy_erased() {
-        let why = sqlite_code(&e);
+    empty_log(app);
+}
+
+fn empty_log(app: &App) -> bool {
+    let tidied = app.store.tidy_erased();
+    if let Err(e) = &tidied {
+        let why = sqlite_code(e);
         eprintln!("clerse-daemon: what was erased may still be in the database's log file ({why})");
     }
+    tidied.is_ok()
 }
 
 fn erase_wiped_by(app: &App, wiped_by: i64) -> DbResult<Vec<ViewId>> {
@@ -254,12 +320,21 @@ impl From<TrashedSession> for Outcome {
 }
 
 pub(crate) fn trash_erased(app: &App, now: i64) {
-    let trashed = match trash_listed(app, now) {
+    trash_sessions(app, app.store.sessions_to_trash(), now);
+}
+
+struct Counted {
+    trashed: u32,
+    left: u32,
+}
+
+fn trash_sessions(app: &App, listed: DbResult<Vec<ListedSession>>, now: i64) -> Option<Counted> {
+    let trashed = match listed.and_then(|listed| trash_listed(app, listed, now)) {
         Ok(trashed) => trashed,
         Err(e) => {
             let why = sqlite_code(&e);
             eprintln!("clerse-daemon: the sessions of erased chats could not be read ({why})");
-            return;
+            return None;
         }
     };
     let written_down = |written: DbResult<()>| {
@@ -268,7 +343,7 @@ pub(crate) fn trash_erased(app: &App, now: i64) {
             eprintln!("clerse-daemon: a session of an erased chat stays on the list ({why})");
         }
     };
-    let (mut moved, mut gone, mut the_users, mut waits) = (0, 0, 0, vec![]);
+    let (mut moved, mut gone, mut the_users, mut given_up, mut waits) = (0, 0, 0, 0, vec![]);
     for (session, outcome) in trashed {
         let counted = match outcome {
             Outcome::InTheTrash => &mut moved,
@@ -285,6 +360,7 @@ pub(crate) fn trash_erased(app: &App, now: i64) {
                     "clerse-daemon: a session of an erased chat stays in {projects} and is not \
                      tried again: {why}"
                 );
+                given_up += 1;
                 written_down(app.store.give_up_session(&session));
                 continue;
             }
@@ -304,10 +380,17 @@ pub(crate) fn trash_erased(app: &App, now: i64) {
             "clerse-daemon: sessions of erased chats: {waiting} wait, the first because {why}"
         );
     }
+    Some(Counted {
+        trashed: moved,
+        left: the_users + given_up + waits.len() as u32,
+    })
 }
 
-fn trash_listed(app: &App, now: i64) -> DbResult<Vec<(ListedSession, Outcome)>> {
-    let listed = app.store.sessions_to_trash()?;
+fn trash_listed(
+    app: &App,
+    listed: Vec<ListedSession>,
+    now: i64,
+) -> DbResult<Vec<(ListedSession, Outcome)>> {
     if listed.is_empty() {
         return Ok(vec![]);
     }

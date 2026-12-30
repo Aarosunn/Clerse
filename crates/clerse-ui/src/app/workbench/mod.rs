@@ -136,6 +136,8 @@ pub struct Workbench {
     pub(crate) suppress_head_click: bool,
     from_hub: bool,
     pub(crate) cam_pending: Option<(f32, f32, f32)>,
+    pub(crate) camera_by_places: Option<((f32, f32), f32)>,
+    pub(crate) chat_glides_home: bool,
     pub(crate) switcher: Option<usize>,
     pub(crate) switcher_closed: Vec<crate::state::away::AwayChat>,
     pub(crate) switcher_keyed: bool,
@@ -465,6 +467,8 @@ impl Workbench {
             suppress_head_click: false,
             from_hub: false,
             cam_pending: None,
+            camera_by_places: None,
+            chat_glides_home: false,
             switcher: None,
             switcher_closed: vec![],
             switcher_keyed: false,
@@ -700,6 +704,7 @@ impl Render for Workbench {
             || self.fixture_stats.is_some())
         .then(std::time::Instant::now);
         self.make_room(window);
+        self.view_is(window);
         self.refresh(cx);
         if self.live_ref().is_some_and(|l| l.model.keys_to_box) {
             self.follow_model(window, cx);

@@ -401,7 +401,7 @@ async fn a_turn_in_a_long_chat_needs_no_more_memory_than_in_a_short_one() {
             plan(&app, &place, epoch, &asked).unwrap()
         });
         assert!(matches!(plan.origin, Origin::Fork { .. }));
-        let again = plan.retry.unwrap().told(&app, vec![]).unwrap().text;
+        let again = plan.retry.unwrap().told(&app, vec![]).unwrap().text.whole();
         assert_eq!(again.matches("Assistant: a word").count(), replies);
         peak
     };
@@ -906,7 +906,7 @@ async fn of_two_messages_planned_for_one_agy_session_the_second_stored_takes_the
     let both = [planned(), planned()];
     let told = both.map(|(mut place, mut plan, asked, slot)| {
         store_planned(&app, &mut place, &mut plan, asked, &slot).unwrap();
-        (plan.uses_up(), plan.told.text)
+        (plan.uses_up(), plan.told.text.whole())
     });
     assert_eq!(told[0], (Some(answer), "mine".into()));
     assert_eq!(told[1].0, None);
@@ -931,7 +931,8 @@ async fn a_move_planned_before_the_agy_session_goes_on_takes_the_history() {
     });
     assert_eq!(first.uses_up(), Some(answer));
     assert_eq!(second.origin, Origin::New);
-    assert!(second.told.text.contains("hi"), "{}", second.told.text);
+    let second = second.told.text.whole();
+    assert!(second.contains("hi"), "{second}");
 }
 
 fn task_list(app: &Arc<App>, asked: &Request) -> String {

@@ -271,6 +271,14 @@ impl Controls {
         }
     }
 
+    pub fn renumber(&mut self, from: WinId, to: WinId) {
+        let pick = self.unsent.remove(&from).zip(self.choice.remove(&from));
+        if let Some((newest, options)) = pick {
+            self.choice.insert(to, options);
+            self.unsent.insert(to, newest);
+        }
+    }
+
     pub fn picked(&mut self, win: WinId, newest: Option<NodeId>) {
         self.unsent.insert(win, newest);
     }

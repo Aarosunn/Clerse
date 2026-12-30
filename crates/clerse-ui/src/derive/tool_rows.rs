@@ -31,6 +31,7 @@ pub(super) fn tool_row(
     ToolRow {
         verb,
         target,
+        file: None,
         stat: if let Some(why) = rejection_stat(t) {
             Some(why)
         } else if stop.is_some() {
@@ -66,22 +67,10 @@ pub(super) fn tool_row(
     }
 }
 
-pub(super) fn in_folder(t: &ToolCall, target: String, folder: &str) -> String {
-    if !matches!(t.kind, ToolKind::Edit | ToolKind::Read) {
-        return target;
-    }
-    from_folder(target, folder)
-}
-
-pub(super) fn from_folder(path: String, folder: &str) -> String {
-    let folder = folder.trim_end_matches('/');
-    if folder.is_empty() {
-        return path;
-    }
-    let inside = path.strip_prefix(folder);
-    match inside.and_then(|rest| rest.strip_prefix('/')) {
-        Some(rest) if !rest.is_empty() => rest.to_string(),
-        _ => path,
+pub(super) fn in_folder(t: &ToolCall, target: String, ran_in: &RanIn) -> String {
+    match t.kind {
+        ToolKind::Edit | ToolKind::Read => ran_in.shown(target),
+        _ => target,
     }
 }
 
@@ -206,7 +195,7 @@ pub(super) fn tool_group(rows: Vec<ToolRow>, tools: &[&ToolCall]) -> ToolGroup {
     let running = rows.iter().find(|r| r.state.busy());
     let editing = rows[0].verb != "Read" && rows[0].verb != "Search";
     let (lead, rest, stat) = if editing {
-        let files: BTreeSet<&str> = rows.iter().map(|r| r.target.as_str()).collect();
+        let files: BTreeSet<_> = rows.iter().map(|r| (&r.file, &r.target)).collect();
         let changed: Vec<&ToolCall> = (rows.iter().zip(tools))
             .filter(|(r, t)| {
                 !matches!(r.state, ToolState::Failed | ToolState::Stopped) && !rejected(t)
@@ -395,8 +384,10 @@ mod tests {
             kind,
             ..Default::default()
         };
-        let shown =
-            |kind, target: &str, folder: &str| in_folder(&call(kind), target.to_string(), folder);
+        let shown = |kind, target: &str, folder: &str| {
+            let ran_in = RanIn::these(&[folder.to_string()]);
+            in_folder(&call(kind), target.to_string(), &ran_in)
+        };
         let read = |target: &str, folder: &str| shown(ToolKind::Read, target, folder);
         assert_eq!(read("/w/app/src/a.rs", "/w/app"), "src/a.rs");
         assert_eq!(read("/w/app/src/a.rs", "/w/app/"), "src/a.rs");

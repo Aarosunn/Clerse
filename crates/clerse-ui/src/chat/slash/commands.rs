@@ -16,6 +16,7 @@ const NOT_HERE: &str = "not supported in Clerse";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Native {
     Clear,
+    Wipe,
     Model,
     Effort,
     Context,
@@ -37,6 +38,7 @@ impl Native {
     pub fn name(self) -> &'static str {
         match self {
             Native::Clear => "clear",
+            Native::Wipe => "wipe",
             Native::Model => "model",
             Native::Effort => "effort",
             Native::Context => "context",
@@ -49,6 +51,7 @@ impl Native {
     pub fn note(self) -> &'static str {
         match self {
             Native::Clear => "clears this chat, fresh session",
+            Native::Wipe => "moves this chat to the trash, fresh session",
             Native::Model => "opens the model picker",
             Native::Effort => "opens the effort picker",
             Native::Context => "opens context",
@@ -59,7 +62,7 @@ impl Native {
     }
 
     pub fn from_name(name: &str) -> Option<Native> {
-        [Native::Clear]
+        [Native::Clear, Native::Wipe]
             .into_iter()
             .chain(Native::AFTER)
             .find(|n| n.name() == name)
@@ -113,7 +116,7 @@ pub fn slash_rows(commands: &[SlashCommand], driver: Driver, who: &str) -> Vec<R
             }
         }
     };
-    let mut rows = vec![native(Native::Clear), compact];
+    let mut rows = vec![native(Native::Clear), native(Native::Wipe), compact];
     let own = commands.iter().filter(|c| {
         Native::from_name(&c.name).is_none()
             && c.name != COMPACT
@@ -246,6 +249,8 @@ pub const SEND_FIRST: &str = "send a message first: the chat starts with it";
 pub const COPIED: &str = "Copied. Paste it into a terminal.";
 
 pub const CLEAR: &str = "/clear";
+
+pub const WIPE: &str = "/wipe";
 
 pub const CLEAR_BUSY: &str = "a turn is running: stop it first, then /clear";
 

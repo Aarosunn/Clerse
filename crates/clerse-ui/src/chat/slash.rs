@@ -281,7 +281,9 @@ impl SlashMenu {
             return;
         };
         let showed = self.shows();
-        let shown: Arc<[Shown]> = answer.files.into_iter().map(|p| file_row(p, q)).collect();
+        let shown: Arc<[Shown]> = (answer.files.into_iter().zip(0..))
+            .map(|(shown, i)| file_row(shown, answer.paths.get(&i), q))
+            .collect();
         if shown.is_empty() && !answer.truncated {
             self.shown = shown;
             self.suggest_rows = Arc::from([]);
@@ -366,7 +368,7 @@ impl SlashMenu {
         self.unsay();
     }
 
-    pub fn unsay(&mut self) {
+    fn unsay(&mut self) {
         if self.message.take().is_some() {
             self.bump();
         }
@@ -427,7 +429,7 @@ impl SlashMenu {
         let caret = self.seen.as_ref().map_or(text.len(), |(_, c)| *c);
         let rest = text.get(caret..).unwrap_or("");
         if let (Some(Kind::File), Some(at)) = (self.kind, self.files.as_ref().map(|f| f.from)) {
-            let (head, written) = (text.get(..at).unwrap_or(""), format!("@{label} "));
+            let (head, written) = (text.get(..at).unwrap_or(""), format!("@{} ", s.row.name));
             let caret = head.len() + written.len();
             self.close();
             return Outcome::Fill {
@@ -481,15 +483,15 @@ impl SlashMenu {
     }
 }
 
-fn file_row(path: String, q: &str) -> Shown {
+fn file_row(shown: String, written: Option<&String>, q: &str) -> Shown {
     Shown {
-        matched: mention::matched(&path, q),
+        matched: mention::matched(&shown, q),
         row: Row {
-            name: path.clone(),
+            name: written.unwrap_or(&shown).clone(),
             note: String::new(),
             kind: RowKind::File,
         },
-        label: path,
+        label: shown,
     }
 }
 

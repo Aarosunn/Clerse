@@ -141,8 +141,17 @@ fn start_with_chats(
     layout: serde_json::Value,
     cx: &mut TestAppContext,
 ) -> (Entity<Workbench>, &mut VisualTestContext) {
+    start_in_window(gpui::size(px(1600.), px(1000.)), json!(null), layout, cx)
+}
+
+fn start_in_window(
+    size: gpui::Size<Pixels>,
+    places: serde_json::Value,
+    layout: serde_json::Value,
+    cx: &mut TestAppContext,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = start(cx);
-    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.simulate_resize(size);
     let add = Call::ProjectAdd {
         path: FOLDER.into(),
         collection_id: None,
@@ -160,6 +169,7 @@ fn start_with_chats(
     let steps = [
         (Call::ProjectList {}, json!([])),
         (add, json!(crate::state::tests::project(1, "a"))),
+        (Call::CanvasChats { project_id: 1 }, places),
         (Call::NodeList { project_id: 1 }, json!(nodes)),
         (Call::CanvasGet { project_id: 1 }, layout),
     ];
@@ -311,4 +321,45 @@ fn a_start_without_the_last_chat_selects_one_on_the_screen(cx: &mut TestAppConte
         assert!((f32::from(pan.x) + camera.x as f32).abs() < 1., "{pan:?}");
         assert!((f32::from(pan.y) + camera.y as f32).abs() < 1., "{pan:?}");
     }
+}
+
+#[gpui::test]
+fn a_camera_from_a_window_of_another_size_goes_to_the_selected_chat(cx: &mut TestAppContext) {
+    let chat = |chat_id: i64, place: u8| {
+        json!({"chat_id": chat_id, "folder_id": 1, "pinned": false, "used_at": 0,
+            "number": place + 1, "place": place})
+    };
+    let places = json!({"project_id": 1, "chats": [chat(1, 0), chat(3, 2), chat(5, 1)]});
+    let (large, small) = (
+        gpui::size(px(2600.), px(1400.)),
+        gpui::size(px(1600.), px(1000.)),
+    );
+    let (layout, left) = {
+        let (wb, cx) = start_in_window(large, places.clone(), json!(null), cx);
+        wb.update(cx, |t, cx| {
+            let l = t.live_mut().unwrap();
+            l.model.select(Some(4));
+            l.dirty = true;
+            cx.notify();
+        });
+        draw(cx);
+        let chat = rect_of(&wb, cx, 3);
+        assert!(chat.x > 2500., "{chat:?}");
+        wb.update(cx, |t, cx| {
+            t.glide = None;
+            t.camera.zoom = 0.9;
+            t.camera.pan = point(400. - chat.x * 0.9, 200. - chat.y * 0.9);
+            cx.notify();
+        });
+        play(cx);
+        (last_layout(&wb, cx), stands(&wb, cx))
+    };
+    let (wb, cx) = start_in_window(large, places.clone(), layout.clone(), cx);
+    let (pan, zoom, selected) = stands(&wb, cx);
+    let off = pan - left.0;
+    assert!(off.x.abs() < px(0.1) && off.y.abs() < px(0.1), "{pan:?}");
+    assert_eq!((zoom, selected), (left.1, left.2), "the same view");
+    let (wb, cx) = start_in_window(small, places, layout, cx);
+    assert_eq!(stands(&wb, cx).2, 4);
+    assert_on_screen(cx, 3);
 }

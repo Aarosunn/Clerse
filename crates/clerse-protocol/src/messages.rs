@@ -8,6 +8,7 @@ use crate::records::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Request {
@@ -503,7 +504,13 @@ pub enum Call {
     #[serde(rename = "chat.clear")]
     ChatClear { node_id: NodeId },
     #[serde(rename = "chat.wipe")]
-    ChatWipe { node_id: NodeId },
+    ChatWipe {
+        node_id: NodeId,
+        #[serde(default = "yes", skip_serializing_if = "is_yes")]
+        keep_window: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        now: bool,
+    },
     #[serde(rename = "chat.unwipe")]
     ChatUnwipe { wipe_id: WipeId },
     #[serde(rename = "wipe.list")]
@@ -512,6 +519,8 @@ pub enum Call {
     #[serde(rename = "project.files")]
     ProjectFiles {
         project_id: ProjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node_id: Option<NodeId>,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         query: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -529,6 +538,14 @@ pub enum Call {
     SessionLine { node_id: NodeId },
     #[serde(rename = "session.elsewhere")]
     SessionElsewhere { node_id: NodeId },
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_yes(value: &bool) -> bool {
+    *value
 }
 
 fn default_cost_days() -> u32 {
@@ -582,9 +599,11 @@ pub struct ChatCleared {
     pub session_epoch: u32,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectFiles {
     pub files: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub paths: BTreeMap<u32, String>,
     #[serde(default)]
     pub truncated: bool,
 }

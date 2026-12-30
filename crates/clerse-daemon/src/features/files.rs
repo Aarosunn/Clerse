@@ -1,8 +1,9 @@
+use super::projects::{NoFolder, look_at};
 use crate::App;
 use crate::errors::{bad_request, internal, not_found};
-use clerse_protocol::{ProjectFiles, ProjectId, RpcError};
-use ignore::WalkBuilder;
-use std::collections::HashMap;
+use clerse_protocol::{NodeId, Project, ProjectFiles, ProjectId, RpcError, folder_names};
+use ignore::{DirEntry, WalkBuilder};
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -14,11 +15,12 @@ pub(crate) const MAX_LIMIT: u32 = 500;
 const MAX_WALK_ENTRIES: usize = 20_000;
 const MAX_DIR_ENTRIES: usize = 2_000;
 const MAX_WALK_DURATION: Duration = Duration::from_millis(2_000);
-const TIME_CHECK_INTERVAL: usize = 256;
+const ENTRIES_A_TURN: usize = 256;
 
 pub(crate) async fn list(
     app: &Arc<App>,
     project_id: ProjectId,
+    node_id: Option<NodeId>,
     query: String,
     limit: Option<u32>,
 ) -> Result<ProjectFiles, RpcError> {
@@ -28,12 +30,83 @@ pub(crate) async fn list(
         .get_project(project_id)
         .map_err(internal)?
         .ok_or_else(|| not_found(format!("no project {project_id}")))?;
-    let root = PathBuf::from(project.path);
+    let folders = match node_id {
+        Some(node) => folders_of_chat(app, project, node)?,
+        None => vec![project.path],
+    };
+    let roots = those_there(app, Root::all(&folders)).await?;
     tokio::task::spawn_blocking(move || {
-        walk_files_bounded(&root, &query, limit, MAX_WALK_ENTRIES, MAX_WALK_DURATION)
+        walk_files_bounded(&roots, &query, limit, MAX_WALK_ENTRIES, MAX_WALK_DURATION)
     })
     .await
-    .map_err(|e| internal(format!("the files could not be listed: {e}")))?
+    .map_err(|e| internal(format!("the files could not be listed: {e}")))
+}
+
+fn folders_of_chat(app: &App, project: Project, node: NodeId) -> Result<Vec<String>, RpcError> {
+    let message = app.store.get_node(node).map_err(internal)?;
+    if message.is_none_or(|message| message.project_id != project.id) {
+        let project = project.id;
+        return Err(not_found(format!("no node {node} in project {project}")));
+    }
+    let (_, repos) = app.store.repos(node).map_err(internal)?;
+    let is_blank = project.home.as_ref() == Some(&project.path);
+    Ok(match repos.is_empty() && is_blank {
+        true => vec![project.path],
+        false => repos,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Root {
+    folder: String,
+    shown_as: Option<String>,
+}
+
+impl Root {
+    fn all(folders: &[String]) -> Vec<Self> {
+        let names = folder_names(&folders.iter().map(String::as_str).collect::<Vec<_>>());
+        (folders.iter().zip(names).enumerate())
+            .map(|(i, (folder, name))| Self {
+                folder: folder.clone(),
+                shown_as: (i > 0).then_some(name),
+            })
+            .collect()
+    }
+}
+
+async fn those_there(app: &App, roots: Vec<Root>) -> Result<Vec<Root>, RpcError> {
+    let looks: Vec<_> = (roots.into_iter())
+        .map(|root| {
+            let looking = app.looking.clone();
+            tokio::task::spawn_blocking(move || match look_at(&looking, &root.folder) {
+                Ok(_) => Ok(root),
+                Err(no) => Err(not_there(&root.folder, no)),
+            })
+        })
+        .collect();
+    let (mut there, mut first_gone) = (vec![], None);
+    for look in looks {
+        match look.await.map_err(internal)? {
+            Ok(root) => there.push(root),
+            Err(gone) => _ = first_gone.get_or_insert(gone),
+        }
+    }
+    match first_gone.filter(|_| there.is_empty()) {
+        Some(gone) => Err(gone),
+        None => Ok(there),
+    }
+}
+
+fn not_there(folder: &str, no: NoFolder) -> RpcError {
+    match no {
+        NoFolder::IsAFile => not_found(format!("{folder} is not a directory")),
+        NoFolder::Unread(e) if e.kind() == io::ErrorKind::NotFound => {
+            not_found(format!("folder not found: {folder}"))
+        }
+        NoFolder::Unread(e) => internal(format!("cannot read folder {folder}: {e}")),
+        NoFolder::Silent => internal(format!("{folder} does not answer: is its drive connected?")),
+        NoFolder::NotUtf8 => internal(format!("the path of {folder} is not valid UTF-8")),
+    }
 }
 
 fn validate_limit(limit: Option<u32>) -> Result<usize, RpcError> {
@@ -136,53 +209,79 @@ fn subsequence_span(haystack: &str, needle: &[char]) -> Option<usize> {
     unreachable!("forward scan proved needle is a subsequence of haystack[..end_byte]")
 }
 
+struct Match {
+    rank: (u8, usize),
+    shown: String,
+    root: usize,
+}
+
+#[derive(Default)]
+struct DirCap {
+    counts: HashMap<PathBuf, usize>,
+    truncated: bool,
+}
+
 fn walk_files_bounded(
-    root: &Path,
+    roots: &[Root],
     query: &str,
     limit: usize,
     max_entries: usize,
     max_duration: Duration,
-) -> Result<ProjectFiles, RpcError> {
-    match std::fs::metadata(root) {
-        Ok(meta) if meta.is_dir() => {}
-        Ok(_) => {
-            return Err(not_found(format!(
-                "project folder is not a directory: {}",
-                root.display()
-            )));
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            return Err(not_found(format!(
-                "project folder not found: {}",
-                root.display()
-            )));
-        }
-        Err(e) => {
-            return Err(internal(format!(
-                "cannot read project folder {}: {e}",
-                root.display()
-            )));
-        }
-    }
-
+) -> ProjectFiles {
     let prepared = PreparedQuery::new(query);
     let start = Instant::now();
     let mut visited = 0usize;
     let mut walk_truncated = false;
-    let mut matches: Vec<((u8, usize), String)> = Vec::new();
+    let mut matches: Vec<Match> = Vec::new();
     let per_dir_cap = MAX_DIR_ENTRIES.min((max_entries / 2).max(1));
+    let dir_cap = Arc::new(Mutex::new(DirCap::default()));
 
-    struct DirCap {
-        counts: HashMap<PathBuf, usize>,
-        truncated: bool,
+    let walk = |root: usize| (root, entries_of(roots, root, per_dir_cap, dir_cap.clone()));
+    let mut turns: VecDeque<_> = (0..roots.len()).map(walk).collect();
+    'walk: while let Some((root, mut entries)) = turns.pop_front() {
+        for _ in 0..ENTRIES_A_TURN {
+            let Some(result) = entries.next() else {
+                continue 'walk;
+            };
+            if visited >= max_entries
+                || (visited.is_multiple_of(ENTRIES_A_TURN) && start.elapsed() >= max_duration)
+            {
+                walk_truncated = true;
+                break 'walk;
+            }
+            visited += 1;
+            let entry = result.ok();
+            if let Some(shown) = entry.and_then(|entry| shown_file(&roots[root], &entry))
+                && let Some(rank) = rank_prepared(&shown, &prepared)
+            {
+                matches.push(Match { rank, shown, root });
+            }
+        }
+        turns.push_back((root, entries));
     }
-    let dir_cap = Arc::new(Mutex::new(DirCap {
-        counts: HashMap::new(),
-        truncated: false,
-    }));
-    let dir_cap_filter = dir_cap.clone();
 
-    let mut builder = WalkBuilder::new(root);
+    if dir_cap
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .truncated
+    {
+        walk_truncated = true;
+    }
+
+    best(roots, matches, limit, walk_truncated)
+}
+
+fn entries_of(
+    roots: &[Root],
+    root: usize,
+    per_dir_cap: usize,
+    dir_cap: Arc<Mutex<DirCap>>,
+) -> impl Iterator<Item = Result<DirEntry, ignore::Error>> + use<> {
+    let others = roots.iter().enumerate().filter(|(i, _)| *i != root);
+    let others: Vec<PathBuf> = others
+        .map(|(_, other)| PathBuf::from(&other.folder))
+        .collect();
+    let mut builder = WalkBuilder::new(&roots[root].folder);
     builder
         .hidden(false)
         .follow_links(false)
@@ -200,8 +299,12 @@ fn walk_files_bounded(
             if entry.file_name() == OsStr::new(".git") {
                 return false;
             }
+            let is_dir = entry.file_type().is_some_and(|kind| kind.is_dir());
+            if is_dir && others.iter().any(|other| other == entry.path()) {
+                return false;
+            }
             if let Some(parent) = entry.path().parent() {
-                let mut state = dir_cap_filter
+                let mut state = dir_cap
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let count = state.counts.entry(parent.to_path_buf()).or_insert(0);
@@ -213,62 +316,45 @@ fn walk_files_bounded(
             }
             true
         });
+    let is_itself = |entry: &Result<DirEntry, _>| entry.as_ref().is_ok_and(|e| e.depth() == 0);
+    builder.build().filter(move |entry| !is_itself(entry))
+}
 
-    for result in builder.build() {
-        if let Ok(ref entry) = result
-            && entry.depth() == 0
-        {
-            continue;
-        }
-        if visited >= max_entries
-            || (visited.is_multiple_of(TIME_CHECK_INTERVAL) && start.elapsed() >= max_duration)
-        {
-            walk_truncated = true;
-            break;
-        }
-        visited += 1;
-
-        let Ok(entry) = result else {
-            continue;
-        };
-        let Some(ft) = entry.file_type() else {
-            continue;
-        };
-        if ft.is_symlink() || !ft.is_file() {
-            continue;
-        }
-        let Ok(rel) = entry.path().strip_prefix(root) else {
-            continue;
-        };
-        let Some(path) = to_proto_path(rel) else {
-            continue;
-        };
-        if let Some(rank) = rank_prepared(&path, &prepared) {
-            matches.push((rank, path));
-        }
+fn shown_file(root: &Root, entry: &DirEntry) -> Option<String> {
+    let kind = entry.file_type()?;
+    if kind.is_symlink() || !kind.is_file() {
+        return None;
     }
-
-    if dir_cap
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .truncated
-    {
-        walk_truncated = true;
-    }
-
-    Ok(best(matches, limit, walk_truncated))
+    let path = to_proto_path(entry.path().strip_prefix(&root.folder).ok()?)?;
+    Some(match &root.shown_as {
+        Some(name) => format!("{name}/{path}"),
+        None => path,
+    })
 }
 
 fn best(
-    mut matches: Vec<((u8, usize), String)>,
+    roots: &[Root],
+    mut matches: Vec<Match>,
     limit: usize,
     walk_truncated: bool,
 ) -> ProjectFiles {
-    matches.sort_unstable_by(|(ra, pa), (rb, pb)| ra.cmp(rb).then_with(|| pa.cmp(pb)));
+    matches.sort_unstable_by(|a, b| {
+        (a.rank.cmp(&b.rank))
+            .then_with(|| a.shown.cmp(&b.shown))
+            .then(a.root.cmp(&b.root))
+    });
     let truncated = walk_truncated || matches.len() > limit;
     matches.truncate(limit);
+    let whole = |found: &Match| {
+        let root = &roots[found.root];
+        let inside = found.shown.strip_prefix(root.shown_as.as_ref()?)?;
+        Some(format!("{}{inside}", root.folder.trim_end_matches('/')))
+    };
+    let paths = (0..).zip(&matches);
+    let paths = paths.filter_map(|(i, found)| Some((i, whole(found)?)));
     ProjectFiles {
-        files: matches.into_iter().map(|(_, p)| p).collect(),
+        paths: paths.collect(),
+        files: matches.into_iter().map(|found| found.shown).collect(),
         truncated,
     }
 }
@@ -283,9 +369,20 @@ mod tests {
     fn filter_and_sort(paths: Vec<String>, query: &str, limit: usize) -> ProjectFiles {
         let prepared = PreparedQuery::new(query);
         let ranked = (paths.into_iter())
-            .filter_map(|p| rank_prepared(&p, &prepared).map(|r| (r, p)))
+            .filter_map(|shown| {
+                let rank = rank_prepared(&shown, &prepared)?;
+                Some(Match {
+                    rank,
+                    shown,
+                    root: 0,
+                })
+            })
             .collect();
-        best(ranked, limit, false)
+        best(&only(Path::new("/w")), ranked, limit, false)
+    }
+
+    fn only(root: &Path) -> Vec<Root> {
+        Root::all(&[root.to_str().unwrap().to_owned()])
     }
 
     fn paths(list: &[&str]) -> Vec<String> {
@@ -321,6 +418,7 @@ mod tests {
             ProjectFiles {
                 files: paths(&["Cargo.toml", "README.md", "src/a.rs", "src/z.rs"]),
                 truncated: false,
+                ..Default::default()
             }
         );
 
@@ -333,6 +431,7 @@ mod tests {
             ProjectFiles {
                 files: paths(&["Cargo.toml", "README.md"]),
                 truncated: true,
+                ..Default::default()
             }
         );
     }
@@ -440,7 +539,9 @@ mod tests {
         let proj = store.add_project(root.to_str().unwrap(), "demo").unwrap();
         let app = App::for_test(store);
 
-        let all = list(&app, proj.id, String::new(), None).await.unwrap();
+        let all = list(&app, proj.id, None, String::new(), None)
+            .await
+            .unwrap();
         assert!(!all.truncated);
         assert_eq!(
             all.files,
@@ -456,20 +557,23 @@ mod tests {
             ])
         );
 
-        let limited = list(&app, proj.id, ".rs".into(), Some(1)).await.unwrap();
+        let limited = list(&app, proj.id, None, ".rs".into(), Some(1))
+            .await
+            .unwrap();
         assert_eq!(
             limited,
             ProjectFiles {
                 files: paths(&["src/main.rs"]),
                 truncated: true,
+                ..Default::default()
             }
         );
 
-        let capped = walk_files_bounded(root, "", 50, 2, MAX_WALK_DURATION).unwrap();
+        let capped = walk_files_bounded(&only(root), "", 50, 2, MAX_WALK_DURATION);
         assert!(capped.truncated, "entry cap must mark truncated");
         assert!(capped.files.len() <= 2);
 
-        let timed_out = walk_files_bounded(root, "", 50, MAX_WALK_ENTRIES, Duration::ZERO).unwrap();
+        let timed_out = walk_files_bounded(&only(root), "", 50, MAX_WALK_ENTRIES, Duration::ZERO);
         assert!(timed_out.truncated, "zero time budget must mark truncated");
     }
 
@@ -486,20 +590,24 @@ mod tests {
 
         let app = App::for_test(store);
 
-        let err = list(&app, 9999, String::new(), None).await.unwrap_err();
+        let err = list(&app, 9999, None, String::new(), None)
+            .await
+            .unwrap_err();
         assert_eq!(err.code, ErrorCode::NotFound);
 
-        let err = list(&app, proj.id, String::new(), Some(0))
+        let err = list(&app, proj.id, None, String::new(), Some(0))
             .await
             .unwrap_err();
         assert_eq!(err.code, ErrorCode::BadRequest);
 
-        let err = list(&app, proj.id, String::new(), Some(MAX_LIMIT + 1))
+        let err = list(&app, proj.id, None, String::new(), Some(MAX_LIMIT + 1))
             .await
             .unwrap_err();
         assert_eq!(err.code, ErrorCode::BadRequest);
 
-        let err = list(&app, proj.id, String::new(), None).await.unwrap_err();
+        let err = list(&app, proj.id, None, String::new(), None)
+            .await
+            .unwrap_err();
         assert_eq!(err.code, ErrorCode::NotFound);
     }
 
@@ -513,8 +621,28 @@ mod tests {
         }
         write_file(root, "src/main.rs", "fn main() {}\n");
 
-        let out = walk_files_bounded(root, "main.rs", 50, 12, MAX_WALK_DURATION).unwrap();
+        let out = walk_files_bounded(&only(root), "main.rs", 50, 12, MAX_WALK_DURATION);
         assert!(out.truncated);
         assert_eq!(out.files, paths(&["src/main.rs"]));
+    }
+
+    #[test]
+    fn two_repos_share_one_count_and_the_first_goes_first() {
+        let workspace = tempfile::tempdir().unwrap();
+        let folder = |name: &str| workspace.path().join(name).to_str().unwrap().to_owned();
+        let roots = Root::all(&[folder("b"), folder("a")]);
+        for name in ["a", "b"] {
+            for i in 0..300 {
+                let file = format!("{name}/{}/{i:03}", i / 150);
+                write_file(workspace.path(), &file, "");
+            }
+        }
+        let walked = |most: usize| {
+            let found = walk_files_bounded(&roots, "", 1_000, most, Duration::MAX);
+            let of_a = found.paths.len();
+            (found.files.len() - of_a, of_a, found.truncated)
+        };
+        assert_eq!(walked(604), (300, 300, false));
+        assert_eq!(walked(400), (254, 143, true), "folders count too");
     }
 }

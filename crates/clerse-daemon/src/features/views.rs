@@ -301,19 +301,10 @@ pub(crate) fn restore(app: &App, id: ViewId, seen: &mut Seen) -> Result<View, Rp
 }
 
 pub(crate) fn announce_calls(app: &App, project_id: ProjectId, nodes: &HashSet<NodeId>) {
-    let views = match app.store.list_views(project_id) {
-        Ok(views) => views,
-        Err(e) => return could_not_read(project_id, &e),
-    };
-    let shows_one = |v: &View| {
-        let shown_at = match v.item.kind {
-            ViewKind::Progress => v.item.node_id.or(v.node_id),
-            _ => v.item.node_id.filter(|_| v.item.tool_use_id.is_some()),
-        };
-        shown_at.is_some_and(|n| nodes.contains(&n))
-    };
-    let told = views.iter().filter(|v| shows_one(v)).map(|v| v.id);
-    announce(app, told);
+    match app.store.cards_showing(nodes) {
+        Ok(cards) => announce(app, cards),
+        Err(e) => could_not_read(project_id, &e),
+    }
 }
 
 pub(crate) fn announce_plan(app: &App, project_id: ProjectId, node: NodeId) {
