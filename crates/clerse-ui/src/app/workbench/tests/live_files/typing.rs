@@ -1012,6 +1012,18 @@ fn caret_to_the_end_of(row: usize, wb: &Entity<Workbench>, cx: &mut VisualTestCo
     cx.simulate_keystrokes(&to_its_end.concat().join(" "));
 }
 
+struct TakenBack {
+    letter: char,
+    notes_then: usize,
+}
+
+fn letter_that_is_back(taken_back: &[TakenBack], notes: &str, text: &str) -> Option<char> {
+    let mut since_the_last_note = taken_back.iter().filter(|t| t.notes_then == notes.len());
+    since_the_last_note
+        .find(|t| text.contains(t.letter))
+        .map(|t| t.letter)
+}
+
 fn no_text_is_lost(
     steps: Vec<Step>,
     chat_ends: bool,
@@ -1022,6 +1034,7 @@ fn no_text_is_lost(
     let mut kept = vec![];
     let (mut typed, mut theirs, mut notes): (Vec<String>, Vec<String>, String) = Default::default();
     let mut removed: Vec<String> = vec![];
+    let mut taken_back: Vec<TakenBack> = vec![];
     let mut steps = steps.into_iter().enumerate();
     loop {
         let (wb, cx) = open_typable(&path, &mut app);
@@ -1046,19 +1059,25 @@ fn no_text_is_lost(
                 } => {
                     caret_to_the_end_of(row, &wb, cx);
                     let away = path.with_extension("away");
+                    let letter = char::from(b'A' + u8::try_from(n).unwrap());
                     if is_gone {
                         std::fs::rename(&path, &away).unwrap();
                     }
-                    cx.simulate_input("z");
+                    cx.simulate_input(&letter.to_string());
                     pass(&wb, cx, Duration::from_millis(after_ms));
-                    if shown_in(&wb, cx, 1).contains('z') {
+                    if shown_in(&wb, cx, 1).contains(letter) {
                         cx.simulate_keystrokes("backspace");
                     }
                     if is_gone {
                         pass(&wb, cx, HALF_A_SECOND);
                         std::fs::rename(&away, &path).unwrap();
                     }
-                    assert!(!shown_in(&wb, cx, 1).contains('z'), "it is taken back");
+                    let shown = shown_in(&wb, cx, 1);
+                    assert!(!shown.contains(letter), "it is taken back");
+                    taken_back.push(TakenBack {
+                        letter,
+                        notes_then: notes.len(),
+                    });
                 }
                 Step::Pass(ms) => pass(&wb, cx, Duration::from_millis(ms)),
                 Step::Leave => cx.simulate_keystrokes("escape"),
@@ -1101,6 +1120,8 @@ fn no_text_is_lost(
             for t in &typed {
                 prop_assert!(all.contains(&**t), "{t} is lost: {all}");
             }
+            let back = letter_that_is_back(&taken_back, &notes, &shown);
+            prop_assert_eq!(back, None, "it was taken back: {}", shown);
         }
         if restarts {
             kept = left(&wb, cx);
@@ -1118,6 +1139,8 @@ fn no_text_is_lost(
         for t in &typed {
             prop_assert!(notes.contains(&**t) || file.contains(&**t), "{t}: {file}");
         }
+        let back = letter_that_is_back(&taken_back, &notes, &file);
+        prop_assert_eq!(back, None, "it was taken back: {}", file);
         for t in &theirs {
             prop_assert!(file.contains(&**t), "{t} was written over: {file}");
         }
