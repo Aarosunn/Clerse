@@ -104,11 +104,15 @@ fn put_away(
     let order = app.clear_changes();
     let head = window(app, node)?;
     refuse_work(app, head)?;
+    let stood_on = canvases_around(app, head)?;
     let moved = store(head)?.ok_or_else(|| internal("the chat to wipe is gone"))?;
     raise(&mut revisions, &moved);
     chat::end_put_away(app);
-    let told = canvases_around(app, moved.wipe.in_the_window())
-        .and_then(|canvases| announce(app, order, &moved, Way::Wiped, &canvases));
+    let canvases = match moved.wipe.leaves {
+        Leaves::Heir => canvases_around(app, moved.wipe.heir),
+        Leaves::Nothing => Ok(stood_on),
+    };
+    let told = canvases.and_then(|on| announce(app, order, &moved, Way::Wiped, &on));
     let wiped = Wiped {
         wipe_id: moved.wipe.id,
         heir_id: moved.wipe.heir,
