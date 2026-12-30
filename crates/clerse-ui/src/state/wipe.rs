@@ -45,6 +45,7 @@ enum Came {
 struct Target {
     chat: NodeId,
     keep_window: bool,
+    label: &'static str,
     name: Name,
 }
 
@@ -356,6 +357,7 @@ impl Model {
         let targets = chats.into_iter().map(|(chat, keep_window)| Target {
             chat,
             keep_window,
+            label: self.wipe_label(chat),
             name: self.name_of(chat),
         });
         let left: VecDeque<Target> = targets.collect();
@@ -408,9 +410,9 @@ impl Model {
         for call in &undo {
             self.undo.drop_others(call, go.step);
         }
-        let label = match undo.len() {
-            1 => "wipe chat".into(),
-            n => format!("wipe {n} chats"),
+        let label = match &go.done[..] {
+            [(one, _)] => one.label.into(),
+            all => format!("wipe {} chats", all.len()),
         };
         match go.step {
             Some(step) if undo.is_empty() => self.undo.drop_entry(step),
