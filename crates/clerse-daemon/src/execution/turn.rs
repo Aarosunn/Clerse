@@ -191,7 +191,7 @@ impl Turn {
                 });
             }
         }
-        self.changes = changed::Watch::begin(&self.app, self.setup.cwd());
+        self.changes = changed::Watch::begin(&self.app, &self.setup.folders);
         self.run_once(idle, &origin, &prompt).await;
         if self.resume_miss
             && let Some(retry) = self.retry.take()
@@ -269,7 +269,7 @@ impl Turn {
 
     pub(in crate::execution) async fn go_on(mut self, live: Live) {
         let session = self.take_over(live);
-        self.changes = changed::Watch::begin(&self.app, self.setup.cwd());
+        self.changes = changed::Watch::begin(&self.app, &self.setup.folders);
         self.attend(session, "is the CLI's own").await;
         self.tell_changes().await;
     }
