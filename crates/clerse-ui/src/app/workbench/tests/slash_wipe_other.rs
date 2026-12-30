@@ -377,12 +377,91 @@ fn enter_after_a_pick_wipes_nothing(cx: &mut TestAppContext) {
     press(cx, "ctrl-a delete");
     types(cx, "/wipe ");
     press(cx, "enter");
-    let own = Call::ChatWipe {
-        node_id: 10,
+    assert_eq!(
+        asked(&wb, cx),
+        [own(10)],
+        "typed anew it is the own chat again"
+    );
+}
+
+fn own(chat: NodeId) -> Call {
+    Call::ChatWipe {
+        node_id: chat,
         keep_window: true,
         now: false,
-    };
-    assert_eq!(asked(&wb, cx), [own], "typed anew it is the own chat again");
+    }
+}
+
+fn picks_in_the_empty_chat(cx: &mut TestAppContext) -> (Entity<Workbench>, View<'_>, Daemon) {
+    let mut nodes = [
+        talk(30, None, 500, "Closed long ago"),
+        talk(40, None, 400, "Fix the parser"),
+    ]
+    .concat();
+    for n in nodes.iter_mut().filter(|n| n.parent_id.is_none()) {
+        n.content.off_canvas = true;
+    }
+    let (wb, cx, mut daemon) = opened_with(nodes, cx);
+    assert_eq!(drawn(&wb, cx), [crate::derive::EMPTY_WIN].into());
+    press(cx, "enter");
+    types(cx, "/wipe fix");
+    press(cx, "enter");
+    assert_eq!(daemon.does_all(&wb, cx), [wipe(40)]);
+    assert_eq!(box_text(&wb, cx), "/wipe ");
+    (wb, cx, daemon)
+}
+
+fn opens_30(wb: &Entity<Workbench>, cx: View, daemon: &mut Daemon) {
+    let node = daemon.nodes.iter_mut().find(|n| n.id == 30).unwrap();
+    node.content.off_canvas = false;
+    let node = node.clone();
+    tell(wb, cx, Event::NodeUpdated { node });
+    select(wb, cx, 31);
+    assert_eq!(wb.read_with(cx, |t, _| t.composer_win), Some(30));
+}
+
+#[gpui::test]
+fn enter_in_a_chat_opened_after_a_pick_wipes_nothing(cx: &mut TestAppContext) {
+    for case in ["at once", "with words", "from another folder"] {
+        let (wb, cx, mut daemon) = picks_in_the_empty_chat(cx);
+        match case {
+            "with words" => types(cx, "cl"),
+            "from another folder" => {
+                let mut there = said(200, None, Role::User, "elsewhere");
+                there.project_id = 2;
+                opens_with(&wb, cx, 2, vec![there]);
+                opens_with(&wb, cx, 1, daemon.nodes.clone());
+                answer(&wb, cx, &GET, Ok(json!(CanvasLayout::default())));
+            }
+            _ => {}
+        }
+        opens_30(&wb, cx, &mut daemon);
+        if case == "with words" {
+            assert_eq!(box_text(&wb, cx), "/wipe cl");
+            press(cx, "backspace backspace");
+        }
+        press(cx, "enter");
+        press(cx, "enter");
+        assert_eq!(asked(&wb, cx), [], "{case}");
+        press(cx, "ctrl-a delete");
+        types(cx, "/wipe ");
+        press(cx, "enter");
+        assert_eq!(asked(&wb, cx), [own(30)], "{case}: typed by hand");
+    }
+}
+
+#[gpui::test]
+fn a_command_typed_by_hand_still_means_its_chat_after_a_pick_in_another(cx: &mut TestAppContext) {
+    let (wb, cx, mut daemon) = listed(cx);
+    select(&wb, cx, 21);
+    press(cx, "enter");
+    types(cx, "/wipe fix");
+    press(cx, "enter");
+    assert_eq!(daemon.does_all(&wb, cx), [wipe(40)]);
+    select(&wb, cx, 11);
+    assert_eq!(box_text(&wb, cx), "/wipe ");
+    press(cx, "enter");
+    assert_eq!(asked(&wb, cx), [own(10)]);
 }
 
 #[gpui::test]
@@ -464,12 +543,7 @@ fn deleting_the_words_leaves_no_row_lit(cx: &mut TestAppContext) {
     assert_eq!(box_text(&wb, cx), "/wipe ");
     assert_eq!(above_the_box(&wb, cx), ALL);
     press(cx, "enter");
-    let own = Call::ChatWipe {
-        node_id: 10,
-        keep_window: true,
-        now: false,
-    };
-    assert_eq!(asked(&wb, cx), [own]);
+    assert_eq!(asked(&wb, cx), [own(10)]);
 }
 
 #[gpui::test]
