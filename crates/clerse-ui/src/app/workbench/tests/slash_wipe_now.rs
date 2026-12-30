@@ -509,6 +509,77 @@ fn steps_of_a_canvas_that_is_not_open_go_too(cx: &mut TestAppContext) {
     only_the_other_chats_steps_are_left(&wb, cx, "the canvas was closed");
 }
 
+fn without_branch_3(daemon: &Daemon) -> Daemon {
+    let mut next = daemon.clone();
+    for nodes in next.chats.values_mut() {
+        nodes.retain(|n| ![3, 4, 13, 14].contains(&n.id));
+    }
+    next.chats.retain(|_, nodes| !nodes.is_empty());
+    next
+}
+
+#[gpui::test]
+fn text_of_a_branch_wiped_before_waits_for_its_own_undo(cx: &mut TestAppContext) {
+    for (retried, connection_lost, wipes_read_first) in [
+        (true, false, true),
+        (true, false, false),
+        (true, true, true),
+        (false, false, false),
+        (false, true, false),
+    ] {
+        let case = format!("{retried}, {connection_lost}, {wipes_read_first}");
+        let (wb, cx, mut daemon) = family(cx);
+        let mut again = branch(13, false);
+        again.content.resend_of = Some(3);
+        let of_branch = [again, reply(14, 13)];
+        for node in of_branch.iter().filter(|_| retried) {
+            tell(&wb, cx, Event::NodeCreated { node: node.clone() });
+            daemon.chats.get_mut(&1).unwrap().push(node.clone());
+        }
+        let edited = if retried { 13 } else { 3 };
+        let text = "half an edit".to_owned();
+        let edit = at(edited, What::Edit { reply: false, text });
+        finds(&wb, cx, vec![edit]);
+        let is_kept = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+            let all = left(wb, cx);
+            let edits = all.iter().filter(|u| matches!(u.what, What::Edit { .. }));
+            nodes_of(&edits.cloned().collect::<Vec<_>>()) == [edited]
+        };
+        assert!(is_kept(&wb, cx), "{case}");
+
+        let now = without_branch_3(&daemon);
+        let wipes = [super::slash_wipe::waiting(2, 3, 30)];
+        if connection_lost {
+            incoming(&wb, cx, Incoming::Closed("socket closed".into()));
+            reconnects(&wb, cx, &now);
+        } else {
+            let mut there = said(20, None, Role::User, "elsewhere");
+            there.project_id = 2;
+            opens_with(&wb, cx, 2, vec![there]);
+            opens_with(&wb, cx, 1, now.nodes());
+            answer(&wb, cx, &GET, now.says(&GET));
+        }
+        if wipes_read_first {
+            list(&wb, cx, &wipes);
+        }
+        select(&wb, cx, 2);
+        sent_all(&wb, cx);
+        in_the_box(&wb, cx, COMMAND);
+        assert_eq!(asked(&wb, cx), [erase(1)], "{case}");
+        if !wipes_read_first {
+            list(&wb, cx, &wipes);
+        }
+        let after = without_branch_3(&now.chat_1_wiped(9));
+        let event = after.event(3, (1, 9), false);
+        after.wiped.replace(wipes.to_vec());
+        tell(&wb, cx, event);
+        after.answers(&wb, cx);
+        answer(&wb, cx, &erase(1), Ok(erased_as(9, WHOLE)));
+        assert_eq!(status(&wb, cx), format!("chat {ALL_GONE}"), "{case}");
+        assert!(is_kept(&wb, cx), "{case}: {:?}", left(&wb, cx));
+    }
+}
+
 #[gpui::test]
 fn a_note_that_was_taken_back_does_not_come_again(cx: &mut TestAppContext) {
     let (wb, cx, daemon) = family(cx);
