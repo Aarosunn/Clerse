@@ -123,6 +123,7 @@ struct EveryTab {
     hold: Option<HoldTabHandler>,
     laid: Option<TabLaidHandler>,
     held: Option<i64>,
+    mark: fn(SideMark, bool) -> AnyElement,
 }
 
 pub fn tab_row(
@@ -146,6 +147,7 @@ pub fn tab_row(
             hold: None,
             laid: None,
             held: None,
+            mark: side_mark,
         },
     }
 }
@@ -153,6 +155,10 @@ pub fn tab_row(
 impl TabRow {
     pub(super) fn agent(mut self, agent: AgentLook) -> Self {
         self.all.agent = agent;
+        self
+    }
+    pub(super) fn marks(mut self, mark: fn(SideMark, bool) -> AnyElement) -> Self {
+        self.all.mark = mark;
         self
     }
     pub fn field(mut self, field: Option<AnyElement>) -> Self {
@@ -424,7 +430,7 @@ fn row_tab(
                     .child(shape(hover_fill)),
             )
         })
-        .children(t.mark.map(|m| div().relative().child(side_mark(m, shown))))
+        .children(t.mark.map(|m| div().relative().child((all.mark)(m, shown))))
         .child(div().flex_1().min_w_0().flex().child(text))
         .when(bare, |d| d.child(x))
         .when_some(t.tip, |d, tip| d.tooltip(text_tip(tip)))
