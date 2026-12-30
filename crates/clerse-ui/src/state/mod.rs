@@ -409,6 +409,7 @@ pub struct Model {
     pub(crate) keys_to_box: bool,
     pub(crate) coming: coming::AllComing,
     pub(crate) canvas: canvas::Canvas,
+    wipes: wipe::Wipes,
     repos: repos::Repos,
     shown_edits_out: Vec<(NodeId, String)>,
     pub(crate) shown_edits_back: Vec<(NodeId, String)>,
@@ -599,6 +600,7 @@ impl Model {
             keys_to_box: false,
             coming: Default::default(),
             canvas: Default::default(),
+            wipes: Default::default(),
             repos: Default::default(),
             shown_edits_out: vec![],
             shown_edits_back: vec![],
@@ -1031,6 +1033,7 @@ pub mod side_windows;
 mod start;
 pub(crate) use start::OpenedOn;
 pub mod unsent;
+pub(crate) mod wipe;
 
 #[cfg(test)]
 pub(crate) mod tests;

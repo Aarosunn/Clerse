@@ -663,6 +663,19 @@ impl Drawn {
         frame(&self.layout)
     }
 
+    pub fn renumber(&mut self, from: NodeId, to: NodeId) {
+        crate::state::wipe::renumber_section(&mut self.layout, from, to);
+        for id in self.open.branches.iter_mut().filter(|id| **id == from) {
+            *id = to;
+        }
+        for tile in &mut self.open.agents {
+            match tile {
+                SectionTile::Agents(id) | SectionTile::Shells(id) if *id == from => *id = to,
+                _ => {}
+            }
+        }
+    }
+
     pub fn same_tiles(&self, other: &Drawn) -> bool {
         let set = |d: &Drawn| -> HashSet<SectionTile> {
             let place = |t| match t {

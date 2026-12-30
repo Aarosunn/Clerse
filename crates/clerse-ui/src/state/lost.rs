@@ -612,6 +612,7 @@ impl Model {
                 open.map(|project_id| Call::EventsSubscribe { project_id })
             }
             Call::CollectionMove { .. } => Some(Call::CollectionList {}),
+            Call::ChatWipe { now: false, .. } | Call::ChatUnwipe { .. } => Some(Call::WipeList {}),
             Call::AllowRuleDelete { .. } | Call::AllowRuleRestore { .. } => {
                 Some(Call::AllowRuleList {})
             }
@@ -696,6 +697,8 @@ impl Model {
             Call::CollectionMove { collection_id, to } => {
                 at(collection_id).is_none_or(|i| i == *to as usize)
             }
+            Call::ChatWipe { .. } => self.listed_wipe(call),
+            Call::ChatUnwipe { .. } => !self.listed_wipe(call),
             Call::AllowRuleDelete { rule_id } => !rule(*rule_id),
             Call::AllowRuleRestore { rule_id } => rule(*rule_id),
             Call::FolderAnswer {
@@ -807,7 +810,7 @@ impl Model {
                 Call::ViewList { .. } | Call::AsideList { .. } | Call::EventsSubscribe { .. } => {
                     true
                 }
-                Call::ProjectList {} => true,
+                Call::ProjectList {} | Call::WipeList {} => true,
                 _ => false,
             };
             if !read && !out.contains(&call) {

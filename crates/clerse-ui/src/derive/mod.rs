@@ -123,6 +123,28 @@ impl UiState {
         self.new_chat_size.unwrap_or(layout::NEW_CHAT)
     }
 
+    pub fn renumber(&mut self, from: NodeId, to: NodeId) {
+        if let Some(home) = self.homes.remove(&from) {
+            self.homes.insert(to, home);
+        }
+        if let Some(size) = self.win_size.remove(&(from as WinId)) {
+            self.win_size.insert(to as WinId, size);
+        }
+        if let Some(pick) = self.dock_pick.remove(&from) {
+            self.dock_pick.insert(to, pick);
+        }
+        if self.folded_chats.remove(&from) {
+            self.folded_chats.insert(to);
+        }
+        let laid = std::mem::take(&mut self.laid).into_values();
+        self.laid = laid
+            .map(|mut s| {
+                crate::state::wipe::renumber_section(&mut s, from, to);
+                (s.root, s)
+            })
+            .collect();
+    }
+
     pub fn keep_homes(&mut self, d: &Derived) {
         for s in d.sections.iter().filter(|s| s.layout.root != NO_CHAT) {
             self.homes.entry(s.layout.root).or_insert(s.home);
@@ -466,12 +488,14 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         .collect();
     making.done();
 
-    d.sides = sides::lists(&ctx, chats.iter().map(|c| c.0));
+    let windows = (chats.iter()).flat_map(|(_, main, branches)| main.iter().chain(branches));
+    let roots: BTreeSet<NodeId> = windows.map(|&ti| chat_of[&threads[ti].head]).collect();
+    d.sides = sides::lists(&ctx, roots.into_iter());
     for w in (chat_w.iter_mut()).flat_map(|(m, b)| std::iter::once(m).chain(b)) {
         w.side.chips = sides::chips(&ctx, &d.sides, w.id);
     }
     let open_sides: Vec<_> = (sides::open(ui, &d.sides).into_iter())
-        .filter_map(|s| Some((*chat_of.get(&s.0.owner)?, s)))
+        .filter_map(|s| Some((section_of(*chat_of.get(&s.0.owner)?), s)))
         .collect();
 
     let branch_name_of: HashMap<WinId, String> = (threads.iter())

@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::ui_state::UiAction;
+use crate::btw::AskOn;
 use crate::canvas::paint::intersects;
 use crate::canvas::section;
 use crate::chat::pane::WindowKind;
@@ -7,6 +8,7 @@ use crate::chat::window::RowId;
 use crate::derive::{Scope, derive_changed};
 use crate::state::IdMap;
 use crate::state::side_windows::SideKind;
+use crate::state::wipe::Renamed;
 use clerse_protocol::SectionLayout;
 use clerse_theme::components::Tone;
 
@@ -110,6 +112,10 @@ impl Workbench {
         self.close_after_clear(cx);
         self.copy_session_lines(cx);
         self.slash_refresh();
+        if self.live_ref().is_some_and(|l| !l.model.wipe_is_read()) {
+            return;
+        }
+        self.follow_wipes(cx);
         let now_ms = self.now_ms();
         let in_sight = self.seen_on_canvas().filter(|_| !self.holds_canvas());
         let Source::Live(l) = &mut self.source else {
@@ -297,6 +303,7 @@ impl Workbench {
         }
         asks.extend(l.model.folder_request(l.now_ms()));
         asks.extend(l.model.canvas_requests());
+        asks.extend(l.model.wipes_request());
         let tabs: Vec<_> = (l.ui.sides.iter())
             .filter(|(k, _)| k.kind == SideKind::Agents)
             .flat_map(|(_, w)| w.tabs.iter().copied())
@@ -378,6 +385,76 @@ impl Workbench {
             } else if !clicked && !came {
                 self.scroll_to(w, i, cx);
             }
+        }
+    }
+
+    fn follow_wipes(&mut self, cx: &mut Context<Self>) {
+        let renamed = self.live_mut().map(|l| l.model.take_renamed());
+        let renamed = renamed.unwrap_or_default();
+        if renamed.is_empty() {
+            return;
+        }
+        for r in renamed {
+            self.renumber_window(r, cx);
+        }
+        if let Some(l) = self.live_mut() {
+            l.dirty = true;
+        }
+        self.take_returned(cx);
+        self.keep_now(cx);
+        cx.notify();
+    }
+
+    fn renumber_window(&mut self, r: Renamed, cx: &mut Context<Self>) {
+        let (from, to) = (r.from as WinId, r.to as WinId);
+        if self.left_popup_owner() == Some(from) {
+            if let Some(l) = self.live_mut() {
+                l.model.close_left_popup();
+            }
+            self.sync_btw_panel(cx);
+        }
+        if self.describing.chat_in_box() == Some(r.from) {
+            self.message_takes_box(cx);
+        }
+        self.describing.message_goes_to(to, from);
+        let line = |line| BoxAt {
+            line: Some(line),
+            project: Some(r.project),
+        };
+        self.box_becomes(from, Some(r.project), line(to));
+        if let Some(e) = self.expanded.as_mut().filter(|e| e.win == from) {
+            e.win = to;
+        }
+        if let Some(w) = self.windows.remove(&from) {
+            w.update(cx, |w, _| Rc::make_mut(&mut w.win).id = to);
+            self.windows.insert(to, w);
+        }
+        self.controls.renumber(from, to);
+        if self.composer_win == Some(from) {
+            self.composer_win = Some(to);
+        }
+        let words = [from, to].map(|win| self.drafts.remove(&win));
+        for words in words.into_iter().flatten() {
+            self.return_to_box(to, words, cx);
+        }
+        if r.undone
+            && let Some(question) = self.btw.unsent.remove(&AskOn::Chat(from))
+        {
+            self.btw.put_back(AskOn::Chat(to), &question);
+        }
+        let Some(l) = self.live_mut() else { return };
+        if r.undone {
+            for (node, _) in l.model.returned.iter_mut().filter(|(n, _)| *n == r.from) {
+                *node = r.to;
+            }
+        }
+        for s in &mut l.sections {
+            s.renumber(r.from, r.to);
+        }
+        l.follow.renumber(from, to, l.model.selected);
+        l.ui.renumber(r.from, r.to);
+        if !r.undone {
+            self.forget_sides(r.to);
         }
     }
 
@@ -865,7 +942,9 @@ impl Workbench {
             true => Tone::Failed {
                 folder: l.model.folder_in_status().map(str::to_owned),
             },
-            false if l.model.says_who_left() || l.model.says_no_room() => Tone::News,
+            false if l.model.says_who_left() || l.model.says_no_room() || l.model.says_wiped() => {
+                Tone::News
+            }
             false => Tone::Said,
         };
         let sign = l.model.box_sign();

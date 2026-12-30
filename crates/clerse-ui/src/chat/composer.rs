@@ -432,6 +432,9 @@ impl Workbench {
             {
                 self.say_send_first(cx);
             }
+            Outcome::Native(Native::Wipe) if self.writes_to_empty_chat() => {
+                self.say_send_first(cx);
+            }
             Outcome::Native(n) => {
                 self.input.update(cx, |i, cx| {
                     i.fill(String::new());
@@ -444,11 +447,14 @@ impl Workbench {
     }
 
     pub(crate) fn say_clear_refused(&mut self, cx: &mut Context<Self>) {
-        let Some(node) = self.live_mut().and_then(|l| l.model.take_clear_busy()) else {
-            return;
-        };
+        let refused = self.live_mut().and_then(|l| {
+            let clear = l.model.take_clear_busy();
+            let clear = clear.map(|node| (node, slash::CLEAR_BUSY.to_string()));
+            clear.or_else(|| l.model.take_wipe_refused())
+        });
+        let Some((node, words)) = refused else { return };
         self.take_returned(cx);
-        self.say_above_box_of(node, slash::CLEAR_BUSY.into(), cx);
+        self.say_above_box_of(node, words, cx);
         self.sync(cx);
     }
 
@@ -490,6 +496,12 @@ impl Workbench {
         }
     }
 
+    fn writes_to_empty_chat(&self) -> bool {
+        (self.live_ref().zip(self.composer_now())).is_some_and(|(l, (line, _))| {
+            line == EMPTY_WIN || l.model.is_empty_chat(l.win_of_line(line) as NodeId)
+        })
+    }
+
     fn slash_native(&mut self, n: Native, window: &mut Window, cx: &mut Context<Self>) {
         match n {
             Native::Clear => {
@@ -499,6 +511,14 @@ impl Workbench {
                         if let Some(own) = l.model.own_line(win) {
                             l.send_all(vec![Call::ChatClear { node_id: own.tip }]);
                         }
+                    });
+                }
+            }
+            Native::Wipe => {
+                if let Some((line, _)) = self.composer_now() {
+                    self.with_live(window, cx, |l| {
+                        let calls = l.model.wipe(l.win_of_line(line) as NodeId);
+                        l.send_all(calls);
                     });
                 }
             }

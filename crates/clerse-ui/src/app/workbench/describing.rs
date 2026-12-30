@@ -20,6 +20,12 @@ impl Describing {
         self.in_box.as_ref().map(|b| b.chat)
     }
 
+    pub(crate) fn message_goes_to(&mut self, line: WinId, from: WinId) {
+        for b in self.in_box.iter_mut().filter(|b| b.line_of_message == from) {
+            b.line_of_message = line;
+        }
+    }
+
     pub(crate) fn half_typed(&self) -> &HashMap<NodeId, String> {
         &self.half_typed
     }
