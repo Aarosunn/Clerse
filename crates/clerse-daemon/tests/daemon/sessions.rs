@@ -3,7 +3,7 @@ use crate::harness::{
     result_line, setting, sid_of, spawns, tool_use_line, wire_code,
 };
 use crate::messages::{inbox, reply_to, sent_as};
-use crate::repos::{folders, named};
+use crate::repos::{blank, folders, last_start, made, named, note_folders};
 use crate::{agy_chats, codex_chats, shells, spawned};
 use clerse_protocol::{Author, EndReason, ErrorCode, Event, Node, NodeStatus, PermissionOutcome};
 use serde_json::{Value, json};
@@ -3161,4 +3161,36 @@ async fn a_file_without_a_message_hides_no_session_of_another_repo() {
     session_file(&env, FIRST).add(&format!("{named}\n"));
     session_in(&env, &api, FIRST).terminal("one", "first");
     is_listed_and_opens_in(&mut c, pid, FIRST, &api).await;
+}
+
+#[tokio::test]
+async fn an_opened_session_goes_on_in_its_repo() {
+    let env = with_uuids("allow", "").await;
+    note_folders(&env);
+    let [gone, api] = folders(&env, ["gone", "api"]);
+    let mut c = env.client().await;
+    let pid = blank(&mut c).await;
+    made(&mut c, pid, json!([gone, api])).await;
+    std::fs::remove_dir(&gone).unwrap();
+    let mut file = session_in(&env, &api, FIRST);
+    file.terminal("one", "first");
+
+    let chat = opened(&mut c, pid, FIRST).await;
+    let in_api = (json!([api]), json!([api]));
+    assert_eq!(ran_with(&mut c, pid, chat).await, in_api);
+    let line = format!(
+        "cd '{}' && env -u CLAUDE_CONFIG_DIR claude --resume '{FIRST}'",
+        api.display()
+    );
+    assert_eq!(line_of(&mut c, chat).await, line);
+
+    file.terminal("two", "second");
+    let last = messages(&mut c, chat).await[1].id;
+    let reply = c.turn(last, "three").await;
+    assert_eq!(said(&mut c, pid, reply).await[..2], ["one", "first"]);
+    assert_eq!(said(&mut c, pid, reply).await[2..], WITH_THE_TERMINAL[2..]);
+    let (folder, argv) = last_start(&env);
+    assert_eq!(folder, api);
+    goes_on_in(&argv, FIRST);
+    assert_eq!(line_of(&mut c, chat).await, line);
 }
