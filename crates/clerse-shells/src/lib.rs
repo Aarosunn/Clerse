@@ -2,12 +2,14 @@
 
 mod pty;
 mod session;
+mod shown;
 
 use pty::Pty;
 use rustix::io::{Errno, retry_on_intr};
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, WaitIdStatus, waitid};
 use rustix::termios::tcgetpgrp;
 use session::Process;
+pub use shown::*;
 use std::ffi::OsString;
 use std::os::fd::OwnedFd;
 use std::path::PathBuf;
