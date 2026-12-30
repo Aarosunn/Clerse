@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use clerse_shells::{Exit, Output, Shell, Shown, Size, Start, open};
+use rustix::io::{FdFlags, fcntl_setfd};
 use std::ffi::OsString;
 use std::fs::{File, Permissions};
 use std::io::ErrorKind;
@@ -448,6 +449,15 @@ async fn a_shell_nobody_holds_any_more_is_gone() {
 #[tokio::test]
 async fn a_program_gets_no_descriptor_but_its_terminal() {
     let _other = User::at_the_prompt().await;
+    let mut user = User::at_the_prompt().await;
+    let shown = user.runs("ls -1 /proc/self/fd").await;
+    assert_eq!(shown, "0\r\n1\r\n2\r\n3\r\n");
+}
+
+#[tokio::test]
+async fn a_program_gets_no_descriptor_that_we_were_started_with() {
+    let inherited = File::open("/dev/null").unwrap();
+    fcntl_setfd(&inherited, FdFlags::empty()).unwrap();
     let mut user = User::at_the_prompt().await;
     let shown = user.runs("ls -1 /proc/self/fd").await;
     assert_eq!(shown, "0\r\n1\r\n2\r\n3\r\n");
