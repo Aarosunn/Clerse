@@ -55,6 +55,21 @@ On 25 Dec 2026 a test of new drawing code hung the laptop's Intel chip, and the 
 
 `dev/scripts/test/gpu-guard.sh` checks all this without a chip. Not guarded: `tools/observe.sh` and `just run`, which open the app on your own desktop.
 
+## The terminal engine
+
+`crates/clerse-term` links `libghostty-vt` 1.1.0, a C library written in Zig. It is not part of the workspace, because GitHub's machines have no Zig: `cargo build` and `just check` leave it out. It needs [Zig](https://ziglang.org/download/) 0.17.x in `PATH`, and `curl` and `tar`.
+
+```sh
+cargo test --manifest-path crates/clerse-term/Cargo.toml
+cargo clippy --manifest-path crates/clerse-term/Cargo.toml --all-targets -- -D warnings
+```
+
+- The first build fetches two archives (10 MB), compares them with the checksums in `build.rs`, and then compiles for a long time: Zig builds its own build program first. Later builds, of other profiles too, take the finished library and need neither Zig nor a network.
+- All of it lies in `ghostty-vt-<version>-<sum>/` of cargo's target folder, about 550 MB, most of it Zig's caches; `cargo clean` removes it. The sum is made from the checksums and the build options, so a change of either starts a new folder.
+- The library uses what the machine's own glibc offers. Built with glibc 2.36 or newer, a program with it needs at least 2.36.
+- A new version: change `VERSION` and both checksums in `build.rs`, then compare the functions, types and numbers declared in `src/engine.rs` with the new headers.
+- Licences: `libghostty-vt` is MIT. Compiled into it are simdutf 9.0.0 (Apache-2.0 or MIT), Highway 1.2.0 (Apache-2.0 or BSD-3-Clause), uucode 0.2.0 (MIT and Unicode-3.0), Wuffs 0.4.0-alpha.10 (Apache-2.0 or MIT) and translate_c 2.0.0 (MIT). The list is `deps/libghostty-vt-third-party.json` in its source.
+
 ## Repository layout
 
 | Path | What it is |
@@ -64,6 +79,7 @@ On 25 Dec 2026 a test of new drawing code hung the laptop's Intel chip, and the 
 | `crates/clerse-genui` | The figures an agent draws in a reply: reads the text of a `ui` block, lays it out, forms it and paints it. Knows neither the daemon nor the app; tried out in `dev/genui`. In the app: `crates/clerse-ui/src/figures/` puts them in the place of their code blocks. |
 | `crates/clerse-ui` | The window (GPUI, program `clerse`), one folder per feature. State logic is kept apart from drawing so that it can be unit tested. |
 | `crates/clerse-math` | Math that is typed and drawn inside a text: what a key changes, reading and writing LaTeX, and where each sign and the cursor go. In an open bracket of a formula every key belongs to the formula, words too, until the bracket is closed or a new line, a backtick or a dollar ends it; the switch gives the typed text back. Between two dollar signs, as in code, no formula begins: a formula there turns back into the letters that were typed. It knows no window and no app; it holds the font STIX Two Math. |
+| `crates/clerse-term` | The terminal engine: takes the bytes a shell prints and gives the screen back as text, with Ghostty's `libghostty-vt`. Nothing uses it yet; see [The terminal engine](#the-terminal-engine). |
 | `crates/clerse-ui/theme` | Design tokens, bundled Geist fonts, components, shape painters. Formulas in replies: before Markdown reads the text, `src/markdown/formulas.rs` of `clerse-ui` puts a heading of the same length in the place of each one, and `reply_formula.rs` here draws them with RaTeX. |
 | `crates/vendor/gpui-0.3` | What the app is built with: gpui 0.3.0, its Linux part, its renderer over wgpu, and wgpu-hal, with our patches (`CLERSE.md` there; state: `docs/status/gpui-0.3.md`). |
 | `crates/vendor/{gpui,taffy,blade-graphics}` | Not used any more, kept as the way back: gpui 0.2.2, its layout engine taffy 0.9.0 and what it draws through, blade-graphics 0.7.1, with a few patches, listed in the `CLERSE.md` of each. |

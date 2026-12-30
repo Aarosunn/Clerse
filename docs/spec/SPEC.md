@@ -1,10 +1,10 @@
 # Clerse spec
 
-Wire contract: `PROTOCOL.md`. Messages between chats: `MESSAGES.md`. Five chats on a canvas: `CANVAS.md`. Repos of a chat: `REPOS.md`. Why a rule changed: `DECISIONS.md` (ADRs). Changing a §4 decision needs an ADR entry there.
+Wire contract: `PROTOCOL.md`. Messages between chats: `MESSAGES.md`. Five chats on a canvas: `CANVAS.md`. Repos of a chat: `REPOS.md`. Terminals: `TERMINAL.md`. Why a rule changed: `DECISIONS.md` (ADRs). Changing a §4 decision needs an ADR entry there.
 
 ## 1. What Clerse is and is not
 
-A canvas control plane for coding agents, Claude Code first, Codex beside it and Antigravity with the basics: a local Rust daemon owns a branchable conversation DAG in SQLite and drives the official `claude`, `codex` and `agy` CLIs under the user's own login; a GPUI client draws it. Not: a new agent harness, a terminal, a web chat product, or a holder of anyone's credentials (§4.6, §10).
+A canvas control plane for coding agents, Claude Code first, Codex beside it and Antigravity with the basics: a local Rust daemon owns a branchable conversation DAG in SQLite and drives the official `claude`, `codex` and `agy` CLIs under the user's own login; a GPUI client draws it. It has terminals of the user's own on its canvas (designed, `TERMINAL.md`), but does not replace a terminal program. Not: a new agent harness, a web chat product, or a holder of anyone's credentials (§4.6, §10).
 
 ## 2. Principles
 
@@ -33,7 +33,7 @@ A canvas control plane for coding agents, Claude Code first, Codex beside it and
 
 ## 5. Architecture
 
-**Processes.** `clerse` (GPUI) talks over one Unix socket (NDJSON; requests, responses and events share it) to `clerse-daemon`, which spawns one `claude -p` child per live Claude turn; the Codex chats of one account share one `codex app-server` process (ADR 0029), the Antigravity chats of one account one `agy acp` process (ADR 0035). The UI starts the daemon beside itself when no socket answers; the daemon outlives the window. One small process beside the daemon ends the CLIs if it dies without doing so (`clerse-daemon guard`, ADR 0009). Paths: `clerse_protocol::{socket_path, data_dir}`. Ids are SQLite integers, times unix-ms UTC.
+**Processes.** `clerse` (GPUI) talks over one Unix socket (NDJSON; requests, responses and events share it) to `clerse-daemon`, which spawns one `claude -p` child per live Claude turn; the Codex chats of one account share one `codex app-server` process (ADR 0029), the Antigravity chats of one account one `agy acp` process (ADR 0035). The UI starts the daemon beside itself when no socket answers; the daemon outlives the window. One small process beside the daemon ends the CLIs if it dies without doing so (`clerse-daemon guard`, ADR 0009). Designed, not built: `clerse-shells`, one small process for each data folder, holds the shells of the user's terminals. It hangs on neither the app nor the daemon, so they outlive both; only the daemon talks to it (`TERMINAL.md`, ADR 0050). Paths: `clerse_protocol::{socket_path, data_dir}`. Ids are SQLite integers, times unix-ms UTC.
 
 **Daemon areas** (`crates/clerse-daemon/src`): `data` (SQLite, WAL; one fresh schema for v0.2.0 and versioned migrations from there, with a backup first, ADR 0027); `control` (permission bridge); `execution` (starts turns, runs them, pool of parked sessions); `communication` (socket server, and a second socket for the tools a chat's CLI gets from us); `drivers` (the `Session` trait in `mod.rs`; `claude`: command builder, stream-json parser; `codex`: `codex app-server`; `acp`: Antigravity, `agy acp`; `rpc`: the JSON-RPC part the last two share); `features` (one module per user-visible feature: btw, chat, plan, views, ...).
 
@@ -96,7 +96,7 @@ Do not build until asked; keep the seam.
 - Plugin host: new protocol methods only; nothing reserved.
 - Other clients (Quickshell/C++, web) and a Windows transport: the socket protocol is the only contract.
 - Thinking in the chat: the daemon sends and keeps it, the app does not draw it.
-- Terminal, Read mode (cut, in git history), messaging a subagent, a branch line following a scrolled-away message, the Hub's Files and Columns views, fallback tool row, long-output tail, plan approval card, plan auto-update.
+- Read mode (cut, in git history), messaging a subagent, a branch line following a scrolled-away message, the Hub's Files and Columns views, fallback tool row, long-output tail, plan approval card, plan auto-update.
 
 ## 10. Rules for Claude accounts
 

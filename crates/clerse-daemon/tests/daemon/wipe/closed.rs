@@ -311,6 +311,24 @@ async fn another_window_hears_that_no_new_chat_came() {
     assert_eq!(told[2]["node_id"], chat);
 }
 
+#[tokio::test]
+async fn a_closed_window_tells_the_cards_that_show_its_chat_in_both_directions() {
+    let mut s = shown_elsewhere().await;
+    let branch = json!({"node_id": s.w.branch});
+    s.w.c.call("node.delete", branch).await;
+    let cards = [s.in_branch, s.elsewhere, s.steps];
+    let before = s.w.views(&cards).await;
+    let mut other = listener(&s.w.env, s.w.pid).await;
+    let (wipe, _) = close(&mut s.w.c, s.w.pid, s.w.chat).await;
+    let told = views_told_before(&mut other, "canvas_chats_updated").await;
+    assert_eq!(told, s.w.views(&cards).await);
+    s.assert_have_content(&told);
+    undo(&mut s.w.c, wipe).await;
+    let told = views_told_before(&mut other, "canvas_chats_updated").await;
+    assert_eq!(told, before);
+    assert_eq!(told, s.w.views(&cards).await);
+}
+
 fn section_with(chat: i64, card: i64) -> Value {
     let mut section = section(chat, 999);
     section["windows"] = json!([{"id": 1, "number": 1, "cards": [card]}]);

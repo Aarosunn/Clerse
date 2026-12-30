@@ -256,6 +256,19 @@ async fn wipe_now_tells_each_changed_card_once_and_logs_no_word() {
     }
 }
 
+#[tokio::test]
+async fn wipe_now_tells_the_cards_that_show_the_chat_with_what_they_keep() {
+    let mut s = shown_elsewhere().await;
+    s.w.card(s.w.reply, None, s.diff.clone()).await;
+    let mut other = listener(&s.w.env, s.w.pid).await;
+    erase_now(&mut s.w.c, s.w.chat).await;
+    let mut told = views_told_before(&mut other, "canvas_chats_updated").await;
+    assert_eq!(told, views(&mut s.w.c, s.w.pid).await);
+    told.retain(|card| card["item"]["kind"] != "figure");
+    assert_eq!(told.len(), 4);
+    s.assert_have_content(&told);
+}
+
 async fn refuses_both_ways(c: &mut Client, pid: i64, node: i64) {
     let why = refused(c, pid, node).await;
     assert_eq!(refused_now(c, pid, node).await, why);
