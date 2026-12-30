@@ -144,7 +144,7 @@ fn a_point_gives_the_cell_under_it_or_the_nearest_at_every_zoom() {
         for ((x, y), (column, row)) in points {
             let grid = TerminalGrid::at(px(16. * zoom));
             assert_eq!(
-                grid.cell(screen, point(px(x * zoom), px(y * zoom))),
+                grid.cell_at(screen, point(px(x * zoom), px(y * zoom))),
                 TerminalCell { column, row },
                 "{x}, {y} at {zoom}"
             );
@@ -340,13 +340,13 @@ fn each_cursor_has_its_shape_and_none_is_full_without_the_keys(cx: &mut TestAppC
     ];
     for (shape, want) in shapes {
         change(&page, cx, |page| {
-            page.cursor = Some(cursor(1, 0, shape, true))
+            page.cursor = Some(cursor(1, 0, shape, true));
         });
         let drawn = boxes(cx, color(CREAM));
         assert_eq!(drawn.len(), 1, "{shape:?}");
         assert!(near(drawn[0], want), "{shape:?}: {drawn:?}");
         change(&page, cx, |page| {
-            page.cursor = Some(cursor(1, 0, shape, false))
+            page.cursor = Some(cursor(1, 0, shape, false));
         });
         assert_eq!(boxes(cx, color(CREAM)).len(), 0, "{shape:?}");
         let line = format!("{:?}", color(TERMINAL_DIM));

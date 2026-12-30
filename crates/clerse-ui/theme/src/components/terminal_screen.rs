@@ -13,7 +13,6 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
-/// Text of one look and one width: its signs beyond ASCII all take the same number of columns.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TerminalPiece {
     pub column: usize,
@@ -85,8 +84,7 @@ const LEAST: TerminalSize = TerminalSize {
 const ROUNDING: f32 = 0.01;
 const STRUCK_ABOVE_LINE: f32 = 0.25;
 
-/// The cells on screen at a zoom, measured from the top left corner of the [`TerminalScreen`].
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct TerminalGrid {
     zoom: f32,
 }
@@ -108,13 +106,13 @@ impl TerminalGrid {
         }
     }
 
-    pub fn cell(self, screen: TerminalSize, at: Point<Pixels>) -> TerminalCell {
+    pub fn cell_at(self, screen: TerminalSize, from_corner: Point<Pixels>) -> TerminalCell {
         let nth = |at: Pixels, pad: f32, cell: f32, count: usize| {
             (((f32::from(at) / self.zoom - pad) / cell) as usize).min(count.saturating_sub(1))
         };
         TerminalCell {
-            column: nth(at.x, TERMINAL_PAD_X, CELL_W, screen.columns),
-            row: nth(at.y, TERMINAL_PAD_Y, TERMINAL_ROW_H, screen.rows),
+            column: nth(from_corner.x, TERMINAL_PAD_X, CELL_W, screen.columns),
+            row: nth(from_corner.y, TERMINAL_PAD_Y, TERMINAL_ROW_H, screen.rows),
         }
     }
 
@@ -230,14 +228,14 @@ fn lay_piece(piece: &TerminalPiece, grid: TerminalGrid, window: &Window) -> Vec<
         .collect();
     let letters = signs.iter().filter(|sign| is_letter(sign)).count();
     let others = (signs.len() - letters).max(1);
-    let wide = (piece.columns.saturating_sub(letters) / others).max(1);
+    let each_other = (piece.columns.saturating_sub(letters) / others).max(1);
     let mut rest = line.cursor();
     let mut column = piece.column;
     (signs.chunk_by(|a, b| is_letter(a) && is_letter(b)))
         .map(|signs| {
             let is_letters = is_letter(&signs[0]);
             let from = column;
-            column += if is_letters { signs.len() } else { wide };
+            column += if is_letters { signs.len() } else { each_other };
             Sign {
                 columns: from..column,
                 line: rest.take_until(signs[signs.len() - 1].end),
@@ -279,17 +277,16 @@ fn sign_under(
     Some(sign.at(cell.column))
 }
 
-/// Where Geist Mono has its letters: a sign of another font stands on the same line.
 #[derive(Clone, Copy)]
-struct Baseline {
+struct LetterBaseline {
     ascent: Pixels,
     descent: Pixels,
 }
 
-impl Baseline {
+impl LetterBaseline {
     fn new(grid: TerminalGrid, window: &Window) -> Self {
         let line = shape(&TerminalPiece::new(0, 1, "0"), grid, window);
-        Baseline {
+        LetterBaseline {
             ascent: line.ascent,
             descent: line.descent,
         }
@@ -312,25 +309,24 @@ impl Baseline {
 
 #[derive(Default)]
 struct KeptScreen {
-    rem: Pixels,
+    grid: Option<TerminalGrid>,
     rows: HashMap<TerminalRow, LaidRow>,
     cursor: Option<TerminalCursor>,
     cursor_came: f64,
 }
 
 impl KeptScreen {
-    fn rows<'a>(
+    fn rows(
         &mut self,
-        shown: impl Iterator<Item = &'a TerminalLine>,
+        shown: &[TerminalLine],
+        grid: TerminalGrid,
         window: &Window,
     ) -> Vec<LaidRow> {
-        let rem = window.rem_size();
         let mut before = std::mem::take(&mut self.rows);
-        if std::mem::replace(&mut self.rem, rem) != rem {
+        if self.grid.replace(grid) != Some(grid) {
             before.clear();
         }
-        let grid = TerminalGrid::at(rem);
-        shown
+        (shown.iter())
             .map(|TerminalLine { row, .. }| {
                 let laid = (self.rows.get(row).cloned())
                     .or_else(|| before.remove(row))
@@ -373,7 +369,7 @@ impl RenderOnce for TerminalScreen {
         let TerminalScreen { id, lines, cursor } = self;
         let kept = window.use_keyed_state(id, cx, |_, _| KeptScreen::default());
         let grid = TerminalGrid::at(window.rem_size());
-        let baseline = Baseline::new(grid, window);
+        let baseline = LetterBaseline::new(grid, window);
         let count = lines.len();
         let came = kept.update(cx, |kept, _| kept.cursor_came(cursor));
         let shown = cursor.filter(|cursor| cursor.at.row < count);
@@ -386,10 +382,9 @@ impl RenderOnce for TerminalScreen {
             move |bounds, window, cx| {
                 let seen = window.content_mask().bounds;
                 let shown = grid.rows_in(seen.top()..seen.bottom(), bounds.top(), count);
-                let laid =
-                    kept.update(cx, |kept, _| kept.rows(lines[shown.clone()].iter(), window));
-                let selected = lines.into_iter().map(|line| line.selected);
-                let selected: Vec<_> = selected.skip(shown.start).take(shown.len()).collect();
+                let lines = &lines[shown.clone()];
+                let laid = kept.update(cx, |kept, _| kept.rows(lines, grid, window));
+                let selected = lines.iter().map(|line| line.selected.clone());
                 shown
                     .zip(laid.into_iter().zip(selected))
                     .collect::<Vec<_>>()
@@ -423,7 +418,7 @@ fn paint_piece(
     row: usize,
     corner: Point<Pixels>,
     grid: TerminalGrid,
-    baseline: Baseline,
+    baseline: LetterBaseline,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -436,7 +431,7 @@ fn paint_piece(
         let cells = grid.cells(corner, row, sign.columns.clone());
         baseline.paint(sign, cells, window, cx);
     }
-    let Baseline { ascent, descent } = baseline;
+    let LetterBaseline { ascent, descent } = baseline;
     let below = |y: Pixels| cells.origin + point(Pixels::ZERO, y);
     let (width, height) = (cells.size.width, cells.size.height);
     if look.underline {
@@ -464,7 +459,7 @@ fn cursor_box(
     came: f64,
     sign: Option<Sign>,
     grid: TerminalGrid,
-    baseline: Baseline,
+    baseline: LetterBaseline,
 ) -> gpui::Live {
     let TerminalCell { column, row } = cursor.at;
     let columns = (sign.as_ref()).map_or(column..column + 1, |sign| sign.columns.clone());
