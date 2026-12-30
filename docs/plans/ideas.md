@@ -6,9 +6,8 @@ idea, as a reminder: the full text is in git history at commit `ffd95fd1` (`docs
 before building from any line. What is left to do is in `docs/status/v030-list.md`.
 
 ## Workspace
-- Terminal and editor: an "open my terminal here" key, a run panel (saved commands, logs, send a crash log to a chat), a
-  terminal as a canvas window, Neovim in it. SPEC says Clerse is not a terminal multiplexer; a daemon that runs
-  commands reopens ADR 0003.
+- Terminal and editor: an "open my terminal here" key, a run panel (saved commands, logs, send a crash log to a chat).
+  Terminals on the canvas, with Neovim or anything else in them, are designed: `docs/spec/TERMINAL.md`, ADR 0050.
 - Edges: editable notes and a side-chat list on the left; an artifacts "space" (diffs, output, files, tiled) on the right.
 - Subagents: queue a message to a running one (no known way in `claude -p`); progress as steps ("2/5") from a prompt
   rule. The agent's text is there to read since v0.2.0 (`--forward-subagent-text`, ADR 0026); the rule is not tried.
