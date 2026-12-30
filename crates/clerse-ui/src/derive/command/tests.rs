@@ -253,6 +253,85 @@ fn what_cant_be_read_is_marked_and_the_rest_is_not() {
 }
 
 #[test]
+fn a_shell_opened_by_sudo_and_text_in_a_flag_of_fish_cant_be_told() {
+    for (cmd, marked) in [
+        ("sudo -s", 0),
+        ("sudo -i", 0),
+        ("sudo --shell", 0),
+        ("sudo --login", 0),
+        ("sudo -Hs", 0),
+        ("sudo -sH", 0),
+        ("sudo -s -H", 0),
+        ("sudo -s --", 0),
+        ("sudo -i -u x", 0),
+        ("sudo -iu x", 0),
+        ("sudo -s A=1", 0),
+        ("sudo -s > log", 0),
+        ("sudo -i <<A\nrm x\nA", 0),
+        ("(sudo -s)", 0),
+        ("sudo -s; a", 0),
+        ("echo 'rm x' | sudo -s", 1),
+        ("a && sudo -i", 1),
+        ("a $(sudo -s)", 1),
+        ("sudo -s 'rm x; y'", 0),
+        ("sudo -i 'rm x'", 0),
+        ("sudo -s \"rm\tx\"", 0),
+        ("sudo -s rm\\ x", 0),
+        ("sudo -s 'rm;y'", 0),
+        ("sudo -s 'a|b' c", 0),
+        ("sudo -s '$x'", 0),
+        ("sudo -s A=1 'rm x'", 0),
+        ("fish -C 'x'", 0),
+        ("fish -iC 'x'", 0),
+        ("fish -C 'x' y.fish", 0),
+        ("fish --command 'x'", 0),
+        ("fish --command='x' y.fish", 0),
+        ("fish --init-command 'x'", 0),
+        ("fish --init-command 'x' y.fish", 0),
+        ("fish --init-command='x' y.fish", 0),
+        ("/usr/bin/fish -C 'x'", 0),
+        ("a | fish -C 'x' y.fish", 1),
+    ] {
+        let marks: Vec<bool> = split(cmd).steps.iter().map(|s| s.cant_tell).collect();
+        let wanted: Vec<bool> = (0..marks.len()).map(|n| n == marked).collect();
+        assert_eq!(marks, wanted, "{cmd}: {:?}", steps(cmd));
+    }
+}
+
+#[test]
+fn a_command_behind_sudo_and_a_file_for_a_shell_are_told() {
+    for cmd in [
+        "sudo",
+        "sudo -u x",
+        "sudo -us",
+        "sudo -s -l",
+        "sudo -sl",
+        "sudo -s --help",
+        "sudo -s rm x",
+        "sudo -i rm x",
+        "sudo -Hs /bin/rm 'x; y'",
+        "sudo -s \"rm\" x",
+        "sudo -s [ -f x ]",
+        "sudo -s A=1 rm x",
+        "sudo -u s rm x",
+        "sudo -s rm x; sudo -u x",
+        "sudo 'a b'",
+        "bash -C x.sh",
+        "bash x.sh -C y",
+        "fish x.fish",
+        "fish x.fish -C y",
+        "fish --no-config x.fish",
+    ] {
+        let split = split(cmd);
+        assert!(
+            split.steps.iter().all(|s| !s.cant_tell),
+            "{cmd}: {:?}",
+            steps(cmd)
+        );
+    }
+}
+
+#[test]
 fn flags_belong_to_the_command_behind_sudo_and_the_like() {
     check(
         "A=1 sudo -u x rm -r y",
