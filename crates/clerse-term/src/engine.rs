@@ -61,10 +61,10 @@ struct Edge {
 impl Terminal {
     pub fn new(size: Size, history_bytes: usize) -> Result<Self, EngineError> {
         let Size { columns, rows } = size;
+        let told = Rc::<Told>::default();
         let raw = Owned::new(ghostty_terminal_free, |raw| {
             ghostty_terminal_new(None, raw, columns, rows)
         })?;
-        let told = Rc::<Told>::default();
         let terminal = raw.as_ptr();
         GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES.set(terminal, history_bytes)?;
         GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT.set(terminal, 0)?;
@@ -80,8 +80,8 @@ impl Terminal {
         let on_shell_mark = on_shell_mark as OnShellMark;
         GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT.call(terminal, on_shell_mark as *mut OnShellMark)?;
         Ok(Self {
-            raw,
             told,
+            raw,
             drawn: Owned::new(ghostty_render_state_free, |raw| {
                 ghostty_render_state_new(None, raw)
             })?,
