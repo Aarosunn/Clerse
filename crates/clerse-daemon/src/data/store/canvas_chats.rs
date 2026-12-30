@@ -1,3 +1,4 @@
+use super::wipe::WIPED_WITH_WINDOW;
 use super::{DbResult, Store, now_ms};
 use clerse_protocol::{CanvasChat, CanvasChats, NodeId, ProjectId};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -71,12 +72,17 @@ impl Store {
     pub(crate) fn set_places(&self, project: ProjectId, stand: &[CanvasChat]) -> DbResult<()> {
         let mut db = self.db();
         let tx = db.transaction()?;
-        tx.execute(
+        let free = format!(
             "UPDATE canvas_chats SET number = NULL, place = NULL
-             WHERE project_id = ?1 AND place IS NOT NULL",
-            [project],
-        )?;
+             WHERE project_id = ?1 AND place IS NOT NULL AND chat_id NOT IN ({WIPED_WITH_WINDOW})"
+        );
+        tx.execute(&free, [project])?;
         for c in stand {
+            tx.execute(
+                "UPDATE canvas_chats SET number = NULL, place = NULL
+                 WHERE project_id = ?1 AND (number = ?2 OR place = ?3)",
+                params![project, c.number, c.place],
+            )?;
             tx.execute(
                 "INSERT INTO canvas_chats (chat_id, project_id, used_at, number, place)
                  VALUES (?1, ?2, ?3, ?4, ?5)
@@ -86,6 +92,14 @@ impl Store {
             )?;
         }
         tx.commit()
+    }
+
+    pub(crate) fn give_up_place(&self, chat: NodeId) -> DbResult<()> {
+        self.db().execute(
+            "UPDATE canvas_chats SET number = NULL, place = NULL WHERE chat_id = ?1",
+            [chat],
+        )?;
+        Ok(())
     }
 
     pub(crate) fn pin_on_canvas(&self, chat: NodeId, pinned: bool) -> DbResult<()> {

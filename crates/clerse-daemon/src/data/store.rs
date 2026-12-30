@@ -65,7 +65,7 @@ pub(crate) use sessions::{Added, Opened, OurLabels, SessionEnd};
 use settings::mark_head_on;
 pub(crate) use shells::ShellEnd;
 use tokio::sync::Notify;
-pub(crate) use wipe::Moved;
+pub(crate) use wipe::{CANVAS_LAYOUT, Leaves, MAX_SECTIONS, Moved};
 
 const SCHEMA_WHOSE_LOG_QUOTES_NO_CHAT: usize = 12;
 

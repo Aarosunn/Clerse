@@ -27,7 +27,7 @@ fn chat() -> (tempfile::TempDir, Arc<App>, [NodeId; 2]) {
 #[test]
 fn undo_is_refused_while_a_reply_starts_in_the_new_chat() {
     let (_dir, app, [head, _]) = chat();
-    let Wiped { wipe_id, heir_id } = wipe(&app, head).unwrap();
+    let Wiped { wipe_id, heir_id } = wipe(&app, head, true).unwrap();
     let slot = app.claim_turn(Some(heir_id), 1).unwrap();
     assert_eq!(unwipe(&app, wipe_id).unwrap_err().code, ErrorCode::Busy);
     assert_eq!(list(&app).unwrap().len(), 1);

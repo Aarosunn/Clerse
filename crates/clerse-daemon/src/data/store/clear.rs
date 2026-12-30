@@ -5,6 +5,7 @@ use super::attempts::attempts_on;
 use super::plans::plan_shown_in;
 use super::purge::{sessions_of_unanswered_branches, sessions_of_waiting_wipes};
 use super::views::{bind_to_plan, cards_without_steps, count_new_items};
+use super::wipe::waits_without_window;
 use super::{DbResult, Store, canvas_chats, chat_of, is_hidden_db, repos, save_node_on};
 use clerse_protocol::{AccountId, Driver, Node, NodeId, NodeStatus, Role, ViewId};
 use rusqlite::{Connection, params};
@@ -120,7 +121,8 @@ impl Store {
         id: NodeId,
         cleared: NodeId,
     ) -> DbResult<Vec<Node>> {
-        if is_hidden_db(tx, id)? {
+        let is_hidden = is_hidden_db(tx, id)?;
+        if is_hidden && !waits_without_window(tx, id)? {
             return Ok(vec![]);
         }
         let attempts = attempts_on(tx, id)?;
@@ -144,6 +146,9 @@ impl Store {
         canvas_chats::stays_beside(tx, id, left)?;
         repos::copy_on(tx, left, id)?;
         refile_started_on(tx, left)?;
+        if is_hidden {
+            return Ok(vec![]);
+        }
         (attempts.into_iter())
             .map(|a| self.node_on(tx, a))
             .collect()

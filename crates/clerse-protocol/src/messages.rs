@@ -503,7 +503,11 @@ pub enum Call {
     #[serde(rename = "chat.clear")]
     ChatClear { node_id: NodeId },
     #[serde(rename = "chat.wipe")]
-    ChatWipe { node_id: NodeId },
+    ChatWipe {
+        node_id: NodeId,
+        #[serde(default = "yes", skip_serializing_if = "is_yes")]
+        keep_window: bool,
+    },
     #[serde(rename = "chat.unwipe")]
     ChatUnwipe { wipe_id: WipeId },
     #[serde(rename = "wipe.list")]
@@ -529,6 +533,14 @@ pub enum Call {
     SessionLine { node_id: NodeId },
     #[serde(rename = "session.elsewhere")]
     SessionElsewhere { node_id: NodeId },
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_yes(value: &bool) -> bool {
+    *value
 }
 
 fn default_cost_days() -> u32 {

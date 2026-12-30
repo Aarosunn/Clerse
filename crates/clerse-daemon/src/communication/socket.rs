@@ -1,5 +1,6 @@
 use super::door;
 use crate::control::permissions;
+use crate::data::store::{CANVAS_LAYOUT, MAX_SECTIONS, now_ms};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::pool::Pool;
 use crate::execution::start;
@@ -800,10 +801,13 @@ fn answer(
             });
             None
         }
-        Call::ChatWipe { node_id } => {
+        Call::ChatWipe {
+            node_id,
+            keep_window,
+        } => {
             let look = wipe::look(app.clone(), node_id);
             spawn_late(app, id, late, look, move |app, ()| {
-                to_value(wipe::wipe(app, node_id)?)
+                to_value(wipe::wipe(app, node_id, keep_window)?)
             });
             None
         }
@@ -893,8 +897,8 @@ fn say_repos(
 
 fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {
     let bad = |m: &str| Err(bad_request(m));
-    if l.sections.len() > 4096 {
-        return bad("at most 4096 sections");
+    if l.sections.len() > MAX_SECTIONS {
+        return bad(&format!("at most {MAX_SECTIONS} sections"));
     }
     if let Some(c) = l.camera
         && !(c.x.is_finite() && c.y.is_finite() && c.zoom.is_finite() && c.zoom > 0.0)
@@ -1065,22 +1069,15 @@ fn canvas_set(
         Some(_) => {}
         None => drop(read_layout(app, project)?),
     }
-    let layout = to_value(layout)?;
-    (app.store
-        .set_setting(&format!("project:{project}"), CANVAS, &layout))
-    .map_err(internal)?;
+    (app.store.set_canvas_layout(project, layout)).map_err(internal)?;
     *times += 1;
     sub.canvases_seen.insert(project, *times);
     Ok(())
 }
 
-const CANVAS: &str = "canvas_layout";
-
 fn read_layout(app: &App, project: ProjectId) -> Result<CanvasLayout, RpcError> {
-    let scope = format!("project:{project}");
-    let v = app.store.get_setting(&scope, CANVAS).map_err(internal)?;
-    let layout = v
-        .and_then(|v| serde_json::from_value::<CanvasLayout>(v).ok())
+    let stored = app.store.canvas_layout(project).map_err(internal)?;
+    let layout = stored
         .map(|mut l| {
             l.one_place(&[]);
             l
@@ -1091,7 +1088,7 @@ fn read_layout(app: &App, project: ProjectId) -> Result<CanvasLayout, RpcError> 
     }
     if (app
         .store
-        .set_setting_aside(&scope, CANVAS, crate::data::store::now_ms()))
+        .set_setting_aside(&format!("project:{project}"), CANVAS_LAYOUT, now_ms()))
     .map_err(internal)?
     {
         eprintln!("clerse-daemon: the canvas of workspace {project} does not read: kept beside");
