@@ -1,9 +1,10 @@
-//! What a shell prints, read by Ghostty's terminal engine.
-
 mod engine;
 
+use engine::Terminal;
 pub use engine::{EngineError, Size};
 
-pub fn screen_text(_size: Size, _printed: &[u8]) -> Result<String, EngineError> {
-    Ok(String::new())
+pub fn screen_text(size: Size, printed: &[u8]) -> Result<String, EngineError> {
+    let mut terminal = Terminal::without_scrollback(size)?;
+    terminal.write(printed);
+    terminal.text()
 }

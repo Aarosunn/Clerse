@@ -4,6 +4,9 @@ edition = "2024"
 license = "MIT"
 publish = false
 
+[build-dependencies]
+sha2 = "0.11"
+
 [lints.rust]
 redundant_lifetimes = "warn"
 trivial_numeric_casts = "warn"
