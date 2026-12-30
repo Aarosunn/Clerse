@@ -2,6 +2,7 @@ use crate::harness::{
     Client, Env, command_gone, give_command, init_line, last_stdin, result_line, setting, sid_of,
     spawns, tool_result_line,
 };
+use crate::messages::{is_told_but_not_followed, last_message, typed_into_the_cli};
 use crate::sessions::{fake_pids, is_dead, until};
 use clerse_protocol::{EndReason, Event, Node, NodeStatus, Shell, ShellStatus};
 use serde_json::{Value, json};
@@ -490,4 +491,31 @@ async fn a_shell_goes_on_after_a_stop_and_ends_with_the_daemon() {
     let after = shells(&mut c, a1).await;
     assert_eq!(after[0].status, ShellStatus::Stopped);
     assert!(after[0].ended_at.is_some());
+}
+
+#[tokio::test]
+async fn an_at_path_that_a_command_printed_is_not_followed() {
+    let env = env(&["b1"], "resume", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "start one").await;
+    let id = shells(&mut c, a1).await[0].id;
+    std::fs::write(env.dir.path().join("b1.output"), "look at @/x/y").unwrap();
+    end(&env, "b1", 0);
+    becomes(&mut c, id, ShellStatus::Done).await;
+    c.call("shell.tell", json!({"shell_id": id})).await;
+    let nodes = c.nodes(pid).await;
+    let report = (nodes.iter()).find(|n| n.content.shell_id == Some(id));
+    let report = report.unwrap().id;
+    let reply = nodes.iter().find(|n| n.parent_id == Some(report));
+    c.finished(reply.unwrap().id).await;
+    is_told_but_not_followed(&last_message(&env), "look at @/x/y");
+
+    c.resent(json!({"node_id": report})).await;
+    is_told_but_not_followed(&last_message(&env), "look at @/x/y");
+
+    let edit = json!({"node_id": report, "prompt": "I read @/x/y"});
+    c.resent(edit).await;
+    let typed = typed_into_the_cli(&env);
+    assert!(typed.ends_with("I read @/x/y"), "{typed}");
 }
