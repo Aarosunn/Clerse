@@ -686,17 +686,21 @@ impl Undo {
         st.done.last()
     }
 
+    fn entry_mut(&mut self, id: u64) -> Option<&mut Entry> {
+        let stacks = self.stacks.values_mut();
+        let mut all = stacks.flat_map(|st| st.done.iter_mut().chain(&mut st.undone));
+        all.find(|e| e.id == id)
+    }
+
     pub fn amend(&mut self, id: u64, undo: Vec<Call>) {
-        for st in self.stacks.values_mut() {
-            if let Some(e) = st
-                .done
-                .iter_mut()
-                .chain(st.undone.iter_mut())
-                .find(|e| e.id == id)
-            {
-                e.undo = undo;
-                return;
-            }
+        if let Some(e) = self.entry_mut(id) {
+            e.undo = undo;
+        }
+    }
+
+    pub fn rename(&mut self, id: u64, label: &str) {
+        if let Some(e) = self.entry_mut(id) {
+            e.label = label.into();
         }
     }
 

@@ -920,5 +920,50 @@ pub const BTW_EYE: f32 = 9.;
 pub const BTW_EYE_RADIUS: f32 = 2.5;
 pub const TYPE_TOOL_PANEL_TARGET: f32 = 12.;
 
+pub const TERMINAL_BG: u32 = SHELL_SURFACE.claude;
+pub const TERMINAL_TEXT: u32 = SHELL_TEXT;
+pub const TERMINAL_DIM: u32 = SHELL_NEWS;
+pub const TERMINAL_SELECTION_A: u32 = 0xF1E3C838;
+pub const TERMINAL_ITALIC_ALPHA: f32 = 0.75;
+pub const TERMINAL_COLOURS: [u32; 16] = [
+    0x262422,
+    0xE07A5F,
+    0x9DB38C,
+    0xD7A65F,
+    0x8FA7BC,
+    0xD99A73,
+    0x86B3A9,
+    TERMINAL_TEXT,
+    TERMINAL_DIM,
+    0xED9B84,
+    0xB7CBA7,
+    0xE7C187,
+    0xAFC3D4,
+    0xE8B797,
+    0xA6CCC3,
+    0xECEBE7,
+];
+pub const TYPE_TERMINAL: f32 = 13.;
+pub const TERMINAL_ROW_H: f32 = 20.;
+pub const TERMINAL_PAD_X: f32 = 14.;
+pub const TERMINAL_PAD_Y: f32 = 10.;
+pub const TERMINAL_CURSOR_W: f32 = 2.;
+
+pub fn terminal_colour(n: u8) -> u32 {
+    let channels = |r: u32, g: u32, b: u32| r << 16 | g << 8 | b;
+    match n {
+        0..16 => TERMINAL_COLOURS[usize::from(n)],
+        16..232 => {
+            let n = u32::from(n) - 16;
+            let step = |s: u32| if s == 0 { 0 } else { 55 + 40 * s };
+            channels(step(n / 36), step(n / 6 % 6), step(n % 6))
+        }
+        232.. => {
+            let grey = 8 + 10 * (u32::from(n) - 232);
+            channels(grey, grey, grey)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;
