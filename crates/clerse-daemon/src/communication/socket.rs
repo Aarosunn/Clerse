@@ -764,11 +764,12 @@ fn answer(
         }
         Call::ProjectFiles {
             project_id,
+            node_id,
             query,
             limit,
         } => {
             spawn_async_response(app, id, late, async move {
-                files::list(&app_c, project_id, query, limit)
+                files::list(&app_c, project_id, node_id, query, limit)
                     .await
                     .and_then(to_value)
             });

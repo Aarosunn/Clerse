@@ -8,6 +8,7 @@ use crate::records::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Request {
@@ -516,6 +517,8 @@ pub enum Call {
     #[serde(rename = "project.files")]
     ProjectFiles {
         project_id: ProjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node_id: Option<NodeId>,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         query: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -594,9 +597,11 @@ pub struct ChatCleared {
     pub session_epoch: u32,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectFiles {
     pub files: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub paths: BTreeMap<u32, String>,
     #[serde(default)]
     pub truncated: bool,
 }

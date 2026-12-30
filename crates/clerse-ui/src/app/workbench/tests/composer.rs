@@ -2020,6 +2020,7 @@ fn only_the_last_keystrokes_pause_asks_for_files(cx: &mut TestAppContext) {
         sent(&wb, cx),
         vec![Call::ProjectFiles {
             project_id: 1,
+            node_id: Some(1),
             query: "c".into(),
             limit: Some(50),
         }]
@@ -2054,6 +2055,7 @@ fn an_at_word_asks_for_files_after_a_pause_lists_them_in_order_and_a_pick_writes
     let answer = |cx: &mut VisualTestContext, q: &str, files: &[&str]| {
         let ask = Call::ProjectFiles {
             project_id: 1,
+            node_id: Some(1),
             query: q.into(),
             limit: Some(50),
         };
@@ -2076,6 +2078,7 @@ fn an_at_word_asks_for_files_after_a_pause_lists_them_in_order_and_a_pick_writes
     cx.run_until_parked();
     let ask = |q: &str| Call::ProjectFiles {
         project_id: 1,
+        node_id: Some(1),
         query: q.into(),
         limit: Some(50),
     };

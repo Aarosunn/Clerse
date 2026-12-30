@@ -16,6 +16,7 @@ fn answers(wb: &Entity<Workbench>, cx: &mut VisualTestContext, q: &str, n: usize
 fn answered(wb: &Entity<Workbench>, cx: &mut VisualTestContext, q: &str, answer: Value) {
     let ask = Call::ProjectFiles {
         project_id: 1,
+        node_id: Some(1),
         query: q.into(),
         limit: Some(crate::chat::mention::LIMIT),
     };
