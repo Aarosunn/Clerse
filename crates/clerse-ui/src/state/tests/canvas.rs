@@ -584,3 +584,16 @@ fn after_a_reconnect_the_closed_chats_are_counted_from_the_new_nodes() {
     m.canvas_requests();
     assert_eq!(m.status, SEVEN_CLOSED);
 }
+
+#[test]
+fn a_canvas_read_before_its_nodes_waits_for_them_to_count_the_closed_chats() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = opened(&dir.path().join("ui-prefs.json"), 4, 7);
+    let nodes = switched_away_and_back(&mut m);
+    m.on_response(&Call::CanvasChats { project_id: 1 }, Ok(json!(full())));
+    m.canvas_requests();
+    assert_eq!(m.status, "");
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    m.canvas_requests();
+    assert_eq!(m.status, SEVEN_CLOSED);
+}
