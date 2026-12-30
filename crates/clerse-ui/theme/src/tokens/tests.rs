@@ -308,3 +308,39 @@ fn u_is_rems_of_16() {
     assert_eq!(u(16.0), rems(1.0));
     assert_eq!(u(8.0), rems(0.5));
 }
+
+#[test]
+fn a_terminal_has_the_colours_of_the_drawing_and_takes_the_others_as_asked() {
+    let css = include_str!("../../../../../docs/artifact/versions/v3/term.css");
+    let drawn = [
+        (TERMINAL_BG, "background: #"),
+        (
+            TERMINAL_TEXT,
+            "overflow: hidden; pointer-events: auto; background: #121110; color: #",
+        ),
+        (TERMINAL_COLOURS[1], ".t-r { color: #"),
+        (TERMINAL_COLOURS[2], ".t-g { color: #"),
+        (TERMINAL_COLOURS[3], ".t-y { color: #"),
+        (TERMINAL_COLOURS[4], ".t-b { color: #"),
+        (TERMINAL_COLOURS[5], ".t-m { color: #"),
+        (TERMINAL_COLOURS[8], ".t-d { color: #"),
+        (TERMINAL_COLOURS[15], ".t-w { color: #"),
+        (TERMINAL_DIM, "border: 1px solid #"),
+    ];
+    for (colour, before) in drawn {
+        assert!(css.contains(&format!("{before}{colour:06X}")), "{before}");
+    }
+    let asked = [
+        (3, TERMINAL_COLOURS[3]),
+        (16, 0x000000),
+        (21, 0x0000FF),
+        (67, 0x5F87AF),
+        (196, 0xFF0000),
+        (231, 0xFFFFFF),
+        (232, 0x080808),
+        (255, 0xEEEEEE),
+    ];
+    for (n, colour) in asked {
+        assert_eq!(terminal_colour(n), colour, "colour {n}");
+    }
+}

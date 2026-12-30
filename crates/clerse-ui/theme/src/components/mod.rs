@@ -55,6 +55,7 @@ mod suggest;
 mod switch_button;
 mod tab;
 mod tab_row;
+mod terminal_screen;
 mod thin_scroll;
 mod tools_panel;
 mod tooltip;
