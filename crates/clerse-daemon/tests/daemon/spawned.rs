@@ -19,6 +19,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::time::timeout;
 
+mod notes;
+
 const LIMIT: Duration = Duration::from_secs(30);
 pub(crate) const HOLD: &str = "FAKE_CLAUDE_HOLD=1";
 
@@ -1131,6 +1133,15 @@ async fn holds(c: &mut Client, node: i64) -> Holds {
     assert_eq!((ask.node_id, ask.agent_id), (reply, None));
     Holds {
         reply,
+        request: ask.request_id,
+    }
+}
+
+async fn reply_that_holds(c: &mut Client) -> Holds {
+    let ask = c.control_request().await;
+    assert_eq!(ask.agent_id, None);
+    Holds {
+        reply: ask.node_id,
         request: ask.request_id,
     }
 }

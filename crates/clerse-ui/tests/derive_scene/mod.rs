@@ -1,6 +1,6 @@
 use clerse_protocol::{
     Call, Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
-    Project, Role, ToolCall, ToolPermission,
+    Project, Role, ToolCall, ToolPermission, Writer, WrittenBy,
 };
 use clerse_ui::canvas::scene::DiffBanner;
 use clerse_ui::canvas::scene::*;

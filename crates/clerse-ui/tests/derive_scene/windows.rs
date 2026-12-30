@@ -583,3 +583,44 @@ fn a_renamed_branch_shows_everywhere_and_a_root_chat_renames_through_the_daemon(
     assert_eq!(d.title_key[&7], TitleKey::Chat(7));
     assert_eq!(d.title_key[&5], TitleKey::Branch(5));
 }
+
+#[test]
+fn what_clerse_wrote_is_not_drawn_as_your_words() {
+    let by_clerse = |id, parent| {
+        let mut n = node(id, parent, Role::User, "Agent 3 (\"Count\") is done.");
+        n.content.written_by = Some(WrittenBy {
+            writer: Writer::Clerse,
+            chat: None,
+            reply: None,
+        });
+        n
+    };
+    let branch = [b(7, Some(2)), a(8, 7), by_clerse(9, Some(8)), a(10, 9)];
+    let mut nodes = chain();
+    nodes.extend([by_clerse(5, Some(4)), a(6, 5)]);
+    nodes.extend(branch);
+    let mut m = model(nodes);
+    let d = run(&m, &UiState::default());
+    let shown = |win| -> Vec<NodeId> {
+        let rows = 0..items(&d, win).len();
+        rows.map(|row| d.node_of_item[&(win, row)]).collect()
+    };
+    assert_eq!((shown(1), shown(7)), (vec![1, 2, 3, 4, 6], vec![7, 8, 10]));
+    assert_eq!(win(&d, 1).title, "prompt 1");
+    let about = win(&d, 7).about.as_ref().unwrap();
+    assert_eq!(about.text, "Working on: prompt 7");
+
+    m.select(Some(4));
+    m.key("j");
+    assert_eq!(
+        m.selected,
+        Some(6),
+        "its reply can be picked, the note cannot"
+    );
+    m.key("k");
+    assert_eq!(m.selected, Some(4));
+
+    let first = [by_clerse(1, None), a(2, 1), u(3, Some(2)), a(4, 3)];
+    let d = run(&model(first.into()), &UiState::default());
+    assert_eq!(win(&d, 1).title, "prompt 3");
+}
