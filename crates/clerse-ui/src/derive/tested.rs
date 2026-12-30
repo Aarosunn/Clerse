@@ -2,6 +2,7 @@
 //! doubt the line says nothing of it: the command has to be one that runs tests ([`runs_tests`]),
 //! and the counts come from the end summary of a tool we know, read as a whole line of its form.
 
+use super::command::{PartKind, split};
 use super::*;
 use clerse_protocol::CUT_MARK;
 use std::cell::RefCell;
@@ -92,17 +93,22 @@ fn parts_of(command: &str) -> Vec<Vec<&str>> {
     {
         command = script.trim().trim_matches(['\'', '"']);
     }
-    let mut quote = None;
-    let apart = |c: char| {
-        match quote {
-            Some(q) if q == c => quote = None,
-            None if matches!(c, '\'' | '"') => quote = Some(c),
+    use PartKind::{Argument, Command, Flag, Quoted, Variable};
+    let parts = split(command).parts;
+    let mut commands = vec![None; parts.len()];
+    for (index, part) in parts.into_iter().enumerate() {
+        let word = &command[part.at];
+        match (part.kind, part.of_command) {
+            (Command, _) => commands[index] = Some(vec![word.trim_matches(['\'', '"'])]),
+            (Argument | Flag | Quoted | Variable, Some(owner)) => {
+                if let Some(words) = &mut commands[owner] {
+                    words.push(word);
+                }
+            }
             _ => {}
         }
-        quote.is_none() && matches!(c, '&' | '|' | ';' | '\n' | '(' | ')')
-    };
-    let parts = command.split(apart);
-    parts.map(|p| p.split_whitespace().collect()).collect()
+    }
+    commands.into_iter().flatten().collect()
 }
 
 fn name_of(word: &str) -> &str {
