@@ -347,6 +347,16 @@ impl Model {
         }
     }
 
+    pub(super) fn folder_forgets(&mut self, gone: &erase::Parts) {
+        let mut asks = std::mem::take(&mut self.folder_asks);
+        for ask in asks.values_mut() {
+            let of_gone = |k: &Kept| self.waits_at(&k.call).is_some_and(|node| gone.has(node));
+            ask.kept.retain(|k| !of_gone(k));
+            ask.added.retain(|a| !gone.has(a.node));
+        }
+        self.folder_asks = asks;
+    }
+
     pub(super) fn folder_kept(&self) -> impl Iterator<Item = &Call> {
         let kept = self.folder_asks.values().flat_map(|ask| &ask.kept);
         kept.map(|k| &k.call)

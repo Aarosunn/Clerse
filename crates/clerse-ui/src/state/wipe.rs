@@ -1,7 +1,7 @@
 use super::*;
 use crate::canvas::scene::WinId;
-use crate::chat::slash::WIPE;
 use crate::chat::slash::sessions::{OtherChat, OtherChats};
+use crate::chat::slash::{WIPE, WIPE_NOW};
 use crate::derive::NO_CHAT;
 use crate::undo::Carried;
 use clerse_protocol::{Agent, Shell, WaitingWipe, WipeId, Wiped};
@@ -9,13 +9,14 @@ use std::collections::VecDeque;
 
 const GONE_FOR_GOOD: &str = "wiped: gone for good in 24 hours";
 const WIPE_OF_UNKNOWN: &str = "wipe";
+const NOT_KNOWN_YET: &str = "it is not known yet whether this chat is erased";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Wipe {
-    id: WipeId,
-    project: ProjectId,
-    chat: NodeId,
-    heir: NodeId,
+pub(super) struct Wipe {
+    pub id: WipeId,
+    pub project: ProjectId,
+    pub chat: NodeId,
+    pub heir: NodeId,
 }
 
 #[derive(Debug)]
@@ -35,7 +36,7 @@ enum By {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Came {
+pub(super) enum Came {
     Nothing,
     Answer,
     Event,
@@ -161,11 +162,7 @@ impl Wipe {
     fn is_asked_by(&self, call: &Call, undone: bool) -> bool {
         match call {
             Call::ChatUnwipe { wipe_id } => undone && *wipe_id == self.id,
-            Call::ChatWipe {
-                node_id,
-                now: false,
-                ..
-            } => !undone && *node_id == self.chat,
+            Call::ChatWipe { node_id, .. } => !undone && *node_id == self.chat,
             _ => false,
         }
     }
@@ -179,7 +176,21 @@ fn wipe_of(node_id: NodeId, keep_window: bool) -> Call {
     }
 }
 
-fn own_copies(ran_on: &BTreeSet<Driver>) -> &'static str {
+pub(crate) fn label_of_wipes(chats: usize) -> String {
+    match chats {
+        1 => WIPE_OF_UNKNOWN.into(),
+        all => format!("wipe {all} chats"),
+    }
+}
+
+fn command_of(now: bool) -> &'static str {
+    match now {
+        true => WIPE_NOW,
+        false => WIPE,
+    }
+}
+
+pub(super) fn own_copies(ran_on: &BTreeSet<Driver>) -> &'static str {
     let on = |driver| ran_on.contains(&driver);
     match (on(Driver::Codex), on(Driver::Antigravity)) {
         (true, true) => ". Codex and Antigravity keep their own copies",
@@ -253,13 +264,23 @@ impl Model {
         }
     }
 
-    pub(crate) fn wipe(&mut self, win: NodeId) -> Vec<Call> {
+    pub(crate) fn wipe(&mut self, win: NodeId, now: bool) -> Vec<Call> {
         let head = self.own_line(win).map(|l| l.head);
         let Some(node_id) = head.filter(|head| !self.wipe_waits(*head)) else {
+            if head.is_some_and(|head| self.is_looked_up(head)) {
+                self.notice(NOT_KNOWN_YET.into());
+            }
             return vec![];
         };
-        let calls = vec![wipe_of(node_id, true)];
+        let calls = vec![Call::ChatWipe {
+            node_id,
+            keep_window: true,
+            now,
+        }];
         self.wipe_goes_out(&calls, &By::Own);
+        if let Some(project) = self.project.filter(|_| now) {
+            self.erase_goes_out(project, node_id);
+        }
         calls
     }
 
@@ -412,7 +433,7 @@ impl Model {
         }
         let label = match &go.done[..] {
             [(one, _)] => one.label.into(),
-            all => format!("wipe {} chats", all.len()),
+            all => label_of_wipes(all.len()),
         };
         match go.step {
             Some(step) if undo.is_empty() => self.undo.drop_entry(step),
@@ -455,7 +476,7 @@ impl Model {
         std::mem::take(&mut self.wipes.others_refused)
     }
 
-    fn say_wiped(&mut self, words: String, scope: Option<NodeId>) {
+    pub(super) fn say_wiped(&mut self, words: String, scope: Option<NodeId>) {
         self.wipes.said.clone_from(&words);
         self.status = words;
         self.scope_status(scope);
@@ -501,13 +522,16 @@ impl Model {
         let Wipes { out, open, gos, .. } = &self.wipes;
         out.iter().any(|o| o.head == Some(head))
             || open.iter().any(|r| r.numbers().from == head)
+            || self.is_looked_up(head)
+            || self.has_erased(head)
             || (gos.iter().flat_map(|g| &g.left)).any(|t| t.chat == head)
     }
 
     pub(crate) fn window_is_wiped(&self, node: NodeId) -> bool {
         let Wipes { out, open, .. } = &self.wipes;
-        let any = !out.is_empty() || !open.is_empty();
-        any && (self.own_line(node)).is_some_and(|l| self.wipe_waits(l.head))
+        let any = !out.is_empty() || !open.is_empty() || self.erases_or_did();
+        let waits = || (self.own_line(node)).is_some_and(|l| self.wipe_waits(l.head));
+        any && (self.is_looked_up(node) || waits())
     }
 
     pub(crate) fn wipe_is_read(&self) -> bool {
@@ -517,6 +541,7 @@ impl Model {
     pub(super) fn wipe_unsettled(&self) -> bool {
         let mut out = self.wipes.out.iter();
         !self.wipe_is_read()
+            || self.looks_up_a_wipe()
             || out.any(|o| Some(o.project) == self.project)
             || (self.wipes.gos.iter()).any(|g| Some(g.project) == self.project)
     }
@@ -526,10 +551,13 @@ impl Model {
     }
 
     pub(super) fn wipe_refused(&mut self, call: &Call, e: &RpcError) -> bool {
+        if let Call::ChatWipe { node_id, .. } = call {
+            self.wipe_not_done(*node_id);
+        }
         match (call, self.wipe_over(call).map(|out| out.by)) {
-            (Call::ChatWipe { node_id, .. }, Some(By::Own)) => {
+            (Call::ChatWipe { node_id, now, .. }, Some(By::Own)) => {
                 self.wipes.refused = Some((*node_id, sentence(&e.message)));
-                self.returned.push((*node_id, WIPE.into()));
+                self.returned.push((*node_id, command_of(*now).into()));
                 true
             }
             (_, Some(By::Go(target))) => {
@@ -544,10 +572,14 @@ impl Model {
     }
 
     pub(super) fn wipe_back(&mut self, call: &Call) {
-        if let (Call::ChatWipe { node_id, .. }, Some(Out { by: By::Own, .. })) =
-            (call, self.wipe_over(call))
-        {
-            self.returned.push((*node_id, WIPE.into()));
+        let Some(out) = self.wipe_over(call) else {
+            return;
+        };
+        if let Call::ChatWipe { node_id, now, .. } = call {
+            self.wipe_not_done(*node_id);
+            if matches!(out.by, By::Own) {
+                self.returned.push((*node_id, command_of(*now).into()));
+            }
         }
     }
 
@@ -555,14 +587,25 @@ impl Model {
         let Some(mut out) = self.wipe_over(call) else {
             return;
         };
-        if matches!(call, Call::ChatWipe { .. }) {
+        if let Call::ChatWipe { node_id, now, .. } = call {
             let Some(Wiped {
-                wipe_id, heir_id, ..
+                wipe_id,
+                heir_id,
+                erased,
             }) = parse(value)
             else {
+                self.wipe_not_told(*node_id);
                 return self.unread(call);
             };
+            let wipe = Wipe {
+                id: wipe_id,
+                project: out.project,
+                chat: *node_id,
+                heir: heir_id,
+            };
+            self.wipe_told(*node_id, wipe, erased);
             match (&out.by, self.wipes.gos.front_mut()) {
+                _ if *now => {}
                 (By::Go(target), Some(go)) => go.done.push((target.clone(), wipe_id)),
                 _ => self.wipe_is_a_step(&out, wipe_id, heir_id, carried),
             }
@@ -682,11 +725,33 @@ impl Model {
         }
     }
 
+    pub(super) fn wipe_waits_no_more(&mut self, erased: impl Fn(NodeId) -> bool) {
+        if let Some(waiting) = &mut self.wipes.waiting {
+            waiting.retain(|w| !erased(w.chat));
+        }
+    }
+
+    pub(super) fn wipes_that_left(
+        &self,
+        is_heir: impl Fn(NodeId) -> bool,
+    ) -> HashMap<WipeId, NodeId> {
+        let followed = self.wipes.followed.iter().map(|(w, _)| w);
+        let all = followed.chain(self.wipes.waiting.iter().flatten());
+        let left = all.filter(|w| is_heir(w.heir));
+        left.map(|w| (w.id, w.chat)).collect()
+    }
+
     pub(super) fn wipes_listed(&mut self, all: Vec<WaitingWipe>) {
         let all: Vec<Wipe> = all.into_iter().map(Wipe::from).collect();
         self.wipes.waiting = Some(all.clone());
+        self.wipes_tell(&all);
         self.follow_missed_wipes();
-        for w in all.iter().rev().filter(|w| Some(w.project) == self.project) {
+        if self.list_is_for_a_check() {
+            return;
+        }
+        let here = |w: &&Wipe| Some(w.project) == self.project && !self.has_erased(w.heir);
+        let here: Vec<Wipe> = all.iter().rev().filter(here).copied().collect();
+        for w in here {
             let redo = vec![wipe_of(w.chat, true)];
             let step = Entry::new(WIPE_OF_UNKNOWN, vec![w.unwipe()], redo);
             self.undo.put_below(Surface::Canvas(w.project), step);
@@ -700,7 +765,7 @@ impl Model {
         let here = |id| self.any_node(id).is_some();
         let followed = &self.wipes.followed;
         let is_new = |w: &&Wipe| followed.iter().all(|(f, _)| f.id != w.id);
-        let wiped = (waiting.iter())
+        let wiped = (waiting.iter().chain(self.erased_wipes()))
             .filter(|w| is_new(w) && here(w.heir) && !here(w.chat))
             .map(|w| (*w, Heir::Stands, false));
         let comes = |chat| here(chat) || waiting.iter().any(|w| w.chat == chat);
@@ -753,20 +818,31 @@ impl Model {
                 waiting.push(wipe);
             }
         }
+        let (mut ours, mut typed_here) = (None, false);
         let mut out = self.wipes.out.iter_mut();
         let asked = match out.find(|o| wipe.is_asked_by(&o.call, undone)) {
             Some(out) => {
+                ours = Some(out.came);
                 if out.came == Came::Nothing {
                     out.came = Came::Event;
                 }
+                typed_here = matches!(out.by, By::Own);
                 match out.by {
                     By::Go(_) => Asked::ByGo,
                     By::Own | By::Step => Asked::Here,
                 }
             }
-            None if (self.undo).takes_back(Surface::Canvas(project), &wipe.unwipe()) => Asked::Here,
+            None if (self.undo).takes_back(Surface::Canvas(project), &wipe.unwipe()) => {
+                ours = Some(Came::Answer);
+                Asked::Here
+            }
             None => Asked::Elsewhere,
         };
+        match undone {
+            true => self.wipe_undone(wipe),
+            false if self.wipe_is_heard(id) => {}
+            false => self.wipe_heard(wipe, ours, typed_here),
+        }
         (self.wipes.out).retain(|o| o.came != Came::Answer || !wipe.is_asked_by(&o.call, undone));
         if Some(project) != self.project || (!undone && self.wipe_is_heard(id)) {
             return self.go_on_wiping();
@@ -843,7 +919,9 @@ impl Model {
 
     pub(super) fn settle_wipes(&mut self) {
         let open = &self.wipes.open;
-        if open.is_empty() || open.iter().any(|r| !r.waits.is_empty()) {
+        let waits =
+            |r: &Rename| !r.waits.is_empty() || (!r.undone && self.is_looked_up(r.wipe.chat));
+        if open.is_empty() || open.iter().any(waits) {
             return;
         }
         let all = std::mem::take(&mut self.wipes.open);
@@ -922,6 +1000,9 @@ impl Model {
     }
 
     fn words_of_wipe(&self, r: &Rename, heir: Heir) -> String {
+        if let Some(said) = self.said_of_wiped(r.wipe.chat) {
+            return said;
+        }
         let what = match (heir, self.is_wiped_branch(r.wipe.chat)) {
             (Heir::Gone, _) => r.name.quoted(),
             (Heir::Stands, true) => "branch".into(),
@@ -993,6 +1074,7 @@ impl Model {
             }
             self.tell_refused(&go, None);
         }
+        self.checks_lost();
         (self.wipes.asked, self.wipes.waiting) = (false, None);
     }
 }

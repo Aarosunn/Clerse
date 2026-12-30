@@ -32,6 +32,9 @@ impl Model {
             return None;
         };
         let was_left = !self.chats_asked.remove(node_id);
+        if was_left && self.tells_whether_it_stands(*node_id, result) {
+            return Some(vec![]);
+        }
         let for_wipe = (was_left.then(|| self.read_for_wipe(call))).flatten();
         match result {
             _ if was_left && for_wipe.is_none() => Some(vec![]),

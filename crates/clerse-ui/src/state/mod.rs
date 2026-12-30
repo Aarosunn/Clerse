@@ -410,6 +410,7 @@ pub struct Model {
     pub(crate) coming: coming::AllComing,
     pub(crate) canvas: canvas::Canvas,
     wipes: wipe::Wipes,
+    erasing: erase::Erasing,
     repos: repos::Repos,
     shown_edits_out: Vec<(NodeId, String)>,
     pub(crate) shown_edits_back: Vec<(NodeId, String)>,
@@ -601,6 +602,7 @@ impl Model {
             coming: Default::default(),
             canvas: Default::default(),
             wipes: Default::default(),
+            erasing: Default::default(),
             repos: Default::default(),
             shown_edits_out: vec![],
             shown_edits_back: vec![],
@@ -1008,6 +1010,7 @@ pub(crate) mod coming;
 mod daemon;
 pub(crate) mod docked_turns;
 pub(crate) mod elsewhere;
+pub(crate) mod erase;
 pub(crate) mod files;
 mod fixes;
 mod folder;
