@@ -424,3 +424,35 @@ fn the_line_of_a_chat_that_left_goes_when_it_comes_back() {
     m.apply(stand(&[3, 6, 1, 2, 4]));
     assert_eq!(m.status, "");
 }
+
+const SEVEN_CLOSED: &str = "7 more chats are under Closed, behind the chat's name.";
+
+fn opened(prefs: &std::path::Path, on: NodeId, closed: NodeId) -> Model {
+    let mut m = model();
+    m.load_prefs(prefs.into());
+    let chats: Vec<_> = (1..=on).map(|id| (id, false)).collect();
+    m.on_response(
+        &Call::CanvasChats { project_id: 1 },
+        Ok(json!(canvas(&chats))),
+    );
+    let nodes: Vec<_> = (1..=on + closed)
+        .map(|id| {
+            let mut chat = named(id, &format!("Chat {id}"));
+            chat.content.off_canvas = id > on;
+            chat
+        })
+        .collect();
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    m.canvas_requests();
+    m
+}
+
+#[test]
+fn the_first_full_canvas_says_once_how_many_chats_are_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let prefs = dir.path().join("ui-prefs.json");
+    let m = opened(&prefs, 5, 7);
+    assert_eq!(m.status, SEVEN_CLOSED);
+    assert!(!m.status_is_error());
+    assert_ne!(opened(&prefs, 5, 7).status, SEVEN_CLOSED, "said before");
+}
