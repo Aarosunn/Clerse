@@ -1,14 +1,16 @@
 use crate::Size;
+use crate::before::Before;
 use std::collections::VecDeque;
 use std::fmt;
 
-const LINE_SOUGHT: usize = 4096;
+const LINE_SOUGHT: u64 = 4096;
 
 pub struct Kept {
     bytes: VecDeque<u8>,
     sizes: VecDeque<(u64, Size)>,
     limit: usize,
     next: u64,
+    before: Before,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -32,16 +34,25 @@ impl Kept {
             sizes: VecDeque::from([(0, Size { cols, rows })]),
             limit,
             next: 0,
+            before: Before::default(),
         }
     }
 
     pub fn add(&mut self, bytes: &[u8]) {
-        let cut = self.cut_for(bytes);
-        let held = self.bytes.len();
-        self.bytes.drain(..cut.min(held));
-        self.bytes.extend(&bytes[cut.saturating_sub(held)..]);
-        self.next += bytes.len() as u64;
-        self.forget_sizes();
+        let mut added = bytes;
+        let end = self.next + bytes.len() as u64;
+        let limit_at = end.saturating_sub(self.limit as u64);
+        if limit_at > 0 {
+            let too_many = limit_at.saturating_sub(self.first_held()) as usize;
+            self.drop_first(too_many, &mut added);
+            let sought = (limit_at + LINE_SOUGHT).saturating_sub(self.first_held()) as usize;
+            let coming = self.bytes.iter().chain(added).copied();
+            let more = (self.before.to_a_line(coming.clone().take(sought)))
+                .unwrap_or_else(|| self.before.to_a_place_to_cut(coming));
+            self.drop_first(more, &mut added);
+        }
+        self.bytes.extend(added);
+        self.next = end;
     }
 
     pub fn resized(&mut self, cols: u16, rows: u16) {
@@ -56,6 +67,11 @@ impl Kept {
         if self.sizes.back().is_none_or(|&(_, last)| last != size) {
             self.sizes.push_back((self.next, size));
         }
+        self.forget_sizes();
+    }
+
+    pub fn start(&self) -> Vec<u8> {
+        self.before.start()
     }
 
     pub fn since(&self, from: u64) -> Since {
@@ -89,22 +105,32 @@ impl Kept {
         self.bytes.is_empty()
     }
 
-    fn cut_for(&self, added: &[u8]) -> usize {
-        let excess = (self.bytes.len() + added.len()).saturating_sub(self.limit);
-        if excess == 0 {
-            return 0;
+    fn drop_first(&mut self, mut count: usize, added: &mut &[u8]) {
+        while count > 0 {
+            let at_this_size = match self.sizes.get(1) {
+                Some(&(end, _)) => count.min((end - self.first_held()) as usize),
+                None => count,
+            };
+            let held = at_this_size.min(self.bytes.len());
+            let (gone, rest) = added.split_at(at_this_size - held);
+            let (front, back) = self.bytes.as_slices();
+            let in_front = held.min(front.len());
+            for bytes in [&front[..in_front], &back[..held - in_front], gone] {
+                self.before.read(bytes);
+            }
+            self.bytes.drain(..held);
+            self.next += (at_this_size - held) as u64;
+            *added = rest;
+            count -= at_this_size;
+            self.forget_sizes();
         }
-        let from_the_byte_before = self.bytes.iter().chain(added).skip(excess - 1);
-        from_the_byte_before
-            .take(LINE_SOUGHT + 1)
-            .position(|&byte| byte == b'\n')
-            .map_or(excess, |line_feed| excess + line_feed)
     }
 
     fn forget_sizes(&mut self) {
         let first = self.first_held();
         while self.sizes.get(1).is_some_and(|&(start, _)| start <= first) {
             self.sizes.pop_front();
+            self.before.resized();
         }
     }
 
