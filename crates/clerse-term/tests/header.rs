@@ -27,6 +27,7 @@ fn sizes_and_offsets() -> Vec<(String, i64)> {
             found.push((format!("sizeof({name})"), size.parse().unwrap()));
         } else if let Some((field, declared)) = line.split_once(": ") {
             let (_, offset) = declared.split_once(" = ").unwrap();
+            let field = field.trim_start_matches("r#");
             let offset = offset.strip_suffix(',').unwrap();
             found.push((
                 format!("offsetof({name}, {field})"),
@@ -41,7 +42,9 @@ fn what_the_header_refuses(expected: &[(String, i64)], file: &str) -> Vec<String
     let checks = expected.iter().map(|(what, number)| {
         format!("_Static_assert((long long){what} == {number}, \"{what}\");\n")
     });
-    let program = "#include <stddef.h>\n#include <ghostty/vt.h>\n".to_owned();
+    let program = "#include <stddef.h>\n#include <ghostty/vt.h>\n\
+        #define ghostty_mode_new(value, ansi) ((value) | ((ansi) << 15))\n"
+        .to_owned();
     let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(file);
     std::fs::write(&file, program + &checks.collect::<String>()).unwrap();
     let compiler = Command::new("cc")

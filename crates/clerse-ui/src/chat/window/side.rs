@@ -117,11 +117,7 @@ impl ThreadWindow {
     pub(crate) fn to_end_label(&self) -> Option<String> {
         let newest = self.newest_line().filter(|_| !self.follow_tail)?;
         let fresh = newest.saturating_sub(self.read_to.unwrap_or(newest));
-        Some(match fresh {
-            0 => "\u{2193} Latest".to_string(),
-            1 => "\u{2193} 1 new line".to_string(),
-            n => format!("\u{2193} {n} new lines"),
-        })
+        Some(ui::to_end_label(fresh))
     }
 
     pub(super) fn to_end(&self) -> Option<AnyElement> {

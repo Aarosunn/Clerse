@@ -23,6 +23,29 @@ pub enum ViewsWinHit {
     Back,
 }
 
+struct WindowKind {
+    tab_keep: f32,
+    mark: fn(SideMark, bool) -> AnyElement,
+    add: &'static str,
+    minimise: &'static str,
+    close: &'static str,
+}
+
+const VIEWS: WindowKind = WindowKind {
+    tab_keep: VIEWS_WIN_TAB_KEEP,
+    mark: side_mark,
+    add: "Add a View",
+    minimise: "Minimise to a symbol at the section's top right",
+    close: "Close this window (u undoes)",
+};
+const TERMINALS: WindowKind = WindowKind {
+    tab_keep: TERMINALS_WIN_TAB_KEEP,
+    mark: terminal_mark,
+    add: "New terminal",
+    minimise: "Minimise",
+    close: "Close this terminal window (u undoes)",
+};
+
 type TabLaid = Box<dyn Fn(i64, Bounds<gpui::Pixels>, gpui::Pixels)>;
 
 type ViewsWinHandler = Rc<dyn Fn(ViewsWinHit, &mut Window, &mut App)>;
@@ -38,6 +61,9 @@ pub struct ViewsWindow {
     laid: Option<TabLaid>,
     field: Option<AnyElement>,
     menu: Option<AnyElement>,
+    kind: &'static WindowKind,
+    folded: bool,
+    running: bool,
     on: ViewsWinHandler,
 }
 
@@ -58,11 +84,26 @@ pub fn views_window(
         laid: None,
         field: None,
         menu: None,
+        kind: &VIEWS,
+        folded: false,
+        running: false,
         on: Rc::new(on),
     }
 }
 
 impl ViewsWindow {
+    pub fn terminals(mut self) -> Self {
+        self.kind = &TERMINALS;
+        self
+    }
+    pub fn folded(mut self, on: bool) -> Self {
+        self.folded = on;
+        self
+    }
+    pub fn running(mut self, on: bool) -> Self {
+        self.running = on;
+        self
+    }
     pub fn tabs(mut self, tabs: Vec<RowTab>) -> Self {
         self.tabs = tabs;
         self
@@ -93,6 +134,7 @@ fn lone_tab(
     w: f32,
     tone: TabTone,
     label: SharedString,
+    mark: Option<AnyElement>,
     field: Option<AnyElement>,
     on: ViewsWinHandler,
 ) -> impl IntoElement {
@@ -113,6 +155,8 @@ fn lone_tab(
                 .tile(true)
                 .pad_left(12.)
                 .pad_right(VIEWS_WIN_TAB_PAD_R)
+                .gap(6.)
+                .children(mark)
                 .child(field.unwrap_or_else(|| label.into_any_element())),
         )
         .cursor(gpui::CursorStyle::OpenHand)
@@ -171,21 +215,27 @@ fn button(
 impl RenderOnce for ViewsWindow {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (w, h) = self.size;
-        let tab_w = (w - VIEWS_WIN_TAB_KEEP).max(0.);
+        let tab_w = (w - self.kind.tab_keep).max(0.);
         let menu_open = self.menu.is_some();
-        let on = self.on;
-        let frame = div()
-            .absolute()
-            .left_0()
-            .top(u(TILE_TAB))
-            .w(u(w))
-            .h(u((h - TILE_TAB).max(0.)))
-            .bg(color(VIEWS_WIN_BG))
-            .border(u(VIEWS_WIN_BORDER_W))
-            .border_color(color(VIEWS_WIN_BORDER))
-            .rounded_tr(u(VIEWS_WIN_RADIUS))
-            .rounded_br(u(VIEWS_WIN_RADIUS))
-            .rounded_bl(u(VIEWS_WIN_RADIUS));
+        let (on, kind) = (self.on, self.kind);
+        let minimise = match self.folded {
+            true => "Bring it back",
+            false => kind.minimise,
+        };
+        let frame = div().absolute().left_0().top(u(TILE_TAB)).w(u(w));
+        let frame = match self.folded {
+            true => (frame.debug_selector(|| "views-win-line".to_string()))
+                .h(u(VIEWS_WIN_BORDER_W))
+                .bg(color(VIEWS_WIN_BORDER)),
+            false => frame
+                .h(u((h - TILE_TAB).max(0.)))
+                .bg(color(VIEWS_WIN_BG))
+                .border(u(VIEWS_WIN_BORDER_W))
+                .border_color(color(VIEWS_WIN_BORDER))
+                .rounded_tr(u(VIEWS_WIN_RADIUS))
+                .rounded_br(u(VIEWS_WIN_RADIUS))
+                .rounded_bl(u(VIEWS_WIN_RADIUS)),
+        };
         let id = ("views-win", self.id as usize);
         let tab = if self.tabs.len() > 1 {
             let (on, hold) = (on.clone(), on.clone());
@@ -201,6 +251,7 @@ impl RenderOnce for ViewsWindow {
             });
             let row = row
                 .free_end()
+                .marks(kind.mark)
                 .held(self.held)
                 .when_some(self.laid, TabRow::on_laid);
             div()
@@ -217,7 +268,8 @@ impl RenderOnce for ViewsWindow {
                 )
                 .into_any_element()
         } else {
-            lone_tab(tab_w, self.tone, self.label, self.field, on.clone()).into_any_element()
+            let mark = (self.running).then(|| (kind.mark)(SideMark::Running, false));
+            lone_tab(tab_w, self.tone, self.label, mark, self.field, on.clone()).into_any_element()
         };
         div()
             .id(id)
@@ -231,7 +283,7 @@ impl RenderOnce for ViewsWindow {
                 (Icon::Plus, 14.),
                 tab_w + 6.,
                 menu_open,
-                "Add a View",
+                kind.add,
                 ViewsWinHit::Add,
                 &on,
             ))
@@ -240,7 +292,7 @@ impl RenderOnce for ViewsWindow {
                 (Icon::Minus, 12.),
                 tab_w + 32.,
                 false,
-                "Minimise to a symbol at the section's top right",
+                minimise,
                 ViewsWinHit::Minimise,
                 &on,
             ))
@@ -249,7 +301,7 @@ impl RenderOnce for ViewsWindow {
                 (Icon::X, 12.),
                 tab_w + 58.,
                 false,
-                "Close this window (u undoes)",
+                kind.close,
                 ViewsWinHit::Close,
                 &on,
             ))
@@ -265,6 +317,12 @@ pub fn symbol_tip(name: &str, cards: usize) -> String {
     format!("{name} \u{b7} {cards} card{s}")
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SymbolOf {
+    Views,
+    Terminals { running: bool },
+}
+
 type SymbolHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 #[derive(IntoElement)]
@@ -273,6 +331,7 @@ pub struct ViewsSymbol {
     tip: SharedString,
     own: bool,
     dim: bool,
+    of: SymbolOf,
     on: SymbolHandler,
 }
 
@@ -286,6 +345,7 @@ pub fn views_symbol(
         tip: tip.into(),
         own: false,
         dim: false,
+        of: SymbolOf::Views,
         on: Rc::new(on),
     }
 }
@@ -297,6 +357,10 @@ impl ViewsSymbol {
     }
     pub fn dim(mut self, on: bool) -> Self {
         self.dim = on;
+        self
+    }
+    pub fn terminals(mut self, running: bool) -> Self {
+        self.of = SymbolOf::Terminals { running };
         self
     }
 }
@@ -358,6 +422,11 @@ impl RenderOnce for ViewsSymbol {
         } else {
             SYMBOL_FILL
         };
+        let glyph = match self.of {
+            SymbolOf::Views => Icon::ViewsWindow,
+            SymbolOf::Terminals { .. } => Icon::Terminals,
+        };
+        let running = self.of == SymbolOf::Terminals { running: true };
         let on = self.on;
         div()
             .id(group.clone())
@@ -386,8 +455,9 @@ impl RenderOnce for ViewsSymbol {
                     .rounded_full()
                     .bg(color(fill))
                     .group_hover(group, |s| s.bg(color(VIEWS_WIN_LABEL)))
-                    .child(icon(Icon::ViewsWindow, u(SYMBOL), color(SYMBOL_INK))),
+                    .child(icon(glyph, u(SYMBOL), color(SYMBOL_INK))),
             )
+            .children(running.then(run_badge))
             .child(tip)
     }
 }

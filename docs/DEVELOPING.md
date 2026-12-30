@@ -55,6 +55,16 @@ On 25 Dec 2026 a test of new drawing code hung the laptop's Intel chip, and the 
 
 `dev/scripts/test/gpu-guard.sh` checks all this without a chip. Not guarded: `tools/observe.sh` and `just run`, which open the app on your own desktop.
 
+## The words about commands
+
+`derive/command_words.rs` in `crates/clerse-ui` tells in one line what a part of a shell command does, without a network. Nothing in the app shows it yet.
+
+- Our own words are in `command_words/own.txt`, for the basic Unix commands and for gaps in the other list. Each flag was checked against its manual on Linux, except the two of `kubectl apply`. One that means something else on macOS is left out. A command that stands there without a `+` is told from there alone.
+- All others come from Fig's list (MIT, `theme/assets/commands.LICENSE`), packed into `theme/assets/commands.bin` by `dev/scripts/tools/pack-commands.py`.
+- Both are written alike: `names: text`, one space deeper for what belongs to the line above. `-n=` needs a value, `-i~` may have one attached, `-#` is a number, `'x` is a letter without a dash in the first word (`tar xzf`), and `i >install` has all that `install` has. What stands below `+git` in `own.txt` goes before Fig's words and does not replace the rest.
+- Fig does not say which flags have a value. `command_words/values.rs` does, for the commands whose flags people write in one (`-am`) or that start another program (`docker run`). It must name every letter with a value: `-XPOST` would be read as five flags otherwise.
+- What neither knows stays unsaid, and so do the words of a program that another one starts: the `-l` in `docker run image ls -l`.
+
 ## The terminal engine
 
 `crates/clerse-term` links `libghostty-vt` 1.1.0, a C library written in Zig. It is not part of the workspace, because GitHub's machines have no Zig: `cargo build` and `just check` leave it out. It needs [Zig](https://ziglang.org/download/) 0.17.x in `PATH`, and `curl` and `tar`.
@@ -66,8 +76,10 @@ cargo clippy --manifest-path crates/clerse-term/Cargo.toml --all-targets -- -D w
 
 - The first build fetches two archives (10 MB), compares them with the checksums in `build.rs`, and then compiles for a long time: Zig builds its own build program first. Later builds, of other profiles too, take the finished library and need neither Zig nor a network.
 - All of it lies in `ghostty-vt-<version>-<sum>/` of cargo's target folder, about 550 MB, most of it Zig's caches; `cargo clean` removes it. The sum is made from the checksums and the build options, so a change of either starts a new folder.
+- A machine need not build it: when `CLERSE_VT_LIBRARY` holds the absolute path of a ready `libghostty-vt.a`, `build.rs` takes that file and starts no Zig. It still fetches the source archive, for the headers. It is taken for x86_64 Linux with glibc only, and only with the sha256 `READY_SHA256` in `build.rs`; anything else stops the build.
+- That sha256 belongs to one file, not to the recipe: two builds of the same source can give different bytes. To make a new one, build without the variable in an empty target folder whose path may be public (the library holds it), run `dev/scripts/tools/pack-terminal-engine.sh <target>/ghostty-vt-*/libghostty-vt.a <folder>`, put the "sha256 unpacked" it prints into `READY_SHA256`, and hand on that very file.
 - The library uses what the machine's own glibc offers. Built with glibc 2.36 or newer, a program with it needs at least 2.36.
-- A new version: change `VERSION` and both checksums in `build.rs`, then run the tests: `tests/header.rs` compares every number, size and offset in `src/engine.rs` with the new headers. The functions declared at its end nobody compares: read them yourself.
+- A new version: change `VERSION` and both checksums in `build.rs`, make a new ready library (a change of the build options needs one too), then run the tests: `tests/header.rs` compares every number, size and offset in `src/engine.rs` with the new headers. The functions declared at its end nobody compares: read them yourself.
 - Licences: `libghostty-vt` is MIT. Compiled into it are simdutf 9.0.0 (Apache-2.0 or MIT), Highway 1.2.0 (Apache-2.0 or BSD-3-Clause), uucode 0.2.0 (MIT and Unicode-3.0), Wuffs 0.4.0-alpha.10 (Apache-2.0 or MIT) and translate_c 2.0.0 (MIT). The list is `deps/libghostty-vt-third-party.json` in its source.
 
 ## The shells of the terminal
@@ -96,7 +108,7 @@ cargo clippy --manifest-path crates/clerse-term/Cargo.toml --all-targets -- -D w
 | `crates/clerse-ui` | The window (GPUI, program `clerse`), one folder per feature. State logic is kept apart from drawing so that it can be unit tested. |
 | `crates/clerse-math` | Math that is typed and drawn inside a text: what a key changes, reading and writing LaTeX, and where each sign and the cursor go. In an open bracket of a formula every key belongs to the formula, words too, until the bracket is closed or a new line, a backtick or a dollar ends it; the switch gives the typed text back. Between two dollar signs, as in code, no formula begins: a formula there turns back into the letters that were typed. It knows no window and no app; it holds the font STIX Two Math. |
 | `crates/clerse-shells` | One shell in a pseudo terminal of its own: open, type, read, resize, close, hear its end, ask whether something runs in it. Raw bytes only; it knows neither the daemon nor the app. Nothing uses it yet; see [The shells of the terminal](#the-shells-of-the-terminal). The design is [TERMINAL.md](spec/TERMINAL.md). |
-| `crates/clerse-term` | The terminal engine: takes the bytes a shell prints and gives the rows of the screen, which of them changed, the history, the last command with its output, and the answers for the program, with Ghostty's `libghostty-vt`. Nothing uses it yet; see [The terminal engine](#the-terminal-engine). |
+| `crates/clerse-term` | The terminal engine: takes the bytes a shell prints and gives the rows of the screen, which of them changed, the history, the last command with its output, the selected text, what a chat takes of it all, the answers for the program, and the bytes it gets for keys, pastes, the mouse and focus, with Ghostty's `libghostty-vt`. Nothing uses it yet; see [The terminal engine](#the-terminal-engine). |
 | `crates/clerse-ui/theme` | Design tokens, bundled Geist fonts, components, shape painters. Formulas in replies: before Markdown reads the text, `src/markdown/formulas.rs` of `clerse-ui` puts a heading of the same length in the place of each one, and `reply_formula.rs` here draws them with RaTeX. |
 | `crates/vendor/gpui-0.3` | What the app is built with: gpui 0.3.0, its Linux part, its renderer over wgpu, and wgpu-hal, with our patches (`CLERSE.md` there; state: `docs/status/gpui-0.3.md`). |
 | `crates/vendor/{gpui,taffy,blade-graphics}` | Not used any more, kept as the way back: gpui 0.2.2, its layout engine taffy 0.9.0 and what it draws through, blade-graphics 0.7.1, with a few patches, listed in the `CLERSE.md` of each. |
