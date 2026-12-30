@@ -94,7 +94,133 @@ pub(crate) fn gone_words(repos: &[clerse_protocol::Repo]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clerse_protocol::Repo;
+    use crate::state::tests::{heads_branch, model, node};
+    use clerse_protocol::{Project, Repo};
+    use serde_json::json;
+
+    fn sent_with(id: NodeId, after: Option<NodeId>, repos: Option<&[&str]>) -> Node {
+        let mut n = node(id, after, Role::User);
+        n.content.text = format!("message {id}");
+        n.content.repos = repos.map(|all| all.iter().map(|path| (*path).into()).collect());
+        n
+    }
+
+    fn did(id: NodeId, kind: &str, paths: &[&str]) -> Node {
+        let call = |path: &&str| {
+            json!({"id": *path, "name": kind, "kind": kind.to_lowercase(), "result": "ok",
+                "input": {"file_path": path, "old_string": "a", "new_string": "b"}})
+        };
+        let mut n = node(id, Some(id - 1), Role::Assistant);
+        n.content.tools = paths
+            .iter()
+            .map(|path| serde_json::from_value(call(path)).unwrap())
+            .collect();
+        n
+    }
+
+    fn rows(nodes: Vec<Node>, chat: WinId) -> Vec<(String, Option<WinId>)> {
+        let mut m = model();
+        m.projects[0] = Project {
+            path: "/w/app".into(),
+            home: Some("/h/app".into()),
+            ..m.projects[0].clone()
+        };
+        m.nodes = nodes;
+        let scene = derive(&m, &UiState::default(), 0).scene;
+        let win = scene.windows.iter().find(|w| w.id == chat).unwrap();
+        let Body::Thread { items, .. } = &win.body else {
+            panic!("a chat");
+        };
+        let rows = items.iter().flat_map(|it| match it {
+            Item::Tool(row) => std::slice::from_ref(row),
+            Item::ToolGroup(group) => &group.rows,
+            _ => &[],
+        });
+        rows.map(|row| (row.target.clone(), row.also.as_ref().map(|a| a.win)))
+            .collect()
+    }
+
+    fn targets(nodes: Vec<Node>, chat: WinId) -> Vec<String> {
+        let rows = rows(nodes, chat).into_iter();
+        rows.map(|(target, _)| target).collect()
+    }
+
+    #[test]
+    fn rows_follow_their_messages_repos() {
+        let read = |id| {
+            let paths = ["/w/app/a.rs", "/w/api/a.rs", "/old/api/a.rs", "/h/app/a.md"];
+            did(id, "Read", &paths)
+        };
+        let moved = Some(&["/w/api", "/w/app"][..]);
+        let mut woken = sent_with(5, Some(4), None);
+        woken.content.woken = true;
+        let nodes = vec![
+            sent_with(1, None, None),
+            read(2),
+            sent_with(3, Some(2), moved),
+            read(4),
+            woken,
+            read(6),
+            sent_with(7, Some(6), Some(&["/w/app", "/w/api", "/old/api"])),
+            read(8),
+            sent_with(9, Some(8), Some(&[])),
+            read(10),
+            heads_branch(sent_with(11, Some(4), None)),
+            read(12),
+        ];
+        let from_before = ["a.rs", "/w/api/a.rs", "/old/api/a.rs", "/h/app/a.md"];
+        let after_the_move = ["app/a.rs", "a.rs", "/old/api/a.rs", "/h/app/a.md"];
+        let two_of_one_name = ["a.rs", "w/api/a.rs", "old/api/a.rs", "/h/app/a.md"];
+        let in_clerse = ["/w/app/a.rs", "/w/api/a.rs", "/old/api/a.rs", "a.md"];
+        let all = [
+            from_before,
+            after_the_move,
+            after_the_move,
+            two_of_one_name,
+            in_clerse,
+        ];
+        assert_eq!(targets(nodes.clone(), 1), all.concat());
+        assert_eq!(targets(nodes, 11), after_the_move, "a branch from there");
+    }
+
+    #[test]
+    fn a_file_of_a_repo_inside_another_is_named_by_the_inner_one() {
+        let paths = [
+            "/w/app/a.rs",
+            "/w/app/libs/x/a.rs",
+            "/w/app/libs/xy",
+            "/w/app",
+        ];
+        for (repos, want) in [
+            (
+                ["/w/app", "/w/app/libs/x"],
+                ["a.rs", "x/a.rs", "libs/xy", "/w/app"],
+            ),
+            (
+                ["/w/app/libs/x", "/w/app"],
+                ["app/a.rs", "a.rs", "app/libs/xy", "/w/app"],
+            ),
+        ] {
+            let nodes = vec![sent_with(1, None, Some(&repos)), did(2, "Read", &paths)];
+            assert_eq!(targets(nodes, 1), want);
+        }
+    }
+
+    #[test]
+    fn same_name_in_two_repos_is_not_shared() {
+        let nodes = vec![
+            sent_with(1, None, Some(&["/w/app"])),
+            did(2, "Edit", &["/w/app/main.rs"]),
+            sent_with(3, None, Some(&["/w/api"])),
+            did(4, "Edit", &["main.rs"]),
+            sent_with(5, None, Some(&["/w/web", "/w/api"])),
+            did(6, "Edit", &["/w/api/main.rs"]),
+        ];
+        let row = |target: &str, also| vec![(target.to_string(), also)];
+        assert_eq!(rows(nodes.clone(), 1), row("main.rs", None));
+        assert_eq!(rows(nodes.clone(), 3), row("main.rs", Some(5)));
+        assert_eq!(rows(nodes, 5), row("api/main.rs", Some(3)));
+    }
 
     #[test]
     fn the_words_name_every_repo_that_is_gone() {
