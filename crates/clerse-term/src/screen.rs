@@ -1,3 +1,9 @@
+#[derive(Clone, Copy, Debug)]
+pub struct Size {
+    pub columns: u16,
+    pub rows: u16,
+}
+
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Screen {
     pub rows: Vec<Row>,
