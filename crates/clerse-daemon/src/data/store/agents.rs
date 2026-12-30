@@ -176,6 +176,13 @@ impl Store {
 
     pub(crate) fn save_agent(&self, a: &Agent, native_id: Option<&str>) -> DbResult<Agent> {
         let db = self.db();
+        let stored = || {
+            let row = format!("SELECT {COLUMNS} FROM agents WHERE id = ?1");
+            db.query_row(&row, [a.id], from_row)
+        };
+        if self.is_erased_node(a.parent_node_id) {
+            return stored();
+        }
         let saved = save_agent_on(&db, a, native_id);
         match saved {
             Ok(saved) => {
@@ -186,9 +193,7 @@ impl Store {
             Err(e) if a.id != 0 => {
                 eprintln!("clerse-daemon: could not save agent {}: {e}", a.id);
                 self.late().agents.insert(a.id, a.clone());
-                let row = format!("SELECT {COLUMNS} FROM agents WHERE id = ?1");
-                let row = db.query_row(&row, [a.id], from_row);
-                Ok(row.map_or_else(|_| a.clone(), |row| filed(a, &row)))
+                Ok(stored().map_or_else(|_| a.clone(), |row| filed(a, &row)))
             }
             Err(e) => Err(e),
         }

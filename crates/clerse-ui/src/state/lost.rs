@@ -551,6 +551,7 @@ impl Model {
             Call::TurnCancel { .. } => "stop",
             Call::TurnRestore { .. } => "bring back a message",
             Call::ChatClear { .. } => "/clear",
+            Call::ChatWipe { now: true, .. } => "erase a chat",
             Call::ChatWipe { .. } => "wipe a chat",
             Call::SessionOpen { .. } => "open a Claude Code session",
             Call::ChatUnwipe { .. } => "bring back a wiped chat",

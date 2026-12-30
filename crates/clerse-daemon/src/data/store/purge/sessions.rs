@@ -5,8 +5,8 @@ use crate::data::store::repos::{asked_with, works_in};
 use crate::data::store::{DbResult, Store};
 use clerse_protocol::{AccountId, NodeId, ProjectId};
 use rusqlite::types::Type;
-use rusqlite::{Connection, params};
-use std::collections::HashSet;
+use rusqlite::{Connection, Row, params};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 const WAITING: Chats = Chats {
     heads: "id IN (SELECT chat_id FROM wipes WHERE NOT EXISTS (
@@ -29,6 +29,12 @@ const OF_SIDE_QUESTIONS: &str =
     FROM asides s JOIN accounts a ON a.id = s.account_id
     WHERE s.node_id IN purge AND s.claude_session_id IS NOT NULL AND a.driver = 'claude'";
 
+const OF_OTHER_CLIS: &str = "SELECT count(*) FROM (
+        SELECT account_id, claude_session_id AS session FROM nodes WHERE id IN purge
+        UNION SELECT account_id, claude_session_id FROM asides WHERE node_id IN purge) s
+    JOIN accounts a ON a.id = s.account_id
+    WHERE s.session IS NOT NULL AND a.driver <> 'claude'";
+
 const KEEP_THE_LATER: &str = "ON CONFLICT (account_id, session_id) DO UPDATE
     SET config_dir = excluded.config_dir, cwd = excluded.cwd, wiped_at = excluded.wiped_at,
         given_up = 0
@@ -41,14 +47,29 @@ struct Session {
     repos: Option<Vec<String>>,
 }
 
-pub(super) fn list_sessions(tx: &Connection, wiped_at: i64) -> DbResult<()> {
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct SessionsOfTheChat {
+    pub listed: Vec<ListedSession>,
+    pub not_listed: u32,
+}
+
+pub(super) fn list_sessions(tx: &Connection, wiped_at: i64) -> DbResult<SessionsOfTheChat> {
     let needed = named_by_others(tx)?;
-    let sessions = sessions_of_the_chat(tx)?;
-    for session in sessions.iter().filter(|s| !needed.contains(&s.id)) {
-        move_replaced(tx, session, wiped_at)?;
-        list(tx, session, wiped_at)?;
+    let of_other_clis: u32 = tx.query_row(OF_OTHER_CLIS, [], |r| r.get(0))?;
+    let (mut listed, mut kept) = (BTreeMap::new(), BTreeSet::new());
+    for session in sessions_of_the_chat(tx)? {
+        let key = (session.account, session.id.clone());
+        if needed.contains(&session.id) {
+            kept.insert(key);
+            continue;
+        }
+        move_replaced(tx, &session, wiped_at)?;
+        listed.insert(key, list(tx, &session, wiped_at)?);
     }
-    Ok(())
+    Ok(SessionsOfTheChat {
+        listed: listed.into_values().collect(),
+        not_listed: kept.len() as u32 + of_other_clis,
+    })
 }
 
 fn sessions_of_the_chat(tx: &Connection) -> DbResult<Vec<Session>> {
@@ -101,7 +122,7 @@ fn move_replaced(tx: &Connection, session: &Session, wiped_at: i64) -> DbResult<
     Ok(())
 }
 
-fn list(tx: &Connection, session: &Session, wiped_at: i64) -> DbResult<()> {
+fn list(tx: &Connection, session: &Session, wiped_at: i64) -> DbResult<ListedSession> {
     let project = format!("SELECT {PROJECT_COLS} FROM projects WHERE id = ?1");
     let project = tx.query_row(&project, [session.project], project_from_row)?;
     let cwd = works_in(&project, session.repos.as_deref());
@@ -118,7 +139,8 @@ fn list(tx: &Connection, session: &Session, wiped_at: i64) -> DbResult<()> {
             wiped_at
         ],
     )?;
-    Ok(())
+    let listed = format!("{LISTED} WHERE account_id = ?1 AND session_id = ?2");
+    tx.query_row(&listed, params![session.account, session.id], from_row)
 }
 
 pub(in crate::data::store) fn sessions_of_waiting_wipes(
@@ -169,23 +191,24 @@ pub(crate) struct ListedSession {
     pub wiped_at: i64,
 }
 
+const LISTED: &str = "SELECT account_id, config_dir, session_id, cwd, wiped_at FROM wiped_sessions";
+
+fn from_row(r: &Row) -> DbResult<ListedSession> {
+    Ok(ListedSession {
+        account: r.get(0)?,
+        config_dir: r.get(1)?,
+        session_id: r.get(2)?,
+        cwd: r.get(3)?,
+        wiped_at: r.get(4)?,
+    })
+}
+
 impl Store {
     pub(crate) fn sessions_to_trash(&self) -> DbResult<Vec<ListedSession>> {
+        let listed =
+            format!("{LISTED} WHERE NOT given_up ORDER BY wiped_at, account_id, session_id");
         let db = self.db();
-        let mut listed = db.prepare(
-            "SELECT account_id, config_dir, session_id, cwd, wiped_at FROM wiped_sessions
-             WHERE NOT given_up ORDER BY wiped_at, account_id, session_id",
-        )?;
-        let listed = listed.query_map([], |r| {
-            Ok(ListedSession {
-                account: r.get(0)?,
-                config_dir: r.get(1)?,
-                session_id: r.get(2)?,
-                cwd: r.get(3)?,
-                wiped_at: r.get(4)?,
-            })
-        })?;
-        listed.collect()
+        db.prepare(&listed)?.query_map([], from_row)?.collect()
     }
 
     pub(crate) fn give_up_session(&self, session: &ListedSession) -> DbResult<()> {

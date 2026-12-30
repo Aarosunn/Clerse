@@ -508,6 +508,8 @@ pub enum Call {
         node_id: NodeId,
         #[serde(default = "yes", skip_serializing_if = "is_yes")]
         keep_window: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        now: bool,
     },
     #[serde(rename = "chat.unwipe")]
     ChatUnwipe { wipe_id: WipeId },

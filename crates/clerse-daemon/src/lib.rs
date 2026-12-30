@@ -136,6 +136,12 @@ impl ActiveTurn {
     }
 }
 
+pub(crate) struct Helper {
+    pub started_by: NodeId,
+    pub reply: Option<NodeId>,
+    pub cancel: Arc<Notify>,
+}
+
 pub(crate) const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 
 pub(crate) struct TurnSlot {
@@ -413,16 +419,25 @@ impl App {
         runs.then(work)
     }
 
+    pub(crate) fn helpers(&self) -> Vec<Helper> {
+        let helper = |t: &ActiveTurn| {
+            Some(Helper {
+                started_by: t.parent?,
+                reply: t.reply,
+                cancel: t.cancel.clone(),
+            })
+        };
+        self.turns().iter().filter_map(helper).collect()
+    }
+
     pub(crate) fn stop_helpers(
         &self,
         started_by: impl Fn(NodeId) -> DbResult<bool>,
     ) -> Result<(), RpcError> {
-        let helper = |t: &ActiveTurn| Some((t.parent?, t.cancel.clone()));
-        let helpers: Vec<_> = self.turns().iter().filter_map(helper).collect();
         let mut all = Ok(());
-        for (reply, cancel) in helpers {
-            match started_by(reply) {
-                Ok(true) => cancel.notify_one(),
+        for helper in self.helpers() {
+            match started_by(helper.started_by) {
+                Ok(true) => helper.cancel.notify_one(),
                 Ok(false) => {}
                 Err(e) => {
                     let why = format!("an agent may still run there, its chat cannot be read: {e}");
