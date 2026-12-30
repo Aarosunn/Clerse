@@ -1,8 +1,7 @@
 use super::*;
 use crate::app::ui_state::UiAction;
 use crate::btw::AskOn;
-use crate::canvas::paint::intersects;
-use crate::canvas::section;
+use crate::canvas::{placement, section};
 use crate::chat::pane::WindowKind;
 use crate::chat::window::RowId;
 use crate::derive::{Scope, derive_changed};
@@ -70,7 +69,7 @@ impl Live {
 
     fn place_new_chat(&mut self, new: &section::Drawn, all: &[section::Drawn]) -> Option<Rect> {
         let saved = &self.model.layout.as_ref()?.sections;
-        if saved.iter().any(|s| s.root == new.layout.root) {
+        if new.way.is_some() || saved.iter().any(|s| s.root == new.layout.root) {
             return None;
         }
         let others: Vec<_> = (saved.iter().cloned())
@@ -88,6 +87,17 @@ impl Live {
 impl Workbench {
     pub(crate) fn on_canvas(&self) -> bool {
         self.view() == View::Canvas
+    }
+
+    pub(super) fn view_is(&mut self, window: &Window) {
+        let (w, h) = size_f(window.viewport_size());
+        let c = chrome::canvas_rect(w, h);
+        if let Source::Live(l) = &mut self.source
+            && std::mem::replace(&mut l.ui.view, (c.w, c.h)) != (c.w, c.h)
+            && l.model.has_places()
+        {
+            l.touch([]);
+        }
     }
 
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -118,7 +128,11 @@ impl Workbench {
         }
         self.follow_wipes(cx);
         let now_ms = self.now_ms();
-        let in_sight = self.seen_on_canvas().filter(|_| !self.holds_canvas());
+        let in_sight = [self.seen_on_canvas(), self.soon_on_canvas()]
+            .map(|seen| seen.filter(|_| !self.holds_canvas()));
+        let chat_glides_home = std::mem::take(&mut self.chat_glides_home);
+        let resized = |view| self.last_canvas.is_some_and(|c| (c.w, c.h) != view);
+        let resized = self.live_ref().is_some_and(|l| resized(l.ui.view));
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -171,10 +185,24 @@ impl Workbench {
             .find(|w| Some(w.id) == d.scene.selected)
             .and_then(|w| w.section);
         let now = (d.sections.iter()).find(|s| Some(s.id) == selected);
-        let flowed = now
-            .and_then(|s| section::flowed(&l.sections, s))
-            .filter(|(was, _)| in_sight.is_some_and(|seen| intersects(*was, seen)))
-            .map(|(_, down)| down);
+        let seen = |s: &&section::Drawn| {
+            let was = l.sections.iter().find(|w| w.layout.root == s.layout.root);
+            let was = was.map(section::Drawn::frame);
+            let part = |view: &Option<Rect>| {
+                (was.zip(*view)).map_or(0., |(w, v)| placement::seen(w, ((0., 0.), 1.), v))
+            };
+            in_sight.iter().map(part).fold(0., f32::max)
+        };
+        let most = (d.sections.iter().filter(|s| s.way.is_some()))
+            .max_by(|a, b| seen(a).total_cmp(&seen(b)));
+        let along = (now.filter(|s| seen(s) > 0.))
+            .or(most.filter(|s| seen(s) > 0.))
+            .filter(|_| !chat_glides_home)
+            .and_then(|s| section::moved_by_itself(&l.sections, s));
+        let places_changed = !resized
+            && (chat_glides_home
+                || (d.sections.iter().filter(|s| s.way.is_some()))
+                    .any(|s| section::moved_by_itself(&l.sections, s).is_some()));
         let mut tile_fit = false;
         if l.canvas_shown
             && let Some(s) = now
@@ -250,11 +278,15 @@ impl Workbench {
             roots: (d.sections.iter()).map(|s| (s.id, s.layout.root)).collect(),
             stored: l.model.layout.as_ref().map(|c| c.sections.as_slice()),
             tiles_changed,
+            places_changed,
+            loose: (d.sections.iter().filter(|s| s.way.is_some()))
+                .flat_map(|s| s.views.iter().map(|v| (*v, s.id)))
+                .collect(),
             held: self.win_hold.is_some() || l.ui.section_hold.is_some(),
         };
-        if let Some(down) = flowed {
-            self.motion.go_along(down);
-            l.follow.go_along(down);
+        if let Some(by) = along {
+            self.motion.go_along(by);
+            l.follow.go_along(by);
         }
         self.motion.arrived(&d.scene, arrival, now_ms, glide_ms);
         l.sections = d.sections;
@@ -366,8 +398,8 @@ impl Workbench {
         self.cut_lines
             .extend(cut.map(|from| (from as WinId, until)));
         self.scene = scene;
-        if let Some(down) = flowed {
-            self.go_along(down);
+        if let Some(by) = along {
+            self.go_along(by);
         }
         self.follow_tools_group(cx);
         if tile_fit && let Some((f, keep)) = self.section_fit.take() {

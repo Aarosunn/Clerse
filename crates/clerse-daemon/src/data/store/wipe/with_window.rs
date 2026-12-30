@@ -1,11 +1,13 @@
+use super::super::clear::window_ids;
 use super::super::nodes::{hide_on, restore_on};
 use super::super::settings::set_setting_on;
+use super::super::views::cards_showing;
 use super::super::{DbResult, Store, is_hidden_db, to_json};
 use super::{CUT_FROM, Leaves, Moved, Wipe, is_erased, remove_heir};
 use clerse_protocol::{CanvasLayout, NodeId, ProjectId};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::json;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 
 pub(crate) const CANVAS_LAYOUT: &str = "canvas_layout";
 pub(crate) const MAX_SECTIONS: usize = 4096;
@@ -74,11 +76,12 @@ pub(super) fn reopen_on(db: &Connection, wipe: Wipe) -> DbResult<Moved> {
 }
 
 fn only_the_window(db: &Connection, wipe: Wipe) -> DbResult<Moved> {
+    let shown_on = cards_showing(db, &window_ids(db, wipe.chat)?)?;
     let mut layouts = layouts(db)?;
     layouts.retain(|(_, layout)| without(layout, &[wipe.chat].into()) != *layout);
     Ok(Moved {
         layouts: layouts.into_iter().map(|(project, _)| project).collect(),
-        cards: BTreeSet::new(),
+        cards: shown_on.into_iter().collect(),
         wipe,
     })
 }

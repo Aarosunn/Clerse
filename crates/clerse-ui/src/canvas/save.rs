@@ -45,7 +45,7 @@ impl Workbench {
             match l.model.opened_on {
                 OpenedOn::Last => {
                     section = None;
-                    reveal = seen(r) == 0.;
+                    reveal = placement::hardly_seen(r, cam, c);
                 }
                 OpenedOn::Newest if seen(r) < r.w * r.h * cam.1 * cam.1 / 2. => {
                     let best = chats().max_by(|a, b| seen(a.rect).total_cmp(&seen(b.rect)));
@@ -103,9 +103,9 @@ impl Workbench {
             return;
         };
         let selected = self.selected_window();
-        if !placement::camera_moved(saved.camera.as_ref(), pan, zoom)
-            && (selected.is_none() || selected == saved.selected)
-        {
+        let moved = self.camera_by_places != Some((pan, zoom))
+            && placement::camera_moved(saved.camera.as_ref(), pan, zoom);
+        if !moved && (selected.is_none() || selected == saved.selected) {
             self.cam_pending = None;
             return;
         }

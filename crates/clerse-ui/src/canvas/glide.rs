@@ -5,6 +5,7 @@ use crate::app::workbench::{Workbench, glide_ms};
 use crate::canvas::camera::{self, Ease, Glide, zoom_snap};
 use crate::canvas::fit;
 use crate::canvas::paint::{Camera, GRID_PHASE, picture_zoom, quantize_zoom, size_f};
+use crate::canvas::placement;
 use crate::canvas::scene::Rect;
 use crate::canvas::select::drawn_rects;
 
@@ -45,18 +46,44 @@ impl Workbench {
         Some(cam.visible(self.last_canvas?))
     }
 
-    pub(crate) fn go_along(&mut self, down: f32) {
+    pub(crate) fn soon_on_canvas(&self) -> Option<Rect> {
+        let (pan, zoom) = self.resting_camera();
+        let pan = point(pan.0, pan.1);
+        Some(Camera { pan, zoom }.visible(self.last_canvas?))
+    }
+
+    fn resting_camera(&self) -> ((f32, f32), f32) {
+        let t = self.target_camera();
+        (self.expanded).map_or(((t.pan.x, t.pan.y), t.zoom), |e| e.camera)
+    }
+
+    fn camera_is_stored(&self) -> bool {
+        let at = self.resting_camera();
+        let saved = self.live_ref().and_then(|l| l.model.saved_layout());
+        self.camera_by_places == Some(at)
+            || saved.is_some_and(|s| !placement::camera_moved(s.camera.as_ref(), at.0, at.1))
+    }
+
+    fn camera_moved_by_places(&mut self, was_stored: bool) {
+        self.camera_by_places = was_stored.then(|| self.resting_camera());
+    }
+
+    pub(crate) fn go_along(&mut self, by: (f32, f32)) {
         for s in [&mut self.left_slide, &mut self.side_view] {
-            s.iter_mut().for_each(|s| s.go_along(down));
+            s.iter_mut().for_each(|s| s.go_along(by));
         }
+        let stored = self.camera_is_stored();
         if let Some(e) = &mut self.expanded {
-            e.camera = camera::gone_along(e.camera, down);
-            return;
+            e.camera = camera::gone_along(e.camera, by);
+        } else {
+            let zoom = self.camera.zoom;
+            let along = |pan| camera::gone_along((pan, zoom), by).0;
+            let (x, y) = along((self.camera.pan.x, self.camera.pan.y));
+            self.camera.pan = point(x, y);
+            self.key_pan.goal = self.key_pan.goal.map(along);
+            self.glide.iter_mut().for_each(|g| g.go_along(by));
         }
-        let by = down * self.camera.zoom;
-        self.camera.pan.y -= by;
-        self.key_pan.goal.iter_mut().for_each(|(_, y)| *y -= by);
-        self.glide.iter_mut().for_each(|g| g.go_along(down));
+        self.camera_moved_by_places(stored);
     }
 
     pub(crate) fn glide_to(&mut self, pan: (f32, f32), zoom: f32, ms: u64) {
@@ -277,6 +304,7 @@ impl Workbench {
         if self.last_canvas.is_none() && fixture {
             self.camera_auto = true;
         }
+        let stored = self.camera_is_stored();
         let (pan, zoom) = match self.last_canvas {
             Some(old) if old == c => {
                 self.last_canvas = Some(c);
@@ -289,6 +317,7 @@ impl Workbench {
                     e.camera = now;
                 }
                 self.last_canvas = Some(c);
+                self.camera_moved_by_places(stored);
                 return;
             }
             _ if self.camera_auto && fixture => fit::initial_camera(c),
@@ -308,6 +337,7 @@ impl Workbench {
             zoom,
         };
         self.last_canvas = Some(c);
+        self.camera_moved_by_places(stored);
     }
 
     fn camera_resized(

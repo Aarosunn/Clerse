@@ -1,4 +1,4 @@
-use super::session_files::folders;
+use super::session_files::{RunsIn, folders};
 use super::session_messages::{SessionMessages, SessionRead, read_session_messages};
 use super::{accounts, canvas_chats, transcripts};
 use crate::App;
@@ -38,29 +38,50 @@ pub(crate) async fn find(
     }
     let projects = transcripts::projects_dir(&app.transcripts_dir, login.config_dir.as_deref());
     let id = session.clone();
-    let read = move || {
-        let mut tries = folders.into_iter().map(|ran| {
-            let read = read_session_messages(&projects, Path::new(&ran.folder), &id, None)?;
-            Ok::<_, io::Error>((read, ran.repos))
-        });
-        let is_elsewhere = |e: &io::Error| e.kind() == ErrorKind::NotFound;
-        let found = tries.find(|tried| !tried.as_ref().is_err_and(is_elsewhere));
-        found.unwrap_or_else(|| Err(ErrorKind::NotFound.into()))
-    };
+    let read = move || read_first_with_a_message(&projects, folders, &id);
     let read = tokio::task::spawn_blocking(read).await.map_err(internal)?;
-    let read = read.map_err(|e| match e.kind() {
+    let (read, repos) = read.map_err(|e| match e.kind() {
         ErrorKind::NotFound => not_found(format!("the file of this session is not there: {e}")),
         _ => internal(format!("the file of this session could not be read: {e}")),
     })?;
-    match read {
-        (SessionRead::Messages(read), repos) => Ok(Found::Read {
-            project,
-            account,
-            session,
-            repos,
-            read,
-        }),
-        (SessionRead::AfterNotInChat, _) => Err(internal("the whole session was asked for")),
+    Ok(Found::Read {
+        project,
+        account,
+        session,
+        repos,
+        read,
+    })
+}
+
+type ReadIn = (SessionMessages, Option<Vec<String>>);
+
+fn read_first_with_a_message(
+    projects: &Path,
+    folders: Vec<RunsIn>,
+    session: &str,
+) -> io::Result<ReadIn> {
+    let (mut refused, mut without_message) = (None, None);
+    for RunsIn { folder, repos } in folders {
+        let read = match read_session_messages(projects, Path::new(&folder), session, None) {
+            Ok(SessionRead::Messages(read)) => read,
+            Ok(SessionRead::AfterNotInChat) => {
+                return Err(io::Error::other("the whole session was asked for"));
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => {
+                eprintln!("clerse-daemon: could not read the session {session} of {folder}: {e}");
+                refused.get_or_insert(e);
+                continue;
+            }
+        };
+        if !read.new.is_empty() {
+            return Ok((read, repos));
+        }
+        without_message.get_or_insert((read, repos));
+    }
+    match refused {
+        Some(e) => Err(e),
+        None => without_message.ok_or_else(|| ErrorKind::NotFound.into()),
     }
 }
 
