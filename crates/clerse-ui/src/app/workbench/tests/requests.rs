@@ -1,3 +1,4 @@
+use super::cards::pause;
 use super::*;
 
 #[gpui::test]
@@ -617,6 +618,42 @@ fn a_command_scrolled_out_of_sight_keeps_its_height(cx: &mut TestAppContext) {
         assert_eq!(cx.debug_bounds("perm-box").is_some(), boxed);
         let foot = cx.debug_bounds("\u{2026} 37 more lines");
         assert_eq!(foot.is_some(), boxed, "it counts as before");
+    }
+}
+
+#[gpui::test]
+fn a_key_brings_a_cut_off_card_back_whole_and_the_next_one_answers(cx: &mut TestAppContext) {
+    let long = vec!["one line"; 40].join("\n");
+    for (command, text_rows) in [(&long[..], 0), ("ls", 7), ("ls", 8)] {
+        for scrolled_to_the_end in [true, false] {
+            let what = format!("{text_rows} rows, at the end: {scrolled_to_the_end}");
+            let (wb, cx) = open_live(cx);
+            cx.simulate_resize(gpui::size(px(896.), px(561.)));
+            let mut ask = permission("r1", 1);
+            ask.input = json!({ "command": command });
+            ask.details = (0..text_rows).map(|i| format!("detail {i}")).collect();
+            let event = ServerMsg::event(Event::ControlRequest(ask));
+            incoming(&wb, cx, Incoming::msg(event));
+            click_on(cx, "win-max-frame-1");
+            pause(&wb, cx);
+            let (list, came) = (list_of(&wb, cx), drawn(cx, "perm-card"));
+            let beside_the_card = point(list.left() + px(4.), list.center().y);
+            wheel(cx, beside_the_card, -9000.);
+            if !scrolled_to_the_end {
+                wheel(cx, beside_the_card, 9.);
+            }
+            pause(&wb, cx);
+            assert!(drawn(cx, "perm-card").top() < list.top(), "{what}");
+            sent(&wb, cx);
+            cx.simulate_keystrokes("y");
+            assert_eq!(responses(&sent(&wb, cx)), [], "{what}");
+            pause(&wb, cx);
+            assert_eq!(drawn(cx, "perm-card"), came, "{what}: as it came");
+            answers_show(&wb, cx, "r1");
+            cx.simulate_keystrokes("y");
+            let answers = responses(&sent(&wb, cx));
+            assert_eq!(answers, [("r1".to_string(), Decision::Allow)], "{what}");
+        }
     }
 }
 
