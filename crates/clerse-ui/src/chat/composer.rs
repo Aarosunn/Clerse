@@ -497,6 +497,7 @@ impl Workbench {
         if !self.live_ref().is_some_and(|l| l.model.connected) {
             return self.slash.say("not connected".into());
         }
+        self.slash.light_none();
         self.keep_now(cx);
         let asker = self.composer_win;
         self.with_live(window, cx, |l| {

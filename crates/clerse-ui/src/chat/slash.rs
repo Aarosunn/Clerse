@@ -321,7 +321,8 @@ impl SlashMenu {
         if !showed {
             self.open_anew();
         }
-        let still_lit = was.0.and_then(|chat| place_of(chat, &found));
+        let words_deleted = words.is_empty() && !same_words;
+        let still_lit = (was.0.filter(|_| !words_deleted)).and_then(|chat| place_of(chat, &found));
         self.cursor = match (ids, still_lit) {
             (Some(_), _) => None,
             (None, None) if !same_words && !words.is_empty() => Some(0),
@@ -366,6 +367,11 @@ impl SlashMenu {
             self.cursor = at;
             self.bump();
         }
+    }
+
+    pub fn light_none(&mut self) {
+        self.cursor = None;
+        self.bump();
     }
 
     pub fn pick_chat(&self, chat: NodeId) -> Outcome {
