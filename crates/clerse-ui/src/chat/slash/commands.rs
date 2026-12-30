@@ -152,6 +152,7 @@ pub enum Kind {
     Slash,
     File,
     Session,
+    Chat,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

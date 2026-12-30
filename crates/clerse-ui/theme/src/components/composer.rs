@@ -140,7 +140,7 @@ pub enum ComposerHit {
     Picker(PickAt),
     PickerHover(PickAt),
     Dismiss,
-    Suggest(usize),
+    Suggest(SuggestHit),
     BranchHere,
     SendAnyway,
     Press,

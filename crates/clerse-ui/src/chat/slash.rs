@@ -8,12 +8,13 @@ use std::sync::Arc;
 
 use super::mention;
 use crate::derive::agent_name;
-use clerse_protocol::{AccountId, Driver, ProjectFiles, Session, SlashCommand};
+use clerse_protocol::{AccountId, Driver, NodeId, ProjectFiles, Session, SlashCommand};
 use clerse_theme::components::{
     SuggestKind, SuggestRow, SuggestScroll, suggest_geom, suggest_scroll,
 };
 use clerse_theme::tokens::{SUGGEST_MAX_ROWS, SUGGEST_ROW_H};
 use gpui::{Bounds, SharedString};
+use sessions::OtherChats;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -29,6 +30,7 @@ pub enum Outcome {
         typed: String,
         rest: String,
     },
+    WipeOthers(Vec<NodeId>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -41,6 +43,14 @@ const QUERY_CACHE_CAP: usize = 64;
 const FILES_CUT: &str = "Not all files are listed";
 const NO_MATCH: &str = "No session matches";
 const NO_SESSIONS: &str = "No Claude Code sessions in this folder";
+const NO_CHAT_MATCHES: &str = "No chat matches";
+const NO_OTHER_CHAT: &str = "No other chat in this folder";
+
+#[derive(Clone, Debug, PartialEq)]
+enum Talks {
+    Sessions(Sessions),
+    Chats { words: String },
+}
 
 #[derive(Clone, Debug, PartialEq)]
 struct Sessions {
@@ -60,12 +70,14 @@ pub struct SlashMenu {
     listed: String,
     files: Option<Query>,
     asked: bool,
-    sessions: Option<Sessions>,
+    talks: Option<Talks>,
+    others: OtherChats,
+    others_at_ms: i64,
     pub shown: Arc<[Shown]>,
     suggest_rows: Arc<[SuggestRow]>,
     query_cache: HashMap<String, CachedQuery>,
     cache_rev: Option<u64>,
-    pub cursor: usize,
+    pub cursor: Option<usize>,
     pub message: Option<String>,
     seen: Option<(String, usize)>,
     pub opened: u64,
@@ -77,7 +89,7 @@ pub struct SlashMenu {
 pub enum SuggestBody {
     Rows {
         rows: Arc<[SuggestRow]>,
-        cursor: usize,
+        cursor: Option<usize>,
         scroll: SuggestScroll,
     },
     Message(SharedString),
@@ -117,7 +129,10 @@ impl SlashMenu {
         if let Some(words) = sessions::query(text, caret) {
             return self.follow_sessions(words, showed);
         }
-        self.sessions = None;
+        if let Some(words) = sessions::wipe_query(text) {
+            return self.list_chats(words, showed);
+        }
+        self.talks = None;
         let Some(q) = query(text, caret) else {
             self.shut();
             return;
@@ -150,11 +165,11 @@ impl SlashMenu {
         let whole_name = q.kind == Kind::Slash
             && (shown.first()).is_some_and(|s| s.row.name.eq_ignore_ascii_case(&q.q));
         let cursor = match same_kind && (same_query || !whole_name) {
-            true => self.cursor.min(shown.len().saturating_sub(1)),
+            true => (self.cursor.unwrap_or(0)).min(shown.len().saturating_sub(1)),
             false => 0,
         };
-        let stays = same_query && self.cursor == cursor;
-        self.cursor = cursor;
+        let stays = same_query && self.cursor == Some(cursor);
+        self.cursor = Some(cursor);
         self.kind = Some(q.kind);
         self.listed = q.q;
         self.shown = shown;
@@ -212,14 +227,17 @@ impl SlashMenu {
 
     fn follow_sessions(&mut self, words: &str, showed: bool) {
         self.files = None;
-        let read = self.sessions.take().and_then(|s| s.read);
+        let read = match self.talks.take() {
+            Some(Talks::Sessions(s)) => s.read,
+            _ => None,
+        };
         let words = words.to_string();
-        self.sessions = Some(Sessions { words, read });
+        self.talks = Some(Talks::Sessions(Sessions { words, read }));
         self.list_sessions(showed);
     }
 
     fn list_sessions(&mut self, showed: bool) {
-        let Some(Sessions { words, read }) = &self.sessions else {
+        let Some(Talks::Sessions(Sessions { words, read })) = &self.talks else {
             return;
         };
         let found = read.as_ref().map(|read| match &read.list {
@@ -252,14 +270,151 @@ impl SlashMenu {
     }
 
     pub fn wants_sessions(&self) -> bool {
-        self.sessions.as_ref().is_some_and(|s| s.read.is_none())
+        matches!(&self.talks, Some(Talks::Sessions(s)) if s.read.is_none())
     }
 
     pub fn offer_sessions(&mut self, list: Result<Vec<Session>, String>, now_ms: i64) {
         let showed = self.shows();
-        if let Some(s) = &mut self.sessions {
+        if let Some(Talks::Sessions(s)) = &mut self.talks {
             s.read = Some(Read { list, now_ms });
             self.list_sessions(showed);
+        }
+    }
+
+    pub fn lists_chats(&self) -> bool {
+        matches!(self.talks, Some(Talks::Chats { .. }))
+    }
+
+    fn lists(&self, words: &str) -> bool {
+        matches!(&self.talks, Some(Talks::Chats { words: w }) if w == words)
+    }
+
+    pub fn know_others(&mut self, others: OtherChats, now_ms: i64) {
+        if self.lists_chats() && self.others == others {
+            return;
+        }
+        (self.others, self.others_at_ms) = (others, now_ms);
+        if let Some(Talks::Chats { words }) = &self.talks {
+            self.list_chats(words.clone(), self.shows());
+        }
+    }
+
+    fn list_chats(&mut self, words: String, showed: bool) {
+        self.files = None;
+        let was = (self.lit_chat(), self.cursor);
+        let same_words = self.lists(&words);
+        let ids = sessions::ids(&words);
+        let named = ids.as_ref().map(|ids| self.others.of_ids(ids));
+        let found = match named {
+            Some(Ok(chats)) => sessions::wipe_rows(&chats, "", self.others_at_ms),
+            Some(Err(why)) => return self.no_chats(words, why, showed),
+            None => sessions::wipe_rows(&self.others.list, &words, self.others_at_ms),
+        };
+        if found.is_empty() {
+            let why = if words.is_empty() {
+                NO_OTHER_CHAT
+            } else {
+                NO_CHAT_MATCHES
+            };
+            return self.no_chats(words, why.into(), showed);
+        }
+        if !showed {
+            self.open_anew();
+        }
+        let words_deleted = words.is_empty() && !same_words;
+        let still_lit = (was.0.filter(|_| !words_deleted)).and_then(|chat| place_of(chat, &found));
+        self.cursor = match (ids, still_lit) {
+            (Some(_), _) => None,
+            (None, None) if !same_words && !words.is_empty() => Some(0),
+            (None, still_lit) => still_lit,
+        };
+        self.message = None;
+        self.kind = Some(Kind::Chat);
+        self.shown = Arc::from([]);
+        self.suggest_rows = found.into();
+        self.talks = Some(Talks::Chats { words });
+        if !same_words {
+            self.scroll.back_to_top();
+        }
+        if !same_words || self.cursor != was.1 {
+            self.follow();
+        }
+        self.bump();
+    }
+
+    fn no_chats(&mut self, words: String, why: String, showed: bool) {
+        if !showed {
+            self.open_anew();
+        }
+        self.kind = None;
+        self.message = Some(why);
+        self.talks = Some(Talks::Chats { words });
+        self.bump();
+    }
+
+    pub fn lit_chat(&self) -> Option<NodeId> {
+        let at = self.cursor.filter(|_| self.kind == Some(Kind::Chat))?;
+        self.suggest_rows.get(at)?.chat
+    }
+
+    fn names_ids(&self) -> bool {
+        matches!(&self.talks, Some(Talks::Chats { words }) if sessions::ids(words).is_some())
+    }
+
+    pub fn light_chat(&mut self, chat: NodeId) {
+        let at = place_of(chat, &self.suggest_rows);
+        if at.is_some() && self.kind == Some(Kind::Chat) && !self.names_ids() {
+            self.cursor = at;
+            self.bump();
+        }
+    }
+
+    pub fn light_none(&mut self) {
+        self.cursor = None;
+        self.bump();
+    }
+
+    pub fn pick_chat(&self, chat: NodeId) -> Outcome {
+        let there = place_of(chat, &self.suggest_rows);
+        match there.filter(|_| self.kind == Some(Kind::Chat)) {
+            Some(_) => Outcome::WipeOthers(vec![chat]),
+            None => Outcome::Handled,
+        }
+    }
+
+    fn key_in_chats(&mut self, key: &str, words: String) -> Option<Outcome> {
+        let n = self.suggest_rows.len();
+        match (key, self.kind) {
+            ("enter", Some(Kind::Chat)) if self.lists(&words) => {
+                return Some(self.enter_in_chats(&words));
+            }
+            ("enter", _) => self.list_chats(words, self.shows()),
+            ("down" | "up", Some(_)) if !self.names_ids() => {
+                self.cursor = Some(match (key, self.cursor) {
+                    ("down", at) => at.map_or(0, |at| (at + 1) % n),
+                    (_, at) => (at.unwrap_or(0) + n - 1) % n,
+                });
+                self.follow();
+                self.bump();
+            }
+            ("escape", Some(_)) => self.close(),
+            ("down" | "up" | "tab", Some(_)) => {}
+            _ => return None,
+        }
+        Some(Outcome::Handled)
+    }
+
+    fn enter_in_chats(&mut self, words: &str) -> Outcome {
+        let Some(ids) = sessions::ids(words) else {
+            let lit = self.lit_chat();
+            return lit.map_or(Outcome::Handled, |chat| Outcome::WipeOthers(vec![chat]));
+        };
+        match self.others.of_ids(&ids) {
+            Ok(chats) => Outcome::WipeOthers(chats.iter().map(|c| c.chat).collect()),
+            Err(why) => {
+                self.say(why);
+                Outcome::Handled
+            }
         }
     }
 
@@ -322,9 +477,10 @@ impl SlashMenu {
         let zero = Bounds::default();
         let rows = self.suggest_rows.len();
         let g = suggest_geom(zero, 0., rows, SUGGEST_ROW_H, SUGGEST_MAX_ROWS);
-        let reveal = match self.cursor + 1 == self.shown.len() {
+        let Some(cursor) = self.cursor else { return };
+        let reveal = match cursor + 1 == self.shown.len() {
             true => rows - 1,
-            false => self.cursor,
+            false => cursor,
         };
         (self.scroll).go(suggest_scroll(reveal, self.scroll.at(), &g));
     }
@@ -335,15 +491,15 @@ impl SlashMenu {
 
     fn light(&mut self, lit: Option<String>) {
         let at = lit.and_then(|lit| self.shown.iter().position(|s| s.label == lit));
-        if let Some(at) = at.filter(|at| self.is_open() && *at != self.cursor) {
-            self.cursor = at;
+        if let Some(at) = at.filter(|at| self.is_open() && Some(*at) != self.cursor) {
+            self.cursor = Some(at);
             self.follow();
             self.bump();
         }
     }
 
     fn lit(&self) -> Option<String> {
-        self.shown.get(self.cursor).map(|s| s.label.clone())
+        self.shown.get(self.cursor?).map(|s| s.label.clone())
     }
 
     pub fn refresh(&mut self, rows: &[Row], rows_rev: u64) -> bool {
@@ -379,7 +535,7 @@ impl SlashMenu {
             self.bump();
         }
         self.files = None;
-        self.sessions = None;
+        self.talks = None;
     }
 
     pub fn blur(&mut self) {
@@ -401,6 +557,11 @@ impl SlashMenu {
             self.follow_sessions(&words, self.shows());
             return Some(Outcome::Handled);
         }
+        if let Some(words) = sessions::wipe_query(text)
+            && (key != "enter" || !words.is_empty() || self.lit_chat().is_some())
+        {
+            return self.key_in_chats(key, words);
+        }
         if !self.is_open() {
             return (key == "enter").then(|| self.run(text, rows)).flatten();
         }
@@ -408,11 +569,12 @@ impl SlashMenu {
         if n == 0 && key != "escape" {
             return (key == "enter").then(|| self.run(text, rows)).flatten();
         }
+        let at = self.cursor.unwrap_or(0);
         match key {
-            "down" => self.cursor = (self.cursor + 1) % n,
-            "up" => self.cursor = (self.cursor + n - 1) % n,
-            "enter" if self.shown[self.cursor].is_typed(text) => return self.run(text, rows),
-            "enter" | "tab" => return Some(self.pick(self.cursor, text, rows)),
+            "down" => self.cursor = Some((at + 1) % n),
+            "up" => self.cursor = Some((at + n - 1) % n),
+            "enter" if self.shown[at].is_typed(text) => return self.run(text, rows),
+            "enter" | "tab" => return Some(self.pick(at, text, rows)),
             "escape" => self.close(),
             _ => return None,
         }
@@ -513,8 +675,13 @@ impl Shown {
     }
 }
 
+fn place_of(chat: NodeId, rows: &[SuggestRow]) -> Option<usize> {
+    rows.iter().position(|r| r.chat == Some(chat))
+}
+
 fn suggest_row(s: &Shown) -> SuggestRow {
     SuggestRow {
+        chat: None,
         label: s.label.clone().into(),
         matched: s.matched.clone(),
         note: (!s.row.note.is_empty()).then(|| s.row.note.clone().into()),
@@ -527,6 +694,7 @@ fn suggest_row(s: &Shown) -> SuggestRow {
 
 fn files_cut_row() -> SuggestRow {
     SuggestRow {
+        chat: None,
         label: FILES_CUT.into(),
         matched: 0..0,
         note: None,

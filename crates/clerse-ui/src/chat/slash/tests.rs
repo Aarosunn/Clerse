@@ -251,21 +251,21 @@ fn the_lit_row_survives_a_refilter_clamped_and_resets_on_reopen() {
     let mut m = SlashMenu::default();
     m.update("/", 1, &rows, 1);
     assert!(m.is_open());
-    assert_eq!((m.cursor, m.opened), (0, 1));
+    assert_eq!((m.cursor, m.opened), (Some(0), 1));
     for _ in 0..4 {
         m.key("down", "/", &rows);
     }
-    assert_eq!(m.cursor, 4);
+    assert_eq!(m.cursor, Some(4));
     m.update("/ex", 3, &rows, 1);
     assert_eq!(shown_names(&m), ["exit", "context"]);
-    assert_eq!(m.cursor, 1);
+    assert_eq!(m.cursor, Some(1));
     m.update("/exq", 4, &rows, 1);
     assert!(!m.is_open());
     m.update("/ex", 3, &rows, 1);
-    assert_eq!((m.cursor, m.opened), (0, 2));
+    assert_eq!((m.cursor, m.opened), (Some(0), 2));
     m.key("down", "/ex", &rows);
     m.update("/ex", 3, &rows, 1);
-    assert_eq!(m.cursor, 1);
+    assert_eq!(m.cursor, Some(1));
 }
 
 #[test]
@@ -277,9 +277,9 @@ fn up_and_down_wrap_and_esc_closes_until_the_text_changes() {
     m.update("/", 1, &rows, 1);
     let n = m.shown.len();
     assert_eq!(m.key("up", "/", &rows), Some(Outcome::Handled));
-    assert_eq!(m.cursor, n - 1);
+    assert_eq!(m.cursor, Some(n - 1));
     m.key("down", "/", &rows);
-    assert_eq!(m.cursor, 0);
+    assert_eq!(m.cursor, Some(0));
     assert_eq!(m.key("left", "/", &rows), None, "not the list's key");
     assert_eq!(m.key("escape", "/", &rows), Some(Outcome::Handled));
     assert!(!m.is_open());
@@ -345,7 +345,10 @@ fn the_rows_scroll_to_keep_the_lit_row_whole_and_the_view_draws_rows_or_the_mess
     else {
         panic!("{:?}", m.view())
     };
-    assert_eq!((cursor, scroll.at(), drawn.len()), (6, 41., rows.len()));
+    assert_eq!(
+        (cursor, scroll.at(), drawn.len()),
+        (Some(6), 41., rows.len())
+    );
     assert_eq!(drawn[0].label.as_ref(), "/clear");
     assert_eq!(drawn.last().unwrap().kind, SuggestKind::Dimmed);
     assert_eq!(drawn[0].kind, SuggestKind::Choice);
@@ -425,7 +428,10 @@ fn typing_an_at_word_wants_its_files_once_and_the_answer_opens_the_list_in_the_d
     assert_eq!(m.wants_files(), None);
     m.offer_files("cr", strs(&["src/zcr.rs", "crates/a.rs", "docs/cr.md"]));
     assert_eq!(paths(&m), ["src/zcr.rs", "crates/a.rs", "docs/cr.md"]);
-    assert_eq!((m.kind(), m.cursor, m.opened), (Some(Kind::File), 0, 1));
+    assert_eq!(
+        (m.kind(), m.cursor, m.opened),
+        (Some(Kind::File), Some(0), 1)
+    );
     assert_eq!(
         m.shown
             .iter()
@@ -488,16 +494,20 @@ fn the_lit_row_stays_clamped_on_a_new_answer_and_an_empty_answer_shuts_the_list(
     m.offer_files("s", strs(&["a", "b", "c"]));
     m.key("down", "@s", &[]);
     m.key("down", "@s", &[]);
-    assert_eq!(m.cursor, 2);
+    assert_eq!(m.cursor, Some(2));
     m.update("@sr", 3, &[], 1);
     m.offer_files("sr", strs(&["a", "b"]));
-    assert_eq!((m.cursor, m.opened), (1, 1), "clamped, the same opening");
+    assert_eq!(
+        (m.cursor, m.opened),
+        (Some(1), 1),
+        "clamped, the same opening"
+    );
     m.update("@srz", 4, &[], 1);
     m.offer_files("srz", strs(&[]));
     assert!(!m.shows());
     m.update("@sr", 3, &[], 1);
     m.offer_files("sr", strs(&["a", "b"]));
-    assert_eq!((m.cursor, m.opened), (0, 2));
+    assert_eq!((m.cursor, m.opened), (Some(0), 2));
 }
 
 #[test]
@@ -506,9 +516,9 @@ fn up_down_wrap_and_esc_closes_blur_closes_on_the_file_list_too() {
     m.update("@", 1, &[], 1);
     m.offer_files("", strs(&["a", "b", "c"]));
     assert_eq!(m.key("up", "@", &[]), Some(Outcome::Handled));
-    assert_eq!(m.cursor, 2);
+    assert_eq!(m.cursor, Some(2));
     assert_eq!(m.key("down", "@", &[]), Some(Outcome::Handled));
-    assert_eq!(m.cursor, 0);
+    assert_eq!(m.cursor, Some(0));
     assert_eq!(m.key("escape", "@", &[]), Some(Outcome::Handled));
     assert!(!m.is_open());
     m.update("@a", 2, &[], 1);
@@ -582,16 +592,16 @@ fn cached_query_reuses_arc_rows_and_refresh_cached_skips_unchanged_rev() {
 fn the_lit_command_stays_lit_when_others_arrive() {
     let few = slash_rows(&[]);
     let all = slash_rows(&[cmd("deep-research"), cmd("simplify")]);
-    let lit = |m: &SlashMenu| m.shown[m.cursor].label.clone();
+    let lit = |m: &SlashMenu| m.shown[m.cursor.unwrap()].label.clone();
     let mut m = SlashMenu::default();
     m.update("/", 1, &few, 1);
     while !lit(&m).contains("model") {
         m.key("down", "/", &few);
     }
-    let (was, at) = (lit(&m), m.cursor);
+    let (was, at) = (lit(&m), m.cursor.unwrap());
     assert!(m.refresh(&all, 2));
     assert_eq!(lit(&m), was);
-    assert_eq!(m.cursor, at + 2);
+    assert_eq!(m.cursor, Some(at + 2));
 }
 
 const DRAWN_NOW: i64 = 1_798_192_800_000;
@@ -617,7 +627,7 @@ impl gpui::Render for ListAbove {
         let list = ui::suggest_list(
             g,
             &self.rows,
-            0,
+            Some(0),
             &scroll,
             (false, ui::AgentLook::Claude),
             "list",
@@ -775,9 +785,34 @@ fn resume_menu(typed: &str, titles: &[&str]) -> SlashMenu {
 }
 
 #[test]
+fn a_chat_says_how_long_ago_it_was_used_when_the_list_opened() {
+    let others = || sessions::OtherChats {
+        list: vec![sessions::OtherChat {
+            chat: 7,
+            title: "Fix the parser".into(),
+            last_used: DRAWN_NOW - 5 * 60_000,
+            messages: 2,
+            sessions: vec![],
+        }],
+        own_sessions: vec![],
+    };
+    let mut m = SlashMenu::default();
+    for (later_ms, note) in [(0, "5 min ago"), (3_600_000, "1 h ago")] {
+        m.know_others(others(), DRAWN_NOW + later_ms);
+        m.update("/wipe ", 6, &[], 1);
+        let Some(SuggestBody::Rows { rows, .. }) = m.view().map(|v| v.body) else {
+            panic!("no rows")
+        };
+        assert_eq!(rows[0].note.as_deref(), Some(note));
+        m.update("", 0, &[], 1);
+    }
+}
+
+#[test]
 fn a_session_says_how_long_ago_it_was_used_when_the_list_came() {
     let m = resume_menu("/resume pars", &["Tidy", "Fix the parser"]);
     let row = SuggestRow {
+        chat: None,
         label: "Fix the parser".into(),
         matched: 8..12,
         note: Some("5 min ago".into()),

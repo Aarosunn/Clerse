@@ -825,10 +825,9 @@ fn queued_words_come_back_after_a_restart(cx: &mut TestAppContext) {
 fn an_empty_chat_and_words_behind_the_command_wipe_nothing(cx: &mut TestAppContext) {
     let (wb, cx, _) = family(cx);
     enter(cx, "/wipe NAME");
-    let calls = asked(&wb, cx);
-    let as_typed =
-        matches!(&calls[..], [Call::TurnSend { prompt, .. }] if prompt.as_str() == "/wipe NAME");
-    assert!(as_typed, "{calls:?}");
+    assert_eq!(asked(&wb, cx), []);
+    assert_eq!(box_text(&wb, cx), "/wipe NAME");
+    assert_eq!(above_the_box(&wb, cx).as_deref(), Some("No chat matches"));
     let mut m = live_model();
     let nodes = Call::NodeList { project_id: 1 };
     m.on_response(&nodes, Ok(json!([heir(9, false)])));

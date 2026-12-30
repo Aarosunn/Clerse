@@ -317,6 +317,20 @@ impl Workbench {
         history.map_or_else(|| shown.to_string(), |h| h.typed(shown))
     }
 
+    pub(crate) fn draft_is_picked(&self) -> bool {
+        let history = self.history.get(&self.history_key(self.composer_win));
+        history.is_some_and(|h| h.draft_is_picked)
+    }
+
+    pub(crate) fn take_message_from_walk(&mut self, cx: &gpui::App) -> String {
+        let message = self.typed(cx);
+        if self.draft_is_picked() {
+            self.wipe_picked.extend(self.composer_win);
+        }
+        self.end_walk();
+        message
+    }
+
     pub(crate) fn end_walk(&mut self) {
         if let Some(h) = self.history.get_mut(&self.history_key(self.composer_win)) {
             h.reset();
@@ -375,7 +389,10 @@ impl Workbench {
                 return;
             }
         }
-        let history = self.sent_history(self.composer_win);
+        let win = self.composer_win;
+        let picked = win.is_some_and(|win| self.wipe_picked.contains(&win));
+        let history = self.sent_history(win);
+        let walked = history.is_walking();
         let next = if step < 0 {
             history.up(&current).map(str::to_string)
         } else {
@@ -384,6 +401,11 @@ impl Workbench {
         let Some(text) = next else {
             return;
         };
+        if !walked {
+            history.draft_is_picked = picked;
+        } else if !history.is_walking() && std::mem::take(&mut history.draft_is_picked) {
+            self.wipe_picked.extend(win);
+        }
         self.input.update(cx, |i, cx| {
             i.recall(text);
             cx.notify();

@@ -1,8 +1,9 @@
 use super::*;
 use crate::derive::relative_time;
-use clerse_protocol::{AccountId, Session};
+use clerse_protocol::{AccountId, NodeId, Session};
 
 pub const RESUME: &str = "/resume ";
+pub const WIPE_OTHERS: &str = "/wipe ";
 
 const UNTITLED: &str = "Untitled session";
 
@@ -21,12 +22,31 @@ pub fn query(text: &str, caret: usize) -> Option<&str> {
 pub fn rows(sessions: &[Session], words: &str, now_ms: i64) -> Vec<SessionRow> {
     let words = words.to_ascii_lowercase();
     (sessions.iter())
-        .filter_map(|session| row(session, &words, now_ms))
+        .filter_map(|session| {
+            let talk = Talk {
+                chat: None,
+                title: session.title.as_deref(),
+                last_used: session.last_used,
+                messages: session.messages,
+            };
+            Some(SessionRow {
+                session_id: session.session_id.clone(),
+                account_id: session.account_id,
+                drawn: row(talk, &words, now_ms)?,
+            })
+        })
         .collect()
 }
 
-fn row(session: &Session, words: &str, now_ms: i64) -> Option<SessionRow> {
-    let title = session.title.as_deref().map(on_one_line);
+struct Talk<'a> {
+    chat: Option<NodeId>,
+    title: Option<&'a str>,
+    last_used: i64,
+    messages: u32,
+}
+
+fn row(talk: Talk, words: &str, now_ms: i64) -> Option<SuggestRow> {
+    let title = talk.title.map(on_one_line);
     let matched = match words {
         "" => 0..0,
         _ => {
@@ -34,20 +54,94 @@ fn row(session: &Session, words: &str, now_ms: i64) -> Option<SessionRow> {
             at..at + words.len()
         }
     };
-    let messages = match session.messages {
+    let messages = match talk.messages {
         1 => "1 message".into(),
         n => format!("{n} messages").into(),
     };
-    Some(SessionRow {
-        session_id: session.session_id.clone(),
-        account_id: session.account_id,
-        drawn: SuggestRow {
-            label: title.map_or(UNTITLED.into(), SharedString::from),
-            matched,
-            note: Some(relative_time(session.last_used, now_ms).into()),
-            kind: SuggestKind::Session { messages },
-        },
+    Some(SuggestRow {
+        chat: talk.chat,
+        label: title.map_or(UNTITLED.into(), SharedString::from),
+        matched,
+        note: Some(relative_time(talk.last_used, now_ms).into()),
+        kind: SuggestKind::Session { messages },
     })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OtherChat {
+    pub chat: NodeId,
+    pub title: String,
+    pub last_used: i64,
+    pub messages: u32,
+    pub sessions: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OtherChats {
+    pub list: Vec<OtherChat>,
+    pub own_sessions: Vec<String>,
+}
+
+pub fn wipe_query(text: &str) -> Option<String> {
+    let typed = text.strip_prefix(WIPE)?;
+    let words: Vec<&str> = typed.split_whitespace().collect();
+    typed
+        .starts_with(char::is_whitespace)
+        .then(|| words.join(" "))
+}
+
+pub fn bare_wipe(text: &str) -> bool {
+    wipe_query(text).as_deref() == Some("")
+}
+
+pub fn wipe_rows(chats: &[OtherChat], words: &str, now_ms: i64) -> Vec<SuggestRow> {
+    let words = words.to_ascii_lowercase();
+    let talks = chats.iter().map(|c| Talk {
+        chat: Some(c.chat),
+        title: Some(&c.title),
+        last_used: c.last_used,
+        messages: c.messages,
+    });
+    talks.filter_map(|talk| row(talk, &words, now_ms)).collect()
+}
+
+pub fn ids(words: &str) -> Option<Vec<&str>> {
+    let ids: Vec<&str> = words.split(' ').collect();
+    ids.iter().all(|word| is_session_id(word)).then_some(ids)
+}
+
+fn is_session_id(word: &str) -> bool {
+    let parts: Vec<&str> = word.split('-').collect();
+    let hex = |part: &&str| part.bytes().all(|b| b.is_ascii_hexdigit());
+    parts.iter().map(|part| part.len()).eq([8, 4, 4, 4, 12]) && parts.iter().all(hex)
+}
+
+impl OtherChats {
+    pub fn of_ids(&self, ids: &[&str]) -> Result<Vec<OtherChat>, String> {
+        let mut found: Vec<OtherChat> = vec![];
+        for (i, id) in ids.iter().enumerate() {
+            let is_it = |session: &String| session.eq_ignore_ascii_case(id);
+            if ids[..i]
+                .iter()
+                .any(|before| before.eq_ignore_ascii_case(id))
+            {
+                return Err(format!("{id} stands there twice"));
+            }
+            if self.own_sessions.iter().any(is_it) {
+                return Err(format!("{id} is this chat: /wipe alone wipes it"));
+            }
+            let mut of = (self.list.iter()).filter(|c| c.sessions.iter().any(is_it));
+            match (of.next(), of.next()) {
+                (Some(chat), None) if found.contains(chat) => {}
+                (Some(chat), None) => found.push(chat.clone()),
+                (Some(_), Some(_)) => {
+                    return Err(format!("{id} is in several chats: pick one by its title"));
+                }
+                (None, _) => return Err(format!("No chat in this folder has the id {id}")),
+            }
+        }
+        Ok(found)
+    }
 }
 
 fn on_one_line(title: &str) -> String {
@@ -101,6 +195,70 @@ mod tests {
             "/resume fix\nthe",
         ] {
             assert_eq!(query(text, text.len()), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_line_break_behind_wipe_is_a_space_and_another_word_is_another_command() {
+        for (text, words) in [
+            ("/wipe ", Some("")),
+            ("/wipe  \n ", Some("")),
+            ("/wipe fix", Some("fix")),
+            ("/wipe  fix\nthe \u{e9} ", Some("fix the \u{e9}")),
+            ("/wipe\nfix", Some("fix")),
+            ("/wipe", None),
+            ("/wiped fix", None),
+            ("/wipe-now fix", None),
+            (" /wipe fix", None),
+            ("see /wipe fix", None),
+            ("", None),
+        ] {
+            assert_eq!(wipe_query(text).as_deref(), words, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn only_whole_session_ids_count_as_ids() {
+        let id = "0f0e0d0c-1111-4222-8333-00000000002A";
+        assert_eq!(ids(id), Some(vec![id]));
+        assert_eq!(ids(&format!("{id} {id}")), Some(vec![id, id]));
+        let one_off = [
+            &id[1..],
+            &id[..35],
+            &id.replace('-', "_"),
+            &id.replace('A', "g"),
+            &format!("{id}-"),
+            &format!("{id} fix"),
+            "40",
+            "",
+        ];
+        for words in one_off {
+            assert_eq!(ids(words), None, "{words:?}");
+        }
+    }
+
+    #[test]
+    fn an_old_id_of_a_chat_names_it_too_and_one_in_two_chats_names_none() {
+        let chat = |chat, sessions: &[&str]| OtherChat {
+            chat,
+            title: String::new(),
+            last_used: 0,
+            messages: 1,
+            sessions: sessions.iter().copied().map(String::from).collect(),
+        };
+        let chats = OtherChats {
+            list: vec![chat(1, &["old", "new", "both"]), chat(3, &["both", "c"])],
+            own_sessions: vec!["own".into()],
+        };
+        let found = |ids: &[&str]| {
+            let found = chats.of_ids(ids);
+            found.map(|found| found.iter().map(|c| c.chat).collect::<Vec<_>>())
+        };
+        assert_eq!(found(&["NEW"]), Ok(vec![1]));
+        assert_eq!(found(&["c", "old", "new"]), Ok(vec![3, 1]));
+        for wrong in ["both", "own", "none"] {
+            let said = found(&["c", wrong]).unwrap_err();
+            assert!(said.contains(wrong), "{said}");
         }
     }
 
@@ -184,6 +342,7 @@ mod tests {
             session_id: "9f-1".into(),
             account_id: 7,
             drawn: SuggestRow {
+                chat: None,
                 label: "Fix the parser".into(),
                 matched: 0..3,
                 note: Some(note.into()),

@@ -3,7 +3,7 @@ use std::time::Duration;
 use clerse_protocol::{
     AccountId, AttachmentInput, Call, Driver, FIRST_ACCOUNT, NodeId, PermissionMode,
 };
-use clerse_theme::components::ComposerHit;
+use clerse_theme::components::{ComposerHit, SuggestHit};
 use futures::channel::mpsc;
 use futures::{SinkExt, StreamExt};
 use gpui::{App, ClipboardItem, Context, KeyDownEvent, Window};
@@ -13,6 +13,7 @@ use super::live::{Live, unix_ms};
 use super::mode::{Modes, Runs};
 use super::queue::Message;
 use super::refused::RefusedDrop;
+use super::slash::sessions::{WIPE_OTHERS, bare_wipe, wipe_query};
 use super::slash::{self, Native, Outcome};
 use crate::app::picker::Own;
 use crate::app::ui_state::{AttachRow, Hit, Menu, UiAction, popover_key};
@@ -52,6 +53,7 @@ pub struct SentHistory {
     sent: Vec<String>,
     cursor: Option<usize>,
     draft: String,
+    pub(crate) draft_is_picked: bool,
 }
 
 impl SentHistory {
@@ -67,6 +69,7 @@ impl SentHistory {
         match self.cursor {
             Some(_) if self.draft.trim().is_empty() => shown.to_string(),
             Some(i) if self.sent[i] == shown => self.draft.clone(),
+            Some(_) if self.draft_is_picked && bare_wipe(&self.draft) => shown.to_string(),
             Some(_) => Message::in_front(&self.draft, shown),
             None => shown.to_string(),
         }
@@ -75,6 +78,7 @@ impl SentHistory {
     pub fn reset(&mut self) {
         self.cursor = None;
         self.draft.clear();
+        self.draft_is_picked = false;
     }
 
     pub fn push(&mut self, text: impl Into<String>) {
@@ -134,8 +138,8 @@ impl Workbench {
             self.model_key("ctrl-c", false, window, cx);
             return;
         }
-        if let ComposerHit::Suggest(i) = h {
-            return self.slash_pick(i, window, cx);
+        if let ComposerHit::Suggest(at) = h {
+            return self.slash_pick(at, window, cx);
         }
         if let ComposerHit::Chip(i) = h {
             self.with_live(window, cx, |l| l.model.remove_attachment(i));
@@ -161,8 +165,7 @@ impl Workbench {
         }
         let Some(h) = super::items::hit(h) else {
             let text = self.input.read(cx).text().to_string();
-            let (_, rows) = self.ensure_slash_rows();
-            match self.slash.key("enter", &text, &rows) {
+            match self.slash_takes("enter", &text) {
                 Some(o) => self.slash_outcome(o, window, cx),
                 None => self
                     .input
@@ -247,11 +250,47 @@ impl Workbench {
         let input = self.input.read(cx);
         let (text, caret) = (input.text().to_string(), input.caret());
         let (rev, rows) = self.ensure_slash_rows();
+        if wipe_query(&text).is_some() {
+            self.slash_knows_chats();
+        }
         self.slash.update(&text, caret, &rows, rev);
+    }
+
+    fn slash_knows_chats(&mut self) {
+        let Some(l) = self.live_ref() else { return };
+        let line = self.composer_win.filter(|win| *win != EMPTY_WIN);
+        let typed_in = line.map(|line| [line, l.win_of_line(line)].map(|w| w as NodeId));
+        let others = l
+            .model
+            .other_chats(typed_in.as_ref().map_or(&[], |all| &all[..]));
+        let was_lit = self.slash.lit_chat().is_some();
+        self.slash.know_others(others, unix_ms());
+        let lit_is_gone = was_lit && self.slash.lit_chat().is_none();
+        if lit_is_gone && let Some(win) = self.composer_win {
+            self.wipe_picked.insert(win);
+        }
+    }
+
+    fn slash_takes(&mut self, key: &str, text: &str) -> Option<Outcome> {
+        let (_, rows) = self.ensure_slash_rows();
+        if let Some(words) = wipe_query(text) {
+            self.slash_knows_chats();
+            let picked = (self.composer_win).is_some_and(|win| self.wipe_picked.contains(&win));
+            if key == "enter" && picked && words.is_empty() && self.slash.lit_chat().is_none() {
+                return Some(Outcome::Handled);
+            }
+        }
+        self.slash.key(key, text, &rows)
     }
 
     pub(crate) fn slash_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.slash.version();
+        if let Some(win) = self.composer_win
+            && self.has_message_box(win)
+            && wipe_query(self.input.read(cx).text()).is_none()
+        {
+            self.wipe_picked.remove(&win);
+        }
         let focused = self.input.read(cx).focus.is_focused(window);
         if !focused || self.composer_now().is_none() {
             self.slash.blur();
@@ -340,6 +379,9 @@ impl Workbench {
         if let Some(list) = self.live_mut().and_then(|l| l.model.take_sessions()) {
             self.slash.offer_sessions(list, unix_ms());
         }
+        if self.slash.lists_chats() {
+            self.slash_knows_chats();
+        }
         self.ask_sessions();
     }
 
@@ -391,17 +433,25 @@ impl Workbench {
             }
             input.text().to_string()
         };
-        let (_, rows) = self.ensure_slash_rows();
-        if let Some(o) = self.slash.key(key, &text, &rows) {
+        if let Some(o) = self.slash_takes(key, &text) {
             cx.stop_propagation();
             self.slash_outcome(o, window, cx);
         }
     }
 
-    fn slash_pick(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.input.read(cx).text().to_string();
-        let (_, rows) = self.ensure_slash_rows();
-        let o = self.slash.pick(i, &text, &rows);
+    fn slash_pick(&mut self, at: SuggestHit, window: &mut Window, cx: &mut Context<Self>) {
+        let o = match at {
+            SuggestHit::Row(i) => {
+                let text = self.input.read(cx).text().to_string();
+                let (_, rows) = self.ensure_slash_rows();
+                self.slash.pick(i, &text, &rows)
+            }
+            SuggestHit::Chat(chat) => self.slash.pick_chat(chat),
+            SuggestHit::OverChat(chat) => {
+                self.slash.light_chat(chat);
+                Outcome::Handled
+            }
+        };
         self.slash_outcome(o, window, cx);
     }
 
@@ -427,6 +477,7 @@ impl Workbench {
                     self.with_live(window, cx, |l| l.send_all(calls));
                 }
             }
+            Outcome::WipeOthers(chats) => self.wipe_others(&chats, window, cx),
             Outcome::Native(Native::Clear | Native::Terminal)
                 if matches!(self.composer_now(), Some((EMPTY_WIN, _))) =>
             {
@@ -444,6 +495,37 @@ impl Workbench {
             }
         }
         self.sync(cx);
+    }
+
+    fn wipe_others(&mut self, chats: &[NodeId], window: &mut Window, cx: &mut Context<Self>) {
+        if !self.live_ref().is_some_and(|l| l.model.connected) {
+            return self.slash.say("not connected".into());
+        }
+        self.slash.light_none();
+        self.keep_now(cx);
+        let asker = self.composer_win;
+        self.with_live(window, cx, |l| {
+            let calls = l.model.wipe_others(asker, chats);
+            l.send_all(calls);
+        });
+        self.input.update(cx, |i, cx| {
+            i.fill(WIPE_OTHERS.into());
+            cx.notify();
+        });
+        self.wipe_picked.extend(asker);
+        self.slash_sees_box(cx);
+    }
+
+    pub(crate) fn say_others_refused(&mut self, cx: &mut Context<Self>) {
+        let refused = self.live_mut().map(|l| l.model.take_others_refused());
+        for r in refused.unwrap_or_default() {
+            if r.asker.is_some() && r.asker == self.composer_win {
+                self.slash_sees_box(cx);
+                self.slash.say(r.words);
+            } else if let Some(l) = self.live_mut() {
+                l.model.notice(r.in_status);
+            }
+        }
     }
 
     pub(crate) fn say_clear_refused(&mut self, cx: &mut Context<Self>) {

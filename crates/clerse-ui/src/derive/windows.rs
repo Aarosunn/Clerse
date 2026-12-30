@@ -283,6 +283,22 @@ pub(crate) fn written(n: &Node) -> bool {
     n.role == Role::User && n.content.shell_id.is_none() && !n.content.woken
 }
 
+pub(crate) fn name_of_window(model: &Model, t: &Thread) -> String {
+    let first_attempt = model.index_of(t.head).map(|i| &model.nodes[i]);
+    if let Some(title) = first_attempt.and_then(|n| n.content.title.clone()) {
+        return title;
+    }
+    let epoch = first_attempt.and_then(|n| n.content.window_session_epoch);
+    let own: Vec<&Node> = t.nodes.iter().map(|&i| &model.nodes[i]).collect();
+    let mut seen = own.clone();
+    seen.retain(|n| n.content.session_epoch >= epoch.unwrap_or(0));
+    let said = first_message(&seen).or_else(|| first_message(&own));
+    said.unwrap_or_else(|| match first_attempt.is_some_and(Node::is_branch) {
+        true => "New branch".into(),
+        false => "New chat".into(),
+    })
+}
+
 fn first_message(visible: &[&Node]) -> Option<String> {
     (visible.iter())
         .find(|n| written(n) && !n.content.text.trim().is_empty())

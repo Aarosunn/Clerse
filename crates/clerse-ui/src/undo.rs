@@ -391,7 +391,8 @@ impl Undo {
 
     pub fn put_below(&mut self, s: Surface, mut e: Entry) {
         let st = self.stacks.entry(s).or_default();
-        let known = (st.done.iter().chain(&st.undone)).any(|o| o.undo == e.undo);
+        let holds = |o: &Entry| e.undo.iter().all(|call| o.undo.contains(call));
+        let known = st.done.iter().chain(&st.undone).any(holds);
         if known || st.done.len() >= CAP {
             return;
         }
@@ -686,7 +687,7 @@ impl Undo {
         st.done.last()
     }
 
-    fn entry_mut(&mut self, id: u64) -> Option<&mut Entry> {
+    pub fn entry_mut(&mut self, id: u64) -> Option<&mut Entry> {
         let stacks = self.stacks.values_mut();
         let mut all = stacks.flat_map(|st| st.done.iter_mut().chain(&mut st.undone));
         all.find(|e| e.id == id)

@@ -222,7 +222,7 @@ impl Workbench {
         let left = self.left.entry(was).or_default();
         (left.picks, left.edit) = (picks, edit);
         if self.composer_win == Some(EMPTY_WIN) {
-            let text = self.typed(cx);
+            let text = self.take_message_from_walk(cx);
             self.history.remove(&EMPTY_WIN);
             self.composer_win = None;
             self.input.update(cx, |i, cx| {
@@ -231,7 +231,9 @@ impl Workbench {
             });
             let files =
                 (self.live_mut()).map_or_default(|l| std::mem::take(&mut l.model.attachments));
-            self.left.entry(was).or_default().new_chat = Message { text, files };
+            let left = self.left.entry(was).or_default();
+            left.new_chat = Message { text, files };
+            left.wipe_picked = self.wipe_picked.remove(&EMPTY_WIN);
         } else {
             self.move_draft(None, cx);
         }
@@ -246,12 +248,11 @@ impl Workbench {
         if let Some(l) = self.live_mut() {
             l.model.forget_files();
         }
+        let text = self.take_message_from_walk(cx);
         if to.is_some_and(|win| win != EMPTY_WIN) {
             let (project, line) = (self.workspace, to);
             self.box_becomes(EMPTY_WIN, project, BoxAt { line, project });
         }
-        let text = self.typed(cx);
-        self.end_walk();
         let from = self.composer_win.filter(|&w| w != EMPTY_WIN);
         self.composer_win = to;
         let mut files =
@@ -296,6 +297,9 @@ impl Workbench {
             && left.new_chat != Message::default()
         {
             let message = std::mem::take(&mut left.new_chat);
+            if std::mem::take(&mut left.wipe_picked) {
+                self.wipe_picked.insert(win);
+            }
             self.return_to_box(win, message, cx);
         }
     }

@@ -250,7 +250,12 @@ fn the_sessions_stand_newest_first_and_a_word_leaves_those_that_match(cx: &mut T
     let (wb, cx) = listed(cx);
     let rows = |cx: &mut VisualTestContext| {
         let body = wb.read_with(cx, |t, _| t.slash.view().map(|v| v.body));
-        let Some(SuggestBody::Rows { rows, cursor, .. }) = body else {
+        let Some(SuggestBody::Rows {
+            rows,
+            cursor: Some(cursor),
+            ..
+        }) = body
+        else {
             panic!("no rows")
         };
         let row = |r: &clerse_theme::components::SuggestRow| {

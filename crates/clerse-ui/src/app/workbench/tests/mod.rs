@@ -71,6 +71,7 @@ mod side;
 mod slash_resume;
 mod slash_terminal;
 mod slash_wipe;
+mod slash_wipe_other;
 mod start;
 mod status_line;
 mod still_box;

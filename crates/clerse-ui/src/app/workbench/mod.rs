@@ -161,6 +161,7 @@ pub struct Workbench {
     keys_at: Option<(keys_at::Field, bool)>,
     pub(crate) slash: crate::chat::slash::SlashMenu,
     pub(crate) slash_rows_cache: Option<SlashRowsCache>,
+    pub(crate) wipe_picked: HashSet<WinId>,
     pub(crate) map_drag: Option<chrome::MapProjection>,
     pub(crate) glide: Option<Glide>,
     pub(crate) sections_move: bool,
@@ -499,6 +500,7 @@ impl Workbench {
             keys_at: None,
             slash: Default::default(),
             slash_rows_cache: None,
+            wipe_picked: HashSet::new(),
             map_drag: None,
             glide: None,
             sections_move: false,
@@ -599,6 +601,7 @@ impl Workbench {
 pub(crate) struct Left {
     pub(crate) picks: crate::app::ui_state::Picks,
     pub(crate) new_chat: crate::chat::queue::Message,
+    pub(crate) wipe_picked: bool,
     edit: Option<attempts::MsgEdit>,
 }
 

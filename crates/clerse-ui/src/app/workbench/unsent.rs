@@ -14,6 +14,7 @@ use crate::app::unsent::{Keeper, Said};
 use crate::btw::AskOn;
 use crate::chat::attach;
 use crate::chat::queue::{Held, Message, Until};
+use crate::chat::slash::sessions::bare_wipe;
 use crate::state::BtwMode;
 use crate::state::unsent::{Made, Of, Unsent, What};
 
@@ -222,6 +223,9 @@ impl Workbench {
             text: self.typed(cx),
             files: m.attachments.clone(),
         };
+        if self.draft_is_picked() {
+            without_bare_wipe(&mut typed);
+        }
         let text = &mut typed.text;
         let described = self.describing.chat_in_box();
         let elsewhere = match (described, m.resend) {
@@ -244,6 +248,9 @@ impl Workbench {
                 .map(|(&win, message)| (win, open, message.clone())),
         );
         for (win, project, message) in &mut boxes {
+            if self.wipe_picked.contains(win) {
+                without_bare_wipe(message);
+            }
             if let Some(c) = m.coming.at(*win) {
                 (*win, *project) = (self.home_of(c), c.project);
                 if message.text == c.starts_with {
@@ -269,7 +276,11 @@ impl Workbench {
         }
         for (&project, left) in &self.left {
             let options = left.picks.options(EMPTY_WIN);
-            new_chat(Some(project), left.new_chat.clone(), options, &mut all);
+            let mut message = left.new_chat.clone();
+            if left.wipe_picked {
+                without_bare_wipe(&mut message);
+            }
+            new_chat(Some(project), message, options, &mut all);
         }
         for (project, message, options) in m.first_unsent() {
             new_chat(Some(project), message, options, &mut all);
@@ -916,6 +927,12 @@ impl Workbench {
             self.kept.edits.push(u);
         }
         self.kept.edits.extend(edits);
+    }
+}
+
+fn without_bare_wipe(message: &mut Message) {
+    if bare_wipe(&message.text) {
+        message.text.clear();
     }
 }
 

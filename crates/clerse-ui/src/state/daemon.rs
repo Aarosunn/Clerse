@@ -634,6 +634,7 @@ impl Model {
             self.refused.push(call.clone());
         }
         self.settle_wipes();
+        self.go_on_wiping();
         if ok {
             self.settle_lost_steps(call);
             self.settle_asks_after_cards(call);
@@ -755,6 +756,7 @@ impl Model {
         self.nodes_of = Some(project_id);
         self.heard_of(listed);
         self.reorder();
+        self.follow_missed_wipes();
         self.settle_left_repos();
         if opened {
             calls.extend(self.context_of_windows(|_| true));
