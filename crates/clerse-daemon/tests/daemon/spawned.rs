@@ -1489,6 +1489,50 @@ async fn each_end_of_a_chat_ends_its_helpers() {
 }
 
 #[tokio::test]
+async fn a_wipe_for_good_waits_for_the_helpers_it_stops() {
+    let lines = [
+        init_line(),
+        spawn_line("t1", on_second("n")),
+        ask_line("hold on"),
+        result_line("ok"),
+    ];
+    let env = chat(&lines, "").await;
+    let mut c = env.client().await;
+    let child = [
+        init_line(),
+        assistant_text_line(LATER),
+        call(
+            "toolu_a1",
+            "Agent",
+            json!({"description": "d", "prompt": "p"}),
+        ),
+        started("a1", "toolu_a1", "local_agent"),
+        tool_result_line("toolu_a1"),
+        bash_call("b"),
+        started("s1", "b", "local_bash"),
+        tool_result_line("b"),
+        cost_line(LATER, 0.25),
+    ];
+    let dir = format!("FAKE_CLAUDE_SHELLS='{}'", env.dir.path().display());
+    second_account(&env, &mut c, &child, &dir).await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let (_, agent, _tools) = left_behind(&env, &mut c, root, None).await;
+    let process = helper(&env, 0);
+    assert!(!process_ended(&process));
+    let now = json!({"node_id": root, "now": true});
+    let wiped = c.ask("chat.wipe", now).await;
+    assert_eq!(wiped["erased"]["sessions_left"], 2, "{wiped}");
+    assert!(process_ended(&process));
+    let info = "SELECT status || info_json FROM agents WHERE id = ?1";
+    let info: String = env.db().value(info, [agent]);
+    assert!(info.starts_with("stopped"), "{info}");
+    let nodes = "SELECT content_json FROM nodes WHERE agent_id = ?1";
+    for (words,) in env.db().rows::<(String,)>(nodes, [agent]) {
+        assert!(!words.contains(LATER), "{words}");
+    }
+}
+
+#[tokio::test]
 async fn the_tools_say_that_a_helper_goes_on() {
     let (env, mut c, _, root) = chat_of_helpers(&[result_line("ok")]).await;
     holds(&mut c, root).await;

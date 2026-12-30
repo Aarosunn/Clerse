@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use tokio::time::timeout;
 
 mod closed;
+mod now;
 
 const RARE: &str = "zanzibar";
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -542,6 +543,7 @@ async fn a_program_without_the_key_can_neither_wipe_nor_undo_nor_ask() {
     let mut stranger = w.env.stranger().await;
     for (call, params) in [
         ("chat.wipe", json!({"node_id": w.branch})),
+        ("chat.wipe", json!({"node_id": w.branch, "now": true})),
         ("chat.unwipe", json!({"wipe_id": wipe})),
         ("wipe.list", json!({})),
     ] {
