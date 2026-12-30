@@ -70,8 +70,9 @@ wait_for "tell-$s2" 10 || fail "no \"Tell Claude\" for the shell that ended by i
 [ -z "$(ui_names "tell-$s1\$")" ] || fail "\"Tell Claude\" for the shell the user stopped"
 wait_still
 shot tell
-bubbles() { ui_names "^$w0/msg-$chat0-[0-9]+\$" | wc -l; }
+bubbles() { messages_in "$w0" msg | wc -l; }
 bubbles_before=$(bubbles) nodes_before=$(list | jq length)
+[ "$bubbles_before" = 1 ] || fail "the window does not show the one message: $(ui_names "^$w0/")"
 click_on "tell-$s2"
 told() { shells | jq -e --argjson id "$s2" 'any(.[]; .id == $id and .told)' >/dev/null && node_count_is $((nodes_before + 2)) && last_reply_done; }
 until_ok 15 told || fail "Claude was not told once: $(shells); nodes: $(nodes)"

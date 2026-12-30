@@ -10,6 +10,8 @@ epoch_is() { nodes_ok "[.[] | select(.id == $chat0)][0].content.window_session_e
 spawns() { grep -c '^argv ' "$FAKE_CLAUDE_LOG"; }
 send "$p_third"
 wait_ok 15 answered "$p_third" || fail "clear: the message before /clear did not finish"
+message_and_reply() { [ "$(messages_in "$w0" msg | wc -l)" = 1 ] && [ -n "$(messages_in "$w0" reply)" ]; }
+until_ok $patience message_and_reply || fail "clear: before /clear the window does not show the message and its reply: $(ui_names "^$w0/")"
 users=$(sent_count)
 retitle "$chat0" third
 type_in /clear
@@ -17,9 +19,8 @@ wait_for suggest-row-0 || fail "clear: /clear opened no list"
 keys -k Return
 until_ok $patience epoch_is 1 || fail "clear: /clear + Enter did not move the chat's window epoch to 1"
 [ "$(sent_count)" = "$users" ] || fail "clear: /clear went out as a turn"
-messages_now() { ui_names "^$w0/(msg|reply)-$chat0-"; }
-no_messages() { [ -z "$(messages_now)" ]; }
-until_ok $patience no_messages || fail "clear: the window still shows the old session: $(messages_now)"
+no_messages() { [ -z "$(messages_in "$w0")" ]; }
+until_ok $patience no_messages || fail "clear: the window still shows the old session: $(messages_in "$w0")"
 wait_still
 shot cleared
 [ -n "$real" ] || spawned=$(spawns)
@@ -40,10 +41,9 @@ else
 fi
 list | jq -e --arg t "$p_fourth" '[.[] | select(.content.text == $t)][0].content.session_epoch == 1' >/dev/null ||
   fail "clear: the message after /clear is not in epoch 1"
-just_the_new() { [ "$(ui_names "^$w0/msg-$chat0-[0-9]+$" | wc -l)" = 1 ] && [ -n "$(ui_names "^$w0/reply-$chat0-")" ]; }
-until_ok $patience just_the_new || fail "clear: the window does not show the new message and its reply: $(messages_now)"
+until_ok $patience message_and_reply || fail "clear: the window does not show the new message and its reply: $(messages_in "$w0")"
 wait_still
-[ "$(ui_names "^$w0/msg-$chat0-" | wc -l)" = 1 ] || fail "clear: the window does not show just the new message: $(messages_now)"
+message_and_reply || fail "clear: the window does not show just the new message: $(messages_in "$w0")"
 shot cleared-next
 
 echo mention >"$live_work/project/mention-target.txt"

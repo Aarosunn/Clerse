@@ -5,7 +5,8 @@
 #   win-close-frame-1                 the one element of that name that shows
 #   win-7/composer-box                the one inside the element win-7 (any number of names between)
 #   views-win-tab#2                   the second of several, in paint order
-# `ui_names` lists them. A name that is not there, or is there twice, fails with the names there are.
+# `ui_names` lists them; `messages_in WINDOW [msg|reply]` lists a chat's messages and replies.
+# A name that is not there, or is there twice, fails with the names there are.
 
 ui_jq() {
   [ -z "${live_ui_pid+known}" ] || kill -0 "$live_ui_pid" 2>/dev/null || return 3
@@ -13,6 +14,8 @@ ui_jq() {
 }
 ui_is() { ui_jq -e "$@" >/dev/null 2>&1; }
 ui_names() { ui_jq -r --arg re "${1:-.}" '.marks[] | select(.w > 0 and .h > 0) | .path | select(test($re))'; }
+
+messages_in() { ui_names "^$1/(.*/)?(${2:-msg|reply})-[0-9]+-[0-9]+\$"; }
 
 ui_box() {
   local found
