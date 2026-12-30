@@ -1,13 +1,13 @@
 use super::clear::{later, tell};
 use super::slash_wipe::{
-    BUSY, Daemon, GET, above_the_box, answer, asked, breaks, drawn, enter, family, heir, line_in,
-    list, on_model, queued, reads, reconnects, reply, stand, status, wipe, wiped_as,
+    BUSY, Daemon, GET, above_the_box, answer, asked, branch, breaks, drawn, enter, family, heir,
+    line_in, list, on_model, queued, reads, reconnects, reply, stand, status, wipe, wiped_as,
 };
 use super::unsent::{Heard, finds, left, opens_with, select};
 use super::*;
 use crate::chat::slash::{SEND_FIRST, SuggestBody};
 use crate::state::unsent::{Card, Made, Named, Of, Unsent, What};
-use clerse_protocol::{AttachmentInput, AttachmentKind, ErrorCode, NodeStatus, RpcError};
+use clerse_protocol::{Aside, AttachmentInput, AttachmentKind, ErrorCode, NodeStatus, RpcError};
 use std::path::Path;
 
 const COMMAND: &str = "/wipe-now";
@@ -359,6 +359,168 @@ fn steps_about_the_erased_chat_go_and_the_others_stay(cx: &mut TestAppContext) {
         assert_eq!(presses(&wb, cx, "u"), []);
         assert_eq!(status(&wb, cx), "nothing to undo");
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Gone {
+    Answer,
+    Event,
+    List,
+}
+
+fn side_question(id: i64, node_id: Option<NodeId>, view_id: Option<i64>) -> Aside {
+    Aside {
+        id,
+        project_id: 1,
+        node_id,
+        question: "why?".into(),
+        account_id: 1,
+        status: NodeStatus::Done,
+        content: Default::default(),
+        created_at: 0,
+        branch_node_id: None,
+        view_id,
+    }
+}
+
+fn deletes(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    how: Gone,
+    (back, call): (Call, Call),
+) {
+    on_model(wb, cx, |m| m.act("delete", vec![back], vec![call.clone()]));
+    let event = match call {
+        Call::ViewDelete { view_id } => Event::ViewDeleted { view_id },
+        Call::AsideDelete { aside_id } => Event::AsideDeleted { aside_id },
+        Call::NodeDelete { node_id } => Event::NodeDeleted { node_id },
+        _ => panic!("{call:?}"),
+    };
+    match how {
+        Gone::Answer if !matches!(call, Call::NodeDelete { .. }) => {
+            answer(wb, cx, &call, Ok(json!(null)));
+        }
+        Gone::Answer | Gone::Event => tell(wb, cx, event),
+        Gone::List => {
+            let (nodes, views, asides) = on_model(wb, cx, |m| {
+                let (nodes, views, asides) = (m.nodes.iter(), m.views.iter(), m.asides.iter());
+                let gone = |id: i64| match call {
+                    Call::NodeDelete { node_id } => [node_id, node_id + 1].contains(&id),
+                    _ => false,
+                };
+                let card = |id| matches!(call, Call::ViewDelete { view_id } if view_id == id);
+                let aside = |id| matches!(call, Call::AsideDelete { aside_id } if aside_id == id);
+                (
+                    json!(nodes.filter(|n| !gone(n.id)).collect::<Vec<_>>()),
+                    json!(views.filter(|v| !card(v.id)).collect::<Vec<_>>()),
+                    json!(asides.filter(|a| !aside(a.id)).collect::<Vec<_>>()),
+                )
+            });
+            let project_id = 1;
+            answer(wb, cx, &Call::NodeList { project_id }, Ok(nodes));
+            answer(wb, cx, &Call::ViewList { project_id }, Ok(views));
+            answer(wb, cx, &Call::AsideList { project_id }, Ok(asides));
+        }
+    }
+}
+
+fn view_steps(view_id: i64) -> (Call, Call) {
+    (Call::ViewRestore { view_id }, Call::ViewDelete { view_id })
+}
+
+fn aside_steps(aside_id: i64) -> (Call, Call) {
+    (
+        Call::AsideRestore { aside_id },
+        Call::AsideDelete { aside_id },
+    )
+}
+
+fn deletes_of_each(wb: &Entity<Workbench>, cx: &mut VisualTestContext, how: Gone) {
+    for node in [branch(7, false), reply(8, 7)] {
+        tell(wb, cx, Event::NodeCreated { node });
+    }
+    for (id, node, card) in [(5, Some(2), None), (6, Some(4), None), (9, None, Some(1))] {
+        let aside = side_question(id, node, card);
+        tell(wb, cx, Event::AsideUpdated { aside });
+    }
+    let item = serde_json::from_value(json!({"kind": "note", "title": "n", "text": "n"}));
+    let view = a_view(3, item.unwrap());
+    tell(wb, cx, Event::ViewUpdated { view });
+    deletes(wb, cx, how, aside_steps(6));
+    deletes(wb, cx, how, view_steps(2));
+    let (back, delete) = view_steps(3);
+    on_model(wb, cx, |m| m.act("new note", vec![delete], vec![back]));
+    deletes(wb, cx, how, aside_steps(5));
+    deletes(wb, cx, how, aside_steps(9));
+    deletes(wb, cx, how, view_steps(1));
+    let hide = |hidden| Call::ReplyUpdate {
+        node_id: 8,
+        hidden: Some(hidden),
+        display_text: None,
+    };
+    on_model(wb, cx, |m| {
+        m.act("hide reply", vec![hide(false)], vec![hide(true)])
+    });
+    let (node_id, back) = (7, Call::NodeRestore { node_id: 7 });
+    deletes(wb, cx, how, (back, Call::NodeDelete { node_id }));
+    sent_all(wb, cx);
+}
+
+fn only_the_other_chats_steps_are_left(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    case: &str,
+) {
+    assert_eq!(presses(wb, cx, "u"), [view_steps(2).0], "{case}");
+    assert_eq!(presses(wb, cx, "u"), [aside_steps(6).0], "{case}");
+    assert_eq!(presses(wb, cx, "u"), [], "{case}");
+    assert_eq!(status(wb, cx), "nothing to undo", "{case}");
+}
+
+#[gpui::test]
+fn steps_about_what_was_deleted_in_the_erased_chat_go_too(cx: &mut TestAppContext) {
+    for how in [Gone::Answer, Gone::Event, Gone::List] {
+        for own in [true, false] {
+            let (wb, cx, daemon) = family(cx);
+            deletes_of_each(&wb, cx, how);
+            match own {
+                true => erases_chat_1(&wb, cx, &daemon, WHOLE),
+                false => another_window_erases_chat_1(&wb, cx, &daemon),
+            };
+            only_the_other_chats_steps_are_left(&wb, cx, &format!("{how:?}, own: {own}"));
+        }
+    }
+}
+
+#[gpui::test]
+fn steps_of_a_canvas_that_is_not_open_go_too(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    deletes_of_each(&wb, cx, Gone::Event);
+    let mut there = said(20, None, Role::User, "elsewhere");
+    there.project_id = 2;
+    opens_with(&wb, cx, 2, vec![there]);
+    let (after, event) = chat_1_erased(&daemon);
+    tell(&wb, cx, event);
+    let look = Call::ChatNodes { node_id: 1 };
+    answer(&wb, cx, &look, after.says(&look));
+    list(&wb, cx, &[]);
+    opens_with(&wb, cx, 1, after.nodes());
+    answer(&wb, cx, &GET, after.says(&GET));
+    only_the_other_chats_steps_are_left(&wb, cx, "the canvas was closed");
+}
+
+#[gpui::test]
+fn a_note_that_was_taken_back_does_not_come_again(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    let (back, delete) = view_steps(1);
+    on_model(&wb, cx, |m| {
+        m.act("new note", vec![delete.clone()], vec![back])
+    });
+    assert_eq!(presses(&wb, cx, "u"), std::slice::from_ref(&delete));
+    answer(&wb, cx, &delete, Ok(json!(null)));
+    select(&wb, cx, 2);
+    erases_chat_1(&wb, cx, &daemon, WHOLE);
+    assert_eq!(presses(&wb, cx, "ctrl-r"), []);
 }
 
 #[gpui::test]
