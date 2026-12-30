@@ -68,11 +68,11 @@ When the command returns, the keeper answers. So the keeper hangs on no process 
 
 The keeper holds the last 2 MB that each shell showed, as raw bytes. Each byte has a number that counts from 0. Beside them it holds the size (columns, rows) that was set at each stretch.
 
-**What was lost with the cut.** The keeper reads the bytes it drops, and only those, with a small reader that knows where an escape sequence begins and ends **[C]**. It remembers the last value of each thing that lasts: colour and style, the modes a program switched on (full screen, arrow keys, paste marks, mouse), the scroll area, the letter set, the cursor's shape and the keyboard mode. A full reset clears them. From that it writes `start`: a few bytes that bring a new engine into the state before the first byte kept. It draws nothing and knows no screen, so it is no second engine.
+**What was lost with the cut.** The keeper reads the bytes it drops, and only those, with a small reader that knows where an escape sequence begins and ends **[C]**. It remembers the last value of each thing that lasts: colour and style, the modes a program switched on (full screen, arrow keys, paste marks, mouse), the scroll area, the letter set, the cursor's shape and the keyboard mode. A full reset clears them, and a new size ends the scroll area, as in the engine. From that it writes `start`: a few bytes that bring a new engine into the state before the first byte kept. It draws nothing and knows no screen, so it is no second engine.
 
-**Where the cut falls.** Behind the next line end within 4 KB, else where the limit is; and always moved on to a place outside an escape sequence and outside a letter **[C]**. At most 64 KB are passed over for that.
+**Where the cut falls.** Behind the next line end within 4 KB, else where the limit is; and always moved on to a place outside an escape sequence and outside a letter **[C]**. At most 64 KB are passed over for that. If a sequence is longer, `start` ends with an opening of the same kind, so the rest is swallowed and not drawn.
 
-**A window that opens** makes a new engine, gives it `start`, then each stretch at the size it was shown at, and sets its own size last. If the first bytes are gone and the program has the full screen, its screen may have been painted before the cut. Then the app sets one row less and the right size again **[C]**: the program hears of a new size and paints anew. The same size twice tells it nothing (tried on 2026-12-30).
+**A window that opens** makes a new engine at the size of the first stretch, gives it `start`, then each stretch at the size it was shown at, and sets its own size last. If the first bytes are gone and the program has the full screen, its screen may have been painted before the cut. Then the app sets one row less and the right size again **[C]**: the program hears of a new size and paints anew. The same size twice tells it nothing (tried on 2026-12-30).
 
 **Questions.** Programs ask the terminal things, such as where the cursor is, and the engine answers. Only one window may answer: the one that typed or set the size last **[C]**. Bytes that were already there when a window opened are never answered, or old answers would stand at the prompt as if typed. With no window open nobody answers.
 
@@ -175,7 +175,8 @@ Nothing is readable by itself, because somebody may type a password. An agent ne
 
 - A data folder that is deleted while a keeper runs leaves its shells running where nobody reaches them, until they end or `pkill -x clerse-shells`.
 - A program that ignores a new size stays half painted after a cut until it paints by itself.
-- Links and changed colour tables that a program set before the cut are not remembered.
+- Links and changed colour tables that a program set before the cut are not remembered. Nor is a mode it put aside with `CSI ? n s`, the place of a saved cursor, or what a full-screen program that has ended left on that screen for the next one.
+- A size that changes and changes back with no output between leaves no stretch. A scroll area set before it then still holds in a late window, until the program sets it again.
 - On macOS nothing of this was tried: neither how to switch off core dumps nor who is at the other end of a connection.
 - A program that waits for an answer from the terminal while no window is open waits until it gives up.
 
@@ -200,7 +201,7 @@ Nothing is readable by itself, because somebody may type a password. An agent ne
 |---|---|
 | One shell in a terminal of its own, as a library (`crates/clerse-shells`) | built, on Linux; nothing uses it yet |
 | The last bytes with their numbers and sizes (`Kept` in `crates/clerse-shells`) | built; nothing uses it yet |
-| What held before the cut: the small reader, `start`, the cut outside sequences | designed, not ordered |
+| What held before the cut: the small reader, `start`, the cut outside sequences (`Kept::start` in `crates/clerse-shells`) | built; nothing uses it yet |
 | The program `clerse-shells`: lock, socket, who may come in, limits, versions, its end, no core dump | designed, not ordered |
 | The table `terminals` (a migration) | designed, not ordered |
 | The calls and events between app and daemon, and the daemon's side of the keeper | designed, not ordered |
