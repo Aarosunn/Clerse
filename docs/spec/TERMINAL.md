@@ -53,7 +53,7 @@ When the command returns, the keeper answers. So the keeper hangs on no process 
 
 **What ends process trees** must not reach the shells. The guard ends only what the daemon told it of, the trees of CLIs. The keeper is started without such a tree and never told. Ending a CLI follows parents, and the keeper has none of ours. One case stays, and is right: a keeper that an agent's own test copy of Clerse started ends with that agent's commands.
 
-**A daemon that was started from a terminal** must not end with its card. The app starts it in a process group of its own today. That is not enough here, so it gets a session of its own (`setsid`) **[C]**.
+**A daemon that was started from a terminal** must not end with its card. A process group of its own is not enough for that, so the app starts it in a session of its own (`setsid`) **[C]**.
 
 ## The shell
 
@@ -206,7 +206,7 @@ Nothing is readable by itself, because somebody may type a password. An agent ne
 | The table `terminals` (a migration) | designed, not ordered |
 | The calls and events between app and daemon, and the daemon's side of the keeper | designed, not ordered |
 | Terminals in the canvas layout, free ones too; `/wipe` with `keep_window` `false` counts them as cards | designed, not ordered |
-| The app starts the daemon in a session of its own | designed, not ordered |
+| The app starts the daemon in a session of its own | built |
 | The package installs `clerse-shells` beside the daemon | designed, not ordered |
 | The engine: build, screen, keys, selection (`crates/clerse-term`) | ordered |
 | The drawing of the text and the parts of a card | ordered |
