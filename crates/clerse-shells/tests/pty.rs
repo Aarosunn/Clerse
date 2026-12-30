@@ -2,10 +2,11 @@
 
 use clerse_shells::{Exit, Output, Shell, Shown, Size, Start, open};
 use std::ffi::OsString;
-use std::fs::Permissions;
+use std::fs::{File, Permissions};
 use std::io::ErrorKind;
-use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 use tempfile::TempDir;
 use tokio::task::yield_now;
@@ -123,6 +124,52 @@ fn state(pid: &str) -> Option<char> {
 
 fn runs(pid: &str) -> bool {
     state(pid).is_some_and(|state| state != 'Z')
+}
+
+#[repr(C, packed)]
+struct Allowed {
+    access: u64,
+    folder: i32,
+}
+
+fn forbid_this_thread_to_read_below_proc() {
+    const READ_FILE: u64 = 1 << 2;
+    const PATH_BENEATH: i32 = 1;
+    let handled = READ_FILE;
+    let others = std::fs::read_dir("/").unwrap().map(|e| e.unwrap().path());
+    let others: Vec<_> = (others.filter(|path| path != Path::new("/proc")))
+        .map(|path| {
+            File::options()
+                .read(true)
+                .custom_flags(libc::O_PATH)
+                .open(path)
+        })
+        .collect::<Result<_, _>>()
+        .unwrap();
+    // SAFETY: landlock(7); each pointer is to a value of the size it asks for, which outlives the call.
+    unsafe {
+        let size = size_of_val(&handled);
+        let rules = libc::syscall(
+            libc::SYS_landlock_create_ruleset,
+            &raw const handled,
+            size,
+            0,
+        );
+        assert!(rules >= 0, "{}", std::io::Error::last_os_error());
+        for folder in &others {
+            let allowed = Allowed {
+                access: READ_FILE,
+                folder: folder.as_raw_fd(),
+            };
+            let (add, rule) = (libc::SYS_landlock_add_rule, &raw const allowed);
+            assert_eq!(libc::syscall(add, rules, PATH_BENEATH, rule, 0), 0);
+        }
+        assert_eq!(libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), 0);
+        assert_eq!(libc::syscall(libc::SYS_landlock_restrict_self, rules, 0), 0);
+        assert_eq!(libc::close(rules as i32), 0);
+    }
+    let refused = std::fs::read("/proc/1/stat").unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::PermissionDenied);
 }
 
 fn wait_while(is_so: impl Fn() -> bool) {
@@ -366,6 +413,24 @@ async fn closing_lets_a_stopped_program_put_its_things_away() {
     user.until(PROMPT).await;
     user.closes().await;
     assert!(!runs(&program));
+    let (shown, _) = user.end().await;
+    assert!(String::from_utf8_lossy(&shown).contains("put away"));
+}
+
+#[tokio::test]
+async fn a_shell_is_asked_and_closed_also_where_processes_cannot_be_read() {
+    let mut user = User::at_the_prompt().await;
+    forbid_this_thread_to_read_below_proc();
+    assert!(!user.is_busy());
+    let program = "sh -c 'trap \"echo put away; exit\" HUP TERM; echo started; \
+                   while :; do sleep 1000 & wait; done'";
+    user.enters(program).await;
+    user.until("started").await;
+    assert!(user.is_busy());
+    user.types(CTRL_Z).await;
+    user.until(PROMPT).await;
+    assert!(user.is_busy());
+    user.closes().await;
     let (shown, _) = user.end().await;
     assert!(String::from_utf8_lossy(&shown).contains("put away"));
 }
