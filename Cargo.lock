@@ -1012,6 +1012,7 @@ dependencies = [
  "ratex-svg",
  "ratex-types",
  "resvg",
+ "unicode-width",
 ]
 
 [[package]]
