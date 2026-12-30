@@ -430,6 +430,15 @@ impl App {
         self.turns().iter().filter_map(helper).collect()
     }
 
+    pub(crate) fn stop_helper(&self, helper: &Helper) {
+        self.cancel(|t| Arc::ptr_eq(&t.cancel, &helper.cancel));
+    }
+
+    pub(crate) fn is_helper_told_to_end(&self, reply: NodeId) -> bool {
+        let turns = self.turns();
+        turns.iter().any(|t| t.reply == Some(reply) && t.closed)
+    }
+
     pub(crate) fn stop_helpers(
         &self,
         started_by: impl Fn(NodeId) -> DbResult<bool>,
@@ -437,7 +446,7 @@ impl App {
         let mut all = Ok(());
         for helper in self.helpers() {
             match started_by(helper.started_by) {
-                Ok(true) => helper.cancel.notify_one(),
+                Ok(true) => self.stop_helper(&helper),
                 Ok(false) => {}
                 Err(e) => {
                     let why = format!("an agent may still run there, its chat cannot be read: {e}");
