@@ -435,6 +435,21 @@ fn an_agents_rows_open_what_they_name(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_row_of_a_command_that_an_agent_ran_stays_open(cx: &mut TestAppContext) {
+    let (wb, cx) = Shown::Agent(0..2, false).open(cx);
+    let id = side_win(SideKind::Agents, 10);
+    let [row, steps] = ["tool", "tool-steps"].map(|part| sel(format!("{part}-{id}-5-4")));
+    for is_open in [true, false] {
+        click_on(cx, row);
+        for _ in 0..2 {
+            change(&wb, cx, |_| ());
+            settle(&wb, cx);
+            assert_eq!(cx.debug_bounds(steps).is_some(), is_open);
+        }
+    }
+}
+
+#[gpui::test]
 fn a_file_also_edited_by_an_agent_leads_to_its_window(cx: &mut TestAppContext) {
     let (wb, cx) = Shown::Agent(0..2, false).open(cx);
     let id = side_win(SideKind::Agents, 10);
