@@ -1235,6 +1235,20 @@ fn step(wb: &Entity<Workbench>, cx: &mut VisualTestContext, key: &str, call: Cal
     status(wb, cx)
 }
 
+fn waits(wb: &Entity<Workbench>, cx: &mut VisualTestContext, key: &str) {
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes(key);
+    draw(cx);
+    assert_eq!(asked(wb, cx), []);
+    assert_eq!(status(wb, cx), "still loading");
+}
+
+fn loose_heir(id: NodeId, from: NodeId) -> Node {
+    let mut n = cut(id, from, false);
+    n.status = NodeStatus::Draft;
+    n
+}
+
 fn comes_back(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -1263,9 +1277,7 @@ fn a_branch_wiped_before_its_chat_is_named_after_a_restart(cx: &mut TestAppConte
     let one = daemon.branch_wiped(3, 9);
     let mut both = one.chat_1_wiped(10);
     both.chats.remove(&3);
-    let mut loose = cut(9, 10, false);
-    loose.status = NodeStatus::Draft;
-    both.chats.insert(9, vec![loose]);
+    both.chats.insert(9, vec![loose_heir(9, 10)]);
     let all = [waiting(3, 3, 9), waiting(4, 1, 10)];
     let (wb, cx) = restarts(cx, &both, &all);
     assert_eq!(step(&wb, cx, "u", unwipe(4)), "undid wipe chat");
@@ -1286,9 +1298,80 @@ fn a_refused_undo_after_a_restart_names_the_branch(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn undo_before_the_messages_are_read_does_not_guess(cx: &mut TestAppContext) {
+    let after = Daemon::family(true).branch_wiped(3, 9);
     let (wb, cx) = connects(cx);
     list(&wb, cx, &[waiting(3, 3, 9)]);
+    waits(&wb, cx, "u");
+    let nodes = Call::NodeList { project_id: 1 };
+    answer(&wb, cx, &nodes, Ok(json!(after.nodes())));
+    assert_eq!(step(&wb, cx, "u", unwipe(3)), "undid wipe branch");
+}
+
+#[gpui::test]
+fn undo_after_a_reconnect_waits_for_the_wipes_and_asks_again(cx: &mut TestAppContext) {
+    let after = Daemon::family(true).branch_wiped(3, 9);
+    let (wb, cx) = connects(cx);
+    list(&wb, cx, &[waiting(3, 3, 9)]);
+    incoming(&wb, cx, Incoming::Closed("socket closed".into()));
+    draw(cx);
+    reconnects(&wb, cx, &after);
+    waits(&wb, cx, "u");
+    let failed = RpcError::new(ErrorCode::Internal, "the database is busy");
+    answer(&wb, cx, &Call::WipeList {}, Err(failed));
+    sent_all(&wb, cx);
+    cx.simulate_keystrokes("u");
+    draw(cx);
+    assert_eq!(status(&wb, cx), "still loading");
+    assert_eq!(sent_all(&wb, cx), [Call::WipeList {}]);
+    list(&wb, cx, &[waiting(3, 3, 9)]);
+    assert_eq!(step(&wb, cx, "u", unwipe(3)), "undid wipe branch");
+}
+
+#[gpui::test]
+fn a_branch_cut_loose_after_its_wipe_is_not_called_a_chat(cx: &mut TestAppContext) {
+    let mut after = Daemon::family(true).branch_wiped(3, 9);
+    after.chats.get_mut(&1).unwrap().retain(|n| n.id != 9);
+    after.chats.insert(9, vec![loose_heir(9, 1)]);
+    let (wb, cx) = restarts(cx, &after, &[waiting(3, 3, 9)]);
     assert_eq!(step(&wb, cx, "u", unwipe(3)), "undid wipe");
+}
+
+#[gpui::test]
+fn a_branch_that_became_a_chat_is_wiped_again_as_a_chat(cx: &mut TestAppContext) {
+    let mut daemon = Daemon::family(true);
+    let after = daemon.branch_wiped(3, 9);
+    let (wb, cx) = restarts(cx, &after, &[waiting(3, 3, 9)]);
+    assert_eq!(step(&wb, cx, "u", unwipe(3)), "undid wipe branch");
+    comes_back(&wb, cx, &daemon, (3, 3, 9));
+    let node = cut(3, 1, false);
+    tell(&wb, cx, Event::NodeUpdated { node });
+    tell(&wb, cx, super::clear::cleared(1));
+    asked(&wb, cx);
+    assert_eq!(step(&wb, cx, "ctrl-r", wipe(3)), "redid wipe chat");
+    let family = daemon.chats.get_mut(&1).unwrap();
+    family.retain(|n| n.id != 3 && n.id != 4);
+    daemon.chats.insert(11, vec![loose_heir(11, 1)]);
+    answer(&wb, cx, &wipe(3), Ok(wiped_as(5, 11)));
+    tell(&wb, cx, daemon.event(5, (3, 11), false));
+    daemon.answers(&wb, cx);
+    assert_eq!(step(&wb, cx, "u", unwipe(5)), "undid wipe chat");
+}
+
+#[gpui::test]
+fn redo_before_the_messages_are_read_waits_for_them(cx: &mut TestAppContext) {
+    let (wb, cx) = connects(cx);
+    on_model(&wb, cx, |m| {
+        let back = vec![unwipe(3)];
+        let step = crate::undo::Entry::new("wipe branch", back, vec![wipe(3)]);
+        let canvas = crate::undo::Surface::Canvas(1);
+        m.undo.push_doing(canvas, step, &[]);
+        m.undo.undo(canvas);
+    });
+    waits(&wb, cx, "ctrl-r");
+    let nodes = Call::NodeList { project_id: 1 };
+    let all = Daemon::family(true).nodes();
+    answer(&wb, cx, &nodes, Ok(json!(all)));
+    assert_eq!(step(&wb, cx, "ctrl-r", wipe(3)), "redid wipe branch");
 }
 
 #[gpui::test]
@@ -1313,8 +1396,7 @@ fn a_wiped_branch_keeps_its_name_when_its_chat_is_cleared(cx: &mut TestAppContex
     let after = daemon.branch_wiped(3, 9);
     tell(&wb, cx, after.event(3, (3, 9), false));
     after.answers(&wb, cx);
-    let mut node = cut(9, 1, false);
-    node.status = NodeStatus::Draft;
+    let node = loose_heir(9, 1);
     tell(&wb, cx, Event::NodeUpdated { node });
     tell(&wb, cx, super::clear::cleared(1));
     asked(&wb, cx);
