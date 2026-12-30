@@ -27,6 +27,7 @@ fn sizes_and_offsets() -> Vec<(String, i64)> {
             found.push((format!("sizeof({name})"), size.parse().unwrap()));
         } else if let Some((field, declared)) = line.split_once(": ") {
             let (_, offset) = declared.split_once(" = ").unwrap();
+            let field = field.trim_start_matches("r#");
             let offset = offset.strip_suffix(',').unwrap();
             found.push((
                 format!("offsetof({name}, {field})"),
