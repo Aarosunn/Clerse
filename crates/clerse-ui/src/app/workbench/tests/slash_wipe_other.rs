@@ -67,6 +67,7 @@ fn draft(id: NodeId) -> Node {
 #[derive(Clone)]
 struct Daemon {
     nodes: Vec<Node>,
+    layout: CanvasLayout,
     wiped: Vec<(i64, NodeId, NodeId, Vec<Node>)>,
     next: i64,
 }
@@ -156,7 +157,7 @@ impl Daemon {
                     let nodes: Vec<&Node> = self.nodes.iter().filter(of).collect();
                     json!({"chat_id": node_id, "nodes": nodes})
                 }
-                _ => json!(CanvasLayout::default()),
+                _ => json!(self.layout),
             };
             answer(wb, cx, &call, Ok(says));
         }
@@ -286,6 +287,7 @@ fn opened_with(nodes: Vec<Node>, cx: &mut TestAppContext) -> (Entity<Workbench>,
     sent_all(&wb, cx);
     let daemon = Daemon {
         nodes,
+        layout: CanvasLayout::default(),
         wiped: vec![],
         next: 1,
     };
@@ -964,6 +966,97 @@ fn who_opens_another_canvas_meanwhile_finds_the_step_on_the_first(cx: &mut TestA
     opens_with(&wb, cx, 1, daemon.nodes.clone());
     answer(&wb, cx, &GET, Ok(json!(CanvasLayout::default())));
     assert_eq!(undoes(&wb, cx, &mut daemon), [unwipe(2), unwipe(1)]);
+}
+
+fn sent_layout(wb: &Entity<Workbench>, cx: View) -> CanvasLayout {
+    let mut calls = sent_all(wb, cx).into_iter();
+    let set = calls.find_map(|c| match c {
+        Call::CanvasSet { layout, .. } => Some(layout),
+        _ => None,
+    });
+    set.unwrap_or_else(|| panic!("nothing moves: {}", status(wb, cx)))
+}
+
+fn moves_40(wb: &Entity<Workbench>, cx: View, daemon: &mut Daemon) {
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let of_40 = l.sections.iter().find(|s| s.layout.root == 40).unwrap();
+            let was = of_40.layout.clone();
+            let mut now = was.clone();
+            now.y += 700.;
+            let calls = l.model.arrange(&[was], &[now], Some("move section"));
+            l.send_all(calls);
+            l.dirty = true;
+        });
+    });
+    draw(cx);
+    let layout = sent_layout(wb, cx);
+    let set = Call::CanvasSet {
+        project_id: 1,
+        layout: layout.clone(),
+    };
+    daemon.layout = layout;
+    answer(wb, cx, &set, Ok(json!(null)));
+}
+
+fn undo_of_40_is_heard_but_not_read(wb: &Entity<Workbench>, cx: View, daemon: &mut Daemon) {
+    types(cx, "fix");
+    press(cx, "enter");
+    assert_eq!(daemon.does_all(wb, cx), [wipe(40)]);
+    press(cx, "escape");
+    press(cx, "escape");
+    press(cx, "u");
+    assert_eq!(asked(wb, cx), [unwipe(1)]);
+    let back = daemon.brings_back(1);
+    answer(wb, cx, &unwipe(1), Ok(json!(null)));
+    tell(wb, cx, back);
+}
+
+fn place_of(wb: &Entity<Workbench>, cx: View, id: WinId) -> [f32; 4] {
+    wb.read_with(cx, |t, _| {
+        let win = t.scene.windows.iter().find(|w| w.id == id).unwrap();
+        [win.rect.x, win.rect.y, win.rect.w, win.rect.h]
+    })
+}
+
+fn undo_takes_the_move_back(wb: &Entity<Workbench>, cx: View, daemon: &Daemon) {
+    let stands = |layout: &CanvasLayout| -> Vec<(NodeId, f64)> {
+        layout.sections.iter().map(|s| (s.root, s.y)).collect()
+    };
+    let mut before = stands(&daemon.layout);
+    before.iter_mut().for_each(|(_, y)| *y -= 700.);
+    press(cx, "u");
+    assert_eq!(stands(&sent_layout(wb, cx)), before);
+}
+
+#[gpui::test]
+fn a_connection_lost_during_undo_leaves_the_chat_its_number(cx: &mut TestAppContext) {
+    let (wb, cx, mut daemon) = listed(cx);
+    moves_40(&wb, cx, &mut daemon);
+    let moved = place_of(&wb, cx, 40);
+    undo_of_40_is_heard_but_not_read(&wb, cx, &mut daemon);
+    incoming(&wb, cx, Incoming::Closed("socket closed".into()));
+    super::reconnect::back(&wb, cx, &[]);
+    answer(&wb, cx, &NODES, Ok(json!(daemon.nodes)));
+    assert_eq!(place_of(&wb, cx, 40), moved, "before the canvas is read");
+    answer(&wb, cx, &GET, Ok(json!(daemon.layout)));
+    answer(&wb, cx, &Call::WipeList {}, Ok(json!([])));
+    sent_all(&wb, cx);
+    undo_takes_the_move_back(&wb, cx, &daemon);
+}
+
+#[gpui::test]
+fn another_canvas_opened_during_undo_leaves_the_chat_its_number(cx: &mut TestAppContext) {
+    let (wb, cx, mut daemon) = listed(cx);
+    moves_40(&wb, cx, &mut daemon);
+    undo_of_40_is_heard_but_not_read(&wb, cx, &mut daemon);
+    let mut there = said(200, None, Role::User, "elsewhere");
+    there.project_id = 2;
+    opens_with(&wb, cx, 2, vec![there]);
+    opens_with(&wb, cx, 1, daemon.nodes.clone());
+    answer(&wb, cx, &GET, Ok(json!(daemon.layout)));
+    sent_all(&wb, cx);
+    undo_takes_the_move_back(&wb, cx, &daemon);
 }
 
 #[gpui::test]
