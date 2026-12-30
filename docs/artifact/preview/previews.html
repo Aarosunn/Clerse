@@ -1287,6 +1287,54 @@
   };
   PREVIEWS.unshift({ id: "colours", name: "Agent colours", sub: "Codex and Antigravity chats", note: "Pick a set with 1 to 5, then move the sliders. Claude's chat is only there to compare.", mount: mountColours });
 
+  /* ---- Bash info (idea, not approved): a command's row in the chat, today beside new. New: Claude's description, a click shows the command in steps.
+     Today's row takes the app's sizes and colours (tool_row_warned in theme/src/components/content.rs). Fake data. ---- */
+  const mountBash = host => {
+    /* in a step: \u2039name\u203a stands out, \u00abflag\u00bb is dim. A step may carry a risk (its second part) or a folded text */
+    const DOC = ["{", '  "photo": "8 MB",', '  "video": "200 MB",', '  "document": "20 MB",', '  "perDay": 50,', '  "perMinute": 6,', '  "types": [', '    "jpg",', '    "png",', '    "mp4",', '    "pdf"', "  ]", "}"];
+    const ROWS = [
+      { t: "A simple command", d: "Run the login tests", cmd: "npm test -- --run src/login", note: "2 failed, 39 passed \u00b7 12.0s", bad: true, steps: [["\u2039npm\u203a test \u00ab-- --run\u00bb src/login"]] },
+      { t: "Several steps in one line", d: "Build the site and list its largest files", cmd: "cd site && npm run build 2>&1 | tail -n 20 && du -h dist/* | sort -rh", note: "8.4s",
+        steps: [["\u2039cd\u203a site"], ["  \u00ab&&\u00bb \u2039npm\u203a run build \u00ab2>&1\u00bb"], ["  \u00ab|\u00bb \u2039tail\u203a \u00ab-n\u00bb 20"], ["  \u00ab&&\u00bb \u2039du\u203a \u00ab-h\u00bb dist/*"], ["  \u00ab|\u00bb \u2039sort\u203a \u00ab-rh\u00bb"]] },
+      { t: "A long text inside the command", d: "Write the upload limits and check them", cmd: "cat > src/limits.json <<'EOF'", note: "1.2s",
+        steps: [["\u2039cat\u203a \u00ab>\u00bb src/limits.json \u00ab<<'EOF'\u00bb"], ["", "", DOC], ["\u00abEOF\u00bb"], ["\u2039npm\u203a run check"]] },
+      { t: "A risky command", d: "Reinstall the packages", cmd: "rm -rf dist node_modules && npm ci", note: "21.6s", risk: "deletes files", steps: [["\u2039rm\u203a \u00ab-rf\u00bb dist node_modules", "deletes files"], ["  \u00ab&&\u00bb \u2039npm\u203a ci"]] },
+      { t: "No description, and Clerse can't read it", cmd: 'sh -c "$(cat scripts/setup.txt)"', note: "3.1s", dark: true, steps: [['\u2039sh\u203a \u00ab-c\u00bb "$(cat scripts/setup.txt)"']] }];
+    const esc = x => x.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]), ink = x => esc(x).replace(/\u2039(.*?)\u203a/g, "<b>$1</b>").replace(/\u00ab(.*?)\u00bb/g, "<i>$1</i>");
+    const svg = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+    const ARROW = svg('<path d="m9 6 6 6-6 6"/>'), risk = r => r ? `<span class="bi-risk">${svg('<path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>')}${r}</span>` : "";
+    const end = r => `<span class="bi-note">${r.note}</span><span class="bi-st" role="img" aria-label="${r.bad ? "failed" : "done"}">${r.bad ? "\u2717" : "\u2713"}</span>`, line = r => `<b>$</b><span class="bi-cmd">${esc(r.cmd)}</span>`;
+    const step = ([x, why, doc], i) => doc ? `<button type="button" class="bi-doc" data-fold aria-expanded="false" aria-controls="bi-doc${i}">${ARROW}heredoc, ${doc.length} lines</button><div class="bi-text" id="bi-doc${i}" hidden>${esc(doc.join("\n"))}</div>` : `<div class="bi-step"><span>${ink(x)}</span>${risk(why)}</div>`;
+    host.innerHTML = `<style>
+      .bi { width: min(1180px, 100%); max-height: calc(100vh - 100px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: #45403D transparent; container-type: inline-size; color: #F0EAE1; font: 14px/1.4 Geist, system-ui, sans-serif; }
+      :where(.bi) button { all: unset; box-sizing: border-box; cursor: pointer; } .bi button:focus-visible { outline: 1.5px solid #B0614C; outline-offset: 1px; } .bi [hidden] { display: none; }
+      .bi-top { display: flex; justify-content: flex-end; margin-bottom: 4px; } .bi .bi-all { padding: 6px 12px; border-radius: 8px; background: #2D2826; color: #ACA69F; font-size: 13px; } .bi .bi-all:hover { color: #F0EAE1; }
+      .bi-ex + .bi-ex { margin-top: 20px; } .bi-ex h2 { margin: 0 0 8px; font: 600 14px Geist, system-ui, sans-serif; }
+      .bi-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+      .bi-side { min-width: 0; padding: 9px 18px 12px; background: #221E1D; border: 1px solid #3B3634; border-radius: 12px; } .bi-side > small { display: block; margin-bottom: 4px; color: #7B7570; font-size: 12px; }
+      .bi-row { display: flex; align-items: center; gap: 9px; box-sizing: border-box; min-width: 0; margin: 0 -8px; padding: 5px 8px; border-radius: 6px; color: #ACA69F; font: 13px/1.35 "Geist Mono", ui-monospace, monospace; }
+      .bi button.bi-row { display: flex; width: calc(100% + 16px); padding: 5px 8px; } .bi button.bi-row:hover { background: #2D2826; }
+      .bi-row > b { flex: none; color: #DED8CF; font-weight: 600; } .bi-cmd, .bi-say { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .bi-say { color: #DED8CF; font: 14px/1.3 Geist, system-ui, sans-serif; }
+      .bi-row.bad > b, .bi-row.bad :is(.bi-cmd, .bi-say) { color: #E9B4A4; } .bi-note { flex: none; margin-left: auto; color: #7B7570; font-size: 12px; white-space: nowrap; } .bi-st { flex: none; width: 14px; text-align: center; color: #9DB38C; } .bad .bi-st { color: #E07A5F; }
+      .bi svg { flex: none; width: 13px; height: 13px; } .bi [aria-expanded] > svg:first-child { color: #7B7570; transition: transform .15s; } .bi [aria-expanded="true"] > svg:first-child { transform: rotate(90deg); }
+      .bi-risk { flex: none; display: inline-flex; align-items: center; gap: 5px; color: #E3A857; font: 12px/1.3 Geist, system-ui, sans-serif; white-space: nowrap; } .bi-dark { flex: none; color: #908983; font: 12px/1.3 Geist, system-ui, sans-serif; }
+      .bi-open { margin: 4px 0 2px 22px; padding: 9px 12px; border-radius: 8px; background: #1A1615; color: #CCC6BE; font: 12.5px/1.7 "Geist Mono", ui-monospace, monospace; }
+      .bi-step { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; } .bi-step > span:first-child { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; } .bi-step b { color: #F1E3C8; font-weight: 500; } .bi-step i { color: #7B7570; font-style: normal; } .bi-step .bi-risk svg { align-self: center; }
+      .bi .bi-doc { display: inline-flex; align-items: center; gap: 6px; margin: 1px 0 1px -5px; padding: 1px 9px 1px 5px; border-radius: 6px; background: #2D2826; color: #ACA69F; font-size: 12px; } .bi .bi-doc:hover { color: #F0EAE1; } .bi-text { padding: 2px 0 2px 14px; color: #ACA69F; white-space: pre-wrap; overflow-wrap: anywhere; }
+      .bi-why { margin-top: 6px; color: #908983; font: 12.5px/1.4 Geist, system-ui, sans-serif; }
+      @container (max-width: 760px) { .bi-two { grid-template-columns: minmax(0, 1fr); gap: 8px; } } @media (prefers-reduced-motion: reduce) { .bi [aria-expanded] > svg:first-child { transition: none; } }
+    </style><div class="bi"><div class="bi-top"><button type="button" class="bi-all">Open all</button></div>${ROWS.map((r, i) => `<section class="bi-ex"><h2>${i + 1}. ${r.t}</h2><div class="bi-two">
+      <div class="bi-side"><small>Today</small><div class="bi-row${r.bad ? " bad" : ""}">${line(r)}${end(r)}</div></div>
+      <div class="bi-side"><small>New</small><button type="button" class="bi-row${r.bad ? " bad" : ""}" data-fold data-row aria-expanded="false" aria-controls="bi-${i}">${ARROW}${r.d ? `<span class="bi-say">${r.d}</span>` : line(r)}${risk(r.risk)}${r.dark ? `<span class="bi-dark">can't summarize</span>` : ""}${end(r)}</button>
+        <div class="bi-open" id="bi-${i}" hidden>${r.steps.map(step).join("")}${r.dark ? `<div class="bi-why">Clerse can't tell what this runs.</div>` : ""}</div></div></div></section>`).join("")}</div>`;
+    const all = host.querySelector(".bi-all"), rows = [...host.querySelectorAll("[data-row]")], isOpen = b => b.getAttribute("aria-expanded") === "true";
+    const fold = (b, on) => { b.setAttribute("aria-expanded", String(on)); host.querySelector("#" + b.getAttribute("aria-controls")).hidden = !on; };
+    const name = () => { all.textContent = rows.every(isOpen) ? "Close all" : "Open all"; };
+    host.addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; if (b === all) { const on = !rows.every(isOpen); rows.forEach(x => fold(x, on)); } else fold(b, !isOpen(b)); name(); });
+    return { key: k => k === "r" ? "reset" : undefined, stop: () => {} };
+  };
+  PREVIEWS.unshift({ id: "bash", name: "Bash info", sub: "a command's row: today and new", note: "Click a row under New to see its command, and the heredoc in 3 to see its text.", mount: mountBash });
+
   const items = document.getElementById("pv-items"), stage = document.getElementById("pv-stage");
   let live = null, curP = null;
   const pick = p => {
