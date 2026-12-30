@@ -544,6 +544,18 @@ fn after_a_pick_a_look_at_sent_messages_leaves_enter_harmless(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn a_changed_message_comes_back_without_the_words_of_the_pick(cx: &mut TestAppContext) {
+    let (wb, cx, _) = wipes_40_by_name(cx);
+    press(cx, "escape");
+    recalls(&wb, cx);
+    types(cx, " changed");
+    let changed = box_text(&wb, cx);
+    select(&wb, cx, 21);
+    select(&wb, cx, 11);
+    assert_eq!(box_text(&wb, cx), changed);
+}
+
+#[gpui::test]
 fn after_the_last_other_chat_a_look_at_sent_messages_leaves_enter_harmless(
     cx: &mut TestAppContext,
 ) {
@@ -563,36 +575,76 @@ fn after_the_last_other_chat_a_look_at_sent_messages_leaves_enter_harmless(
 
 #[gpui::test]
 fn sent_messages_seen_in_the_empty_chat_leave_enter_harmless(cx: &mut TestAppContext) {
-    for by_another_folder in [false, true] {
+    for way in ["its window goes first", "another folder", "at once"] {
         let (wb, cx, mut daemon) = picks_in_the_empty_chat(cx);
         wb.update(cx, |t, _| t.sent_history(None).push("sent before"));
         press(cx, "escape");
         recalls(&wb, cx);
-        if by_another_folder {
+        if way == "another folder" {
             opens_folder_2(&wb, cx);
             assert_eq!(keeps_a_bare_wipe(&wb, cx), [] as [String; 0]);
             back_in_folder_1(&wb, cx, &daemon);
         }
-        opens_30(&wb, cx, &mut daemon);
-        assert_eq!(box_text(&wb, cx), "/wipe ", "{by_another_folder}");
+        if way == "at once" {
+            let mut node = daemon.nodes.iter().find(|n| n.id == 30).unwrap().clone();
+            node.content.off_canvas = false;
+            wb.update_in(cx, |t, w, cx| {
+                t.with_live(w, cx, |l| {
+                    l.model.apply(Event::NodeUpdated { node });
+                    l.model.select(Some(31));
+                    l.dirty = true;
+                });
+            });
+            draw(cx);
+            assert_eq!(wb.read_with(cx, |t, _| t.composer_win), Some(30));
+        } else {
+            opens_30(&wb, cx, &mut daemon);
+        }
+        assert_eq!(box_text(&wb, cx), "/wipe ", "{way}");
         press(cx, "enter");
         press(cx, "enter");
-        assert_eq!(asked(&wb, cx), [], "{by_another_folder}");
+        assert_eq!(asked(&wb, cx), [], "{way}");
     }
 }
 
 #[gpui::test]
 fn a_command_typed_over_a_recalled_message_means_its_own_chat(cx: &mut TestAppContext) {
+    for the_words_of_the_pick_come_back in [false, true] {
+        let (wb, cx, _) = wipes_40_by_name(cx);
+        press(cx, "escape");
+        recalls(&wb, cx);
+        types(cx, " changed");
+        press(cx, "ctrl-a delete");
+        types(cx, "/wipe ");
+        press(cx, "escape");
+        if the_words_of_the_pick_come_back {
+            press(cx, "down");
+            enter_wipes_nothing_until_typed_anew(&wb, cx, "the words of the pick");
+        } else {
+            press(cx, "enter");
+            assert_eq!(asked(&wb, cx), [own(10)]);
+        }
+    }
+}
+
+#[gpui::test]
+fn a_command_typed_by_hand_after_a_look_at_sent_messages_means_its_own_chat(
+    cx: &mut TestAppContext,
+) {
     let (wb, cx, _) = wipes_40_by_name(cx);
     press(cx, "escape");
     recalls(&wb, cx);
-    types(cx, " changed");
-    press(cx, "ctrl-a delete");
-    types(cx, "/wipe ");
+    for typed_anew in [false, true] {
+        if typed_anew {
+            press(cx, "ctrl-a delete");
+            types(cx, "/wipe ");
+        }
+        select(&wb, cx, 21);
+        select(&wb, cx, 11);
+        assert_eq!(box_text(&wb, cx), "/wipe ");
+    }
     press(cx, "enter");
     assert_eq!(asked(&wb, cx), [own(10)]);
-    press(cx, "down");
-    enter_wipes_nothing_until_typed_anew(&wb, cx, "the words of the pick are back");
 }
 
 #[gpui::test]

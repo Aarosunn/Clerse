@@ -222,7 +222,7 @@ impl Workbench {
         let left = self.left.entry(was).or_default();
         (left.picks, left.edit) = (picks, edit);
         if self.composer_win == Some(EMPTY_WIN) {
-            let text = self.typed(cx);
+            let text = self.take_message_from_walk(cx);
             self.history.remove(&EMPTY_WIN);
             self.composer_win = None;
             self.input.update(cx, |i, cx| {
@@ -248,12 +248,11 @@ impl Workbench {
         if let Some(l) = self.live_mut() {
             l.model.forget_files();
         }
+        let text = self.take_message_from_walk(cx);
         if to.is_some_and(|win| win != EMPTY_WIN) {
             let (project, line) = (self.workspace, to);
             self.box_becomes(EMPTY_WIN, project, BoxAt { line, project });
         }
-        let text = self.typed(cx);
-        self.end_walk();
         let from = self.composer_win.filter(|&w| w != EMPTY_WIN);
         self.composer_win = to;
         let mut files =

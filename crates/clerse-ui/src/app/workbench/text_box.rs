@@ -74,8 +74,7 @@ impl Workbench {
             return self.drafts.entry(win).or_default().push_front(message);
         }
         let Message { text, files } = message;
-        let typed = self.typed(cx);
-        self.end_walk();
+        let typed = self.take_message_from_walk(cx);
         self.input.update(cx, |i, cx| {
             let all = Message::in_front(&text, &typed);
             let after = i.text().len() - i.caret();

@@ -13,7 +13,7 @@ use super::live::{Live, unix_ms};
 use super::mode::{Modes, Runs};
 use super::queue::Message;
 use super::refused::RefusedDrop;
-use super::slash::sessions::{WIPE_OTHERS, wipe_query};
+use super::slash::sessions::{WIPE_OTHERS, bare_wipe, wipe_query};
 use super::slash::{self, Native, Outcome};
 use crate::app::picker::Own;
 use crate::app::ui_state::{AttachRow, Hit, Menu, UiAction, popover_key};
@@ -53,6 +53,7 @@ pub struct SentHistory {
     sent: Vec<String>,
     cursor: Option<usize>,
     draft: String,
+    pub(crate) draft_is_picked: bool,
 }
 
 impl SentHistory {
@@ -68,6 +69,7 @@ impl SentHistory {
         match self.cursor {
             Some(_) if self.draft.trim().is_empty() => shown.to_string(),
             Some(i) if self.sent[i] == shown => self.draft.clone(),
+            Some(_) if self.draft_is_picked && bare_wipe(&self.draft) => shown.to_string(),
             Some(_) => Message::in_front(&self.draft, shown),
             None => shown.to_string(),
         }
@@ -76,6 +78,7 @@ impl SentHistory {
     pub fn reset(&mut self) {
         self.cursor = None;
         self.draft.clear();
+        self.draft_is_picked = false;
     }
 
     pub fn push(&mut self, text: impl Into<String>) {
@@ -283,6 +286,7 @@ impl Workbench {
     pub(crate) fn slash_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.slash.version();
         if let Some(win) = self.composer_win
+            && self.has_message_box(win)
             && wipe_query(self.input.read(cx).text()).is_none()
         {
             self.wipe_picked.remove(&win);

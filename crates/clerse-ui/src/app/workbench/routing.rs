@@ -365,8 +365,7 @@ impl Workbench {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
         if !l.model.prompt.text.is_empty() {
-            let typed = self.typed(cx);
-            self.end_walk();
+            let typed = self.take_message_from_walk(cx);
             let Some(l) = self.live_mut() else { return };
             let text = l.model.prompt.take();
             if !typed.is_empty() {

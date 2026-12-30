@@ -47,8 +47,7 @@ impl Workbench {
         let stored = m.description_of(chat).to_owned();
         let shown = m.prompt.take();
         let files = std::mem::take(&mut m.attachments);
-        let text = self.typed(cx);
-        self.end_walk();
+        let text = self.take_message_from_walk(cx);
         let message = Message { text, files };
         let line_of_message = self.composer_win.unwrap_or(EMPTY_WIN);
         if message != Message::default() {

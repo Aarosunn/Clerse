@@ -14,7 +14,7 @@ use crate::app::unsent::{Keeper, Said};
 use crate::btw::AskOn;
 use crate::chat::attach;
 use crate::chat::queue::{Held, Message, Until};
-use crate::chat::slash::sessions::wipe_query;
+use crate::chat::slash::sessions::bare_wipe;
 use crate::state::BtwMode;
 use crate::state::unsent::{Made, Of, Unsent, What};
 
@@ -223,6 +223,9 @@ impl Workbench {
             text: self.typed(cx),
             files: m.attachments.clone(),
         };
+        if self.draft_is_picked() {
+            without_bare_wipe(&mut typed);
+        }
         let text = &mut typed.text;
         let described = self.describing.chat_in_box();
         let elsewhere = match (described, m.resend) {
@@ -928,7 +931,7 @@ impl Workbench {
 }
 
 fn without_bare_wipe(message: &mut Message) {
-    if wipe_query(&message.text).as_deref() == Some("") {
+    if bare_wipe(&message.text) {
         message.text.clear();
     }
 }

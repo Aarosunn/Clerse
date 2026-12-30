@@ -90,6 +90,10 @@ pub fn wipe_query(text: &str) -> Option<String> {
         .then(|| words.join(" "))
 }
 
+pub fn bare_wipe(text: &str) -> bool {
+    wipe_query(text).as_deref() == Some("")
+}
+
 pub fn wipe_rows(chats: &[OtherChat], words: &str, now_ms: i64) -> Vec<SuggestRow> {
     let words = words.to_ascii_lowercase();
     let talks = chats.iter().map(|c| Talk {
