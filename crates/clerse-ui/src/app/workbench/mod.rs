@@ -601,6 +601,7 @@ impl Workbench {
 pub(crate) struct Left {
     pub(crate) picks: crate::app::ui_state::Picks,
     pub(crate) new_chat: crate::chat::queue::Message,
+    pub(crate) wipe_picked: bool,
     edit: Option<attempts::MsgEdit>,
 }
 

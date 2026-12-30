@@ -245,8 +245,8 @@ impl Workbench {
                 .map(|(&win, message)| (win, open, message.clone())),
         );
         for (win, project, message) in &mut boxes {
-            if self.wipe_picked.contains(win) && wipe_query(&message.text).as_deref() == Some("") {
-                message.text.clear();
+            if self.wipe_picked.contains(win) {
+                without_bare_wipe(message);
             }
             if let Some(c) = m.coming.at(*win) {
                 (*win, *project) = (self.home_of(c), c.project);
@@ -273,7 +273,11 @@ impl Workbench {
         }
         for (&project, left) in &self.left {
             let options = left.picks.options(EMPTY_WIN);
-            new_chat(Some(project), left.new_chat.clone(), options, &mut all);
+            let mut message = left.new_chat.clone();
+            if left.wipe_picked {
+                without_bare_wipe(&mut message);
+            }
+            new_chat(Some(project), message, options, &mut all);
         }
         for (project, message, options) in m.first_unsent() {
             new_chat(Some(project), message, options, &mut all);
@@ -920,6 +924,12 @@ impl Workbench {
             self.kept.edits.push(u);
         }
         self.kept.edits.extend(edits);
+    }
+}
+
+fn without_bare_wipe(message: &mut Message) {
+    if wipe_query(&message.text).as_deref() == Some("") {
+        message.text.clear();
     }
 }
 

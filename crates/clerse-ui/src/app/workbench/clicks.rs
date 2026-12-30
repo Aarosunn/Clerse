@@ -231,7 +231,9 @@ impl Workbench {
             });
             let files =
                 (self.live_mut()).map_or_default(|l| std::mem::take(&mut l.model.attachments));
-            self.left.entry(was).or_default().new_chat = Message { text, files };
+            let left = self.left.entry(was).or_default();
+            left.new_chat = Message { text, files };
+            left.wipe_picked = self.wipe_picked.remove(&EMPTY_WIN);
         } else {
             self.move_draft(None, cx);
         }
@@ -296,6 +298,9 @@ impl Workbench {
             && left.new_chat != Message::default()
         {
             let message = std::mem::take(&mut left.new_chat);
+            if std::mem::take(&mut left.wipe_picked) {
+                self.wipe_picked.insert(win);
+            }
             self.return_to_box(win, message, cx);
         }
     }

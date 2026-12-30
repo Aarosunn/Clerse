@@ -475,9 +475,6 @@ impl Workbench {
         if self.composer_win == Some(from) {
             self.composer_win = Some(to);
         }
-        if self.wipe_picked.remove(&from) {
-            self.wipe_picked.insert(to);
-        }
         let words = [from, to].map(|win| self.drafts.remove(&win));
         for words in words.into_iter().flatten() {
             self.return_to_box(to, words, cx);

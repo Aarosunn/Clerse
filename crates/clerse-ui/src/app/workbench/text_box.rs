@@ -147,11 +147,14 @@ impl Workbench {
     }
 
     pub(crate) fn box_becomes(
-        &self,
+        &mut self,
         line: WinId,
         project: Option<clerse_protocol::ProjectId>,
         now: BoxAt,
     ) {
+        if self.wipe_picked.remove(&line) {
+            self.wipe_picked.extend(now.line);
+        }
         let line = Some(line);
         let picking = self.open_file_pickers.iter().map(|p| &**p);
         let reading = self.files_in_reading.iter().map(|r| &r.to);
@@ -238,7 +241,11 @@ impl Workbench {
         let caret = typing.then(|| words.text.len() - after);
         let elsewhere = home == EMPTY_WIN && c.project != self.workspace;
         match c.project.filter(|_| elsewhere) {
-            Some(p) => self.left.entry(p).or_default().new_chat.push_front(words),
+            Some(p) => {
+                let left = self.left.entry(p).or_default();
+                left.new_chat.push_front(words);
+                left.wipe_picked |= self.wipe_picked.remove(&home);
+            }
             None => self.give_words(home, words, caret, cx),
         }
         let now = self.now_ms();
