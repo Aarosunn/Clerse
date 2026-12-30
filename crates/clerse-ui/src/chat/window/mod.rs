@@ -223,6 +223,7 @@ pub struct ThreadWindow {
     list: RefCell<list::ThreadList>,
     scroll_to: Cell<Option<usize>>,
     at_tail: Cell<bool>,
+    keeps_place: bool,
     picture: Option<picture::Shown>,
     file: Option<live_file::LiveFile>,
     note: Option<note::NoteSlot>,
@@ -340,6 +341,15 @@ impl ThreadWindow {
         let slack = if up { px(0.) } else { self.follow_slack() };
         self.follow_tail = near_end(y, max, slack);
         self.card_first = false;
+    }
+    pub(crate) fn keep_place(&mut self) {
+        self.follow_tail = false;
+        self.card_first = false;
+        self.keeps_place = true;
+    }
+    pub(super) fn follow_if_at_end(&mut self) {
+        let (y, max) = (self.scroll.offset().y, self.scroll.max_offset().y);
+        self.follow_tail = near_end(y, max, px(0.));
     }
     pub(crate) fn first_card(&self) -> Option<usize> {
         let Body::Thread { items, .. } = &self.win.body else {
@@ -460,6 +470,7 @@ impl ThreadWindow {
             list: Default::default(),
             scroll_to: Cell::new(None),
             at_tail: Cell::new(false),
+            keeps_place: false,
             picture: None,
             file: None,
             note: None,
@@ -824,8 +835,11 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
             lines.sum::<usize>().max(1) + usize::from(!files.is_empty())
         }
         Item::Assistant { blocks, .. } => text_len(blocks) / chars_per_line + 1,
-        Item::Tool(_)
-        | Item::ToolGroup(_)
+        Item::Tool(r) => {
+            let open = r.command.as_ref().and_then(|c| c.open.as_ref());
+            1 + open.map_or(0, |open| open.lines.len())
+        }
+        Item::ToolGroup(_)
         | Item::Changed(_)
         | Item::ToolsFolded(_)
         | Item::Plan(_)

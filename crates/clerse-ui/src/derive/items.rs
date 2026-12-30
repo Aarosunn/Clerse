@@ -450,6 +450,7 @@ pub(super) fn reply_items<'a>(
             opens: false,
             also: None,
             background: None,
+            command: None,
         })
     };
     let first_left = n.content.tools.iter().position(leaves_question);
@@ -514,6 +515,9 @@ pub(super) fn reply_items<'a>(
         }
         if let Some(s) = shells.iter().find(|s| s.tool_call_id == t.id) {
             shells::show_on(&mut row, s);
+        }
+        if row.opens {
+            row.command = command_row(n.id, i, t, ui);
         }
         let c = class(t.kind);
         if c == 0 || run.first().is_some_and(|(_, f)| class(f.kind) != c) {
@@ -662,6 +666,7 @@ pub(super) fn changed_row(n: &Node) -> Option<ChangedRow> {
         opens: false,
         also: None,
         background: None,
+        command: None,
     };
     Some(ChangedRow { row, paths })
 }
@@ -842,6 +847,7 @@ mod tests {
                 opens: true,
                 also: None,
                 background: None,
+                command: None,
             })
         };
         let words = || {
@@ -1098,6 +1104,7 @@ mod tests {
             opens: true,
             also: None,
             background: None,
+            command: None,
         };
         let group = |rows: Vec<ToolRow>| {
             Item::ToolGroup(ToolGroup {

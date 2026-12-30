@@ -1,0 +1,148 @@
+use super::*;
+use crate::icons::{Icon, icon};
+use gpui::{
+    AnyElement, Div, HighlightStyle, InteractiveElement, ParentElement, SharedString, Stateful,
+    Styled, StyledText, div, relative,
+};
+use std::ops::Range;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandSays {
+    Described(String),
+    AsWritten { cant_tell: bool },
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct CommandHead<'a> {
+    pub says: &'a CommandSays,
+    pub is_open: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepInk {
+    Name,
+    Quiet,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandLine {
+    Step {
+        text: SharedString,
+        inks: Vec<(Range<usize>, StepInk)>,
+    },
+    Heredoc {
+        text: SharedString,
+        lines: usize,
+    },
+    CantTell,
+}
+
+pub(super) fn fold_arrow(size: f32, is_open: bool) -> impl gpui::IntoElement {
+    let arrow = match is_open {
+        true => Icon::ChevronDown,
+        false => Icon::ChevronRight,
+    };
+    icon(arrow, u(size), color(TEXT_HINT))
+}
+
+pub(super) fn cant_summarize(k: f32) -> Div {
+    text(TYPE_COMMAND_NOTE * k, TEXT_PLACEHOLDER)
+        .debug_selector(|| "tool-cant-summarize".to_string())
+        .flex_none()
+        .child("can't summarize")
+}
+
+pub fn command_steps(
+    k: f32,
+    agent: AgentLook,
+    lines: impl IntoIterator<Item = AnyElement>,
+    output: Option<AnyElement>,
+) -> Div {
+    let lines = div().flex_1().min_w_0().flex().flex_col().children(lines);
+    div()
+        .mt(u(4. * k))
+        .mb(u(2. * k))
+        .ml(u(COMMAND_STEPS_IN * k))
+        .px(u(12. * k))
+        .py(u(9. * k))
+        .rounded(u(8.))
+        .bg(color(agent.grey(COMMAND_STEPS_BG)))
+        .flex()
+        .items_start()
+        .gap(u(14. * k))
+        .child(lines)
+        .children(output)
+}
+
+fn step_words(size: f32, ink: u32) -> Div {
+    mono(size, ink)
+        .line_height(relative(COMMAND_STEP_LINE))
+        .w_full()
+        .whitespace_normal()
+}
+
+pub fn command_step(k: f32, text: &SharedString, inks: &[(Range<usize>, StepInk)]) -> Div {
+    let look = |ink| match ink {
+        StepInk::Name => (CREAM, Some(WEIGHT_MEDIUM)),
+        StepInk::Quiet => (TEXT_HINT, None),
+    };
+    let marks = inks.iter().map(|(at, ink)| {
+        let (ink, font_weight) = look(*ink);
+        let style = HighlightStyle {
+            color: Some(color(ink)),
+            font_weight,
+            ..Default::default()
+        };
+        (at.clone(), style)
+    });
+    step_words(TYPE_COMMAND_STEP * k, CODE_TEXT)
+        .child(StyledText::new(text.clone()).with_highlights(marks))
+}
+
+pub fn heredoc_fold(k: f32, lines: usize, is_open: bool, agent: AgentLook) -> Div {
+    let lines = match lines {
+        1 => "heredoc, 1 line".to_string(),
+        n => format!("heredoc, {n} lines"),
+    };
+    mono(TYPE_COMMAND_NOTE * k, TEXT_SECONDARY)
+        .line_height(relative(COMMAND_STEP_LINE))
+        .self_start()
+        .flex()
+        .items_center()
+        .gap(u(6. * k))
+        .ml(u(-5. * k))
+        .my(u(k))
+        .pl(u(5. * k))
+        .pr(u(9. * k))
+        .py(u(k))
+        .rounded(u(6.))
+        .bg(color(agent.grey(CHAT_BOX)))
+        .cursor_pointer()
+        .hover(|s| s.text_color(color(TEXT)))
+        .child(fold_arrow(13. * k, is_open))
+        .child(lines)
+}
+
+pub fn heredoc_text(k: f32, text: &SharedString) -> Div {
+    step_words(TYPE_COMMAND_STEP * k, TEXT_SECONDARY)
+        .pl(u(14. * k))
+        .py(u(2. * k))
+        .child(text.clone())
+}
+
+pub fn command_cant_tell(k: f32) -> Div {
+    text(TYPE_COMMAND_STEP * k, TEXT_PLACEHOLDER)
+        .debug_selector(|| "tool-cant-tell".to_string())
+        .w_full()
+        .whitespace_normal()
+        .line_height(relative(1.4))
+        .mt(u(6. * k))
+        .child("Clerse can't tell what this runs.")
+}
+
+pub fn output_button(k: f32, id: String, agent: AgentLook) -> Stateful<Div> {
+    quiet_button(id, "output", TEXT_PLACEHOLDER, agent)
+        .text_size(u(TYPE_COMMAND_NOTE * k))
+        .h(u(TYPE_COMMAND_STEP * COMMAND_STEP_LINE * k))
+        .mr(u(-6. * k))
+}

@@ -179,7 +179,7 @@ impl Workbench {
         l.ui.view_owners
             .extend(d.view_owners.iter().map(|(v, o)| (*v, o.clone())));
         if l.model.layout.is_some() || !l.model.nodes.is_empty() {
-            l.ui.retain_nodes(&l.model.nodes);
+            l.ui.retain_nodes(&l.model);
         }
         let selected = (d.scene.windows.iter())
             .find(|w| Some(w.id) == d.scene.selected)

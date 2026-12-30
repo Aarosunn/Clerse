@@ -2,6 +2,7 @@ use clerse_protocol::{
     Call, Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
     Project, Role, ToolCall, ToolPermission,
 };
+use clerse_theme::components::CommandSays;
 use clerse_ui::canvas::scene::DiffBanner;
 use clerse_ui::canvas::scene::*;
 use clerse_ui::canvas::section;

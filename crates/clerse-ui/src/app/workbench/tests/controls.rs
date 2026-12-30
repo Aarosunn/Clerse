@@ -395,7 +395,12 @@ fn an_agents_rows_open_what_they_name(cx: &mut TestAppContext) {
         click_on(cx, sel(format!("tool-{id}-2-0")));
         assert_eq!(views(cx), of("r"), "in the Views of the chat it began with");
         click_on(cx, sel(format!("tool-{id}-5-4")));
+        settle(&wb, cx);
+        assert_eq!(views(cx), []);
+        click_on(cx, sel(format!("tool-output-{id}-5-4")));
         assert_eq!(views(cx), of("t30"), "unfolded: {unfolded}");
+        click_on(cx, sel(format!("tool-{id}-5-4")));
+        settle(&wb, cx);
         click_on(cx, sel(format!("tools-{id}-3")));
         click_on(cx, "tools-row-1");
         assert_eq!(views(cx), of("e2"), "unfolded: {unfolded}");
@@ -432,6 +437,21 @@ fn an_agents_rows_open_what_they_name(cx: &mut TestAppContext) {
     settle(&wb, cx);
     let shown = super::side::tabs(&wb, cx, AGENTS);
     assert_eq!(shown, Some((vec![10, 11], 11)));
+}
+
+#[gpui::test]
+fn the_row_of_a_command_that_an_agent_ran_stays_open(cx: &mut TestAppContext) {
+    let (wb, cx) = Shown::Agent(0..2, false).open(cx);
+    let id = side_win(SideKind::Agents, 10);
+    let [row, steps] = ["tool", "tool-steps"].map(|part| sel(format!("{part}-{id}-5-4")));
+    for is_open in [true, false] {
+        click_on(cx, row);
+        for _ in 0..2 {
+            change(&wb, cx, |_| ());
+            settle(&wb, cx);
+            assert_eq!(cx.debug_bounds(steps).is_some(), is_open);
+        }
+    }
 }
 
 #[gpui::test]
