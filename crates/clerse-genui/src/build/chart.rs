@@ -686,6 +686,30 @@ mod tests {
     }
 
     #[test]
+    fn a_power_binds_only_what_stands_right_before_it() {
+        for (f, want) in [
+            ("n*log2(n)^2", 256.),
+            ("log2(n)²", 16.),
+            ("sqrt(n)³", 64.),
+            ("log2 (n)**3", 64.),
+            ("log2 n^2", 8.),
+            ("sqrt(n)(n+1)", 68.),
+            ("2*n**2", 512.),
+            ("2n**2", 512.),
+            ("-x**2", -256.),
+            ("32/n**2", 0.125),
+            ("n**-1", 0.0625),
+            ("2**3**2", 512.),
+            ("2^3**2", 512.),
+            ("n**2*2", 512.),
+        ] {
+            let got = eval(f, 16.).unwrap_or(f64::NAN);
+            assert!((got - want).abs() < 1e-9, "{f} is {got}, not {want}");
+        }
+        assert_eq!(eval("n**", 1.), None);
+    }
+
+    #[test]
     fn axis_steps_are_round() {
         assert_eq!(scale(0., 42.), (0., 60., 20.));
         assert_eq!(scale(0., 100.), (0., 100., 25.));

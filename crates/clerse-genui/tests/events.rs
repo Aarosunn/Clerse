@@ -90,6 +90,13 @@ fn a_label_may_hold_an_arrow_and_a_colon() {
 }
 
 #[test]
+fn the_text_of_a_message_may_stand_between_bars() {
+    let f = drawn(r#"Sequence("t", ["a ->|x->y:z| b"])"#, WIDTH);
+    word(&f, "x->y:z");
+    assert_eq!((arrows(&f).len(), boxes(&f).len()), (1, 2));
+}
+
+#[test]
 fn a_long_label_moves_its_ends_apart() {
     let apart = |label: &str| {
         let source = format!(r#"Sequence("t", ["a -> b: {label}", "b -> c"])"#);
