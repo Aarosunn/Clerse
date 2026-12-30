@@ -424,3 +424,176 @@ fn the_line_of_a_chat_that_left_goes_when_it_comes_back() {
     m.apply(stand(&[3, 6, 1, 2, 4]));
     assert_eq!(m.status, "");
 }
+
+const SEVEN_CLOSED: &str = "7 more chats are under Closed, behind the chat's name.";
+
+fn opened(prefs: &std::path::Path, on: NodeId, closed: NodeId) -> Model {
+    let mut m = model();
+    m.load_prefs(prefs.into());
+    let chats: Vec<_> = (1..=on).map(|id| (id, false)).collect();
+    m.on_response(
+        &Call::CanvasChats { project_id: 1 },
+        Ok(json!(canvas(&chats))),
+    );
+    let nodes: Vec<_> = (1..=on + closed)
+        .map(|id| {
+            let mut chat = named(id, &format!("Chat {id}"));
+            chat.content.off_canvas = id > on;
+            chat
+        })
+        .collect();
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    m.canvas_requests();
+    m
+}
+
+#[test]
+fn the_first_full_canvas_says_once_how_many_chats_are_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let prefs = dir.path().join("ui-prefs.json");
+    let m = opened(&prefs, 5, 7);
+    assert_eq!(m.status, SEVEN_CLOSED);
+    assert!(!m.status_is_error());
+    assert_ne!(opened(&prefs, 5, 7).status, SEVEN_CLOSED, "said before");
+}
+
+#[test]
+fn one_closed_chat_is_said_as_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let m = opened(&dir.path().join("ui-prefs.json"), 5, 1);
+    let said = "1 more chat is under Closed, behind the chat's name.";
+    assert_eq!(m.status, said);
+}
+
+#[test]
+fn a_canvas_with_room_or_without_closed_chats_leaves_the_line_for_later() {
+    for (what, on, closed) in [("room", 4, 7), ("nothing closed", 5, 0)] {
+        let dir = tempfile::tempdir().unwrap();
+        let prefs = dir.path().join("ui-prefs.json");
+        let m = opened(&prefs, on, closed);
+        assert!(!m.status.contains("under Closed"), "{what}");
+        assert_eq!(opened(&prefs, 5, 7).status, SEVEN_CLOSED, "{what}");
+    }
+}
+
+#[test]
+fn a_chat_that_left_for_another_counts_as_said() {
+    let dir = tempfile::tempdir().unwrap();
+    let prefs = dir.path().join("ui-prefs.json");
+    let mut m = five_chats();
+    m.load_prefs(prefs.clone());
+    sixth_for_third(&mut m);
+    assert_eq!(m.status, LEFT);
+    assert_ne!(opened(&prefs, 5, 7).status, SEVEN_CLOSED);
+}
+
+#[test]
+fn a_canvas_that_fills_after_it_was_opened_says_nothing_of_closed_chats() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = opened(&dir.path().join("ui-prefs.json"), 4, 7);
+    m.status.clear();
+    m.apply(stand(&[1, 2, 3, 4, 5]));
+    m.canvas_requests();
+    assert_eq!(m.status, "");
+}
+
+fn full() -> CanvasChats {
+    canvas(&[(1, false), (2, false), (3, false), (4, false), (5, false)])
+}
+
+fn switched_away_and_back(m: &mut Model) -> Vec<Node> {
+    let nodes = m.nodes.clone();
+    m.open_project(2);
+    m.open_project(1);
+    nodes
+}
+
+fn read_full(m: &mut Model, nodes: &[Node]) {
+    m.on_response(&Call::CanvasChats { project_id: 1 }, Ok(json!(full())));
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    m.canvas_requests();
+}
+
+#[test]
+fn an_error_or_a_refusal_stays_and_the_next_opening_says_the_closed_chats() {
+    for refused in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let prefs = dir.path().join("ui-prefs.json");
+        let mut m = opened(&prefs, 4, 7);
+        let nodes = switched_away_and_back(&mut m);
+        if refused {
+            let open = Call::ChatCanvas {
+                node_id: 9,
+                off_canvas: false,
+            };
+            m.on_response(&open, Err(RpcError::new(ErrorCode::CanvasFull, FULL)));
+        } else {
+            m.set_error("disk full".into());
+        }
+        let line = m.status.clone();
+        read_full(&mut m, &nodes);
+        assert_eq!(m.status, line);
+        assert_eq!(opened(&prefs, 5, 7).status, SEVEN_CLOSED);
+    }
+}
+
+#[test]
+fn the_closed_chats_are_said_when_the_canvas_shows_and_not_behind_the_hub() {
+    let dir = tempfile::tempdir().unwrap();
+    let prefs = dir.path().join("ui-prefs.json");
+    let mut m = opened(&prefs, 4, 7);
+    let nodes = switched_away_and_back(&mut m);
+    m.start_in_menu();
+    read_full(&mut m, &nodes);
+    assert!(!m.status.contains("under Closed"), "{}", m.status);
+    m.view = View::Canvas;
+    m.canvas_requests();
+    assert_eq!(
+        m.status,
+        "7 more chats are under Closed, behind the chat's name."
+    );
+}
+
+#[test]
+fn the_sidebar_is_saved_beside_what_was_said() {
+    let dir = tempfile::tempdir().unwrap();
+    let prefs = dir.path().join("ui-prefs.json");
+    let mut m = opened(&prefs, 5, 7);
+    m.menu.sidebar_collapsed = true;
+    m.save_prefs();
+    let saved = crate::app::prefs::UiPrefs::load(&prefs);
+    assert!(saved.closed_said && saved.sidebar_collapsed);
+}
+
+#[test]
+fn after_a_reconnect_the_closed_chats_are_counted_from_the_new_nodes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = opened(&dir.path().join("ui-prefs.json"), 5, 0);
+    let mut nodes = m.nodes.clone();
+    m.on_disconnected("update");
+    m.on_connected();
+    m.on_response(&Call::ProjectList {}, Ok(json!(m.projects)));
+    m.on_response(&Call::CanvasChats { project_id: 1 }, Ok(json!(full())));
+    m.canvas_requests();
+    for id in 6..=12 {
+        let mut chat = named(id, "sent off");
+        chat.content.off_canvas = true;
+        nodes.push(chat);
+    }
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    m.canvas_requests();
+    assert_eq!(m.status, SEVEN_CLOSED);
+}
+
+#[test]
+fn a_canvas_read_before_its_nodes_waits_for_them_to_count_the_closed_chats() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = opened(&dir.path().join("ui-prefs.json"), 4, 7);
+    let nodes = switched_away_and_back(&mut m);
+    m.on_response(&Call::CanvasChats { project_id: 1 }, Ok(json!(full())));
+    m.canvas_requests();
+    assert_eq!(m.status, "");
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    m.canvas_requests();
+    assert_eq!(m.status, SEVEN_CLOSED);
+}
