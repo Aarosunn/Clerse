@@ -1,6 +1,6 @@
 use super::away::AwayChat;
 use super::*;
-use clerse_protocol::{CanvasChat, CanvasChats};
+use clerse_protocol::{CanvasChat, CanvasChats, MAX_CANVAS_CHATS};
 
 #[derive(Default)]
 pub(crate) struct Canvas {
@@ -10,11 +10,12 @@ pub(crate) struct Canvas {
     opened: Option<(NodeId, Option<NodeId>)>,
     no_room: String,
     left: String,
+    looked_over: bool,
 }
 
 impl Canvas {
     pub(super) fn grows_old(&mut self) {
-        (self.stale, self.told) = (true, None);
+        (self.stale, self.told, self.looked_over) = (true, None, false);
     }
 
     pub(super) fn renumber(&mut self, from: NodeId, to: NodeId) {
@@ -31,6 +32,7 @@ impl Canvas {
 
 impl Model {
     pub(crate) fn canvas_requests(&mut self) -> Vec<Call> {
+        self.look_over_opened_canvas();
         let Some(project_id) = self.project.filter(|_| self.listens()) else {
             return vec![];
         };
@@ -76,9 +78,38 @@ impl Model {
         let mut left = self.closed_here();
         left.retain(|c| gone.contains(&c.chat));
         if !left.is_empty() {
-            self.canvas.left = who_left(&left);
-            self.status.clone_from(&self.canvas.left);
+            self.say_closed(who_left(&left));
         }
+    }
+
+    fn look_over_opened_canvas(&mut self) {
+        let Some(project) = self.project.filter(|_| self.view == View::Canvas) else {
+            return;
+        };
+        let nodes_are_read = (self.listed).contains(&Call::NodeList {
+            project_id: project,
+        });
+        let Some(canvas) = self.canvas.now().filter(|_| nodes_are_read) else {
+            return;
+        };
+        if self.canvas.looked_over {
+            return;
+        }
+        let is_full = canvas.chats.len() >= MAX_CANVAS_CHATS;
+        self.canvas.looked_over = true;
+        let is_due = self.prefs.as_ref().is_some_and(|(_, p)| !p.closed_said);
+        if is_full && is_due && !self.status_is_error() && !self.says_no_room() {
+            let closed = self.closed_here().len();
+            if closed > 0 {
+                self.say_closed(still_closed(closed));
+            }
+        }
+    }
+
+    fn say_closed(&mut self, line: String) {
+        self.canvas.left = line;
+        self.status.clone_from(&self.canvas.left);
+        self.closed_is_said();
     }
 
     pub(crate) fn says_who_left(&self) -> bool {
@@ -168,14 +199,25 @@ fn missing(of: &CanvasChats, from: &CanvasChats) -> Vec<NodeId> {
 
 const NAME_IN_LINE: usize = 28;
 
+const WHERE_CLOSED: &str = "under Closed, behind the chat's name.";
+
+fn still_closed(many: usize) -> String {
+    match many {
+        1 => format!("1 more chat is {WHERE_CLOSED}"),
+        _ => format!("{many} more chats are {WHERE_CLOSED}"),
+    }
+}
+
 fn who_left(left: &[AwayChat]) -> String {
-    let place = "under Closed, behind the chat's name.";
     match left {
         [one] => {
             let name = short(&one.title, NAME_IN_LINE);
-            format!("\"{name}\" left the canvas. It is {place}")
+            format!("\"{name}\" left the canvas. It is {WHERE_CLOSED}")
         }
-        many => format!("{} chats left the canvas. They are {place}", many.len()),
+        many => format!(
+            "{} chats left the canvas. They are {WHERE_CLOSED}",
+            many.len()
+        ),
     }
 }
 

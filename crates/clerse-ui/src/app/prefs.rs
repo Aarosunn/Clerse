@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 #[serde(default)]
 pub struct UiPrefs {
     pub sidebar_collapsed: bool,
+    pub closed_said: bool,
 }
 
 pub fn path() -> PathBuf {
@@ -54,6 +55,7 @@ mod tests {
         assert_eq!(UiPrefs::load(&file), UiPrefs::default());
         let p = UiPrefs {
             sidebar_collapsed: true,
+            closed_said: true,
         };
         p.save(&file);
         assert_eq!(UiPrefs::load(&file), p);
@@ -63,7 +65,11 @@ mod tests {
         assert_eq!(UiPrefs::load(&file), UiPrefs::default());
         let old = r#"{"sidebar_collapsed": true, "details_collapsed": true, "suggested_collapsed": false}"#;
         std::fs::write(&file, old).unwrap();
-        assert_eq!(UiPrefs::load(&file), p);
+        let unsaid = UiPrefs {
+            closed_said: false,
+            ..p
+        };
+        assert_eq!(UiPrefs::load(&file), unsaid);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -77,6 +83,7 @@ mod tests {
         let mut open = std::fs::File::open(&file).unwrap();
         UiPrefs {
             sidebar_collapsed: true,
+            ..UiPrefs::default()
         }
         .save(&file);
         let mut seen = String::new();

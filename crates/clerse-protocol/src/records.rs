@@ -228,6 +228,8 @@ pub const PERMISSION_TIMEOUT_DEFAULT_SECS: u32 = 60;
 /// The longest `permission_timeout_secs`; the shortest is 1.
 pub const PERMISSION_TIMEOUT_MAX_SECS: u32 = 86_400;
 
+pub const MAX_CANVAS_CHATS: usize = 5;
+
 fn inbox() -> CollectionId {
     INBOX
 }

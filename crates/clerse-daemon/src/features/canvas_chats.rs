@@ -5,8 +5,8 @@ use crate::features::agents::refuse_agents_chat;
 use crate::features::canvas::{Arranged, Middle, OnCanvas, PLACES, Room, arrange, make_room};
 use crate::features::chat::{ChatPatch, update_chat};
 use clerse_protocol::{
-    AgentStatus, Author, CanvasChats, CanvasFull, ErrorCode, Event, ItemState, Node, NodeId,
-    ProjectId, RpcError,
+    AgentStatus, Author, CanvasChats, CanvasFull, ErrorCode, Event, ItemState, MAX_CANVAS_CHATS,
+    Node, NodeId, ProjectId, RpcError,
 };
 use rusqlite::OptionalExtension;
 use std::collections::HashSet;
@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, Weak};
 
 pub(crate) const MAX_CHATS: RangeInclusive<u64> = 1..=PLACES.len() as u64;
-const DEFAULT_MAX_CHATS: u64 = 5;
+const DEFAULT_MAX_CHATS: u64 = MAX_CANVAS_CHATS as u64;
 
 #[derive(Default)]
 pub(crate) struct LookedAt(Mutex<Vec<Weak<AtomicI64>>>);

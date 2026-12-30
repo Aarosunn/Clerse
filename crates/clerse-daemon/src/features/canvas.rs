@@ -1,8 +1,8 @@
-use clerse_protocol::{CanvasChat, CanvasFull, NodeId};
+use clerse_protocol::{CanvasChat, CanvasFull, MAX_CANVAS_CHATS, NodeId};
 use std::cmp::Reverse;
 
 const MIDDLE: u8 = 0;
-pub(crate) const PLACES: [u8; 5] = [MIDDLE, 1, 2, 3, 4];
+pub(crate) const PLACES: [u8; MAX_CANVAS_CHATS] = [MIDDLE, 1, 2, 3, 4];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Middle {
