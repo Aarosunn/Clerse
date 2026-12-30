@@ -354,7 +354,7 @@ pub(super) fn graph(cx: &Cx, lines: &[Value]) -> Option<Node> {
             to: e.1,
             label: (e.0 == e.1).then(|| match e.2.as_str() {
                 "" => (28., DROP + 2.),
-                note => (m.width(note, NOTE) + 10., DROP + 9.),
+                note => (m.width(note, NOTE) + 10., DROP + 19.),
             }),
             pin: None,
         })
@@ -379,7 +379,7 @@ pub(super) fn graph(cx: &Cx, lines: &[Value]) -> Option<Node> {
                 [(x - 7., y + 17.), (x - 14., low)],
                 [(x + 14., low), (x + 7., y + 20.)],
             );
-            ([down, up].concat(), (x, low))
+            ([down, up].concat(), (x, low + 10.))
         } else {
             let twins = net.edges[..i].iter().any(|x| (x.0, x.1) == (e.1, e.0));
             let mut pts = vec![l.nodes[e.0]];
