@@ -1,4 +1,5 @@
-use super::{DbResult, Store, agent_of, chat_of, enum_str};
+use super::messages::add_message_on;
+use super::{DbResult, NewMessage, Store, agent_of, chat_of, enum_str};
 use clerse_protocol::{AgentId, NodeId, Shell, ShellId, ShellStatus};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
@@ -111,26 +112,26 @@ impl Store {
         )
     }
 
-    pub(crate) fn end_shell(&self, id: ShellId, end: &ShellEnd) -> DbResult<Option<Shell>> {
-        self.db()
-            .query_row(
-                &format!(
-                    "UPDATE shells SET status = ?2, exit_code = ?3, ended_at = MAX(?4, started_at),
-                                       tail = COALESCE(?5, ''), waited = ?6,
-                                       output_file = IIF(?5 IS NULL, NULL, output_file)
-                     WHERE id = ?1 AND status = 'running' RETURNING {COLUMNS}"
+    pub(crate) fn end_shell(
+        &self,
+        id: ShellId,
+        end: &ShellEnd,
+        note: Option<&NewMessage>,
+    ) -> DbResult<Option<Shell>> {
+        let mut db = self.db();
+        if let Some(note) = note {
+            match end_with_note_on(&mut db, id, end, note) {
+                Ok(ended) => {
+                    self.to_disk.notify_one();
+                    return Ok(ended);
+                }
+                Err(e) => eprintln!(
+                    "clerse-daemon: chat {} is not told that command {id} ended: {e}",
+                    note.head
                 ),
-                params![
-                    id,
-                    enum_str(&end.status),
-                    end.exit_code,
-                    end.at,
-                    end.tail,
-                    end.waited
-                ],
-                from_row,
-            )
-            .optional()
+            }
+        }
+        end_on(&db, id, end)
     }
 
     pub(crate) fn shell_heard(&self, id: ShellId) -> DbResult<Option<Shell>> {
@@ -169,7 +170,44 @@ impl Store {
     }
 }
 
+fn end_on(db: &Connection, id: ShellId, end: &ShellEnd) -> DbResult<Option<Shell>> {
+    db.query_row(
+        &format!(
+            "UPDATE shells SET status = ?2, exit_code = ?3, ended_at = MAX(?4, started_at),
+                               tail = COALESCE(?5, ''), waited = ?6,
+                               output_file = IIF(?5 IS NULL, NULL, output_file)
+             WHERE id = ?1 AND status = 'running' RETURNING {COLUMNS}"
+        ),
+        params![
+            id,
+            enum_str(&end.status),
+            end.exit_code,
+            end.at,
+            end.tail,
+            end.waited
+        ],
+        from_row,
+    )
+    .optional()
+}
+
+fn end_with_note_on(
+    db: &mut Connection,
+    id: ShellId,
+    end: &ShellEnd,
+    note: &NewMessage,
+) -> DbResult<Option<Shell>> {
+    let tx = db.transaction()?;
+    let ended = end_on(&tx, id, end)?;
+    if ended.is_some() {
+        add_message_on(&tx, note)?;
+    }
+    tx.commit()?;
+    Ok(ended)
+}
+
 pub(super) fn told_on(db: &Connection, id: ShellId) -> DbResult<()> {
-    db.execute("UPDATE shells SET tell_waits = 0 WHERE id = ?1", [id])?;
+    let told = "UPDATE shells SET told = 1, tell_waits = 0 WHERE id = ?1";
+    db.execute(told, [id])?;
     Ok(())
 }

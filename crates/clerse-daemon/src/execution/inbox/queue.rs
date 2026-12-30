@@ -23,6 +23,7 @@ pub(crate) struct Waits {
     pub(crate) id: MessageId,
     pub(crate) writer: Writer,
     pub(crate) goes_along: bool,
+    pub(crate) is_of_command: bool,
 }
 
 pub(crate) fn next(
@@ -50,7 +51,7 @@ pub(crate) fn next(
     }
     let goes_too = |m: &&Waits| {
         let both_notes = (first.writer, m.writer) == (Writer::Clerse, Writer::Clerse);
-        m.goes_along || both_notes && m.id != first.id
+        m.goes_along || both_notes && m.id != first.id && !m.is_of_command
     };
     Next::Take {
         id: first.id,

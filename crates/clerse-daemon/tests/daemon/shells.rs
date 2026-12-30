@@ -119,10 +119,13 @@ async fn one_shell_ending_leaves_the_other_running_and_the_clis_own_turn_never_r
     assert!((more - 0.0031).abs() < 1e-9, "{more}");
     assert_eq!(billed.content.text, old.content.text);
 
-    let a2 = c.turn(a1, "and now?").await;
+    let note = told_of(&mut c, both[0].id).await;
+    let told = reply_to(&mut c, note.id).await;
+    let a2 = c.turn(told, "and now?").await;
     assert_eq!(spawns(&env), 1, "in the same process: {}", env.log());
     let nodes = c.nodes(pid).await;
-    assert_eq!(nodes.len(), before.len() + 2, "only the user's turn is new");
+    let new = before.len() + 4;
+    assert_eq!(nodes.len(), new, "only our note's turn and the user's");
     assert!(nodes.iter().all(|n| !n.content.text.contains("OWN TURN")));
     let now = shells(&mut c, a2).await;
     assert_eq!(now[1].status, ShellStatus::Running);
@@ -177,12 +180,14 @@ async fn an_unanswered_interrupt_kills_and_marks_the_rest_stopped() {
     let both = shells(&mut c, a1).await;
     end(&env, "b1", 0);
     becomes(&mut c, both[0].id, ShellStatus::Done).await;
+    starts_anew(&env, "b1");
     becomes(&mut c, both[1].id, ShellStatus::Stopped).await;
     let output = c
         .call("shell.output", json!({"shell_id": both[1].id}))
         .await;
     assert_eq!(output["text"], "said by b2\n");
-    c.turn(a1, "go on").await;
+    let note = told_of(&mut c, both[0].id).await;
+    reply_to(&mut c, note.id).await;
     assert_eq!(spawns(&env), 2, "{}", env.log());
 }
 
@@ -218,16 +223,17 @@ async fn a_command_that_was_moved_to_the_background_is_a_shell_and_keeps_its_pro
         tokio::time::sleep(Duration::from_millis(1500)).await;
         let now = shells(&mut c, reply).await.remove(0);
         assert_eq!(now.status, ShellStatus::Running, "neither limit ends it");
+        assert_eq!(spawns(&env), 1);
 
         if by_user {
             c.call("shell.stop", json!({"shell_id": shell.id})).await;
             becomes(&mut c, shell.id, ShellStatus::Stopped).await;
+            assert_eq!(spawns(&env), 1);
         } else {
             end(&env, task, 0);
             let ended = becomes(&mut c, shell.id, ShellStatus::Done).await;
             assert_eq!(ended.exit_code, Some(0));
         }
-        assert_eq!(spawns(&env), 1);
     }
 }
 
@@ -326,14 +332,21 @@ async fn tell_waits_for_the_running_turn_and_works_once() {
     let id = shells(&mut c, a1).await[0].id;
     let running = c.try_call("shell.tell", json!({"shell_id": id})).await;
     assert_eq!(running.unwrap_err().0, "bad_request", "it has not ended");
+    let stopped = c.start(a1, "write").await.unwrap();
+    let stopped = stopped["assistant_node"]["id"].as_i64().unwrap();
+    c.control_request().await;
+    c.call("turn.cancel", json!({"node_id": stopped})).await;
+    c.finished(stopped).await;
     end(&env, "b1", 3);
     becomes(&mut c, id, ShellStatus::Failed).await;
 
-    let started = c.start(a1, "write").await.unwrap();
+    let started = c.start(stopped, "write").await.unwrap();
     let a2 = started["assistant_node"]["id"].as_i64().unwrap();
     let ask = c.control_request().await;
+    assert_eq!(inbox(&mut c, root).await.waiting.len(), 1);
     let told = c.call("shell.tell", json!({"shell_id": id})).await;
     assert_eq!(told["told"], true);
+    assert_eq!(inbox(&mut c, root).await.waiting, [], "the click is enough");
     let nodes = c.nodes(pid).await.len();
     let again = c.try_call("shell.tell", json!({"shell_id": id})).await;
     assert_eq!(again.unwrap_err().0, "bad_request", "once");
@@ -371,6 +384,12 @@ async fn a_shell_goes_on_after_a_stop_while_the_reply_waits_for_an_answer() {
     assert_eq!(shell.status, ShellStatus::Running);
     end(&env, "b1", 0);
     becomes(&mut c, shell.id, ShellStatus::Done).await;
+    let waits = heard(&mut c, |i| i.paused.is_some() && !i.waiting.is_empty()).await;
+    assert_eq!(
+        waits.paused,
+        Some(Pause::Stopped),
+        "nothing starts by itself"
+    );
     assert_eq!(spawns(&env), 1, "{}", env.log());
 }
 
@@ -382,13 +401,23 @@ async fn a_shell_that_waits_to_be_told_is_not_after_a_stop() {
     setting(&mut c, "max_concurrent_turns", json!(1)).await;
     let a1 = c.turn(root, "start one").await;
     let id = shells(&mut c, a1).await[0].id;
-    end(&env, "b1", 3);
-    becomes(&mut c, id, ShellStatus::Failed).await;
     let other = c.new_chat(pid).await;
     let other = c.turn(other, "start").await;
+    let its_own = shells(&mut c, other).await[0].id;
+    c.call("shell.stop", json!({"shell_id": its_own})).await;
     let runs = c.start(other, "write").await.unwrap();
     let runs = runs["assistant_node"]["id"].as_i64().unwrap();
     let ask = c.control_request().await;
+    end(&env, "b1", 3);
+    becomes(&mut c, id, ShellStatus::Failed).await;
+    assert_eq!(
+        inbox(&mut c, root).await.waiting.len(),
+        1,
+        "it cannot start"
+    );
+    c.call("turn.cancel", json!({"node_id": a1})).await;
+    let after = inbox(&mut c, root).await;
+    assert_eq!((after.waiting, after.paused), (vec![], None));
     let nodes = c.nodes(pid).await.len();
 
     let tell = ("shell.tell", json!({"shell_id": id}));
@@ -457,9 +486,9 @@ async fn a_branch_gets_a_process_of_its_own_while_the_chats_runs_a_shell() {
     assert_eq!(shell.status, ShellStatus::Running);
     end(&env, "b1", 0);
     becomes(&mut c, shell.id, ShellStatus::Done).await;
-    let started = c.start(a1, "go on").await.unwrap();
-    c.finished(started["assistant_node"]["id"].as_i64().unwrap())
-        .await;
+    let note = told_of(&mut c, shell.id).await;
+    assert_eq!(note.parent_id, Some(a1));
+    reply_to(&mut c, note.id).await;
     assert_eq!(spawns(&env), 2, "{}", env.log());
 }
 
@@ -506,18 +535,13 @@ async fn a_shell_goes_on_after_a_stop_and_ends_with_the_daemon() {
 async fn an_at_path_that_a_command_printed_is_not_followed() {
     let env = env(&["b1"], "resume", "").await;
     let mut c = env.client().await;
-    let (pid, root) = c.setup(&env.proj()).await;
+    let (_, root) = c.setup(&env.proj()).await;
     let a1 = c.turn(root, "start one").await;
     let id = shells(&mut c, a1).await[0].id;
     std::fs::write(env.dir.path().join("b1.output"), "look at @/x/y").unwrap();
     end(&env, "b1", 0);
-    becomes(&mut c, id, ShellStatus::Done).await;
-    c.call("shell.tell", json!({"shell_id": id})).await;
-    let nodes = c.nodes(pid).await;
-    let report = (nodes.iter()).find(|n| n.content.shell_id == Some(id));
-    let report = report.unwrap().id;
-    let reply = nodes.iter().find(|n| n.parent_id == Some(report));
-    c.finished(reply.unwrap().id).await;
+    let report = told_of(&mut c, id).await.id;
+    reply_to(&mut c, report).await;
     is_told_but_not_followed(&last_message(&env), "look at @/x/y");
 
     c.resent(json!({"node_id": report})).await;
@@ -529,7 +553,7 @@ async fn an_at_path_that_a_command_printed_is_not_followed() {
     assert!(typed.ends_with("I read @/x/y"), "{typed}");
 }
 
-async fn told_of(c: &mut Client, shell: i64) -> Node {
+pub(crate) async fn told_of(c: &mut Client, shell: i64) -> Node {
     let tells = |e: &Event| matches!(e, Event::NodeCreated { node } if node.content.shell_id == Some(shell));
     match c.wait_event(tells).await {
         Event::NodeCreated { node } => node,

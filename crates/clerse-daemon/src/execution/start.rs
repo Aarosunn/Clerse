@@ -291,8 +291,8 @@ struct Request {
 impl Request {
     fn words_of(&self) -> WordsOf {
         match &self.words {
-            _ if self.shell.is_some() => WordsOf::Shell,
             Words::Message(_, written) if written.by.writer != Writer::Owner => WordsOf::Another,
+            _ if self.shell.is_some() => WordsOf::Shell,
             Words::Send(_) | Words::Saved(..) | Words::Resend(_) | Words::Message(..) => {
                 WordsOf::User
             }

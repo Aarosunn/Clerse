@@ -986,7 +986,7 @@ pub struct Shell {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waited: bool,
     /// The CLI has its result, or gets it when the running turn ends. Else one that ended by itself waits
-    /// for the user's word.
+    /// for Clerse's note about it, or for the user's click.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub told: bool,
 }

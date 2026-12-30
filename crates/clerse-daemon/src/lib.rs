@@ -84,6 +84,7 @@ pub(crate) struct App {
     turns: Mutex<Vec<ActiveTurn>>,
     turn_ended: Notify,
     pub(crate) inbox_changed: Notify,
+    user_first: execution::inbox::UserFirst,
     pub(crate) asides: Mutex<std::collections::HashMap<clerse_protocol::AsideId, Arc<Notify>>>,
     pub(crate) describing: Mutex<std::collections::HashSet<NodeId>>,
     pub(crate) stop: Notify,
@@ -184,6 +185,9 @@ impl TurnSlot {
 
 impl Drop for TurnSlot {
     fn drop(&mut self) {
+        if let Some(head) = self.window() {
+            self.app.user_first.turn_ended_in(head);
+        }
         self.app.turns().retain(|t| !self.is(t));
         self.app.turn_ended.notify_waiters();
         features::shells::turn_over(&self.app);
@@ -683,6 +687,7 @@ impl App {
             turns: Mutex::new(Default::default()),
             turn_ended: Notify::new(),
             inbox_changed: Notify::new(),
+            user_first: Default::default(),
             asides: Mutex::new(Default::default()),
             describing: Mutex::new(Default::default()),
             stop: Notify::new(),

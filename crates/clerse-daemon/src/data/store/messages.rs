@@ -3,26 +3,33 @@ use super::{
     to_json,
 };
 use clerse_protocol::{
-    AgentId, ChatInbox, ChatMessage, MessageId, MessageState, NodeId, Pause, TurnOptions, Writer,
-    WrittenBy,
+    AgentId, ChatInbox, ChatMessage, MessageId, MessageState, NodeId, Pause, ShellId, TurnOptions,
+    Writer, WrittenBy,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum About {
     HelperDone(AgentId),
+    CommandDone(ShellId),
 }
 
 impl About {
     fn key(self) -> String {
         match self {
             Self::HelperDone(helper) => format!("helper:{helper}:done"),
+            Self::CommandDone(shell) => format!("shell:{shell}:done"),
         }
     }
 
     fn of(key: &str) -> Option<Self> {
-        let helper = key.strip_prefix("helper:")?.strip_suffix(":done")?;
-        helper.parse().map_or(None, |id| Some(Self::HelperDone(id)))
+        let (what, id) = key.strip_suffix(":done")?.split_once(':')?;
+        let done = match what {
+            "helper" => Self::HelperDone,
+            "shell" => Self::CommandDone,
+            _ => return None,
+        };
+        id.parse().map_or(None, |id| Some(done(id)))
     }
 }
 
@@ -34,6 +41,30 @@ pub(crate) struct NewMessage<'a> {
     pub goes_along: bool,
     pub options: &'a TurnOptions,
     pub attach: &'a [NewAttachment],
+}
+
+static NO_PICKS: TurnOptions = TurnOptions {
+    account_id: None,
+    model: None,
+    effort: None,
+};
+
+impl<'a> NewMessage<'a> {
+    pub(crate) fn note(head: NodeId, about: About, text: &'a str) -> Self {
+        Self {
+            head,
+            by: WrittenBy {
+                writer: Writer::Clerse,
+                chat: None,
+                reply: None,
+            },
+            about: Some(about),
+            text,
+            goes_along: false,
+            options: &NO_PICKS,
+            attach: &[],
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
