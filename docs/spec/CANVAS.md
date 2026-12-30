@@ -58,7 +58,7 @@ One function, `settle` (new, in `features/canvas_chats.rs`), makes numbers and p
 
 ## Where the places are [C]
 
-One pure function in the app, `stand_as_a_plus` in `canvas/layout.rs`: places, sizes of the sections and of the canvas area in, positions out. A chat that has no place yet, because it is newer than the list, gets a free one until the list comes.
+One pure function in the app, `stand_as_a_plus` in `canvas/layout.rs`: places, sizes of the sections and of the canvas area in, positions out. A chat that has no place yet, because it is newer than the list, gets a free one until the list comes. A wiped chat keeps its place: the app gives the number of the new chat to the list it has.
 
 - The **chat window** of the middle chat is centred on the origin, not its section. So opening a branch there moves nothing but the right neighbour.
 - Nothing of a neighbour is in sight, not even its outline, until the user is zoomed far out (the owner). So its near edge is where the view ends with the middle chat centred at zoom 0.5 **[C]**: half the view's width, or height, divided by 0.5, away from the origin. Up and down it is 12 px on the screen more, because the app centres a chat between its bars and not in the view **[C]**. It is never closer than 80 to the chat beside it (`GAP` in `canvas/relax.rs`).

@@ -17,6 +17,13 @@ impl Canvas {
         (self.stale, self.told) = (true, None);
     }
 
+    pub(super) fn renumber(&mut self, from: NodeId, to: NodeId) {
+        let chats = self.chats.iter_mut().flat_map(|c| &mut c.chats);
+        for c in chats.filter(|c| c.chat_id == from) {
+            c.chat_id = to;
+        }
+    }
+
     fn now(&self) -> Option<&CanvasChats> {
         self.chats.as_ref().filter(|_| !self.stale)
     }
