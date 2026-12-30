@@ -474,6 +474,8 @@ fn after_a_retry_the_stop_still_counts_the_helpers_of_the_old_replies(cx: &mut T
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         l.model.apply(Event::NodeUpdated { node: reply });
+        let agent = helper(3, 4, "done");
+        l.model.apply(Event::AgentUpdated { agent });
         l.dirty = true;
     });
     settle(&wb, cx);
