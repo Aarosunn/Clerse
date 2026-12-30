@@ -281,7 +281,7 @@ impl Model {
             }
             all.list.push(OtherChat {
                 chat: t.head,
-                title: crate::derive::name_of_window(&self.nodes, t),
+                title: crate::derive::name_of_window(self, t),
                 last_used: nodes().map(|n| n.created_at).max().unwrap_or(0),
                 messages: messages as u32,
                 sessions: of_chat.into_iter().collect(),
@@ -299,7 +299,7 @@ impl Model {
         let nodes = t.nodes.iter().map(|&i| &self.nodes[i]);
         let replies = nodes.filter(|n| n.role == Role::Assistant);
         Name {
-            title: crate::derive::name_of_window(&self.nodes, t),
+            title: crate::derive::name_of_window(self, t),
             ran_on: replies.map(|n| self.cli_of(n.account_id).0).collect(),
         }
     }

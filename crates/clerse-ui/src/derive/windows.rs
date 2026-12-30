@@ -283,18 +283,20 @@ pub(crate) fn written(n: &Node) -> bool {
     n.role == Role::User && n.content.shell_id.is_none() && !n.content.woken
 }
 
-pub(crate) fn name_of_window(nodes: &[Node], t: &Thread) -> String {
-    let own: Vec<&Node> = t.nodes.iter().map(|&i| &nodes[i]).collect();
-    let head = &own[0].content;
-    if own[0].is_branch() {
-        return super::branch_name(own[0]);
+pub(crate) fn name_of_window(model: &Model, t: &Thread) -> String {
+    let first_attempt = model.index_of(t.head).map(|i| &model.nodes[i]);
+    if let Some(title) = first_attempt.and_then(|n| n.content.title.clone()) {
+        return title;
     }
-    let epoch = head.window_session_epoch.unwrap_or(0);
-    let seen = own.iter().copied();
-    let seen: Vec<&Node> = seen.filter(|n| n.content.session_epoch >= epoch).collect();
-    let said = || first_message(&seen).or_else(|| first_message(&own));
-    let title = head.title.clone().or_else(said);
-    title.unwrap_or_else(|| "New chat".into())
+    let epoch = first_attempt.and_then(|n| n.content.window_session_epoch);
+    let own: Vec<&Node> = t.nodes.iter().map(|&i| &model.nodes[i]).collect();
+    let mut seen = own.clone();
+    seen.retain(|n| n.content.session_epoch >= epoch.unwrap_or(0));
+    let said = first_message(&seen).or_else(|| first_message(&own));
+    said.unwrap_or_else(|| match first_attempt.is_some_and(Node::is_branch) {
+        true => "New branch".into(),
+        false => "New chat".into(),
+    })
 }
 
 fn first_message(visible: &[&Node]) -> Option<String> {
