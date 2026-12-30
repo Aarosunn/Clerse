@@ -8,7 +8,7 @@ use crate::own_turns::{agent_says, call, end, end_as, started};
 use crate::rough::ended as process_ended;
 use clerse_protocol::{
     Account, Agent, AgentStatus, Allow, EndReason, Event, Node, NodeStatus, PermissionMode,
-    ToolKind,
+    PermissionOutcome, ToolKind,
 };
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
@@ -260,7 +260,8 @@ async fn a_child_runs_on_the_named_account_and_its_answer_comes_back() {
     assert!(!argv.contains("--mcp-config"), "an agent starts none");
     assert!(!argv.contains("--name"), "{argv}");
     let told = &log_of(&env, "stdin ")[0];
-    let note = "You were started by another chat. Your last message is returned to it.";
+    let note = "You were started by another chat and go on also when its reply is over. \
+                It fetches your last message.";
     assert!(told.contains(note) && told.contains("How many files are here?"));
 
     assert_eq!(agent.status, AgentStatus::Done);
@@ -664,37 +665,21 @@ async fn a_child_that_failed_says_why_in_its_record() {
 
 #[tokio::test]
 async fn a_finished_parent_leaves_none_running() {
-    let input = json!({"name": "n", "task": "t", "account": 2});
-    let lines = [
-        init_line(),
-        spawn_line("t1", input.clone()),
-        ask_line("hold on"),
-        result_line("I did not wait."),
-    ];
-    let env = chat(&lines, "").await;
-    let mut c = env.client().await;
-    second_account(&env, &mut c, &[init_line(), bash_line()], HOLD).await;
-    let (_, root) = c.setup(&env.proj()).await;
-    let reply = calls(&mut c, root, "go", 1).await;
+    let (env, mut c, _, root) = chat_of_helpers(&[result_line("I did not wait.")]).await;
+    let first = holds(&mut c, root).await;
     let mut mcp = Mcp::start(&env.argv(0)).await;
-    let ask = c.control_request().await;
-    let id = mcp.spawn(&input).await.unwrap();
-    works(&mut c, id).await;
-    assert_eq!((ask.node_id, ask.agent_id), (reply, None));
-    let yes = json!({"request_id": ask.request_id, "decision": "allow"});
-    c.call("permission.respond", yes).await;
-    let agent = ended(&mut c, id).await;
-    assert_eq!(agent.status, AgentStatus::Stopped);
+    let id = mcp.spawn(&on_second("n")).await.unwrap();
+    let asks = asks_of(&mut c, id).await;
+    is_over(&mut c, &first).await;
+    done(&mut c, id, &asks).await;
     all_gone(&env).await;
 
     let why = mcp.call("agent_result", json!({"agents": [id]})).await;
     assert!(why.unwrap_err().contains("no reply of this chat runs"));
-    let work = c.call("daemon.version", json!({})).await;
-    assert_eq!(
-        (&work["turns"], &work["agents"]),
-        (&json!(0), &json!(0)),
-        "{work}"
-    );
+    assert_eq!(work(&mut c).await, (json!(0), json!(0)));
+    let agent = agents(&mut c, root).await.remove(0);
+    assert_eq!(agent.parent_node_id, first.reply);
+    assert_eq!(agent.answer.as_deref(), Some("Three files."));
 }
 
 #[tokio::test]
@@ -1060,5 +1045,465 @@ async fn a_daemon_that_ends_takes_an_agent_that_waits_along() {
     assert!(
         all.iter().all(|a| a.status != AgentStatus::Running),
         "{all:?}"
+    );
+}
+
+fn helper(env: &Env, n: usize) -> String {
+    log_of(env, "pid ")[n].clone()
+}
+
+async fn gone(pid: String) {
+    until("its process ends", || process_ended(&pid)).await;
+}
+
+fn asks_bash(id: &str) -> String {
+    json!({"type": "control_request", "request_id": id, "request": {
+        "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": id,
+        "input": {"command": "ls"}}})
+    .to_string()
+}
+
+fn bash_call(id: &str) -> String {
+    call(id, "Bash", json!({"command": "ls"}))
+}
+
+async fn says_yes(c: &mut Client, request: &str) {
+    let yes = json!({"request_id": request, "decision": "allow"});
+    c.call("permission.respond", yes).await;
+}
+
+fn on_second(name: &str) -> Value {
+    json!({"name": name, "task": "t", "account": 2})
+}
+
+async fn chat_of_helpers(last: &[String]) -> (Env, Client, i64, i64) {
+    let mut lines = vec![
+        init_line(),
+        spawn_line("t1", on_second("n")),
+        ask_line("hold on"),
+    ];
+    lines.extend_from_slice(last);
+    let env = chat(&lines, "").await;
+    let mut c = env.client().await;
+    let child = [
+        init_line(),
+        bash_call("one"),
+        asks_bash("one"),
+        tool_result_line("one"),
+        bash_call("two"),
+        asks_bash("two"),
+        tool_result_line("two"),
+        assistant_text_line("Three files."),
+        cost_line("Three files.", 0.5),
+    ];
+    second_account(&env, &mut c, &child, "").await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    (env, c, pid, root)
+}
+
+struct Latest {
+    spawned: usize,
+    mcp: Mcp,
+}
+
+impl Latest {
+    async fn of(env: &Env, before: Option<Latest>) -> Latest {
+        let spawned = spawns(env);
+        match before {
+            Some(same) if same.spawned == spawned => same,
+            _ => Latest {
+                spawned,
+                mcp: Mcp::start(&env.argv(spawned - 1)).await,
+            },
+        }
+    }
+}
+
+struct Holds {
+    reply: i64,
+    request: String,
+}
+
+async fn holds(c: &mut Client, node: i64) -> Holds {
+    let reply = calls(c, node, "go", 1).await;
+    let ask = c.control_request().await;
+    assert_eq!((ask.node_id, ask.agent_id), (reply, None));
+    Holds {
+        reply,
+        request: ask.request_id,
+    }
+}
+
+async fn is_over(c: &mut Client, held: &Holds) {
+    says_yes(c, &held.request).await;
+    c.finished(held.reply).await;
+}
+
+async fn asks_of(c: &mut Client, id: i64) -> String {
+    let ask = c.control_request().await;
+    assert_eq!(ask.agent_id, Some(id));
+    ask.request_id
+}
+
+async fn work(c: &mut Client) -> (Value, Value) {
+    let work = c.call("daemon.version", json!({})).await;
+    (work["turns"].clone(), work["agents"].clone())
+}
+
+async fn collected(mcp: &mut Mcp) -> Result<Value, String> {
+    let said = mcp.call("agent_result", json!({"wait_secs": 0})).await?;
+    let all = said["agents"].as_array().unwrap();
+    let short = |a: &Value| json!([a["agent"], a["status"], a["answer"]]);
+    Ok(all.iter().map(short).collect())
+}
+
+const NONE_LEFT: &str = "there is no agent whose answer you do not have";
+
+async fn done(c: &mut Client, id: i64, first: &str) {
+    says_yes(c, first).await;
+    let second = asks_of(c, id).await;
+    says_yes(c, &second).await;
+    assert_eq!(ended(c, id).await.status, AgentStatus::Done);
+}
+
+#[tokio::test]
+async fn a_helper_goes_on_after_its_reply() {
+    let mut failed: Value = serde_json::from_str(&result_line("no")).unwrap();
+    failed["is_error"] = true.into();
+    for (how, last) in [
+        ("ends", vec![result_line("I did not wait.")]),
+        ("fails", vec![failed.to_string()]),
+        ("crashes", vec![]),
+    ] {
+        let (env, mut c, _, root) = chat_of_helpers(&last).await;
+        let first = holds(&mut c, root).await;
+        let mut tools = Latest::of(&env, None).await;
+        let id = tools.mcp.spawn(&on_second("n")).await.unwrap();
+        let asks = asks_of(&mut c, id).await;
+        let waits = tools.mcp.call("agent_result", json!({}));
+        let (waited, ()) = tokio::join!(waits, is_over(&mut c, &first));
+        assert!(waited.is_err(), "{how}: nobody hears it: {waited:?}");
+        assert_eq!(work(&mut c).await, (json!(0), json!(1)), "{how}");
+        let now = agents(&mut c, root).await;
+        assert_eq!(now[0].status, AgentStatus::Running, "{how}");
+
+        let second = holds(&mut c, first.reply).await;
+        let mut tools = Latest::of(&env, Some(tools)).await;
+        let running = json!([[id, "running", null]]);
+        for look in ["one", "two"] {
+            let now = collected(&mut tools.mcp).await;
+            assert_eq!(now, Ok(running.clone()), "{how}: {look}");
+        }
+        done(&mut c, id, &asks).await;
+        gone(helper(&env, 0)).await;
+        let answer = json!([[id, "done", "Three files."]]);
+        assert_eq!(collected(&mut tools.mcp).await, Ok(answer), "{how}");
+        assert_eq!(
+            collected(&mut tools.mcp).await,
+            Err(NONE_LEFT.into()),
+            "{how}"
+        );
+        is_over(&mut c, &second).await;
+    }
+}
+
+#[tokio::test]
+async fn a_result_is_offered_until_a_reply_that_stands_has_it() {
+    let (env, mut c, pid, root) = chat_of_helpers(&[result_line("ok")]).await;
+    let first = holds(&mut c, root).await;
+    let mut tools = Latest::of(&env, None).await;
+    let id = tools.mcp.spawn(&on_second("n")).await.unwrap();
+    let asks = asks_of(&mut c, id).await;
+    is_over(&mut c, &first).await;
+    done(&mut c, id, &asks).await;
+
+    let branch = json!({"project_id": pid, "parent_id": first.reply});
+    let branch = c.call("branch.create", branch).await["id"].as_i64();
+    let chat = c.new_chat(pid).await;
+    for other in [branch.unwrap(), chat] {
+        let held = holds(&mut c, other).await;
+        tools = Latest::of(&env, Some(tools)).await;
+        assert_eq!(collected(&mut tools.mcp).await, Err(NONE_LEFT.into()));
+        let by_number = tools
+            .mcp
+            .call("agent_result", json!({"agents": [id]}))
+            .await;
+        assert!(by_number.unwrap_err().contains("started no agent"));
+        is_over(&mut c, &held).await;
+    }
+
+    let answer = || Ok(json!([[id, "done", "Three files."]]));
+    let second = holds(&mut c, first.reply).await;
+    tools = Latest::of(&env, Some(tools)).await;
+    assert_eq!(collected(&mut tools.mcp).await, answer());
+    is_over(&mut c, &second).await;
+    let nodes = c.nodes(pid).await;
+    let asked = nodes.iter().find(|n| n.id == second.reply).unwrap();
+    let again = json!({"node_id": asked.parent_id.unwrap()});
+    let again = c.call("turn.resend", again).await["assistant_node"]["id"].clone();
+    let ask = c.control_request().await;
+    let retried = Holds {
+        reply: again.as_i64().unwrap(),
+        request: ask.request_id,
+    };
+    tools = Latest::of(&env, Some(tools)).await;
+    assert_eq!(
+        collected(&mut tools.mcp).await,
+        answer(),
+        "the retry has none"
+    );
+    is_over(&mut c, &retried).await;
+
+    let last = holds(&mut c, retried.reply).await;
+    tools = Latest::of(&env, Some(tools)).await;
+    assert_eq!(collected(&mut tools.mcp).await, Err(NONE_LEFT.into()));
+    is_over(&mut c, &last).await;
+}
+
+#[tokio::test]
+async fn a_result_collected_twice_stays_with_the_first_and_an_older_one_goes_by_number() {
+    let (env, mut c, pid, root) = chat_of_helpers(&[result_line("ok")]).await;
+    let first = holds(&mut c, root).await;
+    let mut tools = Latest::of(&env, None).await;
+    let id = tools.mcp.spawn(&on_second("n")).await.unwrap();
+    let asks = asks_of(&mut c, id).await;
+    done(&mut c, id, &asks).await;
+    let answer = json!([[id, "done", "Three files."]]);
+    assert_eq!(collected(&mut tools.mcp).await, Ok(answer.clone()));
+    is_over(&mut c, &first).await;
+
+    let second = holds(&mut c, first.reply).await;
+    tools = Latest::of(&env, Some(tools)).await;
+    let by_number = json!({"agents": [id]});
+    let again = tools.mcp.call("agent_result", by_number.clone()).await;
+    assert_eq!(again.unwrap()["agents"][0]["answer"], "Three files.");
+    is_over(&mut c, &second).await;
+    let nodes = c.nodes(pid).await;
+    let asked = nodes.iter().find(|n| n.id == second.reply).unwrap();
+    let retry = json!({"node_id": asked.parent_id.unwrap()});
+    c.call("turn.resend", retry).await;
+    c.control_request().await;
+    tools = Latest::of(&env, Some(tools)).await;
+    let none = Err(NONE_LEFT.to_owned());
+    assert_eq!(collected(&mut tools.mcp).await, none, "the first has it");
+
+    env.db().run("DELETE FROM settings WHERE key = 'given_to'");
+    assert_eq!(collected(&mut tools.mcp).await, none, "nobody noted it");
+    let older = tools.mcp.call("agent_result", by_number).await;
+    assert_eq!(older.unwrap()["agents"][0]["answer"], "Three files.");
+}
+
+#[tokio::test]
+async fn a_stopped_reply_takes_no_result_with_it() {
+    let (env, mut c, _, root) = chat_of_helpers(&[result_line("ok")]).await;
+    let first = holds(&mut c, root).await;
+    let mut tools = Latest::of(&env, None).await;
+    let id = tools.mcp.spawn(&on_second("n")).await.unwrap();
+    asks_of(&mut c, id).await;
+    let stop = async {
+        c.call("turn.cancel", json!({"node_id": first.reply})).await;
+        assert_eq!(ended(&mut c, id).await.status, AgentStatus::Stopped);
+    };
+    let (waited, ()) = tokio::join!(tools.mcp.call("agent_result", json!({})), stop);
+    assert!(waited.is_err(), "{waited:?}");
+    let _second = holds(&mut c, first.reply).await;
+    tools = Latest::of(&env, Some(tools)).await;
+    let stopped = json!([[id, "stopped", null]]);
+    assert_eq!(collected(&mut tools.mcp).await, Ok(stopped));
+}
+
+#[tokio::test]
+async fn a_helper_asks_after_its_reply() {
+    let (env, mut c, _, root) = chat_of_helpers(&[result_line("ok")]).await;
+    let first = holds(&mut c, root).await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let id = mcp.spawn(&on_second("n")).await.unwrap();
+    let before = asks_of(&mut c, id).await;
+    is_over(&mut c, &first).await;
+    let refused = c.try_call("daemon.stop", json!({})).await;
+    assert_eq!(refused.unwrap_err().0, "busy", "a helper is work");
+    says_yes(&mut c, &before).await;
+    let ask = c.control_request().await;
+    assert_eq!((ask.node_id, ask.agent_id), (first.reply, Some(id)));
+    says_yes(&mut c, &ask.request_id).await;
+    assert_eq!(ended(&mut c, id).await.status, AgentStatus::Done);
+    let [_, run] = chat_of(&mut c, id).await;
+    assert_eq!(run.content.tools.len(), 2);
+    for tool in &run.content.tools {
+        let outcome = tool.permission.as_ref().unwrap().outcome;
+        assert_eq!(outcome, PermissionOutcome::Allowed);
+        assert_eq!(tool.result.as_deref(), Some("ok"));
+    }
+}
+
+#[tokio::test]
+async fn the_cost_of_a_helper_that_ends_later_counts_once() {
+    let (env, mut c, pid, root) = chat_of_helpers(&[cost_line("ok", 1.0)]).await;
+    let first = holds(&mut c, root).await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let id = mcp.spawn(&on_second("n")).await.unwrap();
+    let asks = asks_of(&mut c, id).await;
+    is_over(&mut c, &first).await;
+    done(&mut c, id, &asks).await;
+    let report = json!({"days": 1, "tz_offset_min": 0});
+    let report = c.call("usage.cost", report).await;
+    let by_chat = report["by_chat"].as_array().unwrap();
+    let by_chat: Vec<_> = (by_chat.iter())
+        .map(|one| (one["root_node"].clone(), one["usd"].clone()))
+        .collect();
+    assert_eq!(by_chat, [(json!(root), json!(1.5))]);
+    let [_, run] = chat_of(&mut c, id).await;
+    assert_eq!(run.content.cost_usd, Some(0.5));
+    let of_first = agents(&mut c, root).await[0].parent_node_id;
+    assert_eq!(of_first, first.reply);
+    let nodes = c.nodes(pid).await;
+    let reply = nodes.iter().find(|n| n.id == first.reply).unwrap();
+    assert_eq!(reply.content.cost_usd, Some(1.0));
+}
+
+async fn left_behind(
+    env: &Env,
+    c: &mut Client,
+    node: i64,
+    tools: Option<Latest>,
+) -> (i64, i64, Latest) {
+    let held = holds(c, node).await;
+    let mut tools = Latest::of(env, tools).await;
+    let id = tools.mcp.spawn(&on_second("n")).await.unwrap();
+    let ran = |e: &Event| matches!(e, Event::ShellUpdated { .. });
+    c.wait_event(ran).await;
+    is_over(c, &held).await;
+    (held.reply, id, tools)
+}
+
+fn running(all: &[Agent]) -> Vec<(i64, Option<i64>)> {
+    let runs = all.iter().filter(|a| a.status == AgentStatus::Running);
+    runs.map(|a| (a.id, a.parent_agent_id)).collect()
+}
+
+#[tokio::test]
+async fn each_end_of_a_chat_ends_its_helpers() {
+    for how in [
+        "stop with none running",
+        "stop in a later reply",
+        "delete",
+        "clear",
+        "wipe",
+        "wipe with its window",
+        "the daemon ends",
+    ] {
+        let lines = [
+            init_line(),
+            spawn_line("t1", on_second("n")),
+            ask_line("hold on"),
+            result_line("ok"),
+        ];
+        let mut env = chat(&lines, "").await;
+        let mut c = env.client().await;
+        let child = [
+            init_line(),
+            assistant_text_line(LATER),
+            call(
+                "toolu_a1",
+                "Agent",
+                json!({"description": "d", "prompt": "p"}),
+            ),
+            started("a1", "toolu_a1", "local_agent"),
+            agent_says("toolu_a1", "Let me count."),
+            tool_result_line("toolu_a1"),
+            bash_call("b"),
+            started("s1", "b", "local_bash"),
+            tool_result_line("b"),
+            cost_line(LATER, 0.25),
+        ];
+        let dir = format!("FAKE_CLAUDE_SHELLS='{}'", env.dir.path().display());
+        second_account(&env, &mut c, &child, &dir).await;
+        let (pid, root) = c.setup(&env.proj()).await;
+        let (in_chat, of_chat, tools) = left_behind(&env, &mut c, root, None).await;
+        let branch = json!({"project_id": pid, "parent_id": in_chat});
+        let branch = c.call("branch.create", branch).await["id"].as_i64();
+        let branch = branch.unwrap();
+        let both = left_behind(&env, &mut c, branch, Some(tools)).await;
+        let (in_branch, of_branch, tools) = both;
+        let [mine, others] = [0, 1].map(|n| helper(&env, n));
+        let all = running(&agents(&mut c, root).await);
+        let works = |id: i64| all.contains(&(id, None)) && all.iter().any(|a| a.1 == Some(id));
+        assert!(works(of_chat) && works(of_branch), "{how}: {all:?}");
+        assert_eq!(all.len(), 4, "{how}: {all:?}");
+
+        let (ends, goes_on) = match how {
+            "delete" | "wipe with its window" => {
+                ((of_branch, others, in_branch), (of_chat, mine, in_chat))
+            }
+            _ => ((of_chat, mine, in_chat), (of_branch, others, in_branch)),
+        };
+        match how {
+            "stop with none running" => {
+                c.call("turn.cancel", json!({"node_id": root})).await;
+            }
+            "stop in a later reply" => {
+                let later = holds(&mut c, in_chat).await;
+                c.call("turn.cancel", json!({"node_id": later.reply})).await;
+            }
+            "delete" => {
+                c.call("node.delete", json!({"node_id": branch})).await;
+            }
+            "clear" => {
+                c.call("chat.clear", json!({"node_id": root})).await;
+            }
+            "wipe" => {
+                c.call("chat.wipe", json!({"node_id": root})).await;
+            }
+            "wipe with its window" => {
+                let whole = json!({"node_id": branch, "keep_window": false});
+                c.call("chat.wipe", whole).await;
+            }
+            _ => {
+                drop((c, tools));
+                env.restart().await;
+                gone(goes_on.1).await;
+                gone(ends.1).await;
+                c = env.client().await;
+                let all = agents(&mut c, root).await;
+                assert_eq!(all.len(), 4);
+                let stopped = |a: &Agent| a.status == AgentStatus::Stopped;
+                assert!(all.iter().all(stopped), "{all:?}");
+                continue;
+            }
+        }
+        assert_eq!(ended(&mut c, ends.0).await.status, AgentStatus::Stopped);
+        gone(ends.1).await;
+        if how == "delete" {
+            c.call("node.restore", json!({"node_id": branch})).await;
+            let [_, run] = chat_of(&mut c, ends.0).await;
+            assert_eq!(run.content.text, LATER, "what it said is back");
+            assert_eq!(run.content.end, Some(EndReason::Cancelled));
+        }
+        let all = agents(&mut c, goes_on.2).await;
+        let mut left = running(&all);
+        left.sort_unstable_by_key(|a| a.1);
+        assert_eq!(left.len(), 2, "{how}: {all:?}");
+        assert_eq!((left[0], left[1].1), ((goes_on.0, None), Some(goes_on.0)));
+        assert!(!process_ended(&goes_on.1), "{how}");
+    }
+}
+
+#[tokio::test]
+async fn the_tools_say_that_a_helper_goes_on() {
+    let (env, mut c, _, root) = chat_of_helpers(&[result_line("ok")]).await;
+    holds(&mut c, root).await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let list = mcp.ask("tools/list", json!({})).await.unwrap();
+    let says = |name: &str| {
+        let mut tools = list["tools"].as_array().unwrap().iter();
+        let tool = tools.find(|t| t["name"] == name).unwrap();
+        tool["description"].as_str().unwrap().to_owned()
+    };
+    let (spawn, result) = (says("spawn_agent"), says("agent_result"));
+    assert!(spawn.contains("goes on after your turn ends"), "{spawn}");
+    assert!(spawn.contains("agent_result"), "{spawn}");
+    assert!(
+        result.contains("in this turn or an earlier one"),
+        "{result}"
     );
 }

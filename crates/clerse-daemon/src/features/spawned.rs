@@ -20,7 +20,7 @@ use clerse_protocol::{
     NodeId, NodeStatus, PlanTask, Role, RpcError, ToolCall, ToolKind,
 };
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -30,6 +30,7 @@ use tokio::time::Instant;
 const REPLY_WAIT: Duration = Duration::from_secs(2);
 const LINE_WAIT: Duration = Duration::from_secs(30);
 const NOT_MADE: &str = "no running reply of this chat made this call: nothing was done";
+const REPLY_OVER: &str = "no reply of this chat runs that could hear it";
 const MAX_ANSWER: usize = 20_000;
 pub(crate) const ASKS_FOLDER: &str =
     "Waits for the user's answer about this folder's own settings.";
@@ -47,7 +48,6 @@ struct Now {
     setup: Setup,
     made: VecDeque<(String, &'static str, Value)>,
     cards: HashMap<String, Card>,
-    told: HashSet<AgentId>,
 }
 
 struct Card {
@@ -89,7 +89,6 @@ impl Calls {
             setup: setup.clone(),
             made: VecDeque::new(),
             cards: HashMap::new(),
-            told: HashSet::new(),
         });
         self.changed.notify_waiters();
     }
@@ -222,16 +221,6 @@ impl Calls {
     fn reply(&self) -> Option<NodeId> {
         Some(self.now().as_ref()?.reply)
     }
-
-    fn was_told(&self, id: AgentId) -> bool {
-        (self.now().as_ref()).is_some_and(|now| now.told.contains(&id))
-    }
-
-    fn tell(&self, id: AgentId) {
-        if let Some(now) = &mut *self.now() {
-            now.told.insert(id);
-        }
-    }
 }
 
 fn text<'a>(input: &'a Value, key: &str) -> Result<Option<&'a str>, String> {
@@ -347,43 +336,31 @@ pub(crate) async fn wait(app: &Arc<App>, calls: &Calls, input: &Value) -> Result
         u64::try_from(n).unwrap_or(0).min(MAX_WAIT_SECS)
     });
     let until = Instant::now() + Duration::from_secs(secs);
-    let reply = calls.reply().ok_or("no reply of this chat runs")?;
+    let reply = calls.reply().ok_or(REPLY_OVER)?;
     loop {
         let mut ended = std::pin::pin!(app.turn_ended.notified());
         ended.as_mut().enable();
-        let agents = asked_about(app, calls, reply, wanted.as_deref())?;
-        let over = agents.iter().any(|a| a.status != AgentStatus::Running);
-        if over || Instant::now() >= until {
+        if calls.reply() != Some(reply) {
+            return Err(REPLY_OVER.into());
+        }
+        let agents = asked_about(app, reply, wanted.as_deref())?;
+        let is_over = |a: &&Agent| a.status != AgentStatus::Running;
+        let over: Vec<_> = agents.iter().filter(is_over).collect();
+        if !over.is_empty() || Instant::now() >= until {
             let said: Result<Vec<_>, _> = agents.iter().map(|a| stands(app, a)).collect();
             let said = said.map_err(|e| e.to_string())?;
-            for a in agents.iter().filter(|a| a.status != AgentStatus::Running) {
-                calls.tell(a.id);
-            }
+            let given = app.while_it_runs(reply, || app.store.give(&over, reply));
+            given.ok_or(REPLY_OVER)?.map_err(|e| e.to_string())?;
             return Ok(json!({ "agents": said }));
         }
         let _ = tokio::time::timeout_at(until, ended).await;
     }
 }
 
-fn asked_about(
-    app: &App,
-    calls: &Calls,
-    reply: NodeId,
-    wanted: Option<&[AgentId]>,
-) -> Result<Vec<Agent>, String> {
+fn asked_about(app: &App, reply: NodeId, wanted: Option<&[AgentId]>) -> Result<Vec<Agent>, String> {
     let store = &app.store;
     let all = (store.agents_chat(reply).and_then(|chat| store.agents(chat)))
         .map_err(|e| e.to_string())?;
-    let ours = all.into_iter().filter(|a| a.account_id.is_some());
-    let Some(wanted) = wanted else {
-        let left: Vec<_> = ours
-            .filter(|a| a.parent_node_id == reply && !calls.was_told(a.id))
-            .collect();
-        if left.is_empty() {
-            return Err("there is no agent whose answer you do not have".into());
-        }
-        return Ok(left);
-    };
     let head = mode::window_head(store, reply).map_err(|e| e.message)?;
     let line = store.window_line(head).map_err(|e| e.to_string())?;
     let epoch = (line.iter().find(|n| n.id == reply)).map(|n| n.content.session_epoch);
@@ -391,7 +368,21 @@ fn asked_about(
         let by = line.iter().find(|n| n.id == a.parent_node_id);
         by.is_some_and(|n| Some(n.content.session_epoch) == epoch)
     };
+    let ours = all.into_iter().filter(|a| a.account_id.is_some());
     let ours: Vec<_> = ours.filter(stands).collect();
+    let Some(wanted) = wanted else {
+        let mut left = vec![];
+        for a in ours {
+            let given_to = store.given_to(&a).map_err(|e| e.to_string())?;
+            if given_to.is_some_and(|to| !line.iter().any(|n| to.contains(&n.id))) {
+                left.push(a);
+            }
+        }
+        if left.is_empty() {
+            return Err("there is no agent whose answer you do not have".into());
+        }
+        return Ok(left);
+    };
     (wanted.iter())
         .map(|id| {
             let agent = ours.iter().find(|a| a.id == *id).cloned();
@@ -663,6 +654,44 @@ pub(crate) mod tests {
         app.store.hide_table("agents", false);
         let kept = app.store.agent(agent.id).unwrap().unwrap();
         assert_eq!(kept.status, AgentStatus::Done);
+    }
+
+    #[tokio::test]
+    async fn only_a_reply_that_goes_on_is_given_a_result() {
+        for ends in ["goes on", "is stopped", "is ending", "is gone"] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = crate::data::store::Store::open(&dir.path().join("t.db")).unwrap();
+            let project = store.add_project("/p", "p").unwrap().id;
+            let content = clerse_protocol::NodeContent::default;
+            let (role, done) = (Role::Assistant, NodeStatus::Done);
+            let parent = store.insert_node(project, None, role, done, content());
+            let parent = parent.unwrap().id;
+            let helper = Agent {
+                account_id: Some(1),
+                ..Agent::started(project, parent, "a", 1)
+            };
+            let (helper, _, mut run) = store.insert_agent(&helper, content(), content()).unwrap();
+            let app = App::for_test(store);
+            run.status = done;
+            Spawned::new(helper.clone(), false).follow(&app, &run, Path::new("/p"));
+            let calls = Calls::default();
+            calls.begin(parent, &setup());
+            let slot = app.claim_turn(None, 1).unwrap();
+            slot.writes(parent);
+            slot.starts_agents();
+            match ends {
+                "is stopped" => assert!(app.cancel_turn_of(parent)),
+                "is ending" => app.close_starts(parent),
+                "is gone" => drop(slot),
+                _ => {}
+            }
+            let said = wait(&app, &calls, &json!({})).await;
+            let had = app.store.given_to(&helper).unwrap().unwrap();
+            match ends {
+                "goes on" => assert_eq!((said.is_ok(), had), (true, vec![parent])),
+                _ => assert_eq!((said, had), (Err(REPLY_OVER.into()), vec![]), "{ends}"),
+            }
+        }
     }
 
     #[tokio::test]

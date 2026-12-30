@@ -246,12 +246,12 @@ impl Tools for Offer {
 fn spawn_tool(accounts: &[Account]) -> Value {
     let spawn = format!(
         "Starts an agent: a second chat that does one task in this folder and gives one answer. \
-         Returns at once; collect the answer with {RESULT}. The user limits how many run at once, \
-         in one chat and in all chats; a start past a limit is refused, and the refusal names \
-         the limit. All of them end when your turn ends, so collect what you need before that. An \
-         agent knows nothing of this conversation: the task must say all it needs. It cannot ask \
-         you anything and cannot start agents. It can run on another account or model than you; it \
-         then uses that account's quota.\n\nAccounts:\n{}",
+         Returns at once. The agent goes on after your turn ends: collect its answer with \
+         {RESULT}, now or in a later turn; it does not come by itself. The user limits how many \
+         run at once, in one chat and in all chats; a start past a limit is refused, and the \
+         refusal names the limit. An agent knows nothing of this conversation: the task must say \
+         all it needs. It cannot ask you anything and cannot start agents. It can run on another \
+         account or model than you; it then uses that account's quota.\n\nAccounts:\n{}",
         accounts
             .iter()
             .filter(|a| can_run_agents(a))
@@ -297,9 +297,9 @@ fn spawn_tool(accounts: &[Account]) -> Value {
 
 fn result_tool() -> Value {
     let result = format!(
-        "Waits until one of the agents you started with {SPAWN} has ended, or until wait_secs are \
-         over, and says how each stands: its answer if it is done, what it does if it still runs. \
-         Call it again for those that still run."
+        "Waits until one of the agents you started with {SPAWN}, in this turn or an earlier one, \
+         has ended, or until wait_secs are over, and says how each stands: its answer if it is \
+         done, what it does if it still runs. Call it again for those that still run."
     );
     json!({
         "name": RESULT,
@@ -309,8 +309,8 @@ fn result_tool() -> Value {
             "properties": {
                 "agents": {
                     "type": "array", "items": {"type": "integer"},
-                    "description": format!("The numbers {SPAWN} gave. Left out: all whose \
-                                            answer you do not have yet."),
+                    "description": format!("The numbers {SPAWN} gave. Left out: all that \
+                                            run or whose answer you do not have yet."),
                 },
                 "wait_secs": {
                     "type": "integer", "minimum": 0, "maximum": MAX_WAIT_SECS,

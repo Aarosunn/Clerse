@@ -703,6 +703,84 @@ async fn a_stop_behind_a_send_ends_the_agents_of_a_reply_that_is_over() {
     }
 }
 
+fn helper_of(app: &Arc<App>, reply: NodeId) -> crate::TurnSlot {
+    let turn = app.claim_turn(None, usize::MAX).unwrap();
+    turn.writes(reply);
+    turn.starts_agents();
+    let limits = start::agent_limits(app).unwrap();
+    app.claim_agent(reply, limits).unwrap()
+}
+
+#[tokio::test]
+async fn a_stop_ends_the_helpers_of_replies_that_are_over_or_says_that_it_could_not() {
+    use clerse_protocol::{NodeContent, NodeStatus, Role};
+    let dir = tempfile::tempdir().unwrap();
+    let (app, project, message, first) = with_chat(&dir);
+    let (_, _, elsewhere) = chat_in(&app);
+    let after = |parent, role, woken| {
+        let content = NodeContent {
+            woken,
+            ..Default::default()
+        };
+        let node = (app.store).insert_node(project, Some(parent), role, NodeStatus::Done, content);
+        node.unwrap().id
+    };
+    let reply = after(after(first, Role::User, false), Role::Assistant, false);
+    let report = after(after(reply, Role::User, true), Role::Assistant, false);
+    let behind_a_send = |began| stop_started(&app, Some(message), &[began]);
+    type Stop<'a> = &'a dyn Fn() -> Result<(), RpcError>;
+    let stops: [(&str, Stop, [bool; 4]); 6] = [
+        (
+            "a reply",
+            &|| stop(&app, Some(reply)),
+            [true, true, true, false],
+        ),
+        (
+            "the chat",
+            &|| stop(&app, Some(message)),
+            [true, true, true, false],
+        ),
+        ("all", &|| stop(&app, None), [true; 4]),
+        (
+            "behind a send",
+            &|| behind_a_send(Started::Reply(reply)),
+            [false, true, true, false],
+        ),
+        (
+            "behind a message",
+            &|| behind_a_send(Started::Inbox(message)),
+            [true, true, true, false],
+        ),
+        (
+            "behind a send elsewhere",
+            &|| behind_a_send(Started::Reply(elsewhere)),
+            [false; 4],
+        ),
+    ];
+    for (what, stop, want) in stops {
+        for runs in [false, true] {
+            let helpers = [first, reply, report, elsewhere].map(|by| helper_of(&app, by));
+            let turn = runs.then(|| app.claim_turn(Some(message), usize::MAX).unwrap());
+            turn.iter().for_each(|turn| turn.writes(reply));
+            stop().unwrap();
+            let mut ended = vec![];
+            for helper in &helpers {
+                ended.push(is_stopped(helper).await);
+            }
+            assert_eq!(ended, want, "{what}, a reply runs: {runs}");
+        }
+    }
+
+    let db = rusqlite::Connection::open(dir.path().join("clerse.db")).unwrap();
+    db.execute_batch("PRAGMA foreign_keys = OFF; PRAGMA ignore_check_constraints = ON")
+        .unwrap();
+    let [unread, read] = [elsewhere, reply].map(|by| helper_of(&app, by));
+    let lost = format!("UPDATE nodes SET parent_id = 'x' WHERE id = {elsewhere}");
+    db.execute_batch(&lost).unwrap();
+    assert!(stop(&app, Some(message)).is_err());
+    assert!(is_stopped(&read).await && !is_stopped(&unread).await);
+}
+
 async fn report_begins(app: &App, script: &crate::drivers::script::Script) -> NodeId {
     use crate::drivers::event::{DriverEvent, Woke};
     let mut events = app.events.subscribe();
