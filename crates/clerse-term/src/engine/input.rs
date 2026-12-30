@@ -20,6 +20,12 @@ impl Terminal {
         let input::Key::Character(character) = key else {
             return self.encoded_key(event, text);
         };
+        let waits_for_text = text.is_empty()
+            && typed.action != KeyAction::Release
+            && !(modifiers.ctrl || modifiers.alt || modifiers.super_key);
+        if waits_for_text {
+            return Ok(vec![]);
+        }
         let unshifted = character.to_lowercase().next().unwrap_or(character);
         check(ghostty_key_event_set_unshifted_codepoint(
             event.as_mut(),
