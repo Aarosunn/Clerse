@@ -24,14 +24,14 @@ impl fmt::Display for EngineError {
 impl std::error::Error for EngineError {}
 
 pub struct Terminal {
-    raw: Owned<RawTerminal>,
-    told: Rc<Told>,
-    drawn: Owned<RawRenderState>,
-    drawn_rows: Owned<RawRows>,
-    drawn_cells: Owned<RawCells>,
-    screen: Screen,
     prompt: Option<Edge>,
     last_command: Option<MarkedCommand>,
+    drawn_cells: Owned<RawCells>,
+    drawn_rows: Owned<RawRows>,
+    drawn: Owned<RawRenderState>,
+    raw: Owned<RawTerminal>,
+    told: Rc<Told>,
+    screen: Screen,
 }
 
 #[derive(Default)]
