@@ -1389,6 +1389,7 @@ async fn each_end_of_a_chat_ends_its_helpers() {
         "delete",
         "clear",
         "wipe",
+        "wipe with its window",
         "the daemon ends",
     ] {
         let lines = [
@@ -1431,7 +1432,9 @@ async fn each_end_of_a_chat_ends_its_helpers() {
         assert_eq!(all.len(), 4, "{how}: {all:?}");
 
         let (ends, goes_on) = match how {
-            "delete" => ((of_branch, others, in_branch), (of_chat, mine, in_chat)),
+            "delete" | "wipe with its window" => {
+                ((of_branch, others, in_branch), (of_chat, mine, in_chat))
+            }
             _ => ((of_chat, mine, in_chat), (of_branch, others, in_branch)),
         };
         match how {
@@ -1450,6 +1453,10 @@ async fn each_end_of_a_chat_ends_its_helpers() {
             }
             "wipe" => {
                 c.call("chat.wipe", json!({"node_id": root})).await;
+            }
+            "wipe with its window" => {
+                let whole = json!({"node_id": branch, "keep_window": false});
+                c.call("chat.wipe", whole).await;
             }
             _ => {
                 drop((c, tools));

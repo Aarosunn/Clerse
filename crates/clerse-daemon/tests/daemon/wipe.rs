@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use tokio::time::timeout;
 
+mod closed;
+
 const RARE: &str = "zanzibar";
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 

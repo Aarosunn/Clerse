@@ -439,7 +439,10 @@ fn a_lost_click_is_said_only_if_it_was_not_done() {
 #[test]
 fn a_lost_wipe_and_a_lost_undo_are_said_and_not_sent_again() {
     let calls = [
-        Call::ChatWipe { node_id: 1 },
+        Call::ChatWipe {
+            node_id: 1,
+            keep_window: true,
+        },
         Call::ChatUnwipe { wipe_id: 1 },
         Call::WipeList {},
     ];

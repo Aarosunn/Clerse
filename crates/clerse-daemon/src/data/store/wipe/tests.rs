@@ -3,8 +3,8 @@ use super::super::{
 };
 use super::*;
 use clerse_protocol::{
-    Agent, CanvasChat, Driver, ItemState, Node, PermissionMode, PlanTask, ProjectId, Shell,
-    ToolCall, TurnOptions, View, ViewKind, ViewPlace, ViewState, Writer, WrittenBy,
+    Agent, CanvasChat, CanvasLayout, Driver, ItemState, Node, PermissionMode, PlanTask, ProjectId,
+    Shell, ToolCall, TurnOptions, View, ViewKind, ViewPlace, ViewState, Writer, WrittenBy,
 };
 use proptest::prelude::*;
 use rusqlite::types::Value as Sql;
@@ -476,6 +476,7 @@ fn the_heir_has_the_whole_window() {
         id: wipe.id,
         chat: w.chat,
         heir,
+        leaves: Leaves::Heir,
         wiped_at: AT,
     };
     assert_eq!(w.cards(&wipe), cards);
@@ -1161,6 +1162,57 @@ fn a_layout_that_does_not_read_is_left_as_it_is() {
 }
 
 #[test]
+fn a_branch_without_a_window_is_cut_loose_only_while_it_waits() {
+    for is_erased in [false, true] {
+        let w = world();
+        let branch = json!({"text": "alone", "branch_head": true});
+        let branch = add(&w.s, w.p, Some(w.first_reply), Role::User, branch);
+        mark(&w.s, branch, "auto");
+        let wiped = w.s.wipe_with_window(branch, AT).unwrap().unwrap().wipe;
+        assert_eq!(wiped.leaves, Leaves::Nothing);
+        if is_erased {
+            erase(&w, branch);
+        }
+        let heir = w.wipe(w.chat).heir;
+        let now = node(&w.s, branch);
+        let (above, cut_from) = match is_erased {
+            true => (Some(w.first_reply), None),
+            false => (None, Some(heir)),
+        };
+        assert_eq!(
+            (now.parent_id, now.content.detached_from),
+            (above, cut_from)
+        );
+        assert!(w.s.is_hidden(branch).unwrap());
+    }
+}
+
+#[test]
+fn the_section_of_a_chat_that_waits_takes_no_room_from_a_full_layout() {
+    let w = world();
+    let chat = add(&w.s, w.p, None, Role::User, json!({"text": "alone"}));
+    let section =
+        |root| json!({"root": root, "x": 1.0, "y": 2.0, "w": 3.0, "h": 4.0, "chat_w": 5.0});
+    let sections = |roots: std::ops::Range<NodeId>| -> CanvasLayout {
+        let sections: Vec<Value> = roots.map(section).collect();
+        from_json(json!({ "sections": sections }))
+    };
+    w.s.set_canvas_layout(w.p, sections(chat..chat + 1))
+        .unwrap();
+    let wipe = w.s.wipe_with_window(chat, AT).unwrap().unwrap().wipe;
+    assert_eq!(wipe.leaves, Leaves::Nothing);
+    let full = sections(10_000..10_000 + NodeId::try_from(MAX_SECTIONS).unwrap());
+    let one_less = sections(10_001..10_000 + NodeId::try_from(MAX_SECTIONS).unwrap());
+    for (sent, comes_back) in [(one_less, true), (full, false)] {
+        w.s.set_canvas_layout(w.p, sent.clone()).unwrap();
+        assert_eq!(w.s.canvas_layout(w.p).unwrap(), Some(sent));
+        let stored: CanvasLayout = from_json(w.stored_layout());
+        assert_eq!(stored.sections.len(), MAX_SECTIONS);
+        assert_eq!(stored.sections.iter().any(|s| s.root == chat), comes_back);
+    }
+}
+
+#[test]
 fn purge_deleted_passes_a_wipe() {
     let w = world();
     let of_branch = w.wipe(w.inner);
@@ -1785,7 +1837,7 @@ proptest! {
     #[test]
     fn wipe_reopen_undo_is_the_same(
         how in proptest::collection::vec(grows(), 4..24),
-        wiped in proptest::collection::vec(0..64_usize, 1..5),
+        wiped in proptest::collection::vec((0..64_usize, any::<bool>()), 1..5),
         order in Just([0, 1, 2, 3]).prop_shuffle(),
     ) {
         let dir = tempfile::tempdir().unwrap();
@@ -1798,15 +1850,24 @@ proptest! {
         }
         let before = all_tables(&s, Times::Exact);
         let mut waits: Vec<Wipe> = vec![];
-        for at in wiped {
+        for (at, keep_window) in wiped {
             let there = s.list_visible_nodes(p).unwrap();
             let mut cards = s.list_views(p).unwrap();
             cards.retain(|card| !s.is_hidden(card.node_id.unwrap()).unwrap());
             cards.retain(|card| card.item.kind == ViewKind::Progress);
             cards.retain(|card| !steps(&s, card.id).is_empty());
-            let wipe = s.wipe(there[at % there.len()].id, AT).unwrap();
-            let wipe = wipe.expect("a visible message has a window").wipe;
-            let still_in = s.agents_chat(wipe.heir).unwrap();
+            let Some(node) = there.get(at % there.len().max(1)) else {
+                break;
+            };
+            let wipe = match keep_window {
+                true => s.wipe(node.id, AT),
+                false => s.wipe_with_window(node.id, AT),
+            };
+            let wipe = wipe.unwrap().expect("a visible message has a window").wipe;
+            let is_there = !s.is_hidden(wipe.heir).unwrap();
+            prop_assert_eq!(is_there, wipe.leaves == Leaves::Heir);
+            prop_assert!(is_there || !keep_window);
+            let still_in = s.agents_chat(wipe.in_the_window()).unwrap();
             for card in cards {
                 let owner = view(&s, card.id).node_id.unwrap();
                 let lives_on = owner != wipe.heir && s.agents_chat(owner).unwrap() == still_in;
@@ -1826,11 +1887,11 @@ proptest! {
                     false
                 }
                 Err(used) => {
-                    assert_eq!(used, Used::WipedAgain);
+                    assert!(matches!(used, Used::WipedAgain | Used::InADeletedChat));
                     true
                 }
             });
-            prop_assert!(waits.len() < waited, "one of them is not wiped again");
+            prop_assert!(waits.len() < waited, "one of them can come back");
         }
         assert_same(&all_tables(&s, Times::Exact), &before, "after the last undo");
     }

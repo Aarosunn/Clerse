@@ -2,7 +2,7 @@ use super::open_sessions::others_with_session_open;
 use super::trash::{Trashed, TrashedSession, WipedSession, look_at_session, trash_session};
 use super::{accounts, canvas_chats, chat, inbox, mode, saved_prompts, transcripts, views};
 use crate::App;
-use crate::data::store::{DbResult, ListedSession, Moved, now_ms};
+use crate::data::store::{DbResult, Leaves, ListedSession, Moved, now_ms};
 use crate::drivers::process::guard;
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start::not_hidden;
@@ -69,22 +69,25 @@ async fn is_open_in_a_terminal(app: &App, head: NodeId) -> Result<bool, RpcError
     tokio::task::spawn_blocking(look).await.map_err(internal)
 }
 
-pub(crate) fn wipe(app: &App, node: NodeId) -> Result<Wiped, RpcError> {
+pub(crate) fn wipe(app: &App, node: NodeId, keep_window: bool) -> Result<Wiped, RpcError> {
     let _modes = app.mode_changes();
     let mut revisions = app.canvases_stored();
     let order = app.clear_changes();
     let head = window(app, node)?;
     refuse_work(app, head)?;
     app.stop_helpers_in_window_of(head)?;
-    let moved = app.store.wipe(head, now_ms()).map_err(internal)?;
+    let moved = match keep_window {
+        true => app.store.wipe(head, now_ms()),
+        false => app.store.wipe_with_window(head, now_ms()),
+    };
+    let moved = moved.map_err(internal)?;
     let moved = moved.ok_or_else(|| internal("the chat to wipe is gone"))?;
     chat::end_put_away(app);
-    let heir = moved.wipe.heir;
-    let canvases = canvases_around(app, heir)?;
-    announce(app, &mut revisions, order, &moved, heir, &canvases)?;
+    let canvases = canvases_around(app, moved.wipe.in_the_window())?;
+    announce(app, &mut revisions, order, &moved, Way::Wiped, &canvases)?;
     Ok(Wiped {
         wipe_id: moved.wipe.id,
-        heir_id: heir,
+        heir_id: moved.wipe.heir,
     })
 }
 
@@ -131,11 +134,11 @@ pub(crate) fn unwipe(app: &App, id: WipeId) -> Result<(), RpcError> {
             "The wiped chat cannot come back: a reply is starting in the new chat in its window.",
         ));
     }
-    let canvases = canvases_around(app, waits.heir)?;
+    let canvases = canvases_around(app, waits.in_the_window())?;
     let moved = app.store.unwipe(id).map_err(internal)?;
     let moved = moved.ok_or_else(unknown)?;
     let moved = moved.map_err(|used| bad_request(used.to_string()))?;
-    let back = announce(app, &mut revisions, order, &moved, waits.chat, &canvases)?;
+    let back = announce(app, &mut revisions, order, &moved, Way::Undone, &canvases)?;
     let _order = app.clear_changes();
     inbox::announce(app, back.id)?;
     saved_prompts::announce_restored(app, back.project_id, &HashSet::from([back.id]));
@@ -148,35 +151,59 @@ fn canvases_around(app: &App, head: NodeId) -> Result<BTreeSet<ProjectId>, RpcEr
     canvases.collect::<Result<_, _>>().map_err(internal)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Way {
+    Wiped,
+    Undone,
+}
+
 fn announce(
     app: &App,
     revisions: &mut HashMap<ProjectId, u64>,
     windows: InOrder<MutexGuard<'_, ()>>,
     moved: &Moved,
-    stands: NodeId,
+    way: Way,
     canvases: &BTreeSet<ProjectId>,
 ) -> Result<Node, RpcError> {
     for project in &moved.layouts {
         *revisions.entry(*project).or_default() += 1;
     }
-    let node = app.store.get_node(stands).map_err(internal)?;
+    let undone = way == Way::Undone;
+    let head = match way {
+        Way::Wiped => moved.wipe.in_the_window(),
+        Way::Undone => moved.wipe.chat,
+    };
+    let node = app.store.get_node(head).map_err(internal)?;
     let node = node.ok_or_else(|| internal("the chat in the window is gone"))?;
-    let chats = app.store.chats_around(stands).map_err(internal)?;
+    let mut stand = vec![];
+    for chat in app.store.chats_around(head).map_err(internal)? {
+        if !app.store.is_hidden(chat).map_err(internal)? {
+            stand.push(chat);
+        }
+    }
     app.emit_to_all(Event::ChatWiped {
         wipe_id: moved.wipe.id,
         project_id: node.project_id,
         node_id: moved.wipe.chat,
         heir_id: moved.wipe.heir,
-        undone: stands == moved.wipe.chat,
-        chats: chats.into_iter().collect(),
+        undone,
+        chats: stand,
         canvases: moved.layouts.clone(),
     });
     views::announce(app, moved.cards.iter().copied());
     drop(windows);
+    let leaves = moved.wipe.leaves;
     for canvas in canvases {
-        canvas_chats::settle(app, *canvas, Middle::Stays)?;
+        match (way, leaves) {
+            (Way::Undone, Leaves::Nothing) => {
+                canvas_chats::settle_with_one_back(app, *canvas, head)?
+            }
+            _ => canvas_chats::settle(app, *canvas, Middle::Stays)?,
+        };
     }
-    mode::announce(app, &node, mode::get_for_head(&app.store, stands)?);
+    if undone || leaves == Leaves::Heir {
+        mode::announce(app, &node, mode::get_for_head(&app.store, head)?);
+    }
     Ok(node)
 }
 

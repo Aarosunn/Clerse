@@ -2435,7 +2435,18 @@ fn the_calls_of_a_wipe_and_their_records_round_trip() {
         (
             "chat.wipe",
             json!({"node_id": 7}),
-            Call::ChatWipe { node_id: 7 },
+            Call::ChatWipe {
+                node_id: 7,
+                keep_window: true,
+            },
+        ),
+        (
+            "chat.wipe",
+            json!({"node_id": 7, "keep_window": false}),
+            Call::ChatWipe {
+                node_id: 7,
+                keep_window: false,
+            },
         ),
         (
             "chat.unwipe",

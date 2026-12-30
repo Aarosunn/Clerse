@@ -1,5 +1,6 @@
 use super::erased_plans::{ROOT_BRANCHES, messages_of_chat};
 use super::views::keep_newest_for_cards_under;
+use super::wipe::{Leaves, leaves_on};
 use super::{
     DbResult, FirstRepos, LiveText, Snapshot, Store, Unsaved, attempts, chat_of, enum_from_row,
     enum_str, mark_head_on, now_ms, overlaid, repos, to_json, why_unsaved,
@@ -286,10 +287,10 @@ impl Store {
 
     pub(crate) fn restore_node(&self, id: NodeId) -> DbResult<bool> {
         let db = self.db();
-        let is_wiped = "SELECT EXISTS (SELECT 1 FROM wipes WHERE chat_id = ?1)";
-        let is_wiped: bool =
-            db.query_row(is_wiped, [attempts::first_attempt(&db, id)?], |r| r.get(0))?;
-        if is_wiped {
+        let only_undo = "SELECT EXISTS (SELECT 1 FROM wipes WHERE chat_id = ?1)";
+        let first = attempts::first_attempt(&db, id)?;
+        let only_undo: bool = db.query_row(only_undo, [first], |r| r.get(0))?;
+        if only_undo || leaves_on(&db, first)? == Leaves::Nothing {
             return Ok(false);
         }
         restore_on(&db, id)

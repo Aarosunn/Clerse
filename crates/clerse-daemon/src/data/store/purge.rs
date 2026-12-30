@@ -1,7 +1,7 @@
 use super::asides::without_words;
 use super::erased_plans::{ROOT_BRANCHES, empty_log, forget_plans_no_card_shows};
 use super::views::{calls_shown, count_new_items};
-use super::wipe::{is_erased, wipe_on};
+use super::wipe::{forget_place, is_erased, wipe_on};
 use super::{DbResult, Store, save_node_on, to_json};
 use clerse_protocol::{AsideId, NodeContent, NodeId, ToolCall, ViewId, WipeId};
 use rusqlite::{Connection, params};
@@ -418,6 +418,7 @@ impl Store {
         tx.execute(ERASE_AGENTS, [])?;
         forget_sessions(&tx)?;
         forget_repos(&tx, head)?;
+        forget_place(&tx, head)?;
         delete_beside_messages(&tx, None)?;
         tx.execute(MARK_ERASED, [head])?;
         tx.execute("UPDATE plans SET note = NULL WHERE node_id IN purge", [])?;

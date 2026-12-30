@@ -346,6 +346,19 @@ pub(crate) fn settle(
     announce(app, canvas)
 }
 
+pub(crate) fn settle_with_one_back(
+    app: &App,
+    canvas: ProjectId,
+    back: NodeId,
+) -> Result<CanvasChats, RpcError> {
+    let on = read(app, canvas)?.chats;
+    let others = on.iter().filter(|c| c.chat_id != back).count();
+    if others >= most_chats(app)? {
+        app.store.give_up_place(back).map_err(internal)?;
+    }
+    settle(app, canvas, Middle::Stays)
+}
+
 pub(crate) fn settle_all_at_start(app: &App) -> Result<(), RpcError> {
     let _order = app.canvases_stored();
     for project in app.store.list_projects().map_err(internal)? {
@@ -913,7 +926,7 @@ mod tests {
         let (dir, app, [a, _]) = canvases();
         let mut chats = five(&dir, &app, a);
         let (wiped, branch) = (chats[1], branch_of(&app, a, chats[1]));
-        let told = wipe(&app, wiped).unwrap();
+        let told = wipe(&app, wiped, true).unwrap();
         chats[1] = told.heir_id;
         assert_eq!(spots(&app, a, &chats), FIVE);
         assert!(is_off(&app, branch));
@@ -922,7 +935,7 @@ mod tests {
         assert_eq!(spots(&app, a, &chats), FIVE);
         assert_eq!(ids(&list(&app, a).unwrap()).len(), 5);
 
-        let told = wipe(&app, wiped).unwrap();
+        let told = wipe(&app, wiped, true).unwrap();
         set_off(&app, told.heir_id, true).unwrap();
         let took = new_chat(&app, a).unwrap();
         unwipe(&app, told.wipe_id).unwrap();
@@ -931,10 +944,56 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_wiped_with_its_window_keeps_its_place_until_another_takes_it() {
+        let (dir, app, [a, _]) = canvases();
+        let chats = five(&dir, &app, a);
+        let closes = |chat| wipe(&app, chat, false).unwrap().wipe_id;
+        let without = |gone: &[usize]| {
+            let mut left = FIVE;
+            gone.iter().for_each(|at| left[*at] = None);
+            left
+        };
+        let told = closes(chats[4]);
+        assert_eq!(spots(&app, a, &chats), without(&[4]), "the middle is empty");
+        unwipe(&app, told).unwrap();
+        assert_eq!(spots(&app, a, &chats), FIVE);
+
+        let told = closes(chats[1]);
+        let took = new_chat(&app, a).unwrap();
+        assert_eq!(
+            spots(&app, a, &[took, chats[4]]),
+            [(4, 0), (1, 3)].map(Some)
+        );
+        set_off(&app, chats[0], true).unwrap();
+        unwipe(&app, told).unwrap();
+        assert_eq!(
+            spots(&app, a, &[chats[1], took]),
+            [(5, 4), (4, 0)].map(Some)
+        );
+    }
+
+    #[test]
+    fn a_place_that_is_still_free_does_not_count_on_a_canvas_that_holds_fewer_now() {
+        let (dir, app, [a, _]) = canvases();
+        let chats = five(&dir, &app, a);
+        let told = wipe(&app, chats[1], false).unwrap();
+        most(&app, 4);
+        unwipe(&app, told.wipe_id).unwrap();
+        assert!(is_off(&app, chats[1]));
+        assert_eq!(
+            spots(&app, a, &chats),
+            [FIVE[0], None, FIVE[2], FIVE[3], FIVE[4]]
+        );
+        most(&app, 5);
+        look(&app, a, chats[1]).unwrap();
+        assert_eq!(spots(&app, a, &[chats[1]]), [Some((4, 0))]);
+    }
+
+    #[test]
     fn a_send_that_a_wipe_overtook_does_not_stop_the_undo() {
         let (_dir, app, [a, _]) = canvases();
         let wiped = new_chat(&app, a).unwrap();
-        let told = wipe(&app, wiped).unwrap();
+        let told = wipe(&app, wiped, true).unwrap();
         let before = list(&app, a).unwrap();
         for words in [WordsOf::User, WordsOf::Another, WordsOf::Shell] {
             turn_starts(&app, wiped, words).unwrap();
@@ -949,7 +1008,7 @@ mod tests {
         let (_dir, app, [a, _]) = canvases();
         let wiped = new_chat(&app, a).unwrap();
         let branch = branch_of(&app, a, wiped);
-        let told = wipe(&app, wiped).unwrap();
+        let told = wipe(&app, wiped, true).unwrap();
         let both = [told.heir_id, branch];
         assert_eq!(spots(&app, a, &both), [(1, 0), (2, 1)].map(Some));
         unwipe(&app, told.wipe_id).unwrap();
@@ -989,7 +1048,7 @@ mod tests {
         Turn(WordsOf),
         Pin(bool),
         ClearWithBranch,
-        Wipe,
+        Wipe { keep_window: bool },
         Unwipe,
         Most(u64),
         Restart,
@@ -1011,7 +1070,7 @@ mod tests {
             3 => words.prop_map(Step::Turn),
             1 => any::<bool>().prop_map(Step::Pin),
             2 => Just(Step::ClearWithBranch),
-            1 => Just(Step::Wipe),
+            2 => any::<bool>().prop_map(|keep_window| Step::Wipe { keep_window }),
             1 => Just(Step::Unwipe),
             1 => (1..=5u64).prop_map(Step::Most),
             1 => Just(Step::Restart),
@@ -1058,8 +1117,8 @@ mod tests {
                         self.chats.push(branch);
                     }
                 }
-                (Step::Wipe, Some(chat)) => {
-                    let wiped = wipe(app, chat)?;
+                (Step::Wipe { keep_window }, Some(chat)) => {
+                    let wiped = wipe(app, chat, keep_window)?;
                     self.wipes.push(wiped.wipe_id);
                     self.chats.push(wiped.heir_id);
                 }
@@ -1097,7 +1156,8 @@ mod tests {
                 let placed = "SELECT chat_id FROM canvas_chats WHERE place IS NOT NULL";
                 let mut placed = db.prepare(placed).unwrap();
                 let placed = placed.query_map([], |r| r.get(0)).unwrap();
-                let placed: HashSet<NodeId> = placed.map(Result::unwrap).collect();
+                let mut placed: HashSet<NodeId> = placed.map(Result::unwrap).collect();
+                placed.retain(|chat| !walk.app.store.waits_without_window(*chat).unwrap());
                 prop_assert_eq!(placed, stand, "{:?}", step);
             }
         }
