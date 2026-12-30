@@ -12,6 +12,7 @@ const NOTE: Font = Font::ui(12.);
 pub(super) const LOOP: P = (26., 16.);
 pub(super) const BESIDE: f32 = 8.;
 const AROUND: P = (4., 3.);
+const MARK: &str = "*";
 
 struct Widest {
     name: f32,
@@ -56,6 +57,13 @@ impl Message {
     }
 }
 
+fn told(s: &str) -> (&str, bool) {
+    match s.trim() {
+        MARK => ("", true),
+        s => marked(s),
+    }
+}
+
 pub(super) fn back_to_itself((x, y): P) -> Vec<P> {
     let (right, low) = (x + LOOP.0, y + LOOP.1);
     vec![(x, y), (right, y), (right, low), (x, low)]
@@ -67,7 +75,9 @@ fn read(cx: &Cx, lines: &[Value]) -> Option<(Net, Vec<Message>)> {
         ..Net::default()
     };
     for line in strings(lines) {
-        net.line(&line);
+        if line.trim() != MARK {
+            net.line(&line);
+        }
         if !cx.room.spend(net.nodes.len()) {
             return None;
         }
@@ -76,7 +86,7 @@ fn read(cx: &Cx, lines: &[Value]) -> Option<(Net, Vec<Message>)> {
     let message = |e: &(usize, usize, String, bool, bool)| {
         let nth = twins.entry((e.0, e.1)).or_default();
         *nth += 1;
-        let (note, hot) = marked(&e.2);
+        let (note, hot) = told(&e.2);
         Message {
             from: e.0,
             to: e.1,
@@ -199,7 +209,7 @@ struct Event<'a> {
 }
 
 fn event(line: &str) -> Option<Event<'_>> {
-    let (line, hot) = marked(line);
+    let (line, hot) = told(line);
     let alone = || line.strip_suffix(':').map(|when| (when, ""));
     let (when, what) = line.split_once(": ").or_else(alone).unwrap_or(("", line));
     (!line.is_empty()).then_some(Event { when, what, hot })

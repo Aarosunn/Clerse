@@ -298,6 +298,17 @@ fn only_one_star_at_the_end_marks() {
     assert_eq!(colour("**start**", "start"), plain);
 }
 
+#[test]
+fn a_star_in_place_of_the_text_marks_the_message() {
+    let marked = |label: &str| {
+        let f = drawn(&format!(r#"Sequence("t", ["a -> b{label}"])"#), WIDTH);
+        let texts = f.iter().filter(|d| matches!(d.kind, Kind::Text { .. }));
+        assert_eq!(texts.count(), 3, "{label}");
+        arrows(&f)[0].1
+    };
+    assert_ne!(marked(": *"), marked(""));
+}
+
 fn step(f: &mut Figure, seconds: f32) {
     for _ in 0..(seconds * 60.) as usize {
         f.step(1. / 60.);
