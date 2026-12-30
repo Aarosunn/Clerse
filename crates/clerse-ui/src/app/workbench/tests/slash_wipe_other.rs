@@ -48,6 +48,16 @@ fn cut_from(mut chat: [Node; 2], head: NodeId) -> [Node; 2] {
     chat
 }
 
+fn sent_again(nodes: &mut Vec<Node>, first: NodeId, text: &str) {
+    let was = nodes.iter_mut().find(|n| n.id == first).unwrap();
+    was.content.replaced = true;
+    let (above, at) = (was.parent_id, was.created_at);
+    let mut again = talk(first + 2, None, at, text);
+    again[0].parent_id = above;
+    again[0].content.resend_of = Some(first);
+    nodes.extend(again);
+}
+
 fn draft(id: NodeId) -> Node {
     let mut n = node(id, None, Role::User);
     n.status = NodeStatus::Draft;
@@ -583,6 +593,47 @@ fn of_two_chats_with_one_title_only_the_lit_one_goes(cx: &mut TestAppContext) {
     press(cx, "down enter");
     assert_eq!(daemon.does_all(&wb, cx), [wipe(50)]);
     assert!(drawn(&wb, cx).contains(&40));
+}
+
+#[gpui::test]
+fn a_chat_sent_again_keeps_the_name_on_its_window(cx: &mut TestAppContext) {
+    let mut nodes = chats();
+    for n in &mut nodes {
+        match n.id {
+            40 => n.content.title = Some("Release plan".into()),
+            12 => n.content.title = Some("Faster tokens".into()),
+            20 => (n.content.title, n.content.window_session_epoch) = (None, Some(1)),
+            _ => {}
+        }
+    }
+    sent_again(&mut nodes, 40, "Ship it on Friday");
+    sent_again(&mut nodes, 12, "Read it by lines");
+    sent_again(&mut nodes, 20, "Said before the clear");
+    let mut later = talk(24, None, 302, "Said after the clear");
+    later[0].parent_id = Some(23);
+    later.iter_mut().for_each(|n| n.content.session_epoch = 1);
+    nodes.extend(later);
+    let (wb, cx, _) = opened_with(nodes, cx);
+    press(cx, "enter");
+    types(cx, "/wipe ");
+    let names = [
+        "Closed long ago",
+        "Release plan",
+        "Said after the clear",
+        "Faster tokens",
+    ];
+    assert_eq!(above_the_box(&wb, cx), names);
+    let on_window = wb.read_with(cx, |t, _| {
+        let title = |id| t.scene.windows.iter().find(|w| w.id == id).unwrap();
+        [40, 20].map(|id| title(id).title.clone())
+    });
+    assert_eq!(on_window, [names[1], names[2]]);
+    types(cx, "release");
+    press(cx, "enter");
+    assert_eq!(asked(&wb, cx), [wipe(40)]);
+    busy(&wb, cx, &wipe(40));
+    let refused = format!("\"Release plan\": {BUSY}");
+    assert_eq!(above_the_box(&wb, cx), says(&refused));
 }
 
 #[gpui::test]
