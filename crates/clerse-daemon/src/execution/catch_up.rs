@@ -111,7 +111,7 @@ async fn holds_more(app: &App, reply: NodeId) -> Result<bool, RpcError> {
             Ok(read.something_missing || added.any(|message| message.is_foreign(&ours)))
         }
         Ok(SessionRead::AfterNotInChat) => Ok(true),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidInput) => Ok(false),
         Err(e) => Err(internal(e)),
     }
 }
