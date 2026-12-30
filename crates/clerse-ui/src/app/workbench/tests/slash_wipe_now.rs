@@ -436,9 +436,6 @@ fn aside_steps(aside_id: i64) -> (Call, Call) {
 }
 
 fn deletes_of_each(wb: &Entity<Workbench>, cx: &mut VisualTestContext, how: Gone) {
-    for node in [branch(7, false), reply(8, 7)] {
-        tell(wb, cx, Event::NodeCreated { node });
-    }
     for (id, node, card) in [(5, Some(2), None), (6, Some(4), None), (9, None, Some(1))] {
         let aside = side_question(id, node, card);
         tell(wb, cx, Event::AsideUpdated { aside });
@@ -453,6 +450,13 @@ fn deletes_of_each(wb: &Entity<Workbench>, cx: &mut VisualTestContext, how: Gone
     deletes(wb, cx, how, aside_steps(5));
     deletes(wb, cx, how, aside_steps(9));
     deletes(wb, cx, how, view_steps(1));
+    sent_all(wb, cx);
+}
+
+fn deletes_a_branch(wb: &Entity<Workbench>, cx: &mut VisualTestContext, how: Gone) {
+    for node in [branch(7, false), reply(8, 7)] {
+        tell(wb, cx, Event::NodeCreated { node });
+    }
     let hide = |hidden| Call::ReplyUpdate {
         node_id: 8,
         hidden: Some(hidden),
@@ -483,6 +487,7 @@ fn steps_about_what_was_deleted_in_the_erased_chat_go_too(cx: &mut TestAppContex
         for own in [true, false] {
             let (wb, cx, daemon) = family(cx);
             deletes_of_each(&wb, cx, how);
+            deletes_a_branch(&wb, cx, how);
             match own {
                 true => erases_chat_1(&wb, cx, &daemon, WHOLE),
                 false => another_window_erases_chat_1(&wb, cx, &daemon),
@@ -578,6 +583,29 @@ fn text_of_a_branch_wiped_before_waits_for_its_own_undo(cx: &mut TestAppContext)
         assert_eq!(status(&wb, cx), format!("chat {ALL_GONE}"), "{case}");
         assert!(is_kept(&wb, cx), "{case}: {:?}", left(&wb, cx));
     }
+}
+
+#[gpui::test]
+fn text_of_a_branch_that_came_back_on_a_closed_canvas_stays(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    let text = "half an edit".to_owned();
+    let edit = at(3, What::Edit { reply: false, text });
+    finds(&wb, cx, vec![edit.clone()]);
+    assert_eq!(left(&wb, cx), [edit.clone()]);
+    tell(&wb, cx, Event::NodeDeleted { node_id: 3 });
+    draw(cx);
+    let mut there = said(20, None, Role::User, "elsewhere");
+    there.project_id = 2;
+    opens_with(&wb, cx, 2, vec![there]);
+    for node in [branch(3, false), reply(4, 3)] {
+        tell(&wb, cx, Event::NodeCreated { node });
+    }
+    let (after, event) = chat_1_erased(&daemon);
+    tell(&wb, cx, event);
+    let look = Call::ChatNodes { node_id: 1 };
+    answer(&wb, cx, &look, after.says(&look));
+    list(&wb, cx, &[]);
+    assert_eq!(left(&wb, cx), [edit]);
 }
 
 #[gpui::test]
@@ -932,6 +960,29 @@ fn what_is_typed_after_enter_is_for_the_new_chat(cx: &mut TestAppContext) {
         "typed since",
         "no old message is recalled"
     );
+}
+
+#[gpui::test]
+fn what_is_typed_after_a_walk_to_the_oldest_message_stays(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    cx.simulate_keystrokes("enter");
+    for _ in 0..3 {
+        if box_text(&wb, cx) != "text 1" {
+            cx.simulate_keystrokes("up");
+        }
+    }
+    assert_eq!(box_text(&wb, cx), "text 1");
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input(COMMAND);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(asked(&wb, cx), [erase(1)]);
+    cx.simulate_input("typed since");
+    let (after, event) = chat_1_erased(&daemon);
+    tell(&wb, cx, event);
+    after.answers(&wb, cx);
+    answer(&wb, cx, &erase(1), Ok(erased_as(9, WHOLE)));
+    assert_eq!(box_text(&wb, cx), "typed since");
 }
 
 #[gpui::test]
