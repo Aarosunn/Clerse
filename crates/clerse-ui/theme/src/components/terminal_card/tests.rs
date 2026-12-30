@@ -312,11 +312,11 @@ fn the_question_shows_the_whole_command_and_leaves_the_way_to_the_newest_line(
 fn a_command_too_long_for_the_card_can_be_scrolled_to_its_end(cx: &mut TestAppContext) {
     let (page, cx) = show(cx);
     change(&page, cx, |page| {
-        page.asks = Some(runs(&"wide ".repeat(200), 0))
+        page.asks = Some(runs(&"wide ".repeat(200), 0));
     });
     let (asked, words) = (at(cx, "terminal-asked-1"), at(cx, "terminal-words-1"));
     assert!(words.top() == asked.top() && words.bottom() > asked.bottom());
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: asked.center(),
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-9000.))),
         ..Default::default()
