@@ -285,11 +285,11 @@ a_M29() {
   row_msg="Read 2 files · 1 search; Edited 3 files (four edits, hello.txt twice)"
 }
 a_M30() {
-  a_ocr_want 6 "$(a_tool_rows)" 'cat hello' || return 1
-  a_ocr_has "$(a_tool_rows)" '[$§] *false' || { fail "no \$ false row: $OCR_TEXT"; return 1; }
-  rows_in_order 'Edited 3 files' 'cat hello' 'false' || { fail "the rows are not in the order the tools ran: $OCR_TEXT"; return 1; }
+  a_ocr_want 6 "$(a_tool_rows)" 'Print hello' || return 1
+  a_ocr_has "$(a_tool_rows)" 'Fail on purpose' || { fail "no \"Fail on purpose\" row: $OCR_TEXT"; return 1; }
+  rows_in_order 'Edited 3 files' 'Print hello' 'Fail on purpose' || { fail "the rows are not in the order the tools ran: $OCR_TEXT"; return 1; }
   views_are '[]' || { fail "a View opened by itself: $(view_kinds)"; return 1; }
-  row_msg="\$ rows for both commands; no View opened for the failed one"
+  row_msg="a row for each command, with its description; no View opened for the failed one"
 }
 a_M31() {
   a_named '/tools-[0-9]+-[0-9]+$' 'Read 2 files' || return 1

@@ -84,6 +84,9 @@ fn closing_the_window_sends_no_stop(cx: &mut TestAppContext) {
     let (wb, cx) = open_with(vec![shell(3, ShellStatus::Running)], cx);
     click_on(cx, "tool-1-1-0");
     settle(&wb, cx);
+    assert_eq!(tabs(&wb, cx, CHAT), None);
+    click_on(cx, "tool-output-1-1-0");
+    settle(&wb, cx);
     assert_eq!(tabs(&wb, cx, CHAT), Some((vec![3], 3)));
     let read = |from| Call::ShellOutput { shell_id: 3, from };
     assert!(sent(&wb, cx).contains(&read(0)));

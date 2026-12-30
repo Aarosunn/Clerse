@@ -352,6 +352,7 @@ mod tests {
             opens: false,
             also: None,
             background: None,
+            command: None,
         })
     }
 

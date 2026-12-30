@@ -1,4 +1,6 @@
-use clerse_theme::components::AgentLook;
+use clerse_theme::components::{AgentLook, CommandLine, CommandSays};
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use crate::state::side_windows::SideKind;
 
@@ -685,6 +687,19 @@ pub struct ToolRow {
     pub opens: bool,
     pub also: Option<AlsoEdited>,
     pub background: Option<SideKind>,
+    pub command: Option<CommandRow>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommandRow {
+    pub says: CommandSays,
+    pub open: Option<OpenCommand>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenCommand {
+    pub lines: Arc<[CommandLine]>,
+    pub unfolded: BTreeSet<usize>,
 }
 
 impl ToolRow {

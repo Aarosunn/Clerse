@@ -1,4 +1,5 @@
 use clerse_theme::motion::FLASH_TOOL_MS;
+use std::collections::BTreeSet;
 
 use super::*;
 use crate::chat::queue::Message;
@@ -760,6 +761,21 @@ impl Workbench {
             }
             return cx.notify();
         }
+        if let ToolClick::Command(t) = c {
+            let open = &mut l.ui.commands_open;
+            if open.remove(&(node, t)).is_none() {
+                open.insert((node, t), BTreeSet::new());
+            }
+            return self.show_steps(win, cx);
+        }
+        if let ToolClick::Heredoc(t, line) = c {
+            if let Some(shown) = l.ui.commands_open.get_mut(&(node, t))
+                && !shown.remove(&line)
+            {
+                shown.insert(line);
+            }
+            return self.show_steps(win, cx);
+        }
         if let ToolClick::Open(t) = c
             && canvas
         {
@@ -889,6 +905,16 @@ impl Workbench {
         self.after_model(window, cx);
         if own_words {
             self.start_perm_reply(Some(win), window, cx);
+        }
+        cx.notify();
+    }
+
+    fn show_steps(&mut self, win: WinId, cx: &mut Context<Self>) {
+        if let Some(l) = self.live_mut() {
+            l.dirty = true;
+        }
+        if let Some(w) = self.windows.get(&win) {
+            w.update(cx, |w, _| w.keep_place());
         }
         cx.notify();
     }
