@@ -449,12 +449,9 @@ fn nothing_the_app_kept_of_it_is_left(cx: &mut TestAppContext) {
         let (wb, next, _) = family(cx);
         let mut heard = Heard::keeping(&wb, next, &root);
         select(&wb, next, 4);
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while box_text(&wb, next).is_empty() && std::time::Instant::now() < until {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-            heard.pass_on(next);
-            draw(next);
-        }
+        assert!(next.simulate_close(), "it has read what is on the disk");
+        heard.pass_on(next);
+        draw(next);
         assert_eq!(box_text(&wb, next), "of the branch");
         assert_eq!(nodes_of(&left(&wb, next)), [3]);
     }
