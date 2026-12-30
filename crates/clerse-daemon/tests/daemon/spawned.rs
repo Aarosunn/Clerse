@@ -4,6 +4,7 @@
 
 use crate::agents::{line_where, told_of_agents};
 use crate::harness::*;
+use crate::messages::is_told_but_not_followed;
 use crate::own_turns::{agent_says, call, end, end_as, started};
 use crate::rough::ended as process_ended;
 use clerse_protocol::{
@@ -1506,4 +1507,20 @@ async fn the_tools_say_that_a_helper_goes_on() {
         result.contains("in this turn or an earlier one"),
         "{result}"
     );
+}
+
+#[tokio::test]
+async fn an_at_path_in_the_task_of_an_agent_is_not_followed() {
+    let input = json!({"name": "Look", "task": "look at @/x/y", "account": 2});
+    let env = chat(&[init_line(), spawn_line("t1", input.clone())], HOLD).await;
+    let mut c = env.client().await;
+    second_account(&env, &mut c, &[init_line(), result_line("ok")], "").await;
+    let (_, root) = c.setup(&env.proj()).await;
+    calls(&mut c, root, "go", 1).await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let id = mcp.spawn(&input).await.unwrap();
+    ended(&mut c, id).await;
+    is_told_but_not_followed(&log_of(&env, "stdin ")[0], "look at @/x/y");
+    let [task, _] = chat_of(&mut c, id).await;
+    assert_eq!(task.content.text, "look at @/x/y", "kept as it was written");
 }

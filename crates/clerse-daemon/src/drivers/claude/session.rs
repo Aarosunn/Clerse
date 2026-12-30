@@ -380,7 +380,7 @@ mod tests {
     use crate::App;
     use crate::control::permissions::Say;
     use crate::data::store::Store;
-    use crate::drivers::Folders;
+    use crate::drivers::{Folders, PromptText};
     use crate::features::accounts::Cli;
     use crate::features::figures::HOW_TO_DRAW;
     use crate::features::folder::Folder;
@@ -419,7 +419,7 @@ mod tests {
         };
         let mut session = ClaudeSession::open(&setup, &Origin::New, None, None, held).unwrap();
         let prompt = Prompt {
-            text: "hi".into(),
+            text: PromptText::own("hi"),
             attachments: vec![],
         };
         session.send(&prompt, &setup).unwrap();

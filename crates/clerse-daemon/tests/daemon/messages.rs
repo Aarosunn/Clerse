@@ -1,5 +1,5 @@
 use crate::harness::*;
-use crate::spawned::until;
+use crate::spawned::{second_account, until};
 use clerse_protocol::{
     AttachmentKind, ChatInbox, ChatMessage, EndReason, Event, MessageState, Node, NodeStatus,
     Pause, PermissionMode, Role, ServerMsg, Writer,
@@ -370,13 +370,14 @@ async fn a_message_to_a_chat_that_left_goes_when_its_canvas_has_room() {
     assert_eq!(sent_as(&mut c, "are you there?").await.id, first);
 }
 
-fn typed_into_the_cli(env: &Env) -> String {
-    let line = last_stdin(env);
-    let line: Value = serde_json::from_str(line.strip_prefix("stdin ").unwrap()).unwrap();
-    let content = &line["message"]["content"];
-    let last = content.as_array().map(|blocks| &blocks[blocks.len() - 1]);
-    let text = last.map_or(content, |block| &block["text"]);
-    text.as_str().unwrap().to_owned()
+pub(crate) fn last_message(env: &Env) -> String {
+    let log = env.log();
+    let is_one = |l: &&str| l.starts_with("stdin ") && l.contains(r#""type":"user""#);
+    log.lines().rfind(is_one).unwrap().to_owned()
+}
+
+pub(crate) fn typed_into_the_cli(env: &Env) -> String {
+    texts_of(&last_message(env)).pop().unwrap()
 }
 
 #[tokio::test]
@@ -391,9 +392,11 @@ async fn a_command_that_another_chat_wrote_is_only_words() {
     assert_eq!(theirs.content.text, "/clear", "kept as it was written");
     reply_to(&mut c, theirs.id).await;
     let only_words = "This message is not from the user:\n\n/clear";
-    assert_eq!(typed_into_the_cli(&env), only_words);
+    let nothing = "[Written by Clerse: the user wrote nothing of this message.]";
+    let told = || texts_of(&last_message(&env)).split_off(1);
+    assert_eq!(told(), [only_words, nothing], "behind who wrote it");
     c.resent(json!({"node_id": theirs.id})).await;
-    assert!(typed_into_the_cli(&env).ends_with(only_words));
+    assert_eq!(told(), [only_words, nothing], "behind who wrote it");
     c.resent(json!({"node_id": theirs.id, "prompt": "/cost"}))
         .await;
     assert_eq!(typed_into_the_cli(&env), "/cost", "the user's own is one");
@@ -415,6 +418,103 @@ async fn nor_is_it_one_in_the_process_of_a_stopped_reply() {
     sent_as(&mut c, "/compact").await;
     until("it is typed", || env.log().contains("/compact")).await;
     let only_words = "This message is not from the user:\n\n/compact";
-    assert_eq!(typed_into_the_cli(&env), only_words);
+    let nothing = "[Written by Clerse: the user wrote nothing of this message.]";
+    assert_eq!(texts_of(&last_message(&env))[1..], [only_words, nothing]);
     assert_eq!(spawns(&env), 1);
+}
+
+pub(crate) fn texts_of(line: &str) -> Vec<String> {
+    let line: Value = serde_json::from_str(line.trim_start_matches("stdin ")).unwrap();
+    let text = |text: &Value| text.as_str().unwrap().to_owned();
+    match &line["message"]["content"] {
+        Value::Array(blocks) => blocks.iter().map(|block| text(&block["text"])).collect(),
+        alone => vec![text(alone)],
+    }
+}
+
+pub(crate) fn is_told_but_not_followed(line: &str, words: &str) {
+    let texts = texts_of(line);
+    let (last, before) = texts.split_last().unwrap();
+    assert!(before.iter().any(|t| t.contains(words)), "{words}: {line}");
+    assert!(!last.contains(words), "Claude follows its paths: {last}");
+}
+
+#[tokio::test]
+async fn an_at_path_that_another_chat_wrote_is_not_followed() {
+    let env = Env::synthetic(&[init_line(), result_line("ok")]).await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.turn(root, "mine").await;
+    for writer in ["chat", "clerse"] {
+        let words = format!("look at @/x/{writer}");
+        not_from_the_user(&env, root, writer, &words);
+        c.ask("message.go_on", json!({"node_id": root})).await;
+        let theirs = sent_as(&mut c, &words).await;
+        reply_to(&mut c, theirs.id).await;
+        is_told_but_not_followed(&last_message(&env), &words);
+
+        c.resent(json!({"node_id": theirs.id})).await;
+        is_told_but_not_followed(&last_message(&env), &words);
+
+        let edit = json!({"node_id": theirs.id, "prompt": "look at @/x/mine"});
+        c.resent(edit).await;
+        assert_eq!(typed_into_the_cli(&env), "look at @/x/mine");
+    }
+}
+
+#[tokio::test]
+async fn nor_is_it_in_the_process_of_a_stopped_reply() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let started = c.start(root, "mine").await.unwrap();
+    c.control_request().await;
+    c.call("turn.cancel", json!({"node_id": root})).await;
+    c.finished(started["assistant_node"]["id"].as_i64().unwrap())
+        .await;
+    from_another_chat(&env, root, "look at @/x/y");
+    c.ask("message.go_on", json!({"node_id": root})).await;
+    sent_as(&mut c, "look at @/x/y").await;
+    until("it is typed", || env.log().contains("@/x/y")).await;
+    is_told_but_not_followed(&last_message(&env), "look at @/x/y");
+    assert_eq!(spawns(&env), 1);
+}
+
+#[tokio::test]
+async fn nor_is_it_when_claude_has_lost_the_session() {
+    let env = Env::with_resumed("allow", "gone").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
+    c.turn(root, "mine, with @/x/old").await;
+    from_another_chat(&env, root, "look at @/x/y");
+    c.ask("message.go_on", json!({"node_id": root})).await;
+    let theirs = sent_as(&mut c, "look at @/x/y").await;
+    reply_to(&mut c, theirs.id).await;
+    assert_eq!(spawns(&env), 3, "the third is told the chat as text");
+    let told = last_message(&env);
+    is_told_but_not_followed(&told, "mine, with @/x/old");
+    is_told_but_not_followed(&told, "look at @/x/y");
+}
+
+#[tokio::test]
+async fn an_at_path_in_a_chat_that_is_told_as_text_is_not_followed() {
+    let answer = [
+        init_line(),
+        assistant_text_line("It is in @/x/reply"),
+        result_line("It is in @/x/reply"),
+    ];
+    let env = Env::synthetic(&answer).await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let first = c.turn(root, "where is @/x/old").await;
+    let second = second_account(&env, &mut c, &answer, "").await;
+    let there = json!({"account_id": second});
+    c.turn_with(first, "now read @/x/new", there).await;
+    let log = std::fs::read_to_string(env.dir.path().join("second.log")).unwrap();
+    let told = log.lines().find(|l| l.contains("@/x/new")).unwrap();
+    is_told_but_not_followed(told, "where is @/x/old");
+    is_told_but_not_followed(told, "It is in @/x/reply");
+    let last = texts_of(told).pop().unwrap();
+    assert!(last.ends_with("\n\nnow read @/x/new"), "{last}");
 }

@@ -273,7 +273,7 @@ async fn subagent_can_use_tool_is_not_parked_in_early_and_settle_clears_early() 
 
 fn prompt() -> Prompt {
     Prompt {
-        text: "hi".into(),
+        text: PromptText::own("hi"),
         attachments: vec![],
     }
 }
@@ -809,7 +809,9 @@ async fn a_message_after_a_stop_goes_as_text_when_its_session_went_on_elsewhere(
         after,
         total_anew: true,
     };
-    turn.retry = Some(Retry::Text(Told::just("all that was said, and: go on")));
+    turn.retry = Some(Retry::Text(Told::just(PromptText::own(
+        "all that was said, and: go on",
+    ))));
     turn.run(planned, prompt()).await;
     let argv = std::fs::read_to_string(started).unwrap();
     assert!(!argv.contains("--resume"), "{argv}");
@@ -1080,7 +1082,7 @@ async fn a_new_session_hears_the_history_when_the_one_of_a_stopped_reply_is_gone
     pool::park(&app, whose, parked(&turn, session));
     turn.reuse = Some(Reuse {
         tip: 7,
-        stopped: Some("go on".into()),
+        stopped: Some(PromptText::own("go on")),
     });
     let id = turn.node.id;
     let replayed = Some(clerse_protocol::Replayed {
@@ -1089,7 +1091,7 @@ async fn a_new_session_hears_the_history_when_the_one_of_a_stopped_reply_is_gone
     });
     turn.node.content.replayed = replayed.clone();
     let prompt = Prompt {
-        text: "all that was said, and: go on".into(),
+        text: PromptText::own("all that was said, and: go on"),
         attachments: vec![],
     };
     turn.run(Origin::New, prompt).await;
@@ -1346,7 +1348,7 @@ async fn however_a_turn_ends_after_a_stop_it_was_stopped_unless_the_reply_was_co
     ] {
         let (_dir, _app, mut turn) = new_turn();
         turn.retry = Some(Retry::Text(Told {
-            text: "again".into(),
+            text: PromptText::own("again"),
             replayed: None,
         }));
         let (session, script) = script::session(1);
@@ -1905,7 +1907,7 @@ fn an_image_does_not_go_again_to_a_cli_that_takes_none() {
     let image = link("image", "shot", image);
     let note = link("note", "plan", serde_json::json!({"text": "try x"}));
     let mut prompt = Prompt {
-        text: "go".into(),
+        text: PromptText::own("go"),
         attachments: vec![],
     };
     let (along, left_out) = turn.link_again(&mut prompt).unwrap();

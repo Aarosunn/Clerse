@@ -5,7 +5,7 @@ use super::super::wire::{Open, ThreadOptions};
 use super::*;
 use crate::control::permissions::AWAY;
 use crate::data::store::Store;
-use crate::drivers::{Folders, NotOpen, Origin};
+use crate::drivers::{Folders, NotOpen, Origin, PromptText};
 use crate::features::folder::Folder;
 use clerse_protocol::{Allow, AttachmentInput, Driver};
 use clerse_protocol::{ShellStatus, TaskStatus, ToolKind, ToolStop};
@@ -70,7 +70,7 @@ async fn chat_with_queue(limits: Limits, queue: usize) -> Chat {
 impl Chat {
     fn send(&mut self, text: &str) -> Result<(), NotSent> {
         let prompt = Prompt {
-            text: text.into(),
+            text: PromptText::own(text),
             attachments: vec![],
         };
         self.session.send(&prompt, &self.setup)
@@ -1365,7 +1365,7 @@ fn a_message_is_its_images_and_one_text() {
         data: data.into(),
     };
     let prompt = Prompt {
-        text: "look".into(),
+        text: PromptText::own("look"),
         attachments: vec![
             attachment(AttachmentKind::Note, "n", "note"),
             attachment(AttachmentKind::Image, "i", "aGk="),
@@ -1379,6 +1379,15 @@ fn a_message_is_its_images_and_one_text() {
         Input::Text { text: text.into() },
     ];
     assert_eq!(input(&prompt, &images), expected);
+
+    let text = "This message is not from the user:\n\nlook at @/x/y";
+    let theirs = Prompt {
+        text: PromptText::foreign(text),
+        attachments: vec![],
+    };
+    let none = Images::write(dir.path(), &[]).unwrap();
+    let expected = [Input::Text { text: text.into() }];
+    assert_eq!(input(&theirs, &none), expected, "nothing is added");
 }
 
 #[tokio::test]

@@ -2,7 +2,9 @@ use crate::control::paths;
 use crate::control::permissions::{Asks, PermUpdate};
 use crate::data::store::DbResult;
 use crate::drivers::event::{DriverEvent, End, TurnEnd, Woke};
-use crate::drivers::{self, AnySession, GoesOn, Gone, NotOpen, Origin, Prompt, Setup, Stop};
+use crate::drivers::{
+    self, AnySession, GoesOn, Gone, NotOpen, Origin, Prompt, PromptText, Setup, Stop,
+};
 use crate::execution::held::SILENT_FOR;
 use crate::execution::history::{Retry, Told};
 use crate::execution::pool::{self, Live, Parked};
@@ -62,7 +64,7 @@ pub(crate) fn add_own_turn(app: &App, node: NodeId, cost: Option<f64>) {
 
 pub(in crate::execution) struct Reuse {
     pub(in crate::execution) tip: NodeId,
-    pub(in crate::execution) stopped: Option<String>,
+    pub(in crate::execution) stopped: Option<PromptText>,
 }
 
 pub(in crate::execution) struct Turn {
