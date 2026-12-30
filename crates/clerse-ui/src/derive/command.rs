@@ -1,6 +1,3 @@
-//! A shell command, split into its steps and their parts. Nothing is run and nothing is guessed: a
-//! step whose real command the text does not show is marked with [`Step::cant_tell`].
-
 mod scan;
 #[cfg(test)]
 mod tests;
@@ -15,9 +12,6 @@ use wrappers::{Next, Wrapper};
 const SHELLS: [&str; 8] = ["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish"];
 const RUN_BUILT_TEXT: [&str; 2] = ["eval", "su"];
 
-/// `parts` stand in the order of the text; `step`, `inside_step` and `of_command` are places in these
-/// two lists. A part with a substitution in it, such as `"$(ls)"`, is followed by the parts of the
-/// steps inside.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Split {
     pub steps: Vec<Step>,
@@ -93,7 +87,6 @@ struct Splitter<'a> {
     run: Run,
 }
 
-/// The whole text, or the inside of one substitution.
 struct Run {
     inside_step: Option<usize>,
     led_by: Option<Operator>,

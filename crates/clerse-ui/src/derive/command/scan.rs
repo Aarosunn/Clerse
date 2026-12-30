@@ -1,6 +1,3 @@
-//! Reads the text of a shell command once, from its first letter to its last. Every letter comes out
-//! in exactly one piece, whatever the text is.
-
 use std::cell::OnceCell;
 use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
@@ -88,11 +85,11 @@ struct Line {
     end: usize,
 }
 
-type Lines<'a> = HashMap<(bool, &'a str), Vec<Line>>;
+type LinesByStart<'a> = HashMap<(bool, &'a str), Vec<Line>>;
 
 struct Scan<'a> {
     text: &'a str,
-    lines: OnceCell<Lines<'a>>,
+    lines: OnceCell<LinesByStart<'a>>,
     i: usize,
     out: Vec<Piece>,
     stack: Vec<In>,
@@ -433,7 +430,7 @@ impl<'a> Scan<'a> {
             let after = self.text[line.word..line.end].strip_prefix(&new.end);
             after.is_some_and(|a| a.is_empty() || in_sub && a.starts_with(')'))
         };
-        let lines = self.lines.get_or_init(|| lines(self.text));
+        let lines = self.lines.get_or_init(|| lines_by_start(self.text));
         let same = lines.get(&(new.tabs, before_paren(&new.end)));
         let same = same.map_or(&[][..], |same| {
             &same[same.partition_point(|line| line.start < self.i)..]
@@ -479,10 +476,8 @@ fn before_paren(word: &str) -> &str {
     word.split(')').next().unwrap_or(word)
 }
 
-/// The lines that can end a heredoc, by their text up to a `)`, with and without the tabs that `<<-`
-/// allows in front.
-fn lines(text: &str) -> Lines<'_> {
-    let mut lines = Lines::new();
+fn lines_by_start(text: &str) -> LinesByStart<'_> {
+    let mut lines = LinesByStart::new();
     let with_tabs: &[bool] = match text.contains("<<-") {
         true => &[false, true],
         false => &[false],

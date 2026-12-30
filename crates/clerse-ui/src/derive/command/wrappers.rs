@@ -1,6 +1,3 @@
-//! Commands that run the command after them, and which of their flags take a value. The flags are
-//! those of the manuals of GNU, BSD and `sudo`. A flag that is not here is not guessed.
-
 pub(super) struct Wrapper {
     name: &'static str,
     plain: &'static str,
