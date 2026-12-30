@@ -91,3 +91,16 @@ fn state(stat: &[u8]) -> Option<u8> {
 fn is_gone(e: &io::Error) -> bool {
     e.kind() == io::ErrorKind::NotFound || Errno::from_io_error(e) == Some(Errno::SRCH)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_process_that_was_just_reaped_counts_as_gone() {
+        assert!(is_gone(&Errno::INVAL.into()));
+        assert!(is_gone(&Errno::SRCH.into()));
+        assert!(is_gone(&Errno::NOENT.into()));
+        assert!(!is_gone(&Errno::PERM.into()));
+    }
+}
