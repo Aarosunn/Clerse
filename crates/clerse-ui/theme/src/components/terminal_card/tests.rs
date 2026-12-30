@@ -16,11 +16,12 @@ struct Page {
     size: (f32, f32),
     tabs: Vec<RowTab>,
     name: SharedString,
+    agent: AgentLook,
     running: bool,
     keys: bool,
     text: Option<TerminalText>,
     branch: Option<SharedString>,
-    new_lines: Option<usize>,
+    new_lines: Option<u64>,
     asks: Option<StillRunning>,
     hits: Hits,
     renders: usize,
@@ -45,6 +46,7 @@ impl Render for Page {
             card.borrow_mut().push(said("card", hit));
         });
         let card = card
+            .agent(self.agent)
             .running(self.running)
             .keys(self.keys)
             .text_to_send(self.text.clone())
@@ -67,7 +69,7 @@ fn said(of: &str, hit: impl std::fmt::Debug) -> String {
     format!("{of} {name}")
 }
 
-fn text(name: &str, lines: usize) -> TerminalText {
+fn text(name: &str, lines: u64) -> TerminalText {
     TerminalText {
         name: name.to_string().into(),
         lines,
@@ -89,6 +91,7 @@ fn show(cx: &mut TestAppContext) -> (Entity<Page>, &mut VisualTestContext) {
         size: SMALLEST,
         tabs: vec![],
         name: "cargo test".into(),
+        agent: AgentLook::Claude,
         running: false,
         keys: false,
         text: Some(text("cargo test", 48)),
@@ -290,6 +293,14 @@ fn one_line_is_not_said_as_many() {
 }
 
 #[test]
+fn the_button_says_where_the_text_goes() {
+    let branch = SharedString::from("Permission timeouts");
+    assert_eq!(send_label(None), "Send to chat");
+    let to_branch = "Send to \u{201c}Permission timeouts\u{201d}";
+    assert_eq!(send_label(Some(&branch)), to_branch);
+}
+
+#[test]
 fn the_question_names_the_command_and_how_many_more_run() {
     let says = |command, others| runs(command, others).words();
     assert_eq!(says("cargo test", 0), "cargo test is still running");
@@ -335,6 +346,10 @@ fn the_line_around_a_card_turns_lighter_while_it_has_the_keys(cx: &mut TestAppCo
     change(&page, cx, |_| {});
     assert_eq!(lines(cx, TERMINAL_KEYS_LINE), 0);
     assert_eq!(lines(cx, CHAT_LINE.claude), rest);
+    change(&page, cx, |page| page.agent = AgentLook::Codex);
+    hold_clock(600.);
+    change(&page, cx, |_| {});
+    assert_eq!(lines(cx, CHAT_LINE.codex), edges);
 }
 
 #[gpui::test]

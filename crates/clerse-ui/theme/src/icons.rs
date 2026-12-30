@@ -126,6 +126,7 @@ icons! {
 
     ViewWindow => "view-window",
     ViewsWindow => "views-window",
+    Terminals => "terminals",
 }
 
 impl AssetSource for Assets {

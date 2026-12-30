@@ -138,6 +138,7 @@ fn every_motion_is_the_artifacts() {
         "menu.css",
         "menu.js",
         "../v3/index.html",
+        "../v3/term.css",
         "../../preview/previews.html",
     ]
     .map(|f| (f, artifact(f)));

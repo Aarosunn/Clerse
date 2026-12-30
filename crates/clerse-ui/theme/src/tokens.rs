@@ -948,6 +948,21 @@ pub const TERMINAL_ROW_H: f32 = 20.;
 pub const TERMINAL_PAD_X: f32 = 14.;
 pub const TERMINAL_PAD_Y: f32 = 10.;
 pub const TERMINAL_CURSOR_W: f32 = 2.;
+pub const TERMINAL_KEYS_LINE: u32 = 0x6A625C;
+pub const TERMINAL_TAB_KEEP: f32 = 57.;
+pub const TERMINAL_TAB_PAD_R: f32 = 29.;
+pub const TERMINAL_FOOT_H: f32 = 36.;
+pub const TERMINAL_FOOT_LINE: u32 = 0x262422;
+pub const TERMINAL_SEND_MAX: f32 = 0.7;
+pub const TERMINAL_SEND_PALE: f32 = 0.45;
+pub const TERMINAL_ASK_BG: u32 = 0x1C1A19;
+pub const TERMINAL_ASK_TEXT_MIN: f32 = 120.;
+pub const TERMINAL_ASK_LETTERS: usize = 60;
+pub const TERMINAL_CLOSE_BG: u32 = 0xD7754F;
+pub const TERMINAL_CLOSE_INK: u32 = 0x1E1D1C;
+pub const TERMINAL_KEEP_INK: u32 = 0xB8ABA5;
+pub const RUN_SQUARE: f32 = 7.;
+pub const RUN_SQUARE_RADIUS: f32 = 2.;
 
 pub fn terminal_colour(n: u8) -> u32 {
     let channels = |r: u32, g: u32, b: u32| r << 16 | g << 8 | b;

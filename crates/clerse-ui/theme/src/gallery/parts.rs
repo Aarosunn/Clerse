@@ -848,7 +848,7 @@ fn also_open_demo(
     div().id(id).w(u(w)).child(composer.on_hit(|_, _, _| {}))
 }
 
-fn terminal_demo(id: &'static str, keys: bool) -> impl IntoElement {
+fn terminal_demo(id: impl Into<gpui::ElementId>, keys: bool) -> impl IntoElement {
     const RED: u32 = TERMINAL_COLOURS[1];
     const GREEN: u32 = TERMINAL_COLOURS[2];
     const YELLOW: u32 = TERMINAL_COLOURS[3];
@@ -930,6 +930,121 @@ fn terminal_demo(id: &'static str, keys: bool) -> impl IntoElement {
         keys,
     };
     terminal_screen(id, lines, Some(cursor))
+}
+
+fn terminal_window_demo(r: R, window: ViewsWindow, cards: Vec<TerminalCard>) -> Div {
+    let n = cards.len() as f32;
+    let w = (r.2 - 8. - 8. * n) / n;
+    let cards = (cards.into_iter().zip(0..))
+        .map(|(card, i)| at((8. + (w + 8.) * i as f32, 34., w, r.3 - 42.)).child(card));
+    at(r).child(window.terminals()).children(cards)
+}
+
+fn terminal_windows_demo() -> Vec<Div> {
+    let window = |id, label: &'static str, r: R, tone| {
+        views_window(id, label, (r.2, r.3), tone, |_, _, _| {})
+    };
+    let card = |id, name: &'static str, keys| {
+        let screen = terminal_demo(("terminal-in-card", id), keys);
+        terminal_card(id, name, screen, |_, _, _| {}).keys(keys)
+    };
+    let text = |name: &'static str, lines| {
+        let name = name.into();
+        Some(TerminalText { name, lines })
+    };
+    let branch = || Some(s("Permission timeouts"));
+    let tab = |id, label: &'static str, mark| RowTab {
+        id,
+        label: label.into(),
+        shown: id == 1,
+        own: false,
+        mark,
+        tip: None,
+    };
+    let long =
+        "cargo nextest run -p clerse-daemon --test timeouts an_expired_request_is_logged_once";
+    let one = (40., 3370., 660., 290.);
+    let two = (730., 3370., 660., 290.);
+    let tabs = (40., 3690., 660., 290.);
+    let question = (730., 3690., 660., 290.);
+    let nothing = (40., 4010., 660., 290.);
+    let smallest = (730., 4010., 340., 200.);
+    let smallest_asks = (1100., 4010., 340., 200.);
+    vec![
+        terminal_window_demo(
+            one,
+            window(11, "Terminals \u{b7} 1", one, TabTone::Selected),
+            vec![card(1, "zsh", true).text_to_send(text("cargo test", 48))],
+        ),
+        terminal_window_demo(
+            two,
+            window(12, "Terminals \u{b7} 2", two, TabTone::Rest),
+            vec![
+                card(2, "cargo test", false)
+                    .running(true)
+                    .text_to_send(text("cargo test", 48))
+                    .to_branch(branch()),
+                card(3, "zsh", false)
+                    .text_to_send(text("git status", 1))
+                    .to_branch(branch())
+                    .scrolled_up(Some(12)),
+            ],
+        ),
+        terminal_window_demo(
+            tabs,
+            window(13, "", tabs, TabTone::Rest).tabs(vec![
+                tab(1, "Terminals \u{b7} 1", None),
+                tab(2, "Site \u{b7} 2", Some(SideMark::Running)),
+                tab(3, "Terminals 3 \u{b7} 1", None),
+            ]),
+            vec![
+                card(4, "zsh", false)
+                    .text_to_send(text("git status", 14))
+                    .scrolled_up(Some(0)),
+            ],
+        ),
+        terminal_window_demo(
+            question,
+            window(14, "Terminals \u{b7} 1", question, TabTone::Rest),
+            vec![
+                card(5, "cargo test", false)
+                    .running(true)
+                    .text_to_send(text("cargo test", 48))
+                    .asks(Some(StillRunning {
+                        command: "cargo test".into(),
+                        others: 0,
+                    })),
+            ],
+        ),
+        terminal_window_demo(
+            nothing,
+            window(15, "Terminals \u{b7} 1", nothing, TabTone::Rest),
+            vec![card(6, "zsh", false).to_branch(branch())],
+        ),
+        terminal_window_demo(
+            smallest,
+            window(16, long, smallest, TabTone::Rest),
+            vec![
+                card(7, long, false)
+                    .running(true)
+                    .text_to_send(text(long, 48))
+                    .to_branch(Some(long.into()))
+                    .scrolled_up(Some(1)),
+            ],
+        ),
+        terminal_window_demo(
+            smallest_asks,
+            window(17, long, smallest_asks, TabTone::Rest),
+            vec![card(8, long, false).running(true).asks(Some(StillRunning {
+                command: long.into(),
+                others: 2,
+            }))],
+        ),
+        at((1430., 3400., 24., 24.))
+            .child(views_symbol(11, symbol_tip("Terminals", 2), |_, _| {}).terminals(false)),
+        at((1470., 3400., 24., 24.))
+            .child(views_symbol(12, symbol_tip("Terminals 2", 1), |_, _| {}).terminals(true)),
+    ]
 }
 
 pub(super) fn parts_page() -> impl IntoElement {
@@ -1063,6 +1178,14 @@ pub(super) fn parts_page() -> impl IntoElement {
         )))
         .child(at((40., 3136., 640., 180.)).child(terminal_demo("terminal-keys", true)))
         .child(at((700., 3136., 640., 180.)).child(terminal_demo("terminal-rest", false)))
+        .child(at((40., 3344., 640., 16.)).child(caption(
+            "terminal windows: one card with the keys; two cards; minimised, and running",
+        )))
+        .child(at((40., 3670., 640., 16.)).child(caption("tabs; the question before closing")))
+        .child(at((40., 3990., 1000., 16.)).child(caption(
+            "nothing to send; the smallest window with long names, and its question",
+        )))
+        .children(terminal_windows_demo())
         .child(at((40., 1484., 300., 16.)).child(caption("model picker: accounts, models, levels")))
         .child(at((40., 1724., 100., 20.)).child(model_picker_demo()))
         .child(at((600., 1700., 420., 16.)).child(caption("link in an answer: its address first")))
