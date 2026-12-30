@@ -8,7 +8,7 @@ use clerse_protocol::{
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 impl Store {
     pub(crate) fn insert_view(
@@ -56,6 +56,11 @@ impl Store {
             fill_unlisted(&db, v)?;
         }
         Ok(view)
+    }
+
+    pub(crate) fn cards_showing(&self, nodes: &HashSet<NodeId>) -> DbResult<Vec<ViewId>> {
+        let nodes: Vec<NodeId> = nodes.iter().copied().collect();
+        cards_showing(&self.db(), &nodes)
     }
 
     pub(crate) fn views_with_the_plan_of(
@@ -132,6 +137,15 @@ impl Store {
 const VIEW_SELECT: &str = "SELECT id, project_id, node_id, linked_id, state, item_json,
     created_at, updated_at, place_json FROM views";
 
+const CARDS_SHOWING: &str = "SELECT id FROM views
+    WHERE deleted_at IS NULL
+      AND project_id IN (SELECT project_id FROM nodes WHERE id IN (SELECT value FROM json_each(?1)))
+      AND CASE WHEN item_json ->> '$.kind' = 'progress'
+               THEN coalesce(item_json ->> '$.node_id', node_id)
+               WHEN item_json ->> '$.tool_use_id' IS NOT NULL
+               THEN item_json ->> '$.node_id' END IN (SELECT value FROM json_each(?1))
+    ORDER BY id";
+
 const NEWEST_WHEN_HIDDEN: &str = "newest_when_hidden";
 
 pub(super) struct ProgressCard {
@@ -153,6 +167,12 @@ pub(super) fn progress_cards(db: &Connection, project: ProjectId) -> DbResult<Ve
         })
     })?
     .collect()
+}
+
+pub(super) fn cards_showing(db: &Connection, nodes: &[NodeId]) -> DbResult<Vec<ViewId>> {
+    db.prepare_cached(CARDS_SHOWING)?
+        .query_map([to_json(&nodes)], |r| r.get(0))?
+        .collect()
 }
 
 fn fill_unlisted(db: &Connection, v: &mut View) -> DbResult<()> {
