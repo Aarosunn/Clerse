@@ -9,9 +9,9 @@ use crate::drivers::event::{AgentLine, DriverEvent, Woke};
 use crate::drivers::process::Life;
 use crate::drivers::{self, AnySession, Purpose, Question, Setup, Stop, Users, process};
 use crate::errors::internal;
-use crate::execution::reply;
 use crate::execution::start::{NoPlace, OwnPlace, own_place, start_own_turn};
 use crate::execution::turn::{add_own_turn, stop_pending};
+use crate::execution::{catch_up, reply};
 use crate::features::accounts::Cli;
 use crate::features::agents::TurnAgents;
 use crate::features::shells::{Busy, Running};
@@ -140,7 +140,10 @@ impl Pool {
             tokio::pin!(changed);
             changed.as_mut().enable();
             let settling = pool.rest().settling.contains_key(&tip);
-            if !own && session_line::may_be_open_elsewhere(app, tip).await {
+            if !own
+                && (session_line::may_be_open_elsewhere(app, tip).await
+                    || catch_up::may_hold_more(app, tip).await)
+            {
                 return None;
             }
             if let Some(w) = Self::take(app, tip, own, wanted).await {
