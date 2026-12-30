@@ -368,7 +368,7 @@ impl Model {
         if Some(project) != self.project {
             return self.wipe_followed(&rename);
         }
-        self.renumber_layouts(from, to);
+        self.renumber_canvas(from, to);
         self.layout_old = true;
         for &chat in &chats {
             self.agents.ask_again(chat);
@@ -385,7 +385,8 @@ impl Model {
         self.wipes.open.push(rename);
     }
 
-    fn renumber_layouts(&mut self, from: NodeId, to: NodeId) {
+    fn renumber_canvas(&mut self, from: NodeId, to: NodeId) {
+        self.canvas.renumber(from, to);
         for layout in [&mut self.layout, &mut self.layout_stored]
             .into_iter()
             .flatten()
@@ -547,7 +548,7 @@ impl Model {
         for r in std::mem::take(&mut self.wipes.open).iter().rev() {
             let Renamed { from, to, .. } = r.numbers();
             self.undo.renumber(to, from);
-            self.renumber_layouts(to, from);
+            self.renumber_canvas(to, from);
         }
         let replaced = std::mem::take(&mut self.wipes.replaced);
         if !replaced.is_empty() {

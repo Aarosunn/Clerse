@@ -35,6 +35,11 @@ pub fn seen(r: Rect, (pan, zoom): ((f32, f32), f32), c: Rect) -> f32 {
     along(pan.0 + r.x * zoom, r.w, c.x, c.w) * along(pan.1 + r.y * zoom, r.h, c.y, c.h)
 }
 
+pub fn hardly_seen(r: Rect, cam: ((f32, f32), f32), c: Rect) -> bool {
+    let most = (r.w * cam.1).min(c.w) * (r.h * cam.1).min(c.h);
+    seen(r, cam, c) < most / 2.
+}
+
 pub fn camera_moved(saved: Option<&clerse_protocol::Camera>, pan: (f32, f32), zoom: f32) -> bool {
     saved.is_none_or(|c| {
         let ((x, y), z) = camera_in(c);

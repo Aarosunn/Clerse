@@ -63,6 +63,7 @@ pub(crate) fn model() -> Model {
         calls,
         vec![
             Call::EventsSubscribe { project_id: 1 },
+            Call::CanvasChats { project_id: 1 },
             Call::NodeList { project_id: 1 },
             Call::AsideList { project_id: 1 },
             Call::ViewList { project_id: 1 },

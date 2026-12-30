@@ -517,7 +517,8 @@ fn menu_open_on_another_project_switches_and_selects_after_load() {
         node: Some(11),
     });
     assert_eq!(calls[0], Call::EventsSubscribe { project_id: 2 });
-    assert_eq!(calls[1], Call::NodeList { project_id: 2 });
+    assert_eq!(calls[1], Call::CanvasChats { project_id: 2 });
+    assert_eq!(calls[2], Call::NodeList { project_id: 2 });
     assert_eq!((m.view, m.project), (View::Canvas, Some(2)));
     assert_eq!(m.menu_nodes[&1].len(), 4);
     assert_eq!(chats_of_b(&m), 0, "the canvas is still loading");

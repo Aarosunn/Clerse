@@ -24,9 +24,9 @@ impl Slide {
         Slide { before, to }
     }
 
-    pub(crate) fn go_along(&mut self, down: f32) {
-        self.before = gone_along(self.before, down);
-        self.to = gone_along(self.to, down);
+    pub(crate) fn go_along(&mut self, by: (f32, f32)) {
+        self.before = gone_along(self.before, by);
+        self.to = gone_along(self.to, by);
     }
 
     pub(crate) fn back(self, now: Cam) -> Option<Cam> {

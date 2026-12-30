@@ -126,3 +126,71 @@ fn a_rename_that_is_refused_twice_is_told_and_not_sent_a_third_time() {
         assert_eq!(here.name_and_text(), ("our name", "their next text"));
     });
 }
+
+#[test]
+fn two_windows_of_different_size_do_not_store_where_the_chats_stand() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("proj")).unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let daemon = rt.block_on(start(config(dir.path()))).expect("it starts");
+    let mut c = Client::connect(dir.path());
+    let path = dir.path().join("proj").display().to_string();
+    let project = c.call(Call::ProjectAdd {
+        path,
+        collection_id: None,
+    });
+    let pid = project["id"].as_i64().unwrap();
+    let roots = [(); 2].map(|()| {
+        let new = json!({"method": "branch.create", "params": {"project_id": pid}});
+        let made = c.call(serde_json::from_value(new).unwrap());
+        made["id"].as_i64().unwrap()
+    });
+    let mut windows = [(1500., 900.), (800., 500.)].map(|view| {
+        let mut w = Window::open(dir.path(), pid);
+        w.send(vec![Call::CanvasChats { project_id: pid }]);
+        (w, view)
+    });
+    let stand = |w: &Window, view| {
+        let ui = crate::derive::UiState {
+            zoom_percent: 100,
+            view,
+            ..Default::default()
+        };
+        crate::derive::derive(&w.model, &ui, 0).sections
+    };
+    let corners = |w: &Window, view| {
+        let at = stand(w, view).into_iter();
+        at.map(|s| (s.layout.root, (s.layout.x, s.layout.y)))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let spots = [0, 1].map(|i| corners(&windows[i].0, windows[i].1));
+    assert_eq!(spots[0].len(), 2);
+    assert_ne!(
+        spots[0], spots[1],
+        "each window spreads them for its own size"
+    );
+
+    let mut stored = None;
+    for round in 0..6 {
+        let (w, view) = &mut windows[round % 2];
+        let root = roots[round / 2 % 2];
+        let drawn: Vec<_> = stand(w, *view).into_iter().map(|s| s.layout).collect();
+        let mut wider = drawn.iter().find(|s| s.root == root).unwrap().clone();
+        wider.h += 10.;
+        let calls = w.model.arrange(&drawn, &[wider], Some("make it higher"));
+        assert_eq!(calls.len(), 1, "round {round}");
+        w.send_all(calls);
+        let calls = w.model.restore_sections(drawn);
+        w.send_all(calls);
+        let saved = c.call(Call::CanvasGet { project_id: pid });
+        let saved: clerse_protocol::CanvasLayout = serde_json::from_value(saved).unwrap();
+        let at: Vec<_> = saved.sections.iter().map(|s| (s.x, s.y)).collect();
+        assert!(at.iter().all(|at| *at == (368., 112.)), "{at:?}");
+        stored = Some(saved);
+    }
+    let set = |w: &Window| w.model.layout.as_ref().unwrap().sections.clone();
+    assert_eq!(set(&windows[1].0), stored.unwrap().sections);
+    drop(windows);
+    drop(c);
+    rt.block_on(daemon.shutdown());
+}

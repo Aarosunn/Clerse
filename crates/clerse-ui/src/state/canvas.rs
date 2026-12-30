@@ -5,7 +5,7 @@ use clerse_protocol::{CanvasChat, CanvasChats};
 #[derive(Default)]
 pub(crate) struct Canvas {
     chats: Option<CanvasChats>,
-    asked: bool,
+    stale: bool,
     told: Option<NodeId>,
     opened: Option<(NodeId, Option<NodeId>)>,
     no_room: String,
@@ -13,8 +13,19 @@ pub(crate) struct Canvas {
 }
 
 impl Canvas {
-    pub(super) fn forget_asked(&mut self) {
-        (self.chats, self.asked, self.told) = (None, false, None);
+    pub(super) fn grows_old(&mut self) {
+        (self.stale, self.told) = (true, None);
+    }
+
+    pub(super) fn renumber(&mut self, from: NodeId, to: NodeId) {
+        let chats = self.chats.iter_mut().flat_map(|c| &mut c.chats);
+        for c in chats.filter(|c| c.chat_id == from) {
+            c.chat_id = to;
+        }
+    }
+
+    fn now(&self) -> Option<&CanvasChats> {
+        self.chats.as_ref().filter(|_| !self.stale)
     }
 }
 
@@ -24,9 +35,6 @@ impl Model {
             return vec![];
         };
         let mut calls = vec![];
-        if !std::mem::replace(&mut self.canvas.asked, true) {
-            calls.push(Call::CanvasChats { project_id });
-        }
         let chat = self.live_selected().and_then(|at| self.chat_of(at));
         if let Some(node_id) = chat.filter(|_| chat != self.canvas.told) {
             self.canvas.told = chat;
@@ -50,7 +58,7 @@ impl Model {
         if Some(canvas.project_id) != self.project {
             return;
         }
-        if let Some(before) = self.canvas.chats.as_ref() {
+        if let Some(before) = self.canvas.now() {
             let comes = !missing(&canvas, before).is_empty();
             let gone = missing(before, &canvas);
             let has_room = opened_closed_or_unpinned(before, &canvas);
@@ -61,7 +69,7 @@ impl Model {
                 self.say_who_left(&gone);
             }
         }
-        self.canvas.chats = Some(canvas);
+        (self.canvas.chats, self.canvas.stale) = (Some(canvas), false);
     }
 
     fn say_who_left(&mut self, gone: &[NodeId]) {
@@ -78,15 +86,32 @@ impl Model {
     }
 
     pub(super) fn canvas_read(&mut self, canvas: CanvasChats) {
-        if self.canvas.chats.is_none() {
+        if self.canvas.now().is_none() {
             self.canvas_is(canvas);
         }
     }
 
     pub(crate) fn pinned(&self, chat: NodeId) -> Option<bool> {
         self.index_of(chat).filter(|i| self.nodes[*i].is_chat())?;
-        let canvas = self.canvas.chats.as_ref()?;
+        let canvas = self.canvas.now()?;
         Some(canvas.chats.iter().any(|c| c.chat_id == chat && c.pinned))
+    }
+
+    fn placed_chats(&self) -> Option<&[CanvasChat]> {
+        let canvas = self.canvas.chats.as_ref();
+        Some(&canvas.filter(|c| Some(c.project_id) == self.project)?.chats)
+    }
+
+    pub(crate) fn has_places(&self) -> bool {
+        (self.placed_chats()).is_some_and(|c| c.is_empty() || c.iter().any(|c| c.place.is_some()))
+    }
+
+    pub(crate) fn place_of(&self, section: NodeId) -> Option<u8> {
+        let chat = self.chat_of(section)?;
+        self.placed_chats()?
+            .iter()
+            .find(|c| c.chat_id == chat)?
+            .place
     }
 
     pub(crate) fn toggle_pin(&mut self, chat: NodeId) -> Vec<Call> {
