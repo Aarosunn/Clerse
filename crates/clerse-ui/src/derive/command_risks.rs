@@ -1,5 +1,3 @@
-//! Marks the steps of a command that can do harm. No mark does not mean that a step is safe.
-
 mod paths;
 #[cfg(test)]
 mod tests;
