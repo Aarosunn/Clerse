@@ -2,15 +2,15 @@ use std::collections::HashMap;
 
 use clerse_theme::tokens::*;
 
-use super::diagram::{Net, actor, arrow, outside};
+use super::diagram::{Net, actor};
 use super::text::paragraph;
 use super::{Cx, PANEL, WIRE, marked, strings};
 use crate::lang::Value;
 use crate::node::{Enter, Font, Kind, Measure, Node, P};
 
 const NOTE: Font = Font::ui(12.);
-const LOOP: P = (26., 16.);
-const BESIDE: f32 = 8.;
+pub(super) const LOOP: P = (26., 16.);
+pub(super) const BESIDE: f32 = 8.;
 const AROUND: P = (4., 3.);
 
 struct Widest {
@@ -56,19 +56,18 @@ impl Message {
     }
 }
 
+pub(super) fn back_to_itself((x, y): P) -> Vec<P> {
+    let (right, low) = (x + LOOP.0, y + LOOP.1);
+    vec![(x, y), (right, y), (right, low), (x, low)]
+}
+
 fn read(cx: &Cx, lines: &[Value]) -> Option<(Net, Vec<Message>)> {
     let mut net = Net {
         labels_are_names: true,
         ..Net::default()
     };
     for line in strings(lines) {
-        let after = arrow(&line).map_or(0, |a| a.1);
-        let colon = outside(&line[after..], |s| s.starts_with(':')).map(|i| after + i);
-        let had = net.edges.len();
-        net.line(&line[..colon.unwrap_or(line.len())]);
-        if let (Some(i), Some(e)) = (colon, net.edges[had..].last_mut()) {
-            e.2 = line[i + 1..].trim().into();
-        }
+        net.line(&line);
         if !cx.room.spend(net.nodes.len()) {
             return None;
         }
@@ -144,12 +143,11 @@ pub(super) fn sequence(cx: &Cx, lines: &[Value], w: f32) -> Option<Node> {
         let (label, pts) = if x.is_loop() {
             let label = x.label(m, note_w);
             let tall = label.h.max(LOOP.1);
-            let (top, right) = (y + (tall - LOOP.1) / 2., a + LOOP.0);
+            let top = y + (tall - LOOP.1) / 2.;
             let down = (tall - label.h) / 2.;
-            let label = label.at(right + BESIDE, y + down);
+            let label = label.at(a + LOOP.0 + BESIDE, y + down);
             y += tall;
-            let low = top + LOOP.1;
-            (label, vec![(a, top), (right, top), (right, low), (a, low)])
+            (label, back_to_itself((a, top)))
         } else {
             let label = x.label(m, (a - b).abs() - 20.);
             let left = (a + b - label.w) / 2.;
