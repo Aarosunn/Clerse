@@ -18,6 +18,9 @@ const PACKAGES: Archive = Archive {
 const ZIG: &str = "0.17";
 const ZIG_OPTIONS: [&str; 2] = ["-Doptimize=ReleaseFast", "-Dcpu=baseline"];
 const LIBRARY: &str = "libghostty-vt.a";
+const READY: &str = "CLERSE_VT_LIBRARY";
+const READY_SHA256: &str = "b5ca2ad0f45c1784721f4345ca8bccc3e6de25461bbbb75a80e1ce1b5e960570";
+const READY_TARGET: &str = "x86_64-unknown-linux-gnu";
 
 struct Archive {
     suffix: &'static str,
@@ -32,6 +35,7 @@ impl Archive {
 
 fn main() -> ExitCode {
     println!("cargo::rerun-if-changed=build.rs");
+    println!("cargo::rerun-if-env-changed={READY}");
     match provide_library() {
         Ok(folder) => {
             println!("cargo::rustc-link-search=native={}", folder.display());
@@ -47,6 +51,10 @@ fn main() -> ExitCode {
 
 fn provide_library() -> Result<PathBuf, String> {
     let out = PathBuf::from(variable("OUT_DIR")?);
+    let ready = std::env::var_os(READY);
+    let ready = ready
+        .map(|file| ready_library(Path::new(&file)))
+        .transpose()?;
     let work = target_folder(&out)?.join(work_folder());
     let headers = work.join(SOURCE.folder()).join("include");
     println!("cargo::rustc-env=GHOSTTY_HEADERS={}", headers.display());
@@ -55,12 +63,38 @@ fn provide_library() -> Result<PathBuf, String> {
     let lock = at(&lock_file, File::create(&lock_file))?;
     at(&lock_file, lock.lock())?;
 
-    let library = work.join(LIBRARY);
-    if !library.exists() {
-        build_library(&work, &library)?;
+    let library = out.join(LIBRARY);
+    if let Some(bytes) = ready {
+        unpack_archives(&[SOURCE], &work)?;
+        at(&library, fs::write(&library, bytes))?;
+    } else {
+        let built = work.join(LIBRARY);
+        if !built.exists() {
+            build_library(&work, &built)?;
+        }
+        at(&built, fs::copy(&built, &library))?;
     }
-    at(&library, fs::copy(&library, out.join(LIBRARY)))?;
     Ok(out)
+}
+
+fn ready_library(file: &Path) -> Result<Vec<u8>, String> {
+    println!("cargo::rerun-if-changed={}", file.display());
+    let target = variable("TARGET")?;
+    let checked = || {
+        if target != READY_TARGET {
+            return Err(format!(
+                "the ready library is for {READY_TARGET} only, not for {target}"
+            ));
+        }
+        let bytes = fs::read(file).map_err(|why| format!("{file:?} cannot be read ({why})"))?;
+        let sum = sha256(&bytes);
+        if sum != READY_SHA256 {
+            return Err(format!("{file:?} has the sha256 {sum}, not the pinned one"));
+        }
+        Ok(bytes)
+    };
+    checked()
+        .map_err(|why| format!("{READY}: {why}; without this variable, Zig builds the library."))
 }
 
 fn target_folder(out: &Path) -> Result<&Path, String> {
@@ -78,13 +112,7 @@ fn work_folder() -> String {
 
 fn build_library(work: &Path, library: &Path) -> Result<(), String> {
     check_zig()?;
-    let archives = [
-        (SOURCE.folder(), checked_archive(&SOURCE, work)?),
-        (PACKAGES.folder(), checked_archive(&PACKAGES, work)?),
-    ];
-    for (folder, bytes) in &archives {
-        unpack(bytes, work).map_err(|why| format!("{folder} was not unpacked: {why}"))?;
-    }
+    unpack_archives(&[SOURCE, PACKAGES], work)?;
     let installed = work.join("installed");
     run(Command::new("zig")
         .arg("build")
@@ -116,6 +144,17 @@ fn check_zig() -> Result<(), String> {
     Err(format!(
         "Clerse's terminal needs Zig {ZIG}.x, from https://ziglang.org/download/ ({found})."
     ))
+}
+
+fn unpack_archives(archives: &[Archive], work: &Path) -> Result<(), String> {
+    let checked = archives
+        .iter()
+        .map(|archive| Ok((archive.folder(), checked_archive(archive, work)?)))
+        .collect::<Result<Vec<_>, String>>()?;
+    for (folder, bytes) in &checked {
+        unpack(bytes, work).map_err(|why| format!("{folder} was not unpacked: {why}"))?;
+    }
+    Ok(())
 }
 
 fn checked_archive(archive: &Archive, work: &Path) -> Result<Vec<u8>, String> {
