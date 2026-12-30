@@ -333,6 +333,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_test_run_is_known_in_every_form_the_shell_allows() {
+        let log = "test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s";
+        for command in [
+            "cargo \\\n  test",
+            "RUSTFLAGS='-D warnings -C x' cargo test",
+            "for p in a b; do cargo test -p $p; done",
+            "if cargo test; then echo ok; fi",
+            "{ cargo test; }",
+            "! cargo test",
+            "env -u RUST_LOG cargo test",
+            "timeout $T cargo test",
+            "sudo pytest",
+            "\"$VENV/bin/pytest\" -q",
+            "$VENV/bin/pytest -q",
+            "timeout -k 5 60 cargo test",
+            "nice -n 10 just check",
+            "(cd a && cargo test)",
+            "x=$(cargo test 2>&1); echo \"$x\"",
+            "./node_modules/.bin/jest",
+        ] {
+            assert_eq!(
+                read(command, log, false).as_deref(),
+                Some("12 passed"),
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn words_that_are_only_text_run_no_tests() {
+        let log = "test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s";
+        for command in [
+            "cat > run.sh <<EOF\ncargo test\nEOF",
+            "git commit -m x # ; cargo test",
+        ] {
+            assert_eq!(read(command, log, false), None, "{command}");
+        }
+    }
+
+    #[test]
     fn the_end_summary_of_each_tool_is_read() {
         let table: &[(&str, &str, &str)] = &[
             (
