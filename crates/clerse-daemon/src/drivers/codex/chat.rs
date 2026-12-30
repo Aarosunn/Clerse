@@ -411,7 +411,7 @@ impl Session for CodexSession {
                 return Ok(());
             }
         }
-        let compacts = super::is_compact(&prompt.text) && prompt.attachments.is_empty();
+        let compacts = super::is_compact(&prompt.text.whole()) && prompt.attachments.is_empty();
         let rules = match self.rules_to_tell(&setup.folders, compacts) {
             Ok(rules) => rules,
             Err(why) => {
@@ -620,7 +620,7 @@ fn input(prompt: &Prompt, images: &Images) -> Vec<Input> {
     let images = images.paths().iter().cloned();
     let texts = (prompt.attachments.iter()).filter(|a| a.kind != AttachmentKind::Image);
     let mut texts: Vec<_> = texts.map(text_block).collect();
-    texts.push(prompt.text.clone());
+    texts.push(prompt.text.whole());
     let text = texts.join("\n\n");
     (images.map(|path| Input::LocalImage { path }))
         .chain([Input::Text { text }])

@@ -1,6 +1,8 @@
 use crate::App;
+use crate::drivers::Folders;
 use crate::drivers::process::AbortOnDrop;
 use crate::execution::reply;
+use crate::features::folder::Folder;
 use clerse_protocol::{ChangedFiles, NodeId, ToolCall, ToolKind};
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
@@ -63,7 +65,9 @@ impl Drop for Entry {
     }
 }
 
-pub(crate) struct Watch {
+pub(crate) struct Watch(Vec<Look>);
+
+struct Look {
     entry: Entry,
     since: SystemTime,
     start: AbortOnDrop<Option<Snapshot>>,
@@ -72,31 +76,67 @@ pub(crate) struct Watch {
 pub(crate) type Found = JoinHandle<Option<ChangedFiles>>;
 
 impl Watch {
-    pub(crate) fn begin(app: &Arc<App>, cwd: &Path) -> Option<Watch> {
-        let root = cwd.ancestors().find(|d| d.join(".git").exists())?;
-        let since = SystemTime::now();
-        let entry = Entry::join(app, root.to_path_buf());
-        let start = AbortOnDrop(tokio::spawn(snapshot(entry.root.clone(), vec![])));
-        Some(Watch {
-            entry,
-            since,
-            start,
-        })
+    pub(crate) fn begin(app: &Arc<App>, folders: &Folders) -> Option<Watch> {
+        let repos = [&folders.works_in].into_iter().chain(&folders.others);
+        let roots: BTreeSet<&Path> = (repos.map(Folder::named))
+            .filter_map(|repo| repo.ancestors().find(|d| d.join(".git").exists()))
+            .collect();
+        let looks: Vec<_> = roots.iter().map(|root| Look::begin(app, root)).collect();
+        (!looks.is_empty()).then_some(Watch(looks))
     }
 
     pub(crate) fn end(self, edited: BTreeSet<PathBuf>) -> Found {
-        let Watch {
+        let edited = Arc::new(edited);
+        let roots: Vec<_> = self.0.iter().map(|look| look.entry.root.clone()).collect();
+        let looks: Vec<_> = (self.0.into_iter())
+            .map(|look| look.end(edited.clone(), &roots))
+            .collect();
+        tokio::spawn(async move {
+            let mut all: Option<ChangedFiles> = None;
+            for look in looks {
+                let Ok(Some(found)) = look.await else {
+                    continue;
+                };
+                let all = all.get_or_insert_default();
+                all.paths.extend(found.paths);
+                all.shared |= found.shared;
+            }
+            if let Some(all) = &mut all {
+                all.paths.sort();
+            }
+            all
+        })
+    }
+}
+
+impl Look {
+    fn begin(app: &Arc<App>, root: &Path) -> Look {
+        let since = SystemTime::now();
+        let entry = Entry::join(app, root.to_path_buf());
+        let start = AbortOnDrop(tokio::spawn(snapshot(entry.root.clone(), vec![])));
+        Look {
+            entry,
+            since,
+            start,
+        }
+    }
+
+    fn end(self, edited: Arc<BTreeSet<PathBuf>>, roots: &[PathBuf]) -> Found {
+        let Look {
             entry,
             since,
             mut start,
         } = self;
         let root = entry.root.clone();
+        let is_inside = |other: &&PathBuf| **other != root && other.starts_with(&root);
+        let inner: Vec<_> = roots.iter().filter(is_inside).cloned().collect();
         let shared = entry.shared.load(Ordering::Relaxed);
         drop(entry);
         tokio::spawn(async move {
             let before = (&mut start.0).await.ok().flatten();
             let also = before.iter().flat_map(|b| b.keys().cloned()).collect();
-            let after = snapshot(root, also).await?;
+            let mut after = snapshot(root, also).await?;
+            after.retain(|path, _| !inner.iter().any(|repo| path.starts_with(repo)));
             let paths = changed(before.as_ref(), &after, since, &edited);
             (!paths.is_empty()).then_some(ChangedFiles { paths, shared })
         })
@@ -283,13 +323,75 @@ mod tests {
         run("mkfifo", &[], &index);
         let app = App::for_test(crate::data::store::Store::open(&dir.path().join("m.db")).unwrap());
 
-        let watch = Watch::begin(&app, &root).unwrap();
+        let watch = Watch::begin(&app, &Folders::unread(&root)).unwrap();
         while_the_clock_stands("git waits for its index", || git_status_in(&root).is_some()).await;
         drop(watch);
         while_the_clock_stands("git ended with the reply", || {
             git_status_in(&root).is_none()
         })
         .await;
+    }
+
+    fn init(root: &Path) {
+        let mut git = std::process::Command::new("git");
+        let made = git.args(["init", "-q"]).arg(root).status();
+        assert!(made.unwrap().success());
+    }
+
+    async fn begun(app: &Arc<App>, folders: &Folders) -> Watch {
+        let watch = Watch::begin(app, folders).unwrap();
+        while !watch.0.iter().all(|look| look.start.0.is_finished()) {
+            tokio::task::yield_now().await;
+        }
+        watch
+    }
+
+    #[tokio::test]
+    async fn only_another_turn_where_files_changed_makes_them_shared() {
+        let dir = tempfile::tempdir().unwrap();
+        let [one, two] = ["one", "two"].map(|name| dir.path().join(name));
+        [&one, &two].into_iter().for_each(|root| init(root));
+        let app = App::for_test(crate::data::store::Store::open(&dir.path().join("m.db")).unwrap());
+        let both = Folders {
+            others: vec![Folder::unread(&two)],
+            ..Folders::unread(&one)
+        };
+        for (writes, shared) in [(vec![&one], false), (vec![&one, &two], true)] {
+            let watch = begun(&app, &both).await;
+            let _beside = Watch::begin(&app, &Folders::unread(&two)).unwrap();
+            let files: Vec<_> = (writes.into_iter())
+                .map(|root| root.join(format!("{shared}")))
+                .collect();
+            for file in &files {
+                std::fs::write(file, "").unwrap();
+            }
+            let paths = files.iter().map(|file| file.display().to_string());
+            let want = ChangedFiles {
+                paths: paths.collect(),
+                shared,
+            };
+            assert_eq!(watch.end(BTreeSet::new()).await.unwrap(), Some(want));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_repo_that_git_cannot_read_leaves_the_others_their_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let [good, broken] = ["good", "broken"].map(|name| dir.path().join(name));
+        init(&good);
+        std::fs::create_dir_all(&broken).unwrap();
+        std::fs::write(broken.join(".git"), "gitdir: nowhere").unwrap();
+        let app = App::for_test(crate::data::store::Store::open(&dir.path().join("m.db")).unwrap());
+        let both = Folders {
+            others: vec![Folder::unread(&good)],
+            ..Folders::unread(&broken)
+        };
+        let watch = begun(&app, &both).await;
+        for root in [&good, &broken] {
+            std::fs::write(root.join("a"), "").unwrap();
+        }
+        let found = watch.end(BTreeSet::new()).await.unwrap().unwrap();
+        assert_eq!(found.paths, [good.join("a").display().to_string()]);
     }
 
     #[test]

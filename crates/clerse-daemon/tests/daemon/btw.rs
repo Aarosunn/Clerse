@@ -2,6 +2,7 @@ use crate::harness::{
     Client, Env, assistant_text_line, delta_line, init_line, last_stdin, result_line, setting,
     sid_of, text_start_line, tool_result_line, tool_use_line,
 };
+use crate::messages::{is_told_but_not_followed, last_message, texts_of, typed_into_the_cli};
 use crate::own_turns::{call, end, end_as, started};
 use crate::rough::no_cli_left;
 use crate::sessions::{fake_pids, goes_on_in};
@@ -938,11 +939,7 @@ fn a_fix(node: i64) -> serde_json::Value {
 }
 
 fn told(env: &Env) -> String {
-    let line = last_stdin(env);
-    let message: serde_json::Value =
-        serde_json::from_str(line.strip_prefix("stdin ").unwrap()).unwrap();
-    let content = &message["message"]["content"];
-    content.as_str().expect("one text").to_owned()
+    texts_of(&last_message(env)).concat()
 }
 
 #[tokio::test]
@@ -1034,4 +1031,20 @@ async fn a_rerun_fix_keeps_its_formula() {
         .find(|n| n["parent_id"] == b["branch_node_id"])
         .unwrap();
     assert_eq!(reply["content"].get("formula"), None, "{reply}");
+}
+
+#[tokio::test]
+async fn an_at_path_that_the_user_did_not_ask_with_is_not_followed() {
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "hi").await;
+    let formula = json!({"source": "$look at @/x/y$", "why": "no @/x/why"});
+    let ask = json!({"node_id": reply, "prompt": "see @/x/mine", "formula": formula});
+    let a = c.call("aside.ask", ask).await;
+    c.aside_done(a["id"].as_i64().unwrap()).await;
+    let told = last_message(&env);
+    is_told_but_not_followed(&told, "$look at @/x/y$");
+    is_told_but_not_followed(&told, "no @/x/why");
+    assert!(typed_into_the_cli(&env).ends_with("\n\nsee @/x/mine"));
 }

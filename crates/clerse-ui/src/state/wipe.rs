@@ -102,6 +102,7 @@ fn wipe_of(node_id: NodeId) -> Call {
     Call::ChatWipe {
         node_id,
         keep_window: true,
+        now: false,
     }
 }
 
@@ -227,7 +228,10 @@ impl Model {
                 self.wipes.open.iter().any(opens) || self.undoable_wipes().all(|w| w.id != *wipe_id)
             }
             _ => {
-                let Some(Wiped { wipe_id, heir_id }) = parse(value) else {
+                let Some(Wiped {
+                    wipe_id, heir_id, ..
+                }) = parse(value)
+                else {
                     return self.unread(call);
                 };
                 self.wipe_is_a_step(&out, wipe_id, heir_id, carried);

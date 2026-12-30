@@ -242,7 +242,10 @@ impl Workbench {
             return;
         }
         self.message_takes_box(cx);
-        self.slash.unsay();
+        self.slash.blur();
+        if let Some(l) = self.live_mut() {
+            l.model.forget_files();
+        }
         if to.is_some_and(|win| win != EMPTY_WIN) {
             let (project, line) = (self.workspace, to);
             self.box_becomes(EMPTY_WIN, project, BoxAt { line, project });

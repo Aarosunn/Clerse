@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub fn socket_path() -> PathBuf {
     if let Some(p) = std::env::var_os("CLERSE_SOCKET") {
@@ -33,4 +33,22 @@ pub fn clerse_home() -> PathBuf {
 fn project_dirs() -> directories::ProjectDirs {
     directories::ProjectDirs::from("dev", "clerse", "clerse")
         .expect("no home directory; set CLERSE_DATA_DIR and CLERSE_SOCKET")
+}
+
+pub fn folder_names(folders: &[&str]) -> Vec<String> {
+    let paths: Vec<Vec<_>> = (folders.iter())
+        .map(|path| Path::new(path).components().collect())
+        .collect();
+    let end = |i: usize, parts: usize| {
+        let path = &paths[i];
+        &path[path.len().saturating_sub(parts)..]
+    };
+    let name = |i: usize| {
+        let taken = |parts| (0..paths.len()).any(|j| j != i && end(j, parts) == end(i, parts));
+        let whole = paths[i].len();
+        let parts = (1..whole).find(|&parts| !taken(parts)).unwrap_or(whole);
+        let name: PathBuf = end(i, parts).iter().collect();
+        name.display().to_string()
+    };
+    (0..paths.len()).map(name).collect()
 }

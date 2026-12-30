@@ -4,7 +4,7 @@ use super::{
 };
 use crate::data::store::{Along, NewBranch, now_ms};
 use crate::drivers::event::Woke;
-use crate::drivers::{Origin, Prompt, Purpose, Setup};
+use crate::drivers::{Origin, Prompt, PromptText, Purpose, Setup};
 use crate::errors::{internal, not_found};
 use crate::execution::pool::{Live, Parked};
 use crate::execution::reply;
@@ -248,7 +248,7 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
         ..new_turn(app, slot, reply, task.id, setup, AGENT_MODE)
     };
     let prompt = Prompt {
-        text: format!("{AGENT_NOTE}\n\n{}", asked.task),
+        text: PromptText::foreign(format!("{AGENT_NOTE}\n\n{}", asked.task)),
         attachments: vec![],
     };
     run(app, turn, Origin::New, prompt);

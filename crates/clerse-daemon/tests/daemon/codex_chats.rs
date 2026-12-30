@@ -1813,6 +1813,39 @@ async fn a_reply_that_ran_nothing_names_no_file_that_changed_meanwhile() {
 }
 
 #[tokio::test]
+async fn a_command_in_two_repos_names_both() {
+    let writes = "x.txt,../other/y.txt,../plain/z.txt";
+    let mut chat = chat_writing(&script(&[START, LISTS_FILES]), writes, true).await;
+    let [other, plain] = folders(&chat.env, ["other", "plain"]);
+    git_init(&other);
+    for repo in [&plain, &other] {
+        chat.c.ask("repo.add", named(chat.root, repo)).await;
+    }
+    let reply = chat.start().await;
+    chat.c.finished(reply).await;
+    let found = chat.changed(&[reply]).await;
+    let y = other.join("y.txt").to_str().unwrap().to_owned();
+    let both = ChangedFiles {
+        paths: vec![y, chat.file("x.txt")],
+        shared: false,
+    };
+    assert_eq!(found, [both]);
+    assert!(plain.join("z.txt").exists(), "a folder outside git");
+}
+
+#[tokio::test]
+async fn a_file_in_a_repo_inside_another_is_named_once() {
+    let mut chat = chat_writing(&script(&[START, LISTS_FILES]), "lib/y.txt", true).await;
+    let inner = chat.env.proj().canonicalize().unwrap().join("lib");
+    git_init(&inner);
+    chat.c.ask("repo.add", named(chat.root, &inner)).await;
+    let reply = chat.start().await;
+    chat.c.finished(reply).await;
+    let found = chat.changed(&[reply]).await;
+    assert_eq!(found[0].paths, [chat.file("lib/y.txt")]);
+}
+
+#[tokio::test]
 async fn a_folder_outside_git_gets_no_list_until_it_is_in_git() {
     let parts = [START, LISTS_FILES, LISTS_FILES];
     let mut chat = chat_writing(&script(&parts), "x.txt;y.txt", false).await;

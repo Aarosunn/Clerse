@@ -551,6 +551,7 @@ impl Model {
             Call::TurnCancel { .. } => "stop",
             Call::TurnRestore { .. } => "bring back a message",
             Call::ChatClear { .. } => "/clear",
+            Call::ChatWipe { now: true, .. } => "erase a chat",
             Call::ChatWipe { .. } => "wipe a chat",
             Call::SessionOpen { .. } => "open a Claude Code session",
             Call::ChatUnwipe { .. } => "bring back a wiped chat",
@@ -611,7 +612,7 @@ impl Model {
                 open.map(|project_id| Call::EventsSubscribe { project_id })
             }
             Call::CollectionMove { .. } => Some(Call::CollectionList {}),
-            Call::ChatWipe { .. } | Call::ChatUnwipe { .. } => Some(Call::WipeList {}),
+            Call::ChatWipe { now: false, .. } | Call::ChatUnwipe { .. } => Some(Call::WipeList {}),
             Call::AllowRuleDelete { .. } | Call::AllowRuleRestore { .. } => {
                 Some(Call::AllowRuleList {})
             }

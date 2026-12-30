@@ -56,7 +56,7 @@ pub(crate) use old_words::is_the_mark_of_old_words;
 pub(crate) use path::Step;
 use path::chat_of;
 use projects::{PROJECT_COLS, project_from_row};
-pub(crate) use purge::ListedSession;
+pub(crate) use purge::{ListedSession, SessionsOfTheChat};
 pub(crate) use repos::{FirstRepos, works_in};
 #[cfg(test)]
 use schema::schema_version;
@@ -82,6 +82,7 @@ pub(crate) struct Store {
     coming: Mutex<Coming>,
     live_asides: Mutex<HashMap<AsideId, String>>,
     wiped_asides: Mutex<HashSet<AsideId>>,
+    erased_nodes: Mutex<HashSet<NodeId>>,
     view_changes: Mutex<HashMap<ViewId, u64>>,
     late: Mutex<Late>,
     text_waits: Notify,
@@ -173,6 +174,7 @@ impl Store {
             coming: Mutex::default(),
             live_asides: Mutex::default(),
             wiped_asides: Mutex::default(),
+            erased_nodes: Mutex::default(),
             view_changes: Mutex::default(),
             late: Mutex::default(),
             text_waits: Notify::default(),

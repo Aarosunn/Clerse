@@ -322,8 +322,49 @@ impl Origin {
     }
 }
 
+/// Claude reads the file of each `@path` in the last text block and asks nobody (DRIVERS.md 4.5).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PromptText {
+    foreign: String,
+    users_or_clerses: Option<String>,
+}
+
+impl PromptText {
+    pub(crate) fn own(text: impl Into<String>) -> Self {
+        PromptText {
+            foreign: String::new(),
+            users_or_clerses: Some(text.into()),
+        }
+    }
+
+    pub(crate) fn foreign(text: impl Into<String>) -> Self {
+        PromptText {
+            foreign: text.into(),
+            users_or_clerses: None,
+        }
+    }
+
+    pub(crate) fn behind(self, foreign: String, clerses_line: &str) -> Self {
+        match self.users_or_clerses {
+            Some(own) if self.foreign.is_empty() => PromptText {
+                foreign,
+                users_or_clerses: Some(format!("{clerses_line}{own}")),
+            },
+            own => PromptText {
+                foreign: format!("{foreign}{clerses_line}{}", self.foreign),
+                users_or_clerses: own,
+            },
+        }
+    }
+
+    pub(crate) fn whole(&self) -> String {
+        let own = self.users_or_clerses.as_deref().unwrap_or("");
+        format!("{}{own}", self.foreign)
+    }
+}
+
 pub(crate) struct Prompt {
-    pub text: String,
+    pub text: PromptText,
     pub attachments: Vec<AttachmentInput>,
 }
 

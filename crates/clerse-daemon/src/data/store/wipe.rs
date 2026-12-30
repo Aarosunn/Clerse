@@ -49,6 +49,11 @@ pub(crate) struct Moved {
     pub cards: BTreeSet<ViewId>,
 }
 
+pub(super) struct Hidden {
+    pub moved: Moved,
+    pub rewritten_cards: Vec<ViewId>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Used {
     Erased,
@@ -237,19 +242,34 @@ impl Store {
         let mut db = self.db();
         self.save_late(&db);
         let tx = db.transaction()?;
-        let Some(chat) = window_head(&tx, node)? else {
+        let Some(hidden) = self.wipe_in(&tx, asked, node, at)? else {
             return Ok(None);
         };
-        if agent_of(&tx, chat)?.is_some() || is_hidden_db(&tx, node)? {
+        tx.commit()?;
+        count_new_items(&mut written, &hidden.rewritten_cards);
+        Ok(Some(hidden.moved))
+    }
+
+    pub(super) fn wipe_in(
+        &self,
+        tx: &Connection,
+        asked: Leaves,
+        node: NodeId,
+        at: i64,
+    ) -> DbResult<Option<Hidden>> {
+        let Some(chat) = window_head(tx, node)? else {
+            return Ok(None);
+        };
+        if agent_of(tx, chat)?.is_some() || is_hidden_db(tx, node)? {
             return Ok(None);
         }
-        let window = window_ids(&tx, chat)?;
-        let branches = branches_of(&tx, &window)?;
+        let window = window_ids(tx, chat)?;
+        let branches = branches_of(tx, &window)?;
         let leaves = match asked {
-            Leaves::Nothing if !needs_an_heir(&tx, chat, &window, &branches)? => Leaves::Nothing,
+            Leaves::Nothing if !needs_an_heir(tx, chat, &window, &branches)? => Leaves::Nothing,
             _ => Leaves::Heir,
         };
-        let heir = insert_heir(&tx, chat)?;
+        let heir = insert_heir(tx, chat)?;
         tx.execute(
             "INSERT INTO wipes (chat_id, heir_id, wiped_at) VALUES (?1, ?2, ?3)",
             params![chat, heir, at],
@@ -263,47 +283,49 @@ impl Store {
             wiped_at: at,
         };
         if leaves == Leaves::Nothing {
-            let moved = close_on(&tx, wipe)?;
-            tx.commit()?;
-            return Ok(Some(moved));
+            return Ok(Some(Hidden {
+                moved: close_on(tx, wipe)?,
+                rewritten_cards: vec![],
+            }));
         }
-        let plan = plan_shown_in(&tx, chat)?;
+        let plan = plan_shown_in(tx, chat)?;
         for &branch in &branches {
             tx.execute(KEEP_BRANCH, [id, branch])?;
-            self.detach_on(&tx, branch, heir)?;
+            self.detach_on(tx, branch, heir)?;
         }
         let mut cards = BTreeSet::new();
         tx.execute(KEEP_CARDS, params![heir, to_json(&window)])?;
         for sql in TAKE_CARDS {
-            cards.extend(changed_cards(&tx, sql, params![heir, to_json(&window)])?);
+            cards.extend(changed_cards(tx, sql, params![heir, to_json(&window)])?);
         }
         for sql in COPY_SETTINGS {
             tx.execute(sql, [chat, heir])?;
         }
-        let layouts = take_window(&tx, chat, heir)?;
-        hide_on(&tx, chat, at)?;
+        let layouts = take_window(tx, chat, heir)?;
+        hide_on(tx, chat, at)?;
         let mut bound = vec![];
         if let Some(plan) = plan {
-            if plan_shown_in(&tx, heir)? != Some(plan) {
+            if plan_shown_in(tx, heir)? != Some(plan) {
                 tx.execute(NOTE_PLAN, [id, plan])?;
-                bound = changed_cards(&tx, PIN_PROGRESS, [id, plan])?;
+                bound = changed_cards(tx, PIN_PROGRESS, [id, plan])?;
             }
             for branch in branches {
-                for card in cards_without_steps(&tx, branch)? {
+                for card in cards_without_steps(tx, branch)? {
                     tx.execute(BIND_LOOSE, [id, card, plan])?;
-                    note_plan_at_first_wipe(&tx, card, plan)?;
-                    bind_to_plan(&tx, card, plan)?;
+                    note_plan_at_first_wipe(tx, card, plan)?;
+                    bind_to_plan(tx, card, plan)?;
                     bound.push(card);
                 }
             }
         }
-        tx.commit()?;
-        count_new_items(&mut written, &bound);
-        cards.extend(bound);
-        Ok(Some(Moved {
-            wipe,
-            layouts,
-            cards,
+        cards.extend(&bound);
+        Ok(Some(Hidden {
+            moved: Moved {
+                wipe,
+                layouts,
+                cards,
+            },
+            rewritten_cards: bound,
         }))
     }
 
@@ -426,7 +448,7 @@ impl Store {
     }
 }
 
-fn branches_of(db: &Connection, window: &[NodeId]) -> DbResult<Vec<NodeId>> {
+pub(super) fn branches_of(db: &Connection, window: &[NodeId]) -> DbResult<Vec<NodeId>> {
     let inside: HashSet<NodeId> = window.iter().copied().collect();
     let mut branches = vec![];
     for id in made_at_on(db, window)? {

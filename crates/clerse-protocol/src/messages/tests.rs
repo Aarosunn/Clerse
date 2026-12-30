@@ -14,6 +14,7 @@ fn project_files_request_and_response_round_trip() {
         minimal.call,
         Call::ProjectFiles {
             project_id: 7,
+            node_id: None,
             query: String::new(),
             limit: None,
         }
@@ -27,6 +28,7 @@ fn project_files_request_and_response_round_trip() {
         id: 2,
         call: Call::ProjectFiles {
             project_id: 7,
+            node_id: Some(3),
             query: "input".into(),
             limit: Some(25),
         },
@@ -38,15 +40,16 @@ fn project_files_request_and_response_round_trip() {
         json!({
             "id": 2,
             "method": "project.files",
-            "params": {"project_id": 7, "query": "input", "limit": 25}
+            "params": {"project_id": 7, "node_id": 3, "query": "input", "limit": 25}
         })
     );
 
     let out = ProjectFiles {
         files: vec![
             "crates/clerse-ui/src/views/input.rs".into(),
-            "docs/spec/PROTOCOL.md".into(),
+            "api/src/main.rs".into(),
         ],
+        paths: [(1, "/w/api/src/main.rs".to_string())].into(),
         truncated: true,
     };
     let v = serde_json::to_value(&out).unwrap();
@@ -55,8 +58,9 @@ fn project_files_request_and_response_round_trip() {
         json!({
             "files": [
                 "crates/clerse-ui/src/views/input.rs",
-                "docs/spec/PROTOCOL.md"
+                "api/src/main.rs"
             ],
+            "paths": {"1": "/w/api/src/main.rs"},
             "truncated": true
         })
     );
@@ -67,8 +71,12 @@ fn project_files_request_and_response_round_trip() {
         bare,
         ProjectFiles {
             files: vec!["a.rs".into()],
-            truncated: false,
+            ..Default::default()
         }
+    );
+    assert_eq!(
+        serde_json::to_value(bare).unwrap(),
+        json!({"files": ["a.rs"], "truncated": false})
     );
 }
 

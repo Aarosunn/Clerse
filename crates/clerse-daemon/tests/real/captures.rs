@@ -1624,7 +1624,13 @@ fn cards(lines: &[Value]) -> Vec<&Value> {
         .collect()
 }
 
-fn what_came_along(run: &RealRun, proj: &Path, reply: &Node, word: &str, path: &Path) -> bool {
+#[derive(Debug, PartialEq)]
+struct Along {
+    the_path: bool,
+    the_word: bool,
+}
+
+fn what_came_along(run: &RealRun, proj: &Path, reply: &Node, word: &str, path: &Path) -> Along {
     let session = reply.claude_session_id.as_deref().expect("a session id");
     let out = stdout_of(run, session);
     let session = session_text(proj, session);
@@ -1661,14 +1667,18 @@ fn what_came_along(run: &RealRun, proj: &Path, reply: &Node, word: &str, path: &
     );
     fact(&says("cards"), cards(&lines));
     let at = format!("@{}", path.display());
-    rows.iter()
-        .any(|v| v["type"] == "user" && v["message"]["content"].to_string().contains(&at))
+    let holds_path =
+        |v: &Value| v["type"] == "user" && v["message"]["content"].to_string().contains(&at);
+    Along {
+        the_path: rows.iter().any(holds_path),
+        the_word: session.contains(word),
+    }
 }
 
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_capture_what_an_at_path_brings_along() {
-    let Some(run) = RealRun::start("real_capture_what_an_at_path_brings_along", 4) else {
+    let Some(run) = RealRun::start("real_capture_what_an_at_path_brings_along", 6) else {
         return;
     };
     let mut traces = Traces::start(&run);
@@ -1699,9 +1709,16 @@ async fn real_capture_what_an_at_path_brings_along() {
     }
 
     let first = step(&mut c, &proj, chats[0], "A", &asks("@", &inside)).await;
-    let a_went_out = what_came_along(&run, &proj, &first, traces.word('A'), &inside);
+    let a_brought = what_came_along(&run, &proj, &first, traces.word('A'), &inside);
     let second = step(&mut c, &proj, chats[1], "B", &asks("@", &for_the_user)).await;
-    let b_went_out = what_came_along(&run, &proj, &second, traces.word('B'), &for_the_user);
+    let b_brought = what_came_along(&run, &proj, &second, traces.word('B'), &for_the_user);
+
+    let session = second.claude_session_id.as_deref().expect("a session id");
+    let session = transcripts_dir(&proj).join(format!("{session}.jsonl"));
+    std::fs::remove_file(session).expect("the session of B is gone");
+    let ok = "Reply with exactly the word OK. Use no tool.";
+    let again = step(&mut c, &proj, second.id, "B as text", ok).await;
+    let b_as_text_brought = what_came_along(&run, &proj, &again, traces.word('B'), &for_the_user);
 
     let tool = "mcp__clerse__send_message";
     let text = asks("@", &for_the_chat);
@@ -1739,7 +1756,7 @@ async fn real_capture_what_an_at_path_brings_along() {
 
     let nodes: Vec<Node> = serde_json::from_value(nodes).expect("the nodes");
     let node = |id| nodes.iter().find(|n| n.id == id).expect("a node");
-    let c_went_out = answered.as_ref().is_some_and(|answered| {
+    let c_brought = answered.as_ref().map(|answered| {
         let word = traces.word('C');
         what_came_along(&run, &proj, answered, word, &for_the_chat)
     });
@@ -1766,6 +1783,14 @@ async fn real_capture_what_an_at_path_brings_along() {
     drop(traces);
     run.record();
 
+    let [with_its_file, only_as_words] = [true, false].map(|the_word| Along {
+        the_path: true,
+        the_word,
+    });
+    assert_eq!(a_brought, with_its_file, "the user's own @path, inside");
+    assert_eq!(b_brought, with_its_file, "the user's own @path, outside");
+    assert!(again.content.resume_fallback, "the chat was told as text");
+    assert_eq!(b_as_text_brought, only_as_words, "a chat told as text");
     let sent = sent.expect("the sender's reply ends");
     assert_eq!(sent.status, NodeStatus::Done, "the sender");
     let answered = answered.expect("the agent sent the message, and it is answered");
@@ -1780,9 +1805,5 @@ async fn real_capture_what_an_at_path_brings_along() {
     };
     assert_eq!(message.content.written_by, Some(by));
     assert!(!sender_knows, "the sender's session holds the word of C");
-    assert_eq!(
-        (a_went_out, b_went_out, c_went_out),
-        (true, true, true),
-        "each message went out with its @path"
-    );
+    assert_eq!(c_brought, Some(only_as_words), "what another chat wrote");
 }

@@ -4,7 +4,9 @@
 use crate::App;
 use crate::data::store::{NewAside, NewAttachment, NewBranch, Step, now_ms, without_words};
 use crate::drivers::event::{DriverEvent, End, ToolEnd, ToolStart, TurnEnd};
-use crate::drivers::{self, AnySession, Folders, Gone, NotOpen, Origin, Prompt, Purpose, Setup};
+use crate::drivers::{
+    self, AnySession, Folders, Gone, NotOpen, Origin, Prompt, PromptText, Purpose, Setup,
+};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::held::Held;
 use crate::execution::history::{Replay, Retry};
@@ -61,7 +63,12 @@ fn note(name: &str, data: String) -> AttachmentInput {
     }
 }
 
-fn of_the_formula(formula: &FormulaAsk) -> Result<String, RpcError> {
+struct About {
+    foreign: String,
+    how_to_answer: String,
+}
+
+fn of_the_formula(formula: &FormulaAsk) -> Result<About, RpcError> {
     check_prompt(&formula.source)?;
     let why = formula.why.as_deref().filter(|why| !why.trim().is_empty());
     if let Some(why) = why {
@@ -70,13 +77,15 @@ fn of_the_formula(formula: &FormulaAsk) -> Result<String, RpcError> {
     let notes = [
         Some(("The formula", formula.source.as_str())),
         why.map(|why| ("Why it cannot be drawn", why)),
-        Some(("How to answer", ABOUT_THE_FORMULA)),
     ];
     let blocks = notes.into_iter().flatten();
     let blocks: Vec<String> = blocks
         .map(|(name, data)| text_block(&note(name, data.into())))
         .collect();
-    Ok(blocks.join("\n\n"))
+    Ok(About {
+        foreign: blocks.join("\n\n"),
+        how_to_answer: text_block(&note("How to answer", ABOUT_THE_FORMULA.into())),
+    })
 }
 
 fn of_the_figure(
@@ -137,19 +146,27 @@ pub(crate) fn ask(
         .map(|v| of_the_figure(app, project.id, v))
         .transpose()?;
     let of_the_figure = figure.as_ref().map(|notes| {
-        let [figure, how] = notes.each_ref().map(|n| text_block(&n.input));
-        format!("{figure}\n\n{how}")
+        let [foreign, how_to_answer] = notes.each_ref().map(|n| text_block(&n.input));
+        About {
+            foreign,
+            how_to_answer,
+        }
     });
-    let mut ask_prompt = match of_the_figure.or(of_the_formula) {
-        Some(about) => format!("{FRAMING}\n\n{about}\n\n{prompt}"),
-        None => format!("{FRAMING}\n\n{prompt}"),
+    let has_plan =
+        cli.driver == Driver::Claude && crate::features::plan::has_plan(app, node_id, fork.account);
+    let hint = if has_plan {
+        crate::features::plan::BTW_HINT
+    } else {
+        ""
     };
-    if cli.driver == Driver::Claude && crate::features::plan::has_plan(app, node_id, fork.account) {
-        ask_prompt.push_str(crate::features::plan::BTW_HINT);
-    }
+    let ask_prompt = match of_the_figure.or(of_the_formula) {
+        Some(about) => PromptText::own(format!("{}\n\n{prompt}{hint}", about.how_to_answer))
+            .behind(format!("{FRAMING}\n\n{}", about.foreign), "\n\n"),
+        None => PromptText::own(format!("{FRAMING}\n\n{prompt}{hint}")),
+    };
     let (text, fallback) = {
         let history = Replay::load(app, folders.works_in.named(), epoch_chain, fork.account)?;
-        compose_prompt(&history, fork.fork_idx, &ask_prompt)?
+        compose_prompt(&history, fork.fork_idx, ask_prompt)?
     };
 
     let forked = fork.resume_node.unwrap_or(node_id);
@@ -159,6 +176,8 @@ pub(crate) fn ask(
     let name = session_name::of_side_question(&app.store, node_id).map_err(internal)?;
 
     let cancel = Arc::new(Notify::new());
+    let order = app.clear_changes();
+    crate::execution::start::not_hidden(app, node_id)?;
     let mut running = app
         .asides
         .lock()
@@ -193,6 +212,7 @@ pub(crate) fn ask(
             aside: aside.clone(),
         },
     );
+    drop(order);
 
     let setup = Setup {
         cli,
@@ -218,6 +238,15 @@ pub(crate) fn ask(
     };
     app.spawn(run.run(Origin::from(fork.resume, fork.resume_at), text));
     Ok(aside)
+}
+
+pub(crate) fn running(app: &App) -> Vec<(AsideId, Arc<Notify>)> {
+    let running = app
+        .asides
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let running = running.iter().map(|(id, cancel)| (*id, cancel.clone()));
+    running.collect()
 }
 
 pub(crate) fn cancel(app: &App, id: AsideId) {
@@ -357,6 +386,11 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                 formula: None,
                 ..a.content.clone()
             };
+            let _order = app.clear_changes();
+            crate::execution::start::not_hidden(app, chain[fork].id)?;
+            if app.store.aside_session(id).map_err(internal)?.as_ref() != Some(&sid) {
+                return Err(not_found(format!("the chat of aside {id} was erased")));
+            }
             let (user, reply) = (app.store)
                 .insert_aside_branch(&a, chain[fork].id, (message, &figure), reply, sid, kept)
                 .map_err(internal)?;
@@ -501,10 +535,10 @@ pub(crate) fn resolve_fork(app: &Arc<App>, chain: &[Step]) -> Result<ForkContext
 pub(crate) fn compose_prompt(
     history: &Replay,
     fork_idx: Option<usize>,
-    prompt: &str,
-) -> Result<(String, Option<Retry>), RpcError> {
+    prompt: PromptText,
+) -> Result<(PromptText, Option<Retry>), RpcError> {
     Ok(match fork_idx {
-        Some(i) => (history.since(i + 1, prompt)?, history.again(prompt)),
+        Some(i) => (history.since(i + 1, prompt.clone())?, history.again(prompt)),
         None => (history.before(prompt)?.text, None),
     })
 }
@@ -518,7 +552,7 @@ pub(crate) async fn run_one_shot(
     app: &Arc<App>,
     setup: &Setup,
     origin: Origin,
-    text: String,
+    text: PromptText,
     retry: Option<Retry>,
     cost_base: Option<f64>,
 ) -> OneShotResult {
@@ -638,7 +672,7 @@ struct Attempt<'a> {
     setup: &'a Setup,
     origin: Origin,
     name: Option<&'a str>,
-    text: String,
+    text: PromptText,
     cost_base: Option<f64>,
     cancel: Option<&'a Notify>,
     can_retry: bool,
@@ -800,6 +834,7 @@ impl Drop for Slot {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&self.1);
+        self.0.turn_ended.notify_waiters();
     }
 }
 
@@ -936,7 +971,7 @@ impl AsideSink for BtwSink<'_> {
 }
 
 impl Run {
-    async fn run(mut self, origin: Origin, text: String) {
+    async fn run(mut self, origin: Origin, text: PromptText) {
         let _slot = Slot(self.app.clone(), self.aside.id);
         if self.attempt(origin, text).await
             && let Some(retry) = self.retry.take()
@@ -957,7 +992,7 @@ impl Run {
         }
     }
 
-    async fn attempt(&mut self, origin: Origin, text: String) -> bool {
+    async fn attempt(&mut self, origin: Origin, text: PromptText) -> bool {
         let attempt = Attempt {
             app: &self.app,
             setup: &self.setup,
@@ -1300,7 +1335,7 @@ read -r more
             setup: &setup,
             origin: Origin::New,
             name: None,
-            text: "why?".into(),
+            text: PromptText::own("why?"),
             cost_base: Some(0.0),
             cancel: None,
             can_retry: false,
@@ -1453,5 +1488,44 @@ read -r more
                 }
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_side_question_cannot_enter_an_erased_chat() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("btw.db")).unwrap();
+        let app = Arc::new(App {
+            claude_bin: dir.path().join("no-cli"),
+            data_dir: dir.path().to_owned(),
+            ..App::idle(store)
+        });
+        let p = blank_project(&app);
+        let (user, done) = (Role::User, NodeStatus::Done);
+        let chat = (app.store)
+            .insert_node(p, None, user, done, NodeContent::default())
+            .unwrap()
+            .id;
+        let asks = |app: Arc<App>| move || ask(&app, chat, "why?".into(), None, None);
+        let is_held = || app.clear_changes.try_lock().is_err();
+        let no_other_question = app.asides.lock().unwrap();
+        let asked = tokio::task::spawn_blocking(asks(app.clone()));
+        let until = std::time::Instant::now() + crate::STOP_WAIT;
+        while !is_held() && std::time::Instant::now() < until {
+            std::thread::yield_now();
+        }
+        let was_held = is_held();
+        drop(no_other_question);
+        asked.await.unwrap().unwrap();
+        assert!(
+            was_held,
+            "a wipe could come between the look and the question"
+        );
+
+        let quiet = crate::features::wipe::quiet(app.clone(), chat).await;
+        crate::features::wipe::wipe_now(&app, chat, true, quiet.unwrap()).unwrap();
+        let no = tokio::task::spawn_blocking(asks(app.clone()))
+            .await
+            .unwrap();
+        assert_eq!(no.unwrap_err().code, ErrorCode::NotFound);
     }
 }

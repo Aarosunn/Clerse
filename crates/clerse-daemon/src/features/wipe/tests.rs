@@ -27,7 +27,9 @@ fn chat() -> (tempfile::TempDir, Arc<App>, [NodeId; 2]) {
 #[test]
 fn undo_is_refused_while_a_reply_starts_in_the_new_chat() {
     let (_dir, app, [head, _]) = chat();
-    let Wiped { wipe_id, heir_id } = wipe(&app, head, true).unwrap();
+    let Wiped {
+        wipe_id, heir_id, ..
+    } = wipe(&app, head, true).unwrap();
     let slot = app.claim_turn(Some(heir_id), 1).unwrap();
     assert_eq!(unwipe(&app, wipe_id).unwrap_err().code, ErrorCode::Busy);
     assert_eq!(list(&app).unwrap().len(), 1);
@@ -548,4 +550,145 @@ fn the_files_go_from_the_login_folder_the_session_ran_with() {
     assert!(!file.exists());
     assert_eq!(d.left(FIRST), WHOLE, "of another login");
     assert_eq!(d.in_the_trash(), [format!("{FIRST}.jsonl")]);
+}
+
+fn is_told_to_stop(slot: &crate::TurnSlot) -> bool {
+    crate::execution::turn::stop_pending(&slot.cancel)
+}
+
+#[tokio::test]
+async fn wipe_now_stops_helpers_not_a_new_reply() {
+    let (_dir, app, [head, reply]) = chat();
+    let auto = Starts::Branch(PermissionMode::Auto);
+    let project = app.store.get_node(head).unwrap().unwrap().project_id;
+    let branch = (app.store).insert_draft(None, project, Some(reply), Default::default(), auto);
+    let branch = branch.unwrap().id;
+    let helper = |of| app.add_turn(&mut app.turns(), None, Some(of));
+    let [ours, the_branchs] = [reply, branch].map(helper);
+    let asked = app.store.insert_aside(project, Some(reply), None, "q");
+    let (asked, stops) = (asked.unwrap().id, Arc::new(tokio::sync::Notify::new()));
+    app.asides.lock().unwrap().insert(asked, stops.clone());
+
+    let mut waits = Box::pin(quiet(app.clone(), head));
+    let stopped = async {
+        while !is_told_to_stop(&ours) {
+            tokio::select! {
+                biased;
+                _ = &mut waits => panic!("a helper still works"),
+                () = tokio::task::yield_now() => {}
+            }
+        }
+    };
+    tokio::time::timeout(crate::STOP_WAIT, stopped)
+        .await
+        .unwrap();
+    assert!(crate::execution::turn::stop_pending(&stops));
+    drop(ours);
+    app.asides.lock().unwrap().remove(&asked);
+    app.turn_ended.notify_waiters();
+    let is_quiet = waits.await.unwrap();
+    assert!(!is_told_to_stop(&the_branchs));
+
+    let new_reply = app.claim_turn(Some(head), 9).unwrap();
+    let no = wipe_now(&app, head, true, is_quiet).err().unwrap();
+    assert_eq!(no.code, ErrorCode::Busy);
+    assert!(!is_told_to_stop(&new_reply));
+    assert!(quiet(app.clone(), head).await.is_err(), "it still runs");
+    assert!(!is_told_to_stop(&new_reply));
+    drop(new_reply);
+
+    let is_quiet = quiet(app.clone(), head).await.unwrap();
+    let late = helper(reply);
+    let no = wipe_now(&app, head, true, is_quiet).err().unwrap();
+    assert_eq!(no.code, ErrorCode::Busy);
+    assert!(!app.store.is_hidden(head).unwrap());
+    drop(late);
+    let is_quiet = quiet(app.clone(), head).await.unwrap();
+    wipe_now(&app, head, true, is_quiet).unwrap();
+    assert!(app.store.is_hidden(head).unwrap());
+}
+
+#[tokio::test]
+async fn a_side_question_stopped_before_its_session_has_a_name_counts_as_left() {
+    for (session, left) in [(None, 1), (Some("s"), 0)] {
+        let d = Disk::new();
+        let [head, reply] = d.chat(FIRST);
+        d.write(FIRST);
+        let asked = d.app.store.insert_aside(d.project, Some(reply), None, "q");
+        let asked = asked.unwrap().id;
+        if let Some(session) = session {
+            d.app.store.set_aside_session(asked, session).unwrap();
+        }
+        let stops = Arc::new(tokio::sync::Notify::new());
+        d.app.asides.lock().unwrap().insert(asked, stops.clone());
+        let ends = async {
+            stops.notified().await;
+            d.app.asides.lock().unwrap().remove(&asked);
+            d.app.turn_ended.notify_waiters();
+        };
+        let (is_quiet, ()) = tokio::join!(quiet(d.app.clone(), head), ends);
+        d.run("UPDATE asides SET claude_session_id = NULL");
+        let rest = wipe_now(&d.app, head, true, is_quiet.unwrap()).unwrap();
+        let erased = finish_now(d.app.clone(), rest).await.erased.unwrap();
+        assert_eq!((erased.sessions_trashed, erased.sessions_left), (1, left));
+    }
+}
+
+#[tokio::test]
+async fn a_session_the_round_took_is_counted_by_the_disk() {
+    type Case = (&'static str, fn(&mut Disk), (u32, u32), [bool; 2]);
+    let cases: [Case; 4] = [
+        ("nothing", |_| (), (1, 0), FREE),
+        ("the round", |d| drop(d.round(now_ms())), (0, 0), FREE),
+        (
+            "a round that found no trash",
+            |d| {
+                let trash = Arc::get_mut(&mut d.app).unwrap().trash.take();
+                d.round(now_ms());
+                d.set_trash(trash);
+            },
+            (1, 0),
+            FREE,
+        ),
+        (
+            "a round that gave up",
+            |d| {
+                let [file, _] = d.parts(FIRST);
+                let real = file.with_extension("real");
+                fs::rename(&file, &real).unwrap();
+                symlink(real, file).unwrap();
+                d.round(now_ms());
+            },
+            (0, 1),
+            WHOLE,
+        ),
+    ];
+    for (what, meanwhile, counts, left) in cases {
+        let mut d = Disk::new();
+        let [head, _] = d.chat(FIRST);
+        d.write(FIRST);
+        let [other, _] = d.chat(SECOND);
+        d.write(SECOND);
+        d.wipe(other, now_ms());
+        let is_quiet = quiet(d.app.clone(), head).await.unwrap();
+        let rest = wipe_now(&d.app, head, true, is_quiet).unwrap();
+        meanwhile(&mut d);
+        let erased = finish_now(d.app.clone(), rest).await.erased.unwrap();
+        let counted = (erased.sessions_trashed, erased.sessions_left);
+        assert_eq!(counted, counts, "{what}");
+        assert_eq!(d.left(FIRST), left, "{what}");
+        assert_eq!(d.left(SECOND), WHOLE, "{what}: it waits for its day");
+    }
+}
+
+#[tokio::test]
+async fn a_session_of_another_cli_counts_as_left() {
+    let d = Disk::new();
+    let [head, _] = d.chat(FIRST);
+    d.run("UPDATE accounts SET driver = 'codex'");
+    let is_quiet = quiet(d.app.clone(), head).await.unwrap();
+    let rest = wipe_now(&d.app, head, true, is_quiet).unwrap();
+    let erased = finish_now(d.app.clone(), rest).await.erased.unwrap();
+    assert_eq!((erased.sessions_trashed, erased.sessions_left), (0, 1));
+    assert_eq!(d.listed(), vec![]);
 }

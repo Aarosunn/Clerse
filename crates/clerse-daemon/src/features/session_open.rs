@@ -1,10 +1,11 @@
+use super::session_files::folders;
 use super::session_messages::{SessionMessages, SessionRead, read_session_messages};
 use super::{accounts, canvas_chats, transcripts};
 use crate::App;
 use crate::data::store::Opened;
 use crate::errors::{bad_request, internal, not_found};
 use clerse_protocol::{AccountId, Driver, ProjectId, RpcError, SessionOpened};
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -14,6 +15,7 @@ pub(crate) enum Found {
         project: ProjectId,
         account: AccountId,
         session: String,
+        repos: Option<Vec<String>>,
         read: SessionMessages,
     },
 }
@@ -24,9 +26,7 @@ pub(crate) async fn find(
     account: AccountId,
     session: &str,
 ) -> Result<Found, RpcError> {
-    let folder = (app.store.get_project(project).map_err(internal)?)
-        .ok_or_else(|| not_found(format!("no project {project}")))?
-        .path;
+    let folders = folders(app, project)?;
     let login = accounts::row(app, account)?;
     if login.driver != Driver::Claude {
         return Err(bad_request("only a session of Claude Code can be opened"));
@@ -38,20 +38,29 @@ pub(crate) async fn find(
     }
     let projects = transcripts::projects_dir(&app.transcripts_dir, login.config_dir.as_deref());
     let id = session.clone();
-    let read = move || read_session_messages(&projects, Path::new(&folder), &id, None);
+    let read = move || {
+        let mut tries = folders.into_iter().map(|ran| {
+            let read = read_session_messages(&projects, Path::new(&ran.folder), &id, None)?;
+            Ok::<_, io::Error>((read, ran.repos))
+        });
+        let is_elsewhere = |e: &io::Error| e.kind() == ErrorKind::NotFound;
+        let found = tries.find(|tried| !tried.as_ref().is_err_and(is_elsewhere));
+        found.unwrap_or_else(|| Err(ErrorKind::NotFound.into()))
+    };
     let read = tokio::task::spawn_blocking(read).await.map_err(internal)?;
     let read = read.map_err(|e| match e.kind() {
         ErrorKind::NotFound => not_found(format!("the file of this session is not there: {e}")),
         _ => internal(format!("the file of this session could not be read: {e}")),
     })?;
     match read {
-        SessionRead::Messages(read) => Ok(Found::Read {
+        (SessionRead::Messages(read), repos) => Ok(Found::Read {
             project,
             account,
             session,
+            repos,
             read,
         }),
-        SessionRead::AfterNotInChat => Err(internal("the whole session was asked for")),
+        (SessionRead::AfterNotInChat, _) => Err(internal("the whole session was asked for")),
     }
 }
 
@@ -62,10 +71,13 @@ pub(crate) fn open(app: &Arc<App>, found: Found) -> Result<SessionOpened, RpcErr
             project,
             account,
             session,
+            repos,
             read,
         } => {
-            let store =
-                || (app.store).open_session(project, account, &session, read.name, read.new);
+            let store = || {
+                let (title, messages) = (read.name, read.new);
+                (app.store).open_session(project, account, &session, repos, title, messages)
+            };
             canvas_chats::open_session(app, project, &session, store)?
         }
     };

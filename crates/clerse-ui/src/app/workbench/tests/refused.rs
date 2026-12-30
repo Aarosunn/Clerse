@@ -212,10 +212,13 @@ fn a_list_that_opens_over_the_line_stops_its_time(cx: &mut TestAppContext) {
     assert_eq!(calm(&wb, cx), NO_FOLDERS);
     wb.update_in(cx, |t, _, cx| {
         let files = vec!["src/a.rs".to_string()];
-        let truncated = false;
         t.slash.blur();
         t.slash.update("@", 1, &[], 1);
-        (t.slash).offer_files("", clerse_protocol::ProjectFiles { files, truncated });
+        let files = clerse_protocol::ProjectFiles {
+            files,
+            ..Default::default()
+        };
+        t.slash.offer_files("", files);
         t.sync(cx);
     });
     assert_eq!(told(&wb, cx), None, "the list is over it");

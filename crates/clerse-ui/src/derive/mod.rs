@@ -1044,6 +1044,7 @@ use kept::{Clock, Made};
 pub use kept::{Scope, Windows};
 pub use lacks::{Lack, lacks, not_with};
 use parse_cache::{parsed, sweep_parsed, written_by_you};
+use repos::RanIn;
 pub(crate) use repos::gone_words;
 pub use shells::command_line;
 pub(crate) use shells::{run_time, shell_ran, shell_word, tool_run_time};

@@ -1115,11 +1115,12 @@ fn a_chats_slash_commands_are_read_once_by_its_root_and_kept_fresh_by_events() {
 #[test]
 fn project_files_are_asked_for_the_current_project_and_the_answer_is_taken_once_with_its_letters() {
     let mut m = model();
-    let ask = m.files_request("cr").expect("a project is open");
+    let ask = m.files_request("cr", Some(1)).expect("a project is open");
     assert_eq!(
         ask,
         Call::ProjectFiles {
             project_id: 1,
+            node_id: Some(1),
             query: "cr".into(),
             limit: Some(50)
         }
@@ -1132,6 +1133,7 @@ fn project_files_are_asked_for_the_current_project_and_the_answer_is_taken_once_
     let answer = |files: &[&str], truncated| clerse_protocol::ProjectFiles {
         files: files.iter().map(ToString::to_string).collect(),
         truncated,
+        ..Default::default()
     };
     assert_eq!(
         m.take_files_answer(),
@@ -1140,24 +1142,29 @@ fn project_files_are_asked_for_the_current_project_and_the_answer_is_taken_once_
     assert_eq!(m.take_files_answer(), None, "once");
     let other = Call::ProjectFiles {
         project_id: 9,
+        node_id: None,
         query: "x".into(),
         limit: None,
     };
     m.on_response(&other, Ok(json!({"files": ["x"]})));
     assert_eq!(m.take_files_answer(), None);
-    assert_eq!(Model::new("/w").files_request("a"), None, "no project yet");
+    assert_eq!(
+        Model::new("/w").files_request("a", None),
+        None,
+        "no project yet"
+    );
 }
 
 #[test]
 fn a_stale_project_files_answer_never_replaces_the_latest_querys() {
     let mut m = model();
-    let c = m.files_request("c").unwrap();
-    let cr = m.files_request("cr").unwrap();
+    let c = m.files_request("c", Some(1)).unwrap();
+    let cr = m.files_request("cr", Some(1)).unwrap();
     m.on_response(&cr, Ok(json!({"files": ["crates/a.rs"]})));
     m.on_response(&c, Ok(json!({"files": ["Cargo.toml"]})));
     let answer = clerse_protocol::ProjectFiles {
         files: vec!["crates/a.rs".into()],
-        truncated: false,
+        ..Default::default()
     };
     assert_eq!(m.take_files_answer(), Some(("cr".into(), answer)));
 }

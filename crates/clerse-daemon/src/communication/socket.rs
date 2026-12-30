@@ -764,11 +764,12 @@ fn answer(
         }
         Call::ProjectFiles {
             project_id,
+            node_id,
             query,
             limit,
         } => {
             spawn_async_response(app, id, late, async move {
-                files::list(&app_c, project_id, query, limit)
+                files::list(&app_c, project_id, node_id, query, limit)
                     .await
                     .and_then(to_value)
             });
@@ -804,6 +805,15 @@ fn answer(
         Call::ChatWipe {
             node_id,
             keep_window,
+            now: true,
+        } => {
+            wipe_now(app, Answer::to(id, late), node_id, keep_window);
+            None
+        }
+        Call::ChatWipe {
+            node_id,
+            keep_window,
+            now: false,
         } => {
             let look = wipe::look(app.clone(), node_id);
             spawn_late(app, id, late, look, move |app, ()| {
@@ -873,6 +883,27 @@ fn repos_changed(
             outcome: Outcome::Error(e),
         }),
     }
+}
+
+fn wipe_now(app: &Arc<App>, mut answer: Answer, node: NodeId, keep_window: bool) {
+    let app_c = app.clone();
+    app.spawn(async move {
+        let quiet = wipe::quiet(app_c.clone(), node).await;
+        answer.send_or_go_on(move |answer| {
+            match quiet.and_then(|quiet| wipe::wipe_now(&app_c, node, keep_window, quiet)) {
+                Ok(rest) => {
+                    let mut answer = answer();
+                    let finished = wipe::finish_now(app_c.clone(), rest);
+                    app_c.spawn(async move {
+                        let wiped = finished.await;
+                        answer.send(move || to_value(wiped));
+                    });
+                }
+                Err(e) => return Some(Err(e)),
+            }
+            None
+        });
+    });
 }
 
 fn say_repos(

@@ -21,6 +21,7 @@ fn wipe(node_id: NodeId) -> Call {
     Call::ChatWipe {
         node_id,
         keep_window: true,
+        now: false,
     }
 }
 
