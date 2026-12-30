@@ -748,7 +748,7 @@ Before, every new process copied the session. So the terminal listed old copies,
 - A wipe is refused while a reply runs in the window, while an agent or a command the window started still works, and while another program has one of its Claude sessions open. If that cannot be told, the wipe goes on. What a branch started does not count: the branch stays. Nor do agents started with `spawn_agent`, or what these started: the wipe ends them (2026-12-29, ADR 0042).
 - One event, `chat_wiped`, tells of both directions. It holds numbers only, for it goes into the event log, which must not keep a word of the chat.
 - The wipe changes stored layouts, so it raises their revision like `canvas.set`: a window with an old layout gets `conflict` and cannot write the old number back.
-- **Clients hear of the cards.** `view.update` replaces a card's whole item, so an app that has not heard of a wipe would write the old one back. A wipe, its Undo and a `/clear` that binds cards send `view_updated` for each card they changed (`views::announce`). Where the item changed, they count as an edit of it (`Store::view_changes`), so an edit already on its way with the old item gets `conflict`. A Progress card is refused like a figure to a window that never read it.
+- **Clients hear of the cards.** `view.update` replaces a card's whole item, so an app that has not heard of a wipe would write the old one back. A wipe, its Undo and a `/clear` that binds cards send `view_updated` for each card they changed (`views::announce`). Where the item changed, they count as an edit of it (`Store::view_changes`), so an edit already on its way with the old item gets `conflict`. A Progress card is refused like a figure to a window that never read it. A wipe and its Undo also tell each card that shows a call or a plan of the chat's messages, wherever it stands: its row stays the same, so this is no edit, but `calls` and `plan` are filled only while the message is hidden (`cards_showing`, 2026-12-30).
 
 **Without its window** (2026-12-30). Whoever wipes other chats by name (`/wipe NAME`) must not find an empty window for each. `chat.wipe` with `keep_window` = false leaves the heir only if something needs it: a visible branch, a chat cut loose from the window, or a card, also a deleted one, for Undo of its deletion would put it on a chat nobody sees.
 - **Otherwise nothing moves.** The chat is only hidden and keeps its settings, repos, pin and place. The heir is an empty hidden row, for `wipes.heir_id` needs one. The setting `window:<heir>/no_window` tells it from an heir the user deleted: `node.restore` refuses it, and Undo only has to show the chat again.
@@ -799,3 +799,20 @@ Before, every new process copied the session. So the terminal listed old copies,
 **Known limit.** A Progress card in a living chat can lose its steps when the chat later comes to a reply whose plan was inherited from an erased message.
 
 **Open, for the owner.** What Claude may still know of a wiped chat in its branches: their sessions are copies that hold the talk up to the point they were made. Nothing is decided.
+
+## ADR 0050: Terminals on the canvas, their shells in a process of their own
+2026-12-30 · accepted (owner, 2026-12-28 and 2026-12-29; what the owner did not decide is marked **[C]** in the page). Changes SPEC §1 ("not a terminal") and takes the terminal off SPEC §9. Adds to ADR 0009, 0021, 0040 and 0049. The whole design: `TERMINAL.md`. Not built.
+
+**Why.** The owner wants a terminal beside the chats that keeps running when Clerse closes, "like how a multiplexer like herdr or tmux keeps things running". Clerse is still no replacement for a terminal program.
+
+- **A process of its own holds the shells:** `clerse-shells`, one for each data folder. The daemon starts it, and it leaves the daemon's process tree at once. So shells outlive the window, an update and a crash of the daemon, not a restart of the computer.
+- **The app talks to the daemon only,** the daemon to that process. The engine that reads what a shell prints (`libghostty-vt`) runs in the app. Raw bytes are kept, the last 2 MB of each shell, with the modes that held before them.
+- **ADR 0009:** neither the guard nor the end of a CLI's process tree reaches the shells. They are the user's, and Clerse ends one only when its card is closed.
+- **ADR 0040, the user's side:** these shells do not hang below the daemon, so `clerse` typed there is let in.
+- **ADR 0040, the agents' side:** the process lets in only the one that holds the data folder's lock, the daemon. So an agent's command cannot type into the user's shell the plain way. As there, a hostile program of the same user is not stopped; the page lists its ways.
+- **ADR 0021:** what is typed and shown is never stored or logged, for it may be a password. It is the answer to a call, never an event. Stored are the folder, the place and the user's own name for a card.
+- **ADR 0049:** terminals belong to the section, so a `/wipe` hands them to the heir.
+- **Agents** read nothing by themselves and never type. "Send to chat" and an agent's question to read come later.
+- **Old and new:** calls are only added, and shells are never ended because two versions meet.
+- **The user's login variables stay** in the shell. The rule that removes them is for the CLIs Clerse drives.
+- Rejected: shells in the daemon (each update ends them); tmux below (a second program with keys and settings of its own); the engine beside the shells (one fault in it ends them all); a key file as at the daemon's doors (an agent can read it).
