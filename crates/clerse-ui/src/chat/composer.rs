@@ -93,7 +93,6 @@ impl SentHistory {
         }
     }
 
-    /// The draft when a text that goes stood in the box.
     pub(crate) fn forget(&mut self, gone: &HashSet<String>) -> Option<String> {
         let goes = |text: &String| gone.contains(text);
         let shown = self.cursor.map(|i| {

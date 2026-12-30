@@ -1513,8 +1513,21 @@ pub(super) fn breaks_off(
     how: Break,
     now: (Vec<Node>, &[WaitingWipe], &CanvasLayout),
 ) {
+    let wipes = now.1;
     let rest = breaks_off_until_the_nodes_are_read(wb, cx, how, now);
     answers_all(wb, cx, rest);
+    tells_what_is_erased(wb, cx, wipes);
+}
+
+fn tells_what_is_erased(wb: &Entity<Workbench>, cx: &mut VisualTestContext, wipes: &[WaitingWipe]) {
+    for wiped in wipes {
+        sent_all(wb, cx);
+        let gone = RpcError::new(ErrorCode::NotFound, "no such chat");
+        answer(wb, cx, &chat(wiped.node_id), Err(gone));
+        if sent_all(wb, cx).contains(&Call::WipeList {}) {
+            list(wb, cx, wipes);
+        }
+    }
 }
 
 pub(super) fn sections_after_undo(

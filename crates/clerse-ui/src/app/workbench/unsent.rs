@@ -197,8 +197,6 @@ impl Workbench {
         }
     }
 
-    /// Empties all that [`Self::unsent`] reads of an erased chat, in memory and on the disk. What
-    /// was typed after its own `/wipe-now` is for the new chat and stays.
     pub(super) fn forget_typed(
         &mut self,
         gone: &Parts,

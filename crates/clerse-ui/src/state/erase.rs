@@ -1,6 +1,3 @@
-//! `/wipe-now` (ADR 0049): `chat_wiped` does not say whether the chat is erased or can come back.
-//! What was of the chat is noted here until that is known, and goes when it is erased.
-
 use super::wipe::{Came, Wipe};
 use super::*;
 use crate::canvas::scene::WinId;
@@ -59,7 +56,6 @@ pub(super) struct Erasing {
     erased: Vec<Erased>,
     said: Vec<(NodeId, String)>,
     to_forget: Vec<Parts>,
-    /// Said while typed text is still on the disk, and what is true once it is gone.
     typed_stays: Option<(String, String)>,
     deleted_under: HashMap<NodeId, NodeId>,
 }
@@ -81,7 +77,6 @@ impl Parts {
         !u.on_card() && u.node.is_some_and(same)
     }
 
-    /// A wiped chat cannot come back into a window that was erased after it.
     pub(crate) fn ends_wipe(&self, call: &Call) -> bool {
         match call {
             Call::ChatUnwipe { wipe_id } => self.wipes_before.contains_key(wipe_id),
