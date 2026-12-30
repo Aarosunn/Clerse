@@ -184,29 +184,18 @@ fn a_letter_stands_at_its_column_after_an_emoji_and_chinese_signs(cx: &mut TestA
 
 #[gpui::test]
 fn signs_of_one_and_of_two_columns_stand_in_one_piece(cx: &mut TestAppContext) {
-    let rows: [(&str, usize, &[(usize, usize)]); 7] = [
-        (
-            "\u{2502} \u{1f980} \u{2502}|",
-            7,
-            &[(0, 1), (2, 2), (5, 1), (6, 1)],
-        ),
-        (
-            "\u{279c} \u{4e2d}\u{6587}|",
-            7,
-            &[(0, 1), (2, 2), (4, 2), (6, 1)],
-        ),
-        (
-            "\u{e9}\u{4e2d}e\u{301}|",
-            5,
-            &[(0, 1), (1, 2), (3, 1), (4, 1)],
-        ),
-        ("\u{2764}\u{fe0f}\u{4e2d}|", 4, &[(0, 1), (1, 2), (3, 1)]),
-        ("\u{2764}\u{fe0f}\u{4e2d}|", 5, &[(0, 2), (2, 2), (4, 1)]),
-        ("\u{1f44d}\u{1f3fd}\u{4e2d}|", 7, &[(0, 4), (4, 2), (6, 1)]),
-        ("\u{1f44d}\u{1f3fd}\u{4e2d}|", 5, &[(0, 2), (2, 2), (4, 1)]),
+    let rows: [(&str, &[usize]); 7] = [
+        ("\u{2502} \u{1f980} \u{2502}|", &[1, 1, 2, 1, 1, 1]),
+        ("\u{279c} \u{4e2d}\u{6587}|", &[1, 1, 2, 2, 1]),
+        ("\u{e9}\u{4e2d}e\u{301}|", &[1, 2, 1, 1]),
+        ("\u{2764}\u{fe0f}\u{4e2d}|", &[1, 2, 1]),
+        ("\u{2764}\u{fe0f}\u{4e2d}|", &[2, 2, 1]),
+        ("\u{1f44d}\u{1f3fd}\u{4e2d}|", &[4, 2, 1]),
+        ("\u{1f44d}\u{1f3fd}\u{4e2d}|", &[2, 2, 1]),
     ];
     let (page, cx) = show(vec![], None, cx);
-    for (text, columns, signs) in rows {
+    for (text, widths) in rows {
+        let columns = widths.iter().sum();
         change(&page, cx, |page| {
             page.lines = vec![line(vec![TerminalPiece::new(3, columns, text)])];
             page.cursor = None;
@@ -214,13 +203,15 @@ fn signs_of_one_and_of_two_columns_stand_in_one_piece(cx: &mut TestAppContext) {
         let last = *letters_at(cx).last().expect("a letter");
         let want = 14. + (3 + columns - 1) as f32 * 7.8;
         assert!((last - want).abs() < 2.5, "{text}: {last}, not {want}");
-        for &(at, wide) in signs {
+        let mut at = 3;
+        for &wide in widths {
             change(&page, cx, |page| {
-                page.cursor = Some(cursor(3 + at, 0, CursorShape::Block, true));
+                page.cursor = Some(cursor(at, 0, CursorShape::Block, true));
             });
             let drawn = boxes(cx, color(CREAM));
-            let want = cell_box((3 + at) as f32, 0., wide as f32);
+            let want = cell_box(at as f32, 0., wide as f32);
             assert!(near(drawn[0], want), "{text} at {at}: {drawn:?}");
+            at += wide;
         }
     }
 }
