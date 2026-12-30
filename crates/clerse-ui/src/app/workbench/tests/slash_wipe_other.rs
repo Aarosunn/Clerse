@@ -392,6 +392,14 @@ fn own(chat: NodeId) -> Call {
     }
 }
 
+fn keeps_a_bare_wipe(wb: &Entity<Workbench>, cx: View) -> Vec<String> {
+    let kept = left(wb, cx).into_iter().filter_map(|u| match u.what {
+        What::Draft { message, .. } => Some(message.text),
+        _ => None,
+    });
+    kept.filter(|text| text.trim() == "/wipe").collect()
+}
+
 fn picks_in_the_empty_chat(cx: &mut TestAppContext) -> (Entity<Workbench>, View<'_>, Daemon) {
     let mut nodes = [
         talk(30, None, 500, "Closed long ago"),
@@ -411,6 +419,17 @@ fn picks_in_the_empty_chat(cx: &mut TestAppContext) -> (Entity<Workbench>, View<
     (wb, cx, daemon)
 }
 
+fn opens_folder_2(wb: &Entity<Workbench>, cx: View) {
+    let mut there = said(200, None, Role::User, "elsewhere");
+    there.project_id = 2;
+    opens_with(wb, cx, 2, vec![there]);
+}
+
+fn back_in_folder_1(wb: &Entity<Workbench>, cx: View, daemon: &Daemon) {
+    opens_with(wb, cx, 1, daemon.nodes.clone());
+    answer(wb, cx, &GET, Ok(json!(daemon.layout)));
+}
+
 fn opens_30(wb: &Entity<Workbench>, cx: View, daemon: &mut Daemon) {
     let node = daemon.nodes.iter_mut().find(|n| n.id == 30).unwrap();
     node.content.off_canvas = false;
@@ -422,23 +441,19 @@ fn opens_30(wb: &Entity<Workbench>, cx: View, daemon: &mut Daemon) {
 
 #[gpui::test]
 fn enter_in_a_chat_opened_after_a_pick_wipes_nothing(cx: &mut TestAppContext) {
-    for case in ["at once", "with words", "from another folder"] {
+    for (words, by_another_folder) in [("", false), ("cl", false), ("", true), ("cl", true)] {
+        let case = format!("{words:?}, by another folder: {by_another_folder}");
         let (wb, cx, mut daemon) = picks_in_the_empty_chat(cx);
-        match case {
-            "with words" => types(cx, "cl"),
-            "from another folder" => {
-                let mut there = said(200, None, Role::User, "elsewhere");
-                there.project_id = 2;
-                opens_with(&wb, cx, 2, vec![there]);
-                opens_with(&wb, cx, 1, daemon.nodes.clone());
-                answer(&wb, cx, &GET, Ok(json!(CanvasLayout::default())));
-            }
-            _ => {}
+        types(cx, words);
+        if by_another_folder {
+            opens_folder_2(&wb, cx);
+            assert_eq!(keeps_a_bare_wipe(&wb, cx), [] as [String; 0], "{case}");
+            back_in_folder_1(&wb, cx, &daemon);
         }
         opens_30(&wb, cx, &mut daemon);
-        if case == "with words" {
-            assert_eq!(box_text(&wb, cx), "/wipe cl");
-            press(cx, "backspace backspace");
+        assert_eq!(box_text(&wb, cx), format!("/wipe {words}"), "{case}");
+        for _ in words.chars() {
+            press(cx, "backspace");
         }
         press(cx, "enter");
         press(cx, "enter");
@@ -448,6 +463,34 @@ fn enter_in_a_chat_opened_after_a_pick_wipes_nothing(cx: &mut TestAppContext) {
         press(cx, "enter");
         assert_eq!(asked(&wb, cx), [own(30)], "{case}: typed by hand");
     }
+}
+
+#[gpui::test]
+fn enter_after_a_pick_wipes_nothing_when_a_new_chat_was_refused(cx: &mut TestAppContext) {
+    let (wb, cx, mut daemon) = picks_in_the_empty_chat(cx);
+    let mut new = vec![];
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| new = l.model.new_root_chat());
+    });
+    let new = new.remove(0);
+    draw(cx);
+    let typing = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.coming.typing());
+    assert!(typing.is_some());
+    assert_eq!(wb.read_with(cx, |t, _| t.composer_win), typing);
+    opens_folder_2(&wb, cx);
+    answer(
+        &wb,
+        cx,
+        &new,
+        Err(RpcError::new(ErrorCode::BadRequest, "the disk is full")),
+    );
+    assert_eq!(keeps_a_bare_wipe(&wb, cx), [] as [String; 0]);
+    back_in_folder_1(&wb, cx, &daemon);
+    opens_30(&wb, cx, &mut daemon);
+    assert_eq!(box_text(&wb, cx), "/wipe ");
+    press(cx, "enter");
+    press(cx, "enter");
+    assert_eq!(asked(&wb, cx), []);
 }
 
 #[gpui::test]
