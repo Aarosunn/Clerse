@@ -57,7 +57,16 @@ pub(super) struct Erasing {
     said: Vec<(NodeId, String)>,
     to_forget: Vec<Parts>,
     typed_stays: Option<(String, String)>,
-    deleted_under: HashMap<NodeId, NodeId>,
+    nodes_gone: HashMap<NodeId, NodeId>,
+    cards_seen: HashMap<ViewId, OwnersOfCard>,
+    asides_seen: HashMap<AsideId, OwnersOfAside>,
+}
+
+type OwnersOfCard = [Option<NodeId>; 3];
+type OwnersOfAside = (Option<NodeId>, Option<ViewId>);
+
+fn owners_of_card(v: &clerse_protocol::View) -> OwnersOfCard {
+    [v.node_id, v.linked_id, v.item.node_id]
 }
 
 impl Parts {
@@ -186,8 +195,8 @@ impl Model {
             true => HashMap::from([(head, None)]),
             false => nodes_of_window(nodes, head),
         };
-        let mut deleted = self.erasing.deleted_under.clone();
-        deleted.retain(|id, _| self.any_node(*id).is_none());
+        let mut deleted = self.erasing.nodes_gone.clone();
+        deleted.retain(|id, _| self.any_node(*id).is_none() && !self.is_waiting(*id));
         loop {
             let under = deleted.extract_if(|_, up| made.contains_key(up));
             let under: Vec<_> = under.map(|(id, _)| (id, None)).collect();
@@ -208,9 +217,13 @@ impl Model {
         let of_other_clis = |(account, session): &&(AccountId, Option<&str>)| {
             session.is_some() && cli(*account) != Driver::Claude
         };
-        let is_own = |v: &&clerse_protocol::View| {
-            of_own(v.node_id) || of_own(v.linked_id) || of_own(v.item.node_id)
-        };
+        let mut cards = self.erasing.cards_seen.clone();
+        cards.extend(self.views.iter().map(|v| (v.id, owners_of_card(v))));
+        cards.retain(|_, owners| owners.iter().any(|id| of_own(*id)));
+        let card_is_gone =
+            |id: ViewId| cards.contains_key(&id) && !self.views.iter().any(|v| v.id == id);
+        let mut asides_of = self.erasing.asides_seen.clone();
+        asides_of.retain(|_, (node, card)| of_own(*node) || card.is_some_and(card_is_gone));
         Parts {
             project,
             head,
@@ -219,8 +232,8 @@ impl Model {
                 .filter(|n| n.role == Role::User)
                 .map(|n| n.content.text.trim().to_owned())
                 .collect(),
-            cards: (self.views.iter().filter(is_own)).map(|v| v.id).collect(),
-            asides: asides().map(|a| a.id).collect(),
+            asides: asides_of.into_keys().collect(),
+            cards: cards.into_keys().collect(),
             wipes_before: self.wipes_that_left(|heir| made.contains_key(&heir)),
             sessions_of_other_clis: ran.iter().filter(of_other_clis).count() as u32,
             ran_on: ran.iter().map(|(account, _)| cli(*account)).collect(),
@@ -501,11 +514,29 @@ impl Model {
     }
 
     pub(super) fn node_deleted(&mut self, id: NodeId) {
-        let up = self.any_node(id).and_then(Node::toward_chat);
-        if let Some(window) = up.and_then(|up| self.own_line(up)) {
-            self.erasing.deleted_under.insert(id, window.head);
-        }
+        let gone = self.subtree(id);
+        self.nodes_go(self.project, |n| gone.contains(&n.id));
         self.drop_subtree(id);
+    }
+
+    pub(super) fn nodes_go(&mut self, project: Option<ProjectId>, goes: impl Fn(&Node) -> bool) {
+        let nodes = match project {
+            Some(p) if self.nodes_of != Some(p) => self.menu_nodes.get(&p),
+            _ => Some(&self.nodes),
+        };
+        let gone = nodes.into_iter().flatten().filter(|n| goes(n));
+        let gone = gone.filter_map(|n| Some((n.id, n.toward_chat()?)));
+        self.erasing.nodes_gone.extend(gone);
+    }
+
+    pub(super) fn card_seen(&mut self, v: &clerse_protocol::View) {
+        self.erasing.cards_seen.insert(v.id, owners_of_card(v));
+    }
+
+    pub(super) fn aside_seen(&mut self, a: &Aside) {
+        self.erasing
+            .asides_seen
+            .insert(a.id, (a.node_id, a.view_id));
     }
 
     fn forget_words(&mut self, gone: &Parts) {

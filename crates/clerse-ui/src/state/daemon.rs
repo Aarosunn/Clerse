@@ -734,10 +734,8 @@ impl Model {
         if first {
             self.activity.remove(&project_id);
         }
-        let listed: HashSet<NodeId> = match self.again.is_empty() {
-            true => HashSet::new(),
-            false => nodes.iter().map(|n| n.id).collect(),
-        };
+        let listed: HashSet<NodeId> = nodes.iter().map(|n| n.id).collect();
+        self.nodes_go(Some(project_id), |n| !listed.contains(&n.id));
         let listed = |of: &Of| matches!(of, Of::Chat(id, _) if listed.contains(id));
         if Some(project_id) != self.project {
             self.menu_nodes.insert(project_id, nodes);
@@ -1182,7 +1180,11 @@ impl Model {
                 self.list_nodes(*project_id, parse(value).unwrap_or_default())
             }
             Call::AsideList { project_id } if Some(*project_id) == self.project => {
-                self.asides = parse(value).unwrap_or_default();
+                self.asides = vec![];
+                for a in parse::<Vec<Aside>>(value).unwrap_or_default() {
+                    self.aside_seen(&a);
+                    self.asides.push(a);
+                }
                 self.settle_lost_asks();
                 self.formula_fixes_listed(*project_id);
                 vec![]

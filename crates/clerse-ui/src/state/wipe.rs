@@ -783,6 +783,10 @@ impl Model {
         waiting.any(|w| w.is_asked_by(call, false) || w.is_asked_by(call, true))
     }
 
+    pub(super) fn is_waiting(&self, chat: NodeId) -> bool {
+        (self.wipes.waiting.iter().flatten()).any(|w| w.chat == chat)
+    }
+
     pub(crate) fn may_come_back(&self, project: ProjectId, node: NodeId) -> bool {
         let of = |w: &Wipe| w.project == project && (w.chat..w.heir).contains(&node);
         (self.wipes.waiting.as_ref()).is_none_or(|all| all.iter().any(of))
