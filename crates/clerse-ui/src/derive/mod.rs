@@ -1049,6 +1049,7 @@ mod attachment;
 mod attempts;
 #[cfg(test)]
 mod cleared_tests;
+pub mod command;
 #[cfg(test)]
 mod compacted_tests;
 mod context;
