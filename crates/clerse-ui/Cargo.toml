@@ -54,7 +54,6 @@ async-signal = "0.2.14"
 rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
-# `malloc_trim` (`app/memory.rs`). gpui already builds it. MIT/Apache.
 libc = "0.2"
 
 [dev-dependencies]
