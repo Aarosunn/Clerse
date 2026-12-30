@@ -800,3 +800,29 @@ fn the_end_of_the_app_waits_for_the_last_call_but_not_for_ever() {
     conn.finish(Duration::from_secs(20));
     assert!(since.elapsed() < Duration::from_secs(10));
 }
+
+#[test]
+fn what_starts_in_its_own_session_leads_it_and_its_group() {
+    let mut child = in_own_session(Command::new("sleep").arg("60"))
+        .spawn()
+        .unwrap();
+    let pid = rustix::process::Pid::from_child(&child);
+    let session = rustix::process::getsid(Some(pid));
+    let group = rustix::process::getpgid(Some(pid));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!(session, Ok(pid), "ends with the terminal of the app");
+    assert_ne!(session, rustix::process::getsid(None));
+    assert_eq!(group, Ok(pid));
+}
+
+#[test]
+fn nothing_starts_when_it_gets_no_session_of_its_own() {
+    let mut leads_a_group = Command::new("true");
+    in_own_session(&mut leads_a_group).process_group(0);
+    let started = leads_a_group.spawn().map(|mut child| child.wait());
+    assert_eq!(
+        started.unwrap_err().raw_os_error(),
+        Some(rustix::io::Errno::PERM.raw_os_error())
+    );
+}
