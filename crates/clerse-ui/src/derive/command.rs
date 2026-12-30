@@ -95,6 +95,7 @@ struct Run {
     open: Open,
     expects: Expects,
     cases: usize,
+    opens_shell: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -148,6 +149,7 @@ impl Run {
             open: Open::Nothing,
             expects: Expects::Command,
             cases: 0,
+            opens_shell: false,
         }
     }
 }
@@ -364,7 +366,8 @@ impl<'a> Splitter<'a> {
 
     fn end_step(&mut self) {
         self.end_word();
-        if let Expects::ScriptOf { .. } = self.run.expects {
+        let opens_shell = std::mem::take(&mut self.run.opens_shell);
+        if opens_shell || matches!(self.run.expects, Expects::ScriptOf { .. }) {
             self.cant_tell();
         }
         if !matches!(self.run.expects, Expects::CasePattern) {
@@ -468,10 +471,14 @@ impl<'a> Splitter<'a> {
         if !word.starts_with('-') {
             return wrapped(false, operands - 1);
         }
+        self.run.opens_shell |= wrapper.opens_shell(word);
         match wrapper.after_flag(word) {
             Next::Command => wrapped(false, operands),
             Next::Value => wrapped(true, operands),
-            Next::NoCommand => Expects::ArgumentsOf(part),
+            Next::NoCommand => {
+                self.run.opens_shell = false;
+                Expects::ArgumentsOf(part)
+            }
             Next::Unknown => {
                 self.cant_tell();
                 Expects::ArgumentsOf(part)
@@ -483,6 +490,10 @@ impl<'a> Splitter<'a> {
         let script = |value| Expects::ScriptOf { part, value };
         if value {
             return script(false);
+        }
+        if name_of(self.text_of(part)).is_some_and(|shell| gives_text(&shell, word)) {
+            self.cant_tell();
+            return Expects::ArgumentsOf(part);
         }
         match word.strip_prefix("--") {
             Some("version" | "help") => return Expects::ArgumentsOf(part),
@@ -535,6 +546,10 @@ impl<'a> Splitter<'a> {
     }
 
     fn after_command(&mut self, part: usize, word: &str) -> Expects {
+        let is_for_shell = std::mem::take(&mut self.run.opens_shell);
+        if is_for_shell && as_read_by_the_shell(word).is_some_and(|read| has_shell_sign(&read)) {
+            self.cant_tell();
+        }
         let name = name_of(word).filter(|n| !RUN_BUILT_TEXT.contains(&&**n));
         let Some(name) = name.as_deref() else {
             self.cant_tell();
@@ -555,6 +570,21 @@ impl<'a> Splitter<'a> {
             Expects::ArgumentsOf(part)
         }
     }
+}
+
+pub(super) fn gives_text(shell: &str, flag: &str) -> bool {
+    shell == "fish"
+        && match flag.strip_prefix("--") {
+            Some(long) => {
+                let name = long.split_once('=').map_or(long, |(name, _)| name);
+                matches!(name, "command" | "init-command")
+            }
+            None => flag.starts_with('-') && flag.contains('C'),
+        }
+}
+
+fn has_shell_sign(word: &str) -> bool {
+    word.contains(|c: char| c.is_whitespace() || "|&;<>()$`\\\"'#!=".contains(c))
 }
 
 fn is_name(text: &str) -> bool {

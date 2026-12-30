@@ -3,6 +3,7 @@ pub(in crate::derive) struct Wrapper {
     plain: &'static str,
     pub(in crate::derive) with_value: &'static str,
     without_command: &'static str,
+    opens_shell: &'static str,
     pub(super) operands: usize,
 }
 
@@ -19,17 +20,19 @@ const fn wrapper(name: &'static str) -> Wrapper {
         plain: "",
         with_value: "",
         without_command: "",
+        opens_shell: "",
         operands: 0,
     }
 }
 
 static WRAPPERS: [Wrapper; 10] = [
     Wrapper {
-        plain: "A B b E H i k N n P S s askpass bell background preserve-env set-home login \
-                reset-timestamp no-update non-interactive preserve-groups stdin shell",
+        plain: "A B b E H k N n P S askpass bell background preserve-env set-home \
+                reset-timestamp no-update non-interactive preserve-groups stdin",
         with_value: "C D g p R r T t U u close-from chdir group prompt chroot role \
                      command-timeout type other-user user host",
         without_command: "e K l V v edit remove-timestamp list validate",
+        opens_shell: "s i shell login",
         ..wrapper("sudo")
     },
     Wrapper {
@@ -81,9 +84,22 @@ pub(in crate::derive) fn named(name: &str) -> Option<&'static Wrapper> {
     WRAPPERS.iter().find(|w| w.name == name)
 }
 
+fn has(flags: &str, flag: &str) -> bool {
+    flags.split_whitespace().any(|f| f == flag)
+}
+
 impl Wrapper {
+    pub(super) fn opens_shell(&self, flag: &str) -> bool {
+        if let Some(long) = flag.strip_prefix("--") {
+            return has(self.opens_shell, long);
+        }
+        let letters = flag[1..].split_inclusive(|_| true);
+        let mut before_value = letters.take_while(|letter| !has(self.with_value, letter));
+        before_value.any(|letter| has(self.opens_shell, letter))
+    }
+
     pub(super) fn after_flag(&self, flag: &str) -> Next {
-        let has = |flags: &str, flag: &str| flags.split_whitespace().any(|f| f == flag);
+        let is_plain = |flag| has(self.plain, flag) || has(self.opens_shell, flag);
         if let Some(long) = flag.strip_prefix("--") {
             let (name, value) = match long.split_once('=') {
                 Some((name, value)) => (name, Some(value)),
@@ -94,7 +110,7 @@ impl Wrapper {
                 "help" | "version" => Next::NoCommand,
                 name if name.len() == 1 => Next::Unknown,
                 name if has(self.with_value, name) && value.is_none() => Next::Value,
-                name if has(self.with_value, name) || has(self.plain, name) => Next::Command,
+                name if has(self.with_value, name) || is_plain(name) => Next::Command,
                 name if has(self.without_command, name) => Next::NoCommand,
                 _ => Next::Unknown,
             };
@@ -102,7 +118,7 @@ impl Wrapper {
         let mut letters = flag[1..].split_inclusive(|_| true);
         while let Some(letter) = letters.next() {
             match letter {
-                _ if has(self.plain, letter) => {}
+                _ if is_plain(letter) => {}
                 _ if has(self.with_value, letter) && letters.next().is_none() => {
                     return Next::Value;
                 }
