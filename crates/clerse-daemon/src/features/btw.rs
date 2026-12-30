@@ -159,6 +159,8 @@ pub(crate) fn ask(
     let name = session_name::of_side_question(&app.store, node_id).map_err(internal)?;
 
     let cancel = Arc::new(Notify::new());
+    let order = app.clear_changes();
+    crate::execution::start::not_hidden(app, node_id)?;
     let mut running = app
         .asides
         .lock()
@@ -193,6 +195,7 @@ pub(crate) fn ask(
             aside: aside.clone(),
         },
     );
+    drop(order);
 
     let setup = Setup {
         cli,
@@ -366,6 +369,11 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                 formula: None,
                 ..a.content.clone()
             };
+            let _order = app.clear_changes();
+            crate::execution::start::not_hidden(app, chain[fork].id)?;
+            if app.store.aside_session(id).map_err(internal)?.as_ref() != Some(&sid) {
+                return Err(not_found(format!("the chat of aside {id} was erased")));
+            }
             let (user, reply) = (app.store)
                 .insert_aside_branch(&a, chain[fork].id, (message, &figure), reply, sid, kept)
                 .map_err(internal)?;
@@ -1463,5 +1471,44 @@ read -r more
                 }
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_side_question_cannot_enter_an_erased_chat() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("btw.db")).unwrap();
+        let app = Arc::new(App {
+            claude_bin: dir.path().join("no-cli"),
+            data_dir: dir.path().to_owned(),
+            ..App::idle(store)
+        });
+        let p = blank_project(&app);
+        let (user, done) = (Role::User, NodeStatus::Done);
+        let chat = (app.store)
+            .insert_node(p, None, user, done, NodeContent::default())
+            .unwrap()
+            .id;
+        let asks = |app: Arc<App>| move || ask(&app, chat, "why?".into(), None, None);
+        let is_held = || app.clear_changes.try_lock().is_err();
+        let no_other_question = app.asides.lock().unwrap();
+        let asked = tokio::task::spawn_blocking(asks(app.clone()));
+        let until = std::time::Instant::now() + crate::STOP_WAIT;
+        while !is_held() && std::time::Instant::now() < until {
+            std::thread::yield_now();
+        }
+        let was_held = is_held();
+        drop(no_other_question);
+        asked.await.unwrap().unwrap();
+        assert!(
+            was_held,
+            "a wipe could come between the look and the question"
+        );
+
+        let quiet = crate::features::wipe::quiet(app.clone(), chat).await;
+        crate::features::wipe::wipe_now(&app, chat, true, quiet.unwrap()).unwrap();
+        let no = tokio::task::spawn_blocking(asks(app.clone()))
+            .await
+            .unwrap();
+        assert_eq!(no.unwrap_err().code, ErrorCode::NotFound);
     }
 }
