@@ -1,4 +1,4 @@
-use super::super::tests::{model, node};
+use super::super::tests::{model, node, project};
 use super::*;
 use serde_json::json;
 
@@ -32,7 +32,7 @@ fn the_daemon_hears_once_which_chat_the_user_is_in() {
         node_id,
     };
     let chats = Call::CanvasChats { project_id: 1 };
-    assert_eq!(m.canvas_requests(), [chats.clone(), show(1)]);
+    assert_eq!(m.canvas_requests(), [show(1)]);
     m.select(Some(4));
     assert_eq!(m.canvas_requests(), [], "still in that chat");
     m.select(Some(20));
@@ -43,8 +43,41 @@ fn the_daemon_hears_once_which_chat_the_user_is_in() {
     m.on_disconnected("test");
     assert_eq!(m.canvas_requests(), []);
     m.on_connected();
-    m.on_response(&Call::ProjectList {}, Ok(json!(m.projects)));
-    assert_eq!(m.canvas_requests(), [chats, show(20)], "a new connection");
+    let calls = m.on_response(&Call::ProjectList {}, Ok(json!(m.projects)));
+    assert_eq!(calls[1], chats, "a new connection, before chats and layout");
+    assert_eq!(m.canvas_requests(), [show(20)]);
+}
+
+#[test]
+fn the_places_stay_until_the_next_connection_has_told_them_again() {
+    let mut m = two_chats();
+    let list = |project_id, place| {
+        let mut list = canvas(&[(1, true)]);
+        (list.project_id, list.chats[0].place) = (project_id, Some(place));
+        json!(list)
+    };
+    let read = Call::CanvasChats { project_id: 1 };
+    assert!(!m.has_places());
+    m.on_response(&read, Ok(list(1, 0)));
+    assert_eq!((m.has_places(), m.place_of(1)), (true, Some(0)));
+    assert_eq!(m.place_of(20), None);
+
+    m.on_disconnected("gone");
+    m.on_connected();
+    m.on_response(
+        &Call::ProjectList {},
+        Ok(json!([project(1, "a"), project(2, "b")])),
+    );
+    assert_eq!(m.place_of(1), Some(0), "the chats do not jump");
+    assert_eq!(m.pinned(1), None, "but nothing old is offered to change");
+    m.on_response(&read, Ok(list(1, 3)));
+    assert_eq!((m.place_of(1), m.pinned(1)), (Some(3), Some(true)));
+    assert!(!m.says_who_left(), "nobody left just now");
+
+    m.open_project(2);
+    assert!(!m.has_places(), "another canvas");
+    m.on_response(&Call::CanvasChats { project_id: 2 }, Ok(list(2, 0)));
+    assert!(m.has_places());
 }
 
 #[test]

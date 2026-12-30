@@ -102,7 +102,7 @@ impl Model {
         self.describing.clear();
         self.menu_list_pending = false;
         self.modes_asked.clear();
-        self.canvas.forget_asked();
+        self.canvas.grows_old();
         self.chats_asked.clear();
         self.commands_asked.clear();
         self.agents.forget_asked();
@@ -559,7 +559,7 @@ impl Model {
             self.modes_asked.clear();
             self.repos.leave_canvas();
         }
-        self.canvas.forget_asked();
+        self.canvas.grows_old();
         self.chats_asked.clear();
         self.select_after_load = None;
         self.opened_at_chat = false;
@@ -573,6 +573,7 @@ impl Model {
         }
         vec![
             Call::EventsSubscribe { project_id: id },
+            Call::CanvasChats { project_id: id },
             Call::NodeList { project_id: id },
             Call::AsideList { project_id: id },
             Call::ViewList { project_id: id },

@@ -86,6 +86,14 @@ impl Rect {
     pub fn contains(&self, (x, y): (f32, f32)) -> bool {
         x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h
     }
+
+    pub fn moved(self, (dx, dy): (f32, f32)) -> Rect {
+        Rect {
+            x: self.x + dx,
+            y: self.y + dy,
+            ..self
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

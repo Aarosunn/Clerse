@@ -295,9 +295,17 @@ fn a_title_on_the_edge_of_the_section_above_still_moves_its_own(cx: &mut TestApp
 #[gpui::test]
 fn a_pin_on_the_edge_of_the_section_above_is_pressed_and_not_the_edge(cx: &mut TestAppContext) {
     let (wb, cx) = super::sections::open_small(cx);
+    let chat = |chat_id| clerse_protocol::CanvasChat {
+        chat_id,
+        folder_id: 1,
+        pinned: false,
+        used_at: 0,
+        number: None,
+        place: None,
+    };
     let canvas = clerse_protocol::CanvasChats {
         project_id: 1,
-        chats: vec![],
+        chats: vec![chat(1), chat(4)],
     };
     let read = ServerMsg::event(Event::CanvasChatsUpdated { canvas });
     incoming(&wb, cx, Incoming::msg(read));

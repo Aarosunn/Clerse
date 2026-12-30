@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::app::client::{Conn, Incoming};
 use crate::app::stats::FrameStats;
-use crate::canvas::scene::WinId;
+use crate::canvas::scene::{Rect, WinId};
 use crate::derive::{Lit, LitOn, Scope, UiState};
 use crate::state::elsewhere::Elsewhere;
 use crate::state::{ModalGuard, Model, View};
@@ -252,6 +252,13 @@ impl Live {
         let now = self.now_ms();
         self.guard.restart(now);
         self.guard_seen = clerse_theme::motion::now();
+    }
+
+    pub fn without_way(&self, card: WinId, chat: NodeId, r: Rect) -> Rect {
+        let of = (self.sections.iter().find(|s| s.views.contains(&card)))
+            .or_else(|| self.sections.iter().find(|s| s.layout.root == chat));
+        let (dx, dy) = of.and_then(|s| s.way).unwrap_or_default();
+        r.moved((-dx as f32, -dy as f32))
     }
 
     pub fn touch(&mut self, nodes: impl IntoIterator<Item = NodeId>) {

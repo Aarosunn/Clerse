@@ -55,9 +55,9 @@ pub fn chat_fit_box(section: Rect) -> Rect {
 
 pub const CAM_FIT_KEEP_MIN: f32 = 0.7;
 
-pub fn gone_along(cam: ((f32, f32), f32), down: f32) -> ((f32, f32), f32) {
+pub fn gone_along(cam: ((f32, f32), f32), by: (f32, f32)) -> ((f32, f32), f32) {
     let ((x, y), zoom) = cam;
-    ((x, y - down * zoom), zoom)
+    ((x - by.0 * zoom, y - by.1 * zoom), zoom)
 }
 
 pub fn cam_fit(r: Rect, c: Rect) -> ((f32, f32), f32) {
@@ -314,13 +314,13 @@ impl Follow {
 }
 
 impl Follow {
-    pub fn go_along(&mut self, down: f32) {
+    pub fn go_along(&mut self, by: (f32, f32)) {
         if let Some(r) = &mut self.rect {
-            r.y += down;
+            *r = r.moved(by);
         }
         if let Some(s) = &mut self.start {
-            s.camera = gone_along(s.camera, down);
-            s.at.1 += down;
+            s.camera = gone_along(s.camera, by);
+            s.at = (s.at.0 + by.0, s.at.1 + by.1);
         }
     }
 
@@ -400,9 +400,9 @@ impl Glide {
         let ((tx, ty), tz) = self.to;
         ((lerp(fx, tx), lerp(fy, ty)), lerp(fz, tz))
     }
-    pub fn go_along(&mut self, down: f32) {
-        self.from = gone_along(self.from, down);
-        self.to = gone_along(self.to, down);
+    pub fn go_along(&mut self, by: (f32, f32)) {
+        self.from = gone_along(self.from, by);
+        self.to = gone_along(self.to, by);
     }
     pub fn done(&self, now_ms: f64) -> bool {
         now_ms >= self.start_ms + self.dur_ms
@@ -866,12 +866,12 @@ mod tests {
             f.clone().step(target(5, up), pan, 1., C, false).is_none(),
             "out of view before it moved"
         );
-        (pan, _) = gone_along((pan, 1.), -600.);
+        (pan, _) = gone_along((pan, 1.), (0., -600.));
         assert!(
             f.clone().step(target(5, up), pan, 1., C, false).is_some(),
             "its old place is in view now"
         );
-        f.go_along(-600.);
+        f.go_along((0., -600.));
         assert_eq!(f.step(target(5, up), pan, 1., C, false), None);
     }
 
@@ -879,8 +879,8 @@ mod tests {
     fn a_start_that_went_along_still_follows_the_window_to_another_size() {
         let (large, small) = (canvas_of(1900., 1130.), canvas_of(896., 561.));
         let (mut f, chat) = (Follow::default(), new_chat());
-        let cam = gone_along(f.start(chat, large, None), -950.);
-        f.go_along(-950.);
+        let cam = gone_along(f.start(chat, large, None), (0., -950.));
+        f.go_along((0., -950.));
         let up = Rect {
             y: chat.y - 950.,
             ..chat

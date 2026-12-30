@@ -656,6 +656,7 @@ pub struct Drawn {
     pub open: Open,
     pub views: Vec<WinId>,
     pub flows: bool,
+    pub way: Option<(f64, f64)>,
 }
 
 impl Drawn {
@@ -679,10 +680,12 @@ impl Drawn {
     }
 }
 
-pub fn flowed(was: &[Drawn], now: &Drawn) -> Option<(Rect, f32)> {
+pub fn moved_by_itself(was: &[Drawn], now: &Drawn) -> Option<(f32, f32)> {
     let before = was.iter().find(|w| w.layout.root == now.layout.root)?;
-    let down = (now.layout.y - before.layout.y) as f32;
-    (before.flows && now.flows && down != 0.).then(|| (before.frame(), down))
+    let (at, from) = (now.frame(), before.frame());
+    let by = (at.x - from.x, at.y - from.y);
+    let itself = before.flows && now.flows || before.way.is_some() && now.way.is_some();
+    (itself && by != (0., 0.)).then_some(by)
 }
 
 pub fn refitted(was: &[Drawn], now: &Drawn) -> Option<Rect> {
@@ -754,6 +757,9 @@ pub fn pushed(
     changed: &[SectionLayout],
     mover: Option<Mover>,
 ) -> Vec<SectionLayout> {
+    if all.iter().any(|d| d.way.is_some()) {
+        return vec![];
+    }
     let now = |d: &Drawn| {
         let c = changed.iter().find(|c| c.root == d.layout.root);
         c.unwrap_or(&d.layout).clone()

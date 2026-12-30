@@ -1,4 +1,5 @@
 use super::*;
+use crate::canvas::layout::{FLOW_X, FLOW_Y};
 use crate::canvas::section;
 use crate::state::side_windows::SideKey;
 use clerse_protocol::SectionLayout;
@@ -591,11 +592,28 @@ impl Model {
         !self.connected
     }
 
+    pub(crate) fn stored_corner(&self, root: NodeId) -> (f64, f64) {
+        let saved = self.layout.iter().flat_map(|l| &l.sections);
+        (saved.into_iter().find(|s| s.root == root))
+            .map_or((FLOW_X.into(), FLOW_Y.into()), |s| (s.x, s.y))
+    }
+
+    fn without_places(&self, sections: &[SectionLayout]) -> Vec<SectionLayout> {
+        let mut out = sections.to_vec();
+        if self.has_places() {
+            for s in &mut out {
+                (s.x, s.y) = self.stored_corner(s.root);
+            }
+        }
+        out
+    }
+
     fn arranged(
         &self,
         drawn: &[SectionLayout],
         new: &[SectionLayout],
     ) -> Option<(CanvasLayout, CanvasLayout)> {
+        let (drawn, new) = (self.without_places(drawn), &self.without_places(new)[..]);
         let saved = self.saved_layout()?;
         let unsaved: Vec<SectionLayout> = (drawn.iter())
             .filter(|d| new.iter().any(|n| n.root == d.root))
@@ -732,6 +750,7 @@ impl Model {
         if new.is_empty() {
             return vec![];
         }
+        let new = self.without_places(&new);
         let of = |l: &Option<CanvasLayout>, root| {
             let sections = l.iter().flat_map(|l| &l.sections);
             sections.into_iter().find(|s| s.root == root).cloned()

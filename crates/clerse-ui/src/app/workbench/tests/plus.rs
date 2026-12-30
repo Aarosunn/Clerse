@@ -24,7 +24,7 @@ fn list(places: &[(NodeId, u8)]) -> CanvasChats {
     }
 }
 
-fn stand(wb: &Entity<Workbench>, cx: &mut VisualTestContext, places: &[(NodeId, u8)]) {
+pub(super) fn stand(wb: &Entity<Workbench>, cx: &mut VisualTestContext, places: &[(NodeId, u8)]) {
     let canvas = list(places);
     let now = ServerMsg::event(Event::CanvasChatsUpdated { canvas });
     incoming(wb, cx, Incoming::msg(now));
@@ -367,4 +367,96 @@ fn a_chat_dragged_by_its_title_comes_back_and_nothing_is_stored(cx: &mut TestApp
     assert_eq!(sections(&wb, cx), before, "and so does Escape");
     let now = wb.read_with(cx, |t, _| t.camera);
     assert_eq!((now.pan, now.zoom), (camera.pan, camera.zoom));
+}
+
+#[gpui::test]
+fn a_loose_card_gets_another_size_and_its_stored_corner_stays(cx: &mut TestAppContext) {
+    let (wb, cx) = five(cx, LARGE);
+    loose_card(&wb, cx, 20, 1300., 400.);
+    let card = crate::viewer::view_win(1);
+    let drawn = rect_of(&wb, cx, card);
+    wb.update(cx, |t, cx| {
+        let zone = clerse_theme::components::HitZone::Corner;
+        t.start_resize(card, zone, point(px(0.), px(0.)));
+        let Some(crate::canvas::drag::Hold::Resize(r)) = t.win_hold.take() else {
+            panic!("it can be resized");
+        };
+        t.resize_window(r, point(px(90.), px(45.)), cx);
+        t.end_resize(r);
+    });
+    draw(cx);
+    let calls = sent(&wb, cx);
+    let places = card_places(&calls);
+    let [Some(at)] = places[..] else {
+        panic!("one place: {calls:?}")
+    };
+    assert_eq!((at.x, at.y), (1300., 400.));
+    assert!(at.w > 460. && at.h > 460., "{at:?}");
+    answer_updates(&wb, cx, &calls);
+    let now = rect_of(&wb, cx, card);
+    assert_eq!((now.x, now.y), (drawn.x, drawn.y));
+}
+
+#[gpui::test]
+fn a_chat_that_comes_takes_the_middle_and_stores_no_spot(cx: &mut TestAppContext) {
+    let (wb, cx) = chats(cx, LARGE, &[(1, 0), (20, 1)]);
+    let spots = [section(&wb, cx, 1), section(&wb, cx, 20)];
+    comes(&wb, cx, said(60, None, Role::User, "a new chat"));
+    let new = section(&wb, cx, 60);
+    assert!(spots.iter().all(|s| !intersects(*s, new)), "{new:?}");
+    assert_eq!([section(&wb, cx, 1), section(&wb, cx, 20)], spots);
+    stand(&wb, cx, &[(1, 2), (20, 1), (60, 0)]);
+    assert_eq!(middle_of(rect_of(&wb, cx, 60)), (0., 0.));
+    assert!(section(&wb, cx, 1).x > 1500.);
+    let stored = sections_saved(&sent(&wb, cx));
+    let corners = stored.iter().flatten().map(|s| (s.x, s.y));
+    assert!(
+        corners.into_iter().all(|at| at == (368., 112.)),
+        "{stored:?}"
+    );
+}
+
+#[gpui::test]
+fn the_empty_chat_box_stands_in_the_middle_and_is_never_moved(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    resize(cx, LARGE);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.nodes.clear();
+        l.model.select(None);
+        l.dirty = true;
+    });
+    stand(&wb, cx, &[]);
+    let empty = crate::derive::EMPTY_WIN;
+    assert_eq!(middle_of(rect_of(&wb, cx, empty)), (0., 0.));
+    camera_saved(&wb, cx);
+    let title = head_of(cx, empty).center();
+    let by = point(px(200.), px(60.));
+    drags(cx, title, by);
+    assert_ne!(middle_of(rect_of(&wb, cx, empty)), (0., 0.));
+    lets_go(cx, title + by);
+    assert_eq!(middle_of(rect_of(&wb, cx, empty)), (0., 0.));
+}
+
+#[gpui::test]
+fn a_chat_made_wider_by_hand_stays_on_the_screen_and_stores_only_its_size(cx: &mut TestAppContext) {
+    let (wb, cx) = five(cx, LARGE);
+    look_at(&wb, cx, 1, 0.6);
+    camera_saved(&wb, cx);
+    let (seen, before) = (on_screen(&wb, cx, 1), sections(&wb, cx));
+    let edge = cx.debug_bounds("chat-section-1").unwrap().right_center();
+    drag_by(cx, edge, point(px(120.), px(0.)));
+    draw(cx);
+    let now = sections(&wb, cx);
+    assert_eq!(now[0].w, before[0].w + 200.);
+    assert_eq!(now[1..], before[1..], "there is room, so nobody else moves");
+    assert_eq!(middle_of(rect_of(&wb, cx, 1)), (0., 0.));
+    let after = on_screen(&wb, cx, 1);
+    assert!(near(after, seen), "{seen:?} {after:?}");
+    let saved = sections_saved(&sent(&wb, cx));
+    let [all] = &saved[..] else {
+        panic!("one change: {saved:?}")
+    };
+    let own = all.iter().find(|s| s.root == 1).unwrap();
+    assert_eq!((own.w, own.x, own.y), (1088., 368., 112.));
 }
