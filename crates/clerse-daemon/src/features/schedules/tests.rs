@@ -1,17 +1,22 @@
 use super::*;
-use crate::data::store::Store;
+use crate::data::store::{AccountRow, Store};
 use crate::features::chat::{ChatPatch, delete_branch, restore_branch, update_chat};
 use crate::features::mode;
 use crate::features::wipe::{unwipe, wipe};
 use clerse_protocol::{
-    Author, ErrorCode, ItemState, NodeContent, NodeStatus, PermissionMode, ProjectId, Role,
-    TimeOfDay, Weekday, Writer,
+    AccountId, AccountUsage, Author, ChatInbox, Driver, EndReason, ErrorCode, ItemState,
+    NodeContent, NodeStatus, Pause, PermissionMode, ProjectId, Role, TimeOfDay, UsageWindow,
+    Weekday, Writer,
 };
+use serde_json::json;
 use std::num::NonZeroU32;
 
 const T: i64 = 1_700_000_000_000;
 const HOUR: i64 = 60 * 60 * 1000;
-const FIVE_MINUTES: i64 = 5 * 60 * 1000;
+const MINUTE: i64 = 60 * 1000;
+const FIVE_MINUTES: i64 = 5 * MINUTE;
+const AFTER_RESET: i64 = 5 * 1000;
+const NAMED: AccountId = 1;
 const EVERY_HOUR: When = When::Hours {
     hours: NonZeroU32::new(1).unwrap(),
 };
@@ -66,6 +71,56 @@ impl Chats {
         db.execute_batch(sql).unwrap();
     }
 
+    fn limits(&self, account_id: AccountId, windows: &[(f64, Option<i64>)]) {
+        let window = |(i, &(used, resets_at)): (usize, &(f64, Option<i64>))| UsageWindow {
+            id: i.to_string(),
+            label: i.to_string(),
+            group: None,
+            used,
+            resets_at,
+        };
+        let usage = AccountUsage {
+            account_id,
+            windows: windows.iter().enumerate().map(window).collect(),
+            received_at: T,
+            refresh_failed: false,
+        };
+        self.app.store.save_usage_limits(&usage).unwrap();
+    }
+
+    fn other_account(&self) -> AccountId {
+        let other = AccountRow {
+            id: 0,
+            driver: Driver::Claude,
+            name: "Second".into(),
+            bin: None,
+            config_dir: Some("/second".into()),
+        };
+        self.app.store.add_account(&other).unwrap()
+    }
+
+    fn reply(&self, account: AccountId, after: NodeId, end: EndReason) -> NodeId {
+        let content = NodeContent {
+            end: Some(end),
+            error: Some("it failed".into()),
+            ..Default::default()
+        };
+        let (role, status) = (Role::Assistant, NodeStatus::Error);
+        let reply = (self.app.store).insert_node_as(
+            Some(account),
+            self.project,
+            Some(after),
+            role,
+            status,
+            content,
+        );
+        reply.unwrap().id
+    }
+
+    fn inbox(&self) -> ChatInbox {
+        self.app.store.chat_inbox(self.head).unwrap()
+    }
+
     fn archive(&self, state: ItemState) {
         let patch = ChatPatch {
             title: None,
@@ -78,6 +133,10 @@ impl Chats {
         };
         update_chat(&self.app, self.head, patch).unwrap();
     }
+}
+
+fn when_limit_resets(account: AccountId) -> When {
+    serde_json::from_value(json!({"kind": "limit", "account_id": account})).unwrap()
 }
 
 fn message(app: &App, project: ProjectId, after: Option<NodeId>, content: NodeContent) -> NodeId {
@@ -196,10 +255,16 @@ fn what_breaks_off_between_the_message_and_the_next_time_leaves_neither() {
         "INSERT ON messages",
         "UPDATE ON schedules",
         "DELETE ON schedules",
+        "INSERT ON inboxes",
+        "UPDATE ON inboxes",
     ] {
         let c = Chats::new();
+        c.limits(NAMED, &[(1.0, Some(T + HOUR - AFTER_RESET))]);
+        c.reply(NAMED, c.head, EndReason::RateLimited);
+        (c.app.store.pause_inbox(c.head, Pause::Failed, None)).unwrap();
         let when = match write {
             "DELETE ON schedules" => When::Once { at: T + HOUR },
+            "INSERT ON inboxes" | "UPDATE ON inboxes" => when_limit_resets(NAMED),
             _ => EVERY_HOUR,
         };
         let id = c.add("look", when);
@@ -371,6 +436,7 @@ fn a_time_that_cannot_come_is_refused_and_nothing_is_stored() {
         ("look", When::Weekdays { time: time(9, 60) }, utc, "minute"),
         ("look", When::Daily { time: nine }, None, "time zone"),
         (" \n", EVERY_HOUR, utc, "empty"),
+        ("look", when_limit_resets(NAMED), utc, "is used up"),
     ] {
         let refused = add_at(&c.app, c.head, text, when, zone, T).unwrap_err();
         assert_eq!(refused.code, ErrorCode::BadRequest, "{when:?}");
@@ -378,7 +444,221 @@ fn a_time_that_cannot_come_is_refused_and_nothing_is_stored() {
     }
     let nowhere = add_at(&c.app, 99, "look", EVERY_HOUR, utc, T).unwrap_err();
     assert_eq!(nowhere.code, ErrorCode::NotFound);
+    let limit = |account| add_at(&c.app, c.head, "look", when_limit_resets(account), utc, T);
+    for (windows, why) in [
+        (vec![], "no limit of this account is used up"),
+        (vec![(0.99, Some(T + HOUR))], "no limit of this account"),
+        (vec![(1.0, Some(T))], "no limit of this account"),
+        (vec![(1.0, None)], "not said when"),
+        (vec![(1.0, None), (1.0, Some(T + HOUR))], "not said when"),
+    ] {
+        c.limits(NAMED, &windows);
+        let refused = limit(NAMED).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::BadRequest, "{windows:?}");
+        assert!(refused.message.contains(why), "{windows:?}: {refused:?}");
+    }
+    let nobody = limit(99).unwrap_err();
+    assert_eq!(nobody.code, ErrorCode::NotFound);
+    assert!(nobody.message.contains("no account 99"), "{nobody:?}");
     assert_eq!(list(&c.app).unwrap(), []);
+}
+
+#[test]
+fn a_limit_is_waited_for_until_the_last_reset() {
+    let c = Chats::new();
+    let (first, last) = (T + HOUR, T + 2 * HOUR);
+    c.limits(
+        NAMED,
+        &[
+            (1.0, Some(first)),
+            (1.2, Some(last)),
+            (0.99, Some(T + 3 * HOUR)),
+            (1.0, Some(T - 1)),
+            (0.5, None),
+        ],
+    );
+    let id = c.add("go on", when_limit_resets(NAMED));
+    let at = last + AFTER_RESET;
+    assert_eq!(c.times(id), Some((Some(at), None)));
+    for early in [first + AFTER_RESET, last, at - 1] {
+        assert_eq!(look(&c.app, early), Some(at));
+        assert_eq!(c.waiting(), []);
+    }
+    assert_eq!(look(&c.app, at), None);
+    assert_eq!(c.waiting(), [("go on".into(), Some(id))]);
+    assert_eq!(c.times(id), None, "it is sent once");
+}
+
+#[test]
+fn a_limit_that_still_holds_puts_it_off() {
+    let c = Chats::new();
+    c.limits(NAMED, &[(1.0, Some(T + HOUR))]);
+    let id = c.add("go on", when_limit_resets(NAMED));
+    let mut events = c.app.events.subscribe();
+    let mut now = T + HOUR + AFTER_RESET;
+    for (window, next) in [
+        ((1.0, Some(T + 3 * HOUR)), T + 3 * HOUR + AFTER_RESET),
+        (
+            (1.0, Some(T + 3 * HOUR + AFTER_RESET + 1)),
+            T + 3 * HOUR + AFTER_RESET + MINUTE,
+        ),
+        ((1.0, None), T + 3 * HOUR + AFTER_RESET + 2 * MINUTE),
+    ] {
+        c.limits(NAMED, &[window]);
+        assert_eq!(look(&c.app, now), Some(next), "{window:?}");
+        assert_eq!(
+            (c.waiting(), c.times(id)),
+            (vec![], Some((Some(next), None)))
+        );
+        assert_eq!(told(&mut events), [[id]], "every window hears the new time");
+        assert_eq!(look(&c.app, next - 1), Some(next), "one look a minute");
+        now = next;
+    }
+    c.limits(NAMED, &[(0.0, Some(now + HOUR))]);
+    look(&c.app, now);
+    assert_eq!(c.waiting(), [("go on".into(), Some(id))]);
+}
+
+#[test]
+fn the_account_the_chat_is_on_by_now_has_to_be_free_too() {
+    let picks = NodeContent {
+        permission_mode: Some(PermissionMode::Auto),
+        ..Default::default()
+    };
+    for (what, moved, picks) in [
+        ("moved, without picks", true, NodeContent::default()),
+        ("moved, with picks", true, picks),
+        (
+            "another account, not of this chat",
+            false,
+            NodeContent::default(),
+        ),
+    ] {
+        let c = Chats::new();
+        c.limits(NAMED, &[(1.0, Some(T + HOUR))]);
+        let id = c.add("go on", when_limit_resets(NAMED));
+        let other = c.other_account();
+        let account = if moved { other } else { NAMED };
+        let (role, done) = (Role::User, NodeStatus::Done);
+        let has_picks = picks.permission_mode.is_some();
+        let sent =
+            (c.app.store).insert_node_as(Some(account), c.project, Some(c.head), role, done, picks);
+        if has_picks {
+            c.reply(NAMED, sent.unwrap().id, EndReason::ApiError);
+        }
+        c.limits(other, &[(1.0, Some(T + 2 * HOUR))]);
+        look(&c.app, T + HOUR + AFTER_RESET);
+        let put_off = Some((Some(T + 2 * HOUR + AFTER_RESET), None));
+        assert_eq!(c.times(id), put_off.filter(|_| moved), "{what}");
+        c.limits(NAMED, &[(1.0, Some(T + 3 * HOUR))]);
+        look(&c.app, T + 2 * HOUR + AFTER_RESET);
+        let named_again = Some((Some(T + 3 * HOUR + AFTER_RESET), None));
+        assert_eq!(c.times(id), named_again.filter(|_| moved), "{what}");
+        look(&c.app, T + 3 * HOUR + AFTER_RESET);
+        assert_eq!(c.waiting(), [("go on".into(), Some(id))], "{what}");
+    }
+}
+
+#[test]
+fn a_limit_that_reset_while_nobody_could_send_is_missed() {
+    let due = T + HOUR + AFTER_RESET;
+    for was_off in [true, false] {
+        let c = Chats::new();
+        c.limits(NAMED, &[(1.0, Some(T + HOUR))]);
+        let id = c.add("go on", when_limit_resets(NAMED));
+        c.limits(NAMED, &[(1.0, Some(T + 9 * HOUR))]);
+        match was_off {
+            true => c.app.store.miss_all_due(due).unwrap(),
+            false => drop(look(&c.app, due + FIVE_MINUTES + 1)),
+        }
+        assert_eq!(c.times(id), Some((None, Some(due))), "off: {was_off}");
+        assert_eq!(look(&c.app, T + 10 * HOUR), None);
+        assert_eq!(c.waiting(), []);
+        send(&c.app, id).unwrap();
+        assert_eq!((c.waiting().len(), c.times(id)), (1, None));
+    }
+}
+
+#[test]
+fn only_the_pause_of_this_limit_opens() {
+    use EndReason::{ApiError, RateLimited};
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum But {
+        Nothing,
+        OtherAccount,
+        FromTheTerminal,
+        PassedOver,
+        ByTheClock,
+        ByTheUser,
+    }
+    for (paused, end, but, opens) in [
+        (Some(Pause::Failed), RateLimited, But::Nothing, true),
+        (None, RateLimited, But::Nothing, true),
+        (Some(Pause::Stopped), RateLimited, But::Nothing, false),
+        (Some(Pause::Row), RateLimited, But::Nothing, false),
+        (Some(Pause::Restart), RateLimited, But::Nothing, false),
+        (Some(Pause::Failed), ApiError, But::Nothing, false),
+        (None, ApiError, But::Nothing, false),
+        (Some(Pause::Failed), RateLimited, But::OtherAccount, false),
+        (
+            Some(Pause::Failed),
+            RateLimited,
+            But::FromTheTerminal,
+            false,
+        ),
+        (Some(Pause::Failed), RateLimited, But::PassedOver, false),
+        (Some(Pause::Failed), RateLimited, But::ByTheClock, false),
+        (Some(Pause::Failed), RateLimited, But::ByTheUser, false),
+    ] {
+        let what = format!("{paused:?}, {end:?}, {but:?}");
+        let c = Chats::new();
+        c.limits(NAMED, &[(1.0, Some(T + HOUR))]);
+        let when = match but {
+            But::ByTheClock => When::Once { at: T + HOUR },
+            _ => when_limit_resets(NAMED),
+        };
+        let id = c.add("go on", when);
+        let account = match but {
+            But::OtherAccount => c.other_account(),
+            _ => NAMED,
+        };
+        let reply = c.reply(account, c.head, end);
+        if but == But::FromTheTerminal {
+            let read_there = |reply: &mut clerse_protocol::Node| {
+                reply.content.from_session_file = true;
+                Ok::<(), ()>(())
+            };
+            c.app.store.patch_node(reply, read_there).unwrap();
+        }
+        if but == But::PassedOver {
+            c.app.store.open_inbox(c.head, Some(reply)).unwrap();
+        }
+        if let Some(pause) = paused {
+            let why = Some("it failed");
+            c.app.store.pause_inbox(c.head, pause, why).unwrap();
+        }
+        c.run_sql(&format!(
+            "INSERT INTO inboxes (window_head, in_row) VALUES ({}, 10)
+             ON CONFLICT (window_head) DO UPDATE SET in_row = 10",
+            c.head
+        ));
+        let before = c.inbox();
+        let passed_before = c.app.store.inbox_opened_after(c.head).unwrap();
+        match but {
+            But::ByTheUser => drop(send(&c.app, id).unwrap()),
+            _ => drop(look(&c.app, T + HOUR + AFTER_RESET)),
+        }
+        assert_eq!(c.waiting(), [("go on".into(), Some(id))], "{what}");
+        let after = c.inbox();
+        let left = match opens {
+            true => (None, None, 10),
+            false => (before.paused, before.error, 10),
+        };
+        assert_eq!((after.paused, after.error, after.in_row), left, "{what}");
+        let passed = c.app.store.inbox_opened_after(c.head).unwrap();
+        let expected = if opens { Some(reply) } else { passed_before };
+        assert_eq!(passed, expected, "{what}");
+    }
 }
 
 #[test]
