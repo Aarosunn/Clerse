@@ -294,11 +294,9 @@ impl Live {
         };
         for (call, token) in calls.into_iter().zip(tokens) {
             #[cfg(test)]
-            if outbox || self.conn.is_some() {
-                self.outbox.push(call.clone());
-                if outbox {
-                    continue;
-                }
+            if outbox {
+                self.outbox.push(call);
+                continue;
             }
             let res = match self.conn.as_mut() {
                 Some(conn) => conn.send(call.clone()),
@@ -308,6 +306,8 @@ impl Live {
                 Ok(req) => {
                     written.push(req);
                     self.model.on_sent(req, token);
+                    #[cfg(test)]
+                    self.outbox.push(call);
                 }
                 Err(e) => {
                     self.dirty = true;
@@ -570,6 +570,18 @@ mod tests {
         assert!(!l.dirty);
         l.send_all(vec![Call::ProjectList {}]);
         assert!(l.dirty);
+    }
+
+    #[test]
+    fn a_call_that_could_not_be_written_is_not_listed_as_sent() {
+        let ((conn, _said), _daemon) = crate::app::client::pair();
+        let mut l = Live::new("/w");
+        l.conn = Some(conn);
+        let written = Call::ProjectList {};
+        assert_eq!(l.ask(vec![written.clone()]).len(), 1);
+        l.conn.as_ref().unwrap().finish(std::time::Duration::ZERO);
+        assert!(l.ask(vec![Call::AccountList {}]).is_empty());
+        assert_eq!(l.outbox, [written]);
     }
 
     fn result(node_id: NodeId) -> Event {
