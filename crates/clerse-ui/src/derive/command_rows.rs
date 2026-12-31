@@ -340,11 +340,11 @@ impl Lines<'_> {
         };
         let mut place = in_line();
         let first = (self.inks).partition_point(|(at, _)| at.start < from.start);
-        let inks = self.inks[first..]
-            .iter()
-            .take_while(|(at, _)| at.start < from.end)
-            .filter(|(at, _)| at.end <= from.end);
-        (line.inks).extend(inks.map(|(at, ink)| (place.range(at.clone()), *ink)));
+        for (at, ink) in (self.inks[first..].iter()).take_while(|(at, _)| at.start < from.end) {
+            if place.source <= at.start && at.end <= from.end {
+                line.inks.push((place.range(at.clone()), *ink));
+            }
+        }
         let mut place = in_line();
         let first = (self.parts).partition_point(|part| part.at.end <= from.start);
         let parts = (self.parts[first..].iter()).take_while(|part| part.at.start < from.end);
@@ -516,6 +516,14 @@ mod tests {
             ["  <make> all", "  [&&] <make> test", "    <echo> 'a\nb'"]
         );
         assert_eq!(drawn("&&"), ["&&"]);
+    }
+
+    #[test]
+    fn an_end_of_a_heredoc_inside_a_command_word_is_no_part_of_its_own() {
+        assert_eq!(
+            drawn("`<<-'E'\nE\n`ls"),
+            ["<`<<-'E'\nE\n`ls>", "can't tell"]
+        );
     }
 
     #[test]

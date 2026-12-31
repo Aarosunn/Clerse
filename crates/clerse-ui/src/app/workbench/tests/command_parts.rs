@@ -203,6 +203,24 @@ fn only_an_offered_question_somebody_changed_is_kept(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_offered_question_that_was_asked_and_refused_is_kept(cx: &mut TestAppContext) {
+    let (wb, cx) = open_row(COMMAND, cx);
+    ask_about(&wb, cx, "sort");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(asides(sent(&wb, cx)).len(), 1);
+    wb.update(cx, |t, cx| {
+        let refused = (2, None, question("`sort`"));
+        let l = t.live_mut().unwrap();
+        l.model.refused_asks.push(refused);
+        l.dirty = true;
+        cx.notify();
+    });
+    draw(cx);
+    assert_eq!(typed(&wb, cx), Some((1, question("`sort`"))));
+    assert_eq!(left(&wb, cx).len(), 1);
+}
+
+#[gpui::test]
 fn a_part_of_a_chat_that_is_gone_opens_no_btw_and_says_so(cx: &mut TestAppContext) {
     let (wb, cx) = open_row(COMMAND, cx);
     click_part(cx, "sort");
