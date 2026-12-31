@@ -656,6 +656,7 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - Agents make copies of a folder (git worktrees) themselves, with git. Clerse never moves a chat into one.
 - A chat is told once when another chat edits the same folder. The app shows who works in which copy, and warns when two change the same file.
 - A finished copy is shown as a diff, with a click that merges it. An agent cannot do that through Clerse. The copy is deleted after it; never one with unmerged or uncommitted changes.
+- **Built 2026-12-31, in the daemon:** `copy.diff` and `copy.merge`. Claude's choices: the copy's branch stays; always a merge commit, so one commit takes a merge back; no hook runs, and no filter or merge program that only the folder names; a file that needs such a filter is not merged, because it would be written wrong without it; a conflict is not solved here, the message names the files.
 
 ## ADR 0045: A chat goes on in the same Claude session
 2026-12-26 · accepted (owner, 2026-12-25: yes to `/resume`, one conversation in Clerse and in the terminal). Replaces ADR 0001 #2 and "Otherwise spawn" of ADR 0009; adds to SPEC §4.1 and §4.2.
