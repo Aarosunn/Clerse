@@ -2,7 +2,7 @@
 
 gpu_dir=$HOME/.cache/clerse-gpu-guard
 gpu_drm=/sys/class/drm
-gpu_box=() gpu_node= gpu_new= gpu_watched=
+gpu_box=() gpu_node= gpu_new= gpu_chip= gpu_watched=
 
 gpu_refuse() { echo "GPU GUARD: $*" >&2; return 3; }
 
@@ -29,8 +29,8 @@ gpu_log_ok() {
 }
 
 gpu_guard() {
-  local bin=${1:-} mode=${2:-} perf=dev/scripts/tools/perf.sh lvp
-  gpu_box=() gpu_node= gpu_new= gpu_watched=
+  local bin=${1:-} mode=${2:-} perf=dev/scripts/tools/perf.sh lvp name=nvidia drivers=nvidia here=--gpu-i-am-here
+  gpu_box=() gpu_node= gpu_new= gpu_chip=chip gpu_watched=
   [ "$bin" = none ] || [ -r "$bin" ] || { gpu_refuse "sway_start was not told which program will draw: '$bin'"; return; }
   if [ "$mode" = --cpu ]; then
     lvp=$(compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' | head -n 1)
@@ -51,23 +51,28 @@ gpu_guard() {
   local run="PERF_BIN_DIR=$(dirname "$(realpath "$bin")") $perf"
   gpu_passed cpu "$gpu_new" ||
     { gpu_refuse "$bin draws with new code and has not passed on the CPU. Run: $run --cpu /tmp/cpu.json"; return; }
+  case $mode in --intel | --intel-i-am-here)
+    gpu_passed chip "$gpu_new" ||
+      { gpu_refuse "$bin has not passed on the NVIDIA chip, which goes before Intel. Run: $run --gpu-i-am-here /tmp/first.json idle"; return; }
+    gpu_chip=intel name=intel drivers='i915 xe' here=--intel-i-am-here ;;
+  esac
   for gpu_node in "$gpu_drm"/renderD*; do
     gpu_node=${gpu_node##*/}
-    [ "$(gpu_driver "$gpu_node")" != nvidia ] || break
+    [[ " $drivers " != *" $(gpu_driver "$gpu_node") "* ]] || break
     gpu_node=
   done
   [ -n "$gpu_node" ] && gpu_node=/dev/dri/$gpu_node && [ -c "$gpu_node" ] ||
-    { gpu_refuse "$bin draws with new code, which may use the NVIDIA chip only, and there is no render node of the nvidia driver."; return; }
-  [ "$mode" = --gpu-i-am-here ] || gpu_passed chip "$gpu_new" ||
-    { gpu_refuse "$bin was never on a real chip: a person at the laptop has to start it first. Run: $run --gpu-i-am-here /tmp/first.json idle"; return; }
+    { gpu_refuse "$bin draws with new code, which may use one chip only, and there is no render node of the $name driver."; return; }
+  [ "$mode" = "$here" ] || gpu_passed "$gpu_chip" "$gpu_new" ||
+    { gpu_refuse "$bin was never on the $name chip: a person at the laptop has to start it first. Run: $run $here /tmp/first.json idle"; return; }
   gpu_box=(bwrap --die-with-parent --dev-bind / / --tmpfs /dev/dri --dev-bind "$gpu_node" "$gpu_node"
-    env CLERSE_GPU=nvidia SWAY_UNSUPPORTED_GPU=true)
+    env CLERSE_GPU=$name SWAY_UNSUPPORTED_GPU=true)
 }
 
 gpu_after() {
   [ -n "$gpu_watched" ] || return "$1"
   gpu_log_ok || return
-  [ "$1" != 0 ] || [ -z "$gpu_new" ] || gpu_pass chip "$gpu_new"
+  [ "$1" != 0 ] || [ -z "$gpu_new" ] || gpu_pass "$gpu_chip" "$gpu_new"
   return "$1"
 }
 

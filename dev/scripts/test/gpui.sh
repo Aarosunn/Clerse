@@ -6,8 +6,8 @@
 #
 # They run in a copy inside the build folder, <CARGO_TARGET_DIR or .target>/gpui-tests, which stays: only what differs is
 # written again. It has the app's Cargo.lock, so gpui is tested with the versions the app has; cargo adds what only the tests
-# need, over the network. Exits with the tests' result. Needs rsync, Xvfb (the clipboard's tests), bwrap and lavapipe: the
-# renderer's tests draw on the first chip they find, so they run where there is none, as with `--cpu` (lib/gpu-guard.sh).
+# need, over the network. Exits with the tests' result. Needs rsync, Xvfb (else two X11 tests are skipped, never on GitHub),
+# bwrap and lavapipe: the renderer's tests run where there is no chip, as with `--cpu` (lib/gpu-guard.sh).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 . "$root/dev/scripts/lib/gpu-guard.sh"
@@ -29,4 +29,11 @@ export CARGO_TARGET_DIR=$target
 gpu_guard none --cpu
 tests=(cargo test --lib --workspace --features test-support)
 "${tests[@]}" --no-run
+if [ -z "${CI:-}" ] && ! command -v Xvfb >/dev/null; then
+  echo "gpui.sh: SKIPPED, no Xvfb here: the two tests of files copied on X11. GitHub runs them." >&2
+  [[ " $* " == *" -- "* ]] || set -- "$@" --
+  for name in copied_files_are_read_as_files_with_their_text_after_them what_names_no_files_is_read_as_before; do
+    set -- "$@" --skip "linux::x11::clipboard::tests::$name"
+  done
+fi
 exec "${gpu_box[@]}" "${tests[@]}" --no-fail-fast "$@"

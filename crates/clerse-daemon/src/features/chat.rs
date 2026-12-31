@@ -4,7 +4,7 @@ use crate::execution::reply;
 use crate::execution::start::check_options;
 use crate::features::agents::refuse_agents_chat;
 use crate::features::describe::shorten;
-use crate::features::{canvas_chats, mode, plan, saved_prompts, views};
+use crate::features::{canvas_chats, mode, plan, saved_prompts, schedules, views};
 use crate::{App, STOP_WAIT};
 use clerse_protocol::FIRST_ACCOUNT;
 use clerse_protocol::{
@@ -261,6 +261,7 @@ pub(crate) async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcE
                 for head in prompts_went {
                     saved_prompts::announce(app, node.project_id, head, vec![]);
                 }
+                schedules::windows_went_or_came(app, &ids);
                 return Ok(());
             }
             running
@@ -304,6 +305,7 @@ pub(crate) async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Nod
     plan::announce_restored(app, &back);
     views::announce_calls(app, node.project_id, &under);
     saved_prompts::announce_restored(app, node.project_id, &under);
+    schedules::windows_went_or_came(app, &under);
     app.inbox_changed.notify_waiters();
     drop(order);
     if let Some(chat) = back.iter_mut().find(|n| n.is_chat()) {

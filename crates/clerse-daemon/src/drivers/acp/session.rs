@@ -22,7 +22,7 @@ impl Session {
         let (opened, messages) = connection.open_session(open, options).await?;
         let session = Self {
             messages,
-            translator: Translator::new(&opened.settings),
+            translator: Translator::new(&opened.settings, !options.mcp_servers.is_empty()),
             ready: VecDeque::new(),
         };
         Ok((opened, session))

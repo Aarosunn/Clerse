@@ -7,6 +7,7 @@ mod canvas_chats;
 mod chat_inbox;
 mod permissions;
 mod repos;
+mod schedules;
 mod tools;
 mod usage;
 pub use canvas::*;
@@ -15,6 +16,7 @@ pub use chat_inbox::*;
 use permissions::some_mode;
 pub use permissions::*;
 pub use repos::*;
+pub use schedules::*;
 pub use tools::*;
 pub use usage::*;
 

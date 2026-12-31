@@ -1202,7 +1202,7 @@ fn rows_of_all_kinds() -> Vec<clerse_theme::components::DiffLine> {
     let kinds = [K::Context, K::Removed, K::Added, K::Added];
     let row = |i: usize| {
         if i % 13 == 12 {
-            return diff_line(None, "\u{22ef} 12 unchanged lines", K::Gap);
+            return diff_line(None, "\u{2026} 12 unchanged lines", K::Gap);
         }
         let text = &texts[i % texts.len()];
         let number = (!i.is_multiple_of(3)).then_some(i as u32 + 1);

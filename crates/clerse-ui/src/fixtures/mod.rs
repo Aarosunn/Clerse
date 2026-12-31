@@ -404,6 +404,7 @@ fn splash() -> Scene {
         views_lit: false,
         zoom_percent: 100,
         inbox: 0,
+        numbers: vec![],
         minimap: true,
         sample_data: false,
         focus: false,

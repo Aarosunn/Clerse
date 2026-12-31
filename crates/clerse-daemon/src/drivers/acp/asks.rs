@@ -3,6 +3,7 @@ use super::translate::{Ask, AskKind};
 use crate::drivers::codex::asks::questions_shown;
 use crate::drivers::event::{self, AskId};
 use crate::drivers::rpc::event::InputQuestion;
+use crate::features::agent_tools;
 use clerse_protocol::{Allow, Driver, FilePatch, ToolKind};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -72,7 +73,11 @@ pub(super) fn present(id: AskId, ask: Ask, folder: &str) -> event::Ask {
         }
         AskKind::Tool { kind, name, input } => {
             let names_no_tool = matches!(kind, ToolKind::Edit | ToolKind::Web);
-            let title = names_no_tool.then(|| name.clone());
+            let title = match agent_tools::ours(&name) {
+                Some(_) => said["title"].as_str().filter(|title| !title.is_empty()),
+                None => names_no_tool.then_some(&name[..]),
+            };
+            let title = title.map(str::to_owned);
             (kind, name, input, title)
         }
         AskKind::Server { message, meta, .. } => {

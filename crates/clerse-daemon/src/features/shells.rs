@@ -1143,7 +1143,7 @@ mod tests {
                 head: root,
                 id,
                 along: vec![],
-                counts: true,
+                counts: crate::data::store::Count::OneMore,
             };
             assert!(inbox::may_go(&app, &taken).unwrap());
             let _its_turn_begins = app.claim_turn(Some(root), 1).unwrap();

@@ -109,13 +109,13 @@ fn a_big_edit_is_asked_for_once_when_it_is_open_and_then_shown_whole(cx: &mut Te
     assert_eq!(asked(&wb, cx), [ask("a")]);
     let (added, gaps) = drawn(&wb, cx);
     assert_eq!(added, SENT);
-    assert_eq!(gaps.last().unwrap(), "\u{22ef} 74 more changed lines");
+    assert_eq!(gaps.last().unwrap(), "\u{2026} 74 more changed lines");
     change(&wb, cx, |_| {});
     assert_eq!(asked(&wb, cx), []);
     answer(&wb, cx, "a");
     let (added, gaps) = drawn(&wb, cx);
     assert_eq!((added, gaps.len()), (PLACES, PLACES - 1));
-    assert_eq!(gaps.last().unwrap(), "\u{22ef} 95 unchanged lines");
+    assert_eq!(gaps.last().unwrap(), "\u{2026} 95 unchanged lines");
     change(&wb, cx, |_| {});
     assert_eq!(asked(&wb, cx), []);
 }
@@ -131,7 +131,7 @@ fn a_refusal_leaves_the_first_part_of_an_edit(cx: &mut TestAppContext) {
     assert_eq!(asked(&wb, cx), []);
     let (added, gaps) = drawn(&wb, cx);
     assert_eq!(added, SENT);
-    assert_eq!(gaps.last().unwrap(), "\u{22ef} 74 more changed lines");
+    assert_eq!(gaps.last().unwrap(), "\u{2026} 74 more changed lines");
 }
 
 #[gpui::test]
@@ -140,7 +140,7 @@ fn an_edit_over_the_limit_says_that_the_rest_was_not_kept(cx: &mut TestAppContex
     assert_eq!(asked(&wb, cx), []);
     let (added, gaps) = drawn(&wb, cx);
     assert_eq!(added, SENT);
-    let said = "\u{22ef} 74 more changed lines were not kept";
+    let said = "\u{2026} 74 more changed lines were not kept";
     assert_eq!(gaps.last().unwrap(), said);
 }
 
@@ -150,7 +150,7 @@ fn a_change_of_which_no_place_was_kept_has_no_arrows(cx: &mut TestAppContext) {
     let cut = json!({"kind": "first_part", "size": size, "kept": false});
     let file = json!({"path": "/w/a.rs", "hunks": [], "cut": cut});
     let (wb, cx) = open(edit("a", &file, false), cx);
-    let said = "\u{22ef} 1 more changed line was not kept";
+    let said = "\u{2026} 1 more changed line was not kept";
     assert_eq!(drawn(&wb, cx), (0, vec![said.to_string()]));
     for arrow in ["diff-prev", "diff-next"] {
         assert!(cx.debug_bounds(arrow).is_none(), "{arrow}");
@@ -168,7 +168,7 @@ fn every_big_edit_of_one_diff_is_asked_for(cx: &mut TestAppContext) {
     };
     change(&wb, cx, |m| m.nodes[1].content.tools.push(second));
     assert_eq!(asked(&wb, cx), [ask("b")]);
-    let said = "\u{22ef} 74 more changed lines";
+    let said = "\u{2026} 74 more changed lines";
     assert_eq!(drawn(&wb, cx).1.iter().filter(|g| *g == said).count(), 2);
     let unchanged = drawn(&wb, cx).1.len() - 2;
     assert_eq!(unchanged, 2 * (SENT - 1), "none across what is missing");

@@ -10,6 +10,8 @@ cargo build && .target/debug/clerse    # or: just run
 
 `cargo run -p clerse-ui` alone does not build the daemon.
 
+`cargo build` also builds the terminal engine, which needs Zig 0.17.x or a ready library: [without Zig](#without-zig).
+
 ## Without spending quota
 
 Stand-in CLIs replay recorded or scripted output: `clerse-fake-claude`, `clerse-fake-codex` and `clerse-fake-acp`. The normal tests use only these.
@@ -39,7 +41,7 @@ A program starts only where glibc is at least as new as the one it needs, and wh
 dev/packaging/needs.sh --at-most 2.35 .target/release/clerse .target/release/clerse-daemon
 ```
 
-It says for each program which glibc it needs. It exits with 1 when that is newer than 2.35 or when the program links a library that the script does not list, and with 2 when it cannot check. A build on a system with a newer glibc may well be refused. A build on Ubuntu 24.04 was not tried.
+It says for each program which glibc it needs. It exits with 1 when that is newer than 2.35 or when the program links a library that the script does not list, and with 2 when it cannot check. A build on a system with a newer glibc may well be refused. A release build in an Ubuntu 24.04 container passed in December 2026. On a system with a glibc older than 2.39 such a build starts with a warning of the loader on stderr (`weak version 'GLIBC_2.39' not found`) and runs.
 
 The list is `ALLOWED_LIBS` in the script. The app also loads `libvulkan.so.1` and `libwayland-client.so.0` while it runs, so the script does not see these two. The packages for the list and for them, on x86_64, as the package managers named them in December 2026:
 
@@ -71,10 +73,11 @@ On 25 Dec 2026 a test of new drawing code hung the laptop's Intel chip, and the 
 - **Known build:** its drawing library is `crates/vendor/gpui` (0.2.2) over blade-graphics 0.7, the released one or our copy in `crates/vendor/blade-graphics` (`gpu_known` looks for both in the binary). It draws on the chip the laptop booted on. A build with gpui 0.3 is never a known build: it draws through wgpu.
 - **Any other build is new**, by the sha256 of `clerse`. In this order:
   1. `dev/scripts/tools/perf.sh --cpu <out.json>` has to pass: each scenario twice on lavapipe with no chip in reach, once with all checks on (`CLERSE_GPU_CHECKS` and the Vulkan validation layer: installed, in `.runs/vulkan-layers/`, or where `VK_ADD_LAYER_PATH` says), once with the shaders that would go to a chip.
-  2. From then on only the NVIDIA chip is in its reach, because the desktop draws on the Intel one.
+  2. From then on only the NVIDIA chip is in its reach (until step 4), because the desktop draws on the Intel one.
   3. Its first run there needs `--gpu-i-am-here` (`perf.sh`, `shot.sh`): a person at the laptop, never a script or an agent.
+  4. After that `perf.sh --intel` may draw on the Intel chip alone. The first run there needs `--intel-i-am-here`, by a person too.
 - **A hung chip stops everything:** before and after each run the kernel log of this boot is searched. After a hit nothing starts until the laptop is restarted; the log is kept in `~/.cache/clerse-gpu-guard/`. A log that cannot be read stops it too.
-- **The guards are the owner's: only he loosens them.** A change that lets more through (`gpu_known`, the refusals, the list of kernel messages, who may pass `--gpu-i-am-here`) needs his yes first, and the commit message says so in its first line.
+- **The guards are the owner's: only he loosens them.** A change that lets more through (`gpu_known`, the refusals, the list of kernel messages, who may pass `--gpu-i-am-here` or `--intel-i-am-here`) needs his yes first, and the commit message says so in its first line.
 - `sway_start ... none` is for finished apps of others: only the kernel log is watched.
 
 `dev/scripts/test/gpu-guard.sh` checks all this without a chip. Not guarded: `tools/observe.sh` and `just run`, which open the app on your own desktop.
@@ -91,17 +94,25 @@ On 25 Dec 2026 a test of new drawing code hung the laptop's Intel chip, and the 
 
 ## The terminal engine
 
-`crates/clerse-term` links `libghostty-vt` 1.1.0, a C library written in Zig. It is not part of the workspace, because GitHub's machines have no Zig: `cargo build` and `just check` leave it out. It needs [Zig](https://ziglang.org/download/) 0.17.x in `PATH`, and `curl` and `tar`.
+`crates/clerse-term` links `libghostty-vt` 1.1.0, a C library written in Zig. `cargo build` and `just check` at the root build it too. It needs `curl` and `tar`, and either [Zig](https://ziglang.org/download/) 0.17.x in `PATH` or a ready library.
+
+### Without Zig
+
+On x86_64 Linux with glibc, load the ready library from our release, unpack it (`zstd`), and name it in `CLERSE_VT_LIBRARY` for every later `cargo` command, best in your shell's profile:
 
 ```sh
-cargo test --manifest-path crates/clerse-term/Cargo.toml
-cargo clippy --manifest-path crates/clerse-term/Cargo.toml --all-targets -- -D warnings
+curl -LsSf https://github.com/Aarosunn/Clerse/releases/download/terminal-engine-b5ca2ad0f45c/libghostty-vt-x86_64-linux-gnu-b5ca2ad0f45c.a.zst | zstd -d -o ~/libghostty-vt.a
+export CLERSE_VT_LIBRARY=~/libghostty-vt.a
 ```
+
+GitHub's machines do the same in `dev/scripts/ci/tools.sh`. On any other machine install Zig, or leave the engine out: nothing in the app uses it yet, so `cargo build -p clerse-ui -p clerse-daemon` needs neither.
+
+### How it is built
 
 - The first build fetches two archives (10 MB), compares them with the checksums in `build.rs`, and then compiles for a long time: Zig builds its own build program first. Later builds, of other profiles too, take the finished library and need neither Zig nor a network.
 - All of it lies in `ghostty-vt-<version>-<sum>/` of cargo's target folder, about 550 MB, most of it Zig's caches; `cargo clean` removes it. The sum is made from the checksums and the build options, so a change of either starts a new folder.
 - A machine need not build it: when `CLERSE_VT_LIBRARY` holds the absolute path of a ready `libghostty-vt.a`, `build.rs` takes that file and starts no Zig. It still fetches the source archive, for the headers. It is taken for x86_64 Linux with glibc only, and only with the sha256 `READY_SHA256` in `build.rs`; anything else stops the build.
-- That sha256 belongs to one file, not to the recipe: two builds of the same source can give different bytes. To make a new one, build without the variable in an empty target folder whose path may be public (the library holds it), run `dev/scripts/tools/pack-terminal-engine.sh <target>/ghostty-vt-*/libghostty-vt.a <folder>`, put the "sha256 unpacked" it prints into `READY_SHA256`, and hand on that very file.
+- That sha256 belongs to one file, not to the recipe: two builds of the same source can give different bytes. To make a new one, build without the variable in an empty target folder whose path may be public (the library holds it), run `dev/scripts/tools/pack-terminal-engine.sh <target>/ghostty-vt-*/libghostty-vt.a <folder>`, put the "sha256 unpacked" it prints into `READY_SHA256`, and attach that very file to a pre-release `terminal-engine-<first 12 letters of that sha256>`. Those 12 letters and the "sha256 packed" go into `dev/scripts/ci/tools.sh` and `crates/clerse-protocol/tests/ci_zig.rs`, the 12 letters also into the address above.
 - The library uses what the machine's own glibc offers. Built with glibc 2.36 or newer, a program with it needs at least 2.36.
 - A new version: change `VERSION` and both checksums in `build.rs`, make a new ready library (a change of the build options needs one too), then run the tests: `tests/header.rs` compares every number, size and offset in `src/engine.rs` with the new headers. The functions declared at its end nobody compares: read them yourself.
 - Licences: `libghostty-vt` is MIT. Compiled into it are simdutf 9.0.0 (Apache-2.0 or MIT), Highway 1.2.0 (Apache-2.0 or BSD-3-Clause), uucode 0.2.0 (MIT and Unicode-3.0), Wuffs 0.4.0-alpha.10 (Apache-2.0 or MIT) and translate_c 2.0.0 (MIT). The list is `deps/libghostty-vt-third-party.json` in its source.
