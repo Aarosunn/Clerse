@@ -15,8 +15,9 @@ ubuntu-22.04 debian-12 opensuse-leap-16.1 fedora-45. Without GitHub:
 
 --init, or ended daemons stay behind and "clean" fails. The programs in .target have to suit the oldest glibc (needs.sh).
 A display with a failed step is tried once more, and the second try counts for it. When the packages cannot be fetched every
-step is untried. The LINUX lines come out as GitHub notices, one for each display, and stand in <out-dir>/result.txt; pictures
-and logs are in try-1 and try-2. Exits 1 when a step failed or none was tried, 2 when called wrongly, else 0.
+step is untried; so is an empty X11 picture on Ubuntu 22.04 and Debian 12, whose Mesa is too old for it. The LINUX lines come
+out as GitHub notices, one for each display, and stand in <out-dir>/result.txt; pictures and logs are in try-1 and try-2.
+Exits 1 when a step failed or none was tried, 2 when called wrongly, else 0.
 EOF
   exit 2
 }
@@ -77,15 +78,24 @@ install_packages() {
   export -f fetch
   for n in 1 2; do
     timeout -k 10 240 bash -c 'fetch "$@"' fetch "$1" "${names[@]}" >"$out/install-$n.log" 2>&1 && return
-    echo "the packages could not be fetched: $(grep -v '^[[:space:]]*$' "$out/install-$n.log" | tail -n 1 | tr -s '[:cntrl:][:space:]' ' ')"
+    echo "the packages could not be fetched: $(tr '\r' '\n' <"$out/install-$n.log" | grep -v '^[[:space:]]*$' | tail -n 1)"
   done
   return 1
 }
 
 as_user() { setpriv --reuid 1000 --regid 1000 --clear-groups env HOME=/tmp/night-home "$@"; }
+mesa_too_old() {
+  case $1 in
+    ubuntu-22.04 | debian-12)
+      awk '$3 == "x11" && $4 == "picture" && $5 == "fail" && /the picture is as good as empty$/ {
+        $0 = $1 " " $2 " x11 picture untried the software driver of this Mesa cannot draw in a window of depth 32, as ours is"
+      } { print; fflush() }' ;;
+    *) cat ;;
+  esac
+}
 try() {
-  install -d -o 1000 -g 1000 /tmp/night-home "$out/$1"
-  as_user "$root/dev/scripts/test/system.sh" "$out/$1" | tee "$out/$1.txt"
+  install -d -o 1000 -g 1000 /tmp/night-home "$out/$2"
+  as_user "$root/dev/scripts/test/system.sh" "$out/$2" | mesa_too_old "$1" | tee "$out/$2.txt"
 }
 of_display() { awk -v display="$1" '$1 == "LINUX" && $3 == display { found = 1; print } END { exit !found }' "$2" 2>/dev/null; }
 failures() { awk '$1 == "LINUX" && $5 == "fail" { found = 1; print } END { exit !found }' "$@"; }
@@ -109,10 +119,10 @@ try_system() {
   if why=$(install_packages "$system" "$names"); then
     [[ $system != fedora-* ]] || setcap -r "$(realpath /usr/bin/sway)"
     mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
-    try try-1
+    try "$system" try-1
     if failures "$out/try-1.txt" >/dev/null; then
       echo "a step failed: once more"
-      try try-2
+      try "$system" try-2
     fi
   else
     "$root/dev/scripts/test/system.sh" "$out/try-1" 2>&1 |
@@ -124,9 +134,9 @@ try_system() {
     cat "$out/result-part.txt" >>"$out/result.txt"
   done
   rm "$out/result-part.txt"
-  [ ! -e "$out/try-2.txt" ] || failures "$out/try-1.txt" | notice "$system, failed in the first try"
+  [ ! -e "$out/try-2.txt" ] || failures "$out/try-1.txt" | notice "$system first try"
   chmod -R a+rX "$out"
-  [ -s "$out/result.txt" ] || refuse "system.sh said nothing"
+  [ -s "$out/result.txt" ] || { echo "::error title=night::system.sh said nothing"; exit 1; }
   ! failures "$out/result.txt" >/dev/null
 }
 
