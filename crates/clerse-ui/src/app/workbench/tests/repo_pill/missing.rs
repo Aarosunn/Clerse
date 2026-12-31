@@ -479,7 +479,7 @@ fn a_look_that_the_connection_cut_off_sends_nothing_later(cx: &mut TestAppContex
     let _new_daemon = on_the_wire(&wb, cx);
     while unanswered(&wb, cx, &LIST).last() < lost.last() {
         wb.update_in(cx, |t, w, cx| {
-            t.with_live(w, cx, |l| l.send_all(vec![LIST]))
+            t.with_live(w, cx, |l| l.send_all(vec![LIST]));
         });
     }
     assert_eq!(unanswered(&wb, cx, &LIST).last(), lost.last());
