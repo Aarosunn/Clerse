@@ -93,6 +93,7 @@ pub(crate) struct App {
     pub(crate) live: execution::pool::Pool,
     pub(crate) shells: features::shells::Shells,
     pub(crate) agents_running: Arc<AtomicU32>,
+    pub(crate) quiet: features::quiet::Quiet,
     pub(crate) folder_files: features::folder::Known,
     pub(crate) folder_paths: in_time::Late,
     pub(crate) changing: features::changed::Running,
@@ -696,6 +697,7 @@ impl App {
             live: Default::default(),
             shells: Default::default(),
             agents_running: Default::default(),
+            quiet: Default::default(),
             folder_files: Default::default(),
             folder_paths: Default::default(),
             changing: Default::default(),
@@ -815,6 +817,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     app.spawn(execution::reply::save_running(app.clone()));
     app.spawn(execution::reply::keep_on_disk(app.clone()));
     app.spawn(execution::inbox::run(app.clone()));
+    app.spawn(features::quiet::run(app.clone()));
     app.worked.notify_one();
     drivers::codex::remove_old_files(&app);
     features::accounts::add_found(&app);
@@ -881,6 +884,7 @@ fn open_store(config: &Config) -> io::Result<data::store::Store> {
     let now = data::store::now_ms();
     (store.end_agents(None, AgentStatus::Stopped, now)).map_err(failed)?;
     features::shells::settle(&store, now).map_err(failed)?;
+    store.remove_quiet_notes().map_err(failed)?;
     store.pause_waiting_inboxes().map_err(failed)?;
     let ended = store.fail_streaming_asides().map_err(failed)?;
     if ended > 0 {

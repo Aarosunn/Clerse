@@ -57,7 +57,7 @@ On 25 Dec 2026 a test of new drawing code hung the laptop's Intel chip, and the 
 
 ## The words about commands
 
-`derive/command_words.rs` in `crates/clerse-ui` tells in one line what a part of a shell command does, without a network. Nothing in the app shows it yet.
+`derive/command_words.rs` in `crates/clerse-ui` tells in one line what a part of a shell command does, without a network. The open row of a command shows it when the pointer rests on a part (`derive/command_parts.rs`).
 
 - Our own words are in `command_words/own.txt`, for the basic Unix commands and for gaps in the other list. Each flag was checked against its manual on Linux, except the two of `kubectl apply`. One that means something else on macOS is left out. A command that stands there without a `+` is told from there alone.
 - All others come from Fig's list (MIT, `theme/assets/commands.LICENSE`), packed into `theme/assets/commands.bin` by `dev/scripts/tools/pack-commands.py`.

@@ -1,18 +1,20 @@
 mod fan;
 mod link;
+mod part_menu;
 pub(crate) mod radial;
 mod side_list;
 mod slide;
 mod tools_panel;
 mod views_list;
+mod words;
 
-pub(crate) use link::LinkPopup;
 pub(crate) use side_list::SideList;
 pub(crate) use slide::{Slide, cam_of};
 #[cfg(test)]
 pub(crate) use tools_panel::PanelRow;
 pub(crate) use tools_panel::ToolsPopup;
 pub(crate) use views_list::ViewsPopup;
+pub(crate) use words::{Words, WordsPopup};
 
 use gpui::{Bounds, Context, Div, ParentElement, Point, Styled, div, point, size};
 

@@ -2,7 +2,7 @@
 //! the running reply was seen to make ([`Calls`]): what arrives on the agents' socket proves nothing.
 
 use crate::App;
-use crate::data::store::{About, DbResult, NewMessage, now_ms};
+use crate::data::store::{About, DbResult, NewMessage, Runs, Silence, now_ms};
 use crate::drivers::Setup;
 use crate::errors::internal;
 use crate::execution::held::Held;
@@ -14,6 +14,7 @@ use crate::features::agents::{
 };
 use crate::features::context::setting_scope;
 use crate::features::new_chats::Place;
+use crate::features::quiet::Watch;
 use crate::features::{accounts, folder, inbox, mode, plan, repos};
 use clerse_protocol::{
     AccountId, Agent, AgentId, AgentStatus, EndReason, Event, FolderAsked, Node, NodeContent,
@@ -453,6 +454,7 @@ pub(crate) struct Spawned {
     pub other_cli: bool,
     pub held: Held,
     answer_from: usize,
+    watch: Option<Watch>,
 }
 
 impl Spawned {
@@ -463,6 +465,17 @@ impl Spawned {
             other_cli,
             held: Held::default(),
             answer_from: 0,
+            watch: None,
+        }
+    }
+
+    pub(crate) fn begins(&mut self, app: &Arc<App>, reply: NodeId) {
+        self.watch = Some(Watch::helper(app, self.agent.id, reply));
+    }
+
+    pub(crate) fn gave_a_sign(&self) {
+        if let Some(watch) = &self.watch {
+            watch.gave_a_sign();
         }
     }
 
@@ -520,7 +533,10 @@ impl Spawned {
             };
             match now.status {
                 AgentStatus::Running => tell(app, &now, told),
-                _ => end(app, &now, reply.id, told),
+                _ => {
+                    drop(self.watch.take());
+                    end(app, &now, reply.id, told);
+                }
             }
             self.agent = now;
         }
@@ -551,19 +567,39 @@ fn waits_for_its_end(app: &App, helper: &Agent, reply: NodeId) -> Result<Option<
     Ok(is_owed(app, head, helper)?.then_some(head))
 }
 
-fn end_in_words(helper: &Agent) -> String {
+pub(crate) fn in_quotes(name: &str) -> String {
     let is_quote = |c: &char| matches!(c, '"' | '\u{201c}'..='\u{201f}');
-    let name: String = helper
-        .description
-        .chars()
-        .filter(|c| !is_quote(c))
-        .collect();
+    let name: String = name.chars().filter(|c| !is_quote(c)).collect();
     let words = name.split(|c: char| c.is_whitespace() || c.is_control());
     let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
-    let name = match words.is_empty() {
+    match words.is_empty() {
         true => String::new(),
-        false => format!(" (\"{}\")", words.join(" ")),
+        false => {
+            let name: String = words.join(" ").chars().take(MAX_NAME).collect();
+            format!(" (\"{}\")", name.trim_end())
+        }
+    }
+}
+
+pub(crate) fn silence_in_words(
+    app: &App,
+    id: AgentId,
+    silence: Silence,
+) -> Result<Option<(NodeId, String)>, RpcError> {
+    let helper = app.store.agent(id).map_err(internal)?;
+    let in_words = |helper: Agent| {
+        let (name, minutes) = (in_quotes(&helper.description), silence.minutes());
+        let text = format!(
+            "Agent {id}{name} still runs and has given no sign for at least {minutes} minutes. \
+             Call {RESULT} to see what it does."
+        );
+        (helper.parent_node_id, text)
     };
+    Ok(helper.map(in_words))
+}
+
+fn end_in_words(helper: &Agent) -> String {
+    let name = in_quotes(&helper.description);
     let how = match helper.status {
         AgentStatus::Done => "is done",
         AgentStatus::Failed => "has failed",
@@ -586,11 +622,35 @@ fn tell(app: &App, agent: &Agent, told: Told) {
 
 fn tell_saved(app: &App, id: AgentId, saved: DbResult<Agent>, told: Told) {
     match saved {
-        Ok(agent) => match told {
-            Told::Workspace => app.emit(agent.project_id, Event::AgentUpdated { agent }),
-            Told::Everyone => app.emit_to_all(Event::AgentUpdated { agent }),
-        },
+        Ok(agent) => app.quiet.tell_with(Runs::Helper(id), |quiet_since| {
+            let (project, agent) = (
+                agent.project_id,
+                Agent {
+                    quiet_since,
+                    ..agent
+                },
+            );
+            match told {
+                Told::Workspace => app.emit(project, Event::AgentUpdated { agent }),
+                Told::Everyone => app.emit_to_all(Event::AgentUpdated { agent }),
+            }
+        }),
         Err(e) => eprintln!("clerse-daemon: could not save agent {id}: {e}"),
+    }
+}
+
+pub(crate) fn tell_quiet(app: &App, id: AgentId, quiet_since: Option<i64>) {
+    match app.store.agent(id) {
+        Ok(Some(agent)) => {
+            let project = agent.project_id;
+            let agent = Agent {
+                quiet_since,
+                ..agent
+            };
+            app.emit(project, Event::AgentUpdated { agent });
+        }
+        Ok(None) => {}
+        Err(e) => eprintln!("clerse-daemon: could not read agent {id}: {e}"),
     }
 }
 

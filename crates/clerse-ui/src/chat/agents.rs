@@ -133,6 +133,7 @@ pub(crate) mod tests {
             answer: None,
             started_at,
             ended_at: None,
+            quiet_since: None,
         }
     }
 

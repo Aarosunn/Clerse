@@ -740,6 +740,7 @@ impl Model {
         let all: Vec<Wipe> = all.into_iter().map(Wipe::from).collect();
         self.wipes.waiting = Some(all.clone());
         self.wipes_tell(&all);
+        self.forget_deleted();
         self.follow_missed_wipes();
         if self.list_is_for_a_check() {
             return;

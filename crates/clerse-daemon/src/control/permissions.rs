@@ -267,6 +267,10 @@ impl Permissions {
         inner.pending.remove(id)
     }
 
+    pub(crate) fn asks_user_in(&self, node_id: NodeId) -> bool {
+        (self.lock().pending.values()).any(|p| p.node_id == node_id)
+    }
+
     pub(crate) fn pending(&self) -> Vec<PermissionRequest> {
         let mut out: Vec<_> = self
             .lock()

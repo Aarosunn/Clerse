@@ -2,12 +2,10 @@ use super::popover::{cover, panel_box, under_popup};
 use super::*;
 use crate::motion::{self, MENU_IN};
 use gpui::{
-    Anchor, AnyElement, App, AvailableSpace, Bounds, Element, ElementId, Global, GlobalElementId,
-    InspectorElementId, InteractiveElement, IntoElement, LayoutId, MouseButton, ParentElement,
-    Pixels, Point, RenderOnce, SharedString, StatefulInteractiveElement, Style, Styled, TextAlign,
-    TextLayout, Window, anchored, deferred, div, point, px, size,
+    Anchor, App, Global, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
+    Point, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored,
+    deferred, div, point,
 };
-use std::ops::Range;
 use std::rc::Rc;
 
 const CARD_W: f32 = 400.;
@@ -20,119 +18,6 @@ type PressedLink = Rc<dyn Fn(SharedString, &mut App)>;
 pub struct OnLinkPress(pub PressedLink);
 
 impl Global for OnLinkPress {}
-
-pub(super) struct LinksAt {
-    pub layout: TextLayout,
-    pub links: Vec<(Range<usize>, SharedString)>,
-    pub on_press: OnLinkPress,
-    pub drawn: Vec<AnyElement>,
-}
-
-pub(super) fn end_and_shift(
-    layout: &TextLayout,
-    align: TextAlign,
-    y: Pixels,
-) -> Option<(Pixels, Pixels)> {
-    let (Ok(end) | Err(end)) = layout.index_for_position(point(Pixels::MAX, y));
-    let end = layout.position_for_index(end)?.x;
-    let free = layout.bounds().right() - end;
-    let shift = match align {
-        TextAlign::Left => px(0.),
-        TextAlign::Center => free / 2.,
-        TextAlign::Right => free,
-    };
-    Some((end, shift))
-}
-
-fn boxes(layout: &TextLayout, align: TextAlign, range: &Range<usize>) -> Vec<Bounds<Pixels>> {
-    let ends = (
-        layout.position_for_index(range.start),
-        layout.position_for_index(range.end),
-    );
-    let (Some(from), Some(to)) = ends else {
-        return vec![];
-    };
-    let (line, whole) = (layout.line_height(), layout.bounds());
-    let last = ((to.y - from.y) / line).round() as usize;
-    let row = |i: usize| {
-        let top = from.y + line * i as f32;
-        let left = if i == 0 { from.x } else { whole.left() };
-        let (end, shift) = end_and_shift(layout, align, top + line / 2.)?;
-        let right = if i == last { to.x } else { end };
-        let at = point(left + shift, top);
-        (right > left).then(|| Bounds::new(at, size(right - left, line)))
-    };
-    (0..=last).filter_map(row).collect()
-}
-
-impl Element for LinksAt {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        let style = Style {
-            position: gpui::Position::Absolute,
-            ..Style::default()
-        };
-        (window.request_layout(style, [], cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let align = window.text_style().text_align;
-        for (i, (range, address)) in self.links.iter().enumerate() {
-            for (row, at) in boxes(&self.layout, align, range).into_iter().enumerate() {
-                let (on, address) = (self.on_press.clone(), address.clone());
-                let mut el = div()
-                    .debug_selector(move || format!("md-link-{i}-{row}"))
-                    .w(at.size.width)
-                    .h(at.size.height)
-                    .cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, move |_, _, cx| on.0(address.clone(), cx))
-                    .into_any_element();
-                let room = at.size.map(AvailableSpace::Definite);
-                el.prepaint_as_root(at.origin, room, window, cx);
-                self.drawn.push(el);
-            }
-        }
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        for el in &mut self.drawn {
-            el.paint(window, cx);
-        }
-    }
-}
 
 pub struct LinkPanel {
     pub address: SharedString,

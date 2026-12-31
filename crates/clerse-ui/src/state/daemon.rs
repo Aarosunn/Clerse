@@ -739,6 +739,7 @@ impl Model {
         let listed = |of: &Of| matches!(of, Of::Chat(id, _) if listed.contains(id));
         if Some(project_id) != self.project {
             self.menu_nodes.insert(project_id, nodes);
+            self.nodes_listed(project_id);
             self.heard_of(listed);
             self.settle_lost_sends(project_id);
             self.read_agents(project_id);
@@ -753,6 +754,7 @@ impl Model {
         self.menu_nodes.remove(&project_id);
         self.nodes = nodes;
         self.nodes_of = Some(project_id);
+        self.nodes_listed(project_id);
         self.heard_of(listed);
         self.reorder();
         self.follow_missed_wipes();

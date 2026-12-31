@@ -1057,6 +1057,7 @@ mod attempts;
 #[cfg(test)]
 mod cleared_tests;
 pub mod command;
+mod command_parts;
 mod command_risks;
 mod command_rows;
 pub mod command_words;
@@ -1084,6 +1085,7 @@ pub(crate) use ask::*;
 pub(crate) use attachment::*;
 use attempts::AttemptGroups;
 pub use attempts::FLIP_REFUSED;
+pub(crate) use command_parts::question_about;
 use command_rows::{command_row, sweep_command_lines};
 pub use context::context_data;
 pub(crate) use docked::Stretch;
