@@ -208,3 +208,15 @@ fn a_second_try_is_enough() {
     assert!(!ended.said.contains("::error"), "{}", ended.said);
     assert_eq!(runner.calls("apt-get "), 3);
 }
+
+#[test]
+fn a_failure_shows_only_its_own_output() {
+    let runner = Runner::new();
+    let once = r#"[ -e "$HOME/tried" ] || { : >"$HOME/tried"; echo "of apt" >&2; exit 100; }"#;
+    runner.stand_in("apt-get", once);
+    runner.stand_in("sysctl", "echo \"of sysctl\" >&2\nexit 1");
+    let ended = runner.set_up(600);
+    let (command, output) = ended.error().split_once("%0A").unwrap();
+    assert!(command.starts_with("sysctl "), "{command}");
+    assert_eq!(output, "of sysctl%0A");
+}
