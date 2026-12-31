@@ -99,8 +99,7 @@ fn a_repo_that_is_found_gone_at_the_send_gives_the_message_back(cx: &mut TestApp
     assert_eq!(goes_out(&wb, cx), [LIST]);
     hears_back(&wb, cx, &LIST, Ok(looked_up(true)));
     assert_ne!(box_says(&wb, cx).as_deref(), Some(GONE), "it is back");
-    cx.simulate_keystrokes("enter");
-    assert_eq!(turns(&goes_out(&wb, cx)), ["go"]);
+    assert_eq!(turns(&goes_out(&wb, cx)), ["go"], "one Enter is enough");
 }
 
 #[gpui::test]

@@ -7,6 +7,7 @@ use clerse_protocol::{ChatRepos, ItemState, Repo};
 pub(super) struct Repos {
     of_chats: Option<IdMap<NodeId, Vec<Repo>>>,
     picked: IdMap<ProjectId, Vec<String>>,
+    look_answered: bool,
 }
 
 impl Repos {
@@ -95,6 +96,16 @@ impl Model {
         self.status.clear();
         let look = self.project.map(|project_id| Call::RepoList { project_id });
         look.into_iter().collect()
+    }
+
+    pub(super) fn look_answered(&mut self, call: &Call) {
+        if let Call::RepoList { project_id } = call {
+            self.repos.look_answered |= Some(*project_id) == self.project;
+        }
+    }
+
+    pub(crate) fn take_look_answered(&mut self) -> bool {
+        std::mem::take(&mut self.repos.look_answered)
     }
 
     pub(super) fn repo_missing(&mut self, call: &Call, why: &RpcError) -> Option<Vec<Call>> {

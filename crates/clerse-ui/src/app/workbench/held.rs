@@ -2,8 +2,17 @@ use std::sync::Arc;
 
 use super::*;
 use crate::chat::SentHistory;
+use crate::chat::note_editor::NoteEditor;
 use crate::chat::queue::{Held, Message, Until};
 use crate::undo::{Cleared, Local};
+
+const CHANGED_MEANWHILE: &str =
+    "not sent: the text box changed while the app looked for the folder";
+
+pub(super) struct SendsAfterLook {
+    at: BoxAt,
+    text: String,
+}
 
 fn many(held: &Held) -> (String, &'static str) {
     match held.paragraphs.len() {
@@ -243,6 +252,7 @@ impl Workbench {
     }
 
     pub(crate) fn on_submit(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.sends_after_look = None;
         if self.not_for_this_chat(&text, cx) {
             return;
         }
@@ -267,7 +277,7 @@ impl Workbench {
             });
         }
         self.refused_drop = None;
-        let stays = !text.trim().is_empty() && self.box_lacks_a_repo();
+        let stays = !text.trim().is_empty() && self.lacks_a_repo(self.composer_win);
         if !resending
             && !stays
             && let Some(win) = self.composer_win
@@ -286,7 +296,7 @@ impl Workbench {
             self.keep_now(cx);
             return;
         }
-        let mut sent = false;
+        let (mut sent, mut looks) = (false, false);
         let describes = self.describing.chat_in_box().is_some();
         let options = self
             .composer_win
@@ -295,7 +305,12 @@ impl Workbench {
             l.model.turn_options = options;
             let calls = l.model.submit(&text);
             sent = l.model.prompt.text.is_empty() && l.model.returned.is_empty();
+            looks = matches!(calls[..], [clerse_protocol::Call::RepoList { .. }]);
             l.send_all(calls);
+        });
+        self.sends_after_look = looks.then(|| SendsAfterLook {
+            at: self.box_now(),
+            text: self.input.read(cx).text().to_owned(),
         });
         self.end_walk();
         if sent && !describes {
@@ -307,10 +322,29 @@ impl Workbench {
         self.keep_now(cx);
     }
 
-    fn box_lacks_a_repo(&self) -> bool {
-        let chat = self.composer_win.filter(|win| *win != EMPTY_WIN);
+    fn lacks_a_repo(&self, line: Option<WinId>) -> bool {
+        let chat = line.filter(|win| *win != EMPTY_WIN);
         let live = self.live_ref();
         live.is_some_and(|l| l.model.lacks_a_repo(chat.map(|win| win as NodeId)))
+    }
+
+    pub(super) fn send_after_look(&mut self, cx: &mut Context<Self>) {
+        let Some(l) = self.live_mut() else { return };
+        let is_over = l.look_is_over();
+        let Some(waits) = self.sends_after_look.take_if(|_| is_over) else {
+            return;
+        };
+        if self.lacks_a_repo(waits.at.line) {
+            return;
+        }
+        if waits.at == self.box_now() && waits.text == self.input.read(cx).text() {
+            return self.input.update(cx, NoteEditor::submit_now);
+        }
+        if let Some(l) = self.live_mut() {
+            l.model.status = CHANGED_MEANWHILE.into();
+            l.dirty = true;
+        }
+        cx.notify();
     }
 
     pub(crate) fn typed(&self, cx: &gpui::App) -> String {

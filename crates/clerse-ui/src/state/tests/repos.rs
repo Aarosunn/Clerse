@@ -388,12 +388,23 @@ fn while_a_repo_is_gone_no_way_starts_a_turn_and_no_words_are_lost() {
     m.attach(att("a.txt"));
     assert_eq!(m.submit("go"), [LIST], "it is looked up again");
     assert_eq!((m.prompt.text.as_str(), m.attachments.len()), ("go", 1));
-    assert_eq!(m.submit_to(2, "queued"), [LIST]);
+    m.prompt.set("");
+    let refused = |m: &mut Model, calls: Vec<Call>| {
+        let [LIST, turn] = &calls[..] else {
+            panic!("{calls:?}");
+        };
+        let why = RpcError::repo_missing("/a", "the folder /a is not there");
+        assert_eq!(m.on_response(turn, Err(why)), [], "the daemon stops it");
+        assert!(m.lacks_a_repo(Some(2)));
+    };
+    let queued = m.submit_to(2, "queued");
+    refused(&mut m, queued);
     assert_eq!(m.returned, [(2, "queued".into())]);
     m.returned.clear();
-    m.prompt.set("");
-    assert_eq!(m.retry(3), [LIST]);
-    assert_eq!(m.resend_edited(3, "edited"), [LIST]);
+    let retry = m.retry(3);
+    refused(&mut m, retry);
+    let edited = m.resend_edited(3, "edited");
+    refused(&mut m, edited);
     assert_eq!((m.prompt.text.as_str(), m.resend), ("edited", Some(3)));
 
     m.apply(changed(1, &[repo("/b")]));

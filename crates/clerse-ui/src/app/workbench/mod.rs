@@ -126,6 +126,7 @@ pub struct Workbench {
     files_in_reading: Vec<Rc<text_box::Reading>>,
     pub(crate) newest_drop: u64,
     pub(crate) refused_drop: Option<crate::chat::RefusedDrop>,
+    sends_after_look: Option<held::SendsAfterLook>,
     pub(crate) left: HashMap<clerse_protocol::ProjectId, Left>,
     pub(crate) kept: unsent::Kept,
     pub(crate) history: HashMap<WinId, crate::chat::SentHistory>,
@@ -460,6 +461,7 @@ impl Workbench {
             files_in_reading: vec![],
             newest_drop: 0,
             refused_drop: None,
+            sends_after_look: None,
             left: HashMap::new(),
             kept: Default::default(),
             history: HashMap::new(),
@@ -580,6 +582,7 @@ impl Workbench {
             self.change_workspace(cx);
             self.pump_queue(cx);
             self.after_model(window, cx);
+            self.send_after_look(cx);
         }
     }
 
@@ -594,6 +597,7 @@ impl Workbench {
             said.into_iter().for_each(|msg| l.on_incoming(msg));
             self.pump_queue(cx);
             self.follow_model(window, cx);
+            self.send_after_look(cx);
         }
     }
 

@@ -281,6 +281,13 @@ impl Live {
         self.dirty = true;
     }
 
+    pub(crate) fn look_is_over(&mut self) -> bool {
+        let is_look = |(_, call): (u64, &Call)| matches!(call, Call::RepoList { .. });
+        let still_looks = || (self.conn.as_ref()).is_some_and(|c| c.unanswered().any(is_look));
+        let answered = self.model.take_look_answered();
+        !self.model.connected || (answered && !still_looks())
+    }
+
     pub fn ask(&mut self, calls: Vec<Call>) {
         let calls = self.model.hold_for_docked_files(calls);
         let outbox = cfg!(test) && self.conn.is_none() && self.model.connected;
