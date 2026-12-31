@@ -731,6 +731,51 @@ fn a_branch_deleted_after_the_list_was_read_keeps_its_text(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn a_branch_deleted_between_two_lists_keeps_its_text(cx: &mut TestAppContext) {
+    for connection_breaks in [false, true] {
+        let (wb, cx, daemon) = family(cx);
+        deletes_a_half_edited_branch(&wb, cx);
+        let (restores, deletes) = (
+            Call::NodeRestore { node_id: 7 },
+            Call::NodeDelete { node_id: 7 },
+        );
+        on_model(&wb, cx, |m| {
+            m.act("delete branch", vec![restores.clone()], vec![deletes])
+        });
+        leaves_for(&wb, cx, 2);
+        let mut after = is_told_that_chat_1_is_erased(&wb, cx, &daemon);
+        after.chats.insert(7, vec![cut(7, 9, false), reply(8, 7)]);
+        answer(&wb, cx, &NODES, Ok(json!(after.nodes())));
+        if connection_breaks {
+            incoming(&wb, cx, Incoming::Closed("socket closed".into()));
+            super::reconnect::back(&wb, cx, &[]);
+        }
+        after.chats.remove(&7);
+        opens_canvas_1(&wb, cx, &after);
+        answers_lists(&wb, cx, &after);
+        assert_eq!(edits(&wb, cx), [7], "breaks: {connection_breaks}");
+        let undone = presses(&wb, cx, "u");
+        assert_eq!(undone, [restores], "breaks: {connection_breaks}");
+    }
+}
+
+#[gpui::test]
+fn a_branch_deleted_after_the_undo_of_its_wipe_keeps_its_text(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    half_edits(&wb, cx, 3);
+    leaves_for(&wb, cx, 2);
+    let mut after = is_told_that_chat_1_is_erased(&wb, cx, &daemon);
+    after.chats.remove(&3);
+    let wipe = after.event(2, (3, 30), false);
+    answer(&wb, cx, &NODES, Ok(json!(after.nodes())));
+    tell(&wb, cx, wipe);
+    tell(&wb, cx, after.event(2, (3, 30), true));
+    opens_canvas_1(&wb, cx, &after);
+    answers_lists(&wb, cx, &after);
+    assert_eq!(edits(&wb, cx), [3], "deleted before the second list");
+}
+
+#[gpui::test]
 fn deleted_text_that_stays_on_the_disk_is_told_too(cx: &mut TestAppContext) {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
