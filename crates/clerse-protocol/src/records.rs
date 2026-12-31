@@ -542,6 +542,8 @@ pub enum AttachmentKind {
     Unknown,
 }
 
+pub const NOTE_OF_CLERSE: &str = "A note from Clerse";
+
 /// What a client sends with `turn.send`. `data` is standard padded base64 for `image`, UTF-8 text
 /// for every other kind. The client reads the bytes itself; the daemon never opens a user path.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

@@ -345,6 +345,38 @@ fn a_message_carries_what_was_attached_apart_from_its_text() {
 }
 
 #[test]
+fn a_note_of_clerse_is_no_file_of_the_message() {
+    use clerse_protocol::{AttachmentKind, AttachmentRef};
+    let attached = |id, kind, name: &str| AttachmentRef {
+        id,
+        kind,
+        name: name.into(),
+        media_type: None,
+        size: 5,
+        view_id: None,
+    };
+    let of_clerse = attached(5, AttachmentKind::Note, "A note from Clerse");
+    let others = vec![
+        attached(1, AttachmentKind::Image, "shot.png"),
+        attached(2, AttachmentKind::Note, "Sales by month"),
+        attached(3, AttachmentKind::File, "A note from Clerse"),
+        attached(4, AttachmentKind::Note, "Who wrote this message"),
+    ];
+    let mut nodes = chain();
+    nodes[0].content.attachments = others.clone();
+    nodes[0].content.attachments.push(of_clerse.clone());
+    nodes[2].content.attachments = vec![AttachmentRef { id: 6, ..of_clerse }];
+    let d = run(&model(nodes), &UiState::default());
+    let files: Vec<_> = (items(&d, 1).iter())
+        .filter_map(|it| match it {
+            Item::User { files, .. } => Some(files.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(files, [others, vec![]]);
+}
+
+#[test]
 fn the_context_meter_and_panel_follow_the_daemons_snapshot() {
     use clerse_protocol::{ContextCategory, ContextKind, ContextUsage};
     let cat = |name: &str, tokens, kind| ContextCategory {
