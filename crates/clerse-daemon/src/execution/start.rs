@@ -31,7 +31,7 @@ pub(crate) use message::{
     NOTE_OF_CLERSE, WHO_WROTE_IT, account_of_next, another_chat, not_the_user, start_message_turn,
 };
 pub(crate) use own::{AgentTask, start_agent_turn};
-pub(in crate::execution) use own::{NoPlace, OwnPlace, own_place, start_own_turn};
+pub(in crate::execution) use own::{NoPlace, OwnPlace, own_place, phone_place, start_own_turn};
 use plan::{DENY_NOTE, Plan, mode_now, one_time_notes, plan, task_list_of};
 pub(crate) use plan::{root_of, setting_str, task_list_id};
 use store::{Stored, store};

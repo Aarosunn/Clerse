@@ -509,7 +509,7 @@ impl Terminal {
         Ok(prompt.place()? < end.place()?)
     }
 
-    fn is_on_alternate_screen(&self) -> Result<bool, EngineError> {
+    pub fn is_on_alternate_screen(&self) -> Result<bool, EngineError> {
         Ok(self.active_screen()? != GHOSTTY_TERMINAL_SCREEN_PRIMARY)
     }
 

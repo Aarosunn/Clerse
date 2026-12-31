@@ -300,6 +300,9 @@ impl Turn {
         let mut goes_on = None;
         if let Some(mut live) = idle {
             let sent = live.session.send(prompt, &self.setup).is_ok();
+            if let Some(Woke::Phone(message)) = live.woken.take() {
+                self.quote_phone(&message);
+            }
             let mut session = self.take_over(live);
             if sent {
                 goes_on = Some(session);
@@ -477,7 +480,7 @@ impl Turn {
                 }
                 said = session.next() => {
                     heard = self.gave_a_sign();
-                    let wakes = matches!(said, Ok(DriverEvent::Woken(_)));
+                    let wakes = said.as_ref().is_ok_and(DriverEvent::is_report);
                     self.running.report_due(wakes || session.report_due());
                     let stopping = stop_by.is_some();
                     let mut ev = match said {

@@ -99,7 +99,11 @@ fn main() {
     let sides = (args.fixture.clone())
         .filter(|n| n.starts_with("canvas-agent") || n.starts_with("canvas-shell-"));
     let carried = (args.fixture.as_deref()).and_then(clerse_ui::fixtures::carried);
+    let one_terminal = (args.fixture.as_deref()).is_some_and(clerse_ui::fixtures::terminal::shows);
     let fixture = args.fixture.as_deref().and_then(|name| {
+        if one_terminal {
+            return None;
+        }
         if let Some(p) = clerse_ui::fixtures::gallery_page(name) {
             gallery_page = Some(p);
             return None;
@@ -163,6 +167,13 @@ fn main() {
                     let page = gallery_page.unwrap_or(0);
                     let opened = cx.open_window(options, move |_, cx| {
                         cx.new(|_| clerse_theme::gallery::Gallery::new(page))
+                    });
+                    or_quit(opened, cx);
+                }
+                _ if one_terminal => {
+                    clerse_ui::app::bind_keys(cx);
+                    let opened = cx.open_window(options, |window, cx| {
+                        cx.new(|cx| clerse_ui::fixtures::terminal::OneCard::new(window, cx))
                     });
                     or_quit(opened, cx);
                 }

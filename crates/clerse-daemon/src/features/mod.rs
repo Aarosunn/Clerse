@@ -18,6 +18,7 @@ pub(crate) mod describe;
 pub(crate) mod figures;
 pub(crate) mod files;
 pub(crate) mod folder;
+pub(crate) mod from_phone;
 pub(crate) mod inbox;
 pub(crate) mod links;
 pub(crate) mod mode;
