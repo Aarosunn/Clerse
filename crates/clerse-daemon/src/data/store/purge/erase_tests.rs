@@ -347,6 +347,11 @@ fn hidden_chat() -> Chat {
     let repos = json!({"chat_id": c.head, "repos": [{"path": repo, "there": true}]});
     c.emit(json!({"event": "chat_repos_updated", "chat": repos}));
 
+    let copies = json!([{"path": format!("{MARK}neverstored"), "chats": []}]);
+    c.emit(json!({
+        "event": "copies_updated", "project_id": project, "read_at": 1, "copies": copies,
+    }));
+
     let mut head = c.store().get_node(c.head).unwrap().unwrap();
     head.content.title = Some(c.word("title"));
     head.content.description = Some(c.word("description"));

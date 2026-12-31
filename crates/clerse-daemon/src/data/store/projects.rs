@@ -12,13 +12,7 @@ impl Store {
     }
 
     pub(crate) fn get_project(&self, id: ProjectId) -> DbResult<Option<Project>> {
-        self.db()
-            .query_row(
-                &format!("SELECT {PROJECT_COLS} FROM projects WHERE id = ?1"),
-                [id],
-                project_from_row,
-            )
-            .optional()
+        project_on(&self.db(), id).optional()
     }
 
     #[cfg(test)]
@@ -102,15 +96,14 @@ impl Store {
                 enum_str(&ItemState::Archived)
             ],
         )? > 0;
-        let p = db
-            .query_row(
-                &format!("SELECT {PROJECT_COLS} FROM projects WHERE id = ?1"),
-                [id],
-                project_from_row,
-            )
-            .optional()?;
+        let p = project_on(&db, id).optional()?;
         Ok(p.map(|p| (p, changed)))
     }
+}
+
+pub(super) fn project_on(db: &Connection, id: ProjectId) -> DbResult<Project> {
+    let sql = format!("SELECT {PROJECT_COLS} FROM projects WHERE id = ?1");
+    db.query_row(&sql, [id], project_from_row)
 }
 
 fn change(
@@ -119,9 +112,7 @@ fn change(
     rules_go: Option<RulesGo>,
     home: Option<&str>,
 ) -> Outcome<(Project, bool)> {
-    let sql = format!("SELECT {PROJECT_COLS} FROM projects WHERE id = ?1");
-    let found = db.query_row(&sql, [patch.project_id], project_from_row);
-    let Some(mut p) = found.optional()? else {
+    let Some(mut p) = project_on(db, patch.project_id).optional()? else {
         return Ok(Err(Refusal::NoProject(patch.project_id)));
     };
     let before = p.clone();

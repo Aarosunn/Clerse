@@ -2791,6 +2791,46 @@ fn a_record_says_since_when_it_is_quiet_and_an_older_one_is_read_without_that() 
 }
 
 #[test]
+fn the_copies_of_a_folder_go_over_the_wire_and_what_is_not_known_is_left_out() {
+    let wire = json!({"id": 1, "method": "copy.list", "params": {"project_id": 2}});
+    let req = parse(wire.clone());
+    assert_eq!(req.call, Call::CopyList { project_id: 2 });
+    assert_eq!(serde_json::to_value(&req).unwrap(), wire);
+
+    let whole = json!({
+        "path": "/copy", "branch": "fix", "head": "c0ffee",
+        "chats": [{"node_id": 7, "project_id": 2, "works_now": true}, {"node_id": 9, "project_id": 3}],
+        "ahead": 0, "uncommitted": false,
+        "files": {"count": 2, "listed": [{"path": "a.rs", "also_in": ["/p"]}, {"path": "b.rs"}]},
+        "locked": true, "doing": "rebase",
+    });
+    let unknown = json!({"path": "/gone", "chats": [], "gone": true});
+    let wire = json!({"event": "copies_updated", "project_id": 2, "read_at": 5,
+        "copies": [whole, unknown]});
+    let event: Event = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&event).unwrap(), wire);
+    let Event::CopiesUpdated(ProjectCopies { copies, .. }) = event else {
+        panic!("{event:?}");
+    };
+    assert_eq!(copies[0].doing, Some(CopyDoing::Rebase));
+    let nothing_known = FolderCopy {
+        path: "/gone".into(),
+        branch: None,
+        head: None,
+        chats: vec![],
+        ahead: None,
+        uncommitted: None,
+        files: None,
+        gone: true,
+        locked: false,
+        doing: None,
+    };
+    assert_eq!(copies[1], nothing_known);
+    let newer: CopyDoing = serde_json::from_value(json!("bisect")).unwrap();
+    assert_eq!(newer, CopyDoing::Unknown);
+}
+
+#[test]
 fn remote_control_goes_over_the_wire_and_a_newer_state_is_read_as_unknown() {
     let on = json!({"id": 1, "method": "chat.remote_control",
         "params": {"node_id": 7, "enabled": true}});

@@ -13,7 +13,7 @@ const NAMES_ANOTHER_REPOSITORY: [&str; 4] = [
     "GIT_INDEX_FILE",
 ];
 
-pub(super) async fn status(root: &Path) -> Option<Vec<u8>> {
+pub(in crate::features) async fn status(root: &Path) -> Option<Vec<u8>> {
     let config = git(root)
         .args(["config", "--show-scope", "-z", "--get-regexp"])
         .arg(NAMES_PROGRAMS)
