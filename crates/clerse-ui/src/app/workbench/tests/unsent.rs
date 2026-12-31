@@ -70,6 +70,7 @@ fn at(node: NodeId, what: What) -> Unsent {
         project: Some(Made { id: 1, at: 0 }),
         node: Some(Made { id: node, at: 0 }),
         what,
+        wiped: None,
     }
 }
 
@@ -588,6 +589,7 @@ fn a_text_typed_before_any_workspace_was_open_is_for_the_first(cx: &mut TestAppC
         project: None::<Made>,
         node: None,
         what: draft("early"),
+        wiped: None,
     };
     finds(&wb, cx, vec![nowhere]);
     assert_eq!(box_text(&wb, cx), "early");

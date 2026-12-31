@@ -1,6 +1,6 @@
 mod queue;
 use crate::App;
-use crate::data::store::{About, Runs, Taken};
+use crate::data::store::{About, Taken};
 use crate::errors::internal;
 use crate::execution::start::start_message_turn;
 use crate::features::shells::USER_FIRST;
@@ -113,12 +113,7 @@ fn look(app: &App, head: NodeId) -> Result<Next, RpcError> {
         found.map(|(id, _)| *id).collect()
     };
     let commands = those(|about| matches!(about, About::CommandDone(_)));
-    let go_with_any_turn = those(|about| {
-        matches!(
-            about,
-            About::Quiet(Runs::Command(_), _) | About::SameFolder(..)
-        )
-    });
+    let go_with_any_turn = those(About::goes_along);
     let cli_may_tell = !commands.is_empty() && cli_may_tell(app, head)?;
     let waiting: Vec<_> = (inbox.waiting.iter())
         .filter(|m| !go_with_any_turn.contains(&m.id))
