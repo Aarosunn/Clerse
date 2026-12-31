@@ -113,7 +113,12 @@ fn look(app: &App, head: NodeId) -> Result<Next, RpcError> {
         found.map(|(id, _)| *id).collect()
     };
     let commands = those(|about| matches!(about, About::CommandDone(_)));
-    let go_with_any_turn = those(|about| matches!(about, About::Quiet(Runs::Command(_), _)));
+    let go_with_any_turn = those(|about| {
+        matches!(
+            about,
+            About::Quiet(Runs::Command(_), _) | About::SameFolder(..)
+        )
+    });
     let cli_may_tell = !commands.is_empty() && cli_may_tell(app, head)?;
     let waiting: Vec<_> = (inbox.waiting.iter())
         .filter(|m| !go_with_any_turn.contains(&m.id))

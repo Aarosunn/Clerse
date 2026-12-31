@@ -319,6 +319,15 @@ pub(crate) fn notes_changed(app: &App, head: NodeId) {
     }
 }
 
+pub(crate) fn lost_notes(app: &App, heads: &[NodeId]) {
+    for &head in heads {
+        let is_hidden = app.store.is_hidden(head).is_ok_and(|hidden| hidden);
+        if !is_hidden {
+            notes_changed(app, head);
+        }
+    }
+}
+
 fn notes_not_owed(app: &App, head: NodeId) -> Result<Vec<MessageId>, RpcError> {
     let mut not_owed = vec![];
     for (id, about) in app.store.waiting_notes(head).map_err(internal)? {
@@ -332,6 +341,7 @@ fn notes_not_owed(app: &App, head: NodeId) -> Result<Vec<MessageId>, RpcError> {
                 shell.map(|shell| shells::is_owed(app, head, &shell))
             }
             About::Quiet(runs, silence) => Some(quiet::is_owed(app, head, runs, silence)),
+            About::SameFolder(..) => Some(Ok(true)),
         };
         if !is_owed.transpose()?.unwrap_or(false) {
             not_owed.push(id);
@@ -347,10 +357,10 @@ pub(crate) fn remove_notes_not_owed(app: &App, head: NodeId) -> Result<(), RpcEr
 pub(crate) fn remove_notes(
     app: &App,
     head: NodeId,
-    which: impl Fn(About) -> bool,
+    which: impl Fn(&About) -> bool,
 ) -> Result<(), RpcError> {
     let notes = app.store.waiting_notes(head).map_err(internal)?;
-    let gone = notes.into_iter().filter(|(_, about)| which(*about));
+    let gone = notes.into_iter().filter(|(_, about)| which(about));
     remove(app, head, &gone.map(|(id, _)| id).collect::<Vec<_>>())
 }
 

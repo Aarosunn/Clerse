@@ -1,5 +1,5 @@
 use super::super::super::clear::Replaced;
-use super::super::super::{NewAside, Store};
+use super::super::super::{About, NewAside, NewMessage, Store};
 use super::*;
 use crate::App;
 use crate::execution::start::WHO_WROTE_IT;
@@ -498,6 +498,52 @@ fn a_note_loses_the_erased_chat_and_nothing_else() {
     assert_eq!(text(theirs).attachment.size, left.len() as u64);
     assert_eq!(text(along).data, own);
     assert!(!d.has_a_rare_word());
+}
+
+#[test]
+fn a_folder_note_goes_with_the_chat_or_the_deleted_branch_it_is_about() {
+    let d = due();
+    let s = d.s();
+    let [chat, first] = d.chat();
+    let branch = d.message(
+        Some(first),
+        json!({"text": RARE, "title": RARE, "branch_head": true}),
+    );
+    mark(s, branch, "auto");
+    s.soft_delete_node(branch).unwrap();
+    let [other, _] = [(); 2].map(|()| d.message(None, json!({"text": "the other chat"})));
+    let note = |about: NodeId, title: &str| {
+        let text =
+            format!("Another chat, number {about} (\"{title}\"), also changes files in \"/p\".");
+        let about = About::SameFolder(about, "/p".into());
+        s.add_message(&NewMessage::note(other, about, &text))
+            .unwrap()
+    };
+    note(chat, RARE);
+    note(branch, RARE);
+    let living = note(other + 1, "the third");
+    let waiting = || -> Vec<i64> {
+        let waiting = s.chat_inbox(other).unwrap().waiting;
+        waiting.iter().map(|m| m.id).collect()
+    };
+    crate::features::inbox::announce(&d.app, other).unwrap();
+    d.wipe(chat, AT);
+    erase_due(&d.app, AT + DAY - 1);
+    assert_eq!(waiting().len(), 3, "Undo may still bring the chat back");
+    let mut told = d.app.events.subscribe();
+    erase_due(&d.app, AT + DAY);
+    assert_eq!(waiting(), [living]);
+    assert!(!d.has_a_rare_word());
+    let inboxes = std::iter::from_fn(|| told.try_recv().ok());
+    let inboxes: Vec<Vec<i64>> = inboxes
+        .filter_map(|(_, e)| match &e.event {
+            Event::ChatInboxUpdated { inbox } if inbox.node_id == other => {
+                Some(inbox.waiting.iter().map(|m| m.id).collect())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(inboxes, [[living]]);
 }
 
 #[test]
