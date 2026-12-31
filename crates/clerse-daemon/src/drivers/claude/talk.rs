@@ -1,7 +1,9 @@
 use super::lines::{self, Line};
 use super::parser::parse_line;
+use super::remote::RemoteTalk;
 use super::translate::{OpenAsk, Out, Translator};
 use crate::drivers::event::{AskId, DriverEvent, End, TurnEnd};
+use crate::drivers::remote::{Remote, Switch};
 use crate::drivers::{Question, Stop};
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -12,6 +14,7 @@ const DUE_LIMIT: Duration = Duration::from_secs(1);
 
 pub(super) struct Talk {
     translator: Translator,
+    pub remote: RemoteTalk,
     pub events: VecDeque<DriverEvent>,
     pub lines: Vec<Line>,
     waiting: Option<Line>,
@@ -23,9 +26,10 @@ pub(super) struct Talk {
 }
 
 impl Talk {
-    pub(super) fn new(ask_context: bool, now: Instant) -> Self {
+    pub(super) fn new(ask_context: bool, remote: Remote, now: Instant) -> Self {
         Self {
             translator: Translator::new(ask_context),
+            remote: RemoteTalk::new(remote),
             events: VecDeque::new(),
             lines: vec![],
             waiting: None,
@@ -40,6 +44,7 @@ impl Talk {
     pub(super) fn read(&mut self, line: &str, now: Instant) {
         let mut out = Out::default();
         for ev in parse_line(line) {
+            self.remote.read(&ev, now, &mut out.lines);
             self.translator.push(ev, &mut out);
         }
         let ends = |e: &DriverEvent| {
@@ -124,10 +129,12 @@ impl Talk {
     pub(super) fn wake_at(&self) -> Option<Instant> {
         let waits = self.waiting.is_some() && !self.translator.own_turn()
             || self.translator.waits_for_own_turn();
-        (self.own_ends_by).or_else(|| waits.then(|| self.last_end + DUE_LIMIT))
+        let turn = (self.own_ends_by).or_else(|| waits.then(|| self.last_end + DUE_LIMIT));
+        turn.into_iter().chain(self.remote.wake_at()).min()
     }
 
     pub(super) fn wake(&mut self, now: Instant) -> bool {
+        self.remote.wake(now, &mut self.lines);
         if self.own_ends_by.is_some_and(|by| by <= now) {
             self.own_ends_by = None;
             return false;
@@ -186,6 +193,10 @@ impl Talk {
             return Stop::MustKill;
         }
         Stop::Asked(STOP_LIMIT)
+    }
+
+    pub(super) fn switch_remote(&mut self, to: Switch, now: Instant) {
+        self.remote.switch(to, now, &mut self.lines);
     }
 
     pub(super) fn ask(&mut self, question: Question) {

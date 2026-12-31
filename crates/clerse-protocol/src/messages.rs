@@ -550,6 +550,10 @@ pub enum Call {
     SessionLine { node_id: NodeId },
     #[serde(rename = "session.elsewhere")]
     SessionElsewhere { node_id: NodeId },
+    #[serde(rename = "chat.remote_control")]
+    ChatRemoteControl { node_id: NodeId, enabled: bool },
+    #[serde(rename = "chat.get_remote_control")]
+    ChatGetRemoteControl { node_id: NodeId },
 }
 
 fn yes() -> bool {

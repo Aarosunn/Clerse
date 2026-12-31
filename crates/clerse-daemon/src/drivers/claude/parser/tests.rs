@@ -160,7 +160,7 @@ fn control_response_parses_success_and_error() {
         ok,
         vec![CliEvent::ControlResponse {
             request_id: "r1".into(),
-            response: Some(json!({"totalTokens": 5}))
+            response: Ok(json!({"totalTokens": 5}))
         }]
     );
     let bad = parse_line(
@@ -170,7 +170,7 @@ fn control_response_parses_success_and_error() {
         bad,
         vec![CliEvent::ControlResponse {
             request_id: "r2".into(),
-            response: None
+            response: Err("nope".into())
         }]
     );
 }
@@ -681,7 +681,7 @@ fn rate_limit_event_reads_unified_windows_and_ignores_unknown_or_bad_entries() {
 
 #[test]
 fn init_keeps_slash_commands_skills_and_terminal_commands_defensively() {
-    let line = r#"{"type":"system","subtype":"init","session_id":"s1","model":"claude-haiku-5-5","tools":["Read"],"slash_commands":["compact","verify",42,null],"skills":["verify"],"terminal_slash_commands":["doctor"],"unknown_future":true}"#;
+    let line = r#"{"type":"system","subtype":"init","session_id":"s1","model":"claude-haiku-5-5","tools":["Read"],"slash_commands":["compact","verify",42,null],"skills":["verify"],"terminal_slash_commands":["doctor"],"claude_code_version":"2.1.358","unknown_future":true}"#;
     assert_eq!(
         parse_line(line),
         vec![CliEvent::Init {
@@ -691,6 +691,7 @@ fn init_keeps_slash_commands_skills_and_terminal_commands_defensively() {
             slash_commands: vec!["compact".into(), "verify".into()],
             skills: vec!["verify".into()],
             terminal_slash_commands: vec!["doctor".into()],
+            version: Some("2.1.358".into()),
         }]
     );
     let minimal = r#"{"type":"system","subtype":"init","session_id":"s2","slash_commands":"bad"}"#;
@@ -703,6 +704,7 @@ fn init_keeps_slash_commands_skills_and_terminal_commands_defensively() {
             slash_commands: vec![],
             skills: vec![],
             terminal_slash_commands: vec![],
+            version: None,
         }]
     );
 }

@@ -313,7 +313,7 @@ fn bash_ask() -> DriverEvent {
 
 fn parked(turn: &Turn, session: script::ScriptSession) -> Live {
     Live {
-        session: AnySession::Script(session),
+        session: AnySession::Script(Box::new(session)),
         running: Running::new(&turn.app, turn.project_id),
         agents: TurnAgents::new(1, 1),
         asks: Asks::new(&turn.app),
@@ -509,7 +509,7 @@ async fn deny_and_stop_needs_no_window_to_stop_its_own_turn() {
     turn.cancel = slot.cancel.clone();
     turn.slot = Some(slot);
     let (session, _script) = script::session(1);
-    assert!(turn.stops_at_deadline(&AnySession::Script(session)));
+    assert!(turn.stops_at_deadline(&AnySession::Script(Box::new(session))));
     assert!(stop_pending(&turn.cancel));
 }
 

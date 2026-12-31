@@ -8,6 +8,7 @@ mod command;
 mod lines;
 mod parser;
 mod process;
+mod remote;
 mod session;
 mod talk;
 #[cfg(test)]
