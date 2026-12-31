@@ -14,6 +14,8 @@ ui_jq() {
 ui_is() { ui_jq -e "$@" >/dev/null 2>&1; }
 ui_names() { ui_jq -r --arg re "${1:-.}" '.marks[] | select(.w > 0 and .h > 0) | .path | select(test($re))'; }
 
+messages_in() { ui_names "^$1/(.*/)?(${2:-msg|reply})-[0-9]+-[0-9]+\$"; }
+
 ui_box() {
   local found
   found=$(ui_jq -r --arg name "${1:?ui_box NAME}" '
