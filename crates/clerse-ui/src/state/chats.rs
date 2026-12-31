@@ -4,6 +4,8 @@ use crate::canvas::section;
 use crate::state::side_windows::SideKey;
 use clerse_protocol::SectionLayout;
 
+pub(super) const NOW_A_CHAT: &str = "it is a chat of its own now";
+
 pub(crate) const ADD_VIEWS_WINDOW: &str = "add a Views window";
 const DESCRIBING: &str = "description: Enter saves, Esc cancels";
 
@@ -89,11 +91,26 @@ impl Model {
             return std::mem::take(&mut self.lists_failed);
         }
         let next = (self.surface()).and_then(|s| self.undo.next(s, back));
-        let calls = next.map(|e| if back { &e.undo } else { &e.redo }.clone());
-        if self.connected && self.asks_about_shells(&calls.unwrap_or_default(), back) {
+        let calls = next.map_or(vec![], |e| if back { &e.undo } else { &e.redo }.clone());
+        if let Some(e) = next.filter(|_| calls.iter().any(|c| self.wants_a_branch(c))) {
+            let (id, word) = (e.id(), if back { "undo" } else { "redo" });
+            self.status = format!("cannot {word} \"{}\": {NOW_A_CHAT}", e.label);
+            self.undo.drop_entry(id);
+            return vec![];
+        }
+        if self.connected && self.asks_about_shells(&calls, back) {
             return vec![];
         }
         self.step_now(back)
+    }
+
+    /// The daemon refuses `call`: it is for a branch, and a `/clear` or a wipe of the window it hung
+    /// off has made that branch a chat.
+    pub(super) fn wants_a_branch(&self, call: &Call) -> bool {
+        let (Call::NodeDelete { node_id } | Call::BranchDock { node_id, .. }) = call else {
+            return false;
+        };
+        (self.index_of(*node_id)).is_some_and(|i| self.nodes[i].is_chat())
     }
 
     pub(super) fn step_now(&mut self, back: bool) -> Vec<Call> {
