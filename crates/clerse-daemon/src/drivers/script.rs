@@ -1,5 +1,6 @@
 use super::event::{AskId, BackgroundLine};
 use super::process::Life;
+use super::remote::Remote;
 use super::{DriverEvent, Gone, NotSent, Prompt, Question, Session, Setup, Stop, Users};
 use crate::control::permissions::Verdict;
 use std::collections::VecDeque;
@@ -27,6 +28,7 @@ pub(crate) struct ScriptSession {
     left: (Vec<BackgroundLine>, bool),
     alive: Option<Arc<()>>,
     life: Arc<Life>,
+    pub remote: Option<Remote>,
 }
 
 impl Drop for ScriptSession {
@@ -83,6 +85,7 @@ pub(crate) fn session(pid: u32) -> (ScriptSession, Script) {
         left: (Vec::new(), true),
         alive: Some(alive),
         life: Arc::default(),
+        remote: None,
     };
     (session, test)
 }
@@ -200,5 +203,9 @@ impl Session for ScriptSession {
 
     fn life(&self) -> Option<&Arc<Life>> {
         Some(&self.life)
+    }
+
+    fn remote(&self) -> Option<&Remote> {
+        self.remote.as_ref()
     }
 }

@@ -139,6 +139,11 @@ pub(crate) fn models_request_line(id: &str) -> Line {
         "request": {"subtype": "initialize"}}))
 }
 
+pub(crate) fn remote_control_line(id: &str, enabled: bool) -> Line {
+    Line::new(&json!({"type": "control_request", "request_id": id,
+        "request": {"subtype": "remote_control", "enabled": enabled}}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

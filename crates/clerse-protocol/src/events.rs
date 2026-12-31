@@ -2,10 +2,11 @@
 
 use crate::accounts::{Account, AccountUsage, Driver, first_account};
 use crate::records::{
-    AccountId, Agent, AgentId, AllowRule, Aside, AsideId, CanvasChats, ChatInbox, ChatRepos,
-    Collection, Compaction, EndReason, FilePatch, FolderAnswered, Node, NodeId, PermissionMode,
-    PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, SavedPrompt, Schedule,
-    Shell, SlashCommand, ToolCall, ToolKind, ToolStop, View, ViewId, WipeId,
+    AccountId, Agent, AgentId, AllowRule, Aside, AsideId, CanvasChats, ChatInbox,
+    ChatRemoteControl, ChatRepos, Collection, Compaction, EndReason, FilePatch, FolderAnswered,
+    Node, NodeId, PermissionMode, PermissionOutcome, PermissionRequest, PlanTask, Project,
+    ProjectId, SavedPrompt, Schedule, Shell, SlashCommand, ToolCall, ToolKind, ToolStop, View,
+    ViewId, WipeId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -259,5 +260,8 @@ pub enum Event {
         message: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<EndReason>,
+    },
+    ChatRemoteControlUpdated {
+        chat: ChatRemoteControl,
     },
 }

@@ -819,3 +819,17 @@ Before, every new process copied the session. So the terminal listed old copies,
 - **Old and new:** calls are only added, and shells are never ended because two versions meet.
 - **The user's login variables stay** in the shell. The rule that removes them is for the CLIs Clerse drives.
 - Rejected: shells in the daemon (each update ends them); tmux below (a second program with keys and settings of its own); the engine beside the shells (one fault in it ends them all); a key file as at the daemon's doors (an agent can read it).
+
+## ADR 0051: Remote control for one Claude chat, switched by the user
+2026-12-31 · accepted (owner's job; how it is built is the builder's). Adds to ADR 0009, 0012, 0015, 0021 and 0049. This is the daemon's part; there is no button yet.
+
+**Why.** The owner wants to go on with a chat from his phone. Claude Code has this built in (remote control); Clerse only switches it.
+
+- **What it does with the data:** Claude Code keeps the chat at Anthropic while it is on. So only the user switches it on, for one chat at a time. No agent, no agent's tool and no setting can, and it never comes back by itself.
+- **It belongs to a process, not to a chat.** `features/remote.rs` knows the process that wrote the last reply of each window. A branch, a side question and the chat's next process are off. If a newer process takes the chat over, the older one is switched off and the state is `lost` for good.
+- **The state has one owner:** the session's `RemoteTalk` (`drivers/claude/remote.rs`) sets it from what the CLI says. That the process is gone is read from its closed channel, so `connected` cannot outlive it.
+- **The pool (ADR 0009)** does not end such a process for being idle or for room, and no other window takes it. Its memory does not count, so the other chats keep the room they had. Everything else still ends it: another permission mode, an answer about the folder, the archive. The state is then `lost`.
+- **Off first:** `/wipe`, `/clear` and deleting ask the CLI to switch off before they take their locks. Without a yes within 5 seconds the process is ended. Under the locks they look again and refuse if it is on.
+- **The link stays in memory.** Whoever has it may find the way into the chat. The event with it is not logged, and it is taken out of what the CLI says as it ends, for that is saved with the reply.
+- **A failure tells the version,** for the switch is not documented and may change with any release. The chat goes on as before.
+- Rejected: `--remote-control` at the start (it would be on for a whole process from its first word, and changes how chats start); a setting that switches it on (the user would not see that the chat leaves the computer).
