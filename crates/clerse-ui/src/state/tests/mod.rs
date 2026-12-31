@@ -20,6 +20,7 @@ mod picked_mode;
 mod repos;
 mod rules;
 mod start;
+mod stopping;
 
 pub(crate) fn node(id: NodeId, parent: Option<NodeId>, role: Role) -> Node {
     Node {
