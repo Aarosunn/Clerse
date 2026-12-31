@@ -5,6 +5,7 @@ use crate::canvas::scene::Rect;
 use clerse_protocol::{CanvasChat, CanvasChats, CanvasLayout, SectionLayout};
 use clerse_theme::tokens::SECTION_TAB;
 
+mod numbers;
 mod swap;
 
 const PLUS: [(NodeId, u8); 5] = [(1, 0), (20, 1), (30, 2), (40, 3), (50, 4)];
@@ -424,6 +425,22 @@ fn the_chat_in_view_stays_there_when_the_places_or_the_window_change(cx: &mut Te
         let now = from_centre(cx, win);
         assert!(near(now, seen), "{looks}: {seen:?} {now:?}");
     }
+}
+
+#[gpui::test]
+fn a_stored_chat_in_view_stays_there_when_the_first_places_come(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    resize(cx, LARGE);
+    stored_canvas(&wb, cx, &[plain(1, 368., 112.)]);
+    look_at(&wb, cx, 1, 0.8);
+    camera_saved(&wb, cx);
+    let (seen, stood) = (on_screen(&wb, cx, 1), rect_of(&wb, cx, 1));
+    stand(&wb, cx, &[(1, 0)]);
+    advance_chats(cx, 3.);
+    assert_ne!(rect_of(&wb, cx, 1), stood, "it went to the middle");
+    let now = on_screen(&wb, cx, 1);
+    assert!(near(now, seen), "{seen:?} {now:?}");
+    assert_eq!(sent(&wb, cx), [], "the user did not move the view");
 }
 
 #[gpui::test]

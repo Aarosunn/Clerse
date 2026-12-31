@@ -3,8 +3,8 @@ use crate::events::EventMsg;
 use crate::records::{
     AccountId, AgentId, AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasFull,
     CanvasLayout, CollectionId, Decision, FolderChoice, ItemState, MessageId, Node, NodeId,
-    PermissionMode, ProjectId, RulesGo, SavedPromptId, ShellId, TurnOptions, ViewId, ViewItem,
-    ViewPlace, ViewState, WipeId,
+    PermissionMode, ProjectId, RulesGo, SavedPromptId, ScheduleId, ShellId, TurnOptions, ViewId,
+    ViewItem, ViewPlace, ViewState, When, WipeId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -327,6 +327,18 @@ pub enum Call {
     MessageGoOn { node_id: NodeId },
     #[serde(rename = "message.receive")]
     MessageReceive { node_id: NodeId, on: bool },
+    #[serde(rename = "schedule.list")]
+    ScheduleList {},
+    #[serde(rename = "schedule.add")]
+    ScheduleAdd {
+        node_id: NodeId,
+        text: String,
+        when: When,
+    },
+    #[serde(rename = "schedule.delete")]
+    ScheduleDelete { schedule_id: ScheduleId },
+    #[serde(rename = "schedule.send")]
+    ScheduleSend { schedule_id: ScheduleId },
     /// → `null`
     #[serde(rename = "permission.respond")]
     PermissionRespond {

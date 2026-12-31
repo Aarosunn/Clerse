@@ -37,6 +37,7 @@ mod resend;
 mod rough;
 mod same_folder;
 mod saved_prompts;
+mod schedules;
 mod send_message;
 mod send_saved;
 mod sessions;

@@ -697,7 +697,7 @@ pub fn moved_by_itself(was: &[Drawn], now: &Drawn) -> Option<(f32, f32)> {
     let before = was.iter().find(|w| w.layout.root == now.layout.root)?;
     let (at, from) = (now.frame(), before.frame());
     let by = (at.x - from.x, at.y - from.y);
-    let itself = before.flows && now.flows || before.way.is_some() && now.way.is_some();
+    let itself = now.way.is_some() || before.flows && now.flows;
     (itself && by != (0., 0.)).then_some(by)
 }
 

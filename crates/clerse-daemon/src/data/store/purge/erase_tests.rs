@@ -1,12 +1,12 @@
 use super::super::erased_plans::messages_of_chat_sql;
-use super::super::{NewAside, NewAttachment, NewMessage, Starts, Store};
+use super::super::{NewAside, NewAttachment, NewMessage, NewSchedule, Starts, Store};
 use super::{THE_CHAT, gather, gather_sql};
 use crate::App;
 use crate::features::views;
 use clerse_protocol::{
     Agent, Attachment, CostReport, ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, Pause,
     PermissionMode, Role, Shell, ToolCall, ToolOutput, TurnOptions, View, ViewId, ViewItem,
-    ViewKind, ViewState, Writer, WrittenBy,
+    ViewKind, ViewState, When, Writer, WrittenBy,
 };
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const ERASED: [&str; 16] = [
+const ERASED: [&str; 17] = [
     "agents",
     "asides",
     "attachments",
@@ -27,6 +27,7 @@ const ERASED: [&str; 16] = [
     "plans",
     "saved_prompt_attachments",
     "saved_prompts",
+    "schedules",
     "settings",
     "shells",
     "tool_outputs",
@@ -479,9 +480,18 @@ fn hidden_chat() -> Chat {
             goes_along: attach.is_empty(),
             options: &TurnOptions::default(),
             attach: &attach,
+            schedule: None,
         };
         c.store().add_message(&new).unwrap();
     }
+    let later = NewSchedule {
+        head: c.head,
+        text: &c.word("schedule"),
+        when: &When::Once { at: 1 },
+        zone: None,
+        next_at: 1,
+    };
+    c.store().add_schedule(&later).unwrap();
     let why = c.word("pausederror");
     crate::features::inbox::pause(&c.app, c.head, Pause::Failed, Some(&why)).unwrap();
 

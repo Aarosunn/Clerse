@@ -137,6 +137,29 @@ impl Workbench {
         if !self.on_canvas() || self.scene.is_expanded() || self.win_hold.is_some() {
             return;
         }
+        let glide = (clerse_theme::motion::CAM_FIT.ms, Ease::Glide);
+        self.fit_frame(frame, keep, glide, c, cx);
+    }
+
+    pub(crate) fn fit_chat_gone_to(&mut self, c: Rect, cx: &mut Context<Self>) {
+        let Some(win) = self.goes_to.take() else {
+            return;
+        };
+        let there = self.scene.selected == Some(win) && !self.scene.is_expanded();
+        if let Some(frame) = self.selected_section().filter(|_| there) {
+            let glide = (clerse_theme::motion::CHAT_SWAP.ms, Ease::CubicInOut);
+            self.fit_frame(frame, true, glide, c, cx);
+        }
+    }
+
+    fn fit_frame(
+        &mut self,
+        frame: Rect,
+        keep: bool,
+        (ms, ease): (u64, Ease),
+        c: Rect,
+        cx: &mut Context<Self>,
+    ) {
         let around = camera::chat_fit_box(frame);
         let held = self.glide.map_or(self.camera.zoom, |g| g.to.1);
         let new = self.new_chat_at.take() == Some(frame);
@@ -154,7 +177,7 @@ impl Workbench {
         });
         let from = self.camera.zoom;
         let was = crate::popups::cam_of(self.target_camera());
-        self.glide_eased(pan, zoom, clerse_theme::motion::CAM_FIT.ms, Ease::Glide);
+        self.glide_eased(pan, zoom, ms, ease);
         self.hold_side_view(was);
         if self.glide.is_none() {
             self.rescale_scrolls(from, zoom, cx);

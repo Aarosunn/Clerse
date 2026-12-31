@@ -64,6 +64,7 @@ pub(crate) fn post(
         goes_along: false,
         options,
         attach: &attach,
+        schedule: None,
     };
     let id = app.store.add_message(&new).map_err(internal)?;
     open(app, head)?;
@@ -100,6 +101,7 @@ pub(crate) fn write_to(
         goes_along: false,
         options: &TurnOptions::default(),
         attach: &[],
+        schedule: None,
     };
     let message = app.store.add_message(&new).map_err(internal)?;
     app.inbox_changed.notify_waiters();
@@ -273,7 +275,7 @@ pub(crate) fn announce(app: &App, head: NodeId) -> Result<ChatInbox, RpcError> {
     Ok(inbox)
 }
 
-fn message(app: &App, id: MessageId) -> Result<ChatMessage, RpcError> {
+pub(super) fn message(app: &App, id: MessageId) -> Result<ChatMessage, RpcError> {
     let found = app.store.message(id).map_err(internal)?;
     let (message, _) = found.ok_or_else(|| not_found(format!("no message {id}")))?;
     not_hidden(app, message.node_id)?;
