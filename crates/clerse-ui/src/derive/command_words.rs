@@ -5,6 +5,7 @@ mod values;
 
 use super::command::{Part, PartKind, Split};
 use lines::{Line, Lines, Value};
+use std::collections::HashMap;
 
 const SYSTEM_FOLDERS: [&str; 6] = [
     "/bin/",
@@ -23,44 +24,52 @@ const STARTS_A_PROGRAM: [&str; 6] = ["dlx", "exec", "foreach", "run", "shell", "
 pub(super) const FIND_STARTS_A_PROGRAM: [&str; 4] = ["-exec", "-execdir", "-ok", "-okdir"];
 pub(super) const FIND_GOES_ON: [&str; 4] = ["\\;", "';'", "\";\"", "+"];
 
-pub fn about(text: &str, split: &Split, part: usize) -> Option<String> {
+pub fn about_each(text: &str, split: &Split) -> Vec<Option<String>> {
     let word = |part: &Part| &text[part.at.clone()];
-    let asked = &split.parts[part];
-    let command = match asked.kind {
-        PartKind::Command => part,
-        PartKind::Flag | PartKind::Argument => asked.of_command?,
-        _ => return None,
+    let mut packed = HashMap::new();
+    for command in (split.parts.iter()).filter(|part| part.kind == PartKind::Command) {
+        let name = name_of(word(command));
+        packed.entry(name).or_insert_with(|| fig_text(name));
+    }
+    let mut readers = HashMap::new();
+    let about = |(at, part): (usize, &Part)| match part.kind {
+        PartKind::Command => {
+            let name = name_of(word(part));
+            let fig = (packed[name].as_deref()).and_then(|text| Lines::of(text).each().next());
+            let root = Node::new(None, lines::own(name), fig)?;
+            let says = root.says();
+            readers.insert(at, Reader::new(root));
+            says
+        }
+        PartKind::Flag | PartKind::Argument | PartKind::Quoted | PartKind::Variable => {
+            let command = part.of_command?;
+            let reader: &mut Reader = readers.get_mut(&command)?;
+            let says = match part.kind {
+                PartKind::Flag | PartKind::Argument => reader.about(word(part)),
+                _ => None,
+            };
+            if reader.go_on_if_known(word(part)).is_none() {
+                readers.remove(&command);
+            }
+            says
+        }
+        _ => None,
     };
-    let typed = word(&split.parts[command]);
-    let name = (SYSTEM_FOLDERS.iter())
-        .find_map(|folder| typed.strip_prefix(folder))
-        .unwrap_or(typed);
-    let own = lines::own(name);
-    let packed = match own {
+    split.parts.iter().enumerate().map(about).collect()
+}
+
+fn name_of(typed: &str) -> &str {
+    let bare = SYSTEM_FOLDERS
+        .iter()
+        .find_map(|folder| typed.strip_prefix(folder));
+    bare.unwrap_or(typed)
+}
+
+fn fig_text(name: &str) -> Option<String> {
+    match lines::own(name) {
         Some(own) if !own.adds_to_fig() => None,
         _ => lines::unpack_fig(name),
-    };
-    let fig = packed
-        .as_deref()
-        .and_then(|text| Lines::of(text).each().next());
-    let root = Node::new(None, own, fig)?;
-    if part == command {
-        return root.says();
     }
-    let mut reader = Reader {
-        root: None,
-        node: root,
-        words: 0,
-        next: Next::AnyWord,
-    };
-    let is_word = |part: &&Part| {
-        use PartKind::{Argument, Flag, Quoted, Variable};
-        part.of_command == Some(command) && matches!(part.kind, Argument | Flag | Quoted | Variable)
-    };
-    for before in split.parts[command..part].iter().filter(is_word) {
-        reader.go_on_if_known(word(before))?;
-    }
-    reader.about(word(asked))
 }
 
 struct Reader<'a> {
@@ -78,6 +87,15 @@ enum Next {
 }
 
 impl<'a> Reader<'a> {
+    fn new(root: Node<'a>) -> Self {
+        Reader {
+            root: None,
+            node: root,
+            words: 0,
+            next: Next::AnyWord,
+        }
+    }
+
     fn go_on_if_known(&mut self, word: &str) -> Option<()> {
         self.words += 1;
         match self.next {
