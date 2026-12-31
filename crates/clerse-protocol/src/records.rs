@@ -910,6 +910,8 @@ pub struct Agent {
     pub started_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_since: Option<i64>,
 }
 
 impl Agent {
@@ -943,6 +945,7 @@ impl Agent {
             answer: None,
             started_at,
             ended_at: None,
+            quiet_since: None,
         }
     }
 }
@@ -989,6 +992,8 @@ pub struct Shell {
     /// for Clerse's note about it, or for the user's click.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub told: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_since: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]

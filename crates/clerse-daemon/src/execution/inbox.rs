@@ -1,6 +1,6 @@
 mod queue;
 use crate::App;
-use crate::data::store::{About, Taken};
+use crate::data::store::{About, Runs, Taken};
 use crate::errors::internal;
 use crate::execution::start::start_message_turn;
 use crate::features::shells::USER_FIRST;
@@ -107,9 +107,16 @@ fn look(app: &App, head: NodeId) -> Result<Next, RpcError> {
     let last = inbox::last_reply(app, head)?.filter(|n| Some(n.id) != passed);
     let put_away = chat::is_put_away(app, head) != Some(false);
     let user_first = app.user_first.until_in(head).is_some();
-    let commands = notes_about_commands(app, head)?;
+    let notes = app.store.waiting_notes(head).map_err(internal)?;
+    let those = |which: fn(&About) -> bool| -> Vec<MessageId> {
+        let found = notes.iter().filter(|(_, about)| which(about));
+        found.map(|(id, _)| *id).collect()
+    };
+    let commands = those(|about| matches!(about, About::CommandDone(_)));
+    let go_with_any_turn = those(|about| matches!(about, About::Quiet(Runs::Command(_), _)));
     let cli_may_tell = !commands.is_empty() && cli_may_tell(app, head)?;
     let waiting: Vec<_> = (inbox.waiting.iter())
+        .filter(|m| !go_with_any_turn.contains(&m.id))
         .filter(|m| !put_away || m.by.writer == Writer::Owner)
         .filter(|m| !user_first || m.by.writer != Writer::Clerse || m.goes_along)
         .map(|m| Waits {
@@ -127,12 +134,6 @@ fn look(app: &App, head: NodeId) -> Result<Next, RpcError> {
         inbox::pause(app, head, *pause, why.as_deref())?;
     }
     Ok(next)
-}
-
-fn notes_about_commands(app: &App, head: NodeId) -> Result<Vec<MessageId>, RpcError> {
-    let notes = app.store.waiting_notes(head).map_err(internal)?;
-    let of_command = |(id, about)| matches!(about, About::CommandDone(_)).then_some(id);
-    Ok(notes.into_iter().filter_map(of_command).collect())
 }
 
 fn cli_may_tell(app: &App, head: NodeId) -> Result<bool, RpcError> {

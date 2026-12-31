@@ -26,6 +26,7 @@ fn from_row(r: &Row) -> DbResult<Shell> {
         ended_at: r.get(10)?,
         waited: r.get(11)?,
         told: r.get(12)?,
+        quiet_since: None,
     })
 }
 
