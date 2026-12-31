@@ -1519,3 +1519,38 @@ fn an_edit_is_denied_with_a_reason_by_click_and_by_key(cx: &mut TestAppContext) 
         resolved(&wb, cx, "q1", false);
     }
 }
+
+fn runs(id: &str, command: &str) -> Incoming {
+    let mut ask = permission(id, 1);
+    ask.input = json!({ "command": command });
+    Incoming::msg(ServerMsg::event(Event::ControlRequest(ask)))
+}
+
+#[gpui::test]
+fn a_command_is_asked_in_steps_with_the_mark_at_the_risky_one(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let command = "npm ci && rm -rf dist && cat > a.txt <<'E'\none\ntwo\nE\nls";
+    incoming(&wb, cx, runs("r1", command));
+    zoomed(&wb, cx, 1.);
+    let steps = [
+        "perm-step-0",
+        "perm-step-1",
+        "perm-step-2",
+        "perm-step-3",
+        "perm-step-4",
+        "perm-step-5",
+    ];
+    let rows = steps.map(|step| drawn(cx, step));
+    let title = drawn(cx, "perm-words");
+    assert!(rows[0].top() >= title.bottom(), "{rows:?} under {title:?}");
+    for (above, below) in rows.iter().zip(&rows[1..]) {
+        assert!((above.bottom() - below.top()).abs() < px(1.), "{rows:?}");
+    }
+    let line = clerse_theme::tokens::PERM_COMMAND_LINE;
+    let lines = rows.map(|row| (f32::from(row.size.height) / line).round());
+    assert_eq!(lines, [1., 1., 1., 2., 1., 1.], "the heredoc is not folded");
+    let mark = drawn(cx, "perm-risk");
+    assert!((mark.center().y - rows[1].center().y).abs() < px(1.));
+    assert!(cx.debug_bounds("perm-step-6").is_none());
+}
