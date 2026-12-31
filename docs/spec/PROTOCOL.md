@@ -55,20 +55,11 @@ An unparseable line, or one with no readable `id` (a `u64`), is answered `bad_re
 
 ## Designed, not built
 
-`MESSAGES.md` says what these are for. Until a row moves into the tables below, its method is an unknown one (`bad_request`).
+`MESSAGES.md` says what these are for. Until a row moves into the tables below, its method is an unknown one (`bad_request`). With no row here, nothing is designed at the moment.
 
 | Method | Params | Result |
 |---|---|---|
-| `message.inbox` | `{node_id}` | `ChatInbox {node_id, project_id, receives, paused?, error?, in_row, waiting: ChatMessage[]}` of the window |
-| `message.waiting` | `{}` | `ChatInbox[]`: every one that has something waiting or is paused, in every workspace |
-| `message.sent` | `{node_id}` | `ChatMessage[]` that went into the window, Clerse's notes too, oldest first |
-| `message.post` | `{node_id, text, account_id?, model?, effort?}` | `ChatMessage` of the user, last of his own |
-| `message.delete` | `{message_id}` | `null`; only a waiting one |
-| `message.go_on` | `{node_id}` | `ChatInbox`, open again |
-| `message.receive` | `{node_id, on}` | `ChatInbox` |
 | `copy.diff`, `copy.merge` | | the copies of a folder that agents made |
-
-Events: `chat_inbox_updated`, with the whole record, to every connection.
 
 ## Methods
 
@@ -76,7 +67,7 @@ Events: `chat_inbox_updated`, with the whole record, to every connection.
 
 | Method | Params | Result and rules |
 |---|---|---|
-| `daemon.version` | `{key?, tells_user?}` | `DaemonVersion {version, protocol, started_at, pid, turns, asides, descriptions, shells, agents, put_aside?, replaced?, locked?}`. The first call of a client: with the key it opens the connection (Transport). `locked` (absent = false): it is not open, and only `version`, `protocol` and `pid` (the daemon's process) are filled. `replaced` (absent = false): another file is in the place of the daemon's program since it started, so Clerse was installed again, maybe with the same release; a client that starts stops this daemon as it does an older one, one that already worked with it goes on. `put_aside`: the path of a development build's database that this daemon found at its start, put aside whole and replaced by an empty one; only in the first answer after that start to a client that says `tells_user` (default `false`), as the app does and a script does not. `turns` to `agents` are how many of each run now, in every workspace (absent = 0; `shells`: commands in the background; `agents`: those of a turn, those that work on in the background after theirs, and those the daemon runs itself (ADR 0031), whose turns are not in `turns`); `version` is the daemon's release, for display; `started_at` is when this daemon started: another value than before means another daemon; `protocol` is `clerse_protocol::PROTOCOL` (now 4: since 2026-12-26 a connection needs a key, and an event of an agent's own chat names the agent in `from_agent`; 3: the folder answer is `answer`, it was `claude`, and `inbox.list` has no `decided`), raised with every change that is not a plain addition. Another number than the client's own, or `bad_request` (a daemon older than this call), means: do not go on with this daemon |
+| `daemon.version` | `{key?, tells_user?}` | `DaemonVersion {version, protocol, started_at, pid, turns, asides, descriptions, shells, agents, put_aside?, replaced?, locked?}`. The first call of a client: with the key it opens the connection (Transport). `locked` (absent = false): it is not open, and only `version`, `protocol` and `pid` (the daemon's process) are filled. `replaced` (absent = false): another file is in the place of the daemon's program since it started, so Clerse was installed again, maybe with the same release; a client that starts stops this daemon as it does an older one, one that already worked with it goes on. `put_aside`: the path of a development build's database that this daemon found at its start, put aside whole and replaced by an empty one; only in the first answer after that start to a client that says `tells_user` (default `false`), as the app does and a script does not. `turns` to `agents` are how many of each run now, in every workspace (absent = 0; `shells`: commands in the background; `agents`: those of a turn, those that work on in the background after theirs, and those the daemon runs itself (ADR 0031), whose turns are not in `turns`); `version` is the daemon's release, for display; `started_at` is when this daemon started: another value than before means another daemon; `protocol` is `clerse_protocol::PROTOCOL` (now 5: since 2026-12-29 a permission request says in `opens` which chat it would open, before in a line of `details`; 4: since 2026-12-26 a connection needs a key, and an event of an agent's own chat names the agent in `from_agent`; 3: the folder answer is `answer`, it was `claude`, and `inbox.list` has no `decided`), raised with every change that is not a plain addition. Another number than the client's own, or `bad_request` (a daemon older than this call), means: do not go on with this daemon |
 | `daemon.stop` | `{force?}` | `null`, then the daemon stops as on SIGTERM and removes its socket. `busy` while any of what `daemon.version` counts runs, unless `force`: then they end as when the daemon is killed (`content.end = "daemon_restarted"`). Once accepted, `turn.send`, `aside.ask`, `chat.describe` and the like are `busy`. The daemon closes every connection before it lets go of its data |
 
 ### Workspaces and collections
@@ -192,7 +183,7 @@ One inbox per window (ADR 0041; how it works: `MESSAGES.md`). What is in it is s
 |---|---|---|
 | `message.inbox` | `{node_id}` | `ChatInbox` of that window. `not_found`: node |
 | `message.waiting` | `{}` | `ChatInbox[]` of every window where something waits, over all projects; those of deleted branches left out |
-| `message.sent` | `{node_id}` | `ChatMessage[]` that were sent there, oldest first; those that only went along too |
+| `message.sent` | `{node_id}` | `ChatMessage[]` that were sent there, Clerse's notes too, oldest first; those that only went along too |
 | `message.post` | `{node_id, text, attachments?, account_id?, model?, effort?}` | `ChatMessage`, `waiting`. The user's words, with the form and the limits of `turn.send`; `account_id`, `model` and `effort` are kept with it. Opens a paused inbox and starts the count anew. When nothing runs there, it is sent at once. Emits `chat_inbox_updated`; what `turn.send` would answer as an error is found when it is taken: then the inbox is paused, `failed`. Not so `canvas_full`: the message waits until a chat can leave |
 | `message.delete` | `{message_id}` | `null`. It is `removed` and its attachments are deleted. Emits `chat_inbox_updated`. `bad_request`: it does not wait any more |
 | `message.go_on` | `{node_id}` | `ChatInbox`, open, the count at 0. A failed or stopped last reply no longer holds the rest back. Emits `chat_inbox_updated` |

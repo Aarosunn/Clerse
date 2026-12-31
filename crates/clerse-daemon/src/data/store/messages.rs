@@ -75,7 +75,7 @@ impl About {
             .find(|about| about.key() == key)
     }
 
-    fn goes_along(&self) -> bool {
+    pub(crate) fn goes_along(&self) -> bool {
         matches!(
             self,
             Self::Quiet(Runs::Command(_), _) | Self::SameFolder(..)

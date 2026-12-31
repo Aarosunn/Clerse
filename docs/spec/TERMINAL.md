@@ -195,7 +195,7 @@ Nothing is readable by itself, because somebody may type a password. An agent ne
 
 ## What is built
 
-"Ordered" and "designed" both mean: not built.
+"Designed" means: not built.
 
 | Part | State |
 |---|---|
@@ -208,8 +208,8 @@ Nothing is readable by itself, because somebody may type a password. An agent ne
 | Terminals in the canvas layout, free ones too; `/wipe` with `keep_window` `false` counts them as cards | designed, not ordered |
 | The app starts the daemon in a session of its own | built |
 | The package installs `clerse-shells` beside the daemon | designed, not ordered |
-| The engine: build, screen, keys, selection (`crates/clerse-term`) | ordered |
-| The drawing of the text and the parts of a card | ordered |
+| The engine: build, screen, keys, selection (`crates/clerse-term`) | built; the app shows none of it yet |
+| The drawing of the text and the parts of a card (`terminal_screen` and `terminal_card` in `crates/clerse-ui/theme/src/components/`) | built; the app shows none of it yet |
 | The app: an engine for each card, from bytes to rows to draw (`crates/clerse-ui/src/terminal/`) | built; nothing uses it yet |
 | The app: windows, cards, dragging | designed, not ordered |
 | Marks of where a command begins, for shells that do not send them, without a change to the user's files **[C]** | designed, not ordered |

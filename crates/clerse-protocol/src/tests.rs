@@ -2655,6 +2655,45 @@ fn the_attachment_limits_are_the_ones_protocol_md_names() {
 }
 
 #[test]
+fn what_protocol_md_calls_unbuilt_does_not_exist() {
+    let doc = include_str!("../../../docs/spec/PROTOCOL.md");
+    let (_, rest) = doc
+        .split_once("\n## Designed, not built\n")
+        .expect("PROTOCOL.md keeps its section \"Designed, not built\", also when it is empty");
+    let section = rest.split("\n## ").next().unwrap();
+    let names = |cell: &'static str| cell.split('`').skip(1).step_by(2);
+    let methods = section
+        .lines()
+        .filter_map(|line| line.strip_prefix('|')?.split('|').next())
+        .flat_map(names)
+        .map(|name| {
+            let call = json!({"id": 1, "method": name, "params": {}});
+            (name, serde_json::from_value::<Request>(call).err())
+        });
+    let events = section
+        .lines()
+        .filter_map(|line| line.strip_prefix("Events:"))
+        .flat_map(names)
+        .map(|name| {
+            let event = json!({ "event": name });
+            (name, serde_json::from_value::<Event>(event).err())
+        });
+    let built: Vec<_> = methods
+        .chain(events)
+        .filter(|(_, error)| {
+            !error
+                .as_ref()
+                .is_some_and(|e| e.to_string().starts_with("unknown variant"))
+        })
+        .map(|(name, _)| name)
+        .collect();
+    assert!(
+        built.is_empty(),
+        "PROTOCOL.md calls these \"Designed, not built\", but they exist; move each into the tables below: {built:?}"
+    );
+}
+
+#[test]
 fn the_repos_of_a_chat_round_trip() {
     let of = json!({"node_id": 7, "path": "/a"});
     let (node_id, path) = (7, "/a".to_owned());
