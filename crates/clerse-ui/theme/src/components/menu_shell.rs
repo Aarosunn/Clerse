@@ -1,10 +1,9 @@
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    AnyElement, Bounds, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels,
-    SharedString, Styled, canvas, div, point, prelude::FluentBuilder, px,
+    AnyElement, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, div, point,
+    px,
 };
-use std::{cell::Cell as StdCell, rc::Rc};
 
 const LEAD_W: f32 = 16.;
 
@@ -623,89 +622,6 @@ pub fn focus_ring(border: f32, radius: f32) -> [Div; 2] {
             .debug_selector(|| "focus-ring".into())
             .border_color(color(TEXT)),
     ]
-}
-
-pub const BULGE_H: f32 = 52.;
-pub const BULGE_FILLET: f32 = 12.;
-pub const BULGE_LEAD: f32 = 12.;
-
-pub fn menu_bulge(
-    label: &str,
-    count: Option<u32>,
-    alert: bool,
-    width: Option<f32>,
-    ink: f32,
-    natural: Rc<StdCell<f32>>,
-) -> Div {
-    let shape = canvas(
-        |_, _, _| {},
-        |b: Bounds<Pixels>, _, window, _| {
-            let k = b.size.height / (BULGE_H + 2. * BULGE_FILLET);
-            let (f, r) = (BULGE_FILLET * k, BULGE_FILLET * k);
-            let (x0, x1) = (b.origin.x, b.origin.x + b.size.width);
-            let (y0, y1) = (b.origin.y + f, b.origin.y + b.size.height - f);
-            let mut p = PathBuilder::fill();
-            let rad = point(f, f);
-            p.move_to(point(x0, y0 - f));
-            p.arc_to(rad, px(0.), false, false, point(x0 + f, y0));
-            p.line_to(point(x1 - r, y0));
-            p.arc_to(point(r, r), px(0.), false, true, point(x1, y0 + r));
-            p.line_to(point(x1, y1 - r));
-            p.arc_to(point(r, r), px(0.), false, true, point(x1 - r, y1));
-            p.line_to(point(x0 + f, y1));
-            p.arc_to(rad, px(0.), false, false, point(x0, y1 + f));
-            p.close();
-            if let Ok(path) = p.build() {
-                window.paint_path(path, color(MENU_APP));
-            }
-        },
-    )
-    .absolute()
-    .top_0()
-    .bottom_0()
-    .right_0()
-    .left(u(BULGE_LEAD));
-    let sh = |s: &str| SharedString::from(s.to_string());
-    let measure = canvas(
-        move |b, window, _| {
-            let scale = f32::from(window.rem_size()) / 16.;
-            natural.set(f32::from(b.size.width) / scale + BULGE_LEAD);
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .size_full();
-    div()
-        .relative()
-        .flex_none()
-        .pl(u(BULGE_LEAD))
-        .h(u(BULGE_H + 2. * BULGE_FILLET))
-        .when_some(width, |d, w| d.w(u(w)))
-        .flex()
-        .items_center()
-        .child(shape)
-        .child(
-            div()
-                .relative()
-                .flex_none()
-                .pl(u(6.))
-                .pr(u(18.))
-                .flex()
-                .items_center()
-                .gap(u(12.))
-                .opacity(ink)
-                .child(measure)
-                .child(text(TYPE_BODY, TEXT).child(sh(label)))
-                .children(count.map(|n| {
-                    if alert {
-                        side_badge(n).into_any_element()
-                    } else {
-                        mono(TYPE_META, TEXT_HINT)
-                            .child(sh(&n.to_string()))
-                            .into_any_element()
-                    }
-                })),
-        )
 }
 
 #[cfg(test)]
