@@ -6,9 +6,10 @@ use gpui::{
 };
 use std::cell::{Cell, OnceCell};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-use unicode_width::UnicodeWidthChar;
+use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PanelText {
@@ -50,52 +51,105 @@ impl TextPanel {
 
 const PIECE_CHARS: usize = 256;
 
-fn piece_end(line: &str) -> Option<usize> {
-    let (most, last) = line.char_indices().nth(PIECE_CHARS)?;
-    let ends = || line[..most + last.len_utf8()].char_indices().skip(1);
-    let whole_glyphs = |(at, c): &(usize, char)| {
-        c.width().is_some_and(|w| w > 0) && !line[..*at].ends_with('\u{200d}')
-    };
-    let at = (ends().filter(|(_, c)| c.is_ascii()).last())
-        .or_else(|| ends().filter(whole_glyphs).last());
-    Some(at.map_or(most, |(at, _)| at))
+fn piece_end(text: &str) -> usize {
+    let (mut chars, mut any, mut calm) = (0, None, None);
+    for (at, glyph) in text.grapheme_indices(true) {
+        if at > 0 {
+            if any.is_none() || chars <= PIECE_CHARS {
+                any = Some(at);
+                let joins = |c: char| !c.is_ascii_alphanumeric();
+                let (before, after) = text.split_at(at);
+                if after.starts_with(' ') || !(before.ends_with(joins) || after.starts_with(joins)) {
+                    calm = Some(at);
+                }
+            }
+            if chars >= PIECE_CHARS {
+                return calm.or(any).unwrap_or(at);
+            }
+        }
+        chars += glyph.chars().count();
+    }
+    match chars > PIECE_CHARS {
+        true => calm.or(any).unwrap_or(text.len()),
+        false => text.len(),
+    }
+}
+
+fn needs_its_whole_line(c: char) -> bool {
+    matches!(c, '\u{590}'..='\u{8ff}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2066}'..='\u{2069}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefe}'
+        | '\u{10800}'..='\u{10fff}' | '\u{1e800}'..='\u{1efff}')
+}
+
+fn in_pieces(line: &str) -> bool {
+    (line.contains('\t') || line.chars().nth(PIECE_CHARS).is_some()) && !line.contains(needs_its_whole_line)
 }
 
 struct Piece {
-    text: SharedString,
+    text: Range<usize>,
     from: f32,
     to: f32,
 }
 
-#[derive(Default)]
-struct WideLine(OnceCell<Vec<Piece>>);
+struct Pieces {
+    all: Vec<Piece>,
+    width: f32,
+}
+
+impl Pieces {
+    fn of(line: &str, text: &RowText) -> Self {
+        let (mut all, mut start, mut at) = (vec![], 0, 0.);
+        for (i, cell) in line.split('\t').enumerate() {
+            if i > 0 {
+                (start, at) = (start + 1, text.tab_stop(at));
+            }
+            let end = start + cell.len();
+            while start < end {
+                let piece = start..start + piece_end(&line[start..end]);
+                let to = at + text.ems(&line[piece.clone()]);
+                start = piece.end;
+                all.push(Piece {
+                    text: piece,
+                    from: at,
+                    to,
+                });
+                at = to;
+            }
+        }
+        Pieces { all, width: at }
+    }
+}
+
+struct WideLine {
+    line: SharedString,
+    pieces: OnceCell<Pieces>,
+}
 
 impl WideLine {
-    fn width(&self, line: &str, text: &RowText) -> f32 {
-        let pieces = self.0.get_or_init(|| {
-            let (mut rest, mut from) = (line, 0.);
-            let mut pieces = vec![];
-            while !rest.is_empty() {
-                let (piece, after) = rest.split_at(piece_end(rest).unwrap_or(rest.len()));
-                let to = from + text.ems(piece);
-                let text = piece.to_string().into();
-                pieces.push(Piece { text, from, to });
-                (rest, from) = (after, to);
-            }
-            pieces
-        });
-        pieces.last().map_or(0., |last| last.to)
+    fn new(line: &SharedString) -> Self {
+        WideLine {
+            line: line.clone(),
+            pieces: OnceCell::new(),
+        }
+    }
+
+    fn width(&self, text: &RowText) -> f32 {
+        (self.pieces.get_or_init(|| Pieces::of(&self.line, text))).width
     }
 
     fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let Some(Pieces { all, .. }) = self.pieces.get() else {
+            return;
+        };
         let style = window.text_style();
         let em = style.font_size.to_pixels(window.rem_size());
         let seen = window.content_mask().bounds.intersect(&bounds);
         let (left, right) = (seen.left() - bounds.left(), seen.right() - bounds.left());
-        let pieces = self.0.get().into_iter().flatten();
-        for piece in pieces.filter(|p| p.to * em > left && p.from * em < right) {
-            let run = style.to_run(piece.text.len());
-            let line = (window.text_system()).shape_line(piece.text.clone(), em, &[run], None);
+        let first = all.partition_point(|p| p.to * em <= left);
+        for piece in all[first..].iter().take_while(|p| p.from * em < right) {
+            let text = self.line[piece.text.clone()].to_string();
+            let run = style.to_run(text.len());
+            let line = (window.text_system()).shape_line(text.into(), em, &[run], None);
             let at = point(bounds.left() + piece.from * em, bounds.top());
             line.paint(at, bounds.size.height, TextAlign::Left, None, window, cx)
                 .ok();
@@ -124,8 +178,8 @@ impl RowSource for UnwrappedRows {
     }
     fn prepare(&mut self) {
         let lines = self.lines.iter().enumerate();
-        self.wide = (lines.filter(|(_, line)| piece_end(line).is_some()))
-            .map(|(i, _)| (i, Rc::default()))
+        self.wide = (lines.filter(|(_, line)| in_pieces(line)))
+            .map(|(i, line)| (i, Rc::new(WideLine::new(line))))
             .collect();
     }
     fn height(&self, _: usize, _: f32, text: &mut RowText) -> f32 {
@@ -137,7 +191,7 @@ impl RowSource for UnwrappedRows {
             .iter()
             .enumerate()
             .map(|(i, line)| match self.wide.get(&i) {
-                Some(wide) => (wide.width(line, text) * text.u(CODE_SIZE)).ceil(),
+                Some(wide) => (wide.width(text) * text.u(CODE_SIZE)).ceil(),
                 None => text.width(line, CODE_SIZE),
             });
         widths.fold(0., f32::max)
@@ -253,12 +307,11 @@ mod tests {
 
     fn pieces(line: &str) -> Vec<&str> {
         let (mut rest, mut pieces) = (line, vec![]);
-        while let Some(at) = piece_end(rest) {
-            let (piece, after) = rest.split_at(at);
+        while !rest.is_empty() {
+            let (piece, after) = rest.split_at(piece_end(rest));
             pieces.push(piece);
             rest = after;
         }
-        pieces.push(rest);
         pieces
     }
 
@@ -268,18 +321,37 @@ mod tests {
         assert_eq!(pieces(&"x".repeat(256)).len(), 1);
         assert_eq!(pieces(&"x".repeat(257)), [&"x".repeat(256), "x"]);
         let family = "\u{1f468}\u{200d}\u{1f469}";
-        let marked = "\u{e01}\u{e34}";
-        for (glyph, before) in [(family, ""), (marked, "\u{e01}"), ("e\u{301}", "\u{e9}")] {
-            let line = format!("{before}{}", glyph.repeat(400));
-            let all = pieces(&line);
-            assert!(all.len() > 2, "{glyph}");
-            assert_eq!(all.concat(), line);
-            assert!(all.iter().all(|p| p.chars().count() <= PIECE_CHARS));
-            for piece in &all[1..] {
-                assert!(piece.starts_with(glyph), "{glyph}: {piece}");
+        let flag = "\u{1f1e9}\u{1f1ea}";
+        let thumb = "\u{1f44d}\u{1f3fd}";
+        for glyph in [family, flag, thumb, "\u{e01}\u{e34}", "e\u{301}", "\u{4e2d}"] {
+            for before in ["", "\u{e9}", "ab"] {
+                let line = format!("{before}{}", glyph.repeat(400));
+                let all = pieces(&line);
+                assert_eq!(all.concat(), line);
+                assert!(all.len() > 1, "{glyph}");
+                for piece in &all {
+                    assert!(piece.chars().count() <= PIECE_CHARS);
+                    let whole = piece.strip_prefix(before).unwrap_or(piece);
+                    let whole = whole.trim_start_matches('b');
+                    assert_eq!(whole.replace(glyph, ""), "", "{glyph}: {piece}");
+                }
             }
         }
-        let flags = format!("{} {}", "x".repeat(200), "\u{1f1e9}\u{1f1ea}".repeat(50));
-        assert!(pieces(&flags)[1].starts_with(' '));
+        let marks = format!("e{}", "\u{301}".repeat(300));
+        assert_eq!(pieces(&format!("{marks}x")), [&marks, "x"]);
+        let arrows = pieces(&"ab =>".repeat(100)).concat();
+        assert_eq!(arrows.len(), 500);
+        assert!(pieces(&"ab =>".repeat(100)).iter().all(|p| !p.starts_with('>')));
+    }
+
+    #[test]
+    fn a_line_that_needs_its_whole_line_stays_whole() {
+        let long = |part: &str| part.repeat(300);
+        assert!(in_pieces("a\tb"));
+        assert!(!in_pieces("ab"));
+        assert!(in_pieces(&long("ab")));
+        for part in ["\u{5d0} ", "\u{627}\u{644}", "a\u{202e}b\t"] {
+            assert!(!in_pieces(&long(part)), "{part}");
+        }
     }
 }
