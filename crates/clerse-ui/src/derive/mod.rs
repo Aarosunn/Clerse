@@ -555,8 +555,14 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         let own: Vec<usize> = (0..views.len()).filter(|&i| views[i].1 == ci).collect();
         let flow = (layout::FLOW_X, top);
         let id = layout::chat_section(ci);
-        let (free, tiled): (Vec<usize>, Vec<usize>) =
-            (own.iter()).partition(|&&i| views[i].0.place.is_some());
+        let mut free: Vec<(usize, Rect)> = vec![];
+        let mut tiled: Vec<usize> = vec![];
+        for &i in &own {
+            match views[i].0.place {
+                Some(p) => free.push((i, viewer::place::rect_of(p))),
+                None => tiled.push(i),
+            }
+        }
         let mut open_branches: Vec<NodeId> = branches.iter().map(|&ti| threads[ti].head).collect();
         open_branches.sort_unstable();
         let ids: Vec<clerse_protocol::ViewId> = tiled.iter().map(|&i| views[i].0.id).collect();
@@ -612,8 +618,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         standing_in.push((drawn, free, tiled));
     }
     if placed_chats {
-        let sections: Vec<&mut Drawn> = standing_in.iter_mut().map(|s| &mut s.0).collect();
-        stand_chats(model, ui, sections);
+        let sections = standing_in.iter_mut().map(|(s, free, _)| (s, &free[..]));
+        stand_chats(model, ui, sections.collect());
     }
 
     let rows = chats.iter().zip(chat_w).zip(standing_in);
@@ -674,14 +680,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
                 symbols: views_window::symbols(&drawn.layout, &drawn.open),
             }),
         });
-        for i in free {
-            let p = views[i].0.place.expect("a loose View has its place");
-            let r = Rect {
-                x: p.x as f32,
-                y: p.y as f32,
-                w: p.w as f32,
-                h: p.h as f32,
-            };
+        for (i, r) in free {
             let r = drawn
                 .way
                 .map_or(r, |(dx, dy)| r.moved((dx as f32, dy as f32)));
@@ -949,8 +948,12 @@ fn stored_section(model: &Model, ui: &UiState, root: NodeId) -> Option<SectionLa
     held.or_else(stored).cloned()
 }
 
-fn stand_chats(model: &Model, ui: &UiState, mut sections: Vec<&mut Drawn>) {
-    let standing = |s: &&mut Drawn| {
+type Sections<'a> = Vec<(&'a mut Drawn, &'a [(usize, Rect)])>;
+
+fn stand_chats(model: &Model, ui: &UiState, mut sections: Sections) {
+    let standing = |(s, loose): &(&mut Drawn, &[(usize, Rect)])| {
+        let corner = model.stored_corner(s.layout.root);
+        let from_corner = (-corner.0 as f32, -corner.1 as f32);
         let (frame, chat) = (s.frame(), section::solve(&s.layout).chat);
         layout::Standing {
             place: model.place_of(s.layout.root),
@@ -959,10 +962,11 @@ fn stand_chats(model: &Model, ui: &UiState, mut sections: Vec<&mut Drawn>) {
                 chat.x + chat.w / 2. - frame.x,
                 chat.y + chat.h / 2. - frame.y,
             ),
+            loose_from_corner: loose.iter().map(|(_, r)| r.moved(from_corner)).collect(),
         }
     };
     let all: Vec<layout::Standing> = sections.iter().map(standing).collect();
-    for (s, (x, y)) in sections
+    for ((s, _), (x, y)) in sections
         .iter_mut()
         .zip(layout::stand_as_a_plus(&all, ui.view))
     {

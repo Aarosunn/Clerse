@@ -278,6 +278,91 @@ fn a_loose_card_keeps_its_distance_to_its_chat_and_is_stored_without_the_way(
     assert!(near(distance(cx), (932. + 120., 100. + 60.)));
 }
 
+fn assert_no_card_over_a_chat(wb: &Entity<Workbench>, cx: &mut VisualTestContext, when: &str) {
+    let card = rect_of(wb, cx, crate::viewer::view_win(1));
+    for (chat, _) in PLUS {
+        let s = section(wb, cx, chat);
+        assert!(!intersects(card, s), "{when}: {card:?} on {chat}: {s:?}");
+    }
+}
+
+#[gpui::test]
+fn a_loose_card_below_its_chat_covers_no_other_chat_after_a_swap(cx: &mut TestAppContext) {
+    let (wb, cx) = five(cx, LARGE);
+    stored_canvas(&wb, cx, &[plain(1, 368., 112.)]);
+    loose_card(&wb, cx, 1, 600., 1100.);
+    assert_no_card_over_a_chat(&wb, cx, "its chat is in the middle");
+    let card = crate::viewer::view_win(1);
+    let distance = |cx: &mut VisualTestContext| {
+        let (card, chat) = (rect_of(&wb, cx, card), section(&wb, cx, 1));
+        (card.x - chat.x, card.y - chat.y)
+    };
+    for (place, swapped) in [(1, 20), (2, 30), (3, 40), (4, 50)] {
+        let now = PLUS.map(|(chat, p)| match chat {
+            1 => (chat, place),
+            _ if chat == swapped => (chat, 0),
+            _ => (chat, p),
+        });
+        stand(&wb, cx, &now);
+        for size in [SMALL, LARGE] {
+            resize(cx, size);
+            assert_no_card_over_a_chat(&wb, cx, &format!("place {place}, {size:?}"));
+            assert_eq!(distance(cx), (232., 988.), "it went along with its chat");
+            look_at(&wb, cx, swapped as WinId, 0.5);
+            let (view, at) = wb.read_with(cx, |t, _| {
+                let view = t.drawn_camera().visible(t.last_canvas.unwrap());
+                (
+                    view,
+                    t.scene.windows.iter().find(|w| w.id == card).unwrap().rect,
+                )
+            });
+            assert!(!intersects(at, view), "in sight at 50 %: {at:?} {view:?}");
+        }
+    }
+}
+
+#[gpui::test]
+fn a_card_dropped_below_the_middle_chat_sends_the_lower_chat_further_down(cx: &mut TestAppContext) {
+    let (wb, cx) = five(cx, SMALL);
+    stored_canvas(&wb, cx, &[plain(1, 368., 112.)]);
+    loose_card(&wb, cx, 1, 1400., 200.);
+    let card = crate::viewer::view_win(1);
+    look_at(&wb, cx, 1, 0.4);
+    camera_saved(&wb, cx);
+    let (before, at) = (sections(&wb, cx), rect_of(&wb, cx, card));
+    let head = head_of(cx, card);
+    let from = head.right_center() - point(px(16.), px(0.));
+    let to = (before[0].x + 200., before[0].y + before[0].h + 40.);
+    let by = point(px((to.0 - at.x) * 0.4), px((to.1 - at.y) * 0.4));
+    drags(cx, from, by);
+    assert_eq!(
+        sections(&wb, cx),
+        before,
+        "nobody moves while it is in the hand"
+    );
+    lets_go(cx, from + by);
+    settle_carry(&wb, cx);
+    let calls = sent(&wb, cx);
+    answer_updates(&wb, cx, &calls);
+    settle_carry(&wb, cx);
+    let (now, at) = (sections(&wb, cx), rect_of(&wb, cx, card));
+    assert!(
+        near((at.x, at.y), to),
+        "it lies where it was dropped: {at:?}"
+    );
+    assert_no_card_over_a_chat(&wb, cx, "after the drop");
+    assert!(now[3].y - SECTION_TAB >= at.y + at.h + 79., "{:?}", now[3]);
+    let beside = canvas(&wb, cx).w.max(524.);
+    assert!(
+        (now[2].x - beside).abs() <= 1.,
+        "the card is no longer in the way of the right one: {:?}",
+        now[2]
+    );
+    for i in [0, 1, 4] {
+        assert_eq!(now[i], before[i], "{:?}", PLUS[i]);
+    }
+}
+
 fn settle_carry(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     super::sections::settle(wb, cx);
 }

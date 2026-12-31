@@ -20,6 +20,15 @@ pub fn place_of(r: Rect) -> ViewPlace {
     }
 }
 
+pub fn rect_of(p: ViewPlace) -> Rect {
+    Rect {
+        x: p.x as f32,
+        y: p.y as f32,
+        w: p.w as f32,
+        h: p.h as f32,
+    }
+}
+
 fn update(id: ViewId, place: Option<ViewPlace>, link: Option<NodeId>) -> Call {
     Call::ViewUpdate {
         view_id: id,
