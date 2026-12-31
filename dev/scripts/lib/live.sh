@@ -28,11 +28,13 @@ live_real_guard() {
   exec python3 "$live_root/dev/scripts/lib/realrun.py" run --test "$test" --cap 0.50 --max "$max" --dir "$out/claude" -- "$@"
 }
 
+live_programs() { echo "${CARGO_TARGET_DIR:-$live_root/.target}/${LIVE_PROFILE:-debug}"; }
+
 live_init() {
   live_out=$(realpath -m "${1:?live_init <out-dir> [--real]}")
   live_real=
   [ "${2:-}" = --real ] && live_real=1
-  live_bin=${CARGO_TARGET_DIR:-$live_root/.target}/${LIVE_PROFILE:-debug}
+  live_bin=$(live_programs)
   local b
   for b in clerse clerse-daemon clerse-fake-claude; do
     [ -x "$live_bin/$b" ] || { echo "live: $live_bin/$b not built (cargo build${LIVE_PROFILE:+ --profile $LIVE_PROFILE} -p clerse-ui -p clerse-daemon)" >&2; return 1; }
@@ -115,6 +117,9 @@ live_frames() {
   while sleep "${LIVE_FRAME_GAP:-0.05}"; do WAYLAND_DISPLAY=$display grim -g '0,0 1x1' -t ppm - >/dev/null 2>&1 || true; done
 }
 
+live_spawn() { swaymsg -q exec "$1"; }
+live_window() { swaymsg -t get_tree 2>/dev/null | grep -q '"app_id": "clerse"'; }
+
 live_launch_ui() {
   pointer_start || return
   : >"$live_work/ui.pid"
@@ -131,13 +136,13 @@ ${CLERSE_FRAME_STATS:+export CLERSE_FRAME_STATS="$CLERSE_FRAME_STATS"}
 ${LIVE_WAYLAND_DEBUG:+export WAYLAND_DEBUG=1}
 exec "$live_bin/clerse" ${LIVE_ARGS---home}
 EOF
-  swaymsg -q exec "bash $live_work/launch-ui.sh >>$live_work/ui.log 2>&1" || return
+  live_spawn "bash $live_work/launch-ui.sh >>$live_work/ui.log 2>&1" || return
   local i
   for i in $(seq 150); do
-    swaymsg -t get_tree 2>/dev/null | grep -q '"app_id": "clerse"' && [ -s "$live_work/ui.pid" ] && break
+    live_window && [ -s "$live_work/ui.pid" ] && break
     sleep 0.1
   done
-  swaymsg -t get_tree | grep -q '"app_id": "clerse"' || { echo "live: no clerse window" >&2; cat "$live_work/ui.log" >&2; return 1; }
+  live_window || { echo "live: no clerse window" >&2; cat "$live_work/ui.log" >&2; return 1; }
   live_ui_pid=$(<"$live_work/ui.pid")
   local splash='any(.marks[]; .name == "splash")' gone='(.marks | length > 0) and all(.marks[]; .name | startswith("splash") | not)'
   wait_ui "$splash or ($gone)" 15 || return
