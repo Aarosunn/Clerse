@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 const HOW_LONG: Duration = Duration::from_secs(60 * 60);
 const MOST_OF_A_TITLE: usize = 80;
+const ANOTHER_CHAT: &str = "Another chat";
 
 type Chats = HashMap<NodeId, Instant>;
 
@@ -37,6 +38,7 @@ pub(crate) fn edited<'a>(
     chats_folder: &Path,
     files: impl Iterator<Item = &'a Path>,
 ) {
+    let files = files.filter(|file| !is_a_repo(file));
     let dirs: BTreeSet<&Path> = files.filter_map(Path::parent).collect();
     let folders: BTreeSet<PathBuf> = (dirs.into_iter())
         .filter_map(|dir| folder_of(dir, chats_folder))
@@ -48,6 +50,11 @@ pub(crate) fn edited<'a>(
         let why = e.message;
         eprintln!("clerse-daemon: no chat is told who else changes the folder of {reply}: {why}");
     }
+}
+
+fn is_a_repo(changed: &Path) -> bool {
+    // `git status` ends the path of a repo inside the repo, such as a worktree, with a slash.
+    changed.as_os_str().as_encoded_bytes().ends_with(b"/") || changed.join(".git").exists()
 }
 
 fn folder_of(dir: &Path, chats_folder: &Path) -> Option<PathBuf> {
@@ -81,14 +88,27 @@ fn note(app: &App, to: NodeId, other: NodeId, folder: &Path) -> Result<(), RpcEr
     let title = head.and_then(|head| head.content.title).unwrap_or_default();
     let title = spawned::in_quotes(&title, MOST_OF_A_TITLE);
     let text = format!(
-        "Another chat, number {other}{title}, also changes files in {folder:?}. A copy of your own \
-         (git worktree) keeps the two of you from overwriting each other."
+        "{ANOTHER_CHAT}, number {other}{title}, also changes files in {folder:?}. A copy of your \
+         own (git worktree) keeps the two of you from overwriting each other."
     );
     let about = About::SameFolder(other, folder.to_string_lossy().into_owned());
     let note = NewMessage::note(to, about, &text);
     app.store.add_message(&note).map_err(internal)?;
     inbox::has_note(app, to);
     Ok(())
+}
+
+pub(crate) fn without_the_chat(note: &str, is_gone: impl Fn(NodeId) -> bool) -> Option<String> {
+    let rest = note.strip_prefix(ANOTHER_CHAT)?.strip_prefix(", number ")?;
+    let (number, rest) = rest.split_at(rest.find(|c: char| !c.is_ascii_digit())?);
+    if !number.parse().is_ok_and(is_gone) {
+        return None;
+    }
+    let rest = match rest.strip_prefix(" (\"") {
+        Some(title) => title.split_once("\")")?.1,
+        None => rest,
+    };
+    Some(format!("{ANOTHER_CHAT}{}", rest.strip_prefix(',')?))
 }
 
 fn is_there(app: &App, chat: NodeId) -> Result<bool, RpcError> {
@@ -126,6 +146,21 @@ mod tests {
         assert_eq!(edits.add(folder, 2, at(3600)), [1], "an hour is still in");
         assert_eq!(edits.add(folder, 3, at(3601)), [2]);
         assert_eq!(edits.add(folder, 4, at(3 * 3600)), NONE);
+    }
+
+    #[test]
+    fn a_note_without_its_chat_says_the_rest_and_another_text_is_left_alone() {
+        let left = Some("Another chat also changes files in \"/w\".".to_owned());
+        for title in [
+            "",
+            " (\"Harbour\")",
+            " (\"a) b, also changes files in (c)\")",
+        ] {
+            let note = format!("Another chat, number 12{title}, also changes files in \"/w\".");
+            assert_eq!(without_the_chat(&note, |chat| chat == 12), left, "{title}");
+            assert_eq!(without_the_chat(&note, |chat| chat != 12), None, "{title}");
+        }
+        assert_eq!(without_the_chat("Agent 12 is done.", |_| true), None);
     }
 
     #[test]

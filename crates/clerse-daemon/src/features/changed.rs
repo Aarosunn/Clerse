@@ -429,6 +429,12 @@ mod tests {
                 assert_eq!(told(), [0, 0], "{command:?}: {:?}", found.paths);
             }
         }
+        let submodule = repo.join("sub");
+        init(&submodule);
+        for chat in chats {
+            same_folder::edited(&app, chat, &repo, [submodule.as_path()].into_iter());
+        }
+        assert_eq!(told(), [0, 0], "git names a submodule without a slash");
         for (chat, file) in chats.into_iter().zip(["one", "two"]) {
             same_folder::edited(&app, chat, &repo, [repo.join(file).as_path()].into_iter());
         }

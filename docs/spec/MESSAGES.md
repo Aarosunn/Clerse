@@ -142,10 +142,10 @@ Each chat on a canvas has a number and a place (ADR 0046, `CANVAS.md`).
 
 Agents make git worktrees themselves; Clerse watches and cleans up.
 - Two chats edit the same folder: each is told once, with the other's title.
-  - A folder is the root of its git repo, so a worktree is one of its own; without git it is the folder of the chat that changed the file.
+  - A folder is the root of its git repo, so a worktree is one of its own, also inside another repo; without git it is the folder of the chat that changed the file.
   - What counts: the files a reply edited, and those `changed.rs` found after it, unless another reply ran in the repo meanwhile. Reading does not. What a helper changed counts for its chat.
   - Both chats are told when the second changes it within an hour after the first. The daemon keeps these times in memory: a restart forgets them.
-  - The note (`folder:<other chat>:<folder>`) starts no reply and goes with the next message of its chat, once for each pair and folder. While the other chat is deleted or wiped it is not sent.
+  - The note (`folder:<other chat>:<folder>`) starts no reply and goes with the next message of its chat, once for each pair and folder. While the other chat is deleted or wiped it is not sent. When that chat is erased, a note that still waits goes, and a sent one loses its number and title.
 - The app shows which chat works in which copy, and warns when two change the same file.
 - A finished copy is shown as a diff. Merging is a click of the user, never an action of an agent. After it the copy is deleted; one with unmerged or uncommitted changes never is.
 
