@@ -1,3 +1,4 @@
+use super::stopping::Stoppable;
 use super::*;
 use clerse_protocol::{Agent, AgentId, AgentStatus};
 
@@ -99,13 +100,13 @@ impl Model {
         }
         let found = match self.agent(id) {
             Some(a) if a.status != AgentStatus::Running => return vec![],
-            a => a.and_then(|a| Some((stops_alone_at(a)?, format!("stopping {}", a.description)))),
+            a => a.and_then(|a| Some((stops_alone_at(a)?, a.description.clone()))),
         };
-        let Some((node_id, said)) = found else {
+        let Some((node_id, name)) = found else {
             self.status = "cannot stop this agent alone: its chat is not known".into();
             return vec![];
         };
-        self.status = said;
+        self.say_stopping(Stoppable::Agent(id), &name);
         vec![Call::TurnCancel {
             node_id: Some(node_id),
         }]
