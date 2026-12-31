@@ -740,8 +740,13 @@ fn a_branch_deleted_between_two_lists_keeps_its_text(cx: &mut TestAppContext) {
             Call::NodeDelete { node_id: 7 },
         );
         on_model(&wb, cx, |m| {
-            m.act("delete branch", vec![restores.clone()], vec![deletes])
+            m.act(
+                "delete branch",
+                vec![restores.clone()],
+                vec![deletes.clone()],
+            )
         });
+        answer(&wb, cx, &deletes, Ok(json!(null)));
         leaves_for(&wb, cx, 2);
         let mut after = is_told_that_chat_1_is_erased(&wb, cx, &daemon);
         after.chats.insert(7, vec![cut(7, 9, false), reply(8, 7)]);
@@ -755,7 +760,12 @@ fn a_branch_deleted_between_two_lists_keeps_its_text(cx: &mut TestAppContext) {
         answers_lists(&wb, cx, &after);
         assert_eq!(edits(&wb, cx), [7], "breaks: {connection_breaks}");
         let undone = presses(&wb, cx, "u");
-        assert_eq!(undone, [restores], "breaks: {connection_breaks}");
+        assert_eq!(
+            undone,
+            [restores],
+            "breaks: {connection_breaks}, {}",
+            status(&wb, cx)
+        );
     }
 }
 
