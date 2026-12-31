@@ -209,7 +209,7 @@ fn a_changed_row_leaves_the_other_23_as_they_are() {
     let after = rows(&card);
     let expected: Vec<bool> = (0..24).map(|row| row != 4).collect();
     assert_eq!(same_rows(&before, &after), expected);
-    assert_eq!(after[4].to_vec(), [TerminalPiece::new(0, 6, "other3")]);
+    assert_eq!(after[4].to_vec(), [TerminalPiece::new(0, 6, "other4")]);
 }
 
 #[test]
