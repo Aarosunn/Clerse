@@ -22,6 +22,9 @@ pub enum When {
     Hours {
         hours: NonZeroU32,
     },
+    Limit {
+        account_id: AccountId,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -148,6 +151,10 @@ mod tests {
                 json!({"kind": "weekly", "day": "sunday", "time": on_the_wire}),
             ),
             (When::Hours { hours }, json!({"kind": "hours", "hours": 2})),
+            (
+                When::Limit { account_id: 4 },
+                json!({"kind": "limit", "account_id": 4}),
+            ),
         ] {
             same(when, wire);
         }
