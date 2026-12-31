@@ -2,6 +2,7 @@ use super::changed::{self, git};
 use super::projects::FOLDER_WAIT;
 use crate::App;
 use crate::data::store::{DbResult, now_ms};
+use crate::drivers::acp::COMMAND_FOLDER;
 use crate::drivers::process::AbortOnDrop;
 use crate::errors::{internal, not_found};
 use clerse_protocol::{
@@ -92,7 +93,8 @@ pub(crate) fn worked_in<'a>(tools: impl Iterator<Item = &'a ToolCall>, folder: &
             dirs.extend(file.parent().map(Path::to_path_buf));
         }
         if let Some(command) = tool.input["command"].as_str().filter(|_| ran(tool)) {
-            let cwd = tool.input["cwd"].as_str();
+            let mut names = COMMAND_FOLDER.iter();
+            let cwd = names.find_map(|name| tool.input[*name].as_str());
             let from = cwd.map_or_else(|| folder.to_owned(), |cwd| folder.join(cwd));
             dirs.extend(runs_in(command, from));
         }
