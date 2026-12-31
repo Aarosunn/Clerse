@@ -276,6 +276,7 @@ fn a_click_on_a_chip_shows_its_text_and_the_next_one_hides_it(cx: &mut TestAppCo
     assert_eq!(open_in_box(&wb, cx), []);
 
     let low = cx.debug_bounds("composer-box").unwrap().bottom();
+    let closed = cx.debug_bounds("composer-chip-0").unwrap();
     let terminal = (0, owned(&["ok one", "\ttwo", "", "four \u{2713}"]));
     click_chip(cx, 0);
     assert_eq!(open_in_box(&wb, cx), std::slice::from_ref(&terminal));
@@ -283,6 +284,10 @@ fn a_click_on_a_chip_shows_its_text_and_the_next_one_hides_it(cx: &mut TestAppCo
     let panel = cx.debug_bounds(PANEL).unwrap();
     assert!(panel.top() > row.bottom(), "{panel:?} under {row:?}");
     assert_eq!(cx.debug_bounds("composer-box").unwrap().bottom(), low);
+    let gap = panel.top() - row.bottom();
+    let up = point(px(0.), panel.size.height + gap);
+    let off = closed.origin - row.origin - up;
+    assert!(off.x.abs() < px(1.) && off.y.abs() < px(1.), "{off:?}");
     let glyphs = "okone two four\u{2713}".replace(' ', "").chars().count();
     assert_eq!(drawn_in(cx, PANEL, "sprite", SHELL_TEXT).len(), glyphs);
     click_chip(cx, 0);

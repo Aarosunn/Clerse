@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
+use unicode_bidi::{BidiClass, bidi_class};
 use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -55,34 +56,36 @@ fn piece_end(text: &str) -> usize {
     let (mut chars, mut any, mut calm) = (0, None, None);
     for (at, glyph) in text.grapheme_indices(true) {
         if at > 0 {
-            if any.is_none() || chars <= PIECE_CHARS {
-                any = Some(at);
-                let joins = |c: char| !c.is_ascii_alphanumeric();
-                let (before, after) = text.split_at(at);
-                if after.starts_with(' ') || !(before.ends_with(joins) || after.starts_with(joins)) {
-                    calm = Some(at);
-                }
-            }
-            if chars >= PIECE_CHARS {
-                return calm.or(any).unwrap_or(at);
+            any = Some(at);
+            if !may_join(&text[..at], &text[at..]) {
+                calm = any;
             }
         }
         chars += glyph.chars().count();
+        if let Some(any) = any.filter(|_| chars > PIECE_CHARS) {
+            return calm.unwrap_or(any);
+        }
     }
-    match chars > PIECE_CHARS {
-        true => calm.or(any).unwrap_or(text.len()),
-        false => text.len(),
-    }
+    text.len()
 }
 
-fn needs_its_whole_line(c: char) -> bool {
-    matches!(c, '\u{590}'..='\u{8ff}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
-        | '\u{2066}'..='\u{2069}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefe}'
-        | '\u{10800}'..='\u{10fff}' | '\u{1e800}'..='\u{1efff}')
+fn may_join(before: &str, after: &str) -> bool {
+    let joins = |c: char| !c.is_ascii_alphanumeric();
+    !after.starts_with(' ') && (before.ends_with(joins) || after.starts_with(joins))
+}
+
+fn runs_to_the_left(c: char) -> bool {
+    use BidiClass::*;
+    let class = bidi_class(c);
+    matches!(
+        class,
+        R | AL | AN | LRE | LRO | LRI | RLE | RLO | RLI | FSI | PDF | PDI
+    )
 }
 
 fn in_pieces(line: &str) -> bool {
-    (line.contains('\t') || line.chars().nth(PIECE_CHARS).is_some()) && !line.contains(needs_its_whole_line)
+    let long = line.contains('\t') || line.chars().nth(PIECE_CHARS).is_some();
+    long && (line.is_ascii() || !line.contains(runs_to_the_left))
 }
 
 struct Piece {
@@ -323,7 +326,14 @@ mod tests {
         let family = "\u{1f468}\u{200d}\u{1f469}";
         let flag = "\u{1f1e9}\u{1f1ea}";
         let thumb = "\u{1f44d}\u{1f3fd}";
-        for glyph in [family, flag, thumb, "\u{e01}\u{e34}", "e\u{301}", "\u{4e2d}"] {
+        for glyph in [
+            family,
+            flag,
+            thumb,
+            "\u{e01}\u{e34}",
+            "e\u{301}",
+            "\u{4e2d}",
+        ] {
             for before in ["", "\u{e9}", "ab"] {
                 let line = format!("{before}{}", glyph.repeat(400));
                 let all = pieces(&line);
@@ -331,21 +341,21 @@ mod tests {
                 assert!(all.len() > 1, "{glyph}");
                 for piece in &all {
                     assert!(piece.chars().count() <= PIECE_CHARS);
-                    let whole = piece.strip_prefix(before).unwrap_or(piece);
-                    let whole = whole.trim_start_matches('b');
-                    assert_eq!(whole.replace(glyph, ""), "", "{glyph}: {piece}");
+                    let beside = piece.replace(glyph, "");
+                    assert!(before.contains(&beside), "{glyph}: {piece}");
                 }
             }
         }
         let marks = format!("e{}", "\u{301}".repeat(300));
         assert_eq!(pieces(&format!("{marks}x")), [&marks, "x"]);
-        let arrows = pieces(&"ab =>".repeat(100)).concat();
-        assert_eq!(arrows.len(), 500);
-        assert!(pieces(&"ab =>".repeat(100)).iter().all(|p| !p.starts_with('>')));
+        let arrows = "ab =>".repeat(100);
+        let all = pieces(&arrows);
+        assert_eq!(all.concat(), arrows);
+        assert!(all.iter().all(|p| !p.starts_with('>')), "{all:?}");
     }
 
     #[test]
-    fn a_line_that_needs_its_whole_line_stays_whole() {
+    fn a_line_with_letters_that_run_to_the_left_stays_whole() {
         let long = |part: &str| part.repeat(300);
         assert!(in_pieces("a\tb"));
         assert!(!in_pieces("ab"));
