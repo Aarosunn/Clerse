@@ -279,4 +279,4 @@ pub(crate) fn of_commands_on(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -129,13 +129,28 @@ impl Helper {
 const FIVE: Silence = Silence::FiveMinutes;
 const FIFTEEN: Silence = Silence::FifteenMinutes;
 
+pub(crate) async fn move_clock(time: Duration) {
+    let end = Instant::now() + time;
+    while Instant::now() < end {
+        let step = Duration::from_secs(1).min(end - Instant::now());
+        tokio::time::advance(step).await;
+    }
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+}
+
 async fn pass(minutes: u64) {
-    tokio::time::sleep(Duration::from_secs(minutes * 60)).await;
+    move_clock(Duration::from_secs(minutes * 60)).await;
+}
+
+async fn at_second(second: u64, begun: Instant) {
+    let settled = Duration::from_secs(second) + Duration::from_millis(100);
+    move_clock(begun + settled - Instant::now()).await;
 }
 
 async fn at_minute(minute: u64, begun: Instant) {
-    let settled = Duration::from_secs(minute * 60) + Duration::from_millis(100);
-    tokio::time::sleep_until(begun + settled).await;
+    at_second(minute * 60, begun).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -143,7 +158,7 @@ async fn a_silent_helper_is_noted_after_5_and_15_minutes_and_the_user_is_told_af
     let before = now_ms();
     let (mut chat, begun) = (Chat::new(), Instant::now());
     let helper = chat.helper("count \"all\" files");
-    tokio::time::sleep_until(begun + Duration::from_secs(299)).await;
+    at_second(299, begun).await;
     assert_eq!(chat.notes(), []);
     at_minute(5, begun).await;
     assert_eq!(chat.notes(), [helper.quiet(FIVE)]);
@@ -157,14 +172,14 @@ async fn a_silent_helper_is_noted_after_5_and_15_minutes_and_the_user_is_told_af
         )
     );
     assert_eq!((said.by.writer, said.goes_along), (Writer::Clerse, false));
-    tokio::time::sleep_until(begun + Duration::from_secs(899)).await;
+    at_second(899, begun).await;
     assert_eq!(chat.notes(), [helper.quiet(FIVE)]);
     at_minute(15, begun).await;
     assert_eq!(chat.notes(), [helper.quiet(FIFTEEN)]);
     let said = &chat.app.store.chat_inbox(chat.head).unwrap().waiting[0];
     assert!(said.text.contains("at least 15 minutes"), "{}", said.text);
 
-    tokio::time::sleep_until(begun + Duration::from_secs(1199)).await;
+    at_second(1199, begun).await;
     assert_eq!(chat.told_of_silence(), []);
     let listed = |app: &App| agents::list(app, chat.head).unwrap()[0].quiet_since;
     assert_eq!(listed(&chat.app), None);
@@ -267,7 +282,7 @@ async fn a_chat_that_watches_its_helper_gets_no_note_and_the_user_is_told_all_th
     pass(7).await;
     assert_eq!(chat.notes(), []);
     drop(watching);
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    move_clock(Duration::from_secs(1)).await;
     assert_eq!(chat.notes(), [helper.quiet(FIVE)]);
 }
 

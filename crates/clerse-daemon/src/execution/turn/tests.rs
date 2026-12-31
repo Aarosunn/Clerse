@@ -11,7 +11,7 @@ use crate::features::accounts::Cli;
 use crate::features::agent_tools;
 use crate::features::chat::{ChatPatch, update_chat};
 use crate::features::folder::Folder;
-use crate::features::quiet;
+use crate::features::quiet::{self, tests::move_clock};
 use clerse_protocol::{Allow, Decision, Driver, NodeContent, Role, ShellStatus, ToolStop};
 use clerse_protocol::{Author, ItemState};
 use clerse_protocol::{PermissionOutcome, ToolKind};
@@ -1841,7 +1841,7 @@ async fn a_helper_that_waits_for_the_users_yes_is_not_silent() {
     turn.spawned.as_mut().unwrap().begins(&app, reply);
     let (session, script) = script::session(1);
     let waits = || app.store.waiting_notes(head).unwrap().len();
-    let minutes = |minutes: u64| tokio::time::sleep(Duration::from_secs(minutes * 60));
+    let minutes = |minutes: u64| move_clock(Duration::from_secs(minutes * 60));
     let since = || crate::features::agents::list(&app, head).unwrap()[0].quiet_since;
     let cli = async {
         minutes(4).await;
@@ -1881,7 +1881,7 @@ async fn a_helper_whose_cli_never_says_a_word_is_silent_from_its_start() {
     let prompt = prompt();
     let noted = async {
         while app.store.waiting_notes(head).unwrap().is_empty() {
-            tokio::time::sleep(Duration::from_secs(60)).await;
+            move_clock(Duration::from_secs(60)).await;
         }
     };
     tokio::select! {

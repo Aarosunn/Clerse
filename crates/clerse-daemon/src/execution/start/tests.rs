@@ -5,6 +5,7 @@ use crate::drivers::{Origin, Purpose};
 use crate::features::attachments::new_attachment;
 use crate::features::chat::{BranchAt, create_branch};
 use crate::features::clear::clear_window;
+use crate::features::quiet::tests::move_clock;
 use crate::features::shells::Running;
 use crate::features::{inbox, mode, quiet};
 use clerse_protocol::{Driver, ErrorCode, NodeContent, SavedPrompt, Writer, WrittenBy};
@@ -819,7 +820,7 @@ async fn falls_silent(app: &Arc<App>, dir: &Path, reply: NodeId) -> (Running, i6
     for line in [begun, writes] {
         running.on_line(line, reply, &[], true);
     }
-    tokio::time::sleep(std::time::Duration::from_secs(301)).await;
+    move_clock(std::time::Duration::from_secs(301)).await;
     let head = mode::window_head(&app.store, reply).unwrap();
     let (note, _) = app.store.waiting_notes(head).unwrap()[0];
     (running, note)
@@ -902,7 +903,7 @@ async fn a_message_from_the_inbox_takes_the_note_along_unless_its_cli_takes_noth
         answered_by(&app, driver, answer);
         let (_running, note) = falls_silent(&app, dir.path(), reply).await;
         tokio::spawn(crate::execution::inbox::run(app.clone()));
-        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        move_clock(std::time::Duration::from_secs(60)).await;
         let waiting = app.store.chat_inbox(head).unwrap().waiting;
         assert_eq!(waiting.len(), 1, "it starts no reply");
         let options = TurnOptions {
@@ -911,11 +912,7 @@ async fn a_message_from_the_inbox_takes_the_note_along_unless_its_cli_takes_noth
         };
         let posted = inbox::post(&app, head, text, &options, vec![]).unwrap();
         let sent_as = |id| app.store.message(id).unwrap().unwrap().0.sent_as;
-        for _ in 0..1000 {
-            if sent_as(posted.id).is_none() {
-                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
-            }
-        }
+        move_clock(std::time::Duration::from_secs(1)).await;
         let (sent, notes) = last_message(&app, head);
         assert_eq!(sent_as(posted.id), Some(sent.id), "{driver:?} {text}");
         assert_eq!(notes.len(), usize::from(takes), "{driver:?} {text}");
