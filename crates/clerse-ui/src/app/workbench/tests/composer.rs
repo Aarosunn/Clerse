@@ -1569,7 +1569,7 @@ fn clear_on_an_empty_projects_new_chat_says_to_send_first(cx: &mut TestAppContex
     let (wb, vcx) = open_empty(cx);
     sent(&wb, vcx);
     let said = |vcx: &mut VisualTestContext| {
-        let m = wb.read_with(vcx, |t, _| t.slash.message.clone());
+        let m = wb.read_with(vcx, |t, _| t.slash.message());
         assert_eq!(m.as_deref(), Some(crate::chat::slash::SEND_FIRST));
     };
     let text = |vcx: &mut VisualTestContext| {
@@ -1964,7 +1964,7 @@ fn a_refused_clear_stays_in_the_box_of_its_chat(cx: &mut TestAppContext) {
             });
         });
         draw(cx);
-        let said = wb.read_with(cx, |t, _| t.slash.message.clone());
+        let said = wb.read_with(cx, |t, _| t.slash.message());
         if elsewhere {
             assert_eq!((box_text(&wb, cx).as_str(), said), ("", None));
             go_to(cx, 2);
