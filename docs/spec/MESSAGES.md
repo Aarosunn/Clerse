@@ -185,7 +185,8 @@ All `global`, `null` = default, checked by `settings.set`.
 | The limits for helpers, `max_agents_per_chat` and `max_agents`; helpers that go on after their reply; the note when one is done | built |
 | The note when a command in the background is done | built |
 | The note to two chats that edit the same folder | built |
-| The notes about a helper or command that says nothing, and `quiet_since` | built; the app does not show `quiet_since` yet |
+| The notes about a helper or command that says nothing, and `quiet_since` | built; the app says "No sign for 20 minutes" at the helper or command, with a Stop |
+| The word above a reply that a note about a helper started ("Helper Tests is done") | built; the app reads it from the note's own text, a text it does not know is "A note from Clerse" |
 | Everything else on this page | designed |
 
 Not planned here: remote control, messages into a running reply, questions answered by a copy of a chat.
