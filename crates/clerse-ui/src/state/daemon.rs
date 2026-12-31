@@ -634,7 +634,6 @@ impl Model {
         if !ok {
             self.refused.push(call.clone());
         }
-        self.look_answered(call);
         self.settle_wipes();
         self.go_on_wiping();
         if ok {

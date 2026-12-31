@@ -281,14 +281,8 @@ impl Live {
         self.dirty = true;
     }
 
-    pub(crate) fn look_is_over(&mut self) -> bool {
-        let is_look = |(_, call): (u64, &Call)| matches!(call, Call::RepoList { .. });
-        let still_looks = || (self.conn.as_ref()).is_some_and(|c| c.unanswered().any(is_look));
-        let answered = self.model.take_look_answered();
-        !self.model.connected || (answered && !still_looks())
-    }
-
-    pub fn ask(&mut self, calls: Vec<Call>) {
+    pub fn ask(&mut self, calls: Vec<Call>) -> Vec<u64> {
+        let mut written = vec![];
         let calls = self.model.hold_for_docked_files(calls);
         let outbox = cfg!(test) && self.conn.is_none() && self.model.connected;
         let tokens = if outbox {
@@ -309,7 +303,10 @@ impl Live {
                 None => Err(ErrorKind::NotConnected.into()),
             };
             match res {
-                Ok(req) => self.model.on_sent(req, token),
+                Ok(req) => {
+                    written.push(req);
+                    self.model.on_sent(req, token);
+                }
                 Err(e) => {
                     self.dirty = true;
                     let again = self.model.on_unwritten(&call, token);
@@ -322,6 +319,7 @@ impl Live {
                 }
             }
         }
+        written
     }
 
     pub fn on_incoming(&mut self, msg: Incoming) {

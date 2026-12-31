@@ -582,7 +582,6 @@ impl Workbench {
             self.change_workspace(cx);
             self.pump_queue(cx);
             self.after_model(window, cx);
-            self.send_after_look(cx);
         }
     }
 
@@ -593,11 +592,17 @@ impl Workbench {
         said: impl IntoIterator<Item = crate::app::client::Incoming>,
     ) {
         self.adopt_focus(window, cx);
-        if let Some(l) = self.live_mut() {
-            said.into_iter().for_each(|msg| l.on_incoming(msg));
-            self.pump_queue(cx);
-            self.follow_model(window, cx);
-            self.send_after_look(cx);
+        if self.live_ref().is_none() {
+            return;
+        }
+        let mut goes = None;
+        for msg in said {
+            goes = self.hear_one(msg).or(goes);
+        }
+        self.pump_queue(cx);
+        self.follow_model(window, cx);
+        if let Some(waited) = goes {
+            self.send_if_unchanged(&waited, cx);
         }
     }
 

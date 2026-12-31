@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use super::*;
+use crate::app::client::Incoming;
 use crate::chat::SentHistory;
 use crate::chat::note_editor::NoteEditor;
 use crate::chat::queue::{Held, Message, Until};
@@ -10,8 +11,16 @@ const CHANGED_MEANWHILE: &str =
     "not sent: the text box changed while the app looked for the folder";
 
 pub(super) struct SendsAfterLook {
+    look: u64,
+    what: WouldSend,
+}
+
+#[derive(PartialEq)]
+pub(super) struct WouldSend {
     at: BoxAt,
-    text: String,
+    selected_line: Option<NodeId>,
+    edits: Option<NodeId>,
+    message: Message,
 }
 
 fn many(held: &Held) -> (String, &'static str) {
@@ -296,7 +305,7 @@ impl Workbench {
             self.keep_now(cx);
             return;
         }
-        let (mut sent, mut looks) = (false, false);
+        let (mut sent, mut look) = (false, None);
         let describes = self.describing.chat_in_box().is_some();
         let options = self
             .composer_win
@@ -305,13 +314,13 @@ impl Workbench {
             l.model.turn_options = options;
             let calls = l.model.submit(&text);
             sent = l.model.prompt.text.is_empty() && l.model.returned.is_empty();
-            looks = matches!(calls[..], [clerse_protocol::Call::RepoList { .. }]);
-            l.send_all(calls);
+            let looks = matches!(calls[..], [clerse_protocol::Call::RepoList { .. }]);
+            let written = l.ask(calls);
+            look = written.first().copied().filter(|_| looks);
         });
-        self.sends_after_look = looks.then(|| SendsAfterLook {
-            at: self.box_now(),
-            text: self.input.read(cx).text().to_owned(),
-        });
+        self.sends_after_look = look
+            .zip(self.would_send(cx))
+            .map(|(look, what)| SendsAfterLook { look, what });
         self.end_walk();
         if sent && !describes {
             self.sent_history(self.composer_win).push(text.trim());
@@ -328,16 +337,33 @@ impl Workbench {
         live.is_some_and(|l| l.model.lacks_a_repo(chat.map(|win| win as NodeId)))
     }
 
-    pub(super) fn send_after_look(&mut self, cx: &mut Context<Self>) {
-        let Some(l) = self.live_mut() else { return };
-        let is_over = l.look_is_over();
-        let Some(waits) = self.sends_after_look.take_if(|_| is_over) else {
-            return;
-        };
-        if self.lacks_a_repo(waits.at.line) {
-            return;
+    fn would_send(&self, cx: &gpui::App) -> Option<WouldSend> {
+        let model = &self.live_ref()?.model;
+        let line = model.live_selected().and_then(|id| model.line_of(id));
+        Some(WouldSend {
+            at: self.box_now(),
+            selected_line: line.map(|line| line.head),
+            edits: model.resend,
+            message: Message {
+                text: self.input.read(cx).text().to_owned(),
+                files: model.attachments.clone(),
+            },
+        })
+    }
+
+    pub(super) fn hear_one(&mut self, msg: Incoming) -> Option<WouldSend> {
+        let answers = msg.answers();
+        let l = self.live_mut()?;
+        l.on_incoming(msg);
+        if !l.model.connected {
+            self.sends_after_look = None;
         }
-        if waits.at == self.box_now() && waits.text == self.input.read(cx).text() {
+        let waited = (self.sends_after_look).take_if(|s| answers == Some(s.look))?;
+        (!self.lacks_a_repo(waited.what.at.line)).then_some(waited.what)
+    }
+
+    pub(super) fn send_if_unchanged(&mut self, waited: &WouldSend, cx: &mut Context<Self>) {
+        if self.would_send(cx).as_ref() == Some(waited) {
             return self.input.update(cx, NoteEditor::submit_now);
         }
         if let Some(l) = self.live_mut() {
