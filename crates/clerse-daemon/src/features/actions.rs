@@ -81,6 +81,7 @@ mod tests {
     use crate::data::store::Store;
     use crate::features::agent_tools::{Caller, Offer, RESULT, Tools, answer};
     use crate::features::spawned::{Calls, tests::setup};
+    use clerse_protocol::Driver;
     use serde_json::{Value, json};
     use std::sync::Arc;
 
@@ -89,7 +90,7 @@ mod tests {
         let store = Store::open(&dir.path().join("a.db")).unwrap();
         let app = App::for_test(store);
         let calls = Arc::<Calls>::default();
-        let caller = Arc::new(Caller::Chat(calls.clone()));
+        let caller = Arc::new(Caller::Chat(Driver::Claude, calls.clone()));
         (dir, Offer { app, caller }, calls)
     }
 
@@ -120,6 +121,26 @@ mod tests {
             let ask = json!({"id": 1, "method": "tools/call", "params": {"name": tool}});
             let said = answer(&ask.to_string(), &offer).await.unwrap();
             assert!(said.contains("no tool"), "{said}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_antigravity_is_told_to_load_the_tools_at_once() {
+        let (_dir, offer, calls) = chat();
+        for (driver, mark) in [
+            (Driver::Claude, Value::Null),
+            (Driver::Codex, Value::Null),
+            (
+                Driver::Antigravity,
+                json!({ "antigravity/alwaysLoad": true }),
+            ),
+        ] {
+            let caller = Arc::new(Caller::Chat(driver, calls.clone()));
+            let app = offer.app.clone();
+            let tools = Offer { app, caller }.list();
+            for tool in tools.as_array().unwrap() {
+                assert_eq!(tool["_meta"], mark, "{driver:?}");
+            }
         }
     }
 

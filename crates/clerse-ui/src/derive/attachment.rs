@@ -36,7 +36,7 @@ fn gap(says: &str) -> DiffLine {
     DiffLine {
         number: None,
         new_number: None,
-        text: format!("\u{22ef} {says}"),
+        text: format!("\u{2026} {says}"),
         kind: DiffKind::Gap,
     }
 }
@@ -390,12 +390,12 @@ mod tests {
         assert_eq!(
             got,
             [
-                (None, None, Gap, "\u{22ef} 1 unchanged line"),
+                (None, None, Gap, "\u{2026} 1 unchanged line"),
                 (Some(2), Some(2), Context, "a"),
                 (Some(3), None, Removed, "b"),
                 (Some(3), None, Added, "c"),
                 (Some(4), None, Added, "d"),
-                (None, None, Gap, "\u{22ef} 16 unchanged lines"),
+                (None, None, Gap, "\u{2026} 16 unchanged lines"),
                 (Some(20), None, Removed, "e"),
             ]
         );
@@ -433,7 +433,7 @@ mod tests {
                 (Some(1), "a"),
                 (Some(1), "b"),
                 (Some(2), "c"),
-                (None, "\u{22ef} 2 unchanged lines"),
+                (None, "\u{2026} 2 unchanged lines"),
                 (Some(5), "d"),
                 (Some(5), "e"),
             ]
