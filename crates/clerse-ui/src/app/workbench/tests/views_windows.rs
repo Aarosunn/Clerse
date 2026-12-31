@@ -1,4 +1,5 @@
 use super::*;
+use crate::canvas::fit::{FitZoom, SectionFit};
 use crate::canvas::views_window::{Symbol, ViewsWin};
 use crate::viewer::view_win;
 use clerse_protocol::{SectionLayout, ViewState};
@@ -806,7 +807,11 @@ fn a_chat_chosen_in_the_list_is_seen_from_its_left_edge(cx: &mut TestAppContext)
         t.glide = None;
         let section = t.scene.sections[0].rect;
         assert!(section.w * 0.9 > canvas.w, "{section:?}");
-        t.section_fit = Some((section, true));
+        t.section_fit = Some(SectionFit {
+            chat: 1,
+            frame: section,
+            zoom: FitZoom::KeepsReadable,
+        });
         t.fit_section(canvas, cx);
         let win = t.scene.windows.iter().find(|w| w.id == 1).unwrap().rect;
         let to = t.target_camera();
