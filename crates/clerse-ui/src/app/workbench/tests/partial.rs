@@ -476,6 +476,7 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) 
             a.chat_id = c % 2 * 100 + 1;
             a.tool_call_id = call;
             a.asks_folder = k == 9;
+            (a.account_id, a.quiet_since) = (Some(k), (k % 2 == 1).then_some(now));
             a.started_at = now - k * 20_000;
             if k > 6 {
                 (a.status, a.ended_at) = (AgentStatus::Done, Some(now));
@@ -489,6 +490,7 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) 
             );
             let from = if k == 3 { INNER } else { id };
             (s.chat_id, s.parent_node_id, s.tool_call_id) = (c * 100 + 1, from, call);
+            s.quiet_since = (k % 2 == 1).then_some(now);
             Event::ShellUpdated { shell: s }
         }
         30 => Event::ContextFill {

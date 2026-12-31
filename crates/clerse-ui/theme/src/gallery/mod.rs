@@ -245,7 +245,7 @@ fn selected_body() -> Div {
                 quiet: false,
                 busy: false,
                 turn: false,
-                agents: 0,
+                agents: Default::default(),
                 status: None,
                 branch: "main".into(),
                 mode: "normal".into(),

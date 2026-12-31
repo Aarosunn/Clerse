@@ -2,6 +2,7 @@ use super::bulge::{Bulge, BulgeFrame, BulgeRow};
 use super::shell::icon_of;
 use super::{RowDrag, Tx};
 use crate::canvas::fit;
+use crate::chat::side::works;
 use crate::hub::live::Click;
 use crate::hub::model::*;
 use clerse_theme::components::*;
@@ -508,7 +509,16 @@ fn pinned(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
                 w.alert,
                 w.current,
             ),
-            pinned_icon(SideItem::Canvas, Lead::Mark, None, false, false),
+            pinned_icon(SideItem::Canvas, Lead::Mark, None, false, false)
+                .relative()
+                .children(s.canvas_works.map(|h| {
+                    div()
+                        .debug_selector(|| "canvas-works".into())
+                        .absolute()
+                        .top(u(6.))
+                        .left(u(31.))
+                        .child(works_square(h.silent == h.work))
+                })),
         )
     } else {
         (
@@ -527,6 +537,10 @@ fn pinned(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
                 false,
                 lit(s, tx, SideItem::Canvas, false),
                 tx.row_fx(SideItem::Canvas),
+                s.canvas_works.map(|h| SideWorks {
+                    says: works(h.work).into(),
+                    silent: h.silent == h.work,
+                }),
             )),
         )
     };

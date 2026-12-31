@@ -362,6 +362,10 @@ pub(super) fn sidebar(cx: &Ctx) -> Sidebar {
         },
         canvas_label: s("Canvas"),
         canvas_off: live.nodes.on_canvas.is_none(),
+        canvas_works: cx.all.iter().find_map(|w| match w.busy {
+            Some(ctx::Busy::Helpers(helpers)) => Some(helpers),
+            _ => None,
+        }),
         collapsed: st.sidebar_collapsed,
         wide_anyway: st.wide_anyway,
         focus: focus_item(live, st),

@@ -1,7 +1,7 @@
 use super::*;
 use crate::canvas::scene::FolderCard;
 use clerse_protocol::{AccountId, Agent, Repo, SessionNote, Shell, Writer};
-use clerse_theme::components::{self as ui, Attempts, Folder};
+use clerse_theme::components::{self as ui, Attempts, Ends, Folder};
 use gpui::SharedString;
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -349,10 +349,19 @@ fn folder_ask(model: &Model, (from, card, waits): (NodeId, &Arc<FolderCard>, Fol
     }
 }
 
-fn permission_asks(ctx: &Ctx, shows: impl Fn(NodeId) -> bool) -> impl Iterator<Item = Ask> {
+fn permission_asks(
+    ctx: &Ctx,
+    shows: impl Fn(NodeId) -> bool,
+    helper_here: impl Fn(NodeId) -> bool,
+) -> impl Iterator<Item = Ask> {
     let model = ctx.model;
-    let here =
-        move |r: &&PermissionRequest| Some(r.project_id) == model.project && shows(r.node_id);
+    let here = move |r: &&PermissionRequest| {
+        let of_helper = r
+            .agent_id
+            .is_some_and(|id| model.agent(id).is_some_and(is_helper));
+        Some(r.project_id) == model.project
+            && (shows(r.node_id) || of_helper && helper_here(r.node_id))
+    };
     model.permissions.iter().filter(here).map(move |req| {
         let front = model.front_request() == Some(req.request_id.as_str());
         let is_open = ctx.ui.asks_open.contains(&req.request_id);
@@ -447,16 +456,20 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
         let mut nodes = line.iter().flat_map(|s| s.nodes.iter().chain(&s.cleared));
         nodes.any(|&i| model.nodes[i].id == id)
     };
+    let helper_here = |started_by: NodeId| {
+        with_cleared(started_by) || head.is_some() && window_of_hidden(ctx, started_by) == head
+    };
     let folder = model.folder_card(with_cleared);
     let (agents_folder, folder) = match folder {
         Some((_, _, FolderWait::Agent)) => (folder, None),
         _ => (None, folder),
     };
     let mut asks: Vec<Ask> = (agents_folder.map(|f| folder_ask(model, f)).into_iter())
-        .chain(permission_asks(ctx, with_cleared))
+        .chain(permission_asks(ctx, with_cleared, helper_here))
         .collect();
     let waiting = folder.is_some() || !asks.is_empty();
     let mut changes_since = repos::since_the_last_message(model, &visible_nodes);
+    let mut silent = quiet::silent(model, visible_nodes.first().copied(), helper_here);
     let mut end_what_was_sent = |items: &mut Vec<Item>, nodes_of: &mut Vec<Option<NodeId>>| {
         for ask in std::mem::take(&mut asks) {
             requests.extend(ask.request.map(|id| (items.len(), id)));
@@ -465,6 +478,8 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
         }
         nodes_of.extend(changes_since.iter().map(|_| None));
         items.append(&mut changes_since);
+        nodes_of.extend(silent.iter().map(|_| None));
+        items.append(&mut silent);
     };
     let mut ran_in = (visible_nodes.first()).map_or_default(|n| RanIn::of(model, n));
     for (i, &n) in visible_nodes.iter().enumerate() {
@@ -490,7 +505,11 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
             Role::User if n.content.woken => {
                 push(&mut items, Item::Woken(plain_line(&n.content.text)));
             }
-            Role::User if !written(n) => {}
+            Role::User if !written(n) => {
+                if let Some(told) = quiet::note(model, n) {
+                    push(&mut items, Item::Note(told));
+                }
+            }
             Role::User => {
                 let unsent = n.content.text.is_empty() && !instead.is_empty();
                 if !n.content.text.is_empty() || unsent {
@@ -1013,7 +1032,7 @@ fn composer(
         effort: (sent.effort.as_deref())
             .filter(|_| !nodes.is_empty())
             .map_or_else(String::new, super::effort_label),
-        agents: daemon.map_or(0, |w| agents_a_stop_at_ends(model, w.tip, nodes)),
+        agents: daemon.map_or_default(|w| agents_a_stop_at_ends(model, w.tip, nodes)),
         repos: repos_shown(model, line as NodeId),
     }
 }
@@ -1036,19 +1055,26 @@ pub(super) fn newest_context<'a>(
 }
 
 pub(super) fn agents_a_stop_ends(model: &Model, nodes: &[&Node]) -> usize {
-    (nodes.last()).map_or(0, |tip| agents_a_stop_at_ends(model, tip.id, nodes))
+    (nodes.last()).map_or(0, |tip| agents_a_stop_at_ends(model, tip.id, nodes).all())
 }
 
-fn agents_a_stop_at_ends(model: &Model, tip: NodeId, nodes: &[&Node]) -> usize {
+fn agents_a_stop_at_ends(model: &Model, tip: NodeId, nodes: &[&Node]) -> Ends {
     let Some(root) = nodes.first().and_then(|n| model.root_of(n.id)) else {
-        return 0;
+        return Ends::default();
     };
     let ends = |a: &&Agent| match a.account_id {
         Some(_) => window_of(model, a.parent_node_id) == window_of(model, tip),
         None => ends_with_the_cli(model, nodes, a.parent_node_id),
     };
     let running = |a: &&Agent| a.status == AgentStatus::Running && ends(a);
-    model.agents_of(root).iter().filter(running).count()
+    let mut n = Ends::default();
+    for a in model.agents_of(root).iter().filter(running) {
+        match is_helper(a) {
+            true => n.helpers += 1,
+            false => n.agents += 1,
+        }
+    }
+    n
 }
 
 fn ends_with_the_cli(model: &Model, nodes: &[&Node], starter: NodeId) -> bool {
@@ -1061,6 +1087,18 @@ fn ends_with_the_cli(model: &Model, nodes: &[&Node], starter: NodeId) -> bool {
     }
     let (then, now) = (&from.claude_session_id, &last.claude_session_id);
     then.is_none() || now.is_none() || then == now
+}
+
+/// The window a reply belongs to which none shows any more, as it was sent again: a helper that it
+/// started goes on (ADR 0042).
+pub(super) fn window_of_hidden(ctx: &Ctx, reply: NodeId) -> Option<NodeId> {
+    let window = window_of(ctx.model, reply)?;
+    let is_in_it = |s: &Stretch| {
+        let first = s.cleared.iter().chain(&s.nodes).next();
+        first.is_some_and(|&i| window_of(ctx.model, ctx.model.nodes[i].id) == Some(window))
+    };
+    let shows_it = (ctx.lines.iter()).filter(|(_, line)| line.iter().any(is_in_it));
+    shows_it.map(|(&at, _)| at).min()
 }
 
 fn window_of(model: &Model, id: NodeId) -> Option<NodeId> {

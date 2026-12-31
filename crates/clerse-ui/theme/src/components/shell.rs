@@ -192,6 +192,37 @@ pub fn shell_news(k: f32, words: impl Into<SharedString>, end: impl IntoElement)
         .child(div().flex_none().child(end))
 }
 
+pub struct NewsOf {
+    pub lead: Option<&'static str>,
+    pub name: SharedString,
+    pub says: &'static str,
+}
+
+pub fn news_of(k: f32, of: NewsOf, end: Option<AnyElement>) -> Div {
+    let whole = |words: &'static str| div().flex_none().child(words);
+    let end = end.map(|end| div().flex_none().ml_auto().pl(u(10.)).child(end));
+    text(TYPE_LABEL * k, SHELL_NEWS)
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(u(NEWS_SPACE * TYPE_LABEL * k))
+        .min_h(u(SHELL_ROW_H))
+        .line_height(gpui::relative(1.45))
+        .whitespace_nowrap()
+        .children(of.lead.map(whole))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(color(TEXT_SECONDARY))
+                .child(of.name),
+        )
+        .child(whole(of.says))
+        .children(end)
+}
+
+const NEWS_SPACE: f32 = 0.28;
+
 pub fn shell_told(k: f32, words: impl Into<SharedString>) -> Div {
     text(TYPE_LABEL * k, SHELL_NEWS).child(words.into())
 }

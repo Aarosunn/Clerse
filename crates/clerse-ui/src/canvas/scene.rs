@@ -2,6 +2,7 @@ use clerse_theme::components::{AgentLook, CommandLine, CommandSays, Risk};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use crate::state::Stoppable;
 use crate::state::side_windows::SideKind;
 
 pub type WinId = u64;
@@ -569,10 +570,30 @@ pub enum Item {
         text: String,
         stop: Option<(clerse_protocol::NodeId, usize)>,
     },
+    Note(Told),
+    Silent {
+        what: Stoppable,
+        told: Told,
+    },
     Output {
         n: u64,
         line: std::sync::Arc<str>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Told {
+    pub lead: Option<&'static str>,
+    pub name: String,
+    pub says: &'static str,
+}
+
+impl std::fmt::Display for Told {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let lead = self.lead.map(|lead| format!("{lead} "));
+        let says = format!("{}{} {}", lead.unwrap_or_default(), self.name, self.says);
+        f.write_str(says.trim_end())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -850,7 +871,7 @@ pub enum Composer {
         model: String,
         model_id: Option<String>,
         effort: String,
-        agents: usize,
+        agents: clerse_theme::components::Ends,
         repos: Option<std::rc::Rc<[clerse_theme::components::Folder]>>,
     },
     Compact {

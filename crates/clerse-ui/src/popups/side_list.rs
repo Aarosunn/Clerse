@@ -6,7 +6,7 @@ use crate::app::workbench::Workbench;
 use crate::canvas::paint::shown_agent;
 use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, WinId};
-use crate::chat::side::{Entry, can_open_all, note, words};
+use crate::chat::side::{Entry, can_open_all, note, unfinished, words};
 use crate::popups::after_close;
 use crate::state::side_windows::{SideKey, SideKind};
 
@@ -131,7 +131,7 @@ impl Workbench {
                 }
                 SideListHit::Stop(i) => {
                     if let Some(&id) = ids.get(i) {
-                        t.stop_shell(id, cx);
+                        t.stop_side(key.kind, id, cx);
                     }
                 }
                 SideListHit::All => t.open_all_sides(key, cx),
@@ -170,7 +170,8 @@ fn row(e: &Entry, kind: SideKind, on: bool, now: i64) -> SideRow {
                 format!("{} \u{b7} {ran}", e.now).into()
             }
         },
-        stop: e.since.is_some(),
+        stop: e.since.is_some() || e.helper && unfinished(e.mark),
+        silent: e.silent,
         nums: e.nums.clone().into(),
         on,
     }

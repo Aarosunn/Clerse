@@ -728,6 +728,9 @@ impl Workbench {
         if let ToolClick::StopShell(id) = c {
             return self.stop_shell(id, cx);
         }
+        if let ToolClick::StopHelper(id) = c {
+            return self.stop_side(crate::state::side_windows::SideKind::Agents, id, cx);
+        }
         if let ToolClick::StopAgents(reply) = c {
             let node_id = Some(reply);
             return self

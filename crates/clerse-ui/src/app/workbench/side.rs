@@ -98,10 +98,7 @@ impl Workbench {
                 self.select_side(key, cx);
                 self.carry_side(key, at, cx);
             }
-            SideHit::Stop(of) => match key.kind {
-                SideKind::Agents => self.send_from_model(cx, |m| m.stop_agent(of)),
-                SideKind::Shells => self.stop_shell(of, cx),
-            },
+            SideHit::Stop(of) => self.stop_side(key.kind, of, cx),
             SideHit::Dash => self.side_step(key, |s| s.minimise(key), cx),
             SideHit::Close => self.side_step(key, |s| s.close(key), cx),
             SideHit::Owner => {
@@ -302,6 +299,13 @@ impl Workbench {
         l.model.status = said;
         l.dirty = true;
         cx.notify();
+    }
+
+    pub(crate) fn stop_side(&mut self, kind: SideKind, id: SideId, cx: &mut Context<Self>) {
+        match kind {
+            SideKind::Agents => self.send_from_model(cx, |m| m.stop_agent(id)),
+            SideKind::Shells => self.stop_shell(id, cx),
+        }
     }
 
     pub(crate) fn stop_shell(&mut self, id: SideId, cx: &mut Context<Self>) {

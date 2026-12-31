@@ -743,7 +743,7 @@ impl Model {
             self.heard_of(listed);
             self.settle_lost_sends(project_id);
             self.read_agents(project_id);
-            return vec![];
+            return self.helpers_elsewhere(project_id);
         }
         self.reloaded();
         let opened = self.nodes_of != Some(project_id);
@@ -1542,9 +1542,16 @@ impl Model {
             }
             Call::AgentList { node_id } if self.nodes.iter().any(|n| n.id == *node_id) => {
                 if let Some(list) = parse::<Vec<clerse_protocol::Agent>>(value) {
+                    self.running_known(&list);
                     self.agents.replace(*node_id, list);
                     self.unsay_stopping_once_ended();
                     self.hear_known_agents();
+                }
+                vec![]
+            }
+            Call::AgentList { .. } => {
+                if let Some(list) = parse::<Vec<clerse_protocol::Agent>>(value) {
+                    self.running_known(&list);
                 }
                 vec![]
             }

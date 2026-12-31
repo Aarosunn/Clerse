@@ -43,6 +43,7 @@ macro_rules! view_beside_menu {
             agents: Cow::Borrowed(&$model.menu_agents),
             cost_report: $model.cost_report.as_ref().map(Cow::Borrowed),
             shells: (&$model.running_shells).into(),
+            helpers: $model.agents.helpers(),
         }
     };
 }

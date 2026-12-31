@@ -278,7 +278,7 @@ pub(crate) fn main_composer() -> Composer {
         placeholder: "Reply, or press / for commands".into(),
         mode: "normal",
         context_tokens: "11.8k".into(),
-        agents: 0,
+        agents: Default::default(),
         context_fill: 0.1,
         context_base: None,
         model_id: Some("opus".into()),

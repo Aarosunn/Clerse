@@ -1,5 +1,5 @@
 use super::*;
-use crate::state::IdMap;
+use crate::state::{IdMap, Stoppable};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RowId {
@@ -19,6 +19,8 @@ pub enum RowKind {
     Question = 5,
     Other = 6,
     Repos = 7,
+    Helper = 8,
+    Command = 9,
 }
 
 impl RowId {
@@ -49,6 +51,12 @@ pub(crate) fn row_ids(items: &[Item], nodes: &[Option<clerse_protocol::NodeId>])
             }
             if let Item::Repos { since, change, .. } = it {
                 return RowId::new(*since, RowKind::Repos, *change as usize);
+            }
+            if let Item::Silent { what, .. } = it {
+                return match *what {
+                    Stoppable::Agent(id) => RowId::new(id, RowKind::Helper, 0),
+                    Stoppable::Shell(id) => RowId::new(id, RowKind::Command, 0),
+                };
             }
             let node = nodes.get(i).copied().flatten().unwrap_or(-(i as i64) - 1);
             let kind = match it {
