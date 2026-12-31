@@ -10,6 +10,7 @@ use clerse_protocol::{
 use std::sync::Arc;
 
 pub(crate) const WHO_WROTE_IT: &str = "Who wrote this message";
+pub(super) const NOTE_OF_CLERSE: &str = "A note from Clerse";
 
 pub(super) struct Written {
     pub(super) by: WrittenBy,
@@ -25,7 +26,7 @@ pub(crate) fn start_message_turn(app: &Arc<App>, taken: Taken) -> Result<TurnSta
         let mut attachments = copies(app, &message)?;
         attachments.extend(who_wrote_it(app, message.by)?);
         for &id in &taken.along {
-            attachments.push(note("A note from Clerse", waiting(app, id)?.0.text));
+            attachments.push(note(NOTE_OF_CLERSE, waiting(app, id)?.0.text));
         }
         let options = match message.by.writer {
             Writer::Owner => own,
@@ -55,7 +56,7 @@ fn command_told_of(app: &App, taken: &Taken) -> Result<Option<ShellId>, RpcError
     let notes = app.store.waiting_notes(taken.head).map_err(internal)?;
     let of_command = |(id, about)| match about {
         About::CommandDone(shell) if id == taken.id => Some(shell),
-        About::CommandDone(_) | About::HelperDone(_) => None,
+        About::CommandDone(_) | About::HelperDone(_) | About::Quiet(..) => None,
     };
     Ok(notes.into_iter().find_map(of_command))
 }

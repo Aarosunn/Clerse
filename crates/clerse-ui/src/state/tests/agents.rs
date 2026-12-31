@@ -26,6 +26,7 @@ fn agent(id: &str, status: AgentStatus) -> Agent {
         answer: None,
         started_at: 1,
         ended_at: None,
+        quiet_since: None,
     }
 }
 

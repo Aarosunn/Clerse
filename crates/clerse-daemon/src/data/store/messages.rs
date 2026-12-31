@@ -7,11 +7,40 @@ use clerse_protocol::{
     Writer, WrittenBy,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum About {
     HelperDone(AgentId),
     CommandDone(ShellId),
+    Quiet(Runs, Silence),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Runs {
+    Helper(AgentId),
+    Command(ShellId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Silence {
+    FiveMinutes,
+    FifteenMinutes,
+}
+
+impl Silence {
+    pub(crate) const ALL: [Self; 2] = [Self::FiveMinutes, Self::FifteenMinutes];
+
+    pub(crate) fn minutes(self) -> u64 {
+        match self {
+            Self::FiveMinutes => 5,
+            Self::FifteenMinutes => 15,
+        }
+    }
+
+    pub(crate) fn time(self) -> Duration {
+        Duration::from_secs(self.minutes() * 60)
+    }
 }
 
 impl About {
@@ -19,17 +48,30 @@ impl About {
         match self {
             Self::HelperDone(helper) => format!("helper:{helper}:done"),
             Self::CommandDone(shell) => format!("shell:{shell}:done"),
+            Self::Quiet(Runs::Helper(id), silence) => {
+                format!("helper:{id}:quiet:{}", silence.time().as_secs())
+            }
+            Self::Quiet(Runs::Command(id), silence) => {
+                format!("shell:{id}:quiet:{}", silence.time().as_secs())
+            }
         }
     }
 
     fn of(key: &str) -> Option<Self> {
-        let (what, id) = key.strip_suffix(":done")?.split_once(':')?;
-        let done = match what {
-            "helper" => Self::HelperDone,
-            "shell" => Self::CommandDone,
-            _ => return None,
+        let id = key.split(':').nth(1)?;
+        let Ok(id) = id.parse() else {
+            return None;
         };
-        id.parse().map_or(None, |id| Some(done(id)))
+        let quiet = |runs| Silence::ALL.map(|silence| Self::Quiet(runs, silence));
+        [Self::HelperDone(id), Self::CommandDone(id)]
+            .into_iter()
+            .chain(quiet(Runs::Helper(id)))
+            .chain(quiet(Runs::Command(id)))
+            .find(|about| about.key() == key)
+    }
+
+    fn goes_along(self) -> bool {
+        matches!(self, Self::Quiet(Runs::Command(_), _))
     }
 }
 
@@ -60,7 +102,7 @@ impl<'a> NewMessage<'a> {
             },
             about: Some(about),
             text,
-            goes_along: false,
+            goes_along: about.goes_along(),
             options: &NO_PICKS,
             attach: &[],
         }
@@ -178,6 +220,14 @@ impl Store {
         Ok(paused > 0)
     }
 
+    pub(crate) fn remove_quiet_notes(&self) -> DbResult<usize> {
+        self.db().execute(
+            "UPDATE messages SET state = 'removed', changed_at = ?1
+             WHERE state = 'waiting' AND about GLOB '*:quiet:*'",
+            [now_ms()],
+        )
+    }
+
     pub(crate) fn pause_waiting_inboxes(&self) -> DbResult<usize> {
         self.db().execute(
             "INSERT INTO inboxes (window_head, paused)
@@ -267,16 +317,9 @@ pub(super) fn add_message_on(db: &Connection, new: &NewMessage) -> DbResult<Mess
 }
 
 pub(super) fn take_on(db: &Connection, taken: &Taken, sent_as: NodeId) -> DbResult<()> {
-    for id in std::iter::once(&taken.id).chain(&taken.along) {
-        let left = db.execute(
-            "UPDATE messages SET state = 'sent', node_id = ?2, changed_at = ?3
-             WHERE id = ?1 AND state = 'waiting'",
-            params![id, sent_as, now_ms()],
-        )?;
-        if left != 1 {
-            return Err(rusqlite::Error::StatementChangedRows(left));
-        }
-        drop_attachments_on(db, *id)?;
+    send_on(db, taken.id, sent_as)?;
+    for &id in &taken.along {
+        send_on(db, id, sent_as)?;
     }
     db.execute(
         "INSERT INTO inboxes (window_head, in_row) VALUES (?1, ?2)
@@ -284,6 +327,18 @@ pub(super) fn take_on(db: &Connection, taken: &Taken, sent_as: NodeId) -> DbResu
         params![taken.head, taken.counts],
     )?;
     Ok(())
+}
+
+pub(super) fn send_on(db: &Connection, id: MessageId, sent_as: NodeId) -> DbResult<()> {
+    let left = db.execute(
+        "UPDATE messages SET state = 'sent', node_id = ?2, changed_at = ?3
+         WHERE id = ?1 AND state = 'waiting'",
+        params![id, sent_as, now_ms()],
+    )?;
+    if left != 1 {
+        return Err(rusqlite::Error::StatementChangedRows(left));
+    }
+    drop_attachments_on(db, id)
 }
 
 fn drop_attachments_on(db: &Connection, id: MessageId) -> DbResult<()> {

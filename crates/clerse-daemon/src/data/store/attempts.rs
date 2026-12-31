@@ -5,8 +5,8 @@ use super::{
     now_ms, reports, repos, save_node_on, saved_prompts, shells,
 };
 use clerse_protocol::{
-    AccountId, AgentId, AsideId, Node, NodeContent, NodeId, NodeStatus, PermissionMode, ProjectId,
-    Role, SavedPromptId,
+    AccountId, AgentId, AsideId, MessageId, Node, NodeContent, NodeId, NodeStatus, PermissionMode,
+    ProjectId, Role, SavedPromptId,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -61,6 +61,7 @@ pub(crate) struct Along<'a> {
     pub attach: &'a [NewAttachment],
     pub sent: Option<SavedPromptId>,
     pub taken: Option<&'a messages::Taken>,
+    pub notes: &'a [MessageId],
     pub uses_up: Option<NodeId>,
     pub ends_bypass: Option<NodeId>,
 }
@@ -79,6 +80,9 @@ impl Along<'_> {
         }
         if let Some(taken) = self.taken {
             messages::take_on(db, taken, message)?;
+        }
+        for &note in self.notes {
+            messages::send_on(db, note, message)?;
         }
         if let Some(reply) = self.uses_up {
             use_up_session_on(db, reply)?;

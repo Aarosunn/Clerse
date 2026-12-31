@@ -4,7 +4,7 @@ use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start::{check_model, check_prompt, not_hidden};
 use crate::features::agents::refuse_agents_chat;
 use crate::features::attachments::checked;
-use crate::features::{mode, shells, spawned};
+use crate::features::{mode, quiet, shells, spawned};
 use clerse_protocol::{
     AttachmentInput, ChatInbox, ChatMessage, Event, MessageId, Node, NodeId, NodeStatus, Pause,
     RpcError, TurnOptions, Writer, WrittenBy,
@@ -306,13 +306,17 @@ pub(crate) fn is_current(app: &App, head: NodeId, reply: NodeId) -> Result<bool,
 }
 
 pub(crate) fn has_note(app: &App, head: NodeId) {
+    notes_changed(app, head);
+    app.inbox_changed.notify_waiters();
+}
+
+pub(crate) fn notes_changed(app: &App, head: NodeId) {
     if let Err(e) = announce(app, head) {
         let why = e.message;
         eprintln!(
-            "clerse-daemon: no window is told of the note in the inbox of chat {head}: {why}"
+            "clerse-daemon: no window is told of the notes in the inbox of chat {head}: {why}"
         );
     }
-    app.inbox_changed.notify_waiters();
 }
 
 fn notes_not_owed(app: &App, head: NodeId) -> Result<Vec<MessageId>, RpcError> {
@@ -327,6 +331,7 @@ fn notes_not_owed(app: &App, head: NodeId) -> Result<Vec<MessageId>, RpcError> {
                 let shell = app.store.shell(shell).map_err(internal)?;
                 shell.map(|shell| shells::is_owed(app, head, &shell))
             }
+            About::Quiet(runs, silence) => Some(quiet::is_owed(app, head, runs, silence)),
         };
         if !is_owed.transpose()?.unwrap_or(false) {
             not_owed.push(id);
