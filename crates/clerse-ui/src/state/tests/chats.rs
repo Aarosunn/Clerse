@@ -1379,6 +1379,63 @@ fn a_canvas_step_whose_target_is_gone_says_so() {
     assert_eq!(m.status, "nothing to undo");
 }
 
+fn branch_3_becomes_a_chat(m: &mut Model) {
+    let mut cut = m.nodes.iter().find(|n| n.id == 3).unwrap().clone();
+    cut.parent_id = None;
+    cut.content.detached_from = Some(1);
+    m.apply(Event::NodeUpdated { node: cut });
+}
+
+const NOW_A_CHAT: &str = "it is a chat of its own now";
+
+#[test]
+fn a_branch_that_became_a_chat_is_not_unmade_by_undo() {
+    let mut m = model();
+    m.delete_aside(8);
+    branch_3_made(&mut m);
+    branch_3_becomes_a_chat(&mut m);
+    assert_eq!(m.undo(), []);
+    let said = format!("cannot undo \"branch from a message\": {NOW_A_CHAT}");
+    assert_eq!(m.status, said);
+    assert_eq!(m.redo(), [], "the step is gone");
+    assert_eq!(m.undo(), [Call::AsideRestore { aside_id: 8 }]);
+}
+
+#[test]
+fn a_branch_that_became_a_chat_is_not_minimised_by_undo_or_redo() {
+    for back in [true, false] {
+        let mut m = model();
+        branch_3_made(&mut m);
+        m.dock_branch(3, back, "b");
+        if !back {
+            m.undo();
+        }
+        branch_3_becomes_a_chat(&mut m);
+        let calls = if back { m.undo() } else { m.redo() };
+        assert_eq!(calls, []);
+        let what = match back {
+            true => "undo \"minimise a branch\"",
+            false => "redo \"open a branch\"",
+        };
+        assert_eq!(m.status, format!("cannot {what}: {NOW_A_CHAT}"));
+    }
+}
+
+#[test]
+fn an_undo_that_a_clear_overtakes_says_why_it_was_refused() {
+    let mut m = model();
+    branch_3_made(&mut m);
+    let undo = m.undo();
+    assert_eq!(undo, [Call::NodeDelete { node_id: 3 }]);
+    let tokens = m.batch_tokens(&undo);
+    m.on_sent(1, tokens[0]);
+    branch_3_becomes_a_chat(&mut m);
+    m.on_answer(1, &undo[0], Err(rpc(ErrorCode::BadRequest)));
+    let said = format!("cannot undo \"branch from a message\": {NOW_A_CHAT}");
+    assert_eq!(m.status, said);
+    assert_eq!(m.redo(), [], "the refused step is gone");
+}
+
 #[test]
 fn a_messages_chat_is_found_in_any_order() {
     let mut retry = node(9, None, Role::User);
