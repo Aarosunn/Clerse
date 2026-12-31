@@ -1,6 +1,7 @@
 use super::*;
 use crate::app::ui_state::UiAction;
 use crate::btw::AskOn;
+use crate::canvas::fit::{FitZoom, SectionFit};
 use crate::canvas::motion::{Arrival, Places};
 use crate::canvas::{placement, section};
 use crate::chat::pane::WindowKind;
@@ -202,7 +203,7 @@ impl Workbench {
         let moved = |s: &section::Drawn| section::moved_by_itself(&l.sections, s);
         let held = (now.filter(|s| seen(s) > 0.))
             .or(most.filter(|s| seen(s) > 0.))
-            .filter(|_| !chat_glides_home && now.is_none_or(stood));
+            .filter(|_| self.section_fit.is_none() && !chat_glides_home && now.is_none_or(stood));
         let along = held.and_then(moved);
         let unseen = held.is_some_and(|s| self.motion.is_unseen(s.layout.root, now_ms));
         let places = if resized {
@@ -217,11 +218,11 @@ impl Workbench {
         } else {
             Places::Stay
         };
-        if let Some(by) = along {
-            let fits = self.section_fit.iter_mut().map(|(frame, _)| frame);
-            for frame in fits.chain(&mut self.new_chat_at) {
-                *frame = frame.moved(by);
-            }
+        if let Some(fit) = &mut self.section_fit
+            && let Some(s) = d.sections.iter().find(|s| s.layout.root == fit.chat)
+            && let Some(by) = moved(s)
+        {
+            fit.frame = fit.frame.moved(by);
         }
         let mut tile_fit = false;
         if l.canvas_shown
@@ -238,11 +239,20 @@ impl Workbench {
                     && !l.closed_chats.contains(&root)
                     && !l.sections.iter().any(|w| w.layout.root == root);
                 let placed = new.then(|| l.place_new_chat(s, &d.sections)).flatten();
-                let f = placed.unwrap_or(f);
-                self.new_chat_at = (new || root == crate::derive::NO_CHAT).then_some(f);
-                self.section_fit = Some((f, true));
-            } else if let Some(f) = section::refitted(&l.sections, s) {
-                self.section_fit = Some((f, false));
+                self.section_fit = Some(SectionFit {
+                    chat: root,
+                    frame: placed.unwrap_or(f),
+                    zoom: match new || root == crate::derive::NO_CHAT {
+                        true => FitZoom::StartsChat,
+                        false => FitZoom::KeepsReadable,
+                    },
+                });
+            } else if let Some(frame) = section::refitted(&l.sections, s) {
+                self.section_fit = Some(SectionFit {
+                    chat: s.layout.root,
+                    frame,
+                    zoom: FitZoom::ShowsAll,
+                });
                 tile_fit = true;
             }
         }
@@ -436,8 +446,11 @@ impl Workbench {
             self.glide_along(by);
         }
         self.follow_tools_group(cx);
-        if tile_fit && let Some((f, keep)) = self.section_fit.take() {
-            self.section_fit = Some((self.box_with_sides(f), keep));
+        if tile_fit && let Some(fit) = self.section_fit.take() {
+            self.section_fit = Some(SectionFit {
+                frame: self.box_with_sides(fit.frame),
+                ..fit
+            });
         }
         if let Some(win) = hidden_sel {
             self.click_window(win, None, cx);

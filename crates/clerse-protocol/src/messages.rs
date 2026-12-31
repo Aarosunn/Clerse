@@ -538,6 +538,8 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
     },
+    #[serde(rename = "copy.list")]
+    CopyList { project_id: ProjectId },
     #[serde(rename = "session.list")]
     SessionList { project_id: ProjectId },
     #[serde(rename = "session.open")]

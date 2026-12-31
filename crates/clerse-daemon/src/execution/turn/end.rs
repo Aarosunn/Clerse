@@ -3,7 +3,7 @@ use crate::data::store::now_ms;
 use crate::drivers::Gone;
 use crate::drivers::event::{End, TurnEnd};
 use crate::execution::{pool, reply};
-use crate::features::{accounts, changed, context, same_folder};
+use crate::features::{accounts, changed, context, copies, same_folder};
 use clerse_protocol::{AgentStatus, EndReason, Event, NodeStatus, RpcError, TurnUsage};
 use std::path::PathBuf;
 use tokio::time::Instant;
@@ -72,6 +72,7 @@ impl Turn {
             return Then::Leave;
         }
         self.follow();
+        self.keep_where_it_worked();
         match reason {
             EndReason::Completed => self.agents.turn_over(&self.app, AgentStatus::Done),
             EndReason::Cancelled => self.agents.turn_over(&self.app, AgentStatus::Stopped),
@@ -183,6 +184,7 @@ impl Turn {
         self.stamp_finished();
         self.save();
         self.follow();
+        self.keep_where_it_worked();
         let agents = match reason {
             EndReason::Cancelled => AgentStatus::Stopped,
             _ => AgentStatus::Failed,
@@ -194,6 +196,11 @@ impl Turn {
             message: msg,
             reason: Some(reason),
         });
+    }
+
+    fn keep_where_it_worked(&mut self) {
+        let tools = self.node.content.tools.iter().chain(self.agents.tools());
+        self.worked_in = copies::worked_in(tools, self.setup.cwd());
     }
 
     fn end_with(&mut self, ended: Event) {

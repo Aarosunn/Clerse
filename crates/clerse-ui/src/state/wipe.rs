@@ -127,8 +127,8 @@ impl Rename {
     }
 }
 
-impl From<WaitingWipe> for Wipe {
-    fn from(w: WaitingWipe) -> Self {
+impl From<&WaitingWipe> for Wipe {
+    fn from(w: &WaitingWipe) -> Self {
         Wipe {
             id: w.wipe_id,
             project: w.project_id,
@@ -778,10 +778,12 @@ impl Model {
     }
 
     pub(super) fn wipes_listed(&mut self, all: Vec<WaitingWipe>) {
-        let all: Vec<Wipe> = all.into_iter().map(Wipe::from).collect();
+        let listed = all;
+        let all: Vec<Wipe> = listed.iter().map(Wipe::from).collect();
         self.wipes.waiting = Some(all.clone());
         self.wipes_tell(&all);
         self.forget_deleted();
+        self.wiped_text_listed(&listed);
         self.follow_missed_wipes();
         if self.list_is_for_a_check() {
             return;
@@ -884,6 +886,11 @@ impl Model {
             true => self.wipe_undone(wipe),
             false if self.wipe_is_heard(id) => {}
             false => self.wipe_heard(wipe, ours, typed_here),
+        }
+        match undone {
+            true => self.erasing.texts.chat_is_back(chat),
+            false if self.has_erased(chat) => {}
+            false => self.text_waits_with(project, chat),
         }
         (self.wipes.out).retain(|o| o.came != Came::Answer || !wipe.is_asked_by(&o.call, undone));
         let heard = self.wipe_is_heard(id);

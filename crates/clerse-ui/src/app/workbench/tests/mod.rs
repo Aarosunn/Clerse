@@ -31,6 +31,7 @@ mod description;
 mod drawer;
 mod edges;
 mod edits;
+mod erased_text;
 mod expand;
 mod figure_btw;
 mod figures;
