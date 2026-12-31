@@ -1,10 +1,11 @@
 use super::*;
+use crate::canvas::drag::MOVE_SLOP;
 use crate::state::Model;
 use crate::state::tests::node;
 use clerse_protocol::{Aside, Call, NodeContent, NodeStatus, Project, Role};
 use gpui::{
-    Bounds, Entity, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point,
-    px,
+    Bounds, Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, point, px,
 };
 use serde_json::json;
 
@@ -55,9 +56,7 @@ fn click(cx: &mut VisualTestContext, name: &'static str) {
 
 fn shown(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<String> {
     redraw(cx);
-    let open = wb.read_with(cx, |t, _| {
-        t.link.open.as_ref().map(|o| o.address.to_string())
-    });
+    let open = wb.read_with(cx, |t, _| t.words.link().map(SharedString::to_string));
     assert!(open.is_none() || cx.debug_bounds("link-panel").is_some());
     open
 }

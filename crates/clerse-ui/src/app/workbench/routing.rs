@@ -774,7 +774,7 @@ impl Workbench {
             return false;
         }
         self.key_pan.cancel();
-        self.close_link(cx);
+        self.close_words(cx);
         let d = e.delta.pixel_delta(px(20.));
         let at = point(f32::from(e.position.x), f32::from(e.position.y));
         let next = crate::canvas::camera::wheel_zoom(self.camera.zoom, f32::from(d.y));
@@ -790,7 +790,7 @@ impl Workbench {
             return true;
         }
         self.key_pan.cancel();
-        self.close_link(cx);
+        self.close_words(cx);
         let at = point(f32::from(e.position.x), f32::from(e.position.y));
         let next = crate::canvas::camera::pinch_zoom(self.camera.zoom, e.delta);
         self.set_zoom(next, at, cx);

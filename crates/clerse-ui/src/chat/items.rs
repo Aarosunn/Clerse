@@ -12,12 +12,19 @@ use crate::app::ui_state::{ComposerView, Hit, Menu, Row};
 use crate::canvas::scene::{Dot, Item, OpenCommand, RowTime, ToolGroup, ToolRow, WinId};
 use crate::derive::rows_shown;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommandPart {
+    pub command: SharedString,
+    pub named: SharedString,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum ToolClick {
     Group(usize),
     Open(usize),
     Command(usize),
     Heredoc(usize, usize),
+    Part(CommandPart),
     Minimise,
     Restore,
     Plan,
@@ -88,7 +95,7 @@ pub fn tool_view(
             .id(SharedString::from(id))
             .cursor_pointer()
             .hover(move |s| s.bg(color(agent.grey(CHAT_RAISED))))
-            .on_click(move |_, w, cx| on(click, w, cx))
+            .on_click(move |_, w, cx| on(click.clone(), w, cx))
             .when_some(tip, |d, tip| d.tooltip(ui::text_tip(tip)))
             .into_any_element()
     };
@@ -117,8 +124,27 @@ pub fn tool_view(
         let k = size / TOOL_ROW_TYPE;
         let key = format!("{key}-{index}");
         let lines = (open.lines.iter().enumerate()).map(|(n, line)| match line {
-            ui::CommandLine::Step { text, inks, risk } => {
-                ui::command_step(k, text, inks, *risk).into_any_element()
+            ui::CommandLine::Step {
+                text,
+                inks,
+                parts,
+                risk,
+            } => {
+                let pressable = on.clone().map(|on| {
+                    let command = open.command.clone();
+                    ui::PressableParts {
+                        id: format!("tool-step-{key}-{n}"),
+                        parts: parts.clone(),
+                        on_press: Rc::new(move |part, w, cx| {
+                            let part = CommandPart {
+                                command: command.clone(),
+                                named: part.named.clone(),
+                            };
+                            on(ToolClick::Part(part), w, cx);
+                        }),
+                    }
+                });
+                ui::command_step(k, text, inks, *risk, pressable).into_any_element()
             }
             ui::CommandLine::CantTell => ui::command_cant_tell(k).into_any_element(),
             ui::CommandLine::Heredoc { text, lines } => {
@@ -455,7 +481,7 @@ pub fn wrenches(
                 (Some(on), Some(click)) => w
                     .cursor_pointer()
                     .tooltip(ui::text_tip(format!("{label} \u{b7} click to open")))
-                    .on_click(move |_, w, cx| on(click, w, cx))
+                    .on_click(move |_, w, cx| on(click.clone(), w, cx))
                     .into_any_element(),
                 _ => w.tooltip(ui::text_tip(label)).into_any_element(),
             }

@@ -699,6 +699,7 @@ pub struct CommandRow {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct OpenCommand {
+    pub command: gpui::SharedString,
     pub lines: Arc<[CommandLine]>,
     pub unfolded: BTreeSet<usize>,
 }

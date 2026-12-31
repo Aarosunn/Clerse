@@ -7,7 +7,8 @@ fn says_at(text: &str, asked: &str, nth: usize) -> Option<String> {
     let is_asked = |(_, part): &(usize, &Part)| &text[part.at.clone()] == asked;
     let parts = split.parts.iter().enumerate();
     let part = parts.filter(is_asked).nth(nth);
-    about(text, &split, part.unwrap_or_else(|| panic!("{asked}")).0)
+    let (part, _) = part.unwrap_or_else(|| panic!("{asked}"));
+    about_each(text, &split).swap_remove(part)
 }
 
 fn says(text: &str, asked: &str) -> Option<String> {

@@ -674,7 +674,9 @@ impl Workbench {
             WinEvent::NoteMade(win) => self.note_made(win, window, cx),
             WinEvent::NoteBlurred(win) => self.note_blurred(win, cx),
             WinEvent::TurnNote(win) => self.turn_note(win, window, cx),
-            WinEvent::FigureBtw(win) => self.open_btw_on(win, window, cx),
+            WinEvent::FigureBtw(win) => {
+                self.open_btw_on(win, window, cx);
+            }
             WinEvent::ReplaceImage(win) | WinEvent::Choose(win) => {
                 self.pick_file_for(win, window, cx);
             }
@@ -714,6 +716,11 @@ impl Workbench {
         let canvas = self.on_canvas();
         if let ToolClick::Window(w) = c {
             return self.go_to_window(w, cx);
+        }
+        if let ToolClick::Part(part) = c {
+            return self
+                .words
+                .press_is_on(crate::popups::Words::CommandPart(win, part));
         }
         if let ToolClick::TellShell(id) = c {
             return self.tell_shell(id, cx);

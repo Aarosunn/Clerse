@@ -959,10 +959,11 @@ fn command_rows_demo() -> impl IntoElement {
             &s("cat > src/limits.json <<'EOF'"),
             &[(0..3, StepInk::Name), (4..6, quiet), (22..29, quiet)],
             None,
+            None,
         ),
         heredoc_fold(1., 3, true, agent),
         heredoc_text(1., &heredoc),
-        command_step(1., &s("EOF"), &[(0..3, quiet)], None),
+        command_step(1., &s("EOF"), &[(0..3, quiet)], None, None),
         heredoc_fold(1., 1, false, agent),
         command_cant_tell(1.),
     ];
@@ -972,11 +973,13 @@ fn command_rows_demo() -> impl IntoElement {
             &s("rm -rf dist node_modules"),
             &[(0..2, StepInk::Name), (3..6, quiet)],
             Some(Risk::DeletesFiles),
+            None,
         ),
         command_step(
             1.,
             &s("  && npm ci"),
             &[(2..4, quiet), (5..8, StepInk::Name)],
+            None,
             None,
         ),
     ];
