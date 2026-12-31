@@ -250,9 +250,10 @@ impl Model {
         (cards.into_keys().collect(), asides.into_keys().collect())
     }
 
-    fn missing_nodes(&self) -> Deleted {
-        let mut missing = self.erasing.nodes_gone.clone();
+    fn missing_nodes(&mut self) -> Deleted {
+        let mut missing = std::mem::take(&mut self.erasing.nodes_gone);
         missing.retain(|id, _| self.any_node(*id).is_none());
+        self.erasing.nodes_gone.clone_from(&missing);
         missing
     }
 
@@ -377,6 +378,7 @@ impl Model {
 
     pub(super) fn wipe_undone(&mut self, wipe: Wipe) {
         let erasing = &mut self.erasing;
+        erasing.nodes_gone.remove(&wipe.chat);
         for missing in erasing.unread.iter_mut().filter_map(|u| u.missing.as_mut()) {
             missing.remove(&wipe.chat);
         }
