@@ -15,6 +15,7 @@ use crate::execution::turn::{add_own_turn, stop_pending};
 use crate::execution::{catch_up, reply};
 use crate::features::accounts::Cli;
 use crate::features::agents::TurnAgents;
+use crate::features::remote::PHONE_IS_LEFT;
 use crate::features::shells::{Busy, Running};
 use crate::features::{chat, commands, mode, reports, session_line, usage};
 use clerse_protocol::{
@@ -617,16 +618,16 @@ async fn watch(
                     if let Ok(back) = back {
                         return give(&app, whose, live, back);
                     }
-                    return over(&app, id, live);
+                    return over(&app, id, whose.project_id, live);
                 }
                 _ = stop.notified() => {
-                    live.woken = None;
+                    phone_is_left(&app, whose.project_id, live.woken.take().as_ref());
                     match live.session.interrupt() {
                         Stop::Asked(limit) => {
                             ends_by = Some(Instant::now() + limit);
                             agents_by = ends_by;
                         }
-                        Stop::MustKill => return over(&app, id, live),
+                        Stop::MustKill => return over(&app, id, whose.project_id, live),
                     }
                     break;
                 }
@@ -671,15 +672,16 @@ async fn watch(
         }
         was_on = is_on;
         if let Some(woke) = live.woken.take() {
+            let is_from_phone = matches!(woke, Woke::Phone(_));
             match own_place(&app, &whose, apart) {
                 Ok(place) if app.live.remove(id) => {
-                    if stop_pending(&stop) {
+                    if !is_from_phone && stop_pending(&stop) {
                         place.slot.cancel.notify_one();
                     }
                     return tell_own_turn(&app, whose, place, woke, live, store_at.is_none());
                 }
                 Err(NoPlace::Failed(e)) if app.live.remove(id) => {
-                    let stopped = stop_pending(&stop);
+                    let stopped = !is_from_phone && stop_pending(&stop);
                     return store_later(&app, whose, live, woke, &e, store_at.is_none(), stopped);
                 }
                 Ok(_) | Err(NoPlace::Busy | NoPlace::Failed(_)) => {
@@ -688,12 +690,16 @@ async fn watch(
                             live.woken = Some(woke);
                             return give(&app, whose, live, back);
                         }
-                        Ok(Err(_)) => break,
+                        Ok(Err(_)) => {
+                            live.woken = Some(woke);
+                            break;
+                        }
                         Err(_) => (live.woken, apart) = (Some(woke), true),
                     }
                     continue;
                 }
                 Err(NoPlace::Never) => {
+                    phone_is_left(&app, whose.project_id, Some(&woke));
                     reports::owe(&app, &live.session, &live.agents);
                     match live.session.interrupt() {
                         Stop::Asked(limit) => ends_by = Some(Instant::now() + limit),
@@ -742,7 +748,7 @@ async fn watch(
             task = running.stop_asked() => session.stop_task(&task),
             decided = asks.decided() => tell_decided(&app, decided, agents, session),
             said = session.next() => {
-                let wakes = matches!(said, Ok(DriverEvent::Woken(_)));
+                let wakes = said.as_ref().is_ok_and(DriverEvent::is_report);
                 running.report_due(wakes || session.report_due());
                 owes_turn.fetch_or(session.owes_turn(), Ordering::Relaxed);
                 match said {
@@ -813,7 +819,7 @@ async fn watch(
             }
         }
     }
-    over(&app, id, live);
+    over(&app, id, whose.project_id, live);
 }
 
 fn tell_decided(app: &App, decided: Decided, agents: &mut TurnAgents, session: &mut AnySession) {
@@ -825,7 +831,14 @@ fn tell_decided(app: &App, decided: Decided, agents: &mut TurnAgents, session: &
     }
 }
 
-fn over(app: &App, id: u64, mut live: Live) {
+fn phone_is_left(app: &App, project: ProjectId, woke: Option<&Woke>) {
+    if matches!(woke, Some(Woke::Phone(_))) {
+        reply::notice(app, project, PHONE_IS_LEFT.into());
+    }
+}
+
+fn over(app: &App, id: u64, project: ProjectId, mut live: Live) {
+    phone_is_left(app, project, live.woken.as_ref());
     reports::owe(app, &live.session, &live.agents);
     drop(live.session);
     live.agents.settle(app, AgentStatus::Stopped);
@@ -866,18 +879,24 @@ fn store_later(
         return;
     }
     if first && !stopped {
-        tell_unsaved(app, &whose, e);
+        tell_unsaved(app, &whose, woke_is(&live), e);
     }
     let again = Instant::now() + STORE_AGAIN;
     park_until(app, whose, live, Some(again), stopped);
 }
 
-fn tell_unsaved(app: &App, whose: &Parked, e: &RpcError) {
+fn woke_is(live: &Live) -> &'static str {
+    match live.woken {
+        Some(Woke::Phone(_)) => "A message came from your phone, and it",
+        _ => "An agent or a command of a chat has ended, and what the chat says about it",
+    }
+}
+
+fn tell_unsaved(app: &App, whose: &Parked, what: &str, e: &RpcError) {
     let why = e.message.trim_end_matches('.');
     eprintln!("clerse-daemon: a turn of the CLI's own could not be stored: {why}");
     let message = format!(
-        "An agent or a command of a chat has ended, and what the chat says about it could not be \
-         saved: {why}. It is tried again every {} seconds.",
+        "{what} could not be saved: {why}. It is tried again every {} seconds.",
         STORE_AGAIN.as_secs()
     );
     let error = Event::Error {

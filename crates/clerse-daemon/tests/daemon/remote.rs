@@ -5,6 +5,8 @@ use clerse_protocol::Event;
 use serde_json::{Value, json};
 use std::path::Path;
 
+mod phone;
+
 const LINK: &str = "https://claude.ai/code/session_6";
 
 fn bridge(state: &str) -> Value {

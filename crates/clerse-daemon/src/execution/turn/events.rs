@@ -1,7 +1,7 @@
 use super::{Then, Turn, add_own_turn};
 use crate::control::permissions;
 use crate::data::store::now_ms;
-use crate::drivers::event::{AgentLine, DriverEvent, ToolEnd, ToolStart};
+use crate::drivers::event::{AgentLine, DriverEvent, FromPhone, ToolEnd, ToolStart, Woke};
 use crate::execution::reply;
 use crate::features::agents::CallOver;
 use crate::features::{agent_tools, commands, context, plan, usage};
@@ -92,6 +92,7 @@ impl Turn {
             DriverEvent::TurnEnd(end) => return self.turn_end(end),
             DriverEvent::SelfTurn => return Then::Woken,
             DriverEvent::Woken(woke) if self.over() => return Then::Own(woke),
+            DriverEvent::Woken(Woke::Phone(message)) => self.quote_phone(&message),
             DriverEvent::Woken(_) => {
                 if let Some(agent) = &mut self.spawned {
                     agent.held.next_turn();
@@ -112,6 +113,13 @@ impl Turn {
             DriverEvent::Notice(text) => reply::notice(&self.app, self.project_id, text),
         }
         Then::Read
+    }
+
+    pub(super) fn quote_phone(&mut self, message: &FromPhone) {
+        reply::end_block(&self.app, &mut self.node);
+        reply::start_text(&self.app, &mut self.node);
+        reply::push_text(&self.app, &mut self.node, message.quoted());
+        reply::end_block(&self.app, &mut self.node);
     }
 
     fn over(&self) -> bool {

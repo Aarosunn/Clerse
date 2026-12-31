@@ -13,10 +13,12 @@ use crate::drivers::process::Life;
 use crate::drivers::remote::{Remote, Switches};
 use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Question, Session, Setup, Stop};
 use crate::features::agent_tools::Given;
+use crate::features::from_phone::{self, Read, Sessions};
 use crate::features::spawned::Calls;
 use clerse_protocol::{EndReason, ToolKind};
 use std::collections::{HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc::error::TryRecvError;
@@ -25,6 +27,8 @@ use tokio::time::Instant;
 
 const LAST_WRITE: Duration = Duration::from_secs(1);
 const LAST_WORDS: Duration = Duration::from_secs(1);
+const READ_WITHIN: Duration = Duration::from_secs(1);
+const READ_AGAIN: Duration = Duration::from_millis(50);
 
 pub(crate) struct ClaudeSession {
     live: Live,
@@ -41,6 +45,8 @@ pub(crate) struct ClaudeSession {
     held: Option<Held>,
     killed_for: Option<&'static str>,
     agent_tools: Option<Given>,
+    sessions: Sessions,
+    phone_read_by: Option<Instant>,
 }
 
 pub(crate) type Held = Box<dyn Fn() -> bool + Send>;
@@ -55,6 +61,7 @@ impl ClaudeSession {
         name: Option<&str>,
         agent_tools: Option<Given>,
         held: Option<Held>,
+        projects: PathBuf,
     ) -> Result<Self, Gone> {
         let (cli, cwd) = (&setup.cli, setup.cwd());
         let (model, effort) = (setup.model.as_deref(), setup.effort.as_deref());
@@ -102,7 +109,34 @@ impl ClaudeSession {
             held,
             killed_for: None,
             agent_tools,
+            sessions: Sessions {
+                projects,
+                cwd: cwd.to_owned(),
+            },
+            phone_read_by: None,
         })
+    }
+
+    async fn read_phone(&mut self) -> bool {
+        let Some(message) = self.talk.phones() else {
+            return true;
+        };
+        let by = *(self.phone_read_by).get_or_insert_with(|| Instant::now() + READ_WITHIN);
+        *message = match from_phone::read(&self.sessions, message).await {
+            Read::NotFromPhone => {
+                self.talk.not_from_phone(Instant::now());
+                self.write();
+                self.phone_read_by = None;
+                return false;
+            }
+            Read::Part(_) if Instant::now() < by => {
+                tokio::time::sleep(READ_AGAIN).await;
+                return false;
+            }
+            Read::Part(message) | Read::Whole(message) => message,
+        };
+        self.phone_read_by = None;
+        true
     }
 
     pub(crate) fn opened_at(&self) -> i64 {
@@ -173,6 +207,22 @@ async fn not_taken(
     None
 }
 
+fn new_uuid() -> Option<String> {
+    let hex = clerse_protocol::new_key().inspect_err(|e| {
+        eprintln!("clerse-daemon: a message goes to Claude without an id: {e}");
+    });
+    let hex = hex.ok()?;
+    let part = |from: usize, to: usize| hex.get(from..to);
+    Some(format!(
+        "{}-{}-4{}-8{}-{}",
+        part(0, 8)?,
+        part(8, 12)?,
+        part(12, 15)?,
+        part(15, 18)?,
+        part(18, 30)?
+    ))
+}
+
 fn yes_not_said(ask: AskId, why: &str) -> DriverEvent {
     DriverEvent::YesNotSaid {
         ask,
@@ -184,7 +234,11 @@ fn yes_not_said(ask: AskId, why: &str) -> DriverEvent {
 impl Session for ClaudeSession {
     async fn next(&mut self) -> Result<DriverEvent, Gone> {
         while !self.killed {
+            if !self.read_phone().await {
+                continue;
+            }
             if let Some(event) = self.talk.events.pop_front() {
+                self.talk.note_phone();
                 if matches!(event, DriverEvent::Opened { .. })
                     && self.held.take().is_some_and(|held| !held())
                 {
@@ -285,7 +339,13 @@ impl Session for ClaudeSession {
             return Err(NotSent);
         }
         let content = lines::user_content(&prompt.text, &prompt.attachments);
-        self.talk.send(lines::user_line(&content), Instant::now());
+        let id = self.talk.is_reached().then(new_uuid).flatten();
+        let line = match &id {
+            Some(id) => lines::user_line_known_as(id, &content),
+            None => lines::user_line(&content),
+        };
+        self.talk.we_send(id);
+        self.talk.send(line, Instant::now());
         self.write();
         Ok(())
     }
@@ -427,7 +487,15 @@ mod tests {
             figures: false,
             own_settings: true,
         };
-        let mut session = ClaudeSession::open(&setup, &Origin::New, None, None, held).unwrap();
+        let mut session = ClaudeSession::open(
+            &setup,
+            &Origin::New,
+            None,
+            None,
+            held,
+            dir.path().join("projects"),
+        )
+        .unwrap();
         let prompt = Prompt {
             text: PromptText::own("hi"),
             attachments: vec![],
@@ -573,7 +641,15 @@ printf '%s\0' "$@" > "$0.args"
             figures,
             own_settings: own,
         };
-        let mut session = ClaudeSession::open(&setup, &Origin::New, None, None, None).unwrap();
+        let mut session = ClaudeSession::open(
+            &setup,
+            &Origin::New,
+            None,
+            None,
+            None,
+            dir.path().join("projects"),
+        )
+        .unwrap();
         let ended = tokio::time::timeout(Duration::from_secs(8), session.next()).await;
         assert!(ended.expect("it ends").is_err());
 

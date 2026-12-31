@@ -13,10 +13,14 @@ pub(crate) fn answered(line: &Value) -> bool {
         (Some("initialize"), _) if id.as_str().is_some_and(|id| id.contains("remote")) => {
             "initialize"
         }
+        (Some("interrupt"), _) => "interrupt",
         _ => return false,
     };
     let text = std::fs::read_to_string(path).expect("read FAKE_CLAUDE_REMOTE");
     let answers: Value = serde_json::from_str(&text).expect("JSON");
+    if key == "interrupt" && answers[key].is_null() {
+        return false;
+    }
     let unknown = json!([{"type": "control_response", "response": {"subtype": "error",
         "error": "Unsupported control request subtype: remote_control"}}]);
     let lines = answers[key].as_array().or(unknown.as_array());
