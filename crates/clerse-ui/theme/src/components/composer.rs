@@ -135,6 +135,7 @@ pub enum ComposerHit {
     QueueClear,
     Chip(usize),
     OpenChip(usize),
+    PressChips,
     Attach,
     Model,
     Context,
@@ -449,7 +450,15 @@ fn chip_row(mut chips: Vec<FileChip>, agent: AgentLook, on: &Option<HitHandler>)
         ChipMark::File { open } => open.take(),
         ChipMark::Picture(_) => None,
     });
+    let presses = on.clone().filter(|_| open.is_some());
     div()
+        .when_some(presses, |d, on| {
+            d.capture_any_mouse_down(move |e, w, cx| {
+                if e.button == gpui::MouseButton::Left {
+                    on(ComposerHit::PressChips, w, cx);
+                }
+            })
+        })
         .flex()
         .flex_wrap()
         .gap(u(6.))
@@ -486,6 +495,7 @@ fn chip_row(mut chips: Vec<FileChip>, agent: AgentLook, on: &Option<HitHandler>)
                     let opens = on
                         .as_ref()
                         .filter(|_| matches!(mark, ChipMark::File { .. }));
+                    let file_glyph = text_glyph(&name);
                     let name = match &mark {
                         ChipMark::File { .. } => text_name(&name),
                         ChipMark::Picture(_) => sent_name(TYPE_META, TEXT, name),
@@ -495,7 +505,6 @@ fn chip_row(mut chips: Vec<FileChip>, agent: AgentLook, on: &Option<HitHandler>)
                         ChipMark::Picture(thumb) => {
                             let square = div()
                                 .debug_selector(move || format!("composer-chip-thumb-{i}"))
-                    let file_glyph = text_glyph(&name);
                                 .flex_none()
                                 .size(u(CHIP_THUMB))
                                 .flex()

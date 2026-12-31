@@ -177,7 +177,10 @@ impl Workbench {
             return;
         }
         if let ComposerHit::OpenChip(i) = h {
-            return self.open_chip(i, cx);
+            return self.open_chip(i, window, cx);
+        }
+        if h == ComposerHit::PressChips {
+            return self.press_chips(window, cx);
         }
         if matches!(h, ComposerHit::QueueEdit | ComposerHit::QueueClear) {
             if let Some(win) = self.composer_win {

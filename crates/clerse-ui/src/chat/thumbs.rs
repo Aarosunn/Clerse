@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use clerse_protocol::{AttachmentInput, AttachmentKind};
 use clerse_theme::components::{ChipMark, FileChip, TextPanel};
-use gpui::{Context, RenderImage, ScrollHandle, Task};
+use gpui::{Context, Pixels, Point, RenderImage, ScrollHandle, Task, Window, px};
 
 use super::attach;
 use crate::app::workbench::{BoxAt, Source, Workbench};
@@ -38,10 +38,20 @@ pub(crate) struct OpenText {
     at: BoxAt,
     file: AttachmentInput,
     panel: TextPanel,
+    clicked: Option<Point<Pixels>>,
+}
+
+const SAME_SPOT: Pixels = px(4.);
+
+impl OpenText {
+    fn mouse_rests(&self, at: Point<Pixels>) -> bool {
+        (self.clicked.map(|clicked| at - clicked))
+            .is_some_and(|by| by.x.abs().max(by.y.abs()) <= SAME_SPOT)
+    }
 }
 
 impl Workbench {
-    pub(crate) fn open_chip(&mut self, i: usize, cx: &mut Context<Self>) {
+    pub(crate) fn open_chip(&mut self, i: usize, window: &Window, cx: &mut Context<Self>) {
         let was = self.open_text.take();
         let at = self.box_now();
         let file = (self.live_ref()).and_then(|l| l.model.attachments.get(i));
@@ -49,9 +59,31 @@ impl Workbench {
             .cloned()
             .map(|file| {
                 let panel = TextPanel::new(attach::panel_text(&file.data), ScrollHandle::new());
-                OpenText { at, file, panel }
+                OpenText {
+                    at,
+                    file,
+                    panel,
+                    clicked: Some(window.mouse_position()),
+                }
             });
         self.sync(cx);
+    }
+
+    pub(crate) fn mouse_leaves_chip(&mut self, to: Point<Pixels>) {
+        if let Some(open) = &mut self.open_text
+            && !open.mouse_rests(to)
+        {
+            open.clicked = None;
+        }
+    }
+
+    pub(crate) fn press_chips(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let at = window.mouse_position();
+        if (self.open_text.as_ref()).is_some_and(|open| open.mouse_rests(at)) {
+            self.open_text = None;
+            cx.stop_propagation();
+            self.sync(cx);
+        }
     }
 
     pub(crate) fn sync_chips(&mut self, cx: &mut Context<Self>) {
