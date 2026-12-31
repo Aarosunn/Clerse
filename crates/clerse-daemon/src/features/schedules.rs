@@ -1,10 +1,14 @@
 use crate::App;
-use crate::data::store::{Alarm, Came, NewSchedule, next_after, now_ms};
+use crate::data::store::{Alarm, Came, Go, NewSchedule, next_after, now_ms};
 use crate::errors::{bad_request, internal, not_found};
-use crate::execution::start::{check_prompt, not_hidden};
+use crate::execution::start::{account_of_next, check_prompt, not_hidden};
+use crate::features::usage::{self, Limit};
 use crate::features::{chat, inbox};
 use crate::in_time::in_place;
-use clerse_protocol::{ChatMessage, Event, NodeId, RpcError, Schedule, ScheduleId, When};
+use clerse_protocol::{
+    AccountId, ChatMessage, EndReason, Event, NodeId, NodeStatus, RpcError, Schedule, ScheduleId,
+    When,
+};
 use jiff::tz::TimeZone;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -12,6 +16,8 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 const LONGEST_SLEEP_MS: i64 = 60 * 1000;
+const AFTER_RESET_MS: i64 = 5 * 1000;
+const LOOK_AGAIN_MS: i64 = 60 * 1000;
 
 pub(crate) async fn run(app: Arc<App>, clock: impl Fn() -> i64) {
     loop {
@@ -78,7 +84,15 @@ fn send_due(app: &App, alarm: &Alarm, now: i64) -> Result<(), RpcError> {
     if is_put_away(app, alarm.head)? {
         return Ok(());
     }
-    let Some(came) = app.store.send_due(alarm.id, now).map_err(internal)? else {
+    let Some(schedule) = app.store.schedule(alarm.id).map_err(internal)? else {
+        return Ok(());
+    };
+    let go = match schedule.when {
+        When::Limit { account_id } => once_free(app, alarm.head, account_id, now)?,
+        _ => Go::Send { past: None },
+    };
+    let came = app.store.send_due(alarm.id, now, go).map_err(internal)?;
+    let Some(came) = came else {
         return Ok(());
     };
     announce(app);
@@ -87,6 +101,38 @@ fn send_due(app: &App, alarm: &Alarm, now: i64) -> Result<(), RpcError> {
     }
     app.inbox_changed.notify_waiters();
     Ok(())
+}
+
+fn once_free(app: &App, head: NodeId, named: AccountId, now: i64) -> Result<Go, RpcError> {
+    let chats_own = usage::limit(app, account_of_next(app, head)?, now)?;
+    let again = now + LOOK_AGAIN_MS;
+    Ok(match usage::limit(app, named, now)?.max(chats_own) {
+        Limit::Free => Go::Send {
+            past: reply_ended_by_limit(app, head, named)?,
+        },
+        Limit::Until(at) => Go::Wait(after_reset(at).max(again)),
+        Limit::NoTime => Go::Wait(again),
+    })
+}
+
+fn after_reset(at: i64) -> i64 {
+    at.saturating_add(AFTER_RESET_MS)
+}
+
+fn reply_ended_by_limit(
+    app: &App,
+    head: NodeId,
+    account: AccountId,
+) -> Result<Option<NodeId>, RpcError> {
+    let passed = app.store.inbox_opened_after(head).map_err(internal)?;
+    let last = inbox::last_reply(app, head)?.filter(|reply| {
+        Some(reply.id) != passed
+            && reply.account_id == account
+            && reply.status == NodeStatus::Error
+            && reply.content.end == Some(EndReason::RateLimited)
+            && !reply.content.from_session_file
+    });
+    Ok(last.map(|reply| reply.id))
 }
 
 fn is_put_away(app: &App, head: NodeId) -> Result<bool, RpcError> {
@@ -123,7 +169,7 @@ fn add_at(
 ) -> Result<Schedule, RpcError> {
     check_prompt(text)?;
     let zone = match when {
-        When::Once { .. } | When::Hours { .. } | When::Unknown => None,
+        When::Once { .. } | When::Hours { .. } | When::Limit { .. } | When::Unknown => None,
         When::Daily { .. } | When::Weekdays { .. } | When::Weekly { .. } => {
             Some(zone.ok_or_else(|| {
                 bad_request(
@@ -136,6 +182,7 @@ fn add_at(
     let next_at = match when {
         When::Once { at } if at <= now => return Err(bad_request("that time is over")),
         When::Once { at } => at,
+        When::Limit { account_id } => reset_of(app, account_id, now)?,
         _ => next_after(&when, zone, now, now)
             .map_err(|e| bad_request(e.to_string()))?
             .ok_or_else(|| bad_request("this Clerse does not know that kind of time"))?,
@@ -154,6 +201,23 @@ fn add_at(
     announce(app);
     app.inbox_changed.notify_waiters();
     Ok(added)
+}
+
+fn reset_of(app: &App, account: AccountId, now: i64) -> Result<i64, RpcError> {
+    if app.store.account(account).map_err(internal)?.is_none() {
+        return Err(not_found(format!("no account {account}")));
+    }
+    match usage::limit(app, account, now)? {
+        Limit::Free => Err(bad_request(
+            "no limit of this account is used up as far as its CLI has said, so there is no reset \
+             to wait for",
+        )),
+        Limit::NoTime => Err(bad_request(
+            "a limit of this account is used up, but its CLI has not said when it resets: pick a \
+             time instead",
+        )),
+        Limit::Until(at) => Ok(after_reset(at)),
+    }
 }
 
 pub(crate) fn delete(app: &App, id: ScheduleId) -> Result<(), RpcError> {
