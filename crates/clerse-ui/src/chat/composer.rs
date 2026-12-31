@@ -1056,24 +1056,35 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let own = (self.live_ref()).and_then(|l| {
-            let line = l.model.own_line(chat as NodeId)?.head as WinId;
-            Some((line, l.win_of_line(line)))
-        });
-        let new_chat = (chat == EMPTY_WIN).then_some((EMPTY_WIN, EMPTY_WIN));
-        let Some((line, win)) = own.or(new_chat) else {
+        let own = (self.live_ref())
+            .and_then(|l| Some(l.model.own_line(chat as NodeId)?.head as WinId))
+            .or((chat == EMPTY_WIN).then_some(EMPTY_WIN));
+        let Some(line) = own else {
             return self.attach_note("This chat is no longer there".into(), window, cx);
         };
-        self.type_in(win, window, cx);
-        let at = BoxAt {
+        let to = BoxAt {
             line: Some(line),
             project: self.workspace,
         };
         let nth = self.newer_drop();
         self.with_live(window, cx, |l| l.model.status.clear());
         let file = text.into_input().map_err(NotAttached::from);
-        let missed = file.and_then(|file| self.attach_with(attach::add_text, at, file, window, cx));
-        self.say_missed(nth, at, Vec::from_iter(missed.err()), window, cx);
+        let done = file.and_then(|file| self.attach_with(attach::add_text, to, file, window, cx));
+        if let Err(why) = done {
+            return self.say_missed(nth, self.box_now(), vec![why], window, cx);
+        }
+        self.show_box(line, window, cx);
+    }
+
+    fn show_box(&mut self, line: WinId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        l.ui.reveal(&l.docks, line as NodeId);
+        l.dirty = true;
+        self.refresh(cx);
+        let win = self.live_ref().map_or(line, |l| l.win_of_line(line));
+        self.type_in(win, window, cx);
     }
 
     pub(crate) fn paste_attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
