@@ -383,13 +383,17 @@ struct OnDisk {
 }
 
 impl OnDisk {
-    fn of(path: &Path, common: &Path) -> OnDisk {
+    fn of(path: &Path, common: &Path) -> Option<OnDisk> {
+        let is_closed = |e: std::io::Error| e.kind() == ErrorKind::PermissionDenied;
+        if std::fs::read(path.join(".git")).is_err_and(is_closed) {
+            return None;
+        }
         let repo = Repo::at(path).filter(|repo| repo.is_copy && repo.common == common);
-        OnDisk {
+        Some(OnDisk {
             real: real(path),
             is_gone: repo.is_none(),
             doing: repo.and_then(|repo| repo.doing()),
-        }
+        })
     }
 }
 
@@ -440,7 +444,7 @@ async fn listed(app: &App, common: PathBuf, root: PathBuf) -> Result<Option<List
     for (tree, look) in looks {
         copies.push(Copy {
             tree,
-            on_disk: answered(look).await,
+            on_disk: answered(look).await.flatten(),
             chats: BTreeMap::new(),
         });
     }
@@ -777,6 +781,21 @@ mod tests {
         ] {
             assert_eq!(real(&root.join(path)), root.join(want), "{path}");
         }
+    }
+
+    #[test]
+    fn a_copy_that_may_not_be_read_is_not_called_gone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("copy");
+        let is_gone = || OnDisk::of(&copy, dir.path()).map(|at| at.is_gone);
+        assert_eq!(is_gone(), Some(true));
+        std::fs::create_dir(&copy).unwrap();
+        let set = |mode| std::fs::set_permissions(&copy, PermissionsExt::from_mode(mode)).unwrap();
+        set(0o000);
+        let closed = is_gone();
+        set(0o755);
+        assert_eq!(closed, None);
     }
 
     #[test]
