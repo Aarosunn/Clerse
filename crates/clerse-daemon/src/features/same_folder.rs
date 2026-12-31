@@ -53,8 +53,8 @@ pub(crate) fn edited<'a>(
 }
 
 fn is_a_repo(changed: &Path) -> bool {
-    // `git status` ends the path of a repo inside the repo, such as a worktree, with a slash.
-    changed.as_os_str().as_encoded_bytes().ends_with(b"/") || changed.join(".git").exists()
+    let git_status_lists_a_repo = changed.as_os_str().as_encoded_bytes().ends_with(b"/");
+    git_status_lists_a_repo || changed.join(".git").exists()
 }
 
 fn folder_of(dir: &Path, chats_folder: &Path) -> Option<PathBuf> {
