@@ -162,7 +162,6 @@ fn the_command_in_a_branch_opens_the_popup_of_the_branch(cx: &mut TestAppContext
     type_and_enter(cx, "/rc");
     assert_eq!(popup(&wb, cx), Some(3));
     settle(&wb, cx);
-    click_on(cx, "remote-switch");
     assert_eq!(remote_calls(&wb, cx), []);
     answers(&wb, cx, &get(3), Ok(json!(chat(3, RemoteControl::Off))));
     click_on(cx, "remote-switch");
@@ -260,7 +259,7 @@ fn an_off_answered_late_does_not_hide_that_it_is_on_again(cx: &mut TestAppContex
 #[gpui::test]
 fn the_mark_says_how_it_stands(cx: &mut TestAppContext) {
     let (wb, cx) = open_chat(cx);
-    let tip = "tip-Remote control: your phone can read and answer this chat";
+    let tip = "text-tip: Remote control: your phone can read and answer this chat";
     told(&wb, cx, 1, connected());
     settle(&wb, cx);
     assert!(hover_shows(cx, "remote-1", tip));

@@ -4,6 +4,8 @@ use qrcodegen::{QrCode, QrCodeEcc};
 use std::ops::Range;
 use std::rc::Rc;
 
+const UNEVEN_IS_UNREAD: Range<f32> = 1.0..4.0;
+
 #[derive(PartialEq, Eq)]
 struct Run {
     row: i32,
@@ -42,9 +44,13 @@ impl Qr {
     }
 
     fn dark_in_whole_pixels(&self, within: Bounds<f32>) -> impl Iterator<Item = Bounds<f32>> {
-        let cell = within.size.width / self.side as f32;
-        let x = move |n: i32| (within.origin.x + n as f32 * cell).round();
-        let y = move |n: i32| (within.origin.y + n as f32 * cell).round();
+        let cell = match within.size.width / self.side as f32 {
+            small if UNEVEN_IS_UNREAD.contains(&small) => small.floor(),
+            cell => cell,
+        };
+        let from = within.center() - point(cell, cell) * (self.side as f32 / 2.);
+        let x = move |n: i32| (from.x + n as f32 * cell).round();
+        let y = move |n: i32| (from.y + n as f32 * cell).round();
         self.runs.iter().map(move |r| {
             let at = point(x(r.cells.start), y(r.row));
             let end = point(x(r.cells.end), y(r.row + 1));
@@ -99,7 +105,7 @@ mod tests {
     #[test]
     fn the_code_reads_back_as_the_link_at_every_size_and_place() {
         let qr = Qr::of(LINK).unwrap();
-        for side in [89., 99., 131.4, 198., 247.5, 396.] {
+        for side in [67., 89., 99., 118.8, 124., 131.4, 198., 247.5, 396.] {
             for at in [(0., 0.), (0.3, 0.7), (0.5, 0.5)] {
                 let read = read_back(&qr, at, side);
                 assert_eq!(read.as_deref(), Some(LINK), "{side} px at {at:?}");
