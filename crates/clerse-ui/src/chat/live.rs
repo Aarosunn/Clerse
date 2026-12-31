@@ -572,6 +572,18 @@ mod tests {
         assert!(l.dirty);
     }
 
+    #[test]
+    fn a_call_that_could_not_be_written_is_not_listed_as_sent() {
+        let ((conn, _said), _daemon) = crate::app::client::pair();
+        let mut l = Live::new("/w");
+        l.conn = Some(conn);
+        let written = Call::ProjectList {};
+        assert_eq!(l.ask(vec![written.clone()]).len(), 1);
+        l.conn.as_ref().unwrap().finish(std::time::Duration::ZERO);
+        assert!(l.ask(vec![Call::AccountList {}]).is_empty());
+        assert_eq!(l.outbox, [written]);
+    }
+
     fn result(node_id: NodeId) -> Event {
         Event::Result {
             node_id,
