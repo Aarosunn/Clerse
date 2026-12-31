@@ -142,7 +142,7 @@ impl Translator {
             }
             Question::Models(_) => {
                 let id = lines::models_request_id(self.asked);
-                let line = lines::initialize_line(&id);
+                let line = lines::models_request_line(&id);
                 (id, line)
             }
         };

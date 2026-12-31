@@ -65,7 +65,7 @@ impl RemoteTalk {
         match (to, &self.way) {
             (Switch::On, Way::Off) => {
                 let id = self.next_id();
-                out.push(lines::initialize_line(&id));
+                out.push(lines::models_request_line(&id));
                 self.is_told_off = false;
                 self.offs.clear();
                 self.on_after_off = false;
