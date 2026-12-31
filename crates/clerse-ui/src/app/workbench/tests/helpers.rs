@@ -447,6 +447,22 @@ fn a_reply_that_the_end_of_a_helper_started_has_its_word(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn a_click_on_the_word_picks_the_reply_and_never_the_note(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(&[over(helper(10, "Docs"))], cx);
+    let [n, r] = note("Agent 10 (\"Docs\") is done.", None);
+    let click = |cx: &mut VisualTestContext| {
+        let word = cx.debug_bounds("note: Helper Docs is done");
+        cx.simulate_click(word.expect("the word").center(), Modifiers::default());
+        settle(&wb, cx);
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.selected)
+    };
+    tell(&wb, cx, Event::NodeCreated { node: n });
+    assert_eq!(click(cx), Some(2), "no reply below it yet");
+    tell(&wb, cx, Event::NodeCreated { node: r });
+    assert_eq!(click(cx), Some(6));
+}
+
+#[gpui::test]
 fn a_reply_that_the_end_of_a_command_started_keeps_its_one_line(cx: &mut TestAppContext) {
     let ended = clerse_protocol::Shell {
         told: true,
