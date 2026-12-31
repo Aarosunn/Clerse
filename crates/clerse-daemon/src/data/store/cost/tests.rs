@@ -1099,3 +1099,151 @@ fn only_what_clerse_ran_itself_counts_in_a_chat_opened_from_a_session_file() {
     }
     assert_eq!(reports(), expected, "erased");
 }
+
+#[test]
+fn the_cost_report_reads_no_message_of_a_chat_from_before_its_period() {
+    let (_dir, store) = open_store();
+    let p = store.add_project("/p", "p").unwrap().id;
+    let now = 20_795 * DAY_MS;
+    let turn = |prompt, created_at| {
+        let spec = TurnSpec {
+            parent: None,
+            prompt,
+            title: None,
+            cost_usd: Some(1.0),
+            session_cost_usd: None,
+            model: None,
+            usage: None,
+            created_at,
+        };
+        store
+            .window_head(insert_turn(&store, p, spec))
+            .unwrap()
+            .unwrap()
+    };
+    let old = turn("old", now - 40 * DAY_MS);
+    let new = turn("new", now);
+    let broken = "UPDATE nodes SET content_json = '{' WHERE id = ?1 OR parent_id = ?1";
+    assert_eq!(store.db().execute(broken, [old]).unwrap(), 2);
+
+    let report = store.cost_report(30, &at(now, TimeZone::UTC)).unwrap();
+    let chats: Vec<_> = (report.by_chat.iter())
+        .map(|c| (c.root_node, &*c.name, c.usd))
+        .collect();
+    assert_eq!(chats, [(new, "new", 1.0)]);
+}
+
+#[test]
+fn the_cost_report_goes_through_all_messages_once() {
+    let (_dir, store) = open_store();
+    let db = store.db();
+    let heads = heads_sql();
+    let mut scans = vec![];
+    for sql in [SPENT, PARENT, BRANCHES_BELOW, NAME, PROJECT_NAMES, &heads] {
+        let mut plan = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let args = vec![1; plan.parameter_count()];
+        let steps = plan
+            .query_map(rusqlite::params_from_iter(args), |r| r.get::<_, String>(3))
+            .unwrap();
+        scans.extend(steps.map(Result::unwrap).filter(|s| s.starts_with("SCAN")));
+    }
+    scans.retain(|s| !["SCAN CONSTANT ROW", "SCAN below"].contains(&s.as_str()));
+    assert_eq!(scans, ["SCAN nodes", "SCAN asides", "SCAN projects"]);
+}
+
+#[test]
+fn equal_costs_have_the_same_sum_in_any_order() {
+    let (_dir, store) = open_store();
+    let p = store.add_project("/p", "p").unwrap().id;
+    let now = 20_795 * DAY_MS;
+    let turn = |parent, prompt, cost_usd| {
+        let spec = TurnSpec {
+            parent,
+            prompt,
+            title: None,
+            cost_usd: Some(cost_usd),
+            session_cost_usd: None,
+            model: Some(prompt),
+            usage: None,
+            created_at: now,
+        };
+        insert_turn(&store, p, spec)
+    };
+    for (chat, costs) in [("a", [0.3, 0.2, 0.1]), ("b", [0.1, 0.2, 0.3])] {
+        costs
+            .into_iter()
+            .fold(None, |above, usd| Some(turn(above, chat, usd)));
+    }
+    let report = store.cost_report(1, &at(now, TimeZone::UTC)).unwrap();
+    let chats: Vec<_> = report.by_chat.iter().map(|c| (&*c.name, c.usd)).collect();
+    assert_eq!(chats, [("a", 0.6), ("b", 0.6)]);
+    let models: Vec<_> = (report.by_model.iter())
+        .map(|m| (&*m.model, m.usd))
+        .collect();
+    assert_eq!(models, [("a", 0.6), ("b", 0.6)]);
+}
+
+#[test]
+fn branches_are_counted_in_the_whole_chat_but_not_below_a_deleted_message() {
+    let (_dir, store) = open_store();
+    let p = store.add_project("/p", "p").unwrap().id;
+    let now = 20_795 * DAY_MS;
+    let turn = |parent, prompt, days_ago| {
+        let spec = TurnSpec {
+            parent,
+            prompt,
+            title: None,
+            cost_usd: Some(1.0),
+            session_cost_usd: None,
+            model: None,
+            usage: None,
+            created_at: now - days_ago * DAY_MS,
+        };
+        insert_turn(&store, p, spec)
+    };
+    let first = turn(None, "chat", 90);
+    let goes_on = turn(Some(first), "goes on", 80);
+    turn(Some(first), "old branch", 80);
+    let deleted = turn(Some(first), "deleted branch", 70);
+    turn(Some(deleted), "below", 60);
+    turn(Some(deleted), "branch below", 60);
+    let asked = store.get_node(deleted).unwrap().unwrap().parent_id.unwrap();
+    assert!(store.soft_delete_node(asked).unwrap());
+    turn(Some(goes_on), "new", 0);
+
+    let report = store.cost_report(1, &at(now, TimeZone::UTC)).unwrap();
+    let chats: Vec<_> = (report.by_chat.iter())
+        .map(|c| (&*c.name, c.branches, c.usd))
+        .collect();
+    assert_eq!(chats, [("chat", 1, 1.0)]);
+}
+
+#[test]
+fn of_equal_costs_the_one_with_more_tokens_comes_first_however_it_was_split() {
+    let (_dir, store) = open_store();
+    let p = store.add_project("/p", "p").unwrap().id;
+    let now = 20_795 * DAY_MS;
+    let turn = |parent, prompt, cost_usd, input_tokens| {
+        let spec = TurnSpec {
+            parent,
+            prompt,
+            title: None,
+            cost_usd: Some(cost_usd),
+            session_cost_usd: None,
+            model: Some(prompt),
+            usage: Some(tokens(input_tokens, 0)),
+            created_at: now,
+        };
+        insert_turn(&store, p, spec)
+    };
+    turn(None, "whole", 0.0004, 10);
+    let first = turn(None, "split", 0.0002, 10);
+    turn(Some(first), "split", 0.0002, 10);
+    let report = store.cost_report(1, &at(now, TimeZone::UTC)).unwrap();
+    let chats: Vec<_> = report.by_chat.iter().map(|c| (&*c.name, c.usd)).collect();
+    assert_eq!(chats, [("split", 0.0004), ("whole", 0.0004)]);
+    let models: Vec<_> = (report.by_model.iter())
+        .map(|m| (&*m.model, m.usd))
+        .collect();
+    assert_eq!(models, [("split", 0.0004), ("whole", 0.0004)]);
+}
