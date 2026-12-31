@@ -298,9 +298,11 @@ impl Live {
         };
         for (call, token) in calls.into_iter().zip(tokens) {
             #[cfg(test)]
-            if outbox {
-                self.outbox.push(call);
-                continue;
+            {
+                self.outbox.push(call.clone());
+                if outbox {
+                    continue;
+                }
             }
             let res = match self.conn.as_mut() {
                 Some(conn) => conn.send(call.clone()),

@@ -13,6 +13,11 @@ fn hears_back(
     call: &Call,
     answer: Result<serde_json::Value, RpcError>,
 ) -> Vec<Call> {
+    if let Some(&own) = unanswered(wb, cx, call).last() {
+        incoming(wb, cx, answer_to(own, answer));
+        opened(cx);
+        return vec![];
+    }
     let next = wb.update_in(cx, |t, w, cx| {
         let mut next = vec![];
         t.with_live(w, cx, |l| {
@@ -23,6 +28,35 @@ fn hears_back(
     });
     opened(cx);
     next
+}
+
+fn on_the_wire(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> impl Sized + use<> {
+    let ((conn, _said), daemon) = crate::app::client::pair();
+    wb.update(cx, |t, _| t.live_mut().unwrap().conn = Some(conn));
+    daemon
+}
+
+fn unanswered(wb: &Entity<Workbench>, cx: &mut VisualTestContext, call: &Call) -> Vec<u64> {
+    let mut ids: Vec<u64> = wb.read_with(cx, |t, _| {
+        let conn = t.live_ref().unwrap().conn.as_ref();
+        let open = conn
+            .into_iter()
+            .flat_map(crate::app::client::Conn::unanswered);
+        open.filter(|(_, c)| *c == call).map(|(id, _)| id).collect()
+    });
+    ids.sort_unstable();
+    ids
+}
+
+fn answer_to(id: u64, answer: Result<serde_json::Value, RpcError>) -> Incoming {
+    let outcome = match answer {
+        Ok(found) => clerse_protocol::Outcome::Result(found),
+        Err(why) => clerse_protocol::Outcome::Error(why),
+    };
+    Incoming::msg(ServerMsg::Response(clerse_protocol::Response {
+        id,
+        outcome,
+    }))
 }
 
 fn looked_up(api_is_there: bool) -> serde_json::Value {
@@ -94,6 +128,7 @@ fn a_repo_that_is_found_gone_at_the_send_gives_the_message_back(cx: &mut TestApp
     assert_eq!(box_text(&wb, cx), "go");
     assert_eq!(box_says(&wb, cx).as_deref(), Some(GONE));
 
+    let _daemon = on_the_wire(&wb, cx);
     click_on(cx, "composer-box");
     cx.simulate_keystrokes("enter");
     assert_eq!(goes_out(&wb, cx), [LIST]);
@@ -214,17 +249,24 @@ fn the_question_about_an_added_repo_comes_before_any_message(cx: &mut TestAppCon
     assert_eq!(turns(&goes_out(&wb, cx)), ["go"]);
 }
 
-fn api_was_gone(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+fn api_was_gone(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Workbench>,
+    impl Sized + use<>,
+    &mut VisualTestContext,
+) {
     let (wb, cx) = one_chat(&["/w/api", "/w/web"], cx);
     hears_back(&wb, cx, &LIST, Ok(looked_up(false)));
     assert_eq!(box_says(&wb, cx).as_deref(), Some(GONE));
     goes_out(&wb, cx);
-    (wb, cx)
+    let daemon = on_the_wire(&wb, cx);
+    (wb, daemon, cx)
 }
 
 #[gpui::test]
 fn the_first_enter_sends_when_the_repo_is_found_there_again(cx: &mut TestAppContext) {
-    let (wb, cx) = api_was_gone(cx);
+    let (wb, _daemon, cx) = api_was_gone(cx);
     types(cx, "is it there");
     cx.simulate_keystrokes("enter");
     assert_eq!(goes_out(&wb, cx), [LIST]);
@@ -243,7 +285,7 @@ fn the_first_enter_sends_when_the_repo_is_found_there_again(cx: &mut TestAppCont
 
 #[gpui::test]
 fn an_enter_that_found_the_repo_gone_does_not_send_later_by_itself(cx: &mut TestAppContext) {
-    let (wb, cx) = api_was_gone(cx);
+    let (wb, _daemon, cx) = api_was_gone(cx);
     types(cx, "go");
     let refused = RpcError::new(
         clerse_protocol::ErrorCode::Internal,
@@ -266,7 +308,7 @@ fn an_enter_that_found_the_repo_gone_does_not_send_later_by_itself(cx: &mut Test
 
 #[gpui::test]
 fn words_typed_while_the_app_looks_for_the_repo_are_not_sent_half_done(cx: &mut TestAppContext) {
-    let (wb, cx) = api_was_gone(cx);
+    let (wb, _daemon, cx) = api_was_gone(cx);
     types(cx, "go");
     cx.simulate_keystrokes("enter");
     cx.simulate_input(" and th");
@@ -277,37 +319,125 @@ fn words_typed_while_the_app_looks_for_the_repo_are_not_sent_half_done(cx: &mut 
     assert_eq!(says.as_deref(), Some(CHANGED));
 }
 
-#[gpui::test]
-fn a_message_stays_in_its_chat_when_the_user_left_it_during_the_look(cx: &mut TestAppContext) {
+fn two_chats_and_the_first_lacks_api(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Workbench>,
+    impl Sized + use<>,
+    &mut VisualTestContext,
+) {
     let nodes = [(1, None), (3, None)].map(|(id, after)| node(id, after, Role::User));
     let replies = [(2, 1), (4, 3)].map(|(id, to)| node(id, Some(to), Role::Assistant));
     let nodes = nodes.into_iter().chain(replies).collect();
     let (wb, cx) = canvas(nodes, vec![chat(&["/w/api"])], cx);
-    let go_to = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, reply| {
-        wb.update_in(cx, |t, w, cx| {
-            t.with_live(w, cx, |l| l.model.select(Some(reply)));
-        });
-        opened(cx);
-    };
-    let is_there = |there| {
-        let mut all = vec![chat(&["/w/api"]), chat(&[])];
-        all[0].repos[0].there = there;
-        all[1].chat_id = 3;
-        json!(all)
-    };
     go_to(&wb, cx, 2);
-    hears_back(&wb, cx, &LIST, Ok(is_there(false)));
+    hears_back(&wb, cx, &LIST, Ok(api_of_two_chats(false)));
+    let daemon = on_the_wire(&wb, cx);
     wb.update_in(cx, |t, w, cx| t.type_in(1, w, cx));
+    (wb, daemon, cx)
+}
+
+fn go_to(wb: &Entity<Workbench>, cx: &mut VisualTestContext, reply: NodeId) {
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| l.model.select(Some(reply)));
+    });
+    opened(cx);
+}
+
+fn api_of_two_chats(there: bool) -> serde_json::Value {
+    let mut all = vec![chat(&["/w/api"]), chat(&[])];
+    all[0].repos[0].there = there;
+    all[1].chat_id = 3;
+    json!(all)
+}
+
+fn status(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
+    wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone())
+}
+
+#[gpui::test]
+fn a_message_stays_in_its_chat_when_the_user_left_it_during_the_look(cx: &mut TestAppContext) {
+    let (wb, _daemon, cx) = two_chats_and_the_first_lacks_api(cx);
     cx.simulate_input("go");
     cx.simulate_keystrokes("enter");
     assert_eq!(goes_out(&wb, cx), [LIST]);
     go_to(&wb, cx, 4);
-    hears_back(&wb, cx, &LIST, Ok(is_there(true)));
+    hears_back(&wb, cx, &LIST, Ok(api_of_two_chats(true)));
     assert_eq!(turns(&goes_out(&wb, cx)), [""; 0]);
-    let says = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
-    assert_eq!(says, CHANGED);
+    assert_eq!(status(&wb, cx), CHANGED);
     go_to(&wb, cx, 2);
     assert_eq!(box_text(&wb, cx), "go");
+}
+
+#[gpui::test]
+fn a_message_stays_in_its_chat_when_the_answer_comes_before_the_next_frame(
+    cx: &mut TestAppContext,
+) {
+    let (wb, _daemon, cx) = two_chats_and_the_first_lacks_api(cx);
+    cx.simulate_input("go");
+    cx.simulate_keystrokes("enter");
+    let own = unanswered(&wb, cx, &LIST)[0];
+    wb.update_in(cx, |t, w, cx| {
+        t.live_mut().unwrap().model.select(Some(4));
+        t.hear(w, cx, [answer_to(own, Ok(api_of_two_chats(true)))]);
+    });
+    opened(cx);
+    assert_eq!(turns(&goes_out(&wb, cx)), [""; 0]);
+    assert_eq!(status(&wb, cx), CHANGED);
+    assert_eq!(box_text(&wb, cx), "");
+    go_to(&wb, cx, 2);
+    assert_eq!(box_text(&wb, cx), "go");
+}
+
+#[gpui::test]
+fn an_edit_that_was_given_up_during_the_look_is_not_sent_as_a_new_message(cx: &mut TestAppContext) {
+    let (wb, _daemon, cx) = api_was_gone(cx);
+    types(cx, "go");
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.resend = Some(1));
+    cx.simulate_keystrokes("enter");
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.resend = None);
+    hears_back(&wb, cx, &LIST, Ok(looked_up(true)));
+    assert_eq!(turns(&goes_out(&wb, cx)), [""; 0]);
+    assert_eq!(box_text(&wb, cx), "go");
+    assert_eq!(box_says(&wb, cx).as_deref(), Some(CHANGED));
+}
+
+fn file(name: &str) -> clerse_protocol::AttachmentInput {
+    clerse_protocol::AttachmentInput {
+        kind: clerse_protocol::AttachmentKind::File,
+        name: name.into(),
+        media_type: None,
+        data: "one line".into(),
+    }
+}
+
+#[gpui::test]
+fn only_the_files_that_were_there_at_the_enter_go_with_it(cx: &mut TestAppContext) {
+    let (wb, _daemon, cx) = api_was_gone(cx);
+    let attach = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, name: &str| {
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| l.model.attach(file(name)));
+        });
+        draw(cx);
+    };
+    attach(&wb, cx, "a.txt");
+    types(cx, "go");
+    cx.simulate_keystrokes("enter");
+    attach(&wb, cx, "b.txt");
+    hears_back(&wb, cx, &LIST, Ok(looked_up(true)));
+    assert_eq!(turns(&goes_out(&wb, cx)), [""; 0]);
+    assert_eq!(box_text(&wb, cx), "go");
+    assert_eq!(box_says(&wb, cx).as_deref(), Some(CHANGED));
+
+    hears_back(&wb, cx, &LIST, Ok(looked_up(false)));
+    cx.simulate_keystrokes("enter");
+    hears_back(&wb, cx, &LIST, Ok(looked_up(true)));
+    let calls = goes_out(&wb, cx);
+    let files = calls.iter().find_map(|call| match call {
+        Call::TurnSend { attachments, .. } => Some(attachments.clone()),
+        _ => None,
+    });
+    assert_eq!(files, Some(vec![file("a.txt"), file("b.txt")]));
 }
 
 #[gpui::test]
@@ -317,6 +447,7 @@ fn behind_a_running_reply_the_first_enter_queues_once_the_repo_is_there(cx: &mut
     let nodes = vec![node(1, None, Role::User), runs];
     let (wb, cx) = canvas(nodes, vec![chat(&["/w/api", "/w/web"])], cx);
     hears_back(&wb, cx, &LIST, Ok(looked_up(false)));
+    let _daemon = on_the_wire(&wb, cx);
     types(cx, "go");
     cx.simulate_keystrokes("enter");
     hears_back(&wb, cx, &LIST, Ok(looked_up(true)));
@@ -337,22 +468,25 @@ fn behind_a_running_reply_the_first_enter_queues_once_the_repo_is_there(cx: &mut
 
 #[gpui::test]
 fn a_look_that_the_connection_cut_off_sends_nothing_later(cx: &mut TestAppContext) {
-    let (wb, cx) = api_was_gone(cx);
+    let (wb, _daemon, cx) = api_was_gone(cx);
     types(cx, "go");
     cx.simulate_keystrokes("enter");
+    let lost = unanswered(&wb, cx, &LIST);
     incoming(&wb, cx, Incoming::Closed("gone".into()));
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| drop(l.model.on_connected()));
     });
+    let _new_daemon = on_the_wire(&wb, cx);
+    while unanswered(&wb, cx, &LIST).last() < lost.last() {
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| l.send_all(vec![LIST]))
+        });
+    }
+    assert_eq!(unanswered(&wb, cx, &LIST).last(), lost.last());
     goes_out(&wb, cx);
     hears_back(&wb, cx, &LIST, Ok(looked_up(true)));
     assert_eq!(turns(&goes_out(&wb, cx)), [""; 0]);
     assert_eq!(box_text(&wb, cx), "go");
-
-    hears_back(&wb, cx, &LIST, Ok(looked_up(false)));
-    cx.simulate_keystrokes("enter");
-    hears_back(&wb, cx, &LIST, Ok(looked_up(true)));
-    assert_eq!(turns(&goes_out(&wb, cx)), ["go"]);
 }
 
 #[gpui::test]
@@ -366,6 +500,7 @@ fn the_first_message_of_a_chat_goes_with_one_enter_too(cx: &mut TestAppContext) 
         json!([all])
     };
     hears_back(&wb, cx, &LIST, Ok(look(false)));
+    let _daemon = on_the_wire(&wb, cx);
     types(cx, "hi");
     cx.simulate_keystrokes("enter");
     assert_eq!(goes_out(&wb, cx), [LIST]);
@@ -380,33 +515,63 @@ fn the_first_message_of_a_chat_goes_with_one_enter_too(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn an_answer_from_before_the_enter_does_not_end_its_look(cx: &mut TestAppContext) {
-    let (wb, cx) = api_was_gone(cx);
-    let ((conn, _said), _daemon) = crate::app::client::pair();
-    wb.update(cx, |t, _| t.live_mut().unwrap().conn = Some(conn));
-    let looks = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
-        wb.read_with(cx, |t, _| {
-            let conn = t.live_ref().unwrap().conn.as_ref().unwrap();
-            let looks = conn.unanswered().filter(|(_, call)| **call == LIST);
-            let mut looks: Vec<u64> = looks.map(|(id, _)| id).collect();
-            looks.sort_unstable();
-            looks
-        })
-    };
-    let answers = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, id, there| {
-        let outcome = clerse_protocol::Outcome::Result(looked_up(there));
-        let answer = clerse_protocol::Response { id, outcome };
-        incoming(wb, cx, Incoming::msg(ServerMsg::Response(answer)));
-        draw(cx);
-    };
+    let (wb, _daemon, cx) = api_was_gone(cx);
+    let [before, own] = a_look_of_the_pill_and_then_one_of_the_enter(&wb, cx);
+    incoming(&wb, cx, answer_to(before, Ok(looked_up(false))));
+    assert_eq!(box_text(&wb, cx), "go");
+    incoming(&wb, cx, answer_to(own, Ok(looked_up(true))));
+    assert_eq!(turns(&goes_out(&wb, cx)), ["go"]);
+}
+
+fn a_look_of_the_pill_and_then_one_of_the_enter(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+) -> [u64; 2] {
     click_on(cx, PILL);
     cx.simulate_keystrokes("escape");
     types(cx, "go");
     cx.simulate_keystrokes("enter");
-    let [before, own] = looks(&wb, cx)[..] else {
-        panic!("one of the pill, one of the enter");
-    };
-    answers(&wb, cx, before, false);
+    unanswered(wb, cx, &LIST).try_into().unwrap()
+}
+
+#[gpui::test]
+fn an_older_look_that_is_answered_last_does_not_hold_the_message_back(cx: &mut TestAppContext) {
+    let (wb, _daemon, cx) = api_was_gone(cx);
+    let [before, own] = a_look_of_the_pill_and_then_one_of_the_enter(&wb, cx);
+    incoming(&wb, cx, answer_to(own, Ok(looked_up(true))));
+    assert_eq!(turns(&goes_out(&wb, cx)), ["go"]);
+    incoming(&wb, cx, answer_to(before, Ok(looked_up(false))));
+    assert_eq!(turns(&goes_out(&wb, cx)), [""; 0], "only once");
+}
+
+#[gpui::test]
+fn two_answers_at_once_that_differ_make_the_app_look_again(cx: &mut TestAppContext) {
+    let (wb, _daemon, cx) = api_was_gone(cx);
+    let [before, own] = a_look_of_the_pill_and_then_one_of_the_enter(&wb, cx);
+    goes_out(&wb, cx);
+    let both =
+        [(own, true), (before, false)].map(|(id, there)| answer_to(id, Ok(looked_up(there))));
+    wb.update_in(cx, |t, w, cx| t.hear(w, cx, both));
+    draw(cx);
+    assert_eq!(goes_out(&wb, cx), [LIST]);
     assert_eq!(box_text(&wb, cx), "go");
-    answers(&wb, cx, own, true);
-    assert_eq!(box_text(&wb, cx), "", "it is sent");
+    hears_back(&wb, cx, &LIST, Ok(looked_up(true)));
+    assert_eq!(turns(&goes_out(&wb, cx)), ["go"]);
+}
+
+#[gpui::test]
+fn a_look_of_the_pill_after_the_enter_does_not_send_what_the_enter_could_not(
+    cx: &mut TestAppContext,
+) {
+    let (wb, _daemon, cx) = api_was_gone(cx);
+    types(cx, "go");
+    cx.simulate_keystrokes("enter");
+    click_on(cx, PILL);
+    let [own, after] = unanswered(&wb, cx, &LIST)[..] else {
+        panic!("one of the enter, one of the pill");
+    };
+    incoming(&wb, cx, answer_to(own, Ok(looked_up(false))));
+    incoming(&wb, cx, answer_to(after, Ok(looked_up(true))));
+    assert_eq!(turns(&goes_out(&wb, cx)), [""; 0]);
+    assert_eq!(box_text(&wb, cx), "go");
 }
