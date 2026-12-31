@@ -518,6 +518,9 @@ impl Workbench {
                 Toggle::Focus => self.scene.focus = !self.scene.focus,
             },
         }
+        if matches!(what, Toggle::Focus) && self.live_ref().is_some_and(|l| l.ui.focus) {
+            self.go_to_selected_if_hardly_seen();
+        }
         cx.notify();
     }
 

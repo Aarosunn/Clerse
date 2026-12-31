@@ -54,6 +54,8 @@ pub struct Unsent {
     pub project: Option<Made>,
     pub node: Option<Made>,
     pub what: What,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wiped: Option<Made>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

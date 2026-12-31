@@ -621,7 +621,7 @@ impl Tool {
     }
 
     fn cwd(&self) -> Option<&str> {
-        self.input_text(&["cwd", "Cwd", "working_directory"])
+        self.input_text(&super::COMMAND_FOLDER)
     }
 
     fn shown_input(&self) -> Value {
