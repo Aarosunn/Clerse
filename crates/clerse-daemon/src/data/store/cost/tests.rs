@@ -1217,3 +1217,33 @@ fn branches_are_counted_in_the_whole_chat_but_not_below_a_deleted_message() {
         .collect();
     assert_eq!(chats, [("chat", 1, 1.0)]);
 }
+
+#[test]
+fn of_equal_costs_the_one_with_more_tokens_comes_first_however_it_was_split() {
+    let (_dir, store) = open_store();
+    let p = store.add_project("/p", "p").unwrap().id;
+    let now = 20_795 * DAY_MS;
+    let turn = |parent, prompt, cost_usd, input_tokens| {
+        let spec = TurnSpec {
+            parent,
+            prompt,
+            title: None,
+            cost_usd: Some(cost_usd),
+            session_cost_usd: None,
+            model: Some(prompt),
+            usage: Some(tokens(input_tokens, 0)),
+            created_at: now,
+        };
+        insert_turn(&store, p, spec)
+    };
+    turn(None, "whole", 0.0004, 10);
+    let first = turn(None, "split", 0.0002, 10);
+    turn(Some(first), "split", 0.0002, 10);
+    let report = store.cost_report(1, &at(now, TimeZone::UTC)).unwrap();
+    let chats: Vec<_> = report.by_chat.iter().map(|c| (&*c.name, c.usd)).collect();
+    assert_eq!(chats, [("split", 0.0004), ("whole", 0.0004)]);
+    let models: Vec<_> = (report.by_model.iter())
+        .map(|m| (&*m.model, m.usd))
+        .collect();
+    assert_eq!(models, [("split", 0.0004), ("whole", 0.0004)]);
+}
