@@ -1008,8 +1008,10 @@ mod tests {
     use super::{SessionFile, SessionFiles, find};
     use crate::App;
     use crate::data::store::Store;
+    use crate::features::session_messages::{SessionRead, SessionSaid, read_session_messages};
     use crate::features::transcripts::cwd_key;
     use proptest::prelude::*;
+    use serde_json::json;
     use std::fs::OpenOptions;
     use std::io::Write;
     use std::path::{Path, PathBuf};
@@ -1578,6 +1580,44 @@ mod tests {
                 .unwrap(),
             []
         );
+    }
+
+    #[test]
+    fn the_session_of_a_project_with_a_long_path_is_listed_and_read() {
+        let (_guard, root, _pdir) = setup_dir();
+        let kept = "x".repeat(189);
+        for (end, hash, id, said) in [
+            ("a", "3j2vpa", UUID_1, "in the first folder"),
+            ("b", "3j2vpb", UUID_2, "in the second folder"),
+        ] {
+            let folder = root.join(format!("-home-user-{kept}-{hash}"));
+            std::fs::create_dir(&folder).unwrap();
+            let row = json!({
+                "type": "user", "uuid": UUID_MID, "timestamp": "2026-09-01T10:00:00Z",
+                "message": {"role": "user", "content": said},
+            });
+            write_jsonl(&folder, id, &[&row.to_string()]);
+
+            let project = PathBuf::from(format!("/home/user/{kept}xxxxxxxxx{end}"));
+            let listed = (SessionFiles::default().list(&root, &project, &|| false)).unwrap();
+            let listed: Vec<_> = (listed.iter())
+                .map(|s| (s.id.as_str(), s.title.as_deref(), s.messages))
+                .collect();
+            assert_eq!(listed, [(id, Some(said), 1)]);
+
+            let read = read_session_messages(&root, &project, id, None).unwrap();
+            let SessionRead::Messages(read) = read else {
+                panic!("a whole session is always found");
+            };
+            let read: Vec<_> = read.new.into_iter().map(|m| m.said).collect();
+            assert_eq!(
+                read,
+                [SessionSaid::Person {
+                    text: said.into(),
+                    attachments: vec![]
+                }]
+            );
+        }
     }
 
     #[cfg(unix)]
