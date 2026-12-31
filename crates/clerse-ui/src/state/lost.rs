@@ -476,6 +476,7 @@ impl Model {
             | Call::MessageInbox { .. }
             | Call::MessageWaiting {}
             | Call::MessageSent { .. }
+            | Call::ScheduleList {}
             | Call::ViewList { .. }
             | Call::AttachmentGet { .. }
             | Call::ContextUsage { .. }
@@ -544,6 +545,9 @@ impl Model {
             Call::MessageDelete { .. } => "remove a waiting message",
             Call::MessageGoOn { .. } => "go on with the waiting messages",
             Call::MessageReceive { .. } => "let other chats write here or not",
+            Call::ScheduleAdd { .. } => "set a message with a time",
+            Call::ScheduleDelete { .. } => "remove a message with a time",
+            Call::ScheduleSend { .. } => "send a message with a time",
             Call::ProjectUpdate { .. } | Call::ProjectUpdateMany { .. } => "change a canvas",
             Call::CollectionAdd { .. } => "new collection",
             Call::AccountUpdate { .. } => "change an account",

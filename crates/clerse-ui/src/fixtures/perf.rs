@@ -260,7 +260,7 @@ fn large_change() -> Vec<DiffLine> {
                 _ => DiffKind::Context,
             };
             match i % 500 {
-                250 => dl(None, "\u{22ef} 12 unchanged lines", DiffKind::Gap),
+                250 => dl(None, "\u{2026} 12 unchanged lines", DiffKind::Gap),
                 _ => dl(Some(i as u32 + 1), &large_line(i), kind),
             }
         })

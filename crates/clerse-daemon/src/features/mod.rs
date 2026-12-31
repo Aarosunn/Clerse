@@ -31,6 +31,7 @@ pub(crate) mod reports;
 pub(crate) mod repos;
 pub(crate) mod same_folder;
 pub(crate) mod saved_prompts;
+pub(crate) mod schedules;
 pub(crate) mod send_message;
 pub(crate) mod session_files;
 pub(crate) mod session_line;

@@ -1,7 +1,5 @@
 use super::*;
 
-/// The copies (git worktrees) that chats worked in, of a project's folder and its chats' repos
-/// (ADR 0044). Of two, the one with the higher `read_at` holds.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct ProjectCopies {
     pub project_id: ProjectId,
@@ -9,7 +7,6 @@ pub struct ProjectCopies {
     pub copies: Vec<FolderCopy>,
 }
 
-/// `None` is not known, never "none" or 0.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct FolderCopy {
     pub path: String,

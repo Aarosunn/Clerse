@@ -82,6 +82,11 @@ impl Model {
         }
     }
 
+    pub(crate) fn go_into(&mut self, id: NodeId) {
+        self.select(Some(id));
+        self.focus_composer_over_card();
+    }
+
     pub(super) fn select_named(&mut self, id: NodeId) {
         self.select(Some(id));
         self.named = Some(id);

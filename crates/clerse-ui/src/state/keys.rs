@@ -382,6 +382,10 @@ impl Model {
                 | Call::MessageDelete { .. }
                 | Call::MessageGoOn { .. }
                 | Call::MessageReceive { .. }
+                | Call::ScheduleList {}
+                | Call::ScheduleAdd { .. }
+                | Call::ScheduleDelete { .. }
+                | Call::ScheduleSend { .. }
                 | Call::TurnSend { .. }
                 | Call::AsideAsk { .. }
                 | Call::AsideList { .. }

@@ -115,7 +115,8 @@ fn delete_beside_messages(tx: &Connection, prompts_deleted_before: Option<i64>) 
              SELECT s.attachment_id FROM message_attachments s
              JOIN messages m ON m.id = s.message_id WHERE m.window_head IN purge);
          DELETE FROM messages WHERE window_head IN purge;
-         DELETE FROM inboxes WHERE window_head IN purge;",
+         DELETE FROM inboxes WHERE window_head IN purge;
+         DELETE FROM schedules WHERE window_head IN purge;",
     )?;
     tx.execute(
         "DELETE FROM attachments WHERE id IN (

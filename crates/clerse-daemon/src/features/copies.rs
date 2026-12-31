@@ -1,6 +1,3 @@
-//! Which chat works in which copy (git worktree) of a folder (ADR 0044). Git is only read, and nothing
-//! is kept: each read takes the chats from the stored replies and the rest from git.
-
 use super::changed::{self, git};
 use super::projects::FOLDER_WAIT;
 use crate::App;
@@ -228,7 +225,6 @@ struct Repo {
 }
 
 impl Repo {
-    /// Only a linked worktree has `commondir`: <https://git-scm.com/docs/gitrepository-layout>
     fn at(root: &Path) -> Option<Repo> {
         let dot_git = root.join(".git");
         let git_dir = match dot_git.is_dir() {
@@ -238,9 +234,10 @@ impl Repo {
                 root.join(leads_to.strip_prefix("gitdir:")?.trim())
             }
         };
-        let common = std::fs::read_to_string(git_dir.join("commondir")).ok();
-        let is_copy = common.is_some();
-        let common = common.map_or_else(|| git_dir.clone(), |to| git_dir.join(to.trim()));
+        let only_a_worktree_has_it = std::fs::read_to_string(git_dir.join("commondir")).ok();
+        let is_copy = only_a_worktree_has_it.is_some();
+        let common = only_a_worktree_has_it.map(|leads_to| git_dir.join(leads_to.trim()));
+        let common = common.unwrap_or_else(|| git_dir.clone());
         Some(Repo {
             root: root.to_owned(),
             common: common.canonicalize().ok()?,

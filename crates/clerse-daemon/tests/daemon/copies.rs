@@ -1,5 +1,3 @@
-//! Which chat works in which copy of a folder (ADR 0044): real small repos, and a CLI that says what it did.
-
 use crate::harness::*;
 use crate::spawned::{HOLD, Mcp, calls, ended, spawn_line};
 use clerse_protocol::Event;

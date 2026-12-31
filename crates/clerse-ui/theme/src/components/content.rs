@@ -614,18 +614,26 @@ pub enum ToolMark {
     Waiting,
 }
 
-/// Geist Mono has none of these glyphs: the system's monospace face draws them.
 pub fn status_glyph(size: f32, k: f32, mark: ToolMark) -> Div {
-    let (glyph, c) = match mark {
-        ToolMark::Done => ("\u{2713}", TOOL_OK),
-        ToolMark::Failed => ("\u{2717}", TOOL_BAD),
-        ToolMark::Stopped => ("\u{25a0}", TEXT_HINT),
-        ToolMark::Waiting | ToolMark::Running => ("\u{2026}", TEXT_HINT),
+    let glyph = match mark {
+        ToolMark::Done => {
+            icon(Icon::Check, u(size * TOOL_CHECK), color(TOOL_OK)).into_any_element()
+        }
+        ToolMark::Failed => icon(Icon::X, u(size * TOOL_CROSS), color(TOOL_BAD)).into_any_element(),
+        ToolMark::Stopped => (div().relative().flex_none())
+            .top(u(size * TOOL_SQUARE_DROP))
+            .size(u(size * TOOL_SQUARE))
+            .bg(color(TEXT_HINT))
+            .into_any_element(),
+        ToolMark::Waiting | ToolMark::Running => {
+            mono(size, TEXT_HINT).child("\u{2026}").into_any_element()
+        }
     };
-    mono(size, c)
+    div()
         .flex_none()
         .w(u(TOOL_TAIL_MARK_W * k))
         .flex()
+        .items_center()
         .justify_center()
         .child(glyph)
 }
@@ -996,6 +1004,50 @@ pub fn tool_dash(size: f32, agent: AgentLook) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Rows(f32, ToolMark);
+
+    impl gpui::Render for Rows {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let Self(size, mark) = *self;
+            let text = ToolText {
+                lead: "$",
+                rest: "ls",
+                note: "0.1s",
+                ..Default::default()
+            };
+            let row = tool_row_warned((size, AgentLook::Claude), None, text, None, mark, None);
+            let glyph = status_glyph(size, size / TOOL_ROW_TYPE, mark);
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .child(row.debug_selector(|| "row".into()))
+                .child(glyph.debug_selector(|| "mark".into()))
+        }
+    }
+
+    #[gpui::test]
+    fn a_tool_row_is_as_large_with_every_mark(cx: &mut gpui::TestAppContext) {
+        cx.use_text_system(gpui_platform::headless().text_system());
+        cx.update(crate::fonts::register);
+        let (rows, cx) = cx.add_window_view(|_, _| Rows(TOOL_ROW_TYPE, ToolMark::Waiting));
+        let mut sizes = |size: f32, mark| {
+            rows.update(cx, |rows, cx| {
+                *rows = Rows(size, mark);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let row = cx.debug_bounds("row").unwrap().size;
+            (row, cx.debug_bounds("mark").unwrap().size.width)
+        };
+        for size in [TOOL_ROW_TYPE * 0.2, TOOL_ROW_TYPE, TOOL_ROW_TYPE * 2.] {
+            let written = sizes(size, ToolMark::Waiting);
+            for mark in [ToolMark::Done, ToolMark::Failed, ToolMark::Stopped] {
+                assert_eq!(sizes(size, mark), written, "{mark:?} at {size}");
+            }
+        }
+    }
 
     #[test]
     fn a_text_that_ends_in_a_count_of_lines_has_the_mark_of_a_terminal() {

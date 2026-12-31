@@ -232,8 +232,6 @@ impl Store {
         Ok(Some(ChatNodes { chat_id, nodes }))
     }
 
-    /// The stored replies that name one of the folders `names`, or whose message or project does, those of
-    /// agents too; each with the window it counts for and the folder it ran in.
     pub(crate) fn each_reply_that_names(
         &self,
         names: &[String],

@@ -5,7 +5,7 @@ use crate::records::{
     AccountId, Agent, AgentId, AllowRule, Aside, AsideId, CanvasChats, ChatInbox, ChatRepos,
     Collection, Compaction, EndReason, FilePatch, FolderAnswered, Node, NodeId, PermissionMode,
     PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectCopies, ProjectId, SavedPrompt,
-    Shell, SlashCommand, ToolCall, ToolKind, ToolStop, View, ViewId, WipeId,
+    Schedule, Shell, SlashCommand, ToolCall, ToolKind, ToolStop, View, ViewId, WipeId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -210,6 +210,9 @@ pub enum Event {
     },
     ChatInboxUpdated {
         inbox: ChatInbox,
+    },
+    SchedulesUpdated {
+        schedules: Vec<Schedule>,
     },
     CopiesUpdated(ProjectCopies),
     SavedPromptsUpdated {

@@ -8,6 +8,7 @@ mod chat_inbox;
 mod copies;
 mod permissions;
 mod repos;
+mod schedules;
 mod tools;
 mod usage;
 pub use canvas::*;
@@ -17,6 +18,7 @@ pub use copies::*;
 use permissions::some_mode;
 pub use permissions::*;
 pub use repos::*;
+pub use schedules::*;
 pub use tools::*;
 pub use usage::*;
 
