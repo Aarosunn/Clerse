@@ -171,7 +171,7 @@ fn the_menu_closes_without_a_btw(cx: &mut TestAppContext) {
     let elsewhere = point(px(1500.), px(900.));
     let ways: [&dyn Fn(&mut VisualTestContext); 2] =
         [&|cx| cx.simulate_keystrokes("escape"), &|cx| {
-            cx.simulate_click(elsewhere, Modifiers::none())
+            cx.simulate_click(elsewhere, Modifiers::none());
         }];
     for (i, close) in ways.into_iter().enumerate() {
         click_part(cx, "wc");
@@ -186,7 +186,7 @@ fn the_menu_closes_without_a_btw(cx: &mut TestAppContext) {
 fn only_an_offered_question_somebody_changed_is_kept(cx: &mut TestAppContext) {
     let (wb, cx) = open_row(COMMAND, cx);
     let close = |cx: &mut VisualTestContext| {
-        wb.update_in(cx, |t, w, cx| t.close_btw(w, cx));
+        wb.update_in(cx, Workbench::close_btw);
         draw(cx);
     };
     ask_about(&wb, cx, "sort");
