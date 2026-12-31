@@ -230,6 +230,7 @@ fn stand_in() -> NodeContent {
 fn is_stand_in(reply: &Node) -> bool {
     let empty = NodeContent {
         session_epoch: reply.content.session_epoch,
+        session_note: reply.content.session_note,
         ..stand_in()
     };
     reply.content == empty
@@ -259,6 +260,7 @@ fn rewrite_on(
     node.content = NodeContent {
         hidden: node.content.hidden,
         display_text: node.content.display_text,
+        session_note: node.content.session_note,
         from_session_file: true,
         ..reply.content
     };

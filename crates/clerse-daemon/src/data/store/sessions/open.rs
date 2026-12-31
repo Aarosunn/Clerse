@@ -1,8 +1,8 @@
 use super::super::clear::window_of_session;
 use super::super::{DbResult, FirstRepos, Store, now_ms, repos, save_node_on};
 use super::{Line, up_to_the_last_uuid};
-use crate::features::session_messages::SessionMessage;
-use clerse_protocol::{AccountId, Author, NodeId, ProjectId};
+use crate::features::session_messages::SessionMessages;
+use clerse_protocol::{AccountId, Author, NodeId, ProjectId, SessionNote};
 use rusqlite::Connection;
 use std::collections::HashSet;
 
@@ -37,15 +37,14 @@ impl Store {
         account: AccountId,
         session: &str,
         repos: Option<Vec<String>>,
-        title: Option<String>,
-        messages: Vec<SessionMessage>,
+        read: SessionMessages,
     ) -> DbResult<Opened> {
         let mut db = self.db();
         let tx = db.transaction()?;
         if let Some(known) = known_on(&tx, session)? {
             return Ok(known);
         }
-        let messages = up_to_the_last_uuid(messages);
+        let messages = up_to_the_last_uuid(read.new);
         let line = Line {
             db: &tx,
             project,
@@ -57,17 +56,23 @@ impl Store {
             repos: repos.clone(),
             written: vec![],
         };
-        let Some(&head) = line.write(messages)?.first() else {
+        let written = line.write(messages)?;
+        let [head, .., last_reply] = written[..] else {
             return Ok(Opened::Empty);
         };
         match repos {
             Some(its) => repos::begin_on(&tx, project, head, &FirstRepos::These(its))?,
             None => repos::projects_folder_on(&tx, project, head)?,
         }
-        if title.is_some() {
+        if read.name.is_some() {
             let mut node = self.node_on(&tx, head)?;
-            node.content.title = title;
+            node.content.title = read.name;
             node.content.title_by = Some(Author::Owner);
+            save_node_on(&tx, &node)?;
+        }
+        if read.something_missing {
+            let mut node = self.node_on(&tx, last_reply)?;
+            node.content.session_note = Some(SessionNote::Unread);
             save_node_on(&tx, &node)?;
         }
         tx.commit()?;

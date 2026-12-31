@@ -437,7 +437,7 @@ So the first side question after a reply pays for the whole chat once. `--permis
 |---|---|
 | Claude | `--mcp-config` pointing to a small MCP server that ships with the daemon |
 | Codex | the same MCP server through thread `config`, or `dynamicTools` (experimental) |
-| agy | the same MCP server in `session/new`; mark it `alwaysLoad`, because agy loads MCP tools lazily |
+| agy | the same MCP server in `session/new`, `session/resume` and `session/fork`; each of its tools is marked `alwaysLoad`, because agy loads MCP tools lazily |
 
 Use the **MCP server for all three**: one piece of code, and no experimental feature. It must know which chat calls it, so the daemon gives each session a random token. Points to settle before building:
 - **Getting the result back.** Either a second tool, `agent_result(id, wait)`, that the parent calls; or the daemon sends a message when the child ends, which starts a paid turn that nobody typed. Recommendation: the tool. Claude moves MCP calls over 2 minutes to the background [V], so keep waits shorter.
@@ -445,7 +445,8 @@ Use the **MCP server for all three**: one piece of code, and no experimental fea
 - **Limits.** `max_concurrent_turns` counts what the user starts (ADR 0008). Children have their own cap, so they never take the place of a chat. Depth 1: children cannot spawn.
 - **Stop.** Stopping the parent stops its children, also those of its earlier replies (ADR 0042).
 - **Decision:** ADR 0031 settles all of these; SPEC §4.7 names the exception.
-- **Built** for Claude (`--mcp-config`) and Codex (`mcp_servers.clerse` in the settings of each thread that a chat opens, never a side question's, which has no MCP server). No real Codex has run it yet. Not yet for agy.
+- **Built** for Claude (`--mcp-config`) and Codex (`mcp_servers.clerse` in the settings of each thread that a chat opens, never a side question's, which has no MCP server). No real Codex has run it yet.
+- **Built** for agy, not run by a real one yet (§9). `mcpServers` has the server as ACP wants it: `name`, `command`, `args`, and `env` as a list of `name` and `value`. The daemon's list of tools (`tools/list`) says `_meta: {"antigravity/alwaysLoad": true}` for each tool, only to the CLI of an Antigravity chat. A call is ours if its field `name` is `mcp_clerse_<tool>`, or `call_mcp_tool` with `ServerName` `clerse`, `ToolName` and `Arguments`; its title, which can hold words of the model, never counts. A tool of another kind whose title reads like one of our rows gets "Antigravity: " before it, so it is not taken for a call. When a switch changes the list of tools, the next message resumes the session with a new server and key. Three things are different from Claude and Codex. *The input can come late:* a later update or the question for permission replaces what the row and the call had, until the call is taken or over. *A yes releases the call only when agy was told it:* the driver holds back a yes to something that changed meanwhile, and then nothing may start. *The keys:* agy gets them in the request, and its chats share one process. So the connection knows every key it gave, also of closed chats, and takes them out of each line and of the last words of agy before anybody reads them.
 - The artifact disables "message a running agent". With daemon-owned children it becomes a normal queued message.
 
 **Background shells.** *Today:* the driver tells them (`DriverEvent::Background`), a process with one is not idle, and the Claude driver interrupts a turn the CLI starts by itself, but when an agent has ended, or while one works in the background, it tells it as a reply (`DriverEvent::Woken`, ADR 0009). *Codex:* `thread/backgroundTerminals/list` and `terminate`, experimental. *agy:* the turn stays open until ordinary background tasks finish, and later output can arrive after the turn.
@@ -618,6 +619,8 @@ How each message is known (agy 1.6.0; `dev/fixtures/agy/` has the recordings):
 - Not recorded, but named in agy's own changelog or program: `fork` (at a message with `_meta.jetbrains.air.fork.messageId`, since 1.5.28; Clerse copies at the end only), `prompt` as steering, `cancel` (which also stops background work), `request_permission` with `allow_once`, `allow_always` and `reject_once`, forms for questions, the update for thought, error -32002 for a session that is gone.
 - Only from the public protocol: the exact fields of all those, the other stop reasons, and the `plan` update (agy's program has no such message).
 
+- MCP tools, from the changelog and the words in the program (1.6.4), in no recording: `alwaysLoad` is a mark of a tool in `tools/list` (since 1.3.3), not of a server; without it a tool of ours is called through `call_mcp_tool` (since 1.5.26), whose input has `ServerName`, `ToolName` and `Arguments`; a tool loaded at once is named `mcp_<server>_<tool>`. Recorded for agy's own tools only: an update has the tool's name in `name`, beside `title`, and its input in `rawInput` and again in `args`.
+
 Proven by the recorded turn: the mode Auto that we set is in force. An edit in the folder and `cat` ran without an ask; a write outside it failed in agy's sandbox, without an ask too.
 
 Not proven, because only a real turn can show it:
@@ -630,6 +633,11 @@ Not proven, because only a real turn can show it:
 - whether a command in Auto can reach the daemon's socket;
 - whether agy's own subagents ask under a session id of theirs: nobody would see that ask;
 - whether it runs a folder's hooks and starts its servers when nobody marked the folder as trusted, and whether with `session/new` already (`features/folder/pages.rs::own_shelf` has the files, from its guide);
+- that it starts the server we name in `mcpServers`, lists its tools and passes `env` on; that `alwaysLoad` counts for the server of a client; that a call of ours comes with the `name` and input above. If one is otherwise, the call is an ordinary row and the tool answers that no running reply made it: nothing starts;
+- whether two chats in one process, each with a server named `clerse`, get a server each. If not, the second one's calls come with the key of the first, and are refused;
+- whether agy renames our server when the user has one named `clerse` too (its changelog, 1.5.26, says that names no longer collide); its calls would then be refused as above;
+- whether it asks before a call of ours: in Auto its own judge decides. When it asks, the user gets the card. When it does not, the call runs without one, as with Claude and Codex (ADR 0031, known gaps). We mark no tool as read-only, which would let it through (1.6.0);
+- how long it waits for an answer of a tool: `agent_result` takes up to 100 seconds;
 - whether both replies of a steered turn count the same tokens (we take the larger count).
 
 ## 10. The stand-in CLIs
