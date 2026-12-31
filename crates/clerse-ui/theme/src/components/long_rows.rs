@@ -76,6 +76,10 @@ impl RowText<'_> {
         (ems * self.u(size)).ceil()
     }
 
+    pub(super) fn ems(&self, text: &str) -> f32 {
+        (self.widths.of(text)).unwrap_or_else(|| shape(text, self.window).width / EM)
+    }
+
     fn shaped(&mut self, text: &str) -> Rc<(Vec<Placed>, f32)> {
         if let Some(shaped) = self.shaped.get(text) {
             return shaped.clone();

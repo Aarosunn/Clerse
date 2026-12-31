@@ -5,7 +5,7 @@ use std::sync::Arc;
 use clerse_protocol::{Call, NodeId, Shell, ShellId, ShellOutput, ShellStatus};
 
 pub const KEPT_LINES: usize = 600;
-pub(super) const LINE_CHARS: usize = 2_000;
+const LINE_CHARS: usize = 2_000;
 const OPEN_BYTES: usize = 4 * LINE_CHARS;
 const LEFT_OUT: &str = "\u{2026}";
 

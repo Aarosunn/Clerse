@@ -11,8 +11,6 @@ use std::borrow::Cow;
 use std::fmt;
 use std::path::Path;
 
-use super::shells::LINE_CHARS;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
     Folder,
@@ -246,20 +244,7 @@ pub fn panel_text(data: &str) -> PanelText {
         return PanelText::Says("This file is empty".into());
     }
     let shown = crate::terminal_text::shown(data);
-    PanelText::Lines(shown.lines().map(|line| panel_line(line).into()).collect())
-}
-
-fn panel_line(line: &str) -> String {
-    let Some((at, _)) = line.char_indices().nth(LINE_CHARS) else {
-        return line.to_string();
-    };
-    let (start, rest) = line.split_at(at);
-    let s = if rest.chars().nth(1).is_some() {
-        "s"
-    } else {
-        ""
-    };
-    format!("{start}\u{2026} {} more character{s}", rest.chars().count())
+    PanelText::Lines(shown.lines().map(|line| line.to_string().into()).collect())
 }
 
 fn size(a: &AttachmentInput) -> usize {
