@@ -64,6 +64,17 @@ pub fn wait_leave(ms: f32) -> (f32, f32) {
     (1. - WAIT_LEAVE_FADE.at(ms), 1. - WAIT_LEAVE_FOLD.at(ms))
 }
 
+const CHAT_GONE_BY: f32 = 0.45;
+const CHAT_COMES_FROM: f32 = 0.3;
+
+pub fn chat_leaves(t: f32) -> f32 {
+    1. - (t / CHAT_GONE_BY).clamp(0., 1.)
+}
+
+pub fn chat_comes(t: f32) -> f32 {
+    ((t - CHAT_COMES_FROM) / (1. - CHAT_COMES_FROM)).clamp(0., 1.)
+}
+
 pub const STREAM_LIFE_MS: u64 = 700;
 
 pub fn count_bump(t: f32) -> f32 {
