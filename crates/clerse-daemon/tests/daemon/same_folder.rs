@@ -252,12 +252,96 @@ async fn the_note_about_a_deleted_chat_waits_and_one_about_an_erased_chat_goes()
     let said: Vec<_> = said.into_iter().map(|m| m.text).collect();
     assert_eq!(said, [note(b, "other words", &env.proj())]);
 
-    let erase = "DELETE FROM nodes WHERE id = ?1 OR parent_id = ?1";
-    env.db().change(erase, [b]);
+    c.call("node.restore", json!({"node_id": b})).await;
+    erase(&mut c, b).await;
+    assert_eq!(waits(&mut c, a).await, []);
     c.turn(a2, "and on").await;
-    let left = "SELECT count(*) FROM messages WHERE window_head = ?1 AND state = 'waiting'";
-    until("the note goes", || env.db().value::<i64>(left, [a]) == 0).await;
+    assert!(!last_stdin(&env).contains("Another chat"));
     assert_eq!(sent(&mut c, a).await, [], "removed, not sent");
+}
+
+async fn erase(c: &mut Client, chat: i64) {
+    let now = json!({"node_id": chat, "keep_window": false, "now": true});
+    let erased = c.ask("chat.wipe", now).await["erased"].take();
+    assert_eq!(erased["log_emptied"], true);
+}
+
+fn database_has(env: &Env, word: &str) -> bool {
+    ["clerse.db", "clerse.db-wal"].iter().any(|file| {
+        let bytes = std::fs::read(env.dir.path().join("data").join(file)).unwrap();
+        bytes.windows(word.len()).any(|at| at == word.as_bytes())
+    })
+}
+
+async fn notes_beside(c: &mut Client, pid: i64, messages: &[i64]) -> Vec<(i64, String, u64)> {
+    let nodes = c.nodes(pid).await;
+    let mut notes = vec![];
+    for node in nodes.iter().filter(|n| messages.contains(&n.id)) {
+        for at in &node.content.attachments {
+            let note = c.call("attachment.get", json!({"id": at.id})).await;
+            notes.push((node.id, note["data"].as_str().unwrap().to_owned(), at.size));
+        }
+    }
+    notes
+}
+
+#[tokio::test]
+async fn an_erased_chat_is_named_in_no_folder_note() {
+    let env = Env::synthetic(&edit()).await;
+    let mut c = env.client().await;
+    let (pid, gone) = c.setup(&env.proj()).await;
+    c.turn(gone, "first words").await;
+    let title = json!({"node_id": gone, "by": "owner", "title": "Harbour"});
+    c.call("chat.update", title).await;
+    let mut tips = vec![];
+    for words in ["it goes along", "it waits", "it is removed"] {
+        let chat = c.new_chat(pid).await;
+        tips.push((chat, c.turn(chat, words).await));
+    }
+    let [(goes, tip), (waiting, _), (removed, _)] = tips[..] else {
+        panic!("three chats");
+    };
+    let named = note(gone, "Harbour", &env.proj());
+    let folder = env.proj().canonicalize().unwrap();
+    let unnamed = format!(
+        "Another chat also changes files in {folder:?}. A copy of your own (git worktree) keeps \
+         the two of you from overwriting each other."
+    );
+
+    let reply = c.turn(tip, "go on").await;
+    let nodes = c.nodes(pid).await;
+    let user = nodes.iter().find(|n| n.id == reply).unwrap().parent_id;
+    let (again, _) = c.resent(json!({"node_id": user})).await;
+    let users = [user.unwrap(), again];
+    let it = waits(&mut c, removed).await;
+    let it = it.iter().find(|m| m.text == named).unwrap().id;
+    c.ask("message.delete", json!({"message_id": it})).await;
+
+    let mut kept = sent(&mut c, goes).await;
+    assert_eq!(kept.iter().filter(|m| m.text == named).count(), 1);
+    for m in kept.iter_mut().filter(|m| m.text == named) {
+        m.text = unnamed.clone();
+    }
+    let mut beside = notes_beside(&mut c, pid, &users).await;
+    assert_eq!(beside.iter().filter(|(_, t, _)| *t == named).count(), 2);
+    for (_, text, size) in beside.iter_mut().filter(|(_, text, _)| *text == named) {
+        *text = unnamed.clone();
+        *size = unnamed.len() as u64;
+    }
+    let mut left = waits(&mut c, waiting).await;
+    left.retain(|m| m.text != named);
+    assert_eq!(left.len(), 2);
+    assert!(database_has(&env, "Harbour"));
+
+    erase(&mut c, gone).await;
+    heard(&mut c, |i| i.node_id == waiting && i.waiting == left).await;
+    assert_eq!(waits(&mut c, waiting).await, left);
+    assert_eq!(sent(&mut c, goes).await, kept);
+    assert_eq!(notes_beside(&mut c, pid, &users).await, beside);
+    assert!(!database_has(&env, "Harbour"));
+    let about = format!("folder:{gone}:%");
+    let keys = "SELECT count(*) FROM messages WHERE about LIKE ?1";
+    assert_eq!(env.db().value::<i64>(keys, [about]), 0);
 }
 
 #[tokio::test]
