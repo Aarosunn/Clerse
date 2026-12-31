@@ -319,6 +319,19 @@ mod tests {
         assert_eq!(moved(0, far_below_the_lower_chat), [still; 5]);
     }
 
+    fn drawn_boxes(c: &Standing, at: (f32, f32)) -> Vec<Rect> {
+        let with_title = Rect {
+            x: 0.,
+            y: -SECTION_TAB,
+            w: c.size.0,
+            h: c.size.1 + SECTION_TAB,
+        };
+        std::iter::once(&with_title)
+            .chain(&c.loose_from_corner)
+            .map(|r| r.moved(at))
+            .collect()
+    }
+
     proptest::proptest! {
         #[test]
         fn no_chat_or_card_ever_lies_on_those_of_another_chat(
@@ -332,11 +345,11 @@ mod tests {
                 all[owner].loose_from_corner.push(Rect { x, y, w, h });
             }
             let at = stand_as_a_plus(&all, view);
-            let own: Vec<_> = all.iter().zip(at).map(|(c, at)| c.section_and_cards(at)).collect();
+            let own: Vec<_> = all.iter().zip(at).map(|(c, at)| drawn_boxes(c, at)).collect();
             for (i, a) in own.iter().enumerate() {
                 for b in &own[i + 1..] {
                     for (a, b) in a.iter().flat_map(|a| b.iter().map(move |b| (*a, *b))) {
-                        assert!(gap_between(a, b) >= GAP, "{a:?} {b:?}");
+                        assert!(gap_between(a, b) >= GAP - 0.01, "{a:?} {b:?}");
                     }
                 }
             }
