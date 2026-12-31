@@ -508,7 +508,7 @@ pub fn sent_file(name: SharedString, glyph: Icon, agent: AgentLook) -> Div {
 }
 
 pub fn sent_text(name: &SharedString, agent: AgentLook) -> Div {
-    sent_chip(Icon::File, text_name(name), agent)
+    sent_chip(text_glyph(name), text_name(name), agent)
 }
 
 fn sent_chip(glyph: Icon, name: Div, agent: AgentLook) -> Div {
@@ -558,12 +558,23 @@ pub(super) fn sent_name(size: f32, c: u32, name: SharedString) -> Div {
 
 pub const BEFORE_COUNT: &str = " \u{b7} ";
 
-pub(super) fn text_name(name: &SharedString) -> Div {
-    let Some(at) = name.rfind(BEFORE_COUNT).filter(|at| {
+fn count_at(name: &str) -> Option<usize> {
+    name.rfind(BEFORE_COUNT).filter(|at| {
         let mut words = name[at + BEFORE_COUNT.len()..].split(' ');
         let count = words.next().is_some_and(|n| n.parse::<usize>().is_ok());
         count && words.next().is_some_and(|w| w.starts_with("line"))
-    }) else {
+    })
+}
+
+pub(super) fn text_glyph(name: &str) -> Icon {
+    match count_at(name) {
+        Some(_) => Icon::ShellPrompt,
+        None => Icon::File,
+    }
+}
+
+pub(super) fn text_name(name: &SharedString) -> Div {
+    let Some(at) = count_at(name) else {
         return sent_name(TYPE_META, TEXT, name.clone());
     };
     let (named, count) = name.split_at(at);
@@ -985,6 +996,20 @@ pub fn tool_dash(size: f32, agent: AgentLook) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_that_ends_in_a_count_of_lines_has_the_mark_of_a_terminal() {
+        let of_a_terminal = [
+            "cargo test \u{b7} 200 lines, 143 left out",
+            "ls \u{b7} 1 line",
+        ];
+        for name in of_a_terminal {
+            assert_eq!(text_glyph(name), Icon::ShellPrompt, "{name}");
+        }
+        for name in ["a.rs", "", "a \u{b7} b.txt", "200 lines", "a \u{b7} 3 files"] {
+            assert_eq!(text_glyph(name), Icon::File, "{name}");
+        }
+    }
 
     fn run(len: usize) -> TextRun {
         TextRun {

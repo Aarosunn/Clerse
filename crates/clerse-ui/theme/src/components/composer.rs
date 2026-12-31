@@ -1,4 +1,4 @@
-use super::content::{sent_name, text_name};
+use super::content::{sent_name, text_glyph, text_name};
 use super::error_words::ErrorWords;
 use super::folders::{FolderHandler, ICON_ONLY_W};
 use super::model_picker::LONG_NAME;
@@ -491,10 +491,11 @@ fn chip_row(mut chips: Vec<FileChip>, agent: AgentLook, on: &Option<HitHandler>)
                         ChipMark::Picture(_) => sent_name(TYPE_META, TEXT, name),
                     };
                     let (pad_left, mark) = match mark {
-                        ChipMark::File { .. } => (8., glyph(Icon::File).into_any_element()),
+                        ChipMark::File { .. } => (8., glyph(file_glyph).into_any_element()),
                         ChipMark::Picture(thumb) => {
                             let square = div()
                                 .debug_selector(move || format!("composer-chip-thumb-{i}"))
+                    let file_glyph = text_glyph(&name);
                                 .flex_none()
                                 .size(u(CHIP_THUMB))
                                 .flex()
