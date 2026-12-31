@@ -1621,9 +1621,10 @@ fn the_foot_names_the_worst_risk_below(cx: &mut TestAppContext) {
     drawn(cx, more(93 - shown));
 
     let last = drawn(cx, "perm-step-4").size.height;
+    let rows = f32::from(last) / PERM_COMMAND_LINE;
     assert!(
-        (f32::from(last) - 2. * PERM_COMMAND_LINE).abs() < 1.,
-        "its mark is under it"
+        (rows - 3.).abs() < 0.1,
+        "{rows}: two of words, then its mark"
     );
     let at = list_of(&wb, cx).center();
     wheel(cx, at, -9000.);

@@ -848,7 +848,7 @@ mod tests {
                 "ls", " ", " ", "\n", "\t", "&&", "||", "|", ";", "&", "(", ")", "{ ", " }",
                 "$(", "`", "\"", "'", "\\", "<<E\n", "\nE\n", "<<-'E'", "> f", "2>&1", "-x",
                 "é", "日本", "# c", "if ", "then ", "fi", "case x in ", "a) ", ";;", "esac",
-                "eval ", "$x", "A=1 ", "for i in ", "do ", "done",
+                "eval ", "rm a ", "$x", "A=1 ", "for i in ", "do ", "done",
             ]), 0..24)
         ) {
             let text = pieces.concat();
@@ -876,6 +876,9 @@ mod tests {
                 }
             }
             prop_assert_eq!(no_spaces(&all), no_spaces(&text));
+            let of_steps = risk_of_each_step(&text, &split(&text), &Place::default());
+            let of_lines = lines.iter().filter_map(risk_of_line).max();
+            prop_assert_eq!(of_lines, of_steps.into_iter().max().flatten(), "a mark is lost");
             let cant_tell = split(&text).steps.iter().any(|step| step.cant_tell);
             match asks(&text) {
                 AskedCommand::AsWritten { .. } => prop_assert!(cant_tell),
