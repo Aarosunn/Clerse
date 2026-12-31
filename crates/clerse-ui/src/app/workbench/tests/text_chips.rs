@@ -275,12 +275,14 @@ fn a_click_on_a_chip_shows_its_text_and_the_next_one_hides_it(cx: &mut TestAppCo
     picks(&wb, cx, image);
     assert_eq!(open_in_box(&wb, cx), []);
 
+    let low = cx.debug_bounds("composer-box").unwrap().bottom();
     let terminal = (0, owned(&["ok one", "\ttwo", "", "four \u{2713}"]));
     click_chip(cx, 0);
     assert_eq!(open_in_box(&wb, cx), std::slice::from_ref(&terminal));
     let row = cx.debug_bounds("composer-chip-0").unwrap();
     let panel = cx.debug_bounds(PANEL).unwrap();
     assert!(panel.top() > row.bottom(), "{panel:?} under {row:?}");
+    assert_eq!(cx.debug_bounds("composer-box").unwrap().bottom(), low);
     let glyphs = "okone two four\u{2713}".replace(' ', "").chars().count();
     assert_eq!(drawn_in(cx, PANEL, "sprite", SHELL_TEXT).len(), glyphs);
     click_chip(cx, 0);
@@ -535,6 +537,65 @@ fn the_mouse_alone_gets_to_the_end_of_a_long_line(cx: &mut TestAppContext) {
             1,
             "a drag of the bar closes nothing"
         );
+    }
+}
+
+fn columns_in_sight(cx: &mut VisualTestContext) -> (Vec<f32>, f32) {
+    let panel = cx.debug_bounds(PANEL).unwrap();
+    let rows = cx.debug_bounds("text-panel-rows").unwrap();
+    let scale = cx.update(|w, _| w.scale_factor());
+    let inside = |g: &gpui::DrawnGlyph| panel.contains(&g.at.map(|v| px(v / scale)));
+    let letters: Vec<_> = cx.glyphs().into_iter().filter(inside).collect();
+    let em = letters.first().expect("letters").size / scale;
+    let column = |x: f32| ((x - f32::from(rows.left())) / em - 10. / 12.) / 0.6;
+    let mut columns: Vec<_> = letters.iter().map(|g| column(g.at.x / scale)).collect();
+    columns.sort_by(f32::total_cmp);
+    (columns, column(panel.right().into()))
+}
+
+#[gpui::test]
+fn the_letters_of_a_line_stand_where_its_tabs_put_them(cx: &mut TestAppContext) {
+    let (wb, cx) = chat_and_branch(cx);
+    let cells: String = (0..200)
+        .map(|i| format!("{}\t", "c".repeat(i % 14)))
+        .collect();
+    let lines = [
+        cells.clone(),
+        cells.replace("ccc\t", "cc\u{e9}\t"),
+        format!("\u{e9}{}", "e\u{301}".repeat(300)),
+        format!("{}\tc\tcc", "c".repeat(12)),
+    ];
+    for (i, line) in lines.into_iter().enumerate() {
+        puts(&wb, cx, 1, from_terminal(&format!("cat {i}"), &line));
+        click_chip(cx, i);
+        let (mut all, mut at) = (vec![], 0);
+        for c in line.chars() {
+            match c {
+                '\t' => at = (at / 4 + 1) * 4,
+                '\u{301}' => {}
+                _ => {
+                    all.push(at as f32);
+                    at += 1;
+                }
+            }
+        }
+        let middle = cx.debug_bounds(PANEL).unwrap().center();
+        for turn in 0..8 {
+            let (letters, right) = columns_in_sight(cx);
+            for at in &letters {
+                let there = all.iter().any(|c| (c - at).abs() < 0.2);
+                assert!(there, "line {i}: a letter at {at}, turn {turn}");
+            }
+            let from = letters[0] - 0.5;
+            let expected = all.iter().filter(|c| (from..right - 1.).contains(*c));
+            let expected = expected.count();
+            assert!(
+                letters.len().abs_diff(expected) < 2,
+                "line {i}: {} of {expected}",
+                letters.len()
+            );
+            wheel_at(cx, middle, (-250., 0.), false);
+        }
     }
 }
 

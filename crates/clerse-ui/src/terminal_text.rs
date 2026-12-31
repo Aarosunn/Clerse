@@ -155,6 +155,29 @@ mod tests {
     }
 
     #[test]
+    fn moves_of_the_cursor_do_not_blow_a_text_up() {
+        let size = 256 * 1024;
+        for part in [
+            "\u{1b}[1000Cb",
+            "\u{1b}[999Gb\n",
+            "\u{1b}[1000Cb\n",
+            "b\n\u{1b}[C",
+        ] {
+            let wrote = part.repeat(size / part.len());
+            let shows = shown(&wrote);
+            assert!(
+                shows.len() < 1_000_000 + 2 * size,
+                "{part:?}: {}",
+                shows.len()
+            );
+            let letters = |text: &str| text.matches('b').count();
+            assert_eq!(letters(&shows), letters(&wrote), "{part:?}");
+        }
+        let apart = "\u{1b}[1Cword".repeat(500);
+        assert_eq!(shown(&apart), " word".repeat(500), "past the furthest move");
+    }
+
+    #[test]
     fn a_text_on_its_way_never_shows_half_a_code() {
         let text = "\u{1b}[1;32mok\u{1b}[0m \u{1b}]8;;http://x\u{7}link\u{1b}]8;;\u{7}";
         for (at, _) in text.char_indices() {
