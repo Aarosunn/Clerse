@@ -327,6 +327,15 @@ impl TerminalCardView {
             }
             return;
         }
+        if let Some(letter) = &typed.key_char
+            && !self.composed.is_empty()
+        {
+            self.composed.clear();
+            cx.notify();
+            if typed.modifiers.is_subset_of(&gpui::Modifiers::shift()) {
+                return self.write_text(letter.clone(), cx);
+            }
+        }
         match keys::for_card(typed) {
             Some(keys::ForCard::CopyOrInterrupt) if self.terminal.has_selection() => self.copy(cx),
             Some(keys::ForCard::Copy) => self.copy(cx),
@@ -342,10 +351,10 @@ impl TerminalCardView {
         let Some(key) = keys::key(typed) else {
             return self.write_text(text.0, cx);
         };
-        let action = if self.keys_down.iter().any(|(name, _)| *name == typed.key) {
+        let is_down = self.keys_down.iter().any(|(name, _)| *name == typed.key);
+        let action = if is_down {
             KeyAction::Repeat
         } else {
-            self.keys_down.push((typed.key.clone(), key));
             KeyAction::Press
         };
         let bytes = self.terminal.key(&KeyEvent {
@@ -354,6 +363,9 @@ impl TerminalCardView {
             action,
             text,
         });
+        if !is_down && !bytes.is_empty() {
+            self.keys_down.push((typed.key.clone(), key));
+        }
         self.write_typed(bytes, cx);
     }
 
