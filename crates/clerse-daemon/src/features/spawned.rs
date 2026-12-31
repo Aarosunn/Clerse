@@ -567,7 +567,7 @@ fn waits_for_its_end(app: &App, helper: &Agent, reply: NodeId) -> Result<Option<
     Ok(is_owed(app, head, helper)?.then_some(head))
 }
 
-pub(crate) fn in_quotes(name: &str) -> String {
+pub(crate) fn in_quotes(name: &str, most: usize) -> String {
     let is_quote = |c: &char| matches!(c, '"' | '\u{201c}'..='\u{201f}');
     let name: String = name.chars().filter(|c| !is_quote(c)).collect();
     let words = name.split(|c: char| c.is_whitespace() || c.is_control());
@@ -575,7 +575,7 @@ pub(crate) fn in_quotes(name: &str) -> String {
     match words.is_empty() {
         true => String::new(),
         false => {
-            let name: String = words.join(" ").chars().take(MAX_NAME).collect();
+            let name: String = words.join(" ").chars().take(most).collect();
             format!(" (\"{}\")", name.trim_end())
         }
     }
@@ -588,7 +588,7 @@ pub(crate) fn silence_in_words(
 ) -> Result<Option<(NodeId, String)>, RpcError> {
     let helper = app.store.agent(id).map_err(internal)?;
     let in_words = |helper: Agent| {
-        let (name, minutes) = (in_quotes(&helper.description), silence.minutes());
+        let (name, minutes) = (in_quotes(&helper.description, MAX_NAME), silence.minutes());
         let text = format!(
             "Agent {id}{name} still runs and has given no sign for at least {minutes} minutes. \
              Call {RESULT} to see what it does."
@@ -599,7 +599,7 @@ pub(crate) fn silence_in_words(
 }
 
 fn end_in_words(helper: &Agent) -> String {
-    let name = in_quotes(&helper.description);
+    let name = in_quotes(&helper.description, MAX_NAME);
     let how = match helper.status {
         AgentStatus::Done => "is done",
         AgentStatus::Failed => "has failed",

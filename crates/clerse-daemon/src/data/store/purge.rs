@@ -10,7 +10,7 @@ use std::collections::HashMap;
 mod notes;
 mod now;
 mod sessions;
-use notes::forget_who_wrote;
+use notes::{forget_folder_notes, forget_who_wrote};
 use sessions::list_sessions;
 pub(crate) use sessions::{ListedSession, SessionsOfTheChat};
 pub(super) use sessions::{sessions_of_unanswered_branches, sessions_of_waiting_wipes};
@@ -318,12 +318,14 @@ fn erase_asides(tx: &Connection) -> DbResult<Vec<AsideId>> {
 #[derive(Debug)]
 pub(crate) struct Erased {
     pub rewritten_cards: Vec<ViewId>,
+    pub inboxes: Vec<NodeId>,
 }
 
 struct Gone {
     nodes: Vec<NodeId>,
     asides: Vec<AsideId>,
     rewritten_cards: Vec<ViewId>,
+    inboxes: Vec<NodeId>,
     sessions: SessionsOfTheChat,
 }
 
@@ -394,6 +396,7 @@ impl Store {
         wiped.extend(gone.asides);
         Ok(Some(Erased {
             rewritten_cards: gone.rewritten_cards,
+            inboxes: gone.inboxes,
         }))
     }
 
@@ -408,6 +411,7 @@ impl Store {
             None => SessionsOfTheChat::default(),
         };
         forget_who_wrote(tx)?;
+        let inboxes = forget_folder_notes(tx)?;
         tx.execute(GATHER_WIPED_CARDS, [head])?;
         tx.execute(GATHER_FIGURES, [])?;
         tx.execute(DELETE_EVENTS, [])?;
@@ -447,6 +451,7 @@ impl Store {
             nodes,
             asides,
             rewritten_cards,
+            inboxes,
             sessions,
         })
     }
