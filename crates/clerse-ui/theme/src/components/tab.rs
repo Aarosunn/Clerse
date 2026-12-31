@@ -345,29 +345,10 @@ pub(super) fn status_pill(pill: Pill, word: &str, size: PillSize) -> Div {
         .justify_center();
     let dot = div().flex_none().size(u(d)).bg(color(mark));
     let mark: AnyElement = match pill {
-        Pill::Live => (slot.child(
-            motion::pulse_live(motion::BREATH, move |bounds, t, window, _| {
-                let b = motion::breath(t);
-                let fill = color(mark).opacity(1. - 0.65 * b);
-                motion::paint_dot(window, bounds, bounds.size.width * (1. - 0.3 * b), fill);
-            })
-            .size_full(),
-        ))
-        .into_any_element(),
+        Pill::Live => (slot.child(breathing_dot(color(mark)))).into_any_element(),
         Pill::Waiting if on_cursor => slot.child(dot.rounded_full()).into_any_element(),
-        Pill::Waiting => (slot.child(
-            motion::pulse_live(motion::PING, move |bounds, t, window, _| {
-                let p = (t / 0.7).min(1.);
-                let k = bounds.size.width / (d + 10.);
-                let ring = color_a(PILL_WAITING_RING_A);
-                let faded = ring.opacity(1. - p);
-                motion::paint_dot(window, bounds, k * (d + 10. * p), faded);
-                motion::paint_dot(window, bounds, k * d, color(mark));
-            })
-            .absolute()
-            .inset(u(-5.)),
-        ))
-        .into_any_element(),
+        Pill::Waiting => (slot.child(ringing_dot(d, color(mark), color_a(PILL_WAITING_RING_A))))
+            .into_any_element(),
         Pill::Failed => slot.child(dot.rounded_full()).into_any_element(),
         Pill::Stopped => slot.child(dot.rounded(u(1.5))).into_any_element(),
     };

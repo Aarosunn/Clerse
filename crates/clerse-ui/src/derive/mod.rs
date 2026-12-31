@@ -297,6 +297,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
             views_lit: false,
             zoom_percent: ui.zoom_percent,
             inbox: model.waiting_count() as u32,
+            numbers: numbers::numbers(model),
             minimap: ui.minimap,
             sample_data: false,
             focus: false,
@@ -1078,6 +1079,7 @@ mod lacks;
 mod limit;
 #[cfg(test)]
 mod moved_tests;
+mod numbers;
 mod parse_cache;
 mod quiet;
 mod repos;

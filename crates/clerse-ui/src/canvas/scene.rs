@@ -18,6 +18,7 @@ pub struct Scene {
     pub views_lit: bool,
     pub zoom_percent: u32,
     pub inbox: u32,
+    pub numbers: Vec<clerse_theme::components::RailChat>,
     pub minimap: bool,
     pub sample_data: bool,
     pub focus: bool,

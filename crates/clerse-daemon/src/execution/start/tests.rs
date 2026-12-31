@@ -1,5 +1,5 @@
 use super::*;
-use crate::data::store::{AccountRow, NewMessage, Starts, Taken};
+use crate::data::store::{AccountRow, Count, NewMessage, Starts, Taken};
 use crate::drivers::event::BackgroundLine;
 use crate::drivers::{Origin, Purpose};
 use crate::features::attachments::new_attachment;
@@ -65,7 +65,7 @@ fn a_send_a_saved_prompt_and_a_retry_are_words_of_the_user() {
             head: 1,
             id: 1,
             along: vec![],
-            counts: false,
+            counts: Count::Anew,
         };
         let asked = Request {
             words: Words::Message("theirs".into(), Written { by, taken }),
@@ -1237,12 +1237,13 @@ async fn what_the_terminal_said_changes_neither_whose_turn_it_is_nor_the_picks()
             goes_along: false,
             options: &TurnOptions::default(),
             attach: &[],
+            schedule: None,
         };
         let taken = Taken {
             head,
             id: app.store.add_message(&report).unwrap(),
             along: vec![],
-            counts: false,
+            counts: Count::Anew,
         };
         let started = message::start_message_turn(&app, taken).unwrap();
         let sent = (app.store.get_node(started.user_node.id).unwrap().unwrap()).content;

@@ -3,10 +3,10 @@ use crate::app::workbench::GLIDES;
 use clerse_protocol::TurnStarted;
 
 const SWAPPED: [(NodeId, u8); 5] = [(1, 2), (20, 1), (30, 0), (40, 3), (50, 4)];
-const START: f64 = 10_000.;
-const CLOCK: f64 = 360.;
+pub(super) const START: f64 = 10_000.;
+pub(super) const CLOCK: f64 = 360.;
 
-fn part(ms: f64) -> f32 {
+pub(super) fn part(ms: f64) -> f32 {
     let t = (ms / CLOCK).clamp(0., 1.) as f32;
     if t < 0.5 {
         4. * t.powi(3)
@@ -15,11 +15,11 @@ fn part(ms: f64) -> f32 {
     }
 }
 
-fn mix(from: f32, to: f32, e: f32) -> f32 {
+pub(super) fn mix(from: f32, to: f32, e: f32) -> f32 {
     from + (to - from) * e
 }
 
-fn at(wb: &Entity<Workbench>, cx: &mut VisualTestContext, ms: f64) {
+pub(super) fn at(wb: &Entity<Workbench>, cx: &mut VisualTestContext, ms: f64) {
     wb.update(cx, |t, _| t.frozen_ms = Some(START + ms));
     draw(cx);
 }
@@ -54,7 +54,7 @@ fn chat_30(cx: View) -> (f32, f32) {
     seen(cx, "win-30").expect("the chat is in view")
 }
 
-fn view(wb: &Entity<Workbench>, cx: View) -> (f32, f32) {
+pub(super) fn view(wb: &Entity<Workbench>, cx: View) -> (f32, f32) {
     let c = wb.read_with(cx, |t, _| t.drawn_camera());
     (c.pan.x, c.pan.y)
 }
@@ -443,6 +443,7 @@ fn a_new_chat_shows_in_the_middle_and_the_view_goes_straight_to_it(cx: &mut Test
     clerse_theme::motion::force_on();
     let four = [(1, 0), (20, 1), (30, 2), (40, 3)];
     let (wb, cx) = chats(cx, LARGE, &four);
+    wb.update(cx, |t, cx| t.pan_by(-600., 0., cx));
     GLIDES.set(true);
     advance_chats(cx, 3.);
     at(&wb, cx, 0.);

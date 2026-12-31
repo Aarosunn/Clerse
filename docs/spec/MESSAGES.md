@@ -56,7 +56,7 @@ So the doors stop the obvious and the accidental way, and text that talks an age
 
 ## What agents can do
 
-One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `clerse-daemon agent-tools`, which passes lines to the agents' socket. Claude gets it by `--mcp-config`, Codex in its thread settings, Antigravity in `session/new` (not built). A program to be called from the shell would work everywhere too, but then every shell command could use the key, and each call would be judged as a command.
+One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `clerse-daemon agent-tools`, which passes lines to the agents' socket. Claude gets it by `--mcp-config`, Codex in its thread settings, Antigravity in `session/new`, `session/resume` and `session/fork`; no real Antigravity has run it yet (DRIVERS.md §9). A program to be called from the shell would work everywhere too, but then every shell command could use the key, and each call would be judged as a command.
 
 | Action | Tools | Switch (`global/…`) |
 |---|---|---|
@@ -96,7 +96,7 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 - **Receiving can be off per chat.** Then a new message from another chat is refused, and its sender told. The user's own and Clerse's notes still come.
 - **A message approves nothing.** The door it came through has no approvals. The model is told in a note beside it who wrote it and that it is not the user. A reply to another chat's message runs in Auto even if the chat is in Bypass: else a chat could borrow the rights of another. So does what Clerse itself sends there afterwards (a note, the end of a command), until the user speaks again. The app says so at that reply ("in Auto: written by another chat"), or it looks like a fault. Rules of "always allow" in the receiver's folder do hold.
 - **A command in it is only words.** `/clear`, `/compact` or a skill that another chat wrote is not run: a sentence that it is not from the user stands before the text in what the CLI gets, also when it is sent again. An `@path` in it brings no file along: Claude reads such a file by itself, without a card, but only for a path in the last text block, so the text goes in a block before that one (`PromptText`, DRIVERS.md §4.5). With Codex and Antigravity an `@path` is not tested; they get one text, as before. The stored text stays as it was written.
-- **In an archived chat or folder** the user's own messages go as ever; the others wait until it is back.
+- **In an archived chat or folder** the user's own messages go as ever; the others, and those of a schedule, wait until it is back.
 - **The user's words are never changed.** What Clerse adds goes beside them as a note, marked as Clerse's.
 
 **Notes.** A note is stored as a message of `clerse`, with a key that says what it is about (`helper:12:quiet:300`), unique per chat: so it is sent once, also over a restart. Those that a command is silent or that another chat edits the same folder only go along with the next turn; the others about helpers and commands start a reply. The app does not draw notes in the normal chat; they can be looked up (`message.sent`).
@@ -122,10 +122,13 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 ## Schedules (ADR 0041)
 
 A schedule is a message of the user with a time: once, repeating, or when an account's limit resets. When it is due it goes into the inbox like any other.
-- Missed because the daemon did not run: marked `missed`, and nothing is sent until the user says so. A repeating one is missed once, however often it was due, and goes on at its next time.
+- Repeating: every day, on weekdays or on one day of the week at a time of day, or every so many whole hours. A time of day keeps the time zone it was set in, also when the computer moves to another. An hour that the clocks skip comes later that day, one that comes twice counts once. Hours are counted from when it was set, so one that was late does not shift the next.
+- Missed because the daemon did not run, or because the computer slept until more than 5 minutes after: marked `missed`, and nothing is sent until the user says so (`schedule.send`, or delete). A repeating one is missed once, however often it was due, and goes on at its next time; the mark goes with its next message.
+- The message and the next time are stored in one transaction. When the clock is set back, nothing is sent again.
+- In a deleted, wiped or archived chat, or an archived folder, nothing becomes due; once it is back, what is more than 5 minutes late is missed. `/clear` keeps them. In an archived chat or folder one that already waits in the inbox stays there too, unlike the user's other messages.
 - Due while the inbox is paused or the chat busy: it waits there like any message and is shown as waiting, not as `missed`.
 - Repeating never piles up: while its last message still waits, the next one is left out.
-- It counts as the user's words, but does not start the count of 10 anew: nobody was there.
+- It counts as the user's words, but neither starts the count of 10 anew nor opens a paused inbox: nobody was there. It goes to the account, model and effort of the chat's last message.
 - "When my limit resets" takes the time the CLI reported and looks again then; if the limit still holds, it waits for the new time.
 
 ## The canvas (ADR 0043)
@@ -187,6 +190,7 @@ All `global`, `null` = default, checked by `settings.set`.
 | The note to two chats that edit the same folder | built |
 | The notes about a helper or command that says nothing, and `quiet_since` | built; the app says "No sign for 20 minutes" at the helper or command, with a Stop |
 | The word above a reply that a note about a helper started ("Helper Tests is done") | built; the app reads it from the note's own text, a text it does not know is "A note from Clerse" |
+| Schedules: once and repeating (`schedule.*`) | built; the app does not show them yet. "When my limit resets" is designed |
 | Everything else on this page | designed |
 
 Not planned here: remote control, messages into a running reply, questions answered by a copy of a chat.

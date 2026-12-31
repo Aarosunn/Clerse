@@ -31,6 +31,30 @@ These variables only reach a daemon that the window starts. If one is already ru
 
 `dev/scripts/real/` runs the real CLI and spends quota. Read [`CLAUDE.md`](../CLAUDE.md) (Hard rules) first.
 
+## Which Linux systems
+
+A program starts only where glibc is at least as new as the one it needs, and where its libraries are. The oldest system we aim at is Ubuntu 22.04, with glibc 2.35. After a release build:
+
+```sh
+dev/packaging/needs.sh --at-most 2.35 .target/release/clerse .target/release/clerse-daemon
+```
+
+It says for each program which glibc it needs. It exits with 1 when that is newer than 2.35 or when the program links a library that the script does not list, and with 2 when it cannot check. A build on a system with a newer glibc may well be refused. A build on Ubuntu 24.04 was not tried.
+
+The list is `ALLOWED_LIBS` in the script. The app also loads `libvulkan.so.1` and `libwayland-client.so.0` while it runs, so the script does not see these two. The packages for the list and for them, on x86_64, as the package managers named them in December 2026:
+
+| Libraries | Debian 13, Ubuntu 24.04 | Fedora 45 | openSUSE Tumbleweed |
+|---|---|---|---|
+| `libc.so.6`, `libm.so.6`, `ld-linux-x86-64.so.2` | `libc6` | `glibc` | `glibc` |
+| `libgcc_s.so.1` | `libgcc-s1` | `libgcc` | `libgcc_s1` |
+| `libxcb.so.1` | `libxcb1` | `libxcb` | `libxcb1` |
+| `libxkbcommon.so.0` | `libxkbcommon0` | `libxkbcommon` | `libxkbcommon0` |
+| `libxkbcommon-x11.so.0` | `libxkbcommon-x11-0` | `libxkbcommon-x11` | `libxkbcommon-x11-0` |
+| `libvulkan.so.1` | `libvulkan1` | `vulkan-loader` | `libvulkan1` |
+| `libwayland-client.so.0` | `libwayland-client0` | `libwayland-client` | `libwayland-client0` |
+
+The window also needs a Vulkan driver for the graphics chip, which this table does not cover.
+
 ## How the CLIs are run
 
 - Claude: `claude -p` with stream-json input and output; a branch is `--resume … --fork-session`. Codex: `codex app-server`. Antigravity: `agy acp`. Details: [DRIVERS.md](spec/DRIVERS.md).
@@ -47,10 +71,11 @@ On 25 Dec 2026 a test of new drawing code hung the laptop's Intel chip, and the 
 - **Known build:** its drawing library is `crates/vendor/gpui` (0.2.2) over blade-graphics 0.7, the released one or our copy in `crates/vendor/blade-graphics` (`gpu_known` looks for both in the binary). It draws on the chip the laptop booted on. A build with gpui 0.3 is never a known build: it draws through wgpu.
 - **Any other build is new**, by the sha256 of `clerse`. In this order:
   1. `dev/scripts/tools/perf.sh --cpu <out.json>` has to pass: each scenario twice on lavapipe with no chip in reach, once with all checks on (`CLERSE_GPU_CHECKS` and the Vulkan validation layer: installed, in `.runs/vulkan-layers/`, or where `VK_ADD_LAYER_PATH` says), once with the shaders that would go to a chip.
-  2. From then on only the NVIDIA chip is in its reach, because the desktop draws on the Intel one.
+  2. From then on only the NVIDIA chip is in its reach (until step 4), because the desktop draws on the Intel one.
   3. Its first run there needs `--gpu-i-am-here` (`perf.sh`, `shot.sh`): a person at the laptop, never a script or an agent.
+  4. After that `perf.sh --intel` may draw on the Intel chip alone. The first run there needs `--intel-i-am-here`, by a person too.
 - **A hung chip stops everything:** before and after each run the kernel log of this boot is searched. After a hit nothing starts until the laptop is restarted; the log is kept in `~/.cache/clerse-gpu-guard/`. A log that cannot be read stops it too.
-- **The guards are the owner's: only he loosens them.** A change that lets more through (`gpu_known`, the refusals, the list of kernel messages, who may pass `--gpu-i-am-here`) needs his yes first, and the commit message says so in its first line.
+- **The guards are the owner's: only he loosens them.** A change that lets more through (`gpu_known`, the refusals, the list of kernel messages, who may pass `--gpu-i-am-here` or `--intel-i-am-here`) needs his yes first, and the commit message says so in its first line.
 - `sway_start ... none` is for finished apps of others: only the kernel log is watched.
 
 `dev/scripts/test/gpu-guard.sh` checks all this without a chip. Not guarded: `tools/observe.sh` and `just run`, which open the app on your own desktop.

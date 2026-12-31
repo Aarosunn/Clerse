@@ -46,6 +46,8 @@ pub struct ChatMessage {
     pub created_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sent_as: Option<NodeId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule_id: Option<ScheduleId>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,6 +159,7 @@ mod tests {
             goes_along: false,
             created_at: 9,
             sent_as: None,
+            schedule_id: Some(7),
         };
         let inbox = ChatInbox {
             node_id: 3,
@@ -172,7 +175,7 @@ mod tests {
             json!({"event": "chat_inbox_updated", "inbox": {"node_id": 3, "project_id": 1,
                 "receives": true, "paused": "failed", "error": "no more today", "in_row": 2,
                 "waiting": [{"id": 5, "node_id": 3, "writer": "chat", "chat": 4, "reply": 6,
-                    "state": "waiting", "text": "look", "created_at": 9}]}}),
+                    "state": "waiting", "text": "look", "created_at": 9, "schedule_id": 7}]}}),
         );
         let content = NodeContent {
             written_by: Some(by),

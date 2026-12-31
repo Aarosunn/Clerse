@@ -36,7 +36,7 @@ fn gap(says: &str) -> DiffLine {
     DiffLine {
         number: None,
         new_number: None,
-        text: format!("\u{22ef} {says}"),
+        text: format!("\u{2026} {says}"),
         kind: DiffKind::Gap,
     }
 }
@@ -255,19 +255,32 @@ pub(crate) fn attachment_window<'a>(
 /// The lines of a Read's result and the number the first one has. Claude numbers them itself (a
 /// number, then a tab: `dev/fixtures/claude`); a line without one stays as it is.
 fn read_lines(result: &str) -> (u32, Vec<String>) {
-    let split = |l: &str| -> Option<(u32, String)> {
-        let rest = l.trim_start();
-        let digits = rest.find(|c: char| !c.is_ascii_digit())?;
-        let n = rest[..digits].parse().ok()?;
-        let body = rest[digits..].strip_prefix('\t')?;
-        Some((n, body.to_string()))
-    };
     let first = result.lines().find(|l| !l.trim().is_empty());
-    let Some((first, _)) = first.and_then(split) else {
+    let Some((first, _)) = first.and_then(numbered_line) else {
         return (1, result.lines().map(str::to_string).collect());
     };
-    let body = |l: &str| split(l).map_or_else(|| l.to_string(), |(_, b)| b);
+    let body = |l: &str| numbered_line(l).map_or(l, |(_, b)| b).to_string();
     (first, result.lines().map(body).collect())
+}
+
+fn numbered_line(line: &str) -> Option<(u32, &str)> {
+    let rest = line.trim_start();
+    let digits = rest.find(|c: char| !c.is_ascii_digit())?;
+    let n = rest[..digits].parse().ok()?;
+    Some((n, rest[digits..].strip_prefix('\t')?))
+}
+
+pub(crate) fn is_whole_file(read: &str, text: &str) -> bool {
+    let without_number = |(n, line)| {
+        let (number, line) = numbered_line(line)?;
+        (number == n).then_some(line)
+    };
+    let numbered: Option<Vec<&str>> = (1..).zip(read.lines()).map(without_number).collect();
+    let is_numbered_text = |mut lines: Vec<&str>| {
+        lines.pop_if(|after_the_last_break| after_the_last_break.is_empty());
+        lines.into_iter().eq(text.lines())
+    };
+    read.lines().eq(text.lines()) || numbered.is_some_and(is_numbered_text)
 }
 
 pub(crate) fn attach_kind(tool: ToolKind) -> Option<WinKind> {
@@ -377,12 +390,12 @@ mod tests {
         assert_eq!(
             got,
             [
-                (None, None, Gap, "\u{22ef} 1 unchanged line"),
+                (None, None, Gap, "\u{2026} 1 unchanged line"),
                 (Some(2), Some(2), Context, "a"),
                 (Some(3), None, Removed, "b"),
                 (Some(3), None, Added, "c"),
                 (Some(4), None, Added, "d"),
-                (None, None, Gap, "\u{22ef} 16 unchanged lines"),
+                (None, None, Gap, "\u{2026} 16 unchanged lines"),
                 (Some(20), None, Removed, "e"),
             ]
         );
@@ -420,7 +433,7 @@ mod tests {
                 (Some(1), "a"),
                 (Some(1), "b"),
                 (Some(2), "c"),
-                (None, "\u{22ef} 2 unchanged lines"),
+                (None, "\u{2026} 2 unchanged lines"),
                 (Some(5), "d"),
                 (Some(5), "e"),
             ]
@@ -489,6 +502,18 @@ mod tests {
             read_lines(plain),
             (1, vec!["File is empty".into(), "1\tx".into()])
         );
+    }
+
+    #[test]
+    fn only_a_read_of_all_its_lines_gave_the_whole_file() {
+        for read in ["1\ta\n2\tb\n3\t", "1\ta\n2\tb", "a\nb\n"] {
+            assert!(is_whole_file(read, "a\nb\n"), "{read:?}");
+            assert!(is_whole_file(read, "a\nb"), "{read:?}");
+            assert!(!is_whole_file(read, "a\nb\n\n"), "{read:?}");
+            assert!(!is_whole_file(read, "a"), "{read:?}");
+        }
+        assert!(!is_whole_file("2\tb", "b"), "from its second line on");
+        assert!(!is_whole_file("1\ta\n3\tc", "a\nc"));
     }
 
     #[test]

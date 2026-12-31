@@ -16,6 +16,7 @@ impl Workbench {
         if self.on_canvas() {
             self.follow(c);
             self.fit_section(c, cx);
+            self.fit_chat_gone_to(c, cx);
             self.restore_camera(c);
             if self.live_ref().is_some_and(|l| l.dirty) {
                 window.request_animation_frame();
@@ -171,6 +172,7 @@ impl Workbench {
             offline,
             logo_turn: self.logo_turn,
             drawer,
+            chats: self.scene.numbers.clone(),
             live,
         };
         let frame = frame.overlay(self.parts.rail.show(rail, chrome::rail, cx));

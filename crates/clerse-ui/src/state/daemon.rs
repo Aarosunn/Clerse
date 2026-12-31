@@ -868,6 +868,13 @@ impl Model {
             }
             return vec![];
         }
+        if result.is_err()
+            && self.takes_a_chat_for_a_branch(call)
+            && let Some(what) = refused
+        {
+            self.status = format!("cannot {what}: {}", super::chats::NOW_A_CHAT);
+            return vec![];
+        }
         let value = match result {
             Ok(v) => v,
             Err(e)
@@ -1979,7 +1986,8 @@ impl Model {
             wiped @ Event::ChatWiped { .. } => self.chat_wiped(wiped),
             Event::ContextUsage { .. }
             | Event::SavedPromptsUpdated { .. }
-            | Event::ChatInboxUpdated { .. } => {}
+            | Event::ChatInboxUpdated { .. }
+            | Event::SchedulesUpdated { .. } => {}
             Event::ChatReposUpdated { chat } => self.repos_changed(chat),
             Event::CanvasChatsUpdated { canvas } => {
                 self.ask_for_unknown_chats(&canvas);

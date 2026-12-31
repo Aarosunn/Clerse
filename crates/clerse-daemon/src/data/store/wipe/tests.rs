@@ -1,10 +1,11 @@
 use super::super::{
-    AccountRow, Along, FirstRepos, NewMessage, Starts, attempts, clear, nodes, path, views,
+    AccountRow, Along, FirstRepos, NewMessage, NewSchedule, Starts, attempts, clear, nodes, path,
+    views,
 };
 use super::*;
 use clerse_protocol::{
     Agent, CanvasChat, CanvasLayout, Driver, ItemState, Node, PermissionMode, PlanTask, ProjectId,
-    Shell, ToolCall, TurnOptions, View, ViewKind, ViewPlace, ViewState, Writer, WrittenBy,
+    Shell, ToolCall, TurnOptions, View, ViewKind, ViewPlace, ViewState, When, Writer, WrittenBy,
 };
 use proptest::prelude::*;
 use rusqlite::types::Value as Sql;
@@ -284,6 +285,17 @@ impl World {
     }
 }
 
+fn schedule(s: &Store, head: NodeId) {
+    let new = NewSchedule {
+        head,
+        text: "later",
+        when: &When::Once { at: AT },
+        zone: None,
+        next_at: AT,
+    };
+    s.add_schedule(&new).unwrap();
+}
+
 fn world() -> World {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("canvas.db");
@@ -389,8 +401,10 @@ fn world() -> World {
         goes_along: false,
         options: &options,
         attach: &[],
+        schedule: None,
     };
     let waiting = s.add_message(&message(chat, owner, None, None)).unwrap();
+    schedule(&s, chat);
     let from_chat = message(second, Writer::Chat, Some(chat), Some(last_reply));
     s.add_message(&from_chat).unwrap();
     s.set_inbox_receives(chat, false).unwrap();
@@ -970,7 +984,7 @@ fn a_clear_binds_no_card_of_a_branch_that_was_not_wiped() {
 #[test]
 fn a_used_heir_refuses_and_changes_nothing() {
     type Use = fn(&World, NodeId);
-    let uses: [(Used, &str, Use); 13] = [
+    let uses: [(Used, &str, Use); 14] = [
         (Used::WipedAgain, "wiped again", |w, heir| {
             w.wipe(heir);
         }),
@@ -994,8 +1008,12 @@ fn a_used_heir_refuses_and_changes_nothing() {
                 goes_along: true,
                 options: &options,
                 attach: &[],
+                schedule: None,
             };
             w.s.add_message(&new).unwrap();
+        }),
+        (Used::Schedule, "a message with a time", |w, heir| {
+            schedule(&w.s, heir);
         }),
         (Used::Cleared, "cleared", |w, heir| {
             w.s.clear_window(heir, 2, &[], &[], AT).unwrap();
@@ -1413,6 +1431,10 @@ fn a_refused_undo_says_why_in_one_sentence() {
             Used::WaitingMessage,
             "a message waits in the new chat in its window",
         ),
+        (
+            Used::Schedule,
+            "the new chat in its window has a message with a time",
+        ),
         (Used::Cleared, "the new chat in its window was cleared"),
         (Used::Title, "the new chat in its window has a title"),
         (
@@ -1466,7 +1488,7 @@ enum AtAWipe {
 
 use AtAWipe::*;
 
-const COLUMNS: [(&str, AtAWipe); 34] = [
+const COLUMNS: [(&str, AtAWipe); 35] = [
     ("agents.chat_id", IsCutLoose),
     ("agents.child_node_id", StaysWithTheOldChat),
     ("agents.parent_node_id", StaysWithTheOldChat),
@@ -1483,6 +1505,7 @@ const COLUMNS: [(&str, AtAWipe); 34] = [
     ("nodes.resend_of", StaysWithTheOldChat),
     ("plans.node_id", StaysWithTheOldChat),
     ("saved_prompts.window_head", StaysWithTheOldChat),
+    ("schedules.window_head", StaysWithTheOldChat),
     ("shells.chat_id", IsCutLoose),
     ("shells.parent_node_id", StaysWithTheOldChat),
     ("tool_outputs.node_id", StaysWithTheOldChat),
@@ -1503,7 +1526,7 @@ const COLUMNS: [(&str, AtAWipe); 34] = [
     ("messages.from_reply", StaysWithTheOldChat),
 ];
 
-const REFERENCES: usize = 30;
+const REFERENCES: usize = 31;
 
 const OTHER_PLACES: [(&str, AtAWipe, &str); 10] = [
     (

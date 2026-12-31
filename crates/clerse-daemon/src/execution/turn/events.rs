@@ -119,8 +119,17 @@ impl Turn {
     }
 
     fn tool_start(&mut self, tool: ToolStart) {
-        let permission = self.early_permission(&tool.id);
         let ours = agent_tools::acting_tool_of(&tool.name);
+        if reply::tool_again(&self.app, &mut self.node, &tool) {
+            if let Some(calls) = &self.calls {
+                match ours {
+                    Some(ours) => calls.made_with(&tool.id, ours, &tool.input),
+                    None => calls.ended(&tool.id),
+                }
+            }
+            return self.follow();
+        }
+        let permission = self.early_permission(&tool.id);
         let shown = (ours.is_some() || tool.kind == ToolKind::Agent)
             .then(|| (tool.id.clone(), tool.input.clone()));
         reply::start_tool(&self.app, &mut self.node, tool, permission);
