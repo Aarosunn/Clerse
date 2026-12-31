@@ -1,0 +1,207 @@
+use super::numbers::{button, event};
+use super::*;
+use gpui::{Bounds, ScrollDelta, ScrollEvent};
+
+const NAMES: [(NodeId, &str); 5] = [
+    (1, "Stay signed in"),
+    (20, "Faster search"),
+    (30, "New landing page"),
+    (40, "Offline mode"),
+    (50, "Fix the docs"),
+];
+
+type Shown<'a> = (Entity<Workbench>, &'a mut VisualTestContext);
+
+fn named(cx: &mut TestAppContext) -> Shown<'_> {
+    let (wb, cx) = five(cx, LARGE);
+    for (id, name) in NAMES {
+        renamed(&wb, cx, id, name);
+    }
+    (wb, cx)
+}
+
+fn renamed(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: NodeId, name: &str) {
+    let mut node = said(id, None, Role::User, "a chat");
+    node.content.title = Some(name.into());
+    event(wb, cx, Event::NodeUpdated { node });
+}
+
+fn wait(cx: &mut VisualTestContext, ms: u64) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(ms));
+    draw(cx);
+}
+
+fn settle(cx: &mut VisualTestContext) {
+    draw(cx);
+    wait(cx, 300);
+    wait(cx, 300);
+}
+
+fn popup(cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+    cx.debug_bounds("rail-popup")
+}
+
+fn says(cx: &mut VisualTestContext) -> Vec<&'static str> {
+    let shown = |cx: &mut VisualTestContext, name: &str| {
+        cx.debug_bounds(sel(format!("bulge-name-{name}"))).is_some()
+    };
+    (NAMES.iter().map(|n| n.1))
+        .filter(|name| shown(cx, name))
+        .collect()
+}
+
+fn mouse_to(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.run_until_parked();
+    draw(cx);
+}
+
+fn hovers(cx: &mut VisualTestContext, number: u8) -> Pixels {
+    let at = button(cx, number).expect("its number is in the bar");
+    mouse_to(cx, at.center());
+    settle(cx);
+    at.center().y
+}
+
+fn away(cx: &mut VisualTestContext) {
+    mouse_to(cx, point(px(700.), px(500.)));
+}
+
+#[gpui::test]
+fn hovering_a_number_shows_name_and_repository_and_glides_to_the_next(cx: &mut TestAppContext) {
+    clerse_theme::motion::force_on();
+    clerse_theme::motion::desktop_asks(false);
+    let (wb, cx) = named(cx);
+    let repo = wb.read_with(cx, |t, _| {
+        let model = &t.live_ref().unwrap().model;
+        model.current_project().unwrap().name.clone()
+    });
+    assert_eq!(popup(cx), None);
+
+    let second = hovers(cx, 2);
+    assert_eq!(says(cx), ["Faster search"]);
+    let note = sel(format!("bulge-note-{repo}"));
+    assert!(cx.debug_bounds(note).is_some(), "{repo}");
+    let at = popup(cx).expect("it is out");
+    assert_eq!((at.left() + px(12.), at.center().y), (px(64.), second));
+
+    let fourth = button(cx, 4).unwrap().center();
+    mouse_to(cx, fourth);
+    wait(cx, 60);
+    let on_the_way = popup(cx).unwrap().center().y;
+    assert!(second < on_the_way && on_the_way < fourth.y, "{on_the_way}");
+    settle(cx);
+    assert_eq!(says(cx), ["Offline mode"]);
+    assert_eq!(popup(cx).unwrap().center().y, fourth.y);
+}
+
+#[gpui::test]
+fn the_popup_closes_80_ms_after_the_mouse_left_and_not_on_the_way_into_it(cx: &mut TestAppContext) {
+    clerse_theme::motion::force_on();
+    clerse_theme::motion::desktop_asks(false);
+    let (_wb, cx) = named(cx);
+    let row = hovers(cx, 2);
+    let full = popup(cx).unwrap().size.width;
+
+    mouse_to(cx, point(px(58.), row));
+    wait(cx, 60);
+    mouse_to(cx, point(px(100.), row));
+    wait(cx, 500);
+    assert_eq!(popup(cx).map(|b| b.size.width), Some(full), "in the popup");
+
+    away(cx);
+    wait(cx, 79);
+    assert_eq!(popup(cx).map(|b| b.size.width), Some(full), "79 ms after");
+    wait(cx, 2);
+    wait(cx, 90);
+    let going = popup(cx).expect("it goes back into the bar").size.width;
+    assert!(going < full, "{going:?} of {full:?}");
+    settle(cx);
+    assert_eq!(popup(cx), None);
+}
+
+#[gpui::test]
+fn a_click_in_the_popup_goes_to_its_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = named(cx);
+    let row = hovers(cx, 4);
+    assert_eq!(in_view(&wb, cx), [1]);
+    let at = point(px(100.), row);
+    mouse_to(cx, at);
+    click(cx, at);
+    settle(cx);
+    assert_eq!(in_view(&wb, cx), [40]);
+}
+
+#[gpui::test]
+fn a_new_name_shows_at_once_and_a_chat_that_leaves_takes_its_popup(cx: &mut TestAppContext) {
+    let (wb, cx) = named(cx);
+    hovers(cx, 4);
+    renamed(&wb, cx, 40, "Fix the docs");
+    settle(cx);
+    assert_eq!(says(cx), ["Fix the docs"]);
+    let mut closed = said(40, None, Role::User, "a chat");
+    closed.content.off_canvas = true;
+    event(&wb, cx, Event::NodeUpdated { node: closed });
+    settle(cx);
+    assert_eq!(popup(cx), None);
+    renamed(&wb, cx, 40, "Offline mode");
+    settle(cx);
+    assert!(button(cx, 4).is_some(), "it is back");
+    assert_eq!(popup(cx), None, "and waits for the mouse");
+}
+
+#[gpui::test]
+fn the_wheel_over_the_popup_neither_moves_nor_zooms_the_canvas(cx: &mut TestAppContext) {
+    let (wb, cx) = named(cx);
+    let row = hovers(cx, 3);
+    let camera = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.camera);
+    let turns = |cx: &mut VisualTestContext, at, modifiers| {
+        cx.simulate_event(ScrollEvent {
+            position: at,
+            delta: ScrollDelta::Pixels(point(px(0.), px(40.))),
+            modifiers,
+            ..Default::default()
+        });
+        draw(cx);
+    };
+    let ctrl = Modifiers {
+        control: true,
+        ..Modifiers::default()
+    };
+    let over = point(px(100.), row);
+    mouse_to(cx, over);
+    let was = camera(cx);
+    turns(cx, over, Modifiers::default());
+    turns(cx, over, ctrl);
+    assert_eq!(camera(cx), was);
+
+    away(cx);
+    settle(cx);
+    turns(cx, over, ctrl);
+    assert_ne!(camera(cx), was, "without the popup it zooms there");
+}
+
+#[gpui::test]
+fn a_long_name_is_cut_and_the_popup_stays_in_the_narrowest_window(cx: &mut TestAppContext) {
+    let (wb, cx) = named(cx);
+    resize(cx, (crate::canvas::fit::MIN_W, crate::canvas::fit::MIN_H));
+    renamed(&wb, cx, 20, &"Ünlängst benannt ".repeat(20));
+    let row = hovers(cx, 2);
+    let at = popup(cx).expect("it is out");
+    assert!(at.right() <= px(crate::canvas::fit::MIN_W), "{at:?}");
+    assert!((at.center().y - row).abs() <= px(1.), "{at:?} {row:?}");
+}
+
+#[gpui::test]
+fn no_popup_shows_over_the_hub(cx: &mut TestAppContext) {
+    let (wb, cx) = named(cx);
+    hovers(cx, 2);
+    assert_eq!(says(cx), ["Faster search"]);
+    wb.update(cx, |t, cx| {
+        t.live_mut().unwrap().model.view = View::Menu;
+        cx.notify();
+    });
+    draw(cx);
+    assert_eq!(popup(cx), None);
+}

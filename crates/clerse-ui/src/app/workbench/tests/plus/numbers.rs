@@ -24,12 +24,12 @@ fn numbered(
     event(wb, cx, Event::CanvasChatsUpdated { canvas });
 }
 
-fn event(wb: &Entity<Workbench>, cx: &mut VisualTestContext, event: Event) {
+pub(super) fn event(wb: &Entity<Workbench>, cx: &mut VisualTestContext, event: Event) {
     incoming(wb, cx, Incoming::msg(ServerMsg::event(event)));
     draw(cx);
 }
 
-fn button(cx: &mut VisualTestContext, number: u8) -> Option<gpui::Bounds<Pixels>> {
+pub(super) fn button(cx: &mut VisualTestContext, number: u8) -> Option<gpui::Bounds<Pixels>> {
     cx.debug_bounds(sel(format!("rail-chat-{number}")))
 }
 
