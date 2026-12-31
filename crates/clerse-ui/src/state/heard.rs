@@ -265,7 +265,7 @@ impl Model {
         self.up_from(agent).map(|a| a.parent_node_id)
     }
 
-    fn up_from<'a>(
+    pub(super) fn up_from<'a>(
         &'a self,
         agent: &'a clerse_protocol::Agent,
     ) -> impl Iterator<Item = &'a clerse_protocol::Agent> {

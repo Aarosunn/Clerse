@@ -1113,6 +1113,33 @@ fn a_refusal_stands_above_the_box_that_asked(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn of_two_refusals_each_goes_when_its_reply_ends(cx: &mut TestAppContext) {
+    let (wb, cx, _) = listed(cx);
+    let reply_of = |chat: NodeId, status| {
+        let mut node = talk(chat, None, 300, "a reply")[1].clone();
+        node.status = status;
+        Event::NodeUpdated { node }
+    };
+    paste(cx, &[20, 40].map(session).join(" "));
+    draw(cx);
+    press(cx, "enter");
+    for chat in [20, 40] {
+        tell(&wb, cx, reply_of(chat, NodeStatus::Streaming));
+        assert_eq!(asked(&wb, cx), [wipe(chat)]);
+        busy(&wb, cx, &wipe(chat));
+    }
+    let [tidy, fix] = ["Tidy the tree", "Fix the parser"].map(|t| format!("\"{t}\": {BUSY}"));
+    assert_eq!(above_the_box(&wb, cx), says(&format!("{tidy} {fix}")));
+    tell(&wb, cx, reply_of(20, NodeStatus::Done));
+    assert_eq!(above_the_box(&wb, cx), says(&fix));
+    tell(&wb, cx, reply_of(40, NodeStatus::Done));
+    assert_eq!(above_the_box(&wb, cx), [""; 0], "and no row is lit");
+    assert_eq!(box_text(&wb, cx), "/wipe ");
+    press(cx, "enter");
+    assert_eq!(asked(&wb, cx), []);
+}
+
+#[gpui::test]
 fn the_others_keep_their_undo(cx: &mut TestAppContext) {
     let (wb, cx, mut daemon) = listed(cx);
     paste(cx, &[20, 30, 40].map(session).join(" "));

@@ -1,5 +1,5 @@
 use super::*;
-use crate::chat::slash::CLEAR;
+use crate::chat::slash::{CLEAR, CLEAR_BUSY, Work};
 use clerse_protocol::SessionElsewhere;
 use lost::Of;
 
@@ -926,7 +926,12 @@ impl Model {
                 if e.code == ErrorCode::Busy
                     && let Call::ChatClear { node_id } = call =>
             {
-                self.clear_busy = Some(*node_id);
+                let runs = self.still_works(*node_id, Work::Reply);
+                let said = Said {
+                    words: CLEAR_BUSY.into(),
+                    until_over: runs.then_some((*node_id, Work::Reply)),
+                };
+                self.clear_busy = Some((*node_id, said));
                 self.on_send_failed(call);
                 return vec![];
             }
