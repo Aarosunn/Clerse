@@ -350,6 +350,31 @@ async fn a_new_branch_and_a_side_question_are_off_and_leave_the_chat_connected()
 }
 
 #[tokio::test]
+async fn a_message_sent_again_leaves_no_older_process_connected() {
+    for is_first in [true, false] {
+        let (mut chat, reply) = Chat::connected().await;
+        let mut again = chat.root;
+        if !is_first {
+            chat.c.turn(reply, "and now?").await;
+            let nodes = chat.c.nodes(chat.project).await;
+            let asked = nodes.iter().find(|n| n.parent_id == Some(reply)).unwrap();
+            again = asked.id;
+        }
+        let params = json!({"node_id": again, "prompt": "in other words"});
+        let started = chat.c.call("turn.resend", params).await;
+        let newest = started["assistant_node"]["id"].as_i64().unwrap();
+        chat.c.finished(newest).await;
+        let state = chat.state_of(newest).await;
+        assert_eq!(state["state"], "lost", "first: {is_first}, {state}");
+        assert_eq!(state["for_good"], true);
+        until("the older process hears off", || {
+            chat.asked() == [json!(true), json!(false)]
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
 async fn wipe_clear_and_delete_switch_it_off_first() {
     for (method, more) in [
         ("chat.wipe", json!({})),
