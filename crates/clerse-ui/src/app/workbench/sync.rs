@@ -1015,7 +1015,12 @@ impl Workbench {
             true => Tone::Failed {
                 folder: l.model.folder_in_status().map(str::to_owned),
             },
-            false if l.model.says_who_left() || l.model.says_no_room() || l.model.says_wiped() => {
+            false
+                if l.model.says_who_left()
+                    || l.model.says_no_room()
+                    || l.model.says_wiped()
+                    || l.model.says_now_a_chat() =>
+            {
                 Tone::News
             }
             false => Tone::Said,
