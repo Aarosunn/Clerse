@@ -185,7 +185,8 @@ mkdir -p "$top" && : >"$top/version.txt" || exit 2
 trap 'stopped=1; [ -z "$child" ] || kill "$child" 2>/dev/null' TERM INT
 
 said=$(timeout 20 "$(live_programs)/clerse" --version 2>&1)
-if [[ $said =~ ^clerse\ [0-9]+\.[0-9]+ ]]; then line - version ok "$said"; else line - version fail "${said##*$'\n'}"; fi
+said=${said##*$'\n'}
+if [[ $said =~ ^clerse\ [0-9]+\.[0-9]+ ]]; then line - version ok "$said"; else line - version fail "$said"; fi
 tried=(version.txt)
 for display in wayland x11; do
   [ -z "$stopped" ] || break
