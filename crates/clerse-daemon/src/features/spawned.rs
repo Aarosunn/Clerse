@@ -1005,6 +1005,46 @@ pub(crate) mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_call_waits_for_its_own_line_before_it_takes_one_with_the_same_words() {
+        let calls = Calls::default();
+        calls.begin(7, &setup());
+        let to = |chat: i64| json!({"to": chat, "text": "is it done?"});
+        calls.made("three", SEND, &to(3));
+        let late = async {
+            pass(1).await;
+            calls.made("two", SEND, &to(2));
+        };
+        let two = to(2);
+        let (made, ()) = tokio::join!(calls.take(SEND, &two), late);
+        assert_eq!(made.unwrap().call, "two");
+        assert_eq!(calls.take(SEND, &to(3)).await.unwrap().call, "three");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_that_is_told_again_counts_once_with_its_last_input() {
+        let calls = Calls::default();
+        calls.begin(7, &setup());
+        let whole = json!({"to": 2, "text": "is it done?"});
+        calls.made("a", SEND, &json!({"to": 2}));
+        calls.made("a", SEND, &whole);
+        assert_eq!(calls.take(SEND, &whole).await.unwrap().input, whole);
+        calls.made("a", SEND, &whole);
+        assert!(calls.take(SEND, &whole).await.is_err(), "it was taken");
+        for (id, denied) in [("b", true), ("c", false)] {
+            calls.made(id, SEND, &json!({"to": 2}));
+            match denied {
+                true => {
+                    calls.asked(id, whole.clone(), None);
+                    calls.answered(id, false);
+                }
+                false => calls.ended(id),
+            }
+            calls.made(id, SEND, &whole);
+            assert!(calls.take(SEND, &whole).await.is_err(), "it is over");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_call_starts_only_what_the_user_said_yes_to() {
         let calls = Calls::default();
         let on = |account: i64| json!({"task": "count", "account": account});
