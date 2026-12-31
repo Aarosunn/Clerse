@@ -425,6 +425,120 @@ fn the_line_of_a_chat_that_left_goes_when_it_comes_back() {
     assert_eq!(m.status, "");
 }
 
+const BRANCH_LEFT: &str =
+    "\"Fix the login\" left the canvas. It is under Closed, behind the chat's name.";
+
+fn five_chats_with_branches() -> Model {
+    let mut m = five_chats();
+    m.upsert(node(11, Some(1), Role::Assistant));
+    for (id, title) in [(12, "Fix the login"), (14, "Write the docs")] {
+        let mut branch = super::super::tests::heads_branch(named(id, title));
+        branch.parent_id = Some(11);
+        m.upsert(branch);
+        m.upsert(node(id + 1, Some(id), Role::Assistant));
+    }
+    m
+}
+
+fn cut_loose(m: &mut Model, id: NodeId, off_canvas: bool) {
+    let mut node = m.nodes[m.index_of(id).unwrap()].clone();
+    node.parent_id = None;
+    node.content.docked = false;
+    node.content.detached_from = Some(1);
+    node.content.off_canvas = off_canvas;
+    m.apply(Event::NodeUpdated { node });
+}
+
+#[test]
+fn a_branch_that_a_clear_cuts_loose_on_a_full_canvas_is_named_with_its_place() {
+    let mut m = five_chats_with_branches();
+    cut_loose(&mut m, 12, false);
+    m.apply(Event::ChatCleared {
+        node_id: 1,
+        session_epoch: 1,
+    });
+    cut_loose(&mut m, 12, true);
+    m.apply(stand(&[1, 2, 3, 4, 5]));
+    assert_eq!(m.status, BRANCH_LEFT);
+    assert!(m.says_who_left() && !m.status_is_error());
+    assert_eq!(closed(&m), [12]);
+}
+
+#[test]
+fn branches_cut_loose_together_are_counted() {
+    let mut m = five_chats_with_branches();
+    for id in [12, 14] {
+        cut_loose(&mut m, id, true);
+    }
+    m.apply(stand(&[1, 2, 3, 4, 5]));
+    let said = "2 chats left the canvas. They are under Closed, behind the chat's name.";
+    assert_eq!(m.status, said);
+}
+
+#[test]
+fn a_branch_cut_loose_and_the_chat_that_left_for_another_are_counted_together() {
+    let mut m = five_chats_with_branches();
+    cut_loose(&mut m, 12, false);
+    cut_loose(&mut m, 14, true);
+    leaves(&mut m, 3);
+    m.apply(stand(&[12, 1, 2, 4, 5]));
+    let said = "2 chats left the canvas. They are under Closed, behind the chat's name.";
+    assert_eq!(m.status, said);
+}
+
+#[test]
+fn a_branch_that_finds_a_place_is_no_news_and_neither_is_closing_it_later() {
+    let mut m = five_chats_with_branches();
+    leaves(&mut m, 5);
+    m.apply(stand(&[1, 2, 3, 4]));
+    cut_loose(&mut m, 12, false);
+    m.apply(stand(&[12, 1, 2, 3, 4]));
+    assert_eq!(m.status, "");
+    leaves(&mut m, 12);
+    m.apply(stand(&[1, 2, 3, 4]));
+    assert_eq!(m.status, "", "the user closed it");
+}
+
+#[test]
+fn a_branch_that_no_window_showed_did_not_leave() {
+    let mut m = five_chats_with_branches();
+    let docked = m.index_of(12).unwrap();
+    m.nodes[docked].content.docked = true;
+    cut_loose(&mut m, 12, true);
+    m.apply(stand(&[1, 2, 3, 4, 5]));
+    assert_eq!(m.status, "", "it was minimised");
+
+    let mut m = five_chats_with_branches();
+    leaves(&mut m, 1);
+    m.apply(stand(&[2, 3, 4, 5]));
+    cut_loose(&mut m, 12, false);
+    cut_loose(&mut m, 12, true);
+    m.apply(stand(&[2, 3, 4, 5]));
+    assert_eq!(m.status, "", "its chat was closed");
+}
+
+#[test]
+fn a_branch_cut_loose_before_the_connection_broke_is_no_news_after_it() {
+    let mut m = five_chats_with_branches();
+    cut_loose(&mut m, 12, true);
+    m.on_disconnected("test");
+    m.on_connected();
+    m.on_response(&Call::ProjectList {}, Ok(json!(m.projects)));
+    m.status.clear();
+    m.apply(stand(&[1, 2, 3, 4, 5]));
+    m.apply(stand(&[1, 2, 3, 4, 5]));
+    assert_eq!(m.status, "");
+}
+
+#[test]
+fn an_error_stays_when_a_branch_leaves() {
+    let mut m = five_chats_with_branches();
+    m.set_error("it broke".into());
+    cut_loose(&mut m, 12, true);
+    m.apply(stand(&[1, 2, 3, 4, 5]));
+    assert_eq!(m.status, "it broke");
+}
+
 const SEVEN_CLOSED: &str = "7 more chats are under Closed, behind the chat's name.";
 
 fn opened(prefs: &std::path::Path, on: NodeId, closed: NodeId) -> Model {

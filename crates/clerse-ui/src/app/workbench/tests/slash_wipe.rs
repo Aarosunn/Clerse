@@ -592,6 +592,80 @@ fn a_wiped_branch_says_so_and_keeps_its_place(cx: &mut TestAppContext) {
     assert_eq!(line_in(&wb, cx, 9).as_deref(), Some(said));
 }
 
+pub(super) const BRANCH_LEFT: &str =
+    "\"text 3\" left the canvas. It is under Closed, behind the chat's name.";
+
+pub(super) fn branch_3_leaves(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    after: &mut Daemon,
+) {
+    after.chats.get_mut(&3).unwrap()[0].content.off_canvas = true;
+    let node = cut(3, 9, true);
+    tell(wb, cx, Event::NodeUpdated { node });
+    super::plus::stand(wb, cx, &[(9, 0)]);
+}
+
+fn wipes_chat_1_and_branch_3_leaves(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    daemon: &Daemon,
+) -> Daemon {
+    super::plus::stand(wb, cx, &[(1, 0)]);
+    enter(cx, "/wipe");
+    answer(wb, cx, &wipe(1), Ok(wiped_as(3, 9)));
+    let mut after = daemon.chat_1_wiped(9);
+    tell(wb, cx, after.event(3, (1, 9), false));
+    branch_3_leaves(wb, cx, &mut after);
+    after.answers(wb, cx);
+    asked(wb, cx);
+    after
+}
+
+#[gpui::test]
+fn a_wipe_that_sends_a_branch_off_the_canvas_says_both(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    wipes_chat_1_and_branch_3_leaves(&wb, cx, &daemon);
+    assert_eq!(line_in(&wb, cx, 9), Some(format!("{WIPED}\n{BRANCH_LEFT}")));
+}
+
+#[gpui::test]
+fn the_branch_that_left_is_said_no_more_once_a_chat_comes(cx: &mut TestAppContext) {
+    let (wb, cx, daemon) = family(cx);
+    wipes_chat_1_and_branch_3_leaves(&wb, cx, &daemon);
+    let node = cut(3, 9, false);
+    tell(&wb, cx, Event::NodeUpdated { node });
+    super::plus::stand(&wb, cx, &[(9, 0), (3, 1)]);
+    assert_eq!(line_in(&wb, cx, 9).as_deref(), Some(WIPED));
+}
+
+#[gpui::test]
+fn a_wipe_says_nothing_of_a_chat_that_left_before_it(cx: &mut TestAppContext) {
+    for another_line_came in [true, false] {
+        let (wb, cx, daemon) = family(cx);
+        super::plus::stand(&wb, cx, &[(1, 0), (20, 1)]);
+        let mut left = say(20, None, Role::User);
+        left.content.off_canvas = true;
+        tell(&wb, cx, Event::NodeUpdated { node: left });
+        tell(
+            &wb,
+            cx,
+            Event::NodeCreated {
+                node: say(21, None, Role::User),
+            },
+        );
+        super::plus::stand(&wb, cx, &[(1, 0), (21, 1)]);
+        assert_eq!(status(&wb, cx), BRANCH_LEFT.replace('3', "20"));
+        if another_line_came {
+            on_model(&wb, cx, |m| m.status = "message copied".into());
+        }
+        select(&wb, cx, 2);
+        wipes_chat_1(&wb, cx, &daemon, (3, 9));
+        let line = line_in(&wb, cx, 9);
+        assert_eq!(line.as_deref(), Some(WIPED), "{another_line_came}");
+    }
+}
+
 #[gpui::test]
 fn a_wiped_chat_keeps_its_place_in_the_plus_until_the_list_is_told_again(cx: &mut TestAppContext) {
     let (wb, cx, daemon) = family(cx);
