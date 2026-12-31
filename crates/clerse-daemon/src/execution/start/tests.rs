@@ -1,5 +1,5 @@
 use super::*;
-use crate::data::store::{AccountRow, Count, NewMessage, Starts, Taken};
+use crate::data::store::{About, AccountRow, Count, NewMessage, Starts, Taken};
 use crate::drivers::event::BackgroundLine;
 use crate::drivers::{Origin, Purpose};
 use crate::features::attachments::new_attachment;
@@ -917,6 +917,46 @@ async fn a_message_from_the_inbox_takes_the_note_along_unless_its_cli_takes_noth
         assert_eq!(sent_as(posted.id), Some(sent.id), "{driver:?} {text}");
         assert_eq!(notes.len(), usize::from(takes), "{driver:?} {text}");
         assert_eq!(sent_as(note), takes.then_some(sent.id));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_next_message_takes_the_notes_of_both_kinds_along_each_once() {
+    for from_inbox in [false, true] {
+        let (dir, app, [head, reply, _, answer]) = chat();
+        let project = app.store.list_projects().unwrap().remove(0);
+        let home = (app.store).update_project(project.id, None, None, None, Some(&project.path));
+        home.unwrap().unwrap();
+        answered_by(&app, Driver::Claude, answer);
+        let (_running, silent) = falls_silent(&app, dir.path(), reply).await;
+        let other = mode::window_head(&app.store, other_chat(&app)).unwrap();
+        let about = About::SameFolder(other, "/p".into());
+        let shared = NewMessage::note(head, about, "a shared folder");
+        let shared = app.store.add_message(&shared).unwrap();
+        let waits = || app.store.waiting_notes(head).unwrap();
+        assert_eq!(waits().len(), 2);
+        if from_inbox {
+            tokio::spawn(crate::execution::inbox::run(app.clone()));
+            let account = app.store.get_node(answer).unwrap().unwrap().account_id;
+            let options = TurnOptions {
+                account_id: Some(account),
+                ..Default::default()
+            };
+            inbox::post(&app, head, "go on", &options, vec![]).unwrap();
+            move_clock(std::time::Duration::from_secs(1)).await;
+        } else {
+            store_after(&app, send_from(answer), || {}).unwrap();
+        }
+        let (sent, mut notes) = last_message(&app, head);
+        notes.sort_by_key(|note| note == "a shared folder");
+        let [command, folder] = &notes[..] else {
+            panic!("from the inbox: {from_inbox}, {notes:?}");
+        };
+        assert!(command.contains("at least 5 minutes"), "{command}");
+        assert_eq!(folder, "a shared folder");
+        let sent_as = |id| app.store.message(id).unwrap().unwrap().0.sent_as;
+        assert_eq!([silent, shared].map(sent_as), [Some(sent.id); 2]);
+        assert_eq!(waits(), []);
     }
 }
 

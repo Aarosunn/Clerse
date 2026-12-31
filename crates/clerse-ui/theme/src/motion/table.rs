@@ -211,6 +211,7 @@ waits! {
     TAB_PEEK_MS: 450, PAGE, "now - peek.t > 450";
     TAB_PEEK_AWAY_MS: 1000, PAGE, "now - peek.last > 1000";
     FLASH_MS: 1400, PAGE, "flashEl = (el, ms = 1400)";
+    BULGE_CLOSE_MS: 80, MENU_JS, "extNav = null; }, 80);";
     FLASH_TOOL_MS: 900, PAGE, "flashEl(vw.el, 900)";
     FAN_OPEN_DELAY_MS: 90, PAGE, "show(); chk(); } }, 90)";
     FAN_BUTTON_DELAY_MS: 50, PAGE, "--d:${50 + i * 40}ms";

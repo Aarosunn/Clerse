@@ -6,7 +6,7 @@ use crate::data::store::{Replaced, Step, now_ms};
 use crate::errors::{internal, not_found};
 use crate::execution::start::not_hidden;
 use crate::features::agents::refuse_agents_chat;
-use crate::features::{canvas_chats, mode, repos, views};
+use crate::features::{canvas_chats, mode, remote, repos, views};
 use clerse_protocol::{ChatCleared, ErrorCode, Event, Node, NodeId, NodeStatus, RpcError};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -27,6 +27,18 @@ pub(crate) fn a_reply_runs(app: &App, head: NodeId) -> Result<bool, RpcError> {
     }
     let nodes = app.store.window_nodes(head).map_err(internal)?;
     Ok(nodes.iter().any(|n| n.status == NodeStatus::Streaming))
+}
+
+pub(crate) async fn switch_remote_off(app: &Arc<App>, node_id: NodeId) {
+    let Some(head) = app
+        .window_of(node_id)
+        .filter(|head| remote::refuse_on(app, *head).is_err())
+    else {
+        return;
+    };
+    if matches!(a_reply_runs(app, head), Ok(false)) {
+        remote::off_in(app, head).await;
+    }
 }
 
 pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleared, RpcError> {
@@ -52,6 +64,7 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
             "cannot clear while a turn is running in this window",
         ));
     }
+    remote::refuse_on(app, head)?;
     app.stop_helpers_in_window_of(head)?;
     let nodes = app.store.window_nodes(head).map_err(internal)?;
 
