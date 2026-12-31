@@ -1046,6 +1046,7 @@ dependencies = [
  "clerse-math",
  "clerse-protocol",
  "clerse-tape",
+ "clerse-term",
  "clerse-theme",
  "directories",
  "flate2",

@@ -14,6 +14,7 @@ clerse-genui = { path = "crates/clerse-genui" }
 clerse-math = { path = "crates/clerse-math" }
 clerse-protocol = { path = "crates/clerse-protocol" }
 clerse-tape = { path = "dev/clerse-tape" }
+clerse-term = { path = "crates/clerse-term" }
 clerse-theme = { path = "crates/clerse-ui/theme" }
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland", "x11"] }

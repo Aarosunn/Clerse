@@ -104,7 +104,7 @@ curl -LsSf https://github.com/Aarosunn/Clerse/releases/download/terminal-engine-
 export CLERSE_VT_LIBRARY=~/libghostty-vt.a
 ```
 
-GitHub's machines do the same in `dev/scripts/ci/tools.sh`. On any other machine install Zig, or leave the engine out: nothing in the app uses it yet, so `cargo build -p clerse-ui -p clerse-daemon` needs neither.
+GitHub's machines do the same in `dev/scripts/ci/tools.sh`. On any other machine install Zig: `clerse-ui` links the engine. Only `cargo build -p clerse-daemon` needs neither.
 
 ### How it is built
 
@@ -142,7 +142,7 @@ GitHub's machines do the same in `dev/scripts/ci/tools.sh`. On any other machine
 | `crates/clerse-ui` | The window (GPUI, program `clerse`), one folder per feature. State logic is kept apart from drawing so that it can be unit tested. |
 | `crates/clerse-math` | Math that is typed and drawn inside a text: what a key changes, reading and writing LaTeX, and where each sign and the cursor go. In an open bracket of a formula every key belongs to the formula, words too, until the bracket is closed or a new line, a backtick or a dollar ends it; the switch gives the typed text back. Between two dollar signs, as in code, no formula begins: a formula there turns back into the letters that were typed. It knows no window and no app; it holds the font STIX Two Math. |
 | `crates/clerse-shells` | One shell in a pseudo terminal of its own: open, type, read, resize, close, hear its end, ask whether something runs in it. Raw bytes only; it knows neither the daemon nor the app. Nothing uses it yet; see [The shells of the terminal](#the-shells-of-the-terminal). The design is [TERMINAL.md](spec/TERMINAL.md). |
-| `crates/clerse-term` | The terminal engine: takes the bytes a shell prints and gives the rows of the screen, which of them changed, the history, the last command with its output, the selected text, what a chat takes of it all, the answers for the program, and the bytes it gets for keys, pastes, the mouse and focus, with Ghostty's `libghostty-vt`. Nothing uses it yet; see [The terminal engine](#the-terminal-engine). |
+| `crates/clerse-term` | The terminal engine: takes the bytes a shell prints and gives the rows of the screen, which of them changed, the history, the last command with its output, the selected text, what a chat takes of it all, the answers for the program, and the bytes it gets for keys, pastes, the mouse and focus, with Ghostty's `libghostty-vt`. In the app `crates/clerse-ui/src/terminal/` turns its cells into rows to draw; no card uses that yet. See [The terminal engine](#the-terminal-engine). |
 | `crates/clerse-ui/theme` | Design tokens, bundled Geist fonts, components, shape painters. Formulas in replies: before Markdown reads the text, `src/markdown/formulas.rs` of `clerse-ui` puts a heading of the same length in the place of each one, and `reply_formula.rs` here draws them with RaTeX. |
 | `crates/vendor/gpui-0.3` | What the app is built with: gpui 0.3.0, its Linux part, its renderer over wgpu, and wgpu-hal, with our patches (`CLERSE.md` there; state: `docs/status/gpui-0.3.md`). |
 | `crates/vendor/{gpui,taffy,blade-graphics}` | Not used any more, kept as the way back: gpui 0.2.2, its layout engine taffy 0.9.0 and what it draws through, blade-graphics 0.7.1, with a few patches, listed in the `CLERSE.md` of each. |

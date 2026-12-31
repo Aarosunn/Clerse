@@ -117,6 +117,7 @@ fn a_wide_sign_takes_two_columns_and_its_covered_cell_none() {
     ];
     assert_eq!(pieces("a\x1b[31m漢\x1b[mb"), expected);
     assert_eq!(pieces("a漢b"), [TerminalPiece::new(0, 4, "a漢b")]);
+    assert_eq!(pieces("a漢"), [TerminalPiece::new(0, 3, "a漢")]);
 }
 
 #[test]
