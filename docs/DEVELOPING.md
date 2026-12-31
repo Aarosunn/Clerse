@@ -105,7 +105,7 @@ curl -LsSf https://github.com/Aarosunn/Clerse/releases/download/terminal-engine-
 export CLERSE_VT_LIBRARY=~/libghostty-vt.a
 ```
 
-GitHub's machines do the same in `dev/scripts/ci/tools.sh`. On any other machine install Zig: `clerse-ui` links the engine. Only `cargo build -p clerse-daemon` needs neither.
+GitHub's machines do the same in `dev/scripts/ci/tools.sh`. On any other machine install Zig: `clerse-ui` links the engine. `cargo build -p clerse-daemon` needs neither.
 
 ### How it is built
 
