@@ -504,6 +504,7 @@ impl Model {
             | Call::ToolOutput { .. }
             | Call::ChatGetMode { .. }
             | Call::ProjectFiles { .. }
+            | Call::CopyList { .. }
             | Call::SessionList { .. }
             | Call::SessionLine { .. }
             | Call::SessionElsewhere { .. }

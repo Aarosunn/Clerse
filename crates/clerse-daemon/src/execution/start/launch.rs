@@ -85,6 +85,7 @@ pub(super) fn new_turn(
         spawned: None,
         changes: None,
         found: None,
+        worked_in: Default::default(),
         app: app.clone(),
         project_id: project,
         chat_root,

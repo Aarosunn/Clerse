@@ -147,6 +147,8 @@ Agents make git worktrees themselves; Clerse watches and cleans up.
   - Both chats are told when the second changes it within an hour after the first. The daemon keeps these times in memory: a restart forgets them.
   - The note (`folder:<other chat>:<folder>`) starts no reply and goes with the next message of its chat, once for each pair and folder. While the other chat is deleted or wiped it is not sent. When that chat is erased, a note that still waits goes, and a sent one loses its number and title.
 - The app shows which chat works in which copy, and warns when two change the same file.
+  - A copy counts once a chat edited a file or ran a command in it. A command counts for the folders its `cd` and `-C` name, else for the one its reply runs in. Making a copy is not working in it.
+  - Nothing is stored: the daemon reads the replies and git again after a reply that worked in a copy, and when the app asks.
 - A finished copy is shown as a diff. Merging is a click of the user, never an action of an agent. After it the copy is deleted; one with unmerged or uncommitted changes never is.
 
 ## When things fail
@@ -185,6 +187,7 @@ All `global`, `null` = default, checked by `settings.set`.
 | The limits for helpers, `max_agents_per_chat` and `max_agents`; helpers that go on after their reply; the note when one is done | built |
 | The note when a command in the background is done | built |
 | The note to two chats that edit the same folder | built |
+| Which chat works in which copy, and which files two of them change (`copy.list`, `copies_updated`) | built; the app does not show it yet |
 | The notes about a helper or command that says nothing, and `quiet_since` | built; the app does not show `quiet_since` yet |
 | Everything else on this page | designed |
 

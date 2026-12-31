@@ -99,6 +99,7 @@ pub(crate) struct App {
     pub(crate) changing: features::changed::Running,
     pub(crate) folder_edits: features::same_folder::Edits,
     pub(crate) looking: in_time::Late,
+    pub(crate) copies_read: tokio::sync::Mutex<i64>,
     pub(crate) links: in_time::Late,
     pub(crate) session_files: Mutex<features::session_files::OfEachProject>,
     pub(crate) folder_answered: Notify,
@@ -704,6 +705,7 @@ impl App {
             changing: Default::default(),
             folder_edits: Default::default(),
             looking: Default::default(),
+            copies_read: Default::default(),
             links: Default::default(),
             session_files: Default::default(),
             folder_answered: Notify::new(),
@@ -928,7 +930,7 @@ pub async fn run(config: Config) -> io::Result<()> {
     Ok(())
 }
 
-const STORED_ELSEWHERE: [(&str, &str); 13] = [
+const STORED_ELSEWHERE: [(&str, &str); 14] = [
     ("/chat", "repos"),
     ("/inbox", "waiting"),
     ("/node", "content"),
@@ -940,6 +942,7 @@ const STORED_ELSEWHERE: [(&str, &str); 13] = [
     ("", "input"),
     ("", "content"),
     ("", "files"),
+    ("", "copies"),
     ("", "prompts"),
     ("", "tasks"),
 ];
