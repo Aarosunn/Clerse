@@ -49,7 +49,7 @@ impl Model {
         calls
     }
 
-    fn chat_of(&self, at: NodeId) -> Option<NodeId> {
+    pub(crate) fn chat_of(&self, at: NodeId) -> Option<NodeId> {
         let node = |id| self.index_of(id).map(|i| &self.nodes[i]);
         let root = self.root_of(at)?;
         let is_chat = |id: &NodeId| node(*id).is_some_and(Node::is_chat);
@@ -133,6 +133,16 @@ impl Model {
     fn placed_chats(&self) -> Option<&[CanvasChat]> {
         let canvas = self.canvas.chats.as_ref();
         Some(&canvas.filter(|c| Some(c.project_id) == self.project)?.chats)
+    }
+
+    pub(crate) fn numbered_chats(&self) -> Vec<(u8, NodeId)> {
+        let stands = |id| self.index_of(id).is_some() && !self.is_off_canvas(id);
+        let mut chats: Vec<(u8, NodeId)> = (self.placed_chats().unwrap_or_default().iter())
+            .filter_map(|c| Some((c.number?, c.chat_id)))
+            .filter(|(_, id)| stands(*id))
+            .collect();
+        chats.sort_unstable();
+        chats
     }
 
     pub(crate) fn has_places(&self) -> bool {

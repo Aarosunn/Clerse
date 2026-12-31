@@ -61,13 +61,15 @@ pub struct RailShows {
     pub offline: bool,
     pub logo_turn: u64,
     pub drawer: Drawer,
+    pub chats: Vec<ui::RailChat>,
     pub live: bool,
 }
 
 pub fn rail(s: &RailShows, on: &WeakEntity<Workbench>, _: &mut Window, _: &mut App) -> AnyElement {
     let rail = ui::rail((s.inbox > 0).then_some(s.inbox))
         .disconnected(s.offline)
-        .logo_turn(s.logo_turn);
+        .logo_turn(s.logo_turn)
+        .chats(s.chats.clone());
     let rail = match s.drawer {
         Drawer::Closed => rail,
         Drawer::Open => {
@@ -85,9 +87,12 @@ pub fn rail(s: &RailShows, on: &WeakEntity<Workbench>, _: &mut Window, _: &mut A
     if !s.live {
         return rail.into_any_element();
     }
-    let on = on.clone();
+    let (on, goes) = (on.clone(), on.clone());
     rail.on_action(move |a, w, cx| {
         on.update(cx, |t, cx| t.rail(a, w, cx)).ok();
+    })
+    .on_chat(move |chat, w, cx| {
+        goes.update(cx, |t, cx| t.go_to_chat(chat, w, cx)).ok();
     })
     .into_any_element()
 }
