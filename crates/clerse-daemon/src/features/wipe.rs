@@ -1,6 +1,6 @@
 use super::open_sessions::others_with_session_open;
 use super::trash::{Trashed, TrashedSession, WipedSession, look_at_session, trash_session};
-use super::{accounts, canvas_chats, chat, inbox, mode, saved_prompts, transcripts, views};
+use super::{accounts, canvas_chats, chat, inbox, mode, remote, saved_prompts, transcripts, views};
 use crate::App;
 use crate::data::store::{DbResult, Leaves, ListedSession, Moved, now_ms};
 use crate::drivers::process::guard;
@@ -40,10 +40,12 @@ fn window(app: &App, id: NodeId) -> Result<NodeId, RpcError> {
 
 pub(crate) async fn look(app: Arc<App>, node: NodeId) -> Result<(), RpcError> {
     let head = window(&app, node)?;
-    match once_settled_is_open_in_a_terminal(&app, head).await? {
-        Ok(true) => Err(busy(OPEN_IN_A_TERMINAL)),
-        Ok(false) | Err(_) => Ok(()),
+    if let Ok(true) = once_settled_is_open_in_a_terminal(&app, head).await? {
+        return Err(busy(OPEN_IN_A_TERMINAL));
     }
+    refuse_work(&app, head)?;
+    remote::off_in(&app, head).await;
+    Ok(())
 }
 
 async fn once_settled_is_open_in_a_terminal(
@@ -104,6 +106,7 @@ fn put_away(
     let order = app.clear_changes();
     let head = window(app, node)?;
     refuse_work(app, head)?;
+    remote::refuse_on(app, head)?;
     let stood_on = canvases_around(app, head)?;
     let moved = store(head)?.ok_or_else(|| internal("the chat to wipe is gone"))?;
     raise(&mut revisions, &moved);

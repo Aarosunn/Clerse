@@ -584,7 +584,13 @@ What the compiler does not check:
 - Killing a session kills all it started; in a shared process, its neighbours must hear of it.
 - The text of a `DriverEvent::Warning` goes into `daemon.log`: our own sentence, a kind or a code, never the CLI's words, which can quote the chat (`rpc::link::Error::for_log`).
 
+**Remote control (Claude only, ADR 0051).** The control request `remote_control` with `enabled`, which no page documents (recorded 2026-12-31, CLI 2.1.358). Before it the daemon asks `initialize`, for the CLI's version and `remote_control_available`. The answer to on holds `session_url`; the lines `system/bridge_state` tell how the connection stands, and `ready` can come before the answer. Off is answered without a `response`. An older CLI answers `Unsupported control request subtype`.
+
 ## 9. What no recording proves
+
+### Claude
+
+- **Remote control:** of the words in `bridge_state` only `ready` and `connected` are recorded. `failed` is taken as the end for good, and `detail` as the CLI's own words about it. Every other word counts as a loss that may pass.
 
 Only a run of the real CLI can. The recordings and what each shows: the `README.md` in `dev/fixtures/codex/` and `dev/fixtures/agy/`.
 
@@ -645,6 +651,7 @@ Not proven, because only a real turn can show it:
 - `FAKE_CLAUDE_CONTEXT`: answer to the daemon's `get_context_usage` request, which arrives after `result`: a path to a `control_response` JSON file (its `request_id` is replaced by the request's), `silent` (never answer), or unset or no such file (answer `subtype: "error"`).
 - `FAKE_CLAUDE_USAGE`: what it says to `get_usage`: a path to the JSON that stands in the answer's `response`, else as `FAKE_CLAUDE_CONTEXT`. Both files are read at each request.
 - `FAKE_CLAUDE_MODELS`: what it says to `initialize`: as `FAKE_CLAUDE_USAGE`; unset: `fake/initialize.json`, whose account is made up.
+- `FAKE_CLAUDE_REMOTE`: how remote control answers (ADR 0051), also while a turn runs: a JSON file, read at each request, with the lines to say to `initialize` (the daemon's for remote control only), `on` and `off`. The `request_id` of an answer is replaced by the request's; `[]` never answers; a name left out is a CLI that does not know the switch; a line `{"exit": "<words>"}` writes the words to stderr and ends the process. Unset: the switch is not answered.
 - `FAKE_CLAUDE_ASIDE_FIXTURE`: ndjson used instead when argv has `--permission-prompts`: a btw.
 - `FAKE_CLAUDE_ASIDE_RESUMED_FIXTURE`: a btw's fixture when argv also has `--resume`: a resume miss.
 - `FAKE_CLAUDE_NO_READ`: set: never read stdin, just sleep: a process that stalls its writer.

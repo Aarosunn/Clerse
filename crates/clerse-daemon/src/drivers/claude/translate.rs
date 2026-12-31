@@ -142,7 +142,7 @@ impl Translator {
             }
             Question::Models(_) => {
                 let id = lines::models_request_id(self.asked);
-                let line = lines::models_request_line(&id);
+                let line = lines::initialize_line(&id);
                 (id, line)
             }
         };
@@ -416,6 +416,7 @@ impl Translator {
                 slash_commands,
                 skills,
                 terminal_slash_commands,
+                version: _,
             } => {
                 if !self.tools_checked {
                     self.tools_checked = true;
@@ -624,11 +625,12 @@ impl Translator {
                 if self.context_request.as_deref() == Some(request_id.as_str()) {
                     self.context_request = None;
                     out.events
-                        .push_back(DriverEvent::Context(response.and_then(context_now)));
+                        .push_back(DriverEvent::Context(response.ok().and_then(context_now)));
                 } else if let Some(question) = self.questions.remove(&request_id) {
-                    answer(question, response);
+                    answer(question, response.ok());
                 }
             }
+            CliEvent::BridgeState { .. } => {}
             CliEvent::RateLimit(windows) => out.events.push_back(DriverEvent::Limits(windows)),
             CliEvent::SubagentToolUse(l) => {
                 self.agent_calls.insert(l.tool_use_id.clone());
@@ -882,6 +884,7 @@ fn starts_a_turn(ev: &CliEvent) -> bool {
         CliEvent::CanUseTool(ask) => ask.agent_id.is_none(),
         CliEvent::CommandsChanged(_)
         | CliEvent::ControlResponse { .. }
+        | CliEvent::BridgeState { .. }
         | CliEvent::AskGone { .. }
         | CliEvent::RateLimit(_)
         | CliEvent::SubagentToolUse(_)

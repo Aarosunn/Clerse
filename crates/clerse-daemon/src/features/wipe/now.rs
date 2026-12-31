@@ -4,7 +4,7 @@ use super::{
 };
 use crate::data::store::{DbResult, Leaves, SessionsOfTheChat, now_ms};
 use crate::errors::internal;
-use crate::features::{btw, chat};
+use crate::features::{btw, chat, remote};
 use crate::{App, Helper, STOP_WAIT};
 use clerse_protocol::{AsideId, ErasedNow, NodeId, RpcError, Wiped};
 use std::collections::BTreeSet;
@@ -31,6 +31,7 @@ pub(crate) async fn quiet(app: Arc<App>, node: NodeId) -> Result<Quiet, RpcError
         }
     }
     refuse_work(&app, head)?;
+    remote::off_in(&app, head).await;
     let mut stopped = Stopped::default();
     let stop = async {
         loop {

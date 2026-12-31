@@ -26,6 +26,7 @@ pub(crate) mod open_sessions;
 pub(crate) mod plan;
 pub(crate) mod projects;
 pub(crate) mod quiet;
+pub(crate) mod remote;
 pub(crate) mod reports;
 pub(crate) mod repos;
 pub(crate) mod same_folder;

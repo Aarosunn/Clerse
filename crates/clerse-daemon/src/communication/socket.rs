@@ -11,7 +11,7 @@ use crate::features::folder::{self, Folder};
 use crate::features::repos::Look;
 use crate::features::{
     accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, describe,
-    files, inbox, links, mode, projects, reports, repos, saved_prompts, session_files,
+    files, inbox, links, mode, projects, remote, reports, repos, saved_prompts, session_files,
     session_line, session_open, shells, usage, wipe,
 };
 use crate::in_time::in_place;
@@ -333,6 +333,7 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ShellOutput { .. }
         | Call::ToolOutput { .. }
         | Call::ChatGetMode { .. }
+        | Call::ChatGetRemoteControl { .. }
         | Call::ProjectFiles { .. }
         | Call::SessionList { .. }
         | Call::SessionLine { .. }
@@ -394,6 +395,7 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ChatCommands { .. }
         | Call::ChatDescribe { .. }
         | Call::ChatSetMode { .. }
+        | Call::ChatRemoteControl { .. }
         | Call::ChatClear { .. }
         | Call::ChatWipe { .. }
         | Call::ChatUnwipe { .. }
@@ -500,7 +502,7 @@ impl Calls {
             return;
         };
         let (app, late) = (self.app.clone(), self.late.clone());
-        self.doing_ahead = Some(begin(&self.app, move || match next {
+        self.doing_ahead = Some(begin(&self.app, async {}, move || match next {
             Ahead::Call(request) => answer(&app, *request, &mut Sub::default(), &late),
             Ahead::Stop(node_id, stopped) => {
                 let _ = stopped.set(stop(&app, node_id));
@@ -523,7 +525,20 @@ impl Calls {
             sub.started.clear();
         }
         let (app, late) = (self.app.clone(), self.late.clone());
-        self.doing = Some(begin(&self.app, move || {
+        let clears = match &job {
+            Job::Call(request) => match request.call {
+                Call::ChatClear { node_id } => Some(node_id),
+                _ => None,
+            },
+            _ => None,
+        };
+        let app_c = self.app.clone();
+        let before = async move {
+            if let Some(node_id) = clears {
+                clear::switch_remote_off(&app_c, node_id).await;
+            }
+        };
+        self.doing = Some(begin(&self.app, before, move || {
             let out = match job {
                 Job::Call(request) => answer(&app, *request, &mut sub, &late),
                 Job::StopStarted {
@@ -569,10 +584,12 @@ impl Calls {
 
 fn begin<T: Send + 'static>(
     app: &App,
+    before: impl Future<Output = ()> + Send + 'static,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> oneshot::Receiver<T> {
     let (done, result) = oneshot::channel();
     app.spawn(async move {
+        before.await;
         let _ = done.send(in_place(work));
     });
     result
@@ -821,6 +838,19 @@ fn answer(
             });
             None
         }
+        Call::ChatRemoteControl {
+            node_id,
+            enabled: false,
+        } => match remote::switch_off(app, node_id) {
+            Ok(off) => {
+                spawn_late(app, id, late, off, |_, chat| to_value(chat));
+                None
+            }
+            Err(e) => Some(Response {
+                id,
+                outcome: Outcome::Error(e),
+            }),
+        },
         Call::RepoList { project_id } => {
             let look = Look::new(repos::Of::Project(project_id));
             say_repos(app, Answer::to(id, late), look, to_value);
@@ -1714,6 +1744,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             account_id,
         } => to_value(mode::set_mode(app, node_id, mode, account_id)?),
         Call::ChatGetMode { node_id } => to_value(mode::get_mode(app, node_id)?),
+        Call::ChatRemoteControl {
+            node_id,
+            enabled: true,
+        } => to_value(remote::switch_on(app, node_id)?),
+        Call::ChatGetRemoteControl { node_id } => to_value(remote::get(app, node_id)?),
         Call::SessionLine { node_id } => to_value(session_line::line(app, node_id)?),
         Call::ChatClear { node_id } => to_value(clear::clear_window(app, node_id)?),
         Call::ChatUnwipe { wipe_id } => to_value(wipe::unwipe(app, wipe_id)?),
@@ -1767,6 +1802,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         | Call::SessionOpen { .. }
         | Call::SessionElsewhere { .. }
         | Call::ChatWipe { .. }
+        | Call::ChatRemoteControl { enabled: false, .. }
         | Call::ShellStop { .. }
         | Call::NodeDelete { .. }
         | Call::NodeRestore { .. }

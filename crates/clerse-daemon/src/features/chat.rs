@@ -4,7 +4,7 @@ use crate::execution::reply;
 use crate::execution::start::check_options;
 use crate::features::agents::refuse_agents_chat;
 use crate::features::describe::shorten;
-use crate::features::{canvas_chats, mode, plan, saved_prompts, views};
+use crate::features::{canvas_chats, mode, plan, remote, saved_prompts, views};
 use crate::{App, STOP_WAIT};
 use clerse_protocol::FIRST_ACCOUNT;
 use clerse_protocol::{
@@ -222,7 +222,7 @@ pub(crate) fn dock_branch(app: &Arc<App>, node_id: NodeId, docked: bool) -> Resu
     Ok(node)
 }
 
-pub(crate) async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcError> {
+pub(crate) async fn delete_branch(app: &Arc<App>, node_id: NodeId) -> Result<(), RpcError> {
     let _in_turn = app.undo_order.lock().await;
     let first = app.store.first_attempt(node_id).map_err(internal)?;
     let node =
@@ -236,7 +236,7 @@ pub(crate) async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcE
     }
     let by = tokio::time::Instant::now() + STOP_WAIT;
     loop {
-        let running = {
+        let before = {
             let _order = app.clear_changes();
             app.find_windows()?;
             let attempts = app.store.attempts(node_id).map_err(internal)?;
@@ -249,7 +249,12 @@ pub(crate) async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcE
                     running.push(head);
                 }
             }
-            if running.is_empty() {
+            let is_under = |reply| ids.contains(&reply);
+            if !running.is_empty() {
+                Before::Stop(running)
+            } else if remote::is_on_among(app, is_under) {
+                Before::SwitchOff(ids)
+            } else {
                 app.stop_helpers(|reply| Ok(ids.contains(&reply)))?;
                 let prompts_went = saved_prompts::windows_among(app, node.project_id, &ids);
                 app.store.soft_delete_node(node_id).map_err(internal)?;
@@ -263,10 +268,20 @@ pub(crate) async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcE
                 }
                 return Ok(());
             }
-            running
         };
-        app.stop_turns(&running, by).await?;
+        match before {
+            Before::Stop(running) => app.stop_turns(&running, by).await?,
+            Before::SwitchOff(_) if by <= tokio::time::Instant::now() => {
+                return Err(remote::still_on());
+            }
+            Before::SwitchOff(ids) => remote::off_among(app, |reply| ids.contains(&reply)).await,
+        }
     }
+}
+
+enum Before {
+    Stop(Vec<NodeId>),
+    SwitchOff(HashSet<NodeId>),
 }
 
 fn nodes_under(app: &App, attempts: &[NodeId]) -> Result<Vec<Node>, RpcError> {

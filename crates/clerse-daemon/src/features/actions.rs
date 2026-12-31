@@ -100,6 +100,7 @@ mod tests {
             "permission.respond",
             "permission_respond",
             "chat.set_mode",
+            "chat.remote_control",
             "settings.set",
             "account.add",
             "daemon.version",
