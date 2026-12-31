@@ -112,3 +112,43 @@ fn the_field_of_new_is_under_new_also_in_the_narrowest_window(cx: &mut TestAppCo
         assert!(field.bottom() <= recent.top(), "{field:?} {recent:?}");
     }
 }
+
+#[gpui::test]
+fn the_empty_chat_of_a_new_canvas_stays_in_the_middle_as_its_answers_come(cx: &mut TestAppContext) {
+    for (width, height) in [(1600., 1000.), (896., 561.)] {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(width), px(height)));
+        click_new(&wb, cx);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let create = sent(&wb, cx).pop().expect("the new canvas");
+        let steps = [
+            (create, json!(blank(7, "canvas"))),
+            (
+                Call::CanvasChats { project_id: 7 },
+                json!({"project_id": 7, "chats": []}),
+            ),
+            (Call::NodeList { project_id: 7 }, json!([])),
+            (Call::CanvasGet { project_id: 7 }, json!(null)),
+        ];
+        let mut stood = None;
+        for (call, value) in steps {
+            wb.update_in(cx, |t, w, cx| {
+                t.with_live(w, cx, |l| {
+                    let next = l.model.on_response(&call, Ok(value));
+                    l.send_all(next);
+                });
+            });
+            advance_chats(cx, 2.);
+            let now = cx
+                .debug_bounds(sel(format!("win-{EMPTY_WIN}")))
+                .expect("the empty chat");
+            let c = wb.read_with(cx, |t, _| t.last_canvas.unwrap());
+            let aside = f32::from(now.center().x) - (c.x + c.w / 2.);
+            assert!(aside.abs() < 1., "{width}: after {call:?} at {now:?}");
+            let by = now.origin - stood.get_or_insert(now).origin;
+            let still = by.x.abs() < px(1.) && by.y.abs() < px(1.);
+            assert!(still, "{width}: {call:?} moved it by {by:?}");
+        }
+    }
+}
