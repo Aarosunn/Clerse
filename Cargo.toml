@@ -5,7 +5,7 @@ resolver = "3"
 exclude = ["crates/vendor/blade-graphics", "crates/vendor/gpui", "crates/vendor/gpui-0.3", "crates/vendor/taffy"]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.2.3"
 edition = "2024"
 license = "MIT"
 
