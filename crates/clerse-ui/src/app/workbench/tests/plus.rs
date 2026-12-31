@@ -5,6 +5,7 @@ use crate::canvas::scene::Rect;
 use clerse_protocol::{CanvasChat, CanvasChats, CanvasLayout, SectionLayout};
 use clerse_theme::tokens::SECTION_TAB;
 
+mod numbers;
 mod swap;
 
 const PLUS: [(NodeId, u8); 5] = [(1, 0), (20, 1), (30, 2), (40, 3), (50, 4)];
