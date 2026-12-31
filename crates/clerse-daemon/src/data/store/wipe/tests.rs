@@ -1488,7 +1488,7 @@ enum AtAWipe {
 
 use AtAWipe::*;
 
-const COLUMNS: [(&str, AtAWipe); 34] = [
+const COLUMNS: [(&str, AtAWipe); 35] = [
     ("agents.chat_id", IsCutLoose),
     ("agents.child_node_id", StaysWithTheOldChat),
     ("agents.parent_node_id", StaysWithTheOldChat),
@@ -1505,6 +1505,7 @@ const COLUMNS: [(&str, AtAWipe); 34] = [
     ("nodes.resend_of", StaysWithTheOldChat),
     ("plans.node_id", StaysWithTheOldChat),
     ("saved_prompts.window_head", StaysWithTheOldChat),
+    ("schedules.window_head", StaysWithTheOldChat),
     ("shells.chat_id", IsCutLoose),
     ("shells.parent_node_id", StaysWithTheOldChat),
     ("tool_outputs.node_id", StaysWithTheOldChat),
@@ -1525,7 +1526,7 @@ const COLUMNS: [(&str, AtAWipe); 34] = [
     ("messages.from_reply", StaysWithTheOldChat),
 ];
 
-const REFERENCES: usize = 30;
+const REFERENCES: usize = 31;
 
 const OTHER_PLACES: [(&str, AtAWipe, &str); 10] = [
     (
