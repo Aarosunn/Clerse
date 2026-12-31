@@ -93,7 +93,7 @@ fn codex_takes_compact_only_without_words() {
     let mut m = SlashMenu::default();
     let (typed, handled) = ("/compact now", Some(Outcome::Handled));
     assert_eq!(m.key("enter", typed, &rows), handled, "it stays in the box");
-    assert_eq!(m.message.as_deref(), Some(why));
+    assert_eq!(m.message().as_deref(), Some(why));
 }
 
 #[test]
@@ -318,12 +318,12 @@ fn enter_on_a_whole_command_runs_natives_explains_terminal_only_and_sends_the_re
     m.update("/vim", 4, &rows, 1);
     m.key("escape", "/vim", &rows);
     assert_eq!(m.key("enter", "/vim", &rows), Some(Outcome::Handled));
-    assert_eq!(m.message.as_deref(), Some(not_supported("vim").as_str()));
+    assert_eq!(m.message().as_deref(), Some(not_supported("vim").as_str()));
     assert!(m.shows() && !m.is_open());
     m.update("/vim", 4, &rows, 1);
-    assert!(m.message.is_some());
+    assert!(m.message().is_some());
     m.update("/vi", 3, &rows, 1);
-    assert!(m.message.is_none() && m.is_open());
+    assert!(m.message().is_none() && m.is_open());
 }
 
 #[test]
@@ -394,7 +394,7 @@ fn picking_a_pass_through_fills_slash_name_and_a_space_keeping_what_followed() {
     assert!(!m.shows());
     m.update("/vi", 3, &rows, 1);
     assert_eq!(m.key("enter", "/vi", &rows), Some(Outcome::Handled));
-    assert_eq!(m.message.as_deref(), Some(not_supported("vim").as_str()));
+    assert_eq!(m.message().as_deref(), Some(not_supported("vim").as_str()));
     assert_eq!(m.pick(9, "/vi", &rows), Outcome::Handled, "no such row");
 }
 
@@ -468,7 +468,7 @@ fn a_late_files_answer_never_replaces_a_message_the_box_says() {
     m.update("@cr", 3, &[], 1);
     m.say("a turn is running".into());
     m.offer_files("cr", strs(&["crates/a.rs"]));
-    assert_eq!(m.message.as_deref(), Some("a turn is running"));
+    assert_eq!(m.message().as_deref(), Some("a turn is running"));
     assert!(!m.is_open());
 }
 
@@ -909,6 +909,6 @@ fn an_answer_that_comes_when_something_else_is_said_shows_no_sessions() {
     m.update("/resume ", 8, &[], 1);
     m.say("a turn is running".into());
     m.offer_sessions(Ok(some_sessions(&["Fix"])), DRAWN_NOW);
-    assert_eq!(m.message.as_deref(), Some("a turn is running"));
+    assert_eq!(m.message().as_deref(), Some("a turn is running"));
     assert!(!m.is_open());
 }

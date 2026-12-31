@@ -17,6 +17,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::chat::queue::Message;
+use crate::chat::slash::Said;
 use crate::chat::text_pos::{ceil_boundary, next_boundary, prev_boundary};
 use crate::derive::{Lack, lacks, plain_line, short};
 use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
@@ -380,7 +381,7 @@ pub struct Model {
     lost_answers: HashMap<String, lost_answers::LostAnswer>,
     pub(crate) set_aside: Vec<unsent::Unsent>,
     pub(crate) card_replaced: bool,
-    pub clear_busy: Option<NodeId>,
+    pub clear_busy: Option<(NodeId, Said)>,
     cleared: Vec<NodeId>,
     session_lines: Vec<(NodeId, Result<String, String>)>,
     pub(crate) resume: resume::Resume,
@@ -758,7 +759,7 @@ impl Model {
         std::mem::take(&mut self.session_lines)
     }
 
-    pub fn take_clear_busy(&mut self) -> Option<NodeId> {
+    pub fn take_clear_busy(&mut self) -> Option<(NodeId, Said)> {
         self.clear_busy.take()
     }
 

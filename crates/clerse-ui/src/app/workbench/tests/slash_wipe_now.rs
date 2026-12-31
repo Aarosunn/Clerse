@@ -1,7 +1,8 @@
 use super::clear::{later, tell};
 use super::slash_wipe::{
     BUSY, Daemon, GET, above_the_box, answer, asked, branch, breaks, cut, drawn, enter, family,
-    heir, line_in, list, on_model, queued, reads, reconnects, reply, stand, status, wipe, wiped_as,
+    heir, line_in, list, on_model, queued, reads, reconnects, reply, reply_is, stand, status, wipe,
+    wiped_as,
 };
 use super::unsent::{Heard, finds, left, opens_with, select};
 use super::*;
@@ -1170,6 +1171,29 @@ fn a_refusal_changes_nothing(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-a delete");
     assert_eq!(left(&wb, cx), kept);
     assert_eq!(asked(&wb, cx), []);
+}
+
+#[gpui::test]
+fn a_refusal_that_comes_after_the_end_of_the_reply_is_over(cx: &mut TestAppContext) {
+    for ends_before in [false, true] {
+        let (wb, cx, _) = family(cx);
+        tell(&wb, cx, reply_is(2, NodeStatus::Streaming));
+        enter(cx, COMMAND);
+        assert_eq!(asked(&wb, cx), [erase(1)]);
+        let busy = Err(RpcError::new(ErrorCode::Busy, BUSY));
+        let ends = reply_is(2, NodeStatus::Done);
+        if ends_before {
+            tell(&wb, cx, ends);
+            answer(&wb, cx, &erase(1), busy);
+        } else {
+            answer(&wb, cx, &erase(1), busy);
+            assert_eq!(above_the_box(&wb, cx).as_deref(), Some(BUSY));
+            tell(&wb, cx, ends);
+        }
+        assert_eq!(above_the_box(&wb, cx), None, "ends before: {ends_before}");
+        assert_eq!(box_text(&wb, cx), COMMAND);
+        assert_eq!(asked(&wb, cx), []);
+    }
 }
 
 #[gpui::test]

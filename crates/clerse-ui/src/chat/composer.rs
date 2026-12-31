@@ -15,10 +15,10 @@ use super::mode::{Modes, Runs};
 use super::queue::Message;
 use super::refused::RefusedDrop;
 use super::slash::sessions::{WIPE_OTHERS, bare_wipe, wipe_query};
-use super::slash::{self, Native, Outcome};
+use super::slash::{self, Native, Outcome, Said};
 use crate::app::picker::Own;
 use crate::app::ui_state::{AttachRow, Hit, Menu, UiAction, popover_key};
-use crate::app::workbench::{BoxAt, Dropped, Workbench};
+use crate::app::workbench::{BoxAt, Dropped, Source, Workbench};
 use crate::canvas::scene::{Body, Composer, WinId};
 use crate::chat::window::PillClick;
 use crate::derive::{EMPTY_WIN, Lack, lacks};
@@ -552,7 +552,7 @@ impl Workbench {
         for r in refused.unwrap_or_default() {
             if r.asker.is_some() && r.asker == self.composer_win {
                 self.slash_sees_box(cx);
-                self.slash.say(r.words);
+                self.slash.say_refused(r.said);
             } else if let Some(l) = self.live_mut() {
                 l.model.notice(r.in_status);
             }
@@ -562,20 +562,30 @@ impl Workbench {
     pub(crate) fn say_clear_refused(&mut self, cx: &mut Context<Self>) {
         let refused = self.live_mut().and_then(|l| {
             let clear = l.model.take_clear_busy();
-            let clear = clear.map(|node| (node, slash::CLEAR_BUSY.to_string()));
             clear.or_else(|| l.model.take_wipe_refused())
         });
-        let Some((node, words)) = refused else { return };
+        let Some((node, said)) = refused else { return };
         self.take_returned(cx);
-        self.say_above_box_of(node, words, cx);
+        self.say_above_box_of(node, said, cx);
         self.sync(cx);
     }
 
-    fn say_above_box_of(&mut self, node: NodeId, words: String, cx: &mut Context<Self>) {
+    pub(crate) fn unsay_ended(&mut self, cx: &mut Context<Self>) {
+        let Source::Live(l) = &self.source else {
+            return;
+        };
+        let before = self.slash.version();
+        (self.slash).unsay_ended(|chat, work| l.model.still_works(chat, work));
+        if self.slash.version() != before {
+            self.sync(cx);
+        }
+    }
+
+    fn say_above_box_of(&mut self, node: NodeId, said: Said, cx: &mut Context<Self>) {
         let line = self.live_ref().and_then(|l| l.model.own_line(node));
         if line.is_some_and(|l| self.composer_win == Some(l.head as WinId)) {
             self.slash_sees_box(cx);
-            self.slash.say(words);
+            self.slash.say_refused(vec![said]);
         }
     }
 
@@ -589,7 +599,7 @@ impl Workbench {
                 }
                 Err(why) => why,
             };
-            self.say_above_box_of(node, words, cx);
+            self.say_above_box_of(node, words.into(), cx);
             self.sync(cx);
         }
     }
