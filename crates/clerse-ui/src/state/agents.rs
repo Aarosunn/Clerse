@@ -3,8 +3,7 @@ use super::*;
 use crate::chat::agents::is_helper;
 use clerse_protocol::{Agent, AgentId, AgentStatus};
 
-/// The name of the tool call that starts one (PROTOCOL.md, `ToolKind`).
-const STARTS_A_HELPER: &str = "Start an agent";
+const TOOL_THAT_STARTS_A_HELPER: &str = "Start an agent";
 
 pub(crate) fn stops_alone_at(a: &Agent) -> Option<NodeId> {
     a.account_id?;
@@ -116,8 +115,7 @@ impl Model {
         }]
     }
 
-    /// Asks which helpers of another canvas run: no event says it after a connect.
-    pub(super) fn helpers_elsewhere(&self, project: ProjectId) -> Vec<Call> {
+    pub(super) fn ask_which_helpers_run_on(&self, project: ProjectId) -> Vec<Call> {
         let nodes = self.menu_nodes.get(&project).map_or(&[][..], Vec::as_slice);
         let above: HashMap<_, _> = nodes.iter().map(|n| (n.id, n.toward_chat())).collect();
         let root = |n: &Node| {
@@ -127,7 +125,12 @@ impl Model {
             }
             at
         };
-        let starts = |n: &&Node| n.content.tools.iter().any(|t| t.name == STARTS_A_HELPER);
+        let starts = |n: &&Node| {
+            n.content
+                .tools
+                .iter()
+                .any(|t| t.name == TOOL_THAT_STARTS_A_HELPER)
+        };
         let chats: BTreeSet<_> = nodes.iter().filter(starts).map(root).collect();
         (chats.into_iter())
             .map(|node_id| Call::AgentList { node_id })

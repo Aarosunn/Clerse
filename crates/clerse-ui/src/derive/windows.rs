@@ -457,7 +457,8 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
         nodes.any(|&i| model.nodes[i].id == id)
     };
     let helper_here = |started_by: NodeId| {
-        with_cleared(started_by) || head.is_some() && window_of_hidden(ctx, started_by) == head
+        with_cleared(started_by)
+            || head.is_some() && window_of_a_reply_sent_again(ctx, started_by) == head
     };
     let folder = model.folder_card(with_cleared);
     let (agents_folder, folder) = match folder {
@@ -1089,9 +1090,7 @@ fn ends_with_the_cli(model: &Model, nodes: &[&Node], starter: NodeId) -> bool {
     then.is_none() || now.is_none() || then == now
 }
 
-/// The window a reply belongs to which none shows any more, as it was sent again: a helper that it
-/// started goes on (ADR 0042).
-pub(super) fn window_of_hidden(ctx: &Ctx, reply: NodeId) -> Option<NodeId> {
+pub(super) fn window_of_a_reply_sent_again(ctx: &Ctx, reply: NodeId) -> Option<NodeId> {
     let window = window_of(ctx.model, reply)?;
     let is_in_it = |s: &Stretch| {
         let first = s.cleared.iter().chain(&s.nodes).next();

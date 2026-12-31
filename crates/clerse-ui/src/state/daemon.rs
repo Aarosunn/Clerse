@@ -743,7 +743,7 @@ impl Model {
             self.heard_of(listed);
             self.settle_lost_sends(project_id);
             self.read_agents(project_id);
-            return self.helpers_elsewhere(project_id);
+            return self.ask_which_helpers_run_on(project_id);
         }
         self.reloaded();
         let opened = self.nodes_of != Some(project_id);

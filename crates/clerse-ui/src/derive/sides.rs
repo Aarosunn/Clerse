@@ -2,7 +2,7 @@ use clerse_protocol::{Agent, AgentStatus, Shell, ShellStatus, ToolCall};
 use clerse_theme::components::{AgentLook, SideMark};
 
 use super::parse_cache::Said;
-use super::windows::window_of_hidden;
+use super::windows::window_of_a_reply_sent_again;
 use super::*;
 use crate::canvas::scene::{ToolRow, ToolState};
 use crate::chat::pane::WindowKind;
@@ -43,7 +43,8 @@ pub(super) fn lists(ctx: &Ctx, roots: impl Iterator<Item = NodeId>) -> Sides {
         for a in all.iter().filter(|a| a.parent_agent_id.is_none()) {
             let shown = place_of(a.parent_node_id);
             let hidden = || {
-                let window = is_helper(a).then(|| window_of_hidden(ctx, a.parent_node_id))??;
+                let window =
+                    is_helper(a).then(|| window_of_a_reply_sent_again(ctx, a.parent_node_id))??;
                 let cleared = true;
                 Some(Place { window, cleared })
             };

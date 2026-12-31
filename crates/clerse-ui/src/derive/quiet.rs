@@ -48,7 +48,6 @@ pub(super) fn is_silent(model: &Model, a: &Agent) -> bool {
     is_helper(a) && a.quiet_since.is_some() && sides::agent_mark(model, a) == SideMark::Running
 }
 
-/// The helpers and commands a chat started that have given no sign for 20 minutes (ADR 0042).
 pub(super) fn silent(
     model: &Model,
     first: Option<&Node>,
@@ -72,14 +71,13 @@ pub(super) fn silent(
     helpers.chain(commands).collect()
 }
 
-/// What the note says that started a reply. A command that ended has a line of its own.
 pub(super) fn note(model: &Model, n: &Node) -> Option<Told> {
     let by = n.content.written_by?;
     if by.writer != Writer::Clerse || n.content.shell_id.is_some() {
         return None;
     }
     Some(
-        about_helper(model, &n.content.text).unwrap_or_else(|| Told {
+        read_note_about_a_helper(model, &n.content.text).unwrap_or_else(|| Told {
             lead: None,
             name: "A note from Clerse".into(),
             says: "",
@@ -87,8 +85,7 @@ pub(super) fn note(model: &Model, n: &Node) -> Option<Told> {
     )
 }
 
-/// The daemon writes `Agent 7 ("Docs") is done. ...`; a long name is cut there.
-fn about_helper(model: &Model, text: &str) -> Option<Told> {
+fn read_note_about_a_helper(model: &Model, text: &str) -> Option<Told> {
     let (id, rest) = text.strip_prefix("Agent ")?.split_once(' ')?;
     let quoted = rest.strip_prefix("(\"").and_then(|r| r.split_once("\") "));
     let (name, how) = quoted.map_or((None, rest), |(name, how)| (Some(plain_line(name)), how));
