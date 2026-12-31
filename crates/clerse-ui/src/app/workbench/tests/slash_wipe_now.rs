@@ -683,6 +683,9 @@ fn a_branch_that_came_back_while_its_canvas_was_closed_keeps_all(cx: &mut TestAp
             tell(&wb, cx, daemon.event(2, (3, 30), true));
         }
         let after = is_told_that_chat_1_is_erased(&wb, cx, &daemon);
+        leaves_for(&wb, cx, 3);
+        list(&wb, cx, &[]);
+        assert_eq!(edits(&wb, cx), [3], "only canvas 3 was read");
         answers_lists(&wb, cx, &after);
         assert_eq!(edits(&wb, cx), [3], "wiped: {wiped}");
         opens_canvas_1(&wb, cx, &after);
