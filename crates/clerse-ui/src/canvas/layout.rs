@@ -187,6 +187,14 @@ mod tests {
     }
 
     #[test]
+    fn the_neighbours_stand_where_the_owner_chose_them_to() {
+        let all: Vec<_> = (0..5).map(|p| chat(Some(p), 888., 926.)).collect();
+        let got = boxes(&all, (1518., 976.));
+        assert_eq!((got[4].right, got[2].left), (-2301., 2301.));
+        assert_eq!((got[1].bottom, got[3].top), (-1516., 1516.));
+    }
+
+    #[test]
     fn at_half_size_no_neighbour_is_seen_where_the_app_itself_puts_the_view() {
         use crate::canvas::camera::{cam_fit, chat_fit_box, start_camera};
         for (w, h) in [(760., 552.), (896., 561.), (1600., 1000.), (3840., 2160.)] {
@@ -204,13 +212,12 @@ mod tests {
                 start_camera(section, c, None),
                 cam_fit(chat_fit_box(section), c),
             ] {
-                let to_half = NEIGHBOURS_UNSEEN_FROM_ZOOM / zoom.max(NEIGHBOURS_UNSEEN_FROM_ZOOM);
-                let pan = |mid: f32, pan: f32| mid - (mid - pan) * to_half;
-                let zoom = zoom * to_half;
+                let farthest = 0.33;
+                assert!(zoom >= farthest, "{w}x{h}: {zoom}");
+                let out = farthest / zoom;
+                let pan = |mid: f32, pan: f32| mid - (mid - pan) * out;
+                let zoom = farthest;
                 let (x, y) = (pan(middle.0, x), pan(middle.1, y));
-                if zoom < NEIGHBOURS_UNSEEN_FROM_ZOOM {
-                    continue;
-                }
                 let boxes = boxes(&all, (c.w, c.h));
                 assert!(y + boxes[1].bottom * zoom < c.y, "{w}x{h}");
                 assert!(x + boxes[2].left * zoom > c.x + c.w, "{w}x{h}");
@@ -264,10 +271,10 @@ mod tests {
                 let on_axis = |v: f32| assert!(v.abs() <= 0.51, "{middle:?}");
                 match c.place {
                     Some(0) => { on_axis(middle.0); on_axis(middle.1); }
-                    Some(1) => { on_axis(middle.0); assert!(b.bottom <= -view.1); }
-                    Some(2) => { on_axis(middle.1); assert!(b.left >= view.0); }
-                    Some(3) => { on_axis(middle.0); assert!(b.top >= view.1); }
-                    _ => { on_axis(middle.1); assert!(b.right <= -view.0); }
+                    Some(1) => { on_axis(middle.0); assert!(b.bottom <= -view.1 / 0.66); }
+                    Some(2) => { on_axis(middle.1); assert!(b.left >= view.0 / 0.66); }
+                    Some(3) => { on_axis(middle.0); assert!(b.top >= view.1 / 0.66); }
+                    _ => { on_axis(middle.1); assert!(b.right <= -view.0 / 0.66); }
                 }
             }
         }
