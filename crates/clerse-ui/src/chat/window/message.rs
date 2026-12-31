@@ -145,6 +145,32 @@ impl ThreadWindow {
             .into_any_element()
     }
 
+    fn on_sent_text(&self, row: RowId) -> crate::chat::pictures::OnSentText {
+        let me = self.me.clone();
+        Rc::new(move |id, _, cx| {
+            if let Some(me) = me.as_ref().and_then(gpui::WeakEntity::upgrade) {
+                me.update(cx, |t, cx| t.click_sent_text(row, id, cx));
+            }
+        })
+    }
+
+    fn click_sent_text(
+        &mut self,
+        row: RowId,
+        id: clerse_protocol::AttachmentId,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pictures) = self.pictures.clone() else {
+            return;
+        };
+        self.sent_texts
+            .entry(row)
+            .or_default()
+            .click(id, &pictures, cx);
+        self.keep_place();
+        cx.notify();
+    }
+
     fn formula_buttons(
         &self,
         row: RowId,
@@ -211,9 +237,11 @@ impl ThreadWindow {
                         true => md,
                         false => {
                             let pictures = self.pictures.as_ref();
-                            let files =
-                                crate::chat::pictures::sent_files(files, pictures, agent, drawn);
-                            div().child(files).child(md).into_any_element()
+                            let texts = (self.sent_texts.get(&row_key), self.on_sent_text(row_key));
+                            crate::chat::pictures::sent_files(
+                                files, pictures, texts, agent, drawn, md,
+                            )
+                            .into_any_element()
                         }
                     };
                     let fit = match (&pill, column) {

@@ -46,6 +46,7 @@ pub enum View {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Fetched {
     Data(String),
+    Gone,
     Refused,
     Lost,
 }

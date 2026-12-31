@@ -912,10 +912,12 @@ impl Model {
             {
                 return vec![];
             }
-            Err(_) if matches!(call, Call::AttachmentGet { .. }) => {
-                if let Call::AttachmentGet { id } = call {
-                    self.fetched.push((*id, Fetched::Refused));
-                }
+            Err(e) if let Call::AttachmentGet { id } = call => {
+                let got = match e.code {
+                    ErrorCode::NotFound => Fetched::Gone,
+                    _ => Fetched::Refused,
+                };
+                self.fetched.push((*id, got));
                 return vec![];
             }
             Err(e) if let Call::SessionLine { node_id } = call => {
