@@ -2,12 +2,13 @@ use super::{
     Counted, OPEN_IN_A_TERMINAL, busy, empty_log, once_settled_is_open_in_a_terminal, put_away,
     refuse_work, sqlite_code, trash_sessions, window,
 };
-use crate::data::store::{DbResult, Leaves, SessionsOfTheChat, now_ms};
+use crate::data::store::{DbResult, Leaves, ListedSession, SessionsOfTheChat, now_ms};
 use crate::errors::internal;
 use crate::features::{btw, chat, remote};
 use crate::{App, Helper, STOP_WAIT};
-use clerse_protocol::{AsideId, ErasedNow, NodeId, RpcError, Wiped};
+use clerse_protocol::{AsideId, ErasedNow, NodeId, RpcError, SessionStays, WhyStays, Wiped};
 use std::collections::BTreeSet;
+use std::iter::repeat_n;
 use std::sync::Arc;
 use tokio::sync::Notify;
 
@@ -152,31 +153,65 @@ pub(crate) async fn finish_now(app: Arc<App>, rest: Rest) -> Wiped {
     let tidied = tokio::task::spawn_blocking(tidy).await;
     let (log_emptied, old_words_gone) = tidied.unwrap_or((false, false));
 
-    let (mut at_rest, mut still_written) = (vec![], 0);
+    let (mut at_rest, mut left) = (vec![], vec![]);
     for session in rest.sessions.listed {
         let is_old = |tip| chat::is_put_away(&app, tip) == Some(true);
         match app.live.alone(&session.session_id, is_old).await {
             true => at_rest.push(session),
-            false => still_written += 1,
+            false => left.push((session, WhyStays::InUse)),
         }
     }
     let none_moved = Counted {
         trashed: 0,
-        left: at_rest.len() as u32,
+        left: (at_rest.iter().cloned())
+            .map(|session| (session, WhyStays::Other))
+            .collect(),
     };
-    let trash = move || trash_sessions(&app, Ok(at_rest), now_ms());
+    let app_c = app.clone();
+    let trash = move || trash_sessions(&app_c, Ok(at_rest), now_ms());
     let moved = tokio::task::spawn_blocking(trash).await;
-    let Counted { trashed, left } = moved.ok().flatten().unwrap_or(none_moved);
+    let moved = moved.ok().flatten().unwrap_or(none_moved);
+    left.extend(moved.left);
+    let not_listed = [
+        (WhyStays::Needed, rest.sessions.needed),
+        (WhyStays::OtherCli, rest.sessions.of_other_clis),
+        (WhyStays::Other, rest.unnamed_sessions),
+    ];
+    let not_listed = not_listed.into_iter().flat_map(|(why, count)| {
+        let stays = SessionStays {
+            why,
+            tried_again: false,
+        };
+        repeat_n(stays, count as usize)
+    });
+    let stays: Vec<_> = with_retry(&app, left).chain(not_listed).collect();
     let erased = ErasedNow {
         log_emptied,
         old_words_gone,
-        sessions_trashed: trashed,
-        sessions_left: left + still_written + rest.sessions.not_listed + rest.unnamed_sessions,
+        sessions_trashed: moved.trashed,
+        sessions_left: stays.len() as u32,
+        stays,
     };
     Wiped {
         erased: Some(erased),
         ..rest.wiped
     }
+}
+
+fn with_retry(
+    app: &App,
+    left: Vec<(ListedSession, WhyStays)>,
+) -> impl Iterator<Item = SessionStays> {
+    let to_trash = app.store.sessions_to_trash().unwrap_or_else(|e| {
+        let why = sqlite_code(&e);
+        eprintln!("clerse-daemon: which sessions are tried again could not be read ({why})");
+        vec![]
+    });
+    left.into_iter().map(move |(session, why)| SessionStays {
+        why,
+        tried_again: (to_trash.iter())
+            .any(|s| (s.account, &s.session_id) == (session.account, &session.session_id)),
+    })
 }
 
 fn old_words_are_gone(app: &App) -> bool {

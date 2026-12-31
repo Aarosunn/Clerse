@@ -20,8 +20,11 @@ pub(crate) enum Trashed {
     WasGone,
     ProjectsNotFound(PathBuf),
     ProjectFolderNotFound(PathBuf),
+    StillNeeded,
+    InUse,
     Stays(String),
     StaysForGood,
+    OnAnotherDisk(String),
     Refused(String),
 }
 
@@ -107,8 +110,8 @@ impl WipedSession<'_> {
             NoSessionPath::Gone => Trashed::WasGone,
             NoSessionPath::RootMissing => Trashed::ProjectsNotFound(root.to_owned()),
             NoSessionPath::ParentMissing => Trashed::ProjectFolderNotFound(root.join(key)),
-            NoSessionPath::Needed => Trashed::Stays("a chat or a branch still needs it".into()),
-            NoSessionPath::InUse => Trashed::Stays("another program has it open".into()),
+            NoSessionPath::Needed => Trashed::StillNeeded,
+            NoSessionPath::InUse => Trashed::InUse,
             NoSessionPath::Unreadable { why, .. } => Trashed::Stays(why),
             NoSessionPath::Refused { why, .. } => Trashed::Refused(why),
         })
@@ -138,7 +141,7 @@ impl Trash {
                 let old_place = old_place.display();
                 if e.kind() == ErrorKind::CrossesDevices {
                     let why = format!("the trash is on another file system than {old_place}");
-                    return Trashed::Refused(why);
+                    return Trashed::OnAnotherDisk(why);
                 }
                 Trashed::Stays(format!("could not move {old_place} to the trash: {e}"))
             })
@@ -590,7 +593,7 @@ mod tests {
         let trashed = place.take(&file, |_, _| Err(ErrorKind::CrossesDevices.into()));
         let why = "the trash is on another file system than";
         let why = format!("{why} {}", file.display());
-        assert_eq!(trashed, Trashed::Refused(why));
+        assert_eq!(trashed, Trashed::OnAnotherDisk(why));
         assert_eq!(fs::read(file).unwrap(), SAID);
         assert!(place.in_trash("files").is_empty() && place.in_trash("info").is_empty());
     }
@@ -825,7 +828,7 @@ mod tests {
                 }
                 HashSet::new()
             });
-            let stays = Trashed::Stays("another program has it open".into());
+            let stays = Trashed::InUse;
             let (stay, gone) = if has_file {
                 (both(stays), BOTH_MOVED)
             } else {
@@ -940,8 +943,7 @@ mod tests {
         let before = all_in(place.dir.path());
         let taken_up = || HashSet::from([SESSION.to_owned()]);
         let trashed = place.trash_after_a_look("projects", Some(&place.trash), taken_up);
-        let why = "a chat or a branch still needs it";
-        assert_eq!(trashed, both(Trashed::Stays(why.into())));
+        assert_eq!(trashed, both(Trashed::StillNeeded));
         assert_eq!(all_in(place.dir.path()), before);
     }
 

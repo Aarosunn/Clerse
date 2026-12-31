@@ -657,6 +657,35 @@ fn undo_brings_the_chat_back_with_what_was_typed_since(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn undo_brings_the_plan_of_a_chat_with_branches_back(cx: &mut TestAppContext) {
+    let (wb, cx, mut daemon) = family(cx);
+    let reply = &mut daemon.chats.get_mut(&1).unwrap()[1];
+    reply.content.tools = vec![clerse_protocol::ToolCall {
+        name: "TaskCreate".into(),
+        ..Default::default()
+    }];
+    let tasks = json!([{"id": "1", "subject": "step", "status": "completed"}]);
+    let has_plan = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let chat = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+            let Body::Thread { items, .. } = &chat.body else {
+                panic!()
+            };
+            items.iter().any(|i| i.plan_note() == Some((1, 1)))
+        })
+    };
+    wipes_chat_1(&wb, cx, &daemon, (3, 9));
+    undoes(&wb, cx, &daemon, (3, 9));
+    assert!(!has_plan(&wb, cx), "not told yet");
+
+    let mut plans = sent_all(&wb, cx);
+    plans.retain(|c| matches!(c, Call::PlanGet { .. }));
+    assert_eq!(plans, [2, 4, 6].map(|node_id| Call::PlanGet { node_id }));
+    answer(&wb, cx, &plans[0], Ok(tasks));
+    assert!(has_plan(&wb, cx));
+}
+
+#[gpui::test]
 fn redo_moves_the_new_heir(cx: &mut TestAppContext) {
     let (wb, cx, daemon) = family(cx);
     let before = stand(&wb, cx, (1, 1));
