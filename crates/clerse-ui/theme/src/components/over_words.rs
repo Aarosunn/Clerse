@@ -146,3 +146,79 @@ impl Element for OverWords {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{
+        Context, InteractiveElement, IntoElement, ParentElement, Render, StyledText, TestAppContext,
+    };
+
+    const TEXT: &str = "one two\nthree four five six\nseven eight";
+    const LINE: f32 = 20.;
+
+    struct Cut {
+        from: f32,
+        to: f32,
+    }
+
+    impl Render for Cut {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let words = StyledText::new(TEXT);
+            let starts = TEXT.split_inclusive([' ', '\n']).scan(0, |at, word| {
+                let start = *at;
+                *at += word.len();
+                Some(start..start + word.trim_end().len())
+            });
+            let over = OverWords::new(words.layout().clone(), starts.collect(), |i, _, place| {
+                place
+                    .debug_selector(move || format!("word-{i}"))
+                    .into_any_element()
+            });
+            let text = div()
+                .absolute()
+                .top(px(-self.from))
+                .w(px(110.))
+                .text_size(px(16.))
+                .line_height(px(LINE))
+                .child(words)
+                .child(over);
+            div()
+                .absolute()
+                .top(px(self.from))
+                .w(px(110.))
+                .h(px(self.to - self.from))
+                .overflow_hidden()
+                .child(text)
+        }
+    }
+
+    #[gpui::test]
+    fn each_word_in_sight_has_its_place_wherever_the_text_is_cut(cx: &mut TestAppContext) {
+        let (cut, cx) = cx.add_window_view(|_, _| Cut { from: 0., to: 400. });
+        let mut words_in = |from: f32, to: f32| {
+            cx.update(|window, cx| {
+                cut.update(cx, |cut, _| *cut = Cut { from, to });
+                window.draw(cx).clear(cx);
+            });
+            [
+                "word-0", "word-1", "word-2", "word-3", "word-4", "word-5", "word-6", "word-7",
+            ]
+            .map(|word| cx.debug_bounds(word))
+        };
+        let all = words_in(0., 400.).map(|word| word.expect("the whole text shows"));
+        let end = f32::from(all[7].bottom());
+        assert!(end > 3. * LINE, "a line is wrapped");
+        let cuts: Vec<f32> = (0..)
+            .map(|n| n as f32 * LINE / 2.)
+            .take_while(|y| *y <= end)
+            .collect();
+        for &from in &cuts {
+            for &to in cuts.iter().filter(|to| **to > from) {
+                let shows = |word: Bounds<Pixels>| word.top() < px(to) && word.bottom() > px(from);
+                let wanted = all.map(|word| shows(word).then_some(word));
+                assert_eq!(words_in(from, to), wanted, "cut from {from} to {to}");
+            }
+        }
+    }
+}
