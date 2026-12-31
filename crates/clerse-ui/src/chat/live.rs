@@ -200,10 +200,16 @@ impl Live {
     pub fn key_pressed(&mut self, keystroke: &Keystroke, at_the_card: bool) {
         if self.watch_guard() {
             self.restart_guard();
-            if let Some(key) = key_name(keystroke).filter(|_| at_the_card) {
+            let may_pass = |key: &str| matches!(key, "i" | "enter");
+            if at_the_card && let Some(key) = key_name(keystroke).filter(|k| !may_pass(k)) {
                 self.guard.swallowed(&key);
             }
         }
+    }
+
+    pub fn swallow(&mut self, key: &str) {
+        self.restart_guard();
+        self.guard.swallowed(key);
     }
 
     fn see_replaced(&mut self) {

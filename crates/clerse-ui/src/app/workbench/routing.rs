@@ -18,6 +18,21 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let taken = self.key_taken(key, held, window, cx);
+        if !taken && let Some(l) = self.live_mut() {
+            l.swallow(key);
+            cx.notify();
+        }
+        taken
+    }
+
+    fn key_taken(
+        &mut self,
+        key: &str,
+        held: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.adopt_focus(window, cx);
         let in_box = self.input.read(cx).focus.is_focused(window);
         let Some(l) = self.live_mut() else {
@@ -49,7 +64,6 @@ impl Workbench {
             if !menu && decision {
                 l.model.status = JUST_CAME.into();
                 l.dirty = true;
-                cx.notify();
             }
             return false;
         }
@@ -69,8 +83,6 @@ impl Workbench {
             && l.ui.folded_chats.remove(&(*chat as NodeId))
         {
             l.dirty = true;
-            l.restart_guard();
-            cx.notify();
             return false;
         }
         if menu {
@@ -112,9 +124,10 @@ impl Workbench {
             && l.model.mode == Mode::Modal
             && (l.model.selected != shown || in_path)
         {
-            l.restart_guard();
-            if asked.is_none() && !menu {
-                l.guard.swallowed(key);
+            if menu || in_path || answers {
+                l.restart_guard();
+            } else {
+                l.swallow(key);
             }
         }
         true
@@ -190,10 +203,8 @@ impl Workbench {
         };
         if let Some(l) = self.live_mut() {
             l.model.status = status.into();
-            l.restart_guard();
             l.dirty = true;
         }
-        cx.notify();
         false
     }
 
@@ -564,14 +575,16 @@ impl Workbench {
         {
             cx.stop_propagation();
             l.sync_guard();
-            if e.is_held || l.guard_blocks() {
+            let blocked = e.is_held || l.guard_blocks();
+            if blocked {
                 l.model.status = JUST_CAME.into();
-                l.restart_guard();
                 l.dirty = true;
-                return cx.notify();
             }
-            if self.card_ready(window, cx) {
+            if !blocked && self.card_ready(window, cx) {
                 self.start_perm_reply(None, window, cx);
+            } else if let Some(l) = self.live_mut() {
+                l.swallow(&key);
+                cx.notify();
             }
             return;
         }
@@ -607,12 +620,7 @@ impl Workbench {
         if self.on_canvas() && matches!(key.as_str(), "enter" | "i") {
             cx.stop_propagation();
         }
-        if !self.model_key(&key, e.is_held, window, cx)
-            && let Some(l) = self.live_mut()
-        {
-            l.restart_guard();
-            cx.notify();
-        }
+        self.model_key(&key, e.is_held, window, cx);
     }
 
     fn modal_key(

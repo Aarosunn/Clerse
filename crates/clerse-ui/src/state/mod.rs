@@ -265,7 +265,7 @@ pub struct ModalGuard {
     front: Option<(String, usize)>,
     since_ms: u64,
     seen: Option<Instant>,
-    letter_swallowed: bool,
+    key_swallowed: bool,
 }
 
 impl ModalGuard {
@@ -286,7 +286,7 @@ impl ModalGuard {
     }
 
     fn begin(&mut self, now_ms: u64) {
-        self.letter_swallowed &= !self.paused(now_ms);
+        self.key_swallowed &= !self.paused(now_ms);
         self.since_ms = now_ms;
     }
 
@@ -309,15 +309,15 @@ impl ModalGuard {
     }
 
     pub fn swallowed(&mut self, key: &str) {
-        self.letter_swallowed |= key != "i" && key.chars().count() == 1;
+        self.key_swallowed |= key == "enter" || key.chars().count() == 1;
     }
 
     pub fn clicked(&mut self) {
-        self.letter_swallowed = false;
+        self.key_swallowed = false;
     }
 
     pub fn lets_into_the_box(&self) -> bool {
-        !self.letter_swallowed
+        !self.key_swallowed
     }
 }
 
