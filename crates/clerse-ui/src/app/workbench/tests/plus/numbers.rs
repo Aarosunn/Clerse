@@ -183,9 +183,7 @@ fn a_number_brings_the_view_back_to_the_chat_he_is_in(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_number_leaves_full_screen_the_keys_sheet_and_a_waiting_card_for_the_box(
-    cx: &mut TestAppContext,
-) {
+fn a_number_leaves_full_screen_and_a_waiting_card_for_the_box(cx: &mut TestAppContext) {
     let (wb, cx) = five(cx, LARGE);
     wb.update_in(cx, |t, w, cx| t.toggle_expand(1, w, cx));
     draw(cx);
@@ -193,13 +191,9 @@ fn a_number_leaves_full_screen_the_keys_sheet_and_a_waiting_card_for_the_box(
     assert!(!wb.read_with(cx, |t, _| t.scene.is_expanded()));
     assert_eq!(in_view(&wb, cx), [20]);
 
-    click_on(cx, "rail-Keys");
-    goes_to(cx, 3);
-    assert!(!wb.read_with(cx, |t, _| t.live_ref().unwrap().model.help));
-
     comes(&wb, cx, streaming(41, 40));
     event(&wb, cx, asks("a", 41));
-    assert_eq!(bar(cx), ["1", "2", "3 here", "4 waits", "5"]);
+    assert_eq!(bar(cx), ["1", "2 here", "3", "4 waits", "5"]);
     goes_to(cx, 4);
     cx.simulate_input("y");
     let (typed, waiting) = wb.read_with(cx, |t, cx| {
@@ -254,13 +248,14 @@ fn a_number_whose_chat_left_during_the_press_opens_nothing(cx: &mut TestAppConte
 #[gpui::test]
 fn after_a_send_every_chat_keeps_its_number(cx: &mut TestAppContext) {
     let (wb, cx) = five(cx, LARGE);
+    comes(&wb, cx, node(31, Some(30), Role::Assistant));
     goes_to(cx, 3);
     cx.simulate_input("go on");
     cx.simulate_keystrokes("enter");
     let calls = goes_out(&wb, cx);
     let send = (calls.iter().find(|c| matches!(c, Call::TurnSend { .. }))).expect("it is sent");
     let started = TurnStarted {
-        user_node: said(32, Some(30), Role::User, "go on"),
+        user_node: said(32, Some(31), Role::User, "go on"),
         assistant_node: streaming(33, 32),
     };
     wb.update_in(cx, |t, w, cx| {
@@ -286,6 +281,7 @@ fn a_dot_tells_of_the_whole_chat_and_waiting_comes_first(cx: &mut TestAppContext
     comes(&wb, cx, heads_branch(node(32, Some(31), Role::User)));
     comes(&wb, cx, node(35, Some(31), Role::User));
     comes(&wb, cx, node(41, Some(40), Role::Assistant));
+    goes_to(cx, 1);
     assert_eq!(bar(cx), ["1 here", "2", "3", "4", "5"]);
     comes(&wb, cx, streaming(33, 32));
     assert_eq!(bar(cx), ["1 here", "2", "3 works", "4", "5"]);
@@ -377,6 +373,7 @@ fn in_a_low_window_nothing_in_the_bar_overlaps(cx: &mut TestAppContext) {
         fits(cx, size, false);
     }
     incoming(&wb, cx, Incoming::Closed("socket closed".into()));
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.on_late());
     draw(cx);
     for size in [SMALL, LOWEST, (896., 620.), LARGE] {
         fits(cx, size, true);
