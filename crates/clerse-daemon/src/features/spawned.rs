@@ -728,6 +728,7 @@ pub(crate) mod tests {
     use crate::drivers::{Folders, Purpose};
     use crate::features::agent_tools::{Caller, Offer, SEND, SPAWN, Tools};
     use crate::features::folder::Folder;
+    use clerse_protocol::Driver;
 
     pub(crate) fn setup() -> Setup {
         Setup {
@@ -890,7 +891,7 @@ pub(crate) mod tests {
         let (app, calls) = (App::for_test(store), Arc::<Calls>::default());
         calls.begin(7, &setup());
         let input = json!({"name": "n", "task": "count"});
-        let caller = Arc::new(Caller::Chat(calls.clone()));
+        let caller = Arc::new(Caller::Chat(Driver::Claude, calls.clone()));
         let offer = Offer {
             app: app.clone(),
             caller,

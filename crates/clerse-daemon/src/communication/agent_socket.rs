@@ -94,6 +94,13 @@ impl Keys {
         })
     }
 
+    pub(crate) fn hidden_in(&self, mut said: String) -> String {
+        for secret in self.map().keys() {
+            said = said.replace(secret, "\u{2026}");
+        }
+        said
+    }
+
     fn connect(self: &Arc<Self>, secret: &str) -> Option<Peer> {
         let mut map = self.map();
         let entry = map.get_mut(secret).filter(|e| !e.in_use)?;
@@ -295,6 +302,14 @@ mod tests {
         assert_eq!(rest(again).await, "", "closed with its session");
         assert_eq!(rest(connect(&app, &line).await).await, "");
         assert_eq!(app.agent_keys.map().len(), 1);
+    }
+
+    #[test]
+    fn the_keys_of_all_sessions_are_hidden_in_what_a_cli_said() {
+        let keys = Arc::<Keys>::default();
+        let [one, two] = [(); 2].map(|()| keys.make(Caller::Refused("no")).unwrap());
+        let said = format!("bad {}, not {}", one.secret(), two.secret());
+        assert_eq!(keys.hidden_in(said), "bad \u{2026}, not \u{2026}");
     }
 
     #[tokio::test(start_paused = true)]

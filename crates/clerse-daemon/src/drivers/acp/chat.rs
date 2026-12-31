@@ -10,6 +10,7 @@ use super::shared::NAME;
 use super::translate::{self, AskKind, Event, Failure, FailureKind, InputQuestion};
 use super::wire::{
     ASK_MODE, Access, Answer, Open, SessionOptions, Settings, is_session_gone, is_signed_out,
+    mcp_server,
 };
 use crate::App;
 use crate::control::permissions::{Say, Verdict};
@@ -21,8 +22,10 @@ use crate::drivers::{
     Gone, NotOpen, NotSent, Origin, Prompt, Purpose, Session, Setup, Stop, Users,
 };
 use crate::features::accounts::{self, Cli};
+use crate::features::agent_tools::{self, Given};
 use crate::features::attachments::text_block;
 use crate::features::figures::HOW_TO_DRAW;
+use crate::features::spawned::Calls;
 use clerse_protocol::{
     AttachmentInput, AttachmentKind, EndReason, NodeId, PermissionMode, Role, ToolKind,
 };
@@ -107,6 +110,7 @@ pub(crate) struct AcpSession {
     work: JoinSet<Done>,
     connection: Arc<Connection>,
     user: Users,
+    agent_tools: Option<Given>,
 }
 
 pub(super) fn launch(app: &App, cli: &Cli) -> Launch {
@@ -130,6 +134,7 @@ impl AcpSession {
             }));
         };
         let launch = launch(app, cli);
+        let agent_tools = agent_tools::give(app, setup);
         let failed = |e: Error| Gone {
             reason: match e {
                 Error::Spawn(_) => EndReason::SpawnFailed,
@@ -146,7 +151,9 @@ impl AcpSession {
             model: None,
             effort: None,
             access,
-            mcp_servers: Vec::new(),
+            mcp_servers: (agent_tools.iter())
+                .map(|given| mcp_server(agent_tools::SERVER, &given.server()))
+                .collect(),
         };
         let connection = (app.agy.get(&launch).await).map_err(failed)?;
         let user = connection.users.clone();
@@ -186,6 +193,7 @@ impl AcpSession {
             work: JoinSet::new(),
             user,
             connection,
+            agent_tools: None,
         };
         match Conversation::open(&session.connection, &open, &session.options).await {
             Ok((opened, conversation)) => {
@@ -199,10 +207,12 @@ impl AcpSession {
                 session.conversation = Some(conversation);
             }
             Err(e) if is_session_gone(&e) || does_not_go_on(&e) && !is_signed_out(&e) => {
-                return Err(NotOpen::SessionGone(app.agy.explain(&launch, &e)));
+                let why = explain(app, cli, &launch, &e);
+                return Err(NotOpen::SessionGone(why));
             }
             Err(e) => return Err(failed(e).into()),
         }
+        session.agent_tools = agent_tools;
         Ok(session)
     }
 
@@ -246,7 +256,7 @@ impl AcpSession {
             }
             Done::Sent(Err(Error::Closed(_))) => {}
             Done::Sent(Err(e)) => {
-                let why = explain(&self.app, &self.cli, &self.launch, &e);
+                let why = self.explain(&e);
                 let reason = match is_signed_out(&e) {
                     true => EndReason::Auth,
                     false => EndReason::CliError,
@@ -266,6 +276,10 @@ impl AcpSession {
             }
             Done::Answered(None) | Done::Interrupted { .. } => {}
         }
+    }
+
+    fn explain(&self, e: &Error) -> String {
+        explain(&self.app, &self.cli, &self.launch, e)
     }
 
     fn started(&mut self) {
@@ -359,7 +373,7 @@ impl AcpSession {
         let (reason, message, log) = match end {
             SessionEnd::Closed(exit) => {
                 let e = Error::Closed(exit);
-                let why = self.app.agy.explain(&self.launch, &e);
+                let why = self.explain(&e);
                 (EndReason::Crashed, why, Some(e.for_log(NAME)))
             }
             SessionEnd::TooSlow => (
@@ -383,6 +397,7 @@ impl AcpSession {
             log,
         });
         self.conversation = None;
+        self.agent_tools = None;
         self.work = JoinSet::new();
         self.asks.clear();
     }
@@ -415,12 +430,20 @@ impl AcpSession {
             }
             Event::Thinking(text) => DriverEvent::Thinking(text),
             Event::BlockEnd => DriverEvent::BlockEnd,
-            Event::ToolStart(tool) => DriverEvent::ToolStart(ToolStart {
-                id: tool.id,
-                name: tool.name,
-                kind: tool.kind,
-                input: tool.input,
-            }),
+            Event::ToolStart(tool) => {
+                let ours = agent_tools::ours(&tool.name);
+                let row = ours.and_then(|ours| agent_tools::row(ours, &tool.input));
+                let (name, kind, input) = match row {
+                    Some((name, kind, input)) => (name.into(), kind, input),
+                    None => (tool.name, tool.kind, tool.input),
+                };
+                DriverEvent::ToolStart(ToolStart {
+                    id: tool.id,
+                    name,
+                    kind,
+                    input,
+                })
+            }
             Event::ToolOutput { id, text } => DriverEvent::ToolOutput { id, text },
             Event::ToolEnd(tool) => {
                 let (output, is_error) = tool.result();
@@ -537,7 +560,7 @@ impl AcpSession {
                 text = match failure.kind {
                     FailureKind::SignedOut => signed_out(&self.app, &self.cli),
                     _ if failure.message.is_empty() => format!("{NAME} failed and did not say why"),
-                    _ => failure.message,
+                    _ => self.app.agent_keys.hidden_in(failure.message),
                 };
                 End::Failed {
                     reason: failure.kind.end_reason(),
@@ -720,7 +743,9 @@ impl Session for AcpSession {
     }
 
     fn fits(was: &Setup, wanted: &Setup) -> bool {
-        was.cli == wanted.cli && was.purpose == wanted.purpose
+        was.cli == wanted.cli
+            && was.purpose == wanted.purpose
+            && was.agent_tools == wanted.agent_tools
     }
 
     fn pid(&self) -> Option<u32> {
@@ -730,12 +755,16 @@ impl Session for AcpSession {
     fn users(&self) -> Option<Users> {
         Some(self.user.clone())
     }
+
+    fn agent_calls(&self) -> Option<&Arc<Calls>> {
+        self.agent_tools.as_ref()?.calls.as_ref()
+    }
 }
 
 fn explain(app: &App, cli: &Cli, launch: &Launch, error: &Error) -> String {
     match is_signed_out(error) {
         true => signed_out(app, cli),
-        false => app.agy.explain(launch, error),
+        false => app.agent_keys.hidden_in(app.agy.explain(launch, error)),
     }
 }
 
