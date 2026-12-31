@@ -63,7 +63,6 @@ Worst first. "Job n" means that part 3 has the fix as a job.
 18. **A web address without link marks cannot be clicked.** `crates/clerse-ui/src/markdown/mod.rs:31`. Job 12.
 20. **The tip of a group can show the whole name in "also edited in ...".** The line itself is cut to fit. `crates/clerse-ui/src/derive/items.rs:703`. Fix: use the short window title; needs a look.
 21. **Only the first of several files dropped on a View card is used.** The app says so. `crates/clerse-ui/src/app/workbench/clicks.rs:163`. Fix: one card for each file.
-23. **Claude's transcripts of very long folder paths are never deleted.** The `/resume` list is empty at 226 characters and fails at 306. `crates/clerse-daemon/src/features/transcripts.rs:43`. Claude's shortened folder names are recorded in `docs/spec/DRIVERS.md` §4.5.
 24. **From the notes, conversation:** a second message in a chat that does not exist yet stays in the text box; undo of a retry does not say that files stay as they are; the status line is wrong for a moment after clearing the queue and undoing it.
 25. **From the notes, windows:** an agent's window is gone after reopening Clerse; minimising some cards leaves no sign.
 27. **From the notes, not settled:** a slow call may hold up other windows.
