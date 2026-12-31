@@ -374,6 +374,32 @@ fn a_md_card_docked_in_the_chat_that_read_it_brings_its_text_once_after_each_cha
 }
 
 #[gpui::test]
+fn a_md_card_docked_in_the_chat_that_read_it_brings_its_text_after_a_wipe(cx: &mut TestAppContext) {
+    let desk = Desk::new();
+    let w = &mut desk.window(cx);
+    let (at, card) = desk.card_of_a_read(w);
+    let own = w.model(|m| m.root_of(at)).unwrap();
+    desk.dock(w, card, Some(own));
+    desk.write("my words");
+    let (_, sent) = desk.send(w, at, "look at my edit");
+    assert_eq!(sent, ["my words"]);
+
+    let wipe = Call::ChatWipe {
+        node_id: own,
+        keep_window: true,
+        now: false,
+    };
+    desk.ask(w, wipe);
+    let docked_in = |l: &Live| l.model.views.iter().find(|v| v.id == card)?.linked_id;
+    desk.until(w, |l| docked_in(l).is_some_and(|chat| chat != own));
+    let new = w.model(|m| m.views.iter().find(|v| v.id == card).unwrap().linked_id);
+    let (at, sent) = desk.send(w, new.unwrap(), "what do you see");
+    assert_eq!(sent, ["my words"], "the new chat has read nothing");
+    let (_, sent) = desk.send(w, at, "and now");
+    assert_eq!(sent, [""; 0], "it was sent");
+}
+
+#[gpui::test]
 fn a_docked_md_card_brings_what_it_held_when_its_file_is_gone_and_nothing_of_an_empty_one(
     cx: &mut TestAppContext,
 ) {
