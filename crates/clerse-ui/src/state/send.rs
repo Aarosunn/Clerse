@@ -174,6 +174,9 @@ impl Model {
     }
 
     pub(crate) fn next_of(&self, held: &Held) -> Next {
+        if self.is_looked_up(held.node) {
+            return Next::Wait;
+        }
         let Some(line) = self.own_line(held.node) else {
             let gone = held.until != Until::ReplyEnds && self.nodes_of == Some(held.project);
             return if gone { Next::GiveBack } else { Next::Wait };

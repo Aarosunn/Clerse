@@ -127,6 +127,16 @@ impl Workbench {
         self.files_in_reading.retain(|r| !Rc::ptr_eq(r, reading));
     }
 
+    pub(crate) fn still_reads(&self, reading: &Rc<Reading>) -> bool {
+        (self.files_in_reading.iter()).any(|r| Rc::ptr_eq(r, reading))
+    }
+
+    pub(super) fn stop_reading_for(&mut self, line: impl Fn(WinId) -> bool) {
+        (self.files_in_reading).retain(|r| !r.to().line.is_some_and(&line));
+        self.refused_drop
+            .take_if(|r| r.at.get().line.is_some_and(&line));
+    }
+
     pub(crate) fn away_from_box(&self, to: BoxAt) -> Option<WinId> {
         to.line.filter(|_| to != self.box_now())
     }

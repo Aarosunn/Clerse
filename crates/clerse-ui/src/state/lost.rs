@@ -378,6 +378,10 @@ impl Model {
         }
     }
 
+    pub(super) fn forget_names(&mut self, gone: &erase::Parts) {
+        (self.again).retain(|a| !matches!(&a.of, Of::Chat(id, _) if gone.has(*id)));
+    }
+
     pub(super) fn set_answered(&mut self, call: &Call) {
         if !self.again.is_empty() {
             let done = sets(call);

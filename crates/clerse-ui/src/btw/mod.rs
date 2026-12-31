@@ -103,6 +103,13 @@ impl Btw {
         }
     }
 
+    pub(crate) fn forget(&mut self, gone: impl Fn(AskOn) -> bool, cx: &mut App) {
+        self.unsent.retain(|on, _| !gone(*on));
+        if let Some(p) = self.panel.as_ref().filter(|p| gone(p.on)) {
+            p.input.update(cx, |i, _| i.fill(String::new()));
+        }
+    }
+
     pub(crate) fn put_back(&mut self, on: AskOn, text: &str) {
         let unsent = self.unsent.entry(on).or_default();
         *unsent = Message::in_front(text, unsent);

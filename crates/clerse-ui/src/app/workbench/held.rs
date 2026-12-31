@@ -72,6 +72,7 @@ impl Workbench {
     }
 
     pub(crate) fn pump_queue(&mut self, cx: &mut Context<Self>) {
+        self.forget_erased(cx);
         self.queue_stays_with_wiped();
         self.queue_follows(cx);
         let Source::Live(l) = &mut self.source else {
@@ -132,7 +133,8 @@ impl Workbench {
             return;
         }
         let all = std::mem::take(&mut m.returned);
-        let (here, away) = (all.into_iter()).partition(|(node, _)| m.index_of(*node).is_some());
+        let (here, away) = (all.into_iter())
+            .partition(|(node, _)| m.index_of(*node).is_some() && !m.is_looked_up(*node));
         m.returned = away;
         let here: Vec<(NodeId, Message)> = here;
         let of = |m: &crate::state::Model, node| m.own_line(node).map_or(node, |l| l.head) as WinId;

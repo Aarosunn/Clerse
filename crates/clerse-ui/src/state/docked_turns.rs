@@ -295,6 +295,10 @@ impl Model {
         rest
     }
 
+    pub(super) fn docked_turns_forget(&mut self, gone: &super::erase::Parts) {
+        self.docked_turns.held.retain(|h| !gone.has(h.from));
+    }
+
     pub(super) fn docked_turns_lost(&mut self) {
         for h in std::mem::take(&mut self.docked_turns.held) {
             for call in std::iter::once(h.call).chain(h.behind) {

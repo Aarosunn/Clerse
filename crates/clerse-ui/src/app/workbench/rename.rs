@@ -222,6 +222,15 @@ impl Workbench {
 }
 
 impl RenameField {
+    pub(super) fn chat(&self) -> Option<NodeId> {
+        match self.key {
+            TitleKey::Chat(node) | TitleKey::Branch(node) | TitleKey::ViewsWindow(node, _) => {
+                Some(node)
+            }
+            TitleKey::Card(_) | TitleKey::Step(_) => None,
+        }
+    }
+
     pub(crate) fn typed(&self, m: &Model, cx: &App) -> Option<(Option<NodeId>, Named, String)> {
         let text = self.input.read(cx).content.to_string();
         self.r.clone().finish(Some(&text))?;

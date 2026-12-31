@@ -232,7 +232,14 @@ fn compact_is_not_offered_and_typed_it_says_why_and_sends_nothing(cx: &mut TestA
     assert_eq!(
         list(cx),
         [
-            "/clear", "/wipe", "/model", "/effort", "/context", "/usage", "/resume"
+            "/clear",
+            "/wipe",
+            "/wipe-now",
+            "/model",
+            "/effort",
+            "/context",
+            "/usage",
+            "/resume"
         ]
     );
     sent_all(&wb, cx);
