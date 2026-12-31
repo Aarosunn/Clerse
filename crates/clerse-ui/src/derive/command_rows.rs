@@ -757,6 +757,38 @@ mod tests {
     }
 
     #[test]
+    fn a_risk_in_the_text_of_a_heredoc_has_its_mark_on_the_card() {
+        let marked = |command: &str| {
+            let mut lines = on_the_card(command);
+            lines.retain(|line| line.contains('!'));
+            lines
+        };
+        for (command, heredoc) in [
+            (
+                "echo \"$(cat <<E)\"\nhi $(rm x)\nE\nls",
+                "Heredoc: hi $(rm x) [] !DeletesFiles",
+            ),
+            (
+                "echo \"$(cat <<E)\"\nhi $(rm x)",
+                "Heredoc: hi $(rm x) [] !DeletesFiles",
+            ),
+            (
+                "echo `cat <<E`\nhi $(rm x)\nE",
+                "Heredoc: hi $(rm x) [] !DeletesFiles",
+            ),
+        ] {
+            assert_eq!(marked(command), [heredoc], "{command}");
+        }
+        assert_eq!(
+            marked("a=$(cat <<E) && rm b\nhi $(sudo x)\nE\nls"),
+            [
+                "LedStep: && rm b [\"&&\", \"rm\"] !DeletesFiles",
+                "Heredoc: hi $(sudo x) [] !RunsAsRoot",
+            ]
+        );
+    }
+
+    #[test]
     fn signs_that_hide_or_turn_text_show_on_the_card() {
         let hides = "a\u{a0}b\u{202e}c\u{200d}d\u{fe0f}e\u{1b}[8mf\rg\u{2003}";
         let AskedCommand::Steps(lines) = asks(&format!("ls\n\techo {hides}")) else {
