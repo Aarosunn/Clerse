@@ -351,6 +351,16 @@ pub(super) fn add_message_on(db: &Connection, new: &NewMessage) -> DbResult<Mess
     Ok(id)
 }
 
+pub(super) fn pass_over_on(db: &Connection, head: NodeId, reply: NodeId) -> DbResult<()> {
+    db.execute(
+        "INSERT INTO inboxes (window_head, opened_after) VALUES (?1, ?2)
+         ON CONFLICT (window_head) DO UPDATE SET opened_after = ?2, paused = NULL, error = NULL
+         WHERE paused IS NULL OR paused = 'failed'",
+        [head, reply],
+    )?;
+    Ok(())
+}
+
 pub(super) fn take_on(db: &Connection, taken: &Taken, sent_as: NodeId) -> DbResult<()> {
     send_on(db, taken.id, sent_as)?;
     for &id in &taken.along {

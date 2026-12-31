@@ -128,8 +128,12 @@ A schedule is a message of the user with a time: once, repeating, or when an acc
 - In a deleted, wiped or archived chat, or an archived folder, nothing becomes due; once it is back, what is more than 5 minutes late is missed. `/clear` keeps them. In an archived chat or folder one that already waits in the inbox stays there too, unlike the user's other messages.
 - Due while the inbox is paused or the chat busy: it waits there like any message and is shown as waiting, not as `missed`.
 - Repeating never piles up: while its last message still waits, the next one is left out.
-- It counts as the user's words, but neither starts the count of 10 anew nor opens a paused inbox: nobody was there. It goes to the account, model and effort of the chat's last message.
-- "When my limit resets" takes the time the CLI reported and looks again then; if the limit still holds, it waits for the new time.
+- It counts as the user's words, but neither starts the count of 10 anew nor opens a paused inbox: nobody was there. Only one for when a limit resets opens an inbox, the one that this limit has paused (below). It goes to the account, model and effort of the chat's last message.
+- "When my limit resets" names an account and takes the time its CLI reported, of several used-up limits the latest, and 5 seconds more. Then the daemon looks again; if the limit still holds, it waits for the new time, or a minute if none is known.
+  - Looking reads the numbers the CLI last reported. No CLI is asked and none is started for it (ADR 0033).
+  - The account is never changed. If the chat is on another one by then, that one has to be free too.
+  - It opens an inbox that this limit has paused: the last reply failed because of a limit of the named account, and the pause is `failed`. The count of 10 stays, and so does every other pause.
+  - If no limit of the account is used up, or no time is known, it cannot be set.
 
 ## The canvas (ADR 0043)
 
@@ -163,7 +167,7 @@ Agents make git worktrees themselves; Clerse watches and cleans up.
 | The chat is wiped | what waits stays and is not sent; Undo brings it back with the chat, and it goes only when the chat is erased (ADR 0049). Messages it had sent to others stay theirs, then without a link to it, and the note beside them names neither its number nor its title. Sent while it is wiped, the note has no title |
 | `/clear` | what waits comes into the fresh session, except the notes about helpers and commands of the old one |
 | The sender is gone before the message is read | it is still delivered; an answer to it is refused, "no such chat" |
-| A limit is reached | `failed`; a schedule "when my limit resets" goes on by itself |
+| A limit is reached | `failed`; a schedule "when my limit resets" goes on by itself and opens the inbox |
 | The disk is full | the message is not stored, and the writer gets the error |
 
 ## Settings
@@ -189,7 +193,7 @@ All `global`, `null` = default, checked by `settings.set`.
 | The note when a command in the background is done | built |
 | The note to two chats that edit the same folder | built |
 | The notes about a helper or command that says nothing, and `quiet_since` | built; the app does not show `quiet_since` yet |
-| Schedules: once and repeating (`schedule.*`) | built; the app does not show them yet. "When my limit resets" is designed |
+| Schedules: once, repeating and when a limit resets (`schedule.*`) | built; the app does not show them yet |
 | Everything else on this page | designed |
 
 Not planned here: remote control, messages into a running reply, questions answered by a copy of a chat.
