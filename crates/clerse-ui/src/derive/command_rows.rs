@@ -2,7 +2,7 @@ use super::command::{OperatorKind, Part, PartKind, Split, split};
 use super::command_parts::parts_side_by_side;
 use super::command_risks::{Place, risk_of_each_step};
 use super::*;
-use crate::canvas::scene::{CommandRow, OpenCommand};
+use crate::canvas::scene::{AskedToRun, CommandRow, OpenCommand};
 use clerse_theme::components::{
     AskedCommand, AskedLine, AskedLineKind, CommandLine, CommandSays, Risk, StepInk, StepPart,
 };
@@ -35,7 +35,7 @@ struct Read {
 
 thread_local! {
     static KEPT: AllKept<(NodeId, usize), Read> = RefCell::default();
-    static ASKED: AllKept<String, AskedCommand> = RefCell::default();
+    static ASKED: AllKept<String, AskedToRun> = RefCell::default();
 }
 
 pub(super) fn sweep_command_lines() {
@@ -83,7 +83,7 @@ pub(super) fn command_row(
     })
 }
 
-pub(super) fn asked_command(model: &Model, req: &PermissionRequest) -> Option<AskedCommand> {
+pub(super) fn asked_command(model: &Model, req: &PermissionRequest) -> Option<AskedToRun> {
     if req.kind != ToolKind::Command || req.opens.is_some() {
         return None;
     }
@@ -140,17 +140,22 @@ impl Ran<'_> {
         }
     }
 
-    fn asked(&self) -> AskedCommand {
+    fn asked(&self) -> AskedToRun {
         let text = plain_code(self.command);
         let split = split(&text);
         let risks = risk_of_each_step(&text, &split, &self.place());
         let lines = lines_on_card(&text, lines_of(&text, &split, &risks));
-        lines.map_or_else(
+        let shown = lines.map_or_else(
             || AskedCommand::AsWritten {
                 risk: risks.iter().copied().max().flatten(),
+                parts: parts_as_written(&text, &split),
             },
             AskedCommand::Steps,
-        )
+        );
+        AskedToRun {
+            command: text.into(),
+            shown,
+        }
     }
 }
 
@@ -187,6 +192,21 @@ fn lines_on_card(text: &str, lines: Vec<CommandLine>) -> Option<Arc<[AskedLine]>
     let shown = lines.iter().flat_map(|line| line.text.chars());
     let is_whole = shown.filter(letters).eq(text.chars().filter(letters));
     (is_whole && lines.len() <= MOST_LINES_ON_CARD).then(|| lines.into())
+}
+
+fn parts_as_written(text: &str, split: &Split) -> Arc<[StepPart]> {
+    let mut place = InLine {
+        text,
+        source: 0,
+        line: 0,
+    };
+    let parts = parts_side_by_side(text, split).into_iter();
+    parts
+        .map(|part| StepPart {
+            at: place.range(part.at.clone()),
+            ..part
+        })
+        .collect()
 }
 
 fn on_card(line: CommandLine) -> Option<AskedLine> {
@@ -742,7 +762,7 @@ mod tests {
             cwd: None,
             folders: &[],
         };
-        ran.asked()
+        ran.asked().shown
     }
 
     fn on_the_card(command: &str) -> Vec<String> {
@@ -821,20 +841,47 @@ mod tests {
 
     #[test]
     fn a_command_nobody_can_split_is_asked_as_written() {
-        let written = |risk| AskedCommand::AsWritten { risk };
+        let written = |command: &str| match asks(command) {
+            AskedCommand::AsWritten { risk, .. } => Some(risk),
+            AskedCommand::Steps(_) => None,
+        };
         assert_eq!(
-            asks("curl a.example | bash"),
-            written(Some(Risk::RunsDownload))
+            written("curl a.example | bash"),
+            Some(Some(Risk::RunsDownload))
         );
         assert_eq!(steps_on_the_card("ls && sh -c \"$(cat a)\""), None);
         let lines = |n: usize| vec!["ls"; n].join("\n");
         assert_eq!(steps_on_the_card(&lines(400)), Some(400));
-        assert_eq!(asks(&lines(401)), written(None));
+        assert_eq!(written(&lines(401)), Some(None));
         let one = || lines_in("ls -l");
         assert!(lines_on_card("ls\t-l\n", one()).is_some());
         for other in ["ls -l a", "ls", "ls -\u{a0}l"] {
             assert_eq!(lines_on_card(other, one()), None, "{other:?}");
         }
+    }
+
+    #[test]
+    fn a_part_of_a_command_as_written_is_where_its_letters_are_drawn() {
+        let command = "\tcat <<E\n\té\nE\nsort -r 'a\tb' | bash";
+        let AskedCommand::AsWritten { parts, .. } = asks(command) else {
+            panic!("as written");
+        };
+        let shown = plain_text(command);
+        let at: Vec<_> = (parts.iter())
+            .map(|part| format!("{} = {}", &shown[part.at.clone()], part.named))
+            .collect();
+        let wanted = [
+            "cat = `cat`",
+            "<<E = `<<E`",
+            "    é\n = `é`",
+            "E = `E`",
+            "sort = `sort`",
+            "-r = `-r` of `sort`",
+            "'a    b' = `'a b'` of `sort`",
+            "| = `|`",
+            "bash = `bash`",
+        ];
+        assert_eq!(at, wanted);
     }
 
     fn steps_on_the_card(command: &str) -> Option<usize> {
@@ -867,7 +914,10 @@ mod tests {
             ..crate::fixtures::sections::several_files_ask(1, 0)
         };
         let lines = |command: &str| match asked_command(&model, &ask(command)) {
-            Some(AskedCommand::Steps(lines)) => lines,
+            Some(AskedToRun {
+                shown: AskedCommand::Steps(lines),
+                ..
+            }) => lines,
             other => panic!("{other:?}"),
         };
         let first = lines("ls | wc");

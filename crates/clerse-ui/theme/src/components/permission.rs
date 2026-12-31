@@ -530,28 +530,25 @@ pub struct PermAsk<'a> {
 
 impl PermAsk<'_> {
     fn text(&self) -> Option<CommandText> {
-        let steps = match self.asked {
-            Some(AskedCommand::Steps(lines)) => &lines[..],
-            _ => &[],
-        };
         let press = self.on_part.as_ref();
         let one = |words, ink| Some(CommandText::One(OneText { words, ink }));
-        match steps {
-            [] if self.command.is_empty() => None,
-            [] => one(
-                CommandWords {
-                    text: StyledText::new(self.command.to_string()),
-                    pressable: None,
-                },
-                CREAM,
-            ),
-            [line] => one(line.words(0, press), CODE_TEXT),
-            lines => {
-                let rows = lines.iter().enumerate();
-                let with_words =
-                    |(n, line): (usize, &AskedLine)| (line.clone(), line.words(n, press));
-                Some(CommandText::Steps(rows.map(with_words).collect()))
-            }
+        let as_written = |parts, press| {
+            let text = StyledText::new(self.command.to_string());
+            one(CommandWords::new(text, parts, 0, press), CREAM)
+        };
+        match self.asked {
+            _ if self.command.is_empty() => None,
+            None => as_written(&[].into(), None),
+            Some(AskedCommand::AsWritten { parts, .. }) => as_written(parts, press),
+            Some(AskedCommand::Steps(lines)) => match &lines[..] {
+                [line] => one(line.words(0, press), CODE_TEXT),
+                lines => {
+                    let rows = lines.iter().enumerate();
+                    let with_words =
+                        |(n, line): (usize, &AskedLine)| (line.clone(), line.words(n, press));
+                    Some(CommandText::Steps(rows.map(with_words).collect()))
+                }
+            },
         }
     }
 

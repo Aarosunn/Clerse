@@ -779,6 +779,14 @@ impl Window {
         self.rendered_frame.place_along(&path)
     }
 
+    /// As [`Self::cached_view_place`], but in the draw that is going on, for what is prepainted
+    /// after the views, such as a popup. `None` if the view is not in this draw.
+    pub fn view_place_in_this_draw(&self, view: EntityId) -> Option<Placement> {
+        self.invalidator.debug_assert_prepaint();
+        let path = self.next_frame.dispatch_tree.view_path(view);
+        (!path.is_empty()).then(|| self.next_frame.place_along(&path))
+    }
+
     /// Runs `f` with everything it adds to the frame going to `layer`.
     fn within_layer<R>(&mut self, layer: &Layer, f: impl FnOnce(&mut Self) -> R) -> R {
         self.swap_frame(layer);

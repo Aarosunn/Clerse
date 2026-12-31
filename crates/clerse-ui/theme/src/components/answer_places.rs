@@ -1,17 +1,17 @@
 use super::u;
 use gpui::{
     AnyElement, App, Bounds, Div, Element, ElementId, EntityId, Global, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, Pixels, Placement, Point, RenderOnce, Size,
-    WeakEntity, Window, point,
+    InspectorElementId, IntoElement, LayoutId, Pixels, Point, RenderOnce, Size, WeakEntity, Window,
+    point, px,
 };
 
 const BESIDE_AN_ANSWER: f32 = 4.;
 const OVER_THE_POINTER: f32 = 12.;
+const ROUNDED_BY: Pixels = px(0.5);
 
 struct AnswersAt {
     view: EntityId,
     buttons: Vec<Bounds<Pixels>>,
-    is_of_this_draw: bool,
 }
 
 #[derive(Default)]
@@ -32,23 +32,13 @@ impl RenderOnce for AnswerRow {
             AnswersAt {
                 view: window.current_view(),
                 buttons: vec![],
-                is_of_this_draw: false,
             }
         });
         self.0.on_children_prepainted(move |buttons, window, cx| {
             let clip = window.content_mask().bounds;
             let shown = buttons.iter().map(|button| button.intersect(&clip));
             let shown = shown.filter(|button| !button.is_empty()).collect();
-            row.update(cx, |row, _| {
-                row.buttons = shown;
-                row.is_of_this_draw = true;
-            });
-            let row = row.downgrade();
-            cx.defer(move |cx| {
-                if let Some(row) = row.upgrade() {
-                    row.update(cx, |row, _| row.is_of_this_draw = false);
-                }
-            });
+            row.update(cx, |row, _| row.buttons = shown);
         })
     }
 }
@@ -60,11 +50,9 @@ fn answers_shown(window: &Window, cx: &App) -> Vec<Bounds<Pixels>> {
     let mut all = vec![];
     for row in rows.iter().filter_map(WeakEntity::upgrade) {
         let row = row.read(cx);
-        let moved = match row.is_of_this_draw {
-            true => Placement::default(),
-            false => window.cached_view_place(row.view),
-        };
-        all.extend(row.buttons.iter().map(|button| moved.bounds(*button)));
+        if let Some(place) = window.view_place_in_this_draw(row.view) {
+            all.extend(row.buttons.iter().map(|button| place.bounds(*button)));
+        }
     }
     all
 }
@@ -83,8 +71,10 @@ impl Room<'_> {
     }
 
     fn is_inside(&self, popup: &Bounds<Pixels>) -> bool {
-        let window = Bounds::new(Point::default(), self.window);
-        popup.intersect(&window) == *popup
+        popup.left() >= -ROUNDED_BY
+            && popup.top() >= -ROUNDED_BY
+            && popup.right() <= self.window.width + ROUNDED_BY
+            && popup.bottom() <= self.window.height + ROUNDED_BY
     }
 
     fn clear_spot(&self, popup: Bounds<Pixels>) -> Point<Pixels> {
@@ -113,11 +103,14 @@ impl Room<'_> {
             let (a, b) = (from_popup(a), from_popup(b));
             a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
         });
+        let on_whole_pixels =
+            |spot: Point<Pixels>| popup.origin + (spot - popup.origin).map(|by| by.round());
         let fits = |spot: &Point<Pixels>| {
             let there = Bounds::new(*spot, popup.size);
             self.is_inside(&there) && self.is_free(&there)
         };
-        let spot = [above].into_iter().chain(nearest).find(fits);
+        let spot = [above].into_iter().chain(nearest);
+        let spot = spot.map(on_whole_pixels).find(fits);
         spot.unwrap_or(popup.origin)
     }
 }
@@ -179,7 +172,7 @@ impl Element for ClearOfAnswers {
         };
         let by = match room.is_free(&popup) {
             true => Point::default(),
-            false => (room.clear_spot(popup) - popup.origin).map(|by| by.round()),
+            false => room.clear_spot(popup) - popup.origin,
         };
         window.with_element_offset(by, |window| self.popup.prepaint(window, cx));
     }
@@ -203,7 +196,7 @@ mod tests {
     use super::*;
     use gpui::{
         AnyView, AppContext, Context, Entity, InteractiveElement, ParentElement, Render,
-        StyleRefinement, Styled, TestAppContext, anchored, deferred, div, px, size,
+        StyleRefinement, Styled, TestAppContext, anchored, deferred, div, size,
     };
 
     fn at(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {

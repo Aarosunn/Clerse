@@ -704,6 +704,12 @@ pub struct OpenCommand {
     pub unfolded: BTreeSet<usize>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct AskedToRun {
+    pub command: gpui::SharedString,
+    pub shown: clerse_theme::components::AskedCommand,
+}
+
 impl ToolRow {
     pub fn over(&self) -> bool {
         self.background.is_some() || !self.state.busy()
@@ -791,7 +797,7 @@ pub struct PermissionCard {
     pub question: usize,
     pub title: String,
     pub command: String,
-    pub asked: Option<clerse_theme::components::AskedCommand>,
+    pub asked: Option<AskedToRun>,
     pub active: bool,
     pub place: clerse_theme::components::CommandPlace,
     pub seconds_left: Option<u32>,

@@ -489,10 +489,10 @@ impl ThreadWindow {
                 let ask = ui::PermAsk {
                     title: &p.title,
                     command: &p.command,
-                    asked: p.asked.as_ref(),
-                    on_part: p.asked.as_ref().map(|_| ui::PartPress {
+                    asked: p.asked.as_ref().map(|asked| &asked.shown),
+                    on_part: p.asked.as_ref().map(|asked| ui::PartPress {
                         id: format!("perm-part-{id}-{i}"),
-                        on_press: press_part(p.command.clone().into(), self.on_tool(row_key)),
+                        on_press: press_part(asked.command.clone(), self.on_tool(row_key)),
                     }),
                     place: p.place,
                     time_left: &time_left,

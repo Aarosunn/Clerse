@@ -111,7 +111,16 @@ impl Element for OverWords {
     ) {
         let align = window.text_style().text_align;
         let clip = window.content_mask().bounds;
-        for (i, place) in self.places.iter().enumerate() {
+        let index_at = |x, y| {
+            let (Ok(index) | Err(index)) = self.layout.index_for_position(point(x, y));
+            index
+        };
+        let first_shown = index_at(self.layout.bounds().left(), clip.top());
+        let last_shown = index_at(Pixels::MAX, clip.bottom());
+        let first = (self.places).partition_point(|place| place.end < first_shown);
+        let shown = (self.places.iter().enumerate().skip(first))
+            .take_while(|(_, place)| place.start <= last_shown);
+        for (i, place) in shown {
             for (row, at) in boxes(&self.layout, align, place, clip) {
                 let sized = div().w(at.size.width).h(at.size.height);
                 let mut el = (self.draw)(i, row, sized);

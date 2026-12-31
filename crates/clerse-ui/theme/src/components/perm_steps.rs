@@ -10,7 +10,10 @@ use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq)]
 pub enum AskedCommand {
     Steps(Arc<[AskedLine]>),
-    AsWritten { risk: Option<Risk> },
+    AsWritten {
+        risk: Option<Risk>,
+        parts: Arc<[StepPart]>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -33,6 +36,22 @@ pub(super) struct CommandWords {
 }
 
 impl CommandWords {
+    pub(super) fn new(
+        text: StyledText,
+        parts: &Arc<[StepPart]>,
+        n: usize,
+        press: Option<&PartPress>,
+    ) -> Self {
+        CommandWords {
+            text,
+            pressable: press.map(|press| PressableParts {
+                id: format!("{}-{n}", press.id),
+                parts: parts.clone(),
+                on_press: press.on_press.clone(),
+            }),
+        }
+    }
+
     pub(super) fn drawn(self) -> AnyElement {
         match self.pressable {
             Some(pressable) => pressable_words(self.text, pressable).into_any_element(),
@@ -50,14 +69,7 @@ pub enum AskedLineKind {
 
 impl AskedLine {
     pub(super) fn words(&self, n: usize, press: Option<&PartPress>) -> CommandWords {
-        CommandWords {
-            text: inked(&self.text, &self.inks),
-            pressable: press.map(|press| PressableParts {
-                id: format!("{}-{n}", press.id),
-                parts: self.parts.clone(),
-                on_press: press.on_press.clone(),
-            }),
-        }
+        CommandWords::new(inked(&self.text, &self.inks), &self.parts, n, press)
     }
 
     pub(super) fn row(&self, n: usize, words: CommandWords) -> Div {
@@ -89,7 +101,7 @@ pub(super) fn perm_risk(risk: Risk, name: &'static str) -> Div {
 impl AskedCommand {
     pub(super) fn beside_the_title(&self) -> Option<Div> {
         let (risk, is_as_written) = match self {
-            AskedCommand::AsWritten { risk } => (*risk, true),
+            AskedCommand::AsWritten { risk, .. } => (*risk, true),
             AskedCommand::Steps(lines) => match &lines[..] {
                 [one] => (one.risk, false),
                 _ => (None, false),

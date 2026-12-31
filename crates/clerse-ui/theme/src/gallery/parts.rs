@@ -962,6 +962,7 @@ fn perm_steps_demo() -> impl IntoElement {
     );
     let written = AskedCommand::AsWritten {
         risk: Some(Risk::RunsDownload),
+        parts: [].into(),
     };
     let card = |command, asked| {
         perm_card(PermAsk {
