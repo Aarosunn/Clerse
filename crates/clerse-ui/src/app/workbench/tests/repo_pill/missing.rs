@@ -575,3 +575,54 @@ fn a_look_of_the_pill_after_the_enter_does_not_send_what_the_enter_could_not(
     assert_eq!(turns(&goes_out(&wb, cx)), [""; 0]);
     assert_eq!(box_text(&wb, cx), "go");
 }
+
+#[gpui::test]
+fn only_the_recalled_message_is_sent_and_the_draft_stays(cx: &mut TestAppContext) {
+    for looks_twice in [false, true] {
+        let (wb, _daemon, cx) = api_was_gone(cx);
+        wb.update(cx, |t, _| t.sent_history(Some(1)).push("one"));
+        click_on(cx, PILL);
+        cx.simulate_keystrokes("escape");
+        types(cx, "half");
+        cx.simulate_keystrokes("up");
+        assert_eq!(box_text(&wb, cx), "one");
+        cx.simulate_keystrokes("enter");
+        let [before, own] = unanswered(&wb, cx, &LIST)[..] else {
+            panic!("one of the pill, one of the enter");
+        };
+        let mut heard = vec![answer_to(own, Ok(looked_up(true)))];
+        if looks_twice {
+            heard.push(answer_to(before, Ok(looked_up(false))));
+        }
+        wb.update_in(cx, |t, w, cx| t.hear(w, cx, heard));
+        draw(cx);
+        if looks_twice {
+            assert_eq!(turns(&goes_out(&wb, cx)), [""; 0]);
+            hears_back(&wb, cx, &LIST, Ok(looked_up(true)));
+        }
+        assert_eq!(turns(&goes_out(&wb, cx)), ["one"], "{looks_twice}");
+        assert_eq!(box_text(&wb, cx), "half", "{looks_twice}");
+    }
+}
+
+#[gpui::test]
+fn a_chat_that_is_also_open_in_a_terminal_warns_before_it_sends(cx: &mut TestAppContext) {
+    let (wb, _daemon, cx) = api_was_gone(cx);
+    let elsewhere = Call::SessionElsewhere { node_id: 1 };
+    hears_back(&wb, cx, &elsewhere, Ok(json!({ "open": true })));
+    assert_eq!(box_says(&wb, cx).as_deref(), Some(GONE));
+    types(cx, "go");
+    cx.simulate_keystrokes("enter");
+    hears_back(&wb, cx, &LIST, Ok(looked_up(true)));
+    assert_eq!(goes_out(&wb, cx), [LIST], "no message and no branch");
+    assert_eq!(box_text(&wb, cx), "go");
+    let says = box_says(&wb, cx);
+    assert_eq!(says.as_deref(), Some("Also open in a terminal"));
+
+    cx.simulate_keystrokes("enter");
+    let calls = goes_out(&wb, cx);
+    assert!(
+        matches!(calls[..], [Call::BranchCreate { .. }]),
+        "{calls:?}"
+    );
+}
