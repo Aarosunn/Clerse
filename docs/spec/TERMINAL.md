@@ -210,7 +210,8 @@ Nothing is readable by itself, because somebody may type a password. An agent ne
 | The package installs `clerse-shells` beside the daemon | designed, not ordered |
 | The engine: build, screen, keys, selection (`crates/clerse-term`) | ordered |
 | The drawing of the text and the parts of a card | ordered |
-| The app: an engine for each card, from bytes to rows to draw (`crates/clerse-ui/src/terminal/`) | built; nothing uses it yet |
+| The app: an engine for each card, from bytes to rows to draw (`crates/clerse-ui/src/terminal/`) | built |
+| The app: one card with keys, mouse, pastes, its size and the question before closing (`TerminalCardView`, same folder) | built; only the fixture `terminal-card` opens it yet |
 | The app: windows, cards, dragging | designed, not ordered |
 | Marks of where a command begins, for shells that do not send them, without a change to the user's files **[C]** | designed, not ordered |
 | "Send to chat" | later |
