@@ -235,6 +235,8 @@ pub struct World<'a> {
     pub frames: &'a HashMap<SectionId, Rect>,
     pub fades: &'a HashMap<SectionId, f32>,
     pub leaving: &'a [Section],
+    pub front: Option<SectionId>,
+    pub loose: &'a HashMap<WinId, SectionId>,
     pub tiles: &'a HashMap<crate::canvas::motion::Key, (Rect, f32)>,
     pub flying: &'a [crate::canvas::motion::Flying],
     pub screen: Rect,
@@ -405,6 +407,8 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
         frames,
         fades,
         leaving,
+        front,
+        loose,
         tiles,
         flying,
         screen,
@@ -452,21 +456,25 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
         };
         beside.iter().filter(own)
     };
+    let in_view = |s: &&Section| {
+        let rect = frames.get(&s.id).copied().unwrap_or(s.rect);
+        let renamed = (s.tiled.as_ref()).is_some_and(|t| renamed_in == Some(t.chat as WinId));
+        let reach = section_reach(s, rect);
+        let reach = match beside_of(s.id).next() {
+            Some(_) => Rect {
+                x: reach.x - LEFT_POPUP_W,
+                w: reach.w + LEFT_POPUP_W,
+                ..reach
+            },
+            None => reach,
+        };
+        renamed || intersects(reach, visible)
+    };
+    let is_front = |s: &&Section| Some(s.id) == front;
+    let in_front = scene.sections.iter().find(is_front).filter(in_view);
     let sections = (leaving.iter().chain(&scene.sections))
-        .filter(|s| {
-            let rect = frames.get(&s.id).copied().unwrap_or(s.rect);
-            let renamed = (s.tiled.as_ref()).is_some_and(|t| renamed_in == Some(t.chat as WinId));
-            let reach = section_reach(s, rect);
-            let reach = match beside_of(s.id).next() {
-                Some(_) => Rect {
-                    x: reach.x - LEFT_POPUP_W,
-                    w: reach.w + LEFT_POPUP_W,
-                    ..reach
-                },
-                None => reach,
-            };
-            renamed || intersects(reach, visible)
-        })
+        .filter(|s| !is_front(s) && in_view(s))
+        .chain(in_front)
         .map(|s| match &s.tiled {
             Some(t) => {
                 let rect = frames.get(&s.id).copied().unwrap_or(s.rect);
@@ -602,10 +610,14 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
                 .into_any_element()
         })
         .collect();
-    let in_section = |id: WinId| (scene.windows.iter()).any(|w| w.id == id && w.section.is_some());
-    let (tiled, loose): (Vec<_>, Vec<_>) = (rects.iter()).partition(|(id, _)| in_section(*id));
-    let wins = |of: Vec<&(WinId, Rect)>| -> Vec<AnyElement> {
-        of.into_iter()
+    let section_of = |id: WinId| scene.windows.iter().find(|w| w.id == id)?.section;
+    let is_behind = |id: WinId| {
+        let own = section_of(id).or(loose.get(&id).copied());
+        front.is_some() && own.is_some() && own != front
+    };
+    let wins = |behind: bool, tiled: bool| -> Vec<AnyElement> {
+        (rects.iter())
+            .filter(|(id, _)| (is_behind(*id), section_of(*id).is_some()) == (behind, tiled))
             .filter(|(id, r)| (renamed_in == Some(*id) || intersects(*r, visible)) && !lifted(*id))
             .filter_map(|(id, r)| {
                 windows.get(id).map(|e| {
@@ -642,8 +654,10 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
                 .size_full(),
             )
     });
-    let sections: Vec<_> = sections.collect();
-    let (tiled, loose) = (wins(tiled), wins(loose));
+    let mut sections: Vec<_> = sections.collect();
+    let front_section = in_front.and_then(|_| sections.pop());
+    let behind = [true, false].map(|tiled| wins(true, tiled));
+    let [tiled, loose] = [true, false].map(|tiled| wins(false, tiled));
     let mark = mark.map(|(r, o)| at(r).opacity(o).child(ui::landing_box()));
     let hand = hand.map(|h| in_hand(h, camera.zoom, windows, &mut views));
     let world = div()
@@ -653,6 +667,8 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
         .size_full()
         .children(sections)
         .children(flying)
+        .children(behind.into_iter().flatten())
+        .children(front_section)
         .children(tiled)
         .children(grips)
         .children(loose)

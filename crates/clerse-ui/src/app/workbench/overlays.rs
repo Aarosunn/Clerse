@@ -94,6 +94,8 @@ impl Workbench {
                 frames: &shown.frames,
                 fades: &shown.fades,
                 leaving: &shown.leaving,
+                front: shown.front,
+                loose: self.motion.loose(),
                 tiles: &shown.views,
                 flying: &shown.flying,
                 screen: c,

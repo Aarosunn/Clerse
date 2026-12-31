@@ -44,6 +44,7 @@ pub struct Shown {
     pub flying: Vec<Flying>,
     pub fades: HashMap<SectionId, f32>,
     pub leaving: Vec<Section>,
+    pub front: Option<SectionId>,
     pub moving: bool,
 }
 
@@ -449,6 +450,10 @@ impl Motion {
         (self.came.get(&chat)).is_some_and(|c| motion::chat_comes(c.k(now)) == 0.)
     }
 
+    pub fn loose(&self) -> &HashMap<WinId, SectionId> {
+        &self.loose
+    }
+
     pub fn view_lag(&self) -> (f32, f32) {
         let on = self.view_on.and_then(|s| self.behind.get(&s));
         on.copied().unwrap_or_default()
@@ -616,6 +621,9 @@ impl Motion {
         self.leaving
             .retain(|l| !expanded && motion::chat_leaves(l.clock.k(now)) > 0.);
         let mut out = Shown::default();
+        if self.glides.values().any(|g| g.to_new_place) {
+            out.front = (scene.selected).and_then(|w| section_of.get(&w).copied());
+        }
         for (id, clock) in (self.roots.iter()).filter_map(|(s, r)| Some((*s, self.came.get(r)?))) {
             out.fades.insert(id, motion::chat_comes(clock.k(now)));
         }
