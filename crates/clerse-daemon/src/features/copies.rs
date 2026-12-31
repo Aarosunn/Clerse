@@ -757,11 +757,13 @@ mod tests {
             let got = worked_in([&tool].into_iter(), "/p".as_ref());
             assert_eq!(got, dirs(want), "{call}");
         }
-        let codex = json!({"command": "cd one && make", "cwd": "/two"});
-        let codex = json!({"id": "t", "name": "T", "input": codex, "result": "ok"});
-        let codex: ToolCall = serde_json::from_value(codex).unwrap();
-        let got = worked_in([&codex].into_iter(), "/p".as_ref());
-        assert_eq!(got, dirs(&["/two/one"]));
+        for name in ["cwd", "Cwd", "working_directory"] {
+            let input = json!({"command": "cd one && make", name: "/two"});
+            let call = json!({"id": "t", "name": "T", "input": input, "result": "ok"});
+            let tool: ToolCall = serde_json::from_value(call).unwrap();
+            let got = worked_in([&tool].into_iter(), "/p".as_ref());
+            assert_eq!(got, dirs(&["/two/one"]), "{name}");
+        }
     }
 
     #[test]

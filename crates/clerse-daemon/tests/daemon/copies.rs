@@ -1,3 +1,4 @@
+use crate::agy_chats::{self, ONE};
 use crate::harness::*;
 use crate::spawned::{HOLD, Mcp, calls, ended, spawn_line};
 use clerse_protocol::Event;
@@ -396,6 +397,46 @@ async fn the_event_comes_after_a_reply_that_worked_in_a_copy_and_only_then() {
     let log = copies.env.db().events("copies_updated");
     assert!(log.iter().all(|e| e.get("copies").is_none()), "{log:?}");
     assert_eq!(log.len(), 2);
+}
+
+#[tokio::test]
+async fn the_folder_that_antigravity_gives_a_command_is_where_it_worked() {
+    let mut copies = Copies::of(&["one", "two"]).await;
+    let mut script = agy_chats::start();
+    for (turn, (name, copy)) in (60..).zip([("Cwd", "one"), ("working_directory", "two")]) {
+        let args = json!({"CommandLine": "git commit -am x", name: copies.at(copy)});
+        let ran = json!({
+            "sessionUpdate": "tool_call", "toolCallId": copy, "name": "run_command",
+            "kind": "execute", "title": "Commit", "status": "completed", "args": args, "rawInput": args,
+        });
+        script.extend([
+            agy_chats::prompt(ONE, turn),
+            agy_chats::update(ONE, ran),
+            agy_chats::ends(turn, "end_turn"),
+        ]);
+    }
+    copies.env.agy_bin = Some(agy_chats::agy_bin(&copies.env, &script, ""));
+    copies.env.restart().await;
+    let mut c = copies.env.client().await;
+    let (pid, chat) = c.setup(&copies.repo).await;
+    let accounts = c.ask("account.list", json!({})).await;
+    let mut accounts = accounts.as_array().unwrap().iter();
+    let agy = accounts.find(|a| a["driver"] == "antigravity").unwrap();
+    let on = json!({"account_id": agy["id"]});
+    let (_, first) = c.turn_with(chat, "go", on.clone()).await;
+    let [one, two] = ["one", "two"].map(|name| json!([copies.at(name), [chat]]));
+    let seen = |copies: &[Value]| -> Vec<Value> {
+        let seen = |copy: &Value| json!([copy["path"], chats_in(copy)]);
+        copies.iter().map(seen).collect()
+    };
+    assert_eq!(seen(&list(&mut c, pid).await), std::slice::from_ref(&one));
+    let event = told(&mut c).await;
+    assert_eq!(
+        seen(event["copies"].as_array().unwrap()),
+        std::slice::from_ref(&one)
+    );
+    c.turn_with(first, "go", on).await;
+    assert_eq!(seen(&list(&mut c, pid).await), [one, two]);
 }
 
 #[tokio::test]

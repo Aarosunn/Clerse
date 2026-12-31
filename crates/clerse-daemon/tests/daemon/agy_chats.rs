@@ -53,7 +53,7 @@ fn opens(method: &str, session: &str) -> Vec<Value> {
     ]
 }
 
-fn update(session: &str, update: Value) -> Value {
+pub(crate) fn update(session: &str, update: Value) -> Value {
     let params = json!({ "sessionId": session, "update": update });
     recv(json!({ "method": "session/update", "params": params }))
 }
@@ -65,11 +65,11 @@ fn text(session: &str, text: &str) -> Value {
     update(session, said)
 }
 
-fn prompt(session: &str, id: i64) -> Value {
+pub(crate) fn prompt(session: &str, id: i64) -> Value {
     send(json!({ "id": id, "method": "session/prompt", "params": { "sessionId": session } }))
 }
 
-fn ends(id: i64, reason: &str) -> Value {
+pub(crate) fn ends(id: i64, reason: &str) -> Value {
     let usage = json!({ "inputTokens": 9, "outputTokens": 1, "totalTokens": 10 });
     recv(json!({ "id": id, "result": { "stopReason": reason, "usage": usage } }))
 }
