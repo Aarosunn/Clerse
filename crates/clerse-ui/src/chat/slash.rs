@@ -64,6 +64,33 @@ struct Read {
     now_ms: i64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Work {
+    Reply,
+    Agent,
+    Shell,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Said {
+    pub words: String,
+    pub until_over: Option<(NodeId, Work)>,
+}
+
+impl From<String> for Said {
+    fn from(words: String) -> Self {
+        Said {
+            words,
+            until_over: None,
+        }
+    }
+}
+
+pub fn words_of(said: &[Said]) -> String {
+    let words: Vec<&str> = said.iter().map(|s| s.words.as_str()).collect();
+    words.join(" ")
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SlashMenu {
     kind: Option<Kind>,
@@ -78,7 +105,7 @@ pub struct SlashMenu {
     query_cache: HashMap<String, CachedQuery>,
     cache_rev: Option<u64>,
     pub cursor: Option<usize>,
-    pub message: Option<String>,
+    said: Vec<Said>,
     seen: Option<(String, usize)>,
     pub opened: u64,
     pub scroll: SuggestScroll,
@@ -107,7 +134,11 @@ impl SlashMenu {
     }
 
     pub fn shows(&self) -> bool {
-        self.is_open() || self.message.is_some()
+        self.is_open() || !self.said.is_empty()
+    }
+
+    pub fn message(&self) -> Option<String> {
+        (!self.said.is_empty()).then(|| words_of(&self.said))
     }
 
     pub fn version(&self) -> u64 {
@@ -268,7 +299,11 @@ impl SlashMenu {
             }
             none => {
                 self.kind = None;
-                self.message = none.and_then(Result::err);
+                self.said = none
+                    .and_then(Result::err)
+                    .map(Said::from)
+                    .into_iter()
+                    .collect();
                 self.bump();
             }
         }
@@ -333,7 +368,7 @@ impl SlashMenu {
             (None, None) if !same_words && !words.is_empty() => Some(0),
             (None, still_lit) => still_lit,
         };
-        self.message = None;
+        self.said.clear();
         self.kind = Some(Kind::Chat);
         self.shown = Arc::from([]);
         self.suggest_rows = found.into();
@@ -352,7 +387,7 @@ impl SlashMenu {
             self.open_anew();
         }
         self.kind = None;
-        self.message = Some(why);
+        self.said = vec![why.into()];
         self.talks = Some(Talks::Chats { words });
         self.bump();
     }
@@ -461,8 +496,8 @@ impl SlashMenu {
     }
 
     pub fn view(&self) -> Option<SuggestView> {
-        let body = if let Some(m) = &self.message {
-            SuggestBody::Message(m.clone().into())
+        let body = if let Some(m) = self.message() {
+            SuggestBody::Message(m.into())
         } else if self.is_open() {
             SuggestBody::Rows {
                 rows: self.suggest_rows.clone(),
@@ -530,7 +565,17 @@ impl SlashMenu {
     }
 
     fn unsay(&mut self) {
-        if self.message.take().is_some() {
+        self.keep_said(|_| false);
+    }
+
+    pub fn unsay_ended(&mut self, still: impl Fn(NodeId, Work) -> bool) {
+        self.keep_said(|s| s.until_over.is_none_or(|(chat, work)| still(chat, work)));
+    }
+
+    fn keep_said(&mut self, stays: impl Fn(&Said) -> bool) {
+        let before = self.said.len();
+        self.said.retain(stays);
+        if self.said.len() != before {
             self.bump();
         }
     }
@@ -633,11 +678,15 @@ impl SlashMenu {
     }
 
     pub fn say(&mut self, message: String) {
+        self.say_refused(vec![message.into()]);
+    }
+
+    pub fn say_refused(&mut self, said: Vec<Said>) {
         if !self.shows() {
             self.opened += 1;
         }
         self.shut();
-        self.message = Some(message);
+        self.said = said;
         self.bump();
     }
 

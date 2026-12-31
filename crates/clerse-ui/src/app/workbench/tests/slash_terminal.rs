@@ -137,7 +137,7 @@ fn terminal_in_an_empty_new_chat_asks_nothing(cx: &mut TestAppContext) {
     cx.update(|w, _| w.activate_window());
     type_and_enter(cx, "/terminal");
     assert_eq!(asked(&wb, cx), []);
-    let said = wb.read_with(cx, |t, _| t.slash.message.clone());
+    let said = wb.read_with(cx, |t, _| t.slash.message());
     assert_eq!(said.as_deref(), Some(SEND_FIRST));
     assert_eq!(box_text(&wb, cx), "/terminal");
 }
@@ -152,7 +152,7 @@ fn an_answer_after_a_switch_says_nothing_above_the_other_box(cx: &mut TestAppCon
         answer(&wb, cx, 1, result);
         assert_eq!(clipboard(cx).as_deref(), Some(copied));
         assert_eq!(shown_above_the_box(&wb, cx), None);
-        assert_eq!(wb.read_with(cx, |t, _| t.slash.message.clone()), None);
+        assert_eq!(wb.read_with(cx, |t, _| t.slash.message()), None);
     }
 }
 
