@@ -36,7 +36,7 @@ use crate::chat::window::{EventHandler, ThreadWindow, WinEvent};
 use crate::derive::{EMPTY_WIN, derive};
 use crate::state::elsewhere::Elsewhere;
 use crate::state::shells::ShellAnswer;
-use crate::state::{Mode, Model, View};
+use crate::state::{GUARD_LOOK_MS, Mode, Model, View};
 pub(crate) use about::{AboutEdit, AboutEnd};
 
 #[cfg(test)]
@@ -676,7 +676,7 @@ impl Workbench {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
-                    .timer(crate::chat::live::GUARD_LOOK)
+                    .timer(std::time::Duration::from_millis(GUARD_LOOK_MS))
                     .await;
                 let blocked = this.update(cx, |t, cx| {
                     t.guard_watched = t.live_mut().is_some_and(Live::watch_guard);

@@ -22,15 +22,12 @@ pub struct TurnTime {
     pub ended_ms: i64,
 }
 
-pub const GUARD_LOOK: std::time::Duration = std::time::Duration::from_millis(100);
-
 pub struct Live {
     pub model: Model,
     pub ui: UiState,
     pub looks: crate::state::looks::Looks,
     pub conn: Option<Conn>,
     pub guard: ModalGuard,
-    guard_seen: Instant,
     pub started: Instant,
     pub dirty: bool,
     touched: Option<BTreeSet<NodeId>>,
@@ -103,7 +100,6 @@ impl Live {
             looks: Default::default(),
             conn: None,
             guard: ModalGuard::default(),
-            guard_seen: clerse_theme::motion::now(),
             started: clerse_theme::motion::now(),
             dirty: true,
             touched: None,
@@ -186,8 +182,9 @@ impl Live {
         let now = self.now_ms();
         let front = self.model.front_request();
         let front = front.map(|id| (id, self.model.given(id)));
-        if self.guard.sync(front, now) {
-            self.guard_seen = clerse_theme::motion::now();
+        if !self.guard.is_for(front) {
+            self.guard.look(now, clerse_theme::motion::now());
+            self.guard.sync(front, now);
         }
     }
 
@@ -196,10 +193,7 @@ impl Live {
     }
 
     pub fn watch_guard(&mut self) -> bool {
-        let unseen = clerse_theme::motion::since(self.guard_seen);
-        let hung = unseen.saturating_sub(2 * GUARD_LOOK).as_millis() as u64;
-        self.guard.window_hung(hung, self.now_ms());
-        self.guard_seen = clerse_theme::motion::now();
+        self.guard.look(self.now_ms(), clerse_theme::motion::now());
         self.guard_blocks()
     }
 
@@ -250,8 +244,7 @@ impl Live {
 
     pub fn restart_guard(&mut self) {
         let now = self.now_ms();
-        self.guard.restart(now);
-        self.guard_seen = clerse_theme::motion::now();
+        self.guard.restart(now, clerse_theme::motion::now());
     }
 
     pub fn without_way(&self, card: WinId, chat: NodeId, r: Rect) -> Rect {

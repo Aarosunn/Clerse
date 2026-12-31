@@ -15,6 +15,7 @@ use clerse_protocol::{
 use serde_json::{Map, Value};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::time::Instant;
 
 use crate::chat::queue::Message;
 use crate::chat::text_pos::{ceil_boundary, next_boundary, prev_boundary};
@@ -257,29 +258,43 @@ pub fn tildify(path: &str, home: Option<&str>) -> String {
 /// The pause in the typing before a card at the front takes a key (ADR 0012, "a letter typed as text").
 pub const MODAL_GRACE_MS: u64 = 600;
 
+pub const GUARD_LOOK_MS: u64 = 100;
+
 #[derive(Debug, Default)]
 pub struct ModalGuard {
     front: Option<(String, usize)>,
     since_ms: u64,
+    seen: Option<Instant>,
 }
 
 impl ModalGuard {
-    pub fn sync(&mut self, front: Option<(&str, usize)>, now_ms: u64) -> bool {
-        let moved = self.front.as_ref().map(|(id, n)| (id.as_str(), *n)) != front;
-        if moved {
-            self.front = front.map(|(id, n)| (id.to_string(), n));
-            self.restart(now_ms);
-        }
-        moved
+    pub fn is_for(&self, front: Option<(&str, usize)>) -> bool {
+        self.front.as_ref().map(|(id, n)| (id.as_str(), *n)) == front
     }
 
-    pub fn restart(&mut self, now_ms: u64) {
+    pub fn sync(&mut self, front: Option<(&str, usize)>, now_ms: u64) {
+        if !self.is_for(front) {
+            self.front = front.map(|(id, n)| (id.to_string(), n));
+            self.begin(now_ms);
+        }
+    }
+
+    pub fn restart(&mut self, now_ms: u64, at: Instant) {
+        self.look(now_ms, at);
+        self.begin(now_ms);
+    }
+
+    fn begin(&mut self, now_ms: u64) {
         self.since_ms = now_ms;
     }
 
-    pub fn window_hung(&mut self, for_ms: u64, now_ms: u64) {
-        if self.blocks(now_ms.saturating_sub(for_ms)) {
-            self.since_ms += for_ms;
+    pub fn look(&mut self, now_ms: u64, at: Instant) {
+        let seen = self.seen.replace(at).unwrap_or(at);
+        let unseen = at.saturating_duration_since(seen).as_millis() as u64;
+        let held = now_ms.saturating_sub(self.since_ms);
+        let hung = unseen.min(held).saturating_sub(2 * GUARD_LOOK_MS);
+        if self.blocks(now_ms - hung) {
+            self.since_ms += hung;
         }
     }
 
