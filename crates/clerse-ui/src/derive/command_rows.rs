@@ -1,8 +1,10 @@
 use super::command::{OperatorKind, Part, PartKind, Split, split};
+use super::command_parts::parts_side_by_side;
 use super::command_risks::{Place, risk_of_each_step};
 use super::*;
 use crate::canvas::scene::{CommandRow, OpenCommand};
-use clerse_theme::components::{CommandLine, CommandSays, Risk, StepInk};
+use clerse_theme::components::{CommandLine, CommandSays, Risk, StepInk, StepPart};
+use gpui::SharedString;
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
@@ -11,9 +13,15 @@ use std::sync::Arc;
 
 struct Kept {
     of: u64,
-    risk: Option<Risk>,
-    lines: Option<Arc<[CommandLine]>>,
+    read: Read,
     seen: bool,
+}
+
+#[derive(Clone)]
+struct Read {
+    risk: Option<Risk>,
+    cant_tell: bool,
+    open: Option<(SharedString, Arc<[CommandLine]>)>,
 }
 
 thread_local! {
@@ -44,25 +52,23 @@ pub(super) fn command_row(
         cwd: t.input.get("cwd").and_then(Value::as_str),
         folders: ran_in.folders(),
     };
-    let (risk, lines) = kept(call, &ran, open.is_some() || description.is_none());
-    let says = description.map_or_else(
-        || CommandSays::AsWritten {
-            cant_tell: (lines.iter()).any(|lines| lines.contains(&CommandLine::CantTell)),
+    let read = kept(call, &ran, open.is_some());
+    let says = description.map_or(
+        CommandSays::AsWritten {
+            cant_tell: read.cant_tell,
         },
         CommandSays::Described,
     );
-    let open = open.zip(lines).map(|(unfolded, lines)| OpenCommand {
+    let open = (open.zip(read.open)).map(|(unfolded, (command, lines))| OpenCommand {
+        command,
         lines,
         unfolded: unfolded.clone(),
     });
-    Some(CommandRow { says, risk, open })
-}
-
-fn risk_of_line(line: &CommandLine) -> Option<Risk> {
-    match line {
-        CommandLine::Step { risk, .. } => *risk,
-        CommandLine::Heredoc { .. } | CommandLine::CantTell => None,
-    }
+    Some(CommandRow {
+        says,
+        risk: read.risk,
+        open,
+    })
 }
 
 fn described(input: &Value) -> Option<String> {
@@ -89,71 +95,91 @@ impl Ran<'_> {
         )
     }
 
-    fn lines(&self) -> Vec<CommandLine> {
-        lines_of(&plain_command(self.command), &self.place())
-    }
-
-    fn worst_risk(&self) -> Option<Risk> {
+    fn read(&self, is_open: bool) -> Read {
         let text = plain_command(self.command);
-        let risks = risk_of_each_step(&text, &split(&text), &self.place());
-        risks.into_iter().max().flatten()
+        let split = split(&text);
+        let risks = risk_of_each_step(&text, &split, &self.place());
+        Read {
+            risk: risks.iter().copied().max().flatten(),
+            cant_tell: split.steps.iter().any(|step| step.cant_tell),
+            open: is_open.then(|| {
+                let lines = lines_of(&text, &split, &risks).into();
+                (text.into(), lines)
+            }),
+        }
     }
 }
 
-fn kept(
-    call: (NodeId, usize),
-    ran: &Ran,
-    with_lines: bool,
-) -> (Option<Risk>, Option<Arc<[CommandLine]>>) {
+fn kept(call: (NodeId, usize), ran: &Ran, is_open: bool) -> Read {
     let mut hasher = DefaultHasher::new();
     ran.hash(&mut hasher);
     let of = hasher.finish();
     KEPT.with_borrow_mut(|kept| {
-        let is_enough = |k: &&mut Kept| k.of == of && (k.lines.is_some() || !with_lines);
+        let is_enough = |k: &&mut Kept| k.of == of && (k.read.open.is_some() || !is_open);
         if let Some(k) = kept.get_mut(&call).filter(is_enough) {
             k.seen = true;
-            return (k.risk, k.lines.clone());
+            return k.read.clone();
         }
-        let lines: Option<Arc<[CommandLine]>> = with_lines.then(|| ran.lines().into());
-        let risk = match &lines {
-            Some(lines) => lines.iter().filter_map(risk_of_line).max(),
-            None => ran.worst_risk(),
-        };
+        let read = ran.read(is_open);
         let new = Kept {
             of,
-            risk,
-            lines: lines.clone(),
+            read: read.clone(),
             seen: true,
         };
         kept.insert(call, new);
-        (risk, lines)
+        read
     })
 }
 
 struct Lines<'a> {
     text: &'a str,
     inks: Vec<(Range<usize>, StepInk)>,
+    parts: Vec<StepPart>,
     heredocs: Vec<(Range<usize>, usize)>,
     heredoc_ends: Vec<usize>,
     lines: Vec<CommandLine>,
 }
 
-fn lines_of(text: &str, place: &Place) -> Vec<CommandLine> {
-    let split = split(text);
-    let steps: Vec<Range<usize>> = whole_steps(text, &split);
-    let outermost = outermost_steps(&split);
+#[derive(Default)]
+struct Words {
+    text: String,
+    inks: Vec<(Range<usize>, StepInk)>,
+    parts: Vec<StepPart>,
+}
+
+struct InLine<'a> {
+    text: &'a str,
+    source: usize,
+    line: usize,
+}
+
+impl InLine<'_> {
+    fn at(&mut self, source: usize) -> usize {
+        self.line += with_spaces(&self.text[self.source..source]).len();
+        self.source = source;
+        self.line
+    }
+
+    fn range(&mut self, source: Range<usize>) -> Range<usize> {
+        self.at(source.start)..self.at(source.end)
+    }
+}
+
+fn lines_of(text: &str, split: &Split, risks: &[Option<Risk>]) -> Vec<CommandLine> {
+    let steps: Vec<Range<usize>> = whole_steps(text, split);
+    let outermost = outermost_steps(split);
     let mut unread = vec![false; split.steps.len()];
     let mut worst = vec![None; split.steps.len()];
-    let risks = risk_of_each_step(text, &split, place);
-    for ((step, risk), &outer) in split.steps.iter().zip(risks).zip(&outermost) {
+    for ((step, &risk), &outer) in split.steps.iter().zip(risks).zip(&outermost) {
         unread[outer] |= step.cant_tell;
         worst[outer] = worst[outer].max(risk);
     }
     let mut lines = Lines {
         text,
-        inks: inks(&split),
-        heredocs: heredocs(&split),
-        heredoc_ends: heredoc_ends(&split),
+        inks: inks(split),
+        parts: parts_side_by_side(text, split),
+        heredocs: heredocs(split),
+        heredoc_ends: heredoc_ends(split),
         lines: vec![],
     };
     let outer = (split.steps.iter().enumerate()).filter(|(_, s)| s.inside_step.is_none());
@@ -280,48 +306,53 @@ impl Lines<'_> {
     }
 
     fn words(&mut self, at: Range<usize>, operator: Option<Range<usize>>) {
-        let mut line = String::new();
-        let mut inks = vec![];
+        let mut line = Words::default();
+        let words = self.text[at.clone()].trim_end();
         let mut from = at.start;
         if let Some(operator) = operator {
-            line.push_str("  ");
-            let start = line.len();
-            line.push_str(&self.text[operator.clone()]);
-            inks.push((start..line.len(), StepInk::Quiet));
+            line.text.push_str("  ");
+            self.copy(operator.clone(), &mut line);
             let rest = &self.text[operator.end..at.end];
             from = at.end - rest.trim_start().len();
             if from < at.end {
-                line.push(' ');
+                line.text.push(' ');
             }
         } else {
-            let words = &self.text[at.clone()];
             let blank = words.len() - words.trim_start().len();
             from += words[..blank].rfind('\n').map_or(0, |i| i + 1);
         }
-        let to = from + self.text[from..at.end].trim_end().len();
-        let mut done = from;
-        let first = self.inks.partition_point(|(at, _)| at.start < from);
-        for (ink_at, ink) in self.inks[first..]
-            .iter()
-            .take_while(|(at, _)| at.start < to)
-        {
-            if ink_at.start < done || ink_at.end > to {
-                continue;
-            }
-            line.push_str(&with_spaces(&self.text[done..ink_at.start]));
-            let start = line.len();
-            line.push_str(&with_spaces(&self.text[ink_at.clone()]));
-            inks.push((start..line.len(), *ink));
-            done = ink_at.end;
-        }
-        line.push_str(&with_spaces(&self.text[done..to]));
-        if !line.trim().is_empty() {
+        self.copy(from..from.max(at.start + words.len()), &mut line);
+        if !line.text.trim().is_empty() {
             self.lines.push(CommandLine::Step {
-                text: line.into(),
-                inks,
+                text: line.text.into(),
+                inks: line.inks,
+                parts: line.parts.into(),
                 risk: None,
             });
         }
+    }
+
+    fn copy(&self, from: Range<usize>, line: &mut Words) {
+        let in_line = || InLine {
+            text: self.text,
+            source: from.start,
+            line: line.text.len(),
+        };
+        let mut place = in_line();
+        let first = (self.inks).partition_point(|(at, _)| at.start < from.start);
+        let inks = self.inks[first..]
+            .iter()
+            .take_while(|(at, _)| at.start < from.end)
+            .filter(|(at, _)| at.end <= from.end);
+        (line.inks).extend(inks.map(|(at, ink)| (place.range(at.clone()), *ink)));
+        let mut place = in_line();
+        let first = (self.parts).partition_point(|part| part.at.end <= from.start);
+        let parts = (self.parts[first..].iter()).take_while(|part| part.at.start < from.end);
+        (line.parts).extend(parts.map(|part| StepPart {
+            at: place.range(part.at.start.max(from.start)..part.at.end.min(from.end)),
+            ..part.clone()
+        }));
+        line.text.push_str(&with_spaces(&self.text[from]));
     }
 }
 
@@ -335,9 +366,24 @@ mod tests {
     use proptest::prelude::*;
     use serde_json::json;
 
+    fn lines_in(text: &str) -> Vec<CommandLine> {
+        let split = split(text);
+        let risks = risk_of_each_step(text, &split, &Place::default());
+        lines_of(text, &split, &risks)
+    }
+
+    fn risk_of_line(line: &CommandLine) -> Option<Risk> {
+        match line {
+            CommandLine::Step { risk, .. } => *risk,
+            CommandLine::Heredoc { .. } | CommandLine::CantTell => None,
+        }
+    }
+
     fn drawn(text: &str) -> Vec<String> {
         let line = |line: &CommandLine| match line {
-            CommandLine::Step { text, inks, risk } => {
+            CommandLine::Step {
+                text, inks, risk, ..
+            } => {
                 let mut out = String::new();
                 let mut done = 0;
                 for (at, ink) in inks {
@@ -357,7 +403,7 @@ mod tests {
             CommandLine::Heredoc { text, lines } => format!("heredoc, {lines}: {text:?}"),
             CommandLine::CantTell => "can't tell".to_string(),
         };
-        lines_of(text, &Place::default()).iter().map(line).collect()
+        lines_in(text).iter().map(line).collect()
     }
 
     #[test]
@@ -389,6 +435,33 @@ mod tests {
             drawn("sh -c \"$(cat scripts/setup.txt)\""),
             ["<sh> [-c] \"$(cat scripts/setup.txt)\"", "can't tell"]
         );
+    }
+
+    #[test]
+    fn a_part_is_where_its_letters_are_drawn() {
+        let parts_of = |line: &CommandLine| match line {
+            CommandLine::Step { text, parts, .. } => (parts.iter())
+                .map(|part| format!("{} = {}", &text[part.at.clone()], part.named))
+                .collect(),
+            _ => vec![],
+        };
+        let command = "\tls\t-l é &&\n\n  (sort -r \"a\tb\")\ncat <<E\nls -a\nE";
+        let all: Vec<_> = lines_in(command).iter().map(parts_of).collect();
+        let wanted: [&[&str]; 5] = [
+            &["ls = `ls`", "-l = `-l` of `ls`", "é = `é` of `ls`"],
+            &[
+                "&& = `&& (`",
+                "( = `&& (`",
+                "sort = `sort`",
+                "-r = `-r` of `sort`",
+                "\"a    b\" = `\"a b\"` of `sort`",
+                ") = `)`",
+            ],
+            &["cat = `cat`", "<<E = `<<E`"],
+            &[],
+            &["E = `E`"],
+        ];
+        assert_eq!(all, wanted);
     }
 
     #[test]
@@ -452,11 +525,12 @@ mod tests {
             cwd: None,
             folders: &[],
         };
-        let lines = ran.lines();
+        let (command, lines) = ran.read(true).open.unwrap();
         let CommandLine::Step { text, .. } = &lines[0] else {
             panic!("{lines:?}");
         };
         assert_eq!(text, "echo a\u{fffd}b \u{fffd}[8mc");
+        assert_eq!(text, &command);
     }
 
     #[test]
@@ -493,7 +567,7 @@ mod tests {
         assert_eq!(row.says, CommandSays::Described("Run it\u{fffd}".into()));
         assert_eq!(row.open, None);
         assert_eq!(row.risk, Some(Risk::RunsBuiltText));
-        assert!(KEPT.with_borrow(|kept| kept[&(902, 0)].lines.is_none()));
+        assert!(KEPT.with_borrow(|kept| kept[&(902, 0)].read.open.is_none()));
     }
 
     #[test]
@@ -535,12 +609,18 @@ mod tests {
             ]), 0..24)
         ) {
             let text = pieces.concat();
-            let lines = lines_of(&text, &Place::default());
+            let lines = lines_in(&text);
             let mut all = String::new();
             for line in &lines {
                 match line {
-                    CommandLine::Step { text, inks, .. } => {
+                    CommandLine::Step { text, inks, parts, .. } => {
                         all.push_str(text);
+                        let mut asked = text.to_string();
+                        for part in parts.iter().rev() {
+                            prop_assert!(part.at.start < part.at.end);
+                            asked.replace_range(part.at.clone(), "");
+                        }
+                        prop_assert_eq!(asked.trim(), "", "no part has it");
                         let mut done = 0;
                         for (at, _) in inks {
                             prop_assert!(done <= at.start && at.start < at.end);
