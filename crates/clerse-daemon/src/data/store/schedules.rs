@@ -1,4 +1,4 @@
-use super::messages::{NewMessage, add_message_on};
+use super::messages::{NewMessage, add_message_on, pass_over_on};
 use super::{DbResult, Store, is_hidden_db, now_ms, to_json};
 use clerse_protocol::{MessageId, NodeId, Schedule, ScheduleId, Weekday, When};
 use jiff::civil::{self, Weekday as Day};
@@ -38,6 +38,13 @@ pub(crate) enum Came {
     Sent,
     LeftOut,
     Missed,
+    PutOff,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Go {
+    Wait(i64),
+    Send { past: Option<NodeId> },
 }
 
 const SCHEDULE: &str = "SELECT s.id, s.window_head, n.project_id, s.text, s.when_json, s.zone,
@@ -119,7 +126,7 @@ impl Store {
         };
         let message = add_message_on(&tx, &NewMessage::of_schedule(&schedule))?;
         let next_at = match schedule.when {
-            When::Once { .. } => None,
+            When::Once { .. } | When::Limit { .. } => None,
             _ => schedule.next_at,
         };
         goes_on_at(&tx, id, next_at, None)?;
@@ -128,7 +135,7 @@ impl Store {
         Ok(Some(message))
     }
 
-    pub(crate) fn send_due(&self, id: ScheduleId, now: i64) -> DbResult<Option<Came>> {
+    pub(crate) fn send_due(&self, id: ScheduleId, now: i64, go: Go) -> DbResult<Option<Came>> {
         let mut db = self.db();
         let tx = db.transaction()?;
         let Some(schedule) = one_on(&tx, id)? else {
@@ -137,7 +144,20 @@ impl Store {
         let Some(due) = schedule.next_at.filter(|due| *due <= now) else {
             return Ok(None);
         };
-        let came = comes_due(&tx, &schedule, due, now, now - due > LATE_MS)?;
+        let came = match go {
+            _ if now - due > LATE_MS => comes_due(&tx, &schedule, due, now, true)?,
+            Go::Wait(until) => {
+                goes_on_at(&tx, id, Some(until), None)?;
+                Came::PutOff
+            }
+            Go::Send { past } => {
+                let came = comes_due(&tx, &schedule, due, now, false)?;
+                if let (Came::Sent, Some(reply)) = (came, past) {
+                    pass_over_on(&tx, schedule.node_id, reply)?;
+                }
+                came
+            }
+        };
         tx.commit()?;
         self.to_disk.notify_one();
         Ok(Some(came))
@@ -162,7 +182,7 @@ pub(crate) fn next_after(
     now: i64,
 ) -> Result<Option<i64>, jiff::Error> {
     let (time, days) = match *when {
-        When::Once { .. } | When::Unknown => return Ok(None),
+        When::Once { .. } | When::Limit { .. } | When::Unknown => return Ok(None),
         When::Hours { hours } => {
             let step = i64::from(hours.get()) * HOUR_MS;
             let steps_over = (now - due).max(0) / step;

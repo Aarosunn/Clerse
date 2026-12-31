@@ -124,6 +124,27 @@ pub(crate) fn record(app: &App, cli: &Cli, windows: Vec<UsageWindow>) {
     });
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Limit {
+    Free,
+    Until(i64),
+    NoTime,
+}
+
+pub(crate) fn limit(app: &App, account: AccountId, now: i64) -> Result<Limit, RpcError> {
+    let all = app.store.usage_limits().map_err(internal)?;
+    let its_own = all.iter().filter(|usage| usage.account_id == account);
+    let used_up = its_own
+        .flat_map(|usage| &usage.windows)
+        .filter(|w| w.used >= 1.0);
+    let limits = used_up.map(|w| match w.resets_at {
+        None => Limit::NoTime,
+        Some(at) if at <= now => Limit::Free,
+        Some(at) => Limit::Until(at),
+    });
+    Ok(limits.max().unwrap_or(Limit::Free))
+}
+
 pub(crate) fn refresh(
     app: &Arc<App>,
     account: Option<AccountId>,
