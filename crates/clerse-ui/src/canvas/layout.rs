@@ -294,7 +294,7 @@ mod tests {
             h: 400.,
         };
         let plain: Vec<_> = (0..5).map(|p| chat(Some(p), 888., 926.)).collect();
-        let view = (500., 400.);
+        let view = (330., 264.);
         let alone = stand_as_a_plus(&plain, view);
         let moved = |owner: usize, at: Rect| {
             let mut all = plain.clone();
