@@ -1,12 +1,12 @@
 use super::*;
 use crate::icons::{Icon, WORDMARK_PATH, icon};
 use crate::mark::{MarkPose, mark};
-use crate::motion;
+use crate::motion::{self, Mix};
 use crate::shapes;
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, App, Bounds, ClickEvent, InteractiveElement, IntoElement, Live, ParentElement,
     RenderOnce, Stateful, StatefulInteractiveElement, Styled, Svg, Window, anchored, canvas,
-    deferred, div, point, px, size, svg,
+    deferred, div, point, prelude::FluentBuilder, px, size, svg,
 };
 use std::rc::Rc;
 
@@ -37,6 +37,63 @@ const LOGO_PRESSED: f32 = 0.84;
 const LOGO_TURN_FROM: (f32, f32) = (-90., 0.8);
 
 type RailHandler = Rc<dyn Fn(RailAction, &mut Window, &mut App)>;
+type ChatHandler = Rc<dyn Fn(i64, &mut Window, &mut App)>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RailChat {
+    pub id: i64,
+    pub number: u8,
+    pub here: bool,
+    pub dot: DotState,
+}
+
+const TOP: f32 = 4.;
+const BOTTOM: f32 = 8.;
+const LOGO: f32 = 40.;
+const WORD_H: f32 = 48.9;
+const WORD_GAP: f32 = 17.;
+const GROUP_PAD: f32 = 4.;
+const GROUP_GAP: f32 = 2.;
+const CHATS_GAP: f32 = 8.;
+const OFFLINE_H: f32 = 14.;
+const LEAST_GAP: f32 = 6.;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Sizes {
+    button: f32,
+    dot_top: f32,
+    dot_right: f32,
+}
+
+const TALL: Sizes = Sizes {
+    button: 40.,
+    dot_top: 6.,
+    dot_right: 6.,
+};
+const LOW: Sizes = Sizes {
+    button: 34.,
+    dot_top: 4.,
+    dot_right: 3.,
+};
+
+fn sizes(height: f32, chats: usize) -> Sizes {
+    let group = |n: usize| {
+        let gaps = n.saturating_sub(1) as f32 * GROUP_GAP;
+        n as f32 * TALL.button + gaps + 2. * GROUP_PAD
+    };
+    let numbers = if chats == 0 {
+        0.
+    } else {
+        CHATS_GAP + group(chats)
+    };
+    let above = TOP + LOGO + WORD_GAP + WORD_H + WORD_GAP + group(1) + numbers;
+    let below = OFFLINE_H + group(1) + TALL.button + group(2) + BOTTOM;
+    if above + below + 4. * LEAST_GAP <= height {
+        TALL
+    } else {
+        LOW
+    }
+}
 
 #[derive(IntoElement)]
 pub struct Rail {
@@ -45,6 +102,8 @@ pub struct Rail {
     disconnected: bool,
     logo_turn: u64,
     on_action: Option<RailHandler>,
+    chats: Vec<RailChat>,
+    on_chat: Option<ChatHandler>,
 }
 
 pub fn rail(inbox: Option<u32>) -> Rail {
@@ -54,6 +113,8 @@ pub fn rail(inbox: Option<u32>) -> Rail {
         disconnected: false,
         logo_turn: 0,
         on_action: None,
+        chats: vec![],
+        on_chat: None,
     }
 }
 
@@ -69,6 +130,16 @@ impl Rail {
     }
     pub fn on_action(mut self, f: impl Fn(RailAction, &mut Window, &mut App) + 'static) -> Self {
         self.on_action = Some(Rc::new(f));
+        self
+    }
+
+    pub fn chats(mut self, chats: Vec<RailChat>) -> Self {
+        self.chats = chats;
+        self
+    }
+
+    pub fn on_chat(mut self, f: impl Fn(i64, &mut Window, &mut App) + 'static) -> Self {
+        self.on_chat = Some(Rc::new(f));
         self
     }
 }
@@ -120,7 +191,7 @@ impl Rail {
     }
 }
 
-fn drawer_element(d: AddDrawer, window: &Window) -> AnyElement {
+fn drawer_element(d: AddDrawer, side: f32, window: &Window) -> AnyElement {
     let leaving = d.on.is_none();
     let (pick, dismiss) = match d.on {
         Some((p, x)) => (Some(p), Some(x)),
@@ -237,7 +308,7 @@ fn drawer_element(d: AddDrawer, window: &Window) -> AnyElement {
     );
     let marker = div()
         .absolute()
-        .left(u((RAIL_WIDTH - 40.) / 2. + 40.))
+        .left(u((RAIL_WIDTH + side) / 2.))
         .top(u(-8. - DRAWER_RADIUS));
     div()
         .absolute()
@@ -255,11 +326,12 @@ const DRAWER_W: f32 = 168.;
 
 fn rail_button(
     a: RailAction,
+    side: f32,
     face: impl IntoElement,
     open: bool,
     on: &Option<RailHandler>,
 ) -> AnyElement {
-    let b = rail_cell(a).flex_none().child(face);
+    let b = rail_cell(a, side).flex_none().child(face);
     let b = if open {
         b.bg(color(RAIL_BUTTON))
     } else {
@@ -268,16 +340,85 @@ fn rail_button(
     clickable(b, a, on)
 }
 
-fn rail_cell(a: RailAction) -> Stateful<Div> {
+fn cell(side: f32) -> Div {
     div()
-        .id(gpui::ElementId::Name(format!("rail-{a:?}").into()))
-        .debug_selector(move || format!("rail-{a:?}"))
-        .tooltip(text_tip(a.tip()))
-        .size(u(40.))
+        .size(u(side))
         .flex()
         .items_center()
         .justify_center()
         .rounded(u(10.))
+}
+
+fn rail_cell(a: RailAction, side: f32) -> Stateful<Div> {
+    cell(side)
+        .id(gpui::ElementId::Name(format!("rail-{a:?}").into()))
+        .debug_selector(move || format!("rail-{a:?}"))
+        .tooltip(text_tip(a.tip()))
+}
+
+const DIGIT: f32 = 15.;
+const DIGIT_GROWS: f32 = 0.18;
+const CHAT_DOT: f32 = 7.;
+const CHAT_RING: f32 = 0.55;
+
+fn chat_button(
+    chat: RailChat,
+    sizes: Sizes,
+    on: &Option<ChatHandler>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let RailChat { id, number, .. } = chat;
+    let key = id as usize;
+    let hovered = window.use_keyed_state(("rail-chat-hovered", key), cx, |_, _| false);
+    let to = if *hovered.read(cx) { 1. } else { 0. };
+    let grown = motion::glide(("rail-digit", key), to, motion::RAIL_DIGIT, window, cx);
+    let rest = if chat.here { TEXT } else { TEXT_SECONDARY };
+    let digit = text_w(DIGIT * (1. + DIGIT_GROWS * grown), rest, WEIGHT_MEDIUM)
+        .text_color(color(rest).mix(color(TEXT), grown))
+        .when(chat.here, |d| {
+            d.debug_selector(move || format!("rail-chat-{number}-here"))
+        })
+        .child(gpui::SharedString::from(number.to_string()));
+    let dot = |word: &'static str, dot: Live| {
+        div()
+            .debug_selector(move || format!("rail-chat-{number}-{word}"))
+            .absolute()
+            .top(u(sizes.dot_top))
+            .right(u(sizes.dot_right))
+            .size(u(CHAT_DOT))
+            .child(dot)
+    };
+    let dot = match chat.dot {
+        DotState::Running => Some(dot("works", breathing_dot(color(CREAM)))),
+        DotState::Waiting => {
+            let ink = color(PILL_ROW_WAITING_CURSOR);
+            let ringing = ringing_dot(CHAT_DOT, ink, ink.opacity(CHAT_RING));
+            Some(dot("waits", ringing))
+        }
+        DotState::None | DotState::Idle | DotState::OnAccent => None,
+    };
+    let button = cell(sizes.button)
+        .id(("rail-chat", key))
+        .debug_selector(move || format!("rail-chat-{number}"))
+        .flex_none()
+        .relative()
+        .when(chat.here, |b| b.bg(color(RAIL_SELECTED)))
+        .on_hover(move |is, _, cx| {
+            hovered.update(cx, |h, cx| {
+                *h = *is;
+                cx.notify();
+            });
+        })
+        .child(digit)
+        .children(dot);
+    match on.clone() {
+        Some(on) => button
+            .cursor_pointer()
+            .on_click(move |_: &ClickEvent, w, cx| on(id, w, cx))
+            .into_any_element(),
+        None => button.into_any_element(),
+    }
 }
 
 fn clickable(b: Stateful<Div>, a: RailAction, on: &Option<RailHandler>) -> AnyElement {
@@ -305,7 +446,7 @@ fn logo(turn: u64, on: &Option<RailHandler>) -> AnyElement {
             .inset_0()
             .child(RailMark { turn, color: c })
     };
-    let b = rail_cell(RailAction::Home)
+    let b = rail_cell(RailAction::Home, LOGO)
         .relative()
         .group(GROUP)
         .child(layer("logo-rest", TEXT_SECONDARY).group_hover(GROUP, gpui::Styled::invisible))
@@ -337,8 +478,9 @@ fn rail_group(buttons: Vec<AnyElement>) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(u(2.))
-        .p(u(4.))
+        .flex_none()
+        .gap(u(GROUP_GAP))
+        .p(u(GROUP_PAD))
         .rounded(u(14.))
         .bg(color(RAIL_GROUP))
         .children(buttons)
@@ -447,18 +589,24 @@ pub fn badge_count(inbox: Option<u32>) -> Option<u32> {
 }
 
 impl RenderOnce for Rail {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let on = self.on_action;
+        let height = window.viewport_size().height / u(1.).to_pixels(window.rem_size());
+        let sizes = sizes(height, self.chats.len());
+        let side = sizes.button;
+        let numbers = (self.chats.into_iter())
+            .map(|c| chat_button(c, sizes, &self.on_chat, window, cx))
+            .collect::<Vec<_>>();
         let open = self.drawer.as_ref().is_some_and(|d| d.on.is_some());
         let plus = glyph(Icon::Plus, if open { TEXT } else { TEXT_SECONDARY });
         let new = div()
             .relative()
-            .child(rail_button(RailAction::New, plus, open, &on))
-            .children(self.drawer.map(|d| drawer_element(d, window)));
+            .child(rail_button(RailAction::New, side, plus, open, &on))
+            .children(self.drawer.map(|d| drawer_element(d, side, window)));
         let word = svg()
             .path(WORDMARK_PATH)
             .w(u(16.2))
-            .h(u(48.9))
+            .h(u(WORD_H))
             .flex_none()
             .text_color(color(TEXT_SECONDARY));
         let word = div()
@@ -470,8 +618,10 @@ impl RenderOnce for Rail {
             .child("?");
         let inbox = div()
             .relative()
+            .flex_none()
             .child(rail_button(
                 RailAction::Inbox,
+                side,
                 glyph(Icon::CircleAlert, TEXT_SECONDARY),
                 false,
                 &on,
@@ -481,9 +631,10 @@ impl RenderOnce for Rail {
                     .debug_selector(move || format!("rail-badge-{n}"))
                     .absolute()
                     .top(u(2.))
-                    .left(u(21.))
+                    .left(u(side - 19.))
             }));
-        let button = |a, i| rail_button(a, glyph(i, TEXT_SECONDARY), false, &on);
+        let button = |a, i| rail_button(a, side, glyph(i, TEXT_SECONDARY), false, &on);
+        let gap = |most: f32| div().flex_1().max_h(u(most));
         div()
             .absolute()
             .left_0()
@@ -493,31 +644,38 @@ impl RenderOnce for Rail {
             .flex()
             .flex_col()
             .items_center()
-            .pt(u(4.))
-            .pb(u(8.))
+            .pt(u(TOP))
+            .pb(u(BOTTOM))
             .child(logo(self.logo_turn, &on))
             .child(
                 div()
-                    .mt(u(17.))
+                    .flex_none()
+                    .mt(u(WORD_GAP))
                     .child(clickable(word, RailAction::Home, &on)),
             )
-            .child(
-                div()
-                    .mt(u(17.))
-                    .child(rail_group(vec![new.into_any_element()])),
-            )
+            .child(rail_group(vec![new.into_any_element()]).mt(u(WORD_GAP)))
+            .when(!numbers.is_empty(), |bar| {
+                bar.child(rail_group(numbers).mt(u(CHATS_GAP)))
+            })
             .child(div().flex_1())
-            .children(
-                self.disconnected
-                    .then(|| text(TYPE_TAB_META, TEXT_FAINT).mb(u(8.)).child("offline")),
-            )
-            .child(div().mb(u(22.)).child(rail_group(vec![rail_button(
+            .when(self.disconnected, |bar| {
+                let offline = text(TYPE_TAB_META, TEXT_FAINT)
+                    .debug_selector(|| "rail-offline".into())
+                    .flex_none()
+                    .line_height(u(OFFLINE_H))
+                    .child("offline");
+                bar.child(offline).child(gap(8.))
+            })
+            .child(rail_group(vec![rail_button(
                 RailAction::Keys,
+                side,
                 keys,
                 false,
                 &on,
-            )])))
-            .child(div().mb(u(11.)).child(inbox))
+            )]))
+            .child(gap(22.))
+            .child(inbox)
+            .child(gap(11.))
             .child(rail_group(vec![
                 button(RailAction::Clerse, Icon::ClerseOutline),
                 button(RailAction::Settings, Icon::Settings),
