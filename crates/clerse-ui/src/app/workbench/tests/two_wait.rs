@@ -507,6 +507,79 @@ fn no_i_opens_the_box_when_another_card_comes_to_the_front_meanwhile(cx: &mut Te
     }
 }
 
+#[gpui::test]
+fn no_i_or_enter_opens_the_box_after_the_key_that_goes_to_the_waiting_chat(
+    cx: &mut TestAppContext,
+) {
+    for typed in ["hi\n", "hi\nthere\n", "if so\n", "\nit works\n", "\n\nso\n"] {
+        let (wb, cx) = waits_beside(cx);
+        writes(cx, typed);
+        assert_eq!(selected(&wb, cx), Some(1), "{typed:?}");
+        no_box_has_a_letter(&wb, cx, typed);
+    }
+}
+
+#[gpui::test]
+fn no_enter_opens_the_box_after_an_i_that_is_held(cx: &mut TestAppContext) {
+    for goes_there in ["i", "enter"] {
+        let (wb, cx) = waits_beside(cx);
+        cx.simulate_keystrokes(goes_there);
+        draw(cx);
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse("i").unwrap(),
+            is_held: true,
+            prefer_character_input: false,
+        });
+        writes(cx, "\nso\n");
+        no_box_has_a_letter(&wb, cx, goes_there);
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum NotReady {
+    OutOfSight,
+    Moves,
+    Folded,
+}
+
+#[gpui::test]
+fn no_i_opens_the_box_after_a_letter_that_only_shows_the_card(cx: &mut TestAppContext) {
+    use NotReady::*;
+    for (card, typed) in [
+        (OutOfSight, "will do\n"),
+        (OutOfSight, "nice work\n"),
+        (OutOfSight, "right, do it\n"),
+        (OutOfSight, "time to go\n"),
+        (OutOfSight, "kill it\n"),
+        (Moves, "will do\n"),
+        (Moves, "right, do it\n"),
+        (Folded, "nice work\n"),
+        (Folded, "did it\n"),
+    ] {
+        let (wb, cx) = waits_beside(cx);
+        select(&wb, cx, 1);
+        pause(&wb, cx);
+        wb.update(cx, |t, cx| {
+            match card {
+                OutOfSight => {
+                    t.camera_auto = false;
+                    t.camera.pan.x -= 5000.;
+                }
+                Moves => t.zooming = Some(gpui::Task::ready(())),
+                Folded => {
+                    let l = t.live_mut().unwrap();
+                    l.ui.folded_chats.insert(1);
+                    l.dirty = true;
+                }
+            }
+            cx.notify();
+        });
+        pause(&wb, cx);
+        writes(cx, typed);
+        no_box_has_a_letter(&wb, cx, &format!("{card:?} {typed}"));
+    }
+}
+
 fn opens_the_box(wb: &Entity<Workbench>, cx: &mut VisualTestContext, key: &str, why: &str) {
     cx.simulate_keystrokes(key);
     draw(cx);

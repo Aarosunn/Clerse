@@ -1093,6 +1093,43 @@ fn a_card_of_a_section_that_slides_home_is_shown_where_it_will_stand(cx: &mut Te
     card_asked_for(cx, Beside::PopupThatStays);
 }
 
+fn card_asked_for_beside_a_btw(cx: &mut TestAppContext, views_before: bool) -> [f32; 3] {
+    let (wb, cx) = super::abroad::open_two(true, cx);
+    ten_left_of_one(&wb, cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let mut all: Vec<_> = l.sections.iter().map(|d| d.layout.clone()).collect();
+        let one = all.iter().find(|s| s.root == 1).unwrap().y;
+        let ten = all.iter_mut().find(|s| s.root == 10).unwrap();
+        ten.y = one - ten.h + 150.;
+        l.model.layout.as_mut().unwrap().sections = all;
+        l.dirty = true;
+    });
+    draw(cx);
+    let home = rect_of(&wb, cx, 10).x;
+    if views_before {
+        press_left_popup(&wb, cx, "views");
+        frames(cx, 60);
+        assert!(rect_of(&wb, cx, 10).x < home - 100.);
+    }
+    press_left_popup(&wb, cx, "btw question");
+    frames(cx, if views_before { 2 } else { 60 });
+    looks_at(&wb, cx, (900., 100.), 0.7);
+    let beside = wb.read_with(cx, |t, _| t.room.holders.len());
+    assert_eq!(beside, 1 + usize::from(views_before), "one is closing");
+    wb.update(cx, |t, cx| t.open_view(1, cx));
+    let camera = camera_at_rest(&wb, cx);
+    assert_eq!(rect_of(&wb, cx, 10).x, home, "the btw leaves it alone");
+    camera
+}
+
+#[gpui::test]
+fn a_popup_that_makes_way_for_another_does_not_hold_the_camera(cx: &mut TestAppContext) {
+    let want = card_asked_for_beside_a_btw(cx, false);
+    let got = card_asked_for_beside_a_btw(cx, true);
+    same_camera(got, want, "Views makes way for a btw");
+}
+
 fn key_for_a_hidden_card(cx: &mut TestAppContext, zoom: f32, beside: Beside) -> [f32; 3] {
     let (wb, cx) = row_of_chats(cx);
     let mut ask = permission("q", 1);
