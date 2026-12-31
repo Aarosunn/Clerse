@@ -587,11 +587,19 @@ What the compiler does not check:
 
 **Remote control (Claude only, ADR 0051).** The control request `remote_control` with `enabled`, which no page documents (recorded 2026-12-31, CLI 2.1.358). Before it the daemon asks `initialize`, for the CLI's version and `remote_control_available`. The answer to on holds `session_url`; the lines `system/bridge_state` tell how the connection stands, and `ready` can come before the answer. Off is answered without a `response`. An older CLI answers `Unsupported control request subtype`.
 
+**Messages from the phone.** A message typed there starts a turn by itself (recorded: `remote_phone`). stdout says only its id, in the lines `command_lifecycle` (`command_uuid`; `queued`, `started`, then `completed`, `cancelled`, `discarded` or `refused`).
+
+- **Which turns are the user's own:** one that a `started` announces, of an id that was `queued` while remote control was on, without `wakeup_source`, and not the id of a message of ours. Every other turn nobody asked for is interrupted as before. `drivers/claude/phone.rs` keeps the ids, the translator tells the turn as `Woke::Phone`.
+- **The text** is in the session's `.jsonl` file, in the row with that `uuid` (`features/from_phone.rs`). It is looked for up to 1 second, in the newest 64 MB. Without it the message says that its text could not be read. A row whose `origin` is not `human` ends the turn.
+- **Taken into a running answer** (`started` in the middle of a turn): that reply ends there, and what follows is the reply to the phone's message. What the turn cost is on the second.
+- **At the same moment as one from here:** if ours has its place in the chat already, the phone's message stands quoted at the start of our reply, with its answer, before ours. So that both can be told apart, a message goes to a connected chat with a `uuid` of its own.
+
 ## 9. What no recording proves
 
 ### Claude
 
 - **Remote control:** of the words in `bridge_state` only `ready` and `connected` are recorded. `failed` is taken as the end for good, and `detail` as the CLI's own words about it. Every other word counts as a loss that may pass.
+- **Messages from the phone:** recorded are two that came while nothing ran. Not recorded, only read in the program (2.1.358): the states but `queued`, `started` and `completed`; `wakeup_source`; a message taken into a running answer or answered together with another; the lines for the `uuid` of our own messages; the row of a message taken into an answer (an `attachment` with `source_uuid`); how a picture from the phone stands in the file; `/clear` typed on the phone.
 
 Only a run of the real CLI can. The recordings and what each shows: the `README.md` in `dev/fixtures/codex/` and `dev/fixtures/agy/`.
 
@@ -659,7 +667,7 @@ Not proven, because only a real turn can show it:
 - `FAKE_CLAUDE_CONTEXT`: answer to the daemon's `get_context_usage` request, which arrives after `result`: a path to a `control_response` JSON file (its `request_id` is replaced by the request's), `silent` (never answer), or unset or no such file (answer `subtype: "error"`).
 - `FAKE_CLAUDE_USAGE`: what it says to `get_usage`: a path to the JSON that stands in the answer's `response`, else as `FAKE_CLAUDE_CONTEXT`. Both files are read at each request.
 - `FAKE_CLAUDE_MODELS`: what it says to `initialize`: as `FAKE_CLAUDE_USAGE`; unset: `fake/initialize.json`, whose account is made up.
-- `FAKE_CLAUDE_REMOTE`: how remote control answers (ADR 0051), also while a turn runs: a JSON file, read at each request, with the lines to say to `initialize` (the daemon's for remote control only), `on` and `off`. The `request_id` of an answer is replaced by the request's; `[]` never answers; a name left out is a CLI that does not know the switch; a line `{"exit": "<words>"}` writes the words to stderr and ends the process. Unset: the switch is not answered.
+- `FAKE_CLAUDE_REMOTE`: how remote control answers (ADR 0051), also while a turn runs: a JSON file, read at each request, with the lines to say to `initialize` (the daemon's for remote control only), `on` and `off`, and to `interrupt` if it is named. After the answer to `on` can stand a whole turn from the phone. The `request_id` of an answer is replaced by the request's; `[]` never answers; a name left out is a CLI that does not know the switch; a line `{"exit": "<words>"}` writes the words to stderr and ends the process. Unset: the switch is not answered.
 - `FAKE_CLAUDE_ASIDE_FIXTURE`: ndjson used instead when argv has `--permission-prompts`: a btw.
 - `FAKE_CLAUDE_ASIDE_RESUMED_FIXTURE`: a btw's fixture when argv also has `--resume`: a resume miss.
 - `FAKE_CLAUDE_NO_READ`: set: never read stdin, just sleep: a process that stalls its writer.

@@ -37,6 +37,16 @@ pub(in crate::execution) fn own_place(
     whose: &Parked,
     apart: bool,
 ) -> Result<OwnPlace, NoPlace> {
+    let place = phone_place(app, whose, apart)?;
+    place.slot.reports_after(whose.tip);
+    Ok(place)
+}
+
+pub(in crate::execution) fn phone_place(
+    app: &Arc<App>,
+    whose: &Parked,
+    apart: bool,
+) -> Result<OwnPlace, NoPlace> {
     let never = |e: RpcError| {
         eprintln!(
             "clerse-daemon: a turn of the CLI's own has no place: {}",
@@ -122,10 +132,7 @@ fn own_turn(
     let (project, mode) = (whose.project_id, whose.mode());
     let from_phone = match woke {
         Woke::Phone(message) => Some(message),
-        Woke::Task { .. } | Woke::Unknown => {
-            slot.reports_after(whose.tip);
-            None
-        }
+        Woke::Task { .. } | Woke::Unknown => None,
     };
     let mut text = woke.words();
     let files = from_phone.map(|message| checked(message.files.clone()));

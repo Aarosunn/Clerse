@@ -36,6 +36,14 @@ fn typed(id: &str, content: impl Into<Value>) -> Value {
         "message": {"role": "user", "content": content.into()}})
 }
 
+fn said_from(lines: &[Value]) -> Vec<Value> {
+    let is_said = |line: &&Value| line["type"] == "assistant" || line["type"] == "user";
+    let mut rows: Vec<_> = lines.iter().filter(is_said).cloned().collect();
+    rows.iter_mut()
+        .for_each(|row| row["entrypoint"] = "clerse".into());
+    rows
+}
+
 fn command(id: &str, state: &str) -> Value {
     json!({"type": "command_lifecycle", "command_uuid": id, "state": state,
         "session_id": SESSION})
@@ -104,7 +112,16 @@ fn said(nodes: &[Node]) -> Vec<(Role, &str)> {
 
 #[tokio::test]
 async fn the_recorded_messages_from_the_phone_stand_in_the_chat_once_each() {
-    let rows = [typed(FIRST, "Hi"), typed(SECOND, "Make hello.txt")];
+    let lines = recorded();
+    let of = |id: &str| lines.iter().position(|line| line["command_uuid"] == id);
+    let (first, second) = (of(FIRST).unwrap(), of(SECOND).unwrap());
+    let mut rows = vec![typed(FIRST, "Hi")];
+    rows.extend(said_from(&lines[first..second]));
+    rows.push(typed(SECOND, "Make hello.txt"));
+    rows.extend(said_from(&from_the_phone()[second - first..]));
+    for at in 1..rows.len() {
+        rows[at]["parentUuid"] = rows[at - 1]["uuid"].clone();
+    }
     let mut chat = Chat::begun(&then(&from_the_phone()), &rows).await;
     for _ in 0..2 {
         let reply = chat.new_reply().await;
@@ -114,6 +131,8 @@ async fn the_recorded_messages_from_the_phone_stand_in_the_chat_once_each() {
         if restarted {
             chat.env.restart().await;
             chat.c = chat.env.client().await;
+            let project = json!({"project_id": chat.project});
+            chat.c.call("events.subscribe", project).await;
         }
         let line = chat.line().await;
         let [first, hi, second, ran] = &line[..] else {
@@ -130,6 +149,12 @@ async fn the_recorded_messages_from_the_phone_stand_in_the_chat_once_each() {
         assert!(line.iter().all(|n| !n.content.woken));
     }
     assert_eq!(chat.interrupts(), 0);
+
+    let last = chat.line().await[3].id;
+    chat.c.turn(last, "go on").await;
+    let resumed = format!("--resume {SESSION}");
+    assert!(chat.env.log().contains(&resumed), "{}", chat.env.log());
+    assert_eq!(chat.line().await.len(), 6, "nothing is read a second time");
 }
 
 #[tokio::test]
@@ -197,6 +222,37 @@ async fn a_message_here_waits_for_the_answer_to_the_phone() {
     let wipe = json!({"node_id": chat.root});
     let refused = chat.c.try_ask("chat.wipe", wipe).await.unwrap_err();
     assert_eq!(refused.0, "busy", "{refused:?}");
+}
+
+#[tokio::test]
+async fn a_chat_is_neither_wiped_nor_cleared_while_a_message_from_the_phone_is_taken() {
+    let mut taken = begins(FIRST)[..2].to_vec();
+    taken.push(bridge("reconnecting"));
+    let mut chat = Chat::begun(&then(&taken), &[typed(FIRST, "Hi")]).await;
+    chat.hears("lost").await;
+    let node = json!({"node_id": chat.root});
+    for method in ["chat.wipe", "chat.clear"] {
+        let refused = chat.c.try_ask(method, node.clone()).await.unwrap_err();
+        assert_eq!(refused.0, "busy", "{method}: {refused:?}");
+    }
+    assert_eq!(chat.asked(), [json!(true)], "it stays on");
+}
+
+#[tokio::test]
+async fn a_message_of_ours_has_an_id_only_while_the_phone_can_write_too() {
+    let (mut chat, reply) = Chat::connected().await;
+    chat.c.turn(reply, "with an id").await;
+    let log = chat.env.log();
+    let sent = |text: &str| {
+        let lines = log.lines().filter_map(|l| l.strip_prefix("stdin "));
+        let lines = lines.map(|l| serde_json::from_str::<Value>(l).unwrap());
+        let mut lines = lines.filter(|v| v["type"] == "user");
+        lines.find(|v| v["message"]["content"] == text).unwrap()
+    };
+    assert_eq!(sent("hi")["uuid"], Value::Null);
+    let id = sent("with an id")["uuid"].as_str().unwrap().to_owned();
+    let parts: Vec<_> = id.split('-').map(str::len).collect();
+    assert_eq!(parts, [8, 4, 4, 4, 12], "{id}");
 }
 
 #[tokio::test]

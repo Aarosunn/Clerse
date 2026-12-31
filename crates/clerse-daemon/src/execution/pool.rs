@@ -10,7 +10,7 @@ use crate::drivers::process::Life;
 use crate::drivers::remote::Remote;
 use crate::drivers::{self, AnySession, Purpose, Question, Setup, Stop, Users, process};
 use crate::errors::internal;
-use crate::execution::start::{NoPlace, OwnPlace, own_place, start_own_turn};
+use crate::execution::start::{NoPlace, OwnPlace, own_place, phone_place, start_own_turn};
 use crate::execution::turn::{add_own_turn, stop_pending};
 use crate::execution::{catch_up, reply};
 use crate::features::accounts::Cli;
@@ -673,7 +673,11 @@ async fn watch(
         was_on = is_on;
         if let Some(woke) = live.woken.take() {
             let is_from_phone = matches!(woke, Woke::Phone(_));
-            match own_place(&app, &whose, apart) {
+            let place = match is_from_phone {
+                true => phone_place(&app, &whose, apart),
+                false => own_place(&app, &whose, apart),
+            };
+            match place {
                 Ok(place) if app.live.remove(id) => {
                     if !is_from_phone && stop_pending(&stop) {
                         place.slot.cancel.notify_one();

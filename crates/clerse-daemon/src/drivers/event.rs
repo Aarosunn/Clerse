@@ -98,11 +98,14 @@ impl FromPhone {
         let quoted = format!("From your phone:\n{}", self.words());
         let pictures = match self.files.len() {
             0 => String::new(),
-            1 => "\n[1 picture]".into(),
-            n => format!("\n[{n} pictures]"),
+            1 => "[1 picture]".into(),
+            n => format!("[{n} pictures]"),
         };
         let lines = quoted.lines().chain(pictures.lines());
-        lines.map(|line| format!("> {line}\n")).collect()
+        lines
+            .map(|line| format!("> {line}"))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 }
 

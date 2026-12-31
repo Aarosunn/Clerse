@@ -1,7 +1,7 @@
 use super::*;
 use crate::data::store::Store;
 use crate::drivers::Folders;
-use crate::drivers::event::{Ask, AskId, BackgroundLine, End, TurnEnd};
+use crate::drivers::event::{Ask, AskId, BackgroundLine, End, FromPhone, TurnEnd};
 use crate::drivers::remote::Switches;
 use crate::drivers::script::{self, Script};
 use crate::features::accounts::Cli;
@@ -886,6 +886,72 @@ async fn a_turn_of_the_clis_own_is_stored_once_that_works_again() {
             assert_eq!(reply.content.text, "it is done");
         }
     }
+}
+
+fn from_phone(text: &str) -> DriverEvent {
+    DriverEvent::Woken(Woke::Phone(FromPhone {
+        ids: vec!["p".into()],
+        session: None,
+        text: Some(text.into()),
+        files: vec![],
+    }))
+}
+
+fn parked_after(app: &Arc<App>, (message, tip): (NodeId, NodeId)) -> Script {
+    let (session, script) = script::session(1);
+    let whose = Parked {
+        tip,
+        project_id: 1,
+        chat_root: message,
+        setup: setup(PermissionMode::Auto),
+    };
+    park(app, whose, live(app, session));
+    script
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_of_the_reply_before_does_not_stop_the_answer_to_the_phone() {
+    let (_dir, app) = app(&[]);
+    let (message, tip) = chat(&app);
+    let mut script = parked_after(&app, (message, tip));
+    let ours = app.claim_turn(Some(message), 1).unwrap();
+    script.says.send(from_phone("Hi")).unwrap();
+    tokio::time::sleep(TAKE_WAIT / 2).await;
+    Pool::stop_what_follows(&app, tip).unwrap();
+    let from_the_phone = || {
+        let nodes = app.store.list_visible_nodes(1).unwrap();
+        nodes.into_iter().find(|n| n.content.text == "Hi")
+    };
+    until(|| from_the_phone().is_some()).await;
+    let its = from_the_phone().unwrap();
+    assert_eq!((its.parent_id, its.content.woken), (Some(tip), false));
+    let answer = DriverEvent::Text("still here".into());
+    script.says.send(answer).unwrap();
+    until(|| {
+        let nodes = app.store.list_visible_nodes(1).unwrap();
+        nodes.iter().any(|n| n.content.text == "still here")
+    })
+    .await;
+    assert!(script.stdin.try_recv().is_err(), "it hears no interrupt");
+    drop(ours);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_from_the_phone_to_a_deleted_chat_is_told_without_its_words() {
+    let (_dir, app) = app(&[]);
+    let (message, tip) = chat(&app);
+    let mut script = parked_after(&app, (message, tip));
+    let mut events = app.events.subscribe();
+    app.store.soft_delete_node(message).unwrap();
+    script.says.send(from_phone("secret words")).unwrap();
+    let told = loop {
+        if let Event::Error { message, .. } = &events.recv().await.unwrap().1.event {
+            break message.clone();
+        }
+    };
+    assert_eq!(told, PHONE_IS_LEFT);
+    assert_eq!(script.stdin.recv().await.as_deref(), Some("interrupt"));
+    assert_eq!(app.store.list_visible_nodes(1).unwrap(), []);
 }
 
 #[tokio::test(start_paused = true)]
