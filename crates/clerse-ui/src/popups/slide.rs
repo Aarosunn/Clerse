@@ -162,10 +162,13 @@ impl Workbench {
 
     pub(crate) fn box_with_sides(&mut self, s: Rect) -> Rect {
         let opened = self.side_opened.take();
-        let rect = |id: WinId| (self.scene.windows.iter().find(|w| w.id == id)).map(|w| w.rect);
+        let rect = |id: WinId| {
+            let w = self.scene.windows.iter().find(|w| w.id == id)?;
+            Some(self.at_home(w.section, w.rect))
+        };
         let opened = opened.and_then(|k| {
             let w = (self.scene.windows.iter()).find(|w| w.side.key() == Some(k))?;
-            Some((w.rect, rect(k.owner as WinId)?))
+            Some((rect(w.id)?, rect(k.owner as WinId)?))
         });
         let list = self.left_popup_owner().and_then(|win| {
             let r = self.under_tab(win, rect(win)?);

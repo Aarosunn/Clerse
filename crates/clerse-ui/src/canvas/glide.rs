@@ -147,7 +147,10 @@ impl Workbench {
         };
         let chosen = (self.scene.windows.iter()).find(|w| Some(w.id) == self.scene.selected);
         let pan = chosen.map_or(pan, |w| {
-            camera::show_chosen(w.rect, around, (pan, zoom), c, self.scene.minimap)
+            let home = self.at_home(w.section, w.rect);
+            let aside = self.at_rest(w.section, w.rect).x - home.x;
+            let pan = camera::show_chosen(home, around, (pan, zoom), c, self.scene.minimap);
+            camera::gone_along((pan, zoom), (aside, 0.)).0
         });
         let from = self.camera.zoom;
         let was = crate::popups::cam_of(self.target_camera());

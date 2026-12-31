@@ -127,7 +127,7 @@ impl Workbench {
         };
         let zoom = self.target_camera().zoom;
         let middle = |at: f32, len: f32, c: f32, room: f32| c + room / 2. - (at + len / 2.) * zoom;
-        let (r, c) = (w.rect, c);
+        let r = self.at_rest(w.section, w.rect);
         let pan = (middle(r.x, r.w, c.x, c.w), middle(r.y, r.h, c.y, c.h));
         self.glide_camera(pan, zoom, cx);
     }

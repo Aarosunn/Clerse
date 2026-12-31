@@ -209,9 +209,10 @@ impl Workbench {
         window: &Window,
         cx: &App,
     ) {
-        let Some(mut r) = (self.scene.windows.iter().find(|w| w.id == win)).map(|w| w.rect) else {
+        let Some(w) = self.scene.windows.iter().find(|w| w.id == win) else {
             return;
         };
+        let (section, mut r) = (w.section, w.rect);
         let cam = self.target_camera();
         let (beside, above) = crate::canvas::camera::REVEAL_SPARE;
         let fits = r.w * cam.zoom + beside <= canvas.w && r.h * cam.zoom + above <= canvas.h;
@@ -231,7 +232,7 @@ impl Workbench {
                 h: f32::from(at.size.height) / drawn.zoom,
             };
         }
-        self.bring_into_view(r, canvas);
+        self.bring_into_view(self.at_rest(section, r), canvas);
     }
 
     pub(crate) fn bring_into_view(
