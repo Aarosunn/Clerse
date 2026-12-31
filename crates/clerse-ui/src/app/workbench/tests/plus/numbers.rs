@@ -445,3 +445,80 @@ fn in_a_low_window_nothing_in_the_bar_overlaps(cx: &mut TestAppContext) {
         fits(cx, size, true);
     }
 }
+
+fn file_card(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    let mut item = super::super::notes::note_item("one");
+    item.kind = clerse_protocol::ViewKind::File;
+    item.path = Some("/w/a.txt".into());
+    view_answer(wb, cx, a_view(3, item));
+}
+
+fn into_card(wb: &Entity<Workbench>, cx: &mut VisualTestContext, card: WinId) {
+    let at = cx.debug_bounds(sel(format!("win-{card}"))).expect("drawn");
+    click(cx, at.center());
+    draw(cx);
+    assert_eq!(colour(wb, cx), "card");
+}
+
+fn goes_at_once(cx: &mut VisualTestContext, number: u8) {
+    let position = button(cx, number).expect("it is in the bar").center();
+    let (modifiers, button) = (Modifiers::default(), MouseButton::Left);
+    cx.simulate_mouse_move(position, None, modifiers);
+    let down = gpui::MouseDownEvent {
+        position,
+        modifiers,
+        button,
+        click_count: 1,
+        first_mouse: false,
+    };
+    let up = gpui::MouseUpEvent {
+        position,
+        modifiers,
+        button,
+        click_count: 1,
+    };
+    cx.update(|w, app| {
+        w.dispatch_event(gpui::PlatformInput::MouseDown(down), app);
+        w.dispatch_event(gpui::PlatformInput::MouseUp(up), app);
+    });
+    draw(cx);
+}
+
+fn colour(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> &'static str {
+    draw(cx);
+    match wb.read_with(cx, |t, _| t.scene.views_lit) {
+        true => "card",
+        false => "chat",
+    }
+}
+
+fn types_a_command(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (String, Option<WinId>) {
+    cx.run_until_parked();
+    cx.simulate_input("bun");
+    draw(cx);
+    wb.read_with(cx, |t, cx| {
+        (t.input.read(cx).text().to_string(), t.composer_win)
+    })
+}
+
+#[gpui::test]
+fn a_number_takes_the_keys_from_the_card_last_used_in_its_chat(cx: &mut TestAppContext) {
+    for size in [LARGE, SMALL] {
+        let (wb, cx) = five(cx, size);
+        cx.update(|w, _| w.activate_window());
+        file_card(&wb, cx);
+        goes_at_once(cx, 1);
+        cx.run_until_parked();
+        into_card(&wb, cx, crate::viewer::view_win(3));
+        goes_at_once(cx, 2);
+        assert_eq!(colour(&wb, cx), "chat");
+        goes_at_once(cx, 1);
+        assert_eq!(colour(&wb, cx), "chat", "{size:?}");
+        assert_eq!(types_a_command(&wb, cx), ("bun".into(), Some(1)));
+        into_card(&wb, cx, crate::viewer::view_win(3));
+        goes_at_once(cx, 1);
+        assert_eq!(colour(&wb, cx), "chat", "his own number, {size:?}");
+        let branches = |c: &Call| matches!(c, Call::BranchCreate { .. });
+        assert!(!sent_all(&wb, cx).iter().any(branches));
+    }
+}
