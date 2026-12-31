@@ -5,6 +5,8 @@ use crate::canvas::scene::Rect;
 use clerse_protocol::{CanvasChat, CanvasChats, CanvasLayout, SectionLayout};
 use clerse_theme::tokens::SECTION_TAB;
 
+mod swap;
+
 const PLUS: [(NodeId, u8); 5] = [(1, 0), (20, 1), (30, 2), (40, 3), (50, 4)];
 const LARGE: (f32, f32) = (1600., 1000.);
 const SMALL: (f32, f32) = (896., 561.);

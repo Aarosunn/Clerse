@@ -39,12 +39,17 @@ use crate::state::shells::ShellAnswer;
 use crate::state::{Mode, Model, View};
 pub(crate) use about::{AboutEdit, AboutEnd};
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static GLIDES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 pub(crate) fn glide_ms(ms: u64) -> f64 {
-    if cfg!(test) || motion::disabled() {
-        0.
-    } else {
-        ms as f64
+    #[cfg(test)]
+    if !GLIDES.get() {
+        return 0.;
     }
+    if motion::disabled() { 0. } else { ms as f64 }
 }
 
 pub enum Source {
