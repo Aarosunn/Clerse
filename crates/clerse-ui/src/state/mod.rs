@@ -422,6 +422,7 @@ pub struct Model {
     unreachable: Option<NoDaemon>,
     pub pressed: Option<Press>,
     status_node: Option<(NodeId, String)>,
+    stopping: Option<(stopping::Stoppable, String)>,
     pub menu: MenuState,
     prefs: Option<(std::path::PathBuf, crate::app::prefs::UiPrefs)>,
     pub menu_nodes: HashMap<ProjectId, Vec<Node>>,
@@ -593,6 +594,7 @@ impl Model {
             unreachable: None,
             pressed: None,
             status_node: None,
+            stopping: None,
             in_place: HashMap::new(),
             turns_out: Vec::new(),
             asks_out: Vec::new(),
@@ -1035,6 +1037,7 @@ pub mod shells;
 pub mod side_windows;
 mod start;
 pub(crate) use start::OpenedOn;
+mod stopping;
 pub mod unsent;
 pub(crate) mod wipe;
 
