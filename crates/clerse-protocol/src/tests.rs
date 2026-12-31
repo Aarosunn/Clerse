@@ -2051,6 +2051,7 @@ fn shell_calls_event_and_record_round_trip() {
         ended_at: None,
         waited: false,
         told: false,
+        quiet_since: None,
     };
     let v = serde_json::to_value(&running).unwrap();
     assert_eq!(
@@ -2697,4 +2698,28 @@ fn why_a_repo_is_not_linked_goes_over_the_wire() {
         {"path": "/a", "there": true, "not_linked": "it has one"}, {"path": "/b", "there": true}]});
     let chat: ChatRepos = serde_json::from_value(wire.clone()).unwrap();
     assert_eq!(serde_json::to_value(&chat).unwrap(), wire);
+}
+
+#[test]
+fn a_record_says_since_when_it_is_quiet_and_an_older_one_is_read_without_that() {
+    let agent = json!({"id": 3, "project_id": 1, "chat_id": 10, "parent_node_id": 11,
+        "tool_call_id": "toolu_1", "description": "", "status": "running", "tool_call_count": 0,
+        "started_at": 1000});
+    let shell = json!({"id": 5, "project_id": 1, "chat_id": 10, "parent_node_id": 11,
+        "tool_call_id": "toolu_1", "command": "npm run dev", "status": "running",
+        "started_at": 1000});
+    let old: Agent = serde_json::from_value(agent.clone()).unwrap();
+    assert_eq!(old.quiet_since, None);
+    let old: Shell = serde_json::from_value(shell.clone()).unwrap();
+    assert_eq!(old.quiet_since, None);
+    let quiet = |mut record: Value| {
+        record["quiet_since"] = json!(2000);
+        record
+    };
+    let now: Agent = serde_json::from_value(quiet(agent.clone())).unwrap();
+    assert_eq!(now.quiet_since, Some(2000));
+    assert_eq!(serde_json::to_value(&now).unwrap(), quiet(agent));
+    let now: Shell = serde_json::from_value(quiet(shell.clone())).unwrap();
+    assert_eq!(now.quiet_since, Some(2000));
+    assert_eq!(serde_json::to_value(&now).unwrap(), quiet(shell));
 }

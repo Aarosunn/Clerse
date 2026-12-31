@@ -16,6 +16,8 @@ use std::time::Duration;
 
 const TRANSCRIPTS_DIR_ENV: &str = "CLERSE_TRANSCRIPTS_DIR";
 
+const LONGEST_WHOLE_KEY: usize = 200;
+
 pub(crate) const RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 pub(crate) const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
@@ -44,11 +46,31 @@ pub(crate) fn login_folder(projects: &Path) -> &Path {
 }
 
 /// The folder of a project in Claude's transcripts. Recorded: `cwd` and `memory_paths` in
-/// `dev/fixtures/claude/session_clear.ndjson`.
+/// `dev/fixtures/claude/session_clear.ndjson`; a long path in `docs/spec/DRIVERS.md`, 4.5.
 pub(crate) fn cwd_key(cwd: &str) -> String {
-    cwd.chars()
+    let key: String = cwd
+        .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect()
+        .collect();
+    match key.get(..LONGEST_WHOLE_KEY) {
+        Some(start) if start != key => format!("{start}-{}", path_hash(cwd)),
+        _ => key,
+    }
+}
+
+fn path_hash(path: &str) -> String {
+    let add = |hash: i32, unit: u16| hash.wrapping_mul(31).wrapping_add(i32::from(unit));
+    in_base_36(path.encode_utf16().fold(0, add).unsigned_abs())
+}
+
+fn in_base_36(number: u32) -> String {
+    let digit = char::from_digit(number % 36, 36).expect("less than 36");
+    let mut digits = match number / 36 {
+        0 => String::new(),
+        rest => in_base_36(rest),
+    };
+    digits.push(digit);
+    digits
 }
 
 pub(crate) fn parse_canonical_uuid(s: &str) -> Option<String> {
@@ -337,7 +359,7 @@ fn unused_transcript(
         NoSessionPath::ParentMissing => {
             eprintln!(
                 "clerse-daemon: transcript sweep parent dir missing for {session_id}: {} \
-                 (already gone or cwd_key mismatch/shortened hash suffix); dropping row",
+                 (already gone or cwd_key mismatch); dropping row",
                 root.join(key).display()
             );
             DeleteOutcome::ParentMissing

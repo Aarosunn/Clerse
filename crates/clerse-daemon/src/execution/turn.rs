@@ -165,6 +165,9 @@ impl Turn {
         if waits && !self.folder_answered().await {
             return;
         }
+        if let Some(agent) = &mut self.spawned {
+            agent.begins(&self.app, self.node.id);
+        }
         let reuse = self.reuse.take();
         let idle = match reuse.as_ref().map(|r| r.tip) {
             Some(tip) => {
@@ -429,7 +432,7 @@ impl Turn {
                     break Left::Stopped;
                 }
                 decided = self.asks.decided() => {
-                    heard = Instant::now();
+                    heard = self.gave_a_sign();
                     if let Some(u) = decided.update {
                         self.apply_permission(u);
                     }
@@ -453,7 +456,7 @@ impl Turn {
                     break if failed { Left::Spent } else { Left::Free };
                 }
                 said = session.next() => {
-                    heard = Instant::now();
+                    heard = self.gave_a_sign();
                     let wakes = matches!(said, Ok(DriverEvent::Woken(_)));
                     self.running.report_due(wakes || session.report_due());
                     let stopping = stop_by.is_some();
@@ -568,6 +571,13 @@ impl Turn {
             }
         }
         self.settling = None;
+    }
+
+    fn gave_a_sign(&self) -> Instant {
+        if let Some(agent) = &self.spawned {
+            agent.gave_a_sign();
+        }
+        Instant::now()
     }
 
     fn end_if_put_away(&self) {

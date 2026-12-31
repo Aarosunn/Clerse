@@ -635,6 +635,7 @@ fn data() -> Live<'static> {
             ended_at: None,
             waited: false,
             told: false,
+            quiet_since: None,
         };
         l.shells = vec![
             shell(1, "npm run dev", chat.id, 12 * MIN),

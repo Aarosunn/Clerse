@@ -80,6 +80,7 @@ pub fn model() -> Model {
         answer: None,
         started_at: now - minutes * 60_000,
         ended_at: (status != AgentStatus::Running).then_some(now),
+        quiet_since: None,
     };
     let mut stuck = agent(3, "c", "Trace the restart path", AgentStatus::Running, 12);
     stuck.stuck = Some("No answer for 5 minutes".into());

@@ -62,6 +62,7 @@ fn from_row(r: &Row) -> DbResult<Agent> {
         answer: info.answer,
         started_at: r.get(8)?,
         ended_at: r.get(9)?,
+        quiet_since: None,
     })
 }
 
