@@ -21,7 +21,11 @@ impl Workbench {
     }
 
     pub(crate) fn drawn_camera(&self) -> Camera {
-        (self.last_canvas).map_or(self.camera, |c| self.camera.snapped(c))
+        let mut cam = self.camera;
+        let ((x, y), _) =
+            camera::gone_along(((cam.pan.x, cam.pan.y), cam.zoom), self.motion.view_lag());
+        cam.pan = point(x, y);
+        (self.last_canvas).map_or(cam, |c| cam.snapped(c))
     }
 
     pub(crate) fn selected_section(&self) -> Option<Rect> {
@@ -76,14 +80,34 @@ impl Workbench {
         if let Some(e) = &mut self.expanded {
             e.camera = camera::gone_along(e.camera, by);
         } else {
-            let zoom = self.camera.zoom;
-            let along = |pan| camera::gone_along((pan, zoom), by).0;
-            let (x, y) = along((self.camera.pan.x, self.camera.pan.y));
-            self.camera.pan = point(x, y);
-            self.key_pan.goal = self.key_pan.goal.map(along);
-            self.glide.iter_mut().for_each(|g| g.go_along(by));
+            self.shift_camera(by);
         }
         self.camera_moved_by_places(stored);
+    }
+
+    fn shift_camera(&mut self, by: (f32, f32)) {
+        let zoom = self.camera.zoom;
+        let along = |pan| camera::gone_along((pan, zoom), by).0;
+        let (x, y) = along((self.camera.pan.x, self.camera.pan.y));
+        self.camera.pan = point(x, y);
+        self.key_pan.goal = self.key_pan.goal.map(along);
+        self.glide.iter_mut().for_each(|g| g.go_along(by));
+    }
+
+    pub(crate) fn camera_leaves_chat(&mut self) {
+        let lag = self.motion.let_go_of_view();
+        self.shift_camera(lag);
+    }
+
+    pub(crate) fn hand_takes_camera(&mut self) {
+        self.camera_leaves_chat();
+        (self.glide, self.camera_auto) = (None, false);
+    }
+
+    pub(crate) fn glide_along(&mut self, by: (f32, f32)) {
+        let t = self.target_camera();
+        let (pan, zoom) = camera::gone_along(((t.pan.x, t.pan.y), t.zoom), by);
+        self.glide_eased(pan, zoom, clerse_theme::motion::CAM_FIT.ms, Ease::Glide);
     }
 
     pub(crate) fn glide_to(&mut self, pan: (f32, f32), zoom: f32, ms: u64) {
@@ -155,8 +179,7 @@ impl Workbench {
         if !self.on_canvas() {
             return;
         }
-        self.camera_auto = false;
-        self.glide = None;
+        self.hand_takes_camera();
         let from = self.camera.zoom;
         match self.last_canvas {
             Some(c) => self.camera.zoom_drawn_about(zoom, at, c),
@@ -191,6 +214,7 @@ impl Workbench {
         }
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
+        self.camera_leaves_chat();
         let mut t = self.target_camera();
         let base = self.scene.zoom_percent as f32 / 100.;
         let zoom = if dir == 0. {
@@ -226,8 +250,7 @@ impl Workbench {
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
         let pan = proj.pan_to(c, self.camera.zoom, (at.x.into(), at.y.into()));
-        self.glide = None;
-        self.camera_auto = false;
+        self.hand_takes_camera();
         self.camera.pan = point(pan.0, pan.1);
         cx.notify();
     }
@@ -240,8 +263,7 @@ impl Workbench {
         if !self.pans() {
             return;
         }
-        self.camera_auto = false;
-        self.glide = None;
+        self.hand_takes_camera();
         self.camera.pan_drawn(dx, dy);
         cx.notify();
     }
@@ -250,8 +272,7 @@ impl Workbench {
         if !self.pans() {
             return;
         }
-        self.camera_auto = false;
-        self.glide = None;
+        self.hand_takes_camera();
         self.key_pan
             .shift((self.camera.pan.x, self.camera.pan.y), (dx, dy));
         cx.notify();

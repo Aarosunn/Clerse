@@ -4,8 +4,9 @@ use std::rc::Rc;
 use clerse_protocol::{NodeId, SectionLayout, ViewsWindowId};
 use clerse_theme::motion;
 
-use crate::canvas::scene::{Rect, Scene, SectionId, WinId};
+use crate::canvas::scene::{Rect, Scene, Section, SectionId, WinId};
 use crate::canvas::views_window::{ViewsWin, symbol_rect};
+use crate::derive::NO_CHAT;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Look {
@@ -41,22 +42,85 @@ pub struct Shown {
     pub views: HashMap<Key, (Rect, f32)>,
     pub eased: HashMap<SectionId, f32>,
     pub flying: Vec<Flying>,
+    pub fades: HashMap<SectionId, f32>,
+    pub leaving: Vec<Section>,
     pub moving: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-struct Glide {
+#[derive(Debug, Clone, Copy)]
+struct Clock {
     t0: f64,
     ms: f64,
+}
+
+impl Clock {
+    fn k(self, now: f64) -> f32 {
+        ((now - self.t0) / self.ms).clamp(0., 1.) as f32
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Stand {
     frame: Rect,
-    from: HashMap<WinId, Rect>,
+    wins: HashMap<WinId, Rect>,
     tiles: HashMap<Key, Rect>,
+}
+
+impl Stand {
+    fn of(scene: &Scene, s: &Section) -> Stand {
+        let own = scene.windows.iter().filter(|w| w.section == Some(s.id));
+        let views = s.tiled.iter().flat_map(|t| &t.views);
+        Stand {
+            frame: s.rect,
+            wins: own.map(|w| (w.id, w.rect)).collect(),
+            tiles: views.map(|v| (place(v), v.tile())).collect(),
+        }
+    }
+
+    fn rects_mut(&mut self) -> impl Iterator<Item = &mut Rect> {
+        std::iter::once(&mut self.frame)
+            .chain(self.wins.values_mut())
+            .chain(self.tiles.values_mut())
+    }
+
+    fn start_of(&self, to: &Stand, e: f32) -> Stand {
+        let start = |drawn: &Rect, end: &Rect| lerp(*end, *drawn, 1. / (1. - e));
+        let wins = self.wins.iter();
+        let tiles = self.tiles.iter();
+        Stand {
+            frame: start(&self.frame, &to.frame),
+            wins: (wins.filter_map(|(id, r)| Some((*id, start(r, to.wins.get(id)?))))).collect(),
+            tiles: (tiles.filter_map(|(k, r)| Some((*k, start(r, to.tiles.get(k)?))))).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Glide {
+    clock: Clock,
+    ease: motion::Ease,
+    to_new_place: bool,
+    from: Stand,
+    to: Stand,
     fade: HashSet<WinId>,
 }
 
 impl Glide {
-    fn k(&self, now: f64) -> f32 {
-        ((now - self.t0) / self.ms).clamp(0., 1.) as f32
+    fn e(&self, now: f64) -> f32 {
+        (self.ease)(self.clock.k(now))
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Leaving {
+    clock: Clock,
+    section: Section,
+    wins: Vec<(WinId, Rect)>,
+}
+
+impl Leaving {
+    fn chat(&self) -> Option<NodeId> {
+        self.section.tiled.as_ref().map(|t| t.chat)
     }
 }
 
@@ -113,7 +177,11 @@ pub struct Motion {
     flies: Vec<Fly>,
     views: Vec<Rc<ViewsWin>>,
     symbols: Vec<(Key, Rect)>,
-    frames: HashMap<SectionId, (NodeId, Rect)>,
+    frames: HashMap<SectionId, Rect>,
+    behind: HashMap<SectionId, (f32, f32)>,
+    view_on: Option<SectionId>,
+    came: HashMap<NodeId, Clock>,
+    leaving: Vec<Leaving>,
     wins: HashMap<WinId, (Rect, Option<SectionId>)>,
     tiles: HashMap<Key, Rect>,
     lift: Option<Lift>,
@@ -132,11 +200,21 @@ pub fn place(w: &ViewsWin) -> Key {
     (w.chat, w.place())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Places {
+    Stay,
+    DraggedBack,
+    Change {
+        view_on: Option<(SectionId, (f32, f32))>,
+    },
+}
+
 pub struct Arrival<'a> {
+    pub before: Option<&'a Scene>,
     pub roots: HashMap<SectionId, NodeId>,
     pub stored: Option<&'a [SectionLayout]>,
     pub tiles_changed: bool,
-    pub places_changed: bool,
+    pub places: Places,
     pub loose: HashMap<WinId, SectionId>,
     pub held: bool,
 }
@@ -172,47 +250,153 @@ pub fn scaled(r: Rect, s: f32) -> Rect {
     }
 }
 
+const NEARLY_THERE: f32 = 0.999;
+
 impl Motion {
-    pub fn arrived(&mut self, scene: &Scene, a: Arrival, now: f64, ms: impl Fn(u64) -> f64) {
+    pub fn arrived(
+        &mut self,
+        scene: &Scene,
+        a: Arrival,
+        now: f64,
+        ms: impl Fn(u64) -> f64,
+    ) -> (f32, f32) {
         let stored = a.stored.map(<[SectionLayout]>::to_vec);
         let stored_changed = std::mem::replace(&mut self.stored, stored) != self.stored;
-        let fresh = std::mem::replace(&mut self.roots, a.roots);
+        let at_once = a.held || scene.expanded.is_some();
+        let was = std::mem::replace(&mut self.roots, a.roots);
+        self.chats_come_and_go(&was, a.before.filter(|_| !at_once), now, &ms);
+        let lag = self.view_lag();
+        self.renumber_sections(&was);
         self.loose = a.loose;
-        let by_itself = (stored_changed || a.tiles_changed || a.places_changed) && !a.held;
-        self.fly(scene, by_itself && scene.expanded.is_none(), now, &ms);
-        if !by_itself || scene.expanded.is_some() {
+        let by_itself = stored_changed || a.tiles_changed || a.places != Places::Stay;
+        let aims = match a.places {
+            Places::Change { view_on } => {
+                self.view_on = view_on.map(|(id, _)| id);
+                let (own, by) = (self.view_lag(), view_on.map_or((0., 0.), |(_, by)| by));
+                if by != (0., 0.) {
+                    self.flies.clear();
+                }
+                if at_once {
+                    self.view_on = None;
+                }
+                (own.0 - by.0, own.1 - by.1)
+            }
+            _ => self.view_lag(),
+        };
+        self.fly(scene, by_itself && !at_once, now, &ms);
+        if by_itself && !at_once {
+            self.glide_sections(scene, a.tiles_changed, a.places, now, &ms);
+        }
+        (lag.0 - aims.0, lag.1 - aims.1)
+    }
+
+    fn renumber_sections(&mut self, was: &HashMap<SectionId, NodeId>) {
+        let now: HashMap<NodeId, SectionId> = self.roots.iter().map(|(s, r)| (*r, *s)).collect();
+        let new = |id: SectionId| now.get(was.get(&id)?).copied();
+        fn moved<T>(all: &mut HashMap<SectionId, T>, new: impl Fn(SectionId) -> Option<SectionId>) {
+            let old = std::mem::take(all).into_iter();
+            all.extend(old.filter_map(|(id, t)| Some((new(id)?, t))));
+        }
+        moved(&mut self.glides, new);
+        moved(&mut self.frames, new);
+        moved(&mut self.behind, new);
+        self.view_on = self.view_on.and_then(new);
+        for (_, section) in self.wins.values_mut() {
+            *section = section.and_then(new);
+        }
+    }
+
+    fn chats_come_and_go(
+        &mut self,
+        was: &HashMap<SectionId, NodeId>,
+        before: Option<&Scene>,
+        now: f64,
+        ms: &impl Fn(u64) -> f64,
+    ) {
+        let ms = ms(motion::CHAT_SWAP.ms);
+        let Some(before) = before.filter(|_| ms > 0.) else {
+            self.came.clear();
+            self.leaving.clear();
+            return;
+        };
+        let (old, new): (HashSet<NodeId>, HashSet<NodeId>) = (
+            was.values().copied().collect(),
+            self.roots.values().copied().collect(),
+        );
+        self.came.retain(|root, _| new.contains(root));
+        self.leaving
+            .retain(|l| l.chat().is_none_or(|c| !new.contains(&c)));
+        if old.contains(&NO_CHAT) || new.contains(&NO_CHAT) {
             return;
         }
-        for s in scene.sections.iter().filter(|s| s.tiled.is_some()) {
-            let Some(&(root, frame)) = self.frames.get(&s.id) else {
+        let clock = Clock { t0: now, ms };
+        self.came.extend(new.difference(&old).map(|r| (*r, clock)));
+        for s in &before.sections {
+            let Some((root, frame)) = was.get(&s.id).zip(self.frames.get(&s.id)) else {
                 continue;
             };
-            if self.roots.get(&s.id) != Some(&root) || fresh.get(&s.id) != Some(&root) {
+            if new.contains(root) {
                 continue;
             }
-            let to: HashMap<WinId, Rect> = (scene.windows.iter())
-                .filter(|w| w.section == Some(s.id))
-                .map(|w| (w.id, w.rect))
-                .collect();
-            let from: HashMap<WinId, Rect> = (self.wins.iter())
-                .filter(|(_, (_, sec))| *sec == Some(s.id))
-                .map(|(id, (r, _))| (*id, *r))
-                .collect();
-            let views = || s.tiled.iter().flat_map(|t| &t.views);
-            let tiles: HashMap<Key, Rect> = views()
-                .filter_map(|v| Some((place(v), *self.tiles.get(&place(v))?)))
-                .collect();
-            let left = from.keys().any(|id| !to.contains_key(id));
-            let came: Vec<WinId> = (to.keys())
-                .filter(|id| !from.contains_key(id))
+            let own = |id: &WinId, section: Option<SectionId>| {
+                section.or(self.loose.get(id).copied()) == Some(s.id)
+            };
+            let wins = (self.wins.iter())
+                .filter(|(id, (_, section))| own(id, *section))
+                .map(|(id, (r, _))| (*id, *r));
+            let mut section = s.clone();
+            (section.id, section.rect) = (SectionId::MAX - *root as SectionId, *frame);
+            for v in section.tiled.iter_mut().flat_map(|t| &mut t.views) {
+                v.frame = v.frame.moved((frame.x - s.rect.x, frame.y - s.rect.y));
+            }
+            self.leaving.push(Leaving {
+                clock,
+                section,
+                wins: wins.collect(),
+            });
+        }
+    }
+
+    fn glide_sections(
+        &mut self,
+        scene: &Scene,
+        tiles_changed: bool,
+        places: Places,
+        now: f64,
+        ms: &impl Fn(u64) -> f64,
+    ) {
+        for s in scene.sections.iter().filter(|s| s.tiled.is_some()) {
+            let Some(&frame) = self.frames.get(&s.id) else {
+                continue;
+            };
+            let to = Stand::of(scene, s);
+            let going = self.glides.get(&s.id);
+            if going.is_some_and(|g| g.to == to) {
+                continue;
+            }
+            let known = |k: &Key| Some((*k, *self.tiles.get(k)?));
+            let from = Stand {
+                frame,
+                wins: (self.wins.iter())
+                    .filter(|(_, (_, sec))| *sec == Some(s.id))
+                    .map(|(id, (r, _))| (*id, *r))
+                    .collect(),
+                tiles: to.tiles.keys().filter_map(known).collect(),
+            };
+            let left = from.wins.keys().any(|id| !to.wins.contains_key(id));
+            let came: Vec<WinId> = (to.wins.keys())
+                .filter(|id| !from.wins.contains_key(id))
                 .copied()
                 .collect();
-            let same = |a: Rect, b: Rect| a == b;
-            let moved = !same(frame, s.rect)
+            let tile = |k: &Key, r: Rect| from.tiles.get(k).is_none_or(|t| *t == r);
+            let moved = frame != s.rect
                 || !came.is_empty()
-                || to.iter().any(|(id, r)| !same(from[id], *r))
-                || views().any(|v| tiles.get(&place(v)).is_some_and(|t| !same(*t, v.tile())));
-            if !moved {
+                || to.wins.iter().any(|(id, r)| from.wins[id] != *r)
+                || to.tiles.iter().any(|(k, r)| !tile(k, *r));
+            let unseen = (self.roots.get(&s.id)).is_some_and(|root| self.is_unseen(*root, now));
+            if !moved || unseen {
+                self.glides.remove(&s.id);
+                self.behind.remove(&s.id);
                 continue;
             }
             let (dx, dy) = (s.rect.x - frame.x, s.rect.y - frame.y);
@@ -220,33 +404,76 @@ impl Motion {
             let pushed = !left
                 && came.is_empty()
                 && (frame.w, frame.h) == (s.rect.w, s.rect.h)
-                && to.iter().all(|(id, r)| along(from[id], *r))
-                && views().all(|v| tiles.get(&place(v)).is_none_or(|t| along(*t, v.tile())));
-            let ms = ms(if pushed {
-                motion::RELAX.ms
-            } else {
-                motion::TILE_GLIDE.ms
-            });
-            if ms <= 0. {
+                && to.wins.iter().all(|(id, r)| along(from.wins[id], *r))
+                && (to.tiles.iter()).all(|(k, r)| from.tiles.get(k).is_none_or(|t| along(*t, *r)));
+            let changes = matches!(places, Places::Change { .. });
+            let to_new_place = changes && (dx, dy) != (0., 0.);
+            let going = (going.filter(|g| g.to_new_place && !changes))
+                .map(|g| (g.clock, g.e(now)))
+                .filter(|(_, e)| *e < NEARLY_THERE);
+            let motion = match pushed {
+                _ if to_new_place || going.is_some() => motion::CHAT_SWAP,
+                true => motion::RELAX,
+                false => motion::TILE_GLIDE,
+            };
+            let clock = Clock {
+                t0: now,
+                ms: ms(motion.ms),
+            };
+            if clock.ms <= 0. {
                 self.glides.remove(&s.id);
+                self.behind.remove(&s.id);
                 continue;
             }
             let fade = (came.iter())
                 .filter(|id| crate::viewer::view_of_win(**id).is_some())
-                .filter(|_| a.tiles_changed && frame.h == s.rect.h)
+                .filter(|_| tiles_changed && frame.h == s.rect.h)
                 .copied()
                 .collect();
+            self.behind.insert(s.id, (-dx, -dy));
             self.glides.insert(
                 s.id,
                 Glide {
-                    t0: now,
-                    ms,
-                    frame,
-                    from,
-                    tiles,
+                    clock: going.map_or(clock, |(clock, _)| clock),
+                    ease: motion.ease,
+                    to_new_place: to_new_place || going.is_some(),
+                    from: going.map_or_else(|| from.clone(), |(_, e)| from.start_of(&to, e)),
+                    to,
                     fade,
                 },
             );
+        }
+    }
+
+    pub fn is_unseen(&self, chat: NodeId, now: f64) -> bool {
+        (self.came.get(&chat)).is_some_and(|c| motion::chat_comes(c.k(now)) == 0.)
+    }
+
+    pub fn view_lag(&self) -> (f32, f32) {
+        let on = self.view_on.and_then(|s| self.behind.get(&s));
+        on.copied().unwrap_or_default()
+    }
+
+    pub fn let_go_of_view(&mut self) -> (f32, f32) {
+        let lag = self.view_lag();
+        self.view_on = None;
+        lag
+    }
+
+    pub fn renumber(&mut self, from: NodeId, to: NodeId) {
+        for root in self.roots.values_mut().filter(|r| **r == from) {
+            *root = to;
+        }
+        let (from, to) = (from as WinId, to as WinId);
+        let ends = self.glides.values_mut();
+        let glides = ends.flat_map(|g| [&mut g.from.wins, &mut g.to.wins]);
+        for wins in glides {
+            if let Some(r) = wins.remove(&from) {
+                wins.insert(to, r);
+            }
+        }
+        if let Some(at) = self.wins.remove(&from) {
+            self.wins.insert(to, at);
         }
     }
 
@@ -311,23 +538,26 @@ impl Motion {
     pub fn go_along(&mut self, by: (f32, f32)) {
         let go = |r: &mut Rect| *r = r.moved(by);
         for g in self.glides.values_mut() {
-            go(&mut g.frame);
-            g.from.values_mut().for_each(go);
-            g.tiles.values_mut().for_each(go);
+            g.from.rects_mut().chain(g.to.rects_mut()).for_each(go);
         }
-        self.frames.values_mut().for_each(|(_, r)| go(r));
+        self.frames.values_mut().for_each(go);
         self.wins.values_mut().for_each(|(r, _)| go(r));
         self.tiles.values_mut().for_each(go);
         self.flies.clear();
     }
 
     pub fn finish(&mut self) {
+        self.frames.retain(|s, _| !self.glides.contains_key(s));
         self.glides.clear();
+        self.behind.clear();
+        self.view_on = None;
         self.flies.clear();
     }
 
     pub fn keeps(&self, id: WinId) -> bool {
-        (self.flies.iter()).any(|f| f.cards.iter().any(|(w, _)| *w == id))
+        let flies = self.flies.iter().flat_map(|f| &f.cards);
+        let leave = self.leaving.iter().flat_map(|l| &l.wins);
+        flies.chain(leave).any(|(w, _)| *w == id)
     }
 
     pub fn lift(&mut self, win: WinId, now: f64) {
@@ -380,7 +610,15 @@ impl Motion {
         let section_of: HashMap<WinId, SectionId> = (scene.windows.iter())
             .filter_map(|w| Some((w.id, w.section?)))
             .collect();
+        self.glides.retain(|_, g| g.clock.k(now) < 1.);
+        self.came.retain(|_, c| c.k(now) < 1.);
+        let expanded = scene.expanded.is_some();
+        self.leaving
+            .retain(|l| !expanded && motion::chat_leaves(l.clock.k(now)) > 0.);
         let mut out = Shown::default();
+        for (id, clock) in (self.roots.iter()).filter_map(|(s, r)| Some((*s, self.came.get(r)?))) {
+            out.fades.insert(id, motion::chat_comes(clock.k(now)));
+        }
         let mut at: HashMap<SectionId, (Rect, f32)> = HashMap::new();
         let mut behind: HashMap<SectionId, (f32, f32)> = HashMap::new();
         let fading = |g: &Glide| {
@@ -388,15 +626,15 @@ impl Motion {
             let k = if fade <= 0. {
                 1.
             } else {
-                ((now - g.t0) / fade).clamp(0., 1.) as f32
+                ((now - g.clock.t0) / fade).clamp(0., 1.) as f32
             };
             motion::ease_out(k)
         };
         let mut tiles = HashMap::new();
         for s in &scene.sections {
             if let Some(g) = self.glides.get(&s.id) {
-                let e = motion::ease_out_cubic(g.k(now));
-                let f = lerp(g.frame, s.rect, e);
+                let e = g.e(now);
+                let f = lerp(g.from.frame, s.rect, e);
                 at.insert(s.id, (f, e));
                 behind.insert(s.id, (f.x - s.rect.x, f.y - s.rect.y));
                 out.eased.insert(s.id, e);
@@ -408,7 +646,7 @@ impl Motion {
                 let (key, end) = (place(v), v.tile());
                 let (mut tile, mut opacity) = (end, 1.);
                 if let Some(g) = self.glides.get(&s.id) {
-                    match g.tiles.get(&key) {
+                    match g.from.tiles.get(&key) {
                         Some(from) => tile = lerp(*from, end, out.eased[&s.id]),
                         None if v.cards.iter().any(|c| g.fade.contains(c)) => opacity = fading(g),
                         None => {}
@@ -433,13 +671,16 @@ impl Motion {
             if let Some(g) = sec.and_then(|s| self.glides.get(&s))
                 && let Some(&(f, e)) = sec.and_then(|s| at.get(&s))
             {
-                r = lerp(g.from.get(&id).copied().unwrap_or(r), r, e);
+                r = lerp(g.from.wins.get(&id).copied().unwrap_or(r), r, e);
                 look.clip = clip(f, r);
                 if g.fade.contains(&id) {
                     look.opacity = fading(g);
                 }
             }
             let own = self.loose.get(&id).filter(|_| sec.is_none());
+            if let Some(fade) = sec.as_ref().or(own).and_then(|s| out.fades.get(s)) {
+                look.opacity *= fade;
+            }
             if let Some(by) = own.and_then(|s| behind.get(s)) {
                 r = r.moved(*by);
             }
@@ -473,23 +714,34 @@ impl Motion {
                 opacity: 1. - k,
             });
         }
+        for l in &self.leaving {
+            let opacity = motion::chat_leaves(l.clock.k(now));
+            for &(id, r) in l.wins.iter().filter(|(id, _)| !wins.contains_key(id)) {
+                let look = Look {
+                    opacity,
+                    ..Look::default()
+                };
+                out.look.insert(id, look);
+                out.rects.push((id, r));
+            }
+            out.fades.insert(l.section.id, opacity);
+            out.leaving.push(l.section.clone());
+        }
         self.flies.retain(|f| !f.done(now));
-        self.glides.retain(|_, g| g.k(now) < 1.);
         if lift.is_some_and(|(_, s, going)| !going && s == 1.) {
             self.lift = None;
         }
-        out.moving = !self.glides.is_empty() || !self.flies.is_empty() || lift.is_some_and(|l| l.2);
+        out.moving = !self.glides.is_empty()
+            || !self.flies.is_empty()
+            || !self.came.is_empty()
+            || !self.leaving.is_empty()
+            || lift.is_some_and(|l| l.2);
+        self.behind = behind;
         self.wins = wins;
         self.tiles = tiles;
         self.frames = (scene.sections.iter())
-            .filter(|s| s.tiled.is_some())
-            .filter_map(|s| {
-                let root = *self.roots.get(&s.id)?;
-                Some((
-                    s.id,
-                    (root, out.frames.get(&s.id).copied().unwrap_or(s.rect)),
-                ))
-            })
+            .filter(|s| s.tiled.is_some() && self.roots.contains_key(&s.id))
+            .map(|s| (s.id, out.frames.get(&s.id).copied().unwrap_or(s.rect)))
             .collect();
         out
     }
@@ -540,10 +792,11 @@ mod tests {
 
     fn arrival(stored: &[SectionLayout]) -> Arrival<'_> {
         Arrival {
+            before: None,
             roots: [(SEC, 1)].into(),
             stored: Some(stored),
             tiles_changed: false,
-            places_changed: false,
+            places: Places::Stay,
             loose: HashMap::new(),
             held: false,
         }
@@ -623,22 +876,25 @@ mod tests {
             s
         };
         let (a, b) = (at(0.), at(800.));
-        let arrives = |places_changed, held| Arrival {
-            places_changed,
+        let arrives = |places, held| Arrival {
+            places,
             held,
             loose: [(LOOSE, SEC)].into(),
             ..arrival(&[])
         };
         let card = |s: &Shown| s.rects.iter().find(|(id, _)| *id == LOOSE).unwrap().1;
-        for (changed, held, moves) in [
-            (true, false, true),
-            (true, true, false),
-            (false, false, false),
+        let change = Places::Change { view_on: None };
+        for (places, held, lasts) in [
+            (change, false, 360.),
+            (Places::DraggedBack, false, 300.),
+            (change, true, 0.),
+            (Places::Stay, false, 0.),
         ] {
+            let moves = lasts > 0.;
             let mut m = Motion::default();
-            m.arrived(&a, arrives(false, false), 0., ON);
+            m.arrived(&a, arrives(Places::Stay, false), 0., ON);
             m.show(&a, rects(&a), 0., ON);
-            m.arrived(&b, arrives(changed, held), 1000., ON);
+            m.arrived(&b, arrives(places, held), 1000., ON);
             let start = m.show(&b, rects(&b), 1000., ON);
             assert_eq!(card(&start).x, if moves { 600. } else { 1400. });
             let mid = m.show(&b, rects(&b), 1100., ON);
@@ -648,7 +904,70 @@ mod tests {
                 (card(&mid).x - frame - 600.).abs() < 0.01,
                 "the same distance"
             );
-            assert_eq!(rects(&b), m.show(&b, rects(&b), 1300., ON).rects);
+            assert_eq!(m.show(&b, rects(&b), 999. + lasts, ON).moving, moves);
+            let end = m.show(&b, rects(&b), 1000. + lasts, ON);
+            assert_eq!((end.rects, end.moving), (rects(&b), false));
+        }
+    }
+
+    #[test]
+    fn a_section_that_grows_on_its_way_to_a_new_place_goes_on_and_the_view_with_it() {
+        let at = |x: f32, w: f32| scene(r(x, 0., w, 400.), &[(1, r(x + 14., 12., w - 28., 300.))]);
+        let (a, b, c) = (at(1000., 500.), at(0., 500.), at(0., 700.));
+        let mut m = Motion::default();
+        m.arrived(&a, arrival(&[]), 0., ON);
+        m.show(&a, rects(&a), 0., ON);
+        let swap = Arrival {
+            places: Places::Change {
+                view_on: Some((SEC, (-1000., 0.))),
+            },
+            ..arrival(&[])
+        };
+        assert_eq!(m.arrived(&b, swap, 1000., ON), (-1000., 0.));
+        assert_eq!(m.view_lag(), (1000., 0.), "it starts where it was");
+        let before = m.show(&b, rects(&b), 1090., ON);
+        assert_eq!(before.frames[&SEC].x, 1000. - 1000. * 4. * 0.25f32.powi(3));
+        let grows = Arrival {
+            tiles_changed: true,
+            ..arrival(&[])
+        };
+        assert_eq!(m.arrived(&c, grows, 1090., ON), (0., 0.));
+        let after = m.show(&c, rects(&c), 1090., ON).frames[&SEC];
+        assert!((after.x - before.frames[&SEC].x).abs() < 0.01 && (after.w - 500.).abs() < 0.01);
+        let late = m.show(&c, rects(&c), 1270., ON).frames[&SEC];
+        let left = 4. * 0.25f32.powi(3);
+        assert!(
+            (late.x - 1000. * left).abs() < 0.1,
+            "the same clock: {late:?}"
+        );
+        assert_eq!(m.view_lag().0, late.x, "the view is as far behind");
+        let end = m.show(&c, rects(&c), 1360., ON);
+        assert_eq!(
+            (end.rects, end.moving, m.view_lag()),
+            (rects(&c), false, (0., 0.))
+        );
+    }
+
+    #[test]
+    fn a_wiped_chats_heir_neither_comes_nor_does_the_old_one_leave() {
+        let old = scene(r(0., 0., 500., 400.), &[(1, r(14., 12., 200., 300.))]);
+        let new = scene(r(0., 0., 500., 400.), &[(2, r(14., 12., 200., 300.))]);
+        for (renamed, fades) in [(true, false), (false, true)] {
+            let mut m = Motion::default();
+            m.arrived(&old, arrival(&[]), 0., ON);
+            m.show(&old, rects(&old), 0., ON);
+            if renamed {
+                m.renumber(1, 2);
+            }
+            let heir = Arrival {
+                before: Some(&old),
+                roots: [(SEC, 2)].into(),
+                ..arrival(&[])
+            };
+            m.arrived(&new, heir, 1000., ON);
+            let now = m.show(&new, rects(&new), 1000., ON);
+            assert_eq!((now.moving, !now.leaving.is_empty()), (fades, fades));
+            assert_eq!(now.look.contains_key(&2), fades);
         }
     }
 

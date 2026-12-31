@@ -11,7 +11,7 @@ use gpui::{
 
 use crate::canvas::camera::{ZOOM_MAX, ZOOM_MIN};
 use crate::canvas::room::Beside;
-use crate::canvas::scene::{Rect, Scene, SectionId, WinId};
+use crate::canvas::scene::{Rect, Scene, Section, SectionId, WinId};
 use crate::chat::stream::Lit;
 use crate::chat::window::ThreadWindow;
 
@@ -102,7 +102,7 @@ pub fn intersects(a: Rect, b: Rect) -> bool {
     a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }
 
-pub fn section_reach(s: &crate::canvas::scene::Section, rect: Rect) -> Rect {
+pub fn section_reach(s: &Section, rect: Rect) -> Rect {
     let pad = |r: Rect| Rect {
         x: r.x - 20.,
         y: r.y - 60.,
@@ -233,6 +233,8 @@ pub struct World<'a> {
     pub rects: &'a [(WinId, Rect)],
     pub look: &'a HashMap<WinId, crate::canvas::motion::Look>,
     pub frames: &'a HashMap<SectionId, Rect>,
+    pub fades: &'a HashMap<SectionId, f32>,
+    pub leaving: &'a [Section],
     pub tiles: &'a HashMap<crate::canvas::motion::Key, (Rect, f32)>,
     pub flying: &'a [crate::canvas::motion::Flying],
     pub screen: Rect,
@@ -401,6 +403,8 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
         rects,
         look,
         frames,
+        fades,
+        leaving,
         tiles,
         flying,
         screen,
@@ -437,7 +441,7 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
         let id = (picked.filter(|w| w.section == Some(s))).map_or(chat as WinId, |w| w.id);
         shown_agent(windows, id, cx)
     };
-    let title_of = |s: &crate::canvas::scene::Section, chat| -> gpui::SharedString {
+    let title_of = |s: &Section, chat| -> gpui::SharedString {
         (held_titles.get(&chat).cloned()).unwrap_or_else(|| s.label.clone())
     };
     let typed = (views.section_field.as_ref())
@@ -448,7 +452,7 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
         };
         beside.iter().filter(own)
     };
-    let sections = (scene.sections.iter())
+    let sections = (leaving.iter().chain(&scene.sections))
         .filter(|s| {
             let rect = frames.get(&s.id).copied().unwrap_or(s.rect);
             let renamed = (s.tiled.as_ref()).is_some_and(|t| renamed_in == Some(t.chat as WinId));
@@ -470,7 +474,7 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
                 let accent = !dim(s.id);
                 at(rect)
                     .debug_selector(move || crate::app::ui_map::section_mark(chat))
-                    .opacity(stage)
+                    .opacity(stage * fades.get(&s.id).copied().unwrap_or(1.))
                     .child(
                         ui::section_frame(title_of(s, chat), t.state, (rect.w, rect.h))
                             .id(("section", s.id as u64))
@@ -684,7 +688,6 @@ pub fn size_f(s: Size<Pixels>) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canvas::scene::Section;
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
         Rect { x, y, w, h }

@@ -92,6 +92,8 @@ impl Workbench {
                 rects: &shown.rects,
                 look: &shown.look,
                 frames: &shown.frames,
+                fades: &shown.fades,
+                leaving: &shown.leaving,
                 tiles: &shown.views,
                 flying: &shown.flying,
                 screen: c,

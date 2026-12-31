@@ -98,5 +98,5 @@ One canvas per workspace; a chat with its branches and cards counts as one; help
 |---|---|
 | Which chats are on a canvas, pins, who leaves (ADR 0043) | built in the daemon; the app's part comes before anything here |
 | Numbers, places and `used_at` in the daemon, `max_canvas_chats` 1-5, the first start after the upgrade ("Data and protocol") | built in the daemon; the app does not show it yet |
-| Where the chats stand, the view that holds on to a chat, loose cards, a dragged chat that glides back ("Where the places are") | built; the chats glide on the clock of pushed sections and the view follows at once |
-| Numbers in the bar, their popup, the map, the clock of the swap | designed |
+| Where the chats stand, the view that holds on to a chat, loose cards, a dragged chat that glides back ("Where the places are"), the clock of the swap | built |
+| Numbers in the bar, their popup, the map | designed |

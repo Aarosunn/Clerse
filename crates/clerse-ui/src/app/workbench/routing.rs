@@ -531,8 +531,7 @@ impl Workbench {
                 if !self.pans() {
                     return;
                 }
-                self.glide = None;
-                self.camera_auto = false;
+                self.hand_takes_camera();
                 let (w, h) = crate::canvas::paint::size_f(window.viewport_size());
                 let c = chrome::canvas_rect(w, h);
                 self.key_pan.nudge(
