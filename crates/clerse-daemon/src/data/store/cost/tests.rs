@@ -1099,3 +1099,36 @@ fn only_what_clerse_ran_itself_counts_in_a_chat_opened_from_a_session_file() {
     }
     assert_eq!(reports(), expected, "erased");
 }
+
+#[test]
+fn the_cost_report_reads_no_message_of_a_chat_from_before_its_period() {
+    let (_dir, store) = open_store();
+    let p = store.add_project("/p", "p").unwrap().id;
+    let now = 20_795 * DAY_MS;
+    let turn = |prompt, created_at| {
+        let spec = TurnSpec {
+            parent: None,
+            prompt,
+            title: None,
+            cost_usd: Some(1.0),
+            session_cost_usd: None,
+            model: None,
+            usage: None,
+            created_at,
+        };
+        store
+            .window_head(insert_turn(&store, p, spec))
+            .unwrap()
+            .unwrap()
+    };
+    let old = turn("old", now - 40 * DAY_MS);
+    let new = turn("new", now);
+    let broken = "UPDATE nodes SET content_json = '{' WHERE id = ?1 OR parent_id = ?1";
+    assert_eq!(store.db().execute(broken, [old]).unwrap(), 2);
+
+    let report = store.cost_report(30, &at(now, TimeZone::UTC)).unwrap();
+    let chats: Vec<_> = (report.by_chat.iter())
+        .map(|c| (c.root_node, &*c.name, c.usd))
+        .collect();
+    assert_eq!(chats, [(new, "new", 1.0)]);
+}
