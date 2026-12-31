@@ -22,7 +22,7 @@ pub const CHAT_MAX_W: f32 = 860.;
 pub const CHAT_MIN_W: f32 = 390.;
 pub const NEW_CHAT: (f32, f32) = (CHAT_MAX_W, 900.);
 
-pub const NEIGHBOURS_UNSEEN_FROM_ZOOM: f32 = 0.5;
+pub const NEIGHBOURS_UNSEEN_FROM_ZOOM: f32 = 0.33;
 const FIT_OFF_MIDDLE_PX: f32 = 12.;
 
 #[derive(Debug, Clone, PartialEq)]
