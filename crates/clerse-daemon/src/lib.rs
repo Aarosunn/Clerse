@@ -97,6 +97,7 @@ pub(crate) struct App {
     pub(crate) folder_files: features::folder::Known,
     pub(crate) folder_paths: in_time::Late,
     pub(crate) changing: features::changed::Running,
+    pub(crate) folder_edits: features::same_folder::Edits,
     pub(crate) looking: in_time::Late,
     pub(crate) links: in_time::Late,
     pub(crate) session_files: Mutex<features::session_files::OfEachProject>,
@@ -701,6 +702,7 @@ impl App {
             folder_files: Default::default(),
             folder_paths: Default::default(),
             changing: Default::default(),
+            folder_edits: Default::default(),
             looking: Default::default(),
             links: Default::default(),
             session_files: Default::default(),
@@ -818,6 +820,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     app.spawn(execution::reply::keep_on_disk(app.clone()));
     app.spawn(execution::inbox::run(app.clone()));
     app.spawn(features::quiet::run(app.clone()));
+    app.spawn(features::schedules::run(app.clone(), data::store::now_ms));
     app.worked.notify_one();
     drivers::codex::remove_old_files(&app);
     features::accounts::add_found(&app);
@@ -886,6 +889,7 @@ fn open_store(config: &Config) -> io::Result<data::store::Store> {
     features::shells::settle(&store, now).map_err(failed)?;
     store.remove_quiet_notes().map_err(failed)?;
     store.pause_waiting_inboxes().map_err(failed)?;
+    store.miss_all_due(now).map_err(failed)?;
     let ended = store.fail_streaming_asides().map_err(failed)?;
     if ended > 0 {
         eprintln!("clerse-daemon: marked {ended} interrupted side question(s) as error");
@@ -926,7 +930,7 @@ pub async fn run(config: Config) -> io::Result<()> {
     Ok(())
 }
 
-const STORED_ELSEWHERE: [(&str, &str); 13] = [
+const STORED_ELSEWHERE: [(&str, &str); 14] = [
     ("/chat", "repos"),
     ("/inbox", "waiting"),
     ("/node", "content"),
@@ -939,6 +943,7 @@ const STORED_ELSEWHERE: [(&str, &str); 13] = [
     ("", "content"),
     ("", "files"),
     ("", "prompts"),
+    ("", "schedules"),
     ("", "tasks"),
 ];
 

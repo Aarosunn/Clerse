@@ -57,7 +57,7 @@ pub struct StepPart {
     pub says: Option<SharedString>,
 }
 
-type PressPart = Rc<dyn Fn(&StepPart, &mut Window, &mut App)>;
+pub type PressPart = Rc<dyn Fn(&StepPart, &mut Window, &mut App)>;
 
 pub struct PressableParts {
     pub id: String,
@@ -72,10 +72,12 @@ pub enum CommandLine {
         inks: Vec<(Range<usize>, StepInk)>,
         parts: Arc<[StepPart]>,
         risk: Option<Risk>,
+        is_led: bool,
     },
     Heredoc {
         text: SharedString,
         lines: usize,
+        risk: Option<Risk>,
     },
     CantTell,
 }
@@ -135,13 +137,7 @@ fn step_words(size: f32, ink: u32) -> Div {
         .whitespace_normal()
 }
 
-pub fn command_step(
-    k: f32,
-    text: &SharedString,
-    inks: &[(Range<usize>, StepInk)],
-    risk: Option<Risk>,
-    pressable: Option<PressableParts>,
-) -> Div {
+pub(super) fn inked(text: &SharedString, inks: &[(Range<usize>, StepInk)]) -> StyledText {
     let look = |ink| match ink {
         StepInk::Name => (CREAM, Some(WEIGHT_MEDIUM)),
         StepInk::Quiet => (TEXT_HINT, None),
@@ -155,7 +151,17 @@ pub fn command_step(
         };
         (at.clone(), style)
     });
-    let styled = StyledText::new(text.clone()).with_highlights(marks);
+    StyledText::new(text.clone()).with_highlights(marks)
+}
+
+pub fn command_step(
+    k: f32,
+    text: &SharedString,
+    inks: &[(Range<usize>, StepInk)],
+    risk: Option<Risk>,
+    pressable: Option<PressableParts>,
+) -> Div {
+    let styled = inked(text, inks);
     let words = step_words(TYPE_COMMAND_STEP * k, CODE_TEXT);
     let words = match pressable {
         Some(pressable) => words.flex().child(pressable_words(styled, pressable)),
@@ -172,13 +178,14 @@ pub fn command_step(
         .children(mark)
 }
 
-fn pressable_words(words: StyledText, pressable: PressableParts) -> Div {
+pub(super) fn pressable_words(words: StyledText, pressable: PressableParts) -> Div {
     let PressableParts {
         id,
         parts,
         on_press,
     } = pressable;
     let layout = words.layout().clone();
+    let all = 0..parts.last().map_or(0, |part| part.at.end);
     let told = parts
         .iter()
         .filter_map(|p| Some((p.at.clone(), p.says.clone()?)));
@@ -187,23 +194,41 @@ fn pressable_words(words: StyledText, pressable: PressableParts) -> Div {
     let tips = OverWords::new(layout.clone(), places, move |i, row, place| {
         place
             .id(SharedString::from(format!("{id}-{i}-{row}")))
-            .tooltip(text_tip(says[i].clone()))
+            .tooltip(text_tip_clear_of_answers(says[i].clone()))
+            .into_any_element()
+    });
+    let row_name = name.clone();
+    let presses = OverWords::new(layout.clone(), vec![all], move |_, row, place| {
+        let (layout, parts, on_press) = (layout.clone(), parts.clone(), on_press.clone());
+        let name = format!("{row_name}-row-{row}");
+        place
+            .debug_selector(move || name)
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, move |e, w, cx| {
+                let (Ok(at) | Err(at)) = layout.index_for_position(e.position);
+                let after = parts.partition_point(|part| part.at.start <= at);
+                if let Some(part) = parts.get(after.saturating_sub(1)) {
+                    on_press(part, w, cx);
+                }
+            })
             .into_any_element()
     });
     div()
         .debug_selector(move || name)
         .relative()
         .min_w_0()
-        .cursor_pointer()
-        .on_mouse_down(MouseButton::Left, move |e, w, cx| {
-            let (Ok(at) | Err(at)) = layout.index_for_position(e.position);
-            let after = parts.partition_point(|part| part.at.start <= at);
-            if let Some(part) = parts.get(after.saturating_sub(1)) {
-                on_press(part, w, cx);
-            }
-        })
         .child(words)
+        .child(presses)
         .child(tips)
+}
+
+pub fn heredoc_head(k: f32, fold: impl IntoElement, risk: Option<Risk>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(u(14. * k))
+        .child(fold)
+        .children(risk.map(|risk| risk_mark(k, risk, "step-risk")))
 }
 
 pub fn heredoc_fold(k: f32, lines: usize, is_open: bool, agent: AgentLook) -> Div {

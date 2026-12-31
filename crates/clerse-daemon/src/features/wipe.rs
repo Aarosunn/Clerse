@@ -1,6 +1,8 @@
 use super::open_sessions::others_with_session_open;
 use super::trash::{Trashed, TrashedSession, WipedSession, look_at_session, trash_session};
-use super::{accounts, canvas_chats, chat, inbox, mode, saved_prompts, transcripts, views};
+use super::{
+    accounts, canvas_chats, chat, inbox, mode, saved_prompts, schedules, transcripts, views,
+};
 use crate::App;
 use crate::data::store::{DbResult, Leaves, ListedSession, Moved, now_ms};
 use crate::drivers::process::guard;
@@ -11,7 +13,7 @@ use crate::features::canvas::Middle;
 use crate::features::clear::a_reply_runs;
 use crate::in_time::InOrder;
 use clerse_protocol::{
-    AgentStatus, Driver, ErrorCode, Event, Node, NodeId, ProjectId, RpcError, ShellStatus, ViewId,
+    AgentStatus, Driver, ErrorCode, Event, Node, NodeId, ProjectId, RpcError, ShellStatus,
     WaitingWipe, WipeId, Wiped,
 };
 use jiff::{Timestamp, tz::TimeZone};
@@ -179,6 +181,7 @@ pub(crate) fn unwipe(app: &App, id: WipeId) -> Result<(), RpcError> {
     let _order = app.clear_changes();
     inbox::announce(app, back.id)?;
     saved_prompts::announce_restored(app, back.project_id, &HashSet::from([back.id]));
+    app.inbox_changed.notify_waiters();
     Ok(())
 }
 
@@ -224,6 +227,8 @@ fn announce(
         canvases: moved.layouts.clone(),
     });
     views::announce(app, moved.cards.iter().copied());
+    inbox::lost_notes(app, &moved.inboxes);
+    schedules::windows_went_or_came(app, &HashSet::from([moved.wipe.chat]));
     drop(windows);
     let leaves = moved.wipe.leaves;
     for canvas in canvases {
@@ -259,12 +264,9 @@ pub(crate) fn list(app: &App) -> Result<Vec<WaitingWipe>, RpcError> {
 }
 
 pub(crate) fn erase_due(app: &App, now: i64) {
-    match erase_wiped_by(app, now - WAITS_MS) {
-        Ok(cards) => views::announce(app, cards),
-        Err(e) => {
-            let why = sqlite_code(&e);
-            eprintln!("clerse-daemon: the wiped chats could not be read ({why})");
-        }
+    if let Err(e) = erase_wiped_by(app, now - WAITS_MS) {
+        let why = sqlite_code(&e);
+        eprintln!("clerse-daemon: the wiped chats could not be read ({why})");
     }
     empty_log(app);
 }
@@ -278,18 +280,22 @@ fn empty_log(app: &App) -> bool {
     tidied.is_ok()
 }
 
-fn erase_wiped_by(app: &App, wiped_by: i64) -> DbResult<Vec<ViewId>> {
-    let mut cards = vec![];
+fn erase_wiped_by(app: &App, wiped_by: i64) -> DbResult<()> {
     for wipe in app.store.wipes()?.iter().filter(|w| w.wiped_at <= wiped_by) {
+        let _order = app.clear_changes();
         match app.store.erase_wipe(wipe.id, wiped_by) {
-            Ok(erased) => cards.extend(erased.into_iter().flat_map(|e| e.rewritten_cards)),
+            Ok(None) => {}
+            Ok(Some(erased)) => {
+                views::announce(app, erased.rewritten_cards);
+                inbox::lost_notes(app, &erased.inboxes);
+            }
             Err(e) => {
                 let (id, why) = (wipe.id, sqlite_code(&e));
                 eprintln!("clerse-daemon: wipe {id} is not erased ({why}): tried again in an hour");
             }
         }
     }
-    Ok(cards)
+    Ok(())
 }
 
 enum Outcome {

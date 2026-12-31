@@ -3,8 +3,9 @@ use crate::data::store::now_ms;
 use crate::drivers::Gone;
 use crate::drivers::event::{End, TurnEnd};
 use crate::execution::{pool, reply};
-use crate::features::{accounts, changed, context};
+use crate::features::{accounts, changed, context, same_folder};
 use clerse_protocol::{AgentStatus, EndReason, Event, NodeStatus, RpcError, TurnUsage};
+use std::path::PathBuf;
 use tokio::time::Instant;
 
 impl Turn {
@@ -196,11 +197,14 @@ impl Turn {
     }
 
     fn end_with(&mut self, ended: Event) {
-        if let Some(watch) = self.changes.take() {
-            let tools = || self.node.content.tools.iter().chain(self.agents.tools());
-            if tools().any(changed::may_write_unnamed) {
-                self.found = Some(watch.end(changed::edited(tools(), self.setup.cwd())));
-            }
+        let tools = || self.node.content.tools.iter().chain(self.agents.tools());
+        let edited = changed::edited(tools(), self.setup.cwd());
+        let paths = edited.iter().map(PathBuf::as_path);
+        same_folder::edited(&self.app, self.chats_reply(), self.setup.cwd(), paths);
+        if let Some(watch) = self.changes.take()
+            && tools().any(changed::may_write_unnamed)
+        {
+            self.found = Some(watch.end(edited));
         }
         self.app.store.to_disk().notify_one();
         let app = self.app.clone();

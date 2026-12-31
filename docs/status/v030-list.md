@@ -108,7 +108,7 @@ Wished for or put off earlier. Each needs a short plan first. "Notes" = worked o
 - Select chat text with the mouse and copy it. Notes: "Selecting text".
 - Command rows with Claude's own description as the headline, and the command split into its parts. Notes: "Bash rows".
 - Send a message to an agent while it runs. How a message reaches a running agent is not known: find that out first.
-- Antigravity: agents, side questions, descriptions, background commands, pictures, `/compact`, typed answers, plan list, its command list (ADR 0035). First try cards and Stop with the real program; what else only a real run can show is in `docs/spec/DRIVERS.md` §9. It lists a command `/compact`, but what that does over `agy acp` was never seen, so Clerse refuses it.
+- Antigravity: its own subagents, side questions, descriptions, background commands, pictures, `/compact`, typed answers, plan list, its command list (ADR 0035). First try cards and Stop with the real program; what else only a real run can show is in `docs/spec/DRIVERS.md` §9. It lists a command `/compact`, but what that does over `agy acp` was never seen, so Clerse refuses it.
 - A separate working copy (git worktree) for each branch, so that branches do not edit the same files.
 - A task list for each branch (today one for each chat, ADR 0010). Needs a cleaned copy of one `~/.claude/tasks/<list>/` as a recording first.
 - Full keyboard control. Also a key for New chat, and which of two open cards `y` answers. Notes: "Keyboard". (tour: keys)

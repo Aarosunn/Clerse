@@ -1,3 +1,4 @@
+use super::perm_steps::CommandWords;
 use super::*;
 use crate::tokens::DIM_OPACITY;
 use crate::{Icon, icon};
@@ -185,7 +186,7 @@ fn perm_time(time_left: &str, soon: bool, agent: AgentLook) -> Div {
         .child(SharedString::from(time_left.to_string()))
 }
 
-fn perm_header(ask: &PermAsk, command: Option<StyledText>) -> Div {
+fn perm_header(ask: &PermAsk, command: Option<OneText>) -> Div {
     let several = command.is_some() && ask.command.contains('\n');
     let time_left = ask.time_left;
     div()
@@ -218,7 +219,7 @@ fn perm_header(ask: &PermAsk, command: Option<StyledText>) -> Div {
                 )
                 .when_some(command, |d, command| {
                     d.child(
-                        ask.tracked(mono(TYPE_PERM_CODE, CREAM))
+                        ask.tracked(mono(TYPE_PERM_CODE, command.ink))
                             .px(u(PERM_CODE_PAD_X))
                             .py(u(PERM_CODE_PAD_Y))
                             .rounded(u(PERM_CODE_RADIUS))
@@ -226,9 +227,13 @@ fn perm_header(ask: &PermAsk, command: Option<StyledText>) -> Div {
                             .min_w_0()
                             .line_height(relative(PERM_LINE))
                             .whitespace_normal()
-                            .child(command),
+                            .child(command.words.drawn()),
                     )
-                }),
+                })
+                .children(
+                    (ask.asked.and_then(AskedCommand::beside_the_title))
+                        .map(|notes| notes.when(several, |d| d.mt(u(PERM_CODE_PAD_Y)))),
+                ),
         )
         .when(!time_left.is_empty(), |d| {
             let time = perm_time(time_left, ask.soon, ask.agent).pt(u(PERM_TIME_DROP));
@@ -268,41 +273,42 @@ pub fn permission_card_with_soon(ask: PermAsk, buttons: Vec<AnyElement>) -> Div 
         .gap_x(u(6.))
         .gap_y(u(4.))
         .children(buttons);
-    perm_ask(ask, answers)
+    perm_ask(ask, AnswerRow(answers))
 }
 
 const TITLE_TO_FIRST_LINE: f32 =
     (TYPE_PERM_CODE * PERM_LINE + 2. * PERM_CODE_PAD_Y - TYPE_PERM * PERM_LINE) / 2.;
 
-fn perm_ask(ask: PermAsk, answers: Div) -> Div {
-    let command = (!ask.command.is_empty()).then(|| StyledText::new(ask.command.to_string()));
-    let room = ask.room.as_ref().filter(|_| command.is_some());
+fn perm_ask(ask: PermAsk, answers: impl IntoElement) -> Div {
+    let text = ask.text();
+    let room = ask.room.as_ref().filter(|_| text.is_some());
     let unmeasured = room.is_some_and(|room| !room.is_measured());
-    let probe = (room.zip(command.as_ref()))
-        .map(|(room, command)| room.clone().probe(command.layout().clone()));
-    let boxed = room.filter(|room| room.command.has_box());
+    let probe = (room.zip(text.as_ref())).map(|(room, text)| room.clone().probe(text.measured()));
+    let has_box = room.is_some_and(|room| room.command.has_box());
+    let in_a_box = |text| CommandBox {
+        text,
+        command: room.map_or_default(|room| room.command.clone()),
+        place: ask.place,
+        agent: ask.agent,
+    };
     let (mut beside, mut below, mut in_box) = (None, None, None);
-    match (boxed, command) {
-        (Some(room), Some(text)) => {
-            in_box = Some(CommandBox {
-                text,
-                command: room.command.clone(),
-                place: ask.place,
-                agent: ask.agent,
-            });
-        }
-        (None, Some(text)) if ask.place == CommandPlace::Below => {
+    match text {
+        Some(CommandText::Steps(steps)) => in_box = Some(in_a_box(CommandText::Steps(steps))),
+        Some(text) if has_box => in_box = Some(in_a_box(text)),
+        Some(CommandText::One(one)) if ask.place == CommandPlace::Below => {
             let under = match ask.preview {
                 Some(_) => PERM_FACTS_GAP - PERM_GAP,
                 None => 0.,
             };
-            below = Some(ask.tracked(perm_texts([text])).mb(u(under)));
+            let text = perm_texts([one.words.drawn()]).text_color(color(one.ink));
+            below = Some(ask.tracked(text).mb(u(under)));
         }
-        (None, Some(text)) if ask.place == CommandPlace::Quote => {
+        Some(CommandText::One(one)) if ask.place == CommandPlace::Quote => {
             let quote = perm_quote().mt(u(PERM_QUOTE_UNDER_TITLE - PERM_GAP));
-            below = Some(ask.tracked(quote.child(text)));
+            below = Some(ask.tracked(quote.child(one.words.drawn())));
         }
-        (_, text) => beside = text,
+        Some(CommandText::One(one)) => beside = Some(one),
+        None => {}
     }
     let header = perm_header(&ask, beside);
     perm_place(
@@ -498,7 +504,7 @@ pub fn question_card(
                 };
                 text(TYPE_PERM_KEY, PERM_MUTED).child(hint)
             }))
-            .child(div().flex().flex_col().gap(u(3.)).children(rows)),
+            .child(AnswerRow(div().flex().flex_col().gap(u(3.)).children(rows))),
     )
 }
 
@@ -512,6 +518,8 @@ pub enum CommandPlace {
 pub struct PermAsk<'a> {
     pub title: &'a str,
     pub command: &'a str,
+    pub asked: Option<&'a AskedCommand>,
+    pub on_part: Option<PartPress>,
     pub place: CommandPlace,
     pub time_left: &'a str,
     pub soon: bool,
@@ -521,6 +529,29 @@ pub struct PermAsk<'a> {
 }
 
 impl PermAsk<'_> {
+    fn text(&self) -> Option<CommandText> {
+        let press = self.on_part.as_ref();
+        let one = |words, ink| Some(CommandText::One(OneText { words, ink }));
+        let as_written = |parts, press| {
+            let text = StyledText::new(self.command.to_string());
+            one(CommandWords::new(text, parts, 0, press), CREAM)
+        };
+        match self.asked {
+            _ if self.command.is_empty() => None,
+            None => as_written(&[].into(), None),
+            Some(AskedCommand::AsWritten { parts, .. }) => as_written(parts, press),
+            Some(AskedCommand::Steps(lines)) => match &lines[..] {
+                [line] => one(line.words(0, press), CODE_TEXT),
+                lines => {
+                    let rows = lines.iter().enumerate();
+                    let with_words =
+                        |(n, line): (usize, &AskedLine)| (line.clone(), line.words(n, press));
+                    Some(CommandText::Steps(rows.map(with_words).collect()))
+                }
+            },
+        }
+    }
+
     fn tracked(&self, text: Div) -> Stateful<Div> {
         match &self.room {
             Some(room) => room.command.tracks(text),
@@ -552,7 +583,7 @@ pub fn permission_card_reply(
                 .text_color(color(TEXT))
                 .child(input),
         )
-        .child(
+        .child(AnswerRow(
             div()
                 .flex()
                 .items_center()
@@ -575,7 +606,7 @@ pub fn permission_card_reply(
                         .id("perm-reply-send")
                         .on_click(move |_, w, cx| on_send(w, cx)),
                 ),
-        );
+        ));
     perm_ask(ask, reply_box)
 }
 
@@ -619,7 +650,7 @@ pub fn folder_card(
                     .children((!texts.is_empty()).then(|| perm_texts(texts)))
             }))
             .child(line(PERM_CARD_TEXT, TYPE_PERM, question))
-            .child(
+            .child(AnswerRow(
                 div()
                     .flex()
                     .items_center()
@@ -627,7 +658,7 @@ pub fn folder_card(
                     .gap_x(u(6.))
                     .gap_y(u(4.))
                     .children(buttons),
-            )
+            ))
             .child(line(PERM_MUTED, TYPE_PERM_KEY, note.into())),
     )
 }

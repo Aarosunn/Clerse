@@ -215,6 +215,18 @@ fn a_risky_step_is_marked_on_the_closed_row_and_at_its_step(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn a_risk_in_the_text_of_a_heredoc_is_marked_beside_its_fold(cx: &mut TestAppContext) {
+    let input = json!({"command": "echo \"$(cat <<E)\"\nhi $(rm x)\nE\nls"});
+    let (wb, cx) = chat_that_ran(cx, NodeStatus::Done, vec![ran("a", input)]);
+    click_on(cx, row("", 0));
+    settle(&wb, cx);
+    let fold = cx.debug_bounds("tool-heredoc-1-1-0-1").unwrap();
+    let mark = cx.debug_bounds("step-risk").expect("a mark at the fold");
+    assert!(mark.left() > fold.right(), "{mark:?} after {fold:?}");
+    assert!(mark.center().y > fold.top() && mark.center().y < fold.bottom());
+}
+
+#[gpui::test]
 fn the_mark_of_a_long_command_stays_in_its_row(cx: &mut TestAppContext) {
     let command = format!("eval \"rm {}\"", "a-long-name ".repeat(60));
     let (_, cx) = chat_that_ran(

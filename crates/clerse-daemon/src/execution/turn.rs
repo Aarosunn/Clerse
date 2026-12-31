@@ -15,13 +15,14 @@ use crate::features::folder;
 use crate::features::plan::PlanNote;
 use crate::features::shells::Running;
 use crate::features::spawned::{Calls, Spawned};
-use crate::features::{changed, chat, reports, session_name, views};
+use crate::features::{changed, chat, reports, same_folder, session_name, views};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentStatus, AttachmentId, AttachmentKind, EndReason, Event, LeftOutView, Node, NodeId,
     NodeStatus, PermissionMode, ProjectId, SessionNote, ViewId,
 };
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -156,8 +157,13 @@ impl Turn {
 
     async fn tell_changes(mut self) {
         let (app, node, found) = (self.app.clone(), self.node.id, self.found.take());
+        let (by, folder) = (self.chats_reply(), self.setup.cwd().to_path_buf());
         drop(self);
-        changed::tell(&app, node, found).await;
+        let unnamed = changed::tell(&app, node, found).await;
+        if let Some(files) = unnamed.filter(|files| !files.shared) {
+            let paths = files.paths.iter().map(Path::new);
+            same_folder::edited(&app, by, &folder, paths);
+        }
     }
 
     async fn run_turn(&mut self, origin: Origin, mut prompt: Prompt) {
@@ -608,6 +614,11 @@ impl Turn {
             || session.agents_open()
             || self.app.runs_agents(self.node.id);
         !agents && self.slot.is_some() && self.app.cancel_turn_of(self.node.id)
+    }
+
+    fn chats_reply(&self) -> NodeId {
+        let helpers = self.spawned.as_ref().map(Spawned::started_by);
+        helpers.unwrap_or(self.node.id)
     }
 
     fn window_head(&self) -> Option<NodeId> {

@@ -95,10 +95,7 @@ pub(crate) fn open(app: &Arc<App>, found: Found) -> Result<SessionOpened, RpcErr
             repos,
             read,
         } => {
-            let store = || {
-                let (title, messages) = (read.name, read.new);
-                (app.store).open_session(project, account, &session, repos, title, messages)
-            };
+            let store = || (app.store).open_session(project, account, &session, repos, read);
             canvas_chats::open_session(app, project, &session, store)?
         }
     };

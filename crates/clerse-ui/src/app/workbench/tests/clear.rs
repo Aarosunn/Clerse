@@ -9,7 +9,7 @@ fn said(id: NodeId, parent: Option<NodeId>, role: Role) -> clerse_protocol::Node
     n
 }
 
-fn branch(id: NodeId, docked: bool) -> clerse_protocol::Node {
+pub(super) fn branch(id: NodeId, docked: bool) -> clerse_protocol::Node {
     let mut n = heads_branch(said(id, Some(2), Role::User));
     n.content.docked = docked;
     n
@@ -236,6 +236,36 @@ fn a_change_of_the_section_before_the_clear_is_undone_after_it(cx: &mut TestAppC
     wb.update(cx, |t, _| t.live_mut().unwrap().model.layout = Some(layout));
     answer(&wb, cx, undo);
     assert_eq!(stand(&wb, cx).0, before);
+}
+
+#[gpui::test]
+fn a_cleared_chat_shows_that_its_branch_cannot_be_unmade(cx: &mut TestAppContext) {
+    let (wb, cx) = open_family(cx);
+    let made = Call::BranchCreate {
+        project_id: 1,
+        parent_id: Some(2),
+        message_id: None,
+        options: Default::default(),
+        repos: None,
+    };
+    wb.update(cx, |t, _| {
+        let m = &mut t.live_mut().unwrap().model;
+        m.on_response(&made, Ok(json!(branch(3, false))));
+        m.select(Some(2));
+    });
+    for e in [cut(3, false, 1), cleared(1)] {
+        tell(&wb, cx, e);
+    }
+    sent(&wb, cx);
+    cx.simulate_keystrokes("escape u");
+    draw(cx);
+    let calls = sent(&wb, cx);
+    let asks = |c: &Call| matches!(c, Call::NodeDelete { .. });
+    assert!(!calls.iter().any(asks), "{calls:?}");
+    let said = "cannot undo \"branch from a message\": it is a chat of its own now";
+    let line = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).status.clone());
+    let news = clerse_theme::components::Tone::News;
+    assert_eq!(line, Some((said.into(), news)), "an empty chat draws news");
 }
 
 #[gpui::test]

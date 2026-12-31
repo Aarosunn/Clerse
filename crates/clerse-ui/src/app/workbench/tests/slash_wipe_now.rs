@@ -1,7 +1,8 @@
 use super::clear::{later, tell};
 use super::slash_wipe::{
     BUSY, Daemon, GET, above_the_box, answer, asked, branch, breaks, cut, drawn, enter, family,
-    heir, line_in, list, on_model, queued, reads, reconnects, reply, stand, status, wipe, wiped_as,
+    heir, line_in, list, on_model, queued, reads, reconnects, reply, reply_is, stand, status, wipe,
+    wiped_as,
 };
 use super::unsent::{Heard, finds, left, opens_with, select};
 use super::*;
@@ -13,7 +14,7 @@ use std::path::Path;
 const COMMAND: &str = "/wipe-now";
 const ALL_GONE: &str =
     "erased, no undo: cards, branches, the trash and copies elsewhere can still hold its words";
-const IN_USE: &str = "erased, but its session file is still in use; Clerse tries again every hour";
+const SESSION_CAN_STAY: &str = "erased, but a session file with its words can still be on the disk";
 const TRACES: &str = "erased, but traces of it can stay on the disk until Clerse has cleaned up";
 const NO_WORDS: &str =
     "/wipe-now erases only the chat it is typed in: send it without words behind it";
@@ -1032,8 +1033,8 @@ fn the_line_names_what_is_left_over(cx: &mut TestAppContext) {
     for (told, says) in [
         (WHOLE, ALL_GONE),
         ((true, true, 0, 0), ALL_GONE),
-        ((true, true, 0, 1), IN_USE),
-        ((false, false, 0, 1), IN_USE),
+        ((true, true, 0, 1), SESSION_CAN_STAY),
+        ((false, false, 0, 1), SESSION_CAN_STAY),
         ((false, true, 1, 0), TRACES),
         ((true, false, 1, 0), TRACES),
     ] {
@@ -1063,9 +1064,11 @@ fn the_line_names_the_copy_of_another_cli_and_no_hourly_try(cx: &mut TestAppCont
         (2, clerse_protocol::Driver::Codex, "Codex"),
         (3, clerse_protocol::Driver::Antigravity, "Antigravity"),
     ] {
-        for (claude_ran_too, left_over, says) in
-            [(false, 1, ALL_GONE), (true, 1, ALL_GONE), (true, 2, IN_USE)]
-        {
+        for (claude_ran_too, left_over, says) in [
+            (false, 1, ALL_GONE),
+            (true, 1, ALL_GONE),
+            (true, 2, SESSION_CAN_STAY),
+        ] {
             let (wb, cx, daemon) = family(cx);
             on_model(&wb, cx, |m| {
                 m.accounts.retain(|a| a.id == 1);
@@ -1170,6 +1173,29 @@ fn a_refusal_changes_nothing(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-a delete");
     assert_eq!(left(&wb, cx), kept);
     assert_eq!(asked(&wb, cx), []);
+}
+
+#[gpui::test]
+fn a_refusal_that_comes_after_the_end_of_the_reply_is_over(cx: &mut TestAppContext) {
+    for ends_before in [false, true] {
+        let (wb, cx, _) = family(cx);
+        tell(&wb, cx, reply_is(2, NodeStatus::Streaming));
+        enter(cx, COMMAND);
+        assert_eq!(asked(&wb, cx), [erase(1)]);
+        let busy = Err(RpcError::new(ErrorCode::Busy, BUSY));
+        let ends = reply_is(2, NodeStatus::Done);
+        if ends_before {
+            tell(&wb, cx, ends);
+            answer(&wb, cx, &erase(1), busy);
+        } else {
+            answer(&wb, cx, &erase(1), busy);
+            assert_eq!(above_the_box(&wb, cx).as_deref(), Some(BUSY));
+            tell(&wb, cx, ends);
+        }
+        assert_eq!(above_the_box(&wb, cx), None, "ends before: {ends_before}");
+        assert_eq!(box_text(&wb, cx), COMMAND);
+        assert_eq!(asked(&wb, cx), []);
+    }
 }
 
 #[gpui::test]

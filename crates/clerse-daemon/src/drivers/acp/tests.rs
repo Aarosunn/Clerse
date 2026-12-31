@@ -81,7 +81,7 @@ struct Chat {
 impl Chat {
     fn new() -> Self {
         Self {
-            translator: Translator::new(&Settings::default()),
+            translator: Translator::new(&Settings::default(), true),
             in_turn: true,
         }
     }
@@ -1058,4 +1058,82 @@ fn damaged_messages_are_never_fatal() {
         }
     }
     assert!(tried > 1000, "{tried}");
+}
+
+fn mcp_call(name: &str, title: &str, input: &Value) -> Value {
+    json!({ "toolCallId": "t", "name": name, "title": title, "kind": "other",
+        "status": "in_progress", "args": input, "rawInput": input })
+}
+
+fn row_of(has_our_tools: bool, name: &str, title: &str, input: &Value) -> (String, Value) {
+    let mut chat = Chat {
+        translator: Translator::new(&Settings::default(), has_our_tools),
+        ..Chat::new()
+    };
+    let events = chat.update("tool_call", mcp_call(name, title, input));
+    let row = start(&events);
+    (row.name.clone(), row.input.clone())
+}
+
+#[test]
+fn a_call_is_ours_by_the_tools_name_and_never_by_its_title() {
+    let input = json!({ "name": "n", "task": "count" });
+    let lazy = |server: &str, tool: &str| json!({ "ServerName": server, "ToolName": tool, "Arguments": input });
+    let ours = ("mcp__clerse__spawn_agent".to_owned(), input.clone());
+    let call = "call_mcp_tool";
+    assert_eq!(row_of(true, "mcp_clerse_spawn_agent", "Go", &input), ours);
+    let lazily = lazy("clerse", "spawn_agent");
+    assert_eq!(row_of(true, call, "Go", &lazily), ours);
+
+    for (has_our_tools, name, title, input, shown) in [
+        (false, "mcp_clerse_spawn_agent", "Go", input.clone(), "Go"),
+        (false, call, "Go", lazily, "Go"),
+        (true, call, "Go", lazy("other", "spawn_agent"), "Go"),
+        (true, call, "Go", lazy("clerse", "erase"), "Go"),
+        (true, "mcp_clerse_erase", "Go", input.clone(), "Go"),
+        (true, "mcp_clerse2_spawn_agent", "Go", input.clone(), "Go"),
+        (
+            true,
+            "run_command",
+            "Start an agent",
+            input.clone(),
+            "Antigravity: Start an agent",
+        ),
+        (
+            true,
+            "run_command",
+            "mcp__clerse__send_message",
+            input.clone(),
+            "Antigravity: mcp__clerse__send_message",
+        ),
+    ] {
+        let row = row_of(has_our_tools, name, title, &input);
+        assert_eq!(row, (shown.to_owned(), input), "{name} {title}");
+    }
+}
+
+#[test]
+fn a_card_for_our_tool_has_its_input_once_and_all_that_came_beside_it() {
+    let input = json!({ "to": 2, "text": "done?" });
+    let raw = json!({ "ServerName": "clerse", "ToolName": "send_message", "Arguments": input,
+        "toolSummary": "Ask the other chat" });
+    let mut chat = Chat::new();
+    chat.update("tool_call", mcp_call("call_mcp_tool", "Go", &raw));
+    let ask = chat.asks(&permission(
+        json!({ "toolCallId": "t", "why": "it writes" }),
+    ));
+    let card = present(AskId::next(), ask, "/p");
+    assert_eq!(
+        (&card.tool[..], &card.input, card.allow),
+        ("mcp__clerse__send_message", &input, Allow::Once)
+    );
+    let mut details = card.details;
+    details.sort();
+    let beside = [
+        "Antigravity says: Go",
+        "Antigravity's name for a yes: allow_once",
+        "toolSummary = \"Ask the other chat\"",
+        "why = \"it writes\"",
+    ];
+    assert_eq!(details, beside);
 }

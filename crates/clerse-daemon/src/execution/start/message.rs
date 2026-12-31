@@ -9,7 +9,7 @@ use clerse_protocol::{
 };
 use std::sync::Arc;
 
-pub(super) use clerse_protocol::NOTE_OF_CLERSE;
+pub(crate) use clerse_protocol::NOTE_OF_CLERSE;
 
 pub(crate) const WHO_WROTE_IT: &str = "Who wrote this message";
 
@@ -30,7 +30,7 @@ pub(crate) fn start_message_turn(app: &Arc<App>, taken: Taken) -> Result<TurnSta
             attachments.push(note(NOTE_OF_CLERSE, waiting(app, id)?.0.text));
         }
         let options = match message.by.writer {
-            Writer::Owner => own,
+            Writer::Owner if message.schedule_id.is_none() => own,
             _ => as_last_time(app, &line)?,
         };
         let by = message.by;
@@ -57,7 +57,9 @@ fn command_told_of(app: &App, taken: &Taken) -> Result<Option<ShellId>, RpcError
     let notes = app.store.waiting_notes(taken.head).map_err(internal)?;
     let of_command = |(id, about)| match about {
         About::CommandDone(shell) if id == taken.id => Some(shell),
-        About::CommandDone(_) | About::HelperDone(_) | About::Quiet(..) => None,
+        About::CommandDone(_) | About::HelperDone(_) | About::Quiet(..) | About::SameFolder(..) => {
+            None
+        }
     };
     Ok(notes.into_iter().find_map(of_command))
 }

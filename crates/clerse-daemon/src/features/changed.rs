@@ -171,15 +171,15 @@ pub(crate) fn edited<'a>(
     paths
 }
 
-pub(crate) async fn tell(app: &App, node: NodeId, found: Option<Found>) {
-    let Some(found) = found else { return };
-    let Ok(Some(files)) = found.await else {
-        return;
+pub(crate) async fn tell(app: &App, node: NodeId, found: Option<Found>) -> Option<ChangedFiles> {
+    let Ok(Some(files)) = found?.await else {
+        return None;
     };
     reply::change_late(app, node, |n| {
-        n.content.changed_files = Some(files);
+        n.content.changed_files = Some(files.clone());
         true
     });
+    Some(files)
 }
 
 async fn snapshot(root: PathBuf, also: Vec<PathBuf>) -> Option<Snapshot> {
@@ -234,6 +234,8 @@ fn changed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::features::same_folder;
+    use clerse_protocol::{NodeStatus, Role};
 
     const START: SystemTime = SystemTime::UNIX_EPOCH;
 
@@ -392,6 +394,51 @@ mod tests {
         }
         let found = watch.end(BTreeSet::new()).await.unwrap().unwrap();
         assert_eq!(found.paths, [good.join("a").display().to_string()]);
+    }
+
+    fn git(folder: &Path, args: &[&str]) {
+        let mut git = std::process::Command::new("git");
+        git.arg("-C").arg(folder);
+        git.args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"]);
+        assert!(git.args(args).status().unwrap().success());
+    }
+
+    #[tokio::test]
+    async fn a_copy_that_a_command_makes_inside_the_repo_is_no_change_of_the_repo() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        init(&repo);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        let app = App::for_test(crate::data::store::Store::open(&dir.path().join("m.db")).unwrap());
+        let project = app.store.add_project("/p", "p").unwrap().id;
+        let chats = [(); 2].map(|()| {
+            let (role, done) = (Role::User, NodeStatus::Done);
+            let node = (app.store).insert_node(project, None, role, done, Default::default());
+            node.unwrap().id
+        });
+        let told = || chats.map(|chat| app.store.waiting_notes(chat).unwrap().len());
+        let copies = [".copies/a", ".copies/b"];
+        let add = copies.map(|copy| vec!["worktree", "add", "-q", copy]);
+        let remove = copies.map(|copy| vec!["worktree", "remove", copy]);
+        for commands in [add, remove] {
+            for (chat, command) in chats.into_iter().zip(commands) {
+                let watch = begun(&app, &Folders::unread(&repo)).await;
+                git(&repo, &command);
+                let found = watch.end(BTreeSet::new()).await.unwrap().unwrap();
+                same_folder::edited(&app, chat, &repo, found.paths.iter().map(Path::new));
+                assert_eq!(told(), [0, 0], "{command:?}: {:?}", found.paths);
+            }
+        }
+        let submodule = repo.join("sub");
+        init(&submodule);
+        for chat in chats {
+            same_folder::edited(&app, chat, &repo, [submodule.as_path()].into_iter());
+        }
+        assert_eq!(told(), [0, 0], "git names a submodule without a slash");
+        for (chat, file) in chats.into_iter().zip(["one", "two"]) {
+            same_folder::edited(&app, chat, &repo, [repo.join(file).as_path()].into_iter());
+        }
+        assert_eq!(told(), [1, 1], "a file of the repo counts");
     }
 
     #[test]

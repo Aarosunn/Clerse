@@ -26,6 +26,8 @@ fn only_what_the_code_font_has_is_measured_by_counting() {
     let widths = Widths { char: 0.5, tab: 2. };
     assert_eq!(widths.of("a b"), Some(1.5));
     assert_eq!(widths.of("\ta"), Some(2.5));
+    assert_eq!(widths.of("a\tb"), Some(2.5), "on to the next stop");
+    assert_eq!(widths.of("aaaa\t\tb"), Some(6.5));
     assert_eq!(widths.of("a\u{e4}"), None);
     assert_eq!(widths.of("a\r"), None);
 }

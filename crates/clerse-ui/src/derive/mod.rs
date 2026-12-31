@@ -296,6 +296,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
             views_lit: false,
             zoom_percent: ui.zoom_percent,
             inbox: model.waiting_count() as u32,
+            numbers: numbers::numbers(model),
             minimap: ui.minimap,
             sample_data: false,
             focus: false,
@@ -1073,6 +1074,7 @@ mod lacks;
 mod limit;
 #[cfg(test)]
 mod moved_tests;
+mod numbers;
 mod parse_cache;
 mod quiet;
 mod repos;
@@ -1086,7 +1088,7 @@ pub(crate) use attachment::*;
 use attempts::AttemptGroups;
 pub use attempts::FLIP_REFUSED;
 pub(crate) use command_parts::question_about;
-use command_rows::{command_row, sweep_command_lines};
+use command_rows::{asked_command, command_row, sweep_command_lines};
 pub use context::context_data;
 pub(crate) use docked::Stretch;
 pub(crate) use docked::branch_name;

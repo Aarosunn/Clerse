@@ -32,6 +32,17 @@ impl Incoming {
     pub fn msg(m: ServerMsg) -> Incoming {
         Incoming::Msg(Box::new(m))
     }
+
+    pub fn answers(&self) -> Option<u64> {
+        match self {
+            Incoming::Msg(m) => match &**m {
+                ServerMsg::Response(r) => Some(r.id),
+                ServerMsg::Event(_) => None,
+            },
+            Incoming::Nodes(id, _) => Some(*id),
+            Incoming::Stuck(_) | Incoming::Closed(_) => None,
+        }
+    }
 }
 
 pub struct Conn {

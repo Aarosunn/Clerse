@@ -58,7 +58,7 @@ impl Workbench {
         let (origin, max_h, hang) = left_popup_placement(r, self.expanded_win() == Some(win));
         let panel = if let Some(hang) = hang {
             let reach = Reached::default();
-            beside.push(popup_beside(win, r, hang, &reach));
+            beside.push(popup_beside(win, r, hang, &reach, look.closing));
             let chat = Bounds::new(point(r.x, r.y), size(r.w, r.h));
             let edge_h = ui::left_popup_edge(chat, origin.y + ui::LEFT_POPUP_ROOM.1);
             ui::left_popup(look, max_h, edge_h, &reach, body)
@@ -73,7 +73,13 @@ impl Workbench {
     }
 }
 
-pub(crate) fn popup_beside(win: WinId, r: Rect, hang: Hang, reach: &Reached) -> Beside {
+pub(crate) fn popup_beside(
+    win: WinId,
+    r: Rect,
+    hang: Hang,
+    reach: &Reached,
+    closing: bool,
+) -> Beside {
     Beside {
         win,
         opens_to: LEFT_POPUP_W - LEFT_POPUP_OVERLAP,
@@ -82,6 +88,7 @@ pub(crate) fn popup_beside(win: WinId, r: Rect, hang: Hang, reach: &Reached) -> 
             hang,
             reach: reach.clone(),
         },
+        closing,
     }
 }
 

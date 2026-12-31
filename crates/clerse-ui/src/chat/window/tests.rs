@@ -464,6 +464,7 @@ fn a_new_permission_card_refollows() {
         active: true,
         title: String::new(),
         command: String::new(),
+        asked: None,
         place: CommandPlace::Beside,
         opening: None,
         seconds_left: Some(0),
@@ -859,6 +860,8 @@ impl gpui::Render for Ask {
                 clerse_theme::components::PermAsk {
                     title: &self.0.title,
                     command: &self.0.command,
+                    asked: self.0.asked.as_ref().map(|asked| &asked.shown),
+                    on_part: None,
                     place: self.0.place,
                     time_left: "",
                     soon: false,
@@ -895,6 +898,7 @@ fn an_always_is_short_on_a_narrow_card_and_whole_in_its_tooltip(cx: &mut gpui::T
             title: "Claude wants to use mcp__docs__search".into(),
             command: "{}".into(),
             active: true,
+            asked: None,
             place: CommandPlace::Beside,
             opening: None,
             seconds_left: Some(41),
@@ -943,6 +947,7 @@ fn the_time_of_a_card_does_not_run_into_its_title(cx: &mut gpui::TestAppContext)
             title: "Claude wants to run".into(),
             command: command.into(),
             active: false,
+            asked: None,
             place: CommandPlace::Beside,
             opening: None,
             seconds_left: Some(41),
@@ -973,6 +978,7 @@ fn a_whole_command_takes_the_rows_it_needs(cx: &mut gpui::TestAppContext) {
             active: true,
             title: "Codex wants to run".into(),
             command,
+            asked: None,
             place: CommandPlace::Below,
             opening: None,
             seconds_left: Some(0),
@@ -1007,6 +1013,7 @@ fn opens_a_chat(folder: &str) -> crate::canvas::scene::PermissionCard {
         active: true,
         title: "Claude wants to open a new chat".into(),
         command: "\u{201c}Look at the drawings.\u{201d}".into(),
+        asked: None,
         place: CommandPlace::Quote,
         opening: Some(PermOpening {
             rows: vec![row("Folder", folder), row("Repo", "/tmp/designs")],
@@ -1090,6 +1097,7 @@ fn the_card_draws_every_detail_and_every_file(cx: &mut gpui::TestAppContext) {
         active: true,
         title: "Codex wants to edit".into(),
         command: "2 files".into(),
+        asked: None,
         place: CommandPlace::Beside,
         opening: None,
         seconds_left: Some(0),
@@ -1137,6 +1145,7 @@ fn the_card_shows_every_line_of_a_change(cx: &mut gpui::TestAppContext) {
             active: true,
             title: "Codex wants to edit".into(),
             command: "1 file".into(),
+            asked: None,
             place: CommandPlace::Beside,
             opening: None,
             seconds_left: Some(0),
@@ -1193,7 +1202,7 @@ fn rows_of_all_kinds() -> Vec<clerse_theme::components::DiffLine> {
     let kinds = [K::Context, K::Removed, K::Added, K::Added];
     let row = |i: usize| {
         if i % 13 == 12 {
-            return diff_line(None, "\u{22ef} 12 unchanged lines", K::Gap);
+            return diff_line(None, "\u{2026} 12 unchanged lines", K::Gap);
         }
         let text = &texts[i % texts.len()];
         let number = (!i.is_multiple_of(3)).then_some(i as u32 + 1);

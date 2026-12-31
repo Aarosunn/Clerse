@@ -62,6 +62,8 @@ fn ask<'a>(title: &'a str, command: &'a str, preview: Option<AnyElement>) -> Per
     PermAsk {
         title,
         command,
+        asked: None,
+        on_part: None,
         place: CommandPlace::Beside,
         time_left: "41 s left",
         soon: false,
@@ -280,6 +282,18 @@ fn branch_body(content: Vec<AnyElement>, placeholder: &str) -> Div {
         )
 }
 
+fn rail_chats() -> Vec<RailChat> {
+    use DotState::{None, Running, Waiting};
+    [(1, None), (2, Running), (3, None), (4, Waiting), (5, None)]
+        .map(|(number, dot)| RailChat {
+            id: number.into(),
+            number,
+            here: number == 1,
+            dot,
+        })
+        .to_vec()
+}
+
 fn legend_row(state: DotState, word: &str) -> Div {
     div()
         .flex()
@@ -477,7 +491,7 @@ fn canvas_page() -> impl IntoElement {
         ],
     )
     .on_canvas(world)
-    .overlay(rail(Some(1)))
+    .overlay(rail(Some(1)).chats(rail_chats()))
     .overlay(popout((573., 12., 500., 50.)).child(crumb("clerse", "Permission timeouts", "main")))
     .overlay(popout((673., 934., 300., 54.)).child(bottom_bar(std::rc::Rc::new(72.into()))))
     .overlay(

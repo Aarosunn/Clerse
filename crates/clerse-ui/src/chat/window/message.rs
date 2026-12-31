@@ -70,6 +70,11 @@ impl ThreadWindow {
         }
     }
 
+    fn on_tool(&self, row: RowId) -> ToolHandler {
+        let (id, on) = (self.win.id, self.on_event.clone());
+        Rc::new(move |click, w, cx| on(WinEvent::Row(id, row, RowHit::Tool(click)), w, cx))
+    }
+
     fn reply_after(
         &self,
         md: ui::Markdown,
@@ -83,9 +88,7 @@ impl ThreadWindow {
         let k = size / TOOL_ROW_TYPE;
         let key = format!("{id}-{i}");
         let (row, agent) = (self.row(i), self.shown_agent());
-        let on = self.on_event.clone();
-        let handler: ToolHandler =
-            Rc::new(move |c, w, cx| on(WinEvent::Row(id, row, RowHit::Tool(c)), w, cx));
+        let handler = self.on_tool(row);
         let mut parts: Vec<AnyElement> = vec![];
         let mut w = 0.;
         if let Some((done, total)) = after.plan {
@@ -140,6 +143,32 @@ impl ThreadWindow {
             .child(md)
             .child(div().absolute().right_0().bottom_0().child(tail))
             .into_any_element()
+    }
+
+    fn on_sent_text(&self, row: RowId) -> crate::chat::pictures::OnSentText {
+        let me = self.me.clone();
+        Rc::new(move |id, _, cx| {
+            if let Some(me) = me.as_ref().and_then(gpui::WeakEntity::upgrade) {
+                me.update(cx, |t, cx| t.click_sent_text(row, id, cx));
+            }
+        })
+    }
+
+    fn click_sent_text(
+        &mut self,
+        row: RowId,
+        id: clerse_protocol::AttachmentId,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pictures) = self.pictures.clone() else {
+            return;
+        };
+        self.sent_texts
+            .entry(row)
+            .or_default()
+            .click(id, &pictures, cx);
+        self.keep_place();
+        cx.notify();
     }
 
     fn formula_buttons(
@@ -208,9 +237,11 @@ impl ThreadWindow {
                         true => md,
                         false => {
                             let pictures = self.pictures.as_ref();
-                            let files =
-                                crate::chat::pictures::sent_files(files, pictures, agent, drawn);
-                            div().child(files).child(md).into_any_element()
+                            let texts = (self.sent_texts.get(&row_key), self.on_sent_text(row_key));
+                            crate::chat::pictures::sent_files(
+                                files, pictures, texts, agent, drawn, md,
+                            )
+                            .into_any_element()
                         }
                     };
                     let fit = match (&pill, column) {
@@ -303,9 +334,7 @@ impl ThreadWindow {
             | Item::ShellEnded { .. }
             | Item::ShellRights { .. }
             | Item::AgentRights { .. } => {
-                let on = self.on_event.clone();
-                let handler: ToolHandler =
-                    Rc::new(move |c, w, cx| on(WinEvent::Row(id, row_key, RowHit::Tool(c)), w, cx));
+                let handler = self.on_tool(row_key);
                 let retries =
                     (self.look()).is_none_or(|l| l.message_actions.contains(&ui::MsgAction::Retry));
                 let handler = (retries || !matches!(it, Item::Failed { .. })).then_some(handler);
@@ -488,6 +517,11 @@ impl ThreadWindow {
                 let ask = ui::PermAsk {
                     title: &p.title,
                     command: &p.command,
+                    asked: p.asked.as_ref().map(|asked| &asked.shown),
+                    on_part: p.asked.as_ref().map(|asked| ui::PartPress {
+                        id: format!("perm-part-{id}-{i}"),
+                        on_press: press_part(asked.command.clone(), self.on_tool(row_key)),
+                    }),
                     place: p.place,
                     time_left: &time_left,
                     soon: ui::perm_timeout_soon(p.seconds_left),

@@ -995,6 +995,7 @@ fn place(
         .pr(u(16.))
         .children(parts);
     let reach = ui::Reached::default();
+    let closing = look.closing;
     let shell = div()
         .debug_selector(|| "btw-panel".into())
         .child(if inside {
@@ -1017,7 +1018,7 @@ fn place(
         .justify_end()
         .min_h(u(bottom - top + room_t + room_b))
         .child(shell);
-    let beside = popup_beside(win, r, ui::Hang::Up { top, bottom }, &reach);
+    let beside = popup_beside(win, r, ui::Hang::Up { top, bottom }, &reach, closing);
     (panel.into_any_element(), Some(beside))
 }
 

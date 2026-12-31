@@ -121,12 +121,12 @@ pub(crate) fn plain_command(s: &str) -> String {
     mark(s, |c| is_hidden(c) && !joins(c) && !is_space(c))
 }
 
+pub(crate) fn plain_code(s: &str) -> String {
+    mark(s, |c| is_hidden(c) && !matches!(c, '\n' | '\t'))
+}
+
 pub(crate) fn plain_text(s: &str) -> String {
-    let lines: Vec<_> = s
-        .split('\n')
-        .map(|l| plain_line(&l.replace('\t', "    ")))
-        .collect();
-    lines.join("\n")
+    plain_code(s).replace('\t', "    ")
 }
 
 pub(crate) fn by_agent(name: Option<&str>) -> String {
@@ -257,6 +257,7 @@ pub(super) fn card(
                 question: answers.len(),
                 title: format!("{who} asks"),
                 command: texts.join("\n"),
+                asked: None,
                 active: front,
                 place: CommandPlace::Below,
                 seconds_left,
@@ -308,6 +309,7 @@ pub(super) fn card(
             question: answers.len(),
             title: plain_text(&q.question),
             command: plain_line(&q.header),
+            asked: None,
             active: front,
             place: CommandPlace::Beside,
             seconds_left,
@@ -357,6 +359,7 @@ pub(super) fn card(
         question: 0,
         title,
         command,
+        asked: asked_command(model, req),
         active: front,
         place,
         seconds_left,

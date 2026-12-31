@@ -32,6 +32,7 @@ mod purge;
 mod reports;
 mod repos;
 mod saved_prompts;
+mod schedules;
 mod schema;
 mod sessions;
 mod settings;
@@ -47,7 +48,7 @@ pub(crate) use attempts::{Along, NewBranch};
 pub(crate) use clear::{Replaced, ReplacedSession};
 pub(crate) use collections::{Outcome, Refusal};
 use live::{Coming, Late, LiveText, Unsaved, overlaid, why_unsaved};
-pub(crate) use messages::{About, NewMessage, Runs, Silence, Taken};
+pub(crate) use messages::{About, Count, NewMessage, Runs, Silence, Taken};
 use nodes::{
     NODE_SELECT, account_of, agent_of, insert_node_on, is_hidden_db, node_from_row, save_node_on,
 };
@@ -58,6 +59,7 @@ use path::chat_of;
 use projects::{PROJECT_COLS, project_from_row};
 pub(crate) use purge::{ListedSession, SessionsOfTheChat};
 pub(crate) use repos::{FirstRepos, works_in};
+pub(crate) use schedules::{Alarm, Came, NewSchedule, next_after};
 #[cfg(test)]
 use schema::schema_version;
 use schema::{MIGRATIONS, migrate_and, refuse_foreign, refuse_newer};

@@ -9,16 +9,16 @@ use futures::channel::mpsc;
 use futures::{SinkExt, StreamExt};
 use gpui::{App, ClipboardItem, Context, KeyDownEvent, Window};
 
-use super::attach::{self, DropSays, NotAttached, Refusal};
+use super::attach::{self, DropSays, NotAttached, Refusal, TerminalText};
 use super::live::{Live, unix_ms};
 use super::mode::{Modes, Runs};
 use super::queue::Message;
 use super::refused::RefusedDrop;
 use super::slash::sessions::{WIPE_OTHERS, bare_wipe, wipe_query};
-use super::slash::{self, Native, Outcome};
+use super::slash::{self, Native, Outcome, Said};
 use crate::app::picker::Own;
 use crate::app::ui_state::{AttachRow, Hit, Menu, UiAction, popover_key};
-use crate::app::workbench::{BoxAt, Dropped, Workbench};
+use crate::app::workbench::{BoxAt, Dropped, Source, Workbench};
 use crate::canvas::scene::{Body, Composer, WinId};
 use crate::chat::window::PillClick;
 use crate::derive::{EMPTY_WIN, Lack, lacks};
@@ -175,6 +175,12 @@ impl Workbench {
         if let ComposerHit::Chip(i) = h {
             self.with_live(window, cx, |l| l.model.remove_attachment(i));
             return;
+        }
+        if let ComposerHit::OpenChip(i) = h {
+            return self.open_chip(i, window, cx);
+        }
+        if h == ComposerHit::PressChips {
+            return self.press_chips(window, cx);
         }
         if matches!(h, ComposerHit::QueueEdit | ComposerHit::QueueClear) {
             if let Some(win) = self.composer_win {
@@ -552,7 +558,7 @@ impl Workbench {
         for r in refused.unwrap_or_default() {
             if r.asker.is_some() && r.asker == self.composer_win {
                 self.slash_sees_box(cx);
-                self.slash.say(r.words);
+                self.slash.say_refused(r.said);
             } else if let Some(l) = self.live_mut() {
                 l.model.notice(r.in_status);
             }
@@ -562,20 +568,30 @@ impl Workbench {
     pub(crate) fn say_clear_refused(&mut self, cx: &mut Context<Self>) {
         let refused = self.live_mut().and_then(|l| {
             let clear = l.model.take_clear_busy();
-            let clear = clear.map(|node| (node, slash::CLEAR_BUSY.to_string()));
             clear.or_else(|| l.model.take_wipe_refused())
         });
-        let Some((node, words)) = refused else { return };
+        let Some((node, said)) = refused else { return };
         self.take_returned(cx);
-        self.say_above_box_of(node, words, cx);
+        self.say_above_box_of(node, said, cx);
         self.sync(cx);
     }
 
-    fn say_above_box_of(&mut self, node: NodeId, words: String, cx: &mut Context<Self>) {
+    pub(crate) fn unsay_ended(&mut self, cx: &mut Context<Self>) {
+        let Source::Live(l) = &self.source else {
+            return;
+        };
+        let before = self.slash.version();
+        (self.slash).unsay_ended(|chat, work| l.model.still_works(chat, work));
+        if self.slash.version() != before {
+            self.sync(cx);
+        }
+    }
+
+    fn say_above_box_of(&mut self, node: NodeId, said: Said, cx: &mut Context<Self>) {
         let line = self.live_ref().and_then(|l| l.model.own_line(node));
         if line.is_some_and(|l| self.composer_win == Some(l.head as WinId)) {
             self.slash_sees_box(cx);
-            self.slash.say(words);
+            self.slash.say_refused(vec![said]);
         }
     }
 
@@ -589,7 +605,7 @@ impl Workbench {
                 }
                 Err(why) => why,
             };
-            self.say_above_box_of(node, words, cx);
+            self.say_above_box_of(node, words.into(), cx);
             self.sync(cx);
         }
     }
@@ -981,12 +997,22 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), NotAttached> {
-        let file = file?;
+        self.attach_with(attach::add, to, file?, window, cx)
+    }
+
+    fn attach_with(
+        &mut self,
+        add: fn(&mut Vec<AttachmentInput>, AttachmentInput) -> Result<bool, Refusal>,
+        to: BoxAt,
+        file: AttachmentInput,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), NotAttached> {
         let name = file.name.clone();
         let Some(files) = self.files_at(to) else {
             return Ok(());
         };
-        let new = attach::add(files, file)?;
+        let new = add(files, file)?;
         self.kept.changed = true;
         self.with_live(window, cx, |l| {
             if !new {
@@ -1024,6 +1050,44 @@ impl Workbench {
         self.with_live(window, cx, |l| l.model.status.clear());
         let missed = self.attach_read(at, file, window, cx).err();
         self.say_missed(nth, at, Vec::from_iter(missed), window, cx);
+    }
+
+    pub fn attach_text(
+        &mut self,
+        chat: WinId,
+        text: TerminalText,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let own = (self.live_ref())
+            .and_then(|l| Some(l.model.own_line(chat as NodeId)?.head as WinId))
+            .or((chat == EMPTY_WIN).then_some(EMPTY_WIN));
+        let Some(line) = own else {
+            return self.attach_note("This chat is no longer there".into(), window, cx);
+        };
+        let to = BoxAt {
+            line: Some(line),
+            project: self.workspace,
+        };
+        let nth = self.newer_drop();
+        self.with_live(window, cx, |l| l.model.status.clear());
+        let file = text.into_input().map_err(NotAttached::from);
+        let done = file.and_then(|file| self.attach_with(attach::add_text, to, file, window, cx));
+        if let Err(why) = done {
+            return self.say_missed(nth, self.box_now(), vec![why], window, cx);
+        }
+        self.show_box(line, window, cx);
+    }
+
+    fn show_box(&mut self, line: WinId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        l.ui.reveal(&l.docks, line as NodeId);
+        l.dirty = true;
+        self.refresh(cx);
+        let win = self.live_ref().map_or(line, |l| l.win_of_line(line));
+        self.type_in(win, window, cx);
     }
 
     pub(crate) fn paste_attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {

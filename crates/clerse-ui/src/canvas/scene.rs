@@ -17,6 +17,7 @@ pub struct Scene {
     pub views_lit: bool,
     pub zoom_percent: u32,
     pub inbox: u32,
+    pub numbers: Vec<clerse_theme::components::RailChat>,
     pub minimap: bool,
     pub sample_data: bool,
     pub focus: bool,
@@ -704,6 +705,12 @@ pub struct OpenCommand {
     pub unfolded: BTreeSet<usize>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct AskedToRun {
+    pub command: gpui::SharedString,
+    pub shown: clerse_theme::components::AskedCommand,
+}
+
 impl ToolRow {
     pub fn over(&self) -> bool {
         self.background.is_some() || !self.state.busy()
@@ -791,6 +798,7 @@ pub struct PermissionCard {
     pub question: usize,
     pub title: String,
     pub command: String,
+    pub asked: Option<AskedToRun>,
     pub active: bool,
     pub place: clerse_theme::components::CommandPlace,
     pub seconds_left: Option<u32>,

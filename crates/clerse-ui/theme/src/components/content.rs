@@ -486,7 +486,32 @@ pub fn sent_files(files: impl IntoIterator<Item = AnyElement>) -> Div {
         .children(files)
 }
 
+pub fn around_open_text(files: Div, panel: impl IntoElement, words: AnyElement) -> Div {
+    let at_the_right = |part: Div| part.col_start(2).min_w_0();
+    div()
+        .grid()
+        .grid_cols(1)
+        .child(at_the_right(files))
+        .child(
+            div()
+                .col_start(1)
+                .col_end(3)
+                .min_w_0()
+                .mb(u(8.))
+                .child(panel),
+        )
+        .child(at_the_right(div().child(words)))
+}
+
 pub fn sent_file(name: SharedString, glyph: Icon, agent: AgentLook) -> Div {
+    sent_chip(glyph, sent_name(TYPE_META, TEXT, name), agent)
+}
+
+pub fn sent_text(name: &SharedString, agent: AgentLook) -> Div {
+    sent_chip(text_glyph(name), text_name(name), agent)
+}
+
+fn sent_chip(glyph: Icon, name: Div, agent: AgentLook) -> Div {
     div()
         .flex_none()
         .h(u(24.))
@@ -497,7 +522,7 @@ pub fn sent_file(name: SharedString, glyph: Icon, agent: AgentLook) -> Div {
         .rounded(u(6.))
         .bg(color(agent.grey(SENT_FILE_FILL)))
         .child(icon(glyph, u(11.), color(TEXT_PLACEHOLDER)))
-        .child(sent_name(TYPE_META, TEXT, name))
+        .child(name)
 }
 
 pub fn sent_picture(
@@ -523,12 +548,48 @@ pub fn sent_picture(
         .child(sent_name(TYPE_SENT_PICTURE, TEXT_PLACEHOLDER, name).px(u(2.)))
 }
 
-fn sent_name(size: f32, c: u32, name: SharedString) -> Div {
+pub(super) fn sent_name(size: f32, c: u32, name: SharedString) -> Div {
     mono(size, c)
-        .max_w(u(180.))
+        .max_w(u(CHIP_NAME_MAX_W))
         .overflow_hidden()
         .text_ellipsis()
         .child(name)
+}
+
+pub const BEFORE_COUNT: &str = " \u{b7} ";
+
+fn count_at(name: &str) -> Option<usize> {
+    name.rfind(BEFORE_COUNT).filter(|at| {
+        let mut words = name[at + BEFORE_COUNT.len()..].split(' ');
+        let count = words.next().is_some_and(|n| n.parse::<usize>().is_ok());
+        count && words.next().is_some_and(|w| w.starts_with("line"))
+    })
+}
+
+pub(super) fn text_glyph(name: &str) -> Icon {
+    match count_at(name) {
+        Some(_) => Icon::ShellPrompt,
+        None => Icon::File,
+    }
+}
+
+pub(super) fn text_name(name: &SharedString) -> Div {
+    let Some(at) = count_at(name) else {
+        return sent_name(TYPE_META, TEXT, name.clone());
+    };
+    let (named, count) = name.split_at(at);
+    mono(TYPE_META, TEXT)
+        .max_w(u(CHIP_COUNTED_NAME_MAX_W))
+        .overflow_hidden()
+        .flex()
+        .child(div().min_w_0().truncate().child(named.to_string()))
+        .child(
+            div()
+                .debug_selector(|| "chip-lines".into())
+                .flex_none()
+                .whitespace_nowrap()
+                .child(count.to_string()),
+        )
 }
 
 pub const UNSENT_TIP: &str = "Not sent yet: type the message below";
@@ -553,18 +614,26 @@ pub enum ToolMark {
     Waiting,
 }
 
-/// Geist Mono has none of these glyphs: the system's monospace face draws them.
 pub fn status_glyph(size: f32, k: f32, mark: ToolMark) -> Div {
-    let (glyph, c) = match mark {
-        ToolMark::Done => ("\u{2713}", TOOL_OK),
-        ToolMark::Failed => ("\u{2717}", TOOL_BAD),
-        ToolMark::Stopped => ("\u{25a0}", TEXT_HINT),
-        ToolMark::Waiting | ToolMark::Running => ("\u{2026}", TEXT_HINT),
+    let glyph = match mark {
+        ToolMark::Done => {
+            icon(Icon::Check, u(size * TOOL_CHECK), color(TOOL_OK)).into_any_element()
+        }
+        ToolMark::Failed => icon(Icon::X, u(size * TOOL_CROSS), color(TOOL_BAD)).into_any_element(),
+        ToolMark::Stopped => (div().relative().flex_none())
+            .top(u(size * TOOL_SQUARE_DROP))
+            .size(u(size * TOOL_SQUARE))
+            .bg(color(TEXT_HINT))
+            .into_any_element(),
+        ToolMark::Waiting | ToolMark::Running => {
+            mono(size, TEXT_HINT).child("\u{2026}").into_any_element()
+        }
     };
-    mono(size, c)
+    div()
         .flex_none()
         .w(u(TOOL_TAIL_MARK_W * k))
         .flex()
+        .items_center()
         .justify_center()
         .child(glyph)
 }
@@ -935,6 +1004,70 @@ pub fn tool_dash(size: f32, agent: AgentLook) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Rows(f32, ToolMark);
+
+    impl gpui::Render for Rows {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let Self(size, mark) = *self;
+            let text = ToolText {
+                lead: "$",
+                rest: "ls",
+                note: "0.1s",
+                ..Default::default()
+            };
+            let row = tool_row_warned((size, AgentLook::Claude), None, text, None, mark, None);
+            let glyph = status_glyph(size, size / TOOL_ROW_TYPE, mark);
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .child(row.debug_selector(|| "row".into()))
+                .child(glyph.debug_selector(|| "mark".into()))
+        }
+    }
+
+    #[gpui::test]
+    fn a_tool_row_is_as_large_with_every_mark(cx: &mut gpui::TestAppContext) {
+        cx.use_text_system(gpui_platform::headless().text_system());
+        cx.update(crate::fonts::register);
+        let (rows, cx) = cx.add_window_view(|_, _| Rows(TOOL_ROW_TYPE, ToolMark::Waiting));
+        let mut sizes = |size: f32, mark| {
+            rows.update(cx, |rows, cx| {
+                *rows = Rows(size, mark);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let row = cx.debug_bounds("row").unwrap().size;
+            (row, cx.debug_bounds("mark").unwrap().size.width)
+        };
+        for size in [TOOL_ROW_TYPE * 0.2, TOOL_ROW_TYPE, TOOL_ROW_TYPE * 2.] {
+            let written = sizes(size, ToolMark::Waiting);
+            for mark in [ToolMark::Done, ToolMark::Failed, ToolMark::Stopped] {
+                assert_eq!(sizes(size, mark), written, "{mark:?} at {size}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_text_that_ends_in_a_count_of_lines_has_the_mark_of_a_terminal() {
+        let of_a_terminal = [
+            "cargo test \u{b7} 200 lines, 143 left out",
+            "ls \u{b7} 1 line",
+        ];
+        for name in of_a_terminal {
+            assert_eq!(text_glyph(name), Icon::ShellPrompt, "{name}");
+        }
+        for name in [
+            "a.rs",
+            "",
+            "a \u{b7} b.txt",
+            "200 lines",
+            "a \u{b7} 3 files",
+        ] {
+            assert_eq!(text_glyph(name), Icon::File, "{name}");
+        }
+    }
 
     fn run(len: usize) -> TextRun {
         TextRun {

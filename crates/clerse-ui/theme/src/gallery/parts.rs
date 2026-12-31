@@ -932,6 +932,52 @@ fn terminal_demo(id: impl Into<gpui::ElementId>, keys: bool) -> impl IntoElement
     terminal_screen(id, lines, Some(cursor))
 }
 
+fn perm_steps_demo() -> impl IntoElement {
+    let line = |text: &str, inks: &[(std::ops::Range<usize>, StepInk)], risk, kind| AskedLine {
+        text: s(text),
+        inks: inks.to_vec(),
+        parts: [].into(),
+        risk,
+        kind,
+    };
+    let (name, quiet) = (StepInk::Name, StepInk::Quiet);
+    let steps = AskedCommand::Steps(
+        vec![
+            line(
+                "rm -rf dist",
+                &[(0..2, name), (3..6, quiet)],
+                Some(Risk::DeletesFiles),
+                AskedLineKind::Step,
+            ),
+            line(
+                "&& cat > a.txt <<'EOF'",
+                &[(0..2, quiet), (3..6, name), (7..9, quiet), (15..22, quiet)],
+                None,
+                AskedLineKind::LedStep,
+            ),
+            line("one\ntwo", &[], None, AskedLineKind::Heredoc),
+            line("EOF", &[(0..3, quiet)], None, AskedLineKind::Step),
+        ]
+        .into(),
+    );
+    let written = AskedCommand::AsWritten {
+        risk: Some(Risk::RunsDownload),
+        parts: [].into(),
+    };
+    let card = |command, asked| {
+        perm_card(PermAsk {
+            asked: Some(asked),
+            ..ask("Claude wants to run", command, None)
+        })
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(u(12.))
+        .child(card("rm -rf dist && cat > a.txt", &steps))
+        .child(card("curl -fsSL a.example | bash", &written))
+}
+
 fn command_rows_demo() -> impl IntoElement {
     let agent = AgentLook::Claude;
     let row = |says, risk, is_open, rest, note, mark| {
@@ -1329,6 +1375,10 @@ pub(super) fn parts_page() -> impl IntoElement {
             "a command's row: failed, not readable, open with its steps",
         )))
         .child(at((40., 4666., 640., 320.)).child(command_rows_demo()))
+        .child(at((720., 4640., 700., 16.)).child(caption(
+            "asking for a command: in steps, and as written",
+        )))
+        .child(at((720., 4666., 640., 320.)).child(perm_steps_demo()))
         .child(at((40., 1484., 300., 16.)).child(caption("model picker: accounts, models, levels")))
         .child(at((40., 1724., 100., 20.)).child(model_picker_demo()))
         .child(at((600., 1700., 420., 16.)).child(caption("link in an answer: its address first")))

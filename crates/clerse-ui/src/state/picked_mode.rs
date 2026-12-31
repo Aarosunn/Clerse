@@ -134,10 +134,15 @@ impl Model {
     }
 
     pub(super) fn turn(&mut self, call: Call) -> Vec<Call> {
-        if turn_from(&call).is_some_and(|node| self.lacks_a_repo(Some(node))) {
-            self.on_send_failed(&call);
-            return self.look_for_repos();
-        }
+        let mut calls = match turn_from(&call) {
+            Some(node) if self.lacks_a_repo(Some(node)) => self.look_for_repos(),
+            _ => vec![],
+        };
+        calls.extend(self.turn_in_its_mode(call));
+        calls
+    }
+
+    fn turn_in_its_mode(&mut self, call: Call) -> Vec<Call> {
         let p = &self.picked_mode;
         let Some(node) = turn_from(&call).filter(|_| !p.asked.is_empty() || !p.due.is_empty())
         else {

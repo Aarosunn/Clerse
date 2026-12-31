@@ -160,6 +160,7 @@ impl Workbench {
             selected: self.scene.selected,
             zoom_percent: self.scene.zoom_percent,
             inbox: self.scene.inbox,
+            numbers: vec![],
             minimap: self.scene.minimap,
             sample_data: self.scene.sample_data,
             focus: self.scene.focus,

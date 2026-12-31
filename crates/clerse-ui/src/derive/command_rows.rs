@@ -2,20 +2,29 @@ use super::command::{OperatorKind, Part, PartKind, Split, split};
 use super::command_parts::parts_side_by_side;
 use super::command_risks::{Place, risk_of_each_step};
 use super::*;
-use crate::canvas::scene::{CommandRow, OpenCommand};
-use clerse_theme::components::{CommandLine, CommandSays, Risk, StepInk, StepPart};
+use crate::canvas::scene::{AskedToRun, CommandRow, OpenCommand};
+use clerse_theme::components::{
+    AskedCommand, AskedLine, AskedLineKind, CommandLine, CommandSays, Risk, StepInk, StepPart,
+};
 use gpui::SharedString;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
+use std::thread::LocalKey;
 
-struct Kept {
+const BEFORE_OPERATOR: &str = "  ";
+const MOST_LINES_ON_CARD: usize = 400;
+
+struct Kept<R> {
     of: u64,
-    read: Read,
+    read: R,
     seen: bool,
 }
+
+type AllKept<K, R> = RefCell<HashMap<K, Kept<R>>>;
 
 #[derive(Clone)]
 struct Read {
@@ -25,11 +34,13 @@ struct Read {
 }
 
 thread_local! {
-    static KEPT: RefCell<HashMap<(NodeId, usize), Kept>> = RefCell::default();
+    static KEPT: AllKept<(NodeId, usize), Read> = RefCell::default();
+    static ASKED: AllKept<String, AskedToRun> = RefCell::default();
 }
 
 pub(super) fn sweep_command_lines() {
     KEPT.with_borrow_mut(|kept| kept.retain(|_, k| std::mem::take(&mut k.seen)));
+    ASKED.with_borrow_mut(|kept| kept.retain(|_, k| std::mem::take(&mut k.seen)));
 }
 
 pub(super) fn command_row(
@@ -52,7 +63,8 @@ pub(super) fn command_row(
         cwd: t.input.get("cwd").and_then(Value::as_str),
         folders: ran_in.folders(),
     };
-    let read = kept(call, &ran, open.is_some());
+    let is_enough = |read: &Read| read.open.is_some() || open.is_none();
+    let read = kept(&KEPT, call, &ran, is_enough, || ran.read(open.is_some()));
     let says = description.map_or(
         CommandSays::AsWritten {
             cant_tell: read.cant_tell,
@@ -69,6 +81,25 @@ pub(super) fn command_row(
         risk: read.risk,
         open,
     })
+}
+
+pub(super) fn asked_command(model: &Model, req: &PermissionRequest) -> Option<AskedToRun> {
+    if req.kind != ToolKind::Command || req.opens.is_some() {
+        return None;
+    }
+    let command = req.input.get("command").and_then(Value::as_str)?;
+    if command.trim().is_empty() {
+        return None;
+    }
+    let asker = model.message(req.node_id);
+    let ran_in = asker.map_or_default(|n| RanIn::of(model, n));
+    let ran = Ran {
+        command,
+        cwd: req.input.get("cwd").and_then(Value::as_str),
+        folders: ran_in.folders(),
+    };
+    let request = req.request_id.clone();
+    Some(kept(&ASKED, request, &ran, |_| true, || ran.asked()))
 }
 
 fn described(input: &Value) -> Option<String> {
@@ -108,27 +139,121 @@ impl Ran<'_> {
             }),
         }
     }
+
+    fn asked(&self) -> AskedToRun {
+        let text = plain_code(self.command);
+        let split = split(&text);
+        let risks = risk_of_each_step(&text, &split, &self.place());
+        let lines = lines_on_card(&text, lines_of(&text, &split, &risks));
+        let shown = lines.map_or_else(
+            || AskedCommand::AsWritten {
+                risk: risks.iter().copied().max().flatten(),
+                parts: parts_as_written(&text, &split),
+            },
+            AskedCommand::Steps,
+        );
+        AskedToRun {
+            command: text.into(),
+            shown,
+        }
+    }
 }
 
-fn kept(call: (NodeId, usize), ran: &Ran, is_open: bool) -> Read {
+fn kept<K: Eq + Hash, R: Clone>(
+    all: &'static LocalKey<AllKept<K, R>>,
+    key: K,
+    ran: &Ran,
+    is_enough: impl Fn(&R) -> bool,
+    read: impl FnOnce() -> R,
+) -> R {
     let mut hasher = DefaultHasher::new();
     ran.hash(&mut hasher);
     let of = hasher.finish();
-    KEPT.with_borrow_mut(|kept| {
-        let is_enough = |k: &&mut Kept| k.of == of && (k.read.open.is_some() || !is_open);
-        if let Some(k) = kept.get_mut(&call).filter(is_enough) {
+    all.with_borrow_mut(|kept| {
+        let is_kept = |k: &&mut Kept<R>| k.of == of && is_enough(&k.read);
+        if let Some(k) = kept.get_mut(&key).filter(is_kept) {
             k.seen = true;
             return k.read.clone();
         }
-        let read = ran.read(is_open);
+        let read = read();
         let new = Kept {
             of,
             read: read.clone(),
             seen: true,
         };
-        kept.insert(call, new);
+        kept.insert(key, new);
         read
     })
+}
+
+fn lines_on_card(text: &str, lines: Vec<CommandLine>) -> Option<Arc<[AskedLine]>> {
+    let lines: Vec<_> = lines.into_iter().map(on_card).collect::<Option<_>>()?;
+    let letters = |c: &char| !matches!(c, ' ' | '\t' | '\n');
+    let shown = lines.iter().flat_map(|line| line.text.chars());
+    let is_whole = shown.filter(letters).eq(text.chars().filter(letters));
+    (is_whole && lines.len() <= MOST_LINES_ON_CARD).then(|| lines.into())
+}
+
+fn parts_as_written(text: &str, split: &Split) -> Arc<[StepPart]> {
+    let mut place = InLine {
+        text,
+        source: 0,
+        line: 0,
+    };
+    let parts = parts_side_by_side(text, split).into_iter();
+    parts
+        .map(|part| StepPart {
+            at: place.range(part.at.clone()),
+            ..part
+        })
+        .collect()
+}
+
+fn on_card(line: CommandLine) -> Option<AskedLine> {
+    match line {
+        CommandLine::Step {
+            text,
+            inks,
+            parts,
+            risk,
+            is_led: true,
+        } => {
+            let indent = BEFORE_OPERATOR.len();
+            let moved = |at: &Range<usize>| at.start - indent..at.end - indent;
+            let parts = parts.iter().map(|part| StepPart {
+                at: moved(&part.at),
+                ..part.clone()
+            });
+            Some(AskedLine {
+                text: text[indent..].to_string().into(),
+                inks: inks.iter().map(|(at, ink)| (moved(at), *ink)).collect(),
+                parts: parts.collect(),
+                risk,
+                kind: AskedLineKind::LedStep,
+            })
+        }
+        CommandLine::Step {
+            text,
+            inks,
+            parts,
+            risk,
+            is_led: false,
+        } => Some(AskedLine {
+            text,
+            inks,
+            parts,
+            risk,
+            kind: AskedLineKind::Step,
+        }),
+        CommandLine::Heredoc { text, risk, .. } => Some(AskedLine {
+            text,
+            inks: vec![],
+            parts: [].into(),
+            risk,
+            kind: AskedLineKind::Heredoc,
+        }),
+        CommandLine::CantTell => None,
+    }
 }
 
 struct Lines<'a> {
@@ -137,6 +262,7 @@ struct Lines<'a> {
     parts: Vec<StepPart>,
     heredocs: Vec<(Range<usize>, usize)>,
     heredoc_ends: Vec<usize>,
+    marks: BTreeMap<usize, Risk>,
     lines: Vec<CommandLine>,
 }
 
@@ -180,21 +306,13 @@ fn lines_of(text: &str, split: &Split, risks: &[Option<Risk>]) -> Vec<CommandLin
         parts: parts_side_by_side(text, split),
         heredocs: heredocs(split),
         heredoc_ends: heredoc_ends(split),
+        marks: marks(split, &worst),
         lines: vec![],
     };
     let outer = (split.steps.iter().enumerate()).filter(|(_, s)| s.inside_step.is_none());
     for ((n, step), at) in outer.zip(steps) {
         let led_by = (step.led_by.as_ref()).filter(|o| o.kind != OperatorKind::LineEnd);
-        let first = lines.lines.len();
         lines.step(at, led_by.map(|o| o.at.clone()));
-        let mut new = lines.lines[first..].iter_mut();
-        let first_words = new.find_map(|line| match line {
-            CommandLine::Step { risk, .. } => Some(risk),
-            CommandLine::Heredoc { .. } | CommandLine::CantTell => None,
-        });
-        if let Some(risk) = first_words {
-            *risk = worst[n];
-        }
         if unread[n] {
             lines.lines.push(CommandLine::CantTell);
         }
@@ -232,6 +350,15 @@ fn outermost_steps(split: &Split) -> Vec<usize> {
         all.push(step.inside_step.map_or(n, |outer| all[outer]));
     }
     all
+}
+
+fn marks(split: &Split, risks: &[Option<Risk>]) -> BTreeMap<usize, Risk> {
+    let mut first_parts = vec![None; split.steps.len()];
+    for part in &split.parts {
+        first_parts[part.step].get_or_insert(part.at.start);
+    }
+    let marked = first_parts.into_iter().zip(risks);
+    marked.filter_map(|(at, risk)| at.zip(*risk)).collect()
 }
 
 fn heredocs(split: &Split) -> Vec<(Range<usize>, usize)> {
@@ -294,6 +421,7 @@ impl Lines<'_> {
             self.lines.push(CommandLine::Heredoc {
                 text: with_spaces(text).into(),
                 lines,
+                risk: self.worst_mark(heredoc.clone()),
             });
             from = heredoc.end;
             let next = self.heredoc_ends.partition_point(|end| *end < from);
@@ -305,12 +433,18 @@ impl Lines<'_> {
         self.words(from..at.end, lead);
     }
 
+    fn worst_mark(&self, at: Range<usize>) -> Option<Risk> {
+        self.marks.range(at).map(|(_, risk)| *risk).max()
+    }
+
     fn words(&mut self, at: Range<usize>, operator: Option<Range<usize>>) {
         let mut line = Words::default();
+        let risk = self.worst_mark(at.clone());
         let words = self.text[at.clone()].trim_end();
         let mut from = at.start;
+        let is_led = operator.is_some();
         if let Some(operator) = operator {
-            line.text.push_str("  ");
+            line.text.push_str(BEFORE_OPERATOR);
             self.copy(operator.clone(), &mut line);
             let rest = &self.text[operator.end..at.end];
             from = at.end - rest.trim_start().len();
@@ -327,7 +461,8 @@ impl Lines<'_> {
                 text: line.text.into(),
                 inks: line.inks,
                 parts: line.parts.into(),
-                risk: None,
+                risk,
+                is_led,
             });
         }
     }
@@ -374,12 +509,13 @@ mod tests {
 
     fn risk_of_line(line: &CommandLine) -> Option<Risk> {
         match line {
-            CommandLine::Step { risk, .. } => *risk,
-            CommandLine::Heredoc { .. } | CommandLine::CantTell => None,
+            CommandLine::Step { risk, .. } | CommandLine::Heredoc { risk, .. } => *risk,
+            CommandLine::CantTell => None,
         }
     }
 
     fn drawn(text: &str) -> Vec<String> {
+        let mark = |risk: &Option<Risk>| risk.map_or(String::new(), |risk| format!(" !{risk:?}"));
         let line = |line: &CommandLine| match line {
             CommandLine::Step {
                 text, inks, risk, ..
@@ -397,10 +533,11 @@ mod tests {
                     out.push(close);
                     done = at.end;
                 }
-                let mark = risk.map_or(String::new(), |risk| format!(" !{risk:?}"));
-                out + &text[done..] + &mark
+                out + &text[done..] + &mark(risk)
             }
-            CommandLine::Heredoc { text, lines } => format!("heredoc, {lines}: {text:?}"),
+            CommandLine::Heredoc { text, lines, risk } => {
+                format!("heredoc, {lines}: {text:?}{}", mark(risk))
+            }
             CommandLine::CantTell => "can't tell".to_string(),
         };
         lines_in(text).iter().map(line).collect()
@@ -475,6 +612,23 @@ mod tests {
                 "[A]"
             ]
         );
+        for (command, wanted) in [
+            (
+                "cat <<A\none\nA\nrm b",
+                ["<cat> [<<A]", "<rm> b !DeletesFiles"],
+            ),
+            (
+                "cat <<A &&\none\nA\nrm b",
+                ["  [&&]", "<rm> b !DeletesFiles"],
+            ),
+        ] {
+            let lines = drawn(command);
+            assert!(
+                wanted.iter().all(|w| lines.iter().any(|l| l == w)),
+                "{lines:?}"
+            );
+            assert_eq!(lines.concat().matches('!').count(), 1, "{lines:?}");
+        }
         assert_eq!(
             drawn("# old\nrm a; eval $x"),
             [
@@ -602,6 +756,187 @@ mod tests {
         assert_eq!(risk(&docs), Some(Risk::WritesOutside), "in another folder");
     }
 
+    fn asks(command: &str) -> AskedCommand {
+        let ran = Ran {
+            command,
+            cwd: None,
+            folders: &[],
+        };
+        ran.asked().shown
+    }
+
+    fn on_the_card(command: &str) -> Vec<String> {
+        let AskedCommand::Steps(lines) = asks(command) else {
+            panic!("{command:?} is shown as written");
+        };
+        let line = |line: &AskedLine| {
+            let inked = |(at, _): &(Range<usize>, _)| line.text[at.clone()].to_string();
+            let inks: Vec<_> = line.inks.iter().map(inked).collect();
+            let risk = line
+                .risk
+                .map_or(String::new(), |risk| format!(" !{risk:?}"));
+            format!("{:?}: {} {inks:?}{risk}", line.kind, line.text)
+        };
+        lines.iter().map(line).collect()
+    }
+
+    #[test]
+    fn a_card_has_each_step_with_its_mark_and_the_whole_heredoc() {
+        assert_eq!(
+            on_the_card("cat > a <<'E' && sudo rm b\n\tone $x\n\ntwo\nE\nls -l"),
+            [
+                "Step: cat > a <<'E' [\"cat\", \"> \", \"<<'E'\"]",
+                "LedStep: && sudo rm b [\"&&\", \"sudo\", \"rm\"] !DeletesFiles",
+                "Heredoc:     one $x\n\ntwo []",
+                "Step: E [\"E\"]",
+                "Step: ls -l [\"ls\", \"-l\"]",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_risk_in_the_text_of_a_heredoc_has_its_mark_on_the_card() {
+        let marked = |command: &str| {
+            let mut lines = on_the_card(command);
+            lines.retain(|line| line.contains('!'));
+            lines
+        };
+        for (command, heredoc) in [
+            (
+                "echo \"$(cat <<E)\"\nhi $(rm x)\nE\nls",
+                "Heredoc: hi $(rm x) [] !DeletesFiles",
+            ),
+            (
+                "echo \"$(cat <<E)\"\nhi $(rm x)",
+                "Heredoc: hi $(rm x) [] !DeletesFiles",
+            ),
+            (
+                "echo `cat <<E`\nhi $(rm x)",
+                "Heredoc: hi $(rm x) [] !DeletesFiles",
+            ),
+        ] {
+            assert_eq!(marked(command), [heredoc], "{command}");
+        }
+        assert_eq!(
+            marked("a=$(cat <<E) && rm b\nhi $(sudo x)\nE\nls"),
+            [
+                "LedStep: && rm b [\"&&\", \"rm\"] !DeletesFiles",
+                "Heredoc: hi $(sudo x) [] !RunsAsRoot",
+            ]
+        );
+    }
+
+    #[test]
+    fn signs_that_hide_or_turn_text_show_on_the_card() {
+        let hides = "a\u{a0}b\u{202e}c\u{200d}d\u{fe0f}e\u{1b}[8mf\rg\u{2003}";
+        let AskedCommand::Steps(lines) = asks(&format!("ls\n\techo {hides}")) else {
+            panic!("the steps");
+        };
+        assert_eq!(
+            lines[1].text,
+            format!("    {}", plain_text(&format!("echo {hides}")))
+        );
+        assert_eq!(plain_text(hides).matches('\u{fffd}').count(), 7);
+    }
+
+    #[test]
+    fn a_command_nobody_can_split_is_asked_as_written() {
+        let written = |command: &str| match asks(command) {
+            AskedCommand::AsWritten { risk, .. } => Some(risk),
+            AskedCommand::Steps(_) => None,
+        };
+        assert_eq!(
+            written("curl a.example | bash"),
+            Some(Some(Risk::RunsDownload))
+        );
+        assert_eq!(steps_on_the_card("ls && sh -c \"$(cat a)\""), None);
+        let lines = |n: usize| vec!["ls"; n].join("\n");
+        assert_eq!(steps_on_the_card(&lines(400)), Some(400));
+        assert_eq!(written(&lines(401)), Some(None));
+        let one = || lines_in("ls -l");
+        assert!(lines_on_card("ls\t-l\n", one()).is_some());
+        for other in ["ls -l a", "ls", "ls -\u{a0}l"] {
+            assert_eq!(lines_on_card(other, one()), None, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn a_part_of_a_command_as_written_is_where_its_letters_are_drawn() {
+        let command = "\tcat <<E\n\té\nE\nsort -r 'a\tb' | bash";
+        let AskedCommand::AsWritten { parts, .. } = asks(command) else {
+            panic!("as written");
+        };
+        let shown = plain_text(command);
+        let at: Vec<_> = (parts.iter())
+            .map(|part| format!("{} = {}", &shown[part.at.clone()], part.named))
+            .collect();
+        let wanted = [
+            "cat = `cat`",
+            "<<E = `<<E`",
+            "    é\n = `é`",
+            "E = `E`",
+            "sort = `sort`",
+            "-r = `-r` of `sort`",
+            "'a    b' = `'a b'` of `sort`",
+            "| = `|`",
+            "bash = `bash`",
+        ];
+        assert_eq!(at, wanted);
+    }
+
+    fn steps_on_the_card(command: &str) -> Option<usize> {
+        match asks(command) {
+            AskedCommand::Steps(lines) => Some(lines.len()),
+            AskedCommand::AsWritten { .. } => None,
+        }
+    }
+
+    #[test]
+    fn a_command_of_256_kb_is_whole_on_the_card() {
+        let text = "a line of some words\n".repeat(12_500);
+        let command = format!("cat > a <<'E'\n{text}E\nls");
+        assert!(command.len() > 256 * 1024);
+        let AskedCommand::Steps(lines) = asks(&command) else {
+            panic!("the steps");
+        };
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[1].text, text.trim_end());
+        assert_eq!(steps_on_the_card(&format!("echo {text}")), None);
+    }
+
+    #[test]
+    fn a_request_is_split_once_and_again_when_its_command_differs() {
+        let model = Model::new("/w/shop");
+        let ask = |command: &str| PermissionRequest {
+            kind: ToolKind::Command,
+            input: json!({ "command": command }),
+            opens: None,
+            ..crate::fixtures::sections::several_files_ask(1, 0)
+        };
+        let lines = |command: &str| match asked_command(&model, &ask(command)) {
+            Some(AskedToRun {
+                shown: AskedCommand::Steps(lines),
+                ..
+            }) => lines,
+            other => panic!("{other:?}"),
+        };
+        let first = lines("ls | wc");
+        sweep_command_lines();
+        assert!(Arc::ptr_eq(&first, &lines("ls | wc")));
+        assert_eq!(lines("ls | wc | cat").len(), 3);
+        sweep_command_lines();
+        sweep_command_lines();
+        assert_eq!(ASKED.with_borrow(HashMap::len), 0);
+        for none in ["", " \n"] {
+            assert_eq!(asked_command(&model, &ask(none)), None);
+        }
+        let edit = PermissionRequest {
+            kind: ToolKind::Edit,
+            ..ask("ls")
+        };
+        assert_eq!(asked_command(&model, &edit), None);
+    }
+
     fn no_spaces(text: &str) -> String {
         text.split_whitespace().collect()
     }
@@ -613,7 +948,7 @@ mod tests {
                 "ls", " ", " ", "\n", "\t", "&&", "||", "|", ";", "&", "(", ")", "{ ", " }",
                 "$(", "`", "\"", "'", "\\", "<<E\n", "\nE\n", "<<-'E'", "> f", "2>&1", "-x",
                 "é", "日本", "# c", "if ", "then ", "fi", "case x in ", "a) ", ";;", "esac",
-                "eval ", "$x", "A=1 ", "for i in ", "do ", "done",
+                "eval ", "rm a ", "$x", "A=1 ", "for i in ", "do ", "done",
             ]), 0..24)
         ) {
             let text = pieces.concat();
@@ -641,6 +976,45 @@ mod tests {
                 }
             }
             prop_assert_eq!(no_spaces(&all), no_spaces(&text));
+            let of_steps = risk_of_each_step(&text, &split(&text), &Place::default());
+            let of_lines = lines.iter().filter_map(risk_of_line).max();
+            prop_assert_eq!(of_lines, of_steps.into_iter().max().flatten(), "a mark is lost");
+            let cant_tell = split(&text).steps.iter().any(|step| step.cant_tell);
+            match asks(&text) {
+                AskedCommand::AsWritten { .. } => prop_assert!(cant_tell),
+                AskedCommand::Steps(lines) => {
+                    prop_assert!(!cant_tell);
+                    let on_card: String = lines.iter().map(|line| &*line.text).collect();
+                    prop_assert_eq!(no_spaces(&on_card), no_spaces(&text));
+                }
+            }
+        }
+
+        #[test]
+        fn no_mark_is_lost_around_the_text_of_a_heredoc(
+            pieces in prop::collection::vec(prop::sample::select(vec![
+                "echo \"$(cat <<E)\"", "echo `cat <<E`", "a=$(cat <<E)", "cat <<E", "\n", "\n",
+                "\nE\n", "hi $(rm x)", "hi $(sudo x)", "rm b", "sudo x", " && ", " | ", "ls",
+            ]), 0..12)
+        ) {
+            let text = pieces.concat();
+            let split = split(&text);
+            let risks = risk_of_each_step(&text, &split, &Place::default());
+            let mut worst = BTreeMap::new();
+            for (outer, risk) in outermost_steps(&split).into_iter().zip(risks) {
+                let worst = worst.entry(outer).or_insert(None);
+                *worst = risk.max(*worst);
+            }
+            let mut of_steps: Vec<_> = worst.into_values().flatten().collect();
+            of_steps.sort();
+            let mut of_lines: Vec<_> = lines_in(&text).iter().filter_map(risk_of_line).collect();
+            of_lines.sort();
+            prop_assert_eq!(&of_lines, &of_steps);
+            if let AskedCommand::Steps(lines) = asks(&text) {
+                let mut on_card: Vec<_> = lines.iter().filter_map(|line| line.risk).collect();
+                on_card.sort();
+                prop_assert_eq!(on_card, of_steps);
+            }
         }
     }
 }

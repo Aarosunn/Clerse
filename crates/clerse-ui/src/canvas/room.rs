@@ -12,6 +12,7 @@ use crate::app::workbench::{Source, Workbench};
 use crate::canvas::relax::GAP;
 use crate::canvas::scene::{Rect, SectionId, WinId};
 use crate::canvas::section::Drawn;
+use crate::chat::live::Live;
 
 const CLEAR: f32 = 24.;
 
@@ -20,6 +21,7 @@ pub struct Beside {
     pub win: WinId,
     pub opens_to: f32,
     pub outside: Outside,
+    pub closing: bool,
 }
 
 impl Beside {
@@ -127,6 +129,17 @@ fn wanted(beside: &Beside, own: NodeId, sections: &[Drawn]) -> HashMap<NodeId, f
     out
 }
 
+fn wanted_by<'a>(popups: impl Iterator<Item = &'a Beside>, l: &Live) -> HashMap<NodeId, f32> {
+    let mut all: HashMap<NodeId, f32> = HashMap::new();
+    for b in popups {
+        for (root, by) in wanted(b, l.section_of(b.win as NodeId), &l.sections) {
+            let most = all.entry(root).or_default();
+            *most = most.min(by);
+        }
+    }
+    all
+}
+
 impl Workbench {
     pub(crate) fn make_room(&mut self, window: &Window) {
         let now = self.now_ms();
@@ -142,13 +155,7 @@ impl Workbench {
             room.slides.clear();
             return;
         }
-        let mut all: HashMap<NodeId, f32> = HashMap::new();
-        for b in &room.holders {
-            for (root, by) in wanted(b, l.section_of(b.win as NodeId), &l.sections) {
-                let most = all.entry(root).or_default();
-                *most = most.min(by);
-            }
-        }
+        let all = wanted_by(room.holders.iter(), l);
         let (mut next, mut slides) = (HashMap::new(), HashMap::new());
         for d in &l.sections {
             let (root, own) = (d.layout.root, l.ui.slid.own(&d.layout));
@@ -204,6 +211,22 @@ impl Workbench {
         let by = own.map_or(0., |(l, d)| l.ui.slid.by(&d.layout));
         Rect { x: r.x - by, ..r }
     }
+
+    pub(crate) fn at_rest(&self, section: Option<SectionId>, r: Rect) -> Rect {
+        let home = self.at_home(section, r);
+        let (Some(l), Some(open)) = (self.live_ref(), self.left_popup_owner()) else {
+            return home;
+        };
+        let stay = self
+            .room
+            .holders
+            .iter()
+            .filter(|b| b.win == open && !b.closing);
+        let asked = wanted_by(stay, l);
+        let own = l.sections.iter().find(|d| Some(d.id) == section);
+        let by = own.and_then(|d| asked.get(&d.layout.root)).copied();
+        home.moved((by.unwrap_or_default(), 0.))
+    }
 }
 
 #[cfg(test)]
@@ -240,6 +263,7 @@ mod tests {
                 hang: Hang::Down(top),
                 reach: Rc::new(Cell::new(reach)),
             },
+            closing: false,
         }
     }
 

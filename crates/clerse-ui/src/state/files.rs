@@ -139,7 +139,7 @@ impl Model {
         self.unsay(typed.and_then(|t| t.said_in_status));
     }
 
-    fn unsay(&mut self, line: Option<String>) {
+    pub(super) fn unsay(&mut self, line: Option<String>) {
         if line.is_some_and(|line| line == self.status) {
             self.status.clear();
         }

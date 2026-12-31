@@ -45,6 +45,16 @@ pub const TURN_TIME_TIP: &str = "How long this turn took";
 
 pub type ToolHandler = Rc<dyn Fn(ToolClick, &mut Window, &mut App)>;
 
+pub(super) fn press_part(command: SharedString, on: ToolHandler) -> ui::PressPart {
+    Rc::new(move |part, w, cx| {
+        let part = CommandPart {
+            command: command.clone(),
+            named: part.named.clone(),
+        };
+        on(ToolClick::Part(part), w, cx);
+    })
+}
+
 fn tool_mark(s: crate::canvas::scene::ToolState) -> ui::ToolMark {
     use crate::canvas::scene::ToolState as S;
     match s {
@@ -129,25 +139,17 @@ pub fn tool_view(
                 inks,
                 parts,
                 risk,
+                ..
             } => {
-                let pressable = on.clone().map(|on| {
-                    let command = open.command.clone();
-                    ui::PressableParts {
-                        id: format!("tool-step-{key}-{n}"),
-                        parts: parts.clone(),
-                        on_press: Rc::new(move |part, w, cx| {
-                            let part = CommandPart {
-                                command: command.clone(),
-                                named: part.named.clone(),
-                            };
-                            on(ToolClick::Part(part), w, cx);
-                        }),
-                    }
+                let pressable = on.clone().map(|on| ui::PressableParts {
+                    id: format!("tool-step-{key}-{n}"),
+                    parts: parts.clone(),
+                    on_press: press_part(open.command.clone(), on),
                 });
                 ui::command_step(k, text, inks, *risk, pressable).into_any_element()
             }
             ui::CommandLine::CantTell => ui::command_cant_tell(k).into_any_element(),
-            ui::CommandLine::Heredoc { text, lines } => {
+            ui::CommandLine::Heredoc { text, lines, risk } => {
                 let is_open = open.unfolded.contains(&n);
                 let id = format!("tool-heredoc-{key}-{n}");
                 let sel = id.clone();
@@ -161,7 +163,8 @@ pub fn tool_view(
                     let sel = format!("tool-heredoc-text-{key}-{n}");
                     ui::heredoc_text(k, text).debug_selector(move || sel)
                 });
-                (div().flex().flex_col().child(fold).children(text)).into_any_element()
+                let head = ui::heredoc_head(k, fold, *risk);
+                (div().flex().flex_col().child(head).children(text)).into_any_element()
             }
         });
         let output = on.clone().filter(|_| can_open).map(|on| {
@@ -654,6 +657,8 @@ pub fn hit(h: ComposerHit) -> Option<Hit> {
         | ComposerHit::QueueEdit
         | ComposerHit::QueueClear
         | ComposerHit::Chip(_)
+        | ComposerHit::OpenChip(_)
+        | ComposerHit::PressChips
         | ComposerHit::Suggest(_)
         | ComposerHit::BranchHere
         | ComposerHit::SendAnyway

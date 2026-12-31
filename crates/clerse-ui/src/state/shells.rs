@@ -1,3 +1,4 @@
+use super::stopping::Stoppable;
 use super::*;
 use crate::chat::shells::Output;
 use clerse_protocol::{Shell, ShellId, ShellStatus};
@@ -30,6 +31,10 @@ impl Model {
 
     pub fn shell(&self, id: ShellId) -> Option<&Shell> {
         self.shells.find(id)
+    }
+
+    pub(super) fn known_shell(&self, id: ShellId) -> Option<&Shell> {
+        (self.shell(id)).or(self.running_shells.iter().find(|s| s.id == id))
     }
 
     pub fn shell_of_call(&self, node: NodeId, call: &str) -> Option<&Shell> {
@@ -81,9 +86,9 @@ impl Model {
             self.status = "not connected".into();
             return vec![];
         }
-        let known = (self.shell(id)).or(self.running_shells.iter().find(|s| s.id == id));
-        if let Some(s) = known {
-            self.status = format!("stopping {}", crate::derive::command_line(s));
+        if let Some(s) = self.known_shell(id) {
+            let name = crate::derive::command_line(s);
+            self.say_stopping(Stoppable::Shell(id), &name);
         }
         vec![Call::ShellStop { shell_id: id }]
     }

@@ -36,7 +36,7 @@ use crate::chat::window::{EventHandler, ThreadWindow, WinEvent};
 use crate::derive::{EMPTY_WIN, derive};
 use crate::state::elsewhere::Elsewhere;
 use crate::state::shells::ShellAnswer;
-use crate::state::{Mode, Model, View};
+use crate::state::{GUARD_LOOK_MS, Mode, Model, View};
 pub(crate) use about::{AboutEdit, AboutEnd};
 
 #[cfg(test)]
@@ -126,6 +126,7 @@ pub struct Workbench {
     files_in_reading: Vec<Rc<text_box::Reading>>,
     pub(crate) newest_drop: u64,
     pub(crate) refused_drop: Option<crate::chat::RefusedDrop>,
+    sends_after_look: Option<held::SendsAfterLook>,
     pub(crate) left: HashMap<clerse_protocol::ProjectId, Left>,
     pub(crate) kept: unsent::Kept,
     pub(crate) history: HashMap<WinId, crate::chat::SentHistory>,
@@ -172,6 +173,7 @@ pub struct Workbench {
     pub(crate) sections_move: bool,
     pub(crate) zooming: Option<gpui::Task<()>>,
     pub(crate) section_fit: Option<(Rect, bool)>,
+    pub(crate) goes_to: Option<WinId>,
     pub(crate) new_chat_at: Option<Rect>,
     pub(crate) keep_camera: bool,
     pub(crate) motion: crate::canvas::motion::Motion,
@@ -192,6 +194,7 @@ pub struct Workbench {
     _guard_keys: gpui::Subscription,
     pub(crate) note_timer: Option<Task<()>>,
     pub(crate) thumbs: Vec<crate::chat::thumbs::Thumb>,
+    pub(crate) open_text: Option<crate::chat::thumbs::OpenText>,
     pub(crate) pictures: Entity<crate::chat::pictures::SentPictures>,
     pub(crate) files_timer: Option<Task<()>>,
     pub(crate) focus_note: Option<WinId>,
@@ -328,6 +331,7 @@ impl Workbench {
             views_lit: false,
             zoom_percent: 100,
             inbox: 0,
+            numbers: vec![],
             minimap: false,
             sample_data: false,
             focus: false,
@@ -460,6 +464,7 @@ impl Workbench {
             files_in_reading: vec![],
             newest_drop: 0,
             refused_drop: None,
+            sends_after_look: None,
             left: HashMap::new(),
             kept: Default::default(),
             history: HashMap::new(),
@@ -511,6 +516,7 @@ impl Workbench {
             sections_move: false,
             zooming: None,
             section_fit: None,
+            goes_to: None,
             new_chat_at: None,
             keep_camera: false,
             motion: Default::default(),
@@ -531,6 +537,7 @@ impl Workbench {
             _guard_keys: Self::guard_hears_keys_before_bindings(cx),
             note_timer: None,
             thumbs: vec![],
+            open_text: None,
             pictures,
             files_timer: None,
             focus_note: None,
@@ -590,10 +597,17 @@ impl Workbench {
         said: impl IntoIterator<Item = crate::app::client::Incoming>,
     ) {
         self.adopt_focus(window, cx);
-        if let Some(l) = self.live_mut() {
-            said.into_iter().for_each(|msg| l.on_incoming(msg));
-            self.pump_queue(cx);
-            self.follow_model(window, cx);
+        if self.live_ref().is_none() {
+            return;
+        }
+        let mut goes = None;
+        for msg in said {
+            goes = self.hear_one(msg).or(goes);
+        }
+        self.pump_queue(cx);
+        self.follow_model(window, cx);
+        if let Some(waited) = goes {
+            self.send_if_unchanged(waited, window, cx);
         }
     }
 
@@ -676,7 +690,7 @@ impl Workbench {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
-                    .timer(crate::chat::live::GUARD_LOOK)
+                    .timer(std::time::Duration::from_millis(GUARD_LOOK_MS))
                     .await;
                 let blocked = this.update(cx, |t, cx| {
                     t.guard_watched = t.live_mut().is_some_and(Live::watch_guard);
@@ -695,10 +709,11 @@ impl Workbench {
 
     fn guard_hears_keys_before_bindings(cx: &mut Context<Self>) -> gpui::Subscription {
         let wb = cx.entity().downgrade();
-        cx.intercept_keystrokes(move |_, _, cx| {
-            wb.update(cx, |t, _| {
+        cx.intercept_keystrokes(move |e, window, cx| {
+            wb.update(cx, |t, cx| {
+                let at_the_card = t.on_canvas() && !t.typing_or_modal(window, cx);
                 if let Some(l) = t.live_mut() {
-                    l.key_pressed();
+                    l.key_pressed(&e.keystroke, at_the_card);
                 }
             })
             .ok();
@@ -897,6 +912,9 @@ impl Render for Workbench {
                     t.space_held = false;
                 }
                 t.suppress_head_click = false;
+                if let Some(l) = t.live_mut() {
+                    l.guard.clicked();
+                }
                 if e.button == MouseButton::Left {
                     t.carry_home(cx);
                 }

@@ -114,7 +114,7 @@ impl Workbench {
             SideHit::Fit => {
                 self.select_side(key, cx);
                 let at = self.scene.windows.iter().find(|w| w.id == id);
-                if let Some(r) = at.map(|w| w.rect) {
+                if let Some(r) = at.map(|w| self.at_home(w.section, w.rect)) {
                     self.fit_side(r, cx);
                 }
             }
@@ -238,20 +238,19 @@ impl Workbench {
     }
 
     fn reveal_side(&mut self, win: WinId) {
-        let (Some(c), Some(r)) = (
+        let (Some(c), Some(shown)) = (
             self.last_canvas,
-            (self.scene.windows.iter())
-                .find(|w| w.id == win)
-                .map(|w| w.rect),
+            self.scene.windows.iter().find(|w| w.id == win),
         ) else {
             return;
         };
+        let r = shown.rect;
         let cam = self.target_camera();
         let (x, y) = (cam.pan.x + r.x * cam.zoom, cam.pan.y + r.y * cam.zoom);
         let (w, h) = (r.w * cam.zoom, r.h * cam.zoom);
         let seen = x >= c.x && y >= c.y && x + w <= c.x + c.w && y + h <= c.y + c.h;
         if !seen {
-            self.section_fit = Some((r, false));
+            self.section_fit = Some((self.at_home(shown.section, r), false));
         }
     }
 
