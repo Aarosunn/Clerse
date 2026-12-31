@@ -420,6 +420,15 @@ fn the_mouse_selects_letters_a_word_and_a_line_at_each_zoom(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn the_selection_is_drawn_only_as_far_as_the_text(cx: &mut TestAppContext) {
+    let mut card = shown(cx, "one two\r\n\r\nthree\r\nfour");
+    card.drag((4., 0.5), (3., 2.5), NONE);
+    let lines = card.card(|card, _, _| card.terminal.lines());
+    let drawn: Vec<_> = lines.into_iter().map(|line| line.selected).collect();
+    assert_eq!(drawn[..4], [4..7, 0..1, 0..3, 0..0]);
+}
+
+#[gpui::test]
 fn dragging_past_the_edge_scrolls_and_keeps_its_beginning(cx: &mut TestAppContext) {
     let mut card = shown(cx, &numbered(1..31));
     card.drag_begins(6.2, 9.5, NONE);
@@ -438,7 +447,7 @@ fn dragging_past_the_edge_scrolls_and_keeps_its_beginning(cx: &mut TestAppContex
         card.cx.next_frame();
     }
     card.drag_ends(6.8, 13., NONE);
-    let expected = format!("2{}", &numbered(3..31).replace("\r\n", "\n"));
+    let expected = format!("2{}", numbered(3..31).replace("\r\n", "\n"));
     assert_eq!(card.selected().unwrap(), expected);
 }
 
@@ -459,6 +468,21 @@ fn output_that_comes_during_a_drag_moves_neither_text_nor_selection(cx: &mut Tes
     card.press_on("shell-end");
     assert_eq!(card.texts()[9], "line 35");
     assert!(!card.is_there("shell-end"));
+}
+
+#[gpui::test]
+fn typing_ends_a_drag(cx: &mut TestAppContext) {
+    let mut card = with_keys(cx, &numbered(1..31));
+    card.drag_begins(0., 2.5, NONE);
+    card.drag_goes_to(4., -2., NONE);
+    card.print(&numbered(31..36));
+    card.keys("x");
+    card.drag_goes_to(4., 1.5, NONE);
+    for _ in 0..20 {
+        card.cx.next_frame();
+    }
+    assert_eq!((card.selected(), card.told()), (None, vec![write("x")]));
+    assert_eq!(card.texts()[9], "line 35");
 }
 
 #[gpui::test]
@@ -770,6 +794,8 @@ fn the_bottom_line_says_what_is_sent(cx: &mut TestAppContext) {
     assert_eq!(bottom_line(&mut card), says("Selection", 1));
     card.press_on("terminal-send-1");
     assert_eq!(card.told(), [CardTells::SendToChat("two".into())]);
+    assert_eq!(card.selected(), None);
+    assert_eq!(bottom_line(&mut card), says("Screen", 2));
 
     card.click(0, 0, NONE);
     card.print("\r\n\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07a.rs\r\nb.rs\r\n");
