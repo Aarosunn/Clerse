@@ -2,7 +2,7 @@ use crate::App;
 use crate::data::store::{About, NewMessage};
 use crate::errors::internal;
 use crate::features::{inbox, mode, spawned};
-use clerse_protocol::{MessageId, NodeId, RpcError};
+use clerse_protocol::{NodeId, RpcError};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -111,24 +111,9 @@ pub(crate) fn without_the_chat(note: &str, is_gone: impl Fn(NodeId) -> bool) -> 
     Some(format!("{ANOTHER_CHAT}{}", rest.strip_prefix(',')?))
 }
 
-fn is_there(app: &App, chat: NodeId) -> Result<bool, RpcError> {
+pub(crate) fn is_there(app: &App, chat: NodeId) -> Result<bool, RpcError> {
     let known = app.store.get_node(chat).map_err(internal)?.is_some();
     Ok(known && !app.store.is_hidden(chat).map_err(internal)?)
-}
-
-pub(crate) fn notes(app: &App, head: NodeId) -> Result<Vec<(MessageId, String)>, RpcError> {
-    let mut owed = vec![];
-    for (id, about) in app.store.waiting_notes(head).map_err(internal)? {
-        let About::SameFolder(other, _) = about else {
-            continue;
-        };
-        if is_there(app, other)?
-            && let Some((note, _)) = app.store.message(id).map_err(internal)?
-        {
-            owed.push((id, note.text));
-        }
-    }
-    Ok(owed)
 }
 
 #[cfg(test)]

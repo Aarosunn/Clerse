@@ -10,6 +10,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[path = "fake/damage.rs"]
 mod damage;
+#[path = "fake/remote.rs"]
+mod remote;
 
 const INITIALIZE: &str = include_str!("fake/initialize.json");
 const DEFAULT_FIXTURE: &str = include_str!("../../../../dev/fixtures/claude/deny.ndjson");
@@ -58,9 +60,14 @@ impl<L: Fn(&str)> Input<L> {
         if let Some(line) = self.later.pop_front() {
             return Ok(line);
         }
-        let line = self.lines.recv_timeout(wait)?;
-        (self.log)(&format!("stdin {line}"));
-        let v: Value = serde_json::from_str(&line).unwrap_or_default();
+        let (line, v) = loop {
+            let line = self.lines.recv_timeout(wait)?;
+            (self.log)(&format!("stdin {line}"));
+            let v: Value = serde_json::from_str(&line).unwrap_or_default();
+            if !remote::answered(&v) {
+                break (line, v);
+            }
+        };
         if v["type"] == "control_response" {
             self.asks
                 .retain(|a| a["request_id"] != v["response"]["request_id"]);
@@ -80,6 +87,9 @@ impl<L: Fn(&str)> Input<L> {
             match self.lines.recv_timeout(left) {
                 Ok(line) => {
                     (self.log)(&format!("stdin {line}"));
+                    if remote::answered(&serde_json::from_str(&line).unwrap_or_default()) {
+                        continue;
+                    }
                     if let Some(id) = self.interrupt(&line) {
                         return Some(id);
                     }

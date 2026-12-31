@@ -327,6 +327,35 @@ fn a_session_that_is_a_chat_already_leads_there(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui::test]
+fn a_session_leads_to_the_box_and_not_to_the_card_last_used_there(cx: &mut TestAppContext) {
+    let (wb, cx) = two_chats(cx);
+    let mut card = a_view(3, super::notes::note_item("one"));
+    card.item.kind = clerse_protocol::ViewKind::File;
+    card.node_id = Some(4);
+    view_answer(&wb, cx, card);
+    select(&wb, cx, 4);
+    wb.update(cx, |t, cx| t.pick_view(crate::viewer::view_win(3), cx));
+    draw(cx);
+    let lit = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.scene.views_lit);
+    assert!(lit(cx));
+    select(&wb, cx, 2);
+    assert!(!lit(cx));
+    press(cx, "enter");
+    types(cx, "/resume ");
+    answer(&wb, cx, &LIST, Ok(three_sessions()));
+    types(cx, "parser");
+    press(cx, "enter");
+    let opened = json!(SessionOpened { chat_id: 3 });
+    answer(&wb, cx, &open_of("c", 1), Ok(opened));
+    assert!(!lit(cx));
+    types(cx, "bun");
+    assert_eq!(
+        (selected(&wb, cx), box_text(&wb, cx)),
+        (Some(4), "bun".into())
+    );
+}
+
 fn chat_3_is_closed(wb: &Entity<Workbench>, cx: &mut VisualTestContext, closed: bool) {
     let mut node = node(3, None, Role::User);
     node.content.off_canvas = closed;

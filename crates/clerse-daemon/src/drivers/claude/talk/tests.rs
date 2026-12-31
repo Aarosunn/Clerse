@@ -14,7 +14,7 @@ impl Chat {
     fn new(tasks: &[&str]) -> Self {
         let now = Instant::now();
         let mut chat = Self {
-            talk: Talk::new(false, now),
+            talk: Talk::new(false, Remote::new().0, now),
             now,
         };
         chat.send("one");
@@ -459,7 +459,7 @@ fn recorded(name: &str) -> Vec<Value> {
 fn asked_once() -> Chat {
     let now = Instant::now();
     let mut chat = Chat {
-        talk: Talk::new(false, now),
+        talk: Talk::new(false, Remote::new().0, now),
         now,
     };
     chat.send("one");
@@ -1234,7 +1234,7 @@ proptest! {
             text.lines().take_while(|l| !is_end(l)).map(str::to_owned).collect();
         let lines = harmed(lines, &harms);
         let now = Instant::now();
-        let mut talk = Talk::new(true, now);
+        let mut talk = Talk::new(true, Remote::new().0, now);
         talk.send(lines::user_line(&json!("go")), now);
         for line in &lines {
             talk.read(line, now);
@@ -1249,7 +1249,7 @@ proptest! {
 fn in_the_recordings_agents_stay_open_from_the_turns_end_until_the_turn_with_the_report() {
     for name in ["agent_background", "agent_nested_ask"] {
         let now = Instant::now();
-        let mut talk = Talk::new(false, now);
+        let mut talk = Talk::new(false, Remote::new().0, now);
         talk.send(
             lines::user_line(&lines::user_content(&PromptText::own("go"), &[])),
             now,

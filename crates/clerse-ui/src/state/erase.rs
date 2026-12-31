@@ -1,9 +1,14 @@
 use super::wipe::{Came, Wipe};
+use super::wiped_text::WipedText;
 use super::*;
 use crate::canvas::scene::WinId;
-use clerse_protocol::{ErasedNow, WipeId};
+use clerse_protocol::{ErasedNow, SessionStays, WhyStays, WipeId};
 
 const SESSION_CAN_STAY: &str = "erased, but a session file with its words can still be on the disk";
+const NEEDED: &str = "erased, but its session file stays: another chat or branch still needs it";
+const TRASH_ON_OTHER_DISK: &str =
+    "erased, but its session file stays: the trash is on another disk";
+const IN_USE: &str = "erased, but its session file stays: it is still in use";
 const TRACES: &str = "erased, but traces of it can stay on the disk until Clerse has cleaned up";
 const NOTHING_LEFT: &str =
     "erased, no undo: cards, branches, the trash and copies elsewhere can still hold its words";
@@ -16,11 +21,10 @@ pub(crate) struct Parts {
     pub head: NodeId,
     pub sent: HashSet<String>,
     pub typed_here: bool,
-    made: HashMap<NodeId, Option<i64>>,
+    pub(super) made: HashMap<NodeId, Option<i64>>,
     cards: HashSet<ViewId>,
     asides: HashSet<AsideId>,
     wipes_before: HashMap<WipeId, NodeId>,
-    sessions_of_other_clis: u32,
     ran_on: BTreeSet<Driver>,
     is_branch: bool,
 }
@@ -65,6 +69,7 @@ pub(super) struct Erasing {
     said: Vec<(NodeId, String)>,
     to_forget: Vec<Parts>,
     typed_stays: Option<(String, String)>,
+    pub(super) texts: WipedText,
     nodes_gone: Deleted,
     cards_seen: HashMap<ViewId, OwnersOfCard>,
     asides_seen: HashMap<AsideId, OwnersOfAside>,
@@ -157,13 +162,33 @@ impl Parts {
     }
 
     fn line_of(&self, told: Option<ErasedNow>) -> String {
-        let own_stays = |e: ErasedNow| e.sessions_left > self.sessions_of_other_clis;
-        self.line(match told {
-            Some(e) if own_stays(e) => SESSION_CAN_STAY,
-            Some(e) if e.log_emptied && e.old_words_gone => NOTHING_LEFT,
+        let stays = told.as_ref().and_then(own_session_stays);
+        self.line(match (&stays, told) {
+            (Some(stays), _) => stays,
+            (None, Some(e)) if e.log_emptied && e.old_words_gone => NOTHING_LEFT,
             _ => TRACES,
         })
     }
+}
+
+fn own_session_stays(told: &ErasedNow) -> Option<String> {
+    let is_own = |s: &&SessionStays| s.why != WhyStays::OtherCli;
+    let own = told.stays.iter().filter(is_own);
+    let of_other_clis = told.stays.len() - own.clone().count();
+    if told.sessions_left as usize <= of_other_clis {
+        return None;
+    }
+    let told_of = own.min_by_key(|s| (s.tried_again, s.why));
+    let line = match told_of.map(|s| s.why) {
+        Some(WhyStays::Needed) => NEEDED,
+        Some(WhyStays::TrashOnOtherDisk) => TRASH_ON_OTHER_DISK,
+        Some(WhyStays::InUse) => IN_USE,
+        Some(WhyStays::OtherCli | WhyStays::Other) | None => SESSION_CAN_STAY,
+    };
+    Some(match told_of.is_some_and(|s| s.tried_again) {
+        true => format!("{line}; Clerse tries again every hour"),
+        false => line.into(),
+    })
 }
 
 impl Check {
@@ -195,7 +220,7 @@ fn nodes_of_window(nodes: &[Node], head: NodeId) -> HashMap<NodeId, Option<i64>>
 }
 
 impl Model {
-    fn parts_of(&self, project: ProjectId, head: NodeId, typed_here: bool) -> Parts {
+    pub(super) fn parts_of(&self, project: ProjectId, head: NodeId, typed_here: bool) -> Parts {
         let mut lists = std::iter::once(&self.nodes).chain(self.menu_nodes.values());
         let nodes = lists.find(|all| all.iter().any(|n| n.id == head));
         let nodes = nodes.map_or(&[][..], Vec::as_slice);
@@ -209,12 +234,8 @@ impl Model {
         let asides = || self.asides.iter().filter(|a| of_own(a.node_id));
         let ran = own()
             .filter(|n| n.role == Role::Assistant)
-            .map(|n| (n.account_id, n.claude_session_id.as_deref()));
-        let asked = asides().map(|a| (a.account_id, None));
-        let ran: HashSet<(AccountId, Option<&str>)> = ran.chain(asked).collect();
-        let of_other_clis = |(account, session): &&(AccountId, Option<&str>)| {
-            session.is_some() && cli(*account) != Driver::Claude
-        };
+            .map(|n| n.account_id);
+        let asked = asides().map(|a| a.account_id);
         let (cards, asides) = self.things_of(&made);
         Parts {
             project,
@@ -227,8 +248,7 @@ impl Model {
             cards,
             asides,
             wipes_before: self.wipes_that_left(|heir| made.contains_key(&heir)),
-            sessions_of_other_clis: ran.iter().filter(of_other_clis).count() as u32,
-            ran_on: ran.iter().map(|(account, _)| cli(*account)).collect(),
+            ran_on: ran.chain(asked).map(cli).collect(),
             is_branch: self.any_node(head).is_some_and(Node::is_branch),
             made,
         }
@@ -301,8 +321,13 @@ impl Model {
         for unread in self.erasing.unread.iter_mut().filter(|u| of(u)) {
             unread.missing = Some(missing.clone());
         }
+        let list = self.list_for_a_check();
+        self.view_calls.push(list);
+    }
+
+    pub(super) fn list_for_a_check(&mut self) -> Call {
         self.erasing.lists_for_checks += 1;
-        self.view_calls.push(Call::WipeList {});
+        Call::WipeList {}
     }
 
     pub(super) fn forget_deleted(&mut self) {
@@ -331,7 +356,7 @@ impl Model {
         }
     }
 
-    fn forget(&mut self, gone: Parts) {
+    pub(super) fn forget(&mut self, gone: Parts) {
         self.undo.forget(&gone);
         self.forget_words(&gone);
         self.erasing.to_forget.push(gone);
@@ -439,6 +464,7 @@ impl Model {
     pub(super) fn checks_lost(&mut self) {
         let erasing = &mut self.erasing;
         erasing.lists_for_checks = 0;
+        erasing.texts.connection_lost();
         erasing.checks.retain(|c| c.stage != Stage::Undone);
         for check in &mut erasing.checks {
             check.stage = Stage::Lost;
@@ -476,8 +502,8 @@ impl Model {
             Err(e) if e.code == ErrorCode::NotFound => {
                 check.stage = Stage::List;
                 self.erasing.checks.push(check);
-                self.erasing.lists_for_checks += 1;
-                self.view_calls.push(Call::WipeList {});
+                let list = self.list_for_a_check();
+                self.view_calls.push(list);
             }
             Err(_) => self.cannot_be_told(&check),
         }
@@ -520,11 +546,30 @@ impl Model {
         }
     }
 
-    pub(super) fn wipes_tell_nothing(&mut self) {
-        self.list_is_for_a_check();
-        for check in self.take_listed_checks() {
-            self.cannot_be_told(&check);
+    pub(super) fn wipes_tell_nothing(&mut self) -> bool {
+        let for_a_check = self.list_is_for_a_check();
+        self.erasing.texts.list_failed();
+        let checks = self.take_listed_checks();
+        for check in &checks {
+            self.cannot_be_told(check);
         }
+        for_a_check && checks.is_empty()
+    }
+
+    pub(super) fn add_deleted(&mut self, parts: &mut Parts, chat: NodeId) {
+        let missing = (self.has_read_nodes_of(parts.project)).then(|| self.missing_nodes());
+        let deleted = match (&missing, self.waiting_chats()) {
+            (Some(missing), Some(waiting)) => self.deleted_from(parts, missing, &waiting),
+            _ => {
+                let erased = Parts {
+                    head: chat,
+                    ..parts.clone()
+                };
+                self.look_for_deleted_later(erased, missing);
+                HashMap::new()
+            }
+        };
+        self.add_nodes(parts, deleted);
     }
 
     fn is_erased(&mut self, check: Check, told: Option<ErasedNow>) {
@@ -535,19 +580,8 @@ impl Model {
             ..
         } = check;
         let chat = wipe.map_or(parts.head, |w| w.chat);
-        let missing = (self.has_read_nodes_of(parts.project)).then(|| self.missing_nodes());
-        let deleted = match (&missing, self.waiting_chats()) {
-            (Some(missing), Some(waiting)) => self.deleted_from(&parts, missing, &waiting),
-            _ => {
-                let erased = Parts {
-                    head: chat,
-                    ..parts.clone()
-                };
-                self.look_for_deleted_later(erased, missing);
-                HashMap::new()
-            }
-        };
-        self.add_nodes(&mut parts, deleted);
+        self.add_deleted(&mut parts, chat);
+        self.erasing.texts.is_forgotten(&parts);
         let line = parts.line_of(told);
         if now {
             self.lost_said.retain(|said| *said != (ERASE, false));

@@ -1,6 +1,7 @@
 use super::swap::{CLOCK, at, mix, part, view};
 use super::*;
 use crate::app::workbench::GLIDES;
+use crate::canvas::expand::{SAY_BACK, SAY_EXPANDED};
 use clerse_protocol::{Agent, AgentStatus, Node, NodeStatus, PermissionRequest, TurnStarted};
 
 const LOWEST: (f32, f32) = (crate::canvas::fit::MIN_W, crate::canvas::fit::MIN_H);
@@ -24,12 +25,12 @@ fn numbered(
     event(wb, cx, Event::CanvasChatsUpdated { canvas });
 }
 
-fn event(wb: &Entity<Workbench>, cx: &mut VisualTestContext, event: Event) {
+pub(super) fn event(wb: &Entity<Workbench>, cx: &mut VisualTestContext, event: Event) {
     incoming(wb, cx, Incoming::msg(ServerMsg::event(event)));
     draw(cx);
 }
 
-fn button(cx: &mut VisualTestContext, number: u8) -> Option<gpui::Bounds<Pixels>> {
+pub(super) fn button(cx: &mut VisualTestContext, number: u8) -> Option<gpui::Bounds<Pixels>> {
     cx.debug_bounds(sel(format!("rail-chat-{number}")))
 }
 
@@ -201,6 +202,71 @@ fn a_number_leaves_full_screen_and_a_waiting_card_for_the_box(cx: &mut TestAppCo
         (t.input.read(cx).text().to_string(), waiting)
     });
     assert_eq!((typed.as_str(), waiting), ("y", 1), "a letter is no answer");
+}
+
+fn line_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, chat: WinId) -> Option<String> {
+    draw(cx);
+    wb.read_with(cx, |t, cx| {
+        let status = t.windows[&chat].read(cx).status.clone();
+        status.map(|(line, _)| line)
+    })
+}
+
+fn arrows(wb: &Entity<Workbench>, cx: &mut VisualTestContext, chat: WinId) {
+    wb.update_in(cx, |t, w, cx| t.toggle_expand(chat, w, cx));
+}
+
+#[gpui::test]
+fn no_line_about_full_screen_stands_in_the_chat_a_number_goes_to(cx: &mut TestAppContext) {
+    let (wb, cx) = five(cx, LARGE);
+    for (from, there, back) in [(1, (20, 2), 1), (20, (1, 1), 2)] {
+        goes_to(cx, back);
+        arrows(&wb, cx, from);
+        assert_eq!(line_of(&wb, cx, from).as_deref(), Some(SAY_EXPANDED));
+        goes_to(cx, there.1);
+        assert_eq!(line_of(&wb, cx, there.0), None);
+        goes_to(cx, back);
+        assert_eq!(line_of(&wb, cx, from), None, "nor in the one it left");
+    }
+}
+
+#[gpui::test]
+fn the_line_of_a_chat_put_back_does_not_follow_to_another(cx: &mut TestAppContext) {
+    let (wb, cx) = five(cx, LARGE);
+    goes_to(cx, 1);
+    arrows(&wb, cx, 1);
+    arrows(&wb, cx, 1);
+    assert_eq!(line_of(&wb, cx, 1).as_deref(), Some(SAY_BACK));
+    goes_to(cx, 2);
+    assert_eq!(line_of(&wb, cx, 20), None);
+    goes_to(cx, 1);
+    assert_eq!(line_of(&wb, cx, 1), None, "the view has moved since");
+}
+
+#[gpui::test]
+fn a_refused_fold_is_not_told_after_full_screen(cx: &mut TestAppContext) {
+    let (wb, cx) = five(cx, LARGE);
+    goes_to(cx, 1);
+    arrows(&wb, cx, 1);
+    wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Park(1), w, cx));
+    goes_to(cx, 2);
+    assert_eq!(line_of(&wb, cx, 20), None);
+    goes_to(cx, 1);
+    assert_eq!(line_of(&wb, cx, 1), None);
+}
+
+#[gpui::test]
+fn an_error_in_full_screen_still_stands_after_a_number(cx: &mut TestAppContext) {
+    let (wb, cx) = five(cx, LARGE);
+    goes_to(cx, 1);
+    arrows(&wb, cx, 1);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.notice("the disk is full".into());
+        l.dirty = true;
+    });
+    goes_to(cx, 2);
+    assert_eq!(line_of(&wb, cx, 20).as_deref(), Some("the disk is full"));
 }
 
 #[gpui::test]
@@ -377,5 +443,82 @@ fn in_a_low_window_nothing_in_the_bar_overlaps(cx: &mut TestAppContext) {
     draw(cx);
     for size in [SMALL, LOWEST, (896., 620.), LARGE] {
         fits(cx, size, true);
+    }
+}
+
+fn file_card(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    let mut item = super::super::notes::note_item("one");
+    item.kind = clerse_protocol::ViewKind::File;
+    item.path = Some("/w/a.txt".into());
+    view_answer(wb, cx, a_view(3, item));
+}
+
+fn into_card(wb: &Entity<Workbench>, cx: &mut VisualTestContext, card: WinId) {
+    let at = cx.debug_bounds(sel(format!("win-{card}"))).expect("drawn");
+    click(cx, at.center());
+    draw(cx);
+    assert_eq!(colour(wb, cx), "card");
+}
+
+fn goes_at_once(cx: &mut VisualTestContext, number: u8) {
+    let position = button(cx, number).expect("it is in the bar").center();
+    let (modifiers, button) = (Modifiers::default(), MouseButton::Left);
+    cx.simulate_mouse_move(position, None, modifiers);
+    let down = gpui::MouseDownEvent {
+        position,
+        modifiers,
+        button,
+        click_count: 1,
+        first_mouse: false,
+    };
+    let up = gpui::MouseUpEvent {
+        position,
+        modifiers,
+        button,
+        click_count: 1,
+    };
+    cx.update(|w, app| {
+        w.dispatch_event(gpui::PlatformInput::MouseDown(down), app);
+        w.dispatch_event(gpui::PlatformInput::MouseUp(up), app);
+    });
+    draw(cx);
+}
+
+fn colour(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> &'static str {
+    draw(cx);
+    match wb.read_with(cx, |t, _| t.scene.views_lit) {
+        true => "card",
+        false => "chat",
+    }
+}
+
+fn types_a_command(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (String, Option<WinId>) {
+    cx.run_until_parked();
+    cx.simulate_input("bun");
+    draw(cx);
+    wb.read_with(cx, |t, cx| {
+        (t.input.read(cx).text().to_string(), t.composer_win)
+    })
+}
+
+#[gpui::test]
+fn a_number_takes_the_keys_from_the_card_last_used_in_its_chat(cx: &mut TestAppContext) {
+    for size in [LARGE, SMALL] {
+        let (wb, cx) = five(cx, size);
+        cx.update(|w, _| w.activate_window());
+        file_card(&wb, cx);
+        goes_at_once(cx, 1);
+        cx.run_until_parked();
+        into_card(&wb, cx, crate::viewer::view_win(3));
+        goes_at_once(cx, 2);
+        assert_eq!(colour(&wb, cx), "chat");
+        goes_at_once(cx, 1);
+        assert_eq!(colour(&wb, cx), "chat", "{size:?}");
+        assert_eq!(types_a_command(&wb, cx), ("bun".into(), Some(1)));
+        into_card(&wb, cx, crate::viewer::view_win(3));
+        goes_at_once(cx, 1);
+        assert_eq!(colour(&wb, cx), "chat", "his own number, {size:?}");
+        let branches = |c: &Call| matches!(c, Call::BranchCreate { .. });
+        assert!(!sent_all(&wb, cx).iter().any(branches));
     }
 }

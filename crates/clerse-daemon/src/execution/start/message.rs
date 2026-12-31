@@ -9,8 +9,9 @@ use clerse_protocol::{
 };
 use std::sync::Arc;
 
+pub(crate) use clerse_protocol::NOTE_OF_CLERSE;
+
 pub(crate) const WHO_WROTE_IT: &str = "Who wrote this message";
-pub(crate) const NOTE_OF_CLERSE: &str = "A note from Clerse";
 
 pub(super) struct Written {
     pub(super) by: WrittenBy,

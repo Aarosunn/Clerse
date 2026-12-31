@@ -712,7 +712,7 @@ impl Model {
         self.notice(UNREAD.into());
     }
 
-    fn scope_status(&mut self, node: Option<NodeId>) {
+    pub(crate) fn scope_status(&mut self, node: Option<NodeId>) {
         self.status_node = node.map(|n| (n, self.status.clone()));
     }
 
@@ -1075,6 +1075,7 @@ pub(crate) use start::OpenedOn;
 mod stopping;
 pub mod unsent;
 pub(crate) mod wipe;
+mod wiped_text;
 
 #[cfg(test)]
 pub(crate) mod tests;

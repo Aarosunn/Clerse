@@ -115,8 +115,9 @@ impl Kept {
             let (gone, rest) = added.split_at(at_this_size - held);
             let (front, back) = self.bytes.as_slices();
             let in_front = held.min(front.len());
+            let size = self.sizes[0].1;
             for bytes in [&front[..in_front], &back[..held - in_front], gone] {
-                self.before.read(bytes);
+                self.before.read(bytes, size);
             }
             self.bytes.drain(..held);
             self.next += (at_this_size - held) as u64;

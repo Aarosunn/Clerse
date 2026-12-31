@@ -6,6 +6,7 @@ use clerse_protocol::{CanvasChat, CanvasChats, CanvasLayout, SectionLayout};
 use clerse_theme::tokens::SECTION_TAB;
 
 mod numbers;
+mod popup;
 mod swap;
 
 const PLUS: [(NodeId, u8); 5] = [(1, 0), (20, 1), (30, 2), (40, 3), (50, 4)];
@@ -198,12 +199,12 @@ fn five_chats_stand_as_a_plus_and_are_out_of_sight_until_far_out(cx: &mut TestAp
         let c = canvas(&wb, cx);
         assert_eq!(middle_of(rect_of(&wb, cx, 1)), (0., 0.), "{size:?}");
         let [_, top, right, bottom, left] = sections(&wb, cx).try_into().unwrap();
-        let (beside, above, below) = (c.w.max(524.), c.h.max(574.), c.h.max(544.));
-        let near = |gap: f32, least: f32| (-1. ..=25.).contains(&(gap - least));
+        let (beside, above) = (c.w / 0.66, (c.h + 24.) / 0.66);
+        let near = |gap: f32, wanted: f32| (0. ..=2.).contains(&(gap - wanted));
         assert!(near(-top.y - top.h, above), "{size:?}: {top:?}");
-        assert!((right.x - beside).abs() <= 1., "{size:?}: {right:?}");
-        assert!(near(bottom.y - SECTION_TAB, below), "{bottom:?}");
-        assert!((left.x + left.w + beside).abs() <= 1., "{size:?}: {left:?}");
+        assert!(near(right.x, beside), "{size:?}: {right:?}");
+        assert!(near(bottom.y - SECTION_TAB, above), "{size:?}: {bottom:?}");
+        assert!(near(-left.x - left.w, beside), "{size:?}: {left:?}");
         for (win, across) in [(20, true), (40, true), (30, false), (50, false)] {
             let (x, y) = middle_of(rect_of(&wb, cx, win));
             assert_eq!(if across { x } else { y }, 0., "{size:?}: {win}");
@@ -211,8 +212,8 @@ fn five_chats_stand_as_a_plus_and_are_out_of_sight_until_far_out(cx: &mut TestAp
 
         for (zoom, seen) in [
             (0.9, vec![1]),
-            (0.5, vec![1]),
-            (0.4, vec![1, 20, 30, 40, 50]),
+            (0.33, vec![1]),
+            (0.23, vec![1, 20, 30, 40, 50]),
         ] {
             look_at(&wb, cx, 1, zoom);
             assert_eq!(in_view(&wb, cx), seen, "{size:?} at {zoom}");
@@ -311,7 +312,7 @@ fn a_loose_card_below_its_chat_covers_no_other_chat_after_a_swap(cx: &mut TestAp
             resize(cx, size);
             assert_no_card_over_a_chat(&wb, cx, &format!("place {place}, {size:?}"));
             assert_eq!(distance(cx), (232., 988.), "it went along with its chat");
-            look_at(&wb, cx, swapped as WinId, 0.5);
+            look_at(&wb, cx, swapped as WinId, 0.33);
             let (view, at) = wb.read_with(cx, |t, _| {
                 let view = t.drawn_camera().visible(t.last_canvas.unwrap());
                 (
@@ -319,7 +320,7 @@ fn a_loose_card_below_its_chat_covers_no_other_chat_after_a_swap(cx: &mut TestAp
                     t.scene.windows.iter().find(|w| w.id == card).unwrap().rect,
                 )
             });
-            assert!(!intersects(at, view), "in sight at 50 %: {at:?} {view:?}");
+            assert!(!intersects(at, view), "in sight at 33 %: {at:?} {view:?}");
         }
     }
 }
@@ -355,9 +356,9 @@ fn a_card_dropped_below_the_middle_chat_sends_the_lower_chat_further_down(cx: &m
     );
     assert_no_card_over_a_chat(&wb, cx, "after the drop");
     assert!(now[3].y - SECTION_TAB >= at.y + at.h + 79., "{:?}", now[3]);
-    let beside = canvas(&wb, cx).w.max(524.);
+    let beside = canvas(&wb, cx).w / 0.66;
     assert!(
-        (now[2].x - beside).abs() <= 1.,
+        (0. ..=2.).contains(&(now[2].x - beside)),
         "the card is no longer in the way of the right one: {:?}",
         now[2]
     );
