@@ -4,7 +4,7 @@
 # grim needs that sway's Wayland socket, so it runs inside it (`swaymsg exec`) and a marker file in the scratch dir says when it
 # has finished. The keyboard and the pointer are one coprocess of the script (python3 3.10+, given sway's WAYLAND_DISPLAY)
 # that answers each command; it needs jq too. Every helper returns non-zero with a message on stderr when it fails.
-# To point at things by name, not by pixel (at, click_on, drag_to, wait_for ...): names.sh.
+# By name, not by pixel (at, click_on, wait_for ...): names.sh. On X11: x11.sh after live.sh; x11_start <dir> <w> <h>, x11_stop.
 
 drive_lib=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "$drive_lib/names.sh"
@@ -57,14 +57,17 @@ pointer_wait=5
 
 pointer_start() {
   [ -z "$pointer_live" ] || return 0
-  local display="$drive_dir/wayland-display" size from reply
+  local display="$drive_dir/wayland-display" size
   swaymsg -q exec "printf %s \"\$WAYLAND_DISPLAY\" >$display.tmp && mv $display.tmp $display" || return
   drive_wait "$display" 50 || { echo "drive: sway did not say its WAYLAND_DISPLAY" >&2; return 1; }
   size=$(swaymsg -t get_tree | jq -r '.rect | "\(.width) \(.height)"') || return
   # shellcheck disable=SC2086
-  coproc POINTER {
-    WAYLAND_DISPLAY=$(<"$display") exec python3 "$drive_lib/virtual-input.py" $size 2>"$drive_dir/pointer.log"
-  }
+  pointer_open env WAYLAND_DISPLAY="$(<"$display")" python3 "$drive_lib/virtual-input.py" $size
+}
+
+pointer_open() {
+  local from reply
+  coproc POINTER { exec "$@" 2>"$drive_dir/pointer.log"; }
   from=${POINTER[0]:-}
   { [ -n "$from" ] && read -r -t 5 -u "$from" reply && [ "$reply" = ready ]; } ||
     { echo "drive: the virtual pointer did not start" >&2; cat "$drive_dir/pointer.log" >&2; return 1; }
