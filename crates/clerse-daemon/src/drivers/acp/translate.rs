@@ -1,6 +1,6 @@
-//! One session's messages as neutral events. Pure. Every [`Event::ToolStart`] gets exactly one
-//! [`Event::ToolEnd`], before the turn's [`Event::TurnEnd`]; what the agent does while no turn is
-//! running is one [`Event::SelfTurn`] and nothing more.
+//! One session's messages as neutral events. Pure. Every tool that starts gets one [`Event::ToolEnd`],
+//! before the turn's [`Event::TurnEnd`]; one of ours starts again when its input changes. What the
+//! agent does while no turn is running is one [`Event::SelfTurn`] and nothing more.
 
 use super::connection::{AskNumber, Message, Said};
 use super::diff::{asked_patches, file_patches};
@@ -69,6 +69,7 @@ impl WaitingAsk {
 struct Tool {
     id: String,
     may_be_ours: bool,
+    told_as_ours: Option<ToolStart>,
     title: String,
     kind: Kind,
     text: String,
@@ -487,15 +488,21 @@ impl Tool {
     }
 
     fn start(&mut self, out: &mut VecDeque<Event>) {
-        if std::mem::replace(&mut self.started, true) {
+        let is_ours = self.our_call().is_some();
+        if std::mem::replace(&mut self.started, true) && !is_ours && self.told_as_ours.is_none() {
             return;
         }
-        out.push_back(Event::ToolStart(ToolStart {
+        let start = ToolStart {
             id: self.id.clone(),
             kind: self.tool_kind(),
             name: self.name(),
             input: self.input_of_row(),
-        }));
+        };
+        if self.told_as_ours.as_ref() == Some(&start) {
+            return;
+        }
+        self.told_as_ours = is_ours.then(|| start.clone());
+        out.push_back(Event::ToolStart(start));
     }
 
     fn live_output(&mut self, out: &mut VecDeque<Event>) {

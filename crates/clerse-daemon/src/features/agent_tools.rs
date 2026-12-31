@@ -166,7 +166,7 @@ pub(crate) fn give(app: &App, setup: &Setup) -> Option<Given> {
         .filter(|_| setup.agent_tools.is_some())?;
     let (caller, calls) = match setup.purpose {
         Purpose::Chat { .. } => {
-            let calls = Arc::<Calls>::default();
+            let calls = Arc::new(Calls::of(setup.cli.driver));
             (Caller::Chat(setup.cli.driver, calls.clone()), Some(calls))
         }
         Purpose::Aside | Purpose::Describe | Purpose::Question => {
@@ -186,6 +186,10 @@ impl Given {
             "args": [RELAY_ARG],
             "env": { SOCKET_ENV: self.server.socket, KEY_ENV: self.key.secret() },
         })
+    }
+
+    pub(crate) fn secret(&self) -> &str {
+        self.key.secret()
     }
 }
 

@@ -65,6 +65,9 @@ enum Phase {
 enum Done {
     Sent(Result<Settings, Error>),
     Answered(Option<String>),
+    Said {
+        tool_id: Option<String>,
+    },
     NotSaid {
         ask: AskId,
         told_no: bool,
@@ -78,6 +81,7 @@ enum Done {
 
 struct Asked {
     number: AskNumber,
+    tool_id: Option<String>,
     questions: Option<Vec<InputQuestion>>,
 }
 
@@ -156,6 +160,9 @@ impl AcpSession {
                 .collect(),
         };
         let connection = (app.agy.get(&launch).await).map_err(failed)?;
+        if let Some(given) = &agent_tools {
+            connection.never_tells(given.secret());
+        }
         let user = connection.users.clone();
         let open = opening(app, &connection, &options, origin).await?;
         let was_told = match origin {
@@ -207,8 +214,7 @@ impl AcpSession {
                 session.conversation = Some(conversation);
             }
             Err(e) if is_session_gone(&e) || does_not_go_on(&e) && !is_signed_out(&e) => {
-                let why = explain(app, cli, &launch, &e);
-                return Err(NotOpen::SessionGone(why));
+                return Err(NotOpen::SessionGone(app.agy.explain(&launch, &e)));
             }
             Err(e) => return Err(failed(e).into()),
         }
@@ -256,7 +262,7 @@ impl AcpSession {
             }
             Done::Sent(Err(Error::Closed(_))) => {}
             Done::Sent(Err(e)) => {
-                let why = self.explain(&e);
+                let why = explain(&self.app, &self.cli, &self.launch, &e);
                 let reason = match is_signed_out(&e) {
                     true => EndReason::Auth,
                     false => EndReason::CliError,
@@ -267,6 +273,11 @@ impl AcpSession {
                 self.end(reason, why, Some(log));
             }
             Done::Answered(Some(warning)) => self.warn(warning),
+            Done::Said { tool_id } => {
+                if let (Some(calls), Some(tool)) = (self.agent_calls(), tool_id) {
+                    calls.confirmed(&tool);
+                }
+            }
             Done::NotSaid { ask, told_no, why } => {
                 (self.ready).push_back(DriverEvent::YesNotSaid { ask, told_no, why });
             }
@@ -276,10 +287,6 @@ impl AcpSession {
             }
             Done::Answered(None) | Done::Interrupted { .. } => {}
         }
-    }
-
-    fn explain(&self, e: &Error) -> String {
-        explain(&self.app, &self.cli, &self.launch, e)
     }
 
     fn started(&mut self) {
@@ -373,7 +380,7 @@ impl AcpSession {
         let (reason, message, log) = match end {
             SessionEnd::Closed(exit) => {
                 let e = Error::Closed(exit);
-                let why = self.explain(&e);
+                let why = self.app.agy.explain(&self.launch, &e);
                 (EndReason::Crashed, why, Some(e.for_log(NAME)))
             }
             SessionEnd::TooSlow => (
@@ -529,8 +536,12 @@ impl AcpSession {
             AskKind::Question(questions) => Some(questions.clone()),
             _ => None,
         };
-        let number = ask.id;
-        self.asks.insert(id, Asked { number, questions });
+        let asked = Asked {
+            number: ask.id,
+            tool_id: ask.tool_id.clone(),
+            questions,
+        };
+        self.asks.insert(id, asked);
         let folder = self.options.cwd.to_string_lossy();
         (self.ready).push_back(DriverEvent::Ask(present(id, ask, &folder)));
     }
@@ -560,7 +571,7 @@ impl AcpSession {
                 text = match failure.kind {
                     FailureKind::SignedOut => signed_out(&self.app, &self.cli),
                     _ if failure.message.is_empty() => format!("{NAME} failed and did not say why"),
-                    _ => self.app.agent_keys.hidden_in(failure.message),
+                    _ => failure.message,
                 };
                 End::Failed {
                     reason: failure.kind.end_reason(),
@@ -581,6 +592,7 @@ impl AcpSession {
         else {
             return;
         };
+        let tool_id = asked.tool_id;
         let mut say = |answer| conversation.answer(&self.connection, asked.number, answer);
         let (is_no, no) = (answer == Answer::Deny, say(Answer::Deny));
         let said = say(answer);
@@ -604,7 +616,7 @@ impl AcpSession {
                 });
             }
             let (told_no, why) = match said.await {
-                Ok(()) => return Done::Answered(None),
+                Ok(()) => return Done::Said { tool_id },
                 Err(e) if is_over(&e) => (false, GONE.to_owned()),
                 Err(e) => match no.await {
                     Ok(()) => (
@@ -764,7 +776,7 @@ impl Session for AcpSession {
 fn explain(app: &App, cli: &Cli, launch: &Launch, error: &Error) -> String {
     match is_signed_out(error) {
         true => signed_out(app, cli),
-        false => app.agent_keys.hidden_in(app.agy.explain(launch, error)),
+        false => app.agy.explain(launch, error),
     }
 }
 

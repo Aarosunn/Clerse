@@ -8,6 +8,7 @@ use crate::drivers::rpc::inbox::{Inbox, Slot, inbox};
 use crate::drivers::rpc::link::{Link, Peer, Running, start};
 use crate::drivers::rpc::message::REFUSED;
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -20,6 +21,7 @@ pub(super) use crate::drivers::rpc::inbox::End as SessionEnd;
 pub(super) use crate::drivers::rpc::link::{Error, Exit, Limits};
 
 const NAME: &str = "agy";
+const MIN_KEY_END: usize = 8;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Said {
@@ -111,6 +113,7 @@ struct Shared {
     hangs: AtomicBool,
     closes: AtomicBool,
     runtime: Handle,
+    keys: Mutex<Vec<String>>,
 }
 
 pub(super) struct Connection {
@@ -170,6 +173,10 @@ impl Connection {
     #[cfg(test)]
     pub(super) async fn close(self) {
         self.process.close().await;
+    }
+
+    pub(super) fn never_tells(&self, key: &str) {
+        self.shared.keys().push(key.to_owned());
     }
 
     pub(super) fn kill(&self) {
@@ -381,7 +388,11 @@ impl Peer for Shared {
 
     async fn receive(self: &Arc<Self>, line: &[u8]) {
         self.link.reads(line.len());
-        self.take_in(parse_line(line)).await;
+        let said = match std::str::from_utf8(line) {
+            Ok(said) => parse_line(self.without_keys(said).as_bytes()),
+            Err(_) => parse_line(line),
+        };
+        self.take_in(said).await;
     }
 
     async fn receive_cut(self: &Arc<Self>, start: &[u8], end: &[u8]) {
@@ -389,6 +400,16 @@ impl Peer for Shared {
             Incoming::Ignored => self.link.skipped(),
             incoming => self.take_in(incoming).await,
         }
+    }
+
+    fn last_words(&self, said: String) -> String {
+        let words = self.without_keys(&said);
+        let end_of = |key: &String| {
+            let mut ends = (MIN_KEY_END..key.len()).rev();
+            ends.find(|len| words.starts_with(&key[key.len() - len..]))
+        };
+        let cut = self.keys().iter().find_map(end_of);
+        words[cut.unwrap_or(0)..].to_owned()
     }
 
     fn ended(&self, exit: &Exit) {
@@ -411,12 +432,29 @@ impl Shared {
             hangs: AtomicBool::new(false),
             closes: AtomicBool::new(false),
             runtime: Handle::current(),
+            keys: Mutex::default(),
         }
     }
 
     fn heed<T>(&self, said: Result<T, Error>) -> Result<T, Error> {
         if matches!(said, Err(Error::TimedOut { .. })) {
             self.hangs.store(true, Ordering::Relaxed);
+        }
+        said
+    }
+
+    fn keys(&self) -> MutexGuard<'_, Vec<String>> {
+        self.keys
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn without_keys<'a>(&self, said: &'a str) -> Cow<'a, str> {
+        let mut said = Cow::Borrowed(said);
+        for key in self.keys().iter() {
+            if said.contains(key) {
+                said = Cow::Owned(said.replace(key, "\u{2026}"));
+            }
         }
         said
     }
