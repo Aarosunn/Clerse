@@ -34,6 +34,7 @@ mod projects;
 mod repos;
 mod resend;
 mod rough;
+mod same_folder;
 mod saved_prompts;
 mod send_message;
 mod send_saved;
