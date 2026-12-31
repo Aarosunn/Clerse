@@ -9,7 +9,7 @@ use crate::features::session_messages::{
 use crate::features::transcripts::cwd_key;
 use clerse_protocol::{
     Agent, Author, Driver, EndReason, FIRST_ACCOUNT, Node, NodeContent, NodeId, NodeStatus,
-    PermissionMode, ProjectId, Replayed, Role, ToolCall, ToolOutput,
+    PermissionMode, ProjectId, Replayed, Role, SessionNote, ToolCall, ToolOutput,
 };
 use serde_json::{Value, json};
 use std::io::Write;
@@ -142,9 +142,12 @@ impl Canvas {
     }
 
     fn open_as(&self, title: Option<&str>, messages: Vec<SessionMessage>) -> Opened {
-        let title = title.map(str::to_owned);
+        let read = SessionMessages {
+            name: title.map(str::to_owned),
+            ..told(vec![], messages)
+        };
         (self.store())
-            .open_session(self.project, FIRST_ACCOUNT, ID, None, title, messages)
+            .open_session(self.project, FIRST_ACCOUNT, ID, None, read)
             .unwrap()
     }
 
@@ -345,9 +348,9 @@ fn opening_gives_messages_whole_outputs_a_picture_and_the_times_of_the_file() {
         config_dir: None,
     };
     let account = c.store().add_account(&second).unwrap();
-    let read = c.read(None).new;
+    let read = c.read(None);
     let opened = (c.store())
-        .open_session(c.project, account, ID, None, None, read.clone())
+        .open_session(c.project, account, ID, None, read.clone())
         .unwrap();
     let Opened::New(head) = opened else {
         panic!("{opened:?}");
@@ -373,8 +376,8 @@ fn opening_gives_messages_whole_outputs_a_picture_and_the_times_of_the_file() {
         parent = Some(*id);
     }
 
-    let answer = said(&read[1]);
-    assert_eq!(c.node(ids[1]).content, stored(&read[1]));
+    let answer = said(&read.new[1]);
+    assert_eq!(c.node(ids[1]).content, stored(&read.new[1]));
     assert_eq!(answer.whole_outputs["call"].text, long("all of it"));
     let whole = c.store().output(ids[1], "call").unwrap();
     assert_eq!(whole.as_ref(), answer.whole_outputs.get("call"));
@@ -538,7 +541,13 @@ fn a_session_of_a_branch_or_an_agent_is_in_the_window_that_shows_it() {
     c.in_session(reply, "agent", None);
     let opened = |c: &Canvas| {
         (c.store())
-            .open_session(c.project, FIRST_ACCOUNT, "agent", None, None, vec![])
+            .open_session(
+                c.project,
+                FIRST_ACCOUNT,
+                "agent",
+                None,
+                told(vec![], vec![]),
+            )
             .unwrap()
     };
     assert_eq!(opened(&c), Opened::Known(head));
@@ -865,6 +874,30 @@ fn a_late_answer_fills_the_empty_reply_and_then_grows_whole() {
 }
 
 #[test]
+fn a_reply_that_says_unread_keeps_it_when_it_grows() {
+    let mut c = Canvas::new();
+    c.asks(TERMINAL, "one");
+    c.runs("call", "first");
+    let read = SessionMessages {
+        something_missing: true,
+        ..c.read(None)
+    };
+    let opened = (c.store()).open_session(c.project, FIRST_ACCOUNT, ID, None, read);
+    let Opened::New(head) = opened.unwrap() else {
+        panic!("new");
+    };
+    let reply = c.tip(head);
+    c.says(TERMINAL, "1");
+    assert_eq!(c.catch_up(head), [reply]);
+    let grown = NodeContent {
+        session_note: Some(SessionNote::Unread),
+        ..stored(&c.read(None).new[1])
+    };
+    assert_eq!(c.node(reply).content, grown);
+    assert_eq!(c.line(head), ["> one", "1"]);
+}
+
+#[test]
 fn an_answer_that_was_stopped_fills_the_empty_reply_as_a_stopped_one() {
     let mut c = Canvas::new();
     c.asks(TERMINAL, "one");
@@ -1117,8 +1150,8 @@ fn an_error_in_the_middle_leaves_nothing_behind() {
     assert!(c.store().add_to_session(&end, read).is_err());
     assert_eq!(c.all_rows(), before);
     let other = "22222222-2222-4222-8222-222222222222";
-    let read = c.read(None).new;
-    let opened = (c.store()).open_session(c.project, FIRST_ACCOUNT, other, None, None, read);
+    let read = c.read(None);
+    let opened = (c.store()).open_session(c.project, FIRST_ACCOUNT, other, None, read);
     assert!(opened.is_err());
     assert_eq!(c.all_rows(), before);
 }
