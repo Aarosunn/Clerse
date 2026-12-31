@@ -4,7 +4,7 @@ use crate::canvas::section;
 use crate::state::side_windows::SideKey;
 use clerse_protocol::SectionLayout;
 
-pub(super) const NOW_A_CHAT: &str = "it is a chat of its own now";
+pub(crate) const NOW_A_CHAT: &str = "it is a chat of its own now";
 
 pub(crate) const ADD_VIEWS_WINDOW: &str = "add a Views window";
 const DESCRIBING: &str = "description: Enter saves, Esc cancels";
@@ -111,6 +111,10 @@ impl Model {
             return false;
         };
         (self.index_of(*node_id)).is_some_and(|i| self.nodes[i].is_chat())
+    }
+
+    pub(crate) fn says_now_a_chat(&self) -> bool {
+        self.status.ends_with(NOW_A_CHAT)
     }
 
     pub(super) fn step_now(&mut self, back: bool) -> Vec<Call> {
