@@ -283,7 +283,8 @@ impl Live {
         self.dirty = true;
     }
 
-    pub fn ask(&mut self, calls: Vec<Call>) {
+    pub fn ask(&mut self, calls: Vec<Call>) -> Vec<u64> {
+        let mut written = vec![];
         let calls = self.model.hold_for_docked_files(calls);
         let outbox = cfg!(test) && self.conn.is_none() && self.model.connected;
         let tokens = if outbox {
@@ -293,16 +294,21 @@ impl Live {
         };
         for (call, token) in calls.into_iter().zip(tokens) {
             #[cfg(test)]
-            if outbox {
-                self.outbox.push(call);
-                continue;
+            if outbox || self.conn.is_some() {
+                self.outbox.push(call.clone());
+                if outbox {
+                    continue;
+                }
             }
             let res = match self.conn.as_mut() {
                 Some(conn) => conn.send(call.clone()),
                 None => Err(ErrorKind::NotConnected.into()),
             };
             match res {
-                Ok(req) => self.model.on_sent(req, token),
+                Ok(req) => {
+                    written.push(req);
+                    self.model.on_sent(req, token);
+                }
                 Err(e) => {
                     self.dirty = true;
                     let again = self.model.on_unwritten(&call, token);
@@ -315,6 +321,7 @@ impl Live {
                 }
             }
         }
+        written
     }
 
     pub fn on_incoming(&mut self, msg: Incoming) {

@@ -388,12 +388,23 @@ fn while_a_repo_is_gone_no_way_starts_a_turn_and_no_words_are_lost() {
     m.attach(att("a.txt"));
     assert_eq!(m.submit("go"), [LIST], "it is looked up again");
     assert_eq!((m.prompt.text.as_str(), m.attachments.len()), ("go", 1));
-    assert_eq!(m.submit_to(2, "queued"), [LIST]);
+    m.prompt.set("");
+    let refused = |m: &mut Model, calls: Vec<Call>| {
+        let [LIST, turn] = &calls[..] else {
+            panic!("{calls:?}");
+        };
+        let why = RpcError::repo_missing("/a", "the folder /a is not there");
+        assert_eq!(m.on_response(turn, Err(why)), [], "the daemon stops it");
+        assert!(m.lacks_a_repo(Some(2)));
+    };
+    let queued = m.submit_to(2, "queued");
+    refused(&mut m, queued);
     assert_eq!(m.returned, [(2, "queued".into())]);
     m.returned.clear();
-    m.prompt.set("");
-    assert_eq!(m.retry(3), [LIST]);
-    assert_eq!(m.resend_edited(3, "edited"), [LIST]);
+    let retry = m.retry(3);
+    refused(&mut m, retry);
+    let edited = m.resend_edited(3, "edited");
+    refused(&mut m, edited);
     assert_eq!((m.prompt.text.as_str(), m.resend), ("edited", Some(3)));
 
     m.apply(changed(1, &[repo("/b")]));
@@ -477,4 +488,41 @@ fn a_note_on_its_way_does_not_block_picking_a_folder() {
     m.pick_repo("/d".into());
     assert_eq!(m.status, why);
     assert_eq!(m.first_repos(), Some(vec![repo("/tmp/a")]));
+}
+
+#[test]
+fn what_asks_again_or_answers_goes_at_the_first_click_when_the_repo_is_back() {
+    let resend = |prompt: Option<&str>| Call::TurnResend {
+        node_id: 3,
+        prompt: prompt.map(str::to_owned),
+        options: Default::default(),
+    };
+    let sends = Call::TurnSend {
+        node_id: 2,
+        prompt: "an answer".into(),
+        options: Default::default(),
+        attachments: vec![],
+        goes_on: true,
+    };
+    type Click = fn(&mut Model) -> Vec<Call>;
+    let clicks: [(Click, Call, &str); 3] = [
+        (|m| m.retry(3), resend(None), ""),
+        (
+            |m| m.resend_edited(3, "edited"),
+            resend(Some("edited")),
+            "edited",
+        ),
+        (|m| m.submit_to(2, "an answer"), sends, "an answer"),
+    ];
+    for (click, call, words) in clicks {
+        let mut m = listed(&[with(1, &[gone("/a"), repo("/b")])]);
+        m.select(Some(2));
+        assert_eq!(click(&mut m), [LIST, call.clone()]);
+
+        let still = RpcError::repo_missing("/a", "the folder /a is not there");
+        assert_eq!(m.on_response(&call, Err(still)), []);
+        let back = m.returned.iter().map(|(_, message)| message.text.as_str());
+        assert_eq!(back.collect::<String>() + &m.prompt.text, words);
+        assert_eq!(m.status, "", "the box says what is missing");
+    }
 }

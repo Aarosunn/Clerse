@@ -1,9 +1,28 @@
 use std::sync::Arc;
 
 use super::*;
+use crate::app::client::Incoming;
 use crate::chat::SentHistory;
 use crate::chat::queue::{Held, Message, Until};
 use crate::undo::{Cleared, Local};
+
+const CHANGED_MEANWHILE: &str =
+    "not sent: the text box changed while the app looked for the folder";
+
+pub(super) struct SendsAfterLook {
+    look: u64,
+    submitted: String,
+    draft: String,
+    left_in_box: BoxHolds,
+}
+
+#[derive(PartialEq)]
+struct BoxHolds {
+    at: BoxAt,
+    selected_line: Option<NodeId>,
+    edits: Option<NodeId>,
+    message: Message,
+}
 
 fn many(held: &Held) -> (String, &'static str) {
     match held.paragraphs.len() {
@@ -243,6 +262,7 @@ impl Workbench {
     }
 
     pub(crate) fn on_submit(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.sends_after_look = None;
         if self.not_for_this_chat(&text, cx) {
             return;
         }
@@ -267,7 +287,7 @@ impl Workbench {
             });
         }
         self.refused_drop = None;
-        let stays = !text.trim().is_empty() && self.box_lacks_a_repo();
+        let stays = !text.trim().is_empty() && self.lacks_a_repo(self.composer_win);
         if !resending
             && !stays
             && let Some(win) = self.composer_win
@@ -286,7 +306,8 @@ impl Workbench {
             self.keep_now(cx);
             return;
         }
-        let mut sent = false;
+        let (mut sent, mut look) = (false, None);
+        let draft = self.typed(cx);
         let describes = self.describing.chat_in_box().is_some();
         let options = self
             .composer_win
@@ -295,8 +316,18 @@ impl Workbench {
             l.model.turn_options = options;
             let calls = l.model.submit(&text);
             sent = l.model.prompt.text.is_empty() && l.model.returned.is_empty();
-            l.send_all(calls);
+            let looks = matches!(calls[..], [clerse_protocol::Call::RepoList { .. }]);
+            let written = l.ask(calls);
+            look = written.first().copied().filter(|_| looks);
         });
+        self.sends_after_look =
+            look.zip(self.box_holds(cx))
+                .map(|(look, left_in_box)| SendsAfterLook {
+                    look,
+                    submitted: text.clone(),
+                    draft,
+                    left_in_box,
+                });
         self.end_walk();
         if sent && !describes {
             self.sent_history(self.composer_win).push(text.trim());
@@ -307,10 +338,54 @@ impl Workbench {
         self.keep_now(cx);
     }
 
-    fn box_lacks_a_repo(&self) -> bool {
-        let chat = self.composer_win.filter(|win| *win != EMPTY_WIN);
+    fn lacks_a_repo(&self, line: Option<WinId>) -> bool {
+        let chat = line.filter(|win| *win != EMPTY_WIN);
         let live = self.live_ref();
         live.is_some_and(|l| l.model.lacks_a_repo(chat.map(|win| win as NodeId)))
+    }
+
+    fn box_holds(&self, cx: &gpui::App) -> Option<BoxHolds> {
+        let model = &self.live_ref()?.model;
+        let line = model.live_selected().and_then(|id| model.line_of(id));
+        Some(BoxHolds {
+            at: self.box_now(),
+            selected_line: line.map(|line| line.head),
+            edits: model.resend,
+            message: Message {
+                text: self.input.read(cx).text().to_owned(),
+                files: model.attachments.clone(),
+            },
+        })
+    }
+
+    pub(super) fn hear_one(&mut self, msg: Incoming) -> Option<SendsAfterLook> {
+        let answers = msg.answers();
+        let l = self.live_mut()?;
+        l.on_incoming(msg);
+        if !l.model.connected {
+            self.sends_after_look = None;
+        }
+        let waited = (self.sends_after_look).take_if(|s| answers == Some(s.look))?;
+        (!self.lacks_a_repo(waited.left_in_box.at.line)).then_some(waited)
+    }
+
+    pub(super) fn send_if_unchanged(
+        &mut self,
+        waited: SendsAfterLook,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let unchanged = self.box_holds(cx).as_ref() == Some(&waited.left_in_box);
+        let Some(l) = self.live_mut() else { return };
+        if unchanged && !l.model.says_also_open() {
+            self.input.update(cx, |i, _| i.fill(waited.draft));
+            return self.on_submit(waited.submitted, window, cx);
+        }
+        if !unchanged {
+            l.model.status = CHANGED_MEANWHILE.into();
+        }
+        l.dirty = true;
+        cx.notify();
     }
 
     pub(crate) fn typed(&self, cx: &gpui::App) -> String {
