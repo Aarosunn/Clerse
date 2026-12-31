@@ -217,7 +217,7 @@ pub struct Arrival<'a> {
     pub tiles_changed: bool,
     pub places: Places,
     pub loose: HashMap<WinId, SectionId>,
-    pub held: bool,
+    pub at_once: bool,
 }
 
 pub(super) fn lerp(a: Rect, b: Rect, e: f32) -> Rect {
@@ -263,7 +263,7 @@ impl Motion {
     ) -> (f32, f32) {
         let stored = a.stored.map(<[SectionLayout]>::to_vec);
         let stored_changed = std::mem::replace(&mut self.stored, stored) != self.stored;
-        let at_once = a.held || scene.expanded.is_some();
+        let at_once = a.at_once;
         let was = std::mem::replace(&mut self.roots, a.roots);
         self.chats_come_and_go(&was, a.before.filter(|_| !at_once), now, &ms);
         let lag = self.view_lag();
@@ -556,6 +556,8 @@ impl Motion {
         self.glides.clear();
         self.behind.clear();
         self.view_on = None;
+        self.came.clear();
+        self.leaving.clear();
         self.flies.clear();
     }
 
@@ -806,7 +808,7 @@ mod tests {
             tiles_changed: false,
             places: Places::Stay,
             loose: HashMap::new(),
-            held: false,
+            at_once: false,
         }
     }
 
@@ -852,6 +854,25 @@ mod tests {
     }
 
     #[test]
+    fn a_finish_ends_the_fades_too() {
+        let a = scene(r(0., 0., 500., 400.), &[(1, r(14., 12., 200., 300.))]);
+        for finish in [false, true] {
+            let mut m = Motion::default();
+            m.arrived(&a, arrival(&[]), 0., ON);
+            m.show(&a, rects(&a), 0., ON);
+            let mut other = arrival(&[]);
+            (other.before, other.roots) = (Some(&a), [(SEC, 2)].into());
+            m.arrived(&a, other, 1000., ON);
+            if finish {
+                m.finish();
+            }
+            let now = m.show(&a, rects(&a), 1000., ON);
+            assert_eq!(now.fades.is_empty() && now.leaving.is_empty(), finish);
+            assert_eq!(!now.moving, finish);
+        }
+    }
+
+    #[test]
     fn a_pushed_section_glides_300_ms_and_a_held_one_follows_at_once() {
         let a = scene(r(0., 0., 500., 400.), &[(1, r(14., 12., 200., 300.))]);
         let b = scene(r(0., 90., 500., 400.), &[(1, r(14., 102., 200., 300.))]);
@@ -865,7 +886,7 @@ mod tests {
         m.arrived(&a, arrival(&[]), 0., ON);
         m.show(&a, rects(&a), 0., ON);
         let mut held = arrival(&[]);
-        held.held = true;
+        held.at_once = true;
         held.tiles_changed = true;
         m.arrived(&b, held, 10., ON);
         assert_eq!(m.show(&b, rects(&b), 20., ON).rects, rects(&b));
@@ -886,7 +907,7 @@ mod tests {
         let (a, b) = (at(0.), at(800.));
         let arrives = |places, held| Arrival {
             places,
-            held,
+            at_once: held,
             loose: [(LOOSE, SEC)].into(),
             ..arrival(&[])
         };

@@ -104,7 +104,7 @@ impl Workbench {
         self.cancel_hold();
         let there = opening(own, c);
         let camera = self.view_before_sides();
-        self.camera_leaves_chat();
+        self.motion.finish();
         self.expanded = Some(Expand {
             win: id,
             rect: pinned(c, there.snapped(c)),

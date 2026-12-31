@@ -302,7 +302,9 @@ impl Workbench {
             loose: (d.sections.iter().filter(|s| s.way.is_some()))
                 .flat_map(|s| s.views.iter().map(|v| (*v, s.id)))
                 .collect(),
-            held: self.win_hold.is_some() || l.ui.section_hold.is_some(),
+            at_once: self.win_hold.is_some()
+                || l.ui.section_hold.is_some()
+                || self.expanded.is_some(),
         };
         let at_once = along.filter(|_| places == Places::Stay);
         if let Some(by) = at_once {
