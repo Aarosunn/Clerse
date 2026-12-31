@@ -32,6 +32,7 @@ impl Workbench {
         } else {
             let digit = key.len() == 1 && key.as_bytes()[0].is_ascii_digit();
             let to_text = !held
+                && l.guard.lets_into_the_box()
                 && l.model
                     .front()
                     .is_some_and(|r| key == "i" || key == "enter" && !crate::state::is_question(r));
@@ -112,6 +113,9 @@ impl Workbench {
             && (l.model.selected != shown || in_path)
         {
             l.restart_guard();
+            if asked.is_none() && !menu {
+                l.guard.swallowed(key);
+            }
         }
         true
     }

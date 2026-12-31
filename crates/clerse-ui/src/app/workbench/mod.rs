@@ -695,10 +695,11 @@ impl Workbench {
 
     fn guard_hears_keys_before_bindings(cx: &mut Context<Self>) -> gpui::Subscription {
         let wb = cx.entity().downgrade();
-        cx.intercept_keystrokes(move |_, _, cx| {
-            wb.update(cx, |t, _| {
+        cx.intercept_keystrokes(move |e, window, cx| {
+            wb.update(cx, |t, cx| {
+                let at_the_card = t.on_canvas() && !t.typing_or_modal(window, cx);
                 if let Some(l) = t.live_mut() {
-                    l.key_pressed();
+                    l.key_pressed(&e.keystroke, at_the_card);
                 }
             })
             .ok();
@@ -897,6 +898,9 @@ impl Render for Workbench {
                     t.space_held = false;
                 }
                 t.suppress_head_click = false;
+                if let Some(l) = t.live_mut() {
+                    l.guard.clicked();
+                }
                 if e.button == MouseButton::Left {
                     t.carry_home(cx);
                 }

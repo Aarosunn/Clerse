@@ -197,9 +197,12 @@ impl Live {
         self.guard_blocks()
     }
 
-    pub fn key_pressed(&mut self) {
+    pub fn key_pressed(&mut self, keystroke: &Keystroke, at_the_card: bool) {
         if self.watch_guard() {
             self.restart_guard();
+            if let Some(key) = key_name(keystroke).filter(|_| at_the_card) {
+                self.guard.swallowed(&key);
+            }
         }
     }
 
