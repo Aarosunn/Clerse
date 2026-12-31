@@ -153,13 +153,12 @@ fn remote_chips_demo() -> Div {
         };
         let frame = window_frame(false, "").id(id).tile(true).fixed(true);
         div()
-            .w(u(150.))
+            .w(u(200.))
             .h(u(24.))
             .child(frame.remote(chip, |_, _| {}, |_, _| {}))
     };
     div().flex().children([
         chip(RemoteLook::Off, None, false),
-        chip(RemoteLook::Off, None, true),
         chip(RemoteLook::Connecting, Some("connecting"), false),
         chip(RemoteLook::Connected, Some("remote"), false),
         chip(RemoteLook::Connected, Some("remote"), true),
@@ -1447,9 +1446,9 @@ pub(super) fn parts_page() -> impl IntoElement {
             "asking for a command: in steps, and as written",
         )))
         .child(at((720., 4666., 640., 320.)).child(perm_steps_demo()))
-        .child(at((40., 5010., 700., 16.)).child(caption("remote control: chips, popups")))
-        .child(at((40., 5036., 900., 24.)).child(remote_chips_demo()))
-        .child(at((40., 5084., 960., 520.)).child(remote_panels_demo()))
+        .child(at((40., 5064., 700., 16.)).child(caption("remote control: chips, popups")))
+        .child(at((40., 5090., 1000., 24.)).child(remote_chips_demo()))
+        .child(at((40., 5138., 960., 520.)).child(remote_panels_demo()))
         .child(at((40., 1484., 300., 16.)).child(caption("model picker: accounts, models, levels")))
         .child(at((40., 1724., 100., 20.)).child(model_picker_demo()))
         .child(at((600., 1700., 420., 16.)).child(caption("link in an answer: its address first")))
