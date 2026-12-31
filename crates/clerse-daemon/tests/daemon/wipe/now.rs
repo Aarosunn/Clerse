@@ -9,9 +9,14 @@ async fn erase_now(c: &mut Client, node: i64) -> Value {
     c.ask("chat.wipe", now).await
 }
 
-fn done(trashed: u32, left: u32) -> Value {
-    json!({"log_emptied": true, "old_words_gone": true, "sessions_trashed": trashed,
-        "sessions_left": left})
+fn done(trashed: u32, stays: &[(&str, bool)]) -> Value {
+    let mut done = json!({"log_emptied": true, "old_words_gone": true,
+        "sessions_trashed": trashed, "sessions_left": stays.len()});
+    if !stays.is_empty() {
+        let named = |&(why, tried_again)| json!({"why": why, "tried_again": tried_again});
+        done["stays"] = stays.iter().map(named).collect();
+    }
+    done
 }
 
 fn files_with(env: &Env, word: &str) -> Vec<String> {
@@ -74,7 +79,7 @@ async fn wipe_now_leaves_no_word() {
     let wiped = erase_now(&mut w.c, w.last).await;
     let heir = wiped["heir_id"].as_i64().unwrap();
     let wipe = &wiped["wipe_id"];
-    let whole = json!({"wipe_id": wipe, "heir_id": heir, "erased": done(2, 0)});
+    let whole = json!({"wipe_id": wipe, "heir_id": heir, "erased": done(2, &[])});
     assert_eq!(wiped, whole);
     assert_no_word_is_left(&w.env);
     assert!(is_dead(chats_process));
@@ -114,7 +119,8 @@ async fn wipe_now_takes_the_window_along() {
     w.c.parked().await;
     let whole = json!({"node_id": chat, "keep_window": false, "now": true});
     let wiped = w.c.ask("chat.wipe", whole).await;
-    assert_eq!(wiped["erased"], done(0, 1), "its project has no folder yet");
+    let no_folder = done(0, &[("other", true)]);
+    assert_eq!(wiped["erased"], no_folder, "its project has no folder yet");
     assert_eq!(files_with(&w.env, "Lagoon"), Vec::<String>::new());
     let shown = seen(&mut w.c, w.pid).await;
     let chats = ids(&shown["canvas.chats"]["chats"], "chat_id");
@@ -176,11 +182,11 @@ async fn wipe_now_names_what_is_not_done() {
         on_disk.write();
         let trash = w.env.dir.path().join("Trash");
         let other = w.env.db();
-        let mut expected = done(1, 0);
+        let mut expected = done(1, &[]);
         match lacks {
             "a trash" => {
                 std::fs::write(&trash, "no folder").unwrap();
-                expected = done(0, 1);
+                expected = done(0, &[("other", true)]);
             }
             "an idle log" => {
                 other.run("BEGIN");
@@ -222,7 +228,7 @@ async fn wipe_now_leaves_a_needed_session() {
     on_disk.write();
     draft_below(&mut w.c, w.pid, w.last).await;
     let wiped = erase_now(&mut w.c, w.chat).await;
-    assert_eq!(wiped["erased"], done(0, 1));
+    assert_eq!(wiped["erased"], done(0, &[("needed", true)]));
     assert_no_word_is_left(&w.env);
     assert_whole(&on_disk.project, &on_disk.chat);
     assert_eq!(sessions_to_move(&w), [&*on_disk.chat]);
@@ -317,5 +323,6 @@ async fn wipe_now_refuses_as_wipe_does() {
     assert!(why.contains("cannot be told whether"), "{why}");
     assert!(!files_with(&w.env, RARE).is_empty());
     std::fs::remove_file(login.join("sessions")).unwrap();
-    assert_eq!(erase_now(&mut w.c, w.chat).await["erased"], done(0, 1));
+    let no_uuid = done(0, &[("other", false)]);
+    assert_eq!(erase_now(&mut w.c, w.chat).await["erased"], no_uuid);
 }

@@ -50,12 +50,13 @@ struct Session {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct SessionsOfTheChat {
     pub listed: Vec<ListedSession>,
-    pub not_listed: u32,
+    pub needed: u32,
+    pub of_other_clis: u32,
 }
 
 pub(super) fn list_sessions(tx: &Connection, wiped_at: i64) -> DbResult<SessionsOfTheChat> {
     let needed = named_by_others(tx)?;
-    let of_other_clis: u32 = tx.query_row(OF_OTHER_CLIS, [], |r| r.get(0))?;
+    let of_other_clis = tx.query_row(OF_OTHER_CLIS, [], |r| r.get(0))?;
     let (mut listed, mut kept) = (BTreeMap::new(), BTreeSet::new());
     for session in sessions_of_the_chat(tx)? {
         let key = (session.account, session.id.clone());
@@ -68,7 +69,8 @@ pub(super) fn list_sessions(tx: &Connection, wiped_at: i64) -> DbResult<Sessions
     }
     Ok(SessionsOfTheChat {
         listed: listed.into_values().collect(),
-        not_listed: kept.len() as u32 + of_other_clis,
+        needed: kept.len() as u32,
+        of_other_clis,
     })
 }
 

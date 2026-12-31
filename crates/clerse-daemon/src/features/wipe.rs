@@ -14,7 +14,7 @@ use crate::features::clear::a_reply_runs;
 use crate::in_time::InOrder;
 use clerse_protocol::{
     AgentStatus, Driver, ErrorCode, Event, Node, NodeId, ProjectId, RpcError, ShellStatus,
-    WaitingWipe, WipeId, Wiped,
+    WaitingWipe, WhyStays, WipeId, Wiped,
 };
 use jiff::{Timestamp, tz::TimeZone};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -302,22 +302,36 @@ enum Outcome {
     InTheTrash,
     WasGone,
     StaysTheUsers,
-    Waits(String),
-    GivenUp(String),
+    Waits(WhyStays, String),
+    GivenUp(WhyStays, String),
 }
 
 impl From<TrashedSession> for Outcome {
     fn from(TrashedSession { file, folder }: TrashedSession) -> Self {
         use Trashed::{
-            Moved, ProjectFolderNotFound, ProjectsNotFound, Refused, Stays, StaysForGood, WasGone,
+            InUse, Moved, OnAnotherDisk, ProjectFolderNotFound, ProjectsNotFound, Refused, Stays,
+            StaysForGood, StillNeeded, WasGone,
         };
+        let why_file_stays = match &file {
+            StillNeeded => WhyStays::Needed,
+            InUse => WhyStays::InUse,
+            OnAnotherDisk(_) => WhyStays::TrashOnOtherDisk,
+            _ => WhyStays::Other,
+        };
+        let waits = |why: String| Self::Waits(why_file_stays, why);
         match (file, folder) {
-            (Refused(why), _) | (_, Refused(why)) => Self::GivenUp(why),
+            (Refused(why) | OnAnotherDisk(why), _) | (_, Refused(why) | OnAnotherDisk(why)) => {
+                Self::GivenUp(why_file_stays, why)
+            }
             (StaysForGood, _) | (_, StaysForGood) => Self::StaysTheUsers,
-            (Stays(why), _) | (_, Stays(why)) => Self::Waits(why),
+            (StillNeeded, _) | (_, StillNeeded) => {
+                waits("a chat or a branch still needs it".into())
+            }
+            (InUse, _) | (_, InUse) => waits("another program has it open".into()),
+            (Stays(why), _) | (_, Stays(why)) => waits(why),
             (ProjectsNotFound(missing) | ProjectFolderNotFound(missing), _)
             | (_, ProjectsNotFound(missing) | ProjectFolderNotFound(missing)) => {
-                Self::Waits(format!("{} is not there", missing.display()))
+                waits(format!("{} is not there", missing.display()))
             }
             (WasGone, WasGone) => Self::WasGone,
             (Moved | WasGone, Moved | WasGone) => Self::InTheTrash,
@@ -331,7 +345,7 @@ pub(crate) fn trash_erased(app: &App, now: i64) {
 
 struct Counted {
     trashed: u32,
-    left: u32,
+    left: Vec<(ListedSession, WhyStays)>,
 }
 
 fn trash_sessions(app: &App, listed: DbResult<Vec<ListedSession>>, now: i64) -> Option<Counted> {
@@ -349,29 +363,33 @@ fn trash_sessions(app: &App, listed: DbResult<Vec<ListedSession>>, now: i64) -> 
             eprintln!("clerse-daemon: a session of an erased chat stays on the list ({why})");
         }
     };
-    let (mut moved, mut gone, mut the_users, mut given_up, mut waits) = (0, 0, 0, 0, vec![]);
+    let (mut moved, mut gone, mut the_users) = (0, 0, 0);
+    let (mut waits, mut left) = (vec![], vec![]);
     for (session, outcome) in trashed {
-        let counted = match outcome {
-            Outcome::InTheTrash => &mut moved,
-            Outcome::WasGone => &mut gone,
-            Outcome::StaysTheUsers => &mut the_users,
-            Outcome::Waits(why) => {
+        match outcome {
+            Outcome::InTheTrash => moved += 1,
+            Outcome::WasGone => gone += 1,
+            Outcome::StaysTheUsers => {
+                the_users += 1;
+                left.push((session.clone(), WhyStays::Other));
+            }
+            Outcome::Waits(stays, why) => {
                 waits.push(why);
+                left.push((session, stays));
                 continue;
             }
-            Outcome::GivenUp(why) => {
+            Outcome::GivenUp(stays, why) => {
                 let projects = projects_of(app, &session);
                 let projects = projects.display();
                 eprintln!(
                     "clerse-daemon: a session of an erased chat stays in {projects} and is not \
                      tried again: {why}"
                 );
-                given_up += 1;
                 written_down(app.store.give_up_session(&session));
+                left.push((session, stays));
                 continue;
             }
-        };
-        *counted += 1;
+        }
         written_down(app.store.unlist_session(&session));
     }
     if moved + gone + the_users > 0 {
@@ -388,7 +406,7 @@ fn trash_sessions(app: &App, listed: DbResult<Vec<ListedSession>>, now: i64) -> 
     }
     Some(Counted {
         trashed: moved,
-        left: the_users + given_up + waits.len() as u32,
+        left,
     })
 }
 
