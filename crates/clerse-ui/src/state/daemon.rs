@@ -1978,6 +1978,7 @@ impl Model {
             Event::ContextUsage { .. }
             | Event::SavedPromptsUpdated { .. }
             | Event::ChatInboxUpdated { .. }
+            | Event::CopiesUpdated(_)
             | Event::SchedulesUpdated { .. }
             | Event::ChatRemoteControlUpdated { .. } => {}
             Event::ChatReposUpdated { chat } => self.repos_changed(chat),

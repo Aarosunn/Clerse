@@ -506,6 +506,7 @@ impl Model {
             | Call::ChatGetMode { .. }
             | Call::ChatGetRemoteControl { .. }
             | Call::ProjectFiles { .. }
+            | Call::CopyList { .. }
             | Call::SessionList { .. }
             | Call::SessionLine { .. }
             | Call::SessionElsewhere { .. }

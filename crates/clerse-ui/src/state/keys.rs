@@ -449,6 +449,7 @@ impl Model {
                 | Call::ChatUnwipe { .. }
                 | Call::WipeList { .. }
                 | Call::ProjectFiles { .. }
+                | Call::CopyList { .. }
                 | Call::SessionList { .. }
                 | Call::SessionOpen { .. }
                 | Call::SessionLine { .. }

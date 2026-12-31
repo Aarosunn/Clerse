@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use tokio::task::JoinHandle;
 
-pub(super) mod git;
+pub(in crate::features) mod git;
 
 const GIT_LIMIT: Duration = Duration::from_secs(3);
 const MOST_PATHS: usize = 5000;

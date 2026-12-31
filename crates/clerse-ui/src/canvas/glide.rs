@@ -3,7 +3,7 @@ use gpui::{Context, Pixels, Point, Window, point};
 use crate::app::chrome;
 use crate::app::workbench::{Workbench, glide_ms};
 use crate::canvas::camera::{self, Ease, Glide, zoom_snap};
-use crate::canvas::fit;
+use crate::canvas::fit::{self, FitZoom};
 use crate::canvas::paint::{Camera, GRID_PHASE, picture_zoom, quantize_zoom, size_f};
 use crate::canvas::placement;
 use crate::canvas::scene::Rect;
@@ -131,14 +131,14 @@ impl Workbench {
     }
 
     pub(crate) fn fit_section(&mut self, c: Rect, cx: &mut Context<Self>) {
-        let Some((frame, keep)) = self.section_fit.take() else {
+        let Some(fit) = self.section_fit.take() else {
             return;
         };
         if !self.on_canvas() || self.scene.is_expanded() || self.win_hold.is_some() {
             return;
         }
         let glide = (clerse_theme::motion::CAM_FIT.ms, Ease::Glide);
-        self.fit_frame(frame, keep, glide, c, cx);
+        self.fit_frame(fit.frame, fit.zoom, glide, c, cx);
     }
 
     pub(crate) fn fit_chat_gone_to(&mut self, c: Rect, cx: &mut Context<Self>) {
@@ -148,25 +148,34 @@ impl Workbench {
         let there = self.scene.selected == Some(win) && !self.scene.is_expanded();
         if let Some(frame) = self.selected_section().filter(|_| there) {
             let glide = (clerse_theme::motion::CHAT_SWAP.ms, Ease::CubicInOut);
-            self.fit_frame(frame, true, glide, c, cx);
+            self.fit_frame(frame, FitZoom::KeepsReadable, glide, c, cx);
+        }
+    }
+
+    pub(crate) fn go_to_selected_if_hardly_seen(&mut self) {
+        let sel = self.scene.selected;
+        let chosen = (self.scene.windows.iter()).find(|w| Some(w.id) == sel);
+        if let (Some(w), Some(c)) = (chosen, self.last_canvas)
+            && placement::hardly_seen(self.at_home(w.section, w.rect), self.resting_camera(), c)
+        {
+            self.goes_to = sel;
         }
     }
 
     fn fit_frame(
         &mut self,
         frame: Rect,
-        keep: bool,
+        zoom: FitZoom,
         (ms, ease): (u64, Ease),
         c: Rect,
         cx: &mut Context<Self>,
     ) {
         let around = camera::chat_fit_box(frame);
         let held = self.glide.map_or(self.camera.zoom, |g| g.to.1);
-        let new = self.new_chat_at.take() == Some(frame);
-        let (pan, zoom) = match self.live_mut() {
-            Some(l) if new => l.follow.start(frame, c, Some(held)),
-            _ if keep => camera::cam_fit_keep(around, c, held),
-            _ => camera::cam_fit(around, c),
+        let (pan, zoom) = match (zoom, self.live_mut()) {
+            (FitZoom::StartsChat, Some(l)) => l.follow.start(frame, c, Some(held)),
+            (FitZoom::ShowsAll, _) => camera::cam_fit(around, c),
+            _ => camera::cam_fit_keep(around, c, held),
         };
         let chosen = (self.scene.windows.iter()).find(|w| Some(w.id) == self.scene.selected);
         let pan = chosen.map_or(pan, |w| {

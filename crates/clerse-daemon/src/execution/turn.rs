@@ -16,14 +16,14 @@ use crate::features::folder;
 use crate::features::plan::PlanNote;
 use crate::features::shells::Running;
 use crate::features::spawned::{Calls, Spawned};
-use crate::features::{changed, chat, remote, reports, same_folder, session_name, views};
+use crate::features::{changed, chat, copies, remote, reports, same_folder, session_name, views};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentStatus, AttachmentId, AttachmentKind, EndReason, Event, LeftOutView, Node, NodeId,
     NodeStatus, PermissionMode, ProjectId, RemoteControl, SessionNote, ViewId,
 };
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -95,6 +95,7 @@ pub(in crate::execution) struct Turn {
     pub(in crate::execution) spawned: Option<Spawned>,
     pub(in crate::execution) changes: Option<changed::Watch>,
     pub(in crate::execution) found: Option<changed::Found>,
+    pub(in crate::execution) worked_in: BTreeSet<PathBuf>,
 }
 
 enum Then {
@@ -159,12 +160,14 @@ impl Turn {
     async fn tell_changes(mut self) {
         let (app, node, found) = (self.app.clone(), self.node.id, self.found.take());
         let (by, folder) = (self.chats_reply(), self.setup.cwd().to_path_buf());
+        let (project, worked_in) = (self.project_id, std::mem::take(&mut self.worked_in));
         drop(self);
         let unnamed = changed::tell(&app, node, found).await;
         if let Some(files) = unnamed.filter(|files| !files.shared) {
             let paths = files.paths.iter().map(Path::new);
             same_folder::edited(&app, by, &folder, paths);
         }
+        copies::after_reply(&app, project, &folder, worked_in).await;
     }
 
     async fn run_turn(&mut self, origin: Origin, mut prompt: Prompt) {
