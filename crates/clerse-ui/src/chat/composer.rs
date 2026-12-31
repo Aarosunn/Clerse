@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::time::Duration;
 
 use clerse_protocol::{
@@ -54,6 +55,7 @@ pub struct SentHistory {
     cursor: Option<usize>,
     draft: String,
     pub(crate) draft_is_picked: bool,
+    draft_is_of_erased: bool,
 }
 
 impl SentHistory {
@@ -78,7 +80,36 @@ impl SentHistory {
     pub fn reset(&mut self) {
         self.cursor = None;
         self.draft.clear();
-        self.draft_is_picked = false;
+        (self.draft_is_picked, self.draft_is_of_erased) = (false, false);
+    }
+
+    pub(crate) fn erases_draft(&mut self) {
+        self.draft_is_of_erased = self.is_walking();
+    }
+
+    pub(crate) fn drop_erased_draft(&mut self) {
+        if std::mem::take(&mut self.draft_is_of_erased) {
+            self.draft.clear();
+        }
+    }
+
+    pub(crate) fn forget(&mut self, gone: &HashSet<String>, in_box: &str) -> Option<String> {
+        let goes = |text: &String| gone.contains(text);
+        let shown = self.cursor.map(|i| {
+            let before = self.sent[..i].iter().filter(|text| !goes(text));
+            (goes(&self.sent[i]), before.count())
+        });
+        let left = match self.cursor {
+            Some(i) if self.sent[i] == in_box => self.draft.clone(),
+            _ => self.typed(in_box),
+        };
+        self.sent.retain(|text| !goes(text));
+        let (went, at) = shown?;
+        self.cursor = Some(at);
+        went.then(|| {
+            self.reset();
+            left
+        })
     }
 
     pub fn push(&mut self, text: impl Into<String>) {
@@ -483,7 +514,7 @@ impl Workbench {
             {
                 self.say_send_first(cx);
             }
-            Outcome::Native(Native::Wipe) if self.writes_to_empty_chat() => {
+            Outcome::Native(Native::Wipe | Native::WipeNow) if self.writes_to_empty_chat() => {
                 self.say_send_first(cx);
             }
             Outcome::Native(n) => {
@@ -596,10 +627,14 @@ impl Workbench {
                     });
                 }
             }
-            Native::Wipe => {
+            Native::Wipe | Native::WipeNow => {
+                if n == Native::WipeNow {
+                    self.sent_history(self.composer_win).erases_draft();
+                }
                 if let Some((line, _)) = self.composer_now() {
                     self.with_live(window, cx, |l| {
-                        let calls = l.model.wipe(l.win_of_line(line) as NodeId);
+                        let now = n == Native::WipeNow;
+                        let calls = l.model.wipe(l.win_of_line(line) as NodeId, now);
                         l.send_all(calls);
                     });
                 }
@@ -918,8 +953,10 @@ impl Workbench {
             while let Some(mut dropped) = reading.next_drop() {
                 let mut missed = vec![];
                 while let Some(file) = dropped.files.next().await {
-                    let done =
-                        this.update_in(cx, |t, w, cx| t.attach_read(reading.to(), file, w, cx))?;
+                    let done = this.update_in(cx, |t, w, cx| match t.still_reads(&reading) {
+                        true => t.attach_read(reading.to(), file, w, cx),
+                        false => Ok(()),
+                    })?;
                     missed.extend(done.err());
                 }
                 this.update_in(cx, |t, w, cx| {

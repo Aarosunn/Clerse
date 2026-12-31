@@ -39,6 +39,7 @@ impl Model {
         ];
         calls.extend(self.start_call());
         calls.extend(self.folder_asks_again());
+        calls.extend(self.checks_again());
         if self.view == View::Menu {
             calls.push(Call::CollectionList {});
             calls.push(Call::SettingsGet {
@@ -733,10 +734,8 @@ impl Model {
         if first {
             self.activity.remove(&project_id);
         }
-        let listed: HashSet<NodeId> = match self.again.is_empty() {
-            true => HashSet::new(),
-            false => nodes.iter().map(|n| n.id).collect(),
-        };
+        let listed: HashSet<NodeId> = nodes.iter().map(|n| n.id).collect();
+        self.nodes_go(Some(project_id), |n| !listed.contains(&n.id));
         let listed = |of: &Of| matches!(of, Of::Chat(id, _) if listed.contains(id));
         if Some(project_id) != self.project {
             self.menu_nodes.insert(project_id, nodes);
@@ -837,6 +836,9 @@ impl Model {
         }
         if matches!(call, Call::CanvasGet { .. }) {
             self.read_for_wipe(call);
+        }
+        if result.is_err() && matches!(call, Call::WipeList {}) {
+            self.wipes_tell_nothing();
         }
         if let Err(e) = &result
             && self.wipe_refused(call, e)
@@ -1178,7 +1180,11 @@ impl Model {
                 self.list_nodes(*project_id, parse(value).unwrap_or_default())
             }
             Call::AsideList { project_id } if Some(*project_id) == self.project => {
-                self.asides = parse(value).unwrap_or_default();
+                self.asides = vec![];
+                for a in parse::<Vec<Aside>>(value).unwrap_or_default() {
+                    self.aside_seen(&a);
+                    self.asides.push(a);
+                }
                 self.settle_lost_asks();
                 self.formula_fixes_listed(*project_id);
                 vec![]
@@ -1490,7 +1496,10 @@ impl Model {
             Call::WipeList {} => {
                 match parse(value) {
                     Some(all) => self.wipes_listed(all),
-                    None => self.unread(call),
+                    None => {
+                        self.wipes_tell_nothing();
+                        self.unread(call);
+                    }
                 }
                 vec![]
             }
@@ -2016,7 +2025,7 @@ impl Model {
                 self.activity.insert(project_id, running_since);
             }
             Event::AsideDeleted { aside_id } => self.asides.retain(|a| a.id != aside_id),
-            Event::NodeDeleted { node_id } => self.drop_subtree(node_id),
+            Event::NodeDeleted { node_id } => self.node_deleted(node_id),
             Event::ViewUpdated { view } => {
                 if !self.placed_since(&view) {
                     self.upsert_view(view);

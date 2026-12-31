@@ -358,6 +358,7 @@ impl Model {
     }
 
     pub(super) fn list_views(&mut self, views: Vec<View>) {
+        views.iter().for_each(|v| self.card_seen(v));
         self.views = views;
         self.docked_cards_listed();
         let ours: Vec<ViewId> = self.unsaved.keys().copied().collect();

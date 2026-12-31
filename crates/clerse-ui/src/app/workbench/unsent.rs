@@ -16,6 +16,7 @@ use crate::chat::attach;
 use crate::chat::queue::{Held, Message, Until};
 use crate::chat::slash::sessions::bare_wipe;
 use crate::state::BtwMode;
+use crate::state::erase::Parts;
 use crate::state::unsent::{Made, Of, Unsent, What};
 
 const QUEUE_IS_BACK: &str = "a queued message is back in its text box: the reply it waited for ended while Clerse was closed";
@@ -95,12 +96,18 @@ impl Workbench {
                 {
                     l.model.status = "what you typed is saved again".into();
                 }
+                if let Some(l) = self.live_mut() {
+                    l.model.typed_is_gone();
+                }
             }
         }
         cx.notify();
     }
 
     fn say_not_saved(&mut self, why: &str) {
+        if self.live_ref().is_some_and(|l| l.model.says_erased()) {
+            return;
+        }
         let next = match self.kept.told_at_end {
             true => "close Clerse again to lose it",
             false => "it is tried again",
@@ -177,6 +184,126 @@ impl Workbench {
         }
         self.keep_now(cx);
         self.kept.keeper.as_ref().map_or(Ok(()), Keeper::done)
+    }
+
+    pub(super) fn forget_erased(&mut self, cx: &mut Context<Self>) {
+        let erased = self.live_mut().map(|l| l.model.take_erased());
+        for gone in erased.unwrap_or_default() {
+            if let Err(why) = self.forget_typed(&gone, cx)
+                && let Some(l) = self.live_mut()
+            {
+                l.model.typed_stays(&gone, &why);
+            }
+        }
+    }
+
+    pub(super) fn forget_typed(
+        &mut self,
+        gone: &Parts,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let of = |node: NodeId| gone.has(node);
+        let of_win = |win: WinId| gone.has_window(win);
+        self.forget_editors(gone, cx);
+        self.forget_box(gone, cx);
+        self.queue.forget(|win, held| of_win(win) || of(held.node));
+        self.btw
+            .forget(|on| matches!(on, AskOn::Chat(win) if of_win(win)), cx);
+        let kept = &mut self.kept;
+        for texts in [
+            &mut kept.waiting,
+            &mut kept.edits,
+            &mut kept.abouts,
+            &mut kept.steps,
+        ] {
+            texts.retain(|u| !gone.has_text(u));
+        }
+        kept.late.retain(|late| !of_win(late.line));
+        kept.places.retain(|node, _| !of(*node));
+        kept.btw.take_if(|win| of_win(*win));
+        self.keep_now(cx);
+        self.kept.keeper.as_ref().map_or(Ok(()), Keeper::done)
+    }
+
+    fn forget_editors(&mut self, gone: &Parts, cx: &mut Context<Self>) {
+        let of = |node: NodeId| gone.has(node);
+        self.msg_edit.take_if(|edit| of(edit.node()));
+        for left in self.left.values_mut() {
+            left.edit.take_if(|edit| of(edit.node()));
+        }
+        let root_of = |win| match self.live_ref()?.title_key.get(&win)? {
+            crate::derive::TitleKey::Chat(root) => Some(*root),
+            _ => None,
+        };
+        let about = self.about_edit.as_ref().and_then(|e| root_of(e.win()));
+        if about.is_some_and(of) {
+            self.about_edit = None;
+        }
+        self.renaming.take_if(|field| field.chat().is_some_and(of));
+        self.perm_reply.take_if(|reply| of(reply.node));
+        if self.describing.chat_in_box().is_some_and(of) {
+            self.cancel_description(cx);
+        }
+        self.describing.forget_half_typed(of);
+        if let Some(l) = self.live_mut()
+            && l.model.resend.take_if(|node| of(*node)).is_some()
+        {
+            self.fill_box(String::new(), cx);
+        }
+    }
+
+    fn forget_box(&mut self, gone: &Parts, cx: &mut Context<Self>) {
+        let of_win = |win: WinId| gone.has_window(win);
+        self.stop_reading_for(of_win);
+        let in_box = self.composer_win.is_some_and(of_win);
+        if in_box {
+            self.typed_when_cleared = None;
+            if let Some(l) = self.live_mut() {
+                l.model.attachments.clear();
+            }
+        }
+        let shown = self.history_key(self.composer_win);
+        let own = self.history_key(Some(gone.head as WinId));
+        if let Some(history) = self.history.get_mut(&own).filter(|_| gone.typed_here) {
+            history.drop_erased_draft();
+        }
+        let text = self.input.read(cx).text().to_owned();
+        let mut drafts = vec![];
+        for (chat, history) in &mut self.history {
+            let draft = history.forget(&gone.sent, &text);
+            drafts.extend(draft.filter(|_| *chat == shown));
+        }
+        if let Some(draft) = drafts.pop() {
+            self.fill_box(draft, cx);
+        }
+        if !gone.typed_here {
+            self.wipe_picked.retain(|win| !of_win(*win));
+            self.drafts.retain(|win, _| !of_win(*win));
+            if in_box {
+                self.end_walk();
+                self.fill_box(String::new(), cx);
+            }
+            return;
+        }
+        for (_, draft) in self.drafts.iter_mut().filter(|(win, _)| of_win(**win)) {
+            draft.files.clear();
+        }
+        if (self.live_ref()).is_none_or(|l| l.model.heir_is_known(gone)) {
+            return;
+        }
+        let mut words = Message::whole(
+            (self.drafts.extract_if(|win, _| of_win(*win)))
+                .map(|(_, draft)| draft)
+                .collect(),
+        );
+        if in_box {
+            words.push_front(self.take_message_from_walk(cx).as_str().into());
+            self.fill_box(String::new(), cx);
+        }
+        if !words.is_empty() {
+            let left = self.left.entry(gone.project).or_default();
+            left.new_chat.push_front(words);
+        }
     }
 
     pub(crate) fn unsent(&mut self, cx: &App) -> Vec<Unsent> {

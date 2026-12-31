@@ -1044,6 +1044,7 @@ impl Model {
 
     pub(super) fn upsert_view(&mut self, v: clerse_protocol::View) {
         let v = self.with_ours(v);
+        self.card_seen(&v);
         if Some(v.project_id) != self.project {
             self.card_left_changed(v);
             return;
@@ -1058,11 +1059,10 @@ impl Model {
         }
     }
 
-    pub(super) fn drop_subtree(&mut self, id: NodeId) {
+    pub(super) fn subtree(&self, id: NodeId) -> BTreeSet<NodeId> {
         let Some(i) = self.index_of(id) else {
-            return;
+            return BTreeSet::new();
         };
-        let up = self.nodes[i].toward_chat();
         let mut gone: BTreeSet<NodeId> =
             (crate::derive::attempts_of(&self.nodes, id).into_iter()).collect();
         for n in &self.nodes[i..] {
@@ -1070,6 +1070,15 @@ impl Model {
                 gone.insert(n.id);
             }
         }
+        gone
+    }
+
+    pub(super) fn drop_subtree(&mut self, id: NodeId) {
+        let Some(i) = self.index_of(id) else {
+            return;
+        };
+        let up = self.nodes[i].toward_chat();
+        let gone = self.subtree(id);
         self.nodes.retain(|n| !gone.contains(&n.id));
         self.reorder();
         self.plans.retain(|k, _| !gone.contains(k));
@@ -1082,6 +1091,7 @@ impl Model {
     }
 
     pub(super) fn upsert_aside(&mut self, a: Aside) {
+        self.aside_seen(&a);
         match self.asides.iter_mut().find(|x| x.id == a.id) {
             Some(x) => *x = a,
             None => {

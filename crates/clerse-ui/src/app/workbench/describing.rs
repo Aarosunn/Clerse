@@ -26,6 +26,10 @@ impl Describing {
         }
     }
 
+    pub(super) fn forget_half_typed(&mut self, of: impl Fn(NodeId) -> bool) {
+        self.half_typed.retain(|chat, _| !of(*chat));
+    }
+
     pub(crate) fn half_typed(&self) -> &HashMap<NodeId, String> {
         &self.half_typed
     }
@@ -97,7 +101,7 @@ impl Workbench {
         }
     }
 
-    fn fill_box(&mut self, text: String, cx: &mut Context<Self>) {
+    pub(super) fn fill_box(&mut self, text: String, cx: &mut Context<Self>) {
         self.input.update(cx, |i, cx| {
             i.fill(text);
             cx.notify();

@@ -168,6 +168,11 @@ impl SlashMenu {
             true => (self.cursor.unwrap_or(0)).min(shown.len().saturating_sub(1)),
             false => 0,
         };
+        let erases = |s: &Shown| s.row.kind == RowKind::Native(Native::WipeNow);
+        let cursor = match shown.get(cursor).is_some_and(erases) && !same_query {
+            true => 0,
+            false => cursor,
+        };
         let stays = same_query && self.cursor == Some(cursor);
         self.cursor = Some(cursor);
         self.kind = Some(q.kind);
@@ -587,6 +592,12 @@ impl SlashMenu {
         let Some(s) = self.shown.get(i).filter(|_| self.is_open()) else {
             return Outcome::Handled;
         };
+        if s.row.kind == RowKind::Native(Native::WipeNow)
+            && text.split_whitespace().nth(1).is_some()
+        {
+            self.say(WIPE_NOW_TAKES_NO_WORDS.into());
+            return Outcome::Handled;
+        }
         let label = s.label.clone();
         let caret = self.seen.as_ref().map_or(text.len(), |(_, c)| *c);
         let rest = text.get(caret..).unwrap_or("");
