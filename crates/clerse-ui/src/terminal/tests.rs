@@ -71,7 +71,9 @@ fn all_kinds_of_colours_come_through_and_can_be_swapped() {
         ground,
         ..TerminalPiece::new(0, 1, "x")
     };
-    let (red, cube, grey, rgb) = (TERMINAL_COLOURS[1], 0xFF8700, 0x080808, 0x010203);
+    let mixed = |r, g, b| u32::from_be_bytes([0, r, g, b]);
+    let (cube, grey, rgb) = (mixed(255, 135, 0), mixed(8, 8, 8), mixed(1, 2, 3));
+    let red = TERMINAL_COLOURS[1];
     for (codes, expected) in [
         ("38;5;208;48;5;232", with(cube, Some(grey))),
         ("38;2;1;2;3;41", with(rgb, Some(red))),
