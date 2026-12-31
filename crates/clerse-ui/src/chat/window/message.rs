@@ -161,6 +161,12 @@ impl ThreadWindow {
         })
     }
 
+    pub(super) fn draws_blocks(&self, i: usize) -> bool {
+        let hidden = self.reply_meta.get(i).is_some_and(|m| m.hidden);
+        let editing = self.msg_edit.as_ref().is_some_and(|(at, _, _)| *at == i);
+        !hidden && !editing
+    }
+
     pub(super) fn item(
         &self,
         items: &[Item],
@@ -174,6 +180,7 @@ impl ThreadWindow {
         let after_reply = i > 0 && matches!(items[i - 1], Item::Assistant { .. });
         let (id, row_key, agent) = (self.win.id, self.row(i), self.shown_agent());
         let size = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
+        let meta = self.reply_meta.get(i).copied().unwrap_or_default();
         let content: AnyElement = match it {
             Item::User {
                 blocks,
@@ -241,15 +248,9 @@ impl ThreadWindow {
                     bubble
                 }
             }
-            Item::Assistant {
-                blocks,
-                after,
-                streaming,
-                fixes,
-                ..
-            } => {
-                let meta = self.reply_meta.get(i).copied().unwrap_or_default();
-                if meta.hidden {
+            Item::Assistant { .. } if !self.draws_blocks(i) => match self.msg_editor(i, size) {
+                Some(editor) if !meta.hidden => editor,
+                _ => {
                     let on = self.on_event.clone();
                     let after_bubble = i > 0 && matches!(items[i - 1], Item::User { .. });
                     return ui::hidden_reply_line(i, after_bubble, agent, move |w, cx| {
@@ -262,25 +263,29 @@ impl ThreadWindow {
                     })
                     .into_any_element();
                 }
-                if let Some(ed) = self.msg_editor(i, size) {
-                    ed
-                } else {
-                    let mut md_el =
-                        ui::markdown_shared(blocks.clone(), size)
-                            .agent(agent)
-                            .fade(self.fade_of(i))
-                            .kept(column.unwrap_or(self.body_width()))
-                            .growing(*streaming)
-                            .figures((self.draws_figures).then(|| {
-                                crate::figures::of_row(&self.figures, row_key, *streaming)
-                            }))
-                            .formulas(self.formula_buttons(row_key, fixes.as_ref()))
-                            .id(("md", i));
-                    if let Some(m) = md {
-                        md_el = md_el.span(m.span).on_block_height(m.seen);
-                    }
-                    self.reply_after(md_el, after, meta, i, big)
+            },
+            Item::Assistant {
+                blocks,
+                after,
+                streaming,
+                fixes,
+                ..
+            } => {
+                let mut md_el = ui::markdown_shared(blocks.clone(), size)
+                    .agent(agent)
+                    .fade(self.fade_of(i))
+                    .kept(column.unwrap_or(self.body_width()))
+                    .growing(*streaming)
+                    .figures(
+                        (self.draws_figures)
+                            .then(|| crate::figures::of_row(&self.figures, row_key, *streaming)),
+                    )
+                    .formulas(self.formula_buttons(row_key, fixes.as_ref()))
+                    .id(("md", i));
+                if let Some(m) = md {
+                    md_el = md_el.span(m.span).on_block_height(m.seen);
                 }
+                self.reply_after(md_el, after, meta, i, big)
             }
             Item::Tool(_)
             | Item::ToolGroup(_)
