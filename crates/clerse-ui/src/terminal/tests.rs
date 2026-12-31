@@ -237,6 +237,8 @@ fn twelve_more_lines_are_twelve_new_ones_and_the_view_stays() {
 
     card.scroll(-1);
     assert_eq!(card.new_lines(), Some(12));
+    let one_up = ["line 30", "line 31", "line 32", "line 33"];
+    assert_eq!(texts(&card), one_up);
     card.scroll_to_end();
     assert_eq!(card.new_lines(), None);
     let end = ["line 48", "line 49", "line 50", "line 51"];
