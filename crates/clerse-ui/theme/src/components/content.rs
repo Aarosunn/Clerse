@@ -1,11 +1,11 @@
-use super::link::LinksAt;
 use super::md_table::TextWidth;
+use super::over_words::OverWords;
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, TextRun,
-    Window, div, prelude::FluentBuilder,
+    AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, RenderOnce, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    StyledText, TextRun, Window, div, prelude::FluentBuilder,
 };
 
 /// A gpui `TextRun` has no font size: inline code is drawn at the size of the text around it.
@@ -217,11 +217,17 @@ impl RenderOnce for Prose {
             );
         }
         let on_press = cx.try_global::<OnLinkPress>().filter(|_| !links.is_empty());
-        let links = on_press.map(|on| LinksAt {
-            layout: layout.clone(),
-            links,
-            on_press: on.clone(),
-            drawn: vec![],
+        let links = on_press.map(|on| {
+            let on = on.clone();
+            let (places, addresses): (Vec<_>, Vec<_>) = links.into_iter().unzip();
+            OverWords::new(layout.clone(), places, move |i, row, place| {
+                let (on, address) = (on.clone(), addresses[i].clone());
+                place
+                    .debug_selector(move || format!("md-link-{i}-{row}"))
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| on.0(address.clone(), cx))
+                    .into_any_element()
+            })
         });
         let size = self.size;
         let trail = trail.map(|el| TrailAt {
