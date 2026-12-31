@@ -55,6 +55,7 @@ impl Workbench {
                 || l.model.mode == Mode::Modal
                     && !l.model.help
                     && key != "ctrl-c"
+                    && !(in_box && key == "escape")
                     && !to_text
                     && (held || l.guard_blocks())
         };
