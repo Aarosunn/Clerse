@@ -18,6 +18,21 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let taken = self.key_taken(key, held, window, cx);
+        if !taken && let Some(l) = self.live_mut() {
+            l.swallow(key);
+            cx.notify();
+        }
+        taken
+    }
+
+    fn key_taken(
+        &mut self,
+        key: &str,
+        held: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.adopt_focus(window, cx);
         let in_box = self.input.read(cx).focus.is_focused(window);
         let Some(l) = self.live_mut() else {
@@ -32,6 +47,7 @@ impl Workbench {
         } else {
             let digit = key.len() == 1 && key.as_bytes()[0].is_ascii_digit();
             let to_text = !held
+                && l.guard.lets_into_the_box()
                 && l.model
                     .front()
                     .is_some_and(|r| key == "i" || key == "enter" && !crate::state::is_question(r));
@@ -48,7 +64,6 @@ impl Workbench {
             if !menu && decision {
                 l.model.status = JUST_CAME.into();
                 l.dirty = true;
-                cx.notify();
             }
             return false;
         }
@@ -68,8 +83,6 @@ impl Workbench {
             && l.ui.folded_chats.remove(&(*chat as NodeId))
         {
             l.dirty = true;
-            l.restart_guard();
-            cx.notify();
             return false;
         }
         if menu {
@@ -111,7 +124,11 @@ impl Workbench {
             && l.model.mode == Mode::Modal
             && (l.model.selected != shown || in_path)
         {
-            l.restart_guard();
+            if menu || in_path || answers {
+                l.restart_guard();
+            } else {
+                l.swallow(key);
+            }
         }
         true
     }
@@ -186,10 +203,8 @@ impl Workbench {
         };
         if let Some(l) = self.live_mut() {
             l.model.status = status.into();
-            l.restart_guard();
             l.dirty = true;
         }
-        cx.notify();
         false
     }
 
@@ -205,9 +220,10 @@ impl Workbench {
         window: &Window,
         cx: &App,
     ) {
-        let Some(mut r) = (self.scene.windows.iter().find(|w| w.id == win)).map(|w| w.rect) else {
+        let Some(w) = self.scene.windows.iter().find(|w| w.id == win) else {
             return;
         };
+        let (section, mut r) = (w.section, w.rect);
         let cam = self.target_camera();
         let (beside, above) = crate::canvas::camera::REVEAL_SPARE;
         let fits = r.w * cam.zoom + beside <= canvas.w && r.h * cam.zoom + above <= canvas.h;
@@ -227,7 +243,7 @@ impl Workbench {
                 h: f32::from(at.size.height) / drawn.zoom,
             };
         }
-        self.bring_into_view(r, canvas);
+        self.bring_into_view(self.at_rest(section, r), canvas);
     }
 
     pub(crate) fn bring_into_view(
@@ -559,14 +575,16 @@ impl Workbench {
         {
             cx.stop_propagation();
             l.sync_guard();
-            if e.is_held || l.guard_blocks() {
+            let blocked = e.is_held || l.guard_blocks();
+            if blocked {
                 l.model.status = JUST_CAME.into();
-                l.restart_guard();
                 l.dirty = true;
-                return cx.notify();
             }
-            if self.card_ready(window, cx) {
+            if !blocked && self.card_ready(window, cx) {
                 self.start_perm_reply(None, window, cx);
+            } else if let Some(l) = self.live_mut() {
+                l.swallow(&key);
+                cx.notify();
             }
             return;
         }
@@ -602,12 +620,7 @@ impl Workbench {
         if self.on_canvas() && matches!(key.as_str(), "enter" | "i") {
             cx.stop_propagation();
         }
-        if !self.model_key(&key, e.is_held, window, cx)
-            && let Some(l) = self.live_mut()
-        {
-            l.restart_guard();
-            cx.notify();
-        }
+        self.model_key(&key, e.is_held, window, cx);
     }
 
     fn modal_key(
