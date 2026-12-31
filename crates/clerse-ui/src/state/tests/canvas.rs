@@ -428,6 +428,9 @@ fn the_line_of_a_chat_that_left_goes_when_it_comes_back() {
 const BRANCH_LEFT: &str =
     "\"Fix the login\" left the canvas. It is under Closed, behind the chat's name.";
 
+const DOCS_LEFT: &str =
+    "\"Write the docs\" left the canvas. It is under Closed, behind the chat's name.";
+
 fn five_chats_with_branches() -> Model {
     let mut m = five_chats();
     m.upsert(node(11, Some(1), Role::Assistant));
@@ -497,6 +500,9 @@ fn a_branch_that_finds_a_place_is_no_news_and_neither_is_closing_it_later() {
     leaves(&mut m, 12);
     m.apply(stand(&[1, 2, 3, 4]));
     assert_eq!(m.status, "", "the user closed it");
+    cut_loose(&mut m, 14, true);
+    m.apply(stand(&[1, 2, 3, 4]));
+    assert_eq!(m.status, DOCS_LEFT, "only the one that leaves now");
 }
 
 #[test]
@@ -507,6 +513,9 @@ fn a_branch_that_no_window_showed_did_not_leave() {
     cut_loose(&mut m, 12, true);
     m.apply(stand(&[1, 2, 3, 4, 5]));
     assert_eq!(m.status, "", "it was minimised");
+    cut_loose(&mut m, 14, true);
+    m.apply(stand(&[1, 2, 3, 4, 5]));
+    assert_eq!(m.status, DOCS_LEFT, "only the one that leaves now");
 
     let mut m = five_chats_with_branches();
     leaves(&mut m, 1);
@@ -515,6 +524,11 @@ fn a_branch_that_no_window_showed_did_not_leave() {
     cut_loose(&mut m, 12, true);
     m.apply(stand(&[2, 3, 4, 5]));
     assert_eq!(m.status, "", "its chat was closed");
+    m.upsert(named(1, "Chat 1"));
+    m.apply(stand(&[1, 2, 3, 4, 5]));
+    cut_loose(&mut m, 14, true);
+    m.apply(stand(&[1, 2, 3, 4, 5]));
+    assert_eq!(m.status, DOCS_LEFT, "only the one that leaves now");
 }
 
 #[test]
@@ -528,6 +542,9 @@ fn a_branch_cut_loose_before_the_connection_broke_is_no_news_after_it() {
     m.apply(stand(&[1, 2, 3, 4, 5]));
     m.apply(stand(&[1, 2, 3, 4, 5]));
     assert_eq!(m.status, "");
+    cut_loose(&mut m, 14, true);
+    m.apply(stand(&[1, 2, 3, 4, 5]));
+    assert_eq!(m.status, DOCS_LEFT, "only the one that leaves now");
 }
 
 #[test]
@@ -537,6 +554,10 @@ fn an_error_stays_when_a_branch_leaves() {
     cut_loose(&mut m, 12, true);
     m.apply(stand(&[1, 2, 3, 4, 5]));
     assert_eq!(m.status, "it broke");
+    m.status.clear();
+    cut_loose(&mut m, 14, true);
+    m.apply(stand(&[1, 2, 3, 4, 5]));
+    assert_eq!(m.status, DOCS_LEFT, "only the one that leaves now");
 }
 
 const SEVEN_CLOSED: &str = "7 more chats are under Closed, behind the chat's name.";
