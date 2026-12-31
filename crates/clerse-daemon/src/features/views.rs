@@ -12,6 +12,9 @@ use clerse_protocol::{
 };
 use std::collections::{HashMap, HashSet};
 
+mod reads;
+use reads::{is_whole_file, last_read_in};
+
 const MAX_TITLE: usize = 200;
 
 fn check_node(app: &App, project: ProjectId, id: NodeId) -> Result<(), RpcError> {
@@ -363,6 +366,10 @@ pub(crate) fn linked_context(
         for view in left_out.remove(&s.id).unwrap_or_default() {
             sent.entry(view).or_insert(None);
         }
+        let read_here = |v: &&View| v.item.kind == ViewKind::File && v.item.node_id == Some(s.id);
+        for v in views.iter().filter(read_here) {
+            sent.entry(v.id).or_insert(None);
+        }
         if s.role != Role::User || !answered(i) {
             continue;
         }
@@ -459,13 +466,34 @@ fn name_of(v: &View) -> String {
     }
 }
 
+fn has_text_of_its_own(t: &ViewItem) -> bool {
+    match t.kind {
+        ViewKind::Figure => true,
+        ViewKind::File => t.text.is_some(),
+        _ => false,
+    }
+}
+
 fn is_as_written(app: &App, v: &View, chain: &[Step]) -> Result<bool, RpcError> {
     let made_at = (v.item.node_id).filter(|n| chain.iter().any(|step| step.id == *n));
-    let Some(made_at) = made_at.filter(|_| v.item.kind == ViewKind::Figure) else {
+    let Some(made_at) = made_at.filter(|_| has_text_of_its_own(&v.item)) else {
         return Ok(false);
     };
-    let reply = app.store.get_node(made_at).map_err(internal)?;
-    Ok(reply.is_some_and(|r| v.item.is_as_written(&r.content)))
+    let Some(reply) = app.store.get_node(made_at).map_err(internal)? else {
+        return Ok(false);
+    };
+    if v.item.kind == ViewKind::Figure {
+        return Ok(v.item.is_as_written(&reply.content));
+    }
+    let (Some(text), Some(read)) = (&v.item.text, last_read_in(&reply.content, &v.item)) else {
+        return Ok(false);
+    };
+    let whole = match read.has_more {
+        true => app.store.output(made_at, &read.id).map_err(internal)?,
+        false => None,
+    };
+    let read = whole.map(|w| w.text).or_else(|| read.result.clone());
+    Ok(read.is_some_and(|read| is_whole_file(&read, text)))
 }
 
 fn render(
@@ -476,7 +504,7 @@ fn render(
 ) -> Result<Option<AttachmentInput>, RpcError> {
     let t = &v.item;
     let in_chain = |n: NodeId| chain.iter().any(|c| c.id == n);
-    if t.kind != ViewKind::Figure && t.node_id.is_some_and(in_chain) {
+    if !has_text_of_its_own(t) && t.node_id.is_some_and(in_chain) {
         return Ok(None);
     }
     if t.kind == ViewKind::Progress
