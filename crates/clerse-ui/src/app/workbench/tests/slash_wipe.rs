@@ -45,7 +45,7 @@ pub(super) fn branch(id: NodeId, docked: bool) -> Node {
     n
 }
 
-fn cut(id: NodeId, from: NodeId, closed: bool) -> Node {
+pub(super) fn cut(id: NodeId, from: NodeId, closed: bool) -> Node {
     let mut n = branch(id, false);
     n.parent_id = None;
     n.content.detached_from = Some(from);

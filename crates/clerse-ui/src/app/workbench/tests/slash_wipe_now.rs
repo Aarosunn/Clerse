@@ -1,7 +1,7 @@
 use super::clear::{later, tell};
 use super::slash_wipe::{
-    BUSY, Daemon, GET, above_the_box, answer, asked, branch, breaks, drawn, enter, family, heir,
-    line_in, list, on_model, queued, reads, reconnects, reply, stand, status, wipe, wiped_as,
+    BUSY, Daemon, GET, above_the_box, answer, asked, branch, breaks, cut, drawn, enter, family,
+    heir, line_in, list, on_model, queued, reads, reconnects, reply, stand, status, wipe, wiped_as,
 };
 use super::unsent::{Heard, finds, left, opens_with, select};
 use super::*;
@@ -453,10 +453,14 @@ fn deletes_of_each(wb: &Entity<Workbench>, cx: &mut VisualTestContext, how: Gone
     sent_all(wb, cx);
 }
 
-fn deletes_a_branch(wb: &Entity<Workbench>, cx: &mut VisualTestContext, how: Gone) {
+fn makes_branch_7(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     for node in [branch(7, false), reply(8, 7)] {
         tell(wb, cx, Event::NodeCreated { node });
     }
+}
+
+fn deletes_a_branch(wb: &Entity<Workbench>, cx: &mut VisualTestContext, how: Gone) {
+    makes_branch_7(wb, cx);
     let hide = |hidden| Call::ReplyUpdate {
         node_id: 8,
         hidden: Some(hidden),
@@ -497,21 +501,268 @@ fn steps_about_what_was_deleted_in_the_erased_chat_go_too(cx: &mut TestAppContex
     }
 }
 
+fn leaves_for(wb: &Entity<Workbench>, cx: &mut VisualTestContext, project_id: i64) {
+    let mut there = said(project_id * 10, None, Role::User, "elsewhere");
+    there.project_id = project_id;
+    opens_with(wb, cx, project_id, vec![there]);
+}
+
+const NODES: Call = Call::NodeList { project_id: 1 };
+
+fn answers_lists(wb: &Entity<Workbench>, cx: &mut VisualTestContext, now: &Daemon) {
+    loop {
+        let mut lists = sent_all(wb, cx);
+        lists.retain(|c| [NODES, Call::WipeList {}].contains(c));
+        if lists.is_empty() {
+            return;
+        }
+        for call in lists {
+            match call {
+                NODES => answer(wb, cx, &NODES, Ok(json!(now.nodes()))),
+                _ => answer(wb, cx, &call, now.says(&call)),
+            }
+        }
+    }
+}
+
+fn is_told_that_chat_1_is_erased(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    daemon: &Daemon,
+) -> Daemon {
+    let (after, event) = chat_1_erased(daemon);
+    tell(wb, cx, event);
+    let look = Call::ChatNodes { node_id: 1 };
+    answer(wb, cx, &look, after.says(&look));
+    sent_all(wb, cx);
+    list(wb, cx, &[]);
+    after
+}
+
+fn half_edits(wb: &Entity<Workbench>, cx: &mut VisualTestContext, node: NodeId) {
+    let text = "half an edit".to_owned();
+    finds(wb, cx, vec![at(node, What::Edit { reply: false, text })]);
+    assert_eq!(edits(wb, cx), [node]);
+}
+
+fn deletes_a_half_edited_branch(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    makes_branch_7(wb, cx);
+    half_edits(wb, cx, 7);
+    tell(wb, cx, Event::NodeDeleted { node_id: 7 });
+    assert_eq!(edits(wb, cx), [7]);
+}
+
+fn edits(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<NodeId> {
+    let mut all = left(wb, cx);
+    all.retain(|u| matches!(u.what, What::Edit { .. }));
+    nodes_of(&all)
+}
+
+fn opens_canvas_1(wb: &Entity<Workbench>, cx: &mut VisualTestContext, now: &Daemon) {
+    opens_with(wb, cx, 1, now.nodes());
+    answer(wb, cx, &GET, now.says(&GET));
+}
+
 #[gpui::test]
 fn steps_of_a_canvas_that_is_not_open_go_too(cx: &mut TestAppContext) {
+    for opened_meanwhile in [None, Some(1), Some(3)] {
+        let (wb, cx, daemon) = family(cx);
+        deletes_of_each(&wb, cx, Gone::Event);
+        deletes_a_branch(&wb, cx, Gone::Event);
+        leaves_for(&wb, cx, 2);
+        let after = is_told_that_chat_1_is_erased(&wb, cx, &daemon);
+        match opened_meanwhile {
+            Some(1) => opens_canvas_1(&wb, cx, &after),
+            Some(other) => leaves_for(&wb, cx, other),
+            None => {}
+        }
+        answers_lists(&wb, cx, &after);
+        opens_canvas_1(&wb, cx, &after);
+        only_the_other_chats_steps_are_left(&wb, cx, &format!("{opened_meanwhile:?}"));
+    }
+}
+
+#[gpui::test]
+fn an_edit_in_a_deleted_branch_of_a_closed_canvas_goes_too(cx: &mut TestAppContext) {
+    for opened_meanwhile in [None, Some(1), Some(3)] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("unsent");
+        let (wb, cx, daemon) = family(cx);
+        let _heard = Heard::keeping(&wb, cx, &root);
+        deletes_a_half_edited_branch(&wb, cx);
+        assert!(cx.simulate_close(), "it is on the disk");
+        assert!(on_disk(&root).contains("half an edit"));
+        leaves_for(&wb, cx, 2);
+        let after = is_told_that_chat_1_is_erased(&wb, cx, &daemon);
+        assert_eq!(edits(&wb, cx), [7], "nobody knows yet whether it is back");
+        match opened_meanwhile {
+            Some(1) => opens_canvas_1(&wb, cx, &after),
+            Some(other) => leaves_for(&wb, cx, other),
+            None => {}
+        }
+        answers_lists(&wb, cx, &after);
+        assert!(edits(&wb, cx).is_empty(), "{opened_meanwhile:?}");
+        assert!(!on_disk(&root).contains("half an edit"));
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fails {
+    Nodes,
+    Wipes,
+    ConnectionBeforeNodes,
+    ConnectionBeforeWipes,
+}
+
+#[gpui::test]
+fn deleted_text_waits_for_both_lists_of_a_closed_canvas(cx: &mut TestAppContext) {
+    for fails in [
+        Fails::Nodes,
+        Fails::Wipes,
+        Fails::ConnectionBeforeNodes,
+        Fails::ConnectionBeforeWipes,
+    ] {
+        let (wb, cx, daemon) = family(cx);
+        deletes_a_half_edited_branch(&wb, cx);
+        leaves_for(&wb, cx, 2);
+        let after = is_told_that_chat_1_is_erased(&wb, cx, &daemon);
+        let busy = || Err(RpcError::new(ErrorCode::Internal, "the database is busy"));
+        if fails == Fails::Nodes {
+            answer(&wb, cx, &NODES, busy());
+            answer(&wb, cx, &NODES, busy());
+            list(&wb, cx, &[]);
+        }
+        if [Fails::Wipes, Fails::ConnectionBeforeWipes].contains(&fails) {
+            answer(&wb, cx, &NODES, Ok(json!(after.nodes())));
+        }
+        if fails == Fails::Wipes {
+            answer(&wb, cx, &Call::WipeList {}, busy());
+        }
+        if [Fails::ConnectionBeforeNodes, Fails::ConnectionBeforeWipes].contains(&fails) {
+            incoming(&wb, cx, Incoming::Closed("socket closed".into()));
+            assert_eq!(edits(&wb, cx), [7], "{fails:?}");
+            super::reconnect::back(&wb, cx, &[]);
+            list(&wb, cx, &[]);
+        }
+        assert_eq!(edits(&wb, cx), [7], "{fails:?}");
+        sent_all(&wb, cx);
+        opens_canvas_1(&wb, cx, &after);
+        answers_lists(&wb, cx, &after);
+        assert!(edits(&wb, cx).is_empty(), "{fails:?}");
+        assert_eq!(presses(&wb, cx, "u"), [], "{fails:?}");
+    }
+}
+
+#[gpui::test]
+fn a_branch_that_came_back_while_its_canvas_was_closed_keeps_all(cx: &mut TestAppContext) {
+    for wiped in [false, true] {
+        let (wb, cx, daemon) = family(cx);
+        let shows = Call::ReplyUpdate {
+            node_id: 4,
+            hidden: Some(false),
+            display_text: None,
+        };
+        let hides = Call::ReplyUpdate {
+            node_id: 4,
+            hidden: Some(true),
+            display_text: None,
+        };
+        on_model(&wb, cx, |m| {
+            m.act("hide reply", vec![shows.clone()], vec![hides])
+        });
+        half_edits(&wb, cx, 3);
+        if wiped {
+            let without = daemon.branch_wiped(3, 30);
+            tell(&wb, cx, without.event(2, (3, 30), false));
+            without.answers(&wb, cx);
+        } else {
+            tell(&wb, cx, Event::NodeDeleted { node_id: 3 });
+        }
+        leaves_for(&wb, cx, 2);
+        if wiped {
+            tell(&wb, cx, daemon.event(2, (3, 30), true));
+        }
+        let after = is_told_that_chat_1_is_erased(&wb, cx, &daemon);
+        answers_lists(&wb, cx, &after);
+        assert_eq!(edits(&wb, cx), [3], "wiped: {wiped}");
+        opens_canvas_1(&wb, cx, &after);
+        answers_lists(&wb, cx, &after);
+        assert_eq!(edits(&wb, cx), [3], "wiped: {wiped}");
+        assert_eq!(presses(&wb, cx, "u"), [shows], "wiped: {wiped}");
+    }
+}
+
+#[gpui::test]
+fn a_branch_with_a_wipe_that_was_not_heard_yet_keeps_its_text(cx: &mut TestAppContext) {
+    for undone_between_the_lists in [false, true] {
+        let (wb, cx, daemon) = family(cx);
+        half_edits(&wb, cx, 3);
+        leaves_for(&wb, cx, 2);
+        let mut after = is_told_that_chat_1_is_erased(&wb, cx, &daemon);
+        let stands = after.chats.remove(&3);
+        let wipe = after.event(2, (3, 30), false);
+        answer(&wb, cx, &NODES, Ok(json!(after.nodes())));
+        tell(&wb, cx, wipe);
+        if undone_between_the_lists {
+            after.chats.extend(stands.map(|nodes| (3, nodes)));
+            tell(&wb, cx, after.event(2, (3, 30), true));
+        }
+        let waiting = after.wiped.borrow().clone();
+        list(&wb, cx, &waiting);
+        assert_eq!(edits(&wb, cx), [3], "{undone_between_the_lists}");
+    }
+}
+
+#[gpui::test]
+fn a_branch_deleted_after_the_list_was_read_keeps_its_text(cx: &mut TestAppContext) {
     let (wb, cx, daemon) = family(cx);
-    deletes_of_each(&wb, cx, Gone::Event);
-    let mut there = said(20, None, Role::User, "elsewhere");
-    there.project_id = 2;
-    opens_with(&wb, cx, 2, vec![there]);
+    deletes_a_half_edited_branch(&wb, cx);
+    leaves_for(&wb, cx, 2);
+    let mut after = is_told_that_chat_1_is_erased(&wb, cx, &daemon);
+    after.chats.insert(7, vec![cut(7, 9, false), reply(8, 7)]);
+    opens_canvas_1(&wb, cx, &after);
+    assert_eq!(edits(&wb, cx), [7]);
+    tell(&wb, cx, Event::NodeDeleted { node_id: 7 });
+    list(&wb, cx, &[]);
+    assert_eq!(edits(&wb, cx), [7], "the chat it is now can be restored");
+}
+
+#[gpui::test]
+fn deleted_text_that_stays_on_the_disk_is_told_too(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("unsent");
+    let (wb, cx, daemon) = family(cx);
+    let _heard = Heard::keeping(&wb, cx, &root);
+    deletes_a_half_edited_branch(&wb, cx);
+    select(&wb, cx, 2);
+    in_the_box(&wb, cx, COMMAND);
+    assert_eq!(asked(&wb, cx), [erase(1)]);
+    cx.simulate_input("typed since");
+    leaves_for(&wb, cx, 2);
     let (after, event) = chat_1_erased(&daemon);
     tell(&wb, cx, event);
-    let look = Call::ChatNodes { node_id: 1 };
-    answer(&wb, cx, &look, after.says(&look));
-    list(&wb, cx, &[]);
-    opens_with(&wb, cx, 1, after.nodes());
-    answer(&wb, cx, &GET, after.says(&GET));
-    only_the_other_chats_steps_are_left(&wb, cx, "the canvas was closed");
+    sent_all(&wb, cx);
+    answer(&wb, cx, &erase(1), Ok(erased_as(9, WHOLE)));
+    assert_eq!(status(&wb, cx), format!("chat {ALL_GONE}"));
+    assert!(cx.simulate_close());
+    let dirs = std::fs::read_dir(&root).unwrap().flatten();
+    let dirs: Vec<_> = dirs.map(|d| d.path()).filter(|p| p.is_dir()).collect();
+    let may = |mode| {
+        for dir in &dirs {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+    };
+    may(0o500);
+    answers_lists(&wb, cx, &after);
+    let line = status(&wb, cx);
+    may(0o700);
+    let said = "chat erased, but what was typed in it is still on the disk: ";
+    assert!(line.starts_with(said) && line.contains("denied"), "{line}");
+    opens_canvas_1(&wb, cx, &after);
+    select(&wb, cx, 9);
+    assert_eq!(box_text(&wb, cx), "typed since");
+    assert!(edits(&wb, cx).is_empty());
 }
 
 fn without_branch_3(daemon: &Daemon) -> Daemon {
