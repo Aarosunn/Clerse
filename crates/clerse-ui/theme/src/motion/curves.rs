@@ -60,6 +60,15 @@ pub fn ease_out_cubic(t: f32) -> f32 {
     1. - (1. - t.clamp(0., 1.)).powi(3)
 }
 
+pub fn ease_in_out_cubic(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    if t < 0.5 {
+        4. * t.powi(3)
+    } else {
+        1. - (2. - 2. * t).powi(3) / 2.
+    }
+}
+
 pub fn ease_glide(t: f32) -> f32 {
     0.5 - 0.5 * (std::f32::consts::PI * t.clamp(0., 1.)).cos()
 }
