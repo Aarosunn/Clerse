@@ -11,7 +11,7 @@ const NOTHING_LEFT: &str =
 const UNKNOWN: &str = "wiped, but it cannot be told whether it is erased for good";
 const ERASE: &str = "erase a chat";
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct Parts {
     pub project: ProjectId,
     pub head: NodeId,
@@ -49,15 +49,24 @@ struct Erased {
     wipe: Option<Wipe>,
 }
 
+#[derive(Debug)]
+struct Unread {
+    erased: Parts,
+    missing: Option<Deleted>,
+}
+
+type Deleted = HashMap<NodeId, NodeId>;
+
 #[derive(Default)]
 pub(super) struct Erasing {
     checks: Vec<Check>,
     lists_for_checks: u32,
     erased: Vec<Erased>,
+    unread: Vec<Unread>,
     said: Vec<(NodeId, String)>,
     to_forget: Vec<Parts>,
     typed_stays: Option<(String, String)>,
-    nodes_gone: HashMap<NodeId, NodeId>,
+    nodes_gone: Deleted,
     cards_seen: HashMap<ViewId, OwnersOfCard>,
     asides_seen: HashMap<AsideId, OwnersOfAside>,
 }
@@ -241,31 +250,91 @@ impl Model {
         (cards.into_keys().collect(), asides.into_keys().collect())
     }
 
-    fn add_what_was_deleted(&self, parts: &mut Parts) {
-        let Some(waiting) = self.waiting_chats() else {
-            return;
-        };
-        let project_id = parts.project;
-        let is_read = self.nodes_of == Some(project_id)
-            && self.listed.contains(&Call::NodeList { project_id });
-        let mut deleted = match is_read {
-            true => self.erasing.nodes_gone.clone(),
-            false => HashMap::new(),
-        };
-        deleted.retain(|id, _| self.any_node(*id).is_none() && !waiting.contains(id));
+    fn missing_nodes(&self) -> Deleted {
+        let mut missing = self.erasing.nodes_gone.clone();
+        missing.retain(|id, _| self.any_node(*id).is_none());
+        missing
+    }
+
+    fn deleted_from(
+        &self,
+        erased: &Parts,
+        missing: &Deleted,
+        waiting: &HashSet<NodeId>,
+    ) -> HashMap<NodeId, Option<i64>> {
+        let mut missing = missing.clone();
+        missing.retain(|id, _| !waiting.contains(id) && !erased.has(*id));
+        let mut deleted = HashMap::new();
         loop {
-            let under = deleted.extract_if(|_, up| parts.has(*up));
+            let under = missing.extract_if(|_, up| erased.has(*up) || deleted.contains_key(up));
             let under: Vec<_> = under.map(|(id, _)| (id, None)).collect();
             if under.is_empty() {
-                break;
+                return deleted;
             }
-            parts.made.extend(under);
+            deleted.extend(under);
         }
+    }
+
+    fn add_nodes(&self, parts: &mut Parts, nodes: HashMap<NodeId, Option<i64>>) {
+        parts.made.extend(nodes);
         let (cards, asides) = self.things_of(&parts.made);
         parts.cards.extend(cards);
         parts.asides.extend(asides);
         let before = self.wipes_that_left(|heir| parts.has(heir));
         parts.wipes_before.extend(before);
+    }
+
+    fn look_for_deleted_later(&mut self, erased: Parts, missing: Option<Deleted>) {
+        let project_id = erased.project;
+        if missing.is_none() && self.project != Some(project_id) {
+            self.view_calls.push(Call::NodeList { project_id });
+        }
+        self.erasing.unread.push(Unread { erased, missing });
+    }
+
+    pub(super) fn nodes_listed(&mut self, project: ProjectId) {
+        let of = |u: &Unread| u.erased.project == project;
+        if !self.erasing.unread.iter().any(of) {
+            return;
+        }
+        let missing = self.missing_nodes();
+        for unread in self.erasing.unread.iter_mut().filter(|u| of(u)) {
+            unread.missing = Some(missing.clone());
+        }
+        self.erasing.lists_for_checks += 1;
+        self.view_calls.push(Call::WipeList {});
+    }
+
+    pub(super) fn forget_deleted(&mut self) {
+        let Some(waiting) = self.waiting_chats() else {
+            return;
+        };
+        let read = |u: &mut Unread| u.missing.is_some();
+        let read: Vec<Unread> = self.erasing.unread.extract_if(.., read).collect();
+        for Unread { erased, missing } in read {
+            let missing = missing.unwrap_or_default();
+            let deleted = self.deleted_from(&erased, &missing, &waiting);
+            if deleted.is_empty() {
+                continue;
+            }
+            let mut gone = Parts {
+                sent: HashSet::new(),
+                typed_here: false,
+                made: HashMap::new(),
+                cards: HashSet::new(),
+                asides: HashSet::new(),
+                wipes_before: HashMap::new(),
+                ..erased
+            };
+            self.add_nodes(&mut gone, deleted);
+            self.forget(gone);
+        }
+    }
+
+    fn forget(&mut self, gone: Parts) {
+        self.undo.forget(&gone);
+        self.forget_words(&gone);
+        self.erasing.to_forget.push(gone);
     }
 
     pub(super) fn erase_goes_out(&mut self, project: ProjectId, head: NodeId) {
@@ -308,6 +377,9 @@ impl Model {
 
     pub(super) fn wipe_undone(&mut self, wipe: Wipe) {
         let erasing = &mut self.erasing;
+        for missing in erasing.unread.iter_mut().filter_map(|u| u.missing.as_mut()) {
+            missing.remove(&wipe.chat);
+        }
         erasing.said.retain(|(chat, _)| *chat != wipe.chat);
         let its = |c: &Check| c.wipe.is_some_and(|w| w.id == wipe.id);
         (erasing.checks).retain(|c| !its(c) || c.stage == Stage::Nodes);
@@ -369,6 +441,9 @@ impl Model {
         erasing.checks.retain(|c| c.stage != Stage::Undone);
         for check in &mut erasing.checks {
             check.stage = Stage::Lost;
+        }
+        for unread in &mut erasing.unread {
+            unread.missing = None;
         }
     }
 
@@ -458,9 +533,21 @@ impl Model {
             now,
             ..
         } = check;
-        self.add_what_was_deleted(&mut parts);
-        let line = parts.line_of(told);
         let chat = wipe.map_or(parts.head, |w| w.chat);
+        let missing = (self.has_read_nodes_of(parts.project)).then(|| self.missing_nodes());
+        let deleted = match (&missing, self.waiting_chats()) {
+            (Some(missing), Some(waiting)) => self.deleted_from(&parts, missing, &waiting),
+            _ => {
+                let erased = Parts {
+                    head: chat,
+                    ..parts.clone()
+                };
+                self.look_for_deleted_later(erased, missing);
+                HashMap::new()
+            }
+        };
+        self.add_nodes(&mut parts, deleted);
+        let line = parts.line_of(told);
         if now {
             self.lost_said.retain(|said| *said != (ERASE, false));
         }
@@ -468,11 +555,9 @@ impl Model {
             self.say_wiped(line.clone(), None);
         }
         self.wipe_waits_no_more(|chat| parts.has(chat));
-        self.undo.forget(&parts);
-        self.forget_words(&parts);
         self.erasing.said.push((chat, line));
         self.erasing.erased.push(Erased { chat, wipe });
-        self.erasing.to_forget.push(parts);
+        self.forget(parts);
     }
 
     pub(crate) fn take_erased(&mut self) -> Vec<Parts> {
@@ -489,8 +574,9 @@ impl Model {
         let now = gone.line(&format!(
             "erased, but what was typed in it is still on the disk: {why}"
         ));
+        let of = |chat| gone.head == chat || gone.has(chat);
         let mut said = self.erasing.said.iter_mut();
-        if let Some((_, line)) = said.find(|(chat, line)| gone.has(*chat) && *line == whole) {
+        if let Some((_, line)) = said.find(|(chat, line)| of(*chat) && *line == whole) {
             line.clone_from(&now);
             self.erasing.typed_stays = Some((now.clone(), whole.clone()));
             if self.status == whole {
