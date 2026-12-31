@@ -99,10 +99,10 @@ impl ReplyOrAside {
 struct ExactUsd(i128);
 
 impl ExactUsd {
-    const STEPS: f64 = (1_u128 << 64) as f64;
+    const STEPS: f64 = 1e12;
 
     fn add(&mut self, usd: f64) {
-        self.0 = self.0.saturating_add((usd * Self::STEPS) as i128);
+        self.0 = self.0.saturating_add((usd * Self::STEPS).round() as i128);
     }
 
     fn get(self) -> f64 {
