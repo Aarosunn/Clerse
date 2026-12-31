@@ -1,4 +1,5 @@
 use super::*;
+use crate::viewer::{cut_outputs, cut_read_of_docked};
 use clerse_protocol::{ToolOutput, ViewId};
 use std::sync::Arc;
 
@@ -28,9 +29,9 @@ impl Model {
 
     pub fn outputs_shown(&mut self, cards: &[ViewId]) -> Vec<Call> {
         let views = self.views.iter().filter(|v| cards.contains(&v.id));
-        let shown: Vec<(NodeId, String)> = views
-            .flat_map(|v| crate::viewer::cut_outputs(self, v))
-            .collect();
+        let compared = (self.views.iter()).filter_map(|v| cut_read_of_docked(self, v));
+        let shown: Vec<(NodeId, String)> =
+            (views.flat_map(|v| cut_outputs(self, v)).chain(compared)).collect();
         (self.outputs.0).retain(|o| shown.iter().any(|(n, c)| (*n, c) == (o.node, &o.call)));
         let mut calls = vec![];
         for (node, call) in shown {
