@@ -17,8 +17,7 @@ use crate::features::new_chats::Place;
 use crate::features::{accounts, folder, inbox, mode, plan, repos};
 use clerse_protocol::{
     AccountId, Agent, AgentId, AgentStatus, EndReason, Event, FolderAsked, Node, NodeContent,
-    NodeId, NodeStatus, PlanTask, Role, RpcError, ToolCall, ToolKind, TurnOptions, Writer,
-    WrittenBy,
+    NodeId, NodeStatus, PlanTask, Role, RpcError, ToolCall, ToolKind,
 };
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
@@ -395,11 +394,8 @@ fn asked_about(app: &App, reply: NodeId, wanted: Option<&[AgentId]>) -> Result<V
 pub(crate) fn is_owed(app: &App, head: NodeId, helper: &Agent) -> Result<bool, RpcError> {
     let store = &app.store;
     let line = store.window_line_ids(head).map_err(internal)?;
-    let started_by = store.get_node(helper.parent_node_id).map_err(internal)?;
-    let started_by = started_by.filter(|n| line.contains(&n.id));
-    let epoch = store.window_epoch(head).map_err(internal)?;
     let given_to = store.given_to(helper).map_err(internal)?;
-    Ok(started_by.is_some_and(|n| n.content.session_epoch == epoch)
+    Ok(inbox::is_current(app, head, helper.parent_node_id)?
         && given_to.is_some_and(|to| !line.iter().any(|n| to.contains(n))))
 }
 
@@ -541,27 +537,10 @@ fn end(app: &App, helper: &Agent, reply: NodeId, told: Told) {
     let Some(head) = head else {
         return tell(app, helper, told);
     };
-    let note = NewMessage {
-        head,
-        by: WrittenBy {
-            writer: Writer::Clerse,
-            chat: None,
-            reply: None,
-        },
-        about: Some(About::HelperDone(helper.id)),
-        text: &end_in_words(helper),
-        goes_along: false,
-        options: &TurnOptions::default(),
-        attach: &[],
-    };
+    let text = end_in_words(helper);
+    let note = NewMessage::note(head, About::HelperDone(helper.id), &text);
     tell_saved(app, helper.id, app.store.end_helper(helper, &note), told);
-    if let Err(e) = inbox::announce(app, head) {
-        let why = e.message;
-        eprintln!(
-            "clerse-daemon: no window is told of the note in the inbox of chat {head}: {why}"
-        );
-    }
-    app.inbox_changed.notify_waiters();
+    inbox::has_note(app, head);
 }
 
 fn waits_for_its_end(app: &App, helper: &Agent, reply: NodeId) -> Result<Option<NodeId>, RpcError> {

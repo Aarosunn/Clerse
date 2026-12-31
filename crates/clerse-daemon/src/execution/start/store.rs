@@ -4,7 +4,7 @@ use crate::data::store::{Along, NewAttachment, NewBranch, Step};
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::attachments::{input_of, new_attachment};
 use crate::features::plan::PlanNote;
-use crate::features::{clear, inbox, mode, reports, saved_prompts};
+use crate::features::{clear, inbox, mode, reports, saved_prompts, shells};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentId, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Event, Node,
@@ -131,6 +131,9 @@ pub(super) fn store(
         },
     );
     if let Some(taken) = &plan.taken {
+        if let Some(shell) = plan.shell {
+            shells::announce(app, shell, app.store.shell(shell));
+        }
         inbox::announce(app, taken.head)?;
     } else if plan.shell.is_none() && plan.by.is_none() {
         inbox::owner_spoke(app, mode::window_head(&app.store, user.id)?);

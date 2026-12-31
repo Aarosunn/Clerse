@@ -160,6 +160,10 @@ impl Model {
         self.send_mode(node, mode, account)
     }
 
+    pub(super) fn held_for_mode_forgets(&mut self, gone: &super::erase::Parts) {
+        self.picked_mode.held.retain(|(node, _)| !gone.has(*node));
+    }
+
     pub(super) fn turns_kept(&self) -> impl Iterator<Item = &Call> {
         let held = self.picked_mode.held.iter().map(|(_, call)| call);
         held.chain(self.docked_turns_kept())

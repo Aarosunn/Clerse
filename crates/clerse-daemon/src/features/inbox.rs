@@ -4,7 +4,7 @@ use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start::{check_model, check_prompt, not_hidden};
 use crate::features::agents::refuse_agents_chat;
 use crate::features::attachments::checked;
-use crate::features::{mode, spawned};
+use crate::features::{mode, shells, spawned};
 use clerse_protocol::{
     AttachmentInput, ChatInbox, ChatMessage, Event, MessageId, Node, NodeId, NodeStatus, Pause,
     RpcError, TurnOptions, Writer, WrittenBy,
@@ -298,11 +298,36 @@ pub(crate) fn may_go(app: &App, taken: &Taken) -> Result<bool, RpcError> {
     Ok(inbox.paused.is_none() && goes(&taken.id) && taken.along.iter().all(goes))
 }
 
+pub(crate) fn is_current(app: &App, head: NodeId, reply: NodeId) -> Result<bool, RpcError> {
+    let line = app.store.window_line_ids(head).map_err(internal)?;
+    let reply = app.store.get_node(reply).map_err(internal)?;
+    let epoch = app.store.window_epoch(head).map_err(internal)?;
+    Ok(reply.is_some_and(|n| line.contains(&n.id) && n.content.session_epoch == epoch))
+}
+
+pub(crate) fn has_note(app: &App, head: NodeId) {
+    if let Err(e) = announce(app, head) {
+        let why = e.message;
+        eprintln!(
+            "clerse-daemon: no window is told of the note in the inbox of chat {head}: {why}"
+        );
+    }
+    app.inbox_changed.notify_waiters();
+}
+
 fn notes_not_owed(app: &App, head: NodeId) -> Result<Vec<MessageId>, RpcError> {
     let mut not_owed = vec![];
-    for (id, About::HelperDone(helper)) in app.store.waiting_notes(head).map_err(internal)? {
-        let helper = app.store.agent(helper).map_err(internal)?;
-        let is_owed = helper.map(|helper| spawned::is_owed(app, head, &helper));
+    for (id, about) in app.store.waiting_notes(head).map_err(internal)? {
+        let is_owed = match about {
+            About::HelperDone(helper) => {
+                let helper = app.store.agent(helper).map_err(internal)?;
+                helper.map(|helper| spawned::is_owed(app, head, &helper))
+            }
+            About::CommandDone(shell) => {
+                let shell = app.store.shell(shell).map_err(internal)?;
+                shell.map(|shell| shells::is_owed(app, head, &shell))
+            }
+        };
         if !is_owed.transpose()?.unwrap_or(false) {
             not_owed.push(id);
         }
@@ -311,11 +336,24 @@ fn notes_not_owed(app: &App, head: NodeId) -> Result<Vec<MessageId>, RpcError> {
 }
 
 pub(crate) fn remove_notes_not_owed(app: &App, head: NodeId) -> Result<(), RpcError> {
-    let not_owed = notes_not_owed(app, head)?;
-    for &id in &not_owed {
+    remove(app, head, &notes_not_owed(app, head)?)
+}
+
+pub(crate) fn remove_notes(
+    app: &App,
+    head: NodeId,
+    which: impl Fn(About) -> bool,
+) -> Result<(), RpcError> {
+    let notes = app.store.waiting_notes(head).map_err(internal)?;
+    let gone = notes.into_iter().filter(|(_, about)| which(*about));
+    remove(app, head, &gone.map(|(id, _)| id).collect::<Vec<_>>())
+}
+
+fn remove(app: &App, head: NodeId, notes: &[MessageId]) -> Result<(), RpcError> {
+    for &id in notes {
         app.store.remove_message(id).map_err(internal)?;
     }
-    if !not_owed.is_empty() {
+    if !notes.is_empty() {
         announce(app, head)?;
     }
     Ok(())

@@ -6,6 +6,7 @@ use crate::harness::{
     tool_result_line, tool_use_line,
 };
 use crate::sessions::fake_pids;
+use crate::shells::{shells, told_of};
 use clerse_protocol::{
     AgentStatus, EndReason, Event, Node, NodeStatus, PermissionOutcome, Role, ShellStatus,
 };
@@ -296,19 +297,28 @@ async fn each_agents_report_is_a_reply_and_the_empty_turns_leave_nothing() {
 #[tokio::test]
 async fn a_shell_that_ends_after_the_last_agent_is_not_told() {
     let env = env_with(&asking(), &short("Yours."), "FAKE_CLAUDE_HANDBACK=1").await;
-    let (mut c, pid, _) = begin(&env).await;
+    let (mut c, pid, first) = begin(&env).await;
     for task in ["a1", "a2"] {
         end(&env, task);
         allowed(&mut c).await;
     }
+    let shell = shells(&mut c, first).await[0].id;
     let nodes = c.nodes(pid).await;
     let (before, last) = (nodes.len(), nodes.last().unwrap());
     let (last, cost) = (last.id, last.content.cost_usd);
     end(&env, "b1");
     c.wait_event(|e| matches!(e, Event::NodeUpdated { node } if node.id == last && node.content.cost_usd > cost))
         .await;
-    c.turn(last, "go on").await;
-    assert_eq!(c.nodes(pid).await.len(), before + 2);
+    let note = told_of(&mut c, shell).await;
+    assert!(
+        !note.content.woken,
+        "Clerse tells it, not a turn of the CLI"
+    );
+    assert_eq!(note.parent_id, Some(last));
+    let reply = reply_to(&mut c, &note).await.id;
+    c.finished(reply).await;
+    c.turn(reply, "go on").await;
+    assert_eq!(c.nodes(pid).await.len(), before + 4);
     assert_eq!((interrupts(&env), spawns(&env)), (1, 1));
 }
 
@@ -346,13 +356,12 @@ async fn a_stop_where_only_agents_work_ends_them() {
         let shells = c.call("shell.list", json!({"node_id": first})).await;
         assert_eq!(shells[0]["status"], json!(ShellStatus::Running));
         end(&env, "b1");
-        c.wait_event(
-            |e| matches!(e, Event::ShellUpdated { shell } if shell.status == ShellStatus::Done),
-        )
-        .await;
-        c.turn(first, "go on").await;
+        let note = told_of(&mut c, shells[0]["id"].as_i64().unwrap()).await;
+        let told = reply_to(&mut c, &note).await.id;
+        c.finished(told).await;
+        c.turn(told, "go on").await;
         assert_eq!((interrupts(&env), spawns(&env)), (2, 1), "{}", env.log());
-        assert_eq!(c.nodes(pid).await.len(), before + 2);
+        assert_eq!(c.nodes(pid).await.len(), before + 4);
     }
 }
 

@@ -231,6 +231,12 @@ impl MenuState {
         (self.spill.take()).filter(|(_, words)| !words.trim().is_empty())
     }
 
+    pub fn forget_spill(&mut self, of: impl Fn(clerse_protocol::NodeId) -> bool) {
+        if self.spill.take_if(|(node, _)| of(*node)).is_some() && self.editing == Editing::Spill {
+            self.editing = Editing::None;
+        }
+    }
+
     fn serial(&mut self) -> u64 {
         self.toasts += 1;
         self.toasts

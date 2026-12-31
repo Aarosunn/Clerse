@@ -87,7 +87,11 @@ q chat.set_mode "{\"node_id\":$chat0,\"mode\":\"auto\"}" >/dev/null
 until_ok $patience mode_is "$chat0" auto || fail "branch mode: the chat did not come back to auto: $(mode_of "$chat0")"
 mode_is "$branch0" bypass || fail "branch mode: the chat's mode changed its branch's: $(mode_of "$branch0")"
 q chat.set_mode "{\"node_id\":$branch0,\"mode\":\"auto\"}" >/dev/null
-[ "$(sections_now)" = "[]" ] || fail "branch placement: a new branch saved a section before any arrangement: $(sections_now)"
+branch_stored() {
+  sections_now | jq -e --argjson c "$chat0" --argjson b "$branch0" \
+    'length == 1 and .[0].root == $c and .[0].col == {"leaf": "chat"} and .[0].tree == {"leaf": {"branch": $b}}' >/dev/null
+}
+until_ok $patience branch_stored || fail "branch placement: not one stored section with the chat and its branch (ADR 0028): $(sections_now)"
 answer=y
 [ -z "$real" ] || answer=n
 if ! pending_is 0; then

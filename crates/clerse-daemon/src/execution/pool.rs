@@ -111,6 +111,7 @@ impl Drop for Settling {
     fn drop(&mut self) {
         self.0.live.rest().settling.remove(&self.1);
         self.0.live.changed.notify_waiters();
+        self.0.inbox_changed.notify_waiters();
     }
 }
 
@@ -303,6 +304,14 @@ impl Pool {
             |p: &&Idle| p.agents.load(Ordering::Relaxed) || p.owes_turn.load(Ordering::Relaxed);
         (self.rest().idle.iter().filter(at_work))
             .map(|p| p.tip)
+            .collect()
+    }
+
+    pub(crate) fn may_tell_by_themselves(&self) -> Vec<NodeId> {
+        let rest = self.rest();
+        let owe = (rest.idle.iter()).filter(|p| p.owes_turn.load(Ordering::Relaxed));
+        (rest.settling.keys().copied())
+            .chain(owe.map(|p| p.tip))
             .collect()
     }
 
@@ -603,7 +612,10 @@ async fn watch(
         if !agents_need(&live) && ends_by.is_none() {
             stopping.store(false, Ordering::Relaxed);
         }
-        owes_turn.store(live.session.owes_turn(), Ordering::Relaxed);
+        let owes = live.session.owes_turn();
+        if owes_turn.swap(owes, Ordering::Relaxed) && !owes {
+            app.inbox_changed.notify_waiters();
+        }
         let works =
             busy.is() || has_agents.load(Ordering::Relaxed) || owes_turn.load(Ordering::Relaxed);
         if worked && !works {
@@ -690,7 +702,7 @@ async fn watch(
             said = session.next() => {
                 let wakes = matches!(said, Ok(DriverEvent::Woken(_)));
                 running.report_due(wakes || session.report_due());
-                owes_turn.store(session.owes_turn(), Ordering::Relaxed);
+                owes_turn.fetch_or(session.owes_turn(), Ordering::Relaxed);
                 match said {
                 Ok(DriverEvent::SelfTurn) => {
                     self_turn(session);

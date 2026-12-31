@@ -17,6 +17,7 @@ const NOT_HERE: &str = "not supported in Clerse";
 pub enum Native {
     Clear,
     Wipe,
+    WipeNow,
     Model,
     Effort,
     Context,
@@ -39,6 +40,7 @@ impl Native {
         match self {
             Native::Clear => "clear",
             Native::Wipe => "wipe",
+            Native::WipeNow => "wipe-now",
             Native::Model => "model",
             Native::Effort => "effort",
             Native::Context => "context",
@@ -52,6 +54,7 @@ impl Native {
         match self {
             Native::Clear => "clears this chat, fresh session",
             Native::Wipe => "moves this chat to the trash, fresh session",
+            Native::WipeNow => "erases this chat at once, no undo",
             Native::Model => "opens the model picker",
             Native::Effort => "opens the effort picker",
             Native::Context => "opens context",
@@ -62,7 +65,7 @@ impl Native {
     }
 
     pub fn from_name(name: &str) -> Option<Native> {
-        [Native::Clear, Native::Wipe]
+        [Native::Clear, Native::Wipe, Native::WipeNow]
             .into_iter()
             .chain(Native::AFTER)
             .find(|n| n.name() == name)
@@ -116,7 +119,12 @@ pub fn slash_rows(commands: &[SlashCommand], driver: Driver, who: &str) -> Vec<R
             }
         }
     };
-    let mut rows = vec![native(Native::Clear), native(Native::Wipe), compact];
+    let mut rows = vec![
+        native(Native::Clear),
+        native(Native::Wipe),
+        native(Native::WipeNow),
+        compact,
+    ];
     let own = commands.iter().filter(|c| {
         Native::from_name(&c.name).is_none()
             && c.name != COMPACT
@@ -205,6 +213,9 @@ pub fn rank(rows: &[Row], q: &str) -> Vec<Shown> {
         .filter(|r| !matches!(r.kind, RowKind::Missing(_)))
         .filter_map(|r| {
             let at = r.name.to_ascii_lowercase().find(&lq)?;
+            if at > 0 && r.kind == RowKind::Native(Native::WipeNow) {
+                return None;
+            }
             let tier = match at {
                 0 if r.name.len() == lq.len() => 0,
                 0 => 1,
@@ -253,6 +264,11 @@ pub const CLEAR: &str = "/clear";
 
 pub const WIPE: &str = "/wipe";
 
+pub const WIPE_NOW: &str = "/wipe-now";
+
+pub(super) const WIPE_NOW_TAKES_NO_WORDS: &str =
+    "/wipe-now erases only the chat it is typed in: send it without words behind it";
+
 pub const CLEAR_BUSY: &str = "a turn is running: stop it first, then /clear";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -273,6 +289,9 @@ pub fn run(text: &str, rows: &[Row]) -> Run {
         }
         Some(RowKind::WithoutWords(driver)) if name != first => {
             return Run::Explain(without_words(first, driver));
+        }
+        Some(RowKind::Native(Native::WipeNow)) if name != first => {
+            return Run::Explain(WIPE_NOW_TAKES_NO_WORDS.into());
         }
         _ => {}
     }

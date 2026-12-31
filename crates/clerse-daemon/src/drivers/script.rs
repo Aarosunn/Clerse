@@ -20,6 +20,7 @@ pub(crate) struct ScriptSession {
     pub agents_open: bool,
     pub untold: Vec<String>,
     pub report_due: Arc<AtomicBool>,
+    pub owes_turn: Arc<AtomicBool>,
     pub dies: Option<oneshot::Receiver<()>>,
     pub ends_after: Option<oneshot::Receiver<()>>,
     last: VecDeque<DriverEvent>,
@@ -75,6 +76,7 @@ pub(crate) fn session(pid: u32) -> (ScriptSession, Script) {
         agents_open: false,
         untold: vec![],
         report_due: Default::default(),
+        owes_turn: Default::default(),
         dies: None,
         ends_after: None,
         last: VecDeque::new(),
@@ -145,6 +147,10 @@ impl Session for ScriptSession {
 
     fn report_due(&self) -> bool {
         self.report_due.load(Ordering::SeqCst)
+    }
+
+    fn owes_turn(&self) -> bool {
+        self.owes_turn.load(Ordering::SeqCst)
     }
 
     fn untold(&self) -> Vec<String> {

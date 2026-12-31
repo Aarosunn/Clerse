@@ -1,14 +1,15 @@
 # Part shells: commands left running in the background: the chat's line, the fan's count, the list, a window with the
-# output as it comes, Stop, "Tell Claude", and a branch deleted by `u` while one of its commands still runs.
+# output as it comes, Stop, Claude told by itself, "Tell Claude" after a Stop, and a branch deleted by `u` while one of its commands still runs.
 if [ -n "$real" ]; then
   skipped "background shells: a file of the fake says when each of them ends (the real CLI: tests/real)"
   exit 0
 fi
 bash_turn() { python3 "$root/dev/scripts/lib/fixture.py" shells "$1" "$live_work/tasks" "${@:2}"; }
-bash_turn "$live_work/first.ndjson" b1 b2
+bash_turn "$live_work/first.ndjson" b1 b2 b4
 bash_turn "$live_work/branch.ndjson" b3
 export FAKE_CLAUDE_SHELLS=$live_work/tasks FAKE_CLAUDE_FIXTURE=$live_work/first.ndjson
-export FAKE_CLAUDE_LATER_FIXTURE=$fixtures/resume.ndjson FAKE_CLAUDE_RESUMED_FIXTURE=$live_work/branch.ndjson
+python3 "$root/dev/scripts/lib/fixture.py" reply "$live_work/long.ndjson" --words 400
+export FAKE_CLAUDE_LATER_FIXTURE=$live_work/long.ndjson FAKE_CLAUDE_RESUMED_FIXTURE=$live_work/branch.ndjson
 shells() { q shell.list "{\"node_id\":$chat0}"; }
 shell_is() {
   shells | jq -e --argjson id "$1" --arg s "$2" 'any(.[]; .id == $id and .status == $s)' >/dev/null
@@ -18,11 +19,11 @@ live_start new_chat
 open_canvas || fail "the canvas did not open from the Hub"
 w0=win-$chat0
 
-send "start two"
-two_run() { shells | jq -e 'length == 2 and all(.[]; .status == "running")' >/dev/null; }
-until_ok 15 two_run || fail "the turn did not leave two shells running: $(shells)"
+send "start three"
+three_run() { shells | jq -e 'length == 3 and all(.[]; .status == "running")' >/dev/null; }
+until_ok 15 three_run || fail "the turn did not leave three shells running: $(shells)"
 until_ok 15 last_reply_done || fail "the turn did not end while its shells run"
-s1=$(shells | jq '.[0].id') s2=$(shells | jq '.[1].id')
+s1=$(shells | jq '.[0].id') s2=$(shells | jq '.[1].id') s4=$(shells | jq '.[2].id')
 keys -k Escape
 wait_ui '.typing == null' || fail "Esc did not leave the composer"
 park
@@ -33,12 +34,12 @@ until_ok $patience reads "$line" 'running .. background' || fail "the command's 
 open_fan() { pointer_hover $(at "$w0" 0 0.5 -16 0) && wait_for radial-shells; }
 open_fan || fail "fan: no Shells button left of the chat"
 wait_rest radial-shells
-wait_for radial-shells/badge-2 || fail "fan: the Shells button does not count 2"
+wait_for radial-shells/badge-3 || fail "fan: the Shells button does not count 3"
 shot fan
 click_on radial-shells
-wait_for side-row-1 || fail "the Shells button did not open the list of two"
+wait_for side-row-2 || fail "the Shells button did not open the list of three"
 wait_still
-until_ok $patience reads side-panel '2 running' || fail "the list does not say \"2 running\""
+until_ok $patience reads side-panel '3 running' || fail "the list does not say \"3 running\""
 shot list
 
 click_on side-row-0
@@ -64,24 +65,52 @@ no_shell_win() { [ -z "$(shell_win)" ]; }
 until_ok $patience no_shell_win || fail "the x did not close the shell's window"
 wait_still
 
-echo 0 >"$live_work/tasks/b2.tmp" && mv "$live_work/tasks/b2.tmp" "$live_work/tasks/b2.end"
+ends() { echo 0 >"$live_work/tasks/$1.tmp" && mv "$live_work/tasks/$1.tmp" "$live_work/tasks/$1.end"; }
+is_told() { shells | jq -e --argjson id "$1" 'any(.[]; .id == $id and .told)' >/dev/null; }
+mine=$(messages_in "$w0" msg) nodes_before=$(list | jq length)
+[[ $mine == */msg-$chat0-0 ]] || fail "the window does not show the one message: $(ui_names "^$w0/")"
+body_now() { ui_jq -c --arg body "/body-$chat0/" '[.marks[] | select(.path | contains($body)) | [.name, .bounds]]'; }
+body_moved() { [ "$(body_now)" != "$body_was" ]; }
+walk_up_to_mine() {
+  bubbles=$(messages_in "$w0" msg)
+  pointer_hover $(at "$w0" 0.5 0.4)
+  local i
+  for i in $(seq 60); do
+    ! grep -qxF "$mine" <<<"$bubbles" || return 0
+    body_was=$(body_now)
+    pointer_wheel -15 4 && until_ok $patience body_moved || return
+    bubbles=$(printf '%s\n' "$bubbles" "$(messages_in "$w0" msg)" | sort -u | sed '/^$/d')
+  done
+  return 1
+}
+ends b2
 until_ok $patience shell_is "$s2" done || fail "the second shell did not end by itself: $(shells)"
-wait_for "tell-$s2" 10 || fail "no \"Tell Claude\" for the shell that ended by itself"
+told_alone() { is_told "$s2" && node_count_is $((nodes_before + 2)); }
+until_ok 15 told_alone || fail "Claude was not told by itself: $(shells); nodes: $(nodes)"
 [ -z "$(ui_names "tell-$s1\$")" ] || fail "\"Tell Claude\" for the shell the user stopped"
+wait_gone "tell-$s2" || fail "\"Tell Claude\" is still offered after Claude was told by itself"
+q turn.cancel "{\"node_id\":$chat0}" >/dev/null
+until_ok 15 nodes_ok '[.[] | select(.role == "assistant")] | last | .content.end == "cancelled"' || fail "the reply was not stopped: $(nodes)"
+
+ends b4
+until_ok $patience shell_is "$s4" done || fail "the last shell did not end by itself: $(shells)"
+wait_for "tell-$s4" 10 || fail "no \"Tell Claude\" for the shell that ended after a Stop"
 wait_still
 shot tell
-bubbles() { ui_names "^$w0/msg-$chat0-[0-9]+\$" | wc -l; }
-bubbles_before=$(bubbles) nodes_before=$(list | jq length)
-click_on "tell-$s2"
-told() { shells | jq -e --argjson id "$s2" 'any(.[]; .id == $id and .told)' >/dev/null && node_count_is $((nodes_before + 2)) && last_reply_done; }
-until_ok 15 told || fail "Claude was not told once: $(shells); nodes: $(nodes)"
-wait_gone "tell-$s2" || fail "\"Tell Claude\" is still offered after it was said"
+node_count_is $((nodes_before + 2)) || fail "Claude was told after a Stop without a click: $(nodes)"
+click_on "tell-$s4"
+told() { is_told "$s4" && node_count_is $((nodes_before + 4)) && last_reply_done; }
+until_ok $patience told || fail "Claude was not told once: $(shells); nodes: $(nodes)"
+wait_gone "tell-$s4" || fail "\"Tell Claude\" is still offered after it was said"
 wait_still
-[ "$(bubbles)" = "$bubbles_before" ] || fail "the message that told Claude is drawn as one of yours"
 shot told
+walk_up_to_mine || fail "scrolled up, the window does not show the first message: $(ui_names "^$w0/")"
+[ "$bubbles" = "$mine" ] || fail "a message that told Claude is drawn as one of yours: $bubbles"
+shot told-from-the-top
+park
 
 reply1=$(last_reply)
-keys k -s 300 b
+keys k -s 300 k -s 300 b
 wait_ui '[.windows[] | select(.kind == "Branch")] | length == 1' || fail "b opened no draft tile"
 wait_still
 send "start one"
@@ -91,7 +120,7 @@ until_ok 15 third_runs || fail "the branch left no shell running: $(q shell.runn
 until_ok 15 last_reply_done || fail "the branch's turn did not end"
 branch1=$(asked "start one")
 nodes_ok "[.[] | select(.role == \"assistant\")][0].id as \$first | any(.[]; .id == $branch1 and .parent_id == \$first)" ||
-  fail "one k did not go from the last reply to the first: $(nodes)"
+  fail "two k did not go from the last reply to the first: $(nodes)"
 keys -k Escape
 wait_ui '.typing == null' || fail "Esc did not leave the branch's composer"
 wait_still

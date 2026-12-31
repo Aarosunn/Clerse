@@ -109,6 +109,12 @@ open_canvas() { click_on ws-row-0 && wait_ui '.view == "Canvas" and (.windows | 
 park() { live_park; }
 undo_until() { keys -k Escape -s 300 u && until_ok $patience "$@"; }
 is_left_of() { [ "$(at "$1" 0 0 | cut -d' ' -f1)" -lt "$(at "$2" 0 0 | cut -d' ' -f1)" ]; }
+drawn_at() {
+  local x y
+  read -r x y < <(at "$1" 0 0) || return
+  local dx=$((x - $2)) dy=$((y - ${3:-$y}))
+  [ "${dx#-}" -le 2 ] && [ "${dy#-}" -le 2 ]
+}
 box_at_left_of() {
   local box
   box=$(ui_box "$1") || { ui_unknown "$1"; return 1; }
