@@ -13,6 +13,7 @@ use super::*;
 use crate::app::unsent::{Keeper, Said};
 use crate::btw::AskOn;
 use crate::chat::attach;
+use crate::chat::live::unix_ms;
 use crate::chat::queue::{Held, Message, Until};
 use crate::chat::slash::sessions::bare_wipe;
 use crate::state::BtwMode;
@@ -186,6 +187,13 @@ impl Workbench {
         self.kept.keeper.as_ref().map_or(Ok(()), Keeper::done)
     }
 
+    pub(crate) fn look_for_erased(&mut self) {
+        let Some(l) = self.live_mut() else { return };
+        let list = l.model.wiped_text_request(l.now_ms(), unix_ms());
+        l.ask(list.into_iter().collect());
+        self.kept.changed |= l.model.take_text_marks_changed();
+    }
+
     pub(super) fn forget_erased(&mut self, cx: &mut Context<Self>) {
         let erased = self.live_mut().map(|l| l.model.take_erased());
         for gone in erased.unwrap_or_default() {
@@ -324,6 +332,7 @@ impl Workbench {
                 project,
                 node,
                 what,
+                wiped: None,
             });
         };
         let new_chat = |project: Option<ProjectId>, message: Message, options, all: &mut Vec<_>| {
@@ -337,6 +346,7 @@ impl Workbench {
                         options,
                         newest: None,
                     },
+                    wiped: None,
                 });
             }
         };
@@ -425,6 +435,7 @@ impl Workbench {
                     project: Some(p.into()),
                     node: None,
                     what,
+                    wiped: None,
                 });
             }
         }
@@ -480,6 +491,7 @@ impl Workbench {
                     project: Some(project.into()),
                     node: None,
                     what,
+                    wiped: None,
                 });
             }
         };
@@ -520,6 +532,7 @@ impl Workbench {
                     project: None,
                     node: None,
                     what,
+                    wiped: None,
                 }),
             }
         }
@@ -538,6 +551,7 @@ impl Workbench {
                     project: Some(card.project),
                     node: None,
                     what: question(Some(card.view)),
+                    wiped: None,
                 }),
             }
         }
@@ -589,6 +603,9 @@ impl Workbench {
         );
         all.sort_by_key(|u| (u.project.map(|p| p.id), u.node.map(|n| n.id)));
         self.kept.places = places;
+        if let Some(l) = self.live_mut() {
+            l.model.mark_text_of_wiped(&mut all);
+        }
         all
     }
 
@@ -601,12 +618,18 @@ impl Workbench {
         left.unwrap_or_else(|| self.controls.options(win))
     }
 
-    pub(crate) fn unsent_found(&mut self, all: Vec<Unsent>, cx: &mut Context<Self>) {
+    pub(crate) fn unsent_found(&mut self, mut all: Vec<Unsent>, cx: &mut Context<Self>) {
         self.kept.taken += 1;
+        if let Some(l) = self.live_mut() {
+            l.model.learn_text_of_wiped(&all);
+        }
         let here = self.unsent(cx);
+        if let Some(l) = self.live_mut() {
+            l.model.mark_text_of_wiped(&mut all);
+        }
         let new = all.into_iter().filter(|u| !here.contains(u));
         self.kept.waiting.extend(new);
-        self.kept.changed = true;
+        self.keep_now(cx);
         self.redraw_queue(cx);
     }
 
@@ -627,7 +650,7 @@ impl Workbench {
         let m = &l.model;
         let open = m.current_project().map(Made::from);
         let read = open.is_some_and(|p| {
-            m.nodes_of == Some(p.id) && self.workspace == Some(p.id) && m.connected
+            m.has_read_nodes_of(p.id) && self.workspace == Some(p.id) && m.connected
         });
         let (cards, requests) = (m.views_read(), m.requests_read());
         let comes_back = |u: &Unsent| match (u.project, u.node) {
@@ -644,6 +667,7 @@ impl Workbench {
         });
         self.kept.waiting = away;
         let here: Vec<Unsent> = here;
+        self.kept.changed |= !here.is_empty();
         for u in here {
             self.place(u, cx);
         }
@@ -970,6 +994,7 @@ impl Workbench {
                     project: Some(project),
                     node: None,
                     what: What::Step { view, text },
+                    wiped: None,
                 });
                 self.kept.changed = true;
             }
@@ -1025,6 +1050,7 @@ impl Workbench {
             project: Some(project),
             node: Some(node),
             what: What::Edit { reply, text },
+            wiped: None,
         });
         self.kept.changed = true;
         if let Some(l) = self.live_mut() {

@@ -20,7 +20,20 @@ const WORDS: [&str; 4] = [
     "what stands in queue.txt",
 ];
 
-type Says = Result<Value, RpcError>;
+#[derive(Debug, Clone, PartialEq)]
+enum Says {
+    Is(Value),
+    Fails(ErrorCode),
+}
+
+impl Says {
+    fn result(&self) -> Result<Value, RpcError> {
+        match self {
+            Says::Is(value) => Ok(value.clone()),
+            Says::Fails(code) => Err(RpcError::new(*code, "no")),
+        }
+    }
+}
 
 fn chat(first: NodeId, at: i64) -> Vec<Node> {
     let mut nodes = vec![
@@ -103,7 +116,7 @@ fn wiped(undone: bool) -> Event {
 }
 
 fn waits(erase_at: i64) -> Says {
-    Ok(json!([WaitingWipe {
+    Says::Is(json!([WaitingWipe {
         wipe_id: 3,
         node_id: 20,
         heir_id: 1001,
@@ -115,15 +128,11 @@ fn waits(erase_at: i64) -> Says {
 }
 
 fn none_waits() -> Says {
-    Ok(json!([]))
-}
-
-fn fails(code: ErrorCode) -> Says {
-    Err(RpcError::new(code, "no"))
+    Says::Is(json!([]))
 }
 
 fn is_there(at: i64) -> Says {
-    Ok(json!({"chat_id": 20, "nodes": chat(20, at)}))
+    Says::Is(json!({"chat_id": 20, "nodes": chat(20, at)}))
 }
 
 fn serves(
@@ -141,8 +150,8 @@ fn serves(
         }
         for call in calls {
             let says = match &call {
-                c if *c == LIST => list.clone(),
-                c if *c == LOOK => look.clone(),
+                c if *c == LIST => list.result(),
+                c if *c == LOOK => look.result(),
                 _ => Ok(json!(clerse_protocol::CanvasLayout::default())),
             };
             answer(wb, cx, &call, says);
@@ -223,7 +232,7 @@ fn wiped_with_text<'a>(
     types_in_both(&wb, cx);
     all_is_kept(&wb, cx, root);
     tell(&wb, cx, wiped(false));
-    serves(&wb, cx, &waits(NEVER), &fails(ErrorCode::NotFound));
+    serves(&wb, cx, &waits(OVER), &Says::Fails(ErrorCode::NotFound));
     all_is_kept(&wb, cx, root);
     (wb, cx, heard)
 }
@@ -245,8 +254,8 @@ fn restarts_in_folder_2<'a>(
 fn the_text_of_an_erased_chat_goes_and_no_other(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (wb, cx, _heard) = wiped_with_text(cx, dir.path());
-    let gone = fails(ErrorCode::NotFound);
-    in_ten_minutes(&wb, cx, &waits(OVER), &gone);
+    let gone = Says::Fails(ErrorCode::NotFound);
+    assert_eq!(in_ten_minutes(&wb, cx, &waits(OVER), &gone), [LIST]);
     all_is_kept(&wb, cx, dir.path());
     let before = status(&wb, cx);
     in_ten_minutes(&wb, cx, &none_waits(), &gone);
@@ -258,7 +267,7 @@ fn the_text_of_an_erased_chat_goes_and_no_other(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn it_goes_while_another_folder_is_open(cx: &mut TestAppContext) {
-    let gone = fails(ErrorCode::NotFound);
+    let gone = Says::Fails(ErrorCode::NotFound);
     for restart in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let (wb, cx, _heard) = match restart {
@@ -284,7 +293,7 @@ fn a_restart_after_the_erasing_takes_it_from_the_disk(cx: &mut TestAppContext) {
     let (wb, cx) = starts(cx, chat(1, 5));
     let _heard = keeps(&wb, cx, dir.path());
     all_is_kept(&wb, cx, dir.path());
-    serves(&wb, cx, &none_waits(), &fails(ErrorCode::NotFound));
+    serves(&wb, cx, &none_waits(), &Says::Fails(ErrorCode::NotFound));
     only_the_other_chats_text_is_left(&wb, cx, dir.path());
 }
 
@@ -292,7 +301,7 @@ fn a_restart_after_the_erasing_takes_it_from_the_disk(cx: &mut TestAppContext) {
 fn a_chat_that_waits_keeps_its_text_over_a_restart_and_undo_brings_it_back(
     cx: &mut TestAppContext,
 ) {
-    let gone = fails(ErrorCode::NotFound);
+    let gone = Says::Fails(ErrorCode::NotFound);
     for erase_at in [NEVER, OVER] {
         let dir = tempfile::tempdir().unwrap();
         let (wb, first, _heard) = wiped_with_text(cx, dir.path());
@@ -326,7 +335,7 @@ fn a_chat_that_came_back_unheard_keeps_its_text(cx: &mut TestAppContext) {
     let (wb, cx, _heard) = restarts_in_folder_2(cx, dir.path());
     let asked = in_ten_minutes(&wb, cx, &none_waits(), &is_there(7));
     assert!(asked.contains(&LOOK), "{asked:?}");
-    let gone = fails(ErrorCode::NotFound);
+    let gone = Says::Fails(ErrorCode::NotFound);
     assert_eq!(in_ten_minutes(&wb, cx, &none_waits(), &gone), []);
     all_is_kept(&wb, cx, dir.path());
     opens_with(&wb, cx, 1, both());
@@ -338,33 +347,34 @@ fn a_chat_that_came_back_unheard_keeps_its_text(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn no_answer_but_not_found_takes_text_away(cx: &mut TestAppContext) {
-    let gone = fails(ErrorCode::NotFound);
+    let gone = Says::Fails(ErrorCode::NotFound);
     let unclear = [
-        (fails(ErrorCode::Internal), gone.clone()),
-        (fails(ErrorCode::BadRequest), gone.clone()),
-        (Ok(json!("no list")), gone.clone()),
-        (none_waits(), fails(ErrorCode::Internal)),
-        (none_waits(), fails(ErrorCode::BadRequest)),
-        (none_waits(), Ok(json!("no chat"))),
-        (none_waits(), Ok(json!({"chat_id": 20, "nodes": []}))),
+        (Says::Fails(ErrorCode::Internal), gone.clone()),
+        (Says::Fails(ErrorCode::BadRequest), gone.clone()),
+        (Says::Is(json!("no list")), gone.clone()),
+        (none_waits(), Says::Fails(ErrorCode::Internal)),
+        (none_waits(), Says::Fails(ErrorCode::BadRequest)),
+        (none_waits(), Says::Is(json!("no chat"))),
+        (none_waits(), Says::Is(json!({"chat_id": 20, "nodes": []}))),
     ];
     let dir = tempfile::tempdir().unwrap();
     let (wb, cx, _heard) = restarts_in_folder_2(cx, dir.path());
+    serves(&wb, cx, &waits(OVER), &gone);
     let before = status(&wb, cx);
     for (list, look) in unclear {
         let asked = in_ten_minutes(&wb, cx, &list, &look);
         assert!(asked.contains(&LIST), "{list:?}, {look:?}: {asked:?}");
         assert_eq!(asked.contains(&LOOK), list == none_waits());
+        assert_eq!(status(&wb, cx), before, "{list:?}, {look:?}");
         all_is_kept(&wb, cx, dir.path());
     }
-    assert_eq!(status(&wb, cx), before);
     in_ten_minutes(&wb, cx, &none_waits(), &gone);
     only_the_other_chats_text_is_left(&wb, cx, dir.path());
 }
 
 #[gpui::test]
 fn without_a_connection_it_stays_and_is_asked_after_the_next(cx: &mut TestAppContext) {
-    let gone = fails(ErrorCode::NotFound);
+    let gone = Says::Fails(ErrorCode::NotFound);
     for answered in 0..3 {
         let dir = tempfile::tempdir().unwrap();
         let (wb, cx, _heard) = restarts_in_folder_2(cx, dir.path());
@@ -375,7 +385,7 @@ fn without_a_connection_it_stays_and_is_asked_after_the_next(cx: &mut TestAppCon
             .take(answered)
         {
             assert!(sent_all(&wb, cx).contains(&call), "{answered}: {call:?}");
-            answer(&wb, cx, &call, says);
+            answer(&wb, cx, &call, says.result());
         }
         incoming(&wb, cx, Incoming::Closed("socket closed".into()));
         draw(cx);
@@ -393,14 +403,14 @@ fn without_a_connection_it_stays_and_is_asked_after_the_next(cx: &mut TestAppCon
 
 #[gpui::test]
 fn an_answer_that_an_undo_overtook_takes_nothing_away(cx: &mut TestAppContext) {
-    let gone = fails(ErrorCode::NotFound);
+    let gone = Says::Fails(ErrorCode::NotFound);
     for wiped_again in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let (wb, cx, _heard) = restarts_in_folder_2(cx, dir.path());
         serves(&wb, cx, &waits(OVER), &gone);
         later(cx, TEN_MINUTES + 2000);
         assert!(sent_all(&wb, cx).contains(&LIST));
-        answer(&wb, cx, &LIST, none_waits());
+        answer(&wb, cx, &LIST, none_waits().result());
         assert!(sent_all(&wb, cx).contains(&LOOK));
         tell(&wb, cx, wiped(true));
         let mut list = none_waits();
@@ -408,7 +418,7 @@ fn an_answer_that_an_undo_overtook_takes_nothing_away(cx: &mut TestAppContext) {
             tell(&wb, cx, wiped(false));
             list = waits(NEVER);
         }
-        answer(&wb, cx, &LOOK, gone.clone());
+        answer(&wb, cx, &LOOK, gone.result());
         serves(&wb, cx, &list, &gone);
         all_is_kept(&wb, cx, dir.path());
     }
@@ -423,7 +433,7 @@ fn nothing_is_asked_while_no_kept_text_is_of_a_wiped_chat(cx: &mut TestAppContex
     enter(cx, "");
     cx.simulate_input("of the other chat");
     tell(&wb, cx, wiped(false));
-    let gone = fails(ErrorCode::NotFound);
+    let gone = Says::Fails(ErrorCode::NotFound);
     serves(&wb, cx, &waits(OVER), &gone);
     for _ in 0..3 {
         assert_eq!(in_ten_minutes(&wb, cx, &waits(OVER), &gone), []);
@@ -456,5 +466,47 @@ fn texts_an_older_app_left_are_all_read(cx: &mut TestAppContext) {
         "for a new chat",
     ] {
         assert!(kept.contains(words), "{words}: {kept}");
+    }
+}
+
+#[gpui::test]
+fn it_is_asked_when_the_24_hours_are_over_and_then_every_ten_minutes(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (wb, cx, _heard) = restarts_in_folder_2(cx, dir.path());
+    serves(&wb, cx, &waits(5000), &Says::Fails(ErrorCode::NotFound));
+    let start = wb.read_with(cx, |t, _| t.live_ref().unwrap().now_ms());
+    let mut asks = |now_ms, unix_ms| {
+        let call = on_model(&wb, cx, |m| m.wiped_text_request(start + now_ms, unix_ms));
+        call.is_some()
+    };
+    let day = 24 * 60 * 60 * 1000;
+    assert!(!asks(day, 4999));
+    assert!(asks(day, 5000));
+    assert!(!asks(day + TEN_MINUTES - 1, 9000));
+    assert!(asks(day + TEN_MINUTES, 9000));
+    assert!(!asks(day + TEN_MINUTES, 9000));
+}
+
+#[gpui::test]
+fn a_chat_that_came_back_unheard_and_was_deleted_since_keeps_its_text(cx: &mut TestAppContext) {
+    let gone = Says::Fails(ErrorCode::NotFound);
+    for list_first in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let (wb, cx, _heard) = wiped_with_text(cx, dir.path());
+        incoming(&wb, cx, Incoming::Closed("socket closed".into()));
+        draw(cx);
+        super::reconnect::back(&wb, cx, &[]);
+        let nodes = Call::NodeList { project_id: 1 };
+        if list_first {
+            serves(&wb, cx, &none_waits(), &is_there(7));
+        }
+        answer(&wb, cx, &nodes, Ok(json!(both())));
+        serves(&wb, cx, &none_waits(), &is_there(7));
+        later(cx, 2000);
+        tell(&wb, cx, Event::NodeDeleted { node_id: 20 });
+        for _ in 0..2 {
+            in_ten_minutes(&wb, cx, &none_waits(), &gone);
+            all_is_kept(&wb, cx, dir.path());
+        }
     }
 }
