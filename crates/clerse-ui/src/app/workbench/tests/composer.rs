@@ -1886,6 +1886,50 @@ fn a_busy_refusal_of_slash_clear_says_why_and_changes_nothing(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn a_busy_refusal_of_slash_clear_goes_when_the_turn_ends(cx: &mut TestAppContext) {
+    use clerse_protocol::{ErrorCode, NodeStatus, RpcError};
+    let (wb, cx) = open_live(cx);
+    cx.update(|w, _| w.activate_window());
+    let turn_is = |cx: &mut VisualTestContext, status| {
+        let mut node = node(2, Some(1), Role::Assistant);
+        node.status = status;
+        let e = Event::NodeUpdated { node };
+        incoming(&wb, cx, Incoming::msg(ServerMsg::event(e)));
+        draw(cx);
+    };
+    let says = |cx: &mut VisualTestContext| {
+        let view = wb.read_with(cx, |t, _| t.slash.view());
+        view.map(|v| match v.body {
+            SuggestBody::Message(m) => m.to_string(),
+            SuggestBody::Rows { .. } => "rows".into(),
+        })
+    };
+    turn_is(cx, NodeStatus::Streaming);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("/clear");
+    cx.simulate_keystrokes("enter");
+    let clear = Call::ChatClear { node_id: 2 };
+    assert!(sent(&wb, cx).contains(&clear));
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let busy = RpcError::new(ErrorCode::Busy, "busy");
+            l.model.on_response(&clear, Err(busy));
+        });
+    });
+    draw(cx);
+    assert_eq!(says(cx).as_deref(), Some(crate::chat::slash::CLEAR_BUSY));
+    turn_is(cx, NodeStatus::Done);
+    assert_eq!(says(cx), None);
+    assert_eq!(box_text(&wb, cx), "/clear");
+    assert!(
+        !sent(&wb, cx).contains(&clear),
+        "nothing is cleared by itself"
+    );
+    cx.simulate_keystrokes("enter");
+    assert!(sent(&wb, cx).contains(&clear));
+}
+
+#[gpui::test]
 fn a_refused_clear_stays_in_the_box_of_its_chat(cx: &mut TestAppContext) {
     use clerse_protocol::{ErrorCode, RpcError};
     for elsewhere in [false, true] {
