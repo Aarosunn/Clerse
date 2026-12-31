@@ -122,13 +122,14 @@ fn look(app: &App, head: NodeId) -> Result<Next, RpcError> {
     let cli_may_tell = !commands.is_empty() && cli_may_tell(app, head)?;
     let waiting: Vec<_> = (inbox.waiting.iter())
         .filter(|m| !go_with_any_turn.contains(&m.id))
-        .filter(|m| !put_away || m.by.writer == Writer::Owner)
+        .filter(|m| !put_away || m.by.writer == Writer::Owner && m.schedule_id.is_none())
         .filter(|m| !user_first || m.by.writer != Writer::Clerse || m.goes_along)
         .map(|m| Waits {
             id: m.id,
             writer: m.by.writer,
             goes_along: m.goes_along,
             is_of_command: commands.contains(&m.id),
+            is_scheduled: m.schedule_id.is_some(),
         })
         .filter(|m| !(cli_may_tell && m.is_of_command))
         .collect();

@@ -3,8 +3,8 @@ use super::{
     to_json,
 };
 use clerse_protocol::{
-    AgentId, ChatInbox, ChatMessage, MessageId, MessageState, NodeId, Pause, ShellId, TurnOptions,
-    Writer, WrittenBy,
+    AgentId, ChatInbox, ChatMessage, MessageId, MessageState, NodeId, Pause, Schedule, ScheduleId,
+    ShellId, TurnOptions, Writer, WrittenBy,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::time::Duration;
@@ -91,6 +91,7 @@ pub(crate) struct NewMessage<'a> {
     pub goes_along: bool,
     pub options: &'a TurnOptions,
     pub attach: &'a [NewAttachment],
+    pub schedule: Option<ScheduleId>,
 }
 
 static NO_PICKS: TurnOptions = TurnOptions {
@@ -113,8 +114,33 @@ impl<'a> NewMessage<'a> {
             text,
             options: &NO_PICKS,
             attach: &[],
+            schedule: None,
         }
     }
+
+    pub(crate) fn of_schedule(schedule: &'a Schedule) -> Self {
+        Self {
+            head: schedule.node_id,
+            by: WrittenBy {
+                writer: Writer::Owner,
+                chat: None,
+                reply: None,
+            },
+            about: None,
+            text: &schedule.text,
+            goes_along: false,
+            options: &NO_PICKS,
+            attach: &[],
+            schedule: Some(schedule.id),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Count {
+    Anew,
+    OneMore,
+    Stays,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,12 +148,12 @@ pub(crate) struct Taken {
     pub head: NodeId,
     pub id: MessageId,
     pub along: Vec<MessageId>,
-    pub counts: bool,
+    pub counts: Count,
 }
 
 const MESSAGE: &str =
     "SELECT id, window_head, writer, from_chat, from_reply, state, text, goes_along,
-                              created_at, node_id FROM messages";
+                              created_at, node_id, schedule_id FROM messages";
 
 impl Store {
     pub(crate) fn chat_inbox(&self, head: NodeId) -> DbResult<ChatInbox> {
@@ -283,8 +309,8 @@ pub(super) fn add_message_on(db: &Connection, new: &NewMessage) -> DbResult<Mess
     let about = new.about.as_ref().map(About::key);
     let added = db.execute(
         "INSERT INTO messages (window_head, writer, from_chat, from_reply, about, options_json,
-                               text, goes_along, created_at, changed_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)
+                               text, goes_along, created_at, changed_at, schedule_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10)
          ON CONFLICT (window_head, about) WHERE about IS NOT NULL DO NOTHING",
         params![
             new.head,
@@ -295,7 +321,8 @@ pub(super) fn add_message_on(db: &Connection, new: &NewMessage) -> DbResult<Mess
             to_json(new.options),
             new.text,
             new.goes_along,
-            now_ms()
+            now_ms(),
+            new.schedule
         ],
     )?;
     if added == 0 {
@@ -329,11 +356,18 @@ pub(super) fn take_on(db: &Connection, taken: &Taken, sent_as: NodeId) -> DbResu
     for &id in &taken.along {
         send_on(db, id, sent_as)?;
     }
-    db.execute(
-        "INSERT INTO inboxes (window_head, in_row) VALUES (?1, ?2)
-         ON CONFLICT (window_head) DO UPDATE SET in_row = CASE WHEN ?2 THEN in_row + 1 ELSE 0 END",
-        params![taken.head, taken.counts],
-    )?;
+    let set = match taken.counts {
+        Count::Stays => return Ok(()),
+        Count::Anew => {
+            "INSERT INTO inboxes (window_head) VALUES (?1)
+             ON CONFLICT (window_head) DO UPDATE SET in_row = 0"
+        }
+        Count::OneMore => {
+            "INSERT INTO inboxes (window_head, in_row) VALUES (?1, 1)
+             ON CONFLICT (window_head) DO UPDATE SET in_row = in_row + 1"
+        }
+    };
+    db.execute(set, [taken.head])?;
     Ok(())
 }
 
@@ -414,6 +448,7 @@ fn from_row(r: &Row) -> DbResult<ChatMessage> {
         goes_along: r.get(7)?,
         created_at: r.get(8)?,
         sent_as: r.get(9)?,
+        schedule_id: r.get(10)?,
     })
 }
 

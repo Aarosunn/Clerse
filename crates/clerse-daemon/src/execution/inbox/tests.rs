@@ -1,10 +1,11 @@
 use super::*;
-use crate::data::store::{Along, NewMessage, Store};
+use crate::data::store::{Along, Count, NewMessage, NewSchedule, Store};
 use crate::drivers::event::BackgroundLine;
 use crate::execution::pool::Pool;
 use crate::features::{canvas_chats, spawned::Spawned};
 use clerse_protocol::{
-    Agent, ChatInbox, MessageId, MessageState, NodeContent, Role, TurnOptions, Writer, WrittenBy,
+    Agent, ChatInbox, ItemState, MessageId, MessageState, NodeContent, Role, TurnOptions, When,
+    Writer, WrittenBy,
 };
 use proptest::prelude::*;
 
@@ -100,12 +101,27 @@ impl Chat {
             goes_along,
             options: &TurnOptions::default(),
             attach: &[],
+            schedule: None,
         };
         let id = self.app.store.add_message(&new).unwrap();
         self.posted.push((id, writer, goes_along));
         if writer == Writer::Owner {
             self.opened();
         }
+    }
+
+    fn post_scheduled(&self) -> MessageId {
+        let when = When::Once { at: 1 };
+        let new = NewSchedule {
+            head: self.head,
+            text: "words",
+            when: &when,
+            zone: None,
+            next_at: 1,
+        };
+        let schedule = self.app.store.add_schedule(&new).unwrap().id;
+        let sent = self.app.store.send_schedule_now(schedule).unwrap();
+        sent.expect("it is there")
     }
 
     fn opened(&mut self) {
@@ -127,7 +143,7 @@ impl Chat {
             head: self.head,
             id,
             along: vec![],
-            counts: false,
+            counts: Count::Anew,
         };
         let may_go = inbox::may_go(&self.app, &taken).unwrap();
         assert!(!may_go, "what was taken before the stop");
@@ -148,7 +164,11 @@ impl Chat {
             Next::Take { id, along, counts } => {
                 assert!(!self.shut, "taken after a stop, a failure or a start");
                 self.check_order(&before, id);
-                self.in_row = if counts { self.in_row + 1 } else { 0 };
+                self.in_row = match counts {
+                    Count::OneMore => self.in_row + 1,
+                    Count::Anew => 0,
+                    Count::Stays => self.in_row,
+                };
                 assert!(self.in_row <= MOST);
                 self.sent.extend(std::iter::once(&id).chain(&along));
                 self.reply(
@@ -305,6 +325,40 @@ async fn a_reply_that_ended_badly_in_the_terminal_holds_no_message_back() {
 }
 
 #[test]
+fn a_message_with_a_time_goes_first_and_leaves_the_count_as_it_is() {
+    let mut chat = Chat::new();
+    for _ in 0..MOST {
+        chat.post(Writer::Chat, false);
+        chat.free(Ends::Fine);
+    }
+    assert_eq!(chat.inbox().in_row, MOST);
+    let scheduled = chat.post_scheduled();
+    chat.posted.push((scheduled, Writer::Owner, false));
+    chat.free(Ends::Fine);
+    assert!(chat.sent.contains(&scheduled));
+    assert_eq!(chat.inbox().in_row, MOST);
+    chat.post(Writer::Chat, false);
+    let row = Next::Pause(Pause::Row, None);
+    assert_eq!(look(&chat.app, chat.head).unwrap(), row);
+    chat.post_scheduled();
+    assert_eq!(chat.inbox().paused, Some(Pause::Row), "it opens nothing");
+}
+
+#[test]
+fn in_an_archived_folder_a_message_with_a_time_waits_and_the_users_goes() {
+    let mut chat = Chat::new();
+    chat.post_scheduled();
+    let (store, project) = (&chat.app.store, chat.inbox().project_id);
+    let set = |state| store.update_project(project, None, Some(state), None, None);
+    set(ItemState::Archived).unwrap().unwrap();
+    assert_eq!(look(&chat.app, chat.head).unwrap(), Next::Nothing);
+    chat.post(Writer::Owner, false);
+    let users = chat.posted[0].0;
+    let next = look(&chat.app, chat.head).unwrap();
+    assert!(matches!(next, Next::Take { id, .. } if id == users));
+}
+
+#[test]
 fn nothing_is_sent_or_held_in_a_wiped_chat() {
     for ends in [Ends::Fine, Ends::Failed] {
         let mut chat = Chat::new();
@@ -337,13 +391,17 @@ fn the_notes_of_clerse_that_wait_go_in_one_reply_and_count_once() {
                 writer,
                 goes_along: false,
                 is_of_command: false,
+                is_scheduled: false,
             })
             .collect();
         let from_the_user = waits[id as usize - 1].writer == owner;
         let taken = Next::Take {
             id,
             along,
-            counts: !from_the_user,
+            counts: match from_the_user {
+                true => Count::Anew,
+                false => Count::OneMore,
+            },
         };
         let next_after = |in_row| next(None, in_row, &waits, LastReply::Fine, MOST);
         assert_eq!(next_after(MOST - 1), taken, "{waits:?}");
@@ -407,6 +465,7 @@ fn a_note_about_a_command_goes_with_no_other() {
         writer: Writer::Clerse,
         goes_along: false,
         is_of_command,
+        is_scheduled: false,
     };
     for (waits, along) in [
         (vec![note(1, false), note(2, true), note(3, false)], vec![3]),
@@ -415,7 +474,7 @@ fn a_note_about_a_command_goes_with_no_other() {
         let taken = Next::Take {
             id: 1,
             along,
-            counts: true,
+            counts: Count::OneMore,
         };
         assert_eq!(next(None, 0, &waits, LastReply::Fine, MOST), taken);
     }
