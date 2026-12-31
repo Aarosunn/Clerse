@@ -21,6 +21,7 @@ pub struct Beside {
     pub win: WinId,
     pub opens_to: f32,
     pub outside: Outside,
+    pub closing: bool,
 }
 
 impl Beside {
@@ -216,7 +217,11 @@ impl Workbench {
         let (Some(l), Some(open)) = (self.live_ref(), self.left_popup_owner()) else {
             return home;
         };
-        let stay = self.room.holders.iter().filter(|b| b.win == open);
+        let stay = self
+            .room
+            .holders
+            .iter()
+            .filter(|b| b.win == open && !b.closing);
         let asked = wanted_by(stay, l);
         let own = l.sections.iter().find(|d| Some(d.id) == section);
         let by = own.and_then(|d| asked.get(&d.layout.root)).copied();
@@ -258,6 +263,7 @@ mod tests {
                 hang: Hang::Down(top),
                 reach: Rc::new(Cell::new(reach)),
             },
+            closing: false,
         }
     }
 
