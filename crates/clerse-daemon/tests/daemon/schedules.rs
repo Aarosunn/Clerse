@@ -149,3 +149,33 @@ async fn an_agent_can_neither_see_nor_set_a_message_with_a_time() {
     let left = list(&mut c).await;
     assert_eq!((left.len(), &left[0]["text"]), (1, &json!("mine")));
 }
+
+#[tokio::test]
+async fn a_cleared_chat_keeps_its_messages_with_a_time() {
+    let (env, mut c, _, root) = chat_after_a_turn().await;
+    let once = json!({"kind": "once", "at": YEAR_2100});
+    let id = add(&mut c, root, "good morning", once.clone()).await;
+    let before = list(&mut c).await;
+    c.ask("chat.clear", json!({"node_id": root})).await;
+    assert_eq!(list(&mut c).await, before);
+    due_at(&env, id, now());
+    add(&mut c, root, "much later", once).await;
+    let sent = sent_as(&mut c, "good morning").await;
+    assert_eq!(sent.content.session_epoch, 1, "in the fresh session");
+}
+
+#[tokio::test]
+async fn a_message_with_a_time_goes_to_the_model_of_the_last_message() {
+    let env = Env::synthetic(&[init_line(), result_line("ok")]).await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let picks = json!({"model": "haiku", "effort": "low"});
+    c.turn_with(root, "hello", picks).await;
+    let once = json!({"kind": "once", "at": YEAR_2100});
+    let id = add(&mut c, root, "good morning", once.clone()).await;
+    due_at(&env, id, now());
+    add(&mut c, root, "much later", once).await;
+    let sent = sent_as(&mut c, "good morning").await.content;
+    let picks = (sent.model.as_deref(), sent.effort.as_deref());
+    assert_eq!(picks, (Some("haiku"), Some("low")));
+}

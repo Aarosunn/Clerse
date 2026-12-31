@@ -1972,7 +1972,8 @@ impl Model {
             wiped @ Event::ChatWiped { .. } => self.chat_wiped(wiped),
             Event::ContextUsage { .. }
             | Event::SavedPromptsUpdated { .. }
-            | Event::ChatInboxUpdated { .. } => {}
+            | Event::ChatInboxUpdated { .. }
+            | Event::SchedulesUpdated { .. } => {}
             Event::ChatReposUpdated { chat } => self.repos_changed(chat),
             Event::CanvasChatsUpdated { canvas } => {
                 self.ask_for_unknown_chats(&canvas);

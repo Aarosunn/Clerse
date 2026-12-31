@@ -1,6 +1,8 @@
 use super::open_sessions::others_with_session_open;
 use super::trash::{Trashed, TrashedSession, WipedSession, look_at_session, trash_session};
-use super::{accounts, canvas_chats, chat, inbox, mode, saved_prompts, transcripts, views};
+use super::{
+    accounts, canvas_chats, chat, inbox, mode, saved_prompts, schedules, transcripts, views,
+};
 use crate::App;
 use crate::data::store::{DbResult, Leaves, ListedSession, Moved, now_ms};
 use crate::drivers::process::guard;
@@ -179,6 +181,7 @@ pub(crate) fn unwipe(app: &App, id: WipeId) -> Result<(), RpcError> {
     let _order = app.clear_changes();
     inbox::announce(app, back.id)?;
     saved_prompts::announce_restored(app, back.project_id, &HashSet::from([back.id]));
+    app.inbox_changed.notify_waiters();
     Ok(())
 }
 
@@ -225,6 +228,7 @@ fn announce(
     });
     views::announce(app, moved.cards.iter().copied());
     inbox::lost_notes(app, &moved.inboxes);
+    schedules::windows_went_or_came(app, &HashSet::from([moved.wipe.chat]));
     drop(windows);
     let leaves = moved.wipe.leaves;
     for canvas in canvases {

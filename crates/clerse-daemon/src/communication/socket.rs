@@ -11,7 +11,7 @@ use crate::features::folder::{self, Folder};
 use crate::features::repos::Look;
 use crate::features::{
     accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, describe,
-    files, inbox, links, mode, projects, reports, repos, saved_prompts, session_files,
+    files, inbox, links, mode, projects, reports, repos, saved_prompts, schedules, session_files,
     session_line, session_open, shells, usage, wipe,
 };
 use crate::in_time::in_place;
@@ -317,6 +317,7 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::MessageInbox { .. }
         | Call::MessageWaiting {}
         | Call::MessageSent { .. }
+        | Call::ScheduleList {}
         | Call::AllowRuleList {}
         | Call::FolderGet { .. }
         | Call::FolderList {}
@@ -373,6 +374,9 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::MessageDelete { .. }
         | Call::MessageGoOn { .. }
         | Call::MessageReceive { .. }
+        | Call::ScheduleAdd { .. }
+        | Call::ScheduleDelete { .. }
+        | Call::ScheduleSend { .. }
         | Call::TurnResend { .. }
         | Call::TurnRestore { .. }
         | Call::TurnCancel { .. }
@@ -1510,6 +1514,21 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             to_value(open)
         }
         Call::MessageReceive { node_id, on } => to_value(inbox::receive(app, node_id, on)?),
+        Call::ScheduleList {} => to_value(schedules::list(app)?),
+        Call::ScheduleAdd {
+            node_id,
+            text,
+            when,
+        } => to_value(schedules::add(app, node_id, &text, when)?),
+        Call::ScheduleDelete { schedule_id } => {
+            schedules::delete(app, schedule_id)?;
+            Ok(Value::Null)
+        }
+        Call::ScheduleSend { schedule_id } => {
+            let sent = schedules::send(app, schedule_id)?;
+            sub.started.push(Started::Inbox(sent.node_id));
+            to_value(sent)
+        }
         Call::PermissionRespond {
             request_id,
             decision,

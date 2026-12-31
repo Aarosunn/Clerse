@@ -1,3 +1,4 @@
+use crate::data::store::Count;
 use clerse_protocol::{MessageId, Pause, Writer};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,7 +15,7 @@ pub(crate) enum Next {
     Take {
         id: MessageId,
         along: Vec<MessageId>,
-        counts: bool,
+        counts: Count,
     },
 }
 
@@ -24,6 +25,7 @@ pub(crate) struct Waits {
     pub(crate) writer: Writer,
     pub(crate) goes_along: bool,
     pub(crate) is_of_command: bool,
+    pub(crate) is_scheduled: bool,
 }
 
 pub(crate) fn next(
@@ -45,8 +47,12 @@ pub(crate) fn next(
         LastReply::Stopped => return Next::Pause(Pause::Stopped, None),
         LastReply::Failed(why) => return Next::Pause(Pause::Failed, Some(why)),
     }
-    let counts = first.writer != Writer::Owner;
-    if counts && in_row >= most_in_row {
+    let counts = match first.writer {
+        Writer::Owner if first.is_scheduled => Count::Stays,
+        Writer::Owner => Count::Anew,
+        Writer::Chat | Writer::Clerse | Writer::Unknown => Count::OneMore,
+    };
+    if counts == Count::OneMore && in_row >= most_in_row {
         return Next::Pause(Pause::Row, None);
     }
     let goes_too = |m: &&Waits| {
