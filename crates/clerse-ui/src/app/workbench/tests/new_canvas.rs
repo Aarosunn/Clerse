@@ -139,16 +139,20 @@ fn the_empty_chat_of_a_new_canvas_stays_in_the_middle_as_its_answers_come(cx: &m
                     l.send_all(next);
                 });
             });
-            advance_chats(cx, 2.);
-            let now = cx
-                .debug_bounds(sel(format!("win-{EMPTY_WIN}")))
-                .expect("the empty chat");
-            let c = wb.read_with(cx, |t, _| t.last_canvas.unwrap());
-            let aside = f32::from(now.center().x) - (c.x + c.w / 2.);
-            assert!(aside.abs() < 1., "{width}: after {call:?} at {now:?}");
-            let by = now.origin - stood.get_or_insert(now).origin;
-            let still = by.x.abs() < px(1.) && by.y.abs() < px(1.);
-            assert!(still, "{width}: {call:?} moved it by {by:?}");
+            if stood.is_none() {
+                advance_chats(cx, 2.);
+            }
+            for _ in 0..20 {
+                advance_chats(cx, 0.1);
+                let win = sel(format!("win-{EMPTY_WIN}"));
+                let now = cx.debug_bounds(win).expect("the empty chat");
+                let c = wb.read_with(cx, |t, _| t.last_canvas.unwrap());
+                let aside = f32::from(now.center().x) - (c.x + c.w / 2.);
+                assert!(aside.abs() < 1., "{width}: after {call:?} at {now:?}");
+                let by = now.origin - stood.get_or_insert(now).origin;
+                let still = by.x.abs() < px(1.) && by.y.abs() < px(1.);
+                assert!(still, "{width}: {call:?} moved it by {by:?}");
+            }
         }
     }
 }

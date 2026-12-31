@@ -435,8 +435,8 @@ fn a_stored_chat_in_view_stays_there_when_the_first_places_come(cx: &mut TestApp
     camera_saved(&wb, cx);
     let (seen, stood) = (on_screen(&wb, cx, 1), rect_of(&wb, cx, 1));
     stand(&wb, cx, &[(1, 0)]);
-    assert_ne!(rect_of(&wb, cx, 1), stood, "it went to the middle");
     advance_chats(cx, 3.);
+    assert_ne!(rect_of(&wb, cx, 1), stood, "it went to the middle");
     let now = on_screen(&wb, cx, 1);
     assert!(near(now, seen), "{seen:?} {now:?}");
     assert_eq!(sent(&wb, cx), [], "the user did not move the view");
