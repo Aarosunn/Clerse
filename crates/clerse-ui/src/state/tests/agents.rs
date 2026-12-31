@@ -184,7 +184,8 @@ fn a_helper_on_another_canvas_is_known_there_after_a_reconnect() {
     m.on_disconnected("gone");
     m.on_connected();
     m.on_response(&Call::ProjectList {}, Ok(two));
-    assert_eq!(m.on_response(&listed, Ok(nodes)), [ask.clone()]);
+    let asked = m.on_response(&listed, Ok(nodes));
+    assert_eq!(asked, std::slice::from_ref(&ask));
     let since = |m: &Model| m.activity.get(&2).copied().flatten();
     assert_eq!(since(&m), None);
     let of = |status, started_at| Agent {

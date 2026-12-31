@@ -172,7 +172,7 @@ fn the_same_is_told_after_a_reconnect(cx: &mut TestAppContext) {
     let nodes = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.nodes.clone());
     let back = |list: &[Agent], cx: &mut VisualTestContext| {
         wb.update(cx, |t, _| {
-            t.live_mut().unwrap().model.on_disconnected("gone")
+            t.live_mut().unwrap().model.on_disconnected("gone");
         });
         settle(&wb, cx);
         super::reconnect::back(&wb, cx, &[]);
@@ -238,7 +238,7 @@ fn a_helper_of_a_reply_that_was_sent_again_still_has_its_stop(cx: &mut TestAppCo
         parent_node_id: 6,
         ..helper(10, "Docs")
     };
-    let (wb, cx) = open_with(&[docs.clone()], cx);
+    let (wb, cx) = open_with(std::slice::from_ref(&docs), cx);
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         let mut first = node(5, Some(2), Role::User);
