@@ -1,4 +1,4 @@
-use super::message::{NOTE_OF_CLERSE, WHO_WROTE_IT};
+use super::message::WHO_WROTE_IT;
 use super::{DENY_NOTE, Place, Plan, not_hidden, one_time_notes, root_of, went_on};
 use crate::data::store::{Along, NewAttachment, NewBranch, Step};
 use crate::errors::{bad_request, internal, not_found};
@@ -7,8 +7,8 @@ use crate::features::plan::PlanNote;
 use crate::features::{clear, inbox, mode, quiet, reports, saved_prompts, shells};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
-    AgentId, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Event, Node,
-    NodeContent, NodeId, NodeStatus, RpcError,
+    AgentId, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Event, NOTE_OF_CLERSE,
+    Node, NodeContent, NodeId, NodeStatus, RpcError,
 };
 
 pub(super) struct Stored {
