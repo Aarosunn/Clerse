@@ -1,7 +1,7 @@
 use crate::harness::*;
-use crate::messages::{heard, inbox};
+use crate::messages::{heard, inbox, post, reply_to, sent_as};
 use crate::spawned::{HOLD, Mcp, calls, ended, spawn_line};
-use clerse_protocol::{ChatMessage, MessageState, Writer};
+use clerse_protocol::{ChatMessage, Event, MessageState, Node, Writer};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -59,7 +59,7 @@ async fn two_chats_that_edit_one_folder_are_each_told_once_with_their_next_messa
     assert_eq!(waits(&mut c, a).await, [], "one chat alone is told nothing");
     let b = c.new_chat(pid).await;
     let b1 = c.turn(b, "other words").await;
-    for (chat, other, title) in [(a, b, "other words"), (b, a, "first words")] {
+    for (chat, other, title) in [(a, b, "Other words"), (b, a, "First words")] {
         let said = waits(&mut c, chat).await;
         let said: Vec<_> = (said.iter())
             .map(|m| (m.by.writer, m.goes_along, m.text.clone()))
@@ -69,7 +69,7 @@ async fn two_chats_that_edit_one_folder_are_each_told_once_with_their_next_messa
     }
     assert_eq!(c.nodes(pid).await.len(), 4, "no reply starts for a note");
 
-    for (chat, tip, other, title) in [(a, a1, b, "other words"), (b, b1, a, "first words")] {
+    for (chat, tip, other, title) in [(a, a1, b, "Other words"), (b, b1, a, "First words")] {
         let reply = c.turn(tip, "go on").await;
         let want = note(other, title, &env.proj());
         assert!(last_stdin(&env).contains(&json!(want).to_string()[1..40]));
@@ -91,17 +91,19 @@ async fn a_folder_without_git_and_a_folder_inside_a_repo_count_as_one() {
         std::fs::create_dir(&sub).unwrap();
         let mut c = env.client().await;
         let (pid, a) = c.setup(&env.proj()).await;
-        let (second, told) = if with_git {
+        if with_git {
             git(&env.proj(), &["init", "-q"]);
-            (c.setup(&sub).await.1, env.proj())
-        } else {
-            (c.new_chat(pid).await, env.proj())
-        };
+        }
         c.turn(a, "first words").await;
+        let second = match with_git {
+            true => c.setup(&sub).await.1,
+            false => c.new_chat(pid).await,
+        };
         c.turn(second, "other words").await;
         let said = waits(&mut c, a).await;
         let said: Vec<_> = said.into_iter().map(|m| m.text).collect();
-        assert_eq!(said, [note(second, "other words", &told)], "{with_git}");
+        let told = note(second, "Other words", &env.proj());
+        assert_eq!(said, [told], "{with_git}");
     }
 }
 
@@ -197,12 +199,90 @@ async fn files_that_a_command_wrote_count() {
     let (pid, a) = c.setup(&env.proj()).await;
     let b = c.new_chat(pid).await;
     for (chat, words, file) in [(a, "first words", "one"), (b, "other words", "two")] {
-        c.start(chat, words).await.unwrap();
+        let started = c.start(chat, words).await.unwrap();
+        let reply = started["assistant_node"]["id"].as_i64().unwrap();
         let request = c.control_request().await;
         std::fs::write(env.proj().join(file), "x").unwrap();
         let allow = json!({"request_id": request.request_id, "decision": "allow"});
         c.call("permission.respond", allow).await;
+        c.finished(reply).await;
     }
     let told = heard(&mut c, |i| i.node_id == a && !i.waiting.is_empty()).await;
-    assert_eq!(told.waiting[0].text, note(b, "other words", &env.proj()));
+    assert_eq!(told.waiting[0].text, note(b, "Other words", &env.proj()));
+}
+
+#[tokio::test]
+async fn a_message_from_the_inbox_takes_the_note_along() {
+    let env = Env::synthetic(&edit()).await;
+    let mut c = env.client().await;
+    let (pid, a) = c.setup(&env.proj()).await;
+    c.turn(a, "first words").await;
+    let b = c.new_chat(pid).await;
+    c.turn(b, "other words").await;
+    let posted = post(&mut c, a, "go on").await;
+    let user = sent_as(&mut c, "go on").await.id;
+    reply_to(&mut c, user).await;
+    let mut kept: Vec<_> = (sent(&mut c, a).await.into_iter())
+        .map(|m| (m.id == posted.id, m.sent_as, m.text))
+        .collect();
+    let told = note(b, "Other words", &env.proj());
+    let want = [
+        (false, Some(user), told),
+        (true, Some(user), "go on".into()),
+    ];
+    kept.sort();
+    assert_eq!(kept, want);
+}
+
+#[tokio::test]
+async fn the_note_about_a_deleted_chat_waits_and_is_not_sent() {
+    let env = Env::synthetic(&edit()).await;
+    let mut c = env.client().await;
+    let (pid, a) = c.setup(&env.proj()).await;
+    let a1 = c.turn(a, "first words").await;
+    let branch = json!({"project_id": pid, "parent_id": a1});
+    let b = c.call("branch.create", branch).await["id"]
+        .as_i64()
+        .unwrap();
+    c.turn(b, "other words").await;
+    c.call("node.delete", json!({"node_id": b})).await;
+    c.turn(a1, "go on").await;
+    assert!(!last_stdin(&env).contains("Another chat"));
+    let said = waits(&mut c, a).await;
+    let said: Vec<_> = said.into_iter().map(|m| m.text).collect();
+    assert_eq!(said, [note(b, "other words", &env.proj())]);
+}
+
+#[tokio::test]
+async fn files_written_while_two_replies_ran_in_the_repo_are_nobodys() {
+    let env = Env::synthetic(&[
+        init_line(),
+        tool_use_line("t1"),
+        ask_line("r1"),
+        tool_result_line("t1"),
+        result_line("done"),
+    ])
+    .await;
+    git(&env.proj(), &["init", "-q"]);
+    let mut c = env.client().await;
+    let (pid, a) = c.setup(&env.proj()).await;
+    let b = c.new_chat(pid).await;
+    let mut both = vec![];
+    for (chat, words) in [(a, "first words"), (b, "other words")] {
+        let started = c.start(chat, words).await.unwrap();
+        let reply = started["assistant_node"]["id"].as_i64().unwrap();
+        both.push((reply, c.control_request().await));
+    }
+    std::fs::write(env.proj().join("one"), "x").unwrap();
+    for (reply, request) in both {
+        let allow = json!({"request_id": request.request_id, "decision": "allow"});
+        c.call("permission.respond", allow).await;
+        let found = |n: &Node| n.id == reply && n.content.changed_files.is_some();
+        c.wait_event(|e| matches!(e, Event::NodeUpdated { node } if found(node)))
+            .await;
+    }
+    replays(&env, &edit());
+    let third = c.new_chat(pid).await;
+    c.turn(third, "third words").await;
+    assert_eq!(waits(&mut c, third).await, []);
 }

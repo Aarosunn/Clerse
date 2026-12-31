@@ -56,7 +56,9 @@ fn command_told_of(app: &App, taken: &Taken) -> Result<Option<ShellId>, RpcError
     let notes = app.store.waiting_notes(taken.head).map_err(internal)?;
     let of_command = |(id, about)| match about {
         About::CommandDone(shell) if id == taken.id => Some(shell),
-        About::CommandDone(_) | About::HelperDone(_) | About::Quiet(..) => None,
+        About::CommandDone(_) | About::HelperDone(_) | About::Quiet(..) | About::SameFolder(..) => {
+            None
+        }
     };
     Ok(notes.into_iter().find_map(of_command))
 }

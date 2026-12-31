@@ -99,7 +99,7 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 - **In an archived chat or folder** the user's own messages go as ever; the others wait until it is back.
 - **The user's words are never changed.** What Clerse adds goes beside them as a note, marked as Clerse's.
 
-**Notes.** A note is stored as a message of `clerse`, with a key that says what it is about (`helper:12:quiet:300`), unique per chat: so it is sent once, also over a restart. Those that a command is silent only go along with the next turn; the others about helpers and commands start a reply. The app does not draw notes in the normal chat; they can be looked up (`message.sent`).
+**Notes.** A note is stored as a message of `clerse`, with a key that says what it is about (`helper:12:quiet:300`), unique per chat: so it is sent once, also over a restart. Those that a command is silent or that another chat edits the same folder only go along with the next turn; the others about helpers and commands start a reply. The app does not draw notes in the normal chat; they can be looked up (`message.sent`).
 
 ## Helpers (ADR 0042)
 
@@ -142,6 +142,10 @@ Each chat on a canvas has a number and a place (ADR 0046, `CANVAS.md`).
 
 Agents make git worktrees themselves; Clerse watches and cleans up.
 - Two chats edit the same folder: each is told once, with the other's title.
+  - A folder is the root of its git repo, so a worktree is one of its own; without git it is the folder of the chat that changed the file.
+  - What counts: the files a reply edited, and those `changed.rs` found after it, unless another reply ran in the repo meanwhile. Reading does not. What a helper changed counts for its chat.
+  - Both chats are told when the second changes it within an hour after the first. The daemon keeps these times in memory: a restart forgets them.
+  - The note (`folder:<other chat>:<folder>`) starts no reply and goes with the next message of its chat, once for each pair and folder. While the other chat is deleted or wiped it is not sent.
 - The app shows which chat works in which copy, and warns when two change the same file.
 - A finished copy is shown as a diff. Merging is a click of the user, never an action of an agent. After it the copy is deleted; one with unmerged or uncommitted changes never is.
 
@@ -180,6 +184,7 @@ All `global`, `null` = default, checked by `settings.set`.
 | The inbox: `message.*`, taking, pausing, 10 in a row, Auto for what another chat wrote. The user, other chats and Clerse write into it; the app does not show it yet | built |
 | The limits for helpers, `max_agents_per_chat` and `max_agents`; helpers that go on after their reply; the note when one is done | built |
 | The note when a command in the background is done | built |
+| The note to two chats that edit the same folder | built |
 | The notes about a helper or command that says nothing, and `quiet_since` | built; the app does not show `quiet_since` yet |
 | Everything else on this page | designed |
 

@@ -171,15 +171,15 @@ pub(crate) fn edited<'a>(
     paths
 }
 
-pub(crate) async fn tell(app: &App, node: NodeId, found: Option<Found>) {
-    let Some(found) = found else { return };
-    let Ok(Some(files)) = found.await else {
-        return;
+pub(crate) async fn tell(app: &App, node: NodeId, found: Option<Found>) -> Option<ChangedFiles> {
+    let Ok(Some(files)) = found?.await else {
+        return None;
     };
     reply::change_late(app, node, |n| {
-        n.content.changed_files = Some(files);
+        n.content.changed_files = Some(files.clone());
         true
     });
+    Some(files)
 }
 
 async fn snapshot(root: PathBuf, also: Vec<PathBuf>) -> Option<Snapshot> {
