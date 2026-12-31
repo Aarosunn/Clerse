@@ -1040,30 +1040,31 @@ fn only_what_clerse_ran_itself_counts_in_a_chat_opened_from_a_session_file() {
     let reports = || [1, 30].map(|days| store.cost_report(days, &at(now, TimeZone::UTC)).unwrap());
     let before = reports();
 
+    let file = |new| SessionMessages {
+        name: None,
+        grown: vec![],
+        new,
+        left: vec![],
+        something_missing: false,
+        read_up_to: None,
+    };
     let old = [90, 3].map(|days| now - days * DAY_MS);
     let read = old
         .into_iter()
         .flat_map(|at| [typed(at, "one"), answered(at)]);
-    let read = read.chain([typed(now, "two")]).collect();
-    (store.open_session(p, FIRST_ACCOUNT, "session", None, None, read)).unwrap();
+    let read = file(read.chain([typed(now, "two")]).collect());
+    (store.open_session(p, FIRST_ACCOUNT, "session", None, read)).unwrap();
     assert_eq!(reports(), before, "opened");
 
     let nodes = store.list_visible_nodes(p).unwrap();
     let tip = nodes.iter().map(|n| n.id).max().unwrap();
     let head = store.window_head(tip).unwrap().unwrap();
     let end = store.session_end(tip).unwrap().unwrap();
-    let read = SessionMessages {
-        name: None,
-        grown: vec![],
-        new: vec![
-            answered(now + 1),
-            typed(now + 2, "three"),
-            answered(now + 3),
-        ],
-        left: vec![],
-        something_missing: false,
-        read_up_to: None,
-    };
+    let read = file(vec![
+        answered(now + 1),
+        typed(now + 2, "three"),
+        answered(now + 3),
+    ]);
     store.add_to_session(&end, read).unwrap();
     let tip = store.line_tip(head).unwrap().unwrap();
     assert_eq!(store.window_line_ids(head).unwrap().len(), 8);
