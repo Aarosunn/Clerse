@@ -5,6 +5,7 @@ use crate::data::store::{About, DbResult, NewMessage, Runs, ShellEnd, Silence, S
 use crate::drivers::event::BackgroundLine;
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start::{root_of, start_shell_turn};
+use crate::features::agent_tools::MAX_NAME;
 use crate::features::quiet::Watch;
 use crate::features::{agents, inbox, mode, spawned};
 use clerse_protocol::{
@@ -383,7 +384,7 @@ pub(crate) fn silence_in_words(
         true => &shell.command,
         false => &shell.title,
     };
-    let (name, minutes) = (spawned::in_quotes(name), silence.minutes());
+    let (name, minutes) = (spawned::in_quotes(name, MAX_NAME), silence.minutes());
     let text = format!(
         "Command {id}{name}, which you left running in the background, still runs and has written \
          nothing for at least {minutes} minutes."
@@ -616,8 +617,8 @@ pub(crate) fn untell(
     for chat in chats_owed_a_note(app)? {
         if head.is_none_or(|head| head == chat) {
             inbox::remove_notes(app, chat, |about| match about {
-                About::CommandDone(id) => only.is_none_or(|o| o == id),
-                About::HelperDone(_) | About::Quiet(..) => false,
+                About::CommandDone(id) => only.is_none_or(|o| o == *id),
+                About::HelperDone(_) | About::Quiet(..) | About::SameFolder(..) => false,
             })?;
         }
     }

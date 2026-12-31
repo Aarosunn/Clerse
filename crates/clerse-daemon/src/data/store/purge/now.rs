@@ -42,6 +42,7 @@ impl Store {
         rewritten.dedup();
         count_new_items(&mut view_changes, &rewritten);
         moved.cards.extend(rewritten);
+        moved.inboxes = gone.inboxes;
         Ok(Some((moved, gone.sessions)))
     }
 

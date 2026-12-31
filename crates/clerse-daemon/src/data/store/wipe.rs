@@ -47,6 +47,7 @@ pub(crate) struct Moved {
     pub wipe: Wipe,
     pub layouts: Vec<ProjectId>,
     pub cards: BTreeSet<ViewId>,
+    pub inboxes: Vec<NodeId>,
 }
 
 pub(super) struct Hidden {
@@ -324,6 +325,7 @@ impl Store {
                 wipe,
                 layouts,
                 cards,
+                inboxes: vec![],
             },
             rewritten_cards: bound,
         }))
@@ -385,6 +387,7 @@ impl Store {
             wipe,
             layouts,
             cards,
+            inboxes: vec![],
         })))
     }
 

@@ -190,6 +190,7 @@ pub(crate) fn request(title: &str, command: &str, answers: &[(&str, &str)]) -> P
         active: true,
         title: title.into(),
         command: command.into(),
+        asked: None,
         place: CommandPlace::Beside,
         opening: None,
         seconds_left: Some(41),
