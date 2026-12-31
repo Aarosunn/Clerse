@@ -503,6 +503,7 @@ impl Model {
             | Call::ShellOutput { .. }
             | Call::ToolOutput { .. }
             | Call::ChatGetMode { .. }
+            | Call::ChatGetRemoteControl { .. }
             | Call::ProjectFiles { .. }
             | Call::SessionList { .. }
             | Call::SessionLine { .. }
@@ -549,6 +550,7 @@ impl Model {
             Call::SettingsSet { .. } => "change a setting",
             Call::PermissionRespond { .. } => "your answer",
             Call::ChatSetMode { .. } => "the permission mode",
+            Call::ChatRemoteControl { .. } => "remote control",
             Call::AllowRuleDelete { .. } => "remove an allowed tool",
             Call::AllowRuleRestore { .. } => "allow a tool again",
             Call::FolderAnswer { .. } => "your answer about the folder",
