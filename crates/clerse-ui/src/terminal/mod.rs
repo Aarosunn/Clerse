@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod card_tests;
 mod rows;
 #[cfg(test)]
 mod tests;
