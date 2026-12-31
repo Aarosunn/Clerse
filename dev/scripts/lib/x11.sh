@@ -12,8 +12,8 @@ x11_start() {
 
 x11_stop() {
   [ -n "$x11_pid" ] || return 0
-  kill "$x11_pid" 2>/dev/null || true
-  wait "$x11_pid" 2>/dev/null || true
+  kill "$x11_pid" 2>/dev/null
+  wait "$x11_pid" 2>/dev/null
   x11_pid=
 }
 
