@@ -521,6 +521,7 @@ pub(crate) fn scene(
         views_lit: false,
         zoom_percent: 72,
         inbox: 1,
+        numbers: vec![],
         minimap: true,
         sample_data: true,
         focus: false,

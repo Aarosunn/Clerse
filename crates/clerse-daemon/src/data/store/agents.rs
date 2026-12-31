@@ -457,6 +457,7 @@ mod tests {
             goes_along: false,
             options,
             attach: &[],
+            schedule: None,
         }
     }
 

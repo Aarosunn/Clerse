@@ -1,16 +1,22 @@
 use super::*;
-use crate::features::inbox;
-use clerse_protocol::{Pause, TurnOptions};
+use crate::features::{inbox, schedules};
+use clerse_protocol::{Pause, TurnOptions, When};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stop_behind_a_message_pauses_its_inbox_and_no_other() {
     let words = |to| json!({"node_id": to, "text": "words"});
-    for method in ["message.post", "message.go_on"] {
+    for method in ["message.post", "message.go_on", "schedule.send"] {
         let dir = tempfile::tempdir().unwrap();
         let (app, project, message, reply) = with_chat(&dir);
         let (_, other, _) = chat_in(&app);
         if method == "message.go_on" {
             inbox::post(&app, message, "words", &TurnOptions::default(), vec![]).unwrap();
+        }
+        let mut asked = words(message);
+        if method == "schedule.send" {
+            let when = When::Once { at: i64::MAX };
+            let later = schedules::add(&app, message, "words", when).unwrap();
+            asked = json!({"schedule_id": later.id});
         }
         let slot = app.claim_turn(Some(message), 1).unwrap();
         slot.writes(reply);
@@ -19,7 +25,7 @@ async fn a_stop_behind_a_message_pauses_its_inbox_and_no_other() {
         let slow = json!({"project_id": project, "state": "active"});
         client.ask(1, "project.update", slow).await;
         client.ask(2, "message.post", words(other)).await;
-        client.ask(3, method, words(message)).await;
+        client.ask(3, method, asked).await;
         let stop = json!({"node_id": reply});
         client.ask(4, "turn.cancel", stop).await;
         let stopped = tokio::time::timeout(LONG, slot.cancel.notified()).await;

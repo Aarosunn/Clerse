@@ -61,6 +61,7 @@ pub(crate) enum Used {
     WipedAgain,
     Message,
     WaitingMessage,
+    Schedule,
     Cleared,
     Title,
     Description,
@@ -77,6 +78,7 @@ impl fmt::Display for Used {
             Used::WipedAgain => "the new chat in its window was wiped too",
             Used::Message => "the new chat in its window has a message",
             Used::WaitingMessage => "a message waits in the new chat in its window",
+            Used::Schedule => "the new chat in its window has a message with a time",
             Used::Cleared => "the new chat in its window was cleared",
             Used::Title => "the new chat in its window has a title",
             Used::Description => "the new chat in its window has a description",
@@ -89,7 +91,7 @@ impl fmt::Display for Used {
     }
 }
 
-const USES: [(Used, &str); 9] = [
+const USES: [(Used, &str); 10] = [
     (Used::WipedAgain, "SELECT 1 FROM wipes WHERE chat_id = ?1"),
     (
         Used::Message,
@@ -98,6 +100,10 @@ const USES: [(Used, &str); 9] = [
     (
         Used::WaitingMessage,
         "SELECT 1 FROM messages WHERE window_head = ?1 AND state = 'waiting'",
+    ),
+    (
+        Used::Schedule,
+        "SELECT 1 FROM schedules WHERE window_head = ?1",
     ),
     (
         Used::Cleared,
