@@ -3,7 +3,6 @@ use std::sync::Arc;
 use super::*;
 use crate::app::client::Incoming;
 use crate::chat::SentHistory;
-use crate::chat::note_editor::NoteEditor;
 use crate::chat::queue::{Held, Message, Until};
 use crate::undo::{Cleared, Local};
 
@@ -12,11 +11,13 @@ const CHANGED_MEANWHILE: &str =
 
 pub(super) struct SendsAfterLook {
     look: u64,
-    what: WouldSend,
+    submitted: String,
+    draft: String,
+    left_in_box: BoxHolds,
 }
 
 #[derive(PartialEq)]
-pub(super) struct WouldSend {
+struct BoxHolds {
     at: BoxAt,
     selected_line: Option<NodeId>,
     edits: Option<NodeId>,
@@ -306,6 +307,7 @@ impl Workbench {
             return;
         }
         let (mut sent, mut look) = (false, None);
+        let draft = self.typed(cx);
         let describes = self.describing.chat_in_box().is_some();
         let options = self
             .composer_win
@@ -318,9 +320,14 @@ impl Workbench {
             let written = l.ask(calls);
             look = written.first().copied().filter(|_| looks);
         });
-        self.sends_after_look = look
-            .zip(self.would_send(cx))
-            .map(|(look, what)| SendsAfterLook { look, what });
+        self.sends_after_look =
+            look.zip(self.box_holds(cx))
+                .map(|(look, left_in_box)| SendsAfterLook {
+                    look,
+                    submitted: text.clone(),
+                    draft,
+                    left_in_box,
+                });
         self.end_walk();
         if sent && !describes {
             self.sent_history(self.composer_win).push(text.trim());
@@ -337,10 +344,10 @@ impl Workbench {
         live.is_some_and(|l| l.model.lacks_a_repo(chat.map(|win| win as NodeId)))
     }
 
-    fn would_send(&self, cx: &gpui::App) -> Option<WouldSend> {
+    fn box_holds(&self, cx: &gpui::App) -> Option<BoxHolds> {
         let model = &self.live_ref()?.model;
         let line = model.live_selected().and_then(|id| model.line_of(id));
-        Some(WouldSend {
+        Some(BoxHolds {
             at: self.box_now(),
             selected_line: line.map(|line| line.head),
             edits: model.resend,
@@ -351,7 +358,7 @@ impl Workbench {
         })
     }
 
-    pub(super) fn hear_one(&mut self, msg: Incoming) -> Option<WouldSend> {
+    pub(super) fn hear_one(&mut self, msg: Incoming) -> Option<SendsAfterLook> {
         let answers = msg.answers();
         let l = self.live_mut()?;
         l.on_incoming(msg);
@@ -359,17 +366,25 @@ impl Workbench {
             self.sends_after_look = None;
         }
         let waited = (self.sends_after_look).take_if(|s| answers == Some(s.look))?;
-        (!self.lacks_a_repo(waited.what.at.line)).then_some(waited.what)
+        (!self.lacks_a_repo(waited.left_in_box.at.line)).then_some(waited)
     }
 
-    pub(super) fn send_if_unchanged(&mut self, waited: &WouldSend, cx: &mut Context<Self>) {
-        if self.would_send(cx).as_ref() == Some(waited) {
-            return self.input.update(cx, NoteEditor::submit_now);
+    pub(super) fn send_if_unchanged(
+        &mut self,
+        waited: SendsAfterLook,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let unchanged = self.box_holds(cx).as_ref() == Some(&waited.left_in_box);
+        let Some(l) = self.live_mut() else { return };
+        if unchanged && !l.model.says_also_open() {
+            self.input.update(cx, |i, _| i.fill(waited.draft));
+            return self.on_submit(waited.submitted, window, cx);
         }
-        if let Some(l) = self.live_mut() {
+        if !unchanged {
             l.model.status = CHANGED_MEANWHILE.into();
-            l.dirty = true;
         }
+        l.dirty = true;
         cx.notify();
     }
 

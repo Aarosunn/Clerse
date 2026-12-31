@@ -602,7 +602,7 @@ impl Workbench {
         self.pump_queue(cx);
         self.follow_model(window, cx);
         if let Some(waited) = goes {
-            self.send_if_unchanged(&waited, cx);
+            self.send_if_unchanged(waited, window, cx);
         }
     }
 
