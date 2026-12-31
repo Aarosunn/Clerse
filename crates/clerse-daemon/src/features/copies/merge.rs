@@ -400,9 +400,9 @@ async fn into_main(app: &Arc<App>, found: &Found, head: &str) -> Result<Merged, 
     forward.arg(format!(
         "--config-env=branch.{branch}.mergeOptions={NOTHING}"
     ));
+    forward.args(["-c", "merge.verifySignatures=false"]);
     forward.args(["merge", "--ff-only", "--quiet", "--no-stat"]);
-    forward.args(["--no-autostash", "--no-overwrite-ignore"]);
-    forward.args(["--no-verify-signatures", &commit]);
+    forward.args(["--no-autostash", "--no-overwrite-ignore", &commit]);
     done("merge", &mut forward).await?;
     Ok(merged(&commit))
 }

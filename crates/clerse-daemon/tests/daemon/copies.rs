@@ -817,6 +817,8 @@ async fn a_merged_copy_is_gone_and_its_branch_stays() {
     write(&repo, "b.rs", "not committed\n");
     write(&repo, ".git/info/exclude", "target\n");
     write(&f.one, "target", "built\n");
+    git(&repo, &["config", "branch.main.mergeOptions", "--squash"]);
+    git(&repo, &["config", "merge.verifySignatures", "true"]);
     let (mains, ones) = (head(&repo), head(&f.one));
     let seen = f.diff().await["head"].as_str().unwrap().to_owned();
     assert_eq!(seen, ones);
@@ -1158,6 +1160,14 @@ async fn two_clicks_merge_once() {
     assert_eq!(list(&mut f.c, pid).await, [json!(null); 0]);
 }
 
+struct Programs<'a> {
+    case: &'a str,
+    hooks: &'a [&'a str],
+    keys: &'a [&'a str],
+    attributes: &'a str,
+    refused: Option<&'a str>,
+}
+
 #[tokio::test]
 async fn no_program_of_the_folder_runs_in_a_merge() {
     let hooks = [
@@ -1167,25 +1177,31 @@ async fn no_program_of_the_folder_runs_in_a_merge() {
         "pre-merge-commit",
         "reference-transaction",
     ];
-    let filter = ["filter.x.clean", "filter.x.smudge"];
-    let cases: [(&str, &[&str], &[&str], &str, Option<&str>); 3] = [
-        ("hooks", &hooks, &["core.fsmonitor"], "", None),
-        (
-            "a merge program",
-            &[],
-            &["merge.x.driver"],
-            "a.rs merge=x\n",
-            Some("both sides changed a.rs"),
-        ),
-        (
-            "a filter",
-            &[],
-            &filter,
-            "c.rs filter=x\n",
-            Some("the filter x"),
-        ),
+    let cases = [
+        Programs {
+            case: "hooks",
+            hooks: &hooks,
+            keys: &["core.fsmonitor"],
+            attributes: "",
+            refused: None,
+        },
+        Programs {
+            case: "a merge program",
+            hooks: &[],
+            keys: &["merge.x.driver"],
+            attributes: "a.rs merge=x\n",
+            refused: Some("both sides changed a.rs"),
+        },
+        Programs {
+            case: "a filter",
+            hooks: &[],
+            keys: &["filter.x.clean", "filter.x.smudge"],
+            attributes: "c.rs filter=x\n",
+            refused: Some("the filter x"),
+        },
     ];
-    for (case, hooks, keys, attributes, refused) in cases {
+    for programs in cases {
+        let Programs { case, refused, .. } = programs;
         let mut f = Finished::new("").await;
         let (repo, one) = (f.copies.repo.clone(), f.one.clone());
         if case == "a merge program" {
@@ -1195,13 +1211,13 @@ async fn no_program_of_the_folder_runs_in_a_merge() {
             commit(&one, "a.rs", &lines("one", "of one"));
             commit(&repo, "a.rs", &lines("main's", "six"));
         }
-        write(&repo, ".git/info/attributes", attributes);
+        write(&repo, ".git/info/attributes", programs.attributes);
         let mark = f.copies.at("mark");
         let marks = format!("touch '{}'; cat", mark.display());
-        for hook in hooks {
+        for hook in programs.hooks {
             install(&repo, hook, &marks);
         }
-        for key in keys {
+        for key in programs.keys {
             git(&repo, &["config", key, &marks]);
         }
         let ones = head(&one);
