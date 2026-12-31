@@ -1,8 +1,8 @@
-use super::command_steps::{cant_summarize, inked, risk_mark};
+use super::command_steps::{cant_summarize, inked, pressable_words, risk_mark};
 use super::*;
 use gpui::{
-    Div, InteractiveElement, ParentElement, SharedString, Styled, StyledText, div,
-    prelude::FluentBuilder,
+    AnyElement, Div, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
+    StyledText, div, prelude::FluentBuilder,
 };
 use std::ops::Range;
 use std::sync::Arc;
@@ -17,8 +17,28 @@ pub enum AskedCommand {
 pub struct AskedLine {
     pub text: SharedString,
     pub inks: Vec<(Range<usize>, StepInk)>,
+    pub parts: Arc<[StepPart]>,
     pub risk: Option<Risk>,
     pub kind: AskedLineKind,
+}
+
+pub struct PartPress {
+    pub id: String,
+    pub on_press: PressPart,
+}
+
+pub(super) struct CommandWords {
+    pub text: StyledText,
+    pub pressable: Option<PressableParts>,
+}
+
+impl CommandWords {
+    pub(super) fn drawn(self) -> AnyElement {
+        match self.pressable {
+            Some(pressable) => pressable_words(self.text, pressable).into_any_element(),
+            None => self.text.into_any_element(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,11 +49,18 @@ pub enum AskedLineKind {
 }
 
 impl AskedLine {
-    pub(super) fn words(&self) -> StyledText {
-        inked(&self.text, &self.inks)
+    pub(super) fn words(&self, n: usize, press: Option<&PartPress>) -> CommandWords {
+        CommandWords {
+            text: inked(&self.text, &self.inks),
+            pressable: press.map(|press| PressableParts {
+                id: format!("{}-{n}", press.id),
+                parts: self.parts.clone(),
+                on_press: press.on_press.clone(),
+            }),
+        }
     }
 
-    pub(super) fn row(&self, n: usize, words: StyledText) -> Div {
+    pub(super) fn row(&self, n: usize, words: CommandWords) -> Div {
         let row = div()
             .debug_selector(move || format!("perm-step-{n}"))
             .flex()
@@ -44,8 +71,14 @@ impl AskedLine {
             AskedLineKind::LedStep => row.pl(u(PERM_LED_IN)),
             AskedLineKind::Heredoc => row.pl(u(PERM_HEREDOC_IN)).text_color(color(TEXT_SECONDARY)),
         };
-        row.child(div().flex_auto().min_w_0().max_w_full().child(words))
-            .children(self.risk.map(|risk| perm_risk(risk, "perm-risk")))
+        row.child(
+            div()
+                .flex_auto()
+                .min_w_0()
+                .max_w_full()
+                .child(words.drawn()),
+        )
+        .children(self.risk.map(|risk| perm_risk(risk, "perm-risk")))
     }
 }
 

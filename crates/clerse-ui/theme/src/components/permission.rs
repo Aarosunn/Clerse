@@ -1,3 +1,4 @@
+use super::perm_steps::CommandWords;
 use super::*;
 use crate::tokens::DIM_OPACITY;
 use crate::{Icon, icon};
@@ -226,7 +227,7 @@ fn perm_header(ask: &PermAsk, command: Option<OneText>) -> Div {
                             .min_w_0()
                             .line_height(relative(PERM_LINE))
                             .whitespace_normal()
-                            .child(command.text),
+                            .child(command.words.drawn()),
                     )
                 })
                 .children(
@@ -272,13 +273,13 @@ pub fn permission_card_with_soon(ask: PermAsk, buttons: Vec<AnyElement>) -> Div 
         .gap_x(u(6.))
         .gap_y(u(4.))
         .children(buttons);
-    perm_ask(ask, answers)
+    perm_ask(ask, AnswerRow(answers))
 }
 
 const TITLE_TO_FIRST_LINE: f32 =
     (TYPE_PERM_CODE * PERM_LINE + 2. * PERM_CODE_PAD_Y - TYPE_PERM * PERM_LINE) / 2.;
 
-fn perm_ask(ask: PermAsk, answers: Div) -> Div {
+fn perm_ask(ask: PermAsk, answers: impl IntoElement) -> Div {
     let text = ask.text();
     let room = ask.room.as_ref().filter(|_| text.is_some());
     let unmeasured = room.is_some_and(|room| !room.is_measured());
@@ -299,12 +300,12 @@ fn perm_ask(ask: PermAsk, answers: Div) -> Div {
                 Some(_) => PERM_FACTS_GAP - PERM_GAP,
                 None => 0.,
             };
-            let text = perm_texts([one.text]).text_color(color(one.ink));
+            let text = perm_texts([one.words.drawn()]).text_color(color(one.ink));
             below = Some(ask.tracked(text).mb(u(under)));
         }
         Some(CommandText::One(one)) if ask.place == CommandPlace::Quote => {
             let quote = perm_quote().mt(u(PERM_QUOTE_UNDER_TITLE - PERM_GAP));
-            below = Some(ask.tracked(quote.child(one.text)));
+            below = Some(ask.tracked(quote.child(one.words.drawn())));
         }
         Some(CommandText::One(one)) => beside = Some(one),
         None => {}
@@ -503,7 +504,7 @@ pub fn question_card(
                 };
                 text(TYPE_PERM_KEY, PERM_MUTED).child(hint)
             }))
-            .child(div().flex().flex_col().gap(u(3.)).children(rows)),
+            .child(AnswerRow(div().flex().flex_col().gap(u(3.)).children(rows))),
     )
 }
 
@@ -518,6 +519,7 @@ pub struct PermAsk<'a> {
     pub title: &'a str,
     pub command: &'a str,
     pub asked: Option<&'a AskedCommand>,
+    pub on_part: Option<PartPress>,
     pub place: CommandPlace,
     pub time_left: &'a str,
     pub soon: bool,
@@ -532,14 +534,23 @@ impl PermAsk<'_> {
             Some(AskedCommand::Steps(lines)) => &lines[..],
             _ => &[],
         };
-        let one = |text, ink| Some(CommandText::One(OneText { text, ink }));
+        let press = self.on_part.as_ref();
+        let one = |words, ink| Some(CommandText::One(OneText { words, ink }));
         match steps {
             [] if self.command.is_empty() => None,
-            [] => one(StyledText::new(self.command.to_string()), CREAM),
-            [line] => one(line.words(), CODE_TEXT),
+            [] => one(
+                CommandWords {
+                    text: StyledText::new(self.command.to_string()),
+                    pressable: None,
+                },
+                CREAM,
+            ),
+            [line] => one(line.words(0, press), CODE_TEXT),
             lines => {
-                let with_words = |line: &AskedLine| (line.clone(), line.words());
-                Some(CommandText::Steps(lines.iter().map(with_words).collect()))
+                let rows = lines.iter().enumerate();
+                let with_words =
+                    |(n, line): (usize, &AskedLine)| (line.clone(), line.words(n, press));
+                Some(CommandText::Steps(rows.map(with_words).collect()))
             }
         }
     }
@@ -575,7 +586,7 @@ pub fn permission_card_reply(
                 .text_color(color(TEXT))
                 .child(input),
         )
-        .child(
+        .child(AnswerRow(
             div()
                 .flex()
                 .items_center()
@@ -598,7 +609,7 @@ pub fn permission_card_reply(
                         .id("perm-reply-send")
                         .on_click(move |_, w, cx| on_send(w, cx)),
                 ),
-        );
+        ));
     perm_ask(ask, reply_box)
 }
 
@@ -642,7 +653,7 @@ pub fn folder_card(
                     .children((!texts.is_empty()).then(|| perm_texts(texts)))
             }))
             .child(line(PERM_CARD_TEXT, TYPE_PERM, question))
-            .child(
+            .child(AnswerRow(
                 div()
                     .flex()
                     .items_center()
@@ -650,7 +661,7 @@ pub fn folder_card(
                     .gap_x(u(6.))
                     .gap_y(u(4.))
                     .children(buttons),
-            )
+            ))
             .child(line(PERM_MUTED, TYPE_PERM_KEY, note.into())),
     )
 }

@@ -194,30 +194,41 @@ fn on_card(line: CommandLine) -> Option<AskedLine> {
         CommandLine::Step {
             text,
             inks,
+            parts,
             risk,
             is_led: true,
-            ..
         } => {
             let indent = BEFORE_OPERATOR.len();
-            let moved = |(at, ink): (Range<usize>, _)| (at.start - indent..at.end - indent, ink);
+            let moved = |at: &Range<usize>| at.start - indent..at.end - indent;
+            let parts = parts.iter().map(|part| StepPart {
+                at: moved(&part.at),
+                ..part.clone()
+            });
             Some(AskedLine {
                 text: text[indent..].to_string().into(),
-                inks: inks.into_iter().map(moved).collect(),
+                inks: inks.iter().map(|(at, ink)| (moved(at), *ink)).collect(),
+                parts: parts.collect(),
                 risk,
                 kind: AskedLineKind::LedStep,
             })
         }
         CommandLine::Step {
-            text, inks, risk, ..
+            text,
+            inks,
+            parts,
+            risk,
+            is_led: false,
         } => Some(AskedLine {
             text,
             inks,
+            parts,
             risk,
             kind: AskedLineKind::Step,
         }),
         CommandLine::Heredoc { text, .. } => Some(AskedLine {
             text,
             inks: vec![],
+            parts: [].into(),
             risk: None,
             kind: AskedLineKind::Heredoc,
         }),

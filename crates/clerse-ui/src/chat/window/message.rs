@@ -70,6 +70,11 @@ impl ThreadWindow {
         }
     }
 
+    fn on_tool(&self, row: RowId) -> ToolHandler {
+        let (id, on) = (self.win.id, self.on_event.clone());
+        Rc::new(move |click, w, cx| on(WinEvent::Row(id, row, RowHit::Tool(click)), w, cx))
+    }
+
     fn reply_after(
         &self,
         md: ui::Markdown,
@@ -83,9 +88,7 @@ impl ThreadWindow {
         let k = size / TOOL_ROW_TYPE;
         let key = format!("{id}-{i}");
         let (row, agent) = (self.row(i), self.shown_agent());
-        let on = self.on_event.clone();
-        let handler: ToolHandler =
-            Rc::new(move |c, w, cx| on(WinEvent::Row(id, row, RowHit::Tool(c)), w, cx));
+        let handler = self.on_tool(row);
         let mut parts: Vec<AnyElement> = vec![];
         let mut w = 0.;
         if let Some((done, total)) = after.plan {
@@ -297,9 +300,7 @@ impl ThreadWindow {
             | Item::ShellEnded { .. }
             | Item::ShellRights { .. }
             | Item::AgentRights { .. } => {
-                let on = self.on_event.clone();
-                let handler: ToolHandler =
-                    Rc::new(move |c, w, cx| on(WinEvent::Row(id, row_key, RowHit::Tool(c)), w, cx));
+                let handler = self.on_tool(row_key);
                 let retries =
                     (self.look()).is_none_or(|l| l.message_actions.contains(&ui::MsgAction::Retry));
                 let handler = (retries || !matches!(it, Item::Failed { .. })).then_some(handler);
@@ -483,6 +484,10 @@ impl ThreadWindow {
                     title: &p.title,
                     command: &p.command,
                     asked: p.asked.as_ref(),
+                    on_part: p.asked.as_ref().map(|_| ui::PartPress {
+                        id: format!("perm-part-{id}-{i}"),
+                        on_press: press_part(p.command.clone().into(), self.on_tool(row_key)),
+                    }),
                     place: p.place,
                     time_left: &time_left,
                     soon: ui::perm_timeout_soon(p.seconds_left),

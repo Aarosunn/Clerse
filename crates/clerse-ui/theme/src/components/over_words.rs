@@ -45,7 +45,12 @@ pub(super) fn end_and_shift(
     Some((end, shift))
 }
 
-fn boxes(layout: &TextLayout, align: TextAlign, range: &Range<usize>) -> Vec<Bounds<Pixels>> {
+fn boxes(
+    layout: &TextLayout,
+    align: TextAlign,
+    range: &Range<usize>,
+    clip: Bounds<Pixels>,
+) -> Vec<(usize, Bounds<Pixels>)> {
     let ends = (
         layout.position_for_index(range.start),
         layout.position_for_index(range.end),
@@ -61,9 +66,12 @@ fn boxes(layout: &TextLayout, align: TextAlign, range: &Range<usize>) -> Vec<Bou
         let (end, shift) = end_and_shift(layout, align, top + line / 2.)?;
         let right = if i == last { to.x } else { end };
         let at = point(left + shift, top);
-        (right > left).then(|| Bounds::new(at, size(right - left, line)))
+        (right > left).then(|| (i, Bounds::new(at, size(right - left, line))))
     };
-    (0..=last).filter_map(row).collect()
+    let rows_to = |y: Pixels| ((y - from.y) / line).max(0.);
+    let shown =
+        rows_to(clip.top()) as usize..(rows_to(clip.bottom()).ceil() as usize).min(last + 1);
+    shown.filter_map(row).collect()
 }
 
 impl Element for OverWords {
@@ -102,8 +110,9 @@ impl Element for OverWords {
         cx: &mut App,
     ) {
         let align = window.text_style().text_align;
+        let clip = window.content_mask().bounds;
         for (i, place) in self.places.iter().enumerate() {
-            for (row, at) in boxes(&self.layout, align, place).into_iter().enumerate() {
+            for (row, at) in boxes(&self.layout, align, place, clip) {
                 let sized = div().w(at.size.width).h(at.size.height);
                 let mut el = (self.draw)(i, row, sized);
                 let room = at.size.map(AvailableSpace::Definite);

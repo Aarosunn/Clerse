@@ -182,7 +182,7 @@ fn brought_to(
 ) {
     wb.update(cx, |t, cx| {
         let by = (to - from).map(f32::from);
-        t.camera.pan = t.camera.pan + by;
+        t.camera.pan += by;
         t.sync(cx);
         cx.notify();
     });
@@ -227,4 +227,23 @@ fn no_tip_and_no_menu_lies_over_an_answer(cx: &mut TestAppContext) {
             }
         }
     }
+}
+
+#[gpui::test]
+fn only_the_rows_of_a_long_command_that_show_can_be_pressed(cx: &mut TestAppContext) {
+    let long = format!("echo{}", " word".repeat(20_000));
+    let (wb, cx) = asks(&[&long], (1440., 900.), cx);
+    let button = decision_of(&wb, cx, "r1", "y");
+    let card = button.trim_start_matches("decide-").trim_end_matches("-y");
+    let shown = cx.debug_bounds("perm-box").expect("a cut command");
+    let row = |cx: &mut VisualTestContext, n: usize| {
+        cx.debug_bounds(sel(format!("perm-part-{card}-0-row-{n}")))
+    };
+    assert!(row(cx, 0).is_some());
+    let rows = (0..2_000).filter_map(|n| row(cx, n)).count() as f32;
+    let fits = f32::from(shown.size.height) / clerse_theme::tokens::PERM_COMMAND_LINE;
+    assert!(
+        (1.0..=fits + 1.).contains(&rows),
+        "{rows} rows where {fits} fit"
+    );
 }

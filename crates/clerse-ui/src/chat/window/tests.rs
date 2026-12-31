@@ -861,6 +861,7 @@ impl gpui::Render for Ask {
                     title: &self.0.title,
                     command: &self.0.command,
                     asked: self.0.asked.as_ref(),
+                    on_part: None,
                     place: self.0.place,
                     time_left: "",
                     soon: false,

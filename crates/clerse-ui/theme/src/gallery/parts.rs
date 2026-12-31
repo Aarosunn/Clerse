@@ -936,6 +936,7 @@ fn perm_steps_demo() -> impl IntoElement {
     let line = |text: &str, inks: &[(std::ops::Range<usize>, StepInk)], risk, kind| AskedLine {
         text: s(text),
         inks: inks.to_vec(),
+        parts: [].into(),
         risk,
         kind,
     };
