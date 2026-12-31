@@ -83,16 +83,15 @@ mod tests {
         let plate = (side * 246. / 198.).ceil() as usize;
         let edge = (plate as f32 - side) / 2.;
         let within = Bounds::new(point(edge + at.0, edge + at.1), size(side, side));
-        let dark: Vec<_> = qr.dark_in_whole_pixels(within).collect();
-        let inks = |x: usize, y: usize| {
-            let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
-            dark.iter().any(|d| {
-                let (from, to) = (d.origin, d.bottom_right());
-                x > from.x && x < to.x && y > from.y && y < to.y
-            })
-        };
+        let mut inks = vec![false; plate * plate];
+        for d in qr.dark_in_whole_pixels(within) {
+            let (from, to) = (d.origin, d.bottom_right());
+            for y in from.y as usize..to.y as usize {
+                inks[y * plate + from.x as usize..y * plate + to.x as usize].fill(true);
+            }
+        }
         let mut seen = rqrr::PreparedImage::prepare_from_greyscale(plate, plate, |x, y| {
-            if inks(x, y) { 0x16 } else { 0xF0 }
+            if inks[y * plate + x] { 0x16 } else { 0xF0 }
         });
         let codes = seen.detect_grids();
         let [code] = &codes[..] else {
