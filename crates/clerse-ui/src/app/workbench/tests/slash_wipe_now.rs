@@ -14,7 +14,7 @@ use std::path::Path;
 const COMMAND: &str = "/wipe-now";
 const ALL_GONE: &str =
     "erased, no undo: cards, branches, the trash and copies elsewhere can still hold its words";
-const IN_USE: &str = "erased, but its session file is still in use; Clerse tries again every hour";
+const SESSION_CAN_STAY: &str = "erased, but a session file with its words can still be on the disk";
 const TRACES: &str = "erased, but traces of it can stay on the disk until Clerse has cleaned up";
 const NO_WORDS: &str =
     "/wipe-now erases only the chat it is typed in: send it without words behind it";
@@ -1033,8 +1033,8 @@ fn the_line_names_what_is_left_over(cx: &mut TestAppContext) {
     for (told, says) in [
         (WHOLE, ALL_GONE),
         ((true, true, 0, 0), ALL_GONE),
-        ((true, true, 0, 1), IN_USE),
-        ((false, false, 0, 1), IN_USE),
+        ((true, true, 0, 1), SESSION_CAN_STAY),
+        ((false, false, 0, 1), SESSION_CAN_STAY),
         ((false, true, 1, 0), TRACES),
         ((true, false, 1, 0), TRACES),
     ] {
@@ -1064,9 +1064,11 @@ fn the_line_names_the_copy_of_another_cli_and_no_hourly_try(cx: &mut TestAppCont
         (2, clerse_protocol::Driver::Codex, "Codex"),
         (3, clerse_protocol::Driver::Antigravity, "Antigravity"),
     ] {
-        for (claude_ran_too, left_over, says) in
-            [(false, 1, ALL_GONE), (true, 1, ALL_GONE), (true, 2, IN_USE)]
-        {
+        for (claude_ran_too, left_over, says) in [
+            (false, 1, ALL_GONE),
+            (true, 1, ALL_GONE),
+            (true, 2, SESSION_CAN_STAY),
+        ] {
             let (wb, cx, daemon) = family(cx);
             on_model(&wb, cx, |m| {
                 m.accounts.retain(|a| a.id == 1);
