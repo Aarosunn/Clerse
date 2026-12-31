@@ -58,3 +58,20 @@ pub enum CopyDoing {
     #[serde(other)]
     Unknown,
 }
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct CopyDiff {
+    pub head: String,
+    pub files: Vec<FilePatch>,
+    pub count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uncommitted: Option<bool>,
+    pub ignored: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct CopyMerged {
+    pub commit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<String>,
+}
