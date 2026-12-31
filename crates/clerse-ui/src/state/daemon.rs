@@ -1536,6 +1536,7 @@ impl Model {
             Call::AgentList { node_id } if self.nodes.iter().any(|n| n.id == *node_id) => {
                 if let Some(list) = parse::<Vec<clerse_protocol::Agent>>(value) {
                     self.agents.replace(*node_id, list);
+                    self.unsay_stopping_once_ended();
                     self.hear_known_agents();
                 }
                 vec![]
@@ -1543,6 +1544,7 @@ impl Model {
             Call::ShellList { node_id } if self.nodes.iter().any(|n| n.id == *node_id) => {
                 if let Some(list) = parse(value) {
                     self.shells.replace(*node_id, list);
+                    self.unsay_stopping_once_ended();
                 }
                 vec![]
             }
@@ -1564,6 +1566,11 @@ impl Model {
             }
             Call::ShellRunning {} => {
                 self.running_shells = parse(value).unwrap_or_default();
+                vec![]
+            }
+            Call::ShellStop { shell_id } => {
+                self.running_shells.retain(|s| s.id != *shell_id);
+                self.unsay_stopping_once_ended();
                 vec![]
             }
             Call::AgentWaiting {} => {
@@ -2045,6 +2052,7 @@ impl Model {
                 self.folder_wait(&agent);
                 if self.nodes.iter().any(|n| n.id == agent.chat_id) {
                     self.agents.update(agent);
+                    self.unsay_stopping_once_ended();
                     self.hear_known_agents();
                 }
             }
@@ -2055,6 +2063,7 @@ impl Model {
                 if self.nodes.iter().any(|n| n.id == shell.chat_id) {
                     self.shells.update(shell);
                 }
+                self.unsay_stopping_once_ended();
             }
             Event::ChatModeUpdated {
                 node_id,

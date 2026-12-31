@@ -594,6 +594,12 @@ impl ThreadWindow {
     }
 
     #[cfg(test)]
+    pub(crate) fn formula_handlers(&self) -> Vec<(RowId, ui::OnFormula)> {
+        let clicks = self.formula_clicks.borrow();
+        clicks.iter().map(|(k, on)| (*k, on.clone())).collect()
+    }
+
+    #[cfg(test)]
     pub(crate) fn drawn_scale(&self) -> f32 {
         crate::canvas::paint::quantize_rem(16. * self.laid_out_zoom) / 16.
     }

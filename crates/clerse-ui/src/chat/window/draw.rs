@@ -78,6 +78,7 @@ impl ThreadWindow {
             return;
         }
         self.hover.retain(self.rows.ids());
+        (self.formula_clicks.borrow_mut()).retain(|row, _| self.rows.ids().contains(row));
         let asks = |(id, question): &(String, usize)| {
             rows::items_of(&self.win).iter().any(|it| {
                 matches!(it, Item::Permission(p) if (&p.request_id, &p.question) == (id, question))

@@ -51,6 +51,7 @@ const PAGE: &str = "index.html";
 const NEWEST_PAGE: &str = "../v3/index.html";
 const TERMINALS: &str = "../v3/term.css";
 const PREVIEWS: &str = "../../preview/previews.html";
+const CANVAS: &str = "../../../spec/CANVAS.md";
 const MENU: &str = "menu.css";
 const MENU_JS: &str = "menu.js";
 
@@ -104,6 +105,7 @@ motions! {
     TILE_GLIDE: 260, ease_out_cubic, PAGE, "clampN((t - g.t0) / 260, 0, 1); glApply(g, 1 - (1 - k) ** 3)";
     TILE_FADE: 200, ease_out, PAGE, "{ duration: 200, easing: \"ease-out\" }";
     RELAX: 300, ease_out_cubic, PAGE, "(now - t0) / 300), e = k < 1 ? 1 - (1 - k) ** 3 : 1";
+    CHAT_SWAP: 360, ease_in_out_cubic, CANVAS, "360 ms, cubic, in and out";
     CHAT_LIFT: 160, ease_lift, PAGE, "transition: transform .16s cubic-bezier(.2, .8, .3, 1)";
     CHAT_DROP: 220, ease_lift, PAGE, "animation: drop .22s cubic-bezier(.2, .8, .3, 1)";
     CAM_FIT: 320, ease_glide, PAGE, "(now - t0) / 320), e = glide(k)";
