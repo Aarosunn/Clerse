@@ -39,6 +39,7 @@ mod folder;
 mod formula_fix;
 mod formulas;
 mod held;
+mod helpers;
 mod hub_tapes;
 mod items;
 mod jump;
