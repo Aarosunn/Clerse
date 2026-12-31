@@ -2,6 +2,7 @@ use super::clear::{later, tell};
 use super::slash_wipe::{GET, answer, enter, on_model, reply_is, status};
 use super::unsent::{Heard, left, opens_with, select};
 use super::*;
+use crate::app::unsent::Keeper;
 use clerse_protocol::{
     AttachmentInput, AttachmentKind, ErrorCode, Node, NodeStatus, RpcError, WaitingWipe,
 };
@@ -188,18 +189,18 @@ fn on_disk(root: &Path) -> String {
     all
 }
 
-fn on_disk_when(root: &Path, ready: impl Fn(&str) -> bool) -> String {
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !ready(&on_disk(root)) && std::time::Instant::now() < until {
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+fn on_disk_when_written(wb: &Entity<Workbench>, cx: &mut VisualTestContext, root: &Path) -> String {
+    wb.read_with(cx, |t, _| {
+        t.kept.keeper.as_ref().map_or(Ok(()), Keeper::done)
+    })
+    .expect("written");
     on_disk(root)
 }
 
 fn all_is_kept(wb: &Entity<Workbench>, cx: &mut VisualTestContext, root: &Path) {
     later(cx, 2000);
     let whole = |text: &str| WORDS.iter().all(|w| text.contains(w));
-    let disk = on_disk_when(root, whole);
+    let disk = on_disk_when_written(wb, cx, root);
     assert!(whole(&disk), "{disk}");
     let kept = format!("{:?}", left(wb, cx));
     assert!(whole(&kept), "{kept}");
@@ -212,9 +213,7 @@ fn only_the_other_chats_text_is_left(
 ) {
     later(cx, 2000);
     let none = |text: &str| WORDS.iter().all(|w| !text.contains(w));
-    let disk = on_disk_when(root, |text| {
-        none(text) && text.contains("of the other chat")
-    });
+    let disk = on_disk_when_written(wb, cx, root);
     assert!(none(&disk), "{disk}");
     assert!(disk.contains("of the other chat"), "{disk}");
     let kept = format!("{:?}", left(wb, cx));

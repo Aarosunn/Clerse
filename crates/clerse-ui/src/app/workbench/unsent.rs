@@ -28,7 +28,7 @@ const LAST_CALLS: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub(crate) struct Kept {
-    keeper: Option<Keeper>,
+    pub(super) keeper: Option<Keeper>,
     unread: Vec<String>,
     not_saved: Option<String>,
     told_at_end: bool,
