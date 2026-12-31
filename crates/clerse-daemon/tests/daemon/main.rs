@@ -31,6 +31,7 @@ mod own_turns;
 mod permissions;
 mod plan;
 mod projects;
+mod remote;
 mod repos;
 mod resend;
 mod rough;
