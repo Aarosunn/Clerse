@@ -944,11 +944,15 @@ async fn a_message_from_the_phone_to_a_deleted_chat_is_told_without_its_words() 
     let mut events = app.events.subscribe();
     app.store.soft_delete_node(message).unwrap();
     script.says.send(from_phone("secret words")).unwrap();
-    let told = loop {
-        if let Event::Error { message, .. } = &events.recv().await.unwrap().1.event {
-            break message.clone();
+    let told = async {
+        loop {
+            if let Event::Error { message, .. } = &events.recv().await.unwrap().1.event {
+                break message.clone();
+            }
         }
     };
+    let told = tokio::time::timeout(Duration::from_secs(5), told).await;
+    let told = told.expect("within 5 s");
     assert_eq!(told, PHONE_IS_LEFT);
     assert_eq!(script.stdin.recv().await.as_deref(), Some("interrupt"));
     assert_eq!(app.store.list_visible_nodes(1).unwrap(), []);

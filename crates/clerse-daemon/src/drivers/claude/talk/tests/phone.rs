@@ -251,7 +251,7 @@ fn a_message_not_typed_by_a_person_is_ended() {
     let mut c = connected(&[]);
     comes(&mut c, "p");
     c.says(init());
-    c.told().truncate(0);
+    c.told();
     let message = Woke::Phone(FromPhone {
         ids: vec!["p".into()],
         session: None,
