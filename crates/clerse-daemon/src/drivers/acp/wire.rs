@@ -827,7 +827,7 @@ fn with_efforts(models: Vec<Choice>, listed: &Value) -> Vec<Model> {
         .collect()
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(super) struct SessionOptions {
     pub cwd: PathBuf,
     pub also_in: Vec<String>,
@@ -842,6 +842,14 @@ pub(super) enum Open {
     New,
     Resume { session_id: String },
     Fork { session_id: String },
+}
+
+pub(super) fn mcp_server(name: &str, server: &Value) -> Value {
+    let env = server["env"].as_object().into_iter().flatten();
+    let env: Vec<_> = env
+        .map(|(name, value)| json!({ "name": name, "value": value }))
+        .collect();
+    json!({ "name": name, "command": server["command"], "args": server["args"], "env": env })
 }
 
 impl Open {

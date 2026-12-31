@@ -56,7 +56,7 @@ So the doors stop the obvious and the accidental way, and text that talks an age
 
 ## What agents can do
 
-One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `clerse-daemon agent-tools`, which passes lines to the agents' socket. Claude gets it by `--mcp-config`, Codex in its thread settings, Antigravity in `session/new` (not built). A program to be called from the shell would work everywhere too, but then every shell command could use the key, and each call would be judged as a command.
+One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `clerse-daemon agent-tools`, which passes lines to the agents' socket. Claude gets it by `--mcp-config`, Codex in its thread settings, Antigravity in `session/new`, `session/resume` and `session/fork`; no real Antigravity has run it yet (DRIVERS.md §9). A program to be called from the shell would work everywhere too, but then every shell command could use the key, and each call would be judged as a command.
 
 | Action | Tools | Switch (`global/…`) |
 |---|---|---|
