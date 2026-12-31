@@ -201,7 +201,10 @@ impl Element for ClearOfAnswers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{px, size};
+    use gpui::{
+        AnyView, AppContext, Context, Entity, InteractiveElement, ParentElement, Render,
+        StyleRefinement, Styled, TestAppContext, anchored, deferred, div, px, size,
+    };
 
     fn at(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
         Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
@@ -241,5 +244,105 @@ mod tests {
             goes_to((300., 300.), &[at(0., 0., 800., 600.)]),
             (300., 312.)
         );
+    }
+
+    #[test]
+    fn a_popup_finds_a_free_place_at_every_display_scale() {
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            let mut stays = vec![];
+            for n in 0..400_u16 {
+                let on_screen = |pixels: f32| pixels / scale;
+                let n = f32::from(n);
+                let popup = at(
+                    on_screen(200. + n),
+                    on_screen(300. + (n * 7.) % 100.),
+                    on_screen(301. + n % 13.),
+                    on_screen(57. + n % 5.),
+                );
+                let below = popup.top() + px(10.);
+                let own = Bounds::new(point(px(0.), below), size(px(2000.), px(26.)));
+                let room = Room {
+                    window: size(px(2000.), px(1200.)),
+                    pointer: popup.origin - point(px(0.), px(12.)),
+                    answers: &[own],
+                    beside: px(4.),
+                    over: px(12.),
+                };
+                let spot = Bounds::new(room.clear_spot(popup), popup.size);
+                if spot.intersects(&own) {
+                    stays.push(popup);
+                }
+            }
+            assert!(stays.is_empty(), "{} at scale {scale}", stays.len());
+        }
+    }
+
+    #[test]
+    fn a_popup_at_the_very_edge_of_the_window_is_inside() {
+        let answers = [at(0., 100., 800., 26.)];
+        let room = Room {
+            window: size(px(800.), px(600.)),
+            pointer: point(px(700.), px(90.)),
+            answers: &answers,
+            beside: px(4.),
+            over: px(12.),
+        };
+        for (left, moves) in [(600., true), (600.4, true), (601., false)] {
+            let spot = room.clear_spot(at(left, 102., 200., 46.));
+            assert_eq!(spot.y != px(102.), moves, "{left}");
+        }
+    }
+
+    struct Chat;
+
+    impl Render for Chat {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            AnswerRow(div().child(div().w(px(300.)).h(px(26.))))
+        }
+    }
+
+    struct Canvas {
+        chat: Entity<Chat>,
+        chat_y: f32,
+    }
+
+    impl Render for Canvas {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let chat = AnyView::from(self.chat.clone());
+            let popup = div()
+                .debug_selector(|| "popup".into())
+                .w(px(200.))
+                .h(px(46.));
+            let popup = clear_of_answers(Some(point(px(50.), px(288.))), popup);
+            div()
+                .size_full()
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(self.chat_y))
+                        .w(px(300.))
+                        .h(px(26.))
+                        .child(chat.cached(StyleRefinement::default().size_full())),
+                )
+                .child(deferred(
+                    anchored().position(point(px(50.), px(300.))).child(popup),
+                ))
+        }
+    }
+
+    #[gpui::test]
+    fn a_popup_steps_aside_in_the_draw_in_which_a_chat_glides_under_it(cx: &mut TestAppContext) {
+        let (canvas, cx) = cx.add_window_view(|_, cx| Canvas {
+            chat: cx.new(|_| Chat),
+            chat_y: 100.,
+        });
+        for (chat_y, popup_y) in [(100., 300.), (310., 230.), (500., 300.)] {
+            cx.update(|window, cx| {
+                canvas.update(cx, |canvas, _| canvas.chat_y = chat_y);
+                window.draw(cx).clear(cx);
+            });
+            let popup = cx.debug_bounds("popup").expect("the popup is drawn");
+            assert_eq!(popup, at(50., popup_y, 200., 46.), "chat at {chat_y}");
+        }
     }
 }

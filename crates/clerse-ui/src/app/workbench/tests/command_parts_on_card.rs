@@ -137,6 +137,38 @@ fn a_part_on_a_card_offers_a_btw_and_the_request_still_waits(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn a_command_shown_as_written_explains_the_parts_that_are_known(cx: &mut TestAppContext) {
+    let written = "sort -r data | bash";
+    let (wb, cx) = asks(&[written], (1600., 1000.), cx);
+    let card = ("r1", &[written][..]);
+    for (word, says) in [("sort", "Sorts lines"), ("-r", "Turns the order around")] {
+        let at = part(&wb, cx, card, word);
+        rest_on(cx, at);
+        assert!(tip_is(cx, says), "{word}: {says}");
+    }
+    click_part(&wb, cx, card, "sort");
+    click_on(cx, MENU);
+    settle(&wb, cx);
+    let question = format!("What does `sort` do in this command?\n\n```\n{written}\n```");
+    assert_eq!(typed(&wb, cx), Some((1, question)));
+    assert_eq!(waits(&wb, cx), ["r1"]);
+}
+
+#[gpui::test]
+fn a_btw_about_a_part_has_the_tabs_of_the_command(cx: &mut TestAppContext) {
+    for command in ["cut -d'\t' -f2 a.txt", "cut -d'\t' -f2 a.txt | bash"] {
+        let (wb, cx) = asks(&[command], (1600., 1000.), cx);
+        let shown = command.replace('\t', "    ");
+        click_part(&wb, cx, ("r1", &[&shown]), "-f2");
+        click_on(cx, MENU);
+        settle(&wb, cx);
+        let question =
+            format!("What does `-f2` of `cut` do in this command?\n\n```\n{command}\n```");
+        assert_eq!(typed(&wb, cx), Some((1, question)));
+    }
+}
+
+#[gpui::test]
 fn a_click_on_a_button_beside_the_menu_only_closes_it(cx: &mut TestAppContext) {
     for key in KEYS {
         let (wb, cx) = asks(&[ONE], (1600., 1000.), cx);
