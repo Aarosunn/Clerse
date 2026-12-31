@@ -15,6 +15,7 @@ mod chats;
 mod clear;
 mod codex_chats;
 mod collections;
+mod copies;
 mod describe;
 mod doors;
 mod edits;
