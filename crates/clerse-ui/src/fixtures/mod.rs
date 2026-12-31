@@ -158,6 +158,7 @@ const DEV: &[&str] = &[
     "picker-accounts",
     "sent-files",
     "canvas-panes",
+    "terminal-card",
 ];
 
 const MENU: &[&str] = &[
@@ -447,6 +448,7 @@ pub mod sections;
 use sections::*;
 pub mod shells;
 pub mod sides;
+pub mod terminal;
 mod views;
 
 #[cfg(test)]
