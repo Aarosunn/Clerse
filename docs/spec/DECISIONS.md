@@ -792,6 +792,7 @@ Before, every new process copied the session. So the terminal listed old copies,
 - **Stricter than the wipe:** if it cannot be told whether a terminal has the chat open, it refuses. A wrong guess could not be undone.
 - **Then** the log is emptied and the chat's own files go to the trash, by the functions of the hourly round. A process that still writes a session is ended first; if its end is not sure, the file stays. What does not work stays on the list for the round.
 - **The answer has fields, not a sentence,** so the app says "erased" only when all of it is true. Codex's and Antigravity's sessions count as left, for Clerse does not move those. So does one that was stopped before the CLI said its number.
+- **Each session that stays has its reason** (2026-12-31), and whether the hourly round tries it again. That is read from `wiped_sessions` after the move, so the app promises a retry only where one is noted. A session that another chat or branch names is on no list, and one that was given up is not tried again.
 - **A branch without a finished reply** still needs the chat's session. The file stays and is counted as left.
 - **A chat that already waits** for its 24 hours cannot be erased so: the call refuses a wiped chat like any deleted one.
 - **The copies made before an upgrade** keep the old words, as below. The answer does not name them.

@@ -650,7 +650,17 @@ async fn a_side_question_stopped_before_its_session_has_a_name_counts_as_left() 
 #[tokio::test]
 async fn a_session_the_round_took_is_counted_by_the_disk() {
     type Case = (&'static str, fn(&mut Disk), (u32, Value), [bool; 2]);
-    let cases: [Case; 4] = [
+    let cases: [Case; 5] = [
+        (
+            "a terminal that went on with it",
+            |d| {
+                let typed = said_by("cli", "user", "u");
+                let after = "2099-01-01T00:00:00Z".into();
+                d.write_rows(FIRST, &[with(typed, "timestamp", after)]);
+            },
+            (0, stays("other", false)),
+            WHOLE,
+        ),
         ("nothing", |_| (), (1, json!([])), FREE),
         (
             "the round",
@@ -779,4 +789,17 @@ async fn no_retry_is_promised_when_the_list_cannot_be_read() {
     let unreadable = || d.run("ALTER TABLE wiped_sessions RENAME TO of_a_newer_version");
     let erased = d.erased_now(head, unreadable).await;
     assert_eq!(why_they_stay(&erased), stays("other", false));
+}
+
+#[test]
+fn a_trash_on_another_disk_is_named_only_when_the_file_itself_stays() {
+    let other_disk = || Trashed::OnAnotherDisk("why".into());
+    for (file, why) in [
+        (other_disk(), WhyStays::TrashOnOtherDisk),
+        (Trashed::Moved, WhyStays::Other),
+    ] {
+        let folder = other_disk();
+        let outcome = Outcome::from(TrashedSession { file, folder });
+        assert!(matches!(outcome, Outcome::GivenUp(stays, _) if stays == why));
+    }
 }
