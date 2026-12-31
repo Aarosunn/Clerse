@@ -1,6 +1,6 @@
 use crate::harness::*;
 use crate::messages::{heard, inbox, post, reply_to, sent_as};
-use crate::spawned::{HOLD, Mcp, calls, ended, spawn_line};
+use crate::spawned::{HOLD, Mcp, calls, ended, spawn_line, until};
 use clerse_protocol::{ChatMessage, Event, MessageState, Node, Writer};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -235,7 +235,7 @@ async fn a_message_from_the_inbox_takes_the_note_along() {
 }
 
 #[tokio::test]
-async fn the_note_about_a_deleted_chat_waits_and_is_not_sent() {
+async fn the_note_about_a_deleted_chat_waits_and_one_about_an_erased_chat_goes() {
     let env = Env::synthetic(&edit()).await;
     let mut c = env.client().await;
     let (pid, a) = c.setup(&env.proj()).await;
@@ -246,11 +246,18 @@ async fn the_note_about_a_deleted_chat_waits_and_is_not_sent() {
         .unwrap();
     c.turn(b, "other words").await;
     c.call("node.delete", json!({"node_id": b})).await;
-    c.turn(a1, "go on").await;
+    let a2 = c.turn(a1, "go on").await;
     assert!(!last_stdin(&env).contains("Another chat"));
     let said = waits(&mut c, a).await;
     let said: Vec<_> = said.into_iter().map(|m| m.text).collect();
     assert_eq!(said, [note(b, "other words", &env.proj())]);
+
+    let erase = "DELETE FROM nodes WHERE id = ?1 OR parent_id = ?1";
+    env.db().change(erase, [b]);
+    c.turn(a2, "and on").await;
+    let left = "SELECT count(*) FROM messages WHERE window_head = ?1 AND state = 'waiting'";
+    until("the note goes", || env.db().value::<i64>(left, [a]) == 0).await;
+    assert_eq!(sent(&mut c, a).await, [], "removed, not sent");
 }
 
 #[tokio::test]
