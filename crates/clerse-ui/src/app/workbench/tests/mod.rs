@@ -22,6 +22,7 @@ mod cards;
 mod changing;
 mod chrome_blocks;
 mod clear;
+mod command_parts;
 mod command_rows;
 mod composer;
 mod controls;

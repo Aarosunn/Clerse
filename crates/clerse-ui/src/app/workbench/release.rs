@@ -14,7 +14,7 @@ impl Workbench {
             || self.win_hold.is_some()
             || self.map_drag.is_some()
             || self.may_carry()
-            || self.link.is_pressed()
+            || self.words.is_pressed()
     }
 
     pub(super) fn pointer_moved(
@@ -24,7 +24,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.stream_move(e.position, w, cx);
-        self.link.press_moves(e.position);
+        self.words.press_moves(e.position);
         if self.may_carry() {
             if e.pressed_button == Some(MouseButton::Left) && self.on_canvas() {
                 return self.carry_moved(e.position, cx);
@@ -99,7 +99,7 @@ pub(super) fn anywhere(cx: &mut Context<Workbench>) -> impl IntoElement + use<> 
                         }
                         let press = |held: &mut HashSet<_>| held.extend([e.button]);
                         t.buttons(press, cx);
-                        t.link.press_begins(e);
+                        t.words.press_begins(e);
                     };
                     pressed.update(cx, down).ok();
                 }
@@ -134,7 +134,7 @@ pub(super) fn anywhere(cx: &mut Context<Workbench>) -> impl IntoElement + use<> 
                     match e.button {
                         MouseButton::Left => {
                             t.left_released(e.position, cx);
-                            t.link_released(e.position, cx);
+                            t.words_released(e.position, cx);
                             let this = cx.entity().downgrade();
                             cx.defer(move |cx| {
                                 this.update(cx, Workbench::after_the_click).ok();

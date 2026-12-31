@@ -6,11 +6,11 @@ use serde_json::Value;
 
 const HEREDOC: &str = "cat > a.json <<'EOF'\n{\n  \"a\": 1\n}\nEOF\nnpm run check";
 
-fn ran(id: &str, input: Value) -> Value {
+pub(super) fn ran(id: &str, input: Value) -> Value {
     json!({"id": id, "name": "Bash", "kind": "command", "input": input, "result": "ok"})
 }
 
-fn chat_that_ran(
+pub(super) fn chat_that_ran(
     cx: &mut TestAppContext,
     status: NodeStatus,
     tools: Vec<Value>,
