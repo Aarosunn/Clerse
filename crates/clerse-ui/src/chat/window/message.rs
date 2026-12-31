@@ -147,6 +147,7 @@ impl ThreadWindow {
         row: RowId,
         fixes: Option<&ui::FormulaFixes>,
     ) -> Option<ui::FormulaButtons> {
+        let fixes = fixes?.clone();
         let mut clicks = self.formula_clicks.borrow_mut();
         let on_click = clicks.entry(row).or_insert_with(|| {
             let (id, on) = (self.win.id, self.on_event.clone());
@@ -155,7 +156,7 @@ impl ThreadWindow {
             })
         });
         Some(ui::FormulaButtons {
-            fixes: fixes?.clone(),
+            fixes,
             on_click: on_click.clone(),
         })
     }
