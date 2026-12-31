@@ -5,6 +5,8 @@ const LIST: Call = Call::RepoList { project_id: 1 };
 
 const GONE: &str = "api is not there any more. Put it back or remove it.";
 
+const CHANGED: &str = "not sent: the text box changed while the app looked for the folder";
+
 fn hears_back(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -211,4 +213,201 @@ fn the_question_about_an_added_repo_comes_before_any_message(cx: &mut TestAppCon
     types(cx, "go");
     cx.simulate_keystrokes("enter");
     assert_eq!(turns(&goes_out(&wb, cx)), ["go"]);
+}
+
+fn api_was_gone(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = one_chat(&["/w/api", "/w/web"], cx);
+    hears_back(&wb, cx, &LIST, Ok(looked_up(false)));
+    assert_eq!(box_says(&wb, cx).as_deref(), Some(GONE));
+    goes_out(&wb, cx);
+    (wb, cx)
+}
+
+#[gpui::test]
+fn the_first_enter_sends_when_the_repo_is_found_there_again(cx: &mut TestAppContext) {
+    let (wb, cx) = api_was_gone(cx);
+    types(cx, "is it there");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(goes_out(&wb, cx), [LIST]);
+    assert_eq!(box_text(&wb, cx), "is it there", "it stays until then");
+    hears_back(&wb, cx, &Call::RepoList { project_id: 2 }, Ok(json!([])));
+    assert_eq!(goes_out(&wb, cx), [], "that is another workspace");
+
+    hears_back(&wb, cx, &LIST, Ok(looked_up(true)));
+    assert_eq!(turns(&goes_out(&wb, cx)), ["is it there"]);
+    assert_eq!(box_text(&wb, cx), "");
+    assert_ne!(box_says(&wb, cx).as_deref(), Some(GONE));
+
+    hears_back(&wb, cx, &LIST, Ok(looked_up(true)));
+    assert_eq!(goes_out(&wb, cx), [], "only once");
+}
+
+#[gpui::test]
+fn an_enter_that_found_the_repo_gone_does_not_send_later_by_itself(cx: &mut TestAppContext) {
+    let (wb, cx) = api_was_gone(cx);
+    types(cx, "go");
+    let refused = RpcError::new(
+        clerse_protocol::ErrorCode::Internal,
+        "the database is locked",
+    );
+    for answer in [Ok(looked_up(false)), Err(refused)] {
+        cx.simulate_keystrokes("enter");
+        assert_eq!(goes_out(&wb, cx), [LIST]);
+        hears_back(&wb, cx, &LIST, answer);
+        hears(&wb, cx, &["/w/api", "/w/web"]);
+        assert_eq!(turns(&goes_out(&wb, cx)), [""; 0]);
+        assert_eq!(box_text(&wb, cx), "go");
+        hears_back(&wb, cx, &LIST, Ok(looked_up(false)));
+    }
+
+    cx.simulate_keystrokes("enter");
+    hears_back(&wb, cx, &LIST, Ok(looked_up(true)));
+    assert_eq!(turns(&goes_out(&wb, cx)), ["go"]);
+}
+
+#[gpui::test]
+fn words_typed_while_the_app_looks_for_the_repo_are_not_sent_half_done(cx: &mut TestAppContext) {
+    let (wb, cx) = api_was_gone(cx);
+    types(cx, "go");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input(" and th");
+    hears_back(&wb, cx, &LIST, Ok(looked_up(true)));
+    assert_eq!(turns(&goes_out(&wb, cx)), [""; 0]);
+    assert_eq!(box_text(&wb, cx), "go and th");
+    let says = box_says(&wb, cx);
+    assert_eq!(says.as_deref(), Some(CHANGED));
+}
+
+#[gpui::test]
+fn a_message_stays_in_its_chat_when_the_user_left_it_during_the_look(cx: &mut TestAppContext) {
+    let nodes = [(1, None), (3, None)].map(|(id, after)| node(id, after, Role::User));
+    let replies = [(2, 1), (4, 3)].map(|(id, to)| node(id, Some(to), Role::Assistant));
+    let nodes = nodes.into_iter().chain(replies).collect();
+    let (wb, cx) = canvas(nodes, vec![chat(&["/w/api"])], cx);
+    let go_to = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, reply| {
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| l.model.select(Some(reply)));
+        });
+        opened(cx);
+    };
+    let is_there = |there| {
+        let mut all = vec![chat(&["/w/api"]), chat(&[])];
+        all[0].repos[0].there = there;
+        all[1].chat_id = 3;
+        json!(all)
+    };
+    go_to(&wb, cx, 2);
+    hears_back(&wb, cx, &LIST, Ok(is_there(false)));
+    wb.update_in(cx, |t, w, cx| t.type_in(1, w, cx));
+    cx.simulate_input("go");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(goes_out(&wb, cx), [LIST]);
+    go_to(&wb, cx, 4);
+    hears_back(&wb, cx, &LIST, Ok(is_there(true)));
+    assert_eq!(turns(&goes_out(&wb, cx)), [""; 0]);
+    let says = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert_eq!(says, CHANGED);
+    go_to(&wb, cx, 2);
+    assert_eq!(box_text(&wb, cx), "go");
+}
+
+#[gpui::test]
+fn behind_a_running_reply_the_first_enter_queues_once_the_repo_is_there(cx: &mut TestAppContext) {
+    let mut runs = node(2, Some(1), Role::Assistant);
+    runs.status = clerse_protocol::NodeStatus::Streaming;
+    let nodes = vec![node(1, None, Role::User), runs];
+    let (wb, cx) = canvas(nodes, vec![chat(&["/w/api", "/w/web"])], cx);
+    hears_back(&wb, cx, &LIST, Ok(looked_up(false)));
+    types(cx, "go");
+    cx.simulate_keystrokes("enter");
+    hears_back(&wb, cx, &LIST, Ok(looked_up(true)));
+    assert_eq!(turns(&goes_out(&wb, cx)), [""; 0]);
+    assert_eq!(box_text(&wb, cx), "");
+    assert!(drawn(cx, "queue-row-0"));
+
+    hears_back(&wb, cx, &LIST, Ok(looked_up(false)));
+    types(cx, "more");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(box_text(&wb, cx), "more");
+    hears(&wb, cx, &["/w/api", "/w/web"]);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(box_text(&wb, cx), "", "it is known before the answer");
+    hears_back(&wb, cx, &LIST, Ok(looked_up(true)));
+    assert_ne!(box_says(&wb, cx).as_deref(), Some(CHANGED));
+}
+
+#[gpui::test]
+fn a_look_that_the_connection_cut_off_sends_nothing_later(cx: &mut TestAppContext) {
+    let (wb, cx) = api_was_gone(cx);
+    types(cx, "go");
+    cx.simulate_keystrokes("enter");
+    incoming(&wb, cx, Incoming::Closed("gone".into()));
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| drop(l.model.on_connected()));
+    });
+    goes_out(&wb, cx);
+    hears_back(&wb, cx, &LIST, Ok(looked_up(true)));
+    assert_eq!(turns(&goes_out(&wb, cx)), [""; 0]);
+    assert_eq!(box_text(&wb, cx), "go");
+
+    hears_back(&wb, cx, &LIST, Ok(looked_up(false)));
+    cx.simulate_keystrokes("enter");
+    hears_back(&wb, cx, &LIST, Ok(looked_up(true)));
+    assert_eq!(turns(&goes_out(&wb, cx)), ["go"]);
+}
+
+#[gpui::test]
+fn the_first_message_of_a_chat_goes_with_one_enter_too(cx: &mut TestAppContext) {
+    let mut closed = node(1, None, Role::User);
+    closed.content.off_canvas = true;
+    let (wb, cx) = canvas(vec![closed], vec![chat(&["/w"])], cx);
+    let look = |there| {
+        let mut all = chat(&["/w"]);
+        all.repos[0].there = there;
+        json!([all])
+    };
+    hears_back(&wb, cx, &LIST, Ok(look(false)));
+    types(cx, "hi");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(goes_out(&wb, cx), [LIST]);
+    hears_back(&wb, cx, &LIST, Ok(look(true)));
+    let calls = goes_out(&wb, cx);
+    assert!(
+        matches!(calls[..], [Call::BranchCreate { .. }]),
+        "{calls:?}"
+    );
+    assert_eq!(box_text(&wb, cx), "");
+}
+
+#[gpui::test]
+fn an_answer_from_before_the_enter_does_not_end_its_look(cx: &mut TestAppContext) {
+    let (wb, cx) = api_was_gone(cx);
+    let ((conn, _said), _daemon) = crate::app::client::pair();
+    wb.update(cx, |t, _| t.live_mut().unwrap().conn = Some(conn));
+    let looks = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let conn = t.live_ref().unwrap().conn.as_ref().unwrap();
+            let looks = conn.unanswered().filter(|(_, call)| **call == LIST);
+            let mut looks: Vec<u64> = looks.map(|(id, _)| id).collect();
+            looks.sort_unstable();
+            looks
+        })
+    };
+    let answers = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, id, there| {
+        let outcome = clerse_protocol::Outcome::Result(looked_up(there));
+        let answer = clerse_protocol::Response { id, outcome };
+        incoming(wb, cx, Incoming::msg(ServerMsg::Response(answer)));
+        draw(cx);
+    };
+    click_on(cx, PILL);
+    cx.simulate_keystrokes("escape");
+    types(cx, "go");
+    cx.simulate_keystrokes("enter");
+    let [before, own] = looks(&wb, cx)[..] else {
+        panic!("one of the pill, one of the enter");
+    };
+    answers(&wb, cx, before, false);
+    assert_eq!(box_text(&wb, cx), "go");
+    answers(&wb, cx, own, true);
+    assert_eq!(box_text(&wb, cx), "", "it is sent");
 }

@@ -478,3 +478,40 @@ fn a_note_on_its_way_does_not_block_picking_a_folder() {
     assert_eq!(m.status, why);
     assert_eq!(m.first_repos(), Some(vec![repo("/tmp/a")]));
 }
+
+#[test]
+fn what_asks_again_or_answers_goes_at_the_first_click_when_the_repo_is_back() {
+    let resend = |prompt: Option<&str>| Call::TurnResend {
+        node_id: 3,
+        prompt: prompt.map(str::to_owned),
+        options: Default::default(),
+    };
+    let sends = Call::TurnSend {
+        node_id: 2,
+        prompt: "an answer".into(),
+        options: Default::default(),
+        attachments: vec![],
+        goes_on: true,
+    };
+    type Click = fn(&mut Model) -> Vec<Call>;
+    let clicks: [(Click, Call, &str); 3] = [
+        (|m| m.retry(3), resend(None), ""),
+        (
+            |m| m.resend_edited(3, "edited"),
+            resend(Some("edited")),
+            "edited",
+        ),
+        (|m| m.submit_to(2, "an answer"), sends, "an answer"),
+    ];
+    for (click, call, words) in clicks {
+        let mut m = listed(&[with(1, &[gone("/a"), repo("/b")])]);
+        m.select(Some(2));
+        assert_eq!(click(&mut m), [LIST, call.clone()]);
+
+        let still = RpcError::repo_missing("/a", "the folder /a is not there");
+        assert_eq!(m.on_response(&call, Err(still)), []);
+        let back = m.returned.iter().map(|(_, message)| message.text.as_str());
+        assert_eq!(back.collect::<String>() + &m.prompt.text, words);
+        assert_eq!(m.status, "", "the box says what is missing");
+    }
+}
