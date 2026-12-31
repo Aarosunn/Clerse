@@ -116,14 +116,16 @@ impl Workbench {
         );
         let zoom_capture = {
             let this = cx.entity().downgrade();
+            let popup = self.parts.rail_popup.clone();
             gpui::canvas(
                 |_, _, _| {},
                 move |_, _, window, _| {
                     let inside = move |p: Point<Pixels>| {
                         let (x, y) = (f32::from(p.x), f32::from(p.y));
-                        c.x <= x && x < c.x + c.w && c.y <= y && y < c.y + c.h
+                        let canvas = c.x <= x && x < c.x + c.w && c.y <= y && y < c.y + c.h;
+                        canvas && !popup.get().is_some_and(|b| b.contains(&p))
                     };
-                    let wheel = this.clone();
+                    let (wheel, inside_pinch) = (this.clone(), inside.clone());
                     window.on_mouse_event(move |e: &ScrollEvent, phase, _, cx| {
                         if phase != gpui::DispatchPhase::Capture || !inside(e.position) {
                             return;
@@ -135,7 +137,7 @@ impl Workbench {
                     });
                     let pinch = this;
                     window.on_mouse_event(move |e: &gpui::PinchEvent, phase, _, cx| {
-                        if phase != gpui::DispatchPhase::Capture || !inside(e.position) {
+                        if phase != gpui::DispatchPhase::Capture || !inside_pinch(e.position) {
                             return;
                         }
                         let zoomed = pinch.update(cx, |t, cx| t.pinch_zoom(e, cx));
@@ -173,6 +175,8 @@ impl Workbench {
             logo_turn: self.logo_turn,
             drawer,
             chats: self.scene.numbers.clone(),
+            popup_at: self.parts.rail_popup.clone(),
+            covered: self.view() == View::Menu,
             live,
         };
         let frame = frame.overlay(self.parts.rail.show(rail, chrome::rail, cx));
