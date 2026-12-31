@@ -27,6 +27,7 @@ impl Workbench {
             None,
         )
         .below()
+        .clear_of_answers(at)
         .agent(shown_agent(&self.windows, win, cx))
         .on_pick(move |_, window, cx| {
             pick.update(cx, |t, cx| {

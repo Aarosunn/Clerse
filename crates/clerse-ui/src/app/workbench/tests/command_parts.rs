@@ -7,7 +7,7 @@ use std::time::Duration;
 
 const COMMAND: &str = "sort -rh a.txt --nope | wc -l";
 const STEPS: [&str; 2] = ["sort -rh a.txt --nope", "  | wc -l"];
-const MENU: &str = "popover-row-0";
+pub(super) const MENU: &str = "popover-row-0";
 
 fn open_row<'a>(
     command: &str,
@@ -32,14 +32,14 @@ fn part(cx: &mut VisualTestContext, word: &str) -> Point<Pixels> {
     point(step_is_at.left() + letter * letters, step_is_at.center().y)
 }
 
-fn rest_on(cx: &mut VisualTestContext, at: Point<Pixels>) {
+pub(super) fn rest_on(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.simulate_mouse_move(at, None, Modifiers::none());
     cx.executor().advance_clock(Duration::from_millis(600));
     cx.run_until_parked();
     draw(cx);
 }
 
-fn tip_is(cx: &mut VisualTestContext, says: &str) -> bool {
+pub(super) fn tip_is(cx: &mut VisualTestContext, says: &str) -> bool {
     cx.debug_bounds(sel(format!("text-tip: {says}"))).is_some()
 }
 
@@ -50,12 +50,12 @@ fn click_part(cx: &mut VisualTestContext, word: &str) {
     draw(cx);
 }
 
-fn menu_is_open(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
+pub(super) fn menu_is_open(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
     draw(cx);
     wb.read_with(cx, |t, _| t.words.is_open())
 }
 
-fn typed(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<(WinId, String)> {
+pub(super) fn typed(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<(WinId, String)> {
     wb.read_with(cx, |t, cx| {
         let p = t.btw.panel.as_ref().filter(|p| p.asked.is_none())?;
         Some((p.win, p.input.read(cx).text().to_string()))

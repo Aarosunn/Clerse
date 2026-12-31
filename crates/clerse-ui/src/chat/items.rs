@@ -45,6 +45,16 @@ pub const TURN_TIME_TIP: &str = "How long this turn took";
 
 pub type ToolHandler = Rc<dyn Fn(ToolClick, &mut Window, &mut App)>;
 
+pub(super) fn press_part(command: SharedString, on: ToolHandler) -> ui::PressPart {
+    Rc::new(move |part, w, cx| {
+        let part = CommandPart {
+            command: command.clone(),
+            named: part.named.clone(),
+        };
+        on(ToolClick::Part(part), w, cx);
+    })
+}
+
 fn tool_mark(s: crate::canvas::scene::ToolState) -> ui::ToolMark {
     use crate::canvas::scene::ToolState as S;
     match s {
@@ -131,19 +141,10 @@ pub fn tool_view(
                 risk,
                 ..
             } => {
-                let pressable = on.clone().map(|on| {
-                    let command = open.command.clone();
-                    ui::PressableParts {
-                        id: format!("tool-step-{key}-{n}"),
-                        parts: parts.clone(),
-                        on_press: Rc::new(move |part, w, cx| {
-                            let part = CommandPart {
-                                command: command.clone(),
-                                named: part.named.clone(),
-                            };
-                            on(ToolClick::Part(part), w, cx);
-                        }),
-                    }
+                let pressable = on.clone().map(|on| ui::PressableParts {
+                    id: format!("tool-step-{key}-{n}"),
+                    parts: parts.clone(),
+                    on_press: press_part(open.command.clone(), on),
                 });
                 ui::command_step(k, text, inks, *risk, pressable).into_any_element()
             }

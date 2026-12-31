@@ -2,9 +2,9 @@ use super::*;
 use crate::icons::{Icon, icon};
 use crate::motion::{MENU_IN, MENU_OUT};
 use gpui::{
-    Anchor, AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
-    prelude::FluentBuilder,
+    Anchor, AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
+    Point, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored,
+    deferred, div, prelude::FluentBuilder,
 };
 use std::{rc::Rc, time::Instant};
 
@@ -106,6 +106,7 @@ pub struct Popover {
     agent: AgentLook,
     on_pick: Option<PickFn>,
     on_dismiss: Option<DismissFn>,
+    clear_of_answers_from: Option<Point<Pixels>>,
 }
 
 pub fn popover(
@@ -125,6 +126,7 @@ pub fn popover(
         agent: AgentLook::Claude,
         on_pick: None,
         on_dismiss: None,
+        clear_of_answers_from: None,
     }
 }
 
@@ -139,6 +141,10 @@ impl Popover {
     }
     pub fn nudge(mut self, dx: f32, dy: f32) -> Self {
         self.nudge = (dx, dy);
+        self
+    }
+    pub fn clear_of_answers(mut self, pointer: Point<Pixels>) -> Self {
+        self.clear_of_answers_from = Some(pointer);
         self
     }
     pub fn agent(mut self, agent: AgentLook) -> Self {
@@ -289,6 +295,7 @@ impl RenderOnce for Popover {
             full,
             None,
         );
+        let panel = clear_of_answers(self.clear_of_answers_from, panel);
         let below = self.below;
         let backdrop = self
             .on_dismiss

@@ -296,8 +296,13 @@ fn placed<S: Styled>(s: S, r: Rect) -> S {
 }
 
 fn window_view<V: gpui::Render>(e: &Entity<V>) -> AnyElement {
-    let whole = StyleRefinement::default().size_full();
-    AnyView::from(e.clone()).cached(whole).into_any_element()
+    kept_view(e, StyleRefinement::default().size_full())
+}
+
+fn kept_view<V: gpui::Render>(e: &Entity<V>, there: StyleRefinement) -> AnyElement {
+    let drawn = AnyView::from(e.clone()).cached(there).into_any_element();
+    let view = e.entity_id();
+    ui::NotesPlace { view, drawn }.into_any_element()
 }
 
 fn drawn_window<V: gpui::Render>(
@@ -306,8 +311,7 @@ fn drawn_window<V: gpui::Render>(
     e: &Entity<V>,
 ) -> AnyElement {
     if look.opacity >= 1. && look.full.is_none() && look.clip.is_none() {
-        let there = placed(StyleRefinement::default(), r);
-        return AnyView::from(e.clone()).cached(there).into_any_element();
+        return kept_view(e, placed(StyleRefinement::default(), r));
     }
     let view = window_view(e);
     let win = at(r).when(look.opacity < 1., |d| d.opacity(look.opacity));

@@ -471,7 +471,7 @@ fn a_long_command_stays_where_it_was_for_a_reply(cx: &mut TestAppContext) {
     first_line_shows(&wb, cx);
 }
 
-fn zoomed(wb: &Entity<Workbench>, cx: &mut VisualTestContext, zoom: f32) {
+pub(super) fn zoomed(wb: &Entity<Workbench>, cx: &mut VisualTestContext, zoom: f32) {
     wb.update(cx, |t, cx| {
         t.camera.zoom = zoom;
         t.sync(cx);
@@ -1525,7 +1525,7 @@ fn an_edit_is_denied_with_a_reason_by_click_and_by_key(cx: &mut TestAppContext) 
     }
 }
 
-fn runs(id: &str, command: &str) -> Incoming {
+pub(super) fn runs(id: &str, command: &str) -> Incoming {
     let mut ask = permission(id, 1);
     ask.input = json!({ "command": command });
     Incoming::msg(ServerMsg::event(Event::ControlRequest(ask)))

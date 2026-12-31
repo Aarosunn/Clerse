@@ -1,3 +1,4 @@
+use super::perm_steps::CommandWords;
 use super::permission::{PERM_BORDER, perm_quote};
 use super::*;
 use crate::motion::{self, Tween};
@@ -311,13 +312,13 @@ fn worst_below(scrolled: f32, rows: usize, wrapped: &Wrapped) -> Option<Risk> {
 }
 
 pub(super) struct OneText {
-    pub text: StyledText,
+    pub words: CommandWords,
     pub ink: u32,
 }
 
 pub(super) enum CommandText {
     One(OneText),
-    Steps(Vec<(AskedLine, StyledText)>),
+    Steps(Vec<(AskedLine, CommandWords)>),
 }
 
 #[derive(IntoElement)]
@@ -374,9 +375,9 @@ impl CommandText {
             risk,
         };
         match self {
-            CommandText::One(one) => vec![of(&one.text, None)],
+            CommandText::One(one) => vec![of(&one.words.text, None)],
             CommandText::Steps(steps) => (steps.iter())
-                .map(|(line, words)| of(words, line.risk))
+                .map(|(line, words)| of(&words.text, line.risk))
                 .collect(),
         }
     }
@@ -419,7 +420,7 @@ impl RenderOnce for CommandBox {
         };
         let words = words.debug_selector(|| "perm-command".into());
         let text = match self.text {
-            CommandText::One(one) => words.child(one.text),
+            CommandText::One(one) => words.child(one.words.drawn()),
             CommandText::Steps(steps) => {
                 let rows = steps.into_iter().enumerate();
                 words.children(rows.map(|(n, (line, words))| line.row(n, words)))

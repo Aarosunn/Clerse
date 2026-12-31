@@ -63,6 +63,7 @@ fn ask<'a>(title: &'a str, command: &'a str, preview: Option<AnyElement>) -> Per
         title,
         command,
         asked: None,
+        on_part: None,
         place: CommandPlace::Beside,
         time_left: "41 s left",
         soon: false,

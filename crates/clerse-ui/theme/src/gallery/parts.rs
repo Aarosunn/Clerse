@@ -936,6 +936,7 @@ fn perm_steps_demo() -> impl IntoElement {
     let line = |text: &str, inks: &[(std::ops::Range<usize>, StepInk)], risk, kind| AskedLine {
         text: s(text),
         inks: inks.to_vec(),
+        parts: [].into(),
         risk,
         kind,
     };
@@ -961,6 +962,7 @@ fn perm_steps_demo() -> impl IntoElement {
     );
     let written = AskedCommand::AsWritten {
         risk: Some(Risk::RunsDownload),
+        parts: [].into(),
     };
     let card = |command, asked| {
         perm_card(PermAsk {

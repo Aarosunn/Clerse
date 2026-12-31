@@ -1,21 +1,41 @@
 use super::*;
 use crate::motion;
 use gpui::{
-    App, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window, div,
+    App, InteractiveElement, IntoElement, ParentElement, Pixels, Point, SharedString, Styled,
+    Window, div,
 };
 
 pub fn text_tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView {
     let text = text.into();
     move |_, cx| {
         let t = text.clone();
-        gpui::AppContext::new(cx, |_| TextTip(t)).into()
+        gpui::AppContext::new(cx, |_| TextTip {
+            text: t,
+            clear_of_answers_from: None,
+        })
+        .into()
+    }
+}
+
+pub(super) fn text_tip_clear_of_answers(
+    text: SharedString,
+) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView {
+    move |window, cx| {
+        let tip = TextTip {
+            text: text.clone(),
+            clear_of_answers_from: Some(window.mouse_position()),
+        };
+        gpui::AppContext::new(cx, |_| tip).into()
     }
 }
 
 pub(super) const TIP_MAX_W: f32 = 380.;
 const TIP_PAD_X: f32 = 8.;
 
-struct TextTip(SharedString);
+struct TextTip {
+    text: SharedString,
+    clear_of_answers_from: Option<Point<Pixels>>,
+}
 
 impl gpui::Render for TextTip {
     fn render(&mut self, window: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
@@ -31,13 +51,14 @@ impl gpui::Render for TextTip {
             .border_1()
             .border_color(color(WINDOW_HAIRLINE))
             .child({
-                let t = self.0.clone();
+                let t = self.text.clone();
                 text(TYPE_LABEL, TEXT)
                     .max_w(max_w)
                     .whitespace_normal()
                     .debug_selector(move || format!("text-tip: {t}"))
-                    .child(self.0.clone())
+                    .child(self.text.clone())
             });
-        motion::play(tip, "text-tip-in", motion::HINT, gpui::Styled::opacity)
+        let tip = motion::play(tip, "text-tip-in", motion::HINT, gpui::Styled::opacity);
+        clear_of_answers(self.clear_of_answers_from, tip)
     }
 }
