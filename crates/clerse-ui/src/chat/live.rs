@@ -294,7 +294,7 @@ impl Live {
         };
         for (call, token) in calls.into_iter().zip(tokens) {
             #[cfg(test)]
-            {
+            if outbox || self.conn.is_some() {
                 self.outbox.push(call.clone());
                 if outbox {
                     continue;
