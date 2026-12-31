@@ -4,7 +4,7 @@ use crate::data::store::{Along, NewAttachment, NewBranch, Step};
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::attachments::{input_of, new_attachment};
 use crate::features::plan::PlanNote;
-use crate::features::{clear, inbox, mode, quiet, reports, same_folder, saved_prompts, shells};
+use crate::features::{clear, inbox, mode, reports, saved_prompts, shells};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentId, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Event, Node,
@@ -86,11 +86,7 @@ pub(super) fn store(
         }
     }
     let waiting = match place.head {
-        Some(head) if plan.takes_attachments => {
-            let mut waiting = quiet::of_commands_on(app, head, line)?;
-            waiting.extend(same_folder::notes(app, head)?);
-            waiting
-        }
+        Some(head) if plan.takes_attachments => inbox::notes_along(app, head, line)?,
         _ => vec![],
     };
     let (notes, texts): (Vec<_>, Vec<_>) = waiting.into_iter().unzip();

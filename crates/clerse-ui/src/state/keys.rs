@@ -443,6 +443,8 @@ impl Model {
                 | Call::ChatDescribe { .. }
                 | Call::ChatSetMode { .. }
                 | Call::ChatGetMode { .. }
+                | Call::ChatRemoteControl { .. }
+                | Call::ChatGetRemoteControl { .. }
                 | Call::ChatClear { .. }
                 | Call::ChatWipe { .. }
                 | Call::ChatUnwipe { .. }

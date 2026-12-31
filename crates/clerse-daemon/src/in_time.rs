@@ -43,6 +43,7 @@ pub(crate) enum LockOrder {
     Asides,
     Links,
     Quiet,
+    Remotes,
     Store,
 }
 

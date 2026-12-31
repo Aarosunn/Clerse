@@ -284,14 +284,22 @@ fn branch_body(content: Vec<AnyElement>, placeholder: &str) -> Div {
 
 fn rail_chats() -> Vec<RailChat> {
     use DotState::{None, Running, Waiting};
-    [(1, None), (2, Running), (3, None), (4, Waiting), (5, None)]
-        .map(|(number, dot)| RailChat {
-            id: number.into(),
-            number,
-            here: number == 1,
-            dot,
-        })
-        .to_vec()
+    [
+        (1, None, "Stay signed in"),
+        (2, Running, "Faster search"),
+        (3, None, "New landing page"),
+        (4, Waiting, "Offline mode"),
+        (5, None, "Fix the docs"),
+    ]
+    .map(|(number, dot, name)| RailChat {
+        id: number.into(),
+        number,
+        here: number == 1,
+        dot,
+        name: name.into(),
+        repo: "projectexample".into(),
+    })
+    .to_vec()
 }
 
 fn legend_row(state: DotState, word: &str) -> Div {

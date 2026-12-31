@@ -297,7 +297,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
             views_lit: false,
             zoom_percent: ui.zoom_percent,
             inbox: model.waiting_count() as u32,
-            numbers: numbers::numbers(model),
+            numbers: vec![],
             minimap: ui.minimap,
             sample_data: false,
             focus: false,
@@ -908,6 +908,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
     } else {
         d.scene.crumb[0].current = true;
     }
+    d.scene.numbers = numbers::numbers(model, &d.scene.sections);
     d
 }
 

@@ -29,7 +29,7 @@ A canvas control plane for coding agents, Claude Code first, Codex beside it and
 
 **4.6 CLI-only, single-user, local-only.** No auth, cloud sync or server; each user runs their own daemon, CLI and login. If released, keep this; never a credential middleman. The daemon has two doors, each with a key: one for the window, one with a few actions for agents (ADR 0040). They are no sandbox against a hostile program of the same user.
 
-**4.7 No Code Mode, no memory pager** (§9). **Chats can work together, within limits** (`MESSAGES.md`, ADR 0041, 0042; designed): any chat can write to any other through one inbox per chat; it approves nothing, and after 10 messages without the user it pauses and asks him. Built today: a chat can start agents on any account, at most 3 at once in one chat and 10 in all (ADR 0042); each gets one task and gives one answer (ADR 0031). Agents start no agents. The `--tools` allowlist leaves out the CLI's own agent-bus, scheduling and worktree tools (ADR 0010).
+**4.7 No Code Mode, no memory pager** (§9). **Chats can work together, within limits** (`MESSAGES.md`, ADR 0041, 0042; the app does not show the inbox yet): any chat can write to any other through one inbox per chat; it approves nothing, and after 10 messages without the user it pauses and asks him. A chat can start agents on any account, at most 3 at once in one chat and 10 in all (ADR 0042); each gets one task and gives one answer (ADR 0031). Agents start no agents. The `--tools` allowlist leaves out the CLI's own agent-bus, scheduling and worktree tools (ADR 0010).
 
 ## 5. Architecture
 
@@ -45,7 +45,7 @@ A canvas control plane for coding agents, Claude Code first, Codex beside it and
 
 ## 7. How the app works today
 
-A workspace is a daemon project (a folder; the Hub calls it a canvas). Designed, not built: messages, schedules, at most 5 chats on a canvas, of any folder (`MESSAGES.md`). A chat is a root chain; a window is a chat or a branch.
+A workspace is a daemon project (a folder; the Hub calls it a canvas). At most 5 chats stand on a canvas, of any folder. Messages and schedules are built in the daemon; the app does not show them yet (what is built: the table at the end of `MESSAGES.md`). A chat is a root chain; a window is a chat or a branch.
 
 **Canvas and sections.** Each workspace has its own canvas; the daemon stores camera and layout (`canvas.get/set`, geometry validated only, ADR 0018). Each chat is a section: the chat window top left, with tiles of its open branches and any number of Views windows beside or under it (ADR 0028). Sections never overlap; drag the title to move, edges to resize, gutters to change sizes. Zoom 0.2-2 (ctrl-wheel); pan by wheel or middle, space or shift drag. Bottom bar: zoom and Focus (only this chat); minimap. Full screen shows one chat and nothing else, at 80% zoom; it is not stored. Rail: logo and Clerse (Hub), Add (Chat, View), `?`, Waiting, Settings. Crumb: workspace (Hub) / chat title (chat switcher) / branch. `clerse` opens the canvas of the folder it is started in (or of `clerse <folder>`), new or known; from the home folder or `/`, as the app menu starts it, the Hub (ADR 0034).
 

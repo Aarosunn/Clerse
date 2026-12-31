@@ -1,4 +1,3 @@
-use super::bulge::{Bulge, BulgeFrame, BulgeRow};
 use super::shell::icon_of;
 use super::{RowDrag, Tx};
 use crate::canvas::fit;
@@ -13,7 +12,6 @@ use gpui::{
     RenderOnce, Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
     relative,
 };
-use std::{cell::Cell, rc::Rc};
 
 const ROW_H: f32 = 38.;
 const WAITING_GAP: f32 = 6.;
@@ -296,10 +294,6 @@ fn closing_field(f: &SideField, n: u64) -> AnyElement {
     )
 }
 
-pub(super) fn row_icon_h() -> gpui::Rems {
-    u(ROW_H)
-}
-
 #[derive(IntoElement)]
 struct SideIcon {
     item: SideItem,
@@ -342,7 +336,7 @@ fn mark_lead(scale: f32) -> clerse_theme::mark::Mark {
     clerse_theme::mark::mark(u(15. * scale)).mono(color(CANVAS_ROW_MARK))
 }
 
-fn bulge_row(s: &Sidebar, item: SideItem, tx: &Tx) -> Option<BulgeRow> {
+fn bulge_row(s: &Sidebar, item: SideItem, tx: &Tx) -> Option<BulgeRow<SideItem>> {
     let (label, count, alert) = bulge_of(s, item)?;
     let (n, c) = (s.nav.len(), s.collections.len());
     let list_h = f32::from(tx.scroll.bounds().size.height);
@@ -360,11 +354,12 @@ fn bulge_row(s: &Sidebar, item: SideItem, tx: &Tx) -> Option<BulgeRow> {
         SideItem::New | SideItem::Daemon => return None,
     };
     Some(BulgeRow {
-        item,
-        label: label.to_string(),
+        key: item,
+        label: label.to_string().into(),
+        note: None,
         count,
         alert,
-        top: top + ICONS_DROP,
+        middle: top + ICONS_DROP + ROW_H / 2.,
     })
 }
 
@@ -420,10 +415,16 @@ fn icon_rows(s: &Sidebar, tx: &Tx) -> Div {
                 )
                 .child(icon_el(SideItem::AddCollection, Icon::Plus, None)),
         )
-        .child(Bulge {
-            target: open.and_then(|item| bulge_row(s, item, tx)),
-            tx: tx.clone(),
-        })
+        .child(popup(s, open, tx))
+}
+
+fn popup(s: &Sidebar, open: Option<SideItem>, tx: &Tx) -> Bulge<SideItem> {
+    let target = open.and_then(|item| bulge_row(s, item, tx));
+    let (edge, handlers) = (fit::SIDEBAR_ICONS_W - 12., tx.clone());
+    bulge("menu-bulge", target, edge, color(MENU_APP), move |item| {
+        popup_body(*item, &handlers)
+    })
+    .covered(tx.covered)
 }
 
 fn icon_row(item: SideItem, tx: &Tx) -> Stateful<Div> {
@@ -441,45 +442,14 @@ fn icon_row(item: SideItem, tx: &Tx) -> Stateful<Div> {
     drop_target(row, item, false, tx)
 }
 
-pub(super) fn bulge_element(f: BulgeFrame, natural: Rc<Cell<f32>>, tx: &Tx) -> AnyElement {
-    let BulgeFrame { row, .. } = &f;
-    let item = row.item;
-    let width = f.width.unwrap_or(natural.get());
-    let out = (f.reveal < 1.).then_some(f.reveal * width);
-    let body = (!f.leaving).then(|| {
-        let hover = tx.clone();
-        let body = div()
-            .id(ElementId::Name(format!("menu-bulge-{}", name(item)).into()))
-            .absolute()
-            .top(u(BULGE_FILLET))
-            .left_0()
-            .right_0()
-            .h(u(BULGE_H))
-            .occlude()
-            .cursor_pointer()
-            .on_hover(move |on, _, cx| hover.hover(item, *on, true, cx))
-            .on_click(tx.on(click_of(item)));
-        drop_target(body, item, true, tx)
-    });
-    gpui::deferred(
-        div()
-            .debug_selector(|| "menu-bulge".into())
-            .absolute()
-            .left(u(fit::SIDEBAR_ICONS_W - 12. - BULGE_LEAD))
-            .top(u(f.top + (ROW_H - BULGE_H) / 2. - BULGE_FILLET))
-            .flex()
-            .overflow_hidden()
-            .map(|d| match out {
-                Some(w) => d.w(u(w)),
-                None => d,
-            })
-            .child(menu_bulge(
-                &row.label, row.count, row.alert, f.width, f.ink, natural,
-            ))
-            .children(body),
-    )
-    .with_priority(1)
-    .into_any_element()
+fn popup_body(item: SideItem, tx: &Tx) -> Stateful<Div> {
+    let hover = tx.clone();
+    let body = div()
+        .id(ElementId::Name(format!("menu-bulge-{}", name(item)).into()))
+        .left_0()
+        .on_hover(move |on, _, cx| hover.hover(item, *on, true, cx))
+        .on_click(tx.on(click_of(item)));
+    drop_target(body, item, true, tx)
 }
 
 fn pinned(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
