@@ -1,7 +1,7 @@
 use crate::harness::*;
 use crate::messages::{inbox, sent_as};
 use crate::spawned::Mcp;
-use clerse_protocol::Pause;
+use clerse_protocol::{Event, Pause};
 use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -178,4 +178,55 @@ async fn a_message_with_a_time_goes_to_the_model_of_the_last_message() {
     let sent = sent_as(&mut c, "good morning").await.content;
     let picks = (sent.model.as_deref(), sent.effort.as_deref());
     assert_eq!(picks, (Some("haiku"), Some("low")));
+}
+
+#[tokio::test]
+async fn a_message_for_when_the_limit_resets_goes_on_by_itself_and_starts_nothing_to_look() {
+    let limited = json!({"type": "result", "is_error": true, "result": "You've hit your limit",
+        "session_id": "s", "api_error_status": 429});
+    let env = Env::synthetic(&[init_line(), limited.to_string()]).await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let started = c.start(root, "hello").await.unwrap();
+    c.finished(started["assistant_node"]["id"].as_i64().unwrap())
+        .await;
+    let resets_at = |at: i64| {
+        let window = json!({"id": "five_hour", "label": "5 hours", "used": 1.0, "resets_at": at});
+        let usage = json!({"account_id": 1, "windows": [window], "received_at": 1});
+        let set = "UPDATE accounts SET usage_json = ?1 WHERE id = 1";
+        assert_eq!(env.db().change(set, [usage.to_string()]), 1);
+    };
+    resets_at(YEAR_2100);
+    let from_a_chat = "from another chat";
+    crate::messages::from_another_chat(&env, root, from_a_chat);
+    let limit = json!({"kind": "limit", "account_id": 1});
+    let id = add(&mut c, root, "go on", limit.clone()).await;
+    crate::messages::heard(&mut c, |i| i.paused == Some(Pause::Failed)).await;
+    let waits = list(&mut c).await;
+    assert_eq!(waits[0]["when"], limit);
+    assert_eq!(waits[0]["next_at"], json!(YEAR_2100 + 5000));
+
+    let started = spawns(&env);
+    let once = json!({"kind": "once", "at": YEAR_2100});
+    due_at(&env, id, now());
+    add(&mut c, root, "much later", once.clone()).await;
+    let put_off = |e: &Event| match e {
+        Event::SchedulesUpdated { schedules } => {
+            schedules.len() == 2 && schedules[0].next_at == Some(YEAR_2100 + 5000)
+        }
+        _ => false,
+    };
+    c.wait_event(put_off).await;
+    assert_eq!(inbox(&mut c, root).await.paused, Some(Pause::Failed));
+    assert_eq!(spawns(&env), started, "a look starts no process");
+
+    resets_at(now() - 1);
+    due_at(&env, id, now());
+    add(&mut c, root, "later still", once).await;
+    let sent = sent_as(&mut c, "go on").await;
+    c.finished(sent.id + 1).await;
+    assert!(spawns(&env) <= started + 1, "only the one that replies");
+    let left = inbox(&mut c, root).await.waiting;
+    let left: Vec<_> = left.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(left, [from_a_chat]);
 }
