@@ -92,7 +92,7 @@ impl Model {
         }
         let next = (self.surface()).and_then(|s| self.undo.next(s, back));
         let calls = next.map_or(vec![], |e| if back { &e.undo } else { &e.redo }.clone());
-        if let Some(e) = next.filter(|_| calls.iter().any(|c| self.wants_a_branch(c))) {
+        if let Some(e) = next.filter(|_| calls.iter().any(|c| self.takes_a_chat_for_a_branch(c))) {
             let (id, word) = (e.id(), if back { "undo" } else { "redo" });
             self.status = format!("cannot {word} \"{}\": {NOW_A_CHAT}", e.label);
             self.undo.drop_entry(id);
@@ -104,9 +104,7 @@ impl Model {
         self.step_now(back)
     }
 
-    /// The daemon refuses `call`: it is for a branch, and a `/clear` or a wipe of the window it hung
-    /// off has made that branch a chat.
-    pub(super) fn wants_a_branch(&self, call: &Call) -> bool {
+    pub(super) fn takes_a_chat_for_a_branch(&self, call: &Call) -> bool {
         let (Call::NodeDelete { node_id } | Call::BranchDock { node_id, .. }) = call else {
             return false;
         };

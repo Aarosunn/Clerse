@@ -869,7 +869,7 @@ impl Model {
             return vec![];
         }
         if result.is_err()
-            && self.wants_a_branch(call)
+            && self.takes_a_chat_for_a_branch(call)
             && let Some(what) = refused
         {
             self.status = format!("cannot {what}: {}", super::chats::NOW_A_CHAT);
