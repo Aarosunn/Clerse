@@ -2,6 +2,7 @@ use super::*;
 use crate::data::store::Store;
 use crate::drivers::Folders;
 use crate::drivers::event::{Ask, AskId, BackgroundLine, End, TurnEnd};
+use crate::drivers::remote::Switches;
 use crate::drivers::script::{self, Script};
 use crate::features::accounts::Cli;
 use crate::features::canvas::Middle;
@@ -63,7 +64,7 @@ async fn a_look_later() {
 
 fn live(app: &Arc<App>, session: script::ScriptSession) -> Live {
     Live {
-        session: AnySession::Script(session),
+        session: AnySession::Script(Box::new(session)),
         running: Running::new(app, 1),
         agents: TurnAgents::new(1, 1),
         asks: Asks::new(app),
@@ -1374,4 +1375,102 @@ async fn a_warning_after_a_reply_names_it_in_the_log() {
     until(|| !app.store.usage_limits().unwrap().is_empty()).await;
     let line = "clerse-daemon: warn: after node 7: Codex warned";
     assert_eq!(crate::log::take_said(), [line]);
+}
+
+fn reached(
+    app: &Arc<App>,
+    tip: NodeId,
+    pid: u32,
+    state: RemoteControl,
+) -> (Script, Remote, Switches) {
+    let (mut session, script) = script::session(pid);
+    let (remote, switches) = Remote::new();
+    remote.set(state);
+    session.remote = Some(remote.clone());
+    let whose = Parked {
+        tip,
+        project_id: 1,
+        chat_root: 1,
+        setup: setup(PermissionMode::Auto),
+    };
+    park(app, whose, live(app, session));
+    (script, remote, switches)
+}
+
+async fn passes(time: Duration) {
+    tokio::task::yield_now().await;
+    tokio::time::advance(time - Duration::from_secs(LOOK_SECS + 1)).await;
+    a_look_later().await;
+}
+
+fn connected() -> RemoteControl {
+    RemoteControl::Connected {
+        url: "https://claude.ai/code/session_6".into(),
+    }
+}
+
+fn lost(for_good: bool) -> RemoteControl {
+    RemoteControl::Lost {
+        reason: "away".into(),
+        for_good,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn remote_control_outlives_the_idle_time_and_gets_a_new_one_once_it_is_off() {
+    let hour = Duration::from_secs(DEFAULT_IDLE_SECS);
+    for on in [RemoteControl::Connecting, connected(), lost(false)] {
+        let (_dir, app) = app(&[]);
+        let (script, remote, _switches) = reached(&app, 1, 10, on);
+        passes(3 * hour).await;
+        assert!(script.open());
+        remote.set(RemoteControl::Off);
+        passes(hour - Duration::from_secs(1)).await;
+        assert!(script.open(), "its hour starts when it is switched off");
+        a_look_later().await;
+        assert!(!script.open());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_process_with_remote_control_off_or_lost_for_good_ends_after_the_idle_time() {
+    let failed = RemoteControl::Failed {
+        reason: "no".into(),
+    };
+    for off in [RemoteControl::Off, failed, lost(true)] {
+        let (_dir, app) = app(&[]);
+        let (script, _remote, _switches) = reached(&app, 1, 10, off);
+        passes(Duration::from_secs(DEFAULT_IDLE_SECS + 1)).await;
+        assert!(!script.open());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn remote_control_does_not_end_for_room_and_the_others_still_do() {
+    let (_dir, app, _) = sized(&[], &[(10, 6 * GB), (20, 3 * GB), (30, 3 * GB)]);
+    let (script, remote, _switches) = reached(&app, 1, 10, connected());
+    let older = parked(&app, 2, 20);
+    let newer = parked(&app, 3, 30);
+    a_look_later().await;
+    assert!(script.open() && !older.open() && newer.open());
+    remote.set(RemoteControl::Off);
+    until(|| !newer.open()).await;
+    a_look_later().await;
+    assert!(!script.open());
+}
+
+#[tokio::test]
+async fn another_window_does_not_take_a_process_with_remote_control_on() {
+    let (_dir, app) = app(&[]);
+    let auto = setup(PermissionMode::Auto);
+    let (_script, remote, _switches) = reached(&app, 7, 10, connected());
+    assert!(Pool::take(&app, 7, false, &auto).await.is_none());
+    remote.set(RemoteControl::Off);
+    assert!(Pool::take(&app, 7, false, &auto).await.is_some());
+
+    let (_script, _remote, _switches) = reached(&app, 8, 11, connected());
+    assert!(
+        Pool::take(&app, 8, true, &auto).await.is_some(),
+        "its own does"
+    );
 }

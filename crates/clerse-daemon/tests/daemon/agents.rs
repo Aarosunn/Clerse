@@ -287,6 +287,10 @@ async fn an_agents_chat_takes_no_orders() {
 
     for (method, params) in [
         ("chat.set_mode", json!({"node_id": run, "mode": "bypass"})),
+        (
+            "chat.remote_control",
+            json!({"node_id": run, "enabled": true}),
+        ),
         ("turn.send", json!({"node_id": run, "prompt": "and now?"})),
         ("turn.resend", json!({"node_id": task})),
         ("turn.resend", json!({"node_id": task, "prompt": "again"})),
