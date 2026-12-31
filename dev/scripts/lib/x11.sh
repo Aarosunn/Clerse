@@ -1,6 +1,3 @@
-# An Xvfb for lib/live.sh and drive.sh instead of sway: source it after live.sh. x11-input.py types, points and takes pictures.
-#   x11_start <dir> <width-px> <height-px>   (1 when no display comes in 10 s)   ... x11_stop
-
 x11_pid= x11_env=()
 
 x11_start() {

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""The twin of virtual-input.py for X11 (lib/x11.sh starts it, with DISPLAY set): types and points through libXtst.
+"""The twin of virtual-input.py for X11: types and points through libXtst, and takes pictures.
+
+lib/x11.sh starts it, with DISPLAY set. That file puts an Xvfb in the place of sway for live.sh and drive.sh.
 
 Prints `ready`, then answers each line on stdin with `ok` once the X server has handled it, or `error: ...`:
     window                        the window of clerse is on this display; it gets the keyboard, as from a window manager

@@ -4,7 +4,7 @@
 # grim needs that sway's Wayland socket, so it runs inside it (`swaymsg exec`) and a marker file in the scratch dir says when it
 # has finished. The keyboard and the pointer are one coprocess of the script (python3 3.10+, given sway's WAYLAND_DISPLAY)
 # that answers each command; it needs jq too. Every helper returns non-zero with a message on stderr when it fails.
-# To point at things by name, not by pixel (at, click_on, drag_to, wait_for ...): names.sh.
+# By name, not by pixel (at, click_on, wait_for ...): names.sh. On X11: x11.sh after live.sh; x11_start <dir> <w> <h>, x11_stop.
 
 drive_lib=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "$drive_lib/names.sh"

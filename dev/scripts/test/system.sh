@@ -17,7 +17,8 @@ One line a step:  LINUX <system> <wayland|x11|-> <step> ok|fail|untried <why>
   clean      nothing it started still runs; what does is named, then ended
 A missing tool is untried, and so is a machine with a graphics chip: use a container without one. Logs: <out-dir>/<display>/logs.
 Needs jq, python3 (3.10), socat, pgrep, awk, lavapipe; for Wayland sway and grim; for X11 Xvfb, libXtst and the folder
-/tmp/.X11-unix, which in a container the caller makes first (as root: mkdir -m 1777 /tmp/.X11-unix).
+/tmp/.X11-unix, which in a container the caller makes first (as root: mkdir -m 1777 /tmp/.X11-unix). Fedora's sway has a
+file capability that a container refuses ("Operation not permitted"): there, as root, setcap -r /usr/bin/sway.
 Exits 1 when a step failed, 2 when called wrongly, else 0. Each display has three minutes.
 EOF
   exit 2
@@ -32,7 +33,7 @@ line() {
   local why
   why=$(tr -s '[:cntrl:][:space:]' ' ' <<<"${4:-}")
   why=${why% }
-  printf 'LINUX %s %s %s %s%s\n' "$system" "$1" "$2" "$3" "${why:+ ${why:0:300}}" | tee -a "$top/$1.txt"
+  printf 'LINUX %s %s %s %s%s\n' "$system" "$1" "$2" "$3" "${why:+ ${why:0:300}}" | tee -a "$top/${1/#-/version}.txt"
 }
 failed() { awk '$5 == "fail" { found = 1 } END { exit !found }' "$@"; }
 last_line() { grep -v '^[[:space:]]*$' "$1" 2>/dev/null | tail -n 1; }
@@ -87,7 +88,7 @@ picture_step() {
 }
 
 why_failed() {
-  local who pid
+  local who pid first
   for who in ui daemon; do
     pid=$(cat "$live_work/$who.pid" 2>/dev/null)
     if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
@@ -95,7 +96,12 @@ why_failed() {
       return
     fi
   done
-  grep -m 1 -E '^(live|drive|x11|system|GPU GUARD): ' "$1" || last_line "$1"
+  first=$(grep -m 1 -E '^(live|drive|x11|system|GPU GUARD): ' "$1")
+  case $first in
+    '') last_line "$1" ;;
+    *' did not start') echo "$first: $(last_line "$1")" ;;
+    *) echo "$first" ;;
+  esac
 }
 
 stop_all() {
@@ -175,15 +181,15 @@ if [ "${1:-}" = --steps ]; then
 fi
 [ $# = 1 ] && [[ $1 != -* ]] || usage
 top=$(realpath -m "$1")
-mkdir -p "$top" && : >"$top/-.txt" || exit 2
+mkdir -p "$top" && : >"$top/version.txt" || exit 2
 trap 'stopped=1; [ -z "$child" ] || kill "$child" 2>/dev/null' TERM INT
 
 said=$(timeout 20 "$(live_programs)/clerse" --version 2>&1)
 if [[ $said =~ ^clerse\ [0-9]+\.[0-9]+ ]]; then line - version ok "$said"; else line - version fail "${said##*$'\n'}"; fi
-tried=(-.txt)
+tried=(version.txt)
 for display in wayland x11; do
   [ -z "$stopped" ] || break
   try_display "$display"
   tried+=("$display.txt")
 done
-cd "$top" && ! failed "${tried[@]/#/./}" && [ -z "$stopped" ]
+cd "$top" && ! failed "${tried[@]}" && [ -z "$stopped" ]
