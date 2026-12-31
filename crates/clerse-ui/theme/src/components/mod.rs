@@ -139,6 +139,7 @@ pub use window::*;
 pub use window_head::TextShown;
 
 use crate::tokens::*;
+pub use answer_places::NotesPlace;
 use answer_places::{AnswerRow, clear_of_answers};
 use gpui::{Div, FontWeight, Styled, div, relative};
 

@@ -1,9 +1,10 @@
 use super::u;
 use gpui::{
     AnyElement, App, Bounds, Div, Element, ElementId, EntityId, Global, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, Pixels, Point, RenderOnce, Size, WeakEntity, Window,
-    point, px,
+    InspectorElementId, IntoElement, LayoutId, Pixels, Placement, Point, RenderOnce, Size,
+    WeakEntity, Window, point, px,
 };
+use std::collections::HashMap;
 
 const BESIDE_AN_ANSWER: f32 = 4.;
 const OVER_THE_POINTER: f32 = 12.;
@@ -11,11 +12,15 @@ const ROUNDED_BY: Pixels = px(0.5);
 
 struct AnswersAt {
     view: EntityId,
+    view_was_at: Option<Bounds<Pixels>>,
     buttons: Vec<Bounds<Pixels>>,
 }
 
 #[derive(Default)]
-struct AllAnswers(Vec<WeakEntity<AnswersAt>>);
+struct AllAnswers {
+    rows: Vec<WeakEntity<AnswersAt>>,
+    views: HashMap<EntityId, Bounds<Pixels>>,
+}
 
 impl Global for AllAnswers {}
 
@@ -26,11 +31,12 @@ impl RenderOnce for AnswerRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let row = window.use_keyed_state("answers", cx, |window, cx| {
             let this = cx.weak_entity();
-            let all = &mut cx.default_global::<AllAnswers>().0;
-            all.retain(|row| row.upgrade().is_some());
-            all.push(this);
+            let rows = &mut cx.default_global::<AllAnswers>().rows;
+            rows.retain(|row| row.upgrade().is_some());
+            rows.push(this);
             AnswersAt {
                 view: window.current_view(),
+                view_was_at: None,
                 buttons: vec![],
             }
         });
@@ -38,23 +44,94 @@ impl RenderOnce for AnswerRow {
             let clip = window.content_mask().bounds;
             let shown = buttons.iter().map(|button| button.intersect(&clip));
             let shown = shown.filter(|button| !button.is_empty()).collect();
-            row.update(cx, |row, _| row.buttons = shown);
+            row.update(cx, |row, cx| {
+                row.buttons = shown;
+                row.view_was_at = view_is_at(row.view, cx);
+            });
         })
     }
 }
 
-fn answers_shown(window: &Window, cx: &App) -> Vec<Bounds<Pixels>> {
-    let Some(AllAnswers(rows)) = cx.try_global() else {
+fn view_is_at(view: EntityId, cx: &App) -> Option<Bounds<Pixels>> {
+    let all = cx.try_global::<AllAnswers>()?;
+    all.views.get(&view).copied()
+}
+
+fn moved(was: Bounds<Pixels>, is: Bounds<Pixels>) -> Placement {
+    let scale = is.size.width / was.size.width;
+    Placement {
+        offset: is.origin - was.origin.map(|v| v * scale),
+        scale,
+    }
+}
+
+fn answers_shown(cx: &App) -> Vec<Bounds<Pixels>> {
+    let Some(AllAnswers { rows, .. }) = cx.try_global() else {
         return vec![];
     };
     let mut all = vec![];
     for row in rows.iter().filter_map(WeakEntity::upgrade) {
         let row = row.read(cx);
-        if let Some(place) = window.view_place_in_this_draw(row.view) {
-            all.extend(row.buttons.iter().map(|button| place.bounds(*button)));
-        }
+        let place = (row.view_was_at.zip(view_is_at(row.view, cx)))
+            .map_or_default(|(was, is)| moved(was, is));
+        all.extend(row.buttons.iter().map(|button| place.bounds(*button)));
     }
     all
+}
+
+pub struct NotesPlace {
+    pub view: EntityId,
+    pub drawn: AnyElement,
+}
+
+impl Element for NotesPlace {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.drawn.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        is_at: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let views = &mut cx.default_global::<AllAnswers>().views;
+        views.insert(self.view, is_at);
+        self.drawn.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.drawn.paint(window, cx);
+    }
 }
 
 struct Room<'a> {
@@ -166,7 +243,7 @@ impl Element for ClearOfAnswers {
         let room = Room {
             window: window.viewport_size(),
             pointer: self.pointer,
-            answers: &answers_shown(window, cx),
+            answers: &answers_shown(cx),
             beside: u(BESIDE_AN_ANSWER).to_pixels(rem),
             over: u(OVER_THE_POINTER).to_pixels(rem),
         };
@@ -302,6 +379,10 @@ mod tests {
     impl Render for Canvas {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let chat = AnyView::from(self.chat.clone());
+            let chat = NotesPlace {
+                view: self.chat.entity_id(),
+                drawn: (chat.cached(StyleRefinement::default().size_full())).into_any_element(),
+            };
             let popup = div()
                 .debug_selector(|| "popup".into())
                 .w(px(200.))
@@ -315,7 +396,7 @@ mod tests {
                         .top(px(self.chat_y))
                         .w(px(300.))
                         .h(px(26.))
-                        .child(chat.cached(StyleRefinement::default().size_full())),
+                        .child(chat),
                 )
                 .child(deferred(
                     anchored().position(point(px(50.), px(300.))).child(popup),

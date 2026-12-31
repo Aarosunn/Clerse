@@ -262,6 +262,33 @@ fn no_tip_and_no_menu_lies_over_an_answer(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_menu_is_free_of_the_answers_in_each_draw_of_a_glide(cx: &mut TestAppContext) {
+    let (wb, cx) = asks(&[COMMAND, ONE], (1600., 1000.), cx);
+    click_part(&wb, cx, ("r1", &STEPS), "sort");
+    let menu = cx.debug_bounds(MENU).expect("the menu");
+    let button = decision_of(&wb, cx, "r1", "y");
+    let rested = cx.debug_bounds(button).expect("a button");
+    let onto_the_menu = menu.center().y - rested.center().y;
+    for part_of_the_way in [0.5, 0.8, 1., 1.2, 0.] {
+        let by = onto_the_menu * part_of_the_way;
+        let start = cx.update(|window, cx| {
+            let start = wb.update(cx, |t, _| {
+                let start = t.camera.pan;
+                t.camera.pan.y += f32::from(by);
+                start
+            });
+            window.draw(cx).clear(cx);
+            start
+        });
+        let menu = cx.debug_bounds(MENU).expect("the menu").dilate(px(6.));
+        let mut answer = rested;
+        answer.origin.y += by;
+        assert!(!menu.intersects(&answer), "{by}: {menu:?} {answer:?}");
+        wb.update(cx, |t, _| t.camera.pan = start);
+    }
+}
+
+#[gpui::test]
 fn only_the_rows_of_a_long_command_that_show_can_be_pressed(cx: &mut TestAppContext) {
     let long = format!("echo{}", " word".repeat(20_000));
     let (wb, cx) = asks(&[&long], (1440., 900.), cx);

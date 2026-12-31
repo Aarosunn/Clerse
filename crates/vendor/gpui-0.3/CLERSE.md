@@ -12,7 +12,6 @@ the port is, its numbers and what fails: `docs/status/gpui-0.3.md`.
 - `gpui/src/layer.rs`, `scene/layers.rs`, `elements/{kept,live}.rs`, `view.rs`, `window.rs`, `key_dispatch.rs`: cached views
   are layers, finished scenes that are placed again with a shift, a scale, an opacity and a clip. Element states live in the
   window. `reuse_prepaint`, `reuse_paint` and what 0.3.0 kept between frames for them are gone.
-  `Window::view_place_in_this_draw` says where a view stands in the draw that is going on, for a popup beside it.
 - `gpui/src/bounds_tree.rs`: 0.3.0's own tree, with `max_order_in`, `insert_span` and `insert_at` for the layers. Not our flat one.
 - `gpui/src/text_system/line_layout.rs`: lines per layer, a line of another size or width taken from the last one,
   `breaks_before`, `graphemes`. This replaces 0.3.0's own cache of lines.
