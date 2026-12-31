@@ -84,6 +84,7 @@ icons! {
     TerminalWide => "terminal-wide",
     FolderClosed => "folder-closed",
     Copy => "copy",
+    Phone => "phone",
     Wrench => "wrench",
     LoaderCircle => "loader-circle",
     SpinArc => "spin-arc",
