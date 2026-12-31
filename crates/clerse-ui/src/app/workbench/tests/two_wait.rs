@@ -446,6 +446,116 @@ fn a_sentence_typed_beside_the_chat_that_waits_answers_nothing(cx: &mut TestAppC
     }
 }
 
+fn writes(cx: &mut VisualTestContext, text: &str) {
+    for c in text.chars() {
+        cx.executor().advance_clock(Duration::from_millis(120));
+        cx.simulate_keystrokes(&match c {
+            ' ' => "space".to_string(),
+            '\n' => "enter".to_string(),
+            c => c.to_string(),
+        });
+        draw(cx);
+    }
+}
+
+fn no_box_has_a_letter(wb: &Entity<Workbench>, cx: &mut VisualTestContext, typed: &str) {
+    let (box_open, words) = cx.update(|w, cx| {
+        let t = wb.read(cx);
+        let mut words: Vec<String> = t.drafts.values().map(|m| m.text.clone()).collect();
+        words.push(t.input.read(cx).text().to_string());
+        words.retain(|w| !w.is_empty());
+        (t.input.read(cx).focus.is_focused(w), words)
+    });
+    assert_eq!(words, Vec::<String>::new(), "{typed:?}");
+    assert!(!box_open, "{typed:?}: the caret is in no box");
+    let calls = sent_all(wb, cx);
+    let message = |c: &&Call| matches!(c, Call::TurnSend { .. });
+    assert_eq!(calls.iter().find(message), None, "{typed:?}");
+    assert_eq!(responses(&calls), [], "{typed:?}");
+}
+
+#[gpui::test]
+fn no_i_of_a_sentence_opens_the_box_of_the_chat_that_waits(cx: &mut TestAppContext) {
+    let (wb, cx) = waits_beside(cx);
+    writes(cx, "try it again\n");
+    no_box_has_a_letter(&wb, cx, "try it again");
+    only_a_pause_gives_the_card_its_keys(&wb, cx);
+}
+
+#[gpui::test]
+fn no_i_or_enter_in_the_middle_of_the_words_opens_the_box(cx: &mut TestAppContext) {
+    for typed in ["save this file\n", "send\nthen wait\n", "will do", "go\non"] {
+        let (wb, cx) = waits_beside(cx);
+        writes(cx, typed);
+        no_box_has_a_letter(&wb, cx, typed);
+    }
+}
+
+#[gpui::test]
+fn no_i_opens_the_box_when_another_card_comes_to_the_front_meanwhile(cx: &mut TestAppContext) {
+    for hangs in [Duration::ZERO, Duration::from_secs(1)] {
+        let (wb, cx) = waits_beside(cx);
+        comes(&wb, cx, at("next", 2));
+        writes(cx, "try");
+        cx.dispatcher.scheduler().clock().advance(hangs);
+        resolved(&wb, cx, "old", true);
+        draw(cx);
+        assert_eq!(active(&wb, cx), ["next"]);
+        cx.simulate_keystrokes("i");
+        writes(cx, "t again\n");
+        no_box_has_a_letter(&wb, cx, "try it again");
+    }
+}
+
+fn opens_the_box(wb: &Entity<Workbench>, cx: &mut VisualTestContext, key: &str, why: &str) {
+    cx.simulate_keystrokes(key);
+    draw(cx);
+    writes(cx, "it is");
+    let text = wb.read_with(cx, |t, cx| t.input.read(cx).text().to_string());
+    assert_eq!(text, "it is", "{key}, {why}");
+    assert_eq!(selected(wb, cx), Some(1), "{key}, {why}");
+    assert_eq!(responses(&sent(wb, cx)), [], "{key}, {why}");
+}
+
+#[gpui::test]
+fn i_and_enter_open_the_box_when_nothing_was_typed_before(cx: &mut TestAppContext) {
+    for key in ["i", "enter"] {
+        let (wb, cx) = three_windows(cx);
+        select(&wb, cx, 1);
+        comes(&wb, cx, at("old", 2));
+        opens_the_box(&wb, cx, key, "the first key");
+
+        let (wb, cx) = waits_beside(cx);
+        select(&wb, cx, 1);
+        opens_the_box(&wb, cx, key, "after a click");
+
+        let (wb, cx) = waits_beside(cx);
+        select(&wb, cx, 1);
+        cx.simulate_keystrokes("shift-left ctrl-shift-y left");
+        opens_the_box(&wb, cx, key, "after keys that type nothing");
+
+        let (wb, cx) = waits_beside(cx);
+        writes(cx, "try");
+        cx.executor().advance_clock(PAUSE);
+        opens_the_box(&wb, cx, key, "after a pause");
+
+        let (wb, cx) = waits_beside(cx);
+        writes(cx, "try");
+        let head = super::windows::head_of(cx, 1).center();
+        click(cx, head);
+        draw(cx);
+        opens_the_box(&wb, cx, key, "after letters and a click");
+
+        let (wb, cx) = waits_beside(cx);
+        select(&wb, cx, 1);
+        cx.simulate_keystrokes("i");
+        writes(cx, "wait");
+        wb.update(cx, |t, cx| t.input.update(cx, |i, _| i.fill(String::new())));
+        cx.simulate_keystrokes("escape");
+        opens_the_box(&wb, cx, key, "after letters in the box");
+    }
+}
+
 #[gpui::test]
 fn a_window_that_hangs_makes_no_pause_in_the_typing(cx: &mut TestAppContext) {
     for (before, after) in [("t", "ya"), ("too", " many")] {
