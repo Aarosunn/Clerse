@@ -10,6 +10,7 @@ pub mod hub;
 pub mod markdown;
 mod popups;
 pub mod state;
+pub mod terminal;
 pub mod terminal_text;
 pub mod undo;
 pub mod viewer;
