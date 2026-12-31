@@ -44,7 +44,7 @@ fn a_codex_chat_lists_compact_and_clerses_own() {
     let rows = super::slash_rows(&[], Driver::Codex, "Codex");
     let mut want = vec!["clear", "wipe", "wipe-now", "compact"];
     want.extend(NATIVES);
-    want.push("terminal");
+    want.extend(["terminal", "remote-control"]);
     assert_eq!(names(&rows), want);
     assert_eq!(rows[3].note, "sent to Codex");
 }
@@ -132,6 +132,21 @@ fn terminal_with_words_behind_it_is_sent_as_typed() {
     }
 }
 
+#[test]
+fn a_command_of_the_chat_named_as_a_short_name_goes_before_it() {
+    let own = slash_rows(&[]);
+    for typed in ["/remote-control", "/rc", " /rc "] {
+        assert_eq!(run(typed, &own), Run::Native(Native::RemoteControl));
+    }
+    for sent in ["/rc now", "/remote-control now", "/rcs"] {
+        assert_eq!(run(sent, &own), Run::Send, "{sent:?}");
+    }
+    let rows = slash_rows(&[cmd("rc")]);
+    assert_eq!(run("/rc", &rows), Run::Send);
+    let labels: Vec<_> = rank(&rows, "rc").into_iter().map(|s| s.label).collect();
+    assert_eq!(labels, ["/rc", "/remote-control"]);
+}
+
 fn terminal_only() -> impl Iterator<Item = &'static str> {
     (CLAUDE_TERMINAL_ONLY.into_iter()).filter(|name| *name != "resume")
 }
@@ -143,14 +158,14 @@ fn before_any_process_the_list_is_clear_compact_the_shortcuts_then_terminal_only
     let rows = slash_rows(&[]);
     let mut want = vec!["clear", "wipe", "wipe-now", "compact"];
     want.extend(NATIVES);
-    want.push("terminal");
+    want.extend(["terminal", "remote-control"]);
     want.extend(terminal_only());
     assert_eq!(names(&rows), want);
     assert_eq!(rows[3].note, "sent to Claude");
     assert_eq!(rows[7].note, "opens Settings › Usage");
     assert_eq!(rows[8].note, "opens a Claude Code session");
     assert!(
-        rows[10..]
+        rows[11..]
             .iter()
             .all(|r| r.kind == RowKind::TerminalOnly && r.note == "not supported in Clerse")
     );
@@ -179,7 +194,7 @@ fn the_chats_commands_go_between_compact_and_the_shortcuts_each_name_once() {
     let rows = slash_rows(&commands);
     let mut want = vec!["clear", "wipe", "wipe-now", "compact", "simplify", "verify"];
     want.extend(NATIVES);
-    want.extend(["terminal", "focus"]);
+    want.extend(["terminal", "remote-control", "focus"]);
     want.extend(terminal_only());
     assert_eq!(names(&rows), want, "/cost absent, natives and config once");
     assert_eq!(rows[3].note, "Clear history but keep a summary");

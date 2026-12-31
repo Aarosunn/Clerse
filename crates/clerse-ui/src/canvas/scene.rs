@@ -124,6 +124,7 @@ pub struct Win {
     pub body: Body,
     pub about: Option<About>,
     pub side: crate::chat::side::Side,
+    pub remote: Option<crate::chat::remote::Remote>,
     pub live_file: Option<std::path::PathBuf>,
 }
 
@@ -153,6 +154,7 @@ impl Win {
             body,
             about: None,
             side: Default::default(),
+            remote: None,
             live_file: None,
         }
     }
@@ -182,6 +184,7 @@ impl Win {
             body,
             about,
             side,
+            remote,
             live_file,
         } = self;
         *id == other.id
@@ -207,6 +210,7 @@ impl Win {
             && *body == other.body
             && *about == other.about
             && *side == other.side
+            && *remote == other.remote
             && *live_file == other.live_file
     }
 

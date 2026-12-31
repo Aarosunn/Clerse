@@ -11,6 +11,7 @@ pub mod note_editor;
 pub mod pane;
 pub(crate) mod pictures;
 pub mod queue;
+pub mod remote;
 pub mod reveal;
 pub mod shells;
 pub mod side;

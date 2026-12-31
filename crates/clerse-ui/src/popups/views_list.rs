@@ -51,6 +51,7 @@ impl Workbench {
         self.views.fixture = None;
         self.views.shown = None;
         self.side_list.drop_now();
+        self.remote.drop_now();
         self.btw.panel = None;
         if let Some(l) = self.live_mut()
             && l.model.left_popup.is_some()

@@ -687,6 +687,7 @@ impl Model {
         self.folder_forgets(gone);
         self.docked_turns_forget(gone);
         self.held_for_mode_forgets(gone);
+        self.remotes.forget(|node| gone.has(node));
         self.asides.retain(|a| !a.node_id.as_ref().is_some_and(has));
         self.abouts.retain(|root, _| !has(root));
         self.shown_edits_out.retain(|(node, _)| !has(node));
