@@ -177,6 +177,69 @@ fn the_chosen_chat_is_in_front_of_the_one_that_passes_it(cx: &mut TestAppContext
     assert!(passed);
 }
 
+fn toggles_full_screen(wb: &Entity<Workbench>, cx: View, chat: WinId) {
+    wb.update_in(cx, |t, w, cx| t.toggle_expand(chat, w, cx));
+    draw(cx);
+}
+
+fn box_of(cx: View, name: &str) -> [f32; 4] {
+    let b = cx.debug_bounds(sel(name.into())).expect("it is in view");
+    [b.left(), b.top(), b.right(), b.bottom()].map(f32::from)
+}
+
+fn same_box(now: [f32; 4], was: [f32; 4], when: &str) {
+    let off = now.iter().zip(was).map(|(a, b)| (a - b).abs());
+    assert!(off.fold(0., f32::max) <= 0.5, "{when}: {was:?} {now:?}");
+}
+
+#[gpui::test]
+fn in_full_screen_the_chat_stays_where_it_is_while_places_change(cx: &mut TestAppContext) {
+    let (wb, cx) = in_the_right_chat(cx, 0.5);
+    let small = chat_30(cx);
+    toggles_full_screen(&wb, cx, 30);
+    at(&wb, cx, -100.);
+    let full = box_of(cx, "win-30");
+    let call = sends(&wb, cx, "go on");
+    answer_comes(&wb, cx, &call, [32, 33]);
+    for (from, places) in [(0., SWAPPED), (1000., PLUS)] {
+        at(&wb, cx, from);
+        stand(&wb, cx, &places);
+        for frame in 0..=10 {
+            let ms = from + CLOCK * f64::from(frame) / 10.;
+            at(&wb, cx, ms);
+            same_box(box_of(cx, "win-30"), full, &format!("{places:?}, {ms} ms"));
+        }
+        assert!(!wb.read_with(cx, |t, _| t.sections_move));
+    }
+    toggles_full_screen(&wb, cx, 30);
+    at(&wb, cx, 3000.);
+    still(cx, small, "back in its own size");
+}
+
+#[gpui::test]
+fn full_screen_opens_the_same_way_while_places_change(cx: &mut TestAppContext) {
+    let mut opened = vec![];
+    for swap in [-1000., -120.] {
+        let (wb, cx) = in_the_right_chat(cx, 0.5);
+        let small = chat_30(cx);
+        at(&wb, cx, swap);
+        stand(&wb, cx, &SWAPPED);
+        at(&wb, cx, 0.);
+        toggles_full_screen(&wb, cx, 30);
+        let boxes = [0., 60., 120., 240., 600.].map(|ms| {
+            at(&wb, cx, ms);
+            box_of(cx, "win-30")
+        });
+        opened.push(boxes);
+        toggles_full_screen(&wb, cx, 30);
+        at(&wb, cx, 3000.);
+        still(cx, small, "back in its own size");
+    }
+    for (now, was) in opened[1].iter().zip(opened[0]) {
+        same_box(*now, was, "opened on the way");
+    }
+}
+
 #[gpui::test]
 fn only_the_change_of_places_starts_the_glide_and_only_once(cx: &mut TestAppContext) {
     for answer_first in [true, false] {
