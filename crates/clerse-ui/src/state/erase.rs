@@ -3,8 +3,7 @@ use super::*;
 use crate::canvas::scene::WinId;
 use clerse_protocol::{ErasedNow, WipeId};
 
-const STILL_IN_USE: &str =
-    "erased, but its session file is still in use; Clerse tries again every hour";
+const SESSION_CAN_STAY: &str = "erased, but a session file with its words can still be on the disk";
 const TRACES: &str = "erased, but traces of it can stay on the disk until Clerse has cleaned up";
 const NOTHING_LEFT: &str =
     "erased, no undo: cards, branches, the trash and copies elsewhere can still hold its words";
@@ -160,7 +159,7 @@ impl Parts {
     fn line_of(&self, told: Option<ErasedNow>) -> String {
         let own_stays = |e: ErasedNow| e.sessions_left > self.sessions_of_other_clis;
         self.line(match told {
-            Some(e) if own_stays(e) => STILL_IN_USE,
+            Some(e) if own_stays(e) => SESSION_CAN_STAY,
             Some(e) if e.log_emptied && e.old_words_gone => NOTHING_LEFT,
             _ => TRACES,
         })
