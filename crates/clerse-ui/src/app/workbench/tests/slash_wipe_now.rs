@@ -41,6 +41,13 @@ fn erased_as(heir_id: NodeId, (log, words, trashed, left): Told) -> serde_json::
     says
 }
 
+fn erased_but_stays(stays: &[(&str, bool)]) -> serde_json::Value {
+    let mut says = erased_as(9, (true, true, 0, stays.len() as u32));
+    let named = |&(why, tried_again)| json!({"why": why, "tried_again": tried_again});
+    says["erased"]["stays"] = stays.iter().map(named).collect();
+    says
+}
+
 fn chat_1_erased(daemon: &Daemon) -> (Daemon, Event) {
     let after = daemon.chat_1_wiped(9);
     let event = after.event(3, (1, 9), false);
@@ -54,12 +61,21 @@ fn erases_chat_1(
     daemon: &Daemon,
     told: Told,
 ) -> Daemon {
+    erases_chat_1_and_hears(wb, cx, daemon, erased_as(9, told))
+}
+
+fn erases_chat_1_and_hears(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    daemon: &Daemon,
+    says: serde_json::Value,
+) -> Daemon {
     enter(cx, COMMAND);
     assert_eq!(asked(wb, cx), [erase(1)]);
     let (after, event) = chat_1_erased(daemon);
     tell(wb, cx, event);
     after.answers(wb, cx);
-    answer(wb, cx, &erase(1), Ok(erased_as(9, told)));
+    answer(wb, cx, &erase(1), Ok(says));
     after
 }
 
@@ -1059,15 +1075,53 @@ fn the_line_names_what_is_left_over(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_line_says_why_a_session_file_stays_and_whether_it_is_tried_again(cx: &mut TestAppContext) {
+    const NEEDED: &str =
+        "erased, but its session file stays: another chat or branch still needs it";
+    const OTHER_DISK: &str = "erased, but its session file stays: the trash is on another disk";
+    const IN_USE: &str = "erased, but its session file stays: it is still in use";
+    let again = |line: &str| format!("{line}; Clerse tries again every hour");
+    let cases: [(&[(&str, bool)], String); 12] = [
+        (&[("needed", false)], NEEDED.into()),
+        (&[("needed", true)], again(NEEDED)),
+        (&[("trash_on_other_disk", false)], OTHER_DISK.into()),
+        (&[("in_use", true)], again(IN_USE)),
+        (&[("in_use", false)], IN_USE.into()),
+        (&[("other", false)], SESSION_CAN_STAY.into()),
+        (&[("other", true)], again(SESSION_CAN_STAY)),
+        (&[("of_a_newer_daemon", false)], SESSION_CAN_STAY.into()),
+        (&[("in_use", true), ("needed", false)], NEEDED.into()),
+        (
+            &[("needed", true), ("other", false)],
+            SESSION_CAN_STAY.into(),
+        ),
+        (&[("in_use", true), ("needed", true)], again(NEEDED)),
+        (
+            &[("trash_on_other_disk", false), ("needed", false)],
+            NEEDED.into(),
+        ),
+    ];
+    for (stays, says) in cases {
+        let (wb, cx, daemon) = family(cx);
+        erases_chat_1_and_hears(&wb, cx, &daemon, erased_but_stays(stays));
+        assert_eq!(status(&wb, cx), format!("chat {says}"), "{stays:?}");
+        assert_eq!(line_in(&wb, cx, 9), Some(format!("chat {says}")));
+    }
+}
+
+#[gpui::test]
 fn the_line_names_the_copy_of_another_cli_and_no_hourly_try(cx: &mut TestAppContext) {
     for (account, driver, who) in [
         (2, clerse_protocol::Driver::Codex, "Codex"),
         (3, clerse_protocol::Driver::Antigravity, "Antigravity"),
     ] {
-        for (claude_ran_too, left_over, says) in [
-            (false, 1, ALL_GONE),
-            (true, 1, ALL_GONE),
-            (true, 2, SESSION_CAN_STAY),
+        let in_use = "erased, but its session file stays: it is still in use; Clerse tries again \
+                      every hour";
+        let theirs = ("other_cli", false);
+        for (stays, left_over, says) in [
+            (&[theirs][..], 1, ALL_GONE),
+            (&[theirs], 2, SESSION_CAN_STAY),
+            (&[theirs, ("in_use", true)], 2, in_use),
         ] {
             let (wb, cx, daemon) = family(cx);
             on_model(&wb, cx, |m| {
@@ -1078,15 +1132,15 @@ fn the_line_names_the_copy_of_another_cli_and_no_hourly_try(cx: &mut TestAppCont
                 let ran = m.nodes.iter_mut().find(|n| n.id == 2).unwrap();
                 ran.account_id = account;
                 ran.claude_session_id = Some("theirs".into());
-                if claude_ran_too {
-                    let mut more = said(12, Some(1), Role::Assistant, "of Claude");
-                    more.claude_session_id = Some("ours".into());
-                    m.apply(Event::NodeCreated { node: more });
-                }
+                let mut more = said(12, Some(1), Role::Assistant, "of Claude");
+                more.claude_session_id = Some("ours".into());
+                m.apply(Event::NodeCreated { node: more });
             });
-            erases_chat_1(&wb, cx, &daemon, (true, true, 0, left_over));
+            let mut told = erased_but_stays(stays);
+            told["erased"]["sessions_left"] = json!(left_over);
+            erases_chat_1_and_hears(&wb, cx, &daemon, told);
             let line = format!("chat {says}. {who} keeps its own copy");
-            assert_eq!(status(&wb, cx), line, "Claude ran too: {claude_ran_too}");
+            assert_eq!(status(&wb, cx), line, "{stays:?}, {left_over} left");
         }
     }
 }

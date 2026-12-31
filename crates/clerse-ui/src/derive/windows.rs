@@ -1,6 +1,9 @@
 use super::*;
 use crate::canvas::scene::FolderCard;
-use clerse_protocol::{AccountId, Agent, Repo, SessionNote, Shell, Writer};
+use clerse_protocol::{
+    AccountId, Agent, AttachmentKind, AttachmentRef, NOTE_OF_CLERSE, Repo, SessionNote, Shell,
+    Writer,
+};
 use clerse_theme::components::{self as ui, Attempts, Ends, Folder};
 use gpui::SharedString;
 use std::borrow::Cow;
@@ -307,6 +310,11 @@ fn first_message(visible: &[&Node]) -> Option<String> {
         .map(|n| title_of(&n.content.text))
 }
 
+fn has_chip(a: &AttachmentRef) -> bool {
+    let is_of_clerse = a.kind == AttachmentKind::Note && a.name == NOTE_OF_CLERSE;
+    a.view_id.is_none() && !is_of_clerse
+}
+
 fn unsent_text(ctx: &Ctx, head: &Node) -> crate::canvas::scene::Blocks {
     let made_at = head.content.branch_of.and_then(|m| ctx.index.get(&m));
     let text = (ctx.ui.unsent.get(&head.id).map(String::as_str))
@@ -519,7 +527,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
                         false => (
                             written_by_you(n.id, &n.content.text, ctx.untouched(n)),
                             (n.content.attachments.iter())
-                                .filter(|a| a.view_id.is_none())
+                                .filter(|a| has_chip(a))
                                 .cloned()
                                 .collect(),
                         ),

@@ -1006,8 +1006,9 @@ dependencies = [
 
 [[package]]
 name = "clerse-term"
-version = "0.2.1"
+version = "0.2.3"
 dependencies = [
+ "clerse-shells",
  "proptest",
  "sha2 0.11.2",
 ]
@@ -1046,6 +1047,7 @@ dependencies = [
  "clerse-math",
  "clerse-protocol",
  "clerse-tape",
+ "clerse-term",
  "clerse-theme",
  "directories",
  "flate2",

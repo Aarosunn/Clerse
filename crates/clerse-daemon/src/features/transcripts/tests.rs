@@ -633,12 +633,13 @@ fn both_keep(
     let (swept, trashed) = by_the_sweep_and_the_trash(dir.path(), key, session, needed);
     let case = format!("{key:?} {session:?}: {file_reason}");
     assert_eq!(&swept, sweep, "{case}");
-    let assert_kept = match sweep {
-        DeleteOutcome::Refused(_) => assert_refused,
-        _ => assert_stays,
-    };
-    assert_kept(&trashed.file, file_reason, &case);
-    assert_kept(&trashed.folder, folder_reason, &case);
+    if let DeleteOutcome::Refused(_) = sweep {
+        assert_refused(&trashed.file, file_reason, &case);
+        assert_refused(&trashed.folder, folder_reason, &case);
+    } else {
+        let (file, folder) = (Trashed::StillNeeded, Trashed::StillNeeded);
+        assert_eq!(trashed, TrashedSession { file, folder }, "{case}");
+    }
     assert_eq!(all_in(dir.path()), before, "{case}");
 }
 

@@ -2482,19 +2482,46 @@ fn the_calls_of_a_wipe_and_their_records_round_trip() {
         log_emptied: true,
         old_words_gone: false,
         sessions_trashed: 2,
-        sessions_left: 1,
+        sessions_left: 0,
+        stays: vec![],
     };
-    let erased = Wiped {
+    let and_stays = ErasedNow {
+        sessions_left: 5,
+        stays: [
+            (WhyStays::Needed, false),
+            (WhyStays::TrashOnOtherDisk, false),
+            (WhyStays::InUse, true),
+            (WhyStays::OtherCli, false),
+            (WhyStays::Other, true),
+        ]
+        .map(|(why, tried_again)| SessionStays { why, tried_again })
+        .into(),
+        ..erased
+    };
+    let [erased, and_stays] = [erased, and_stays].map(|erased| Wiped {
         erased: Some(erased),
-        ..wiped
-    };
+        ..wiped.clone()
+    });
     let its_wire = json!({"wipe_id": 3, "heir_id": 9, "erased": {"log_emptied": true,
-        "old_words_gone": false, "sessions_trashed": 2, "sessions_left": 1}});
+        "old_words_gone": false, "sessions_trashed": 2, "sessions_left": 0}});
+    let mut wire_of_stays = its_wire.clone();
+    wire_of_stays["erased"]["sessions_left"] = json!(5);
+    wire_of_stays["erased"]["stays"] = json!([
+        {"why": "needed", "tried_again": false},
+        {"why": "trash_on_other_disk", "tried_again": false},
+        {"why": "in_use", "tried_again": true},
+        {"why": "other_cli", "tried_again": false},
+        {"why": "other", "tried_again": true}]);
+    let mut of_a_newer_daemon = wire_of_stays.clone();
+    of_a_newer_daemon["erased"]["stays"][4]["why"] = json!("a new reason");
+    let read = serde_json::from_value::<Wiped>(of_a_newer_daemon).unwrap();
+    assert_eq!(read, and_stays);
     for (wiped, wire) in [
         (wiped, json!({"wipe_id": 3, "heir_id": 9})),
         (erased, its_wire),
+        (and_stays, wire_of_stays),
     ] {
-        assert_eq!(serde_json::to_value(wiped).unwrap(), wire);
+        assert_eq!(serde_json::to_value(&wiped).unwrap(), wire);
         assert_eq!(serde_json::from_value::<Wiped>(wire).unwrap(), wiped);
     }
 

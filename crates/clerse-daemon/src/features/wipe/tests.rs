@@ -4,7 +4,8 @@ use crate::execution::pool::Pool;
 use crate::features::transcripts::clean_up;
 use crate::features::transcripts::tests::{all_in, lines, said_by, test_store, with};
 use crate::features::trash::Trash;
-use clerse_protocol::{NodeContent, NodeStatus, PermissionMode, Role};
+use clerse_protocol::{ErasedNow, NodeContent, NodeStatus, PermissionMode, Role};
+use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
@@ -608,9 +609,20 @@ async fn wipe_now_stops_helpers_not_a_new_reply() {
     assert!(app.store.is_hidden(head).unwrap());
 }
 
+fn why_they_stay(erased: &ErasedNow) -> Value {
+    let told = json!(erased);
+    let stays = told.get("stays").cloned().unwrap_or(json!([]));
+    assert_eq!(told["sessions_left"], stays.as_array().unwrap().len());
+    stays
+}
+
+fn stays(why: &str, tried_again: bool) -> Value {
+    json!([{"why": why, "tried_again": tried_again}])
+}
+
 #[tokio::test]
 async fn a_side_question_stopped_before_its_session_has_a_name_counts_as_left() {
-    for (session, left) in [(None, 1), (Some("s"), 0)] {
+    for (session, left) in [(None, stays("other", false)), (Some("s"), json!([]))] {
         let d = Disk::new();
         let [head, reply] = d.chat(FIRST);
         d.write(FIRST);
@@ -630,16 +642,32 @@ async fn a_side_question_stopped_before_its_session_has_a_name_counts_as_left() 
         d.run("UPDATE asides SET claude_session_id = NULL");
         let rest = wipe_now(&d.app, head, true, is_quiet.unwrap()).unwrap();
         let erased = finish_now(d.app.clone(), rest).await.erased.unwrap();
-        assert_eq!((erased.sessions_trashed, erased.sessions_left), (1, left));
+        assert_eq!(erased.sessions_trashed, 1);
+        assert_eq!(why_they_stay(&erased), left);
     }
 }
 
 #[tokio::test]
 async fn a_session_the_round_took_is_counted_by_the_disk() {
-    type Case = (&'static str, fn(&mut Disk), (u32, u32), [bool; 2]);
-    let cases: [Case; 4] = [
-        ("nothing", |_| (), (1, 0), FREE),
-        ("the round", |d| drop(d.round(now_ms())), (0, 0), FREE),
+    type Case = (&'static str, fn(&mut Disk), (u32, Value), [bool; 2]);
+    let cases: [Case; 5] = [
+        (
+            "a terminal that went on with it",
+            |d| {
+                let typed = said_by("cli", "user", "u");
+                let after = "2099-01-01T00:00:00Z".into();
+                d.write_rows(FIRST, &[with(typed, "timestamp", after)]);
+            },
+            (0, stays("other", false)),
+            WHOLE,
+        ),
+        ("nothing", |_| (), (1, json!([])), FREE),
+        (
+            "the round",
+            |d| drop(d.round(now_ms())),
+            (0, json!([])),
+            FREE,
+        ),
         (
             "a round that found no trash",
             |d| {
@@ -647,7 +675,7 @@ async fn a_session_the_round_took_is_counted_by_the_disk() {
                 d.round(now_ms());
                 d.set_trash(trash);
             },
-            (1, 0),
+            (1, json!([])),
             FREE,
         ),
         (
@@ -659,7 +687,7 @@ async fn a_session_the_round_took_is_counted_by_the_disk() {
                 symlink(real, file).unwrap();
                 d.round(now_ms());
             },
-            (0, 1),
+            (0, stays("other", false)),
             WHOLE,
         ),
     ];
@@ -674,7 +702,7 @@ async fn a_session_the_round_took_is_counted_by_the_disk() {
         let rest = wipe_now(&d.app, head, true, is_quiet).unwrap();
         meanwhile(&mut d);
         let erased = finish_now(d.app.clone(), rest).await.erased.unwrap();
-        let counted = (erased.sessions_trashed, erased.sessions_left);
+        let counted = (erased.sessions_trashed, why_they_stay(&erased));
         assert_eq!(counted, counts, "{what}");
         assert_eq!(d.left(FIRST), left, "{what}");
         assert_eq!(d.left(SECOND), WHOLE, "{what}: it waits for its day");
@@ -689,6 +717,89 @@ async fn a_session_of_another_cli_counts_as_left() {
     let is_quiet = quiet(d.app.clone(), head).await.unwrap();
     let rest = wipe_now(&d.app, head, true, is_quiet).unwrap();
     let erased = finish_now(d.app.clone(), rest).await.erased.unwrap();
-    assert_eq!((erased.sessions_trashed, erased.sessions_left), (0, 1));
+    assert_eq!(erased.sessions_trashed, 0);
+    assert_eq!(why_they_stay(&erased), stays("other_cli", false));
     assert_eq!(d.listed(), vec![]);
+}
+
+impl Disk {
+    async fn erased_now(&self, head: NodeId, meanwhile: impl FnOnce()) -> ErasedNow {
+        let is_quiet = quiet(self.app.clone(), head).await.unwrap();
+        let rest = wipe_now(&self.app, head, true, is_quiet).unwrap();
+        meanwhile();
+        finish_now(self.app.clone(), rest).await.erased.unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_session_a_branch_went_on_in_stays_and_is_not_tried_again() {
+    let d = Disk::new();
+    let [head, reply] = d.chat(FIRST);
+    d.write(FIRST);
+    let branch = d.branch(reply);
+    d.send(branch);
+    d.reply(branch, NodeStatus::Done, Some(FIRST));
+    let erased = d.erased_now(head, || ()).await;
+    assert_eq!(erased.sessions_trashed, 0);
+    assert_eq!(why_they_stay(&erased), stays("needed", false));
+    assert_eq!((d.left(FIRST), d.listed()), (WHOLE, vec![]));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_session_opened_while_the_chat_is_erased_is_in_use_and_tried_again() {
+    let d = Disk::new();
+    let [head, _] = d.chat(FIRST);
+    d.write(FIRST);
+    let program = crate::features::transcripts::tests::OtherProgram::start();
+    let erased = d.erased_now(head, || program.opens(&d.login, FIRST)).await;
+    assert_eq!(erased.sessions_trashed, 0);
+    assert_eq!(why_they_stay(&erased), stays("in_use", true));
+    assert_eq!((d.left(FIRST), d.waits(FIRST)), (WHOLE, true));
+}
+
+#[tokio::test]
+async fn a_session_our_own_process_still_writes_is_in_use_and_tried_again() {
+    let d = Disk::new();
+    let [head, _] = d.chat(FIRST);
+    d.write(FIRST);
+    d.app.live.writes(FIRST, &Arc::default());
+    let erased = d.erased_now(head, || ()).await;
+    assert_eq!(erased.sessions_trashed, 0);
+    assert_eq!(why_they_stay(&erased), stays("in_use", true));
+    assert_eq!((d.left(FIRST), d.waits(FIRST)), (WHOLE, true));
+}
+
+#[tokio::test]
+async fn no_session_is_left_out_when_the_move_fails_as_a_whole() {
+    let d = Disk::new();
+    let [head, _] = d.chat(FIRST);
+    d.write(FIRST);
+    let unreadable = || d.run("ALTER TABLE asides RENAME TO of_a_newer_version");
+    let erased = d.erased_now(head, unreadable).await;
+    assert_eq!(erased.sessions_trashed, 0);
+    assert_eq!(why_they_stay(&erased), stays("other", true));
+    assert_eq!((d.left(FIRST), d.waits(FIRST)), (WHOLE, true));
+}
+
+#[tokio::test]
+async fn no_retry_is_promised_when_the_list_cannot_be_read() {
+    let d = Disk::new();
+    let [head, _] = d.chat(FIRST);
+    let unreadable = || d.run("ALTER TABLE wiped_sessions RENAME TO of_a_newer_version");
+    let erased = d.erased_now(head, unreadable).await;
+    assert_eq!(why_they_stay(&erased), stays("other", false));
+}
+
+#[test]
+fn a_trash_on_another_disk_is_named_only_when_the_file_itself_stays() {
+    let other_disk = || Trashed::OnAnotherDisk("why".into());
+    for (file, why) in [
+        (other_disk(), WhyStays::TrashOnOtherDisk),
+        (Trashed::Moved, WhyStays::Other),
+    ] {
+        let folder = other_disk();
+        let outcome = Outcome::from(TrashedSession { file, folder });
+        assert!(matches!(outcome, Outcome::GivenUp(stays, _) if stays == why));
+    }
 }

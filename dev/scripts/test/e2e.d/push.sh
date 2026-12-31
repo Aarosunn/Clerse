@@ -21,7 +21,7 @@ is_whole() {
     [.marks[] | select(.name == $s)][0] | .bounds == [.x, .y, .w, .h] and .y > 60 and .y + .h < $bar[1]'
 }
 both_seen() { is_whole "$section1" && is_whole "$section2"; }
-for _ in 1 2 3 4 5 6; do
+for _ in 1 2 3 4 5 6 7; do
   both_seen 2>/dev/null && break
   was_zoom=$(drawn_zoom)
   click_on bar-ZoomOut

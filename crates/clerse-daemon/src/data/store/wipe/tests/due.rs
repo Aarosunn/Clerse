@@ -574,7 +574,8 @@ fn a_failed_wipe_now_changes_nothing() {
         let (moved, sessions) = s.wipe_now(leaves, chat, AT + HOUR).unwrap().unwrap();
         assert_eq!(moved.wipe.leaves, leaves);
         assert_eq!(d.listed(), [("of the chat".to_owned(), AT + HOUR)]);
-        assert_eq!((sessions.listed.len(), sessions.not_listed), (1, 0));
+        assert_eq!(sessions.listed.len(), 1);
+        assert_eq!((sessions.needed, sessions.of_other_clis), (0, 0));
         s.tidy_erased().unwrap();
         assert!(!d.has_a_rare_word());
         assert_eq!(d.waiting(), [0; 0]);

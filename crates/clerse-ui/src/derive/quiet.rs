@@ -1,7 +1,7 @@
 //! The quiet line of a running reply from which nothing has come for a while: a line that the CLI
 //! lost leaves it running for ever, and only the user can stop it.
 
-use clerse_protocol::{Agent, Shell, ShellStatus, Writer};
+use clerse_protocol::{Agent, NOTE_OF_CLERSE, Shell, ShellStatus, Writer};
 use clerse_theme::components::SideMark;
 
 use super::*;
@@ -79,7 +79,7 @@ pub(super) fn note(model: &Model, n: &Node) -> Option<Told> {
     Some(
         read_note_about_a_helper(model, &n.content.text).unwrap_or_else(|| Told {
             lead: None,
-            name: "A note from Clerse".into(),
+            name: NOTE_OF_CLERSE.into(),
             says: "",
         }),
     )
