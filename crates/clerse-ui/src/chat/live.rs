@@ -294,11 +294,9 @@ impl Live {
         };
         for (call, token) in calls.into_iter().zip(tokens) {
             #[cfg(test)]
-            if outbox || self.conn.is_some() {
-                self.outbox.push(call.clone());
-                if outbox {
-                    continue;
-                }
+            if outbox {
+                self.outbox.push(call);
+                continue;
             }
             let res = match self.conn.as_mut() {
                 Some(conn) => conn.send(call.clone()),
@@ -308,6 +306,8 @@ impl Live {
                 Ok(req) => {
                     written.push(req);
                     self.model.on_sent(req, token);
+                    #[cfg(test)]
+                    self.outbox.push(call);
                 }
                 Err(e) => {
                     self.dirty = true;
