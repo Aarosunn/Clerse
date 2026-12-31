@@ -23,6 +23,8 @@ ratex-parser.workspace = true
 ratex-svg.workspace = true
 ratex-types.workspace = true
 resvg.workspace = true
+unicode-bidi = "0.3"
+unicode-segmentation = "1.13"
 unicode-width = "0.2"
 
 # The desktop's reduced-motion setting. The version gpui itself is built with.

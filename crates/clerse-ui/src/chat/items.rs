@@ -657,6 +657,8 @@ pub fn hit(h: ComposerHit) -> Option<Hit> {
         | ComposerHit::QueueEdit
         | ComposerHit::QueueClear
         | ComposerHit::Chip(_)
+        | ComposerHit::OpenChip(_)
+        | ComposerHit::PressChips
         | ComposerHit::Suggest(_)
         | ComposerHit::BranchHere
         | ComposerHit::SendAnyway

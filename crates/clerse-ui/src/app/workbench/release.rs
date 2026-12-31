@@ -119,6 +119,7 @@ pub(super) fn anywhere(cx: &mut Context<Workbench>) -> impl IntoElement + use<> 
                             None => held.clear(),
                         };
                         t.buttons(still, cx);
+                        t.mouse_leaves_chip(e.position);
                         if t.pointer_holds() {
                             t.pointer_moved(e, window, cx);
                         }

@@ -9,7 +9,7 @@ use futures::channel::mpsc;
 use futures::{SinkExt, StreamExt};
 use gpui::{App, ClipboardItem, Context, KeyDownEvent, Window};
 
-use super::attach::{self, DropSays, NotAttached, Refusal};
+use super::attach::{self, DropSays, NotAttached, Refusal, TerminalText};
 use super::live::{Live, unix_ms};
 use super::mode::{Modes, Runs};
 use super::queue::Message;
@@ -175,6 +175,12 @@ impl Workbench {
         if let ComposerHit::Chip(i) = h {
             self.with_live(window, cx, |l| l.model.remove_attachment(i));
             return;
+        }
+        if let ComposerHit::OpenChip(i) = h {
+            return self.open_chip(i, window, cx);
+        }
+        if h == ComposerHit::PressChips {
+            return self.press_chips(window, cx);
         }
         if matches!(h, ComposerHit::QueueEdit | ComposerHit::QueueClear) {
             if let Some(win) = self.composer_win {
@@ -991,12 +997,22 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), NotAttached> {
-        let file = file?;
+        self.attach_with(attach::add, to, file?, window, cx)
+    }
+
+    fn attach_with(
+        &mut self,
+        add: fn(&mut Vec<AttachmentInput>, AttachmentInput) -> Result<bool, Refusal>,
+        to: BoxAt,
+        file: AttachmentInput,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), NotAttached> {
         let name = file.name.clone();
         let Some(files) = self.files_at(to) else {
             return Ok(());
         };
-        let new = attach::add(files, file)?;
+        let new = add(files, file)?;
         self.kept.changed = true;
         self.with_live(window, cx, |l| {
             if !new {
@@ -1034,6 +1050,44 @@ impl Workbench {
         self.with_live(window, cx, |l| l.model.status.clear());
         let missed = self.attach_read(at, file, window, cx).err();
         self.say_missed(nth, at, Vec::from_iter(missed), window, cx);
+    }
+
+    pub fn attach_text(
+        &mut self,
+        chat: WinId,
+        text: TerminalText,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let own = (self.live_ref())
+            .and_then(|l| Some(l.model.own_line(chat as NodeId)?.head as WinId))
+            .or((chat == EMPTY_WIN).then_some(EMPTY_WIN));
+        let Some(line) = own else {
+            return self.attach_note("This chat is no longer there".into(), window, cx);
+        };
+        let to = BoxAt {
+            line: Some(line),
+            project: self.workspace,
+        };
+        let nth = self.newer_drop();
+        self.with_live(window, cx, |l| l.model.status.clear());
+        let file = text.into_input().map_err(NotAttached::from);
+        let done = file.and_then(|file| self.attach_with(attach::add_text, to, file, window, cx));
+        if let Err(why) = done {
+            return self.say_missed(nth, self.box_now(), vec![why], window, cx);
+        }
+        self.show_box(line, window, cx);
+    }
+
+    fn show_box(&mut self, line: WinId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        l.ui.reveal(&l.docks, line as NodeId);
+        l.dirty = true;
+        self.refresh(cx);
+        let win = self.live_ref().map_or(line, |l| l.win_of_line(line));
+        self.type_in(win, window, cx);
     }
 
     pub(crate) fn paste_attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -1,3 +1,4 @@
+use super::content::{sent_name, text_glyph, text_name};
 use super::error_words::ErrorWords;
 use super::folders::{FolderHandler, ICON_ONLY_W};
 use super::model_picker::LONG_NAME;
@@ -133,6 +134,8 @@ pub enum ComposerHit {
     QueueEdit,
     QueueClear,
     Chip(usize),
+    OpenChip(usize),
+    PressChips,
     Attach,
     Model,
     Context,
@@ -156,7 +159,7 @@ pub enum ComposerMenu {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ChipMark {
-    File,
+    File { open: Option<TextPanel> },
     Picture(Option<Arc<RenderImage>>),
 }
 
@@ -442,8 +445,20 @@ fn send_button_full(busy: bool, fill: u32, ink: u32) -> Div {
         .child(mark)
 }
 
-fn chip_row(chips: Vec<FileChip>, agent: AgentLook, on: &Option<HitHandler>) -> Div {
+fn chip_row(mut chips: Vec<FileChip>, agent: AgentLook, on: &Option<HitHandler>) -> Div {
+    let open = chips.iter_mut().find_map(|chip| match &mut chip.mark {
+        ChipMark::File { open } => open.take(),
+        ChipMark::Picture(_) => None,
+    });
+    let presses = on.clone().filter(|_| open.is_some());
     div()
+        .when_some(presses, |d, on| {
+            d.capture_any_mouse_down(move |e, w, cx| {
+                if e.button == gpui::MouseButton::Left {
+                    on(ComposerHit::PressChips, w, cx);
+                }
+            })
+        })
         .flex()
         .flex_wrap()
         .gap(u(6.))
@@ -477,8 +492,16 @@ fn chip_row(chips: Vec<FileChip>, agent: AgentLook, on: &Option<HitHandler>) -> 
                         None => x.into_any_element(),
                     };
                     let glyph = |i| icon(i, u(11.), color(TEXT_PLACEHOLDER));
+                    let opens = on
+                        .as_ref()
+                        .filter(|_| matches!(mark, ChipMark::File { .. }));
+                    let file_glyph = text_glyph(&name);
+                    let name = match &mark {
+                        ChipMark::File { .. } => text_name(&name),
+                        ChipMark::Picture(_) => sent_name(TYPE_META, TEXT, name),
+                    };
                     let (pad_left, mark) = match mark {
-                        ChipMark::File => (8., glyph(Icon::File).into_any_element()),
+                        ChipMark::File { .. } => (8., glyph(file_glyph).into_any_element()),
                         ChipMark::Picture(thumb) => {
                             let square = div()
                                 .debug_selector(move || format!("composer-chip-thumb-{i}"))
@@ -500,6 +523,12 @@ fn chip_row(chips: Vec<FileChip>, agent: AgentLook, on: &Option<HitHandler>) -> 
                     };
                     div()
                         .id(("composer-chip", i))
+                        .debug_selector(move || format!("composer-chip-{i}"))
+                        .when_some(opens.cloned(), |d, h| {
+                            on_press(d, ComposerHit::Press, &h)
+                                .cursor_pointer()
+                                .on_click(move |_, w, cx| h(ComposerHit::OpenChip(i), w, cx))
+                        })
                         .group(group)
                         .h(u(24.))
                         .flex()
@@ -510,16 +539,11 @@ fn chip_row(chips: Vec<FileChip>, agent: AgentLook, on: &Option<HitHandler>) -> 
                         .rounded(u(6.))
                         .bg(color(agent.grey(CHAT_CONTROL)))
                         .child(mark)
-                        .child(
-                            mono(TYPE_META, TEXT)
-                                .max_w(u(180.))
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .child(name),
-                        )
+                        .child(name)
                         .child(x)
                 }),
         )
+        .children(open.map(|panel| panel.agent(agent)))
 }
 
 pub const QUEUE_EDIT_TIP: &str = "Edit (\u{2191} in an empty box)";

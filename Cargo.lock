@@ -1022,6 +1022,8 @@ dependencies = [
  "ratex-svg",
  "ratex-types",
  "resvg",
+ "unicode-bidi",
+ "unicode-segmentation",
  "unicode-width",
 ]
 

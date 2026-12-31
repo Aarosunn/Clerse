@@ -84,6 +84,7 @@ mod suggest;
 mod tab_row;
 mod tables;
 mod text_box;
+mod text_chips;
 mod tips;
 mod two_wait;
 mod unsent;
