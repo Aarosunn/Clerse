@@ -2,6 +2,7 @@
 //! doubt the line says nothing of it: the command has to be one that runs tests ([`runs_tests`]),
 //! and the counts come from the end summary of a tool we know, read as a whole line of its form.
 
+use super::command::{PartKind, split};
 use super::*;
 use clerse_protocol::CUT_MARK;
 use std::cell::RefCell;
@@ -92,17 +93,22 @@ fn parts_of(command: &str) -> Vec<Vec<&str>> {
     {
         command = script.trim().trim_matches(['\'', '"']);
     }
-    let mut quote = None;
-    let apart = |c: char| {
-        match quote {
-            Some(q) if q == c => quote = None,
-            None if matches!(c, '\'' | '"') => quote = Some(c),
+    use PartKind::{Argument, Command, Flag, Quoted, Variable};
+    let parts = split(command).parts;
+    let mut commands = vec![None; parts.len()];
+    for (index, part) in parts.into_iter().enumerate() {
+        let word = &command[part.at];
+        match (part.kind, part.of_command) {
+            (Command, _) => commands[index] = Some(vec![word.trim_matches(['\'', '"'])]),
+            (Argument | Flag | Quoted | Variable, Some(owner)) => {
+                if let Some(words) = &mut commands[owner] {
+                    words.push(word);
+                }
+            }
             _ => {}
         }
-        quote.is_none() && matches!(c, '&' | '|' | ';' | '\n' | '(' | ')')
-    };
-    let parts = command.split(apart);
-    parts.map(|p| p.split_whitespace().collect()).collect()
+    }
+    commands.into_iter().flatten().collect()
 }
 
 fn name_of(word: &str) -> &str {
@@ -331,6 +337,46 @@ fn on_lines<'a>(lines: impl Iterator<Item = &'a str>) -> impl Iterator<Item = Co
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_test_run_is_known_in_every_form_the_shell_allows() {
+        let log = "test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s";
+        for command in [
+            "cargo \\\n  test",
+            "RUSTFLAGS='-D warnings -C x' cargo test",
+            "for p in a b; do cargo test -p $p; done",
+            "if cargo test; then echo ok; fi",
+            "{ cargo test; }",
+            "! cargo test",
+            "env -u RUST_LOG cargo test",
+            "timeout $T cargo test",
+            "sudo pytest",
+            "\"$VENV/bin/pytest\" -q",
+            "$VENV/bin/pytest -q",
+            "timeout -k 5 60 cargo test",
+            "nice -n 10 just check",
+            "(cd a && cargo test)",
+            "x=$(cargo test 2>&1); echo \"$x\"",
+            "./node_modules/.bin/jest",
+        ] {
+            assert_eq!(
+                read(command, log, false).as_deref(),
+                Some("12 passed"),
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn words_that_are_only_text_run_no_tests() {
+        let log = "test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s";
+        for command in [
+            "cat > run.sh <<EOF\ncargo test\nEOF",
+            "git commit -m x # ; cargo test",
+        ] {
+            assert_eq!(read(command, log, false), None, "{command}");
+        }
+    }
 
     #[test]
     fn the_end_summary_of_each_tool_is_read() {
