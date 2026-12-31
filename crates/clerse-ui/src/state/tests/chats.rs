@@ -181,6 +181,38 @@ fn plans_load_per_task_tip_and_follow_plan_updated() {
 }
 
 #[test]
+fn a_reply_that_only_branches_follow_is_asked_for_its_plan() {
+    use clerse_protocol::TaskStatus::*;
+    let plan = |node_id| Call::PlanGet { node_id };
+    let mut m = model();
+    let mut made = node(2, Some(1), Role::Assistant);
+    made.content.tools = vec![ToolCall {
+        name: "TaskCreate".into(),
+        ..Default::default()
+    }];
+    let mut again = node(5, Some(2), Role::User);
+    again.content.resend_of = Some(3);
+    let mut nodes = vec![
+        node(1, None, Role::User),
+        made,
+        heads_branch(node(3, Some(2), Role::User)),
+        node(4, Some(3), Role::Assistant),
+        again,
+        node(6, Some(5), Role::Assistant),
+    ];
+    let list = Call::NodeList { project_id: 1 };
+    let calls = m.on_response(&list, Ok(json!(nodes)));
+    assert_eq!(calls, [2, 4, 6].map(plan));
+    m.on_response(&plan(2), Ok(json!([task("1", Completed)])));
+    assert_eq!(m.plan_at(2).unwrap()[0].status, Completed);
+
+    nodes.push(node(7, Some(2), Role::User));
+    nodes.push(node(8, Some(7), Role::Assistant));
+    let calls = m.on_response(&list, Ok(json!(nodes)));
+    assert_eq!(calls, [4, 6, 8].map(plan), "the chat goes on after 2");
+}
+
+#[test]
 fn a_branch_cut_loose_by_clear_keeps_its_plan() {
     use clerse_protocol::TaskStatus::*;
     let mut m = model();

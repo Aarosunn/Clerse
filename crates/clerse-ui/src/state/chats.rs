@@ -1019,8 +1019,9 @@ impl Model {
     }
 
     pub(super) fn plan_calls(&self, wanted: impl Fn(NodeId) -> bool) -> Vec<Call> {
-        let sent = self.nodes.iter().filter(|n| n.status != NodeStatus::Draft);
-        let parents: BTreeSet<NodeId> = sent.filter_map(|n| n.parent_id).collect();
+        let goes_on = |n: &&Node| n.status != NodeStatus::Draft && !self.heads_branch(n);
+        let followed = self.nodes.iter().filter(goes_on);
+        let followed: BTreeSet<NodeId> = followed.filter_map(|n| n.parent_id).collect();
         let silent: Vec<_> = (self.accounts.iter())
             .filter(|a| a.driver != Driver::Claude && a.capabilities.plan)
             .map(|a| a.id)
@@ -1028,7 +1029,7 @@ impl Model {
         self.nodes
             .iter()
             .filter(|n| wanted(n.id))
-            .filter(|n| !parents.contains(&n.id) || n.content.detached_from.is_some())
+            .filter(|n| !followed.contains(&n.id) || n.content.detached_from.is_some())
             .filter(|n| {
                 if n.content.detached_from.is_some() || silent.contains(&n.account_id) {
                     return true;

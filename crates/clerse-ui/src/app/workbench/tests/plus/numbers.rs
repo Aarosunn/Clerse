@@ -1,6 +1,7 @@
 use super::swap::{CLOCK, at, mix, part, view};
 use super::*;
 use crate::app::workbench::GLIDES;
+use crate::canvas::expand::{SAY_BACK, SAY_EXPANDED};
 use clerse_protocol::{Agent, AgentStatus, Node, NodeStatus, PermissionRequest, TurnStarted};
 
 const LOWEST: (f32, f32) = (crate::canvas::fit::MIN_W, crate::canvas::fit::MIN_H);
@@ -201,6 +202,71 @@ fn a_number_leaves_full_screen_and_a_waiting_card_for_the_box(cx: &mut TestAppCo
         (t.input.read(cx).text().to_string(), waiting)
     });
     assert_eq!((typed.as_str(), waiting), ("y", 1), "a letter is no answer");
+}
+
+fn line_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, chat: WinId) -> Option<String> {
+    draw(cx);
+    wb.read_with(cx, |t, cx| {
+        let status = t.windows[&chat].read(cx).status.clone();
+        status.map(|(line, _)| line)
+    })
+}
+
+fn arrows(wb: &Entity<Workbench>, cx: &mut VisualTestContext, chat: WinId) {
+    wb.update_in(cx, |t, w, cx| t.toggle_expand(chat, w, cx));
+}
+
+#[gpui::test]
+fn no_line_about_full_screen_stands_in_the_chat_a_number_goes_to(cx: &mut TestAppContext) {
+    let (wb, cx) = five(cx, LARGE);
+    for (from, there, back) in [(1, (20, 2), 1), (20, (1, 1), 2)] {
+        goes_to(cx, back);
+        arrows(&wb, cx, from);
+        assert_eq!(line_of(&wb, cx, from).as_deref(), Some(SAY_EXPANDED));
+        goes_to(cx, there.1);
+        assert_eq!(line_of(&wb, cx, there.0), None);
+        goes_to(cx, back);
+        assert_eq!(line_of(&wb, cx, from), None, "nor in the one it left");
+    }
+}
+
+#[gpui::test]
+fn the_line_of_a_chat_put_back_does_not_follow_to_another(cx: &mut TestAppContext) {
+    let (wb, cx) = five(cx, LARGE);
+    goes_to(cx, 1);
+    arrows(&wb, cx, 1);
+    arrows(&wb, cx, 1);
+    assert_eq!(line_of(&wb, cx, 1).as_deref(), Some(SAY_BACK));
+    goes_to(cx, 2);
+    assert_eq!(line_of(&wb, cx, 20), None);
+    goes_to(cx, 1);
+    assert_eq!(line_of(&wb, cx, 1), None, "the view has moved since");
+}
+
+#[gpui::test]
+fn a_refused_fold_is_not_told_after_full_screen(cx: &mut TestAppContext) {
+    let (wb, cx) = five(cx, LARGE);
+    goes_to(cx, 1);
+    arrows(&wb, cx, 1);
+    wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Park(1), w, cx));
+    goes_to(cx, 2);
+    assert_eq!(line_of(&wb, cx, 20), None);
+    goes_to(cx, 1);
+    assert_eq!(line_of(&wb, cx, 1), None);
+}
+
+#[gpui::test]
+fn an_error_in_full_screen_still_stands_after_a_number(cx: &mut TestAppContext) {
+    let (wb, cx) = five(cx, LARGE);
+    goes_to(cx, 1);
+    arrows(&wb, cx, 1);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.notice("the disk is full".into());
+        l.dirty = true;
+    });
+    goes_to(cx, 2);
+    assert_eq!(line_of(&wb, cx, 20).as_deref(), Some("the disk is full"));
 }
 
 #[gpui::test]

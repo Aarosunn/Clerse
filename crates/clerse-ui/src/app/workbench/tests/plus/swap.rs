@@ -443,6 +443,7 @@ fn a_new_chat_shows_in_the_middle_and_the_view_goes_straight_to_it(cx: &mut Test
     clerse_theme::motion::force_on();
     let four = [(1, 0), (20, 1), (30, 2), (40, 3)];
     let (wb, cx) = chats(cx, LARGE, &four);
+    wb.update(cx, |t, cx| t.pan_by(-600., 0., cx));
     GLIDES.set(true);
     advance_chats(cx, 3.);
     at(&wb, cx, 0.);

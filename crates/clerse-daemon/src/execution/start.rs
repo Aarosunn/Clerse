@@ -28,7 +28,7 @@ pub(crate) use checks::{check_options, check_prompt};
 use launch::{in_task, launch, new_turn, run};
 use message::Written;
 pub(crate) use message::{
-    NOTE_OF_CLERSE, WHO_WROTE_IT, another_chat, not_the_user, start_message_turn,
+    NOTE_OF_CLERSE, WHO_WROTE_IT, account_of_next, another_chat, not_the_user, start_message_turn,
 };
 pub(crate) use own::{AgentTask, start_agent_turn};
 pub(in crate::execution) use own::{NoPlace, OwnPlace, own_place, start_own_turn};

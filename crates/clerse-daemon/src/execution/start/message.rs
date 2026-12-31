@@ -4,13 +4,14 @@ use crate::data::store::{About, NewAttachment, Taken};
 use crate::errors::internal;
 use crate::features::attachments::{input_of, new_attachment};
 use clerse_protocol::{
-    AttachmentInput, AttachmentKind, ChatMessage, Node, NodeId, NodeStatus, RpcError, ShellId,
-    TurnOptions, TurnStarted, Writer, WrittenBy,
+    AccountId, AttachmentInput, AttachmentKind, ChatMessage, Node, NodeId, NodeStatus, RpcError,
+    ShellId, TurnOptions, TurnStarted, Writer, WrittenBy,
 };
 use std::sync::Arc;
 
+pub(crate) use clerse_protocol::NOTE_OF_CLERSE;
+
 pub(crate) const WHO_WROTE_IT: &str = "Who wrote this message";
-pub(crate) const NOTE_OF_CLERSE: &str = "A note from Clerse";
 
 pub(super) struct Written {
     pub(super) by: WrittenBy,
@@ -22,7 +23,7 @@ pub(crate) fn start_message_turn(app: &Arc<App>, taken: Taken) -> Result<TurnSta
         let _order = app.clear_changes();
         let (message, own) = waiting(app, taken.id)?;
         let line = (app.store.window_line_ids(taken.head)).map_err(internal)?;
-        let node_id = *(line.last()).ok_or_else(|| internal("a window without a message"))?;
+        let node_id = *(line.last()).ok_or_else(no_message)?;
         let mut attachments = copies(app, &message)?;
         attachments.extend(who_wrote_it(app, message.by)?);
         for &id in &taken.along {
@@ -70,6 +71,20 @@ fn copies(app: &App, message: &ChatMessage) -> Result<Vec<NewAttachment>, RpcErr
         Ok(new_attachment(input_of(stored), None))
     };
     message.attachments.iter().map(|a| copy(a.id)).collect()
+}
+
+pub(crate) fn account_of_next(app: &App, head: NodeId) -> Result<AccountId, RpcError> {
+    let line = app.store.window_line_ids(head).map_err(internal)?;
+    if let Some(picked) = as_last_time(app, &line)?.account_id {
+        return Ok(picked);
+    }
+    let last = *line.last().ok_or_else(no_message)?;
+    let last = app.store.get_node(last).map_err(internal)?;
+    Ok(last.ok_or_else(no_message)?.account_id)
+}
+
+fn no_message() -> RpcError {
+    internal("a window without a message")
 }
 
 fn as_last_time(app: &App, line: &[NodeId]) -> Result<TurnOptions, RpcError> {
