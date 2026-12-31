@@ -1006,7 +1006,13 @@ mod tests {
         for name in of_a_terminal {
             assert_eq!(text_glyph(name), Icon::ShellPrompt, "{name}");
         }
-        for name in ["a.rs", "", "a \u{b7} b.txt", "200 lines", "a \u{b7} 3 files"] {
+        for name in [
+            "a.rs",
+            "",
+            "a \u{b7} b.txt",
+            "200 lines",
+            "a \u{b7} 3 files",
+        ] {
             assert_eq!(text_glyph(name), Icon::File, "{name}");
         }
     }

@@ -559,6 +559,22 @@ fn an_open_text_scrolls_in_itself(cx: &mut TestAppContext) {
     assert_eq!(place(cx) - start, point(px(-30.), px(-40.)));
     wheel_at(cx, at, (-10., 0.), false);
     assert_eq!(place(cx) - start, point(px(-40.), px(-40.)));
+    let before = place(cx);
+    let zoom = |cx: &mut VisualTestContext, by: f32| {
+        wb.update(cx, |t, cx| {
+            t.camera.zoom *= by;
+            cx.notify();
+        });
+        draw(cx);
+        draw(cx);
+    };
+    zoom(cx, 0.5);
+    let off = place(cx) - before * 0.5;
+    assert!(off.x.abs() < px(1.) && off.y.abs() < px(1.), "{off:?}");
+    zoom(cx, 2.);
+    let off = place(cx) - before;
+    assert!(off.x.abs() < px(1.) && off.y.abs() < px(1.), "{off:?}");
+    let at = cx.debug_bounds(PANEL).unwrap().center();
     wheel_at(cx, at, (0., 900.), false);
     wheel_at(cx, at, (900., 0.), false);
     assert_eq!(place(cx), start, "no further than its start");
