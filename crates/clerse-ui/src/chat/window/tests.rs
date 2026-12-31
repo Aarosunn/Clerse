@@ -860,7 +860,8 @@ impl gpui::Render for Ask {
                 clerse_theme::components::PermAsk {
                     title: &self.0.title,
                     command: &self.0.command,
-                    asked: self.0.asked.as_ref(),
+                    asked: self.0.asked.as_ref().map(|asked| &asked.shown),
+                    on_part: None,
                     place: self.0.place,
                     time_left: "",
                     soon: false,

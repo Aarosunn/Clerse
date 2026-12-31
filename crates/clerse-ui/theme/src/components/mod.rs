@@ -1,5 +1,6 @@
 mod about;
 mod agent_look;
+mod answer_places;
 mod attempts;
 mod basic;
 mod blocks;
@@ -138,6 +139,8 @@ pub use window::*;
 pub use window_head::TextShown;
 
 use crate::tokens::*;
+pub use answer_places::NotesPlace;
+use answer_places::{AnswerRow, clear_of_answers};
 use gpui::{Div, FontWeight, Styled, div, relative};
 
 const LINE: f32 = 1.25;
