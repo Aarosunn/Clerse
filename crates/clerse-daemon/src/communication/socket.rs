@@ -10,9 +10,9 @@ use crate::features::chat::BranchAt;
 use crate::features::folder::{self, Folder};
 use crate::features::repos::Look;
 use crate::features::{
-    accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, describe,
-    files, inbox, links, mode, projects, remote, reports, repos, saved_prompts, schedules,
-    session_files, session_line, session_open, shells, usage, wipe,
+    accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, copies,
+    describe, files, inbox, links, mode, projects, remote, reports, repos, saved_prompts,
+    schedules, session_files, session_line, session_open, shells, usage, wipe,
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
@@ -336,6 +336,7 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ChatGetMode { .. }
         | Call::ChatGetRemoteControl { .. }
         | Call::ProjectFiles { .. }
+        | Call::CopyList { .. }
         | Call::SessionList { .. }
         | Call::SessionLine { .. }
         | Call::SessionElsewhere { .. }
@@ -793,6 +794,12 @@ fn answer(
                 files::list(&app_c, project_id, node_id, query, limit)
                     .await
                     .and_then(to_value)
+            });
+            None
+        }
+        Call::CopyList { project_id } => {
+            spawn_async_response(app, id, late, async move {
+                copies::list(&app_c, project_id).await.and_then(to_value)
             });
             None
         }
@@ -1814,6 +1821,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         Call::NodeList { .. }
         | Call::ChatDescribe { .. }
         | Call::ProjectFiles { .. }
+        | Call::CopyList { .. }
         | Call::RepoList { .. }
         | Call::RepoAdd { .. }
         | Call::RepoRemove { .. }
