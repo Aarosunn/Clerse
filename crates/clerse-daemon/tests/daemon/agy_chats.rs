@@ -1518,6 +1518,18 @@ async fn a_chat_that_works_in_the_clerse_folder_is_not_told_to_leave_the_reposit
     assert_eq!(chat.blocks()[1], ["on"]);
 }
 
+#[tokio::test]
+async fn remote_control_is_refused_for_it_is_claude_codes_own() {
+    let mut chat = chat(&[start(), turn(ONE, 3, "PINEAPPLE")].concat()).await;
+    let reply = chat.start().await;
+    chat.c.finished(reply).await;
+    let on = json!({"node_id": reply, "enabled": true});
+    let refused = chat.c.try_ask("chat.remote_control", on).await;
+    let (code, why) = refused.unwrap_err();
+    assert_eq!(code, "bad_request");
+    assert!(why.contains("only a chat with Claude has it"), "{why}");
+}
+
 const TWO: &str = "00000000-0000-0000-0000-000000000002";
 
 fn our_server(opened: &Value) -> Value {

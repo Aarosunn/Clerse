@@ -2,6 +2,7 @@ use crate::control::paths;
 use crate::control::permissions::{Asks, PermUpdate};
 use crate::data::store::DbResult;
 use crate::drivers::event::{DriverEvent, End, TurnEnd, Woke};
+use crate::drivers::remote::Remote;
 use crate::drivers::{
     self, AnySession, GoesOn, Gone, NotOpen, Origin, Prompt, PromptText, Setup, Stop,
 };
@@ -15,11 +16,11 @@ use crate::features::folder;
 use crate::features::plan::PlanNote;
 use crate::features::shells::Running;
 use crate::features::spawned::{Calls, Spawned};
-use crate::features::{changed, chat, copies, reports, same_folder, session_name, views};
+use crate::features::{changed, chat, copies, remote, reports, same_folder, session_name, views};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentStatus, AttachmentId, AttachmentKind, EndReason, Event, LeftOutView, Node, NodeId,
-    NodeStatus, PermissionMode, ProjectId, SessionNote, ViewId,
+    NodeStatus, PermissionMode, ProjectId, RemoteControl, SessionNote, ViewId,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -404,6 +405,16 @@ impl Turn {
         if let Some(calls) = &self.calls {
             calls.begin(self.node.id, &self.setup);
         }
+        if self.spawned.is_none() {
+            let remote = session.remote().cloned();
+            let attended = remote::Attended {
+                reply: self.node.id,
+                project_id: self.project_id,
+                purpose: self.setup.purpose.clone(),
+                remote: remote.unwrap_or_else(|| Remote::without_process(RemoteControl::Off)),
+            };
+            remote::attends(&self.app, attended);
+        }
         eprintln!(
             "clerse-daemon: turn for node {} {how} (pid {:?})",
             self.node.id,
@@ -554,7 +565,8 @@ impl Turn {
             let old_files = (session.files_since())
                 .is_some_and(|at| folder::answered_since(&self.app, &self.setup.folders, at));
             let id = self.park(session, woken);
-            if !still_current_epoch || failed || old_files {
+            let old_mode = remote::keeps_an_old_mode(&self.app, self.node.id);
+            if !still_current_epoch || failed || old_files || old_mode {
                 self.app.live.expire(id);
             }
             self.end_if_put_away();

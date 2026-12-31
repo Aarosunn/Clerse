@@ -27,6 +27,7 @@ perf-counters = []
 [dependencies]
 clerse-math.workspace = true
 clerse-protocol.workspace = true
+clerse-term.workspace = true
 clerse-theme.workspace = true
 clerse-genui.workspace = true
 clerse-tape = { workspace = true, optional = true }

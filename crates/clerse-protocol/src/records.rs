@@ -161,6 +161,43 @@ impl Work {
     }
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum RemoteControl {
+    #[default]
+    Off,
+    Connecting,
+    Connected {
+        url: String,
+    },
+    Lost {
+        reason: String,
+        #[serde(default)]
+        for_good: bool,
+    },
+    Failed {
+        reason: String,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+impl RemoteControl {
+    pub fn is_on(&self) -> bool {
+        match self {
+            Self::Connecting | Self::Connected { .. } => true,
+            Self::Lost { for_good, .. } => !for_good,
+            Self::Off | Self::Failed { .. } | Self::Unknown => false,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ChatRemoteControl {
+    pub node_id: NodeId,
+    pub remote_control: RemoteControl,
+}
+
 /// The owner's text is never replaced by the agent's.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

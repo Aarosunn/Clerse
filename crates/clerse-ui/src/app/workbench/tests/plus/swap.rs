@@ -369,9 +369,10 @@ fn advance_keys(cx: View) {
 
 #[gpui::test]
 fn a_second_send_starts_from_where_things_are(cx: &mut TestAppContext) {
-    let (wb, cx) = in_the_right_chat(cx, 0.4);
+    let zoom_with_both_in_sight = 0.23;
+    let (wb, cx) = in_the_right_chat(cx, zoom_with_both_in_sight);
     let (was, from) = (chat_30(cx), view(&wb, cx));
-    let way = 0.4 * (section(&wb, cx, 30).x - section(&wb, cx, 1).x);
+    let way = zoom_with_both_in_sight * (section(&wb, cx, 30).x - section(&wb, cx, 1).x);
     at(&wb, cx, 0.);
     stand(&wb, cx, &SWAPPED);
     at(&wb, cx, 180.);

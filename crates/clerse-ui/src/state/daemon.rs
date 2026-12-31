@@ -1981,7 +1981,8 @@ impl Model {
             | Event::SavedPromptsUpdated { .. }
             | Event::ChatInboxUpdated { .. }
             | Event::CopiesUpdated(_)
-            | Event::SchedulesUpdated { .. } => {}
+            | Event::SchedulesUpdated { .. }
+            | Event::ChatRemoteControlUpdated { .. } => {}
             Event::ChatReposUpdated { chat } => self.repos_changed(chat),
             Event::CanvasChatsUpdated { canvas } => {
                 self.ask_for_unknown_chats(&canvas);
