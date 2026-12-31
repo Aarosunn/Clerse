@@ -9,7 +9,7 @@ fn said(id: NodeId, parent: Option<NodeId>, role: Role) -> clerse_protocol::Node
     n
 }
 
-fn branch(id: NodeId, docked: bool) -> clerse_protocol::Node {
+pub(super) fn branch(id: NodeId, docked: bool) -> clerse_protocol::Node {
     let mut n = heads_branch(said(id, Some(2), Role::User));
     n.content.docked = docked;
     n

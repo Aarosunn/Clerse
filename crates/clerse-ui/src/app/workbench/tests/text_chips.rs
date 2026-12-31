@@ -1,3 +1,4 @@
+use super::clear::{branch, open_family, tell};
 use super::composer::{chip_names, drawn_in};
 use super::refused::told;
 use super::unsent::select;
@@ -9,6 +10,7 @@ use clerse_protocol::{
 };
 use clerse_theme::components::{ChipMark, PanelText};
 use clerse_theme::tokens::SHELL_TEXT;
+use std::collections::HashSet;
 
 const PANEL: &str = "text-panel";
 const NAME: &str = "cargo test \u{b7} 200 lines, 143 left out";
@@ -171,6 +173,75 @@ fn a_text_for_the_chat_goes_there_while_its_branch_is_typed_in(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn a_text_for_a_branch_comes_into_sight_where_branches_share_a_window(cx: &mut TestAppContext) {
+    let (wb, cx) = open_family(cx);
+    let node = branch(7, true);
+    tell(&wb, cx, Event::NodeCreated { node });
+    select(&wb, cx, 6);
+    assert_eq!(boxed(&wb, cx).0, Some(5));
+    typed(&wb, cx, "words of 5");
+    for (line, i) in [(7, 0), (1, 1), (5, 2), (1, 3), (7, 4)] {
+        let text = format!("text {i}");
+        puts(&wb, cx, line, from_terminal("cargo test", &text));
+        assert_eq!(boxed(&wb, cx).0, Some(line), "{i}");
+        let last = files(&wb, cx).pop();
+        assert_eq!(last, Some((AttachmentKind::File, text)), "{i}");
+        assert!(wb.update_in(cx, |t, w, cx| t.input.read(cx).focus.is_focused(w)));
+    }
+    assert_eq!(files(&wb, cx).len(), 2);
+    select(&wb, cx, 6);
+    assert_eq!(boxed(&wb, cx), (Some(5), "words of 5".into()));
+    assert_eq!(files(&wb, cx).len(), 1);
+}
+
+#[gpui::test]
+fn a_refused_text_for_another_chat_changes_nothing(cx: &mut TestAppContext) {
+    let (wb, cx) = chat_and_branch(cx);
+    typed(&wb, cx, "typed");
+    picks(&wb, cx, file("a.rs", "fn a() {}"));
+    click_chip(cx, 0);
+    wb.update_in(cx, |t, w, cx| {
+        w.focus(&t.focus.clone(), cx);
+        t.adopt_focus(w, cx);
+    });
+    let now = |cx: &mut VisualTestContext| {
+        let typing = wb.update_in(cx, |t, w, cx| t.input.read(cx).focus.is_focused(w));
+        let selected = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.selected);
+        let open = open_in_box(&wb, cx);
+        (boxed(&wb, cx), files(&wb, cx), open, typing, selected)
+    };
+    let before = now(cx);
+    assert_eq!(before.2.len(), 1);
+    puts(&wb, cx, 3, from_terminal("cat", &"x".repeat(300 * 1024)));
+    let name = "cat \u{b7} 200 lines, 143 left out";
+    assert_eq!(told(&wb, cx).unwrap(), format!("{name} is over 256 KB"));
+    assert_eq!(now(cx), before);
+    select(&wb, cx, 4);
+    assert!(files(&wb, cx).is_empty());
+}
+
+#[gpui::test]
+fn the_texts_of_a_message_are_at_most_1_mb_together(cx: &mut TestAppContext) {
+    let (wb, cx) = chat_and_branch(cx);
+    let most = MAX_TEXT_BYTES as usize;
+    for i in 0..4 {
+        puts(
+            &wb,
+            cx,
+            1,
+            from_terminal(&format!("cat {i}"), &"x".repeat(most)),
+        );
+    }
+    assert_eq!(files(&wb, cx).len(), 4);
+    puts(&wb, cx, 1, from_terminal("cat", "x"));
+    assert_eq!(files(&wb, cx).len(), 4);
+    assert_eq!(
+        told(&wb, cx).unwrap(),
+        "A message takes at most 1 MB of text"
+    );
+}
+
+#[gpui::test]
 fn a_text_for_a_chat_that_is_gone_is_put_nowhere(cx: &mut TestAppContext) {
     let (wb, cx) = chat_and_branch(cx);
     puts(&wb, cx, 77, from_terminal("cargo test", "ok"));
@@ -228,6 +299,60 @@ fn a_click_on_a_chip_shows_its_text_and_the_next_one_hides_it(cx: &mut TestAppCo
     assert_eq!(chip_names(&wb, cx), ["a.png"]);
     assert_eq!(open_in_box(&wb, cx), []);
     assert_eq!(boxed(&wb, cx), (Some(1), String::new()));
+}
+
+#[gpui::test]
+fn a_second_click_closes_the_text_without_a_move_of_the_mouse(cx: &mut TestAppContext) {
+    let (wb, cx) = chat_and_branch(cx);
+    let all = 14;
+    for i in 0..all {
+        picks(&wb, cx, file(&format!("a_file_{i}.rs"), "fn a() {}"));
+    }
+    let chip = |cx: &mut VisualTestContext, i| cx.debug_bounds(sel(format!("composer-chip-{i}")));
+    let rows: HashSet<_> = (0..all)
+        .map(|i| f32::from(chip(cx, i).unwrap().top()) as i32)
+        .collect();
+    assert!(rows.len() > 1, "{rows:?}");
+    for i in 0..all {
+        let b = chip(cx, i).unwrap();
+        for x in [b.left() + px(3.), b.center().x] {
+            let at = point(x, b.center().y);
+            for open in [1, 0, 1, 0] {
+                cx.simulate_click(at, Modifiers::default());
+                assert_eq!(open_in_box(&wb, cx).len(), open, "{i} at {at:?}");
+                assert_eq!(chip_names(&wb, cx).len(), all, "none is removed");
+            }
+        }
+    }
+
+    puts(
+        &wb,
+        cx,
+        1,
+        from_terminal("cat", &format!("{}\n{}", "wide ".repeat(99), numbered(60))),
+    );
+    let b = chip(cx, all).unwrap();
+    let low = point(b.center().x, b.bottom() - px(2.));
+    cx.simulate_click(low, Modifiers::default());
+    assert_eq!(open_in_box(&wb, cx).len(), 1);
+    cx.simulate_click(low, Modifiers::default());
+    assert_eq!(open_in_box(&wb, cx), [], "also where a bar is now");
+    cx.simulate_click(low, Modifiers::default());
+    for at in [low + point(px(0.), px(-60.)), low] {
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+    }
+    cx.simulate_click(low, Modifiers::default());
+    assert_eq!(open_in_box(&wb, cx).len(), 1, "the mouse came for the bar");
+    click_chip(cx, all);
+    assert_eq!(open_in_box(&wb, cx), []);
+    click_chip(cx, all);
+    let panel = cx.debug_bounds(PANEL).unwrap();
+    cx.simulate_click(panel.center(), Modifiers::default());
+    assert_eq!(
+        open_in_box(&wb, cx).len(),
+        1,
+        "a click elsewhere in the text"
+    );
 }
 
 #[gpui::test]
@@ -373,22 +498,44 @@ fn only_the_lines_in_sight_of_a_long_text_are_drawn(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_line_without_an_end_is_cut_in_the_panel_and_sent_whole(cx: &mut TestAppContext) {
-    let (wb, cx) = chat_and_branch(cx);
-    let whole = "\u{e9}".repeat(2_000);
-    let long = format!("{whole}{}", "x".repeat(200_000));
-    let text = format!("{whole}\n{whole}x\n{long}\nend");
-    puts(&wb, cx, 1, from_terminal("cat", &text));
-    click_chip(cx, 0);
-    let cut = |more: &str| format!("{whole}\u{2026} {more}");
-    let shown = [
-        whole.clone(),
-        cut("1 more character"),
-        cut("200000 more characters"),
-        "end".into(),
-    ];
-    assert_eq!(open_in_box(&wb, cx), [(0, shown.to_vec())]);
-    assert_eq!(files(&wb, cx), [(AttachmentKind::File, text)]);
+fn the_mouse_alone_gets_to_the_end_of_a_long_line(cx: &mut TestAppContext) {
+    for (start, wide) in [("x", 100_000), ("\u{e9}", 50_000), ("x", 300)] {
+        let (wb, cx) = chat_and_branch(cx);
+        let line = format!("{}END", start.repeat(wide));
+        puts(&wb, cx, 1, from_terminal("cat", &line));
+        click_chip(cx, 0);
+        assert_eq!(open_in_box(&wb, cx), [(0, vec![line])]);
+        let ends = |cx: &mut VisualTestContext| {
+            let mut drawn = drawn_in(cx, "text-panel-rows", "sprite", SHELL_TEXT);
+            assert!((20..250).contains(&drawn.len()), "{} drawn", drawn.len());
+            drawn.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            let last = drawn.split_off(drawn.len() - 3);
+            last.into_iter()
+                .map(|[.., high]| high as i32)
+                .collect::<Vec<_>>()
+        };
+        let before = ends(cx);
+
+        let panel = cx.debug_bounds(PANEL).unwrap();
+        cx.simulate_mouse_move(panel.center(), None, Modifiers::default());
+        draw(cx);
+        let bar = cx.debug_bounds("text-panel-across-thumb").expect("a bar");
+        drag_by(cx, bar.center(), point(panel.size.width, px(0.)));
+        draw(cx);
+        let after = ends(cx);
+        let other = |(a, b)| a != b;
+        assert!(before.iter().zip(&after).all(other), "{before:?} {after:?}");
+        let rows = cx.debug_bounds("text-panel-rows").unwrap();
+        assert!(
+            (rows.right() - panel.right()).abs() < px(1.),
+            "{rows:?} in {panel:?}"
+        );
+        assert_eq!(
+            open_in_box(&wb, cx).len(),
+            1,
+            "a drag of the bar closes nothing"
+        );
+    }
 }
 
 #[gpui::test]
