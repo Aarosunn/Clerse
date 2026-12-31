@@ -62,21 +62,38 @@ impl Measured {
 struct Wrapped {
     width: f32,
     line_ends: Rc<[usize]>,
+    risk_ends: Rc<[(usize, Risk)]>,
 }
 
 impl Wrapped {
-    fn follow(&mut self, text: &TextLayout, k: f32) -> bool {
-        let width = f32::from(text.bounds().size.width) / k;
+    fn follow(&mut self, texts: &[AskedText], command: f32, k: f32) -> bool {
+        let width = |text: &AskedText| f32::from(text.layout.bounds().size.width) / k;
+        let width = texts.first().map_or(0., width);
         if !self.line_ends.is_empty() && self.width == width {
             return false;
         }
-        let lines = text.line_layouts();
-        let ends = lines.iter().scan(0, |end, line| {
-            *end += line.wrap_boundaries().len() + 1;
-            Some(*end)
-        });
-        let was = std::mem::replace(&mut self.line_ends, ends.collect());
         self.width = width;
+        let top = |text: &AskedText| f32::from(text.layout.bounds().top()) / k;
+        let first = texts.first().map_or(0., top);
+        let all = (command - 2. * PERM_CODE_PAD_Y) / LINE;
+        let starts = texts.iter().map(|text| (top(text) - first) / LINE);
+        let next = starts.clone().skip(1).chain([all]);
+        let (mut ends, mut risks) = (vec![], vec![]);
+        for ((text, start), next) in texts.iter().zip(starts).zip(next) {
+            let mut end = start.round() as usize;
+            for line in text.layout.line_layouts() {
+                end += line.wrap_boundaries().len() + 1;
+                ends.push(end);
+            }
+            if let Some(risk) = text.risk {
+                let with_mark = end.max(next.round() as usize);
+                ends.pop();
+                ends.push(with_mark);
+                risks.push((with_mark, risk));
+            }
+        }
+        let was = std::mem::replace(&mut self.line_ends, ends.into());
+        self.risk_ends = risks.into();
         self.line_ends != was
     }
 }
@@ -193,6 +210,11 @@ impl PermCommand {
     }
 }
 
+pub(super) struct AskedText {
+    pub layout: TextLayout,
+    pub risk: Option<Risk>,
+}
+
 impl PermRoom {
     pub fn new(list: ScrollHandle, (above, below): (f32, f32), command: PermCommand) -> Self {
         PermRoom {
@@ -206,7 +228,7 @@ impl PermRoom {
         self.command.kept.borrow().settled
     }
 
-    pub(super) fn probe(self, words: TextLayout) -> impl IntoElement {
+    pub(super) fn probe(self, texts: Vec<AskedText>) -> impl IntoElement {
         canvas(
             move |in_border, window, cx| {
                 let k = scale(window);
@@ -224,7 +246,7 @@ impl PermRoom {
                     rest_of_card: of(in_border.size.height) + 2. * PERM_BORDER - shown - foot,
                     command: shown.max(all),
                 };
-                let wrapped = kept.wrapped.follow(&words, k);
+                let wrapped = kept.wrapped.follow(&texts, now.command, k);
                 let reshaped = kept.measured(now, ROUNDING_PX / k);
                 let recounted = wrapped && matches!(kept.shape, Shape::Cut { .. });
                 let changed = reshaped || recounted;
@@ -250,11 +272,19 @@ enum More {
     Above(usize),
 }
 
+fn top_row(scrolled: f32, rows: usize, last: usize) -> f32 {
+    (scrolled / LINE).min(last.saturating_sub(rows) as f32)
+}
+
+fn rows_to(top: f32, rows: usize) -> usize {
+    (top + NEAR) as usize + rows
+}
+
 impl More {
     fn at(scrolled: f32, rows: usize, ends: &[usize]) -> Self {
         let (last, before) = ends.split_last().unwrap_or((&0, &[]));
-        let top = (scrolled / LINE).min(last.saturating_sub(rows) as f32);
-        let shown = (top + NEAR) as usize + rows;
+        let top = top_row(scrolled, rows, *last);
+        let shown = rows_to(top, rows);
         match ends.len() - ends.partition_point(|end| *end <= shown) {
             0 => {
                 let top = (top - NEAR).ceil() as usize;
@@ -273,9 +303,26 @@ impl More {
     }
 }
 
+fn worst_below(scrolled: f32, rows: usize, wrapped: &Wrapped) -> Option<Risk> {
+    let last = wrapped.line_ends.last().copied().unwrap_or(0);
+    let shown = rows_to(top_row(scrolled, rows, last), rows);
+    let below = wrapped.risk_ends.iter().filter(|(end, _)| *end > shown);
+    below.map(|(_, risk)| *risk).max()
+}
+
+pub(super) struct OneText {
+    pub text: StyledText,
+    pub ink: u32,
+}
+
+pub(super) enum CommandText {
+    One(OneText),
+    Steps(Vec<(AskedLine, StyledText)>),
+}
+
 #[derive(IntoElement)]
 pub(super) struct CommandBox {
-    pub text: StyledText,
+    pub text: CommandText,
     pub command: PermCommand,
     pub place: CommandPlace,
     pub agent: AgentLook,
@@ -283,8 +330,10 @@ pub(super) struct CommandBox {
 
 impl CommandBox {
     fn foot(&self, rows: usize, k: f32, window: &Window) -> Stateful<Div> {
-        let ends = &self.command.kept.borrow().wrapped.line_ends;
-        let more = More::at(self.command.scrolled(k), rows, ends);
+        let wrapped = &self.command.kept.borrow().wrapped;
+        let scrolled = self.command.scrolled(k);
+        let more = More::at(scrolled, rows, &wrapped.line_ends);
+        let risk = worst_below(scrolled, rows, wrapped);
         let words = more.words();
         let (command, view, hover) = (
             self.command.clone(),
@@ -298,9 +347,12 @@ impl CommandBox {
                 move || words
             })
             .h(u(PERM_MORE_H))
-            .px(u(PERM_CODE_PAD_X))
+            .pl(u(PERM_CODE_PAD_X))
+            .pr(u(self.text.pad_right(true)))
             .flex()
             .items_center()
+            .justify_between()
+            .gap(u(PERM_RISK_GAP))
             .border_t_1()
             .border_color(color(self.agent.grey(CHAT_LINE)))
             .rounded_b(u(PERM_CODE_RADIUS))
@@ -311,6 +363,36 @@ impl CommandBox {
                 cx.notify(view);
             })
             .child(SharedString::from(words))
+            .children(risk.map(|risk| perm_risk(risk, "perm-foot-risk")))
+    }
+}
+
+impl CommandText {
+    pub(super) fn measured(&self) -> Vec<AskedText> {
+        let of = |text: &StyledText, risk| AskedText {
+            layout: text.layout().clone(),
+            risk,
+        };
+        match self {
+            CommandText::One(one) => vec![of(&one.text, None)],
+            CommandText::Steps(steps) => (steps.iter())
+                .map(|(line, words)| of(words, line.risk))
+                .collect(),
+        }
+    }
+
+    fn ink(&self) -> u32 {
+        match self {
+            CommandText::One(one) => one.ink,
+            CommandText::Steps(_) => CODE_TEXT,
+        }
+    }
+
+    fn pad_right(&self, is_cut: bool) -> f32 {
+        match self {
+            CommandText::Steps(_) if is_cut => PERM_THUMB_ROOM,
+            _ => PERM_CODE_PAD_X,
+        }
     }
 }
 
@@ -328,15 +410,21 @@ impl RenderOnce for CommandBox {
         let is_quote = self.place == CommandPlace::Quote;
         let words = match is_quote {
             true => perm_quote(),
-            false => mono(TYPE_PERM_CODE, CREAM)
-                .px(u(PERM_CODE_PAD_X))
+            false => mono(TYPE_PERM_CODE, self.text.ink())
+                .pl(u(PERM_CODE_PAD_X))
+                .pr(u(self.text.pad_right(cut.is_some())))
                 .py(u(PERM_CODE_PAD_Y))
                 .line_height(relative(PERM_LINE))
                 .whitespace_normal(),
         };
-        let text = words
-            .debug_selector(|| "perm-command".into())
-            .child(self.text);
+        let words = words.debug_selector(|| "perm-command".into());
+        let text = match self.text {
+            CommandText::One(one) => words.child(one.text),
+            CommandText::Steps(steps) => {
+                let rows = steps.into_iter().enumerate();
+                words.children(rows.map(|(n, (line, words))| line.row(n, words)))
+            }
+        };
         let roll = (self.command.tracks(div()).overflow_hidden())
             .when_some(cut, |d, rows| d.h(u(PERM_CODE_PAD_Y + rows as f32 * LINE)))
             .child(text);

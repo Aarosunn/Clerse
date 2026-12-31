@@ -1086,7 +1086,7 @@ pub(crate) use attachment::*;
 use attempts::AttemptGroups;
 pub use attempts::FLIP_REFUSED;
 pub(crate) use command_parts::question_about;
-use command_rows::{command_row, sweep_command_lines};
+use command_rows::{asked_command, command_row, sweep_command_lines};
 pub use context::context_data;
 pub(crate) use docked::Stretch;
 pub(crate) use docked::branch_name;

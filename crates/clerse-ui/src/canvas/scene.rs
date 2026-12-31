@@ -791,6 +791,7 @@ pub struct PermissionCard {
     pub question: usize,
     pub title: String,
     pub command: String,
+    pub asked: Option<clerse_theme::components::AskedCommand>,
     pub active: bool,
     pub place: clerse_theme::components::CommandPlace,
     pub seconds_left: Option<u32>,
