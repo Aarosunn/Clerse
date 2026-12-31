@@ -971,16 +971,21 @@ fn a_held_decision_key_in_waiting_answers_nothing(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_dropped_esc_leaves_the_focus_in_the_composer(cx: &mut TestAppContext) {
+fn esc_leaves_the_box_the_moment_a_card_comes(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_keystrokes("enter");
-    wb.update(cx, |t, _| {
-        t.live_mut().unwrap().started = motion::now() + std::time::Duration::from_secs(3600);
-    });
+    pause(&wb, cx);
     incoming(&wb, cx, request("r1", 1));
+    land_rows(&wb, cx);
     cx.simulate_keystrokes("escape");
     let input = wb.read_with(cx, |t, _| t.input.clone());
-    assert!(cx.update(|w, cx| input.read(cx).focus.is_focused(w)));
+    assert!(!cx.update(|w, cx| input.read(cx).focus.is_focused(w)));
+    cx.simulate_keystrokes("escape y");
+    assert_eq!(input.read_with(cx, |i, _| i.text().to_string()), "");
+    assert_eq!(responses(&sent(&wb, cx)), [], "the pause still holds");
+    pause(&wb, cx);
+    cx.simulate_keystrokes("y");
+    assert_eq!(responses(&sent(&wb, cx)), [("r1".into(), Decision::Allow)]);
 }
 
 #[gpui::test]
