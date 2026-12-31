@@ -202,7 +202,7 @@ async fn archiving_ends_the_chats_process_and_none_of_a_chat_that_cannot_be_read
             },
         };
         let live = Live {
-            session: AnySession::Script(session),
+            session: AnySession::Script(Box::new(session)),
             running: Running::new(&app, project),
             agents: TurnAgents::new(project, root),
             asks: Asks::new(&app),

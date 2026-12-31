@@ -64,7 +64,7 @@ async fn a_look_later() {
 
 fn live(app: &Arc<App>, session: script::ScriptSession) -> Live {
     Live {
-        session: AnySession::Script(session),
+        session: AnySession::Script(Box::new(session)),
         running: Running::new(app, 1),
         agents: TurnAgents::new(1, 1),
         asks: Asks::new(app),

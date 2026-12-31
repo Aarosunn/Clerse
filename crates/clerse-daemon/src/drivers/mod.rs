@@ -438,7 +438,7 @@ pub(crate) enum AnySession {
     Codex(Box<codex::CodexSession>),
     Acp(Box<acp::AcpSession>),
     #[cfg(test)]
-    Script(script::ScriptSession),
+    Script(Box<script::ScriptSession>),
 }
 
 pub(crate) async fn ask_once<T>(
