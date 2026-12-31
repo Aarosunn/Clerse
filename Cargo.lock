@@ -1006,7 +1006,7 @@ dependencies = [
 
 [[package]]
 name = "clerse-term"
-version = "0.2.1"
+version = "0.2.3"
 dependencies = [
  "proptest",
  "sha2 0.11.2",
