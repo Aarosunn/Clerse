@@ -1739,6 +1739,7 @@ impl Model {
                         self.mode_not_due(id);
                     }
                     self.keep_plan(&node);
+                    self.note_cut_loose(&node);
                     let may_have_a_new_list = node.is_chat() && (made || cut_from.is_some());
                     self.upsert(node);
                     if may_have_a_new_list {
