@@ -4,7 +4,7 @@ use crate::data::store::{Along, NewAttachment, NewBranch, Step};
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::attachments::{input_of, new_attachment};
 use crate::features::plan::PlanNote;
-use crate::features::{clear, inbox, mode, quiet, reports, saved_prompts, shells};
+use crate::features::{clear, inbox, mode, quiet, reports, same_folder, saved_prompts, shells};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentId, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Event, Node,
@@ -85,12 +85,16 @@ pub(super) fn store(
             with.note(name, text.clone());
         }
     }
-    let silent = match place.head {
-        Some(head) if plan.takes_attachments => quiet::of_commands_on(app, head, line)?,
+    let waiting = match place.head {
+        Some(head) if plan.takes_attachments => {
+            let mut waiting = quiet::of_commands_on(app, head, line)?;
+            waiting.extend(same_folder::notes(app, head)?);
+            waiting
+        }
         _ => vec![],
     };
-    let (notes, silent): (Vec<_>, Vec<_>) = silent.into_iter().unzip();
-    for text in silent {
+    let (notes, texts): (Vec<_>, Vec<_>) = waiting.into_iter().unzip();
+    for text in texts {
         with.note(NOTE_OF_CLERSE, text);
     }
     for (view_id, a) in std::mem::take(&mut plan.linked) {

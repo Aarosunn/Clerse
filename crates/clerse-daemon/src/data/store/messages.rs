@@ -9,11 +9,12 @@ use clerse_protocol::{
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::time::Duration;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum About {
     HelperDone(AgentId),
     CommandDone(ShellId),
     Quiet(Runs, Silence),
+    SameFolder(NodeId, String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -44,8 +45,8 @@ impl Silence {
 }
 
 impl About {
-    fn key(self) -> String {
-        match self {
+    fn key(&self) -> String {
+        match *self {
             Self::HelperDone(helper) => format!("helper:{helper}:done"),
             Self::CommandDone(shell) => format!("shell:{shell}:done"),
             Self::Quiet(Runs::Helper(id), silence) => {
@@ -54,6 +55,7 @@ impl About {
             Self::Quiet(Runs::Command(id), silence) => {
                 format!("shell:{id}:quiet:{}", silence.time().as_secs())
             }
+            Self::SameFolder(other, ref folder) => format!("folder:{other}:{folder}"),
         }
     }
 
@@ -62,6 +64,9 @@ impl About {
         let Ok(id) = id.parse() else {
             return None;
         };
+        if let Some(folder) = key.strip_prefix(&format!("folder:{id}:")) {
+            return Some(Self::SameFolder(id, folder.to_owned()));
+        }
         let quiet = |runs| Silence::ALL.map(|silence| Self::Quiet(runs, silence));
         [Self::HelperDone(id), Self::CommandDone(id)]
             .into_iter()
@@ -70,8 +75,11 @@ impl About {
             .find(|about| about.key() == key)
     }
 
-    fn goes_along(self) -> bool {
-        matches!(self, Self::Quiet(Runs::Command(_), _))
+    fn goes_along(&self) -> bool {
+        matches!(
+            self,
+            Self::Quiet(Runs::Command(_), _) | Self::SameFolder(..)
+        )
     }
 }
 
@@ -100,9 +108,9 @@ impl<'a> NewMessage<'a> {
                 chat: None,
                 reply: None,
             },
+            goes_along: about.goes_along(),
             about: Some(about),
             text,
-            goes_along: about.goes_along(),
             options: &NO_PICKS,
             attach: &[],
         }
@@ -272,7 +280,7 @@ impl Store {
 }
 
 pub(super) fn add_message_on(db: &Connection, new: &NewMessage) -> DbResult<MessageId> {
-    let about = new.about.map(About::key);
+    let about = new.about.as_ref().map(About::key);
     let added = db.execute(
         "INSERT INTO messages (window_head, writer, from_chat, from_reply, about, options_json,
                                text, goes_along, created_at, changed_at)

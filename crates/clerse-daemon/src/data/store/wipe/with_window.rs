@@ -82,6 +82,7 @@ fn only_the_window(db: &Connection, wipe: Wipe) -> DbResult<Moved> {
     Ok(Moved {
         layouts: layouts.into_iter().map(|(project, _)| project).collect(),
         cards: shown_on.into_iter().collect(),
+        inboxes: vec![],
         wipe,
     })
 }
