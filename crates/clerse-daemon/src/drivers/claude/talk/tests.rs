@@ -5,6 +5,8 @@ use crate::drivers::harm::{harmed, harms};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
+mod phone;
+
 struct Chat {
     talk: Talk,
     now: Instant,

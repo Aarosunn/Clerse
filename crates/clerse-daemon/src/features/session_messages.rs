@@ -231,26 +231,28 @@ fn edit(event: &CliEvent) -> Option<(String, Value)> {
 
 impl Kept {
     fn typed(parts: Vec<Typed>) -> Self {
-        let mut texts = vec![];
-        let mut attachments = vec![];
-        for part in parts {
-            match part {
-                Typed::Text(text) => texts.push(without_paste_tags(text)),
-                Typed::Command(text) => texts.push(without_paste_tags(&text)),
-                Typed::Attachment(block) => match picture(block, attachments.len() + 1) {
-                    Some(picture) => attachments.push(picture),
-                    None => {
-                        let kind = block["type"].as_str().unwrap_or("attachment");
-                        texts.push(format!("[{kind}]"));
-                    }
-                },
-            }
-        }
-        Self::Person {
-            text: texts.join("\n\n"),
-            attachments,
+        let (text, attachments) = typed(parts);
+        Self::Person { text, attachments }
+    }
+}
+
+pub(super) fn typed(parts: Vec<Typed>) -> (String, Vec<AttachmentInput>) {
+    let mut texts = vec![];
+    let mut attachments = vec![];
+    for part in parts {
+        match part {
+            Typed::Text(text) => texts.push(without_paste_tags(text)),
+            Typed::Command(text) => texts.push(without_paste_tags(&text)),
+            Typed::Attachment(block) => match picture(block, attachments.len() + 1) {
+                Some(picture) => attachments.push(picture),
+                None => {
+                    let kind = block["type"].as_str().unwrap_or("attachment");
+                    texts.push(format!("[{kind}]"));
+                }
+            },
         }
     }
+    (texts.join("\n\n"), attachments)
 }
 
 fn compaction(row: &SessionRow) -> Compaction {

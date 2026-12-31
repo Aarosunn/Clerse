@@ -1,5 +1,6 @@
 use clerse_protocol::RemoteControl;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::timeout;
@@ -21,13 +22,26 @@ pub(crate) type Switches = mpsc::UnboundedReceiver<Switch>;
 pub(crate) struct Remote {
     switch: mpsc::UnboundedSender<Switch>,
     state: Arc<watch::Sender<RemoteControl>>,
+    phone: Arc<AtomicU8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum OnPhone {
+    Nothing,
+    Waits,
+    IsTaken,
 }
 
 impl Remote {
     pub(crate) fn new() -> (Self, Switches) {
         let (switch, switches) = mpsc::unbounded_channel();
-        let state = Arc::default();
-        (Self { switch, state }, switches)
+        let (state, phone) = Default::default();
+        let remote = Self {
+            switch,
+            state,
+            phone,
+        };
+        (remote, switches)
     }
 
     pub(crate) fn without_process(state: RemoteControl) -> Self {
@@ -69,6 +83,18 @@ impl Remote {
             *state = new;
             changed
         });
+    }
+
+    pub(crate) fn phone_message(&self, now: OnPhone) {
+        self.phone.store(now as u8, Ordering::Relaxed);
+    }
+
+    pub(crate) fn has_phone_message(&self) -> bool {
+        self.phone.load(Ordering::Relaxed) != OnPhone::Nothing as u8
+    }
+
+    pub(crate) fn is_phone_message_taken(&self) -> bool {
+        self.phone.load(Ordering::Relaxed) == OnPhone::IsTaken as u8
     }
 
     pub(crate) fn changes(&self) -> watch::Receiver<RemoteControl> {
