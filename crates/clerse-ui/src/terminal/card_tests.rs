@@ -5,9 +5,10 @@ use clerse_theme::tokens::{
     MONO_ADVANCE, TERMINAL_PAD_X, TERMINAL_PAD_Y, TERMINAL_ROW_H, TYPE_TERMINAL, u,
 };
 use gpui::{
-    ClipboardItem, Context, Entity, EntityInputHandler, FocusHandle, KeyUpEvent, Keystroke,
-    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent,
-    Subscription, TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, size,
+    ClipboardItem, Context, Entity, EntityInputHandler, FocusHandle, KeyDownEvent, KeyUpEvent,
+    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
+    ScrollEvent, Subscription, TestAppContext, VisualTestContext, Window, div, point, prelude::*,
+    px, size,
 };
 use std::time::{Duration, Instant};
 
@@ -826,6 +827,57 @@ fn composed_text_stands_at_the_cursor_until_it_is_written(cx: &mut TestAppContex
     card.card(|card, window, cx| card.replace_text_in_range(None, "你", window, cx));
     assert_eq!(card.told(), [write("你")]);
     assert!(!card.is_there("terminal-composed"));
+}
+
+fn press(card: &mut Shown, key: &str, key_char: Option<&str>) {
+    card.cx.simulate_event(KeyDownEvent {
+        keystroke: Keystroke {
+            modifiers: NONE,
+            key: key.into(),
+            key_char: key_char.map(Into::into),
+        },
+        is_held: false,
+        prefer_character_input: false,
+    });
+}
+
+fn press_dead_key(card: &mut Shown, sign: &str) {
+    card.card(|card, window, cx| {
+        card.replace_and_mark_text_in_range(None, sign, None, window, cx);
+    });
+    press(card, "'", None);
+}
+
+#[gpui::test]
+fn a_dead_keys_sign_goes_when_its_letter_comes(cx: &mut TestAppContext) {
+    let mut card = with_keys(cx, "$ ");
+    for (sign, letter_key, letter) in [
+        ("´", "eacute", "é"),
+        ("^", "asciicircum", "^"),
+        ("~", "asciitilde", "~"),
+    ] {
+        press_dead_key(&mut card, sign);
+        assert!(card.is_there("terminal-composed"), "{sign}");
+        assert_eq!(card.told(), []);
+        press(&mut card, letter_key, Some(letter));
+        assert_eq!(card.told(), [write(letter)]);
+        assert!(!card.is_there("terminal-composed"), "{sign}");
+    }
+}
+
+#[gpui::test]
+fn a_composed_letter_is_never_a_repeat(cx: &mut TestAppContext) {
+    let mut card = with_keys(cx, "\x1b[>11u");
+    let up = |key: &'static str| KeyUpEvent {
+        keystroke: Keystroke::parse(key).unwrap(),
+    };
+    for _ in 0..2 {
+        press_dead_key(&mut card, "´");
+        card.cx.simulate_event(up("'"));
+        press(&mut card, "eacute", Some("é"));
+        card.cx.simulate_event(up("e"));
+        assert_eq!(card.told(), [write("é")]);
+    }
 }
 
 #[gpui::test]
