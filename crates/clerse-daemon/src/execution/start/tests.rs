@@ -1,10 +1,13 @@
 use super::*;
 use crate::data::store::{AccountRow, NewMessage, Starts, Taken};
+use crate::drivers::event::BackgroundLine;
 use crate::drivers::{Origin, Purpose};
 use crate::features::attachments::new_attachment;
 use crate::features::chat::{BranchAt, create_branch};
 use crate::features::clear::clear_window;
-use crate::features::mode;
+use crate::features::quiet::tests::move_clock;
+use crate::features::shells::Running;
+use crate::features::{inbox, mode, quiet};
 use clerse_protocol::{Driver, ErrorCode, NodeContent, SavedPrompt, Writer, WrittenBy};
 use serde_json::Value;
 use std::path::Path;
@@ -800,6 +803,123 @@ fn store_after(app: &Arc<App>, asked: Request, meanwhile: impl FnOnce()) -> Resu
     stored.map(drop).map_err(|e| e.code)
 }
 
+async fn falls_silent(app: &Arc<App>, dir: &Path, reply: NodeId) -> (Running, i64) {
+    tokio::spawn(quiet::run(app.clone()));
+    let mut running = Running::new(app, 1);
+    let (task, file) = ("b1".to_owned(), dir.join("b1.output"));
+    std::fs::write(&file, "").unwrap();
+    let begun = BackgroundLine::Started {
+        task: task.clone(),
+        shell: Some(("toolu_b1".into(), "Serve".into())),
+    };
+    let writes = BackgroundLine::Output {
+        task,
+        path: file,
+        ours: false,
+    };
+    for line in [begun, writes] {
+        running.on_line(line, reply, &[], true);
+    }
+    move_clock(std::time::Duration::from_secs(301)).await;
+    let head = mode::window_head(&app.store, reply).unwrap();
+    let (note, _) = app.store.waiting_notes(head).unwrap()[0];
+    (running, note)
+}
+
+fn last_message(app: &App, head: NodeId) -> (Node, Vec<String>) {
+    let line = app.store.window_line(head).unwrap();
+    let last = line.into_iter().rfind(|n| n.role == Role::User).unwrap();
+    let text = |id| app.store.get_attachment(id).unwrap().unwrap().data;
+    let notes = last.content.attachments.iter().map(|a| text(a.id));
+    let notes = notes.collect();
+    (last, notes)
+}
+
+fn is_answered(app: &App, head: NodeId) -> NodeId {
+    let mut reply = app.store.window_line(head).unwrap().pop().unwrap();
+    reply.status = NodeStatus::Done;
+    app.store.save_node(&reply).unwrap();
+    reply.id
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_users_next_message_takes_the_note_about_a_silent_command_along_once() {
+    let (dir, app, [head, reply, _, answer]) = chat();
+    let (_running, note) = falls_silent(&app, dir.path(), reply).await;
+    let send = |from, text: &str| {
+        let asked = Request {
+            words: Words::Send(text.into()),
+            ..send_from(from)
+        };
+        store_after(&app, asked, || {}).unwrap();
+        last_message(&app, head)
+    };
+    let mut events = app.events.subscribe();
+    let (sent, notes) = send(answer, "go on");
+    let [said] = &notes[..] else {
+        panic!("{notes:?}");
+    };
+    assert!(said.contains("(\"Serve\")") && said.contains("at least 5 minutes"));
+    let kept = app.store.message(note).unwrap().unwrap().0;
+    assert_eq!(kept.sent_as, Some(sent.id));
+    let empty =
+        |e: &Event| matches!(e, Event::ChatInboxUpdated { inbox } if inbox.waiting.is_empty());
+    let told = std::iter::from_fn(|| events.try_recv().ok()).any(|(_, msg)| empty(&msg.event));
+    assert!(told, "the windows are told that it waits no longer");
+    let (next, notes) = send(is_answered(&app, head), "and on");
+    assert_ne!(next.id, sent.id);
+    assert_eq!(notes, Vec::<String>::new());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_retry_takes_the_note_along_only_when_its_chat_still_has_the_command() {
+    for (retried, notes) in [(0, 0), (2, 1)] {
+        let (dir, app, nodes) = chat();
+        let (_running, note) = falls_silent(&app, dir.path(), nodes[1]).await;
+        let asked = Request {
+            words: Words::Resend(None),
+            ..send_from(nodes[retried])
+        };
+        store_after(&app, asked, || {}).unwrap();
+        let head = mode::window_head(&app.store, nodes[retried]).unwrap();
+        let (sent, got) = last_message(&app, head);
+        assert_eq!(got.len(), notes, "{retried}");
+        let kept = app.store.message(note).unwrap().unwrap().0;
+        assert_eq!(kept.sent_as, (notes > 0).then_some(sent.id), "{retried}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_from_the_inbox_takes_the_note_along_unless_its_cli_takes_nothing_with_it() {
+    for (driver, text, takes) in [
+        (Driver::Claude, "go on", true),
+        (Driver::Codex, "go on", true),
+        (Driver::Codex, "/compact", false),
+    ] {
+        let (dir, app, [head, reply, _, answer]) = chat();
+        let project = app.store.list_projects().unwrap().remove(0);
+        let home = (app.store).update_project(project.id, None, None, None, Some(&project.path));
+        home.unwrap().unwrap();
+        answered_by(&app, driver, answer);
+        let (_running, note) = falls_silent(&app, dir.path(), reply).await;
+        tokio::spawn(crate::execution::inbox::run(app.clone()));
+        move_clock(std::time::Duration::from_secs(60)).await;
+        let waiting = app.store.chat_inbox(head).unwrap().waiting;
+        assert_eq!(waiting.len(), 1, "it starts no reply");
+        let options = TurnOptions {
+            account_id: Some(app.store.get_node(answer).unwrap().unwrap().account_id),
+            ..Default::default()
+        };
+        let posted = inbox::post(&app, head, text, &options, vec![]).unwrap();
+        let sent_as = |id| app.store.message(id).unwrap().unwrap().0.sent_as;
+        move_clock(std::time::Duration::from_secs(1)).await;
+        let (sent, notes) = last_message(&app, head);
+        assert_eq!(sent_as(posted.id), Some(sent.id), "{driver:?} {text}");
+        assert_eq!(notes.len(), usize::from(takes), "{driver:?} {text}");
+        assert_eq!(sent_as(note), takes.then_some(sent.id));
+    }
+}
+
 #[tokio::test]
 async fn a_saved_prompt_that_changed_while_it_was_sent_is_not_sent() {
     let (_dir, app, [chat, .., answer]) = chat();
@@ -859,12 +979,16 @@ async fn a_saved_prompt_is_not_sent_in_a_line_that_became_another_window_meanwhi
 }
 
 fn answered_by_agy(app: &App, answer: NodeId) {
+    answered_by(app, Driver::Antigravity, answer);
+}
+
+fn answered_by(app: &App, driver: Driver, answer: NodeId) {
     let account = (app.store)
         .add_account(&crate::data::store::AccountRow {
             id: 0,
-            driver: Driver::Antigravity,
-            name: "agy".into(),
-            bin: Some("/agy".into()),
+            driver,
+            name: format!("{driver:?}"),
+            bin: Some("/cli".into()),
             config_dir: None,
         })
         .unwrap();

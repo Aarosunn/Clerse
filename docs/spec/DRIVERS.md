@@ -296,12 +296,12 @@ So one file holds rows of both marks, and after a kill it has none of the words 
 
 **The folder of a project with a long path (the same runs).** Two starts with one message each, `record::Direct`, in each folder.
 
-| Path | `cwd_key` | Folder in `projects/` | The same at the second start | `memory_paths.auto` in `system:init` names it | `cwd` of the rows |
+| Path | Key: each character but ASCII letters and digits is `-` | Folder in `projects/` | The same at the second start | `memory_paths.auto` in `system:init` names it | `cwd` of the rows |
 |---|---|---|---|---|---|
-| 210 characters | 210 | 207: the first 200 of `cwd_key`, `-`, 6 more | yes | yes, both times | the whole path in each row that has a `cwd` (17 of 37 to 41) |
+| 210 characters | 210 | 207: the first 200 of the key, `-`, 6 more | yes | yes, both times | the whole path in each row that has a `cwd` (17 of 37 to 41) |
 | 270 characters | 270 | 207: made the same way | yes | yes, both times | the same |
 
-The 6 characters are a hash of the whole path, not of `cwd_key`: `h = h * 31 + c` over its characters in signed 32 bits from 0, then the absolute value in base 36. All four folders of the two runs match it (`shortened` in the test). Not tested: from which length on Claude shortens, a path with letters outside ASCII, a folder inside a git repository.
+The characters after the `-` are a hash of the whole path, not of its key: `h = h * 31 + c` over its UTF-16 units in signed 32 bits from 0, then the absolute value in base 36, not padded: about 3 paths in 100 have fewer than 6. All four folders of the two runs match it (`shortened` in the test). `cwd_key` in `features/transcripts.rs` makes this name from 201 characters of the key on. That 200 stay whole and 201 are shortened follows from the 200 letters that are kept; it was not measured. If Claude's folder has another name, Clerse finds no session there. Not tested either: a path with letters outside ASCII, a folder inside a git repository.
 
 **What an `@path` in a message brings along (Claude CLI 2.1.358, 2026-12-29, Haiku).** Two runs ($0.008043 and $0.008118) of `real_capture_what_an_at_path_brings_along` as it was in commit 8d321f0f1; both had the same result. Three chats of one project through the daemon, in Auto, one message each: "Reply with exactly the word OK. Use no tool. @<absolute path>". Each path led to a small file of its own with a rare word. **`claude -p` reads the file by itself, also outside of the project, and also when another chat wrote the message: no tool call, no permission card.**
 

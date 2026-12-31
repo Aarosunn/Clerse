@@ -254,6 +254,7 @@ pub(crate) mod tests {
             ended_at: (status != ShellStatus::Running).then_some(6_000),
             waited: false,
             told: false,
+            quiet_since: None,
         }
     }
 

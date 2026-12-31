@@ -3,7 +3,7 @@
 
 use crate::App;
 use crate::control::permissions::PermUpdate;
-use crate::data::store::{Along, DbResult, cancel_pending, now_ms};
+use crate::data::store::{Along, DbResult, Runs, cancel_pending, now_ms};
 use crate::drivers::claude::task_change;
 use crate::drivers::event::{
     AgentLine, Said, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
@@ -989,7 +989,11 @@ pub(crate) fn refuse_agents_chat(node: &Node) -> Result<(), RpcError> {
 pub(crate) fn list(app: &App, node_id: NodeId) -> Result<Vec<Agent>, RpcError> {
     let root = root_of(app, node_id)?;
     let chat = app.store.agents_chat(root).map_err(internal)?;
-    app.store.agents(chat).map_err(internal)
+    let mut agents = app.store.agents(chat).map_err(internal)?;
+    for agent in &mut agents {
+        agent.quiet_since = app.quiet.since(Runs::Helper(agent.id));
+    }
+    Ok(agents)
 }
 
 pub(crate) fn nodes(app: &App, id: AgentId) -> Result<Vec<Node>, RpcError> {

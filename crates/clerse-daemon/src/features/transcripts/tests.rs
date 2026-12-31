@@ -78,6 +78,81 @@ fn cwd_key_matches_recorded_fixture_rule() {
     );
 }
 
+fn long_path(length: usize, end: &str) -> String {
+    let start = "/home/user/";
+    let middle = length - start.len() - end.len();
+    format!("{start}{}{end}", "x".repeat(middle))
+}
+
+fn long_key(length: usize) -> String {
+    let start = "-home-user-";
+    format!("{start}{}", "x".repeat(length - start.len()))
+}
+
+#[test]
+fn a_path_of_200_characters_keeps_its_whole_name() {
+    assert_eq!(cwd_key(&long_path(200, "")), long_key(200));
+}
+
+#[test]
+fn a_longer_path_has_200_letters_of_its_name_and_the_hash_of_the_path() {
+    for (length, end, hash) in [
+        (201, "", "9wztfn"),
+        (210, "", "3j2vpx"),
+        (270, "", "3xjjx1"),
+        (210, "a", "3j2vpa"),
+        (210, "b", "3j2vpb"),
+        (210, "aujhkzwa", "0"),
+        (210, "awwhuzdc", "zik0zk"),
+    ] {
+        let path = long_path(length, end);
+        assert_eq!(path.len(), length);
+        assert_eq!(cwd_key(&path), format!("{}-{hash}", long_key(200)));
+    }
+}
+
+#[test]
+fn the_hash_of_a_long_path_counts_utf_16_units() {
+    let start = long_path(209, "");
+    for (end, hash) in [("é", "3j2vt2"), ("😀", "wloviy")] {
+        let key = cwd_key(&format!("{start}{end}"));
+        assert_eq!(key, format!("{}-{hash}", long_key(200)), "{end}");
+    }
+}
+
+#[test]
+fn the_hash_of_a_long_path_is_not_padded() {
+    let path = format!("/home/user/work-123/{}", "x".repeat(190));
+    let key = format!("-home-user-work-123-{}-adnbq", "x".repeat(180));
+    assert_eq!(cwd_key(&path), key);
+}
+
+#[test]
+fn the_sweep_deletes_the_session_of_a_long_path_and_leaves_the_one_beside_it() {
+    let guard = Transcripts::new();
+    let store = test_store(guard.temp_path());
+    let write = |hash: &str| {
+        let folder = guard.root().join(format!("{}-{hash}", long_key(200)));
+        std::fs::create_dir(&folder).unwrap();
+        let file = folder.join(format!("{UUID_A}.jsonl"));
+        std::fs::write(&file, "{}\n").unwrap();
+        file
+    };
+    let (replaced, beside) = (write("3j2vpa"), write("3j2vpb"));
+    (store.record_replaced_session(1, UUID_A, &long_path(210, "a"), 1_000)).unwrap();
+
+    let sweep = |now| sweep_replaced_sessions(&store, &guard.root(), now);
+    let early = sweep(1_000 + RETENTION_MS - 1);
+    assert_eq!((early.skipped_retention, early.deleted), (1, 0));
+    assert!(replaced.exists());
+
+    let due = sweep(1_000 + RETENTION_MS);
+    assert_eq!((due.deleted, due.already_gone), (1, 0));
+    assert!(!replaced.exists());
+    assert!(beside.exists());
+    assert!(store.list_replaced_sessions().unwrap().is_empty());
+}
+
 #[test]
 fn sweep_deletes_expired_regular_transcript_and_removes_row() {
     let guard = Transcripts::new();

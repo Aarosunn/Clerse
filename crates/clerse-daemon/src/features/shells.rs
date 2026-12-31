@@ -1,11 +1,12 @@
 //! Commands a reply leaves running in the background (ADR 0026).
 
 use crate::App;
-use crate::data::store::{About, DbResult, NewMessage, ShellEnd, Store, now_ms};
+use crate::data::store::{About, DbResult, NewMessage, Runs, ShellEnd, Silence, Store, now_ms};
 use crate::drivers::event::BackgroundLine;
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start::{root_of, start_shell_turn};
-use crate::features::{agents, inbox, mode};
+use crate::features::quiet::Watch;
+use crate::features::{agents, inbox, mode, spawned};
 use clerse_protocol::{
     AgentStatus, ErrorCode, Event, EventMsg, NodeId, NodeStatus, ProjectId, Role, RpcError, Shell,
     ShellId, ShellOutput, ShellStatus, ToolCall, TurnOptions, TurnStarted,
@@ -79,6 +80,7 @@ struct Task {
     output: Option<PathBuf>,
     ours: bool,
     over: bool,
+    watch: Option<Watch>,
 }
 
 impl Running {
@@ -126,6 +128,7 @@ impl Running {
                     output: None,
                     ours: false,
                     over: false,
+                    watch: None,
                 };
                 if self.tasks.insert(task, new).is_none_or(|t| t.over) {
                     self.busy.0.fetch_add(1, Ordering::SeqCst);
@@ -142,6 +145,13 @@ impl Running {
                     && let Err(e) = self.app.store.set_shell_output(id, &path)
                 {
                     eprintln!("clerse-daemon: could not save where shell {id} writes: {e}");
+                }
+                if let Some(id) = t.shell
+                    && !t.over
+                    && t.output.as_ref() != Some(&path)
+                {
+                    drop(t.watch.take());
+                    t.watch = Some(Watch::command(&self.app, id, path.clone()));
                 }
                 (t.output, t.ours) = (Some(path), ours);
             }
@@ -216,6 +226,7 @@ impl Running {
             ended_at: None,
             waited: false,
             told: false,
+            quiet_since: None,
         };
         match self.app.store.insert_shell(&shell, task) {
             Ok(shell) => {
@@ -240,6 +251,7 @@ impl Running {
 impl Task {
     fn end(&mut self, app: &App, status: ShellStatus, exit_code: Option<i32>, waited: bool) {
         self.over = true;
+        drop(self.watch.take());
         if self.is_shell {
             app.shells.count.fetch_sub(1, Ordering::SeqCst);
         }
@@ -331,6 +343,55 @@ impl Drop for Running {
 }
 
 fn tell_of(app: &App, shell: Shell) {
+    app.quiet.tell_with(Runs::Command(shell.id), |quiet_since| {
+        emit(
+            app,
+            Shell {
+                quiet_since,
+                ..shell
+            },
+        );
+    });
+}
+
+pub(crate) fn tell_quiet(app: &App, id: ShellId, quiet_since: Option<i64>) {
+    match app.store.shell(id) {
+        Ok(Some(shell)) => emit(
+            app,
+            Shell {
+                quiet_since,
+                ..shell
+            },
+        ),
+        Ok(None) => {}
+        Err(e) => eprintln!("clerse-daemon: could not read background shell {id}: {e}"),
+    }
+}
+
+pub(crate) fn silence_in_words(
+    app: &App,
+    id: ShellId,
+    silence: Silence,
+) -> Result<Option<(NodeId, String)>, RpcError> {
+    let Some(shell) = app.store.shell(id).map_err(internal)? else {
+        return Ok(None);
+    };
+    if (app.store.agent_of_shell(&shell).map_err(internal)?).is_some() {
+        return Ok(None);
+    }
+    let name = match shell.title.is_empty() {
+        true => &shell.command,
+        false => &shell.title,
+    };
+    let (name, minutes) = (spawned::in_quotes(name), silence.minutes());
+    let text = format!(
+        "Command {id}{name}, which you left running in the background, still runs and has written \
+         nothing for at least {minutes} minutes."
+    );
+    Ok(Some((shell.parent_node_id, text)))
+}
+
+fn emit(app: &App, shell: Shell) {
     match app.store.agent_of_shell(&shell) {
         Ok(from_agent) => {
             let (project, event) = (shell.project_id, Event::ShellUpdated { shell });
@@ -464,7 +525,20 @@ fn get(app: &App, id: ShellId) -> Result<Shell, RpcError> {
 pub(crate) fn list(app: &App, node_id: NodeId) -> Result<Vec<Shell>, RpcError> {
     let root = root_of(app, node_id)?;
     let chat = app.store.agents_chat(root).map_err(internal)?;
-    app.store.shells(chat).map_err(internal)
+    let shells = app.store.shells(chat).map_err(internal)?;
+    Ok(with_silence(app, shells))
+}
+
+pub(crate) fn running(app: &App) -> Result<Vec<Shell>, RpcError> {
+    let shells = app.store.running_shells().map_err(internal)?;
+    Ok(with_silence(app, shells))
+}
+
+fn with_silence(app: &App, mut shells: Vec<Shell>) -> Vec<Shell> {
+    for shell in &mut shells {
+        shell.quiet_since = app.quiet.since(Runs::Command(shell.id));
+    }
+    shells
 }
 
 pub(crate) async fn stop(app: &App, id: ShellId) -> Result<(), RpcError> {
@@ -543,7 +617,7 @@ pub(crate) fn untell(
         if head.is_none_or(|head| head == chat) {
             inbox::remove_notes(app, chat, |about| match about {
                 About::CommandDone(id) => only.is_none_or(|o| o == id),
-                About::HelperDone(_) => false,
+                About::HelperDone(_) | About::Quiet(..) => false,
             })?;
         }
     }

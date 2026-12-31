@@ -99,7 +99,7 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 - **In an archived chat or folder** the user's own messages go as ever; the others wait until it is back.
 - **The user's words are never changed.** What Clerse adds goes beside them as a note, marked as Clerse's.
 
-**Notes.** A note is stored as a message of `clerse`, with a key that says what it is about (`helper:12:quiet:300`), unique per chat: so it is sent once, also over a restart. Most only go along with the next turn; those about helpers and commands start a reply. The app does not draw notes in the normal chat; they can be looked up (`message.sent`).
+**Notes.** A note is stored as a message of `clerse`, with a key that says what it is about (`helper:12:quiet:300`), unique per chat: so it is sent once, also over a restart. Those that a command is silent only go along with the next turn; the others about helpers and commands start a reply. The app does not draw notes in the normal chat; they can be looked up (`message.sent`).
 
 ## Helpers (ADR 0042)
 
@@ -113,7 +113,11 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 - Claude may tell the chat itself, in a reply that still runs or in a turn of its own (ADR 0009). So a command's note waits until no process of its window owes a turn or settles, and goes for good (`removed`) when the chat was told that way or by the user's click (`shell.tell`). It never goes along with another message: each command is a message of its own.
 - No note for a command that the user stopped, even if it still ended well, that ended with its chat, its CLI or the daemon, that a helper started, or whose reply was replaced or cleared away. A `turn.cancel` takes back the notes about commands that wait there; `shell.tell` still works for those.
 - Notes that start a reply wait 0.5 s after each reply of their chat, so that what the user is just sending goes first.
-- (Designed) A helper or command that says nothing for 5 minutes: a note to the chat. After 15 minutes: one more. After 20: the user is told in the app, the chat no longer.
+- A helper or command that says nothing for 5 minutes: a note to the chat, `helper:<id>:quiet:300` or `shell:<id>:quiet:300`, with its number, its name in quotes and how long. After 15 minutes: one more (`…:quiet:900`), which takes the place of the first if that still waits. After 20: the user is told in the app (`quiet_since` in Agent and Shell), the chat no longer. Nothing is ended for it.
+- A sign is anything the helper's CLI says, or a new size of the command's output, looked at every 15 s and never read. An open question to the user is no silence, nor is the time the computer slept. A command whose output cannot be looked at is never called silent.
+- A helper's note starts a reply and counts to the 10 in a row. It is not written while the chat replies: then it may be waiting in `agent_result`. If the helper is still silent when that reply is over, and not yet for 20 minutes, the note comes then.
+- A command's note starts none: a server is silent for hours. It goes with the next message sent in its window, the user's or one of the inbox, if the reply that started the command stands before that message and the CLI takes something along with it (Codex takes nothing with `/compact`).
+- Each of the two is written once, also when the helper or command wakes and falls silent again. One that waits goes for good (`removed`) with the next sign, at the end, and when the daemon starts, which it does not pause the inbox for. The chat hears nothing of a silent command of its helper.
 
 ## Schedules (ADR 0041)
 
@@ -176,6 +180,7 @@ All `global`, `null` = default, checked by `settings.set`.
 | The inbox: `message.*`, taking, pausing, 10 in a row, Auto for what another chat wrote. The user, other chats and Clerse write into it; the app does not show it yet | built |
 | The limits for helpers, `max_agents_per_chat` and `max_agents`; helpers that go on after their reply; the note when one is done | built |
 | The note when a command in the background is done | built |
+| The notes about a helper or command that says nothing, and `quiet_since` | built; the app does not show `quiet_since` yet |
 | Everything else on this page | designed |
 
 Not planned here: remote control, messages into a running reply, questions answered by a copy of a chat.

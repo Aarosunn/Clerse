@@ -47,7 +47,7 @@ pub(crate) use attempts::{Along, NewBranch};
 pub(crate) use clear::{Replaced, ReplacedSession};
 pub(crate) use collections::{Outcome, Refusal};
 use live::{Coming, Late, LiveText, Unsaved, overlaid, why_unsaved};
-pub(crate) use messages::{About, NewMessage, Taken};
+pub(crate) use messages::{About, NewMessage, Runs, Silence, Taken};
 use nodes::{
     NODE_SELECT, account_of, agent_of, insert_node_on, is_hidden_db, node_from_row, save_node_on,
 };

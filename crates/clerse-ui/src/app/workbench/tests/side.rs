@@ -36,6 +36,7 @@ pub(super) fn agent(id: i64, parent: i64, name: &str) -> Agent {
         answer: None,
         started_at: id,
         ended_at: None,
+        quiet_since: None,
     }
 }
 

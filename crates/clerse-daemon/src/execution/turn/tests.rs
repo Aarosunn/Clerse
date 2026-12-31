@@ -11,6 +11,7 @@ use crate::features::accounts::Cli;
 use crate::features::agent_tools;
 use crate::features::chat::{ChatPatch, update_chat};
 use crate::features::folder::Folder;
+use crate::features::quiet::{self, tests::move_clock};
 use clerse_protocol::{Allow, Decision, Driver, NodeContent, Role, ShellStatus, ToolStop};
 use clerse_protocol::{Author, ItemState};
 use clerse_protocol::{PermissionOutcome, ToolKind};
@@ -1828,6 +1829,65 @@ fn run_by_an_agent(app: &App, turn: &mut Turn) {
         .unwrap();
     turn.node = reply;
     turn.spawned = Some(Spawned::new(agent, false));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_helper_that_waits_for_the_users_yes_is_not_silent() {
+    let (_dir, app, mut turn) = new_turn();
+    tokio::spawn(quiet::run(app.clone()));
+    let head = turn.chat_root;
+    run_by_an_agent(&app, &mut turn);
+    let reply = turn.node.id;
+    turn.spawned.as_mut().unwrap().begins(&app, reply);
+    let (session, script) = script::session(1);
+    let waits = || app.store.waiting_notes(head).unwrap().len();
+    let minutes = |minutes: u64| move_clock(Duration::from_secs(minutes * 60));
+    let since = || crate::features::agents::list(&app, head).unwrap()[0].quiet_since;
+    let cli = async {
+        minutes(4).await;
+        script.says.send(bash_call()).unwrap();
+        minutes(4).await;
+        assert_eq!(waits(), 0, "what its CLI says is a sign");
+        script.says.send(bash_ask()).unwrap();
+        minutes(24).await;
+        assert_eq!((waits(), since()), (0, None), "the card is open");
+        let ask = open_request(&app).await;
+        permissions::respond(&app, &ask, Decision::Allow, None, None).unwrap();
+        minutes(4).await;
+        assert_eq!(waits(), 0, "the time begins with the answer");
+        minutes(2).await;
+        assert_eq!(waits(), 1);
+        minutes(15).await;
+        assert!(since().is_some());
+        script.says.send(completed(false)).unwrap();
+    };
+    let (idle, prompt) = (parked(&turn, session), prompt());
+    tokio::join!(turn.run_once(Some(idle), &Origin::New, &prompt), cli);
+    assert_eq!((turn.node.status, since()), (NodeStatus::Done, None));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_helper_whose_cli_never_says_a_word_is_silent_from_its_start() {
+    let (dir, app, mut turn) = new_turn();
+    let head = turn.chat_root;
+    run_by_an_agent(&app, &mut turn);
+    let bin = dir.path().join("claude.sh");
+    install_cli(&bin, &dir.path().join("started"));
+    let mut script = std::fs::read_to_string(&bin).unwrap();
+    script.push_str("exec sleep 600\n");
+    std::fs::write(&bin, script).unwrap();
+    turn.setup.cli.bin = bin;
+    tokio::spawn(quiet::run(app.clone()));
+    let prompt = prompt();
+    let noted = async {
+        while app.store.waiting_notes(head).unwrap().is_empty() {
+            move_clock(Duration::from_secs(60)).await;
+        }
+    };
+    tokio::select! {
+        () = turn.run_turn(Origin::New, prompt) => panic!("{:?}", turn.node.content.error),
+        () = noted => {}
+    }
 }
 
 #[tokio::test]
