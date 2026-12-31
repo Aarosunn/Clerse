@@ -31,12 +31,19 @@ pub fn about_each(text: &str, split: &Split) -> Vec<Option<String>> {
         let name = name_of(word(command));
         packed.entry(name).or_insert_with(|| fig_text(name));
     }
+    let lists: HashMap<_, _> = (packed.iter())
+        .map(|(name, fig)| {
+            (
+                *name,
+                (lines::own(name), fig.as_deref().and_then(first_line)),
+            )
+        })
+        .collect();
     let mut readers = HashMap::new();
     let about = |(at, part): (usize, &Part)| match part.kind {
         PartKind::Command => {
-            let name = name_of(word(part));
-            let fig = (packed[name].as_deref()).and_then(|text| Lines::of(text).each().next());
-            let root = Node::new(None, lines::own(name), fig)?;
+            let (own, fig) = lists[name_of(word(part))];
+            let root = Node::new(None, own, fig)?;
             let says = root.says();
             readers.insert(at, Reader::new(root));
             says
@@ -56,6 +63,10 @@ pub fn about_each(text: &str, split: &Split) -> Vec<Option<String>> {
         _ => None,
     };
     split.parts.iter().enumerate().map(about).collect()
+}
+
+fn first_line(text: &str) -> Option<Line<'_>> {
+    Lines::of(text).each().next()
 }
 
 fn name_of(typed: &str) -> &str {
