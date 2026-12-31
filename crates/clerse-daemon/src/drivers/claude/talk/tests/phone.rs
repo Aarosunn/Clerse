@@ -79,7 +79,10 @@ fn the_recorded_messages_from_the_phone_are_whole_turns_and_nothing_is_interrupt
     c.wrote();
     let ids = [("init1", 1), ("rc1", 2)];
     let (mut told, mut wrote) = (vec![], vec![]);
-    let lines = recorded("remote_phone");
+    let text = include_str!("../../../../../tests/daemon/remote/phone.jsonl");
+    let lines: Vec<Value> = (text.lines())
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
     let ours = (lines.iter())
         .rposition(|line| line["subtype"] == "init")
         .unwrap();

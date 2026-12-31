@@ -916,7 +916,8 @@ async fn a_stop_of_the_reply_before_does_not_stop_the_answer_to_the_phone() {
     let mut script = parked_after(&app, (message, tip));
     let ours = app.claim_turn(Some(message), 1).unwrap();
     script.says.send(from_phone("Hi")).unwrap();
-    tokio::time::sleep(TAKE_WAIT / 2).await;
+    let is_held = |p: &Idle| p.agents.load(Ordering::Relaxed);
+    until(|| app.live.rest().idle.iter().any(is_held)).await;
     Pool::stop_what_follows(&app, tip).unwrap();
     let from_the_phone = || {
         let nodes = app.store.list_visible_nodes(1).unwrap();

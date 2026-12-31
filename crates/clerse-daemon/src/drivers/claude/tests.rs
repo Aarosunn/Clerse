@@ -849,13 +849,7 @@ fn told_all(name: &str) -> Vec<DriverEvent> {
     let (mut t, mut out) = (chat(), Out::default());
     let mut sent = false;
     for ev in text.lines().flat_map(parse_line) {
-        let begins = match name {
-            "bg_idle" => false,
-            "remote_phone" => matches!(ev, CliEvent::Init { .. }) && !t.phone.has_begun(),
-            _ => !sent,
-        };
-        t.phone.reach(name == "remote_phone");
-        if begins {
+        if !sent && name != "bg_idle" {
             t.begin();
         }
         let over = matches!(ev, CliEvent::Result { .. });
@@ -961,7 +955,7 @@ fn in_short(evs: &[DriverEvent]) -> String {
     words.join(" ")
 }
 
-const TOLD: [(&str, &str); 53] = [
+const TOLD: [(&str, &str); 52] = [
     (
         "ask_rule",
         "opened model Bash ask done start text end completed opened model Bash ask done start text end \
@@ -1109,11 +1103,6 @@ const TOLD: [(&str, &str); 53] = [
         "tasks_chat",
         "opened model ToolSearch done TaskCreate done TaskUpdate done start text end completed \
          context",
-    ),
-    (
-        "remote_phone",
-        "woken opened model start text end completed woken opened model Bash ask ask gone done \
-         start text end completed opened model Bash ask done start text end completed",
     ),
     ("usage_limit", "opened model error context"),
 ];

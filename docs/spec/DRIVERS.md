@@ -587,10 +587,10 @@ What the compiler does not check:
 
 **Remote control (Claude only, ADR 0051).** The control request `remote_control` with `enabled`, which no page documents (recorded 2026-12-31, CLI 2.1.358). Before it the daemon asks `initialize`, for the CLI's version and `remote_control_available`. The answer to on holds `session_url`; the lines `system/bridge_state` tell how the connection stands, and `ready` can come before the answer. Off is answered without a `response`. An older CLI answers `Unsupported control request subtype`.
 
-**Messages from the phone.** A message typed there starts a turn by itself (recorded: `remote_phone`). stdout says only its id, in the lines `command_lifecycle` (`command_uuid`; `queued`, `started`, then `completed`, `cancelled`, `discarded` or `refused`).
+**Messages from the phone.** A message typed there starts a turn by itself (recorded 2026-12-31 by hand, CLI 2.1.358, ids and link replaced: `crates/clerse-daemon/tests/daemon/remote/phone.jsonl`). stdout says only its id, in the lines `command_lifecycle` (`command_uuid`; `queued`, `started`, then `completed`, `cancelled`, `discarded` or `refused`).
 
 - **Which turns are the user's own:** one that a `started` announces, of an id that was `queued` while remote control was on, without `wakeup_source`, and not the id of a message of ours. Every other turn nobody asked for is interrupted as before. `drivers/claude/phone.rs` keeps the ids, the translator tells the turn as `Woke::Phone`.
-- **The text** is in the session's `.jsonl` file, in the row with that `uuid` (`features/from_phone.rs`). It is looked for up to 1 second, in the newest 64 MB. Without it the message says that its text could not be read. A row whose `origin` is not `human` ends the turn.
+- **The text** is in the session's `.jsonl` file, in the row with that `uuid` (`features/from_phone.rs`). It is looked for in the newest 64 MB, and again with each line the CLI says, for at most 1 second. Without it the message says that its text could not be read. A row whose `origin` is not `human` ends the turn.
 - **Taken into a running answer** (`started` in the middle of a turn): that reply ends there, and what follows is the reply to the phone's message. What the turn cost is on the second.
 - **At the same moment as one from here:** if ours has its place in the chat already, the phone's message stands quoted at the start of our reply, with its answer, before ours. So that both can be told apart, a message goes to a connected chat with a `uuid` of its own.
 

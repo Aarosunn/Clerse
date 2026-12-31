@@ -23,12 +23,11 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::watch;
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout_at};
 
 const LAST_WRITE: Duration = Duration::from_secs(1);
 const LAST_WORDS: Duration = Duration::from_secs(1);
 const READ_WITHIN: Duration = Duration::from_secs(1);
-const READ_AGAIN: Duration = Duration::from_millis(50);
 
 pub(crate) struct ClaudeSession {
     live: Live,
@@ -130,7 +129,13 @@ impl ClaudeSession {
                 return false;
             }
             Read::Part(_) if Instant::now() < by => {
-                tokio::time::sleep(READ_AGAIN).await;
+                match timeout_at(by, self.live.lines.recv()).await {
+                    Ok(Some(line)) => {
+                        self.hear(line);
+                        self.catch_up();
+                    }
+                    Ok(None) | Err(_) => self.phone_read_by = Some(Instant::now()),
+                }
                 return false;
             }
             Read::Part(message) | Read::Whole(message) => message,
@@ -450,10 +455,13 @@ mod tests {
     use crate::App;
     use crate::control::permissions::Say;
     use crate::data::store::Store;
+    use crate::drivers::event::Woke;
+    use crate::drivers::remote::Switch;
     use crate::drivers::{Folders, PromptText};
     use crate::features::accounts::Cli;
     use crate::features::figures::HOW_TO_DRAW;
     use crate::features::folder::Folder;
+    use crate::features::transcripts;
     use crate::memory::counted;
     use clerse_protocol::{PermissionMode, Project, RulesGo};
     use serde_json::{Value, json};
@@ -524,6 +532,65 @@ mod tests {
             "claude exited without a result (exit status: 3)"
         );
         assert!(said.contains(&DriverEvent::Text("Hi".into())), "{said:?}");
+    }
+
+    #[tokio::test]
+    async fn the_words_from_the_phone_are_looked_for_again_when_the_cli_says_more() {
+        const ID: &str = "00000000-0000-4000-8000-000000000009";
+        let (state, row) = (
+            |state: &str| {
+                json!({"type": "command_lifecycle", "command_uuid": ID, "state": state,
+                "session_id": ID})
+            },
+            json!({"type": "user", "uuid": ID, "message": {"role": "user", "content": "Hi"}}),
+        );
+        let init = json!({"type": "system", "subtype": "init", "session_id": ID});
+        let answer = json!({"type": "assistant",
+            "message": {"content": [{"type": "text", "text": "Hello"}]}});
+        let (_dir, mut session) = said_hi_to(&format!(
+            "cd \"$(dirname \"$0\")\"\nmkfifo go\necho '{}'\necho '{}'\necho '{init}'\nread -r file < go\n\
+             mkdir -p \"$(dirname \"$file\")\"\necho '{row}' > \"$file\"\necho '{answer}'\nread -r more",
+            state("queued"),
+            state("started"),
+        ));
+        session.talk.switch_remote(Switch::On, Instant::now());
+        for (id, says) in [
+            (1, json!({"remote_control_available": true})),
+            (
+                2,
+                json!({"session_url": "https://claude.ai/code/session_6"}),
+            ),
+        ] {
+            let said = json!({"type": "control_response", "response": {"subtype": "success",
+                "request_id": format!("clerse-remote-{id}"), "response": says}});
+            session.talk.read(&said.to_string(), Instant::now());
+        }
+        let key = transcripts::cwd_key(session.sessions.cwd.to_str().unwrap());
+        let folder = session.sessions.projects.join(key);
+        let go = session.sessions.projects.with_file_name("go");
+        let is_looked_for = |line: &String| line.contains("not readable yet");
+        let mut told = vec![];
+        crate::log::take_said();
+        let mut has_gone = false;
+        while !told.contains(&DriverEvent::Text("Hello".into())) {
+            let mut next = std::pin::pin!(session.next());
+            let said = std::future::poll_fn(|cx| {
+                let next = next.as_mut().poll(cx);
+                if !has_gone && crate::log::take_said().iter().any(is_looked_for) {
+                    has_gone = true;
+                    let file = folder.join(format!("{ID}.jsonl"));
+                    std::fs::write(&go, format!("{}\n", file.display())).unwrap();
+                }
+                next
+            });
+            let said = tokio::time::timeout(Duration::from_secs(8), said).await;
+            told.push(said.expect("it says something").unwrap());
+        }
+        assert!(has_gone, "the first look finds nothing");
+        let Some(DriverEvent::Woken(Woke::Phone(message))) = told.first() else {
+            panic!("the message stands before its answer: {told:?}");
+        };
+        assert_eq!(message.text.as_deref(), Some("Hi"));
     }
 
     #[tokio::test]

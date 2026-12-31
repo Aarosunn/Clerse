@@ -7,12 +7,9 @@ const SECOND: &str = "00000000-0000-4000-8000-000000000018";
 const NOT_READ: &str = "Message from your phone (Clerse could not read its text)";
 
 fn recorded() -> Vec<Value> {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../dev/fixtures/claude/remote_phone.ndjson"
-    );
-    let text = std::fs::read_to_string(path).unwrap();
-    let lines = text.lines().map(|line| serde_json::from_str(line).unwrap());
+    let lines = include_str!("phone.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap());
     lines.collect()
 }
 

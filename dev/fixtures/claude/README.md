@@ -138,7 +138,6 @@ chat: the account's 5-hour limit was reached, which nobody had planned. Also aft
 
 | fixture | cost | shows |
 |---|---|---|
-| `remote_phone` | 0 | remote control on, then two messages typed on the phone: each is only `command_lifecycle` lines with its `command_uuid` (`queued`, `started`, after the result `completed`), its result has `origin.kind: "human"`; the ask in the second was answered on the phone (`control_cancel_request`). Last a message sent on stdin without a `uuid`, which has neither. Recorded 2026-12-31 by hand with 2.1.358, ids and link replaced; the texts of the messages are in no line |
 | `usage_limit` | 0 | a `rate_limit_event` with the status `rejected`, a `<synthetic>` message with `error: rate_limit`, `api_error: usage_limit_reached` and the limit in `api_error_params`, then a result with `is_error: true`, `subtype: "success"`, `api_error_status: 429` and the same text; last the answer to the daemon's question about the context |
 
 The probe of `ask_rule` ran the last two commands with python3 in a project without the rule: no request for either
