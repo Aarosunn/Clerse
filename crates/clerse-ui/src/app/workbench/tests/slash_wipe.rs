@@ -3,12 +3,13 @@ use super::unsent::{finds, left, opens_with, select};
 use super::*;
 use crate::canvas::scene::Rect;
 use crate::chat::agents::tests::agent;
+use crate::chat::shells::tests::shell;
 use crate::chat::side::side_win;
 use crate::chat::slash::{SEND_FIRST, SuggestBody};
 use crate::state::side_windows::{SideKey, SideKind};
 use clerse_protocol::{
     AgentStatus, CanvasLayout, ErrorCode, Node, NodeStatus, RpcError, SectionLayout, SectionTile,
-    TileWidth, WaitingWipe,
+    ShellStatus, TileWidth, WaitingWipe,
 };
 use clerse_theme::components::Tone;
 use std::cell::RefCell;
@@ -777,6 +778,131 @@ fn a_refused_wipe_says_why_above_the_box_and_changes_nothing(cx: &mut TestAppCon
     assert_eq!(status(&wb, cx), "nothing to undo");
 }
 
+pub(super) fn reply_is(id: NodeId, status: NodeStatus) -> Event {
+    let mut node = reply(id, id - 1);
+    node.status = status;
+    Event::NodeUpdated { node }
+}
+
+pub(super) fn refuses(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    call: &Call,
+    code: ErrorCode,
+    why: &str,
+) {
+    answer(wb, cx, call, Err(RpcError::new(code, why)));
+    assert_eq!(box_text(wb, cx).trim(), "/wipe");
+}
+
+fn stays_when_the_reply_ends(cx: &mut TestAppContext, code: ErrorCode, why: &str) {
+    let ends_first = code == ErrorCode::Busy;
+    let (wb, cx, _) = family(cx);
+    tell(&wb, cx, reply_is(2, NodeStatus::Streaming));
+    enter(cx, "/wipe");
+    if ends_first {
+        tell(&wb, cx, reply_is(2, NodeStatus::Done));
+    }
+    refuses(&wb, cx, &wipe(1), code, why);
+    if !ends_first {
+        tell(&wb, cx, reply_is(2, NodeStatus::Done));
+    }
+    assert_eq!(above_the_box(&wb, cx).as_deref(), Some(why));
+}
+
+#[gpui::test]
+fn a_refusal_goes_when_the_reply_ends(cx: &mut TestAppContext) {
+    for while_away in [false, true] {
+        let (wb, cx, daemon) = family(cx);
+        tell(&wb, cx, reply_is(2, NodeStatus::Streaming));
+        tell(&wb, cx, reply_is(4, NodeStatus::Streaming));
+        enter(cx, "/wipe");
+        assert_eq!(asked(&wb, cx), [wipe(1)]);
+        refuses(&wb, cx, &wipe(1), ErrorCode::Busy, BUSY);
+        tell(&wb, cx, reply_is(4, NodeStatus::Done));
+        assert_eq!(above_the_box(&wb, cx).as_deref(), Some(BUSY), "a branch");
+        if while_away {
+            incoming(&wb, cx, Incoming::Closed("socket closed".into()));
+            draw(cx);
+            assert_eq!(above_the_box(&wb, cx).as_deref(), Some(BUSY), "not known");
+            reconnects(&wb, cx, &daemon);
+        } else {
+            tell(&wb, cx, reply_is(2, NodeStatus::Done));
+        }
+        assert_eq!(above_the_box(&wb, cx), None, "while away: {while_away}");
+        assert_eq!(box_text(&wb, cx), "/wipe");
+        assert_eq!(asked(&wb, cx), [], "no wipe starts by itself");
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        assert_eq!(asked(&wb, cx), [wipe(1)]);
+    }
+    stays_when_the_reply_ends(cx, ErrorCode::Internal, "The disk is full");
+    let terminal = "This chat is open in a terminal. Close it there, then wipe it.";
+    stays_when_the_reply_ends(cx, ErrorCode::Busy, terminal);
+}
+
+#[gpui::test]
+fn a_refusal_goes_when_the_last_agent_of_the_window_ends(cx: &mut TestAppContext) {
+    const WORKS: &str =
+        "An agent of this chat still works. Stop it or wait for it, then wipe the chat.";
+    let (wb, cx, _) = family(cx);
+    let is = |id: &str, status, on: &dyn Fn(&mut clerse_protocol::Agent)| {
+        let mut agent = agent(id, status, 20);
+        on(&mut agent);
+        Event::AgentUpdated { agent }
+    };
+    let id_of = |id: &str| agent(id, AgentStatus::Done, 0).id;
+    let own = |_: &mut clerse_protocol::Agent| {};
+    let inner = |a: &mut clerse_protocol::Agent| {
+        (a.parent_node_id, a.parent_agent_id) = (91, Some(id_of("o")));
+    };
+    let in_branch = |a: &mut clerse_protocol::Agent| a.parent_node_id = 4;
+    let helper = |a: &mut clerse_protocol::Agent| a.account_id = Some(1);
+    let of_helper = |a: &mut clerse_protocol::Agent| {
+        (a.parent_node_id, a.parent_agent_id) = (92, Some(id_of("h")));
+    };
+    let runs = AgentStatus::Running;
+    tell(&wb, cx, is("b", runs, &in_branch));
+    tell(&wb, cx, is("h", runs, &helper));
+    tell(&wb, cx, is("s", runs, &of_helper));
+    tell(&wb, cx, is("o", runs, &own));
+    tell(&wb, cx, is("i", runs, &inner));
+    enter(cx, "/wipe");
+    refuses(&wb, cx, &wipe(1), ErrorCode::Busy, WORKS);
+    tell(&wb, cx, is("o", AgentStatus::Done, &own));
+    assert_eq!(above_the_box(&wb, cx).as_deref(), Some(WORKS), "its agent");
+    tell(&wb, cx, is("i", AgentStatus::Done, &inner));
+    assert_eq!(above_the_box(&wb, cx), None);
+    assert_eq!(box_text(&wb, cx), "/wipe");
+}
+
+const COMMAND_RUNS: &str =
+    "A background command of this chat still runs. Stop it or wait for it, then wipe the chat.";
+
+fn command_is(id: i64, parent_node_id: NodeId, status: ShellStatus) -> Event {
+    let shell = clerse_protocol::Shell {
+        parent_node_id,
+        ..shell(id, status)
+    };
+    Event::ShellUpdated { shell }
+}
+
+#[gpui::test]
+fn a_refusal_goes_when_the_command_ends(cx: &mut TestAppContext) {
+    let (wb, cx, _) = family(cx);
+    tell(&wb, cx, reply_is(2, NodeStatus::Streaming));
+    tell(&wb, cx, command_is(3, 2, ShellStatus::Running));
+    tell(&wb, cx, command_is(4, 4, ShellStatus::Running));
+    enter(cx, "/wipe");
+    tell(&wb, cx, reply_is(2, NodeStatus::Done));
+    refuses(&wb, cx, &wipe(1), ErrorCode::Busy, COMMAND_RUNS);
+    let says = above_the_box(&wb, cx);
+    assert_eq!(says.as_deref(), Some(COMMAND_RUNS), "it still runs");
+    tell(&wb, cx, command_is(3, 2, ShellStatus::Done));
+    assert_eq!(above_the_box(&wb, cx), None);
+    assert_eq!(box_text(&wb, cx), "/wipe");
+}
+
 #[gpui::test]
 fn a_refused_undo_says_why_in_the_status_line_and_is_gone(cx: &mut TestAppContext) {
     let (wb, cx, daemon) = family(cx);
@@ -810,17 +936,12 @@ fn a_refused_redo_says_why_in_the_status_line(cx: &mut TestAppContext) {
 }
 
 pub(super) fn queued(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
-    let at = |status| {
-        let mut n = reply(2, 1);
-        n.status = status;
-        Event::NodeUpdated { node: n }
-    };
-    tell(wb, cx, at(NodeStatus::Streaming));
+    tell(wb, cx, reply_is(2, NodeStatus::Streaming));
     enter(cx, "for the old chat");
     wb.read_with(cx, |t, _| {
         assert_eq!(t.queue.paragraphs(1), ["for the old chat"]);
     });
-    on_model(wb, cx, |m| m.apply(at(NodeStatus::Done)));
+    on_model(wb, cx, |m| m.apply(reply_is(2, NodeStatus::Done)));
 }
 
 #[gpui::test]

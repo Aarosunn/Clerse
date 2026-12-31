@@ -1,10 +1,10 @@
 use super::*;
 use crate::canvas::scene::WinId;
 use crate::chat::slash::sessions::{OtherChat, OtherChats};
-use crate::chat::slash::{WIPE, WIPE_NOW};
+use crate::chat::slash::{Said, WIPE, WIPE_NOW, Work, words_of};
 use crate::derive::NO_CHAT;
 use crate::undo::Carried;
-use clerse_protocol::{Agent, Shell, WaitingWipe, WipeId, Wiped};
+use clerse_protocol::{Agent, AgentStatus, Shell, ShellStatus, WaitingWipe, WipeId, Wiped};
 use std::collections::VecDeque;
 
 const GONE_FOR_GOOD: &str = "wiped: gone for good in 24 hours";
@@ -26,6 +26,7 @@ pub(super) struct Out {
     head: Option<NodeId>,
     by: By,
     came: Came,
+    asked_during: Option<Work>,
 }
 
 #[derive(Debug, Clone)]
@@ -64,13 +65,13 @@ struct Go {
     several: bool,
     left: VecDeque<Target>,
     done: Vec<(Target, WipeId)>,
-    refused: Vec<String>,
+    refused: Vec<Said>,
 }
 
 #[derive(Debug)]
 pub(crate) struct Refused {
     pub asker: Option<WinId>,
-    pub words: String,
+    pub said: Vec<Said>,
     pub in_status: String,
 }
 
@@ -115,7 +116,7 @@ pub(super) struct Wipes {
     replaced: Vec<(HashSet<NodeId>, Vec<Node>)>,
     renamed: Vec<Renamed>,
     gone: Vec<NodeId>,
-    refused: Option<(NodeId, String)>,
+    refused: Option<(NodeId, Said)>,
     others_refused: Vec<Refused>,
     said: String,
 }
@@ -410,6 +411,7 @@ impl Model {
                 head: Some(target.chat),
                 by: By::Go(target),
                 came: Came::Nothing,
+                asked_during: None,
             });
             self.wipes.gos.push_front(go);
             return Some(call);
@@ -455,19 +457,22 @@ impl Model {
         if let Some(next) = self.wipes.gos.iter_mut().find(again) {
             next.refused.splice(0..0, go.refused);
         } else {
-            self.tell_refused(&go, line);
+            self.tell_refused(go, line);
         }
     }
 
-    fn tell_refused(&mut self, go: &Go, line: Option<String>) {
+    fn tell_refused(&mut self, go: Go, line: Option<String>) {
         if go.refused.is_empty() {
             return;
         }
-        let words = go.refused.join(" ");
+        let words = words_of(&go.refused);
         self.wipes.others_refused.push(Refused {
             asker: go.asker,
-            in_status: line.map_or_else(|| words.clone(), |line| format!("{line}. {words}")),
-            words,
+            in_status: match line {
+                Some(line) => format!("{line}. {words}"),
+                None => words,
+            },
+            said: go.refused,
         });
     }
 
@@ -494,12 +499,18 @@ impl Model {
         let Some(project) = self.project else { return };
         for call in calls.iter().filter(|c| is_wipe(c)) {
             let head = self.wiped_head(call);
+            let erased_at_once = match call {
+                Call::ChatWipe { node_id, now, .. } => now.then_some(*node_id),
+                _ => None,
+            };
+            let asked_during = erased_at_once.and_then(|chat| self.work_in(chat));
             self.wipes.out.push(Out {
                 call: call.clone(),
                 project,
                 head,
                 by: by.clone(),
                 came: Came::Nothing,
+                asked_during,
             });
         }
     }
@@ -545,24 +556,54 @@ impl Model {
             || (self.wipes.gos.iter()).any(|g| Some(g.project) == self.project)
     }
 
-    pub(crate) fn take_wipe_refused(&mut self) -> Option<(NodeId, String)> {
+    pub(crate) fn take_wipe_refused(&mut self) -> Option<(NodeId, Said)> {
         self.wipes.refused.take()
+    }
+
+    fn work_in(&self, chat: NodeId) -> Option<Work> {
+        let mut all = [Work::Reply, Work::Agent, Work::Shell].into_iter();
+        all.find(|work| self.still_works(chat, *work))
+    }
+
+    pub(crate) fn still_works(&self, chat: NodeId, work: Work) -> bool {
+        let here = |reply| self.one_window(reply, chat);
+        match work {
+            Work::Reply => self.waits_for(chat).is_some(),
+            Work::Agent => (self.agents.all())
+                .filter(|a| a.status == AgentStatus::Running)
+                .any(|a| self.reply_whose_cli_runs(a).is_some_and(here)),
+            Work::Shell => (self.shells.all())
+                .any(|s| s.status == ShellStatus::Running && here(s.parent_node_id)),
+        }
+    }
+
+    fn reply_whose_cli_runs(&self, agent: &Agent) -> Option<NodeId> {
+        let in_one_cli = self.up_from(agent).all(|a| a.account_id.is_none());
+        let outermost = self.up_from(agent).last().filter(|_| in_one_cli)?;
+        Some(outermost.parent_node_id)
     }
 
     pub(super) fn wipe_refused(&mut self, call: &Call, e: &RpcError) -> bool {
         if let Call::ChatWipe { node_id, .. } = call {
             self.wipe_not_done(*node_id);
         }
-        match (call, self.wipe_over(call).map(|out| out.by)) {
-            (Call::ChatWipe { node_id, now, .. }, Some(By::Own)) => {
-                self.wipes.refused = Some((*node_id, sentence(&e.message)));
+        let Some(out) = self.wipe_over(call) else {
+            return false;
+        };
+        let busy = out.head.filter(|_| e.code == ErrorCode::Busy);
+        let until_over =
+            busy.and_then(|chat| Some((chat, self.work_in(chat).or(out.asked_during)?)));
+        let refused = |words| Said { words, until_over };
+        match (call, out.by) {
+            (Call::ChatWipe { node_id, now, .. }, By::Own) => {
+                self.wipes.refused = Some((*node_id, refused(sentence(&e.message))));
                 self.returned.push((*node_id, command_of(*now).into()));
                 true
             }
-            (_, Some(By::Go(target))) => {
+            (_, By::Go(target)) => {
                 let why = format!("{}: {}", target.name.quoted(), sentence(&e.message));
                 if let Some(go) = self.wipes.gos.front_mut() {
-                    go.refused.push(why);
+                    go.refused.push(refused(why));
                 }
                 true
             }
@@ -1076,7 +1117,7 @@ impl Model {
             for target in &go.left {
                 self.lost_click(&target.call(), false);
             }
-            self.tell_refused(&go, None);
+            self.tell_refused(go, None);
         }
         self.checks_lost();
         (self.wipes.asked, self.wipes.waiting) = (false, None);
