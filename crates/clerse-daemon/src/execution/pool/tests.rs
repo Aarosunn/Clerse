@@ -723,6 +723,31 @@ async fn a_report_that_is_due_counts_as_work() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_inbox_looks_again_when_a_process_with_a_command_owes_its_turn_no_more() {
+    let (_dir, app) = app(&[]);
+    let (session, script) = script::session(1);
+    let owes = session.owes_turn.clone();
+    owes.store(true, Ordering::SeqCst);
+    let whose = Parked {
+        tip: 1,
+        project_id: 1,
+        chat_root: 1,
+        setup: setup(PermissionMode::Auto),
+    };
+    park(&app, whose, live(&app, session));
+    script.says.send(started("a")).unwrap();
+    until(|| app.live.any_busy()).await;
+    assert_eq!(app.live.may_tell_by_themselves(), [1]);
+    let changed = app.inbox_changed.notified();
+    owes.store(false, Ordering::SeqCst);
+    let said = DriverEvent::OwnTurn { cost: None };
+    script.says.send(said).unwrap();
+    changed.await;
+    assert!(app.live.may_tell_by_themselves().is_empty());
+    assert!(app.live.any_busy(), "its command still runs");
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_budget_applies_when_the_last_task_ends() {
     let (_dir, app) = app(&[("live_memory_mb", 0)]);
     let (session, script) = script::session(1);

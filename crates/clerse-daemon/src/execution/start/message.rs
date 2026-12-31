@@ -1,11 +1,11 @@
 use super::{Request, Words, begin_turn, went_on};
 use crate::App;
-use crate::data::store::{NewAttachment, Taken};
+use crate::data::store::{About, NewAttachment, Taken};
 use crate::errors::internal;
 use crate::features::attachments::{input_of, new_attachment};
 use clerse_protocol::{
-    AttachmentInput, AttachmentKind, ChatMessage, Node, NodeId, NodeStatus, RpcError, TurnOptions,
-    TurnStarted, Writer, WrittenBy,
+    AttachmentInput, AttachmentKind, ChatMessage, Node, NodeId, NodeStatus, RpcError, ShellId,
+    TurnOptions, TurnStarted, Writer, WrittenBy,
 };
 use std::sync::Arc;
 
@@ -32,11 +32,12 @@ pub(crate) fn start_message_turn(app: &Arc<App>, taken: Taken) -> Result<TurnSta
             _ => as_last_time(app, &line)?,
         };
         let by = message.by;
+        let shell = command_told_of(app, &taken)?;
         Request {
             node_id,
             words: Words::Message(message.text, Written { by, taken }),
             new_window: None,
-            shell: None,
+            shell,
             options,
             attachments,
             send_id: None,
@@ -48,6 +49,15 @@ pub(crate) fn start_message_turn(app: &Arc<App>, taken: Taken) -> Result<TurnSta
 
 fn waiting(app: &App, id: i64) -> Result<(ChatMessage, TurnOptions), RpcError> {
     app.store.message(id).map_err(internal)?.ok_or_else(went_on)
+}
+
+fn command_told_of(app: &App, taken: &Taken) -> Result<Option<ShellId>, RpcError> {
+    let notes = app.store.waiting_notes(taken.head).map_err(internal)?;
+    let of_command = |(id, about)| match about {
+        About::CommandDone(shell) if id == taken.id => Some(shell),
+        About::CommandDone(_) | About::HelperDone(_) => None,
+    };
+    Ok(notes.into_iter().find_map(of_command))
 }
 
 fn copies(app: &App, message: &ChatMessage) -> Result<Vec<NewAttachment>, RpcError> {

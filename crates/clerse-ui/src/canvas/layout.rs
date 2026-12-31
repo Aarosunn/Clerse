@@ -1,7 +1,7 @@
 use clerse_theme::tokens::{SECTION_LINE_WIDTH, SECTION_TAB};
 
-use crate::canvas::relax::GAP;
-use crate::canvas::scene::SectionId;
+use crate::canvas::relax::{self, Dir, GAP};
+use crate::canvas::scene::{Rect, SectionId};
 
 pub const MAIN: SectionId = 10;
 
@@ -25,11 +25,40 @@ pub const NEW_CHAT: (f32, f32) = (CHAT_MAX_W, 900.);
 pub const NEIGHBOURS_UNSEEN_FROM_ZOOM: f32 = 0.5;
 const FIT_OFF_MIDDLE_PX: f32 = 12.;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Standing {
     pub place: Option<u8>,
     pub size: (f32, f32),
     pub chat_middle: (f32, f32),
+    pub loose_from_corner: Vec<Rect>,
+}
+
+impl Standing {
+    fn centred(&self) -> (f32, f32) {
+        (-self.chat_middle.0.round(), -self.chat_middle.1.round())
+    }
+
+    fn section_and_cards(&self, at: (f32, f32)) -> Vec<Rect> {
+        let with_title = Rect {
+            x: 0.,
+            y: -SECTION_TAB,
+            w: self.size.0,
+            h: self.size.1 + SECTION_TAB,
+        };
+        (std::iter::once(&with_title).chain(&self.loose_from_corner))
+            .map(|r| whole_units(r.moved(at)))
+            .collect()
+    }
+}
+
+fn whole_units(r: Rect) -> Rect {
+    let (x, y) = (r.x.floor(), r.y.floor());
+    Rect {
+        x,
+        y,
+        w: (r.x + r.w).ceil() - x,
+        h: (r.y + r.h).ceil() - y,
+    }
 }
 
 pub(crate) const PLACES: usize = 5;
@@ -51,83 +80,75 @@ pub fn stand_as_a_plus(chats: &[Standing], view: (f32, f32)) -> Vec<(f32, f32)> 
         None => true,
     });
 
-    let out_of_view = |len: f32| len / (2. * NEIGHBOURS_UNSEEN_FROM_ZOOM) + SECTION_LINE_WIDTH / 2.;
-    let away = |view: f32, middle: f32| out_of_view(view).max(middle + GAP).ceil();
-    let up_or_down = |middle: f32| away(view.1 + 2. * FIT_OFF_MIDDLE_PX, middle);
-    let centred = |c: &Standing| (-c.chat_middle.0.round(), -c.chat_middle.1.round());
-    let [middle, top, right, bottom, left] = seats.map(|s| s.map(|i| &chats[i]));
+    let [middle, top, right, bottom, left] = seats;
+    let arms = [
+        (top, Dir::Up),
+        (bottom, Dir::Down),
+        (right, Dir::Right),
+        (left, Dir::Left),
+    ];
+    let outside = (arms.into_iter())
+        .filter_map(|(seat, dir)| Some((seat?, dir)))
+        .chain(left_over.into_iter().map(|i| (i, Dir::Right)));
 
-    let m = middle.map_or(SidesWithTitle::default(), |c| {
-        SidesWithTitle::of(c, centred(c))
-    });
-    let above = top.map(|c| (centred(c).0, -up_or_down(-m.top) - c.size.1));
-    let below = bottom.map(|c| (centred(c).0, up_or_down(m.bottom) + SECTION_TAB));
-    let ends = [top.zip(above), bottom.zip(below)];
-    let ends = ends.map(|e| e.map(|(c, at)| SidesWithTitle::of(c, at)));
-    let beside = |c: &Standing, from: f32, reach: fn(&SidesWithTitle) -> f32| {
-        let (_, y) = centred(c);
-        let own = SidesWithTitle::of(c, (0., y));
-        let touching = (ends.iter().flatten())
-            .filter(|e| own.top < e.bottom + GAP && e.top < own.bottom + GAP);
-        touching
-            .map(|e| (reach(e) + GAP).ceil())
-            .fold(from, f32::max)
-    };
-    let to_right = right.map(|c| {
-        let x = beside(c, away(view.0, m.right), |e| e.right);
-        (x, centred(c).1)
-    });
-    let to_left = left.map(|c| {
-        let x = beside(c, away(view.0, -m.left), |e| -e.left);
-        (-x - c.size.0, centred(c).1)
-    });
-
-    let mut out = vec![(0., 0.); chats.len()];
-    let spots = [middle.map(centred), above, to_right, below, to_left];
-    for (seat, spot) in seats.into_iter().zip(spots) {
-        if let (Some(i), Some(at)) = (seat, spot) {
-            out[i] = at;
-        }
-    }
-    let ends_at = |i: &usize| out[*i].0 + chats[*i].size.0;
-    let mut edge = (seats.iter().flatten()).map(ends_at).fold(0., f32::max);
-    for i in left_over {
-        let x = (edge + GAP).ceil();
-        out[i] = (x, centred(&chats[i]).1);
-        edge = x + chats[i].size.0;
+    let mut out: Vec<_> = chats.iter().map(Standing::centred).collect();
+    let mut taken = vec![kept_free_around_the_middle(view)];
+    taken.extend(
+        middle
+            .into_iter()
+            .flat_map(|i| chats[i].section_and_cards(out[i])),
+    );
+    for (i, dir) in outside {
+        let own = chats[i].section_and_cards(out[i]);
+        let (far, (dx, dy)) = (relax::clr(&taken, &own, dir), dir.sign());
+        let by = (dx * far, dy * far);
+        out[i] = (out[i].0 + by.0, out[i].1 + by.1);
+        taken.extend(own.into_iter().map(|r| r.moved(by)));
     }
     out
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-struct SidesWithTitle {
-    left: f32,
-    top: f32,
-    right: f32,
-    bottom: f32,
-}
-
-impl SidesWithTitle {
-    fn of(c: &Standing, (x, y): (f32, f32)) -> SidesWithTitle {
-        SidesWithTitle {
-            left: x,
-            top: y - SECTION_TAB,
-            right: x + c.size.0,
-            bottom: y + c.size.1,
-        }
+fn kept_free_around_the_middle(view: (f32, f32)) -> Rect {
+    let seen = |len: f32| len / (2. * NEIGHBOURS_UNSEEN_FROM_ZOOM) + SECTION_LINE_WIDTH / 2.;
+    let half = |len: f32| seen(len).ceil() - GAP;
+    let (w, h) = (half(view.0), half(view.1 + 2. * FIT_OFF_MIDDLE_PX));
+    Rect {
+        x: -w,
+        y: -h,
+        w: 2. * w,
+        h: 2. * h,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canvas::scene::Rect;
+
+    #[derive(Debug, Clone, Copy)]
+    struct SidesWithTitle {
+        left: f32,
+        top: f32,
+        right: f32,
+        bottom: f32,
+    }
+
+    impl SidesWithTitle {
+        fn of(c: &Standing, (x, y): (f32, f32)) -> SidesWithTitle {
+            SidesWithTitle {
+                left: x,
+                top: y - SECTION_TAB,
+                right: x + c.size.0,
+                bottom: y + c.size.1,
+            }
+        }
+    }
 
     fn chat(place: Option<u8>, w: f32, h: f32) -> Standing {
         Standing {
             place,
             size: (w, h),
             chat_middle: (444., h / 2. - 1.),
+            loose_from_corner: vec![],
         }
     }
 
@@ -204,7 +225,7 @@ mod tests {
         assert_eq!(stand_as_a_plus(&[], (1500., 900.)), []);
         let lone = chat(None, 888., 926.);
         assert_eq!(
-            stand_as_a_plus(&[lone], (1500., 900.)),
+            stand_as_a_plus(std::slice::from_ref(&lone), (1500., 900.)),
             [(-444., -462.)],
             "the middle"
         );
@@ -233,6 +254,7 @@ mod tests {
                     place: Some(place),
                     size: (w.round(), h.round()),
                     chat_middle: (195. + kx * (w.round() - 390.), 150. + ky * (h.round() - 300.)),
+                    loose_from_corner: vec![],
                 })
                 .collect();
             let got = boxes(&all, view);
@@ -246,6 +268,76 @@ mod tests {
                     Some(2) => { on_axis(middle.1); assert!(b.left >= view.0); }
                     Some(3) => { on_axis(middle.0); assert!(b.top >= view.1); }
                     _ => { on_axis(middle.1); assert!(b.right <= -view.0); }
+                }
+            }
+        }
+    }
+
+    fn gap_between(a: Rect, b: Rect) -> f32 {
+        let across = (b.x - a.x - a.w).max(a.x - b.x - b.w);
+        across.max((b.y - a.y - a.h).max(a.y - b.y - b.h))
+    }
+
+    #[test]
+    fn a_chat_leaves_room_for_the_loose_cards_of_every_other_and_no_more() {
+        let card = |x, y| Rect {
+            x,
+            y,
+            w: 460.,
+            h: 400.,
+        };
+        let plain: Vec<_> = (0..5).map(|p| chat(Some(p), 888., 926.)).collect();
+        let view = (500., 400.);
+        let alone = stand_as_a_plus(&plain, view);
+        let moved = |owner: usize, at: Rect| {
+            let mut all = plain.clone();
+            all[owner].loose_from_corner.push(at);
+            let now = stand_as_a_plus(&all, view);
+            let by = |i: usize| (now[i].0 - alone[i].0, now[i].1 - alone[i].1);
+            [0, 1, 2, 3, 4].map(by)
+        };
+        let still = (0., 0.);
+        let only = |i: usize, by| {
+            let mut all = [still; 5];
+            all[i] = by;
+            all
+        };
+        let below = card(200., 966.);
+        assert_eq!(moved(0, below), only(3, (0., 440.)), "under the middle");
+        assert_eq!(moved(1, below), only(1, (0., -440.)), "under the top");
+        assert_eq!(
+            moved(0, card(200., -500.)),
+            only(1, (0., -500. + SECTION_TAB))
+        );
+        assert_eq!(
+            moved(3, card(200., -500.)),
+            only(3, (0., 500. - SECTION_TAB))
+        );
+        assert_eq!(moved(0, card(928., 0.)), only(2, (500., 0.)));
+        assert_eq!(moved(4, card(928., 0.)), only(4, (-500., 0.)));
+        let far_below_the_lower_chat = card(200., 4000.);
+        assert_eq!(moved(0, far_below_the_lower_chat), [still; 5]);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn no_chat_or_card_ever_lies_on_those_of_another_chat(
+            cards in proptest::collection::vec(
+                (0usize..7, -3000f32..3000., -3000f32..3000., 300f32..900., 200f32..900.), 0..12),
+            places in proptest::collection::vec(proptest::option::of(0u8..5), 7),
+            view in (300f32..4000., 200f32..2500.),
+        ) {
+            let mut all: Vec<_> = places.into_iter().map(|p| chat(p, 888., 926.)).collect();
+            for (owner, x, y, w, h) in cards {
+                all[owner].loose_from_corner.push(Rect { x, y, w, h });
+            }
+            let at = stand_as_a_plus(&all, view);
+            let own: Vec<_> = all.iter().zip(at).map(|(c, at)| c.section_and_cards(at)).collect();
+            for (i, a) in own.iter().enumerate() {
+                for b in &own[i + 1..] {
+                    for (a, b) in a.iter().flat_map(|a| b.iter().map(move |b| (*a, *b))) {
+                        assert!(gap_between(a, b) >= GAP, "{a:?} {b:?}");
+                    }
                 }
             }
         }

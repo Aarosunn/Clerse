@@ -9,7 +9,7 @@ use crate::sessions::{
     Terminal, draft_below, fake_pids, is_dead, listed, login_in, process_with_open, typed,
     write_open, write_session,
 };
-use crate::shells::{self, becomes, shells};
+use crate::shells::{self, becomes, shells, told_of};
 use crate::spawned::{agents, chat_of, until};
 use clerse_protocol::{AgentStatus, Event, Node, Pause, PermissionMode, ShellStatus};
 use serde_json::{Value, json};
@@ -237,6 +237,8 @@ async fn a_chat_with_a_running_command_is_not_wiped_until_it_ends() {
     busy(&mut c, pid, chat, "command").await;
     shells::end(&env, "b1", 0);
     becomes(&mut c, shell.id, ShellStatus::Done).await;
+    let note = told_of(&mut c, shell.id).await;
+    reply_to(&mut c, note.id).await;
     wipe(&mut c, chat).await;
 }
 
@@ -1127,6 +1129,8 @@ async fn a_message_in_another_chat_stays_without_the_title_of_the_erased_one() {
     let waits =
         "INSERT INTO messages (window_head, writer, from_chat, from_reply, text, created_at,
                                        changed_at) VALUES (?1, 'chat', ?2, ?3, 'waits', 1, 1)";
+    let pause = "UPDATE inboxes SET paused = 'stopped' WHERE window_head = ?1";
+    assert_eq!(w.env.db().change(pause, [other]), 1);
     w.env.db().insert(waits, (other, w.chat, w.last));
     a_day_goes_by(&mut w).await;
     w.c.ask("message.go_on", json!({"node_id": other})).await;
