@@ -11,7 +11,7 @@ use gpui::{
 
 use crate::canvas::camera::{ZOOM_MAX, ZOOM_MIN};
 use crate::canvas::room::Beside;
-use crate::canvas::scene::{Rect, Scene, SectionId, WinId};
+use crate::canvas::scene::{Rect, Scene, Section, SectionId, WinId};
 use crate::chat::stream::Lit;
 use crate::chat::window::ThreadWindow;
 
@@ -102,7 +102,7 @@ pub fn intersects(a: Rect, b: Rect) -> bool {
     a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }
 
-pub fn section_reach(s: &crate::canvas::scene::Section, rect: Rect) -> Rect {
+pub fn section_reach(s: &Section, rect: Rect) -> Rect {
     let pad = |r: Rect| Rect {
         x: r.x - 20.,
         y: r.y - 60.,
@@ -233,6 +233,10 @@ pub struct World<'a> {
     pub rects: &'a [(WinId, Rect)],
     pub look: &'a HashMap<WinId, crate::canvas::motion::Look>,
     pub frames: &'a HashMap<SectionId, Rect>,
+    pub fades: &'a HashMap<SectionId, f32>,
+    pub leaving: &'a [Section],
+    pub front: Option<SectionId>,
+    pub loose: &'a HashMap<WinId, SectionId>,
     pub tiles: &'a HashMap<crate::canvas::motion::Key, (Rect, f32)>,
     pub flying: &'a [crate::canvas::motion::Flying],
     pub screen: Rect,
@@ -401,6 +405,10 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
         rects,
         look,
         frames,
+        fades,
+        leaving,
+        front,
+        loose,
         tiles,
         flying,
         screen,
@@ -437,7 +445,7 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
         let id = (picked.filter(|w| w.section == Some(s))).map_or(chat as WinId, |w| w.id);
         shown_agent(windows, id, cx)
     };
-    let title_of = |s: &crate::canvas::scene::Section, chat| -> gpui::SharedString {
+    let title_of = |s: &Section, chat| -> gpui::SharedString {
         (held_titles.get(&chat).cloned()).unwrap_or_else(|| s.label.clone())
     };
     let typed = (views.section_field.as_ref())
@@ -448,21 +456,25 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
         };
         beside.iter().filter(own)
     };
-    let sections = (scene.sections.iter())
-        .filter(|s| {
-            let rect = frames.get(&s.id).copied().unwrap_or(s.rect);
-            let renamed = (s.tiled.as_ref()).is_some_and(|t| renamed_in == Some(t.chat as WinId));
-            let reach = section_reach(s, rect);
-            let reach = match beside_of(s.id).next() {
-                Some(_) => Rect {
-                    x: reach.x - LEFT_POPUP_W,
-                    w: reach.w + LEFT_POPUP_W,
-                    ..reach
-                },
-                None => reach,
-            };
-            renamed || intersects(reach, visible)
-        })
+    let in_view = |s: &&Section| {
+        let rect = frames.get(&s.id).copied().unwrap_or(s.rect);
+        let renamed = (s.tiled.as_ref()).is_some_and(|t| renamed_in == Some(t.chat as WinId));
+        let reach = section_reach(s, rect);
+        let reach = match beside_of(s.id).next() {
+            Some(_) => Rect {
+                x: reach.x - LEFT_POPUP_W,
+                w: reach.w + LEFT_POPUP_W,
+                ..reach
+            },
+            None => reach,
+        };
+        renamed || intersects(reach, visible)
+    };
+    let is_front = |s: &&Section| Some(s.id) == front;
+    let in_front = scene.sections.iter().find(is_front).filter(in_view);
+    let sections = (leaving.iter().chain(&scene.sections))
+        .filter(|s| !is_front(s) && in_view(s))
+        .chain(in_front)
         .map(|s| match &s.tiled {
             Some(t) => {
                 let rect = frames.get(&s.id).copied().unwrap_or(s.rect);
@@ -470,7 +482,7 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
                 let accent = !dim(s.id);
                 at(rect)
                     .debug_selector(move || crate::app::ui_map::section_mark(chat))
-                    .opacity(stage)
+                    .opacity(stage * fades.get(&s.id).copied().unwrap_or(1.))
                     .child(
                         ui::section_frame(title_of(s, chat), t.state, (rect.w, rect.h))
                             .id(("section", s.id as u64))
@@ -598,10 +610,14 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
                 .into_any_element()
         })
         .collect();
-    let in_section = |id: WinId| (scene.windows.iter()).any(|w| w.id == id && w.section.is_some());
-    let (tiled, loose): (Vec<_>, Vec<_>) = (rects.iter()).partition(|(id, _)| in_section(*id));
-    let wins = |of: Vec<&(WinId, Rect)>| -> Vec<AnyElement> {
-        of.into_iter()
+    let section_of = |id: WinId| scene.windows.iter().find(|w| w.id == id)?.section;
+    let is_behind = |id: WinId| {
+        let own = section_of(id).or(loose.get(&id).copied());
+        front.is_some() && own.is_some() && own != front
+    };
+    let wins = |behind: bool, tiled: bool| -> Vec<AnyElement> {
+        (rects.iter())
+            .filter(|(id, _)| (is_behind(*id), section_of(*id).is_some()) == (behind, tiled))
             .filter(|(id, r)| (renamed_in == Some(*id) || intersects(*r, visible)) && !lifted(*id))
             .filter_map(|(id, r)| {
                 windows.get(id).map(|e| {
@@ -638,8 +654,10 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
                 .size_full(),
             )
     });
-    let sections: Vec<_> = sections.collect();
-    let (tiled, loose) = (wins(tiled), wins(loose));
+    let mut sections: Vec<_> = sections.collect();
+    let front_section = in_front.and_then(|_| sections.pop());
+    let behind = [true, false].map(|tiled| wins(true, tiled));
+    let [tiled, loose] = [true, false].map(|tiled| wins(false, tiled));
     let mark = mark.map(|(r, o)| at(r).opacity(o).child(ui::landing_box()));
     let hand = hand.map(|h| in_hand(h, camera.zoom, windows, &mut views));
     let world = div()
@@ -649,6 +667,8 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
         .size_full()
         .children(sections)
         .children(flying)
+        .children(behind.into_iter().flatten())
+        .children(front_section)
         .children(tiled)
         .children(grips)
         .children(loose)
@@ -684,7 +704,6 @@ pub fn size_f(s: Size<Pixels>) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canvas::scene::Section;
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
         Rect { x, y, w, h }
