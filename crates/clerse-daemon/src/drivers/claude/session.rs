@@ -10,6 +10,7 @@ use crate::control::permissions::Verdict;
 use crate::data::store::now_ms;
 use crate::drivers::event::{AgentLine, AskId, BackgroundLine, DriverEvent};
 use crate::drivers::process::Life;
+use crate::drivers::remote::{Remote, Switches};
 use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Question, Session, Setup, Stop};
 use crate::features::agent_tools::Given;
 use crate::features::spawned::Calls;
@@ -29,6 +30,7 @@ pub(crate) struct ClaudeSession {
     live: Live,
     opened_at: i64,
     talk: Talk,
+    switches: Switches,
     commands: Commands,
     last_line: Option<u64>,
     ends_by: Option<Instant>,
@@ -80,13 +82,16 @@ impl ClaudeSession {
             message: spawn_error(&setup.cli.bin, &e),
             log: None,
         })?;
+        let (remote, switches) = Remote::new();
         Ok(Self {
             live,
             opened_at,
             talk: Talk::new(
                 matches!(setup.purpose, Purpose::Chat { .. }),
+                remote,
                 Instant::now(),
             ),
+            switches,
             commands: Commands::default(),
             last_line: None,
             ends_by: None,
@@ -201,6 +206,7 @@ impl Session for ClaudeSession {
             let (wake, look) = (self.talk.wake_at(), self.live.look_at());
             tokio::select! {
                 biased;
+                Some(to) = self.switches.recv() => self.talk.switch_remote(to, Instant::now()),
                 line = self.live.lines.recv() => match line {
                     Some(line) => self.hear(line),
                     None => break,
@@ -255,7 +261,7 @@ impl Session for ClaudeSession {
             let end = format!("claude exited without a result ({status})");
             match self.live.stderr_tail().await.as_str() {
                 "" => end,
-                tail => format!("{end}. stderr: {tail}"),
+                tail => format!("{end}. stderr: {}", self.talk.remote.without_link(tail)),
             }
         };
         let gone = match self.killed_for {
@@ -371,6 +377,10 @@ impl Session for ClaudeSession {
 
     fn agent_calls(&self) -> Option<&Arc<Calls>> {
         self.agent_tools.as_ref()?.calls.as_ref()
+    }
+
+    fn remote(&self) -> Option<&Remote> {
+        Some(self.talk.remote.shown())
     }
 }
 

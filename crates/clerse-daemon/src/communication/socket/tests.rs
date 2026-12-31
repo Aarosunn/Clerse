@@ -510,7 +510,7 @@ fn with_agent(app: &Arc<App>, project: ProjectId, tip: NodeId) -> crate::drivers
         setup,
     };
     let live = pool::Live {
-        session: crate::drivers::AnySession::Script(session),
+        session: crate::drivers::AnySession::Script(Box::new(session)),
         running: crate::features::shells::Running::new(app, project),
         agents: crate::features::agents::TurnAgents::new(project, tip),
         asks: permissions::Asks::new(app),

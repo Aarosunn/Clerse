@@ -1,9 +1,11 @@
 use clerse_protocol::{AgentStatus, NodeId, NodeStatus};
 use clerse_theme::components::{DotState, RailChat};
+use gpui::SharedString;
 
+use crate::canvas::scene::Section;
 use crate::state::Model;
 
-pub(super) fn numbers(model: &Model) -> Vec<RailChat> {
+pub(super) fn numbers(model: &Model, sections: &[Section]) -> Vec<RailChat> {
     let chats = model.numbered_chats();
     if chats.is_empty() {
         return vec![];
@@ -21,9 +23,21 @@ pub(super) fn numbers(model: &Model) -> Vec<RailChat> {
         let mut agents = model.agents_of(chat).iter();
         replying.contains(&chat) || agents.any(|a| a.status == AgentStatus::Running)
     };
+    let repo = model
+        .current_project()
+        .map_or_default(|p| SharedString::from(&p.name));
+    let name = |chat: NodeId| {
+        let its = |s: &&Section| s.tiled.as_ref().is_some_and(|t| t.chat == chat);
+        sections
+            .iter()
+            .find(its)
+            .map_or_default(|s| s.label.clone())
+    };
     (chats.into_iter())
         .map(|(number, id)| RailChat {
             id,
+            name: name(id),
+            repo: repo.clone(),
             number,
             here: here == Some(id),
             dot: if waits(id) {

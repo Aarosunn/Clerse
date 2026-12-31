@@ -16,6 +16,7 @@ use clerse_protocol::{
 };
 use event::{AskId, BackgroundLine, ContextNow, DriverEvent};
 use process::Life;
+use remote::Remote;
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::path::Path;
@@ -31,6 +32,7 @@ pub(crate) mod event;
 mod harm;
 mod json;
 pub(crate) mod process;
+pub(crate) mod remote;
 mod rpc;
 #[cfg(test)]
 pub(crate) mod script;
@@ -120,6 +122,9 @@ pub(crate) trait Session {
         None
     }
     fn agent_calls(&self) -> Option<&Arc<Calls>> {
+        None
+    }
+    fn remote(&self) -> Option<&Remote> {
         None
     }
 }
@@ -433,7 +438,7 @@ pub(crate) enum AnySession {
     Codex(Box<codex::CodexSession>),
     Acp(Box<acp::AcpSession>),
     #[cfg(test)]
-    Script(script::ScriptSession),
+    Script(Box<script::ScriptSession>),
 }
 
 pub(crate) async fn ask_once<T>(
@@ -669,6 +674,10 @@ impl AnySession {
 
     pub(crate) fn agent_calls(&self) -> Option<&Arc<Calls>> {
         each!(self, s => s.agent_calls())
+    }
+
+    pub(crate) fn remote(&self) -> Option<&Remote> {
+        each!(self, s => s.remote())
     }
 }
 

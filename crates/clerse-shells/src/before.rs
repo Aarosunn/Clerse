@@ -1,3 +1,5 @@
+use crate::Size;
+
 const BELL: u8 = 0x07;
 const SHIFT_OUT: u8 = 0x0e;
 const SHIFT_IN: u8 = 0x0f;
@@ -120,8 +122,8 @@ impl Sequence {
         is_read.then(|| &self.numbers[..self.count + usize::from(self.has_digit)])
     }
 
-    fn is_joined_to_the_next(&self, at: usize) -> bool {
-        self.joined >> at & 1 == 1
+    fn joined_from(&self, at: usize) -> usize {
+        (self.joined >> at).trailing_ones() as usize
     }
 }
 
@@ -157,46 +159,34 @@ impl Style {
         }
         let mut at = 0;
         while at < numbers.len() {
-            let mut end = at + 1;
-            if sequence.is_joined_to_the_next(at) {
-                while sequence.is_joined_to_the_next(end - 1) {
-                    end += 1;
+            at += self.change_first(&numbers[at..], sequence.joined_from(at));
+        }
+    }
+
+    fn change_first(&mut self, numbers: &[u16], joined: usize) -> usize {
+        match *numbers {
+            [by @ (38 | 48 | 58), 2, a, b, c, ref rest @ ..] => {
+                let joined = joined.min(numbers.len() - 1);
+                let parts = match (joined, rest) {
+                    (0 | 4, _) => Some([a, b, c]),
+                    (5, [d, ..]) => Some([b, c, *d]),
+                    _ => None,
+                };
+                if let Some(parts) = parts {
+                    self.color(by, Color::Mixed(parts.map(|part| part as u8)));
                 }
-                self.change_joined(&numbers[at..end.min(numbers.len())]);
-                at = end;
-            } else {
-                at += self.change_first(&numbers[at..]);
+                return if joined == 0 { 5 } else { joined + 1 };
             }
-        }
-    }
-
-    fn change_joined(&mut self, numbers: &[u16]) {
-        match *numbers {
-            [4, kind] => self.underline = if kind > 5 { 1 } else { kind },
-            [by, 5, number, ..] => self.color(by, Color::Numbered(number as u8)),
-            [by, 2, r, g, b] | [by, 2, _, r, g, b] => {
-                self.color(by, Color::Mixed([r, g, b].map(|part| part as u8)));
-            }
-            _ => {}
-        }
-    }
-
-    fn change_first(&mut self, numbers: &[u16]) -> usize {
-        match *numbers {
             [by @ (38 | 48 | 58), 5, number, ..] => {
                 self.color(by, Color::Numbered(number as u8));
-                3
+                return 3;
             }
-            [by @ (38 | 48 | 58), 2, r, g, b, ..] => {
-                self.color(by, Color::Mixed([r, g, b].map(|part| part as u8)));
-                5
-            }
-            [number, ..] => {
-                self.change_one(number);
-                1
-            }
-            [] => 0,
+            [38 | 48 | 58, ..] => return 1,
+            [4, kind, ..] if joined == 1 => self.underline = if kind > 5 { 1 } else { kind },
+            [number, ..] if joined == 0 => self.change_one(number),
+            _ => {}
         }
+        joined + 1
     }
 
     fn change_one(&mut self, number: u16) {
@@ -403,16 +393,17 @@ struct Edges {
 }
 
 impl Edges {
-    fn change(&mut self, numbers: &[u16]) {
+    fn change(&mut self, numbers: &[u16], length: u16) {
         let (first, last) = match *numbers {
             [] => (0, 0),
             [first] => (first, 0),
             [first, last] => (first, last),
             _ => return,
         };
+        let end = if last == 0 { length } else { last.min(length) };
         if last == 0 && first <= 1 {
             *self = Self::default();
-        } else if last == 0 || first.max(1) < last {
+        } else if first.max(1) < end {
             *self = Self { first, last };
         }
     }
@@ -431,7 +422,7 @@ struct UntilASoftReset {
     rows: Edges,
     columns: Option<Edges>,
     blinks: Option<bool>,
-    other_keys: u16,
+    has_other_keys: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -463,12 +454,27 @@ impl State {
         self.screen().shape = Shape::Unset;
     }
 
+    fn whole_scroll_area(&mut self) {
+        self.soft.rows = Edges::default();
+        self.soft.columns = self.soft.columns.map(|_| Edges::default());
+    }
+
+    fn screen_alignment_test(&mut self) {
+        self.whole_scroll_area();
+        self.soft.cursor.is_in_scroll_area = false;
+        let [text, background, _] = self.soft.cursor.style.colors;
+        self.soft.cursor.style = Style {
+            colors: [text, background, None],
+            ..Style::default()
+        };
+    }
+
     fn shape(&mut self, shape: Shape, blinks: Option<bool>) {
         self.screen().shape = shape;
         self.soft.blinks = blinks;
     }
 
-    fn control(&mut self, sequence: &Sequence, end: u8) {
+    fn control(&mut self, sequence: &Sequence, end: u8, size: Size) {
         let Some(numbers) = sequence.numbers() else {
             return;
         };
@@ -484,9 +490,9 @@ impl State {
                     self.switch((sign, number), end == b'h');
                 }
             }
-            (None, _, b'r') => self.soft.rows.change(numbers),
+            (None, _, b'r') => self.soft.rows.change(numbers, size.rows),
             (None, _, b's') => match &mut self.soft.columns {
-                Some(columns) => columns.change(numbers),
+                Some(columns) => columns.change(numbers, size.cols),
                 None if numbers.is_empty() => self.save_cursor(),
                 None => {}
             },
@@ -494,8 +500,10 @@ impl State {
             (Some(sign @ (b'<' | b'=' | b'>')), _, b'u') => {
                 self.screen().keyboard.change(sign, numbers);
             }
-            (Some(b'>'), [4, level @ ..=3], b'm') => self.soft.other_keys = *level,
-            (Some(b'>'), [] | [4], b'm') | (Some(b'>'), [4], b'n') => self.soft.other_keys = 0,
+            (Some(b'>'), [] | [0 | 1 | 2 | 4] | [0 | 1 | 2 | 4, _], b'm') => {
+                self.soft.has_other_keys = *numbers == [4, 2];
+            }
+            (Some(b'>'), _, b'n') => self.soft.has_other_keys = false,
             (Some(b' '), [] | [0], b'q') => self.shape(Shape::Unset, None),
             (Some(b' '), [number @ (1 | 2)], b'q') => self.shape(Shape::Block, Some(*number == 1)),
             (Some(b' '), [number @ (3 | 4)], b'q') => {
@@ -554,6 +562,7 @@ impl State {
             (None, b'c') => *self = Self::default(),
             (None, b'7') => self.save_cursor(),
             (None, b'8') => self.restore_cursor(),
+            (Some(b'#'), b'8') => self.screen_alignment_test(),
             (None, b'=' | b'>') => self.switch(KEYPAD, end == b'='),
             (None, b'n') => self.soft.cursor.used_letter_set = 2,
             (None, b'o') => self.soft.cursor.used_letter_set = 3,
@@ -595,8 +604,8 @@ impl State {
         if let Some(blinks) = soft.blinks.filter(|_| screen.shape == Shape::Unset) {
             *out += if blinks { "\x1b[?12h" } else { "\x1b[?12l" };
         }
-        if soft.other_keys > 0 {
-            *out += &format!("\x1b[>4;{}m", soft.other_keys);
+        if soft.has_other_keys {
+            *out += "\x1b[>4;2m";
         }
         if let Some(columns) = soft.columns {
             *out += "\x1b[?69h";
@@ -614,7 +623,7 @@ pub(crate) struct Before {
 }
 
 impl Before {
-    pub(crate) fn read(&mut self, bytes: &[u8]) {
+    pub(crate) fn read(&mut self, bytes: &[u8], size: Size) {
         let mut rest = bytes;
         while let [byte, others @ ..] = rest {
             let plain = rest.iter().take_while(|byte| matches!(byte, b' '..=b'~'));
@@ -622,13 +631,13 @@ impl Before {
                 self.place.inside = Inside::Line;
                 rest = &rest[plain.count()..];
             } else {
-                self.read_one(*byte);
+                self.read_one(*byte, size);
                 rest = others;
             }
         }
     }
 
-    fn read_one(&mut self, byte: u8) {
+    fn read_one(&mut self, byte: u8, size: Size) {
         let was = self.place.inside;
         self.place = self.place.after(byte);
         match (was, byte) {
@@ -644,14 +653,13 @@ impl Before {
                     self.state.escape(&self.sequence, byte);
                 }
             }
-            (Inside::Csi, b'@'..=b'~') => self.state.control(&self.sequence, byte),
+            (Inside::Csi, b'@'..=b'~') => self.state.control(&self.sequence, byte, size),
             _ => {}
         }
     }
 
     pub(crate) fn resized(&mut self) {
-        self.state.soft.rows = Edges::default();
-        self.state.soft.columns = self.state.soft.columns.map(|_| Edges::default());
+        self.state.whole_scroll_area();
     }
 
     pub(crate) fn to_a_line(&self, mut coming: impl Iterator<Item = u8>) -> Option<usize> {
@@ -688,6 +696,7 @@ impl Before {
 mod tests {
     use super::*;
 
+    const SIZE: Size = Size { cols: 80, rows: 24 };
     const STYLE: &str = "\x1b[1;4:3;38;5;200;48:2::1:2:3m";
     const ONE_OF_EACH: [&str; 41] = [
         "\x1b[0m",
@@ -735,7 +744,7 @@ mod tests {
 
     fn reader(printed: &str) -> Before {
         let mut before = Before::default();
-        before.read(printed.as_bytes());
+        before.read(printed.as_bytes(), SIZE);
         before
     }
 
@@ -779,6 +788,10 @@ mod tests {
             ("\x1b[4:3m", "\x1b[0m\x1b[4:3m"),
             ("\x1b[4:3m\x1b[4:0m", ""),
             ("\x1b[4:3m\x1b[24m", ""),
+            ("\x1b[38:7m", "\x1b[0m\x1b[7m"),
+            ("\x1b[38:5;200;1m", "\x1b[0m\x1b[1m\x1b[38;5;200m"),
+            ("\x1b[38:5:200:3;1m", "\x1b[0m\x1b[1m\x1b[3m\x1b[38;5;200m"),
+            ("\x1b[38:2:1;2;3;1m", "\x1b[0m\x1b[1m\x1b[2m\x1b[3m"),
         ]);
         for (on, off) in [
             (1, 22),
@@ -886,11 +899,29 @@ mod tests {
             ("\x1b[3;20r\x1b[9;9r", "\x1b[3;20r"),
             ("\x1b[3;20r\x1b[0;1r", "\x1b[3;20r"),
             ("\x1b[3;20r\x1b[1;2;3r", "\x1b[3;20r"),
+            ("\x1b[3;20r\x1b[23;99r", "\x1b[23;99r"),
+            ("\x1b[3;20r\x1b[24;99r", "\x1b[3;20r"),
+            ("\x1b[3;20r\x1b[23r", "\x1b[23;0r"),
+            ("\x1b[3;20r\x1b[24r", "\x1b[3;20r"),
+            ("\x1b[?69h\x1b[5;70s\x1b[80;99s", "\x1b[?69h\x1b[5;70s"),
+            ("\x1b[?69h\x1b[5;70s\x1b[79;99s", "\x1b[?69h\x1b[79;99s"),
             ("\x1b[5;70s", ""),
             ("\x1b[?69h\x1b[5;70s", "\x1b[?69h\x1b[5;70s"),
             ("\x1b[?69h\x1b[5;70s\x1b[s", "\x1b[?69h"),
             ("\x1b[?69h\x1b[5;70s\x1b[?69h", "\x1b[?69h\x1b[5;70s"),
             ("\x1b[?69h\x1b[5;70s\x1b[?69l", ""),
+        ]);
+    }
+
+    #[test]
+    fn a_test_of_the_screen_ends_the_scroll_area_and_most_of_the_style() {
+        assert_starts(&[
+            ("\x1b[3;20r\x1b[?6h\x1b#8", ""),
+            ("\x1b[?69h\x1b[5;70s\x1b#8", "\x1b[?69h"),
+            (
+                "\x1b[1;4;31;42;58;5;9m\x1b#8",
+                "\x1b[0m\x1b[38;5;1m\x1b[48;5;2m",
+            ),
         ]);
     }
 
@@ -967,6 +998,11 @@ mod tests {
             ("\x1b[>4;2m\x1b[>4m", ""),
             ("\x1b[>4;2m\x1b[>m", ""),
             ("\x1b[>4;2m\x1b[>4n", ""),
+            ("\x1b[>4;2m\x1b[>1n", ""),
+            ("\x1b[>4;2m\x1b[>4;4m", ""),
+            ("\x1b[>4;2m\x1b[>1;2m", ""),
+            ("\x1b[>4;2m\x1b[>3;2m", "\x1b[>4;2m"),
+            ("\x1b[>4;2m\x1b[>4;2;1m", "\x1b[>4;2m"),
         ]);
         let nine: String = (1..=9).map(|flags| format!("\x1b[>{flags}u")).collect();
         let last_eight: String = (2..=9).map(|flags| format!("\x1b[>{flags}u")).collect();
@@ -1044,7 +1080,7 @@ mod tests {
     #[test]
     fn what_a_program_can_make_it_remember_has_a_limit() {
         let mut before = Before::default();
-        let mut read = |printed: String| before.read(printed.as_bytes());
+        let mut read = |printed: String| before.read(printed.as_bytes(), SIZE);
         for number in 0..100_000 {
             read(format!(
                 "\x1b[?{number}h\x1b[{number}h\x1b[>{}u",

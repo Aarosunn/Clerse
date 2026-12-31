@@ -4,11 +4,12 @@ use crate::mark::{MarkPose, mark};
 use crate::motion::{self, Mix};
 use crate::shapes;
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, InteractiveElement, IntoElement, Live, ParentElement,
-    RenderOnce, Stateful, StatefulInteractiveElement, Styled, Svg, Window, anchored, canvas,
-    deferred, div, point, prelude::FluentBuilder, px, size, svg,
+    AnyElement, App, Bounds, ClickEvent, Context, Entity, InteractiveElement, IntoElement, Live,
+    ParentElement, Pixels, RenderOnce, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    Svg, Task, Window, anchored, canvas, deferred, div, point, prelude::FluentBuilder, px, size,
+    svg,
 };
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RailAction {
@@ -39,12 +40,16 @@ const LOGO_TURN_FROM: (f32, f32) = (-90., 0.8);
 type RailHandler = Rc<dyn Fn(RailAction, &mut Window, &mut App)>;
 type ChatHandler = Rc<dyn Fn(i64, &mut Window, &mut App)>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub type RailPopupAt = Rc<Cell<Option<Bounds<Pixels>>>>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RailChat {
     pub id: i64,
     pub number: u8,
     pub here: bool,
     pub dot: DotState,
+    pub name: SharedString,
+    pub repo: SharedString,
 }
 
 const TOP: f32 = 4.;
@@ -76,17 +81,28 @@ const LOW: Sizes = Sizes {
     dot_right: 3.,
 };
 
+fn group_h(buttons: usize, button: f32) -> f32 {
+    let gaps = buttons.saturating_sub(1) as f32 * GROUP_GAP;
+    buttons as f32 * button + gaps + 2. * GROUP_PAD
+}
+
+fn head_h(button: f32) -> f32 {
+    TOP + LOGO + WORD_GAP + WORD_H + WORD_GAP + group_h(1, button)
+}
+
+fn number_middle(sizes: Sizes, at: usize) -> f32 {
+    let first = head_h(sizes.button) + CHATS_GAP + GROUP_PAD + sizes.button / 2.;
+    first + at as f32 * (sizes.button + GROUP_GAP)
+}
+
 fn sizes(height: f32, chats: usize) -> Sizes {
-    let group = |n: usize| {
-        let gaps = n.saturating_sub(1) as f32 * GROUP_GAP;
-        n as f32 * TALL.button + gaps + 2. * GROUP_PAD
-    };
+    let group = |n| group_h(n, TALL.button);
     let numbers = if chats == 0 {
         0.
     } else {
         CHATS_GAP + group(chats)
     };
-    let above = TOP + LOGO + WORD_GAP + WORD_H + WORD_GAP + group(1) + numbers;
+    let above = head_h(TALL.button) + numbers;
     let below = OFFLINE_H + group(1) + TALL.button + group(2) + BOTTOM;
     if above + below + 4. * LEAST_GAP <= height {
         TALL
@@ -104,6 +120,8 @@ pub struct Rail {
     on_action: Option<RailHandler>,
     chats: Vec<RailChat>,
     on_chat: Option<ChatHandler>,
+    popup_at: RailPopupAt,
+    covered: bool,
 }
 
 pub fn rail(inbox: Option<u32>) -> Rail {
@@ -115,6 +133,8 @@ pub fn rail(inbox: Option<u32>) -> Rail {
         on_action: None,
         chats: vec![],
         on_chat: None,
+        popup_at: RailPopupAt::default(),
+        covered: false,
     }
 }
 
@@ -140,6 +160,16 @@ impl Rail {
 
     pub fn on_chat(mut self, f: impl Fn(i64, &mut Window, &mut App) + 'static) -> Self {
         self.on_chat = Some(Rc::new(f));
+        self
+    }
+
+    pub fn popup_at(mut self, at: RailPopupAt) -> Self {
+        self.popup_at = at;
+        self
+    }
+
+    pub fn covered(mut self, covered: bool) -> Self {
+        self.covered = covered;
         self
     }
 }
@@ -356,22 +386,117 @@ fn rail_cell(a: RailAction, side: f32) -> Stateful<Div> {
         .tooltip(text_tip(a.tip()))
 }
 
+#[derive(Default)]
+struct ChatHover {
+    number: Option<i64>,
+    popup: bool,
+    shown: Option<i64>,
+    closing: Option<Task<()>>,
+}
+
+impl ChatHover {
+    fn moved_on_number(&mut self, chat: i64, cx: &mut Context<Self>) {
+        if (self.number, self.shown) != (Some(chat), Some(chat)) {
+            (self.number, self.shown) = (Some(chat), Some(chat));
+            self.close_when_left(cx);
+        }
+    }
+
+    fn left_number(&mut self, chat: i64, cx: &mut Context<Self>) {
+        if self.number == Some(chat) {
+            self.number = None;
+            self.close_when_left(cx);
+        }
+    }
+
+    fn over_popup(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.popup = on;
+        self.close_when_left(cx);
+    }
+
+    fn close_when_left(&mut self, cx: &mut Context<Self>) {
+        let left = self.number.is_none() && !self.popup && self.shown.is_some();
+        self.closing = left.then(|| {
+            cx.spawn(async move |this, cx| {
+                let wait = Duration::from_millis(motion::BULGE_CLOSE_MS);
+                cx.background_executor().timer(wait).await;
+                this.update(cx, |hover, cx| {
+                    hover.shown = None;
+                    cx.notify();
+                })
+                .ok();
+            })
+        });
+        cx.notify();
+    }
+
+    fn forget_gone(&mut self, chats: &[RailChat]) {
+        let gone = |id: Option<i64>| id.is_some_and(|id| !chats.iter().any(|c| c.id == id));
+        if gone(self.number) {
+            self.number = None;
+        }
+        if gone(self.shown) {
+            (self.popup, self.shown, self.closing) = (false, None, None);
+        }
+    }
+}
+
+const NAME_MAX: f32 = 280.;
+
+fn chat_popup(
+    chats: &[RailChat],
+    sizes: Sizes,
+    hover: &Entity<ChatHover>,
+    at: RailPopupAt,
+    on: Option<ChatHandler>,
+    cx: &App,
+) -> Bulge<i64> {
+    let shown = hover.read(cx).shown;
+    let target = (chats.iter().enumerate())
+        .find(|(_, c)| Some(c.id) == shown)
+        .map(|(i, c)| BulgeRow {
+            key: c.id,
+            label: c.name.clone(),
+            note: Some(c.repo.clone()),
+            count: None,
+            alert: false,
+            middle: number_middle(sizes, i),
+        });
+    let fill = color(CANVAS).blend(color_a(FRAME_A));
+    let hover = hover.clone();
+    bulge("rail-popup", target, RAIL_WIDTH, fill, move |&chat| {
+        let area = canvas(move |bounds, _, _| at.set(Some(bounds)), |_, (), _, _| {});
+        let body = div()
+            .id(("rail-popup-body", chat as usize))
+            .left(u(BULGE_LEAD))
+            .on_hover(move |is, _, cx| hover.update(cx, |h, cx| h.over_popup(*is, cx)))
+            .child(area.absolute().size_full());
+        match on {
+            Some(on) => body.on_click(move |_: &ClickEvent, w, cx| on(chat, w, cx)),
+            None => body,
+        }
+    })
+    .label_max(NAME_MAX)
+}
+
 const DIGIT: f32 = 15.;
 const DIGIT_GROWS: f32 = 0.18;
 const CHAT_DOT: f32 = 7.;
 const CHAT_RING: f32 = 0.55;
 
 fn chat_button(
-    chat: RailChat,
+    chat: &RailChat,
     sizes: Sizes,
+    hover: &Entity<ChatHover>,
     on: &Option<ChatHandler>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let RailChat { id, number, .. } = chat;
+    let &RailChat { id, number, .. } = chat;
     let key = id as usize;
-    let hovered = window.use_keyed_state(("rail-chat-hovered", key), cx, |_, _| false);
-    let to = if *hovered.read(cx) { 1. } else { 0. };
+    let shown = hover.read(cx).shown == Some(id);
+    let to = if shown { 1. } else { 0. };
+    let (moved, hover) = (hover.clone(), hover.clone());
     let grown = motion::glide(("rail-digit", key), to, motion::RAIL_DIGIT, window, cx);
     let rest = if chat.here { TEXT } else { TEXT_SECONDARY };
     let digit = text_w(DIGIT * (1. + DIGIT_GROWS * grown), rest, WEIGHT_MEDIUM)
@@ -404,11 +529,12 @@ fn chat_button(
         .flex_none()
         .relative()
         .when(chat.here, |b| b.bg(color(RAIL_SELECTED)))
+        // gpui's `on_hover` also fires when an element moves under a still mouse (div.rs).
+        .on_mouse_move(move |_, _, cx| moved.update(cx, |h, cx| h.moved_on_number(id, cx)))
         .on_hover(move |is, _, cx| {
-            hovered.update(cx, |h, cx| {
-                *h = *is;
-                cx.notify();
-            });
+            if !is {
+                hover.update(cx, |h, cx| h.left_number(id, cx));
+            }
         })
         .child(digit)
         .children(dot);
@@ -594,9 +720,19 @@ impl RenderOnce for Rail {
         let height = window.viewport_size().height / u(1.).to_pixels(window.rem_size());
         let sizes = sizes(height, self.chats.len());
         let side = sizes.button;
-        let numbers = (self.chats.into_iter())
-            .map(|c| chat_button(c, sizes, &self.on_chat, window, cx))
+        let hover = window.use_keyed_state("rail-chat-hover", cx, |_, _| ChatHover::default());
+        hover.update(cx, |h, _| {
+            h.forget_gone(&self.chats);
+            if self.covered {
+                *h = ChatHover::default();
+            }
+        });
+        let numbers = (self.chats.iter())
+            .map(|c| chat_button(c, sizes, &hover, &self.on_chat, window, cx))
             .collect::<Vec<_>>();
+        self.popup_at.set(None);
+        let (at, on_chat) = (self.popup_at, self.on_chat);
+        let popup = chat_popup(&self.chats, sizes, &hover, at, on_chat, cx).covered(self.covered);
         let open = self.drawer.as_ref().is_some_and(|d| d.on.is_some());
         let plus = glyph(Icon::Plus, if open { TEXT } else { TEXT_SECONDARY });
         let new = div()
@@ -680,6 +816,7 @@ impl RenderOnce for Rail {
                 button(RailAction::Clerse, Icon::ClerseOutline),
                 button(RailAction::Settings, Icon::Settings),
             ]))
+            .child(popup)
     }
 }
 

@@ -62,6 +62,8 @@ pub struct RailShows {
     pub logo_turn: u64,
     pub drawer: Drawer,
     pub chats: Vec<ui::RailChat>,
+    pub popup_at: ui::RailPopupAt,
+    pub covered: bool,
     pub live: bool,
 }
 
@@ -69,7 +71,9 @@ pub fn rail(s: &RailShows, on: &WeakEntity<Workbench>, _: &mut Window, _: &mut A
     let rail = ui::rail((s.inbox > 0).then_some(s.inbox))
         .disconnected(s.offline)
         .logo_turn(s.logo_turn)
-        .chats(s.chats.clone());
+        .chats(s.chats.clone())
+        .popup_at(s.popup_at.clone())
+        .covered(s.covered);
     let rail = match s.drawer {
         Drawer::Closed => rail,
         Drawer::Open => {

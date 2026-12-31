@@ -16,7 +16,7 @@ Download it from [Releases](https://github.com/Aarosunn/Clerse/releases), then:
 sudo pacman -U ./clerse-0.2.3-1-x86_64.pkg.tar.zst    # install or update; paru -U works too
 ```
 
-It installs both programs to `/usr/bin`, a menu entry and an icon. To build the same package from a checkout (about 15 minutes):
+It installs both programs to `/usr/bin`, a menu entry and an icon. To build the same package from a checkout (about 15 minutes; it needs Zig or the ready library, [as below](#from-source)):
 
 ```sh
 cd dev/packaging && makepkg -f
@@ -24,7 +24,7 @@ cd dev/packaging && makepkg -f
 
 ## From source
 
-You need Rust stable and the development libraries of xkbcommon and xcb.
+You need Rust stable, the development libraries of xkbcommon and xcb, `curl`, `tar`, and Zig 0.17.x or the ready library of the terminal engine: [without Zig](DEVELOPING.md#without-zig).
 
 ```sh
 cargo build --release --bin clerse --bin clerse-daemon
