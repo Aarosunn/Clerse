@@ -13,7 +13,7 @@ One line a step:  LINUX <system> <wayland|x11|-> <step> ok|fail|untried <why>
   send       a workspace is added and one message sent
   card       the permission card is answered with yes
   reply      the reply ends and shows
-  picture    <out-dir>/<display>.png
+  picture    <out-dir>/<display>.png; after a failed step there is <display>-failed.png instead, when a window was open
   clean      nothing it started still runs; what does is named, then ended
 A missing tool is untried, and so is a machine with a graphics chip: use a container without one. Logs: <out-dir>/<display>/logs.
 Needs jq, python3 (3.10), socat, pgrep, awk, lavapipe; for Wayland sway and grim; for X11 Xvfb, libXtst and the folder
@@ -71,7 +71,7 @@ allowed() { [ "$(grep -c '"behavior":"allow"' "$FAKE_CLAUDE_LOG")" = 1 ]; }
 card_step() {
   until_ok 15 pending_is 1 || says "no permission was asked for" || return
   chat=$(root_id)
-  live_answer_card y "win-$chat" || return
+  wait_for "win-$chat/perm-card" && wait_still && live_answer_card y "win-$chat" || return
   until_ok 10 pending_is 0 || says "the permission is still asked for after yes" || return
   wait_gone "win-$chat/perm-card" || return
   until_ok 5 allowed || says "the fake Claude did not get one yes"
@@ -109,6 +109,7 @@ try_steps() {
   local step log
   display=$1
   [ "$display" = wayland ] || source "$root/dev/scripts/lib/x11.sh"
+  export FAKE_CLAUDE_FIXTURE=$root/dev/fixtures/claude/ask_rule.ndjson
   export WLR_RENDERER=pixman DRIVE_WAIT=20 DRIVE_STILL=20
   VK_DRIVER_FILES=$(lavapipe | head -n 1)
   export VK_DRIVER_FILES
@@ -122,6 +123,7 @@ try_steps() {
     log=$live_work/step-$step.log
     if ! "${step}_step" >"$log" 2>&1; then
       line "$display" "$step" fail "$(why_failed "$log")"
+      ! live_pids_alive || capture "$top/$display-failed.png" 2>/dev/null
       exit 1
     fi
     live_sampler note "$live_work"
@@ -145,7 +147,7 @@ clean_step() {
 child= stopped=
 try_display() {
   local display=$1 run=$1-$$-$RANDOM missing step rc=0
-  rm -f "${top:?}/${display:?}.txt" "${top:?}/${display:?}.png" "${top:?}/${display:?}/leftover.txt"
+  rm -f "${top:?}/${display:?}.txt" "${top:?}/${display:?}.png" "${top:?}/${display:?}-failed.png" "${top:?}/${display:?}/leftover.txt"
   missing=$(lacks "$display")
   if [ -n "$missing" ]; then
     for step in "${steps[@]}" clean; do line "$display" "$step" untried "$missing"; done
@@ -153,6 +155,7 @@ try_display() {
   fi
   SYSTEM_RUN=$run timeout -k 30 "$limit" bash "$0" --steps "$display" "$top" &
   child=$!
+  wait "$child" || rc=$?
   while kill -0 "$child" 2>/dev/null; do wait "$child"; rc=$?; done
   child=
   for step in "${steps[@]}"; do
