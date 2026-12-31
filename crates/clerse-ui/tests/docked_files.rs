@@ -347,7 +347,30 @@ fn a_docked_md_card_brings_the_text_it_shows_once_and_its_rows_still_open_it(
     let own = w.model(|m| m.root_of(reply));
     desk.dock(w, card, own);
     let (_, sent) = desk.send(w, reply, "to its own chat");
-    assert_eq!(sent, [""; 0], "the chat that made it has it");
+    assert_eq!(sent, ["newest"], "the chat that made it read another text");
+}
+
+#[gpui::test]
+fn a_md_card_docked_in_the_chat_that_read_it_brings_its_text_once_after_each_change(
+    cx: &mut TestAppContext,
+) {
+    let desk = Desk::new();
+    let w = &mut desk.window(cx);
+    let (at, card) = desk.card_of_a_read(w);
+    let own = w.model(|m| m.root_of(at));
+    desk.dock(w, card, own);
+    let (at, sent) = desk.send(w, at, "as it was read");
+    assert_eq!(sent, [""; 0], "Claude read it");
+
+    desk.write("old\nand my words\n");
+    let (at, sent) = desk.send(w, at, "look at my edit");
+    assert_eq!(sent, ["old\nand my words\n"]);
+    let (at, sent) = desk.send(w, at, "and now");
+    assert_eq!(sent, [""; 0], "it was sent");
+
+    desk.write("old");
+    let (_, sent) = desk.send(w, at, "changed back");
+    assert_eq!(sent, ["old"]);
 }
 
 #[gpui::test]
