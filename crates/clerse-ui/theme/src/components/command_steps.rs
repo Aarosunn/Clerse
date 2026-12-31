@@ -72,6 +72,7 @@ pub enum CommandLine {
         inks: Vec<(Range<usize>, StepInk)>,
         parts: Arc<[StepPart]>,
         risk: Option<Risk>,
+        is_led: bool,
     },
     Heredoc {
         text: SharedString,
@@ -135,13 +136,7 @@ fn step_words(size: f32, ink: u32) -> Div {
         .whitespace_normal()
 }
 
-pub fn command_step(
-    k: f32,
-    text: &SharedString,
-    inks: &[(Range<usize>, StepInk)],
-    risk: Option<Risk>,
-    pressable: Option<PressableParts>,
-) -> Div {
+pub(super) fn inked(text: &SharedString, inks: &[(Range<usize>, StepInk)]) -> StyledText {
     let look = |ink| match ink {
         StepInk::Name => (CREAM, Some(WEIGHT_MEDIUM)),
         StepInk::Quiet => (TEXT_HINT, None),
@@ -155,7 +150,17 @@ pub fn command_step(
         };
         (at.clone(), style)
     });
-    let styled = StyledText::new(text.clone()).with_highlights(marks);
+    StyledText::new(text.clone()).with_highlights(marks)
+}
+
+pub fn command_step(
+    k: f32,
+    text: &SharedString,
+    inks: &[(Range<usize>, StepInk)],
+    risk: Option<Risk>,
+    pressable: Option<PressableParts>,
+) -> Div {
+    let styled = inked(text, inks);
     let words = step_words(TYPE_COMMAND_STEP * k, CODE_TEXT);
     let words = match pressable {
         Some(pressable) => words.flex().child(pressable_words(styled, pressable)),

@@ -62,6 +62,7 @@ fn ask<'a>(title: &'a str, command: &'a str, preview: Option<AnyElement>) -> Per
     PermAsk {
         title,
         command,
+        asked: None,
         place: CommandPlace::Beside,
         time_left: "41 s left",
         soon: false,

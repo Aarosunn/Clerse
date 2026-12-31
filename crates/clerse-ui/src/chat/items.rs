@@ -129,6 +129,7 @@ pub fn tool_view(
                 inks,
                 parts,
                 risk,
+                ..
             } => {
                 let pressable = on.clone().map(|on| {
                     let command = open.command.clone();

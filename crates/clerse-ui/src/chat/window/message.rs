@@ -482,6 +482,7 @@ impl ThreadWindow {
                 let ask = ui::PermAsk {
                     title: &p.title,
                     command: &p.command,
+                    asked: p.asked.as_ref(),
                     place: p.place,
                     time_left: &time_left,
                     soon: ui::perm_timeout_soon(p.seconds_left),
