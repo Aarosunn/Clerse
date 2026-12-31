@@ -1,9 +1,8 @@
 [workspace]
-members = ["crates/clerse-protocol", "crates/clerse-daemon", "crates/clerse-genui", "crates/clerse-math", "crates/clerse-shells", "crates/clerse-ui", "dev/clerse-tape", "crates/clerse-ui/theme", "dev/genui"]
+members = ["crates/clerse-protocol", "crates/clerse-daemon", "crates/clerse-genui", "crates/clerse-math", "crates/clerse-shells", "crates/clerse-term", "crates/clerse-ui", "dev/clerse-tape", "crates/clerse-ui/theme", "dev/genui"]
 resolver = "3"
 # Vendored dependencies, not members (their own lints and tests stay out of the workspace checks).
-# clerse-term needs Zig, which GitHub's machines do not have.
-exclude = ["crates/clerse-term", "crates/vendor/blade-graphics", "crates/vendor/gpui", "crates/vendor/gpui-0.3", "crates/vendor/taffy"]
+exclude = ["crates/vendor/blade-graphics", "crates/vendor/gpui", "crates/vendor/gpui-0.3", "crates/vendor/taffy"]
 
 [workspace.package]
 version = "0.2.3"
