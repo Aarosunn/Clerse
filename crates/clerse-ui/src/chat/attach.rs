@@ -2,13 +2,16 @@
 //! never opens a user path, so the client reads the bytes.
 
 use base64::Engine;
-use clerse_protocol::{AttachmentInput, AttachmentKind};
+use clerse_protocol::{AttachmentInput, AttachmentKind, MAX_ATTACHMENT_NAME_CHARS};
 pub use clerse_protocol::{MAX_ATTACHMENTS, MAX_IMAGE_BYTES, MAX_TEXT_BYTES};
+use clerse_theme::components::{BEFORE_COUNT, PanelText};
 use clerse_theme::tokens::SENT_PICTURE;
 use image::imageops::FilterType;
 use std::borrow::Cow;
 use std::fmt;
 use std::path::Path;
+
+use super::shells::LINE_CHARS;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
@@ -199,6 +202,66 @@ pub fn read_file(path: &Path) -> Result<AttachmentInput, NotAttached> {
     })
 }
 
+pub struct TerminalText {
+    pub command: String,
+    pub lines: usize,
+    pub left_out: usize,
+    pub text: String,
+}
+
+impl TerminalText {
+    fn name(&self) -> String {
+        let s = if self.lines == 1 { "" } else { "s" };
+        let mut count = format!("{} line{s}", self.lines);
+        if self.left_out > 0 {
+            count += &format!(", {} left out", self.left_out);
+        }
+        let words = self.command.split_whitespace().collect::<Vec<_>>();
+        let command = words.join(" ").replace(char::is_control, "");
+        if command.is_empty() {
+            return count;
+        }
+        let room = MAX_ATTACHMENT_NAME_CHARS - (BEFORE_COUNT.chars().count() + count.len());
+        let command = match command.char_indices().nth(room) {
+            None => command,
+            Some(_) => command.chars().take(room - 1).chain(['\u{2026}']).collect(),
+        };
+        format!("{command}{BEFORE_COUNT}{count}")
+    }
+
+    pub fn into_input(self) -> Result<AttachmentInput, Refusal> {
+        let name = self.name();
+        within(&name, self.text.len() as u64, MAX_TEXT_BYTES)?;
+        Ok(AttachmentInput {
+            kind: AttachmentKind::File,
+            name,
+            media_type: None,
+            data: self.text,
+        })
+    }
+}
+
+pub fn panel_text(data: &str) -> PanelText {
+    if data.is_empty() {
+        return PanelText::Says("This file is empty".into());
+    }
+    let shown = crate::terminal_text::shown(data);
+    PanelText::Lines(shown.lines().map(|line| panel_line(line).into()).collect())
+}
+
+fn panel_line(line: &str) -> String {
+    let Some((at, _)) = line.char_indices().nth(LINE_CHARS) else {
+        return line.to_string();
+    };
+    let (start, rest) = line.split_at(at);
+    let s = if rest.chars().nth(1).is_some() {
+        "s"
+    } else {
+        ""
+    };
+    format!("{start}\u{2026} {} more character{s}", rest.chars().count())
+}
+
 fn size(a: &AttachmentInput) -> usize {
     match a.kind {
         AttachmentKind::Image => {
@@ -279,9 +342,20 @@ pub fn push(list: &mut Vec<AttachmentInput>, a: AttachmentInput) -> Result<bool,
 }
 
 pub fn add(list: &mut Vec<AttachmentInput>, a: AttachmentInput) -> Result<bool, Refusal> {
-    if list.iter().any(|b| key(b) == key(&a)) {
-        return Ok(false);
+    match list.iter().any(|b| key(b) == key(&a)) {
+        true => Ok(false),
+        false => add_new(list, a),
     }
+}
+
+pub fn add_text(list: &mut Vec<AttachmentInput>, a: AttachmentInput) -> Result<bool, Refusal> {
+    match list.contains(&a) {
+        true => Ok(false),
+        false => add_new(list, a),
+    }
+}
+
+fn add_new(list: &mut Vec<AttachmentInput>, a: AttachmentInput) -> Result<bool, Refusal> {
     if list.len() >= MAX_ATTACHMENTS {
         return Err(Refusal::TooMany);
     }

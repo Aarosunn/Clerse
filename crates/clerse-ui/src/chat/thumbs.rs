@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
 use clerse_protocol::{AttachmentInput, AttachmentKind};
-use clerse_theme::components::{ChipMark, FileChip};
-use gpui::{Context, RenderImage, Task};
+use clerse_theme::components::{ChipMark, FileChip, TextPanel};
+use gpui::{Context, RenderImage, ScrollHandle, Task};
 
 use super::attach;
-use crate::app::workbench::{Source, Workbench};
+use crate::app::workbench::{BoxAt, Source, Workbench};
 
 pub(crate) const AT_ONCE: usize = 2;
 
@@ -34,7 +34,26 @@ impl Thumb {
     }
 }
 
+pub(crate) struct OpenText {
+    at: BoxAt,
+    file: AttachmentInput,
+    panel: TextPanel,
+}
+
 impl Workbench {
+    pub(crate) fn open_chip(&mut self, i: usize, cx: &mut Context<Self>) {
+        let was = self.open_text.take();
+        let at = self.box_now();
+        let file = (self.live_ref()).and_then(|l| l.model.attachments.get(i));
+        self.open_text = (file.filter(|file| was.is_none_or(|was| was.file != **file)))
+            .cloned()
+            .map(|file| {
+                let panel = TextPanel::new(attach::panel_text(&file.data), ScrollHandle::new());
+                OpenText { at, file, panel }
+            });
+        self.sync(cx);
+    }
+
     pub(crate) fn sync_chips(&mut self, cx: &mut Context<Self>) {
         let Source::Live(l) = &self.source else {
             return;
@@ -63,7 +82,18 @@ impl Workbench {
                 busy += 1;
             }
         }
-        self.controls.chips = self.chips_of(&l.model.attachments);
+        let mut chips = self.chips_of(&l.model.attachments);
+        let open = (self.open_text.as_ref())
+            .filter(|open| open.at == self.box_now())
+            .and_then(|open| {
+                let mut files = l.model.attachments.iter();
+                Some((files.position(|a| *a == open.file)?, open.panel.clone()))
+            });
+        match open {
+            Some((i, panel)) => chips[i].mark = ChipMark::File { open: Some(panel) },
+            None => self.open_text = None,
+        }
+        self.controls.chips = chips;
     }
 
     pub(crate) fn chips_of(&self, files: &[AttachmentInput]) -> Vec<FileChip> {
@@ -72,7 +102,7 @@ impl Workbench {
                 let thumb = self.thumbs.iter().find(|t| t.is_of(a));
                 ChipMark::Picture(thumb.and_then(|t| t.picture.clone()))
             }
-            _ => ChipMark::File,
+            _ => ChipMark::File { open: None },
         };
         (files.iter())
             .map(|a| FileChip {
@@ -89,7 +119,7 @@ impl Workbench {
             mark,
         };
         self.controls.chips = vec![
-            chip("notes.md", ChipMark::File),
+            chip("notes.md", ChipMark::File { open: None }),
             chip("a.png", ChipMark::Picture(picture(640, 360))),
             chip("tall.png", ChipMark::Picture(picture(200, 900))),
             chip("broken.png", ChipMark::Picture(None)),
