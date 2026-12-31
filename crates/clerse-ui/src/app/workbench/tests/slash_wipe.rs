@@ -633,6 +633,7 @@ fn a_wipe_that_sends_a_branch_off_the_canvas_says_both(cx: &mut TestAppContext) 
 fn the_branch_that_left_is_said_no_more_once_a_chat_comes(cx: &mut TestAppContext) {
     let (wb, cx, daemon) = family(cx);
     wipes_chat_1_and_branch_3_leaves(&wb, cx, &daemon);
+    assert_eq!(line_in(&wb, cx, 9), Some(format!("{WIPED}\n{BRANCH_LEFT}")));
     let node = cut(3, 9, false);
     tell(&wb, cx, Event::NodeUpdated { node });
     super::plus::stand(&wb, cx, &[(9, 0), (3, 1)]);
@@ -641,7 +642,13 @@ fn the_branch_that_left_is_said_no_more_once_a_chat_comes(cx: &mut TestAppContex
 
 #[gpui::test]
 fn a_wipe_says_nothing_of_a_chat_that_left_before_it(cx: &mut TestAppContext) {
-    for another_line_came in [true, false] {
+    let both = format!("{WIPED}\n{BRANCH_LEFT}");
+    for (another_line_came, a_branch_leaves, said) in [
+        (true, false, WIPED),
+        (false, false, WIPED),
+        (true, true, &both),
+        (false, true, &both),
+    ] {
         let (wb, cx, daemon) = family(cx);
         super::plus::stand(&wb, cx, &[(1, 0), (20, 1)]);
         let mut left = say(20, None, Role::User);
@@ -660,9 +667,12 @@ fn a_wipe_says_nothing_of_a_chat_that_left_before_it(cx: &mut TestAppContext) {
             on_model(&wb, cx, |m| m.status = "message copied".into());
         }
         select(&wb, cx, 2);
-        wipes_chat_1(&wb, cx, &daemon, (3, 9));
+        match a_branch_leaves {
+            true => wipes_chat_1_and_branch_3_leaves(&wb, cx, &daemon),
+            false => wipes_chat_1(&wb, cx, &daemon, (3, 9)),
+        };
         let line = line_in(&wb, cx, 9);
-        assert_eq!(line.as_deref(), Some(WIPED), "{another_line_came}");
+        assert_eq!(line.as_deref(), Some(said), "{another_line_came}");
     }
 }
 
