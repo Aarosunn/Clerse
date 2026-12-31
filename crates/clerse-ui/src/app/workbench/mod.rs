@@ -36,7 +36,7 @@ use crate::chat::window::{EventHandler, ThreadWindow, WinEvent};
 use crate::derive::{EMPTY_WIN, derive};
 use crate::state::elsewhere::Elsewhere;
 use crate::state::shells::ShellAnswer;
-use crate::state::{Mode, Model, View};
+use crate::state::{GUARD_LOOK_MS, Mode, Model, View};
 pub(crate) use about::{AboutEdit, AboutEnd};
 
 #[cfg(test)]
@@ -685,7 +685,7 @@ impl Workbench {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
-                    .timer(crate::chat::live::GUARD_LOOK)
+                    .timer(std::time::Duration::from_millis(GUARD_LOOK_MS))
                     .await;
                 let blocked = this.update(cx, |t, cx| {
                     t.guard_watched = t.live_mut().is_some_and(Live::watch_guard);
@@ -704,10 +704,11 @@ impl Workbench {
 
     fn guard_hears_keys_before_bindings(cx: &mut Context<Self>) -> gpui::Subscription {
         let wb = cx.entity().downgrade();
-        cx.intercept_keystrokes(move |_, _, cx| {
-            wb.update(cx, |t, _| {
+        cx.intercept_keystrokes(move |e, window, cx| {
+            wb.update(cx, |t, cx| {
+                let at_the_card = t.on_canvas() && !t.typing_or_modal(window, cx);
                 if let Some(l) = t.live_mut() {
-                    l.key_pressed();
+                    l.key_pressed(&e.keystroke, at_the_card);
                 }
             })
             .ok();
@@ -906,6 +907,9 @@ impl Render for Workbench {
                     t.space_held = false;
                 }
                 t.suppress_head_click = false;
+                if let Some(l) = t.live_mut() {
+                    l.guard.clicked();
+                }
                 if e.button == MouseButton::Left {
                     t.carry_home(cx);
                 }

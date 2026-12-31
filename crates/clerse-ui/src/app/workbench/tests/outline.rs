@@ -1,6 +1,7 @@
 use super::*;
 use crate::canvas::paint::intersects;
 use crate::canvas::section::Home;
+use crate::chat::window::SideHit;
 use crate::popups::radial::tests::open_left;
 use crate::state::side_windows::{SideKey, SideKind};
 use clerse_protocol::{
@@ -864,4 +865,304 @@ fn a_card_dropped_on_a_section_that_stands_aside_keeps_its_place(cx: &mut TestAp
     let ten = ten.expect("the card came in");
     assert!(ten.windows.iter().any(|w| w.cards.contains(&2)), "{ten:?}");
     assert_eq!(ten.x, home, "its own place is saved");
+}
+
+const AGENTS_OF_10: SideKey = SideKey {
+    kind: SideKind::Agents,
+    owner: 10,
+};
+const AGENT: i64 = 70;
+
+fn neighbour_with_agents(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = row_of_chats(cx);
+    wb.update(cx, |t, cx| {
+        let l = t.live_mut().unwrap();
+        let agents = json!([super::side::agent(AGENT, 11, "Reader")]);
+        let list = Call::AgentList { node_id: 10 };
+        l.model.on_response(&list, Ok(agents));
+        l.model.select(Some(11));
+        l.dirty = true;
+        cx.notify();
+    });
+    draw(cx);
+    wb.update(cx, |t, cx| t.open_side(AGENTS_OF_10, AGENT, cx));
+    frames(cx, 60);
+    chosen(&wb, cx, 1);
+    ten_left_of_one(&wb, cx);
+    (wb, cx)
+}
+
+fn ten_left_of_one(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let mut all: Vec<_> = l.sections.iter().map(|d| d.layout.clone()).collect();
+        all.retain(|s| s.root != 20);
+        let one = all.iter().find(|s| s.root == 1).unwrap().clone();
+        let ten = all.iter_mut().find(|s| s.root == 10).unwrap();
+        (ten.x, ten.y) = (one.x - ten.w - 94., one.y);
+        l.model.layout.as_mut().unwrap().sections = all;
+        l.dirty = true;
+    });
+    draw(cx);
+}
+
+fn wide_neighbour(
+    cx: &mut TestAppContext,
+    each: f32,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = row_of_chats(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let node = heads_branch(node(12, Some(11), Role::User));
+        l.model.apply(Event::NodeCreated { node });
+        let whole = f64::from(2. * each + 42.);
+        let mut wide = stored(10, -66. - whole);
+        wide.tree = Some(TileTree::Leaf(SectionTile::Branch(12)));
+        wide.w = whole;
+        wide.widths = [SectionTile::Chat, SectionTile::Branch(12)]
+            .map(|tile| TileWidth {
+                tile,
+                w: each.into(),
+            })
+            .into();
+        l.model.layout.as_mut().unwrap().sections = vec![stored(1, 0.), wide, stored(20, -4000.)];
+        l.dirty = true;
+    });
+    draw(cx);
+    chosen(&wb, cx, 1);
+    (wb, cx)
+}
+
+fn chosen(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) {
+    wb.update_in(cx, |t, w, cx| {
+        t.click_window(win, None, cx);
+        w.focus(&t.focus.clone(), cx);
+    });
+    frames(cx, 60);
+}
+
+fn looks_at(wb: &Entity<Workbench>, cx: &mut VisualTestContext, pan: (f32, f32), zoom: f32) {
+    wb.update(cx, |t, cx| {
+        t.glide = None;
+        t.camera_auto = false;
+        t.camera = crate::canvas::paint::Camera {
+            pan: point(pan.0, pan.1),
+            zoom,
+        };
+        cx.notify();
+    });
+    draw(cx);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Beside {
+    Nothing,
+    PopupThatGoesAlong,
+    PopupThatShuts,
+    PopupThatStays,
+}
+
+fn stands_aside(wb: &Entity<Workbench>, cx: &mut VisualTestContext, beside: Beside) {
+    let popup = match beside {
+        Beside::Nothing => return,
+        Beside::PopupThatGoesAlong => "views",
+        Beside::PopupThatShuts | Beside::PopupThatStays => "agents",
+    };
+    let home = rect_of(wb, cx, 10);
+    press_left_popup(wb, cx, popup);
+    frames(cx, 60);
+    let aside = rect_of(wb, cx, 10);
+    assert!(aside.x < home.x - 100., "{beside:?}: {aside:?} {home:?}");
+}
+
+fn shuts(wb: &Entity<Workbench>, cx: &mut VisualTestContext, beside: Beside) {
+    if beside == Beside::PopupThatShuts {
+        press_left_popup(wb, cx, "agents");
+        frames(cx, 2);
+    }
+}
+
+fn camera_at_rest(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> [f32; 3] {
+    frames(cx, 90);
+    wb.read_with(cx, |t, _| {
+        assert!(t.glide.is_none() && !t.sections_move);
+        [t.camera.pan.x, t.camera.pan.y, t.camera.zoom]
+    })
+}
+
+fn same_camera(got: [f32; 3], want: [f32; 3], why: &str) {
+    let near = got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1.);
+    assert!(near, "{why}: {got:?}, not {want:?}");
+}
+
+fn in_sight(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId, why: &str) {
+    let r = rect_of(wb, cx, win);
+    wb.read_with(cx, |t, _| {
+        let c = t.last_canvas.unwrap();
+        let cam = t.drawn_camera();
+        let (left, right) = (
+            cam.pan.x + r.x * cam.zoom,
+            cam.pan.x + (r.x + r.w) * cam.zoom,
+        );
+        assert!(
+            left >= c.x && right <= c.x + c.w,
+            "{why}: {left} to {right} in {c:?}"
+        );
+    });
+}
+
+fn picked_in_the_switcher(cx: &mut TestAppContext, each: f32, beside: Beside) -> [f32; 3] {
+    let (wb, cx) = wide_neighbour(cx, each);
+    stands_aside(&wb, cx, beside);
+    looks_at(&wb, cx, (900., 100.), 1.);
+    shuts(&wb, cx, beside);
+    wb.update(cx, |t, cx| {
+        let rows = crate::app::switcher::rows(&t.scene);
+        t.switcher = rows.iter().position(|r| r.win == 10);
+        assert!(t.switcher.is_some(), "{rows:?}");
+        cx.notify();
+    });
+    cx.simulate_keystrokes("enter");
+    let camera = camera_at_rest(&wb, cx);
+    in_sight(&wb, cx, 10, &format!("{each} {beside:?}"));
+    camera
+}
+
+#[gpui::test]
+fn a_fit_of_a_wide_section_goes_where_its_chat_will_stand(cx: &mut TestAppContext) {
+    let want = picked_in_the_switcher(cx, 1000., Beside::Nothing);
+    for beside in [Beside::PopupThatGoesAlong, Beside::PopupThatShuts] {
+        let got = picked_in_the_switcher(cx, 1000., beside);
+        same_camera(got, want, &format!("{beside:?}"));
+    }
+}
+
+#[gpui::test]
+fn a_fit_shows_the_chat_that_goes_on_standing_aside(cx: &mut TestAppContext) {
+    for each in [1000., 600.] {
+        picked_in_the_switcher(cx, each, Beside::PopupThatStays);
+    }
+}
+
+fn asked_for_by_its_agent(cx: &mut TestAppContext, hit: SideHit, beside: Beside) -> [f32; 3] {
+    let (wb, cx) = neighbour_with_agents(cx);
+    stands_aside(&wb, cx, beside);
+    looks_at(&wb, cx, (5000., 100.), 1.);
+    shuts(&wb, cx, beside);
+    let agents = crate::chat::side::side_win(SideKind::Agents, AGENT);
+    let shown = match hit {
+        SideHit::Owner => 10,
+        _ => agents,
+    };
+    wb.update(cx, |t, cx| t.side_event(agents, hit, cx));
+    let camera = camera_at_rest(&wb, cx);
+    in_sight(&wb, cx, shown, &format!("{beside:?}"));
+    camera
+}
+
+#[gpui::test]
+fn the_buttons_of_an_agents_window_go_where_it_will_stand(cx: &mut TestAppContext) {
+    for hit in [SideHit::Fit, SideHit::Owner] {
+        let want = asked_for_by_its_agent(cx, hit, Beside::Nothing);
+        for beside in [Beside::PopupThatGoesAlong, Beside::PopupThatShuts] {
+            let got = asked_for_by_its_agent(cx, hit, beside);
+            same_camera(got, want, &format!("{hit:?} {beside:?}"));
+        }
+        asked_for_by_its_agent(cx, hit, Beside::PopupThatStays);
+    }
+}
+
+fn card_asked_for(cx: &mut TestAppContext, beside: Beside) -> [f32; 3] {
+    let (wb, cx) = super::abroad::open_two(true, cx);
+    ten_left_of_one(&wb, cx);
+    stands_aside(&wb, cx, beside);
+    looks_at(&wb, cx, (900., 100.), 0.7);
+    shuts(&wb, cx, beside);
+    wb.update(cx, |t, cx| t.open_view(1, cx));
+    let camera = camera_at_rest(&wb, cx);
+    let card = crate::viewer::view_win(1);
+    in_sight(&wb, cx, card, &format!("{beside:?}"));
+    camera
+}
+
+#[gpui::test]
+fn a_card_of_a_section_that_slides_home_is_shown_where_it_will_stand(cx: &mut TestAppContext) {
+    let want = card_asked_for(cx, Beside::Nothing);
+    let got = card_asked_for(cx, Beside::PopupThatShuts);
+    same_camera(got, want, "the popup shuts");
+    card_asked_for(cx, Beside::PopupThatStays);
+}
+
+fn card_asked_for_beside_a_btw(cx: &mut TestAppContext, views_before: bool) -> [f32; 3] {
+    let (wb, cx) = super::abroad::open_two(true, cx);
+    ten_left_of_one(&wb, cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let mut all: Vec<_> = l.sections.iter().map(|d| d.layout.clone()).collect();
+        let one = all.iter().find(|s| s.root == 1).unwrap().y;
+        let ten = all.iter_mut().find(|s| s.root == 10).unwrap();
+        ten.y = one - ten.h + 150.;
+        l.model.layout.as_mut().unwrap().sections = all;
+        l.dirty = true;
+    });
+    draw(cx);
+    let home = rect_of(&wb, cx, 10).x;
+    if views_before {
+        press_left_popup(&wb, cx, "views");
+        frames(cx, 60);
+        assert!(rect_of(&wb, cx, 10).x < home - 100.);
+    }
+    press_left_popup(&wb, cx, "btw question");
+    frames(cx, if views_before { 2 } else { 60 });
+    looks_at(&wb, cx, (900., 100.), 0.7);
+    let beside = wb.read_with(cx, |t, _| t.room.holders.len());
+    assert_eq!(beside, 1 + usize::from(views_before), "one is closing");
+    wb.update(cx, |t, cx| t.open_view(1, cx));
+    let camera = camera_at_rest(&wb, cx);
+    assert_eq!(rect_of(&wb, cx, 10).x, home, "the btw leaves it alone");
+    camera
+}
+
+#[gpui::test]
+fn a_popup_that_makes_way_for_another_does_not_hold_the_camera(cx: &mut TestAppContext) {
+    let want = card_asked_for_beside_a_btw(cx, false);
+    let got = card_asked_for_beside_a_btw(cx, true);
+    same_camera(got, want, "Views makes way for a btw");
+}
+
+fn key_for_a_hidden_card(cx: &mut TestAppContext, zoom: f32, beside: Beside) -> [f32; 3] {
+    let (wb, cx) = row_of_chats(cx);
+    let mut ask = permission("q", 1);
+    ask.node_id = 11;
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::ControlRequest(ask))),
+    );
+    chosen(&wb, cx, 10);
+    let home = rect_of(&wb, cx, 10);
+    stands_aside(&wb, cx, beside);
+    let left = 64. - 0.3 * home.w * zoom;
+    looks_at(&wb, cx, (left - home.x * zoom, -300. * (zoom - 1.)), zoom);
+    frames(cx, 40);
+    shuts(&wb, cx, beside);
+    cx.simulate_keystrokes("y");
+    let said = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert!(said.contains("out of sight"), "{zoom} {beside:?}: {said}");
+    let camera = camera_at_rest(&wb, cx);
+    let button = super::requests::decision_of(&wb, cx, "q", "y");
+    let button = cx.debug_bounds(button).expect("the card is drawn");
+    let (left, right) = (f32::from(button.left()), f32::from(button.right()));
+    assert!(left > 64. && right < 1582., "{zoom} {beside:?}: {button:?}");
+    camera
+}
+
+#[gpui::test]
+fn a_key_shows_the_waiting_card_where_it_will_stand(cx: &mut TestAppContext) {
+    for zoom in [1., 1.8] {
+        let want = key_for_a_hidden_card(cx, zoom, Beside::Nothing);
+        let got = key_for_a_hidden_card(cx, zoom, Beside::PopupThatShuts);
+        same_camera(got, want, &format!("zoom {zoom}"));
+        key_for_a_hidden_card(cx, zoom, Beside::PopupThatStays);
+    }
 }
