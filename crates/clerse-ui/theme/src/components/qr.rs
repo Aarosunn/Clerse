@@ -12,7 +12,6 @@ struct Run {
     cells: Range<i32>,
 }
 
-/// Without `Debug`: whoever has the link may find the way into the chat (ADR 0051).
 #[derive(PartialEq, Eq)]
 pub struct Qr {
     side: i32,

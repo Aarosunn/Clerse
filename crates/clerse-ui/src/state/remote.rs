@@ -5,7 +5,6 @@ use serde_json::Value;
 
 use super::{LeftPopup, Model, sentence};
 
-/// By window head, as the daemon names it (ADR 0051). The link is only here, in memory.
 #[derive(Default)]
 pub(super) struct Remotes {
     stands: HashMap<NodeId, RemoteControl>,
