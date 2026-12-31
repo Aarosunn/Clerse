@@ -41,7 +41,7 @@ A program starts only where glibc is at least as new as the one it needs, and wh
 dev/packaging/needs.sh --at-most 2.35 .target/release/clerse .target/release/clerse-daemon
 ```
 
-It says for each program which glibc it needs. It exits with 1 when that is newer than 2.35 or when the program links a library that the script does not list, and with 2 when it cannot check. A build on a system with a newer glibc may well be refused. A build on Ubuntu 24.04 was not tried.
+It says for each program which glibc it needs. It exits with 1 when that is newer than 2.35 or when the program links a library that the script does not list, and with 2 when it cannot check. A build on a system with a newer glibc may well be refused. A release build in an Ubuntu 24.04 container passed in December 2026. On a system with a glibc older than 2.39 such a build starts with a warning of the loader on stderr (`weak version 'GLIBC_2.39' not found`) and runs.
 
 The list is `ALLOWED_LIBS` in the script. The app also loads `libvulkan.so.1` and `libwayland-client.so.0` while it runs, so the script does not see these two. The packages for the list and for them, on x86_64, as the package managers named them in December 2026:
 
