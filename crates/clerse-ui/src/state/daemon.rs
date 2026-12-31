@@ -839,8 +839,8 @@ impl Model {
         if matches!(call, Call::CanvasGet { .. }) {
             self.read_for_wipe(call);
         }
-        if result.is_err() && matches!(call, Call::WipeList {}) {
-            self.wipes_tell_nothing();
+        if result.is_err() && matches!(call, Call::WipeList {}) && self.wipes_tell_nothing() {
+            return vec![];
         }
         if let Err(e) = &result
             && self.wipe_refused(call, e)
@@ -1512,10 +1512,8 @@ impl Model {
             Call::WipeList {} => {
                 match parse(value) {
                     Some(all) => self.wipes_listed(all),
-                    None => {
-                        self.wipes_tell_nothing();
-                        self.unread(call);
-                    }
+                    None if self.wipes_tell_nothing() => {}
+                    None => self.unread(call),
                 }
                 vec![]
             }
@@ -1981,7 +1979,8 @@ impl Model {
             Event::ContextUsage { .. }
             | Event::SavedPromptsUpdated { .. }
             | Event::ChatInboxUpdated { .. }
-            | Event::SchedulesUpdated { .. } => {}
+            | Event::SchedulesUpdated { .. }
+            | Event::ChatRemoteControlUpdated { .. } => {}
             Event::ChatReposUpdated { chat } => self.repos_changed(chat),
             Event::CanvasChatsUpdated { canvas } => {
                 self.ask_for_unknown_chats(&canvas);

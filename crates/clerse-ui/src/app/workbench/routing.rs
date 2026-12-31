@@ -376,8 +376,12 @@ impl Workbench {
             elsewhere = false;
         }
         let popover = self.controls.open.is_some();
+        let to_box = |l: &mut Live| std::mem::take(&mut l.model.keys_to_box);
+        if self.live_mut().is_some_and(to_box) {
+            elsewhere = false;
+            self.unselect_views(cx);
+        }
         let Some(l) = self.live_mut() else { return };
-        elsewhere &= !std::mem::take(&mut l.model.keys_to_box);
         if let Some(text) = l.model.clipboard.take() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }

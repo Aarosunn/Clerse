@@ -3,7 +3,7 @@ use crate::data::store::{About, NewMessage, Runs, Silence, Step, now_ms};
 use crate::errors::internal;
 use crate::features::{inbox, mode, shells, spawned};
 use crate::in_time::{InOrder, LockOrder, in_order, in_place, lock};
-use clerse_protocol::{AgentId, MessageId, NodeId, RpcError, ShellId};
+use clerse_protocol::{AgentId, NodeId, RpcError, ShellId};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -257,25 +257,14 @@ pub(crate) fn is_owed(
     inbox::is_current(app, head, by)
 }
 
-pub(crate) fn of_commands_on(
+pub(crate) fn is_silent_on(
     app: &App,
-    head: NodeId,
     line: &[Step],
-) -> Result<Vec<(MessageId, String)>, RpcError> {
-    let mut owed = vec![];
-    for (id, about) in app.store.waiting_notes(head).map_err(internal)? {
-        let About::Quiet(runs @ Runs::Command(_), silence) = about else {
-            continue;
-        };
-        let by = started_by(app, runs)?;
-        if line.iter().any(|step| Some(step.id) == by)
-            && is_silent(app, runs, silence)
-            && let Some((note, _)) = app.store.message(id).map_err(internal)?
-        {
-            owed.push((id, note.text));
-        }
-    }
-    Ok(owed)
+    runs: Runs,
+    silence: Silence,
+) -> Result<bool, RpcError> {
+    let by = started_by(app, runs)?;
+    Ok(line.iter().any(|step| Some(step.id) == by) && is_silent(app, runs, silence))
 }
 
 #[cfg(test)]

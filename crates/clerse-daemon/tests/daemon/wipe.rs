@@ -476,8 +476,12 @@ async fn an_old_layout_does_not_bring_the_wiped_chat_back() {
 #[tokio::test]
 async fn a_message_that_waits_in_a_wiped_chat_is_sent_only_after_undo() {
     let mut w = world().await;
+    let pause = "INSERT OR REPLACE INTO inboxes (window_head, paused) VALUES (?1, 'stopped')";
+    w.env.db().insert(pause, [w.chat]);
     from_another_chat(&w.env, w.chat, "ship it");
     let (wipe, _) = wipe(&mut w.c, w.chat).await;
+    let go_on = "UPDATE inboxes SET paused = NULL WHERE window_head = ?1";
+    assert_eq!(w.env.db().change(go_on, [w.chat]), 1);
     let other = w.c.new_chat(w.pid).await;
     w.c.turn(other, "something else").await;
     w.c.parked().await;

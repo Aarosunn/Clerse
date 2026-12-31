@@ -1,10 +1,10 @@
 use crate::App;
-use crate::data::store::{About, NewMessage, Taken};
+use crate::data::store::{About, NewMessage, Step, Taken};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start::{check_model, check_prompt, not_hidden};
 use crate::features::agents::refuse_agents_chat;
 use crate::features::attachments::checked;
-use crate::features::{mode, quiet, shells, spawned};
+use crate::features::{mode, quiet, same_folder, shells, spawned};
 use clerse_protocol::{
     AttachmentInput, ChatInbox, ChatMessage, Event, MessageId, Node, NodeId, NodeStatus, Pause,
     RpcError, TurnOptions, Writer, WrittenBy,
@@ -328,6 +328,26 @@ pub(crate) fn lost_notes(app: &App, heads: &[NodeId]) {
             notes_changed(app, head);
         }
     }
+}
+
+pub(crate) fn notes_along(
+    app: &App,
+    head: NodeId,
+    line: &[Step],
+) -> Result<Vec<(MessageId, String)>, RpcError> {
+    let mut along = vec![];
+    let notes = app.store.waiting_notes(head).map_err(internal)?;
+    for (id, about) in notes.into_iter().filter(|(_, about)| about.goes_along()) {
+        let is_true = match about {
+            About::Quiet(runs, silence) => quiet::is_silent_on(app, line, runs, silence)?,
+            About::SameFolder(other, _) => same_folder::is_there(app, other)?,
+            About::HelperDone(_) | About::CommandDone(_) => true,
+        };
+        if is_true && let Some((note, _)) = app.store.message(id).map_err(internal)? {
+            along.push((id, note.text));
+        }
+    }
+    Ok(along)
 }
 
 fn notes_not_owed(app: &App, head: NodeId) -> Result<Vec<MessageId>, RpcError> {

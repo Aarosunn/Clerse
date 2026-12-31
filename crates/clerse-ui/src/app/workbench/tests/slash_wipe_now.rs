@@ -122,6 +122,7 @@ fn at(node: NodeId, what: What) -> Unsent {
         project: Some(Made { id: 1, at: 0 }),
         node: Some(Made { id: node, at: 0 }),
         what,
+        wiped: None,
     }
 }
 

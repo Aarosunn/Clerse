@@ -225,6 +225,7 @@ impl Model {
             | Event::SavedPromptsUpdated { .. }
             | Event::ChatInboxUpdated { .. }
             | Event::SchedulesUpdated { .. }
+            | Event::ChatRemoteControlUpdated { .. }
             | Event::CanvasChatsUpdated { .. } => Some(vec![]),
             Event::NodeDeleted { .. }
             | Event::ChatCleared { .. }

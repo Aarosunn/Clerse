@@ -7,6 +7,7 @@ use crate::control::permissions::{self, Asks, Decided};
 use crate::data::store::DbResult;
 use crate::drivers::event::{AgentLine, DriverEvent, Woke};
 use crate::drivers::process::Life;
+use crate::drivers::remote::Remote;
 use crate::drivers::{self, AnySession, Purpose, Question, Setup, Stop, Users, process};
 use crate::errors::internal;
 use crate::execution::start::{NoPlace, OwnPlace, own_place, start_own_turn};
@@ -17,7 +18,8 @@ use crate::features::agents::TurnAgents;
 use crate::features::shells::{Busy, Running};
 use crate::features::{chat, commands, mode, reports, session_line, usage};
 use clerse_protocol::{
-    AgentStatus, EndReason, ErrorCode, Event, NodeId, PermissionMode, ProjectId, RpcError,
+    AgentStatus, EndReason, ErrorCode, Event, NodeId, PermissionMode, ProjectId, RemoteControl,
+    RpcError,
 };
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -58,6 +60,7 @@ struct Idle {
     questions: mpsc::UnboundedSender<Question>,
     stop: Arc<Notify>,
     stopping: Arc<AtomicBool>,
+    remote: Option<Remote>,
 }
 
 impl Idle {
@@ -65,6 +68,14 @@ impl Idle {
         !self.busy.is()
             && !self.agents.load(Ordering::Relaxed)
             && !self.owes_turn.load(Ordering::Relaxed)
+    }
+
+    fn is_remote_on(&self) -> bool {
+        self.remote.as_ref().is_some_and(Remote::is_on)
+    }
+
+    fn is_reached_by(&self, remote: &Remote) -> bool {
+        self.remote.as_ref().is_some_and(|its| its.is_same(remote))
     }
 
     fn end(self) {
@@ -204,7 +215,8 @@ impl Pool {
         let entry = {
             let idle = &mut app.live.rest().idle;
             let i = idle.iter().position(|p| {
-                let may = (own || p.rests()) && !p.stopping.load(Ordering::Relaxed);
+                let may =
+                    (own || p.rests() && !p.is_remote_on()) && !p.stopping.load(Ordering::Relaxed);
                 p.tip == tip && may && !p.retired && drivers::fits(&p.setup, wanted)
             })?;
             idle.remove(i)
@@ -331,6 +343,22 @@ impl Pool {
         gone.into_iter().for_each(Idle::end);
     }
 
+    pub(crate) fn end_remote(&self, remote: &Remote) {
+        let reached = (self.rest().idle.iter())
+            .find(|p| p.is_reached_by(remote))
+            .map(|p| p.id);
+        if let Some(id) = reached {
+            self.expire(id);
+        }
+    }
+
+    pub(crate) fn ends_once_it_rests(&self, remote: &Remote) -> bool {
+        let rest = self.rest();
+        rest.idle
+            .iter()
+            .any(|p| p.retired && p.is_reached_by(remote))
+    }
+
     pub(crate) fn end_resting(&self, gone: impl Fn(NodeId) -> bool) -> bool {
         self.end_those_resting(|p| gone(p.tip))
     }
@@ -396,7 +424,7 @@ fn idle_processes(idle: &[Idle]) -> Vec<IdleProcess> {
     all.retain(|a| {
         let mut parked = idle.iter().filter(|p| a.sessions.contains(&p.id));
         let all_parked = |u: &Users| u.sessions(a.sessions.len()) <= a.sessions.len();
-        parked.all(|p| p.rests() && p.users.as_ref().is_none_or(all_parked))
+        parked.all(|p| p.rests() && !p.is_remote_on() && p.users.as_ref().is_none_or(all_parked))
     });
     all.reverse();
     all
@@ -521,6 +549,7 @@ pub(super) fn park_until(
             questions,
             stop: stop.clone(),
             stopping: stopping.clone(),
+            remote: live.session.remote().cloned(),
         });
         app.spawn(watch(
             app.clone(),
@@ -576,6 +605,10 @@ async fn watch(
     let mut ends_by = None;
     let mut agents_by = None;
     let mut worked = false;
+    let remote = live.session.remote().cloned();
+    let remote = remote.unwrap_or_else(|| Remote::without_process(RemoteControl::Off));
+    let mut remote_changes = remote.changes();
+    let mut was_on = remote.is_on();
     if let Some(at) = store_at {
         loop {
             tokio::select! {
@@ -629,6 +662,14 @@ async fn watch(
             app.live.trim(&app);
         }
         worked = works;
+        let is_on = remote.is_on();
+        if was_on && !is_on {
+            idle_since = Instant::now();
+            timer.as_mut().reset(idle_since + *limit.borrow());
+            app.live.used_until_now(id);
+            app.live.trim(&app);
+        }
+        was_on = is_on;
         if let Some(woke) = live.woken.take() {
             match own_place(&app, &whose, apart) {
                 Ok(place) if app.live.remove(id) => {
@@ -695,7 +736,8 @@ async fn watch(
             Ok(()) = limit.changed() => {
                 timer.as_mut().reset(idle_since + *limit.borrow_and_update());
             }
-            _ = &mut timer, if !works => break,
+            _ = &mut timer, if !works && !is_on => break,
+            Ok(()) = remote_changes.changed() => {}
             Some(question) = to_ask.recv() => session.ask(question),
             task = running.stop_asked() => session.stop_task(&task),
             decided = asks.decided() => tell_decided(&app, decided, agents, session),

@@ -2553,3 +2553,18 @@ async fn a_message_does_not_go_without_the_rules_and_the_next_one_brings_them() 
     let heard = [kind.clone(), kind, "a message".into()];
     assert_eq!(chat.heard(), heard);
 }
+
+#[tokio::test]
+async fn remote_control_is_refused_for_it_is_claude_codes_own() {
+    let mut chat = chat(&script(&[START, SAYS_PINEAPPLE])).await;
+    let reply = chat.start().await;
+    chat.c.finished(reply).await;
+    let on = json!({"node_id": reply, "enabled": true});
+    let refused = chat.c.try_ask("chat.remote_control", on).await;
+    let (code, why) = refused.unwrap_err();
+    assert_eq!(code, "bad_request");
+    assert!(why.contains("only a chat with Claude has it"), "{why}");
+    let of = json!({"node_id": reply});
+    let state = chat.c.ask("chat.get_remote_control", of).await;
+    assert_eq!(state["remote_control"], json!({"state": "off"}));
+}

@@ -94,6 +94,7 @@ pub(crate) struct App {
     pub(crate) shells: features::shells::Shells,
     pub(crate) agents_running: Arc<AtomicU32>,
     pub(crate) quiet: features::quiet::Quiet,
+    pub(crate) remotes: features::remote::Remotes,
     pub(crate) folder_files: features::folder::Known,
     pub(crate) folder_paths: in_time::Late,
     pub(crate) changing: features::changed::Running,
@@ -203,7 +204,7 @@ impl App {
             msg.from_agent = node.content.agent_id;
         }
         let event = &msg.event;
-        // Text deltas are not logged (ADR 0021).
+        // Text deltas (ADR 0021) and the link of remote control (ADR 0051) are not logged.
         if !matches!(
             event,
             Event::AssistantDelta { .. }
@@ -211,6 +212,7 @@ impl App {
                 | Event::ToolComing { .. }
                 | Event::ToolOutput { .. }
                 | Event::AsideDelta { .. }
+                | Event::ChatRemoteControlUpdated { .. }
         ) {
             self.log_event(event);
             self.worked.notify_one();
@@ -699,6 +701,7 @@ impl App {
             shells: Default::default(),
             agents_running: Default::default(),
             quiet: Default::default(),
+            remotes: Default::default(),
             folder_files: Default::default(),
             folder_paths: Default::default(),
             changing: Default::default(),

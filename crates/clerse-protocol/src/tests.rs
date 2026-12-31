@@ -2655,6 +2655,45 @@ fn the_attachment_limits_are_the_ones_protocol_md_names() {
 }
 
 #[test]
+fn what_protocol_md_calls_unbuilt_does_not_exist() {
+    let doc = include_str!("../../../docs/spec/PROTOCOL.md");
+    let (_, rest) = doc
+        .split_once("\n## Designed, not built\n")
+        .expect("PROTOCOL.md keeps its section \"Designed, not built\", also when it is empty");
+    let section = rest.split("\n## ").next().unwrap();
+    let names = |cell: &'static str| cell.split('`').skip(1).step_by(2);
+    let methods = section
+        .lines()
+        .filter_map(|line| line.strip_prefix('|')?.split('|').next())
+        .flat_map(names)
+        .map(|name| {
+            let call = json!({"id": 1, "method": name, "params": {}});
+            (name, serde_json::from_value::<Request>(call).err())
+        });
+    let events = section
+        .lines()
+        .filter_map(|line| line.strip_prefix("Events:"))
+        .flat_map(names)
+        .map(|name| {
+            let event = json!({ "event": name });
+            (name, serde_json::from_value::<Event>(event).err())
+        });
+    let built: Vec<_> = methods
+        .chain(events)
+        .filter(|(_, error)| {
+            !error
+                .as_ref()
+                .is_some_and(|e| e.to_string().starts_with("unknown variant"))
+        })
+        .map(|(name, _)| name)
+        .collect();
+    assert!(
+        built.is_empty(),
+        "PROTOCOL.md calls these \"Designed, not built\", but they exist; move each into the tables below: {built:?}"
+    );
+}
+
+#[test]
 fn the_repos_of_a_chat_round_trip() {
     let of = json!({"node_id": 7, "path": "/a"});
     let (node_id, path) = (7, "/a".to_owned());
@@ -2749,4 +2788,76 @@ fn a_record_says_since_when_it_is_quiet_and_an_older_one_is_read_without_that() 
     let now: Shell = serde_json::from_value(quiet(shell.clone())).unwrap();
     assert_eq!(now.quiet_since, Some(2000));
     assert_eq!(serde_json::to_value(&now).unwrap(), quiet(shell));
+}
+
+#[test]
+fn remote_control_goes_over_the_wire_and_a_newer_state_is_read_as_unknown() {
+    let on = json!({"id": 1, "method": "chat.remote_control",
+        "params": {"node_id": 7, "enabled": true}});
+    let call = Call::ChatRemoteControl {
+        node_id: 7,
+        enabled: true,
+    };
+    assert_eq!(parse(on.clone()).call, call);
+    assert_eq!(serde_json::to_value(parse(on.clone())).unwrap(), on);
+    let get = json!({"id": 2, "method": "chat.get_remote_control", "params": {"node_id": 7}});
+    assert_eq!(
+        parse(get.clone()).call,
+        Call::ChatGetRemoteControl { node_id: 7 }
+    );
+    assert_eq!(serde_json::to_value(parse(get.clone())).unwrap(), get);
+
+    let connected = RemoteControl::Connected {
+        url: "https://claude.ai/code/x".into(),
+    };
+    let lost = |for_good| RemoteControl::Lost {
+        reason: "no network".into(),
+        for_good,
+    };
+    let failed = RemoteControl::Failed {
+        reason: "no answer".into(),
+    };
+    for (state, is_on, wire) in [
+        (RemoteControl::Off, false, json!({"state": "off"})),
+        (
+            RemoteControl::Connecting,
+            true,
+            json!({"state": "connecting"}),
+        ),
+        (
+            connected,
+            true,
+            json!({"state": "connected", "url": "https://claude.ai/code/x"}),
+        ),
+        (
+            lost(false),
+            true,
+            json!({"state": "lost", "reason": "no network", "for_good": false}),
+        ),
+        (
+            lost(true),
+            false,
+            json!({"state": "lost", "reason": "no network", "for_good": true}),
+        ),
+        (
+            failed,
+            false,
+            json!({"state": "failed", "reason": "no answer"}),
+        ),
+    ] {
+        assert_eq!(state.is_on(), is_on, "{wire}");
+        let chat = json!({"node_id": 7, "remote_control": wire});
+        let event = Event::ChatRemoteControlUpdated {
+            chat: ChatRemoteControl {
+                node_id: 7,
+                remote_control: state,
+            },
+        };
+        let wire = json!({"event": "chat_remote_control_updated", "chat": chat});
+        assert_eq!(serde_json::to_value(&event).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Event>(wire).unwrap(), event);
+    }
+    let newer: RemoteControl =
+        serde_json::from_value(json!({"state": "paused", "since": 5})).unwrap();
+    assert_eq!((newer.is_on(), newer), (false, RemoteControl::Unknown));
 }

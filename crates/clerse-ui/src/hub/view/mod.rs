@@ -12,7 +12,6 @@ use gpui::{
 };
 use std::time::{Duration, Instant};
 
-mod bulge;
 pub mod home;
 pub mod settings;
 pub mod shell;

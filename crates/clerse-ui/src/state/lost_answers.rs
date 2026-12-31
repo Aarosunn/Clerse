@@ -146,6 +146,7 @@ impl Model {
                 project: Some(project),
                 node: Some(node),
                 what,
+                wiped: None,
             }),
             None => (self.returned).push((lost.asked.node_id, lost.words.into())),
         }
