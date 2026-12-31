@@ -312,6 +312,7 @@ impl Workbench {
                     hang: ui::Hang::Around(at.y),
                     reach: reach.clone(),
                 },
+                closing,
             });
             out.push(
                 gpui::div()
