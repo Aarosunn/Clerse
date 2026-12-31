@@ -1,9 +1,13 @@
 use super::wipe::{Came, Wipe};
 use super::*;
 use crate::canvas::scene::WinId;
-use clerse_protocol::{ErasedNow, WipeId};
+use clerse_protocol::{ErasedNow, SessionStays, WhyStays, WipeId};
 
 const SESSION_CAN_STAY: &str = "erased, but a session file with its words can still be on the disk";
+const NEEDED: &str = "erased, but its session file stays: another chat or branch still needs it";
+const TRASH_ON_OTHER_DISK: &str =
+    "erased, but its session file stays: the trash is on another disk";
+const IN_USE: &str = "erased, but its session file stays: it is still in use";
 const TRACES: &str = "erased, but traces of it can stay on the disk until Clerse has cleaned up";
 const NOTHING_LEFT: &str =
     "erased, no undo: cards, branches, the trash and copies elsewhere can still hold its words";
@@ -20,7 +24,6 @@ pub(crate) struct Parts {
     cards: HashSet<ViewId>,
     asides: HashSet<AsideId>,
     wipes_before: HashMap<WipeId, NodeId>,
-    sessions_of_other_clis: u32,
     ran_on: BTreeSet<Driver>,
     is_branch: bool,
 }
@@ -157,13 +160,33 @@ impl Parts {
     }
 
     fn line_of(&self, told: Option<ErasedNow>) -> String {
-        let own_stays = |e: ErasedNow| e.sessions_left > self.sessions_of_other_clis;
-        self.line(match told {
-            Some(e) if own_stays(e) => SESSION_CAN_STAY,
-            Some(e) if e.log_emptied && e.old_words_gone => NOTHING_LEFT,
+        let stays = told.as_ref().and_then(own_session_stays);
+        self.line(match (&stays, told) {
+            (Some(stays), _) => stays,
+            (None, Some(e)) if e.log_emptied && e.old_words_gone => NOTHING_LEFT,
             _ => TRACES,
         })
     }
+}
+
+fn own_session_stays(told: &ErasedNow) -> Option<String> {
+    let is_own = |s: &&SessionStays| s.why != WhyStays::OtherCli;
+    let own = told.stays.iter().filter(is_own);
+    let of_other_clis = told.stays.len() - own.clone().count();
+    if told.sessions_left as usize <= of_other_clis {
+        return None;
+    }
+    let told_of = own.min_by_key(|s| (s.tried_again, s.why));
+    let line = match told_of.map(|s| s.why) {
+        Some(WhyStays::Needed) => NEEDED,
+        Some(WhyStays::TrashOnOtherDisk) => TRASH_ON_OTHER_DISK,
+        Some(WhyStays::InUse) => IN_USE,
+        Some(WhyStays::OtherCli | WhyStays::Other) | None => SESSION_CAN_STAY,
+    };
+    Some(match told_of.is_some_and(|s| s.tried_again) {
+        true => format!("{line}; Clerse tries again every hour"),
+        false => line.into(),
+    })
 }
 
 impl Check {
@@ -209,12 +232,8 @@ impl Model {
         let asides = || self.asides.iter().filter(|a| of_own(a.node_id));
         let ran = own()
             .filter(|n| n.role == Role::Assistant)
-            .map(|n| (n.account_id, n.claude_session_id.as_deref()));
-        let asked = asides().map(|a| (a.account_id, None));
-        let ran: HashSet<(AccountId, Option<&str>)> = ran.chain(asked).collect();
-        let of_other_clis = |(account, session): &&(AccountId, Option<&str>)| {
-            session.is_some() && cli(*account) != Driver::Claude
-        };
+            .map(|n| n.account_id);
+        let asked = asides().map(|a| a.account_id);
         let (cards, asides) = self.things_of(&made);
         Parts {
             project,
@@ -227,8 +246,7 @@ impl Model {
             cards,
             asides,
             wipes_before: self.wipes_that_left(|heir| made.contains_key(&heir)),
-            sessions_of_other_clis: ran.iter().filter(of_other_clis).count() as u32,
-            ran_on: ran.iter().map(|(account, _)| cli(*account)).collect(),
+            ran_on: ran.chain(asked).map(cli).collect(),
             is_branch: self.any_node(head).is_some_and(Node::is_branch),
             made,
         }

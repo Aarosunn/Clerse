@@ -8,6 +8,7 @@ license.workspace = true
 sha2 = "0.11"
 
 [dev-dependencies]
+clerse-shells = { path = "../clerse-shells" }
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 
 [lints]

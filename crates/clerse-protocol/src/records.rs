@@ -96,7 +96,7 @@ pub struct SessionElsewhere {
     pub open: bool,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Wiped {
     pub wipe_id: WipeId,
     pub heir_id: NodeId,
@@ -104,12 +104,31 @@ pub struct Wiped {
     pub erased: Option<ErasedNow>,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct ErasedNow {
     pub log_emptied: bool,
     pub old_words_gone: bool,
     pub sessions_trashed: u32,
     pub sessions_left: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stays: Vec<SessionStays>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionStays {
+    pub why: WhyStays,
+    pub tried_again: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum WhyStays {
+    Needed,
+    TrashOnOtherDisk,
+    InUse,
+    OtherCli,
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -524,6 +543,8 @@ pub enum AttachmentKind {
     #[serde(other)]
     Unknown,
 }
+
+pub const NOTE_OF_CLERSE: &str = "A note from Clerse";
 
 /// What a client sends with `turn.send`. `data` is standard padded base64 for `image`, UTF-8 text
 /// for every other kind. The client reads the bytes itself; the daemon never opens a user path.
