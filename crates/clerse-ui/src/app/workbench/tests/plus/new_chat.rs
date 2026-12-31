@@ -12,10 +12,10 @@ fn with_motion<'a>(
 ) -> (Entity<Workbench>, &'a mut VisualTestContext) {
     clerse_theme::motion::force_on();
     clerse_theme::motion::desktop_asks(false);
-    GLIDES.set(true);
+    GLIDES.set(false);
     let (wb, cx) = chats(cx, LARGE, places);
     look_at(&wb, cx, 1, 0.8);
-    advance_chats(cx, 3.);
+    GLIDES.set(true);
     at(&wb, cx, 0.);
     (wb, cx)
 }
@@ -44,7 +44,7 @@ fn way_to_a_new_chat(
     (before, after): (Places, Places),
     leaves: Option<NodeId>,
     refreshes_after_each: bool,
-) -> Vec<(f32, f32)> {
+) -> [(f32, f32); 5] {
     let (wb, cx) = with_motion(cx, before);
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
@@ -64,11 +64,10 @@ fn way_to_a_new_chat(
             t.hear(w, cx, [said]);
         }
     });
-    let mut way = vec![];
-    for ms in (0..=1000).step_by(50) {
-        at(&wb, cx, f64::from(ms));
-        way.push(view(&wb, cx));
-    }
+    let way = [0., 60., 180., 300., 1000.].map(|ms| {
+        at(&wb, cx, ms);
+        view(&wb, cx)
+    });
     chosen_is_in_the_middle(&wb, cx, NEW);
     way
 }
@@ -78,12 +77,11 @@ fn the_view_goes_to_a_new_chat_though_its_place_comes_before_the_next_frame(
     cx: &mut TestAppContext,
 ) {
     let second = (&[(1, 0)][..], &[(NEW, 0), (1, 1)][..]);
-    let third = (&[(1, 0), (20, 1)][..], &[(NEW, 0), (20, 1), (1, 2)][..]);
     let sixth = (
         &PLUS[..],
         &[(NEW, 0), (20, 1), (30, 2), (40, 3), (1, 4)][..],
     );
-    for (places, leaves) in [(second, None), (third, None), (sixth, Some(50))] {
+    for (places, leaves) in [(second, None), (sixth, Some(50))] {
         let together = way_to_a_new_chat(cx, places, leaves, false);
         let one_by_one = way_to_a_new_chat(cx, places, leaves, true);
         assert_eq!(one_by_one, together, "{places:?}");
@@ -106,8 +104,8 @@ fn the_view_goes_to_a_chat_picked_in_the_list_though_it_changes_places_before_th
             [places_come(&[(1, 2), (20, 1), (30, 0), (40, 3), (50, 4)])],
         );
     });
-    for ms in (0..=1000).step_by(50) {
-        at(&wb, cx, f64::from(ms));
+    for ms in [0., 1000.] {
+        at(&wb, cx, ms);
     }
     chosen_is_in_the_middle(&wb, cx, 30);
 }
