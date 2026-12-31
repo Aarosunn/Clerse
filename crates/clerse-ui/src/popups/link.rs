@@ -1,55 +1,10 @@
 use clerse_theme::components::{self as ui, RingHandler};
-use gpui::{
-    Context, IntoElement, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Subscription,
-};
+use gpui::{Context, Pixels, Point, SharedString};
 use std::rc::Rc;
 use url::Url;
 
+use super::words::Words;
 use crate::app::workbench::Workbench;
-use crate::canvas::drag::MOVE_SLOP;
-
-#[derive(Default)]
-pub(crate) struct LinkPopup {
-    press: Option<Press>,
-    open: Option<Open>,
-}
-
-struct Press {
-    at: Point<Pixels>,
-    address: Option<SharedString>,
-}
-
-struct Open {
-    at: Point<Pixels>,
-    address: SharedString,
-    _keys: Subscription,
-}
-
-fn moved(from: Point<Pixels>, to: Point<Pixels>) -> bool {
-    let d = to - from;
-    f32::from(d.x).hypot(f32::from(d.y)) >= MOVE_SLOP
-}
-
-impl LinkPopup {
-    pub(crate) fn is_open(&self) -> bool {
-        self.open.is_some()
-    }
-
-    pub(crate) fn is_pressed(&self) -> bool {
-        (self.press.as_ref()).is_some_and(|p| p.address.is_some())
-    }
-
-    pub(crate) fn press_begins(&mut self, e: &MouseDownEvent) {
-        self.press = (e.button == MouseButton::Left).then_some(Press {
-            at: e.position,
-            address: None,
-        });
-    }
-
-    pub(crate) fn press_moves(&mut self, to: Point<Pixels>) {
-        self.press.take_if(|p| moved(p.at, to));
-    }
-}
 
 fn opens(address: &str) -> bool {
     Url::parse(address).is_ok_and(|url| {
@@ -95,55 +50,27 @@ impl Workbench {
     pub(crate) fn hear_link_presses(cx: &mut Context<Self>) {
         let this = cx.entity().downgrade();
         cx.set_global(ui::OnLinkPress(Rc::new(move |address, cx| {
-            this.update(cx, |t, _| {
-                if let Some(press) = &mut t.link.press {
-                    press.address = Some(address);
-                }
-            })
-            .ok();
+            this.update(cx, |t, _| t.words.press_is_on(Words::Link(address)))
+                .ok();
         })));
     }
 
-    pub(crate) fn link_released(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.link.press_moves(at);
-        let Some(address) = self.link.press.take().and_then(|p| p.address) else {
-            return;
-        };
-        let this = cx.entity().downgrade();
-        let keys = cx.intercept_keystrokes(move |e, _, cx| {
-            cx.stop_propagation();
-            if e.keystroke.key == "escape" {
-                this.update(cx, super::super::app::workbench::Workbench::close_link)
-                    .ok();
-            }
-        });
-        self.link.open = Some(Open {
-            at,
-            address,
-            _keys: keys,
-        });
-        cx.notify();
-    }
-
-    pub(crate) fn close_link(&mut self, cx: &mut Context<Self>) {
-        if self.link.open.take().is_some() {
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn link_card(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let Open { at, address, .. } = self.link.open.as_ref()?;
+    pub(super) fn link_card(
+        &self,
+        at: Point<Pixels>,
+        address: &SharedString,
+        cx: &mut Context<Self>,
+    ) -> ui::LinkCard {
         let this = cx.entity().downgrade();
         let act = |f: fn(&str, &mut gpui::App)| -> RingHandler {
             let (this, address) = (this.clone(), address.clone());
             Rc::new(move |_, cx| {
                 f(&address, cx);
-                this.update(cx, super::super::app::workbench::Workbench::close_link)
-                    .ok();
+                this.update(cx, Workbench::close_words).ok();
             })
         };
-        Some(ui::LinkCard {
-            at: *at,
+        ui::LinkCard {
+            at,
             panel: ui::LinkPanel {
                 address: spelled_out(address).into(),
                 host: host_read_otherwise(address).map(Into::into),
@@ -153,7 +80,7 @@ impl Workbench {
                 }),
             },
             on_dismiss: act(|_, _| {}),
-        })
+        }
     }
 }
 
