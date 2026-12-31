@@ -57,14 +57,17 @@ pointer_wait=5
 
 pointer_start() {
   [ -z "$pointer_live" ] || return 0
-  local display="$drive_dir/wayland-display" size from reply
+  local display="$drive_dir/wayland-display" size
   swaymsg -q exec "printf %s \"\$WAYLAND_DISPLAY\" >$display.tmp && mv $display.tmp $display" || return
   drive_wait "$display" 50 || { echo "drive: sway did not say its WAYLAND_DISPLAY" >&2; return 1; }
   size=$(swaymsg -t get_tree | jq -r '.rect | "\(.width) \(.height)"') || return
   # shellcheck disable=SC2086
-  coproc POINTER {
-    WAYLAND_DISPLAY=$(<"$display") exec python3 "$drive_lib/virtual-input.py" $size 2>"$drive_dir/pointer.log"
-  }
+  pointer_open env WAYLAND_DISPLAY="$(<"$display")" python3 "$drive_lib/virtual-input.py" $size
+}
+
+pointer_open() {
+  local from reply
+  coproc POINTER { exec "$@" 2>"$drive_dir/pointer.log"; }
   from=${POINTER[0]:-}
   { [ -n "$from" ] && read -r -t 5 -u "$from" reply && [ "$reply" = ready ]; } ||
     { echo "drive: the virtual pointer did not start" >&2; cat "$drive_dir/pointer.log" >&2; return 1; }
