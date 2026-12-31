@@ -34,6 +34,8 @@ struct FoundBlock {
     at: Laid,
 }
 
+type InBlocks<'a> = (&'a Blocks, &'a [(SharedString, ui::FormulaFix)]);
+
 type BlocksFound = Rc<RefCell<Vec<FoundBlock>>>;
 
 pub(super) struct MdSpan {
@@ -111,16 +113,23 @@ impl ThreadList {
         }
     }
 
-    fn rest(&mut self, basis: Basis, frame: Frame, offset: f32, items: &[Item], block_gap: f32) {
+    fn rest<'a>(
+        &mut self,
+        basis: Basis,
+        frame: Frame,
+        offset: f32,
+        in_blocks: impl Fn(usize) -> Option<InBlocks<'a>>,
+        block_gap: f32,
+    ) {
         let (tops, margin) = (self.heights.tops(frame, offset), frame.view * OVERDRAW);
         let next = |heights: &Heights, i: usize| {
             let h = heights.px_at(i);
             tops[i] < -margin && tops[i] + h > -margin - frame.view
         };
-        let up_next: Vec<usize> = (0..items.len())
-            .filter(|i| long_reply(&items[*i]).is_some() && next(&self.heights, *i))
+        let up_next: Vec<usize> = (0..tops.len())
+            .filter(|i| in_blocks(*i).is_some() && next(&self.heights, *i))
             .collect();
-        (self.heights).rest(|i| long_reply(&items[i]).is_none() || up_next.contains(&i));
+        (self.heights).rest(|i| in_blocks(i).is_none() || up_next.contains(&i));
         for i in up_next.into_iter().rev() {
             let key = self.of.0[i];
             let near = Near {
@@ -128,7 +137,7 @@ impl ThreadList {
                 to: frame.view + margin - tops[i],
                 seen_from: f32::NEG_INFINITY,
             };
-            let md = self.md_span(basis, key, &items[i], block_gap, near, frame.view);
+            let md = self.md_span(basis, key, in_blocks(i), block_gap, near, frame.view);
             if md.is_some_and(|m| m.span.is_some_and(|s| !s.beside.is_empty())) {
                 self.heights.in_parts(i);
                 self.turn = Some(key);
@@ -141,12 +150,12 @@ impl ThreadList {
         &self,
         basis: Basis,
         key: RowId,
-        it: &Item,
+        of: Option<InBlocks>,
         gap: f32,
         near: Near,
         reach: f32,
     ) -> Option<MdSpan> {
-        let (blocks, fixes) = in_blocks(it)?;
+        let (blocks, fixes) = of?;
         let hashes: Rc<[u64]> = blocks.iter().map(block_hash).collect();
         let looks: Rc<[u64]> = blocks.iter().map(|b| block_look(b, fixes)).collect();
         let Near {
@@ -199,12 +208,12 @@ impl ThreadList {
         })
     }
 
-    fn rows(
+    fn rows<'a>(
         &self,
         (basis, frame): (Basis, Frame),
         plan: &Plan,
         tops: &[f32],
-        items: &[Item],
+        in_blocks: impl Fn(usize) -> Option<InBlocks<'a>>,
         keys: &[RowId],
         block_gap: f32,
     ) -> Planned {
@@ -220,7 +229,7 @@ impl ThreadList {
                         seen_from: -top,
                     };
                     let reach = if plan.in_parts == Some(*i) { view } else { -1. };
-                    let md = self.md_span(basis, keys[*i], &items[*i], block_gap, near, reach);
+                    let md = self.md_span(basis, keys[*i], in_blocks(*i), block_gap, near, reach);
                     blanks |= md.as_ref().is_some_and(|m| m.span.is_some());
                     changed_above |= md.as_ref().is_some_and(|m| m.changed_above);
                     Row::Item(*i, md)
@@ -268,11 +277,7 @@ impl ThreadList {
     }
 }
 
-fn long_reply(it: &Item) -> Option<&Blocks> {
-    in_blocks(it).map(|(blocks, _)| blocks)
-}
-
-fn in_blocks(it: &Item) -> Option<(&Blocks, &[(SharedString, ui::FormulaFix)])> {
+fn in_blocks(it: &Item) -> Option<InBlocks<'_>> {
     match it {
         Item::Assistant { blocks, fixes, .. } if blocks.len() >= MIN_BLOCKS || fixes.is_some() => {
             Some((blocks, fixes.as_deref().unwrap_or_default()))
@@ -495,8 +500,9 @@ impl ThreadWindow {
             self.scroll.scroll_to_bottom();
         }
         let block_gap = size * MD_BLOCK_GAP * k;
+        let in_blocks = |i: usize| in_blocks(&items[i]).filter(|_| self.draws_blocks(i));
         if self.zoom_rests {
-            list.rest(basis, frame, at, items, block_gap);
+            list.rest(basis, frame, at, in_blocks, block_gap);
         }
         let plan = list
             .heights
@@ -513,7 +519,7 @@ impl ThreadWindow {
             (basis, frame),
             &plan,
             &tops,
-            items,
+            in_blocks,
             self.rows.ids(),
             block_gap,
         );
@@ -564,7 +570,7 @@ impl ThreadWindow {
                         to: f32::INFINITY,
                         seen_from: f32::NEG_INFINITY,
                     };
-                    let md = list.md_span(basis, key, &items[i], block_gap, nowhere, -1.);
+                    let md = list.md_span(basis, key, in_blocks(i), block_gap, nowhere, -1.);
                     (key, draw(i, md, false))
                 })
                 .collect();
@@ -626,7 +632,14 @@ mod tests {
         let plan = list.heights.plan(FRAME, 0., None, |_| 1);
         assert_eq!(plan.parts, vec![Part::Item(0)], "one message, built");
         let tops = list.heights.tops(FRAME, 0.);
-        let planned = list.rows((BASIS, FRAME), &plan, &tops, &items, &[key], 10.);
+        let planned = list.rows(
+            (BASIS, FRAME),
+            &plan,
+            &tops,
+            |i| in_blocks(&items[i]),
+            &[key],
+            10.,
+        );
         let Row::Item(0, Some(md)) = &planned.rows[0] else {
             panic!("the reply is built by blocks");
         };
