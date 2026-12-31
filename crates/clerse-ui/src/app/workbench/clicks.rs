@@ -50,6 +50,21 @@ impl Workbench {
         }
     }
 
+    pub(crate) fn go_to_chat(&mut self, chat: NodeId, window: &mut Window, cx: &mut Context<Self>) {
+        let stands = |l: &Live| l.model.numbered_chats().iter().any(|c| c.1 == chat);
+        if !self.live_ref().is_some_and(stands) {
+            return;
+        }
+        self.leave_box(window, cx);
+        self.with_live(window, cx, |l| {
+            let win = chat as WinId;
+            let node = crate::btw::pick_node(&l.model.nodes, &l.win_of_node, l.model.selected, win);
+            l.model.go_into(node.unwrap_or(chat));
+        });
+        self.goes_to = Some(chat as WinId);
+        cx.notify();
+    }
+
     pub(crate) fn leave_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         if let Some(l) = self.live_mut() {

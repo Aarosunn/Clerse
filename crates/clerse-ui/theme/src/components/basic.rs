@@ -2,8 +2,8 @@ use super::*;
 use crate::icons::{Icon, icon};
 use crate::motion;
 use gpui::{
-    App, Bounds, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, Styled, Window, canvas, div, fill, point, relative, size,
+    App, Bounds, Div, ElementId, Hsla, InteractiveElement, IntoElement, Live, ParentElement,
+    RenderOnce, SharedString, Styled, Window, canvas, div, fill, point, relative, size,
 };
 
 pub trait KeepsPress: InteractiveElement + Sized {
@@ -175,6 +175,28 @@ pub fn dot_sized(state: DotState, core: f32) -> Div {
             )
             .child(d.absolute().top_0().left_0().bg(color(TEXT_SECONDARY))),
     }
+}
+
+pub(super) fn breathing_dot(ink: Hsla) -> Live {
+    motion::pulse_live(motion::BREATH, move |bounds, t, window, _| {
+        let b = motion::breath(t);
+        let fill = ink.opacity(1. - 0.65 * b);
+        motion::paint_dot(window, bounds, bounds.size.width * (1. - 0.3 * b), fill);
+    })
+    .size_full()
+}
+
+pub(super) fn ringing_dot(d: f32, ink: Hsla, ring: Hsla) -> Live {
+    const SPREAD: f32 = 5.;
+    motion::pulse_live(motion::PING, move |bounds, t, window, _| {
+        let p = (t / 0.7).min(1.);
+        let k = bounds.size.width / (d + 2. * SPREAD);
+        let faded = ring.opacity(1. - p);
+        motion::paint_dot(window, bounds, k * (d + 2. * SPREAD * p), faded);
+        motion::paint_dot(window, bounds, k * d, ink);
+    })
+    .absolute()
+    .inset(u(-SPREAD))
 }
 
 pub fn badge(n: u32) -> Div {

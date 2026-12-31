@@ -380,6 +380,7 @@ pub enum Ease {
     #[default]
     Standard,
     Cubic,
+    CubicInOut,
     Glide,
 }
 
@@ -388,6 +389,7 @@ impl Ease {
         match self {
             Ease::Standard => clerse_theme::motion::ease_out_quint(t),
             Ease::Cubic => clerse_theme::motion::ease_out_cubic(t),
+            Ease::CubicInOut => clerse_theme::motion::ease_in_out_cubic(t),
             Ease::Glide => clerse_theme::motion::ease_glide(t),
         }
     }
