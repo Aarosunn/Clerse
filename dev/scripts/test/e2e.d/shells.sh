@@ -67,8 +67,22 @@ wait_still
 
 ends() { echo 0 >"$live_work/tasks/$1.tmp" && mv "$live_work/tasks/$1.tmp" "$live_work/tasks/$1.end"; }
 is_told() { shells | jq -e --argjson id "$1" 'any(.[]; .id == $id and .told)' >/dev/null; }
-bubbles() { ui_names "^$w0/msg-$chat0-[0-9]+\$" | wc -l; }
-bubbles_before=$(bubbles) nodes_before=$(list | jq length)
+mine=$(messages_in "$w0" msg) nodes_before=$(list | jq length)
+[[ $mine == */msg-$chat0-0 ]] || fail "the window does not show the one message: $(ui_names "^$w0/")"
+body_now() { ui_jq -c --arg body "/body-$chat0/" '[.marks[] | select(.path | contains($body)) | [.name, .bounds]]'; }
+body_moved() { [ "$(body_now)" != "$body_was" ]; }
+walk_up_to_mine() {
+  bubbles=$(messages_in "$w0" msg)
+  pointer_hover $(at "$w0" 0.5 0.4)
+  local i
+  for i in $(seq 60); do
+    ! grep -qxF "$mine" <<<"$bubbles" || return 0
+    body_was=$(body_now)
+    pointer_wheel -15 4 && until_ok $patience body_moved || return
+    bubbles=$(printf '%s\n' "$bubbles" "$(messages_in "$w0" msg)" | sort -u | sed '/^$/d')
+  done
+  return 1
+}
 ends b2
 until_ok $patience shell_is "$s2" done || fail "the second shell did not end by itself: $(shells)"
 told_alone() { is_told "$s2" && node_count_is $((nodes_before + 2)); }
@@ -89,8 +103,11 @@ told() { is_told "$s4" && node_count_is $((nodes_before + 4)) && last_reply_done
 until_ok $patience told || fail "Claude was not told once: $(shells); nodes: $(nodes)"
 wait_gone "tell-$s4" || fail "\"Tell Claude\" is still offered after it was said"
 wait_still
-[ "$(bubbles)" = "$bubbles_before" ] || fail "a message that told Claude is drawn as one of yours"
 shot told
+walk_up_to_mine || fail "scrolled up, the window does not show the first message: $(ui_names "^$w0/")"
+[ "$bubbles" = "$mine" ] || fail "a message that told Claude is drawn as one of yours: $bubbles"
+shot told-from-the-top
+park
 
 reply1=$(last_reply)
 keys k -s 300 k -s 300 b

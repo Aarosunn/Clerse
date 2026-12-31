@@ -46,7 +46,7 @@ agent_id=$(agents_of | jq '.[0].id')
 aw=$(agent_win)
 wait_for "$aw/agent-tab-$agent_id" || fail "agents: the window has no tab for the agent"
 stored=$(q agent.nodes "{\"agent_id\":$agent_id}")
-rows_drawn() { [ "$(ui_names "^$aw/(msg|reply)-[0-9]+-[0-9]+\$" | wc -l)" -ge "$(jq length <<<"$stored")" ]; }
+rows_drawn() { [ "$(messages_in "$aw" | wc -l)" -ge "$(jq length <<<"$stored")" ]; }
 [ "$(jq length <<<"$stored")" -ge 2 ] || fail "agents: the daemon has no conversation of the agent: $stored"
 jq -e '.[0].content.text | startswith("First create one task")' <<<"$stored" >/dev/null || fail "agents: its first message is not its task: $stored"
 until_ok $patience rows_drawn || fail "agents: the window does not show the agent's messages: $(ui_names "^$aw/")"
@@ -65,7 +65,7 @@ shot agents-closed
 agents_id=$(asked agents)
 resent_once() { nodes_ok "[.[] | select(.content.resend_of == $agents_id)] | length == 1"; }
 windows_before=$(ui_jq -c '[.windows[].id]')
-row() { ui_names "^$w0/$1-$chat0-[0-9]+\$" | sed -n "$2"; }
+row() { messages_in "$w0" "$1" | sed -n "$2"; }
 message=$(row msg '$p')
 retry=$message/retry-${message##*/msg-}
 hover_on "$message" 0.98 0.5

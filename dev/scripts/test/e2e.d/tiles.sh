@@ -1,5 +1,5 @@
 # Part tiles: a section of four tiles (the chat, two branches, the Views window): closed and opened again, then arranged
-# by its gutters, a tile's head and its title, and a branch docked; each saved, each undone.
+# by its gutters and a tile's head, and a branch docked; each saved, each undone. Dragged by its title it glides back.
 seed_tiles() {
   seed_branch || return
   local aside
@@ -61,10 +61,6 @@ gutter_by() {
   wait_still
 }
 left_of() { at "$1" 0 0 | cut -d' ' -f1; }
-drawn_at() {
-  local x
-  x=$(left_of "$1") && [ $((x - $2)) -ge -2 ] && [ $((x - $2)) -le 2 ]
-}
 gutter_x=$(left_of "$gutter")
 gutter_by 60 gutter-held
 section_until leaves_are "$tile_row" || fail "gutter: dragging right did not save the four tiles in a row: $(section_now)"
@@ -98,26 +94,25 @@ undo_until section_is "$section_1" || fail "tile drag undo: u did not put the ti
 until_ok $patience is_left_of "$w1" "$w2" || fail "tile drag undo: the tiles are not drawn as before"
 wait_still
 
-section_x=$(left_of "$section")
+read -r section_x section_y < <(at "$section" 0 0)
+read -r chat_x chat_y < <(at "$w0" 0 0)
+stored=$(sections_now)
 hold "$section/section-title"
 hold_to 50,50
 hold_to 50,50
-sleep 0.3
+until_ok $patience drawn_at "$section" $((section_x + 100)) $((section_y + 100)) ||
+  fail "section drag: held, the section is not (+100, +100) px from $section_x $section_y: $(ui_box "$section")"
+drawn_at "$w0" $((chat_x + 100)) $((chat_y + 100)) || fail "section drag: the chat did not go along from $chat_x $chat_y: $(ui_box "$w0")"
 shot section-held
 pointer_up
 park
-section_dragged() {
-  section_now | jq -e --argjson from "$section_1" --argjson z "$(drawn_zoom)" \
-    '((.x - $from.x) * $z - 100 | fabs) <= 1 and ((.y - $from.y) * $z - 100 | fabs) <= 1
-      and .w == $from.w and .h == $from.h and .tree == $from.tree' >/dev/null
-}
-section_until section_dragged ||
-  fail "section drag: the section did not move by (+100, +100) px at the zoom; was $section_1, now $(section_now)"
+until_ok $patience drawn_at "$section" "$section_x" "$section_y" ||
+  fail "section drag: let go, the section did not come back to $section_x $section_y: $(ui_box "$section")"
 wait_still
-shot section-dropped
-undo_until section_is "$section_1" || fail "section drag undo: u did not put the section back; was $section_1, now $(section_now)"
-until_ok $patience drawn_at "$section" "$section_x" || fail "section drag undo: the section is not drawn where it was"
-wait_still
+shot section-back
+drawn_at "$section" "$section_x" "$section_y" || fail "section drag: the section did not stay at $section_x $section_y: $(ui_box "$section")"
+drawn_at "$w0" "$chat_x" "$chat_y" || fail "section drag: the chat did not come back to $chat_x $chat_y: $(ui_box "$w0")"
+sections_are "$stored" || fail "section drag: it was stored; was $stored, now $(sections_now)"
 
 docked_is() { nodes_ok ".[] | select(.id == $branch0) | (.content.docked // false) == $1"; }
 click_on "$w1/win-min-frame-$branch0"

@@ -1,13 +1,7 @@
-# Part push: a second chat's section is dropped onto the first's (C10, `canvas::relax`: overlap push with mover
-# precedence), and a chat goes to full screen and back.
+# Part push: a chat dragged by its title over another follows the hand and glides back, and nothing is stored
+# (docs/spec/CANVAS.md, "Open, the owner decides later"); and a chat goes to full screen and back.
 live_start seed_chat "$p_hello"
 open_canvas || fail "the canvas did not open from the Hub"
-w0=win-$chat0
-drag_to "chat-section-$chat0/section-title" 0,30
-one_saved() { [ "$(sections_now | jq length)" = 1 ]; }
-until_ok $patience one_saved || fail "push: dragging chat 1's section did not save it"
-park
-
 chat2=$(q branch.create '{"project_id":1}' | jq .id)
 w2=win-$chat2
 until_ok $patience root_count_is 2 || fail "push: branch.create did not create a second root chat"
@@ -21,7 +15,12 @@ wait_ui "any(.windows[]; .id == $chat2 and .selected)" || fail "push: the chat s
 wait_ui "(.moving | not) and any(.marks[]; (.path | endswith(\"$w2/composer-box/composer-send\")) and .h > 0)" ||
   fail "push: the camera did not follow to chat 2"
 wait_still
-both_seen() { [ "$(at "chat-section-$chat0" 0 0 | cut -d' ' -f2)" -gt 60 ]; }
+section1=chat-section-$chat0 section2=chat-section-$chat2
+is_whole() {
+  ui_is --arg s "$1" --argjson bar "$(ui_box bar-ZoomOut | jq -Rc 'split(" ") | map(tonumber)')" '
+    [.marks[] | select(.name == $s)][0] | .bounds == [.x, .y, .w, .h] and .y > 60 and .y + .h < $bar[1]'
+}
+both_seen() { is_whole "$section1" && is_whole "$section2"; }
 for _ in 1 2 3 4 5 6; do
   both_seen 2>/dev/null && break
   was_zoom=$(drawn_zoom)
@@ -29,48 +28,33 @@ for _ in 1 2 3 4 5 6; do
   wait_ui ".zoom < $was_zoom - 0.01 and (.moving | not)" || fail "push: the bar's - did not zoom out from $was_zoom"
 done
 both_seen || { pointer_move 300 500; pointer_wheel -15 4; wait_still; }
-both_seen || fail "push: zoomed out and scrolled up, chat 1's section is still not whole on the screen"
+both_seen || fail "push: zoomed out and scrolled up, the two chats are still not whole on the screen: $(ui_box "$section1"), $(ui_box "$section2")"
 wait_still
 shot push-before
-push_from=$(sections_now)
-[ "$(jq length <<<"$push_from")" = 1 ] || fail "push: only chat 1's section should be saved before the drop: $push_from"
-hold "chat-section-$chat2/section-title"
-from_x=$pointer_x
-hold_to "$w0" 0.4 0.5
-hold_to "$w0" 0.5 0.3
-moved_x=$((pointer_x - from_x))
-sleep 0.3
+stored=$(sections_now)
+read -r x1 y1 < <(at "$section1" 0 0)
+read -r x2 y2 < <(at "$section2" 0 0)
+hold "$section2/section-title"
+from_x=$pointer_x from_y=$pointer_y
+hold_to "$section1" 0.4 0.5
+hold_to "$section1" 0.5 0.3
+moved_x=$((pointer_x - from_x)) moved_y=$((pointer_y - from_y))
+[ $((moved_x * moved_x + moved_y * moved_y)) -gt 10000 ] || fail "push: the two chats are too close for a drag: $moved_x, $moved_y"
+until_ok $patience drawn_at "$section2" $((x2 + moved_x)) $((y2 + moved_y)) ||
+  fail "push: held, chat 2 is not ($moved_x, $moved_y) px from its place $x2 $y2: $(ui_box "$section2")"
+drawn_at "$section1" "$x1" "$y1" || fail "push: chat 1 gave way to the held chat; it was at $x1 $y1, now $(ui_box "$section1")"
 shot push-held
 pointer_up
 park
-disjoint_after_push() {
-  canvas_now | jq -e --argjson c "$chat2" --argjson from "$push_from" '
-    ([.sections[] | select(.root == $c)][0]) as $m
-    | ([.sections[] | select(.root != $c)][0]) as $o
-    | $m != null and $o != null and $o != $from[0]
-      and ($m.x + $m.w <= $o.x or $o.x + $o.w <= $m.x or $m.y + $m.h <= $o.y or $o.y + $o.h <= $m.y)' >/dev/null
-}
-until_ok $patience disjoint_after_push ||
-  fail "push: dropping chat 2 onto chat 1 did not save chat 2 and push chat 1 clear; was $push_from, now $(sections_now)"
-canvas_now | jq -e --argjson c "$chat2" --argjson x "$(jq '.[0].x' <<<"$push_from")" --argjson z "$(drawn_zoom)" --argjson dx "$moved_x" \
-  '[.sections[] | select(.root == $c)][0].x | (. - ($x + $dx / $z) | fabs) <= 1' >/dev/null ||
-  fail "push: chat 2 is not $moved_x px right of its row start where it was dropped: $(sections_now)"
+until_ok $patience drawn_at "$section2" "$x2" "$y2" || fail "push: let go, chat 2 did not come back to $x2 $y2: $(ui_box "$section2")"
 wait_still
 shot push-after
-pushed_back() {
-  canvas_now | jq -e --argjson c "$chat2" --argjson from "$push_from" '
-    ([.sections[] | select(.root == $c)][0]) as $m
-    | [.sections[] | select(.root != $c)] == $from
-      and $m != null and $m.x == $from[0].x and $m.y >= $from[0].y + $from[0].h' >/dev/null
-}
-undo_until pushed_back || fail "push undo: u did not put chat 1 back and chat 2 below it; was $push_from, now $(sections_now)"
+drawn_at "$section2" "$x2" "$y2" || fail "push: chat 2 did not stay at its place $x2 $y2: $(ui_box "$section2")"
+drawn_at "$section1" "$x1" "$y1" || fail "push: the drag moved chat 1 from $x1 $y1 to $(ui_box "$section1")"
+sections_are "$stored" || fail "push: the drag was stored; was $stored, now $(sections_now)"
 
 wait_ui "any(.windows[]; .id == $chat2 and .selected)" || fail "expand: chat 2 is not selected before the click"
 arrows=$w2/win-max-frame-$chat2
-in_a_row() { [ "$(at "$w0" 0 0 | cut -d' ' -f1)" = "$(at "$w2" 0 0 | cut -d' ' -f1)" ]; }
-until_ok $patience in_a_row || fail "push undo: chat 2 is not drawn below chat 1"
-wait_still
-push_done=$(sections_now)
 marks_now() {
   ui_jq -c '[.marks[] | select((.path | test("^(chat-section|win)-")) and (.name | startswith("cwsb-") | not)) | [.path, .x, .y, .w, .h]]'
 }
@@ -107,5 +91,5 @@ until_ok $patience looks_as_before || {
   cp "$live_work/exp-before.png" "$live_work/exp-back.png" "$live_out/"
   fail "expand: chat 2 does not look as it did before (captures kept in $live_out)"
 }
-until_ok $patience sections_are "$push_done" ||
-  fail "expand: the layout changed (a click sent canvas.set?); was $push_done, now $(sections_now)"
+until_ok $patience sections_are "$stored" ||
+  fail "expand: the layout changed (a click sent canvas.set?); was $stored, now $(sections_now)"
