@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 
+use clerse_protocol::NodeId;
 use gpui::{Context, point};
 
 use crate::app::chrome;
@@ -10,6 +11,7 @@ use crate::app::workbench::{Source, Workbench};
 use crate::canvas::camera::Ease;
 use crate::canvas::paint::{Camera, size_f};
 use crate::canvas::scene::{Expanded, Rect, Scene, WinId};
+use crate::derive::EMPTY_WIN;
 
 pub const ZOOM: f32 = 0.8;
 pub const SIDE: f32 = 8.;
@@ -122,6 +124,10 @@ impl Workbench {
             return;
         };
         self.hint(SAY_BACK);
+        if let Some(l) = self.live_mut() {
+            let chat = Some(e.win).filter(|win| *win != EMPTY_WIN);
+            l.model.scope_status(chat.map(|win| win as NodeId));
+        }
         self.close_side_list(cx);
         self.glide_camera(e.camera.0, e.camera.1, cx);
         self.sync(cx);
@@ -179,16 +185,30 @@ impl Workbench {
             if !here || self.scene.selected != Some(e.win) {
                 self.expanded = None;
                 self.close_side_list(cx);
-                if here {
-                    self.hint(SAY_BACK);
-                }
                 self.glide_camera(e.camera.0, e.camera.1, cx);
             }
         }
+        self.drop_old_line();
         self.scene.expanded = self.expanded.map(|e| Expanded {
             win: e.win,
             rect: e.rect,
         });
+    }
+
+    fn drop_old_line(&mut self) {
+        let (full, chosen) = (self.expanded.is_some(), self.scene.selected);
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        let of = l.model.status_scope().map_or(EMPTY_WIN, |n| n as WinId);
+        let holds = match l.model.status.as_str() {
+            SAY_EXPANDED | SAY_NO_FOLD => full,
+            SAY_BACK => chosen == Some(of),
+            _ => true,
+        };
+        if !holds {
+            l.model.status.clear();
+        }
     }
 
     pub(crate) fn glide_camera(&mut self, pan: (f32, f32), zoom: f32, cx: &mut Context<Self>) {
