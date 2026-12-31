@@ -1722,7 +1722,7 @@ async fn agy_gets_no_server_once_every_agent_tool_is_off() {
         json!(["clerse"])
     );
     setting(&mut chat.c, "max_agents", json!(0)).await;
-    for action in ["write", "open", "branch"] {
+    for action in ["write", "open", "branch", "list", "read"] {
         let key = format!("agents_may_{action}");
         setting(&mut chat.c, &key, json!(false)).await;
     }

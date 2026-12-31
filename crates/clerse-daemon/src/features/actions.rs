@@ -1,6 +1,6 @@
 use crate::App;
 use crate::errors::internal;
-use crate::features::agent_tools::{BRANCH, OPEN, SEND, SPAWN};
+use crate::features::agent_tools::{BRANCH, LIST, OPEN, READ, SEND, SPAWN};
 use clerse_protocol::RpcError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -9,13 +9,17 @@ pub(crate) enum Action {
     Write,
     Open,
     Branch,
+    List,
+    Read,
 }
 
-const TOOLS: [(&str, Action); 4] = [
+const TOOLS: [(&str, Action); 6] = [
     (SPAWN, Action::Start),
     (SEND, Action::Write),
     (OPEN, Action::Open),
     (BRANCH, Action::Branch),
+    (LIST, Action::List),
+    (READ, Action::Read),
 ];
 
 impl Action {
@@ -30,6 +34,8 @@ impl Action {
             Action::Write => "write to other chats",
             Action::Open => "open chats",
             Action::Branch => "branch a chat",
+            Action::List => "list the chats",
+            Action::Read => "read chats",
         }
     }
 
@@ -39,6 +45,8 @@ impl Action {
             Action::Write => "agents_may_write",
             Action::Open => "agents_may_open",
             Action::Branch => "agents_may_branch",
+            Action::List => "agents_may_list",
+            Action::Read => "agents_may_read",
         }
     }
 
@@ -157,10 +165,20 @@ mod tests {
             calls.made("t1", SPAWN, &input);
             offer.call(SPAWN, &input).await.unwrap_err()
         };
-        assert_eq!(names(offer.list()), [SPAWN, SEND, OPEN, BRANCH, RESULT]);
+        assert_eq!(
+            names(offer.list()),
+            [SPAWN, SEND, OPEN, BRANCH, LIST, READ, RESULT]
+        );
         assert_eq!(
             Action::all_allowed(&offer.app),
-            [Action::Start, Action::Write, Action::Open, Action::Branch]
+            [
+                Action::Start,
+                Action::Write,
+                Action::Open,
+                Action::Branch,
+                Action::List,
+                Action::Read
+            ]
         );
         let set = |on: Value| {
             let store = &offer.app.store;
@@ -169,18 +187,27 @@ mod tests {
                 .unwrap();
         };
         set(json!(false));
-        assert_eq!(names(offer.list()), [SEND, OPEN, BRANCH, RESULT]);
+        assert_eq!(
+            names(offer.list()),
+            [SEND, OPEN, BRANCH, LIST, READ, RESULT]
+        );
         assert!(call().await.contains("switched this off"));
         set(json!("broken"));
         assert_eq!(
             names(offer.list()),
-            [SEND, OPEN, BRANCH, RESULT],
+            [SEND, OPEN, BRANCH, LIST, READ, RESULT],
             "not to be read is not allowed"
         );
         assert!(call().await.contains("agents_may_start cannot be read"));
         assert_eq!(
             Action::all_allowed(&offer.app),
-            [Action::Write, Action::Open, Action::Branch]
+            [
+                Action::Write,
+                Action::Open,
+                Action::Branch,
+                Action::List,
+                Action::Read
+            ]
         );
     }
 
@@ -190,6 +217,8 @@ mod tests {
             ("agents_may_write", SEND),
             ("agents_may_open", OPEN),
             ("agents_may_branch", BRANCH),
+            ("agents_may_list", LIST),
+            ("agents_may_read", READ),
         ] {
             let (_dir, offer, calls) = chat();
             calls.begin(7, &setup());
@@ -201,7 +230,7 @@ mod tests {
                 "{tools}"
             );
             assert_eq!(tools.as_array().unwrap().len(), all - 1);
-            let input = json!({"to": 1, "text": "t"});
+            let input = json!({"to": 1, "text": "t", "chat": 1});
             calls.made("t1", tool, &input);
             let sent = offer.call(tool, &input).await;
             assert!(sent.unwrap_err().contains("switched this off"), "{tool}");
