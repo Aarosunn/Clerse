@@ -5,7 +5,9 @@ use crate::harness::{
 use crate::messages::{inbox, reply_to, sent_as};
 use crate::repos::{blank, folders, last_start, made, named, note_folders};
 use crate::{agy_chats, codex_chats, shells, spawned};
-use clerse_protocol::{Author, EndReason, ErrorCode, Event, Node, NodeStatus, PermissionOutcome};
+use clerse_protocol::{
+    Author, EndReason, ErrorCode, Event, Node, NodeStatus, PermissionOutcome, SessionNote,
+};
 use serde_json::{Value, json};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -3037,6 +3039,68 @@ async fn the_next_message_goes_on_in_the_opened_session_as_it_was_typed() {
         assert_eq!(own["cost_usd"], Value::Null, "not what the terminal spent");
         assert_eq!(own["session_note"], Value::Null);
     }
+}
+
+fn words_and_notes(nodes: &[Node]) -> Vec<(&str, Option<SessionNote>)> {
+    (nodes.iter())
+        .map(|n| (&*n.content.text, n.content.session_note))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_last_reply_of_an_opened_session_says_that_a_line_was_unreadable() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    let mut file = session_file(&env, FIRST);
+    file.terminal("one", "first");
+    file.add("{no json\n");
+    file.terminal("two", "second");
+    let mut whole = session_file(&env, SECOND);
+    whole.terminal("three", "third");
+
+    let chat = opened(&mut c, pid, FIRST).await;
+    let nodes = messages(&mut c, chat).await;
+    let unread = Some(SessionNote::Unread);
+    let read = [
+        ("one", None),
+        ("first", None),
+        ("two", None),
+        ("second", unread),
+    ];
+    assert_eq!(words_and_notes(&nodes), read);
+    let chat = opened(&mut c, pid, SECOND).await;
+    let nodes = messages(&mut c, chat).await;
+    assert_eq!(words_and_notes(&nodes), [("three", None), ("third", None)]);
+}
+
+#[tokio::test]
+async fn a_late_answer_fills_the_empty_reply_that_says_that_a_line_was_unreadable() {
+    let env = with_uuids("allow", "").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    let mut file = session_file(&env, FIRST);
+    file.terminal("one", "first");
+    file.add("{no json\n");
+    file.asks("cli", "two");
+    let chat = opened(&mut c, pid, FIRST).await;
+    let nodes = messages(&mut c, chat).await;
+    let unread = Some(SessionNote::Unread);
+    let read = [("one", None), ("first", None), ("two", None), ("", unread)];
+    assert_eq!(words_and_notes(&nodes), read);
+
+    file.says("cli", "late", "second");
+    let empty = nodes[3].id;
+    c.turn(empty, "three").await;
+    let nodes = messages(&mut c, chat).await;
+    let filled = [
+        ("two", None),
+        ("second", unread),
+        ("three", None),
+        ("clerse-ok", None),
+    ];
+    assert_eq!(words_and_notes(&nodes)[2..], filled);
+    assert_eq!((nodes[3].id, nodes[3].status), (empty, NodeStatus::Done));
 }
 
 fn session_in(env: &Env, folder: &Path, id: &str) -> SessionFile {

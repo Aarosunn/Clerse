@@ -124,7 +124,7 @@ impl Mcp {
         mcp
     }
 
-    async fn ask(&mut self, method: &str, params: Value) -> Option<Value> {
+    pub(crate) async fn ask(&mut self, method: &str, params: Value) -> Option<Value> {
         let line = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
         let line = format!("{line}\n");
         self.stdin.write_all(line.as_bytes()).await.ok()?;

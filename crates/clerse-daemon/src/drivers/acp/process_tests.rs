@@ -5,6 +5,7 @@ use super::shared::Connections;
 use super::translate::{Event, TurnEnd};
 use super::wire::{Access, Answer, Open, SessionOptions};
 use crate::App;
+use crate::communication::agent_socket::Server;
 use crate::control::permissions::{No, Say, Verdict};
 use crate::data::store::Store;
 use crate::drivers::event::DriverEvent;
@@ -465,4 +466,148 @@ async fn an_agy_in_another_mode_is_logged_without_the_name_it_gave() {
     let line = "clerse-daemon: the models of Antigravity are not known: Antigravity runs in \
         another mode than asked";
     assert_eq!(crate::log::take_said(), [line]);
+}
+
+fn told_keys(dir: &Path, at: &str, then: &str) -> (Arc<App>, Setup) {
+    let can = json!({ "protocolVersion": 1, "agentInfo": { "version": "1.6.0" },
+        "agentCapabilities": { "sessionCapabilities": { "fork": {}, "close": {} } } });
+    let mode = json!({ "id": "mode", "category": "mode", "currentValue": "auto" });
+    let mut app = App::for_test(Store::open(&dir.join("c.db")).unwrap());
+    Arc::get_mut(&mut app).unwrap().agent_server = Some(Server {
+        program: "clerse-daemon".into(),
+        socket: "agents.sock".into(),
+    });
+    let script = format!(
+        r#"while read -r line; do
+            id=$(echo "$line" | grep -oE '"id":[0-9]+' | head -n 1)
+            method=$(echo "$line" | grep -oE 'initialize|session/[a-z_]+' | head -n 1)
+            echo "$method" >>'{0}.all'
+            case "$method" in
+                initialize) echo "{{$id,\"result\":"'{can}}}'; continue ;;
+                session/new | session/fork)
+                    key=$(echo "$line" | grep -oE '[0-9a-f]{{64}}')
+                    echo "$key" >>'{0}' ;;
+            esac
+            keys=$(tr '\n' ' ' <'{0}')
+            if [ "$method$(grep -c "^$method\$" '{0}.all')" = {at} ]; then {then}; fi
+            session=$(grep -c . '{0}')
+            echo "{{$id,\"result\":{{\"sessionId\":\"s$session\",\"configOptions\":"'[{mode}]}}}}'
+        done"#,
+        dir.join("key").display()
+    );
+    let setup = Setup {
+        cli: runs(dir, &script),
+        folders: Folders::unread(dir),
+        model: Some("m".into()),
+        effort: None,
+        purpose: Purpose::Chat {
+            mode: PermissionMode::Auto,
+        },
+        chat_key: String::new(),
+        agent_tools: Some(vec![]),
+        figures: false,
+        own_settings: false,
+    };
+    (app, setup)
+}
+
+fn keys_told(dir: &Path) -> Vec<String> {
+    let keys = std::fs::read_to_string(dir.join("key")).unwrap();
+    let keys: Vec<_> = keys.lines().map(str::to_owned).collect();
+    assert!(!keys.is_empty() && keys.iter().all(|key| key.len() == 64));
+    keys
+}
+
+async fn all_it_tells(chat: &mut super::AcpSession, setup: &Setup) -> String {
+    let hi = Prompt {
+        text: PromptText::own("hi"),
+        attachments: vec![],
+    };
+    assert!(chat.send(&hi, setup).is_ok());
+    let mut told = String::new();
+    loop {
+        match chat.next().await {
+            Ok(event @ DriverEvent::TurnEnd(_)) => return format!("{told}{event:?}"),
+            Ok(event) => told += &format!("{event:?}"),
+            Err(gone) => return format!("{told}{gone:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_error_that_quotes_the_key_is_told_without_it() {
+    let refuses = r#"echo "{$id,\"error\":{\"code\":-32602,\"message\":\"bad $key\"}}"; continue"#;
+    let dies = r#"echo "bad $key" >&2; exit 1"#;
+    let copy = Origin::Fork {
+        session_id: ONE.into(),
+        at: None,
+        moves: true,
+    };
+    let (new, model_for_the_message) = (&Origin::New, "session/set_config_option2");
+    for (origin, at, then) in [
+        (new, "session/new1", refuses),
+        (&copy, "session/fork1", refuses),
+        (new, "session/new1", dies),
+        (new, model_for_the_message, refuses),
+        (new, "session/prompt1", refuses),
+        (new, "session/prompt1", dies),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, setup) = told_keys(dir.path(), at, then);
+        crate::log::take_said();
+        let told = async {
+            match super::AcpSession::open(&app, &setup, origin).await {
+                Ok(mut chat) => all_it_tells(&mut chat, &setup).await,
+                Err(why) => format!("{why:?}"),
+            }
+        };
+        let told = timeout(LIMIT, told).await.expect("an error");
+        let key = &keys_told(dir.path())[0];
+        assert!(told.contains("bad"), "{at}: {told}");
+        let said = format!("{told} {:?}", crate::log::take_said());
+        assert!(!said.contains(key), "{at}: {said}");
+    }
+}
+
+#[tokio::test]
+async fn a_chat_hears_no_key_in_an_output_nor_that_of_a_closed_chat() {
+    let content = json!([{ "type": "content", "content": { "type": "text", "text": "bad KEYS" } }]);
+    let failed = json!({ "sessionUpdate": "tool_call", "toolCallId": "t", "title": "clerse",
+        "kind": "other", "status": "failed", "content": content, "rawOutput": "bad KEYS" });
+    let failed = json!({ "jsonrpc": "2.0", "method": "session/update",
+        "params": { "sessionId": "s2", "update": failed } });
+    let output = format!(r#"echo '{failed}' | sed "s/KEYS/$keys/g"; continue"#);
+    for (then, tells) in [
+        (&output[..], "ToolEnd"),
+        (r#"echo "bad $keys" >&2; exit 1"#, "Gone"),
+        (r#"echo "$key bad$(printf %02014d 0)" >&2; exit 1"#, "Gone"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, setup) = told_keys(dir.path(), "session/prompt1", then);
+        let told = async {
+            let open = || super::AcpSession::open(&app, &setup, &Origin::New);
+            let mut closed = open().await.unwrap();
+            let mut chat = open().await.unwrap();
+            closed.kill();
+            drop(closed);
+            if tells == "Gone" {
+                return all_it_tells(&mut chat, &setup).await;
+            }
+            let hi = Prompt {
+                text: PromptText::own("hi"),
+                attachments: vec![],
+            };
+            assert!(chat.send(&hi, &setup).is_ok());
+            loop {
+                if let event @ DriverEvent::ToolEnd(_) = chat.next().await.unwrap() {
+                    return format!("{event:?}");
+                }
+            }
+        };
+        let told = timeout(LIMIT, told).await.expect("its words");
+        let keys = keys_told(dir.path());
+        assert_eq!(keys.len(), 2, "one process has both chats");
+        assert!(told.contains(tells) && told.contains("bad"), "{told}");
+        assert!(!keys.iter().any(|key| told.contains(&key[56..])), "{told}");
+    }
 }

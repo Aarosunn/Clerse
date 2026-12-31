@@ -136,7 +136,7 @@ async fn call(params: &Value, tools: &impl Tools) -> Result<Value, (i64, String)
 }
 
 pub(crate) enum Caller {
-    Chat(Arc<Calls>),
+    Chat(Driver, Arc<Calls>),
     /// It has the tools only so that its CLI sees the same list as its chat's (another list loses
     /// the prompt cache, ADR 0007). Whatever it calls is refused; the words say who it is.
     Refused(&'static str),
@@ -166,8 +166,8 @@ pub(crate) fn give(app: &App, setup: &Setup) -> Option<Given> {
         .filter(|_| setup.agent_tools.is_some())?;
     let (caller, calls) = match setup.purpose {
         Purpose::Chat { .. } => {
-            let calls = Arc::<Calls>::default();
-            (Caller::Chat(calls.clone()), Some(calls))
+            let calls = Arc::new(Calls::of(setup.cli.driver));
+            (Caller::Chat(setup.cli.driver, calls.clone()), Some(calls))
         }
         Purpose::Aside | Purpose::Describe | Purpose::Question => {
             (Caller::Refused("a side question"), None)
@@ -186,6 +186,10 @@ impl Given {
             "args": [RELAY_ARG],
             "env": { SOCKET_ENV: self.server.socket, KEY_ENV: self.key.secret() },
         })
+    }
+
+    pub(crate) fn secret(&self) -> &str {
+        self.key.secret()
     }
 }
 
@@ -217,7 +221,11 @@ impl Tools for Offer {
             Action::Open => new_chats::open_tool(),
             Action::Branch => new_chats::branch_tool(),
         });
-        described.chain([result_tool()]).collect()
+        let all = described.chain([result_tool()]);
+        match *self.caller {
+            Caller::Chat(Driver::Antigravity, _) => all.map(always_loaded).collect(),
+            Caller::Chat(..) | Caller::Refused(_) => all.collect(),
+        }
     }
 
     async fn call(&self, tool: &str, input: &Value) -> Result<Value, String> {
@@ -226,7 +234,7 @@ impl Tools for Offer {
                 let what = Action::of(tool).unwrap_or(Action::Start).words();
                 return Err(format!("{who} cannot {what}"));
             }
-            Caller::Chat(calls) => calls,
+            Caller::Chat(_, calls) => calls,
         };
         if tool == RESULT {
             return spawned::wait(&self.app, calls, input).await;
@@ -241,6 +249,11 @@ impl Tools for Offer {
             Action::Branch => new_chats::branch(&self.app, &made),
         }
     }
+}
+
+fn always_loaded(mut tool: Value) -> Value {
+    tool["_meta"] = json!({ "antigravity/alwaysLoad": true });
+    tool
 }
 
 fn spawn_tool(accounts: &[Account]) -> Value {

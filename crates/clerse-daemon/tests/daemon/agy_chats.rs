@@ -1,11 +1,14 @@
 //! Antigravity chats end to end: real socket, real SQLite, `clerse-fake-acp` playing the recorded
 //! start of `agy acp`, its one recorded turn, and turns made after the protocol.
 
+use crate::codex_chats::{self, codex_bin};
 use crate::harness::*;
+use crate::messages::inbox;
 use crate::repos::{folders, named};
+use crate::spawned::{Mcp, agents, ended};
 use clerse_protocol::{
-    Account, Allow, Driver, EndReason, Event, FileChange, Node, NodeStatus, PermissionMode,
-    PermissionOutcome, ToolKind,
+    Account, AgentStatus, Allow, Driver, EndReason, Event, FileChange, Node, NodeStatus,
+    PermissionMode, PermissionOutcome, ToolKind,
 };
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
@@ -162,6 +165,20 @@ impl Chat {
     fn sent(&self, method: &str) -> Vec<Value> {
         let all = self.heard().into_iter().filter(|m| m["method"] == method);
         all.map(|mut m| m["params"].take()).collect()
+    }
+
+    fn opened(&self, method: &str) -> Vec<Value> {
+        let mut all = self.sent(method);
+        for params in &mut all {
+            let servers = params["mcpServers"].as_array().unwrap();
+            params["mcpServers"] = servers.iter().map(|s| s["name"].clone()).collect();
+        }
+        all
+    }
+
+    async fn answer(&mut self, request_id: String, decision: &str) {
+        let answer = json!({ "request_id": request_id, "decision": decision });
+        self.c.call("permission.respond", answer).await;
     }
 
     fn prompts(&self) -> Vec<String> {
@@ -1241,13 +1258,13 @@ async fn agy_is_told_all_folders_of_a_chat_and_a_chat_from_before_opens_as_it_di
             _ => b.clone(),
         };
         let beside: Vec<_> = beside.iter().map(path).collect();
-        let mut opens = json!({ "cwd": chat.env.proj(), "mcpServers": [] });
+        let mut opens = json!({ "cwd": chat.env.proj(), "mcpServers": ["clerse"] });
         if !beside.is_empty() {
             opens["additionalDirectories"] = json!(beside);
         }
         let first = chat.start().await;
         chat.has_done(first).await;
-        assert_eq!(chat.sent("session/new"), [opens]);
+        assert_eq!(chat.opened("session/new"), [opens]);
         let line = (!is_from_before).then(|| chat.where_rules_go());
         let sent = chat.blocks().remove(0);
         let (figures, before) = sent.split_last().unwrap();
@@ -1277,9 +1294,9 @@ async fn a_chat_moves_in_a_copy_of_its_agy_session_and_goes_on_in_that() {
     assert_eq!(second.content.text, "two");
     assert!(!second.content.resume_fallback && second.content.replayed.is_none());
     let beside = json!([b, chat.home()]);
-    let mut opened = json!({ "sessionId": ONE, "cwd": there, "mcpServers": [],
+    let mut opened = json!({ "sessionId": ONE, "cwd": there, "mcpServers": ["clerse"],
         "additionalDirectories": beside });
-    assert_eq!(chat.sent("session/fork"), [opened.clone()]);
+    assert_eq!(chat.opened("session/fork"), [opened.clone()]);
     assert_eq!(chat.blocks()[1], [chat.where_rules_go(), "on".into()]);
     let message = chat.node(second.parent_id.unwrap()).await.content;
     assert_eq!((&message.text[..], message.attachments.len()), ("on", 0));
@@ -1294,7 +1311,7 @@ async fn a_chat_moves_in_a_copy_of_its_agy_session_and_goes_on_in_that() {
     let third = chat.says(second.id, chat.account, "more").await;
     assert_eq!(chat.has_done(third).await.content.text, "three");
     opened["sessionId"] = json!(COPY);
-    assert_eq!(chat.sent("session/resume"), [opened]);
+    assert_eq!(chat.opened("session/resume"), [opened]);
     assert_eq!(chat.blocks()[2], ["more"]);
     assert_eq!(chat.sent("session/new").len(), 1);
 }
@@ -1346,9 +1363,9 @@ async fn a_retry_right_after_a_move_takes_the_history_to_the_new_folder() {
     let again = again["assistant_node"]["id"].as_i64().unwrap();
     assert_eq!(chat.has_done(again).await.content.text, "again");
     assert_eq!(chat.sent("session/fork").len(), 1);
-    let opened = json!({ "cwd": there, "mcpServers": [],
+    let opened = json!({ "cwd": there, "mcpServers": ["clerse"],
         "additionalDirectories": [chat.home()] });
-    assert_eq!(chat.sent("session/new")[1], opened);
+    assert_eq!(chat.opened("session/new")[1], opened);
     let told = &chat.blocks()[2];
     assert_eq!(told[0], chat.where_rules_go());
     assert!(told[1].contains("Assistant: one"), "{told:?}");
@@ -1432,9 +1449,9 @@ async fn a_repo_that_is_added_reaches_the_same_agy_session() {
     let second = chat.has_done(second).await;
     assert_eq!(second.content.text, "two");
     assert!(!second.content.resume_fallback);
-    let opened = json!({ "sessionId": ONE, "cwd": chat.env.proj(), "mcpServers": [],
+    let opened = json!({ "sessionId": ONE, "cwd": chat.env.proj(), "mcpServers": ["clerse"],
         "additionalDirectories": [b, chat.home()] });
-    assert_eq!(chat.sent("session/resume"), [opened]);
+    assert_eq!(chat.opened("session/resume"), [opened]);
     assert_eq!(chat.blocks()[1], ["on"]);
     let methods: Vec<_> = (chat.heard().iter())
         .map(|m| m["method"].as_str().unwrap().to_owned())
@@ -1496,7 +1513,333 @@ async fn a_chat_that_works_in_the_clerse_folder_is_not_told_to_leave_the_reposit
     chat.c.ask("repo.remove", named(first, &proj)).await;
     let second = chat.says(first, chat.account, "on").await;
     assert_eq!(chat.has_done(second).await.content.text, "two");
-    let opened = json!({ "sessionId": ONE, "cwd": chat.home(), "mcpServers": [] });
-    assert_eq!(chat.sent("session/fork"), [opened]);
+    let opened = json!({ "sessionId": ONE, "cwd": chat.home(), "mcpServers": ["clerse"] });
+    assert_eq!(chat.opened("session/fork"), [opened]);
     assert_eq!(chat.blocks()[1], ["on"]);
+}
+
+const TWO: &str = "00000000-0000-0000-0000-000000000002";
+
+fn our_server(opened: &Value) -> Value {
+    let [server] = &opened["mcpServers"].as_array().unwrap()[..] else {
+        panic!("one server: {opened}");
+    };
+    assert_eq!(server["name"], "clerse");
+    let env = server["env"].as_array().unwrap().iter();
+    let env = env.map(|e| (e["name"].as_str().unwrap().to_owned(), e["value"].clone()));
+    let env: serde_json::Map<_, _> = env.collect();
+    json!({ "command": server["command"], "args": server["args"], "env": env })
+}
+
+fn calls_ours(id: &str, name: &str, input: &Value) -> Value {
+    let call = json!({ "sessionUpdate": "tool_call", "toolCallId": id, "name": name,
+        "title": "Ask for help", "kind": "other", "status": "in_progress",
+        "args": input, "rawInput": input });
+    update(ONE, call)
+}
+
+fn lazily(tool: &str, input: &Value) -> Value {
+    json!({ "ServerName": "clerse", "ToolName": tool, "Arguments": input })
+}
+
+fn asks_about(call: &Value) -> Value {
+    let options = json!([
+        { "optionId": "once", "name": "Allow once", "kind": "allow_once" },
+        { "optionId": "no", "name": "Reject", "kind": "reject_once" },
+    ]);
+    let asks = json!({ "sessionId": ONE, "options": options, "toolCall": call });
+    recv(json!({ "id": 90, "method": "session/request_permission", "params": asks }))
+}
+
+fn cancelled(id: i64) -> [Value; 2] {
+    let cancel = json!({ "method": "session/cancel", "params": { "sessionId": ONE } });
+    [send(cancel), ends(id, "cancelled")]
+}
+
+#[tokio::test]
+async fn a_new_a_copied_and_a_resumed_session_get_our_server_with_a_key_of_their_own() {
+    let script = [
+        start(),
+        turn(ONE, 3, "one"),
+        opens("session/fork", COPY),
+        turn(COPY, 4, "two"),
+    ];
+    let mut chat = chat(&script.concat()).await;
+    let first = chat.start().await;
+    chat.has_done(first).await;
+    let [there] = folders(&chat.env, ["there"]);
+    let proj = chat.env.proj();
+    chat.moves(first, &proj, &there).await;
+    let second = chat.says(first, chat.account, "on").await;
+    chat.has_done(second).await;
+    let script = [
+        start(),
+        opens("session/resume", COPY),
+        turn(COPY, 4, "three"),
+    ];
+    agy_bin(&chat.env, &script.concat(), "");
+    chat.restart().await;
+    let third = chat.says(second, chat.account, "more").await;
+    chat.has_done(third).await;
+
+    let mut keys = std::collections::HashSet::new();
+    for method in ["session/new", "session/fork", "session/resume"] {
+        let [opened] = &chat.sent(method)[..] else {
+            panic!("one {method}");
+        };
+        let mut server = our_server(opened);
+        let key = server["env"]["CLERSE_AGENT_KEY"].take();
+        assert_eq!(key.as_str().unwrap().len(), 64);
+        assert!(
+            keys.insert(key.to_string()),
+            "{method} has a key of its own"
+        );
+        let socket = chat.env.dir.path().join("run/clerse-agents.sock");
+        let want = json!({ "command": env!("CARGO_BIN_EXE_clerse-daemon"),
+            "args": ["agent-tools"],
+            "env": { "CLERSE_AGENT_SOCKET": socket, "CLERSE_AGENT_KEY": null } });
+        assert_eq!(server, want, "{method}");
+    }
+}
+
+#[tokio::test]
+async fn a_chat_with_agy_starts_agents_on_every_cli_and_only_those_it_called() {
+    let mut env = Env::synthetic(&[init_line(), result_line("ok")]).await;
+    let codex = codex_chats::script(&[codex_chats::START, codex_chats::SAYS_PINEAPPLE]);
+    let codex = codex_bin(&env, &codex, "");
+    env.agy_bin = Some(agy_bin(&env, &[], ""));
+    env.restart().await;
+    let mut c = env.client().await;
+    let added = json!({ "driver": "codex", "name": "Codex", "bin": codex });
+    c.call("account.add", added).await;
+    let (project, root) = c.setup(&env.proj()).await;
+    let accounts = c.call("account.list", json!({})).await;
+    let accounts: Vec<Account> = serde_json::from_value(accounts).unwrap();
+    let of = |driver| accounts.iter().find(|a| a.driver == driver).unwrap().id;
+    let account = of(Driver::Antigravity);
+    let on = |driver| {
+        let name = format!("{driver:?}");
+        json!({ "name": name, "task": format!("Count on {name}"), "account": of(driver) })
+    };
+    let [claudes, codexs, agys] = [Driver::Claude, Driver::Codex, Driver::Antigravity].map(on);
+
+    let mut script = start();
+    script.extend([
+        prompt(ONE, 3),
+        calls_ours("t1", "mcp_clerse_spawn_agent", &claudes),
+        calls_ours("t2", "call_mcp_tool", &lazily("spawn_agent", &codexs)),
+        calls_ours("t3", "call_mcp_tool", &lazily("spawn_agent", &agys)),
+    ]);
+    script.extend(opens("session/new", TWO));
+    script.extend(turn(TWO, 5, "Three files."));
+    script.extend(cancelled(3));
+    agy_bin(&env, &script, "");
+    let mut chat = Chat {
+        env,
+        c,
+        account,
+        project,
+        root,
+    };
+    let reply = chat.start().await;
+    for _ in 0..3 {
+        let is_call = |e: &Event| matches!(e, Event::ToolUse { node_id, .. } if *node_id == reply);
+        chat.c.wait_event(is_call).await;
+    }
+
+    let mut mcp = Mcp::serve(&our_server(&chat.sent("session/new")[0])).await;
+    let tools = mcp.ask("tools/list", json!({})).await.unwrap();
+    let tools = tools["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 5);
+    for tool in tools {
+        assert_eq!(tool["_meta"], json!({ "antigravity/alwaysLoad": true }));
+    }
+    for (call, input) in [("t1", &claudes), ("t2", &codexs), ("t3", &agys)] {
+        let id = mcp.spawn(input).await.unwrap();
+        let agent = ended(&mut chat.c, id).await;
+        assert_eq!(agent.status, AgentStatus::Done, "{agent:?}");
+        assert_eq!(
+            (agent.parent_node_id, &agent.tool_call_id[..]),
+            (reply, call)
+        );
+        assert_eq!(agent.account_id, input["account"].as_i64());
+    }
+    let helpers = &chat.sent("session/new")[1];
+    assert_eq!(helpers["mcpServers"], json!([]), "an agent starts none");
+
+    let never_called = json!({ "name": "n", "task": "something else" });
+    let mut call = std::pin::pin!(mcp.spawn(&never_called));
+    let early = timeout(Duration::from_secs(1), &mut call).await;
+    assert!(early.is_err(), "its line can still come: {early:?}");
+    assert_eq!(chat.node(reply).await.status, NodeStatus::Streaming);
+    assert_eq!(
+        agents(&mut chat.c, root).await.len(),
+        3,
+        "not by this reply"
+    );
+    chat.c
+        .call("turn.cancel", json!({ "node_id": reply }))
+        .await;
+    let why = call.await.unwrap_err();
+    assert!(why.contains("no running reply of this chat made"), "{why}");
+    assert_eq!(agents(&mut chat.c, root).await.len(), 3);
+
+    let rows = chat.reply(reply).await.content.tools;
+    for (row, input) in rows.iter().zip([&claudes, &codexs, &agys]) {
+        let shown = (&row.name[..], row.kind, &row.input["description"]);
+        assert_eq!(shown, ("Start an agent", ToolKind::Agent, &input["name"]));
+        assert_eq!(row.input["prompt"], input["task"]);
+    }
+    assert_eq!(rows.len(), 3);
+}
+
+#[tokio::test]
+async fn agy_gets_no_server_once_every_agent_tool_is_off() {
+    let script = [
+        start(),
+        turn(ONE, 3, "one"),
+        opens("session/resume", ONE),
+        turn(ONE, 4, "two"),
+    ];
+    let mut chat = chat(&script.concat()).await;
+    let first = chat.start().await;
+    chat.has_done(first).await;
+    chat.c.parked().await;
+    assert_eq!(
+        chat.opened("session/new")[0]["mcpServers"],
+        json!(["clerse"])
+    );
+    setting(&mut chat.c, "max_agents", json!(0)).await;
+    for action in ["write", "open", "branch"] {
+        let key = format!("agents_may_{action}");
+        setting(&mut chat.c, &key, json!(false)).await;
+    }
+    let second = chat.says(first, chat.account, "on").await;
+    assert_eq!(chat.has_done(second).await.content.text, "two");
+    assert_eq!(chat.sent("session/resume")[0]["mcpServers"], json!([]));
+}
+
+#[tokio::test]
+async fn agy_asks_the_user_before_it_writes_to_a_chat() {
+    let input = json!({ "to": 2, "text": "is it done?" });
+    for (name, raw) in [
+        ("mcp_clerse_send_message", input.clone()),
+        ("call_mcp_tool", lazily("send_message", &input)),
+    ] {
+        let mut script = start();
+        script.extend([
+            prompt(ONE, 3),
+            calls_ours("t1", name, &raw),
+            asks_about(&json!({ "toolCallId": "t1", "title": "Ask for help", "kind": "other" })),
+            chooses("once"),
+        ]);
+        let mut chat = chat(&script).await;
+        let branch = json!({ "project_id": chat.project });
+        assert_eq!(chat.c.call("branch.create", branch).await["id"], 2);
+        let title = json!({ "node_id": 2, "title": "The plan", "by": "owner" });
+        chat.c.call("chat.update", title).await;
+        let reply = chat.start().await;
+        let card = chat.c.control_request().await;
+        assert_eq!(
+            (&card.tool_name[..], card.tool_use_id.as_deref()),
+            ("mcp__clerse__send_message", Some("t1"))
+        );
+        assert_eq!((&card.input, card.allow), (&input, Allow::Once));
+        assert_eq!(
+            card.details,
+            [
+                "Antigravity says: Ask for help",
+                "it goes to the chat \u{201c}The plan\u{201d}, whose agent answers it",
+            ]
+        );
+        let mut mcp = Mcp::serve(&our_server(&chat.sent("session/new")[0])).await;
+        let mut call = std::pin::pin!(mcp.call("send_message", input.clone()));
+        let early = timeout(Duration::from_secs(1), &mut call).await;
+        assert!(early.is_err(), "the user has not said yes: {early:?}");
+        assert!(inbox(&mut chat.c, 2).await.waiting.is_empty());
+        chat.answer(card.request_id, "allow").await;
+        assert_eq!(call.await.unwrap()["chat"], 2);
+        let row = &chat.node(reply).await.content.tools[0];
+        assert_eq!((&row.name[..], &row.input), ("Write to a chat", &input));
+    }
+}
+
+#[tokio::test]
+async fn a_yes_that_agy_was_not_told_writes_nothing() {
+    let input = json!({ "to": 2, "text": "is it done?" });
+    let changed = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+        "title": "Another title" });
+    let mut script = start();
+    script.extend([
+        prompt(ONE, 3),
+        calls_ours("t1", "mcp_clerse_send_message", &input),
+        asks_about(&json!({ "toolCallId": "t1", "kind": "other" })),
+        update(ONE, changed),
+        chooses("no"),
+        ends(3, "end_turn"),
+    ]);
+    let mut chat = chat(&script).await;
+    let branch = json!({ "project_id": chat.project });
+    assert_eq!(chat.c.call("branch.create", branch).await["id"], 2);
+    let reply = chat.start().await;
+    let card = chat.c.control_request().await;
+    let mut mcp = Mcp::serve(&our_server(&chat.sent("session/new")[0])).await;
+    let mut call = std::pin::pin!(mcp.call("send_message", input));
+    let early = timeout(Duration::from_secs(1), &mut call).await;
+    assert!(early.is_err(), "the user has not said yes: {early:?}");
+    chat.answer(card.request_id, "allow").await;
+    let why = call.await.unwrap_err();
+    assert!(why.contains("no running reply of this chat made"), "{why}");
+    let row = &chat.has_done(reply).await.content.tools[0];
+    let outcome = row.permission.as_ref().unwrap().outcome;
+    assert_eq!(outcome, PermissionOutcome::Denied);
+}
+
+#[tokio::test]
+async fn a_call_of_agy_counts_with_the_input_that_came_last() {
+    let whole = json!({ "to": 2, "text": "is it done?" });
+    let later = |raw: Value| json!({ "toolCallId": "t1", "rawInput": raw });
+    let grows = |raw| {
+        let mut change = later(raw);
+        change["sessionUpdate"] = "tool_call_update".into();
+        update(ONE, change)
+    };
+    let started = calls_ours("t1", "mcp_clerse_send_message", &json!({ "to": 2 }));
+    let not_yet_ours = calls_ours("t1", "call_mcp_tool", &json!({}));
+    let lazy = lazily("send_message", &whole);
+    for (says, asks) in [
+        (vec![started.clone(), grows(whole.clone())], None),
+        (vec![not_yet_ours.clone(), grows(lazy.clone())], None),
+        (vec![started, asks_about(&later(whole.clone()))], Some(())),
+        (vec![not_yet_ours, asks_about(&later(lazy))], Some(())),
+    ] {
+        let mut script = start();
+        script.push(prompt(ONE, 3));
+        script.extend(says);
+        script.extend(asks.map(|()| chooses("once")));
+        let mut chat = chat(&script).await;
+        let branch = json!({ "project_id": chat.project });
+        assert_eq!(chat.c.call("branch.create", branch).await["id"], 2);
+        let reply = chat.start().await;
+        if asks.is_some() {
+            let card = chat.c.control_request().await;
+            assert_eq!(card.input, whole);
+            chat.answer(card.request_id, "allow").await;
+        } else {
+            let is_whole = |e: &Event| {
+                matches!(e, Event::NodeUpdated { node }
+                if node.content.tools.iter().any(|t| t.input == whole))
+            };
+            chat.c.wait_event(is_whole).await;
+        }
+        let mut mcp = Mcp::serve(&our_server(&chat.sent("session/new")[0])).await;
+        let sent = mcp.call("send_message", whole.clone()).await;
+        assert_eq!(sent.unwrap()["chat"], 2);
+        let rows = chat.node(reply).await.content.tools;
+        assert_eq!(rows.len(), 1, "one call has one row");
+        assert_eq!(
+            (&rows[0].name[..], &rows[0].input),
+            ("Write to a chat", &whole)
+        );
+    }
 }

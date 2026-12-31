@@ -17,11 +17,11 @@ use crate::features::new_chats::Place;
 use crate::features::quiet::Watch;
 use crate::features::{accounts, folder, inbox, mode, plan, repos};
 use clerse_protocol::{
-    AccountId, Agent, AgentId, AgentStatus, EndReason, Event, FolderAsked, Node, NodeContent,
-    NodeId, NodeStatus, PlanTask, Role, RpcError, ToolCall, ToolKind,
+    AccountId, Agent, AgentId, AgentStatus, Driver, EndReason, Event, FolderAsked, Node,
+    NodeContent, NodeId, NodeStatus, PlanTask, Role, RpcError, ToolCall, ToolKind,
 };
 use serde_json::{Value, json};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -29,6 +29,7 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 const REPLY_WAIT: Duration = Duration::from_secs(2);
+const OWN_LINE_WAIT: Duration = Duration::from_secs(2);
 const LINE_WAIT: Duration = Duration::from_secs(30);
 const NOT_MADE: &str = "no running reply of this chat made this call: nothing was done";
 const REPLY_OVER: &str = "no reply of this chat runs that could hear it";
@@ -42,12 +43,14 @@ const ANSWER_FROM: &str = "answer_from";
 pub(crate) struct Calls {
     now: Mutex<Option<Now>>,
     changed: Notify,
+    driver_confirms: bool,
 }
 
 struct Now {
     reply: NodeId,
     setup: Setup,
     made: VecDeque<(String, &'static str, Value)>,
+    over: HashSet<String>,
     cards: HashMap<String, Card>,
 }
 
@@ -56,6 +59,13 @@ struct Card {
     starts: Option<Starts>,
     opens: Option<Place>,
     allowed: Option<bool>,
+    confirmed: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Match {
+    Same,
+    SameWords,
 }
 
 #[derive(Clone, PartialEq)]
@@ -78,6 +88,13 @@ pub(crate) struct Made {
 }
 
 impl Calls {
+    pub(crate) fn of(driver: Driver) -> Self {
+        Self {
+            driver_confirms: driver == Driver::Antigravity,
+            ..Self::default()
+        }
+    }
+
     fn now(&self) -> MutexGuard<'_, Option<Now>> {
         self.now
             .lock()
@@ -89,6 +106,7 @@ impl Calls {
             reply,
             setup: setup.clone(),
             made: VecDeque::new(),
+            over: HashSet::new(),
             cards: HashMap::new(),
         });
         self.changed.notify_waiters();
@@ -101,6 +119,16 @@ impl Calls {
             now.made.push_back((id.to_owned(), tool, input.clone()));
         }
         self.changed.notify_waiters();
+    }
+
+    pub(crate) fn made_with(&self, id: &str, tool: &'static str, input: &Value) {
+        if let Some(now) = &mut *self.now() {
+            if now.over.contains(id) {
+                return;
+            }
+            now.made.retain(|(made, ..)| made != id);
+        }
+        self.made(id, tool, input);
     }
 
     pub(crate) fn said(&self, id: &str) -> Option<(&'static str, Value)> {
@@ -119,6 +147,7 @@ impl Calls {
                 starts,
                 opens: None,
                 allowed: None,
+                confirmed: !self.driver_confirms,
             };
             now.cards.insert(id.to_owned(), card);
         }
@@ -140,8 +169,15 @@ impl Calls {
         if let Some(card) = self.now().as_mut().and_then(|now| now.cards.get_mut(id)) {
             card.allowed = Some(allowed);
         }
-        if !allowed {
-            self.ended(id);
+        if !allowed && let Some(now) = &mut *self.now() {
+            now.made.retain(|(made, ..)| made != id);
+        }
+        self.changed.notify_waiters();
+    }
+
+    pub(crate) fn confirmed(&self, id: &str) {
+        if let Some(card) = self.now().as_mut().and_then(|now| now.cards.get_mut(id)) {
+            card.confirmed = true;
         }
         self.changed.notify_waiters();
     }
@@ -149,6 +185,7 @@ impl Calls {
     pub(crate) fn ended(&self, id: &str) {
         if let Some(now) = &mut *self.now() {
             now.made.retain(|(made, ..)| made != id);
+            now.over.insert(id.to_owned());
         }
     }
 
@@ -161,7 +198,12 @@ impl Calls {
         let called = Instant::now();
         let reply = self.seen_by(called + REPLY_WAIT, || self.reply()).await;
         let reply = reply.ok_or(NOT_MADE)?;
-        let made = self.seen_by(called + LINE_WAIT, || self.find(reply, tool, input));
+        let find = |is| move || self.find(reply, tool, input, is);
+        let own = self.seen_by(called + OWN_LINE_WAIT, find(Match::Same));
+        if let Some(made) = own.await {
+            return made;
+        }
+        let made = self.seen_by(called + LINE_WAIT, find(Match::SameWords));
         made.await.unwrap_or(Err(NOT_MADE))
     }
 
@@ -179,7 +221,13 @@ impl Calls {
         tokio::time::timeout_at(deadline, found).await.ok()
     }
 
-    fn find(&self, reply: NodeId, tool: &str, input: &Value) -> Option<Result<Made, &'static str>> {
+    fn find(
+        &self,
+        reply: NodeId,
+        tool: &str,
+        input: &Value,
+        is: Match,
+    ) -> Option<Result<Made, &'static str>> {
         let mut now = self.now();
         let Some(now) = now.as_mut().filter(|now| now.reply == reply) else {
             return Some(Err(NOT_MADE));
@@ -193,14 +241,16 @@ impl Calls {
             let card = now.cards.get(id);
             *made == tool
                 && said[says].as_str() == Some(words)
-                && card.is_none_or(|c| c.allowed == Some(true))
+                && card.is_none_or(|c| c.allowed == Some(true) && c.confirmed)
         };
         let same = |made: &Value| {
             (input.as_object()).is_some_and(|keys| keys.iter().all(|(k, v)| made.get(k) == Some(v)))
         };
-        let at = (now.made.iter().position(|m| free(m) && same(&m.2)))
-            .or_else(|| now.made.iter().position(free))?;
+        let same_first = now.made.iter().position(|m| free(m) && same(&m.2));
+        let any = || now.made.iter().position(free);
+        let at = same_first.or_else(|| any().filter(|_| is == Match::SameWords))?;
         let (call, _, input) = now.made.remove(at)?;
+        now.over.insert(call.clone());
         // A hook of the CLI can change a call before the user is asked (ADR 0031).
         let other = |card: &Card| SAYS.iter().any(|key| card.shown[*key] != input[*key]);
         let card = now.cards.get(&call);
@@ -728,6 +778,7 @@ pub(crate) mod tests {
     use crate::drivers::{Folders, Purpose};
     use crate::features::agent_tools::{Caller, Offer, SEND, SPAWN, Tools};
     use crate::features::folder::Folder;
+    use clerse_protocol::Driver;
 
     pub(crate) fn setup() -> Setup {
         Setup {
@@ -890,7 +941,7 @@ pub(crate) mod tests {
         let (app, calls) = (App::for_test(store), Arc::<Calls>::default());
         calls.begin(7, &setup());
         let input = json!({"name": "n", "task": "count"});
-        let caller = Arc::new(Caller::Chat(calls.clone()));
+        let caller = Arc::new(Caller::Chat(Driver::Claude, calls.clone()));
         let offer = Offer {
             app: app.clone(),
             caller,
@@ -1000,6 +1051,46 @@ pub(crate) mod tests {
                 }
             };
             assert_eq!(taken_while(&calls, ends).await, (None, 5), "{next_begins}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_waits_for_its_own_line_before_it_takes_one_with_the_same_words() {
+        let calls = Calls::default();
+        calls.begin(7, &setup());
+        let to = |chat: i64| json!({"to": chat, "text": "is it done?"});
+        calls.made("three", SEND, &to(3));
+        let late = async {
+            pass(1).await;
+            calls.made("two", SEND, &to(2));
+        };
+        let two = to(2);
+        let (made, ()) = tokio::join!(calls.take(SEND, &two), late);
+        assert_eq!(made.unwrap().call, "two");
+        assert_eq!(calls.take(SEND, &to(3)).await.unwrap().call, "three");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_that_is_told_again_counts_once_with_its_last_input() {
+        let calls = Calls::default();
+        calls.begin(7, &setup());
+        let whole = json!({"to": 2, "text": "is it done?"});
+        calls.made("a", SEND, &json!({"to": 2}));
+        calls.made_with("a", SEND, &whole);
+        assert_eq!(calls.take(SEND, &whole).await.unwrap().input, whole);
+        calls.made_with("a", SEND, &whole);
+        assert!(calls.take(SEND, &whole).await.is_err(), "it was taken");
+        for (id, denied) in [("b", true), ("c", false)] {
+            calls.made(id, SEND, &json!({"to": 2}));
+            match denied {
+                true => {
+                    calls.asked(id, whole.clone(), None);
+                    calls.answered(id, false);
+                }
+                false => calls.ended(id),
+            }
+            calls.made_with(id, SEND, &whole);
+            assert!(calls.take(SEND, &whole).await.is_err(), "it is over");
         }
     }
 

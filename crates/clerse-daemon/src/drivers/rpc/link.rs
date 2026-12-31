@@ -155,6 +155,10 @@ pub(crate) trait Peer: Send + Sync + 'static {
         async {}
     }
 
+    fn last_words(&self, said: String) -> String {
+        said
+    }
+
     fn ended(&self, exit: &Exit);
 }
 
@@ -612,7 +616,7 @@ async fn supervise<P: Peer>(process: Process, peer: Arc<P>, mut stop: oneshot::R
     if timeout(limit, stderr).await.is_err() {
         abort.abort();
     }
-    let stderr_tail = tail.text();
+    let stderr_tail = peer.last_words(tail.text());
     let exit = Exit {
         status,
         stderr_tail,
