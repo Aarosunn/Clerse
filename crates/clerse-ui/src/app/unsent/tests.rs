@@ -21,6 +21,7 @@ fn draft(text: &str, files: &[&str]) -> Unsent {
             options: Default::default(),
             newest: None,
         },
+        wiped: None,
     }
 }
 

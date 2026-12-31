@@ -5,7 +5,7 @@ use clerse_protocol::{CanvasChats, ChatNodes};
 use serde::Deserialize;
 
 impl Model {
-    pub(super) fn has_read_nodes_of(&self, project_id: ProjectId) -> bool {
+    pub(crate) fn has_read_nodes_of(&self, project_id: ProjectId) -> bool {
         self.nodes_of == Some(project_id) && self.listed.contains(&Call::NodeList { project_id })
     }
 
@@ -33,6 +33,7 @@ impl Model {
         let Call::ChatNodes { node_id } = call else {
             return None;
         };
+        self.wiped_text_looked_up(*node_id, result);
         let was_left = !self.chats_asked.remove(node_id);
         if was_left && self.tells_whether_it_stands(*node_id, result) {
             return Some(vec![]);
