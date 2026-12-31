@@ -109,7 +109,10 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 - When a helper ends (done, failed, or stopped by its own CLI) its chat gets a note, `helper:<id>:done`: number, name, how it ended, and that `agent_result` has the answer. Never a word of the answer. The name comes from an agent, so it stands on one line, in quotes and without quotes in it, 40 characters at most. The end and its note are stored in one transaction.
 - The note waits in the inbox like any message and starts a reply when the chat is free. All notes that wait by then go with that one reply, and it counts once to the 10 in a row. The user's message still goes first, alone.
 - No note is owed when a reply on the chat's present line has the result, when the reply that started the helper was replaced or cleared away, or when the user ended the helper or its chat. This is asked when the note is written, when the daemon looks at the inbox, and once more as it is sent; a note no longer owed is `removed`, for good. A helper that ended with the daemon gets none.
-- (Designed) The same for a command in the background, unless its CLI told the chat.
+- When a command in the background ends by itself (done or failed), its chat gets a note too, `shell:<id>:done`: the command, its result and the last 8 KB of its output, in a fence and marked as written by the program. The end and its note are stored in one transaction. The message that tells it carries `shell_id`, runs in the mode of the words before it, and the shell counts as `told` from then on.
+- Claude may tell the chat itself, in a reply that still runs or in a turn of its own (ADR 0009). So a command's note waits until no process of its window owes a turn or settles, and goes for good (`removed`) when the chat was told that way or by the user's click (`shell.tell`). It never goes along with another message: each command is a message of its own.
+- No note for a command that the user stopped, even if it still ended well, that ended with its chat, its CLI or the daemon, that a helper started, or whose reply was replaced or cleared away. A `turn.cancel` takes back the notes about commands that wait there; `shell.tell` still works for those.
+- Notes that start a reply wait 0.5 s after each reply of their chat, so that what the user is just sending goes first.
 - (Designed) A helper or command that says nothing for 5 minutes: a note to the chat. After 15 minutes: one more. After 20: the user is told in the app, the chat no longer.
 
 ## Schedules (ADR 0041)
@@ -147,7 +150,7 @@ Agents make git worktrees themselves; Clerse watches and cleans up.
 | The CLI dies | the reply is an error; the inbox is paused, `failed` |
 | The chat is deleted | what waits stays and is not sent; undo brings it back with the chat |
 | The chat is wiped | what waits stays and is not sent; Undo brings it back with the chat, and it goes only when the chat is erased (ADR 0049). Messages it had sent to others stay theirs, then without a link to it, and the note beside them names neither its number nor its title. Sent while it is wiped, the note has no title |
-| `/clear` | what waits comes into the fresh session, except the notes about helpers of the old one |
+| `/clear` | what waits comes into the fresh session, except the notes about helpers and commands of the old one |
 | The sender is gone before the message is read | it is still delivered; an answer to it is refused, "no such chat" |
 | A limit is reached | `failed`; a schedule "when my limit resets" goes on by itself |
 | The disk is full | the message is not stored, and the writer gets the error |
@@ -172,6 +175,7 @@ All `global`, `null` = default, checked by `settings.set`.
 | Which chats stand on a canvas (`canvas.chats`, `canvas.show`, `canvas.pin`), who leaves when another comes, `max_canvas_chats`, and in the app the pin, the closed chats behind the chat's name, and the word why no chat can come | built |
 | The inbox: `message.*`, taking, pausing, 10 in a row, Auto for what another chat wrote. The user, other chats and Clerse write into it; the app does not show it yet | built |
 | The limits for helpers, `max_agents_per_chat` and `max_agents`; helpers that go on after their reply; the note when one is done | built |
+| The note when a command in the background is done | built |
 | Everything else on this page | designed |
 
 Not planned here: remote control, messages into a running reply, questions answered by a copy of a chat.

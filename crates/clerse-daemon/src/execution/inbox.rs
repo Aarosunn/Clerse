@@ -1,13 +1,40 @@
 mod queue;
 use crate::App;
-use crate::data::store::Taken;
+use crate::data::store::{About, Taken};
 use crate::errors::internal;
 use crate::execution::start::start_message_turn;
+use crate::features::shells::USER_FIRST;
 use crate::features::{canvas_chats, chat, inbox};
 use crate::in_time::in_place;
-use clerse_protocol::{EndReason, ErrorCode, Node, NodeId, NodeStatus, Pause, RpcError, Writer};
+use clerse_protocol::{
+    EndReason, ErrorCode, MessageId, Node, NodeId, NodeStatus, Pause, RpcError, Writer,
+};
 use queue::{LastReply, Next, Waits, next};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+use tokio::time::Instant;
+
+#[derive(Default)]
+pub(crate) struct UserFirst(Mutex<HashMap<NodeId, Instant>>);
+
+impl UserFirst {
+    fn until(&self) -> MutexGuard<'_, HashMap<NodeId, Instant>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn turn_ended_in(&self, head: NodeId) {
+        let (mut until, now) = (self.until(), Instant::now());
+        until.retain(|_, until| now < *until);
+        until.insert(head, now + USER_FIRST);
+    }
+
+    fn until_in(&self, head: NodeId) -> Option<Instant> {
+        let until = self.until().get(&head).copied();
+        until.filter(|until| Instant::now() < *until)
+    }
+}
 
 pub(crate) async fn run(app: Arc<App>) {
     loop {
@@ -15,13 +42,18 @@ pub(crate) async fn run(app: Arc<App>) {
         let mut changed = std::pin::pin!(app.inbox_changed.notified());
         ended.as_mut().enable();
         changed.as_mut().enable();
-        match app.store.windows_with_messages() {
-            Ok(heads) => in_place(|| heads.into_iter().for_each(|head| try_next(&app, head))),
-            Err(e) => eprintln!("clerse-daemon: waiting messages cannot be read: {e}"),
-        }
+        let heads = app.store.windows_with_messages().unwrap_or_else(|e| {
+            eprintln!("clerse-daemon: waiting messages cannot be read: {e}");
+            vec![]
+        });
+        let of_the_user = heads.iter().filter_map(|&h| app.user_first.until_in(h));
+        let of_the_user = of_the_user.min();
+        in_place(|| heads.into_iter().for_each(|head| try_next(&app, head)));
         tokio::select! {
             () = ended => {}
             () = changed => {}
+            () = tokio::time::sleep_until(of_the_user.unwrap_or_else(Instant::now)),
+                if of_the_user.is_some() => {}
         }
     }
 }
@@ -74,13 +106,19 @@ fn look(app: &App, head: NodeId) -> Result<Next, RpcError> {
     let passed = app.store.inbox_opened_after(head).map_err(internal)?;
     let last = inbox::last_reply(app, head)?.filter(|n| Some(n.id) != passed);
     let put_away = chat::is_put_away(app, head) != Some(false);
+    let user_first = app.user_first.until_in(head).is_some();
+    let commands = notes_about_commands(app, head)?;
+    let cli_may_tell = !commands.is_empty() && cli_may_tell(app, head)?;
     let waiting: Vec<_> = (inbox.waiting.iter())
         .filter(|m| !put_away || m.by.writer == Writer::Owner)
+        .filter(|m| !user_first || m.by.writer != Writer::Clerse || m.goes_along)
         .map(|m| Waits {
             id: m.id,
             writer: m.by.writer,
             goes_along: m.goes_along,
+            is_of_command: commands.contains(&m.id),
         })
+        .filter(|m| !(cli_may_tell && m.is_of_command))
         .collect();
     let last = last.map_or(LastReply::Fine, |n| how_it_ended(&n));
     let most = inbox::most_in_row(app)?;
@@ -89,6 +127,21 @@ fn look(app: &App, head: NodeId) -> Result<Next, RpcError> {
         inbox::pause(app, head, *pause, why.as_deref())?;
     }
     Ok(next)
+}
+
+fn notes_about_commands(app: &App, head: NodeId) -> Result<Vec<MessageId>, RpcError> {
+    let notes = app.store.waiting_notes(head).map_err(internal)?;
+    let of_command = |(id, about)| matches!(about, About::CommandDone(_)).then_some(id);
+    Ok(notes.into_iter().filter_map(of_command).collect())
+}
+
+fn cli_may_tell(app: &App, head: NodeId) -> Result<bool, RpcError> {
+    for tip in app.live.may_tell_by_themselves() {
+        if app.store.window_head(tip).map_err(internal)? == Some(head) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn how_it_ended(reply: &Node) -> LastReply {

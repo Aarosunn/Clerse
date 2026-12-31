@@ -1,5 +1,7 @@
 use super::*;
 use crate::data::store::{Along, NewMessage, Store};
+use crate::drivers::event::BackgroundLine;
+use crate::execution::pool::Pool;
 use crate::features::{canvas_chats, spawned::Spawned};
 use clerse_protocol::{
     Agent, ChatInbox, MessageId, MessageState, NodeContent, Role, TurnOptions, Writer, WrittenBy,
@@ -334,6 +336,7 @@ fn the_notes_of_clerse_that_wait_go_in_one_reply_and_count_once() {
                 id,
                 writer,
                 goes_along: false,
+                is_of_command: false,
             })
             .collect();
         let from_the_user = waits[id as usize - 1].writer == owner;
@@ -395,4 +398,85 @@ async fn a_note_whose_result_is_collected_on_its_way_is_not_sent() {
         let kept = store.message(notes[collected]).unwrap().unwrap().0;
         assert_eq!(kept.state, MessageState::Removed);
     }
+}
+
+#[test]
+fn a_note_about_a_command_goes_with_no_other() {
+    let note = |id, is_of_command| Waits {
+        id,
+        writer: Writer::Clerse,
+        goes_along: false,
+        is_of_command,
+    };
+    for (waits, along) in [
+        (vec![note(1, false), note(2, true), note(3, false)], vec![3]),
+        (vec![note(1, true), note(2, true), note(3, false)], vec![3]),
+    ] {
+        let taken = Next::Take {
+            id: 1,
+            along,
+            counts: true,
+        };
+        assert_eq!(next(None, 0, &waits, LastReply::Fine, MOST), taken);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_users_message_right_after_a_reply_goes_before_the_notes_of_clerse() {
+    let mut chat = Chat::new();
+    chat.post(Writer::Clerse, false);
+    let (app, head) = (chat.app.clone(), chat.head);
+    let goes = || matches!(look(&app, head).unwrap(), Next::Take { .. });
+    assert!(goes(), "no reply has just ended");
+    drop(app.claim_turn(Some(head), 1).unwrap());
+    tokio::time::advance(USER_FIRST / 2).await;
+    assert!(!goes(), "the user may be sending");
+
+    drop(app.claim_turn(Some(head), 1).unwrap());
+    tokio::time::advance(USER_FIRST / 2).await;
+    assert!(!goes(), "anew after each reply");
+    chat.post(Writer::Owner, false);
+    let users = chat.posted[1].0;
+    let next = look(&app, head).unwrap();
+    assert!(matches!(next, Next::Take { id, .. } if id == users));
+    chat.delete(1);
+    tokio::time::advance(USER_FIRST / 2).await;
+    assert!(goes());
+}
+
+#[tokio::test]
+async fn a_note_about_a_command_waits_while_the_cli_may_tell_it_itself() {
+    let chat = Chat::new();
+    let (app, head) = (chat.app.clone(), chat.head);
+    let mut running = crate::features::shells::Running::new(&app, 1);
+    let task = "b1".to_owned();
+    let shell = Some(("toolu_b1".to_owned(), "Wait".to_owned()));
+    let begun = BackgroundLine::Started {
+        task: task.clone(),
+        shell,
+    };
+    running.on_line(begun, head, &[], true);
+    let ended = BackgroundLine::Ended {
+        task,
+        status: clerse_protocol::ShellStatus::Done,
+        exit_code: Some(0),
+        output: None,
+    };
+    running.on_line(ended, head, &[], true);
+    let goes = || matches!(look(&app, head).unwrap(), Next::Take { .. });
+    assert!(goes());
+
+    let changed = app.inbox_changed.notified();
+    let settling = Pool::settling(&app, head);
+    assert!(!goes(), "its reply settles");
+    drop(settling);
+    changed.await;
+    assert!(goes());
+
+    let project = chat.inbox().project_id;
+    let none = NodeContent::default();
+    let other = (app.store).insert_node(project, None, Role::User, NodeStatus::Done, none);
+    let elsewhere = Pool::settling(&app, other.unwrap().id);
+    assert!(goes(), "that is another chat");
+    drop(elsewhere);
 }
