@@ -148,7 +148,7 @@ pub fn tool_view(
                 ui::command_step(k, text, inks, *risk, pressable).into_any_element()
             }
             ui::CommandLine::CantTell => ui::command_cant_tell(k).into_any_element(),
-            ui::CommandLine::Heredoc { text, lines } => {
+            ui::CommandLine::Heredoc { text, lines, risk } => {
                 let is_open = open.unfolded.contains(&n);
                 let id = format!("tool-heredoc-{key}-{n}");
                 let sel = id.clone();
@@ -162,7 +162,8 @@ pub fn tool_view(
                     let sel = format!("tool-heredoc-text-{key}-{n}");
                     ui::heredoc_text(k, text).debug_selector(move || sel)
                 });
-                (div().flex().flex_col().child(fold).children(text)).into_any_element()
+                let head = ui::heredoc_head(k, fold, *risk);
+                (div().flex().flex_col().child(head).children(text)).into_any_element()
             }
         });
         let output = on.clone().filter(|_| can_open).map(|on| {

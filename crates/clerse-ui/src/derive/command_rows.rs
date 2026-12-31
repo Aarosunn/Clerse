@@ -215,10 +215,10 @@ fn on_card(line: CommandLine) -> Option<AskedLine> {
             risk,
             kind: AskedLineKind::Step,
         }),
-        CommandLine::Heredoc { text, .. } => Some(AskedLine {
+        CommandLine::Heredoc { text, risk, .. } => Some(AskedLine {
             text,
             inks: vec![],
-            risk: None,
+            risk,
             kind: AskedLineKind::Heredoc,
         }),
         CommandLine::CantTell => None,
@@ -390,6 +390,7 @@ impl Lines<'_> {
             self.lines.push(CommandLine::Heredoc {
                 text: with_spaces(text).into(),
                 lines,
+                risk: self.worst_mark(heredoc.clone()),
             });
             from = heredoc.end;
             let next = self.heredoc_ends.partition_point(|end| *end < from);
@@ -401,9 +402,13 @@ impl Lines<'_> {
         self.words(from..at.end, lead);
     }
 
+    fn worst_mark(&self, at: Range<usize>) -> Option<Risk> {
+        self.marks.range(at).map(|(_, risk)| *risk).max()
+    }
+
     fn words(&mut self, at: Range<usize>, operator: Option<Range<usize>>) {
         let mut line = Words::default();
-        let risk = self.marks.range(at.clone()).next().map(|(_, risk)| *risk);
+        let risk = self.worst_mark(at.clone());
         let words = self.text[at.clone()].trim_end();
         let mut from = at.start;
         let is_led = operator.is_some();
@@ -473,12 +478,13 @@ mod tests {
 
     fn risk_of_line(line: &CommandLine) -> Option<Risk> {
         match line {
-            CommandLine::Step { risk, .. } => *risk,
-            CommandLine::Heredoc { .. } | CommandLine::CantTell => None,
+            CommandLine::Step { risk, .. } | CommandLine::Heredoc { risk, .. } => *risk,
+            CommandLine::CantTell => None,
         }
     }
 
     fn drawn(text: &str) -> Vec<String> {
+        let mark = |risk: &Option<Risk>| risk.map_or(String::new(), |risk| format!(" !{risk:?}"));
         let line = |line: &CommandLine| match line {
             CommandLine::Step {
                 text, inks, risk, ..
@@ -496,10 +502,11 @@ mod tests {
                     out.push(close);
                     done = at.end;
                 }
-                let mark = risk.map_or(String::new(), |risk| format!(" !{risk:?}"));
-                out + &text[done..] + &mark
+                out + &text[done..] + &mark(risk)
             }
-            CommandLine::Heredoc { text, lines } => format!("heredoc, {lines}: {text:?}"),
+            CommandLine::Heredoc { text, lines, risk } => {
+                format!("heredoc, {lines}: {text:?}{}", mark(risk))
+            }
             CommandLine::CantTell => "can't tell".to_string(),
         };
         lines_in(text).iter().map(line).collect()
@@ -773,7 +780,7 @@ mod tests {
                 "Heredoc: hi $(rm x) [] !DeletesFiles",
             ),
             (
-                "echo `cat <<E`\nhi $(rm x)\nE",
+                "echo `cat <<E`\nhi $(rm x)",
                 "Heredoc: hi $(rm x) [] !DeletesFiles",
             ),
         ] {
@@ -919,6 +926,33 @@ mod tests {
                     let on_card: String = lines.iter().map(|line| &*line.text).collect();
                     prop_assert_eq!(no_spaces(&on_card), no_spaces(&text));
                 }
+            }
+        }
+
+        #[test]
+        fn no_mark_is_lost_around_the_text_of_a_heredoc(
+            pieces in prop::collection::vec(prop::sample::select(vec![
+                "echo \"$(cat <<E)\"", "echo `cat <<E`", "a=$(cat <<E)", "cat <<E", "\n", "\n",
+                "\nE\n", "hi $(rm x)", "hi $(sudo x)", "rm b", "sudo x", " && ", " | ", "ls",
+            ]), 0..12)
+        ) {
+            let text = pieces.concat();
+            let split = split(&text);
+            let risks = risk_of_each_step(&text, &split, &Place::default());
+            let mut worst = BTreeMap::new();
+            for (outer, risk) in outermost_steps(&split).into_iter().zip(risks) {
+                let worst = worst.entry(outer).or_insert(None);
+                *worst = risk.max(*worst);
+            }
+            let mut of_steps: Vec<_> = worst.into_values().flatten().collect();
+            of_steps.sort();
+            let mut of_lines: Vec<_> = lines_in(&text).iter().filter_map(risk_of_line).collect();
+            of_lines.sort();
+            prop_assert_eq!(&of_lines, &of_steps);
+            if let AskedCommand::Steps(lines) = asks(&text) {
+                let mut on_card: Vec<_> = lines.iter().filter_map(|line| line.risk).collect();
+                on_card.sort();
+                prop_assert_eq!(on_card, of_steps);
             }
         }
     }

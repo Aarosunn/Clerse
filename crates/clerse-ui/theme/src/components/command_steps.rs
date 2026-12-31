@@ -77,6 +77,7 @@ pub enum CommandLine {
     Heredoc {
         text: SharedString,
         lines: usize,
+        risk: Option<Risk>,
     },
     CantTell,
 }
@@ -209,6 +210,15 @@ fn pressable_words(words: StyledText, pressable: PressableParts) -> Div {
         })
         .child(words)
         .child(tips)
+}
+
+pub fn heredoc_head(k: f32, fold: impl IntoElement, risk: Option<Risk>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(u(14. * k))
+        .child(fold)
+        .children(risk.map(|risk| risk_mark(k, risk, "step-risk")))
 }
 
 pub fn heredoc_fold(k: f32, lines: usize, is_open: bool, agent: AgentLook) -> Div {
