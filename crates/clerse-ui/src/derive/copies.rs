@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::rc::Rc;
 
-fn branch_of(copy: &FolderCopy) -> String {
+pub(crate) fn branch_of(copy: &FolderCopy) -> String {
     let branch = copy.branch.clone();
     plain_line(&branch.unwrap_or_else(|| file_name(&copy.path)))
 }
@@ -30,10 +30,10 @@ pub(super) fn is_shown_or_own_line(w: &DaemonWindow, chat: NodeId) -> bool {
     is_shown(w, chat) || w.own_head == chat
 }
 
-struct Named(HashMap<NodeId, Who>);
+pub(super) struct Named(HashMap<NodeId, Who>);
 
 impl Named {
-    fn of(model: &Model, windows: &[Win]) -> Self {
+    pub(super) fn of(model: &Model, windows: &[Win]) -> Self {
         let named = |chat: &CopyChat| {
             let id = chat.node_id;
             let head = match model.worker(chat) {
@@ -51,7 +51,11 @@ impl Named {
         Named(workers.filter_map(named).collect())
     }
 
-    fn row(&self, copy: &FolderCopy, daemon: Option<&DaemonWindow>) -> CopyRow {
+    pub(super) fn who(&self, chat: NodeId) -> Option<&Who> {
+        self.0.get(&chat)
+    }
+
+    fn row(&self, copy: &FolderCopy, daemon: Option<&DaemonWindow>, open: &[String]) -> CopyRow {
         let mut workers: Vec<(&CopyChat, Who)> = (copy.chats.iter())
             .filter_map(|chat| {
                 let here = daemon
@@ -67,6 +71,8 @@ impl Named {
             chats.push(Who::Gone);
         }
         CopyRow {
+            path: copy.path.clone().into(),
+            shown: open.contains(&copy.path),
             branch: branch_of(copy).into(),
             chats,
             works_now: copy.chats.iter().any(|chat| chat.works_now),
@@ -95,6 +101,7 @@ pub(super) fn show(model: &Model, d: &mut Derived) {
     let named = Named::of(model, &d.scene.windows);
     let folder: SharedString =
         plain_line(&model.only_repo_or_workspace_name().unwrap_or_default()).into();
+    let open = model.open_copy_cards();
     for w in &mut d.scene.windows {
         let daemon = d.daemon_window.get(&w.id);
         let Body::Thread { items, composer } = &mut w.body else {
@@ -123,7 +130,10 @@ pub(super) fn show(model: &Model, d: &mut Derived) {
         *copies = Some(Rc::new(Copies {
             folder: folder.clone(),
             own: names.join(", ").into(),
-            rows: own.iter().map(|copy| named.row(copy, daemon)).collect(),
+            rows: own
+                .iter()
+                .map(|copy| named.row(copy, daemon, &open))
+                .collect(),
         }));
     }
 }

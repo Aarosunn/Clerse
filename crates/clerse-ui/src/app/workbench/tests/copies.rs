@@ -173,7 +173,7 @@ fn two_chats_in_two_copies_each_name_their_own_and_the_list_has_both(cx: &mut Te
     all_drawn(
         cx,
         &[
-            "copies-of: w",
+            "copies-heading: See what a copy changed",
             "copy-row: fix-timeout",
             "copy-row: settings-field",
             "copy-chat: this chat",
@@ -186,8 +186,8 @@ fn two_chats_in_two_copies_each_name_their_own_and_the_list_has_both(cx: &mut Te
 
     click_on(cx, "copy-chat: Settings page");
     opened(cx);
-    assert!(!drawn(cx, POPUP), "a click on a chat closes the list");
-    assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(20));
+    assert!(!drawn(cx, POPUP), "a click on a row closes the list");
+    assert_ne!(wb.read_with(cx, |t, _| t.scene.selected), Some(20));
 }
 
 #[gpui::test]
@@ -268,7 +268,10 @@ fn a_chat_that_is_gone_says_so_in_the_list_and_leads_nowhere(cx: &mut TestAppCon
     );
     click_on(cx, "copy-chat: a chat that is gone");
     opened(cx);
-    assert!(drawn(cx, POPUP), "nothing to go to");
+    assert!(!drawn(cx, POPUP));
+    let calls = goes_out(&wb, cx);
+    let made = |c: &Call| matches!(c, Call::ViewCreate { .. });
+    assert!(calls.iter().any(made), "{calls:?}");
 }
 
 #[gpui::test]
@@ -337,7 +340,7 @@ fn the_list_opens_over_what_waits_and_its_rows_take_the_click(cx: &mut TestAppCo
     click_on(cx, "copy-chat: Settings page");
     opened(cx);
     assert!(!drawn(cx, POPUP));
-    assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(20));
+    assert_ne!(wb.read_with(cx, |t, _| t.scene.selected), Some(20));
     let calls = goes_out(&wb, cx);
     let to_messages = calls
         .iter()
@@ -475,10 +478,12 @@ fn a_docked_branch_names_the_chats_own_line_and_a_click_leads_there(cx: &mut Tes
                 cx,
                 &["copy-chat: this chat", "copy-chat: Permission timeouts"],
             );
+            cx.simulate_keystrokes("escape");
             if click_at.starts_with("same-file") {
-                cx.simulate_keystrokes("escape");
+                click_on(cx, click_at);
+            } else {
+                wb.update(cx, |t, cx| t.go_to_worker(1, cx));
             }
-            click_on(cx, click_at);
             opened(cx);
             assert!(!drawn(cx, POPUP));
             assert_eq!(line_shown(&wb, cx), 1, "{click_at}");
@@ -576,6 +581,18 @@ fn goes_by_number(wb: &Entity<Workbench>, cx: &mut VisualTestContext, number: u8
     wb.read_with(cx, |t, _| t.target_camera())
 }
 
+fn goes_to_worker_of(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    row: &'static str,
+    chat: NodeId,
+) -> Camera {
+    assert!(drawn(cx, row), "the list names it: {row}");
+    wb.update(cx, |t, cx| t.go_to_worker(chat, cx));
+    advance_chats(cx, 1.);
+    wb.read_with(cx, |t, _| t.target_camera())
+}
+
 fn goes_by(wb: &Entity<Workbench>, cx: &mut VisualTestContext, name: &'static str) -> Camera {
     click_on(cx, name);
     advance_chats(cx, 1.);
@@ -594,7 +611,10 @@ fn the_list_and_the_line_put_a_chat_where_its_number_does(cx: &mut TestAppContex
         assert_ne!(first, second);
 
         click_on(cx, "copy-pill: fix-timeout");
-        assert_eq!(goes_by(&wb, cx, "copy-chat: Settings page"), second);
+        assert_eq!(
+            goes_to_worker_of(&wb, cx, "copy-chat: Settings page", 20),
+            second
+        );
         let line = "same-file-chat: Permission timeouts";
         assert_eq!(goes_by(&wb, cx, line), first, "{size:?}");
         let line = "same-file-chat: Settings page";
@@ -682,7 +702,7 @@ fn a_docked_branch_comes_to_where_the_number_of_its_chat_does(cx: &mut TestAppCo
         goes_by_number(&wb, cx, 2);
 
         click_on(cx, "copy-pill: settings-field");
-        assert_eq!(goes_by(&wb, cx, "copy-chat: Third way"), first);
+        assert_eq!(goes_to_worker_of(&wb, cx, "copy-chat: Third way", 3), first);
         assert_eq!(line_shown(&wb, cx), 3);
 
         goes_by_number(&wb, cx, 2);
@@ -725,7 +745,7 @@ fn comes_from_another_workspace(
     there.chats[0].project_id = 2;
     hears(&wb, cx, 1, vec![copy("fix-timeout", &[1]), there]);
     click_on(cx, "copy-pill: fix-timeout");
-    click_on(cx, row);
+    goes_to_worker_of(&wb, cx, row, worker);
     draw(cx);
     let chats = clerse_protocol::CanvasChats {
         project_id: 2,
@@ -773,3 +793,5 @@ fn a_docked_branch_of_another_workspace_comes_to_the_middle_too(cx: &mut TestApp
     ];
     comes_from_another_workspace(cx, theirs, 32, "copy-chat: Third way");
 }
+
+mod changes;

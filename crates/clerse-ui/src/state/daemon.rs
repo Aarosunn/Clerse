@@ -108,6 +108,7 @@ impl Model {
         self.modes_asked.clear();
         self.remotes.connection_lost();
         self.canvas.grows_old();
+        self.copy_cards.connection_lost();
         self.chats_asked.clear();
         self.inboxes_grow_old();
         self.commands_asked.clear();
@@ -582,6 +583,7 @@ impl Model {
             self.modes_asked.clear();
             self.repos.leave_canvas();
             self.copies.leave_canvas();
+            self.copy_cards.leave_canvas();
         }
         self.canvas.grows_old();
         self.ask_for_wipes_again();
@@ -860,6 +862,9 @@ impl Model {
             return calls;
         }
         if let Some(calls) = self.remote_answered(call, &result) {
+            return calls;
+        }
+        if let Some(calls) = self.copy_answered(call, &result) {
             return calls;
         }
         if let Some(calls) = self.docked_card_refused(call, &result) {

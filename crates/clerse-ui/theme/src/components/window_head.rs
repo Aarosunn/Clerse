@@ -1,3 +1,4 @@
+use super::copies::whole_if_cut;
 use super::name_field::NAME_FIELD_PAD;
 use super::window::{HeadButtons, HeadLook, controls, ctl_box};
 use super::*;
@@ -108,6 +109,8 @@ fn look(card: bool, full: bool, clay: bool) -> HeadLook {
     }
 }
 
+const COPY_NAME_CHARS: usize = 46;
+
 #[derive(Clone, PartialEq)]
 pub(super) struct Head {
     pub id: Option<ElementId>,
@@ -128,6 +131,7 @@ pub(super) struct Head {
     pub cut_from: Option<(SharedString, SharedString)>,
     pub label_opacity: f32,
     pub acts: Acts,
+    pub names_copy: bool,
 }
 
 impl Head {
@@ -209,7 +213,10 @@ impl Head {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .child(self.title.clone())
+                .child(match self.names_copy {
+                    true => cut_middle(&self.title, COPY_NAME_CHARS),
+                    false => self.title.clone(),
+                })
         } else {
             title_text(tsize, &self.title)
         };
@@ -247,6 +254,17 @@ impl Head {
                 label.debug_selector(move || sel).into_any_element()
             }
         };
+        let whole = whole_if_cut(&self.title, COPY_NAME_CHARS).filter(|_| self.names_copy);
+        let title = match whole {
+            Some(whole) => div()
+                .id("whole-name")
+                .min_w_0()
+                .flex()
+                .tooltip(text_tip(whole))
+                .child(title)
+                .into_any_element(),
+            None => title,
+        };
         let age = (!card && self.pill.is_none())
             .then(|| self.meta.clone())
             .flatten();
@@ -276,8 +294,8 @@ impl Head {
                             d
                         })
                         .child(m.clone());
-                    let tip = format!("Opened from {m}");
-                    owner.id("card-owner").tooltip(text_tip(tip))
+                    let tip = (!self.names_copy).then(|| format!("Opened from {m}"));
+                    (owner.id("card-owner")).when_some(tip, |d, tip| d.tooltip(text_tip(tip)))
                 }))
         } else if editing {
             tab.child(title)

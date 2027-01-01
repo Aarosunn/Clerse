@@ -6,6 +6,9 @@ use gpui::{
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
 };
 
+mod files;
+pub use files::*;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiffKind {
     Context,
@@ -267,32 +270,42 @@ impl HunkNav {
         let Some((stops, moved)) = self.jumps else {
             return vec![];
         };
-        let button = |id: &'static str, glyph: &'static str, go: fn(&Stops)| {
+        let button = |id, glyph, go: fn(&Stops)| {
             let (stops, moved) = (stops.clone(), moved.clone());
-            mono(TYPE_MONO_SMALL, TEXT_SECONDARY)
-                .id(id)
-                .debug_selector(|| id.into())
-                .size(u(NAV_BUTTON))
-                .my(u(-4.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(u(6.))
-                .cursor_pointer()
-                .hover(|d| d.bg(color(WINDOW_RAISED)).text_color(color(TEXT)))
-                .keeps_press()
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    go(&stops);
-                    moved(cx);
-                })
-                .child(glyph)
+            step_button(id, glyph, move |cx| {
+                go(&stops);
+                moved(cx);
+            })
         };
         vec![
             button("diff-prev", "\u{2191}", Stops::prev),
             button("diff-next", "\u{2193}", Stops::next),
         ]
     }
+}
+
+fn step_button(
+    id: &'static str,
+    glyph: &'static str,
+    go: impl Fn(&mut App) + 'static,
+) -> Stateful<Div> {
+    mono(TYPE_MONO_SMALL, TEXT_SECONDARY)
+        .id(id)
+        .debug_selector(|| id.into())
+        .size(u(NAV_BUTTON))
+        .my(u(-4.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(u(6.))
+        .cursor_pointer()
+        .hover(|d| d.bg(color(WINDOW_RAISED)).text_color(color(TEXT)))
+        .keeps_press()
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            go(cx);
+        })
+        .child(glyph)
 }
 
 pub fn diff_head(

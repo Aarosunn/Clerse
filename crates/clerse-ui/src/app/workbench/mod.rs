@@ -432,6 +432,8 @@ impl Workbench {
                 t.carry_home(cx);
             } else if let Some(l) = t.live_mut() {
                 l.ask_elsewhere(Elsewhere::ask);
+                l.ask_for_copies();
+                cx.notify();
             }
         })
         .detach();

@@ -707,9 +707,9 @@ impl Workbench {
                 }
             }
             CopiesHit::Dismiss => self.ui_action(UiAction::Close, window, cx),
-            CopiesHit::Chat(chat) => {
+            CopiesHit::Changes(path) => {
                 self.ui_action(UiAction::Close, window, cx);
-                self.go_to_worker(chat, cx);
+                self.open_copy(win, &path, cx);
             }
         }
     }
