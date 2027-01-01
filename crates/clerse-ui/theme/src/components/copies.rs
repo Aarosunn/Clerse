@@ -32,6 +32,9 @@ const SMALL_TYPE: f32 = 12.5;
 const SMALL_LINE: f32 = 16.;
 const SMALL_CHAR_W: f32 = 7.;
 const WORKS_DOT: f32 = 6.;
+const TO_CHANGES: f32 = 13.;
+const BEFORE_ARROW: f32 = 8.;
+const HEADING: &str = "See what a copy changed";
 
 const LINE_CHARS: usize = 40;
 const ARROW: f32 = 11.;
@@ -49,10 +52,12 @@ pub struct Copies {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CopyRow {
+    pub path: SharedString,
     pub branch: SharedString,
     pub chats: Vec<Who>,
     pub works_now: bool,
     pub files: Option<u32>,
+    pub shown: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,11 +67,11 @@ pub enum Who {
     Gone,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CopiesHit {
     Pill,
     Dismiss,
-    Chat(i64),
+    Changes(SharedString),
 }
 
 pub(super) type CopiesHandler = Rc<dyn Fn(CopiesHit, &mut Window, &mut App)>;
@@ -83,7 +88,7 @@ pub fn cut_middle(words: &str, most: usize) -> SharedString {
         .into()
 }
 
-fn whole_if_cut(words: &SharedString, most: usize) -> Option<SharedString> {
+pub(super) fn whole_if_cut(words: &SharedString, most: usize) -> Option<SharedString> {
     (words.chars().count() > most).then(|| words.clone())
 }
 
@@ -229,16 +234,15 @@ fn popup(
     agent: AgentLook,
     on: &Option<CopiesHandler>,
 ) -> impl IntoElement + use<> {
-    let of = format!("copies-of: {}", copies.folder);
     let heading = text(HEADING_TYPE, TEXT_PLACEHOLDER)
-        .debug_selector(|| of)
+        .debug_selector(|| format!("copies-heading: {HEADING}"))
         .flex_none()
         .line_height(u(HEADING_LINE))
         .pt(u(HEADING_PAD.0))
         .px(u(ROW_PAD))
         .pb(u(HEADING_PAD.1))
         .truncate()
-        .child(format!("Copies of {}", copies.folder));
+        .child(HEADING);
     let rows = copies.rows.iter().enumerate();
     let list = div()
         .id("list")
@@ -275,7 +279,7 @@ fn files_changed(files: u32) -> SharedString {
 
 fn branch_chars(width: f32, right: Option<&SharedString>) -> usize {
     let right = right.map_or(0., |words| {
-        ROW_GAP + words.chars().count() as f32 * SMALL_CHAR_W
+        ROW_GAP + words.chars().count() as f32 * SMALL_CHAR_W + BEFORE_ARROW + TO_CHANGES
     });
     let room = width - 2. * (POPUP_PAD + 1. + ROW_PAD) - right;
     (room / BRANCH_CHAR_W) as usize
@@ -339,14 +343,22 @@ fn copy_row(
                 .child(words.child(format!("and {more} more")))
         })
         .children(dot);
+    let opens = row.files != Some(0);
     let files = right.map(|words| {
         let named = format!("copy-files: {words}");
         small().debug_selector(|| named).flex_none().child(words)
     });
-    let to = row.chats.first().and_then(|who| match who {
-        Who::Chat { id, .. } => Some(*id),
-        Who::ThisChat | Who::Gone => None,
+    let to_changes = div().flex_none().size(u(TO_CHANGES)).when(opens, |d| {
+        let arrow = icon(Icon::ChevronRight, u(TO_CHANGES), color(TEXT_HINT));
+        d.debug_selector(|| "copy-arrow".into()).child(arrow)
     });
+    let right = div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(u(BEFORE_ARROW))
+        .children(files)
+        .child(to_changes);
     let lit = color(agent.grey(CHAT_CONTROL));
     div()
         .id(("copy", i))
@@ -358,13 +370,16 @@ fn copy_row(
         .h(u(ROW_H))
         .px(u(ROW_PAD))
         .rounded(u(7.))
-        .when_some(on.clone().zip(to), |d, (on, to)| {
+        .when(row.shown && opens, |d| d.bg(lit))
+        .when_some(on.clone().filter(|_| opens), |d, on| {
+            let path = row.path.clone();
             d.cursor_pointer()
                 .hover(move |s| s.bg(lit))
-                .on_click(move |_, w, cx| on(CopiesHit::Chat(to), w, cx))
+                .active(move |s| s.bg(lit))
+                .on_click(move |_, w, cx| on(CopiesHit::Changes(path.clone()), w, cx))
         })
         .child(div().flex_1().min_w_0().child(branch).child(chats))
-        .children(files)
+        .child(right)
 }
 
 fn arrow(size: f32) -> gpui::Svg {

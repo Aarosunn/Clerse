@@ -703,6 +703,10 @@ impl Workbench {
             WinEvent::NoteMade(win) => self.note_made(win, window, cx),
             WinEvent::NoteBlurred(win) => self.note_blurred(win, cx),
             WinEvent::TurnNote(win) => self.turn_note(win, window, cx),
+            WinEvent::AddCopy(win) => self.send_from_model(cx, |m| {
+                let view = crate::viewer::view_of_win(win);
+                view.map_or_default(|view| m.add_copy(view))
+            }),
             WinEvent::FigureBtw(win) => {
                 self.open_btw_on(win, window, cx);
             }

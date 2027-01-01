@@ -285,6 +285,10 @@ impl<S: RowSource> StopRows for RefCell<KeptRows<S>> {
         let row = kept.source.stops()[stop];
         px(kept.columns.last().map_or(0., |drawn| drawn.tops[row]))
     }
+
+    fn height(&self) -> Pixels {
+        px(self.borrow().columns.last().map_or(0., Column::height))
+    }
 }
 
 pub struct LongRows<S> {
