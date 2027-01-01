@@ -341,6 +341,7 @@ pub(super) fn branch_label(ctx: &Ctx, t: &Thread) -> String {
 struct Ask {
     from: NodeId,
     request: Option<String>,
+    of_helper: bool,
     item: Item,
 }
 
@@ -349,6 +350,7 @@ fn folder_ask(model: &Model, (from, card, waits): (NodeId, &Arc<FolderCard>, Fol
     Ask {
         from,
         request: None,
+        of_helper: waits == FolderWait::Agent,
         item: Item::Folder {
             card: card.clone(),
             note: folder::folder_note(card.driver, waits, has_home),
@@ -363,12 +365,13 @@ fn permission_asks(
     helper_here: impl Fn(NodeId) -> bool,
 ) -> impl Iterator<Item = Ask> {
     let model = ctx.model;
+    let of_helper = move |r: &PermissionRequest| {
+        r.agent_id
+            .is_some_and(|id| model.agent(id).is_some_and(is_helper))
+    };
     let here = move |r: &&PermissionRequest| {
-        let of_helper = r
-            .agent_id
-            .is_some_and(|id| model.agent(id).is_some_and(is_helper));
         Some(r.project_id) == model.project
-            && (shows(r.node_id) || of_helper && helper_here(r.node_id))
+            && (shows(r.node_id) || of_helper(r) && helper_here(r.node_id))
     };
     model.permissions.iter().filter(here).map(move |req| {
         let front = model.front_request() == Some(req.request_id.as_str());
@@ -376,6 +379,7 @@ fn permission_asks(
         Ask {
             from: req.node_id,
             request: Some(req.request_id.clone()),
+            of_helper: of_helper(req),
             item: Item::Permission(card(model, req, front, is_open, &ctx.clock)),
         }
     })
@@ -386,6 +390,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
     let id = head.map_or(EMPTY_WIN, |h| h as WinId);
     let line = (head.and_then(|h| ctx.lines.get(&h))).map_or(&[][..], Vec::as_slice);
     let (mut requests, mut counters_of) = (vec![], vec![]);
+    let mut helper_cards = vec![];
     let head_node = head
         .and_then(|h| ctx.index.get(&h))
         .map(|&i| &model.nodes[i]);
@@ -473,10 +478,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
         Some((_, _, FolderWait::Agent)) => (folder, None),
         _ => (None, folder),
     };
-    let row_of = |from: NodeId| match with_cleared(from) {
-        true => Some(from),
-        false => visible_nodes.last().map(|n| n.id),
-    };
+    let if_visible = |from: NodeId| visible_nodes.iter().any(|n| n.id == from).then_some(from);
     let mut asks: Vec<Ask> = (agents_folder.map(|f| folder_ask(model, f)).into_iter())
         .chain(permission_asks(ctx, with_cleared, helper_here))
         .collect();
@@ -486,7 +488,8 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
     let mut end_what_was_sent = |items: &mut Vec<Item>, nodes_of: &mut Vec<Option<NodeId>>| {
         for ask in std::mem::take(&mut asks) {
             requests.extend(ask.request.map(|id| (items.len(), id)));
-            nodes_of.push(row_of(ask.from));
+            helper_cards.extend(ask.of_helper.then_some(items.len()));
+            nodes_of.push(if_visible(ask.from));
             items.push(ask.item);
         }
         nodes_of.extend(changes_since.iter().map(|_| None));
@@ -607,7 +610,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
     }
     if let Some(folder) = folder {
         let ask = folder_ask(model, folder);
-        nodes_of.push(Some(ask.from));
+        nodes_of.push(if_visible(ask.from));
         items.push(ask.item);
     }
 
@@ -703,6 +706,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
         win,
         nodes: nodes_of,
         requests,
+        helper_cards,
         counters: counters_of,
         title_key,
         daemon,

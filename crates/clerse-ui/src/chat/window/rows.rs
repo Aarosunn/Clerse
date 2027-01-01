@@ -41,6 +41,8 @@ pub(super) fn element_id(row: RowId) -> gpui::ElementId {
     gpui::ElementId::NamedInteger("msg".into(), name)
 }
 
+const NO_MESSAGE: i64 = 0;
+
 pub(crate) fn row_ids(items: &[Item], nodes: &[Option<clerse_protocol::NodeId>]) -> Vec<RowId> {
     let mut seen: IdMap<(i64, RowKind), usize> = IdMap::default();
     items
@@ -59,7 +61,10 @@ pub(crate) fn row_ids(items: &[Item], nodes: &[Option<clerse_protocol::NodeId>])
                     Stoppable::Shell(id) => RowId::new(id, RowKind::Command, 0),
                 };
             }
-            let node = nodes.get(i).copied().flatten().unwrap_or(-(i as i64) - 1);
+            let node = nodes.get(i).copied().flatten().unwrap_or(match it {
+                Item::Permission(_) | Item::Folder { .. } => NO_MESSAGE,
+                _ => -(i as i64) - 1,
+            });
             let kind = match it {
                 Item::User { .. } => RowKind::User,
                 Item::Assistant { .. } => RowKind::Reply,
