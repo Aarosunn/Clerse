@@ -11,9 +11,11 @@ use clerse_protocol::{
     CopyDiff, CopyDoing, CopyMerged, ErrorCode, FileChange, FilePatch, PatchCut, PatchHunk,
     ProjectId, RpcError,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsString;
-use std::path::Path;
+use std::fs::Metadata;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
@@ -435,13 +437,50 @@ async fn nothing_in_the_way(
     let below = own.iter().filter(|file| holding(touched, file).is_some());
     let mut in_the_way: BTreeSet<String> = above.chain(below.cloned()).collect();
     let added = names(main, &["--diff-filter=A", from_to[0], from_to[1]]).await?;
-    in_the_way.extend(there(app, &main.root, added.into_iter().collect()).await?);
+    let deleted = names(main, &["--diff-filter=D", from_to[0], from_to[1]]).await?;
+    let look = look_at(app, &main.root, move |root| {
+        not_of_git(root, &added, &deleted)
+    });
+    in_the_way.extend(answered(look).await.ok_or_else(|| silent(&main.root))?);
     if in_the_way.is_empty() {
         return Ok(());
     }
     let (files, folder) = (named(in_the_way.into_iter()), main.root.display());
     let why = format!("the merge would overwrite {files}, not committed in {folder}");
     Err(bad_request(why))
+}
+
+fn not_of_git(root: &Path, added: &BTreeSet<String>, deleted: &BTreeSet<String>) -> Vec<String> {
+    let look = |file: &Path| root.join(file).symlink_metadata().ok();
+    let id = |at: &Metadata| (at.dev(), at.ino());
+    let deleted = deleted.iter().filter_map(|file| look(file.as_ref()));
+    let deleted: HashSet<(u64, u64)> = deleted.map(|at| id(&at)).collect();
+    let stands_at = |file: &String| {
+        let mut above: Vec<&Path> = Path::new(file).ancestors().collect();
+        while let Some(at) = above.pop() {
+            let there = look(at)?;
+            if !there.is_dir() {
+                return (!deleted.contains(&id(&there))).then(|| at.to_owned());
+            }
+        }
+        let mut folders = vec![PathBuf::from(file)];
+        while let Some(folder) = folders.pop() {
+            let Ok(entries) = root.join(&folder).read_dir() else {
+                return Some(folder);
+            };
+            for entry in entries.flatten() {
+                let at = folder.join(entry.file_name());
+                match look(&at) {
+                    Some(there) if there.is_dir() => folders.push(at),
+                    Some(there) if !deleted.contains(&id(&there)) => return Some(at),
+                    _ => {}
+                }
+            }
+        }
+        None
+    };
+    let found = added.iter().filter_map(stands_at);
+    found.map(|at| at.to_string_lossy().into_owned()).collect()
 }
 
 async fn none_filtered(
