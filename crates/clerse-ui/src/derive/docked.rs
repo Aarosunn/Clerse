@@ -46,7 +46,8 @@ fn place(nodes: &[Node], map: &Threads, at_of: &Places, head: &Node) -> Option<D
         let shown = map.stand_in.get(&m).copied().unwrap_or(m);
         let on = map.groups.origin(m);
         let &(ti, at) = at_of.get(&shown)?;
-        (map.groups.origin(shown) == on).then_some((ti, at, on))
+        let drawn = written(&nodes[map.list[ti].nodes[at]]);
+        (drawn && map.groups.origin(shown) == on).then_some((ti, at, on))
     });
     if let Some((ti, at, on)) = made_at {
         return dock(ti, at, on, true);
