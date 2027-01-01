@@ -46,7 +46,8 @@ fn place(nodes: &[Node], map: &Threads, at_of: &Places, head: &Node) -> Option<D
         let shown = map.stand_in.get(&m).copied().unwrap_or(m);
         let on = map.groups.origin(m);
         let &(ti, at) = at_of.get(&shown)?;
-        (map.groups.origin(shown) == on).then_some((ti, at, on))
+        let drawn = written(&nodes[map.list[ti].nodes[at]]);
+        (drawn && map.groups.origin(shown) == on).then_some((ti, at, on))
     });
     if let Some((ti, at, on)) = made_at {
         return dock(ti, at, on, true);
@@ -244,6 +245,21 @@ mod tests {
         assert!(!seven.replaces);
         let five = dock_of(&d, 5);
         assert_eq!((five.on, five.cut, five.replaces), (1, 2, false));
+    }
+
+    #[test]
+    fn a_branch_made_at_a_note_of_clerse_sits_at_the_message_above() {
+        let mut n = at_message();
+        n[2].content.written_by = Some(clerse_protocol::WrittenBy {
+            writer: clerse_protocol::Writer::Clerse,
+            chat: None,
+            reply: None,
+        });
+        let five = dock_of(&docked(&n).1, 5);
+        assert_eq!((five.owner, five.on, five.cut), (1, 1, 2));
+        assert!(!five.replaces);
+        let d = derive(&live(&n), &UiState::default(), 0);
+        assert_eq!(counters(thread_items(&d, 1), 0), [(1, 3)]);
     }
 
     #[test]
