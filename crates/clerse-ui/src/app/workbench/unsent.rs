@@ -39,6 +39,7 @@ pub(crate) struct Kept {
     abouts: Vec<Unsent>,
     late: Vec<Late>,
     steps: Vec<Unsent>,
+    pub(super) later: Vec<Unsent>,
     cards: HashMap<WinId, (Made, Made)>,
     btw: Option<WinId>,
     look: bool,
@@ -223,6 +224,7 @@ impl Workbench {
             &mut kept.edits,
             &mut kept.abouts,
             &mut kept.steps,
+            &mut kept.later,
         ] {
             texts.retain(|u| !gone.has_text(u));
         }
@@ -249,6 +251,7 @@ impl Workbench {
         }
         self.renaming.take_if(|field| field.chat().is_some_and(of));
         self.perm_reply.take_if(|reply| of(reply.node));
+        self.forget_later_edit(of);
         if self.describing.chat_in_box().is_some_and(of) {
             self.cancel_description(cx);
         }
@@ -591,6 +594,7 @@ impl Workbench {
                 _ => {}
             }
         }
+        all.extend(self.later_typed(cx));
         let kept = &self.kept;
         all.extend(
             (kept
@@ -598,6 +602,7 @@ impl Workbench {
                 .iter()
                 .chain(&kept.edits)
                 .chain(&kept.steps)
+                .chain(&kept.later)
                 .chain(&kept.abouts))
             .cloned(),
         );
@@ -784,6 +789,7 @@ impl Workbench {
             }
             What::Edit { .. } => self.kept.edits.push(u),
             What::AboutInBox { .. } => self.kept.abouts.push(u),
+            What::Later { .. } => self.kept.later.push(u),
             What::Question { text, open, .. } => {
                 self.question_back(AskOn::Chat(line), &text, open);
             }

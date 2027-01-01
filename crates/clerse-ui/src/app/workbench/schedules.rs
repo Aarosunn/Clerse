@@ -6,7 +6,8 @@ use crate::app::ui_state::{Menu, UiAction};
 use crate::chat::note_editor::{Enter, Field};
 use crate::chat::window::Later;
 use crate::derive::{EMPTY_WIN, NO_CHAT};
-use crate::state::schedules::{Row, Stand, Told};
+use crate::state::schedules::{Row, Stand, Told, WordsSet};
+use crate::state::unsent::{Made, Unsent, What};
 use clerse_protocol::{Call, NodeId, Schedule, ScheduleId, When};
 use clerse_theme::components::{
     LaterDay, LaterHit, LaterKind, LaterMonth, LaterPage, LaterRow, LaterScroll, LaterStand,
@@ -19,6 +20,8 @@ use std::time::Duration;
 const STANDS: Duration = Duration::from_secs(6);
 const WRITE_FIRST: &str = "Write the message first";
 const ONLY_TEXT: &str = "Only text can wait, not a file";
+const WORDS_ARE_BACK: &str =
+    "the message with a time is gone: the words you typed for it are in the text box";
 const WORDS: f32 = 13.5;
 const WORDS_LINE: f32 = 20.;
 
@@ -37,12 +40,34 @@ fn words_field() -> Field {
 }
 
 struct Edit {
-    id: ScheduleId,
-    when: When,
-    next_at: Option<i64>,
+    of: Schedule,
+    made: (Made, Made),
     editor: Entity<NoteEditor>,
     was: Plan,
     _sub: gpui::Subscription,
+}
+
+impl Edit {
+    fn typed(&self, cx: &App) -> Option<Unsent> {
+        let text = self.editor.read(cx).text();
+        let new = !text.trim().is_empty() && text.trim() != self.of.text.trim();
+        let (project, node) = self.made;
+        new.then(|| Unsent {
+            project: Some(project),
+            node: Some(node),
+            what: What::Later {
+                schedule: (&self.of).into(),
+                text: text.to_string(),
+            },
+            wiped: None,
+        })
+    }
+}
+
+struct Saying {
+    words: String,
+    of_change: Option<ScheduleId>,
+    over: Task<()>,
 }
 
 #[derive(Default)]
@@ -62,7 +87,7 @@ pub(crate) struct LaterMenu {
     edit: Option<Edit>,
     scrolls: Scrolls,
     asked: Option<(WinId, String)>,
-    said: Option<(String, Task<()>)>,
+    said: Option<Saying>,
 }
 
 impl LaterMenu {
@@ -73,7 +98,7 @@ impl LaterMenu {
         }
     }
 
-    fn leave_edit(&mut self) {
+    fn close_edit(&mut self) {
         if let Some(edit) = self.edit.take() {
             self.plan = edit.was;
         }
@@ -121,12 +146,8 @@ impl Workbench {
 
     fn later_limit(&self, line: WinId) -> Option<Reset> {
         let model = &self.live_ref()?.model;
-        let Some(Edit {
-            when: When::Limit { account_id },
-            next_at,
-            ..
-        }) = self.later.edit
-        else {
+        let set = self.later.edit.as_ref().map(|e| (e.of.when, e.of.next_at));
+        let Some((When::Limit { account_id }, next_at)) = set else {
             return model.limit_reset(self.runs_on(line));
         };
         model.limit_reset(account_id).or(Some(Reset {
@@ -205,11 +226,12 @@ impl Workbench {
         let mut plan = self.later.plan.clone();
         plan.settle(now, limit);
         let edit = self.later.edit.as_ref();
-        let refused = edit.and(self.later.said.as_ref());
+        let refused = (self.later.said.as_ref())
+            .filter(|s| edit.is_some_and(|e| s.of_change == Some(e.of.id)));
         let (go, can_go) = match edit {
             Some(e) => {
                 let some = !e.editor.read(cx).text().trim().is_empty();
-                let says = refused.map(|(why, _)| why.clone());
+                let says = refused.map(|s| s.words.clone());
                 (says.unwrap_or_else(|| plan.save(now, limit)), some)
             }
             None => match self.lacks_to_wait(cx) {
@@ -314,11 +336,14 @@ impl Workbench {
             LaterHit::Clock => self.press_clock(win, chat, window, cx),
             LaterHit::Dismiss => self.ui_action(UiAction::Close, window, cx),
             LaterHit::Tab(tab) => {
-                self.leave_later_edit(window, cx);
+                if self.later.edit.is_some() {
+                    self.put_later_away(cx);
+                    window.focus(&self.focus, cx);
+                }
                 self.later.list = tab == LaterTab::List;
                 self.later.centre();
             }
-            LaterHit::Cancel => self.leave_later_edit(window, cx),
+            LaterHit::Cancel => self.give_later_up(window, cx),
             LaterHit::Go => self.set_later(chat, window, cx),
             LaterHit::Edit(id) => self.edit_later(chat, id, window, cx),
             LaterHit::SendNow(id) => {
@@ -365,7 +390,7 @@ impl Workbench {
         let lacks = self.lacks_to_wait(cx);
         let set = self.later_in(win, cx).is_some_and(|l| l.any);
         if let Some(lacks) = lacks.filter(|_| !set) {
-            self.say_later(chat, lacks.says().into(), cx);
+            self.say_later(chat, lacks.says().into(), None, cx);
             if lacks == Lacks::Words {
                 window.focus(&self.input.read(cx).focus.clone(), cx);
             }
@@ -432,7 +457,7 @@ impl Workbench {
         let (Some(when), Some(line)) = (plan.when(&now, limit), line) else {
             return;
         };
-        let instead_of = edit.map(|e| e.id);
+        let instead_of = edit.map(|e| e.of.id);
         let text = match edit {
             Some(e) => e.editor.read(cx).text().trim().to_owned(),
             None if self.lacks_to_wait(cx).is_some() => return,
@@ -473,28 +498,30 @@ impl Workbench {
         let Some(l) = self.live_ref() else { return };
         let now = l.model.moment();
         let rows = l.model.schedule_rows(chat).into_iter();
-        let Some(row) = { rows }.find(|r| r.of.id == id && r.stand == Stand::Set) else {
+        let row = { rows }.find(|r| r.of.id == id && r.stand == Stand::Set);
+        let (Some(Row { of, .. }), Some(made)) = (row, l.model.made(chat)) else {
             return;
         };
-        let editor = cx.new(|cx| NoteEditor::field(&row.of.text, words_field(), window, cx));
+        self.put_later_away(cx);
+        let text = self.take_later_words(&of).unwrap_or(of.text.clone());
+        let editor = cx.new(|cx| NoteEditor::field(&text, words_field(), window, cx));
         let _sub = cx.subscribe_in(&editor, window, |t, _, e: &NoteEvent, w, cx| match e {
             NoteEvent::Cancelled => {
-                t.leave_later_edit(w, cx);
+                t.give_later_up(w, cx);
                 t.sync(cx);
             }
             NoteEvent::Edited => {
+                t.kept.changed = true;
                 t.unsay_later(cx);
                 t.sync(cx);
             }
             NoteEvent::Submitted | NoteEvent::Blurred => {}
         });
         window.focus(&editor.read(cx).focus.clone(), cx);
-        let plan = Plan::of(&row.of, &now);
-        self.later.leave_edit();
+        let plan = Plan::of(&of, &now);
         self.later.edit = Some(Edit {
-            id,
-            when: row.of.when,
-            next_at: row.of.next_at,
+            of,
+            made,
             editor,
             was: std::mem::replace(&mut self.later.plan, plan),
             _sub,
@@ -502,10 +529,66 @@ impl Workbench {
         self.later.centre();
     }
 
-    fn leave_later_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn give_later_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.later.edit.is_some() {
-            self.later.leave_edit();
+            self.later.close_edit();
+            self.kept.changed = true;
             window.focus(&self.focus, cx);
+        }
+    }
+
+    pub(super) fn forget_later_edit(&mut self, of: impl Fn(NodeId) -> bool) {
+        if (self.later.edit.as_ref()).is_some_and(|e| of(e.of.node_id)) {
+            self.later.close_edit();
+        }
+    }
+
+    pub(super) fn later_typed(&self, cx: &App) -> Option<Unsent> {
+        self.later.edit.as_ref()?.typed(cx)
+    }
+
+    fn put_later_away(&mut self, cx: &App) {
+        self.kept.later.extend(self.later_typed(cx));
+        self.later.close_edit();
+    }
+
+    pub(super) fn put_closed_later_away(&mut self, cx: &App) {
+        if !matches!(self.controls.open, Some((Menu::Later, _))) {
+            self.put_later_away(cx);
+        }
+    }
+
+    fn take_later_words(&mut self, of: &Schedule) -> Option<String> {
+        let kept = &mut self.kept.later;
+        let is_of =
+            |u: &Unsent| matches!(u.what, What::Later { schedule, .. } if schedule == of.into());
+        let at = kept.iter().rposition(is_of)?;
+        match kept.remove(at).what {
+            What::Later { text, .. } => Some(text),
+            _ => None,
+        }
+    }
+
+    pub(super) fn settle_later_words(&mut self, cx: &mut Context<Self>) {
+        for u in std::mem::take(&mut self.kept.later) {
+            let (Some(l), Some(node), What::Later { schedule, text }) =
+                (self.live_ref(), u.node, &u.what)
+            else {
+                continue;
+            };
+            match l.model.words_set(*schedule) {
+                WordsSet::Are(set) if set.trim() == text.trim() => self.kept.changed = true,
+                WordsSet::Gone if l.model.has(node) => {
+                    let own = l.model.own_line(node.id).map_or(node.id, |own| own.head);
+                    let line = l.line_in(l.win_of_line(own as WinId));
+                    self.return_to_box(line, text.as_str().into(), cx);
+                    self.kept.changed = true;
+                    if let Some(l) = self.live_mut() {
+                        l.model.notice(WORDS_ARE_BACK.into());
+                    }
+                }
+                _ => self.kept.later.push(u),
+            }
         }
     }
 
@@ -521,7 +604,7 @@ impl Workbench {
     ) -> bool {
         let edits = self.later.edit.is_some();
         if edits {
-            self.leave_later_edit(window, cx);
+            self.give_later_up(window, cx);
             self.sync(cx);
         }
         edits
@@ -552,36 +635,41 @@ impl Workbench {
         .detach();
     }
 
-    pub(super) fn forget_closed_later(&mut self) {
-        if !matches!(self.controls.open, Some((Menu::Later, _))) {
-            self.later.leave_edit();
-        }
-    }
-
     pub(super) fn hear_later(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let told = (self.live_mut()).map_or_default(|l| l.model.take_told());
         for told in told {
             match told {
-                Told::Set { new, edited: true } => {
-                    self.leave_later_edit(window, cx);
-                    self.later.list = true;
-                    self.later.scrolls.list.show_row(new.id);
-                }
+                Told::Set { new, edited: true } => self.change_is_set(new, window, cx),
                 Told::Set { new, edited: false } => {
                     self.take_set_words(&new, cx);
-                    self.close_later(window, cx);
+                    if self.later.edit.is_none() {
+                        self.close_later(window, cx);
+                    }
                     let Some(l) = self.live_ref() else { return };
                     let says = goes(&new, &l.model.moment());
-                    self.say_later(new.node_id, says, cx);
+                    self.say_later(new.node_id, says, None, cx);
                 }
-                Told::Not { chat, why } => {
+                Told::Not { chat, why, old } => {
                     self.later.asked = None;
                     if self.later.edit.is_none() {
                         self.close_later(window, cx);
                     }
-                    self.say_later(chat, why, cx);
+                    self.say_later(chat, why, old, cx);
                 }
             }
+        }
+    }
+
+    fn change_is_set(&mut self, new: Schedule, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = self.later.edit.as_mut().filter(|e| e.of.id == new.id) else {
+            return;
+        };
+        let id = new.id;
+        edit.of = new;
+        if edit.typed(cx).is_none() {
+            self.give_later_up(window, cx);
+            self.later.list = true;
+            self.later.scrolls.list.show_row(id);
         }
     }
 
@@ -622,7 +710,13 @@ impl Workbench {
         self.keep_now(cx);
     }
 
-    fn say_later(&mut self, chat: NodeId, words: String, cx: &mut Context<Self>) {
+    fn say_later(
+        &mut self,
+        chat: NodeId,
+        words: String,
+        of_change: Option<ScheduleId>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(l) = self.live_mut() else { return };
         l.model.status.clone_from(&words);
         l.model
@@ -632,12 +726,16 @@ impl Workbench {
             cx.background_executor().timer(STANDS).await;
             this.update(cx, Self::unsay_later).ok();
         });
-        self.later.said = Some((words, over));
+        self.later.said = Some(Saying {
+            words,
+            of_change,
+            over,
+        });
         self.sync(cx);
     }
 
     pub(super) fn unsay_later(&mut self, cx: &mut Context<Self>) {
-        let Some((words, over)) = self.later.said.take() else {
+        let Some(Saying { words, over, .. }) = self.later.said.take() else {
             return;
         };
         over.detach();

@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::Model;
 use super::inbox::Scheduled;
+use super::unsent::Made;
 use crate::app::later::{Moment, Reset};
 use crate::derive::NO_CHAT;
 
@@ -23,6 +24,7 @@ const AFTER_RESET_MS: i64 = 5_000;
 #[derive(Debug, Default)]
 pub(crate) struct Schedules {
     pub(crate) list: Vec<Schedule>,
+    is_read: bool,
     left: HashMap<ScheduleId, Schedule>,
     asked: Option<Asked>,
     told: Vec<Told>,
@@ -40,6 +42,22 @@ enum Of {
     Old(NodeId, ScheduleId),
 }
 
+impl Of {
+    fn chat(self) -> NodeId {
+        match self {
+            Of::First(_) => NO_CHAT,
+            Of::Chat(chat) | Of::Old(chat, _) => chat,
+        }
+    }
+
+    fn old(self) -> Option<ScheduleId> {
+        match self {
+            Of::First(_) | Of::Chat(_) => None,
+            Of::Old(_, id) => Some(id),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct Wanted {
     of: Of,
@@ -49,13 +67,6 @@ struct Wanted {
 }
 
 impl Wanted {
-    fn chat(&self) -> NodeId {
-        match self.of {
-            Of::First(_) => NO_CHAT,
-            Of::Chat(chat) | Of::Old(chat, _) => chat,
-        }
-    }
-
     fn is(&self, s: &Schedule) -> bool {
         let same = match self.of {
             Of::First(_) => false,
@@ -98,8 +109,15 @@ struct Asked {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Told {
-    Set { new: Schedule, edited: bool },
-    Not { chat: NodeId, why: String },
+    Set {
+        new: Schedule,
+        edited: bool,
+    },
+    Not {
+        chat: NodeId,
+        why: String,
+        old: Option<ScheduleId>,
+    },
 }
 
 #[derive(Debug)]
@@ -137,6 +155,13 @@ pub(crate) enum Stand {
     Missed,
     Waits,
     Removed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WordsSet<'a> {
+    Unknown,
+    Are(&'a str),
+    Gone,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -242,9 +267,22 @@ impl Model {
         std::mem::take(&mut self.schedules.told)
     }
 
-    fn tell(&mut self, chat: NodeId, why: impl Into<String>) {
-        let why = why.into();
-        self.schedules.told.push(Told::Not { chat, why });
+    fn tell(&mut self, of: Of, why: impl Into<String>) {
+        self.schedules.told.push(Told::Not {
+            chat: of.chat(),
+            why: why.into(),
+            old: of.old(),
+        });
+    }
+
+    pub(crate) fn words_set(&self, made: Made) -> WordsSet<'_> {
+        let waits = self.waiting_of(made.id).map(|w| &*w.text);
+        let listed = self.schedule(made.id).filter(|s| Made::from(*s) == made);
+        match listed.map(|s| &*s.text).or(waits) {
+            _ if !self.schedules.is_read => WordsSet::Unknown,
+            Some(text) => WordsSet::Are(text),
+            None => WordsSet::Gone,
+        }
     }
 
     pub(crate) fn set_time(
@@ -257,22 +295,22 @@ impl Model {
         if self.is_setting_time() {
             return vec![];
         }
-        if !self.connected {
-            self.tell(chat, NO_ANSWER);
-            return vec![];
-        }
-        if instead_of.is_some_and(|old| self.schedule(old).is_none()) {
-            self.tell(chat, OUT_BEFORE);
-            return vec![];
-        }
         let of = match (instead_of, self.project) {
             (Some(old), _) => Of::Old(chat, old),
             (None, Some(project)) if chat == NO_CHAT => Of::First(project),
             (None, None) if chat == NO_CHAT => return vec![],
             (None, _) => Of::Chat(chat),
         };
+        if !self.connected {
+            self.tell(of, NO_ANSWER);
+            return vec![];
+        }
+        if instead_of.is_some_and(|old| self.schedule(old).is_none()) {
+            self.tell(of, OUT_BEFORE);
+            return vec![];
+        }
         if matches!(of, Of::First(_)) && self.first_message.is_some() {
-            self.tell(chat, FIRST_ON_ITS_WAY);
+            self.tell(of, FIRST_ON_ITS_WAY);
             return vec![];
         }
         let wanted = Wanted {
@@ -314,8 +352,8 @@ impl Model {
 
     pub(super) fn first_chat_refused(&mut self, call: &Call, e: &RpcError) -> bool {
         let refused = (self.schedules.asked).take_if(|a| a.wanted.is_of(call));
-        if refused.is_some() {
-            self.tell(NO_CHAT, format!("Not set: {}", e.message));
+        if let Some(asked) = &refused {
+            self.tell(asked.wanted.of, format!("Not set: {}", e.message));
         }
         refused.is_some()
     }
@@ -381,7 +419,7 @@ impl Model {
             Gone::Yes => return self.add_again(i).into_iter().collect(),
             Gone::Unsure => {
                 let chat = removed.remove(i).row.of.node_id;
-                self.tell(chat, MAY_BE_OUT);
+                self.tell(Of::Chat(chat), MAY_BE_OUT);
             }
         }
         vec![]
@@ -428,7 +466,7 @@ impl Model {
                 let went =
                     matches!(call, Call::MessageDelete { .. }) && e.code == ErrorCode::BadRequest;
                 if waits && (went || e.code == ErrorCode::NotFound) {
-                    self.tell(chat, NOT_UNDONE);
+                    self.tell(Of::Chat(chat), NOT_UNDONE);
                 }
             }
         }
@@ -473,6 +511,7 @@ impl Model {
         let stays: HashSet<ScheduleId> = list.iter().map(|s| s.id).collect();
         let waits: HashSet<ScheduleId> = self.scheduled_waits().map(|(_, w)| w.schedule).collect();
         let of = &mut self.schedules;
+        of.is_read = true;
         of.left
             .retain(|id, _| waits.contains(id) || of.sending.contains(id));
         let old = std::mem::replace(&mut of.list, list);
@@ -509,7 +548,7 @@ impl Model {
             Of::Old(_, id) => !self.schedule_listed(id),
         };
         let why = if maybe { MAY_BE_OUT } else { NO_ANSWER };
-        self.tell(asked.wanted.chat(), why);
+        self.tell(asked.wanted.of, why);
         calls
     }
 
@@ -533,7 +572,7 @@ impl Model {
                 Undo::Asked(wanted) => self.may_be_out(wanted.when),
             };
             if maybe {
-                self.tell(chat, MAY_BE_OUT);
+                self.tell(Of::Chat(chat), MAY_BE_OUT);
                 continue;
             }
             let again = std::mem::replace(&mut r.undo, Undo::No) == Undo::Waits;
@@ -547,6 +586,7 @@ impl Model {
 
     pub(super) fn schedules_grow_old(&mut self) {
         let of = &mut self.schedules;
+        of.is_read = false;
         of.sending.clear();
         of.sent_asked.clear();
         if let Some(asked) = &mut of.asked {
@@ -569,7 +609,7 @@ impl Model {
             return false;
         }
         if !arrived && let Some(asked) = of.asked.take() {
-            self.tell(asked.wanted.chat(), NO_ANSWER);
+            self.tell(asked.wanted.of, NO_ANSWER);
         }
         true
     }
@@ -679,7 +719,7 @@ impl Model {
             if let Err(e) = result {
                 of.removed[i].undo = Undo::No;
                 let chat = of.removed[i].row.of.node_id;
-                self.tell(chat, format!("Not set: {}", e.message));
+                self.tell(Of::Chat(chat), format!("Not set: {}", e.message));
             } else {
                 of.removed.remove(i);
             }
@@ -688,7 +728,7 @@ impl Model {
         let Some(asked) = of.asked.as_mut().filter(|a| a.wanted.is_of(call)) else {
             return vec![];
         };
-        let (chat, of_old) = (asked.wanted.chat(), matches!(asked.wanted.of, Of::Old(..)));
+        let wanted_of = asked.wanted.of;
         match result {
             Ok(value) => match serde_json::from_value::<Schedule>(value.clone()) {
                 Ok(new) => self.time_is_set(new),
@@ -699,9 +739,9 @@ impl Model {
             },
             Err(e) => {
                 of.asked = None;
-                match of_old && e.code == ErrorCode::NotFound {
-                    true => self.tell(chat, OUT_BEFORE),
-                    false => self.tell(chat, format!("Not set: {}", e.message)),
+                match wanted_of.old().is_some() && e.code == ErrorCode::NotFound {
+                    true => self.tell(wanted_of, OUT_BEFORE),
+                    false => self.tell(wanted_of, format!("Not set: {}", e.message)),
                 }
             }
         }

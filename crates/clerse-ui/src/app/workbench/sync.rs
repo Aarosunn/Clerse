@@ -714,7 +714,8 @@ impl Workbench {
         if unseen || open.is_some_and(|(_, line)| self.composer_win != Some(line)) {
             self.controls.apply(UiAction::Close);
         }
-        self.forget_closed_later();
+        self.put_closed_later_away(cx);
+        self.settle_later_words(cx);
         self.input_win = box_at.filter(|_| coming.is_none());
         let status = self.status_at(box_at);
         let error = matches!(status, Some((_, Tone::Failed { .. })));

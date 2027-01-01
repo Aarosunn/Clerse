@@ -117,7 +117,9 @@ fn the_words_go_to_no_other_message_of_the_same_number(cx: &mut TestAppContext) 
         ..tomorrow()
     };
     hears(&wb, cx, &[other]);
+    assert_eq!(boxed(&wb, cx), TYPED);
     press(cx, "later-clock");
+    press(cx, "later-tab-list");
     press(cx, "set-edit-1");
     assert_eq!(saves(&wb, cx).1, WORDS);
 }
