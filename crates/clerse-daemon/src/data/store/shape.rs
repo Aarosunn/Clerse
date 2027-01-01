@@ -88,20 +88,21 @@ mod tests {
     const FIRST: &str = include_str!("old/v0.2.0-dev.sql");
     const ROWS_OF_V0_2_1: &str = include_str!("old/v0.2.1.sql");
 
+    const LOCKED_FOR: &str = "0.2.3";
     const RELEASED: [Option<u64>; MIGRATIONS.len()] = [
         Some(0xa502_1ab1_0544_76ae),
         Some(0x7d17_caf0_1286_bdaf),
         Some(0xaac4_078c_9818_08b4),
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
+        Some(0x216d_8a68_9f5f_ab00),
+        Some(0x43b9_7268_585e_8250),
+        Some(0x43a5_df17_1a8a_cbb9),
+        Some(0x116d_2ca6_189b_7eb5),
+        Some(0x865d_fb65_6d8a_35ff),
+        Some(0x2cf3_6d5b_4c61_86f1),
+        Some(0x9a8d_332d_aab1_7701),
+        Some(0x23c2_2e15_b590_be0f),
+        Some(0x5968_7b1c_32ed_23c2),
+        Some(0x0a36_d65c_1248_804d),
         None,
         None,
         None,
@@ -126,6 +127,15 @@ mod tests {
                  add another migration"
             );
         }
+    }
+
+    #[test]
+    fn a_new_version_locks_its_migrations() {
+        assert_eq!(
+            LOCKED_FOR,
+            env!("CARGO_PKG_VERSION"),
+            "the version is another one now: run dev/packaging/freeze.py"
+        );
     }
 
     fn files(path: &Path) -> Vec<String> {
