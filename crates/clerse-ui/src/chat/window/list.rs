@@ -1,6 +1,5 @@
 use super::blocks::{BlockHeights, MIN_BLOCKS, block_hash, block_look};
 use super::heights::{Basis, Frame, Goal, Heights, OVERDRAW, Part, Plan};
-use super::talk::Laid;
 use super::*;
 use crate::canvas::scene::PermissionCard;
 use crate::state::IdMap;
