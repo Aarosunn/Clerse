@@ -1,6 +1,7 @@
 use super::content::{sent_name, text_glyph, text_name};
 use super::error_words::ErrorWords;
 use super::folders::{FolderHandler, ICON_ONLY_W};
+use super::later::{LaterMenu, later_clock, missed};
 use super::model_picker::LONG_NAME;
 use super::*;
 use crate::icons::{Icon, icon};
@@ -272,6 +273,8 @@ pub struct Composer {
     empty: Option<f32>,
     off: bool,
     folders: Option<(Rc<[Folder]>, FolderHandler)>,
+    later: Option<(LaterMark, Option<LaterView>, OnLater)>,
+    missed: Option<Div>,
 }
 
 pub fn composer_cue(words: impl Into<SharedString>) -> Div {
@@ -299,6 +302,8 @@ impl Composer {
             empty: None,
             off: false,
             folders: None,
+            later: None,
+            missed: None,
         }
     }
     pub fn folders(
@@ -307,6 +312,15 @@ impl Composer {
         on: impl Fn(FolderHit, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.folders = Some((folders, Rc::new(on)));
+        self
+    }
+    pub fn later(mut self, mark: LaterMark, menu: Option<LaterView>, on: OnLater) -> Self {
+        self.later = Some((mark, menu, on));
+        self
+    }
+    pub fn missed(mut self, rows: Missed, on: &OnLater) -> Self {
+        let pads = (COMPOSER_PAD_X, COMPOSER_PAD_TOP, COMPOSER_GAP);
+        self.missed = Some(missed(rows, pads, on));
         self
     }
     pub fn empty(mut self, grown: f32) -> Self {
@@ -681,6 +695,15 @@ fn queue_tray(
     )
 }
 
+const LATER_GAP: f32 = 11.;
+
+fn box_fill(mode: &str) -> Grey {
+    match mode {
+        "insert" => PILL_FOCUS,
+        _ => CHAT_BOX,
+    }
+}
+
 const COMPOSER_PAD_X: f32 = 18.;
 const COMPOSER_PAD_TOP: f32 = 17.;
 const COMPOSER_PAD_BOTTOM: f32 = 14.;
@@ -815,6 +838,7 @@ struct Controls {
     on: Option<HitHandler>,
     folders: Option<Rc<[Folder]>>,
     on_folder: Option<FolderHandler>,
+    later: Option<(LaterMark, OnLater)>,
     meter: Rc<Cell<Pixels>>,
 }
 
@@ -830,6 +854,7 @@ impl PartialEq for Controls {
             && self.model == other.model
             && self.effort == other.effort
             && self.folders == other.folders
+            && self.later.as_ref().map(|l| l.0) == other.later.as_ref().map(|l| l.0)
     }
 }
 
@@ -987,6 +1012,22 @@ fn controls(
             None => gives_way,
         }
     });
+    let later = st.later.as_ref().map(|(mark, on_later)| {
+        let ring = agent.grey(box_fill(&st.mode));
+        let clock = div().child(later_clock(*mark, ring, agent, on_later));
+        match &on {
+            Some(on) => on_press(clock, ComposerHit::Press, on),
+            None => clock,
+        }
+    });
+    let to_send = match later {
+        Some(clock) => [
+            Some(gap(LATER_GAP)),
+            Some(div().flex_none().child(clock)),
+            Some(gap(LATER_GAP)),
+        ],
+        None => [Some(gap(18.)), None, None],
+    };
     let mode = st.mode.clone();
     let mode_tip = match mode.as_ref() {
         "insert" | "add-project" => "insert",
@@ -1019,7 +1060,7 @@ fn controls(
         )
         .child(gap(16.))
         .child(model)
-        .child(gap(18.))
+        .children(to_send.into_iter().flatten())
         .child(send)
 }
 
@@ -1029,7 +1070,7 @@ impl RenderOnce for Composer {
         let st = self.full;
         let off = self.off;
         let on = self.on_hit.filter(|_| !off);
-        let typing = st.mode.as_ref() == "insert";
+        let fill = box_fill(&st.mode);
         let ctx_open = matches!(&self.menu, Some((ComposerMenu::Context, _, _)));
         let folders_open = matches!(&self.menu, Some((ComposerMenu::Folders, _, _)));
         let geo = window
@@ -1065,6 +1106,16 @@ impl RenderOnce for Composer {
             };
             newest_handler("composer-on".into(), on, through, window)
         });
+        let later_on = self.later.filter(|_| !off).map(|(mark, menu, on)| {
+            let through = |cell: Rc<std::cell::RefCell<OnLater>>| -> OnLater {
+                Rc::new(move |hit, w, cx| {
+                    let on = cell.borrow().clone();
+                    on(hit, w, cx);
+                })
+            };
+            let on = newest_handler("composer-later-on".into(), on, through, window);
+            (mark, menu, on)
+        });
         let shows = Controls {
             mode: st.mode,
             context: ContextMeter {
@@ -1090,6 +1141,7 @@ impl RenderOnce for Composer {
                 };
                 newest_handler("composer-folders-on".into(), on, through, window)
             }),
+            later: later_on.as_ref().map(|(mark, _, on)| (*mark, on.clone())),
             meter: geo.meter.clone(),
         };
         let opened = (attach.is_some() || self.picker.is_some() || folders_open)
@@ -1149,17 +1201,14 @@ impl RenderOnce for Composer {
                                 .rounded_bl(u(COMPOSER_RADIUS))
                         }
                     })
-                    .bg(color(st.agent.grey(if typing {
-                        PILL_FOCUS
-                    } else {
-                        CHAT_BOX
-                    })))
+                    .bg(color(st.agent.grey(fill)))
                     .when(off, |d| d.cursor(gpui::CursorStyle::OperationNotAllowed))
                     .when_some(on.clone(), |d, on| on_press(d, ComposerHit::Type, &on))
                     .debug_selector(|| "composer-box".into())
                     .relative()
                     .child(probe(geo.boxed))
                     .children(below)
+                    .children(self.missed)
                     .children(
                         (!self.queue.is_empty())
                             .then(|| queue_tray(self.queue, self.queue_stays, st.agent, &on)),
@@ -1177,6 +1226,11 @@ impl RenderOnce for Composer {
                             .child(self.text_area),
                     )
                     .child(controls)
+                    .children(later_on.map(|(_, view, on)| LaterMenu {
+                        view,
+                        agent: st.agent,
+                        on: Some(on),
+                    }))
                     .children(self.context.filter(|_| ctx_open).map(|data| {
                         let mut popup =
                             context_popup("composer-context-menu", data, ctx_open, ctx_at)
