@@ -468,10 +468,14 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
         with_cleared(started_by)
             || head.is_some() && window_of_a_reply_sent_again(ctx, started_by) == head
     };
-    let folder = model.folder_card(with_cleared);
+    let folder = model.folder_card_in_window(with_cleared, helper_here);
     let (agents_folder, folder) = match folder {
         Some((_, _, FolderWait::Agent)) => (folder, None),
         _ => (None, folder),
+    };
+    let row_of = |from: NodeId| match with_cleared(from) {
+        true => Some(from),
+        false => visible_nodes.last().map(|n| n.id),
     };
     let mut asks: Vec<Ask> = (agents_folder.map(|f| folder_ask(model, f)).into_iter())
         .chain(permission_asks(ctx, with_cleared, helper_here))
@@ -482,7 +486,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
     let mut end_what_was_sent = |items: &mut Vec<Item>, nodes_of: &mut Vec<Option<NodeId>>| {
         for ask in std::mem::take(&mut asks) {
             requests.extend(ask.request.map(|id| (items.len(), id)));
-            nodes_of.push(Some(ask.from));
+            nodes_of.push(row_of(ask.from));
             items.push(ask.item);
         }
         nodes_of.extend(changes_since.iter().map(|_| None));
