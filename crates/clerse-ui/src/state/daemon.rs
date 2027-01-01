@@ -38,6 +38,7 @@ impl Model {
             },
             Call::AgentWaiting {},
             Call::MessageWaiting {},
+            Call::ScheduleList {},
         ];
         calls.extend(self.start_call());
         calls.extend(self.folder_asks_again());
@@ -110,6 +111,7 @@ impl Model {
         self.canvas.grows_old();
         self.chats_asked.clear();
         self.inboxes_grow_old();
+        self.schedules_grow_old();
         self.commands_asked.clear();
         self.agents.forget_asked();
         self.shells.forget_asked();
@@ -854,6 +856,9 @@ impl Model {
             return calls;
         }
         if let Some(calls) = self.inbox_answered(call, &result) {
+            return calls;
+        }
+        if let Some(calls) = self.schedule_answered(call, &result) {
             return calls;
         }
         if let Some(calls) = self.remote_answered(call, &result) {
@@ -2043,8 +2048,8 @@ impl Model {
             wiped @ Event::ChatWiped { .. } => self.chat_wiped(wiped),
             Event::ContextUsage { .. }
             | Event::SavedPromptsUpdated { .. }
-            | Event::CopiesUpdated(_)
-            | Event::SchedulesUpdated { .. } => {}
+            | Event::CopiesUpdated(_) => {}
+            Event::SchedulesUpdated { schedules } => self.schedules_are(schedules),
             Event::ChatInboxUpdated { inbox } => self.inbox_is(&inbox),
             Event::ChatRemoteControlUpdated { chat } => self.remote_is(chat),
             Event::ChatReposUpdated { chat } => self.repos_changed(chat),

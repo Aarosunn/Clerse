@@ -47,6 +47,8 @@ macro_rules! view_beside_menu {
             cost_report: $model.cost_report.as_ref().map(Cow::Borrowed),
             shells: (&$model.running_shells).into(),
             helpers: $model.agents.helpers(),
+            schedules: (&$model.schedules.list).into(),
+            moment: $model.moment(),
         }
     };
 }

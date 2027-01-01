@@ -225,8 +225,11 @@ impl Model {
             | Event::ChatCommandsUpdated { .. }
             | Event::SavedPromptsUpdated { .. }
             | Event::CopiesUpdated(_)
-            | Event::SchedulesUpdated { .. }
             | Event::CanvasChatsUpdated { .. } => Some(vec![]),
+            Event::SchedulesUpdated { schedules } => {
+                let all = self.schedules.list.iter().chain(schedules);
+                Some(all.map(|s| s.node_id).collect())
+            }
             Event::ChatRemoteControlUpdated { chat } => Some(vec![chat.node_id]),
             Event::NodeDeleted { .. }
             | Event::ChatCleared { .. }

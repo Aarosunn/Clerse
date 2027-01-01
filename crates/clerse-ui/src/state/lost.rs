@@ -626,6 +626,9 @@ impl Model {
                 open.map(|project_id| Call::EventsSubscribe { project_id })
             }
             Call::CollectionMove { .. } => Some(Call::CollectionList {}),
+            Call::ScheduleAdd { .. } | Call::ScheduleDelete { .. } | Call::ScheduleSend { .. } => {
+                Some(Call::ScheduleList {})
+            }
             Call::ChatWipe { now: false, .. } | Call::ChatUnwipe { .. } => Some(Call::WipeList {}),
             Call::AllowRuleDelete { .. } | Call::AllowRuleRestore { .. } => {
                 Some(Call::AllowRuleList {})
@@ -715,6 +718,10 @@ impl Model {
             Call::ChatWipe { .. } => self.listed_wipe(call),
             Call::ChatUnwipe { .. } => !self.listed_wipe(call),
             Call::AllowRuleDelete { rule_id } => !rule(*rule_id),
+            Call::ScheduleAdd { .. } => self.has_schedule_like(call),
+            Call::ScheduleDelete { schedule_id } | Call::ScheduleSend { schedule_id } => {
+                !self.schedule_listed(*schedule_id)
+            }
             Call::AllowRuleRestore { rule_id } => rule(*rule_id),
             Call::FolderAnswer {
                 project_id,
@@ -750,6 +757,9 @@ impl Model {
     }
 
     pub fn lost_click(&mut self, call: &Call, arrived: bool) {
+        if self.schedule_call_lost(call, arrived) {
+            return;
+        }
         if let Some(what) = self.once(call) {
             self.lost_clicks.push(LostClick {
                 call: call.clone(),
@@ -772,8 +782,10 @@ impl Model {
                 Some(by) if by == call => {
                     let unsure = matches!(c.call, Call::PermissionRespond { .. });
                     let done = self.was_done(&c);
+                    let repeats = matches!(c.call, Call::ScheduleSend { schedule_id }
+                        if self.schedule_repeats(schedule_id));
                     if !done || unsure {
-                        self.not_done(c.what, !done);
+                        self.not_done(c.what, !done && !repeats);
                     }
                     if !done {
                         self.project_name_back(&c.call);
@@ -799,6 +811,9 @@ impl Model {
     }
 
     pub fn not_connected(&mut self, call: &Call, again: bool) {
+        if self.schedule_call_lost(call, false) {
+            return;
+        }
         match self.once(call) {
             _ if again => self.notice(WAITS.into()),
             Some(_) => self.notice("not connected".into()),
