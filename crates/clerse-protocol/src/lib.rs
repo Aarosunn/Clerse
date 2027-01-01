@@ -14,7 +14,7 @@ mod records;
 pub use accounts::*;
 pub use edits::*;
 pub use events::*;
-pub use helper_note::*;
+pub use helper_note::{HelperNote, HelperState, in_quotes, read_helper_note, start_helper_note};
 pub use key::*;
 pub use messages::*;
 pub use paths::*;
