@@ -504,6 +504,7 @@ impl Model {
             Stand::Set => {}
         }
         self.schedules.sending.insert(id);
+        self.goes_out(chat, true);
         vec![Call::ScheduleSend { schedule_id: id }]
     }
 
