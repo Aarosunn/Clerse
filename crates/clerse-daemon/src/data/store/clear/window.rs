@@ -222,7 +222,10 @@ pub(in crate::data::store) fn window_head(
 }
 
 pub(in crate::data::store) fn window_epoch(db: &Connection, head: NodeId) -> DbResult<u32> {
-    let line = window_line_ids(db, head)?;
+    epoch_of_line(db, head, &window_line_ids(db, head)?)
+}
+
+fn epoch_of_line(db: &Connection, head: NodeId, line: &[NodeId]) -> DbResult<u32> {
     let epoch_of = |id: Option<&NodeId>| -> DbResult<u32> {
         let epoch = "SELECT session_epoch FROM nodes WHERE id = ?1";
         Ok(db
@@ -351,9 +354,14 @@ impl Store {
             return Ok(None);
         };
         let mut read = db.prepare(&format!("{NODE_SELECT} WHERE id = ?1"))?;
-        let newest_first = window_line_ids(db, head)?.into_iter().rev();
+        let line = window_line_ids(db, head)?;
+        let epoch = epoch_of_line(db, head, &line)?;
+        let newest_first = line.into_iter().rev();
         for id in newest_first.filter(|id| before.is_none_or(|before| *id < before)) {
             let node = overlaid(live, coming, read.query_row([id], node_from_row)?);
+            if node.content.session_epoch < epoch {
+                break;
+            }
             let repos = match node.role {
                 Role::User => node.content.repos.clone(),
                 Role::Assistant | Role::Unknown => repos::asked_with(db, id)?,

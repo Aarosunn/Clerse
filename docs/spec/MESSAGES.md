@@ -61,7 +61,7 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 | Action | Tools | Switch (`global/…`) |
 |---|---|---|
 | list | `list_chats {}`: the 50 chats and branches used last, of every folder, and how many there are. Of each: its number, title, folder, whether it works, when a message was last sent in it, whether it takes messages, whether it is archived, and which one is the caller. One where nothing was sent yet is not in it | `agents_may_list` |
-| read | `read_chat {chat, before?}`: the last messages of a chat that works in the folder of the caller, at most 20,000 characters, with the number to go on from (`before`) | `agents_may_read` |
+| read | `read_chat {chat, before?}`: the last messages of a chat that works in the folder of the caller, at most 20,000 characters, with the number to go on from (`before`). What was said before a `/clear` is not given | `agents_may_read` |
 | open | `open_chat {text, folder?}`: a new chat with a first message, in the workspace that has this folder, or in this project with a repo that one of its chats has (links are followed); without `folder`, with the repos of this chat. The card names the folder its CLI starts in, and the repo if that is another. If the call would open somewhere else by the time it comes (a link was turned), nothing opens | `agents_may_open` |
 | branch | `branch_chat {text}`: a branch with a first message; it knows what was said before the user's last message | `agents_may_branch` |
 | write | `send_message` | `agents_may_write` |
