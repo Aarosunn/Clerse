@@ -447,6 +447,9 @@ impl Workbench {
         let until = now_ms + clerse_theme::motion::CLEAR_LINE.ms as f64;
         self.cut_lines
             .extend(cut.map(|from| (from as WinId, until)));
+        if matches!(named, Some(ComesBy::Card(_))) && scene.selected != self.scene.selected {
+            self.brought_by_card = scene.selected;
+        }
         self.scene = scene;
         if opened_by_user && let Some(s) = &mut self.see_all {
             s.chat_opened = true;
@@ -570,6 +573,7 @@ impl Workbench {
     }
 
     pub(crate) fn follow(&mut self, c: Rect) {
+        let by_card = self.brought_by_card.take();
         let section = self.selected_section();
         let Some(sel) = self.scene.selected else {
             return;
@@ -605,6 +609,7 @@ impl Workbench {
             .follow
             .step(t, (cam.pan.x, cam.pan.y), cam.zoom, c, minimap);
         let fitted = stepped.is_some() && l.follow.fitted;
+        let by_card = by_card.filter(|win| *win == sel && l.follow.restored());
         let ((pan, zoom), moved) = (
             stepped.unwrap_or(((cam.pan.x, cam.pan.y), cam.zoom)),
             stepped.is_some(),
@@ -619,6 +624,7 @@ impl Workbench {
             let was = crate::popups::cam_of(self.target_camera());
             self.glide_to(pan, zoom, ms);
             self.hold_side_view(was);
+            self.goes_to = by_card.or(self.goes_to);
         }
     }
 

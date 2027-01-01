@@ -62,3 +62,61 @@ fn the_next_cards_chat_stands_where_its_number_brings_it(cx: &mut TestAppContext
         assert_eq!(by_card, seen(&wb, cx), "{size:?}, chat {chat}");
     }
 }
+
+fn just_in_sight(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    chat: WinId,
+) -> (Option<WinId>, (f32, f32), f32) {
+    let r = rect_of(wb, cx, chat);
+    let c = canvas(wb, cx);
+    let (_, pan, zoom) = seen(wb, cx);
+    let map = wb.read_with(cx, |t, _| t.scene.minimap);
+    let by = crate::canvas::camera::reveal(r, pan, zoom, c, map);
+    assert_ne!(by, (0., 0.), "{chat} is not whole in sight");
+    (Some(chat), (pan.0 + by.0, pan.1 + by.1), zoom)
+}
+
+#[gpui::test]
+fn a_card_in_a_chat_that_is_whole_in_sight_does_not_move_the_view(cx: &mut TestAppContext) {
+    let (wb, cx) = five_at_work(cx, LARGE);
+    look_at(&wb, cx, 1, 0.23);
+    let (_, pan, zoom) = seen(&wb, cx);
+    event(&wb, cx, asks("next", 31));
+    assert_eq!(seen(&wb, cx), (Some(30), pan, zoom));
+}
+
+#[gpui::test]
+fn a_card_in_the_chat_he_is_in_moves_the_view_no_further_than_needed(cx: &mut TestAppContext) {
+    let (wb, cx) = five_at_work(cx, LARGE);
+    look_at(&wb, cx, 50, 0.9);
+    let wanted = just_in_sight(&wb, cx, 1);
+    event(&wb, cx, asks("here", 3));
+    assert_eq!(seen(&wb, cx), wanted);
+}
+
+#[gpui::test]
+fn a_chat_he_selects_himself_comes_no_further_than_needed(cx: &mut TestAppContext) {
+    let (wb, cx) = five_at_work(cx, LARGE);
+    look_at(&wb, cx, 1, 0.9);
+    let wanted = just_in_sight(&wb, cx, 20);
+    picks(&wb, cx, 21);
+    assert_eq!(seen(&wb, cx), wanted);
+}
+
+#[gpui::test]
+fn a_card_that_comes_during_a_drag_leaves_the_view_where_it_is(cx: &mut TestAppContext) {
+    let (wb, cx) = five_at_work(cx, LARGE);
+    let (_, pan, zoom) = seen(&wb, cx);
+    let title = head_of(cx, 1).center();
+    let by = point(px(60.), px(40.));
+    drags(cx, title, by);
+    assert!(
+        wb.read_with(cx, |t, _| t.win_hold.is_some()),
+        "it is in his hand"
+    );
+    event(&wb, cx, asks("next", 41));
+    assert_eq!(seen(&wb, cx), (Some(40), pan, zoom));
+    lets_go(cx, title + by);
+    assert_eq!(seen(&wb, cx), (Some(40), pan, zoom));
+}
