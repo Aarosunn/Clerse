@@ -209,3 +209,61 @@ fn a_helper_on_another_canvas_is_known_there_after_a_reconnect() {
     m.on_response(&ask, Ok(json!(list)));
     assert_eq!(since(&m), None, "what the daemon said since stands");
 }
+
+fn starts_a_helper(mut reply: Node) -> Node {
+    reply.content.tools = serde_json::from_value(json!([
+        {"id": "h", "name": "Start an agent", "kind": "agent", "input": {}, "result": "{}"},
+    ]))
+    .unwrap();
+    reply
+}
+
+fn asked_for_helpers(calls: &[Call]) -> Vec<Call> {
+    (calls.iter())
+        .filter(|c| matches!(c, Call::AgentList { .. }))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn a_closed_chat_of_the_open_canvas_is_asked_for_its_helpers_after_a_reconnect() {
+    let mut m = model();
+    let nodes = json!([
+        node(10, None, Role::User),
+        starts_a_helper(node(11, Some(10), Role::Assistant)),
+        node(20, None, Role::User),
+        node(21, Some(20), Role::Assistant),
+    ]);
+    let listed = Call::NodeList { project_id: 1 };
+    let ask = Call::AgentList { node_id: 10 };
+    let of = |status| Agent {
+        chat_id: 10,
+        parent_node_id: 11,
+        account_id: Some(1),
+        ..agent("h", status)
+    };
+    let working = |m: &Model| m.menu_live(0).helpers.work;
+
+    let asked = m.on_response(&listed, Ok(nodes.clone()));
+    assert_eq!(asked_for_helpers(&asked), std::slice::from_ref(&ask));
+    m.on_response(&ask, Ok(json!([of(AgentStatus::Running)])));
+    assert_eq!(working(&m), 1);
+
+    m.on_disconnected("gone");
+    connect_again(&mut m);
+    let asked = m.on_response(&listed, Ok(nodes));
+    assert_eq!(asked_for_helpers(&asked), std::slice::from_ref(&ask));
+    assert_eq!(m.agents_request(11), None, "its window asks no second time");
+    m.on_response(&ask, Ok(json!([of(AgentStatus::Done)])));
+    assert_eq!(working(&m), 0);
+}
+
+#[test]
+fn a_chat_that_never_started_a_helper_is_not_asked_for_one() {
+    let mut m = model();
+    m.on_disconnected("gone");
+    connect_again(&mut m);
+    let nodes = m.nodes.clone();
+    let asked = m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    assert_eq!(asked_for_helpers(&asked), []);
+}
