@@ -17,7 +17,7 @@ impl Workbench {
         let sel = self.scene.selected;
         let chats = || (self.scene.windows.iter()).filter(|w| w.kind == WinKind::Thread);
         let chat = (self.scene.windows.iter()).find(|w| Some(w.id) == sel);
-        let chat = chat.map(|w| w.rect);
+        let mut chat = chat.map(|w| w.rect);
         let minimap = self.scene.minimap;
         let Source::Live(l) = &mut self.source else {
             return;
@@ -37,22 +37,20 @@ impl Workbench {
         if fresh {
             return;
         }
-        let mut reveal = l.model.opened_at_chat;
+        let opened_at_chat = l.model.opened_at_chat;
         if let (Some(cam), Some(r)) = (saved, chat)
-            && !reveal
+            && !opened_at_chat
         {
             let seen = |r: Rect| placement::seen(r, cam, c);
             match l.model.opened_on {
-                OpenedOn::Last => {
-                    section = None;
-                    reveal = placement::hardly_seen(r, cam, c);
-                }
+                OpenedOn::Last => section = None,
                 OpenedOn::Newest if seen(r) < r.w * r.h * cam.1 * cam.1 / 2. => {
                     let best = chats().max_by(|a, b| seen(a.rect).total_cmp(&seen(b.rect)));
                     if let Some(w) = best.filter(|w| seen(w.rect) > seen(r))
                         && l.model.select_window(w.id as NodeId)
                     {
                         section = None;
+                        chat = Some(w.rect);
                         l.dirty = true;
                         self.keep_camera = true;
                     }
@@ -61,7 +59,10 @@ impl Workbench {
             }
         }
         if let Some((mut pan, zoom)) = camera::opened_camera(saved, section, c) {
-            if let Some(r) = chat.filter(|_| reveal) {
+            let goes_to_chat = opened_at_chat
+                || (l.model.opened_on != OpenedOn::Returned
+                    && chat.is_some_and(|r| placement::hardly_seen(r, (pan, zoom), c)));
+            if let Some(r) = chat.filter(|_| goes_to_chat) {
                 let (dx, dy) = camera::reveal(r, pan, zoom, c, minimap);
                 pan = (pan.0 + dx, pan.1 + dy);
             }

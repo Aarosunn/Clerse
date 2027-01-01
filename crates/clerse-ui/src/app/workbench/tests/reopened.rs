@@ -2,14 +2,28 @@ use super::held::answer;
 use super::*;
 use crate::canvas::scene::Rect;
 use crate::viewer::view_win;
-use clerse_protocol::{CanvasLayout, Node, View};
+use clerse_protocol::{Camera, CanvasLayout, Node, View};
 
 const CARD: i64 = 1;
+
+type Answer = (Call, serde_json::Value);
 
 fn opened<'a>(
     nodes: &[Node],
     views: &[View],
     canvas: &CanvasLayout,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Workbench>, &'a mut VisualTestContext) {
+    let answers = [
+        (Call::NodeList { project_id: 1 }, json!(nodes)),
+        (Call::ViewList { project_id: 1 }, json!(views)),
+        (Call::CanvasGet { project_id: 1 }, json!(canvas)),
+    ];
+    answered(&answers, cx)
+}
+
+fn answered<'a>(
+    answers: &[Answer],
     cx: &'a mut TestAppContext,
 ) -> (Entity<Workbench>, &'a mut VisualTestContext) {
     let project = Project {
@@ -23,12 +37,8 @@ fn opened<'a>(
     m.on_response(&Call::ProjectList {}, Ok(json!([project])));
     let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
-    for (call, value) in [
-        (Call::NodeList { project_id: 1 }, json!(nodes)),
-        (Call::ViewList { project_id: 1 }, json!(views)),
-        (Call::CanvasGet { project_id: 1 }, json!(canvas)),
-    ] {
-        answer(&wb, cx, &call, Ok(value));
+    for (call, value) in answers {
+        answer(&wb, cx, call, Ok(value.clone()));
     }
     (wb, cx)
 }
@@ -170,4 +180,114 @@ fn chats_nobody_dragged_keep_clear_of_one_that_was_closed_and_opened(cx: &mut Te
             }
         }
     }
+}
+
+fn two_chats() -> [Node; 4] {
+    [
+        node(1, None, Role::User),
+        node(2, Some(1), Role::Assistant),
+        node(11, None, Role::User),
+        node(12, Some(11), Role::Assistant),
+    ]
+}
+
+fn chat(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId) -> Rect {
+    let all = places(wb, cx);
+    all.iter().find(|(win, _)| *win == id).unwrap().1
+}
+
+fn on_the_left(r: Rect, by: f32, zoom: f32) -> Camera {
+    let at = |v: f32| f64::from(v / zoom);
+    Camera {
+        x: f64::from(r.x) - at(by),
+        y: f64::from(r.y) - at(100.),
+        zoom: f64::from(zoom),
+    }
+}
+
+fn whole(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId) -> bool {
+    let r = chat(wb, cx, id);
+    wb.read_with(cx, |t, _| {
+        let (cam, c) = (t.target_camera(), t.last_canvas.unwrap());
+        let (x, y) = (cam.pan.x + r.x * cam.zoom, cam.pan.y + r.y * cam.zoom);
+        x >= c.x && y >= c.y && x + r.w * cam.zoom <= c.x + c.w && y + r.h * cam.zoom <= c.y + c.h
+    })
+}
+
+fn waits() -> Answer {
+    let waiting = json!([permission("r1", 1)]);
+    (Call::EventsSubscribe { project_id: 1 }, waiting)
+}
+
+fn listed() -> Answer {
+    (Call::NodeList { project_id: 1 }, json!(two_chats()))
+}
+
+fn left_at(selected: Option<i64>, camera: Camera) -> Answer {
+    let canvas = CanvasLayout {
+        selected,
+        camera: Some(camera),
+        ..Default::default()
+    };
+    (Call::CanvasGet { project_id: 1 }, json!(canvas))
+}
+
+fn selected(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<WinId> {
+    wb.read_with(cx, |t, _| t.scene.selected)
+}
+
+#[gpui::test]
+fn the_app_opens_at_the_chat_whose_card_waits_and_not_where_it_was_left(cx: &mut TestAppContext) {
+    cx.update(crate::app::bind_keys);
+    let second = {
+        let (wb, cx) = opened(&two_chats(), &[], &CanvasLayout::default(), cx);
+        chat(&wb, cx, 11)
+    };
+    for zoom in [0.5, 0.7] {
+        let layout = left_at(Some(11), on_the_left(second, 100., zoom));
+        for (request, answers, at, other) in [
+            ("none", vec![listed(), layout.clone()], 11, 1),
+            ("first", vec![waits(), listed(), layout.clone()], 1, 11),
+            ("between", vec![listed(), waits(), layout.clone()], 1, 11),
+            ("last", vec![listed(), layout, waits()], 1, 11),
+        ] {
+            let (wb, cx) = answered(&answers, cx);
+            let case = format!("zoom {zoom}, request: {request}");
+            assert_eq!(selected(&wb, cx), Some(at), "{case}");
+            assert!(whole(&wb, cx, at), "{case}");
+            assert!(!whole(&wb, cx, other), "{case}");
+        }
+    }
+}
+
+#[gpui::test]
+fn the_app_opens_where_it_was_left_when_most_of_the_chat_whose_card_waits_is_in_sight(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::app::bind_keys);
+    let first = {
+        let (wb, cx) = opened(&two_chats(), &[], &CanvasLayout::default(), cx);
+        chat(&wb, cx, 1)
+    };
+    let camera = on_the_left(first, -100., 0.5);
+    let layout = left_at(Some(11), camera);
+    let (wb, cx) = answered(&[waits(), listed(), layout], cx);
+    assert_eq!(selected(&wb, cx), Some(1));
+    let cam = wb.read_with(cx, |t, _| t.target_camera());
+    let pan = (cam.pan.x, cam.pan.y);
+    let moved = crate::canvas::placement::camera_moved(Some(&camera), pan, cam.zoom);
+    assert!(!moved, "{cam:?}");
+}
+
+#[gpui::test]
+fn the_app_opens_at_a_chat_when_it_was_left_where_none_stands_now(cx: &mut TestAppContext) {
+    cx.update(crate::app::bind_keys);
+    let nowhere = Camera {
+        x: 9000.,
+        y: 9000.,
+        zoom: 0.5,
+    };
+    let (wb, cx) = answered(&[listed(), left_at(None, nowhere)], cx);
+    let at = selected(&wb, cx).unwrap();
+    assert!(whole(&wb, cx, at), "chat {at}");
 }
