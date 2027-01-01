@@ -1122,3 +1122,359 @@ fn a_branch_that_is_not_the_one_named_takes_nothing(cx: &mut TestAppContext) {
     answer(&wb, cx, &look, Ok(json!(seen())));
     assert_eq!(merges(&goes_out(&wb, cx)).len(), 1);
 }
+
+const SECOND: clerse_protocol::ViewId = 51;
+const IN_A: NodeId = 1;
+const IN_B: NodeId = 20;
+
+fn is_on_canvas(wb: &Entity<Workbench>, cx: &mut VisualTestContext, chat: NodeId, is_on: bool) {
+    let all = two_chats();
+    let mut node = all.into_iter().find(|n| n.id == chat).unwrap();
+    node.content.off_canvas = !is_on;
+    let event = Event::NodeUpdated { node };
+    incoming(wb, cx, Incoming::msg(ServerMsg::event(event)));
+    land_rows(wb, cx);
+    opened(cx);
+}
+
+fn click_row_in_b(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
+    let b = rect_of(wb, cx, IN_B as WinId);
+    wb.update(cx, |t, cx| {
+        t.glide = None;
+        t.camera_auto = false;
+        t.camera.zoom = 0.4;
+        t.camera.pan = point(600. - b.x * 0.4, 300. - b.y * 0.4);
+        cx.notify();
+    });
+    land_rows(wb, cx);
+    click_on(cx, "copy-pill: settings-field");
+    goes_out(wb, cx);
+    click_on(cx, "copy-row: fix-timeout");
+    opened(cx);
+    assert!(!drawn(cx, POPUP), "the list closes");
+    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert!(!status.contains("which is closed"), "{status}");
+    goes_out(wb, cx)
+}
+
+fn opens(wb: &Entity<Workbench>, cx: &mut VisualTestContext, from: NodeId) -> Vec<Call> {
+    wb.update(cx, |t, cx| t.open_copy(from as WinId, PATH, cx));
+    opened(cx);
+    goes_out(wb, cx)
+}
+
+fn opened_again(calls: &[Call]) -> Vec<clerse_protocol::ViewId> {
+    let of = |c: &Call| match c {
+        Call::ViewUpdate { view_id, state, .. } => {
+            assert_eq!(*state, Some(ViewState::Open));
+            Some(*view_id)
+        }
+        _ => None,
+    };
+    calls.iter().filter_map(of).collect()
+}
+
+fn arrives(wb: &Entity<Workbench>, cx: &mut VisualTestContext, calls: &[Call], chat: NodeId) {
+    let [create] = made(calls)[..] else {
+        panic!("one card: {calls:?}");
+    };
+    let Call::ViewCreate { node_id, item, .. } = create else {
+        panic!("just filtered");
+    };
+    assert_eq!(*node_id, Some(chat));
+    let mut card = a_view(SECOND, item.clone());
+    card.node_id = *node_id;
+    answer(wb, cx, create, Ok(json!(card)));
+}
+
+fn change(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    id: clerse_protocol::ViewId,
+    with: impl Fn(&mut clerse_protocol::View),
+) {
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let view = l.model.views.iter().find(|v| v.id == id);
+            let mut view = view.unwrap().clone();
+            with(&mut view);
+            l.model.apply(Event::ViewUpdated { view });
+        });
+    });
+    land_rows(wb, cx);
+    opened(cx);
+}
+
+fn card_says(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    id: clerse_protocol::ViewId,
+) -> Option<(Body, Option<String>)> {
+    draw(cx);
+    wb.read_with(cx, |t, _| {
+        let win = crate::viewer::view_win(id);
+        let card = t.scene.windows.iter().find(|w| w.id == win)?;
+        Some((card.body.clone(), card.meta.clone()))
+    })
+}
+
+fn both_say_the_same(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    let first = card_says(wb, cx, CARD).expect("the card of the first chat");
+    assert_eq!(Some(first), card_says(wb, cx, SECOND));
+}
+
+fn a_card_in_each_chat(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = open_card(two_files(), cx);
+    is_on_canvas(&wb, cx, IN_A, false);
+    let calls = click_row_in_b(&wb, cx);
+    arrives(&wb, cx, &calls, IN_B);
+    is_on_canvas(&wb, cx, IN_A, true);
+    goes_out(&wb, cx);
+    (wb, cx)
+}
+
+#[gpui::test]
+fn the_row_opens_the_changes_here_when_the_chat_with_the_card_has_left(cx: &mut TestAppContext) {
+    let (wb, cx) = open_card(two_files(), cx);
+    is_on_canvas(&wb, cx, IN_A, false);
+    assert_eq!(card_says(&wb, cx, CARD), None);
+    let calls = click_row_in_b(&wb, cx);
+    assert!(
+        opened_again(&calls).is_empty(),
+        "the old one stays: {calls:?}"
+    );
+    assert!(
+        made(&click_row_in_b(&wb, cx)).is_empty(),
+        "one is on its way"
+    );
+    arrives(&wb, cx, &calls, IN_B);
+    all_drawn(
+        cx,
+        &[
+            FIRST_FILE,
+            "file-head: src/keys.rs +1 \u{2212}0",
+            ADD,
+            READY,
+        ],
+    );
+    assert!(card_says(&wb, cx, SECOND).is_some());
+    assert!(made(&click_row_in_b(&wb, cx)).is_empty(), "it has its card");
+}
+
+#[gpui::test]
+fn two_cards_of_one_copy_say_the_same_and_merge_once(cx: &mut TestAppContext) {
+    let (wb, cx) = a_card_in_each_chat(cx);
+    both_say_the_same(&wb, cx);
+    hears(&wb, cx, 2, list_with(|c| c.uncommitted = Some(true)));
+    both_say_the_same(&wb, cx);
+    hears(&wb, cx, 3, two_copies());
+    assert!(asks(&wb, cx));
+    answer(&wb, cx, &read(), Ok(json!(seen())));
+    both_say_the_same(&wb, cx);
+
+    click_on(cx, ADD);
+    both_say_the_same(&wb, cx);
+    assert!(!drawn(cx, ADD), "neither can be pressed again");
+    let looks = goes_out(&wb, cx);
+    assert_eq!(looks.iter().filter(|c| **c == read()).count(), 1);
+    answer(&wb, cx, &read(), Ok(json!(seen())));
+    assert_eq!(merges(&goes_out(&wb, cx)), [&merge("c0ffee")]);
+    both_say_the_same(&wb, cx);
+    let merged = CopyMerged {
+        commit: "beef".into(),
+        kept: None,
+    };
+    answer(&wb, cx, &merge("c0ffee"), Ok(json!(merged)));
+    both_say_the_same(&wb, cx);
+    all_drawn(cx, &[ADDED]);
+    assert!(!drawn(cx, ADD));
+    assert!(merges(&goes_out(&wb, cx)).is_empty());
+}
+
+#[gpui::test]
+fn closing_the_card_that_was_pressed_merges_nothing_though_another_is_open(
+    cx: &mut TestAppContext,
+) {
+    for (pressed, other) in [(CARD, SECOND), (SECOND, CARD)] {
+        let (wb, cx) = a_card_in_each_chat(cx);
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                let calls = l.model.add_copy(pressed);
+                l.send_all(calls);
+            });
+        });
+        assert!(asks(&wb, cx));
+        change(&wb, cx, other, |v| v.state = ViewState::Minimised);
+        change(&wb, cx, other, |v| v.state = ViewState::Open);
+        assert!(drawn(cx, "copy-adding"), "the other one stops nothing");
+        change(&wb, cx, pressed, |v| v.state = ViewState::Closed);
+        answer(&wb, cx, &read(), Ok(json!(seen())));
+        assert!(asks(&wb, cx), "that was the look of the closed one");
+        answer(&wb, cx, &read(), Ok(json!(seen())));
+        assert!(!asks(&wb, cx));
+        all_drawn(cx, &[ADD, READY]);
+    }
+}
+
+#[gpui::test]
+fn a_card_put_away_in_a_chat_on_the_canvas_opens_again_there(cx: &mut TestAppContext) {
+    for state in [ViewState::Closed, ViewState::Minimised, ViewState::Hidden] {
+        let (wb, cx) = open_card(two_files(), cx);
+        card_is(&wb, cx, state);
+        let calls = click_row_in_b(&wb, cx);
+        assert!(made(&calls).is_empty(), "{state:?}: {calls:?}");
+        assert_eq!(opened_again(&calls), [CARD], "{state:?}");
+    }
+}
+
+#[gpui::test]
+fn of_two_cards_the_one_in_the_clicked_chat_opens(cx: &mut TestAppContext) {
+    let (wb, cx) = a_card_in_each_chat(cx);
+    for id in [CARD, SECOND] {
+        change(&wb, cx, id, |v| v.state = ViewState::Closed);
+    }
+    for (chat, card) in [(IN_A, CARD), (IN_B, SECOND)] {
+        let calls = opens(&wb, cx, chat);
+        assert_eq!((opened_again(&calls), made(&calls).len()), (vec![card], 0));
+    }
+}
+
+#[gpui::test]
+fn of_two_cards_in_another_chat_the_open_one_is_used(cx: &mut TestAppContext) {
+    for (open, closed) in [(CARD, SECOND), (SECOND, CARD)] {
+        let (wb, cx) = a_card_in_each_chat(cx);
+        change(&wb, cx, SECOND, |v| v.node_id = Some(IN_A));
+        change(&wb, cx, closed, |v| v.state = ViewState::Closed);
+        let calls = opens(&wb, cx, IN_B);
+        assert!(made(&calls).is_empty() && opened_again(&calls).is_empty());
+        change(&wb, cx, open, |v| v.node_id = None);
+        assert_eq!(opened_again(&opens(&wb, cx, IN_B)), [closed]);
+    }
+}
+
+#[gpui::test]
+fn a_card_that_was_dragged_here_is_used_when_its_first_chat_has_left(cx: &mut TestAppContext) {
+    let (wb, cx) = open_card(two_files(), cx);
+    change(&wb, cx, CARD, |v| v.node_id = Some(IN_A));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let mut all: Vec<_> = l.sections.iter().map(|d| d.layout.clone()).collect();
+        for s in &mut all {
+            s.windows.clear();
+            if s.root == IN_B {
+                s.windows.push(clerse_protocol::ViewsWindow {
+                    id: 1,
+                    cards: vec![CARD],
+                    ..Default::default()
+                });
+            }
+        }
+        let calls = l.model.arrange(&[], &all, None);
+        l.send_all(calls);
+        l.dirty = true;
+    });
+    is_on_canvas(&wb, cx, IN_A, false);
+    assert!(card_says(&wb, cx, CARD).is_some(), "it stands here");
+    let calls = click_row_in_b(&wb, cx);
+    assert!(made(&calls).is_empty() && opened_again(&calls).is_empty());
+    change(&wb, cx, CARD, |v| v.state = ViewState::Closed);
+    let calls = click_row_in_b(&wb, cx);
+    assert_eq!((opened_again(&calls), made(&calls).len()), (vec![CARD], 0));
+}
+
+#[gpui::test]
+fn a_card_that_is_drawn_nowhere_gives_way_to_a_new_one(cx: &mut TestAppContext) {
+    let (wb, cx) = open_card(two_files(), cx);
+    change(&wb, cx, CARD, |v| v.node_id = None);
+    assert_eq!(card_says(&wb, cx, CARD), None);
+    for (chat, others) in [(IN_A, IN_B), (IN_B, IN_A)] {
+        let calls = opens(&wb, cx, chat);
+        arrives(&wb, cx, &calls, chat);
+        assert!(made(&opens(&wb, cx, others)).is_empty());
+        change(&wb, cx, SECOND, |v| v.node_id = None);
+    }
+}
+
+fn is_in_sight(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
+    let card = crate::viewer::view_win(CARD);
+    draw(cx);
+    wb.read_with(cx, |t, _| {
+        let camera = t.target_camera();
+        let w = t.scene.windows.iter().find(|w| w.id == card).unwrap();
+        let camera = ((camera.pan.x, camera.pan.y), camera.zoom);
+        !crate::canvas::placement::hardly_seen(w.rect, camera, t.last_canvas.unwrap())
+    })
+}
+
+#[gpui::test]
+fn the_camera_goes_to_a_card_that_is_out_of_sight_and_stays_at_one_that_is_not(
+    cx: &mut TestAppContext,
+) {
+    let loose = clerse_protocol::ViewPlace {
+        x: 9000.,
+        y: 9000.,
+        w: 600.,
+        h: 400.,
+    };
+    for (place, from) in [
+        (None, IN_A),
+        (None, IN_B),
+        (Some(loose), IN_A),
+        (Some(loose), IN_B),
+    ] {
+        for state in [ViewState::Open, ViewState::Closed] {
+            let (wb, cx) = open_card(two_files(), cx);
+            change(&wb, cx, CARD, |v| (v.place, v.state) = (place, state));
+            wb.update(cx, |t, _| {
+                t.glide = None;
+                t.camera.pan = point(-20000., -20000.);
+            });
+            draw(cx);
+            let calls = opens(&wb, cx, from);
+            assert!(made(&calls).is_empty());
+            if state == ViewState::Closed {
+                assert_eq!(opened_again(&calls), [CARD]);
+                change(&wb, cx, CARD, |v| v.state = ViewState::Open);
+            }
+            let case = format!("{place:?} {from} {state:?}");
+            assert!(is_in_sight(&wb, cx), "{case}");
+            let at = wb.read_with(cx, |t, _| t.target_camera().pan);
+            opens(&wb, cx, IN_A);
+            let then = wb.read_with(cx, |t, _| t.target_camera().pan);
+            assert_eq!(at, then, "{case}");
+        }
+    }
+}
+
+#[gpui::test]
+fn a_card_that_was_lost_on_its_way_is_told_though_another_chat_has_one(cx: &mut TestAppContext) {
+    for has_arrived in [false, true] {
+        let (wb, cx) = open_card(two_files(), cx);
+        is_on_canvas(&wb, cx, IN_A, false);
+        let calls = click_row_in_b(&wb, cx);
+        let [create] = made(&calls)[..] else {
+            panic!("one card: {calls:?}");
+        };
+        let Call::ViewCreate { item, .. } = create else {
+            panic!("just filtered");
+        };
+        let mut cards = vec![a_view(CARD, item.clone())];
+        if has_arrived {
+            let mut second = a_view(SECOND, item.clone());
+            second.node_id = Some(IN_B);
+            cards.push(second);
+        }
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                l.model.on_lost(1, create);
+                l.model.on_disconnected("gone");
+                l.model.on_connected();
+                l.model.open_project(1);
+                let list = Call::ViewList { project_id: 1 };
+                l.model.on_response(&list, Ok(json!(cards)));
+            });
+        });
+        let says = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+        assert_eq!(says.contains("not done: new View"), !has_arrived, "{says}");
+    }
+}
