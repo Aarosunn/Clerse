@@ -1127,3 +1127,34 @@ fn a_docked_branch_has_a_view_of_its_own(cx: &mut TestAppContext) {
     click_on(cx, sel(format!("att-1-{ask}-prev")));
     shows(cx, "Yours");
 }
+
+#[gpui::test]
+fn a_docked_branch_tried_again_keeps_its_view(cx: &mut TestAppContext) {
+    clerse_theme::motion::force_on();
+    let (wb, cx) = open_versions(cx);
+    let by = super::inbox::by_chat(Some(940));
+    let node = super::inbox::sent_message(30, 6, Some(by));
+    super::inbox::tell(&wb, cx, Event::NodeCreated { node });
+    let node = said(31, Some(30), Role::Assistant, "Yes.");
+    super::inbox::tell(&wb, cx, Event::NodeCreated { node });
+    super::agent_talk::talk_is(&wb, cx, "views");
+    docked_in_place(&wb, cx);
+    super::agent_talk::press(cx, "talk-view-agents-1");
+    assert!(super::inbox::is_there(cx, "talk-shows-Agents-1"));
+    let mut user = super::inbox::sent_message(32, 6, Some(by));
+    user.content.resend_of = Some(30);
+    let call = Call::TurnResend {
+        node_id: 30,
+        prompt: None,
+        options: Default::default(),
+    };
+    let reply = said(33, Some(32), Role::Assistant, "Yes.");
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let started = json!({"user_node": user, "assistant_node": reply});
+        l.model.on_response(&call, Ok(started));
+        l.dirty = true;
+    });
+    advance_chats(cx, 2.);
+    assert!(super::inbox::is_there(cx, "talk-shows-Agents-1"));
+}

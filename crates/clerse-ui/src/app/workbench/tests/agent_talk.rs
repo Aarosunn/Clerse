@@ -115,7 +115,7 @@ pub(super) fn press(cx: Cx, name: &str) {
     advance_chats(cx, 0.5);
 }
 
-fn minimize(cx: Cx, key: NodeId) {
+pub(super) fn minimize(cx: Cx, key: NodeId) {
     points_at(cx, &format!("talk-count-{key}"));
     press(cx, &format!("talk-minus-{key}"));
 }
