@@ -210,7 +210,14 @@ fn see_all_narrows_the_gap_to_the_map_before_it_makes_names_smaller(cx: &mut Tes
     let under = most_under_the_map(&wb, cx, 4, "plain chats");
     assert_eq!(drawn(&wb, cx).1, 0.16);
     assert!(under <= 0.5, "{under} px under the map");
+}
 
+#[gpui::test]
+fn see_all_shows_a_tall_and_a_wide_chat_beside_the_map(cx: &mut TestAppContext) {
+    let places = [(1, 0), (20, 1), (30, 2), (50, 4)];
+    let (wb, cx) = chats(cx, SMALL, &places);
+    click_on(cx, "minimap-open");
+    sees_all(cx);
     let sized = |root, w, h| {
         let home = crate::canvas::section::Home::new((w, h), false);
         home.layout(root, (368., 112.))

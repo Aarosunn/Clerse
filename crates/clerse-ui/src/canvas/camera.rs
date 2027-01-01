@@ -127,43 +127,37 @@ pub fn cam_fit_all(chats: &[Rect], c: Rect, map: Option<Rect>) -> Option<((f32, 
     let room = ((c.w - 2. * ALL_SPARE) / all.w).min((c.h - 2. * ALL_SPARE) / all.h);
     let least = (ALL_ZOOM_MIN * 100.) as u32;
     let most = ((room * 100.) as u32).clamp(least, NAMES_WHOLE as u32);
+    let spare = |canvas: f32, size: f32| ((canvas - size) / 2. - ALL_SPARE).max(0.);
+    let off_the_map = |map: Rect, percent: u32, gap: u32| {
+        let (pan, zoom) = centred(percent);
+        let over = chats.iter().map(|r| {
+            let right = pan.0 + (r.x + r.w) * zoom;
+            let bottom = pan.1 + (r.y + r.h) * zoom;
+            (right + gap as f32 - map.x, bottom + gap as f32 - map.y)
+        });
+        let spare = (spare(c.w, all.w * zoom), spare(c.h, all.h * zoom));
+        let (left, up) = shortest_way_off(&over.collect::<Vec<_>>(), spare)?;
+        Some(((pan.0 - left, pan.1 - up), zoom))
+    };
     let beside_map = map.and_then(|map| {
-        let spare = |zoom: f32| {
-            let on = |canvas: f32, size: f32| ((canvas - size * zoom) / 2. - ALL_SPARE).max(0.);
-            (on(c.w, all.w), on(c.h, all.h))
-        };
-        (least..=most).rev().find_map(|percent| {
-            let (pan, zoom) = centred(percent);
-            let (left, up) = way_out_from_under(map, chats, (pan, zoom), spare(zoom))?;
-            Some(((pan.0 - left, pan.1 - up), zoom))
-        })
+        let fits = |percent: &u32| off_the_map(map, *percent, 0).is_some();
+        let percent = (least..=most).rev().find(fits)?;
+        let gaps = 0..=ALL_SPARE as u32;
+        (gaps.rev()).find_map(|gap| off_the_map(map, percent, gap))
     });
     Some(beside_map.unwrap_or_else(|| centred(most)))
 }
 
-fn way_out_from_under(
-    map: Rect,
-    chats: &[Rect],
-    (pan, zoom): ((f32, f32), f32),
-    spare: (f32, f32),
-) -> Option<(f32, f32)> {
-    let edge = (map.x - ALL_SPARE, map.y - ALL_SPARE);
-    let (left, up) = (chats.iter())
-        .map(|r| {
-            let (right, bottom) = (r.x + r.w, r.y + r.h);
-            (
-                pan.0 + right * zoom - edge.0,
-                pan.1 + bottom * zoom - edge.1,
-            )
-        })
-        .filter(|over| over.0 > 0. && over.1 > 0.)
-        .fold((0_f32, 0_f32), |a, b| (a.0.max(b.0), a.1.max(b.1)));
-    match (left <= spare.0, up <= spare.1) {
-        (true, true) if left <= up => Some((left, 0.)),
-        (_, true) => Some((0., up)),
-        (true, false) => Some((left, 0.)),
-        (false, false) => None,
-    }
+fn shortest_way_off(over: &[(f32, f32)], spare: (f32, f32)) -> Option<(f32, f32)> {
+    let up_after = |left: f32| {
+        let still_over = over.iter().filter(|o| o.0 > left);
+        still_over.map(|o| o.1).fold(0., f32::max)
+    };
+    std::iter::once(0.)
+        .chain(over.iter().map(|o| o.0.max(0.)))
+        .map(|left| (left, up_after(left)))
+        .filter(|(left, up)| *left <= spare.0 && *up <= spare.1)
+        .min_by(|a, b| (a.0 + a.1).total_cmp(&(b.0 + b.1)))
 }
 
 pub fn cam_centred_on(at: (f32, f32), c: Rect, zoom: f32) -> (f32, f32) {
