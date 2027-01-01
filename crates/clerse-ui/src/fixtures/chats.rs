@@ -147,6 +147,7 @@ pub(super) fn canvas_attempts(docked: bool) -> Scene {
             files: vec![],
             attempts: counters,
             unsent: !docked,
+            from: None,
         },
         say("Probably: I checked how long each tool usually takes"),
         edit_group(false, false),

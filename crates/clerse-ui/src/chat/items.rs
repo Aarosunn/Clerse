@@ -793,7 +793,9 @@ fn suggest_list(
 fn popover_row(r: &Row) -> ui::PopoverRow {
     let mut p = ui::popover_row(r.label)
         .selected(r.selected)
-        .disabled(r.disabled);
+        .disabled(r.disabled)
+        .apart(r.apart)
+        .switched(r.switched);
     if let Some(h) = r.hint {
         p = p.right(h);
     }

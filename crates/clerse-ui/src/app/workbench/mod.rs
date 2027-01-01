@@ -647,6 +647,7 @@ mod attempts;
 mod clicks;
 mod describing;
 mod held;
+mod inbox;
 mod jump;
 mod keys_at;
 pub(crate) use jump::{FlashAt, PendingFlash};

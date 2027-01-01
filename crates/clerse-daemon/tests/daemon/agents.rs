@@ -508,7 +508,7 @@ async fn an_agent_in_the_background_keeps_its_process_and_is_stopped_with_it() {
     c.call("daemon.stop", json!({})).await;
 }
 
-fn background_agent() -> String {
+pub(crate) fn background_agent() -> String {
     let started = recorded("agent_background")
         .into_iter()
         .find(|l| l.contains(r#""subtype":"task_started""#));

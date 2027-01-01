@@ -832,7 +832,8 @@ impl Workbench {
 
     pub fn ui_action(&mut self, a: UiAction, window: &mut Window, cx: &mut Context<Self>) {
         let pick = self.controls.attach_pick(&a);
-        let a = if pick.is_some() { UiAction::Close } else { a };
+        let closes = pick.is_some_and(|row| row != AttachRow::FromChats);
+        let a = if closes { UiAction::Close } else { a };
         let was_open = self.controls.open.is_some();
         let was_picker = self.controls.picker().is_some();
         if !was_open {
@@ -897,6 +898,7 @@ impl Workbench {
                 });
             }
             AttachRow::SideQuestion => self.open_btw(window, cx),
+            AttachRow::FromChats => self.switch_receiving(window, cx),
         }
     }
 

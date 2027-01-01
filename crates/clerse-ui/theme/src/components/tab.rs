@@ -36,6 +36,7 @@ pub struct FolderTab {
     clay: bool,
     card: bool,
     own: bool,
+    bubble: bool,
     pad_left: f32,
     pad_right: Option<f32>,
     gap: f32,
@@ -56,6 +57,7 @@ pub fn folder_tab(height: f32, selected: bool) -> FolderTab {
         clay: false,
         card: false,
         own: false,
+        bubble: false,
         pad_left: 12.,
         pad_right: None,
         gap: 7.,
@@ -104,6 +106,10 @@ impl FolderTab {
         self.own = on;
         self
     }
+    pub fn bubble(mut self) -> Self {
+        self.bubble = true;
+        self
+    }
     pub fn pad_left(mut self, p: f32) -> Self {
         self.pad_left = p;
         self
@@ -127,7 +133,7 @@ impl ParentElement for FolderTab {
 impl RenderOnce for FolderTab {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let (picked, clay, card, own) = (self.picked, self.clay, self.card, self.own);
-        let agent = self.agent;
+        let (agent, bubble) = (self.agent, self.bubble);
         let tile = self.tile || card;
         let high = self.window;
         let (selected, plain, waiting, viewer, h) = (
@@ -166,6 +172,11 @@ impl RenderOnce for FolderTab {
                 style.fill = color(if picked { VIEW_TAB_PICKED } else { VIEW_TAB });
                 style.outline = None;
             }
+            if bubble {
+                style.fill = color(agent.grey(BUBBLE_FILL));
+                style.outline = None;
+                g.corner = px(BUBBLE_TAB_RADIUS * k);
+            }
             if clay {
                 style.fill = color(FRAME);
                 style.outline = None;
@@ -180,7 +191,7 @@ impl RenderOnce for FolderTab {
                 shapes::paint_curves(window, bounds, &o, k, style.fill, line);
                 return;
             }
-            style.shade = (!plain).then_some(k);
+            style.shade = (!plain && !bubble).then_some(k);
             if high {
                 let (w, h) = (bounds.size.width / px(k), bounds.size.height / px(k));
                 let o = shapes::window_tab_outline(w, h, WINDOW_BORDER);

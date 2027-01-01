@@ -363,6 +363,7 @@ pub struct Model {
     remotes: remote::Remotes,
     chats_asked: HashSet<NodeId>,
     daemon_windows: std::collections::HashMap<NodeId, NodeId>,
+    inboxes: inbox::Inboxes,
     commands: HashMap<(NodeId, AccountId), Vec<clerse_protocol::SlashCommand>>,
     commands_asked: BTreeSet<(NodeId, AccountId)>,
     commands_rev: u64,
@@ -550,6 +551,7 @@ impl Model {
             context: Default::default(),
             modes: HashMap::new(),
             modes_asked: BTreeSet::new(),
+            inboxes: inbox::Inboxes::default(),
             chats_asked: HashSet::new(),
             heard: Default::default(),
             listed: vec![],
@@ -1060,6 +1062,7 @@ mod fixes;
 mod folder;
 pub(crate) use folder::{AskedFolder, FolderWait};
 mod heard;
+mod inbox;
 mod keys;
 pub mod looks;
 mod lost;
