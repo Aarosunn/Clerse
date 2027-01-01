@@ -1,4 +1,5 @@
 use clerse_protocol::{NodeId, ProjectId};
+use std::ops::RangeInclusive;
 
 use super::fit::{BAR_DEPTH, CRUMB_DEPTH, MapAsk, initial_camera, popout_start, popouts};
 use crate::canvas::scene::{Rect, WinId};
@@ -118,34 +119,69 @@ pub fn names_shown(zoom: f32) -> f32 {
     ((NAMES_BEGIN - (zoom * 100.).round()) / (NAMES_BEGIN - NAMES_WHOLE)).clamp(0., 1.)
 }
 
-pub fn cam_fit_all(chats: &[Rect], c: Rect, map: Option<Rect>) -> Option<((f32, f32), f32)> {
-    let all = chats.iter().copied().reduce(union)?;
-    let centred = |percent: u32| {
+struct AllChats {
+    around: Rect,
+    canvas: Rect,
+}
+
+impl AllChats {
+    fn centred(&self, percent: u32) -> ((f32, f32), f32) {
         let zoom = percent as f32 / 100.;
-        (cam_centred_on(middle(all), c, zoom), zoom)
-    };
-    let room = ((c.w - 2. * ALL_SPARE) / all.w).min((c.h - 2. * ALL_SPARE) / all.h);
+        (cam_centred_on(middle(self.around), self.canvas, zoom), zoom)
+    }
+
+    fn spare(&self, zoom: f32) -> (f32, f32) {
+        let (all, c) = (self.around, self.canvas);
+        let on = |canvas: f32, size: f32| ((canvas - size * zoom) / 2. - ALL_SPARE).max(0.);
+        (on(c.w, all.w), on(c.h, all.h))
+    }
+
+    fn largest_off_the_map(
+        &self,
+        map: Rect,
+        percents: RangeInclusive<u32>,
+        what: impl Fn(f32) -> Vec<Rect>,
+    ) -> Option<((f32, f32), f32)> {
+        let off = |percent: u32, gap: u32| {
+            let (pan, zoom) = self.centred(percent);
+            let over = what(zoom).into_iter().map(|r| {
+                let right = pan.0 + (r.x + r.w) * zoom;
+                let bottom = pan.1 + (r.y + r.h) * zoom;
+                (right + gap as f32 - map.x, bottom + gap as f32 - map.y)
+            });
+            let (left, up) = shortest_way_off(&over.collect::<Vec<_>>(), self.spare(zoom))?;
+            Some(((pan.0 - left, pan.1 - up), zoom))
+        };
+        let percent = percents.rev().find(|percent| off(*percent, 0).is_some())?;
+        let gaps = 0..=ALL_SPARE as u32;
+        gaps.rev().find_map(|gap| off(percent, gap))
+    }
+
+    fn farthest_from_the_map(&self, percent: u32) -> ((f32, f32), f32) {
+        let (pan, zoom) = self.centred(percent);
+        let (left, up) = self.spare(zoom);
+        ((pan.0 - left, pan.1 - up), zoom)
+    }
+}
+
+pub fn cam_fit_all(
+    chats: &[Rect],
+    c: Rect,
+    map: Option<Rect>,
+    names_at: impl Fn(f32) -> Vec<Rect>,
+) -> Option<((f32, f32), f32)> {
+    let around = chats.iter().copied().reduce(union)?;
+    let all = AllChats { around, canvas: c };
+    let room = ((c.w - 2. * ALL_SPARE) / around.w).min((c.h - 2. * ALL_SPARE) / around.h);
     let least = (ALL_ZOOM_MIN * 100.) as u32;
     let most = ((room * 100.) as u32).clamp(least, NAMES_WHOLE as u32);
-    let spare = |canvas: f32, size: f32| ((canvas - size) / 2. - ALL_SPARE).max(0.);
-    let off_the_map = |map: Rect, percent: u32, gap: u32| {
-        let (pan, zoom) = centred(percent);
-        let over = chats.iter().map(|r| {
-            let right = pan.0 + (r.x + r.w) * zoom;
-            let bottom = pan.1 + (r.y + r.h) * zoom;
-            (right + gap as f32 - map.x, bottom + gap as f32 - map.y)
-        });
-        let spare = (spare(c.w, all.w * zoom), spare(c.h, all.h * zoom));
-        let (left, up) = shortest_way_off(&over.collect::<Vec<_>>(), spare)?;
-        Some(((pan.0 - left, pan.1 - up), zoom))
+    let Some(map) = map else {
+        return Some(all.centred(most));
     };
-    let beside_map = map.and_then(|map| {
-        let fits = |percent: &u32| off_the_map(map, *percent, 0).is_some();
-        let percent = (least..=most).rev().find(fits)?;
-        let gaps = 0..=ALL_SPARE as u32;
-        (gaps.rev()).find_map(|gap| off_the_map(map, percent, gap))
-    });
-    Some(beside_map.unwrap_or_else(|| centred(most)))
+    let whole_chats = all.largest_off_the_map(map, least..=most, |_| chats.to_vec());
+    let names = || all.largest_off_the_map(map, least..=most, names_at);
+    let off = whole_chats.or_else(names);
+    Some(off.unwrap_or_else(|| all.farthest_from_the_map(least)))
 }
 
 fn shortest_way_off(over: &[(f32, f32)], spare: (f32, f32)) -> Option<(f32, f32)> {
@@ -612,7 +648,7 @@ mod tests {
         let r = |x, y, w, h| Rect { x, y, w, h };
         let c = r(72., 12., 1518., 976.);
         let side = |all: Rect| {
-            let ((x, y), zoom) = cam_fit_all(&[all], c, None).unwrap();
+            let ((x, y), zoom) = cam_fit_all(&[all], c, None, |_| vec![]).unwrap();
             assert_eq!((zoom * 100.).round() / 100., zoom, "a whole percent");
             let left = x + all.x * zoom - c.x;
             let top = y + all.y * zoom - c.y;
@@ -634,8 +670,8 @@ mod tests {
         let r = |x, y, w, h| Rect { x, y, w, h };
         let c = r(50., 10., 800., 500.);
         let map = r(600., 360., 250., 150.);
-        let fit = |chats: &[Rect]| cam_fit_all(chats, c, Some(map)).unwrap();
-        let middle = |chats: &[Rect]| cam_fit_all(chats, c, None).unwrap();
+        let fit = |chats: &[Rect]| cam_fit_all(chats, c, Some(map), |_| vec![]).unwrap();
+        let middle = |chats: &[Rect]| cam_fit_all(chats, c, None, |_| vec![]).unwrap();
         let moved = |chats: &[Rect]| {
             let ((a, b), (x, y)) = (middle(chats), fit(chats).0);
             assert_eq!(fit(chats).1, b, "{chats:?}");
@@ -663,7 +699,26 @@ mod tests {
         assert_eq!(moved(&one_goes_left_and_one_up), (47.6, 13.6));
         let larger_than_any_room = [r(0., 0., 9000., 6000.)];
         assert_eq!(moved(&larger_than_any_room), (0., 0.));
-        assert_eq!(cam_fit_all(&[], c, Some(map)), None);
+        assert_eq!(cam_fit_all(&[], c, Some(map), |_| vec![]), None);
+    }
+
+    #[test]
+    fn chats_too_large_for_the_room_beside_the_map_keep_their_names_off_it() {
+        let r = |x, y, w, h| Rect { x, y, w, h };
+        let c = r(50., 10., 800., 500.);
+        let map = r(600., 360., 250., 150.);
+        let chat = [r(0., 0., 6000., 3500.)];
+        let fit = |x: f32, y: f32| {
+            let words = |zoom: f32| {
+                let (w, h) = (60. / zoom, 40. / zoom);
+                vec![r(x - w / 2., y - h / 2., w, h)]
+            };
+            let ((x, y), zoom) = cam_fit_all(&chat, c, Some(map), words).unwrap();
+            (x.round(), y.round(), zoom)
+        };
+        assert_eq!(fit(3000., 1750.), (90., 50., 0.12), "in the middle");
+        assert_eq!(fit(5000., 2600.), (120., 34., 0.11), "20 px above the map");
+        assert_eq!(fit(5900., 3450.), (70., 30., 0.1), "as far as it goes");
     }
 
     #[test]

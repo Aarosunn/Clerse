@@ -61,11 +61,22 @@ impl Workbench {
         Some(self.at_home(Some(s.id), s.rect))
     }
 
-    pub(crate) fn all_in_view(&self, c: Rect) -> Option<((f32, f32), f32)> {
-        let homes: Vec<Rect> = (self.scene.sections.iter())
-            .map(|s| with_title(self.at_home(Some(s.id), s.rect)))
-            .collect();
-        camera::cam_fit_all(&homes, c, fit::open_map(c, self.scene.map_ask()))
+    pub(crate) fn all_in_view(&self, c: Rect, window: &Window) -> Option<((f32, f32), f32)> {
+        let home = |s: &Section| with_title(self.at_home(Some(s.id), s.rect));
+        let homes: Vec<Rect> = self.scene.sections.iter().map(home).collect();
+        let names_at = |zoom: f32| {
+            let words = self.scene.numbers.iter().filter_map(|n| {
+                let home = home(self.section_of_chat(n.id)?);
+                let (w, h) = ui::far_words(n, (home.w * zoom, home.h * zoom), window);
+                let (x, y) = camera::middle(home);
+                let (w, h) = (w / zoom, h / zoom);
+                let (x, y) = (x - w / 2., y - h / 2.);
+                Some(Rect { x, y, w, h })
+            });
+            words.collect()
+        };
+        let map = fit::open_map(c, self.scene.map_ask());
+        camera::cam_fit_all(&homes, c, map, names_at)
     }
 
     pub(crate) fn toggle_see_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -116,7 +127,7 @@ impl Workbench {
         }
     }
 
-    pub(crate) fn keep_all_in_view(&mut self, c: Rect, cx: &mut Context<Self>) {
+    pub(crate) fn keep_all_in_view(&mut self, c: Rect, window: &Window, cx: &mut Context<Self>) {
         let Some(s) = self.see_all else { return };
         if !s.holds {
             if names_shown(self.target_camera().zoom) == 0. {
@@ -139,7 +150,7 @@ impl Workbench {
         }
         let t = self.target_camera();
         if !self.scene.is_expanded()
-            && let Some((pan, zoom)) = self.all_in_view(c)
+            && let Some((pan, zoom)) = self.all_in_view(c, window)
             && !camera::same_camera(((t.pan.x, t.pan.y), t.zoom), (pan, zoom))
         {
             self.camera_leaves_chat();

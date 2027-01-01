@@ -254,6 +254,33 @@ fn see_all_keeps_the_names_off_the_map_when_the_chats_are_too_large(cx: &mut Tes
 }
 
 #[gpui::test]
+fn the_words_of_a_far_chat_are_as_large_as_the_fit_takes_them(cx: &mut TestAppContext) {
+    let (wb, cx) = with_map(cx, SMALL);
+    let long = "Workspace Setup Review Checklist";
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let chat = l.model.nodes.iter_mut().find(|n| n.id == 30);
+        chat.unwrap().content.title = Some(long.into());
+        l.dirty = true;
+    });
+    sees_all(cx);
+    for n in wb.read_with(cx, |t, _| t.scene.numbers.clone()) {
+        let face = name(cx, n.number).unwrap();
+        let size = (f32::from(face.size.width), f32::from(face.size.height));
+        let taken = cx.update(|w, _| clerse_theme::components::far_words(&n, size, w));
+        let [number, title, repo] = ["number", "title", "repo"].map(|part| {
+            let of = sel(format!("far-{part}-{}", n.number));
+            cx.debug_bounds(of).expect("it is drawn")
+        });
+        let drawn = f32::from(repo.bottom() - number.top());
+        assert!((drawn - taken.1).abs() < 1.5, "{n:?}: {drawn} {taken:?}");
+        let widest = f32::from(title.size.width.max(repo.size.width));
+        assert!(widest <= taken.0 + 1., "{n:?}: {widest} {taken:?}");
+        assert_eq!(n.name == long, taken.1 > 80., "two lines: {n:?}");
+    }
+}
+
+#[gpui::test]
 fn see_all_uses_the_room_of_the_map_while_it_is_folded(cx: &mut TestAppContext) {
     let (wb, cx) = chats(cx, SMALL, &[(1, 0), (20, 1), (30, 2)]);
     click_on(cx, "minimap-open");

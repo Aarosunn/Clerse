@@ -11,12 +11,12 @@ impl Workbench {
     ) -> AnyElement {
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
-        self.fit_camera(c, cx);
+        self.fit_camera(c, window, cx);
         self.expand_opened(c, cx);
         self.sides_opened(cx);
         if self.on_canvas() {
             self.follow(c);
-            self.keep_all_in_view(c, cx);
+            self.keep_all_in_view(c, window, cx);
             self.fit_section(c, cx);
             self.fit_chat_gone_to(c, cx);
             self.restore_camera(c);

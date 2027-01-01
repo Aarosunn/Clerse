@@ -359,7 +359,7 @@ impl Workbench {
         }
     }
 
-    pub(crate) fn fit_camera(&mut self, c: Rect, cx: &mut Context<Self>) {
+    pub(crate) fn fit_camera(&mut self, c: Rect, window: &Window, cx: &mut Context<Self>) {
         let fixture = self.live_ref().is_none();
         if self.last_canvas.is_none() && fixture {
             self.camera_auto = true;
@@ -383,7 +383,7 @@ impl Workbench {
             _ if self.camera_auto && fixture => fit::initial_camera(c),
             Some(_) if self.sees_all() => {
                 let t = self.target_camera();
-                (self.all_in_view(c)).unwrap_or(((t.pan.x, t.pan.y), t.zoom))
+                (self.all_in_view(c, window)).unwrap_or(((t.pan.x, t.pan.y), t.zoom))
             }
             Some(old) => {
                 let t = self.target_camera();
