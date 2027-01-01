@@ -120,16 +120,24 @@ pub(super) fn about_ours(mut ask: event::Ask, calls: &mut [OurCall]) -> event::A
     ask
 }
 
-pub(super) fn named_by_a_subagent(mut ask: event::Ask) -> event::Ask {
-    let (named, says) = (&ask.input["meta"]["tool_name"], &ask.input["message"]);
-    let is = |tool: &&&str| match named.as_str() {
-        Some(name) => name == **tool,
-        None => says.as_str() == Some(&usual_words(tool)),
+pub(super) fn tool_a_subagent_calls(what: &AskKind) -> Option<&'static str> {
+    let asks_for = |tool: &str| match what {
+        AskKind::Server {
+            server,
+            message,
+            meta,
+            ..
+        } if server == agent_tools::SERVER => match meta["tool_name"].as_str() {
+            Some(name) => name == tool,
+            None => *message == usual_words(tool),
+        },
+        AskKind::Question(questions) if approves_a_call(questions) => {
+            questions.iter().any(|q| q.question == usual_words(tool))
+        }
+        _ => false,
     };
-    if let Some(tool) = agent_tools::CHANGE_SOMETHING.iter().find(is) {
-        ask.tool = agent_tools::full_name(tool);
-    }
-    ask
+    let mut tools = agent_tools::CHANGE_SOMETHING.into_iter();
+    tools.find(|tool| asks_for(tool))
 }
 
 fn usual_words(tool: &str) -> String {

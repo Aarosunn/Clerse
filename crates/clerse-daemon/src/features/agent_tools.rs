@@ -84,16 +84,12 @@ pub(crate) fn acting_tool_of(row: &str) -> Option<&'static str> {
     }
 }
 
-pub(crate) fn says_nothing_is_done(ask: &mut Ask) -> bool {
-    let tool = acting(&ask.tool).filter(|tool| CHANGE_SOMETHING.contains(tool));
-    let Some(tool) = tool.filter(|_| ask.agent.is_some()) else {
-        return false;
-    };
-    if tool != SEND {
-        ask.without_rules();
+pub(crate) fn says_nothing_is_done(ask: &mut Ask, tool: Option<&str>) -> bool {
+    let warns = ask.agent.is_some() && tool.is_some_and(|tool| CHANGE_SOMETHING.contains(&tool));
+    if warns {
+        ask.details.push(NOT_BY_A_SUBAGENT.into());
     }
-    ask.details.push(NOT_BY_A_SUBAGENT.into());
-    true
+    warns
 }
 
 /// Claude moves a call that takes over 2 minutes to the background (docs/spec/DRIVERS.md).

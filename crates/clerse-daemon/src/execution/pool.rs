@@ -778,7 +778,8 @@ async fn watch(
                 Ok(DriverEvent::Ask(ask)) if ends_by.is_some() && ask.agent.is_none() => {}
                 Ok(DriverEvent::Ask(mut ask)) => {
                     paths::look(&app.looking, &mut ask, whose.setup.cwd());
-                    agent_tools::says_nothing_is_done(&mut ask);
+                    let tool = agent_tools::acting(&ask.tool);
+                    agent_tools::says_nothing_is_done(&mut ask, tool);
                     if let Some(tool) = &ask.tool_id {
                         agents.ask_tool(&app, tool);
                     }
