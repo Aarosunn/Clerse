@@ -328,7 +328,7 @@ The characters after the `-` are a hash of the whole path, not of its key: `h = 
 | last block, a space behind the `@`: `@ /path`, `"@ /path"`, `(@ /path)` | no |
 | last block, a space behind the quote: `@" /path"` | yes |
 
-- **What Clerse does now.** A prompt says which of its words are `foreign` and which are the user's or Clerse's own (`PromptText`, `drivers/mod.rs`). `user_content` (`drivers/claude/lines.rs`) puts the foreign ones in a block before the last. The last one holds what the user typed, or, when they typed nothing, the sentence "[Written by Clerse: the user wrote nothing of this message.]". No foreign word is changed.
+- **What Clerse does now.** A prompt says which of its words are `foreign` and which are the user's or Clerse's own (`PromptText`, `drivers/mod.rs`). `user_content` (`drivers/claude/lines.rs`) puts the foreign ones in a block before the last. The last one holds what the user typed, or, when they typed nothing, the sentence "[Written by Clerse: the user wrote nothing of this message.]". A message of only pictures has no text block at all. No foreign word is changed.
 - Foreign are: a message of another chat or of Clerse, the task of an agent, the report of a background command with its output, a chat told as text (after a lost session, a switch of the account, a stop, and in a side question), and the figure or formula a side question is about. A message or a report that the user edited and sent again is the user's.
 - A chat told as text ends with "[End of earlier conversation]", and that line leads the last block: so a `/` command behind it stays a word, as before.
 - Codex and Antigravity get one text with the same words as before.

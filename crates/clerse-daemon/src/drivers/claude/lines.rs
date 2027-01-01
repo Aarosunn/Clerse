@@ -31,7 +31,9 @@ pub(crate) fn user_line_known_as(id: &str, content: &Value) -> Line {
 const NOTHING_TYPED: &str = "[Written by Clerse: the user wrote nothing of this message.]";
 
 pub(crate) fn user_content(text: &PromptText, atts: &[AttachmentInput]) -> Value {
-    let last = text.users_or_clerses.as_deref().unwrap_or(NOTHING_TYPED);
+    let typed = text.users_or_clerses.as_deref();
+    let typed = typed.filter(|t| !t.trim().is_empty());
+    let last = typed.unwrap_or(NOTHING_TYPED);
     if atts.is_empty() && text.foreign.is_empty() {
         return json!(last);
     }
@@ -46,7 +48,10 @@ pub(crate) fn user_content(text: &PromptText, atts: &[AttachmentInput]) -> Value
     if !text.foreign.is_empty() {
         blocks.push(json!({"type": "text", "text": text.foreign}));
     }
-    blocks.push(json!({"type": "text", "text": last}));
+    let has_text = blocks.iter().any(|b| b["type"] == "text");
+    if typed.is_some() || has_text {
+        blocks.push(json!({"type": "text", "text": last}));
+    }
     Value::Array(blocks)
 }
 

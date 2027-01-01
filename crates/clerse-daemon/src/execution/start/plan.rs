@@ -178,8 +178,12 @@ pub(super) fn plan(
     } = place;
     let (prompt, options) = match &asked.words {
         Words::Resend(edited) => {
-            let prompt = (edited.clone()).unwrap_or_else(|| target.content.text.clone());
-            check_prompt(&prompt)?;
+            let stored = &target.content;
+            let prompt = (edited.clone()).unwrap_or_else(|| stored.text.clone());
+            let only_files = stored.text.trim().is_empty() && !stored.attachments.is_empty();
+            if edited.is_some() || !only_files {
+                check_prompt(&prompt)?;
+            }
             let options = match asked.options == TurnOptions::default() {
                 true => TurnOptions {
                     account_id: Some(target.account_id),
