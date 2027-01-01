@@ -119,6 +119,17 @@ pub const OUTLINE_SHRINKS: Motion = Motion {
     delay_ms: 0,
     ease: ease_out_quint,
 };
+pub const REMOTE_GROWS: Motion = Motion {
+    ms: 220,
+    delay_ms: 0,
+    ease: ease_lift,
+};
+pub const REMOTE_WORDS: Motion = Motion {
+    ms: 200,
+    delay_ms: 0,
+    ease: ease_out,
+};
+pub const LINK_COPIED_MS: u64 = 1600;
 pub const MAKE_ROOM: Motion = Motion {
     ms: 200,
     delay_ms: 0,
@@ -128,6 +139,11 @@ pub const COMMAND_PAGE: Motion = Motion {
     ms: 260,
     delay_ms: 0,
     ease: ease_out_quint,
+};
+pub const SWITCH: Motion = Motion {
+    ms: 180,
+    delay_ms: 0,
+    ease: ease_quick,
 };
 pub const REFUSED_STAYS_MS: u64 = 6000;
 pub const CAMERA_REVEAL_MS: u64 = 180;

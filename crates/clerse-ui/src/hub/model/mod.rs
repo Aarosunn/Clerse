@@ -2,11 +2,13 @@ use crate::canvas::scene::Dot;
 use crate::hub::live::KeyBtn;
 use crate::state::Press;
 use clerse_protocol::{AccountId, Driver, ProjectId};
+use clerse_theme::components::Typing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Glyph {
     Clock,
     Alert,
+    Bot,
     Archive,
     Folder,
     Diff,
@@ -340,6 +342,7 @@ pub enum Section {
     #[default]
     Daemon,
     Permissions,
+    Agents,
     Usage,
     Cost,
     Replies,
@@ -347,9 +350,10 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 6] = [
+    pub const ALL: [Section; 7] = [
         Section::Daemon,
         Section::Permissions,
+        Section::Agents,
         Section::Usage,
         Section::Cost,
         Section::Replies,
@@ -371,6 +375,55 @@ pub struct FolderRow {
     pub name: String,
     pub path: Option<String>,
     pub answered: clerse_protocol::FolderAnswered,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum May {
+    List,
+    Read,
+    Open,
+    Branch,
+    Write,
+    Start,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Limit {
+    InRow,
+    PerChat,
+    InAll,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgentsPage {
+    pub may: Vec<MayRow>,
+    pub limits: Vec<LimitRow>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct About {
+    pub name: &'static str,
+    pub does: String,
+    pub why: Option<String>,
+    pub refused: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MayRow {
+    pub may: May,
+    pub on: bool,
+    pub about: About,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LimitRow {
+    pub limit: Limit,
+    pub number: String,
+    pub typing: Typing,
+    pub is_bad: bool,
+    pub usual: u64,
+    pub can_go_back: bool,
+    pub about: About,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -514,6 +567,7 @@ pub struct RunningShell {
 pub enum Page {
     Daemon(Daemon),
     Permissions(Box<Permissions>),
+    Agents(AgentsPage),
     Usage(UsagePage),
     Cost(Box<Cost>),
     Replies(bool),

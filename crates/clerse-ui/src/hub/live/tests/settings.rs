@@ -378,10 +378,13 @@ fn the_sheet_has_four_sections_and_opens_on_daemon() {
     let mut st = MenuState::default();
     assert_eq!(click(&mut st, &l, Click::Settings), None);
     let s = sheet(&l, &st);
-    assert_eq!(labels(&s)[..4], ["Daemon", "Permissions", "Usage", "Cost"]);
+    assert_eq!(
+        labels(&s)[..5],
+        ["Daemon", "Permissions", "Agents", "Usage", "Cost"]
+    );
     assert_eq!(
         s.nav.iter().map(|(_, n)| n.current).collect::<Vec<_>>(),
-        [true, false, false, false, false, false]
+        [true, false, false, false, false, false, false]
     );
     assert_eq!((s.title.as_str(), s.subtitle.as_str()), ("Daemon", ""));
     let st = opened(Section::Cost);
@@ -393,7 +396,7 @@ fn the_sheet_has_four_sections_and_opens_on_daemon() {
 fn behind_the_four_sections_comes_replies() {
     let l = live(vec![]);
     let s = sheet(&l, &opened(Section::Replies));
-    assert_eq!(labels(&s)[4..], ["Replies", "Rules"]);
+    assert_eq!(labels(&s)[5..], ["Replies", "Rules"]);
     assert_eq!(s.title, "Replies");
 }
 
@@ -403,11 +406,11 @@ fn j_and_k_pick_a_section_and_stop_at_the_ends() {
     let mut st = opened(Section::Daemon);
     key(&mut st, &l, "k");
     assert_eq!(st.sheet.section, Section::Daemon);
-    keys(&mut st, &l, &["j", "down", "j"]);
+    keys(&mut st, &l, &["j", "down", "j", "j"]);
     assert_eq!(st.sheet.section, Section::Cost);
     keys(&mut st, &l, &["j", "j", "j"]);
     assert_eq!(st.sheet.section, Section::Rules);
-    keys(&mut st, &l, &["k", "k", "k", "up"]);
+    keys(&mut st, &l, &["k", "k", "k", "k", "up"]);
     assert_eq!(st.sheet.section, Section::Permissions);
     click(&mut st, &l, Click::Section(Section::Usage));
     assert_eq!(
@@ -421,7 +424,7 @@ fn the_sheet_reopens_on_the_last_section_and_the_daemon_card_on_daemon() {
     let l = live(vec![]);
     let mut st = MenuState::default();
     click(&mut st, &l, Click::Settings);
-    keys(&mut st, &l, &["j", "j", "escape"]);
+    keys(&mut st, &l, &["j", "j", "j", "escape"]);
     assert_eq!(st.layer, Layer::None);
     click(&mut st, &l, Click::Settings);
     assert_eq!(st.sheet.section, Section::Usage);
@@ -444,7 +447,7 @@ fn the_sheet_reopens_on_the_last_section_and_the_daemon_card_on_daemon() {
 #[test]
 fn only_a_page_with_rows_takes_the_keys_and_esc_and_ctrl_h_come_back() {
     let l = live(vec![]);
-    for section in [Section::Daemon, Section::Cost] {
+    for section in [Section::Daemon, Section::Agents, Section::Cost] {
         let mut st = opened(section);
         keys(&mut st, &l, &["l", "right", "enter", "ctrl-l"]);
         assert_eq!(st.sheet.zone, SheetZone::Nav, "{section:?}");

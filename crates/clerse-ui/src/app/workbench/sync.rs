@@ -32,10 +32,10 @@ impl Live {
         }
         let m = &self.model;
         let chat = match (
-            m.side_list(),
+            (m.side_list().map(|key| key.owner)).or_else(|| m.remote_popup()),
             m.left_popup.is_some() || m.mode == Mode::Insert,
         ) {
-            (Some(key), _) => Some(key.owner),
+            (Some(owner), _) => Some(owner),
             (None, true) => (m.selected)
                 .and_then(|n| self.win_of_node.get(&n))
                 .map(|w| *w as NodeId),
@@ -155,7 +155,7 @@ impl Workbench {
         {
             scope = Scope::All;
         }
-        self.from_hub |= l.model.view == View::Menu;
+        self.came_by_click |= l.model.view == View::Menu;
         l.unfold_asked();
         l.hand_over_new_chat_box();
         let t = std::time::Instant::now();
@@ -365,6 +365,10 @@ impl Workbench {
             .filter_map(|w| l.daemon_window.get(&w.id))
             .filter_map(|dw| l.model.mode_request(dw.tip))
             .collect();
+        let heads = (scene.windows.iter())
+            .filter(|w| w.remote.is_some())
+            .filter_map(|w| l.daemon_window.get(&w.id));
+        asks.extend(heads.filter_map(|dw| l.model.remote_request(dw.head)));
         let of_chats = |w: &&Win| w.mode.is_some() && l.daemon_window.contains_key(&w.id);
         for w in scene.windows.iter().filter(of_chats) {
             let win = w.id as NodeId;
@@ -567,7 +571,7 @@ impl Workbench {
         };
         let t = follow_target(l, sel, r, section);
         let still = std::mem::take(&mut self.keep_camera);
-        let held = self.holds_canvas() || still;
+        let held = self.holds_canvas() || still || self.sees_all();
         let Source::Live(l) = &mut self.source else {
             return;
         };

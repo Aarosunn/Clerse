@@ -36,6 +36,17 @@ impl Scene {
         self.expanded.is_some()
     }
 
+    pub fn text_shown(&self, section: Option<SectionId>, zoom: f32) -> f32 {
+        let names = crate::canvas::camera::names_shown(zoom);
+        if names == 0. || self.is_expanded() {
+            return 1.;
+        }
+        let here = (self.sections.iter()).find(|s| Some(s.id) == section);
+        let chat = here.and_then(|s| s.tiled.as_ref()).map(|t| t.chat);
+        let named = self.numbers.iter().any(|n| Some(n.id) == chat);
+        if named { 1. - names } else { 1. }
+    }
+
     pub fn map_ask(&self) -> crate::canvas::fit::MapAsk {
         use crate::canvas::fit::MapAsk;
         match (self.is_expanded(), self.minimap) {
@@ -125,6 +136,7 @@ pub struct Win {
     pub body: Body,
     pub about: Option<About>,
     pub side: crate::chat::side::Side,
+    pub remote: Option<crate::chat::remote::Remote>,
     pub live_file: Option<std::path::PathBuf>,
 }
 
@@ -154,6 +166,7 @@ impl Win {
             body,
             about: None,
             side: Default::default(),
+            remote: None,
             live_file: None,
         }
     }
@@ -183,6 +196,7 @@ impl Win {
             body,
             about,
             side,
+            remote,
             live_file,
         } = self;
         *id == other.id
@@ -208,6 +222,7 @@ impl Win {
             && *body == other.body
             && *about == other.about
             && *side == other.side
+            && *remote == other.remote
             && *live_file == other.live_file
     }
 

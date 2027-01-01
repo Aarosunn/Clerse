@@ -3,6 +3,7 @@
 //! again: the daemon's next list tells whether it was done.
 
 use super::*;
+use crate::hub::live::AgentSetting;
 use clerse_protocol::{Author, CollectionId, ItemState};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -632,7 +633,8 @@ impl Model {
             Call::FolderAnswer { .. } => Some(Call::FolderList {}),
             Call::ProjectAdd { .. } | Call::ProjectCreate { .. } => Some(Call::ProjectList {}),
             Call::SettingsSet { scope, key, .. }
-                if [ON_TIMEOUT, QUESTIONS_WAIT, FIGURES].contains(&&**key) =>
+                if [ON_TIMEOUT, QUESTIONS_WAIT, FIGURES].contains(&&**key)
+                    || AgentSetting::is_key(key) =>
             {
                 Some(Call::SettingsGet {
                     scope: scope.clone(),
@@ -739,6 +741,9 @@ impl Model {
                 json!(self.questions_wait) == *value
             }
             Call::SettingsSet { key, value, .. } if key == FIGURES => json!(self.figures) == *value,
+            Call::SettingsSet { .. } if let Some(setting) = AgentSetting::set_by(call) => {
+                self.agent_settings.has(setting)
+            }
             Call::SettingsSet { value, .. } => json!(self.on_timeout) == *value,
             _ => false,
         }

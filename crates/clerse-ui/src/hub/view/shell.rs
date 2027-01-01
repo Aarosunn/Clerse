@@ -16,6 +16,7 @@ pub fn icon_of(g: Glyph) -> Icon {
     match g {
         Glyph::Clock => Icon::Clock,
         Glyph::Alert => Icon::CircleAlert,
+        Glyph::Bot => Icon::Bot,
         Glyph::Archive => Icon::Archive,
         Glyph::Folder => Icon::FolderClosed,
         Glyph::Diff => Icon::Diff,

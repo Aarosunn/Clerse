@@ -1,6 +1,7 @@
 use super::window_head::{Acts, Buttons, Does, Head};
 use super::*;
 use crate::icons::{Icon, icon};
+use crate::motion;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, MouseDownEvent,
@@ -189,6 +190,7 @@ pub struct WindowFrame {
     on_max: Option<ClickHandler>,
     on_close: Option<(Icon, ClickHandler)>,
     side_chips: Vec<(SideChip, RingHandler)>,
+    remote: Option<(RemoteChip, RingHandler, RingHandler)>,
     on_owner: Option<(SharedString, ClickHandler)>,
     on_edit: Option<(TextShown, ClickHandler)>,
     head_tips: Option<(&'static str, &'static str)>,
@@ -234,6 +236,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         on_max: None,
         on_close: None,
         side_chips: vec![],
+        remote: None,
         on_owner: None,
         on_edit: None,
         head_tips: None,
@@ -358,6 +361,15 @@ impl WindowFrame {
     }
     pub fn side_chips(mut self, chips: Vec<(SideChip, RingHandler)>) -> Self {
         self.side_chips = chips;
+        self
+    }
+    pub fn remote(
+        mut self,
+        chip: RemoteChip,
+        on_see: impl Fn(&mut Window, &mut App) + 'static,
+        on_end: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.remote = Some((chip, Rc::new(on_see), Rc::new(on_end)));
         self
     }
     pub fn on_owner(
@@ -535,7 +547,7 @@ pub(super) fn window_body(fill: u32, k: f32) -> Div {
 }
 
 impl RenderOnce for WindowFrame {
-    fn render(mut self, window: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let k = f32::from(window.rem_size()) / 16.;
         let full_tab = self.tile || self.expanded;
         let card = self.viewer;
@@ -576,12 +588,19 @@ impl RenderOnce for WindowFrame {
         let chips: Vec<_> = (std::mem::take(&mut self.side_chips).into_iter())
             .filter(|_| named)
             .collect();
+        let remote = self.remote.take().zip(self.id.clone());
+        let remote = remote.map(|((chip, see, end), id)| {
+            let key = ElementId::from((id, "remote-width"));
+            let width = motion::glide(key, chip.width(), motion::REMOTE_GROWS, window, cx);
+            (chip, width, see, end)
+        });
         let pill_w = pill
             .as_ref()
             .map_or(0., |p| mode_pill_width(&p.label) + look.gap)
             + (chips.iter())
                 .map(|(c, _)| side_chip_width(&c.text) + look.gap)
-                .sum::<f32>();
+                .sum::<f32>()
+            + remote.as_ref().map_or(0., |r| r.1 + look.gap);
         let has_owner = self.on_owner.is_some() && named;
         let has_link = self.chain.is_some() && self.id.is_some();
         let view = self.loose || self.tiled_view;
@@ -607,6 +626,7 @@ impl RenderOnce for WindowFrame {
                 edit: self.on_edit.as_ref().map(|t| t.1.clone()),
                 mode: self.mode_pill.as_ref().map(|m| m.1.clone()),
                 chips: chips.iter().map(|c| c.1.clone()).collect(),
+                remote: (remote.as_ref()).map(|(_, _, see, end)| (see.clone(), end.clone())),
             },
             window,
         );
@@ -616,6 +636,7 @@ impl RenderOnce for WindowFrame {
             full: full_tab,
             clay: self.clay,
             chips: chips.iter().map(|c| c.0.clone()).collect(),
+            remote: remote.map(|(chip, width, ..)| (chip, width)),
             pill,
             owner: (self.on_owner.take().filter(|_| named)).map(|o| o.0),
             shows: self.on_edit.filter(|_| named).map(|t| t.0),

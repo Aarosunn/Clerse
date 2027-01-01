@@ -1,5 +1,6 @@
 use super::*;
 use crate::chat::slash::{CLEAR, CLEAR_BUSY, Work};
+use crate::hub::live::AgentSetting;
 use clerse_protocol::SessionElsewhere;
 use lost::Of;
 
@@ -104,6 +105,7 @@ impl Model {
         self.describing.clear();
         self.menu_list_pending = false;
         self.modes_asked.clear();
+        self.remotes.connection_lost();
         self.canvas.grows_old();
         self.chats_asked.clear();
         self.commands_asked.clear();
@@ -475,6 +477,11 @@ impl Model {
                 rules_go: Some(_),
                 ..
             } => menu_live::rules_answered(&mut self.menu, *project_id),
+            Call::SettingsSet { .. } => {
+                if let Some(setting) = AgentSetting::set_by(call) {
+                    menu_live::agent_setting_answered(&mut self.menu, setting);
+                }
+            }
             Call::AccountAdd { .. } => {
                 let why = "No answer from the daemon. Try again.".to_string();
                 menu_live::account_answered(&mut self.menu, call, Some(why));
@@ -498,6 +505,13 @@ impl Model {
                 ..
             } => self.about_not_saved(*node_id, text),
             _ => {}
+        }
+    }
+
+    fn agent_setting_read(&mut self, setting: AgentSetting) {
+        if !self.agent_settings.has(setting) {
+            self.agent_settings.put(setting);
+            menu_live::agent_setting_changed(&mut self.menu, setting);
         }
     }
 
@@ -544,6 +558,7 @@ impl Model {
             self.plans.clear();
             self.context.clear();
             self.modes.clear();
+            self.remotes = Default::default();
             self.daemon_windows.clear();
             self.commands.clear();
             self.commands_asked.clear();
@@ -834,6 +849,9 @@ impl Model {
         if let Some(calls) = self.chat_answered(call, &result) {
             return calls;
         }
+        if let Some(calls) = self.remote_answered(call, &result) {
+            return calls;
+        }
         if let Some(calls) = self.docked_card_refused(call, &result) {
             return calls;
         }
@@ -895,6 +913,12 @@ impl Model {
                     ..
                 } = call
                     && menu_live::rules_refused(&mut self.menu, *project_id, &e.message) =>
+            {
+                return vec![];
+            }
+            Err(e)
+                if let Some(setting) = AgentSetting::set_by(call)
+                    && menu_live::agent_setting_refused(&mut self.menu, setting, &e.message) =>
             {
                 return vec![];
             }
@@ -1406,6 +1430,7 @@ impl Model {
                     (self.first_message).take_if(|m| go.is_none() && m.project == node.project_id);
                 let turn = first.map(|m| {
                     self.first_mode_to(m.project, id);
+                    self.remote_popup_goes_to(id);
                     Call::TurnSend {
                         node_id: id,
                         prompt: m.prompt,
@@ -1637,6 +1662,13 @@ impl Model {
                 self.questions_wait = value.as_bool();
                 vec![]
             }
+            Call::SettingsGet { scope, key }
+                if scope == "global"
+                    && let Some(setting) = AgentSetting::read(key, &value) =>
+            {
+                self.agent_setting_read(setting);
+                vec![]
+            }
             Call::AccountAdd { .. } => {
                 menu_live::account_answered(&mut self.menu, call, None);
                 vec![]
@@ -1660,6 +1692,11 @@ impl Model {
                     }
                 }
                 self.usage = usage;
+                vec![]
+            }
+            Call::SettingsSet { .. } if let Some(setting) = AgentSetting::set_by(call) => {
+                menu_live::agent_setting_answered(&mut self.menu, setting);
+                self.agent_setting_read(setting);
                 vec![]
             }
             Call::SettingsSet { scope, key, value } if scope == "global" => {
@@ -2001,8 +2038,8 @@ impl Model {
             | Event::SavedPromptsUpdated { .. }
             | Event::ChatInboxUpdated { .. }
             | Event::CopiesUpdated(_)
-            | Event::SchedulesUpdated { .. }
-            | Event::ChatRemoteControlUpdated { .. } => {}
+            | Event::SchedulesUpdated { .. } => {}
+            Event::ChatRemoteControlUpdated { chat } => self.remote_is(chat),
             Event::ChatReposUpdated { chat } => self.repos_changed(chat),
             Event::CanvasChatsUpdated { canvas } => {
                 self.ask_for_unknown_chats(&canvas);
