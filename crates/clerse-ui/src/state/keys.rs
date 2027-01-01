@@ -1,4 +1,6 @@
 use super::*;
+use crate::hub::live::AgentSetting;
+use crate::hub::model::Section;
 use clerse_protocol::{Agent, AgentStatus, RulesGo};
 use lost::Of;
 use std::borrow::Cow;
@@ -36,6 +38,7 @@ macro_rules! view_beside_menu {
             folders: (&$model.folders).into(),
             questions_wait: $model.questions_wait,
             figures: $model.figures,
+            agent_settings: Cow::Borrowed(&$model.agent_settings),
             not_linked: Cow::Borrowed(&$model.not_linked),
             on_timeout: $model.on_timeout.as_deref().map(Cow::Borrowed),
             accounts: (&$model.accounts).into(),
@@ -166,16 +169,14 @@ impl Model {
         change(&mut self.menu, &live)
     }
 
-    pub fn shows_usage(&self) -> bool {
+    pub fn shows(&self, section: Section) -> bool {
         self.view == View::Menu
             && self.menu.layer == menu_live::Layer::Settings
-            && self.menu.sheet.section == crate::hub::model::Section::Usage
+            && self.menu.sheet.section == section
     }
 
     pub fn links_shown(&self) -> Vec<ProjectId> {
-        let shown = self.view == View::Menu
-            && self.menu.layer == menu_live::Layer::Settings
-            && self.menu.sheet.section == crate::hub::model::Section::Rules;
+        let shown = self.shows(Section::Rules);
         let linked = self
             .projects
             .iter()
@@ -348,7 +349,8 @@ impl Model {
                     ..
                 } => vec![call],
                 Call::SettingsSet { scope, key, .. }
-                    if scope == "global" && MENU_SETTINGS.contains(&key.as_str()) =>
+                    if scope == "global"
+                        && (MENU_SETTINGS.contains(&key.as_str()) || AgentSetting::is_key(key)) =>
                 {
                     vec![call]
                 }

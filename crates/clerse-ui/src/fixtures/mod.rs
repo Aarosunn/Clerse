@@ -225,6 +225,7 @@ const MENU: &[&str] = &[
     "hub-settings-cost-tokens",
     "hub-settings-replies",
     "hub-settings-rules",
+    "hub-settings-agents",
 ];
 
 const GALLERY: [&str; 5] = [
