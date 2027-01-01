@@ -247,6 +247,21 @@ mod tests {
     }
 
     #[test]
+    fn a_branch_made_at_a_note_of_clerse_sits_at_the_message_above() {
+        let mut n = at_message();
+        n[2].content.written_by = Some(clerse_protocol::WrittenBy {
+            writer: clerse_protocol::Writer::Clerse,
+            chat: None,
+            reply: None,
+        });
+        let five = dock_of(&docked(&n).1, 5);
+        assert_eq!((five.owner, five.on, five.cut), (1, 1, 2));
+        assert!(!five.replaces);
+        let d = derive(&live(&n), &UiState::default(), 0);
+        assert_eq!(counters(thread_items(&d, 1), 0), [(1, 3)]);
+    }
+
+    #[test]
     fn a_branch_at_the_chats_first_message_is_a_version_of_it() {
         let mut n = nodes(true);
         let mut nine = node(9, None, Role::User, true);
