@@ -123,19 +123,23 @@ pub(super) fn show(model: &Model, d: &mut Derived) {
                 same.by = Some(by);
             }
         }
-        let Composer::Full { copies, .. } = composer else {
+        let Composer::Full { repos, copies, .. } = composer else {
             continue;
         };
         let (mut own, others): (Vec<&FolderCopy>, Vec<_>) =
             model.copies().partition(|copy| works_in(daemon, copy));
-        if own.is_empty() {
+        let has_a_repo = repos.as_ref().map(|repos| !repos.is_empty());
+        if has_a_repo.is_none_or(|has| !has && own.is_empty()) {
             continue;
         }
-        let names = own.iter().map(|copy| branch_of(copy).into()).collect();
+        let only_own = match own[..] {
+            [copy] => Some(branch_of(copy).into()),
+            _ => None,
+        };
         own.extend(others);
         *copies = Some(Rc::new(Copies {
             folder: folder.clone(),
-            own: names,
+            own: only_own,
             rows: own.iter().map(|copy| named.row(copy, daemon)).collect(),
         }));
     }

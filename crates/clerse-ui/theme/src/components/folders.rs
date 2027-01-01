@@ -25,7 +25,7 @@ const TIP_AT: (f32, f32) = (16., 8.);
 const TIP_LINE: f32 = 1.3;
 const TIP_FILL: Grey = SIDE_CHIP_ON;
 
-pub(super) const POPUP_AT: (f32, f32) = (-8., 6.);
+const POPUP_AT: (f32, f32) = (-8., 6.);
 const POPUP_W: f32 = 215.;
 const POPUP_PAD: f32 = 5.;
 const ROW_H: f32 = 33.5;

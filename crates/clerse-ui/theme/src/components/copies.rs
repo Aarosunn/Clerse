@@ -1,7 +1,5 @@
 use super::basic::breathing_dot;
-use super::folders::{
-    ICON_ONLY_W, PILL_H, POPUP_AT, SNAP, icon_pill, over_pill, pill_words, shadow,
-};
+use super::folders::{ICON_ONLY_W, PILL_H, SNAP, icon_pill, over_pill, pill_words, shadow};
 use super::popover::{backdrop, close_fade, panel_box, unroll};
 use super::*;
 use crate::icons::{Icon, icon};
@@ -15,12 +13,11 @@ use std::{cell::Cell, rc::Rc};
 pub(super) const AFTER_FOLDERS: f32 = 2.;
 
 const BRANCH_TYPE: f32 = 12.5;
-const LONG_WORDS: [&str; 2] = ["Separate copy:", "separate copies"];
-const SHORT_WORDS: [&str; 2] = ["Copy:", "copies"];
 const PILL_CHARS: usize = 24;
 const ROW_CHARS: usize = 46;
 const LINE_CHARS: usize = 40;
 
+const POPUP_AT: (f32, f32) = (-8., 1.5);
 const POPUP_W: f32 = 500.;
 const POPUP_PAD: f32 = 5.;
 const ROWS_SHOWN: usize = 5;
@@ -41,7 +38,7 @@ const LEADS_TO_A_CHAT: &str = "leads-to-a-chat";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Copies {
     pub folder: SharedString,
-    pub own: Vec<SharedString>,
+    pub own: Option<SharedString>,
     pub rows: Vec<CopyRow>,
 }
 
@@ -159,48 +156,42 @@ pub(super) fn copy_pill(
 }
 
 impl Copies {
-    fn pill(&self, [of_one, of_more]: [&str; 2]) -> Div {
-        let (words, branch) = match &self.own[..] {
-            [branch] => (of_one.to_owned(), Some(cut_middle(branch, PILL_CHARS))),
-            more => (format!("{} {of_more}", more.len()), None),
+    fn label(&self) -> (SharedString, Div) {
+        let (words, line) = match (&self.own, self.rows.len()) {
+            (Some(branch), _) => (cut_middle(branch, PILL_CHARS), mono(BRANCH_TYPE, TEXT)),
+            (None, 1) => ("1 copy".into(), text(TYPE_LABEL, TEXT)),
+            (None, n) => (format!("{n} copies").into(), text(TYPE_LABEL, TEXT)),
         };
-        let all = branch
-            .iter()
-            .fold(words.clone(), |all, b| format!("{all} {b}"));
-        let arrow = div().debug_selector(|| "copy-arrow".into());
-        let line = div()
-            .debug_selector(|| format!("copy-pill: {all}"))
-            .flex()
-            .items_center()
-            .gap(u(WORD_SPACE))
-            .child(text(TYPE_LABEL, TEXT).child(words))
-            .children(branch.map(|branch| mono(BRANCH_TYPE, TEXT).child(branch)));
-        icon_pill(Icon::Folders).child(pill_words(line, arrow, TEXT))
+        let named = format!("copy-pill: {words}");
+        let line = line.debug_selector(|| named).child(words.clone());
+        (words, line)
     }
 
-    fn hint(&self, names: bool) -> SharedString {
-        let (own, folder) = (&self.own, &self.folder);
-        let copies = match own.len() {
-            1 => format!("its own copy of {folder}"),
-            n => format!("{n} copies of {folder}"),
-        };
-        let says =
-            format!("This chat works in {copies}. Your files don't change until you add them.");
-        let names = own.iter().filter(|_| names);
-        names
-            .fold(says, |says, own| format!("{says}\n{own}"))
-            .into()
+    fn hint(&self, named: bool) -> Option<SharedString> {
+        let (own, folder) = (self.own.as_ref()?, &self.folder);
+        let says = format!(
+            "This chat works in its own copy of {folder}. \
+             Your files don't change until you add them."
+        );
+        let name = whole_if_cut(own, PILL_CHARS).or(named.then(|| own.clone()));
+        Some(
+            name.map_or(says.clone(), |name| format!("{says}\n{name}"))
+                .into(),
+        )
     }
 }
 
 impl RenderOnce for CopyPill {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (copies, open, agent, on) = (self.copies, self.open, self.agent, self.on_hit);
+        let pill = || {
+            let arrow = div().debug_selector(|| "copy-arrow".into());
+            icon_pill(Icon::Folders).child(pill_words(copies.label().1, arrow, TEXT))
+        };
         let roomy = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
-        let [whole, short] = [LONG_WORDS, SHORT_WORDS].map(|words| {
-            let mut pill = copies.pill(words).into_any_element();
-            pill.layout_as_root(roomy, window, cx).width
-        });
+        let whole = (pill().into_any_element())
+            .layout_as_root(roomy, window, cx)
+            .width;
         let room = window.use_keyed_state((self.id.clone(), "room"), cx, |_, _| {
             Rc::new(Cell::new(Room::default()))
         });
@@ -217,24 +208,19 @@ impl RenderOnce for CopyPill {
         let backdrop =
             on_popup.map(|f| backdrop(move |w, cx| f(CopiesHit::Dismiss, w, cx), window));
 
-        let long_name = |own: &SharedString| whole_if_cut(own, PILL_CHARS).is_some();
-        let cut = copies.own.iter().any(long_name);
+        let named = pill().w_full();
+        let [hint, hint_with_name] = [false, true].map(|named| copies.hint(named));
         let pill = container_query(move |room, _, _| {
             let lit = color(agent.grey(CHAT_CONTROL));
-            let words = match room.width {
-                room if room >= whole => Some(LONG_WORDS),
-                room if room >= short => Some(SHORT_WORDS),
-                _ => None,
-            };
-            let tip = copies.hint(cut || words.is_none());
-            let pill = match words {
-                Some(words) => copies.pill(words).flex_none(),
-                None => icon_pill(Icon::Folders).w(u(ICON_ONLY_W)),
+            let fits = room.width >= whole;
+            let (pill, tip) = match fits {
+                true => (named, hint),
+                false => (icon_pill(Icon::Folders).w(u(ICON_ONLY_W)), hint_with_name),
             };
             pill.id("pill")
                 .debug_selector(|| "copy-pill".into())
                 .when(open, |d| d.bg(lit))
-                .when(!open, |d| d.tooltip(text_tip(tip)))
+                .when_some(tip.filter(|_| !open), |d, tip| d.tooltip(text_tip(tip)))
                 .when_some(on, |d, f| {
                     d.cursor_pointer()
                         .hover(move |s| s.bg(lit))
