@@ -6,7 +6,7 @@ use clerse_protocol::{
 };
 use serde_json::{Value, json};
 
-const TO: i64 = 2;
+pub(crate) const TO: i64 = 2;
 
 pub(crate) fn call_of(tool: &str, id: &str, input: &Value) -> String {
     json!({"type": "assistant", "parent_tool_use_id": null, "message": {
@@ -93,7 +93,7 @@ fn words(to: i64, text: &str) -> Value {
     json!({"to": to, "text": text})
 }
 
-async fn two_chats(lines: &[String]) -> (Env, Client, i64) {
+pub(crate) async fn two_chats(lines: &[String]) -> (Env, Client, i64) {
     let env = chat(lines, HOLD).await;
     let mut c = env.client().await;
     let (project, from) = c.setup(&env.proj()).await;
