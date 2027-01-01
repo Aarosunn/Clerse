@@ -115,6 +115,18 @@ pub fn popouts(c: Rect, map: MapAsk) -> Popouts {
     }
 }
 
+pub fn open_map(c: Rect, map: MapAsk) -> Option<Rect> {
+    let MapFit::Open { w } = popouts(c, map).minimap else {
+        return None;
+    };
+    Some(Rect {
+        x: c.x + c.w - w,
+        y: c.y + c.h - MAP_H,
+        w,
+        h: MAP_H,
+    })
+}
+
 pub fn notice_room(c: Rect, most: f32) -> Rect {
     let beside_bar = popout_start(c, popouts(c, MapAsk::Hidden).bar_len) - 2. * MARGIN;
     let (w, x, depth) = match beside_bar >= NOTICE_MIN_W {

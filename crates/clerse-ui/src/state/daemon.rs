@@ -806,6 +806,7 @@ impl Model {
         }
         calls.extend(self.plan_calls(|_| true));
         calls.extend(self.abouts_again());
+        calls.extend(self.ask_which_helpers_run_here());
         calls
     }
 
