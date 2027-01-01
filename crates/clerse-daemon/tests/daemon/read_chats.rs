@@ -717,6 +717,41 @@ async fn a_branch_does_not_hint_at_what_was_cleared() {
 }
 
 #[tokio::test]
+async fn a_wiped_branch_does_not_hint_at_the_talk_above_it() {
+    let (mut heirs, mut beside) = (vec![], 0);
+    let mut reader = Reader::new(async |_, c, project| {
+        let whole = c.new_chat(project).await;
+        let reply = c.turn(whole, "above").await;
+        for is_cleared_first in [false, true] {
+            let [wiped, _] = branch(c, project, reply).await;
+            if is_cleared_first {
+                c.call("chat.clear", json!({"node_id": wiped})).await;
+            }
+            let heir = c.ask("chat.wipe", json!({"node_id": wiped})).await;
+            let heir = heir["heir_id"].as_i64().unwrap();
+            c.turn(heir, "anew").await;
+            heirs.push(heir);
+        }
+        let at = json!({"project_id": project, "message_id": heirs[0]});
+        beside = c.call("branch.create", at).await["id"].as_i64().unwrap();
+        c.turn(beside, "anew").await;
+        heirs
+            .iter()
+            .chain([&beside])
+            .map(|chat| read(*chat))
+            .collect()
+    })
+    .await;
+    for chat in [heirs[0], heirs[1], beside] {
+        let page = reader.call(read(chat)).await.unwrap();
+        let messages = page["messages"].as_array().unwrap();
+        let said: Vec<_> = messages.iter().map(|m| &m["text"]).collect();
+        assert_eq!(said, ["anew", "done"]);
+        assert_eq!(page, json!({"chat": chat, "messages": messages}));
+    }
+}
+
+#[tokio::test]
 async fn nothing_private_is_in_an_answer() {
     const SECRET: &str = "SECRET";
     let mut chat = 0;
