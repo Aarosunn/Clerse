@@ -1,4 +1,5 @@
 use super::*;
+use crate::canvas::see_all::Drawn;
 
 const NOTICE_W: f32 = 620.;
 
@@ -15,6 +16,7 @@ impl Workbench {
         self.sides_opened(cx);
         if self.on_canvas() {
             self.follow(c);
+            self.keep_all_in_view(c, cx);
             self.fit_section(c, cx);
             self.fit_chat_gone_to(c, cx);
             self.restore_camera(c);
@@ -114,6 +116,16 @@ impl Workbench {
             cam,
             cx,
         );
+        let names = self.far_names(
+            &Drawn {
+                canvas: c,
+                camera: cam,
+                frames: &shown.frames,
+                fades: &shown.fades,
+                stage: self.stage_fade.value(self.now_ms()),
+            },
+            cx,
+        );
         let zoom_capture = {
             let this = cx.entity().downgrade();
             let popup = self.parts.rail_popup.clone();
@@ -152,7 +164,7 @@ impl Workbench {
         };
         let pop = fit::popouts(c, self.scene.map_ask());
         let offline = self.live_ref().is_some_and(|l| l.model.is_away());
-        let frame = ui::frame((c.x, c.y, c.w, c.h), chrome::notches(c, pop))
+        let mut frame = ui::frame((c.x, c.y, c.w, c.h), chrome::notches(c, pop))
             .frame_grid(
                 (
                     cam.pan.x + crate::canvas::paint::GRID_PHASE.0 * cam.zoom,
@@ -160,9 +172,11 @@ impl Workbench {
                 ),
                 cam.zoom,
             )
-            .on_canvas(world)
-            .on_canvas(zoom_capture)
-            .on_canvas(side_layer);
+            .on_canvas(world);
+        if let Some(names) = names {
+            frame = frame.on_canvas(names);
+        }
+        let frame = frame.on_canvas(zoom_capture).on_canvas(side_layer);
         let live = self.live_ref().is_some();
         let drawer = match (self.add_open, self.add_leaving) {
             (true, _) => chrome::Drawer::Open,
@@ -212,6 +226,7 @@ impl Workbench {
                 corner: (c.x + c.w, c.y + c.h),
                 open,
                 flips: open.is_some() || !self.scene.minimap,
+                see_all: (!self.scene.numbers.is_empty()).then(|| self.sees_all()),
             };
             frame = frame.overlay(self.parts.map_head.show(head, chrome::map_head, cx));
             if let Some(w) = open {
