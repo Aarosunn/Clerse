@@ -414,6 +414,97 @@ fn only_a_chat_that_the_line_is_about_is_not_named_again(cx: &mut TestAppContext
     assert_eq!(also_edited_in(&wb, cx, 20), Some(22), "behind chat 1");
 }
 
+fn docked(mut head: Node) -> Node {
+    head.content.docked = true;
+    head
+}
+
+fn other_version_of_the_first_message(id: NodeId) -> Node {
+    let mut head = branch(id, 1);
+    (head.parent_id, head.content.branch_of) = (None, Some(1));
+    docked(head)
+}
+
+fn flip_to_the_branch(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    click_on(cx, "att-1-0-next");
+    land_rows(wb, cx);
+    assert_eq!(line_shown(wb, cx), 3);
+}
+
+fn line_shown(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> WinId {
+    draw(cx);
+    wb.read_with(cx, |t, _| t.live_ref().unwrap().line_in(1))
+}
+
+fn own_copy(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) -> Option<String> {
+    wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == win).unwrap();
+        match &w.body {
+            Body::Thread {
+                composer: Composer::Full { copies, .. },
+                ..
+            } => copies.as_ref().map(|copies| copies.own.to_string()),
+            _ => None,
+        }
+    })
+}
+
+#[gpui::test]
+fn a_docked_branch_names_the_chats_own_line_and_a_click_leads_there(cx: &mut TestAppContext) {
+    let theirs = "/settings-field/src/timeout.rs";
+    for head in [other_version_of_the_first_message(3), docked(branch(3, 2))] {
+        for click_at in [
+            "copy-chat: Permission timeouts",
+            "same-file-chat: Permission timeouts",
+        ] {
+            let mut nodes = two_chats();
+            nodes.truncate(2);
+            nodes.extend([head.clone(), replied(4, &[theirs])]);
+            let mut copies = same_file();
+            copies[1].chats = vec![worker(3)];
+            let (wb, cx) = canvas(nodes, cx);
+            hears(&wb, cx, 1, copies);
+            flip_to_the_branch(&wb, cx);
+            assert_eq!(lines_in(&wb, cx, 1), 1);
+            all_drawn(cx, &[OTHER_LINE, "copy-pill: settings-field"]);
+            cx.simulate_keystrokes("i");
+            cx.simulate_input("for the branch");
+
+            click_on(cx, "copy-pill: settings-field");
+            all_drawn(
+                cx,
+                &["copy-chat: this chat", "copy-chat: Permission timeouts"],
+            );
+            if click_at.starts_with("same-file") {
+                cx.simulate_keystrokes("escape");
+            }
+            click_on(cx, click_at);
+            opened(cx);
+            assert!(!drawn(cx, POPUP));
+            assert_eq!(line_shown(&wb, cx), 1, "{click_at}");
+            assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(1));
+            assert_eq!(box_text(&wb, cx), "", "the draft stays with the branch");
+            let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+            assert_eq!(status, "", "nothing says that the branch is shown");
+            assert_eq!(own_copy(&wb, cx, 1), Some("fix-timeout".into()));
+
+            flip_to_the_branch(&wb, cx);
+            assert_eq!(box_text(&wb, cx), "for the branch");
+        }
+    }
+}
+
+#[gpui::test]
+fn a_docked_branch_without_a_copy_keeps_the_line_at_the_reply_it_shares(cx: &mut TestAppContext) {
+    let mut nodes = two_chats();
+    nodes.extend([docked(branch(3, 2)), replied(4, &[])]);
+    let (wb, cx) = canvas(nodes, cx);
+    hears(&wb, cx, 1, same_file());
+    flip_to_the_branch(&wb, cx);
+    assert!(drawn(cx, LINE));
+    assert_eq!(own_copy(&wb, cx, 1), None);
+}
+
 fn open_menu(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<Menu> {
     draw(cx);
     wb.read_with(cx, |t, _| t.controls.open.map(|(menu, _)| menu))
