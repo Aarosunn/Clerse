@@ -142,6 +142,54 @@ fn see_all_shows_every_chat_by_name_and_a_second_click_goes_back(cx: &mut TestAp
     }
 }
 
+fn names_and_map(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Vec<Rect>, Rect) {
+    let c = canvas(wb, cx);
+    let pop = fit::popouts(c, wb.read_with(cx, |t, _| t.scene.map_ask()));
+    let (w, h) = pop.minimap.size().expect("the map has a place");
+    let map = Rect {
+        x: c.x + c.w - w,
+        y: c.y + c.h - h,
+        w,
+        h,
+    };
+    let chats = (1..=5).filter_map(|n| name(cx, n)).map(|b| Rect {
+        x: b.origin.x.into(),
+        y: b.origin.y.into(),
+        w: b.size.width.into(),
+        h: b.size.height.into(),
+    });
+    (chats.collect(), map)
+}
+
+#[gpui::test]
+fn see_all_shows_no_chat_under_the_open_map(cx: &mut TestAppContext) {
+    let (wb, cx) = chats(cx, SMALL, &[(1, 0), (20, 1), (30, 2)]);
+    click_on(cx, "minimap-open");
+    sees_all(cx);
+    for places in [
+        vec![(1, 0), (20, 1), (30, 2)],
+        vec![(1, 1), (20, 0), (30, 2)],
+        vec![(1, 0), (20, 2)],
+        vec![(1, 0), (20, 2), (30, 4)],
+        PLUS.to_vec(),
+    ] {
+        for &(id, _) in places.iter().filter(|(id, _)| *id > 30) {
+            comes(&wb, cx, said(id, None, Role::User, "a chat"));
+        }
+        stand(&wb, cx, &places);
+        let (c, (chats, map)) = (canvas(&wb, cx), names_and_map(&wb, cx));
+        assert!(is_on(cx) && chats.len() == places.len(), "{places:?}");
+        for s in chats {
+            let inside = s.x >= c.x + SPARE - 0.1
+                && s.y >= c.y + SPARE - 0.1
+                && s.x + s.w <= c.x + c.w - SPARE + 0.1
+                && s.y + s.h <= c.y + c.h - SPARE + 0.1;
+            let clear = s.x + s.w <= map.x || s.y + s.h <= map.y;
+            assert!(inside && clear, "{places:?}: {s:?} in {c:?}, map {map:?}");
+        }
+    }
+}
+
 #[gpui::test]
 fn a_click_anywhere_on_a_far_chat_goes_to_it_and_picks_nothing_in_it(cx: &mut TestAppContext) {
     let (wb, cx) = with_map(cx, LARGE);
