@@ -36,6 +36,7 @@ impl Model {
                 key: FIGURES.into(),
             },
             Call::AgentWaiting {},
+            Call::MessageWaiting {},
         ];
         calls.extend(self.start_call());
         calls.extend(self.folder_asks_again());
@@ -106,6 +107,7 @@ impl Model {
         self.modes_asked.clear();
         self.canvas.grows_old();
         self.chats_asked.clear();
+        self.inboxes_grow_old();
         self.commands_asked.clear();
         self.agents.forget_asked();
         self.shells.forget_asked();
@@ -740,6 +742,7 @@ impl Model {
         if Some(project_id) != self.project {
             self.menu_nodes.insert(project_id, nodes);
             self.nodes_listed(project_id);
+            self.senders_listed(project_id);
             self.heard_of(listed);
             self.settle_lost_sends(project_id);
             self.read_agents(project_id);
@@ -755,6 +758,7 @@ impl Model {
         self.nodes = nodes;
         self.nodes_of = Some(project_id);
         self.nodes_listed(project_id);
+        self.senders_listed(project_id);
         self.heard_of(listed);
         self.reorder();
         self.follow_missed_wipes();
@@ -831,6 +835,9 @@ impl Model {
             return vec![];
         }
         if let Some(calls) = self.chat_answered(call, &result) {
+            return calls;
+        }
+        if let Some(calls) = self.inbox_answered(call, &result) {
             return calls;
         }
         if let Some(calls) = self.docked_card_refused(call, &result) {
@@ -1985,10 +1992,10 @@ impl Model {
             wiped @ Event::ChatWiped { .. } => self.chat_wiped(wiped),
             Event::ContextUsage { .. }
             | Event::SavedPromptsUpdated { .. }
-            | Event::ChatInboxUpdated { .. }
             | Event::CopiesUpdated(_)
             | Event::SchedulesUpdated { .. }
             | Event::ChatRemoteControlUpdated { .. } => {}
+            Event::ChatInboxUpdated { inbox } => self.inbox_is(&inbox),
             Event::ChatReposUpdated { chat } => self.repos_changed(chat),
             Event::CanvasChatsUpdated { canvas } => {
                 self.ask_for_unknown_chats(&canvas);
@@ -2057,7 +2064,10 @@ impl Model {
                 self.activity.insert(project_id, running_since);
             }
             Event::AsideDeleted { aside_id } => self.asides.retain(|a| a.id != aside_id),
-            Event::NodeDeleted { node_id } => self.node_deleted(node_id),
+            Event::NodeDeleted { node_id } => {
+                self.sender_deleted(node_id);
+                self.node_deleted(node_id);
+            }
             Event::ViewUpdated { view } => {
                 if !self.placed_since(&view) {
                     self.upsert_view(view);

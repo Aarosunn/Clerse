@@ -374,6 +374,7 @@ impl Workbench {
         asks.extend(l.model.folder_request(l.now_ms()));
         asks.extend(l.model.canvas_requests());
         asks.extend(l.model.wipes_request());
+        asks.extend(l.model.senders_request());
         let tabs: Vec<_> = (l.ui.sides.iter())
             .filter(|(k, _)| k.kind == SideKind::Agents)
             .flat_map(|(_, w)| w.tabs.iter().copied())
@@ -708,6 +709,7 @@ impl Workbench {
         if let Source::Live(l) = &self.source {
             self.controls.set_accounts(&l.model.accounts);
         }
+        self.sync_receives();
         let this = cx.entity().downgrade();
         let on_event: EventHandler = Rc::new(move |ev, w, cx| {
             this.update(cx, |t, cx| t.win_event(ev, w, cx)).ok();
@@ -856,6 +858,8 @@ impl Workbench {
             let held = self.queue.paragraphs(line);
             let queue_stays = held.is_empty();
             queue.extend(held);
+            let waits = self.waits_in(id);
+            let senders = self.senders_in(&v.win.body);
             let queue_slide = self.queue_slide.get(&line).copied().unwrap_or(0);
             let on = on_event.clone();
             let pictures = self.pictures.clone();
@@ -971,6 +975,11 @@ impl Workbench {
                 }
                 if (&t.queue, t.queue_stays) != (&queue, queue_stays) {
                     (t.queue, t.queue_stays) = (queue, queue_stays);
+                    changed = true;
+                }
+                changed |= t.set_waits(waits);
+                if t.senders != senders {
+                    t.senders = senders;
                     changed = true;
                 }
                 if t.queue_slide != queue_slide {

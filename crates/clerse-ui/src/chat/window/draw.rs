@@ -177,7 +177,8 @@ impl ThreadWindow {
         if self.step_reveals() && !self.win.folded {
             window.request_animation_frame();
         }
-        if self.holding() {
+        let tray_moves = self.tray.step(clerse_theme::components::now_ms());
+        if self.holding() || tray_moves {
             window.request_animation_frame();
         }
 

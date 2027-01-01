@@ -7,6 +7,7 @@ use clerse_protocol::{
     WrittenBy,
 };
 
+mod edges;
 mod reconnect;
 
 type Cx<'a> = &'a mut VisualTestContext;

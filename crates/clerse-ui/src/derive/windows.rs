@@ -1,8 +1,8 @@
 use super::*;
-use crate::canvas::scene::FolderCard;
+use crate::canvas::scene::{ByChat, FolderCard};
 use clerse_protocol::{
-    AccountId, Agent, AttachmentKind, AttachmentRef, NOTE_OF_CLERSE, Repo, SessionNote, Shell,
-    Writer,
+    AccountId, Agent, AttachmentKind, AttachmentRef, NOTE_OF_CLERSE, PermissionMode, Repo,
+    SessionNote, Shell, Writer,
 };
 use clerse_theme::components::{self as ui, Attempts, Ends, Folder};
 use gpui::SharedString;
@@ -490,6 +490,8 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
         nodes_of.extend(silent.iter().map(|_| None));
         items.append(&mut silent);
     };
+    let in_bypass = daemon
+        .is_some_and(|w| model.mode_on(w.head, model.driver_of(w.tip)) == PermissionMode::Bypass);
     let mut ran_in = (visible_nodes.first()).map_or_default(|n| RanIn::of(model, n));
     for (i, &n) in visible_nodes.iter().enumerate() {
         ran_in.follow(model, n);
@@ -542,6 +544,12 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
                         files,
                         attempts,
                         unsent,
+                        from: (n.content.written_by)
+                            .filter(|by| by.writer == Writer::Chat)
+                            .map(|by| ByChat {
+                                chat: by.chat,
+                                in_auto: in_bypass,
+                            }),
                     };
                     push(&mut items, it);
                 }
@@ -589,6 +597,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
             files: vec![],
             attempts,
             unsent: true,
+            from: None,
         });
     }
     if let Some(folder) = folder {

@@ -643,6 +643,7 @@ impl Workbench {
                 self.refresh(cx);
                 self.repo_hit(id, hit, window, cx);
             }
+            WinEvent::Waits(chat, hit) => self.waits_hit(chat, hit, window, cx),
             WinEvent::Mode(id, by) => {
                 self.leave_coming(cx);
                 self.step_mode(id, &by, window, cx);

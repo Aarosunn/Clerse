@@ -1,4 +1,5 @@
 use super::*;
+use crate::canvas::scene::Sender;
 
 const QUEUE_SLIDE_FROM: f32 = 44.;
 
@@ -22,8 +23,9 @@ impl ThreadWindow {
             return motion::play(div().child(el), key, motion::WORD_IN, gpui::Styled::opacity);
         }
         let rises = matches!(it, Item::User { .. });
-        let handoff =
-            rises && self.queue_slide > 0 && i + 1 >= self.rows.ids().len().saturating_sub(1);
+        let handed = matches!(it, Item::User { from: Some(_), .. });
+        let handoff = handed
+            || rises && self.queue_slide > 0 && i + 1 >= self.rows.ids().len().saturating_sub(1);
         if handoff {
             return motion::play(
                 div().relative().child(el),
@@ -71,6 +73,38 @@ impl ThreadWindow {
             Item::Assistant { .. } => self.look()?.reply_mark,
             _ => None,
         }
+    }
+
+    fn under_its_name(
+        &self,
+        i: usize,
+        said: gpui::Div,
+        by: crate::canvas::scene::ByChat,
+        room: Option<f32>,
+    ) -> AnyElement {
+        let (chat, on) = (
+            self.win.id as clerse_protocol::NodeId,
+            self.on_event.clone(),
+        );
+        let node = self.nodes.get(i).copied().flatten().unwrap_or(chat);
+        let sender = by.chat.map_or(&Sender::Gone, |chat| {
+            self.senders.get(&chat).unwrap_or(&Sender::Unknown)
+        });
+        let who = ui::from_chat(
+            node as u64,
+            sender.drawn(),
+            by.in_auto,
+            self.shown_agent(),
+            said,
+        );
+        let who = match room {
+            Some(w) => who.max_w(w),
+            None => who,
+        };
+        who.on(Rc::new(move |hit, w, cx| {
+            on(WinEvent::Waits(chat, hit), w, cx);
+        }))
+        .draw()
     }
 
     fn on_tool(&self, row: RowId) -> ToolHandler {
@@ -219,13 +253,17 @@ impl ThreadWindow {
                 files,
                 attempts,
                 unsent,
+                from,
             } => {
                 let bsize = size * TYPE_BUBBLE / TYPE_BODY;
                 let pill = self.attempts_beside(i, attempts);
                 let bubble = self.msg_editor(i, size).unwrap_or_else(|| {
                     let ink = if *unsent { UNSENT_TEXT } else { TEXT };
-                    let formulas =
-                        ui::words_with_formulas(("formulas", i), blocks, bsize, ink, agent);
+                    let formulas = (from.is_none())
+                        .then(|| {
+                            ui::words_with_formulas(("formulas", i), blocks, bsize, ink, agent)
+                        })
+                        .flatten();
                     let md = formulas.map_or_else(
                         || {
                             (ui::markdown_shared(blocks.clone(), bsize).color(ink))
@@ -258,9 +296,14 @@ impl ThreadWindow {
                         _ => ui::bubble_fit(said, bsize, self.mark(i), agent),
                     }
                     .child(self.drawn_probe(i));
-                    let bubble = match unsent {
-                        true => ui::bubble_unsent(fit, agent).into_any_element(),
-                        false => fit.into_any_element(),
+                    let bubble = match (unsent, from) {
+                        (true, _) => ui::bubble_unsent(fit, agent).into_any_element(),
+                        (false, None) => fit.into_any_element(),
+                        (false, Some(by)) => {
+                            let beside = column.filter(|_| pill.is_some());
+                            let room = beside.map(|c| (c - ATTEMPTS_ROOM).max(40.));
+                            self.under_its_name(i, fit, *by, room)
+                        }
                     };
                     match (&pill, column) {
                         (Some(_), Some(_)) => bubble,
