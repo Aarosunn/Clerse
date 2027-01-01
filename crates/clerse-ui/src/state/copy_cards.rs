@@ -466,7 +466,7 @@ impl Model {
                 Reading::Done if card.lost_at_this_head() => why.push(HeldBack::AddedAlready),
                 Reading::Done => why.push(HeldBack::Nothing),
                 Reading::Wanted | Reading::Asked | Reading::Overtaken => {
-                    why.push(HeldBack::Reading)
+                    why.push(HeldBack::Reading);
                 }
             }
         }

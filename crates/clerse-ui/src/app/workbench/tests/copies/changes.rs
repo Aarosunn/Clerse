@@ -583,8 +583,8 @@ fn at_head(head: &str) -> Vec<FolderCopy> {
     list_with(|c| c.head = Some(head.into()))
 }
 
-fn newer() -> Answer {
-    Ok(json!(diff("f00d", vec![patch("src/new.rs", &["+new"])])))
+fn newer() -> serde_json::Value {
+    json!(diff("f00d", vec![patch("src/new.rs", &["+new"])]))
 }
 
 const ADDED: &str = "copy-says: Added to your project";
@@ -622,7 +622,7 @@ fn a_merged_copy_that_is_made_again_with_new_work_can_be_added(cx: &mut TestAppC
         }
         hears(&wb, cx, 3, at_head("f00d"));
         assert!(asks(&wb, cx), "seen gone: {is_seen_gone}");
-        answer(&wb, cx, &read(), newer());
+        answer(&wb, cx, &read(), Ok(newer()));
         can_be_added_anew(&wb, cx);
     }
 }
@@ -641,7 +641,7 @@ fn a_merged_copy_that_is_made_again_without_new_work_has_nothing_to_add(cx: &mut
 
     hears(&wb, cx, 4, at_head("f00d"));
     assert!(asks(&wb, cx));
-    answer(&wb, cx, &read(), newer());
+    answer(&wb, cx, &read(), Ok(newer()));
     can_be_added_anew(&wb, cx);
 }
 
@@ -674,7 +674,7 @@ fn a_merged_copy_that_was_kept_says_so_until_there_is_new_work_in_it(cx: &mut Te
             answer(&wb, cx, &read(), Ok(json!(uncommitted)));
             all_drawn(cx, &[OFF, "copy-says: uncommitted changes"]);
         } else {
-            answer(&wb, cx, &read(), newer());
+            answer(&wb, cx, &read(), Ok(newer()));
             can_be_added_anew(&wb, cx);
         }
     }
@@ -765,7 +765,7 @@ fn after_a_reconnect_a_merged_card_looks_at_its_copy_again(cx: &mut TestAppConte
         };
         comes_back(&wb, cx, listed);
         if is_back {
-            answer(&wb, cx, &read(), newer());
+            answer(&wb, cx, &read(), Ok(newer()));
             can_be_added_anew(&wb, cx);
         } else {
             answer(&wb, cx, &read(), not_there());
@@ -794,7 +794,7 @@ fn a_merged_card_that_is_put_away_looks_again_when_it_is_opened(cx: &mut TestApp
         assert!(!asks(&wb, cx), "{state:?} asks nothing");
         is(&wb, cx, ViewState::Open);
         assert!(asks(&wb, cx), "{state:?}");
-        answer(&wb, cx, &read(), newer());
+        answer(&wb, cx, &read(), Ok(newer()));
         can_be_added_anew(&wb, cx);
     }
 }
@@ -815,7 +815,7 @@ fn what_was_said_of_an_older_commit_is_not_said_of_the_next_one(cx: &mut TestApp
             hears(&wb, cx, 2, at_head("f00d"));
             assert!(asks(&wb, cx));
         }
-        answer(&wb, cx, &read(), newer());
+        answer(&wb, cx, &read(), Ok(newer()));
         let says = "copy-says: New changes came in. Look again, then add them.";
         all_drawn(cx, &[NEW_FILE, ADD, says]);
     }
