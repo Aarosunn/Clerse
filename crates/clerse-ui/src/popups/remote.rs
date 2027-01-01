@@ -15,7 +15,7 @@ use crate::canvas::paint::shown_agent;
 use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, Win, WinId};
 use crate::chat::remote::{look, offered, says, turns_on};
-use crate::derive::EMPTY_WIN;
+use crate::derive::{DaemonWindow, EMPTY_WIN};
 use crate::popups::{after_close, bounds};
 
 #[derive(Clone, Copy)]
@@ -51,8 +51,12 @@ impl Workbench {
         offered(w, self.modes(win)).map(|_| w)
     }
 
+    fn remote_window(&self, win: WinId) -> Option<DaemonWindow> {
+        self.live_ref()?.daemon_window.get(&win).copied()
+    }
+
     fn remote_head(&self, win: WinId) -> Option<NodeId> {
-        Some(self.live_ref()?.daemon_window.get(&win)?.head)
+        self.remote_window(win).map(|w| w.head)
     }
 
     pub(crate) fn remote_owner(&self) -> Option<WinId> {
@@ -160,7 +164,7 @@ impl Workbench {
             _ => {}
         }
         self.sync_remote_code();
-        let open = owner.and_then(|win| self.remote_head(win));
+        let open = owner.and_then(|win| self.remote_window(win));
         if let Some(l) = self.live_mut()
             && l.model.tell_remote_refused(open)
         {

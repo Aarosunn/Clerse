@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
-use clerse_protocol::{Call, ChatRemoteControl, NodeId, RemoteControl, RpcError};
+use clerse_protocol::{Call, ChatRemoteControl, NodeId, NodeStatus, RemoteControl, RpcError};
 use serde_json::Value;
 
 use super::{LeftPopup, Model, sentence};
+use crate::derive::DaemonWindow;
 
 #[derive(Default)]
 pub(super) struct Remotes {
@@ -15,8 +16,11 @@ pub(super) struct Remotes {
 
 struct Refused {
     why: String,
-    seen: bool,
+    enabled: bool,
+    seen: Option<LastMessage>,
 }
+
+type LastMessage = (NodeId, Option<NodeStatus>);
 
 impl Remotes {
     pub(super) fn connection_lost(&mut self) {
@@ -117,9 +121,13 @@ impl Model {
             (Ok(said), _) => super::parse::<ChatRemoteControl>(said.clone()),
             (Err(e), switched) => {
                 eprintln!("clerse: {}: {}", super::method_name(call), e.message);
-                if switched.is_some() {
-                    let (why, seen) = (sentence(&e.message), false);
-                    self.remotes.refused.insert(node, Refused { why, seen });
+                if let Some(enabled) = switched {
+                    let refused = Refused {
+                        why: sentence(&e.message),
+                        enabled,
+                        seen: None,
+                    };
+                    self.remotes.refused.insert(node, refused);
                 }
                 return Some(vec![]);
             }
@@ -134,14 +142,18 @@ impl Model {
         Some(vec![])
     }
 
-    pub fn tell_remote_refused(&mut self, open: Option<NodeId>) -> bool {
+    pub fn tell_remote_refused(&mut self, open: Option<DaemonWindow>) -> bool {
+        let open = open.map(|w| {
+            let status = self.index_of(w.tip).map(|i| self.nodes[i].status);
+            (w.head, (w.tip, status))
+        });
         let mut told = vec![];
         self.remotes.refused.retain(|&head, r| {
-            if open == Some(head) {
-                r.seen = true;
-                return true;
+            if let Some((_, last)) = open.filter(|(open, _)| *open == head) {
+                let goes_on = *r.seen.get_or_insert(last) != last;
+                return !(r.enabled && goes_on);
             }
-            if !r.seen {
+            if r.seen.is_none() {
                 told.push((head, std::mem::take(&mut r.why)));
             }
             false
