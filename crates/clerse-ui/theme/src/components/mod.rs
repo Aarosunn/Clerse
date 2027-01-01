@@ -1,5 +1,6 @@
 mod about;
 mod agent_look;
+mod agent_talk;
 mod answer_places;
 mod attempts;
 mod basic;
@@ -81,6 +82,7 @@ mod window_head;
 
 pub use about::*;
 pub use agent_look::*;
+pub use agent_talk::*;
 pub use attempts::*;
 pub use basic::*;
 pub use blocks::*;
