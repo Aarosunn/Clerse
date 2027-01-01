@@ -42,7 +42,7 @@ pub(crate) fn first_part(files: Vec<FilePatch>) -> Edit {
     }
 }
 
-pub(super) fn rest_is_lost(files: &mut [FilePatch]) {
+pub(crate) fn rest_is_lost(files: &mut [FilePatch]) {
     for file in files {
         if let Some(PatchCut::FirstPart { kept, .. }) = &mut file.cut {
             *kept = false;

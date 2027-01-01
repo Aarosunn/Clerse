@@ -451,6 +451,8 @@ impl Model {
                 | Call::WipeList { .. }
                 | Call::ProjectFiles { .. }
                 | Call::CopyList { .. }
+                | Call::CopyDiff { .. }
+                | Call::CopyMerge { .. }
                 | Call::SessionList { .. }
                 | Call::SessionOpen { .. }
                 | Call::SessionLine { .. }
