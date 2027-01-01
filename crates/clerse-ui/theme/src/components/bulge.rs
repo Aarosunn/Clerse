@@ -1,15 +1,17 @@
 use super::*;
 use crate::motion::{self, Tween};
+use crate::shapes::{self, CardSide, Outline};
 use gpui::{
     AnyElement, App, Bounds, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement,
-    PathBuilder, Pixels, RenderOnce, SharedString, Stateful, Styled, Window, canvas, deferred, div,
-    point, prelude::FluentBuilder, px,
+    Pixels, RenderOnce, SharedString, Stateful, Styled, Window, canvas, deferred, div, point,
+    prelude::FluentBuilder, px, size,
 };
 use std::{cell::Cell, rc::Rc};
 
 pub const BULGE_H: f32 = 52.;
 pub const BULGE_FILLET: f32 = 12.;
 pub const BULGE_LEAD: f32 = 12.;
+const CARD_JOIN: f32 = 11.;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct BulgeRow<K> {
@@ -128,6 +130,7 @@ pub struct Bulge<K: Clone + PartialEq + 'static> {
     target: Option<BulgeRow<K>>,
     edge: f32,
     fill: Hsla,
+    card: Option<CardSide>,
     label_max: Option<f32>,
     covered: bool,
     body: BulgeBody<K>,
@@ -145,6 +148,7 @@ pub fn bulge<K: Clone + PartialEq + 'static>(
         target,
         edge,
         fill,
+        card: None,
         label_max: None,
         covered: false,
         body: Box::new(body),
@@ -157,6 +161,11 @@ impl<K: Clone + PartialEq + 'static> Bulge<K> {
         self
     }
 
+    pub fn grows_from(mut self, card: CardSide) -> Self {
+        self.card = Some(card);
+        self
+    }
+
     pub fn label_max(mut self, width: f32) -> Self {
         self.label_max = Some(width);
         self
@@ -164,27 +173,34 @@ impl<K: Clone + PartialEq + 'static> Bulge<K> {
 
     fn element(self, f: BulgeFrame<K>, natural: Rc<Cell<f32>>) -> AnyElement {
         let width = f.width.unwrap_or(natural.get());
-        let out = (f.reveal < 1.).then_some(f.reveal * width);
+        let left = self.edge - BULGE_LEAD;
+        let card = self.card;
+        let behind = card.map_or(0., |c| f.reveal * (left - (c.right - c.radius)));
+        let out = (f.reveal < 1.).then_some(behind + f.reveal * width);
         let body = (!f.leaving).then(|| {
             (self.body)(&f.row.key)
                 .absolute()
                 .top(u(BULGE_FILLET))
                 .right_0()
+                .when_some(card, |d, c| d.left(u(behind + c.right - left)))
                 .h(u(BULGE_H))
                 .occlude()
                 .cursor_pointer()
         });
         let name = self.name;
+        let (edge, top) = (self.edge, f.middle - BULGE_H / 2. - BULGE_FILLET);
+        let outline = move |b| bulge_outline(b, card, edge, top);
         deferred(
             div()
                 .debug_selector(move || name.into())
                 .absolute()
-                .left(u(self.edge - BULGE_LEAD))
-                .top(u(f.middle - BULGE_H / 2. - BULGE_FILLET))
+                .left(u(left - behind))
+                .pl(u(behind))
+                .top(u(top))
                 .flex()
                 .overflow_hidden()
                 .when_some(out, |d, w| d.w(u(w)))
-                .child(bulge_shape(&f, self.fill, self.label_max, natural))
+                .child(bulge_shape(&f, self.fill, outline, self.label_max, natural))
                 .children(body),
         )
         .with_priority(1)
@@ -230,31 +246,38 @@ impl<K: Clone + PartialEq + 'static> RenderOnce for Bulge<K> {
     }
 }
 
+fn bulge_outline(b: Bounds<Pixels>, card: Option<CardSide>, edge: f32, top: f32) -> Outline {
+    let k = f32::from(b.size.height) / (BULGE_H + 2. * BULGE_FILLET);
+    let radius = BULGE_FILLET * k;
+    let body = Bounds::new(
+        b.origin + point(px(0.), px(radius)),
+        size(b.size.width, px(BULGE_H * k)),
+    );
+    let Some(card) = card else {
+        return shapes::rail_drawer(body, px(radius), px(radius));
+    };
+    let x = |v: f32| f32::from(b.origin.x) + (v - edge) * k;
+    let y = |v: f32| f32::from(b.origin.y) + (v - top) * k;
+    let card = CardSide {
+        right: x(card.right),
+        top: y(card.top),
+        bottom: y(card.bottom),
+        radius: card.radius * k,
+    };
+    shapes::card_popout(card, body.map(f32::from), radius, CARD_JOIN * k)
+}
+
 fn bulge_shape<K>(
     f: &BulgeFrame<K>,
     fill: Hsla,
+    outline: impl Fn(Bounds<Pixels>) -> Outline + 'static,
     label_max: Option<f32>,
     natural: Rc<Cell<f32>>,
 ) -> Div {
     let shape = canvas(
         |_, _, _| {},
-        move |b: Bounds<Pixels>, _, window, _| {
-            let k = b.size.height / (BULGE_H + 2. * BULGE_FILLET);
-            let (f, r) = (BULGE_FILLET * k, BULGE_FILLET * k);
-            let (x0, x1) = (b.origin.x, b.origin.x + b.size.width);
-            let (y0, y1) = (b.origin.y + f, b.origin.y + b.size.height - f);
-            let mut p = PathBuilder::fill();
-            let rad = point(f, f);
-            p.move_to(point(x0, y0 - f));
-            p.arc_to(rad, px(0.), false, false, point(x0 + f, y0));
-            p.line_to(point(x1 - r, y0));
-            p.arc_to(point(r, r), px(0.), false, true, point(x1, y0 + r));
-            p.line_to(point(x1, y1 - r));
-            p.arc_to(point(r, r), px(0.), false, true, point(x1 - r, y1));
-            p.line_to(point(x0 + f, y1));
-            p.arc_to(rad, px(0.), false, false, point(x0, y1 + f));
-            p.close();
-            if let Ok(path) = p.build() {
+        move |b, _, window, _| {
+            if let Some(path) = outline(b).to_path(None) {
                 window.paint_path(path, fill);
             }
         },
