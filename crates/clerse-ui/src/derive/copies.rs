@@ -15,11 +15,11 @@ fn branch_of(copy: &FolderCopy) -> String {
 }
 
 fn works_in(daemon: Option<&DaemonWindow>, copy: &FolderCopy) -> bool {
-    daemon.is_some_and(|w| copy.chats.iter().any(|chat| is_of(w, chat)))
+    daemon.is_some_and(|w| copy.chats.iter().any(|chat| is_of(w, chat.node_id)))
 }
 
-fn is_of(w: &DaemonWindow, chat: &CopyChat) -> bool {
-    [w.head, w.own_head, w.line as NodeId].contains(&chat.node_id)
+pub(super) fn is_of(w: &DaemonWindow, chat: NodeId) -> bool {
+    [w.head, w.own_head, w.line as NodeId].contains(&chat)
 }
 
 struct Named(HashMap<NodeId, Who>);
@@ -47,7 +47,7 @@ impl Named {
         let mut workers: Vec<(&CopyChat, Who)> = (copy.chats.iter())
             .filter_map(|chat| {
                 let here = daemon
-                    .is_some_and(|w| is_of(w, chat))
+                    .is_some_and(|w| is_of(w, chat.node_id))
                     .then_some(Who::ThisChat);
                 Some((chat, here.or_else(|| self.0.get(&chat.node_id).cloned())?))
             })

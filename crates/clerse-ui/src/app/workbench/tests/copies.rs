@@ -451,14 +451,26 @@ fn when_its_own_copy_goes_the_list_closes_and_the_chat_takes_clicks_and_keys(
 }
 
 #[gpui::test]
-fn when_its_chat_goes_the_list_closes(cx: &mut TestAppContext) {
-    let (wb, cx) = canvas(two_chats(), cx);
-    hears(&wb, cx, 1, two_copies());
-    click_on(cx, "copy-pill: fix-timeout");
-    assert_eq!(open_menu(&wb, cx), Some(Menu::Copies));
-    let gone = Event::NodeDeleted { node_id: 1 };
-    incoming(&wb, cx, Incoming::msg(ServerMsg::event(gone)));
-    land_rows(&wb, cx);
-    assert!(!drawn(cx, POPUP));
-    assert_eq!(open_menu(&wb, cx), None);
+fn when_its_chat_goes_or_folds_the_list_closes(cx: &mut TestAppContext) {
+    for folds in [false, true] {
+        let (wb, cx) = canvas(two_chats(), cx);
+        hears(&wb, cx, 1, two_copies());
+        click_on(cx, "copy-pill: fix-timeout");
+        assert_eq!(open_menu(&wb, cx), Some(Menu::Copies));
+        if folds {
+            wb.update(cx, |t, cx| {
+                let l = t.live_mut().unwrap();
+                l.ui.folded_chats.insert(1);
+                l.dirty = true;
+                cx.notify();
+            });
+        } else {
+            let gone = Event::NodeDeleted { node_id: 1 };
+            incoming(&wb, cx, Incoming::msg(ServerMsg::event(gone)));
+        }
+        land_rows(&wb, cx);
+        assert_eq!(open_menu(&wb, cx), None, "folds: {folds}");
+        opened(cx);
+        assert!(!drawn(cx, POPUP));
+    }
 }

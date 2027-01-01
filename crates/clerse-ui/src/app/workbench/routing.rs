@@ -714,6 +714,18 @@ impl Workbench {
         }
     }
 
+    pub(super) fn shows_copies(&self, line: WinId) -> bool {
+        let win = self.live_ref().map_or(line, |l| l.win_of_line(line));
+        let window = self.scene.windows.iter().find(|w| w.id == win);
+        window.filter(|w| !w.folded).is_some_and(|w| match &w.body {
+            Body::Thread {
+                composer: Composer::Full { copies, .. },
+                ..
+            } => copies.is_some(),
+            _ => false,
+        })
+    }
+
     pub(crate) fn go_to_worker(&mut self, chat: NodeId, cx: &mut Context<Self>) {
         let win = chat as WinId;
         match self.scene.windows.iter().any(|w| w.id == win) {
