@@ -637,6 +637,7 @@ pub(crate) struct Left {
     pub(crate) picks: crate::app::ui_state::Picks,
     pub(crate) new_chat: crate::chat::queue::Message,
     pub(crate) wipe_picked: bool,
+    pub(crate) view_went_along: bool,
     edit: Option<attempts::MsgEdit>,
 }
 

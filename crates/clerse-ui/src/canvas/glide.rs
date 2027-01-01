@@ -61,10 +61,14 @@ impl Workbench {
         (self.expanded).map_or(((t.pan.x, t.pan.y), t.zoom), |e| e.camera)
     }
 
+    pub(crate) fn view_went_along(&self) -> bool {
+        self.camera_by_places == Some(self.resting_camera())
+    }
+
     fn camera_is_stored(&self) -> bool {
         let at = self.resting_camera();
         let saved = self.live_ref().and_then(|l| l.model.saved_layout());
-        self.camera_by_places == Some(at)
+        self.view_went_along()
             || saved.is_some_and(|s| !placement::camera_moved(s.camera.as_ref(), at.0, at.1))
     }
 

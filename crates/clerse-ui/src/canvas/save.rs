@@ -16,9 +16,10 @@ impl Workbench {
         let mut section = chosen;
         let sel = self.scene.selected;
         let chats = || (self.scene.windows.iter()).filter(|w| w.kind == WinKind::Thread);
-        let chat = (self.scene.windows.iter()).find(|w| Some(w.id) == sel);
-        let mut chat = chat.map(|w| w.rect);
+        let mut chat = (self.scene.windows.iter()).find(|w| Some(w.id) == sel);
         let minimap = self.scene.minimap;
+        let left = self.workspace.and_then(|p| self.left.get(&p));
+        let left_as_stored = !left.is_some_and(|l| l.view_went_along);
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -38,7 +39,7 @@ impl Workbench {
             return;
         }
         let opened_at_chat = l.model.opened_at_chat;
-        if let (Some(cam), Some(r)) = (saved, chat)
+        if let (Some(cam), Some(r)) = (saved, chat.map(|w| w.rect))
             && !opened_at_chat
         {
             let seen = |r: Rect| placement::seen(r, cam, c);
@@ -50,7 +51,7 @@ impl Workbench {
                         && l.model.select_window(w.id as NodeId)
                     {
                         section = None;
-                        chat = Some(w.rect);
+                        chat = Some(w);
                         l.dirty = true;
                         self.keep_camera = true;
                     }
@@ -59,12 +60,16 @@ impl Workbench {
             }
         }
         if let Some((mut pan, zoom)) = camera::opened_camera(saved, section, c) {
-            let goes_to_chat = opened_at_chat
-                || (l.model.opened_on != OpenedOn::Returned
-                    && chat.is_some_and(|r| placement::hardly_seen(r, (pan, zoom), c)));
-            if let Some(r) = chat.filter(|_| goes_to_chat) {
-                let (dx, dy) = camera::reveal(r, pan, zoom, c, minimap);
-                pan = (pan.0 + dx, pan.1 + dy);
+            let stays = l.model.opened_on == OpenedOn::Returned && left_as_stored;
+            if let Some(w) = chat {
+                if !stays && placement::hardly_seen(w.rect, (pan, zoom), c) {
+                    let own = (self.scene.sections.iter()).find(|s| Some(s.id) == w.section);
+                    let around = own.map_or(w.rect, |s| s.rect);
+                    pan = camera::in_the_middle(w.rect, around, c, zoom, minimap);
+                } else if opened_at_chat {
+                    let (dx, dy) = camera::reveal(w.rect, pan, zoom, c, minimap);
+                    pan = (pan.0 + dx, pan.1 + dy);
+                }
             }
             if let Some(r) = chosen {
                 l.follow.found_at_start((pan, zoom), r, c);

@@ -85,6 +85,11 @@ pub fn show_chosen(
     )
 }
 
+pub fn in_the_middle(chosen: Rect, section: Rect, c: Rect, zoom: f32, minimap: bool) -> (f32, f32) {
+    let around = chat_fit_box(section);
+    show_chosen(chosen, around, cam_fit_at(around, c, zoom), c, minimap)
+}
+
 const FIT_TOP: f32 = 50.;
 const FIT_BOTTOM: f32 = 74.;
 

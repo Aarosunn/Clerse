@@ -339,3 +339,47 @@ fn a_chat_with_a_branch_opens_where_its_number_brings_it(cx: &mut TestAppContext
     draw(cx);
     assert_eq!(opened, camera(&wb, cx));
 }
+
+#[gpui::test]
+fn a_chat_opened_from_the_hub_and_partly_in_sight_comes_just_into_sight(cx: &mut TestAppContext) {
+    cx.update(crate::app::bind_keys);
+    let (wb, cx) = opened(&[], &[], &CanvasLayout::default(), cx);
+    wb.update(cx, |t, _| {
+        let other = crate::state::tests::project(2, "b");
+        t.live_mut().unwrap().model.projects.push(other);
+    });
+    let opens = |cx: &mut VisualTestContext, project, node, answers: Vec<Answer>| {
+        let there = crate::hub::live::Action::Open { project, node };
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| drop(l.model.perform(there)));
+        });
+        draw(cx);
+        for (call, value) in answers {
+            answer(&wb, cx, &call, Ok(value));
+        }
+    };
+    let opens_second = |cx: &mut VisualTestContext, canvas: Answer| {
+        let empty = (Call::NodeList { project_id: 2 }, json!([]));
+        let plain = (Call::CanvasGet { project_id: 2 }, json!(null));
+        opens(cx, 2, None, vec![empty, plain]);
+        opens(
+            cx,
+            1,
+            Some(12),
+            vec![one_above_the_other(), listed(), canvas],
+        );
+        chat(&wb, cx, 11)
+    };
+    let nothing = json!(CanvasLayout::default());
+    let second = opens_second(cx, (Call::CanvasGet { project_id: 1 }, nothing));
+    let (by, zoom) = (-100., 0.5);
+    let cut = left_at(Some(11), on_the_left(second, by, zoom));
+    assert_eq!(opens_second(cx, cut), second);
+    let ((x, y), now) = camera(&wb, cx);
+    assert_eq!(now, zoom);
+    let c = wb.read_with(cx, |t, _| t.last_canvas.unwrap());
+    let at = (x + second.x * zoom, y + second.y * zoom);
+    let margin = 16.;
+    assert!((at.0 - c.x - margin).abs() < 1., "{at:?} in {c:?}");
+    assert!((at.1 - 100.).abs() < 1., "{at:?}: not up or down");
+}
