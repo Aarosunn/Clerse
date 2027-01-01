@@ -720,13 +720,16 @@ async fn the_card_of_a_codex_subagents_call_says_that_it_does_nothing() {
     let text = json!({ "text": "Look at the drawings" });
     let agent = json!({ "name": "Count", "task": "How many files?" });
     let none = json!({});
-    for (tool, input, named, warns) in [
-        ("open_chat", &text, false, true),
-        ("send_message", &text, true, true),
-        ("branch_chat", &text, true, true),
-        ("spawn_agent", &agent, false, true),
-        ("agent_result", &none, false, false),
-        ("list_chats", &none, true, false),
+    for (tool, input, form, warns) in [
+        ("open_chat", &text, "words", true),
+        ("send_message", &text, "name", true),
+        ("branch_chat", &text, "name", true),
+        ("spawn_agent", &agent, "words", true),
+        ("agent_result", &none, "words", false),
+        ("list_chats", &none, "name", false),
+        ("open_chat", &text, "question", true),
+        ("send_message", &text, "question", true),
+        ("read_chat", &none, "question", false),
     ] {
         let mut all = recorded("subagent-question", 0..=20);
         let of = all[20]["msg"]["params"].clone();
@@ -734,19 +737,27 @@ async fn the_card_of_a_codex_subagents_call_says_that_it_does_nothing() {
         for id in ["threadId", "turnId"] {
             all[20]["msg"]["params"][id] = of[id].clone();
         }
-        let message = match named {
-            true => "May it?".to_owned(),
-            false => format!("Allow clerse to run tool \"{tool}\"?"),
+        let message = match form {
+            "name" => "May it?".to_owned(),
+            _ => format!("Allow clerse to run tool \"{tool}\"?"),
         };
         let mut meta = json!({ "codex_approval_kind": "mcp_tool_call" });
-        if named {
+        if form == "name" {
             meta["tool_name"] = json!(tool);
         }
         let asks = json!({ "threadId": of["threadId"], "turnId": of["turnId"],
             "serverName": "clerse", "mode": "form", "message": message,
             "requestedSchema": { "type": "object", "properties": {} }, "_meta": meta });
+        let question = json!({ "threadId": of["threadId"], "turnId": of["turnId"],
+            "itemId": "ask-1", "questions": [{ "id": "mcp_tool_call_approval_call-1",
+                "header": "Approve", "question": message,
+                "options": [{ "label": "Allow", "description": "" }] }] });
+        let (method, asks) = match form {
+            "question" => ("item/tool/requestUserInput", question),
+            _ => ("mcpServer/elicitation/request", asks),
+        };
         all.push(json!({ "dir": "recv", "msg": {
-            "id": 77, "method": "mcpServer/elicitation/request", "params": asks } }));
+            "id": 77, "method": method, "params": asks } }));
         all.push(json!({ "dir": "send", "msg": {
             "id": 77, "result": { "action": "accept", "content": {}, "_meta": null } } }));
         let mut over = recorded("subagent-question", 54..=54).remove(0);
@@ -760,15 +771,19 @@ async fn the_card_of_a_codex_subagents_call_says_that_it_does_nothing() {
         let mut chat = chat(&all).await;
         chat.start().await;
         let card = chat.c.control_request().await;
-        let (name, details) = match warns {
-            true => (
-                format!("mcp__clerse__{tool}"),
-                vec![NOT_BY_A_SUBAGENT.to_owned()],
-            ),
-            false => ("clerse".to_owned(), vec![]),
-        };
-        let is = (card.tool_name, card.details, card.opens, card.allow);
-        assert_eq!(is, (name, details, None, Allow::Once), "{tool}");
+        let warning = warns.then(|| NOT_BY_A_SUBAGENT.to_owned());
+        assert_eq!(card.opens, None, "{tool}");
+        if form == "question" {
+            let only_no = "a yes here runs a tool of an MCP server, and Codex does not say with \
+                           what input, so it can only be declined";
+            let details: Vec<_> = [only_no.to_owned()].into_iter().chain(warning).collect();
+            let is = (&card.tool_name[..], card.details, card.allow);
+            assert_eq!(is, ("question", details, Allow::No), "{tool}");
+            continue;
+        }
+        let is = (&card.tool_name[..], card.details, card.allow);
+        let details: Vec<_> = warning.into_iter().collect();
+        assert_eq!(is, ("clerse", details, Allow::Once), "{tool}");
         assert_eq!(
             card.input,
             json!({ "message": message, "meta": meta }),

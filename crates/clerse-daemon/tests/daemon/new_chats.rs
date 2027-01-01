@@ -411,11 +411,11 @@ async fn the_card_says_that_a_subagents_call_does_nothing() {
         by_the_subagent(&ask, &background_agent())
     });
     let (env, mut c, _) = in_background(&late).await;
-    for (tool, _, allow) in &cases {
+    for (tool, ..) in &cases {
         let card = c.control_request().await;
         let is = (card.tool_name, card.details, card.opens, card.allow);
         let tool = format!("mcp__clerse__{tool}");
-        let expected = (tool, vec![says.to_owned()], None, *allow);
+        let expected = (tool, vec![says.to_owned()], None, Allow::Always);
         assert_eq!(is, expected, "after the reply");
         let yes = json!({"request_id": card.request_id, "decision": "allow"});
         c.call("permission.respond", yes).await;
