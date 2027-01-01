@@ -142,9 +142,9 @@ impl Workbench {
         self.fit_frame(fit.frame, fit.zoom, glide, c, cx);
     }
 
-    pub(crate) fn view_goes_to(&mut self, win: WinId) {
+    pub(crate) fn view_goes_to(&mut self, line: WinId) {
         self.leave_see_all();
-        self.goes_to = Some(win);
+        self.goes_to = Some(line);
     }
 
     fn workspace_still_opens(&self) -> bool {
@@ -158,9 +158,10 @@ impl Workbench {
         if self.workspace_still_opens() {
             return;
         }
-        let Some(win) = self.goes_to.take() else {
+        let Some(line) = self.goes_to.take() else {
             return;
         };
+        let win = self.live_ref().map_or(line, |l| l.win_of_line(line));
         let there = self.scene.selected == Some(win) && !self.scene.is_expanded();
         if let Some(frame) = self.selected_section().filter(|_| there) {
             let glide = (clerse_theme::motion::CHAT_SWAP.ms, Ease::CubicInOut);
