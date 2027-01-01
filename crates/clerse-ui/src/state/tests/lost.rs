@@ -744,6 +744,39 @@ fn a_chat_opened_while_away_that_finds_no_room_is_closed_again() {
 }
 
 #[test]
+fn two_refused_opens_leave_the_user_in_an_open_chat_wherever_he_went_between() {
+    for (last, refused, lands_in) in [(20, [20, 30], 2), (20, [30, 20], 2), (30, [30, 20], 2)] {
+        let mut m = model();
+        for id in [20, 30] {
+            let mut closed = node(id, None, Role::User);
+            closed.content.off_canvas = true;
+            m.upsert(closed);
+        }
+        let theirs = json!(m.nodes);
+        m.select(Some(2));
+        m.on_disconnected("gone");
+        let mut opens = m.open_node(20);
+        assert_eq!(not_sent(&mut m, &opens), [true]);
+        let second = m.open_node(30);
+        assert_eq!(not_sent(&mut m, &second), [true]);
+        opens.extend(second);
+        assert_eq!(m.open_node(last), [], "it is open already");
+        assert_eq!(back(&mut m, theirs), opens);
+        go_out(&mut m, 1, &opens);
+        for id in refused {
+            let full = RpcError::new(ErrorCode::CanvasFull, "the canvas is full");
+            let open = Call::ChatCanvas {
+                node_id: id,
+                off_canvas: false,
+            };
+            m.on_response(&open, Err(full));
+        }
+        let now = (m.is_off_canvas(20), m.is_off_canvas(30), m.live_selected());
+        assert_eq!(now, (true, true, Some(lands_in)), "{last}, {refused:?}");
+    }
+}
+
+#[test]
 fn a_chat_made_active_while_away_that_finds_no_room_is_archived_again() {
     let mut m = model();
     m.nodes[0].content.state = ItemState::Archived;
