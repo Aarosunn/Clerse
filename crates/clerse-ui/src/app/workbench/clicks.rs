@@ -377,6 +377,35 @@ impl Workbench {
         }
     }
 
+    pub(super) fn show_card(&mut self, w: WinId, first: usize, cx: &mut Context<Self>) {
+        let card = self.live_ref().and_then(|l| {
+            let front = l.model.front_request()?;
+            let mut cards = l.request_of_item.iter();
+            let at = cards.find(|(at, id)| at.0 == w && *id == front);
+            at.map(|(at, _)| at.1)
+        });
+        match (card, self.windows.get(&w)) {
+            (Some(card), Some(e)) => e.update(cx, |t, _| t.show_card(card)),
+            _ => self.show_node(w, first, cx),
+        }
+    }
+
+    pub(super) fn show_node(&mut self, w: WinId, first: usize, cx: &mut Context<Self>) {
+        let Some(l) = self.live_ref() else {
+            return self.scroll_to(w, first, cx);
+        };
+        let node = l.node_of_item.get(&(w, first));
+        let rows = l
+            .node_of_item
+            .iter()
+            .filter(|(at, n)| at.0 == w && Some(*n) == node);
+        let mut rows: Vec<usize> = rows.map(|(at, _)| at.1).collect();
+        rows.sort_unstable();
+        if let Some(e) = self.windows.get(&w) {
+            e.update(cx, |t, _| t.show_one_of(rows));
+        }
+    }
+
     pub(crate) fn follow_tail(&mut self, w: WinId, cx: &mut Context<Self>) {
         if let Some(e) = self.windows.get(&w) {
             e.update(cx, |t, _| t.follow_turn());

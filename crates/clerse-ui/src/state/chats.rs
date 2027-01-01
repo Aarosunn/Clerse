@@ -216,9 +216,13 @@ impl Model {
             self.step_goes_out(&calls);
         }
         let line = calls.iter().find_map(|c| match c {
-            Call::TurnRestore { node_id } => self.own_line(*node_id),
+            Call::TurnRestore { node_id } => Some(*node_id),
             _ => None,
         });
+        if let Some(node) = line {
+            self.goes_out(node, !self.is_of_a_chat(node));
+        }
+        let line = line.and_then(|n| self.own_line(n));
         if let Some(line) = line {
             self.select(Some(line.tip));
         }

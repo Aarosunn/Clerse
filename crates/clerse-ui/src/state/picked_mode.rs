@@ -24,6 +24,12 @@ pub(super) struct Picked {
     held: Vec<(NodeId, Call)>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Wrote {
+    pub node: NodeId,
+    pub own: bool,
+}
+
 impl Model {
     pub fn first_mode(&self) -> PermissionMode {
         let of = (self.picked_mode.first).filter(|(p, _)| Some(*p) == self.project);
@@ -138,8 +144,26 @@ impl Model {
             Some(node) if self.lacks_a_repo(Some(node)) => self.look_for_repos(),
             _ => vec![],
         };
+        self.he_writes(&call);
         calls.extend(self.turn_in_its_mode(call));
         calls
+    }
+
+    fn he_writes(&mut self, call: &Call) {
+        let Some(node) = turn_from(call).filter(|n| !self.turn_waits(*n)) else {
+            return;
+        };
+        let again = matches!(call, Call::TurnResend { prompt: None, .. });
+        self.goes_out(node, !(again && self.is_of_a_chat(node)));
+    }
+
+    pub(crate) fn goes_out(&mut self, node: NodeId, own: bool) {
+        self.wrote.push(Wrote { node, own });
+    }
+
+    pub(super) fn is_of_a_chat(&self, node: NodeId) -> bool {
+        let by = (self.message(node)).and_then(|n| n.content.written_by.as_ref());
+        by.is_some_and(|by| by.writer == clerse_protocol::Writer::Chat)
     }
 
     fn turn_in_its_mode(&mut self, call: Call) -> Vec<Call> {

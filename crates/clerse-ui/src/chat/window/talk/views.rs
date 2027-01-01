@@ -35,6 +35,7 @@ pub(super) struct Views {
     to: Option<(RowId, f32)>,
     at_once: bool,
     jump: Option<usize>,
+    soft: Vec<usize>,
     tries: usize,
     soon: Vec<usize>,
     places: HashMap<TalkView, Spot>,
@@ -59,6 +60,7 @@ impl Default for Views {
             to: None,
             at_once: false,
             jump: None,
+            soft: vec![],
             tries: 0,
             soon: vec![],
             places: HashMap::new(),
@@ -136,7 +138,7 @@ impl Talk {
 }
 
 impl ThreadWindow {
-    pub(super) fn in_views(&self) -> bool {
+    pub(in super::super) fn in_views(&self) -> bool {
         self.talk.how == AgentTalk::Views || self.talk.views.how == Some(AgentTalk::Views)
     }
 
@@ -193,6 +195,7 @@ impl ThreadWindow {
     pub(super) fn turn_view(&mut self, boxes: &[TalkBox]) -> bool {
         let (how, line, now) = (self.talk.how, self.talk.line, self.talk.now);
         let mut wanted = self.talk.kept_view(boxes);
+        self.show_drawn(wanted, boxes);
         let v = &mut self.talk.views;
         let first = v.how.is_none() || v.line != line;
         if let Some(i) = v.jump.take()
@@ -264,6 +267,19 @@ impl ThreadWindow {
         }
         self.stand_at(goal, ends && !clicked);
         false
+    }
+
+    pub(in super::super) fn show_if_drawn(&mut self, rows: Vec<usize>) {
+        self.talk.views.soft = rows;
+    }
+
+    fn show_drawn(&mut self, view: TalkView, boxes: &[TalkBox]) {
+        let rows = std::mem::take(&mut self.talk.views.soft);
+        let off = self.talk.how != AgentTalk::Views;
+        let drawn = |i: &usize| off || self.shows_in(view, boxes, *i);
+        if let Some(i) = rows.into_iter().find(drawn) {
+            self.show_card(i);
+        }
     }
 
     fn was_at_end(&self) -> bool {
@@ -687,15 +703,16 @@ impl ThreadWindow {
         self.talk.views.jump = Some(i);
     }
 
-    pub(crate) fn shows_sent(&mut self) {
+    pub(crate) fn shows_sent(&mut self, own: bool) {
         let yours = self.talk.kept_view(&self.talk.boxes) == TalkView::Yours;
         if !self.shows_views() || yours {
             return;
         }
-        self.choose_view(TalkView::Yours);
-        self.talk.views.forget_place();
-        self.talk.views.at_once = true;
-        self.talk.pin = None;
+        if own {
+            self.choose_view(TalkView::Yours);
+            self.talk.views.at_once = true;
+        }
+        self.leave_place();
         self.follow_tail = true;
     }
 

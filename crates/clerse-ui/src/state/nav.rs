@@ -8,6 +8,20 @@ pub(crate) struct Line {
     pub tip: NodeId,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComesBy {
+    Asked(NodeId),
+    Card(NodeId),
+}
+
+impl ComesBy {
+    pub(crate) fn node(self) -> NodeId {
+        match self {
+            ComesBy::Asked(id) | ComesBy::Card(id) => id,
+        }
+    }
+}
+
 impl Model {
     pub(super) fn step(&mut self, delta: i64) {
         let shown = self.shown();
@@ -90,7 +104,12 @@ impl Model {
 
     pub(super) fn select_named(&mut self, id: NodeId) {
         self.select(Some(id));
-        self.named = Some(id);
+        self.named = Some(ComesBy::Asked(id));
+    }
+
+    fn select_card(&mut self, owner: NodeId) {
+        self.select(Some(owner));
+        self.named = Some(ComesBy::Card(owner));
     }
 
     pub(super) fn follow_turn(&mut self, id: NodeId) {
@@ -254,7 +273,7 @@ impl Model {
         let typing = matches!(mode, Mode::Insert | Mode::AddProject);
         let drawn = self.drawn_requests().any(|p| p.request_id == id);
         if !typing && !reads_another && drawn {
-            self.select_named(owner);
+            self.select_card(owner);
         }
         self.enter_modal();
     }
@@ -266,7 +285,7 @@ impl Model {
             && !typing
             && let Some(owner) = owner
         {
-            self.select_named(owner);
+            self.select_card(owner);
         }
     }
 

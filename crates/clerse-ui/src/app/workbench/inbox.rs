@@ -3,6 +3,7 @@ use crate::app::ui_state::Menu;
 use crate::canvas::scene::Sender;
 use crate::chat::window::{AgentTalk, Waits, WaitsFrom};
 use crate::hub::live::Action;
+use crate::state::Wrote;
 use clerse_protocol::Call;
 use clerse_theme::components::WaitsHit;
 
@@ -40,13 +41,18 @@ impl Workbench {
         set.unwrap_or_default()
     }
 
-    pub(super) fn shows_what_he_sends(&self, line: WinId, cx: &mut Context<Self>) {
-        let win = self.live_ref().map_or(line, |l| l.win_of_line(line));
-        if let Some(w) = self.windows.get(&win) {
-            w.update(cx, |t, cx| {
-                t.shows_sent();
-                cx.notify();
-            });
+    pub(super) fn show_what_he_wrote(&mut self, cx: &mut Context<Self>) {
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        for Wrote { node, own } in std::mem::take(&mut l.model.wrote) {
+            let head = l.model.own_line(node).map_or(node, |line| line.head);
+            if let Some(w) = self.windows.get(&l.win_of_line(head as WinId)) {
+                w.update(cx, |t, cx| {
+                    t.shows_sent(own);
+                    cx.notify();
+                });
+            }
         }
     }
 

@@ -7,9 +7,9 @@ use crate::canvas::{placement, section};
 use crate::chat::pane::WindowKind;
 use crate::chat::window::RowId;
 use crate::derive::{Scope, derive_changed};
-use crate::state::IdMap;
 use crate::state::side_windows::SideKind;
 use crate::state::wipe::Renamed;
+use crate::state::{ComesBy, IdMap};
 use clerse_protocol::SectionLayout;
 use clerse_theme::components::Tone;
 
@@ -103,6 +103,7 @@ impl Workbench {
     }
 
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.show_what_he_wrote(cx);
         self.message_back_when_described(cx);
         let steps = match &mut self.source {
             Source::Live(l) => std::mem::take(&mut l.model.local_steps),
@@ -415,7 +416,7 @@ impl Workbench {
         }
         let named = l.model.named.take();
         let came = now.map(|(w, _)| w) != was.map(|(w, _)| w)
-            && (named.is_none() || named != now.and_then(|(_, n)| n));
+            && (named.is_none() || named.map(ComesBy::node) != now.and_then(|(_, n)| n));
         self.cursor = d.cursor;
         let clicked = std::mem::take(&mut self.clicked);
         if followed {
@@ -466,7 +467,11 @@ impl Workbench {
             if followed {
                 self.follow_tail(w, cx);
             } else if !clicked && !came {
-                self.scroll_to(w, i, cx);
+                match named {
+                    Some(ComesBy::Asked(_)) => self.scroll_to(w, i, cx),
+                    Some(ComesBy::Card(_)) => self.show_card(w, i, cx),
+                    None => self.show_node(w, i, cx),
+                }
             }
         }
     }

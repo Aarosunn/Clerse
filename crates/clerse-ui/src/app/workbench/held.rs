@@ -299,8 +299,8 @@ impl Workbench {
             {
                 let files = std::mem::take(&mut l.model.attachments);
                 let message = Message { text, files };
+                l.model.goes_out(win as NodeId, true);
                 self.queue.hold_until(win, project, waits, message);
-                self.shows_what_he_sends(win, cx);
             }
             self.end_walk();
             self.redraw_queue(cx);
@@ -334,7 +334,6 @@ impl Workbench {
             self.sent_history(self.composer_win).push(text.trim());
             if let Some(win) = self.composer_win {
                 self.controls.sent(win);
-                self.shows_what_he_sends(win, cx);
             }
         }
         self.keep_now(cx);

@@ -50,6 +50,8 @@ fn try_again_shows_yours_and_follows(cx: &mut TestAppContext) {
         said(13, Some(10), Role::User, "Try this"),
     );
     at_the_end(&wb, cx);
+    works(&wb, cx, 14, NodeStatus::Done);
+    advance_chats(cx, 1.);
     assert!(is_there(cx, "reply-1-11"), "its reply is in sight");
 }
 
@@ -64,6 +66,8 @@ fn try_again_of_a_message_of_agents_stays_with_them(cx: &mut TestAppContext) {
     let again = sent_message(13, 10, Some(by_chat(Some(NOTES))));
     starts(&wb, cx, call.clone(), again);
     shows(cx, "Agents");
+    works(&wb, cx, 14, NodeStatus::Done);
+    advance_chats(cx, 1.);
     assert!(is_there(cx, "reply-1-11"), "its reply is in sight");
 }
 
