@@ -52,10 +52,10 @@ fn row(branch: &str, chats: Vec<CopyWorker>, facts: &[&'static str]) -> CopyRow 
     }
 }
 
-fn copies(own: Option<&str>, rows: Vec<CopyRow>) -> Copies {
+fn copies(own: &[&str], rows: Vec<CopyRow>) -> Copies {
     Copies {
         folder: "clerse".into(),
-        own: own.map(|own| own.to_owned().into()),
+        own: own.iter().map(|own| (*own).to_owned().into()).collect(),
         rows,
     }
 }
@@ -122,28 +122,44 @@ fn a_long_branch_is_cut_in_the_middle() {
 }
 
 #[gpui::test]
-fn the_pill_names_the_branch_or_says_how_many(cx: &mut TestAppContext) {
-    let (page, cx) = show(copies(Some("fix-timeout"), many(2)), false, cx);
-    let [x, y, _, h] = box_of(cx, "copy-pill");
+fn the_pill_says_it_is_a_separate_copy_and_shortens_where_it_is_narrow(cx: &mut TestAppContext) {
+    let (page, cx) = show(copies(&["fix-timeout"], many(2)), false, cx);
+    let [x, y, whole, h] = box_of(cx, "copy-pill");
     assert_eq!([x, y, h], [PILL_LEFT, PILL_TOP, 25.5]);
-    assert_eq!(box_of(cx, "copy-pill: fix-timeout")[0] - x, 26.);
+    let words = box_of(cx, "copy-pill: Separate copy: fix-timeout");
+    assert_eq!(words[0] - x, 26.);
     assert_eq!(click(&page, cx, "copy-pill"), [CopiesHit::Pill]);
 
-    change(&page, cx, |p| p.copies = copies(None, many(1)));
-    box_of(cx, "copy-pill: 1 copy");
-    change(&page, cx, |p| p.copies = copies(None, many(3)));
-    box_of(cx, "copy-pill: 3 copies");
-    change(&page, cx, |p| p.copies = copies(Some(LONG), many(3)));
-    box_of(cx, "copy-pill: feature/perm\u{2026}nd-and-tool");
-
-    change(&page, cx, |p| p.room = 100.);
+    change(&page, cx, |p| p.room = whole - 2.);
+    box_of(cx, "copy-pill: Copy: fix-timeout");
+    assert!(box_of(cx, "copy-pill")[2] < whole - 40.);
+    change(&page, cx, |p| p.room = 80.);
     assert_eq!(box_of(cx, "copy-pill")[2], 26.);
     assert!(cx.debug_bounds("copy-arrow").is_none(), "only its icon");
+
+    change(&page, cx, |p| {
+        (p.room, p.copies) = (400., copies(&[LONG], many(3)));
+    });
+    box_of(
+        cx,
+        "copy-pill: Separate copy: feature/perm\u{2026}nd-and-tool",
+    );
+    change(&page, cx, |p| p.copies = copies(&["a", "b"], many(3)));
+    box_of(cx, "copy-pill: 2 separate copies");
+}
+
+#[test]
+fn the_hint_says_what_a_copy_is_and_names_it_whole_where_the_pill_cannot() {
+    let one = copies(&["fix-timeout"], vec![]);
+    let says = "This chat works in its own copy of clerse. \
+                Your files don't change until you add them.";
+    assert_eq!(one.hint(false), says);
+    assert_eq!(one.hint(true), format!("{says}\nfix-timeout"));
 }
 
 #[gpui::test]
 fn the_list_stands_over_the_pill_inside_the_box(cx: &mut TestAppContext) {
-    let (page, cx) = show(copies(None, many(2)), true, cx);
+    let (page, cx) = show(copies(&["mine"], many(2)), true, cx);
     for (boxed, left, wide) in [
         ((200., 700.), PILL_LEFT - 8., 500.),
         ((200., 540.), 240., 500.),
@@ -162,7 +178,7 @@ fn each_further_chat_has_a_line_and_the_facts_are_never_cut(cx: &mut TestAppCont
     let long = "A chat with a very long name that says all of what it is about in full";
     let chats = vec![other(1, long), other(2, "Second")];
     let facts = ["12 commits ahead", "uncommitted changes"];
-    let (page, cx) = show(copies(None, vec![row(LONG, chats, &facts)]), true, cx);
+    let (page, cx) = show(copies(&["mine"], vec![row(LONG, chats, &facts)]), true, cx);
     change(&page, cx, |_| {});
     let [x, y, w, h] = box_of(cx, "copies-popup");
     assert_eq!(
@@ -186,7 +202,7 @@ fn only_another_chat_that_is_there_leads_somewhere(cx: &mut TestAppContext) {
         row("old", vec![plain(Who::Gone)], &[]),
         row("hers", vec![other(7, "Settings page")], &[]),
     ];
-    let (page, cx) = show(copies(Some("mine"), rows), true, cx);
+    let (page, cx) = show(copies(&["mine"], rows), true, cx);
     assert_eq!(click(&page, cx, "copy-chat: this chat"), []);
     assert_eq!(click(&page, cx, "copy-chat: a chat that is gone"), []);
     let to = click(&page, cx, "copy-chat: Settings page");
@@ -196,7 +212,7 @@ fn only_another_chat_that_is_there_leads_somewhere(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_sixth_copy_is_reached_by_scrolling(cx: &mut TestAppContext) {
-    let (page, cx) = show(copies(None, many(7)), true, cx);
+    let (page, cx) = show(copies(&["mine"], many(7)), true, cx);
     let list = cx.debug_bounds("copies-list").unwrap();
     assert_eq!(f32::from(list.size.height), 5. * 52.);
     cx.simulate_event(ScrollEvent {

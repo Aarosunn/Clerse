@@ -164,9 +164,15 @@ fn lines_in(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) -> u
 fn two_chats_in_two_copies_each_name_their_own_and_the_list_has_both(cx: &mut TestAppContext) {
     let (wb, cx) = canvas(two_chats(), cx);
     hears(&wb, cx, 1, two_copies());
-    all_drawn(cx, &["copy-pill: fix-timeout", "copy-pill: settings-field"]);
+    all_drawn(
+        cx,
+        &[
+            "copy-pill: Separate copy: fix-timeout",
+            "copy-pill: Separate copy: settings-field",
+        ],
+    );
 
-    click_on(cx, "copy-pill: fix-timeout");
+    click_on(cx, "copy-pill: Separate copy: fix-timeout");
     all_drawn(
         cx,
         &[
@@ -227,7 +233,7 @@ fn without_copies_the_drawing_is_the_one_from_before_node_by_node(cx: &mut TestA
 fn after_a_reconnect_the_same_is_drawn(cx: &mut TestAppContext) {
     let (wb, cx) = canvas(two_chats(), cx);
     hears(&wb, cx, 900, same_file());
-    all_drawn(cx, &["copy-pill: fix-timeout", LINE]);
+    all_drawn(cx, &["copy-pill: Separate copy: fix-timeout", LINE]);
     let asked = wb.update_in(cx, |t, w, cx| {
         let mut asked = vec![];
         t.with_live(w, cx, |l| {
@@ -247,7 +253,13 @@ fn after_a_reconnect_the_same_is_drawn(cx: &mut TestAppContext) {
         "{asked:?}"
     );
     land_rows(&wb, cx);
-    all_drawn(cx, &["copy-pill: fix-timeout", "copy-pill: settings-field"]);
+    all_drawn(
+        cx,
+        &[
+            "copy-pill: Separate copy: fix-timeout",
+            "copy-pill: Separate copy: settings-field",
+        ],
+    );
     assert_eq!([1, 20].map(|chat| lines_in(&wb, cx, chat)), [1, 1]);
     hears(&wb, cx, 4, vec![]);
     assert!(drawn(cx, PILL), "an older answer changes nothing");
@@ -258,7 +270,7 @@ fn a_chat_that_is_gone_says_so_in_the_list_and_leads_nowhere(cx: &mut TestAppCon
     let (wb, cx) = canvas(two_chats(), cx);
     let old = copy("old-names", &[99]);
     hears(&wb, cx, 1, vec![copy("fix-timeout", &[1]), old]);
-    click_on(cx, "copy-pill: fix-timeout");
+    click_on(cx, "copy-pill: Separate copy: fix-timeout");
     all_drawn(
         cx,
         &["copy-row: old-names", "copy-chat: a chat that is gone"],
@@ -266,4 +278,21 @@ fn a_chat_that_is_gone_says_so_in_the_list_and_leads_nowhere(cx: &mut TestAppCon
     click_on(cx, "copy-chat: a chat that is gone");
     opened(cx);
     assert!(drawn(cx, POPUP), "nothing to go to");
+}
+
+#[gpui::test]
+fn a_chat_that_works_in_no_copy_has_no_pill(cx: &mut TestAppContext) {
+    let (wb, cx) = canvas(two_chats(), cx);
+    hears(&wb, cx, 1, vec![copy("settings-field", &[20])]);
+    let pills = wb.read_with(cx, |t, _| {
+        let has = |w: &Win| match &w.body {
+            Body::Thread {
+                composer: Composer::Full { copies, .. },
+                ..
+            } => copies.is_some(),
+            _ => false,
+        };
+        [1, 20].map(|id| t.scene.windows.iter().any(|w| w.id == id && has(w)))
+    });
+    assert_eq!(pills, [false, true]);
 }
