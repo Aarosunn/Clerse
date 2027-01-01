@@ -777,6 +777,39 @@ fn two_refused_opens_leave_the_user_in_an_open_chat_wherever_he_went_between() {
 }
 
 #[test]
+fn a_refused_open_never_leads_to_a_branch_hidden_with_its_closed_chat() {
+    let mut m = model();
+    for id in [20, 30] {
+        let mut closed = node(id, None, Role::User);
+        closed.content.off_canvas = true;
+        m.upsert(closed);
+    }
+    let mut at_first_message = node(40, None, Role::User);
+    at_first_message.content.branch_head = true;
+    at_first_message.content.branch_of = Some(20);
+    m.upsert(at_first_message);
+    let theirs = json!(m.nodes);
+    m.select(Some(2));
+    m.on_disconnected("gone");
+    let mut opens = m.open_node(20);
+    assert_eq!(not_sent(&mut m, &opens), [true]);
+    let second = m.open_node(30);
+    assert_eq!(not_sent(&mut m, &second), [true]);
+    opens.extend(second);
+    assert_eq!(back(&mut m, theirs), opens);
+    go_out(&mut m, 1, &opens);
+    for open in &opens {
+        let full = RpcError::new(ErrorCode::CanvasFull, "the canvas is full");
+        m.on_response(open, Err(full));
+    }
+    assert_eq!([20, 30, 40].map(|id| m.is_off_canvas(id)), [true; 3]);
+    assert_eq!(m.live_selected(), Some(4));
+    m.select(Some(2));
+    press(&mut m, &["G"]);
+    assert_eq!(m.live_selected(), Some(4), "the last message that is drawn");
+}
+
+#[test]
 fn a_chat_made_active_while_away_that_finds_no_room_is_archived_again() {
     let mut m = model();
     m.nodes[0].content.state = ItemState::Archived;
