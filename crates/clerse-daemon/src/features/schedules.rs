@@ -235,6 +235,7 @@ fn change_at(
     let _order = app.clear_changes();
     let head = one(app, id)?.node_id;
     refuse_put_away(app, head)?;
+    refuse_while_last_waits(app, head, id)?;
     let (zone, next_at) = checked(app, text, when, zone, now)?;
     let new = NewSchedule {
         head,
@@ -280,16 +281,21 @@ pub(crate) fn send(app: &App, id: ScheduleId) -> Result<ChatMessage, RpcError> {
     let _order = app.clear_changes();
     let head = one(app, id)?.node_id;
     refuse_put_away(app, head)?;
-    let waiting = app.store.chat_inbox(head).map_err(internal)?.waiting;
-    if waiting.iter().any(|m| m.schedule_id == Some(id)) {
-        return Err(bad_request("its last message still waits in this chat"));
-    }
+    refuse_while_last_waits(app, head, id)?;
     let sent = app.store.send_schedule_now(id).map_err(internal)?;
     let sent = sent.ok_or_else(|| no_schedule(id))?;
     announce(app);
     inbox::announce(app, head)?;
     app.inbox_changed.notify_waiters();
     inbox::message(app, sent)
+}
+
+fn refuse_while_last_waits(app: &App, head: NodeId, id: ScheduleId) -> Result<(), RpcError> {
+    let waiting = app.store.chat_inbox(head).map_err(internal)?.waiting;
+    match waiting.iter().any(|m| m.schedule_id == Some(id)) {
+        true => Err(bad_request("its last message still waits in this chat")),
+        false => Ok(()),
+    }
 }
 
 fn one(app: &App, id: ScheduleId) -> Result<Schedule, RpcError> {
