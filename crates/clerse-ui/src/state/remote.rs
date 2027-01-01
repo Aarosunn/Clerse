@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use clerse_protocol::{Call, ChatRemoteControl, NodeId, RemoteControl, RpcError};
+use clerse_protocol::{Call, ChatRemoteControl, NodeId, NodeStatus, RemoteControl, RpcError};
 use serde_json::Value;
 
 use super::{LeftPopup, Model, sentence};
@@ -15,7 +15,16 @@ pub(super) struct Remotes {
 
 struct Refused {
     why: String,
+    enabled: bool,
+    last: Option<LastMessage>,
     seen: bool,
+}
+
+#[derive(PartialEq)]
+struct LastMessage {
+    id: NodeId,
+    status: NodeStatus,
+    cli_spoke: bool,
 }
 
 impl Remotes {
@@ -117,9 +126,14 @@ impl Model {
             (Ok(said), _) => super::parse::<ChatRemoteControl>(said.clone()),
             (Err(e), switched) => {
                 eprintln!("clerse: {}: {}", super::method_name(call), e.message);
-                if switched.is_some() {
-                    let (why, seen) = (sentence(&e.message), false);
-                    self.remotes.refused.insert(node, Refused { why, seen });
+                if let Some(enabled) = switched {
+                    let refused = Refused {
+                        why: sentence(&e.message),
+                        enabled,
+                        last: self.last_message(node),
+                        seen: false,
+                    };
+                    self.remotes.refused.insert(node, refused);
                 }
                 return Some(vec![]);
             }
@@ -132,6 +146,22 @@ impl Model {
             None => self.unread(call),
         }
         Some(vec![])
+    }
+
+    fn last_message(&self, head: NodeId) -> Option<LastMessage> {
+        let tip = self.own_line(head)?.tip;
+        let tip = &self.nodes[self.index_of(tip)?];
+        Some(LastMessage {
+            id: tip.id,
+            status: tip.status,
+            cli_spoke: tip.content.model.is_some(),
+        })
+    }
+
+    pub(crate) fn drop_outdated_refusals(&mut self) {
+        let mut refused = std::mem::take(&mut self.remotes.refused);
+        refused.retain(|&head, r| !r.enabled || r.last == self.last_message(head));
+        self.remotes.refused = refused;
     }
 
     pub fn tell_remote_refused(&mut self, open: Option<NodeId>) -> bool {
