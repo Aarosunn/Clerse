@@ -113,7 +113,6 @@ pub const ALL_SPARE: f32 = 20.;
 const NAMES_BEGIN: f32 = 40.;
 const NAMES_WHOLE: f32 = 30.;
 
-/// How much of the large names shows in place of the chats' text, from 0 to 1.
 pub fn names_shown(zoom: f32) -> f32 {
     ((NAMES_BEGIN - (zoom * 100.).round()) / (NAMES_BEGIN - NAMES_WHOLE)).clamp(0., 1.)
 }

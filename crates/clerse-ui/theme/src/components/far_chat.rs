@@ -12,7 +12,6 @@ const DOT_GAP: f32 = 6.;
 const NAME_LINES: usize = 2;
 const GROUP: &str = "chat-name";
 
-/// What a whole chat shows when its text is too small to read.
 pub fn far_chat(chat: &RailChat, tab: f32, radius: f32) -> Stateful<Div> {
     let number = chat.number;
     let edge = (div().absolute().left_0().right_0().bottom_0())
