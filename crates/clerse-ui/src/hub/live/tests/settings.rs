@@ -299,6 +299,22 @@ fn one_click_says_whether_figures_are_drawn() {
 }
 
 #[test]
+fn one_click_says_how_talk_between_agents_looks() {
+    use crate::chat::window::AgentTalk;
+    let mut l = live(vec![]);
+    let mut st = opened(Section::Debug);
+    let shown = |l: &Live, st: &MenuState| sheet(l, st).page;
+    assert_eq!(shown(&l, &st), Page::Debug(AgentTalk::Boxes), "the default");
+    let off = click(&mut st, &l, Click::AgentTalk(AgentTalk::Off));
+    assert_eq!(off, Some(set("agent_talk", json!("off"))));
+    l.agent_talk = Some(AgentTalk::Off);
+    assert_eq!(shown(&l, &st), Page::Debug(AgentTalk::Off));
+    let mut elsewhere = opened(Section::Usage);
+    let click = click(&mut elsewhere, &l, Click::AgentTalk(AgentTalk::Boxes));
+    assert_eq!(click, None);
+}
+
+#[test]
 fn one_click_says_whether_questions_wait() {
     let mut l = with_rules();
     let mut st = opened(Section::Permissions);
@@ -384,7 +400,7 @@ fn the_sheet_has_four_sections_and_opens_on_daemon() {
     );
     assert_eq!(
         s.nav.iter().map(|(_, n)| n.current).collect::<Vec<_>>(),
-        [true, false, false, false, false, false, false]
+        [true, false, false, false, false, false, false, false]
     );
     assert_eq!((s.title.as_str(), s.subtitle.as_str()), ("Daemon", ""));
     let st = opened(Section::Cost);
@@ -396,7 +412,7 @@ fn the_sheet_has_four_sections_and_opens_on_daemon() {
 fn behind_the_four_sections_comes_replies() {
     let l = live(vec![]);
     let s = sheet(&l, &opened(Section::Replies));
-    assert_eq!(labels(&s)[5..], ["Replies", "Rules"]);
+    assert_eq!(labels(&s)[5..], ["Replies", "Rules", "Debug"]);
     assert_eq!(s.title, "Replies");
 }
 
@@ -408,9 +424,9 @@ fn j_and_k_pick_a_section_and_stop_at_the_ends() {
     assert_eq!(st.sheet.section, Section::Daemon);
     keys(&mut st, &l, &["j", "down", "j", "j"]);
     assert_eq!(st.sheet.section, Section::Cost);
-    keys(&mut st, &l, &["j", "j", "j"]);
-    assert_eq!(st.sheet.section, Section::Rules);
-    keys(&mut st, &l, &["k", "k", "k", "k", "up"]);
+    keys(&mut st, &l, &["j", "j", "j", "j"]);
+    assert_eq!(st.sheet.section, Section::Debug);
+    keys(&mut st, &l, &["k", "k", "k", "k", "k", "up"]);
     assert_eq!(st.sheet.section, Section::Permissions);
     click(&mut st, &l, Click::Section(Section::Usage));
     assert_eq!(

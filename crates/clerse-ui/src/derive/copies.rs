@@ -9,23 +9,31 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::rc::Rc;
 
-fn branch_of(copy: &FolderCopy) -> String {
+pub(crate) fn branch_of(copy: &FolderCopy) -> String {
     let branch = copy.branch.clone();
     plain_line(&branch.unwrap_or_else(|| file_name(&copy.path)))
 }
 
-fn works_in(daemon: Option<&DaemonWindow>, copy: &FolderCopy) -> bool {
-    daemon.is_some_and(|w| copy.chats.iter().any(|chat| is_of(w, chat.node_id)))
+fn works_in(
+    daemon: Option<&DaemonWindow>,
+    copy: &FolderCopy,
+    counts: fn(&DaemonWindow, NodeId) -> bool,
+) -> bool {
+    daemon.is_some_and(|w| copy.chats.iter().any(|chat| counts(w, chat.node_id)))
 }
 
-pub(super) fn is_of(w: &DaemonWindow, chat: NodeId) -> bool {
-    [w.head, w.own_head, w.line as NodeId].contains(&chat)
+fn is_shown(w: &DaemonWindow, chat: NodeId) -> bool {
+    [w.head, w.line as NodeId].contains(&chat)
 }
 
-struct Named(HashMap<NodeId, Who>);
+pub(super) fn is_shown_or_own_line(w: &DaemonWindow, chat: NodeId) -> bool {
+    is_shown(w, chat) || w.own_head == chat
+}
+
+pub(super) struct Named(HashMap<NodeId, Who>);
 
 impl Named {
-    fn of(model: &Model, windows: &[Win]) -> Self {
+    pub(super) fn of(model: &Model, windows: &[Win]) -> Self {
         let named = |chat: &CopyChat| {
             let id = chat.node_id;
             let head = match model.worker(chat) {
@@ -43,11 +51,15 @@ impl Named {
         Named(workers.filter_map(named).collect())
     }
 
-    fn row(&self, copy: &FolderCopy, daemon: Option<&DaemonWindow>) -> CopyRow {
+    pub(super) fn who(&self, chat: NodeId) -> Option<&Who> {
+        self.0.get(&chat)
+    }
+
+    fn row(&self, copy: &FolderCopy, daemon: Option<&DaemonWindow>, open: &[String]) -> CopyRow {
         let mut workers: Vec<(&CopyChat, Who)> = (copy.chats.iter())
             .filter_map(|chat| {
                 let here = daemon
-                    .is_some_and(|w| is_of(w, chat.node_id))
+                    .is_some_and(|w| is_shown(w, chat.node_id))
                     .then_some(Who::ThisChat);
                 Some((chat, here.or_else(|| self.0.get(&chat.node_id).cloned())?))
             })
@@ -59,6 +71,8 @@ impl Named {
             chats.push(Who::Gone);
         }
         CopyRow {
+            path: copy.path.clone().into(),
+            shown: open.contains(&copy.path),
             branch: branch_of(copy).into(),
             chats,
             works_now: copy.chats.iter().any(|chat| chat.works_now),
@@ -71,7 +85,7 @@ impl Named {
         same: &SameFile,
         daemon: Option<&DaemonWindow>,
     ) -> Option<(NodeId, SharedString)> {
-        let other = |id: &&NodeId| daemon.is_none_or(|w| ![w.head, w.own_head].contains(id));
+        let other = |id: &&NodeId| daemon.is_none_or(|w| !is_shown(w, **id));
         let mut known = (same.workers.iter().filter(other)).filter_map(|id| self.0.get(id));
         known.find_map(|who| match who {
             Who::Chat { id, name } => Some((*id, name.clone())),
@@ -87,6 +101,7 @@ pub(super) fn show(model: &Model, d: &mut Derived) {
     let named = Named::of(model, &d.scene.windows);
     let folder: SharedString =
         plain_line(&model.only_repo_or_workspace_name().unwrap_or_default()).into();
+    let open = model.open_copy_cards();
     for w in &mut d.scene.windows {
         let daemon = d.daemon_window.get(&w.id);
         let Body::Thread { items, composer } = &mut w.body else {
@@ -104,8 +119,9 @@ pub(super) fn show(model: &Model, d: &mut Derived) {
         let Composer::Full { copies, .. } = composer else {
             continue;
         };
-        let (mut own, others): (Vec<&FolderCopy>, Vec<_>) =
-            model.copies().partition(|copy| works_in(daemon, copy));
+        let (mut own, others): (Vec<&FolderCopy>, Vec<_>) = model
+            .copies()
+            .partition(|copy| works_in(daemon, copy, is_shown));
         if own.is_empty() {
             continue;
         }
@@ -114,7 +130,10 @@ pub(super) fn show(model: &Model, d: &mut Derived) {
         *copies = Some(Rc::new(Copies {
             folder: folder.clone(),
             own: names.join(", ").into(),
-            rows: own.iter().map(|copy| named.row(copy, daemon)).collect(),
+            rows: own
+                .iter()
+                .map(|copy| named.row(copy, daemon, &open))
+                .collect(),
         }));
     }
 }
@@ -125,7 +144,10 @@ pub(super) fn same_file_lines_by_reply(
     shown: &[&Node],
 ) -> Vec<(NodeId, Item)> {
     let (mut lines, mut told) = (vec![], vec![]);
-    for own in model.copies().filter(|copy| works_in(daemon, copy)) {
+    let in_window = |copy: &&FolderCopy| works_in(daemon, copy, is_shown_or_own_line);
+    let mut own_shown_first: Vec<&FolderCopy> = model.copies().filter(in_window).collect();
+    own_shown_first.sort_by_key(|copy| !works_in(daemon, copy, is_shown));
+    for own in own_shown_first {
         for other in model.copies().filter(|copy| copy.path != own.path) {
             if told.contains(&(&other.path, &own.path)) {
                 continue;

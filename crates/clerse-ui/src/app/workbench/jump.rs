@@ -79,6 +79,7 @@ impl Workbench {
             l.model.select(Some(win as clerse_protocol::NodeId));
             l.dirty = true;
         }
+        self.view_goes_to(win);
         self.flash_window(FlashAt::Window(win), WINDOW_FLASH_MS, cx);
         cx.notify();
     }
@@ -113,9 +114,13 @@ impl Workbench {
             l.dirty = true;
             return true;
         }
+        self.go_to_card(v, cx);
+        true
+    }
+
+    pub(crate) fn go_to_card(&mut self, v: ViewId, cx: &mut Context<Self>) {
         let at = FlashAt::Window(crate::viewer::view_win(v));
         self.flash_with(at, FLASH_MS, true, cx);
-        true
     }
 
     fn pan_to_window(&mut self, win: WinId, cx: &mut Context<Self>) {

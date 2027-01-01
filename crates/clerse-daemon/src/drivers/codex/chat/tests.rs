@@ -1390,6 +1390,24 @@ fn a_message_is_its_images_and_one_text() {
     assert_eq!(input(&theirs, &none), expected, "nothing is added");
 }
 
+#[test]
+fn a_message_of_only_an_image_has_no_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let image = AttachmentInput {
+        kind: AttachmentKind::Image,
+        name: "i".into(),
+        media_type: Some("image/png".into()),
+        data: "aGk=".into(),
+    };
+    let prompt = Prompt {
+        text: PromptText::own(""),
+        attachments: vec![image],
+    };
+    let images = Images::write(dir.path(), &prompt.attachments).unwrap();
+    let path = images.paths()[0].clone();
+    assert_eq!(input(&prompt, &images), [Input::LocalImage { path }]);
+}
+
 #[tokio::test]
 async fn a_signed_out_codex_says_which_command_helps() {
     let failure = Failure {

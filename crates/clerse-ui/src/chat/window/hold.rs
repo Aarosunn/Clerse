@@ -129,7 +129,8 @@ impl ThreadWindow {
     }
 
     pub(super) fn swap_win(&mut self, new: &Win) {
-        if (streaming(&new.body) && !streaming(&self.win.body)) || sent(&self.win.body, &new.body) {
+        let begins = streaming(&new.body) && !streaming(&self.win.body);
+        if (begins || sent(&self.win.body, &new.body)) && !self.an_agent_asks(new) {
             self.follow_tail = true;
         }
         let asks = asked(&new.body);
@@ -143,6 +144,7 @@ impl ThreadWindow {
         } else if !asks_first(&self.win) && asks_first(new) {
             self.cleared = Some(self.clock());
         }
+        self.note_new_changes(new);
         self.win = Rc::new(new.clone());
     }
 

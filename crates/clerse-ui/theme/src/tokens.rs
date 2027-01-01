@@ -545,6 +545,7 @@ pub struct AgentColours {
     pub send_hover: u32,
     pub section_a: u32,
     pub section_line: u32,
+    pub talk: u32,
 }
 pub const CLAUDE_COLOURS: AgentColours = AgentColours {
     bar: BRICK,
@@ -556,6 +557,7 @@ pub const CLAUDE_COLOURS: AgentColours = AgentColours {
     send_hover: SEND_HOVER,
     section_a: SECTION_BOX_A,
     section_line: SECTION_LINE,
+    talk: 0x332724,
 };
 pub const CODEX_COLOURS: AgentColours = AgentColours {
     bar: 0x5350B4,
@@ -567,6 +569,7 @@ pub const CODEX_COLOURS: AgentColours = AgentColours {
     send_hover: 0xFFFFFF,
     section_a: 0x1E1A2C42,
     section_line: 0x2E2B52,
+    talk: 0x282934,
 };
 pub const ANTIGRAVITY_COLOURS: AgentColours = AgentColours {
     bar: 0x3B78D8,
@@ -578,6 +581,7 @@ pub const ANTIGRAVITY_COLOURS: AgentColours = AgentColours {
     send_hover: 0x4784E6,
     section_a: 0x1A213042,
     section_line: 0x253B61,
+    talk: 0x252A34,
 };
 
 pub const MARK_CODEX: [u32; 6] = [0xDCD6FF, 0x8F8AF2, 0x5552E2, 0x8C9CF4, 0x4A4FE6, 0x2A26C8];

@@ -241,3 +241,98 @@ fn a_folded_branch_shown_in_the_chat_does_not_hide_what_ran_before_the_clear() {
     );
     assert_eq!(thread(&d, 1), ["text 3", "reply", "text 5", "reply", "r"]);
 }
+
+fn sent_again(mut n: Node, of: NodeId) -> Node {
+    n.content.resend_of = Some(of);
+    n
+}
+
+fn replaced(mut n: Node) -> Node {
+    n.content.replaced = true;
+    n
+}
+
+#[test]
+fn a_command_goes_on_in_its_list_when_its_message_is_sent_again() {
+    let in_the_chat = vec![
+        said(1, None, 0),
+        said(2, Some(1), 0),
+        replaced(said(3, Some(2), 0)),
+        said(4, Some(3), 0),
+        sent_again(said(5, Some(2), 0), 3),
+        said(6, Some(5), 0),
+    ];
+    let first_message = vec![
+        replaced(said(1, None, 0)),
+        said(4, Some(1), 0),
+        sent_again(said(5, None, 0), 1),
+        said(6, Some(5), 0),
+    ];
+    let on_a_branch = vec![
+        said(1, None, 0),
+        said(2, Some(1), 0),
+        replaced(heads_branch(said(3, Some(2), 0))),
+        said(4, Some(3), 0),
+        sent_again(said(5, Some(2), 0), 3),
+        said(6, Some(5), 0),
+    ];
+    for (nodes, owner) in [(in_the_chat, 1), (first_message, 1), (on_a_branch, 3)] {
+        let mut m = holding(nodes);
+        runs_shell(&mut m, 20, 4, ShellStatus::Running);
+        runs_shell(&mut m, 21, 4, ShellStatus::Done);
+        runs_shell(&mut m, 22, 6, ShellStatus::Done);
+        let d = run(&m, &UiState::default());
+        let lists: Vec<_> = (d.sides.iter())
+            .map(|(k, l)| (*k, l.iter().map(|e| e.id).collect::<Vec<_>>()))
+            .collect();
+        let key = SideKey {
+            kind: SHELLS,
+            owner,
+        };
+        assert_eq!(lists, [(key, vec![20, 22])], "21 ended with its reply gone");
+    }
+}
+
+#[test]
+fn an_open_command_keeps_its_window_when_its_message_is_sent_again() {
+    let mut m = holding(vec![
+        replaced(said(1, None, 0)),
+        said(2, Some(1), 0),
+        sent_again(said(3, None, 0), 1),
+        said(4, Some(3), 0),
+    ]);
+    let (kind, owner) = (SHELLS, 1);
+    let key = SideKey { kind, owner };
+    let mut ui = UiState::default();
+    ui.sides.open(key, 20);
+    for status in [ShellStatus::Running, ShellStatus::Stopped] {
+        runs_shell(&mut m, 20, 2, status);
+        assert_eq!(tabs(&run(&m, &ui), SHELLS), [20], "{status:?}");
+    }
+    ui.sides.close(key);
+    assert_eq!(listed(&run(&m, &ui), SHELLS, 1), [0i64; 0]);
+}
+
+#[test]
+fn a_branch_in_the_place_of_the_whole_chat_does_not_hide_its_command() {
+    let mut branch = heads_branch(said(5, None, 0));
+    branch.content.docked = true;
+    branch.content.branch_of = Some(3);
+    let mut m = holding(vec![
+        replaced(said(1, None, 0)),
+        said(2, Some(1), 0),
+        sent_again(said(3, None, 0), 1),
+        said(4, Some(3), 0),
+        branch,
+        said(6, Some(5), 0),
+    ]);
+    runs_shell(&mut m, 20, 2, ShellStatus::Running);
+    let (kind, owner) = (SHELLS, 1);
+    let mut ui = UiState::default();
+    ui.sides.open(SideKey { kind, owner }, 20);
+    ui.dock_pick.insert(1, 5);
+    let d = run(&m, &ui);
+    assert_eq!(thread(&d, 1), ["text 5", "reply"], "the branch is shown");
+    assert_eq!(listed(&d, SHELLS, 1), [20]);
+    assert_eq!(tabs(&d, SHELLS), [20]);
+}

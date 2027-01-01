@@ -711,9 +711,9 @@ impl Workbench {
                 }
             }
             CopiesHit::Dismiss => self.ui_action(UiAction::Close, window, cx),
-            CopiesHit::Chat(chat) => {
+            CopiesHit::Changes(path) => {
                 self.ui_action(UiAction::Close, window, cx);
-                self.go_to_worker(chat, cx);
+                self.open_copy(win, &path, cx);
             }
         }
     }
@@ -732,9 +732,17 @@ impl Workbench {
 
     pub(crate) fn go_to_worker(&mut self, chat: NodeId, cx: &mut Context<Self>) {
         let win = chat as WinId;
+        if let Some(l) = self.live_mut()
+            && l.ui.reveal(&l.docks, chat)
+        {
+            l.model.status.clear();
+        }
         match self.scene.windows.iter().any(|w| w.id == win) {
             true => self.go_to_window(win, cx),
-            false => self.send_from_model(cx, |m| m.go_to_worker(chat)),
+            false => {
+                self.send_from_model(cx, |m| m.go_to_worker(chat));
+                self.view_goes_to(win);
+            }
         }
     }
 

@@ -65,9 +65,72 @@ impl Workbench {
         }
     }
 
-    pub(crate) fn middle_pressed(&mut self, e: &MouseDownEvent, cx: &mut Context<Self>) {
+    pub(super) fn pressed(
+        &mut self,
+        button: MouseButton,
+        at: Point<Pixels>,
+        held: gpui::Modifiers,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.press_begins(button, at, held, w, cx);
+        if button == MouseButton::Middle {
+            self.middle_pressed(at, cx);
+        }
+    }
+
+    pub(super) fn press_begins(
+        &mut self,
+        button: MouseButton,
+        at: Point<Pixels>,
+        held: gpui::Modifiers,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.on_canvas() {
+            self.cancel_hold();
+            self.space_held = false;
+        }
+        self.suppress_head_click = false;
+        if let Some(l) = self.live_mut() {
+            l.guard.clicked();
+        }
+        if button == MouseButton::Left {
+            self.carry_home(cx);
+            if self.end_hold() != HoldEnd::None {
+                cx.notify();
+            }
+        }
+        let in_name = (self.renaming.as_ref()).map(|f| self.in_rename_box(&f.input, at, w, cx));
+        if in_name == Some(false) {
+            self.save_rename(w, cx);
+        }
+        let about = self.about_edit.as_ref();
+        if about.is_some_and(|f| !f.editor.read(cx).on_screen(w).contains(&at)) {
+            w.focus(&self.focus, cx);
+        }
+        let pans = button == MouseButton::Left
+            && (held.shift || self.space_held)
+            && self.on_canvas()
+            && self.pan_zone(at, w)
+            && !self.input.read(cx).on_screen(w).contains(&at)
+            && !self.path_input.read(cx).on_screen(w).contains(&at)
+            && !(self.renaming.as_ref()).is_some_and(|f| self.in_rename_box(&f.input, at, w, cx))
+            && !self.in_note_editor(at, w, cx)
+            && !(self.about_edit.as_ref())
+                .is_some_and(|f| f.editor.read(cx).on_screen(w).contains(&at));
+        if pans {
+            self.key_pan.cancel();
+            self.drag = Some(at);
+            self.grabbed = true;
+            cx.stop_propagation();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn middle_pressed(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.key_pan.cancel();
-        self.mid_drag = Some(e.position);
+        self.mid_drag = Some(at);
         cx.notify();
     }
 

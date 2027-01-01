@@ -930,3 +930,25 @@ fn an_added_repo_still_asks_when_its_canvas_is_opened_again() {
     canvas_opened_again_with_the_list_first(&mut m, with(&["/tmp/a"]));
     assert!(m.folder_card(|_| true).is_none(), "it left meanwhile");
 }
+
+fn a_helper_asks() -> Model {
+    let mut m = model();
+    let agent = json!({"id": 1, "project_id": 1, "chat_id": 1, "parent_node_id": 2,
+        "tool_call_id": "t", "description": "d", "status": "running", "asks_folder": true,
+        "started_at": 1});
+    let agent = serde_json::from_value(agent).unwrap();
+    m.apply(Event::AgentUpdated { agent });
+    assert_eq!(m.folder_request(0), Some(get()));
+    m
+}
+
+#[test]
+fn a_helpers_question_lost_with_the_connection_is_read_again() {
+    let mut m = a_helper_asks();
+    m.on_lost(1, &get());
+    m.on_closed("socket closed");
+    assert!(m.on_connected().contains(&get()));
+    assert_eq!(refuse(&mut m, &send(4, "go")), [], "it is being read");
+    m.on_response(&get(), Ok(record()));
+    assert_eq!(m.folder_card(|n| n == 2).unwrap().2, FolderWait::Agent);
+}

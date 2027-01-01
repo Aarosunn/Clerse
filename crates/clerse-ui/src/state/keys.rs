@@ -38,6 +38,7 @@ macro_rules! view_beside_menu {
             folders: (&$model.folders).into(),
             questions_wait: $model.questions_wait,
             figures: $model.figures,
+            agent_talk: $model.agent_talk,
             agent_settings: Cow::Borrowed(&$model.agent_settings),
             not_linked: Cow::Borrowed(&$model.not_linked),
             on_timeout: $model.on_timeout.as_deref().map(Cow::Borrowed),

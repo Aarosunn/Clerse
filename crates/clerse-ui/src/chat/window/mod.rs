@@ -77,6 +77,7 @@ pub(crate) fn shows_enough(seen: f32, len: f32, room: f32, spare: f32) -> bool {
 #[derive(Clone, Debug, PartialEq)]
 pub enum WinEvent {
     Select(WinId),
+    Press(MouseButton, gpui::Point<gpui::Pixels>, gpui::Modifiers),
     Type(WinId),
     Row(WinId, RowId, RowHit),
     Park(WinId),
@@ -122,6 +123,7 @@ pub enum WinEvent {
     TurnNote(WinId),
     ReplaceImage(WinId),
     FigureBtw(WinId),
+    AddCopy(WinId),
     DropFiles(WinId, Vec<std::path::PathBuf>),
     PermReplyBack(WinId),
     PermReplySend(WinId),
@@ -214,10 +216,13 @@ pub struct ThreadWindow {
     pub queue_stays: bool,
     tray: waits::Tray,
     missed: later::Missed,
+    pub(crate) talk: talk::Talk,
     pub(crate) senders: HashMap<clerse_protocol::NodeId, crate::canvas::scene::Sender>,
     pub(crate) on_event: EventHandler,
     pub scroll: ScrollHandle,
     stops: ui::Stops,
+    file_lit: Option<f64>,
+    new_changes: Option<f64>,
     bars: bar::Bars,
     pub(crate) plan_open: bool,
     pub follow_tail: bool,
@@ -267,6 +272,7 @@ pub struct ThreadWindow {
     pub pulled: Option<usize>,
     drawn_at: Rc<RefCell<HashMap<RowId, Bounds<Pixels>>>>,
     cards_at: Rc<RefCell<HashMap<RowId, Bounds<Pixels>>>>,
+    covered: RefCell<Vec<cover::Cover>>,
     pub flash: Option<usize>,
     pub muted: bool,
     lit: Option<(f64, u64)>,
@@ -351,6 +357,7 @@ impl ThreadWindow {
         let slack = if up { px(0.) } else { self.follow_slack() };
         self.follow_tail = near_end(y, max, slack);
         self.card_first = false;
+        self.reads_up(up);
     }
     pub(crate) fn keep_place(&mut self) {
         self.follow_tail = false;
@@ -369,6 +376,7 @@ impl ThreadWindow {
         shown.then(|| items.iter().position(is_card)).flatten()
     }
     pub fn scroll_to_item(&mut self, i: usize) {
+        self.show_in_talk(i);
         self.follow_tail = false;
         self.scroll_to.set(Some(i));
     }
@@ -466,9 +474,12 @@ impl ThreadWindow {
             queue_stays: false,
             tray: Default::default(),
             missed: Default::default(),
+            talk: Default::default(),
             senders: Default::default(),
             on_event,
             stops: ui::Stops::new(&scroll),
+            file_lit: None,
+            new_changes: None,
             scroll,
             bars: Default::default(),
             plan_open: false,
@@ -514,6 +525,7 @@ impl ThreadWindow {
             pulled: None,
             drawn_at: Default::default(),
             cards_at: Default::default(),
+            covered: Default::default(),
             flash: None,
             muted: false,
             lit: None,
@@ -536,7 +548,7 @@ impl ThreadWindow {
 
     pub(crate) fn card_shows(&self, row: RowId) -> Option<Bounds<Pixels>> {
         let card = *self.cards_at.borrow().get(&row)?;
-        let body = self.scroll.bounds();
+        let body = self.in_sight(row);
         let seen = card.intersect(&body);
         let [len, seen_len, room] =
             [card, seen, body].map(|b: Bounds<Pixels>| f32::from(b.size.height));
@@ -600,6 +612,13 @@ impl ThreadWindow {
             .collect();
         self.revealed = self.reveals.step(&replies, now);
         self.reveals.moving()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn card_in_list(&self, i: usize) -> Option<(f32, f32)> {
+        let card = *self.cards_at.borrow().get(&self.row(i))?;
+        let top = f32::from(card.top() - self.scroll.bounds().top());
+        Some((top, card.size.height.into()))
     }
 
     #[cfg(test)]
@@ -900,6 +919,8 @@ mod bar;
 mod blocks;
 mod body;
 mod card;
+mod copy_card;
+mod cover;
 mod draw;
 mod heights;
 mod hold;
@@ -913,6 +934,7 @@ mod page_rows;
 mod picture;
 mod rows;
 mod side;
+mod talk;
 mod waits;
 pub(crate) use rows::row_ids;
 pub use rows::{RowId, RowKind};
@@ -921,6 +943,8 @@ pub use about::{ABOUT_CONTEXT, about_field};
 pub use actions::{HoverPart, message_field};
 pub use draw::PillClick;
 pub use later::Later;
+pub use talk::AgentTalk;
+pub(crate) use talk::KeptTalk;
 pub use waits::{Waits, WaitsFrom};
 
 #[cfg(test)]

@@ -701,6 +701,15 @@ fn block(
         let marker_room = if first { cx.marker_room } else { 0. };
         return lit(words, cx, marker_room);
     }
+    if let Block::List {
+        ordered,
+        start,
+        items,
+    } = b
+        && trail.as_ref().is_some_and(|t| t.goes_into(b))
+    {
+        return list(*ordered, *start, items, cx, fade, path, trail).into_any_element();
+    }
     let el = block_of(b, cx, fade, first, path);
     match trail {
         None => el,
@@ -755,7 +764,7 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
             ordered,
             start,
             items,
-        } => list(*ordered, *start, items, cx, fade, path).into_any_element(),
+        } => list(*ordered, *start, items, cx, fade, path, None).into_any_element(),
         Block::CodeBlock { lang, text } => {
             let code = code_block(lang.as_deref(), text, cx, path, cx.next_light());
             match (cx.figures).filter(|_| is_figure(lang.as_deref())) {
@@ -839,6 +848,7 @@ fn list(
     cx: Ctx,
     fade: Option<Fade>,
     path: &str,
+    mut trail: Option<Trail>,
 ) -> Div {
     let lh = cx.size * cx.line;
     let end = start.saturating_add(items.len() as u64);
@@ -853,7 +863,7 @@ fn list(
         .flex()
         .flex_col()
         .gap(u(cx.size * cx.measures.item_gap))
-        .children(items.iter().enumerate().map(|(i, it)| {
+        .children(items.iter().enumerate().map(move |(i, it)| {
             let after = || items[i + 1..].iter().map(|i| text_bytes(&i.blocks)).sum();
             let fade = fade.and_then(|f| f.before(after()));
             let mark = || {
@@ -899,7 +909,9 @@ fn list(
                 lit_above: LIT_ABOVE_IN_LIST,
                 ..cx.at_end(i + 1 == items.len())
             };
-            let words = blocks(&it.blocks, cx, fade, &format!("{path}.{i}"))
+            let trail = trail.take_if(|_| i + 1 == items.len());
+            let (path, bs) = (format!("{path}.{i}"), (it.blocks.len(), it.blocks.iter()));
+            let words = blocks_gap(bs, cx, fade, &path, trail, &|_, _, draw| draw(cx.lights))
                 .gap(u(cx.size * cx.measures.in_item_gap));
             div()
                 .w_full()

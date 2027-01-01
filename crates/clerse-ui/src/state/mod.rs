@@ -452,6 +452,7 @@ pub struct Model {
     erasing: erase::Erasing,
     repos: repos::Repos,
     copies: copies::Copies,
+    copy_cards: copy_cards::CopyCards,
     shown_edits_out: Vec<(NodeId, String)>,
     pub(crate) shown_edits_back: Vec<(NodeId, String)>,
     cwd: String,
@@ -492,6 +493,7 @@ pub struct Model {
     pub(crate) went_on: Vec<(NodeId, Message)>,
     pub questions_wait: Option<bool>,
     pub figures: Option<bool>,
+    pub agent_talk: Option<crate::chat::window::AgentTalk>,
     agent_settings: menu_live::AgentSettings,
     pub on_timeout: Option<String>,
     pub accounts: Vec<Account>,
@@ -507,12 +509,15 @@ const QUESTIONS_WAIT: &str = "questions_wait";
 
 const FIGURES: &str = "figures";
 
-const MENU_SETTINGS: [&str; 5] = [
+pub(crate) const AGENT_TALK: &str = "agent_talk";
+
+const MENU_SETTINGS: [&str; 6] = [
     "permission_timeout_secs",
     "model",
     ON_TIMEOUT,
     QUESTIONS_WAIT,
     FIGURES,
+    AGENT_TALK,
 ];
 
 impl Model {
@@ -653,6 +658,7 @@ impl Model {
             erasing: Default::default(),
             repos: Default::default(),
             copies: Default::default(),
+            copy_cards: Default::default(),
             shown_edits_out: vec![],
             shown_edits_back: vec![],
             menu: MenuState::default(),
@@ -684,6 +690,7 @@ impl Model {
             went_on: vec![],
             questions_wait: None,
             figures: None,
+            agent_talk: None,
             agent_settings: Default::default(),
             on_timeout: None,
             accounts: vec![],
@@ -1060,6 +1067,7 @@ mod chats;
 pub(crate) use chats::ADD_VIEWS_WINDOW;
 pub(crate) mod coming;
 mod copies;
+pub(crate) mod copy_cards;
 pub(crate) use copies::Worker;
 mod daemon;
 pub(crate) mod docked_turns;

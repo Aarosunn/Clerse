@@ -56,13 +56,12 @@ impl Workbench {
             return;
         }
         self.leave_box(window, cx);
-        self.leave_see_all();
         self.with_live(window, cx, |l| {
             let win = chat as WinId;
             let node = crate::btw::pick_node(&l.model.nodes, &l.win_of_node, l.model.selected, win);
             l.model.go_into(node.unwrap_or(chat));
         });
-        self.goes_to = Some(chat as WinId);
+        self.view_goes_to(chat as WinId);
         cx.notify();
     }
 
@@ -380,7 +379,7 @@ impl Workbench {
 
     pub(crate) fn follow_tail(&mut self, w: WinId, cx: &mut Context<Self>) {
         if let Some(e) = self.windows.get(&w) {
-            e.update(cx, |t, _| t.follow_tail = true);
+            e.update(cx, |t, _| t.follow_turn());
         }
     }
 
@@ -628,6 +627,7 @@ impl Workbench {
                 self.pick_view(id, cx);
                 self.click_window(id, None, cx);
             }
+            WinEvent::Press(button, at, held) => self.pressed(button, at, held, window, cx),
             WinEvent::Type(id) => self.type_in(id, window, cx),
             WinEvent::Row(id, row, hit) => self.row_event(id, row, hit, window, cx),
             WinEvent::Park(id) => self.fold(Some(id), window, cx),
@@ -705,6 +705,10 @@ impl Workbench {
             WinEvent::NoteMade(win) => self.note_made(win, window, cx),
             WinEvent::NoteBlurred(win) => self.note_blurred(win, cx),
             WinEvent::TurnNote(win) => self.turn_note(win, window, cx),
+            WinEvent::AddCopy(win) => self.send_from_model(cx, |m| {
+                let view = crate::viewer::view_of_win(win);
+                view.map_or_default(|view| m.add_copy(view))
+            }),
             WinEvent::FigureBtw(win) => {
                 self.open_btw_on(win, window, cx);
             }
@@ -883,8 +887,12 @@ impl Workbench {
             return;
         };
         let text = shown(&text).into_owned();
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-        l.model.status = "message copied".into();
+        l.model.status = if text.is_empty() {
+            "this message has no text to copy".into()
+        } else {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            "message copied".into()
+        };
         l.dirty = true;
         cx.notify();
     }

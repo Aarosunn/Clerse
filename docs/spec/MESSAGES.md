@@ -206,7 +206,7 @@ All `global`, `null` = default, checked by `settings.set`.
 | The note when a command in the background is done | built |
 | The note to two chats that edit the same folder | built |
 | Which chat works in which copy, and which files two of them change (`copy.list`, `copies_updated`) | built |
-| The diff of a copy, and the merge that deletes it (`copy.diff`, `copy.merge`) | built; the app does not show it yet |
+| The diff of a copy, and the merge that deletes it (`copy.diff`, `copy.merge`) | built; in the app a row of the list of copies opens a card with the diff, and the button under it merges |
 | The notes about a helper or command that says nothing, and `quiet_since` | built; the app says "No sign for 20 minutes" at the helper or command, with a Stop |
 | The word above a reply that a note about a helper started ("Helper Tests is done") | built; the app reads it from the note's own text, a text it does not know is "A note from Clerse" |
 | Schedules: once, repeating and when a limit resets (`schedule.*`) | built; the app does not show them yet |

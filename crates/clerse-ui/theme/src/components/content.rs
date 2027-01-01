@@ -455,7 +455,7 @@ pub fn bubble_fit(
     bubble_box(content, size, mark, agent).max_w(gpui::relative(BUBBLE_MAX))
 }
 
-fn bubble_box(
+pub(super) fn bubble_box(
     content: impl IntoElement,
     size: f32,
     mark: Option<MessageMark>,
@@ -486,7 +486,7 @@ pub fn sent_files(files: impl IntoIterator<Item = AnyElement>) -> Div {
         .children(files)
 }
 
-pub fn around_open_text(files: Div, panel: impl IntoElement, words: AnyElement) -> Div {
+pub fn around_open_text(files: Div, panel: impl IntoElement, words: Option<AnyElement>) -> Div {
     let at_the_right = |part: Div| part.col_start(2).min_w_0();
     div()
         .grid()
@@ -497,10 +497,10 @@ pub fn around_open_text(files: Div, panel: impl IntoElement, words: AnyElement) 
                 .col_start(1)
                 .col_end(3)
                 .min_w_0()
-                .mb(u(8.))
+                .when(words.is_some(), |d| d.mb(u(8.)))
                 .child(panel),
         )
-        .child(at_the_right(div().child(words)))
+        .children(words.map(|words| at_the_right(div().child(words))))
 }
 
 pub fn sent_file(name: SharedString, glyph: Icon, agent: AgentLook) -> Div {

@@ -118,6 +118,7 @@ impl Workbench {
         self.settle_coming(cx);
         self.place_new_view(cx);
         self.place_arrived();
+        self.read_open_copies(cx);
         self.return_refused_asks(cx);
         self.change_figures();
         self.say_clear_refused(cx);
@@ -342,6 +343,7 @@ impl Workbench {
         l.node_of_item = d.node_of_item;
         l.win_of_node = d.win_of_node;
         l.request_of_item = d.request_of_item;
+        l.helper_cards = d.helper_cards;
         let drawn = l.request_of_item.values().map(String::as_str).collect();
         if l.model.cards_drawn(&drawn) {
             l.dirty = true;
@@ -351,6 +353,7 @@ impl Workbench {
         l.sync_guard();
         l.title_key = d.title_key;
         l.daemon_window = d.daemon_window;
+        l.section_of_copy_card = d.section_of_copy_card;
         l.docks = d.docks;
         l.counters_of = d.counters_of;
         l.folded = d.folded;
@@ -742,6 +745,7 @@ impl Workbench {
             Source::Fixture { turn_times, .. } => turn_times.clone(),
         };
         let draws_figures = self.draws_figures();
+        let agent_talk = self.agent_talk();
         let behind_hub = !self.on_canvas();
         let figures_out =
             Rc::new((self.live_ref()).map_or_default(|l| crate::figures::out(&l.model)));
@@ -876,9 +880,11 @@ impl Workbench {
             let waits = self.waits_in(id);
             let later = self.later_in(id, cx);
             let senders = self.senders_in(&v.win.body);
+            let in_the_middle = self.in_the_middle(id);
             let queue_slide = self.queue_slide.get(&line).copied().unwrap_or(0);
             let on = on_event.clone();
             let pictures = self.pictures.clone();
+            let kept_talk = self.kept_talk.clone();
             let drawn_files = (self.live_ref()).map(|l| l.model.docked_files.drawn.clone());
             let stood =
                 (v.win.side.key().filter(|_| !self.windows.contains_key(&id))).is_some_and(|k| {
@@ -895,6 +901,7 @@ impl Workbench {
                         t.pictures = Some(pictures);
                         t.drawn_files = drawn_files.unwrap_or_default();
                         t.tab_row = tab_row;
+                        t.talk.kept = kept_talk;
                         if stood {
                             t.stand();
                         }
@@ -943,6 +950,9 @@ impl Workbench {
                 let mut changed = t.apply(v, selected, cursor);
                 changed |= t.figures.borrow_mut().set_out(&figures_out);
                 changed |= std::mem::replace(&mut t.draws_figures, draws_figures) != draws_figures;
+                changed |= std::mem::replace(&mut t.talk.how, agent_talk) != agent_talk;
+                changed |=
+                    std::mem::replace(&mut t.talk.in_the_middle, in_the_middle) != in_the_middle;
                 changed |= std::mem::replace(&mut t.behind_hub, behind_hub) != behind_hub;
                 let muted = selected && self.scene.views_lit;
                 if t.muted != muted {

@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::Model;
 use crate::canvas::scene::Sender;
-use crate::derive::{KeptThreads, name_of_window, tip_line, title_of};
+use crate::derive::{KeptThreads, agent_look, name_of_window, tip_line, title_of};
 
 #[derive(Debug, Default)]
 pub(crate) struct Inboxes {
@@ -219,13 +219,21 @@ impl Model {
                 _ => Sender::Unknown,
             };
         };
+        let map = KeptThreads::of(&self.threads, &self.nodes);
+        let thread = map.list.iter().find(|t| t.head == id);
+        let tip = thread.and_then(|t| self.nodes.get(*t.nodes.last()?));
+        let account = tip.unwrap_or(head).account_id;
+        let agent = agent_look(self.cli_of(account).0);
         let name = head.content.title.clone().unwrap_or_else(|| {
-            let map = KeptThreads::of(&self.threads, &self.nodes);
-            let thread = map.list.iter().find(|t| t.head == id);
             thread.map_or_else(|| title_of(&head.content.text), |t| name_of_window(self, t))
         });
         let project = head.project_id;
-        Sender::Chat { id, project, name }
+        Sender::Chat {
+            id,
+            project,
+            name,
+            agent,
+        }
     }
 
     pub(crate) fn senders_request(&mut self) -> Vec<Call> {

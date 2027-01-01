@@ -41,10 +41,12 @@ fn other(id: i64, name: &str) -> Who {
 
 fn row(branch: &str, chats: Vec<Who>, files: Option<u32>) -> CopyRow {
     CopyRow {
+        path: format!("/{branch}").into(),
         branch: branch.to_owned().into(),
         chats,
         works_now: false,
         files,
+        shown: false,
     }
 }
 
@@ -183,7 +185,7 @@ fn a_row_is_one_height_and_both_its_parts_stand_in_its_middle(cx: &mut TestAppCo
     );
     assert_eq!([w, h], [348., 52.]);
     let files = box_of(cx, "copy-files: 128 files");
-    assert_eq!(files[0] + files[2], x + w - 10.);
+    assert_eq!(files[0] + files[2], x + w - 31.);
     assert_eq!(files[1] + files[3] / 2., y + 26.);
     let dot = box_of(cx, "copy-works-now");
     assert_eq!([dot[2], dot[3]], [6., 6.]);
@@ -202,13 +204,31 @@ fn only_the_row_of_another_chat_that_is_there_leads_somewhere(cx: &mut TestAppCo
     let rows = vec![
         row("mine", vec![Who::ThisChat], Some(3)),
         row("old", vec![Who::Gone], None),
-        row("hers", vec![other(7, "Settings page")], Some(0)),
+        row("none", vec![other(7, "Settings page")], Some(0)),
     ];
     let (page, cx) = show(copies("mine", rows), true, cx);
-    assert_eq!(click(&page, cx, "copy-row: mine"), []);
-    assert_eq!(click(&page, cx, "copy-row: old"), []);
-    assert_eq!(click(&page, cx, "copy-row: hers"), [CopiesHit::Chat(7)]);
+    let opens = |path: &str| [CopiesHit::Changes(path.to_owned().into())];
+    assert_eq!(click(&page, cx, "copy-row: mine"), opens("/mine"));
+    assert_eq!(click(&page, cx, "copy-row: old"), opens("/old"));
+    assert_eq!(click(&page, cx, "copy-row: none"), []);
     assert_eq!(click(&page, cx, "copy-pill"), [CopiesHit::Dismiss]);
+}
+
+#[gpui::test]
+fn a_row_ends_with_an_arrow_and_its_place_stays_without_changes(cx: &mut TestAppContext) {
+    let rows = vec![
+        row("a", vec![Who::ThisChat], Some(3)),
+        row("b", vec![Who::ThisChat], Some(0)),
+    ];
+    let (_, cx) = show(copies("a", rows), true, cx);
+    let [x, _, w, _] = box_of(cx, "copy-row: a");
+    let arrow = box_of(cx, "copy-arrow");
+    assert_eq!([arrow[0] + arrow[2], arrow[2]], [x + w - 10., 13.]);
+    let ends = ["copy-files: 3 files", "copy-files: no changes yet"].map(|name| {
+        let [x, _, w, _] = box_of(cx, name);
+        x + w
+    });
+    assert_eq!(ends, [arrow[0] - 8.; 2]);
 }
 
 #[gpui::test]
@@ -222,5 +242,8 @@ fn more_copies_than_fit_are_reached_by_scrolling(cx: &mut TestAppContext) {
         ..Default::default()
     });
     cx.run_until_parked();
-    assert_eq!(click(&page, cx, "copy-row: b7"), [CopiesHit::Chat(7)]);
+    assert_eq!(
+        click(&page, cx, "copy-row: b7"),
+        [CopiesHit::Changes("/b7".into())]
+    );
 }

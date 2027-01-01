@@ -4,7 +4,8 @@ mod tests;
 mod words;
 
 use super::command::{
-    OperatorKind, Part, PartKind, SHELLS, Split, as_read_by_the_shell, gives_text, name_of, split,
+    OperatorKind, Part, PartKind, SHELLS, Split, Step, as_read_by_the_shell, gives_text, name_of,
+    split,
 };
 use super::command_words::{FIND_GOES_ON, FIND_STARTS_A_PROGRAM};
 use clerse_theme::components::Risk;
@@ -42,27 +43,16 @@ fn risks_from(
         .map(|p| p.at.start)
         .collect();
     downloads.sort_unstable();
-    let mut runs: HashMap<Option<usize>, Run> = HashMap::new();
+    let mut runs: HashMap<usize, Run> = HashMap::new();
     let mut folders: Vec<Folder> = vec![];
     let mut all = vec![];
     for (step, parts) in split.steps.iter().zip(&parts) {
-        let start = parts.first().map_or(text.len(), |(_, p)| p.at.start);
-        let run = runs.entry(step.inside_step).or_insert_with(|| {
-            let (folder, read_to) = match step.inside_step {
-                Some(outer) => (&folders[outer], start),
-                None => (folder, 0),
-            };
-            Run {
-                folder: folder.clone(),
-                outside_group: vec![],
-                read_to,
-                brings_download: false,
-            }
+        let run = runs.entry(step.run).or_insert_with(|| Run {
+            folder: step.inside_step.map_or(folder, |o| &folders[o]).clone(),
+            outside_group: vec![],
+            brings_download: false,
         });
-        run.enter_groups(text.get(run.read_to..start).unwrap_or(""));
-        run.read_to = parts
-            .iter()
-            .fold(run.read_to, |to, (_, p)| to.max(p.at.end));
+        run.enter_groups(step);
         let is_piped = (step.led_by.as_ref()).is_some_and(|o| o.kind == OperatorKind::Pipe);
         run.brings_download &= is_piped;
         let reader = StepReader {
@@ -95,20 +85,18 @@ fn is_downloader(command: &str) -> bool {
 struct Run {
     folder: Folder,
     outside_group: Vec<Folder>,
-    read_to: usize,
     brings_download: bool,
 }
 
 impl Run {
-    fn enter_groups(&mut self, between_steps: &str) {
-        for sign in between_steps.chars() {
-            if sign == '(' {
-                self.outside_group.push(self.folder.clone());
-            } else if sign == ')'
-                && let Some(folder) = self.outside_group.pop()
-            {
+    fn enter_groups(&mut self, step: &Step) {
+        for _ in 0..step.groups_closed_before {
+            if let Some(folder) = self.outside_group.pop() {
                 self.folder = folder;
             }
+        }
+        for _ in 0..step.groups_opened {
+            self.outside_group.push(self.folder.clone());
         }
     }
 }

@@ -18,8 +18,8 @@ impl Workbench {
             self.follow(c);
             self.keep_all_in_view(c, window, cx);
             self.fit_section(c, cx);
-            self.fit_chat_gone_to(c, cx);
             self.restore_camera(c);
+            self.fit_chat_gone_to(c, cx);
             if self.live_ref().is_some_and(|l| l.dirty) {
                 window.request_animation_frame();
             }

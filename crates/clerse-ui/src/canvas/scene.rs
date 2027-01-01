@@ -449,6 +449,7 @@ pub enum Body {
         source: String,
         takes_btw: bool,
     },
+    Copy(super::changes::CopyChanges),
     Empty,
 }
 
@@ -683,12 +684,20 @@ pub enum Sender {
         id: clerse_protocol::NodeId,
         project: clerse_protocol::ProjectId,
         name: String,
+        agent: clerse_theme::components::AgentLook,
     },
     Gone,
     Unknown,
 }
 
 impl Sender {
+    pub fn agent(&self) -> Option<clerse_theme::components::AgentLook> {
+        match self {
+            Sender::Chat { agent, .. } => Some(*agent),
+            Sender::Gone | Sender::Unknown => None,
+        }
+    }
+
     pub fn drawn(&self) -> clerse_theme::components::FromWho {
         let (name, opens) = match self {
             Sender::Chat { id, name, .. } => (name.as_str(), Some(*id)),

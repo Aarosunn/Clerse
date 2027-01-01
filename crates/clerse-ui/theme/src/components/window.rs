@@ -202,6 +202,7 @@ pub struct WindowFrame {
     on_title_dbl: Option<ClickHandler>,
     on_from: Option<(SharedString, ClickHandler)>,
     cut_from: Option<(SharedString, SharedString)>,
+    names_copy: bool,
     label_opacity: f32,
     title_field: Option<NameField>,
     tab_row: Option<TabRow>,
@@ -248,6 +249,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         on_title_dbl: None,
         on_from: None,
         cut_from: None,
+        names_copy: false,
         label_opacity: 1.,
         title_field: None,
         tab_row: None,
@@ -297,6 +299,10 @@ impl WindowFrame {
     }
     pub fn picked(mut self, on: bool) -> Self {
         self.picked = on;
+        self
+    }
+    pub fn names_copy(mut self, on: bool) -> Self {
+        self.names_copy = on;
         self
     }
     pub fn tile(mut self, on: bool) -> Self {
@@ -692,6 +698,7 @@ impl RenderOnce for WindowFrame {
                 time: self.time,
                 from: self.on_from.map(|f| f.0),
                 cut_from: self.cut_from,
+                names_copy: self.names_copy,
                 label_opacity: self.label_opacity,
                 acts,
             };

@@ -229,11 +229,13 @@ pub struct Derived {
     pub win_of_node: IdMap<NodeId, WinId>,
     pub cursor: Option<(WinId, usize)>,
     pub request_of_item: HashMap<(WinId, usize), String>,
+    pub helper_cards: std::collections::HashSet<(WinId, usize)>,
     pub title_key: HashMap<WinId, TitleKey>,
     pub daemon_window: HashMap<WinId, DaemonWindow>,
     pub hidden: std::collections::HashSet<NodeId>,
     pub sections: Vec<Drawn>,
     pub view_owners: HashMap<clerse_protocol::ViewId, ViewOwner>,
+    pub section_of_copy_card: HashMap<clerse_protocol::ViewId, NodeId>,
     pub docks: Vec<Dock>,
     pub counters_of: HashMap<(WinId, usize), Vec<NodeId>>,
     pub in_place: HashMap<NodeId, NodeId>,
@@ -317,11 +319,13 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         win_of_node: IdMap::default(),
         cursor: None,
         request_of_item: HashMap::new(),
+        helper_cards: Default::default(),
         title_key: HashMap::new(),
         daemon_window: HashMap::new(),
         hidden: Default::default(),
         sections: vec![],
         view_owners: HashMap::new(),
+        section_of_copy_card: HashMap::new(),
         docks: vec![],
         counters_of: HashMap::new(),
         in_place: HashMap::new(),
@@ -454,6 +458,10 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
             resting.entry(chat).or_default().push(v.id);
         }
     }
+
+    d.section_of_copy_card = (model.cards_of_copies())
+        .filter_map(|(_, v)| Some((v.id, owner(v)?)))
+        .collect();
 
     let empty = threads.is_empty();
     let selected_win = model
@@ -836,6 +844,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
 
     items::mark_shared_edits(&mut d.scene.windows, &d.daemon_window);
     copies::show(model, &mut d);
+    copy_cards::fill(model, &mut d);
 
     for t in threads.iter().filter(|t| !owner_of.contains_key(&t.head)) {
         let Some(parent) = t.from else {
@@ -1084,6 +1093,8 @@ pub mod command_words;
 mod compacted_tests;
 mod context;
 mod copies;
+mod copy_cards;
+pub(crate) use copies::branch_of;
 mod docked;
 mod folder;
 mod format;

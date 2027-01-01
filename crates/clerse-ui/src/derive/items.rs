@@ -711,7 +711,8 @@ pub(super) fn mark_shared_edits(windows: &mut [Win], daemon: &HashMap<WinId, Dae
             also_edited_by(&edits, id, path, |other| {
                 let about = lines.iter().filter(|same| same.paths.contains(path));
                 let mut workers = about.flat_map(|same| &same.workers);
-                (daemon.get(&other)).is_some_and(|w| workers.any(|chat| copies::is_of(w, *chat)))
+                (daemon.get(&other))
+                    .is_some_and(|w| workers.any(|chat| copies::is_shown_or_own_line(w, *chat)))
             })
         };
         let mark = |r: &mut ToolRow| {
