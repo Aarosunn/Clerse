@@ -3,6 +3,16 @@ use crate::canvas::scene::Sender;
 
 const QUEUE_SLIDE_FROM: f32 = 44.;
 
+fn slide_up(el: AnyElement, key: gpui::ElementId) -> AnyElement {
+    use clerse_theme::motion;
+    motion::play(
+        div().relative().child(el),
+        key,
+        motion::QUEUE_SLIDE,
+        move |d, e| d.top(u(QUEUE_SLIDE_FROM * (1. - e))),
+    )
+}
+
 impl ThreadWindow {
     pub(super) fn arriving(&self, i: usize, it: &Item, big: bool, el: AnyElement) -> AnyElement {
         use clerse_theme::motion;
@@ -23,18 +33,13 @@ impl ThreadWindow {
             return motion::play(div().child(el), key, motion::WORD_IN, gpui::Styled::opacity);
         }
         let rises = matches!(it, Item::User { .. });
-        let handed = matches!(it, Item::User { from: Some(_), .. });
-        let handoff = handed
-            || rises && self.queue_slide > 0 && i + 1 >= self.rows.ids().len().saturating_sub(1);
-        if handoff {
-            return motion::play(
-                div().relative().child(el),
-                gpui::ElementId::Name(
-                    format!("qslide-{}-{}-{}", self.win.id, self.queue_slide, k.node).into(),
-                ),
-                motion::QUEUE_SLIDE,
-                move |d, e| d.top(u(QUEUE_SLIDE_FROM * (1. - e))),
-            );
+        if matches!(it, Item::User { from: Some(_), .. }) {
+            return slide_up(el, key);
+        }
+        if rises && self.queue_slide > 0 && i + 1 >= self.rows.ids().len().saturating_sub(1) {
+            let (win, slide) = (self.win.id, self.queue_slide);
+            let key = format!("qslide-{win}-{slide}-{}", k.node);
+            return slide_up(el, gpui::ElementId::Name(key.into()));
         }
         if !rises {
             let em = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
