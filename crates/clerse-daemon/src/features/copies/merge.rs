@@ -11,13 +11,16 @@ use clerse_protocol::{
     CopyDiff, CopyDoing, CopyMerged, ErrorCode, FileChange, FilePatch, PatchCut, PatchHunk,
     ProjectId, RpcError,
 };
+use rustix::fs::{Access, access};
 use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsString;
 use std::fs::Metadata;
+use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
@@ -529,10 +532,70 @@ async fn delete(
     {
         return Err(internal(format!("{branch} does not have its commits")));
     }
-    let mut remove = git::writing_git(main, &off);
+    let (looking, copy) = (app.looking.clone(), found.copy.tree.path.clone());
+    let at = copy.clone();
+    let look = spawn_blocking(move || {
+        looking.run(&at.clone(), READ_LIMIT, move |stop| {
+            not_to_empty(&at, &stop)
+        })
+    });
+    let stuck = answered(look).await.ok_or_else(|| silent(&copy))?;
+    if !stuck.is_empty() {
+        let folders = named(stuck.into_iter());
+        let why = format!("cannot read or empty {folders}: look at their permissions");
+        return Err(bad_request(why));
+    }
+    remove(main, path, &off).await
+}
+
+fn not_to_empty(copy: &Path, stop: &AtomicBool) -> Vec<String> {
+    let is_closed = |folder: &Path| access(folder, Access::WRITE_OK | Access::EXEC_OK).is_err();
+    let mut stuck: Vec<PathBuf> = vec![];
+    stuck.extend(copy.parent().filter(|at| is_closed(at)).map(Path::to_owned));
+    let mut folders = vec![copy.to_owned()];
+    while let Some(folder) = folders.pop() {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        let entries = match folder.read_dir() {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(_) => {
+                stuck.push(folder);
+                continue;
+            }
+        };
+        let mut is_empty = true;
+        for entry in entries.flatten() {
+            is_empty = false;
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                folders.push(entry.path());
+            }
+        }
+        if !is_empty && is_closed(&folder) {
+            stuck.push(folder);
+        }
+    }
+    let shown = stuck.iter().map(|at| at.display().to_string());
+    shown.collect()
+}
+
+async fn remove(main: &Path, path: &str, off: &[OsString]) -> Result<(), RpcError> {
+    let mut remove = git::writing_git(main, off);
     remove.args(["-c", "status.showUntrackedFiles=all"]);
     remove.args(["worktree", "remove", path]);
-    done("worktree remove", &mut remove).await.map(drop)
+    let Err(failed) = done("worktree remove", &mut remove).await else {
+        return Ok(());
+    };
+    let why = failed.message;
+    Err(match reads(main).trees().await {
+        Ok(listed) if listed.iter().any(|tree| tree.path == Path::new(path)) => bad_request(why),
+        Ok(_) => internal(format!(
+            "git has given up {path} but could not delete all of it: delete by hand what is \
+             left of that folder ({why})"
+        )),
+        Err(unknown) => internal(format!("{why}; {}", unknown.message)),
+    })
 }
 
 async fn programs_off(folders: &[&Path]) -> Result<Vec<OsString>, RpcError> {
@@ -566,3 +629,6 @@ async fn done(what: &str, git: &mut Command) -> Result<Output, RpcError> {
 fn refused(what: &str, output: &Output) -> RpcError {
     bad_request(git_failed(what, &git::why(output)).message)
 }
+
+#[cfg(test)]
+mod tests;
