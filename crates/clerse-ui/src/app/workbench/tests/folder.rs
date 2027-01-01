@@ -328,6 +328,34 @@ fn a_helpers_folder_question_stays_in_its_window_when_the_message_is_sent_again(
         seen: Some("ab".into()),
     };
     assert_eq!(sent(&wb, cx), [yes]);
+    let selected = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.selected);
+    assert_eq!(selected, Some(8), "the reply that stands there");
+}
+
+#[gpui::test]
+fn a_press_on_a_helpers_permission_card_selects_its_chat_when_the_message_was_sent_again(
+    cx: &mut TestAppContext,
+) {
+    let helper = clerse_protocol::Agent {
+        account_id: Some(1),
+        ..agent(10, 6, "Docs")
+    };
+    let (wb, cx) = open_answered(Call::AgentList { node_id: 1 }, json!([helper]), cx);
+    let reply = node(6, Some(5), Role::Assistant);
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.nodes.push(reply));
+    send_again(&wb, cx);
+    let ask = PermissionRequest {
+        node_id: 6,
+        agent_id: Some(10),
+        ..permission("p1", 1)
+    };
+    let asks = Event::ControlRequest(ask);
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(asks)));
+    settle(&wb, cx);
+    wb.update(cx, |t, cx| t.click_window(1, None, cx));
+    cx.run_until_parked();
+    let selected = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.selected);
+    assert_eq!(selected, Some(8));
 }
 
 #[gpui::test]
