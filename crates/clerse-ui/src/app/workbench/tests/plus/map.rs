@@ -222,7 +222,7 @@ fn see_all_shows_a_tall_and_a_wide_chat_beside_the_map(cx: &mut TestAppContext) 
         let home = crate::canvas::section::Home::new((w, h), false);
         home.layout(root, (368., 112.))
     };
-    let all = [sized(20, 860., 2200.), sized(30, 2072., 900.)];
+    let all = [sized(20, 860., 2174.), sized(30, 2072., 900.)];
     stored_canvas(&wb, cx, &all);
     let [_, top, right, ..] = PLUS.map(|(chat, _)| chat);
     assert_eq!(section(&wb, cx, top).h, 2200.);
