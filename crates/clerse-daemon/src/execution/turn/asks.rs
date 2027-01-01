@@ -47,7 +47,15 @@ impl Turn {
         if spawned.is_some_and(|agent| agent.other_cli) {
             a.without_rules();
         }
-        let opens = self.ask_of_ours(&mut a);
+        let tool = agent_tools::acting(&a.tool);
+        let opens = if agent_tools::says_nothing_is_done(&mut a, tool) {
+            if tool != Some(agent_tools::SEND) {
+                a.without_rules();
+            }
+            None
+        } else {
+            self.ask_of_ours(&mut a)
+        };
         if let Some(tid) = &a.tool_id
             && !reply::ask_tool(&self.app, &mut self.node, tid)
             && !self.agents.ask_tool(&self.app, tid)
