@@ -5,6 +5,10 @@ use clerse_protocol::{Agent, AgentId, AgentStatus};
 
 const TOOL_THAT_STARTS_A_HELPER: &str = "Start an agent";
 
+fn starts_a_helper(n: &Node) -> bool {
+    (n.content.tools.iter()).any(|t| t.name == TOOL_THAT_STARTS_A_HELPER)
+}
+
 pub(crate) fn stops_alone_at(a: &Agent) -> Option<NodeId> {
     a.account_id?;
     a.child_node_id.filter(|_| a.status == AgentStatus::Running)
@@ -125,15 +129,19 @@ impl Model {
             }
             at
         };
-        let starts = |n: &&Node| {
-            n.content
-                .tools
-                .iter()
-                .any(|t| t.name == TOOL_THAT_STARTS_A_HELPER)
-        };
-        let chats: BTreeSet<_> = nodes.iter().filter(starts).map(root).collect();
+        let starters = nodes.iter().filter(|n| starts_a_helper(n));
+        let chats: BTreeSet<_> = starters.map(root).collect();
         (chats.into_iter())
             .map(|node_id| Call::AgentList { node_id })
+            .collect()
+    }
+
+    pub(super) fn ask_which_helpers_run_here(&mut self) -> Vec<Call> {
+        let listens = self.listens();
+        let starters = self.nodes.iter().filter(|n| starts_a_helper(n));
+        let chats: BTreeSet<_> = starters.filter_map(|n| self.root_of(n.id)).collect();
+        (chats.into_iter())
+            .filter_map(|root| self.agents.request(root, listens))
             .collect()
     }
 
