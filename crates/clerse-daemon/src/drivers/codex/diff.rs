@@ -80,29 +80,33 @@ fn unified(diff: &str, moved: Option<&str>) -> Option<Vec<PatchHunk>> {
             }
             continue;
         }
-        let ((old_start, mut old), (new_start, mut new)) = header(line)?;
-        let mut kept = Vec::new();
-        while old > 0 || new > 0 {
-            let line = lines.next()?;
-            match line.as_bytes().first() {
-                Some(b' ') | None => {
-                    old = old.checked_sub(1)?;
-                    new = new.checked_sub(1)?;
-                }
-                Some(b'-') => old = old.checked_sub(1)?,
-                Some(b'+') => new = new.checked_sub(1)?,
-                Some(b'\\') => continue, // "\ No newline at end of file"
-                _ => return None,
-            }
-            kept.push(if line.is_empty() { " " } else { line }.to_owned());
-        }
-        hunks.push(PatchHunk {
-            old_start,
-            new_start,
-            lines: kept,
-        });
+        hunks.push(hunk(line, &mut lines)?);
     }
     (!hunks.is_empty() || moved.is_some()).then_some(hunks)
+}
+
+pub(crate) fn hunk<'a>(first: &str, rest: &mut impl Iterator<Item = &'a str>) -> Option<PatchHunk> {
+    let ((old_start, mut old), (new_start, mut new)) = header(first)?;
+    let mut lines = Vec::new();
+    while old > 0 || new > 0 {
+        let line = rest.next()?;
+        match line.as_bytes().first() {
+            Some(b' ') | None => {
+                old = old.checked_sub(1)?;
+                new = new.checked_sub(1)?;
+            }
+            Some(b'-') => old = old.checked_sub(1)?,
+            Some(b'+') => new = new.checked_sub(1)?,
+            Some(b'\\') => continue, // "\ No newline at end of file"
+            _ => return None,
+        }
+        lines.push(if line.is_empty() { " " } else { line }.to_owned());
+    }
+    Some(PatchHunk {
+        old_start,
+        new_start,
+        lines,
+    })
 }
 
 type Range = (u32, u32);

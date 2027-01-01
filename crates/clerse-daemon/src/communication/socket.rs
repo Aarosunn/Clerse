@@ -337,6 +337,7 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ChatGetRemoteControl { .. }
         | Call::ProjectFiles { .. }
         | Call::CopyList { .. }
+        | Call::CopyDiff { .. }
         | Call::SessionList { .. }
         | Call::SessionLine { .. }
         | Call::SessionElsewhere { .. }
@@ -404,6 +405,7 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ChatClear { .. }
         | Call::ChatWipe { .. }
         | Call::ChatUnwipe { .. }
+        | Call::CopyMerge { .. }
         | Call::SessionOpen { .. }
         | Call::ShellStop { .. }
         | Call::ShellTell { .. }
@@ -800,6 +802,22 @@ fn answer(
         Call::CopyList { project_id } => {
             spawn_async_response(app, id, late, async move {
                 copies::list(&app_c, project_id).await.and_then(to_value)
+            });
+            None
+        }
+        Call::CopyDiff { project_id, path } => {
+            spawn_async_response(app, id, late, async move {
+                (copies::diff(&app_c, project_id, &path).await).and_then(to_value)
+            });
+            None
+        }
+        Call::CopyMerge {
+            project_id,
+            path,
+            head,
+        } => {
+            spawn_async_response(app, id, late, async move {
+                (copies::merge(&app_c, project_id, &path, &head).await).and_then(to_value)
             });
             None
         }
@@ -1822,6 +1840,8 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         | Call::ChatDescribe { .. }
         | Call::ProjectFiles { .. }
         | Call::CopyList { .. }
+        | Call::CopyDiff { .. }
+        | Call::CopyMerge { .. }
         | Call::RepoList { .. }
         | Call::RepoAdd { .. }
         | Call::RepoRemove { .. }

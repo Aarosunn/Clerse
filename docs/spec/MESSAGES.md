@@ -157,6 +157,11 @@ Agents make git worktrees themselves; Clerse watches and cleans up.
   - A copy counts once a chat edited a file or ran a command in it. A command counts for the folders its `cd` and `-C` name, else for the one its reply runs in. Making a copy is not working in it.
   - Nothing is stored: the daemon reads the replies and git again after a reply that worked in a copy, and when the app asks.
 - A finished copy is shown as a diff. Merging is a click of the user, never an action of an agent. After it the copy is deleted; one with unmerged or uncommitted changes never is.
+  - The merge is made in git's objects first and only then brought into the main folder, by moving its branch forward. So a conflict changes neither side, and the message names the files.
+  - The copy is deleted only when git says that the branch has its commit, and by git, without force. The copy's branch stays. When something in the copy cannot be deleted, the copy stays whole and the answer says why; the same call tries again. When git fails in the middle of the deleting, it has given the copy up: the answer says that a rest of the folder is left, to be deleted by hand.
+  - What git ignores in the copy (`.env`, `target/`) goes with it, so the diff names it.
+  - No hook runs, and no filter or merge program that only the folder names. A file that needs such a filter would be written wrong without it: then nothing is merged.
+  - Refused as well: while a chat works in the copy, when it has another commit than the user saw, and when the merge would overwrite something in the main folder. PROTOCOL.md has the whole list.
 
 ## When things fail
 
@@ -195,6 +200,7 @@ All `global`, `null` = default, checked by `settings.set`.
 | The note when a command in the background is done | built |
 | The note to two chats that edit the same folder | built |
 | Which chat works in which copy, and which files two of them change (`copy.list`, `copies_updated`) | built; the app does not show it yet |
+| The diff of a copy, and the merge that deletes it (`copy.diff`, `copy.merge`) | built; the app does not show it yet |
 | The notes about a helper or command that says nothing, and `quiet_since` | built; the app says "No sign for 20 minutes" at the helper or command, with a Stop |
 | The word above a reply that a note about a helper started ("Helper Tests is done") | built; the app reads it from the note's own text, a text it does not know is "A note from Clerse" |
 | Schedules: once, repeating and when a limit resets (`schedule.*`) | built; the app does not show them yet |

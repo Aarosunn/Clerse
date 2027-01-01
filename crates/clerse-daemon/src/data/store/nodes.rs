@@ -251,6 +251,24 @@ impl Store {
         failed
     }
 
+    pub(crate) fn each_reply_at_work(
+        &self,
+        mut f: impl FnMut(Option<NodeId>, Node, PathBuf),
+    ) -> DbResult<()> {
+        let snapshot = self.snapshot()?;
+        let db = &snapshot.db;
+        let ids: Vec<NodeId> = (db.prepare(REPLIES_AT_WORK)?)
+            .query_map([], |r| r.get(0))?
+            .collect::<DbResult<_>>()?;
+        let mut failed = Ok(());
+        let of = |reply: &Node| Ok((window_of(db, reply)?, folder_of(db, reply)?));
+        snapshot.each_node(&ids, |reply| match of(&reply) {
+            Ok((chat, folder)) => f(chat, reply, folder),
+            Err(e) => failed = Err(e),
+        })?;
+        failed
+    }
+
     pub(crate) fn running_since(&self, project_id: ProjectId) -> DbResult<Option<i64>> {
         let db = self.db();
         let over: Vec<NodeId> = (self.live().values())
@@ -369,15 +387,23 @@ fn visible_in_preorder(db: &Connection, project_id: ProjectId) -> DbResult<Vec<N
 }
 
 fn chat_and_folder(db: &Connection, reply: &Node) -> DbResult<Option<(NodeId, PathBuf)>> {
+    let folder = folder_of(db, reply)?;
+    Ok(window_of(db, reply)?.map(|chat| (chat, folder)))
+}
+
+fn window_of(db: &Connection, reply: &Node) -> DbResult<Option<NodeId>> {
     let mut started_by = reply.id;
     while let Some(agent) = agent_of(db, started_by)? {
         let starter = "SELECT parent_node_id FROM agents WHERE id = ?1";
         started_by = db.query_row(starter, [agent], |r| r.get(0))?;
     }
+    window_head(db, started_by)
+}
+
+fn folder_of(db: &Connection, reply: &Node) -> DbResult<PathBuf> {
     let project = projects::project_on(db, reply.project_id)?;
     let repos = repos::asked_with(db, reply.id)?;
-    let folder = repos::works_in(&project, repos.as_deref()).to_owned();
-    Ok(window_head(db, started_by)?.map(|chat| (chat, folder)))
+    Ok(repos::works_in(&project, repos.as_deref()).to_owned())
 }
 
 pub(super) const NODE_SELECT: &str = "SELECT id, project_id, parent_id, role, status, content_json,
@@ -403,6 +429,11 @@ const REPLIES_THAT_NAME: &str = "WITH RECURSIVE gone(id) AS (
         SELECT 1 FROM names WHERE instr(reply.content_json, in_json)
             OR instr(message.content_json, in_json) OR instr(projects.path, name))
     ORDER BY reply.id";
+
+const REPLIES_AT_WORK: &str =
+    "SELECT id FROM nodes WHERE role = 'assistant' AND status = 'streaming'
+    UNION SELECT parent_node_id FROM shells WHERE status = 'running'
+    UNION SELECT parent_node_id FROM agents WHERE status = 'running'";
 
 const VISIBLE_UNDER: &str = "WITH RECURSIVE sub(id) AS (
     SELECT ?1 UNION ALL SELECT n.id FROM sub JOIN nodes n ON n.parent_id = sub.id

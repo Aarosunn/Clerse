@@ -2,10 +2,11 @@ use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Output, Stdio};
 use tokio::process::Command;
 
-const NAMES_PROGRAMS: &str = r"^(filter|lfs\.extension)\.";
+const NAMES_PROGRAMS: &str = r"^((filter|lfs\.extension|hook)\.|merge\..*\.driver$)";
+const MOST_OF_A_REASON: usize = 1000;
 const NAMES_ANOTHER_REPOSITORY: [&str; 4] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
@@ -13,7 +14,7 @@ const NAMES_ANOTHER_REPOSITORY: [&str; 4] = [
     "GIT_INDEX_FILE",
 ];
 
-pub(in crate::features) async fn status(root: &Path) -> Option<Vec<u8>> {
+pub(in crate::features) async fn folder_programs_off(root: &Path) -> Option<Vec<OsString>> {
     let config = git(root)
         .args(["config", "--show-scope", "-z", "--get-regexp"])
         .arg(NAMES_PROGRAMS)
@@ -23,8 +24,12 @@ pub(in crate::features) async fn status(root: &Path) -> Option<Vec<u8>> {
     if !matches!(config.status.code(), Some(0 | 1)) {
         return None;
     }
+    programs_off(&config.stdout)
+}
+
+pub(in crate::features) async fn status(root: &Path) -> Option<Vec<u8>> {
     let out = git(root)
-        .args(folder_filters_off(&config.stdout)?)
+        .args(folder_programs_off(root).await?)
         .args(["status", "--porcelain=v1", "-z"])
         .args(["--untracked-files=all", "--no-renames"])
         .arg("--ignore-submodules=dirty")
@@ -48,7 +53,35 @@ pub(in crate::features) fn git(root: &Path) -> Command {
     git
 }
 
-fn folder_filters_off(config: &[u8]) -> Option<Vec<OsString>> {
+pub(in crate::features) fn writing_git(root: &Path, programs_off: &[OsString]) -> Command {
+    let mut git = git(root);
+    git.args(programs_off);
+    git.args(["-c", "core.hooksPath=/dev/null"]);
+    git.args(["-c", "maintenance.auto=false"]);
+    git.args(["-c", "submodule.recurse=false"]);
+    git.kill_on_drop(false);
+    git
+}
+
+pub(in crate::features) fn why(output: &Output) -> String {
+    let said = String::from_utf8_lossy(&output.stderr);
+    match said.trim() {
+        "" => output.status.to_string(),
+        said => said.chars().take(MOST_OF_A_REASON).collect(),
+    }
+}
+
+pub(in crate::features) fn filters_off(programs_off: &[OsString]) -> BTreeSet<String> {
+    let name = |set: &OsString| {
+        let set = set.to_string_lossy();
+        let set = set.strip_prefix("filter.")?;
+        let name = set.strip_suffix(".smudge=");
+        Some(name.or_else(|| set.strip_suffix(".process="))?.to_owned())
+    };
+    programs_off.iter().filter_map(name).collect()
+}
+
+fn programs_off(config: &[u8]) -> Option<Vec<OsString>> {
     let mut users: HashMap<&[u8], &[u8]> = HashMap::new();
     let mut folders: BTreeSet<&[u8]> = BTreeSet::new();
     let mut fields = config.split(|b| *b == 0);
@@ -63,15 +96,25 @@ fn folder_filters_off(config: &[u8]) -> Option<Vec<OsString>> {
             folders.insert(key);
         }
     }
-    let set = folders.into_iter().flat_map(|key| {
+    let off = |key: &[u8]| {
+        if key.starts_with(b"hook.") {
+            let name = key.iter().rposition(|b| *b == b'.').unwrap_or(key.len());
+            return [&key[..name], b".enabled=false"].concat();
+        }
         let value = match users.get(key) {
             Some([_, value @ ..]) => [b"=", value].concat(),
             Some([]) => vec![],
+            None if key.starts_with(b"merge.") => b"=false".to_vec(),
             None => b"=".to_vec(),
         };
-        ["-c".into(), OsString::from_vec([key, &value].concat())]
-    });
-    Some(set.collect())
+        [key, &value].concat()
+    };
+    let off: BTreeSet<_> = folders.into_iter().map(off).collect();
+    let set = off.into_iter();
+    Some(
+        set.flat_map(|set| ["-c".into(), OsString::from_vec(set)])
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -300,7 +343,7 @@ mod tests {
 
     #[test]
     fn the_users_own_filters_stay_also_where_the_folder_names_the_same_one() {
-        let off = |config: &str| folder_filters_off(config.as_bytes());
+        let off = |config: &str| programs_off(config.as_bytes());
         let users = "global\0filter.lfs.clean\ngit-lfs clean -- %f\0\
              system\0filter.lfs.required\0global\0lfs.extension.a.clean\nmine\0";
         assert_eq!(off(users).unwrap(), Vec::<OsString>::new());
@@ -320,6 +363,31 @@ mod tests {
     #[test]
     fn a_program_the_folder_names_for_git_lfs_means_no_list() {
         let config = b"local\0lfs.extension.a.clean\nother\0";
-        assert_eq!(folder_filters_off(config), None);
+        assert_eq!(programs_off(config), None);
+    }
+
+    #[test]
+    fn a_merge_program_fails_and_a_hook_is_off_where_only_the_folder_names_it() {
+        let config = "global\0merge.mine.driver\nown %A\0local\0merge.mine.driver\nother\0\
+             local\0merge.x.driver\nother\0local\0hook.a b.command\nother\0\
+             worktree\0hook.a b.event\npost-merge\0";
+        let want = [
+            "-c",
+            "hook.a b.enabled=false",
+            "-c",
+            "merge.mine.driver=own %A",
+            "-c",
+            "merge.x.driver=false",
+        ];
+        assert_eq!(programs_off(config.as_bytes()).unwrap(), want);
+    }
+
+    #[test]
+    fn a_filter_is_off_where_the_user_does_not_name_the_same_one() {
+        let config = "global\0filter.lfs.process\ngit-lfs\0local\0filter.lfs.process\nother\0\
+             local\0filter.lfs.required\ntrue\0local\0filter.a.b.smudge\nother\0\
+             local\0filter.c.process\nother\0local\0filter.d.clean\nother\0";
+        let off = filters_off(&programs_off(config.as_bytes()).unwrap());
+        assert_eq!(off, ["a.b", "c"].map(str::to_owned).into());
     }
 }
