@@ -454,3 +454,46 @@ fn no_card_opens_by_itself_and_one_from_before_reads_its_copy_anew(cx: &mut Test
     all_drawn(cx, &["copy-says: This copy is not there any more."]);
     assert!(!goes_out(&wb, cx).contains(&read()), "asked once");
 }
+
+#[gpui::test]
+fn the_branch_it_went_into_is_named_when_it_is_known(cx: &mut TestAppContext) {
+    let (wb, cx) = open_card(two_files(), cx);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            assert!(l.model.copy_goes_into(PATH, Some("main".into())));
+        });
+    });
+    click_on(cx, ADD);
+    let merged = CopyMerged {
+        commit: "beef".into(),
+        kept: None,
+    };
+    answer(&wb, cx, &merge("c0ffee"), Ok(json!(merged)));
+    all_drawn(cx, &["copy-says: Added to main"]);
+}
+
+#[gpui::test]
+fn files_that_all_fit_have_no_steps_and_one_left_out_is_counted(cx: &mut TestAppContext) {
+    let (wb, cx) = open_card(two_files(), cx);
+    assert!(!drawn(cx, "diff-place-1") && !drawn(cx, "diff-next"));
+    let more = CopyDiff {
+        count: 203,
+        ..diff("c0ffee", two_files())
+    };
+    answer(&wb, cx, &read(), Ok(json!(more)));
+    let meta = wb.read_with(cx, |t, _| {
+        let card = crate::viewer::view_win(CARD);
+        let card = t.scene.windows.iter().find(|w| w.id == card).unwrap();
+        card.meta.clone()
+    });
+    assert_eq!(meta.as_deref(), Some("203 files"));
+}
+
+#[gpui::test]
+fn a_diff_of_ten_thousand_lines_draws_only_what_is_in_sight(cx: &mut TestAppContext) {
+    let many: Vec<String> = (0..10_000).map(|i| format!("+let a{i} = {i};")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    let (_, cx) = open_card(vec![patch("a.rs", &many)], cx);
+    draw(cx);
+    assert!(cx.glyphs().len() < 20_000, "{}", cx.glyphs().len());
+}

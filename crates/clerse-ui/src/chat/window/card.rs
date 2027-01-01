@@ -64,10 +64,10 @@ fn shift_wheel_sideways(scroll: ScrollHandle) -> impl IntoElement {
     .size_full()
 }
 
-struct EditRows {
-    rows: DiffRows,
-    places: Option<Arc<[usize]>>,
-    lang: CodeLang,
+pub(super) struct EditRows {
+    pub(super) rows: DiffRows,
+    pub(super) places: Option<Arc<[usize]>>,
+    pub(super) lang: CodeLang,
 }
 
 impl ui::Lines for EditRows {
@@ -129,17 +129,20 @@ impl ui::Lines for TextRows {
 }
 
 impl ThreadWindow {
-    fn jumps_among(&self, count: usize) -> ui::HunkNav {
+    pub(super) fn redraws(&self) -> ui::Moved {
         let me = self.me.clone();
-        let moved = move |cx: &mut App| {
+        Rc::new(move |cx: &mut App| {
             if let Some(me) = me.as_ref().and_then(gpui::WeakEntity::upgrade) {
                 me.update(cx, |_, cx| cx.notify());
             }
-        };
+        })
+    }
+
+    fn jumps_among(&self, count: usize) -> ui::HunkNav {
         ui::HunkNav {
             at: self.stops.now().min(count.saturating_sub(1)),
             count,
-            jumps: Some((self.stops.clone(), Rc::new(moved))),
+            jumps: Some((self.stops.clone(), self.redraws())),
         }
     }
 
@@ -346,6 +349,7 @@ impl ThreadWindow {
                 .into_any_element()
             }
             Body::Note { .. } => self.note_body(),
+            Body::Copy(copy) => self.copy_body(copy),
             Body::Figure { source, takes_btw } => self.figure_body(source, *takes_btw),
             Body::Thread { .. } | Body::Empty => div().into_any_element(),
         }
