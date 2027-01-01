@@ -249,7 +249,7 @@ fn the_app_opens_at_the_chat_whose_card_waits_and_not_where_it_was_left(cx: &mut
             ("none", vec![listed(), layout.clone()], 11, 1),
             ("first", vec![waits(), listed(), layout.clone()], 1, 11),
             ("between", vec![listed(), waits(), layout.clone()], 1, 11),
-            ("last", vec![listed(), layout.clone(), waits()], 1, 11),
+            ("last", vec![listed(), layout, waits()], 1, 11),
         ] {
             let (wb, cx) = answered(&answers, cx);
             let case = format!("zoom {zoom}, request: {request}");
