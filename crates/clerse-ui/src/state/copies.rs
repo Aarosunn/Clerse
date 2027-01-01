@@ -76,8 +76,7 @@ impl Model {
         self.perform(Action::Open { project, node })
     }
 
-    /// The protocol does not say which repo a copy is of: with several, the workspace names them.
-    pub(crate) fn copied_folder(&self) -> Option<String> {
+    pub(crate) fn only_repo_or_workspace_name(&self) -> Option<String> {
         let project = self.current_project()?;
         let own = repos::folder_of(project).map(String::as_str);
         let folders: BTreeSet<&str> = own.into_iter().chain(self.repos.paths()).collect();

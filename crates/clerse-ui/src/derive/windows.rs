@@ -490,7 +490,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
         nodes_of.extend(silent.iter().map(|_| None));
         items.append(&mut silent);
     };
-    let mut same_files = copies::same_files(model, daemon.as_ref(), &visible_nodes);
+    let mut same_files = copies::same_file_lines_by_reply(model, daemon.as_ref(), &visible_nodes);
     let mut ran_in = (visible_nodes.first()).map_or_default(|n| RanIn::of(model, n));
     for (i, &n) in visible_nodes.iter().enumerate() {
         ran_in.follow(model, n);

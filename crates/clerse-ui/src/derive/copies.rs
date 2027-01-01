@@ -85,7 +85,8 @@ pub(super) fn show(model: &Model, d: &mut Derived) {
         return;
     }
     let named = Named::of(model, &d.scene.windows);
-    let folder: SharedString = plain_line(&model.copied_folder().unwrap_or_default()).into();
+    let folder: SharedString =
+        plain_line(&model.only_repo_or_workspace_name().unwrap_or_default()).into();
     for w in &mut d.scene.windows {
         let daemon = d.daemon_window.get(&w.id);
         let Body::Thread { items, composer } = &mut w.body else {
@@ -118,8 +119,7 @@ pub(super) fn show(model: &Model, d: &mut Derived) {
     }
 }
 
-/// The lines about files that two copies change, each with the reply where this chat began to.
-pub(super) fn same_files(
+pub(super) fn same_file_lines_by_reply(
     model: &Model,
     daemon: Option<&DaemonWindow>,
     shown: &[&Node],
