@@ -84,6 +84,8 @@ pub enum WinEvent {
     AboutEdit(WinId),
     AboutHand(WinId),
     Side(WinId, SideHit),
+    Remote(WinId),
+    RemoteEnd(WinId),
     Expand(WinId),
     Composer(ComposerHit),
     Repos(WinId, ui::FolderHit),

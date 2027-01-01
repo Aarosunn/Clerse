@@ -35,6 +35,7 @@ pub enum SuggestKind {
     Dimmed,
     Note,
     Session { messages: SharedString },
+    Short { name: SharedString, typed: bool },
 }
 
 pub fn suggest_text_color(on: bool, dimmed: bool) -> u32 {
@@ -292,7 +293,11 @@ pub fn suggest_content_w(rows: &[SuggestRow]) -> f32 {
         }
         let note = |n: &SharedString| 14. + mono_w(n, SUGGEST_NOTE_SIZE);
         let note = r.note.as_ref().map_or(0., note);
-        mono_w(&r.label, 12.5) + note + 2. * SUGGEST_ROW_PAD.1
+        let short = match &r.kind {
+            SuggestKind::Short { name, .. } => SUGGEST_SHORT_GAP + mono_w(name, 12.5),
+            _ => 0.,
+        };
+        mono_w(&r.label, 12.5) + short + note + 2. * SUGGEST_ROW_PAD.1
     };
     rows.iter().map(row).fold(0., f32::max) + pl + pr
 }
@@ -481,18 +486,21 @@ fn suggest_row(
             )
             .into_any_element();
     }
-    let label =
-        div()
-            .debug_selector(label_name)
-            .flex()
-            .min_w_0()
-            .child(super::path_text::PathText {
-                text: r.label.clone(),
-                size: 12.5,
-                ink: color(suggest_text_color(on, r.kind == SuggestKind::Dimmed)),
-                lit: match_in(&r.matched, r.label.len()),
-                lit_ink: color(ACCENT_TEXT),
-            });
+    let label = div()
+        .debug_selector(label_name)
+        .flex()
+        .min_w_0()
+        .child(super::path_text::PathText {
+            text: r.label.clone(),
+            size: 12.5,
+            ink: color(suggest_text_color(on, r.kind == SuggestKind::Dimmed)),
+            lit: match_in(&r.matched, r.label.len()),
+            lit_ink: color(ACCENT_TEXT),
+        })
+        .children(match &r.kind {
+            SuggestKind::Short { name, typed } => Some(short_name(name, *typed)),
+            _ => None,
+        });
     line.child(label)
         .children(r.note.as_ref().map(|n| {
             mono(SUGGEST_NOTE_SIZE, TEXT_HINT)
@@ -504,6 +512,21 @@ fn suggest_row(
                 .child(n.clone())
         }))
         .into_any_element()
+}
+
+fn short_name(name: &SharedString, typed: bool) -> Div {
+    let slash = '/'.len_utf8();
+    let lit = if typed { slash..name.len() } else { 0..0 };
+    div()
+        .flex_none()
+        .ml(u(SUGGEST_SHORT_GAP))
+        .child(super::path_text::PathText {
+            text: name.clone(),
+            size: 12.5,
+            ink: color(TEXT_SECONDARY),
+            lit,
+            lit_ink: color(ACCENT_TEXT),
+        })
 }
 
 #[cfg(test)]

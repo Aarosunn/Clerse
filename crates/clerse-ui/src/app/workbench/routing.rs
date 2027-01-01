@@ -113,6 +113,10 @@ impl Workbench {
             self.close_side_list(cx);
             return true;
         }
+        if closes && l.model.remote_popup().is_some() {
+            self.close_remote(cx);
+            return true;
+        }
         if closes && l.model.tools_open() {
             self.close_tools_panel(cx);
             return true;

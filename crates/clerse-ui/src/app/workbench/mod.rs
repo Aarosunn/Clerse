@@ -200,6 +200,7 @@ pub struct Workbench {
     pub(crate) btw: crate::btw::Btw,
     pub(crate) views: crate::popups::ViewsPopup,
     pub(crate) side_list: crate::popups::SideList,
+    pub(crate) remote: crate::popups::RemotePopup,
     pub(crate) tools: crate::popups::ToolsPopup,
     pub(crate) pending_flash: Option<PendingFlash>,
     pub(crate) radial: crate::popups::radial::Radial,
@@ -542,6 +543,7 @@ impl Workbench {
             btw: Default::default(),
             views: Default::default(),
             side_list: Default::default(),
+            remote: Default::default(),
             tools: Default::default(),
             pending_flash: None,
             radial: Default::default(),
@@ -742,6 +744,7 @@ impl Render for Workbench {
         }
         self.sync_views_popup(cx);
         self.sync_side_list(cx);
+        self.sync_remote(cx);
         self.sync_btw_panel(cx);
         self.sync_tools_panel();
         self.sync_side_view();

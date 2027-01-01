@@ -23,6 +23,7 @@ ratex-parser.workspace = true
 ratex-svg.workspace = true
 ratex-types.workspace = true
 resvg.workspace = true
+qrcodegen.workspace = true
 unicode-bidi = "0.3"
 unicode-segmentation = "1.13"
 unicode-width = "0.2"
@@ -35,3 +36,4 @@ ashpd = { version = "0.11", default-features = false, features = ["async-std"] }
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform.workspace = true
 lyon_tessellation = "1"
+rqrr = { version = "0.12", default-features = false }

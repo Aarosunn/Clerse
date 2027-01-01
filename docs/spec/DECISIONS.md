@@ -823,7 +823,7 @@ Before, every new process copied the session. So the terminal listed old copies,
 - Rejected: shells in the daemon (each update ends them); tmux below (a second program with keys and settings of its own); the engine beside the shells (one fault in it ends them all); a key file as at the daemon's doors (an agent can read it).
 
 ## ADR 0051: Remote control for one Claude chat, switched by the user
-2026-12-31 · accepted (owner's job; how it is built is the builder's). Adds to ADR 0009, 0012, 0015, 0021 and 0049. This is the daemon's part; there is no button yet.
+2026-12-31 · accepted (owner's job; how it is built is the builder's). Adds to ADR 0009, 0012, 0015, 0021 and 0049.
 
 **Why.** The owner wants to go on with a chat from his phone. Claude Code has this built in (remote control); Clerse only switches it.
 
@@ -834,5 +834,7 @@ Before, every new process copied the session. So the terminal listed old copies,
 - **Off first:** `/wipe`, `/clear` and deleting ask the CLI to switch off before they take their locks. Without a yes within 5 seconds the process is ended. Under the locks they look again and refuse if it is on.
 - **The link stays in memory.** Whoever has it may find the way into the chat. The event with it is not logged, and it is taken out of what the CLI says as it ends, for that is saved with the reply.
 - **A failure tells the version,** for the switch is not documented and may change with any release. The chat goes on as before.
+- **In the app** a phone in the chat's head opens a popup with the switch, and `/remote-control` opens it too without switching anything. While it is on, or was lost, the phone is a chip that stays in the head, and its × switches off. Only Claude chats offer it; one that goes on with another agent keeps the chip until it is off. Without the daemon the app says that it cannot tell, never `off`.
+- **The QR code is made in the app** with `qrcodegen` (MIT, 15 KB, no dependencies), so the link goes to no service. The link is only in the app's memory, and in the clipboard once the user copies it. A test reads the drawn code back with `rqrr` (MIT or Apache-2.0, a part under ISC, 51 KB, tests only).
 - **A message from the phone is the user's own** (2026-12-31, job 635): it and its answer are stored like a message typed here, also after the switch is off if it was queued before. Only the CLI's own announcement makes a turn one (DRIVERS.md, §8); the guard against turns nobody asked for stays for all others. Its permission mode is the chat's, and what it asks goes through the bridge. If it cannot be stored in its chat (wiped, deleted, no right to the folder), its turn is ended and a notice says so, without its words. `/wipe` and `/clear` wait while one is being taken.
 - Rejected: `--remote-control` at the start (it would be on for a whole process from its first word, and changes how chats start); a setting that switches it on (the user would not see that the chat leaves the computer).

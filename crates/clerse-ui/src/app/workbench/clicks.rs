@@ -613,6 +613,8 @@ impl Workbench {
     pub(crate) fn win_event(&mut self, ev: WinEvent, window: &mut Window, cx: &mut Context<Self>) {
         match ev {
             WinEvent::Side(id, hit) => self.side_event(id, hit, cx),
+            WinEvent::Remote(id) => self.toggle_remote(id, cx),
+            WinEvent::RemoteEnd(id) => self.switch_remote(id, false, window, cx),
             WinEvent::Select(id) | WinEvent::Row(id, _, RowHit::Press)
                 if self.side_key(id).is_some() =>
             {

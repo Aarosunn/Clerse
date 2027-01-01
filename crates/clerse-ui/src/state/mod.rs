@@ -56,6 +56,7 @@ pub enum LeftPopup {
     Views,
     Btw(BtwMode),
     Side(side_windows::SideKey),
+    Remote(NodeId),
     Tools,
 }
 
@@ -359,6 +360,7 @@ pub struct Model {
     pub context: std::collections::HashMap<NodeId, clerse_protocol::ContextUsage>,
     modes: std::collections::HashMap<NodeId, (clerse_protocol::PermissionMode, Option<Driver>)>,
     modes_asked: BTreeSet<NodeId>,
+    remotes: remote::Remotes,
     chats_asked: HashSet<NodeId>,
     daemon_windows: std::collections::HashMap<NodeId, NodeId>,
     commands: HashMap<(NodeId, AccountId), Vec<clerse_protocol::SlashCommand>>,
@@ -553,6 +555,7 @@ impl Model {
             listed: vec![],
             lists_again: vec![],
             lists_failed: vec![],
+            remotes: Default::default(),
             daemon_windows: HashMap::new(),
             commands: HashMap::new(),
             commands_asked: BTreeSet::new(),
@@ -1067,6 +1070,7 @@ mod notes;
 mod outputs;
 pub(crate) mod own_words;
 mod picked_mode;
+mod remote;
 mod repos;
 pub(crate) use repos::folder_of;
 mod resume;
