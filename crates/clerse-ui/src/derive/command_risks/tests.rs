@@ -296,6 +296,29 @@ fn a_cd_in_brackets_counts_only_in_them() {
 }
 
 #[test]
+fn each_substitution_starts_where_its_step_stands() {
+    let out = Some(WritesOutside);
+    check(&[
+        (
+            "echo \"$(true; (cd sub && pwd)) $(echo x > ../b.txt)\"",
+            &[None, None, None, None, out],
+        ),
+        (
+            "echo $(cd sub && pwd) `echo x > ../b.txt`",
+            &[None, None, None, out],
+        ),
+        (
+            "echo $(cd /tmp && pwd)$(echo x > b.txt)",
+            &[None, None, None, None],
+        ),
+        (
+            "cd sub && echo $(cd app; ls) $(echo x > ../b.txt) $(echo x > ../../b.txt)",
+            &[None, None, None, None, None, out],
+        ),
+    ]);
+}
+
+#[test]
 fn a_word_that_only_names_a_risky_command_has_no_mark() {
     no_marks(&[
         "echo 'rm -rf /'",

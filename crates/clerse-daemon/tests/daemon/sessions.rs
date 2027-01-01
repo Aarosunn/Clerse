@@ -2790,6 +2790,32 @@ async fn an_opened_session_is_a_chat_with_all_that_its_file_holds_and_starts_no_
 }
 
 #[tokio::test]
+async fn a_message_of_only_a_picture_is_asked_again_with_just_its_picture() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    let mut file = session_file(&env, FIRST);
+    let source = json!({"type": "base64", "media_type": "image/png", "data": PNG_B64});
+    let look = json!([{"type": "image", "source": source}]);
+    file.row("cli", "look", json!({"role": "user", "content": look}));
+    file.says("cli", "seen", "seen");
+    let chat = opened(&mut c, pid, FIRST).await;
+
+    let blank = json!({"node_id": chat, "prompt": " "});
+    let refused = c.try_call("turn.resend", blank).await.unwrap_err();
+    assert_eq!(refused.0, "bad_request", "an edit has words");
+    c.resent(json!({"node_id": chat})).await;
+    let sent = last_stdin(&env);
+    let sent: Value = serde_json::from_str(sent.strip_prefix("stdin ").unwrap()).unwrap();
+    assert_eq!(sent["message"]["content"], look);
+    let nodes = messages(&mut c, chat).await;
+    let of_mine = |n: &&Node| n.content.resend_of == Some(chat);
+    let mine = nodes.iter().find(of_mine).unwrap();
+    assert_eq!(mine.content.text, "");
+    assert_eq!(mine.content.attachments, nodes[0].content.attachments);
+}
+
+#[tokio::test]
 async fn another_window_hears_of_the_opened_chat_without_a_word_of_it_and_reads_it() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;

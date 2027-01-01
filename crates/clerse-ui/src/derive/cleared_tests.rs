@@ -312,3 +312,27 @@ fn an_open_command_keeps_its_window_when_its_message_is_sent_again() {
     ui.sides.close(key);
     assert_eq!(listed(&run(&m, &ui), SHELLS, 1), [0i64; 0]);
 }
+
+#[test]
+fn a_branch_in_the_place_of_the_whole_chat_does_not_hide_its_command() {
+    let mut branch = heads_branch(said(5, None, 0));
+    branch.content.docked = true;
+    branch.content.branch_of = Some(3);
+    let mut m = holding(vec![
+        replaced(said(1, None, 0)),
+        said(2, Some(1), 0),
+        sent_again(said(3, None, 0), 1),
+        said(4, Some(3), 0),
+        branch,
+        said(6, Some(5), 0),
+    ]);
+    runs_shell(&mut m, 20, 2, ShellStatus::Running);
+    let (kind, owner) = (SHELLS, 1);
+    let mut ui = UiState::default();
+    ui.sides.open(SideKey { kind, owner }, 20);
+    ui.dock_pick.insert(1, 5);
+    let d = run(&m, &ui);
+    assert_eq!(thread(&d, 1), ["text 5", "reply"], "the branch is shown");
+    assert_eq!(listed(&d, SHELLS, 1), [20]);
+    assert_eq!(tabs(&d, SHELLS), [20]);
+}

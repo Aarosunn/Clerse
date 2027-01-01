@@ -172,6 +172,17 @@ mod tests {
             user_content(&theirs, &[]),
             texts(&["see @/x/theirs", nothing])
         );
+        let image = AttachmentInput {
+            kind: AttachmentKind::Image,
+            name: "i".into(),
+            media_type: Some("image/png".into()),
+            data: "aGk=".into(),
+        };
+        let unsaid = PromptText::own("");
+        let with = |atts: &[AttachmentInput]| user_content(&unsaid, atts);
+        let drawn = with(std::slice::from_ref(&image));
+        assert_eq!(drawn.as_array().unwrap().len(), 1, "no empty text: {drawn}");
+        assert_eq!(with(&file), texts(&[&text_block(&file[0]), nothing]));
         let both = own.behind("see @/x/theirs, ".into(), "then: ");
         assert_eq!(
             user_content(&both, &file),
