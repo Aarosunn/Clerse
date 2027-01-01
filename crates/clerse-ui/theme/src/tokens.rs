@@ -185,6 +185,11 @@ pub const SLIDER_TRACK: u32 = 0x35302E;
 pub const MINIMAP_TILE_ACTIVE: u32 = 0x918A84;
 pub const MINIMAP_VIEWPORT: u32 = 0xA39C95;
 
+pub const FAR_REPO: u32 = 0x8A847E;
+pub const FAR_EDGE: u32 = 0xA88A7E;
+pub const TYPE_FAR_NUMBER: f32 = 26.0;
+pub const TYPE_FAR_NAME: f32 = 14.0;
+
 pub const ROW_DIVIDER: u32 = 0x24201F;
 pub const STATUS_RULE: u32 = 0x2F2A28;
 
