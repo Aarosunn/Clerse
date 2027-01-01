@@ -9,6 +9,9 @@ use crate::features::{agent_tools, new_chats, send_message, spawned};
 use clerse_protocol::{ChatOpening, NodeId, PermissionOutcome, ToolPermission};
 use serde_json::Value;
 
+const NOT_BY_A_SUBAGENT: &str = "nothing will be opened, sent or started: only the \
+     chat itself can do that, not an agent it started";
+
 impl Turn {
     pub(super) fn early_permission(&mut self, tool_id: &str) -> Option<ToolPermission> {
         let (requested_at, answer) = self.early.remove(tool_id)?;
@@ -94,6 +97,19 @@ impl Turn {
             }
         }
         match about {
+            Some((
+                tool @ (agent_tools::SPAWN
+                | agent_tools::SEND
+                | agent_tools::OPEN
+                | agent_tools::BRANCH),
+                _,
+            )) if a.agent.is_some() => {
+                if tool != agent_tools::SEND {
+                    a.without_rules();
+                }
+                a.details.push(NOT_BY_A_SUBAGENT.into());
+                None
+            }
             Some((agent_tools::SPAWN, input)) => {
                 a.without_rules();
                 (a.details).extend(spawned::start_says(&self.app, &self.setup, &input));
