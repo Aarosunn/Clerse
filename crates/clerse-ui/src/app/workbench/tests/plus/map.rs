@@ -1,0 +1,254 @@
+use super::swap::{at, mix, part};
+use super::*;
+use crate::app::workbench::GLIDES;
+
+const SPARE: f32 = 20.;
+
+fn with_map(
+    cx: &mut TestAppContext,
+    size: (f32, f32),
+) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = five(cx, size);
+    look_at(&wb, cx, 1, 0.9);
+    click_on(cx, "minimap-open");
+    camera_saved(&wb, cx);
+    (wb, cx)
+}
+
+fn mark(cx: &mut VisualTestContext, number: u8) -> Option<gpui::Bounds<Pixels>> {
+    cx.debug_bounds(sel(format!("map-chat-{number}")))
+}
+
+fn here(cx: &mut VisualTestContext) -> Vec<u8> {
+    let is = |n: &u8| (cx.debug_bounds(sel(format!("map-chat-{n}-here")))).is_some();
+    (1..=5).filter(is).collect()
+}
+
+fn name(cx: &mut VisualTestContext, number: u8) -> Option<gpui::Bounds<Pixels>> {
+    cx.debug_bounds(sel(format!("chat-name-{number}")))
+}
+
+fn names(cx: &mut VisualTestContext) -> Vec<u8> {
+    (1..=5).filter(|n| name(cx, *n).is_some()).collect()
+}
+
+fn sees_all(cx: &mut VisualTestContext) {
+    let b = cx.debug_bounds("see-all").expect("See all is over the map");
+    click(cx, b.center());
+    draw(cx);
+}
+
+fn is_on(cx: &mut VisualTestContext) -> bool {
+    cx.debug_bounds("see-all-on").is_some()
+}
+
+fn drawn(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> ((f32, f32), f32) {
+    let c = wb.read_with(cx, |t, _| t.drawn_camera());
+    ((c.pan.x, c.pan.y), c.zoom)
+}
+
+fn same_view(a: ((f32, f32), f32), b: ((f32, f32), f32)) -> bool {
+    near(a.0, b.0) && (a.1 - b.1).abs() < 1e-3
+}
+
+fn selected(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<WinId> {
+    wb.read_with(cx, |t, _| t.scene.selected)
+}
+
+fn with_title_on_screen(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Rect> {
+    let ((x, y), zoom) = drawn(wb, cx);
+    let on_screen = |s: Rect| Rect {
+        x: x + s.x * zoom,
+        y: y + (s.y - SECTION_TAB) * zoom,
+        w: s.w * zoom,
+        h: (s.h + SECTION_TAB) * zoom,
+    };
+    sections(wb, cx).into_iter().map(on_screen).collect()
+}
+
+fn assert_all_in_view(wb: &Entity<Workbench>, cx: &mut VisualTestContext, when: &str) {
+    let c = canvas(wb, cx);
+    for s in with_title_on_screen(wb, cx) {
+        let fits = s.x >= c.x + SPARE - 0.1
+            && s.y >= c.y + SPARE - 0.1
+            && s.x + s.w <= c.x + c.w - SPARE + 0.1
+            && s.y + s.h <= c.y + c.h - SPARE + 0.1;
+        assert!(fits, "{when}: {s:?} in {c:?}");
+    }
+}
+
+#[gpui::test]
+fn the_map_shows_the_plus_and_a_number_goes_to_its_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = with_map(cx, LARGE);
+    let [one, two, three, four, five] = [1, 2, 3, 4, 5].map(|n| {
+        let b = mark(cx, n).unwrap_or_else(|| panic!("{n} is on the map"));
+        (f32::from(b.center().x), f32::from(b.center().y))
+    });
+    assert!(two.1 < one.1 && (two.0 - one.0).abs() < 1., "2 is above");
+    assert!(
+        three.0 > one.0 && (three.1 - one.1).abs() < 1.,
+        "3 is right"
+    );
+    assert!(four.1 > one.1 && (four.0 - one.0).abs() < 1., "4 is below");
+    assert!(five.0 < one.0 && (five.1 - one.1).abs() < 1., "5 is left");
+    assert_eq!(here(cx), [1]);
+
+    let (spots, zoom) = (sections(&wb, cx), drawn(&wb, cx).1);
+    let at = mark(cx, 3).unwrap().center();
+    click(cx, at);
+    draw(cx);
+    assert_eq!(selected(&wb, cx), Some(30));
+    assert_eq!(
+        (in_view(&wb, cx), drawn(&wb, cx).1),
+        (vec![30], zoom),
+        "the view is there"
+    );
+    assert_eq!(here(cx), [3]);
+    assert_eq!(sections(&wb, cx), spots, "no chat moved");
+}
+
+#[gpui::test]
+fn the_map_shows_only_the_numbers_that_are_there(cx: &mut TestAppContext) {
+    let (wb, cx) = chats(cx, SMALL, &[(1, 0), (20, 1)]);
+    click_on(cx, "minimap-open");
+    assert_eq!(
+        [1, 2, 3].map(|n| mark(cx, n).is_some()),
+        [true, true, false]
+    );
+    assert!(cx.debug_bounds("see-all").is_some());
+    stand(&wb, cx, &[]);
+    assert!(mark(cx, 1).is_none());
+    assert!(cx.debug_bounds("see-all").is_none(), "there is no name");
+}
+
+#[gpui::test]
+fn see_all_shows_every_chat_by_name_and_a_second_click_goes_back(cx: &mut TestAppContext) {
+    let (wb, cx) = with_map(cx, LARGE);
+    for size in [LARGE, SMALL] {
+        resize(cx, size);
+        look_at(&wb, cx, 1, 0.9);
+        wb.update(cx, |t, _| t.camera.pan.x += 37.);
+        draw(cx);
+        let before = drawn(&wb, cx);
+        assert!(!is_on(cx) && names(cx).is_empty(), "{size:?}");
+        sees_all(cx);
+        assert!(is_on(cx), "{size:?}");
+        assert_all_in_view(&wb, cx, &format!("{size:?}"));
+        assert_eq!(names(cx), [1, 2, 3, 4, 5], "{size:?}");
+        sees_all(cx);
+        assert!(!is_on(cx), "{size:?}");
+        let now = drawn(&wb, cx);
+        assert!(same_view(now, before), "{size:?}: {now:?} {before:?}");
+    }
+}
+
+#[gpui::test]
+fn a_click_anywhere_on_a_far_chat_goes_to_it_and_picks_nothing_in_it(cx: &mut TestAppContext) {
+    let (wb, cx) = with_map(cx, LARGE);
+    comes(&wb, cx, said(31, Some(30), Role::Assistant, "first words"));
+    comes(&wb, cx, said(32, Some(31), Role::User, "a question"));
+    comes(&wb, cx, said(33, Some(32), Role::Assistant, "last words"));
+    camera_saved(&wb, cx);
+    for (x, y) in [
+        (0.5, 0.5),
+        (0.02, 0.01),
+        (0.97, 0.98),
+        (0.3, 0.2),
+        (0.5, 0.9),
+    ] {
+        picks(&wb, cx, 2);
+        look_at(&wb, cx, 1, 0.9);
+        sees_all(cx);
+        let chat = with_title_on_screen(&wb, cx)[2];
+        let at = point(px(chat.x + chat.w * x), px(chat.y + chat.h * y));
+        let m = Modifiers::default();
+        cx.simulate_mouse_move(at, None, m);
+        cx.simulate_mouse_down(at, MouseButton::Left, m);
+        let held = wb.read_with(cx, |t, _| t.drag.is_some() || t.win_hold.is_some());
+        assert!(!held, "{x} {y}: no drag begins");
+        cx.simulate_mouse_up(at, MouseButton::Left, m);
+        draw(cx);
+        assert_eq!(selected(&wb, cx), Some(30), "{x} {y}");
+        let node = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.selected);
+        assert_eq!(node, Some(33), "{x} {y}: the end of the chat, no row in it");
+        assert_eq!(
+            (in_view(&wb, cx), drawn(&wb, cx).1),
+            (vec![30], 0.9),
+            "{x} {y}"
+        );
+        assert!(!is_on(cx) && names(cx).is_empty(), "{x} {y}");
+    }
+}
+
+#[gpui::test]
+fn zooming_out_by_hand_shows_the_names_too(cx: &mut TestAppContext) {
+    let (wb, cx) = five(cx, LARGE);
+    for (zoom, shown) in [
+        (1., vec![]),
+        (0.4, vec![]),
+        (0.35, vec![1]),
+        (0.34, vec![1]),
+        (0.3, vec![1, 2, 3, 4, 5]),
+        (0.2, vec![1, 2, 3, 4, 5]),
+    ] {
+        look_at(&wb, cx, 1, zoom);
+        assert_eq!(names(cx), shown, "at {zoom}");
+    }
+    let at = name(cx, 5).unwrap().center();
+    click(cx, at);
+    draw(cx);
+    assert_eq!((selected(&wb, cx), in_view(&wb, cx)), (Some(50), vec![50]));
+}
+
+#[gpui::test]
+fn a_drag_that_begins_on_a_number_moves_the_view_and_not_the_numbers(cx: &mut TestAppContext) {
+    let (wb, cx) = with_map(cx, LARGE);
+    let from = mark(cx, 3).expect("3 is on the map").center();
+    let m = Modifiers::default();
+    cx.simulate_mouse_move(from, None, m);
+    cx.simulate_mouse_down(from, MouseButton::Left, m);
+    draw(cx);
+    let before = [1, 2, 3, 4, 5].map(|n| mark(cx, n));
+    let held = wb.read_with(cx, |t, _| t.map_drag).expect("it is held");
+    for by in [-30., -60., 20., 0.] {
+        let to = from + point(px(by), px(by / 3.));
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
+        draw(cx);
+        let (c, zoom) = (canvas(&wb, cx), drawn(&wb, cx).1);
+        let want = held.pan_to(c, zoom, (to.x.into(), to.y.into()));
+        assert!(near(drawn(&wb, cx).0, want), "{by}");
+        assert_eq!([1, 2, 3, 4, 5].map(|n| mark(cx, n)), before, "{by}");
+    }
+    cx.simulate_mouse_up(from, MouseButton::Left, m);
+    draw(cx);
+    assert_eq!(selected(&wb, cx), Some(1), "a drag is no click");
+}
+
+#[gpui::test]
+fn see_all_and_the_way_back_go_by_the_clock_of_the_swap(cx: &mut TestAppContext) {
+    clerse_theme::motion::force_on();
+    clerse_theme::motion::desktop_asks(false);
+    GLIDES.set(true);
+    let (wb, cx) = with_map(cx, LARGE);
+    advance_chats(cx, 3.);
+    at(&wb, cx, 0.);
+    let near_by = drawn(&wb, cx);
+    sees_all(cx);
+    let to = wb.read_with(cx, |t, _| t.target_camera());
+    let zoom = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.camera.zoom);
+    for ms in [60., 180., 300., 360.] {
+        at(&wb, cx, ms);
+        let want = mix(near_by.1, to.zoom, part(ms));
+        assert!((zoom(cx) - want).abs() < 1e-3, "{ms}: {} {want}", zoom(cx));
+    }
+    assert_eq!(names(cx), [1, 2, 3, 4, 5]);
+    assert_all_in_view(&wb, cx, "at its end");
+    let at_3 = name(cx, 3).unwrap().center();
+    click(cx, at_3);
+    draw(cx);
+    at(&wb, cx, 540.);
+    let want = mix(to.zoom, near_by.1, part(180.));
+    assert!((zoom(cx) - want).abs() < 1e-3, "{} {want}", zoom(cx));
+    at(&wb, cx, 720.);
+    assert_eq!((in_view(&wb, cx), zoom(cx)), (vec![30], near_by.1));
+}
