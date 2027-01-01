@@ -915,8 +915,12 @@ impl Workbench {
             return;
         };
         let text = shown(&text).into_owned();
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-        l.model.status = "message copied".into();
+        l.model.status = if text.is_empty() {
+            "this message has no text to copy".into()
+        } else {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            "message copied".into()
+        };
         l.dirty = true;
         cx.notify();
     }

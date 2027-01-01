@@ -621,9 +621,10 @@ fn input(prompt: &Prompt, images: &Images) -> Vec<Input> {
     let texts = (prompt.attachments.iter()).filter(|a| a.kind != AttachmentKind::Image);
     let mut texts: Vec<_> = texts.map(text_block).collect();
     texts.push(prompt.text.whole());
-    let text = texts.join("\n\n");
+    texts.retain(|t| !t.trim().is_empty());
+    let text = (!texts.is_empty()).then(|| texts.join("\n\n"));
     (images.map(|path| Input::LocalImage { path }))
-        .chain([Input::Text { text }])
+        .chain(text.map(|text| Input::Text { text }))
         .collect()
 }
 

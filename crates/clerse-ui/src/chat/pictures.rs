@@ -279,7 +279,7 @@ pub(super) fn sent_files(
     (texts, on_text): (Option<&SentTexts>, OnSentText),
     agent: ui::AgentLook,
     drawn: bool,
-    words: AnyElement,
+    words: Option<AnyElement>,
 ) -> gpui::Div {
     let open = texts.and_then(|t| t.open.clone());
     let open = open.zip(pictures).map(|((id, scroll), pictures)| SentText {
@@ -315,9 +315,10 @@ pub(super) fn sent_files(
         }
     });
     let files = ui::sent_files(chips);
-    match open {
-        Some(open) => ui::around_open_text(files, open, words),
-        None => gpui::div().child(files).child(words),
+    match (open, words) {
+        (Some(open), words) => ui::around_open_text(files, open, words),
+        (None, Some(words)) => gpui::div().child(files).child(words),
+        (None, None) => files.mb_0(),
     }
 }
 
