@@ -14,6 +14,7 @@ pub mod resize;
 pub mod room;
 pub mod scene;
 pub mod section;
+pub(crate) mod see_all;
 pub mod select;
 pub mod split_tree;
 pub mod views_window;

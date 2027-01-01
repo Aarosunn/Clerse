@@ -83,11 +83,12 @@ pub fn show_chosen(
     )
 }
 
+const FIT_TOP: f32 = 50.;
+const FIT_BOTTOM: f32 = 74.;
+
 fn cam_fit_with(r: Rect, c: Rect, keep_zoom: Option<f32>) -> ((f32, f32), f32) {
-    const TOP: f32 = 50.;
-    const BOTTOM: f32 = 74.;
     const FIT_MIN: f32 = 0.4;
-    let h = c.h - BOTTOM - TOP;
+    let h = c.h - FIT_BOTTOM - FIT_TOP;
     let zoom = match keep_zoom {
         Some(z) if z >= CAM_FIT_KEEP_MIN => z,
         _ => 1_f32
@@ -95,11 +96,40 @@ fn cam_fit_with(r: Rect, c: Rect, keep_zoom: Option<f32>) -> ((f32, f32), f32) {
             .min((h - 48.) / r.h)
             .max(FIT_MIN),
     };
+    cam_fit_at(r, c, zoom)
+}
+
+pub fn cam_fit_at(r: Rect, c: Rect, zoom: f32) -> ((f32, f32), f32) {
+    let h = c.h - FIT_BOTTOM - FIT_TOP;
     let pan = (
         c.x + c.w / 2. - (r.x + r.w / 2.) * zoom,
-        c.y + TOP + h / 2. - (r.y + r.h / 2.) * zoom,
+        c.y + FIT_TOP + h / 2. - (r.y + r.h / 2.) * zoom,
     );
     (pan, zoom)
+}
+
+pub const ALL_ZOOM_MIN: f32 = 0.1;
+pub const ALL_SPARE: f32 = 20.;
+const NAMES_BEGIN: f32 = 40.;
+const NAMES_WHOLE: f32 = 30.;
+
+pub fn names_shown(zoom: f32) -> f32 {
+    ((NAMES_BEGIN - (zoom * 100.).round()) / (NAMES_BEGIN - NAMES_WHOLE)).clamp(0., 1.)
+}
+
+pub fn cam_fit_all(all: Rect, c: Rect) -> ((f32, f32), f32) {
+    let room = ((c.w - 2. * ALL_SPARE) / all.w).min((c.h - 2. * ALL_SPARE) / all.h);
+    let zoom = ((room * 100.).floor() / 100.).clamp(ALL_ZOOM_MIN, NAMES_WHOLE / 100.);
+    (cam_centred_on(middle(all), c, zoom), zoom)
+}
+
+pub fn cam_centred_on(at: (f32, f32), c: Rect, zoom: f32) -> (f32, f32) {
+    let (x, y) = middle(c);
+    (x - at.0 * zoom, y - at.1 * zoom)
+}
+
+pub fn middle(r: Rect) -> (f32, f32) {
+    (r.x + r.w / 2., r.y + r.h / 2.)
 }
 
 pub fn opened_camera(
@@ -121,7 +151,7 @@ fn holds(b: Rect, (pan, zoom): ((f32, f32), f32), c: Rect) -> bool {
     x0 >= c.x - 0.5 && y0 >= c.y - 0.5 && x1 <= c.x + c.w + 0.5 && y1 <= c.y + c.h + 0.5
 }
 
-fn same_camera(a: ((f32, f32), f32), b: ((f32, f32), f32)) -> bool {
+pub fn same_camera(a: ((f32, f32), f32), b: ((f32, f32), f32)) -> bool {
     (a.0.0 - b.0.0).abs() < 1. && (a.0.1 - b.0.1).abs() < 1. && (a.1 - b.1).abs() < 1e-3
 }
 
@@ -148,13 +178,17 @@ pub const ZOOM_MIN: f32 = 0.2;
 pub const ZOOM_MAX: f32 = 2.0;
 pub const WHEEL_ZOOM_SENS: f32 = 0.003;
 
+pub fn zoom_by_hand(from: f32, to: f32) -> f32 {
+    to.clamp(ZOOM_MIN.min(from), ZOOM_MAX)
+}
+
 /// `dy` as gpui gives it: positive is up, which zooms in.
 pub fn wheel_zoom(zoom: f32, dy: f32) -> f32 {
-    (zoom * (dy * WHEEL_ZOOM_SENS).exp()).clamp(ZOOM_MIN, ZOOM_MAX)
+    zoom_by_hand(zoom, zoom * (dy * WHEEL_ZOOM_SENS).exp())
 }
 /// `delta` as `gpui::PinchEvent` has it: the spread of the fingers grew by that part.
 pub fn pinch_zoom(zoom: f32, delta: f32) -> f32 {
-    (zoom * (1. + delta).max(0.01)).clamp(ZOOM_MIN, ZOOM_MAX)
+    zoom_by_hand(zoom, zoom * (1. + delta).max(0.01))
 }
 const HOME_TOP: f32 = 122.;
 const HOME_BOTTOM: f32 = 78.;
@@ -534,6 +568,44 @@ mod tests {
         assert_eq!(pan, (800. - 600. * 0.8, 50. + 438. - 350. * 0.8));
         assert_eq!(cam_fit_keep(r, c, 0.5), cam_fit(r, c));
         assert_eq!(cam_fit_keep(r, c, 0.7).1, 0.7);
+    }
+
+    #[test]
+    fn all_chats_fit_with_room_round_them_or_as_much_as_the_least_zoom_shows() {
+        let r = |x, y, w, h| Rect { x, y, w, h };
+        let c = r(72., 12., 1518., 976.);
+        let side = |all: Rect| {
+            let ((x, y), zoom) = cam_fit_all(all, c);
+            assert_eq!((zoom * 100.).round() / 100., zoom, "a whole percent");
+            let left = x + all.x * zoom - c.x;
+            let top = y + all.y * zoom - c.y;
+            let right = c.w - left - all.w * zoom;
+            let bottom = c.h - top - all.h * zoom;
+            assert!((left - right).abs() < 0.1 && (top - bottom).abs() < 0.1);
+            (zoom, left.min(top))
+        };
+        let (zoom, spare) = side(r(-3000., -2200., 7000., 4700.));
+        assert!(zoom < 0.3 && spare >= ALL_SPARE, "{zoom} {spare}");
+        let (zoom, spare) = side(r(50., 60., 1200., 800.));
+        assert!(zoom == 0.3 && spare > ALL_SPARE, "the names show");
+        let (zoom, spare) = side(r(0., 0., 40_000., 5000.));
+        assert!(zoom == ALL_ZOOM_MIN && spare < 0., "{zoom} {spare}");
+    }
+
+    #[test]
+    fn names_take_the_place_of_text_between_40_and_30_percent() {
+        for (zoom, shown) in [(2., 0.), (0.4, 0.), (0.35, 0.5), (0.3, 1.), (0.1, 1.)] {
+            assert_eq!(names_shown(zoom), shown, "{zoom}");
+        }
+    }
+
+    #[test]
+    fn by_hand_the_zoom_stops_at_20_percent_and_from_below_never_jumps() {
+        assert_eq!(wheel_zoom(0.25, -500.), ZOOM_MIN);
+        assert_eq!(wheel_zoom(0.13, -500.), 0.13);
+        assert_eq!(pinch_zoom(0.13, -0.5), 0.13);
+        let in_a_bit = wheel_zoom(0.13, 20.);
+        assert!(0.13 < in_a_bit && in_a_bit < 0.15, "{in_a_bit}");
     }
 
     #[test]

@@ -481,8 +481,20 @@ fn chat_popup(
 
 const DIGIT: f32 = 15.;
 const DIGIT_GROWS: f32 = 0.18;
-const CHAT_DOT: f32 = 7.;
+pub(super) const CHAT_DOT: f32 = 7.;
 const CHAT_RING: f32 = 0.55;
+
+pub(super) fn chat_dot(state: DotState) -> Option<(&'static str, Live)> {
+    match state {
+        DotState::Running => Some(("works", breathing_dot(color(CREAM)))),
+        DotState::Waiting => {
+            let ink = color(PILL_ROW_WAITING_CURSOR);
+            let ringing = ringing_dot(CHAT_DOT, ink, ink.opacity(CHAT_RING));
+            Some(("waits", ringing))
+        }
+        DotState::None | DotState::Idle | DotState::OnAccent => None,
+    }
+}
 
 fn chat_button(
     chat: &RailChat,
@@ -505,7 +517,7 @@ fn chat_button(
             d.debug_selector(move || format!("rail-chat-{number}-here"))
         })
         .child(gpui::SharedString::from(number.to_string()));
-    let dot = |word: &'static str, dot: Live| {
+    let dot = chat_dot(chat.dot).map(|(word, dot)| {
         div()
             .debug_selector(move || format!("rail-chat-{number}-{word}"))
             .absolute()
@@ -513,16 +525,7 @@ fn chat_button(
             .right(u(sizes.dot_right))
             .size(u(CHAT_DOT))
             .child(dot)
-    };
-    let dot = match chat.dot {
-        DotState::Running => Some(dot("works", breathing_dot(color(CREAM)))),
-        DotState::Waiting => {
-            let ink = color(PILL_ROW_WAITING_CURSOR);
-            let ringing = ringing_dot(CHAT_DOT, ink, ink.opacity(CHAT_RING));
-            Some(dot("waits", ringing))
-        }
-        DotState::None | DotState::Idle | DotState::OnAccent => None,
-    };
+    });
     let button = cell(sizes.button)
         .id(("rail-chat", key))
         .debug_selector(move || format!("rail-chat-{number}"))
