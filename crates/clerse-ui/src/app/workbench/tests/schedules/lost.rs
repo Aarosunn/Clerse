@@ -241,3 +241,34 @@ fn the_same_message_of_another_window_counts_as_set_and_is_not_set_twice(cx: &mu
     press(cx, "later-clock");
     says(cx, "set-text-7", WORDS);
 }
+
+#[gpui::test]
+fn a_send_now_without_a_daemon_leaves_the_row_as_it_was(cx: &mut TestAppContext) {
+    for one in [
+        missed(1, monday_10_12() - HOUR),
+        once(1, utc("2027-01-05T13:30:00Z")),
+    ] {
+        let is_missed = one.missed_at.is_some();
+        let (wb, cx) = a_chat(cx);
+        hears(&wb, cx, std::slice::from_ref(&one));
+        advance_chats(cx, 1.);
+        on_model(&wb, cx, |m| m.on_closed("restart"));
+        if !is_missed {
+            press(cx, "later-clock");
+        }
+        press(cx, "set-now-1");
+        assert_eq!(asked(&wb, cx), []);
+        assert_eq!(said(&wb, cx), "not connected");
+        comes_back(&wb, cx, std::slice::from_ref(&one));
+        advance_chats(cx, 1.);
+        assert_eq!(asked(&wb, cx), [], "never sent by itself");
+        if is_missed {
+            says(cx, "set-at-1", "Today 9:12 AM missed");
+        } else {
+            press(cx, "later-clock");
+            says(cx, "set-at-1", "Tomorrow 8:30 AM");
+        }
+        press(cx, "set-now-1");
+        assert_eq!(asked(&wb, cx), [Call::ScheduleSend { schedule_id: 1 }]);
+    }
+}

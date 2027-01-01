@@ -747,6 +747,28 @@ fn a_change_that_is_refused_leaves_the_old_one() {
 }
 
 #[test]
+fn one_whose_last_message_still_waits_cannot_be_changed() {
+    let c = Chats::new();
+    c.limits(NAMED, &[(1., Some(T + 3 * HOUR))]);
+    let id = c.add("old words", EVERY_HOUR);
+    look(&c.app, T + HOUR);
+    let (before, now) = (list(&c.app).unwrap(), T + HOUR + MINUTE);
+    let once = When::Once { at: now + MINUTE };
+    let change = |when| change_at(&c.app, id, "new words", when, Some("UTC"), now);
+    for when in [once, when_limit_resets(NAMED), EVERY_HOUR] {
+        let refused = change(when).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::BadRequest, "{when:?}");
+        assert!(refused.message.contains("still waits"), "{refused:?}");
+        assert_eq!(list(&c.app).unwrap(), before, "{when:?}");
+    }
+    assert_eq!(c.waiting(), [("old words".into(), Some(id))]);
+    c.takes_what_waits();
+    change(once).unwrap();
+    look(&c.app, now + MINUTE);
+    assert_eq!(c.waiting(), [("new words".into(), Some(id))]);
+}
+
+#[test]
 fn one_that_went_out_cannot_be_changed_and_is_not_set_again() {
     let c = Chats::new();
     let id = c.add("look", When::Once { at: T + HOUR });

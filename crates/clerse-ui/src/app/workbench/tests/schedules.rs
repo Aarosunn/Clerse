@@ -13,6 +13,7 @@ mod changing;
 mod clocks;
 mod first;
 mod lost;
+mod typed;
 
 type Cx<'a> = &'a mut VisualTestContext;
 
@@ -209,6 +210,13 @@ fn add(text: &str, when: When) -> Call {
 }
 
 fn a_chat(cx: &mut TestAppContext) -> (Entity<Workbench>, Cx<'_>) {
+    let (wb, cx) = a_chat_unheard(cx);
+    hears(&wb, cx, &[]);
+    sent_all(&wb, cx);
+    (wb, cx)
+}
+
+fn a_chat_unheard(cx: &mut TestAppContext) -> (Entity<Workbench>, Cx<'_>) {
     super::zoom_places::with_fonts(cx);
     it_is(monday_10_12());
     let mut m = live_model();
@@ -226,8 +234,6 @@ fn a_chat(cx: &mut TestAppContext) -> (Entity<Workbench>, Cx<'_>) {
         cx.notify();
     });
     draw(cx);
-    hears(&wb, cx, &[]);
-    sent_all(&wb, cx);
     (wb, cx)
 }
 
