@@ -11,13 +11,13 @@ use gpui::{
 use std::rc::Rc;
 
 const TEXT_LINE: f32 = 1.5;
-pub(super) const PILL_H: f32 = 25.5;
+const PILL_H: f32 = 25.5;
 const PILL_PAD: f32 = 6.;
 const PILL_GAP: f32 = 6.;
 const ICON: f32 = 14.;
 pub(super) const ICON_ONLY_W: f32 = ICON + 2. * PILL_PAD;
 const NAMED_MIN_W: f32 = 72.;
-pub(super) const SNAP: Pixels = px(1.);
+const SNAP: Pixels = px(1.);
 const ARROW: f32 = 12.;
 const ARROW_GAP: f32 = 3.;
 
@@ -109,7 +109,7 @@ impl RenderOnce for FolderPill {
             TEXT
         };
         let roomy = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
-        let unseen = icon_pill(Icon::FolderClosed).child(named_pill(label.clone(), ink));
+        let unseen = icon_pill(Icon::FolderClosed).child(pill_words(label.clone(), ink));
         let whole = unseen
             .into_any_element()
             .layout_as_root(roomy, window, cx)
@@ -146,7 +146,7 @@ impl RenderOnce for FolderPill {
                 .id("pill")
                 .debug_selector(|| "folder-pill".into())
                 .map(|d| match named {
-                    true => d.w(room.width).child(named_pill(label, ink)),
+                    true => d.w(room.width).child(pill_words(label, ink)),
                     false => d.w(u(ICON_ONLY_W)),
                 })
                 .when(open, |d| d.bg(lit))
@@ -197,21 +197,17 @@ pub(super) fn icon_pill(sign: Icon) -> Div {
         .child(icon(sign, u(ICON), color(TEXT_SECONDARY)).mt(u(1.)))
 }
 
-fn named_pill(label: SharedString, ink: u32) -> Div {
+fn pill_words(label: SharedString, ink: u32) -> Div {
     let named = format!("folder-pill: {label}");
-    let arrow = div().debug_selector(|| "folder-arrow".into());
-    pill_words(line(label, ink).debug_selector(|| named), arrow, ink)
-}
-
-pub(super) fn pill_words(words: Div, arrow: Div, ink: u32) -> Div {
     div()
         .min_w_0()
         .flex()
         .items_center()
         .gap(u(ARROW_GAP))
-        .child(words)
+        .child(line(label, ink).debug_selector(|| named))
         .child(
-            arrow
+            div()
+                .debug_selector(|| "folder-arrow".into())
                 .flex_none()
                 .child(icon(Icon::ChevronDown, u(ARROW), color(ink))),
         )

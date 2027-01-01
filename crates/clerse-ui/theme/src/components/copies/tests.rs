@@ -2,7 +2,7 @@ use super::*;
 use crate::motion::desktop_asks;
 use gpui::{
     Context, Entity, Modifiers, Point, Render, ScrollDelta, ScrollEvent, TestAppContext,
-    VisualTestContext, point, px,
+    VisualTestContext, point, px, size,
 };
 use std::cell::RefCell;
 
@@ -122,35 +122,24 @@ fn a_long_branch_is_cut_in_the_middle() {
 }
 
 #[gpui::test]
-fn the_pill_names_the_branch_or_says_how_many(cx: &mut TestAppContext) {
-    let (page, cx) = show(copies(Some("fix-timeout"), many(2)), false, cx);
-    let [x, y, _, h] = box_of(cx, "copy-pill");
-    assert_eq!([x, y, h], [PILL_LEFT, PILL_TOP, 25.5]);
-    assert_eq!(box_of(cx, "copy-pill: fix-timeout")[0] - x, 26.);
+fn the_pill_is_only_its_icon_however_long_the_name_and_wide_the_room(cx: &mut TestAppContext) {
+    let (page, cx) = show(copies(Some(LONG), many(2)), false, cx);
+    for room in [400., 30.] {
+        change(&page, cx, |p| p.room = room);
+        assert_eq!(box_of(cx, "copy-pill"), [PILL_LEFT, PILL_TOP, 26., 25.5]);
+        assert!(cx.glyphs().is_empty(), "no word and no number");
+    }
     assert_eq!(click(&page, cx, "copy-pill"), [CopiesHit::Pill]);
-
-    change(&page, cx, |p| p.copies = copies(None, many(1)));
-    box_of(cx, "copy-pill: 1 copy");
-    change(&page, cx, |p| p.copies = copies(None, many(3)));
-    box_of(cx, "copy-pill: 3 copies");
-    change(&page, cx, |p| p.copies = copies(Some(LONG), many(3)));
-    box_of(cx, "copy-pill: feature/perm\u{2026}nd-and-tool");
-
-    change(&page, cx, |p| p.room = 100.);
-    assert_eq!(box_of(cx, "copy-pill")[2], 26.);
-    assert!(cx.debug_bounds("copy-arrow").is_none(), "only its icon");
 }
 
 #[test]
-fn the_hint_says_what_a_copy_is_and_has_the_whole_name_where_the_pill_cannot() {
+fn the_hint_has_the_whole_name_and_says_what_a_copy_is() {
+    let own = copies(Some(LONG), many(2));
     let says = "This chat works in its own copy of clerse. \
                 Your files don't change until you add them.";
-    let one = copies(Some("fix-timeout"), vec![]);
-    assert_eq!(one.hint(false).unwrap(), says);
-    assert_eq!(one.hint(true).unwrap(), format!("{says}\nfix-timeout"));
-    let long = copies(Some(LONG), vec![]);
-    assert_eq!(long.hint(false).unwrap(), format!("{says}\n{LONG}"));
-    assert_eq!(copies(None, many(2)).hint(true), None);
+    assert_eq!(own.hint(), format!("{LONG}\n{says}"));
+    assert_eq!(copies(None, many(1)).hint(), "1 copy of clerse");
+    assert_eq!(copies(None, many(3)).hint(), "3 copies of clerse");
 }
 
 #[gpui::test]

@@ -1012,7 +1012,7 @@ fn controls(
         let open = open == Some(ComposerMenu::Copies);
         let (boxed, on_copy) = (st.boxed.clone(), st.on_copy.clone());
         let pill = copy_pill("composer-copies", copies, open, agent, boxed, on_copy);
-        let pill = div().flex().min_w(u(ICON_ONLY_W)).child(pill);
+        let pill = div().flex_none().child(pill);
         match &on {
             Some(on) => on_press(pill, ComposerHit::Press, on),
             None => pill,

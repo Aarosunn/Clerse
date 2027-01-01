@@ -1,19 +1,18 @@
 use super::basic::breathing_dot;
-use super::folders::{ICON_ONLY_W, PILL_H, SNAP, icon_pill, over_pill, pill_words, shadow};
+use super::folders::{ICON_ONLY_W, icon_pill, over_pill, shadow};
 use super::popover::{backdrop, close_fade, panel_box, unroll};
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Div, ElementId, InteractiveElement, IntoElement,
-    ParentElement, Pixels, RenderOnce, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Window, container_query, div, prelude::FluentBuilder, size,
+    AnyElement, App, Bounds, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
+    Pixels, RenderOnce, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder,
 };
 use std::{cell::Cell, rc::Rc};
 
 pub(super) const AFTER_FOLDERS: f32 = 2.;
 
 const BRANCH_TYPE: f32 = 12.5;
-const PILL_CHARS: usize = 24;
 const ROW_CHARS: usize = 46;
 const LINE_CHARS: usize = 40;
 
@@ -156,42 +155,30 @@ pub(super) fn copy_pill(
 }
 
 impl Copies {
-    fn label(&self) -> (SharedString, Div) {
-        let (words, line) = match (&self.own, self.rows.len()) {
-            (Some(branch), _) => (cut_middle(branch, PILL_CHARS), mono(BRANCH_TYPE, TEXT)),
-            (None, 1) => ("1 copy".into(), text(TYPE_LABEL, TEXT)),
-            (None, n) => (format!("{n} copies").into(), text(TYPE_LABEL, TEXT)),
-        };
-        let named = format!("copy-pill: {words}");
-        let line = line.debug_selector(|| named).child(words.clone());
-        (words, line)
+    fn name(&self) -> SharedString {
+        match (&self.own, self.rows.len()) {
+            (Some(branch), _) => branch.clone(),
+            (None, 1) => "1 copy".into(),
+            (None, n) => format!("{n} copies").into(),
+        }
     }
 
-    fn hint(&self, named: bool) -> Option<SharedString> {
-        let (own, folder) = (self.own.as_ref()?, &self.folder);
-        let says = format!(
-            "This chat works in its own copy of {folder}. \
-             Your files don't change until you add them."
-        );
-        let name = whole_if_cut(own, PILL_CHARS).or(named.then(|| own.clone()));
-        Some(
-            name.map_or(says.clone(), |name| format!("{says}\n{name}"))
-                .into(),
-        )
+    fn hint(&self) -> SharedString {
+        let (name, folder) = (self.name(), &self.folder);
+        match &self.own {
+            None => format!("{name} of {folder}").into(),
+            Some(_) => format!(
+                "{name}\nThis chat works in its own copy of {folder}. \
+                 Your files don't change until you add them."
+            )
+            .into(),
+        }
     }
 }
 
 impl RenderOnce for CopyPill {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (copies, open, agent, on) = (self.copies, self.open, self.agent, self.on_hit);
-        let pill = || {
-            let arrow = div().debug_selector(|| "copy-arrow".into());
-            icon_pill(Icon::Folders).child(pill_words(copies.label().1, arrow, TEXT))
-        };
-        let roomy = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
-        let whole = (pill().into_any_element())
-            .layout_as_root(roomy, window, cx)
-            .width;
         let room = window.use_keyed_state((self.id.clone(), "room"), cx, |_, _| {
             Rc::new(Cell::new(Room::default()))
         });
@@ -208,25 +195,19 @@ impl RenderOnce for CopyPill {
         let backdrop =
             on_popup.map(|f| backdrop(move |w, cx| f(CopiesHit::Dismiss, w, cx), window));
 
-        let named = pill().w_full();
-        let [hint, hint_with_name] = [false, true].map(|named| copies.hint(named));
-        let pill = container_query(move |room, _, _| {
-            let lit = color(agent.grey(CHAT_CONTROL));
-            let fits = room.width >= whole;
-            let (pill, tip) = match fits {
-                true => (named, hint),
-                false => (icon_pill(Icon::Folders).w(u(ICON_ONLY_W)), hint_with_name),
-            };
-            pill.id("pill")
-                .debug_selector(|| "copy-pill".into())
-                .when(open, |d| d.bg(lit))
-                .when_some(tip.filter(|_| !open), |d, tip| d.tooltip(text_tip(tip)))
-                .when_some(on, |d, f| {
-                    d.cursor_pointer()
-                        .hover(move |s| s.bg(lit))
-                        .on_click(move |_, w, cx| f(CopiesHit::Pill, w, cx))
-                })
-        });
+        let lit = color(agent.grey(CHAT_CONTROL));
+        let named = format!("copy-pill: {}", copies.name());
+        let pill = icon_pill(Icon::Folders)
+            .w(u(ICON_ONLY_W))
+            .id("pill")
+            .debug_selector(|| named)
+            .when(open, |d| d.bg(lit))
+            .when(!open, |d| d.tooltip(text_tip(copies.hint())))
+            .when_some(on, |d, f| {
+                d.cursor_pointer()
+                    .hover(move |s| s.bg(lit))
+                    .on_click(move |_, w, cx| f(CopiesHit::Pill, w, cx))
+            });
         let boxed = self.boxed;
         let measure = gpui::canvas(
             move |pill, window, _| {
@@ -239,11 +220,11 @@ impl RenderOnce for CopyPill {
         );
         div()
             .id(self.id)
+            .debug_selector(|| "copy-pill".into())
             .relative()
-            .flex()
-            .min_w(u(ICON_ONLY_W))
+            .flex_none()
             .child(measure.absolute().top_0().left_0().size_full())
-            .child(pill.w(whole + SNAP).min_w(u(ICON_ONLY_W)).h(u(PILL_H)))
+            .child(pill)
             .children(backdrop)
             .children(popup)
     }
