@@ -481,6 +481,59 @@ fn another_chat_chosen_in_any_way_ends_see_all_and_is_in_view(cx: &mut TestAppCo
     assert_eq!((in_view(&wb, cx), drawn(&wb, cx).1), (vec![20], 0.9));
 }
 
+fn back_at_chat_1(wb: &Entity<Workbench>, cx: &mut VisualTestContext, when: &str) {
+    draw(cx);
+    assert!(!is_on(cx) && names(cx).is_empty(), "{when}");
+    assert!(in_view(wb, cx).contains(&1), "{when}");
+    let zoom = drawn(wb, cx).1;
+    assert!(zoom >= 0.4, "{when}: {zoom}");
+}
+
+#[gpui::test]
+fn the_current_chat_picked_in_the_list_of_chats_ends_see_all(cx: &mut TestAppContext) {
+    let (wb, cx) = with_map(cx, LARGE);
+    comes(&wb, cx, said(3, Some(2), Role::User, "one way"));
+    comes(&wb, cx, said(4, Some(2), Role::User, "another way"));
+    for selected_node in [2, 4] {
+        picks(&wb, cx, selected_node);
+        look_at(&wb, cx, 1, 0.9);
+        sees_all(cx);
+        wb.update(cx, |t, cx| {
+            let rows = crate::app::switcher::rows(&t.scene);
+            t.switcher = rows.iter().position(|r| r.current);
+            assert!(t.switcher.is_some(), "{rows:?}");
+            cx.notify();
+        });
+        cx.simulate_keystrokes("enter");
+        back_at_chat_1(&wb, cx, &format!("{selected_node} is selected"));
+    }
+}
+
+#[gpui::test]
+fn the_current_chat_opened_in_the_hub_ends_see_all(cx: &mut TestAppContext) {
+    let (wb, cx) = with_map(cx, LARGE);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let chat = l.model.nodes.iter_mut().find(|n| n.id == 1);
+        chat.unwrap().content.title = Some("Quokka".into());
+        l.dirty = true;
+    });
+    sees_all(cx);
+    cx.simulate_keystrokes("tab / q u o k k a enter enter");
+    assert_eq!(view_of(&wb, cx), View::Canvas);
+    back_at_chat_1(&wb, cx, "from its list");
+
+    look_at(&wb, cx, 1, 0.9);
+    sees_all(cx);
+    incoming(&wb, cx, request("a", 1));
+    draw(cx);
+    assert!(is_on(cx), "a card that comes is no choice of the user");
+    click_on(cx, "rail-Inbox");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(view_of(&wb, cx), View::Canvas);
+    back_at_chat_1(&wb, cx, "from Waiting");
+}
+
 #[gpui::test]
 fn the_second_press_of_a_double_click_on_a_name_reaches_nothing(cx: &mut TestAppContext) {
     let (wb, cx) = with_map(cx, LARGE);
