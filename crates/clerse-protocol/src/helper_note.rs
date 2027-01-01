@@ -37,11 +37,14 @@ pub fn read_helper_note(text: &str) -> Option<HelperNote<'_>> {
     let (id, rest) = text.strip_prefix("Agent ")?.split_once(' ')?;
     let quoted = rest.strip_prefix("(\"").and_then(|r| r.split_once("\") "));
     let (name, how) = quoted.map_or((None, rest), |(name, how)| (Some(name), how));
-    let mut states = HelperState::ALL.into_iter();
+    let says = |state: &HelperState| {
+        let after = how.strip_prefix(state.in_words());
+        after.is_some_and(|after| !after.starts_with(char::is_alphanumeric))
+    };
     Some(HelperNote {
         id: id.parse().ok()?,
         name,
-        state: states.find(|state| how.starts_with(state.in_words()))?,
+        state: HelperState::ALL.into_iter().find(says)?,
     })
 }
 
