@@ -1,6 +1,7 @@
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px,
+    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder,
+    px,
 };
 
 use super::name_field::{NAME_FIELD_PAD, text_width, typed_width};
@@ -44,6 +45,7 @@ struct Shows {
     agent: AgentLook,
     dim: bool,
     pinned: Option<bool>,
+    title_shown: f32,
 }
 
 pub fn section_frame(
@@ -59,6 +61,7 @@ pub fn section_frame(
             agent: AgentLook::Claude,
             dim: false,
             pinned: None,
+            title_shown: 1.,
         },
         id: None,
         field: None,
@@ -84,6 +87,11 @@ impl SectionFrame {
 
     pub fn pinned(mut self, pinned: Option<bool>) -> Self {
         self.shows.pinned = pinned;
+        self
+    }
+
+    pub fn title_shown(mut self, shown: f32) -> Self {
+        self.shows.title_shown = shown;
         self
     }
 
@@ -165,7 +173,7 @@ fn pin_look(pinned: bool, dim: bool) -> PinLook {
     }
 }
 
-fn pin(pinned: bool, name_end: f32, dim: bool) -> impl IntoElement {
+fn pin(pinned: bool, name_end: f32, dim: bool) -> gpui::Stateful<Div> {
     const NAME: &str = "section-pin";
     let look = pin_look(pinned, dim);
     let glyph = icon(look.glyph, u(PIN), color(look.ink))
@@ -327,12 +335,16 @@ impl Shows {
             .items_center()
             .gap(u(HEAD_GAP))
             .debug_selector(|| "section-title".into())
+            .when(self.title_shown < 1., |d| d.opacity(self.title_shown))
             .child(dot)
             .child(title);
         (div().relative().w(u(w)).h(u(h)))
             .child(shape)
             .child(head)
-            .children(self.pinned.map(|on| pin(on, name_end, self.dim)))
+            .children(self.pinned.map(|on| {
+                pin(on, name_end, self.dim)
+                    .when(self.title_shown < 1., |d| d.opacity(self.title_shown))
+            }))
             .into_any_element()
     }
 }

@@ -162,7 +162,7 @@ impl Workbench {
             let Some(view) = self.windows.get(win) else {
                 return false;
             };
-            if !self.on_screen(view.read(cx).rect(), canvas) {
+            if !self.on_screen(view.read(cx).rect(), canvas) || self.text_faded(*win) {
                 return false;
             }
             let rows = self.rows_of(*win);
@@ -192,7 +192,12 @@ impl Workbench {
             }
             if let Some((win, item)) = there {
                 self.scroll_to(win, item, cx);
-                self.reveal_card(win, item, canvas, window, cx);
+                if self.text_faded(win) {
+                    self.leave_see_all();
+                    self.goes_to = line;
+                } else {
+                    self.reveal_card(win, item, canvas, window, cx);
+                }
             }
             "nothing answered: the card was out of sight, here it is"
         } else if moves {
@@ -215,6 +220,12 @@ impl Workbench {
 
     fn on_screen(&self, r: crate::canvas::scene::Rect, canvas: crate::canvas::scene::Rect) -> bool {
         crate::canvas::paint::intersects(r, self.drawn_camera().visible(canvas))
+    }
+
+    fn text_faded(&self, win: WinId) -> bool {
+        let section = (self.scene.windows.iter()).find(|w| w.id == win);
+        let section = section.and_then(|w| w.section);
+        self.scene.text_shown(section, self.drawn_camera().zoom) < 1.
     }
 
     fn reveal_card(

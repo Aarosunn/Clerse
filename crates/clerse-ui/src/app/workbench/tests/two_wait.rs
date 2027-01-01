@@ -189,6 +189,51 @@ fn a_card_out_of_sight_is_shown_before_a_key_answers_it(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn a_card_behind_a_large_name_is_shown_before_a_key_answers_it(cx: &mut TestAppContext) {
+    let (wb, cx) = three_windows(cx);
+    super::plus::stand(&wb, cx, &[(1, 0), (7, 1)]);
+    select(&wb, cx, 1);
+    click_on(cx, "minimap-open");
+    pause(&wb, cx);
+    let goes_far = |cx: &mut VisualTestContext, by_hand: Option<f32>| match by_hand {
+        None => click_on(cx, "see-all"),
+        Some(zoom) => wb.update(cx, |t, cx| t.set_zoom(zoom, gpui::point(1200., 700.), cx)),
+    };
+    let view =
+        |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| (t.drawn_camera().zoom, t.sees_all()));
+    goes_far(cx, None);
+    comes(&wb, cx, at("r", 2));
+    for (by_hand, key) in [
+        (None, "y"),
+        (None, "a"),
+        (None, "n"),
+        (Some(0.2), "y"),
+        (Some(0.3), "a"),
+        (Some(0.37), "y"),
+    ] {
+        pause(&wb, cx);
+        if view(cx).0 >= 0.4 {
+            goes_far(cx, by_hand);
+            pause(&wb, cx);
+        }
+        let (zoom, all) = view(cx);
+        assert!(
+            zoom < 0.4 && all == by_hand.is_none(),
+            "{by_hand:?}: {zoom}"
+        );
+        cx.simulate_keystrokes(key);
+        assert_eq!(responses(&sent(&wb, cx)), [], "{key} at {zoom}");
+        let said = status(&wb, cx);
+        assert!(said.contains("out of sight"), "{key} at {zoom}: {said}");
+        pause(&wb, cx);
+        let (near, all) = view(cx);
+        assert!(near >= 0.4 && !all, "{key} at {zoom}: {near}");
+    }
+    cx.simulate_keystrokes("y");
+    assert_eq!(responses(&sent(&wb, cx)), to("r", Decision::Allow));
+}
+
+#[gpui::test]
 fn clicks_in_turns_on_two_questions_stay_apart(cx: &mut TestAppContext) {
     let (wb, cx) = three_windows(cx);
     comes(&wb, cx, question("p", 2));

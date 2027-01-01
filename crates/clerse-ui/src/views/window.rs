@@ -127,7 +127,7 @@ pub(crate) fn symbols(
     size: (f32, f32),
     accent: bool,
     on: &ViewsPress,
-) -> impl Iterator<Item = AnyElement> {
+) -> impl Iterator<Item = gpui::Div> {
     let at = Rect {
         x: 0.,
         y: 0.,
@@ -138,18 +138,13 @@ pub(crate) fn symbols(
         let r = views_window::symbol_rect(at, i, of.len());
         let (key, on) = ((m.chat, m.id), on.clone());
         let tip = ui::symbol_tip(&m.name, m.cards);
-        div()
-            .absolute()
-            .left(u(r.x))
-            .top(u(r.y))
-            .child(
-                ui::views_symbol(views_window::window_id(m.chat, m.id), tip, move |w, cx| {
-                    on(key, ViewsWinHit::Back, w, cx);
-                })
-                .own(m.own)
-                .dim(!accent),
-            )
-            .into_any_element()
+        div().absolute().left(u(r.x)).top(u(r.y)).child(
+            ui::views_symbol(views_window::window_id(m.chat, m.id), tip, move |w, cx| {
+                on(key, ViewsWinHit::Back, w, cx);
+            })
+            .own(m.own)
+            .dim(!accent),
+        )
     })
 }
 

@@ -505,9 +505,10 @@ fn canvas_page() -> impl IntoElement {
     .overlay(
         popout((1350., 850., 212., 22.))
             .justify_between()
-            .child(minimap_header_on(false, None).w_full()),
+            .child(minimap_header_on(false, None, None).w_full()),
     )
-    .overlay(minimap_marks(marks, (1390., 884., 90., 58.)))
+    .overlay(minimap_marks(marks))
+    .overlay(minimap_view((1390., 884., 90., 58.)))
     .overlay(
         at((1090., 30., 300., 16.)).child(caption("canvas family: rail, popouts, windows, lines")),
     )

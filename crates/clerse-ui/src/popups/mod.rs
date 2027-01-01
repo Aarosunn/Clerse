@@ -16,7 +16,7 @@ pub(crate) use slide::{Slide, cam_of};
 pub(crate) use tools_panel::PanelRow;
 pub(crate) use tools_panel::ToolsPopup;
 pub(crate) use views_list::ViewsPopup;
-pub(crate) use words::{Words, WordsPopup};
+pub(crate) use words::{Words, WordsPopup, moved};
 
 use gpui::{Bounds, Context, Div, ParentElement, Point, Styled, div, point, size};
 
