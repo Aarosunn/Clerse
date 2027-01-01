@@ -928,6 +928,38 @@ fn a_queued_message_that_goes_out_leaves_what_is_typed(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn what_is_typed_is_back_when_a_recalled_message_goes_out(cx: &mut TestAppContext) {
+    for (edit, goes) in [("", "one"), (" more", "one more")] {
+        let (wb, cx) = open_live(cx);
+        wb.update(cx, |t, _| t.sent_history(Some(1)).push("one"));
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("half");
+        cx.simulate_keystrokes("up");
+        assert_eq!(box_text(&wb, cx), "one");
+        cx.simulate_input(edit);
+        cx.simulate_keystrokes("enter");
+        let turns = turns(&wb, cx);
+        assert!(
+            matches!(&turns[..], [Call::TurnSend { prompt, .. }] if prompt == goes),
+            "{turns:?}"
+        );
+        assert_eq!(box_text(&wb, cx), "half", "{goes}");
+        cx.simulate_keystrokes("up");
+        assert_eq!(box_text(&wb, cx), goes, "Up begins at the newest again");
+    }
+}
+
+#[gpui::test]
+fn what_is_typed_is_back_when_a_recalled_message_is_queued(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    wb.update(cx, |t, _| t.sent_history(Some(1)).push("one"));
+    cx.simulate_input("half");
+    cx.simulate_keystrokes("up enter");
+    assert_eq!(held(&wb, cx), ["one"]);
+    assert_eq!(box_text(&wb, cx), "half");
+}
+
+#[gpui::test]
 fn a_look_at_another_chat_leaves_what_is_typed(cx: &mut TestAppContext) {
     let (wb, cx) = busy_live(cx);
     second_chat(&wb, cx);

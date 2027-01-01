@@ -690,6 +690,77 @@ fn a_description_stays_in_its_field_while_the_daemon_is_away(cx: &mut TestAppCon
     assert_eq!(typed.as_deref(), Some("about this"));
 }
 
+fn descriptions(calls: &[Call]) -> Vec<(NodeId, String)> {
+    (calls.iter())
+        .filter_map(|c| match c {
+            Call::ChatUpdate {
+                node_id,
+                description: Some(text),
+                ..
+            } => Some((*node_id, text.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn described_while_away<'a>(cx: &'a mut TestAppContext, typed: &str) -> App<'a> {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    wb.update_in(cx, |t, w, cx| t.start_about_edit(1, w, cx));
+    draw(cx);
+    cx.simulate_input(typed);
+    wb.update(cx, |t, _| {
+        t.live_mut().unwrap().model.on_disconnected("gone");
+    });
+    click(cx, point(px(5.), px(700.)));
+    wb.update(cx, |t, _| {
+        let m = &mut t.live_mut().unwrap().model;
+        m.on_connected();
+        let list = Call::NodeList { project_id: 1 };
+        m.on_response(&list, Ok(json!(chat(NodeStatus::Done))));
+    });
+    draw(cx);
+    sent(&wb, cx);
+    (wb, cx)
+}
+
+#[gpui::test]
+fn a_description_the_daemon_did_not_get_is_saved_when_its_workspace_is_back(
+    cx: &mut TestAppContext,
+) {
+    for (typed, kept) in [("about this", vec!["about this"]), ("", vec![])] {
+        let (wb, cx) = described_while_away(cx, typed);
+        open_workspace(&wb, cx, 2, &[]);
+        advance_chats(cx, 2.);
+        let about = |text: &&str| {
+            at(
+                1,
+                What::About {
+                    text: (*text).into(),
+                },
+            )
+        };
+        let all: Vec<Unsent> = kept.iter().map(about).collect();
+        assert_eq!(left(&wb, cx), all);
+        assert_eq!(descriptions(&sent(&wb, cx)), []);
+        open_workspace(&wb, cx, 1, &chat(NodeStatus::Done));
+        draw(cx);
+        let saved: Vec<_> = kept.iter().map(|text| (1, text.to_string())).collect();
+        assert_eq!(descriptions(&sent(&wb, cx)), saved);
+    }
+}
+
+#[gpui::test]
+fn a_description_the_daemon_did_not_get_is_saved_when_its_chat_is_closed(cx: &mut TestAppContext) {
+    let (wb, cx) = described_while_away(cx, "about this");
+    let mut closed = chat(NodeStatus::Done).remove(0);
+    closed.content.off_canvas = true;
+    turn_ends(&wb, cx, Event::NodeUpdated { node: closed });
+    advance_chats(cx, 2.);
+    assert!(wb.read_with(cx, |t, _| t.about_edit.is_none()));
+    let saved = [(1, "about this".to_string())];
+    assert_eq!(descriptions(&sent(&wb, cx)), saved);
+}
+
 #[gpui::test]
 fn a_description_in_the_text_box_is_back_there_and_not_saved(cx: &mut TestAppContext) {
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
