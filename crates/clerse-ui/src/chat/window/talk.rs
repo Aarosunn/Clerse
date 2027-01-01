@@ -392,9 +392,7 @@ impl ThreadWindow {
         let last = boxes
             .last()
             .filter(|b| !items[b.rows.end..].iter().any(own_message));
-        let works = last.filter(|b| {
-            b.urgent || self.talk.in_the_middle && (turn_runs(&self.win) || self.more_to_come())
-        });
+        let works = last.filter(|b| b.urgent || turn_runs(&self.win) || self.more_to_come());
         if let Some(b) = works {
             (self.talk.works, self.talk.done) = (Some(b.key), None);
             return;
@@ -646,6 +644,18 @@ impl ThreadWindow {
         }
     }
 
+    fn hides_rows(&self, head: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+        let on = self.on_event.clone();
+        head.block_mouse_except_scroll()
+            .capture_any_mouse_down(move |e, w, cx| {
+                on(WinEvent::Press(e.button, e.position, e.modifiers), w, cx);
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                self.emit_down(WinEvent::Select(self.win.id)),
+            )
+    }
+
     fn talk_head(&self, b: &TalkBox, big: bool, stuck: bool) -> AnyElement {
         let key = b.key;
         let now = self.talk.now;
@@ -675,6 +685,7 @@ impl ThreadWindow {
         let turn = self.on_talk(move |t, _| t.turn_talk(key));
         let head = ui::talk_head(head, turn, minus)
             .on_hover(self.on_talk_hover(key))
+            .when(stuck && !self.dropping, |d| self.hides_rows(d))
             .when(!b.view.is_open(), |d| {
                 d.child(self.marks_rows(b.rows.clone()))
             });
@@ -941,7 +952,9 @@ impl ThreadWindow {
             return;
         };
         let opens = !b.view.is_open();
-        self.talk.kept.change(key, |k| k.open = opens);
+        self.talk
+            .kept
+            .change(key, |k| (k.open, k.put) = (opens, false));
         if self.talk.works == Some(key) {
             self.talk.works = None;
         }

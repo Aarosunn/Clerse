@@ -628,6 +628,7 @@ impl Workbench {
                 self.pick_view(id, cx);
                 self.click_window(id, None, cx);
             }
+            WinEvent::Press(button, at, held) => self.pressed(button, at, held, window, cx),
             WinEvent::Type(id) => self.type_in(id, window, cx),
             WinEvent::Row(id, row, hit) => self.row_event(id, row, hit, window, cx),
             WinEvent::Park(id) => self.fold(Some(id), window, cx),

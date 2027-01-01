@@ -11,7 +11,13 @@ fn bounds(cx: Cx, name: &str) -> Bounds<Pixels> {
 
 fn long_box(cx: &mut TestAppContext, works_on: bool) -> (Entity<Workbench>, Cx<'_>) {
     let (wb, cx) = talked(cx);
-    asks(&wb, cx, KEY, NOTES, &"Please look at all of it. ".repeat(40));
+    asks(
+        &wb,
+        cx,
+        KEY,
+        NOTES,
+        &"Please look at all of it. ".repeat(40),
+    );
     answers(&wb, cx, 12, "See [the page](https://a.example/b) for it.");
     let run = Event::ToolUse {
         node_id: 12,

@@ -40,6 +40,7 @@ fn small_button(name: &'static str, key: i64, glyph: Icon, on: OnTalk) -> Statef
         .items_center()
         .justify_center()
         .cursor_pointer()
+        .keeps_press()
         .on_click(move |_, w, cx| {
             cx.stop_propagation();
             on(w, cx);
@@ -51,9 +52,7 @@ fn small_button(name: &'static str, key: i64, glyph: Icon, on: OnTalk) -> Statef
 }
 
 pub fn talk_minus(key: i64, on: OnTalk) -> Stateful<Div> {
-    small_button("talk-minus", key, Icon::Minus, on)
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .tooltip(text_tip("Minimize all"))
+    small_button("talk-minus", key, Icon::Minus, on).tooltip(text_tip("Minimize all"))
 }
 
 pub fn talk_plus(key: i64, on: OnTalk) -> Stateful<Div> {
@@ -363,7 +362,7 @@ impl AgentBubble {
             .left(u(-10.))
             .cursor_pointer()
             .tooltip(text_tip(tip))
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .keeps_press()
             .on_click(move |_, w, cx| on(WaitsHit::Open(chat), w, cx));
         d.group(FROM)
             .child(glyph.group_hover(FROM, |s| s.text_color(color(TEXT))))

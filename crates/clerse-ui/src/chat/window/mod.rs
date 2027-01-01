@@ -77,6 +77,7 @@ pub(crate) fn shows_enough(seen: f32, len: f32, room: f32, spare: f32) -> bool {
 #[derive(Clone, Debug, PartialEq)]
 pub enum WinEvent {
     Select(WinId),
+    Press(MouseButton, gpui::Point<gpui::Pixels>, gpui::Modifiers),
     Type(WinId),
     Row(WinId, RowId, RowHit),
     Park(WinId),
