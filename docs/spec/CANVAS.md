@@ -73,6 +73,15 @@ One pure function in the app, `stand_as_a_plus` in `canvas/layout.rs`: places, s
 
 **Open, the owner decides later:** dragging a chat by its title. On 2026-12-05 the owner wanted it, and a plus has fixed places. Until then **[C]**: a chat still follows the hand with everything in its section, and glides back to its place when it is let go; nothing is stored. Resizing and the tiles inside stay.
 
+## Far out
+
+- On the map a chat is one mark with its number; its branches and cards are quiet tiles behind it. A click on a number is the same as one in the bar. A press that moves is a drag of the view, as everywhere on the map.
+- "See all" stands in the map's head, between its name and the minus **[C]**. It shows every chat with its title, with 20 px round them, in the middle of the canvas area. Only it may zoom out to 10 %; by hand 20 % stays the least, and from below that the hand can only zoom in. What does not fit at 10 % is cut off evenly at the edges. It never shows chats larger than 30 %, so that the names are whole **[C]**.
+- While it is on, all chats stay in view: when the window gets another size, when a chat comes or leaves, and when another window swaps two. It ends when the user moves or zooms the view, or chooses or makes a chat **[C]**.
+- The second click brings back the chat that was selected, with the zoom and the part of it that was in view. A click on a large name keeps the zoom from before "See all", and so does one after a move by hand.
+- The large names fade in between 40 % and 30 % and the text of the chat fades out **[C]**. They are as large on the screen at every zoom. Only whole numbered chats have them. A press on one reaches nothing in the chat; the wheel over it still moves the view, and a dropped file goes to that chat.
+- "See all" and its view are not stored: a window opens where it was before **[C]**.
+
 ## Traps
 
 - Positions during a glide, and positions that come from places, are never saved as if the user had dragged something: two windows of different size would overwrite each other for ever (`canvas.set` answers `conflict`).
@@ -102,4 +111,4 @@ One canvas per workspace; a chat with its branches and cards counts as one; help
 | Where the chats stand, the view that holds on to a chat, loose cards, a dragged chat that glides back ("Where the places are"), the clock of the swap | built |
 | Numbers in the bar, their dots, the way to a chat by its number | built |
 | The popup of a number | built |
-| The map | designed |
+| The map with the numbers, "See all", the large names ("Far out") | built |
