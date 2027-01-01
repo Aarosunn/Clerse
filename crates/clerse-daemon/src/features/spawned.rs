@@ -8,7 +8,9 @@ use crate::errors::internal;
 use crate::execution::held::Held;
 use crate::execution::start::{AgentTask, start_agent_turn};
 use crate::features::accounts::Cli;
-use crate::features::agent_tools::{MAX_NAME, MAX_WAIT_SECS, RESULT, SPAWN, check_choice};
+use crate::features::agent_tools::{
+    LIST, MAX_NAME, MAX_WAIT_SECS, READ, RESULT, SPAWN, check_choice,
+};
 use crate::features::agents::{
     MAX_RECENT_TOOLS, format_tool_label, in_short, last_said, last_said_since,
 };
@@ -74,8 +76,8 @@ pub(crate) struct Starts {
     model: Option<String>,
 }
 
-const SAYS: [&str; 8] = [
-    "name", "task", "account", "model", "effort", "to", "text", "folder",
+const SAYS: [&str; 10] = [
+    "name", "task", "account", "model", "effort", "to", "text", "folder", "chat", "before",
 ];
 
 pub(crate) struct Made {
@@ -232,19 +234,14 @@ impl Calls {
         let Some(now) = now.as_mut().filter(|now| now.reply == reply) else {
             return Some(Err(NOT_MADE));
         };
-        let says = match tool {
-            SPAWN => "task",
-            _ => "text",
-        };
-        let words = input[says].as_str()?;
         let free = |(id, made, said): &(String, &str, Value)| {
             let card = now.cards.get(id);
             *made == tool
-                && said[says].as_str() == Some(words)
+                && has_same_words(tool, said, input)
                 && card.is_none_or(|c| c.allowed == Some(true) && c.confirmed)
         };
         let same = |made: &Value| {
-            (input.as_object()).is_some_and(|keys| keys.iter().all(|(k, v)| made.get(k) == Some(v)))
+            (input.as_object()).is_none_or(|keys| keys.iter().all(|(k, v)| made.get(k) == Some(v)))
         };
         let same_first = now.made.iter().position(|m| free(m) && same(&m.2));
         let any = || now.made.iter().position(free);
@@ -274,6 +271,17 @@ impl Calls {
     }
 }
 
+fn has_same_words(tool: &str, made: &Value, input: &Value) -> bool {
+    let same = |key: &str| made[key] == input[key];
+    let same_text = |key: &str| input[key].is_string() && same(key);
+    match tool {
+        LIST => true,
+        READ => same("chat"),
+        SPAWN => same_text("task"),
+        _ => same_text("text"),
+    }
+}
+
 fn text<'a>(input: &'a Value, key: &str) -> Result<Option<&'a str>, String> {
     match &input[key] {
         Value::Null => Ok(None),
@@ -282,7 +290,7 @@ fn text<'a>(input: &'a Value, key: &str) -> Result<Option<&'a str>, String> {
     }
 }
 
-fn number(input: &Value, key: &str) -> Result<Option<i64>, String> {
+pub(crate) fn number(input: &Value, key: &str) -> Result<Option<i64>, String> {
     match &input[key] {
         Value::Null => Ok(None),
         n => (n.as_i64())
@@ -776,7 +784,7 @@ fn stuck(tools: &[ToolCall]) -> Option<String> {
 pub(crate) mod tests {
     use super::*;
     use crate::drivers::{Folders, Purpose};
-    use crate::features::agent_tools::{Caller, Offer, SEND, SPAWN, Tools};
+    use crate::features::agent_tools::{Caller, LIST, Offer, READ, SEND, SPAWN, Tools};
     use crate::features::folder::Folder;
     use clerse_protocol::Driver;
 
@@ -1068,6 +1076,37 @@ pub(crate) mod tests {
         let (made, ()) = tokio::join!(calls.take(SEND, &two), late);
         assert_eq!(made.unwrap().call, "two");
         assert_eq!(calls.take(SEND, &to(3)).await.unwrap().call, "three");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_look_at_chats_is_known_by_the_chat_it_names() {
+        let calls = Calls::default();
+        calls.begin(7, &setup());
+        let read = |chat: Value| json!({"chat": chat});
+        let on = json!({"chat": 2, "before": 9});
+        calls.made("two", READ, &on);
+        calls.made("three", READ, &read(json!(3)));
+        calls.made("word", READ, &read(json!("3")));
+        calls.made("list", LIST, &json!({}));
+        let since = Instant::now();
+        for (tool, input, call) in [
+            (READ, read(json!(3)), "three"),
+            (READ, read(json!("3")), "word"),
+            (READ, on.clone(), "two"),
+            (LIST, Value::Null, "list"),
+        ] {
+            assert_eq!(calls.take(tool, &input).await.unwrap().call, call);
+        }
+        assert_eq!(since.elapsed(), Duration::ZERO, "none waits");
+        assert!(calls.take(LIST, &json!({})).await.is_err(), "each once");
+
+        for shown in [read(json!(2)), json!({"chat": 4, "before": 9})] {
+            calls.made("other", READ, &on);
+            calls.asked("other", shown, None);
+            calls.answered("other", true);
+            let why = calls.take(READ, &on).await.err().unwrap();
+            assert!(why.contains("something else"), "{why}");
+        }
     }
 
     #[tokio::test(start_paused = true)]

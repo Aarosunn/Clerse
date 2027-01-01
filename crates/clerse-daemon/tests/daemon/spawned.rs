@@ -470,7 +470,7 @@ async fn a_switch_reaches_a_chat_whose_process_waits() {
     let mut c = env.client().await;
     let (_, root) = c.setup(&env.proj()).await;
     let mut last = c.turn(root, "one").await;
-    let steps = [(json!(false), 4), (Value::Null, 5)];
+    let steps = [(json!(false), 6), (Value::Null, 7)];
     for (turn, (set, tools)) in steps.into_iter().enumerate() {
         setting(&mut c, "agents_may_start", set).await;
         last = c.turn(last, "next").await;
@@ -843,7 +843,7 @@ async fn a_btws_key_starts_nothing() {
     until("the btw starts", || spawns(&env) == 2).await;
     let mut mcp = Mcp::start(&env.argv(1)).await;
     let tools = mcp.ask("tools/list", json!({})).await.unwrap();
-    assert_eq!(tools["tools"].as_array().unwrap().len(), 5);
+    assert_eq!(tools["tools"].as_array().unwrap().len(), 7);
     let why = mcp.spawn(&input).await.unwrap_err();
     assert_eq!(why, "a side question cannot start agents");
     let send = mcp
@@ -862,7 +862,7 @@ async fn with_no_agents_allowed_no_chat_has_the_tools() {
         let env = Env::synthetic(&[init_line(), result_line("ok")]).await;
         let mut c = env.client().await;
         let (_, root) = c.setup(&env.proj()).await;
-        for action in ["write", "open", "branch"] {
+        for action in ["write", "open", "branch", "list", "read"] {
             setting(&mut c, &format!("agents_may_{action}"), json!(false)).await;
         }
         let first = c.turn(root, "one").await;
@@ -896,7 +896,14 @@ async fn where_no_agent_may_run_a_chat_can_still_write() {
         let names: Vec<_> = names.map(|tool| tool["name"].as_str().unwrap()).collect();
         assert_eq!(
             names,
-            ["send_message", "open_chat", "branch_chat", "agent_result"],
+            [
+                "send_message",
+                "open_chat",
+                "branch_chat",
+                "list_chats",
+                "read_chat",
+                "agent_result"
+            ],
             "{limit}"
         );
     }
