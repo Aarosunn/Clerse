@@ -56,13 +56,12 @@ impl Workbench {
             return;
         }
         self.leave_box(window, cx);
-        self.leave_see_all();
         self.with_live(window, cx, |l| {
             let win = chat as WinId;
             let node = crate::btw::pick_node(&l.model.nodes, &l.win_of_node, l.model.selected, win);
             l.model.go_into(node.unwrap_or(chat));
         });
-        self.goes_to = Some(chat as WinId);
+        self.view_goes_to(chat as WinId);
         cx.notify();
     }
 

@@ -14,12 +14,20 @@ pub(crate) fn branch_of(copy: &FolderCopy) -> String {
     plain_line(&branch.unwrap_or_else(|| file_name(&copy.path)))
 }
 
-fn works_in(daemon: Option<&DaemonWindow>, copy: &FolderCopy) -> bool {
-    daemon.is_some_and(|w| copy.chats.iter().any(|chat| is_of(w, chat.node_id)))
+fn works_in(
+    daemon: Option<&DaemonWindow>,
+    copy: &FolderCopy,
+    counts: fn(&DaemonWindow, NodeId) -> bool,
+) -> bool {
+    daemon.is_some_and(|w| copy.chats.iter().any(|chat| counts(w, chat.node_id)))
 }
 
-pub(super) fn is_of(w: &DaemonWindow, chat: NodeId) -> bool {
-    [w.head, w.own_head, w.line as NodeId].contains(&chat)
+fn is_shown(w: &DaemonWindow, chat: NodeId) -> bool {
+    [w.head, w.line as NodeId].contains(&chat)
+}
+
+pub(super) fn is_shown_or_own_line(w: &DaemonWindow, chat: NodeId) -> bool {
+    is_shown(w, chat) || w.own_head == chat
 }
 
 pub(super) struct Named(HashMap<NodeId, Who>);
@@ -51,7 +59,7 @@ impl Named {
         let mut workers: Vec<(&CopyChat, Who)> = (copy.chats.iter())
             .filter_map(|chat| {
                 let here = daemon
-                    .is_some_and(|w| is_of(w, chat.node_id))
+                    .is_some_and(|w| is_shown(w, chat.node_id))
                     .then_some(Who::ThisChat);
                 Some((chat, here.or_else(|| self.0.get(&chat.node_id).cloned())?))
             })
@@ -77,7 +85,7 @@ impl Named {
         same: &SameFile,
         daemon: Option<&DaemonWindow>,
     ) -> Option<(NodeId, SharedString)> {
-        let other = |id: &&NodeId| daemon.is_none_or(|w| ![w.head, w.own_head].contains(id));
+        let other = |id: &&NodeId| daemon.is_none_or(|w| !is_shown(w, **id));
         let mut known = (same.workers.iter().filter(other)).filter_map(|id| self.0.get(id));
         known.find_map(|who| match who {
             Who::Chat { id, name } => Some((*id, name.clone())),
@@ -111,8 +119,9 @@ pub(super) fn show(model: &Model, d: &mut Derived) {
         let Composer::Full { copies, .. } = composer else {
             continue;
         };
-        let (mut own, others): (Vec<&FolderCopy>, Vec<_>) =
-            model.copies().partition(|copy| works_in(daemon, copy));
+        let (mut own, others): (Vec<&FolderCopy>, Vec<_>) = model
+            .copies()
+            .partition(|copy| works_in(daemon, copy, is_shown));
         if own.is_empty() {
             continue;
         }
@@ -135,7 +144,10 @@ pub(super) fn same_file_lines_by_reply(
     shown: &[&Node],
 ) -> Vec<(NodeId, Item)> {
     let (mut lines, mut told) = (vec![], vec![]);
-    for own in model.copies().filter(|copy| works_in(daemon, copy)) {
+    let in_window = |copy: &&FolderCopy| works_in(daemon, copy, is_shown_or_own_line);
+    let mut own_shown_first: Vec<&FolderCopy> = model.copies().filter(in_window).collect();
+    own_shown_first.sort_by_key(|copy| !works_in(daemon, copy, is_shown));
+    for own in own_shown_first {
         for other in model.copies().filter(|copy| copy.path != own.path) {
             if told.contains(&(&other.path, &own.path)) {
                 continue;
