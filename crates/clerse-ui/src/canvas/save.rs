@@ -146,7 +146,7 @@ impl Workbench {
             return;
         }
         let view = ((at.0, at.1), at.2);
-        self.store_view(Some(view).filter(|_| self.camera_by_places != Some(view)));
+        self.store_view((self.camera_by_places != Some(view)).then_some(view));
     }
 
     pub(crate) fn store_view_after_send(&mut self) {
