@@ -1,8 +1,8 @@
 use super::clear::{later, tell};
 use super::slash_wipe::{
-    BUSY, Daemon, GET, above_the_box, answer, asked, branch, breaks, cut, drawn, enter, family,
-    heir, line_in, list, on_model, queued, reads, reconnects, reply, reply_is, stand, status, wipe,
-    wiped_as,
+    BRANCH_LEFT, BUSY, Daemon, GET, above_the_box, answer, asked, branch, branch_3_leaves, breaks,
+    cut, drawn, enter, family, heir, line_in, list, on_model, queued, reads, reconnects, reply,
+    reply_is, stand, status, wipe, wiped_as,
 };
 use super::unsent::{Heard, finds, left, opens_with, select};
 use super::*;
@@ -206,6 +206,28 @@ fn on_disk(root: &Path) -> String {
         }
     }
     all
+}
+
+#[gpui::test]
+fn an_erased_chat_whose_branch_leaves_the_canvas_says_both_over_an_older_error(
+    cx: &mut TestAppContext,
+) {
+    for error_stands in [false, true] {
+        let (wb, cx, daemon) = family(cx);
+        super::plus::stand(&wb, cx, &[(1, 0)]);
+        if error_stands {
+            on_model(&wb, cx, |m| m.notice("It broke".into()));
+        }
+        enter(cx, COMMAND);
+        assert_eq!(asked(&wb, cx), [erase(1)]);
+        let (mut after, event) = chat_1_erased(&daemon);
+        tell(&wb, cx, event);
+        branch_3_leaves(&wb, cx, &mut after);
+        after.answers(&wb, cx);
+        answer(&wb, cx, &erase(1), Ok(erased_as(9, WHOLE)));
+        let said = format!("chat {ALL_GONE}\n{BRANCH_LEFT}");
+        assert_eq!(line_in(&wb, cx, 9), Some(said), "{error_stands}");
+    }
 }
 
 #[gpui::test]

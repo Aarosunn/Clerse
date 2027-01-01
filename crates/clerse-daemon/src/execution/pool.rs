@@ -3,7 +3,7 @@
 
 use crate::App;
 use crate::control::paths;
-use crate::control::permissions::{self, Asks, Decided};
+use crate::control::permissions::{self, Asks, Decided, PermUpdate};
 use crate::data::store::DbResult;
 use crate::drivers::event::{AgentLine, DriverEvent, Woke};
 use crate::drivers::process::Life;
@@ -790,12 +790,11 @@ async fn watch(
                     asks.ask(whose.project_id, whose.tip, ask);
                 }
                 Ok(DriverEvent::AskGone(ask)) => permissions::withdraw(&app, ask),
+                Ok(DriverEvent::PhoneAnswered(ask)) => {
+                    settled_again(&app, agents, asks.phone_answered(ask));
+                }
                 Ok(DriverEvent::YesNotSaid { ask, told_no, why }) => {
-                    if let Some((node, update)) = asks.yes_not_said(ask, told_no, &why)
-                        && !agents.answer_tool(&app, &update)
-                    {
-                        reply::answer_late(&app, node, &update);
-                    }
+                    settled_again(&app, agents, asks.yes_not_said(ask, told_no, &why));
                 }
                 Ok(DriverEvent::Limits(windows)) => {
                     usage::record(&app, &whose.setup.cli, windows);
@@ -832,6 +831,14 @@ fn tell_decided(app: &App, decided: Decided, agents: &mut TurnAgents, session: &
     }
     if let Some(verdict) = decided.verdict {
         session.answer(verdict);
+    }
+}
+
+fn settled_again(app: &App, agents: &mut TurnAgents, settled: Option<(NodeId, PermUpdate)>) {
+    if let Some((node, update)) = settled
+        && !agents.answer_tool(app, &update)
+    {
+        reply::answer_late(app, node, &update);
     }
 }
 

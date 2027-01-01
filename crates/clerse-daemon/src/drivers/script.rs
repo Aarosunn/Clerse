@@ -183,7 +183,7 @@ impl Session for ScriptSession {
     fn kill(&mut self) {
         self.says.close();
         while let Ok(said) = self.says.try_recv() {
-            if matches!(said, DriverEvent::YesNotSaid { .. }) {
+            if said.outlives_the_process() {
                 self.last.push_back(said);
             }
         }

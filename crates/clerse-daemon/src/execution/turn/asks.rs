@@ -6,7 +6,7 @@ use crate::drivers::event::{Ask, AskId};
 use crate::execution::reply;
 use crate::features::spawned::Spawned;
 use crate::features::{agent_tools, new_chats, send_message, spawned};
-use clerse_protocol::{ChatOpening, PermissionOutcome, ToolPermission};
+use clerse_protocol::{ChatOpening, NodeId, PermissionOutcome, ToolPermission};
 use serde_json::Value;
 
 impl Turn {
@@ -23,7 +23,17 @@ impl Turn {
     }
 
     pub(super) fn yes_not_said(&mut self, ask: AskId, told_no: bool, why: &str) {
-        match self.asks.yes_not_said(ask, told_no, why) {
+        let settled = self.asks.yes_not_said(ask, told_no, why);
+        self.settled_again(settled);
+    }
+
+    pub(super) fn phone_answered(&mut self, ask: AskId) {
+        let settled = self.asks.phone_answered(ask);
+        self.settled_again(settled);
+    }
+
+    fn settled_again(&mut self, settled: Option<(NodeId, PermUpdate)>) {
+        match settled {
             Some((node, update)) if node == self.node.id => self.apply_permission(update),
             Some((node, update)) if !self.agents.answer_tool(&self.app, &update) => {
                 reply::answer_late(&self.app, node, &update);

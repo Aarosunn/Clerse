@@ -50,6 +50,7 @@ impl Turn {
             DriverEvent::ToolEnd(tool) => self.tool_end(tool),
             DriverEvent::Ask(ask) => self.ask(ask),
             DriverEvent::AskGone(ask) => permissions::withdraw(&self.app, ask),
+            DriverEvent::PhoneAnswered(ask) => self.phone_answered(ask),
             DriverEvent::YesNotSaid { ask, told_no, why } => self.yes_not_said(ask, told_no, &why),
             DriverEvent::Agent(line) => {
                 let asked = match &line {

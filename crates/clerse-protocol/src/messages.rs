@@ -540,6 +540,14 @@ pub enum Call {
     },
     #[serde(rename = "copy.list")]
     CopyList { project_id: ProjectId },
+    #[serde(rename = "copy.diff")]
+    CopyDiff { project_id: ProjectId, path: String },
+    #[serde(rename = "copy.merge")]
+    CopyMerge {
+        project_id: ProjectId,
+        path: String,
+        head: String,
+    },
     #[serde(rename = "session.list")]
     SessionList { project_id: ProjectId },
     #[serde(rename = "session.open")]

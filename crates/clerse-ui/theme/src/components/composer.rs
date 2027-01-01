@@ -24,7 +24,8 @@ fn refused_words(words: &str, key: Option<&str>) -> StyledText {
 
 fn status_line(said: &ComposerStatus) -> impl IntoElement + use<> {
     let status = match &said.tone {
-        Tone::Said | Tone::News => composer_status(StyledText::new(said.words.clone())),
+        Tone::Said => composer_status(StyledText::new(said.words.clone())),
+        Tone::News => news_status(&said.words),
         Tone::AlsoOpen => {
             let words = div().whitespace_normal().child(said.words.clone());
             whole_status(words).text_right()
@@ -93,6 +94,12 @@ pub fn composer_status(words: StyledText) -> Div {
                 .truncate()
                 .text_right(),
         )
+}
+
+fn news_status(words: &str) -> Div {
+    let line = |line: &str| composer_status(StyledText::new(line.to_owned())).flex_none();
+    let lines = div().flex_1().min_w_0().flex().flex_col();
+    lines.children(words.lines().map(line))
 }
 
 fn whole_status(words: impl IntoElement) -> Div {
