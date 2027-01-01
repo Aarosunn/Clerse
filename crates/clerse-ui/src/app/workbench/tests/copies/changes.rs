@@ -557,3 +557,266 @@ fn the_clicks_of_a_card_leave_the_keys_in_the_message_box(cx: &mut TestAppContex
     cx.simulate_input(" now");
     assert_eq!(box_text(&wb, cx), format!("{typed} on now"));
 }
+
+fn add(wb: &Entity<Workbench>, cx: &mut VisualTestContext, kept: Option<&str>) {
+    click_on(cx, ADD);
+    goes_out(wb, cx);
+    let merged = CopyMerged {
+        commit: "beef".into(),
+        kept: kept.map(Into::into),
+    };
+    answer(wb, cx, &merge("c0ffee"), Ok(json!(merged)));
+    goes_out(wb, cx);
+}
+
+fn asks(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
+    let calls = goes_out(wb, cx);
+    assert!(merges(&calls).is_empty());
+    calls.contains(&read())
+}
+
+fn not_there() -> Answer {
+    Err(RpcError::new(ErrorCode::NotFound, "no copy is there"))
+}
+
+fn at_head(head: &str) -> Vec<FolderCopy> {
+    list_with(|c| c.head = Some(head.into()))
+}
+
+fn newer() -> Answer {
+    Ok(json!(diff("f00d", vec![patch("src/new.rs", &["+new"])])))
+}
+
+const ADDED: &str = "copy-says: Added to your project";
+const NEW_FILE: &str = "file-head: src/new.rs +1 \u{2212}0";
+
+fn can_be_added_anew(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    all_drawn(cx, &[NEW_FILE, ADD, READY]);
+    assert!(!drawn(cx, "file-head: src/timeout.rs +2 \u{2212}1"));
+    click_on(cx, ADD);
+    assert_eq!(merges(&goes_out(wb, cx)), [&merge("f00d")]);
+}
+
+#[gpui::test]
+fn a_list_from_before_the_merge_does_not_offer_it_again(cx: &mut TestAppContext) {
+    let (wb, cx) = open_card(two_files(), cx);
+    add(&wb, cx, None);
+    hears(&wb, cx, 2, two_copies());
+    assert!(asks(&wb, cx), "is it there again?");
+    all_drawn(cx, &[ADDED]);
+    assert!(!drawn(cx, ADD) && !drawn(cx, OFF));
+    answer(&wb, cx, &read(), not_there());
+    hears(&wb, cx, 3, two_copies().split_off(1));
+    assert!(!asks(&wb, cx), "it is gone, as it should be");
+    all_drawn(cx, &[ADDED, "file-head: src/timeout.rs +2 \u{2212}1"]);
+}
+
+#[gpui::test]
+fn a_merged_copy_that_is_made_again_with_new_work_can_be_added(cx: &mut TestAppContext) {
+    for is_seen_gone in [true, false] {
+        let (wb, cx) = open_card(two_files(), cx);
+        add(&wb, cx, None);
+        if is_seen_gone {
+            hears(&wb, cx, 2, two_copies().split_off(1));
+            assert!(!asks(&wb, cx));
+        }
+        hears(&wb, cx, 3, at_head("f00d"));
+        assert!(asks(&wb, cx), "seen gone: {is_seen_gone}");
+        answer(&wb, cx, &read(), newer());
+        can_be_added_anew(&wb, cx);
+    }
+}
+
+#[gpui::test]
+fn a_merged_copy_that_is_made_again_without_new_work_has_nothing_to_add(cx: &mut TestAppContext) {
+    let (wb, cx) = open_card(two_files(), cx);
+    add(&wb, cx, None);
+    hears(&wb, cx, 2, two_copies().split_off(1));
+    hears(&wb, cx, 3, two_copies());
+    assert!(asks(&wb, cx));
+    answer(&wb, cx, &read(), Ok(json!(diff("c0ffee", vec![]))));
+    all_drawn(cx, &[OFF, "copy-says: nothing to add yet"]);
+    click_on(cx, OFF);
+    assert!(!asks(&wb, cx));
+
+    hears(&wb, cx, 4, at_head("f00d"));
+    assert!(asks(&wb, cx));
+    answer(&wb, cx, &read(), newer());
+    can_be_added_anew(&wb, cx);
+}
+
+const KEPT: &str =
+    "copy-says: Added to your project. The copy is still there: no right to empty cache";
+
+#[gpui::test]
+fn a_merged_copy_that_was_kept_says_so_until_there_is_new_work_in_it(cx: &mut TestAppContext) {
+    let dirty = || list_with(|c| c.uncommitted = Some(true));
+    let unknown = || list_with(|c| (c.head, c.uncommitted) = (None, None));
+    for new_work in [at_head("f00d"), dirty(), unknown()] {
+        let (wb, cx) = open_card(two_files(), cx);
+        add(&wb, cx, Some("no right to empty cache"));
+        hears(&wb, cx, 2, two_copies());
+        assert!(!asks(&wb, cx), "nothing is new");
+        hears(&wb, cx, 3, unknown());
+        assert!(asks(&wb, cx), "nobody knows");
+        answer(&wb, cx, &read(), Ok(json!(diff("c0ffee", vec![]))));
+        all_drawn(cx, &[KEPT, "file-head: src/timeout.rs +2 \u{2212}1"]);
+
+        let is_dirty = new_work[0].uncommitted == Some(true);
+        hears(&wb, cx, 4, new_work);
+        assert!(asks(&wb, cx));
+        all_drawn(cx, &[KEPT]);
+        if is_dirty {
+            let uncommitted = CopyDiff {
+                uncommitted: Some(true),
+                ..diff("c0ffee", vec![])
+            };
+            answer(&wb, cx, &read(), Ok(json!(uncommitted)));
+            all_drawn(cx, &[OFF, "copy-says: uncommitted changes"]);
+        } else {
+            answer(&wb, cx, &read(), newer());
+            can_be_added_anew(&wb, cx);
+        }
+    }
+}
+
+#[gpui::test]
+fn a_kept_copy_that_is_gone_later_is_not_called_still_there(cx: &mut TestAppContext) {
+    let (wb, cx) = open_card(two_files(), cx);
+    add(&wb, cx, Some("no right to empty cache"));
+    hears(&wb, cx, 2, two_copies().split_off(1));
+    let says =
+        "copy-says: Added to your project. Deleting the copy failed: no right to empty cache";
+    all_drawn(cx, &[says]);
+    hears(&wb, cx, 3, two_copies());
+    assert!(asks(&wb, cx), "made again, at the same commit");
+    answer(&wb, cx, &read(), Ok(json!(diff("c0ffee", vec![]))));
+    all_drawn(cx, &[OFF, "copy-says: nothing to add yet"]);
+}
+
+#[gpui::test]
+fn a_copy_that_is_back_after_it_was_gone_can_be_added(cx: &mut TestAppContext) {
+    const GONE: &str = "copy-says: This copy is not there any more.";
+    for head in ["c0ffee", "f00d"] {
+        let (wb, cx) = open_card(two_files(), cx);
+        click_on(cx, ADD);
+        goes_out(&wb, cx);
+        refuse(&wb, cx, ErrorCode::NotFound, "no copy is there");
+        all_drawn(cx, &[GONE]);
+        hears(&wb, cx, 2, two_copies());
+        assert!(asks(&wb, cx));
+        assert!(!drawn(cx, ADD), "not before it has looked");
+        answer(&wb, cx, &read(), not_there());
+        all_drawn(cx, &[GONE]);
+
+        hears(&wb, cx, 3, two_copies().split_off(1));
+        assert!(!asks(&wb, cx));
+        hears(&wb, cx, 4, at_head(head));
+        assert!(asks(&wb, cx), "{head}");
+        answer(&wb, cx, &read(), Ok(json!(diff(head, two_files()))));
+        all_drawn(cx, &[ADD, READY]);
+        click_on(cx, ADD);
+        assert_eq!(merges(&goes_out(&wb, cx)), [&merge(head)]);
+    }
+}
+
+#[gpui::test]
+fn a_reason_from_before_the_copy_was_gone_is_not_told_of_the_next_one(cx: &mut TestAppContext) {
+    let (wb, cx) = open_card(two_files(), cx);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.copy_goes_into(PATH, Some("main".into()));
+        });
+    });
+    click_on(cx, ADD);
+    refuse(&wb, cx, ErrorCode::Busy, "a command still works there");
+    hears(&wb, cx, 2, two_copies().split_off(1));
+    goes_out(&wb, cx);
+    hears(&wb, cx, 3, two_copies());
+    assert!(asks(&wb, cx));
+    hears(&wb, cx, 4, two_copies().split_off(1));
+    hears(&wb, cx, 5, two_copies());
+    assert!(!asks(&wb, cx), "one look at a time");
+    answer(&wb, cx, &read(), Ok(json!(diff("c0ffee", two_files()))));
+    assert!(asks(&wb, cx), "it may have been the one before");
+    assert!(!drawn(cx, ADD));
+    answer(&wb, cx, &read(), Ok(json!(diff("c0ffee", two_files()))));
+    all_drawn(cx, &[ADD, READY]);
+    let into = wb.read_with(cx, |t, _| {
+        t.live_ref()
+            .unwrap()
+            .model
+            .copy_card(PATH)
+            .unwrap()
+            .into
+            .clone()
+    });
+    assert_eq!(into, None, "looked up again");
+}
+
+#[gpui::test]
+fn after_a_reconnect_a_merged_card_looks_at_its_copy_again(cx: &mut TestAppContext) {
+    for is_back in [true, false] {
+        let (wb, cx) = open_card(two_files(), cx);
+        add(&wb, cx, None);
+        let listed = match is_back {
+            true => at_head("f00d"),
+            false => two_copies().split_off(1),
+        };
+        comes_back(&wb, cx, listed);
+        if is_back {
+            answer(&wb, cx, &read(), newer());
+            can_be_added_anew(&wb, cx);
+        } else {
+            answer(&wb, cx, &read(), not_there());
+            all_drawn(cx, &[ADDED]);
+        }
+    }
+}
+
+#[gpui::test]
+fn a_merged_card_that_is_put_away_looks_again_when_it_is_opened(cx: &mut TestAppContext) {
+    for state in [ViewState::Minimised, ViewState::Closed] {
+        let (wb, cx) = open_card(two_files(), cx);
+        add(&wb, cx, None);
+        let is = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, state| {
+            wb.update_in(cx, |t, w, cx| {
+                t.with_live(w, cx, |l| {
+                    let mut view = l.model.views[0].clone();
+                    view.state = state;
+                    l.model.apply(Event::ViewUpdated { view });
+                });
+            });
+            land_rows(wb, cx);
+        };
+        is(&wb, cx, state);
+        hears(&wb, cx, 2, at_head("f00d"));
+        assert!(!asks(&wb, cx), "{state:?} asks nothing");
+        is(&wb, cx, ViewState::Open);
+        assert!(asks(&wb, cx), "{state:?}");
+        answer(&wb, cx, &read(), newer());
+        can_be_added_anew(&wb, cx);
+    }
+}
+
+#[gpui::test]
+fn what_was_said_of_an_older_commit_is_not_said_of_the_next_one(cx: &mut TestAppContext) {
+    for is_lost in [true, false] {
+        let (wb, cx) = open_card(two_files(), cx);
+        if is_lost {
+            lost(&wb, cx);
+            comes_back(&wb, cx, at_head("f00d"));
+        } else {
+            click_on(cx, ADD);
+            let why = "nothing is merged: both sides changed src/timeout.rs";
+            refuse(&wb, cx, ErrorCode::BadRequest, why);
+            all_drawn(cx, &["copy-says: timeout.rs changed on both sides"]);
+            goes_out(&wb, cx);
+            hears(&wb, cx, 2, at_head("f00d"));
+            assert!(asks(&wb, cx));
+        }
+        answer(&wb, cx, &read(), newer());
+        let says = "copy-says: New changes came in. Look again, then add them.";
+        all_drawn(cx, &[NEW_FILE, ADD, says]);
+    }
+}
