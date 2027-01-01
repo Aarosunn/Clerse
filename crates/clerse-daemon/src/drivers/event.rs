@@ -30,6 +30,7 @@ pub(crate) enum DriverEvent {
     ToolEnd(ToolEnd),
     Ask(Ask),
     AskGone(AskId),
+    PhoneAnswered(AskId),
     YesNotSaid {
         ask: AskId,
         told_no: bool,
@@ -55,6 +56,10 @@ pub(crate) enum DriverEvent {
 impl DriverEvent {
     pub(crate) fn is_report(&self) -> bool {
         matches!(self, Self::Woken(woke) if !matches!(woke, Woke::Phone(_)))
+    }
+
+    pub(crate) fn outlives_the_process(&self) -> bool {
+        matches!(self, Self::YesNotSaid { .. } | Self::PhoneAnswered(_))
     }
 }
 

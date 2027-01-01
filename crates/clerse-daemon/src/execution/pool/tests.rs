@@ -8,7 +8,7 @@ use crate::features::accounts::Cli;
 use crate::features::canvas::Middle;
 use crate::features::canvas_chats;
 use clerse_protocol::{
-    Allow, NodeStatus, PermissionMode, Role, ShellStatus, ToolKind, UsageWindow,
+    Allow, NodeStatus, PermissionMode, PermissionOutcome, Role, ShellStatus, ToolKind, UsageWindow,
 };
 use serde_json::Value;
 
@@ -432,6 +432,25 @@ async fn deny_and_stop_tells_an_idle_session_no_and_stops_no_turn_of_another() {
     assert_eq!(script.stdin.try_recv().unwrap(), "Deny(TimedOut)");
     let stopped = tokio::time::timeout(Duration::from_millis(20), slot.cancel.notified()).await;
     assert!(stopped.is_err());
+}
+
+#[tokio::test]
+async fn an_agents_ask_after_the_reply_is_answered_on_the_phone() {
+    let (_dir, app) = app(&[]);
+    let (_chat, tip) = chat(&app);
+    let mut script = parked(&app, tip, 1);
+    script.says.send(started("a")).unwrap();
+    let asks = asks_for("a");
+    let DriverEvent::Ask(Ask { id: ask, .. }) = asks else {
+        unreachable!()
+    };
+    script.says.send(asks).unwrap();
+    until(|| !app.perms.pending().is_empty()).await;
+    script.says.send(DriverEvent::PhoneAnswered(ask)).unwrap();
+    until(|| app.perms.pending().is_empty()).await;
+    let outcomes = || permissions::decided_in_log(&app).into_iter().map(|d| d.1);
+    until(|| outcomes().eq([PermissionOutcome::Unknown])).await;
+    assert!(script.stdin.try_recv().is_err(), "nothing is said to it");
 }
 
 #[tokio::test]
