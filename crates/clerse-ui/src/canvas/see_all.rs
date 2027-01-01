@@ -214,7 +214,7 @@ impl Workbench {
             }))
             .on_mouse_down(
                 MouseButton::Middle,
-                cx.listener(|t, e: &MouseDownEvent, _, cx| t.middle_pressed(e, cx)),
+                cx.listener(|t, e: &MouseDownEvent, _, cx| t.middle_pressed(e.position, cx)),
             )
             .on_scroll(cx.listener(Self::on_wheel))
             .on_drop(cx.listener(move |t, files: &gpui::ExternalPaths, w, cx| {

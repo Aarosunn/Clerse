@@ -1,5 +1,6 @@
 use super::*;
 use crate::chat::slash::{CLEAR, CLEAR_BUSY, Work};
+use crate::chat::window::AgentTalk;
 use crate::hub::live::AgentSetting;
 use clerse_protocol::SessionElsewhere;
 use lost::Of;
@@ -35,6 +36,10 @@ impl Model {
             Call::SettingsGet {
                 scope: "global".into(),
                 key: FIGURES.into(),
+            },
+            Call::SettingsGet {
+                scope: "global".into(),
+                key: AGENT_TALK.into(),
             },
             Call::AgentWaiting {},
             Call::MessageWaiting {},
@@ -1009,6 +1014,7 @@ impl Model {
                 return look;
             }
             Err(e) if e.code == ErrorCode::CanvasFull => {
+                self.call_failed(call, turn);
                 self.canvas_full(call, &e.message);
                 return vec![];
             }
@@ -1680,6 +1686,10 @@ impl Model {
                 self.figures = value.as_bool();
                 vec![]
             }
+            Call::SettingsGet { scope, key } if scope == "global" && key == AGENT_TALK => {
+                self.agent_talk = AgentTalk::read(&value);
+                vec![]
+            }
             Call::SettingsGet { scope, key } if scope == "global" && key == QUESTIONS_WAIT => {
                 self.questions_wait = value.as_bool();
                 vec![]
@@ -1727,6 +1737,7 @@ impl Model {
                     "model" => self.model_name = value.as_str().map(str::to_string),
                     ON_TIMEOUT => self.on_timeout = value.as_str().map(str::to_string),
                     FIGURES => self.figures = value.as_bool(),
+                    AGENT_TALK => self.agent_talk = AgentTalk::read(value),
                     QUESTIONS_WAIT => self.questions_wait = value.as_bool(),
                     _ => {}
                 }

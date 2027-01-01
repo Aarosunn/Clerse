@@ -30,7 +30,7 @@ fn by_agent(id: &str) -> Event {
     Event::ControlRequest(r)
 }
 
-fn state(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Mode, u32, String) {
+pub(super) fn state(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Mode, u32, String) {
     draw(cx);
     wb.read_with(cx, |t, _| {
         let m = &t.live_ref().unwrap().model;

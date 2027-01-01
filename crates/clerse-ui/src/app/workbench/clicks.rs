@@ -379,7 +379,7 @@ impl Workbench {
 
     pub(crate) fn follow_tail(&mut self, w: WinId, cx: &mut Context<Self>) {
         if let Some(e) = self.windows.get(&w) {
-            e.update(cx, |t, _| t.follow_tail = true);
+            e.update(cx, |t, _| t.follow_turn());
         }
     }
 
@@ -627,6 +627,7 @@ impl Workbench {
                 self.pick_view(id, cx);
                 self.click_window(id, None, cx);
             }
+            WinEvent::Press(button, at, held) => self.pressed(button, at, held, window, cx),
             WinEvent::Type(id) => self.type_in(id, window, cx),
             WinEvent::Row(id, row, hit) => self.row_event(id, row, hit, window, cx),
             WinEvent::Park(id) => self.fold(Some(id), window, cx),

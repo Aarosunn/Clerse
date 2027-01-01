@@ -1,5 +1,4 @@
 use super::*;
-use crate::canvas::scene::Sender;
 
 const QUEUE_SLIDE_FROM: f32 = 44.;
 
@@ -92,9 +91,7 @@ impl ThreadWindow {
             self.on_event.clone(),
         );
         let node = self.nodes.get(i).copied().flatten().unwrap_or(chat);
-        let sender = by.chat.map_or(&Sender::Gone, |chat| {
-            self.senders.get(&chat).unwrap_or(&Sender::Unknown)
-        });
+        let sender = self.sender_of(by.chat);
         let who = ui::from_chat(
             node as u64,
             sender.drawn(),
@@ -172,8 +169,17 @@ impl ThreadWindow {
             parts.push(wrenches);
             w += ww;
         }
-        let trail = (!parts.is_empty())
-            .then(|| ui::Trail::new(div().flex().items_center().children(parts), w));
+        if let Some((icon, icon_w)) =
+            self.trailing_icon(i, if big { TYPE_BODY } else { TYPE_SMALL_WINDOW })
+        {
+            parts.push(icon);
+            w += icon_w;
+        }
+        let only_icon = parts.len() == 1 && self.icon_after_words(i);
+        let trail = (!parts.is_empty()).then(|| {
+            let parts = div().flex().items_center().children(parts);
+            ui::Trail::new(parts, w).in_lists(only_icon)
+        });
         let md = md.trail(trail);
         if after.tools.is_empty() {
             return md.into_any_element();
@@ -290,25 +296,23 @@ impl ThreadWindow {
                             .into_any_element()
                         }
                     };
-                    let fit = match (&pill, column) {
-                        (Some(_), Some(c)) => ui::bubble_capped(
-                            said,
-                            bsize,
-                            self.mark(i),
-                            agent,
-                            (c - ATTEMPTS_ROOM).max(40.),
-                        ),
-                        _ => ui::bubble_fit(said, bsize, self.mark(i), agent),
-                    }
-                    .child(self.drawn_probe(i));
-                    let bubble = match (unsent, from) {
-                        (true, _) => ui::bubble_unsent(fit, agent).into_any_element(),
-                        (false, None) => fit.into_any_element(),
-                        (false, Some(by)) => {
-                            let beside = column.filter(|_| pill.is_some());
-                            let room = beside.map(|c| (c - ATTEMPTS_ROOM).max(40.));
-                            self.under_its_name(i, fit, *by, room)
+                    let beside = column.filter(|_| pill.is_some());
+                    let room = beside.map(|c| (c - ATTEMPTS_ROOM).max(40.));
+                    let fit = |said| {
+                        let mark = self.mark(i);
+                        match room {
+                            Some(w) => ui::bubble_capped(said, bsize, mark, agent, w),
+                            None => ui::bubble_fit(said, bsize, mark, agent),
                         }
+                        .child(self.drawn_probe(i))
+                    };
+                    let bubble = match (unsent, from) {
+                        (true, _) => ui::bubble_unsent(fit(said), agent).into_any_element(),
+                        (false, None) => fit(said).into_any_element(),
+                        (false, Some(by)) if self.in_a_talk(i) => {
+                            self.said_by_an_agent(i, *by, said, bsize, room)
+                        }
+                        (false, Some(by)) => self.under_its_name(i, fit(said), *by, room),
                     };
                     match (&pill, column) {
                         (Some(_), Some(_)) => bubble,
@@ -581,7 +585,7 @@ impl ThreadWindow {
                     soon: ui::perm_timeout_soon(p.seconds_left),
                     preview: facts,
                     agent,
-                    room: Some(self.perm_room(p, big)),
+                    room: Some(self.perm_room(i, p, big)),
                 };
                 if let Some(input) = &self.perm_reply
                     && p.active

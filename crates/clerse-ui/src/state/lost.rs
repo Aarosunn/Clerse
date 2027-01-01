@@ -3,6 +3,7 @@
 //! again: the daemon's next list tells whether it was done.
 
 use super::*;
+use crate::chat::window::AgentTalk;
 use crate::hub::live::AgentSetting;
 use crate::state::copy_cards::copy_shown_in;
 use clerse_protocol::{Author, CollectionId, ItemState};
@@ -634,7 +635,7 @@ impl Model {
             Call::FolderAnswer { .. } => Some(Call::FolderList {}),
             Call::ProjectAdd { .. } | Call::ProjectCreate { .. } => Some(Call::ProjectList {}),
             Call::SettingsSet { scope, key, .. }
-                if [ON_TIMEOUT, QUESTIONS_WAIT, FIGURES].contains(&&**key)
+                if [ON_TIMEOUT, QUESTIONS_WAIT, FIGURES, AGENT_TALK].contains(&&**key)
                     || AgentSetting::is_key(key) =>
             {
                 Some(Call::SettingsGet {
@@ -748,6 +749,9 @@ impl Model {
                 json!(self.questions_wait) == *value
             }
             Call::SettingsSet { key, value, .. } if key == FIGURES => json!(self.figures) == *value,
+            Call::SettingsSet { key, value, .. } if key == AGENT_TALK => {
+                self.agent_talk == AgentTalk::read(value)
+            }
             Call::SettingsSet { .. } if let Some(setting) = AgentSetting::set_by(call) => {
                 self.agent_settings.has(setting)
             }

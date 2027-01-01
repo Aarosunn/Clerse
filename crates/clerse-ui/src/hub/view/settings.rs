@@ -6,6 +6,7 @@ mod why;
 use super::Tx;
 use super::sh;
 use super::shell::icon_of;
+use crate::chat::window::AgentTalk;
 use crate::derive::agent_look;
 use crate::hub::live::{
     Click, FIGURES, QUESTIONS, SheetAction, SheetUi, slider_value, track_fraction,
@@ -294,6 +295,23 @@ fn replies(draws: bool, tx: &Tx) -> Div {
     column().child(
         card.mt(u(22.))
             .child(row.debug_selector(|| "settings-row-figures".into())),
+    )
+}
+
+fn debug(how: AgentTalk, tx: &Tx) -> Div {
+    let now = AgentTalk::ALL.iter().find(|o| o.0 == how);
+    let choice = AgentTalk::ALL.map(|(of, _, name, _)| (name, of == how, Click::AgentTalk(of)));
+    let row = setting_row(
+        "Talk between agents",
+        now.map_or("", |o| o.3),
+        segments("settings-agent-talk", choice, tx).into_any_element(),
+        false,
+        true,
+    );
+    let card = settings_card().border_color(color(SHEET_CARD_BORDER));
+    column().child(
+        card.mt(u(22.))
+            .child(row.debug_selector(|| "settings-row-agent-talk".into())),
     )
 }
 
@@ -993,6 +1011,7 @@ fn right(s: &Settings, narrow: bool, tx: &Tx, local: &SheetUi) -> Div {
         Page::Permissions(p) => permissions(p, tx, local),
         Page::Agents(p) => agents::agents(p, tx),
         Page::Replies(draws) => replies(*draws, tx),
+        Page::Debug(how) => debug(*how, tx),
         Page::Rules(p) => rules::rules(p, tx),
         Page::Usage(accounts) => usage(accounts, narrow, tx),
         Page::Cost(c) => cost::cost(c, tx, local),

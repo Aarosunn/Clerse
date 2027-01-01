@@ -20,6 +20,7 @@ pub enum Glyph {
     Coins,
     FileDiff,
     BookOpen,
+    Bug,
     Wrench,
 }
 
@@ -347,10 +348,11 @@ pub enum Section {
     Cost,
     Replies,
     Rules,
+    Debug,
 }
 
 impl Section {
-    pub const ALL: [Section; 7] = [
+    pub const ALL: [Section; 8] = [
         Section::Daemon,
         Section::Permissions,
         Section::Agents,
@@ -358,6 +360,7 @@ impl Section {
         Section::Cost,
         Section::Replies,
         Section::Rules,
+        Section::Debug,
     ];
 }
 
@@ -571,6 +574,7 @@ pub enum Page {
     Usage(UsagePage),
     Cost(Box<Cost>),
     Replies(bool),
+    Debug(crate::chat::window::AgentTalk),
     Rules(RulesPage),
 }
 

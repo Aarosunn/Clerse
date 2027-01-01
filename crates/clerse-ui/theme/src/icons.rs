@@ -130,6 +130,9 @@ icons! {
     ViewWindow => "view-window",
     ViewsWindow => "views-window",
     Terminals => "terminals",
+
+    Bug => "bug",
+    TalkBubble => "talk-bubble",
 }
 
 impl AssetSource for Assets {

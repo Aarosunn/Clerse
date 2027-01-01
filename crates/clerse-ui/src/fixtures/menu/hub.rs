@@ -133,6 +133,9 @@ pub(super) fn load(name: &str) -> Option<MenuScene> {
         "hub-settings-replies" => {
             live::open_settings(&mut st, Some(Section::Replies));
         }
+        "hub-settings-debug" => {
+            live::open_settings(&mut st, Some(Section::Debug));
+        }
         "hub-settings-rules" => {
             live::open_settings(&mut st, Some(Section::Rules));
         }
