@@ -120,9 +120,24 @@ pub(super) fn about_ours(mut ask: event::Ask, calls: &mut [OurCall]) -> event::A
     ask
 }
 
+pub(super) fn named_by_a_subagent(mut ask: event::Ask) -> event::Ask {
+    let (named, says) = (&ask.input["meta"]["tool_name"], &ask.input["message"]);
+    let is = |tool: &&&str| match named.as_str() {
+        Some(name) => name == **tool,
+        None => says.as_str() == Some(&usual_words(tool)),
+    };
+    if let Some(tool) = agent_tools::CHANGE_SOMETHING.iter().find(is) {
+        ask.tool = agent_tools::full_name(tool);
+    }
+    ask
+}
+
+fn usual_words(tool: &str) -> String {
+    format!("Allow {} to run tool \"{tool}\"?", agent_tools::SERVER)
+}
+
 fn codex_asks(tool: &str, says: &str) -> Option<String> {
-    let usual = format!("Allow {} to run tool \"{tool}\"?", agent_tools::SERVER);
-    let card_says_it = agent_tools::opens_a_chat(tool) && says == usual;
+    let card_says_it = agent_tools::opens_a_chat(tool) && says == usual_words(tool);
     (!card_says_it).then(|| format!("Codex asks: {says}"))
 }
 
