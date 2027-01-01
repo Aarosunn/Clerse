@@ -4,7 +4,6 @@ use clerse_protocol::{Call, ChatRemoteControl, NodeId, NodeStatus, RemoteControl
 use serde_json::Value;
 
 use super::{LeftPopup, Model, sentence};
-use crate::derive::DaemonWindow;
 
 #[derive(Default)]
 pub(super) struct Remotes {
@@ -17,10 +16,16 @@ pub(super) struct Remotes {
 struct Refused {
     why: String,
     enabled: bool,
-    seen: Option<LastMessage>,
+    last: Option<LastMessage>,
+    seen: bool,
 }
 
-type LastMessage = (NodeId, Option<NodeStatus>);
+#[derive(PartialEq)]
+struct LastMessage {
+    id: NodeId,
+    status: NodeStatus,
+    cli_spoke: bool,
+}
 
 impl Remotes {
     pub(super) fn connection_lost(&mut self) {
@@ -125,7 +130,8 @@ impl Model {
                     let refused = Refused {
                         why: sentence(&e.message),
                         enabled,
-                        seen: None,
+                        last: self.last_message(node),
+                        seen: false,
                     };
                     self.remotes.refused.insert(node, refused);
                 }
@@ -142,18 +148,30 @@ impl Model {
         Some(vec![])
     }
 
-    pub fn tell_remote_refused(&mut self, open: Option<DaemonWindow>) -> bool {
-        let open = open.map(|w| {
-            let status = self.index_of(w.tip).map(|i| self.nodes[i].status);
-            (w.head, (w.tip, status))
-        });
+    fn last_message(&self, head: NodeId) -> Option<LastMessage> {
+        let tip = self.own_line(head)?.tip;
+        let tip = &self.nodes[self.index_of(tip)?];
+        Some(LastMessage {
+            id: tip.id,
+            status: tip.status,
+            cli_spoke: tip.content.model.is_some(),
+        })
+    }
+
+    pub(crate) fn drop_outdated_refusals(&mut self) {
+        let mut refused = std::mem::take(&mut self.remotes.refused);
+        refused.retain(|&head, r| !r.enabled || r.last == self.last_message(head));
+        self.remotes.refused = refused;
+    }
+
+    pub fn tell_remote_refused(&mut self, open: Option<NodeId>) -> bool {
         let mut told = vec![];
         self.remotes.refused.retain(|&head, r| {
-            if let Some((_, last)) = open.filter(|(open, _)| *open == head) {
-                let goes_on = *r.seen.get_or_insert(last) != last;
-                return !(r.enabled && goes_on);
+            if open == Some(head) {
+                r.seen = true;
+                return true;
             }
-            if r.seen.is_none() {
+            if !r.seen {
                 told.push((head, std::mem::take(&mut r.why)));
             }
             false
