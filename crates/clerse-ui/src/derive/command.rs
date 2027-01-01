@@ -21,8 +21,11 @@ pub struct Split {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Step {
     pub led_by: Option<Operator>,
+    pub run: usize,
     pub inside_step: Option<usize>,
     pub cant_tell: bool,
+    pub groups_closed_before: usize,
+    pub groups_opened: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,7 +72,8 @@ pub fn split(text: &str) -> Split {
         text,
         split: Split::default(),
         outer: vec![],
-        run: Run::new(None),
+        run: Run::new(0, None),
+        runs: 1,
     };
     for piece in pieces(text) {
         splitter.enter(piece.substitutions);
@@ -85,9 +89,11 @@ struct Splitter<'a> {
     split: Split,
     outer: Vec<Run>,
     run: Run,
+    runs: usize,
 }
 
 struct Run {
+    number: usize,
     inside_step: Option<usize>,
     led_by: Option<Operator>,
     step: Option<usize>,
@@ -96,6 +102,8 @@ struct Run {
     expects: Expects,
     cases: usize,
     opens_shell: bool,
+    groups_closed: usize,
+    groups_opened: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -140,8 +148,9 @@ enum Expects {
 }
 
 impl Run {
-    fn new(inside_step: Option<usize>) -> Self {
+    fn new(number: usize, inside_step: Option<usize>) -> Self {
         Run {
+            number,
             inside_step,
             led_by: None,
             step: None,
@@ -150,6 +159,8 @@ impl Run {
             expects: Expects::Command,
             cases: 0,
             opens_shell: false,
+            groups_closed: 0,
+            groups_opened: 0,
         }
     }
 }
@@ -168,7 +179,8 @@ impl<'a> Splitter<'a> {
                 | Open::Target { part, .. }
                 | Open::Heredoc { part } => Some(self.split.parts[part].step),
             };
-            let outer = std::mem::replace(&mut self.run, Run::new(step));
+            let outer = std::mem::replace(&mut self.run, Run::new(self.runs, step));
+            self.runs += 1;
             self.outer.push(outer);
         }
     }
@@ -202,10 +214,19 @@ impl<'a> Splitter<'a> {
                 self.test_operator(at);
             }
             Does::OpensGroup if in_pattern => {}
-            Does::OpensGroup => self.run.expects = Expects::Command,
-            Does::DefinesFunction => self.function_head(),
+            Does::OpensGroup => {
+                self.open_group();
+                self.run.expects = Expects::Command;
+            }
+            Does::DefinesFunction => {
+                self.open_group();
+                self.function_head();
+            }
             Does::ClosesGroup if in_pattern => self.run.expects = Expects::Command,
-            Does::ClosesGroup => self.end_step(),
+            Does::ClosesGroup => {
+                self.end_step();
+                self.close_group();
+            }
             Does::Comment => {
                 self.add(at, PartKind::Comment);
             }
@@ -219,6 +240,20 @@ impl<'a> Splitter<'a> {
             Does::HeredocEnd { asked_at } => {
                 self.add_heredoc(at, PartKind::HeredocEnd, asked_at);
             }
+        }
+    }
+
+    fn open_group(&mut self) {
+        match self.run.step {
+            Some(step) => self.split.steps[step].groups_opened += 1,
+            None => self.run.groups_opened += 1,
+        }
+    }
+
+    fn close_group(&mut self) {
+        match self.run.groups_opened.checked_sub(1) {
+            Some(left) => self.run.groups_opened = left,
+            None => self.run.groups_closed += 1,
         }
     }
 
@@ -243,8 +278,11 @@ impl<'a> Splitter<'a> {
         let step = self.run.step.unwrap_or_else(|| {
             self.split.steps.push(Step {
                 led_by: self.run.led_by.take(),
+                run: self.run.number,
                 inside_step: self.run.inside_step,
                 cant_tell: false,
+                groups_closed_before: std::mem::take(&mut self.run.groups_closed),
+                groups_opened: std::mem::take(&mut self.run.groups_opened),
             });
             self.run.only_comments = true;
             self.split.steps.len() - 1

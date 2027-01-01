@@ -530,18 +530,18 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
                 }
             }
             Role::User => {
-                let unsent = n.content.text.is_empty() && !instead.is_empty();
+                let has_text = !n.content.text.is_empty();
+                let in_place = !instead.is_empty();
+                let unsent = n.status == NodeStatus::Draft && !has_text && in_place;
                 let by_chat = (n.content.written_by).filter(|by| by.writer == Writer::Chat);
-                if !n.content.text.is_empty() || unsent {
-                    let (blocks, files) = match unsent {
-                        true => (unsent_text(ctx, n), vec![]),
-                        false => (
-                            written_by_you(n.id, &n.content.text, ctx.untouched(n)),
-                            (n.content.attachments.iter())
-                                .filter(|a| has_chip(a, by_chat.is_some()))
-                                .cloned()
-                                .collect(),
-                        ),
+                let files: Vec<AttachmentRef> = (n.content.attachments.iter())
+                    .filter(|a| has_chip(a, by_chat.is_some()))
+                    .cloned()
+                    .collect();
+                if has_text || !files.is_empty() || in_place {
+                    let blocks = match unsent {
+                        true => unsent_text(ctx, n),
+                        false => written_by_you(n.id, &n.content.text, ctx.untouched(n)),
                     };
                     instead.push(ctx.groups.origin(n.id));
                     let (attempts, on) = counters(&std::mem::take(&mut instead));
@@ -1118,10 +1118,7 @@ fn ends_with_the_cli(model: &Model, nodes: &[&Node], starter: NodeId) -> bool {
 
 pub(super) fn window_of_a_reply_sent_again(ctx: &Ctx, reply: NodeId) -> Option<NodeId> {
     let window = window_of(ctx.model, reply)?;
-    let is_in_it = |s: &Stretch| {
-        let first = s.cleared.iter().chain(&s.nodes).next();
-        first.is_some_and(|&i| window_of(ctx.model, ctx.model.nodes[i].id) == Some(window))
-    };
+    let is_in_it = |s: &Stretch| window_of(ctx.model, s.head) == Some(window);
     let shows_it = (ctx.lines.iter()).filter(|(_, line)| line.iter().any(is_in_it));
     shows_it.map(|(&at, _)| at).min()
 }
