@@ -140,6 +140,11 @@ pub const COMMAND_PAGE: Motion = Motion {
     delay_ms: 0,
     ease: ease_out_quint,
 };
+pub const HINT_SWAP: Motion = Motion {
+    ms: 220,
+    delay_ms: 0,
+    ease: ease_lift,
+};
 pub const SWITCH: Motion = Motion {
     ms: 180,
     delay_ms: 0,

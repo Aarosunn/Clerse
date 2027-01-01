@@ -1,12 +1,10 @@
 use super::stopping::Stoppable;
 use super::*;
 use crate::chat::agents::is_helper;
-use clerse_protocol::{Agent, AgentId, AgentStatus, ToolCall, ToolStop};
-
-const TOOL_THAT_STARTS_A_HELPER: &str = "Start an agent";
+use clerse_protocol::{Agent, AgentId, AgentStatus, SPAWN_ROW, ToolCall, ToolStop};
 
 fn asks_for_a_helper(t: &ToolCall) -> bool {
-    t.name == TOOL_THAT_STARTS_A_HELPER
+    t.name == SPAWN_ROW
 }
 
 fn may_have_run(t: &ToolCall) -> bool {

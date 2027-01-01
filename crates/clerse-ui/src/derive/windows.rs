@@ -1,8 +1,8 @@
 use super::*;
-use crate::canvas::scene::FolderCard;
+use crate::canvas::scene::{ByChat, FolderCard};
 use clerse_protocol::{
-    AccountId, Agent, AttachmentKind, AttachmentRef, NOTE_OF_CLERSE, Repo, SessionNote, Shell,
-    Writer,
+    AccountId, Agent, AttachmentKind, AttachmentRef, NOTE_OF_CLERSE, PermissionMode, Repo,
+    SessionNote, Shell, Writer,
 };
 use clerse_theme::components::{self as ui, Attempts, Ends, Folder};
 use gpui::SharedString;
@@ -310,8 +310,8 @@ fn first_message(visible: &[&Node]) -> Option<String> {
         .map(|n| title_of(&n.content.text))
 }
 
-fn has_chip(a: &AttachmentRef) -> bool {
-    let is_of_clerse = a.kind == AttachmentKind::Note && a.name == NOTE_OF_CLERSE;
+fn has_chip(a: &AttachmentRef, by_chat: bool) -> bool {
+    let is_of_clerse = a.kind == AttachmentKind::Note && (by_chat || a.name == NOTE_OF_CLERSE);
     a.view_id.is_none() && !is_of_clerse
 }
 
@@ -468,10 +468,14 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
         with_cleared(started_by)
             || head.is_some() && window_of_a_reply_sent_again(ctx, started_by) == head
     };
-    let folder = model.folder_card(with_cleared);
+    let folder = model.folder_card_in_window(with_cleared, helper_here);
     let (agents_folder, folder) = match folder {
         Some((_, _, FolderWait::Agent)) => (folder, None),
         _ => (None, folder),
+    };
+    let row_of = |from: NodeId| match with_cleared(from) {
+        true => Some(from),
+        false => visible_nodes.last().map(|n| n.id),
     };
     let mut asks: Vec<Ask> = (agents_folder.map(|f| folder_ask(model, f)).into_iter())
         .chain(permission_asks(ctx, with_cleared, helper_here))
@@ -482,7 +486,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
     let mut end_what_was_sent = |items: &mut Vec<Item>, nodes_of: &mut Vec<Option<NodeId>>| {
         for ask in std::mem::take(&mut asks) {
             requests.extend(ask.request.map(|id| (items.len(), id)));
-            nodes_of.push(Some(ask.from));
+            nodes_of.push(row_of(ask.from));
             items.push(ask.item);
         }
         nodes_of.extend(changes_since.iter().map(|_| None));
@@ -490,6 +494,8 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
         nodes_of.extend(silent.iter().map(|_| None));
         items.append(&mut silent);
     };
+    let in_bypass = daemon
+        .is_some_and(|w| model.mode_on(w.head, model.driver_of(w.tip)) == PermissionMode::Bypass);
     let mut ran_in = (visible_nodes.first()).map_or_default(|n| RanIn::of(model, n));
     for (i, &n) in visible_nodes.iter().enumerate() {
         ran_in.follow(model, n);
@@ -521,13 +527,14 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
             }
             Role::User => {
                 let unsent = n.content.text.is_empty() && !instead.is_empty();
+                let by_chat = (n.content.written_by).filter(|by| by.writer == Writer::Chat);
                 if !n.content.text.is_empty() || unsent {
                     let (blocks, files) = match unsent {
                         true => (unsent_text(ctx, n), vec![]),
                         false => (
                             written_by_you(n.id, &n.content.text, ctx.untouched(n)),
                             (n.content.attachments.iter())
-                                .filter(|a| has_chip(a))
+                                .filter(|a| has_chip(a, by_chat.is_some()))
                                 .cloned()
                                 .collect(),
                         ),
@@ -542,6 +549,10 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
                         files,
                         attempts,
                         unsent,
+                        from: by_chat.map(|by| ByChat {
+                            chat: by.chat,
+                            in_auto: in_bypass,
+                        }),
                     };
                     push(&mut items, it);
                 }
@@ -589,6 +600,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
             files: vec![],
             attempts,
             unsent: true,
+            from: None,
         });
     }
     if let Some(folder) = folder {

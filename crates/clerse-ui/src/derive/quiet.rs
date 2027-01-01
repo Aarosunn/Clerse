@@ -1,7 +1,9 @@
 //! The quiet line of a running reply from which nothing has come for a while: a line that the CLI
 //! lost leaves it running for ever, and only the user can stop it.
 
-use clerse_protocol::{Agent, NOTE_OF_CLERSE, Shell, ShellStatus, Writer};
+use clerse_protocol::{
+    Agent, HelperState, NOTE_OF_CLERSE, Shell, ShellStatus, Writer, read_helper_note,
+};
 use clerse_theme::components::SideMark;
 
 use super::*;
@@ -86,19 +88,16 @@ pub(super) fn note(model: &Model, n: &Node) -> Option<Told> {
 }
 
 fn read_note_about_a_helper(model: &Model, text: &str) -> Option<Told> {
-    let (id, rest) = text.strip_prefix("Agent ")?.split_once(' ')?;
-    let quoted = rest.strip_prefix("(\"").and_then(|r| r.split_once("\") "));
-    let (name, how) = quoted.map_or((None, rest), |(name, how)| (Some(plain_line(name)), how));
-    let says = match how {
-        _ if how.starts_with("still runs") => "has given no sign",
-        _ => ["is done", "has failed", "was stopped"]
-            .into_iter()
-            .find(|says| how.starts_with(says))?,
+    let note = read_helper_note(text)?;
+    let says = match note.state {
+        HelperState::Silent => "has given no sign",
+        ended => ended.in_words(),
     };
-    let known = model.agent(id.parse().ok()?).map(sides::name_of);
+    let known = model.agent(note.id).map(sides::name_of);
+    let name = known.or(note.name.map(plain_line));
     Some(Told {
         lead: Some(HELPER),
-        name: known.or(name).unwrap_or_else(|| format!("number {id}")),
+        name: name.unwrap_or_else(|| format!("number {}", note.id)),
         says,
     })
 }

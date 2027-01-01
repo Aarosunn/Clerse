@@ -255,6 +255,138 @@ fn an_agent_that_waits_for_the_folder_shows_the_card_where_it_was_started(cx: &m
     assert_eq!(sent(&wb, cx), [yes]);
 }
 
+fn windows_that_ask(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<WinId> {
+    wb.read_with(cx, |t, _| {
+        let windows = t.scene.windows.iter();
+        let asks = windows.flat_map(|w| {
+            let crate::canvas::scene::Body::Thread { items, .. } = &w.body else {
+                return vec![];
+            };
+            let folder = |i: &&_| matches!(i, crate::canvas::scene::Item::Folder { .. });
+            items.iter().filter(folder).map(|_| w.id).collect()
+        });
+        asks.collect()
+    })
+}
+
+fn send_again(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    let mut first = node(5, Some(2), Role::User);
+    first.content.replaced = true;
+    let mut again = node(7, Some(2), Role::User);
+    again.content.resend_of = Some(5);
+    for node in [first, again, node(8, Some(7), Role::Assistant)] {
+        let now = Event::NodeUpdated { node };
+        incoming(wb, cx, Incoming::msg(ServerMsg::event(now)));
+    }
+    settle(wb, cx);
+}
+
+#[gpui::test]
+fn a_helpers_folder_question_stays_in_its_window_when_the_message_is_sent_again(
+    cx: &mut TestAppContext,
+) {
+    let (driver, path) = (Driver::Antigravity, Some("/lib".to_owned()));
+    let helper = clerse_protocol::Agent {
+        account_id: Some(1),
+        asks_folder: true,
+        asks_about: Some(clerse_protocol::FolderAsked {
+            driver,
+            path: "/lib".into(),
+        }),
+        ..agent(10, 6, "Docs")
+    };
+    let record = json!({"project_id": 1, "driver": driver, "path": "/lib", "seen": "ab",
+        "files": ["AGENTS.md"], "found": [], "problems": []});
+    let (wb, cx) = open_answered(Call::AgentList { node_id: 1 }, json!([helper]), cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let reply = [
+            node(5, Some(2), Role::User),
+            node(6, Some(5), Role::Assistant),
+        ];
+        l.model.nodes.extend(reply);
+        let get = Call::FolderGet {
+            project_id: 1,
+            path: path.clone(),
+            driver,
+        };
+        l.model.on_response(&get, Ok(record));
+        l.dirty = true;
+    });
+    settle(&wb, cx);
+    assert_eq!(windows_that_ask(&wb, cx), [1]);
+    send_again(&wb, cx);
+    assert_eq!(windows_that_ask(&wb, cx), [1], "sent again");
+    read_it(cx);
+    assert_eq!(sent(&wb, cx), [], "only a click answers");
+    click(cx, "folder-yes-1");
+    let yes = Call::FolderAnswer {
+        project_id: 1,
+        path,
+        driver,
+        answer: FolderChoice::Yes,
+        seen: Some("ab".into()),
+    };
+    assert_eq!(sent(&wb, cx), [yes]);
+    let selected = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.selected);
+    assert_eq!(selected, Some(8), "the reply that stands there");
+}
+
+#[gpui::test]
+fn a_press_on_a_helpers_permission_card_selects_its_chat_when_the_message_was_sent_again(
+    cx: &mut TestAppContext,
+) {
+    let helper = clerse_protocol::Agent {
+        account_id: Some(1),
+        ..agent(10, 6, "Docs")
+    };
+    let (wb, cx) = open_answered(Call::AgentList { node_id: 1 }, json!([helper]), cx);
+    let reply = node(6, Some(5), Role::Assistant);
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.nodes.push(reply));
+    send_again(&wb, cx);
+    let ask = PermissionRequest {
+        node_id: 6,
+        agent_id: Some(10),
+        ..permission("p1", 1)
+    };
+    let asks = Event::ControlRequest(ask);
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(asks)));
+    settle(&wb, cx);
+    wb.update(cx, |t, cx| t.click_window(1, None, cx));
+    cx.run_until_parked();
+    let selected = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.selected);
+    assert_eq!(selected, Some(8));
+}
+
+#[gpui::test]
+fn a_message_that_waits_for_the_folder_asks_only_where_it_stands(cx: &mut TestAppContext) {
+    let none: [clerse_protocol::Agent; 0] = [];
+    for (from, asks) in [(6, vec![]), (8, vec![1])] {
+        let (wb, cx) = open_answered(Call::AgentList { node_id: 1 }, json!(none), cx);
+        let reply = node(6, Some(5), Role::Assistant);
+        wb.update(cx, |t, _| t.live_mut().unwrap().model.nodes.push(reply));
+        send_again(&wb, cx);
+        let send = Call::TurnSend {
+            node_id: from,
+            prompt: "go".into(),
+            options: Default::default(),
+            attachments: vec![],
+            goes_on: true,
+        };
+        let record = json!({"project_id": 1, "seen": "ab", "files": [".mcp.json"], "found": [],
+            "problems": []});
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            let why = RpcError::folder_question(Driver::Claude, "/w", "ask");
+            let get = l.model.on_response(&send, Err(why));
+            l.model.on_response(&get[0], Ok(record));
+            l.dirty = true;
+        });
+        settle(&wb, cx);
+        assert_eq!(windows_that_ask(&wb, cx), asks, "sent from {from}");
+    }
+}
+
 #[gpui::test]
 fn the_words_that_wait_for_the_answer_stand_over_the_box_and_come_back_to_it(
     cx: &mut TestAppContext,

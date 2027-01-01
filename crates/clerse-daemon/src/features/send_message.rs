@@ -1,8 +1,8 @@
 use crate::App;
 use crate::features::actions::Action;
 use crate::features::agent_tools::SEND;
-use crate::features::inbox;
 use crate::features::spawned::Made;
+use crate::features::{chat, inbox};
 use clerse_protocol::{NodeId, RpcError};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -37,15 +37,17 @@ pub(crate) fn tool() -> Value {
 }
 
 pub(crate) fn send(app: &Arc<App>, made: &Made) -> Result<Value, String> {
-    let to = chat(&made.input)?;
+    let to = chat_number(&made.input)?;
+    let mut is_put_away = None;
     let sent = inbox::write_to(app, made.reply, text(&made.input), || {
-        inbox::window(app, to)
+        let head = inbox::window(app, to)?;
+        is_put_away = chat::is_put_away(app, head.id);
+        Ok(head)
     });
     let sent = sent.map_err(|e| e.message)?;
     let mut said = json!({"message": sent.message, "chat": sent.chat, "state": "waiting"});
-    if sent.is_paused {
-        said["note"] =
-            "That chat is paused: your message waits until the user goes on there.".into();
+    if let (_, Some(note)) = when_it_is_read(is_put_away, sent.is_paused) {
+        said["note"] = note.into();
     }
     Ok(said)
 }
@@ -53,7 +55,7 @@ pub(crate) fn send(app: &Arc<App>, made: &Made) -> Result<Value, String> {
 pub(crate) fn goes_to(app: &App, reply: NodeId, input: &Value) -> String {
     let goes = || {
         Action::Write.check(app)?;
-        let to = chat(input)?;
+        let to = chat_number(input)?;
         where_it_goes(app, reply, to, text(input)).map_err(|e| e.message)
     };
     goes().unwrap_or_else(|why: String| format!("it will not be sent: {why}"))
@@ -63,17 +65,43 @@ fn where_it_goes(app: &App, reply: NodeId, to: NodeId, text: &str) -> Result<Str
     let writer = inbox::may_write(app, reply, text)?;
     let head = inbox::window(app, to)?;
     let there = inbox::may_receive(app, writer, head.id)?;
-    let then = match there.paused {
-        Some(_) => "which is paused: it waits there until you go on",
-        None => "whose agent answers it",
-    };
+    let is_put_away = chat::is_put_away(app, head.id);
+    let (then, _) = when_it_is_read(is_put_away, there.paused.is_some());
     let title = inbox::title(head);
     Ok(format!(
         "it goes to the chat \u{201c}{title}\u{201d}, {then}"
     ))
 }
 
-fn chat(input: &Value) -> Result<NodeId, String> {
+fn when_it_is_read(
+    is_put_away: Option<bool>,
+    is_paused: bool,
+) -> (&'static str, Option<&'static str>) {
+    match is_put_away {
+        Some(true) => (
+            "which is archived, or its folder is: it waits there until you bring it back",
+            Some(
+                "That chat or its folder is archived: your message waits until the user brings it \
+                 back.",
+            ),
+        ),
+        None => (
+            "and whether that is archived could not be read: it may wait there until you bring it \
+             back",
+            Some(
+                "Whether that chat is archived could not be read: your message may wait until the \
+                 user brings it back.",
+            ),
+        ),
+        Some(false) if is_paused => (
+            "which is paused: it waits there until you go on",
+            Some("That chat is paused: your message waits until the user goes on there."),
+        ),
+        Some(false) => ("whose agent answers it", None),
+    }
+}
+
+fn chat_number(input: &Value) -> Result<NodeId, String> {
     let to = input["to"].as_i64();
     to.ok_or_else(|| "to must be the number of a chat".into())
 }
