@@ -212,9 +212,20 @@ impl Workbench {
     }
 
     pub(crate) fn glide_camera(&mut self, pan: (f32, f32), zoom: f32, cx: &mut Context<Self>) {
+        let clock = (clerse_theme::motion::CAM_GO.ms, Ease::Cubic);
+        self.glide_camera_by(pan, zoom, clock, cx);
+    }
+
+    pub(crate) fn glide_camera_by(
+        &mut self,
+        pan: (f32, f32),
+        zoom: f32,
+        (ms, ease): (u64, Ease),
+        cx: &mut Context<Self>,
+    ) {
         self.camera_auto = false;
         let from = self.camera.zoom;
-        self.glide_eased(pan, zoom, clerse_theme::motion::CAM_GO.ms, Ease::Cubic);
+        self.glide_eased(pan, zoom, ms, ease);
         if self.glide.is_none() {
             self.rescale_scrolls(from, zoom, cx);
         }
