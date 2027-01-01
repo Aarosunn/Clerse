@@ -22,6 +22,16 @@ It installs both programs to `/usr/bin`, a menu entry and an icon. To build the 
 cd dev/packaging && makepkg -f
 ```
 
+## Other Linux systems
+
+From v0.2.6 on, [Releases](https://github.com/Aarosunn/Clerse/releases) also has a `.tar.gz` with the same files, for systems with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora, openSUSE Leap 16). The libraries it needs are in [this table](DEVELOPING.md#which-linux-systems). To install or update, for your user alone:
+
+```sh
+mkdir -p ~/.local && tar xzf clerse-0.2.6-linux-x86_64.tar.gz -C ~/.local --strip-components=1
+```
+
+`~/.local/bin` has to be in your `PATH`. To remove it: `rm ~/.local/bin/clerse ~/.local/bin/clerse-daemon ~/.local/share/applications/clerse.desktop ~/.local/share/icons/hicolor/scalable/apps/clerse.svg ~/.local/share/licenses/clerse/LICENSE`.
+
 ## From source
 
 You need Rust stable, the development libraries of xkbcommon and xcb, `curl`, `tar`, and Zig 0.17.x or the ready library of the terminal engine: [without Zig](DEVELOPING.md#without-zig).

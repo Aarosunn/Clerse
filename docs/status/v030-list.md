@@ -173,5 +173,6 @@ Only a real screen, touchpad and login can show these. The steps are in the Tour
 8. **Motion turned off** in the desktop's settings: does Clerse follow?
 
 ## 7. At each release
-- **Freeze the schema** in the commit that gets the tag: in `crates/clerse-daemon/src/data/store/shape.rs` set each `None` of `RELEASED` (one for each file in `migrations/`) to `Some(0)`, run `cargo test -p clerse-daemon a_released_migration`, and put in the numbers it names. From then on these files are never edited; a change of the schema is a new migration. Done for v0.2.0.
+- **Lock the schema** in the commit that raises the version: run `dev/packaging/freeze.py` after the version in `Cargo.toml` is changed. It writes the sums of the migrations into `RELEASED` in `crates/clerse-daemon/src/data/store/shape.rs`; until it ran, the test `a_new_version_locks_its_migrations` fails. From then on these files are never edited; a change of the schema is a new migration.
+- **The download for other Linux systems** is the `tarball` of GitHub's night run on the released commit, after that run passed on all four systems. It goes on the release beside the Arch package. By hand: `dev/packaging/tarball.sh <out-dir>`.
 - **A feature that is cut** goes out of code, protocol and `docs/spec/PROTOCOL.md` together, with one ADR, and only after a tag.

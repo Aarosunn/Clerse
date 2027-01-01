@@ -47,6 +47,14 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 3
+      - name: pack
+        run: dev/packaging/tarball.sh "$RUNNER_TEMP/tarball"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tarball
+          path: ${{ runner.temp }}/tarball
+          if-no-files-found: error
+          retention-days: 14
   try:
     needs: build
     runs-on: ubuntu-24.04
