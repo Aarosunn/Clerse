@@ -251,8 +251,8 @@ fn words(c: &NodeContent, folder: &Path) -> String {
     let text = edited.unwrap_or(&c.text);
     let (mut parts, mut from) = (vec![], 0);
     for tool in &c.tools {
-        let to = tool.text_offset.filter(|_| edited.is_none());
-        let to = to.map_or(text.len(), |to| text.floor_char_boundary(to as usize));
+        let place = tool.text_offset.filter(|_| edited.is_none());
+        let to = text.floor_char_boundary(place.unwrap_or_default() as usize);
         let to = to.max(from);
         let label = format_tool_label(&tool.name, tool.kind, &tool.input, Some(folder));
         parts.extend([text[from..to].trim().to_owned(), format!("[tool] {label}")]);
