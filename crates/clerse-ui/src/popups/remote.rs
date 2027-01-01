@@ -46,7 +46,7 @@ impl RemotePopup {
 }
 
 impl Workbench {
-    fn remote_win(&self, win: WinId) -> Option<&Win> {
+    pub(crate) fn remote_win(&self, win: WinId) -> Option<&Win> {
         let w = self.scene.windows.iter().find(|w| w.id == win)?;
         offered(w, self.modes(win)).map(|_| w)
     }

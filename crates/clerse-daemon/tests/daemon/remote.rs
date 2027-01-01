@@ -1,4 +1,5 @@
 use crate::harness::*;
+use crate::own_turns::{call, started};
 use crate::sessions::{fake_pids, is_dead};
 use crate::spawned::until;
 use clerse_protocol::Event;
@@ -91,6 +92,12 @@ impl Chat {
     async fn switched(&mut self, enabled: bool) -> Value {
         let params = json!({"node_id": self.root, "enabled": enabled});
         self.c.ask("chat.remote_control", params).await["remote_control"].clone()
+    }
+
+    async fn refused(&mut self) -> String {
+        let on = json!({"node_id": self.root, "enabled": true});
+        let refused = self.c.try_ask("chat.remote_control", on).await;
+        refused.unwrap_err().1
     }
 
     async fn state_of(&mut self, node: i64) -> Value {
@@ -440,4 +447,54 @@ async fn another_mode_ends_the_process_and_remote_control_with_it() {
     chat.c.call("chat.set_mode", plan).await;
     assert_eq!(chat.hears("lost").await["for_good"], true);
     dies(&chat.env).await;
+}
+
+const NO_PROCESS: &str = "Send a message first: Claude Code is not running in this chat.";
+const OLD_MODE: &str = "Claude Code still runs in the old permission mode. Remote control works \
+                        after your next message.";
+
+#[tokio::test]
+async fn a_mode_changed_during_a_reply_is_the_reason_until_the_next_message() {
+    let lines = [init_line(), ask_line("t1"), result_line("ok")];
+    let mut chat = Chat::with(&lines, &lines, &works()).await;
+    let root = chat.root;
+    assert_eq!(chat.refused().await, NO_PROCESS);
+
+    let started = chat.c.start(root, "hi").await.unwrap();
+    let reply = started["assistant_node"]["id"].as_i64().unwrap();
+    let ask = chat.c.control_request().await;
+    let bypass = json!({"node_id": root, "mode": "bypass"});
+    chat.c.call("chat.set_mode", bypass).await;
+    assert_eq!(chat.refused().await, OLD_MODE);
+    assert_eq!(chat.state_of(root).await, json!({"state": "off"}));
+    chat.denies(ask.request_id).await;
+    chat.c.finished(reply).await;
+
+    chat.c.start(reply, "and now?").await.unwrap();
+    chat.c.control_request().await;
+    assert_eq!(chat.asked(), [] as [Value; 0], "nothing refused was asked");
+    assert_eq!(chat.switched(true).await, json!({"state": "connecting"}));
+    assert_eq!(chat.hears("connected").await, connected());
+}
+
+#[tokio::test]
+async fn a_mode_changed_while_only_an_agent_works_is_the_reason_too() {
+    let lines = [
+        init_line(),
+        call(
+            "toolu_a1",
+            "Agent",
+            json!({"description": "Job a1", "prompt": "work"}),
+        ),
+        started("a1", "toolu_a1", "local_agent"),
+        tool_result_line("toolu_a1"),
+        result_line("ok"),
+    ];
+    let mut chat = Chat::with(&lines, &lines, &works()).await;
+    chat.c.turn(chat.root, "hi").await;
+    let bypass = json!({"node_id": chat.root, "mode": "bypass"});
+    chat.c.call("chat.set_mode", bypass).await;
+    assert!(!is_dead(fake_pids(&chat.env)[0]), "its agent still works");
+    assert_eq!(chat.refused().await, OLD_MODE);
+    assert_eq!(chat.asked(), [] as [Value; 0]);
 }
