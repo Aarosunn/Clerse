@@ -8,7 +8,7 @@ pub(crate) struct Canvas {
     chats: Option<CanvasChats>,
     stale: bool,
     told: Option<NodeId>,
-    opened: Option<(NodeId, Option<NodeId>)>,
+    opened_from: HashMap<NodeId, Option<NodeId>>,
     no_room: String,
     left: String,
     cut_loose: Vec<NodeId>,
@@ -206,19 +206,14 @@ impl Model {
     }
 
     pub(super) fn opens(&mut self, chat: NodeId, from: Option<NodeId>) {
-        self.canvas.opened = Some((chat, from));
+        self.canvas.opened_from.insert(chat, from);
     }
 
     pub(super) fn canvas_full(&mut self, call: &Call, why: &str) {
-        let refused = match call {
-            Call::ChatCanvas { node_id, .. } => Some(*node_id),
-            _ => None,
-        };
-        let opened = (self.canvas.opened).take_if(|(chat, _)| Some(*chat) == refused);
-        if let Some((chat, from)) = opened
-            && self
-                .selected
-                .is_some_and(|at| self.chat_of(at) == Some(chat))
+        if let Call::ChatCanvas { node_id, .. } = call
+            && let from = self.canvas.opened_from.remove(node_id).flatten()
+            && (self.selected)
+                .is_some_and(|at| self.chat_of(at) == Some(*node_id) && self.is_off_canvas(at))
         {
             let stands = |id: &NodeId| self.index_of(*id).is_some() && !self.is_off_canvas(*id);
             match from.filter(stands) {
