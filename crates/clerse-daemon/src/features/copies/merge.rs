@@ -424,13 +424,15 @@ async fn into_main(app: &Arc<App>, found: &Found, head: &str) -> Result<Merged, 
 
 async fn can_merge(git: &Git) -> Result<(), RpcError> {
     let said = git.answer(&["version"]).await?;
-    let Some(version) = too_old(&String::from_utf8_lossy(&said)).map(str::to_owned) else {
-        return Ok(());
-    };
-    let (major, minor) = OLDEST_GIT;
-    Err(bad_request(format!(
-        "merging needs git {major}.{minor} or newer, and this computer has git {version}"
-    )))
+    match too_old(&String::from_utf8_lossy(&said)) {
+        None => Ok(()),
+        Some(version) => {
+            let (major, minor) = OLDEST_GIT;
+            Err(bad_request(format!(
+                "merging needs git {major}.{minor} or newer, and this computer has git {version}"
+            )))
+        }
+    }
 }
 
 fn too_old(said: &str) -> Option<&str> {
