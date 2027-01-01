@@ -123,7 +123,11 @@ impl Model {
         let text = (picks.len() == qs.len()).then(|| answer_text(&qs, &picks));
         self.picks = Some((node, picks));
         self.status.clear();
-        text.map_or_else(Vec::new, |t| self.submit_to(node, t.as_str()))
+        let Some(text) = text else {
+            return vec![];
+        };
+        self.goes_out(node, true);
+        self.submit_to(node, text.as_str())
     }
 
     pub(super) fn unanswer(&mut self, node: NodeId, prompt: &str) -> bool {

@@ -144,9 +144,13 @@ impl Model {
             Some(node) if self.lacks_a_repo(Some(node)) => self.look_for_repos(),
             _ => vec![],
         };
-        self.he_writes(&call);
         calls.extend(self.turn_in_its_mode(call));
         calls
+    }
+
+    pub(super) fn his_turn(&mut self, call: Call) -> Vec<Call> {
+        self.he_writes(&call);
+        self.turn(call)
     }
 
     fn he_writes(&mut self, call: &Call) {

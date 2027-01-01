@@ -126,7 +126,7 @@ impl Model {
                     attachments: std::mem::take(&mut self.attachments),
                     goes_on: true,
                 };
-                self.turn(call)
+                self.his_turn(call)
             }
             None => {
                 let Some(project_id) = self.project else {
@@ -248,7 +248,7 @@ impl Model {
             let now = self.line_of(node_id).and_then(|l| on(l.tip));
             options.account_id = now.filter(|_| now != on(node_id));
         }
-        self.turn(Call::TurnResend {
+        self.his_turn(Call::TurnResend {
             node_id,
             prompt,
             options,
