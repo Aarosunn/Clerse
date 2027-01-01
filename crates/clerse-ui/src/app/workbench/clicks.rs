@@ -325,10 +325,12 @@ impl Workbench {
             Some(Win {
                 body: Body::Thread { items, .. },
                 ..
-            }) if !items.is_empty() => Some((
-                id,
-                item.filter(|&i| i < items.len()).unwrap_or(items.len() - 1),
-            )),
+            }) if !items.is_empty() => {
+                let at = item.filter(|&i| i < items.len()).unwrap_or(items.len() - 1);
+                let can_pick = |it: &Item| !matches!(it, Item::Note(_));
+                let below = items[at..].iter().position(can_pick).map(|k| at + k);
+                (below.or_else(|| items.iter().rposition(can_pick))).map(|row| (id, row))
+            }
             _ => None,
         };
         if last.is_some() {
@@ -747,6 +749,9 @@ impl Workbench {
         }
         if let ToolClick::StopShell(id) = c {
             return self.stop_shell(id, cx);
+        }
+        if let ToolClick::StopHelper(id) = c {
+            return self.stop_side(crate::state::side_windows::SideKind::Agents, id, cx);
         }
         if let ToolClick::StopAgents(reply) = c {
             let node_id = Some(reply);

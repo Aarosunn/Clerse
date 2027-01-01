@@ -18,6 +18,9 @@ impl ThreadWindow {
         if matches!(it, Item::Repos { .. }) {
             return motion::play(div().child(el), key, motion::LINE_IN, gpui::Styled::opacity);
         }
+        if matches!(it, Item::Note(_) | Item::Silent { .. }) {
+            return motion::play(div().child(el), key, motion::WORD_IN, gpui::Styled::opacity);
+        }
         let rises = matches!(it, Item::User { .. });
         let handoff =
             rises && self.queue_slide > 0 && i + 1 >= self.rows.ids().len().saturating_sub(1);
@@ -328,6 +331,8 @@ impl ThreadWindow {
             | Item::Quiet(_)
             | Item::Failed { .. }
             | Item::Woken(_)
+            | Item::Note(_)
+            | Item::Silent { .. }
             | Item::NowOn(_)
             | Item::Repos { .. }
             | Item::Compacted(_)

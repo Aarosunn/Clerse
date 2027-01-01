@@ -178,7 +178,7 @@ pub(super) fn canvas_panes() -> Scene {
                         placeholder: "Agents are read only for now".into(),
                         mode: "normal",
                         context_tokens: "9.2k".into(),
-                        agents: 0,
+                        agents: Default::default(),
                         context_fill: 0.1,
                         context_base: None,
                         model_id: Some("haiku".into()),

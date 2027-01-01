@@ -1,7 +1,12 @@
 //! The quiet line of a running reply from which nothing has come for a while: a line that the CLI
 //! lost leaves it running for ever, and only the user can stop it.
 
+use clerse_protocol::{Agent, NOTE_OF_CLERSE, Shell, ShellStatus, Writer};
+use clerse_theme::components::SideMark;
+
 use super::*;
+use crate::canvas::scene::Told;
+use crate::state::Stoppable;
 
 const QUIET_MINUTES: i64 = 5;
 
@@ -34,6 +39,68 @@ pub(super) fn line(model: &Model, n: &Node, clock: &Clock) -> Option<String> {
     Some(format!(
         "{what} {have} run for {minutes} min without output"
     ))
+}
+
+const HELPER: &str = "Helper";
+const NO_SIGN: &str = "\u{b7} no sign for 20 minutes";
+
+pub(super) fn is_silent(model: &Model, a: &Agent) -> bool {
+    is_helper(a) && a.quiet_since.is_some() && sides::agent_mark(model, a) == SideMark::Running
+}
+
+pub(super) fn silent(
+    model: &Model,
+    first: Option<&Node>,
+    helper_here: impl Fn(NodeId) -> bool,
+) -> Vec<Item> {
+    let Some(root) = first.and_then(|n| model.root_of(n.id)) else {
+        return vec![];
+    };
+    let line = |what, lead, name| {
+        let says = NO_SIGN;
+        let told = Told { lead, name, says };
+        Item::Silent { what, told }
+    };
+    let helpers = (model.agents_of(root).iter())
+        .filter(|a| is_silent(model, a) && helper_here(a.parent_node_id))
+        .map(|a| line(Stoppable::Agent(a.id), Some(HELPER), sides::name_of(a)));
+    let is_silent = |s: &&Shell| s.status == ShellStatus::Running && s.quiet_since.is_some();
+    let commands = (model.shells_of(root).iter())
+        .filter(|s| is_silent(s) && helper_here(s.parent_node_id))
+        .map(|s| line(Stoppable::Shell(s.id), None, command_line(s)));
+    helpers.chain(commands).collect()
+}
+
+pub(super) fn note(model: &Model, n: &Node) -> Option<Told> {
+    let by = n.content.written_by?;
+    if by.writer != Writer::Clerse || n.content.shell_id.is_some() {
+        return None;
+    }
+    Some(
+        read_note_about_a_helper(model, &n.content.text).unwrap_or_else(|| Told {
+            lead: None,
+            name: NOTE_OF_CLERSE.into(),
+            says: "",
+        }),
+    )
+}
+
+fn read_note_about_a_helper(model: &Model, text: &str) -> Option<Told> {
+    let (id, rest) = text.strip_prefix("Agent ")?.split_once(' ')?;
+    let quoted = rest.strip_prefix("(\"").and_then(|r| r.split_once("\") "));
+    let (name, how) = quoted.map_or((None, rest), |(name, how)| (Some(plain_line(name)), how));
+    let says = match how {
+        _ if how.starts_with("still runs") => "has given no sign",
+        _ => ["is done", "has failed", "was stopped"]
+            .into_iter()
+            .find(|says| how.starts_with(says))?,
+    };
+    let known = model.agent(id.parse().ok()?).map(sides::name_of);
+    Some(Told {
+        lead: Some(HELPER),
+        name: known.or(name).unwrap_or_else(|| format!("number {id}")),
+        says,
+    })
 }
 
 fn called(model: &Model, n: &Node, t: &ToolCall) -> String {

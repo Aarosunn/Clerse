@@ -1077,6 +1077,7 @@ pub mod side_windows;
 mod start;
 pub(crate) use start::OpenedOn;
 mod stopping;
+pub use stopping::Stoppable;
 pub mod unsent;
 pub(crate) mod wipe;
 mod wiped_text;

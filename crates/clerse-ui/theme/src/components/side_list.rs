@@ -86,6 +86,7 @@ pub struct SideRow {
     pub now: SharedString,
     pub nums: SharedString,
     pub stop: bool,
+    pub silent: bool,
     pub on: bool,
 }
 
@@ -183,6 +184,7 @@ pub fn side_list(
 
 const ROW_INSET: f32 = SIDE_MARK + ROW_GAP;
 const ROW_GAP: f32 = 7.;
+const LONG_NAME: usize = 24;
 
 fn list_row(
     i: usize,
@@ -214,6 +216,12 @@ fn list_row(
         true => (mono(TYPE_LABEL, ink).font_weight(WEIGHT_MEDIUM)).line_height(u(SHELL_LIST_LINE)),
         false => text_w(VIEWS_ROW_TEXT, ink, WEIGHT_SEMIBOLD),
     };
+    let whole = (!r.mono && r.name.chars().count() > LONG_NAME).then(|| r.name.clone());
+    let name = one_line(name)
+        .flex_1()
+        .id("side-name")
+        .when_some(whole, |d, name| d.tooltip(text_tip(name)))
+        .child(r.name);
     let stop = r.stop.then(|| {
         quiet_button(format!("side-stop-{}", r.id), "Stop", SIDE_NOTE, agent)
             .mt(u(-2.))
@@ -248,12 +256,15 @@ fn list_row(
                         .flex()
                         .items_center()
                         .gap(u(ROW_GAP))
-                        .child(side_mark(r.mark, false))
-                        .child(one_line(name).flex_1().child(r.name))
+                        .child(match r.silent {
+                            true => silent_mark(),
+                            false => side_mark(r.mark, false),
+                        })
+                        .child(name)
                         .children(whose),
                 )
                 .children((!r.now.is_empty()).then(|| {
-                    let ink = if r.mark.hot() {
+                    let ink = if r.mark.hot() || r.silent {
                         SIDE_HOT_TEXT
                     } else {
                         SIDE_NOTE
