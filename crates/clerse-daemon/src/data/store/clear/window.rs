@@ -273,11 +273,12 @@ pub(in crate::data::store) fn window_of_session(
 }
 
 fn branched_off(db: &Connection, first: NodeId, epoch: u32) -> DbResult<Option<NodeId>> {
-    let above = "SELECT parent_id FROM nodes WHERE id = ?1 AND session_epoch = ?2";
+    let above = "SELECT above.id FROM nodes first JOIN nodes above ON above.id = first.parent_id
+        WHERE first.id = ?1 AND first.session_epoch = ?2 AND above.session_epoch = ?2";
     let above = db
         .query_row(above, (first, epoch), |r| r.get(0))
         .optional()?;
-    match above.flatten() {
+    match above {
         Some(above) => shown_in(db, above),
         None => Ok(None),
     }
