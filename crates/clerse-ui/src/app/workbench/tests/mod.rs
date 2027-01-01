@@ -71,6 +71,7 @@ mod reopened;
 mod repo_pill;
 mod requests;
 mod rest;
+mod schedules;
 mod scroll;
 mod sections;
 mod shells;
