@@ -88,6 +88,7 @@ impl Workbench {
         if !self.on_canvas()
             || !settled
             || self.scene.is_expanded()
+            || self.sees_all()
             || self.glide.is_some()
             || self.drag.is_some()
             || self.mid_drag.is_some()

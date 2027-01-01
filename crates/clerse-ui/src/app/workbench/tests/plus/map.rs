@@ -252,3 +252,124 @@ fn see_all_and_the_way_back_go_by_the_clock_of_the_swap(cx: &mut TestAppContext)
     at(&wb, cx, 720.);
     assert_eq!((in_view(&wb, cx), zoom(cx)), (vec![30], near_by.1));
 }
+
+#[gpui::test]
+fn see_all_keeps_every_chat_in_view_and_is_not_stored(cx: &mut TestAppContext) {
+    let (wb, cx) = with_map(cx, LARGE);
+    let before = drawn(&wb, cx).1;
+    sees_all(cx);
+    let none_stored = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, when: &str| {
+        advance_chats(cx, 3.);
+        let all = sent(wb, cx);
+        let sets = all.iter().any(|c| matches!(c, Call::CanvasSet { .. }));
+        assert!(!sets, "{when}: {all:?}");
+    };
+    none_stored(&wb, cx, "see all");
+    resize(cx, SMALL);
+    assert_all_in_view(&wb, cx, "a smaller window");
+    resize(cx, LARGE);
+    assert_all_in_view(&wb, cx, "a larger window");
+    stand(&wb, cx, &[(1, 2), (20, 1), (30, 0), (40, 3), (50, 4)]);
+    assert_all_in_view(&wb, cx, "a swap from another window");
+    assert!(is_on(cx));
+    stand(&wb, cx, &[(1, 2), (20, 1), (30, 0), (40, 3)]);
+    assert!(is_on(cx));
+    none_stored(&wb, cx, "after all of it");
+    sees_all(cx);
+    assert_eq!((in_view(&wb, cx), drawn(&wb, cx).1), (vec![1], before));
+}
+
+#[gpui::test]
+fn a_move_by_hand_ends_see_all_and_a_name_still_goes_back_to_the_zoom_before(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = with_map(cx, LARGE);
+    look_at(&wb, cx, 1, 0.55);
+    sees_all(cx);
+    let at = name(cx, 1).unwrap().center();
+    let was = drawn(&wb, cx);
+    cx.simulate_event(ScrollEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(point(px(-30.), px(12.))),
+        ..Default::default()
+    });
+    draw(cx);
+    let now = drawn(&wb, cx);
+    assert!(!is_on(cx));
+    assert!(same_view(now, ((was.0.0 - 30., was.0.1 + 12.), was.1)));
+    let at = name(cx, 4).unwrap().center();
+    click(cx, at);
+    draw(cx);
+    assert_eq!(selected(&wb, cx), Some(40));
+    assert!(in_view(&wb, cx).contains(&40));
+    assert_eq!(drawn(&wb, cx).1, 0.55);
+
+    sees_all(cx);
+    wb.update_in(cx, |t, w, cx| t.zoom_step(-1., w, cx));
+    draw(cx);
+    assert!(drawn(&wb, cx).1 <= 0.2 && !is_on(cx), "it never zooms in");
+}
+
+#[gpui::test]
+fn another_chat_chosen_in_any_way_ends_see_all_and_is_in_view(cx: &mut TestAppContext) {
+    let (wb, cx) = with_map(cx, LARGE);
+    sees_all(cx);
+    picks(&wb, cx, 40);
+    assert!(!is_on(cx));
+    assert_eq!((in_view(&wb, cx), drawn(&wb, cx).1), (vec![40], 0.9));
+    sees_all(cx);
+    click_on(cx, "rail-chat-2");
+    draw(cx);
+    assert!(!is_on(cx));
+    assert_eq!((in_view(&wb, cx), drawn(&wb, cx).1), (vec![20], 0.9));
+}
+
+#[gpui::test]
+fn the_second_press_of_a_double_click_on_a_name_reaches_nothing(cx: &mut TestAppContext) {
+    let (wb, cx) = with_map(cx, LARGE);
+    sees_all(cx);
+    let at = name(cx, 3).unwrap().center();
+    let m = Modifiers::default();
+    cx.simulate_mouse_move(at, None, m);
+    for click_count in [1, 2] {
+        cx.simulate_event(MouseDownEvent {
+            position: at,
+            click_count,
+            ..Default::default()
+        });
+        let held = wb.read_with(cx, |t, _| t.drag.is_some() || t.win_hold.is_some());
+        assert!(!held, "press {click_count}");
+        cx.simulate_event(gpui::MouseUpEvent {
+            position: at,
+            click_count,
+            ..Default::default()
+        });
+        draw(cx);
+    }
+    assert_eq!(selected(&wb, cx), Some(30));
+}
+
+#[gpui::test]
+fn what_is_typed_stays_in_the_box_through_see_all(cx: &mut TestAppContext) {
+    let (wb, cx) = with_map(cx, LARGE);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("half a");
+    sees_all(cx);
+    sees_all(cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input(" message");
+    draw(cx);
+    assert_eq!(box_text(&wb, cx), "half a message");
+}
+
+#[gpui::test]
+fn another_workspace_does_not_open_far_out(cx: &mut TestAppContext) {
+    let (wb, cx) = with_map(cx, LARGE);
+    sees_all(cx);
+    let here = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.nodes.clone());
+    for (project, nodes) in [(2, &[node(70, None, Role::User)][..]), (1, &here[..])] {
+        open_workspace(&wb, cx, project, nodes);
+        let (far, zoom) = (wb.read_with(cx, |t, _| t.sees_all()), drawn(&wb, cx).1);
+        assert!(!far && zoom >= 0.4, "{project}: {zoom}");
+    }
+}

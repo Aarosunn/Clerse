@@ -1423,7 +1423,11 @@ pub(super) fn parts_page() -> impl IntoElement {
             views_symbol(3, symbol_tip("Views 5", 2), |_, _| {}).dim(true),
         ))
         .child(at((1100., 950., 200., 16.)).child(caption("minimap folded: Map")))
-        .child(at((1300., 947., 76., 22.)).child(minimap_header_on(true, None).w_full()))
+        .child(at((1300., 947., 76., 22.)).child(minimap_header_on(true, None, None).w_full()))
+        .child(at((1420., 945., 160., 26.)).child(far_all_demo()))
+        .child(at((1100., 990., 480., 16.)).child(caption("See all: a chat's large name, its number on the map")))
+        .child(at((1100., 1014., 280., 170.)).child(far_chat_demo()))
+        .child(at((1420., 1014., 120., 60.)).children(map_numbers_demo()))
         .child(at((1100., 730., 440., 16.)).child(caption("image view (.tv-img checkerboard + .tv-bar)")))
         .child(
             at((1100., 756., 320., 180.))
@@ -1465,4 +1469,19 @@ pub(super) fn parts_page() -> impl IntoElement {
             at((1380., 520., 190., 230.))
                 .child(blank_card(0, "Drop an image", std::rc::Rc::new(|_, _| {}))),
         )
+}
+
+fn far_all_demo() -> gpui::Div {
+    let on = see_all_button(true, std::rc::Rc::new(|_, _| {}));
+    div().size_full().flex().child(on)
+}
+
+fn far_chat_demo() -> gpui::Stateful<gpui::Div> {
+    let chat = super::rail_chats().swap_remove(1);
+    far_chat_lit(far_chat(&chat, 8.)).bg(color(WINDOW))
+}
+
+fn map_numbers_demo() -> impl Iterator<Item = gpui::Stateful<gpui::Div>> {
+    (super::rail_chats().into_iter().take(3).enumerate())
+        .map(|(i, chat)| map_number(&chat, (i as f32 * 38., 0., 30., 30.)))
 }
