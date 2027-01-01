@@ -33,6 +33,7 @@ const MOST_IGNORED: usize = 200;
 const MOST_BYTES: usize = 8 * 1024 * 1024;
 const MOST_NAMED: usize = 10;
 const PATHS_AT_ONCE: usize = 200;
+const OLDEST_GIT: (u32, u32) = (2, 40);
 const NOTHING: &str = "CLERSE_NOTHING";
 const TREE_DIFF: [&str; 6] = [
     "diff-tree",
@@ -371,6 +372,7 @@ async fn into_main(app: &Arc<App>, found: &Found, head: &str) -> Result<Merged, 
         return Ok(merged(base));
     }
     let off = programs_off(&[&main.path, &copy.path]).await?;
+    can_merge(&git).await?;
     let write = |args: &[&str]| {
         let mut write = git::writing_git(&main.path, &off);
         write.args(args);
@@ -418,6 +420,29 @@ async fn into_main(app: &Arc<App>, found: &Found, head: &str) -> Result<Merged, 
     forward.args(["--no-autostash", "--no-overwrite-ignore", &commit]);
     done("merge", &mut forward).await?;
     Ok(merged(&commit))
+}
+
+async fn can_merge(git: &Git) -> Result<(), RpcError> {
+    let said = git.answer(&["version"]).await?;
+    match too_old(&String::from_utf8_lossy(&said)) {
+        None => Ok(()),
+        Some(version) => {
+            let (major, minor) = OLDEST_GIT;
+            Err(bad_request(format!(
+                "merging needs git {major}.{minor} or newer, and this computer has git {version}"
+            )))
+        }
+    }
+}
+
+fn too_old(said: &str) -> Option<&str> {
+    let version = said
+        .strip_prefix("git version ")?
+        .split_whitespace()
+        .next()?;
+    let mut numbers = version.split('.').map(|number| number.parse().ok());
+    let is_old = (numbers.next()??, numbers.next()??) < OLDEST_GIT;
+    is_old.then_some(version)
 }
 
 async fn names(git: &Git, args: &[&str]) -> Result<BTreeSet<String>, RpcError> {
