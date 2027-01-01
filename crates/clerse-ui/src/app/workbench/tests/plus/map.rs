@@ -191,6 +191,25 @@ fn see_all_shows_no_chat_under_the_open_map(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn see_all_uses_the_room_of_the_map_while_it_is_folded(cx: &mut TestAppContext) {
+    let (wb, cx) = chats(cx, SMALL, &[(1, 0), (20, 1), (30, 2)]);
+    click_on(cx, "minimap-open");
+    sees_all(cx);
+    let beside_the_map = drawn(&wb, cx);
+    click_on(cx, "minimap-hide");
+    draw(cx);
+    let (left, right) = {
+        let (one, three) = (name(cx, 1).unwrap(), name(cx, 3).unwrap());
+        (f32::from(one.left()), f32::from(three.right()))
+    };
+    let c = canvas(&wb, cx);
+    assert!((left + right - 2. * c.x - c.w).abs() < 1.5, "in the middle");
+    click_on(cx, "minimap-open");
+    draw(cx);
+    assert!(same_view(drawn(&wb, cx), beside_the_map));
+}
+
+#[gpui::test]
 fn a_click_anywhere_on_a_far_chat_goes_to_it_and_picks_nothing_in_it(cx: &mut TestAppContext) {
     let (wb, cx) = with_map(cx, LARGE);
     comes(&wb, cx, said(31, Some(30), Role::Assistant, "first words"));

@@ -3,6 +3,7 @@ use clerse_protocol::{NodeId, ProjectId};
 use super::fit::{BAR_DEPTH, CRUMB_DEPTH, MapAsk, initial_camera, popout_start, popouts};
 use crate::canvas::scene::{Rect, WinId};
 use crate::canvas::section;
+use crate::canvas::select::union;
 
 pub(super) const MARGIN: f32 = 16.;
 
@@ -117,10 +118,52 @@ pub fn names_shown(zoom: f32) -> f32 {
     ((NAMES_BEGIN - (zoom * 100.).round()) / (NAMES_BEGIN - NAMES_WHOLE)).clamp(0., 1.)
 }
 
-pub fn cam_fit_all(all: Rect, c: Rect) -> ((f32, f32), f32) {
+pub fn cam_fit_all(chats: &[Rect], c: Rect, map: Option<Rect>) -> Option<((f32, f32), f32)> {
+    let all = chats.iter().copied().reduce(union)?;
+    let centred = |percent: u32| {
+        let zoom = percent as f32 / 100.;
+        (cam_centred_on(middle(all), c, zoom), zoom)
+    };
     let room = ((c.w - 2. * ALL_SPARE) / all.w).min((c.h - 2. * ALL_SPARE) / all.h);
-    let zoom = ((room * 100.).floor() / 100.).clamp(ALL_ZOOM_MIN, NAMES_WHOLE / 100.);
-    (cam_centred_on(middle(all), c, zoom), zoom)
+    let least = (ALL_ZOOM_MIN * 100.) as u32;
+    let most = ((room * 100.) as u32).clamp(least, NAMES_WHOLE as u32);
+    let beside_map = map.and_then(|map| {
+        let spare = |zoom: f32| {
+            let on = |canvas: f32, size: f32| ((canvas - size * zoom) / 2. - ALL_SPARE).max(0.);
+            (on(c.w, all.w), on(c.h, all.h))
+        };
+        (least..=most).rev().find_map(|percent| {
+            let (pan, zoom) = centred(percent);
+            let (left, up) = way_out_from_under(map, chats, (pan, zoom), spare(zoom))?;
+            Some(((pan.0 - left, pan.1 - up), zoom))
+        })
+    });
+    Some(beside_map.unwrap_or_else(|| centred(most)))
+}
+
+fn way_out_from_under(
+    map: Rect,
+    chats: &[Rect],
+    (pan, zoom): ((f32, f32), f32),
+    spare: (f32, f32),
+) -> Option<(f32, f32)> {
+    let edge = (map.x - ALL_SPARE, map.y - ALL_SPARE);
+    let (left, up) = (chats.iter())
+        .map(|r| {
+            let (right, bottom) = (r.x + r.w, r.y + r.h);
+            (
+                pan.0 + right * zoom - edge.0,
+                pan.1 + bottom * zoom - edge.1,
+            )
+        })
+        .filter(|over| over.0 > 0. && over.1 > 0.)
+        .fold((0_f32, 0_f32), |a, b| (a.0.max(b.0), a.1.max(b.1)));
+    match (left <= spare.0, up <= spare.1) {
+        (true, true) if left <= up => Some((left, 0.)),
+        (_, true) => Some((0., up)),
+        (true, false) => Some((left, 0.)),
+        (false, false) => None,
+    }
 }
 
 pub fn cam_centred_on(at: (f32, f32), c: Rect, zoom: f32) -> (f32, f32) {
@@ -575,7 +618,7 @@ mod tests {
         let r = |x, y, w, h| Rect { x, y, w, h };
         let c = r(72., 12., 1518., 976.);
         let side = |all: Rect| {
-            let ((x, y), zoom) = cam_fit_all(all, c);
+            let ((x, y), zoom) = cam_fit_all(&[all], c, None).unwrap();
             assert_eq!((zoom * 100.).round() / 100., zoom, "a whole percent");
             let left = x + all.x * zoom - c.x;
             let top = y + all.y * zoom - c.y;
@@ -590,6 +633,41 @@ mod tests {
         assert!(zoom == 0.3 && spare > ALL_SPARE, "the names show");
         let (zoom, spare) = side(r(0., 0., 40_000., 5000.));
         assert!(zoom == ALL_ZOOM_MIN && spare < 0., "{zoom} {spare}");
+    }
+
+    #[test]
+    fn all_chats_move_the_shorter_way_off_the_map_and_shrink_only_when_they_must() {
+        let r = |x, y, w, h| Rect { x, y, w, h };
+        let c = r(50., 10., 800., 500.);
+        let map = r(600., 360., 250., 150.);
+        let fit = |chats: &[Rect]| cam_fit_all(chats, c, Some(map)).unwrap();
+        let middle = |chats: &[Rect]| cam_fit_all(chats, c, None).unwrap();
+        let moved = |chats: &[Rect]| {
+            let ((a, b), (x, y)) = (middle(chats), fit(chats).0);
+            assert_eq!(fit(chats).1, b, "{chats:?}");
+            (
+                ((a.0 - x) * 10.).round() / 10.,
+                ((a.1 - y) * 10.).round() / 10.,
+            )
+        };
+
+        let empty_corner = [r(0., 0., 1000., 400.), r(0., 0., 400., 1500.)];
+        assert_eq!(moved(&empty_corner), (0., 0.));
+        let wide = [r(0., 0., 2400., 600.)];
+        assert_eq!(moved(&wide), (0., 10.), "up is shorter");
+        let tall = [r(0., 0., 1000., 1500.)];
+        assert_eq!(moved(&tall), (20., 0.), "left is shorter");
+        let wide_and_cut_off = [r(0., 0., 8000., 2500.)];
+        assert_eq!(moved(&wide_and_cut_off), (0., 45.), "cut off evenly");
+
+        let full = [r(0., 0., 3800., 2300.)];
+        assert_eq!((middle(&full).1, fit(&full).1), (0.2, 0.13));
+        let ((x, y), zoom) = fit(&full);
+        assert!(x + 3800. * zoom <= 850. - ALL_SPARE && x >= 50. + ALL_SPARE);
+        assert!(y + 2300. * zoom <= 360. - ALL_SPARE + 0.1 && y >= 10. + ALL_SPARE - 0.1);
+        let larger_than_any_room = [r(0., 0., 9000., 6000.)];
+        assert_eq!(moved(&larger_than_any_room), (0., 0.));
+        assert_eq!(cam_fit_all(&[], c, Some(map)), None);
     }
 
     #[test]

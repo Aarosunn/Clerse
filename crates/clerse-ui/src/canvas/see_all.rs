@@ -5,10 +5,9 @@ use std::collections::HashMap;
 
 use crate::app::workbench::Workbench;
 use crate::canvas::camera::{self, Ease, names_shown};
-use crate::canvas::fit::{FitZoom, SectionFit};
+use crate::canvas::fit::{self, FitZoom, SectionFit};
 use crate::canvas::paint::{Camera, intersects};
 use crate::canvas::scene::{Rect, Section, SectionId, WinId};
-use crate::canvas::select::union;
 use crate::chat::window::WinEvent;
 
 #[derive(Debug, Clone, Copy)]
@@ -63,10 +62,10 @@ impl Workbench {
     }
 
     pub(crate) fn all_in_view(&self, c: Rect) -> Option<((f32, f32), f32)> {
-        let homes = (self.scene.sections.iter())
+        let homes: Vec<Rect> = (self.scene.sections.iter())
             .map(|s| with_title(self.at_home(Some(s.id), s.rect)))
-            .reduce(union)?;
-        Some(camera::cam_fit_all(homes, c))
+            .collect();
+        camera::cam_fit_all(&homes, c, fit::open_map(c, self.scene.map_ask()))
     }
 
     pub(crate) fn toggle_see_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
