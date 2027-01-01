@@ -710,8 +710,7 @@ impl Model {
             true => Value::Null,
             false => Value::String(q.options[i].0.clone()),
         };
-        let chosen = q.options[i].0.clone();
-        self.answer(req, q, said, chosen)
+        self.answer(req, q, said)
     }
 
     fn key_several(&mut self, req: &PermissionRequest, q: &Question, key: &str) -> Vec<Call> {
@@ -736,8 +735,7 @@ impl Model {
         self.option_cursor = row;
         self.ticked.none = false;
         if q.optional && row + 1 == count {
-            let label = q.options[row].0.clone();
-            return self.answer(req, q, Value::Null, label);
+            return self.answer(req, q, Value::Null);
         }
         if row < count {
             if !self.ticked.options.remove(&row) {
@@ -758,7 +756,7 @@ impl Model {
             self.ticked.none = true;
             return vec![];
         }
-        self.answer(req, q, said.into(), String::new())
+        self.answer(req, q, said.into())
     }
 
     pub fn takes_several(&self) -> bool {
@@ -785,18 +783,12 @@ impl Model {
                 self.option_cursor = q.options.len() + 1;
                 vec![]
             }
-            Some(q) if q.typed => self.answer(&req, q, Value::String(words.into()), words.into()),
+            Some(q) if q.typed => self.answer(&req, q, Value::String(words.into())),
             _ => vec![],
         }
     }
 
-    fn answer(
-        &mut self,
-        req: &PermissionRequest,
-        q: &Question,
-        said: Value,
-        chosen: String,
-    ) -> Vec<Call> {
+    fn answer(&mut self, req: &PermissionRequest, q: &Question, said: Value) -> Vec<Call> {
         self.answers.insert(q.question.clone(), said);
         self.ticked = Ticks::default();
         self.lost_reasons.remove(&req.request_id);
@@ -807,13 +799,6 @@ impl Model {
         let mut input = req.input.clone();
         if let Some(obj) = input.as_object_mut() {
             obj.insert("answers".into(), Value::Object(self.answers.clone()));
-        }
-        if let Some(tid) = &req.tool_use_id {
-            let summary = super::chosen(&self.answers, &questions(req));
-            self.question_answers.insert(
-                tid.clone(),
-                if summary.is_empty() { chosen } else { summary },
-            );
         }
         self.status.clear();
         self.answered_with(Call::PermissionRespond {

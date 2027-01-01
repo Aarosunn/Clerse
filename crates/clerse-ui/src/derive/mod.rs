@@ -27,8 +27,8 @@ use crate::chat::side::side_win;
 use crate::markdown;
 use crate::state::side_windows::SideKind;
 use crate::state::{
-    FolderWait, Left, Mode, Model, chosen, is_question, is_task_tool, leaves_question, questions,
-    questions_in,
+    FolderWait, LEAVE_EMPTY, Left, Mode, Model, chosen, is_question, is_task_tool, leaves_question,
+    questions, questions_in,
 };
 use crate::terminal_text::shown;
 use crate::viewer;

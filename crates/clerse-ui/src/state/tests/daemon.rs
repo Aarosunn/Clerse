@@ -1029,7 +1029,6 @@ fn switching_projects_clears_per_project_node_maps() {
             categories: None,
         },
     );
-    m.question_answers.insert("q1".into(), "yes".into());
     m.apply(Event::ChatModeUpdated {
         node_id: 10,
         mode: clerse_protocol::PermissionMode::Bypass,
@@ -1043,7 +1042,6 @@ fn switching_projects_clears_per_project_node_maps() {
     m.open_project(2);
     assert_eq!(m.project, Some(2));
     assert!(m.context.is_empty());
-    assert!(m.question_answers.is_empty());
     assert_eq!(
         m.permission_mode(10),
         clerse_protocol::PermissionMode::default()
