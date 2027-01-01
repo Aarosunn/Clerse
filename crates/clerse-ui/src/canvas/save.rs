@@ -18,8 +18,6 @@ impl Workbench {
         let chats = || (self.scene.windows.iter()).filter(|w| w.kind == WinKind::Thread);
         let mut chat = (self.scene.windows.iter()).find(|w| Some(w.id) == sel);
         let minimap = self.scene.minimap;
-        let left = self.workspace.and_then(|p| self.left.get(&p));
-        let left_as_stored = !left.is_some_and(|l| l.view_went_along);
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -60,7 +58,7 @@ impl Workbench {
             }
         }
         if let Some((mut pan, zoom)) = camera::opened_camera(saved, section, c) {
-            let stays = l.model.opened_on == OpenedOn::Returned && left_as_stored;
+            let stays = l.model.opened_on == OpenedOn::Returned;
             if let Some(w) = chat {
                 if !stays && placement::hardly_seen(w.rect, (pan, zoom), c) {
                     let own = (self.scene.sections.iter()).find(|s| Some(s.id) == w.section);
@@ -75,6 +73,8 @@ impl Workbench {
                 l.follow.found_at_start((pan, zoom), r, c);
             }
             self.camera_auto = false;
+            let moved_by_itself = !opened_at_chat && saved.is_some_and(|s| s != (pan, zoom));
+            self.camera_by_places = moved_by_itself.then_some((pan, zoom));
             self.glide_eased(
                 pan,
                 zoom,
@@ -145,6 +145,22 @@ impl Workbench {
             cx.notify();
             return;
         }
+        let view = ((at.0, at.1), at.2);
+        self.store_view(Some(view).filter(|_| self.camera_by_places != Some(view)));
+    }
+
+    pub(crate) fn store_view_after_send(&mut self) {
+        let settled = self.live_ref().is_some_and(|l| l.follow.restored());
+        if !settled || self.sees_all() {
+            return;
+        }
+        self.camera_by_places = None;
+        let view = self.resting_camera();
+        let slid = self.left_slide.or(self.side_view);
+        self.store_view(slid.and_then(|s| s.back(view)).or(Some(view)));
+    }
+
+    fn store_view(&mut self, moved: Option<((f32, f32), f32)>) {
         let selected = self.selected_window();
         let Source::Live(l) = &mut self.source else {
             return;
@@ -152,7 +168,9 @@ impl Workbench {
         let Some(mut layout) = l.model.saved_layout().cloned() else {
             return;
         };
-        layout.camera = Some(placement::camera_out((at.0, at.1), at.2));
+        if let Some((pan, zoom)) = moved {
+            layout.camera = Some(placement::camera_out(pan, zoom));
+        }
         layout.selected = selected.or(layout.selected);
         let calls = l.model.set_layout(layout, None);
         l.send_all(calls);

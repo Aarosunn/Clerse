@@ -1,6 +1,6 @@
 use super::away::AwayChat;
 use super::*;
-use crate::canvas::layout::PLACES;
+use crate::canvas::layout::{MIDDLE, PLACES};
 use clerse_protocol::{CanvasChat, CanvasChats};
 
 #[derive(Default)]
@@ -13,6 +13,8 @@ pub(crate) struct Canvas {
     left: String,
     cut_loose: Vec<NodeId>,
     looked_over: bool,
+    sent_in: HashSet<NodeId>,
+    sent_to_middle: bool,
 }
 
 impl Canvas {
@@ -25,6 +27,9 @@ impl Canvas {
         let chats = self.chats.iter_mut().flat_map(|c| &mut c.chats);
         for c in chats.filter(|c| c.chat_id == from) {
             c.chat_id = to;
+        }
+        if self.sent_in.remove(&from) {
+            self.sent_in.insert(to);
         }
     }
 
@@ -80,7 +85,27 @@ impl Model {
                 self.say_who_left(&gone);
             }
         }
+        let middle = canvas.chats.iter().find(|c| c.place == Some(MIDDLE));
+        self.canvas.sent_to_middle |=
+            middle.is_some_and(|c| self.canvas.sent_in.remove(&c.chat_id));
         (self.canvas.chats, self.canvas.stale) = (Some(canvas), false);
+    }
+
+    pub(super) fn canvas_sent_in(&mut self, node: NodeId) {
+        let stands_outside = |chat: &NodeId| self.place_of(*chat).is_some_and(|p| p != MIDDLE);
+        if let Some(chat) = self.chat_of(node).filter(stands_outside) {
+            self.canvas.sent_in.insert(chat);
+        }
+    }
+
+    pub(super) fn canvas_not_sent_in(&mut self, node: NodeId) {
+        if let Some(chat) = self.chat_of(node) {
+            self.canvas.sent_in.remove(&chat);
+        }
+    }
+
+    pub(crate) fn take_sent_to_middle(&mut self) -> bool {
+        std::mem::take(&mut self.canvas.sent_to_middle)
     }
 
     pub(super) fn note_cut_loose(&mut self, now: &Node) {

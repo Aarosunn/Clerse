@@ -10,7 +10,7 @@ mod new_chat;
 mod next_card;
 mod numbers;
 mod popup;
-mod swap;
+pub(super) mod swap;
 
 const PLUS: [(NodeId, u8); 5] = [(1, 0), (20, 1), (30, 2), (40, 3), (50, 4)];
 const LARGE: (f32, f32) = (1600., 1000.);

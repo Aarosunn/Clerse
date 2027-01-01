@@ -732,3 +732,51 @@ fn a_canvas_read_before_its_nodes_waits_for_them_to_count_the_closed_chats() {
     m.canvas_requests();
     assert_eq!(m.status, SEVEN_CLOSED);
 }
+
+#[test]
+fn only_his_own_send_that_went_out_brings_a_chat_to_the_middle_for_him() {
+    let stand = |m: &mut Model, middle: NodeId| {
+        let mut list = canvas(&[(1, false), (20, false)]);
+        for c in &mut list.chats {
+            c.place = Some(u8::from(c.chat_id != middle));
+        }
+        m.canvas_is(list);
+        m.take_sent_to_middle()
+    };
+    let no = || Err(RpcError::new(ErrorCode::BadRequest, "no"));
+    let set = clerse_protocol::Schedule {
+        id: 7,
+        node_id: 20,
+        project_id: 1,
+        text: "later".into(),
+        when: clerse_protocol::When::Once { at: 1 },
+        zone: None,
+        next_at: Some(1),
+        missed_at: None,
+        created_at: 0,
+    };
+    let writes: [fn(&mut Model) -> Vec<Call>; 2] =
+        [|m| m.submit_to(20, "go on"), |m| m.send_schedule(20, 7)];
+    for write in writes {
+        let at_first = || {
+            let mut m = two_chats();
+            m.schedules_are(vec![set.clone()]);
+            assert!(!stand(&mut m, 1));
+            m
+        };
+        let mut m = at_first();
+        assert!(!stand(&mut m, 20), "another window did it");
+        stand(&mut m, 1);
+        let calls = write(&mut m);
+        assert!(!stand(&mut m, 1), "not yet: {calls:?}");
+        assert!(stand(&mut m, 20), "{calls:?}");
+        stand(&mut m, 1);
+        assert!(!stand(&mut m, 20), "once");
+
+        let mut m = at_first();
+        let calls = write(&mut m);
+        let call = calls.last().expect("it goes out");
+        m.on_response(call, no());
+        assert!(!stand(&mut m, 20), "refused: {call:?}");
+    }
+}

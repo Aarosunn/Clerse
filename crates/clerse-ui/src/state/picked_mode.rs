@@ -140,6 +140,9 @@ impl Model {
     }
 
     pub(super) fn turn(&mut self, call: Call) -> Vec<Call> {
+        if let Some(node) = turn_from(&call) {
+            self.canvas_sent_in(node);
+        }
         let mut calls = match turn_from(&call) {
             Some(node) if self.lacks_a_repo(Some(node)) => self.look_for_repos(),
             _ => vec![],

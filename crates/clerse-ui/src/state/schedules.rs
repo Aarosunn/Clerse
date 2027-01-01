@@ -505,6 +505,7 @@ impl Model {
         }
         self.schedules.sending.insert(id);
         self.goes_out(chat, true);
+        self.canvas_sent_in(chat);
         vec![Call::ScheduleSend { schedule_id: id }]
     }
 
@@ -706,6 +707,9 @@ impl Model {
                 self.schedules.sending.remove(schedule_id);
                 if let Err(e) = result {
                     self.schedules.late.remove(schedule_id);
+                    if let Some(chat) = self.schedule(*schedule_id).map(|s| s.node_id) {
+                        self.canvas_not_sent_in(chat);
+                    }
                     self.notice(format!("Not sent: {}", e.message));
                 }
                 Some(vec![])

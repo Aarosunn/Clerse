@@ -1,5 +1,6 @@
 use super::*;
 use crate::state::NoDaemon;
+use clerse_protocol::CanvasLayout;
 
 const FOLDER: &str = "/tmp/a";
 
@@ -390,14 +391,44 @@ fn assert_stands(now: (Point<Pixels>, f32, i64), wanted: (Point<Pixels>, f32, i6
     assert!(off.y.abs() < px(1.), "{when}: {off:?} off");
 }
 
+fn sends_to_the_middle(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    swapped: &[(i64, u8)],
+    answered_first: bool,
+) -> (Point<Pixels>, f32, i64) {
+    use super::plus::stand;
+    use super::plus::swap::{answer_comes, sends};
+    let call = sends(wb, cx, "go on");
+    if answered_first {
+        answer_comes(wb, cx, &call, [33, 34]);
+    }
+    stand(wb, cx, swapped);
+    if !answered_first {
+        answer_comes(wb, cx, &call, [33, 34]);
+    }
+    play(cx);
+    stands(wb, cx)
+}
+
+fn views_stored(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<CanvasLayout> {
+    let calls = sent(wb, cx).into_iter();
+    let layouts = calls.filter_map(|c| match c {
+        Call::CanvasSet { layout, .. } => Some(layout),
+        _ => None,
+    });
+    layouts.collect()
+}
+
 #[gpui::test]
 fn a_chat_a_send_brought_to_the_middle_stands_as_before_after_a_start(cx: &mut TestAppContext) {
-    use super::plus::{list, stand};
-    for (size, at, zoom) in [
-        ((1600., 1000.), 1, 0.9),
-        ((1600., 1000.), 2, 1.5),
-        ((1600., 1000.), 3, 0.5),
-        ((896., 561.), 4, 0.8),
+    use super::plus::list;
+    for (size, at, zoom, answered_first) in [
+        ((1600., 1000.), 1, 0.9, true),
+        ((1600., 1000.), 2, 1.5, false),
+        ((1600., 1000.), 2, 0.25, true),
+        ((1600., 1000.), 3, 0.5, true),
+        ((896., 561.), 4, 0.8, false),
     ] {
         let when = format!("{size:?}, place {at}, zoom {zoom}");
         let size = gpui::size(px(size.0), px(size.1));
@@ -408,15 +439,62 @@ fn a_chat_a_send_brought_to_the_middle_stands_as_before_after_a_start(cx: &mut T
             let (wb, cx) = start_in_window(size, places, json!(null), cx);
             let before = goes_to_second(&wb, cx, zoom);
             assert_eq!(before.2, 4, "{when}");
-            stand(&wb, cx, &swapped);
-            play(cx);
-            let left = stands(&wb, cx);
+            sent(&wb, cx);
+            let left = sends_to_the_middle(&wb, cx, &swapped, answered_first);
             assert_ne!(left.0, before.0, "{when}: the view went along");
-            (last_layout(&wb, cx), left)
+            (last_layout(&wb, cx), (left.0, left.1, 4))
         };
         let (wb, cx) = start_in_window(size, json!(list(&swapped)), layout, cx);
         assert_stands(stands(&wb, cx), left, &when);
     }
+}
+
+#[gpui::test]
+fn a_view_that_went_along_with_a_send_is_stored_without_its_way_for_a_popup(
+    cx: &mut TestAppContext,
+) {
+    use super::plus::list;
+    let (size, swapped) = (gpui::size(px(1600.), px(1000.)), [(1, 2), (3, 0), (5, 1)]);
+    let (layout, left) = {
+        let places = json!(list(&[(1, 0), (3, 2), (5, 1)]));
+        let (wb, cx) = start_in_window(size, places, json!(null), cx);
+        let before = goes_to_second(&wb, cx, 1.5);
+        cx.simulate_keystrokes("escape a");
+        play(cx);
+        let m = |t: &Workbench| t.live_ref().unwrap().model.views_open();
+        assert!(wb.read_with(cx, |t, _| m(t)), "the list is open");
+        assert_ne!(stands(&wb, cx).0, before.0, "the list takes its room");
+        sent(&wb, cx);
+        sends_to_the_middle(&wb, cx, &swapped, true);
+        let layout = last_layout(&wb, cx);
+        cx.simulate_keystrokes("escape a");
+        play(cx);
+        (layout, stands(&wb, cx))
+    };
+    let (wb, cx) = start_in_window(size, json!(list(&swapped)), layout, cx);
+    assert_stands(stands(&wb, cx), (left.0, left.1, 4), "the list is gone");
+}
+
+#[gpui::test]
+fn a_refused_send_does_not_store_what_another_window_moves_later(cx: &mut TestAppContext) {
+    use super::plus::{list, stand, swap::sends};
+    let places = json!(list(&[(1, 0), (3, 2), (5, 1)]));
+    let size = gpui::size(px(1600.), px(1000.));
+    let (wb, cx) = start_in_window(size, places, json!(null), cx);
+    let before = goes_to_second(&wb, cx, 0.9);
+    let call = sends(&wb, cx, "go on");
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let no = clerse_protocol::RpcError::new(clerse_protocol::ErrorCode::BadRequest, "no");
+            l.model.on_response(&call, Err(no));
+        });
+    });
+    play(cx);
+    sent(&wb, cx);
+    stand(&wb, cx, &[(1, 2), (3, 0), (5, 1)]);
+    play(cx);
+    assert_ne!(stands(&wb, cx).0, before.0, "the view went along");
+    assert_eq!(views_stored(&wb, cx), []);
 }
 
 fn opens_from_the_hub(
@@ -437,38 +515,99 @@ fn opens_from_the_hub(
     play(cx);
 }
 
+fn leaves_and_returns(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    places: &[(i64, u8)],
+    layout: serde_json::Value,
+    picked: Option<i64>,
+) -> (Point<Pixels>, f32, i64) {
+    let nodes = wb.update(cx, |t, _| {
+        let m = &mut t.live_mut().unwrap().model;
+        m.projects.push(crate::state::tests::project(2, "b"));
+        json!(m.nodes)
+    });
+    let other = vec![
+        (Call::NodeList { project_id: 2 }, json!([])),
+        (Call::CanvasGet { project_id: 2 }, json!(null)),
+    ];
+    opens_from_the_hub(wb, cx, (2, None), other);
+    sent(wb, cx);
+    let places = json!(super::plus::list(places));
+    let back = vec![
+        (Call::CanvasChats { project_id: 1 }, places),
+        (Call::NodeList { project_id: 1 }, nodes),
+        (Call::CanvasGet { project_id: 1 }, layout),
+    ];
+    opens_from_the_hub(wb, cx, (1, picked), back);
+    stands(wb, cx)
+}
+
 #[gpui::test]
 fn a_chat_a_send_brought_to_the_middle_stands_as_before_after_another_folder(
     cx: &mut TestAppContext,
 ) {
-    use super::plus::{list, stand};
-    for picked in [None, Some(4)] {
+    use super::plus::list;
+    for (zoom, picked) in [(0.7, None), (0.7, Some(4)), (0.9, None), (0.9, Some(4))] {
         let places = json!(list(&[(1, 0), (3, 1), (5, 2)]));
         let size = gpui::size(px(1600.), px(1000.));
         let (wb, cx) = start_in_window(size, places, json!(null), cx);
-        goes_to_second(&wb, cx, 0.7);
+        goes_to_second(&wb, cx, zoom);
+        sent(&wb, cx);
         let swapped = [(1, 1), (3, 0), (5, 2)];
-        stand(&wb, cx, &swapped);
-        play(cx);
-        let (left, layout) = (stands(&wb, cx), last_layout(&wb, cx));
-        let nodes = wb.update(cx, |t, _| {
-            let m = &mut t.live_mut().unwrap().model;
-            m.projects.push(crate::state::tests::project(2, "b"));
-            json!(m.nodes)
-        });
-        let other = vec![
-            (Call::NodeList { project_id: 2 }, json!([])),
-            (Call::CanvasGet { project_id: 2 }, json!(null)),
-        ];
-        opens_from_the_hub(&wb, cx, (2, None), other);
-        let back = vec![
-            (Call::CanvasChats { project_id: 1 }, json!(list(&swapped))),
-            (Call::NodeList { project_id: 1 }, nodes),
-            (Call::CanvasGet { project_id: 1 }, layout),
-        ];
-        opens_from_the_hub(&wb, cx, (1, picked), back);
-        assert_stands(stands(&wb, cx), left, &format!("picked: {picked:?}"));
+        let left = sends_to_the_middle(&wb, cx, &swapped, true);
+        let layout = last_layout(&wb, cx);
+        let now = leaves_and_returns(&wb, cx, &swapped, layout, picked);
+        let left = (left.0, left.1, picked.unwrap_or(left.2));
+        assert_stands(now, left, &format!("zoom {zoom}, picked: {picked:?}"));
     }
+}
+
+#[gpui::test]
+fn a_view_that_is_brought_to_its_chat_by_itself_is_not_stored(cx: &mut TestAppContext) {
+    use super::plus::list;
+    let places = [(1, 1), (3, 0), (5, 2)];
+    let size = gpui::size(px(1600.), px(1000.));
+    let away = |selected: i64| {
+        let camera = clerse_protocol::Camera {
+            x: -9000.,
+            y: 0.,
+            zoom: 0.9,
+        };
+        json!({ "sections": [], "camera": camera, "selected": selected })
+    };
+    for selected in [3, 1] {
+        let (wb, cx) = start_in_window(size, json!(list(&places)), away(selected), cx);
+        assert_on_screen(cx, selected);
+        assert_eq!(views_stored(&wb, cx), [], "after a start at {selected}");
+
+        goes_to_second(&wb, cx, 0.9);
+        sent(&wb, cx);
+        let now = leaves_and_returns(&wb, cx, &places, away(selected), None);
+        assert_eq!(now.2, 4);
+        assert_on_screen(cx, 3);
+        for stored in views_stored(&wb, cx) {
+            assert_eq!(json!(stored.camera), away(selected)["camera"], "{selected}");
+        }
+    }
+}
+
+#[gpui::test]
+fn a_view_moved_away_from_its_chat_stays_after_a_resize_and_another_folder(
+    cx: &mut TestAppContext,
+) {
+    use super::plus::list;
+    let places = [(1, 1), (3, 0), (5, 2)];
+    let size = gpui::size(px(1600.), px(1000.));
+    let (wb, cx) = start_in_window(size, json!(list(&places)), json!(null), cx);
+    goes_to_second(&wb, cx, 0.5);
+    wb.update(cx, |t, cx| t.pan_by(-900., 0., cx));
+    play(cx);
+    let (layout, left) = (last_layout(&wb, cx), stands(&wb, cx));
+    cx.simulate_resize(gpui::size(px(1400.), px(900.)));
+    play(cx);
+    let now = leaves_and_returns(&wb, cx, &places, layout, None);
+    assert_stands(now, left, "no chat moved");
 }
 
 #[gpui::test]

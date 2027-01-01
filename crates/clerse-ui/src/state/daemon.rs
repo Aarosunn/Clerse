@@ -395,6 +395,9 @@ impl Model {
     }
 
     fn send_failed(&mut self, call: &Call, out: Option<TurnOut>) {
+        if let Some(node) = turn_from(call) {
+            self.canvas_not_sent_in(node);
+        }
         match call {
             Call::TurnSend {
                 node_id, prompt, ..

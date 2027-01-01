@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::workbench::GLIDES;
+use crate::canvas::placement;
 use clerse_protocol::TurnStarted;
 
 const SWAPPED: [(NodeId, u8); 5] = [(1, 2), (20, 1), (30, 0), (40, 3), (50, 4)];
@@ -59,7 +60,7 @@ pub(super) fn view(wb: &Entity<Workbench>, cx: View) -> (f32, f32) {
     (c.pan.x, c.pan.y)
 }
 
-fn sends(wb: &Entity<Workbench>, cx: View, text: &str) -> Call {
+pub(in super::super) fn sends(wb: &Entity<Workbench>, cx: View, text: &str) -> Call {
     cx.simulate_keystrokes("enter");
     cx.simulate_input(text);
     cx.simulate_keystrokes("enter");
@@ -72,7 +73,12 @@ fn sends(wb: &Entity<Workbench>, cx: View, text: &str) -> Call {
     calls.remove(0)
 }
 
-fn answer_comes(wb: &Entity<Workbench>, cx: View, call: &Call, ids: [NodeId; 2]) {
+pub(in super::super) fn answer_comes(
+    wb: &Entity<Workbench>,
+    cx: View,
+    call: &Call,
+    ids: [NodeId; 2],
+) {
     let Call::TurnSend { node_id, .. } = call else {
         panic!("{call:?}")
     };
@@ -140,10 +146,14 @@ fn after_a_send_the_chat_stays_still_while_view_and_chats_swap_on_one_clock(
                 _ => None,
             })
             .collect();
-        assert!(saved.len() <= 1, "{calls:?}");
+        assert_eq!(saved.len(), 1, "{calls:?}");
         for c in saved {
             let end = view(&wb, cx);
-            assert_eq!((c.x as f32, c.y as f32), end, "where the view rests");
+            let c = wb.read_with(cx, |t, _| {
+                placement::camera_restored(c, t.last_canvas.unwrap())
+            });
+            let off = (c.0.0 - end.0).abs().max((c.0.1 - end.1).abs());
+            assert!(off < 0.5, "where the view rests: {end:?} {c:?}");
         }
 
         clerse_theme::motion::desktop_asks(true);

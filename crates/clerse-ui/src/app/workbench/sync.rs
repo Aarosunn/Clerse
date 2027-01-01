@@ -419,6 +419,7 @@ impl Workbench {
             l.model.followed = None;
         }
         let named = l.model.named.take();
+        let sent_to_middle = l.model.take_sent_to_middle();
         let opened_by_user = std::mem::take(&mut l.model.opened_by_user);
         let came = now.map(|(w, _)| w) != was.map(|(w, _)| w)
             && (named.is_none() || named.map(ComesBy::node) != now.and_then(|(_, n)| n));
@@ -459,6 +460,9 @@ impl Workbench {
         }
         if let Some(by) = along.filter(|_| unseen) {
             self.glide_along(by);
+        }
+        if sent_to_middle && along.is_some() {
+            self.store_view_after_send();
         }
         self.follow_tools_group(cx);
         if tile_fit && let Some(fit) = self.section_fit.take() {

@@ -235,12 +235,9 @@ impl Workbench {
         let (picks, edit) = there.unwrap_or_default();
         let picks = self.controls.change_picks(picks);
         let edit = std::mem::replace(&mut self.msg_edit, edit);
-        let went_along = self.view_went_along();
-        self.camera_by_places = None;
         let Some(was) = was else { return };
         let left = self.left.entry(was).or_default();
         (left.picks, left.edit) = (picks, edit);
-        left.view_went_along = went_along;
         if self.composer_win == Some(EMPTY_WIN) {
             let text = self.take_message_from_walk(cx);
             self.history.remove(&EMPTY_WIN);

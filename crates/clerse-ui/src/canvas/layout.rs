@@ -62,6 +62,7 @@ fn whole_units(r: Rect) -> Rect {
 }
 
 pub(crate) const PLACES: usize = 5;
+pub(crate) const MIDDLE: u8 = 0;
 
 pub fn stand_as_a_plus(chats: &[Standing], view: (f32, f32)) -> Vec<(f32, f32)> {
     let mut seats = [None::<usize>; PLACES];
