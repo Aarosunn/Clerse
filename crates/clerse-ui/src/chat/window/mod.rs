@@ -103,6 +103,7 @@ pub enum WinEvent {
     Rename(WinId),
     Choose(WinId),
     Mode(WinId, PillClick),
+    Waits(clerse_protocol::NodeId, ui::WaitsHit),
     Close(WinId),
     ProgressItem(WinId, usize),
     ProgressAdd(WinId),
@@ -208,6 +209,8 @@ pub struct ThreadWindow {
     pub turn_times: Vec<TurnTime>,
     pub queue: Vec<String>,
     pub queue_stays: bool,
+    tray: waits::Tray,
+    pub(crate) senders: HashMap<clerse_protocol::NodeId, crate::canvas::scene::Sender>,
     pub(crate) on_event: EventHandler,
     pub scroll: ScrollHandle,
     stops: ui::Stops,
@@ -457,6 +460,8 @@ impl ThreadWindow {
             turn_times: vec![],
             queue: vec![],
             queue_stays: false,
+            tray: Default::default(),
+            senders: Default::default(),
             on_event,
             stops: ui::Stops::new(&scroll),
             scroll,
@@ -901,12 +906,14 @@ mod page_rows;
 mod picture;
 mod rows;
 mod side;
+mod waits;
 pub(crate) use rows::row_ids;
 pub use rows::{RowId, RowKind};
 
 pub use about::{ABOUT_CONTEXT, about_field};
 pub use actions::{HoverPart, message_field};
 pub use draw::PillClick;
+pub use waits::{Waits, WaitsFrom};
 
 #[cfg(test)]
 mod formula_tests;

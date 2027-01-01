@@ -63,6 +63,7 @@ icons! {
     Maximize2 => "maximize-2",
     ArrowUp => "arrow-up",
     ArrowUpLeft => "arrow-up-left",
+    Pause => "pause",
     TriangleAlert => "triangle-alert",
     ArrowUpBold => "arrow-up-bold",
     FolderOpen => "folder-open",

@@ -377,6 +377,34 @@ fn a_note_of_clerse_is_no_file_of_the_message() {
 }
 
 #[test]
+fn a_message_of_another_chat_has_its_name_and_no_chip_that_says_it_again() {
+    use clerse_protocol::{AttachmentKind, AttachmentRef, Writer, WrittenBy};
+    let attached = |id, kind, name: &str| AttachmentRef {
+        id,
+        kind,
+        name: name.into(),
+        media_type: None,
+        size: 5,
+        view_id: None,
+    };
+    let file = attached(1, AttachmentKind::File, "notes.md");
+    let who = attached(2, AttachmentKind::Note, "Who wrote this message");
+    let mut nodes = chain();
+    nodes[0].content.attachments = vec![who, file.clone()];
+    nodes[0].content.written_by = Some(WrittenBy {
+        writer: Writer::Chat,
+        chat: Some(70),
+        reply: None,
+    });
+    let d = run(&model(nodes), &UiState::default());
+    let Item::User { files, from, .. } = &items(&d, 1)[0] else {
+        panic!()
+    };
+    assert_eq!(from.map(|by| by.chat), Some(Some(70)));
+    assert_eq!(files, &[file]);
+}
+
+#[test]
 fn the_context_meter_and_panel_follow_the_daemons_snapshot() {
     use clerse_protocol::{ContextCategory, ContextKind, ContextUsage};
     let cat = |name: &str, tokens, kind| ContextCategory {

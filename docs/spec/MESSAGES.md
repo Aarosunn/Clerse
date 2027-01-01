@@ -200,7 +200,7 @@ All `global`, `null` = default, checked by `settings.set`.
 |---|---|
 | The two doors, `spawn_agent` and `agent_result` with the switch `agents_may_start`, `send_message` with `agents_may_write`, `open_chat`, `branch_chat`, `list_chats` and `read_chat` with theirs | built |
 | Which chats stand on a canvas (`canvas.chats`, `canvas.show`, `canvas.pin`), who leaves when another comes, `max_canvas_chats`, and in the app the pin, the closed chats behind the chat's name, and the word why no chat can come | built |
-| The inbox: `message.*`, taking, pausing, 10 in a row, Auto for what another chat wrote. The user, other chats and Clerse write into it; the app does not show it yet | built |
+| The inbox: `message.*`, taking, pausing, 10 in a row, Auto for what another chat wrote. The user, other chats and Clerse write into it | built; the app shows what waits from other chats above the message box, with why it stands still, "Go on" and a cross, whose a message is, and "Messages from other chats" behind the plus. It does not show Clerse's notes there |
 | The limits for helpers, `max_agents_per_chat` and `max_agents`; helpers that go on after their reply; the note when one is done | built |
 | The note when a command in the background is done | built |
 | The note to two chats that edit the same folder | built |

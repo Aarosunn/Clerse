@@ -78,7 +78,7 @@ pub(super) fn last_words(said: &str) -> Option<String> {
     (lines.len() > 1).then(|| last.join("\n"))
 }
 
-fn tip_line(line: &str) -> String {
+pub(crate) fn tip_line(line: &str) -> String {
     plain_text(&shown(line).chars().take(TIP_LINE_CHARS).collect::<String>())
 }
 
@@ -1071,6 +1071,7 @@ mod tests {
             files: vec![],
             attempts: vec![],
             unsent: false,
+            from: None,
         };
         let windows = vec![
             bare_thread(1, "main", vec![user(), Item::ToolsFolded(vec![]), user()]),

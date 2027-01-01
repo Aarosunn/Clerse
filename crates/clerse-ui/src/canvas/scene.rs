@@ -531,6 +531,7 @@ pub enum Item {
         files: Vec<clerse_protocol::AttachmentRef>,
         attempts: Vec<clerse_theme::components::Attempts>,
         unsent: bool,
+        from: Option<ByChat>,
     },
     Assistant {
         blocks: Blocks,
@@ -664,6 +665,38 @@ impl Item {
             files: vec![],
             attempts: vec![],
             unsent: false,
+            from: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ByChat {
+    pub chat: Option<clerse_protocol::NodeId>,
+    pub in_auto: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Sender {
+    Chat {
+        id: clerse_protocol::NodeId,
+        project: clerse_protocol::ProjectId,
+        name: String,
+    },
+    Gone,
+    Unknown,
+}
+
+impl Sender {
+    pub fn drawn(&self) -> clerse_theme::components::FromWho {
+        let (name, opens) = match self {
+            Sender::Chat { id, name, .. } => (name.as_str(), Some(*id)),
+            Sender::Gone => ("a chat that is gone", None),
+            Sender::Unknown => ("another chat", None),
+        };
+        clerse_theme::components::FromWho {
+            name: name.to_string().into(),
+            opens,
         }
     }
 }
