@@ -1662,7 +1662,7 @@ async fn a_chat_with_agy_starts_agents_on_every_cli_and_only_those_it_called() {
     let mut mcp = Mcp::serve(&our_server(&chat.sent("session/new")[0])).await;
     let tools = mcp.ask("tools/list", json!({})).await.unwrap();
     let tools = tools["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 5);
+    assert_eq!(tools.len(), 7);
     for tool in tools {
         assert_eq!(tool["_meta"], json!({ "antigravity/alwaysLoad": true }));
     }
