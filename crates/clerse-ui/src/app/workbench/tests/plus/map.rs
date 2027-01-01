@@ -177,17 +177,51 @@ fn see_all_shows_no_chat_under_the_open_map(cx: &mut TestAppContext) {
             comes(&wb, cx, said(id, None, Role::User, "a chat"));
         }
         stand(&wb, cx, &places);
-        let (c, (chats, map)) = (canvas(&wb, cx), names_and_map(&wb, cx));
-        assert!(is_on(cx) && chats.len() == places.len(), "{places:?}");
-        for s in chats {
-            let inside = s.x >= c.x + SPARE - 0.1
-                && s.y >= c.y + SPARE - 0.1
-                && s.x + s.w <= c.x + c.w - SPARE + 0.1
-                && s.y + s.h <= c.y + c.h - SPARE + 0.1;
-            let clear = s.x + s.w <= map.x || s.y + s.h <= map.y;
-            assert!(inside && clear, "{places:?}: {s:?} in {c:?}, map {map:?}");
-        }
+        let under = most_under_the_map(&wb, cx, places.len(), &format!("{places:?}"));
+        assert!(under <= 0., "{places:?}: {under} px under the map");
     }
+}
+
+fn most_under_the_map(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    count: usize,
+    when: &str,
+) -> f32 {
+    let (c, (chats, map)) = (canvas(wb, cx), names_and_map(wb, cx));
+    assert!(is_on(cx) && chats.len() == count, "{when}");
+    for s in &chats {
+        let inside = s.x >= c.x + SPARE - 0.1
+            && s.y >= c.y + SPARE - 0.1
+            && s.x + s.w <= c.x + c.w - SPARE + 0.1
+            && s.y + s.h <= c.y + c.h - SPARE + 0.1;
+        assert!(inside, "{when}: {s:?} in {c:?}");
+    }
+    let under = |s: &Rect| (s.x + s.w - map.x).min(s.y + s.h - map.y);
+    chats.iter().map(under).fold(f32::MIN, f32::max)
+}
+
+#[gpui::test]
+fn see_all_narrows_the_gap_to_the_map_before_it_makes_names_smaller(cx: &mut TestAppContext) {
+    let places = [(1, 0), (20, 1), (30, 2), (50, 4)];
+    let (wb, cx) = chats(cx, SMALL, &places);
+    click_on(cx, "minimap-open");
+    sees_all(cx);
+    let under = most_under_the_map(&wb, cx, 4, "plain chats");
+    assert_eq!(drawn(&wb, cx).1, 0.16);
+    assert!(under <= 0.5, "{under} px under the map");
+
+    let sized = |root, w, h| {
+        let home = crate::canvas::section::Home::new((w, h), false);
+        home.layout(root, (368., 112.))
+    };
+    let all = [sized(20, 860., 2200.), sized(30, 2072., 900.)];
+    stored_canvas(&wb, cx, &all);
+    let [_, top, right, ..] = PLUS.map(|(chat, _)| chat);
+    assert_eq!(section(&wb, cx, top).h, 2200.);
+    assert_eq!(section(&wb, cx, right).w, 2100.);
+    let under = most_under_the_map(&wb, cx, 4, "a tall one and a wide one");
+    assert!(under <= 0.5, "{under} px under the map");
 }
 
 #[gpui::test]

@@ -661,10 +661,12 @@ mod tests {
         assert_eq!(moved(&wide_and_cut_off), (0., 45.), "cut off evenly");
 
         let full = [r(0., 0., 3800., 2300.)];
-        assert_eq!((middle(&full).1, fit(&full).1), (0.2, 0.13));
+        assert_eq!((middle(&full).1, fit(&full).1), (0.2, 0.14));
         let ((x, y), zoom) = fit(&full);
         assert!(x + 3800. * zoom <= 850. - ALL_SPARE && x >= 50. + ALL_SPARE);
-        assert!(y + 2300. * zoom <= 360. - ALL_SPARE + 0.1 && y >= 10. + ALL_SPARE - 0.1);
+        assert!(y + 2300. * zoom <= 360. && y >= 10. + ALL_SPARE - 0.1);
+        let one_goes_left_and_one_up = [r(0., 0., 5000., 2680.), r(0., 0., 4080., 3600.)];
+        assert_eq!(moved(&one_goes_left_and_one_up), (47.6, 13.6));
         let larger_than_any_room = [r(0., 0., 9000., 6000.)];
         assert_eq!(moved(&larger_than_any_room), (0., 0.));
         assert_eq!(cam_fit_all(&[], c, Some(map)), None);
