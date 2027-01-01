@@ -366,6 +366,7 @@ pub struct Model {
     chats_asked: HashSet<NodeId>,
     daemon_windows: std::collections::HashMap<NodeId, NodeId>,
     inboxes: inbox::Inboxes,
+    pub(crate) schedules: schedules::Schedules,
     commands: HashMap<(NodeId, AccountId), Vec<clerse_protocol::SlashCommand>>,
     commands_asked: BTreeSet<(NodeId, AccountId)>,
     commands_rev: u64,
@@ -484,6 +485,8 @@ pub struct Model {
     pub clipboard: Option<String>,
     pub tz: crate::hub::live::when::Tz,
     pub system_tz: bool,
+    pub clock: fn() -> i64,
+    pub habits: crate::app::later::Habits,
     pub activity: HashMap<ProjectId, Option<i64>>,
     pub allow_rules: Vec<AllowRule>,
     pub folders: Vec<FolderAnswered>,
@@ -560,6 +563,7 @@ impl Model {
             modes: HashMap::new(),
             modes_asked: BTreeSet::new(),
             inboxes: inbox::Inboxes::default(),
+            schedules: Default::default(),
             chats_asked: HashSet::new(),
             heard: Default::default(),
             listed: vec![],
@@ -679,6 +683,8 @@ impl Model {
             clipboard: None,
             tz: Default::default(),
             system_tz: false,
+            clock: crate::chat::live::unix_ms,
+            habits: Default::default(),
             activity: HashMap::new(),
             allow_rules: vec![],
             folders: vec![],
@@ -1091,6 +1097,7 @@ mod remote;
 mod repos;
 pub(crate) use repos::folder_of;
 mod resume;
+pub(crate) mod schedules;
 mod send;
 pub(crate) use send::{Answered, inherited_options};
 pub mod shells;

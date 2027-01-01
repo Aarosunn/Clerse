@@ -160,7 +160,10 @@ impl ThreadWindow {
         } else {
             composer
         };
-        let composer = if typable { composer } else { composer.off() };
+        let composer = match typable {
+            true => self.with_later(composer, composer_w),
+            false => composer.off(),
+        };
         let composer = match repos {
             Some(repos) => {
                 let on = self.on_event.clone();

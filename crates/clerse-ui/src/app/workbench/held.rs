@@ -266,6 +266,8 @@ impl Workbench {
         if self.not_for_this_chat(&text, cx) {
             return;
         }
+        let draft = self.take_message_from_walk(cx);
+        self.fill_box(draft.clone(), cx);
         if let Some(line) = self.composer_win.filter(|_| self.sees_also_open(cx)) {
             return self.branch_here(line, text, window, cx);
         }
@@ -302,13 +304,11 @@ impl Workbench {
                 l.model.goes_out(win as NodeId, true);
                 self.queue.hold_until(win, project, waits, message);
             }
-            self.end_walk();
             self.redraw_queue(cx);
             self.keep_now(cx);
             return;
         }
         let (mut sent, mut look) = (false, None);
-        let draft = self.typed(cx);
         let describes = self.describing.chat_in_box().is_some();
         let options = self
             .composer_win
@@ -329,7 +329,6 @@ impl Workbench {
                     draft,
                     left_in_box,
                 });
-        self.end_walk();
         if sent && !describes {
             self.sent_history(self.composer_win).push(text.trim());
             if let Some(win) = self.composer_win {

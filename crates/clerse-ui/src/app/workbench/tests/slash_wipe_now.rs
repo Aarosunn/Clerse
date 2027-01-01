@@ -1505,6 +1505,7 @@ fn names_a_node(what: &What) -> bool {
         | What::Edit { .. }
         | What::About { .. }
         | What::AboutInBox { .. }
+        | What::Later { .. }
         | What::Again { .. }
         | What::Sent { .. }
         | What::Answer { .. }
@@ -1571,12 +1572,20 @@ fn one_of_each(node: NodeId, reply: NodeId) -> Vec<Unsent> {
             node,
             What::About {
                 text: words("about"),
+                typed_on: None,
             },
         ),
         at(
             node,
             What::AboutInBox {
                 text: words("half about"),
+            },
+        ),
+        at(
+            node,
+            What::Later {
+                schedule: made(5),
+                text: words("change of a set message"),
             },
         ),
         at(

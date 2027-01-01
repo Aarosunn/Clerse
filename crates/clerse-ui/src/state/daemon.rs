@@ -43,6 +43,7 @@ impl Model {
             },
             Call::AgentWaiting {},
             Call::MessageWaiting {},
+            Call::ScheduleList {},
         ];
         calls.extend(self.start_call());
         calls.extend(self.folder_asks_again());
@@ -116,6 +117,7 @@ impl Model {
         self.copy_cards.connection_lost();
         self.chats_asked.clear();
         self.inboxes_grow_old();
+        self.schedules_grow_old();
         self.commands_asked.clear();
         self.agents.forget_asked();
         self.shells.forget_asked();
@@ -863,7 +865,14 @@ impl Model {
         if let Some(calls) = self.chat_answered(call, &result) {
             return calls;
         }
+        let after_removal = self.removal_answered(call, &result);
+        if !after_removal.is_empty() {
+            return after_removal;
+        }
         if let Some(calls) = self.inbox_answered(call, &result) {
+            return calls;
+        }
+        if let Some(calls) = self.schedule_answered(call, &result) {
             return calls;
         }
         if let Some(calls) = self.remote_answered(call, &result) {
@@ -1456,6 +1465,9 @@ impl Model {
                 let go = self.new_is_there(call, id);
                 let first =
                     (self.first_message).take_if(|m| go.is_none() && m.project == node.project_id);
+                let waits = go.is_none() && first.is_none();
+                let timed = waits.then(|| self.first_chat_is(node.project_id, id));
+                let timed = timed.flatten();
                 let turn = first.map(|m| {
                     self.first_mode_to(m.project, id);
                     self.remote_popup_goes_to(id);
@@ -1468,7 +1480,8 @@ impl Model {
                     }
                 });
                 if Some(node.project_id) != self.project {
-                    return turn.map_or_else(Vec::new, |t| self.turn(t));
+                    let turn = turn.map_or_else(Vec::new, |t| self.turn(t));
+                    return turn.into_iter().chain(timed).collect();
                 }
                 self.upsert(node);
                 if go != Some(false) {
@@ -1487,7 +1500,9 @@ impl Model {
                     self.status.clear();
                 }
                 self.first_mode_moves();
-                self.set_due_mode(id)
+                let mut calls = self.set_due_mode(id);
+                calls.extend(timed);
+                calls
             }
             Call::BranchDock { docked, .. } => {
                 if let Some(node) = parse::<Node>(value) {
@@ -2067,9 +2082,8 @@ impl Model {
                 }
             }
             wiped @ Event::ChatWiped { .. } => self.chat_wiped(wiped),
-            Event::ContextUsage { .. }
-            | Event::SavedPromptsUpdated { .. }
-            | Event::SchedulesUpdated { .. } => {}
+            Event::ContextUsage { .. } | Event::SavedPromptsUpdated { .. } => {}
+            Event::SchedulesUpdated { schedules } => self.schedules_are(schedules),
             Event::CopiesUpdated(copies) => self.copies_read(copies),
             Event::ChatInboxUpdated { inbox } => self.inbox_is(&inbox),
             Event::ChatRemoteControlUpdated { chat } => self.remote_is(chat),

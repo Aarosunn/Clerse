@@ -366,6 +366,7 @@ impl Workbench {
 
     pub(crate) fn follow_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_gone_field(window, cx);
+        self.hear_later(window, cx);
         self.message_back_when_described(cx);
         self.take_returned(cx);
         let in_box = self.describing.chat_in_box();
@@ -543,6 +544,9 @@ impl Workbench {
     }
 
     pub(crate) fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.later_edit_focused(window, cx) {
+            return;
+        }
         if let Some(modal) = self.modal() {
             return self.modal_key(modal, e, window, cx);
         }

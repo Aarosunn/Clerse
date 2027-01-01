@@ -2,6 +2,7 @@
 //! (ADR 0036). `app::unsent` puts it on disk, `workbench::unsent` collects it and puts it back.
 
 use super::*;
+use clerse_protocol::Schedule;
 use serde::{Deserialize, Serialize};
 
 pub use super::files::TypedInFile;
@@ -36,6 +37,15 @@ impl From<&clerse_protocol::View> for Made {
         Made {
             id: v.id,
             at: v.created_at,
+        }
+    }
+}
+
+impl From<&Schedule> for Made {
+    fn from(s: &Schedule) -> Self {
+        Made {
+            id: s.id,
+            at: s.created_at,
         }
     }
 }
@@ -89,8 +99,14 @@ pub enum What {
     },
     About {
         text: String,
+        #[serde(default)]
+        typed_on: Option<String>,
     },
     AboutInBox {
+        text: String,
+    },
+    Later {
+        schedule: Made,
         text: String,
     },
     Note {

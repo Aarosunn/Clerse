@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use clerse_protocol::{
     Call, ChatInbox, ChatMessage, ErrorCode, MessageId, Node, NodeId, Pause, ProjectId, RpcError,
-    Writer,
+    ScheduleId, Writer,
 };
 use serde_json::Value;
 
@@ -23,6 +23,15 @@ pub(crate) struct Inbox {
     pub receives: Option<bool>,
     pub halted: Option<String>,
     pub waiting: Vec<Waiting>,
+    pub scheduled: Vec<Scheduled>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Scheduled {
+    pub message: MessageId,
+    pub schedule: ScheduleId,
+    pub text: String,
+    pub at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -48,6 +57,7 @@ impl From<&ChatInbox> for Inbox {
             receives: Some(inbox.receives),
             halted: inbox.paused.filter(|_| held).map(|pause| why(pause, inbox)),
             waiting: by_chats.map(Waiting::from).collect(),
+            scheduled: inbox.waiting.iter().filter_map(scheduled).collect(),
         }
     }
 }
@@ -62,6 +72,15 @@ impl From<&ChatMessage> for Waiting {
             says: tip_line(line.or_else(file).unwrap_or_default().trim()),
         }
     }
+}
+
+fn scheduled(m: &ChatMessage) -> Option<Scheduled> {
+    Some(Scheduled {
+        message: m.id,
+        schedule: m.schedule_id?,
+        text: m.text.clone(),
+        at: m.created_at,
+    })
 }
 
 fn why(pause: Pause, inbox: &ChatInbox) -> String {
@@ -87,7 +106,14 @@ impl Model {
     }
 
     pub(super) fn inbox_is(&mut self, inbox: &ChatInbox) {
-        self.inboxes.of.insert(inbox.node_id, inbox.into());
+        let was = self.inboxes.of.insert(inbox.node_id, inbox.into());
+        let before = was.map_or_default(|i| i.scheduled);
+        self.scheduled_waits_changed(inbox.node_id, &before);
+    }
+
+    pub(super) fn scheduled_waits(&self) -> impl Iterator<Item = (NodeId, &Scheduled)> {
+        let all = self.inboxes.of.iter();
+        all.flat_map(|(chat, inbox)| inbox.scheduled.iter().map(|w| (*chat, w)))
     }
 
     pub(super) fn inboxes_grow_old(&mut self) {
@@ -125,6 +151,7 @@ impl Model {
                 };
                 for inbox in self.inboxes.of.values_mut() {
                     (inbox.halted, inbox.waiting) = (None, vec![]);
+                    inbox.scheduled.clear();
                 }
                 all.iter().for_each(|inbox| self.inbox_is(inbox));
                 Some(vec![])

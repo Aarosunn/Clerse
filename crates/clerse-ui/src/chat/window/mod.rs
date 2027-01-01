@@ -106,6 +106,7 @@ pub enum WinEvent {
     Choose(WinId),
     Mode(WinId, PillClick),
     Waits(clerse_protocol::NodeId, ui::WaitsHit),
+    Later(WinId, ui::LaterHit),
     Close(WinId),
     ProgressItem(WinId, usize),
     ProgressAdd(WinId),
@@ -172,6 +173,7 @@ pub struct ReplyMeta {
     pub hidden: bool,
     pub edited: bool,
     pub showing_original: bool,
+    pub sent: Option<crate::app::later::LocalTime>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,6 +215,7 @@ pub struct ThreadWindow {
     pub queue: Vec<String>,
     pub queue_stays: bool,
     tray: waits::Tray,
+    missed: later::Missed,
     pub(crate) talk: talk::Talk,
     pub(crate) senders: HashMap<clerse_protocol::NodeId, crate::canvas::scene::Sender>,
     pub(crate) on_event: EventHandler,
@@ -484,6 +487,7 @@ impl ThreadWindow {
             queue: vec![],
             queue_stays: false,
             tray: Default::default(),
+            missed: Default::default(),
             talk: Default::default(),
             senders: Default::default(),
             on_event,
@@ -935,6 +939,7 @@ mod draw;
 mod heights;
 mod hold;
 mod in_sight;
+mod later;
 mod list;
 mod live_file;
 mod message;
@@ -951,6 +956,7 @@ pub use rows::{RowId, RowKind};
 pub use about::{ABOUT_CONTEXT, about_field};
 pub use actions::{HoverPart, message_field};
 pub use draw::PillClick;
+pub use later::Later;
 pub use talk::AgentTalk;
 pub(crate) use talk::KeptTalk;
 pub use waits::{Waits, WaitsFrom};

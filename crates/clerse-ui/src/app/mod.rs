@@ -2,6 +2,7 @@ pub mod allocs;
 pub mod chrome;
 pub mod client;
 pub mod gpu;
+pub mod later;
 pub mod memory;
 pub mod picker;
 pub mod prefs;

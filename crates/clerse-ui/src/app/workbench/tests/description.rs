@@ -37,6 +37,19 @@ fn editing(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
     wb.read_with(cx, |t, _| t.about_edit.is_some())
 }
 
+#[gpui::test]
+fn the_field_opens_in_a_fixture(cx: &mut TestAppContext) {
+    let scene = crate::fixtures::load("canvas-description").unwrap();
+    let (wb, cx) = open(scene, cx);
+    cx.update(|w, _| w.activate_window());
+    wb.update_in(cx, Workbench::show_about_edit);
+    draw(cx);
+    assert!(editing(&wb, cx));
+    cx.simulate_input("what this is");
+    cx.simulate_keystrokes("enter");
+    assert!(!editing(&wb, cx));
+}
+
 fn row(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<String> {
     draw(cx);
     wb.read_with(cx, |t, _| {

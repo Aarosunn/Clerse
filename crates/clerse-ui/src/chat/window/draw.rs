@@ -179,8 +179,9 @@ impl ThreadWindow {
             window.request_animation_frame();
         }
         let tray_moves = self.tray.step(clerse_theme::components::now_ms());
+        let missed_moves = self.missed.step(clerse_theme::components::now_ms());
         let talk_moves = self.step_talk(cx);
-        if self.holding() || tray_moves || talk_moves || self.changes_move() {
+        if self.holding() || tray_moves || missed_moves || talk_moves || self.changes_move() {
             window.request_animation_frame();
         }
 

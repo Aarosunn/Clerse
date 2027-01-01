@@ -10,7 +10,9 @@ fn branch_5(docked: bool) -> clerse_protocol::Node {
     n
 }
 
-fn open_versions(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+pub(super) fn open_versions(
+    cx: &mut TestAppContext,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
     let mut m = live_model();
     let nodes = vec![
@@ -76,7 +78,7 @@ fn item_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, n: NodeId) -> usi
     })
 }
 
-fn docked(wb: &Entity<Workbench>, cx: &mut VisualTestContext, on: bool) {
+pub(super) fn docked(wb: &Entity<Workbench>, cx: &mut VisualTestContext, on: bool) {
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             l.model.on_response(
@@ -538,7 +540,7 @@ fn minimise_is_refused_while_it_answers_and_without_its_message(cx: &mut TestApp
     );
 }
 
-fn docked_in_place(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> usize {
+pub(super) fn docked_in_place(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> usize {
     docked(wb, cx, true);
     let ask = item_of(wb, cx, 3);
     click_on(cx, sel(format!("att-1-{ask}-next")));

@@ -115,7 +115,7 @@ fn note_of_a_conflict_in(files: &[&str]) -> Note {
         assert!(Instant::now() < end, "no copy is listed: {:?}", m.nodes);
     };
 
-    let (_, opens) = m.open_copy(node_id, &copy_path);
+    let opens = m.new_copy_card(node_id, &copy_path);
     send(&mut c, &mut m, opens);
     let reads = m.copies_to_read();
     assert!(matches!(reads[..], [Call::CopyDiff { .. }]), "{reads:?}");
