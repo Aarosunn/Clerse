@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
-use clerse_protocol::{Call, ChatRemoteControl, NodeId, NodeStatus, RemoteControl, RpcError};
+use clerse_protocol::{
+    Call, ChatRemoteControl, NodeId, NodeStatus, PermissionMode, RemoteControl, RpcError,
+};
 use serde_json::Value;
 
 use super::{LeftPopup, Model, sentence};
@@ -16,13 +18,14 @@ pub(super) struct Remotes {
 struct Refused {
     why: String,
     enabled: bool,
-    last: Option<LastMessage>,
+    chat: Option<ChatState>,
     seen: bool,
 }
 
 #[derive(PartialEq)]
-struct LastMessage {
-    id: NodeId,
+struct ChatState {
+    mode: PermissionMode,
+    last: NodeId,
     status: NodeStatus,
     cli_spoke: bool,
 }
@@ -130,7 +133,7 @@ impl Model {
                     let refused = Refused {
                         why: sentence(&e.message),
                         enabled,
-                        last: self.last_message(node),
+                        chat: self.chat_now(node),
                         seen: false,
                     };
                     self.remotes.refused.insert(node, refused);
@@ -148,11 +151,12 @@ impl Model {
         Some(vec![])
     }
 
-    fn last_message(&self, head: NodeId) -> Option<LastMessage> {
+    fn chat_now(&self, head: NodeId) -> Option<ChatState> {
         let tip = self.own_line(head)?.tip;
         let tip = &self.nodes[self.index_of(tip)?];
-        Some(LastMessage {
-            id: tip.id,
+        Some(ChatState {
+            mode: self.permission_mode(head),
+            last: tip.id,
             status: tip.status,
             cli_spoke: tip.content.model.is_some(),
         })
@@ -160,7 +164,7 @@ impl Model {
 
     pub(crate) fn drop_outdated_refusals(&mut self) {
         let mut refused = std::mem::take(&mut self.remotes.refused);
-        refused.retain(|&head, r| !r.enabled || r.last == self.last_message(head));
+        refused.retain(|&head, r| !r.enabled || r.chat == self.chat_now(head));
         self.remotes.refused = refused;
     }
 

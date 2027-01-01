@@ -525,6 +525,9 @@ impl Workbench {
             Outcome::Native(Native::Wipe | Native::WipeNow) if self.writes_to_empty_chat() => {
                 self.say_send_first(cx);
             }
+            Outcome::Native(Native::RemoteControl) if !self.has_remote_popup() => {
+                self.say_send_first(cx);
+            }
             Outcome::Native(n) => {
                 self.input.update(cx, |i, cx| {
                     i.fill(String::new());
@@ -631,6 +634,11 @@ impl Workbench {
         (self.live_ref().zip(self.composer_now())).is_some_and(|(l, (line, _))| {
             line == EMPTY_WIN || l.model.is_empty_chat(l.win_of_line(line) as NodeId)
         })
+    }
+
+    fn has_remote_popup(&self) -> bool {
+        (self.live_ref().zip(self.composer_now()))
+            .is_some_and(|(l, (line, _))| self.remote_win(l.win_of_line(line)).is_some())
     }
 
     fn slash_native(&mut self, n: Native, window: &mut Window, cx: &mut Context<Self>) {
