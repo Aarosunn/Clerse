@@ -1,12 +1,14 @@
 use super::inbox::{
-    Cx, DOCS, NOTES, by_chat, inbox, is_there, message, now, says, says_so, sent_message, tell,
-    three_chats, titled, two,
+    Cx, by_chat, inbox, is_there, message, now, says, says_so, sent_message, tell, three_chats,
+    titled, two,
 };
 use super::side::settle;
 use super::*;
 use clerse_protocol::NodeStatus;
 
-const OTHER: NodeId = 30;
+const NOTES: NodeId = 940;
+const DOCS: NodeId = 950;
+const OTHER: NodeId = 960;
 
 fn get() -> Call {
     Call::SettingsGet {
@@ -47,15 +49,20 @@ fn works(wb: &Entity<Workbench>, cx: Cx, id: NodeId, status: NodeStatus) {
     tell(wb, cx, Event::NodeUpdated { node });
 }
 
-fn first_reply() -> clerse_protocol::Node {
-    said(2, Some(1), Role::Assistant, "Ready.")
+fn first_turn() -> [clerse_protocol::Node; 2] {
+    let asked = said(1, None, Role::User, "Begin.");
+    [asked, said(2, Some(1), Role::Assistant, "Ready.")]
 }
 
 fn two_rows(cx: &mut TestAppContext) -> (Entity<Workbench>, Cx<'_>) {
     clerse_theme::motion::force_on();
     let (wb, cx) = three_chats(cx);
-    let node = first_reply();
-    tell(&wb, cx, Event::NodeUpdated { node });
+    for node in first_turn() {
+        tell(&wb, cx, Event::NodeUpdated { node });
+    }
+    for node in [titled(NOTES, "Release notes"), titled(DOCS, "Docs")] {
+        tell(&wb, cx, Event::NodeCreated { node });
+    }
     (wb, cx)
 }
 
@@ -293,10 +300,10 @@ fn folding_keeps_the_head_where_it_is(cx: &mut TestAppContext) {
 fn many(cx: &mut TestAppContext, n: NodeId) -> (Entity<Workbench>, Cx<'_>) {
     clerse_theme::motion::force_on();
     let (wb, cx) = three_chats(cx);
-    let mut nodes = vec![node(1, None, Role::User), first_reply()];
+    let mut nodes = first_turn().to_vec();
     for i in 0..n {
         let id = 3 + 2 * i;
-        nodes.push(sent_message(id, id - 1, Some(by_chat(Some(NOTES + 900)))));
+        nodes.push(sent_message(id, id - 1, Some(by_chat(Some(NOTES)))));
         nodes.push(said(id + 1, Some(id), Role::Assistant, "An answer"));
     }
     let mut last = 3 + 2 * n;
@@ -305,7 +312,7 @@ fn many(cx: &mut TestAppContext, n: NodeId) -> (Entity<Workbench>, Cx<'_>) {
         nodes.push(said(last + 1, Some(last), Role::Assistant, "I did."));
         last += 2;
     }
-    nodes.push(titled(NOTES + 900, "Release notes"));
+    nodes.push(titled(NOTES, "Release notes"));
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         (l.model).on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));

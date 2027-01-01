@@ -129,7 +129,8 @@ impl ThreadWindow {
     }
 
     pub(super) fn swap_win(&mut self, new: &Win) {
-        if (streaming(&new.body) && !streaming(&self.win.body)) || sent(&self.win.body, &new.body) {
+        let begins = streaming(&new.body) && !streaming(&self.win.body);
+        if (begins || sent(&self.win.body, &new.body)) && !self.an_agent_asks(new) {
             self.follow_tail = true;
         }
         let asks = asked(&new.body);

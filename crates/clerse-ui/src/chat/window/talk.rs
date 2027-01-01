@@ -1020,6 +1020,12 @@ impl ThreadWindow {
         }
     }
 
+    pub(super) fn an_agent_asks(&self, new: &Win) -> bool {
+        let mut asked = rows::items_of(new).iter().rev();
+        let asked = asked.find(|it| matches!(it, Item::User { .. }));
+        self.talk.how == AgentTalk::Boxes && asked.and_then(by_chat).is_some()
+    }
+
     fn more_to_come(&self) -> bool {
         self.tray.more_to_come()
     }
