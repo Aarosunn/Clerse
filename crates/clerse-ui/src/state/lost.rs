@@ -550,6 +550,7 @@ impl Model {
             Call::MessageGoOn { .. } => "go on with the waiting messages",
             Call::MessageReceive { .. } => "let other chats write here or not",
             Call::ScheduleAdd { .. } => "set a message with a time",
+            Call::ScheduleChange { .. } => "change a message with a time",
             Call::ScheduleDelete { .. } => "remove a message with a time",
             Call::ScheduleSend { .. } => "send a message with a time",
             Call::ProjectUpdate { .. } | Call::ProjectUpdateMany { .. } => "change a canvas",

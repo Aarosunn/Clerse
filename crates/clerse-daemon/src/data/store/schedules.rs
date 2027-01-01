@@ -114,6 +114,25 @@ impl Store {
         added.ok_or(rusqlite::Error::QueryReturnedNoRows)
     }
 
+    pub(crate) fn change_schedule(
+        &self,
+        id: ScheduleId,
+        new: &NewSchedule,
+    ) -> DbResult<Option<Schedule>> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        tx.execute(
+            "UPDATE schedules
+             SET text = ?2, when_json = ?3, zone = ?4, next_at = ?5, missed_at = NULL
+             WHERE id = ?1",
+            params![id, new.text, to_json(new.when), new.zone, new.next_at],
+        )?;
+        let changed = one_on(&tx, id)?;
+        tx.commit()?;
+        self.to_disk.notify_one();
+        Ok(changed)
+    }
+
     pub(crate) fn delete_schedule(&self, id: ScheduleId) -> DbResult<bool> {
         delete_on(&self.db(), id)
     }

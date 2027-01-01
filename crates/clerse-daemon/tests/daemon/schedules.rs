@@ -67,6 +67,29 @@ async fn a_message_with_a_time_is_sent_once_as_the_words_of_the_user() {
 }
 
 #[tokio::test]
+async fn a_changed_message_goes_out_once_with_its_new_words() {
+    let (env, mut c, _, root) = chat_after_a_turn().await;
+    let when = json!({"kind": "once", "at": YEAR_2100});
+    let id = add(&mut c, root, "old words", when).await;
+    let when = json!({"kind": "once", "at": YEAR_2100 + HOUR});
+    let new = json!({"schedule_id": id, "text": "new words", "when": when});
+    let changed = c.ask("schedule.change", new).await;
+    assert_eq!((&changed["id"], &changed["when"]), (&json!(id), &when));
+    assert_eq!(list(&mut c).await, [changed]);
+
+    due_at(&env, id, now());
+    add(&mut c, root, "much later", when).await;
+    let sent = sent_as(&mut c, "new words").await;
+    c.finished(sent.id + 1).await;
+    let kept = c.ask("message.sent", json!({"node_id": root})).await;
+    assert_eq!(kept.as_array().unwrap().len(), 1);
+    let late =
+        json!({"schedule_id": id, "text": "too late", "when": {"kind": "once", "at": YEAR_2100}});
+    let gone = c.try_ask("schedule.change", late).await.unwrap_err();
+    assert_eq!(gone.0, "not_found");
+}
+
+#[tokio::test]
 async fn what_was_due_while_the_daemon_was_off_waits_for_the_user() {
     let (mut env, mut c, project, root) = chat_after_a_turn().await;
     let once = json!({"kind": "once", "at": YEAR_2100});

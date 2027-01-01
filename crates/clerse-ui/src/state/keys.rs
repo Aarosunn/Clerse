@@ -389,6 +389,7 @@ impl Model {
                 | Call::MessageReceive { .. }
                 | Call::ScheduleList {}
                 | Call::ScheduleAdd { .. }
+                | Call::ScheduleChange { .. }
                 | Call::ScheduleDelete { .. }
                 | Call::ScheduleSend { .. }
                 | Call::TurnSend { .. }

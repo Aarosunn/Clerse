@@ -92,8 +92,18 @@ mod tests {
             text: "look".into(),
             when,
         };
+        let change = Call::ScheduleChange {
+            schedule_id: 5,
+            text: "look".into(),
+            when,
+        };
         for (call, name, params) in [
             (Call::ScheduleList {}, "list", json!({})),
+            (
+                change,
+                "change",
+                json!({"schedule_id": 5, "text": "look", "when": on_the_wire}),
+            ),
             (
                 add,
                 "add",

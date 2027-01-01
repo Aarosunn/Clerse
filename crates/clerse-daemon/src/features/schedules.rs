@@ -167,6 +167,30 @@ fn add_at(
     zone: Option<&str>,
     now: i64,
 ) -> Result<Schedule, RpcError> {
+    let (zone, next_at) = checked(app, text, when, zone, now)?;
+    let _order = app.clear_changes();
+    let head = inbox::window(app, node)?.id;
+    refuse_put_away(app, head)?;
+    let new = NewSchedule {
+        head,
+        text,
+        when: &when,
+        zone,
+        next_at,
+    };
+    let added = app.store.add_schedule(&new).map_err(internal)?;
+    announce(app);
+    app.inbox_changed.notify_waiters();
+    Ok(added)
+}
+
+fn checked<'a>(
+    app: &App,
+    text: &str,
+    when: When,
+    zone: Option<&'a str>,
+    now: i64,
+) -> Result<(Option<&'a str>, i64), RpcError> {
     check_prompt(text)?;
     let zone = match when {
         When::Once { .. } | When::Hours { .. } | When::Limit { .. } | When::Unknown => None,
@@ -187,9 +211,31 @@ fn add_at(
             .map_err(|e| bad_request(e.to_string()))?
             .ok_or_else(|| bad_request("this Clerse does not know that kind of time"))?,
     };
+    Ok((zone, next_at))
+}
+
+pub(crate) fn change(
+    app: &App,
+    id: ScheduleId,
+    text: &str,
+    when: When,
+) -> Result<Schedule, RpcError> {
+    let zone = TimeZone::system();
+    change_at(app, id, text, when, zone.iana_name(), now_ms())
+}
+
+fn change_at(
+    app: &App,
+    id: ScheduleId,
+    text: &str,
+    when: When,
+    zone: Option<&str>,
+    now: i64,
+) -> Result<Schedule, RpcError> {
     let _order = app.clear_changes();
-    let head = inbox::window(app, node)?.id;
+    let head = one(app, id)?.node_id;
     refuse_put_away(app, head)?;
+    let (zone, next_at) = checked(app, text, when, zone, now)?;
     let new = NewSchedule {
         head,
         text,
@@ -197,10 +243,11 @@ fn add_at(
         zone,
         next_at,
     };
-    let added = app.store.add_schedule(&new).map_err(internal)?;
+    let changed = app.store.change_schedule(id, &new).map_err(internal)?;
+    let changed = changed.ok_or_else(|| no_schedule(id))?;
     announce(app);
     app.inbox_changed.notify_waiters();
-    Ok(added)
+    Ok(changed)
 }
 
 fn reset_of(app: &App, account: AccountId, now: i64) -> Result<i64, RpcError> {

@@ -564,6 +564,12 @@ pub enum Call {
     ChatRemoteControl { node_id: NodeId, enabled: bool },
     #[serde(rename = "chat.get_remote_control")]
     ChatGetRemoteControl { node_id: NodeId },
+    #[serde(rename = "schedule.change")]
+    ScheduleChange {
+        schedule_id: ScheduleId,
+        text: String,
+        when: When,
+    },
 }
 
 fn yes() -> bool {

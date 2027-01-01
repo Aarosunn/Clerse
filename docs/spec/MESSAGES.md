@@ -133,6 +133,7 @@ A schedule is a message of the user with a time: once, repeating, or when an acc
 - In a deleted, wiped or archived chat, or an archived folder, nothing becomes due; once it is back, what is more than 5 minutes late is missed. `/clear` keeps them. In an archived chat or folder one that already waits in the inbox stays there too, unlike the user's other messages.
 - Due while the inbox is paused or the chat busy: it waits there like any message and is shown as waiting, not as `missed`.
 - Repeating never piles up: while its last message still waits, the next one is left out.
+- The user can change one that is set, its words and its time, in one transaction (`schedule.change`): it keeps its id, and a missed one waits for its new time. Once it has gone out there is nothing to change.
 - It counts as the user's words, but neither starts the count of 10 anew nor opens a paused inbox: nobody was there. Only one for when a limit resets opens an inbox, the one that this limit has paused (below). It goes to the account, model and effort of the chat's last message.
 - "When my limit resets" names an account and takes the time its CLI reported, of several used-up limits the latest, and 5 seconds more. Then the daemon looks again; if the limit still holds, it waits for the new time, or a minute if none is known.
   - Looking reads the numbers the CLI last reported. No CLI is asked and none is started for it (ADR 0033).
