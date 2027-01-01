@@ -34,7 +34,7 @@ pub(super) fn button(cx: &mut VisualTestContext, number: u8) -> Option<gpui::Bou
     cx.debug_bounds(sel(format!("rail-chat-{number}")))
 }
 
-fn goes_to(cx: &mut VisualTestContext, number: u8) {
+pub(super) fn goes_to(cx: &mut VisualTestContext, number: u8) {
     let at = button(cx, number).expect("its number is in the bar");
     click(cx, at.center());
     draw(cx);
@@ -57,13 +57,13 @@ fn bar(cx: &mut VisualTestContext) -> Vec<String> {
     all
 }
 
-fn streaming(id: NodeId, parent: NodeId) -> Node {
+pub(super) fn streaming(id: NodeId, parent: NodeId) -> Node {
     let mut reply = node(id, Some(parent), Role::Assistant);
     reply.status = NodeStatus::Streaming;
     reply
 }
 
-fn asks(id: &str, at: NodeId) -> Event {
+pub(super) fn asks(id: &str, at: NodeId) -> Event {
     Event::ControlRequest(PermissionRequest {
         node_id: at,
         ..permission(id, 1)

@@ -7,6 +7,7 @@ use clerse_theme::tokens::SECTION_TAB;
 
 mod map;
 mod new_chat;
+mod next_card;
 mod numbers;
 mod popup;
 mod swap;
