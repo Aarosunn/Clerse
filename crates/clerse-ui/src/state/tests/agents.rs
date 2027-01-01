@@ -271,3 +271,31 @@ fn a_chat_that_never_started_a_helper_is_not_asked_for_one() {
     let asked = m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
     assert_eq!(asked_for_helpers(&asked), []);
 }
+
+#[test]
+fn a_chat_whose_every_start_of_a_helper_was_refused_is_not_asked() {
+    use clerse_protocol::ToolStop;
+    let asked_after = |starts: &[(bool, Option<ToolStop>)]| {
+        let mut m = model();
+        let mut closed = node(10, None, Role::User);
+        closed.content.off_canvas = true;
+        let mut nodes = vec![closed];
+        for (i, &(is_error, stopped)) in starts.iter().enumerate() {
+            let id = 11 + i as NodeId;
+            let mut reply = starts_a_helper(node(id, Some(id - 1), Role::Assistant));
+            reply.content.tools[0].is_error = is_error;
+            reply.content.tools[0].stopped = stopped;
+            nodes.push(reply);
+        }
+        m.on_disconnected("gone");
+        connect_again(&mut m);
+        asked_for_helpers(&m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes))))
+    };
+    let ask = [Call::AgentList { node_id: 10 }];
+    let (refused, started) = ((true, None), (false, None));
+    assert_eq!(asked_after(&[refused]), [], "the limit was reached");
+    assert_eq!(asked_after(&[(true, Some(ToolStop::BeforeRun))]), []);
+    assert_eq!(asked_after(&[(true, Some(ToolStop::DuringRun))]), ask);
+    assert_eq!(asked_after(&[refused, started]), ask);
+    assert_eq!(asked_after(&[started, refused]), ask);
+}
