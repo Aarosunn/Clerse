@@ -4,6 +4,8 @@ use crate::hub::live::KeyBtn;
 use clerse_protocol::FolderChoice;
 use gpui::{Modifiers, TestAppContext, px, size};
 
+mod agents;
+
 #[gpui::test]
 fn the_sidebar_gives_way_as_the_window_narrows(cx: &mut TestAppContext) {
     let scene = menu_fixtures::load("hub-list").unwrap();
@@ -1065,7 +1067,7 @@ fn the_settings_nav_and_footer_send_their_clicks(cx: &mut TestAppContext) {
         })
         .detach();
     });
-    for sel in ["settings-nav-1", "settings-nav-3", "settings-keys"] {
+    for sel in ["settings-nav-1", "settings-nav-4", "settings-keys"] {
         let at = cx.debug_bounds(sel).expect(sel).center();
         cx.simulate_click(at, Modifiers::default());
         cx.run_until_parked();

@@ -1,6 +1,6 @@
 use super::open_canvas;
 use crate::hub::live::{self, Action, Click, Live, MenuState};
-use crate::hub::model::MenuScene;
+use crate::hub::model::{MenuScene, Section};
 use crate::state::NoDaemon;
 use clerse_protocol::{
     Account, AccountUsage, AllowRule, Call, Collection, CollectionId, CostCanvas, CostChat,
@@ -95,19 +95,18 @@ pub(super) fn load(name: &str) -> Option<MenuScene> {
             keys(&mut st, &["?"]);
         }
         "hub-settings-usage" | "hub-settings-usage-empty" => {
-            live::click(&mut st, &l, Click::Settings);
-            keys(&mut st, &["j", "j"]);
+            live::open_settings(&mut st, Some(Section::Usage));
         }
         "hub-settings-usage-folded" => {
-            live::click(&mut st, &l, Click::Settings);
-            keys(&mut st, &["j", "j", "l", "enter"]);
+            live::open_settings(&mut st, Some(Section::Usage));
+            keys(&mut st, &["l", "enter"]);
         }
         "hub-settings-usage-accounts" => {
-            live::click(&mut st, &l, Click::Settings);
-            keys(&mut st, &["j", "j", "l", "j"]);
+            live::open_settings(&mut st, Some(Section::Usage));
+            keys(&mut st, &["l", "j"]);
         }
         "hub-settings-add-account" => {
-            live::open_settings(&mut st, Some(crate::hub::model::Section::Usage));
+            live::open_settings(&mut st, Some(Section::Usage));
             live::click(&mut st, &l, Click::AddAccount);
             for k in "Spare".chars() {
                 live::key(&mut st, &l, &k.to_string());
@@ -128,18 +127,20 @@ pub(super) fn load(name: &str) -> Option<MenuScene> {
             live::look_for_folder(&mut st, |_| false);
         }
         "hub-settings-rename-account" => {
-            live::open_settings(&mut st, Some(crate::hub::model::Section::Usage));
+            live::open_settings(&mut st, Some(Section::Usage));
             live::click(&mut st, &l, Click::AccountName(2));
         }
         "hub-settings-replies" => {
-            live::open_settings(&mut st, Some(crate::hub::model::Section::Replies));
+            live::open_settings(&mut st, Some(Section::Replies));
         }
         "hub-settings-rules" => {
-            live::open_settings(&mut st, Some(crate::hub::model::Section::Rules));
+            live::open_settings(&mut st, Some(Section::Rules));
         }
         "hub-settings-cost" | "hub-settings-cost-empty" | "hub-settings-cost-tokens" => {
-            live::click(&mut st, &l, Click::Settings);
-            keys(&mut st, &["j", "j", "j"]);
+            live::open_settings(&mut st, Some(Section::Cost));
+        }
+        "hub-settings-agents" => {
+            live::open_settings(&mut st, Some(Section::Agents));
         }
         _ => return None,
     }
