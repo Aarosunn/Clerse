@@ -1,4 +1,5 @@
 use super::*;
+use clerse_protocol::HelperState;
 use gpui::{
     App, Bounds, InteractiveElement, IntoElement, RenderOnce, ScrollHandle, SharedString,
     StatefulInteractiveElement, Window, point, size,
@@ -788,7 +789,7 @@ fn shells_demo() -> impl IntoElement {
             NewsOf {
                 lead: Some("Helper"),
                 name: s("Docs"),
-                says: "is done",
+                says: HelperState::Done.in_words(),
             },
             None,
         ))
