@@ -658,6 +658,61 @@ async fn a_question_keeps_the_answers_that_its_cli_heard() {
 }
 
 #[tokio::test]
+async fn answers_given_and_taken_back_are_told_at_once_in_an_agents_chat_too() {
+    let asked = serde_json::json!({"questions": [{"question": "Which DB?"}]});
+    for of_agent in [false, true] {
+        let (_dir, app, mut turn) = new_turn();
+        let (id, name) = ("t1".to_string(), "question".to_string());
+        let (kind, input) = (ToolKind::Question, asked.clone());
+        turn.handle(match of_agent {
+            false => DriverEvent::ToolStart(ToolStart {
+                id,
+                name,
+                kind,
+                input,
+            }),
+            true => DriverEvent::Agent(AgentLine::ToolUse(Box::new(SubagentToolUseLine {
+                parent_tool_use_id: "a1".into(),
+                tool_use_id: id,
+                name,
+                kind,
+                input,
+                model: None,
+                agent_id: None,
+                subagent_type: None,
+                task_description: None,
+            }))),
+        });
+        let DriverEvent::Ask(ask) = bash_ask() else {
+            unreachable!()
+        };
+        turn.handle(DriverEvent::Ask(Ask {
+            kind: ToolKind::Question,
+            input: asked.clone(),
+            ..ask
+        }));
+        let mut events = app.events.subscribe();
+        for answers in [Some(serde_json::json!({"Which DB?": "SQLite"})), None] {
+            turn.apply_permission(PermUpdate {
+                tool_use_id: "t1".into(),
+                outcome: PermissionOutcome::Allowed,
+                resolved_at: now_ms(),
+                message: None,
+                answers: answers.clone(),
+            });
+            let mut told = vec![];
+            while let Ok((_, msg)) = events.try_recv() {
+                if let Event::NodeUpdated { node } = &msg.event {
+                    let now = node.content.tools[0].input.get("answers").cloned();
+                    told.push((msg.from_agent.is_some(), now));
+                }
+            }
+            assert_eq!(told, [(of_agent, answers)]);
+        }
+    }
+}
+
+#[tokio::test]
 async fn an_agents_task_and_the_end_of_its_reply_ask_for_the_disk() {
     let (_dir, app, turn) = new_turn();
     let asked = || stop_pending(app.store.to_disk());

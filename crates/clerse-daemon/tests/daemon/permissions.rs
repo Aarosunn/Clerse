@@ -118,6 +118,42 @@ async fn ask_user_question_answers_pass_through() {
 }
 
 #[tokio::test]
+async fn the_answer_to_a_question_is_told_while_the_reply_still_runs() {
+    let env = Env::new("ask").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "ask me"}))
+        .await;
+    let req = c.control_request().await;
+    let mut input = req.input.clone();
+    input["answers"] = json!({"Do you prefer red or blue?": "Blue"});
+    c.call(
+        "permission.respond",
+        json!({"request_id": req.request_id, "decision": "allow", "updated_input": input}),
+    )
+    .await;
+    assert!(c.resolved().await.0);
+    let told = c
+        .wait_event(|e| {
+            matches!(
+                e,
+                Event::NodeUpdated { .. } | Event::ToolResult { .. } | Event::Result { .. }
+            )
+        })
+        .await;
+    let Event::NodeUpdated { node } = told else {
+        panic!("the reply went on before the answer was told: {told:?}")
+    };
+    assert_eq!(node.status, NodeStatus::Streaming);
+    let asked = node
+        .content
+        .tools
+        .iter()
+        .find(|t| t.id == req.tool_use_id.clone().unwrap());
+    assert_eq!(asked.unwrap().input, input);
+}
+
+#[tokio::test]
 async fn unanswered_request_is_denied_after_timeout() {
     let env = Env::new("deny").await;
     let mut c = env.client().await;

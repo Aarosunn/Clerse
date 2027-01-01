@@ -567,7 +567,6 @@ impl Model {
             self.commands.clear();
             self.commands_asked.clear();
             self.commands_rev = self.commands_rev.wrapping_add(1);
-            self.question_answers.clear();
             self.layout = None;
             self.layout_stored = None;
             self.layout_refused = false;
