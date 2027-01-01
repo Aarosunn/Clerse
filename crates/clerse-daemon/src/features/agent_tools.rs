@@ -9,7 +9,7 @@ use crate::features::accounts;
 use crate::features::actions::Action;
 use crate::features::spawned::{self, Calls};
 use crate::features::{new_chats, read_chats, send_message};
-use clerse_protocol::{Account, AccountId, Driver, Model, RpcError, ToolKind};
+use clerse_protocol::{Account, AccountId, Driver, Model, RpcError, SPAWN_ROW, ToolKind};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -22,7 +22,6 @@ pub(crate) const BRANCH: &str = "branch_chat";
 pub(crate) const LIST: &str = "list_chats";
 pub(crate) const READ: &str = "read_chat";
 pub(crate) const CHANGE_SOMETHING: [&str; 4] = [SPAWN, SEND, OPEN, BRANCH];
-pub(crate) const SPAWN_ROW: &str = "Start an agent";
 pub(crate) const RESULT_ROW: &str = "Wait for agents";
 pub(crate) const SEND_ROW: &str = "Write to a chat";
 pub(crate) const OPEN_ROW: &str = "Open a chat";

@@ -1,5 +1,6 @@
 use super::numbers::{button, event};
 use super::*;
+use clerse_theme::tokens::{RAIL_GROUP, color};
 use gpui::{Bounds, ScrollDelta, ScrollEvent};
 
 const NAMES: [(NodeId, &str); 5] = [
@@ -51,6 +52,19 @@ fn says(cx: &mut VisualTestContext) -> Vec<&'static str> {
         .collect()
 }
 
+fn card_coloured(cx: &mut VisualTestContext, kind: &str) -> Vec<Bounds<Pixels>> {
+    let fill = format!("{:?}", gpui::Background::from(color(RAIL_GROUP)));
+    let scale = cx.update(|w, _| w.scale_factor());
+    (cx.scene().iter())
+        .filter(|line| line.contains(&format!(" {kind} ")) && line.contains(&fill))
+        .map(|line| {
+            let mut place = line.split([' ', 'x']).map(|n| px(n.parse().unwrap_or(0.)));
+            let mut next = || place.next().unwrap() / scale;
+            Bounds::new(point(next(), next()), gpui::size(next(), next()))
+        })
+        .collect()
+}
+
 fn mouse_to(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.simulate_mouse_move(at, None, Modifiers::default());
     cx.run_until_parked();
@@ -84,7 +98,7 @@ fn hovering_a_number_shows_name_and_repository_and_glides_to_the_next(cx: &mut T
     let note = sel(format!("bulge-note-{repo}"));
     assert!(cx.debug_bounds(note).is_some(), "{repo}");
     let at = popup(cx).expect("it is out");
-    assert_eq!((at.left() + px(12.), at.center().y), (px(64.), second));
+    assert_eq!(at.center().y, second);
 
     let fourth = button(cx, 4).unwrap().center();
     mouse_to(cx, fourth);
@@ -94,6 +108,78 @@ fn hovering_a_number_shows_name_and_repository_and_glides_to_the_next(cx: &mut T
     settle(cx);
     assert_eq!(says(cx), ["Offline mode"]);
     assert_eq!(popup(cx).unwrap().center().y, fourth.y);
+}
+
+#[gpui::test]
+fn the_popup_is_one_piece_with_the_card_of_the_numbers(cx: &mut TestAppContext) {
+    clerse_theme::motion::force_on();
+    clerse_theme::motion::desktop_asks(false);
+    let (_wb, cx) = named(cx);
+    for window in [
+        LARGE,
+        (crate::canvas::fit::MIN_W, crate::canvas::fit::MIN_H),
+    ] {
+        resize(cx, window);
+        for (number, (_, name)) in (1..).zip(NAMES) {
+            let row = hovers(cx, number);
+            let on_it = point(px(32.), row);
+            let card = (card_coloured(cx, "quad").into_iter())
+                .find(|card| card.contains(&on_it))
+                .expect("the card of the numbers");
+            let [popup] = card_coloured(cx, "path")[..] else {
+                panic!("{number}: no popup in the card's colour");
+            };
+            let round_corner = if matches!(number, 1 | 5) { 14. } else { 1. };
+            let off = popup.left() - (card.right() - px(round_corner));
+            assert!(off.abs() < px(0.5), "{number}: {popup:?} at {card:?}");
+            let name = cx.debug_bounds(sel(format!("bulge-name-{name}"))).unwrap();
+            assert_eq!(
+                name.left(),
+                px(70.),
+                "{number}: the text stays where it was"
+            );
+            assert!(name.right() < popup.right(), "{number}");
+            mouse_to(cx, point(card.right() + px(1.), row));
+            settle(cx);
+            assert_eq!(
+                says(cx).len(),
+                1,
+                "{number}: it takes the mouse from there on"
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn over_a_round_corner_the_popup_grows_to_both_sides_at_once(cx: &mut TestAppContext) {
+    clerse_theme::motion::force_on();
+    clerse_theme::motion::desktop_asks(false);
+    let (_wb, cx) = named(cx);
+    let first = button(cx, 1).unwrap().center();
+    mouse_to(cx, first);
+    let begins = popup(cx).expect("it begins");
+    wait(cx, 60);
+    let grows = popup(cx).unwrap();
+    settle(cx);
+    let out = popup(cx).unwrap();
+    assert_eq!((begins.left(), out.left()), (px(52.), px(42.)));
+    assert!(out.left() < grows.left() && grows.left() < begins.left());
+    assert!(begins.right() < grows.right() && grows.right() < out.right());
+}
+
+#[gpui::test]
+fn the_popup_of_the_last_chat_goes_with_the_card(cx: &mut TestAppContext) {
+    clerse_theme::motion::force_on();
+    clerse_theme::motion::desktop_asks(false);
+    let (wb, cx) = named(cx);
+    hovers(cx, 2);
+    for (id, _) in NAMES {
+        let mut closed = said(id, None, Role::User, "a chat");
+        closed.content.off_canvas = true;
+        event(&wb, cx, Event::NodeUpdated { node: closed });
+    }
+    draw(cx);
+    assert_eq!((button(cx, 1), popup(cx)), (None, None));
 }
 
 #[gpui::test]
