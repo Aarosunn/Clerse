@@ -104,8 +104,11 @@ pub(crate) fn worked_in<'a>(tools: impl Iterator<Item = &'a ToolCall>, folder: &
 
 fn ran(tool: &ToolCall) -> bool {
     let outcome = tool.permission.as_ref().map(|p| p.outcome);
-    matches!(outcome, None | Some(PermissionOutcome::Allowed))
-        && tool.stop(true) != Some(ToolStop::BeforeRun)
+    let not_refused = matches!(
+        outcome,
+        None | Some(PermissionOutcome::Allowed | PermissionOutcome::Unknown)
+    );
+    not_refused && tool.stop(true) != Some(ToolStop::BeforeRun)
 }
 
 fn runs_in(command: &str, from: PathBuf) -> Dirs {
@@ -737,6 +740,11 @@ mod tests {
             (run(json!({"result": "no", "is_error": true})), &["/p"]),
             (run(json!({})), &["/p"]),
             (run(json!({"permission": ask("allowed")})), &["/p"]),
+            (run(json!({"permission": ask("unknown")})), &["/p"]),
+            (
+                run(json!({"result": "ok", "permission": ask("unknown")})),
+                &["/p"],
+            ),
             (run(json!({"permission": ask("pending")})), &[]),
             (run(json!({"permission": ask("cancelled")})), &[]),
             (
