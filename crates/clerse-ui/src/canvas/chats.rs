@@ -158,6 +158,7 @@ impl Workbench {
             l.model.select(pick.or(Some(row.win as NodeId)));
             l.dirty = true;
         });
+        self.leave_see_all();
         let section = (self.scene.windows.iter())
             .find(|w| w.id == row.win)
             .and_then(|w| w.section);
