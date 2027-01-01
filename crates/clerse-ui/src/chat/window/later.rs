@@ -147,7 +147,17 @@ impl ThreadWindow {
         })
     }
 
-    pub(super) fn sent_at(&self, i: usize) -> Option<gpui::Div> {
+    pub(super) fn over_its_time(&self, i: usize, message: gpui::Div) -> AnyElement {
+        match self.sent_at(i) {
+            Some(clock) => (div().w_full().flex().flex_col())
+                .child(message)
+                .child(clock)
+                .into_any_element(),
+            None => message.into_any_element(),
+        }
+    }
+
+    fn sent_at(&self, i: usize) -> Option<gpui::Div> {
         let node = (*self.nodes.get(i)?)?;
         let clock = self.reply_meta.get(i)?.sent?;
         Some(ui::sent_at(node as u64, clock.says()))

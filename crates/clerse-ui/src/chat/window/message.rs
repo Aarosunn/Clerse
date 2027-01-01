@@ -317,10 +317,9 @@ impl ThreadWindow {
                     };
                     match (&pill, column) {
                         (Some(_), Some(_)) => bubble,
-                        _ => (div().w_full().flex().flex_col().items_end())
-                            .child(bubble)
-                            .children(self.sent_at(i))
-                            .into_any_element(),
+                        _ => {
+                            self.over_its_time(i, div().w_full().flex().justify_end().child(bubble))
+                        }
                     }
                 });
                 if let Some(pill) = pill {
@@ -331,10 +330,8 @@ impl ThreadWindow {
                         .gap(u(ATTEMPTS_BESIDE_GAP))
                         .child(pill)
                         .child(bubble);
-                    match self.sent_at(i).filter(|_| column.is_some()) {
-                        Some(clock) => (div().w_full().flex().flex_col().child(row))
-                            .child(clock)
-                            .into_any_element(),
+                    match column {
+                        Some(_) => self.over_its_time(i, row),
                         None => row.into_any_element(),
                     }
                 } else {
