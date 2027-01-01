@@ -83,6 +83,7 @@ icons! {
     ShellPrompt => "shell-prompt",
     TerminalWide => "terminal-wide",
     FolderClosed => "folder-closed",
+    Folders => "folders",
     Copy => "copy",
     Phone => "phone",
     Wrench => "wrench",

@@ -31,6 +31,7 @@ pub enum ToolClick {
     Plan,
     DismissPlan,
     Window(WinId),
+    Chat(clerse_protocol::NodeId),
     PinPlan,
     Retry,
     TellShell(clerse_protocol::ShellId),
@@ -235,6 +236,25 @@ pub fn tool_view(
             )
             .debug_selector(|| "reply-changed".to_string())
             .into_any_element()
+        }
+        Item::SameFile(same) => {
+            let words = same.words();
+            let by = same.by.as_ref().map(|(chat, name)| {
+                let (chat, on) = (*chat, on.clone());
+                let go = on.map(|on| -> ui::GoHandler {
+                    Rc::new(move |w, cx| on(ToolClick::Chat(chat), w, cx))
+                });
+                (name.clone(), go)
+            });
+            let line = ui::SameFileLine {
+                file: same.file.clone().into(),
+                more: same.more(),
+                branch: same.branch.clone().into(),
+                by,
+            };
+            ui::same_file_line(size / TOOL_ROW_TYPE, key, line)
+                .debug_selector(|| format!("same-file: {words}"))
+                .into_any_element()
         }
         Item::ToolGroup(g) => {
             let mark = g.warn.as_ref().map(|tip| {
@@ -740,6 +760,7 @@ pub fn full_composer(
         ),
         Some((Menu::Context, ..)) => c.menu(ui::ComposerMenu::Context, vec![], None),
         Some((Menu::Folders, ..)) => c.menu(ui::ComposerMenu::Folders, vec![], None),
+        Some((Menu::Copies, ..)) => c.menu(ui::ComposerMenu::Copies, vec![], None),
         Some((Menu::Model, ..)) | None => c,
     }
 }

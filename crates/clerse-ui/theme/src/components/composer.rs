@@ -1,4 +1,5 @@
 use super::content::{sent_name, text_glyph, text_name};
+use super::copies::{AFTER_FOLDERS, CopiesHandler, copy_pill};
 use super::error_words::ErrorWords;
 use super::folders::{FolderHandler, ICON_ONLY_W};
 use super::model_picker::LONG_NAME;
@@ -162,6 +163,7 @@ pub enum ComposerMenu {
     Attach,
     Context,
     Folders,
+    Copies,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -272,6 +274,7 @@ pub struct Composer {
     empty: Option<f32>,
     off: bool,
     folders: Option<(Rc<[Folder]>, FolderHandler)>,
+    copies: Option<(Rc<Copies>, CopiesHandler)>,
 }
 
 pub fn composer_cue(words: impl Into<SharedString>) -> Div {
@@ -299,6 +302,7 @@ impl Composer {
             empty: None,
             off: false,
             folders: None,
+            copies: None,
         }
     }
     pub fn folders(
@@ -307,6 +311,14 @@ impl Composer {
         on: impl Fn(FolderHit, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.folders = Some((folders, Rc::new(on)));
+        self
+    }
+    pub fn copies(
+        mut self,
+        copies: Rc<Copies>,
+        on: impl Fn(CopiesHit, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.copies = Some((copies, Rc::new(on)));
         self
     }
     pub fn empty(mut self, grown: f32) -> Self {
@@ -815,7 +827,10 @@ struct Controls {
     on: Option<HitHandler>,
     folders: Option<Rc<[Folder]>>,
     on_folder: Option<FolderHandler>,
+    copies: Option<Rc<Copies>>,
+    on_copy: Option<CopiesHandler>,
     meter: Rc<Cell<Pixels>>,
+    boxed: Rc<Cell<Bounds<Pixels>>>,
 }
 
 impl PartialEq for Controls {
@@ -830,6 +845,7 @@ impl PartialEq for Controls {
             && self.model == other.model
             && self.effort == other.effort
             && self.folders == other.folders
+            && self.copies == other.copies
     }
 }
 
@@ -837,7 +853,7 @@ fn controls(
     st: &Controls,
     attach: Option<(Vec<PopoverRow>, Option<usize>)>,
     picker: Option<PickerView>,
-    folders_open: bool,
+    open: Option<ComposerMenu>,
 ) -> Div {
     let gap = |w: f32| div().flex_basis(u(w)).flex_shrink_1().min_w_0();
     let (off, on) = (st.off, st.on.clone());
@@ -975,7 +991,12 @@ fn controls(
         None => plus,
     };
     let folders = st.folders.clone().map(|folders| {
-        let pill = folder_pill("composer-folders", folders, folders_open, agent);
+        let pill = folder_pill(
+            "composer-folders",
+            folders,
+            open == Some(ComposerMenu::Folders),
+            agent,
+        );
         let pill = match st.on_folder.clone() {
             Some(f) => pill.on_hit(move |hit, w, cx| f(hit, w, cx)),
             None => pill,
@@ -987,6 +1008,17 @@ fn controls(
             None => gives_way,
         }
     });
+    let copies = st.copies.clone().map(|copies| {
+        let open = open == Some(ComposerMenu::Copies);
+        let (boxed, on_copy) = (st.boxed.clone(), st.on_copy.clone());
+        let pill = copy_pill("composer-copies", copies, open, agent, boxed, on_copy);
+        let pill = div().flex().min_w(u(ICON_ONLY_W)).child(pill);
+        match &on {
+            Some(on) => on_press(pill, ComposerHit::Press, on),
+            None => pill,
+        }
+    });
+    let beside = div().flex_none().w(u(AFTER_FOLDERS));
     let mode = st.mode.clone();
     let mode_tip = match mode.as_ref() {
         "insert" | "add-project" => "insert",
@@ -1009,6 +1041,7 @@ fn controls(
         .child(gap(12.))
         .child(plus)
         .children(folders.map(|pill| [gap(12.), pill]).into_iter().flatten())
+        .children(copies.map(|pill| [beside, pill]).into_iter().flatten())
         .child(div().flex_1().min_w(u(8.)))
         .child(
             div()
@@ -1031,7 +1064,8 @@ impl RenderOnce for Composer {
         let on = self.on_hit.filter(|_| !off);
         let typing = st.mode.as_ref() == "insert";
         let ctx_open = matches!(&self.menu, Some((ComposerMenu::Context, _, _)));
-        let folders_open = matches!(&self.menu, Some((ComposerMenu::Folders, _, _)));
+        let listed = (self.menu.as_ref().map(|(menu, ..)| *menu))
+            .filter(|menu| matches!(menu, ComposerMenu::Folders | ComposerMenu::Copies));
         let geo = window
             .use_keyed_state("composer-geo", cx, |_, _| Geo::default())
             .read(cx)
@@ -1054,7 +1088,8 @@ impl RenderOnce for Composer {
         };
         let attach = match self.menu {
             Some((ComposerMenu::Attach, rows, cursor)) => Some((rows, cursor)),
-            Some((ComposerMenu::Context | ComposerMenu::Folders, ..)) | None => None,
+            Some((ComposerMenu::Context | ComposerMenu::Folders | ComposerMenu::Copies, ..))
+            | None => None,
         };
         let kept_on = on.clone().map(|on| {
             let through = |cell: Rc<std::cell::RefCell<HitHandler>>| -> HitHandler {
@@ -1090,12 +1125,23 @@ impl RenderOnce for Composer {
                 };
                 newest_handler("composer-folders-on".into(), on, through, window)
             }),
+            copies: self.copies.as_ref().map(|(copies, _)| copies.clone()),
+            on_copy: self.copies.filter(|_| !off).map(|(_, on)| {
+                let through = |cell: Rc<std::cell::RefCell<CopiesHandler>>| -> CopiesHandler {
+                    Rc::new(move |hit, w, cx| {
+                        let on = cell.borrow().clone();
+                        on(hit, w, cx);
+                    })
+                };
+                newest_handler("composer-copies-on".into(), on, through, window)
+            }),
             meter: geo.meter.clone(),
+            boxed: geo.boxed.clone(),
         };
-        let opened = (attach.is_some() || self.picker.is_some() || folders_open)
-            .then(|| controls(&shows, attach, self.picker, folders_open).into_any_element());
+        let opened = (attach.is_some() || self.picker.is_some() || listed.is_some())
+            .then(|| controls(&shows, attach, self.picker, listed).into_any_element());
         let mut controls = gpui::kept("composer-controls", gpui::px(0.), shows, |shows, _, _| {
-            controls(shows, None, None, false).into_any_element()
+            controls(shows, None, None, None).into_any_element()
         });
         if let Some(opened) = opened {
             controls = controls.instead(opened);

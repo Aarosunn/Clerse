@@ -286,6 +286,7 @@ pub(crate) fn main_composer() -> Composer {
         model: "Opus 5.5".into(),
         effort: String::new(),
         repos: None,
+        copies: None,
     }
 }
 

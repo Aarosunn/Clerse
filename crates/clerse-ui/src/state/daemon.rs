@@ -160,6 +160,7 @@ impl Model {
         self.shell_ask = None;
         self.drop_folder_asks();
         self.folder_waits.clear();
+        self.copies.daemon_left();
     }
 
     fn set_allow_rules(&mut self, rules: Vec<clerse_protocol::AllowRule>) {
@@ -566,6 +567,7 @@ impl Model {
             self.heard.clear();
             self.modes_asked.clear();
             self.repos.leave_canvas();
+            self.copies.leave_canvas();
         }
         self.canvas.grows_old();
         self.ask_for_wipes_again();
@@ -588,6 +590,7 @@ impl Model {
             Call::ViewList { project_id: id },
             Call::CanvasGet { project_id: id },
             Call::RepoList { project_id: id },
+            Call::CopyList { project_id: id },
         ]
     }
 
@@ -1270,6 +1273,13 @@ impl Model {
             Call::RepoList { project_id } => {
                 match parse(value) {
                     Some(chats) => self.repos_read(*project_id, chats),
+                    None => self.unread(call),
+                }
+                vec![]
+            }
+            Call::CopyList { .. } => {
+                match parse(value) {
+                    Some(copies) => self.copies_read(copies),
                     None => self.unread(call),
                 }
                 vec![]
@@ -2006,8 +2016,8 @@ impl Model {
             Event::ContextUsage { .. }
             | Event::SavedPromptsUpdated { .. }
             | Event::ChatInboxUpdated { .. }
-            | Event::CopiesUpdated(_)
             | Event::SchedulesUpdated { .. } => {}
+            Event::CopiesUpdated(copies) => self.copies_read(copies),
             Event::ChatRemoteControlUpdated { chat } => self.remote_is(chat),
             Event::ChatReposUpdated { chat } => self.repos_changed(chat),
             Event::CanvasChatsUpdated { canvas } => {

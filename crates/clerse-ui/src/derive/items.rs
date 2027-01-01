@@ -703,16 +703,25 @@ pub(super) fn mark_shared_edits(windows: &mut [Win]) {
         let Body::Thread { items, .. } = &mut w.body else {
             continue;
         };
+        let same = items.iter().flat_map(|it| match it {
+            Item::SameFile(same) => &same.paths[..],
+            _ => &[],
+        });
+        let told: BTreeSet<String> = same.cloned().collect();
+        let also = |path: &String| {
+            let told = told.contains(path);
+            (!told).then(|| also_edited_by(&edits, id, path)).flatten()
+        };
         let mark = |r: &mut ToolRow| {
             if let Some(path) = edited_file(r) {
-                r.also = also_edited_by(&edits, id, path);
+                r.also = also(path);
             }
         };
         for it in items.iter_mut() {
             match it {
                 Item::Tool(r) => mark(r),
                 Item::Changed(c) => {
-                    c.row.also = (c.paths.iter()).find_map(|p| also_edited_by(&edits, id, p));
+                    c.row.also = c.paths.iter().find_map(also);
                 }
                 Item::ToolGroup(g) => {
                     g.rows.iter_mut().for_each(mark);

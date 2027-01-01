@@ -77,6 +77,7 @@ impl ThreadWindow {
             model,
             effort,
             repos,
+            copies,
             ..
         } = composer
         else {
@@ -172,6 +173,15 @@ impl ThreadWindow {
                 let on = self.on_event.clone();
                 composer.folders(repos.clone(), move |hit, w, cx| {
                     on(WinEvent::Repos(id, hit), w, cx);
+                })
+            }
+            None => composer,
+        };
+        let composer = match copies {
+            Some(copies) => {
+                let on = self.on_event.clone();
+                composer.copies(copies.clone(), move |hit, w, cx| {
+                    on(WinEvent::Copies(id, hit), w, cx);
                 })
             }
             None => composer,

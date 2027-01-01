@@ -21,6 +21,7 @@ pub enum RowKind {
     Repos = 7,
     Helper = 8,
     Command = 9,
+    SameFile = 10,
 }
 
 impl RowId {
@@ -65,6 +66,7 @@ pub(crate) fn row_ids(items: &[Item], nodes: &[Option<clerse_protocol::NodeId>])
                 Item::Tool(_) | Item::ToolGroup(_) | Item::ToolsFolded(_) => RowKind::Tools,
                 Item::Permission(_) => RowKind::Permission,
                 Item::Question { .. } => RowKind::Question,
+                Item::SameFile(_) => RowKind::SameFile,
                 _ => RowKind::Other,
             };
             let n = seen.entry((node, kind)).or_default();

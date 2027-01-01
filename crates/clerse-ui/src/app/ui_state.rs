@@ -40,6 +40,7 @@ pub enum Menu {
     Attach,
     Context,
     Folders,
+    Copies,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -137,7 +138,7 @@ pub struct Controls {
 fn len(m: Menu) -> usize {
     match m {
         Menu::Attach => ATTACH.len(),
-        Menu::Model | Menu::Context | Menu::Folders => 1,
+        Menu::Model | Menu::Context | Menu::Folders | Menu::Copies => 1,
     }
 }
 
@@ -471,7 +472,7 @@ impl Controls {
         }
         let rows = match m {
             Menu::Model => return None,
-            Menu::Context | Menu::Folders => vec![],
+            Menu::Context | Menu::Folders | Menu::Copies => vec![],
             Menu::Attach => (ATTACH.iter().zip(ATTACH_ROWS))
                 .map(|(&(label, note), row)| {
                     let lack = match row {

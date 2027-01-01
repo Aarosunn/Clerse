@@ -835,6 +835,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
     }
 
     items::mark_shared_edits(&mut d.scene.windows);
+    copies::show(model, &mut d);
 
     for t in threads.iter().filter(|t| !owner_of.contains_key(&t.head)) {
         let Some(parent) = t.from else {
@@ -1082,6 +1083,7 @@ pub mod command_words;
 #[cfg(test)]
 mod compacted_tests;
 mod context;
+mod copies;
 mod docked;
 mod folder;
 mod format;

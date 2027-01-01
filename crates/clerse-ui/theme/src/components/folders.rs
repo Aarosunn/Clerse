@@ -11,13 +11,13 @@ use gpui::{
 use std::rc::Rc;
 
 const TEXT_LINE: f32 = 1.5;
-const PILL_H: f32 = 25.5;
+pub(super) const PILL_H: f32 = 25.5;
 const PILL_PAD: f32 = 6.;
 const PILL_GAP: f32 = 6.;
 const ICON: f32 = 14.;
 pub(super) const ICON_ONLY_W: f32 = ICON + 2. * PILL_PAD;
 const NAMED_MIN_W: f32 = 72.;
-const SNAP: Pixels = px(1.);
+pub(super) const SNAP: Pixels = px(1.);
 const ARROW: f32 = 12.;
 const ARROW_GAP: f32 = 3.;
 
@@ -25,7 +25,7 @@ const TIP_AT: (f32, f32) = (16., 8.);
 const TIP_LINE: f32 = 1.3;
 const TIP_FILL: Grey = SIDE_CHIP_ON;
 
-const POPUP_AT: (f32, f32) = (-8., 6.);
+pub(super) const POPUP_AT: (f32, f32) = (-8., 6.);
 const POPUP_W: f32 = 215.;
 const POPUP_PAD: f32 = 5.;
 const ROW_H: f32 = 33.5;
@@ -109,7 +109,7 @@ impl RenderOnce for FolderPill {
             TEXT
         };
         let roomy = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
-        let unseen = icon_pill().child(pill_words(label.clone(), ink));
+        let unseen = icon_pill(Icon::FolderClosed).child(named_pill(label.clone(), ink));
         let whole = unseen
             .into_any_element()
             .layout_as_root(roomy, window, cx)
@@ -142,11 +142,11 @@ impl RenderOnce for FolderPill {
         let pill = container_query(move |room, _, _| {
             let lit = color(agent.grey(CHAT_CONTROL));
             let named = room.width >= named_from;
-            icon_pill()
+            icon_pill(Icon::FolderClosed)
                 .id("pill")
                 .debug_selector(|| "folder-pill".into())
                 .map(|d| match named {
-                    true => d.w(room.width).child(pill_words(label, ink)),
+                    true => d.w(room.width).child(named_pill(label, ink)),
                     false => d.w(u(ICON_ONLY_W)),
                 })
                 .when(open, |d| d.bg(lit))
@@ -174,7 +174,7 @@ impl RenderOnce for FolderPill {
     }
 }
 
-fn over_pill((left, above): (f32, f32), panel: impl IntoElement) -> Div {
+pub(super) fn over_pill((left, above): (f32, f32), panel: impl IntoElement) -> Div {
     let panel = anchored()
         .anchor(Anchor::BottomLeft)
         .snap_to_window()
@@ -186,7 +186,7 @@ fn over_pill((left, above): (f32, f32), panel: impl IntoElement) -> Div {
         .child(deferred(panel).with_priority(2))
 }
 
-fn icon_pill() -> Div {
+pub(super) fn icon_pill(sign: Icon) -> Div {
     div()
         .flex()
         .items_center()
@@ -194,20 +194,24 @@ fn icon_pill() -> Div {
         .h(u(PILL_H))
         .px(u(PILL_PAD))
         .rounded(u(6.))
-        .child(icon(Icon::FolderClosed, u(ICON), color(TEXT_SECONDARY)).mt(u(1.)))
+        .child(icon(sign, u(ICON), color(TEXT_SECONDARY)).mt(u(1.)))
 }
 
-fn pill_words(label: SharedString, ink: u32) -> Div {
+fn named_pill(label: SharedString, ink: u32) -> Div {
     let named = format!("folder-pill: {label}");
+    let arrow = div().debug_selector(|| "folder-arrow".into());
+    pill_words(line(label, ink).debug_selector(|| named), arrow, ink)
+}
+
+pub(super) fn pill_words(words: Div, arrow: Div, ink: u32) -> Div {
     div()
         .min_w_0()
         .flex()
         .items_center()
         .gap(u(ARROW_GAP))
-        .child(line(label, ink).debug_selector(|| named))
+        .child(words)
         .child(
-            div()
-                .debug_selector(|| "folder-arrow".into())
+            arrow
                 .flex_none()
                 .child(icon(Icon::ChevronDown, u(ARROW), color(ink))),
         )
@@ -221,7 +225,7 @@ fn line(words: SharedString, ink: u32) -> Div {
         .child(words)
 }
 
-fn shadow(colour: u32, y: f32, blur: f32) -> Vec<BoxShadow> {
+pub(super) fn shadow(colour: u32, y: f32, blur: f32) -> Vec<BoxShadow> {
     vec![BoxShadow {
         color: color_a(colour),
         offset: point(px(0.), px(y)),

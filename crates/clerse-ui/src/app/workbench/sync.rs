@@ -696,8 +696,10 @@ impl Workbench {
             let line = line.filter(|&n| l.model.connected && l.model.index_of(n).is_some());
             l.ask_elsewhere(|e, now| e.writes_to(line, now));
         }
-        let open = self.controls.open.map(|(_, line)| line);
-        if open.is_some_and(|line| self.composer_win != Some(line)) {
+        let open = self.controls.open;
+        let no_copies = (self.live_ref()).is_some_and(|l| l.model.copies().next().is_none());
+        let empty = no_copies && matches!(open, Some((Menu::Copies, _)));
+        if empty || open.is_some_and(|(_, line)| self.composer_win != Some(line)) {
             self.controls.apply(UiAction::Close);
         }
         self.input_win = box_at.filter(|_| coming.is_none());
