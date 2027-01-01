@@ -966,7 +966,7 @@ row_S34() {
 row_S35() {
   b_hw || return 1
   b_open_settings || return 1
-  settings_to 2
+  settings_to 3
   if [ -n "$real" ]; then
     wait_text 4 "reports them" "$SET_PAGE" || { fail "Usage page: $(screen_text "$SET_PAGE")"; return 1; }
     row_msg="Usage page shows the real CLI's rate-limit report (OCR); bars and fold not driven"
@@ -978,7 +978,7 @@ row_S35() {
 row_S36() {
   b_hw || return 1
   b_open_settings || return 1
-  settings_to 3
+  settings_to 4
   local from t
   from=$(date -d '29 days ago' '+%b %-d')
   s36_page() { t=$(screen_text 500x80+500+110); grep -qi "cost" <<<"$t" && grep -qF "$from" <<<"$t"; }
@@ -988,7 +988,7 @@ row_S36() {
 row_S37() {
   b_hw || return 1
   b_open_settings || return 1
-  settings_to 3
+  settings_to 4
   local a b
   a=$(snap s37-a)
   keys c -s 400; sleep 1; b=$(snap s37-b)

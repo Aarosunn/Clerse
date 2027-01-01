@@ -1,18 +1,16 @@
 use super::super::Tx;
 use super::super::sh;
-use super::{folding, of};
+use super::{of, why::Why};
 use crate::hub::live::{Click, RULES_GO};
 use crate::hub::model::*;
-use clerse_protocol::ProjectId;
+use clerse_theme::Icon;
 use clerse_theme::components::*;
 use clerse_theme::motion;
 use clerse_theme::tokens::*;
-use clerse_theme::{Icon, icon};
 use gpui::{
-    Div, InteractiveElement, IntoElement, ParentElement, RenderOnce, Stateful,
-    StatefulInteractiveElement, Styled, canvas, div, prelude::FluentBuilder, relative,
+    Div, InteractiveElement, IntoElement, ParentElement, Stateful, StatefulInteractiveElement,
+    Styled, div, prelude::FluentBuilder, relative,
 };
-use std::{cell::Cell, rc::Rc};
 
 pub(super) fn rules(page: &RulesPage, tx: &Tx) -> Div {
     let card = || settings_card().border_color(color(SHEET_CARD_BORDER));
@@ -200,76 +198,8 @@ fn pick(row: &RulesRow, big: bool, tx: &Tx) -> impl IntoElement {
 
 fn why(row: &RulesRow) -> Why {
     Why {
-        project_id: row.project_id,
+        of: format!("go-{}", row.project_id),
         lines: row.lines.clone(),
         refused: row.refused,
-    }
-}
-
-#[derive(IntoElement)]
-struct Why {
-    project_id: ProjectId,
-    lines: Vec<String>,
-    refused: bool,
-}
-
-impl RenderOnce for Why {
-    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
-        let id = self.project_id;
-        let kept = window.use_keyed_state(of("settings-go-why", id), cx, |_, _| {
-            (Vec::<String>::new(), false, Rc::new(Cell::new(0.)))
-        });
-        let open = !self.lines.is_empty();
-        let (lines, refused, height) = kept.update(cx, |(lines, refused, height), _| {
-            if open {
-                (*lines, *refused) = (self.lines, self.refused);
-            }
-            (lines.clone(), *refused, height.clone())
-        });
-        let ids = [
-            of("settings-go-why-fold", id),
-            of("settings-go-why-fade", id),
-        ];
-        folding(ids, open, height.get(), window, cx, |_| {
-            let colour = if refused { DANGER } else { TEXT_SECONDARY };
-            let glyph = if refused { DANGER } else { TEXT_HINT };
-            let measure = canvas(
-                move |bounds, window, _| {
-                    let rem = f32::from(window.rem_size());
-                    let now = f32::from(bounds.size.height) * 16. / rem;
-                    if height.replace(now) != now {
-                        window.request_animation_frame();
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .size_full();
-            div()
-                .relative()
-                .flex()
-                .flex_col()
-                .children(lines.iter().enumerate().map(|(i, line)| {
-                    div()
-                        .pt(u(5.))
-                        .flex()
-                        .gap(u(7.))
-                        .debug_selector(move || format!("settings-go-why-{id}-{i}"))
-                        .child(div().flex_none().mt(u(2.5)).child(icon(
-                            Icon::CircleAlert,
-                            u(12.),
-                            color(glyph),
-                        )))
-                        .child(
-                            text(TYPE_SETTING_DESC, colour)
-                                .flex_1()
-                                .min_w_0()
-                                .line_height(relative(1.35))
-                                .whitespace_normal()
-                                .child(sh(line)),
-                        )
-                }))
-                .child(measure)
-        })
     }
 }
