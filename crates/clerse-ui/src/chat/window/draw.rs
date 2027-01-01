@@ -179,7 +179,7 @@ impl ThreadWindow {
         }
         let tray_moves = self.tray.step(clerse_theme::components::now_ms());
         let talk_moves = self.step_talk(cx);
-        if self.holding() || tray_moves || talk_moves {
+        if self.holding() || tray_moves || talk_moves || self.changes_move() {
             window.request_animation_frame();
         }
 
@@ -315,6 +315,7 @@ impl ThreadWindow {
             .folded(w.folded)
             .expanded(self.expanded.is_some())
             .tile(self.tile)
+            .names_copy(matches!(w.body, Body::Copy(_)))
             .clay(w.clay)
             .fixed(id == crate::derive::EMPTY_WIN || look.is_some_and(|l| !l.minimises))
             .on_minimize(self.emit_click(WinEvent::Park(id)))

@@ -1,3 +1,4 @@
+mod copy;
 pub(crate) mod docked;
 pub(crate) mod drag;
 mod files;
