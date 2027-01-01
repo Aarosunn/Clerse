@@ -1,8 +1,8 @@
 use super::*;
 use clerse_protocol::{AgentId, AgentStatus, ShellId, ShellStatus};
 
-#[derive(Clone, Copy)]
-pub(super) enum Stoppable {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stoppable {
     Agent(AgentId),
     Shell(ShellId),
 }

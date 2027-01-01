@@ -118,6 +118,7 @@ fn side_list_demo() -> Div {
         on,
         mono: false,
         stop: false,
+        silent: false,
     };
     let rows = vec![
         row(0, SideMark::Asks, "Tester", "Run cargo test", false),
@@ -127,7 +128,18 @@ fn side_list_demo() -> Div {
         row(0, SideMark::Done, "Explorer", "Three call sites", false),
         row(0, SideMark::Failed, "Writer", "No such file", false),
     ];
-    let rows = (rows.into_iter().zip(0..))
+    let silent = SideRow {
+        stop: true,
+        silent: true,
+        ..row(
+            0,
+            SideMark::Running,
+            "Docs",
+            "No sign for 20 minutes",
+            false,
+        )
+    };
+    let rows = (rows.into_iter().chain([silent]).zip(0..))
         .map(|(r, id)| SideRow { id, ..r })
         .collect();
     let words = SideWords {
@@ -704,6 +716,15 @@ fn shells_demo() -> impl IntoElement {
             "npm test finished, exit 0",
             shell_told(1., "told Claude"),
         ))
+        .child(news_of(
+            1.,
+            NewsOf {
+                lead: Some("Helper"),
+                name: s("Docs"),
+                says: "is done",
+            },
+            None,
+        ))
         .child(account_line(
             1.,
             "now on Codex \u{b7} 12 older messages left out",
@@ -818,7 +839,7 @@ fn composer_demo(
         quiet: false,
         busy: false,
         turn: false,
-        agents: 0,
+        agents: Default::default(),
         status,
         branch: branch.into(),
         mode: "normal".into(),

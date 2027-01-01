@@ -83,6 +83,7 @@ pub struct Live<'a> {
     pub agents: Cow<'a, HashMap<ProjectId, Vec<Driver>>>,
     pub cost_report: Option<Cow<'a, CostReport>>,
     pub shells: Cow<'a, [clerse_protocol::Shell]>,
+    pub helpers: Helpers,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

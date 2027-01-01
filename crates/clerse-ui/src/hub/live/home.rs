@@ -37,6 +37,7 @@ pub(super) fn pill(busy: Busy, now_ms: i64) -> (Dot, String) {
                 format!("waiting {} s", parts::secs_until(at, now_ms))
             }),
         ),
+        Busy::Helpers(helpers) => (Dot::Running, crate::chat::side::works(helpers.work)),
         Busy::Running { since_ms } => (
             Dot::Running,
             format!(
