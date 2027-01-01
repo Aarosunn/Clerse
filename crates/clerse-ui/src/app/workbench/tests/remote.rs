@@ -1,10 +1,13 @@
 use super::composer::open_empty;
 use super::side::{open_answered, settle};
+use super::slash_wipe::above_the_box;
 use super::tips::hover_shows;
 use super::unsent::select;
 use super::*;
-use crate::chat::slash::SuggestBody;
-use clerse_protocol::{ChatRemoteControl, ErrorCode, Node, NodeStatus, RemoteControl, RpcError};
+use crate::chat::slash::{SEND_FIRST, SuggestBody};
+use clerse_protocol::{
+    ChatRemoteControl, ErrorCode, Node, NodeStatus, PermissionMode, RemoteControl, RpcError,
+};
 use clerse_theme::components::{RemoteLook, SuggestKind};
 
 const LINK: &str = "https://claude.ai/code/session_01AbCdEfGhIjKlMnOpQrStUv";
@@ -303,6 +306,48 @@ fn a_chat_that_went_on_with_codex_can_still_be_switched_off(cx: &mut TestAppCont
     assert!(!shows(cx, "remote-1"));
 }
 
+fn picks_claude(wb: &Entity<Workbench>, cx: &mut VisualTestContext, line: WinId) {
+    let options = clerse_protocol::TurnOptions {
+        account_id: Some(1),
+        ..Default::default()
+    };
+    wb.update(cx, |t, _| t.controls.pick_again(line, options));
+    settle(wb, cx);
+}
+
+#[gpui::test]
+fn after_codex_the_command_says_that_claude_needs_a_message_first(cx: &mut TestAppContext) {
+    for typed in ["/remote-control", "/rc"] {
+        for (win, tip) in [(1, 2), (3, 4)] {
+            let (wb, cx) = open_chat(cx);
+            select(&wb, cx, tip);
+            account_of(&wb, cx, (win, win as WinId, CODEX));
+            picks_claude(&wb, cx, win as WinId);
+            turns(&wb, cx);
+            type_and_enter(cx, typed);
+            settle(&wb, cx);
+            let of = format!("{typed} in {win}");
+            assert_eq!(above_the_box(&wb, cx).as_deref(), Some(SEND_FIRST), "{of}");
+            assert_eq!(box_text(&wb, cx), typed, "{of}");
+            assert_eq!(popup(&wb, cx), None, "{of}");
+            assert!(!shows(cx, "remote-popup"), "{of}");
+            assert_eq!(turns(&wb, cx), [], "{of}");
+        }
+    }
+}
+
+#[gpui::test]
+fn after_codex_the_command_still_opens_the_popup_of_a_chat_that_is_on(cx: &mut TestAppContext) {
+    let (wb, cx) = open_chat(cx);
+    told(&wb, cx, 1, connected());
+    account_of(&wb, cx, (1, 1, CODEX));
+    picks_claude(&wb, cx, 1);
+    type_and_enter(cx, "/rc");
+    settle(&wb, cx);
+    assert_eq!(popup(&wb, cx), Some(1));
+    assert_eq!(above_the_box(&wb, cx), None);
+}
+
 #[gpui::test]
 fn the_whole_link_is_copied_and_the_button_says_so_for_a_while(cx: &mut TestAppContext) {
     let (wb, cx) = open_chat(cx);
@@ -392,6 +437,27 @@ fn a_message_in_the_chat_takes_back_that_it_could_not_be_switched_on(cx: &mut Te
     refuse_switch(&wb, cx, false);
     message(&wb, cx, 9, 8);
     assert!(says_refused(&wb, cx), "it is still on");
+}
+
+#[gpui::test]
+fn another_mode_takes_back_that_it_could_not_be_switched_on(cx: &mut TestAppContext) {
+    let (wb, cx) = open_chat(cx);
+    click_on(cx, "remote-1");
+    settle(&wb, cx);
+    let in_mode = |cx: &mut VisualTestContext, node_id, mode| {
+        let told = Event::ChatModeUpdated {
+            node_id,
+            mode,
+            bypass_cli: None,
+        };
+        incoming(&wb, cx, Incoming::msg(ServerMsg::event(told)));
+    };
+    in_mode(cx, 1, PermissionMode::Bypass);
+    refuse_switch(&wb, cx, true);
+    in_mode(cx, 3, PermissionMode::Bypass);
+    assert!(says_refused(&wb, cx), "that is the branch");
+    in_mode(cx, 1, PermissionMode::Auto);
+    assert!(!says_refused(&wb, cx));
 }
 
 #[gpui::test]

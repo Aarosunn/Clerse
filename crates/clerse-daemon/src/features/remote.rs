@@ -19,6 +19,8 @@ use tokio::time::timeout;
 const ENDS_WITHIN: Duration = Duration::from_secs(5);
 const REPLACED: &str = "The chat went on in another process, and remote control ended.";
 const NO_PROCESS: &str = "Send a message first: Claude Code is not running in this chat.";
+const OLD_MODE: &str = "Claude Code still runs in the old permission mode. Remote control works \
+                        after your next message.";
 const NOT_CLAUDE: &str = "Remote control is Claude Code's own: only a chat with Claude has it.";
 pub(crate) const PHONE_IS_LEFT: &str =
     "A message from your phone got no answer: its chat had ended or could not go on.";
@@ -195,10 +197,12 @@ pub(crate) fn switch_on(app: &App, node_id: NodeId) -> Result<ChatRemoteControl,
     if accounts::row(app, last.account_id)?.driver != Driver::Claude {
         return Err(bad_request(NOT_CLAUDE));
     }
-    let goes_on = |a: &Attended| !a.remote.has_ended() && !app.live.ends_once_it_rests(&a.remote);
-    let its = of_window(app, head).filter(goes_on);
+    let its = of_window(app, head).filter(|a| !a.remote.has_ended());
     let its = its.ok_or_else(|| bad_request(NO_PROCESS))?;
     if !is_in_the_windows_mode(app, &its, head)? {
+        return Err(bad_request(OLD_MODE));
+    }
+    if app.live.ends_once_it_rests(&its.remote) {
         return Err(bad_request(NO_PROCESS));
     }
     its.remote.switch_on();
