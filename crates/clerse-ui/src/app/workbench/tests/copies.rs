@@ -1,6 +1,7 @@
 use super::*;
 use clerse_protocol::{
-    ChatRepos, CopyChat, CopyFile, CopyFiles, FolderCopy, Node, ProjectCopies, Repo, ToolCall,
+    ChatInbox, ChatMessage, ChatRepos, CopyChat, CopyFile, CopyFiles, FolderCopy, MessageState,
+    Node, ProjectCopies, Repo, ToolCall, Writer, WrittenBy,
 };
 
 const PILL: &str = "copy-pill";
@@ -284,4 +285,61 @@ fn a_chat_that_works_in_the_folder_itself_has_no_pill(cx: &mut TestAppContext) {
         [1, 20].map(|id| t.scene.windows.iter().any(|w| w.id == id && has(w)))
     });
     assert_eq!(pills, [false, true]);
+}
+
+fn waits_in_the_first_chat() -> Event {
+    let by = WrittenBy {
+        writer: Writer::Chat,
+        chat: Some(20),
+        reply: None,
+    };
+    let message = |id| ChatMessage {
+        id,
+        node_id: 1,
+        by,
+        state: MessageState::Waiting,
+        text: "The field is there".into(),
+        attachments: vec![],
+        goes_along: false,
+        created_at: 0,
+        sent_as: None,
+        schedule_id: None,
+    };
+    let inbox = ChatInbox {
+        node_id: 1,
+        project_id: 1,
+        receives: true,
+        paused: None,
+        error: None,
+        in_row: 0,
+        waiting: vec![message(7), message(8)],
+    };
+    Event::ChatInboxUpdated { inbox }
+}
+
+#[gpui::test]
+fn the_list_opens_over_what_waits_and_its_rows_take_the_click(cx: &mut TestAppContext) {
+    let (wb, cx) = canvas(two_chats(), cx);
+    hears(&wb, cx, 1, same_file());
+    let waits = waits_in_the_first_chat();
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(waits)));
+    land_rows(&wb, cx);
+    advance_chats(cx, 1.);
+    all_drawn(cx, &[LINE, "copy-pill: fix-timeout", "waits-from-7"]);
+
+    click_on(cx, "copy-pill: fix-timeout");
+    opened(cx);
+    let list = cx.debug_bounds("copies-popup").unwrap();
+    let waits = cx.debug_bounds("waits-text-8").unwrap();
+    assert!(list.intersects(&waits), "both are at the same place");
+    sent(&wb, cx);
+    click_on(cx, "copy-chat: Settings page");
+    opened(cx);
+    assert!(!drawn(cx, POPUP));
+    assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(20));
+    let calls = goes_out(&wb, cx);
+    let to_messages = calls
+        .iter()
+        .any(|c| matches!(c, Call::MessageDelete { .. }));
+    assert!(!to_messages, "{calls:?}");
 }

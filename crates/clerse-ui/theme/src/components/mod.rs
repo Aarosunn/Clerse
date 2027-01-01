@@ -75,6 +75,7 @@ mod tooltip;
 mod trail;
 mod views_list;
 mod views_window;
+mod waits;
 mod whole_text;
 mod window;
 mod window_head;
@@ -151,6 +152,7 @@ pub use tooltip::*;
 pub use trail::*;
 pub use views_list::*;
 pub use views_window::*;
+pub use waits::*;
 pub use window::*;
 pub use window_head::TextShown;
 

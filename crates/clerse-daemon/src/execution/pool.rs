@@ -17,7 +17,7 @@ use crate::features::accounts::Cli;
 use crate::features::agents::TurnAgents;
 use crate::features::remote::PHONE_IS_LEFT;
 use crate::features::shells::{Busy, Running};
-use crate::features::{chat, commands, mode, reports, session_line, usage};
+use crate::features::{agent_tools, chat, commands, mode, reports, session_line, usage};
 use clerse_protocol::{
     AgentStatus, EndReason, ErrorCode, Event, NodeId, PermissionMode, ProjectId, RemoteControl,
     RpcError,
@@ -778,6 +778,8 @@ async fn watch(
                 Ok(DriverEvent::Ask(ask)) if ends_by.is_some() && ask.agent.is_none() => {}
                 Ok(DriverEvent::Ask(mut ask)) => {
                     paths::look(&app.looking, &mut ask, whose.setup.cwd());
+                    let tool = agent_tools::acting(&ask.tool);
+                    agent_tools::says_nothing_is_done(&mut ask, tool);
                     if let Some(tool) = &ask.tool_id {
                         agents.ask_tool(&app, tool);
                     }

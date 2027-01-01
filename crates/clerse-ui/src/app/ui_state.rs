@@ -20,12 +20,15 @@ pub const ATTACH: [(&str, &str); 4] = [
     ("New note", "in a View"),
     ("btw", "a side question"),
 ];
+const FROM_CHATS: &str = "Messages from other chats";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttachRow {
     File,
     Image,
     Note,
     SideQuestion,
+    FromChats,
 }
 const ATTACH_ROWS: [AttachRow; 4] = [
     AttachRow::File,
@@ -86,7 +89,11 @@ pub struct Row {
     pub hint: Option<&'static str>,
     pub selected: bool,
     pub disabled: bool,
+    pub apart: bool,
+    pub switched: Option<bool>,
 }
+
+pub type Receives = Option<bool>;
 
 pub type Pick = (WinId, TurnOptions, Option<NodeId>);
 
@@ -133,13 +140,7 @@ pub struct Controls {
     cache_reset: HashSet<WinId>,
     bypass_off: HashSet<WinId>,
     pub chips: Vec<FileChip>,
-}
-
-fn len(m: Menu) -> usize {
-    match m {
-        Menu::Attach => ATTACH.len(),
-        Menu::Model | Menu::Context | Menu::Folders | Menu::Copies => 1,
-    }
+    pub receives: Option<Receives>,
 }
 
 impl Controls {
@@ -165,7 +166,7 @@ impl Controls {
                 Some((Menu::Model, w)) => self.picker_step(w, a),
                 Some((m, _)) => match a {
                     UiAction::Move(d) => {
-                        let last = len(m) as i32 - 1;
+                        let last = self.len(m) as i32 - 1;
                         let at = match self.cursor {
                             Some(i) => i as i32 + d,
                             None if d < 0 => last,
@@ -181,8 +182,16 @@ impl Controls {
         }
     }
 
+    fn len(&self, m: Menu) -> usize {
+        match m {
+            Menu::Attach => ATTACH.len() + usize::from(self.receives.is_some()),
+            Menu::Model | Menu::Context | Menu::Folders | Menu::Copies => 1,
+        }
+    }
+
     fn close(&mut self) {
         self.open = None;
+        self.receives = None;
         self.picker = None;
     }
 
@@ -233,7 +242,8 @@ impl Controls {
             UiAction::Choose => self.cursor?,
             _ => return None,
         };
-        ATTACH_ROWS.get(i).copied()
+        let from_chats = self.receives.flatten().map(|_| AttachRow::FromChats);
+        (ATTACH_ROWS.iter().copied().chain(from_chats)).nth(i)
     }
 
     pub fn change_picks(&mut self, there: Picks) -> Picks {
@@ -476,7 +486,7 @@ impl Controls {
             Menu::Attach => (ATTACH.iter().zip(ATTACH_ROWS))
                 .map(|(&(label, note), row)| {
                     let lack = match row {
-                        AttachRow::File | AttachRow::Note => None,
+                        AttachRow::File | AttachRow::Note | AttachRow::FromChats => None,
                         AttachRow::Image => Some((self.now(win, own).account, Lack::Images)),
                         AttachRow::SideQuestion => Some((own.account, Lack::Asides)),
                     };
@@ -487,8 +497,18 @@ impl Controls {
                         hint: Some(lack.and_then(|(a, _)| driver(a)).map_or(note, not_with)),
                         selected: false,
                         disabled: lack.is_some(),
+                        apart: false,
+                        switched: None,
                     }
                 })
+                .chain(self.receives.map(|receives| Row {
+                    label: FROM_CHATS,
+                    hint: receives.map(|on| if on { "on" } else { "off" }),
+                    selected: false,
+                    disabled: receives.is_none(),
+                    apart: true,
+                    switched: receives,
+                }))
                 .collect(),
         };
         Some((m, rows, self.cursor))

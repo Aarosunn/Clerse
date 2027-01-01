@@ -280,7 +280,8 @@ fn composer_clicks_send_like_enter_and_ui_only_ones_send_nothing(cx: &mut TestAp
     click_on(cx, "composer-attach");
     click_on(cx, "popover-row-3");
     cx.simulate_keystrokes("escape");
-    assert!(sent(&wb, cx).is_empty(), "the popovers sent nothing");
+    let asks = [Call::MessageInbox { node_id: 1 }];
+    assert_eq!(sent(&wb, cx), asks, "the popovers only ask");
     let win = wb.read_with(cx, |t, _| t.composer_win.unwrap());
     assert_eq!(
         wb.read_with(cx, |t, _| model_label(t, win, "x")),
@@ -1016,12 +1017,15 @@ fn the_attach_menu_arms_a_side_question_that_goes_out_as_aside_ask(cx: &mut Test
     cx.simulate_keystrokes("enter");
     assert_eq!(
         sent(&wb, cx),
-        vec![Call::AsideAsk {
-            node_id: 2,
-            prompt: "why?".into(),
-            view_id: None,
-            formula: None,
-        }]
+        vec![
+            Call::MessageInbox { node_id: 1 },
+            Call::AsideAsk {
+                node_id: 2,
+                prompt: "why?".into(),
+                view_id: None,
+                formula: None,
+            }
+        ]
     );
 }
 
@@ -1037,13 +1041,15 @@ fn the_plus_menu_has_four_rows_new_note_is_linked_and_btw_opens_the_panel(cx: &m
         "popover-row-1",
         "popover-row-2",
         "popover-row-3",
+        "popover-row-4",
     ] {
         assert!(cx.debug_bounds(row).is_some(), "{row}");
     }
-    assert!(cx.debug_bounds("popover-row-4").is_none());
+    assert!(cx.debug_bounds("popover-row-5").is_none());
     click_on(cx, "popover-row-2");
     let calls = sent(&wb, cx);
     let [
+        Call::MessageInbox { node_id: 1 },
         Call::ViewCreate {
             node_id: Some(2),
             linked_id: Some(1),

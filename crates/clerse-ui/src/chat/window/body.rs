@@ -4,6 +4,9 @@ const FIRST_PROMPT_TYPE: f32 = 27.;
 const FIRST_PROMPT_GAP: f32 = 16.;
 const FIRST_PROMPT_BELOW: f32 = 26.;
 const HELLO_RISE: f32 = 6.;
+const LIST_KEEPS: f32 = 120.;
+const LIST_KEEPS_FOR_A_CARD: f32 = 320.;
+const WAITS_GIVE_WAY: f32 = 1000.;
 
 fn first_prompt(mark: gpui::AnyElement, since_clear: Option<f32>) -> gpui::Div {
     let e = since_clear.map_or(1., |ms| clerse_theme::motion::CLEAR_HELLO_IN.at(ms));
@@ -136,17 +139,7 @@ impl ThreadWindow {
             }),
         };
         let on = self.on_event.clone();
-        let w = self.rect().w / self.win.scale;
-        let in_thread = match self.expanded {
-            Some(_) => full_composer_width(self.body_width()),
-            None => composer_width(w),
-        };
-        let composer_w = if new_chat {
-            let (e, to) = (self.box_glide(), empty_composer_width(w));
-            in_thread + (to - in_thread) * e
-        } else {
-            in_thread
-        };
+        let composer_w = self.composer_w(new_chat);
         let composer = full_composer(
             slot,
             state,
@@ -192,6 +185,19 @@ impl ThreadWindow {
             .justify_center()
             .child(div().w(u(composer_w)).min_w_0().child(composer));
         Some(self.glide(el, new_chat))
+    }
+
+    fn composer_w(&self, new_chat: bool) -> f32 {
+        let w = self.rect().w / self.win.scale;
+        let in_thread = match self.expanded {
+            Some(_) => full_composer_width(self.body_width()),
+            None => composer_width(w),
+        };
+        if !new_chat {
+            return in_thread;
+        }
+        let (e, to) = (self.box_glide(), empty_composer_width(w));
+        in_thread + (to - in_thread) * e
     }
 
     pub(super) fn box_glide(&self) -> f32 {
@@ -279,6 +285,14 @@ impl ThreadWindow {
         let messages = self.rows_are(Rows::Messages);
         let new_chat = full && asks_first(&self.win);
         let (foot, below) = self.foot(composer, new_chat, full);
+        let waits = full
+            .then(|| self.waits(self.composer_w(new_chat)))
+            .flatten();
+        let waits = waits.map(|w| {
+            let mut w = w.self_center();
+            w.style().flex_shrink = Some(WAITS_GIVE_WAY);
+            w
+        });
         if new_chat {
             return div()
                 .relative()
@@ -289,10 +303,17 @@ impl ThreadWindow {
                 .pb(u(self.rect().h / self.win.scale * 0.05))
                 .child(self.body_probe())
                 .child(first_prompt(self.idle_mark(), self.since_clear(self.now)).flex_none())
+                .children(waits)
                 .children(foot)
                 .into_any_element();
         }
         let column = (full && messages).then(|| self.reading().column);
+        let asks = items.iter().any(is_card);
+        let keeps = if asks {
+            LIST_KEEPS_FOR_A_CARD
+        } else {
+            LIST_KEEPS
+        };
         div()
             .size_full()
             .flex()
@@ -305,6 +326,7 @@ impl ThreadWindow {
                     .relative()
                     .flex_1()
                     .min_h_0()
+                    .when(waits.is_some(), |d| d.flex_basis(u(keeps)))
                     .when(full, |d| d.mb(u(-COMPOSER_TAB_H)))
                     .child(self.thread_list(items, full, column).size_full())
                     .when(messages, |d| d.child(ui::list_fade(self.fill())))
@@ -315,6 +337,7 @@ impl ThreadWindow {
                     .children(full.then(|| self.plan_overlay(items)).flatten())
                     .children(self.cover_leaving()),
             )
+            .children(waits)
             .children(foot)
             .into_any_element()
     }
