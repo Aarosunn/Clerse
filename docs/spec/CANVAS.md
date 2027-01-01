@@ -80,6 +80,7 @@ One pure function in the app, `stand_as_a_plus` in `canvas/layout.rs`: places, s
 - While it is on, all chats stay in view: when the window gets another size, when a chat comes or leaves, and when another window swaps two. It ends when the user moves or zooms the view, or chooses or makes a chat, and when a permission request takes the view to another chat, as it does without "See all" **[C]**.
 - The second click brings back the chat that was selected, with the zoom and the part of it that was in view. A click on a large name keeps the zoom from before "See all", and so does one after a move by hand.
 - The large names fade in between 40 % and 30 % and the text of the chat fades out **[C]**. They are as large on the screen at every zoom. Only whole numbered chats have them. A press on one reaches nothing in the chat; the wheel over it still moves the view, and a dropped file goes to that chat.
+- A key answers no permission card whose text has begun to fade: the first press ends "See all" and goes to the chat, and only the next one answers.
 - "See all" and its view are not stored: a window opens where it was before **[C]**.
 
 ## Traps

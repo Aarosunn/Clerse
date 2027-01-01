@@ -9,7 +9,7 @@ use gpui::{
     px,
 };
 
-use crate::canvas::camera::{ALL_ZOOM_MIN, ZOOM_MAX, names_shown, zoom_by_hand};
+use crate::canvas::camera::{ALL_ZOOM_MIN, ZOOM_MAX, zoom_by_hand};
 use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, Scene, Section, SectionId, WinId};
 use crate::chat::stream::Lit;
@@ -430,11 +430,6 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
         beside,
     } = world;
     let visible = camera.visible(screen);
-    let text_shown = 1. - names_shown(camera.zoom);
-    let named = |s: &Section| {
-        let chat = s.tiled.as_ref().map(|t| t.chat);
-        text_shown < 1. && scene.numbers.iter().any(|n| Some(n.id) == chat)
-    };
     let lifted = |id: WinId| (hand.iter()).any(|h| h.windows.iter().any(|(w, _)| *w == id));
     let lifted_views = |v: &crate::canvas::views_window::ViewsWin| {
         (hand.iter()).any(|h| {
@@ -491,7 +486,7 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
                 let rect = frames.get(&s.id).copied().unwrap_or(s.rect);
                 let chat = t.chat;
                 let accent = !dim(s.id);
-                let text = if named(s) { text_shown } else { 1. };
+                let text = scene.text_shown(Some(s.id), camera.zoom);
                 at(rect)
                     .debug_selector(move || crate::app::ui_map::section_mark(chat))
                     .opacity(stage * fades.get(&s.id).copied().unwrap_or(1.))
@@ -628,10 +623,6 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
         })
         .collect();
     let section_of = |id: WinId| scene.windows.iter().find(|w| w.id == id)?.section;
-    let far: Vec<_> = (scene.sections.iter())
-        .filter(|s| named(s))
-        .map(|s| Some(s.id))
-        .collect();
     let is_behind = |id: WinId| {
         let own = section_of(id).or(loose.get(&id).copied());
         front.is_some() && own.is_some() && own != front
@@ -643,9 +634,7 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
             .filter_map(|(id, r)| {
                 windows.get(id).map(|e| {
                     let mut look = look.get(id).copied().unwrap_or_default();
-                    if far.contains(&section_of(*id)) {
-                        look.opacity *= text_shown;
-                    }
+                    look.opacity *= scene.text_shown(section_of(*id), camera.zoom);
                     drawn_window(*r, look, e)
                 })
             })
