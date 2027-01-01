@@ -68,12 +68,13 @@ impl Workbench {
         else {
             return;
         };
-        let Some(l) = self.live_ref() else { return };
-        let of = match l.title_key.get(&win) {
-            Some(TitleKey::Chat(head) | TitleKey::Branch(head)) => l.model.made(*head),
+        let live = self.live_ref();
+        let of = live.and_then(|l| match l.title_key.get(&win)? {
+            TitleKey::Chat(head) | TitleKey::Branch(head) => l.model.made(*head),
             _ => None,
-        };
-        let typed_on = of.and_then(|(_, head)| l.model.description_confirmed(head.id));
+        });
+        let typed_on =
+            (live.zip(of)).and_then(|(l, (_, head))| l.model.description_confirmed(head.id));
         let editor = cx.new(|cx| NoteEditor::field(&text, about_field(), window, cx));
         let _sub = cx.subscribe_in(&editor, window, |t, _, ev: &NoteEvent, w, cx| match ev {
             NoteEvent::Submitted | NoteEvent::Blurred => t.finish_about_edit(AboutEnd::Save, w, cx),
