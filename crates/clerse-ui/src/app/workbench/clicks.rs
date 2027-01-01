@@ -880,7 +880,7 @@ impl Workbench {
             }
             _ => (l.node_of_item.get(&(win, item)))
                 .and_then(|id| l.model.message(*id))
-                .map(|n| n.content.text.clone()),
+                .map(|n| super::versions::reply_text(n, &l.ui.reply_show_orig)),
         };
         let Some(text) = text else {
             return;
