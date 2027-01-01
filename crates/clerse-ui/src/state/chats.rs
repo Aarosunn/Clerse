@@ -30,6 +30,17 @@ impl Model {
         redo
     }
 
+    pub(crate) fn push_view_step(
+        &mut self,
+        view: &clerse_protocol::View,
+        label: &str,
+        undo: Vec<Call>,
+        redo: Vec<Call>,
+    ) {
+        let entry = Entry::new(label, undo, redo);
+        (self.undo).push_doing(Surface::Canvas(view.project_id), entry, &[]);
+    }
+
     pub fn act_local(&mut self, label: &str, l: crate::undo::Local) {
         if let Some(s) = self.surface() {
             self.undo.push(s, Entry::local(label, l));
@@ -374,7 +385,8 @@ impl Model {
             hidden: Some(hidden),
             display_text: None,
         };
-        let _ = self.act(
+        self.push_view_step(
+            view,
             "move a reply into a note View",
             vec![hidden(false), Call::ViewDelete { view_id: view.id }],
             vec![Call::ViewRestore { view_id: view.id }, hidden(true)],
@@ -394,7 +406,8 @@ impl Model {
         if !empty {
             return;
         }
-        let _ = self.act(
+        self.push_view_step(
+            view,
             &format!("new {}", item.title),
             vec![Call::ViewDelete { view_id: view.id }],
             vec![Call::ViewRestore { view_id: view.id }],
