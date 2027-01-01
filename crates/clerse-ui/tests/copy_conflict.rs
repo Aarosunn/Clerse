@@ -121,7 +121,11 @@ fn note_of_a_conflict_in(files: &[&str]) -> Note {
     assert!(matches!(reads[..], [Call::CopyDiff { .. }]), "{reads:?}");
     send(&mut c, &mut m, reads);
     let card = m.views[0].id;
-    let merges = m.add_copy(card);
+    let looks = m.add_copy(card);
+    assert!(matches!(looks[..], [Call::CopyDiff { .. }]), "{looks:?}");
+    send(&mut c, &mut m, looks);
+    assert_eq!(m.copies_going_in(), [copy_path.as_str()]);
+    let merges = m.merge_copy(&copy_path, None);
     assert!(matches!(merges[..], [Call::CopyMerge { .. }]), "{merges:?}");
     send(&mut c, &mut m, merges);
     let card = m.copy_card(&copy_path).expect("the card stays");

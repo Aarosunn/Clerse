@@ -11,6 +11,10 @@ const GONE_UNSEEN: &str = "The connection was lost, and the copy is gone now. \
 const STILL_THERE: &str = "The connection was lost. Nothing was added yet.";
 const ADDED_UNSEEN: &str = "The connection was lost, but the changes are in your project. \
                             The copy is still there.";
+const NEWER: &str = "New changes came in. Look again, then add them.";
+const CHANGED: &str = "Something changed since you looked. \
+                       Nothing was added: look again, then add it.";
+const UNKNOWN: &str = "Nothing was added. Nobody can say whether everything is committed.";
 const KEPT: &str = "The copy is still there";
 const NOT_DELETED: &str = "Deleting the copy failed";
 
@@ -35,24 +39,40 @@ fn why_not(held: HeldBack, named: &Named) -> WhyNot {
     WhyNot::Says(says.into())
 }
 
-fn says(card: &CopyCard) -> CopySays {
+fn deletes(card: &CopyCard) -> CopySays {
     let shown = card.shown.as_ref();
-    match &card.note {
-        Some(Note::Newer) => {
-            CopySays::Words("New changes came in. Look again, then add them.".into())
-        }
-        Some(Note::Refused(why) | Note::Outdated(why)) => CopySays::Words(plain_line(why).into()),
-        Some(Note::Lost { .. }) => CopySays::Words(STILL_THERE.into()),
-        Some(Note::ChangedOnBothSides(files)) => {
+    CopySays::Deletes {
+        ignored: shown.map_or_else(|| [].into(), |shown| shown.ignored.clone()),
+        all_known: shown.is_none_or(|shown| shown.all_ignored_known),
+    }
+}
+
+fn says_of_note(card: &CopyCard, note: &Note) -> CopySays {
+    let shown = card.shown.as_ref();
+    match note {
+        Note::Newer => CopySays::Words(NEWER.into()),
+        Note::Changed => CopySays::Words(CHANGED.into()),
+        Note::UnknownIfCommitted => CopySays::Words(UNKNOWN.into()),
+        Note::NotRead(why) => CopySays::Words(
+            format!(
+                "Nothing was added. The copy could not be read: {}",
+                plain_line(why)
+            )
+            .into(),
+        ),
+        Note::Refused(why) | Note::Outdated(why) => CopySays::Words(plain_line(why).into()),
+        Note::Lost { .. } | Note::LostBefore => CopySays::Words(STILL_THERE.into()),
+        Note::ChangedOnBothSides(files) => {
             let all = shown.map_or(&[][..], |shown| &shown.files.files);
             let named = |at: &usize| Some((*at, all.get(*at)?.path.clone()));
             CopySays::ChangedOnBothSides(files.iter().filter_map(named).collect())
         }
-        None => CopySays::Deletes {
-            ignored: shown.map_or_else(|| [].into(), |shown| shown.ignored.clone()),
-            all_known: shown.is_none_or(|shown| shown.all_ignored_known),
-        },
     }
+}
+
+fn says(card: &CopyCard) -> Vec<CopySays> {
+    let note = card.note.as_ref().map(|note| says_of_note(card, note));
+    note.into_iter().chain([deletes(card)]).collect()
 }
 
 fn foot(card: &CopyCard, stands: CopyStands, is_there: bool, named: &Named) -> CopyFoot {
@@ -72,6 +92,7 @@ fn foot(card: &CopyCard, stands: CopyStands, is_there: bool, named: &Named) -> C
         CopyStands::HeldBack(why) => {
             CopyFoot::Off(why.into_iter().map(|held| why_not(held, named)).collect())
         }
+        CopyStands::LooksAgain => CopyFoot::LooksAgain(says(card)),
         CopyStands::Ready => CopyFoot::Ready(says(card)),
     }
 }

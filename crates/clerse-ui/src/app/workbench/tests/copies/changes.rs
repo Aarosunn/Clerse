@@ -240,7 +240,15 @@ fn while_a_chat_works_there_or_something_is_uncommitted_it_cannot_be_pressed(
         all_drawn(cx, &[OFF, why]);
         assert!(!drawn(cx, ADD));
         click_on(cx, OFF);
-        assert!(merges(&goes_out(&wb, cx)).is_empty(), "{why}");
+        let calls = goes_out(&wb, cx);
+        assert!(merges(&calls).is_empty(), "{why}");
+        if calls.contains(&read()) {
+            let dirty = CopyDiff {
+                uncommitted: Some(true),
+                ..seen()
+            };
+            answer(&wb, cx, &read(), Ok(json!(dirty)));
+        }
     }
     hears(&wb, cx, 9, two_copies());
     assert!(

@@ -31,7 +31,8 @@ pub enum CopyFoot {
     },
     Gone(SharedString),
     Off(Vec<WhyNot>),
-    Ready(CopySays),
+    LooksAgain(Vec<CopySays>),
+    Ready(Vec<CopySays>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -216,6 +217,16 @@ fn line(says: &CopySays, on: &CopyFootHandler) -> Div {
         .children(drawn)
 }
 
+fn lines(says: &[CopySays], on: &CopyFootHandler) -> Div {
+    div()
+        .flex_grow(1.)
+        .min_w_0()
+        .max_w_full()
+        .flex()
+        .flex_col()
+        .children(says.iter().map(|says| div().w_full().child(line(says, on))))
+}
+
 fn why_not(why: &[WhyNot]) -> Div {
     let says = |why: &WhyNot| match why {
         WhyNot::WorksHere(name) => format!("{name} works here"),
@@ -390,10 +401,10 @@ impl RenderOnce for Foot {
                 let line = div().debug_selector(|| named).whitespace_normal();
                 line.child(words.clone())
             }
-            CopyFoot::Adding | CopyFoot::Off(_) | CopyFoot::Ready(_) => {
+            CopyFoot::Adding | CopyFoot::Off(_) | CopyFoot::LooksAgain(_) | CopyFoot::Ready(_) => {
                 let words = match &foot {
                     CopyFoot::Off(why) => Some(why_not(why)),
-                    CopyFoot::Ready(says) => Some(line(says, &on)),
+                    CopyFoot::LooksAgain(says) | CopyFoot::Ready(says) => Some(lines(says, &on)),
                     _ => None,
                 };
                 div()

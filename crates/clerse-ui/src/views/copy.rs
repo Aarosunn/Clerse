@@ -12,8 +12,11 @@ use crate::viewer::copy_folder::branch_of_main_folder;
 impl Live {
     pub(crate) fn ask_for_copies(&mut self) {
         if !self.model.open_copy_cards().is_empty() {
-            let ask = self.model.copies_request();
-            self.send_all(ask.into_iter().collect());
+            self.model.look_at_copies_again();
+            let mut calls = self.model.copies_to_read();
+            calls.extend(self.model.copies_request());
+            self.send_all(calls);
+            self.dirty = true;
         }
     }
 }
@@ -37,11 +40,34 @@ impl Workbench {
         cx.notify();
     }
 
-    pub(crate) fn read_open_copies(&mut self) {
-        if let Some(l) = self.live_mut() {
-            let calls = l.model.copies_to_read();
-            l.send_all(calls);
+    pub(crate) fn read_open_copies(&mut self, cx: &mut Context<Self>) {
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        let calls = l.model.copies_to_read();
+        l.send_all(calls);
+        for path in l.model.copies_going_in() {
+            Self::merge_where_it_goes(path, cx);
         }
+    }
+
+    fn merge_where_it_goes(path: String, cx: &mut Context<Self>) {
+        let of = path.clone();
+        let look = cx
+            .background_executor()
+            .spawn(async move { branch_of_main_folder(Path::new(&of)) });
+        let merge = async move |t: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
+            let into = look.await;
+            t.update(cx, |t, cx| {
+                let Some(l) = t.live_mut() else { return };
+                let calls = l.model.merge_copy(&path, into);
+                l.send_all(calls);
+                l.dirty = true;
+                cx.notify();
+            })
+            .ok();
+        };
+        cx.spawn(merge).detach();
     }
 
     pub(crate) fn look_where_copies_go(&mut self, cx: &mut Context<Self>) {
