@@ -1,4 +1,5 @@
 use crate::harness::*;
+use crate::new_chats::NOT_BY_A_SUBAGENT;
 use crate::own_turns;
 use crate::repos::{folders, named};
 use crate::sessions::fake_pids;
@@ -711,6 +712,95 @@ async fn a_codex_card_that_opens_a_chat_shows_no_json_and_no_tool_name() {
             "outcome": { "starts": { "folder": folder, "account": account } } });
         let sent = serde_json::to_value(&asked).unwrap();
         assert_eq!(sent["opens"], opens, "{case}");
+    }
+}
+
+#[tokio::test]
+async fn the_card_of_a_codex_subagents_call_says_that_it_does_nothing() {
+    let text = json!({ "text": "Look at the drawings" });
+    let agent = json!({ "name": "Count", "task": "How many files?" });
+    let none = json!({});
+    for (tool, input, form, warns) in [
+        ("open_chat", &text, "words", true),
+        ("send_message", &text, "name", true),
+        ("branch_chat", &text, "name", true),
+        ("spawn_agent", &agent, "words", true),
+        ("agent_result", &none, "words", false),
+        ("list_chats", &none, "name", false),
+        ("open_chat", &text, "question", true),
+        ("send_message", &text, "question", true),
+        ("read_chat", &none, "question", false),
+    ] {
+        let mut all = recorded("subagent-question", 0..=20);
+        let of = all[20]["msg"]["params"].clone();
+        all[20] = calls_ours(tool, input)[CALLS].clone();
+        for id in ["threadId", "turnId"] {
+            all[20]["msg"]["params"][id] = of[id].clone();
+        }
+        let message = match form {
+            "name" => "May it?".to_owned(),
+            _ => format!("Allow clerse to run tool \"{tool}\"?"),
+        };
+        let mut meta = json!({ "codex_approval_kind": "mcp_tool_call" });
+        if form == "name" {
+            meta["tool_name"] = json!(tool);
+        }
+        let asks = json!({ "threadId": of["threadId"], "turnId": of["turnId"],
+            "serverName": "clerse", "mode": "form", "message": message,
+            "requestedSchema": { "type": "object", "properties": {} }, "_meta": meta });
+        let question = json!({ "threadId": of["threadId"], "turnId": of["turnId"],
+            "itemId": "ask-1", "questions": [{ "id": "mcp_tool_call_approval_call-1",
+                "header": "Approve", "question": message,
+                "options": [{ "label": "Allow", "description": "" }] }] });
+        let (method, asks) = match form {
+            "question" => ("item/tool/requestUserInput", question),
+            _ => ("mcpServer/elicitation/request", asks),
+        };
+        all.push(json!({ "dir": "recv", "msg": {
+            "id": 77, "method": method, "params": asks } }));
+        all.push(json!({ "dir": "send", "msg": {
+            "id": 77, "result": { "action": "accept", "content": {}, "_meta": null } } }));
+        let mut over = recorded("subagent-question", 54..=54).remove(0);
+        over["msg"]["params"]["turn"]["status"] = json!("interrupted");
+        let ids = json!({ "threadId": over["msg"]["params"]["threadId"],
+            "turnId": over["msg"]["params"]["turn"]["id"] });
+        all.push(json!({ "dir": "send", "msg": {
+            "id": 78, "method": "turn/interrupt", "params": ids } }));
+        all.push(json!({ "dir": "recv", "msg": { "id": 78, "result": {} } }));
+        all.push(over);
+        let mut chat = chat(&all).await;
+        chat.start().await;
+        let card = chat.c.control_request().await;
+        let warning = warns.then(|| NOT_BY_A_SUBAGENT.to_owned());
+        assert_eq!(card.opens, None, "{tool}");
+        if form == "question" {
+            let only_no = "a yes here runs a tool of an MCP server, and Codex does not say with \
+                           what input, so it can only be declined";
+            let details: Vec<_> = [only_no.to_owned()].into_iter().chain(warning).collect();
+            let is = (&card.tool_name[..], card.details, card.allow);
+            assert_eq!(is, ("question", details, Allow::No), "{tool}");
+            continue;
+        }
+        let is = (&card.tool_name[..], card.details, card.allow);
+        let details: Vec<_> = warning.into_iter().collect();
+        assert_eq!(is, ("clerse", details, Allow::Once), "{tool}");
+        assert_eq!(
+            card.input,
+            json!({ "message": message, "meta": meta }),
+            "{tool}"
+        );
+        chat.answer(card.request_id, "allow").await;
+        if warns {
+            let mut mcp = Mcp::serve(&agent_server(&chat.sent("thread/start")[0])).await;
+            let mut call = std::pin::pin!(mcp.call(tool, input.clone()));
+            let early = timeout(Duration::from_secs(1), &mut call).await;
+            assert!(early.is_err(), "it is no call of the chat: {early:?}");
+            chat.c
+                .call("turn.cancel", json!({ "node_id": chat.root }))
+                .await;
+            let why = call.await.unwrap_err();
+            assert!(why.contains("no running reply of this chat made"), "{why}");
+        }
     }
 }
 
