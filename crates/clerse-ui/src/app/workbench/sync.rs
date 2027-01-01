@@ -419,6 +419,7 @@ impl Workbench {
             l.model.followed = None;
         }
         let named = l.model.named.take();
+        let opened_by_user = std::mem::take(&mut l.model.opened_by_user);
         let came = now.map(|(w, _)| w) != was.map(|(w, _)| w)
             && (named.is_none() || named.map(ComesBy::node) != now.and_then(|(_, n)| n));
         self.cursor = d.cursor;
@@ -447,6 +448,9 @@ impl Workbench {
         self.cut_lines
             .extend(cut.map(|from| (from as WinId, until)));
         self.scene = scene;
+        if opened_by_user && let Some(s) = &mut self.see_all {
+            s.chat_opened = true;
+        }
         if way != (0., 0.) {
             self.go_along(way);
         }

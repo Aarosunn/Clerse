@@ -61,6 +61,7 @@ impl Model {
     pub(crate) fn open_node(&mut self, id: NodeId) -> Vec<Call> {
         let from = self.live_selected();
         self.select_named(id);
+        self.opened_by_user = true;
         match self.root_of(id) {
             Some(root) if self.is_off_canvas(id) => {
                 self.opens(root, from);
