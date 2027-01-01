@@ -175,8 +175,11 @@ impl ThreadWindow {
             parts.push(icon);
             w += icon_w;
         }
-        let trail = (!parts.is_empty())
-            .then(|| ui::Trail::new(div().flex().items_center().children(parts), w));
+        let only_icon = parts.len() == 1 && self.icon_after_words(i);
+        let trail = (!parts.is_empty()).then(|| {
+            let parts = div().flex().items_center().children(parts);
+            ui::Trail::new(parts, w).in_lists(only_icon)
+        });
         let md = md.trail(trail);
         if after.tools.is_empty() {
             return md.into_any_element();

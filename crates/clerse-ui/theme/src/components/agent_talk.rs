@@ -124,7 +124,7 @@ pub fn talk_icons(
     div()
         .flex_none()
         .flex()
-        .when(at_the_right, |d| d.flex_row_reverse())
+        .when(at_the_right, gpui::Styled::flex_row_reverse)
         .items_center()
         .gap(u(ICON_BETWEEN))
         .h(u(line_h))
@@ -261,7 +261,7 @@ pub fn talk_head(h: TalkHead, on_bar: OnTalk, on_minus: Option<OnTalk>) -> State
                 .bg(color(h.fill))
                 .child(bar),
         )
-        .when(!h.held, |d| d.cursor_pointer())
+        .when(!h.held, gpui::Styled::cursor_pointer)
         .when(!h.held, |d| d.on_click(move |_, w, cx| on_bar(w, cx)))
         .children(on_minus.map(|on| {
             div()

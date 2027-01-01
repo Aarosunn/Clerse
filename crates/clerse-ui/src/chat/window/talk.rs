@@ -147,6 +147,7 @@ struct Pin {
     row: RowId,
     y: f32,
     until: f64,
+    drawn_at_rest: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -179,6 +180,7 @@ pub(crate) struct Talk {
     drawn: bool,
     now: f64,
     stuck: RefCell<Option<(usize, f32)>>,
+    pub(super) sticky: RefCell<Option<gpui::Div>>,
 }
 
 const PIN_MS: f64 = 300.;
@@ -234,7 +236,7 @@ fn first_line(it: &Item) -> SharedString {
         let mut lines = t.lines().filter(|l| !l.trim().is_empty());
         lines.next().map(str::to_string)
     });
-    let file = || files.first().map(|f| f.name.to_string());
+    let file = || files.first().map(|f| f.name.clone());
     line.or_else(file).unwrap_or_default().into()
 }
 
@@ -338,7 +340,10 @@ impl ThreadWindow {
         }
         self.talk.boxes = boxes;
         self.talk.forget_slide();
-        if self.talk.pin.is_some_and(|p| now >= p.until) {
+        let grows = self.talk.moves.values().any(|m| m.grow.is_some());
+        if let Some(pin) = self.talk.pin.as_mut().filter(|p| now >= p.until && !grows)
+            && std::mem::replace(&mut pin.drawn_at_rest, true)
+        {
             self.talk.pin = None;
             self.follow_if_at_end();
         }
@@ -354,7 +359,7 @@ impl ThreadWindow {
             .map(|(n, rows)| {
                 let key = self.row(rows.start);
                 let is_last = n == last && !items[rows.end..].iter().any(own_message);
-                let wrote = items[rows.clone()]
+                let mut wrote = items[rows.clone()]
                     .iter()
                     .filter(|it| by_chat(it).is_some());
                 let mut from: Vec<Option<NodeId>> = vec![];
@@ -373,7 +378,7 @@ impl ThreadWindow {
                     key,
                     count: wrote.clone().count(),
                     from,
-                    last: wrote.last().map_or_default(first_line),
+                    last: wrote.next_back().map_or_default(first_line),
                     urgent: waits_for_an_answer(&items[rows.clone()], is_last),
                     rows,
                     view: View::Folded,
@@ -907,6 +912,7 @@ impl ThreadWindow {
             row,
             y,
             until: now + PIN_MS,
+            drawn_at_rest: false,
         });
     }
 

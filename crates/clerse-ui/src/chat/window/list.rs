@@ -645,11 +645,13 @@ impl ThreadWindow {
             let jumped = list.jumped.clone();
             redraw_after_jump(self.scroll.clone(), px(at), px(margin), jumped)
         });
+        self.talk
+            .sticky
+            .replace(self.stuck_head(&tops, end, frame, big));
         self.scroll_area(rows, big, list.lead + planned.above)
             .children(beside)
             .children(more)
             .children(recheck)
-            .children(self.stuck_head(&tops, end, frame, big))
     }
 }
 

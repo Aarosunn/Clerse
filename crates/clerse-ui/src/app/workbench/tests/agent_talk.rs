@@ -87,11 +87,13 @@ fn done(wb: &Entity<Workbench>, cx: Cx) {
     advance_chats(cx, 2.);
 }
 
+#[track_caller]
 fn top(cx: Cx, name: &str) -> f32 {
     let at = cx.debug_bounds(sel(name.to_string()));
-    at.unwrap_or_else(|| panic!("{name} is drawn")).top().into()
+    at.expect(name).top().into()
 }
 
+#[track_caller]
 fn stands(cx: Cx, name: &str, was: f32) {
     let is = top(cx, name);
     assert!((is - was).abs() <= 1., "{name}: {was} then {is}");
@@ -282,6 +284,29 @@ fn a_box_opened_by_hand_stays_open_and_its_head_stands_still(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn the_head_stands_still_at_the_end_of_a_long_chat_when_frames_are_rare(cx: &mut TestAppContext) {
+    let (wb, cx) = many(cx, 3);
+    for id in [33, 35, 37] {
+        asks(&wb, cx, id, NOTES, "How far?");
+        answers(&wb, cx, id + 1, &"A long answer. ".repeat(60));
+    }
+    own(&wb, cx, 39, "Go on.");
+    answers(&wb, cx, 40, "I did.");
+    done(&wb, cx);
+    wheel_on(cx, "win-1", -90_000.);
+    advance_chats(cx, 1.);
+    let at = top(cx, "talk-33");
+    click_on(cx, "talk-33");
+    for _ in 0..6 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        draw(cx);
+        stands(cx, "talk-33", at);
+    }
+    assert!(is_there(cx, "msg-1-32"));
+}
+
+#[gpui::test]
 fn folding_keeps_the_head_where_it_is(cx: &mut TestAppContext) {
     let (_, cx) = many(cx, 30);
     press(cx, "talk-3");
@@ -405,6 +430,21 @@ fn the_minus_makes_icons_and_the_plus_brings_the_boxes_back(cx: &mut TestAppCont
     stands(cx, "reply-1-1", above);
     assert!(is_there(cx, "talk-3") && is_there(cx, "talk-11"));
     assert!(!is_there(cx, "msg-1-2"), "they come back folded");
+}
+
+#[gpui::test]
+fn after_a_list_the_icon_stands_behind_its_last_words(cx: &mut TestAppContext) {
+    let (wb, cx) = two_rows(cx);
+    own(&wb, cx, 3, "Where is it?");
+    answers(&wb, cx, 4, "You find it by:\n\n- its name\n- a word");
+    asks(&wb, cx, 5, NOTES, "Is it done?");
+    answers(&wb, cx, 6, "Yes.");
+    done(&wb, cx);
+    let high = |cx: Cx| cx.debug_bounds("reply-1-3").unwrap().size.height;
+    let was = high(cx);
+    minimize(cx, 5);
+    assert!(is_there(cx, "talk-icon-5"));
+    assert_eq!(high(cx), was, "no line of its own");
 }
 
 #[gpui::test]
