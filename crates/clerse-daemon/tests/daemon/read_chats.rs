@@ -565,6 +565,41 @@ async fn the_end_of_a_long_reply_is_read() {
     assert_eq!(page, json!({"chat": chat, "messages": messages}));
 }
 
+#[tokio::test]
+async fn a_text_without_a_place_among_200_calls_is_read() {
+    const SUMMARY: &str = "Only the second step is at fault.";
+    const BEFORE: &str = "I look at each step.";
+    let (mut placed, mut old_rows, mut rows) = (vec![], vec![], String::new());
+    for n in 0..200 {
+        let command = format!("check --step {n} {}", "--again ".repeat(11).trim());
+        rows += &format!("[tool] Bash {command}\n");
+        let call = json!({"id": format!("b{n}"), "name": "Bash", "kind": "command",
+            "input": {"command": command}});
+        old_rows.push(call.clone());
+        placed.push(call);
+        placed[n]["text_offset"] = json!(BEFORE.len());
+    }
+    rows += SUMMARY;
+    let edited = json!({"text": BEFORE, "display_text": SUMMARY, "tools": placed});
+    let old = json!({"text": SUMMARY, "tools": old_rows});
+    for (what, answer) in [("an edited reply", edited), ("a reply of old", old)] {
+        let mut chat = 0;
+        let mut reader = Reader::new(async |env, _, project| {
+            [chat, _] = Said { env, project }.turn(None, text("find it"), answer);
+            vec![read(chat)]
+        })
+        .await;
+        let page = reader.call(read(chat)).await.unwrap();
+        let kept = page["messages"][0]["text"].as_str().unwrap();
+        assert!(kept.ends_with(SUMMARY), "{what}: {kept}");
+        assert!(rows.ends_with(kept), "{what}: {kept}");
+        let mut cut = said(chat + 1, "its agent", kept);
+        cut["cut"] = json!(true);
+        let want = json!({"chat": chat, "messages": [cut], "before": chat + 1});
+        assert_eq!(page, want, "{what}");
+    }
+}
+
 fn made_from(chat: i64) -> String {
     format!("More was said before this, in chat {chat}, which this branch was made from.")
 }
