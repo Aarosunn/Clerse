@@ -257,7 +257,7 @@ fn after_a_reconnect_the_same_is_drawn(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_chat_that_is_gone_says_so_in_the_list_and_its_changes_still_open(cx: &mut TestAppContext) {
+fn a_chat_that_is_gone_says_so_in_the_list_and_leads_nowhere(cx: &mut TestAppContext) {
     let (wb, cx) = canvas(two_chats(), cx);
     let old = copy("old-names", &[99]);
     hears(&wb, cx, 1, vec![copy("fix-timeout", &[1]), old]);

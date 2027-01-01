@@ -200,7 +200,7 @@ fn a_row_says_how_many_files_its_copy_changed() {
 }
 
 #[gpui::test]
-fn every_row_opens_its_changes_but_one_without_any(cx: &mut TestAppContext) {
+fn only_the_row_of_another_chat_that_is_there_leads_somewhere(cx: &mut TestAppContext) {
     let rows = vec![
         row("mine", vec![Who::ThisChat], Some(3)),
         row("old", vec![Who::Gone], None),
