@@ -5,8 +5,8 @@ use crate::features::agents;
 use crate::features::shells::Running;
 use crate::features::spawned::Spawned;
 use clerse_protocol::{
-    Agent, AgentStatus, Event, EventMsg, MessageState, Node, NodeContent, NodeStatus, ProjectId,
-    Role, Shell, ShellStatus, Writer,
+    Agent, AgentStatus, Event, EventMsg, HelperNote, HelperState, MessageState, Node, NodeContent,
+    NodeStatus, ProjectId, Role, Shell, ShellStatus, Writer, read_helper_note,
 };
 use tokio::sync::broadcast;
 
@@ -190,6 +190,20 @@ async fn a_silent_helper_is_noted_after_5_and_15_minutes_and_the_user_is_told_af
     pass(120).await;
     assert_eq!(chat.told_of_silence(), []);
     assert_eq!(chat.notes(), [helper.quiet(FIFTEEN)], "and no third");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_kept_note_about_silence_is_read_back() {
+    let chat = Chat::new();
+    let helper = chat.helper("a) is done");
+    pass(6).await;
+    let said = &chat.app.store.chat_inbox(chat.head).unwrap().waiting[0];
+    let note = HelperNote {
+        id: helper.id,
+        name: Some("a) is done"),
+        state: HelperState::Silent,
+    };
+    assert_eq!(read_helper_note(&said.text), Some(note), "{}", said.text);
 }
 
 #[tokio::test(start_paused = true)]

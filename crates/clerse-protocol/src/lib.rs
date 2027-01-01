@@ -5,6 +5,7 @@ mod accounts;
 mod edits;
 mod events;
 mod figures;
+mod helper_note;
 mod key;
 mod messages;
 mod paths;
