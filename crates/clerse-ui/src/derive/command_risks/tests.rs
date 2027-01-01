@@ -257,6 +257,68 @@ fn what_stays_in_the_project_has_no_mark() {
 }
 
 #[test]
+fn a_cd_in_brackets_counts_only_in_them() {
+    let out = Some(WritesOutside);
+    check(&[
+        (
+            "cat <<EOF > a.txt && (cd sub && make)\nbody\nEOF\necho x > ../b.txt",
+            &[None, None, None, out],
+        ),
+        (
+            "cat <<EOF > a.txt && (cd /tmp && make)\n(\nEOF\necho x > out.txt",
+            &[None, None, None, None],
+        ),
+        (
+            "(cd sub && cat <<EOF > ../a.txt)\n)\nEOF\necho x > ../b.txt",
+            &[None, None, out],
+        ),
+        (
+            "if (cd sub && make); then echo x > ../b.txt; fi",
+            &[None, None, out, None],
+        ),
+        (
+            "ls && # both\n(cd sub && make)\necho x > ../b.txt",
+            &[None, None, None, out],
+        ),
+        (
+            "echo \"$( (cd /tmp && ls); touch a)\"",
+            &[None, None, None, None],
+        ),
+        (
+            "(case $x in a) cd sub;; esac); echo x > ../b.txt",
+            &[None, None, out],
+        ),
+        (
+            "(f() { ls; }; cd sub); echo x > ../b.txt",
+            &[None, None, None, None, out],
+        ),
+    ]);
+}
+
+#[test]
+fn each_substitution_starts_where_its_step_stands() {
+    let out = Some(WritesOutside);
+    check(&[
+        (
+            "echo \"$(true; (cd sub && pwd)) $(echo x > ../b.txt)\"",
+            &[None, None, None, None, out],
+        ),
+        (
+            "echo $(cd sub && pwd) `echo x > ../b.txt`",
+            &[None, None, None, out],
+        ),
+        (
+            "echo $(cd /tmp && pwd)$(echo x > b.txt)",
+            &[None, None, None, None],
+        ),
+        (
+            "cd sub && echo $(cd app; ls) $(echo x > ../b.txt) $(echo x > ../../b.txt)",
+            &[None, None, None, None, None, out],
+        ),
+    ]);
+}
+
+#[test]
 fn a_word_that_only_names_a_risky_command_has_no_mark() {
     no_marks(&[
         "echo 'rm -rf /'",

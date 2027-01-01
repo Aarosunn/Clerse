@@ -38,17 +38,16 @@ pub(super) fn lists(ctx: &Ctx, roots: impl Iterator<Item = NodeId>) -> Sides {
     let mut known: Option<IdMap<NodeId, Place>> = None;
     for root in roots {
         let all = ctx.model.agents_of(root);
-        let mut place_of =
-            |reply: NodeId| (known.get_or_insert_with(|| places(ctx)).get(&reply)).copied();
-        for a in all.iter().filter(|a| a.parent_agent_id.is_none()) {
-            let shown = place_of(a.parent_node_id);
-            let hidden = || {
-                let window =
-                    is_helper(a).then(|| window_of_a_reply_sent_again(ctx, a.parent_node_id))??;
+        let mut place_of = |reply: NodeId, outlives_it: bool| {
+            let shown = known.get_or_insert_with(|| places(ctx)).get(&reply);
+            shown.copied().or_else(|| {
+                let window = outlives_it.then(|| window_of_a_reply_sent_again(ctx, reply))??;
                 let cleared = true;
                 Some(Place { window, cleared })
-            };
-            let Some(at) = shown.or_else(hidden) else {
+            })
+        };
+        for a in all.iter().filter(|a| a.parent_agent_id.is_none()) {
+            let Some(at) = place_of(a.parent_node_id, is_helper(a)) else {
                 continue;
             };
             let (kind, owner) = (SideKind::Agents, at.window);
@@ -60,12 +59,12 @@ pub(super) fn lists(ctx: &Ctx, roots: impl Iterator<Item = NodeId>) -> Sides {
             (out.entry(key).or_default()).push(started(ctx, all, a, look, 0));
         }
         for s in ctx.model.shells_of(root) {
-            let Some(at) = place_of(s.parent_node_id) else {
+            let runs = s.status == ShellStatus::Running;
+            let Some(at) = place_of(s.parent_node_id, runs || has_a_tab(ctx, s)) else {
                 continue;
             };
             let (kind, owner) = (SideKind::Shells, at.window);
             let key = SideKey { kind, owner };
-            let runs = s.status == ShellStatus::Running;
             if at.cleared && !runs && !ctx.ui.sides.has(key, s.id) {
                 continue;
             }
@@ -76,6 +75,11 @@ pub(super) fn lists(ctx: &Ctx, roots: impl Iterator<Item = NodeId>) -> Sides {
     (out.into_iter())
         .map(|(key, list)| (key, in_order(list).collect()))
         .collect()
+}
+
+fn has_a_tab(ctx: &Ctx, s: &Shell) -> bool {
+    let mut open = ctx.ui.sides.iter();
+    open.any(|(key, w)| key.kind == SideKind::Shells && w.tabs.contains(&s.id))
 }
 
 fn runs_or_is_open(ctx: &Ctx, key: SideKey, all: &[Agent], a: &Agent) -> bool {

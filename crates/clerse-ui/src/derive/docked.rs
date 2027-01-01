@@ -465,4 +465,68 @@ mod tests {
         ui.unsent.insert(5, "another way".into());
         assert_eq!(said(&ui), text("another way"));
     }
+
+    fn only_a_picture(n: &mut Node) -> clerse_protocol::AttachmentRef {
+        let picture = clerse_protocol::AttachmentRef {
+            id: 70 + n.id,
+            kind: clerse_protocol::AttachmentKind::Image,
+            name: "Image 1".into(),
+            media_type: Some("image/png".into()),
+            size: 8,
+            view_id: None,
+        };
+        n.content.text.clear();
+        n.content.attachments = vec![picture.clone()];
+        picture
+    }
+
+    #[test]
+    fn a_message_of_only_a_picture_is_shown_with_it() {
+        let mut n = nodes(false);
+        n.truncate(4);
+        let picture = only_a_picture(&mut n[2]);
+        let d = derive(&live(&n), &UiState::default(), 0);
+        assert_eq!(shown(&d), [1, 2, 3, 4]);
+        let Item::User {
+            blocks,
+            files,
+            unsent,
+            ..
+        } = &thread_items(&d, 1)[2]
+        else {
+            panic!("a message")
+        };
+        assert_eq!(
+            (blocks.len(), &files[..], *unsent),
+            (0, &[picture][..], false)
+        );
+        n[2].content.attachments.clear();
+        let d = derive(&live(&n), &UiState::default(), 0);
+        assert_eq!(shown(&d), [1, 2, 4], "nothing in it");
+    }
+
+    #[test]
+    fn a_picked_branch_that_starts_with_only_a_picture_is_a_sent_message() {
+        let mut n = at_message();
+        let picture = only_a_picture(&mut n[4]);
+        let mut ui = UiState::default();
+        ui.dock_pick.insert(3, 5);
+        for files in [vec![picture], vec![]] {
+            n[4].content.attachments.clone_from(&files);
+            let d = derive(&live(&n), &ui, 0);
+            assert_eq!(shown(&d), [1, 2, 5, 6]);
+            let items = thread_items(&d, 1);
+            assert_eq!(counters(items, 2), [(2, 3)]);
+            let Item::User {
+                blocks,
+                files: drawn,
+                unsent,
+                ..
+            } = &items[2]
+            else {
+                panic!("a message")
+            };
+            assert_eq!((blocks.len(), drawn, *unsent), (0, &files, false));
+        }
+    }
 }
