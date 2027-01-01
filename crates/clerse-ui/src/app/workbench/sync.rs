@@ -5,7 +5,7 @@ use crate::canvas::fit::{FitZoom, SectionFit};
 use crate::canvas::motion::{Arrival, Places};
 use crate::canvas::{placement, section};
 use crate::chat::pane::WindowKind;
-use crate::chat::window::RowId;
+use crate::chat::window::{AgentTalk, RowId};
 use crate::derive::{Scope, derive_changed};
 use crate::state::side_windows::SideKind;
 use crate::state::wipe::Renamed;
@@ -757,6 +757,9 @@ impl Workbench {
         };
         let draws_figures = self.draws_figures();
         let agent_talk = self.agent_talk();
+        if agent_talk != AgentTalk::Views {
+            self.kept_talk.forget_seen();
+        }
         let behind_hub = !self.on_canvas();
         let figures_out =
             Rc::new((self.live_ref()).map_or_default(|l| crate::figures::out(&l.model)));

@@ -8,6 +8,7 @@ use clerse_protocol::NodeStatus;
 
 mod again;
 mod cards;
+mod news;
 mod sends;
 
 fn with_views(cx: &mut TestAppContext) -> (Entity<Workbench>, Cx<'_>) {
