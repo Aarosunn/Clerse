@@ -35,6 +35,11 @@ impl Workbench {
         if let Some(proj) = self.map_drag
             && e.dragging()
         {
+            let still = |from| !crate::popups::moved(from, e.position);
+            if self.map_press.is_some_and(still) {
+                return;
+            }
+            self.map_press = None;
             return self.minimap_to(e.position, proj, w, cx);
         }
         if self.win_hold.is_some() {
@@ -60,6 +65,12 @@ impl Workbench {
         }
     }
 
+    pub(crate) fn middle_pressed(&mut self, e: &MouseDownEvent, cx: &mut Context<Self>) {
+        self.key_pan.cancel();
+        self.mid_drag = Some(e.position);
+        cx.notify();
+    }
+
     pub(super) fn left_released(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         if self.drag.take().is_some() && self.grabbed {
             cx.notify();
@@ -78,6 +89,7 @@ impl Workbench {
     fn after_the_click(&mut self, cx: &mut Context<Self>) {
         self.suppress_head_click = false;
         self.carry_clicked();
+        self.map_press = None;
         if self.map_drag.take().is_some() {
             cx.notify();
         }
@@ -93,8 +105,8 @@ pub(super) fn anywhere(cx: &mut Context<Workbench>) -> impl IntoElement + use<> 
             window.on_mouse_event(move |e: &MouseDownEvent, phase, _, cx| {
                 if phase == gpui::DispatchPhase::Capture {
                     let down = |t: &mut Workbench, cx: &mut Context<Workbench>| {
-                        let from_hub = t.on_canvas() && std::mem::take(&mut t.from_hub);
-                        if from_hub && e.click_count > 1 {
+                        let second = t.on_canvas() && std::mem::take(&mut t.came_by_click);
+                        if second && e.click_count > 1 {
                             return cx.stop_propagation();
                         }
                         let press = |held: &mut HashSet<_>| held.extend([e.button]);

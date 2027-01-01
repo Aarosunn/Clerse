@@ -616,7 +616,36 @@ impl RenderOnce for BottomBar {
     }
 }
 
-pub fn minimap_header_on(folded: bool, on_toggle: Option<Handler>) -> Stateful<Div> {
+pub fn see_all_button(on: bool, f: Handler) -> Stateful<Div> {
+    text(TYPE_LABEL, if on { TEXT } else { TEXT_SECONDARY })
+        .id("see-all")
+        .debug_selector(|| "see-all".into())
+        .flex_1()
+        .mx(u(10.))
+        .h(u(SEE_ALL_H))
+        .rounded(u(8.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .map(|b| match on {
+            true => b.bg(color(RAIL_SELECTED)),
+            false => b.hover(|s| s.bg(color(RAIL_GROUP))),
+        })
+        .when(on, |b| {
+            b.child(div().debug_selector(|| "see-all-on".into()).absolute())
+        })
+        .on_click(move |_, w, cx| f(w, cx))
+        .child("See all")
+}
+
+pub const SEE_ALL_H: f32 = 26.;
+
+pub fn minimap_header_on(
+    folded: bool,
+    see_all: Option<Stateful<Div>>,
+    on_toggle: Option<Handler>,
+) -> Stateful<Div> {
     let label = text(TYPE_LABEL, TEXT_HINT).child("Map");
     if folded {
         let row = div()
@@ -644,9 +673,9 @@ pub fn minimap_header_on(folded: bool, on_toggle: Option<Handler>) -> Stateful<D
         .items_center()
         .justify_between();
     let Some(f) = on_toggle else {
-        return row.child(label).child(button);
+        return row.child(label).children(see_all).child(button);
     };
-    row.child(label).child(
+    row.child(label).children(see_all).child(
         button
             .id("minimap-hide")
             .debug_selector(|| "minimap-hide".into())
@@ -661,6 +690,7 @@ pub fn minimap_header_on(folded: bool, on_toggle: Option<Handler>) -> Stateful<D
 pub enum TileState {
     InView,
     Active,
+    Behind,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -669,46 +699,100 @@ pub enum MapMark {
     Lines { x: f32, w: f32, ys: Vec<f32> },
 }
 
-pub fn minimap_marks(marks: Vec<MapMark>, view: (f32, f32, f32, f32)) -> impl IntoElement {
+type MapRect = (f32, f32, f32, f32);
+
+fn on_map(r: MapRect, bounds: Bounds<gpui::Pixels>, window: &Window) -> Bounds<gpui::Pixels> {
+    let (k, device) = (f32::from(window.rem_size()) / 16., window.scale_factor());
+    let snap = |v: gpui::Pixels| px((f32::from(v) * device).round() / device);
+    let corner = bounds.origin + point(px(r.0 * k), px(r.1 * k));
+    let end = corner + point(px(r.2 * k), px(r.3 * k));
+    Bounds::from_corners(corner.map(snap), end.map(snap))
+}
+
+fn map_corners(
+    b: Bounds<gpui::Pixels>,
+    radius: f32,
+    window: &Window,
+) -> gpui::Corners<gpui::Pixels> {
+    gpui::Corners::all(u(radius).to_pixels(window.rem_size())).clamp_radii_for_quad_size(b.size)
+}
+
+pub fn minimap_marks(marks: Vec<MapMark>) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
-            let (k, device) = (f32::from(window.rem_size()) / 16., window.scale_factor());
-            let snap = |v: gpui::Pixels| px((f32::from(v) * device).round() / device);
-            let at = |(x, y, w, h): (f32, f32, f32, f32)| {
-                let corner = bounds.origin + point(px(x * k), px(y * k));
-                let end = corner + point(px(w * k), px(h * k));
-                Bounds::from_corners(corner.map(snap), end.map(snap))
-            };
-            let rounded = |b: Bounds<gpui::Pixels>, radius: f32| {
-                gpui::Corners::all(px(radius * k)).clamp_radii_for_quad_size(b.size)
-            };
             for mark in &marks {
                 match mark {
                     MapMark::Tile(rect, state) => {
-                        let fill = color(match state {
-                            TileState::InView => MINIMAP_TILE_IN_VIEW,
-                            TileState::Active => MINIMAP_TILE_ACTIVE,
-                        });
-                        let b = at(*rect);
-                        window.paint_quad(gpui::fill(b, fill).corner_radii(rounded(b, 2.)));
+                        let fill = match state {
+                            TileState::InView => color(MINIMAP_TILE_IN_VIEW),
+                            TileState::Active => color(MINIMAP_TILE_ACTIVE),
+                            TileState::Behind => color(RAIL_GROUP).opacity(BEHIND_NUMBERS),
+                        };
+                        let b = on_map(*rect, bounds, window);
+                        let corners = map_corners(b, 2., window);
+                        window.paint_quad(gpui::fill(b, fill).corner_radii(corners));
                     }
                     MapMark::Lines { x, w, ys } => {
                         for y in ys {
-                            let mut b = at((*x, *y, *w, 0.));
+                            let mut b = on_map((*x, *y, *w, 0.), bounds, window);
                             b.size.height = px(1.);
                             window.paint_quad(gpui::fill(b, color(MINIMAP_TILE_IN_VIEW)));
                         }
                     }
                 }
             }
-            let b = at(view);
-            let line = color(MINIMAP_VIEWPORT);
-            let outline = gpui::outline(b, line, Default::default()).background(line.opacity(0.));
-            window.paint_quad(outline.corner_radii(rounded(b, 4.)));
         },
     )
+    .absolute()
     .size_full()
+}
+
+pub fn minimap_view(view: MapRect) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let b = on_map(view, bounds, window);
+            let line = color(MINIMAP_VIEWPORT);
+            let outline = gpui::outline(b, line, Default::default()).background(line.opacity(0.));
+            window.paint_quad(outline.corner_radii(map_corners(b, 4., window)));
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+const BEHIND_NUMBERS: f32 = 0.6;
+const MAP_NUMBER_LEAST: f32 = 14.;
+
+pub fn map_number(chat: &RailChat, (x, y, w, h): MapRect) -> Stateful<Div> {
+    let &RailChat { number, here, .. } = chat;
+    let (ink, fill) = if here {
+        (TEXT, RAIL_SELECTED)
+    } else {
+        (TEXT_SECONDARY, RAIL_GROUP)
+    };
+    let (wide, high) = (w.max(MAP_NUMBER_LEAST), h.max(MAP_NUMBER_LEAST));
+    text_w(TYPE_TAB_META, ink, WEIGHT_MEDIUM)
+        .id(("map-chat", chat.id as usize))
+        .debug_selector(move || format!("map-chat-{number}"))
+        .absolute()
+        .left(u(x - (wide - w) / 2.))
+        .top(u(y - (high - h) / 2.))
+        .w(u(wide))
+        .h(u(high))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(u(4.))
+        .bg(color(fill))
+        .cursor_pointer()
+        .hover(|s| s.text_color(color(TEXT)))
+        .when(here, |d| {
+            let here = move || format!("map-chat-{number}-here");
+            d.child(div().debug_selector(here).absolute())
+        })
+        .child(gpui::SharedString::from(number.to_string()))
 }
 
 #[cfg(test)]
