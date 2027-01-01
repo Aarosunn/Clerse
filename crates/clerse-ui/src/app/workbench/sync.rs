@@ -353,6 +353,7 @@ impl Workbench {
         l.sync_guard();
         l.title_key = d.title_key;
         l.daemon_window = d.daemon_window;
+        l.section_of_copy_card = d.section_of_copy_card;
         l.docks = d.docks;
         l.counters_of = d.counters_of;
         l.folded = d.folded;

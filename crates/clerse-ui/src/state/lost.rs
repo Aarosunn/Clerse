@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::hub::live::AgentSetting;
+use crate::state::copy_cards::copy_shown_in;
 use clerse_protocol::{Author, CollectionId, ItemState};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -683,7 +684,13 @@ impl Model {
                 let tip = self.own_line(*node_id).and_then(|l| self.any_node(l.tip));
                 tip.is_none_or(|n| n.status != NodeStatus::Streaming)
             }
-            Call::ViewCreate { item, .. } => self.views.iter().any(|v| v.item == *item),
+            Call::ViewCreate { node_id, item, .. } => {
+                let one_per_chat = copy_shown_in(item).is_some();
+                let is_it = |v: &clerse_protocol::View| {
+                    v.item == *item && (!one_per_chat || v.node_id == *node_id)
+                };
+                self.views.iter().any(is_it)
+            }
             Call::ViewUpdate {
                 view_id,
                 state,
