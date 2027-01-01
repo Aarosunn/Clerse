@@ -331,7 +331,7 @@ impl Workbench {
             }),
             LaterHit::Kind(_) | LaterHit::TurnMonth(_) | LaterHit::Date(_) | LaterHit::Part(..) => {
                 self.unsay_later(cx);
-                self.pick_time(hit)
+                self.pick_time(hit);
             }
             LaterHit::More => {}
         }
@@ -398,7 +398,7 @@ impl Workbench {
             LaterHit::TurnMonth(by) => plan.turn_month(&now, by),
             LaterHit::Date(day) => plan.pick_date(&now, day),
             LaterHit::Part(TimePart::Day, i) => {
-                plan.weekday = WEEK.get(i).copied().unwrap_or(plan.weekday)
+                plan.weekday = WEEK.get(i).copied().unwrap_or(plan.weekday);
             }
             LaterHit::Part(TimePart::Hour, h) => plan.pick_hour(h as u8),
             LaterHit::Part(TimePart::Minute, m) => plan.pick_minute(m as u8),
@@ -457,7 +457,7 @@ impl Workbench {
     fn shown_later_choice(&self, cx: &App) -> Option<String> {
         let win = self.scene.selected?;
         let window = self.windows.get(&win)?.read(cx);
-        window.later_button().map(|says| says.to_string())
+        window.later_button().map(ToString::to_string)
     }
 
     fn edit_later(

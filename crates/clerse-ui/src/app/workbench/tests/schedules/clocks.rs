@@ -46,7 +46,11 @@ fn a_time_that_summer_time_leaves_out_is_not_offered(cx: &mut TestAppContext) {
     press(cx, "later-go");
     let at = utc("2027-03-14T13:00:00Z");
     let call = add(WORDS, When::Once { at });
-    assert_eq!(asked(&wb, cx), [call.clone()], "9:00 in summer time");
+    assert_eq!(
+        asked(&wb, cx),
+        std::slice::from_ref(&call),
+        "9:00 in summer time"
+    );
     answers(&wb, cx, &call, Err(no("no")));
     it_is(utc("2027-03-14T05:30:00Z"));
     opens_later(&wb, cx, WORDS);

@@ -24,7 +24,11 @@ fn a_change_adds_the_new_one_and_then_removes_the_old(cx: &mut TestAppContext) {
     press(cx, "later-go");
     let when = When::Daily { time: time(8, 30) };
     let call = add("Other words", when);
-    assert_eq!(asked(&wb, cx), [call.clone()], "the old one still stands");
+    assert_eq!(
+        asked(&wb, cx),
+        std::slice::from_ref(&call),
+        "the old one still stands"
+    );
     let new = Schedule {
         text: "Other words".into(),
         ..schedule(2, when, utc("2027-01-05T13:30:00Z"))

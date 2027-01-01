@@ -317,7 +317,7 @@ fn each_choice_sends_its_own_time(cx: &mut TestAppContext) {
         says(cx, "later-go", button);
         press(cx, "later-go");
         let call = add(WORDS, when);
-        assert_eq!(asked(&wb, cx), [call.clone()], "{button}");
+        assert_eq!(asked(&wb, cx), std::slice::from_ref(&call), "{button}");
         assert_eq!(boxed(&wb, cx), WORDS, "not before the daemon says yes");
         press(cx, "later-go");
         assert_eq!(asked(&wb, cx), [], "one click, one message");
@@ -405,7 +405,7 @@ fn a_list_from_the_daemon_is_drawn_and_its_buttons_ask(cx: &mut TestAppContext) 
         id: 3,
         ..all[1].clone()
     };
-    hears(&wb, cx, &[all[0].clone(), back.clone()]);
+    hears(&wb, cx, &[all[0].clone(), back]);
     says(cx, "set-at-3", "Tomorrow 8:30 AM");
     assert!(!is_there(cx, "set-at-1"), "one row, not two");
 
