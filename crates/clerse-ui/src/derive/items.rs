@@ -607,10 +607,11 @@ fn also_edited_by(
     edits_by_win: &[(WinId, String, BTreeSet<String>)],
     win: WinId,
     path: &str,
+    told: impl Fn(WinId) -> bool,
 ) -> Option<AlsoEdited> {
     let other = edits_by_win
         .iter()
-        .find(|(w, _, paths)| *w != win && paths.contains(path))?;
+        .find(|(w, _, paths)| *w != win && paths.contains(path) && !told(*w))?;
     Some(AlsoEdited {
         win: other.0,
         name: other.1.clone(),
@@ -674,7 +675,7 @@ pub(super) fn changed_row(n: &Node) -> Option<ChangedRow> {
     Some(ChangedRow { row, paths })
 }
 
-pub(super) fn mark_shared_edits(windows: &mut [Win]) {
+pub(super) fn mark_shared_edits(windows: &mut [Win], daemon: &HashMap<WinId, DaemonWindow>) {
     let edits: Vec<(WinId, String, BTreeSet<String>)> = windows
         .iter()
         .filter_map(|w| match &w.body {
@@ -703,14 +704,17 @@ pub(super) fn mark_shared_edits(windows: &mut [Win]) {
         let Body::Thread { items, .. } = &mut w.body else {
             continue;
         };
-        let same = items.iter().flat_map(|it| match it {
-            Item::SameFile(same) => &same.paths[..],
-            _ => &[],
+        let lines = items.iter().filter_map(|it| match it {
+            Item::SameFile(same) => Some(same.clone()),
+            _ => None,
         });
-        let told: BTreeSet<String> = same.cloned().collect();
+        let lines: Vec<_> = lines.collect();
         let also = |path: &String| {
-            let told = told.contains(path);
-            (!told).then(|| also_edited_by(&edits, id, path)).flatten()
+            also_edited_by(&edits, id, path, |other| {
+                let about = lines.iter().filter(|same| same.paths.contains(path));
+                let mut workers = about.flat_map(|same| &same.workers);
+                (daemon.get(&other)).is_some_and(|w| workers.any(|chat| copies::is_of(w, *chat)))
+            })
         };
         let mark = |r: &mut ToolRow| {
             if let Some(path) = edited_file(r) {
@@ -1139,7 +1143,7 @@ mod tests {
             ),
             thread(5, "Per-tool timeouts", vec![Item::Tool(edit("b.rs", 0))]),
         ];
-        mark_shared_edits(&mut wins);
+        mark_shared_edits(&mut wins, &HashMap::new());
         let Body::Thread { items, .. } = &wins[0].body else {
             panic!()
         };

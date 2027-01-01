@@ -834,7 +834,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         }
     }
 
-    items::mark_shared_edits(&mut d.scene.windows);
+    items::mark_shared_edits(&mut d.scene.windows, &d.daemon_window);
     copies::show(model, &mut d);
     copy_cards::fill(model, &mut d);
 

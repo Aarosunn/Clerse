@@ -497,3 +497,24 @@ fn a_diff_of_ten_thousand_lines_draws_only_what_is_in_sight(cx: &mut TestAppCont
     draw(cx);
     assert!(cx.glyphs().len() < 20_000, "{}", cx.glyphs().len());
 }
+
+#[gpui::test]
+fn the_clicks_of_a_card_leave_the_keys_in_the_message_box(cx: &mut TestAppContext) {
+    let (wb, cx) = open_card(two_files(), cx);
+    cx.simulate_keystrokes("i");
+    opened(cx);
+    cx.simulate_input("go");
+    let typed = box_text(&wb, cx);
+    assert!(typed.ends_with("go"), "{typed}");
+    click_on(cx, ADD);
+    opened(cx);
+    assert!(drawn(cx, "copy-adding"));
+    cx.simulate_input(" on");
+    let merged = CopyMerged {
+        commit: "beef".into(),
+        kept: None,
+    };
+    answer(&wb, cx, &merge("c0ffee"), Ok(json!(merged)));
+    cx.simulate_input(" now");
+    assert_eq!(box_text(&wb, cx), format!("{typed} on now"));
+}

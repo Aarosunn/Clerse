@@ -2,7 +2,7 @@ use super::*;
 use crate::icons::{Icon, WORDMARK_PATH, icon};
 use crate::mark::{MarkPose, mark};
 use crate::motion::{self, Mix};
-use crate::shapes;
+use crate::shapes::{self, CardSide};
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Entity, InteractiveElement, IntoElement, Live,
     ParentElement, Pixels, RenderOnce, SharedString, Stateful, StatefulInteractiveElement, Styled,
@@ -59,6 +59,7 @@ const WORD_H: f32 = 48.9;
 const WORD_GAP: f32 = 17.;
 const GROUP_PAD: f32 = 4.;
 const GROUP_GAP: f32 = 2.;
+const GROUP_RADIUS: f32 = 14.;
 const CHATS_GAP: f32 = 8.;
 const OFFLINE_H: f32 = 14.;
 const LEAST_GAP: f32 = 6.;
@@ -90,8 +91,18 @@ fn head_h(button: f32) -> f32 {
     TOP + LOGO + WORD_GAP + WORD_H + WORD_GAP + group_h(1, button)
 }
 
-fn number_middle(sizes: Sizes, at: usize) -> f32 {
-    let first = head_h(sizes.button) + CHATS_GAP + GROUP_PAD + sizes.button / 2.;
+fn numbers_card(sizes: Sizes, chats: usize) -> CardSide {
+    let top = head_h(sizes.button) + CHATS_GAP;
+    CardSide {
+        right: (RAIL_WIDTH + sizes.button) / 2. + GROUP_PAD,
+        top,
+        bottom: top + group_h(chats, sizes.button),
+        radius: GROUP_RADIUS,
+    }
+}
+
+fn number_middle(card: CardSide, sizes: Sizes, at: usize) -> f32 {
+    let first = card.top + GROUP_PAD + sizes.button / 2.;
     first + at as f32 * (sizes.button + GROUP_GAP)
 }
 
@@ -452,6 +463,7 @@ fn chat_popup(
     cx: &App,
 ) -> Bulge<i64> {
     let shown = hover.read(cx).shown;
+    let card = numbers_card(sizes, chats.len());
     let target = (chats.iter().enumerate())
         .find(|(_, c)| Some(c.id) == shown)
         .map(|(i, c)| BulgeRow {
@@ -460,15 +472,14 @@ fn chat_popup(
             note: Some(c.repo.clone()),
             count: None,
             alert: false,
-            middle: number_middle(sizes, i),
+            middle: number_middle(card, sizes, i),
         });
-    let fill = color(CANVAS).blend(color_a(FRAME_A));
+    let fill = color(RAIL_GROUP);
     let hover = hover.clone();
     bulge("rail-popup", target, RAIL_WIDTH, fill, move |&chat| {
         let area = canvas(move |bounds, _, _| at.set(Some(bounds)), |_, (), _, _| {});
         let body = div()
             .id(("rail-popup-body", chat as usize))
-            .left(u(BULGE_LEAD))
             .on_hover(move |is, _, cx| hover.update(cx, |h, cx| h.over_popup(*is, cx)))
             .child(area.absolute().size_full());
         match on {
@@ -476,6 +487,7 @@ fn chat_popup(
             None => body,
         }
     })
+    .grows_from(card)
     .label_max(NAME_MAX)
 }
 
@@ -610,7 +622,7 @@ fn rail_group(buttons: Vec<AnyElement>) -> Div {
         .flex_none()
         .gap(u(GROUP_GAP))
         .p(u(GROUP_PAD))
-        .rounded(u(14.))
+        .rounded(u(GROUP_RADIUS))
         .bg(color(RAIL_GROUP))
         .children(buttons)
 }
@@ -735,7 +747,8 @@ impl RenderOnce for Rail {
             .collect::<Vec<_>>();
         self.popup_at.set(None);
         let (at, on_chat) = (self.popup_at, self.on_chat);
-        let popup = chat_popup(&self.chats, sizes, &hover, at, on_chat, cx).covered(self.covered);
+        let popup = (!self.chats.is_empty())
+            .then(|| chat_popup(&self.chats, sizes, &hover, at, on_chat, cx).covered(self.covered));
         let open = self.drawer.as_ref().is_some_and(|d| d.on.is_some());
         let plus = glyph(Icon::Plus, if open { TEXT } else { TEXT_SECONDARY });
         let new = div()
@@ -819,7 +832,7 @@ impl RenderOnce for Rail {
                 button(RailAction::Clerse, Icon::ClerseOutline),
                 button(RailAction::Settings, Icon::Settings),
             ]))
-            .child(popup)
+            .children(popup)
     }
 }
 
