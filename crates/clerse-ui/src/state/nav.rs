@@ -31,7 +31,7 @@ impl Model {
             .enumerate()
             .filter_map(|(i, (n, d))| {
                 if *d == 0 {
-                    off = n.content.off_canvas;
+                    off = self.is_off_canvas(n.id);
                 }
                 let drawn = n.role == Role::Assistant || written(n);
                 (!off && drawn).then_some(i)
