@@ -604,6 +604,13 @@ impl ThreadWindow {
     }
 
     #[cfg(test)]
+    pub(crate) fn card_in_list(&self, i: usize) -> Option<(f32, f32)> {
+        let card = *self.cards_at.borrow().get(&self.row(i))?;
+        let top = f32::from(card.top() - self.scroll.bounds().top());
+        Some((top, card.size.height.into()))
+    }
+
+    #[cfg(test)]
     pub(crate) fn first_row_is(&self, h: f32) {
         self.list.borrow_mut().first_row_is(h, self.rows.ids()[0]);
     }
