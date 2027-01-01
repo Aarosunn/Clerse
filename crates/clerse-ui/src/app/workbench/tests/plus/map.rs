@@ -510,13 +510,14 @@ fn a_pick_in_the_list_of_chats_leaves_see_all_by_the_clock_of_the_swap(cx: &mut 
     GLIDES.set(true);
     let (wb, cx) = with_map(cx, LARGE);
     advance_chats(cx, 3.);
+    let zoom = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.camera.zoom);
     let picks: [fn(&crate::app::switcher::Row) -> bool; 2] = [|r| r.win == 30, |r| r.current];
     for (i, row) in picks.into_iter().enumerate() {
         let start = i as f64 * 2000.;
         at(&wb, cx, start);
         sees_all(cx);
         at(&wb, cx, start + 1000.);
-        let far = drawn(&wb, cx).1;
+        let far = zoom(cx);
         assert!(is_on(cx) && far < 0.4, "{i}: {far}");
         picks_in_the_list(&wb, cx, row);
         draw(cx);
@@ -524,8 +525,11 @@ fn a_pick_in_the_list_of_chats_leaves_see_all_by_the_clock_of_the_swap(cx: &mut 
         for ms in [60., 180., 300., 360.] {
             at(&wb, cx, start + 1000. + ms);
             let want = mix(far, 0.9, part(ms));
-            let zoom = drawn(&wb, cx).1;
-            assert!((zoom - want).abs() < 1e-3, "{i}, {ms}: {zoom} {want}");
+            assert!(
+                (zoom(cx) - want).abs() < 1e-3,
+                "{i}, {ms}: {} {want}",
+                zoom(cx)
+            );
         }
         assert_eq!(in_view(&wb, cx), [30], "{i}");
     }
