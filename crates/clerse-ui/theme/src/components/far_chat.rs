@@ -10,10 +10,18 @@ const GAP: f32 = 3.;
 const PAD: f32 = 10.;
 const DOT_GAP: f32 = 6.;
 const NAME_LINES: usize = 2;
+const GROUP: &str = "chat-name";
 
 /// What a whole chat shows when its text is too small to read.
-pub fn far_chat(chat: &RailChat, radius: f32) -> Stateful<Div> {
+pub fn far_chat(chat: &RailChat, tab: f32, radius: f32) -> Stateful<Div> {
     let number = chat.number;
+    let edge = (div().absolute().left_0().right_0().bottom_0())
+        .top(px(tab))
+        .rounded(px(radius))
+        .border_1()
+        .border_color(color(FAR_EDGE))
+        .invisible()
+        .group_hover(GROUP, gpui::Styled::visible);
     let dot = chat_dot(chat.dot).map(|(word, dot)| {
         div()
             .debug_selector(move || format!("chat-name-{number}-{word}"))
@@ -46,6 +54,8 @@ pub fn far_chat(chat: &RailChat, radius: f32) -> Stateful<Div> {
     div()
         .id(ElementId::from(("chat-name", chat.id as usize)))
         .debug_selector(move || format!("chat-name-{number}"))
+        .group(GROUP)
+        .relative()
         .size_full()
         .overflow_hidden()
         .flex()
@@ -54,14 +64,8 @@ pub fn far_chat(chat: &RailChat, radius: f32) -> Stateful<Div> {
         .justify_center()
         .gap(u(GAP))
         .p(u(PAD))
-        .rounded(px(radius))
-        .border_1()
-        .border_color(color(FAR_EDGE).opacity(0.))
+        .child(edge)
         .child(digit)
         .child(name)
         .when(!chat.repo.is_empty(), |d| d.child(repo))
-}
-
-pub fn far_chat_lit(chat: Stateful<Div>) -> Stateful<Div> {
-    (chat.cursor_pointer()).hover(|s| s.border_color(color(FAR_EDGE)))
 }

@@ -373,3 +373,27 @@ fn another_workspace_does_not_open_far_out(cx: &mut TestAppContext) {
         assert!(!far && zoom >= 0.4, "{project}: {zoom}");
     }
 }
+
+#[gpui::test]
+fn a_far_chat_shows_that_it_works_or_waits_as_its_number_does(cx: &mut TestAppContext) {
+    let (wb, cx) = with_map(cx, LARGE);
+    comes(&wb, cx, said(31, Some(30), Role::Assistant, "first words"));
+    comes(&wb, cx, said(32, Some(31), Role::User, "a question"));
+    let mut reply = node(33, Some(32), Role::Assistant);
+    reply.status = clerse_protocol::NodeStatus::Streaming;
+    sees_all(cx);
+    let dots = |cx: &mut VisualTestContext| {
+        ["chat-name-3-works", "chat-name-3-waits"].map(|dot| cx.debug_bounds(dot).is_some())
+    };
+    assert_eq!(dots(cx), [false, false]);
+    comes(&wb, cx, reply);
+    assert_eq!(dots(cx), [true, false]);
+    let asked = ServerMsg::event(Event::ControlRequest(clerse_protocol::PermissionRequest {
+        node_id: 33,
+        ..permission("a", 1)
+    }));
+    incoming(&wb, cx, Incoming::msg(asked));
+    draw(cx);
+    assert_eq!(dots(cx), [false, true]);
+    assert_eq!(names(cx), [1, 2, 3, 4, 5]);
+}

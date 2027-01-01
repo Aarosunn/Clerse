@@ -1478,7 +1478,7 @@ fn far_all_demo() -> gpui::Div {
 
 fn far_chat_demo() -> gpui::Stateful<gpui::Div> {
     let chat = super::rail_chats().swap_remove(1);
-    far_chat_lit(far_chat(&chat, 8.)).bg(color(WINDOW))
+    far_chat(&chat, 0., 8.).bg(color(WINDOW))
 }
 
 fn map_numbers_demo() -> impl Iterator<Item = gpui::Stateful<gpui::Div>> {

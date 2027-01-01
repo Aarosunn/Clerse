@@ -163,7 +163,7 @@ impl Workbench {
             }
             let fade = d.fades.get(&s.id).copied().unwrap_or(1.);
             let stage = if front == Some(n.id) { 1. } else { d.stage };
-            let face = ui::far_chat(n, SECTION_RADIUS * zoom);
+            let face = ui::far_chat(n, SECTION_TAB * zoom, SECTION_RADIUS * zoom);
             let face = if shown < 0.5 {
                 face
             } else {
@@ -195,7 +195,7 @@ impl Workbench {
         chat: NodeId,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        ui::far_chat_lit(face)
+        face.cursor_pointer()
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |t, _: &gpui::ClickEvent, w, cx| {
