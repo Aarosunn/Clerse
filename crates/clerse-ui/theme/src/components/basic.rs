@@ -353,6 +353,7 @@ pub struct Swap {
     value: SharedString,
     child: Div,
     motion: motion::Motion,
+    rise: f32,
 }
 
 pub fn swap(
@@ -366,6 +367,14 @@ pub fn swap(
         value: value.into(),
         child,
         motion,
+        rise: motion::SWAP_RISE,
+    }
+}
+
+impl Swap {
+    pub fn rise(mut self, rise: f32) -> Self {
+        self.rise = rise;
+        self
     }
 }
 
@@ -397,7 +406,7 @@ impl RenderOnce for Swap {
             self.child.relative(),
             (self.key, count.to_string()),
             self.motion,
-            |d, t| d.top(u(motion::SWAP_RISE * (1. - t))).opacity(t),
+            move |d, t| d.top(u(self.rise * (1. - t))).opacity(t),
         )
     }
 }

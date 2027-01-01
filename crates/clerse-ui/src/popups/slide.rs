@@ -198,6 +198,7 @@ impl Workbench {
     fn left_popup_stands(&self) -> bool {
         self.views.stands()
             || self.side_list.stands()
+            || self.remote.stands()
             || self.btw.panel.is_some()
             || self.tools.panel.is_some()
     }

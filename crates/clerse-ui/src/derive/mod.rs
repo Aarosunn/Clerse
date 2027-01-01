@@ -22,6 +22,7 @@ use crate::canvas::section::{self, Drawn, Home, Open};
 use crate::canvas::{layout, views_window};
 use crate::chat::agents::is_helper;
 use crate::chat::pane;
+use crate::chat::remote::Remote;
 use crate::chat::side::side_win;
 use crate::markdown;
 use crate::state::side_windows::SideKind;
@@ -284,6 +285,15 @@ pub fn derive_changed(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -
     d
 }
 
+fn remote(model: &Model, daemon: Option<&DaemonWindow>, win: WinId) -> Remote {
+    let head = daemon.map(|w| w.head);
+    Remote {
+        look: (head.and_then(|h| model.remote_control(h))).map(crate::chat::remote::look),
+        open: model.remote_popup() == Some(win as NodeId),
+        waits: head.is_some_and(|h| model.remote_switching(h)),
+    }
+}
+
 fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Derived {
     #[cfg(test)]
     worked(|w| w.derives += 1);
@@ -499,6 +509,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
     d.sides = sides::lists(&ctx, roots.into_iter());
     for w in (chat_w.iter_mut()).flat_map(|(m, b)| std::iter::once(m).chain(b)) {
         sides::show_on(&ctx, &d.sides, w);
+        w.remote = Some(remote(model, d.daemon_window.get(&w.id), w.id));
     }
     let open_sides: Vec<_> = (sides::open(ui, &d.sides).into_iter())
         .filter_map(|s| Some((section_of(*chat_of.get(&s.0.owner)?), s)))

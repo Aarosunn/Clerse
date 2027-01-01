@@ -24,6 +24,7 @@ pub(super) struct Does {
     pub edit: Option<ClickHandler>,
     pub mode: Option<RingHandler>,
     pub chips: Vec<RingHandler>,
+    pub remote: Option<(RingHandler, RingHandler)>,
 }
 
 #[derive(Clone)]
@@ -378,6 +379,7 @@ pub(super) struct Buttons {
     pub full: bool,
     pub clay: bool,
     pub chips: Vec<SideChip>,
+    pub remote: Option<(RemoteChip, f32)>,
     pub pill: Option<ModePill>,
     pub owner: Option<SharedString>,
     pub shows: Option<TextShown>,
@@ -413,6 +415,11 @@ impl Buttons {
         let chips = self.chips.iter().enumerate().map(|(i, c)| {
             let act = self.acts.ring(move |a| a.chips.get(i).cloned());
             side_chip(c.clone(), self.shown.agent, act)
+        });
+        let remote = self.remote.as_ref().map(|(chip, width)| {
+            let see = self.acts.ring(|a| a.remote.as_ref().map(|r| r.0.clone()));
+            let end = self.acts.ring(|a| a.remote.as_ref().map(|r| r.1.clone()));
+            remote_chip(chip, *width, self.shown.agent, see, end)
         });
         let pill = self.pill.clone().map(|p| {
             mode_pill(
@@ -455,6 +462,7 @@ impl Buttons {
         });
         let link_first = link.take_if(|_| self.tiled_view);
         let lead: Vec<AnyElement> = chips
+            .chain(remote)
             .chain(pill)
             .chain(owner)
             .chain(edit)

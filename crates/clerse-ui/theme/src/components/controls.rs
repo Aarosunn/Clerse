@@ -1,6 +1,7 @@
 use super::*;
 use crate::icons::{Icon, icon};
 use crate::motion::Motion;
+use gpui::prelude::FluentBuilder;
 use gpui::{
     App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, Transformation, Window, div, radians,
@@ -52,6 +53,8 @@ pub struct Button {
     label: SharedString,
     icon: Option<Icon>,
     icon_size: f32,
+    shares_row: bool,
+    off: bool,
     on_click: Option<(ElementId, Handler)>,
 }
 
@@ -60,6 +63,8 @@ pub fn button(label: impl Into<SharedString>) -> Button {
         label: label.into(),
         icon: None,
         icon_size: 16.,
+        shares_row: false,
+        off: false,
         on_click: None,
     }
 }
@@ -71,6 +76,14 @@ impl Button {
     }
     pub fn icon_size(mut self, px: f32) -> Self {
         self.icon_size = px;
+        self
+    }
+    pub fn shares_row(mut self) -> Self {
+        self.shares_row = true;
+        self
+    }
+    pub fn off(mut self, off: bool) -> Self {
+        self.off = off;
         self
     }
     pub fn on_click(
@@ -96,10 +109,22 @@ impl RenderOnce for Button {
             .bg(color(CONTROL_FILL))
             .border_1()
             .border_color(color(KEYCAP_BORDER))
+            .when(self.shares_row, |d| d.flex_1().justify_center())
+            .when(self.off, |d| d.opacity(BUTTON_OFF_OPACITY))
             .children((self.icon).map(|i| icon(i, u(self.icon_size), color(TEXT))))
             .child(self.label);
         match self.on_click {
+            Some((id, _)) if self.off => {
+                let sel = id.clone();
+                b.id(id)
+                    .debug_selector(move || sel.to_string())
+                    .into_any_element()
+            }
             Some((id, h)) => b
+                .debug_selector({
+                    let id = id.clone();
+                    move || id.to_string()
+                })
                 .id(id)
                 .cursor_pointer()
                 .hover(|s| s.bg(color(TAG_FILL)))
