@@ -1,5 +1,5 @@
 use super::super::listed;
-use super::{Found, Merged, into_main, not_of_git, reads, remove};
+use super::{Found, Merged, into_main, not_of_git, reads, remove, too_old};
 use crate::App;
 use crate::data::store::Store;
 use clerse_protocol::{ErrorCode, RpcError};
@@ -167,4 +167,39 @@ async fn a_git_that_is_too_old_to_merge_is_told_and_nothing_changes() {
         "merging needs git 2.40 or newer, and this computer has git 2.39.5"
     );
     assert_eq!(repo.state().await, before);
+}
+
+#[tokio::test]
+async fn a_branch_that_has_the_commits_needs_no_new_git() {
+    if !runs_with_git_2_39("a_branch_that_has_the_commits_needs_no_new_git") {
+        return;
+    }
+    let repo = Repo::with_a_copy();
+    git(&repo.main, &["merge", "-q", "copy"]);
+    let before = repo.state().await;
+    let merged = repo.merge().await.ok().unwrap();
+    assert_eq!(merged.branch, "main");
+    let head = reads(&repo.copy).word(&["rev-parse", "HEAD"]).await;
+    assert_eq!(merged.commit, head.unwrap());
+    assert_eq!(repo.state().await, before);
+}
+
+#[test]
+fn only_a_version_that_can_be_read_and_is_below_2_40_is_too_old() {
+    for (said, old) in [
+        ("git version 2.39.5\n", Some("2.39.5")),
+        ("git version 2.39.5 (Apple Git-154)\n", Some("2.39.5")),
+        ("git version 2.34.1\n", Some("2.34.1")),
+        ("git version 1.99.0\n", Some("1.99.0")),
+        ("git version 2.40.0\n", None),
+        ("git version 2.45.0.windows.1\n", None),
+        ("git version 2.53.0-rc1\n", None),
+        ("git version 3.0.0\n", None),
+        ("git version unknown\n", None),
+        ("git version 2\n", None),
+        ("git version \n", None),
+        ("", None),
+    ] {
+        assert_eq!(too_old(said), old, "{said:?}");
+    }
 }
