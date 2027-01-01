@@ -41,6 +41,7 @@ pub struct Live {
     pub title_key: std::collections::HashMap<crate::canvas::scene::WinId, crate::derive::TitleKey>,
     pub daemon_window:
         std::collections::HashMap<crate::canvas::scene::WinId, crate::derive::DaemonWindow>,
+    pub section_of_copy_card: HashMap<clerse_protocol::ViewId, NodeId>,
     pub docks: Vec<crate::derive::Dock>,
     pub counters_of: std::collections::HashMap<(crate::canvas::scene::WinId, usize), Vec<NodeId>>,
     pub folded: IdMap<NodeId, crate::canvas::scene::WinId>,
@@ -113,6 +114,7 @@ impl Live {
             cards_since: Default::default(),
             title_key: Default::default(),
             daemon_window: Default::default(),
+            section_of_copy_card: Default::default(),
             docks: vec![],
             counters_of: Default::default(),
             folded: Default::default(),
