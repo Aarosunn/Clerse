@@ -666,9 +666,38 @@ fn from_all_chats_the_list_goes_to_a_branch_of_the_same_chat_and_stays_there(
 }
 
 #[gpui::test]
-fn a_chat_of_another_workspace_comes_to_the_middle_when_it_is_loaded(cx: &mut TestAppContext) {
+fn a_docked_branch_comes_to_where_the_number_of_its_chat_does(cx: &mut TestAppContext) {
+    let theirs = "/third/src/timeout.rs";
+    for mut head in [other_version_of_the_first_message(3), docked(branch(3, 2))] {
+        head.content.title = Some("Third way".into());
+        let mut nodes = two_chats();
+        nodes.extend([head, replied(4, &[theirs])]);
+        let (wb, cx) = canvas(nodes, cx);
+        super::plus::stand(&wb, cx, &[(1, 0), (20, 1)]);
+        let [third, settings] = ["third", "settings-field"];
+        let in_third = changes(copy(third, &[3]), &["src/timeout.rs"], &[settings]);
+        let in_settings = changes(copy(settings, &[20]), &["src/timeout.rs"], &[third]);
+        hears(&wb, cx, 1, vec![in_third, in_settings]);
+        let first = goes_by_number(&wb, cx, 1);
+        goes_by_number(&wb, cx, 2);
+
+        click_on(cx, "copy-pill: settings-field");
+        assert_eq!(goes_by(&wb, cx, "copy-chat: Third way"), first);
+        assert_eq!(line_shown(&wb, cx), 3);
+
+        goes_by_number(&wb, cx, 2);
+        assert_eq!(goes_by(&wb, cx, "same-file-chat: Third way"), first);
+    }
+}
+
+fn comes_from_another_workspace(
+    cx: &mut TestAppContext,
+    theirs: Vec<Node>,
+    worker: NodeId,
+    row: &'static str,
+) {
     let (wb, cx) = canvas(two_chats(), cx);
-    let theirs: Vec<Node> = [titled(30, "Settings page"), replied(31, &[])]
+    let theirs: Vec<Node> = theirs
         .into_iter()
         .map(|node| Node {
             project_id: 2,
@@ -692,11 +721,11 @@ fn a_chat_of_another_workspace_comes_to_the_middle_when_it_is_loaded(cx: &mut Te
     });
     let nodes = Call::NodeList { project_id: 2 };
     answer(cx, nodes.clone(), json!(theirs));
-    let mut there = copy("settings-field", &[30]);
+    let mut there = copy("settings-field", &[worker]);
     there.chats[0].project_id = 2;
     hears(&wb, cx, 1, vec![copy("fix-timeout", &[1]), there]);
     click_on(cx, "copy-pill: fix-timeout");
-    click_on(cx, "copy-chat: Settings page");
+    click_on(cx, row);
     draw(cx);
     let chats = clerse_protocol::CanvasChats {
         project_id: 2,
@@ -724,4 +753,23 @@ fn a_chat_of_another_workspace_comes_to_the_middle_when_it_is_loaded(cx: &mut Te
     let came = wb.read_with(cx, |t, _| t.target_camera());
 
     assert_eq!(goes_by_number(&wb, cx, 1), came);
+}
+
+#[gpui::test]
+fn a_chat_of_another_workspace_comes_to_the_middle_when_it_is_loaded(cx: &mut TestAppContext) {
+    let theirs = vec![titled(30, "Settings page"), replied(31, &[])];
+    comes_from_another_workspace(cx, theirs, 30, "copy-chat: Settings page");
+}
+
+#[gpui::test]
+fn a_docked_branch_of_another_workspace_comes_to_the_middle_too(cx: &mut TestAppContext) {
+    let mut head = docked(branch(32, 31));
+    head.content.title = Some("Third way".into());
+    let theirs = vec![
+        titled(30, "Settings page"),
+        replied(31, &[]),
+        head,
+        replied(33, &[]),
+    ];
+    comes_from_another_workspace(cx, theirs, 32, "copy-chat: Third way");
 }
