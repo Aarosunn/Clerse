@@ -18,7 +18,7 @@ Move between up to five chats, each perhaps in another repository, without looki
 - **A new chat** takes the middle and the lowest free number. The chat that was there goes to the free place.
 - **With five,** the one used longest ago leaves. Used means: sent in, or just opened. One that works, waits for the user or is pinned never leaves. If none can leave, one calm line says so and nothing else happens.
 - **A dot on a number:** the chat works, or it waits for the user.
-- **Hovering a number** shows its name and, small, its repository, in the popup of the Hub's collapsed sidebar.
+- **Hovering a number** shows its name and, small, its repository. They grow out of the card of the numbers, in its colour and as one piece with it.
 - **The map** (bottom right) shows the plus with its numbers and the view. A click goes there. "See all" zooms out until all five fit.
 - Mouse only. No keys.
 

@@ -138,8 +138,47 @@ fn the_popup_is_one_piece_with_the_card_of_the_numbers(cx: &mut TestAppContext) 
                 "{number}: the text stays where it was"
             );
             assert!(name.right() < popup.right(), "{number}");
+            mouse_to(cx, point(card.right() + px(1.), row));
+            settle(cx);
+            assert_eq!(
+                says(cx).len(),
+                1,
+                "{number}: it takes the mouse from there on"
+            );
         }
     }
+}
+
+#[gpui::test]
+fn over_a_round_corner_the_popup_grows_to_both_sides_at_once(cx: &mut TestAppContext) {
+    clerse_theme::motion::force_on();
+    clerse_theme::motion::desktop_asks(false);
+    let (_wb, cx) = named(cx);
+    let first = button(cx, 1).unwrap().center();
+    mouse_to(cx, first);
+    let begins = popup(cx).expect("it begins");
+    wait(cx, 60);
+    let grows = popup(cx).unwrap();
+    settle(cx);
+    let out = popup(cx).unwrap();
+    assert_eq!((begins.left(), out.left()), (px(52.), px(42.)));
+    assert!(out.left() < grows.left() && grows.left() < begins.left());
+    assert!(begins.right() < grows.right() && grows.right() < out.right());
+}
+
+#[gpui::test]
+fn the_popup_of_the_last_chat_goes_with_the_card(cx: &mut TestAppContext) {
+    clerse_theme::motion::force_on();
+    clerse_theme::motion::desktop_asks(false);
+    let (wb, cx) = named(cx);
+    hovers(cx, 2);
+    for (id, _) in NAMES {
+        let mut closed = said(id, None, Role::User, "a chat");
+        closed.content.off_canvas = true;
+        event(&wb, cx, Event::NodeUpdated { node: closed });
+    }
+    draw(cx);
+    assert_eq!((button(cx, 1), popup(cx)), (None, None));
 }
 
 #[gpui::test]
