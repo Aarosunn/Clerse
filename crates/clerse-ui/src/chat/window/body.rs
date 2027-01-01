@@ -113,7 +113,7 @@ impl ThreadWindow {
         let state = FullComposer {
             fill: self.fill(),
             agent: self.shown_agent(),
-            busy: typable && (turn || *agents > 0 && self.box_empty),
+            busy: typable && (turn || agents.all() > 0 && self.box_empty),
             turn,
             agents: *agents,
             branch: branch.clone().into(),

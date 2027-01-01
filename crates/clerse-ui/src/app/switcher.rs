@@ -5,6 +5,7 @@ use gpui::{AnyElement, App, IntoElement, ParentElement, Styled, Window};
 
 use crate::canvas::layout::MAIN;
 use crate::canvas::scene::{Dot, Rect, Scene, TabStatus, WinId, WinKind};
+use crate::chat::side::works;
 use crate::state::away::AwayChat;
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -34,7 +35,7 @@ pub fn rows(scene: &Scene) -> Vec<Row> {
             let mates = || threads().filter(|o| o.section == w.section);
             let dot = match &w.status {
                 TabStatus::Waiting => Dot::Waiting,
-                s if s.live() => Dot::Running,
+                s if s.live() || w.side.helpers > 0 => Dot::Running,
                 _ => Dot::Idle,
             };
             let state = scene
@@ -43,13 +44,19 @@ pub fn rows(scene: &Scene) -> Vec<Row> {
                 .find(|s| Some(s.id) == w.section)
                 .and_then(|s| s.tiled.as_ref())
                 .map_or(ui::SectionState::Idle, |t| t.state);
+            let replies = mates().any(|o| o.status.live());
+            let helpers = mates().map(|o| o.side.helpers).sum();
+            let word = match state {
+                ui::SectionState::Working if !replies && helpers > 0 => works(helpers),
+                _ => state_word(state).to_string(),
+            };
             let row = Row {
                 win: w.id,
                 title: w.title.clone(),
                 branches: mates().count().saturating_sub(1),
                 dot,
                 state,
-                word: state_word(state).to_string(),
+                word,
                 current: mates().any(|o| Some(o.id) == scene.selected),
             };
             (w.section, row)

@@ -277,6 +277,8 @@ fn pressed(item: &Item) -> Option<&'static str> {
         | Item::Folder { .. }
         | Item::Question { .. }
         | Item::Woken(_)
+        | Item::Note(_)
+        | Item::Silent { .. }
         | Item::NowOn(_)
         | Item::Repos { .. }
         | Item::Compacted(_)

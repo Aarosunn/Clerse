@@ -11,6 +11,7 @@ use crate::features::agent_tools;
 use crate::features::folder::{self, Folder};
 use crate::features::projects::NoFolder;
 use crate::features::spawned::Calls;
+use crate::features::transcripts;
 use clerse_protocol::{
     AttachmentInput, Capabilities, Driver, EndReason, NodeId, PermissionMode, RulesGo, UsageWindow,
 };
@@ -545,7 +546,9 @@ impl AnySession {
                 }
                 let held = held.filter(|_| now.own_settings);
                 let held = held.map(|held| Box::new(held) as claude::Held);
-                claude::ClaudeSession::open(&now, origin, name, tools, held)
+                let login = now.cli.config_dir.as_deref();
+                let projects = transcripts::projects_dir(&app.transcripts_dir, login);
+                claude::ClaudeSession::open(&now, origin, name, tools, held, projects)
                     .map(|s| AnySession::Claude(Box::new(s)))
                     .map_err(NotOpen::Failed)
             }

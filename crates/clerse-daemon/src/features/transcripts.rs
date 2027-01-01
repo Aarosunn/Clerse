@@ -37,8 +37,8 @@ fn transcripts_dir_from(variable: Option<std::ffi::OsString>) -> PathBuf {
         .join(".claude/projects")
 }
 
-pub(crate) fn projects_dir(default: &Path, config_dir: Option<&str>) -> PathBuf {
-    config_dir.map_or_else(|| default.to_owned(), |d| Path::new(d).join("projects"))
+pub(crate) fn projects_dir(default: &Path, config_dir: Option<impl AsRef<Path>>) -> PathBuf {
+    config_dir.map_or_else(|| default.to_owned(), |d| d.as_ref().join("projects"))
 }
 
 pub(crate) fn login_folder(projects: &Path) -> &Path {

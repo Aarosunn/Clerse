@@ -352,7 +352,13 @@ pub fn menu_side_row(
         alert,
         lit,
         fx,
+        None,
     )
+}
+
+pub struct SideWorks {
+    pub says: SharedString,
+    pub silent: bool,
 }
 
 pub fn side_badge(n: u32) -> Div {
@@ -377,6 +383,7 @@ pub fn menu_side_row_lead(
     alert: bool,
     lit: SideLit,
     fx: RowFx,
+    works: Option<SideWorks>,
 ) -> Div {
     let sh = |s: &str| SharedString::from(s.to_string());
     let label_color = match lit {
@@ -406,6 +413,19 @@ pub fn menu_side_row_lead(
     if let Some(fill) = lit.fill() {
         r = r.bg(color(fill));
     }
+    r = r.children(works.map(|w| {
+        let named = w.says.clone();
+        div()
+            .debug_selector(move || format!("canvas-works: {named}"))
+            .flex_none()
+            .ml(u(8.))
+            .flex()
+            .items_center()
+            .gap(u(7.))
+            .opacity(fx.ink)
+            .child(works_square(w.silent))
+            .child(text(12., TEXT_SECONDARY).child(w.says))
+    }));
     if let Some(n) = count {
         r = r.child(if alert {
             side_badge(n).opacity(fx.ink).into_any_element()

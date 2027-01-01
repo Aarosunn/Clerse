@@ -54,6 +54,30 @@ pub fn side_mark(mark: SideMark, lit: bool) -> AnyElement {
     }
 }
 
+pub(super) fn silent_mark() -> AnyElement {
+    (div().flex_none().size(u(SIDE_MARK)))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(still_square(SIDE_MARK_EYE, SIDE_MARK_EYE_RADIUS))
+        .into_any_element()
+}
+
+pub fn works_square(silent: bool) -> AnyElement {
+    match silent {
+        true => still_square(SIDE_CHIP_EYE, SIDE_CHIP_EYE_RADIUS).into_any_element(),
+        false => turning_square(SIDE_CHIP_EYE, SIDE_CHIP_EYE_RADIUS, CREAM),
+    }
+}
+
+fn still_square(side: f32, radius: f32) -> Div {
+    div()
+        .flex_none()
+        .size(u(side))
+        .rounded(u(radius))
+        .bg(color(SIDE_CHIP_EYE_REST))
+}
+
 pub(super) fn turning_square(side: f32, radius: f32, c: u32) -> AnyElement {
     let turn = motion::EYE_TURN;
     live(move |b: Bounds<Pixels>, window, _| {

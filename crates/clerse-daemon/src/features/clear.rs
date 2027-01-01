@@ -22,7 +22,7 @@ pub(crate) fn epoch_suffix(chain: &[Step], epoch: u32) -> &[Step] {
 }
 
 pub(crate) fn a_reply_runs(app: &App, head: NodeId) -> Result<bool, RpcError> {
-    if app.is_window_busy(head)? {
+    if app.is_window_busy(head)? || remote::takes_phone_message(app, head) {
         return Ok(true);
     }
     let nodes = app.store.window_nodes(head).map_err(internal)?;

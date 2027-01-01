@@ -44,6 +44,7 @@ use std::rc::Rc;
 use gpui::{AnyElement, IntoElement, div};
 
 use crate::app::switcher;
+use crate::canvas::fit::{FitZoom, SectionFit};
 use crate::canvas::scene::Rect;
 use clerse_theme::tokens::SWITCHER_TOP;
 
@@ -163,7 +164,11 @@ impl Workbench {
         if let Some(s) =
             (self.live_ref()).and_then(|l| l.sections.iter().find(|s| Some(s.id) == section))
         {
-            self.section_fit = Some((s.frame(), true));
+            self.section_fit = Some(SectionFit {
+                chat: s.layout.root,
+                frame: s.frame(),
+                zoom: FitZoom::KeepsReadable,
+            });
         }
         cx.notify();
     }

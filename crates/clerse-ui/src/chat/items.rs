@@ -9,8 +9,9 @@ use gpui::{AnyElement, App, IntoElement, MouseButton, SharedString, Window, div,
 use super::live::TurnTime;
 use super::slash::{SuggestBody, SuggestView};
 use crate::app::ui_state::{ComposerView, Hit, Menu, Row};
-use crate::canvas::scene::{Dot, Item, OpenCommand, RowTime, ToolGroup, ToolRow, WinId};
+use crate::canvas::scene::{Dot, Item, OpenCommand, RowTime, Told, ToolGroup, ToolRow, WinId};
 use crate::derive::rows_shown;
+use crate::state::Stoppable;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CommandPart {
@@ -34,6 +35,7 @@ pub enum ToolClick {
     Retry,
     TellShell(clerse_protocol::ShellId),
     StopShell(clerse_protocol::ShellId),
+    StopHelper(clerse_protocol::AgentId),
     StopAgents(clerse_protocol::NodeId),
 }
 
@@ -306,6 +308,26 @@ pub fn tool_view(
         Item::Woken(text) => {
             ui::shell_news(size / TOOL_ROW_TYPE, text.clone(), div()).into_any_element()
         }
+        Item::Note(told) => ui::news_of(size / TOOL_ROW_TYPE, words_of(told), None)
+            .debug_selector(|| format!("note: {told}"))
+            .into_any_element(),
+        Item::Silent { what, told } => {
+            let (name, click) = match *what {
+                Stoppable::Agent(id) => ("agent", ToolClick::StopHelper(id)),
+                Stoppable::Shell(id) => ("shell", ToolClick::StopShell(id)),
+            };
+            let (Stoppable::Agent(id) | Stoppable::Shell(id)) = *what;
+            let stop = on.map(|on| {
+                let sel = format!("silent-stop-{name}-{id}");
+                ui::quiet_button(sel, "Stop", SHELL_TELL, agent)
+                    .mr(u(-8.))
+                    .on_click(move |_, w, cx| on(click.clone(), w, cx))
+                    .into_any_element()
+            });
+            ui::news_of(size / TOOL_ROW_TYPE, words_of(told), stop)
+                .debug_selector(|| format!("silent: {told}"))
+                .into_any_element()
+        }
         Item::Repos { words, .. } => {
             let named = format!("repos-{key}: {words}");
             ui::account_line(size / TOOL_ROW_TYPE, words.clone(), agent)
@@ -379,6 +401,14 @@ pub fn tool_view(
                 .into_any_element()
         }
         _ => div().into_any_element(),
+    }
+}
+
+fn words_of(told: &Told) -> ui::NewsOf {
+    ui::NewsOf {
+        lead: told.lead,
+        name: told.name.clone().into(),
+        says: told.says,
     }
 }
 
