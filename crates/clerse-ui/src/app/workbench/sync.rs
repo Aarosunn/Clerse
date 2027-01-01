@@ -377,7 +377,10 @@ impl Workbench {
             let win = w.id as NodeId;
             asks.extend(l.model.agents_request(win));
             asks.extend(l.model.shells_request(win));
+            asks.extend(l.model.sent_request(win));
         }
+        let docked = l.docks.iter().map(|d| d.head);
+        asks.extend(docked.filter_map(|head| l.model.sent_request(head)));
         asks.extend(l.model.folder_request(l.now_ms()));
         asks.extend(l.model.canvas_requests());
         asks.extend(l.model.wipes_request());
@@ -646,7 +649,7 @@ impl Workbench {
             .as_ref()
             .is_some_and(|e| !ids.contains(&e.win()))
         {
-            self.about_edit = None;
+            self.put_about_away(cx);
         }
         let edit_at = (self.msg_edit.as_ref()).and_then(|e| self.item_to_edit(e.win(), e.node()));
         let drawn = |l: &Live| !l.dirty && l.model.nodes_of == l.model.project;
@@ -715,6 +718,8 @@ impl Workbench {
         if unseen || open.is_some_and(|(_, line)| self.composer_win != Some(line)) {
             self.controls.apply(UiAction::Close);
         }
+        self.put_closed_later_away(cx);
+        self.settle_later_words(cx);
         self.input_win = box_at.filter(|_| coming.is_none());
         let status = self.status_at(box_at);
         let error = matches!(status, Some((_, Tone::Failed { .. })));
@@ -878,6 +883,7 @@ impl Workbench {
             let queue_stays = held.is_empty();
             queue.extend(held);
             let waits = self.waits_in(id);
+            let later = self.later_in(id, cx);
             let senders = self.senders_in(&v.win.body);
             let in_the_middle = self.in_the_middle(id);
             let queue_slide = self.queue_slide.get(&line).copied().unwrap_or(0);
@@ -931,6 +937,8 @@ impl Workbench {
                                             .as_deref()
                                             .is_some_and(|s| !s.is_empty()),
                                     showing_original: l.ui.reply_show_orig.contains(&nid),
+                                    sent: (l.model.went_out_at(nid))
+                                        .map(|at| l.model.moment().local_time(at)),
                                 }
                             })
                             .collect(),
@@ -1003,6 +1011,7 @@ impl Workbench {
                     changed = true;
                 }
                 changed |= t.set_waits(waits);
+                changed |= t.set_later(later);
                 if t.senders != senders {
                     t.senders = senders;
                     changed = true;

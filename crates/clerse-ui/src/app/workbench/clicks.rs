@@ -647,6 +647,7 @@ impl Workbench {
                 self.refresh(cx);
                 self.repo_hit(id, hit, window, cx);
             }
+            WinEvent::Later(id, hit) => self.later_hit(id, hit, window, cx),
             WinEvent::Copies(id, hit) => {
                 self.leave_coming(cx);
                 self.refresh(cx);
@@ -880,7 +881,7 @@ impl Workbench {
             }
             _ => (l.node_of_item.get(&(win, item)))
                 .and_then(|id| l.model.message(*id))
-                .map(|n| n.content.text.clone()),
+                .map(|n| super::versions::reply_text(n, &l.ui.reply_show_orig)),
         };
         let Some(text) = text else {
             return;
@@ -1175,14 +1176,12 @@ impl Workbench {
                     Default::default(),
                     crate::chat::window::ReplyMeta {
                         hidden: true,
-                        edited: false,
-                        showing_original: false,
+                        ..Default::default()
                     },
                     Default::default(),
                     crate::chat::window::ReplyMeta {
-                        hidden: false,
                         edited: true,
-                        showing_original: false,
+                        ..Default::default()
                     },
                 ];
                 cx.notify();

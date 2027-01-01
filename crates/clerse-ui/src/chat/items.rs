@@ -761,7 +761,7 @@ pub fn full_composer(
         Some((Menu::Context, ..)) => c.menu(ui::ComposerMenu::Context, vec![], None),
         Some((Menu::Folders, ..)) => c.menu(ui::ComposerMenu::Folders, vec![], None),
         Some((Menu::Copies, ..)) => c.menu(ui::ComposerMenu::Copies, vec![], None),
-        Some((Menu::Model, ..)) | None => c,
+        Some((Menu::Model | Menu::Later, ..)) | None => c,
     }
 }
 

@@ -98,7 +98,7 @@ impl Workbench {
             let calls = l.model.perform(Action::Open { project, node });
             l.send_all(calls);
         });
-        self.goes_to = Some(id as WinId);
+        self.view_goes_to(id as WinId);
         cx.notify();
     }
 }

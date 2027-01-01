@@ -14,11 +14,12 @@ const LOOK: Call = Call::ChatNodes { node_id: 20 };
 const NEVER: i64 = i64::MAX;
 const OVER: i64 = 1;
 const TEN_MINUTES: u64 = 10 * 60 * 1000;
-const WORDS: [&str; 4] = [
+const WORDS: [&str; 5] = [
     "left in its box",
     "what stands in box.txt",
     "waits in the queue",
     "what stands in queue.txt",
+    "changes a message with a time",
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -91,6 +92,31 @@ fn attaches(wb: &Entity<Workbench>, cx: &mut VisualTestContext, name: &str) {
     on_model(wb, cx, |m| m.attach(file));
 }
 
+fn changes_a_message_with_a_time(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    let at = 4_102_444_800_000;
+    let set = clerse_protocol::Schedule {
+        id: 5,
+        node_id: 20,
+        project_id: 1,
+        text: "set".into(),
+        when: clerse_protocol::When::Once { at },
+        zone: None,
+        next_at: Some(at),
+        missed_at: None,
+        created_at: 0,
+    };
+    let schedules = vec![set];
+    tell(wb, cx, Event::SchedulesUpdated { schedules });
+    for name in ["later-clock", "set-edit-5"] {
+        click_on(cx, name);
+        draw(cx);
+    }
+    cx.simulate_keystrokes("ctrl-a delete");
+    cx.simulate_input(WORDS[4]);
+    click_on(cx, "later-clock");
+    draw(cx);
+}
+
 fn types_in_both(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     tell(wb, cx, reply_is(21, NodeStatus::Streaming));
     select(wb, cx, 21);
@@ -100,7 +126,9 @@ fn types_in_both(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     attaches(wb, cx, "box.txt");
     select(wb, cx, 2);
     cx.simulate_input("of the other chat");
-    draw(cx);
+    select(wb, cx, 21);
+    changes_a_message_with_a_time(wb, cx);
+    select(wb, cx, 2);
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         l.model.apply(reply_is(21, NodeStatus::Done));

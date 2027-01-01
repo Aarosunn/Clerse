@@ -155,6 +155,7 @@ pub struct WsRow {
     pub marked: bool,
     pub cut: bool,
     pub cursor: bool,
+    pub later: Option<String>,
 }
 
 impl WsRow {

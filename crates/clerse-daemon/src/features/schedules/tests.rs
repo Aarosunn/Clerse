@@ -662,6 +662,129 @@ fn only_the_pause_of_this_limit_opens() {
 }
 
 #[test]
+fn a_changed_one_is_the_same_with_new_words_and_a_new_time() {
+    let c = Chats::new();
+    let id = c.add("look", When::Once { at: T + HOUR });
+    c.app.store.miss_all_due(T + HOUR).unwrap();
+    assert_eq!(c.times(id), Some((None, Some(T + HOUR))));
+    let mut events = c.app.events.subscribe();
+    let now = T + 2 * HOUR;
+    let daily = When::Daily {
+        time: TimeOfDay { hour: 9, minute: 0 },
+    };
+    for (when, zone, next_at) in [
+        (When::Once { at: now + HOUR }, None, now + HOUR),
+        (EVERY_HOUR, None, now + HOUR),
+        (daily, Some("UTC"), 1_700_038_800_000),
+        (When::Once { at: now + MINUTE }, None, now + MINUTE),
+    ] {
+        let changed = change_at(&c.app, id, " other ", when, Some("UTC"), now).unwrap();
+        assert_eq!((changed.id, changed.node_id), (id, c.head));
+        assert_eq!((&*changed.text, changed.when), (" other ", when));
+        assert_eq!(changed.zone.as_deref(), zone);
+        assert_eq!(c.times(id), Some((Some(next_at), None)), "{when:?}");
+        assert_eq!(list(&c.app).unwrap(), [changed], "never both");
+        assert_eq!(told(&mut events), [[id]]);
+    }
+    look(&c.app, now + MINUTE);
+    assert_eq!(c.waiting(), [(" other ".into(), Some(id))]);
+}
+
+#[test]
+fn a_change_that_is_refused_leaves_the_old_one() {
+    let c = Chats::new();
+    let id = c.add("look", When::Once { at: T + HOUR });
+    let before = list(&c.app).unwrap();
+    let mut events = c.app.events.subscribe();
+    let later = When::Once { at: T + 2 * HOUR };
+    for (text, when, zone, code) in [
+        (" ", later, Some("UTC"), ErrorCode::BadRequest),
+        (
+            "new",
+            When::Once { at: T },
+            Some("UTC"),
+            ErrorCode::BadRequest,
+        ),
+        ("new", When::Unknown, Some("UTC"), ErrorCode::BadRequest),
+        (
+            "new",
+            When::Daily {
+                time: TimeOfDay { hour: 9, minute: 0 },
+            },
+            None,
+            ErrorCode::BadRequest,
+        ),
+        (
+            "new",
+            when_limit_resets(NAMED),
+            Some("UTC"),
+            ErrorCode::BadRequest,
+        ),
+        (
+            "new",
+            when_limit_resets(99),
+            Some("UTC"),
+            ErrorCode::NotFound,
+        ),
+    ] {
+        let refused = change_at(&c.app, id, text, when, zone, T).unwrap_err();
+        assert_eq!(refused.code, code, "{refused:?}");
+    }
+    c.run_sql(
+        "CREATE TRIGGER breaks BEFORE UPDATE ON schedules
+         BEGIN SELECT RAISE(ABORT, 'broken'); END;",
+    );
+    let broken = change_at(&c.app, id, "new", later, Some("UTC"), T).unwrap_err();
+    assert!(broken.message.contains("broken"), "{broken:?}");
+    c.run_sql("DROP TRIGGER breaks;");
+    assert_eq!(list(&c.app).unwrap(), before);
+    c.archive(ItemState::Archived);
+    let refused = change_at(&c.app, id, "new", later, Some("UTC"), T).unwrap_err();
+    assert!(refused.message.contains("archived"), "{refused:?}");
+    c.archive(ItemState::Active);
+    assert_eq!(list(&c.app).unwrap(), before);
+    assert!(told(&mut events).iter().all(|ids| *ids == [id]));
+}
+
+#[test]
+fn one_whose_last_message_still_waits_cannot_be_changed() {
+    let c = Chats::new();
+    c.limits(NAMED, &[(1., Some(T + 3 * HOUR))]);
+    let id = c.add("old words", EVERY_HOUR);
+    look(&c.app, T + HOUR);
+    let (before, now) = (list(&c.app).unwrap(), T + HOUR + MINUTE);
+    let once = When::Once { at: now + MINUTE };
+    let change = |when| change_at(&c.app, id, "new words", when, Some("UTC"), now);
+    for when in [once, when_limit_resets(NAMED), EVERY_HOUR] {
+        let refused = change(when).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::BadRequest, "{when:?}");
+        assert!(refused.message.contains("still waits"), "{refused:?}");
+        assert_eq!(list(&c.app).unwrap(), before, "{when:?}");
+    }
+    assert_eq!(c.waiting(), [("old words".into(), Some(id))]);
+    c.takes_what_waits();
+    change(once).unwrap();
+    look(&c.app, now + MINUTE);
+    assert_eq!(c.waiting(), [("new words".into(), Some(id))]);
+}
+
+#[test]
+fn one_that_went_out_cannot_be_changed_and_is_not_set_again() {
+    let c = Chats::new();
+    let id = c.add("look", When::Once { at: T + HOUR });
+    look(&c.app, T + HOUR);
+    let sent = [("look".into(), Some(id))];
+    for when in [When::Once { at: T + 3 * HOUR }, When::Once { at: T }] {
+        let gone = change_at(&c.app, id, "new", when, Some("UTC"), T + HOUR).unwrap_err();
+        assert_eq!(gone.code, ErrorCode::NotFound, "{when:?}: {gone:?}");
+        assert_eq!(
+            (list(&c.app).unwrap(), c.waiting()),
+            (vec![], sent.to_vec())
+        );
+    }
+}
+
+#[test]
 fn a_local_time_keeps_the_zone_it_was_set_in() {
     let c = Chats::new();
     let time = TimeOfDay { hour: 9, minute: 0 };

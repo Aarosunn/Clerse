@@ -411,6 +411,36 @@ fn see_all_and_the_way_back_go_by_the_clock_of_the_swap(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn a_click_on_a_sender_that_is_a_branch_of_the_chat_ends_see_all(cx: &mut TestAppContext) {
+    use crate::app::workbench::tests::inbox::{inbox, message, now};
+    const BRANCH: NodeId = 3;
+    clerse_theme::motion::force_on();
+    clerse_theme::motion::desktop_asks(false);
+    GLIDES.set(true);
+    let (wb, cx) = with_map(cx, LARGE);
+    comes(
+        &wb,
+        cx,
+        heads_branch(said(BRANCH, Some(2), Role::User, "Try it here")),
+    );
+    picks(&wb, cx, 2);
+    now(&wb, cx, inbox(&[message(7, Some(BRANCH), "Done")]));
+    look_at(&wb, cx, 1, 0.9);
+    advance_chats(cx, 3.);
+    at(&wb, cx, 0.);
+    sees_all(cx);
+    at(&wb, cx, 60.);
+    assert!(is_on(cx));
+    let sender = cx.debug_bounds("waits-from-7").expect("still readable");
+    click(cx, sender.center());
+    draw(cx);
+    assert_eq!(selected(&wb, cx), Some(BRANCH as WinId));
+    assert!(!is_on(cx));
+    at(&wb, cx, 1000.);
+    assert_eq!(drawn(&wb, cx).1, 0.9, "the branch is readable");
+}
+
+#[gpui::test]
 fn see_all_keeps_every_chat_in_view_and_is_not_stored(cx: &mut TestAppContext) {
     let (wb, cx) = with_map(cx, LARGE);
     let before = drawn(&wb, cx).1;

@@ -157,8 +157,13 @@ pub fn ws_table(t: &WsTable, empty: Option<&Empty>, w: f32, tx: Option<&Tx>) -> 
                 .collect();
             let others = (r.cursor && !r.others.is_empty())
                 .then(|| ui::agents_pill(r.others.iter().map(|&d| agent_look(d)).collect()));
+            let later = (r.later.clone()).map(|when| ui::hub_later(r.id, when, r.cursor));
+            let beside = (others.is_some() || later.is_some()).then(|| {
+                let beside = div().flex().flex_none().items_center();
+                beside.children(later).children(others).into_any_element()
+            });
             let lead = agent_look(r.agent).icon();
-            let row = ui::hub_row(look(r, t.quiet), lead, others, &cols, cells);
+            let row = ui::hub_row(look(r, t.quiet), lead, beside, &cols, cells);
             out = match tx {
                 Some(tx) => {
                     let hit = ui::hit(("ws-row", index)).on_click(tx.on(Click::Row(index)));
@@ -206,6 +211,7 @@ mod tests {
             marked,
             cut: false,
             cursor,
+            later: None,
         }
     }
 

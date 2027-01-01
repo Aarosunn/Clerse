@@ -378,6 +378,7 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::MessageGoOn { .. }
         | Call::MessageReceive { .. }
         | Call::ScheduleAdd { .. }
+        | Call::ScheduleChange { .. }
         | Call::ScheduleDelete { .. }
         | Call::ScheduleSend { .. }
         | Call::TurnResend { .. }
@@ -1575,6 +1576,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             text,
             when,
         } => to_value(schedules::add(app, node_id, &text, when)?),
+        Call::ScheduleChange {
+            schedule_id,
+            text,
+            when,
+        } => to_value(schedules::change(app, schedule_id, &text, when)?),
         Call::ScheduleDelete { schedule_id } => {
             schedules::delete(app, schedule_id)?;
             Ok(Value::Null)

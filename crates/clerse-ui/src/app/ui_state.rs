@@ -43,6 +43,7 @@ pub enum Menu {
     Attach,
     Context,
     Folders,
+    Later,
     Copies,
 }
 
@@ -185,7 +186,7 @@ impl Controls {
     fn len(&self, m: Menu) -> usize {
         match m {
             Menu::Attach => ATTACH.len() + usize::from(self.receives.is_some()),
-            Menu::Model | Menu::Context | Menu::Folders | Menu::Copies => 1,
+            Menu::Model | Menu::Context | Menu::Folders | Menu::Later | Menu::Copies => 1,
         }
     }
 
@@ -482,7 +483,7 @@ impl Controls {
         }
         let rows = match m {
             Menu::Model => return None,
-            Menu::Context | Menu::Folders | Menu::Copies => vec![],
+            Menu::Context | Menu::Folders | Menu::Later | Menu::Copies => vec![],
             Menu::Attach => (ATTACH.iter().zip(ATTACH_ROWS))
                 .map(|(&(label, note), row)| {
                     let lack = match row {

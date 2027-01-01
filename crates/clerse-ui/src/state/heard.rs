@@ -224,8 +224,11 @@ impl Model {
             | Event::ProjectActivity { .. }
             | Event::ChatCommandsUpdated { .. }
             | Event::SavedPromptsUpdated { .. }
-            | Event::SchedulesUpdated { .. }
             | Event::CanvasChatsUpdated { .. } => Some(vec![]),
+            Event::SchedulesUpdated { schedules } => {
+                let all = self.schedules.list.iter().chain(schedules);
+                Some(all.map(|s| s.node_id).collect())
+            }
             Event::CopiesUpdated(copies) => (!self.copies_change(copies)).then(Vec::new),
             Event::ChatRemoteControlUpdated { chat } => Some(vec![chat.node_id]),
             Event::NodeDeleted { .. }
