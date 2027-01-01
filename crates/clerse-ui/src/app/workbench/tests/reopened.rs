@@ -265,18 +265,30 @@ fn the_app_opens_where_it_was_left_when_most_of_the_chat_whose_card_waits_is_in_
     cx: &mut TestAppContext,
 ) {
     cx.update(crate::app::bind_keys);
-    let first = {
+    let [first, second] = {
         let (wb, cx) = opened(&two_chats(), &[], &CanvasLayout::default(), cx);
-        chat(&wb, cx, 1)
+        [1, 11].map(|id| chat(&wb, cx, id))
     };
-    let camera = on_the_left(first, -100., 0.5);
-    let layout = left_at(Some(11), camera);
-    let (wb, cx) = answered(&[waits(), listed(), layout], cx);
-    assert_eq!(selected(&wb, cx), Some(1));
-    let cam = wb.read_with(cx, |t, _| t.target_camera());
-    let pan = (cam.pan.x, cam.pan.y);
-    let moved = crate::canvas::placement::camera_moved(Some(&camera), pan, cam.zoom);
-    assert!(!moved, "{cam:?}");
+    for (waiting, at, left) in [(first, 1, 11), (second, 11, 1)] {
+        let camera = on_the_left(waiting, -100., 0.5);
+        let layout = left_at(Some(left), camera);
+        let ask = PermissionRequest {
+            node_id: at + 1,
+            ..permission("r1", 1)
+        };
+        let waits = (Call::EventsSubscribe { project_id: 1 }, json!([ask]));
+        for answers in [
+            [waits.clone(), listed(), layout.clone()],
+            [waits, layout, listed()],
+        ] {
+            let (wb, cx) = answered(&answers, cx);
+            assert_eq!(selected(&wb, cx), Some(at as WinId));
+            let cam = wb.read_with(cx, |t, _| t.target_camera());
+            let pan = (cam.pan.x, cam.pan.y);
+            let moved = crate::canvas::placement::camera_moved(Some(&camera), pan, cam.zoom);
+            assert!(!moved, "{at}: {cam:?}");
+        }
+    }
 }
 
 #[gpui::test]
