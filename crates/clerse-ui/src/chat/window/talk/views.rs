@@ -183,7 +183,6 @@ impl ThreadWindow {
         if self.talk.views.how == Some(how) && self.talk.views.line == line {
             return;
         }
-        self.talk.forget_seen();
         self.talk.views = Views {
             how: Some(how),
             line,
