@@ -10,23 +10,23 @@ use clerse_protocol::{
 mod edges;
 mod reconnect;
 
-type Cx<'a> = &'a mut VisualTestContext;
+pub(super) type Cx<'a> = &'a mut VisualTestContext;
 
-const NOTES: NodeId = 10;
-const DOCS: NodeId = 20;
+pub(super) const NOTES: NodeId = 10;
+pub(super) const DOCS: NodeId = 20;
 
-fn tell(wb: &Entity<Workbench>, cx: Cx, event: Event) {
+pub(super) fn tell(wb: &Entity<Workbench>, cx: Cx, event: Event) {
     incoming(wb, cx, Incoming::msg(ServerMsg::event(event)));
     draw(cx);
 }
 
-fn titled(id: NodeId, title: &str) -> Node {
+pub(super) fn titled(id: NodeId, title: &str) -> Node {
     let mut n = said(id, None, Role::User, "a chat");
     n.content.title = Some(title.into());
     n
 }
 
-fn by_chat(chat: Option<NodeId>) -> WrittenBy {
+pub(super) fn by_chat(chat: Option<NodeId>) -> WrittenBy {
     WrittenBy {
         writer: Writer::Chat,
         chat,
@@ -34,7 +34,7 @@ fn by_chat(chat: Option<NodeId>) -> WrittenBy {
     }
 }
 
-fn message(id: MessageId, chat: Option<NodeId>, text: &str) -> ChatMessage {
+pub(super) fn message(id: MessageId, chat: Option<NodeId>, text: &str) -> ChatMessage {
     ChatMessage {
         id,
         node_id: 1,
@@ -49,7 +49,7 @@ fn message(id: MessageId, chat: Option<NodeId>, text: &str) -> ChatMessage {
     }
 }
 
-fn inbox(waiting: &[ChatMessage]) -> ChatInbox {
+pub(super) fn inbox(waiting: &[ChatMessage]) -> ChatInbox {
     ChatInbox {
         node_id: 1,
         project_id: 1,
@@ -61,14 +61,14 @@ fn inbox(waiting: &[ChatMessage]) -> ChatInbox {
     }
 }
 
-fn two() -> [ChatMessage; 2] {
+pub(super) fn two() -> [ChatMessage; 2] {
     [
         message(7, Some(NOTES), "The release notes are done\nand more"),
         message(8, Some(DOCS), "Please look at the docs"),
     ]
 }
 
-fn now(wb: &Entity<Workbench>, cx: Cx, inbox: ChatInbox) {
+pub(super) fn now(wb: &Entity<Workbench>, cx: Cx, inbox: ChatInbox) {
     tell(wb, cx, Event::ChatInboxUpdated { inbox });
     advance_chats(cx, 1.);
 }
@@ -89,7 +89,7 @@ fn of_this_chat(cx: Cx, name: &str) -> gpui::Bounds<Pixels> {
     found.unwrap_or_else(|| panic!("{name} is drawn")).1
 }
 
-fn three_chats(cx: &mut TestAppContext) -> (Entity<Workbench>, Cx<'_>) {
+pub(super) fn three_chats(cx: &mut TestAppContext) -> (Entity<Workbench>, Cx<'_>) {
     super::zoom_places::with_fonts(cx);
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
@@ -107,16 +107,16 @@ fn three_chats(cx: &mut TestAppContext) -> (Entity<Workbench>, Cx<'_>) {
     (wb, cx)
 }
 
-fn says(cx: Cx, name: &str) -> Option<String> {
+pub(super) fn says(cx: Cx, name: &str) -> Option<String> {
     let at = sel(name.to_owned());
     cx.debug_bounds(at).map(|_| read(cx, at).concat())
 }
 
-fn says_so(cx: Cx, name: &str, words: &str) {
+pub(super) fn says_so(cx: Cx, name: &str, words: &str) {
     assert_eq!(says(cx, name), Some(no_spaces(words)), "{name}");
 }
 
-fn is_there(cx: Cx, name: &str) -> bool {
+pub(super) fn is_there(cx: Cx, name: &str) -> bool {
     cx.debug_bounds(sel(name.to_owned())).is_some()
 }
 
@@ -190,7 +190,7 @@ fn a_paused_chat_says_why_it_stands_still(cx: &mut TestAppContext) {
     assert!(!is_there(cx, "waits-halt-1"));
 }
 
-fn sent_message(id: NodeId, parent: NodeId, by: Option<WrittenBy>) -> Node {
+pub(super) fn sent_message(id: NodeId, parent: NodeId, by: Option<WrittenBy>) -> Node {
     let mut n = said(id, Some(parent), Role::User, "Please look at the docs");
     n.content.written_by = by;
     n
