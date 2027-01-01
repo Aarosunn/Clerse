@@ -9,14 +9,27 @@
   /* One-off design previews. Isolated page with its own data: nothing here changes the v0 Clerse screen. */
   body { margin: 0; background: #131211; }
   .pv-app { flex-direction: row !important; }
-  .pv-list { width: 230px; flex: none; padding: 22px 12px; border-right: 1px solid var(--rule); display: flex; flex-direction: column; gap: 2px; }
+  .pv-list { width: 230px; flex: none; padding: 22px 12px; border-right: 1px solid var(--rule); display: flex; flex-direction: column; gap: 2px; box-sizing: border-box; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; }
   .pv-list h1 { font: 600 13px Geist, sans-serif; color: var(--hint); margin: 0 0 10px 12px; }
   .pv-list button { all: unset; display: block; width: 100%; box-sizing: border-box; cursor: pointer; padding: 9px 12px; border-radius: 8px; color: var(--t2); font-size: 13.5px; }
   .pv-list button small { display: block; color: var(--faint); font-size: 11.5px; margin-top: 3px; }
   .pv-list button:hover { background: var(--pill); }
   .pv-list button[aria-current="true"] { background: var(--pill); color: var(--text); }
+  .pv-list button[hidden] { display: none; }
+  .pv-list #pv-more { margin-top: 10px; color: var(--hint); font-size: 12.5px; }
   .pv-stage { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; }
   .pv-note { color: var(--hint); font-size: 12.5px; max-width: 680px; text-align: center; min-height: 16px; }
+  /* on a phone the list is a row above the preview */
+  @media (max-width: 600px) {
+    .pv-app { flex-direction: column !important; }
+    .pv-list { width: 100%; flex-direction: row; align-items: center; padding: 8px 10px; border-right: 0; border-bottom: 1px solid var(--rule); overflow: auto hidden; }
+    .pv-list h1, .pv-list button small { display: none; }
+    #pv-items { display: flex; flex: none; gap: 2px; }
+    .pv-list button { width: auto; flex: none; white-space: nowrap; }
+    .pv-list #pv-more { margin-top: 0; }
+    .pv-stage { min-height: 0; padding: 10px; gap: 10px; }
+    .pv-stage iframe { height: calc(100vh - 212px) !important; }
+  }
   .pv-empty { color: var(--hint); font-size: 13px; }
   /* Settings > Cost mockup: the real settings sheet, placed in the stage instead of over a canvas */
   .cs-sheet { position: relative; left: auto; top: auto; width: min(1080px, 100%); height: calc(100vh - 110px); container-type: inline-size; }
@@ -105,7 +118,7 @@
 </head>
 <body>
 <div class="cm-root pv-app">
-  <nav class="pv-list" aria-label="Previews"><h1>Previews</h1><div id="pv-items"></div></nav>
+  <nav class="pv-list" aria-label="Previews"><h1>Previews</h1><div id="pv-items"></div><button type="button" id="pv-more" aria-expanded="false" aria-controls="pv-items"></button></nav>
   <main class="pv-stage" id="pv-stage"></main>
 </div>
 <script>
@@ -1287,6 +1300,105 @@
   };
   PREVIEWS.unshift({ id: "colours", name: "Agent colours", sub: "Codex and Antigravity chats", note: "Pick a set with 1 to 5, then move the sliders. Claude's chat is only there to compare.", mount: mountColours });
 
+  /* ---- Bash info (idea, not approved): a command's row in the chat, today beside new. New: Claude's description, a click shows the command in steps.
+     Today's row takes the app's sizes and colours (tool_row_warned in theme/src/components/content.rs). Fake data. ---- */
+  const mountBash = host => {
+    /* in a step: \u2039name\u203a stands out, \u00abflag\u00bb is dim. A step may carry a risk (its second part) or a folded text */
+    const DOC = ["{", '  "photo": "8 MB",', '  "video": "200 MB",', '  "document": "20 MB",', '  "perDay": 50,', '  "perMinute": 6,', '  "types": [', '    "jpg",', '    "png",', '    "mp4",', '    "pdf"', "  ]", "}"];
+    const ROWS = [
+      { t: "A simple command", d: "Run the login tests", cmd: "npm test -- --run src/login", note: "2 failed, 39 passed \u00b7 12.0s", bad: true, steps: [["\u2039npm\u203a test \u00ab-- --run\u00bb src/login"]] },
+      { t: "Several steps in one line", d: "Build the site and list its largest files", cmd: "cd site && npm run build 2>&1 | tail -n 20 && du -h dist/* | sort -rh", note: "8.4s",
+        steps: [["\u2039cd\u203a site"], ["  \u00ab&&\u00bb \u2039npm\u203a run build \u00ab2>&1\u00bb"], ["  \u00ab|\u00bb \u2039tail\u203a \u00ab-n\u00bb 20"], ["  \u00ab&&\u00bb \u2039du\u203a \u00ab-h\u00bb dist/*"], ["  \u00ab|\u00bb \u2039sort\u203a \u00ab-rh\u00bb"]] },
+      { t: "A long text inside the command", d: "Write the upload limits and check them", cmd: "cat > src/limits.json <<'EOF'", note: "1.2s",
+        steps: [["\u2039cat\u203a \u00ab>\u00bb src/limits.json \u00ab<<'EOF'\u00bb"], ["", "", DOC], ["\u00abEOF\u00bb"], ["\u2039npm\u203a run check"]] },
+      { t: "A risky command", d: "Reinstall the packages", cmd: "rm -rf dist node_modules && npm ci", note: "21.6s", risk: "deletes files", steps: [["\u2039rm\u203a \u00ab-rf\u00bb dist node_modules", "deletes files"], ["  \u00ab&&\u00bb \u2039npm\u203a ci"]] },
+      { t: "No description, and Clerse can't read it", cmd: 'sh -c "$(cat scripts/setup.txt)"', note: "3.1s", dark: true, steps: [['\u2039sh\u203a \u00ab-c\u00bb "$(cat scripts/setup.txt)"']] }];
+    const esc = x => x.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]), ink = x => esc(x).replace(/\u2039(.*?)\u203a/g, "<b>$1</b>").replace(/\u00ab(.*?)\u00bb/g, "<i>$1</i>");
+    const svg = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+    const ARROW = svg('<path d="m9 6 6 6-6 6"/>'), risk = r => r ? `<span class="bi-risk">${svg('<path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>')}${r}</span>` : "";
+    const end = r => `<span class="bi-note">${r.note}</span><span class="bi-st" role="img" aria-label="${r.bad ? "failed" : "done"}">${r.bad ? "\u2717" : "\u2713"}</span>`, line = r => `<b>$</b><span class="bi-cmd">${esc(r.cmd)}</span>`;
+    const step = ([x, why, doc], i) => doc ? `<button type="button" class="bi-doc" data-fold aria-expanded="false" aria-controls="bi-doc${i}">${ARROW}heredoc, ${doc.length} lines</button><div class="bi-text" id="bi-doc${i}" hidden>${esc(doc.join("\n"))}</div>` : `<div class="bi-step"><span>${ink(x)}</span>${risk(why)}</div>`;
+    host.innerHTML = `<style>
+      .bi { width: min(1180px, 100%); max-height: calc(100vh - 100px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: #45403D transparent; container-type: inline-size; color: #F0EAE1; font: 14px/1.4 Geist, system-ui, sans-serif; }
+      :where(.bi) button { all: unset; box-sizing: border-box; cursor: pointer; } .bi button:focus-visible { outline: 1.5px solid #B0614C; outline-offset: 1px; } .bi [hidden] { display: none; }
+      .bi-top { display: flex; justify-content: flex-end; margin-bottom: 4px; } .bi .bi-all { padding: 6px 12px; border-radius: 8px; background: #2D2826; color: #ACA69F; font-size: 13px; } .bi .bi-all:hover { color: #F0EAE1; }
+      .bi-ex + .bi-ex { margin-top: 20px; } .bi-ex h2 { margin: 0 0 8px; font: 600 14px Geist, system-ui, sans-serif; }
+      .bi-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+      .bi-side { min-width: 0; padding: 9px 18px 12px; background: #221E1D; border: 1px solid #3B3634; border-radius: 12px; } .bi-side > small { display: block; margin-bottom: 4px; color: #7B7570; font-size: 12px; }
+      .bi-row { display: flex; align-items: center; gap: 9px; box-sizing: border-box; min-width: 0; margin: 0 -8px; padding: 5px 8px; border-radius: 6px; color: #ACA69F; font: 13px/1.35 "Geist Mono", ui-monospace, monospace; }
+      .bi button.bi-row { display: flex; width: calc(100% + 16px); padding: 5px 8px; } .bi button.bi-row:hover { background: #2D2826; }
+      .bi-row > b { flex: none; color: #DED8CF; font-weight: 600; } .bi-cmd, .bi-say { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .bi-say { color: #DED8CF; font: 14px/1.3 Geist, system-ui, sans-serif; }
+      .bi-row.bad > b, .bi-row.bad :is(.bi-cmd, .bi-say) { color: #E9B4A4; } .bi-note { flex: none; margin-left: auto; color: #7B7570; font-size: 12px; white-space: nowrap; } .bi-st { flex: none; width: 14px; text-align: center; color: #9DB38C; } .bad .bi-st { color: #E07A5F; }
+      .bi svg { flex: none; width: 13px; height: 13px; } .bi [aria-expanded] > svg:first-child { color: #7B7570; transition: transform .15s; } .bi [aria-expanded="true"] > svg:first-child { transform: rotate(90deg); }
+      .bi-risk { flex: none; display: inline-flex; align-items: center; gap: 5px; color: #E3A857; font: 12px/1.3 Geist, system-ui, sans-serif; white-space: nowrap; } .bi-dark { flex: none; color: #908983; font: 12px/1.3 Geist, system-ui, sans-serif; }
+      .bi-open { margin: 4px 0 2px 22px; padding: 9px 12px; border-radius: 8px; background: #1A1615; color: #CCC6BE; font: 12.5px/1.7 "Geist Mono", ui-monospace, monospace; }
+      .bi-step { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; } .bi-step > span:first-child { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; } .bi-step b { color: #F1E3C8; font-weight: 500; } .bi-step i { color: #7B7570; font-style: normal; } .bi-step .bi-risk svg { align-self: center; }
+      .bi .bi-doc { display: inline-flex; align-items: center; gap: 6px; margin: 1px 0 1px -5px; padding: 1px 9px 1px 5px; border-radius: 6px; background: #2D2826; color: #ACA69F; font-size: 12px; } .bi .bi-doc:hover { color: #F0EAE1; } .bi-text { padding: 2px 0 2px 14px; color: #ACA69F; white-space: pre-wrap; overflow-wrap: anywhere; }
+      .bi-why { margin-top: 6px; color: #908983; font: 12.5px/1.4 Geist, system-ui, sans-serif; }
+      @container (max-width: 760px) { .bi-two { grid-template-columns: minmax(0, 1fr); gap: 8px; } } @media (prefers-reduced-motion: reduce) { .bi [aria-expanded] > svg:first-child { transition: none; } }
+    </style><div class="bi"><div class="bi-top"><button type="button" class="bi-all">Open all</button></div>${ROWS.map((r, i) => `<section class="bi-ex"><h2>${i + 1}. ${r.t}</h2><div class="bi-two">
+      <div class="bi-side"><small>Today</small><div class="bi-row${r.bad ? " bad" : ""}">${line(r)}${end(r)}</div></div>
+      <div class="bi-side"><small>New</small><button type="button" class="bi-row${r.bad ? " bad" : ""}" data-fold data-row aria-expanded="false" aria-controls="bi-${i}">${ARROW}${r.d ? `<span class="bi-say">${r.d}</span>` : line(r)}${risk(r.risk)}${r.dark ? `<span class="bi-dark">can't summarize</span>` : ""}${end(r)}</button>
+        <div class="bi-open" id="bi-${i}" hidden>${r.steps.map(step).join("")}${r.dark ? `<div class="bi-why">Clerse can't tell what this runs.</div>` : ""}</div></div></div></section>`).join("")}</div>`;
+    const all = host.querySelector(".bi-all"), rows = [...host.querySelectorAll("[data-row]")], isOpen = b => b.getAttribute("aria-expanded") === "true";
+    const fold = (b, on) => { b.setAttribute("aria-expanded", String(on)); host.querySelector("#" + b.getAttribute("aria-controls")).hidden = !on; };
+    const name = () => { all.textContent = rows.every(isOpen) ? "Close all" : "Open all"; };
+    host.addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; if (b === all) { const on = !rows.every(isOpen); rows.forEach(x => fold(x, on)); } else fold(b, !isOpen(b)); name(); });
+    return { key: k => k === "r" ? "reset" : undefined, stop: () => {} };
+  };
+  PREVIEWS.unshift({ id: "bash", name: "Bash info", sub: "a command's row: today and new", note: "Click a row under New to see its command, and the heredoc in 3 to see its text.", mount: mountBash });
+
+  /* ---- Five chats, further apart (2026-12-30, not approved): only the distance is asked. Sizes and places as `stand_as_a_plus` in canvas/layout.rs works them out,
+     in canvas points for a 1600 x 1000 window (the canvas in it is 1518 x 976). `unseen` stands for NEIGHBOURS_UNSEEN_FROM_ZOOM. ---- */
+  const mountFiveApart = host => {
+    const { CSS, esc } = SG, VIEW = [1518, 976], CHAT = [888, 926], TAB = 32, MIDDLE = [444, 462], ZOOM = .18;   /* far enough out for the widest of the three; the same for all, so they compare */
+    const STEPS = [{ name: "Today", unseen: .5, say: "As it is built now." }, { name: "Further", unseen: .4, say: "About a third more empty space at the sides, half more above and below." }, { name: "Much further", unseen: .33, say: "About three quarters more at the sides, double above and below." }];
+    const NAMES = ["Rename the export button", "Tidy up the settings page", "Why is the start slow?", "Write the release notes", "Check the search results"];
+    const places = unseen => {
+      const away = len => Math.ceil(len / (2 * unseen) + .75), side = away(VIEW[0]), up = away(VIEW[1] + 24), [w, h] = CHAT, [x, y] = MIDDLE;
+      return [[-x, -y], [-x, -up - h], [side, -y], [-x, up + TAB], [-side - w, -y]]; };
+    const code = (y, ...rows) => `<rect x="106" y="${y}" width="678" height="79" rx="8" fill="#2C2725"/><g class="fa-mono"><text x="118" y="${y + 20}" font-size="10" fill="#8A847E">sh</text>${rows.map((r, i) => `<text x="118" y="${y + 47 + 20 * i}" xml:space="preserve">${esc(r)}</text>`).join("")}</g>`;
+    const chat = (name, i) => `<g class="fa-chat">
+        <path d="M0 904V-20Q0 -32 12 -32H216C236 -32 239 -20 245 -12S258 0 275 0H866Q888 0 888 22V904Q888 926 866 926H22Q0 926 0 904Z" fill="#1C1614" stroke="${i ? "#6B4F46" : "#8A675B"}" stroke-width="1.3" vector-effect="non-scaling-stroke"/>
+        <circle cx="26" cy="-16" r="4.5" fill="#7E9C78"/><text x="36" y="-11" font-weight="600" fill="${i ? "#A79C93" : "#F0EAE1"}">${esc(name)}</text>
+        <path d="M16 38V24Q16 13 27 13H640C654 13 656 20 661 27S672 38 684 38Z" fill="${i ? "#38231F" : "#B4473A"}"/><text x="30" y="30" font-size="13" font-weight="600" fill="${i ? "#A79C93" : "#F1E3C8"}">Chat</text>
+        <path d="M790 24h10M828 28l9-9M854 19l8 8M862 19l-8 8" stroke="#8A847E" stroke-width="1.8" fill="none"/>
+        <path d="M16 38H862Q874 38 874 50V900Q874 912 862 912H28Q16 912 16 900Z" fill="#221E1D" stroke="#3B3634" stroke-width="2"/>
+        <rect x="563" y="52" width="296" height="29" rx="8" fill="#1C1816" stroke="#4A403C" stroke-width="3"/><circle cx="579" cy="66" r="7" fill="#7DBB75"/><text x="593" y="71" font-size="13" fill="#DED8CF">3/3</text><text x="624" y="71" font-size="13" fill="#7DBB75">All done</text>
+        <rect x="571" y="100" width="214" height="42" rx="14" fill="#2C2725"/><text x="588" y="125">${esc(name)}</text>
+        <g class="fa-mono" fill="#ACA69F"><text x="128" y="193" font-weight="600">ToolSearch</text><text x="126" y="240">Progress · finished, 3/3</text></g>
+        <text x="106" y="287">All 3 tasks done. Tasks 1–3 created and marked completed in order.</text><text x="106" y="317"><tspan font-weight="600">1. File name:</tspan> hello.sh</text><text x="106" y="347"><tspan font-weight="600">2. Script text</tspan> (save as hello.sh):</text>
+        ${code(363, "#!/bin/sh", 'echo "Hello, world!"')}<text x="106" y="467" font-weight="600">3. How to run:</text>${code(483, "chmod +x hello.sh   # make it executable", "./hello.sh          # prints: Hello, world!")}<text x="106" y="585">Or skip chmod and run sh hello.sh.</text>
+        <g transform="translate(106 637) scale(.069) translate(-38 -38)"><path fill="#B4473A" d="${MARK_BODY}"/><path fill="#F1E3C8" d="${MARK_PANE}"/></g>
+        <path d="M91 800V778Q91 770 99 770H134C144 770 146 776 149 782S156 794 166 794H788Q800 794 800 806V882Q800 894 788 894H103Q91 894 91 882Z" fill="#2C2725"/><text x="101" y="788" class="fa-mono" font-size="12">main</text>
+        <text x="108" y="825" fill="#908983">Reply, or press / for commands</text><text x="196" y="868" font-size="13">notes-app</text><text x="655" y="868" font-size="13">Haiku 5.5</text>
+        <rect x="751" y="847" width="33" height="33" rx="9" fill="${i ? "#3B3330" : "#B4473A"}"/><path d="M767.500 872V856M761 862l6.500-7 6.500 7" stroke="#F1E3C8" stroke-width="3.5" fill="none"/></g>`;
+    host.innerHTML = `<style>${CSS}
+      .fa { display: block; width: min(100%, calc((100vh - 176px) * ${VIEW[0] / VIEW[1]})); aspect-ratio: ${VIEW[0]} / ${VIEW[1]}; border-radius: 14px; background: #161211; font: 15px Geist, system-ui, sans-serif; fill: #DED8CF; user-select: none; }
+      .fa-mono { font-family: "Geist Mono", monospace; font-size: 13.5px; } .fa-chat { transition: transform .36s cubic-bezier(.65, 0, .35, 1); }
+      .fa-say { min-height: 18px; color: #ACA69F; font: 13px/18px Geist, system-ui, sans-serif; text-align: center; } @media (prefers-reduced-motion: reduce) { .fa-chat { transition: none; } }
+    </style><div class="sg-wrap"><div class="sg-st" role="group" aria-label="Distance">${STEPS.map((s, i) => `<button type="button" data-i="${i}">${s.name}</button>`).join("")}</div>
+      <svg class="fa" viewBox="0 0 ${VIEW.join(" ")}" role="img" aria-label="Five chats as a plus, zoomed out"><defs><pattern id="fa-dots" width="9.120" height="9.120" patternUnits="userSpaceOnUse" x="${VIEW[0] / 2}" y="${VIEW[1] / 2}"><circle cx="4.560" cy="4.560" r="1.500" fill="#26211F"/></pattern></defs>
+        <rect width="${VIEW[0]}" height="${VIEW[1]}" fill="url(#fa-dots) none"/>${NAMES.map(chat).join("")}</svg><div class="fa-say" role="status"></div></div>`;
+    const chats = [...host.querySelectorAll(".fa-chat")], buttons = [...host.querySelectorAll("[data-i]")], said = host.querySelector(".fa-say");
+    const show = i => {
+      places(STEPS[i].unseen).forEach(([x, y], n) => { chats[n].style.transform = `translate(${VIEW[0] / 2 + x * ZOOM}px, ${VIEW[1] / 2 + y * ZOOM}px) scale(${ZOOM})`; });
+      buttons.forEach((b, n) => b.setAttribute("aria-pressed", String(n === i))); said.textContent = STEPS[i].say; };
+    buttons.forEach((b, i) => { b.onclick = () => show(i); }); show(1);
+    return { key: k => { if (STEPS[k - 1]) show(k - 1); return k === "r" ? "reset" : undefined; }, stop: () => {} };
+  };
+  PREVIEWS.unshift({ id: "five-apart", name: "Five chats, further apart", sub: "how much empty space", note: "Click the three buttons. Chat size and zoom stay the same, only the distance changes.", mount: mountFiveApart });
+
+  /* ---- The looks for v0.2.6 (2026-12-31, not approved): whole pages of their own in looks/, shown in a frame ---- */
+  const mountPage = (src, title) => host => {
+    host.innerHTML = `<iframe src="${src}" title="${title}" style="display:block;width:100%;height:calc(100vh - 92px);border:1px solid var(--rule);border-radius:12px;background:#131211"></iframe>`;
+    return { key: () => undefined, stop: () => {} };
+  };
+  PREVIEWS.unshift({ id: "merge-copy", name: "Merge a copy", sub: "the list and the line under the changes", note: "Click the two folders in the message box, then a copy in the list, then Add to my project. Conflict and Working show the other lines.", mount: mountPage("looks/468.html", "A copy's changes and the merge button") });
+  PREVIEWS.unshift({ id: "send-later", name: "Send later", sub: "hidden behind the clock", note: "Click the clock beside Send. The Scheduled tab lists what is set: click a message to edit its words or time.", mount: mountPage("looks/466.html", "Send a message later") });
+  PREVIEWS.unshift({ id: "two-views", name: "Yours and Agents", sub: "two views of one chat", note: "Click an agents' line to see it in Everything. Point at one and click the minus: every line becomes an icon at the end of the message above it. Click an icon to see it in Everything, or the plus beside it to bring all lines back. In Yours the switch at the top fades; a click on a line or an icon brings it back.", mount: mountPage("looks/464.html", "Two views of one chat") });
+  PREVIEWS.unshift({ id: "agents-talk", name: "Agents talking", sub: "folded boxes, or icons in their place", note: "Click a box to open it. Point at one and click the minus: every box becomes an icon at the end of the message above it. Click an icon to open its box at once, or the plus beside it to bring all boxes back. The arrow in a message leads to its chat; point at it for the name.", mount: mountPage("looks/463.html", "Talk between agents, folded") });
+
   const items = document.getElementById("pv-items"), stage = document.getElementById("pv-stage");
   let live = null, curP = null;
   const pick = p => {
@@ -1296,13 +1408,21 @@
     stage.querySelector(".pv-note").textContent = p.note; live = p.mount(stage.querySelector(".host"));
   };
   items.innerHTML = PREVIEWS.map(p => `<button type="button" data-id="${p.id}" aria-current="false">${p.name}<small>${p.sub}</small></button>`).join("");
+  /* only what is being talked about (`now: true`) stands in the list; the others come with the button */
+  const more = document.getElementById("pv-more"), others = PREVIEWS.filter(p => !p.now);
+  const showAll = all => {
+    for (const p of others) items.querySelector(`[data-id="${p.id}"]`).hidden = !all;
+    more.textContent = all ? "Hide others" : `Show ${others.length} others`; more.setAttribute("aria-expanded", all); more.hidden = !others.length || others.length === PREVIEWS.length;
+    if (!all && curP && !curP.now) pick(PREVIEWS.find(p => p.now));
+  };
+  more.onclick = () => showAll(more.getAttribute("aria-expanded") !== "true"); showAll(!PREVIEWS.some(p => p.now));
   items.addEventListener("click", e => { const b = e.target.closest("button"); if (b) pick(PREVIEWS.find(p => p.id === b.dataset.id)); });
   addEventListener("keydown", e => {
     if (e.ctrlKey || e.metaKey || e.altKey || !live || e.target.matches?.("textarea")) return;
     if (e.key === "Tab" || ((e.key === "Enter" || e.key === " ") && e.target.matches?.("button"))) return;   /* the browser's own: move the focus, press the focused button */
     e.preventDefault(); if (live.key(e.key) === "reset") pick(curP);
   });
-  if (PREVIEWS.length) pick(PREVIEWS[0]); else stage.innerHTML = '<div class="pv-empty">No previews right now.</div>';
+  if (PREVIEWS.length) pick(PREVIEWS.find(p => p.now) || PREVIEWS[0]); else stage.innerHTML = '<div class="pv-empty">No previews right now.</div>';
 })();
 </script>
 </body>
