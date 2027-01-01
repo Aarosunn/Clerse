@@ -821,7 +821,6 @@ pub(super) fn reply_rows(
         plan,
         pinned,
         &mine,
-        &model.question_answers,
         |t| {
             let started = t.kind == ToolKind::Agent;
             started.then(|| ctx.agent_calls.get(&(n.id, t.id.as_str())).copied())?

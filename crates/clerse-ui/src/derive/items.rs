@@ -414,7 +414,6 @@ pub(super) fn reply_items<'a>(
     plan: Option<&[PlanStep]>,
     plan_pinned: bool,
     pending: &[&PermissionRequest],
-    question_answers: &HashMap<String, String>,
     agent_of: impl Fn(&ToolCall) -> Option<&'a Agent>,
     left: &Left,
     shells: &[&Shell],
@@ -480,11 +479,7 @@ pub(super) fn reply_items<'a>(
             if is_pending {
                 continue;
             }
-            if let Some(chosen) = question_answers
-                .get(&t.id)
-                .cloned()
-                .or_else(|| answer_from_input(&t.input))
-            {
+            if let Some(chosen) = answer_from_input(&t.input) {
                 flush(&mut run, &mut items);
                 items.push(about_question(i, "You chose:", chosen));
                 continue;
@@ -588,6 +583,9 @@ pub(super) fn asked(input: &Value) -> String {
 
 fn answer_from_input(input: &Value) -> Option<String> {
     let map = input.get("answers")?.as_object()?;
+    if !map.is_empty() && map.values().all(Value::is_null) {
+        return Some(LEAVE_EMPTY.into());
+    }
     let said = chosen(map, &questions_in(input));
     (!said.is_empty()).then_some(said)
 }
@@ -1209,7 +1207,10 @@ mod tests {
                     id: "q1".into(),
                     name: "AskUserQuestion".into(),
                     kind: crate::fixtures::kind_of("AskUserQuestion"),
-                    input: serde_json::json!({"questions": []}),
+                    input: serde_json::json!({
+                        "questions": [{"question": "How?", "options": [{"label": "Update the test"}]}],
+                        "answers": {"How?": "Update the test"},
+                    }),
                     result: Some("ok".into()),
                     has_more: false,
                     is_error: false,
@@ -1225,8 +1226,6 @@ mod tests {
             claude_session_id: None,
             created_at: 0,
         };
-        let mut answers = HashMap::new();
-        answers.insert("q1".to_string(), "Update the test".to_string());
         let items = reply_items(
             &n,
             &RanIn::default(),
@@ -1235,7 +1234,6 @@ mod tests {
             None,
             false,
             &[],
-            &answers,
             |_| None,
             &Left::Nothing,
             &[],
