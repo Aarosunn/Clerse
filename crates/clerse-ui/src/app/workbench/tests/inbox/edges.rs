@@ -1,5 +1,6 @@
 use super::*;
-use clerse_protocol::{Decision, ErrorCode, RpcError};
+use crate::app::workbench::tests::held::done_at;
+use clerse_protocol::{Decision, ErrorCode, NodeStatus, RpcError};
 
 fn answer(wb: &Entity<Workbench>, cx: Cx, call: &Call, with: Result<serde_json::Value, RpcError>) {
     wb.update_in(cx, |t, w, cx| {
@@ -193,5 +194,46 @@ fn what_waits_grows_in_and_folds_away_while_the_box_stands(cx: &mut TestAppConte
         let late = after(cx, 60).unwrap();
         assert!(0. < late && late < full, "{late} {full}");
         assert_eq!(after(cx, 200), None, "nothing is left of it");
+    }
+}
+
+#[gpui::test]
+fn a_message_of_another_chat_slides_in_once_and_not_with_his_own_queue(cx: &mut TestAppContext) {
+    let (wb, cx) = three_chats(cx);
+    let top = |cx: Cx, name: String| cx.debug_bounds(sel(name)).map(|b| f32::from(b.top()));
+    let below_his_first = |cx: Cx| {
+        let his = (0..4).find_map(|i| top(cx, format!("msg-1-{i}")));
+        top(cx, "msg-from-4".into()).unwrap() - his.unwrap()
+    };
+    let node = sent_message(3, 2, None);
+    tell(&wb, cx, Event::NodeCreated { node });
+    advance_chats(cx, 1.);
+    let node = sent_message(4, 3, by_chat(Some(DOCS)).into());
+    tell(&wb, cx, Event::NodeCreated { node });
+    draw(cx);
+    let first = below_his_first(cx);
+    advance_chats(cx, 1.);
+    let rest = below_his_first(cx);
+    assert!(first > rest + 20., "it slides up: {first} {rest}");
+
+    let mut reply = said(5, Some(4), Role::Assistant, "They are fine");
+    reply.status = NodeStatus::Streaming;
+    tell(&wb, cx, Event::NodeCreated { node: reply });
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("Then run the tests");
+    cx.simulate_keystrokes("enter");
+    advance_chats(cx, 1.);
+    assert_eq!(goes_out(&wb, cx), [], "it waits in his own queue");
+    tell(&wb, cx, done_at(5));
+    let sends = goes_out(&wb, cx);
+    assert!(
+        matches!(&sends[..], [Call::TurnSend { prompt, .. }] if prompt == "Then run the tests"),
+        "{sends:?}"
+    );
+    for ms in [0, 60, 400] {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        draw(cx);
+        assert_eq!(below_his_first(cx), rest, "{ms}");
     }
 }
