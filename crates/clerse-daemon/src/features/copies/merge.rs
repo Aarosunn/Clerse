@@ -239,7 +239,7 @@ async fn may_go(app: &Arc<App>, found: &Found, head: &str) -> Result<(), RpcErro
         let inner = inner.path.display();
         return Err(bad_request(format!("another copy stands in it: {inner}")));
     }
-    nobody_works_in(app, &at.real).await?;
+    nobody_works_in(app, copy, &at.real).await?;
     let git = reads(&tree.path);
     let status = uncommitted(&git).await?;
     if !status.is_empty() {
@@ -295,26 +295,34 @@ fn named(mut files: impl Iterator<Item = String>) -> String {
     }
 }
 
-async fn nobody_works_in(app: &Arc<App>, copy: &Path) -> Result<(), RpcError> {
+async fn nobody_works_in(app: &Arc<App>, copy: &Copy, at: &Path) -> Result<(), RpcError> {
     let app_c = app.clone();
     let at_work = spawn_blocking(move || {
         let mut at_work = vec![];
-        let each = app_c.store.each_reply_at_work(|reply, folder| {
+        let each = app_c.store.each_reply_at_work(|chat, reply, folder| {
             let mut dirs = worked_in(reply.content.tools.iter(), &folder);
             dirs.insert(folder.clone());
-            at_work.push((folder, dirs));
+            at_work.push((chat, folder, dirs));
         });
         each.map(|()| at_work)
     });
-    for (folder, dirs) in at_work.await.map_err(internal)?.map_err(internal)? {
-        let of = copy.to_owned();
+    let path = copy.tree.path.display();
+    let mut is_one_of_its_chats = false;
+    for (chat, folder, dirs) in at_work.await.map_err(internal)?.map_err(internal)? {
+        is_one_of_its_chats |= chat.is_some_and(|chat| copy.chats.contains_key(&chat));
+        let of = at.to_owned();
         let is_in = move |_: &Path| dirs.iter().any(|dir| real(dir).starts_with(&of));
         let look = look_at(app, &folder, is_in);
         if answered(look).await.ok_or_else(|| silent(&folder))? {
-            let copy = copy.display();
-            let why = format!("a reply, a command or an agent of a chat still works in {copy}");
+            let why = format!("a reply, a command or an agent of a chat still works in {path}");
             return Err(RpcError::new(ErrorCode::Busy, why));
         }
+    }
+    if is_one_of_its_chats {
+        let why = format!(
+            "a chat that worked in {path} has a reply, a command or an agent still at work"
+        );
+        return Err(RpcError::new(ErrorCode::Busy, why));
     }
     Ok(())
 }

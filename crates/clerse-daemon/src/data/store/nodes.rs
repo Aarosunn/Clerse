@@ -251,15 +251,19 @@ impl Store {
         failed
     }
 
-    pub(crate) fn each_reply_at_work(&self, mut f: impl FnMut(Node, PathBuf)) -> DbResult<()> {
+    pub(crate) fn each_reply_at_work(
+        &self,
+        mut f: impl FnMut(Option<NodeId>, Node, PathBuf),
+    ) -> DbResult<()> {
         let snapshot = self.snapshot()?;
         let db = &snapshot.db;
         let ids: Vec<NodeId> = (db.prepare(REPLIES_AT_WORK)?)
             .query_map([], |r| r.get(0))?
             .collect::<DbResult<_>>()?;
         let mut failed = Ok(());
-        snapshot.each_node(&ids, |reply| match folder_of(db, &reply) {
-            Ok(folder) => f(reply, folder),
+        let of = |reply: &Node| Ok((window_of(db, reply)?, folder_of(db, reply)?));
+        snapshot.each_node(&ids, |reply| match of(&reply) {
+            Ok((chat, folder)) => f(chat, reply, folder),
             Err(e) => failed = Err(e),
         })?;
         failed
@@ -383,13 +387,17 @@ fn visible_in_preorder(db: &Connection, project_id: ProjectId) -> DbResult<Vec<N
 }
 
 fn chat_and_folder(db: &Connection, reply: &Node) -> DbResult<Option<(NodeId, PathBuf)>> {
+    let folder = folder_of(db, reply)?;
+    Ok(window_of(db, reply)?.map(|chat| (chat, folder)))
+}
+
+fn window_of(db: &Connection, reply: &Node) -> DbResult<Option<NodeId>> {
     let mut started_by = reply.id;
     while let Some(agent) = agent_of(db, started_by)? {
         let starter = "SELECT parent_node_id FROM agents WHERE id = ?1";
         started_by = db.query_row(starter, [agent], |r| r.get(0))?;
     }
-    let folder = folder_of(db, reply)?;
-    Ok(window_head(db, started_by)?.map(|chat| (chat, folder)))
+    window_head(db, started_by)
 }
 
 fn folder_of(db: &Connection, reply: &Node) -> DbResult<PathBuf> {
