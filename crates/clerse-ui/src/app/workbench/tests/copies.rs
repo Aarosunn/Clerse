@@ -172,7 +172,7 @@ fn two_chats_in_two_copies_each_name_their_own_and_the_list_has_both(cx: &mut Te
     all_drawn(
         cx,
         &[
-            "copies-of: w",
+            "copies-heading: See what a copy changed",
             "copy-row: fix-timeout",
             "copy-row: settings-field",
             "copy-chat: this chat",
@@ -185,8 +185,8 @@ fn two_chats_in_two_copies_each_name_their_own_and_the_list_has_both(cx: &mut Te
 
     click_on(cx, "copy-chat: Settings page");
     opened(cx);
-    assert!(!drawn(cx, POPUP), "a click on a chat closes the list");
-    assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(20));
+    assert!(!drawn(cx, POPUP), "a click on a row closes the list");
+    assert_ne!(wb.read_with(cx, |t, _| t.scene.selected), Some(20));
 }
 
 #[gpui::test]
@@ -256,7 +256,7 @@ fn after_a_reconnect_the_same_is_drawn(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_chat_that_is_gone_says_so_in_the_list_and_leads_nowhere(cx: &mut TestAppContext) {
+fn a_chat_that_is_gone_says_so_in_the_list_and_its_changes_still_open(cx: &mut TestAppContext) {
     let (wb, cx) = canvas(two_chats(), cx);
     let old = copy("old-names", &[99]);
     hears(&wb, cx, 1, vec![copy("fix-timeout", &[1]), old]);
@@ -267,7 +267,10 @@ fn a_chat_that_is_gone_says_so_in_the_list_and_leads_nowhere(cx: &mut TestAppCon
     );
     click_on(cx, "copy-chat: a chat that is gone");
     opened(cx);
-    assert!(drawn(cx, POPUP), "nothing to go to");
+    assert!(!drawn(cx, POPUP));
+    let calls = goes_out(&wb, cx);
+    let made = |c: &Call| matches!(c, Call::ViewCreate { .. });
+    assert!(calls.iter().any(made), "{calls:?}");
 }
 
 #[gpui::test]
@@ -336,10 +339,12 @@ fn the_list_opens_over_what_waits_and_its_rows_take_the_click(cx: &mut TestAppCo
     click_on(cx, "copy-chat: Settings page");
     opened(cx);
     assert!(!drawn(cx, POPUP));
-    assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(20));
+    assert_ne!(wb.read_with(cx, |t, _| t.scene.selected), Some(20));
     let calls = goes_out(&wb, cx);
     let to_messages = calls
         .iter()
         .any(|c| matches!(c, Call::MessageDelete { .. }));
     assert!(!to_messages, "{calls:?}");
 }
+
+mod changes;
