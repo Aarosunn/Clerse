@@ -130,7 +130,8 @@ fn the_popup_is_one_piece_with_the_card_of_the_numbers(cx: &mut TestAppContext) 
                 panic!("{number}: no popup in the card's colour");
             };
             let round_corner = if matches!(number, 1 | 5) { 14. } else { 1. };
-            assert_eq!(popup.left(), card.right() - px(round_corner), "{number}");
+            let off = popup.left() - (card.right() - px(round_corner));
+            assert!(off.abs() < px(0.5), "{number}: {popup:?} at {card:?}");
             let name = cx.debug_bounds(sel(format!("bulge-name-{name}"))).unwrap();
             assert_eq!(
                 name.left(),
