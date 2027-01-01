@@ -84,6 +84,7 @@ pub(crate) fn row_ids(items: &[Item], nodes: &[Option<clerse_protocol::NodeId>])
 #[derive(Clone, Copy)]
 pub(super) struct Beside<'a> {
     pub nodes: &'a [Option<clerse_protocol::NodeId>],
+    pub lasting: &'a [Option<clerse_protocol::NodeId>],
     pub metas: &'a [ReplyMeta],
     pub times: &'a [TurnTime],
 }
@@ -91,6 +92,7 @@ pub(super) struct Beside<'a> {
 struct Source {
     win: Rc<Win>,
     nodes: Vec<Option<clerse_protocol::NodeId>>,
+    lasting: Vec<Option<clerse_protocol::NodeId>>,
     metas: Vec<ReplyMeta>,
     times: Vec<TurnTime>,
 }
@@ -99,6 +101,7 @@ impl Source {
     fn beside(&self) -> Beside<'_> {
         Beside {
             nodes: &self.nodes,
+            lasting: &self.lasting,
             metas: &self.metas,
             times: &self.times,
         }
@@ -107,6 +110,7 @@ impl Source {
     fn is(&self, win: &Rc<Win>, b: Beside) -> bool {
         Rc::ptr_eq(&self.win, win)
             && self.nodes == b.nodes
+            && self.lasting == b.lasting
             && self.metas == b.metas
             && self.times == b.times
     }
@@ -145,6 +149,7 @@ pub(super) fn items_of(win: &Win) -> &[Item] {
 #[derive(Default)]
 pub(super) struct RowList {
     ids: Vec<RowId>,
+    lasting: Vec<RowId>,
     versions: Vec<u64>,
     source: Option<Source>,
     newest: u64,
@@ -182,10 +187,12 @@ impl RowList {
             .collect();
         self.newest = newest;
         self.ids = ids;
+        self.lasting = row_ids(items, b.lasting);
         self.versions = versions;
         self.source = Some(Source {
             win: win.clone(),
             nodes: b.nodes.to_vec(),
+            lasting: b.lasting.to_vec(),
             metas: b.metas.to_vec(),
             times: b.times.to_vec(),
         });
@@ -194,6 +201,10 @@ impl RowList {
 
     pub(super) fn ids(&self) -> &[RowId] {
         &self.ids
+    }
+
+    pub(super) fn lasting(&self) -> &[RowId] {
+        &self.lasting
     }
 
     pub(super) fn versions(&self) -> &[u64] {
@@ -224,6 +235,7 @@ mod tests {
 
     const NONE: Beside = Beside {
         nodes: &[],
+        lasting: &[],
         metas: &[],
         times: &[],
     };

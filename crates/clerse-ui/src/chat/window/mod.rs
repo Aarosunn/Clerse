@@ -240,6 +240,7 @@ pub struct ThreadWindow {
     note: Option<note::NoteSlot>,
     step_input: Option<StepSlot>,
     pub nodes: Vec<Option<clerse_protocol::NodeId>>,
+    pub lasting: Vec<Option<clerse_protocol::NodeId>>,
     rows: rows::RowList,
     settled: Option<HashSet<RowId>>,
     pub(super) dropping: bool,
@@ -445,6 +446,7 @@ impl ThreadWindow {
         let scroll = ScrollHandle::new();
         ThreadWindow {
             nodes: vec![],
+            lasting: vec![],
             figures: Default::default(),
             draws_figures: true,
             formula_clicks: Default::default(),

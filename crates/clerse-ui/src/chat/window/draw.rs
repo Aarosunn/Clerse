@@ -69,6 +69,7 @@ impl ThreadWindow {
             &self.win,
             rows::Beside {
                 nodes: self.key_nodes(),
+                lasting: self.lasting_nodes(),
                 metas: &self.reply_meta,
                 times: &self.turn_times,
             },

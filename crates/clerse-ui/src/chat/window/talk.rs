@@ -54,7 +54,7 @@ impl AgentTalk {
 struct Kept {
     open: bool,
     put: bool,
-    seen: usize,
+    seen: NodeId,
 }
 
 #[derive(Clone, Default)]
@@ -104,6 +104,7 @@ struct TalkBox {
     key: RowId,
     rows: Range<usize>,
     count: usize,
+    newest: NodeId,
     from: Vec<Option<NodeId>>,
     last: SharedString,
     urgent: bool,
@@ -398,7 +399,7 @@ impl ThreadWindow {
         let mut put = false;
         (all.into_iter().enumerate())
             .map(|(n, rows)| {
-                let key = self.row(rows.start);
+                let key = self.lasting(rows.start);
                 let is_last = n == last && !items[rows.end..].iter().any(own_message);
                 let mut wrote = items[rows.clone()]
                     .iter()
@@ -418,6 +419,7 @@ impl ThreadWindow {
                 TalkBox {
                     key,
                     count: wrote.clone().count(),
+                    newest: self.newest_of(rows.clone()),
                     from,
                     last: wrote.next_back().map_or_default(first_line),
                     urgent: waits_for_an_answer(&items[rows.clone()], is_last),
@@ -426,6 +428,23 @@ impl ThreadWindow {
                 }
             })
             .collect()
+    }
+
+    fn lasting(&self, i: usize) -> RowId {
+        self.rows.lasting()[i]
+    }
+
+    fn place_of(&self, lasting: RowId) -> Option<usize> {
+        self.rows.lasting().iter().position(|k| *k == lasting)
+    }
+
+    fn newest_of(&self, rows: Range<usize>) -> NodeId {
+        let items = rows::items_of(&self.win);
+        let wrote = rows.filter(|i| by_chat(&items[*i]).is_some());
+        wrote
+            .map(|i| self.lasting(i).node)
+            .max()
+            .unwrap_or_default()
     }
 
     fn see_who_works(&mut self, boxes: &[TalkBox], now: f64, first: bool, cx: &mut Context<Self>) {
@@ -463,7 +482,7 @@ impl ThreadWindow {
             return View::Open { held: true };
         }
         if kept.put && self.talk.in_the_middle {
-            return View::Icon(match (held, b.count > kept.seen) {
+            return View::Icon(match (held, b.newest > kept.seen) {
                 (true, _) => ui::TalkDot::Works,
                 (false, true) => ui::TalkDot::Wrote,
                 (false, false) => ui::TalkDot::None,
@@ -937,7 +956,7 @@ impl ThreadWindow {
 
     pub(super) fn pinned(&self) -> Option<(usize, f32, bool)> {
         let pin = self.talk.pin?;
-        let i = self.rows.ids().iter().position(|k| *k == pin.row)?;
+        let i = self.place_of(pin.row)?;
         Some((i, pin.y, pin.low))
     }
 
@@ -1008,7 +1027,7 @@ impl ThreadWindow {
     }
 
     fn row_top(&self, row: RowId) -> Option<(f32, f32)> {
-        let i = self.rows.ids().iter().position(|k| *k == row)?;
+        let i = self.place_of(row)?;
         self.list
             .borrow()
             .on_screen(i, self.scroll.offset().y.into())
@@ -1047,7 +1066,7 @@ impl ThreadWindow {
     fn host_of(&self, key: RowId) -> Option<RowId> {
         let b = self.talk.of(key)?;
         let host = b.rows.start.checked_sub(1).unwrap_or(b.rows.start);
-        Some(self.row(host))
+        Some(self.lasting(host))
     }
 
     fn put_talk_away(&mut self, key: RowId) {
@@ -1061,7 +1080,7 @@ impl ThreadWindow {
                 *k = Kept {
                     open: false,
                     put: true,
-                    seen: b.count,
+                    seen: b.newest,
                 }
             });
         }

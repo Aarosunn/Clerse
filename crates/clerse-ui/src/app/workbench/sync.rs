@@ -910,6 +910,10 @@ impl Workbench {
                 })
                 .clone();
             let nodes = self.nodes_of_rows(id, &v.win.body);
+            let lasting: Vec<_> = (self.live_ref()).map_or_default(|l| {
+                let lasting = |n: &Option<NodeId>| n.map(|n| l.model.lasting(n));
+                nodes.iter().map(lasting).collect()
+            });
             let reply_meta: Option<Vec<crate::chat::window::ReplyMeta>> =
                 match (&self.source, &v.win.body) {
                     (Source::Live(l), Body::Thread { items, .. }) => Some(
@@ -961,6 +965,10 @@ impl Workbench {
                 t.arm_hold(cx);
                 if t.nodes != nodes {
                     t.nodes = nodes;
+                    changed = true;
+                }
+                if t.lasting != lasting {
+                    t.lasting = lasting;
                     changed = true;
                 }
                 let had_box = t.input.is_some();

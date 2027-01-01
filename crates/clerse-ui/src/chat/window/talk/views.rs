@@ -257,10 +257,10 @@ impl ThreadWindow {
         let n = self.rows.ids().len();
         let came: HashSet<RowId> = (0..n)
             .filter(|i| self.shows_in(wanted, boxes, *i) && !self.shows_in(was, boxes, *i))
-            .map(|i| self.row(i))
+            .map(|i| self.lasting(i))
             .collect();
         let last = (0..n).rev().find(|i| self.shows_in(wanted, boxes, *i));
-        let ends = goal.is_some_and(|g| g.low && last.is_some_and(|i| self.row(i) == g.row));
+        let ends = goal.is_some_and(|g| g.low && last.is_some_and(|i| self.lasting(i) == g.row));
         self.turn_to(how, wanted, boxes);
         if !motion::disabled() {
             self.talk.views.fresh = Some((now, came));
@@ -323,11 +323,13 @@ impl ThreadWindow {
         let above = READ_ABOVE * self.laid_out_zoom;
         let offset = self.scroll.offset().y.into();
         let (row, y) = self.list.borrow().read_at(offset, low, above)?;
+        let i = self.rows.ids().iter().position(|k| *k == row)?;
+        let row = self.lasting(i);
         Some(Spot { row, y, low })
     }
 
     fn goal_in(&self, view: TalkView, boxes: &[TalkBox], spot: Spot) -> Option<Spot> {
-        let i = self.rows.ids().iter().position(|k| *k == spot.row)?;
+        let i = self.place_of(spot.row)?;
         let shown = |i: usize| self.shows_in(view, boxes, i);
         if shown(i) {
             return Some(spot);
@@ -336,7 +338,7 @@ impl ThreadWindow {
         if let Some(b) = line.filter(|_| view == TalkView::Yours) {
             let icon = self.view_in_yours(b).is_icon();
             let row = match b.rows.start.checked_sub(1) {
-                Some(host) if icon => self.row(host),
+                Some(host) if icon => self.lasting(host),
                 _ => b.key,
             };
             return Some(Spot { row, ..spot });
@@ -347,7 +349,7 @@ impl ThreadWindow {
             after.or_else(|| i.checked_sub(d).filter(|i| shown(*i)))
         })?;
         Some(Spot {
-            row: self.row(near),
+            row: self.lasting(near),
             ..spot
         })
     }
@@ -357,7 +359,7 @@ impl ThreadWindow {
         let (Some(f), Some(goal)) = (list.frame(), goal) else {
             return vec![];
         };
-        let Some(i) = self.rows.ids().iter().position(|k| *k == goal.row) else {
+        let Some(i) = self.place_of(goal.row) else {
             return vec![];
         };
         let mut left = f.view * NEED;
@@ -385,7 +387,7 @@ impl ThreadWindow {
         let kept = self.talk.kept.of(b.key);
         let runs = self.talk.works == Some(b.key);
         if kept.put && self.talk.in_the_middle && !b.urgent {
-            return View::Icon(match (runs, b.count > kept.seen) {
+            return View::Icon(match (runs, b.newest > kept.seen) {
                 (true, _) => ui::TalkDot::Works,
                 (false, true) => ui::TalkDot::Wrote,
                 (false, false) => ui::TalkDot::None,
@@ -477,12 +479,12 @@ impl ThreadWindow {
         let items = rows::items_of(&self.win);
         let wrote = (boxes.iter().flat_map(|b| b.rows.clone()))
             .filter(|i| by_chat(&items[*i]).is_some())
-            .map(|i| self.row(i).node);
-        let newest = wrote.clone().max().unwrap_or_default();
+            .map(|i| self.lasting(i).node);
+        let newest = boxes.iter().map(|b| b.newest).max().unwrap_or_default();
         let mut kept = self.talk.kept.1.borrow_mut();
         let kept = kept.entry(self.talk.line).or_default();
         if self.talk.views.view != TalkView::Yours {
-            kept.seen_to = Some(newest);
+            kept.seen_to = kept.seen_to.max(Some(newest));
         }
         let seen_to = *kept.seen_to.get_or_insert(newest);
         let news = wrote.filter(|n| *n > seen_to).count();
@@ -658,7 +660,7 @@ impl ThreadWindow {
         let Some((since, rows)) = &self.talk.views.fresh else {
             return el;
         };
-        if !rows.contains(&self.row(i)) {
+        if !rows.contains(&self.lasting(i)) {
             return el;
         }
         let shown = motion::TALK_COMES.at((self.talk.now - since) as f32);
