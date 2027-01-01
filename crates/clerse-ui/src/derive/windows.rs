@@ -1118,10 +1118,7 @@ fn ends_with_the_cli(model: &Model, nodes: &[&Node], starter: NodeId) -> bool {
 
 pub(super) fn window_of_a_reply_sent_again(ctx: &Ctx, reply: NodeId) -> Option<NodeId> {
     let window = window_of(ctx.model, reply)?;
-    let is_in_it = |s: &Stretch| {
-        let first = s.cleared.iter().chain(&s.nodes).next();
-        first.is_some_and(|&i| window_of(ctx.model, ctx.model.nodes[i].id) == Some(window))
-    };
+    let is_in_it = |s: &Stretch| window_of(ctx.model, s.head) == Some(window);
     let shows_it = (ctx.lines.iter()).filter(|(_, line)| line.iter().any(is_in_it));
     shows_it.map(|(&at, _)| at).min()
 }
