@@ -21,6 +21,7 @@ pub struct Split {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Step {
     pub led_by: Option<Operator>,
+    pub run: usize,
     pub inside_step: Option<usize>,
     pub cant_tell: bool,
     pub groups_closed_before: usize,
@@ -71,7 +72,8 @@ pub fn split(text: &str) -> Split {
         text,
         split: Split::default(),
         outer: vec![],
-        run: Run::new(None),
+        run: Run::new(0, None),
+        runs: 1,
     };
     for piece in pieces(text) {
         splitter.enter(piece.substitutions);
@@ -87,9 +89,11 @@ struct Splitter<'a> {
     split: Split,
     outer: Vec<Run>,
     run: Run,
+    runs: usize,
 }
 
 struct Run {
+    number: usize,
     inside_step: Option<usize>,
     led_by: Option<Operator>,
     step: Option<usize>,
@@ -144,8 +148,9 @@ enum Expects {
 }
 
 impl Run {
-    fn new(inside_step: Option<usize>) -> Self {
+    fn new(number: usize, inside_step: Option<usize>) -> Self {
         Run {
+            number,
             inside_step,
             led_by: None,
             step: None,
@@ -174,7 +179,8 @@ impl<'a> Splitter<'a> {
                 | Open::Target { part, .. }
                 | Open::Heredoc { part } => Some(self.split.parts[part].step),
             };
-            let outer = std::mem::replace(&mut self.run, Run::new(step));
+            let outer = std::mem::replace(&mut self.run, Run::new(self.runs, step));
+            self.runs += 1;
             self.outer.push(outer);
         }
     }
@@ -272,6 +278,7 @@ impl<'a> Splitter<'a> {
         let step = self.run.step.unwrap_or_else(|| {
             self.split.steps.push(Step {
                 led_by: self.run.led_by.take(),
+                run: self.run.number,
                 inside_step: self.run.inside_step,
                 cant_tell: false,
                 groups_closed_before: std::mem::take(&mut self.run.groups_closed),

@@ -43,11 +43,11 @@ fn risks_from(
         .map(|p| p.at.start)
         .collect();
     downloads.sort_unstable();
-    let mut runs: HashMap<Option<usize>, Run> = HashMap::new();
+    let mut runs: HashMap<usize, Run> = HashMap::new();
     let mut folders: Vec<Folder> = vec![];
     let mut all = vec![];
     for (step, parts) in split.steps.iter().zip(&parts) {
-        let run = runs.entry(step.inside_step).or_insert_with(|| Run {
+        let run = runs.entry(step.run).or_insert_with(|| Run {
             folder: step.inside_step.map_or(folder, |o| &folders[o]).clone(),
             outside_group: vec![],
             brings_download: false,
