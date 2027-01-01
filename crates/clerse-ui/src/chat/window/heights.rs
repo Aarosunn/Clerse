@@ -158,6 +158,10 @@ impl Heights {
         matches!(self.face(i), Face::Whole(_))
     }
 
+    pub(super) fn is_guess(&self, i: usize) -> bool {
+        matches!(self.rows.get(i), Some(Height::Guess(_)))
+    }
+
     pub(super) fn is_gone(&self, i: usize) -> bool {
         self.face(i) == Face::Gone
     }
@@ -343,7 +347,8 @@ impl Heights {
         let mut waiting: Vec<(f64, usize)> = vec![];
         let mut top = f64::from(f.pad_top + offset);
         for (i, row) in self.rows.iter().enumerate() {
-            if matches!(row, Height::Guess(_)) && self.soon.contains(&i) {
+            let hidden = !self.is_whole(i);
+            if hidden && matches!(row, Height::Guess(_)) && self.soon.contains(&i) {
                 waiting.push((-1., i));
             }
             if self.is_gone(i) {

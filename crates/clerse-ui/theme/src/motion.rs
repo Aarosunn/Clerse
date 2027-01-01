@@ -78,10 +78,22 @@ pub fn chat_comes(t: f32) -> f32 {
 pub const STREAM_LIFE_MS: u64 = 700;
 
 pub fn count_bump(t: f32) -> f32 {
+    up_and_back(ease_slide, t)
+}
+
+pub fn talk_bump(ms: f64) -> f32 {
+    let t = (ms / TALK_BUMP_MS as f64) as f32;
+    if disabled() || t >= 1. {
+        return 0.;
+    }
+    up_and_back(ease_lift, t)
+}
+
+fn up_and_back(ease: Ease, t: f32) -> f32 {
     if t < 0.4 {
-        ease_slide(t / 0.4)
+        ease(t / 0.4)
     } else {
-        1. - ease_slide((t - 0.4) / 0.6)
+        1. - ease((t - 0.4) / 0.6)
     }
 }
 
@@ -178,6 +190,27 @@ pub const TALK_HOVER: Motion = Motion {
 };
 pub const TALK_COMES: Motion = REMOTE_WORDS;
 pub const TALK_STAYS_MS: u64 = 900;
+pub const TALK_BUMP_MS: u64 = 380;
+pub const TALK_LINE_COMES: Motion = Motion {
+    ms: 220,
+    delay_ms: 0,
+    ease: ease_out,
+};
+pub const TALK_ROOM: Motion = TALK_LINE_COMES;
+pub const VIEWS_STAY_MS: u64 = 2500;
+
+pub fn views_fade(comes: bool) -> Motion {
+    let (ms, ease): (u64, Ease) = match (disabled(), comes) {
+        (true, _) => (150, linear),
+        (false, true) => (200, ease_soft),
+        (false, false) => (700, ease_soft),
+    };
+    Motion {
+        ms,
+        delay_ms: 0,
+        ease,
+    }
+}
 pub const REFUSED_STAYS_MS: u64 = 6000;
 pub const CAMERA_REVEAL_MS: u64 = 180;
 pub const CAMERA_FOLLOW_MS: u64 = 180;

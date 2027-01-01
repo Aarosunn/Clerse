@@ -145,6 +145,7 @@ pub const KEYCAP_BORDER: u32 = 0x3B3634;
 pub const SEGMENT_TRACK: u32 = 0x24201F;
 pub const SEGMENT_SELECTED: u32 = 0x393532;
 pub const FORMULA_UNREAD: Grey = CHAT_CONTROL.with_claude(SEGMENT_SELECTED);
+pub const TALK_VIEW_ON: Grey = CHAT_CONTROL.with_claude(SEGMENT_SELECTED);
 pub const SPLASH_BG: u32 = 0x141313;
 pub const METER_W: f32 = 46.;
 pub const METER_H: f32 = 11.;

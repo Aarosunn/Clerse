@@ -507,6 +507,7 @@ impl Workbench {
     fn renumber_window(&mut self, r: Renamed, cx: &mut Context<Self>) {
         let (from, to) = (r.from as WinId, r.to as WinId);
         self.box_and_popup_leave(from, cx);
+        self.kept_talk.goes_to(from, to);
         self.describing.message_goes_to(to, from);
         let line = |line| BoxAt {
             line: Some(line),
@@ -942,6 +943,7 @@ impl Workbench {
                 changed |= t.figures.borrow_mut().set_out(&figures_out);
                 changed |= std::mem::replace(&mut t.draws_figures, draws_figures) != draws_figures;
                 changed |= std::mem::replace(&mut t.talk.how, agent_talk) != agent_talk;
+                changed |= std::mem::replace(&mut t.talk.line, line) != line;
                 changed |=
                     std::mem::replace(&mut t.talk.in_the_middle, in_the_middle) != in_the_middle;
                 changed |= std::mem::replace(&mut t.behind_hub, behind_hub) != behind_hub;

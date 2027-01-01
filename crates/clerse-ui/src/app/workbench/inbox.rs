@@ -40,6 +40,16 @@ impl Workbench {
         set.unwrap_or_default()
     }
 
+    pub(super) fn shows_what_he_sends(&self, line: WinId, cx: &mut Context<Self>) {
+        let win = self.live_ref().map_or(line, |l| l.win_of_line(line));
+        if let Some(w) = self.windows.get(&win) {
+            w.update(cx, |t, cx| {
+                t.shows_sent();
+                cx.notify();
+            });
+        }
+    }
+
     pub(super) fn in_the_middle(&self, win: WinId) -> bool {
         let l = self.live_ref();
         let head = l.and_then(|l| Some((l, l.daemon_window.get(&win)?.head)));

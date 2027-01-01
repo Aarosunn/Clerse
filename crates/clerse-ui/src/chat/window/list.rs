@@ -93,6 +93,21 @@ impl ThreadList {
         ))
     }
 
+    pub(super) fn read_at(&self, offset: f32, end: bool, above: f32) -> Option<(RowId, f32)> {
+        let f = self.frame?;
+        let (there, bottom) = self.all_on_screen(offset)?;
+        let last = there.last().copied();
+        if end {
+            return last.map(|(key, _)| (key, bottom - f.gap));
+        }
+        let band = f.pad_top - above;
+        there.into_iter().find(|(_, top)| *top >= band).or(last)
+    }
+
+    pub(super) fn frame(&self) -> Option<Frame> {
+        self.frame
+    }
+
     pub(super) fn all_on_screen(&self, offset: f32) -> Option<(Vec<(RowId, f32)>, f32)> {
         let f = self.frame?;
         let tops = self.heights.tops(f, offset);
@@ -397,7 +412,7 @@ impl ThreadWindow {
             return Pads {
                 left: 15.,
                 right: 15.,
-                top: LIST_BAND + 14.,
+                top: LIST_BAND + 14. + self.talk.room(),
                 bottom: 12.,
                 gap,
                 mark,
@@ -409,7 +424,8 @@ impl ThreadWindow {
         Pads {
             left: c.side,
             right: c.side,
-            top: LIST_BAND + if plan { PLAN_FLOAT_ROOM } else { 14. },
+            top: LIST_BAND + if plan { PLAN_FLOAT_ROOM } else { 14. } + self.talk.room()
+                + if plan { self.plan_below() } else { 0. },
             bottom: 30.,
             gap,
             mark,
@@ -480,7 +496,10 @@ impl ThreadWindow {
         list.harvest(&self.scroll);
         let chars = ((basis.width / (size * 0.5)) as usize).max(1);
         let versions: Vec<u64> = (self.rows.versions().iter().enumerate())
-            .map(|(i, v)| v * 2 + u64::from(self.icon_after_words(i)))
+            .map(|(i, v)| {
+                let as_talk = u64::from(self.in_a_talk(i));
+                v * 4 + as_talk * 2 + u64::from(self.icon_after_words(i))
+            })
             .collect();
         list.update(basis, (self.rows.ids(), &versions), |i| {
             text_rows(&items[i], chars) as f32 * size * PROSE_LINE * k
@@ -512,14 +531,18 @@ impl ThreadWindow {
             from.y = px((((f64::from(from.y) * pixel).round() - by) / pixel) as f32);
             self.scroll.set_offset(from);
         }
-        if let Some((i, y)) = self.pinned().filter(|_| !self.follow_tail) {
+        if let Some((i, y, low)) = self.pinned().filter(|_| !self.follow_tail) {
+            let y = match low {
+                true => y - list.heights.shown(i, frame.gap),
+                false => y,
+            };
             let held = f64::from(list.heights.offset(frame, Goal::At(i, y)));
             from.y = px(((held * pixel).round() / pixel) as f32);
             self.scroll.set_offset(from);
         }
         list.frame = Some(frame);
         let first_card = self.first_card();
-        let room = |i: usize| match self.room_for_head(i) {
+        let room = |i: usize| match self.room_for_head(i, pads.top) {
             0. => 0.,
             room => room - pads.top,
         };
@@ -539,7 +562,7 @@ impl ThreadWindow {
             items.get(*i).is_some_and(is_card) && list.heights.tops(frame, tail)[*i] < 0.
         });
         let under_head = show.filter(|i| {
-            let head = self.room_for_head(*i) * k;
+            let head = self.room_for_head(*i, pads.top) * k;
             head > 0. && list.heights.tops(frame, from.y.into())[*i] < head
         });
         let card = first_card.or(cut_at_tail).or(under_head);

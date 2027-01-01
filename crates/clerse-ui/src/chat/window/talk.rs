@@ -12,16 +12,23 @@ use crate::canvas::scene::{ByChat, Sender};
 pub enum AgentTalk {
     #[default]
     Boxes,
+    Views,
     Off,
 }
 
 impl AgentTalk {
-    pub const ALL: [(AgentTalk, &str, &str, &str); 2] = [
+    pub const ALL: [(AgentTalk, &str, &str, &str); 3] = [
         (
             AgentTalk::Boxes,
             "boxes",
             "Folded boxes",
             "What agents wrote to each other is one box that you can open.",
+        ),
+        (
+            AgentTalk::Views,
+            "views",
+            "Two views",
+            "A chat has two views: yours, and what agents wrote.",
         ),
         (
             AgentTalk::Off,
@@ -50,11 +57,21 @@ struct Kept {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct KeptTalk(Rc<RefCell<HashMap<RowId, Kept>>>);
+pub(crate) struct KeptTalk(
+    Rc<RefCell<HashMap<RowId, Kept>>>,
+    Rc<RefCell<HashMap<WinId, views::KeptView>>>,
+);
 
 impl KeptTalk {
     fn of(&self, key: RowId) -> Kept {
         self.0.borrow().get(&key).copied().unwrap_or_default()
+    }
+
+    pub(crate) fn goes_to(&self, from: WinId, to: WinId) {
+        let mut views = self.1.borrow_mut();
+        if let Some(kept) = views.remove(&from) {
+            views.insert(to, kept);
+        }
     }
 
     fn change(&self, key: RowId, f: impl FnOnce(&mut Kept)) {
@@ -67,6 +84,8 @@ enum View {
     Icon(ui::TalkDot),
     Folded,
     Open { held: bool },
+    Line { runs: bool },
+    Bare,
 }
 
 impl View {
@@ -146,6 +165,7 @@ struct Slide {
 struct Pin {
     row: RowId,
     y: f32,
+    low: bool,
     until: f64,
     drawn_at_rest: bool,
 }
@@ -167,6 +187,7 @@ pub(super) struct Laid {
 #[derive(Default)]
 pub(crate) struct Talk {
     pub(crate) how: AgentTalk,
+    pub(crate) line: WinId,
     pub(crate) in_the_middle: bool,
     pub(crate) kept: KeptTalk,
     boxes: Vec<TalkBox>,
@@ -179,6 +200,7 @@ pub(crate) struct Talk {
     slide: Option<Slide>,
     drawn: bool,
     now: f64,
+    views: views::Views,
     stuck: RefCell<Option<(usize, f32)>>,
     pub(super) sticky: RefCell<Option<gpui::Div>>,
 }
@@ -276,6 +298,8 @@ impl Talk {
     }
 }
 
+mod views;
+
 impl ThreadWindow {
     pub(super) fn sender_of(&self, chat: Option<NodeId>) -> &Sender {
         chat.map_or(&Sender::Gone, |chat| {
@@ -286,13 +310,23 @@ impl ThreadWindow {
     pub(super) fn step_talk(&mut self, cx: &mut Context<Self>) -> bool {
         let now = ui::now_ms();
         let first = !std::mem::replace(&mut self.talk.drawn, true);
-        let was = std::mem::take(&mut self.talk.boxes);
+        let mut was = std::mem::take(&mut self.talk.boxes);
         self.talk.now = now;
+        if self.rows_are(Rows::Messages) && self.in_views() {
+            let boxes = self.found_boxes();
+            let waits = self.turn_view(&boxes);
+            if self.talk.views.how() == Some(AgentTalk::Views) {
+                return self.step_views(boxes, &was, first, cx) | waits;
+            }
+            was.clear();
+        } else {
+            self.rest_views();
+        }
         if self.talk.how != AgentTalk::Boxes || !self.rows_are(Rows::Messages) {
             self.talk.moves.clear();
-            (self.talk.pin, self.talk.slide) = (None, None);
+            (self.talk.slide, self.talk.hovered) = (None, None);
             self.talk.stuck.take();
-            return false;
+            return self.step_pin(false);
         }
         let mut boxes = self.found_boxes();
         self.see_who_works(&boxes, now, first, cx);
@@ -341,13 +375,19 @@ impl ThreadWindow {
         self.talk.boxes = boxes;
         self.talk.forget_slide();
         let grows = self.talk.moves.values().any(|m| m.grow.is_some());
+        let holds = self.step_pin(grows);
+        moves || self.talk.slide.is_some() || holds
+    }
+
+    fn step_pin(&mut self, grows: bool) -> bool {
+        let now = self.talk.now;
         if let Some(pin) = self.talk.pin.as_mut().filter(|p| now >= p.until && !grows)
             && std::mem::replace(&mut pin.drawn_at_rest, true)
         {
             self.talk.pin = None;
             self.follow_if_at_end();
         }
-        moves || self.talk.slide.is_some() || self.talk.pin.is_some()
+        self.talk.pin.is_some()
     }
 
     fn found_boxes(&self) -> Vec<TalkBox> {
@@ -497,6 +537,9 @@ impl ThreadWindow {
     pub(super) fn lay_talk(&self, heights: &Heights, f: Frame) -> Laid {
         let (k, n) = (self.laid_out_zoom, self.rows.ids().len());
         let mut laid = Laid::default();
+        if self.shows_views() {
+            return self.lay_views(k, f.gap);
+        }
         if self.talk.boxes.is_empty() {
             return laid;
         }
@@ -516,17 +559,7 @@ impl ThreadWindow {
             }
             laid.faces[b.rows.clone()].fill(Face::Gone);
             if b.view.is_icon() {
-                match self.icon_host(b) {
-                    None => laid.faces[first] = Face::Fixed(ui::TALK_ICON * k),
-                    Some((_, true)) => {}
-                    Some((host, false)) => {
-                        let line = (self.icon_line(host).0 + ui::TALK_ICON) * k;
-                        match &mut laid.faces[host] {
-                            Face::Whole(extra) | Face::Fixed(extra) => *extra += line,
-                            Face::Gone => {}
-                        }
-                    }
-                }
+                self.lay_icon(&mut laid, b, k);
                 continue;
             }
             laid.faces[first] = Face::Fixed(head);
@@ -535,6 +568,20 @@ impl ThreadWindow {
             }
         }
         laid
+    }
+
+    fn lay_icon(&self, laid: &mut Laid, b: &TalkBox, k: f32) {
+        match self.icon_host(b) {
+            None => laid.faces[b.rows.start] = Face::Fixed(ui::TALK_ICON * k),
+            Some((_, true)) => {}
+            Some((host, false)) => {
+                let line = (self.icon_line(host).0 + ui::TALK_ICON) * k;
+                match &mut laid.faces[host] {
+                    Face::Whole(extra) | Face::Fixed(extra) => *extra += line,
+                    Face::Gone => {}
+                }
+            }
+        }
     }
 
     fn lay_growing(
@@ -596,8 +643,8 @@ impl ThreadWindow {
             .right(out)
     }
 
-    fn marks_rows(&self, rows: Range<usize>) -> impl IntoElement + use<> {
-        let keys: Vec<RowId> = self.rows.ids()[rows].to_vec();
+    fn marks_rows<R: IntoIterator<Item = usize>>(&self, rows: R) -> impl IntoElement + use<R> {
+        let keys: Vec<RowId> = rows.into_iter().map(|i| self.row(i)).collect();
         let at = self.drawn_at.clone();
         canvas(
             move |b, _, _| {
@@ -695,6 +742,9 @@ impl ThreadWindow {
 
     pub(super) fn folded_row(&self, i: usize, big: bool) -> Option<AnyElement> {
         let b = self.talk.box_at(i).filter(|b| b.rows.start == i)?;
+        if self.shows_views() && !b.view.is_icon() {
+            return self.line_row(b, big);
+        }
         if b.view.is_open() || self.talk.grow_of(b).is_some() {
             return None;
         }
@@ -721,6 +771,9 @@ impl ThreadWindow {
                 })
                 .child(icon);
             return column_of([el, line.into_any_element()]);
+        }
+        if self.shows_views() {
+            return self.marks_hidden_beside(i, el);
         }
         let Some(b) = self.talk.box_at(i) else {
             return el;
@@ -783,11 +836,14 @@ impl ThreadWindow {
         let names: Vec<String> = (b.from.iter())
             .map(|c| self.sender_of(*c).drawn().name.to_string())
             .collect();
-        let says = format!(
-            "Open {} \u{b7} {}",
-            ui::talk_count(b.count),
-            names.join(", ")
-        );
+        let says = match self.shows_views() {
+            true => self.chats_of(b),
+            false => format!(
+                "Open {} \u{b7} {}",
+                ui::talk_count(b.count),
+                names.join(", ")
+            ),
+        };
         let icon = ui::talk_icon(
             key.node,
             says.into(),
@@ -856,6 +912,10 @@ impl ThreadWindow {
     }
 
     pub(super) fn slid(&self, i: Option<usize>, top: f32, el: AnyElement) -> AnyElement {
+        let el = match i {
+            Some(i) => self.fades_in(i, el),
+            None => el,
+        };
         let Some(s) = self.talk.slides() else {
             return el;
         };
@@ -874,13 +934,16 @@ impl ThreadWindow {
         }
     }
 
-    pub(super) fn pinned(&self) -> Option<(usize, f32)> {
+    pub(super) fn pinned(&self) -> Option<(usize, f32, bool)> {
         let pin = self.talk.pin?;
         let i = self.rows.ids().iter().position(|k| *k == pin.row)?;
-        Some((i, pin.y))
+        Some((i, pin.y, pin.low))
     }
 
-    pub(super) fn room_for_head(&self, i: usize) -> f32 {
+    pub(super) fn room_for_head(&self, i: usize, top: f32) -> f32 {
+        if self.shows_views() && !self.talk.boxes.is_empty() {
+            return top;
+        }
         let inside = (self.talk.box_at(i)).is_some_and(|b| b.view.is_open() && b.rows.start != i);
         match inside {
             true => ui::TALK_STICK + ui::TALK_HEAD_H + UNDER_HEAD,
@@ -898,6 +961,9 @@ impl ThreadWindow {
         let k = self.laid_out_zoom;
         let (stick, head) = (ui::TALK_STICK * k, ui::TALK_HEAD_H * k);
         self.talk.stuck.take();
+        if self.shows_views() {
+            return None;
+        }
         let bottom = |b: &TalkBox| tops.get(b.rows.end).unwrap_or(&end) - f.gap;
         let b = (self.talk.boxes.iter())
             .find(|b| b.view.is_open() && tops[b.rows.start] < stick && bottom(b) > stick)?;
@@ -915,6 +981,7 @@ impl ThreadWindow {
     }
 
     fn hold_row(&mut self, row: RowId, y: f32) {
+        self.talk.views.forget_place();
         self.follow_tail = false;
         self.card_first = false;
         self.scroll_to.take();
@@ -922,6 +989,7 @@ impl ThreadWindow {
         self.talk.pin = Some(Pin {
             row,
             y,
+            low: false,
             until: now + PIN_MS,
             drawn_at_rest: false,
         });
@@ -990,12 +1058,16 @@ impl ThreadWindow {
     }
 
     fn open_icon(&mut self, key: RowId) {
+        if self.shows_views() {
+            return self.everything_from_icon(key);
+        }
         self.bring_back(key, |t| {
             t.talk.kept.change(key, |k| (k.open, k.put) = (true, false));
         });
     }
 
     fn show_all_talk(&mut self, key: RowId) {
+        self.wake_views();
         self.bring_back(key, |t| {
             for b in &t.talk.boxes {
                 t.talk.kept.change(b.key, |k| k.put = false);
@@ -1015,7 +1087,10 @@ impl ThreadWindow {
     }
 
     pub(super) fn show_in_talk(&mut self, i: usize) {
-        self.talk.pin = None;
+        self.leave_place();
+        if self.in_views() {
+            return self.show_hidden(i);
+        }
         let shown = self.talk.box_at(i).is_none_or(|b| b.view.is_open());
         if shown || self.rows.ids().len() <= i {
             return;
@@ -1029,8 +1104,13 @@ impl ThreadWindow {
         }
     }
 
-    pub(super) fn reads_up(&mut self, up: bool) {
+    pub(super) fn leave_place(&mut self) {
         self.talk.pin = None;
+        self.talk.views.forget_place();
+    }
+
+    pub(super) fn reads_up(&mut self, up: bool) {
+        self.leave_place();
         let Some(b) = self.talk.boxes.last().filter(|_| up) else {
             return;
         };
@@ -1039,14 +1119,18 @@ impl ThreadWindow {
         }
     }
 
-    pub(super) fn an_agent_asks(&self, new: &Win) -> bool {
+    pub(super) fn reads_on(&self, new: &Win) -> bool {
+        self.an_agent_asks(new) || self.only_agents()
+    }
+
+    fn an_agent_asks(&self, new: &Win) -> bool {
         let mut asked = rows::items_of(new).iter().rev();
         let asked = asked.find(|it| matches!(it, Item::User { .. }));
-        self.talk.how == AgentTalk::Boxes && asked.and_then(by_chat).is_some()
+        self.talk.how != AgentTalk::Off && asked.and_then(by_chat).is_some()
     }
 
     pub(crate) fn follow_turn(&mut self) {
-        if !self.an_agent_asks(&self.win) {
+        if !self.reads_on(&self.win) {
             self.follow_tail = true;
         }
     }

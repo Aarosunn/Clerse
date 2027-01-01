@@ -269,7 +269,7 @@ impl ThreadWindow {
             Some(
                 div()
                     .absolute()
-                    .top(u(10.))
+                    .top(u(10. + self.plan_below()))
                     .left(u(14.))
                     .right(u(14.))
                     .flex()
@@ -331,6 +331,7 @@ impl ThreadWindow {
                     .child(self.thread_list(items, full, column).size_full())
                     .when(messages, |d| d.child(ui::list_fade(self.fill())))
                     .children(self.talk.sticky.take())
+                    .children(self.talk_views())
                     .when(!messages, |d| {
                         d.bg(color(self.shown_agent().grey(SHELL_SURFACE)))
                     })

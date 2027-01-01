@@ -23,7 +23,14 @@ const MARK: f32 = 12.;
 const DOT: f32 = 6.;
 const DOT_RING: f32 = 2.;
 const DOT_DIM: f32 = 0.35;
-const LINE_H: f32 = 20.;
+pub const TALK_LINE_H: f32 = 20.;
+const LINE_H: f32 = TALK_LINE_H;
+const VIEWS_TOP: f32 = 7.;
+const VIEWS_H: f32 = 26.;
+const VIEWS_FADE_H: f32 = 66.;
+const VIEWS_FADE_FROM: f32 = 44.;
+pub const TALK_VIEWS_ROOM: f32 = 24.;
+const NEWS_MOST: usize = 9;
 const NAMES_MIN_W: f32 = 157.;
 
 pub type OnTalk = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -368,4 +375,229 @@ impl AgentBubble {
             .child(glyph.group_hover(FROM, |s| s.text_color(color(TEXT))))
             .child(reach)
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TalkView {
+    #[default]
+    Yours,
+    Agents,
+    Everything,
+}
+
+impl TalkView {
+    pub const ALL: [(TalkView, &str); 3] = [
+        (TalkView::Yours, "Yours"),
+        (TalkView::Agents, "Agents"),
+        (TalkView::Everything, "Everything"),
+    ];
+}
+
+pub type OnTalkView = Rc<dyn Fn(TalkView, &mut Window, &mut App)>;
+
+pub struct TalkViews {
+    pub chat: u64,
+    pub view: TalkView,
+    pub news: usize,
+    pub bump: f32,
+    pub shown: f32,
+    pub agent: AgentLook,
+    pub fill: u32,
+}
+
+impl TalkViews {
+    pub fn fade(&self) -> Stateful<Div> {
+        let (chat, fill) = (self.chat, color(self.fill));
+        div()
+            .id(("talk-fade", chat as usize))
+            .debug_selector(move || format!("talk-fade-{chat}"))
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(u(VIEWS_FADE_H))
+            .opacity(self.shown)
+            .bg(gpui::linear_gradient(
+                180.,
+                gpui::linear_color_stop(fill, VIEWS_FADE_FROM / VIEWS_FADE_H),
+                gpui::linear_color_stop(fill.alpha(0.), 1.),
+            ))
+    }
+
+    pub fn switch(self, on: OnTalkView) -> Stateful<Div> {
+        let chat = self.chat;
+        let parts = TalkView::ALL.map(|(view, name)| self.part(view, name, on.clone()));
+        div()
+            .id(("talk-views", chat as usize))
+            .debug_selector(move || format!("talk-views-{chat}"))
+            .flex()
+            .p(u(2.))
+            .border_1()
+            .border_color(color(self.agent.grey(CHAT_LINE)))
+            .rounded(u(9.))
+            .bg(color(self.fill))
+            .opacity(self.shown)
+            .children(parts)
+    }
+
+    pub fn place(switch: Stateful<Div>) -> Div {
+        div()
+            .absolute()
+            .top(u(VIEWS_TOP))
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(switch)
+    }
+
+    fn part(&self, view: TalkView, name: &'static str, on: OnTalkView) -> Stateful<Div> {
+        let (chat, chosen) = (self.chat, self.view == view);
+        let ink = if chosen { TEXT } else { TEXT_SECONDARY };
+        let selector = name.to_lowercase();
+        let news = (view == TalkView::Agents && self.news > 0).then(|| self.count());
+        text(TYPE_WAITS_SMALL, ink)
+            .id(name)
+            .debug_selector(move || format!("talk-view-{selector}-{chat}"))
+            .relative()
+            .flex()
+            .items_center()
+            .h(u(VIEWS_H))
+            .px(u(20.))
+            .rounded(u(6.))
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .when(chosen, |d| {
+                let mark = div().debug_selector(move || format!("talk-shows-{name}-{chat}"));
+                d.bg(color(self.agent.grey(TALK_VIEW_ON)))
+                    .child(mark.absolute().size_full())
+            })
+            .hover(|s| s.text_color(color(TEXT)))
+            .on_click(move |_, w, cx| {
+                cx.stop_propagation();
+                on(view, w, cx);
+            })
+            .child(name)
+            .children(news)
+    }
+
+    fn count(&self) -> Div {
+        let chat = self.chat;
+        let (says, w) = match self.news {
+            n if n > NEWS_MOST => (format!("{NEWS_MOST}+"), 15.),
+            n => (n.to_string(), 8.),
+        };
+        let grow = 1. + (motion::COUNT_BUMP_SCALE - 1.) * self.bump;
+        let words = text_w(TYPE_WAITS_SMALL * grow, TEXT, WEIGHT_SEMIBOLD)
+            .debug_selector(move || format!("talk-news-{chat}"))
+            .flex_none()
+            .child(says);
+        div()
+            .absolute()
+            .top_0()
+            .left(relative(1.))
+            .ml(u(-15.))
+            .w(u(w))
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(words)
+    }
+}
+
+pub struct TalkLine {
+    pub key: i64,
+    pub count: usize,
+    pub swap: f32,
+    pub tip: SharedString,
+    pub agent: AgentLook,
+    pub runs: bool,
+    pub lit: f32,
+    pub narrow: bool,
+}
+
+pub fn agent_messages(count: usize) -> String {
+    match count {
+        1 => "1 agent message".into(),
+        n => format!("{n} agent messages"),
+    }
+}
+
+pub fn talk_line(
+    l: TalkLine,
+    on_line: OnTalk,
+    on_hover: OnTalkHover,
+    on_minus: Option<OnTalk>,
+) -> Div {
+    const LINE: &str = "talk-line";
+    let key = l.key;
+    let (beside, least) = if l.narrow { (9., 10.) } else { (14., 28.) };
+    let aside = if on_minus.is_some() { l.lit } else { 0. };
+    let end = match l.runs {
+        true => div()
+            .debug_selector(move || format!("talk-spins-{key}"))
+            .child(super::content::tool_spinner(1., l.agent)),
+        false => div().child(
+            icon(Icon::ChevronRight, u(MARK), color(TEXT_PLACEHOLDER))
+                .group_hover(LINE, |s| s.text_color(color(TEXT_SECONDARY))),
+        ),
+    };
+    let end = end
+        .flex_none()
+        .size(u(MARK))
+        .ml(u(7.))
+        .mr(u((TALK_ICON + 2.) * aside))
+        .flex()
+        .items_center()
+        .justify_center();
+    let says = div()
+        .debug_selector(move || format!("talk-says-{key}"))
+        .flex_none()
+        .relative()
+        .top(u(motion::SWAP_RISE * (1. - l.swap)))
+        .opacity(l.swap)
+        .child(agent_messages(l.count));
+    let rule = div()
+        .flex_1()
+        .min_w(u(least))
+        .h(u(1.))
+        .mx(u(beside))
+        .bg(color(l.agent.grey(CHAT_LINE)));
+    let reach = div()
+        .id((LINE, key as u64))
+        .debug_selector(move || format!("{LINE}-{key}"))
+        .absolute()
+        .top(u(-10.))
+        .bottom(u(-10.))
+        .left(u(-12.))
+        .right(u(-12.))
+        .cursor_pointer()
+        .tooltip(text_tip(l.tip))
+        .on_hover(move |over, w, cx| on_hover(*over, w, cx))
+        .on_click(move |_, w, cx| on_line(w, cx));
+    let minus = on_minus.map(|on| {
+        div()
+            .absolute()
+            .top(u(-10.))
+            .right(u(-12.))
+            .opacity(l.lit)
+            .child(talk_minus(key, on).w(u(34.)).h(u(40.)).pr(u(4.)))
+    });
+    text(TYPE_WAITS, TEXT_PLACEHOLDER)
+        .group(LINE)
+        .relative()
+        .flex_none()
+        .w_full()
+        .h(u(LINE_H))
+        .line_height(u(LINE_H))
+        .flex()
+        .items_center()
+        .whitespace_nowrap()
+        .child(icon(Icon::TalkBubble, u(GLYPH), color(TEXT_SECONDARY)))
+        .child(rule)
+        .child(says)
+        .child(end)
+        .child(reach)
+        .children(minus)
 }
