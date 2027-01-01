@@ -186,6 +186,7 @@ pub(super) fn canvas_panes() -> Scene {
                         model: "Haiku 5.5".into(),
                         effort: String::new(),
                         repos: None,
+                        copies: None,
                     },
                 );
             }

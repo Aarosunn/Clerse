@@ -26,6 +26,11 @@ impl Repos {
         }
     }
 
+    pub(super) fn paths(&self) -> impl Iterator<Item = &str> {
+        let lists = self.of_chats.iter().flat_map(IdMap::values);
+        lists.flatten().map(|repo| repo.path.as_str())
+    }
+
     fn known(&self, path: String) -> Repo {
         let mut known = self.of_chats.iter().flat_map(IdMap::values).flatten();
         let there = known.find(|r| r.path == path).is_none_or(|r| r.there);

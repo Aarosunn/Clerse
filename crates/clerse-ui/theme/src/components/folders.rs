@@ -174,7 +174,7 @@ impl RenderOnce for FolderPill {
     }
 }
 
-fn over_pill((left, above): (f32, f32), panel: impl IntoElement) -> Div {
+pub(super) fn over_pill((left, above): (f32, f32), panel: impl IntoElement) -> Div {
     let panel = anchored()
         .anchor(Anchor::BottomLeft)
         .snap_to_window()
@@ -221,7 +221,7 @@ fn line(words: SharedString, ink: u32) -> Div {
         .child(words)
 }
 
-fn shadow(colour: u32, y: f32, blur: f32) -> Vec<BoxShadow> {
+pub(super) fn shadow(colour: u32, y: f32, blur: f32) -> Vec<BoxShadow> {
     vec![BoxShadow {
         color: color_a(colour),
         offset: point(px(0.), px(y)),
