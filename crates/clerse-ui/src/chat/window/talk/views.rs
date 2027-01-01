@@ -102,6 +102,14 @@ impl Views {
     }
 }
 
+impl KeptTalk {
+    pub(crate) fn forget_seen(&self) {
+        for kept in self.1.borrow_mut().values_mut() {
+            kept.seen_to = None;
+        }
+    }
+}
+
 impl Talk {
     pub(in super::super) fn room(&self) -> f32 {
         match self.views.how {
@@ -115,12 +123,6 @@ impl Talk {
         let first = boxes.first().map(|b| b.key.node);
         kept.filter(|k| first.is_some_and(|n| n <= k.chosen_to))
             .map_or(TalkView::Yours, |k| k.view)
-    }
-
-    fn forget_seen(&self) {
-        if let Some(kept) = self.kept.1.borrow_mut().get_mut(&self.line) {
-            kept.seen_to = None;
-        }
     }
 
     fn keep_view(&self, view: TalkView) {
@@ -299,9 +301,6 @@ impl ThreadWindow {
         v.turned_to(view);
         v.awake_until = self.talk.now + motion::VIEWS_STAY_MS as f64;
         self.talk.slide = None;
-        if how != AgentTalk::Views {
-            self.talk.forget_seen();
-        }
     }
 
     fn stand_at(&mut self, goal: Option<Spot>, ends: bool) {
