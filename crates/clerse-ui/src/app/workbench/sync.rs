@@ -1040,7 +1040,7 @@ impl Workbench {
         };
         let sign = l.model.box_sign();
         let said = (here && !l.model.status.is_empty())
-            .then(|| (l.model.status.clone(), tone))
+            .then(|| (l.model.status_lines(), tone))
             .or_else(|| sign.map(|words| (words.to_owned(), Tone::Said)));
         if matches!(said, Some((_, Tone::Failed { .. }))) || !l.model.connected {
             return said;

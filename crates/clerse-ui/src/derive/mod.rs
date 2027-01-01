@@ -20,6 +20,7 @@ use clerse_theme::tokens::{FOLD_STRIP, TILE_TAB};
 use crate::canvas::scene::*;
 use crate::canvas::section::{self, Drawn, Home, Open};
 use crate::canvas::{layout, views_window};
+use crate::chat::agents::is_helper;
 use crate::chat::pane;
 use crate::chat::side::side_win;
 use crate::markdown;
@@ -497,7 +498,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
     let roots: BTreeSet<NodeId> = windows.map(|&ti| chat_of[&threads[ti].head]).collect();
     d.sides = sides::lists(&ctx, roots.into_iter());
     for w in (chat_w.iter_mut()).flat_map(|(m, b)| std::iter::once(m).chain(b)) {
-        w.side.chips = sides::chips(&ctx, &d.sides, w.id);
+        sides::show_on(&ctx, &d.sides, w);
     }
     let open_sides: Vec<_> = (sides::open(ui, &d.sides).into_iter())
         .filter_map(|s| Some((section_of(*chat_of.get(&s.0.owner)?), s)))
@@ -981,13 +982,17 @@ fn stand_chats(model: &Model, ui: &UiState, mut sections: Sections) {
     }
 }
 
+fn works_on(w: &Win) -> bool {
+    w.side.helpers > 0
+}
+
 fn section_state(main: &Win, branches: &[Win]) -> clerse_theme::components::SectionState {
     use clerse_theme::components::SectionState as S;
     let any =
         |f: fn(&TabStatus) -> bool| std::iter::once(main).chain(branches).any(|w| f(&w.status));
     if any(|s| *s == TabStatus::Waiting) {
         S::Waiting
-    } else if any(TabStatus::live) {
+    } else if any(TabStatus::live) || works_on(main) || branches.iter().any(works_on) {
         S::Working
     } else if any(|s| *s != TabStatus::None) {
         S::Done

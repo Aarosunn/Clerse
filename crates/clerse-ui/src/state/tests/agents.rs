@@ -167,3 +167,45 @@ fn an_agents_own_chat_is_kept_while_its_window_is_open() {
     m.on_response(&ask, Ok(json!([task])));
     assert!(m.agent_chat(9).is_empty(), "a late answer is for nobody");
 }
+
+#[test]
+fn a_helper_on_another_canvas_is_known_there_after_a_reconnect() {
+    let mut m = model();
+    let two = json!([project(1, "a"), project(2, "b")]);
+    m.on_response(&Call::ProjectList {}, Ok(two.clone()));
+    let mut reply = node(11, Some(10), Role::Assistant);
+    reply.content.tools = serde_json::from_value(json!([
+        {"id": "h", "name": "Start an agent", "kind": "agent", "input": {}, "result": "{}"},
+    ]))
+    .unwrap();
+    let nodes = json!([node(10, None, Role::User), reply]);
+    let listed = Call::NodeList { project_id: 2 };
+    let ask = Call::AgentList { node_id: 10 };
+    m.on_disconnected("gone");
+    m.on_connected();
+    m.on_response(&Call::ProjectList {}, Ok(two));
+    let asked = m.on_response(&listed, Ok(nodes));
+    assert_eq!(asked, std::slice::from_ref(&ask));
+    let since = |m: &Model| m.activity.get(&2).copied().flatten();
+    assert_eq!(since(&m), None);
+    let of = |status, started_at| Agent {
+        project_id: 2,
+        chat_id: 10,
+        account_id: Some(1),
+        started_at,
+        ..agent("h", status)
+    };
+    let list = [
+        of(AgentStatus::Done, 3),
+        of(AgentStatus::Running, 7),
+        of(AgentStatus::Running, 5),
+    ];
+    m.on_response(&ask, Ok(json!(list)));
+    assert_eq!(since(&m), Some(5));
+    m.apply(Event::ProjectActivity {
+        project_id: 2,
+        running_since: None,
+    });
+    m.on_response(&ask, Ok(json!(list)));
+    assert_eq!(since(&m), None, "what the daemon said since stands");
+}

@@ -24,7 +24,8 @@ fn refused_words(words: &str, key: Option<&str>) -> StyledText {
 
 fn status_line(said: &ComposerStatus) -> impl IntoElement + use<> {
     let status = match &said.tone {
-        Tone::Said | Tone::News => composer_status(StyledText::new(said.words.clone())),
+        Tone::Said => composer_status(StyledText::new(said.words.clone())),
+        Tone::News => news_status(&said.words),
         Tone::AlsoOpen => {
             let words = div().whitespace_normal().child(said.words.clone());
             whole_status(words).text_right()
@@ -93,6 +94,12 @@ pub fn composer_status(words: StyledText) -> Div {
                 .truncate()
                 .text_right(),
         )
+}
+
+fn news_status(words: &str) -> Div {
+    let line = |line: &str| composer_status(StyledText::new(line.to_owned())).flex_none();
+    let lines = div().flex_1().min_w_0().flex().flex_col();
+    lines.children(words.lines().map(line))
 }
 
 fn whole_status(words: impl IntoElement) -> Div {
@@ -181,7 +188,7 @@ pub struct FullComposer {
     pub effort: SharedString,
     pub busy: bool,
     pub turn: bool,
-    pub agents: usize,
+    pub agents: Ends,
     pub quiet: bool,
     pub status: Option<ComposerStatus>,
 }
@@ -418,10 +425,27 @@ fn pressable(
 
 const SEND_PRESS_SCALE: f32 = 0.9;
 
-fn stop_tip(turn: bool, agents: usize) -> Option<String> {
-    let s = if agents == 1 { "" } else { "s" };
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ends {
+    pub helpers: usize,
+    pub agents: usize,
+}
+
+impl Ends {
+    pub fn all(self) -> usize {
+        self.helpers + self.agents
+    }
+}
+
+fn stop_tip(turn: bool, ends: Ends) -> Option<String> {
+    let some = |n: usize, one: &str| {
+        let s = if n == 1 { "" } else { "s" };
+        (n > 0).then(|| format!("{n} {one}{s}"))
+    };
     let what = if turn { "Stop, also ends" } else { "Stop" };
-    (agents > 0).then(|| format!("{what} {agents} agent{s}"))
+    let of = [some(ends.helpers, "helper"), some(ends.agents, "agent")];
+    let of: Vec<_> = of.into_iter().flatten().collect();
+    (!of.is_empty()).then(|| format!("{what} {}", of.join(" and ")))
 }
 
 fn send_button_full(busy: bool, fill: u32, ink: u32) -> Div {
@@ -785,7 +809,7 @@ struct Controls {
     effort: SharedString,
     busy: bool,
     turn: bool,
-    agents: usize,
+    agents: Ends,
     quiet: bool,
     off: bool,
     on: Option<HitHandler>,
@@ -1188,9 +1212,13 @@ mod tests {
 
     #[test]
     fn stop_names_what_else_it_ends() {
-        assert_eq!(stop_tip(true, 0), None);
-        assert_eq!(stop_tip(true, 1).unwrap(), "Stop, also ends 1 agent");
-        assert_eq!(stop_tip(true, 2).unwrap(), "Stop, also ends 2 agents");
-        assert_eq!(stop_tip(false, 2).unwrap(), "Stop 2 agents");
+        let tip = |turn, helpers, agents| stop_tip(turn, Ends { helpers, agents });
+        assert_eq!(tip(true, 0, 0), None);
+        assert_eq!(tip(true, 0, 1).unwrap(), "Stop, also ends 1 agent");
+        assert_eq!(tip(true, 0, 2).unwrap(), "Stop, also ends 2 agents");
+        assert_eq!(tip(false, 0, 2).unwrap(), "Stop 2 agents");
+        assert_eq!(tip(true, 2, 0).unwrap(), "Stop, also ends 2 helpers");
+        assert_eq!(tip(false, 1, 0).unwrap(), "Stop 1 helper");
+        assert_eq!(tip(false, 2, 1).unwrap(), "Stop 2 helpers and 1 agent");
     }
 }
