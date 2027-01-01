@@ -20,6 +20,15 @@ use std::path::PathBuf;
 const UNREADABLE_END: &str =
     "Clerse could not read how Claude ended this reply, so its end may be missing";
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum CommandIs {
+    Queued,
+    Started,
+    Completed,
+    Cancelled,
+    Refused,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum CliEvent {
     Init {
@@ -70,6 +79,11 @@ pub(crate) enum CliEvent {
     BridgeState {
         state: String,
         detail: Option<String>,
+    },
+    Lifecycle {
+        id: String,
+        now: CommandIs,
+        session: Option<String>,
     },
     OtherControl {
         request_id: String,
@@ -346,6 +360,7 @@ pub(crate) struct SessionRow {
     pub compact_metadata: Value,
     pub message: Value,
     pub attachment: Value,
+    pub origin: Value,
     pub tool_use_result: Value,
 }
 
@@ -559,8 +574,25 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
                 .collect()
         }
         "result" => vec![result_line(&v)],
+        "command_lifecycle" => lifecycle(&v).into_iter().collect(),
         _ => vec![],
     }
+}
+
+fn lifecycle(v: &Value) -> Option<CliEvent> {
+    let now = match v["state"].as_str()? {
+        "queued" => CommandIs::Queued,
+        "started" if v["wakeup_source"].is_null() => CommandIs::Started,
+        "completed" => CommandIs::Completed,
+        "cancelled" => CommandIs::Cancelled,
+        "discarded" | "refused" => CommandIs::Refused,
+        _ => return None,
+    };
+    Some(CliEvent::Lifecycle {
+        id: id(&v["command_uuid"])?,
+        now,
+        session: id(&v["session_id"]),
+    })
 }
 
 fn s(v: &Value) -> Option<String> {

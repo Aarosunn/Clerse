@@ -60,6 +60,10 @@ impl RemoteTalk {
         &self.shown
     }
 
+    pub(super) fn takes_messages(&self) -> bool {
+        matches!(self.way, Way::Switches { .. } | Way::Stands { .. })
+    }
+
     pub(super) fn switch(&mut self, to: Switch, now: Instant, out: &mut Vec<Line>) {
         self.on_after_off = matches!(to, Switch::On) && !self.offs.is_empty();
         match (to, &self.way) {

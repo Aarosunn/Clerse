@@ -24,6 +24,10 @@ pub(crate) fn user_line(content: &Value) -> Line {
     Line::new(&json!({"type": "user", "message": {"role": "user", "content": content}}))
 }
 
+pub(crate) fn user_line_known_as(id: &str, content: &Value) -> Line {
+    Line::new(&json!({"type": "user", "uuid": id, "message": {"role": "user", "content": content}}))
+}
+
 const NOTHING_TYPED: &str = "[Written by Clerse: the user wrote nothing of this message.]";
 
 pub(crate) fn user_content(text: &PromptText, atts: &[AttachmentInput]) -> Value {
