@@ -8,7 +8,7 @@ use clerse_protocol::{ChatRemoteControl, ErrorCode, RemoteControl, RpcError};
 use clerse_theme::components::{RemoteLook, SuggestKind};
 
 const LINK: &str = "https://claude.ai/code/session_01AbCdEfGhIjKlMnOpQrStUv";
-const CODEX: i64 = 4;
+pub(super) const CODEX: i64 = 4;
 const ANTIGRAVITY: i64 = 3;
 
 fn connected() -> RemoteControl {
@@ -117,7 +117,7 @@ fn type_and_enter(cx: &mut VisualTestContext, typed: &str) {
     cx.simulate_keystrokes("enter");
 }
 
-fn account_of(
+pub(super) fn account_of(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
     (win, line, account): (NodeId, WinId, i64),
