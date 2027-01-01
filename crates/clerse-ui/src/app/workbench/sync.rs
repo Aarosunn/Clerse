@@ -7,9 +7,9 @@ use crate::canvas::{placement, section};
 use crate::chat::pane::WindowKind;
 use crate::chat::window::RowId;
 use crate::derive::{Scope, derive_changed};
-use crate::state::IdMap;
 use crate::state::side_windows::SideKind;
 use crate::state::wipe::Renamed;
+use crate::state::{ComesBy, IdMap};
 use clerse_protocol::SectionLayout;
 use clerse_theme::components::Tone;
 
@@ -103,6 +103,7 @@ impl Workbench {
     }
 
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.show_what_he_wrote(cx);
         self.message_back_when_described(cx);
         let steps = match &mut self.source {
             Source::Live(l) => std::mem::take(&mut l.model.local_steps),
@@ -420,7 +421,7 @@ impl Workbench {
         let named = l.model.named.take();
         let opened_by_user = std::mem::take(&mut l.model.opened_by_user);
         let came = now.map(|(w, _)| w) != was.map(|(w, _)| w)
-            && (named.is_none() || named != now.and_then(|(_, n)| n));
+            && (named.is_none() || named.map(ComesBy::node) != now.and_then(|(_, n)| n));
         self.cursor = d.cursor;
         let clicked = std::mem::take(&mut self.clicked);
         if followed {
@@ -474,7 +475,11 @@ impl Workbench {
             if followed {
                 self.follow_tail(w, cx);
             } else if !clicked && !came {
-                self.scroll_to(w, i, cx);
+                match named {
+                    Some(ComesBy::Asked(_)) => self.scroll_to(w, i, cx),
+                    Some(ComesBy::Card(_)) => self.show_card(w, i, cx),
+                    None => self.show_node(w, i, cx),
+                }
             }
         }
     }
@@ -516,6 +521,7 @@ impl Workbench {
     fn renumber_window(&mut self, r: Renamed, cx: &mut Context<Self>) {
         let (from, to) = (r.from as WinId, r.to as WinId);
         self.box_and_popup_leave(from, cx);
+        self.kept_talk.goes_to(from, to);
         self.describing.message_goes_to(to, from);
         let line = |line| BoxAt {
             line: Some(line),
@@ -915,6 +921,10 @@ impl Workbench {
                 })
                 .clone();
             let nodes = self.nodes_of_rows(id, &v.win.body);
+            let lasting: Vec<_> = (self.live_ref()).map_or_default(|l| {
+                let lasting = |n: &Option<NodeId>| n.map(|n| l.model.lasting(n));
+                nodes.iter().map(lasting).collect()
+            });
             let reply_meta: Option<Vec<crate::chat::window::ReplyMeta>> =
                 match (&self.source, &v.win.body) {
                     (Source::Live(l), Body::Thread { items, .. }) => Some(
@@ -956,6 +966,7 @@ impl Workbench {
                 changed |= t.figures.borrow_mut().set_out(&figures_out);
                 changed |= std::mem::replace(&mut t.draws_figures, draws_figures) != draws_figures;
                 changed |= std::mem::replace(&mut t.talk.how, agent_talk) != agent_talk;
+                changed |= std::mem::replace(&mut t.talk.line, line) != line;
                 changed |=
                     std::mem::replace(&mut t.talk.in_the_middle, in_the_middle) != in_the_middle;
                 changed |= std::mem::replace(&mut t.behind_hub, behind_hub) != behind_hub;
@@ -967,6 +978,10 @@ impl Workbench {
                 t.arm_hold(cx);
                 if t.nodes != nodes {
                     t.nodes = nodes;
+                    changed = true;
+                }
+                if t.lasting != lasting {
+                    t.lasting = lasting;
                     changed = true;
                 }
                 let had_box = t.input.is_some();

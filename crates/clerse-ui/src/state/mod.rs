@@ -23,6 +23,8 @@ use crate::chat::text_pos::{ceil_boundary, next_boundary, prev_boundary};
 use crate::derive::{Lack, lacks, plain_line, short};
 use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
 use crate::undo::{Entry, Listed, Placements, Surface, Token, Undo};
+pub(crate) use nav::ComesBy;
+pub(crate) use picked_mode::Wrote;
 
 pub type IdMap<K, V> = HashMap<K, V, rustc_hash::FxBuildHasher>;
 pub type IdSet<K> = HashSet<K, rustc_hash::FxBuildHasher>;
@@ -335,7 +337,8 @@ pub struct Model {
     threads: RefCell<Option<crate::derive::KeptThreads>>,
     pub selected: Option<NodeId>,
     pub followed: Option<NodeId>,
-    pub named: Option<NodeId>,
+    pub named: Option<ComesBy>,
+    pub(crate) wrote: Vec<Wrote>,
     pub opened_by_user: bool,
     pub left: Option<NodeId>,
     pub mode: Mode,
@@ -537,6 +540,7 @@ impl Model {
             selected: None,
             followed: None,
             named: None,
+            wrote: vec![],
             opened_by_user: false,
             left: None,
             mode: Mode::Normal,

@@ -301,6 +301,7 @@ impl Workbench {
             {
                 let files = std::mem::take(&mut l.model.attachments);
                 let message = Message { text, files };
+                l.model.goes_out(win as NodeId, true);
                 self.queue.hold_until(win, project, waits, message);
             }
             self.redraw_queue(cx);

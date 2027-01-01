@@ -126,6 +126,7 @@ impl ThreadWindow {
         let go = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
             if let Some(m) = me.as_ref().and_then(gpui::WeakEntity::upgrade) {
                 m.update(cx, |t, cx| {
+                    t.leave_place();
                     t.follow_tail = true;
                     cx.notify();
                 });

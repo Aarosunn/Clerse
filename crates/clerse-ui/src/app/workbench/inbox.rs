@@ -3,6 +3,7 @@ use crate::app::ui_state::Menu;
 use crate::canvas::scene::Sender;
 use crate::chat::window::{AgentTalk, Waits, WaitsFrom};
 use crate::hub::live::Action;
+use crate::state::Wrote;
 use clerse_protocol::Call;
 use clerse_theme::components::WaitsHit;
 
@@ -38,6 +39,21 @@ impl Workbench {
     pub(crate) fn agent_talk(&self) -> AgentTalk {
         let set = self.live_ref().and_then(|l| l.model.agent_talk);
         set.unwrap_or_default()
+    }
+
+    pub(super) fn show_what_he_wrote(&mut self, cx: &mut Context<Self>) {
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        for Wrote { node, own } in std::mem::take(&mut l.model.wrote) {
+            let head = l.model.own_line(node).map_or(node, |line| line.head);
+            if let Some(w) = self.windows.get(&l.win_of_line(head as WinId)) {
+                w.update(cx, |t, cx| {
+                    t.shows_sent(own);
+                    cx.notify();
+                });
+            }
+        }
     }
 
     pub(super) fn in_the_middle(&self, win: WinId) -> bool {

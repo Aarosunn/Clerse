@@ -65,6 +65,7 @@ pub(super) struct Hold {
     pub change: Change,
     pub pending: Win,
     pub nodes: Vec<Option<clerse_protocol::NodeId>>,
+    pub lasting: Vec<Option<clerse_protocol::NodeId>>,
     pub serial: u64,
     pub leaving: HashMap<RowId, Option<f32>>,
     pub since: f64,
@@ -106,6 +107,7 @@ impl ThreadWindow {
                 change: c,
                 pending: new.clone(),
                 nodes: self.nodes.clone(),
+                lasting: self.lasting.clone(),
                 serial: self.hold_serial,
                 leaving,
                 since: self.clock(),
@@ -130,7 +132,7 @@ impl ThreadWindow {
 
     pub(super) fn swap_win(&mut self, new: &Win) {
         let begins = streaming(&new.body) && !streaming(&self.win.body);
-        if (begins || sent(&self.win.body, &new.body)) && !self.an_agent_asks(new) {
+        if (begins || sent(&self.win.body, &new.body)) && !self.reads_on(new) {
             self.follow_tail = true;
         }
         let asks = asked(&new.body);
@@ -265,6 +267,10 @@ impl ThreadWindow {
 
     pub(super) fn key_nodes(&self) -> &[Option<clerse_protocol::NodeId>] {
         self.hold.as_ref().map_or(&self.nodes, |h| &h.nodes)
+    }
+
+    pub(super) fn lasting_nodes(&self) -> &[Option<clerse_protocol::NodeId>] {
+        self.hold.as_ref().map_or(&self.lasting, |h| &h.lasting)
     }
 
     pub(super) fn held_row(&self, i: usize, it: &Item, big: bool, el: AnyElement) -> AnyElement {

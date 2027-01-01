@@ -191,7 +191,7 @@ impl Workbench {
                 l.ui.folded_chats.remove(&(chat as NodeId));
             }
             if let Some((win, item)) = there {
-                self.scroll_to(win, item, cx);
+                self.show_card(win, item, cx);
                 if self.text_faded(win) {
                     self.leave_see_all();
                     self.goes_to = line;

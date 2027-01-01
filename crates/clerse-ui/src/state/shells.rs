@@ -99,6 +99,9 @@ impl Model {
             return vec![];
         }
         self.shells.tell(id);
+        if let Some(node) = self.shell(id).map(|s| s.parent_node_id) {
+            self.goes_out(node, true);
+        }
         vec![Call::ShellTell { shell_id: id }]
     }
 

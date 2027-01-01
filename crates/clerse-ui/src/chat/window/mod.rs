@@ -243,6 +243,7 @@ pub struct ThreadWindow {
     note: Option<note::NoteSlot>,
     step_input: Option<StepSlot>,
     pub nodes: Vec<Option<clerse_protocol::NodeId>>,
+    pub lasting: Vec<Option<clerse_protocol::NodeId>>,
     rows: rows::RowList,
     settled: Option<HashSet<RowId>>,
     pub(super) dropping: bool,
@@ -380,6 +381,18 @@ impl ThreadWindow {
         self.follow_tail = false;
         self.scroll_to.set(Some(i));
     }
+    pub(crate) fn show_card(&mut self, i: usize) {
+        self.leave_place();
+        self.follow_tail = false;
+        self.scroll_to.set(Some(i));
+    }
+    pub(crate) fn show_one_of(&mut self, rows: Vec<usize>) {
+        if self.in_views() {
+            self.show_if_drawn(rows);
+        } else if let Some(i) = rows.first() {
+            self.scroll_to_item(*i);
+        }
+    }
     pub(super) fn ensure_step_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.win.body, Body::Progress { .. }) || self.step_input.is_some() {
             return;
@@ -436,6 +449,7 @@ impl ThreadWindow {
         let scroll = ScrollHandle::new();
         ThreadWindow {
             nodes: vec![],
+            lasting: vec![],
             figures: Default::default(),
             draws_figures: true,
             formula_clicks: Default::default(),
