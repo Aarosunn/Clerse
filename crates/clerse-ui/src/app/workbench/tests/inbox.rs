@@ -74,7 +74,7 @@ pub(super) fn now(wb: &Entity<Workbench>, cx: Cx, inbox: ChatInbox) {
     advance_chats(cx, 1.);
 }
 
-fn look_at_chat(wb: &Entity<Workbench>, cx: Cx) {
+pub(super) fn look_at_chat(wb: &Entity<Workbench>, cx: Cx) {
     wb.update(cx, |t, cx| {
         let chat = t.scene.windows.iter().find(|w| w.id == 1).unwrap().rect;
         t.camera.zoom = 0.8;

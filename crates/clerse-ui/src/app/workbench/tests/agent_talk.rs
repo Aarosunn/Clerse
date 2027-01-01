@@ -6,6 +6,9 @@ use super::side::settle;
 use super::*;
 use clerse_protocol::NodeStatus;
 
+mod arm;
+mod over;
+
 const NOTES: NodeId = 940;
 const DOCS: NodeId = 950;
 const OTHER: NodeId = 960;
