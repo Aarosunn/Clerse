@@ -310,8 +310,8 @@ fn first_message(visible: &[&Node]) -> Option<String> {
         .map(|n| title_of(&n.content.text))
 }
 
-fn has_chip(a: &AttachmentRef) -> bool {
-    let is_of_clerse = a.kind == AttachmentKind::Note && a.name == NOTE_OF_CLERSE;
+fn has_chip(a: &AttachmentRef, by_chat: bool) -> bool {
+    let is_of_clerse = a.kind == AttachmentKind::Note && (by_chat || a.name == NOTE_OF_CLERSE);
     a.view_id.is_none() && !is_of_clerse
 }
 
@@ -523,13 +523,14 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
             }
             Role::User => {
                 let unsent = n.content.text.is_empty() && !instead.is_empty();
+                let by_chat = (n.content.written_by).filter(|by| by.writer == Writer::Chat);
                 if !n.content.text.is_empty() || unsent {
                     let (blocks, files) = match unsent {
                         true => (unsent_text(ctx, n), vec![]),
                         false => (
                             written_by_you(n.id, &n.content.text, ctx.untouched(n)),
                             (n.content.attachments.iter())
-                                .filter(|a| has_chip(a))
+                                .filter(|a| has_chip(a, by_chat.is_some()))
                                 .cloned()
                                 .collect(),
                         ),
@@ -544,12 +545,10 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
                         files,
                         attempts,
                         unsent,
-                        from: (n.content.written_by)
-                            .filter(|by| by.writer == Writer::Chat)
-                            .map(|by| ByChat {
-                                chat: by.chat,
-                                in_auto: in_bypass,
-                            }),
+                        from: by_chat.map(|by| ByChat {
+                            chat: by.chat,
+                            in_auto: in_bypass,
+                        }),
                     };
                     push(&mut items, it);
                 }
