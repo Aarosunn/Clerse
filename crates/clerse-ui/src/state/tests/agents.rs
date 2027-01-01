@@ -228,11 +228,15 @@ fn asked_for_helpers(calls: &[Call]) -> Vec<Call> {
 #[test]
 fn a_closed_chat_of_the_open_canvas_is_asked_for_its_helpers_after_a_reconnect() {
     let mut m = model();
+    let mut closed = node(10, None, Role::User);
+    closed.content.off_canvas = true;
     let nodes = json!([
-        node(10, None, Role::User),
+        closed,
         starts_a_helper(node(11, Some(10), Role::Assistant)),
+        node(12, Some(11), Role::User),
+        starts_a_helper(node(13, Some(12), Role::Assistant)),
         node(20, None, Role::User),
-        node(21, Some(20), Role::Assistant),
+        starts_a_helper(node(21, Some(20), Role::Assistant)),
     ]);
     let listed = Call::NodeList { project_id: 1 };
     let ask = Call::AgentList { node_id: 10 };
@@ -243,17 +247,17 @@ fn a_closed_chat_of_the_open_canvas_is_asked_for_its_helpers_after_a_reconnect()
         ..agent("h", status)
     };
     let working = |m: &Model| m.menu_live(0).helpers.work;
-
-    let asked = m.on_response(&listed, Ok(nodes.clone()));
-    assert_eq!(asked_for_helpers(&asked), std::slice::from_ref(&ask));
+    m.on_response(&listed, Ok(nodes.clone()));
     m.on_response(&ask, Ok(json!([of(AgentStatus::Running)])));
     assert_eq!(working(&m), 1);
 
     m.on_disconnected("gone");
     connect_again(&mut m);
+    let of_window = Some(Call::AgentList { node_id: 20 });
+    assert_eq!(m.agents_request(21), of_window, "its window asks first");
     let asked = m.on_response(&listed, Ok(nodes));
     assert_eq!(asked_for_helpers(&asked), std::slice::from_ref(&ask));
-    assert_eq!(m.agents_request(11), None, "its window asks no second time");
+    assert_eq!(m.agents_request(11), None, "opened again, it asks no more");
     m.on_response(&ask, Ok(json!([of(AgentStatus::Done)])));
     assert_eq!(working(&m), 0);
 }
