@@ -297,11 +297,11 @@ async fn a_draft_does_not_decide_the_folder() {
 #[tokio::test]
 async fn what_the_user_cleared_is_not_read() {
     let (mut empty, mut went_on) = (0, 0);
-    let mut reader = Reader::new(async |env, c, project| {
-        let chat = Said { env, project };
+    let mut reader = Reader::new(async |_, c, project| {
         let mut cleared = async || {
-            let [root, reply] = chat.turn(None, text("cleared"), text("cleared"));
-            let [_, reply] = chat.turn(Some(reply), text("cleared"), text("cleared"));
+            let root = c.new_chat(project).await;
+            let reply = c.turn(root, "cleared").await;
+            let reply = c.turn(reply, "cleared").await;
             c.call("chat.clear", json!({"node_id": reply})).await;
             [root, reply]
         };
