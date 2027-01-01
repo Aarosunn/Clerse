@@ -239,14 +239,7 @@ impl Workbench {
         for left in self.left.values_mut() {
             left.edit.take_if(|edit| of(edit.node()));
         }
-        let root_of = |win| match self.live_ref()?.title_key.get(&win)? {
-            crate::derive::TitleKey::Chat(root) => Some(*root),
-            _ => None,
-        };
-        let about = self.about_edit.as_ref().and_then(|e| root_of(e.win()));
-        if about.is_some_and(of) {
-            self.about_edit = None;
-        }
+        self.about_edit.take_if(|edit| edit.chat().is_some_and(of));
         self.renaming.take_if(|field| field.chat().is_some_and(of));
         self.perm_reply.take_if(|reply| of(reply.node));
         if self.describing.chat_in_box().is_some_and(of) {
@@ -461,20 +454,7 @@ impl Workbench {
             let text = text.clone();
             at(*node, What::Edit { reply: true, text }, &mut all);
         }
-        if let Some(edit) = &self.about_edit
-            && let Some(crate::derive::TitleKey::Chat(root)) = l.title_key.get(&edit.win())
-        {
-            let text = edit.editor.read(cx).text();
-            if text.trim() != edit.was.trim() {
-                at(
-                    *root,
-                    What::About {
-                        text: text.to_string(),
-                    },
-                    &mut all,
-                );
-            }
-        }
+        all.extend(self.about_edit.as_ref().and_then(|edit| edit.unsent(cx)));
         for (root, text) in m.abouts_unsaved() {
             at(
                 root,
@@ -1055,6 +1035,15 @@ impl Workbench {
         self.kept.changed = true;
         if let Some(l) = self.live_mut() {
             l.model.notice(EDIT_IS_KEPT.into());
+        }
+    }
+
+    pub(super) fn put_about_away(&mut self, cx: &mut Context<Self>) {
+        let typed = self.about_edit.take().and_then(|edit| edit.unsent(cx));
+        if typed.is_some() {
+            self.kept.waiting.extend(typed);
+            self.kept.changed = true;
+            self.place_unsent(cx);
         }
     }
 
