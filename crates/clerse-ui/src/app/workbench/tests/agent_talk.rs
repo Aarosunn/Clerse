@@ -47,9 +47,20 @@ fn works(wb: &Entity<Workbench>, cx: Cx, id: NodeId, status: NodeStatus) {
     tell(wb, cx, Event::NodeUpdated { node });
 }
 
-fn talked(cx: &mut TestAppContext) -> (Entity<Workbench>, Cx<'_>) {
+fn first_reply() -> clerse_protocol::Node {
+    said(2, Some(1), Role::Assistant, "Ready.")
+}
+
+fn two_rows(cx: &mut TestAppContext) -> (Entity<Workbench>, Cx<'_>) {
     clerse_theme::motion::force_on();
     let (wb, cx) = three_chats(cx);
+    let node = first_reply();
+    tell(&wb, cx, Event::NodeUpdated { node });
+    (wb, cx)
+}
+
+fn talked(cx: &mut TestAppContext) -> (Entity<Workbench>, Cx<'_>) {
+    let (wb, cx) = two_rows(cx);
     let node = titled(OTHER, "Slow start");
     tell(&wb, cx, Event::NodeCreated { node });
     asks(&wb, cx, 3, NOTES, "Is it done?");
@@ -282,7 +293,7 @@ fn folding_keeps_the_head_where_it_is(cx: &mut TestAppContext) {
 fn many(cx: &mut TestAppContext, n: NodeId) -> (Entity<Workbench>, Cx<'_>) {
     clerse_theme::motion::force_on();
     let (wb, cx) = three_chats(cx);
-    let mut nodes = vec![node(1, None, Role::User), node(2, Some(1), Role::Assistant)];
+    let mut nodes = vec![node(1, None, Role::User), first_reply()];
     for i in 0..n {
         let id = 3 + 2 * i;
         nodes.push(sent_message(id, id - 1, Some(by_chat(Some(NOTES + 900)))));
@@ -451,8 +462,7 @@ fn switched_off_every_message_stands_in_the_chat_as_before(cx: &mut TestAppConte
 
 #[gpui::test]
 fn without_talk_the_setting_changes_nothing_node_by_node(cx: &mut TestAppContext) {
-    clerse_theme::motion::force_on();
-    let (wb, cx) = three_chats(cx);
+    let (wb, cx) = two_rows(cx);
     own(&wb, cx, 3, "Go on.");
     answers(&wb, cx, 4, "I did.");
     done(&wb, cx);
