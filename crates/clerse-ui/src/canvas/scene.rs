@@ -543,6 +543,7 @@ pub enum Item {
     Tool(ToolRow),
     ToolGroup(ToolGroup),
     Changed(ChangedRow),
+    SameFile(SameFile),
     ToolsFolded(Vec<Item>),
     Plan(Vec<PlanStep>),
     PlanNote {
@@ -898,6 +899,33 @@ impl PermissionCard {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct SameFile {
+    pub file: String,
+    pub branch: String,
+    pub workers: Vec<clerse_protocol::NodeId>,
+    pub by: Option<(clerse_protocol::NodeId, gpui::SharedString)>,
+    pub paths: Vec<String>,
+}
+
+impl SameFile {
+    pub fn more(&self) -> usize {
+        self.paths.len() - 1
+    }
+
+    pub fn words(&self) -> String {
+        let (file, branch) = (&self.file, &self.branch);
+        let what = match self.more() {
+            0 => format!("{file} is also changed in {branch}"),
+            n => format!("{file} and {n} more are also changed in {branch}"),
+        };
+        match &self.by {
+            Some((_, name)) => format!("{what} by {name}"),
+            None => what,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct PermOption {
     pub key: String,
     pub label: String,
@@ -922,6 +950,7 @@ pub enum Composer {
         effort: String,
         agents: clerse_theme::components::Ends,
         repos: Option<std::rc::Rc<[clerse_theme::components::Folder]>>,
+        copies: Option<std::rc::Rc<clerse_theme::components::Copies>>,
     },
     Compact {
         placeholder: String,

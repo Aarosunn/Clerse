@@ -2,7 +2,7 @@ use super::*;
 use crate::app::ui_state::UiAction;
 use crate::chat::queue::Message;
 use crate::chat::window::shows_enough;
-use clerse_theme::components::FolderHit;
+use clerse_theme::components::{CopiesHit, FolderHit};
 
 const JUST_CAME: &str = "nothing answered: the card had only just come, press again";
 
@@ -693,6 +693,49 @@ impl Workbench {
             let calls = l.model.add_folder(path);
             l.send_all(calls);
         });
+    }
+
+    pub(crate) fn copies_hit(
+        &mut self,
+        win: WinId,
+        hit: CopiesHit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let line = self.live_ref().map_or(win, |l| l.line_in(win));
+        match hit {
+            CopiesHit::Pill => {
+                self.ui_action(UiAction::Toggle(Menu::Copies, line), window, cx);
+                if self.controls.open == Some((Menu::Copies, line)) {
+                    self.send_from_model(cx, |m| m.copies_request().into_iter().collect());
+                }
+            }
+            CopiesHit::Dismiss => self.ui_action(UiAction::Close, window, cx),
+            CopiesHit::Chat(chat) => {
+                self.ui_action(UiAction::Close, window, cx);
+                self.go_to_worker(chat, cx);
+            }
+        }
+    }
+
+    pub(super) fn shows_copies(&self, line: WinId) -> bool {
+        let win = self.live_ref().map_or(line, |l| l.win_of_line(line));
+        let window = self.scene.windows.iter().find(|w| w.id == win);
+        window.filter(|w| !w.folded).is_some_and(|w| match &w.body {
+            Body::Thread {
+                composer: Composer::Full { copies, .. },
+                ..
+            } => copies.is_some(),
+            _ => false,
+        })
+    }
+
+    pub(crate) fn go_to_worker(&mut self, chat: NodeId, cx: &mut Context<Self>) {
+        let win = chat as WinId;
+        match self.scene.windows.iter().any(|w| w.id == win) {
+            true => self.go_to_window(win, cx),
+            false => self.send_from_model(cx, |m| m.go_to_worker(chat)),
+        }
     }
 
     pub(crate) fn repo_hit(

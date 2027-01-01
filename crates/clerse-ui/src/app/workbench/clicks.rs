@@ -648,6 +648,11 @@ impl Workbench {
                 self.repo_hit(id, hit, window, cx);
             }
             WinEvent::Later(id, hit) => self.later_hit(id, hit, window, cx),
+            WinEvent::Copies(id, hit) => {
+                self.leave_coming(cx);
+                self.refresh(cx);
+                self.copies_hit(id, hit, window, cx);
+            }
             WinEvent::Waits(chat, hit) => self.waits_hit(chat, hit, window, cx),
             WinEvent::Mode(id, by) => {
                 self.leave_coming(cx);
@@ -742,6 +747,9 @@ impl Workbench {
         let canvas = self.on_canvas();
         if let ToolClick::Window(w) = c {
             return self.go_to_window(w, cx);
+        }
+        if let ToolClick::Chat(chat) = c {
+            return self.go_to_worker(chat, cx);
         }
         if let ToolClick::Part(part) = c {
             return self

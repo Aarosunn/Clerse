@@ -698,8 +698,15 @@ impl Workbench {
             let line = line.filter(|&n| l.model.connected && l.model.index_of(n).is_some());
             l.ask_elsewhere(|e, now| e.writes_to(line, now));
         }
-        let open = self.controls.open.map(|(_, line)| line);
-        if open.is_some_and(|line| self.composer_win != Some(line)) {
+        let open = self.controls.open;
+        let unseen = open.is_some_and(|(m, line)| m == Menu::Copies && !self.shows_copies(line));
+        if unseen
+            && self.refocus_input
+            && let Some(l) = self.live_mut()
+        {
+            l.model.keys_to_box = true;
+        }
+        if unseen || open.is_some_and(|(_, line)| self.composer_win != Some(line)) {
             self.controls.apply(UiAction::Close);
         }
         self.forget_closed_later();

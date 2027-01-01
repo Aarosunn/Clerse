@@ -70,6 +70,7 @@ pub(crate) fn model() -> Model {
             Call::ViewList { project_id: 1 },
             Call::CanvasGet { project_id: 1 },
             Call::RepoList { project_id: 1 },
+            Call::CopyList { project_id: 1 },
         ]
     );
     let nodes = vec![

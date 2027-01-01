@@ -519,13 +519,236 @@ async fn a_message_too_long_for_a_page_is_cut_and_the_next_page_goes_on() {
     assert_eq!(page, want);
     let page = reader.call(read_before(chat, chat + 2)).await.unwrap();
     let kept = page["messages"][0]["text"].as_str().unwrap();
-    assert!(long.starts_with(kept) && kept.chars().count() > 14_000);
+    assert!(long.trim_end().ends_with(kept) && kept.chars().count() > 14_000);
     let mut cut = said(chat + 1, "its agent", kept);
     cut["cut"] = json!(true);
     let want = json!({"chat": chat, "messages": [cut], "before": chat + 1});
     assert_eq!(page, want);
     let page = reader.call(read_before(chat, chat + 1)).await.unwrap();
     assert_eq!(page, json!({"chat": chat, "messages": [first]}));
+}
+
+#[tokio::test]
+async fn the_end_of_a_long_reply_is_read() {
+    const LAST: &str = "So the fault is in the \"second\" step: größer, not kleiner.";
+    let (mut reply, mut tools, mut rows) = (String::new(), vec![], String::new());
+    for n in 0..200 {
+        let step = format!("Step {n}: {}", "look at it ".repeat(9));
+        reply += &step;
+        tools.push(
+            json!({"id": format!("b{n}"), "name": "Bash", "kind": "command",
+            "text_offset": reply.len(), "input": {"command": format!("ls {n}")}}),
+        );
+        rows += &format!("{}\n[tool] Bash ls {n}\n", step.trim());
+    }
+    reply += LAST;
+    rows += LAST;
+    let mut chat = 0;
+    let mut reader = Reader::new(async |env, _, project| {
+        let answer = json!({"text": reply, "tools": tools});
+        [chat, _] = Said { env, project }.turn(None, text("find it"), answer);
+        vec![read(chat), read_before(chat, chat + 1)]
+    })
+    .await;
+    let page = reader.call(read(chat)).await.unwrap();
+    let kept = page["messages"][0]["text"].as_str().unwrap();
+    assert!(kept.ends_with(LAST), "{kept}");
+    assert!(rows.ends_with(kept), "{kept}");
+    let room = MOST - page.to_string().chars().count() - NOTICE.chars().count();
+    assert!(room < 400, "it is full: {room}");
+    let mut cut = said(chat + 1, "its agent", kept);
+    cut["cut"] = json!(true);
+    let want = json!({"chat": chat, "messages": [cut], "before": chat + 1});
+    assert_eq!(page, want);
+    let page = reader.call(read_before(chat, chat + 1)).await.unwrap();
+    let messages = [said(chat, "user", "find it")];
+    assert_eq!(page, json!({"chat": chat, "messages": messages}));
+}
+
+#[tokio::test]
+async fn a_text_without_a_place_among_200_calls_is_read() {
+    const SUMMARY: &str = "Only the second step is at fault.";
+    const BEFORE: &str = "I look at each step.";
+    let (mut placed, mut old_rows, mut rows) = (vec![], vec![], String::new());
+    for n in 0..200 {
+        let command = format!("check --step {n} {}", "--again ".repeat(11).trim());
+        rows += &format!("[tool] Bash {command}\n");
+        let call = json!({"id": format!("b{n}"), "name": "Bash", "kind": "command",
+            "input": {"command": command}});
+        old_rows.push(call.clone());
+        placed.push(call);
+        placed[n]["text_offset"] = json!(BEFORE.len());
+    }
+    rows += SUMMARY;
+    let edited = json!({"text": BEFORE, "display_text": SUMMARY, "tools": placed});
+    let old = json!({"text": SUMMARY, "tools": old_rows});
+    for (what, answer) in [("an edited reply", edited), ("a reply of old", old)] {
+        let mut chat = 0;
+        let mut reader = Reader::new(async |env, _, project| {
+            [chat, _] = Said { env, project }.turn(None, text("find it"), answer);
+            vec![read(chat)]
+        })
+        .await;
+        let page = reader.call(read(chat)).await.unwrap();
+        let kept = page["messages"][0]["text"].as_str().unwrap();
+        assert!(kept.ends_with(SUMMARY), "{what}: {kept}");
+        assert!(rows.ends_with(kept), "{what}: {kept}");
+        let mut cut = said(chat + 1, "its agent", kept);
+        cut["cut"] = json!(true);
+        let want = json!({"chat": chat, "messages": [cut], "before": chat + 1});
+        assert_eq!(page, want, "{what}");
+    }
+}
+
+fn made_from(chat: i64) -> String {
+    format!("More was said before this, in chat {chat}, which this branch was made from.")
+}
+
+async fn branch(c: &mut Client, project: i64, reply: i64) -> [i64; 2] {
+    let below = json!({"project_id": project, "parent_id": reply});
+    let branch = c.call("branch.create", below).await["id"].as_i64().unwrap();
+    [branch, c.turn(branch, "aside").await]
+}
+
+#[tokio::test]
+async fn the_first_page_of_a_branch_names_the_chat_it_was_made_from() {
+    let long = "x".repeat(MOST);
+    let [mut whole, mut first, mut second, mut moved, mut endless] = [0; 5];
+    let mut reader = Reader::new(async |env, c, project| {
+        whole = c.new_chat(project).await;
+        let reply = c.turn(whole, "the plan").await;
+        let below;
+        [first, below] = branch(c, project, reply).await;
+        [second, _] = branch(c, project, below).await;
+
+        let (_, path) = elsewhere(env, c).await;
+        let away = json!({"text": "secret", "repos": [path]});
+        let there = Said { env, project }.turn(None, away, text("secret"));
+        [moved, _] = branch(c, project, there[1]).await;
+        let back = "UPDATE nodes SET content_json =
+                        json_set(content_json, '$.repos', json_array(?2)) WHERE id = ?1";
+        env.db().change(back, (moved, proj(env)));
+
+        [endless, _] = branch(c, project, reply).await;
+        let long = format!(
+            "UPDATE nodes SET content_json = json_set(content_json, '$.text', '{long}')
+             WHERE id = {endless}"
+        );
+        env.db().run(&long);
+        vec![
+            read(whole),
+            read(first),
+            read_before(first, first),
+            read(second),
+            read(moved),
+            read(endless),
+            read_before(endless, endless + 1),
+        ]
+    })
+    .await;
+    let turn = |chat: i64, words: &str| {
+        [
+            said(chat, "user", words),
+            said(chat + 1, "its agent", "done"),
+        ]
+    };
+    let page = reader.call(read(whole)).await.unwrap();
+    let want = json!({"chat": whole, "messages": turn(whole, "the plan")});
+    assert_eq!(page, want);
+    for (branch, from) in [(first, whole), (second, first), (moved, moved - 2)] {
+        let page = reader.call(read(branch)).await.unwrap();
+        let messages = turn(branch, "aside");
+        let want = json!({"chat": branch, "messages": messages, "earlier": made_from(from)});
+        assert_eq!(page, want);
+    }
+    let page = reader.call(read_before(first, first)).await.unwrap();
+    let want = json!({"chat": first, "messages": [], "earlier": made_from(whole)});
+    assert_eq!(page, want);
+
+    let page = reader.call(read(endless)).await.unwrap();
+    let [_, done] = turn(endless, "");
+    let want = json!({"chat": endless, "messages": [done], "before": endless + 1});
+    assert_eq!(page, want, "its first message is not reached yet");
+    let page = reader.call(read_before(endless, endless + 1)).await;
+    let page = page.unwrap();
+    assert_eq!(page["messages"][0]["cut"], true);
+    assert_eq!(page["earlier"], made_from(whole));
+}
+
+#[tokio::test]
+async fn a_branch_does_not_hint_at_what_was_cleared() {
+    let [mut cut_loose, mut cleared] = [0; 2];
+    let mut reader = Reader::new(async |_, c, project| {
+        let whole = c.new_chat(project).await;
+        let reply = c.turn(whole, "cleared").await;
+        [cut_loose, _] = branch(c, project, reply).await;
+        c.call("chat.clear", json!({"node_id": whole})).await;
+
+        let whole = c.new_chat(project).await;
+        let reply = c.turn(whole, "stays").await;
+        let gone;
+        [cleared, gone] = branch(c, project, reply).await;
+        c.call("chat.clear", json!({"node_id": cleared})).await;
+        c.turn(gone, "anew").await;
+        vec![
+            read(cut_loose),
+            read(cleared),
+            read_before(cleared, cleared + 2),
+            read_before(cleared, cleared),
+        ]
+    })
+    .await;
+    let page = reader.call(read(cut_loose)).await.unwrap();
+    let messages = [
+        said(cut_loose, "user", "aside"),
+        said(cut_loose + 1, "its agent", "done"),
+    ];
+    assert_eq!(page, json!({"chat": cut_loose, "messages": messages}));
+    let page = reader.call(read(cleared)).await.unwrap();
+    let messages = [
+        said(cleared + 2, "user", "anew"),
+        said(cleared + 3, "its agent", "done"),
+    ];
+    assert_eq!(page, json!({"chat": cleared, "messages": messages}));
+    for before in [cleared + 2, cleared] {
+        let page = reader.call(read_before(cleared, before)).await.unwrap();
+        assert_eq!(page, json!({"chat": cleared, "messages": []}));
+    }
+}
+
+#[tokio::test]
+async fn a_wiped_branch_does_not_hint_at_the_talk_above_it() {
+    let (mut heirs, mut beside) = (vec![], 0);
+    let mut reader = Reader::new(async |_, c, project| {
+        let whole = c.new_chat(project).await;
+        let reply = c.turn(whole, "above").await;
+        for is_cleared_first in [false, true] {
+            let [wiped, _] = branch(c, project, reply).await;
+            if is_cleared_first {
+                c.call("chat.clear", json!({"node_id": wiped})).await;
+            }
+            let heir = c.ask("chat.wipe", json!({"node_id": wiped})).await;
+            let heir = heir["heir_id"].as_i64().unwrap();
+            c.turn(heir, "anew").await;
+            heirs.push(heir);
+        }
+        let at = json!({"project_id": project, "message_id": heirs[0]});
+        beside = c.call("branch.create", at).await["id"].as_i64().unwrap();
+        c.turn(beside, "anew").await;
+        heirs
+            .iter()
+            .chain([&beside])
+            .map(|chat| read(*chat))
+            .collect()
+    })
+    .await;
+    for chat in [heirs[0], heirs[1], beside] {
+        let page = reader.call(read(chat)).await.unwrap();
+        let messages = page["messages"].as_array().unwrap();
+        let said: Vec<_> = messages.iter().map(|m| &m["text"]).collect();
+        assert_eq!(said, ["anew", "done"]);
+        assert_eq!(page, json!({"chat": chat, "messages": messages}));
+    }
 }
 
 #[tokio::test]

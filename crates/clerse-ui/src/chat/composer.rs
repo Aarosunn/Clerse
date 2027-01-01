@@ -224,7 +224,7 @@ impl Workbench {
             Menu::Model => Hit::Model,
             Menu::Attach => Hit::Attach,
             Menu::Context => Hit::Context,
-            Menu::Folders | Menu::Later => {
+            Menu::Folders | Menu::Later | Menu::Copies => {
                 return self.ui_action(UiAction::Toggle(m, win), window, cx);
             }
         };
