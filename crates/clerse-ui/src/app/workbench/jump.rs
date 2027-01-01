@@ -79,6 +79,7 @@ impl Workbench {
             l.model.select(Some(win as clerse_protocol::NodeId));
             l.dirty = true;
         }
+        self.view_goes_to(win);
         self.flash_window(FlashAt::Window(win), WINDOW_FLASH_MS, cx);
         cx.notify();
     }
