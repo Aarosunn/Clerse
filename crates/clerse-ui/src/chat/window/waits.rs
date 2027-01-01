@@ -91,6 +91,10 @@ impl Tray {
         true
     }
 
+    pub(super) fn more_to_come(&self) -> bool {
+        (self.of.as_ref()).is_some_and(|w| w.halted.is_none() && !w.rows.is_empty())
+    }
+
     pub(super) fn step(&mut self, now: f64) -> bool {
         self.now = now;
         let first = !std::mem::replace(&mut self.drawn, true);

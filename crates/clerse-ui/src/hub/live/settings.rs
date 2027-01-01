@@ -86,6 +86,14 @@ pub(super) fn set_figures(draws: bool) -> Action {
     })
 }
 
+pub(super) fn set_agent_talk(how: crate::chat::window::AgentTalk) -> Action {
+    Action::Send(Call::SettingsSet {
+        scope: s("global"),
+        key: s(crate::state::AGENT_TALK),
+        value: json!(how.key()),
+    })
+}
+
 pub const RULES_GO: [(&str, &str, RulesGo); 3] = [
     ("In Clerse", "The repo stays clean.", RulesGo::Clerse),
     (
@@ -297,6 +305,7 @@ impl Section {
             Section::Cost => "Cost",
             Section::Replies => "Replies",
             Section::Rules => "Rules",
+            Section::Debug => "Debug",
         }
     }
 
@@ -309,6 +318,7 @@ impl Section {
             Section::Cost => Glyph::Coins,
             Section::Replies => Glyph::Message,
             Section::Rules => Glyph::BookOpen,
+            Section::Debug => Glyph::Bug,
         }
     }
 
@@ -448,6 +458,10 @@ pub(super) fn settings(cx: &Ctx) -> Settings {
         Section::Rules => (
             s("Where each project keeps the rules its agents write."),
             Page::Rules(rules_page(cx)),
+        ),
+        Section::Debug => (
+            s("Looks to try, until one of them stays."),
+            Page::Debug(live.agent_talk.unwrap_or_default()),
         ),
     };
     Settings {
@@ -1228,7 +1242,8 @@ pub(super) fn settings_key(st: &mut MenuState, live: &Live, key: &str) -> Option
             | Section::Agents
             | Section::Cost
             | Section::Replies
-            | Section::Rules => None,
+            | Section::Rules
+            | Section::Debug => None,
         },
     }
 }

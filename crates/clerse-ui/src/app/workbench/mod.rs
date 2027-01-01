@@ -214,6 +214,7 @@ pub struct Workbench {
     pub(crate) side_view: Option<crate::popups::Slide>,
     pub(crate) side_rows:
         HashMap<crate::state::side_windows::SideKey, clerse_theme::components::TabRowPlace>,
+    pub(crate) kept_talk: crate::chat::window::KeptTalk,
     pub(crate) side_opened: Option<crate::state::side_windows::SideKey>,
     pub(crate) left_slide: Option<crate::popups::Slide>,
     pub(crate) in_front: bool,
@@ -559,6 +560,7 @@ impl Workbench {
             left_slide: None,
             side_view: None,
             side_rows: HashMap::new(),
+            kept_talk: Default::default(),
             side_opened: None,
             expand_on_open: false,
             sides_on_open: false,
@@ -915,60 +917,11 @@ impl Render for Workbench {
                 }),
             )
             .capture_any_mouse_down(cx.listener(|t, e: &MouseDownEvent, w, cx| {
-                if !t.on_canvas() {
-                    t.cancel_hold();
-                    t.space_held = false;
-                }
-                t.suppress_head_click = false;
-                if let Some(l) = t.live_mut() {
-                    l.guard.clicked();
-                }
-                if e.button == MouseButton::Left {
-                    t.carry_home(cx);
-                }
-                if e.button == MouseButton::Left && t.end_hold() != HoldEnd::None {
-                    cx.notify();
-                }
-                if t.renaming
-                    .as_ref()
-                    .is_some_and(|f| !t.in_rename_box(&f.input, e.position, w, cx))
-                {
-                    t.save_rename(w, cx);
-                }
-                if t.about_edit
-                    .as_ref()
-                    .is_some_and(|f| !f.editor.read(cx).on_screen(w).contains(&e.position))
-                {
-                    w.focus(&t.focus, cx);
-                }
-            }))
-            .capture_any_mouse_down(cx.listener(|t, e: &MouseDownEvent, w, cx| {
-                if e.button == MouseButton::Left
-                    && (e.modifiers.shift || t.space_held)
-                    && t.on_canvas()
-                    && t.pan_zone(e.position, w)
-                    && !t.input.read(cx).on_screen(w).contains(&e.position)
-                    && !t.path_input.read(cx).on_screen(w).contains(&e.position)
-                    && !t
-                        .renaming
-                        .as_ref()
-                        .is_some_and(|f| t.in_rename_box(&f.input, e.position, w, cx))
-                    && !t.in_note_editor(e.position, w, cx)
-                    && !t
-                        .about_edit
-                        .as_ref()
-                        .is_some_and(|f| f.editor.read(cx).on_screen(w).contains(&e.position))
-                {
-                    t.key_pan.cancel();
-                    t.drag = Some(e.position);
-                    t.grabbed = true;
-                    cx.stop_propagation();
-                    cx.notify();
-                }
+                t.press_begins(e.button, e.position, e.modifiers, w, cx);
             }))
             .on_mouse_down(
                 MouseButton::Middle,
-                cx.listener(|t, e: &MouseDownEvent, _, cx| t.middle_pressed(e, cx)),
+                cx.listener(|t, e: &MouseDownEvent, _, cx| t.middle_pressed(e.position, cx)),
             )
             .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, w, cx| {
                 if !t.pointer_holds() {

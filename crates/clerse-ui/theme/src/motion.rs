@@ -150,6 +150,34 @@ pub const SWITCH: Motion = Motion {
     delay_ms: 0,
     ease: ease_quick,
 };
+pub const TALK_OPENS: Motion = Motion {
+    ms: 240,
+    delay_ms: 0,
+    ease: ease_lift,
+};
+pub const TALK_FOLDS: Motion = Motion {
+    ms: 220,
+    delay_ms: 0,
+    ease: ease_in_out,
+};
+pub const TALK_SLIDES: Motion = TALK_OPENS;
+pub const TALK_CARET: Motion = Motion {
+    ms: 200,
+    delay_ms: 0,
+    ease: ease_quick,
+};
+pub const TALK_WORDS: Motion = Motion {
+    ms: 150,
+    delay_ms: 0,
+    ease: ease_css,
+};
+pub const TALK_HOVER: Motion = Motion {
+    ms: 160,
+    delay_ms: 0,
+    ease: ease_css,
+};
+pub const TALK_COMES: Motion = REMOTE_WORDS;
+pub const TALK_STAYS_MS: u64 = 900;
 pub const REFUSED_STAYS_MS: u64 = 6000;
 pub const CAMERA_REVEAL_MS: u64 = 180;
 pub const CAMERA_FOLLOW_MS: u64 = 180;

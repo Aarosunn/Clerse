@@ -11,6 +11,7 @@ use serde_json::json;
 
 mod abroad;
 mod agent_mark;
+mod agent_talk;
 mod also_open;
 mod antigravity;
 mod attempts;

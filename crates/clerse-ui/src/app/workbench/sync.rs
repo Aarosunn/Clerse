@@ -740,6 +740,7 @@ impl Workbench {
             Source::Fixture { turn_times, .. } => turn_times.clone(),
         };
         let draws_figures = self.draws_figures();
+        let agent_talk = self.agent_talk();
         let behind_hub = !self.on_canvas();
         let figures_out =
             Rc::new((self.live_ref()).map_or_default(|l| crate::figures::out(&l.model)));
@@ -873,9 +874,11 @@ impl Workbench {
             queue.extend(held);
             let waits = self.waits_in(id);
             let senders = self.senders_in(&v.win.body);
+            let in_the_middle = self.in_the_middle(id);
             let queue_slide = self.queue_slide.get(&line).copied().unwrap_or(0);
             let on = on_event.clone();
             let pictures = self.pictures.clone();
+            let kept_talk = self.kept_talk.clone();
             let drawn_files = (self.live_ref()).map(|l| l.model.docked_files.drawn.clone());
             let stood =
                 (v.win.side.key().filter(|_| !self.windows.contains_key(&id))).is_some_and(|k| {
@@ -892,6 +895,7 @@ impl Workbench {
                         t.pictures = Some(pictures);
                         t.drawn_files = drawn_files.unwrap_or_default();
                         t.tab_row = tab_row;
+                        t.talk.kept = kept_talk;
                         if stood {
                             t.stand();
                         }
@@ -938,6 +942,9 @@ impl Workbench {
                 let mut changed = t.apply(v, selected, cursor);
                 changed |= t.figures.borrow_mut().set_out(&figures_out);
                 changed |= std::mem::replace(&mut t.draws_figures, draws_figures) != draws_figures;
+                changed |= std::mem::replace(&mut t.talk.how, agent_talk) != agent_talk;
+                changed |=
+                    std::mem::replace(&mut t.talk.in_the_middle, in_the_middle) != in_the_middle;
                 changed |= std::mem::replace(&mut t.behind_hub, behind_hub) != behind_hub;
                 let muted = selected && self.scene.views_lit;
                 if t.muted != muted {

@@ -1,7 +1,7 @@
 use super::*;
 use crate::app::ui_state::Menu;
 use crate::canvas::scene::Sender;
-use crate::chat::window::{Waits, WaitsFrom};
+use crate::chat::window::{AgentTalk, Waits, WaitsFrom};
 use crate::hub::live::Action;
 use clerse_protocol::Call;
 use clerse_theme::components::WaitsHit;
@@ -33,6 +33,18 @@ impl Workbench {
             }
         }
         senders
+    }
+
+    pub(crate) fn agent_talk(&self) -> AgentTalk {
+        let set = self.live_ref().and_then(|l| l.model.agent_talk);
+        set.unwrap_or_default()
+    }
+
+    pub(super) fn in_the_middle(&self, win: WinId) -> bool {
+        let l = self.live_ref();
+        let head = l.and_then(|l| Some((l, l.daemon_window.get(&win)?.head)));
+        head.and_then(|(l, head)| l.model.place_of(head))
+            .is_none_or(|place| place == 0)
     }
 
     pub(super) fn sync_receives(&mut self) {

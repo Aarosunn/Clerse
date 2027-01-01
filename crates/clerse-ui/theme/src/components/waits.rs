@@ -13,7 +13,7 @@ const BOX_BELOW: f32 = 12.;
 const ROW_H: f32 = 30.;
 const WHO_W: f32 = 176.;
 const WHO_W_NARROW: f32 = 124.;
-const NARROW: f32 = 500.;
+pub(super) const NARROW: f32 = 500.;
 const HALT_H: f32 = 40.;
 const HALT_LINE: f32 = 1.4;
 const HALT_MAX_H: f32 = 2. * HALT_LINE * TYPE_WAITS + 17.;
@@ -87,7 +87,16 @@ fn hit(on: &OnWaits, hit: WaitsHit) -> impl Fn(&gpui::ClickEvent, &mut Window, &
     move |_, w, cx| on(hit, w, cx)
 }
 
-fn ellipsis(says: SharedString) -> Div {
+pub(super) fn in_auto_line(key: u64) -> Div {
+    text(TYPE_WAITS_SMALL, TEXT_PLACEHOLDER)
+        .debug_selector(move || format!("msg-auto-{key}"))
+        .self_end()
+        .mt(u(7.))
+        .pr(u(4.))
+        .child(IN_AUTO)
+}
+
+pub(super) fn ellipsis(says: SharedString) -> Div {
     div()
         .min_w_0()
         .overflow_hidden()
@@ -363,14 +372,7 @@ impl FromChat {
                     ),
                 None => d.child(tab.child(ellipsis(self.from.name))),
             });
-        let auto = self.in_auto.then(|| {
-            text(TYPE_WAITS_SMALL, TEXT_PLACEHOLDER)
-                .debug_selector(move || format!("msg-auto-{key}"))
-                .self_end()
-                .mt(u(7.))
-                .pr(u(4.))
-                .child(IN_AUTO)
-        });
+        let auto = self.in_auto.then(|| in_auto_line(key));
         div()
             .min_w_0()
             .max_w(self.max_w)
