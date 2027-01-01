@@ -299,3 +299,37 @@ fn a_chat_whose_every_start_of_a_helper_was_refused_is_not_asked() {
     assert_eq!(asked_after(&[refused, started]), ask);
     assert_eq!(asked_after(&[started, refused]), ask);
 }
+
+#[test]
+fn a_chat_is_asked_for_a_helper_only_when_its_start_was_let_through() {
+    use clerse_protocol::{PermissionOutcome as Outcome, ToolPermission};
+    let asked_after = |outcome: Outcome, result: Option<&str>| {
+        let mut m = model();
+        let mut closed = node(10, None, Role::User);
+        closed.content.off_canvas = true;
+        let mut reply = starts_a_helper(node(11, Some(10), Role::Assistant));
+        reply.status = NodeStatus::Error;
+        let start = &mut reply.content.tools[0];
+        start.result = result.map(str::to_owned);
+        start.permission = Some(ToolPermission {
+            outcome,
+            requested_at: 1,
+            resolved_at: None,
+            message: None,
+        });
+        m.on_disconnected("gone");
+        connect_again(&mut m);
+        let nodes = json!([closed, reply]);
+        asked_for_helpers(&m.on_response(&Call::NodeList { project_id: 1 }, Ok(nodes)))
+    };
+    let ask = [Call::AgentList { node_id: 10 }];
+    let over_first = asked_after(Outcome::Cancelled, None);
+    assert_eq!(over_first, [], "the daemon went before the user answered");
+    assert_eq!(asked_after(Outcome::Pending, None), []);
+    for no in [Outcome::Denied, Outcome::Deferred, Outcome::TimedOut] {
+        assert_eq!(asked_after(no, None), [], "{no:?}");
+        assert_eq!(asked_after(no, Some("declined")), [], "{no:?}");
+    }
+    assert_eq!(asked_after(Outcome::Allowed, None), ask, "it may have run");
+    assert_eq!(asked_after(Outcome::Allowed, Some("{}")), ask);
+}
