@@ -192,6 +192,7 @@ impl Commands {
                 self.0.insert(t.tool_use_id.clone())
             }
             DriverEvent::ToolEnd(t) => self.0.remove(&t.id),
+            DriverEvent::PhoneAnswered(_) => true,
             DriverEvent::Agent(AgentLine::ToolResult(t)) => self.0.remove(&t.tool_use_id),
             _ => false,
         }
