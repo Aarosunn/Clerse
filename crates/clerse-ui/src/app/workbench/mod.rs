@@ -203,6 +203,7 @@ pub struct Workbench {
     pub(crate) views: crate::popups::ViewsPopup,
     pub(crate) side_list: crate::popups::SideList,
     pub(crate) remote: crate::popups::RemotePopup,
+    later: schedules::LaterMenu,
     pub(crate) tools: crate::popups::ToolsPopup,
     pub(crate) pending_flash: Option<PendingFlash>,
     pub(crate) radial: crate::popups::radial::Radial,
@@ -270,6 +271,7 @@ impl Workbench {
         model.load_prefs(super::prefs::path());
         model.system_tz = true;
         model.tz = crate::hub::live::when::Tz::system();
+        model.habits = super::later::Habits::system();
         let mut this = Self::with_model(model, window, cx);
         this._tasks.extend([
             connection::run_connection(window, cx),
@@ -370,6 +372,9 @@ impl Workbench {
         .detach();
         cx.subscribe(&input, |t, input, e: &NoteEvent, cx| {
             let some = !input.read(cx).text().is_empty();
+            if matches!(e, NoteEvent::Edited) {
+                t.unsay_later(cx);
+            }
             if matches!(e, NoteEvent::Edited)
                 && let Some(l) = t.live_mut()
             {
@@ -548,6 +553,7 @@ impl Workbench {
             views: Default::default(),
             side_list: Default::default(),
             remote: Default::default(),
+            later: Default::default(),
             tools: Default::default(),
             pending_flash: None,
             radial: Default::default(),
@@ -656,6 +662,7 @@ mod parts;
 mod release;
 mod rename;
 mod routing;
+mod schedules;
 mod side;
 mod sync;
 mod text_box;

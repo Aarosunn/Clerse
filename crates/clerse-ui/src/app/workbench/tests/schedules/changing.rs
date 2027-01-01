@@ -47,6 +47,7 @@ fn a_refused_change_leaves_the_old_one_and_the_words(cx: &mut TestAppContext) {
     answers(&wb, cx, &call, Err(no("that time is over")));
     assert_eq!(asked(&wb, cx), []);
     assert!(said(&wb, cx).starts_with("Not set: that time is over"));
+    says(cx, "later-go", "Not set: that time is over");
     press(cx, "later-go");
     assert_eq!(asked(&wb, cx), [call], "the words are still there");
     press(cx, "later-cancel");

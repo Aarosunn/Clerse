@@ -63,6 +63,11 @@ fn a_time_that_summer_time_leaves_out_is_not_offered(cx: &mut TestAppContext) {
 #[gpui::test]
 fn what_went_out_has_its_small_clock(cx: &mut TestAppContext) {
     let (wb, cx) = a_chat(cx);
+    let mut asks = node(1, None, Role::User);
+    asks.content.text = WORDS.into();
+    let nodes = json!([asks, node(2, Some(1), Role::Assistant)]);
+    let list = Call::NodeList { project_id: 1 };
+    answers(&wb, cx, &list, Ok(nodes));
     assert!(!is_there(cx, "sent-at-1"));
     let call = Call::MessageSent { node_id: 1 };
     let at = utc("2027-01-04T14:00:03Z");

@@ -647,6 +647,7 @@ impl Workbench {
                 self.refresh(cx);
                 self.repo_hit(id, hit, window, cx);
             }
+            WinEvent::Later(id, hit) => self.later_hit(id, hit, window, cx),
             WinEvent::Waits(chat, hit) => self.waits_hit(chat, hit, window, cx),
             WinEvent::Mode(id, by) => {
                 self.leave_coming(cx);
@@ -1159,14 +1160,12 @@ impl Workbench {
                     Default::default(),
                     crate::chat::window::ReplyMeta {
                         hidden: true,
-                        edited: false,
-                        showing_original: false,
+                        ..Default::default()
                     },
                     Default::default(),
                     crate::chat::window::ReplyMeta {
-                        hidden: false,
                         edited: true,
-                        showing_original: false,
+                        ..Default::default()
                     },
                 ];
                 cx.notify();

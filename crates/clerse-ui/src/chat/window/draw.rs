@@ -178,7 +178,8 @@ impl ThreadWindow {
             window.request_animation_frame();
         }
         let tray_moves = self.tray.step(clerse_theme::components::now_ms());
-        if self.holding() || tray_moves {
+        let missed_move = self.missed.step(clerse_theme::components::now_ms());
+        if self.holding() || tray_moves || missed_move {
             window.request_animation_frame();
         }
 

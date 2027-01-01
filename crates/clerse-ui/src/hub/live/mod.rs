@@ -86,6 +86,8 @@ pub struct Live<'a> {
     pub cost_report: Option<Cow<'a, CostReport>>,
     pub shells: Cow<'a, [clerse_protocol::Shell]>,
     pub helpers: Helpers,
+    pub schedules: Cow<'a, [clerse_protocol::Schedule]>,
+    pub moment: crate::app::later::Moment,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

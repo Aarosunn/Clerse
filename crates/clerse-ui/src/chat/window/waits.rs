@@ -20,9 +20,9 @@ pub struct WaitsFrom {
     pub says: String,
 }
 
-struct Part<T> {
-    of: T,
-    shown: Tween,
+pub(super) struct Part<T> {
+    pub of: T,
+    pub shown: Tween,
 }
 
 pub(super) struct Tray {
@@ -55,7 +55,7 @@ impl Default for Tray {
     }
 }
 
-fn step_one<T>(part: &mut Option<Part<T>>, want: Option<T>, from: f32, now: f64) {
+pub(super) fn step_one<T>(part: &mut Option<Part<T>>, want: Option<T>, from: f32, now: f64) {
     match (part.as_mut(), want) {
         (Some(p), Some(of)) => {
             p.of = of;
@@ -74,8 +74,36 @@ fn step_one<T>(part: &mut Option<Part<T>>, want: Option<T>, from: f32, now: f64)
     }
 }
 
-fn left(shown: &Tween, now: f64) -> bool {
+pub(super) fn left(shown: &Tween, now: f64) -> bool {
     shown.target() == 0. && !shown.running(now)
+}
+
+pub(super) fn step_rows<T: Clone>(
+    rows: &mut Vec<Part<T>>,
+    want: Vec<T>,
+    id: fn(&T) -> i64,
+    from: f32,
+    now: f64,
+) {
+    for p in &mut *rows {
+        if want.iter().all(|w| id(w) != id(&p.of)) {
+            p.shown.go(0., now, motion::QUEUE_IN);
+        }
+    }
+    let mut next = 0;
+    for of in want {
+        let at = rows.iter().position(|p| id(&p.of) == id(&of));
+        let at = at.unwrap_or_else(|| {
+            let shown = Tween::at_rest(from);
+            let of = of.clone();
+            rows.insert(next, Part { of, shown });
+            next
+        });
+        rows[at].of = of;
+        rows[at].shown.go(1., now, motion::QUEUE_IN);
+        next = at + 1;
+    }
+    rows.retain(|p| !left(&p.shown, now));
 }
 
 impl Tray {
@@ -114,7 +142,7 @@ impl Tray {
         let rows: Vec<WaitsFrom> = of.rows.into_iter().take(shown).collect();
         step_one(&mut self.halt, of.halted, from, now);
         step_one(&mut self.more, (hidden > 0).then_some(hidden), from, now);
-        self.step_rows(rows, from, now);
+        step_rows(&mut self.rows, rows, |w| w.id, from, now);
         let turned = if self.open { 1. } else { 0. };
         self.turned.go(turned, now, motion::CARET_TURN);
         let mut parts = (self.rows.iter().map(|p| &p.shown))
@@ -122,28 +150,6 @@ impl Tray {
             .chain(self.more.iter().map(|p| &p.shown))
             .chain([&self.whole, &self.turned]);
         parts.any(|t| t.running(now))
-    }
-
-    fn step_rows(&mut self, want: Vec<WaitsFrom>, from: f32, now: f64) {
-        for p in &mut self.rows {
-            if want.iter().all(|w| w.id != p.of.id) {
-                p.shown.go(0., now, motion::QUEUE_IN);
-            }
-        }
-        let mut next = 0;
-        for of in want {
-            let at = self.rows.iter().position(|p| p.of.id == of.id);
-            let at = at.unwrap_or_else(|| {
-                let shown = Tween::at_rest(from);
-                let of = of.clone();
-                self.rows.insert(next, Part { of, shown });
-                next
-            });
-            self.rows[at].of = of;
-            self.rows[at].shown.go(1., now, motion::QUEUE_IN);
-            next = at + 1;
-        }
-        self.rows.retain(|p| !left(&p.shown, now));
     }
 }
 

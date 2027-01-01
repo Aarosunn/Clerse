@@ -374,6 +374,7 @@ impl Workbench {
             let win = w.id as NodeId;
             asks.extend(l.model.agents_request(win));
             asks.extend(l.model.shells_request(win));
+            asks.extend(l.model.sent_request(win));
         }
         asks.extend(l.model.folder_request(l.now_ms()));
         asks.extend(l.model.canvas_requests());
@@ -701,6 +702,7 @@ impl Workbench {
         if open.is_some_and(|line| self.composer_win != Some(line)) {
             self.controls.apply(UiAction::Close);
         }
+        self.forget_closed_later();
         self.input_win = box_at.filter(|_| coming.is_none());
         let status = self.status_at(box_at);
         let error = matches!(status, Some((_, Tone::Failed { .. })));
@@ -863,6 +865,7 @@ impl Workbench {
             let queue_stays = held.is_empty();
             queue.extend(held);
             let waits = self.waits_in(id);
+            let later = self.later_in(id, cx);
             let senders = self.senders_in(&v.win.body);
             let queue_slide = self.queue_slide.get(&line).copied().unwrap_or(0);
             let on = on_event.clone();
@@ -913,6 +916,8 @@ impl Workbench {
                                             .as_deref()
                                             .is_some_and(|s| !s.is_empty()),
                                     showing_original: l.ui.reply_show_orig.contains(&nid),
+                                    sent: (l.model.went_out_at(nid))
+                                        .map(|at| l.model.moment().local_time(at)),
                                 }
                             })
                             .collect(),
@@ -982,6 +987,7 @@ impl Workbench {
                     changed = true;
                 }
                 changed |= t.set_waits(waits);
+                changed |= t.set_later(later);
                 if t.senders != senders {
                     t.senders = senders;
                     changed = true;

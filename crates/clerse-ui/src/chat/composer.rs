@@ -224,7 +224,9 @@ impl Workbench {
             Menu::Model => Hit::Model,
             Menu::Attach => Hit::Attach,
             Menu::Context => Hit::Context,
-            Menu::Folders => return self.ui_action(UiAction::Toggle(m, win), window, cx),
+            Menu::Folders | Menu::Later => {
+                return self.ui_action(UiAction::Toggle(m, win), window, cx);
+            }
         };
         let a = self.controls.hit(h, win, own);
         self.ui_action(a, window, cx);
@@ -695,7 +697,7 @@ impl Workbench {
         }
     }
 
-    fn runs_on(&self, line: WinId) -> AccountId {
+    pub(crate) fn runs_on(&self, line: WinId) -> AccountId {
         self.controls.options(line).account_id.unwrap_or_else(|| {
             let win = self.live_ref().map_or(line, |l| l.win_of_line(line));
             self.own(win, "", None).account
@@ -1139,6 +1141,7 @@ impl Workbench {
     ) {
         cx.stop_propagation();
         match crate::chat::live::key_name(&e.keystroke).as_deref() {
+            Some("escape") if self.escapes_later_edit(window, cx) => {}
             Some("ctrl-m") => self.open_menu(Menu::Model, window, cx),
             Some("ctrl-u") => self.open_menu(Menu::Attach, window, cx),
             Some("ctrl-g") => self.open_menu(Menu::Context, window, cx),

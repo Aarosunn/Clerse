@@ -312,8 +312,9 @@ impl ThreadWindow {
                     };
                     match (&pill, column) {
                         (Some(_), Some(_)) => bubble,
-                        _ => (div().w_full().flex().justify_end())
+                        _ => (div().w_full().flex().flex_col().items_end())
                             .child(bubble)
+                            .children(self.sent_at(i))
                             .into_any_element(),
                     }
                 });
