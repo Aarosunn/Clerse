@@ -1,3 +1,64 @@
+use crate::AgentId;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HelperState {
+    Done,
+    Failed,
+    Stopped,
+    Silent,
+}
+
+impl HelperState {
+    const ALL: [Self; 4] = [Self::Done, Self::Failed, Self::Stopped, Self::Silent];
+
+    pub fn in_words(self) -> &'static str {
+        match self {
+            Self::Done => "is done",
+            Self::Failed => "has failed",
+            Self::Stopped => "was stopped",
+            Self::Silent => "still runs and has given no sign",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HelperNote<'a> {
+    pub id: AgentId,
+    pub name: Option<&'a str>,
+    pub state: HelperState,
+}
+
+pub fn start_helper_note(id: AgentId, name: &str, most: usize, state: HelperState) -> String {
+    let (name, how) = (in_quotes(name, most), state.in_words());
+    format!("Agent {id}{name} {how}")
+}
+
+pub fn read_helper_note(text: &str) -> Option<HelperNote<'_>> {
+    let (id, rest) = text.strip_prefix("Agent ")?.split_once(' ')?;
+    let quoted = rest.strip_prefix("(\"").and_then(|r| r.split_once("\") "));
+    let (name, how) = quoted.map_or((None, rest), |(name, how)| (Some(name), how));
+    let mut states = HelperState::ALL.into_iter();
+    Some(HelperNote {
+        id: id.parse().ok()?,
+        name,
+        state: states.find(|state| how.starts_with(state.in_words()))?,
+    })
+}
+
+pub fn in_quotes(name: &str, most: usize) -> String {
+    let is_quote = |c: &char| matches!(c, '"' | '\u{201c}'..='\u{201f}');
+    let name: String = name.chars().filter(|c| !is_quote(c)).collect();
+    let words = name.split(|c: char| c.is_whitespace() || c.is_control());
+    let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
+    match words.is_empty() {
+        true => String::new(),
+        false => {
+            let name: String = words.join(" ").chars().take(most).collect();
+            format!(" (\"{}\")", name.trim_end())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
