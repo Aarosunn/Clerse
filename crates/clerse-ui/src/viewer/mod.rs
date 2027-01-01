@@ -7,6 +7,7 @@ use clerse_protocol::{
 };
 
 mod bodies;
+pub(crate) mod copy_folder;
 pub mod docked;
 pub mod highlight;
 pub(crate) mod lines;
@@ -19,11 +20,13 @@ pub use bodies::Bodies;
 pub use note::{NoteSaves, SAVE_AFTER_MS, apply_note_edits, note_name, note_name_after};
 
 use crate::btw::root_of;
+use crate::canvas::changes::CopyChanges;
 use crate::canvas::scene::{Body, CodeLang, Rect, Want, WinId, WinKind};
 use crate::canvas::section::Drawn;
 use crate::canvas::views_window;
 use crate::derive::{attach_kind, attachment_window, file_name, is_whole_file, kept_in, str_of};
 use crate::state::Model;
+use crate::state::copy_cards::copy_shown_in;
 use crate::terminal_text::shown;
 
 const VIEW_TAG: u64 = 1 << 60;
@@ -47,6 +50,9 @@ pub fn resting(v: &View) -> bool {
 
 pub fn view_tokens(model: &Model, v: &View) -> u64 {
     let item = &v.item;
+    if copy_shown_in(item).is_some() {
+        return 0;
+    }
     if item.kind == ViewKind::Image {
         return if item.data.is_some() { 400 } else { 0 };
     }
@@ -293,6 +299,9 @@ fn item_window_with(
                     },
                 ),
             }
+        }
+        ViewKind::Diff if copy_shown_in(tab).is_some() => {
+            (WinKind::Diff, None, Body::Copy(CopyChanges::NOT_READ))
         }
         ViewKind::Note => (
             WinKind::Note,
@@ -567,7 +576,7 @@ pub fn open_tool(model: &Model, node: NodeId, t: usize) -> Vec<Call> {
     vec![create_call(project_id, model.in_chat(node), None, item)]
 }
 
-fn create_call(
+pub(crate) fn create_call(
     project_id: clerse_protocol::ProjectId,
     node: NodeId,
     linked_id: Option<NodeId>,

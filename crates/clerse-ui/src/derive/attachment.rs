@@ -1,5 +1,6 @@
 use super::format::grouped;
 use super::*;
+use crate::canvas::changes::ChangedFile;
 use crate::canvas::scene::Hunks;
 use clerse_protocol::{FilePatch, PatchCut, PatchHunk, PatchSize, ToolOutput};
 
@@ -84,6 +85,22 @@ fn add_patch(
         add_place(lines, rows, places);
         *next = Some(if i + 1 < patch.len() { old } else { new });
     }
+}
+
+pub(crate) fn changed_files(files: &[FilePatch]) -> std::sync::Arc<[ChangedFile]> {
+    let file = |f: &FilePatch| {
+        let size = f.whole_size();
+        let mut rows = patch_rows(&f.hunks, &mut Some(1));
+        rows.extend(rest(f));
+        ChangedFile {
+            path: f.path.clone().into(),
+            new_file: f.change == FileChange::Added,
+            added: size.added,
+            removed: size.removed,
+            rows: rows.into(),
+        }
+    };
+    files.iter().map(file).collect()
 }
 
 fn rest(f: &FilePatch) -> Option<DiffLine> {

@@ -838,6 +838,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
 
     items::mark_shared_edits(&mut d.scene.windows, &d.daemon_window);
     copies::show(model, &mut d);
+    copy_cards::fill(model, &mut d);
 
     for t in threads.iter().filter(|t| !owner_of.contains_key(&t.head)) {
         let Some(parent) = t.from else {
@@ -1086,6 +1087,8 @@ pub mod command_words;
 mod compacted_tests;
 mod context;
 mod copies;
+mod copy_cards;
+pub(crate) use copies::branch_of;
 mod docked;
 mod folder;
 mod format;

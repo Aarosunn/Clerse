@@ -25,6 +25,7 @@ pub(crate) enum Worker<'a> {
 impl Model {
     pub(super) fn copies_read(&mut self, new: ProjectCopies) {
         if self.is_newer(&new) {
+            self.copy_cards.listed(&new.copies);
             self.copies.0 = Some(new);
         }
     }
@@ -36,7 +37,11 @@ impl Model {
 
     pub(super) fn copies_change(&self, new: &ProjectCopies) -> bool {
         let known = self.copies.0.as_ref().map_or(&[][..], |old| &old.copies);
-        self.is_newer(new) && known != new.copies
+        self.is_newer(new) && (known != new.copies || self.copy_cards.any())
+    }
+
+    pub(super) fn copies_are_read(&self) -> bool {
+        self.copies.0.is_some()
     }
 
     pub(crate) fn copies(&self) -> impl Iterator<Item = &FolderCopy> + Clone {

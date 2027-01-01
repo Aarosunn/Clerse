@@ -122,6 +122,7 @@ pub enum WinEvent {
     TurnNote(WinId),
     ReplaceImage(WinId),
     FigureBtw(WinId),
+    AddCopy(WinId),
     DropFiles(WinId, Vec<std::path::PathBuf>),
     PermReplyBack(WinId),
     PermReplySend(WinId),
@@ -217,6 +218,8 @@ pub struct ThreadWindow {
     pub(crate) on_event: EventHandler,
     pub scroll: ScrollHandle,
     stops: ui::Stops,
+    file_lit: Option<f64>,
+    new_changes: Option<f64>,
     bars: bar::Bars,
     pub(crate) plan_open: bool,
     pub follow_tail: bool,
@@ -471,6 +474,8 @@ impl ThreadWindow {
             senders: Default::default(),
             on_event,
             stops: ui::Stops::new(&scroll),
+            file_lit: None,
+            new_changes: None,
             scroll,
             bars: Default::default(),
             plan_open: false,
@@ -910,6 +915,7 @@ mod bar;
 mod blocks;
 mod body;
 mod card;
+mod copy_card;
 mod cover;
 mod draw;
 mod heights;

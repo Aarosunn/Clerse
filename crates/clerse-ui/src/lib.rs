@@ -19,6 +19,9 @@ mod views;
 #[cfg(test)]
 extern crate self as clerse_ui;
 #[cfg(test)]
+#[path = "../tests/copy_conflict.rs"]
+mod copy_conflict_tests;
+#[cfg(test)]
 #[path = "../tests/derive_scene/mod.rs"]
 mod derive_scene_tests;
 #[cfg(test)]

@@ -144,6 +144,7 @@ impl ThreadWindow {
         } else if !asks_first(&self.win) && asks_first(new) {
             self.cleared = Some(self.clock());
         }
+        self.note_new_changes(new);
         self.win = Rc::new(new.clone());
     }
 

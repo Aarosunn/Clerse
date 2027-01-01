@@ -118,6 +118,7 @@ impl Workbench {
         self.settle_coming(cx);
         self.place_new_view(cx);
         self.place_arrived();
+        self.read_open_copies(cx);
         self.return_refused_asks(cx);
         self.change_figures();
         self.say_clear_refused(cx);

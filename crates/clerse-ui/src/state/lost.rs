@@ -754,6 +754,9 @@ impl Model {
     }
 
     pub fn lost_click(&mut self, call: &Call, arrived: bool) {
+        if self.copy_merge_lost(call) {
+            return;
+        }
         if let Some(what) = self.once(call) {
             self.lost_clicks.push(LostClick {
                 call: call.clone(),
