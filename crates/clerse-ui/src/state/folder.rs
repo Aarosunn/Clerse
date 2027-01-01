@@ -198,6 +198,14 @@ impl Model {
         &self,
         shows: impl Fn(NodeId) -> bool,
     ) -> Option<(NodeId, &Arc<FolderCard>, FolderWait)> {
+        self.folder_card_in_window(&shows, &shows)
+    }
+
+    pub fn folder_card_in_window(
+        &self,
+        shows: impl Fn(NodeId) -> bool,
+        helper_here: impl Fn(NodeId) -> bool,
+    ) -> Option<(NodeId, &Arc<FolderCard>, FolderWait)> {
         let open = self.project?;
         if self.folder_asks.is_empty() {
             return None;
@@ -210,7 +218,7 @@ impl Model {
             }
         }
         let agents = self.agents.ask_folder(open);
-        let mut here = agents.filter(|a| shows(a.parent_node_id));
+        let mut here = agents.filter(|a| helper_here(a.parent_node_id));
         let of_agent = here.find_map(|a| {
             let card = self.folder_asks.get(&self.asked_by(a)?)?.card.as_ref()?;
             Some((a.parent_node_id, card, FolderWait::Agent))

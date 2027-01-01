@@ -468,7 +468,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
         with_cleared(started_by)
             || head.is_some() && window_of_a_reply_sent_again(ctx, started_by) == head
     };
-    let folder = model.folder_card(with_cleared);
+    let folder = model.folder_card_in_window(with_cleared, helper_here);
     let (agents_folder, folder) = match folder {
         Some((_, _, FolderWait::Agent)) => (folder, None),
         _ => (None, folder),
