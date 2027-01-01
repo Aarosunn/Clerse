@@ -212,8 +212,10 @@ fn see_all_narrows_the_gap_to_the_map_before_it_makes_names_smaller(cx: &mut Tes
     assert!(under <= 0.5, "{under} px under the map");
 }
 
-#[gpui::test]
-fn see_all_shows_a_tall_and_a_wide_chat_beside_the_map(cx: &mut TestAppContext) {
+fn with_a_tall_and_a_wide_chat(
+    cx: &mut TestAppContext,
+    (tall, wide): (f32, f32),
+) -> (Entity<Workbench>, &mut VisualTestContext) {
     let places = [(1, 0), (20, 1), (30, 2), (50, 4)];
     let (wb, cx) = chats(cx, SMALL, &places);
     click_on(cx, "minimap-open");
@@ -222,13 +224,33 @@ fn see_all_shows_a_tall_and_a_wide_chat_beside_the_map(cx: &mut TestAppContext) 
         let home = crate::canvas::section::Home::new((w, h), false);
         home.layout(root, (368., 112.))
     };
-    let all = [sized(20, 860., 2174.), sized(30, 2072., 900.)];
+    let all = [sized(20, 860., tall - 26.), sized(30, wide - 28., 900.)];
     stored_canvas(&wb, cx, &all);
-    let [_, top, right, ..] = PLUS.map(|(chat, _)| chat);
-    assert_eq!(section(&wb, cx, top).h, 2200.);
-    assert_eq!(section(&wb, cx, right).w, 2100.);
+    assert_eq!(section(&wb, cx, 20).h, tall);
+    assert_eq!(section(&wb, cx, 30).w, wide);
+    (wb, cx)
+}
+
+#[gpui::test]
+fn see_all_shows_a_tall_and_a_wide_chat_beside_the_map(cx: &mut TestAppContext) {
+    let (wb, cx) = with_a_tall_and_a_wide_chat(cx, (2200., 2100.));
     let under = most_under_the_map(&wb, cx, 4, "a tall one and a wide one");
     assert!(under <= 0.5, "{under} px under the map");
+}
+
+#[gpui::test]
+fn see_all_keeps_the_names_off_the_map_when_the_chats_are_too_large(cx: &mut TestAppContext) {
+    let (wb, cx) = with_a_tall_and_a_wide_chat(cx, (2800., 2800.));
+    let under = most_under_the_map(&wb, cx, 4, "both larger");
+    assert!(under > 0., "one chat has to stand under the map");
+    assert_eq!(drawn(&wb, cx).1, 0.11, "no smaller than it must be");
+    let (chats, map) = names_and_map(&wb, cx);
+    let (w, h) = (60., 68.);
+    for s in chats {
+        let (x, y) = middle_of(s);
+        let clear = x + w / 2. <= map.x || y + h / 2. <= map.y;
+        assert!(clear, "the words in {s:?} are under {map:?}");
+    }
 }
 
 #[gpui::test]
