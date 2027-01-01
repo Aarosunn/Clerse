@@ -444,9 +444,8 @@ impl Workbench {
         self.cut_lines
             .extend(cut.map(|from| (from as WinId, until)));
         self.scene = scene;
-        if opened_by_user && self.sees_all() {
-            self.leave_see_all();
-            self.goes_to = self.scene.selected;
+        if opened_by_user && let Some(s) = &mut self.see_all {
+            s.chat_opened = true;
         }
         if way != (0., 0.) {
             self.go_along(way);

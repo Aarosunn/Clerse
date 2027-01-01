@@ -156,9 +156,9 @@ impl Workbench {
             let pick =
                 crate::btw::pick_node(&l.model.nodes, &l.win_of_node, l.model.selected, row.win);
             l.model.select(pick.or(Some(row.win as NodeId)));
+            l.model.opened_by_user = true;
             l.dirty = true;
         });
-        self.leave_see_all();
         let section = (self.scene.windows.iter())
             .find(|w| w.id == row.win)
             .and_then(|w| w.section);

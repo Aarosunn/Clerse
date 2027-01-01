@@ -15,6 +15,7 @@ pub(crate) struct SeeAll {
     chat: Option<NodeId>,
     before: Option<Before>,
     pub(crate) holds: bool,
+    pub(crate) chat_opened: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -102,6 +103,7 @@ impl Workbench {
             chat,
             before: if readable { now } else { kept },
             holds: true,
+            chat_opened: false,
         });
         cx.notify();
     }
@@ -141,11 +143,12 @@ impl Workbench {
         }
         self.section_fit = None;
         let here = self.numbered_here();
+        let went_on = here != s.chat && s.chat.is_some_and(|was| self.chat_at_home(was).is_some());
+        if s.chat_opened || went_on {
+            self.goes_to = self.scene.selected;
+            return self.leave_see_all();
+        }
         if here != s.chat {
-            if s.chat.is_some_and(|was| self.chat_at_home(was).is_some()) {
-                self.goes_to = self.scene.selected;
-                return self.leave_see_all();
-            }
             self.see_all = Some(SeeAll { chat: here, ..s });
         }
         let t = self.target_camera();

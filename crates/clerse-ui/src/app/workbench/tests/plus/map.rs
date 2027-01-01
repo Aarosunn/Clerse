@@ -489,6 +489,48 @@ fn back_at_chat_1(wb: &Entity<Workbench>, cx: &mut VisualTestContext, when: &str
     assert!(zoom >= 0.4, "{when}: {zoom}");
 }
 
+fn picks_in_the_list(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    row: fn(&crate::app::switcher::Row) -> bool,
+) {
+    wb.update(cx, |t, cx| {
+        let rows = crate::app::switcher::rows(&t.scene);
+        t.switcher = rows.iter().position(row);
+        assert!(t.switcher.is_some(), "{rows:?}");
+        cx.notify();
+    });
+    cx.simulate_keystrokes("enter");
+}
+
+#[gpui::test]
+fn a_pick_in_the_list_of_chats_leaves_see_all_by_the_clock_of_the_swap(cx: &mut TestAppContext) {
+    clerse_theme::motion::force_on();
+    clerse_theme::motion::desktop_asks(false);
+    GLIDES.set(true);
+    let (wb, cx) = with_map(cx, LARGE);
+    advance_chats(cx, 3.);
+    let picks: [fn(&crate::app::switcher::Row) -> bool; 2] = [|r| r.win == 30, |r| r.current];
+    for (i, row) in picks.into_iter().enumerate() {
+        let start = i as f64 * 2000.;
+        at(&wb, cx, start);
+        sees_all(cx);
+        at(&wb, cx, start + 1000.);
+        let far = drawn(&wb, cx).1;
+        assert!(is_on(cx) && far < 0.4, "{i}: {far}");
+        picks_in_the_list(&wb, cx, row);
+        draw(cx);
+        assert!(!is_on(cx), "{i}");
+        for ms in [60., 180., 300., 360.] {
+            at(&wb, cx, start + 1000. + ms);
+            let want = mix(far, 0.9, part(ms));
+            let zoom = drawn(&wb, cx).1;
+            assert!((zoom - want).abs() < 1e-3, "{i}, {ms}: {zoom} {want}");
+        }
+        assert_eq!(in_view(&wb, cx), [30], "{i}");
+    }
+}
+
 #[gpui::test]
 fn the_current_chat_picked_in_the_list_of_chats_ends_see_all(cx: &mut TestAppContext) {
     let (wb, cx) = with_map(cx, LARGE);
@@ -498,13 +540,7 @@ fn the_current_chat_picked_in_the_list_of_chats_ends_see_all(cx: &mut TestAppCon
         picks(&wb, cx, selected_node);
         look_at(&wb, cx, 1, 0.9);
         sees_all(cx);
-        wb.update(cx, |t, cx| {
-            let rows = crate::app::switcher::rows(&t.scene);
-            t.switcher = rows.iter().position(|r| r.current);
-            assert!(t.switcher.is_some(), "{rows:?}");
-            cx.notify();
-        });
-        cx.simulate_keystrokes("enter");
+        picks_in_the_list(&wb, cx, |r| r.current);
         back_at_chat_1(&wb, cx, &format!("{selected_node} is selected"));
     }
 }
