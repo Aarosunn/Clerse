@@ -128,6 +128,11 @@ pub(crate) struct UsedWindow {
     pub repos: Option<Vec<String>>,
 }
 
+pub(crate) struct PageOf {
+    pub head: NodeId,
+    pub branched_off: Option<NodeId>,
+}
+
 const SHOWN_AT: &str = "SELECT COALESCE(
          (SELECT parent_node_id FROM agents WHERE id = nodes.agent_id), id) AS shown_at
      FROM nodes WHERE claude_session_id = ?1
@@ -267,6 +272,17 @@ pub(in crate::data::store) fn window_of_session(
     Ok(None)
 }
 
+fn branched_off(db: &Connection, first: NodeId, epoch: u32) -> DbResult<Option<NodeId>> {
+    let above = "SELECT parent_id FROM nodes WHERE id = ?1 AND session_epoch = ?2";
+    let above = db
+        .query_row(above, (first, epoch), |r| r.get(0))
+        .optional()?;
+    match above.flatten() {
+        Some(above) => shown_in(db, above),
+        None => Ok(None),
+    }
+}
+
 impl Store {
     pub(crate) fn is_marked_window_head(&self, id: NodeId) -> DbResult<bool> {
         Ok(self
@@ -345,7 +361,7 @@ impl Store {
         node: NodeId,
         before: Option<NodeId>,
         mut goes_on: impl FnMut(Node, Option<Vec<String>>) -> bool,
-    ) -> DbResult<Option<NodeId>> {
+    ) -> DbResult<Option<PageOf>> {
         let Snapshot { db, live, coming } = &self.snapshot()?;
         if agent_of(db, node)?.is_some() || is_hidden_db(db, node)? {
             return Ok(None);
@@ -356,21 +372,26 @@ impl Store {
         let mut read = db.prepare(&format!("{NODE_SELECT} WHERE id = ?1"))?;
         let line = window_line_ids(db, head)?;
         let epoch = epoch_of_line(db, head, &line)?;
-        let newest_first = line.into_iter().rev();
+        let mut page = PageOf {
+            head,
+            branched_off: None,
+        };
+        let newest_first = line.iter().copied().rev();
         for id in newest_first.filter(|id| before.is_none_or(|before| *id < before)) {
             let node = overlaid(live, coming, read.query_row([id], node_from_row)?);
             if node.content.session_epoch < epoch {
-                break;
+                return Ok(Some(page));
             }
             let repos = match node.role {
                 Role::User => node.content.repos.clone(),
                 Role::Assistant | Role::Unknown => repos::asked_with(db, id)?,
             };
             if !goes_on(node, repos) {
-                break;
+                return Ok(Some(page));
             }
         }
-        Ok(Some(head))
+        page.branched_off = branched_off(db, line[0], epoch)?;
+        Ok(Some(page))
     }
 
     pub(crate) fn window_epoch(&self, head: NodeId) -> DbResult<u32> {
