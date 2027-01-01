@@ -431,11 +431,11 @@ impl ThreadWindow {
         })
     }
 
-    pub(super) fn perm_room(&self, p: &PermissionCard, big: bool) -> ui::PermRoom {
+    pub(super) fn perm_room(&self, i: usize, p: &PermissionCard, big: bool) -> ui::PermRoom {
         let asked = (p.request_id.clone(), p.question);
         let command = (self.commands.borrow_mut().entry(asked).or_default()).clone();
         let composer_tab = if big { COMPOSER_TAB_H } else { 0. };
-        let around = (self.list_pads(big).top, composer_tab);
+        let around = (self.kept_clear(i, self.list_pads(big).top), composer_tab);
         ui::PermRoom::new(self.scroll.clone(), around, command)
     }
 
@@ -478,6 +478,7 @@ impl ThreadWindow {
             column: column.is_some(),
         };
         list.harvest(&self.scroll);
+        let covered = self.covered_before();
         let chars = ((basis.width / (size * 0.5)) as usize).max(1);
         let versions: Vec<u64> = (self.rows.versions().iter().enumerate())
             .map(|(i, v)| v * 2 + u64::from(self.icon_after_words(i)))
@@ -501,7 +502,7 @@ impl ThreadWindow {
         let laid = self.lay_talk(&list.heights, frame);
         (list.heights).show_as(laid.faces.clone(), laid.soon.clone());
         let mut from = self.scroll.offset();
-        let moved = list.heights.shift(frame, from.y.into())
+        let moved = list.heights.shift(frame, from.y.into(), covered)
             + list.heights.take_pushed()
             + std::mem::take(&mut list.blocks_moved);
         let pixel = f64::from(self.scale_factor);
@@ -519,10 +520,7 @@ impl ThreadWindow {
         }
         list.frame = Some(frame);
         let first_card = self.first_card();
-        let room = |i: usize| match self.room_for_head(i) {
-            0. => 0.,
-            room => room - pads.top,
-        };
+        let room = |i: usize| self.kept_clear(i, pads.top) - pads.top;
         let show = self.scroll_to.take();
         let mut at = list.heights.offset(
             frame,
@@ -538,13 +536,14 @@ impl ThreadWindow {
         let cut_at_tail = near_tail.filter(|i| {
             items.get(*i).is_some_and(is_card) && list.heights.tops(frame, tail)[*i] < 0.
         });
-        let under_head = show.filter(|i| {
-            let head = self.room_for_head(*i) * k;
-            head > 0. && list.heights.tops(frame, from.y.into())[*i] < head
+        let lands = if near_tail.is_some() { tail } else { at };
+        let covered = show.filter(|i| {
+            let clear = (pads.top + room(*i)) * k;
+            room(*i) > 0. && list.heights.tops(frame, lands)[*i] < clear
         });
-        let card = first_card.or(cut_at_tail).or(under_head);
-        let to_tail = near_tail.is_some() && cut_at_tail.or(under_head).is_none();
-        if let Some(i) = cut_at_tail.or(under_head) {
+        let card = first_card.or(cut_at_tail).or(covered);
+        let to_tail = near_tail.is_some() && cut_at_tail.or(covered).is_none();
+        if let Some(i) = cut_at_tail.or(covered) {
             at = list.heights.offset(frame, Goal::Start(i, room(i) * k));
         } else if to_tail {
             at = tail;

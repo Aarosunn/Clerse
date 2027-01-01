@@ -266,6 +266,7 @@ pub struct ThreadWindow {
     pub pulled: Option<usize>,
     drawn_at: Rc<RefCell<HashMap<RowId, Bounds<Pixels>>>>,
     cards_at: Rc<RefCell<HashMap<RowId, Bounds<Pixels>>>>,
+    covered: RefCell<Vec<cover::Cover>>,
     pub flash: Option<usize>,
     pub muted: bool,
     lit: Option<(f64, u64)>,
@@ -515,6 +516,7 @@ impl ThreadWindow {
             pulled: None,
             drawn_at: Default::default(),
             cards_at: Default::default(),
+            covered: Default::default(),
             flash: None,
             muted: false,
             lit: None,
@@ -537,7 +539,7 @@ impl ThreadWindow {
 
     pub(crate) fn card_shows(&self, row: RowId) -> Option<Bounds<Pixels>> {
         let card = *self.cards_at.borrow().get(&row)?;
-        let body = self.scroll.bounds();
+        let body = self.in_sight(row);
         let seen = card.intersect(&body);
         let [len, seen_len, room] =
             [card, seen, body].map(|b: Bounds<Pixels>| f32::from(b.size.height));
@@ -908,6 +910,7 @@ mod bar;
 mod blocks;
 mod body;
 mod card;
+mod cover;
 mod draw;
 mod heights;
 mod hold;

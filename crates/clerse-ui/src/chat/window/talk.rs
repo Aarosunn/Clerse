@@ -4,6 +4,7 @@ use clerse_protocol::NodeId;
 use clerse_theme::motion::{self, Tween};
 use gpui::px;
 
+use super::cover::Cover;
 use super::heights::{Face, Frame, Heights};
 use super::*;
 use crate::canvas::scene::{ByChat, Sender};
@@ -896,13 +897,18 @@ impl ThreadWindow {
         big: bool,
     ) -> Option<gpui::Div> {
         let k = self.laid_out_zoom;
-        let (stick, head) = (ui::TALK_STICK * k, ui::TALK_HEAD_H * k);
+        let stick = ui::TALK_STICK * k;
         self.talk.stuck.take();
         let bottom = |b: &TalkBox| tops.get(b.rows.end).unwrap_or(&end) - f.gap;
         let b = (self.talk.boxes.iter())
             .find(|b| b.view.is_open() && tops[b.rows.start] < stick && bottom(b) > stick)?;
         let bottom = bottom(b);
+        let head = self.head_h(b) * k;
         let at = stick.min(bottom - head);
+        self.covers(Cover {
+            rows: b.rows.clone(),
+            to: at + head,
+        });
         let grows = self.talk.grow_of(b).is_some();
         if !grows {
             let above = at - tops[b.rows.start];
