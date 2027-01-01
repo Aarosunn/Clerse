@@ -15,7 +15,7 @@ fn get() -> Call {
     }
 }
 
-fn talk_is(wb: &Entity<Workbench>, cx: Cx, how: &str) {
+pub(super) fn talk_is(wb: &Entity<Workbench>, cx: Cx, how: &str) {
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         l.model.on_response(&get(), Ok(json!(how)));

@@ -210,6 +210,7 @@ pub struct ThreadWindow {
     pub queue: Vec<String>,
     pub queue_stays: bool,
     tray: waits::Tray,
+    pub(crate) talk: talk::Talk,
     pub(crate) senders: HashMap<clerse_protocol::NodeId, crate::canvas::scene::Sender>,
     pub(crate) on_event: EventHandler,
     pub scroll: ScrollHandle,
@@ -347,6 +348,7 @@ impl ThreadWindow {
         let slack = if up { px(0.) } else { self.follow_slack() };
         self.follow_tail = near_end(y, max, slack);
         self.card_first = false;
+        self.reads_up(up);
     }
     pub(crate) fn keep_place(&mut self) {
         self.follow_tail = false;
@@ -365,6 +367,7 @@ impl ThreadWindow {
         shown.then(|| items.iter().position(is_card)).flatten()
     }
     pub fn scroll_to_item(&mut self, i: usize) {
+        self.show_in_talk(i);
         self.follow_tail = false;
         self.scroll_to.set(Some(i));
     }
@@ -461,6 +464,7 @@ impl ThreadWindow {
             queue: vec![],
             queue_stays: false,
             tray: Default::default(),
+            talk: Default::default(),
             senders: Default::default(),
             on_event,
             stops: ui::Stops::new(&scroll),
@@ -906,6 +910,7 @@ mod page_rows;
 mod picture;
 mod rows;
 mod side;
+mod talk;
 mod waits;
 pub(crate) use rows::row_ids;
 pub use rows::{RowId, RowKind};
@@ -913,6 +918,8 @@ pub use rows::{RowId, RowKind};
 pub use about::{ABOUT_CONTEXT, about_field};
 pub use actions::{HoverPart, message_field};
 pub use draw::PillClick;
+pub use talk::AgentTalk;
+pub(crate) use talk::KeptTalk;
 pub use waits::{Waits, WaitsFrom};
 
 #[cfg(test)]

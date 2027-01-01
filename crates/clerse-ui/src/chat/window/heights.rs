@@ -39,6 +39,13 @@ impl Height {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Face {
+    Whole(f32),
+    Fixed(f32),
+    Gone,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Part {
     Item(usize),
@@ -57,7 +64,8 @@ pub(super) struct Plan {
 pub(super) enum Goal {
     Stay(f32),
     Tail,
-    Start(usize),
+    Start(usize, f32),
+    At(usize, f32),
     Show(usize, f32),
 }
 
@@ -74,6 +82,8 @@ pub(super) struct Heights {
     basis: Option<Basis>,
     keys: Vec<RowId>,
     rows: Vec<Height>,
+    faces: Vec<Face>,
+    soon: Vec<usize>,
     drawn: Vec<f32>,
     resettling: bool,
     in_parts: Option<usize>,
@@ -136,6 +146,37 @@ impl Heights {
         self.pushed = 0.;
     }
 
+    pub(super) fn show_as(&mut self, faces: Vec<Face>, soon: Vec<usize>) {
+        (self.faces, self.soon) = (faces, soon);
+    }
+
+    fn face(&self, i: usize) -> Face {
+        self.faces.get(i).copied().unwrap_or(Face::Whole(0.))
+    }
+
+    pub(super) fn is_whole(&self, i: usize) -> bool {
+        matches!(self.face(i), Face::Whole(_))
+    }
+
+    pub(super) fn is_gone(&self, i: usize) -> bool {
+        self.face(i) == Face::Gone
+    }
+
+    pub(super) fn added_to(&self, i: usize) -> f32 {
+        match self.face(i) {
+            Face::Whole(extra) => extra,
+            Face::Fixed(_) | Face::Gone => 0.,
+        }
+    }
+
+    pub(super) fn shown(&self, i: usize, gap: f32) -> f32 {
+        match self.face(i) {
+            Face::Whole(extra) => self.px_at(i) + extra,
+            Face::Fixed(h) => h,
+            Face::Gone => -gap,
+        }
+    }
+
     pub(super) fn rest(&mut self, now: impl Fn(usize) -> bool) {
         for (i, row) in self.rows.iter_mut().enumerate() {
             if let Height::Scaled(h) = *row
@@ -159,7 +200,9 @@ impl Heights {
             let (Height::Laid(h) | Height::Scaled(h) | Height::Stale(h) | Height::Guess(h)) =
                 &mut self.rows[i];
             *h += by;
-            if let Some(d) = self.drawn.get_mut(i) {
+            if self.is_whole(i)
+                && let Some(d) = self.drawn.get_mut(i)
+            {
                 *d += by;
             }
         }
@@ -188,8 +231,9 @@ impl Heights {
                 self.pushed += f64::from(h) - f64::from(self.rows[i].px());
             }
             self.rows[i] = Height::Laid(h);
+            let shown = h + self.added_to(i);
             if in_list && let Some(d) = self.drawn.get_mut(i) {
-                *d = h;
+                *d = shown;
             }
         }
     }
@@ -203,9 +247,9 @@ impl Heights {
             return 0.;
         }
         let (mut top, mut moved) = (f64::from(f.pad_top + offset), 0.);
-        for (was, now) in self.drawn.iter().zip(&self.rows) {
-            let (was, now) = (f64::from(*was), f64::from(now.px()));
-            if top + was > 0. {
+        for (i, was) in self.drawn.iter().enumerate() {
+            let (was, now) = (f64::from(*was), f64::from(self.shown(i, f.gap)));
+            if top + was.max(0.) > 0. {
                 break;
             }
             top += was + f64::from(f.gap);
@@ -215,7 +259,9 @@ impl Heights {
     }
 
     fn content(&self, f: Frame) -> f64 {
-        let rows: f64 = self.rows.iter().map(|r| f64::from(r.px())).sum();
+        let rows: f64 = (0..self.rows.len())
+            .map(|i| f64::from(self.shown(i, f.gap)))
+            .sum();
         let gaps = self.rows.len().saturating_sub(1) as f64 * f64::from(f.gap);
         f64::from(f.pad_top) + rows + gaps + f64::from(f.pad_bottom)
     }
@@ -223,17 +269,18 @@ impl Heights {
     pub(super) fn offset(&self, f: Frame, goal: Goal) -> f32 {
         let end = (f64::from(f.view) - self.content(f)).min(0.) as f32;
         let above = |i| {
-            let rows = self.rows.iter().take(i);
-            rows.map(|r| f64::from(r.px()) + f64::from(f.gap))
+            let rows = 0..self.rows.len().min(i);
+            rows.map(|i| f64::from(self.shown(i, f.gap)) + f64::from(f.gap))
                 .sum::<f64>() as f32
         };
         match goal {
             Goal::Stay(at) => at.clamp(end, 0.),
             Goal::Tail => end,
-            Goal::Start(i) => (-above(i)).max(end),
+            Goal::Start(i, room) => (room - above(i)).clamp(end, 0.),
+            Goal::At(i, y) => (y - f.pad_top - above(i)).clamp(end, 0.),
             Goal::Show(i, from) => {
                 let top = f.pad_top + above(i);
-                let h = self.rows.get(i).map_or(0., |r| r.px());
+                let h = self.shown(i, f.gap);
                 let at = if top + from < 0. {
                     -top
                 } else if top + h + from > f.view {
@@ -246,12 +293,16 @@ impl Heights {
         }
     }
 
+    pub(super) fn end(&self, f: Frame, offset: f32) -> f32 {
+        (self.content(f) - f64::from(f.pad_bottom) + f64::from(f.gap)) as f32 + offset
+    }
+
     pub(super) fn tops(&self, f: Frame, offset: f32) -> Vec<f32> {
         let mut top = f64::from(f.pad_top + offset);
-        (self.rows.iter())
-            .map(|r| {
+        (0..self.rows.len())
+            .map(|i| {
                 let at = top as f32;
-                top += f64::from(r.px()) + f64::from(f.gap);
+                top += f64::from(self.shown(i, f.gap)) + f64::from(f.gap);
                 at
             })
             .collect()
@@ -271,7 +322,7 @@ impl Heights {
         );
         let (mut to_measure, mut guess_weight) = (0usize, 0usize);
         for (i, r) in self.rows.iter().enumerate() {
-            if matches!(r, Height::Guess(_)) {
+            if matches!(r, Height::Guess(_)) && self.is_whole(i) {
                 to_measure += 1;
                 guess_weight = guess_weight.saturating_add(weight(i).max(1));
             }
@@ -292,10 +343,16 @@ impl Heights {
         let mut waiting: Vec<(f64, usize)> = vec![];
         let mut top = f64::from(f.pad_top + offset);
         for (i, row) in self.rows.iter().enumerate() {
-            let h = f64::from(row.px());
+            if matches!(row, Height::Guess(_)) && self.soon.contains(&i) {
+                waiting.push((-1., i));
+            }
+            if self.is_gone(i) {
+                continue;
+            }
+            let h = f64::from(self.shown(i, f.gap));
             let bottom = top + h;
             let away = (-bottom).max(top - view);
-            let guess = matches!(row, Height::Guess(_));
+            let guess = matches!(row, Height::Guess(_)) && self.is_whole(i);
             let unseen_above = guess && by_offset && bottom <= 0.;
             if !unseen_above
                 && (away <= margin || keep == Some(i) || in_parts == Some(i) || (guess && at_once))
@@ -337,7 +394,7 @@ impl Heights {
             budget += w;
             plan.measure.push(i);
         }
-        self.drawn = self.rows.iter().map(|r| r.px()).collect();
+        self.drawn = (0..self.rows.len()).map(|i| self.shown(i, f.gap)).collect();
         plan
     }
 }

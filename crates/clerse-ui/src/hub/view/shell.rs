@@ -28,6 +28,7 @@ pub fn icon_of(g: Glyph) -> Icon {
         Glyph::Coins => Icon::Coins,
         Glyph::FileDiff => Icon::FileDiff,
         Glyph::BookOpen => Icon::BookOpen,
+        Glyph::Bug => Icon::Bug,
         Glyph::Wrench => Icon::Wrench,
     }
 }

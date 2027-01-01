@@ -20,6 +20,7 @@ fn status(wb: &Entity<Workbench>, cx: Cx) -> String {
 #[gpui::test]
 fn removing_what_was_just_taken_is_no_error_and_all_else_is_told(cx: &mut TestAppContext) {
     let (wb, cx) = three_chats(cx);
+    talk_is(&wb, cx, "off");
     now(&wb, cx, inbox(&two()));
     click_on(cx, "waits-cut-7");
     let node = sent_message(3, 2, by_chat(Some(NOTES)).into());
@@ -200,6 +201,7 @@ fn what_waits_grows_in_and_folds_away_while_the_box_stands(cx: &mut TestAppConte
 #[gpui::test]
 fn a_message_of_another_chat_slides_in_once_and_not_with_his_own_queue(cx: &mut TestAppContext) {
     let (wb, cx) = three_chats(cx);
+    talk_is(&wb, cx, "off");
     let top = |cx: Cx, name: String| cx.debug_bounds(sel(name)).map(|b| f32::from(b.top()));
     let below_his_first = |cx: Cx| {
         let his = (0..4).find_map(|i| top(cx, format!("msg-1-{i}")));

@@ -214,6 +214,7 @@ pub struct Workbench {
     pub(crate) side_view: Option<crate::popups::Slide>,
     pub(crate) side_rows:
         HashMap<crate::state::side_windows::SideKey, clerse_theme::components::TabRowPlace>,
+    pub(crate) kept_talk: crate::chat::window::KeptTalk,
     pub(crate) side_opened: Option<crate::state::side_windows::SideKey>,
     pub(crate) left_slide: Option<crate::popups::Slide>,
     pub(crate) in_front: bool,
@@ -557,6 +558,7 @@ impl Workbench {
             left_slide: None,
             side_view: None,
             side_rows: HashMap::new(),
+            kept_talk: Default::default(),
             side_opened: None,
             expand_on_open: false,
             sides_on_open: false,

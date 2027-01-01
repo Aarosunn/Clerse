@@ -304,6 +304,9 @@ impl Workbench {
         }
         mini.pictures = Some(self.pictures.clone());
         mini.draws_figures = self.draws_figures();
+        mini.talk.how = self.agent_talk();
+        mini.talk.in_the_middle = self.in_the_middle(p.win);
+        mini.talk.kept = self.kept_talk.clone();
         Some(mini)
     }
 

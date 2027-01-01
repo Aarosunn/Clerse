@@ -1,3 +1,4 @@
+use super::agent_talk::talk_is;
 use super::refused::{no_spaces, read};
 use super::side::settle;
 use super::*;
@@ -199,6 +200,7 @@ pub(super) fn sent_message(id: NodeId, parent: NodeId, by: Option<WrittenBy>) ->
 #[gpui::test]
 fn a_message_of_another_chat_has_the_name_of_that_chat(cx: &mut TestAppContext) {
     let (wb, cx) = three_chats(cx);
+    talk_is(&wb, cx, "off");
     for node in [
         sent_message(3, 2, by_chat(Some(DOCS)).into()),
         sent_message(4, 3, None),
@@ -219,6 +221,7 @@ fn a_message_of_another_chat_has_the_name_of_that_chat(cx: &mut TestAppContext) 
 #[gpui::test]
 fn in_auto_stands_only_where_the_chat_is_in_bypass(cx: &mut TestAppContext) {
     let (wb, cx) = three_chats(cx);
+    talk_is(&wb, cx, "off");
     let node = sent_message(3, 2, by_chat(Some(DOCS)).into());
     tell(&wb, cx, Event::NodeCreated { node });
     for (mode, in_auto) in [
@@ -275,6 +278,7 @@ fn messages_of_other_chats_are_switched_in_the_menu_of_the_chat(cx: &mut TestApp
 #[gpui::test]
 fn a_chat_that_is_gone_says_so_and_leads_nowhere(cx: &mut TestAppContext) {
     let (wb, cx) = three_chats(cx);
+    talk_is(&wb, cx, "off");
     let gone = "a chat that is gone";
     let node = sent_message(3, 2, by_chat(None).into());
     tell(&wb, cx, Event::NodeCreated { node });

@@ -45,7 +45,8 @@ fn small_button(name: &'static str, key: i64, glyph: Icon, on: OnTalk) -> Statef
             on(w, cx);
         })
         .child(
-            icon(glyph, u(GLYPH), color(TEXT_SECONDARY)).group_hover(name, |s| s.text_color(color(TEXT))),
+            icon(glyph, u(GLYPH), color(TEXT_SECONDARY))
+                .group_hover(name, |s| s.text_color(color(TEXT))),
         )
 }
 
@@ -199,13 +200,11 @@ pub fn talk_head(h: TalkHead, on_bar: OnTalk, on_minus: Option<OnTalk>) -> State
         .text_size(u(TYPE_WAITS_SMALL))
         .whitespace_nowrap()
         .child(talk_count(h.count));
-    let first = div().w_full().flex().items_center().child(
-        div()
-            .flex_none()
-            .w(u(MARK))
-            .mr(u(7.))
-            .child(caret),
-    );
+    let first = div()
+        .w_full()
+        .flex()
+        .items_center()
+        .child(div().flex_none().w(u(MARK)).mr(u(7.)).child(caret));
     let bar = match h.tall {
         false => div().w_full().child(
             first
@@ -224,11 +223,7 @@ pub fn talk_head(h: TalkHead, on_bar: OnTalk, on_minus: Option<OnTalk>) -> State
             div()
                 .w_full()
                 .child(first.child(names.flex_1().min_w_0()).child(count))
-                .child(
-                    last.h(u(22. * shown))
-                        .pt(u(2. * shown))
-                        .pl(u(MARK + 7.)),
-                )
+                .child(last.h(u(22. * shown)).pt(u(2. * shown)).pl(u(MARK + 7.)))
         }
     };
     let part = if h.stuck { "talk-stuck" } else { HEAD };

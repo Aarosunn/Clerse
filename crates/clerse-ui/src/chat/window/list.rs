@@ -1,6 +1,6 @@
 use super::blocks::{BlockHeights, MIN_BLOCKS, block_hash, block_look};
 use super::heights::{Basis, Frame, Goal, Heights, OVERDRAW, Part, Plan};
-use super::rows::RowList;
+use super::talk::Laid;
 use super::*;
 use crate::canvas::scene::PermissionCard;
 use crate::state::IdMap;
@@ -67,7 +67,8 @@ pub(super) struct Planned {
 pub(super) struct ThreadList {
     pub(super) heights: Heights,
     of: (Vec<RowId>, Vec<u64>),
-    built: Vec<(usize, RowId)>,
+    built: Vec<(usize, RowId, f32)>,
+    frame: Option<Frame>,
     basis: Option<Basis>,
     found: Found,
     blocks: BlockHeights,
@@ -85,11 +86,28 @@ impl ThreadList {
         self.heights.laid(basis, key, h, false);
     }
 
+    pub(super) fn on_screen(&self, i: usize, offset: f32) -> Option<(f32, f32)> {
+        let f = self.frame.filter(|_| !self.heights.is_gone(i))?;
+        Some((
+            self.heights.tops(f, offset)[i],
+            self.heights.shown(i, f.gap),
+        ))
+    }
+
+    pub(super) fn all_on_screen(&self, offset: f32) -> Option<(Vec<(RowId, f32)>, f32)> {
+        let f = self.frame?;
+        let tops = self.heights.tops(f, offset);
+        let there = (self.of.0.iter().zip(tops).enumerate())
+            .filter(|(i, _)| !self.heights.is_gone(*i))
+            .map(|(_, (key, top))| (*key, top));
+        Some((there.collect(), self.heights.end(f, offset)))
+    }
+
     fn harvest(&mut self, scroll: &ScrollHandle) {
         if let Some(basis) = self.basis {
-            for (child, key) in self.built.drain(..) {
+            for (child, key, extra) in self.built.drain(..) {
                 if let Some(h) = scroll.exact_height_of_item(child) {
-                    (self.heights).laid(basis, key, h.into(), true);
+                    (self.heights).laid(basis, key, f32::from(h) - extra, true);
                 }
             }
         }
@@ -127,6 +145,7 @@ impl ThreadList {
             tops[i] < -margin && tops[i] + h > -margin - frame.view
         };
         let up_next: Vec<usize> = (0..tops.len())
+            .filter(|i| self.heights.is_whole(*i))
             .filter(|i| in_blocks(*i).is_some() && next(&self.heights, *i))
             .collect();
         (self.heights).rest(|i| in_blocks(i).is_none() || up_next.contains(&i));
@@ -253,8 +272,12 @@ impl ThreadList {
         }
     }
 
-    fn update(&mut self, basis: Basis, rows: &RowList, guess: impl Fn(usize) -> f32) {
-        let (ids, versions) = (rows.ids(), rows.versions());
+    fn update(
+        &mut self,
+        basis: Basis,
+        (ids, versions): (&[RowId], &[u64]),
+        guess: impl Fn(usize) -> f32,
+    ) {
         if self.of.0 == ids && self.of.1 == versions {
             self.heights.update(basis, ids, |_| false, guess);
             return;
@@ -311,6 +334,17 @@ pub(super) fn redraw_after_jump(
 fn redraw(window: &Window, cx: &mut App) {
     let view = window.current_view();
     cx.defer(move |cx| cx.notify(view));
+}
+
+fn measured(el: AnyElement, basis: Basis, key: RowId, found: Found) -> AnyElement {
+    let probe = canvas(
+        move |b, _, _| (found.borrow_mut()).push((basis, key, b.size.height.into())),
+        |_, _, _, _| {},
+    );
+    (div().relative().flex_none().flex().flex_col())
+        .child(el)
+        .child(probe.absolute().top_0().left_0().size_full())
+        .into_any_element()
 }
 
 const MEASURE_ROOM: f32 = 100.;
@@ -446,7 +480,10 @@ impl ThreadWindow {
         };
         list.harvest(&self.scroll);
         let chars = ((basis.width / (size * 0.5)) as usize).max(1);
-        list.update(basis, &self.rows, |i| {
+        let versions: Vec<u64> = (self.rows.versions().iter().enumerate())
+            .map(|(i, v)| v * 2 + u64::from(self.icon_after_words(i)))
+            .collect();
+        list.update(basis, (self.rows.ids(), &versions), |i| {
             text_rows(&items[i], chars) as f32 * size * PROSE_LINE * k
         });
 
@@ -462,6 +499,8 @@ impl ThreadWindow {
                 self.window_h
             },
         };
+        let laid = self.lay_talk(&list.heights, frame);
+        (list.heights).show_as(laid.faces.clone(), laid.soon.clone());
         let mut from = self.scroll.offset();
         let moved = list.heights.shift(frame, from.y.into())
             + list.heights.take_pushed()
@@ -474,12 +513,22 @@ impl ThreadWindow {
             from.y = px((((f64::from(from.y) * pixel).round() - by) / pixel) as f32);
             self.scroll.set_offset(from);
         }
+        if let Some((i, y)) = self.pinned().filter(|_| !self.follow_tail) {
+            let held = f64::from(list.heights.offset(frame, Goal::At(i, y)));
+            from.y = px(((held * pixel).round() / pixel) as f32);
+            self.scroll.set_offset(from);
+        }
+        list.frame = Some(frame);
         let first_card = self.first_card();
+        let room = |i: usize| match self.room_for_head(i) {
+            0. => 0.,
+            room => room - pads.top,
+        };
         let show = self.scroll_to.take();
         let mut at = list.heights.offset(
             frame,
             match (first_card, show) {
-                (Some(i), _) => Goal::Start(i),
+                (Some(i), _) => Goal::Start(i, room(i) * k),
                 _ if self.follow_tail => Goal::Tail,
                 (_, Some(i)) => Goal::Show(i, from.y.into()),
                 (_, None) => Goal::Stay(from.y.into()),
@@ -490,10 +539,14 @@ impl ThreadWindow {
         let cut_at_tail = near_tail.filter(|i| {
             items.get(*i).is_some_and(is_card) && list.heights.tops(frame, tail)[*i] < 0.
         });
-        let card = first_card.or(cut_at_tail);
-        let to_tail = near_tail.is_some() && cut_at_tail.is_none();
-        if let Some(i) = cut_at_tail {
-            at = list.heights.offset(frame, Goal::Start(i));
+        let under_head = show.filter(|i| {
+            let head = self.room_for_head(*i) * k;
+            head > 0. && list.heights.tops(frame, from.y.into())[*i] < head
+        });
+        let card = first_card.or(cut_at_tail).or(under_head);
+        let to_tail = near_tail.is_some() && cut_at_tail.or(under_head).is_none();
+        if let Some(i) = cut_at_tail.or(under_head) {
+            at = list.heights.offset(frame, Goal::Start(i, room(i) * k));
         } else if to_tail {
             at = tail;
             self.at_tail.set(true);
@@ -527,39 +580,46 @@ impl ThreadWindow {
         for row in planned.rows {
             let el = match row {
                 Row::Item(i, md) => {
+                    let room = room(i);
                     if card == Some(i) {
                         self.scroll.scroll_to_top_of_item(rows.len());
                         let mark = div()
                             .flex_none()
-                            .mt(u(-pads.top))
-                            .mb(u(pads.top - pads.gap));
+                            .mt(u(-pads.top - room))
+                            .mb(u(pads.top + room - pads.gap));
                         rows.push(mark.into_any_element());
                     } else if show == Some(i) && !to_tail {
                         self.scroll.scroll_to_item(rows.len());
                     }
-                    list.built.push((rows.len(), self.rows.ids()[i]));
-                    self.held_row(
-                        i,
-                        &items[i],
-                        big,
-                        self.arriving(i, &items[i], big, draw(i, md, true)),
-                    )
+                    let key = self.rows.ids()[i];
+                    let el = self.folded_row(i, big).unwrap_or_else(|| {
+                        let el = self.arriving(i, &items[i], big, draw(i, md, true));
+                        let el = self.held_row(i, &items[i], big, el);
+                        let el = match laid.grows(i) {
+                            true => measured(el, basis, key, list.found.clone()),
+                            false => el,
+                        };
+                        self.talk_row(i, big, &laid, el)
+                    });
+                    if list.heights.is_whole(i) {
+                        let extra = list.heights.added_to(i);
+                        list.built.push((rows.len(), key, extra));
+                    }
+                    self.slid(Some(i), tops[i], el)
                 }
-                Row::Blank(h) => div().flex_none().h(px(h as f32)).into_any_element(),
+                Row::Blank(h) => div().flex_none().h(px(h.max(0.) as f32)).into_any_element(),
             };
             rows.push(el);
         }
-        rows.push(
-            div()
-                .flex_none()
-                .w(u(TAIL_MARK))
-                .h(u(pads.mark + pads.bottom))
-                .debug_selector(|| "tail-mark".into())
-                .children(
-                    (pads.mark > 0.).then(|| div().size(u(TAIL_MARK)).child(self.tail_mark())),
-                )
-                .into_any_element(),
-        );
+        let tail_mark = div()
+            .flex_none()
+            .w(u(TAIL_MARK))
+            .h(u(pads.mark + pads.bottom))
+            .debug_selector(|| "tail-mark".into())
+            .children((pads.mark > 0.).then(|| div().size(u(TAIL_MARK)).child(self.tail_mark())))
+            .into_any_element();
+        let end = list.heights.end(frame, at);
+        rows.push(self.slid(None, end, tail_mark));
         list.basis = Some(basis);
         let beside = (!plan.measure.is_empty()).then(|| {
             let batch = (plan.measure.iter())
@@ -590,6 +650,7 @@ impl ThreadWindow {
             .children(beside)
             .children(more)
             .children(recheck)
+            .children(self.stuck_head(&tops, end, frame, big))
     }
 }
 
