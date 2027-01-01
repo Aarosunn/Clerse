@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::ui_state::Menu;
 use clerse_protocol::{
     ChatInbox, ChatMessage, ChatRepos, CopyChat, CopyFile, CopyFiles, FolderCopy, MessageState,
     Node, ProjectCopies, Repo, ToolCall, Writer, WrittenBy,
@@ -342,4 +343,122 @@ fn the_list_opens_over_what_waits_and_its_rows_take_the_click(cx: &mut TestAppCo
         .iter()
         .any(|c| matches!(c, Call::MessageDelete { .. }));
     assert!(!to_messages, "{calls:?}");
+}
+
+fn branch(id: NodeId, from: NodeId) -> Node {
+    let mut head = said(id, Some(from), Role::User, "Try it here");
+    head.content.branch_head = true;
+    head
+}
+
+fn also_edited_in(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) -> Option<WinId> {
+    wb.read_with(cx, |t, _| {
+        let window = t.scene.windows.iter().find(|w| w.id == win).unwrap();
+        let Body::Thread { items, .. } = &window.body else {
+            panic!("a chat")
+        };
+        let edit = items.iter().find_map(|it| match it {
+            Item::Tool(row) => Some(row),
+            _ => None,
+        });
+        edit.unwrap().also.as_ref().map(|also| also.win)
+    })
+}
+
+#[gpui::test]
+fn two_windows_in_one_copy_still_warn_of_each_other_beside_the_line(cx: &mut TestAppContext) {
+    let mut nodes = two_chats();
+    nodes.extend([branch(3, 2), replied(4, &["/fix-timeout/src/timeout.rs"])]);
+    let (wb, cx) = canvas(nodes, cx);
+    assert_eq!(
+        [1, 3].map(|w| also_edited_in(&wb, cx, w)),
+        [Some(3), Some(1)]
+    );
+    let mut copies = same_file();
+    copies[0].chats.push(worker(3));
+    hears(&wb, cx, 1, copies);
+    assert_eq!([1, 3, 20].map(|w| lines_in(&wb, cx, w)), [1, 1, 1]);
+    assert_eq!(
+        [1, 3].map(|w| also_edited_in(&wb, cx, w)),
+        [Some(3), Some(1)]
+    );
+}
+
+#[gpui::test]
+fn only_a_chat_that_the_line_is_about_is_not_named_again(cx: &mut TestAppContext) {
+    let (ours, theirs) = (
+        "/fix-timeout/src/timeout.rs",
+        "/settings-field/src/timeout.rs",
+    );
+    let nodes = vec![
+        titled(1, "Settings page"),
+        replied(2, &[ours]),
+        replied(3, &[theirs]),
+        titled(20, "Permission timeouts"),
+        replied(21, &[ours]),
+    ];
+    let mut copies = same_file();
+    copies[0].chats = [1, 20].map(worker).to_vec();
+    copies[1].chats = vec![worker(1)];
+    let (wb, cx) = canvas(nodes, cx);
+    assert_eq!(also_edited_in(&wb, cx, 20), Some(1));
+    hears(&wb, cx, 1, copies.clone());
+    assert_eq!(also_edited_in(&wb, cx, 20), None, "the line says it");
+
+    for node in [branch(22, 21), replied(23, &[ours])] {
+        let event = Event::NodeCreated { node };
+        incoming(&wb, cx, Incoming::msg(ServerMsg::event(event)));
+    }
+    copies[0].chats.push(worker(22));
+    hears(&wb, cx, 2, copies);
+    assert_eq!(also_edited_in(&wb, cx, 20), Some(22), "behind chat 1");
+}
+
+fn open_menu(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<Menu> {
+    draw(cx);
+    wb.read_with(cx, |t, _| t.controls.open.map(|(menu, _)| menu))
+}
+
+#[gpui::test]
+fn when_its_own_copy_goes_the_list_closes_and_the_chat_takes_clicks_and_keys(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = canvas(two_chats(), cx);
+    hears(&wb, cx, 1, two_copies());
+    click_on(cx, "copy-pill: fix-timeout");
+    opened(cx);
+    assert_eq!(open_menu(&wb, cx), Some(Menu::Copies));
+    hears(&wb, cx, 2, vec![copy("settings-field", &[20])]);
+    assert!(!drawn(cx, POPUP));
+    assert!(
+        drawn(cx, "copy-pill: settings-field"),
+        "the other copy stays"
+    );
+
+    cx.simulate_input("go on");
+    let typed = wb.read_with(cx, |t, cx| t.input.read(cx).text().to_string());
+    assert_eq!(typed, "go on");
+    let ask = Event::ControlRequest(permission("r", 1));
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(ask)));
+    super::cards::pause(&wb, cx);
+    let allow = super::requests::decision_of(&wb, cx, "r", "y");
+    sent(&wb, cx);
+    click_on(cx, allow);
+    let calls = goes_out(&wb, cx);
+    let answers = |c: &Call| matches!(c, Call::PermissionRespond { .. });
+    assert!(calls.iter().any(answers), "{calls:?}");
+    assert_eq!(open_menu(&wb, cx), None);
+}
+
+#[gpui::test]
+fn when_its_chat_goes_the_list_closes(cx: &mut TestAppContext) {
+    let (wb, cx) = canvas(two_chats(), cx);
+    hears(&wb, cx, 1, two_copies());
+    click_on(cx, "copy-pill: fix-timeout");
+    assert_eq!(open_menu(&wb, cx), Some(Menu::Copies));
+    let gone = Event::NodeDeleted { node_id: 1 };
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(gone)));
+    land_rows(&wb, cx);
+    assert!(!drawn(cx, POPUP));
+    assert_eq!(open_menu(&wb, cx), None);
 }
