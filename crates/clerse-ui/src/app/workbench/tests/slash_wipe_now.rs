@@ -1572,6 +1572,7 @@ fn one_of_each(node: NodeId, reply: NodeId) -> Vec<Unsent> {
             node,
             What::About {
                 text: words("about"),
+                typed_on: None,
             },
         ),
         at(

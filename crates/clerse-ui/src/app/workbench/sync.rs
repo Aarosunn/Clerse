@@ -645,7 +645,7 @@ impl Workbench {
             .as_ref()
             .is_some_and(|e| !ids.contains(&e.win()))
         {
-            self.about_edit = None;
+            self.put_about_away(cx);
         }
         let edit_at = (self.msg_edit.as_ref()).and_then(|e| self.item_to_edit(e.win(), e.node()));
         let drawn = |l: &Live| !l.dirty && l.model.nodes_of == l.model.project;

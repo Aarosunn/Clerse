@@ -119,7 +119,7 @@ impl Model {
         let (Call::NodeDelete { node_id } | Call::BranchDock { node_id, .. }) = call else {
             return false;
         };
-        (self.index_of(*node_id)).is_some_and(|i| self.nodes[i].is_chat())
+        self.heads_chat(*node_id)
     }
 
     pub(crate) fn says_now_a_chat(&self) -> bool {

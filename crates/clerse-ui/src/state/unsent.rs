@@ -99,6 +99,8 @@ pub enum What {
     },
     About {
         text: String,
+        #[serde(default)]
+        typed_on: Option<String>,
     },
     AboutInBox {
         text: String,

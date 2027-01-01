@@ -31,6 +31,22 @@ impl Model {
             .unwrap_or_default()
     }
 
+    pub(crate) fn heads_chat(&self, node: NodeId) -> bool {
+        (self.index_of(node)).is_some_and(|i| self.nodes[i].is_chat())
+    }
+
+    pub(crate) fn description_confirmed(&self, root: NodeId) -> Option<String> {
+        (!self.abouts.contains_key(&root)).then(|| self.description_of(root).to_owned())
+    }
+
+    pub(crate) fn owner_described_since(&self, root: NodeId, typed_on: &str, typed: &str) -> bool {
+        let stored = self.description_of(root);
+        let by = (self.index_of(root)).and_then(|i| self.nodes[i].content.described_by);
+        by == Some(clerse_protocol::Author::Owner)
+            && stored != typed_on
+            && edited(stored, typed).is_some()
+    }
+
     pub fn rewriting(&self, root: NodeId) -> bool {
         self.describing.contains(&root)
     }
