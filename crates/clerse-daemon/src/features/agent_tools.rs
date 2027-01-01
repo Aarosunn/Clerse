@@ -7,7 +7,7 @@ use crate::execution::start::{AGENT_MODE, agent_limits};
 use crate::features::accounts;
 use crate::features::actions::Action;
 use crate::features::spawned::{self, Calls};
-use crate::features::{new_chats, send_message};
+use crate::features::{new_chats, read_chats, send_message};
 use clerse_protocol::{Account, AccountId, Driver, Model, RpcError, ToolKind};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -18,11 +18,15 @@ pub(crate) const RESULT: &str = "agent_result";
 pub(crate) const SEND: &str = "send_message";
 pub(crate) const OPEN: &str = "open_chat";
 pub(crate) const BRANCH: &str = "branch_chat";
+pub(crate) const LIST: &str = "list_chats";
+pub(crate) const READ: &str = "read_chat";
 pub(crate) const SPAWN_ROW: &str = "Start an agent";
 pub(crate) const RESULT_ROW: &str = "Wait for agents";
 pub(crate) const SEND_ROW: &str = "Write to a chat";
 pub(crate) const OPEN_ROW: &str = "Open a chat";
 pub(crate) const BRANCH_ROW: &str = "Branch this chat";
+pub(crate) const LIST_ROW: &str = "List the chats";
+pub(crate) const READ_ROW: &str = "Read a chat";
 
 pub(crate) fn ours(name: &str) -> Option<&str> {
     name.strip_prefix("mcp__")?
@@ -50,6 +54,8 @@ pub(crate) fn row(tool: &str, input: &Value) -> Option<(&'static str, ToolKind, 
         SEND => Some((SEND_ROW, ToolKind::Other, input)),
         OPEN => Some((OPEN_ROW, ToolKind::Other, input)),
         BRANCH => Some((BRANCH_ROW, ToolKind::Other, input)),
+        LIST => Some((LIST_ROW, ToolKind::Other, input)),
+        READ => Some((READ_ROW, ToolKind::Other, input)),
         _ => None,
     }
 }
@@ -68,6 +74,8 @@ pub(crate) fn acting_tool_of(row: &str) -> Option<&'static str> {
         SEND_ROW => Some(SEND),
         OPEN_ROW => Some(OPEN),
         BRANCH_ROW => Some(BRANCH),
+        LIST_ROW => Some(LIST),
+        READ_ROW => Some(READ),
         _ => None,
     }
 }
@@ -220,6 +228,8 @@ impl Tools for Offer {
             Action::Write => send_message::tool(),
             Action::Open => new_chats::open_tool(),
             Action::Branch => new_chats::branch_tool(),
+            Action::List => read_chats::list_tool(),
+            Action::Read => read_chats::read_tool(),
         });
         let all = described.chain([result_tool()]);
         match *self.caller {
@@ -247,6 +257,8 @@ impl Tools for Offer {
             Action::Write => send_message::send(&self.app, &made),
             Action::Open => new_chats::open(&self.app, &made),
             Action::Branch => new_chats::branch(&self.app, &made),
+            Action::List => read_chats::list(&self.app, &made),
+            Action::Read => read_chats::read(&self.app, &made),
         }
     }
 }

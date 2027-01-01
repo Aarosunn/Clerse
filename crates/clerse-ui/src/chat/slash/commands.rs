@@ -24,16 +24,18 @@ pub enum Native {
     Usage,
     Resume,
     Terminal,
+    RemoteControl,
 }
 
 impl Native {
-    const AFTER: [Native; 6] = [
+    const AFTER: [Native; 7] = [
         Native::Model,
         Native::Effort,
         Native::Context,
         Native::Usage,
         Native::Resume,
         Native::Terminal,
+        Native::RemoteControl,
     ];
 
     pub fn name(self) -> &'static str {
@@ -47,7 +49,12 @@ impl Native {
             Native::Usage => "usage",
             Native::Resume => "resume",
             Native::Terminal => "terminal",
+            Native::RemoteControl => "remote-control",
         }
+    }
+
+    pub fn short(self) -> Option<&'static str> {
+        (self == Native::RemoteControl).then_some("rc")
     }
 
     pub fn note(self) -> &'static str {
@@ -61,6 +68,7 @@ impl Native {
             Native::Usage => "opens Settings › Usage",
             Native::Resume => "opens a Claude Code session",
             Native::Terminal => "copies a line that opens this chat in a terminal",
+            Native::RemoteControl => "opens the phone link",
         }
     }
 
@@ -88,6 +96,19 @@ pub struct Row {
     pub name: String,
     pub note: String,
     pub kind: RowKind,
+}
+
+impl Row {
+    pub fn short(&self) -> Option<&'static str> {
+        match self.kind {
+            RowKind::Native(_) | RowKind::Missing(_) => Native::from_name(&self.name)?.short(),
+            _ => None,
+        }
+    }
+}
+
+fn row_named<'a>(rows: &'a [Row], name: &str) -> Option<&'a Row> {
+    (rows.iter().find(|r| r.name == name)).or_else(|| rows.iter().find(|r| r.short() == Some(name)))
 }
 
 pub fn slash_rows(commands: &[SlashCommand], driver: Driver, who: &str) -> Vec<Row> {
@@ -133,7 +154,7 @@ pub fn slash_rows(commands: &[SlashCommand], driver: Driver, who: &str) -> Vec<R
     });
     rows.extend(own.map(|c| pass(&c.name, c.description.as_ref())));
     rows.extend(Native::AFTER.map(|n| match (n, driver) {
-        (Native::Terminal, Driver::Codex | Driver::Antigravity) => Row {
+        (Native::Terminal | Native::RemoteControl, Driver::Codex | Driver::Antigravity) => Row {
             kind: RowKind::Missing(driver),
             ..native(n)
         },
@@ -204,6 +225,7 @@ pub struct Shown {
     pub row: Row,
     pub label: String,
     pub matched: Range<usize>,
+    pub by_short: bool,
 }
 
 pub fn rank(rows: &[Row], q: &str) -> Vec<Shown> {
@@ -212,6 +234,15 @@ pub fn rank(rows: &[Row], q: &str) -> Vec<Shown> {
         .iter()
         .filter(|r| !matches!(r.kind, RowKind::Missing(_)))
         .filter_map(|r| {
+            if r.short() == Some(&lq) {
+                let named = Shown {
+                    row: r.clone(),
+                    label: format!("/{}", r.name),
+                    matched: 0..0,
+                    by_short: true,
+                };
+                return Some((0, named));
+            }
             let at = r.name.to_ascii_lowercase().find(&lq)?;
             if at > 0 && r.kind == RowKind::Native(Native::WipeNow) {
                 return None;
@@ -233,6 +264,7 @@ pub fn rank(rows: &[Row], q: &str) -> Vec<Shown> {
                     row: r.clone(),
                     label,
                     matched,
+                    by_short: false,
                 },
             ))
         })
@@ -283,8 +315,10 @@ pub fn run(text: &str, rows: &[Row]) -> Run {
         return Run::Send;
     };
     let first = name.split_whitespace().next().unwrap_or_default();
-    match rows.iter().find(|r| r.name == first).map(|r| r.kind) {
-        Some(RowKind::Missing(driver)) if name == first || Native::from_name(first).is_none() => {
+    let row = row_named(rows, first);
+    let of_the_cli = row.is_none_or(|r| Native::from_name(&r.name).is_none());
+    match row.map(|r| r.kind) {
+        Some(RowKind::Missing(driver)) if name == first || of_the_cli => {
             return Run::Explain(missing(first, driver));
         }
         Some(RowKind::WithoutWords(driver)) if name != first => {
@@ -298,7 +332,7 @@ pub fn run(text: &str, rows: &[Row]) -> Run {
     if name.is_empty() || !name.chars().all(name_char) {
         return Run::Send;
     }
-    match rows.iter().find(|r| r.name == name).map(|r| r.kind) {
+    match row_named(rows, name).map(|r| r.kind) {
         Some(RowKind::Native(n)) => Run::Native(n),
         Some(RowKind::TerminalOnly) => Run::Explain(not_supported(name)),
         _ => Run::Send,

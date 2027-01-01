@@ -1,3 +1,4 @@
+use super::remote::{CODEX, account_of};
 use super::windows::head_of;
 use super::*;
 use crate::canvas::section::{self, GAP};
@@ -1279,12 +1280,17 @@ fn the_tab_of_a_tile_ends_before_the_mode_pill(cx: &mut TestAppContext) {
     let (wb, cx) = super::views_windows::open_with_branch_card(cx);
     draw(cx);
     let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
-    let (tab, pill) = (
-        bounds(cx, "win-tab-frame-1"),
-        bounds(cx, "win-mode-frame-1"),
-    );
-    let gap = f32::from(pill.left() - tab.right()) / zoom;
-    assert!((gap - 20.).abs() < 1.5, "{gap}");
+    let stand_apart = |cx: &mut VisualTestContext, left, right, want: f32| {
+        let gap = f32::from(bounds(cx, right).left() - bounds(cx, left).right()) / zoom;
+        assert!((gap - want).abs() < 1.5, "{left} to {right}: {gap}");
+    };
+    let (tab, remote, pill) = ("win-tab-frame-1", "remote-1", "win-mode-frame-1");
+    stand_apart(cx, tab, remote, 20.);
+    stand_apart(cx, remote, pill, 12.);
+
+    account_of(&wb, cx, (1, 1, CODEX));
+    assert!(cx.debug_bounds(remote).is_none());
+    stand_apart(cx, tab, pill, 20.);
 }
 
 #[gpui::test]

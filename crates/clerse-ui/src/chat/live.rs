@@ -431,7 +431,9 @@ impl Live {
 
 pub(crate) fn answer_touches(call: &Call) -> Option<Vec<NodeId>> {
     match call {
-        Call::ChatGetMode { node_id } | Call::ContextUsage { node_id } => Some(vec![*node_id]),
+        Call::ChatGetMode { node_id }
+        | Call::ChatGetRemoteControl { node_id }
+        | Call::ContextUsage { node_id } => Some(vec![*node_id]),
         Call::UsageRefresh { .. } | Call::SessionElsewhere { .. } => Some(vec![]),
         _ => None,
     }

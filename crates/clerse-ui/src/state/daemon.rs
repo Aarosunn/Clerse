@@ -104,6 +104,7 @@ impl Model {
         self.describing.clear();
         self.menu_list_pending = false;
         self.modes_asked.clear();
+        self.remotes.connection_lost();
         self.canvas.grows_old();
         self.chats_asked.clear();
         self.commands_asked.clear();
@@ -544,6 +545,7 @@ impl Model {
             self.plans.clear();
             self.context.clear();
             self.modes.clear();
+            self.remotes = Default::default();
             self.daemon_windows.clear();
             self.commands.clear();
             self.commands_asked.clear();
@@ -832,6 +834,9 @@ impl Model {
             return vec![];
         }
         if let Some(calls) = self.chat_answered(call, &result) {
+            return calls;
+        }
+        if let Some(calls) = self.remote_answered(call, &result) {
             return calls;
         }
         if let Some(calls) = self.docked_card_refused(call, &result) {
@@ -1406,6 +1411,7 @@ impl Model {
                     (self.first_message).take_if(|m| go.is_none() && m.project == node.project_id);
                 let turn = first.map(|m| {
                     self.first_mode_to(m.project, id);
+                    self.remote_popup_goes_to(id);
                     Call::TurnSend {
                         node_id: id,
                         prompt: m.prompt,
@@ -2001,8 +2007,8 @@ impl Model {
             | Event::SavedPromptsUpdated { .. }
             | Event::ChatInboxUpdated { .. }
             | Event::CopiesUpdated(_)
-            | Event::SchedulesUpdated { .. }
-            | Event::ChatRemoteControlUpdated { .. } => {}
+            | Event::SchedulesUpdated { .. } => {}
+            Event::ChatRemoteControlUpdated { chat } => self.remote_is(chat),
             Event::ChatReposUpdated { chat } => self.repos_changed(chat),
             Event::CanvasChatsUpdated { canvas } => {
                 self.ask_for_unknown_chats(&canvas);

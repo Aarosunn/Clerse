@@ -263,6 +263,8 @@ async fn the_live_settings_are_checked() {
         ("agents_may_write", json!(1)),
         ("agents_may_open", json!("yes")),
         ("agents_may_branch", json!([])),
+        ("agents_may_list", json!("on")),
+        ("agents_may_read", json!(0)),
     ] {
         let e = c
             .try_call(

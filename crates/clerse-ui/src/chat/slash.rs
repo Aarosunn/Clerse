@@ -194,7 +194,7 @@ impl SlashMenu {
         let same_kind = self.kind == Some(q.kind);
         let same_query = same_kind && self.listed == q.q;
         let whole_name = q.kind == Kind::Slash
-            && (shown.first()).is_some_and(|s| s.row.name.eq_ignore_ascii_case(&q.q));
+            && (shown.first()).is_some_and(|s| s.by_short || s.row.name.eq_ignore_ascii_case(&q.q));
         let cursor = match same_kind && (same_query || !whole_name) {
             true => (self.cursor.unwrap_or(0)).min(shown.len().saturating_sub(1)),
             false => 0,
@@ -714,6 +714,7 @@ fn file_row(shown: String, written: Option<&String>, q: &str) -> Shown {
             kind: RowKind::File,
         },
         label: shown,
+        by_short: false,
     }
 }
 
@@ -726,6 +727,7 @@ fn session_row(r: sessions::SessionRow) -> Shown {
             kind: RowKind::Session(r.account_id),
         },
         label: r.drawn.label.to_string(),
+        by_short: false,
     }
 }
 
@@ -745,8 +747,12 @@ fn suggest_row(s: &Shown) -> SuggestRow {
         label: s.label.clone().into(),
         matched: s.matched.clone(),
         note: (!s.row.note.is_empty()).then(|| s.row.note.clone().into()),
-        kind: match s.row.kind {
-            RowKind::TerminalOnly => SuggestKind::Dimmed,
+        kind: match (s.row.kind, s.row.short()) {
+            (RowKind::TerminalOnly, _) => SuggestKind::Dimmed,
+            (_, Some(short)) => SuggestKind::Short {
+                name: format!("/{short}").into(),
+                typed: s.by_short,
+            },
             _ => SuggestKind::Choice,
         },
     }

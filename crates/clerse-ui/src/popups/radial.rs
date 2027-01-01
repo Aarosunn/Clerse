@@ -127,7 +127,9 @@ impl Workbench {
         if let Some(p) = &self.tools.panel {
             return Some(p.win);
         }
-        (self.side_list_owner().map(|k| k.owner as WinId)).or_else(|| self.views_owner())
+        (self.side_list_owner().map(|k| k.owner as WinId))
+            .or_else(|| self.remote_owner())
+            .or_else(|| self.views_owner())
     }
 
     fn allowed_fans(&self) -> Vec<(Target, Rect)> {
@@ -451,6 +453,7 @@ impl Workbench {
         let mut items = self.radial_items(&mut beside, cx);
         items.extend(self.collection_items(rects, &mut beside, cx));
         items.extend(self.side_list_items(rects, &mut beside, cx));
+        items.extend(self.remote_items(rects, &mut beside, cx));
         items.extend(self.btw_items(rects, &mut beside, window, cx));
         items.extend(self.tools_items(rects, &mut beside, cx));
         if items.is_empty() {

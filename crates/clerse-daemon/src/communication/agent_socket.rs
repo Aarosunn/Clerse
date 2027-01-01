@@ -336,6 +336,8 @@ mod tests {
                 "send_message",
                 "open_chat",
                 "branch_chat",
+                "list_chats",
+                "read_chat",
                 "agent_result"
             ]
         );
@@ -345,6 +347,8 @@ mod tests {
             "a stranger cannot write to other chats",
             "a stranger cannot open chats",
             "a stranger cannot branch a chat",
+            "a stranger cannot list the chats",
+            "a stranger cannot read chats",
             starts,
         ];
         for (name, says) in names.into_iter().zip(says) {
