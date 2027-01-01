@@ -39,9 +39,7 @@ impl ToolCall {
                 Some(ToolStop::BeforeRun)
             }
             _ if !unfinished => self.stopped,
-            Some(PermissionOutcome::Allowed | PermissionOutcome::Unknown) => {
-                Some(ToolStop::DuringRun)
-            }
+            Some(PermissionOutcome::Allowed) => Some(ToolStop::DuringRun),
             None if self.kind != ToolKind::Question => Some(ToolStop::DuringRun),
             _ => Some(ToolStop::BeforeRun),
         }

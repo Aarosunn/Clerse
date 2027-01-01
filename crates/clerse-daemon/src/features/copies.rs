@@ -740,7 +740,6 @@ mod tests {
             (run(json!({"result": "no", "is_error": true})), &["/p"]),
             (run(json!({})), &["/p"]),
             (run(json!({"permission": ask("allowed")})), &["/p"]),
-            (run(json!({"permission": ask("unknown")})), &["/p"]),
             (
                 run(json!({"result": "ok", "permission": ask("unknown")})),
                 &["/p"],

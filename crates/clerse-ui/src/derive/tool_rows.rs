@@ -497,7 +497,7 @@ mod tests {
 
     #[test]
     fn a_stopped_tool_says_whether_it_ran() {
-        use PermissionOutcome::{Allowed, Cancelled, Unknown};
+        use PermissionOutcome::{Allowed, Cancelled};
         let n = reply(NodeStatus::Error, EndReason::Cancelled);
         let (before, during) = (Some(ToolStop::BeforeRun), Some(ToolStop::DuringRun));
         let refused = Some("The user doesn't want to proceed with this tool use.");
@@ -509,7 +509,6 @@ mod tests {
             (Some(""), during, None, "stopped"),
             (Some("12 passed in 0.12s"), during, Some(Allowed), "stopped"),
             (None, None, Some(Allowed), "stopped"),
-            (None, None, Some(Unknown), "stopped"),
             (None, None, None, "stopped"),
         ] {
             for (name, input) in [
