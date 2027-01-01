@@ -129,6 +129,11 @@ pub const COMMAND_PAGE: Motion = Motion {
     delay_ms: 0,
     ease: ease_out_quint,
 };
+pub const SWITCHED: Motion = Motion {
+    ms: 220,
+    delay_ms: 0,
+    ease: ease_lift,
+};
 pub const REFUSED_STAYS_MS: u64 = 6000;
 pub const CAMERA_REVEAL_MS: u64 = 180;
 pub const CAMERA_FOLLOW_MS: u64 = 180;
