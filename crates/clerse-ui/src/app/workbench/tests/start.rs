@@ -453,22 +453,27 @@ fn a_chat_a_send_brought_to_the_middle_stands_as_before_after_a_start(cx: &mut T
 fn a_view_that_went_along_with_a_send_is_stored_without_its_way_for_a_popup(
     cx: &mut TestAppContext,
 ) {
-    use super::plus::list;
+    use super::plus::{list, stand, swap::sends};
     let (size, swapped) = (gpui::size(px(1600.), px(1000.)), [(1, 2), (3, 0), (5, 1)]);
     let (layout, left) = {
         let places = json!(list(&[(1, 0), (3, 2), (5, 1)]));
         let (wb, cx) = start_in_window(size, places, json!(null), cx);
         let before = goes_to_second(&wb, cx, 1.5);
+        let is_open = |cx: &mut VisualTestContext| {
+            wb.read_with(cx, |t, _| t.live_ref().unwrap().model.views_open())
+        };
+        sends(&wb, cx, "go on");
         cx.simulate_keystrokes("escape a");
         play(cx);
-        let m = |t: &Workbench| t.live_ref().unwrap().model.views_open();
-        assert!(wb.read_with(cx, |t, _| m(t)), "the list is open");
         assert_ne!(stands(&wb, cx).0, before.0, "the list takes its room");
         sent(&wb, cx);
-        sends_to_the_middle(&wb, cx, &swapped, true);
-        let layout = last_layout(&wb, cx);
-        cx.simulate_keystrokes("escape a");
+        stand(&wb, cx, &swapped);
         play(cx);
+        assert!(is_open(cx));
+        let layout = last_layout(&wb, cx);
+        cx.simulate_keystrokes("a");
+        play(cx);
+        assert!(!is_open(cx));
         (layout, stands(&wb, cx))
     };
     let (wb, cx) = start_in_window(size, json!(list(&swapped)), layout, cx);
