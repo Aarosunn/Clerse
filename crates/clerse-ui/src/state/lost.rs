@@ -522,7 +522,11 @@ impl Model {
             }
             | Call::AccountAdd { .. }
             | Call::DaemonStop { .. } => return None,
-            Call::BranchCreate { .. } if self.first_message.is_some() => return None,
+            Call::BranchCreate { .. }
+                if self.first_message.is_some() || self.sets_time_in_first() =>
+            {
+                return None;
+            }
             Call::ReplyUpdate {
                 node_id,
                 display_text: Some(text),
@@ -627,9 +631,10 @@ impl Model {
                 open.map(|project_id| Call::EventsSubscribe { project_id })
             }
             Call::CollectionMove { .. } => Some(Call::CollectionList {}),
-            Call::ScheduleAdd { .. } | Call::ScheduleDelete { .. } | Call::ScheduleSend { .. } => {
-                Some(Call::ScheduleList {})
-            }
+            Call::ScheduleAdd { .. }
+            | Call::ScheduleChange { .. }
+            | Call::ScheduleDelete { .. }
+            | Call::ScheduleSend { .. } => Some(Call::ScheduleList {}),
             Call::ChatWipe { now: false, .. } | Call::ChatUnwipe { .. } => Some(Call::WipeList {}),
             Call::AllowRuleDelete { .. } | Call::AllowRuleRestore { .. } => {
                 Some(Call::AllowRuleList {})
@@ -719,7 +724,7 @@ impl Model {
             Call::ChatWipe { .. } => self.listed_wipe(call),
             Call::ChatUnwipe { .. } => !self.listed_wipe(call),
             Call::AllowRuleDelete { rule_id } => !rule(*rule_id),
-            Call::ScheduleAdd { .. } => self.has_schedule_like(call),
+            Call::ScheduleAdd { .. } | Call::ScheduleChange { .. } => self.has_schedule_like(call),
             Call::ScheduleDelete { schedule_id } | Call::ScheduleSend { schedule_id } => {
                 !self.schedule_listed(*schedule_id)
             }

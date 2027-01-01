@@ -319,14 +319,19 @@ impl ThreadWindow {
                     }
                 });
                 if let Some(pill) = pill {
-                    div()
+                    let row = div()
                         .w_full()
                         .flex()
                         .justify_end()
                         .gap(u(ATTEMPTS_BESIDE_GAP))
                         .child(pill)
-                        .child(bubble)
-                        .into_any_element()
+                        .child(bubble);
+                    match self.sent_at(i).filter(|_| column.is_some()) {
+                        Some(clock) => (div().w_full().flex().flex_col().child(row))
+                            .child(clock)
+                            .into_any_element(),
+                        None => row.into_any_element(),
+                    }
                 } else {
                     bubble
                 }

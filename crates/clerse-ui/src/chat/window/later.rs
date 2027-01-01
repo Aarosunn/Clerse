@@ -1,6 +1,6 @@
 use super::waits::{Part, left, step_one, step_rows};
 use super::*;
-use clerse_protocol::NodeId;
+use clerse_protocol::{NodeId, When};
 use clerse_theme::motion::{self, Tween};
 
 const ALL_SHOWN: usize = 3;
@@ -13,6 +13,7 @@ pub struct Later {
     pub any: bool,
     pub has_file: bool,
     pub menu: Option<ui::LaterView>,
+    pub shown: Option<(When, Option<i64>)>,
     pub missed: Vec<ui::LaterRow>,
 }
 
@@ -83,11 +84,8 @@ impl ThreadWindow {
         self.missed.set(of)
     }
 
-    pub(crate) fn later_button(&self) -> Option<&SharedString> {
-        match &self.missed.of.as_ref()?.menu.as_ref()?.page {
-            ui::LaterPage::Pick(pick) => Some(&pick.go),
-            ui::LaterPage::List(..) => None,
-        }
+    pub(crate) fn later_shown(&self) -> Option<(When, Option<i64>)> {
+        self.missed.of.as_ref()?.shown
     }
 
     pub(super) fn with_later(&self, composer: ui::Composer, composer_w: f32) -> ui::Composer {

@@ -11,6 +11,7 @@ use std::num::NonZeroU32;
 
 mod changing;
 mod clocks;
+mod first;
 mod lost;
 
 type Cx<'a> = &'a mut VisualTestContext;
@@ -174,7 +175,8 @@ fn boxed(wb: &Entity<Workbench>, cx: Cx) -> String {
 fn said(wb: &Entity<Workbench>, cx: Cx) -> String {
     draw(cx);
     wb.read_with(cx, |t, cx| {
-        let status = t.windows[&1].read(cx).status.clone();
+        let chat = t.scene.selected.expect("a chat");
+        let status = t.windows[&chat].read(cx).status.clone();
         status.map_or_default(|(words, tone)| {
             assert_ne!(tone, Tone::News);
             words
@@ -188,6 +190,7 @@ fn asked(wb: &Entity<Workbench>, cx: Cx) -> Vec<Call> {
         matches!(
             c,
             Call::ScheduleAdd { .. }
+                | Call::ScheduleChange { .. }
                 | Call::ScheduleDelete { .. }
                 | Call::ScheduleSend { .. }
                 | Call::MessageDelete { .. }
@@ -397,6 +400,8 @@ fn a_list_from_the_daemon_is_drawn_and_its_buttons_ask(cx: &mut TestAppContext) 
     hears(&wb, cx, &all[..1]);
     says(cx, "set-at-1", "Tomorrow 8:30 AM removed");
     assert!(is_there(cx, "later-count: 1"));
+    let delete = Call::ScheduleDelete { schedule_id: 1 };
+    answers(&wb, cx, &delete, Ok(json!(null)));
     press(cx, "set-undo-1");
     let again = add(WORDS, all[1].when);
     assert_eq!(asked(&wb, cx), [again]);

@@ -255,6 +255,7 @@ pub struct Plan {
     today: Option<TimeOfDay>,
     pub weekday: Weekday,
     pub every: u32,
+    seen: Option<Date>,
     date: Option<Date>,
     month: Option<Date>,
 }
@@ -267,6 +268,7 @@ impl Default for Plan {
             today: None,
             weekday: Weekday::Monday,
             every: 6,
+            seen: None,
             date: None,
             month: None,
         }
@@ -292,7 +294,10 @@ pub struct MonthPage {
 
 impl Plan {
     pub fn of(s: &Schedule, now: &Moment) -> Self {
-        let plan = Plan::default();
+        let plan = Plan {
+            seen: Some(now.today()),
+            ..Plan::default()
+        };
         let rule = Rule::of(s, now);
         match s.when {
             When::Once { at } => {
@@ -374,7 +379,34 @@ impl Plan {
         }
     }
 
+    pub fn opens(&mut self, now: &Moment, limit: Option<Reset>) {
+        self.seen = None;
+        self.settle(now, limit);
+    }
+
+    fn keep_its_day(&mut self, now: &Moment) {
+        let today = now.today();
+        let seen = self.seen.replace(today).unwrap_or(today);
+        let time = self.time();
+        let date = match self.kind {
+            Kind::Today => seen,
+            Kind::Tomorrow => seen.saturating_add(1.days()),
+            _ => return,
+        };
+        if seen == today || !now.can_be_on(date) {
+            return;
+        }
+        (self.date, self.month) = (Some(date), None);
+        self.kind = match now.days_to(date) {
+            0 => Kind::Today,
+            1 => Kind::Tomorrow,
+            _ => Kind::Day,
+        };
+        self.set_time(time);
+    }
+
     pub fn settle(&mut self, now: &Moment, limit: Option<Reset>) {
+        self.keep_its_day(now);
         let kinds = Self::kinds(now, limit);
         if !kinds.contains(&self.kind) {
             self.kind = kinds[0];
@@ -482,6 +514,11 @@ impl Plan {
             days: days.collect(),
             first: shown <= today.first_of_month(),
         }
+    }
+
+    pub fn moment(&self, now: &Moment, limit: Option<Reset>) -> Option<(When, Option<i64>)> {
+        let reset = limit.filter(|_| self.kind == Kind::Limit).map(|l| l.at);
+        Some((self.when(now, limit)?, reset))
     }
 
     pub fn when(&self, now: &Moment, limit: Option<Reset>) -> Option<When> {

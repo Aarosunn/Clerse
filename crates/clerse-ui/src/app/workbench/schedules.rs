@@ -5,8 +5,9 @@ use crate::app::later::{
 use crate::app::ui_state::{Menu, UiAction};
 use crate::chat::note_editor::{Enter, Field};
 use crate::chat::window::Later;
+use crate::derive::{EMPTY_WIN, NO_CHAT};
 use crate::state::schedules::{Row, Stand, Told};
-use clerse_protocol::{Call, NodeId, ScheduleId, When};
+use clerse_protocol::{Call, NodeId, Schedule, ScheduleId, When};
 use clerse_theme::components::{
     LaterDay, LaterHit, LaterKind, LaterMonth, LaterPage, LaterRow, LaterScroll, LaterStand,
     LaterTab, LaterView, TimeChoice, TimeList, TimePart,
@@ -112,7 +113,10 @@ fn drawn(row: &Row, now: &Moment) -> LaterRow {
 
 impl Workbench {
     fn chat_in(&self, win: WinId) -> Option<NodeId> {
-        Some(self.live_ref()?.daemon_window.get(&win)?.head)
+        let l = self.live_ref()?;
+        let first = win == EMPTY_WIN && l.model.project.is_some();
+        let chat = l.daemon_window.get(&win).map(|w| w.head);
+        chat.or(first.then_some(NO_CHAT))
     }
 
     fn later_limit(&self, line: WinId) -> Option<Reset> {
@@ -162,6 +166,8 @@ impl Workbench {
             any: !rows.is_empty(),
             has_file,
             menu: open.then(|| self.later_view(line, count, &rows, &now, cx)),
+            shown: (self.settled_plan().filter(|_| open))
+                .and_then(|(plan, now, limit)| plan.moment(&now, limit)),
             missed: missed.iter().map(|r| drawn(r, &now)).collect(),
         })
     }
@@ -369,6 +375,10 @@ impl Workbench {
         if self.later.at.replace(line) != Some(line) {
             self.later.plan = Plan::default();
         }
+        if let Some(now) = self.live_ref().map(|l| l.model.moment()) {
+            let limit = self.later_limit(line);
+            self.later.plan.opens(&now, limit);
+        }
         self.later.list = lacks.is_some();
         self.later.centre();
         self.later.scrolls.list.to_top();
@@ -413,22 +423,12 @@ impl Workbench {
         let Some((plan, now, limit)) = self.settled_plan() else {
             return;
         };
-        let (shown, line) = (self.shown_later_choice(cx), self.composer_win);
-        let moved = std::mem::replace(&mut self.later.plan, plan.clone()) != plan;
-        let edit = self.later.edit.as_ref();
-        let refused = edit.is_some() && self.later.said.is_some();
-        let says = match edit {
-            Some(_) => plan.save(&now, limit),
-            None => plan.send(&now, limit),
-        };
-        let fixed = !matches!(plan.kind, Kind::Hours);
-        let other = match refused {
-            true => moved,
-            false => shown.is_some_and(|shown| shown != says),
-        };
-        if fixed && other {
+        let (shown, line) = (self.later_shown(cx), self.composer_win);
+        self.later.plan = plan.clone();
+        if shown != plan.moment(&now, limit) {
             return self.unsay_later(cx);
         }
+        let edit = self.later.edit.as_ref();
         let (Some(when), Some(line)) = (plan.when(&now, limit), line) else {
             return;
         };
@@ -444,7 +444,11 @@ impl Workbench {
         self.unsay_later(cx);
         let mut asked = false;
         let words = text.clone();
+        let options = (chat == NO_CHAT).then(|| self.controls.options(line));
         self.with_live(window, cx, |l| {
+            if let Some(options) = options {
+                l.model.turn_options = options;
+            }
             let calls = l.model.set_time(chat, text, when, instead_of);
             asked = !calls.is_empty();
             l.send_all(calls);
@@ -454,10 +458,9 @@ impl Workbench {
         }
     }
 
-    fn shown_later_choice(&self, cx: &App) -> Option<String> {
+    fn later_shown(&self, cx: &App) -> Option<(When, Option<i64>)> {
         let win = self.scene.selected?;
-        let window = self.windows.get(&win)?.read(cx);
-        window.later_button().map(ToString::to_string)
+        self.windows.get(&win)?.read(cx).later_shown()
     }
 
     fn edit_later(
@@ -565,7 +568,7 @@ impl Workbench {
                     self.later.scrolls.list.show_row(new.id);
                 }
                 Told::Set { new, edited: false } => {
-                    self.take_set_words(cx);
+                    self.take_set_words(&new, cx);
                     self.close_later(window, cx);
                     let Some(l) = self.live_ref() else { return };
                     let says = goes(&new, &l.model.moment());
@@ -588,10 +591,18 @@ impl Workbench {
         }
     }
 
-    fn take_set_words(&mut self, cx: &mut Context<Self>) {
-        let Some((line, words)) = self.later.asked.take() else {
+    fn take_set_words(&mut self, new: &Schedule, cx: &mut Context<Self>) {
+        let Some((mut line, words)) = self.later.asked.take() else {
             return;
         };
+        if line == EMPTY_WIN && self.composer_win != Some(line) {
+            line = new.node_id as WinId;
+            if let Some(left) = self.left.get_mut(&new.project_id)
+                && left.new_chat.text.trim() == words
+            {
+                left.new_chat.text.clear();
+            }
+        }
         if self.composer_win != Some(line) {
             if let Some(draft) = self.drafts.get_mut(&line)
                 && draft.text.trim() == words
@@ -614,7 +625,8 @@ impl Workbench {
     fn say_later(&mut self, chat: NodeId, words: String, cx: &mut Context<Self>) {
         let Some(l) = self.live_mut() else { return };
         l.model.status.clone_from(&words);
-        l.model.scope_status(Some(chat));
+        l.model
+            .scope_status(Some(chat).filter(|chat| *chat != NO_CHAT));
         l.dirty = true;
         let over = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(STANDS).await;

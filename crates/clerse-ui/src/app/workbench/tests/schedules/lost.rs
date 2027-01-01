@@ -78,27 +78,32 @@ fn a_lost_answer_about_a_time_that_has_passed_is_not_called_undone(cx: &mut Test
 
 #[gpui::test]
 fn a_change_lost_in_the_middle_never_leaves_both(cx: &mut TestAppContext) {
-    let (wb, cx) = a_chat(cx);
     let old = once(1, utc("2027-01-05T13:30:00Z"));
-    hears(&wb, cx, std::slice::from_ref(&old));
-    press(cx, "later-clock");
-    press(cx, "set-edit-1");
-    press(cx, "later-hour: 9 AM");
-    press(cx, "later-go");
-    let call = asked(&wb, cx).remove(0);
-    breaks(&wb, cx, &call);
-    let new = once(2, utc("2027-01-05T14:30:00Z"));
-    let both = [old, new];
-    comes_back(&wb, cx, &both);
-    let delete = Call::ScheduleDelete { schedule_id: 1 };
-    assert_eq!(asked(&wb, cx), std::slice::from_ref(&delete));
-    breaks(&wb, cx, &delete);
-    comes_back(&wb, cx, &both);
-    assert_eq!(asked(&wb, cx), [delete], "still there, so once more");
-    hears(&wb, cx, &both[1..]);
-    breaks(&wb, cx, &Call::ScheduleList {});
-    comes_back(&wb, cx, &both[1..]);
-    assert_eq!(asked(&wb, cx), []);
+    let new = once(1, utc("2027-01-05T14:30:00Z"));
+    for (list, done) in [
+        (Some(&new), Ok(())),
+        (Some(&old), Err("Not set")),
+        (None, Err("It may")),
+    ] {
+        let (wb, cx) = a_chat(cx);
+        hears(&wb, cx, std::slice::from_ref(&old));
+        press(cx, "later-clock");
+        press(cx, "set-edit-1");
+        press(cx, "later-hour: 9 AM");
+        press(cx, "later-go");
+        let call = asked(&wb, cx).remove(0);
+        assert!(matches!(call, Call::ScheduleChange { schedule_id: 1, .. }));
+        breaks(&wb, cx, &call);
+        comes_back(&wb, cx, list.map_or(&[], std::slice::from_ref));
+        assert_eq!(asked(&wb, cx), [], "never changed twice");
+        match done {
+            Ok(()) => says(cx, "set-at-1", "Tomorrow 9:30 AM"),
+            Err(why) => {
+                assert!(said(&wb, cx).starts_with(why), "{}", said(&wb, cx));
+                assert!(is_there(cx, "later-words"), "what he typed stays");
+            }
+        }
+    }
 }
 
 #[gpui::test]
@@ -157,4 +162,82 @@ fn a_lost_send_now_of_a_repeating_one_is_not_called_undone(cx: &mut TestAppConte
     breaks(&wb, cx, &call);
     comes_back(&wb, cx, &[one]);
     assert!(said(&wb, cx).contains("may not be done"));
+}
+
+#[gpui::test]
+fn an_undo_waits_for_the_answer_of_its_cross(cx: &mut TestAppContext) {
+    let soon = monday_10_12() + 3_000;
+    let one = once(1, soon);
+    let delete = Call::ScheduleDelete { schedule_id: 1 };
+    let gone = || RpcError::new(ErrorCode::NotFound, "no message with a time 1");
+    for (answer, again) in [(Ok(json!(null)), true), (Err(gone()), false)] {
+        let (wb, cx) = a_chat(cx);
+        hears(&wb, cx, std::slice::from_ref(&one));
+        press(cx, "later-clock");
+        press(cx, "set-x-1");
+        assert_eq!(asked(&wb, cx), std::slice::from_ref(&delete));
+        it_is(soon + 500);
+        press(cx, "set-undo-1");
+        assert_eq!(asked(&wb, cx), [], "it may be on its way");
+        says(cx, "set-text-1", WORDS);
+        hears(&wb, cx, &[]);
+        assert_eq!(asked(&wb, cx), [], "a list without it says nothing");
+        answers(&wb, cx, &delete, answer);
+        if again {
+            let at = NOW.get() + 2_000;
+            assert_eq!(asked(&wb, cx), [add(WORDS, When::Once { at })]);
+        } else {
+            assert_eq!(asked(&wb, cx), [], "never twice");
+            assert!(said(&wb, cx).contains("went out before"));
+            assert!(!is_there(cx, "set-text-1"));
+        }
+    }
+}
+
+#[gpui::test]
+fn an_undo_of_a_lost_cross_sets_nothing_that_may_be_out(cx: &mut TestAppContext) {
+    let soon = monday_10_12() + 3_000;
+    let late = utc("2027-01-05T13:30:00Z");
+    for (at, again) in [(late, true), (soon, false)] {
+        for first in ["undo", "break"] {
+            let (wb, cx) = a_chat(cx);
+            hears(&wb, cx, &[once(1, at)]);
+            press(cx, "later-clock");
+            press(cx, "set-x-1");
+            let delete = asked(&wb, cx).remove(0);
+            if first == "undo" {
+                press(cx, "set-undo-1");
+            }
+            breaks(&wb, cx, &delete);
+            it_is(soon + 500);
+            comes_back(&wb, cx, &[]);
+            if first == "break" {
+                press(cx, "set-undo-1");
+            }
+            let expected = again.then(|| add(WORDS, When::Once { at }));
+            let expected: Vec<Call> = expected.into_iter().collect();
+            assert_eq!(asked(&wb, cx), expected, "{first}");
+            if !again {
+                assert!(said(&wb, cx).starts_with("It may have gone out"), "{first}");
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn the_same_message_of_another_window_counts_as_set_and_is_not_set_twice(cx: &mut TestAppContext) {
+    let (wb, cx) = a_chat(cx);
+    opens_later(&wb, cx, WORDS);
+    press(cx, "later-kind: Tomorrow");
+    press(cx, "later-go");
+    let call = asked(&wb, cx).remove(0);
+    breaks(&wb, cx, &call);
+    comes_back(&wb, cx, &[once(7, utc("2027-01-05T14:00:00Z"))]);
+    assert_eq!(
+        asked(&wb, cx),
+        [],
+        "one such message is set, and one goes out"
+    );
+    press(cx, "later-clock");
+    says(cx, "set-text-7", WORDS);
 }

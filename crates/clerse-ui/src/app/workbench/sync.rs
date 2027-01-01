@@ -376,6 +376,8 @@ impl Workbench {
             asks.extend(l.model.shells_request(win));
             asks.extend(l.model.sent_request(win));
         }
+        let docked = l.docks.iter().map(|d| d.head);
+        asks.extend(docked.filter_map(|head| l.model.sent_request(head)));
         asks.extend(l.model.folder_request(l.now_ms()));
         asks.extend(l.model.canvas_requests());
         asks.extend(l.model.wipes_request());

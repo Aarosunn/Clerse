@@ -134,7 +134,7 @@ impl Model {
                     self.status = "add a project first: ctrl-n".into();
                     return vec![];
                 };
-                if self.first_message.is_some() {
+                if self.first_message.is_some() || self.sets_time_in_first() {
                     self.prompt.set(&prompt);
                     self.status = "the message before this one is still on its way".into();
                     return vec![];

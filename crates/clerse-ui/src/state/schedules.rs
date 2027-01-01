@@ -1,17 +1,21 @@
 use std::collections::{HashMap, HashSet};
 
 use clerse_protocol::{
-    AccountId, Call, ChatMessage, ErrorCode, NodeId, RpcError, Schedule, ScheduleId, When,
+    AccountId, Call, ChatMessage, ErrorCode, Node, NodeId, ProjectId, Role, RpcError, Schedule,
+    ScheduleId, When,
 };
 use serde_json::Value;
 
 use super::Model;
 use super::inbox::Scheduled;
 use crate::app::later::{Moment, Reset};
+use crate::derive::NO_CHAT;
 
 pub(crate) const NO_ANSWER: &str = "Not set: the daemon did not answer";
+const FIRST_ON_ITS_WAY: &str = "Not set: the message before this one is still on its way";
 const MAY_BE_OUT: &str = "It may have gone out while the connection was lost: look in the chat";
 const OUT_BEFORE: &str = "Not changed: the message went out before";
+const NOT_UNDONE: &str = "Not undone: the message went out before";
 const COMES_SOON_MS: i64 = 10_000;
 const AT_ONCE_MS: i64 = 2_000;
 const AFTER_RESET_MS: i64 = 5_000;
@@ -25,35 +29,63 @@ pub(crate) struct Schedules {
     removed: Vec<Removed>,
     sending: HashSet<ScheduleId>,
     late: HashSet<ScheduleId>,
-    replaced: Vec<Replaced>,
-    sent: HashMap<NodeId, i64>,
+    sent: HashSet<NodeId>,
     sent_asked: HashSet<NodeId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Of {
+    First(ProjectId),
+    Chat(NodeId),
+    Old(NodeId, ScheduleId),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 struct Wanted {
-    chat: NodeId,
+    of: Of,
     text: String,
     when: When,
     known: HashSet<ScheduleId>,
 }
 
 impl Wanted {
-    fn is_of(&self, call: &Call) -> bool {
-        matches!(call, Call::ScheduleAdd { node_id, text, when }
-            if (*node_id, text, *when) == (self.chat, &self.text, self.when))
+    fn chat(&self) -> NodeId {
+        match self.of {
+            Of::First(_) => NO_CHAT,
+            Of::Chat(chat) | Of::Old(chat, _) => chat,
+        }
     }
 
     fn is(&self, s: &Schedule) -> bool {
-        (s.node_id, &s.text, s.when) == (self.chat, &self.text, self.when)
-            && !self.known.contains(&s.id)
+        let same = match self.of {
+            Of::First(_) => false,
+            Of::Chat(chat) => s.node_id == chat && !self.known.contains(&s.id),
+            Of::Old(_, id) => s.id == id,
+        };
+        same && (&s.text, s.when) == (&self.text, self.when)
     }
 
-    fn call(&self) -> Call {
-        Call::ScheduleAdd {
-            node_id: self.chat,
-            text: self.text.clone(),
-            when: self.when,
+    fn call(&self) -> Option<Call> {
+        let (text, when) = (self.text.clone(), self.when);
+        Some(match self.of {
+            Of::First(_) => return None,
+            Of::Chat(node_id) => Call::ScheduleAdd {
+                node_id,
+                text,
+                when,
+            },
+            Of::Old(_, schedule_id) => Call::ScheduleChange {
+                schedule_id,
+                text,
+                when,
+            },
+        })
+    }
+
+    fn is_of(&self, call: &Call) -> bool {
+        match (self.of, call) {
+            (Of::First(project), Call::BranchCreate { project_id, .. }) => project == *project_id,
+            _ => self.call().as_ref() == Some(call),
         }
     }
 }
@@ -61,14 +93,7 @@ impl Wanted {
 #[derive(Debug)]
 struct Asked {
     wanted: Wanted,
-    instead_of: Option<ScheduleId>,
     lost: bool,
-}
-
-#[derive(Debug)]
-struct Replaced {
-    old: ScheduleId,
-    new: Schedule,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -80,9 +105,30 @@ pub(crate) enum Told {
 #[derive(Debug)]
 struct Removed {
     row: Row,
-    held: bool,
-    undo: Option<Wanted>,
+    gone: Gone,
+    undo: Undo,
     over: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Gone {
+    Held,
+    Asked(Call),
+    Yes,
+    Unsure,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Undo {
+    No,
+    Waits,
+    Asked(Wanted),
+}
+
+impl Removed {
+    fn undone_by(&self, call: &Call) -> bool {
+        matches!(&self.undo, Undo::Asked(wanted) if wanted.is_of(call))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,11 +189,7 @@ impl Model {
     pub(crate) fn schedule_rows(&self, chat: NodeId) -> Vec<Row> {
         let of = &self.schedules;
         let removed = |id| of.removed.iter().any(|r| r.row.of.id == id);
-        let replaced = |id| of.replaced.iter().any(|r| r.old == id);
-        let listed = of
-            .list
-            .iter()
-            .filter(|s| s.node_id == chat && !replaced(s.id));
+        let listed = of.list.iter().filter(|s| s.node_id == chat);
         let waits = self.scheduled_waits().filter(|(head, _)| *head == chat);
         let waits = waits.filter(|(_, w)| self.schedule(w.schedule).is_none());
         let waits = waits.map(|(_, w)| match of.left.get(&w.schedule) {
@@ -167,8 +209,8 @@ impl Model {
             .iter()
             .filter(|r| r.row.of.node_id == chat && !r.over);
         rows.extend(gone.map(|r| match r.undo {
-            Some(_) => r.row.clone(),
-            None => Row {
+            Undo::Waits | Undo::Asked(_) => r.row.clone(),
+            Undo::No => Row {
                 stand: Stand::Removed,
                 ..r.row.clone()
             },
@@ -223,43 +265,74 @@ impl Model {
             self.tell(chat, OUT_BEFORE);
             return vec![];
         }
+        let of = match (instead_of, self.project) {
+            (Some(old), _) => Of::Old(chat, old),
+            (None, Some(project)) if chat == NO_CHAT => Of::First(project),
+            (None, None) if chat == NO_CHAT => return vec![],
+            (None, _) => Of::Chat(chat),
+        };
+        if matches!(of, Of::First(_)) && self.first_message.is_some() {
+            self.tell(chat, FIRST_ON_ITS_WAY);
+            return vec![];
+        }
         let wanted = Wanted {
-            chat,
+            of,
             text,
             when,
             known: self.known_schedules(),
         };
-        let call = wanted.call();
+        let call = match of {
+            Of::First(project_id) => Some(Call::BranchCreate {
+                project_id,
+                parent_id: None,
+                message_id: None,
+                options: self.turn_options.clone(),
+                repos: self.picked_paths(),
+            }),
+            _ => wanted.call(),
+        };
         self.schedules.asked = Some(Asked {
             wanted,
-            instead_of,
             lost: false,
         });
-        vec![call]
+        call.into_iter().collect()
     }
 
-    fn time_is_set(&mut self, new: Schedule) -> Vec<Call> {
-        let Some(asked) = self.schedules.asked.take() else {
-            return vec![];
-        };
-        let edited = asked.instead_of.is_some();
-        let Some(old) = asked.instead_of else {
-            self.schedules.told.push(Told::Set { new, edited });
-            return vec![];
-        };
-        if self.schedule(old).is_none() {
-            self.tell(new.node_id, OUT_BEFORE);
-            return vec![Call::ScheduleDelete {
-                schedule_id: new.id,
-            }];
+    pub(super) fn sets_time_in_first(&self) -> bool {
+        let asked = self.schedules.asked.as_ref();
+        asked.is_some_and(|a| matches!(a.wanted.of, Of::First(_)))
+    }
+
+    pub(super) fn first_chat_is(&mut self, project: ProjectId, chat: NodeId) -> Option<Call> {
+        let asked = self.schedules.asked.as_mut()?;
+        if asked.wanted.of != Of::First(project) {
+            return None;
         }
-        let replaced = Replaced {
-            old,
-            new: new.clone(),
-        };
-        self.schedules.replaced.push(replaced);
-        self.schedules.told.push(Told::Set { new, edited });
-        vec![Call::ScheduleDelete { schedule_id: old }]
+        asked.wanted.of = Of::Chat(chat);
+        asked.wanted.call()
+    }
+
+    pub(super) fn first_chat_refused(&mut self, call: &Call, e: &RpcError) -> bool {
+        let refused = (self.schedules.asked).take_if(|a| a.wanted.is_of(call));
+        if refused.is_some() {
+            self.tell(NO_CHAT, format!("Not set: {}", e.message));
+        }
+        refused.is_some()
+    }
+
+    fn time_is_set(&mut self, new: Schedule) {
+        if let Some(asked) = self.schedules.asked.take() {
+            let edited = matches!(asked.wanted.of, Of::Old(..));
+            self.schedules.told.push(Told::Set { new, edited });
+        }
+    }
+
+    fn may_be_out(&self, when: When) -> bool {
+        match when {
+            When::Once { at } => at <= (self.clock)(),
+            When::Limit { account_id } => self.limit_reset(account_id).is_none(),
+            _ => false,
+        }
     }
 
     pub(crate) fn remove_schedule(&mut self, chat: NodeId, id: ScheduleId) -> Vec<Call> {
@@ -271,7 +344,7 @@ impl Model {
         let now = (self.clock)();
         let soon = row.of.next_at.is_some_and(|at| at <= now + COMES_SOON_MS);
         let held = row.stand == Stand::Missed && !soon;
-        let calls = match row.stand {
+        let calls: Vec<Call> = match row.stand {
             Stand::Removed => return vec![],
             Stand::Waits if waiting.is_none() => return vec![],
             _ if held => vec![],
@@ -285,27 +358,36 @@ impl Model {
         };
         self.schedules.removed.push(Removed {
             row,
-            held,
-            undo: None,
+            gone: calls.last().cloned().map_or(Gone::Held, Gone::Asked),
+            undo: Undo::No,
             over: false,
         });
         calls
     }
 
     pub(crate) fn undo_removal(&mut self, id: ScheduleId) -> Vec<Call> {
-        let (now, known) = ((self.clock)(), self.known_schedules());
         let removed = &mut self.schedules.removed;
         let Some(i) = removed.iter().position(|r| r.row.of.id == id && !r.over) else {
             return vec![];
         };
-        if removed[i].held {
-            removed.remove(i);
+        if removed[i].undo != Undo::No {
             return vec![];
         }
-        let was = &mut removed[i];
-        if was.undo.is_some() {
-            return vec![];
+        match removed[i].gone {
+            Gone::Held => drop(removed.remove(i)),
+            Gone::Asked(_) => removed[i].undo = Undo::Waits,
+            Gone::Yes => return self.add_again(i).into_iter().collect(),
+            Gone::Unsure => {
+                let chat = removed.remove(i).row.of.node_id;
+                self.tell(chat, MAY_BE_OUT);
+            }
         }
+        vec![]
+    }
+
+    fn add_again(&mut self, i: usize) -> Option<Call> {
+        let (now, known) = ((self.clock)(), self.known_schedules());
+        let was = &mut self.schedules.removed[i];
         let when = match was.row.of.when {
             When::Once { at } if at <= now + AT_ONCE_MS => When::Once {
                 at: now + AT_ONCE_MS,
@@ -313,20 +395,49 @@ impl Model {
             when => when,
         };
         let wanted = Wanted {
-            chat: was.row.of.node_id,
+            of: Of::Chat(was.row.of.node_id),
             text: was.row.of.text.clone(),
             when,
             known,
         };
         let call = wanted.call();
-        was.undo = Some(wanted);
-        vec![call]
+        was.undo = Undo::Asked(wanted);
+        call
+    }
+
+    pub(super) fn removal_answered(
+        &mut self,
+        call: &Call,
+        result: &Result<Value, RpcError>,
+    ) -> Vec<Call> {
+        let asked = |r: &Removed| matches!(&r.gone, Gone::Asked(by) if by == call);
+        let Some(i) = self.schedules.removed.iter().position(asked) else {
+            return vec![];
+        };
+        let waits = self.schedules.removed[i].undo == Undo::Waits;
+        match result {
+            Ok(_) => {
+                self.schedules.removed[i].gone = Gone::Yes;
+                let again = waits.then(|| self.add_again(i)).flatten();
+                return again.into_iter().collect();
+            }
+            Err(e) => {
+                let chat = self.schedules.removed.remove(i).row.of.node_id;
+                let went =
+                    matches!(call, Call::MessageDelete { .. }) && e.code == ErrorCode::BadRequest;
+                if waits && (went || e.code == ErrorCode::NotFound) {
+                    self.tell(chat, NOT_UNDONE);
+                }
+            }
+        }
+        vec![]
     }
 
     pub(crate) fn removal_over(&mut self, id: ScheduleId) -> Vec<Call> {
         let listed = self.schedule(id).is_some();
         let removed = &mut self.schedules.removed;
-        let Some(i) = (removed.iter()).position(|r| r.row.of.id == id && r.undo.is_none()) else {
+        let over = |r: &Removed| r.row.of.id == id && r.undo == Undo::No;
+        let Some(i) = removed.iter().position(over) else {
             return vec![];
         };
         if !listed {
@@ -334,9 +445,12 @@ impl Model {
             return vec![];
         }
         removed[i].over = true;
-        let held = std::mem::take(&mut removed[i].held);
-        let delete = held.then_some(Call::ScheduleDelete { schedule_id: id });
-        delete.into_iter().collect()
+        if removed[i].gone != Gone::Held {
+            return vec![];
+        }
+        let delete = Call::ScheduleDelete { schedule_id: id };
+        removed[i].gone = Gone::Asked(delete.clone());
+        vec![delete]
     }
 
     pub(crate) fn send_schedule(&mut self, chat: NodeId, id: ScheduleId) -> Vec<Call> {
@@ -362,10 +476,12 @@ impl Model {
         let old = std::mem::replace(&mut of.list, list);
         let went = old.into_iter().filter(|s| !stays.contains(&s.id));
         of.left.extend(went.map(|s| (s.id, s)));
-        of.replaced.retain(|r| stays.contains(&r.old));
         let (list, late) = (&of.list, &mut of.late);
         of.removed.retain(|r| {
-            let back = (r.undo.as_ref()).and_then(|undo| list.iter().find(|s| undo.is(s)));
+            let back = match &r.undo {
+                Undo::Asked(wanted) => list.iter().find(|s| wanted.is(s)),
+                _ => None,
+            };
             if let Some(back) = back.filter(|_| r.row.in_box) {
                 late.insert(back.id);
             }
@@ -375,33 +491,53 @@ impl Model {
 
     fn all_schedules(&mut self, list: Vec<Schedule>) -> Vec<Call> {
         self.schedules_are(list);
-        let of = &mut self.schedules;
-        let listed: HashSet<ScheduleId> = of.list.iter().map(|s| s.id).collect();
-        of.removed.retain_mut(|r| {
-            r.undo = None;
-            r.held || !listed.contains(&r.row.of.id)
-        });
-        let again = of.replaced.iter().map(|r| r.old);
-        let mut calls: Vec<Call> = again
-            .map(|schedule_id| Call::ScheduleDelete { schedule_id })
-            .collect();
-        let Some(asked) = of.asked.take_if(|a| a.lost) else {
+        let calls = self.removals_after_a_break();
+        let Some(asked) = self.schedules.asked.take_if(|a| a.lost) else {
             return calls;
         };
-        match of.list.iter().find(|s| asked.wanted.is(s)).cloned() {
-            Some(new) => {
-                of.asked = Some(asked);
-                calls.extend(self.time_is_set(new));
+        let list = &self.schedules.list;
+        if let Some(new) = list.iter().find(|s| asked.wanted.is(s)).cloned() {
+            self.schedules.asked = Some(asked);
+            self.time_is_set(new);
+            return calls;
+        }
+        let maybe = match asked.wanted.of {
+            Of::First(_) => false,
+            Of::Chat(_) => self.may_be_out(asked.wanted.when),
+            Of::Old(_, id) => !self.schedule_listed(id),
+        };
+        let why = if maybe { MAY_BE_OUT } else { NO_ANSWER };
+        self.tell(asked.wanted.chat(), why);
+        calls
+    }
+
+    fn removals_after_a_break(&mut self) -> Vec<Call> {
+        let mut calls = vec![];
+        for mut r in std::mem::take(&mut self.schedules.removed) {
+            let of = &r.row.of;
+            if r.gone != Gone::Held && self.schedule_listed(of.id) {
+                continue;
             }
-            None => {
-                let why = match asked.wanted.when {
-                    When::Once { at } if at <= (self.clock)() => MAY_BE_OUT,
-                    When::Limit { account_id } if self.limit_reset(account_id).is_none() => {
-                        MAY_BE_OUT
-                    }
-                    _ => NO_ANSWER,
+            let (chat, when) = (of.node_id, of.when);
+            if let Gone::Asked(_) = r.gone {
+                r.gone = match self.may_be_out(when) {
+                    true => Gone::Unsure,
+                    false => Gone::Yes,
                 };
-                self.tell(asked.wanted.chat, why);
+            }
+            let maybe = match &r.undo {
+                Undo::No => false,
+                Undo::Waits => r.gone == Gone::Unsure,
+                Undo::Asked(wanted) => self.may_be_out(wanted.when),
+            };
+            if maybe {
+                self.tell(chat, MAY_BE_OUT);
+                continue;
+            }
+            let again = std::mem::replace(&mut r.undo, Undo::No) == Undo::Waits;
+            self.schedules.removed.push(r);
+            if again {
+                calls.extend(self.add_again(self.schedules.removed.len() - 1));
             }
         }
         calls
@@ -417,36 +553,34 @@ impl Model {
     }
 
     pub(super) fn schedule_call_lost(&mut self, call: &Call, arrived: bool) -> bool {
-        if let Call::ScheduleDelete { schedule_id } = call {
-            return self
-                .schedules
-                .replaced
-                .iter()
-                .any(|r| r.old == *schedule_id);
-        }
         let of = &mut self.schedules;
         if !arrived {
-            for r in &mut of.removed {
-                r.undo.take_if(|undo| undo.is_of(call));
+            for r in of.removed.iter_mut().filter(|r| r.undone_by(call)) {
+                r.undo = Undo::No;
             }
         }
         if (of.asked.as_ref()).is_none_or(|a| !a.wanted.is_of(call)) {
             return false;
         }
         if !arrived && let Some(asked) = of.asked.take() {
-            self.tell(asked.wanted.chat, NO_ANSWER);
+            self.tell(asked.wanted.chat(), NO_ANSWER);
         }
         true
     }
 
     pub(super) fn has_schedule_like(&self, call: &Call) -> bool {
-        let same = |s: &Schedule| {
-            let add = Call::ScheduleAdd {
-                node_id: s.node_id,
-                text: s.text.clone(),
-                when: s.when,
-            };
-            add == *call
+        let same = |s: &Schedule| match call {
+            Call::ScheduleAdd {
+                node_id,
+                text,
+                when,
+            } => (s.node_id, &s.text, s.when) == (*node_id, text, *when),
+            Call::ScheduleChange {
+                schedule_id,
+                text,
+                when,
+            } => (s.id, &s.text, s.when) == (*schedule_id, text, *when),
+            _ => false,
         };
         self.schedules.list.iter().any(same)
     }
@@ -476,7 +610,10 @@ impl Model {
     }
 
     pub(crate) fn went_out_at(&self, node: NodeId) -> Option<i64> {
-        self.schedules.sent.get(&node).copied()
+        self.schedules.sent.get(&node)?;
+        let reply = |n: &&Node| n.parent_id == Some(node) && n.role == Role::Assistant;
+        let first = self.nodes.iter().filter(reply).map(|n| n.created_at).min();
+        first.or_else(|| Some(self.message(node)?.created_at))
     }
 
     pub(super) fn schedule_answered(
@@ -498,14 +635,24 @@ impl Model {
                     return Some(vec![]);
                 };
                 let timed = all.iter().filter(|m| m.schedule_id.is_some());
-                let nodes = timed.filter_map(|m| Some((m.sent_as?, m.created_at)));
+                let nodes = timed.filter_map(|m| m.sent_as);
                 self.schedules.sent.extend(nodes);
                 Some(vec![])
             }
             (Call::MessageSent { .. }, Err(_)) => Some(vec![]),
-            (Call::ScheduleAdd { .. }, _) => Some(self.add_answered(call, result)),
-            (Call::ScheduleDelete { schedule_id }, Err(e)) => {
-                Some(self.delete_refused(*schedule_id, e))
+            (Call::ScheduleAdd { .. } | Call::ScheduleChange { .. }, _) => {
+                Some(self.add_answered(call, result))
+            }
+            (Call::BranchCreate { .. }, Err(e))
+                if !self.coming.waits_for(call) && self.first_chat_refused(call, e) =>
+            {
+                Some(vec![])
+            }
+            (Call::ScheduleDelete { .. }, Err(e)) => {
+                if e.code != ErrorCode::NotFound {
+                    self.notice(format!("Not removed: {}", e.message));
+                }
+                Some(vec![])
             }
             (Call::ScheduleDelete { .. }, Ok(_)) => Some(vec![]),
             (Call::ScheduleSend { schedule_id }, _) => {
@@ -522,62 +669,35 @@ impl Model {
 
     fn add_answered(&mut self, call: &Call, result: &Result<Value, RpcError>) -> Vec<Call> {
         let of = &mut self.schedules;
-        let mut undone = of.removed.iter_mut();
-        let undone = undone.find(|r| r.undo.as_ref().is_some_and(|undo| undo.is_of(call)));
-        if let Some(r) = undone {
-            match result {
-                Ok(_) => of.removed.retain(|r| {
-                    let undo = r.undo.as_ref();
-                    undo.is_none_or(|undo| !undo.is_of(call))
-                }),
-                Err(e) => {
-                    r.undo = None;
-                    let chat = r.row.of.node_id;
-                    self.tell(chat, format!("Not set: {}", e.message));
-                }
+        if let Some(i) = of.removed.iter().position(|r| r.undone_by(call)) {
+            if let Err(e) = result {
+                of.removed[i].undo = Undo::No;
+                let chat = of.removed[i].row.of.node_id;
+                self.tell(chat, format!("Not set: {}", e.message));
+            } else {
+                of.removed.remove(i);
             }
             return vec![];
         }
-        if (of.asked.as_ref()).is_none_or(|a| !a.wanted.is_of(call)) {
+        let Some(asked) = of.asked.as_mut().filter(|a| a.wanted.is_of(call)) else {
             return vec![];
-        }
+        };
+        let (chat, of_old) = (asked.wanted.chat(), matches!(asked.wanted.of, Of::Old(..)));
         match result {
             Ok(value) => match serde_json::from_value::<Schedule>(value.clone()) {
                 Ok(new) => self.time_is_set(new),
                 Err(_) => {
-                    if let Some(asked) = &mut self.schedules.asked {
-                        asked.lost = true;
-                    }
-                    vec![Call::ScheduleList {}]
+                    asked.lost = true;
+                    return vec![Call::ScheduleList {}];
                 }
             },
             Err(e) => {
-                let chat = of.asked.take().map(|a| a.wanted.chat);
-                if let Some(chat) = chat {
-                    self.tell(chat, format!("Not set: {}", e.message));
+                of.asked = None;
+                match of_old && e.code == ErrorCode::NotFound {
+                    true => self.tell(chat, OUT_BEFORE),
+                    false => self.tell(chat, format!("Not set: {}", e.message)),
                 }
-                vec![]
             }
-        }
-    }
-
-    fn delete_refused(&mut self, id: ScheduleId, e: &RpcError) -> Vec<Call> {
-        let of = &mut self.schedules;
-        let replaced = of.replaced.iter().position(|r| r.old == id);
-        let gone = e.code == ErrorCode::NotFound;
-        if let Some(i) = replaced {
-            let new = of.replaced.remove(i).new;
-            if gone {
-                self.tell(new.node_id, OUT_BEFORE);
-                return vec![Call::ScheduleDelete {
-                    schedule_id: new.id,
-                }];
-            }
-        } else {
-            of.removed.retain(|r| r.row.of.id != id);
-        }
-        if !gone {
-            self.notice(format!("Not removed: {}", e.message));
         }
         vec![]
     }

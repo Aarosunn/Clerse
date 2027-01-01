@@ -23,6 +23,31 @@ fn a_time_that_is_over_is_not_offered(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_choice_left_open_over_midnight_keeps_the_day_it_showed(cx: &mut TestAppContext) {
+    for redrawn in [false, true] {
+        let (wb, cx) = a_chat(cx);
+        it_is(utc("2027-01-04T04:59:00Z"));
+        opens_later(&wb, cx, WORDS);
+        press(cx, "later-kind: Tomorrow");
+        says(cx, "later-go", "Send tomorrow at 9:00 AM");
+        it_is(utc("2027-01-04T05:01:00Z"));
+        if redrawn {
+            on_model(&wb, cx, |_| ());
+            says(cx, "later-go", "Send today at 9:00 AM");
+        }
+        press(cx, "later-go");
+        let at = utc("2027-01-04T14:00:00Z");
+        assert_eq!(asked(&wb, cx), [add(WORDS, When::Once { at })]);
+    }
+    let (wb, cx) = a_chat(cx);
+    opens_later(&wb, cx, WORDS);
+    press(cx, "later-kind: Today");
+    it_is(utc("2027-01-05T05:01:00Z"));
+    press(cx, "later-go");
+    assert_eq!(asked(&wb, cx), [], "that day is over");
+}
+
+#[gpui::test]
 fn past_days_and_months_cannot_be_picked(cx: &mut TestAppContext) {
     let (wb, cx) = a_chat(cx);
     opens_later(&wb, cx, WORDS);
@@ -69,7 +94,10 @@ fn what_went_out_has_its_small_clock(cx: &mut TestAppContext) {
     let (wb, cx) = a_chat(cx);
     let mut asks = node(1, None, Role::User);
     asks.content.text = WORDS.into();
-    let nodes = json!([asks, node(2, Some(1), Role::Assistant)]);
+    asks.created_at = utc("2027-01-03T12:00:00Z");
+    let mut reply = node(2, Some(1), Role::Assistant);
+    reply.created_at = utc("2027-01-04T14:30:00Z");
+    let nodes = json!([asks, reply]);
     let list = Call::NodeList { project_id: 1 };
     answers(&wb, cx, &list, Ok(nodes));
     assert!(!is_there(cx, "sent-at-1"));
@@ -89,8 +117,42 @@ fn what_went_out_has_its_small_clock(cx: &mut TestAppContext) {
         &call,
         Ok(json!([message(5, 3, Some(1), at), note])),
     );
-    says(cx, "sent-at-1", "9:00 AM");
+    says(cx, "sent-at-1", "9:30 AM");
     assert!(!is_there(cx, "sent-at-2"), "only what had a time");
+}
+
+#[gpui::test]
+fn what_went_out_in_a_docked_branch_has_its_small_clock(cx: &mut TestAppContext) {
+    let (wb, cx) = super::super::versions::open_versions(cx);
+    super::super::versions::docked(&wb, cx, true);
+    on_model(&wb, cx, |m| {
+        m.tz = Tz(jiff::tz::TimeZone::UTC);
+        let reply = m.nodes.iter_mut().find(|n| n.id == 6).unwrap();
+        reply.created_at = utc("2027-01-04T14:30:00Z");
+    });
+    sent_all(&wb, cx);
+    let due = utc("2027-01-04T14:00:00Z");
+    let of_branch = |m| ChatMessage { node_id: 5, ..m };
+    for waiting in [vec![of_branch(message(5, 3, None, due))], vec![]] {
+        let inbox = ChatInbox {
+            node_id: 5,
+            project_id: 1,
+            receives: true,
+            paused: None,
+            error: None,
+            in_row: 0,
+            waiting,
+        };
+        let event = Event::ChatInboxUpdated { inbox };
+        incoming(&wb, cx, Incoming::msg(ServerMsg::event(event)));
+        draw(cx);
+    }
+    let call = Call::MessageSent { node_id: 5 };
+    assert!(sent_all(&wb, cx).contains(&call));
+    let all = json!([of_branch(message(5, 3, Some(5), due))]);
+    answers(&wb, cx, &call, Ok(all));
+    super::super::versions::docked_in_place(&wb, cx);
+    says(cx, "sent-at-5", "2:30 PM");
 }
 
 #[gpui::test]

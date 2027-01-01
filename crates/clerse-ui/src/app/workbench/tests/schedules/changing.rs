@@ -23,23 +23,22 @@ fn a_change_adds_the_new_one_and_then_removes_the_old(cx: &mut TestAppContext) {
     press(cx, "later-kind: Every day");
     press(cx, "later-go");
     let when = When::Daily { time: time(8, 30) };
-    let call = add("Other words", when);
-    assert_eq!(
-        asked(&wb, cx),
-        std::slice::from_ref(&call),
-        "the old one still stands"
-    );
+    let call = Call::ScheduleChange {
+        schedule_id: 1,
+        text: "Other words".into(),
+        when,
+    };
+    assert_eq!(asked(&wb, cx), std::slice::from_ref(&call));
+    says(cx, "later-go", "Save for every day at 8:30 AM");
     let new = Schedule {
         text: "Other words".into(),
-        ..schedule(2, when, utc("2027-01-05T13:30:00Z"))
+        ..schedule(1, when, one.next_at.unwrap())
     };
-    hears(&wb, cx, &[one, new.clone()]);
+    hears(&wb, cx, std::slice::from_ref(&new));
     answers(&wb, cx, &call, Ok(json!(new)));
-    assert_eq!(asked(&wb, cx), [Call::ScheduleDelete { schedule_id: 1 }]);
-    assert!(!is_there(cx, "set-at-1"), "never both");
-    hears(&wb, cx, &[new]);
-    says(cx, "set-at-2", "Every day 8:30 AM");
-    says(cx, "set-text-2", "Other words");
+    assert_eq!(asked(&wb, cx), [], "one call, never both");
+    says(cx, "set-at-1", "Every day 8:30 AM");
+    says(cx, "set-text-1", "Other words");
 }
 
 #[gpui::test]
@@ -65,16 +64,10 @@ fn a_change_of_one_that_went_out_meanwhile_is_taken_back(cx: &mut TestAppContext
     edited(cx, "Other words");
     press(cx, "later-go");
     let call = asked(&wb, cx).remove(0);
-    let when = When::Once {
-        at: utc("2027-01-05T13:30:00Z"),
-    };
-    let new = Schedule {
-        text: "Other words".into(),
-        ..schedule(2, when, 0)
-    };
-    hears(&wb, cx, std::slice::from_ref(&new));
-    answers(&wb, cx, &call, Ok(json!(new)));
-    assert_eq!(asked(&wb, cx), [Call::ScheduleDelete { schedule_id: 2 }]);
+    hears(&wb, cx, &[]);
+    let gone = RpcError::new(ErrorCode::NotFound, "no message with a time 1");
+    answers(&wb, cx, &call, Err(gone));
+    assert_eq!(asked(&wb, cx), [], "it is not set anew");
     assert!(said(&wb, cx).contains("went out before"));
 }
 
