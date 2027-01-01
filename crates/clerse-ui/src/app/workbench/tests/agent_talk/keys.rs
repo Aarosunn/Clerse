@@ -12,7 +12,7 @@ fn asked(id: &str, node_id: NodeId, lines: usize) -> PermissionRequest {
     }
 }
 
-fn a_question(id: &str, node_id: NodeId) -> PermissionRequest {
+pub(in super::super) fn a_question(id: &str, node_id: NodeId) -> PermissionRequest {
     PermissionRequest {
         tool_name: "AskUserQuestion".into(),
         kind: crate::fixtures::kind_of("AskUserQuestion"),

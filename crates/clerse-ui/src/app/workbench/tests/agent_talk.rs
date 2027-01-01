@@ -7,7 +7,7 @@ use super::*;
 use clerse_protocol::NodeStatus;
 
 mod arm;
-mod keys;
+pub(super) mod keys;
 mod over;
 
 pub(super) const NOTES: NodeId = 940;

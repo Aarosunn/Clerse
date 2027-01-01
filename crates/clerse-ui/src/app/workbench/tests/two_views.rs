@@ -6,6 +6,9 @@ use super::inbox::{Cx, by_chat, is_there, says_so, sent_message, tell};
 use super::*;
 use clerse_protocol::NodeStatus;
 
+mod cards;
+mod sends;
+
 fn with_views(cx: &mut TestAppContext) -> (Entity<Workbench>, Cx<'_>) {
     let (wb, cx) = talked(cx);
     talk_is(&wb, cx, "views");
