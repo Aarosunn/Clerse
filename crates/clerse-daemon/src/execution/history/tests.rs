@@ -239,6 +239,40 @@ fn a_line_says_how_the_call_ended() {
 }
 
 #[test]
+fn a_call_answered_on_the_phone_may_have_run() {
+    let told = |outcome, reply| {
+        let mut t = ran("x");
+        t.result = None;
+        t.permission = Some(ToolPermission {
+            outcome,
+            requested_at: 0,
+            resolved_at: Some(1),
+            message: None,
+        });
+        replay(&[]).tool_line(&t, reply)
+    };
+    for (outcome, reply, says) in [
+        (
+            PermissionOutcome::Unknown,
+            NodeStatus::Error,
+            "[tool] ran: x (stopped while it ran)",
+        ),
+        (
+            PermissionOutcome::Cancelled,
+            NodeStatus::Error,
+            "[tool] ran: x (stopped before it ran)",
+        ),
+        (
+            PermissionOutcome::Unknown,
+            NodeStatus::Streaming,
+            "[tool] ran: x (still running)",
+        ),
+    ] {
+        assert_eq!(told(outcome, reply), says, "{outcome:?} {reply:?}");
+    }
+}
+
+#[test]
 fn a_question_is_told_with_its_answer() {
     let questions = json!([{"question": "Red or blue?"}, {"question": "Big?"}]);
     // As recorded in `ask.ndjson`: only the result has the answer.
