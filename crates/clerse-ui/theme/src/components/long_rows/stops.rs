@@ -1,7 +1,15 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use gpui::{Pixels, ScrollHandle, point, px};
+use gpui::{Pixels, ScrollHandle, Window, point, px};
+
+use crate::motion::{self, Motion, now_ms};
+
+const GLIDES: Motion = Motion {
+    ms: 300,
+    ..motion::CARD_SWAP
+};
+const GLIDES_AT_MOST: Pixels = px(4000.);
 
 pub(super) trait StopRows {
     fn count(&self) -> usize;
@@ -15,6 +23,14 @@ struct Drawn {
     air: Pixels,
 }
 
+#[derive(Clone, Copy)]
+struct Glide {
+    stop: usize,
+    from: Pixels,
+    at: Pixels,
+    since: f64,
+}
+
 #[derive(Clone)]
 pub struct Stops {
     scroll: ScrollHandle,
@@ -22,6 +38,7 @@ pub struct Stops {
     last_jump: Rc<Cell<Option<usize>>>,
     named: Rc<Cell<usize>>,
     room: Rc<Cell<Option<Room>>>,
+    glide: Rc<Cell<Option<Glide>>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -38,6 +55,7 @@ impl Stops {
             last_jump: Rc::default(),
             named: Rc::default(),
             room: Rc::default(),
+            glide: Rc::default(),
         }
     }
 
@@ -135,19 +153,74 @@ impl Stops {
     }
 
     pub fn on(&self) {
-        self.go(|now, count| (now + 1).min(count - 1));
+        self.glide_to(self.aim().unwrap_or_else(|| self.find()) + 1);
     }
 
     pub fn back(&self) {
-        let at = -self.scroll.offset().y;
-        let now = self.find();
-        let is_inside =
-            self.places(|rows, first| now < rows.count() && at > first + rows.top(now) + px(4.));
-        self.go(|now, _| now.saturating_sub(usize::from(is_inside != Some(true))));
+        let stop = self.aim().unwrap_or_else(|| {
+            let (now, at) = (self.find(), -self.scroll.offset().y);
+            let is_inside = self
+                .places(|rows, first| now < rows.count() && at > first + rows.top(now) + px(4.));
+            now + usize::from(is_inside == Some(true))
+        });
+        self.glide_to(stop.saturating_sub(1));
     }
 
     pub fn to(&self, stop: usize) {
+        self.glide_to(stop);
+    }
+
+    fn running(&self) -> Option<Glide> {
+        let untouched = |g: &Glide| (g.at + self.scroll.offset().y).abs() <= px(1.);
+        self.glide.get().filter(untouched)
+    }
+
+    fn aim(&self) -> Option<usize> {
+        self.running().map(|glide| glide.stop)
+    }
+
+    fn glide_to(&self, stop: usize) {
+        let from = -self.scroll.offset().y;
         self.go(|_, count| stop.min(count - 1));
+        let to = -self.scroll.offset().y;
+        let glides = !motion::disabled() && (to - from).abs() <= GLIDES_AT_MOST;
+        let stop = self.last_jump.get().filter(|_| glides && to != from);
+        self.glide.set(stop.map(|stop| Glide {
+            stop,
+            from,
+            at: from,
+            since: now_ms(),
+        }));
+        if stop.is_some() {
+            self.scroll_to(from);
+        }
+    }
+
+    fn scroll_to(&self, y: Pixels) {
+        self.scroll.set_offset(point(self.scroll.offset().x, -y));
+    }
+
+    pub(in crate::components) fn glides(&self, window: &Window) {
+        let Some(glide) = self.running() else {
+            self.glide.set(None);
+            return;
+        };
+        let to = self.places(|rows, first| {
+            (glide.stop < rows.count()).then(|| self.lands_at(first + rows.top(glide.stop)))
+        });
+        let Some(to) = to.flatten() else {
+            return;
+        };
+        let t = now_ms() - glide.since;
+        if t >= GLIDES.total_ms() as f64 {
+            self.glide.set(None);
+            self.scroll_to(to);
+            return;
+        }
+        let at = glide.from + (to - glide.from) * GLIDES.at(t as f32);
+        self.glide.set(Some(Glide { at, ..glide }));
+        self.scroll_to(at);
+        window.request_animation_frame();
     }
 
     fn go(&self, to: impl Fn(usize, usize) -> usize) {
@@ -160,7 +233,7 @@ impl Stops {
             })
         });
         if let Some((stop, y)) = place.flatten() {
-            self.scroll.set_offset(point(self.scroll.offset().x, -y));
+            self.scroll_to(y);
             self.last_jump.set(Some(stop));
         }
     }

@@ -204,6 +204,7 @@ fn line(says: &CopySays, on: &CopyFootHandler) -> Div {
     }
     div()
         .debug_selector(|| named)
+        .flex_grow(1.)
         .min_w_0()
         .max_w_full()
         .flex()

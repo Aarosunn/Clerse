@@ -230,6 +230,7 @@ fn step((id, glyph, go): Step, stops: &Stops, moved: &Moved) -> Stateful<Div> {
 impl<F: ChangedFiles> RenderOnce for FilesView<F> {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let FilesView { files, stops, .. } = self;
+        stops.glides(window);
         let (count, file) = (files.count(), stops.now().min(files.count() - 1));
         let nav = (!stops.all_in_sight()).then(|| {
             let named = format!("diff-place-{}", file + 1);

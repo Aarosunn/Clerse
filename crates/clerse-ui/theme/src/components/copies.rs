@@ -88,7 +88,7 @@ pub fn cut_middle(words: &str, most: usize) -> SharedString {
         .into()
 }
 
-fn whole_if_cut(words: &SharedString, most: usize) -> Option<SharedString> {
+pub(super) fn whole_if_cut(words: &SharedString, most: usize) -> Option<SharedString> {
     (words.chars().count() > most).then(|| words.clone())
 }
 

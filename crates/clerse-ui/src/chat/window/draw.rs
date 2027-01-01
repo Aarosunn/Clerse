@@ -314,6 +314,7 @@ impl ThreadWindow {
             .folded(w.folded)
             .expanded(self.expanded.is_some())
             .tile(self.tile)
+            .names_copy(matches!(w.body, Body::Copy(_)))
             .clay(w.clay)
             .fixed(id == crate::derive::EMPTY_WIN || look.is_some_and(|l| !l.minimises))
             .on_minimize(self.emit_click(WinEvent::Park(id)))

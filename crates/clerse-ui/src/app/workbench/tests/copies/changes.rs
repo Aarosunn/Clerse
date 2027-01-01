@@ -292,14 +292,54 @@ fn the_file_of_a_conflict_leads_to_its_change(cx: &mut TestAppContext) {
     click_on(cx, ADD);
     let why = "nothing is merged: both sides changed b.rs";
     refuse(&wb, cx, ErrorCode::BadRequest, why);
-    click_on(cx, "copy-clash: b.rs");
+    jumps(cx, "copy-clash: b.rs");
     all_drawn(cx, &["file-at-top: b.rs", "diff-place-2"]);
-    click_on(cx, "diff-next");
+    jumps(cx, "diff-next");
     all_drawn(cx, &["file-at-top: c.rs"]);
-    click_on(cx, "diff-next");
+    jumps(cx, "diff-next");
     all_drawn(cx, &["file-at-top: c.rs"]);
-    click_on(cx, "diff-prev");
+    jumps(cx, "diff-prev");
     all_drawn(cx, &["file-at-top: b.rs"]);
+}
+
+fn jumps(cx: &mut VisualTestContext, name: &'static str) {
+    let start = clerse_theme::motion::now_ms();
+    clerse_theme::motion::hold_clock(start);
+    click_on(cx, name);
+    for later in [1000., 2000.] {
+        frame_at(cx, start + later);
+    }
+}
+
+fn frame_at(cx: &mut VisualTestContext, ms: f64) {
+    clerse_theme::motion::hold_clock(ms);
+    draw(cx);
+}
+
+#[gpui::test]
+fn the_next_file_glides_to_the_top_and_two_clicks_go_two_files(cx: &mut TestAppContext) {
+    let long: Vec<String> = (0..60).map(|i| format!("+line {i}")).collect();
+    let long: Vec<&str> = long.iter().map(String::as_str).collect();
+    let files = ["a.rs", "b.rs", "c.rs", "d.rs"].map(|f| patch(f, &long));
+    let (_wb, cx) = open_card(files.to_vec(), cx);
+    clerse_theme::motion::force_on();
+    let start = clerse_theme::motion::now_ms();
+    clerse_theme::motion::hold_clock(start);
+    draw(cx);
+    let top = |cx: &mut VisualTestContext| {
+        cx.debug_bounds("file-head: a.rs +60 \u{2212}0")
+            .map(|b| f32::from(b.top()))
+    };
+    let first = top(cx).unwrap();
+    click_on(cx, "diff-next");
+    frame_at(cx, start + 20.);
+    all_drawn(cx, &["file-at-top: a.rs"]);
+    let moved = first - top(cx).unwrap();
+    assert!(moved > 0. && moved < 600., "on its way: {moved}");
+    click_on(cx, "diff-next");
+    frame_at(cx, start + 1000.);
+    frame_at(cx, start + 2000.);
+    all_drawn(cx, &["file-at-top: c.rs", "diff-place-3"]);
 }
 
 #[gpui::test]
