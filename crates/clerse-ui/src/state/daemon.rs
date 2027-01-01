@@ -1,5 +1,6 @@
 use super::*;
 use crate::chat::slash::{CLEAR, CLEAR_BUSY, Work};
+use crate::hub::live::AgentSetting;
 use clerse_protocol::SessionElsewhere;
 use lost::Of;
 
@@ -477,6 +478,11 @@ impl Model {
                 rules_go: Some(_),
                 ..
             } => menu_live::rules_answered(&mut self.menu, *project_id),
+            Call::SettingsSet { .. } => {
+                if let Some(setting) = AgentSetting::set_by(call) {
+                    menu_live::agent_setting_answered(&mut self.menu, setting);
+                }
+            }
             Call::AccountAdd { .. } => {
                 let why = "No answer from the daemon. Try again.".to_string();
                 menu_live::account_answered(&mut self.menu, call, Some(why));
@@ -500,6 +506,13 @@ impl Model {
                 ..
             } => self.about_not_saved(*node_id, text),
             _ => {}
+        }
+    }
+
+    fn agent_setting_read(&mut self, setting: AgentSetting) {
+        if !self.agent_settings.has(setting) {
+            self.agent_settings.put(setting);
+            menu_live::agent_setting_changed(&mut self.menu, setting);
         }
     }
 
@@ -903,6 +916,12 @@ impl Model {
                     ..
                 } = call
                     && menu_live::rules_refused(&mut self.menu, *project_id, &e.message) =>
+            {
+                return vec![];
+            }
+            Err(e)
+                if let Some(setting) = AgentSetting::set_by(call)
+                    && menu_live::agent_setting_refused(&mut self.menu, setting, &e.message) =>
             {
                 return vec![];
             }
@@ -1653,6 +1672,13 @@ impl Model {
                 self.questions_wait = value.as_bool();
                 vec![]
             }
+            Call::SettingsGet { scope, key }
+                if scope == "global"
+                    && let Some(setting) = AgentSetting::read(key, &value) =>
+            {
+                self.agent_setting_read(setting);
+                vec![]
+            }
             Call::AccountAdd { .. } => {
                 menu_live::account_answered(&mut self.menu, call, None);
                 vec![]
@@ -1676,6 +1702,11 @@ impl Model {
                     }
                 }
                 self.usage = usage;
+                vec![]
+            }
+            Call::SettingsSet { .. } if let Some(setting) = AgentSetting::set_by(call) => {
+                menu_live::agent_setting_answered(&mut self.menu, setting);
+                self.agent_setting_read(setting);
                 vec![]
             }
             Call::SettingsSet { scope, key, value } if scope == "global" => {

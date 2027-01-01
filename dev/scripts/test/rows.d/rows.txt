@@ -195,7 +195,7 @@ S27	Waiting sheet: list, selected request open in place (0.38 s), shows "canvas 
 S28	Request kinds cmd / path / url / script with shell highlighting; e shows all lines (cap 160 px), c copies.
 S29	y allow once, a always allow tool here, n deny, N deny with reason, Enter open thread, j k.
 S30	An answered row collapses 0.52 s with a status line 3.2 s; timeout "Timed out, denied"; empty "Nothing waiting".
-S31	Settings sections Daemon, Permissions, Usage, Cost; no Appearance; l/Enter in, Esc back; narrow under 900.
+S31	Settings sections Daemon, Permissions, Agents, Usage, Cost; no Appearance; l/Enter in, Esc back; narrow under 900.
 S32	Daemon page rows Status, Canvases and chats, Socket, Data.
 S33	Permissions page: timeout slider 10-120 step 5 (h/l), timeout action.
 S34	Always-allowed list, d d removes with toast "X in Y asks again. u undoes", note "Covers the whole tool in that canvas."
