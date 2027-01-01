@@ -4,7 +4,7 @@ use super::tips::hover_shows;
 use super::unsent::select;
 use super::*;
 use crate::chat::slash::SuggestBody;
-use clerse_protocol::{ChatRemoteControl, ErrorCode, RemoteControl, RpcError};
+use clerse_protocol::{ChatRemoteControl, ErrorCode, Node, NodeStatus, RemoteControl, RpcError};
 use clerse_theme::components::{RemoteLook, SuggestKind};
 
 const LINK: &str = "https://claude.ai/code/session_01AbCdEfGhIjKlMnOpQrStUv";
@@ -351,6 +351,134 @@ fn a_refusal_is_told_in_the_popup_or_under_the_chat(cx: &mut TestAppContext) {
     answers(&wb, cx, &switch(1, false), refuses());
     assert_eq!(status(&wb, cx), said);
     assert_eq!(look(&wb, cx, 1), Some(RemoteLook::Connected));
+}
+
+fn refuse_switch(wb: &Entity<Workbench>, cx: &mut VisualTestContext, enabled: bool) {
+    click_on(cx, "remote-switch");
+    answers(wb, cx, &switch(1, enabled), refusal());
+    assert!(says_refused(wb, cx));
+}
+
+fn says_refused(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
+    settle(wb, cx);
+    assert_eq!(popup(wb, cx), Some(1), "the popup stays open");
+    wb.read_with(cx, |t, _| {
+        let model = &t.live_ref().unwrap().model;
+        model.remote_refused(1).is_some()
+    })
+}
+
+fn message(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: NodeId, after: NodeId) {
+    let asked = node(id, Some(after), Role::User);
+    for node in [asked, streaming(id + 1, id)] {
+        let made = Event::NodeCreated { node };
+        incoming(wb, cx, Incoming::msg(ServerMsg::event(made)));
+    }
+}
+
+#[gpui::test]
+fn a_message_in_the_chat_takes_back_that_it_could_not_be_switched_on(cx: &mut TestAppContext) {
+    let (wb, cx) = open_chat(cx);
+    click_on(cx, "remote-1");
+    settle(&wb, cx);
+    refuse_switch(&wb, cx, true);
+    message(&wb, cx, 5, 4);
+    assert!(says_refused(&wb, cx), "that one went to the branch");
+    message(&wb, cx, 7, 2);
+    assert!(!says_refused(&wb, cx));
+    assert_eq!(status(&wb, cx), "");
+
+    told(&wb, cx, 1, connected());
+    refuse_switch(&wb, cx, false);
+    message(&wb, cx, 9, 8);
+    assert!(says_refused(&wb, cx), "it is still on");
+}
+
+#[gpui::test]
+fn a_switch_refused_while_the_reply_starts_is_not_refused_after_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_chat(cx);
+    click_on(cx, "remote-1");
+    settle(&wb, cx);
+    message(&wb, cx, 5, 2);
+    refuse_switch(&wb, cx, true);
+    let ended = Event::Result {
+        node_id: 6,
+        text: "done".into(),
+        cost_usd: None,
+        usage: json!({}),
+        is_error: false,
+        reason: None,
+    };
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(ended)));
+    assert!(!says_refused(&wb, cx));
+}
+
+fn refusal() -> Result<serde_json::Value, RpcError> {
+    let why = "Send a message first: Claude Code is not running in this chat.";
+    Err(RpcError::new(ErrorCode::BadRequest, why))
+}
+
+fn streaming(id: NodeId, after: NodeId) -> Node {
+    let mut reply = node(id, Some(after), Role::Assistant);
+    reply.status = NodeStatus::Streaming;
+    reply
+}
+
+#[gpui::test]
+fn a_reply_that_came_and_ended_before_the_next_frame_takes_the_refusal_back(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = open_chat(cx);
+    click_on(cx, "remote-1");
+    settle(&wb, cx);
+    click_on(cx, "remote-switch");
+    let ended = Event::Result {
+        node_id: 6,
+        text: "done".into(),
+        cost_usd: None,
+        usage: json!({}),
+        is_error: false,
+        reason: None,
+    };
+    let asked = node(5, Some(2), Role::User);
+    let events = [
+        Event::NodeCreated { node: asked },
+        Event::NodeCreated {
+            node: streaming(6, 5),
+        },
+        ended,
+    ];
+    wb.update_in(cx, |t, w, cx| {
+        let l = t.live_mut().unwrap();
+        l.model.on_response(&switch(1, true), refusal());
+        let events = events.map(|e| Incoming::msg(ServerMsg::event(e)));
+        t.hear(w, cx, events);
+    });
+    assert!(!says_refused(&wb, cx));
+}
+
+#[gpui::test]
+fn a_switch_refused_while_claude_starts_is_not_refused_once_claude_runs(cx: &mut TestAppContext) {
+    let (wb, cx) = open_chat(cx);
+    click_on(cx, "remote-1");
+    settle(&wb, cx);
+    message(&wb, cx, 5, 2);
+    refuse_switch(&wb, cx, true);
+    let mut reply = streaming(6, 5);
+    let updated = |node: &Node| {
+        let node = node.clone();
+        Incoming::msg(ServerMsg::event(Event::NodeUpdated { node }))
+    };
+    incoming(&wb, cx, updated(&reply));
+    assert!(says_refused(&wb, cx), "Claude has said nothing yet");
+    reply.content.model = Some("claude-haiku-5-5".into());
+    incoming(&wb, cx, updated(&reply));
+    assert!(!says_refused(&wb, cx));
+
+    refuse_switch(&wb, cx, true);
+    reply.content.text = "Half of it".into();
+    incoming(&wb, cx, updated(&reply));
+    assert!(says_refused(&wb, cx), "that one came while Claude ran");
 }
 
 #[gpui::test]
