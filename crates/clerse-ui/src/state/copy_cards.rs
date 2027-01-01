@@ -21,11 +21,23 @@ pub(crate) struct CopyCard {
     pub(crate) uncommitted: bool,
     pub(crate) note: Option<Note>,
     pub(crate) into: Option<String>,
-    merged: Option<CopyMerged>,
+    merged: Option<Merged>,
     read: Reading,
     merging: bool,
     coming: bool,
     gone: bool,
+    missed_in_list: bool,
+}
+
+struct Merged {
+    head: String,
+    answer: CopyMerged,
+}
+
+impl Merged {
+    fn is_all_there_is(&self, head: Option<&String>, uncommitted: Option<bool>) -> bool {
+        self.answer.kept.is_some() && head == Some(&self.head) && uncommitted == Some(false)
+    }
 }
 
 pub(crate) struct Shown {
@@ -40,6 +52,7 @@ enum Reading {
     #[default]
     Wanted,
     Asked,
+    Overtaken,
     Done,
     Failed(String),
 }
@@ -50,7 +63,7 @@ pub(crate) enum Note {
     ChangedOnBothSides(Vec<usize>),
     Refused(String),
     Lost { head: String },
-    Outdated { head: String, why: String },
+    Outdated(String),
 }
 
 pub(crate) enum HeldBack<'a> {
@@ -72,6 +85,15 @@ pub(crate) enum CopyStands<'a> {
     Ready,
 }
 
+impl Note {
+    fn holds_back(&self) -> bool {
+        matches!(
+            self,
+            Self::Refused(_) | Self::ChangedOnBothSides(_) | Self::Lost { .. }
+        )
+    }
+}
+
 impl CopyCard {
     fn is_empty(&self) -> bool {
         (self.shown.as_ref()).is_some_and(|shown| shown.files.files.is_empty())
@@ -85,12 +107,13 @@ impl CopyCard {
     }
 
     fn show(&mut self, diff: CopyDiff) {
-        if let Some(Note::Outdated { head, why }) = &self.note {
-            self.note = Some(match *head == diff.head {
-                true => Note::Refused(why.clone()),
-                false => Note::Newer,
-            });
-        }
+        let moved = (self.shown.as_ref()).is_some_and(|shown| shown.head != diff.head);
+        self.note = self.note.take().and_then(|note| match note {
+            _ if moved => Some(Note::Newer),
+            Note::Outdated(why) => Some(Note::Refused(why)),
+            Note::ChangedOnBothSides(_) => None,
+            same => Some(same),
+        });
         let left_out = (diff.count as usize).saturating_sub(diff.files.len());
         self.uncommitted = diff.uncommitted.unwrap_or(self.uncommitted);
         self.read = Reading::Done;
@@ -103,6 +126,82 @@ impl CopyCard {
             all_ignored_known: diff.ignored.len() < MOST_IGNORED,
             ignored: diff.ignored.into_iter().map(SharedString::from).collect(),
         });
+    }
+
+    fn starts_afresh(&mut self) {
+        self.looks_again();
+        *self = Self {
+            coming: self.coming,
+            read: std::mem::take(&mut self.read),
+            ..Self::default()
+        };
+    }
+
+    fn looks_again(&mut self) {
+        self.read = match self.read {
+            Reading::Asked | Reading::Overtaken => Reading::Overtaken,
+            _ => Reading::Wanted,
+        };
+    }
+
+    fn listed(&mut self, copy: Option<&FolderCopy>) {
+        let Some(copy) = copy else {
+            self.missed_in_list = true;
+            return;
+        };
+        if !self.merging && self.missed_in_list {
+            self.starts_afresh();
+        }
+        self.uncommitted = copy.uncommitted.unwrap_or(self.uncommitted);
+        if self.merging {
+            return;
+        }
+        if let Some(merged) = &self.merged {
+            if !merged.is_all_there_is(copy.head.as_ref(), copy.uncommitted) {
+                self.looks_again();
+            }
+            return;
+        }
+        if self.gone {
+            self.looks_again();
+            return;
+        }
+        let moved = (self.shown.as_ref().zip(copy.head.as_ref()))
+            .is_some_and(|(shown, head)| shown.head != *head);
+        let may_be_solved = self.is_empty() || self.note.as_ref().is_some_and(Note::holds_back);
+        let failed = matches!(self.read, Reading::Failed(_));
+        if failed || may_be_solved && moved && self.read == Reading::Done {
+            self.read = Reading::Wanted;
+        }
+    }
+
+    fn answered(&mut self, result: &Result<Value, RpcError>) {
+        if self.read == Reading::Overtaken {
+            self.read = Reading::Wanted;
+            return;
+        }
+        self.read = Reading::Done;
+        match result {
+            Ok(value) => match parse::<CopyDiff>(value.clone()) {
+                Some(diff) => self.reads(diff),
+                None => self.read = Reading::Failed("its changes are not readable".into()),
+            },
+            Err(e) if e.code == ErrorCode::NotFound => self.gone = self.merged.is_none(),
+            Err(e) => self.read = Reading::Failed(e.message.clone()),
+        }
+    }
+
+    fn reads(&mut self, diff: CopyDiff) {
+        if let Some(merged) = &self.merged {
+            let uncommitted = Some(diff.uncommitted.unwrap_or(false));
+            if merged.is_all_there_is(Some(&diff.head), uncommitted) {
+                return;
+            }
+        }
+        if self.gone || self.merged.is_some() {
+            self.starts_afresh();
+        }
+        self.show(diff);
     }
 
     fn refused(&mut self, e: &RpcError) {
@@ -120,10 +219,7 @@ impl CopyCard {
             }
             ErrorCode::Conflict => {
                 self.read = Reading::Wanted;
-                Note::Outdated {
-                    head: shown.map_or_default(|shown| shown.head.clone()),
-                    why: e.message.clone(),
-                }
+                Note::Outdated(e.message.clone())
             }
             _ => clash().map_or_else(
                 || Note::Refused(e.message.clone()),
@@ -146,17 +242,9 @@ impl CopyCards {
     }
 
     pub(super) fn listed(&mut self, copies: &[FolderCopy]) {
-        for copy in copies {
-            let Some(card) = self.0.get_mut(&copy.path) else {
-                continue;
-            };
-            card.uncommitted = copy.uncommitted.unwrap_or(card.uncommitted);
-            let moved = (card.shown.as_ref().zip(copy.head.as_ref()))
-                .is_some_and(|(shown, head)| shown.head != *head);
-            let failed = matches!(card.read, Reading::Failed(_));
-            if failed || card.is_empty() && moved && card.read == Reading::Done {
-                card.read = Reading::Wanted;
-            }
+        for (path, card) in &mut self.0 {
+            let listed = copies.iter().find(|copy| copy.path == *path && !copy.gone);
+            card.listed(listed);
         }
     }
 
@@ -233,8 +321,7 @@ impl Model {
         let mut calls = vec![];
         for path in self.open_copy_cards() {
             let card = self.copy_cards.0.entry(path.clone()).or_default();
-            let over = card.gone || card.merging || card.merged.is_some();
-            if card.read == Reading::Wanted && !over {
+            if card.read == Reading::Wanted && !card.merging {
                 card.read = Reading::Asked;
                 calls.push(Call::CopyDiff { project_id, path });
             }
@@ -257,28 +344,24 @@ impl Model {
                 let Some(card) = self.copy_cards.0.get_mut(path) else {
                     return Some(vec![]);
                 };
-                match result {
-                    Ok(value) => match parse::<CopyDiff>(value.clone()) {
-                        Some(diff) => card.show(diff),
-                        None => card.read = Reading::Failed("its changes are not readable".into()),
-                    },
-                    Err(e) if e.code == ErrorCode::NotFound => card.gone = true,
-                    Err(e) => card.read = Reading::Failed(e.message.clone()),
-                }
+                card.answered(result);
                 Some(vec![])
             }
-            Call::CopyMerge { path, .. } => {
+            Call::CopyMerge { path, head, .. } => {
                 let has_card = (self.cards_of_copies())
                     .any(|(of, v)| of == path && v.state != ViewState::Closed);
                 let card = self.copy_cards.0.get_mut(path);
                 let card = card.and_then(|card| std::mem::take(&mut card.merging).then_some(card));
                 match (result, card) {
                     (Ok(value), Some(card)) => {
-                        let merged = parse::<CopyMerged>(value.clone());
-                        card.merged = Some(merged.unwrap_or_else(|| CopyMerged {
-                            commit: String::new(),
-                            kept: None,
-                        }));
+                        let answer = parse::<CopyMerged>(value.clone());
+                        card.merged = Some(Merged {
+                            head: head.clone(),
+                            answer: answer.unwrap_or_else(|| CopyMerged {
+                                commit: String::new(),
+                                kept: None,
+                            }),
+                        });
                         return Some(vec![]);
                     }
                     (Ok(_), None) => return Some(vec![]),
@@ -360,7 +443,7 @@ impl Model {
             return CopyStands::Merging;
         }
         if let Some(merged) = &card.merged {
-            return CopyStands::Merged(merged);
+            return CopyStands::Merged(&merged.answer);
         }
         let copy = self.copies().find(|copy| copy.path == path);
         if card.gone || copy.is_none() && self.copies_are_read() {
@@ -382,7 +465,9 @@ impl Model {
                 Reading::Done if !card.is_empty() => return CopyStands::Ready,
                 Reading::Done if card.lost_at_this_head() => why.push(HeldBack::AddedAlready),
                 Reading::Done => why.push(HeldBack::Nothing),
-                Reading::Wanted | Reading::Asked => why.push(HeldBack::Reading),
+                Reading::Wanted | Reading::Asked | Reading::Overtaken => {
+                    why.push(HeldBack::Reading)
+                }
             }
         }
         CopyStands::HeldBack(why)

@@ -271,8 +271,7 @@ fn why_not(why: &[WhyNot]) -> Div {
 fn added(into: Option<&SharedString>, kept: Option<&SharedString>) -> Div {
     let place = into.map_or_else(|| "your project".into(), |b| cut_middle(b, NAME_CHARS));
     let mut named = format!("copy-says: Added to {place}");
-    let kept = kept.map(|why| format!("The copy is still there: {why}"));
-    if let Some(kept) = &kept {
+    if let Some(kept) = kept {
         named += &format!(". {kept}");
     }
     let place = match into {
@@ -299,7 +298,7 @@ fn added(into: Option<&SharedString>, kept: Option<&SharedString>) -> Div {
                 .flex_1()
                 .min_w_0()
                 .child(words)
-                .children(kept.map(|kept| div().whitespace_normal().child(kept))),
+                .children(kept.map(|kept| div().whitespace_normal().child(kept.clone()))),
         )
 }
 

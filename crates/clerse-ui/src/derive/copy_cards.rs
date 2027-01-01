@@ -11,6 +11,8 @@ const GONE_UNSEEN: &str = "The connection was lost, and the copy is gone now. \
 const STILL_THERE: &str = "The connection was lost. Nothing was added yet.";
 const ADDED_UNSEEN: &str = "The connection was lost, but the changes are in your project. \
                             The copy is still there.";
+const KEPT: &str = "The copy is still there";
+const NOT_DELETED: &str = "Deleting the copy failed";
 
 fn why_not(held: HeldBack, named: &Named) -> WhyNot {
     let says = match held {
@@ -39,9 +41,7 @@ fn says(card: &CopyCard) -> CopySays {
         Some(Note::Newer) => {
             CopySays::Words("New changes came in. Look again, then add them.".into())
         }
-        Some(Note::Refused(why) | Note::Outdated { why, .. }) => {
-            CopySays::Words(plain_line(why).into())
-        }
+        Some(Note::Refused(why) | Note::Outdated(why)) => CopySays::Words(plain_line(why).into()),
         Some(Note::Lost { .. }) => CopySays::Words(STILL_THERE.into()),
         Some(Note::ChangedOnBothSides(files)) => {
             let all = shown.map_or(&[][..], |shown| &shown.files.files);
@@ -55,12 +55,15 @@ fn says(card: &CopyCard) -> CopySays {
     }
 }
 
-fn foot(card: &CopyCard, stands: CopyStands, named: &Named) -> CopyFoot {
+fn foot(card: &CopyCard, stands: CopyStands, is_there: bool, named: &Named) -> CopyFoot {
     match stands {
         CopyStands::Merging => CopyFoot::Adding,
         CopyStands::Merged(CopyMerged { kept, .. }) => CopyFoot::Added {
             into: card.into.clone().map(Into::into),
-            kept: kept.as_deref().map(|why| plain_line(why).into()),
+            kept: kept.as_deref().map(|why| {
+                let what = if is_there { KEPT } else { NOT_DELETED };
+                format!("{what}: {}", plain_line(why)).into()
+            }),
         },
         CopyStands::Gone => CopyFoot::Gone(match card.note {
             Some(Note::Lost { .. }) => GONE_UNSEEN.into(),
@@ -88,11 +91,12 @@ pub(super) fn fill(model: &Model, d: &mut Derived) {
         let Some(card) = model.copy_card(path) else {
             continue;
         };
+        let is_there = model.copies().any(|copy| copy.path == *path);
         let changes = CopyChanges {
             files: card.shown.as_ref().map(|shown| shown.files.clone()),
             uncommitted: card.uncommitted,
             into: card.into.clone().map(Into::into),
-            foot: foot(card, model.copy_stands(path), &named),
+            foot: foot(card, model.copy_stands(path), is_there, &named),
         };
         w.meta = (changes.count().filter(|n| *n > 0)).map(|n| match n {
             1 => "1 file".into(),
