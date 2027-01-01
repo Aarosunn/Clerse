@@ -331,7 +331,7 @@ fn counted(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> usize {
         else {
             panic!()
         };
-        *agents
+        agents.all()
     })
 }
 
@@ -519,7 +519,7 @@ fn a_turn_claude_started_has_a_quiet_line_and_its_stop_names_the_agents(cx: &mut
         };
         let line = Item::Woken("Agent \u{201c}Count\u{201d} finished".into());
         assert!(items.contains(&line), "{items:?}");
-        assert!(matches!(composer, Composer::Full { agents: 2, .. }));
+        assert!(matches!(composer, Composer::Full { agents, .. } if agents.all() == 2));
         let l = t.live_mut().unwrap();
         assert!(l.model.retry(9).is_empty());
         assert!(l.model.status.contains("by itself"));

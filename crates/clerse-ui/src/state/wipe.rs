@@ -900,6 +900,9 @@ impl Model {
         if undone && !heard && self.any_node(heir).is_some() {
             self.wipes.followed.push((wipe, Heir::Stands));
         }
+        if !undone {
+            self.forget_who_left();
+        }
         let mut rename = Rename {
             wipe,
             undone,

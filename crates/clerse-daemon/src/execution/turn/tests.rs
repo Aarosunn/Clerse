@@ -2,7 +2,7 @@ use super::*;
 use crate::control::permissions;
 use crate::data::store::{Starts, now_ms};
 use crate::drivers::event::{AgentLine, ToolEnd, ToolStart};
-use crate::drivers::event::{Ask, TurnEnd};
+use crate::drivers::event::{Ask, FromPhone, TurnEnd};
 use crate::drivers::event::{AskId, BackgroundLine, SubagentToolUseLine};
 use crate::drivers::script;
 use crate::drivers::{Folders, Purpose};
@@ -292,6 +292,48 @@ fn completed(context_follows: bool) -> DriverEvent {
         context_follows,
         unsent: false,
     })
+}
+
+fn from_phone(text: &str) -> Woke {
+    Woke::Phone(FromPhone {
+        ids: vec!["p".into()],
+        session: None,
+        text: Some(text.into()),
+        files: vec![],
+    })
+}
+
+#[tokio::test]
+async fn a_message_from_the_phone_that_comes_with_ours_stands_quoted_before_its_answer() {
+    for before_we_took_it in [true, false] {
+        let (_dir, app, mut turn) = new_turn();
+        let (session, script) = script::session(1);
+        let mut live = parked(&turn, session);
+        match before_we_took_it {
+            true => live.woken = Some(from_phone("Hi\nthere")),
+            false => (script
+                .says
+                .send(DriverEvent::Woken(from_phone("Hi\nthere"))))
+            .unwrap(),
+        }
+        for said in [
+            DriverEvent::TextStart,
+            DriverEvent::Text("To the phone".into()),
+            DriverEvent::BlockEnd,
+            DriverEvent::OwnTurn { cost: None },
+            DriverEvent::TextStart,
+            DriverEvent::Text("To us".into()),
+            DriverEvent::BlockEnd,
+            completed(false),
+        ] {
+            script.says.send(said).unwrap();
+        }
+        turn.run_once(Some(live), &Origin::New, &prompt()).await;
+        let text = "> From your phone:\n> Hi\n> there\n\nTo the phone\n\nTo us";
+        let stored = app.store.get_node(turn.node.id).unwrap().unwrap();
+        assert_eq!(stored.content.text, text);
+        assert_eq!(stored.status, NodeStatus::Done);
+    }
 }
 
 fn bash_ask() -> DriverEvent {

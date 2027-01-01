@@ -11,12 +11,14 @@ pub(crate) struct Canvas {
     opened: Option<(NodeId, Option<NodeId>)>,
     no_room: String,
     left: String,
+    cut_loose: Vec<NodeId>,
     looked_over: bool,
 }
 
 impl Canvas {
     pub(super) fn grows_old(&mut self) {
         (self.stale, self.told, self.looked_over) = (true, None, false);
+        self.cut_loose.clear();
     }
 
     pub(super) fn renumber(&mut self, from: NodeId, to: NodeId) {
@@ -61,25 +63,44 @@ impl Model {
         if Some(canvas.project_id) != self.project {
             return;
         }
+        let mut gone = std::mem::take(&mut self.canvas.cut_loose);
         if let Some(before) = self.canvas.now() {
             let comes = !missing(&canvas, before).is_empty();
-            let gone = missing(before, &canvas);
+            if comes {
+                gone.extend(missing(before, &canvas));
+            }
             let has_room = opened_closed_or_unpinned(before, &canvas);
             if has_room && self.says_no_room() || comes && self.says_who_left() {
                 self.status.clear();
             }
-            if comes && !gone.is_empty() && !self.status_is_error() {
+            if comes {
+                self.forget_who_left();
+            }
+            if !gone.is_empty() {
                 self.say_who_left(&gone);
             }
         }
         (self.canvas.chats, self.canvas.stale) = (Some(canvas), false);
     }
 
+    pub(super) fn note_cut_loose(&mut self, now: &Node) {
+        let had_a_window =
+            |was: &Node| was.is_branch() && !was.content.docked && !self.is_off_canvas(was.id);
+        let was = self.index_of(now.id).map(|i| &self.nodes[i]);
+        if now.is_chat() && was.is_some_and(had_a_window) {
+            self.canvas.cut_loose.push(now.id);
+        }
+    }
+
     fn say_who_left(&mut self, gone: &[NodeId]) {
         let mut left = self.closed_here();
         left.retain(|c| gone.contains(&c.chat));
-        if !left.is_empty() {
-            self.say_closed(who_left(&left));
+        if left.is_empty() {
+            return;
+        }
+        match self.status_is_error() {
+            true => self.canvas.left = who_left(&left),
+            false => self.say_closed(who_left(&left)),
         }
     }
 
@@ -116,6 +137,17 @@ impl Model {
 
     pub(crate) fn says_who_left(&self) -> bool {
         !self.status.is_empty() && self.status == self.canvas.left
+    }
+
+    pub(super) fn forget_who_left(&mut self) {
+        self.canvas.left.clear();
+    }
+
+    pub(crate) fn status_lines(&self) -> String {
+        match &self.canvas.left {
+            left if self.says_wiped() && !left.is_empty() => format!("{}\n{left}", self.status),
+            _ => self.status.clone(),
+        }
     }
 
     pub(super) fn canvas_read(&mut self, canvas: CanvasChats) {

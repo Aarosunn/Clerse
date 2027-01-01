@@ -1,6 +1,9 @@
 use super::stopping::Stoppable;
 use super::*;
+use crate::chat::agents::is_helper;
 use clerse_protocol::{Agent, AgentId, AgentStatus};
+
+const TOOL_THAT_STARTS_A_HELPER: &str = "Start an agent";
 
 pub(crate) fn stops_alone_at(a: &Agent) -> Option<NodeId> {
     a.account_id?;
@@ -110,6 +113,48 @@ impl Model {
         vec![Call::TurnCancel {
             node_id: Some(node_id),
         }]
+    }
+
+    pub(super) fn ask_which_helpers_run_on(&self, project: ProjectId) -> Vec<Call> {
+        let nodes = self.menu_nodes.get(&project).map_or(&[][..], Vec::as_slice);
+        let above: HashMap<_, _> = nodes.iter().map(|n| (n.id, n.toward_chat())).collect();
+        let root = |n: &Node| {
+            let mut at = n.id;
+            while let Some(up) = above.get(&at).copied().flatten() {
+                at = up;
+            }
+            at
+        };
+        let starts = |n: &&Node| {
+            n.content
+                .tools
+                .iter()
+                .any(|t| t.name == TOOL_THAT_STARTS_A_HELPER)
+        };
+        let chats: BTreeSet<_> = nodes.iter().filter(starts).map(root).collect();
+        (chats.into_iter())
+            .map(|node_id| Call::AgentList { node_id })
+            .collect()
+    }
+
+    pub(super) fn running_known(&mut self, list: &[Agent]) {
+        let helpers = list
+            .iter()
+            .filter(|a| is_helper(a) && a.status == AgentStatus::Running);
+        let Some(first) = helpers.min_by_key(|a| a.started_at) else {
+            return;
+        };
+        let here = self.project == Some(first.project_id);
+        let nodes = match here {
+            true => Some(&self.nodes),
+            false => self.menu_nodes.get(&first.project_id),
+        };
+        let replies = (nodes.into_iter().flatten()).filter(|n| n.status == NodeStatus::Streaming);
+        let since = replies
+            .map(|n| n.created_at)
+            .chain([first.started_at])
+            .min();
+        self.activity.entry(first.project_id).or_insert(since);
     }
 
     pub fn agent_of_call(&self, node: NodeId, call: &str) -> Option<&Agent> {

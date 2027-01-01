@@ -1,6 +1,11 @@
 use std::collections::{BTreeSet, HashMap};
 
+use crate::hub::model::Helpers;
 use clerse_protocol::{Agent, AgentId, AgentStatus, Call, NodeId, ProjectId};
+
+pub(crate) fn is_helper(a: &Agent) -> bool {
+    a.account_id.is_some()
+}
 
 fn progress(a: &Agent) -> (bool, u32) {
     (a.status != AgentStatus::Running, a.tool_call_count)
@@ -95,6 +100,18 @@ impl Book {
                 chat.sort_by_key(|a| a.started_at);
             }
         }
+    }
+
+    pub fn helpers(&self) -> Helpers {
+        let mut n = Helpers::default();
+        for a in self
+            .all()
+            .filter(|a| is_helper(a) && a.status == AgentStatus::Running)
+        {
+            n.work += 1;
+            n.silent += usize::from(a.quiet_since.is_some());
+        }
+        n
     }
 
     pub fn any_running(&self) -> bool {

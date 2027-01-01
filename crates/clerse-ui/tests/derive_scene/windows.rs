@@ -601,11 +601,15 @@ fn what_clerse_wrote_is_not_drawn_as_your_words() {
     nodes.extend(branch);
     let mut m = model(nodes);
     let d = run(&m, &UiState::default());
-    let shown = |win| -> Vec<NodeId> {
-        let rows = 0..items(&d, win).len();
-        rows.map(|row| d.node_of_item[&(win, row)]).collect()
+    let shown = |win| -> (Vec<NodeId>, Vec<NodeId>) {
+        let of = |(row, it)| (d.node_of_item[&(win, row)], it);
+        let rows = items(&d, win).iter().enumerate().map(of);
+        let (words, said): (Vec<_>, Vec<_>) = rows.partition(|(_, it)| matches!(it, Item::Note(_)));
+        let nodes = |rows: Vec<(NodeId, &Item)>| rows.into_iter().map(|(n, _)| n).collect();
+        (nodes(said), nodes(words))
     };
-    assert_eq!((shown(1), shown(7)), (vec![1, 2, 3, 4, 6], vec![7, 8, 10]));
+    assert_eq!(shown(1), (vec![1, 2, 3, 4, 6], vec![5]));
+    assert_eq!(shown(7), (vec![7, 8, 10], vec![9]));
     assert_eq!(win(&d, 1).title, "prompt 1");
     let about = win(&d, 7).about.as_ref().unwrap();
     assert_eq!(about.text, "Working on: prompt 7");

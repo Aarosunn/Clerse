@@ -74,6 +74,12 @@ pub struct SideField {
     pub typed: String,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Helpers {
+    pub work: usize,
+    pub silent: usize,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sidebar {
     pub new_label: String,
@@ -85,6 +91,7 @@ pub struct Sidebar {
     pub waiting: NavRow,
     pub canvas_label: String,
     pub canvas_off: bool,
+    pub canvas_works: Option<Helpers>,
     pub collapsed: bool,
     pub wide_anyway: bool,
     pub focus: Option<SideItem>,

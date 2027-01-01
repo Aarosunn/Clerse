@@ -2,6 +2,7 @@ use crate::App;
 use crate::drivers::Purpose;
 use crate::drivers::remote::Remote;
 use crate::errors::{bad_request, internal, not_found};
+use crate::execution::reply;
 use crate::execution::start::not_hidden;
 use crate::features::agents::refuse_agents_chat;
 use crate::features::{accounts, mode};
@@ -19,6 +20,8 @@ const ENDS_WITHIN: Duration = Duration::from_secs(5);
 const REPLACED: &str = "The chat went on in another process, and remote control ended.";
 const NO_PROCESS: &str = "Send a message first: Claude Code is not running in this chat.";
 const NOT_CLAUDE: &str = "Remote control is Claude Code's own: only a chat with Claude has it.";
+pub(crate) const PHONE_IS_LEFT: &str =
+    "A message from your phone got no answer: its chat had ended or could not go on.";
 const STILL_ON: &str = "Remote control of this chat is still on. Switch it off, then try again.";
 
 #[derive(Clone)]
@@ -124,6 +127,9 @@ async fn follow(
                 tell(&app, head, all[at].project_id, state.clone());
             }
             told = state;
+        }
+        if has_ended && remote.has_phone_message() {
+            reply::notice(&app, all[at].project_id, PHONE_IS_LEFT.into());
         }
         if has_ended && told == RemoteControl::Off {
             all.remove(at);
@@ -275,6 +281,10 @@ pub(crate) async fn off_among(app: &Arc<App>, is_its: impl Fn(NodeId) -> bool) {
 
 pub(crate) async fn off_in(app: &Arc<App>, head: NodeId) {
     off_among(app, |reply| app.window_of(reply) == Some(head)).await;
+}
+
+pub(crate) fn takes_phone_message(app: &App, head: NodeId) -> bool {
+    of_window(app, head).is_some_and(|a| !a.remote.has_ended() && a.remote.is_phone_message_taken())
 }
 
 pub(crate) fn refuse_on(app: &App, head: NodeId) -> Result<(), RpcError> {

@@ -11,6 +11,7 @@ pub(super) struct Th<'a> {
 pub(super) enum Busy {
     Waiting { deadline_ms: Option<i64> },
     Running { since_ms: i64 },
+    Helpers(Helpers),
 }
 
 pub(super) struct Ws<'a> {
@@ -61,17 +62,21 @@ pub(super) fn ws_of<'a>(live: &'a Live<'_>, p: &'a Project) -> Ws<'a> {
         .chain((live.folder_waits.iter().any(|a| a.project_id == p.id)).then_some(None))
         .peekable();
     let waiting = (asked.peek().is_some()).then(|| asked.flatten().min());
-    let running = live.activity.get(&p.id).copied().unwrap_or_else(|| {
-        nodes
-            .iter()
-            .filter(|n| n.status == NodeStatus::Streaming)
-            .map(|n| n.created_at)
-            .min()
-    });
-    let busy = match (waiting, running) {
-        (Some(deadline_ms), _) => Some(Busy::Waiting { deadline_ms }),
-        (None, Some(since_ms)) => Some(Busy::Running { since_ms }),
-        (None, None) => None,
+    let on_canvas = (live.nodes.on_canvas.as_ref()).is_some_and(|(open, _)| *open == p.id);
+    let replies = || {
+        let running = nodes.iter().filter(|n| n.status == NodeStatus::Streaming);
+        running.map(|n| n.created_at).min()
+    };
+    let helpers = live.helpers;
+    let busy = match waiting {
+        Some(deadline_ms) => Some(Busy::Waiting { deadline_ms }),
+        None if on_canvas && helpers.work > 0 && replies().is_none() => {
+            Some(Busy::Helpers(helpers))
+        }
+        None => {
+            let running = live.activity.get(&p.id).copied().unwrap_or_else(replies);
+            running.map(|since_ms| Busy::Running { since_ms })
+        }
     };
     Ws {
         p,

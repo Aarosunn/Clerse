@@ -1,6 +1,6 @@
 use clerse_protocol::{
-    Allow, EndReason, FilePatch, RuleSource, ShellStatus, TaskStatus, ToolKind, ToolStop,
-    UsageWindow,
+    Allow, AttachmentInput, EndReason, FilePatch, RuleSource, ShellStatus, TaskStatus, ToolKind,
+    ToolStop, UsageWindow,
 };
 use serde_json::Value;
 use std::path::PathBuf;
@@ -52,6 +52,12 @@ pub(crate) enum DriverEvent {
     Notice(String),
 }
 
+impl DriverEvent {
+    pub(crate) fn is_report(&self) -> bool {
+        matches!(self, Self::Woken(woke) if !matches!(woke, Woke::Phone(_)))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Compacting {
     Began,
@@ -70,6 +76,37 @@ pub(crate) enum Woke {
         failed: bool,
     },
     Unknown,
+    Phone(FromPhone),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FromPhone {
+    pub ids: Vec<String>,
+    pub session: Option<String>,
+    pub text: Option<String>,
+    pub files: Vec<AttachmentInput>,
+}
+
+impl FromPhone {
+    pub(crate) const NOT_READ: &str = "Message from your phone (Clerse could not read its text)";
+
+    pub(crate) fn words(&self) -> &str {
+        self.text.as_deref().unwrap_or(Self::NOT_READ)
+    }
+
+    pub(crate) fn quoted(&self) -> String {
+        let quoted = format!("From your phone:\n{}", self.words());
+        let pictures = match self.files.len() {
+            0 => String::new(),
+            1 => "[1 picture]".into(),
+            n => format!("[{n} pictures]"),
+        };
+        let lines = quoted.lines().chain(pictures.lines());
+        lines
+            .map(|line| format!("> {line}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
 }
 
 impl Woke {
@@ -85,6 +122,7 @@ impl Woke {
                 format!("{what} \u{201c}{title}\u{201d} {end}")
             }
             Woke::Unknown => "Claude went on by itself".into(),
+            Woke::Phone(message) => message.words().to_owned(),
         }
     }
 }
@@ -201,6 +239,22 @@ pub(crate) struct TurnEnd {
     pub cost_session: Option<f64>,
     pub context_follows: bool,
     pub unsent: bool,
+}
+
+impl TurnEnd {
+    pub(crate) fn without_words(end: End) -> Self {
+        Self {
+            end,
+            text: String::new(),
+            session_id: None,
+            usage: Value::Null,
+            denied: 0,
+            cost_turn: None,
+            cost_session: None,
+            context_follows: false,
+            unsent: false,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
