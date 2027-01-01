@@ -9,8 +9,11 @@ fn asks_for_a_helper(t: &ToolCall) -> bool {
     t.name == TOOL_THAT_STARTS_A_HELPER
 }
 
-fn never_ran(t: &ToolCall) -> bool {
-    t.is_error && t.stopped != Some(ToolStop::DuringRun)
+fn may_have_run(t: &ToolCall) -> bool {
+    match t.stop(true) {
+        Some(stop) => stop == ToolStop::DuringRun,
+        None => t.applied(),
+    }
 }
 
 pub(crate) fn stops_alone_at(a: &Agent) -> Option<NodeId> {
@@ -142,7 +145,7 @@ impl Model {
 
     pub(super) fn ask_which_helpers_run_here(&mut self) -> Vec<Call> {
         let listens = self.listens();
-        let started = |t: &ToolCall| asks_for_a_helper(t) && !never_ran(t);
+        let started = |t: &ToolCall| asks_for_a_helper(t) && may_have_run(t);
         let starters = (self.nodes.iter()).filter(|n| n.content.tools.iter().any(started));
         let chats: BTreeSet<_> = starters.filter_map(|n| self.root_of(n.id)).collect();
         (chats.into_iter())
