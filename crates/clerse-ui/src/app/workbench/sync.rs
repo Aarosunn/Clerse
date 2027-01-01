@@ -342,6 +342,7 @@ impl Workbench {
         l.node_of_item = d.node_of_item;
         l.win_of_node = d.win_of_node;
         l.request_of_item = d.request_of_item;
+        l.helper_cards = d.helper_cards;
         let drawn = l.request_of_item.values().map(String::as_str).collect();
         if l.model.cards_drawn(&drawn) {
             l.dirty = true;
