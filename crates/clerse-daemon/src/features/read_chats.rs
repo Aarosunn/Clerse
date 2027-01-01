@@ -40,7 +40,7 @@ pub(crate) fn read_tool() -> Value {
              of them first, at most {MOST_SAID} characters at once. Each says who wrote it: the \
              user, another chat, or the agent of the chat you read. A line that starts with [tool] \
              is a call its agent made. `before` in the answer is there if more was said earlier: \
-             call again with it. `cut` marks a message of which only the beginning fits."
+             call again with it. `cut` marks a message of which only the end fits."
         ),
         "inputSchema": {
             "type": "object",
@@ -114,7 +114,10 @@ pub(crate) fn read(app: &App, made: &Made) -> Result<Value, String> {
         newest = is_sent.then_some((node.project_id, repos));
         newest.is_none()
     });
-    let chat = look.map_err(|e| said(internal(e)))?.ok_or_else(no_chat)?;
+    let chat = look
+        .map_err(|e| said(internal(e)))?
+        .ok_or_else(no_chat)?
+        .head;
     let (in_project, repos) =
         newest.ok_or_else(|| format!("nothing was said in chat {chat} yet"))?;
     let project = project(app, in_project).map_err(said)?;
@@ -138,7 +141,8 @@ pub(crate) fn read(app: &App, made: &Made) -> Result<Value, String> {
         }
         page.add(&node, &own)
     });
-    look.map_err(|e| said(internal(e)))?.ok_or_else(no_chat)?;
+    let look = look.map_err(|e| said(internal(e)))?.ok_or_else(no_chat)?;
+    page.earlier = page.earlier.or(look.branched_off.map(Earlier::BranchedOff));
     Ok(page.answer())
 }
 
@@ -152,6 +156,7 @@ fn own_folder(app: &App, reply: NodeId) -> Result<PathBuf, RpcError> {
 enum Earlier {
     Before(NodeId),
     Elsewhere,
+    BranchedOff(NodeId),
 }
 
 struct Page {
@@ -169,8 +174,9 @@ impl Page {
             earlier,
             room,
         };
-        let longest = empty(NodeId::MAX, Some(Earlier::Elsewhere), 0).answer();
-        empty(chat, None, MOST_SAID - size(&longest))
+        let with = |earlier| size(&empty(NodeId::MAX, Some(earlier), 0).answer());
+        let longest = with(Earlier::Elsewhere).max(with(Earlier::BranchedOff(NodeId::MAX)));
+        empty(chat, None, MOST_SAID - longest)
     }
 
     fn add(&mut self, node: &Node, folder: &Path) -> bool {
@@ -186,7 +192,7 @@ impl Page {
             }
             said["cut"] = json!(true);
             said["text"] = json!("");
-            said["text"] = json!(beginning(&text, self.room - size(&said)));
+            said["text"] = json!(ending(&text, self.room - size(&said)));
         }
         self.room -= size(&said);
         self.newest_first.push((node.id, said));
@@ -200,6 +206,11 @@ impl Page {
         match self.earlier {
             Some(Earlier::Before(message)) => page["before"] = json!(message),
             Some(Earlier::Elsewhere) => page["earlier"] = json!(ELSEWHERE),
+            Some(Earlier::BranchedOff(chat)) => {
+                page["earlier"] = json!(format!(
+                    "More was said before this, in chat {chat}, which this branch was made from."
+                ));
+            }
             None => {}
         }
         json!([NOTICE, page])
@@ -210,15 +221,16 @@ fn size(said: &Value) -> usize {
     said.to_string().chars().count() + ",".len()
 }
 
-fn beginning(text: &str, room: usize) -> String {
+fn ending(text: &str, room: usize) -> &str {
     let mut room = room;
-    let fits = |c: &char| {
+    let fits = |(_, c): &(usize, char)| {
         let size = json!(c).to_string().chars().count() - "\"\"".len();
         let fits = size <= room;
         room = room.saturating_sub(size);
         fits
     };
-    text.chars().take_while(fits).collect()
+    let kept = text.char_indices().rev().take_while(fits).last();
+    &text[kept.map_or(text.len(), |(at, _)| at)..]
 }
 
 fn written_by(node: &Node) -> Option<&'static str> {
@@ -239,8 +251,8 @@ fn words(c: &NodeContent, folder: &Path) -> String {
     let text = edited.unwrap_or(&c.text);
     let (mut parts, mut from) = (vec![], 0);
     for tool in &c.tools {
-        let to = tool.text_offset.filter(|_| edited.is_none());
-        let to = to.map_or(text.len(), |to| text.floor_char_boundary(to as usize));
+        let place = tool.text_offset.filter(|_| edited.is_none());
+        let to = text.floor_char_boundary(place.unwrap_or_default() as usize);
         let to = to.max(from);
         let label = format_tool_label(&tool.name, tool.kind, &tool.input, Some(folder));
         parts.extend([text[from..to].trim().to_owned(), format!("[tool] {label}")]);
@@ -249,4 +261,34 @@ fn words(c: &NodeContent, folder: &Path) -> String {
     parts.push(text[from..].trim().to_owned());
     parts.retain(|part| !part.is_empty());
     parts.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::store::Store;
+
+    #[test]
+    fn a_full_page_has_room_for_all_it_can_say_of_what_came_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("a.db")).unwrap();
+        let project = store.add_project("/p", "p").unwrap().id;
+        let long = NodeContent {
+            text: "x".repeat(MOST_SAID),
+            ..Default::default()
+        };
+        let node = store.insert_node(project, None, Role::User, NodeStatus::Done, long);
+        let node = node.unwrap();
+        for earlier in [
+            Earlier::Before(NodeId::MAX),
+            Earlier::Elsewhere,
+            Earlier::BranchedOff(NodeId::MAX),
+        ] {
+            let mut page = Page::new(NodeId::MAX);
+            assert!(page.add(&node, Path::new("/p")));
+            page.earlier = Some(earlier);
+            let answer = page.answer().to_string();
+            assert!(answer.chars().count() <= MOST_SAID, "{}", answer.len());
+        }
+    }
 }
