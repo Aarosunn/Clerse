@@ -238,7 +238,7 @@ Delivery: a connection gets events of the project it subscribed to (`events.subs
 | `event` | Fields | Fires when |
 |---|---|---|
 | `node_created` | `node` | a node is created (e.g. the assistant node at turn start) or came back via `node.restore` |
-| `node_updated` | `node` | status or content changed (draft filled, the model of a running reply known, a tool call given its whole input late (Antigravity), turn finished or failed, metadata edited) |
+| `node_updated` | `node` | status or content changed (draft filled, the model of a running reply known, a tool call given its whole input late (Antigravity), a question of a running reply answered, turn finished or failed, metadata edited) |
 | `node_deleted` | `node_id` | `node.delete` hid this node and its subtree; drop them |
 | `assistant_delta` | `node_id, text, offset?` | assistant text streams in (append to `content.text`). `offset`: the length of `content.text` before this piece, in bytes; a `node.list` or `chat.nodes` read while the reply runs may have the piece already, so a client leaves out what it has. Without it (older daemons, recorded tapes): append |
 | `thinking_delta` | `node_id, index, text, offset?, started_at?` | the model thinks (append to `content.thinking[index].text`; an `index` one past the end starts a new Thinking, after the text and tools the reply has so far, at `started_at`). `offset`: as in `assistant_delta`, of that Thinking's text. Never with an empty `text`; only with `capabilities.thinking` |
@@ -377,7 +377,7 @@ A question is a tool call of `kind` `question`; `input.questions` is `[{question
 
 A question whose `allow` is `no` can only be declined; `details` says why (it asks for a secret, or its answer would approve something it does not show). An answer that is none of the options is the user's own words, as they are, in the place of a label, or in a list beside them where several answers go: Claude takes one for every question, another CLI for one with `typed`. To any other question the CLI is told no.
 
-The call stays in the reply. Its `input.answers` holds the answers as `updated_input` had them (there with the reply's next `node_updated`; not if the CLI did not hear them, and not in calls from before 2026-12-23). Its `result` holds what the CLI heard, to show and not to parse: each answer as `"<question>"="<answer>"` without escapes, or the words for a user who is away.
+The call stays in the reply. Its `input.answers` holds the answers as `updated_input` had them (there with a `node_updated` right after `permission_resolved`, while the reply runs on; taken out again, with another one, if the CLI did not hear them; never in calls from before 2026-12-23). Its `result` holds what the CLI heard, to show and not to parse: each answer as `"<question>"="<answer>"` without escapes, or the words for a user who is away.
 
 A CLI may also ask and end its turn (Codex, outside plan mode): then the call has no request and no `permission`, and the answer is the next `turn.send`.
 
