@@ -941,6 +941,7 @@ fn in_short(evs: &[DriverEvent]) -> String {
                 DriverEvent::SelfTurn => "self-turn",
                 DriverEvent::ToolOutput { .. } => "output",
                 DriverEvent::AskGone(_) => "ask gone",
+                DriverEvent::PhoneAnswered(_) => "phone answered",
                 DriverEvent::YesNotSaid { .. } => "yes not said",
                 DriverEvent::Warning(_) => "warning",
                 DriverEvent::Notice(_) => "notice",

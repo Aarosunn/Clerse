@@ -415,7 +415,7 @@ impl Session for ClaudeSession {
 
     fn kill(&mut self) {
         self.killed = true;
-        (self.talk.events).retain(|e| matches!(e, DriverEvent::YesNotSaid { .. }));
+        (self.talk.events).retain(DriverEvent::outlives_the_process);
         self.live.kill();
     }
 
@@ -661,6 +661,19 @@ exec sleep 60"#;
             assert_eq!((of, told_no), (ask.id, false));
             assert!(because.contains(why), "{because}");
         }
+        assert!(session.next().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_answer_on_the_phone_is_told_by_a_killed_process_too() {
+        let (_dir, mut session) = said_hi_to("exec sleep 60");
+        let ask = AskId::next();
+        session.talk.events.extend([
+            DriverEvent::Text("gone with it".into()),
+            DriverEvent::PhoneAnswered(ask),
+        ]);
+        session.kill();
+        assert_eq!(session.next().await, Ok(DriverEvent::PhoneAnswered(ask)));
         assert!(session.next().await.is_err());
     }
 

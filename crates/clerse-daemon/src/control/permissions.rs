@@ -103,9 +103,11 @@ struct Asked {
     shown_at: NodeId,
     agent_id: Option<AgentId>,
     tool_use_id: Option<String>,
+    by_phone: bool,
 }
 
 const ENDED: &str = "its process has ended";
+const BY_PHONE: &str = "answered on your phone";
 
 impl Asks {
     pub(crate) fn new(app: &Arc<App>) -> Self {
@@ -126,13 +128,32 @@ impl Asks {
             shown_at: ask.started_by.unwrap_or(node_id),
             agent_id: ask.agent_id,
             tool_use_id: ask.tool_use_id.clone(),
+            by_phone: false,
         };
         self.asked.insert(ask.id, asked);
         on_request(&self.app, project_id, node_id, self.tx.clone(), ask);
     }
 
     pub(crate) async fn decided(&mut self) -> Decided {
-        self.rx.recv().await.expect("we hold a sender")
+        let decided = self.rx.recv().await.expect("we hold a sender");
+        self.unless_by_phone(decided)
+    }
+
+    fn unless_by_phone(&mut self, decided: Decided) -> Decided {
+        let ask = decided.verdict.as_ref().map(Verdict::ask);
+        match ask.filter(|ask| self.is_by_phone(*ask)) {
+            None => decided,
+            Some(ask) => Decided {
+                update: self.phone_answered(ask).map(|(_, update)| update),
+                verdict: None,
+                stop: None,
+                outlives: decided.outlives,
+            },
+        }
+    }
+
+    fn is_by_phone(&self, ask: AskId) -> bool {
+        self.asked.get(&ask).is_some_and(|asked| asked.by_phone)
     }
 
     pub(crate) fn any_open(&self) -> bool {
@@ -150,6 +171,7 @@ impl Asks {
         }
         let mut updates = vec![];
         for d in over {
+            let d = self.unless_by_phone(d);
             updates.extend(d.update);
             if let Some(yes) = d.verdict.filter(Verdict::is_yes) {
                 let late = self.yes_not_said(yes.ask, false, "the turn was over");
@@ -165,7 +187,7 @@ impl Asks {
         told_no: bool,
         why: &str,
     ) -> Option<(NodeId, PermUpdate)> {
-        let asked = self.asked.get(&ask)?;
+        let asked = self.asked.get(&ask).filter(|asked| !asked.by_phone)?;
         eprintln!(
             "clerse-daemon: warn: node {}: a yes was not said: {why}",
             asked.node_id
@@ -174,7 +196,24 @@ impl Asks {
             true => PermissionOutcome::Denied,
             false => PermissionOutcome::Cancelled,
         };
-        let update = not_said(&self.app, ask, asked, outcome, why)?;
+        self.settle_again(ask, asked, outcome, why)
+    }
+
+    pub(crate) fn phone_answered(&mut self, ask: AskId) -> Option<(NodeId, PermUpdate)> {
+        self.asked.get_mut(&ask)?.by_phone = true;
+        (self.app.perms.lock().pending).retain(|_, p| p.ask != ask);
+        let outcome = PermissionOutcome::Unknown;
+        self.settle_again(ask, self.asked.get(&ask)?, outcome, BY_PHONE)
+    }
+
+    fn settle_again(
+        &self,
+        ask: AskId,
+        asked: &Asked,
+        outcome: PermissionOutcome,
+        why: &str,
+    ) -> Option<(NodeId, PermUpdate)> {
+        let update = tell_settled(&self.app, ask, asked, outcome, why)?;
         let again = (self.asked.iter())
             .any(|(other, a)| *other > ask && a.tool_use_id.as_ref() == Some(&update.tool_use_id));
         (!again).then_some((asked.node_id, update))
@@ -184,8 +223,9 @@ impl Asks {
         let inner = self.app.perms.lock();
         let open: HashSet<AskId> = (inner.pending.values()).map(|p| p.ask).collect();
         drop(inner);
-        (self.asked)
-            .retain(|ask, a| open.contains(ask) || a.tool_use_id.as_deref() != Some(tool_use_id));
+        (self.asked).retain(|ask, a| {
+            open.contains(ask) || a.by_phone || a.tool_use_id.as_deref() != Some(tool_use_id)
+        });
     }
 
     #[cfg(test)]
@@ -214,6 +254,7 @@ impl Drop for Asks {
         self.drop_open(ENDED, |_| true);
         self.rx.close();
         while let Ok(decided) = self.rx.try_recv() {
+            let decided = self.unless_by_phone(decided);
             if let Some(yes) = decided.verdict.filter(Verdict::is_yes) {
                 let _ = self.yes_not_said(yes.ask, false, ENDED);
             }
@@ -749,8 +790,9 @@ fn resolve(
             shown_at: p.req.node_id,
             agent_id: p.req.agent_id,
             tool_use_id: p.req.tool_use_id,
+            by_phone: false,
         };
-        let _ = not_said(app, p.ask, &asked, PermissionOutcome::Cancelled, ENDED);
+        let _ = tell_settled(app, p.ask, &asked, PermissionOutcome::Cancelled, ENDED);
     }
     remembered
 }
@@ -839,7 +881,7 @@ pub(crate) fn withdraw(app: &App, ask: AskId) {
     tell_cancelled(app, p.req, "no longer asked");
 }
 
-fn not_said(
+fn tell_settled(
     app: &App,
     ask: AskId,
     asked: &Asked,

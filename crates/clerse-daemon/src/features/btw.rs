@@ -768,6 +768,7 @@ impl Attempt<'_> {
                 | DriverEvent::ResumeAt(_)
                 | DriverEvent::ToolOutput { .. }
                 | DriverEvent::AskGone(_)
+                | DriverEvent::PhoneAnswered(_)
                 | DriverEvent::YesNotSaid { .. }
                 | DriverEvent::Warning(_)
                 | DriverEvent::Notice(_)

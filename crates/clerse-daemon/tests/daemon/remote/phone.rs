@@ -330,3 +330,56 @@ async fn a_permission_answered_on_the_phone_goes_and_says_so_and_makes_no_rule()
     assert_eq!(chat.c.call("allow_rule.list", json!({})).await, json!([]));
     assert_eq!(chat.said_to_asks(), [] as [Value; 0]);
 }
+
+impl Chat {
+    async fn connected_then(later: &[String]) -> (Self, i64) {
+        let first = [init_line(), assistant_text_line("ok"), result_line("ok")];
+        let mut chat = Self::with(&first, later, &works()).await;
+        let reply = chat.c.turn(chat.root, "hi").await;
+        chat.switched(true).await;
+        chat.hears("connected").await;
+        (chat, reply)
+    }
+}
+
+#[tokio::test]
+async fn a_permission_answered_here_is_answered_once_in_a_connected_chat() {
+    let lines = recorded();
+    let ours = lines.iter().rposition(|line| line["subtype"] == "init");
+    let over = lines.iter().rposition(|line| line["type"] == "result");
+    let lines = &lines[ours.unwrap()..=over.unwrap()];
+    let later: Vec<_> = lines.iter().map(Value::to_string).collect();
+    let (mut chat, reply) = Chat::connected_then(&later).await;
+    chat.c.start(reply, "Make hello2.txt").await.unwrap();
+    let ask = chat.c.control_request().await;
+    let allow = json!({"request_id": ask.request_id, "decision": "allow"});
+    chat.c.call("permission.respond", allow).await;
+    assert_eq!(chat.c.resolved().await, (true, "allowed".into()));
+    chat.c.finished(ask.node_id).await;
+
+    let nodes = chat.c.nodes(chat.project).await;
+    assert_eq!(perm_of(&nodes).outcome, PermissionOutcome::Allowed);
+    let said = chat.said_to_asks();
+    let [said] = &said[..] else {
+        panic!("one line: {said:?}");
+    };
+    assert_eq!(said["request_id"], "00000000-0000-4000-8000-000000000039");
+    assert_eq!(said["response"]["behavior"], "allow");
+    assert_eq!(chat.c.call("allow_rule.list", json!({})).await, json!([]));
+}
+
+#[tokio::test]
+async fn a_stop_in_a_connected_chat_is_no_answer_from_the_phone() {
+    let mut ask = line(ask_line("q"));
+    ask["request"]["tool_use_id"] = "t1".into();
+    let later = [init_line(), tool_use_line("t1"), ask.to_string()];
+    let (mut chat, reply) = Chat::connected_then(&later).await;
+    chat.c.start(reply, "go on").await.unwrap();
+    let ask = chat.c.control_request().await;
+    let stop = json!({"node_id": ask.node_id});
+    chat.c.call("turn.cancel", stop).await;
+    assert_eq!(chat.c.resolved().await, (false, "turn cancelled".into()));
+    chat.c.finished(ask.node_id).await;
+    let nodes = chat.c.nodes(chat.project).await;
+    assert_eq!(perm_of(&nodes).outcome, PermissionOutcome::Cancelled);
+}

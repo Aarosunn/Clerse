@@ -650,6 +650,7 @@ impl Turn {
                 Ok(DriverEvent::YesNotSaid { ask, told_no, why }) => {
                     self.yes_not_said(ask, told_no, &why);
                 }
+                Ok(DriverEvent::PhoneAnswered(ask)) => self.phone_answered(ask),
                 Ok(DriverEvent::TurnEnd(end)) if end.unsent => self.not_heard(),
                 Ok(_) => {}
                 Err(gone) => return gone,

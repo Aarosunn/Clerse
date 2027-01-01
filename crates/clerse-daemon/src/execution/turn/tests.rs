@@ -428,40 +428,69 @@ async fn only_the_bridge_answers_an_ask_and_its_outcome_is_on_the_node_first() {
 
 #[tokio::test]
 async fn a_yes_that_was_not_said_is_corrected_after_the_turn_too() {
-    let (_dir, app, mut turn) = new_turn();
-    let bash = bash_ask();
-    let DriverEvent::Ask(Ask { id: ask, .. }) = bash else {
-        unreachable!()
-    };
-    let (session, script) = asking_with(bash);
-    let node_id = turn.node.id;
-    let outcome = || {
-        let node = app.store.get_node(node_id).unwrap().unwrap();
-        (node.content.tools.first()?.permission.as_ref()).map(|p| p.outcome)
-    };
-    let user = async {
-        while app.perms.pending().is_empty() {
+    let (not_said, by_phone) = (PermissionOutcome::Denied, PermissionOutcome::Unknown);
+    for corrected in [not_said, by_phone] {
+        let (_dir, app, mut turn) = new_turn();
+        let bash = bash_ask();
+        let DriverEvent::Ask(Ask { id: ask, .. }) = bash else {
+            unreachable!()
+        };
+        let (session, script) = asking_with(bash);
+        let node_id = turn.node.id;
+        let outcome = || {
+            let node = app.store.get_node(node_id).unwrap().unwrap();
+            (node.content.tools.first()?.permission.as_ref()).map(|p| p.outcome)
+        };
+        let user = async {
+            let id = open_request(&app).await;
+            permissions::respond(&app, &id, Decision::Allow, None, None).unwrap();
+            while outcome() != Some(PermissionOutcome::Allowed) {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            script.says.send(completed(false)).unwrap();
+        };
+        let (idle, prompt) = (parked(&turn, session), prompt());
+        tokio::join!(turn.run_once(Some(idle), &Origin::New, &prompt), user);
+        assert_eq!(app.live.list().len(), 1);
+        let (told_no, why) = (true, "why".into());
+        let late = match corrected {
+            PermissionOutcome::Unknown => DriverEvent::PhoneAnswered(ask),
+            _ => DriverEvent::YesNotSaid { ask, told_no, why },
+        };
+        script.says.send(late).unwrap();
+        while outcome() != Some(corrected) {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
-        let id = app.perms.pending()[0].request_id.clone();
-        permissions::respond(&app, &id, Decision::Allow, None, None).unwrap();
-        while outcome() != Some(PermissionOutcome::Allowed) {
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
-        script.says.send(completed(false)).unwrap();
-    };
-    let (idle, prompt) = (parked(&turn, session), prompt());
-    tokio::join!(turn.run_once(Some(idle), &Origin::New, &prompt), user);
-    assert_eq!(app.live.list().len(), 1);
-    let (told_no, why) = (true, "why".into());
-    let late = DriverEvent::YesNotSaid { ask, told_no, why };
-    script.says.send(late).unwrap();
-    while outcome() != Some(PermissionOutcome::Denied) {
-        tokio::time::sleep(Duration::from_millis(1)).await;
+        let decided = permissions::decided_in_log(&app);
+        assert_eq!(decided.len(), 1);
+        assert_eq!(decided[0].1, corrected);
     }
-    let decided = permissions::decided_in_log(&app);
-    assert_eq!(decided.len(), 1);
-    assert_eq!(decided[0].1, PermissionOutcome::Denied);
+}
+
+#[tokio::test]
+async fn an_answer_on_the_phone_counts_in_the_turn_and_when_its_process_is_killed() {
+    for is_killed in [false, true] {
+        let (_dir, app, mut turn) = new_turn();
+        let bash = bash_ask();
+        let DriverEvent::Ask(Ask { id: ask, .. }) = bash else {
+            unreachable!()
+        };
+        turn.handle(bash_call());
+        turn.handle(bash);
+        if is_killed {
+            let (session, script) = script::session(1);
+            let mut session = AnySession::Script(Box::new(session));
+            script.says.send(DriverEvent::PhoneAnswered(ask)).unwrap();
+            session.kill();
+            turn.settle_permissions("turn cancelled");
+            turn.ended(&mut session).await;
+        } else {
+            turn.handle(DriverEvent::PhoneAnswered(ask));
+        }
+        assert_eq!(app.perms.pending(), []);
+        let permission = turn.node.content.tools[0].permission.as_ref();
+        assert_eq!(permission.unwrap().outcome, PermissionOutcome::Unknown);
+    }
 }
 
 fn deny_and_stop(app: &App) {
