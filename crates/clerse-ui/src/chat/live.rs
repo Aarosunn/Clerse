@@ -425,6 +425,7 @@ impl Live {
             }
         }
         self.sync_guard();
+        self.model.drop_outdated_refusals();
         match touched {
             Some(nodes) => self.touch(nodes),
             None => self.dirty = true,

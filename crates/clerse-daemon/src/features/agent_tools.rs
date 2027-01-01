@@ -2,6 +2,7 @@
 
 use crate::App;
 use crate::communication::agent_socket::{KEY_ENV, Key, RELAY_ARG, SOCKET_ENV, Server};
+use crate::drivers::event::Ask;
 use crate::drivers::{self, Purpose, Setup};
 use crate::execution::start::{AGENT_MODE, agent_limits};
 use crate::features::accounts;
@@ -20,12 +21,15 @@ pub(crate) const OPEN: &str = "open_chat";
 pub(crate) const BRANCH: &str = "branch_chat";
 pub(crate) const LIST: &str = "list_chats";
 pub(crate) const READ: &str = "read_chat";
+pub(crate) const CHANGE_SOMETHING: [&str; 4] = [SPAWN, SEND, OPEN, BRANCH];
 pub(crate) const RESULT_ROW: &str = "Wait for agents";
 pub(crate) const SEND_ROW: &str = "Write to a chat";
 pub(crate) const OPEN_ROW: &str = "Open a chat";
 pub(crate) const BRANCH_ROW: &str = "Branch this chat";
 pub(crate) const LIST_ROW: &str = "List the chats";
 pub(crate) const READ_ROW: &str = "Read a chat";
+const NOT_BY_A_SUBAGENT: &str = "nothing will be opened, sent or started: only the chat itself can do \
+                                 that, not an agent it started";
 
 pub(crate) fn ours(name: &str) -> Option<&str> {
     name.strip_prefix("mcp__")?
@@ -77,6 +81,14 @@ pub(crate) fn acting_tool_of(row: &str) -> Option<&'static str> {
         READ_ROW => Some(READ),
         _ => None,
     }
+}
+
+pub(crate) fn says_nothing_is_done(ask: &mut Ask, tool: Option<&str>) -> bool {
+    let warns = ask.agent.is_some() && tool.is_some_and(|tool| CHANGE_SOMETHING.contains(&tool));
+    if warns {
+        ask.details.push(NOT_BY_A_SUBAGENT.into());
+    }
+    warns
 }
 
 /// Claude moves a call that takes over 2 minutes to the background (docs/spec/DRIVERS.md).
