@@ -1,0 +1,269 @@
+use super::*;
+use clerse_protocol::{
+    ChatRepos, CopyChat, CopyFile, CopyFiles, FolderCopy, Node, ProjectCopies, Repo, ToolCall,
+};
+
+const PILL: &str = "copy-pill";
+const POPUP: &str = "copies-popup";
+const LINE: &str = "same-file: timeout.rs is also changed in settings-field by Settings page";
+const OTHER_LINE: &str =
+    "same-file: timeout.rs is also changed in fix-timeout by Permission timeouts";
+
+fn edit(path: &str) -> ToolCall {
+    serde_json::from_value(json!({
+        "id": path, "name": "Edit", "kind": "edit", "result": "ok",
+        "input": {"file_path": path, "old_string": "a", "new_string": "b"},
+    }))
+    .unwrap()
+}
+
+fn replied(id: NodeId, edits: &[&str]) -> Node {
+    let mut reply = said(id, Some(id - 1), Role::Assistant, "Done.");
+    reply.content.tools = edits.iter().map(|path| edit(path)).collect();
+    reply
+}
+
+fn titled(id: NodeId, title: &str) -> Node {
+    let mut first = said(id, None, Role::User, "Go on");
+    first.content.title = Some(title.into());
+    first
+}
+
+fn two_chats() -> Vec<Node> {
+    vec![
+        titled(1, "Permission timeouts"),
+        replied(2, &["/fix-timeout/src/timeout.rs"]),
+        titled(20, "Settings page"),
+        replied(21, &["/settings-field/src/timeout.rs"]),
+    ]
+}
+
+fn worker(node_id: NodeId) -> CopyChat {
+    CopyChat {
+        node_id,
+        project_id: 1,
+        works_now: false,
+    }
+}
+
+fn copy(branch: &str, chats: &[NodeId]) -> FolderCopy {
+    FolderCopy {
+        path: format!("/{branch}"),
+        branch: Some(branch.into()),
+        head: Some("c0ffee".into()),
+        chats: chats.iter().copied().map(worker).collect(),
+        ahead: Some(3),
+        uncommitted: Some(false),
+        files: None,
+        gone: false,
+        locked: false,
+        doing: None,
+    }
+}
+
+fn changes(copy: FolderCopy, files: &[&str], also_in: &[&str]) -> FolderCopy {
+    let also_in: Vec<String> = also_in.iter().map(|b| format!("/{b}")).collect();
+    let listed = files.iter().map(|path| CopyFile {
+        path: path.to_string(),
+        also_in: also_in.clone(),
+    });
+    FolderCopy {
+        files: Some(CopyFiles {
+            count: files.len() as u32,
+            listed: listed.collect(),
+        }),
+        ..copy
+    }
+}
+
+fn two_copies() -> Vec<FolderCopy> {
+    vec![copy("fix-timeout", &[1]), copy("settings-field", &[20])]
+}
+
+fn same_file() -> Vec<FolderCopy> {
+    let [a, b] = ["fix-timeout", "settings-field"];
+    vec![
+        changes(copy(a, &[1]), &["src/timeout.rs"], &[b]),
+        changes(copy(b, &[20]), &["src/timeout.rs"], &[a]),
+    ]
+}
+
+fn read_at(read_at: i64, copies: Vec<FolderCopy>) -> ProjectCopies {
+    ProjectCopies {
+        project_id: 1,
+        read_at,
+        copies,
+    }
+}
+
+fn hears(wb: &Entity<Workbench>, cx: &mut VisualTestContext, at: i64, copies: Vec<FolderCopy>) {
+    let event = Event::CopiesUpdated(read_at(at, copies));
+    incoming(wb, cx, Incoming::msg(ServerMsg::event(event)));
+    land_rows(wb, cx);
+}
+
+fn canvas(
+    nodes: Vec<Node>,
+    cx: &mut TestAppContext,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
+    cx.use_text_system(gpui_platform::headless().text_system());
+    cx.update(clerse_theme::fonts::register);
+    cx.update(crate::app::bind_keys);
+    let mut m = live_model();
+    let repo = Repo {
+        path: "/w".into(),
+        there: true,
+        not_linked: None,
+    };
+    let lists: Vec<ChatRepos> = (nodes.iter().filter(|n| n.parent_id.is_none()))
+        .map(|n| ChatRepos {
+            chat_id: n.id,
+            repos: vec![repo.clone()],
+        })
+        .collect();
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    m.on_response(&Call::RepoList { project_id: 1 }, Ok(json!(lists)));
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    wb.update(cx, |t, cx| {
+        t.glide = None;
+        t.camera_auto = false;
+        t.camera.zoom = 0.4;
+        t.camera.pan = point(200., 100.);
+        cx.notify();
+    });
+    land_rows(&wb, cx);
+    sent(&wb, cx);
+    (wb, cx)
+}
+
+fn drawn(cx: &mut VisualTestContext, name: &str) -> bool {
+    draw(cx);
+    cx.debug_bounds(sel(name.into())).is_some()
+}
+
+fn all_drawn(cx: &mut VisualTestContext, names: &[&str]) {
+    for name in names {
+        assert!(drawn(cx, name), "{name}");
+    }
+}
+
+fn lines_in(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) -> usize {
+    wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == win).unwrap();
+        let Body::Thread { items, .. } = &w.body else {
+            panic!("a chat");
+        };
+        let says = |it: &&Item| format!("{it:?}").contains("SameFile");
+        items.iter().filter(says).count()
+    })
+}
+
+#[gpui::test]
+fn two_chats_in_two_copies_each_name_their_own_and_the_list_has_both(cx: &mut TestAppContext) {
+    let (wb, cx) = canvas(two_chats(), cx);
+    hears(&wb, cx, 1, two_copies());
+    all_drawn(cx, &["copy-pill: fix-timeout", "copy-pill: settings-field"]);
+
+    click_on(cx, "copy-pill: fix-timeout");
+    all_drawn(
+        cx,
+        &[
+            "copies-of: w",
+            "copy-row: fix-timeout",
+            "copy-row: settings-field",
+            "copy-chat: this chat",
+            "copy-chat: Settings page",
+            "copy-fact: 3 commits ahead",
+        ],
+    );
+    let asks = Call::CopyList { project_id: 1 };
+    assert!(goes_out(&wb, cx).contains(&asks), "opening asks anew");
+
+    click_on(cx, "copy-chat: Settings page");
+    opened(cx);
+    assert!(!drawn(cx, POPUP), "a click on a chat closes the list");
+    assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(20));
+}
+
+#[gpui::test]
+fn the_same_file_in_two_copies_is_one_line_in_each_chat_once(cx: &mut TestAppContext) {
+    let (wb, cx) = canvas(two_chats(), cx);
+    hears(&wb, cx, 1, same_file());
+    all_drawn(cx, &[LINE, OTHER_LINE]);
+    for (chat, next) in [(1, 3), (20, 22)] {
+        assert_eq!(lines_in(&wb, cx, chat), 1);
+        let file = match chat {
+            1 => "/fix-timeout/src/timeout.rs",
+            _ => "/settings-field/src/timeout.rs",
+        };
+        for made in [
+            said(next, Some(next - 1), Role::User, "And now?"),
+            replied(next + 1, &[file]),
+        ] {
+            let event = Event::NodeCreated { node: made };
+            incoming(&wb, cx, Incoming::msg(ServerMsg::event(event)));
+        }
+    }
+    hears(&wb, cx, 2, same_file());
+    assert_eq!([1, 20].map(|chat| lines_in(&wb, cx, chat)), [1, 1]);
+    click_on(cx, "same-file-chat: Settings page");
+    assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(20));
+}
+
+#[gpui::test]
+fn without_copies_the_drawing_is_the_one_from_before_node_by_node(cx: &mut TestAppContext) {
+    let (wb, cx) = canvas(two_chats(), cx);
+    draw(cx);
+    let before = cx.scene();
+    hears(&wb, cx, 1, same_file());
+    assert_ne!(cx.scene(), before, "copies are seen");
+    hears(&wb, cx, 2, vec![]);
+    assert_eq!(cx.scene(), before);
+}
+
+#[gpui::test]
+fn after_a_reconnect_the_same_is_drawn(cx: &mut TestAppContext) {
+    let (wb, cx) = canvas(two_chats(), cx);
+    hears(&wb, cx, 900, same_file());
+    all_drawn(cx, &["copy-pill: fix-timeout", LINE]);
+    let asked = wb.update_in(cx, |t, w, cx| {
+        let mut asked = vec![];
+        t.with_live(w, cx, |l| {
+            l.model.on_disconnected("gone");
+            l.model.on_connected();
+            asked = l.model.open_project(1);
+            l.model
+                .on_response(&Call::NodeList { project_id: 1 }, Ok(json!(two_chats())));
+            let other_clock = json!(read_at(5, same_file()));
+            l.model
+                .on_response(&Call::CopyList { project_id: 1 }, Ok(other_clock));
+        });
+        asked
+    });
+    assert!(
+        asked.contains(&Call::CopyList { project_id: 1 }),
+        "{asked:?}"
+    );
+    land_rows(&wb, cx);
+    all_drawn(cx, &["copy-pill: fix-timeout", "copy-pill: settings-field"]);
+    assert_eq!([1, 20].map(|chat| lines_in(&wb, cx, chat)), [1, 1]);
+    hears(&wb, cx, 4, vec![]);
+    assert!(drawn(cx, PILL), "an older answer changes nothing");
+}
+
+#[gpui::test]
+fn a_chat_that_is_gone_says_so_in_the_list_and_leads_nowhere(cx: &mut TestAppContext) {
+    let (wb, cx) = canvas(two_chats(), cx);
+    let old = copy("old-names", &[99]);
+    hears(&wb, cx, 1, vec![copy("fix-timeout", &[1]), old]);
+    click_on(cx, "copy-pill: fix-timeout");
+    all_drawn(
+        cx,
+        &["copy-row: old-names", "copy-chat: a chat that is gone"],
+    );
+    click_on(cx, "copy-chat: a chat that is gone");
+    opened(cx);
+    assert!(drawn(cx, POPUP), "nothing to go to");
+}
