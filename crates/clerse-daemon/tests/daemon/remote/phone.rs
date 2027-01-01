@@ -1,5 +1,5 @@
 use super::*;
-use clerse_protocol::{EndReason, Node, NodeStatus, Role};
+use clerse_protocol::{EndReason, Node, NodeStatus, PermissionOutcome, Role};
 
 const SESSION: &str = "00000000-0000-4000-8000-000000000002";
 const FIRST: &str = "00000000-0000-4000-8000-000000000009";
@@ -95,6 +95,16 @@ impl Chat {
     async fn line(&mut self) -> Vec<Node> {
         let nodes = self.c.nodes(self.project).await;
         nodes.into_iter().skip(2).collect()
+    }
+
+    fn said_to_asks(&self) -> Vec<Value> {
+        let log = self.env.log();
+        let lines = log.lines().filter_map(|l| l.strip_prefix("stdin "));
+        let lines = lines.map(|l| serde_json::from_str::<Value>(l).unwrap());
+        lines
+            .filter(|v| v["type"] == "control_response")
+            .map(|v| v["response"].clone())
+            .collect()
     }
 
     fn interrupts(&self) -> usize {
@@ -293,4 +303,83 @@ async fn a_message_that_a_dying_process_leaves_is_told_and_brings_nothing_back()
     chat.c.wait_event(is_told).await;
     assert_eq!(said(&chat.line().await), [] as [(Role, &str); 0]);
     assert_eq!(spawns(&chat.env), 1);
+}
+
+#[tokio::test]
+async fn a_permission_answered_on_the_phone_goes_and_says_so_and_makes_no_rule() {
+    let rows = [typed(FIRST, "Hi"), typed(SECOND, "Make hello.txt")];
+    let mut chat = Chat::begun(&then(&from_the_phone()), &rows).await;
+    let ask = chat.c.control_request().await;
+    let resolved = |e: &Event| matches!(e, Event::PermissionResolved { .. });
+    let event = serde_json::to_value(chat.c.wait_event(resolved).await).unwrap();
+    assert_eq!(event["request_id"], ask.request_id);
+    assert_eq!(event["allowed"], false);
+    assert_eq!(event["reason"], "answered on your phone");
+    assert_eq!(event["outcome"], "unknown");
+    chat.c.finished(ask.node_id).await;
+
+    let nodes = chat.c.nodes(chat.project).await;
+    assert_eq!(perm_of(&nodes).outcome, PermissionOutcome::Unknown);
+    let late = json!({"request_id": ask.request_id, "decision": "allow_always"});
+    let late = chat.c.try_ask("permission.respond", late).await;
+    assert_eq!(late.unwrap_err().0, "not_found");
+    assert_eq!(
+        chat.c.call("inbox.list", json!({})).await["pending"],
+        json!([])
+    );
+    assert_eq!(chat.c.call("allow_rule.list", json!({})).await, json!([]));
+    assert_eq!(chat.said_to_asks(), [] as [Value; 0]);
+}
+
+impl Chat {
+    async fn connected_then(later: &[String]) -> (Self, i64) {
+        let first = [init_line(), assistant_text_line("ok"), result_line("ok")];
+        let mut chat = Self::with(&first, later, &works()).await;
+        let reply = chat.c.turn(chat.root, "hi").await;
+        chat.switched(true).await;
+        chat.hears("connected").await;
+        (chat, reply)
+    }
+}
+
+#[tokio::test]
+async fn a_permission_answered_here_is_answered_once_in_a_connected_chat() {
+    let lines = recorded();
+    let ours = lines.iter().rposition(|line| line["subtype"] == "init");
+    let over = lines.iter().rposition(|line| line["type"] == "result");
+    let lines = &lines[ours.unwrap()..=over.unwrap()];
+    let later: Vec<_> = lines.iter().map(Value::to_string).collect();
+    let (mut chat, reply) = Chat::connected_then(&later).await;
+    chat.c.start(reply, "Make hello2.txt").await.unwrap();
+    let ask = chat.c.control_request().await;
+    let allow = json!({"request_id": ask.request_id, "decision": "allow"});
+    chat.c.call("permission.respond", allow).await;
+    assert_eq!(chat.c.resolved().await, (true, "allowed".into()));
+    chat.c.finished(ask.node_id).await;
+
+    let nodes = chat.c.nodes(chat.project).await;
+    assert_eq!(perm_of(&nodes).outcome, PermissionOutcome::Allowed);
+    let said = chat.said_to_asks();
+    let [said] = &said[..] else {
+        panic!("one line: {said:?}");
+    };
+    assert_eq!(said["request_id"], "00000000-0000-4000-8000-000000000039");
+    assert_eq!(said["response"]["behavior"], "allow");
+    assert_eq!(chat.c.call("allow_rule.list", json!({})).await, json!([]));
+}
+
+#[tokio::test]
+async fn a_stop_in_a_connected_chat_is_no_answer_from_the_phone() {
+    let mut ask = line(ask_line("q"));
+    ask["request"]["tool_use_id"] = "t1".into();
+    let later = [init_line(), tool_use_line("t1"), ask.to_string()];
+    let (mut chat, reply) = Chat::connected_then(&later).await;
+    chat.c.start(reply, "go on").await.unwrap();
+    let ask = chat.c.control_request().await;
+    let stop = json!({"node_id": ask.node_id});
+    chat.c.call("turn.cancel", stop).await;
+    assert_eq!(chat.c.resolved().await, (false, "turn cancelled".into()));
+    chat.c.finished(ask.node_id).await;
+    let nodes = chat.c.nodes(chat.project).await;
+    assert_eq!(perm_of(&nodes).outcome, PermissionOutcome::Cancelled);
 }

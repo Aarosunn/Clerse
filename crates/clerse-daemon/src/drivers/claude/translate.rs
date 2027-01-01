@@ -73,7 +73,7 @@ pub(crate) struct Translator {
     tools_checked: bool,
     ask_context: bool,
     asks: HashMap<AskId, OpenAsk>,
-    yeses: HashMap<String, AskId>,
+    answered: HashMap<String, Answered>,
     asked: u64,
     commands: HashSet<String>,
     agent_calls: HashSet<String>,
@@ -93,6 +93,13 @@ pub(crate) struct OpenAsk {
     pub request_id: String,
     pub input: Value,
     agent: Option<String>,
+    stopped: bool,
+}
+
+struct Answered {
+    ask: AskId,
+    yes: bool,
+    stopped: bool,
 }
 
 impl Translator {
@@ -123,7 +130,7 @@ impl Translator {
             own_turn_may_be_late: self.own_turn_may_be_late,
             agent_calls: std::mem::take(&mut self.agent_calls),
             asks: std::mem::take(&mut self.asks),
-            yeses: std::mem::take(&mut self.yeses),
+            answered: std::mem::take(&mut self.answered),
             phone: std::mem::take(&mut self.phone),
             ..Default::default()
         };
@@ -241,10 +248,41 @@ impl Translator {
 
     pub(crate) fn close_ask(&mut self, ask: AskId, yes: bool) -> Option<OpenAsk> {
         let open = self.asks.remove(&ask)?;
-        if yes {
-            self.yeses.insert(open.request_id.clone(), ask);
-        }
+        let answered = Answered {
+            ask,
+            yes,
+            stopped: open.stopped,
+        };
+        self.answered.insert(open.request_id.clone(), answered);
         Some(open)
+    }
+
+    pub(crate) fn asks_are_stopped(&mut self) {
+        self.asks.values_mut().for_each(|ask| ask.stopped = true);
+        (self.answered.values_mut()).for_each(|answered| answered.stopped = true);
+    }
+
+    fn ask_gone(&mut self, request_id: &str, out: &mut Out) {
+        let open = (self.asks.iter()).find(|(_, open)| open.request_id == request_id);
+        let (ask, our_yes, stopped) = if let Some((&ask, open)) = open {
+            let stopped = open.stopped;
+            self.asks.remove(&ask);
+            (ask, None, stopped)
+        } else if let Some(answered) = self.answered.remove(request_id) {
+            (answered.ask, Some(answered.yes), answered.stopped)
+        } else {
+            return;
+        };
+        out.events.extend(match our_yes {
+            _ if self.phone.is_reached() && !stopped => Some(DriverEvent::PhoneAnswered(ask)),
+            None => Some(DriverEvent::AskGone(ask)),
+            Some(true) => Some(DriverEvent::YesNotSaid {
+                ask,
+                told_no: false,
+                why: NO_LONGER_ASKED.into(),
+            }),
+            Some(false) => None,
+        });
     }
 
     fn whose(&mut self, ev: CliEvent, out: &mut Out) -> Option<CliEvent> {
@@ -662,6 +700,7 @@ impl Translator {
                     request_id: a.request_id,
                     input: a.input.clone(),
                     agent: a.agent_id.clone(),
+                    stopped: false,
                 };
                 self.asks.insert(id, open);
                 out.events.push_back(DriverEvent::Ask(Ask {
@@ -690,19 +729,7 @@ impl Translator {
                     ask_rule: a.ask_rule,
                 }));
             }
-            CliEvent::AskGone { request_id } => {
-                let open = (self.asks.iter()).find(|(_, open)| open.request_id == request_id);
-                if let Some(ask) = open.map(|(ask, _)| *ask) {
-                    self.asks.remove(&ask);
-                    out.events.push_back(DriverEvent::AskGone(ask));
-                } else if let Some(ask) = self.yeses.remove(&request_id) {
-                    out.events.push_back(DriverEvent::YesNotSaid {
-                        ask,
-                        told_no: false,
-                        why: NO_LONGER_ASKED.into(),
-                    });
-                }
-            }
+            CliEvent::AskGone { request_id } => self.ask_gone(&request_id, out),
             CliEvent::OtherControl { request_id } => {
                 out.lines.push(lines::unsupported_line(&request_id));
             }
