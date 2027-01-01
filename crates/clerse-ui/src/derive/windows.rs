@@ -530,18 +530,18 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
                 }
             }
             Role::User => {
-                let unsent = n.content.text.is_empty() && !instead.is_empty();
+                let has_text = !n.content.text.is_empty();
+                let in_place = !instead.is_empty();
+                let unsent = n.status == NodeStatus::Draft && !has_text && in_place;
                 let by_chat = (n.content.written_by).filter(|by| by.writer == Writer::Chat);
-                if !n.content.text.is_empty() || unsent {
-                    let (blocks, files) = match unsent {
-                        true => (unsent_text(ctx, n), vec![]),
-                        false => (
-                            written_by_you(n.id, &n.content.text, ctx.untouched(n)),
-                            (n.content.attachments.iter())
-                                .filter(|a| has_chip(a, by_chat.is_some()))
-                                .cloned()
-                                .collect(),
-                        ),
+                let files: Vec<AttachmentRef> = (n.content.attachments.iter())
+                    .filter(|a| has_chip(a, by_chat.is_some()))
+                    .cloned()
+                    .collect();
+                if has_text || !files.is_empty() || in_place {
+                    let blocks = match unsent {
+                        true => unsent_text(ctx, n),
+                        false => written_by_you(n.id, &n.content.text, ctx.untouched(n)),
                     };
                     instead.push(ctx.groups.origin(n.id));
                     let (attempts, on) = counters(&std::mem::take(&mut instead));

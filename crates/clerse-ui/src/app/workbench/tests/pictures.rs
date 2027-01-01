@@ -291,3 +291,18 @@ fn copying_a_message_of_only_a_picture_leaves_the_clipboard(cx: &mut TestAppCont
     let says = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
     assert_eq!(says, "this message has no text to copy");
 }
+
+#[gpui::test]
+fn a_bubble_of_only_a_picture_has_the_same_room_above_and_below(cx: &mut TestAppContext) {
+    let mut asks = with_picture(node(1, None, Role::User), 7);
+    asks.content.text.clear();
+    let (_wb, cx) = open_with(vec![asks, node(2, Some(1), Role::Assistant)], cx);
+    let picture = cx.debug_bounds("sent-picture-7").unwrap();
+    let bubble = cx.debug_bounds("msg-1-0").unwrap();
+    let (above, below) = (
+        picture.top() - bubble.top(),
+        bubble.bottom() - picture.bottom(),
+    );
+    assert!(above > px(0.));
+    assert!((above - below).abs() < px(1.), "{above:?} {below:?}");
+}

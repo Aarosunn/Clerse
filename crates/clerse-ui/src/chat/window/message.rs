@@ -283,9 +283,10 @@ impl ThreadWindow {
                         true => md,
                         false => {
                             let pictures = self.pictures.as_ref();
+                            let words = (!blocks.is_empty()).then_some(md);
                             let texts = (self.sent_texts.get(&row_key), self.on_sent_text(row_key));
                             crate::chat::pictures::sent_files(
-                                files, pictures, texts, agent, drawn, md,
+                                files, pictures, texts, agent, drawn, words,
                             )
                             .into_any_element()
                         }
