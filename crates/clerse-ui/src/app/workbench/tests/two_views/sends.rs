@@ -17,12 +17,16 @@ fn failed(cx: &mut TestAppContext, by_agents: bool) -> (Entity<Workbench>, Cx<'_
 
 fn starts(wb: &Entity<Workbench>, cx: Cx, resend: Call, mut user: clerse_protocol::Node) {
     user.content.resend_of = Some(11);
+    started(wb, cx, &resend, user);
+}
+
+fn started(wb: &Entity<Workbench>, cx: Cx, call: &Call, user: clerse_protocol::Node) {
     let mut reply = said(user.id + 1, Some(user.id), Role::Assistant, "On it.");
     reply.status = NodeStatus::Streaming;
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         let started = json!({"user_node": user, "assistant_node": reply});
-        l.model.on_response(&resend, Ok(started));
+        l.model.on_response(call, Ok(started));
         l.dirty = true;
     });
     advance_chats(cx, 1.);
@@ -132,23 +136,116 @@ fn an_earlier_version_brought_back_shows_yours(cx: &mut TestAppContext) {
     at_the_end(&wb, cx);
 }
 
-#[gpui::test]
-fn a_queued_message_that_goes_out_shows_yours(cx: &mut TestAppContext) {
-    let (wb, cx) = with_views(cx);
-    own(&wb, cx, 11, "First");
-    works(&wb, cx, 12, NodeStatus::Streaming);
+fn queued(cx: &mut TestAppContext) -> (Entity<Workbench>, Cx<'_>) {
+    let (wb, cx) = long(cx, 30);
+    own(&wb, cx, 87, "First");
+    works(&wb, cx, 88, NodeStatus::Streaming);
+    look_at(cx, "agents");
     wb.update(cx, |t, cx| t.click_window(1, None, cx));
     wb.update_in(cx, |t, w, cx| t.on_submit("Then this".into(), w, cx));
     advance_chats(cx, 1.);
+    at_the_end(&wb, cx);
+    assert!(goes_out(&wb, cx).is_empty(), "it waits");
+    (wb, cx)
+}
+
+fn leaves_the_queue(wb: &Entity<Workbench>, cx: Cx) {
+    works(wb, cx, 88, NodeStatus::Done);
+    advance_chats(cx, 1.);
+    let calls = goes_out(wb, cx);
+    let [call @ Call::TurnSend { node_id: 88, .. }] = &calls[..] else {
+        panic!("{calls:?}");
+    };
+    started(wb, cx, call, said(89, Some(88), Role::User, "Then this"));
+}
+
+#[gpui::test]
+fn a_message_that_leaves_the_queue_by_itself_leaves_the_view(cx: &mut TestAppContext) {
+    let (wb, cx) = queued(cx);
     look_at(cx, "agents");
-    sent(&wb, cx);
-    works(&wb, cx, 12, NodeStatus::Done);
+    wheel_on(cx, "win-1", 300.);
+    advance_chats(cx, 1.);
+    let there = messages(cx, 90);
+    let name = &there[there.len() / 2];
+    let at = top(cx, name);
+    leaves_the_queue(&wb, cx);
+    shows(cx, "Agents");
+    stands(cx, name, at);
+}
+
+#[gpui::test]
+fn a_message_that_leaves_the_queue_is_followed_in_yours(cx: &mut TestAppContext) {
+    let (wb, cx) = queued(cx);
+    leaves_the_queue(&wb, cx);
+    at_the_end(&wb, cx);
+    assert!(is_there(cx, "msg-1-88"), "it is in sight");
+}
+
+#[gpui::test]
+fn a_message_kept_for_a_folder_that_goes_out_later_leaves_the_view(cx: &mut TestAppContext) {
+    let (wb, cx) = with_views(cx);
+    wb.update(cx, |t, cx| t.click_window(1, None, cx));
+    wb.update_in(cx, |t, w, cx| t.on_submit("Go".into(), w, cx));
+    let calls = goes_out(&wb, cx);
+    let [call @ Call::TurnSend { node_id: 10, .. }] = &calls[..] else {
+        panic!("{calls:?}");
+    };
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let why = clerse_protocol::RpcError::folder_question(
+            clerse_protocol::Driver::Claude,
+            "/w",
+            "ask",
+        );
+        l.model.on_response(call, Err(why));
+        l.dirty = true;
+    });
+    advance_chats(cx, 1.);
+    look_at(cx, "agents");
+    goes_out(&wb, cx);
+    let answer = clerse_protocol::FolderAnswered {
+        project_id: 1,
+        path: Some("/w".into()),
+        driver: clerse_protocol::Driver::Claude,
+        answer: clerse_protocol::FolderChoice::Yes,
+    };
+    tell(&wb, cx, Event::FolderAnswered(answer));
     advance_chats(cx, 1.);
     let calls = goes_out(&wb, cx);
     assert!(
-        matches!(calls[..], [Call::TurnSend { node_id: 12, .. }]),
+        calls
+            .iter()
+            .any(|c| matches!(c, Call::TurnSend { node_id: 10, .. })),
         "{calls:?}"
     );
+    shows(cx, "Agents");
+}
+
+#[gpui::test]
+fn an_answer_to_a_question_left_open_shows_yours(cx: &mut TestAppContext) {
+    let (wb, cx) = with_views(cx);
+    let mut node = said(10, Some(9), Role::Assistant, "Which one?");
+    let options = json!([{"label": "This"}, {"label": "That"}]);
+    node.content.tools = vec![clerse_protocol::ToolCall {
+        id: "q".into(),
+        name: "question".into(),
+        kind: clerse_protocol::ToolKind::Question,
+        input: json!({"questions": [{"question": "Which?", "options": options}]}),
+        result: Some(String::new()),
+        ..Default::default()
+    }];
+    tell(&wb, cx, Event::NodeUpdated { node });
+    advance_chats(cx, 1.);
+    look_at(cx, "agents");
+    sent(&wb, cx);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let calls = l.model.answer_question(10, 0);
+            assert_eq!(calls.len(), 1);
+            l.send_all(calls);
+        });
+    });
+    advance_chats(cx, 1.);
     at_the_end(&wb, cx);
 }
 
