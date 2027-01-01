@@ -484,3 +484,32 @@ fn the_view_outlives_a_reconnect_but_not_its_messages(cx: &mut TestAppContext) {
     advance_chats(cx, 1.);
     shows(cx, "Yours");
 }
+
+#[gpui::test]
+fn a_message_one_edits_stays_in_every_view(cx: &mut TestAppContext) {
+    let (wb, cx) = with_views(cx);
+    wb.update_in(cx, |t, w, cx| t.start_msg_edit(1, 8, w, cx));
+    advance_chats(cx, 0.5);
+    let typing =
+        |wb: &Entity<Workbench>, cx: Cx| wb.update_in(cx, |t, w, cx| t.msg_edit_focused(w, cx));
+    assert!(typing(&wb, cx));
+    look_at(cx, "agents");
+    assert!(!is_there(cx, "msg-1-0"));
+    assert!(typing(&wb, cx), "the keys stay in it");
+    cx.simulate_input(" And then");
+    let text = wb.read_with(cx, |t, cx| {
+        let edit = t.msg_edit.as_ref().expect("still open");
+        edit.editor.read(cx).text().to_string()
+    });
+    assert!(text.contains("And then"), "{text}");
+}
+
+#[gpui::test]
+fn the_switch_and_the_plan_do_not_lie_on_each_other(cx: &mut TestAppContext) {
+    let (wb, cx) = with_views(cx);
+    super::items::add_plan(&wb, cx);
+    look_at(cx, "everything");
+    let [switch, plan] = ["talk-views-1", "plan-float"].map(|n| cx.debug_bounds(sel(n.into())));
+    let (switch, plan) = (switch.unwrap(), plan.expect("the plan floats"));
+    assert!(!switch.intersects(&plan), "{switch:?} {plan:?}");
+}
