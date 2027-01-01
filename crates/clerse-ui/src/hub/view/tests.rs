@@ -4,6 +4,8 @@ use crate::hub::live::KeyBtn;
 use clerse_protocol::FolderChoice;
 use gpui::{Modifiers, TestAppContext, px, size};
 
+mod agents;
+
 #[gpui::test]
 fn the_sidebar_gives_way_as_the_window_narrows(cx: &mut TestAppContext) {
     let scene = menu_fixtures::load("hub-list").unwrap();
