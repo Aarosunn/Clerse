@@ -11,13 +11,18 @@ use clerse_protocol::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsStr;
+use std::fmt::Display;
 use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
+use std::process::Output;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, timeout_at};
+
+mod merge;
+pub(crate) use merge::{diff, merge};
 
 const GIT_LIMIT: Duration = Duration::from_secs(3);
 const COPIES_AT_ONCE: usize = 4;
@@ -40,6 +45,10 @@ pub(crate) async fn after_reply(app: &Arc<App>, own: ProjectId, folder: &Path, w
             return;
         }
     };
+    tell(app, projects).await;
+}
+
+async fn tell(app: &Arc<App>, projects: Vec<ProjectId>) {
     for project in projects {
         let mut last = app.copies_read.lock().await;
         match read(app, project, &mut last).await {
@@ -74,12 +83,20 @@ async fn concerned(
     if copied.is_empty() && !is_one_gone {
         return Ok(vec![]);
     }
+    projects_on(app, |project, common| {
+        copied.contains(common) || is_one_gone && project == own
+    })
+    .await
+}
+
+async fn projects_on(
+    app: &App,
+    is_concerned: impl Fn(ProjectId, &PathBuf) -> bool,
+) -> Result<Vec<ProjectId>, RpcError> {
     let mut concerned = vec![];
     for project in app.store.list_projects().map_err(internal)? {
         let repos = repos_of(app, &project).await?;
-        let is_concerned =
-            |common: &PathBuf| copied.contains(common) || is_one_gone && project.id == own;
-        if repos.keys().any(is_concerned) {
+        if repos.keys().any(|common| is_concerned(project.id, common)) {
             concerned.push(project.id);
         }
     }
@@ -323,15 +340,36 @@ impl Git {
         }
     }
 
-    async fn says(&self, args: &[&str]) -> Option<Vec<u8>> {
+    async fn output(&self, args: &[&str]) -> Result<Output, RpcError> {
         let said = git::git(&self.root).args(args).output();
-        let said = timeout_at(self.until, said).await.ok()?.ok()?;
-        said.status.success().then_some(said.stdout)
+        match timeout_at(self.until, said).await {
+            Ok(said) => said.map_err(|e| git_failed(args[0], &e)),
+            Err(_) => Err(git_failed(args[0], &"no answer in time")),
+        }
     }
 
-    async fn says_word(&self, args: &[&str]) -> Option<String> {
-        let said = String::from_utf8(self.says(args).await?).ok()?;
-        Some(said.trim().to_owned())
+    async fn answer(&self, args: &[&str]) -> Result<Vec<u8>, RpcError> {
+        let said = self.output(args).await?;
+        match said.status.success() {
+            true => Ok(said.stdout),
+            false => Err(git_failed(args[0], &git::why(&said))),
+        }
+    }
+
+    async fn word(&self, args: &[&str]) -> Result<String, RpcError> {
+        let said = String::from_utf8(self.answer(args).await?);
+        let said = said.map_err(|e| git_failed(args[0], &e))?;
+        Ok(said.trim().to_owned())
+    }
+
+    async fn has(&self, line: &str, commit: &str) -> Result<bool, RpcError> {
+        let args = ["merge-base", "--is-ancestor", commit, line];
+        let said = self.output(&args).await?;
+        match said.status.code() {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(git_failed(args[0], &git::why(&said))),
+        }
     }
 
     async fn trees(&self) -> Result<Vec<Tree>, RpcError> {
@@ -358,9 +396,14 @@ impl Git {
     async fn differs(&self, from: &str, to: &str) -> Option<BTreeSet<String>> {
         let names = ["diff-tree", "-r", "-z", "--name-only", "--no-renames"];
         let no_programs = ["--no-ext-diff", "--no-textconv", from, to];
-        let said = self.says(&[&names[..], &no_programs].concat()).await?;
+        let said = self.answer(&[&names[..], &no_programs].concat()).await;
+        let said = said.ok()?;
         Some(names_in(said.split(|b| *b == 0)))
     }
+}
+
+fn git_failed(command: &str, why: &dyn Display) -> RpcError {
+    internal(format!("git {command}: {why}"))
 }
 
 fn names_in<'a>(names: impl Iterator<Item = &'a [u8]>) -> BTreeSet<String> {
@@ -415,6 +458,7 @@ struct Changes {
 }
 
 struct Listed {
+    common: PathBuf,
     root: PathBuf,
     main: Tree,
     copies: Vec<Copy>,
@@ -447,16 +491,20 @@ async fn listed(app: &App, common: PathBuf, root: PathBuf) -> Result<Option<List
             chats: BTreeMap::new(),
         });
     }
-    Ok(Some(Listed { root, main, copies }))
+    Ok(Some(Listed {
+        common,
+        root,
+        main,
+        copies,
+    }))
 }
 
-async fn read(
-    app: &Arc<App>,
-    project_id: ProjectId,
-    last: &mut i64,
-) -> Result<ProjectCopies, RpcError> {
-    *last = now_ms().max(*last + 1);
-    let read_at = *last;
+struct Known {
+    repos: Vec<Listed>,
+    first_failed: Option<RpcError>,
+}
+
+async fn known(app: &Arc<App>, project_id: ProjectId) -> Result<Known, RpcError> {
     let project = app.store.get_project(project_id).map_err(internal)?;
     let project = project.ok_or_else(|| not_found(format!("no project {project_id}")))?;
     let (mut all, mut first_failed) = (vec![], None);
@@ -469,12 +517,26 @@ async fn read(
             }
         }
     }
-    if let Some(failed) = first_failed.filter(|_| all.is_empty()) {
+    let silent = add_chats(app, &mut all).await?;
+    Ok(Known {
+        repos: all,
+        first_failed: first_failed.or(silent),
+    })
+}
+
+async fn read(
+    app: &Arc<App>,
+    project_id: ProjectId,
+    last: &mut i64,
+) -> Result<ProjectCopies, RpcError> {
+    *last = now_ms().max(*last + 1);
+    let read_at = *last;
+    let known = known(app, project_id).await?;
+    if let Some(failed) = known.first_failed.filter(|_| known.repos.is_empty()) {
         return Err(failed);
     }
-    add_chats(app, &mut all).await?;
     let mut copies = vec![];
-    for repo in all {
+    for repo in known.repos {
         copies.extend(with_files(repo).await);
     }
     Ok(ProjectCopies {
@@ -507,12 +569,12 @@ fn work(app: &App, names: &[String]) -> DbResult<Vec<Work>> {
     Ok(all)
 }
 
-async fn add_chats(app: &Arc<App>, repos: &mut [Listed]) -> Result<(), RpcError> {
+async fn add_chats(app: &Arc<App>, repos: &mut [Listed]) -> Result<Option<RpcError>, RpcError> {
     let copies = repos.iter().flat_map(|repo| &repo.copies);
     let name = |copy: &Copy| Some(copy.tree.path.file_name()?.to_string_lossy().into_owned());
     let names: Vec<String> = copies.filter_map(name).collect();
     if names.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let app_c = app.clone();
     let work = spawn_blocking(move || work(&app_c, &names)).await;
@@ -531,10 +593,13 @@ async fn add_chats(app: &Arc<App>, repos: &mut [Listed]) -> Result<(), RpcError>
             (folder, look)
         })
         .collect();
+    let mut first_silent = None;
     for (folder, look) in looks {
         let Some(work) = answered(look).await else {
             let folder = folder.display();
-            eprintln!("clerse-daemon: {folder} does not answer: who worked there is left out");
+            let why = format!("{folder} does not answer: who worked there is left out");
+            eprintln!("clerse-daemon: {why}");
+            first_silent.get_or_insert_with(|| internal(why));
             continue;
         };
         for (chat, dirs) in work {
@@ -549,7 +614,7 @@ async fn add_chats(app: &Arc<App>, repos: &mut [Listed]) -> Result<(), RpcError>
             }
         }
     }
-    Ok(())
+    Ok(first_silent)
 }
 
 fn copy_with<'a>(repos: &'a mut [Listed], dir: &Path) -> Option<&'a mut Copy> {
@@ -575,7 +640,7 @@ async fn seen(root: PathBuf, base: Option<String>, tree: Tree, is_there: bool) -
     let mut seen = Seen::default();
     if let Some((base, head)) = &commits {
         let count = ["rev-list", "--count", &format!("{base}..{head}")];
-        seen.ahead = git.says_word(&count).await.and_then(|n| n.parse().ok());
+        seen.ahead = git.word(&count).await.ok().and_then(|n| n.parse().ok());
     }
     if !is_there {
         return seen;
@@ -589,7 +654,7 @@ async fn seen(root: PathBuf, base: Option<String>, tree: Tree, is_there: bool) -
 }
 
 async fn changes(git: &Git, base: &str, head: &str, status: &[u8]) -> Option<Changes> {
-    let fork = git.says_word(&["merge-base", base, head]).await?;
+    let fork = git.word(&["merge-base", base, head]).await.ok()?;
     let mut own = git.differs(&fork, head).await?;
     own.extend(files_in(status));
     Some(Changes {
@@ -599,7 +664,9 @@ async fn changes(git: &Git, base: &str, head: &str, status: &[u8]) -> Option<Cha
 }
 
 async fn with_files(repo: Listed) -> Vec<FolderCopy> {
-    let Listed { root, main, copies } = repo;
+    let Listed {
+        root, main, copies, ..
+    } = repo;
     let is_worked_in = |copy: &Copy| !copy.chats.is_empty();
     let copies: Vec<Copy> = copies.into_iter().filter(is_worked_in).collect();
     if copies.is_empty() {

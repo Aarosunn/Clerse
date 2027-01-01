@@ -2831,6 +2831,51 @@ fn the_copies_of_a_folder_go_over_the_wire_and_what_is_not_known_is_left_out() {
 }
 
 #[test]
+fn the_diff_of_a_copy_and_its_merge_go_over_the_wire() {
+    let (project_id, path) = (2, "/copy".to_owned());
+    let of = json!({"project_id": 2, "path": "/copy"});
+    let seen = json!({"project_id": 2, "path": "/copy", "head": "c0ffee"});
+    let calls = [
+        (
+            json!({"id": 1, "method": "copy.diff", "params": of}),
+            Call::CopyDiff {
+                project_id,
+                path: path.clone(),
+            },
+        ),
+        (
+            json!({"id": 1, "method": "copy.merge", "params": seen}),
+            Call::CopyMerge {
+                project_id,
+                path,
+                head: "c0ffee".into(),
+            },
+        ),
+    ];
+    for (wire, call) in calls {
+        let req = parse(wire.clone());
+        assert_eq!(req.call, call);
+        assert_eq!(serde_json::to_value(&req).unwrap(), wire);
+    }
+    let files = json!([{"path": "a.rs", "change": "added"}]);
+    let not_known = json!({"head": "c0ffee", "files": files, "count": 1, "ignored": [".env"]});
+    let mut known = not_known.clone();
+    known["uncommitted"] = json!(false);
+    for (wire, uncommitted) in [(not_known, None), (known, Some(false))] {
+        let diff: CopyDiff = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(diff.uncommitted, uncommitted);
+        assert_eq!(serde_json::to_value(&diff).unwrap(), wire);
+    }
+    let gone = json!({"commit": "c0ffee"});
+    let stays = json!({"commit": "c0ffee", "kept": "it is locked"});
+    for (wire, kept) in [(gone, None), (stays, Some("it is locked".to_owned()))] {
+        let merged: CopyMerged = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(merged.kept, kept);
+        assert_eq!(serde_json::to_value(&merged).unwrap(), wire);
+    }
+}
+
+#[test]
 fn remote_control_goes_over_the_wire_and_a_newer_state_is_read_as_unknown() {
     let on = json!({"id": 1, "method": "chat.remote_control",
         "params": {"node_id": 7, "enabled": true}});

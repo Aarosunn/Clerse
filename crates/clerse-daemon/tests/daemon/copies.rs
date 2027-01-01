@@ -3,6 +3,7 @@ use crate::harness::*;
 use crate::spawned::{HOLD, Mcp, calls, ended, spawn_line};
 use clerse_protocol::Event;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -636,4 +637,734 @@ async fn ahead_counts_from_what_the_main_folder_has_checked_out() {
     assert_eq!(copy["ahead"], 1);
     let files = json!({"count": 1, "listed": [{"path": "d.rs"}]});
     assert_eq!(copy["files"], files);
+}
+
+struct Finished {
+    copies: Copies,
+    c: Client,
+    pid: i64,
+    one: PathBuf,
+}
+
+impl Finished {
+    async fn new(extra: &str) -> Finished {
+        let copies = Copies::held(&["one"], extra).await;
+        for (key, value) in [("user.name", "t"), ("user.email", "t@example.invalid")] {
+            git(&copies.repo, &["config", key, value]);
+        }
+        let one = copies.at("one");
+        commit(&one, "a.rs", "of one\n");
+        commit(&one, "c.rs", "new\n");
+        let mut c = copies.env.client().await;
+        let (pid, _) = c.setup(&copies.repo).await;
+        copies.edits(&mut c, pid, &one.join("a.rs")).await;
+        told(&mut c).await;
+        Finished {
+            copies,
+            c,
+            pid,
+            one,
+        }
+    }
+
+    async fn diff(&mut self) -> Value {
+        let of = json!({"project_id": self.pid, "path": self.one});
+        self.c.ask("copy.diff", of).await
+    }
+
+    async fn merge(&mut self, head: &str) -> Result<Value, (String, String)> {
+        merge(&mut self.c, self.pid, &self.one, head).await
+    }
+
+    fn state(&self) -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut state = BTreeMap::new();
+        for folder in [&self.copies.repo, &self.one] {
+            add_state(folder, &mut state);
+        }
+        state
+    }
+
+    async fn is_refused(&mut self, path: &Path, head: &str, why: (&str, &str), case: &str) {
+        let before = self.state();
+        let (code, says) = merge(&mut self.c, self.pid, path, head).await.unwrap_err();
+        assert_eq!(code, why.0, "{case}: {says}");
+        assert!(says.contains(why.1), "{case}: {says}");
+        assert!(self.state() == before, "{case}: something was changed");
+    }
+}
+
+async fn merge(
+    c: &mut Client,
+    project: i64,
+    path: &Path,
+    head: &str,
+) -> Result<Value, (String, String)> {
+    let of = json!({"project_id": project, "path": path, "head": head});
+    c.try_ask("copy.merge", of).await
+}
+
+fn add_state(at: &Path, state: &mut BTreeMap<PathBuf, Vec<u8>>) {
+    let Ok(entries) = std::fs::read_dir(at) else {
+        return;
+    };
+    for entry in entries {
+        let path = entry.unwrap().path();
+        if path.ends_with(".git/objects") {
+            continue;
+        }
+        let is_folder = path.is_dir();
+        let holds = if is_folder {
+            vec![]
+        } else {
+            std::fs::read(&path).unwrap()
+        };
+        state.insert(path.clone(), holds);
+        if is_folder {
+            add_state(&path, state);
+        }
+    }
+}
+
+fn read(folder: &Path, file: &str) -> String {
+    std::fs::read_to_string(folder.join(file)).unwrap()
+}
+
+fn install(repo: &Path, hook: &str, marks: &str) {
+    let hook = repo.join(".git/hooks").join(hook);
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, format!("#!/bin/sh\n{marks}\n")).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[tokio::test]
+async fn a_copy_is_shown_as_a_diff() {
+    let mut f = Finished::new("").await;
+    commit(&f.copies.repo, "d.rs", "main's own\n");
+    write(&f.copies.repo, ".git/info/exclude", ".env\ntarget/\n");
+    std::fs::write(f.one.join("bin"), b"\0\x01").unwrap();
+    std::fs::remove_file(f.one.join("b.rs")).unwrap();
+    git(&f.one, &["add", "."]);
+    git(&f.one, &["commit", "-q", "-m", "more"]);
+    let files = json!([
+        {"path": "a.rs", "hunks": [{"old_start": 1, "new_start": 1, "lines": ["-one", "+of one"]}]},
+        {"path": "b.rs", "change": "deleted",
+            "hunks": [{"old_start": 1, "new_start": 0, "lines": ["-one"]}]},
+        {"path": "bin", "change": "added", "cut": {"kind": "unreadable"}},
+        {"path": "c.rs", "change": "added",
+            "hunks": [{"old_start": 0, "new_start": 1, "lines": ["+new"]}]},
+    ]);
+    let clean = json!({"head": head(&f.one), "files": files, "count": 4,
+        "uncommitted": false, "ignored": []});
+    assert_eq!(f.diff().await, clean);
+
+    write(&f.one, "later.rs", "not committed\n");
+    write(&f.one, ".env", "secret\n");
+    std::fs::create_dir(f.one.join("target")).unwrap();
+    write(&f.one, "target/out", "built\n");
+    let more = json!({"uncommitted": true, "ignored": [".env", "target/"]});
+    assert_eq!(f.diff().await, with(&clean, &more));
+}
+
+#[tokio::test]
+async fn a_file_that_became_a_link_keeps_the_next_files_diff_its_own() {
+    let mut f = Finished::new("").await;
+    std::fs::remove_file(f.one.join("b.rs")).unwrap();
+    std::os::unix::fs::symlink("a.rs", f.one.join("b.rs")).unwrap();
+    git(&f.one, &["commit", "-qam", "link"]);
+    let files = f.diff().await["files"].clone();
+    let lines = |at: usize| -> Vec<Value> {
+        let hunks = files[at]["hunks"].as_array().unwrap().iter();
+        hunks.map(|hunk| hunk["lines"].clone()).collect()
+    };
+    assert_eq!(lines(1), [json!(["-one"]), json!(["+a.rs"])]);
+    assert_eq!(lines(2), [json!(["+new"])]);
+}
+
+#[tokio::test]
+async fn a_big_diff_is_cut() {
+    let mut f = Finished::new("").await;
+    write(&f.copies.repo, ".git/info/exclude", "*.log\n");
+    for n in 0..205 {
+        write(&f.one, &format!("n{n:03}"), "new\n");
+        write(&f.one, &format!("n{n:03}.log"), "ignored\n");
+    }
+    commit(&f.one, "b.rs", &"a longer line\n".repeat(7000));
+    let diff = f.diff().await;
+    assert_eq!(diff["count"], 3 + 205);
+    assert_eq!(diff["ignored"].as_array().unwrap().len(), 200);
+    let files = diff["files"].as_array().unwrap();
+    assert_eq!(files.len(), 200);
+    let size = json!({"added": 7000, "removed": 1, "places": 1});
+    let cut = json!({"kind": "first_part", "size": size, "kept": false});
+    assert_eq!(files[1]["cut"], cut);
+    assert_eq!(files[0].get("cut"), None);
+    assert_eq!(files[199]["path"], "n196");
+    assert_eq!(files[199]["hunks"][0]["lines"], json!(["+new"]));
+
+    commit(&f.one, "b.rs", &"a longer line\n".repeat(700_000));
+    let diff = f.diff().await;
+    let unreadable = json!({"kind": "unreadable"});
+    let cuts = [0, 1, 2].map(|at: usize| diff["files"][at]["cut"].clone());
+    assert_eq!(cuts, [json!(null), unreadable.clone(), unreadable]);
+    assert_eq!(diff["count"], 3 + 205);
+}
+
+#[tokio::test]
+async fn a_merged_copy_is_gone_and_its_branch_stays() {
+    let mut f = Finished::new("").await;
+    let repo = f.copies.repo.clone();
+    commit(&repo, "d.rs", "main's own\n");
+    write(&repo, "b.rs", "not committed\n");
+    write(&repo, ".git/info/exclude", "target\n");
+    write(&f.one, "target", "built\n");
+    git(&repo, &["config", "branch.main.mergeOptions", "--squash"]);
+    git(&repo, &["config", "merge.verifySignatures", "true"]);
+    let (mains, ones) = (head(&repo), head(&f.one));
+    let seen = f.diff().await["head"].as_str().unwrap().to_owned();
+    assert_eq!(seen, ones);
+    let merged = f.merge(&seen).await.unwrap();
+    assert_eq!(merged, json!({"commit": head(&repo)}));
+    let files = ["a.rs", "b.rs", "c.rs", "d.rs"].map(|file| read(&repo, file));
+    assert_eq!(
+        files,
+        ["of one\n", "not committed\n", "new\n", "main's own\n"]
+    );
+    assert_eq!(git(&repo, &["status", "--porcelain"]), "M b.rs");
+    let parents = git(&repo, &["log", "-1", "--format=%P|%s"]);
+    assert_eq!(parents, format!("{mains} {ones}|Merge branch 'one'"));
+    assert_eq!(git(&repo, &["symbolic-ref", "HEAD"]), "refs/heads/main");
+    assert_eq!(git(&repo, &["rev-parse", "one"]), ones);
+    assert!(!f.one.exists());
+    let trees = git(&repo, &["worktree", "list", "--porcelain"]);
+    assert_eq!(trees.matches("worktree ").count(), 1, "{trees}");
+    assert_eq!(told(&mut f.c).await["copies"], json!([]));
+}
+
+#[tokio::test]
+async fn a_commit_after_the_diff_is_refused() {
+    let mut f = Finished::new("").await;
+    let seen = f.diff().await["head"].as_str().unwrap().to_owned();
+    commit(&f.one, "later.rs", "new\n");
+    let one = f.one.clone();
+    let why = ("conflict", "newer commit");
+    f.is_refused(&one, &seen, why, "a commit").await;
+    let seen = f.diff().await["head"].as_str().unwrap().to_owned();
+    f.merge(&seen).await.unwrap();
+    assert_eq!(read(&f.copies.repo, "later.rs"), "new\n");
+}
+
+#[tokio::test]
+async fn a_conflict_leaves_both_sides() {
+    let mut f = Finished::new("").await;
+    commit(&f.copies.repo, "a.rs", "main's\n");
+    let one = f.one.clone();
+    let why = ("bad_request", "both sides changed a.rs");
+    f.is_refused(&one, &head(&one), why, "a conflict").await;
+}
+
+type Prepare = fn(&Path, &Path);
+
+#[tokio::test]
+async fn a_refused_merge_changes_nothing() {
+    let cases: [(&str, Prepare, &str); 10] = [
+        (
+            "changed",
+            |_, one| write(one, "b.rs", "x\n"),
+            "not committed: b.rs",
+        ),
+        (
+            "new-file",
+            |_, one| write(one, "e.rs", "x\n"),
+            "not committed: e.rs",
+        ),
+        (
+            "assumed-unchanged",
+            |_, one| {
+                git(one, &["update-index", "--assume-unchanged", "b.rs"]);
+                write(one, "b.rs", "x\n");
+            },
+            "told not to look at b.rs",
+        ),
+        (
+            "skipped",
+            |_, one| {
+                git(one, &["update-index", "--skip-worktree", "b.rs"]);
+                write(one, "b.rs", "x\n");
+            },
+            "told not to look at b.rs",
+        ),
+        (
+            "locked",
+            |repo, one| _ = git(repo, &["worktree", "lock", one.to_str().unwrap()]),
+            "locked",
+        ),
+        (
+            "gone",
+            |_, one| std::fs::remove_dir_all(one).unwrap(),
+            "not there any more",
+        ),
+        (
+            "detached",
+            |_, one| _ = git(one, &["checkout", "-q", "--detach"]),
+            "no branch",
+        ),
+        (
+            "merging",
+            |_, one| assert!(!try_git(one, &["merge", "main"]).status.success()),
+            "a merge has begun in",
+        ),
+        (
+            "rebasing",
+            |_, one| assert!(!try_git(one, &["rebase", "main"]).status.success()),
+            "a rebase has begun in",
+        ),
+        (
+            "one-inside",
+            |repo, one| {
+                write(repo, ".git/info/exclude", "inner\n");
+                add_copy(repo, &one.join("inner"), "inner");
+            },
+            "another copy stands in it",
+        ),
+    ];
+    let mut f = Finished::new("").await;
+    let repo = f.copies.repo.clone();
+    for (case, ..) in cases {
+        add_copy(&repo, &f.copies.at(case), case);
+        commit(&f.copies.at(case), "a.rs", "of the copy\n");
+    }
+    commit(&repo, "a.rs", "main's\n");
+    for (case, prepare, says) in cases {
+        let copy = f.copies.at(case);
+        prepare(&repo, &copy);
+        let seen = match case {
+            "gone" => git(&repo, &["rev-parse", case]),
+            _ => head(&copy),
+        };
+        (f.copies.edits(&mut f.c, f.pid, &copy.join("a.rs"))).await;
+        f.one.clone_from(&copy);
+        let why = ("bad_request", says);
+        f.is_refused(&copy, &seen, why, case).await;
+    }
+}
+
+#[tokio::test]
+async fn a_main_folder_that_cannot_take_the_merge_stays_as_it_is() {
+    let cases: [(&str, Prepare, &str); 8] = [
+        (
+            "main changed",
+            |repo, _| write(repo, "a.rs", "x\n"),
+            "would overwrite a.rs, not committed in MAIN",
+        ),
+        (
+            "main new",
+            |repo, _| write(repo, "c.rs", "x\n"),
+            "would overwrite c.rs, not committed in MAIN",
+        ),
+        (
+            "main ignored",
+            |repo, one| {
+                write(repo, ".git/info/exclude", ".env\n");
+                write(repo, ".env", "secret\n");
+                write(one, ".env", "theirs\n");
+                git(one, &["add", "-f", ".env"]);
+                git(one, &["commit", "-q", "-m", "env"]);
+            },
+            "would overwrite .env, not committed in MAIN",
+        ),
+        (
+            "main in the way of a folder",
+            |repo, one| {
+                std::fs::create_dir(one.join("dir")).unwrap();
+                commit(one, "dir/e.rs", "new\n");
+                write(repo, "dir", "a file\n");
+            },
+            "would overwrite dir, not committed in MAIN",
+        ),
+        (
+            "main merging",
+            |repo, _| {
+                git(repo, &["branch", "other"]);
+                commit(repo, "b.rs", "main's\n");
+                git(repo, &["checkout", "-q", "other"]);
+                commit(repo, "b.rs", "other's\n");
+                assert!(!try_git(repo, &["merge", "main"]).status.success());
+            },
+            "a merge has begun in MAIN",
+        ),
+        (
+            "main rebasing",
+            |repo, _| {
+                git(repo, &["branch", "other"]);
+                commit(repo, "b.rs", "main's\n");
+                git(repo, &["checkout", "-q", "other"]);
+                commit(repo, "b.rs", "other's\n");
+                assert!(!try_git(repo, &["rebase", "main"]).status.success());
+            },
+            "a rebase has begun in MAIN",
+        ),
+        (
+            "main detached",
+            |repo, _| _ = git(repo, &["checkout", "-q", "--detach"]),
+            "no branch is checked out in MAIN",
+        ),
+        (
+            "nobody's name",
+            |repo, _| _ = git(repo, &["config", "user.name", ""]),
+            "git commit-tree",
+        ),
+    ];
+    for (case, prepare, says) in cases {
+        let mut f = Finished::new("").await;
+        let (repo, one) = (f.copies.repo.clone(), f.one.clone());
+        prepare(&repo, &one);
+        let says = says.replace("MAIN", repo.to_str().unwrap());
+        let why = ("bad_request", says.as_str());
+        f.is_refused(&one, &head(&one), why, case).await;
+    }
+}
+
+#[tokio::test]
+async fn what_is_no_copy_of_the_project_is_not_merged() {
+    let mut f = Finished::new("").await;
+    let (repo, one, users) = (f.copies.repo.clone(), f.one.clone(), f.copies.at("users"));
+    add_copy(&repo, &users, "users");
+    let not_one = ("not_found", "no copy");
+    f.is_refused(&users, &head(&users), not_one, "nobody's")
+        .await;
+    f.is_refused(&one.join("x"), &head(&one), not_one, "nowhere")
+        .await;
+    let main = ("bad_request", "is the folder itself");
+    f.is_refused(&repo, &head(&repo), main, "main").await;
+    f.pid = 999;
+    let unknown = ("not_found", "no project 999");
+    f.is_refused(&one, &head(&one), unknown, "project").await;
+}
+
+#[tokio::test]
+async fn a_copy_where_somebody_still_works_is_not_merged() {
+    let one = "cd ../one && make";
+    let bash = |more: Value| call("t1", "Bash", &with(&json!({"command": one}), &more));
+    let begun = |tool: &str, kind: &str| {
+        json!({"type": "system", "subtype": "task_started", "task_id": "x", "tool_use_id": tool,
+            "description": "d", "is_backgrounded": true, "task_type": kind})
+        .to_string()
+    };
+    let edit = json!({"file_path": "../one/a.rs", "old_string": "a", "new_string": "b"});
+    let edited = json!({"type": "tool_result", "tool_use_id": "e", "content": "ok"});
+    let edited =
+        json!({"type": "user", "parent_tool_use_id": "t1", "message": {"content": [edited]}});
+    let command = vec![
+        bash(json!({"run_in_background": true})),
+        begun("t1", "local_bash"),
+        tool_result_line("t1"),
+        result_line("done"),
+    ];
+    let agent = vec![
+        call(
+            "t1",
+            "Agent",
+            &json!({"description": "d", "prompt": "p", "run_in_background": true}),
+        ),
+        begun("t1", "local_agent"),
+        call_of(Some("t1"), "e", "Edit", &edit),
+        edited.to_string(),
+        tool_result_line("t1"),
+        result_line("done"),
+    ];
+    for (case, lines, in_the_copy) in [
+        (
+            "a reply",
+            vec![bash(json!({})), tool_result_line("t1")],
+            false,
+        ),
+        ("a reply in the copy", vec![], true),
+        ("a command", command, false),
+        ("an agent", agent, false),
+    ] {
+        let mut f = Finished::new(HOLD).await;
+        let lines = [&[init_line()], &lines[..]].concat().join("\n") + "\n";
+        write(f.copies.env.dir.path(), "fixture.ndjson", &lines);
+        let ends = lines.contains(&result_line("done"));
+        let folder = if in_the_copy { &f.one } else { &f.copies.repo };
+        let (_, chat) = f.c.setup(&folder.clone()).await;
+        let started = f.c.start(chat, "go").await.unwrap();
+        let reply = started["assistant_node"]["id"].as_i64().unwrap();
+        if ends {
+            f.c.finished(reply).await;
+        } else if !in_the_copy {
+            (f.c.wait_event(|e| matches!(e, Event::ToolResult { .. }))).await;
+        }
+        let one = f.one.clone();
+        let why = ("busy", "still works in");
+        f.is_refused(&one, &head(&one), why, case).await;
+        if !ends {
+            f.c.call("turn.cancel", json!({"node_id": reply})).await;
+            f.c.finished(reply).await;
+            f.merge(&head(&one)).await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_chat_of_the_copy_whose_reply_names_no_folder_yet_keeps_it_from_the_merge() {
+    let later = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(&later, init_line() + "\n").unwrap();
+    let extra = format!(
+        "{HOLD} FAKE_CLAUDE_LATER_FIXTURE='{}'",
+        later.path().display()
+    );
+    let mut f = Finished::new(&extra).await;
+    let last = f.c.nodes(f.pid).await.iter().map(|node| node.id).max();
+    let started = f.c.start(last.unwrap(), "go on").await.unwrap();
+    let reply = started["assistant_node"]["id"].as_i64().unwrap();
+    let one = f.one.clone();
+    let why = ("busy", "still at work");
+    f.is_refused(&one, &head(&one), why, "no tool call").await;
+    f.c.call("turn.cancel", json!({"node_id": reply})).await;
+    f.c.finished(reply).await;
+    f.merge(&head(&one)).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_folder_that_became_a_file_or_a_link_is_merged() {
+    for (case, own) in [("a file", false), ("a link", false), ("a file", true)] {
+        let mut f = Finished::new("").await;
+        let (repo, one) = (f.copies.repo.clone(), f.one.clone());
+        write(&repo, ".git/info/exclude", "*.log\n");
+        std::fs::create_dir_all(repo.join("dir/in")).unwrap();
+        commit(&repo, "dir/a", "one\n");
+        commit(&repo, "dir/in/b", "one\n");
+        std::os::unix::fs::symlink("dir", repo.join("link")).unwrap();
+        git(&repo, &["add", "link"]);
+        git(&repo, &["commit", "-q", "-m", "link"]);
+        git(&one, &["merge", "-q", "--no-edit", "main"]);
+        git(&one, &["rm", "-r", "-q", "dir", "link"]);
+        std::fs::create_dir(one.join("link")).unwrap();
+        write(&one, "link/a", "in a folder\n");
+        match case {
+            "a file" => write(&one, "dir", "a file\n"),
+            _ => std::os::unix::fs::symlink("a.rs", one.join("dir")).unwrap(),
+        }
+        git(&one, &["add", "."]);
+        git(&one, &["commit", "-q", "-m", case]);
+        if own {
+            write(&repo, "dir/in/own.log", "mine\n");
+            let why = (
+                "bad_request",
+                "would overwrite dir/in/own.log, not committed",
+            );
+            f.is_refused(&one, &head(&one), why, case).await;
+            continue;
+        }
+        let merged = f.merge(&head(&one)).await.unwrap();
+        assert_eq!(merged, json!({"commit": head(&repo)}), "{case}");
+        assert!(!repo.join("dir").symlink_metadata().unwrap().is_dir());
+        assert_eq!(read(&repo, "link/a"), "in a folder\n");
+        assert_eq!(git(&repo, &["status", "--porcelain"]), "");
+    }
+}
+
+#[tokio::test]
+async fn an_ignored_file_where_the_merge_needs_a_folder_is_refused_before_git_is_asked() {
+    let mut f = Finished::new("").await;
+    let one = f.one.clone();
+    write(&f.copies.repo, ".git/info/exclude", "out\n");
+    write(&f.copies.repo, "out", "mine\n");
+    std::fs::create_dir(one.join("out")).unwrap();
+    write(&one, "out/a", "theirs\n");
+    git(&one, &["add", "-f", "out/a"]);
+    git(&one, &["commit", "-q", "-m", "out"]);
+    let why = ("bad_request", "would overwrite out, not committed");
+    f.is_refused(&one, &head(&one), why, "ignored").await;
+}
+
+#[tokio::test]
+async fn a_copy_with_a_folder_that_cannot_be_emptied_stays_whole() {
+    let mut f = Finished::new("").await;
+    let one = f.one.clone();
+    write(&f.copies.repo, ".git/info/exclude", "cache/\n");
+    let closed = one.join("cache/mod");
+    std::fs::create_dir_all(&closed).unwrap();
+    write(&closed, "a.go", "package a\n");
+    let mode = |mode| std::fs::Permissions::from_mode(mode);
+    std::fs::set_permissions(&closed, mode(0o555)).unwrap();
+    let mut before = BTreeMap::new();
+    add_state(&one, &mut before);
+    let merged = f.merge(&head(&one)).await.unwrap();
+    let mut after = BTreeMap::new();
+    add_state(&one, &mut after);
+    std::fs::set_permissions(&closed, mode(0o755)).unwrap();
+    assert!(before == after, "{merged}");
+    let kept = merged["kept"].as_str().unwrap();
+    assert!(kept.contains(closed.to_str().unwrap()), "{kept}");
+    assert_eq!(told(&mut f.c).await["copies"][0]["path"], json!(one));
+    let again = f.merge(&head(&one)).await.unwrap();
+    assert_eq!(again, json!({"commit": merged["commit"]}));
+    assert!(!one.exists());
+}
+
+#[tokio::test]
+async fn a_copy_that_cannot_be_deleted_stays_and_is_told() {
+    let mut f = Finished::new("").await;
+    let sub = f.copies.at("sub");
+    std::fs::create_dir(&sub).unwrap();
+    repo_at(&sub);
+    let add = ["-c", "protocol.file.allow=always", "submodule", "add", "-q"];
+    git(
+        &f.one,
+        &[&add[..], &[sub.to_str().unwrap(), "sub"]].concat(),
+    );
+    git(&f.one, &["commit", "-q", "-m", "sub"]);
+    let merged = f.merge(&head(&f.one)).await.unwrap();
+    assert_eq!(merged["commit"], json!(head(&f.copies.repo)));
+    let kept = merged["kept"].as_str().unwrap();
+    assert!(kept.contains("submodules"), "{kept}");
+    assert_eq!(read(&f.copies.repo, "c.rs"), "new\n");
+    assert_eq!(read(&f.one, "c.rs"), "new\n");
+    let copies = told(&mut f.c).await["copies"].clone();
+    assert_eq!(copies[0]["path"], json!(f.one));
+    assert_eq!(copies[0]["ahead"], 0);
+}
+
+#[tokio::test]
+async fn a_merged_copy_left_behind_is_deleted() {
+    let mut f = Finished::new("").await;
+    let repo = f.copies.repo.clone();
+    git(&repo, &["merge", "-q", "one"]);
+    write(&repo, "a.rs", "not committed\n");
+    let was = head(&repo);
+    let merged = f.merge(&head(&f.one)).await.unwrap();
+    assert_eq!(merged, json!({"commit": was}));
+    assert_eq!(head(&repo), was);
+    assert_eq!(read(&repo, "a.rs"), "not committed\n");
+    assert!(!f.one.exists());
+}
+
+#[tokio::test]
+async fn two_clicks_merge_once() {
+    let mut f = Finished::new("").await;
+    let mut second = f.copies.env.client().await;
+    let (pid, one, seen) = (f.pid, f.one.clone(), head(&f.one));
+    let both = tokio::join!(f.merge(&seen), merge(&mut second, pid, &one, &seen));
+    let (won, lost) = match both {
+        (Ok(won), Err(lost)) | (Err(lost), Ok(won)) => (won, lost),
+        both => panic!("{both:?}"),
+    };
+    assert_eq!(won, json!({"commit": head(&f.copies.repo)}));
+    assert_eq!(lost.0, "not_found");
+    let merges = ["rev-list", "--count", "--merges", "HEAD"];
+    assert_eq!(git(&f.copies.repo, &merges), "1");
+    assert_eq!(list(&mut f.c, pid).await, [json!(null); 0]);
+}
+
+struct Programs<'a> {
+    case: &'a str,
+    hooks: &'a [&'a str],
+    keys: &'a [&'a str],
+    attributes: &'a str,
+    refused: Option<&'a str>,
+}
+
+#[tokio::test]
+async fn no_program_of_the_folder_runs_in_a_merge() {
+    let hooks = [
+        "post-checkout",
+        "post-index-change",
+        "post-merge",
+        "pre-merge-commit",
+        "reference-transaction",
+    ];
+    let cases = [
+        Programs {
+            case: "hooks",
+            hooks: &hooks,
+            keys: &["core.fsmonitor"],
+            attributes: "",
+            refused: None,
+        },
+        Programs {
+            case: "a merge program",
+            hooks: &[],
+            keys: &["merge.x.driver"],
+            attributes: "a.rs merge=x\n",
+            refused: Some("both sides changed a.rs"),
+        },
+        Programs {
+            case: "a filter",
+            hooks: &[],
+            keys: &["filter.x.clean", "filter.x.smudge"],
+            attributes: "c.rs filter=x\n",
+            refused: Some("the filter x"),
+        },
+    ];
+    for programs in cases {
+        let Programs { case, refused, .. } = programs;
+        let mut f = Finished::new("").await;
+        let (repo, one) = (f.copies.repo.clone(), f.one.clone());
+        if case == "a merge program" {
+            let lines = |first: &str, last: &str| format!("{first}\n2\n3\n4\n5\n{last}\n");
+            commit(&repo, "a.rs", &lines("one", "six"));
+            git(&one, &["reset", "-q", "--hard", "main"]);
+            commit(&one, "a.rs", &lines("one", "of one"));
+            commit(&repo, "a.rs", &lines("main's", "six"));
+        }
+        write(&repo, ".git/info/attributes", programs.attributes);
+        let mark = f.copies.at("mark");
+        let marks = format!("touch '{}'; cat", mark.display());
+        for hook in programs.hooks {
+            install(&repo, hook, &marks);
+        }
+        for key in programs.keys {
+            git(&repo, &["config", key, &marks]);
+        }
+        let ones = head(&one);
+        let trap = match refused {
+            None => {
+                f.merge(&ones).await.unwrap();
+                ["commit", "--allow-empty", "-qmx"]
+            }
+            Some(says) => {
+                let why = ("bad_request", says);
+                f.is_refused(&one, &ones, why, case).await;
+                ["merge", "-q", "one"]
+            }
+        };
+        assert!(!mark.exists(), "{case}: a program of the folder ran");
+        try_git(&repo, &trap);
+        assert!(mark.exists(), "{case}: the trap does not work");
+    }
+}
+
+#[tokio::test]
+async fn agents_have_no_tool_for_copies() {
+    let mut f = Finished::new(HOLD).await;
+    f.diff().await;
+    let spawns = [
+        init_line(),
+        spawn_line("s1", json!({"name": "n", "task": "t"})),
+    ];
+    write(
+        f.copies.env.dir.path(),
+        "fixture.ndjson",
+        &(spawns.join("\n") + "\n"),
+    );
+    let chat = f.c.new_chat(f.pid).await;
+    calls(&mut f.c, chat, "go", 1).await;
+    let mut mcp = Mcp::start(&f.copies.env.argv(1)).await;
+    let tools = mcp.ask("tools/list", json!({})).await.unwrap();
+    let names = tools["tools"].as_array().unwrap().iter();
+    let names: Vec<_> = names.map(|tool| tool["name"].as_str().unwrap()).collect();
+    let of_copies = |name: &&&str| name.contains("copy") || name.contains("merge");
+    assert!(names.contains(&"spawn_agent"), "{names:?}");
+    assert_eq!(names.iter().find(of_copies), None);
+    let of = json!({"project_id": f.pid, "path": f.one, "head": head(&f.one)});
+    let before = f.state();
+    for method in ["copy.diff", "copy.merge"] {
+        let as_a_tool = json!({"name": method, "arguments": of});
+        for (ask, with) in [("tools/call", &as_a_tool), (method, &of)] {
+            assert_eq!(mcp.ask(ask, with.clone()).await, Some(json!(null)), "{ask}");
+        }
+    }
+    assert!(f.state() == before, "an agent merged a copy");
 }
