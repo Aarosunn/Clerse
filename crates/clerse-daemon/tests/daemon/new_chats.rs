@@ -1,12 +1,15 @@
 use crate::harness::*;
 use crate::messages::{from_another_chat, inbox, sent_as};
-use crate::send_message::{Asked, asks_of, call_of};
+use crate::own_turns::{call as agent_call, started};
+use crate::send_message::{Asked, TO, asks_of, call_of, two_chats};
 use crate::spawned::{HOLD, Mcp, calls, chat, until};
 use clerse_protocol::{
     Allow, ChatOpening, Event, Node, OpeningKind, OpeningOutcome, PermissionMode, Writer,
 };
 use serde_json::{Value, json};
 use std::path::Path;
+use std::time::Duration;
+use tokio::time::timeout;
 
 const OURS: &str = "a chat opens others only in a reply to the user's own words";
 
@@ -325,4 +328,79 @@ async fn the_card_names_the_settings_the_new_chat_waits_for() {
     assert_eq!(blank.opens, Some(starts(OpeningKind::New, None)));
     let home: Option<String> = blank.env.db().value("SELECT home FROM projects", []);
     assert_eq!(home, None, "the card makes no folder");
+}
+
+fn by_the_subagent(line: &str) -> String {
+    let mut line: Value = serde_json::from_str(line).unwrap();
+    if line["type"] == "control_request" {
+        line["request"]["agent_id"] = json!("its-agent");
+    } else {
+        line["parent_tool_use_id"] = json!("starts-it");
+    }
+    line.to_string()
+}
+
+#[tokio::test]
+async fn the_card_says_that_a_subagents_call_does_nothing() {
+    let says = "nothing will be opened, sent or started: only the chat itself can do that, not an \
+                agent it started";
+    let goes = "it goes to the chat \u{201c}The plan\u{201d}, whose agent answers it";
+    let cases = [
+        ("open_chat", text("t"), Allow::Once),
+        (
+            "send_message",
+            json!({"to": TO, "text": "t"}),
+            Allow::Always,
+        ),
+        ("branch_chat", text("t"), Allow::Once),
+        (
+            "spawn_agent",
+            json!({"name": "n", "task": "t"}),
+            Allow::Once,
+        ),
+    ];
+    for (tool, input, allow) in cases {
+        let helps = json!({"description": "d", "prompt": "p"});
+        let its = [call_of(tool, "its", &input), asks_of(tool, "its", &input)];
+        let [its_call, its_ask] = its.map(|line| by_the_subagent(&line));
+        let lines = [
+            init_line(),
+            call_of(tool, "own", &input),
+            asks_of(tool, "own", &input),
+            agent_call("starts-it", "Agent", helps),
+            started("its-agent", "starts-it", "local_agent"),
+            its_call,
+            its_ask,
+        ];
+        let (env, mut c, from) = two_chats(&lines).await;
+        c.start(from, "go").await.unwrap();
+
+        let own = c.control_request().await;
+        let folder = env.proj().canonicalize().unwrap();
+        match tool {
+            "open_chat" => {
+                let opens = Some(starts(OpeningKind::New, Some(&folder)));
+                assert_eq!((own.opens, own.details), (opens, vec![]));
+            }
+            "send_message" => {
+                assert_eq!((own.opens, own.details), (None, vec![goes.to_owned()]));
+            }
+            _ => assert!(!own.details.iter().any(|line| line == says), "{tool}"),
+        }
+        let no = json!({"request_id": own.request_id, "decision": "deny"});
+        c.call("permission.respond", no).await;
+
+        let card = c.control_request().await;
+        let is = (card.details, card.opens, card.allow);
+        assert_eq!(is, (vec![says.to_owned()], None, allow), "{tool}");
+        let yes = json!({"request_id": card.request_id, "decision": "allow"});
+        c.call("permission.respond", yes).await;
+        let mut mcp = Mcp::start(&env.argv(0)).await;
+        let mut made = std::pin::pin!(mcp.call(tool, input));
+        let early = timeout(Duration::from_secs(1), &mut made).await;
+        assert!(early.is_err(), "it is no call of the chat: {early:?}");
+        c.call("turn.cancel", json!({"node_id": from})).await;
+        let why = made.await.unwrap_err();
+        assert!(why.contains("no running reply of this chat made"), "{why}");
+    }
 }
