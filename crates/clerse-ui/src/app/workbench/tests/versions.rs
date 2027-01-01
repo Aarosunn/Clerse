@@ -1100,3 +1100,30 @@ fn a_jump_to_another_workspace_shows_the_docked_branch_it_is_for(cx: &mut TestAp
         assert!(!l.hidden.contains(&26), "its version shows");
     });
 }
+
+#[gpui::test]
+fn a_docked_branch_has_a_view_of_its_own(cx: &mut TestAppContext) {
+    clerse_theme::motion::force_on();
+    let (wb, cx) = open_versions(cx);
+    let talk = |cx: &mut VisualTestContext, id: NodeId, parent: NodeId| {
+        let by = super::inbox::by_chat(Some(940));
+        let asked = super::inbox::sent_message(id, parent, Some(by));
+        super::inbox::tell(&wb, cx, Event::NodeCreated { node: asked });
+        let node = said(id + 1, Some(id), Role::Assistant, "Yes.");
+        super::inbox::tell(&wb, cx, Event::NodeCreated { node });
+    };
+    talk(cx, 20, 4);
+    talk(cx, 30, 6);
+    super::agent_talk::talk_is(&wb, cx, "views");
+    let ask = docked_in_place(&wb, cx);
+    let shows = |cx: &mut VisualTestContext, view: &str| {
+        advance_chats(cx, 1.);
+        let name = format!("talk-shows-{view}-1");
+        assert!(super::inbox::is_there(cx, &name), "{name}");
+    };
+    shows(cx, "Yours");
+    super::agent_talk::press(cx, "talk-view-everything-1");
+    shows(cx, "Everything");
+    click_on(cx, sel(format!("att-1-{ask}-prev")));
+    shows(cx, "Yours");
+}

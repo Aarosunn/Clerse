@@ -9,9 +9,9 @@ use clerse_protocol::NodeStatus;
 mod arm;
 mod over;
 
-const NOTES: NodeId = 940;
-const DOCS: NodeId = 950;
-const OTHER: NodeId = 960;
+pub(super) const NOTES: NodeId = 940;
+pub(super) const DOCS: NodeId = 950;
+pub(super) const OTHER: NodeId = 960;
 
 fn get() -> Call {
     Call::SettingsGet {
@@ -29,23 +29,23 @@ pub(super) fn talk_is(wb: &Entity<Workbench>, cx: Cx, how: &str) {
     advance_chats(cx, 1.);
 }
 
-fn asks(wb: &Entity<Workbench>, cx: Cx, id: NodeId, from: NodeId, text: &str) {
+pub(super) fn asks(wb: &Entity<Workbench>, cx: Cx, id: NodeId, from: NodeId, text: &str) {
     let mut node = sent_message(id, id - 1, Some(by_chat(Some(from))));
     node.content.text = text.into();
     tell(wb, cx, Event::NodeCreated { node });
 }
 
-fn answers(wb: &Entity<Workbench>, cx: Cx, id: NodeId, text: &str) {
+pub(super) fn answers(wb: &Entity<Workbench>, cx: Cx, id: NodeId, text: &str) {
     let node = said(id, Some(id - 1), Role::Assistant, text);
     tell(wb, cx, Event::NodeCreated { node });
 }
 
-fn own(wb: &Entity<Workbench>, cx: Cx, id: NodeId, text: &str) {
+pub(super) fn own(wb: &Entity<Workbench>, cx: Cx, id: NodeId, text: &str) {
     let node = said(id, Some(id - 1), Role::User, text);
     tell(wb, cx, Event::NodeCreated { node });
 }
 
-fn works(wb: &Entity<Workbench>, cx: Cx, id: NodeId, status: NodeStatus) {
+pub(super) fn works(wb: &Entity<Workbench>, cx: Cx, id: NodeId, status: NodeStatus) {
     let mut node = said(id, Some(id - 1), Role::Assistant, "I look at it.");
     node.status = status;
     tell(wb, cx, Event::NodeCreated { node: node.clone() });
@@ -57,7 +57,7 @@ fn first_turn() -> [clerse_protocol::Node; 2] {
     [asked, said(2, Some(1), Role::Assistant, "Ready.")]
 }
 
-fn two_rows(cx: &mut TestAppContext) -> (Entity<Workbench>, Cx<'_>) {
+pub(super) fn two_rows(cx: &mut TestAppContext) -> (Entity<Workbench>, Cx<'_>) {
     clerse_theme::motion::force_on();
     let (wb, cx) = three_chats(cx);
     for node in first_turn() {
@@ -69,7 +69,7 @@ fn two_rows(cx: &mut TestAppContext) -> (Entity<Workbench>, Cx<'_>) {
     (wb, cx)
 }
 
-fn talked(cx: &mut TestAppContext) -> (Entity<Workbench>, Cx<'_>) {
+pub(super) fn talked(cx: &mut TestAppContext) -> (Entity<Workbench>, Cx<'_>) {
     let (wb, cx) = two_rows(cx);
     let node = titled(OTHER, "Slow start");
     tell(&wb, cx, Event::NodeCreated { node });
@@ -85,31 +85,31 @@ fn talked(cx: &mut TestAppContext) -> (Entity<Workbench>, Cx<'_>) {
     (wb, cx)
 }
 
-fn done(wb: &Entity<Workbench>, cx: Cx) {
+pub(super) fn done(wb: &Entity<Workbench>, cx: Cx) {
     settle(wb, cx);
     advance_chats(cx, 2.);
 }
 
 #[track_caller]
-fn top(cx: Cx, name: &str) -> f32 {
+pub(super) fn top(cx: Cx, name: &str) -> f32 {
     let at = cx.debug_bounds(sel(name.to_string()));
     at.expect(name).top().into()
 }
 
 #[track_caller]
-fn stands(cx: Cx, name: &str, was: f32) {
+pub(super) fn stands(cx: Cx, name: &str, was: f32) {
     let is = top(cx, name);
     assert!((is - was).abs() <= 1., "{name}: {was} then {is}");
 }
 
-fn points_at(cx: Cx, name: &str) {
+pub(super) fn points_at(cx: Cx, name: &str) {
     let at = cx.debug_bounds(sel(name.to_string()));
     let at = at.unwrap_or_else(|| panic!("{name} is drawn")).center();
     cx.simulate_mouse_move(at, None, Modifiers::default());
     advance_chats(cx, 0.5);
 }
 
-fn press(cx: Cx, name: &str) {
+pub(super) fn press(cx: Cx, name: &str) {
     click_on(cx, sel(name.to_string()));
     advance_chats(cx, 0.5);
 }
@@ -119,13 +119,13 @@ fn minimize(cx: Cx, key: NodeId) {
     press(cx, &format!("talk-minus-{key}"));
 }
 
-fn rows_laid_out(cx: Cx) -> usize {
+pub(super) fn rows_laid_out(cx: Cx) -> usize {
     (0..500)
         .filter(|i| is_there(cx, &format!("msg-1-{i}")) || is_there(cx, &format!("reply-1-{i}")))
         .count()
 }
 
-fn wheel_on(cx: Cx, name: &str, y: f32) {
+pub(super) fn wheel_on(cx: Cx, name: &str, y: f32) {
     let at = cx.debug_bounds(sel(name.to_string())).unwrap().center();
     cx.simulate_event(gpui::ScrollEvent {
         position: at,
@@ -163,7 +163,7 @@ fn the_third_chat_is_only_counted(cx: &mut TestAppContext) {
     says_so(cx, "talk-names-11", "Release notes, Docs+1");
 }
 
-fn with_a_request(cx: &mut TestAppContext) -> (Entity<Workbench>, Cx<'_>) {
+pub(super) fn with_a_request(cx: &mut TestAppContext) -> (Entity<Workbench>, Cx<'_>) {
     let (wb, cx) = talked(cx);
     asks(&wb, cx, 11, NOTES, "Please delete it");
     works(&wb, cx, 12, NodeStatus::Streaming);
@@ -177,7 +177,7 @@ fn with_a_request(cx: &mut TestAppContext) -> (Entity<Workbench>, Cx<'_>) {
     (wb, cx)
 }
 
-fn is_answered(wb: &Entity<Workbench>, cx: Cx) {
+pub(super) fn is_answered(wb: &Entity<Workbench>, cx: Cx) {
     resolved(wb, cx, "r1", true);
     works(wb, cx, 12, NodeStatus::Done);
     draw(cx);
@@ -325,7 +325,7 @@ fn folding_keeps_the_head_where_it_is(cx: &mut TestAppContext) {
     assert!(!is_there(cx, "talk-stuck-3"));
 }
 
-fn many(cx: &mut TestAppContext, n: NodeId) -> (Entity<Workbench>, Cx<'_>) {
+pub(super) fn many(cx: &mut TestAppContext, n: NodeId) -> (Entity<Workbench>, Cx<'_>) {
     clerse_theme::motion::force_on();
     let (wb, cx) = three_chats(cx);
     let mut nodes = first_turn().to_vec();

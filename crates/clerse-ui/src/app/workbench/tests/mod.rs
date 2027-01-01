@@ -92,6 +92,7 @@ mod tables;
 mod text_box;
 mod text_chips;
 mod tips;
+mod two_views;
 mod two_wait;
 mod unsent;
 mod unsent_branch;
