@@ -1,12 +1,16 @@
 use super::stopping::Stoppable;
 use super::*;
 use crate::chat::agents::is_helper;
-use clerse_protocol::{Agent, AgentId, AgentStatus};
+use clerse_protocol::{Agent, AgentId, AgentStatus, ToolCall, ToolStop};
 
 const TOOL_THAT_STARTS_A_HELPER: &str = "Start an agent";
 
-fn starts_a_helper(n: &Node) -> bool {
-    (n.content.tools.iter()).any(|t| t.name == TOOL_THAT_STARTS_A_HELPER)
+fn asks_for_a_helper(t: &ToolCall) -> bool {
+    t.name == TOOL_THAT_STARTS_A_HELPER
+}
+
+fn never_ran(t: &ToolCall) -> bool {
+    t.is_error && t.stopped != Some(ToolStop::DuringRun)
 }
 
 pub(crate) fn stops_alone_at(a: &Agent) -> Option<NodeId> {
@@ -129,7 +133,7 @@ impl Model {
             }
             at
         };
-        let starters = nodes.iter().filter(|n| starts_a_helper(n));
+        let starters = (nodes.iter()).filter(|n| n.content.tools.iter().any(asks_for_a_helper));
         let chats: BTreeSet<_> = starters.map(root).collect();
         (chats.into_iter())
             .map(|node_id| Call::AgentList { node_id })
@@ -138,7 +142,8 @@ impl Model {
 
     pub(super) fn ask_which_helpers_run_here(&mut self) -> Vec<Call> {
         let listens = self.listens();
-        let starters = self.nodes.iter().filter(|n| starts_a_helper(n));
+        let started = |t: &ToolCall| asks_for_a_helper(t) && !never_ran(t);
+        let starters = (self.nodes.iter()).filter(|n| n.content.tools.iter().any(started));
         let chats: BTreeSet<_> = starters.filter_map(|n| self.root_of(n.id)).collect();
         (chats.into_iter())
             .filter_map(|root| self.agents.request(root, listens))
