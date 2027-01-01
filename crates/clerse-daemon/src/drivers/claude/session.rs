@@ -456,6 +456,7 @@ mod tests {
     use crate::control::permissions::Say;
     use crate::data::store::Store;
     use crate::drivers::event::Woke;
+    use crate::drivers::process::has_ended;
     use crate::drivers::remote::Switch;
     use crate::drivers::{Folders, PromptText};
     use crate::features::accounts::Cli;
@@ -534,6 +535,21 @@ mod tests {
         assert!(said.contains(&DriverEvent::Text("Hi".into())), "{said:?}");
     }
 
+    fn connect(session: &mut ClaudeSession) {
+        session.talk.switch_remote(Switch::On, Instant::now());
+        for (id, says) in [
+            (1, json!({"remote_control_available": true})),
+            (
+                2,
+                json!({"session_url": "https://claude.ai/code/session_6"}),
+            ),
+        ] {
+            let said = json!({"type": "control_response", "response": {"subtype": "success",
+                "request_id": format!("clerse-remote-{id}"), "response": says}});
+            session.talk.read(&said.to_string(), Instant::now());
+        }
+    }
+
     #[tokio::test]
     async fn the_words_from_the_phone_are_looked_for_again_when_the_cli_says_more() {
         const ID: &str = "00000000-0000-4000-8000-000000000009";
@@ -553,18 +569,7 @@ mod tests {
             state("queued"),
             state("started"),
         ));
-        session.talk.switch_remote(Switch::On, Instant::now());
-        for (id, says) in [
-            (1, json!({"remote_control_available": true})),
-            (
-                2,
-                json!({"session_url": "https://claude.ai/code/session_6"}),
-            ),
-        ] {
-            let said = json!({"type": "control_response", "response": {"subtype": "success",
-                "request_id": format!("clerse-remote-{id}"), "response": says}});
-            session.talk.read(&said.to_string(), Instant::now());
-        }
+        connect(&mut session);
         let key = transcripts::cwd_key(session.sessions.cwd.to_str().unwrap());
         let folder = session.sessions.projects.join(key);
         let go = session.sessions.projects.with_file_name("go");
@@ -675,6 +680,47 @@ exec sleep 60"#;
         session.kill();
         assert_eq!(session.next().await, Ok(DriverEvent::PhoneAnswered(ask)));
         assert!(session.next().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_command_allowed_on_the_phone_ends_with_a_claude_that_crashes() {
+        let ask = json!({"type": "control_request", "request_id": "r", "request": {
+            "subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "cargo build"}}});
+        let gone = json!({"type": "control_cancel_request", "request_id": "r"});
+        let (dir, mut session) = said_hi_to(&format!(
+            "cd \"$(dirname \"$0\")\"\nmkfifo go\necho '{ask}'\n\
+             setsid sleep 60 > /dev/null 2>&1 &\necho $! > command\necho '{gone}'\n\
+             read -r crash < go\nkill -9 $$"
+        ));
+        connect(&mut session);
+        let Ok(DriverEvent::Ask(ask)) = session.next().await else {
+            panic!("it asks");
+        };
+        assert_eq!(session.live.look_at(), None, "the looks are long over");
+        let answered = session.next().await;
+        assert_eq!(answered, Ok(DriverEvent::PhoneAnswered(ask.id)));
+        let first_look = session.live.look_at();
+        let looks = async {
+            while session.live.look_at() == first_look {
+                let more = tokio::time::timeout(Duration::from_millis(20), session.next()).await;
+                assert!(more.is_err(), "{more:?}");
+            }
+        };
+        let looked = tokio::time::timeout(Duration::from_secs(8), looks).await;
+        std::fs::write(dir.path().join("go"), "now\n").unwrap();
+        assert!(session.next().await.is_err());
+        drop(session);
+
+        let command = std::fs::read_to_string(dir.path().join("command")).unwrap();
+        let command: u32 = command.trim().parse().unwrap();
+        let ends = async {
+            while !has_ended(command) {
+                tokio::task::yield_now().await;
+            }
+        };
+        let ends = tokio::time::timeout(Duration::from_secs(5), ends).await;
+        assert!(ends.is_ok(), "it runs on without its Claude");
+        assert!(looked.is_ok());
     }
 
     const EVERY_PURPOSE: [Purpose; 5] = [
