@@ -113,7 +113,7 @@ struct Removed {
 #[derive(Debug, Clone, PartialEq)]
 enum Gone {
     Held,
-    Asked(Call),
+    Asked(Box<Call>),
     Yes,
     Unsure,
 }
@@ -358,7 +358,9 @@ impl Model {
         };
         self.schedules.removed.push(Removed {
             row,
-            gone: calls.last().cloned().map_or(Gone::Held, Gone::Asked),
+            gone: calls
+                .last()
+                .map_or(Gone::Held, |c| Gone::Asked(Box::new(c.clone()))),
             undo: Undo::No,
             over: false,
         });
@@ -410,7 +412,7 @@ impl Model {
         call: &Call,
         result: &Result<Value, RpcError>,
     ) -> Vec<Call> {
-        let asked = |r: &Removed| matches!(&r.gone, Gone::Asked(by) if by == call);
+        let asked = |r: &Removed| matches!(&r.gone, Gone::Asked(by) if **by == *call);
         let Some(i) = self.schedules.removed.iter().position(asked) else {
             return vec![];
         };
@@ -449,7 +451,7 @@ impl Model {
             return vec![];
         }
         let delete = Call::ScheduleDelete { schedule_id: id };
-        removed[i].gone = Gone::Asked(delete.clone());
+        removed[i].gone = Gone::Asked(Box::new(delete.clone()));
         vec![delete]
     }
 
