@@ -127,6 +127,7 @@ pub(super) struct Made {
     pub(super) win: Win,
     pub(super) nodes: Vec<Option<NodeId>>,
     pub(super) requests: Vec<(usize, String)>,
+    pub(super) helper_cards: Vec<usize>,
     pub(super) counters: Vec<(usize, Vec<NodeId>)>,
     pub(super) title_key: Option<TitleKey>,
     pub(super) daemon: Option<DaemonWindow>,
@@ -141,6 +142,7 @@ impl Made {
         let requests = self.requests.iter().cloned();
         d.request_of_item
             .extend(requests.map(|(i, r)| ((id, i), r)));
+        (d.helper_cards).extend(self.helper_cards.iter().map(|i| (id, *i)));
         let counters = self.counters.iter().cloned();
         d.counters_of.extend(counters.map(|(i, on)| ((id, i), on)));
         (d.title_key).extend(self.title_key.clone().map(|k| (id, k)));
