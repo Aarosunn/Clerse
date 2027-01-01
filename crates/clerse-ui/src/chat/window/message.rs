@@ -317,20 +317,23 @@ impl ThreadWindow {
                     };
                     match (&pill, column) {
                         (Some(_), Some(_)) => bubble,
-                        _ => (div().w_full().flex().justify_end())
-                            .child(bubble)
-                            .into_any_element(),
+                        _ => {
+                            self.over_its_time(i, div().w_full().flex().justify_end().child(bubble))
+                        }
                     }
                 });
                 if let Some(pill) = pill {
-                    div()
+                    let row = div()
                         .w_full()
                         .flex()
                         .justify_end()
                         .gap(u(ATTEMPTS_BESIDE_GAP))
                         .child(pill)
-                        .child(bubble)
-                        .into_any_element()
+                        .child(bubble);
+                    match column {
+                        Some(_) => self.over_its_time(i, row),
+                        None => row.into_any_element(),
+                    }
                 } else {
                     bubble
                 }

@@ -73,6 +73,7 @@ mod reopened;
 mod repo_pill;
 mod requests;
 mod rest;
+mod schedules;
 mod scroll;
 mod sections;
 mod shells;
@@ -295,6 +296,7 @@ fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
                 | Call::CanvasShow { .. }
                 | Call::SessionElsewhere { .. }
                 | Call::WipeList {}
+                | Call::MessageSent { .. }
         )
     });
     calls

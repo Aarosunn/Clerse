@@ -4,6 +4,7 @@ use super::*;
 pub enum Enter {
     Save,
     Send,
+    Line,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
