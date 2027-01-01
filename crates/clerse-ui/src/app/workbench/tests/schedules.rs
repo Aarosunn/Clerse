@@ -127,11 +127,11 @@ fn schedule(id: i64, when: When, next_at: i64) -> Schedule {
     }
 }
 
-fn once(id: i64, at: i64) -> Schedule {
+pub(super) fn once(id: i64, at: i64) -> Schedule {
     schedule(id, When::Once { at }, at)
 }
 
-fn missed(id: i64, at: i64) -> Schedule {
+pub(super) fn missed(id: i64, at: i64) -> Schedule {
     Schedule {
         next_at: None,
         missed_at: Some(at),

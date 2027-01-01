@@ -1,6 +1,8 @@
+use super::super::schedules::{missed, once};
 use super::*;
 use crate::chat::shells::tests::shell;
-use clerse_protocol::ShellStatus;
+use clerse_protocol::{Schedule, ShellStatus};
+use clerse_theme::components::LaterHit;
 
 fn failed(cx: &mut TestAppContext, by_agents: bool) -> (Entity<Workbench>, Cx<'_>) {
     let (wb, cx) = with_views(cx);
@@ -272,4 +274,57 @@ fn an_ended_shell_one_tells_of_shows_yours(cx: &mut TestAppContext) {
     advance_chats(cx, 1.);
     assert_eq!(goes_out(&wb, cx), [Call::ShellTell { shell_id: 3 }]);
     at_the_end(&wb, cx);
+}
+
+const YEAR_2100: i64 = 4_102_444_800_000;
+
+fn set_for_later(cx: &mut TestAppContext, of: Schedule) -> (Entity<Workbench>, Cx<'_>) {
+    let (wb, cx) = long(cx, 30);
+    let schedules = vec![of];
+    tell(&wb, cx, Event::SchedulesUpdated { schedules });
+    wb.update(cx, |t, cx| t.click_window(1, None, cx));
+    advance_chats(cx, 1.);
+    look_at(cx, "agents");
+    wheel_on(cx, "win-1", 300.);
+    advance_chats(cx, 1.);
+    shows(cx, "Agents");
+    sent(&wb, cx);
+    (wb, cx)
+}
+
+#[track_caller]
+fn send_now_shows_yours(wb: &Entity<Workbench>, cx: Cx) {
+    press(cx, "set-now-1");
+    advance_chats(cx, 1.);
+    assert_eq!(goes_out(wb, cx), [Call::ScheduleSend { schedule_id: 1 }]);
+    at_the_end(wb, cx);
+}
+
+#[gpui::test]
+fn a_missed_message_sent_now_shows_yours(cx: &mut TestAppContext) {
+    let (wb, cx) = set_for_later(cx, missed(1, 0));
+    send_now_shows_yours(&wb, cx);
+}
+
+#[gpui::test]
+fn a_message_with_a_set_time_sent_now_shows_yours(cx: &mut TestAppContext) {
+    let (wb, cx) = set_for_later(cx, once(1, YEAR_2100));
+    wb.update_in(cx, |t, w, cx| t.later_hit(1, LaterHit::Clock, w, cx));
+    advance_chats(cx, 1.);
+    sent(&wb, cx);
+    send_now_shows_yours(&wb, cx);
+}
+
+#[gpui::test]
+fn a_message_that_goes_out_at_its_time_leaves_the_view(cx: &mut TestAppContext) {
+    let (wb, cx) = set_for_later(cx, once(1, YEAR_2100));
+    let there = messages(cx, 90);
+    let name = &there[there.len() / 2];
+    let at = top(cx, name);
+    tell(&wb, cx, Event::SchedulesUpdated { schedules: vec![] });
+    own(&wb, cx, 87, "Look at the tests again");
+    works(&wb, cx, 88, NodeStatus::Streaming);
+    advance_chats(cx, 1.);
+    shows(cx, "Agents");
+    stands(cx, name, at);
 }
