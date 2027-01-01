@@ -6,7 +6,7 @@ use crate::canvas::camera::{self, Ease, Glide, zoom_snap};
 use crate::canvas::fit::{self, FitZoom};
 use crate::canvas::paint::{Camera, GRID_PHASE, picture_zoom, quantize_zoom, size_f};
 use crate::canvas::placement;
-use crate::canvas::scene::Rect;
+use crate::canvas::scene::{Rect, WinId};
 use crate::canvas::select::drawn_rects;
 
 const ZOOM_REST_MS: u64 = 120;
@@ -142,7 +142,22 @@ impl Workbench {
         self.fit_frame(fit.frame, fit.zoom, glide, c, cx);
     }
 
+    pub(crate) fn view_goes_to(&mut self, win: WinId) {
+        self.leave_see_all();
+        self.goes_to = Some(win);
+    }
+
+    fn workspace_still_opens(&self) -> bool {
+        self.live_ref().is_some_and(|l| {
+            let view_comes = l.model.opened_at_chat && !l.follow.restored();
+            l.model.nodes_of != l.model.project || view_comes
+        })
+    }
+
     pub(crate) fn fit_chat_gone_to(&mut self, c: Rect, cx: &mut Context<Self>) {
+        if self.workspace_still_opens() {
+            return;
+        }
         let Some(win) = self.goes_to.take() else {
             return;
         };

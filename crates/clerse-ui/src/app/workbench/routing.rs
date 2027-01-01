@@ -730,7 +730,10 @@ impl Workbench {
         let win = chat as WinId;
         match self.scene.windows.iter().any(|w| w.id == win) {
             true => self.go_to_window(win, cx),
-            false => self.send_from_model(cx, |m| m.go_to_worker(chat)),
+            false => {
+                self.send_from_model(cx, |m| m.go_to_worker(chat));
+                self.view_goes_to(win);
+            }
         }
     }
 
