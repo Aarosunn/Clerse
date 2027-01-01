@@ -664,6 +664,13 @@ impl Workbench {
                     });
                 }
             }
+            Native::RemoteControl => {
+                if let Some((line, _)) = self.composer_now() {
+                    let win = self.live_ref().map_or(line, |l| l.win_of_line(line));
+                    self.leave_box(window, cx);
+                    self.open_remote(win, cx);
+                }
+            }
             Native::Resume => self.input.update(cx, |i, cx| {
                 i.fill(slash::sessions::RESUME.into());
                 cx.notify();

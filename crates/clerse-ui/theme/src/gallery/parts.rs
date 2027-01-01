@@ -151,6 +151,73 @@ fn side_list_demo() -> Div {
     side_list(words, rows, AgentLook::Claude, |_, _, _| {})
 }
 
+fn remote_chips_demo() -> Div {
+    let chip = |look, word: Option<&str>, open| {
+        let id = s(&format!("gallery-{look:?}-{open}"));
+        let (word, tip) = (word.map(s), s("Remote control"));
+        let chip = RemoteChip {
+            id: id.clone(),
+            look,
+            word,
+            tip,
+            open,
+            waits: false,
+        };
+        let frame = window_frame(false, "").id(id).tile(true).fixed(true);
+        div()
+            .w(u(200.))
+            .h(u(24.))
+            .child(frame.remote(chip, |_, _| {}, |_, _| {}))
+    };
+    div().flex().children([
+        chip(RemoteLook::Off, None, false),
+        chip(RemoteLook::Connecting, Some("connecting"), false),
+        chip(RemoteLook::Connected, Some("remote"), false),
+        chip(RemoteLook::Connected, Some("remote"), true),
+        chip(RemoteLook::Lost, Some("remote lost"), false),
+    ])
+}
+
+fn remote_panels_demo() -> Div {
+    let panel = |look, state: &str, switch: &str, link| {
+        let panel = RemotePanel {
+            id: s(state).into(),
+            look,
+            says: RemoteSays {
+                state: s(state),
+                text: s("What it does, or what is the matter, in a sentence or two."),
+                why: (look == RemoteLook::Lost).then(|| s("What Claude Code says.")),
+                switch: s(switch),
+            },
+            link,
+            switches: look != RemoteLook::Off,
+            agent: AgentLook::Claude,
+            on: std::rc::Rc::new(|_, _, _| {}),
+        };
+        let (top, right, bottom, left) = REMOTE_PAD;
+        div()
+            .w(u(LEFT_POPUP_W))
+            .rounded(u(LEFT_POPUP_RADIUS))
+            .bg(color(WINDOW))
+            .pt(u(top))
+            .pr(u(right))
+            .pb(u(bottom))
+            .pl(u(left))
+            .child(panel)
+    };
+    let link = "claude.ai/code/session_01AbCdEfGhIjKlMnOpQrStUv";
+    let link = RemoteLink {
+        qr: Qr::of(link).map(std::rc::Rc::new),
+        shown: s(link),
+        copied: false,
+    };
+    div().flex().items_start().gap(u(20.)).children([
+        panel(RemoteLook::Off, "Off", "Switch on", None),
+        panel(RemoteLook::Connected, "Connected", "Switch off", Some(link)),
+        panel(RemoteLook::Lost, "Connection lost", "Switch off", None),
+    ])
+}
+
 fn side_chips_demo() -> Div {
     let chip = |i: usize, text: &str, hot, running, open| {
         let c = SideChip {
@@ -1400,6 +1467,9 @@ pub(super) fn parts_page() -> impl IntoElement {
             "asking for a command: in steps, and as written",
         )))
         .child(at((720., 4666., 640., 320.)).child(perm_steps_demo()))
+        .child(at((40., 5064., 700., 16.)).child(caption("remote control: chips, popups")))
+        .child(at((40., 5090., 1000., 24.)).child(remote_chips_demo()))
+        .child(at((40., 5138., 960., 520.)).child(remote_panels_demo()))
         .child(at((40., 1484., 300., 16.)).child(caption("model picker: accounts, models, levels")))
         .child(at((40., 1724., 100., 20.)).child(model_picker_demo()))
         .child(at((600., 1700., 420., 16.)).child(caption("link in an answer: its address first")))

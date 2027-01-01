@@ -400,6 +400,10 @@ impl ThreadWindow {
                 self.emit_ring(WinEvent::Mode(id, PillClick(()))),
             );
         }
+        if let Some(chip) = crate::chat::remote::chip(w, self.modes) {
+            let (see, end) = (WinEvent::Remote(id), WinEvent::RemoteEnd(id));
+            frame = frame.remote(chip, self.emit_ring(see), self.emit_ring(end));
+        }
         if !w.side.chips.is_empty() {
             let chips = w.side.chips.iter().map(|c| self.side_chip(c)).collect();
             frame = frame.side_chips(chips);

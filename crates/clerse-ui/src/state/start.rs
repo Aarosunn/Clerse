@@ -15,6 +15,7 @@ pub(crate) enum OpenedOn {
     Picked,
     Newest,
     Last,
+    Returned,
 }
 
 impl Model {

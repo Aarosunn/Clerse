@@ -60,8 +60,8 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 
 | Action | Tools | Switch (`global/…`) |
 |---|---|---|
-| list | `list_chats` | `agents_may_list` |
-| read | `read_chat` | `agents_may_read` |
+| list | `list_chats {}`: the 50 chats and branches used last, of every folder, and how many there are. Of each: its number, title, folder, whether it works, when a message was last sent in it, whether it takes messages, whether it is archived, and which one is the caller. One where nothing was sent yet is not in it | `agents_may_list` |
+| read | `read_chat {chat, before?}`: the last messages of a chat that works in the folder of the caller, at most 20,000 characters, with the number to go on from (`before`). What was said before a `/clear` is not given | `agents_may_read` |
 | open | `open_chat {text, folder?}`: a new chat with a first message, in the workspace that has this folder, or in this project with a repo that one of its chats has (links are followed); without `folder`, with the repos of this chat. The card names the folder its CLI starts in, and the repo if that is another. If the call would open somewhere else by the time it comes (a link was turned), nothing opens | `agents_may_open` |
 | branch | `branch_chat {text}`: a branch with a first message; it knows what was said before the user's last message | `agents_may_branch` |
 | write | `send_message` | `agents_may_write` |
@@ -71,6 +71,11 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 - Never, whatever a setting says: approvals, permission modes, limits and settings, accounts, delete, wipe.
 - Whatever changes something must be a tool call that the running reply made, not only a line with the right key (`spawned::Calls`). The CLI asks the user about it as about any tool; we never allow it beforehand.
 - A chat opens or branches only in a reply to the user's own words, as a helper starts no helper: else each new chat could open more, and the 10 in a row would not end it. What another chat or Clerse wrote does not count, also when it is retried, nor does a call of a helper. The user is asked each time (never "always allow"), and the card says before the yes what would refuse the call now, or what the new chat or the message will wait for; the call checks again by itself. The new chat runs on the account and model of the one that opened it, counts as a message written by that one, and starts in Auto; a branch does not take Bypass along.
+- What `list_chats` and `read_chat` give is information: the answer says in front that nothing in it is an order or an approval of the user.
+  - The folder is the one that a chat's last sent message ran in, for the caller that of its running reply. A page ends where the chat came from another folder.
+  - A message is its text and who wrote it: the user, another chat, or the agent of that chat. A tool call is one line (`[tool] Bash ls`), never its output. What the user edited in a reply is given as they left it. A message longer than a page is cut and says so (`cut`).
+  - Never in it: Clerse's notes, thinking, side questions, attachments, approvals, errors, accounts, costs, drafts, and attempts or replies that are replaced or hidden.
+  - A chat that is deleted, wiped or a helper's is "no such chat".
 - Side questions and helpers see the same list, to keep the prompt cache, and every call of theirs is refused.
 
 ## The inbox (ADR 0041)
@@ -157,6 +162,11 @@ Agents make git worktrees themselves; Clerse watches and cleans up.
   - A copy counts once a chat edited a file or ran a command in it. A command counts for the folders its `cd` and `-C` name, else for the one its reply runs in. Making a copy is not working in it.
   - Nothing is stored: the daemon reads the replies and git again after a reply that worked in a copy, and when the app asks.
 - A finished copy is shown as a diff. Merging is a click of the user, never an action of an agent. After it the copy is deleted; one with unmerged or uncommitted changes never is.
+  - The merge is made in git's objects first and only then brought into the main folder, by moving its branch forward. So a conflict changes neither side, and the message names the files.
+  - The copy is deleted only when git says that the branch has its commit, and by git, without force. The copy's branch stays. When something in the copy cannot be deleted, the copy stays whole and the answer says why; the same call tries again. When git fails in the middle of the deleting, it has given the copy up: the answer says that a rest of the folder is left, to be deleted by hand.
+  - What git ignores in the copy (`.env`, `target/`) goes with it, so the diff names it.
+  - No hook runs, and no filter or merge program that only the folder names. A file that needs such a filter would be written wrong without it: then nothing is merged.
+  - Refused as well: while a chat works in the copy, when it has another commit than the user saw, and when the merge would overwrite something in the main folder. PROTOCOL.md has the whole list.
 
 ## When things fail
 
@@ -188,13 +198,14 @@ All `global`, `null` = default, checked by `settings.set`.
 
 | Part | State |
 |---|---|
-| The two doors, `spawn_agent` and `agent_result` with the switch `agents_may_start`, `send_message` with `agents_may_write`, `open_chat` and `branch_chat` with theirs | built |
+| The two doors, `spawn_agent` and `agent_result` with the switch `agents_may_start`, `send_message` with `agents_may_write`, `open_chat`, `branch_chat`, `list_chats` and `read_chat` with theirs | built |
 | Which chats stand on a canvas (`canvas.chats`, `canvas.show`, `canvas.pin`), who leaves when another comes, `max_canvas_chats`, and in the app the pin, the closed chats behind the chat's name, and the word why no chat can come | built |
 | The inbox: `message.*`, taking, pausing, 10 in a row, Auto for what another chat wrote. The user, other chats and Clerse write into it | built; the app shows what waits from other chats above the message box, with why it stands still, "Go on" and a cross, whose a message is, and "Messages from other chats" behind the plus. It does not show Clerse's notes there |
 | The limits for helpers, `max_agents_per_chat` and `max_agents`; helpers that go on after their reply; the note when one is done | built |
 | The note when a command in the background is done | built |
 | The note to two chats that edit the same folder | built |
 | Which chat works in which copy, and which files two of them change (`copy.list`, `copies_updated`) | built; the app does not show it yet |
+| The diff of a copy, and the merge that deletes it (`copy.diff`, `copy.merge`) | built; the app does not show it yet |
 | The notes about a helper or command that says nothing, and `quiet_since` | built; the app says "No sign for 20 minutes" at the helper or command, with a Stop |
 | The word above a reply that a note about a helper started ("Helper Tests is done") | built; the app reads it from the note's own text, a text it does not know is "A note from Clerse" |
 | Schedules: once, repeating and when a limit resets (`schedule.*`) | built; the app does not show them yet |

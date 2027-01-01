@@ -14,7 +14,7 @@ pub(super) mod asks;
 mod chat;
 pub(crate) mod command;
 mod connection;
-mod diff;
+pub(crate) mod diff;
 mod images;
 mod left;
 #[cfg(test)]

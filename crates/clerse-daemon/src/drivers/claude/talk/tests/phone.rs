@@ -291,3 +291,109 @@ fn whether_a_message_waits_is_shown_until_it_is_told() {
     c.talk.note_phone();
     assert_eq!(state(&c), OnPhone::Nothing);
 }
+
+fn asks(chat: &mut Chat, id: &str, agent: Option<&str>) -> AskId {
+    chat.says(
+        json!({"type": "control_request", "request_id": id, "request": {
+        "subtype": "can_use_tool", "tool_name": "Bash", "agent_id": agent,
+        "input": {"command": "ls"}}}),
+    );
+    match chat.told().pop() {
+        Some(DriverEvent::Ask(ask)) => ask.id,
+        other => panic!("it asks: {other:?}"),
+    }
+}
+
+fn takes_back(chat: &mut Chat, id: &str) -> Vec<DriverEvent> {
+    chat.says(json!({"type": "control_cancel_request", "request_id": id}));
+    chat.told()
+}
+
+fn in_a_turn(mut chat: Chat) -> Chat {
+    chat.send("two");
+    chat.says(init());
+    chat.told();
+    chat.wrote();
+    chat
+}
+
+fn no_longer_asked(ask: AskId) -> DriverEvent {
+    DriverEvent::YesNotSaid {
+        ask,
+        told_no: false,
+        why: "Claude no longer asked this".into(),
+    }
+}
+
+#[test]
+fn an_ask_that_goes_in_a_connected_chat_was_answered_on_the_phone_whatever_we_said() {
+    for ours in [None, Some(true), Some(false)] {
+        let mut c = in_a_turn(connected(&[]));
+        let (ask, other) = (asks(&mut c, "q", None), asks(&mut c, "other", None));
+        if let Some(yes) = ours {
+            assert!(c.talk.close_ask(ask, yes).is_some());
+        }
+        assert_eq!(takes_back(&mut c, "of another chat"), []);
+        assert_eq!(takes_back(&mut c, "q"), [DriverEvent::PhoneAnswered(ask)]);
+        assert_eq!(takes_back(&mut c, "q"), [], "{ours:?}: once");
+        assert!(c.talk.close_ask(ask, true).is_none(), "no line for it");
+        assert!(c.talk.close_ask(other, true).is_some(), "still open");
+        assert!(c.wrote().is_empty());
+    }
+}
+
+#[test]
+fn an_ask_of_an_agent_is_answered_on_the_phone_after_the_next_message_too() {
+    for ours in [None, Some(true)] {
+        let mut c = connected(&["a"]);
+        let ask = asks(&mut c, "q", Some("a"));
+        if let Some(yes) = ours {
+            c.talk.close_ask(ask, yes);
+        }
+        c.says(json!({"type": "control_cancel_request", "request_id": "q"}));
+        c.send("two");
+        assert_eq!(c.told(), [DriverEvent::PhoneAnswered(ask)]);
+        let ask = asks(&mut c, "q2", Some("a"));
+        if let Some(yes) = ours {
+            c.talk.close_ask(ask, yes);
+        }
+        c.says(result(None));
+        c.send("three");
+        c.told();
+        assert_eq!(takes_back(&mut c, "q2"), [DriverEvent::PhoneAnswered(ask)]);
+    }
+}
+
+#[test]
+fn an_ask_that_goes_by_a_stop_or_without_remote_control_was_not_answered_on_the_phone() {
+    let never = |_: &mut Chat| {};
+    let stop = |c: &mut Chat| assert!(matches!(c.talk.interrupt(c.now), Stop::Asked(_)));
+    type Before = fn(&mut Chat);
+    let cases: [(Chat, Before); 3] = [
+        (Chat::new(&[]), never),
+        (connected(&[]), stop),
+        (connected(&[]), off),
+    ];
+    for (chat, before) in cases {
+        let mut c = in_a_turn(chat);
+        let open = asks(&mut c, "open", None);
+        let (yes, no) = (asks(&mut c, "yes", None), asks(&mut c, "no", None));
+        c.talk.close_ask(yes, true);
+        c.talk.close_ask(no, false);
+        before(&mut c);
+        c.told();
+        assert_eq!(takes_back(&mut c, "open"), [DriverEvent::AskGone(open)]);
+        assert_eq!(takes_back(&mut c, "yes"), [no_longer_asked(yes)]);
+        assert_eq!(takes_back(&mut c, "no"), []);
+    }
+}
+
+#[test]
+fn an_ask_after_a_stop_can_be_answered_on_the_phone_again() {
+    let mut c = in_a_turn(connected(&[]));
+    c.talk.interrupt(c.now);
+    c.says(stop_of_it());
+    let mut c = in_a_turn(c);
+    let ask = asks(&mut c, "q", None);
+    assert_eq!(takes_back(&mut c, "q"), [DriverEvent::PhoneAnswered(ask)]);
+}

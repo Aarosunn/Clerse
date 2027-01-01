@@ -30,6 +30,10 @@ impl Phone {
         self.was_reached |= is_reached;
     }
 
+    pub(super) fn is_reached(&self) -> bool {
+        self.is_reached
+    }
+
     pub(super) fn we_send(&mut self, id: Option<String>) {
         (self.ours, self.ours_started) = (id, false);
     }

@@ -65,6 +65,7 @@ mod questions;
 mod rail;
 mod reconnect;
 mod refused;
+mod remote;
 mod rename;
 mod reopened;
 mod repo_pill;
@@ -283,6 +284,7 @@ fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
         !matches!(
             c,
             Call::ChatGetMode { .. }
+                | Call::ChatGetRemoteControl { .. }
                 | Call::AgentList { .. }
                 | Call::ShellList { .. }
                 | Call::UsageRefresh { .. }

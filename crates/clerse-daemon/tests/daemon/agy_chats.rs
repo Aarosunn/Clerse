@@ -1662,7 +1662,7 @@ async fn a_chat_with_agy_starts_agents_on_every_cli_and_only_those_it_called() {
     let mut mcp = Mcp::serve(&our_server(&chat.sent("session/new")[0])).await;
     let tools = mcp.ask("tools/list", json!({})).await.unwrap();
     let tools = tools["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 5);
+    assert_eq!(tools.len(), 7);
     for tool in tools {
         assert_eq!(tool["_meta"], json!({ "antigravity/alwaysLoad": true }));
     }
@@ -1722,7 +1722,7 @@ async fn agy_gets_no_server_once_every_agent_tool_is_off() {
         json!(["clerse"])
     );
     setting(&mut chat.c, "max_agents", json!(0)).await;
-    for action in ["write", "open", "branch"] {
+    for action in ["write", "open", "branch", "list", "read"] {
         let key = format!("agents_may_{action}");
         setting(&mut chat.c, &key, json!(false)).await;
     }

@@ -507,6 +507,7 @@ impl Model {
             | Call::ChatGetRemoteControl { .. }
             | Call::ProjectFiles { .. }
             | Call::CopyList { .. }
+            | Call::CopyDiff { .. }
             | Call::SessionList { .. }
             | Call::SessionLine { .. }
             | Call::SessionElsewhere { .. }
@@ -542,6 +543,7 @@ impl Model {
             Call::CanvasPin { .. } => "pin a chat",
             Call::RepoAdd { .. } => "add a folder",
             Call::RepoRemove { .. } => "remove a folder",
+            Call::CopyMerge { .. } => "merge a copy",
             Call::MessagePost { .. } => "keep a message for later",
             Call::MessageDelete { .. } => "remove a waiting message",
             Call::MessageGoOn { .. } => "go on with the waiting messages",

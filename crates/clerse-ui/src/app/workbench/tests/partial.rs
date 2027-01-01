@@ -3,10 +3,10 @@ use crate::chat::live::answer_touches;
 use crate::chat::shells::tests::shell;
 use crate::derive::{Scope, WORK, Work, assert_whole, derive_changed};
 use clerse_protocol::{
-    Agent, AgentStatus, AllowRule, Aside, CanvasChats, ChatInbox, ChatMessage, ChatRepos,
-    Compaction, EndReason, EventMsg, FolderAnswered, FolderChoice, MessageState, Node, NodeStatus,
-    Pause, PermissionMode, PermissionOutcome, PlanTask, ProjectCopies, ShellStatus, TaskStatus,
-    ToolCall, ToolKind, Writer, WrittenBy,
+    Agent, AgentStatus, AllowRule, Aside, CanvasChats, ChatInbox, ChatMessage, ChatRemoteControl,
+    ChatRepos, Compaction, EndReason, EventMsg, FolderAnswered, FolderChoice, MessageState, Node,
+    NodeStatus, Pause, PermissionMode, PermissionOutcome, PlanTask, ProjectCopies, RemoteControl,
+    ShellStatus, TaskStatus, ToolCall, ToolKind, Writer, WrittenBy,
 };
 use proptest::prelude::*;
 
@@ -222,7 +222,7 @@ fn linked_view(id: i64, (node_id, tool): (NodeId, &str), chat: NodeId) -> Event 
 const CHATS: i64 = 4;
 const AGENT: i64 = 10;
 const INNER: i64 = 900;
-const KINDS: usize = 40;
+const KINDS: usize = 41;
 const HEIR: i64 = 9_999;
 
 fn chats() -> Live {
@@ -545,6 +545,15 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) 
             undone: k % 2 == 0,
             chats: vec![HEIR],
             canvases: vec![1],
+        },
+        39 => Event::ChatRemoteControlUpdated {
+            chat: ChatRemoteControl {
+                node_id: c * 100 + 1,
+                remote_control: match k % 2 {
+                    0 => RemoteControl::Off,
+                    _ => RemoteControl::Connecting,
+                },
+            },
         },
         35 => Event::ChatReposUpdated {
             chat: ChatRepos {

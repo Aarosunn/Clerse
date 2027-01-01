@@ -105,6 +105,7 @@ impl Model {
         self.describing.clear();
         self.menu_list_pending = false;
         self.modes_asked.clear();
+        self.remotes.connection_lost();
         self.canvas.grows_old();
         self.chats_asked.clear();
         self.inboxes_grow_old();
@@ -145,6 +146,7 @@ impl Model {
         self.closed = None;
         self.status = format!("daemon disconnected ({why}); reconnecting…");
         let unsent = self.menu.held_answers();
+        self.answered_elsewhere.clear();
         for req in std::mem::take(&mut self.permissions) {
             self.card_away(&req);
         }
@@ -545,6 +547,7 @@ impl Model {
             self.plans.clear();
             self.context.clear();
             self.modes.clear();
+            self.remotes = Default::default();
             self.daemon_windows.clear();
             self.commands.clear();
             self.commands_asked.clear();
@@ -840,6 +843,9 @@ impl Model {
         if let Some(calls) = self.inbox_answered(call, &result) {
             return calls;
         }
+        if let Some(calls) = self.remote_answered(call, &result) {
+            return calls;
+        }
         if let Some(calls) = self.docked_card_refused(call, &result) {
             return calls;
         }
@@ -995,6 +1001,9 @@ impl Model {
                     Call::ChatSetMode { node_id, .. } if self.turn_waits(*node_id) => self.notice(
                         format!("not sent: the mode could not be set ({})", e.message),
                     ),
+                    Call::PermissionRespond { request_id, .. }
+                        if e.code == ErrorCode::NotFound
+                            && self.answered_elsewhere.remove(request_id) => {}
                     _ => self.refused(call, &e),
                 }
                 self.call_failed(call, turn);
@@ -1409,6 +1418,7 @@ impl Model {
                     (self.first_message).take_if(|m| go.is_none() && m.project == node.project_id);
                 let turn = first.map(|m| {
                     self.first_mode_to(m.project, id);
+                    self.remote_popup_goes_to(id);
                     Call::TurnSend {
                         node_id: id,
                         prompt: m.prompt,
@@ -1936,7 +1946,17 @@ impl Model {
                     .iter()
                     .position(|r| r.request_id == request_id)
                     .map(|i| self.answered.remove(i));
-                let Some(req) = self.drop_permission(&request_id).or(answered) else {
+                let req = self.drop_permission(&request_id).or(answered);
+                if outcome == Some(PermissionOutcome::Unknown) {
+                    let here = node_id.filter(|id| self.index_of(*id).is_some());
+                    if let Some(chat) = req.map(|req| req.node_id).or(here) {
+                        self.answered_elsewhere.insert(request_id);
+                        self.status = reason;
+                        self.scope_status(Some(chat));
+                    }
+                    return;
+                }
+                let Some(req) = req else {
                     return;
                 };
                 if outcome == Some(PermissionOutcome::TimedOut) {
@@ -1993,9 +2013,9 @@ impl Model {
             Event::ContextUsage { .. }
             | Event::SavedPromptsUpdated { .. }
             | Event::CopiesUpdated(_)
-            | Event::SchedulesUpdated { .. }
-            | Event::ChatRemoteControlUpdated { .. } => {}
+            | Event::SchedulesUpdated { .. } => {}
             Event::ChatInboxUpdated { inbox } => self.inbox_is(&inbox),
+            Event::ChatRemoteControlUpdated { chat } => self.remote_is(chat),
             Event::ChatReposUpdated { chat } => self.repos_changed(chat),
             Event::CanvasChatsUpdated { canvas } => {
                 self.ask_for_unknown_chats(&canvas);

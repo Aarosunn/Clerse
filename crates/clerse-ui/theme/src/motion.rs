@@ -119,6 +119,17 @@ pub const OUTLINE_SHRINKS: Motion = Motion {
     delay_ms: 0,
     ease: ease_out_quint,
 };
+pub const REMOTE_GROWS: Motion = Motion {
+    ms: 220,
+    delay_ms: 0,
+    ease: ease_lift,
+};
+pub const REMOTE_WORDS: Motion = Motion {
+    ms: 200,
+    delay_ms: 0,
+    ease: ease_out,
+};
+pub const LINK_COPIED_MS: u64 = 1600;
 pub const MAKE_ROOM: Motion = Motion {
     ms: 200,
     delay_ms: 0,
