@@ -1026,6 +1026,12 @@ impl ThreadWindow {
         self.talk.how == AgentTalk::Boxes && asked.and_then(by_chat).is_some()
     }
 
+    pub(crate) fn follow_turn(&mut self) {
+        if !self.an_agent_asks(&self.win) {
+            self.follow_tail = true;
+        }
+    }
+
     fn more_to_come(&self) -> bool {
         self.tray.more_to_come()
     }

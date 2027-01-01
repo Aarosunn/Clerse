@@ -380,7 +380,7 @@ impl Workbench {
 
     pub(crate) fn follow_tail(&mut self, w: WinId, cx: &mut Context<Self>) {
         if let Some(e) = self.windows.get(&w) {
-            e.update(cx, |t, _| t.follow_tail = true);
+            e.update(cx, |t, _| t.follow_turn());
         }
     }
 
