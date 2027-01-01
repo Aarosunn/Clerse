@@ -381,7 +381,6 @@ fn a_far_chat_shows_that_it_works_or_waits_as_its_number_does(cx: &mut TestAppCo
     comes(&wb, cx, said(32, Some(31), Role::User, "a question"));
     let mut reply = node(33, Some(32), Role::Assistant);
     reply.status = clerse_protocol::NodeStatus::Streaming;
-    cx.simulate_keystrokes("enter");
     sees_all(cx);
     let dots = |cx: &mut VisualTestContext| {
         ["chat-name-3-works", "chat-name-3-waits"].map(|dot| cx.debug_bounds(dot).is_some())
@@ -395,6 +394,11 @@ fn a_far_chat_shows_that_it_works_or_waits_as_its_number_does(cx: &mut TestAppCo
     }));
     incoming(&wb, cx, Incoming::msg(asked));
     draw(cx);
+    assert!(
+        names(cx).is_empty() && here(cx) == [3],
+        "it takes the view to its chat"
+    );
+    sees_all(cx);
     assert_eq!(dots(cx), [false, true]);
     assert_eq!(names(cx), [1, 2, 3, 4, 5]);
 }
