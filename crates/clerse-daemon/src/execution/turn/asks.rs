@@ -114,14 +114,14 @@ impl Turn {
                 }
                 Some(opening)
             }
-            Some((_, input)) => {
+            Some((agent_tools::BRANCH, input)) => {
                 a.without_rules();
                 let (opening, asks) =
                     new_chats::branches(&self.app, self.node.id, &self.setup, &input);
                 a.details.extend(asks);
                 Some(opening)
             }
-            None => None,
+            _ => None,
         }
     }
 

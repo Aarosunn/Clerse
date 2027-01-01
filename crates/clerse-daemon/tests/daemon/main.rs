@@ -32,6 +32,7 @@ mod own_turns;
 mod permissions;
 mod plan;
 mod projects;
+mod read_chats;
 mod remote;
 mod repos;
 mod resend;

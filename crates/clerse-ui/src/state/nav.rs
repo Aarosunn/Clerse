@@ -77,9 +77,10 @@ impl Model {
         let shown: Vec<NodeId> = self.shown().iter().map(|&i| self.nodes[i].id).collect();
         let wanted = wanted.filter(|id| shown.contains(id));
         self.select(wanted.or(shown.iter().copied().max()));
-        if wanted.is_none() {
-            self.opened_on = start::OpenedOn::Newest;
-        }
+        self.opened_on = match wanted {
+            Some(_) => start::OpenedOn::Returned,
+            None => start::OpenedOn::Newest,
+        };
     }
 
     pub(crate) fn go_into(&mut self, id: NodeId) {
