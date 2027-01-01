@@ -13,6 +13,7 @@ use gpui::{
 pub struct Trail {
     pub el: AnyElement,
     pub w: f32,
+    in_lists: bool,
 }
 
 impl Trail {
@@ -20,7 +21,28 @@ impl Trail {
         Trail {
             el: el.into_any_element(),
             w,
+            in_lists: false,
         }
+    }
+
+    pub fn in_lists(mut self, on: bool) -> Self {
+        self.in_lists = on;
+        self
+    }
+
+    pub(super) fn goes_into(&self, b: &Block) -> bool {
+        self.in_lists && matches!(b, Block::List { .. }) && ends_in_words(b)
+    }
+}
+
+fn ends_in_words(b: &Block) -> bool {
+    match b {
+        Block::Paragraph(_) => true,
+        Block::List { items, .. } => {
+            let last = items.last().and_then(|i| i.blocks.last());
+            last.is_some_and(ends_in_words)
+        }
+        _ => false,
     }
 }
 

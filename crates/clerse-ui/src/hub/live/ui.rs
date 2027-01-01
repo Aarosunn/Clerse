@@ -66,6 +66,7 @@ pub enum Click {
     Timeout(u64),
     QuestionsWait(bool),
     Figures(bool),
+    AgentTalk(crate::chat::window::AgentTalk),
     AgentsMay(May, bool),
     LimitField(Limit),
     LimitBack(Limit),
@@ -229,6 +230,10 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
         Click::Figures(draws) => {
             let on_replies = st.layer == Layer::Settings && st.sheet.section == Section::Replies;
             on_replies.then(|| set_figures(draws))
+        }
+        Click::AgentTalk(how) => {
+            let on_debug = st.layer == Layer::Settings && st.sheet.section == Section::Debug;
+            on_debug.then(|| set_agent_talk(how))
         }
         Click::AgentsMay(..) | Click::LimitField(_) | Click::LimitBack(_) if !on_agents(st) => None,
         Click::AgentsMay(may, on) => set_for_agents(st, live, AgentSetting::May(may, on)),

@@ -62,7 +62,7 @@ impl ThreadWindow {
         }
     }
 
-    fn fill(&self) -> u32 {
+    pub(super) fn fill(&self) -> u32 {
         let fill = self.look().map_or(CHAT_WINDOW, |l| l.fill);
         self.shown_agent().grey(fill)
     }
@@ -330,6 +330,7 @@ impl ThreadWindow {
                     .when(full, |d| d.mb(u(-COMPOSER_TAB_H)))
                     .child(self.thread_list(items, full, column).size_full())
                     .when(messages, |d| d.child(ui::list_fade(self.fill())))
+                    .children(self.talk.sticky.take())
                     .when(!messages, |d| {
                         d.bg(color(self.shown_agent().grey(SHELL_SURFACE)))
                     })

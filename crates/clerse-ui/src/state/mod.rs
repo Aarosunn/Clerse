@@ -490,6 +490,7 @@ pub struct Model {
     pub(crate) went_on: Vec<(NodeId, Message)>,
     pub questions_wait: Option<bool>,
     pub figures: Option<bool>,
+    pub agent_talk: Option<crate::chat::window::AgentTalk>,
     agent_settings: menu_live::AgentSettings,
     pub on_timeout: Option<String>,
     pub accounts: Vec<Account>,
@@ -505,12 +506,15 @@ const QUESTIONS_WAIT: &str = "questions_wait";
 
 const FIGURES: &str = "figures";
 
-const MENU_SETTINGS: [&str; 5] = [
+pub(crate) const AGENT_TALK: &str = "agent_talk";
+
+const MENU_SETTINGS: [&str; 6] = [
     "permission_timeout_secs",
     "model",
     ON_TIMEOUT,
     QUESTIONS_WAIT,
     FIGURES,
+    AGENT_TALK,
 ];
 
 impl Model {
@@ -680,6 +684,7 @@ impl Model {
             went_on: vec![],
             questions_wait: None,
             figures: None,
+            agent_talk: None,
             agent_settings: Default::default(),
             on_timeout: None,
             accounts: vec![],

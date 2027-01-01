@@ -455,7 +455,7 @@ pub fn bubble_fit(
     bubble_box(content, size, mark, agent).max_w(gpui::relative(BUBBLE_MAX))
 }
 
-fn bubble_box(
+pub(super) fn bubble_box(
     content: impl IntoElement,
     size: f32,
     mark: Option<MessageMark>,
