@@ -494,6 +494,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
         nodes_of.extend(silent.iter().map(|_| None));
         items.append(&mut silent);
     };
+    let mut same_files = copies::same_file_lines_by_reply(model, daemon.as_ref(), &visible_nodes);
     let in_bypass = daemon
         .is_some_and(|w| model.mode_on(w.head, model.driver_of(w.tip)) == PermissionMode::Bypass);
     let mut ran_in = (visible_nodes.first()).map_or_default(|n| RanIn::of(model, n));
@@ -564,11 +565,12 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
                     Left::Open(_) if i < live_from => Left::Words,
                     left => left,
                 };
-                for it in reply_rows(ctx, n, plan, &left, &ran_in) {
+                let mut rows = reply_rows(ctx, n, plan, &left, &ran_in);
+                rows.extend(changed_row(n).map(Item::Changed));
+                let begun_here = same_files.extract_if(.., |(reply, _)| *reply == n.id);
+                copies::put_after_changed(&mut rows, begun_here.map(|(_, line)| line).collect());
+                for it in rows {
                     push(&mut items, it);
-                }
-                if let Some(c) = changed_row(n) {
-                    push(&mut items, Item::Changed(c));
                 }
                 if let Left::Open(q) = left {
                     let options = q.options.iter().map(|(label, _)| plain_line(label));
@@ -825,7 +827,6 @@ pub(super) fn reply_rows(
         plan,
         pinned,
         &mine,
-        &model.question_answers,
         |t| {
             let started = t.kind == ToolKind::Agent;
             started.then(|| ctx.agent_calls.get(&(n.id, t.id.as_str())).copied())?
@@ -1055,6 +1056,7 @@ fn composer(
             .map_or_else(String::new, super::effort_label),
         agents: daemon.map_or_default(|w| agents_a_stop_at_ends(model, w.tip, nodes)),
         repos: repos_shown(model, line as NodeId),
+        copies: None,
     }
 }
 

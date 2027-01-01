@@ -94,7 +94,8 @@ impl Model {
 
     pub(crate) fn figure_made(&mut self, v: &View) {
         if v.item.kind == ViewKind::Figure {
-            let _ = self.act(
+            self.push_view_step(
+                v,
                 TAKE_OUT,
                 vec![Call::ViewDelete { view_id: v.id }],
                 vec![Call::ViewRestore { view_id: v.id }],

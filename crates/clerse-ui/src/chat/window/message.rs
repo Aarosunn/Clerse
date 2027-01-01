@@ -376,6 +376,7 @@ impl ThreadWindow {
             Item::Tool(_)
             | Item::ToolGroup(_)
             | Item::Changed(_)
+            | Item::SameFile(_)
             | Item::ToolsFolded(_)
             | Item::Plan(_)
             | Item::PlanNote { .. }

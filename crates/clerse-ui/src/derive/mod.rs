@@ -27,8 +27,8 @@ use crate::chat::side::side_win;
 use crate::markdown;
 use crate::state::side_windows::SideKind;
 use crate::state::{
-    FolderWait, Left, Mode, Model, chosen, is_question, is_task_tool, leaves_question, questions,
-    questions_in,
+    FolderWait, LEAVE_EMPTY, Left, Mode, Model, chosen, is_question, is_task_tool, leaves_question,
+    questions, questions_in,
 };
 use crate::terminal_text::shown;
 use crate::viewer;
@@ -834,7 +834,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         }
     }
 
-    items::mark_shared_edits(&mut d.scene.windows);
+    items::mark_shared_edits(&mut d.scene.windows, &d.daemon_window);
+    copies::show(model, &mut d);
 
     for t in threads.iter().filter(|t| !owner_of.contains_key(&t.head)) {
         let Some(parent) = t.from else {
@@ -1082,6 +1083,7 @@ pub mod command_words;
 #[cfg(test)]
 mod compacted_tests;
 mod context;
+mod copies;
 mod docked;
 mod folder;
 mod format;

@@ -224,9 +224,9 @@ impl Model {
             | Event::ProjectActivity { .. }
             | Event::ChatCommandsUpdated { .. }
             | Event::SavedPromptsUpdated { .. }
-            | Event::CopiesUpdated(_)
             | Event::SchedulesUpdated { .. }
             | Event::CanvasChatsUpdated { .. } => Some(vec![]),
+            Event::CopiesUpdated(copies) => (!self.copies_change(copies)).then(Vec::new),
             Event::ChatRemoteControlUpdated { chat } => Some(vec![chat.node_id]),
             Event::NodeDeleted { .. }
             | Event::ChatCleared { .. }

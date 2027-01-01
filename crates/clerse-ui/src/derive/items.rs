@@ -414,7 +414,6 @@ pub(super) fn reply_items<'a>(
     plan: Option<&[PlanStep]>,
     plan_pinned: bool,
     pending: &[&PermissionRequest],
-    question_answers: &HashMap<String, String>,
     agent_of: impl Fn(&ToolCall) -> Option<&'a Agent>,
     left: &Left,
     shells: &[&Shell],
@@ -480,11 +479,7 @@ pub(super) fn reply_items<'a>(
             if is_pending {
                 continue;
             }
-            if let Some(chosen) = question_answers
-                .get(&t.id)
-                .cloned()
-                .or_else(|| answer_from_input(&t.input))
-            {
+            if let Some(chosen) = answer_from_input(&t.input) {
                 flush(&mut run, &mut items);
                 items.push(about_question(i, "You chose:", chosen));
                 continue;
@@ -588,6 +583,9 @@ pub(super) fn asked(input: &Value) -> String {
 
 fn answer_from_input(input: &Value) -> Option<String> {
     let map = input.get("answers")?.as_object()?;
+    if !map.is_empty() && map.values().all(Value::is_null) {
+        return Some(LEAVE_EMPTY.into());
+    }
     let said = chosen(map, &questions_in(input));
     (!said.is_empty()).then_some(said)
 }
@@ -607,10 +605,11 @@ fn also_edited_by(
     edits_by_win: &[(WinId, String, BTreeSet<String>)],
     win: WinId,
     path: &str,
+    told: impl Fn(WinId) -> bool,
 ) -> Option<AlsoEdited> {
     let other = edits_by_win
         .iter()
-        .find(|(w, _, paths)| *w != win && paths.contains(path))?;
+        .find(|(w, _, paths)| *w != win && paths.contains(path) && !told(*w))?;
     Some(AlsoEdited {
         win: other.0,
         name: other.1.clone(),
@@ -674,7 +673,7 @@ pub(super) fn changed_row(n: &Node) -> Option<ChangedRow> {
     Some(ChangedRow { row, paths })
 }
 
-pub(super) fn mark_shared_edits(windows: &mut [Win]) {
+pub(super) fn mark_shared_edits(windows: &mut [Win], daemon: &HashMap<WinId, DaemonWindow>) {
     let edits: Vec<(WinId, String, BTreeSet<String>)> = windows
         .iter()
         .filter_map(|w| match &w.body {
@@ -703,16 +702,28 @@ pub(super) fn mark_shared_edits(windows: &mut [Win]) {
         let Body::Thread { items, .. } = &mut w.body else {
             continue;
         };
+        let lines = items.iter().filter_map(|it| match it {
+            Item::SameFile(same) => Some(same.clone()),
+            _ => None,
+        });
+        let lines: Vec<_> = lines.collect();
+        let also = |path: &String| {
+            also_edited_by(&edits, id, path, |other| {
+                let about = lines.iter().filter(|same| same.paths.contains(path));
+                let mut workers = about.flat_map(|same| &same.workers);
+                (daemon.get(&other)).is_some_and(|w| workers.any(|chat| copies::is_of(w, *chat)))
+            })
+        };
         let mark = |r: &mut ToolRow| {
             if let Some(path) = edited_file(r) {
-                r.also = also_edited_by(&edits, id, path);
+                r.also = also(path);
             }
         };
         for it in items.iter_mut() {
             match it {
                 Item::Tool(r) => mark(r),
                 Item::Changed(c) => {
-                    c.row.also = (c.paths.iter()).find_map(|p| also_edited_by(&edits, id, p));
+                    c.row.also = c.paths.iter().find_map(also);
                 }
                 Item::ToolGroup(g) => {
                     g.rows.iter_mut().for_each(mark);
@@ -1130,7 +1141,7 @@ mod tests {
             ),
             thread(5, "Per-tool timeouts", vec![Item::Tool(edit("b.rs", 0))]),
         ];
-        mark_shared_edits(&mut wins);
+        mark_shared_edits(&mut wins, &HashMap::new());
         let Body::Thread { items, .. } = &wins[0].body else {
             panic!()
         };
@@ -1209,7 +1220,10 @@ mod tests {
                     id: "q1".into(),
                     name: "AskUserQuestion".into(),
                     kind: crate::fixtures::kind_of("AskUserQuestion"),
-                    input: serde_json::json!({"questions": []}),
+                    input: serde_json::json!({
+                        "questions": [{"question": "How?", "options": [{"label": "Update the test"}]}],
+                        "answers": {"How?": "Update the test"},
+                    }),
                     result: Some("ok".into()),
                     has_more: false,
                     is_error: false,
@@ -1225,8 +1239,6 @@ mod tests {
             claude_session_id: None,
             created_at: 0,
         };
-        let mut answers = HashMap::new();
-        answers.insert("q1".to_string(), "Update the test".to_string());
         let items = reply_items(
             &n,
             &RanIn::default(),
@@ -1235,7 +1247,6 @@ mod tests {
             None,
             false,
             &[],
-            &answers,
             |_| None,
             &Left::Nothing,
             &[],

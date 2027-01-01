@@ -500,6 +500,7 @@ fn off_box(via: String, going: bool, model: String) -> Composer {
         model,
         effort: String::new(),
         repos: None,
+        copies: None,
     }
 }
 

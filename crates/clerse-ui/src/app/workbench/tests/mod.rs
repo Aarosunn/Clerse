@@ -28,6 +28,7 @@ mod command_parts_on_card;
 mod command_rows;
 mod composer;
 mod controls;
+mod copies;
 mod description;
 mod drawer;
 mod edges;

@@ -281,6 +281,7 @@ fn pressed(item: &Item) -> Option<&'static str> {
         | Item::Silent { .. }
         | Item::NowOn(_)
         | Item::Repos { .. }
+        | Item::SameFile(_)
         | Item::Compacted(_)
         | Item::ShellEnded { .. }
         | Item::ShellRights { .. }

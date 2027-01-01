@@ -180,7 +180,7 @@ fn heading(text: &str) -> String {
     plain_line(&short(text, HEADING_CHARS))
 }
 
-const LEAVE_EMPTY: &str = "leave it empty";
+pub(crate) const LEAVE_EMPTY: &str = "leave it empty";
 
 pub fn questions(req: &PermissionRequest) -> Vec<Question> {
     let mut qs = questions_in(&req.input);
@@ -346,7 +346,6 @@ pub struct Model {
     pub permissions: Vec<PermissionRequest>,
     picked_card: Option<String>,
     no_card: HashSet<String>,
-    pub question_answers: HashMap<String, String>,
     pub option_cursor: usize,
     pub own_words: bool,
     pub ticked: Ticks,
@@ -451,6 +450,7 @@ pub struct Model {
     wipes: wipe::Wipes,
     erasing: erase::Erasing,
     repos: repos::Repos,
+    copies: copies::Copies,
     shown_edits_out: Vec<(NodeId, String)>,
     pub(crate) shown_edits_back: Vec<(NodeId, String)>,
     cwd: String,
@@ -542,7 +542,6 @@ impl Model {
             permissions: vec![],
             picked_card: None,
             no_card: HashSet::new(),
-            question_answers: HashMap::new(),
             option_cursor: 0,
             own_words: false,
             ticked: Ticks::default(),
@@ -653,6 +652,7 @@ impl Model {
             wipes: Default::default(),
             erasing: Default::default(),
             repos: Default::default(),
+            copies: Default::default(),
             shown_edits_out: vec![],
             shown_edits_back: vec![],
             menu: MenuState::default(),
@@ -1058,6 +1058,8 @@ mod chat_read;
 mod chats;
 pub(crate) use chats::ADD_VIEWS_WINDOW;
 pub(crate) mod coming;
+mod copies;
+pub(crate) use copies::Worker;
 mod daemon;
 pub(crate) mod docked_turns;
 pub(crate) mod elsewhere;
