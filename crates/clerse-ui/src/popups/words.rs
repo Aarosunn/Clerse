@@ -30,7 +30,7 @@ struct Open {
     _keys: Subscription,
 }
 
-fn moved(from: Point<Pixels>, to: Point<Pixels>) -> bool {
+pub(crate) fn moved(from: Point<Pixels>, to: Point<Pixels>) -> bool {
     let d = to - from;
     f32::from(d.x).hypot(f32::from(d.y)) >= MOVE_SLOP
 }

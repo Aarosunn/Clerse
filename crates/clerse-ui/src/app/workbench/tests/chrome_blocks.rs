@@ -220,7 +220,7 @@ fn a_double_click_on_a_hub_row_presses_no_bar(cx: &mut TestAppContext) {
     for bar in ["crumb-thread", "bar-ZoomIn", "minimap-open"] {
         let (wb, cx) = two_chats(cx, 4, false);
         let before = shows(&wb, cx);
-        wb.update(cx, |t, _| t.from_hub = true);
+        wb.update(cx, |t, _| t.came_by_click = true);
         let at = cx.debug_bounds(bar).expect(bar).center();
         cx.simulate_mouse_move(at, None, Modifiers::default());
         cx.simulate_event(MouseDownEvent {

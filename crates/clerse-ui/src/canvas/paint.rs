@@ -9,7 +9,7 @@ use gpui::{
     px,
 };
 
-use crate::canvas::camera::{ZOOM_MAX, ZOOM_MIN};
+use crate::canvas::camera::{ALL_ZOOM_MIN, ZOOM_MAX, zoom_by_hand};
 use crate::canvas::room::Beside;
 use crate::canvas::scene::{Rect, Scene, Section, SectionId, WinId};
 use crate::chat::stream::Lit;
@@ -27,7 +27,7 @@ pub fn quantize_rem(rem_px: f32) -> f32 {
     const PCT_PX: f32 = 16. / 100.;
     let pct = (rem_px / PCT_PX)
         .round()
-        .clamp(ZOOM_MIN * 100., ZOOM_MAX * 100.);
+        .clamp(ALL_ZOOM_MIN * 100., ZOOM_MAX * 100.);
     pct * PCT_PX
 }
 
@@ -43,7 +43,9 @@ pub fn nested_zoom(scale: f32) -> f32 {
 
 impl Camera {
     pub fn zoom_about(&mut self, zoom: f32, at: Point<f32>) -> f32 {
-        let zoom = zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+        self.scale_about(zoom_by_hand(self.zoom, zoom), at)
+    }
+    fn scale_about(&mut self, zoom: f32, at: Point<f32>) -> f32 {
         let ratio = zoom / self.zoom;
         let pan = self.pan;
         self.pan = point(at.x - (at.x - pan.x) * ratio, at.y - (at.y - pan.y) * ratio);
@@ -65,7 +67,7 @@ impl Camera {
         let zoom = quantize_zoom(self.zoom);
         let mut cam = self;
         if (zoom - self.zoom).abs() >= 1e-6 {
-            cam.zoom_about(zoom, centre(screen));
+            cam.scale_about(zoom, centre(screen));
         }
         cam
     }
@@ -484,6 +486,7 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
                 let rect = frames.get(&s.id).copied().unwrap_or(s.rect);
                 let chat = t.chat;
                 let accent = !dim(s.id);
+                let text = scene.text_shown(Some(s.id), camera.zoom);
                 at(rect)
                     .debug_selector(move || crate::app::ui_map::section_mark(chat))
                     .opacity(stage * fades.get(&s.id).copied().unwrap_or(1.))
@@ -493,6 +496,7 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
                             .agent(agent_of(s.id, chat))
                             .dim(!accent)
                             .pinned(t.pinned)
+                            .title_shown(text)
                             .outside(
                                 (beside_of(s.id))
                                     .map(|b| b.outside.clone().seen_from((rect.x, rect.y)))
@@ -517,16 +521,20 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
                             })
                             .map(|v| {
                                 let key = crate::canvas::motion::place(v);
-                                let tile = tiles.get(&key).copied().unwrap_or((v.tile(), 1.));
+                                let (r, shown) = tiles.get(&key).copied().unwrap_or((v.tile(), 1.));
+                                let tile = (r, shown * text);
                                 crate::views::window::element(v, tile, rect, accent, &mut views)
                             }),
                     )
-                    .children(crate::views::window::symbols(
-                        &t.symbols,
-                        (rect.w, rect.h),
-                        accent,
-                        &views.on,
-                    ))
+                    .children(
+                        crate::views::window::symbols(
+                            &t.symbols,
+                            (rect.w, rect.h),
+                            accent,
+                            &views.on,
+                        )
+                        .map(|s| s.opacity(text)),
+                    )
                     .into_any_element()
             }
             None => {
@@ -625,7 +633,8 @@ pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
             .filter(|(id, r)| (renamed_in == Some(*id) || intersects(*r, visible)) && !lifted(*id))
             .filter_map(|(id, r)| {
                 windows.get(id).map(|e| {
-                    let look = look.get(id).copied().unwrap_or_default();
+                    let mut look = look.get(id).copied().unwrap_or_default();
+                    look.opacity *= scene.text_shown(section_of(*id), camera.zoom);
                     drawn_window(*r, look, e)
                 })
             })
@@ -779,15 +788,15 @@ mod tests {
     fn quantized_rem_and_zoom_are_strictly_bounded_and_exact_on_snap_stops() {
         let mut distinct = std::collections::HashSet::new();
         for i in 0..=20000 {
-            let z = 0.1 + (i as f32) * 0.00015;
+            let z = 0.05 + (i as f32) * 0.00015;
             let r = quantize_rem(z * 16.0);
             distinct.insert(r.to_bits());
-            assert!((ZOOM_MIN * 16.0 - 1e-4..=ZOOM_MAX * 16.0 + 1e-4).contains(&r));
+            assert!((ALL_ZOOM_MIN * 16.0 - 1e-4..=ZOOM_MAX * 16.0 + 1e-4).contains(&r));
         }
-        assert_eq!(distinct.len(), 181, "finite glyph-cache zoom buckets");
+        assert_eq!(distinct.len(), 191, "finite glyph-cache zoom buckets");
         let step = quantize_zoom(0.876) - quantize_zoom(0.866);
         assert!((step - 0.01).abs() < 1e-5, "one percent apart: {step}");
-        for pct in 20..=200 {
+        for pct in 10..=200 {
             let z = pct as f32 / 100.0;
             assert!(
                 (quantize_zoom(z) - z).abs() < 1e-6,

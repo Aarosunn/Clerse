@@ -140,7 +140,7 @@ pub struct Workbench {
     pub(crate) win_hold: Option<crate::canvas::drag::Hold>,
     pub(crate) room: crate::canvas::room::Room,
     pub(crate) suppress_head_click: bool,
-    from_hub: bool,
+    pub(crate) came_by_click: bool,
     pub(crate) cam_pending: Option<(f32, f32, f32)>,
     pub(crate) camera_by_places: Option<((f32, f32), f32)>,
     pub(crate) chat_glides_home: bool,
@@ -169,6 +169,8 @@ pub struct Workbench {
     pub(crate) slash_rows_cache: Option<SlashRowsCache>,
     pub(crate) wipe_picked: HashSet<WinId>,
     pub(crate) map_drag: Option<chrome::MapProjection>,
+    pub(crate) map_press: Option<Point<Pixels>>,
+    pub(crate) see_all: Option<crate::canvas::see_all::SeeAll>,
     pub(crate) glide: Option<Glide>,
     pub(crate) sections_move: bool,
     pub(crate) zooming: Option<gpui::Task<()>>,
@@ -476,7 +478,7 @@ impl Workbench {
             win_hold: None,
             room: Default::default(),
             suppress_head_click: false,
-            from_hub: false,
+            came_by_click: false,
             cam_pending: None,
             camera_by_places: None,
             chat_glides_home: false,
@@ -512,6 +514,8 @@ impl Workbench {
             slash_rows_cache: None,
             wipe_picked: HashSet::new(),
             map_drag: None,
+            map_press: None,
+            see_all: None,
             glide: None,
             sections_move: false,
             zooming: None,
@@ -962,11 +966,7 @@ impl Render for Workbench {
             }))
             .on_mouse_down(
                 MouseButton::Middle,
-                cx.listener(|t, e: &MouseDownEvent, _, cx| {
-                    t.key_pan.cancel();
-                    t.mid_drag = Some(e.position);
-                    cx.notify();
-                }),
+                cx.listener(|t, e: &MouseDownEvent, _, cx| t.middle_pressed(e, cx)),
             )
             .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, w, cx| {
                 if !t.pointer_holds() {

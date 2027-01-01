@@ -155,7 +155,7 @@ impl Workbench {
         {
             scope = Scope::All;
         }
-        self.from_hub |= l.model.view == View::Menu;
+        self.came_by_click |= l.model.view == View::Menu;
         l.unfold_asked();
         l.hand_over_new_chat_box();
         let t = std::time::Instant::now();
@@ -572,7 +572,7 @@ impl Workbench {
         };
         let t = follow_target(l, sel, r, section);
         let still = std::mem::take(&mut self.keep_camera);
-        let held = self.holds_canvas() || still;
+        let held = self.holds_canvas() || still || self.sees_all();
         let Source::Live(l) = &mut self.source else {
             return;
         };

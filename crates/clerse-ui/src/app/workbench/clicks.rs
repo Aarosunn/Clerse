@@ -56,6 +56,7 @@ impl Workbench {
             return;
         }
         self.leave_box(window, cx);
+        self.leave_see_all();
         self.with_live(window, cx, |l| {
             let win = chat as WinId;
             let node = crate::btw::pick_node(&l.model.nodes, &l.win_of_node, l.model.selected, win);
@@ -224,6 +225,7 @@ impl Workbench {
         }
         self.message_takes_box(cx);
         self.slash.blur();
+        self.see_all = None;
         self.workspace = now;
         if was.is_none() {
             let line = Some(EMPTY_WIN);

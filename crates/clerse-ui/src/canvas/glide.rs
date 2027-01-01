@@ -101,6 +101,7 @@ impl Workbench {
 
     pub(crate) fn hand_takes_camera(&mut self) {
         self.camera_leaves_chat();
+        self.leave_see_all();
         (self.glide, self.camera_auto) = (None, false);
     }
 
@@ -171,10 +172,12 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let around = camera::chat_fit_box(frame);
-        let held = self.glide.map_or(self.camera.zoom, |g| g.to.1);
+        let before = self.zoom_before_all();
+        let held = before.unwrap_or(self.glide.map_or(self.camera.zoom, |g| g.to.1));
         let (pan, zoom) = match (zoom, self.live_mut()) {
             (FitZoom::StartsChat, Some(l)) => l.follow.start(frame, c, Some(held)),
             (FitZoom::ShowsAll, _) => camera::cam_fit(around, c),
+            _ if before.is_some() => camera::cam_fit_at(around, c, held),
             _ => camera::cam_fit_keep(around, c, held),
         };
         let chosen = (self.scene.windows.iter()).find(|w| Some(w.id) == self.scene.selected);
@@ -250,6 +253,7 @@ impl Workbench {
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
         self.camera_leaves_chat();
+        self.leave_see_all();
         let mut t = self.target_camera();
         let base = self.scene.zoom_percent as f32 / 100.;
         let zoom = if dir == 0. {
@@ -377,6 +381,10 @@ impl Workbench {
                 return;
             }
             _ if self.camera_auto && fixture => fit::initial_camera(c),
+            Some(_) if self.sees_all() => {
+                let t = self.target_camera();
+                (self.all_in_view(c)).unwrap_or(((t.pan.x, t.pan.y), t.zoom))
+            }
             Some(old) => {
                 let t = self.target_camera();
                 self.camera_resized(((t.pan.x, t.pan.y), t.zoom), old, c)
