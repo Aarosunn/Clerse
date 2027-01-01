@@ -142,6 +142,163 @@ fn see_all_shows_every_chat_by_name_and_a_second_click_goes_back(cx: &mut TestAp
     }
 }
 
+fn names_and_map(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Vec<Rect>, Rect) {
+    let c = canvas(wb, cx);
+    let pop = fit::popouts(c, wb.read_with(cx, |t, _| t.scene.map_ask()));
+    let (w, h) = pop.minimap.size().expect("the map has a place");
+    let map = Rect {
+        x: c.x + c.w - w,
+        y: c.y + c.h - h,
+        w,
+        h,
+    };
+    let chats = (1..=5).filter_map(|n| name(cx, n)).map(|b| Rect {
+        x: b.origin.x.into(),
+        y: b.origin.y.into(),
+        w: b.size.width.into(),
+        h: b.size.height.into(),
+    });
+    (chats.collect(), map)
+}
+
+#[gpui::test]
+fn see_all_shows_no_chat_under_the_open_map(cx: &mut TestAppContext) {
+    let (wb, cx) = chats(cx, SMALL, &[(1, 0), (20, 1), (30, 2)]);
+    click_on(cx, "minimap-open");
+    sees_all(cx);
+    for places in [
+        vec![(1, 0), (20, 1), (30, 2)],
+        vec![(1, 1), (20, 0), (30, 2)],
+        vec![(1, 0), (20, 2)],
+        vec![(1, 0), (20, 2), (30, 4)],
+        PLUS.to_vec(),
+    ] {
+        for &(id, _) in places.iter().filter(|(id, _)| *id > 30) {
+            comes(&wb, cx, said(id, None, Role::User, "a chat"));
+        }
+        stand(&wb, cx, &places);
+        let under = most_under_the_map(&wb, cx, places.len(), &format!("{places:?}"));
+        assert!(under <= 0., "{places:?}: {under} px under the map");
+    }
+}
+
+fn most_under_the_map(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    count: usize,
+    when: &str,
+) -> f32 {
+    let (c, (chats, map)) = (canvas(wb, cx), names_and_map(wb, cx));
+    assert!(is_on(cx) && chats.len() == count, "{when}");
+    for s in &chats {
+        let inside = s.x >= c.x + SPARE - 0.1
+            && s.y >= c.y + SPARE - 0.1
+            && s.x + s.w <= c.x + c.w - SPARE + 0.1
+            && s.y + s.h <= c.y + c.h - SPARE + 0.1;
+        assert!(inside, "{when}: {s:?} in {c:?}");
+    }
+    let under = |s: &Rect| (s.x + s.w - map.x).min(s.y + s.h - map.y);
+    chats.iter().map(under).fold(f32::MIN, f32::max)
+}
+
+#[gpui::test]
+fn see_all_narrows_the_gap_to_the_map_before_it_makes_names_smaller(cx: &mut TestAppContext) {
+    let places = [(1, 0), (20, 1), (30, 2), (50, 4)];
+    let (wb, cx) = chats(cx, SMALL, &places);
+    click_on(cx, "minimap-open");
+    sees_all(cx);
+    let under = most_under_the_map(&wb, cx, 4, "plain chats");
+    assert_eq!(drawn(&wb, cx).1, 0.16);
+    assert!(under <= 0.5, "{under} px under the map");
+}
+
+fn with_a_tall_and_a_wide_chat(
+    cx: &mut TestAppContext,
+    (tall, wide): (f32, f32),
+) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let places = [(1, 0), (20, 1), (30, 2), (50, 4)];
+    let (wb, cx) = chats(cx, SMALL, &places);
+    click_on(cx, "minimap-open");
+    sees_all(cx);
+    let sized = |root, w, h| {
+        let home = crate::canvas::section::Home::new((w, h), false);
+        home.layout(root, (368., 112.))
+    };
+    let all = [sized(20, 860., tall - 26.), sized(30, wide - 28., 900.)];
+    stored_canvas(&wb, cx, &all);
+    assert_eq!(section(&wb, cx, 20).h, tall);
+    assert_eq!(section(&wb, cx, 30).w, wide);
+    (wb, cx)
+}
+
+#[gpui::test]
+fn see_all_shows_a_tall_and_a_wide_chat_beside_the_map(cx: &mut TestAppContext) {
+    let (wb, cx) = with_a_tall_and_a_wide_chat(cx, (2200., 2100.));
+    let under = most_under_the_map(&wb, cx, 4, "a tall one and a wide one");
+    assert!(under <= 0.5, "{under} px under the map");
+}
+
+#[gpui::test]
+fn see_all_keeps_the_names_off_the_map_when_the_chats_are_too_large(cx: &mut TestAppContext) {
+    let (wb, cx) = with_a_tall_and_a_wide_chat(cx, (2800., 2800.));
+    let under = most_under_the_map(&wb, cx, 4, "both larger");
+    assert!(under > 0., "one chat has to stand under the map");
+    assert_eq!(drawn(&wb, cx).1, 0.11, "no smaller than it must be");
+    let (chats, map) = names_and_map(&wb, cx);
+    let (w, h) = (60., 68.);
+    for s in chats {
+        let (x, y) = middle_of(s);
+        let clear = x + w / 2. <= map.x || y + h / 2. <= map.y;
+        assert!(clear, "the words in {s:?} are under {map:?}");
+    }
+}
+
+#[gpui::test]
+fn the_words_of_a_far_chat_are_as_large_as_the_fit_takes_them(cx: &mut TestAppContext) {
+    let (wb, cx) = with_map(cx, SMALL);
+    let long = "Workspace Setup Review Checklist";
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let chat = l.model.nodes.iter_mut().find(|n| n.id == 30);
+        chat.unwrap().content.title = Some(long.into());
+        l.dirty = true;
+    });
+    sees_all(cx);
+    for n in wb.read_with(cx, |t, _| t.scene.numbers.clone()) {
+        let face = name(cx, n.number).unwrap();
+        let size = (f32::from(face.size.width), f32::from(face.size.height));
+        let taken = cx.update(|w, _| clerse_theme::components::far_words(&n, size, w));
+        let [number, title, repo] = ["number", "title", "repo"].map(|part| {
+            let of = sel(format!("far-{part}-{}", n.number));
+            cx.debug_bounds(of).expect("it is drawn")
+        });
+        let drawn = f32::from(repo.bottom() - number.top());
+        assert!((drawn - taken.1).abs() < 1.5, "{n:?}: {drawn} {taken:?}");
+        let widest = f32::from(title.size.width.max(repo.size.width));
+        assert!(widest <= taken.0 + 1., "{n:?}: {widest} {taken:?}");
+        assert_eq!(n.name == long, taken.1 > 80., "two lines: {n:?}");
+    }
+}
+
+#[gpui::test]
+fn see_all_uses_the_room_of_the_map_while_it_is_folded(cx: &mut TestAppContext) {
+    let (wb, cx) = chats(cx, SMALL, &[(1, 0), (20, 1), (30, 2)]);
+    click_on(cx, "minimap-open");
+    sees_all(cx);
+    let beside_the_map = drawn(&wb, cx);
+    click_on(cx, "minimap-hide");
+    draw(cx);
+    let (left, right) = {
+        let (one, three) = (name(cx, 1).unwrap(), name(cx, 3).unwrap());
+        (f32::from(one.left()), f32::from(three.right()))
+    };
+    let c = canvas(&wb, cx);
+    assert!((left + right - 2. * c.x - c.w).abs() < 1.5, "in the middle");
+    click_on(cx, "minimap-open");
+    draw(cx);
+    assert!(same_view(drawn(&wb, cx), beside_the_map));
+}
+
 #[gpui::test]
 fn a_click_anywhere_on_a_far_chat_goes_to_it_and_picks_nothing_in_it(cx: &mut TestAppContext) {
     let (wb, cx) = with_map(cx, LARGE);
