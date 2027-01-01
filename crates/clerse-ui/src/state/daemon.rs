@@ -143,6 +143,7 @@ impl Model {
         self.closed = None;
         self.status = format!("daemon disconnected ({why}); reconnecting…");
         let unsent = self.menu.held_answers();
+        self.answered_elsewhere.clear();
         for req in std::mem::take(&mut self.permissions) {
             self.card_away(&req);
         }
@@ -988,6 +989,9 @@ impl Model {
                     Call::ChatSetMode { node_id, .. } if self.turn_waits(*node_id) => self.notice(
                         format!("not sent: the mode could not be set ({})", e.message),
                     ),
+                    Call::PermissionRespond { request_id, .. }
+                        if e.code == ErrorCode::NotFound
+                            && self.answered_elsewhere.remove(request_id) => {}
                     _ => self.refused(call, &e),
                 }
                 self.call_failed(call, turn);
@@ -1929,7 +1933,17 @@ impl Model {
                     .iter()
                     .position(|r| r.request_id == request_id)
                     .map(|i| self.answered.remove(i));
-                let Some(req) = self.drop_permission(&request_id).or(answered) else {
+                let req = self.drop_permission(&request_id).or(answered);
+                if outcome == Some(PermissionOutcome::Unknown) {
+                    let here = node_id.filter(|id| self.index_of(*id).is_some());
+                    if let Some(chat) = req.map(|req| req.node_id).or(here) {
+                        self.answered_elsewhere.insert(request_id);
+                        self.status = reason;
+                        self.scope_status(Some(chat));
+                    }
+                    return;
+                }
+                let Some(req) = req else {
                     return;
                 };
                 if outcome == Some(PermissionOutcome::TimedOut) {

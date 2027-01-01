@@ -243,6 +243,7 @@ impl Talk {
     fn interrupt_line(&mut self) {
         self.interrupts += 1;
         self.lines.push(lines::interrupt_line(self.interrupts));
+        self.translator.asks_are_stopped();
     }
 
     pub(super) fn close_ask(&mut self, ask: AskId, yes: bool) -> Option<OpenAsk> {
@@ -267,6 +268,7 @@ fn is_of_no_turn(e: &DriverEvent) -> bool {
             | DriverEvent::YesNotSaid { .. }
             | DriverEvent::Ask(_)
             | DriverEvent::AskGone(_)
+            | DriverEvent::PhoneAnswered(_)
             | DriverEvent::Agent(_)
             | DriverEvent::Warning(_)
             | DriverEvent::Notice(_)

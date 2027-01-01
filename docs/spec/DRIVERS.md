@@ -133,7 +133,7 @@ enum DriverEvent {
     Text(String), Thinking(String),
     ToolComing(None | { id, kind, name, input }), ToolStart { id, kind, name, input }, ToolOutput { id, text },
     ToolEnd { id, ok, output, patch },
-    Ask(Permission | Question), AskGone(AskId),
+    Ask(Permission | Question), AskGone(AskId), PhoneAnswered(AskId),
     Plan(Vec<Step>),          // always the whole list
     Context { used, max, categories: Option<..> },
     Limits(Vec<Window>), Commands(Vec<SlashCommand>),
@@ -594,12 +594,19 @@ What the compiler does not check:
 - **Taken into a running answer** (`started` in the middle of a turn): that reply ends there, and what follows is the reply to the phone's message. What the turn cost is on the second.
 - **At the same moment as one from here:** if ours has its place in the chat already, the phone's message stands quoted at the start of our reply, with its answer, before ours. So that both can be told apart, a message goes to a connected chat with a `uuid` of its own.
 
+**A permission answered on the phone.** A question goes to both sides, and the first answer counts (recorded 2026-12-31 by hand, CLI 2.1.358, same file). Allowed there: a `control_cancel_request` with its `request_id` comes here, and the tool runs. Allowed here: no such line comes.
+
+- **What counts as the phone's answer:** that line while remote control is on, for an ask that no interrupt of ours came after. The translator tells it as `DriverEvent::PhoneAnswered`, also when a yes or a no of ours has gone out. Any other is `AskGone`, as without remote control.
+- **What is kept of it:** the outcome `unknown`, because the line does not say what the answer was. It holds against every answer from here that came at the same time. No rule is made.
+- **Clerse's own tools** (`features/agent_tools.rs`) need the yes of the permission bridge, so after an answer on the phone they are refused.
+
 ## 9. What no recording proves
 
 ### Claude
 
 - **Remote control:** of the words in `bridge_state` only `ready` and `connected` are recorded. `failed` is taken as the end for good, and `detail` as the CLI's own words about it. Every other word counts as a loss that may pass.
 - **Messages from the phone:** recorded are two that came while nothing ran. Not recorded, only read in the program (2.1.358): the states but `queued`, `started` and `completed`; `wakeup_source`; a message taken into a running answer or answered together with another; the lines for the `uuid` of our own messages; the row of a message taken into an answer (an `attachment` with `source_uuid`); how a picture from the phone stands in the file; `/clear` typed on the phone.
+- **A permission answered on the phone:** recorded is one allow. Not recorded: a deny there, an answer to a question of `AskUserQuestion`, and the same line for another reason while remote control is on, such as a hook that answers or an agent that ends. It is then taken for the phone's answer too. That an interrupt takes asks back with this line is recorded only without remote control.
 
 Only a run of the real CLI can. The recordings and what each shows: the `README.md` in `dev/fixtures/codex/` and `dev/fixtures/agy/`.
 
