@@ -303,3 +303,39 @@ fn the_app_opens_at_a_chat_when_it_was_left_where_none_stands_now(cx: &mut TestA
     let at = selected(&wb, cx).unwrap();
     assert!(whole(&wb, cx, at), "chat {at}");
 }
+
+fn one_above_the_other() -> Answer {
+    let places = super::plus::list(&[(1, 0), (11, 1)]);
+    (Call::CanvasChats { project_id: 1 }, json!(places))
+}
+
+fn camera(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> ((f32, f32), f32) {
+    wb.read_with(cx, |t, _| {
+        let cam = t.target_camera();
+        ((cam.pan.x, cam.pan.y), cam.zoom)
+    })
+}
+
+#[gpui::test]
+fn a_chat_with_a_branch_opens_where_its_number_brings_it(cx: &mut TestAppContext) {
+    cx.update(crate::app::bind_keys);
+    let mut nodes = two_chats().to_vec();
+    nodes.push(heads_branch(node(13, Some(12), Role::User)));
+    let nowhere = Camera {
+        x: 9000.,
+        y: 9000.,
+        zoom: 0.7,
+    };
+    let answers = [
+        one_above_the_other(),
+        (Call::NodeList { project_id: 1 }, json!(nodes)),
+        left_at(Some(11), nowhere),
+    ];
+    let (wb, cx) = answered(&answers, cx);
+    assert_eq!(selected(&wb, cx), Some(11));
+    let opened = camera(&wb, cx);
+    let number = cx.debug_bounds("rail-chat-2").expect("its number");
+    click(cx, number.center());
+    draw(cx);
+    assert_eq!(opened, camera(&wb, cx));
+}
