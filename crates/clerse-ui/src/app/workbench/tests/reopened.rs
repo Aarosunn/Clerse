@@ -261,6 +261,25 @@ fn the_app_opens_at_the_chat_whose_card_waits_and_not_where_it_was_left(cx: &mut
 }
 
 #[gpui::test]
+fn the_app_opens_where_it_was_left_when_most_of_the_chat_whose_card_waits_is_in_sight(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::app::bind_keys);
+    let first = {
+        let (wb, cx) = opened(&two_chats(), &[], &CanvasLayout::default(), cx);
+        chat(&wb, cx, 1)
+    };
+    let camera = on_the_left(first, -100., 0.5);
+    let layout = left_at(Some(11), camera.clone());
+    let (wb, cx) = answered(&[waits(), listed(), layout], cx);
+    assert_eq!(selected(&wb, cx), Some(1));
+    let cam = wb.read_with(cx, |t, _| t.target_camera());
+    let pan = (cam.pan.x, cam.pan.y);
+    let moved = crate::canvas::placement::camera_moved(Some(&camera), pan, cam.zoom);
+    assert!(!moved, "{cam:?}");
+}
+
+#[gpui::test]
 fn the_app_opens_at_a_chat_when_it_was_left_where_none_stands_now(cx: &mut TestAppContext) {
     cx.update(crate::app::bind_keys);
     let nowhere = Camera {
