@@ -270,7 +270,7 @@ fn the_app_opens_where_it_was_left_when_most_of_the_chat_whose_card_waits_is_in_
         chat(&wb, cx, 1)
     };
     let camera = on_the_left(first, -100., 0.5);
-    let layout = left_at(Some(11), camera.clone());
+    let layout = left_at(Some(11), camera);
     let (wb, cx) = answered(&[waits(), listed(), layout], cx);
     assert_eq!(selected(&wb, cx), Some(1));
     let cam = wb.read_with(cx, |t, _| t.target_camera());
