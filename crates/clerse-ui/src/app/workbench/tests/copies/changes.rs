@@ -1342,8 +1342,8 @@ fn of_two_cards_the_one_in_the_clicked_chat_opens(cx: &mut TestAppContext) {
 #[gpui::test]
 fn of_two_cards_in_another_chat_the_open_one_is_used(cx: &mut TestAppContext) {
     for (open, closed) in [(CARD, SECOND), (SECOND, CARD)] {
-        let (wb, cx) = a_card_in_each_chat(cx);
-        change(&wb, cx, SECOND, |v| v.node_id = Some(IN_A));
+        let (wb, cx) = open_card(two_files(), cx);
+        change(&wb, cx, CARD, |v| v.id = SECOND);
         change(&wb, cx, closed, |v| v.state = ViewState::Closed);
         let calls = opens(&wb, cx, IN_B);
         assert!(made(&calls).is_empty() && opened_again(&calls).is_empty());
