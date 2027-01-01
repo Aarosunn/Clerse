@@ -1,6 +1,6 @@
 use super::*;
 use crate::icons::{Icon, icon};
-use crate::motion::{MENU_IN, MENU_OUT, SWITCHED};
+use crate::motion::{HINT_SWAP, MENU_IN, MENU_OUT};
 use gpui::{
     Anchor, AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     Point, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored,
@@ -220,7 +220,7 @@ impl Popover {
             .children(r.right.map(|s| {
                 let hint = mono(TYPE_SMALL_WINDOW, right_fg).flex_none();
                 match switched {
-                    true => swap(("popover-switch", i), s.clone(), SWITCHED, hint.child(s))
+                    true => swap(("popover-switch", i), s.clone(), HINT_SWAP, hint.child(s))
                         .into_any_element(),
                     false => hint.child(s).into_any_element(),
                 }

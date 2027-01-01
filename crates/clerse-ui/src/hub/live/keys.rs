@@ -12,8 +12,12 @@ pub(super) fn moved<T: PartialEq + Clone>(ids: &[T], cur: Option<&T>, d: isize) 
 pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
     let mouse = std::mem::replace(&mut st.mouse, false);
     if st.layer == Layer::Settings && !st.sheet.keys && matches!(key, "ctrl-h" | "ctrl-l") {
+        let sends = match st.editing {
+            Editing::Limit(limit) => finish_limit(st, live, limit),
+            _ => None,
+        };
         focus_sheet(st, key == "ctrl-l");
-        return None;
+        return sends;
     }
     if st.editing == Editing::Spill {
         waiting::spill_key(st, live, key);
@@ -305,6 +309,7 @@ fn field_text(st: &mut MenuState, field: Editing) -> &mut String {
     match field {
         Editing::Filter => st.filter.get_or_insert_default(),
         Editing::NewAccount(f) => st.sheet.adding.get_or_insert_default().typing(f),
+        Editing::Limit(limit) => st.sheet.agents.typing(limit),
         _ => &mut st.text,
     }
 }
@@ -317,6 +322,7 @@ pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
             match field {
                 Editing::Filter => st.filter = None,
                 Editing::NewAccount(_) => st.sheet.adding = None,
+                Editing::Limit(limit) => st.sheet.agents.forget_typed(limit),
                 _ => st.text.clear(),
             }
             None
@@ -333,6 +339,7 @@ pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
                 Editing::Project => Some(added::begin_create(st, live)),
                 Editing::Collection => add(st, live),
                 Editing::Account(id) => rename_account(st, live, id),
+                Editing::Limit(limit) => enter_limit(st, live, limit),
                 Editing::NewAccount(on) => {
                     st.editing = Editing::NewAccount(AccountField::Folder);
                     (on == AccountField::Folder).then(|| add_account(st))?
@@ -342,7 +349,13 @@ pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
         }
         k if !typed(k) => None,
         k => {
-            type_into(field_text(st, field), k);
+            let text = field_text(st, field);
+            type_into(text, k);
+            if let Editing::Limit(_) = field
+                && let Some((end, _)) = text.char_indices().nth(LIMIT_LETTERS)
+            {
+                text.truncate(end);
+            }
             None
         }
     }
