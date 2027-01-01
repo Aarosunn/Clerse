@@ -77,7 +77,8 @@ fn changes(copy: FolderCopy, files: &[&str], also_in: &[&str]) -> FolderCopy {
 }
 
 fn two_copies() -> Vec<FolderCopy> {
-    vec![copy("fix-timeout", &[1]), copy("settings-field", &[20])]
+    let own = changes(copy("fix-timeout", &[1]), &["a.rs", "b.rs"], &[]);
+    vec![own, copy("settings-field", &[20])]
 }
 
 fn same_file() -> Vec<FolderCopy> {
@@ -175,7 +176,7 @@ fn two_chats_in_two_copies_each_name_their_own_and_the_list_has_both(cx: &mut Te
             "copy-row: settings-field",
             "copy-chat: this chat",
             "copy-chat: Settings page",
-            "copy-fact: 3 commits ahead",
+            "copy-files: 2 files",
         ],
     );
     let asks = Call::CopyList { project_id: 1 };
@@ -266,4 +267,21 @@ fn a_chat_that_is_gone_says_so_in_the_list_and_leads_nowhere(cx: &mut TestAppCon
     click_on(cx, "copy-chat: a chat that is gone");
     opened(cx);
     assert!(drawn(cx, POPUP), "nothing to go to");
+}
+
+#[gpui::test]
+fn a_chat_that_works_in_the_folder_itself_has_no_pill(cx: &mut TestAppContext) {
+    let (wb, cx) = canvas(two_chats(), cx);
+    hears(&wb, cx, 1, vec![copy("settings-field", &[20])]);
+    let pills = wb.read_with(cx, |t, _| {
+        let has = |w: &Win| match &w.body {
+            Body::Thread {
+                composer: Composer::Full { copies, .. },
+                ..
+            } => copies.is_some(),
+            _ => false,
+        };
+        [1, 20].map(|id| t.scene.windows.iter().any(|w| w.id == id && has(w)))
+    });
+    assert_eq!(pills, [false, true]);
 }

@@ -1,8 +1,8 @@
 use super::*;
 use crate::canvas::scene::SameFile;
 use crate::state::Worker;
-use clerse_protocol::{CopyChat, CopyDoing, FolderCopy};
-use clerse_theme::components::{Copies, CopyRow, CopyWorker, Who};
+use clerse_protocol::{CopyChat, FolderCopy};
+use clerse_theme::components::{Copies, CopyRow, Who};
 use gpui::SharedString;
 use repos::RanIn;
 use std::collections::BTreeMap;
@@ -20,28 +20,6 @@ fn works_in(daemon: Option<&DaemonWindow>, copy: &FolderCopy) -> bool {
 
 fn is_of(w: &DaemonWindow, chat: &CopyChat) -> bool {
     [w.head, w.own_head, w.line as NodeId].contains(&chat.node_id)
-}
-
-fn facts(copy: &FolderCopy) -> Vec<SharedString> {
-    let ahead = copy.ahead.map(|n| match n {
-        1 => "1 commit ahead".into(),
-        n => format!("{n} commits ahead").into(),
-    });
-    let uncommitted = copy.uncommitted.filter(|some| *some);
-    let doing = match copy.doing {
-        Some(CopyDoing::Merge) => Some("in a merge"),
-        Some(CopyDoing::Rebase) => Some("in a rebase"),
-        Some(CopyDoing::Unknown) | None => None,
-    };
-    let no_branch = copy.branch.is_none() && copy.doing != Some(CopyDoing::Rebase);
-    let words = [
-        uncommitted.map(|_| "uncommitted changes"),
-        doing,
-        no_branch.then_some("no branch"),
-        copy.locked.then_some("locked"),
-    ];
-    let words = words.into_iter().flatten().map(SharedString::from);
-    ahead.into_iter().chain(words).collect()
 }
 
 struct Named(HashMap<NodeId, Who>);
@@ -66,26 +44,25 @@ impl Named {
     }
 
     fn row(&self, copy: &FolderCopy, daemon: Option<&DaemonWindow>) -> CopyRow {
-        let mut chats: Vec<CopyWorker> = (copy.chats.iter())
+        let mut workers: Vec<(&CopyChat, Who)> = (copy.chats.iter())
             .filter_map(|chat| {
-                let who = match daemon.is_some_and(|w| is_of(w, chat)) {
-                    true => Who::ThisChat,
-                    false => self.0.get(&chat.node_id)?.clone(),
-                };
-                let works_now = chat.works_now;
-                Some(CopyWorker { who, works_now })
+                let here = daemon
+                    .is_some_and(|w| is_of(w, chat))
+                    .then_some(Who::ThisChat);
+                Some((chat, here.or_else(|| self.0.get(&chat.node_id).cloned())?))
             })
             .collect();
+        workers.sort_by_key(|(chat, who)| (*who != Who::ThisChat, !chat.works_now));
+        let mut chats: Vec<Who> = workers.into_iter().map(|(_, who)| who).collect();
+        chats.dedup_by(|later, first| *later == Who::ThisChat && *first == Who::ThisChat);
         if copy.chats.is_empty() {
-            let (who, works_now) = (Who::Gone, false);
-            chats.push(CopyWorker { who, works_now });
+            chats.push(Who::Gone);
         }
-        chats.sort_by_key(|chat| (chat.who != Who::ThisChat, !chat.works_now));
-        chats.dedup_by(|later, first| later.who == Who::ThisChat && first.who == Who::ThisChat);
         CopyRow {
             branch: branch_of(copy).into(),
             chats,
-            facts: facts(copy),
+            works_now: copy.chats.iter().any(|chat| chat.works_now),
+            files: copy.files.as_ref().map(|files| files.count),
         }
     }
 
@@ -123,23 +100,19 @@ pub(super) fn show(model: &Model, d: &mut Derived) {
                 same.by = Some(by);
             }
         }
-        let Composer::Full { repos, copies, .. } = composer else {
+        let Composer::Full { copies, .. } = composer else {
             continue;
         };
         let (mut own, others): (Vec<&FolderCopy>, Vec<_>) =
             model.copies().partition(|copy| works_in(daemon, copy));
-        let has_a_repo = repos.as_ref().map(|repos| !repos.is_empty());
-        if has_a_repo.is_none_or(|has| !has && own.is_empty()) {
+        if own.is_empty() {
             continue;
         }
-        let only_own = match own[..] {
-            [copy] => Some(branch_of(copy).into()),
-            _ => None,
-        };
+        let names: Vec<String> = own.iter().map(|copy| branch_of(copy)).collect();
         own.extend(others);
         *copies = Some(Rc::new(Copies {
             folder: folder.clone(),
-            own: only_own,
+            own: names.join(", ").into(),
             rows: own.iter().map(|copy| named.row(copy, daemon)).collect(),
         }));
     }

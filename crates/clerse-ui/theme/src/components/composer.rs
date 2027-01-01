@@ -1018,7 +1018,12 @@ fn controls(
             None => pill,
         }
     });
-    let beside = div().flex_none().w(u(AFTER_FOLDERS));
+    let after = |w: f32| div().flex_none().w(u(w));
+    let beside = after(if folders.is_some() {
+        AFTER_FOLDERS
+    } else {
+        12.
+    });
     let mode = st.mode.clone();
     let mode_tip = match mode.as_ref() {
         "insert" | "add-project" => "insert",

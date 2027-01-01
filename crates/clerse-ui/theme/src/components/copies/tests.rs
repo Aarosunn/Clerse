@@ -34,34 +34,36 @@ impl Render for Page {
     }
 }
 
-fn other(id: i64, name: &str) -> CopyWorker {
-    CopyWorker {
-        who: Who::Chat {
-            id,
-            name: name.to_owned().into(),
-        },
-        works_now: false,
-    }
+fn other(id: i64, name: &str) -> Who {
+    let name = name.to_owned().into();
+    Who::Chat { id, name }
 }
 
-fn row(branch: &str, chats: Vec<CopyWorker>, facts: &[&'static str]) -> CopyRow {
+fn row(branch: &str, chats: Vec<Who>, files: Option<u32>) -> CopyRow {
     CopyRow {
         branch: branch.to_owned().into(),
         chats,
-        facts: facts.iter().map(|fact| (*fact).into()).collect(),
+        works_now: false,
+        files,
     }
 }
 
-fn copies(own: Option<&str>, rows: Vec<CopyRow>) -> Copies {
+fn copies(own: &str, rows: Vec<CopyRow>) -> Copies {
     Copies {
         folder: "clerse".into(),
-        own: own.map(|own| own.to_owned().into()),
+        own: own.to_owned().into(),
         rows,
     }
 }
 
 fn many(n: i64) -> Vec<CopyRow> {
-    let named = |i| row(&format!("b{i}"), vec![other(i, &format!("Chat {i}"))], &[]);
+    let named = |i| {
+        row(
+            &format!("b{i}"),
+            vec![other(i, &format!("Chat {i}"))],
+            Some(3),
+        )
+    };
     (1..=n).map(named).collect()
 }
 
@@ -123,88 +125,102 @@ fn a_long_branch_is_cut_in_the_middle() {
 
 #[gpui::test]
 fn the_pill_is_only_its_icon_however_long_the_name_and_wide_the_room(cx: &mut TestAppContext) {
-    let (page, cx) = show(copies(Some(LONG), many(2)), false, cx);
+    let (page, cx) = show(copies(LONG, many(2)), false, cx);
     for room in [400., 30.] {
         change(&page, cx, |p| p.room = room);
-        assert_eq!(box_of(cx, "copy-pill"), [PILL_LEFT, PILL_TOP, 26., 25.5]);
+        assert_eq!(box_of(cx, "copy-pill"), [PILL_LEFT, PILL_TOP, 24., 24.]);
         assert!(cx.glyphs().is_empty(), "no word and no number");
     }
     assert_eq!(click(&page, cx, "copy-pill"), [CopiesHit::Pill]);
 }
 
-#[test]
-fn the_hint_has_the_whole_name_and_says_what_a_copy_is() {
-    let own = copies(Some(LONG), many(2));
-    let says = "This chat works in its own copy of clerse. \
-                Your files don't change until you add them.";
-    assert_eq!(own.hint(), format!("{LONG}\n{says}"));
-    assert_eq!(copies(None, many(1)).hint(), "1 copy of clerse");
-    assert_eq!(copies(None, many(3)).hint(), "3 copies of clerse");
+#[gpui::test]
+fn the_hint_has_the_whole_name_and_says_what_a_copy_is(cx: &mut TestAppContext) {
+    let (_, cx) = show(copies("fix-timeout", many(2)), false, cx);
+    let pill = cx.debug_bounds("copy-pill").unwrap().center();
+    cx.simulate_mouse_move(pill, None, Modifiers::none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    let name = box_of(cx, "tip-name: fix-timeout");
+    let says = box_of(
+        cx,
+        "text-tip: This chat works in its own copy of clerse. \
+         Your files don't change until you add them.",
+    );
+    assert_eq!([name[0], name[3]], [says[0], 18.]);
+    assert!(says[1] >= name[1] + 18., "the name stands first");
 }
 
 #[gpui::test]
 fn the_list_stands_over_the_pill_inside_the_box(cx: &mut TestAppContext) {
-    let (page, cx) = show(copies(None, many(2)), true, cx);
+    let (page, cx) = show(copies("b1", many(2)), true, cx);
     for (boxed, left, wide) in [
-        ((200., 700.), PILL_LEFT - 8., 500.),
-        ((200., 540.), 240., 500.),
-        ((280., 440.), 280., 440.),
+        ((200., 700.), PILL_LEFT - 8., 360.),
+        ((200., 400.), 240., 360.),
+        ((280., 300.), 280., 300.),
     ] {
         change(&page, cx, |p| p.boxed = boxed);
         let [x, y, w, h] = box_of(cx, "copies-popup");
-        assert_eq!([x, y + h, w], [left, PILL_TOP - 1.5, wide]);
-        assert_eq!(h, popup_h(&many(2)));
+        assert_eq!([x, y + h, w], [left, PILL_TOP - 2.5, wide]);
+        assert_eq!(h, 31. + 2. * 52. + 12.);
+        assert_eq!(h, popup_h(2));
     }
-    assert_eq!(box_of(cx, "copy-row: b1")[3], 52.);
 }
 
 #[gpui::test]
-fn each_further_chat_has_a_line_and_the_facts_are_never_cut(cx: &mut TestAppContext) {
-    let long = "A chat with a very long name that says all of what it is about in full";
-    let chats = vec![other(1, long), other(2, "Second")];
-    let facts = ["12 commits ahead", "uncommitted changes"];
-    let (page, cx) = show(copies(None, vec![row(LONG, chats, &facts)]), true, cx);
-    change(&page, cx, |_| {});
-    let [x, y, w, h] = box_of(cx, "copies-popup");
-    assert_eq!(
-        h,
-        popup_h(&page.read_with(cx, |p, _| p.copies.rows.clone()))
-    );
-    let fact = box_of(cx, "copy-fact: uncommitted changes");
-    assert!(fact[0] + fact[2] <= x + w - 12., "{fact:?}");
-    let second = box_of(cx, "copy-chat: Second");
-    assert!(second[1] > fact[1] + 10. && second[1] < y + h);
-}
-
-#[gpui::test]
-fn only_another_chat_that_is_there_leads_somewhere(cx: &mut TestAppContext) {
-    let plain = |who| CopyWorker {
-        who,
-        works_now: true,
-    };
+fn a_row_is_one_height_and_both_its_parts_stand_in_its_middle(cx: &mut TestAppContext) {
+    let chats = vec![other(1, LONG), other(2, "Second"), other(3, "Third")];
     let rows = vec![
-        row("mine", vec![plain(Who::ThisChat)], &[]),
-        row("old", vec![plain(Who::Gone)], &[]),
-        row("hers", vec![other(7, "Settings page")], &[]),
+        row(LONG, chats, Some(128)),
+        row("b", vec![Who::ThisChat], None),
     ];
-    let (page, cx) = show(copies(Some("mine"), rows), true, cx);
-    assert_eq!(click(&page, cx, "copy-chat: this chat"), []);
-    assert_eq!(click(&page, cx, "copy-chat: a chat that is gone"), []);
-    let to = click(&page, cx, "copy-chat: Settings page");
-    assert_eq!(to, [CopiesHit::Chat(7)]);
+    let (page, cx) = show(copies("b", rows), true, cx);
+    change(&page, cx, |p| p.copies.rows[0].works_now = true);
+    let [x, y, w, h] = box_of(
+        cx,
+        "copy-row: feature/permission-timeouts-for-every-kind-of-command-and-tool",
+    );
+    assert_eq!([w, h], [348., 52.]);
+    let files = box_of(cx, "copy-files: 128 files");
+    assert_eq!(files[0] + files[2], x + w - 10.);
+    assert_eq!(files[1] + files[3] / 2., y + 26.);
+    let dot = box_of(cx, "copy-works-now");
+    assert_eq!([dot[2], dot[3]], [6., 6.]);
+    assert!(dot[0] + 6. <= files[0] - 16., "a long chat name gives way");
+    assert_eq!(box_of(cx, "copy-row: b")[3], 52.);
+}
+
+#[test]
+fn a_row_says_how_many_files_its_copy_changed() {
+    let says = [0, 1, 3].map(files_changed);
+    assert_eq!(says, ["no changes yet", "1 file", "3 files"]);
+}
+
+#[gpui::test]
+fn only_the_row_of_another_chat_that_is_there_leads_somewhere(cx: &mut TestAppContext) {
+    let rows = vec![
+        row("mine", vec![Who::ThisChat], Some(3)),
+        row("old", vec![Who::Gone], None),
+        row("hers", vec![other(7, "Settings page")], Some(0)),
+    ];
+    let (page, cx) = show(copies("mine", rows), true, cx);
+    assert_eq!(click(&page, cx, "copy-row: mine"), []);
+    assert_eq!(click(&page, cx, "copy-row: old"), []);
+    assert_eq!(click(&page, cx, "copy-row: hers"), [CopiesHit::Chat(7)]);
     assert_eq!(click(&page, cx, "copy-pill"), [CopiesHit::Dismiss]);
 }
 
 #[gpui::test]
-fn the_sixth_copy_is_reached_by_scrolling(cx: &mut TestAppContext) {
-    let (page, cx) = show(copies(None, many(7)), true, cx);
+fn more_copies_than_fit_are_reached_by_scrolling(cx: &mut TestAppContext) {
+    let (page, cx) = show(copies("b1", many(7)), true, cx);
     let list = cx.debug_bounds("copies-list").unwrap();
-    assert_eq!(f32::from(list.size.height), 5. * 52.);
+    assert_eq!(f32::from(list.size.height), 264.);
     cx.simulate_event(ScrollEvent {
         position: list.center(),
         delta: ScrollDelta::Pixels(point(px(0.), px(-500.))),
         ..Default::default()
     });
     cx.run_until_parked();
-    assert_eq!(click(&page, cx, "copy-chat: Chat 7"), [CopiesHit::Chat(7)]);
+    assert_eq!(click(&page, cx, "copy-row: b7"), [CopiesHit::Chat(7)]);
 }

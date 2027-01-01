@@ -109,7 +109,7 @@ impl RenderOnce for FolderPill {
             TEXT
         };
         let roomy = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
-        let unseen = icon_pill(Icon::FolderClosed).child(pill_words(label.clone(), ink));
+        let unseen = icon_pill().child(pill_words(label.clone(), ink));
         let whole = unseen
             .into_any_element()
             .layout_as_root(roomy, window, cx)
@@ -142,7 +142,7 @@ impl RenderOnce for FolderPill {
         let pill = container_query(move |room, _, _| {
             let lit = color(agent.grey(CHAT_CONTROL));
             let named = room.width >= named_from;
-            icon_pill(Icon::FolderClosed)
+            icon_pill()
                 .id("pill")
                 .debug_selector(|| "folder-pill".into())
                 .map(|d| match named {
@@ -186,7 +186,7 @@ pub(super) fn over_pill((left, above): (f32, f32), panel: impl IntoElement) -> D
         .child(deferred(panel).with_priority(2))
 }
 
-pub(super) fn icon_pill(sign: Icon) -> Div {
+fn icon_pill() -> Div {
     div()
         .flex()
         .items_center()
@@ -194,7 +194,7 @@ pub(super) fn icon_pill(sign: Icon) -> Div {
         .h(u(PILL_H))
         .px(u(PILL_PAD))
         .rounded(u(6.))
-        .child(icon(sign, u(ICON), color(TEXT_SECONDARY)).mt(u(1.)))
+        .child(icon(Icon::FolderClosed, u(ICON), color(TEXT_SECONDARY)).mt(u(1.)))
 }
 
 fn pill_words(label: SharedString, ink: u32) -> Div {
