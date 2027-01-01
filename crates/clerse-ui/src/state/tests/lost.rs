@@ -714,3 +714,56 @@ fn a_new_project_without_a_daemon_keeps_its_name_in_the_field() {
     assert_eq!(toast(&m), "connection lost — not done: add a canvas");
     assert_eq!(press(&mut m, &["enter"]), sent);
 }
+
+#[test]
+fn a_chat_opened_while_away_that_finds_no_room_is_closed_again() {
+    let mut m = model();
+    for id in [20, 30] {
+        let mut closed = node(id, None, Role::User);
+        closed.content.off_canvas = true;
+        m.upsert(closed);
+    }
+    let theirs = json!(m.nodes);
+    m.select(Some(2));
+    m.on_disconnected("gone");
+    let mut opens = m.open_node(20);
+    assert_eq!(not_sent(&mut m, &opens), [true]);
+    let second = m.open_node(30);
+    assert_eq!(not_sent(&mut m, &second), [true]);
+    opens.extend(second);
+    assert_eq!(back(&mut m, theirs.clone()), opens);
+    go_out(&mut m, 1, &opens);
+    for open in &opens {
+        let full = RpcError::new(ErrorCode::CanvasFull, "the canvas is full");
+        m.on_response(open, Err(full));
+    }
+    m.on_response(&NODES, Ok(theirs));
+    assert_eq!([20, 30].map(|id| m.is_off_canvas(id)), [true, true]);
+    assert_eq!(m.live_selected(), Some(4));
+    assert_eq!(m.status, "The canvas is full");
+}
+
+#[test]
+fn a_chat_made_active_while_away_that_finds_no_room_is_archived_again() {
+    let mut m = model();
+    m.nodes[0].content.state = ItemState::Archived;
+    let theirs = json!(m.nodes);
+    let active = Call::ChatUpdate {
+        node_id: 1,
+        title: None,
+        tab_named: None,
+        description: None,
+        by: clerse_protocol::Author::Owner,
+        collection: None,
+        state: Some(ItemState::Active),
+    };
+    m.on_disconnected("gone");
+    let calls = std::slice::from_ref(&active);
+    assert_eq!(not_sent(&mut m, calls), [true]);
+    assert_eq!(back(&mut m, theirs.clone()), calls);
+    go_out(&mut m, 1, calls);
+    let full = RpcError::new(ErrorCode::CanvasFull, "the canvas is full");
+    m.on_response(&active, Err(full));
+    m.on_response(&NODES, Ok(theirs));
+    assert_eq!(m.nodes[0].content.state, ItemState::Archived);
+}
