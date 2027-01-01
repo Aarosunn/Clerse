@@ -585,7 +585,7 @@ impl ThreadWindow {
                     soon: ui::perm_timeout_soon(p.seconds_left),
                     preview: facts,
                     agent,
-                    room: Some(self.perm_room(p, big)),
+                    room: Some(self.perm_room(i, p, big)),
                 };
                 if let Some(input) = &self.perm_reply
                     && p.active

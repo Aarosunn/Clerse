@@ -246,14 +246,14 @@ impl Heights {
         std::mem::take(&mut self.pushed)
     }
 
-    pub(super) fn shift(&self, f: Frame, offset: f32) -> f64 {
+    pub(super) fn shift(&self, f: Frame, offset: f32, covered: f32) -> f64 {
         if self.drawn.len() != self.rows.len() {
             return 0.;
         }
         let (mut top, mut moved) = (f64::from(f.pad_top + offset), 0.);
         for (i, was) in self.drawn.iter().enumerate() {
             let (was, now) = (f64::from(*was), f64::from(self.shown(i, f.gap)));
-            if top + was.max(0.) > 0. {
+            if top + was.max(0.) > f64::from(covered) {
                 break;
             }
             top += was + f64::from(f.gap);
@@ -531,7 +531,11 @@ mod tests {
         assert!(built(&p).contains(&0) && p.measure.is_empty());
         h.grow(half, RowId::new(0, RowKind::User, 0), 3.);
         assert_eq!(h.px_of(RowId::new(0, RowKind::User, 0)), Some(50.5));
-        assert_eq!(h.shift(FRAME, at), 0., "the list corrects for it by itself");
+        assert_eq!(
+            h.shift(FRAME, at, 0.),
+            0.,
+            "the list corrects for it by itself"
+        );
         let p = h.plan(FRAME, at, None, |_| 1);
         assert!(!p.measure.is_empty() && !built(&p).contains(&p.measure[0]));
     }
@@ -540,13 +544,26 @@ mod tests {
     fn corrected_heights_above_the_view_do_not_move_what_shows() {
         let mut h = measured(100);
         h.plan(FRAME, -2010., None, |_| 1);
-        assert_eq!(h.shift(FRAME, -2010.), 0.);
+        assert_eq!(h.shift(FRAME, -2010., 0.), 0.);
         h.laid(BASIS, RowId::new(3, RowKind::User, 0), 125., false);
         h.laid(BASIS, RowId::new(60, RowKind::User, 0), 195., false);
-        assert_eq!(h.shift(FRAME, -2010.), 30.);
+        assert_eq!(h.shift(FRAME, -2010., 0.), 30.);
         h.plan(FRAME, -2040., None, |_| 1);
         h.laid(BASIS, RowId::new(4, RowKind::User, 0), 145., true);
-        assert_eq!(h.shift(FRAME, -2040.), 0.);
+        assert_eq!(h.shift(FRAME, -2040., 0.), 0.);
+    }
+
+    #[test]
+    fn a_row_that_is_covered_grows_out_of_sight() {
+        let mut h = measured(100);
+        h.plan(FRAME, -2010., None, |_| 1);
+        let top = h.tops(FRAME, -2010.);
+        let i = top.iter().position(|t| *t > 0.).unwrap();
+        let bottom = top[i] + 95.;
+        h.laid(BASIS, RowId::new(i as i64, RowKind::User, 0), 125., false);
+        assert_eq!(h.shift(FRAME, -2010., 0.), 0.);
+        assert_eq!(h.shift(FRAME, -2010., bottom - 1.), 0., "a part shows");
+        assert_eq!(h.shift(FRAME, -2010., bottom), 30.);
     }
 
     #[test]
@@ -566,7 +583,7 @@ mod tests {
                         list.contains(i),
                     );
                 }
-                h.shift(FRAME, at) + h.take_pushed()
+                h.shift(FRAME, at, 0.) + h.take_pushed()
             };
             for _ in 0..4 {
                 frame(&mut h, at);

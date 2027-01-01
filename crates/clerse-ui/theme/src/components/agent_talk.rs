@@ -30,6 +30,7 @@ const VIEWS_H: f32 = 26.;
 const VIEWS_FADE_H: f32 = 66.;
 const VIEWS_FADE_FROM: f32 = 44.;
 pub const TALK_VIEWS_ROOM: f32 = 24.;
+pub const TALK_VIEWS_COVER: f32 = 52.;
 const NEWS_MOST: usize = 9;
 const NAMES_MIN_W: f32 = 157.;
 
@@ -406,10 +407,19 @@ pub struct TalkViews {
 }
 
 impl TalkViews {
-    pub fn fade(&self) -> Stateful<Div> {
+    pub fn cover(&self) -> Stateful<Div> {
+        div()
+            .id(("talk-cover", self.chat as usize))
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(u(TALK_VIEWS_COVER))
+    }
+
+    pub fn fade(&self) -> Div {
         let (chat, fill) = (self.chat, color(self.fill));
         div()
-            .id(("talk-fade", chat as usize))
             .debug_selector(move || format!("talk-fade-{chat}"))
             .absolute()
             .top_0()

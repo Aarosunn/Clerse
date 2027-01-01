@@ -144,6 +144,15 @@ impl ThreadWindow {
         self.talk.views.how == Some(AgentTalk::Views) && self.rows_are(Rows::Messages)
     }
 
+    pub(in super::super) fn has_views(&self) -> bool {
+        self.shows_views() && !self.talk.boxes.is_empty()
+    }
+
+    pub(super) fn switch_shows(&self) -> bool {
+        let shown = &self.talk.views.shown;
+        self.has_views() && (shown.value(self.talk.now) > 0. || shown.target() > 0.)
+    }
+
     pub(super) fn only_agents(&self) -> bool {
         self.shows_views() && self.talk.views.view == TalkView::Agents
     }
@@ -699,14 +708,11 @@ impl ThreadWindow {
     }
 
     pub(in super::super) fn talk_views(&self) -> Option<gpui::Div> {
-        if !self.shows_views() || self.talk.boxes.is_empty() {
+        if !self.switch_shows() {
             return None;
         }
         let (v, now) = (&self.talk.views, self.talk.now);
         let shown = v.shown.value(now);
-        if shown <= 0. && v.shown.target() <= 0. {
-            return None;
-        }
         let hides = |d| match self.dropping {
             true => d,
             false => self.hides_rows(d),
@@ -730,7 +736,7 @@ impl ThreadWindow {
             }
         });
         let me = self.me.clone();
-        let fade = hides(views.fade());
+        let (fade, cover) = (views.fade(), hides(views.cover()));
         let switch = hides(views.switch(on_view)).on_hover(move |over, _, cx| {
             let Some(me) = me.as_ref().and_then(gpui::WeakEntity::upgrade) else {
                 return;
@@ -748,6 +754,7 @@ impl ThreadWindow {
                 .left_0()
                 .right_0()
                 .child(fade)
+                .child(cover)
                 .child(TalkViews::place(switch)),
         )
     }
