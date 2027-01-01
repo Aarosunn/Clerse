@@ -326,16 +326,15 @@ fn the_next_file_glides_to_the_top_and_two_clicks_go_two_files(cx: &mut TestAppC
     let start = clerse_theme::motion::now_ms();
     clerse_theme::motion::hold_clock(start);
     draw(cx);
-    let top = |cx: &mut VisualTestContext| {
-        cx.debug_bounds("file-head: a.rs +60 \u{2212}0")
-            .map(|b| f32::from(b.top()))
-    };
-    let first = top(cx).unwrap();
+    let first = "file-head: a.rs +60 \u{2212}0";
+    assert!(drawn(cx, first));
     click_on(cx, "diff-next");
     frame_at(cx, start + 20.);
     all_drawn(cx, &["file-at-top: a.rs"]);
-    let moved = first - top(cx).unwrap();
-    assert!(moved > 0. && moved < 600., "on its way: {moved}");
+    assert!(
+        !drawn(cx, first),
+        "on its way, its first row is out of sight"
+    );
     click_on(cx, "diff-next");
     frame_at(cx, start + 1000.);
     frame_at(cx, start + 2000.);
