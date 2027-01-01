@@ -194,8 +194,8 @@ impl Model {
         };
         let map = KeptThreads::of(&self.threads, &self.nodes);
         let thread = map.list.iter().find(|t| t.head == id);
-        let account = thread.and_then(|t| self.index_of(t.tip));
-        let account = account.map_or(head.account_id, |i| self.nodes[i].account_id);
+        let tip = thread.and_then(|t| self.nodes.get(*t.nodes.last()?));
+        let account = tip.unwrap_or(head).account_id;
         let agent = agent_look(self.cli_of(account).0);
         let name = head.content.title.clone().unwrap_or_else(|| {
             thread.map_or_else(|| title_of(&head.content.text), |t| name_of_window(self, t))

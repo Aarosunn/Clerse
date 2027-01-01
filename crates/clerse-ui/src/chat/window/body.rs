@@ -62,7 +62,7 @@ impl ThreadWindow {
         }
     }
 
-    fn fill(&self) -> u32 {
+    pub(super) fn fill(&self) -> u32 {
         let fill = self.look().map_or(CHAT_WINDOW, |l| l.fill);
         self.shown_agent().grey(fill)
     }

@@ -8,7 +8,7 @@ use super::heights::{Face, Frame, Heights};
 use super::*;
 use crate::canvas::scene::{ByChat, Sender};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum AgentTalk {
     #[default]
     Boxes,
@@ -224,10 +224,16 @@ fn first_line(it: &Item) -> SharedString {
     let Item::User { blocks, files, .. } = it else {
         return SharedString::default();
     };
-    let words = crate::markdown::texts(blocks).map(|runs| runs.concat());
-    let line = words
-        .flat_map(|t| t.lines().map(str::to_string).collect::<Vec<_>>())
-        .find(|l| !l.trim().is_empty());
+    let of_one = |b| {
+        let texts = crate::markdown::texts(std::slice::from_ref(b)).into_iter();
+        let mut words = texts.map(|runs| runs.concat());
+        words.find(|text| !text.trim().is_empty())
+    };
+    let words = blocks.iter().find_map(of_one);
+    let line = words.and_then(|t| {
+        let mut lines = t.lines().filter(|l| !l.trim().is_empty());
+        lines.next().map(str::to_string)
+    });
     let file = || files.first().map(|f| f.name.to_string());
     line.or_else(file).unwrap_or_default().into()
 }

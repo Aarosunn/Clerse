@@ -594,7 +594,7 @@ impl ThreadWindow {
                     let el = self.folded_row(i, big).unwrap_or_else(|| {
                         let el = self.arriving(i, &items[i], big, draw(i, md, true));
                         let el = self.held_row(i, &items[i], big, el);
-                        let el = match laid.grows(i) {
+                        let el = match self.grows(&laid, i) {
                             true => measured(el, basis, key, list.found.clone()),
                             false => el,
                         };
