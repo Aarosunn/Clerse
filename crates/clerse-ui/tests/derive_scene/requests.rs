@@ -475,6 +475,134 @@ fn an_answered_question_shows_the_choice() {
     }
 }
 
+fn asked_which_db(outcome: PermissionOutcome, answers: Option<Value>) -> Node {
+    let mut reply = a(4, 3);
+    reply.status = match outcome {
+        PermissionOutcome::Cancelled => NodeStatus::Error,
+        _ => NodeStatus::Streaming,
+    };
+    let mut input = json!({"questions": [{"question": "Which DB?", "optional": true,
+        "options": [{"label": "SQLite"}, {"label": "Postgres"}]}]});
+    if let Some(answers) = answers {
+        input["answers"] = answers;
+    }
+    let mut ask = tool("AskUserQuestion", input, None, false);
+    ask.permission = Some(ToolPermission {
+        outcome,
+        requested_at: NOW,
+        resolved_at: None,
+        message: None,
+    });
+    reply.content.tools = vec![ask];
+    reply
+}
+
+fn picked_sqlite() -> (Model, Call) {
+    let mut nodes = chain();
+    nodes[3] = asked_which_db(PermissionOutcome::Pending, None);
+    let ask = nodes[3].content.tools[0].clone();
+    let mut m = model(nodes);
+    let mut req = request("r1", 1, 4, "AskUserQuestion", ask.input);
+    req.tool_use_id = Some(ask.id);
+    m.apply(Event::ControlRequest(req));
+    let calls = m.key("1");
+    let [call @ Call::PermissionRespond { .. }] = &calls[..] else {
+        panic!("{calls:?}")
+    };
+    (m, call.clone())
+}
+
+fn question_row(m: &Model) -> (String, String) {
+    let d = run(m, &UiState::default());
+    let row = items(&d, 1).iter().rev().find_map(|i| match i {
+        Item::Tool(r) => Some((r.verb.clone(), r.target.clone())),
+        _ => None,
+    });
+    row.expect("a row for the question")
+}
+
+fn resolved(outcome: PermissionOutcome) -> Event {
+    Event::PermissionResolved {
+        request_id: "r1".into(),
+        allowed: outcome == PermissionOutcome::Allowed,
+        reason: String::new(),
+        tool_use_id: Some("t-AskUserQuestion".into()),
+        node_id: Some(4),
+        agent_id: None,
+        outcome: Some(outcome),
+        resolved_at: Some(NOW),
+        message: None,
+    }
+}
+
+fn asked_row() -> (String, String) {
+    ("Asked:".into(), "Which DB?".into())
+}
+
+fn chose_row(what: &str) -> (String, String) {
+    ("You chose:".into(), what.into())
+}
+
+#[test]
+fn an_answer_lost_with_the_daemon_is_not_shown_as_chosen() {
+    let (mut m, call) = picked_sqlite();
+    m.on_lost(9, &call);
+    m.on_closed("socket closed");
+    m.on_connected();
+    m.on_response(&Call::EventsSubscribe { project_id: 1 }, Ok(json!([])));
+    let mut nodes = chain();
+    nodes[3] = asked_which_db(PermissionOutcome::Cancelled, None);
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    assert!(m.permissions.is_empty());
+    assert_eq!(question_row(&m), asked_row());
+}
+
+#[test]
+fn a_pick_after_an_answer_on_the_phone_is_not_shown_as_chosen() {
+    use PermissionOutcome::Unknown;
+    let not_found =
+        || clerse_protocol::RpcError::new(clerse_protocol::ErrorCode::NotFound, "not pending");
+    for refused in [true, false] {
+        let (mut m, call) = picked_sqlite();
+        match refused {
+            true => m.on_response(&call, Err(not_found())),
+            false => m.on_response(&call, Ok(Value::Null)),
+        };
+        m.apply(resolved(Unknown));
+        m.apply(Event::NodeUpdated {
+            node: asked_which_db(Unknown, None),
+        });
+        assert_eq!(question_row(&m), asked_row(), "refused: {refused}");
+    }
+}
+
+#[test]
+fn a_question_shows_the_answer_the_daemon_holds_and_not_the_click() {
+    use PermissionOutcome::{Allowed, Cancelled};
+    let (mut m, call) = picked_sqlite();
+    m.on_response(&call, Ok(Value::Null));
+    m.apply(resolved(Allowed));
+    for what in ["SQLite", "Postgres"] {
+        m.apply(Event::NodeUpdated {
+            node: asked_which_db(Allowed, Some(json!({"Which DB?": what}))),
+        });
+        assert_eq!(question_row(&m), chose_row(what));
+    }
+    m.apply(resolved(Cancelled));
+    m.apply(Event::NodeUpdated {
+        node: asked_which_db(Cancelled, None),
+    });
+    assert_eq!(question_row(&m), asked_row(), "the CLI never heard it");
+}
+
+#[test]
+fn a_question_left_empty_says_so_after_a_restart_too() {
+    let mut nodes = chain();
+    let left = json!({"Which DB?": null});
+    nodes[3] = asked_which_db(PermissionOutcome::Allowed, Some(left));
+    assert_eq!(question_row(&model(nodes)), chose_row("leave it empty"));
+}
+
 #[test]
 fn codex_chats_do_not_name_claude() {
     let mut m = codex_model(chain());
