@@ -11,6 +11,8 @@ use crate::app::client::{Conn, Incoming};
 use crate::app::stats::FrameStats;
 use crate::canvas::scene::{Rect, WinId};
 use crate::derive::{Lit, LitOn, Scope, UiState};
+use crate::hub::live::AgentSetting;
+use crate::hub::model::Section;
 use crate::state::elsewhere::Elsewhere;
 use crate::state::{ModalGuard, Model, View};
 
@@ -134,10 +136,11 @@ impl Live {
         }
         let line = self.ui.context_open;
         let context = line.and_then(|line| self.last_reply(line, |s| s != NodeStatus::Streaming));
-        let usage = self.model.shows_usage();
+        let usage = self.model.shows(Section::Usage);
         let now = self.now_ms();
         let mut calls = self.looks.due(usage, context, front, now);
         calls.extend(self.looks.links(self.model.links_shown(), now));
+        calls.extend(self.looks.agents(self.model.shows(Section::Agents), now));
         let asks = (calls.iter()).any(|c| matches!(c, Call::ContextRefresh { .. }));
         let whole = line.filter(|_| asks);
         let whole = whole.and_then(|line| self.last_reply(line, |s| s == NodeStatus::Done));
@@ -435,6 +438,7 @@ pub(crate) fn answer_touches(call: &Call) -> Option<Vec<NodeId>> {
         | Call::ChatGetRemoteControl { node_id }
         | Call::ContextUsage { node_id } => Some(vec![*node_id]),
         Call::UsageRefresh { .. } | Call::SessionElsewhere { .. } => Some(vec![]),
+        Call::SettingsGet { key, .. } if AgentSetting::is_key(key) => Some(vec![]),
         _ => None,
     }
 }

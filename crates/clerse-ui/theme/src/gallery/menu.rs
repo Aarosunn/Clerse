@@ -179,6 +179,19 @@ pub(super) fn menu_page() -> impl IntoElement {
             .child(typed_name_field("Claude 2", "Name", false))
             .child(typed_name_field("", "Name", true)),
     );
+    let switches = group(
+        "a switch off and on; a number idle, picked, typed, out of its range",
+        420.,
+    )
+    .child(
+        row()
+            .gap(u(14.))
+            .children([0., 1.].map(|on| toggle(on, div())))
+            .child(number_field("10", Typing::Idle, false))
+            .child(number_field("10", Typing::Over, false))
+            .child(number_field("25", Typing::On, false))
+            .child(number_field("31", Typing::Idle, true)),
+    );
     let left = div()
         .flex()
         .flex_col()
@@ -186,7 +199,8 @@ pub(super) fn menu_page() -> impl IntoElement {
         .child(buttons)
         .child(search)
         .child(agents)
-        .child(fields);
+        .child(fields)
+        .child(switches);
     let panel = group("context panel: used rows, hatched reserve, free", 340.)
         .child(context_panel("gallery-context-panel", context_sample()));
     let mid = div()

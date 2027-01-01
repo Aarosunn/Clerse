@@ -42,11 +42,12 @@ use marks::*;
 pub use marks::{update_answered, update_refused};
 use parts::*;
 use settings::*;
-pub use settings::{FIGURES, QUESTIONS, RULES_GO};
 pub use settings::{
-    SheetState, SheetZone, account_answered, look_for_folder, open_settings, rename_refused,
+    AgentSetting, AgentSettings, SheetState, SheetZone, account_answered, agent_setting_answered,
+    agent_setting_changed, agent_setting_refused, look_for_folder, open_settings, rename_refused,
     rules_answered, rules_changed, rules_refused,
 };
+pub use settings::{FIGURES, QUESTIONS, RULES_GO};
 use sidebar::*;
 pub use sidebar::{collection_deleted, collection_refused, name_refused};
 pub use ui::*;
@@ -76,6 +77,7 @@ pub struct Live<'a> {
     pub folders: Cow<'a, [clerse_protocol::FolderAnswered]>,
     pub questions_wait: Option<bool>,
     pub figures: Option<bool>,
+    pub agent_settings: Cow<'a, AgentSettings>,
     pub not_linked: Cow<'a, HashMap<ProjectId, Vec<(String, String)>>>,
     pub on_timeout: Option<Cow<'a, str>>,
     pub accounts: Cow<'a, [Account]>,
@@ -164,6 +166,7 @@ pub enum Editing {
     Collection,
     Account(AccountId),
     NewAccount(AccountField),
+    Limit(Limit),
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -255,6 +258,10 @@ impl MenuState {
         if matches!(self.editing, Editing::Account(_) | Editing::NewAccount(_)) {
             self.editing = Editing::None;
             self.text.clear();
+        }
+        if let Editing::Limit(limit) = self.editing {
+            self.editing = Editing::None;
+            self.sheet.agents.forget_typed(limit);
         }
     }
 

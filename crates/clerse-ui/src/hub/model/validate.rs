@@ -168,6 +168,12 @@ impl Overlay {
                     for r in &p.rules {
                         filled("rule tool", &r.tool)?;
                     }
+                } else if let Page::Agents(p) = &s.page {
+                    for l in &p.limits {
+                        if l.is_bad && !l.about.refused {
+                            return Err("a number out of its range needs a reason".into());
+                        }
+                    }
                 } else if let Page::Usage(p) = &s.page {
                     for u in &p.accounts {
                         filled("usage account", &u.name)?;
