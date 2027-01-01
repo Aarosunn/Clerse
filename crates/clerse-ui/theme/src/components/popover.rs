@@ -1,6 +1,6 @@
 use super::*;
 use crate::icons::{Icon, icon};
-use crate::motion::{MENU_IN, MENU_OUT};
+use crate::motion::{HINT_SWAP, MENU_IN, MENU_OUT};
 use gpui::{
     Anchor, AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     Point, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored,
@@ -22,6 +22,8 @@ fn drop_in(ms: f32) -> (f32, f32, f32) {
 fn panel_h(n: usize) -> f32 {
     n as f32 * ROW_H + 12.
 }
+
+const APART: f32 = 5.;
 
 pub(super) fn close_fade(
     id: &ElementId,
@@ -67,6 +69,8 @@ pub struct PopoverRow {
     pub right: Option<SharedString>,
     pub selected: bool,
     pub disabled: bool,
+    pub apart: bool,
+    pub switched: Option<bool>,
 }
 
 pub fn popover_row(label: impl Into<SharedString>) -> PopoverRow {
@@ -87,6 +91,14 @@ impl PopoverRow {
     }
     pub fn disabled(mut self, on: bool) -> Self {
         self.disabled = on;
+        self
+    }
+    pub fn apart(mut self, on: bool) -> Self {
+        self.apart = on;
+        self
+    }
+    pub fn switched(mut self, on: Option<bool>) -> Self {
+        self.switched = on;
         self
     }
 }
@@ -174,11 +186,12 @@ pub fn hover_fill(base: u32) -> u32 {
 
 impl Popover {
     fn list_row(i: usize, r: PopoverRow, gutter: bool) -> gpui::Stateful<gpui::Div> {
-        let (fg, right_fg) = if r.disabled {
-            (TEXT_FAINT, TEXT_FAINT)
-        } else {
-            (TEXT, TEXT_HINT)
+        let (fg, right_fg) = match (r.disabled, r.switched) {
+            (true, _) => (TEXT_FAINT, TEXT_FAINT),
+            (false, Some(true)) => (TEXT, TEXT),
+            (false, _) => (TEXT, TEXT_HINT),
         };
+        let switched = r.switched.is_some();
         div()
             .id(i)
             .debug_selector(move || format!("popover-row-{i}"))
@@ -204,10 +217,14 @@ impl Popover {
                     .text_ellipsis()
                     .child(r.label),
             )
-            .children(
-                r.right
-                    .map(|s| mono(TYPE_SMALL_WINDOW, right_fg).flex_none().child(s)),
-            )
+            .children(r.right.map(|s| {
+                let hint = mono(TYPE_SMALL_WINDOW, right_fg).flex_none();
+                match switched {
+                    true => swap(("popover-switch", i), s.clone(), HINT_SWAP, hint.child(s))
+                        .into_any_element(),
+                    false => hint.child(s).into_any_element(),
+                }
+            }))
     }
 }
 
@@ -273,10 +290,12 @@ impl RenderOnce for Popover {
         let cursor = self.cursor;
         let lit = color(self.agent.grey(CHAT_CONTROL));
         let gutter = self.rows.iter().any(|r| r.selected);
-        let full = panel_h(self.rows.len());
+        let apart = self.rows.iter().filter(|r| r.apart).count() as f32;
+        let full = panel_h(self.rows.len()) + apart * (2. * APART + 1.);
+        let line = color(self.agent.grey(CHAT_LINE));
         let on_pick = self.on_pick;
-        let rows = self.rows.into_iter().enumerate().map(|(i, r)| {
-            let disabled = r.disabled;
+        let rows = self.rows.into_iter().enumerate().flat_map(|(i, r)| {
+            let (disabled, apart) = (r.disabled, r.apart);
             let mut row = Self::list_row(i, r, gutter);
             if Some(i) == cursor {
                 row = row.bg(lit);
@@ -287,9 +306,13 @@ impl RenderOnce for Popover {
                     row = row.on_click(move |_, w, cx| f(i, w, cx));
                 }
             }
-            row
+            let rule = apart.then(|| div().flex_none().h(u(1.)).m(u(APART)).bg(line));
+            [
+                rule.map(IntoElement::into_any_element),
+                Some(row.into_any_element()),
+            ]
         });
-        let column = (div().w(u(self.width)).p(u(5.)).flex().flex_col()).children(rows);
+        let column = (div().w(u(self.width)).p(u(5.)).flex().flex_col()).children(rows.flatten());
         let panel = unroll(
             panel_box(self.id, true, self.agent).child(column),
             full,

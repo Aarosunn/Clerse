@@ -42,6 +42,7 @@ mod formulas;
 mod held;
 mod helpers;
 mod hub_tapes;
+mod inbox;
 mod items;
 mod jump;
 mod keys_at;

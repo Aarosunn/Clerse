@@ -1,9 +1,7 @@
 use super::stopping::Stoppable;
 use super::*;
 use crate::chat::agents::is_helper;
-use clerse_protocol::{Agent, AgentId, AgentStatus};
-
-const TOOL_THAT_STARTS_A_HELPER: &str = "Start an agent";
+use clerse_protocol::{Agent, AgentId, AgentStatus, SPAWN_ROW};
 
 pub(crate) fn stops_alone_at(a: &Agent) -> Option<NodeId> {
     a.account_id?;
@@ -125,12 +123,7 @@ impl Model {
             }
             at
         };
-        let starts = |n: &&Node| {
-            n.content
-                .tools
-                .iter()
-                .any(|t| t.name == TOOL_THAT_STARTS_A_HELPER)
-        };
+        let starts = |n: &&Node| n.content.tools.iter().any(|t| t.name == SPAWN_ROW);
         let chats: BTreeSet<_> = nodes.iter().filter(starts).map(root).collect();
         (chats.into_iter())
             .map(|node_id| Call::AgentList { node_id })

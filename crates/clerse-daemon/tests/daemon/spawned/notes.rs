@@ -1,6 +1,8 @@
 use super::*;
 use crate::messages::{heard, inbox, last_message, sent_as};
-use clerse_protocol::{ChatMessage, Pause, Writer, WrittenBy};
+use clerse_protocol::{
+    ChatMessage, HelperNote, HelperState, Pause, Writer, WrittenBy, read_helper_note,
+};
 
 const BY_CLERSE: WrittenBy = WrittenBy {
     writer: Writer::Clerse,
@@ -234,6 +236,25 @@ async fn a_name_stands_in_quotes_on_one_line_and_an_end_is_called_what_it_was() 
         is_over(&mut c, &first).await;
         sent_as(&mut c, &note).await;
     }
+}
+
+#[tokio::test]
+async fn the_kept_note_about_an_end_is_read_back() {
+    let name = "a) is done";
+    let failed = json!({"type": "result", "subtype": "error_during_execution", "is_error": true,
+        "result": "No.", "session_id": "s"});
+    let (env, mut c, _, root) = chat_that_starts(&[name], &failed.to_string()).await;
+    holds(&mut c, root).await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let helper = starts(&mut c, &mut mcp, name).await;
+    ends(&mut c, &helper).await;
+    let kept = waiting(&mut c, root).await;
+    let note = HelperNote {
+        id: helper.id,
+        name: Some(name),
+        state: HelperState::Failed,
+    };
+    assert_eq!(read_helper_note(&kept[0]), Some(note), "{kept:?}");
 }
 
 #[tokio::test]
